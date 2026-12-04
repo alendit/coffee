@@ -3201,6 +3201,7 @@ int main(void) {
         witness = r'''
 #include <cassert>
 #include <cstdint>
+#include <stddef.h>
 #include <deque>
 #include <vector>
 

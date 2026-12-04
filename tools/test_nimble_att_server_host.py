@@ -64,8 +64,10 @@ def _host_compile_flags(compiler_command, config_dir):
     flags.append(
         "-I" + str(PINNED_IDF /
                     "components/bt/host/nimble/nimble/nimble/host/src"))
+    # The NimBLE Linux port expects timer_t, which macOS does not provide.
+    if sys.platform == "darwin":
+        flags.extend(("-D_DARWIN_C_SOURCE", "-Dtimer_t=uint64_t"))
     flags.extend(("-include", "stdint.h", "-include", "esp_err.h",
-                  "-D_DARWIN_C_SOURCE", "-Dtimer_t=uint64_t",
                   "-DMYNEWT_VAL_BLE_STATIC_TO_DYNAMIC=0",
                   "-DMYNEWT_VAL_BLE_ATT_SVR_MAX_PREP_ENTRIES=0",
                   "-DMYNEWT_VAL_MP_RUNTIME_ALLOC=0",
