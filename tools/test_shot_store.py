@@ -455,7 +455,7 @@ class ShotStoreTests(unittest.TestCase):
         self.assertIn("#define SQLITE_MAX_PAGE_SIZE 65536", engine_macros.stdout)
 
         with tempfile.TemporaryDirectory(prefix="coffee-sqlite-idf-assert-",
-                                         dir="/private/tmp") as fixture:
+                                         dir="/tmp") as fixture:
             fixture = Path(fixture)
             (fixture / "sdkconfig.h").write_text(
                 "#ifndef TEST_SDKCONFIG_H\n#define TEST_SDKCONFIG_H\n"
@@ -499,7 +499,7 @@ class ShotStoreTests(unittest.TestCase):
         self.assertIsNotNone(c_compiler, "a C host compiler is required")
         sqlite_dir = stage(SQLITE_STAGE)
         with tempfile.TemporaryDirectory(prefix="coffee-vfs-idf-sleep-",
-                                         dir="/private/tmp") as work:
+                                         dir="/tmp") as work:
             work = Path(work)
             fake = work / "idf"
             headers = {
@@ -616,7 +616,7 @@ int main() {
             shutil.which("g++")
         self.assertIsNotNone(compiler, "a C++ host compiler is required")
         with tempfile.TemporaryDirectory(prefix="coffee-shot-recorder-",
-                                         dir="/private/tmp") as work:
+                                         dir="/tmp") as work:
             executable = Path(work) / "test-shot-recorder"
             command = [
                 compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
@@ -642,7 +642,7 @@ int main() {
         self.assertIsNotNone(c_compiler, "a C host compiler is required")
         sqlite_dir = stage(SQLITE_STAGE)
         with tempfile.TemporaryDirectory(prefix="coffee-shot-e2e-",
-                                         dir="/private/tmp") as work:
+                                         dir="/tmp") as work:
             work = Path(work)
             sqlite_object = work / "sqlite3.o"
             scale_object = work / "bookoo_scale.o"
@@ -825,7 +825,7 @@ bool coffee_data_plane_history_revision_witness() {
         self.assertIsNotNone(c_compiler, "a C host compiler is required")
         sqlite_dir = stage(SQLITE_STAGE)
         with tempfile.TemporaryDirectory(prefix="coffee-shot-store-",
-                                         dir="/private/tmp") as work:
+                                         dir="/tmp") as work:
             work = Path(work)
             sqlite_object = work / "sqlite3.o"
             temperature_object = work / "temperature_learning.o"

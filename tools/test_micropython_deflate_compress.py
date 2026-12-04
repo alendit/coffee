@@ -34,7 +34,7 @@ class MicroPythonDeflateCompileTests(unittest.TestCase):
         self.assertIsNotNone(cmake)
         with tempfile.TemporaryDirectory(
                 prefix="coffee-micropython-deflate-cmake-",
-                dir="/private/tmp") as temporary:
+                dir="/tmp") as temporary:
             root = Path(temporary)
             micropython_dir = root / "micropython"
             extmod = micropython_dir / "extmod"

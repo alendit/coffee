@@ -407,7 +407,7 @@ class RuntimeProfileBuildIntegrationTests(unittest.TestCase):
             build_script)
 
         with tempfile.TemporaryDirectory(prefix="coffee-uiflow-task-info-",
-                                         dir="/private/tmp") as temporary:
+                                         dir="/tmp") as temporary:
             temp_root = Path(temporary)
             target = temp_root / "m5stack/modesp32.c"
             target.parent.mkdir()
@@ -502,7 +502,7 @@ int main(void) {
 }
 '''
         with tempfile.TemporaryDirectory(prefix="coffee-profile-metrics-",
-                                         dir="/private/tmp") as temporary:
+                                         dir="/tmp") as temporary:
             temp = Path(temporary)
             source = temp / "histogram.c"
             executable = temp / "histogram"

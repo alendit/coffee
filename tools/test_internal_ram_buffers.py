@@ -47,7 +47,7 @@ def compile_and_run(test, name, source, extra_sources=()):
         shutil.which("g++")
     test.assertIsNotNone(compiler, "a C++ compiler is required")
     with tempfile.TemporaryDirectory(prefix=f"coffee-{name}-",
-                                     dir="/private/tmp") as directory:
+                                     dir="/tmp") as directory:
         root = Path(directory)
         caller = root / f"{name}.cpp"
         binary = root / name

@@ -648,7 +648,7 @@ int main(void) {
 }
 '''
         with tempfile.TemporaryDirectory(prefix="coffee-brew-data-plane-",
-                                         dir="/private/tmp") as work:
+                                         dir="/tmp") as work:
             work = Path(work)
             harness_path = work / "lifecycle.cpp"
             executable = work / "lifecycle"
@@ -977,7 +977,7 @@ int main() {
 }
 '''
         with tempfile.TemporaryDirectory(prefix="coffee-brew-thermal-plane-",
-                                         dir="/private/tmp") as work:
+                                         dir="/tmp") as work:
             work = Path(work)
             harness_path = work / "thermal.cpp"
             executable = work / "thermal"

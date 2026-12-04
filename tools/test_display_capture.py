@@ -110,7 +110,7 @@ int main() {
 }
 '''.replace("__HELPERS__", helpers)
         with tempfile.TemporaryDirectory(prefix="coffee-display-admission-",
-                                         dir="/private/tmp") as directory:
+                                         dir="/tmp") as directory:
             path = Path(directory) / "display_admission.cpp"
             binary = Path(directory) / "display_admission"
             path.write_text(witness, encoding="utf-8")

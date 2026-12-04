@@ -185,7 +185,7 @@ int main() {
     assert(s_first_capture_failure.error_number == ENOSPC);
     assert(s_sd_info_calls == 1);
 
-    char directory[] = "/private/tmp/coffee-first-sqlite-error-XXXXXX";
+    char directory[] = "/tmp/coffee-first-sqlite-error-XXXXXX";
     assert(mkdtemp(directory) != nullptr);
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/db.sqlite3", directory);
@@ -241,7 +241,7 @@ int main() {
 }
 '''
         with tempfile.TemporaryDirectory(prefix="coffee-storage-diag-",
-                                         dir="/private/tmp") as work:
+                                         dir="/tmp") as work:
             work = Path(work)
             source_file = work / "test-storage-diagnostics.cpp"
             sqlite_object = work / "sqlite3.o"

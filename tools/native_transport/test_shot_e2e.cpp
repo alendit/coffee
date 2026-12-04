@@ -585,7 +585,7 @@ static bool feed_policy_scale(CoffeeShotRecorder *recorder,
 }
 
 static int test_native_owner_lifecycle_store() {
-    char directory[] = "/private/tmp/coffee-native-lifecycle-XXXXXX";
+    char directory[] = "/tmp/coffee-native-lifecycle-XXXXXX";
     CHECK(mkdtemp(directory) != nullptr);
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/coffee.sqlite3", directory);
@@ -1226,7 +1226,7 @@ static int test_native_owner_lifecycle_store() {
 }
 
 static int test_stable_scale_policy_and_machine_end() {
-    char directory[] = "/private/tmp/coffee-scale-policy-XXXXXX";
+    char directory[] = "/tmp/coffee-scale-policy-XXXXXX";
     CHECK(mkdtemp(directory) != nullptr);
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/coffee.sqlite3", directory);
@@ -2024,7 +2024,7 @@ static int test_stable_scale_policy_and_machine_end() {
 }
 
 int main() {
-    char directory[] = "/private/tmp/coffee-shot-e2e-XXXXXX";
+    char directory[] = "/tmp/coffee-shot-e2e-XXXXXX";
     CHECK(mkdtemp(directory) != nullptr);
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/coffee.sqlite3", directory);

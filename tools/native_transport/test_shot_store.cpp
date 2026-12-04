@@ -382,7 +382,7 @@ static int apply_profile_recording(coffee_shot_store_t *store,
 }
 
 static int shot_admission_transaction_profile() {
-    char directory[] = "/private/tmp/coffee-shot-admission-profile-XXXXXX";
+    char directory[] = "/tmp/coffee-shot-admission-profile-XXXXXX";
     CHECK(mkdtemp(directory) != nullptr);
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/db.sqlite3", directory);
@@ -607,7 +607,7 @@ static coffee_shot_event_t quality_event(
 }
 
 static int shot_admission_contract() {
-    char directory[] = "/private/tmp/coffee-shot-admission-XXXXXX";
+    char directory[] = "/tmp/coffee-shot-admission-XXXXXX";
     CHECK(mkdtemp(directory) != nullptr);
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/db.sqlite3", directory);
@@ -827,7 +827,7 @@ static int shot_admission_contract() {
 }
 
 static int shot_store_state_allocation_failure_contract() {
-    char directory[] = "/private/tmp/coffee-shot-allocation-XXXXXX";
+    char directory[] = "/tmp/coffee-shot-allocation-XXXXXX";
     CHECK(mkdtemp(directory) != nullptr);
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/db.sqlite3", directory);
@@ -921,7 +921,7 @@ static int shot_store_state_allocation_failure_contract() {
 }
 
 static int shot_vfs_first_error_scope_contract() {
-    char directory[] = "/private/tmp/coffee-shot-vfs-scope-XXXXXX";
+    char directory[] = "/tmp/coffee-shot-vfs-scope-XXXXXX";
     CHECK(mkdtemp(directory) != nullptr);
     char path[256] = {};
     char journal[288] = {};
@@ -1019,7 +1019,7 @@ static int shot_vfs_first_error_scope_contract() {
 }
 
 static int pressure_sequence_flags_contract() {
-    char directory[] = "/private/tmp/coffee-pressure-flags-XXXXXX";
+    char directory[] = "/tmp/coffee-pressure-flags-XXXXXX";
     CHECK(mkdtemp(directory) != nullptr);
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/db.sqlite3", directory);
@@ -1523,7 +1523,7 @@ int main() {
     CHECK(shot_admission_contract() == 0);
     CHECK(shot_store_state_allocation_failure_contract() == 0);
     CHECK(shot_vfs_first_error_scope_contract() == 0);
-    char directory[] = "/private/tmp/coffee-shot-store-XXXXXX";
+    char directory[] = "/tmp/coffee-shot-store-XXXXXX";
     CHECK(mkdtemp(directory) != nullptr);
     char path[256] = {};
     char other_path[256] = {};

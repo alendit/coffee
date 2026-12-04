@@ -83,7 +83,7 @@ int main() {
 }
 '''
         with tempfile.TemporaryDirectory(
-                prefix="coffee-brew-decision-component-", dir="/private/tmp") as work:
+                prefix="coffee-brew-decision-component-", dir="/tmp") as work:
             source_file = Path(work) / "brew_decision_component.cpp"
             executable = Path(work) / "brew_decision_component"
             source_file.write_text(witness, encoding="utf-8")
@@ -198,7 +198,7 @@ int main() {
 }
 '''
         with tempfile.TemporaryDirectory(prefix="coffee-bloom-onset-",
-                                         dir="/private/tmp") as work:
+                                         dir="/tmp") as work:
             work = Path(work)
             source_file = work / "bloom-onset.cpp"
             executable = work / "bloom-onset"
@@ -1025,7 +1025,7 @@ int main() {
 }
 '''
         with tempfile.TemporaryDirectory(prefix="coffee-shot-gicar-",
-                                         dir="/private/tmp") as work:
+                                         dir="/tmp") as work:
             work = Path(work)
             source_file = work / "test-shot-gicar.cpp"
             executable = work / "test-shot-gicar"
@@ -1563,7 +1563,7 @@ int main() {
 }
 '''
         with tempfile.TemporaryDirectory(prefix="coffee-scale-input-",
-                                         dir="/private/tmp") as work:
+                                         dir="/tmp") as work:
             work = Path(work)
             source_file = work / "scale-input.cpp"
             executable = work / "scale-input"
@@ -2259,7 +2259,7 @@ static void set_temperature_learning_error(const char *) {}
 #undef coffee_shot_store_apply_loss
 
 static bool shot_query_owner_notification_case() {
-    char directory[] = "/private/tmp/coffee-shot-query-wake-XXXXXX";
+    char directory[] = "/tmp/coffee-shot-query-wake-XXXXXX";
     if (mkdtemp(directory) == nullptr) return false;
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/db.sqlite3", directory);
@@ -4230,7 +4230,7 @@ static bool patch_gicar_cycle(TelemetryState *state, bool original_pressed,
 }
 
 static bool native_gicar_reading_loss_case() {
-    char directory[] = "/private/tmp/coffee-shot-gicar-loss-XXXXXX";
+    char directory[] = "/tmp/coffee-shot-gicar-loss-XXXXXX";
     if (mkdtemp(directory) == nullptr) return false;
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/db.sqlite3", directory);
@@ -4405,7 +4405,7 @@ static bool native_gicar_reading_loss_case() {
 }
 
 static bool loss_before_close_case() {
-    char directory[] = "/private/tmp/coffee-shot-loss-close-XXXXXX";
+    char directory[] = "/tmp/coffee-shot-loss-close-XXXXXX";
     if (mkdtemp(directory) == nullptr) return false;
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/db.sqlite3", directory);
@@ -4504,7 +4504,7 @@ static bool loss_before_close_case() {
 }
 
 static bool overlap_late_loss_case() {
-    char directory[] = "/private/tmp/coffee-shot-overlap-XXXXXX";
+    char directory[] = "/tmp/coffee-shot-overlap-XXXXXX";
     if (mkdtemp(directory) == nullptr) return false;
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/db.sqlite3", directory);
@@ -4574,7 +4574,7 @@ static bool overlap_late_loss_case() {
 static bool run_drop_case(uint32_t capacity, uint8_t failed_type,
                           uint16_t expected_samples) {
     (void)expected_samples;
-    char directory[] = "/private/tmp/coffee-shot-pipeline-XXXXXX";
+    char directory[] = "/tmp/coffee-shot-pipeline-XXXXXX";
     if (mkdtemp(directory) == nullptr) return false;
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/db.sqlite3", directory);
@@ -4709,7 +4709,7 @@ static bool run_drop_case(uint32_t capacity, uint8_t failed_type,
 }
 
 static bool loss_snapshot_interleaving_case() {
-    char directory[] = "/private/tmp/coffee-shot-interleave-XXXXXX";
+    char directory[] = "/tmp/coffee-shot-interleave-XXXXXX";
     if (mkdtemp(directory) == nullptr) return false;
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/db.sqlite3", directory);
@@ -4803,7 +4803,7 @@ static bool loss_snapshot_interleaving_case() {
 }
 
 static bool input_gap_quality_case() {
-    char directory[] = "/private/tmp/coffee-shot-input-gap-XXXXXX";
+    char directory[] = "/tmp/coffee-shot-input-gap-XXXXXX";
     if (mkdtemp(directory) == nullptr) return false;
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/db.sqlite3", directory);
@@ -4902,7 +4902,7 @@ static bool generated_job_receipt_wrap_case() {
 }
 
 static bool recipe_page_job_result_case() {
-    char directory[] = "/private/tmp/coffee-shot-pages-XXXXXX";
+    char directory[] = "/tmp/coffee-shot-pages-XXXXXX";
     if (mkdtemp(directory) == nullptr) return false;
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/db.sqlite3", directory);
@@ -4980,7 +4980,7 @@ static bool recipe_page_job_result_case() {
 }
 
 static bool preinfusion_shot_detail_roundtrip_case() {
-    char directory[] = "/private/tmp/coffee-preinfusion-shots-XXXXXX";
+    char directory[] = "/tmp/coffee-preinfusion-shots-XXXXXX";
     if (mkdtemp(directory) == nullptr) return false;
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/db.sqlite3", directory);
@@ -5164,7 +5164,7 @@ static bool preinfusion_shot_detail_roundtrip_case() {
 }
 
 static bool sample_page_job_result_case() {
-    char directory[] = "/private/tmp/coffee-shot-samples-XXXXXX";
+    char directory[] = "/tmp/coffee-shot-samples-XXXXXX";
     if (mkdtemp(directory) == nullptr) return false;
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/db.sqlite3", directory);
@@ -5248,7 +5248,7 @@ static bool sample_page_job_result_case() {
 
 static bool flow_debug_storage_roundtrip_case() {
     reset_brew_decision_scratch();
-    char directory[] = "/private/tmp/coffee-flow-debug-XXXXXX";
+    char directory[] = "/tmp/coffee-flow-debug-XXXXXX";
     if (mkdtemp(directory) == nullptr) return false;
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/db.sqlite3", directory);
@@ -5395,7 +5395,7 @@ int main() {
 }
 '''
         with tempfile.TemporaryDirectory(prefix="coffee-shot-pipeline-",
-                                         dir="/private/tmp") as work:
+                                         dir="/tmp") as work:
             work = Path(work)
             source_file = work / "test-shot-pipeline.cpp"
             sqlite_object = work / "sqlite3.o"
