@@ -1,0 +1,115 @@
+diff --git a/conversions/jpge.cpp b/conversions/jpge.cpp
+--- a/conversions/jpge.cpp
++++ b/conversions/jpge.cpp
+@@ -73,2 +73,11 @@
+-    static int32 m_last_quality = 0;
+-    static int32 m_quantization_tables[2][64];
++    struct jpeg_scratch_t {
++        int32 last_quality;
++        int32 quantization_tables[2][64];
++        bool huff_initialized;
++        uint huff_codes[4][256];
++        uint8 huff_code_sizes[4][256];
++        uint8 huff_bits[4][17];
++        uint8 huff_val[4][256];
++        uint8 huff_size[257];
++        uint huff_code[257];
++    };
+@@ -76,5 +85,27 @@
+-    static bool m_huff_initialized = false;
+-    static uint m_huff_codes[4][256];
+-    static uint8 m_huff_code_sizes[4][256];
+-    static uint8 m_huff_bits[4][17];
+-    static uint8 m_huff_val[4][256];
++    static jpeg_scratch_t *s_jpeg_scratch;
++
++    static jpeg_scratch_t *ensure_jpeg_scratch()
++    {
++        jpeg_scratch_t *scratch =
++            __atomic_load_n(&s_jpeg_scratch, __ATOMIC_ACQUIRE);
++        if (scratch != NULL) return scratch;
++
++        jpeg_scratch_t *candidate = static_cast<jpeg_scratch_t *>(
++            heap_caps_calloc(1, sizeof(*candidate),
++                             MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
++        if (candidate == NULL) return NULL;
++        if (__atomic_compare_exchange_n(&s_jpeg_scratch, &scratch, candidate,
++                false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
++            return candidate;
++        }
++        heap_caps_free(candidate);
++        return scratch;
++    }
++
++#define m_last_quality (s_jpeg_scratch->last_quality)
++#define m_quantization_tables (s_jpeg_scratch->quantization_tables)
++#define m_huff_initialized (s_jpeg_scratch->huff_initialized)
++#define m_huff_codes (s_jpeg_scratch->huff_codes)
++#define m_huff_code_sizes (s_jpeg_scratch->huff_code_sizes)
++#define m_huff_bits (s_jpeg_scratch->huff_bits)
++#define m_huff_val (s_jpeg_scratch->huff_val)
+@@ -154,2 +185,2 @@
+-        static uint8 huff_size[257];
+-        static uint huff_code[257];
++        uint8 *huff_size = s_jpeg_scratch->huff_size;
++        uint *huff_code = s_jpeg_scratch->huff_code;
+@@ -699,0 +731 @@
++        if (ensure_jpeg_scratch() == NULL) return false;
+diff --git a/conversions/to_bmp.c b/conversions/to_bmp.c
+--- a/conversions/to_bmp.c
++++ b/conversions/to_bmp.c
+@@ -35 +35,23 @@
+-static uint8_t work[3100]; // 3.1kB for JPEG decoder, static for legacy reasons
++enum { JPEG_WORK_BUFFER_BYTES = 3100 };
++static uint8_t *s_jpeg_work_buffer;
++
++static uint8_t *ensure_jpeg_work_buffer(void)
++{
++    uint8_t *buffer =
++        __atomic_load_n(&s_jpeg_work_buffer, __ATOMIC_ACQUIRE);
++    if (buffer != NULL) {
++        return buffer;
++    }
++
++    uint8_t *candidate = heap_caps_calloc(1, JPEG_WORK_BUFFER_BYTES,
++        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
++    if (candidate == NULL) {
++        return NULL;
++    }
++    if (__atomic_compare_exchange_n(&s_jpeg_work_buffer, &buffer, candidate,
++            false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
++        return candidate;
++    }
++    heap_caps_free(candidate);
++    return buffer;
++}
+@@ -65,0 +88,4 @@
++    uint8_t *working_buffer = ensure_jpeg_work_buffer();
++    if (working_buffer == NULL) {
++        return false;
++    }
+@@ -74,2 +100,2 @@
+-        .advanced.working_buffer = work,
+-        .advanced.working_buffer_size = sizeof(work),
++        .advanced.working_buffer = working_buffer,
++        .advanced.working_buffer_size = JPEG_WORK_BUFFER_BYTES,
+@@ -86,0 +113,4 @@
++    uint8_t *working_buffer = ensure_jpeg_work_buffer();
++    if (working_buffer == NULL) {
++        return false;
++    }
+@@ -95,2 +125,2 @@
+-        .advanced.working_buffer = work,
+-        .advanced.working_buffer_size = sizeof(work),
++        .advanced.working_buffer = working_buffer,
++        .advanced.working_buffer_size = JPEG_WORK_BUFFER_BYTES,
+@@ -108,0 +139,4 @@
++    uint8_t *working_buffer = ensure_jpeg_work_buffer();
++    if (working_buffer == NULL) {
++        return false;
++    }
+@@ -115,2 +149,2 @@
+-        .advanced.working_buffer = work,
+-        .advanced.working_buffer_size = sizeof(work),
++        .advanced.working_buffer = working_buffer,
++        .advanced.working_buffer_size = JPEG_WORK_BUFFER_BYTES,

@@ -1,0 +1,243 @@
+diff --git a/components/freertos/FreeRTOS-Kernel/include/freertos/task.h b/components/freertos/FreeRTOS-Kernel/include/freertos/task.h
+--- a/components/freertos/FreeRTOS-Kernel/include/freertos/task.h
++++ b/components/freertos/FreeRTOS-Kernel/include/freertos/task.h
+@@ -182,0 +183,14 @@
++
++#if ( configUSE_TRACE_FACILITY == 1 )
++/** A bounded CPU-only task snapshot with a task name copied into the record. */
++typedef struct xTASK_CPU_STATUS
++{
++    UBaseType_t xTaskNumber;
++    TaskHandle_t xHandle;
++    eTaskState eCurrentState;
++    UBaseType_t uxCurrentPriority;
++    configRUN_TIME_COUNTER_TYPE ulRunTimeCounter;
++    BaseType_t xRunningCore;
++    char pcTaskName[ configMAX_TASK_NAME_LEN ];
++} TaskCpuStatus_t;
++#endif /* configUSE_TRACE_FACILITY */
+@@ -1753,0 +1768,21 @@
++#if ( configUSE_TRACE_FACILITY == 1 ) && ( configGENERATE_RUN_TIME_STATS == 1 )
++/**
++ * Takes a bounded CPU-only system snapshot under the kernel task-list lock.
++ * Unlike uxTaskGetSystemState(), this function does not scan task stacks and
++ * returns task names inline so the result remains safe if a task is deleted
++ * after the snapshot. No partial records are written when the array is too
++ * small; *puxTaskCount receives the required count in that case.
++ *
++ * Running tasks include their execution-time segment through the captured
++ * timebase value. pxCounterValid is pdFALSE if that segment crossed a counter
++ * discontinuity. All output is copied before the kernel lock is released.
++ */
++BaseType_t xTaskGetSystemCpuSnapshot(
++    TaskCpuStatus_t * const pxTaskStatusArray,
++    const UBaseType_t uxArraySize,
++    UBaseType_t * const puxTaskCount,
++    UBaseType_t * const puxTaskListGeneration,
++    configRUN_TIME_COUNTER_TYPE * const pulSampleTime,
++    BaseType_t * const pxCounterValid ) PRIVILEGED_FUNCTION;
++#endif
++
+diff --git a/components/freertos/FreeRTOS-Kernel/tasks.c b/components/freertos/FreeRTOS-Kernel/tasks.c
+--- a/components/freertos/FreeRTOS-Kernel/tasks.c
++++ b/components/freertos/FreeRTOS-Kernel/tasks.c
+@@ -720,3 +720,6 @@
+-    static UBaseType_t prvListTasksWithinSingleList( TaskStatus_t * pxTaskStatusArray,
+-                                                     List_t * pxList,
+-                                                     eTaskState eState ) PRIVILEGED_FUNCTION;
++    static UBaseType_t prvListTasksWithinSingleList(
++        TaskStatus_t * pxTaskStatusArray,
++        TaskCpuStatus_t * pxTaskCpuStatusArray,
++        List_t * pxList,
++        eTaskState eState,
++        BaseType_t xGetFreeStackSpace ) PRIVILEGED_FUNCTION;
+@@ -2986 +2989,3 @@
+-                    uxTask += prvListTasksWithinSingleList( &( pxTaskStatusArray[ uxTask ] ), &( pxReadyTasksLists[ uxQueue ] ), eReady );
++                    uxTask += prvListTasksWithinSingleList(
++                        &( pxTaskStatusArray[ uxTask ] ), NULL,
++                        &( pxReadyTasksLists[ uxQueue ] ), eReady, pdTRUE );
+@@ -2991,2 +2996,6 @@
+-                uxTask += prvListTasksWithinSingleList( &( pxTaskStatusArray[ uxTask ] ), ( List_t * ) pxDelayedTaskList, eBlocked );
+-                uxTask += prvListTasksWithinSingleList( &( pxTaskStatusArray[ uxTask ] ), ( List_t * ) pxOverflowDelayedTaskList, eBlocked );
++                uxTask += prvListTasksWithinSingleList(
++                    &( pxTaskStatusArray[ uxTask ] ), NULL,
++                    ( List_t * ) pxDelayedTaskList, eBlocked, pdTRUE );
++                uxTask += prvListTasksWithinSingleList(
++                    &( pxTaskStatusArray[ uxTask ] ), NULL,
++                    ( List_t * ) pxOverflowDelayedTaskList, eBlocked, pdTRUE );
+@@ -2998 +3007,3 @@
+-                    uxTask += prvListTasksWithinSingleList( &( pxTaskStatusArray[ uxTask ] ), &xTasksWaitingTermination, eDeleted );
++                    uxTask += prvListTasksWithinSingleList(
++                        &( pxTaskStatusArray[ uxTask ] ), NULL,
++                        &xTasksWaitingTermination, eDeleted, pdTRUE );
+@@ -3006 +3017,3 @@
+-                    uxTask += prvListTasksWithinSingleList( &( pxTaskStatusArray[ uxTask ] ), &xSuspendedTaskList, eSuspended );
++                    uxTask += prvListTasksWithinSingleList(
++                        &( pxTaskStatusArray[ uxTask ] ), NULL,
++                        &xSuspendedTaskList, eSuspended, pdTRUE );
+@@ -4771,3 +4784,6 @@
+-    static UBaseType_t prvListTasksWithinSingleList( TaskStatus_t * pxTaskStatusArray,
+-                                                     List_t * pxList,
+-                                                     eTaskState eState )
++    static UBaseType_t prvListTasksWithinSingleList(
++        TaskStatus_t * pxTaskStatusArray,
++        TaskCpuStatus_t * pxTaskCpuStatusArray,
++        List_t * pxList,
++        eTaskState eState,
++        BaseType_t xGetFreeStackSpace )
+@@ -4790 +4806,45 @@
+-                vTaskGetInfo( ( TaskHandle_t ) pxNextTCB, &( pxTaskStatusArray[ uxTask ] ), pdTRUE, eState );
++                TaskStatus_t xTaskInfo;
++                TaskStatus_t * pxTaskInfo = pxTaskStatusArray == NULL ?
++                    &xTaskInfo : &( pxTaskStatusArray[ uxTask ] );
++
++                vTaskGetInfo( ( TaskHandle_t ) pxNextTCB, pxTaskInfo,
++                              xGetFreeStackSpace, eState );
++                if( pxTaskCpuStatusArray != NULL )
++                {
++                    UBaseType_t uxNameIndex;
++                    BaseType_t xCore;
++                    TaskCpuStatus_t * pxCpuStatus =
++                        &( pxTaskCpuStatusArray[ uxTask ] );
++
++                    pxCpuStatus->xTaskNumber = pxTaskInfo->xTaskNumber;
++                    pxCpuStatus->xHandle = pxTaskInfo->xHandle;
++                    pxCpuStatus->eCurrentState = pxTaskInfo->eCurrentState;
++                    pxCpuStatus->uxCurrentPriority =
++                        pxTaskInfo->uxCurrentPriority;
++                    pxCpuStatus->ulRunTimeCounter =
++                        pxTaskInfo->ulRunTimeCounter;
++                    pxCpuStatus->xRunningCore = ( BaseType_t ) -1;
++                    for( xCore = 0; xCore < configNUMBER_OF_CORES; xCore++ )
++                    {
++                        if( ( TaskHandle_t ) pxNextTCB ==
++                            pxCurrentTCBs[ xCore ] )
++                        {
++                            pxCpuStatus->xRunningCore = xCore;
++                            pxCpuStatus->eCurrentState = eRunning;
++                            break;
++                        }
++                    }
++                    for( uxNameIndex = 0;
++                         uxNameIndex < ( UBaseType_t ) configMAX_TASK_NAME_LEN;
++                         uxNameIndex++ )
++                    {
++                        const char cName = pxTaskInfo->pcTaskName[ uxNameIndex ];
++                        pxCpuStatus->pcTaskName[ uxNameIndex ] = cName;
++                        if( cName == '\0' )
++                        {
++                            break;
++                        }
++                    }
++                    pxCpuStatus->pcTaskName[
++                        configMAX_TASK_NAME_LEN - 1 ] = '\0';
++                }
+@@ -4803,0 +4864,108 @@
++
++#if ( configUSE_TRACE_FACILITY == 1 ) && ( configGENERATE_RUN_TIME_STATS == 1 )
++
++    BaseType_t xTaskGetSystemCpuSnapshot(
++        TaskCpuStatus_t * const pxTaskStatusArray,
++        const UBaseType_t uxArraySize,
++        UBaseType_t * const puxTaskCount,
++        UBaseType_t * const puxTaskListGeneration,
++        configRUN_TIME_COUNTER_TYPE * const pulSampleTime,
++        BaseType_t * const pxCounterValid )
++    {
++        UBaseType_t uxTask = 0;
++        UBaseType_t uxQueue = configMAX_PRIORITIES;
++        configRUN_TIME_COUNTER_TYPE ulSampleTime = 0;
++        BaseType_t xResult = pdFALSE;
++
++        if( ( pxTaskStatusArray == NULL ) || ( puxTaskCount == NULL ) ||
++            ( puxTaskListGeneration == NULL ) || ( pulSampleTime == NULL ) ||
++            ( pxCounterValid == NULL ) )
++        {
++            return pdFALSE;
++        }
++
++        *puxTaskCount = 0;
++        *puxTaskListGeneration = 0;
++        *pulSampleTime = 0;
++        *pxCounterValid = pdFALSE;
++
++        prvENTER_CRITICAL_OR_SUSPEND_ALL( &xKernelLock );
++        {
++            *puxTaskCount = uxCurrentNumberOfTasks;
++            *puxTaskListGeneration = uxTaskNumber;
++            if( uxArraySize >= uxCurrentNumberOfTasks )
++            {
++                do
++                {
++                    uxQueue--;
++                    uxTask += prvListTasksWithinSingleList(
++                        NULL, &( pxTaskStatusArray[ uxTask ] ),
++                        &( pxReadyTasksLists[ uxQueue ] ), eReady, pdFALSE );
++                } while( uxQueue > ( UBaseType_t ) tskIDLE_PRIORITY );
++
++                uxTask += prvListTasksWithinSingleList(
++                    NULL, &( pxTaskStatusArray[ uxTask ] ),
++                    ( List_t * ) pxDelayedTaskList, eBlocked, pdFALSE );
++                uxTask += prvListTasksWithinSingleList(
++                    NULL, &( pxTaskStatusArray[ uxTask ] ),
++                    ( List_t * ) pxOverflowDelayedTaskList, eBlocked, pdFALSE );
++
++                #if ( INCLUDE_vTaskDelete == 1 )
++                {
++                    uxTask += prvListTasksWithinSingleList(
++                        NULL, &( pxTaskStatusArray[ uxTask ] ),
++                        &xTasksWaitingTermination, eDeleted, pdFALSE );
++                }
++                #endif
++
++                #if ( INCLUDE_vTaskSuspend == 1 )
++                {
++                    uxTask += prvListTasksWithinSingleList(
++                        NULL, &( pxTaskStatusArray[ uxTask ] ),
++                        &xSuspendedTaskList, eSuspended, pdFALSE );
++                }
++                #endif
++
++                #ifdef portALT_GET_RUN_TIME_COUNTER_VALUE
++                    portALT_GET_RUN_TIME_COUNTER_VALUE( ulSampleTime );
++                #else
++                    ulSampleTime = portGET_RUN_TIME_COUNTER_VALUE();
++                #endif
++                *pxCounterValid = pdTRUE;
++                for( UBaseType_t uxIndex = 0; uxIndex < uxTask; uxIndex++ )
++                {
++                    const BaseType_t xCore =
++                        pxTaskStatusArray[ uxIndex ].xRunningCore;
++                    if( xCore >= 0 )
++                    {
++                        const configRUN_TIME_COUNTER_TYPE ulSwitchedIn =
++                            ulTaskSwitchedInTime[ xCore ];
++                        if( ulSampleTime < ulSwitchedIn )
++                        {
++                            *pxCounterValid = pdFALSE;
++                        }
++                        else
++                        {
++                            const configRUN_TIME_COUNTER_TYPE ulBefore =
++                                pxTaskStatusArray[ uxIndex ].ulRunTimeCounter;
++                            pxTaskStatusArray[ uxIndex ].ulRunTimeCounter +=
++                                ulSampleTime - ulSwitchedIn;
++                            if( pxTaskStatusArray[ uxIndex ].ulRunTimeCounter <
++                                ulBefore )
++                            {
++                                *pxCounterValid = pdFALSE;
++                            }
++                        }
++                    }
++                }
++                *puxTaskCount = uxTask;
++                *pulSampleTime = ulSampleTime;
++                xResult = pdTRUE;
++            }
++        }
++        ( void ) prvEXIT_CRITICAL_OR_RESUME_ALL( &xKernelLock );
++
++        return xResult;
++    }
++
++#endif

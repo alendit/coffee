@@ -1,0 +1,58 @@
+diff --git a/components/fatfs/CMakeLists.txt b/components/fatfs/CMakeLists.txt
+index 3e82d3e..9bcac40 100644
+--- a/components/fatfs/CMakeLists.txt
++++ b/components/fatfs/CMakeLists.txt
+@@ -23,3 +23,53 @@ idf_component_register(SRCS ${srcs}
+                        REQUIRES ${requires}
+                        PRIV_REQUIRES ${priv_requires}
+                       )
++
++# UIFlow's MicroPython build includes oofatfs in libmain.a. Keep this native
++# IDF FatFS instance independent when esp_vfs_fat pulls its implementation.
++target_compile_definitions(${COMPONENT_LIB} PRIVATE
++    VolToPart=coffee_idf_VolToPart
++    f_chmod=coffee_idf_f_chmod
++    f_close=coffee_idf_f_close
++    f_closedir=coffee_idf_f_closedir
++    f_expand=coffee_idf_f_expand
++    f_fdisk=coffee_idf_f_fdisk
++    f_getfree=coffee_idf_f_getfree
++    f_lseek=coffee_idf_f_lseek
++    f_mkdir=coffee_idf_f_mkdir
++    f_mkfs=coffee_idf_f_mkfs
++    f_mount=coffee_idf_f_mount
++    f_open=coffee_idf_f_open
++    f_opendir=coffee_idf_f_opendir
++    f_read=coffee_idf_f_read
++    f_readdir=coffee_idf_f_readdir
++    f_rename=coffee_idf_f_rename
++    f_stat=coffee_idf_f_stat
++    f_sync=coffee_idf_f_sync
++    f_truncate=coffee_idf_f_truncate
++    f_unlink=coffee_idf_f_unlink
++    f_utime=coffee_idf_f_utime
++    f_write=coffee_idf_f_write
++    ff_disk_initialize=coffee_idf_ff_disk_initialize
++    ff_disk_ioctl=coffee_idf_ff_disk_ioctl
++    ff_disk_read=coffee_idf_ff_disk_read
++    ff_disk_status=coffee_idf_ff_disk_status
++    ff_disk_write=coffee_idf_ff_disk_write
++    ff_diskio_clear_pdrv_wl=coffee_idf_ff_diskio_clear_pdrv_wl
++    ff_diskio_get_drive=coffee_idf_ff_diskio_get_drive
++    ff_diskio_get_pdrv_card=coffee_idf_ff_diskio_get_pdrv_card
++    ff_diskio_get_pdrv_raw=coffee_idf_ff_diskio_get_pdrv_raw
++    ff_diskio_get_pdrv_wl=coffee_idf_ff_diskio_get_pdrv_wl
++    ff_diskio_register=coffee_idf_ff_diskio_register
++    ff_diskio_register_raw_partition=coffee_idf_ff_diskio_register_raw_partition
++    ff_diskio_register_sdmmc=coffee_idf_ff_diskio_register_sdmmc
++    ff_diskio_register_wl_partition=coffee_idf_ff_diskio_register_wl_partition
++    ff_memalloc=coffee_idf_ff_memalloc
++    ff_memfree=coffee_idf_ff_memfree
++    ff_mutex_create=coffee_idf_ff_mutex_create
++    ff_mutex_delete=coffee_idf_ff_mutex_delete
++    ff_mutex_give=coffee_idf_ff_mutex_give
++    ff_mutex_take=coffee_idf_ff_mutex_take
++    ff_sdmmc_set_disk_status_check=coffee_idf_ff_sdmmc_set_disk_status_check
++    ff_wl_handles=coffee_idf_ff_wl_handles
++    get_fattime=coffee_idf_get_fattime
++)

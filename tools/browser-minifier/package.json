@@ -1,0 +1,10 @@
+{
+  "name": "coffee-browser-minifier",
+  "version": "1.0.0",
+  "private": true,
+  "devDependencies": {
+    "acorn": "8.19.0",
+    "esbuild": "0.28.2",
+    "terser": "5.51.2"
+  }
+}

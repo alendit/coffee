@@ -1,0 +1,36 @@
+diff --git a/components/newlib/src/abort.c b/components/newlib/src/abort.c
+--- a/components/newlib/src/abort.c
++++ b/components/newlib/src/abort.c
+@@ -12,0 +13,3 @@
++
++extern void coffee_panic_record_abort_context(uint32_t, uint32_t,
++                                               const char *, uint32_t);
+@@ -27,2 +30,5 @@
+-    itoa((uint32_t)(__builtin_return_address(0) - 3), addr_buf, 16);
+-    itoa(esp_cpu_get_core_id(), core_buf, 10);
++    const uint32_t caller_pc =
++        (uint32_t)(__builtin_return_address(0) - 3);
++    const uint32_t core_id = (uint32_t)esp_cpu_get_core_id();
++    itoa(caller_pc, addr_buf, 16);
++    itoa(core_id, core_buf, 10);
+@@ -37,0 +44,1 @@
++    coffee_panic_record_abort_context(core_id, caller_pc, buf, 1U);
+diff --git a/components/esp_system/port/esp_system_chip.c b/components/esp_system/port/esp_system_chip.c
+--- a/components/esp_system/port/esp_system_chip.c
++++ b/components/esp_system/port/esp_system_chip.c
+@@ -20,0 +21,2 @@
++extern void coffee_panic_record_abort_context(uint32_t, uint32_t,
++                                               const char *, uint32_t);
+@@ -85,4 +87,8 @@
+-void __attribute__((noreturn)) esp_system_abort(const char *details)
+-{
+-    panic_abort(details);
+-}
++void __attribute__((noreturn)) esp_system_abort(const char *details)
++{
++    const uint32_t caller_pc =
++        (uint32_t)(__builtin_return_address(0) - 3);
++    coffee_panic_record_abort_context(
++        (uint32_t)esp_cpu_get_core_id(), caller_pc, details, 0U);
++    panic_abort(details);
++}

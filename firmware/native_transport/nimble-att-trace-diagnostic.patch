@@ -1,0 +1,126 @@
+diff --git a/ble_att.c b/ble_att.c
+index 27f2ed3..15f9ce8 100644
+--- a/ble_att.c
++++ b/ble_att.c
+@@ -27,0 +28,9 @@ extern void coffee_ble_diag_att_dispatch(uint16_t conn_handle, uint8_t opcode)
++extern uint64_t coffee_ble_diag_att_trace_rx(uint16_t conn_handle,
++                                             uint16_t cid,
++                                             const struct os_mbuf *mbuf)
++    __attribute__((weak));
++extern uint64_t coffee_ble_diag_att_trace_rx_fault(uint16_t conn_handle,
++                                                   uint16_t cid, int result)
++    __attribute__((weak));
++extern void coffee_ble_diag_att_trace_complete(uint64_t cookie, int result)
++    __attribute__((weak));
+@@ -584 +593,2 @@ static int
+-ble_att_rx_extended(uint16_t conn_handle, uint16_t cid, struct os_mbuf **om)
++ble_att_rx_extended_impl(uint16_t conn_handle, uint16_t cid,
++                         struct os_mbuf **om)
+@@ -629,0 +640,20 @@ ble_att_rx_extended(uint16_t conn_handle, uint16_t cid, struct os_mbuf **om)
++static int
++ble_att_rx_extended(uint16_t conn_handle, uint16_t cid, struct os_mbuf **om)
++{
++    uint64_t trace_cookie = 0;
++    int rc;
++
++#if defined(COFFEE_BLE_ATT_RX_DIAG)
++    if (coffee_ble_diag_att_trace_rx != NULL) {
++        trace_cookie = coffee_ble_diag_att_trace_rx(conn_handle, cid, *om);
++    }
++#endif
++    rc = ble_att_rx_extended_impl(conn_handle, cid, om);
++#if defined(COFFEE_BLE_ATT_RX_DIAG)
++    if (trace_cookie != 0 && coffee_ble_diag_att_trace_complete != NULL) {
++        coffee_ble_diag_att_trace_complete(trace_cookie, rc);
++    }
++#endif
++    return rc;
++}
++
+@@ -636,0 +667,7 @@ ble_att_rx(struct ble_l2cap_chan *chan, struct os_mbuf **om)
++#if defined(COFFEE_BLE_ATT_RX_DIAG)
++        if (chan != NULL && coffee_ble_diag_att_trace_rx_fault != NULL) {
++            uint16_t failed_conn_handle = ble_l2cap_get_conn_handle(chan);
++            coffee_ble_diag_att_trace_rx_fault(failed_conn_handle,
++                                                chan->scid, BLE_HS_EINVAL);
++        }
++#endif
+@@ -641,0 +679,6 @@ ble_att_rx(struct ble_l2cap_chan *chan, struct os_mbuf **om)
++#if defined(COFFEE_BLE_ATT_RX_DIAG)
++        if (coffee_ble_diag_att_trace_rx_fault != NULL) {
++            coffee_ble_diag_att_trace_rx_fault(conn_handle, chan->scid,
++                                                BLE_HS_ENOTCONN);
++        }
++#endif
+diff --git a/ble_att_cmd.c b/ble_att_cmd.c
+index ef764a8..3663449 100644
+--- a/ble_att_cmd.c
++++ b/ble_att_cmd.c
+@@ -27,0 +28,9 @@
++#if defined(COFFEE_BLE_ATT_RX_DIAG)
++extern uint64_t coffee_ble_diag_att_trace_tx(uint16_t conn_handle,
++                                             uint16_t cid,
++                                             const struct os_mbuf *mbuf)
++    __attribute__((weak));
++extern void coffee_ble_diag_att_trace_complete(uint64_t cookie, int result)
++    __attribute__((weak));
++#endif
++
+@@ -72,0 +82 @@ ble_att_tx_with_conn(struct ble_hs_conn *conn, struct ble_l2cap_chan *chan, stru
++    uint64_t trace_cookie = 0;
+@@ -102,0 +113,6 @@ ble_att_tx_with_conn(struct ble_hs_conn *conn, struct ble_l2cap_chan *chan, stru
++#if defined(COFFEE_BLE_ATT_RX_DIAG)
++    if (coffee_ble_diag_att_trace_tx != NULL) {
++        trace_cookie = coffee_ble_diag_att_trace_tx(
++            conn->bhc_handle, chan->scid, txom);
++    }
++#endif
+@@ -104,0 +121,5 @@ ble_att_tx_with_conn(struct ble_hs_conn *conn, struct ble_l2cap_chan *chan, stru
++#if defined(COFFEE_BLE_ATT_RX_DIAG)
++    if (trace_cookie != 0 && coffee_ble_diag_att_trace_complete != NULL) {
++        coffee_ble_diag_att_trace_complete(trace_cookie, rc);
++    }
++#endif
+diff --git a/ble_gattc.c b/ble_gattc.c
+index 68d9fbf..1b33424 100644
+--- a/ble_gattc.c
++++ b/ble_gattc.c
+@@ -68,0 +69,8 @@
++#if defined(COFFEE_BLE_ATT_RX_DIAG)
++extern int coffee_ble_diag_gattc_terminate(uint16_t conn_handle,
++                                           uint16_t cid, uint8_t opcode,
++                                           int timeout_status,
++                                           uint8_t requested_reason)
++    __attribute__((weak));
++#endif
++
+@@ -1482,0 +1491,9 @@ ble_gattc_timer(void)
++#if defined(COFFEE_BLE_ATT_RX_DIAG)
++        if (coffee_ble_diag_gattc_terminate != NULL) {
++            coffee_ble_diag_gattc_terminate(proc->conn_handle, proc->cid,
++                proc->op, BLE_HS_ETIMEOUT, BLE_ERR_REM_USER_CONN_TERM);
++        } else {
++            ble_gap_terminate(proc->conn_handle,
++                              BLE_ERR_REM_USER_CONN_TERM);
++        }
++#else
+@@ -1483,0 +1501 @@ ble_gattc_timer(void)
++#endif
+diff --git a/ble_gap.c b/ble_gap.c
+--- a/ble_gap.c
++++ b/ble_gap.c
+@@ -59,0 +60,6 @@
++#if defined(COFFEE_BLE_ATT_RX_DIAG)
++#include <stdint.h>
++extern void coffee_ble_diag_att_trace_connection_birth(
++    uint16_t conn_handle, uint32_t generation) __attribute__((weak));
++#endif
++
+@@ -3395,0 +3402,7 @@
++#if defined(COFFEE_BLE_ATT_RX_DIAG)
++    if (evt->role == BLE_HCI_LE_CONN_COMPLETE_ROLE_MASTER &&
++        coffee_ble_diag_att_trace_connection_birth != NULL) {
++        coffee_ble_diag_att_trace_connection_birth(conn->bhc_handle,
++            (uint32_t)(uintptr_t)conn->bhc_cb_arg);
++    }
++#endif

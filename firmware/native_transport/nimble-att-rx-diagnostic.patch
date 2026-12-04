@@ -1,0 +1,43 @@
+diff --git a/ble_att_svr.c b/ble_att_svr.c
+index 0fdf7cb..0000000 100644
+--- a/ble_att_svr.c
++++ b/ble_att_svr.c
+@@ -18,6 +18,15 @@
+ #include "ble_hs_priv.h"
+ #include "esp_nimble_mem.h"
+ 
++#if defined(COFFEE_BLE_ATT_RX_DIAG)
++extern void coffee_ble_diag_att_notify_rx(uint16_t conn_handle,
++                                          uint16_t attr_handle)
++    __attribute__((weak));
++extern void coffee_ble_diag_att_notify_pullup_failed(uint16_t conn_handle,
++                                                     int result)
++    __attribute__((weak));
++#endif
++
+ #if NIMBLE_BLE_CONNECT
+ #if MYNEWT_VAL(BLE_GATTS)
+ 
+@@ -3096,4 +3105,9 @@ ble_att_svr_rx_notify(uint16_t conn_handle, uint16_t cid, struct os_mbuf **rxom)
+     rc = ble_att_svr_pullup_req_base(rxom, sizeof(*req), NULL);
+     if (rc != 0) {
++#if defined(COFFEE_BLE_ATT_RX_DIAG)
++        if (coffee_ble_diag_att_notify_pullup_failed != NULL) {
++            coffee_ble_diag_att_notify_pullup_failed(conn_handle, rc);
++        }
++#endif
+         return BLE_HS_ENOMEM;
+     }
+@@ -3100,6 +3114,12 @@ ble_att_svr_rx_notify(uint16_t conn_handle, uint16_t cid, struct os_mbuf **rxom)
+ 
+     handle = le16toh(req->banq_handle);
+ 
++#if defined(COFFEE_BLE_ATT_RX_DIAG)
++    if (coffee_ble_diag_att_notify_rx != NULL) {
++        coffee_ble_diag_att_notify_rx(conn_handle, handle);
++    }
++#endif
++
+     if (handle == 0) {
+         return BLE_HS_EBADDATA;
+     }

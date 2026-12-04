@@ -1,0 +1,11 @@
+diff --git a/py/compile.c b/py/compile.c
+--- a/py/compile.c
++++ b/py/compile.c
+@@ -40,0 +41 @@
++#include "py/cstack.h"
+@@ -2805,0 +2807 @@
++    mp_cstack_check();
+@@ -2954,0 +2957 @@
++    mp_cstack_check();
+@@ -3038,0 +3042 @@
++    mp_cstack_check();

@@ -1,0 +1,168 @@
+{
+  "schema_version": 1,
+  "frames": [
+    {
+      "name": "lcc_command",
+      "direction": "lcc_to_gicar",
+      "length": 5,
+      "header": "0x80",
+      "checksum_start": 0,
+      "checksum_end": 3,
+      "checksum_offset": 4,
+      "checksum_mask": "0x7f",
+      "hold_us": 5000,
+      "editable_mask": ["0x00", "0x7f", "0x7f", "0x7f", "0x00"],
+      "valid_mask": ["0xff", "0x7f", "0x7f", "0x7f", "0x7f"],
+      "evidence": "confirmed",
+      "source": "docs/protocol-mapping.md#framing"
+    },
+    {
+      "name": "gicar_reply",
+      "direction": "gicar_to_lcc",
+      "length": 18,
+      "header": "0x81",
+      "checksum_start": 0,
+      "checksum_end": 16,
+      "checksum_offset": 17,
+      "checksum_mask": "0x7f",
+      "hold_us": 25000,
+      "editable_mask": [
+        "0x00", "0x7f", "0x7f", "0x7f", "0x7f", "0x7f", "0x7f",
+        "0x7f", "0x7f", "0x7f", "0x7f", "0x7f", "0x7f", "0x7f",
+        "0x7f", "0x7f", "0x7f", "0x00"
+      ],
+      "valid_mask": [
+        "0xff", "0xff", "0xff", "0xff", "0xff", "0xff", "0xff",
+        "0xff", "0xff", "0xff", "0xff", "0xff", "0xff", "0xff",
+        "0xff", "0xff", "0xff", "0x7f"
+      ],
+      "evidence": "confirmed",
+      "source": "docs/protocol-mapping.md#framing"
+    }
+  ],
+  "signals": [
+    {
+      "name": "manometer_light",
+      "frame": "lcc_command",
+      "direction": "lcc_to_gicar",
+      "offset": 1,
+      "mask": "0x01",
+      "shift": 0,
+      "encoding": "boolean",
+      "evidence": "inferred",
+      "source": "docs/protocol-mapping.md#lcc-to-gicar"
+    },
+    {
+      "name": "top_brew_led",
+      "frame": "lcc_command",
+      "direction": "lcc_to_gicar",
+      "offset": 2,
+      "mask": "0x01",
+      "shift": 0,
+      "encoding": "boolean",
+      "evidence": "confirmed",
+      "source": "docs/protocol-mapping.md#lcc-to-gicar"
+    },
+    {
+      "name": "bottom_hot_water_led",
+      "frame": "lcc_command",
+      "direction": "lcc_to_gicar",
+      "offset": 2,
+      "mask": "0x02",
+      "shift": 1,
+      "encoding": "boolean",
+      "evidence": "confirmed",
+      "source": "docs/protocol-mapping.md#lcc-to-gicar"
+    },
+    {
+      "name": "middle_steam_led",
+      "frame": "lcc_command",
+      "direction": "lcc_to_gicar",
+      "offset": 2,
+      "mask": "0x04",
+      "shift": 2,
+      "encoding": "boolean",
+      "evidence": "confirmed",
+      "source": "docs/protocol-mapping.md#lcc-to-gicar"
+    },
+    {
+      "name": "light_group",
+      "frame": "lcc_command",
+      "direction": "lcc_to_gicar",
+      "offset": 2,
+      "mask": "0x07",
+      "shift": 0,
+      "encoding": "unsigned",
+      "minimum": 0,
+      "maximum": 7,
+      "evidence": "confirmed",
+      "source": "docs/protocol-mapping.md#lcc-to-gicar"
+    },
+    {
+      "name": "heater_request",
+      "frame": "lcc_command",
+      "direction": "lcc_to_gicar",
+      "offset": 2,
+      "mask": "0x08",
+      "shift": 3,
+      "encoding": "boolean",
+      "evidence": "inferred",
+      "source": "docs/protocol-mapping.md#lcc-to-gicar"
+    },
+    {
+      "name": "brew_path_pump",
+      "frame": "lcc_command",
+      "direction": "lcc_to_gicar",
+      "offset": 2,
+      "mask": "0x10",
+      "shift": 4,
+      "encoding": "boolean",
+      "evidence": "confirmed",
+      "source": "docs/protocol-mapping.md#lcc-to-gicar"
+    },
+    {
+      "name": "brew_path_valve",
+      "frame": "lcc_command",
+      "direction": "lcc_to_gicar",
+      "offset": 2,
+      "mask": "0x20",
+      "shift": 5,
+      "encoding": "boolean",
+      "evidence": "confirmed",
+      "source": "docs/protocol-mapping.md#lcc-to-gicar"
+    },
+    {
+      "name": "brew_button",
+      "frame": "gicar_reply",
+      "direction": "gicar_to_lcc",
+      "offset": 1,
+      "mask": "0x08",
+      "shift": 3,
+      "encoding": "boolean",
+      "evidence": "observed",
+      "source": "docs/protocol-mapping.md#gicar-to-lcc"
+    },
+    {
+      "name": "steam_button",
+      "frame": "gicar_reply",
+      "direction": "gicar_to_lcc",
+      "offset": 1,
+      "mask": "0x10",
+      "shift": 4,
+      "encoding": "boolean",
+      "evidence": "observed",
+      "source": "docs/protocol-mapping.md#gicar-to-lcc"
+    },
+    {
+      "name": "hot_water_button",
+      "frame": "gicar_reply",
+      "direction": "gicar_to_lcc",
+      "offset": 1,
+      "mask": "0x20",
+      "shift": 5,
+      "encoding": "boolean",
+      "evidence": "inferred",
+      "source": "docs/protocol-mapping.md#gicar-to-lcc"
+    }
+  ]
+}

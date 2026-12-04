@@ -1,0 +1,805 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#f6f2e9">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Victoria">
+  <title>Victoria controller</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon-180.png">
+  <link rel="stylesheet" href="style.css?v=29">
+  <script defer src="uPlot.iife.min.js?v=1.6.32"></script>
+  <script defer src="app.js?v=43"></script>
+</head>
+<body>
+  <header class="page-header">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M7 13h16v8a6 6 0 0 1-6 6h-4a6 6 0 0 1-6-6Zm16 1h2a4 4 0 0 1 0 8h-2M5 28h22M12 4v4m6-4v4"/></svg></span>
+      <div><h1 id="monitor-title">Victoria</h1><p class="header-detail">CoreS3 controller <span id="firmware-version"></span></p></div>
+    </div>
+    <div class="header-status-group">
+      <div class="header-indicators" aria-label="Machine connections">
+        <span id="header-wifi" class="header-indicator" data-state="unknown" aria-label="Wi-Fi unavailable" title="Wi-Fi unavailable">
+          <svg viewBox="0 0 20 16" aria-hidden="true"><path d="M1 5a14 14 0 0 1 18 0M4 8a9 9 0 0 1 12 0m-9 3a4 4 0 0 1 6 0m-3 3h.01"/></svg><span>Wi-Fi</span>
+        </span>
+        <span id="header-bluetooth" class="header-indicator" data-state="unknown" aria-label="Bluetooth unavailable" title="Bluetooth unavailable">
+          <svg viewBox="0 0 14 20" aria-hidden="true"><path d="M7 1v18l5-5-10-8m0 8L12 4 7 1"/></svg><span>BT</span>
+        </span>
+        <span id="header-pressure" class="header-indicator" data-state="stale" aria-label="Pressure unavailable" title="Pressure unavailable">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 16a7 7 0 1 1 14 0M10 12l3-4M5 16h10M10 2v2"/></svg><span>Pressure</span>
+        </span>
+        <span id="header-pump" class="header-indicator" data-state="disconnected" aria-label="Pump disconnected" title="Pump disconnected">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 6h11v9H2zM13 9h4v4h-4M4 15v2m7-2v2M1 9h1"/></svg><span>Pump</span>
+        </span>
+      </div>
+      <p id="connection-status" class="status" role="status">Not connected</p>
+    </div>
+  </header>
+
+  <main>
+    <nav class="view-switcher" aria-label="Controller views">
+      <button id="show-monitor" type="button" aria-pressed="true"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 10h4l2-6 4 12 2-6h4"/></svg>Monitor</button>
+      <button id="show-recipes" type="button" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3h12v14H4zM7 7h6M7 10h6M7 13h4"/></svg>Recipes</button>
+      <button id="show-settings" type="button" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/><circle cx="7" cy="5" r="2"/><circle cx="13" cy="10" r="2"/><circle cx="8" cy="15" r="2"/></svg>Settings</button>
+      <button id="show-shots" type="button" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3h10v15H5zM8 1v4m4-4v4M8 8h4m-4 4h4"/></svg>Shot history</button>
+      <button id="show-control" type="button" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 2v16m5-16v16m5-16v16M3 7h4m1 6h4m1-8h4"/></svg>Direct control</button>
+    </nav>
+    <div id="monitor-view" class="view-panel">
+    <section id="task-view-panel" class="panel task-view-panel" aria-label="Machine task">
+      <div id="task-cleaning-banner" class="task-cleaning-indicator" role="status" hidden>
+        <svg viewBox="0 0 16 20" aria-hidden="true"><path d="M8 1 3 8a7 7 0 1 0 10 0L8 1Z"/></svg>
+        <span>Cleaning</span><strong id="task-cleaning-banner-flushes">Flushes 0</strong>
+      </div>
+      <div id="task-standby-view" class="task-standby" hidden>
+        <span id="task-standby-label">standby</span>
+        <button id="task-wake" type="button" class="task-center" aria-label="Wake espresso machine">●</button>
+      </div>
+      <div id="task-ready-view" hidden>
+        <div class="task-ready-main">
+          <div class="task-ready-temperature">
+            <strong id="task-temperature">—</strong>
+            <span id="task-task-steam" class="steam-indicator" role="img" aria-label="Steam mode active" hidden><svg viewBox="0 0 14 18" aria-hidden="true"><path d="M2 9 4 6 2 3 4 0M7 9 9 6 7 3 9 0M12 9 14 6 12 3 14 0M0 11h13M1 12l2 5h7l2-5m0 1h2v3l-3 1"/></svg></span>
+          </div>
+          <div id="task-ready-target-controls" class="task-ready-target-controls">
+            <span id="task-ready-target" data-label="Target">— °C</span>
+            <label id="task-temperature-override-label" class="settings-enable">
+              <input id="task-temperature-override" type="checkbox"><span>Temp override</span>
+            </label>
+          </div>
+        </div>
+        <div id="task-recipe-name-row" class="task-recipe-name-row">
+          <svg class="task-recipe-list-icon" viewBox="0 0 18 18" aria-hidden="true">
+            <path d="M2 4h2m2 0h8M2 9h2m2 0h8M2 14h2m2 0h8"/>
+          </svg>
+          <strong id="task-recipe-name">—</strong>
+        </div>
+        <div id="task-recipe-specs" class="task-recipe-specs" aria-label="Selected recipe">
+          <span id="task-dose" data-label="Dose">— g</span><span id="task-output" data-label="Out">— g</span>
+          <span id="task-duration" data-label="Time">— s</span><span id="task-recipe-temperature" data-label="Temp">— °C</span>
+          <span id="task-recipe-pump-strength" data-label="Pump">— %</span>
+          <span id="task-recipe-preinfusion" data-label="Preinfusion">Off</span>
+        </div>
+        <div id="task-steam-details" class="task-recipe-specs task-steam-details" hidden>
+          <span id="task-steam-target" data-label="Steam target">— °C</span>
+          <span id="task-steam-heater" data-label="Heater">— %</span>
+          <span id="task-steam-control" data-label="Temp override">—</span>
+        </div>
+        <span id="task-ready-check" class="task-ready-check" role="status" hidden></span>
+        <div id="task-ready-controls" class="task-controls">
+          <button id="task-open-history" type="button" class="secondary task-arrow" aria-label="Open shot history">←</button>
+          <button id="task-up-ready" type="button" class="secondary task-arrow" aria-label="Previous recipe">↑</button>
+          <button id="task-center-ready" type="button" class="task-center" aria-label="Return to ready">●</button>
+          <button id="task-down-ready" type="button" class="secondary task-arrow" aria-label="Next recipe">↓</button>
+          <button id="task-open-recipes" type="button" class="secondary task-arrow" aria-label="Open recipes">→</button>
+        </div>
+        <label id="task-stop-label" class="settings-enable task-stop"><input id="scale-output-stop-enabled" type="checkbox" disabled>
+          <span>Stop at recipe output · <strong id="task-stop-target">—</strong></span></label>
+        <div class="task-stop-settings">
+          <label>Runout (g) <input id="scale-output-stop-runout" type="number" min="0" max="10" step="0.1" value="0" required disabled></label>
+          <label>Delay (ms) <input id="scale-output-stop-delay" type="number" min="0" max="5000" step="50" value="500" required disabled></label>
+          <span id="scale-output-stop-persistence" class="muted">Loading saved settings…</span>
+        </div>
+        <p id="scale-output-stop-status" class="muted" role="status"></p>
+      </div>
+      <section id="target-flow-panel" class="task-target-flow" aria-label="Target flow control" hidden>
+        <label id="target-flow-label" class="settings-enable task-stop">
+          <input id="target-flow-task-enabled" type="checkbox" disabled>
+          <span>Track recipe flow · <strong id="target-flow-recipe-target">—</strong> g/s</span>
+        </label>
+        <p id="target-flow-status" class="muted" role="status">Connect to load target-flow settings.</p>
+      </section>
+      <div id="task-chart-view" hidden>
+        <div id="task-chart-heading" class="task-chart-heading"><strong id="task-chart-recipe">—</strong><span id="task-chart-shot-state"></span><time id="task-chart-timestamp" class="task-chart-timestamp" hidden>—</time></div>
+        <p id="task-chart-legend" class="chart-legend"><span id="task-temperature-legend" class="legend-temperature">Temperature · °C</span><span id="task-heat-legend" class="legend-heater">Heat demand · %</span><span id="task-flow-legend" class="legend-flow">Flow · g/s</span><span id="task-pump-legend" class="legend-pump">Pump request · %</span><span id="task-pressure-legend" class="legend-pressure">Pressure · 0–12 bar</span></p>
+        <div id="live-chart" class="time-chart task-time-chart" role="img" aria-label="Temperature, heat demand, pump request, scale-reported flow and pressure across recipe target time"></div>
+        <p id="task-chart-phases" class="shot-phases" aria-label="Shot phases" hidden></p>
+        <div id="task-metrics" class="task-metrics"><span id="task-total-duration" data-label="Total">—</span><span id="task-coffee-duration" data-label="Coffee">—</span><span id="task-average-flow" data-label="Avg flow">—</span><div id="task-live-metrics" class="task-live-metrics" hidden><span id="task-pump-request" class="legend-pump" data-label="Pump">—</span><span id="task-pressure" class="legend-pressure" data-label="Press">—</span></div></div>
+        <div id="task-chart-controls" class="task-controls">
+          <button id="task-up-chart" type="button" class="secondary task-arrow" aria-label="Previous shot or recipe">↑</button>
+          <button id="task-center-chart" type="button" class="task-center" aria-label="Return to ready">●</button>
+          <button id="task-down-chart" type="button" class="secondary task-arrow" aria-label="Next shot or recipe">↓</button>
+        </div>
+      </div>
+      <fieldset id="task-graph-series-controls" class="graph-series-controls">
+        <legend>Graph lines</legend>
+        <label><input id="graph-temperature" type="checkbox" checked>Temperature</label>
+        <label><input id="graph-heat" type="checkbox" checked>Heat</label>
+        <label><input id="graph-pump" type="checkbox" checked>Pump request</label>
+        <label><input id="graph-flow" type="checkbox" checked>Flow</label>
+        <label><input id="graph-pressure" type="checkbox" checked>Pressure</label>
+        <small id="graph-series-status" class="muted" role="status">Connect to load saved graph lines.</small>
+      </fieldset>
+      <div id="task-pump-strength-panel" class="task-pump-strength" hidden>
+        <div class="task-pump-strength-heading">
+          <strong id="task-pump-strength-scope">Current dimmer</strong>
+          <span id="task-pump-strength-recipe">Recipe —%</span>
+        </div>
+        <label for="task-pump-strength-slider">Dimmer target
+          <output id="task-pump-strength-value" for="task-pump-strength-slider">100%</output>
+        </label>
+        <input id="task-pump-strength-slider" type="range" min="0" max="100" step="1" value="100"
+          aria-label="Pump dimmer target percent">
+        <div class="task-pump-strength-footer">
+          <output id="task-pump-strength-status" class="muted" role="status"></output>
+          <button id="task-pump-strength-use-recipe" type="button" class="secondary">Reset to 100%</button>
+        </div>
+      </div>
+      <p id="task-action-status" class="muted" role="status" aria-live="polite" hidden></p>
+    </section>
+    <section class="summary-grid" aria-label="Live machine state" hidden>
+      <article class="panel metric"><span>Temperature</span><div class="temperature-readout"><strong id="live-temperature">—</strong><span id="steam-indicator" class="steam-indicator" role="img" aria-label="Steam mode active" hidden><svg viewBox="0 0 14 18" aria-hidden="true"><path d="M2 9 4 6 2 3 4 0M7 9 9 6 7 3 9 0M12 9 14 6 12 3 14 0M0 11h13M1 12l2 5h7l2-5m0 1h2v3l-3 1"/></svg></span><span id="live-cleaning-indicator" class="cleaning-indicator" role="status" hidden><svg viewBox="0 0 16 20" aria-hidden="true"><path d="M8 1 3 8a7 7 0 1 0 10 0L8 1Z"/></svg><span id="live-cleaning-flushes">Flushes 0</span></span></div><small id="temperature-age">Waiting for fresh machine data</small><small id="mode-source">Brew · assumed</small></article>
+      <article class="panel metric"><span>Original heater request</span><strong id="heater-percent">—</strong><small>5-second moving average</small></article>
+      <article class="panel metric"><span>Machine timer</span><strong id="machine-timer">—</strong><small id="machine-state">Power state</small></article>
+      <article class="panel metric"><span>Machine link</span><strong id="transport-state">—</strong><small id="transport-detail">Machine controls</small></article>
+    </section>
+
+    </div>
+    <section id="shots-view" class="view-panel" aria-label="Stored shot history" hidden>
+      <div class="shot-history-subviews" role="tablist" aria-label="Shot history view">
+        <button id="show-shot-history" type="button" aria-pressed="true">History</button>
+        <button id="show-shot-statistics" type="button" aria-pressed="false">Statistics</button>
+      </div>
+      <section id="shot-history-pane" class="panel">
+        <div class="section-title"><h2>Shot history</h2>
+          <button id="refresh-shots" type="button" class="secondary">Refresh shots</button></div>
+        <p id="shots-status" class="muted" role="status"></p>
+        <div class="shot-filters">
+        <details id="shots-date-filter" class="shots-date-filter">
+          <summary><span id="shots-date-label">Last 7 days</span><span aria-hidden="true"> ▾</span></summary>
+          <div class="shots-date-calendar">
+            <div class="shot-date-inputs">
+              <label for="shots-date-from">From<input id="shots-date-from" type="date"></label>
+              <label for="shots-date-to">Through<input id="shots-date-to" type="date"></label>
+            </div>
+            <div class="shot-calendar-heading">
+              <button id="shots-month-previous" type="button" class="secondary" aria-label="Previous month">‹</button>
+              <strong id="shots-calendar-month" aria-live="polite"></strong>
+              <button id="shots-month-next" type="button" class="secondary" aria-label="Next month">›</button>
+            </div>
+            <div class="shot-calendar-weekdays" aria-hidden="true"><span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span><span>Su</span></div>
+            <div id="shots-calendar-days" class="shot-calendar-days" role="group" aria-label="Choose date range"></div>
+            <p id="shots-date-error" class="muted" role="status" hidden></p>
+            <div class="shot-date-actions">
+              <button id="shots-last-seven-days" type="button" class="secondary">Last 7 days</button>
+              <button id="apply-shots-dates" type="button">Apply</button>
+            </div>
+          </div>
+        </details>
+        <label class="compare-option shot-valid-option"><input id="shots-valid-only" type="checkbox" checked>Valid only <span class="muted">(at least 10 s)</span></label>
+        </div>
+        <div class="shot-pickers">
+          <label for="shot-picker">Selected shot · newest first<select id="shot-picker" disabled><option value="">Load shots to choose</option></select></label>
+          <button id="load-more-shots" type="button" class="secondary" disabled>Load more shots</button>
+        </div>
+        <div class="shot-heading-row">
+          <h3 id="stored-shot-detail" class="shot-heading">No stored shot selected.</h3>
+          <button id="share-shot" type="button" class="secondary" aria-label="Share shot" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-4 4 4-4 4 4M5 12v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8"/></svg>Share</button>
+        </div>
+        <p id="shot-share-status" class="muted" role="status" hidden></p>
+        <details id="shot-review" class="shot-review" hidden>
+          <summary>Tasting review <span id="shot-review-summary"></span></summary>
+          <fieldset id="shot-review-fields" disabled aria-label="Tasting review">
+            <div class="shot-review-scores" id="review-scores"></div>
+            <div id="review-modifier" class="review-modifier" role="group" aria-labelledby="review-modifier-title" hidden>
+              <div id="review-modifier-title" class="modifier-heading">Modifier</div>
+              <div class="modifier-options">
+                <button type="button" id="modifier-cappuccino" aria-pressed="false">
+                  <svg viewBox="0 0 32 32" aria-hidden="true"><path class="modifier-wash" d="M4 14h20v3a10 10 0 0 1-20 0z"/><path d="M24 15h2a3 3 0 0 1 0 6h-3M3 28h23"/><ellipse cx="14" cy="14" rx="10" ry="3.5"/><path d="M10 14c0-2 3-2 4-.4 1-1.6 4-1.6 4 .4 0 1.3-4 2.6-4 2.6S10 15.3 10 14Z"/></svg>
+                  Cappuccino
+                </button>
+                <button type="button" id="modifier-americano" aria-pressed="false">
+                  <svg viewBox="0 0 32 32" aria-hidden="true"><path class="modifier-wash" d="M6 12h16v12a3 3 0 0 1-3 3H9a3 3 0 0 1-3-3z"/><path d="M22 14h2a4 4 0 0 1 0 8h-2M9 16h10M11 9c-3-3 2-3 0-6m6 6c-3-3 2-3 0-6"/></svg>
+                  Americano
+                </button>
+                <button type="button" id="modifier-milk" aria-pressed="false">
+                  <svg viewBox="0 0 32 32" aria-hidden="true"><path class="modifier-wash" d="M9 5h13v4l3 5v13H7V14l2-5z"/><path d="M9 9h13m-5 5 3-5 5 5M7 14h18m-8 0v13"/><path d="M13 21a1.8 1.8 0 0 1-3.6 0c0-1.2 1.8-3.3 1.8-3.3S13 19.8 13 21Z"/></svg>
+                  Milk
+                </button>
+                <button type="button" id="modifier-sugar" aria-pressed="false">
+                  <svg viewBox="0 0 32 32" aria-hidden="true"><path class="modifier-wash" d="m11 8 8-4 8 4v9l-8 4-8-4z"/><path d="m11 8 8 4 8-4m-8 4v9"/><path class="modifier-wash" d="m4 16 8-4 8 4v9l-8 4-8-4z"/><path d="m4 16 8 4 8-4m-8 4v9"/></svg>
+                  Sugar
+                </button>
+              </div>
+            </div>
+            <label>Notes<textarea id="review-notes" rows="3" maxlength="384"></textarea></label>
+            <button id="save-shot-review" type="button" disabled>Save review</button>
+          </fieldset>
+          <p id="shot-review-status" role="status" class="muted"></p>
+          <button id="reload-shot-review" type="button" class="secondary" hidden>Reload saved review</button>
+        </details>
+        <div class="inline-form shot-refresh-row"><button id="refresh-selected-shot" type="button" class="secondary" hidden>Refresh selected recording</button></div>
+        <div id="shot-loading" class="shot-loading" role="status" hidden>
+          <span class="shot-spinner" aria-hidden="true"></span>
+          <div><strong id="shot-loading-title">Loading shot</strong><p id="shot-loading-message">Preparing the full graph and statistics…</p></div>
+        </div>
+        <div id="stored-shot-body" hidden>
+          <div class="shot-stats" aria-label="Shot and scale statistics">
+            <article class="metric"><span>Duration</span><strong id="shot-duration">—</strong></article>
+            <article class="metric"><span>Temperature range</span><strong id="shot-temperature-range">—</strong></article>
+            <article class="metric"><span>Cup time</span><strong id="shot-cup-duration">—</strong><small id="shot-cup-onset">Cup onset unavailable</small><small id="shot-preinfusion-status"></small></article>
+            <article class="metric"><span id="shot-yield-label">Yield</span><strong id="shot-final-yield">—</strong></article>
+          </div>
+          <h3>Temperature and control</h3>
+          <fieldset id="stored-graph-series-controls" class="graph-series-controls">
+            <legend>Graph lines</legend>
+            <label><input id="stored-graph-temperature" type="checkbox" checked>Temperature</label>
+            <label><input id="stored-graph-heat" type="checkbox" checked>Heat</label>
+            <label><input id="stored-graph-pump" type="checkbox" checked>Pump request</label>
+            <label><input id="stored-graph-flow" type="checkbox" checked>Flow</label>
+            <label><input id="stored-graph-pressure" type="checkbox" checked>Pressure</label>
+            <small id="stored-graph-series-status" class="muted" role="status">Connect to load saved graph lines.</small>
+          </fieldset>
+          <p class="chart-legend"><span id="stored-shot-temperature-legend" class="legend-temperature">Temperature · °C left</span><span id="stored-shot-heat-legend" class="legend-heater">Heat request · 0–100% right</span><span id="stored-shot-pump-legend" class="legend-pump">Pump request · 0–100% right</span><span id="stored-shot-flow-legend" class="legend-flow">Reported flow · g/s right</span></p>
+          <div id="stored-shot-chart" class="time-chart" role="img" aria-label="Complete shot temperature, heat request, pump request and flow"></div>
+          <p id="stored-shot-phases" class="shot-phases" aria-label="Shot phases" hidden></p>
+          <output id="stored-shot-chart-value" class="muted" aria-live="off" hidden></output>
+          <section class="stored-extraction-chart"><h3>Scale, pump and pressure</h3>
+            <p class="chart-legend"><span class="legend-temperature">Weight · g left</span><span id="stored-scale-flow-legend" class="legend-flow">Flow · g/s right</span><span id="stored-scale-pump-legend" class="legend-pump">Pump request · 0–100% right</span><span id="stored-scale-pressure-legend" class="legend-pressure">Pressure · 0–12 bar left</span></p>
+            <div id="stored-scale-chart" class="time-chart" role="img" aria-label="Scale weight, flow, pump request and pressure aligned with the temperature chart"></div>
+            <p id="stored-scale-phases" class="shot-phases" aria-label="Shot phases" hidden></p>
+            <output id="stored-scale-value" class="muted" aria-live="off" hidden></output>
+          </section>
+        </div>
+        <p id="shot-notice" class="muted" role="status" hidden></p>
+        <button id="load-more-samples" type="button" class="secondary" hidden>Retry loading shot</button>
+        <details id="shot-technical-details" class="shot-technical-details" hidden>
+          <summary>Recording details</summary>
+          <dl id="shot-recording-details" class="shot-recording-details"></dl>
+          <p>Drip capture: <span id="shot-tail-status">—</span></p>
+          <p id="shot-scale-summary">Scale recording unavailable.</p>
+          <p id="shot-pressure-summary">No pressure samples were recorded for this shot.</p>
+          <p id="shot-scale-events-status"></p>
+          <p id="shot-samples-status"></p>
+        </details>
+        <label class="compare-option"><input id="enable-shot-comparison" type="checkbox">Compare with another shot</label>
+        <div id="compare-shot-controls" class="shot-pickers compare-shot-controls" hidden>
+          <label for="compare-shot-picker">Second shot<select id="compare-shot-picker" disabled><option value="">Choose a second shot</option></select></label>
+        </div>
+        <section id="shot-comparison" class="shot-comparison" hidden>
+          <h3>Elapsed-time comparison</h3>
+          <p id="comparison-metadata" class="muted" role="status"></p>
+          <div id="shot-comparison-charts" class="two-column">
+            <div><h4>Temperature · °C</h4><div id="shot-temperature-comparison" class="time-chart" role="img" aria-label="Shot temperature comparison aligned at each shot start"></div></div>
+            <div><h4>Requested heater percentage</h4><div id="shot-heater-comparison" class="time-chart" role="img" aria-label="Requested heater percentage comparison aligned at each shot start"></div></div>
+          </div>
+        </section>
+      </section>
+      <section id="shot-statistics-pane" class="panel shot-statistics-panel"
+               aria-label="Shot statistics" hidden>
+        <div class="section-title shot-statistics-heading">
+          <div><h2>Shot statistics</h2><p id="shot-statistics-as-of" class="muted"></p></div>
+          <label for="shot-statistics-recipe">Recipe
+            <select id="shot-statistics-recipe"><option value="all">All recipes</option></select>
+          </label>
+        </div>
+        <p id="shot-statistics-status" class="shot-statistics-status muted"
+           role="status" hidden></p>
+        <button id="shot-statistics-retry" type="button" class="secondary" hidden>
+          Retry statistics
+        </button>
+
+        <section class="shot-statistics-summary" aria-label="Completed shot totals">
+          <dl>
+            <div><dt>Today</dt><dd id="shot-statistics-today-count">—</dd>
+              <dd class="shot-statistics-dose" id="shot-statistics-today-dose">—</dd>
+              <small id="shot-statistics-today-coverage"></small></div>
+            <div><dt>This month</dt><dd id="shot-statistics-month-count">—</dd>
+              <dd class="shot-statistics-dose" id="shot-statistics-month-dose">—</dd>
+              <small id="shot-statistics-month-coverage"></small></div>
+          </dl>
+        </section>
+
+        <section class="shot-statistics-activity" aria-label="Shot activity">
+          <div class="shot-statistics-controls">
+            <label>Chart period
+              <select id="shot-statistics-period">
+                <option value="today">Today</option>
+                <option value="month" selected>This month</option>
+                <option value="seven">Last 7 days</option>
+                <option value="thirty">Last 30 days</option>
+                <option value="year">Last 12 months</option>
+              </select>
+            </label>
+            <label>Measure
+              <select id="shot-statistics-measure">
+                <option value="count">Shot count</option>
+                <option value="dose">Dry coffee (g)</option>
+                <option value="yield">Avg. measured cup yield (g)</option>
+              </select>
+            </label>
+            <div class="shot-statistics-group" role="group" aria-label="Group activity by">
+              <button id="shot-statistics-group-day" type="button" aria-pressed="false">Day</button>
+              <button id="shot-statistics-group-week" type="button" aria-pressed="true">Week</button>
+              <button id="shot-statistics-group-month" type="button" aria-pressed="false">Month</button>
+            </div>
+          </div>
+          <div class="shot-statistics-chart-frame">
+            <div class="shot-statistics-axis" aria-hidden="true">
+              <span id="shot-statistics-axis-top"></span>
+              <span id="shot-statistics-axis-mid"></span>
+              <span>0</span>
+            </div>
+            <div id="shot-statistics-chart" class="shot-statistics-chart"
+                 role="group" aria-label="Completed shots by period"></div>
+          </div>
+          <div id="shot-statistics-chart-pager" class="shot-statistics-pager" hidden>
+            <button id="shot-statistics-chart-previous" type="button"
+                    class="secondary" aria-label="Earlier chart periods">Earlier</button>
+            <span id="shot-statistics-chart-page"></span>
+            <button id="shot-statistics-chart-next" type="button"
+                    class="secondary" aria-label="Later chart periods">Later</button>
+          </div>
+        </section>
+
+        <section class="shot-statistics-table-panel" aria-labelledby="shot-statistics-table-title">
+          <div class="shot-statistics-table-heading">
+            <h3 id="shot-statistics-table-title">By recipe</h3>
+            <button id="shot-statistics-detail-back" type="button"
+                    class="secondary" hidden>Back to recipes</button>
+          </div>
+          <div class="shot-statistics-table-scroll">
+            <table class="shot-statistics-table">
+              <thead id="shot-statistics-table-head"></thead>
+              <tbody id="shot-statistics-table-body"></tbody>
+              <tfoot id="shot-statistics-table-foot"></tfoot>
+            </table>
+          </div>
+          <div id="shot-statistics-row-pager" class="shot-statistics-pager" hidden>
+            <button id="shot-statistics-row-previous" type="button"
+                    class="secondary" aria-label="Previous shots">Earlier</button>
+            <span id="shot-statistics-row-page"></span>
+            <button id="shot-statistics-row-next" type="button"
+                    class="secondary" aria-label="Next shots">Later</button>
+          </div>
+        </section>
+        <p id="shot-statistics-announcement" class="shot-statistics-sr"
+           aria-live="polite"></p>
+      </section>
+    </section>
+    <section id="control-view" class="view-panel" aria-label="Direct control" hidden>
+      <section class="panel control-intro">
+        <div class="section-title"><h2>Direct control</h2>
+          <button id="control-release" type="button" class="secondary" disabled>Return my controls to Auto</button></div>
+        <p id="control-status" class="control-status" role="status"></p>
+        <button id="control-refresh" type="button" class="secondary">Refresh status</button>
+      </section>
+      <div class="two-column">
+        <section class="panel">
+          <h2>Lights</h2>
+          <div id="control-lights" class="control-rows"></div>
+        </section>
+        <section class="panel">
+          <h2>Pump and valve</h2>
+          <div id="control-actuators" class="control-rows"></div>
+        </section>
+      </div>
+      <section class="panel">
+        <h2>Heat proportion</h2>
+        <form id="control-heat-form" class="heat-form">
+          <label for="control-heat-percent">Requested heat <output id="control-heat-value" for="control-heat-percent">35%</output></label>
+          <input id="control-heat-percent" type="range" min="0" max="100" step="5" value="35" disabled>
+          <div class="inline-form"><button id="control-heat-apply" type="submit" disabled>Apply for 10 seconds</button>
+            <button id="control-heat-auto" type="button" class="secondary" disabled>Auto</button>
+            <span id="control-heat-status" class="muted" role="status">Auto</span></div>
+        </form>
+      </section>
+      <section class="panel">
+        <h2>Button inputs</h2>
+        <div id="control-inputs" class="control-rows"></div>
+      </section>
+    </section>
+    <section id="recipes-view" class="view-panel recipe-workspace" aria-label="Recipes" hidden>
+      <aside class="panel recipe-library" aria-labelledby="recipe-library-title">
+        <h2 id="recipe-library-title">Library</h2>
+        <div class="recipe-actions">
+          <button id="recipe-import" type="button" class="secondary">Import</button>
+          <button id="recipe-new" type="button" class="secondary">New</button>
+          <button id="recipe-clone" type="button" class="secondary" disabled>Clone</button>
+        </div>
+        <label class="recipe-mobile-picker">Recipe
+          <select id="recipe-library-picker" aria-label="Open recipe"></select>
+        </label>
+        <div id="recipe-library-entries" class="recipe-library-entries"></div>
+        <div id="recipe-library-pages" class="recipe-actions" hidden>
+          <button id="recipe-previous-page" type="button" class="secondary">Previous</button>
+          <button id="recipe-next-page" type="button" class="secondary">More</button>
+        </div>
+        <p id="recipe-selection" class="recipe-selection muted"></p>
+        <p id="recipe-editor-status" class="muted" role="status"></p>
+      </aside>
+      <section class="panel recipe-detail" aria-label="Recipe details">
+        <div id="recipe-reader">
+          <div id="recipe-reader-content"></div>
+          <div id="recipe-reader-actions" class="recipe-actions" hidden>
+            <button id="recipe-edit" type="button" class="secondary">Edit</button>
+            <button id="recipe-use" type="button">Use for next shot</button>
+          </div>
+        </div>
+        <div id="recipe-new-view" hidden>
+          <div class="recipe-title-row"><h2>New recipe</h2>
+            <button id="recipe-new-cancel" type="button" class="secondary">Cancel</button>
+          </div>
+          <div class="recipe-new-choices">
+            <button id="recipe-new-victoria" type="button" class="secondary"><strong>Victoria recipe</strong>
+              <span>Dose, yield, time and temperature</span></button>
+            <button id="recipe-new-stages" type="button" class="secondary"><strong>Stage profile</strong>
+              <span>Pressure, inlet flow, or time priority</span></button>
+          </div>
+        </div>
+        <div id="recipe-import-view" hidden>
+          <div class="recipe-title-row"><h2>Import recipe</h2>
+            <button id="recipe-import-cancel" type="button" class="secondary">Cancel</button>
+          </div>
+          <div id="recipe-drop-zone" class="recipe-drop-zone">
+            <label for="recipe-import-file">Choose or drop a profile file</label>
+            <input id="recipe-import-file" type="file" accept=".json,.tcl,text/plain,application/json">
+          </div>
+          <label for="recipe-import-text">Or paste profile text
+            <textarea id="recipe-import-text" rows="7" placeholder="Decent, GaggiMate, or Gaggiuino"></textarea>
+          </label>
+          <button id="recipe-import-review" type="button">Review import</button>
+          <output id="recipe-import-status" class="muted" role="status"></output>
+        </div>
+        <div id="recipe-stage-editor" hidden></div>
+        <div id="task-recipe-editor" class="task-editor" hidden>
+          <div class="recipe-title-row"><h2 id="recipe-simple-title">Victoria recipe</h2>
+            <button id="recipe-simple-cancel" type="button" class="secondary">Cancel</button>
+          </div>
+        <form id="task-recipe-form">
+          <label for="recipe-name">Name<input id="recipe-name" maxlength="64" required></label>
+          <label for="recipe-kind">Drink<input id="recipe-kind" maxlength="32" required></label>
+          <label for="recipe-beans">Beans<input id="recipe-beans" maxlength="128" required></label>
+          <div class="task-recipe-grid">
+            <label for="recipe-dose">Dose · g<input id="recipe-dose" type="number" min="0.001" max="100" step="0.001" required></label>
+            <label for="recipe-grind-number">Grind number<input id="recipe-grind-number" type="number" min="1" max="31" step="1" required></label>
+            <label for="recipe-grind-letter">Grind letter<select id="recipe-grind-letter"><option>A</option><option>B</option><option>C</option><option>D</option><option selected>E</option><option>F</option><option>G</option><option>H</option><option>I</option></select></label>
+            <label for="recipe-target-time">Target time · s<input id="recipe-target-time" type="number" min="0.1" max="600" step="0.1" required></label>
+            <label for="recipe-target-output">Target output · g<input id="recipe-target-output" type="number" min="0.1" max="2000" step="0.1" required></label>
+            <label for="recipe-target-temperature">Target temperature · °C<input id="recipe-target-temperature" type="number" min="0.1" max="150" step="0.1" required></label>
+            <label for="recipe-pump-strength">Pump strength · %<input id="recipe-pump-strength" type="number" min="0" max="100" step="1" required></label>
+            <label for="recipe-preinfusion-enabled">Preinfusion<input id="recipe-preinfusion-enabled" type="checkbox"></label>
+            <div id="recipe-preinfusion-controls" class="task-recipe-grid" hidden>
+              <label for="recipe-preinfusion-start-percent">Start pump · %<input id="recipe-preinfusion-start-percent" type="number" min="1" max="100" step="1" required></label>
+              <label for="recipe-preinfusion-target-pressure">Target pressure · bar<input id="recipe-preinfusion-target-pressure" type="number" min="0.1" max="11" step="0.1" required></label>
+              <label for="recipe-pressurized-bloom-duration">Pressurized bloom · s<input id="recipe-pressurized-bloom-duration" type="number" min="0" max="30" step="0.1" required></label>
+              <label for="recipe-bloom-duration">Pump-off bloom · s<input id="recipe-bloom-duration" type="number" min="0.1" max="30" step="0.1" required></label>
+            </div>
+          </div>
+          <button id="recipe-save" type="submit">Save recipe</button>
+          <output id="recipe-save-status" class="muted" role="status"></output>
+        </form>
+        </div>
+        <p id="recipe-action-status" class="muted recipe-feedback" role="status"></p>
+      </section>
+    </section>
+    <section id="settings-view" class="view-panel" aria-label="Controller settings" hidden>
+      <details class="panel settings-area">
+        <summary class="section-title"><h2>UART capture</h2></summary>
+        <label><input id="uart-capture-enabled" type="checkbox" disabled> Save raw UART traffic</label>
+        <output id="uart-capture-status" class="muted" role="status">Connect to load capture settings.</output>
+      </details>
+      <details class="panel settings-area">
+        <summary class="section-title"><h2>Flow controller capture</h2></summary>
+        <label><input id="flow-debug-capture-enabled" type="checkbox" disabled> Save shot flow decisions and pump commands</label>
+        <output id="flow-debug-capture-status" class="muted" role="status">Connect to load capture settings.</output>
+      </details>
+      <details id="display-rotation-settings" class="panel settings-area">
+        <summary class="section-title"><h2>Screen orientation</h2>
+          <span id="display-rotation-summary" class="badge">Unavailable</span></summary>
+        <form id="display-rotation-form">
+          <label for="display-rotation-select">Orientation
+            <select id="display-rotation-select" disabled>
+              <option value="0">Portrait</option>
+              <option value="1">Landscape</option>
+              <option value="2">Portrait reversed</option>
+              <option value="3">Landscape reversed</option>
+            </select>
+          </label>
+          <div class="inline-form">
+            <button id="display-rotation-save" type="submit" disabled>Save orientation</button>
+            <button id="display-rotation-retry" type="button" class="secondary" hidden>Retry same update</button>
+            <button id="display-rotation-reload" type="button" class="secondary" hidden>Reload saved orientation</button>
+            <output id="display-rotation-status" class="muted" role="status">Connect to load orientation.</output>
+          </div>
+        </form>
+      </details>
+      <details id="display-sleep-settings" class="panel settings-area">
+        <summary class="section-title"><h2>Screen sleep</h2></summary>
+        <label class="settings-enable">
+          <input id="display-idle-sleep" type="checkbox" form="brew-settings-form" checked disabled>
+          <span>Turn off after 30 s idle</span>
+        </label>
+        <label class="settings-enable">
+          <input id="display-sleep-schedule" type="checkbox" form="brew-settings-form" checked disabled>
+          <span>Limit to a schedule</span>
+        </label>
+        <div class="settings-grid">
+          <label class="settings-field" for="display-sleep-start">Allow shutoff from (Berlin time)
+            <input id="display-sleep-start" type="time" value="22:00" form="brew-settings-form" required disabled>
+          </label>
+          <label class="settings-field" for="display-sleep-end">Keep awake from (Berlin time)
+            <input id="display-sleep-end" type="time" value="07:00" form="brew-settings-form" required disabled>
+          </label>
+        </div>
+        <div class="inline-form">
+          <button id="display-sleep-save" type="submit" form="brew-settings-form" disabled>Save screen settings</button>
+          <button id="display-sleep-retry" type="button" class="secondary" hidden>Retry same update</button>
+          <button id="display-sleep-reload" type="button" class="secondary" hidden>Reload saved settings</button>
+          <output id="display-sleep-status" class="muted" role="status">Connect to load screen settings.</output>
+        </div>
+      </details>
+      <details id="target-flow-settings" class="panel settings-area">
+        <summary class="section-title"><h2>Flow profiling</h2>
+          <span id="target-flow-settings-summary" class="badge">Unavailable</span></summary>
+        <label class="settings-enable">
+          <input id="target-flow-enabled" type="checkbox" disabled>
+          <span>Track recipe flow</span>
+        </label>
+        <div class="settings-grid">
+          <label>Scale response delay (ms)
+            <input id="target-flow-delay" type="number" min="0" max="5000"
+              step="50" value="2750" required disabled>
+          </label>
+          <label>Drive response exponent
+            <input id="target-flow-drive-exponent" type="number" min="0.1" max="10"
+              step="0.01" value="1.7823" required disabled>
+          </label>
+          <label>Pressure coefficient (per bar)
+            <input id="target-flow-pressure-coefficient" type="number" min="0" max="2"
+              step="0.001" value="0.159" required disabled>
+          </label>
+          <label>Log-flow observation noise (SD)
+            <input id="target-flow-observation-noise" type="number" min="0.005" max="1"
+              step="0.005" value="0.08" required disabled>
+          </label>
+          <label>Learning window (shots)
+            <input id="target-flow-learning-window" type="number" min="1" max="10"
+              step="1" value="10" required disabled>
+          </label>
+          <label>Maximum pressure (bar)
+            <input id="target-flow-max-pressure" type="number" min="1" max="12"
+              step="0.1" value="9" required disabled>
+          </label>
+          <label>Ramp handoff pressure (bar)
+            <input id="target-flow-handoff-pressure" type="number" min="0.5" max="12"
+              step="0.1" value="4" required disabled>
+          </label>
+        </div>
+        <output id="target-flow-learning-status" class="muted" role="status"></output>
+        <h3>Calibration</h3>
+        <div class="inline-form">
+          <button id="target-flow-calibrate-flow" type="button" disabled>Calibrate unobstructed flow</button>
+          <button id="target-flow-calibrate-pressure" type="button" class="secondary" disabled>Calibrate blind pressure</button>
+        </div>
+        <output id="target-flow-calibration-status" class="muted" role="status">Calibration not run.</output>
+        <div class="table-scroll">
+          <table aria-label="Pump drive calibration">
+            <thead><tr><th>Drive (%)</th><th>Unobstructed flow (g/s)</th><th>Blind peak pressure (bar)</th></tr></thead>
+            <tbody id="target-flow-calibration-rows"></tbody>
+          </table>
+        </div>
+        <output id="target-flow-settings-status" class="muted" role="status">Connect to load target-flow settings.</output>
+        <details id="flow-fit-settings" class="settings-area">
+          <summary class="section-title"><h3>Flow errors · last 10 shots</h3></summary>
+          <p id="flow-fit-status" role="status"></p>
+          <div id="flow-fit-chart" class="flow-fit-pressure" hidden>
+            <figure>
+              <figcaption>Base model · mean absolute error</figcaption>
+              <div id="flow-fit-absolute" class="time-chart" role="img" aria-label="Mean absolute prediction error in grams per second by pressure in bar"></div>
+              <output id="flow-fit-absolute-value" hidden></output>
+            </figure>
+            <figure>
+              <figcaption>Base model · relative error</figcaption>
+              <div id="flow-fit-relative" class="time-chart" role="img" aria-label="Total absolute prediction error divided by measured flow, by pressure in bar"></div>
+              <output id="flow-fit-relative-value" hidden></output>
+            </figure>
+          </div>
+          <figure id="flow-target-figure" hidden>
+            <figcaption>Measured flow − recipe target</figcaption>
+            <div id="flow-target-time" class="time-chart" role="group" aria-label="Measured minus target flow in grams per second over normal brew time for each shot"></div>
+          </figure>
+        </details>
+      </details>
+      <form id="brew-settings-form" class="view-panel" aria-label="Temperature override settings">
+      <details id="brew-temperature-settings" class="panel settings-area">
+        <summary class="section-title"><h2>Brew temperature override</h2>
+          <span id="brew-runtime-control" class="badge">Unavailable</span></summary>
+        <div class="summary-grid compact-grid" aria-label="Brew temperature status">
+          <article class="metric"><span>Raw boiler temperature</span><strong id="brew-boiler-reading">—</strong></article>
+          <article class="metric"><span>Raw boiler target</span><strong id="brew-boiler-target">—</strong></article>
+          <article class="metric"><span>Brew reference</span><strong id="brew-brew-reference">—</strong></article>
+          <article class="metric"><span>Estimated flow</span><strong id="brew-flow-estimate">—</strong></article>
+        </div>
+        <div class="settings-state">
+          <span>Boiler control phase: <strong id="brew-control-phase">—</strong></span>
+          <span>Boiler heater demand: <strong id="brew-heater-demand">—</strong></span>
+          <span>Active model: <strong id="brew-active-model">—</strong></span>
+          <span>Model loading / horizon: <strong id="brew-model-horizon">—</strong></span>
+          <span>Last fit: <strong id="brew-model-fit">—</strong></span>
+          <span id="brew-control-reason" class="muted">Waiting for controller</span>
+        </div>
+          <label class="settings-enable"><input id="brew-enabled" type="checkbox" disabled>
+            <span>Enabled</span></label>
+          <div id="brew-settings-fields" class="settings-grid"></div>
+      </details>
+      <details id="steam-temperature-settings" class="panel settings-area">
+        <summary class="section-title"><h2>Steam temperature override</h2>
+          <span id="steam-runtime-control" class="badge">Unavailable</span></summary>
+        <div class="summary-grid compact-grid" aria-label="Steam temperature status">
+          <article class="metric"><span>Raw steam target</span><strong id="brew-steam-target">140.0 °C</strong></article>
+        </div>
+        <label class="settings-enable"><input id="brew-steam-enabled" type="checkbox" disabled>
+          <span>Enabled</span></label>
+        <div id="steam-settings-fields" class="settings-grid"></div>
+      </details>
+      <details id="preheat-temperature-settings" class="panel settings-area">
+        <summary class="section-title"><div><h2>Preheat temperature override</h2></div>
+          <span id="preheat-runtime-control" class="badge">Unavailable</span></summary>
+        <div class="summary-grid compact-grid" aria-label="Preheat temperature status">
+          <article class="metric"><span>Preheat target</span><strong id="brew-preheat-target">— °C raw</strong></article>
+          <article class="metric"><span>Preheat demand</span><strong id="brew-preheat-demand">— %</strong></article>
+        </div>
+        <label class="settings-enable"><input id="brew-preheat-enabled" type="checkbox" disabled>
+          <span>Enabled</span></label>
+        <div id="preheat-settings-fields" class="settings-grid"></div>
+      </details>
+          <div class="panel inline-form">
+            <button id="brew-settings-save" type="submit" disabled>Save temperature settings</button>
+            <button id="brew-settings-retry" type="button" class="secondary" hidden>Retry same update</button>
+            <button id="brew-settings-reload" type="button" class="secondary" hidden>Reload saved settings</button>
+            <output id="brew-settings-status" class="muted" role="status">Connect to load settings.</output>
+          </div>
+      </form>
+      <details id="pump-interface-settings" class="panel settings-area">
+        <summary class="section-title"><h2>Dimmer interface</h2>
+          <span id="pump-interface-summary" class="badge">Unavailable</span></summary>
+        <div class="settings-state" aria-label="Pump interface status">
+          <span>Saved selection: <strong id="pump-interface-selected">—</strong></span>
+          <span>Confirmed active interface: <strong id="pump-interface-active">—</strong></span>
+        </div>
+        <form id="pump-interface-form">
+          <label for="pump-interface-mode">DimmerLink transport
+            <select id="pump-interface-mode" disabled>
+              <option value="uart">UART</option>
+              <option value="i2c">I²C</option>
+            </select>
+          </label>
+          <div class="inline-form">
+            <button id="pump-interface-save" type="submit" disabled>Apply transport</button>
+            <output id="pump-interface-status" class="muted" role="status">Connect to load pump settings.</output>
+          </div>
+        </form>
+      </details>
+      <details id="machine-power-settings" class="panel settings-area">
+        <summary class="section-title"><h2>Machine auto-off</h2>
+          <span id="machine-power-summary" class="badge">Unavailable</span></summary>
+        <form id="machine-power-form">
+          <label class="settings-enable"><input id="machine-power-enabled" type="checkbox" disabled> Enable automatic power-off</label>
+          <div class="settings-grid">
+            <label for="machine-power-host">Local Shelly host or IP<input id="machine-power-host" type="text" maxlength="128" autocomplete="off" disabled></label>
+            <label for="machine-power-device-id">Expected Shelly device ID<input id="machine-power-device-id" type="text" maxlength="64" autocomplete="off" disabled></label>
+            <label for="machine-power-no-shot">Minutes after power-on when no shot occurred<input id="machine-power-no-shot" type="number" min="1" max="1440" step="1" disabled></label>
+            <label for="machine-power-after-shot">Minutes without interaction after a shot<input id="machine-power-after-shot" type="number" min="1" max="1440" step="1" disabled></label>
+          </div>
+          <div class="inline-form">
+            <button id="machine-power-save" type="submit" disabled>Save power settings</button>
+            <output id="machine-power-settings-status" class="muted" role="status">Connect to load power settings.</output>
+          </div>
+        </form>
+        <div class="settings-state" aria-label="Machine power status">
+          <span>Switch output: <strong id="machine-power-output">—</strong></span>
+          <span>Auto-off: <strong id="machine-power-state">Unavailable</strong></span>
+          <span>Time remaining: <strong id="machine-power-remaining">—</strong></span>
+          <span>Reason: <strong id="machine-power-block">—</strong></span>
+        </div>
+      </details>
+      <details id="task-auth-details" class="task-editor">
+        <summary>Wake</summary>
+        <form id="wake-config-form">
+          <label for="wake-url">Local wake URL<input id="wake-url" type="url" maxlength="512" autocomplete="off"></label>
+          <button id="wake-save" type="submit">Save wake URL</button>
+          <output id="wake-config-status" class="muted" role="status">Wake command status unavailable.</output>
+        </form>
+      </details>
+      <details id="scale-tools" class="monitor-tools">
+        <summary>Bluetooth and scale</summary>
+        <section class="panel scale-workspace" aria-label="BOOKOO scale monitor">
+          <div class="section-title"><h2>BOOKOO scale</h2><span id="scale-link-state" class="badge">Bluetooth off</span></div>
+          <div class="scale-live-grid" aria-label="Latest fresh scale reading">
+            <article class="metric"><span>Weight</span><strong id="scale-weight">Unavailable</strong><small id="scale-weight-age">No scale data</small></article>
+            <article class="metric"><span>Reported flow</span><strong id="scale-flow">Unavailable</strong><small id="scale-flow-detail"></small></article>
+            <article class="metric"><span>Battery</span><strong id="scale-battery">—</strong><small id="scale-telemetry-detail">No fresh scale sample</small></article>
+            <article class="metric"><span>Machine time</span><strong id="live-shot-machine-time">—</strong><small id="live-shot-machine-state">No active recording</small></article>
+            <article class="metric"><span>Cup time</span><strong id="live-shot-cup-time">—</strong><small id="live-shot-cup-state">Cup onset unavailable</small></article>
+          </div>
+          <div class="scale-actions">
+            <button id="scale-start" type="button">Start Bluetooth</button>
+            <button id="scale-scan" type="button" class="secondary" disabled>Scan for scales</button>
+            <button id="scale-tare" type="button" class="secondary" disabled>Manual tare</button>
+          </div>
+          <p id="scale-action-status" class="muted" role="status" aria-live="polite"></p>
+          <div id="scale-candidates" class="scale-candidates" role="list" aria-label="Discovered BOOKOO scales"></div>
+          <p id="scale-selected-device" class="muted">No scale selected.</p>
+          <p id="scale-tare-status" class="muted" role="status"></p>
+        </section>
+      </details>
+      <details id="diagnostic-tools" class="monitor-tools">
+        <summary>Capture and controller tools</summary>
+        <div class="view-panel">
+          <section class="two-column">
+            <section class="panel">
+              <details id="health-details">
+                <summary class="section-title"><h2>Worker status</h2></summary>
+                <div class="health-monitor-controls"><button id="refresh-health" type="button" class="secondary">Refresh now</button><p id="health-status" class="muted" aria-live="polite"></p></div>
+                <dl id="health-grid" class="health-grid"><dt>Monitoring</dt><dd>Not loaded</dd></dl>
+              </details>
+            </section>
+            <section class="panel">
+              <div class="section-title"><h2>Queue a command</h2></div>
+              <form id="command-form" class="command-form">
+                <label for="command-action">Command</label>
+                <select id="command-action"><option value="brew_toggle">Press brew button</option><option value="steam_toggle">Press steam button</option></select>
+                <button id="command-submit" type="submit" disabled>Send command</button>
+                <span id="command-status" class="muted" role="status">Requires a running native transport.</span>
+              </form>
+            </section>
+          </section>
+          <section class="panel">
+            <div class="section-title"><h2>Logs and shot analysis</h2><button id="refresh-logs" type="button" class="secondary" disabled>Refresh logs</button></div>
+            <div class="inline-form"><label for="log-file">Capture file</label><select id="log-file" disabled><option value="">Connect to list logs</option></select><button id="download-log" type="button" disabled>Analyze selected file</button><span id="log-progress" class="muted" role="status">Ready</span></div>
+            <small id="log-mode-source" class="muted">Capture mode · Brew · assumed</small>
+            <div class="summary-grid compact-grid">
+              <article class="metric"><span>Captured records</span><strong id="record-count">—</strong></article><article class="metric"><span>Valid frames</span><strong id="frame-count">—</strong></article><article class="metric"><span>Capture gaps</span><strong id="gap-count">—</strong></article><article class="metric"><span>Generated commands</span><strong id="generated-count">—</strong></article>
+            </div>
+            <div class="three-column chart-grid">
+              <div><h3>Recorded temperature</h3><div id="log-temperature-chart" class="time-chart" role="img" aria-label="Recorded temperature"></div></div><div><h3>Original heater request</h3><div id="log-heater-chart" class="time-chart" role="img" aria-label="Recorded original heater request"></div></div><div><h3>Enqueued heater request</h3><div id="log-applied-heater-chart" class="time-chart" role="img" aria-label="Recorded enqueued heater request"></div></div>
+            </div>
+            <div class="section-title shot-heading"><h3>Shots</h3><span id="shot-status" class="muted"></span></div>
+            <div id="shot-list" class="shot-list"></div><div id="shot-detail" class="shot-detail muted">No selected shot.</div>
+            <section class="workspace-presentation" aria-label="Agent presentation"><h3 id="workspace-presentation-title">No agent presentation</h3><p id="workspace-agent-selection">Agent selection: none</p><button id="apply-agent-selection" type="button" disabled>Use agent selection</button><pre id="workspace-presentation-value"></pre></section>
+            <details class="analysis-editor"><summary>Replaceable analysis code (runs in the Web Worker)</summary><label for="analysis-source">JavaScript function body</label><textarea id="analysis-source" rows="6" spellcheck="false"></textarea><div class="inline-form"><button id="replace-analysis" type="button">Replace analysis</button><button id="run-analysis" type="button" class="secondary" disabled>Run analysis</button><output id="analysis-result" class="muted">No custom result.</output></div></details>
+            <ol id="capture-events" class="event-list" aria-label="Decoded capture events"></ol>
+          </section>
+        </div>
+      </details>
+      <details id="sound-settings" class="panel settings-area">
+        <summary class="section-title"><h2>Sounds</h2></summary>
+        <div class="sound-volume-row"><label for="sound-volume">Volume</label>
+          <output id="sound-volume-value" for="sound-volume">31%</output></div>
+        <input id="sound-volume" class="sound-volume-control" type="range"
+          min="0" max="255" step="1" value="80" form="brew-settings-form" disabled>
+        <label class="settings-enable">
+          <input id="sound-muted" type="checkbox" form="brew-settings-form" disabled>
+          <span>Mute sounds</span>
+        </label>
+        <output id="sound-settings-status" class="muted" role="status">Connect to load sound settings.</output>
+        <button id="sound-settings-save" type="submit" form="brew-settings-form" disabled>Save settings</button>
+      </details>
+    </section>
+  </main>
+</body>
+</html>

@@ -1,0 +1,93 @@
+"""Recorded source profile through admission and the production pump decision."""
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+from firmware.recipe_profiles import compile_definition, prepare_profile, staged_plan_pages
+
+ROOT = Path(__file__).resolve().parents[1]
+NATIVE = ROOT / "firmware/native_transport"
+
+
+def browser_imports():
+    node = shutil.which("node")
+    if node is None:
+        raise RuntimeError("Node is required for the production browser import witness")
+    script = '''
+        import fs from "node:fs";
+        const source = fs.readFileSync("web/app-source/recipe-import.js", "utf8");
+        const {importRecipe} = await import("data:text/javascript;base64," +
+            Buffer.from(source).toString("base64"));
+        const results = process.argv.slice(1).map(filename =>
+            importRecipe(fs.readFileSync(filename, "utf8"), filename));
+        process.stdout.write(JSON.stringify(results));
+    '''
+    names = ("gaggiuino-blooming", "gaggimate-gagne", "decent-gentle")
+    paths = [ROOT / "tools/fixtures/recipe_profiles" / (name + ".json") for name in names]
+    result = subprocess.run([node, "--input-type=module", "-e", script, *map(str, paths)],
+                            cwd=ROOT, check=True, capture_output=True, text=True)
+    return json.loads(result.stdout)
+
+class RecipeProfilesTests(unittest.TestCase):
+    def test_genuine_browser_imports_use_the_native_brew_pump_cycle(self):
+        cc = shutil.which("c++") or shutil.which("clang++")
+        self.assertIsNotNone(cc)
+        with tempfile.TemporaryDirectory(prefix="coffee-recipe-profile-") as directory:
+            programs = []
+            for index, recipe in enumerate(browser_imports()):
+                profile = recipe["profile"]
+                self.assertEqual(prepare_profile(profile), (2, b""))
+                for adaptation in profile["adaptations"]:
+                    adaptation["accepted"] = True
+                kind, packed = prepare_profile(profile)
+                self.assertEqual(kind, 1, profile["draft_reasons"])
+                program = Path(directory) / ("%d.bin" % index)
+                program.write_bytes(packed)
+                programs.append(str(program))
+            time_definition = {"version": 1, "finish": [], "stages": [{
+                "name": "Time priority", "pump": {"target": "time",
+                    "output_g": 12.0, "duration_s": 4.0}, "exits": []}]}
+            kind, packed = prepare_profile({"definition": time_definition})
+            self.assertEqual(kind, 1)
+            self.assertEqual(len(packed), 2756)
+            plan_rows = [row for _, rows in staged_plan_pages(time_definition, 93.0)
+                         for row in rows]
+            self.assertIn(("Target", "Cup 12 g by 4 s"), plan_rows)
+            program = Path(directory) / "time.bin"
+            program.write_bytes(packed)
+            programs.append(str(program))
+            binary = Path(directory) / "native-profile"
+            built = subprocess.run([cc, "-std=c++11", "-Wall", "-Wextra", "-Werror",
+                "-I", str(NATIVE), str(ROOT / "tools/native_transport/test_recipe_profiles.cpp"),
+                str(NATIVE / "brew_pump_decision.cpp"), "-lm", "-o", str(binary)],
+                capture_output=True, text=True)
+            self.assertEqual(built.returncode, 0, built.stderr)
+            outcome = subprocess.run([str(binary), *programs],
+                                     capture_output=True, text=True)
+            self.assertEqual(outcome.returncode, 0, outcome.stderr)
+
+    def test_time_target_requires_positive_output_and_duration(self):
+        definition = {"version": 1, "finish": [], "stages": [{
+            "name": "Time priority", "pump": {"target": "time",
+                "output_g": 12.0, "duration_s": 4.0}, "exits": []}]}
+        for field in ("output_g", "duration_s"):
+            invalid = {**definition, "stages": [dict(definition["stages"][0], pump={
+                **definition["stages"][0]["pump"], field: 0})]}
+            with self.assertRaisesRegex(ValueError, "Stage 1: Invalid recipe profile quantity"):
+                compile_definition(invalid)
+
+    def test_unaccepted_mapping_has_no_executable_program(self):
+        definition = browser_imports()[0]["profile"]["definition"]
+        profile = {"definition": definition, "draft_reasons": [],
+                   "adaptations": [{"message": "Use estimated inlet water", "accepted": False}]}
+        self.assertEqual(prepare_profile(profile), (2, b""))
+        profile["adaptations"][0]["accepted"] = True
+        self.assertEqual(prepare_profile(profile), (1, compile_definition(definition)))
+
+        definition["stages"][0]["pump"].update(curve="linear",
+            start={"source": "previous_command"}, axis="stage_time", span=2)
+        with self.assertRaisesRegex(ValueError, "Stage 1: Previous command"):
+            prepare_profile(profile)

@@ -1,0 +1,28 @@
+diff --git a/ble_att.c b/ble_att.c
+index 840c8d1..0000000 100644
+--- a/ble_att.c
++++ b/ble_att.c
+@@ -20,5 +20,10 @@
+ #include "ble_hs_priv.h"
+ #include "host/ble_att.h"
+ 
++#if defined(COFFEE_BLE_ATT_RX_DIAG)
++extern void coffee_ble_diag_att_dispatch(uint16_t conn_handle, uint8_t opcode)
++    __attribute__((weak));
++#endif
++
+ #if NIMBLE_BLE_CONNECT
+ 
+@@ -585,7 +590,12 @@ ble_att_rx_extended(uint16_t conn_handle, uint16_t cid, struct os_mbuf **om)
+     rc = os_mbuf_copydata(*om, 0, 1, &op);
+     if (rc != 0) {
+         return BLE_HS_EMSGSIZE;
+     }
++#if defined(COFFEE_BLE_ATT_RX_DIAG)
++    if (coffee_ble_diag_att_dispatch != NULL) {
++        coffee_ble_diag_att_dispatch(conn_handle, op);
++    }
++#endif
+ 
+     if (cid == BLE_L2CAP_CID_ATT && ble_att_is_response_op(op)) {
+         ble_att_send_outstanding_after_response(conn_handle);

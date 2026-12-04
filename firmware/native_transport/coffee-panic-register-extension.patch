@@ -1,0 +1,41 @@
+diff --git a/components/esp_system/panic.c b/components/esp_system/panic.c
+index 42ab8b0..71ef0fe 100644
+--- a/components/esp_system/panic.c
++++ b/components/esp_system/panic.c
+@@ -68,0 +69 @@
++#include <stddef.h>
+@@ -71 +72 @@
+-extern void IRAM_ATTR coffee_panic_record_capture(
++extern void IRAM_ATTR coffee_panic_record_capture_with_registers(
+@@ -73 +74,21 @@ extern void IRAM_ATTR coffee_panic_record_capture(
+-    uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
++    uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, const void *);
++_Static_assert(sizeof(((XtExcFrame *)0)->a2) == sizeof(uint32_t),
++               "Xtensa panic registers must be 32-bit");
++#define COFFEE_ASSERT_REGISTER_PAIR(previous, current) \
++    _Static_assert(offsetof(XtExcFrame, current) == \
++                   offsetof(XtExcFrame, previous) + sizeof(((XtExcFrame *)0)->previous), \
++                   "Xtensa panic registers must be contiguous")
++COFFEE_ASSERT_REGISTER_PAIR(a2, a3);
++COFFEE_ASSERT_REGISTER_PAIR(a3, a4);
++COFFEE_ASSERT_REGISTER_PAIR(a4, a5);
++COFFEE_ASSERT_REGISTER_PAIR(a5, a6);
++COFFEE_ASSERT_REGISTER_PAIR(a6, a7);
++COFFEE_ASSERT_REGISTER_PAIR(a7, a8);
++COFFEE_ASSERT_REGISTER_PAIR(a8, a9);
++COFFEE_ASSERT_REGISTER_PAIR(a9, a10);
++COFFEE_ASSERT_REGISTER_PAIR(a10, a11);
++COFFEE_ASSERT_REGISTER_PAIR(a11, a12);
++COFFEE_ASSERT_REGISTER_PAIR(a12, a13);
++COFFEE_ASSERT_REGISTER_PAIR(a13, a14);
++COFFEE_ASSERT_REGISTER_PAIR(a14, a15);
++#undef COFFEE_ASSERT_REGISTER_PAIR
+@@ -317 +338 @@ void esp_panic_handler(panic_info_t *info)
+-    coffee_panic_record_capture(
++    coffee_panic_record_capture_with_registers(
+@@ -327 +348,4 @@ void esp_panic_handler(panic_info_t *info)
+-        coffee_frame == NULL ? 0U : (uint32_t)coffee_frame->sar);
++        coffee_frame == NULL ? 0U : (uint32_t)coffee_frame->sar,
++        coffee_frame == NULL ? NULL :
++            (const void *)((const uint8_t *)coffee_frame +
++                           offsetof(XtExcFrame, a2)));

@@ -1,0 +1,15 @@
+Coffee for Lelit Victoria
+Copyright 2026 Dimitri Vorona
+
+The dashboard includes uPlot by Leon Sorokin under the MIT license.
+The license is in web/uPlot.LICENSE in the source tree and
+licenses/uPlot.LICENSE in the firmware archive.
+
+The firmware build applies the patches in firmware/ to upstream sources
+under their existing licenses. The public firmware archives include the
+license and notice files from the pinned UIFlow and ESP-IDF build trees.
+Vendor components retain their upstream terms, including Espressif-specific
+components redistributed for the ESP32-S3 target.
+
+The build downloads the SQLite amalgamation from sqlite.org. SQLite is
+dedicated to the public domain by its authors.

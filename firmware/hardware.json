@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "mode": "bench",
+  "machine_io_enabled": true,
+  "uart_basis": "Bianca 9600 8N1 inverted RX/TX; unverified for Victoria",
+  "interfaces": {
+    "lcc": {
+      "kind": "uart",
+      "enabled": true,
+      "id": 0,
+      "rx": 8,
+      "tx": 17,
+      "baudrate": 9600,
+      "bits": 8,
+      "parity": null,
+      "stop": 1,
+      "invert_rx": true,
+      "invert_tx": true
+    },
+    "gicar": {
+      "kind": "uart",
+      "enabled": true,
+      "id": 1,
+      "rx": 10,
+      "tx": 9,
+      "baudrate": 9600,
+      "bits": 8,
+      "parity": null,
+      "stop": 1,
+      "invert_rx": true,
+      "invert_tx": true
+    },
+    "external_i2c": {
+      "kind": "i2c",
+      "enabled": false,
+      "sda": 2,
+      "scl": 1,
+      "frequency": 100000
+    }
+  }
+}

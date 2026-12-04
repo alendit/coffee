@@ -1,0 +1,257 @@
+#include <assert.h>
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "display_bindings.hpp"
+
+extern "C" const char coffee_firmware_version[] = "test-version";
+
+static coffee_display_ui_command_t text_binding(unsigned field,
+                                                const char *format,
+                                                const char *missing) {
+    coffee_display_ui_command_t command = {};
+    command.opcode = COFFEE_DISPLAY_UI_TEXT;
+    command.binding = static_cast<uint8_t>(field);
+    strncpy(command.payload.text, format, sizeof(command.payload.text) - 1);
+    size_t capacity = sizeof(command.args) - 2 * sizeof(command.args[0]);
+    assert(strlen(missing) + 1 <= capacity);
+    memcpy(command.args + 2, missing, strlen(missing) + 1);
+    return command;
+}
+
+int main(void) {
+    coffee_display_model_t model;
+    coffee_display_model_init(&model);
+    coffee_display_frame_t frame = model.frame;
+
+    frame.value[COFFEE_DISPLAY_FIELD_temperature] = 93.6;
+    coffee_display_ui_command_t temperature = text_binding(
+        COFFEE_DISPLAY_FIELD_temperature, "%.1f C", "--.- C");
+    display_resolve_command(temperature, frame);
+    assert(temperature.binding == 0);
+    assert(strcmp(temperature.payload.text, "93.6 C") == 0);
+
+    frame.value[COFFEE_DISPLAY_FIELD_temperature] = 80.5;
+    temperature = text_binding(COFFEE_DISPLAY_FIELD_temperature,
+                               "%.1f C", "--.- C");
+    display_resolve_command(temperature, frame);
+    assert(strcmp(temperature.payload.text, "80.5 C") == 0);
+
+    frame.value[COFFEE_DISPLAY_FIELD_temperature] = NAN;
+    temperature = text_binding(COFFEE_DISPLAY_FIELD_temperature,
+                               "%.1f C", "--.- C");
+    display_resolve_command(temperature, frame);
+    assert(strcmp(temperature.payload.text, "--.- C") == 0);
+
+    frame.value[COFFEE_DISPLAY_FIELD_mode_elapsed] = 6.5;
+    coffee_display_ui_command_t mode_elapsed = text_binding(
+        COFFEE_DISPLAY_FIELD_mode_elapsed, "%.1f", "--.-");
+    display_resolve_command(mode_elapsed, frame);
+    assert(strcmp(mode_elapsed.payload.text, "6.5") == 0);
+    frame.value[COFFEE_DISPLAY_FIELD_mode_elapsed] = NAN;
+    mode_elapsed = text_binding(COFFEE_DISPLAY_FIELD_mode_elapsed,
+                                "%.1f", "--.-");
+    display_resolve_command(mode_elapsed, frame);
+    assert(strcmp(mode_elapsed.payload.text, "--.-") == 0);
+
+    strncpy(frame.recipe_name, "Light Roast", sizeof(frame.recipe_name) - 1);
+    coffee_display_ui_command_t recipe = text_binding(
+        COFFEE_DISPLAY_FIELD_recipe_name, "%s", "--");
+    display_resolve_command(recipe, frame);
+    assert(strcmp(recipe.payload.text, "Light Roast") == 0);
+
+    frame.value[COFFEE_DISPLAY_FIELD_history] = 1.0;
+    frame.value[COFFEE_DISPLAY_FIELD_review_page] = 1.0;
+    frame.value[COFFEE_DISPLAY_FIELD_cleaning] = 0.0;
+    frame.value[COFFEE_DISPLAY_FIELD_steam] = 0.0;
+    frame.value[COFFEE_DISPLAY_FIELD_brew] = 0.0;
+    frame.value[COFFEE_DISPLAY_FIELD_result] = 0.0;
+    char review_text[48];
+    assert(strcmp(display_bound_text(frame, COFFEE_DISPLAY_FIELD_mode_label,
+        review_text, sizeof(review_text)), "HISTORY") == 0);
+    frame.value[COFFEE_DISPLAY_FIELD_result] = 1.0;
+    frame.value[COFFEE_DISPLAY_FIELD_history] = 0.0;
+    assert(strcmp(display_bound_text(frame, COFFEE_DISPLAY_FIELD_mode_label,
+        review_text, sizeof(review_text)), "LAST SHOT") == 0);
+    assert(strcmp(display_bound_text(frame, COFFEE_DISPLAY_FIELD_flow_caption,
+        review_text, sizeof(review_text)), "AVG") == 0);
+    frame.value[COFFEE_DISPLAY_FIELD_index] = 3;
+    frame.value[COFFEE_DISPLAY_FIELD_count] = 18;
+    assert(strcmp(display_bound_text(frame, COFFEE_DISPLAY_FIELD_history_position,
+        review_text, sizeof(review_text)), "3 / 18") == 0);
+    frame.value[COFFEE_DISPLAY_FIELD_index] = 125;
+    frame.value[COFFEE_DISPLAY_FIELD_count] = 416;
+    assert(strcmp(display_bound_text(frame, COFFEE_DISPLAY_FIELD_history_position,
+        review_text, sizeof(review_text)), "125/416") == 0);
+    frame.value[COFFEE_DISPLAY_FIELD_result] = 0.0;
+    frame.value[COFFEE_DISPLAY_FIELD_history] = 1.0;
+    frame.value[COFFEE_DISPLAY_FIELD_temperature_min] = 88.5;
+    frame.value[COFFEE_DISPLAY_FIELD_temperature_max] = 96.2;
+    coffee_display_ui_command_t history_temperature = text_binding(
+        COFFEE_DISPLAY_FIELD_temperature_label, "%s", "--");
+    display_resolve_command(history_temperature, frame);
+    assert(strcmp(history_temperature.payload.text, "88.5/96.2C") == 0);
+
+    frame.value[COFFEE_DISPLAY_FIELD_shot_loading] = 1.0;
+    coffee_display_ui_command_t shot_label = text_binding(
+        COFFEE_DISPLAY_FIELD_shot_label, "%s", "--");
+    display_resolve_command(shot_label, frame);
+    assert(strcmp(shot_label.payload.text, "LOADING") == 0);
+    frame.value[COFFEE_DISPLAY_FIELD_shot_loading] = 0.0;
+    frame.value[COFFEE_DISPLAY_FIELD_total_time] = 5.0;
+    shot_label = text_binding(COFFEE_DISPLAY_FIELD_shot_label, "%s", "--");
+    display_resolve_command(shot_label, frame);
+    assert(strcmp(shot_label.payload.text, "SHOT 5.0s") == 0);
+
+    frame.value[COFFEE_DISPLAY_FIELD_steam_override] = 1.0;
+    frame.value[COFFEE_DISPLAY_FIELD_steam_active] = 1.0;
+    frame.value[COFFEE_DISPLAY_FIELD_steam_target] = 140.0;
+    coffee_display_ui_command_t steam_label = text_binding(
+        COFFEE_DISPLAY_FIELD_steam_label, "%s", "--");
+    display_resolve_command(steam_label, frame);
+    assert(strcmp(steam_label.payload.text, "Temp ON 140.0C") == 0);
+    frame.value[COFFEE_DISPLAY_FIELD_steam_active] = 0.0;
+    steam_label = text_binding(COFFEE_DISPLAY_FIELD_steam_label, "%s", "--");
+    display_resolve_command(steam_label, frame);
+    assert(strcmp(steam_label.payload.text, "Temp ON - paused") == 0);
+    frame.value[COFFEE_DISPLAY_FIELD_steam_override] = 0.0;
+    steam_label = text_binding(COFFEE_DISPLAY_FIELD_steam_label, "%s", "--");
+    display_resolve_command(steam_label, frame);
+    assert(strcmp(steam_label.payload.text, "Temp OFF") == 0);
+
+    frame.value[COFFEE_DISPLAY_FIELD_override] = 1.0;
+    coffee_display_ui_command_t override_label = text_binding(
+        COFFEE_DISPLAY_FIELD_override_label, "%s", "--");
+    display_resolve_command(override_label, frame);
+    assert(strcmp(override_label.payload.text, "OVR ON") == 0);
+    frame.value[COFFEE_DISPLAY_FIELD_override] = 0.0;
+    override_label = text_binding(COFFEE_DISPLAY_FIELD_override_label,
+                                  "%s", "--");
+    display_resolve_command(override_label, frame);
+    assert(strcmp(override_label.payload.text, "OVR OFF") == 0);
+
+    frame.value[COFFEE_DISPLAY_FIELD_cleaning] = 0.0;
+    frame.value[COFFEE_DISPLAY_FIELD_steam] = 1.0;
+    frame.value[COFFEE_DISPLAY_FIELD_history] = 0.0;
+    coffee_display_ui_command_t mode_label = text_binding(
+        COFFEE_DISPLAY_FIELD_mode_label, "%s", "--");
+    display_resolve_command(mode_label, frame);
+    assert(strcmp(mode_label.payload.text, "STEAM") == 0);
+    frame.value[COFFEE_DISPLAY_FIELD_steam] = 0.0;
+    frame.value[COFFEE_DISPLAY_FIELD_brew] = 1.0;
+    mode_label = text_binding(COFFEE_DISPLAY_FIELD_mode_label, "%s", "--");
+    display_resolve_command(mode_label, frame);
+    assert(strcmp(mode_label.payload.text, "BREW") == 0);
+    frame.value[COFFEE_DISPLAY_FIELD_brew] = 0.0;
+    frame.temperature_state = COFFEE_MACHINE_TIMER_WARMING;
+    mode_label = text_binding(COFFEE_DISPLAY_FIELD_mode_label, "%s", "--");
+    display_resolve_command(mode_label, frame);
+    assert(strcmp(mode_label.payload.text, "PREHEATING") == 0);
+    frame.temperature_state = COFFEE_MACHINE_TIMER_COOLING;
+    mode_label = text_binding(COFFEE_DISPLAY_FIELD_mode_label, "%s", "--");
+    display_resolve_command(mode_label, frame);
+    assert(strcmp(mode_label.payload.text, "COOLING DOWN") == 0);
+    frame.value[COFFEE_DISPLAY_FIELD_cleaning] = 1.0;
+    mode_label = text_binding(COFFEE_DISPLAY_FIELD_mode_label, "%s", "--");
+    display_resolve_command(mode_label, frame);
+    assert(strcmp(mode_label.payload.text, "CLEANING") == 0);
+    frame.value[COFFEE_DISPLAY_FIELD_cleaning] = 0.0;
+
+    frame.value[COFFEE_DISPLAY_FIELD_cleaning] = 0.0;
+    frame.value[COFFEE_DISPLAY_FIELD_steam] = 1.0;
+    coffee_display_ui_command_t control_label = text_binding(
+        COFFEE_DISPLAY_FIELD_control_label, "%s", "--");
+    display_resolve_command(control_label, frame);
+    assert(strcmp(control_label.payload.text, "TEMP") == 0);
+    coffee_display_ui_command_t control_value = text_binding(
+        COFFEE_DISPLAY_FIELD_control_value, "%s", "--");
+    display_resolve_command(control_value, frame);
+    assert(strcmp(control_value.payload.text, "OFF") == 0);
+    frame.value[COFFEE_DISPLAY_FIELD_steam_override] = 1.0;
+    frame.value[COFFEE_DISPLAY_FIELD_steam_active] = 1.0;
+    control_value = text_binding(COFFEE_DISPLAY_FIELD_control_value, "%s", "--");
+    display_resolve_command(control_value, frame);
+    assert(strcmp(control_value.payload.text, "ON") == 0);
+
+    frame.value[COFFEE_DISPLAY_FIELD_dose] = 18.0;
+    frame.value[COFFEE_DISPLAY_FIELD_output] = 36.0;
+    frame.value[COFFEE_DISPLAY_FIELD_duration] = 30.0;
+    frame.value[COFFEE_DISPLAY_FIELD_recipe_temperature] = 94.0;
+    coffee_display_ui_command_t footer = text_binding(
+        COFFEE_DISPLAY_FIELD_recipe_footer, "%s", "--");
+    display_resolve_command(footer, frame);
+    assert(strcmp(footer.payload.text, "18g > 36g > 30s > 94C") == 0);
+
+    coffee_display_ui_command_t reading_color = {};
+    reading_color.opcode = COFFEE_DISPLAY_UI_FILL_CIRCLE;
+    reading_color.binding = COFFEE_DISPLAY_FIELD_flow_reading_valid;
+    reading_color.color = 0x7d37;
+    reading_color.alternate_color = 0xa5d6;
+    frame.value[COFFEE_DISPLAY_FIELD_flow] = 0.0;
+    frame.value[COFFEE_DISPLAY_FIELD_flow_reading_valid] = 1.0;
+    display_resolve_command(reading_color, frame);
+    assert(reading_color.color == 0x7d37);
+    reading_color.binding = COFFEE_DISPLAY_FIELD_average_flow_reading_valid;
+    frame.value[COFFEE_DISPLAY_FIELD_average_flow] = 0.0;
+    frame.value[COFFEE_DISPLAY_FIELD_average_flow_reading_valid] = 1.0;
+    reading_color.color = 0x7d37;
+    display_resolve_command(reading_color, frame);
+    assert(reading_color.color == 0x7d37);
+    frame.value[COFFEE_DISPLAY_FIELD_average_flow] = NAN;
+    frame.value[COFFEE_DISPLAY_FIELD_average_flow_reading_valid] = 0.0;
+    reading_color.binding = COFFEE_DISPLAY_FIELD_average_flow_reading_valid;
+    reading_color.color = 0x7d37;
+    display_resolve_command(reading_color, frame);
+    assert(reading_color.color == 0xa5d6);
+    reading_color.binding = COFFEE_DISPLAY_FIELD_pump_reading_valid;
+    reading_color.color = 0xac3a;
+    frame.value[COFFEE_DISPLAY_FIELD_pump] = 0.0;
+    frame.value[COFFEE_DISPLAY_FIELD_pump_reading_valid] = 1.0;
+    display_resolve_command(reading_color, frame);
+    assert(reading_color.color == 0xac3a);
+    frame.value[COFFEE_DISPLAY_FIELD_pump] = NAN;
+    frame.value[COFFEE_DISPLAY_FIELD_pump_reading_valid] = 0.0;
+    reading_color.binding = COFFEE_DISPLAY_FIELD_pump_reading_valid;
+    reading_color.alternate_color = 0xa5d6;
+    display_resolve_command(reading_color, frame);
+    assert(reading_color.color == 0xa5d6);
+
+    reading_color.binding = COFFEE_DISPLAY_FIELD_common_temperature_accent;
+    reading_color.color = 0x9f18;
+    reading_color.alternate_color = 0xfdee;
+    frame.value[COFFEE_DISPLAY_FIELD_common_temperature_accent] = 0.0;
+    display_resolve_command(reading_color, frame);
+    assert(reading_color.color == 0xfdee);
+    reading_color.binding = COFFEE_DISPLAY_FIELD_common_temperature_accent;
+    reading_color.color = 0x9f18;
+    frame.value[COFFEE_DISPLAY_FIELD_common_temperature_accent] = 1.0;
+    display_resolve_command(reading_color, frame);
+    assert(reading_color.color == 0x9f18);
+
+    coffee_display_ui_command_t ready_color = {};
+    ready_color.opcode = COFFEE_DISPLAY_UI_FILL_CIRCLE;
+    ready_color.binding = COFFEE_DISPLAY_FIELD_ready;
+    ready_color.color = 0x9f18;
+    ready_color.alternate_color = 0xa5d6;
+    frame.value[COFFEE_DISPLAY_FIELD_ready] = 1.0;
+    display_resolve_command(ready_color, frame);
+    assert(ready_color.color == 0x9f18);
+    assert(ready_color.binding == 0);
+
+    ready_color.binding = COFFEE_DISPLAY_FIELD_ready;
+    ready_color.color = 0x9f18;
+    frame.value[COFFEE_DISPLAY_FIELD_ready] = 0.0;
+    display_resolve_command(ready_color, frame);
+    assert(ready_color.color == 0xa5d6);
+
+    ready_color.binding = COFFEE_DISPLAY_FIELD_ready;
+    ready_color.color = 0x9f18;
+    frame.value[COFFEE_DISPLAY_FIELD_ready] = NAN;
+    display_resolve_command(ready_color, frame);
+    assert(ready_color.color == 0xa5d6);
+    assert(!display_binding_true(frame, COFFEE_DISPLAY_FIELD_ready));
+    puts("native display binding witness: ok");
+    return 0;
+}

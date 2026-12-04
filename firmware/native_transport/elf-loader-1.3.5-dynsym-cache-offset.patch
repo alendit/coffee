@@ -1,0 +1,20 @@
+diff --git a/src/esp_elf.c b/src/esp_elf.c
+--- a/src/esp_elf.c
++++ b/src/esp_elf.c
+@@ -680,9 +680,13 @@
+                     if ((ELF_ST_BIND(symtab[j].info) == STB_GLOBAL) &&
+                             (ELF_ST_TYPE(symtab[j].info) == STT_FUNC)) {
+                         len = strlen((const char *)(strtab + symtab[j].name)) + 1;
+ #if CONFIG_ELF_LOADER_BUS_ADDRESS_MIRROR
+-                        elf->symtab[num].addr =
+-                            (void *)(elf->ptext + symtab[j].value - elf->sec[ELF_SEC_TEXT].v_addr);
++                        uintptr_t symbol_addr = (uintptr_t)(elf->ptext +
++                            symtab[j].value - elf->sec[ELF_SEC_TEXT].v_addr);
++#ifdef CONFIG_ELF_LOADER_CACHE_OFFSET
++                        symbol_addr = elf_remap_text(elf, symbol_addr);
++#endif
++                        elf->symtab[num].addr = (void *)symbol_addr;
+ #else
+                         elf->symtab[num].addr =
+                             (void *)(elf->psegment + symtab[j].value - elf->svaddr);
+ #endif

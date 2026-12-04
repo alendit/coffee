@@ -1,0 +1,7 @@
+.venv/
+.local/
+backups/
+downloads/
+__pycache__/
+*.pyc
+tools/browser-minifier/node_modules/

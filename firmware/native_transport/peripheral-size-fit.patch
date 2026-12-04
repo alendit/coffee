@@ -1,0 +1,62 @@
+diff --git a/m5stack/components/esp_dl/esp-dl/CMakeLists.txt b/m5stack/components/esp_dl/esp-dl/CMakeLists.txt
+index 3d1bb2a..f1bd2d0 100644
+--- a/m5stack/components/esp_dl/esp-dl/CMakeLists.txt
++++ b/m5stack/components/esp_dl/esp-dl/CMakeLists.txt
+@@ -1,4 +1,5 @@
+ target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-array-bounds
+                                                 -Wno-deprecated-copy
+                                                 -Wno-strict-aliasing
+                                                 -Wno-overloaded-virtual)
++target_compile_options(${COMPONENT_LIB} PRIVATE -Os)
+diff --git a/m5stack/components/esp32-camera/CMakeLists.txt b/m5stack/components/esp32-camera/CMakeLists.txt
+index 801291c..a83ce5d 100644
+--- a/m5stack/components/esp32-camera/CMakeLists.txt
++++ b/m5stack/components/esp32-camera/CMakeLists.txt
+@@ -1,4 +1,5 @@
+   PRIV_INCLUDE_DIRS ${priv_include_dirs}
+   REQUIRES ${req}
+   PRIV_REQUIRES ${priv_requires}
+ )
++target_compile_options(${COMPONENT_LIB} PRIVATE -Os)
+diff --git a/m5stack/managed_components/espressif__esp_jpeg/CMakeLists.txt b/m5stack/managed_components/espressif__esp_jpeg/CMakeLists.txt
+index 08b10dc..f936882 100644
+--- a/m5stack/managed_components/espressif__esp_jpeg/CMakeLists.txt
++++ b/m5stack/managed_components/espressif__esp_jpeg/CMakeLists.txt
+@@ -1,1 +1,2 @@
+ idf_component_register(SRCS ${sources} INCLUDE_DIRS ${includes})
++target_compile_options(${COMPONENT_LIB} PRIVATE -Os)
+diff --git a/m5stack/components/esp_dl/models/human_face_detect/CMakeLists.txt b/m5stack/components/esp_dl/models/human_face_detect/CMakeLists.txt
+--- a/m5stack/components/esp_dl/models/human_face_detect/CMakeLists.txt
++++ b/m5stack/components/esp_dl/models/human_face_detect/CMakeLists.txt
+@@ -11,0 +12 @@
++target_compile_options(${COMPONENT_LIB} PRIVATE -Os)
+diff --git a/m5stack/components/esp_dl/models/pedestrian_detect/CMakeLists.txt b/m5stack/components/esp_dl/models/pedestrian_detect/CMakeLists.txt
+--- a/m5stack/components/esp_dl/models/pedestrian_detect/CMakeLists.txt
++++ b/m5stack/components/esp_dl/models/pedestrian_detect/CMakeLists.txt
+@@ -22,0 +23 @@
++target_compile_options(${COMPONENT_LIB} PRIVATE -Os)
+diff --git a/m5stack/components/esp_dl/models/human_face_recognition/CMakeLists.txt b/m5stack/components/esp_dl/models/human_face_recognition/CMakeLists.txt
+--- a/m5stack/components/esp_dl/models/human_face_recognition/CMakeLists.txt
++++ b/m5stack/components/esp_dl/models/human_face_recognition/CMakeLists.txt
+@@ -37,0 +38 @@
++target_compile_options(${COMPONENT_LIB} PRIVATE -Os)
+diff --git a/m5stack/managed_components/espressif__quirc/CMakeLists.txt b/m5stack/managed_components/espressif__quirc/CMakeLists.txt
+--- a/m5stack/managed_components/espressif__quirc/CMakeLists.txt
++++ b/m5stack/managed_components/espressif__quirc/CMakeLists.txt
+@@ -5,0 +6 @@
++target_compile_options(${COMPONENT_LIB} PRIVATE -Os)
+diff --git a/esp-adf/components/audio_pipeline/CMakeLists.txt b/esp-adf/components/audio_pipeline/CMakeLists.txt
+--- a/esp-adf/components/audio_pipeline/CMakeLists.txt
++++ b/esp-adf/components/audio_pipeline/CMakeLists.txt
+@@ -11,0 +12 @@
++target_compile_options(${COMPONENT_LIB} PRIVATE -Os)
+diff --git a/m5stack/managed_components/espressif__esp_codec_dev/CMakeLists.txt b/m5stack/managed_components/espressif__esp_codec_dev/CMakeLists.txt
+--- a/m5stack/managed_components/espressif__esp_codec_dev/CMakeLists.txt
++++ b/m5stack/managed_components/espressif__esp_codec_dev/CMakeLists.txt
+@@ -87,0 +88 @@
++target_compile_options(${COMPONENT_LIB} PRIVATE -Os)
+diff --git a/esp-adf/components/esp-adf-libs/CMakeLists.txt b/esp-adf/components/esp-adf-libs/CMakeLists.txt
+--- a/esp-adf/components/esp-adf-libs/CMakeLists.txt
++++ b/esp-adf/components/esp-adf-libs/CMakeLists.txt
+@@ -48,0 +49 @@
++target_compile_options(${COMPONENT_LIB} PRIVATE -Os)

@@ -1,0 +1,72 @@
+[
+  {
+    "hex": "030b000000012b0000002b0000460096010100d9",
+    "expected": {
+      "scale_timer_ms": 0,
+      "display_unit_code": 1,
+      "weight_cg": 0,
+      "flow_cg_s": 0,
+      "battery_percent": 70,
+      "standby_tenths_min": 150,
+      "buzzer": 1,
+      "smoothing": 1,
+      "reserved_18": 0
+    }
+  },
+  {
+    "hex": "030b000000012b0000002d0001460096010100de",
+    "expected": {
+      "scale_timer_ms": 0,
+      "display_unit_code": 1,
+      "weight_cg": 0,
+      "flow_cg_s": -1,
+      "battery_percent": 70,
+      "standby_tenths_min": 150,
+      "buzzer": 1,
+      "smoothing": 1,
+      "reserved_18": 0
+    }
+  },
+  {
+    "hex": "030b000000012b0000002b0001460096010100d8",
+    "expected": {
+      "scale_timer_ms": 0,
+      "display_unit_code": 1,
+      "weight_cg": 0,
+      "flow_cg_s": 1,
+      "battery_percent": 70,
+      "standby_tenths_min": 150,
+      "buzzer": 1,
+      "smoothing": 1,
+      "reserved_18": 0
+    }
+  },
+  {
+    "hex": "030b000000012b0000002d0007460096010100d8",
+    "expected": {
+      "scale_timer_ms": 0,
+      "display_unit_code": 1,
+      "weight_cg": 0,
+      "flow_cg_s": -7,
+      "battery_percent": 70,
+      "standby_tenths_min": 150,
+      "buzzer": 1,
+      "smoothing": 1,
+      "reserved_18": 0
+    }
+  },
+  {
+    "hex": "030b000000012b0000002b0007460096010100de",
+    "expected": {
+      "scale_timer_ms": 0,
+      "display_unit_code": 1,
+      "weight_cg": 0,
+      "flow_cg_s": 7,
+      "battery_percent": 70,
+      "standby_tenths_min": 150,
+      "buzzer": 1,
+      "smoothing": 1,
+      "reserved_18": 0
+    }
+  }
+]

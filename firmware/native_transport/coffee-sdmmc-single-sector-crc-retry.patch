@@ -1,0 +1,84 @@
+diff --git a/components/sdmmc/sdmmc_cmd.c b/components/sdmmc/sdmmc_cmd.c
+--- a/components/sdmmc/sdmmc_cmd.c
++++ b/components/sdmmc/sdmmc_cmd.c
+@@ -471,2 +471,5 @@
+-        tmp_buf = heap_caps_malloc(block_size, MALLOC_CAP_DMA);
+-        if (!tmp_buf) {
++        // SDSPI already owns a reusable DMA block buffer. Let it stage PSRAM
++        // rather than allocating a second DMA buffer for every sector call.
++        const bool spi_external = host_is_spi(card) && esp_ptr_external_ram(src);
++        if (!spi_external) tmp_buf = heap_caps_malloc(block_size, MALLOC_CAP_DMA);
++        if (!spi_external && !tmp_buf) {
+@@ -476 +479 @@
+-        actual_size = heap_caps_get_allocated_size(tmp_buf);
++        actual_size = spi_external ? block_size : heap_caps_get_allocated_size(tmp_buf);
+@@ -480 +483,2 @@
+-            memcpy(tmp_buf, cur_src, block_size);
++            const void *write_buf = cur_src;
++            if (!spi_external) write_buf = memcpy(tmp_buf, cur_src, block_size);
+@@ -482 +486 @@
+-            err = sdmmc_write_sectors_dma(card, tmp_buf, start_block + i, 1, actual_size);
++            err = sdmmc_write_sectors_dma(card, write_buf, start_block + i, 1, actual_size);
+@@ -507,16 +511,28 @@
+-            .timeout_ms = SDMMC_WRITE_CMD_TIMEOUT_MS
+-    };
+-    if (block_count == 1) {
+-        cmd.opcode = MMC_WRITE_BLOCK_SINGLE;
+-    } else {
+-        cmd.opcode = MMC_WRITE_BLOCK_MULTIPLE;
+-    }
+-    if (card->ocr & SD_OCR_SDHC_CAP) {
+-        cmd.arg = start_block;
+-    } else {
+-        cmd.arg = start_block * block_size;
+-    }
+-
+-    uint32_t status = 0;
+-    esp_err_t err = sdmmc_send_cmd(card, &cmd);
+-    esp_err_t err_cmd13 = sdmmc_send_cmd_send_status(card, &status);
++            .timeout_ms = SDMMC_WRITE_CMD_TIMEOUT_MS,
++            .opcode = block_count == 1U ? MMC_WRITE_BLOCK_SINGLE :
++                                          MMC_WRITE_BLOCK_MULTIPLE,
++            .arg = (card->ocr & SD_OCR_SDHC_CAP) ? start_block :
++                                                    start_block * block_size
++    };
++    uint32_t status = 0U;
++    esp_err_t err = ESP_OK;
++    esp_err_t err_cmd13 = ESP_OK;
++    unsigned coffee_single_crc_retries = 0U;
++    for (;;) {
++        cmd.error = ESP_OK;
++        memset(cmd.response, 0, sizeof(cmd.response));
++        status = 0U;
++        err = sdmmc_send_cmd(card, &cmd);
++        err_cmd13 = sdmmc_send_cmd_send_status(card, &status);
++        if (host_is_spi(card) && block_count == 1U &&
++            err == ESP_ERR_INVALID_CRC && err_cmd13 == ESP_OK &&
++            status == 0U && coffee_single_crc_retries < 2U) {
++            const uint32_t retry_ms =
++                coffee_single_crc_retries == 0U ? 5U : 20U;
++            const uint32_t retry_ticks = pdMS_TO_TICKS(retry_ms);
++            vTaskDelay(retry_ticks == 0U ? 1U : retry_ticks);
++            ++coffee_single_crc_retries;
++            continue;
++        }
++        break;
++    }
+@@ -607,2 +623,5 @@
+-        tmp_buf = heap_caps_malloc(block_size, MALLOC_CAP_DMA);
+-        if (!tmp_buf) {
++        // The SPI driver's existing DMA block buffer also stages reads before
++        // copying to PSRAM, so the wrapper needs no additional bounce buffer.
++        const bool spi_external = host_is_spi(card) && esp_ptr_external_ram(dst);
++        if (!spi_external) tmp_buf = heap_caps_malloc(block_size, MALLOC_CAP_DMA);
++        if (!spi_external && !tmp_buf) {
+@@ -612 +631 @@
+-        actual_size = heap_caps_get_allocated_size(tmp_buf);
++        actual_size = spi_external ? block_size : heap_caps_get_allocated_size(tmp_buf);
+@@ -616 +635,2 @@
+-            err = sdmmc_read_sectors_dma(card, tmp_buf, start_block + i, 1, actual_size);
++            err = sdmmc_read_sectors_dma(card, spi_external ? cur_dst : tmp_buf,
++                                        start_block + i, 1, actual_size);
+@@ -622 +642 @@
+-            memcpy(cur_dst, tmp_buf, block_size);
++            if (!spi_external) memcpy(cur_dst, tmp_buf, block_size);

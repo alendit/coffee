@@ -1,0 +1,131 @@
+--- a/micropython/ports/esp32/machine_uart.c
++++ b/micropython/ports/esp32/machine_uart.c
+@@ -40,6 +40,81 @@
+ #include "py/mphal.h"
+ #include "uart.h"
+ #include "machine_timer.h"
++#include "freertos/portmacro.h"
++
++// Workspace callers cannot rely on the console log being connected. Preserve
++// errno and include the failing IDF call in the exception returned to them.
++static void coffee_machine_uart_check_esp_err(esp_err_t err, const char *call) {
++    if (err != ESP_OK) {
++        mp_int_t code = -err;
++        switch (err) {
++            case ESP_ERR_NO_MEM: code = MP_ENOMEM; break;
++            case ESP_ERR_TIMEOUT: code = MP_ETIMEDOUT; break;
++            case ESP_ERR_NOT_SUPPORTED: code = MP_EOPNOTSUPP; break;
++            default: break;
++        }
++        char message[192];
++        snprintf(message, sizeof(message), "%s: %s", call, esp_err_to_name(err));
++        mp_obj_t args[2] = {
++            MP_OBJ_NEW_SMALL_INT(code),
++            mp_obj_new_str(message, strlen(message)),
++        };
++        nlr_raise(mp_obj_new_exception_args(&mp_type_OSError, 2, args));
++    }
++}
++#undef check_esp_err
++#define check_esp_err(call) coffee_machine_uart_check_esp_err((call), #call)
++
++// UART0/1 have one native forwarding owner in this pinned CoreS3 build.
++// The transport reserves both before installing either IDF driver.
++static portMUX_TYPE coffee_uart_owner_mux = portMUX_INITIALIZER_UNLOCKED;
++static uint32_t coffee_uart_owner_mask;
++extern void coffee_uart_native_soft_reset_cleanup(void);
++extern bool coffee_owner_claim_mask(uint32_t current_mask,
++                                    uint32_t occupied_mask,
++                                    uint32_t requested_mask,
++                                    uint32_t allowed_mask,
++                                    uint32_t *new_mask);
++
++bool coffee_machine_uart_reserve_native(uint32_t mask) {
++    const uint32_t allowed_mask = (1U << 0) | (1U << 1);
++    uint32_t occupied_mask = 0;
++    uint32_t new_mask = 0;
++    if (mask != allowed_mask) {
++        return false;
++    }
++    portENTER_CRITICAL(&coffee_uart_owner_mux);
++    for (unsigned port = 0; port < UART_NUM_MAX; port++) {
++        if ((mask & (1U << port)) == 0) {
++            continue;
++        }
++        if (MP_STATE_PORT(machine_uart_objs)[port] != NULL ||
++            uart_is_driver_installed((uart_port_t)port)) {
++            occupied_mask |= (1U << port);
++        }
++    }
++    bool available = coffee_owner_claim_mask(
++        coffee_uart_owner_mask, occupied_mask, mask, allowed_mask, &new_mask);
++    if (available) {
++        coffee_uart_owner_mask = new_mask;
++    }
++    portEXIT_CRITICAL(&coffee_uart_owner_mux);
++    return available;
++}
++
++void coffee_machine_uart_release_native(uint32_t mask) {
++    portENTER_CRITICAL(&coffee_uart_owner_mux);
++    coffee_uart_owner_mask &= ~mask;
++    portEXIT_CRITICAL(&coffee_uart_owner_mux);
++}
++
++static bool coffee_machine_uart_is_reserved(uint32_t port) {
++    bool reserved;
++    portENTER_CRITICAL(&coffee_uart_owner_mux);
++    reserved = (coffee_uart_owner_mask & (1U << port)) != 0;
++    portEXIT_CRITICAL(&coffee_uart_owner_mux);
++    return reserved;
++}
+ 
+ #if SOC_UART_SUPPORT_XTAL_CLK
+ // Works independently of APB frequency, on ESP32C3, ESP32S3.
+@@ -238,6 +313,9 @@
+ }
+ 
+ static void mp_machine_uart_init_helper(machine_uart_obj_t *self, size_t n_args, const mp_obj_t *pos_args, mp_map_t *kw_args) {
++    if (coffee_machine_uart_is_reserved(self->uart_num)) {
++        mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("UART reserved by native coffee transport"));
++    }
+     enum { ARG_baudrate, ARG_bits, ARG_parity, ARG_stop, ARG_tx, ARG_rx, ARG_rts, ARG_cts, ARG_txbuf, ARG_rxbuf, ARG_timeout, ARG_timeout_char, ARG_invert, ARG_flow, ARG_mode };
+     static const mp_arg_t allowed_args[] = {
+         { MP_QSTR_baudrate, MP_ARG_INT, {.u_int = 0} },
+@@ -502,6 +580,9 @@
+     if (uart_num < 0 || uart_num >= UART_NUM_MAX) {
+         mp_raise_msg_varg(&mp_type_ValueError, MP_ERROR_TEXT("UART(%d) does not exist"), uart_num);
+     }
++    if (coffee_machine_uart_is_reserved((uint32_t)uart_num)) {
++        mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("UART reserved by native coffee transport"));
++    }
+     _Static_assert(UART_NUM_MAX == SOC_UART_NUM, "SOC and driver constant should match");
+ 
+     machine_uart_obj_t *self = MP_STATE_PORT(machine_uart_objs)[uart_num];
+@@ -525,6 +606,9 @@
+ }
+ 
+ static void mp_machine_uart_deinit(machine_uart_obj_t *self) {
++    if (coffee_machine_uart_is_reserved(self->uart_num)) {
++        mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("UART reserved by native coffee transport"));
++    }
+     if (self->uart_event_task != NULL) {
+         vTaskDelete(self->uart_event_task);
+         self->uart_event_task = NULL;
+@@ -547,6 +631,8 @@
+ }
+ 
+ void machine_uart_deinit_all(void) {
++    // Stop native workers before MicroPython tears down their UART drivers.
++    coffee_uart_native_soft_reset_cleanup();
+     for (int i = 0; i < UART_NUM_MAX; i++) {
+         machine_uart_obj_t *uart = MP_STATE_PORT(machine_uart_objs)[i];
+         if (uart) {
+--- a/m5stack/cmodules/cmodules.cmake
++++ b/m5stack/cmodules/cmodules.cmake
+@@ -69,3 +69,5 @@
+ include(${CMAKE_CURRENT_LIST_DIR}/lv_binding_micropython/micropython.cmake)
+ include(${CMAKE_CURRENT_LIST_DIR}/lv_utils/lv_utils.cmake)
+ endif()
++
++include(${CMAKE_CURRENT_LIST_DIR}/coffee_uart/micropython.cmake)

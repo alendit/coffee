@@ -1,0 +1,50 @@
+diff --git a/sensors/private_include/hm0360_settings.h b/sensors/private_include/hm0360_settings.h
+--- a/sensors/private_include/hm0360_settings.h
++++ b/sensors/private_include/hm0360_settings.h
+@@ -5,5 +5,5 @@
+ #define REGLIST_TAIL 0x0000
+ 
+-static const DRAM_ATTR uint16_t sensor_default_regs[][2] = {
++static const uint16_t sensor_default_regs[][2] = {
+     {0x0103, 0x00},
+     {REG_DLY, 100},
+diff --git a/sensors/private_include/hm1055_settings.h b/sensors/private_include/hm1055_settings.h
+--- a/sensors/private_include/hm1055_settings.h
++++ b/sensors/private_include/hm1055_settings.h
+@@ -5,5 +5,5 @@
+ #define REGLIST_TAIL 0xffff
+ 
+-static const DRAM_ATTR uint16_t sensor_default_regs[][2] = {
++static const uint16_t sensor_default_regs[][2] = {
+     {0x0022, 0x00}, //  RESET
+     {0x0026, 0x77}, //  24MHz MCLK, 72MHz PCLK
+diff --git a/sensors/private_include/nt99141_settings.h b/sensors/private_include/nt99141_settings.h
+--- a/sensors/private_include/nt99141_settings.h
++++ b/sensors/private_include/nt99141_settings.h
+@@ -16,5 +16,5 @@
+ #define REGLIST_TAIL 0x0000
+ 
+-static const DRAM_ATTR uint16_t sensor_default_regs[][2] = {
++static const uint16_t sensor_default_regs[][2] = {
+  //initial
+ {0x3021, 0x00},
+diff --git a/sensors/private_include/ov3660_settings.h b/sensors/private_include/ov3660_settings.h
+--- a/sensors/private_include/ov3660_settings.h
++++ b/sensors/private_include/ov3660_settings.h
+@@ -23,5 +23,5 @@
+ #define REGLIST_TAIL 0x0000
+ 
+-static const DRAM_ATTR uint16_t sensor_default_regs[][2] = {
++static const uint16_t sensor_default_regs[][2] = {
+     {SYSTEM_CTROL0, 0x82},  // software reset
+     {REG_DLY, 10}, // delay 10ms
+diff --git a/sensors/private_include/ov5640_settings.h b/sensors/private_include/ov5640_settings.h
+--- a/sensors/private_include/ov5640_settings.h
++++ b/sensors/private_include/ov5640_settings.h
+@@ -23,5 +23,5 @@
+ #define REGLIST_TAIL 0x0000
+ 
+-static const DRAM_ATTR uint16_t sensor_default_regs[][2] = {
++static const uint16_t sensor_default_regs[][2] = {
+     {SYSTEM_CTROL0, 0x82},  // software reset
+     {REG_DLY, 10}, // delay 10ms

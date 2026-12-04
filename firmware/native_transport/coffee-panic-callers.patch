@@ -1,0 +1,31 @@
+diff --git a/components/esp_system/port/arch/xtensa/panic_arch.c b/components/esp_system/port/arch/xtensa/panic_arch.c
+--- a/components/esp_system/port/arch/xtensa/panic_arch.c
++++ b/components/esp_system/port/arch/xtensa/panic_arch.c
+@@ -10,6 +10,10 @@
+ #include "freertos/task.h"
+ 
+ #include "esp_debug_helpers.h"
++#include "esp_memory_utils.h"
++#include "esp_cpu_utils.h"
++extern void coffee_panic_record_callers(uint32_t, uint32_t,
++                                         const uint32_t *, size_t);
+ 
+ #include "esp_private/panic_internal.h"
+ #include "esp_private/panic_reason.h"
+@@ -335,6 +339,16 @@ void panic_print_backtrace(const void *f, int core)
+ {
+     XtExcFrame *xt_frame = (XtExcFrame *) f;
+     esp_backtrace_frame_t frame = {.pc = xt_frame->pc, .sp = xt_frame->a1, .next_pc = xt_frame->a0, .exc_frame = xt_frame};
++    uint32_t pcs[12] = {xt_frame->pc};
++    size_t count = 1;
++    esp_backtrace_frame_t cursor = frame;
++    while (count < 12 && cursor.next_pc != 0 &&
++           esp_stack_ptr_is_sane(cursor.sp)) {
++        if (!esp_backtrace_get_next_frame(&cursor)) break;
++        pcs[count++] = esp_cpu_process_stack_pc(cursor.pc);
++    }
++    coffee_panic_record_callers((uint32_t)core, xt_frame->pc, pcs, count);
++
+     esp_backtrace_print_from_frame(100, &frame, true);
+ }
+ 

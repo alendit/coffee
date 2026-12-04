@@ -1,0 +1,19 @@
+diff --git a/m5stack/cmodules/omv/modules/py_jpg.c b/m5stack/cmodules/omv/modules/py_jpg.c
+--- a/m5stack/cmodules/omv/modules/py_jpg.c
++++ b/m5stack/cmodules/omv/modules/py_jpg.c
+@@ -45 +45,7 @@
+-    fmt2jpg(img->data, img->size, img->w, img->h, PIXFORMAT_RGB565, quality, &img_jpg.data, (size_t *)&img_jpg.size);
++    img_jpg.data = NULL;
++    img_jpg.size = 0;
++    if (!fmt2jpg(img->data, img->size, img->w, img->h, PIXFORMAT_RGB565,
++                 quality, &img_jpg.data, (size_t *)&img_jpg.size)) {
++        mp_raise_msg(&mp_type_RuntimeError,
++                     MP_ERROR_TEXT("JPEG encode failed"));
++    }
+@@ -70 +76,5 @@
+-    jpg2rgb565(img_jpg->data, img_jpg->size, img_rgb565.data, JPG_SCALE_NONE);
++    if (!jpg2rgb565(img_jpg->data, img_jpg->size, img_rgb565.data,
++                    JPG_SCALE_NONE)) {
++        mp_raise_msg(&mp_type_RuntimeError,
++                     MP_ERROR_TEXT("JPEG decode failed"));
++    }

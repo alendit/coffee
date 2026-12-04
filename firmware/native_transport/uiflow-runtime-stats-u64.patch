@@ -1,0 +1,12 @@
+diff --git a/m5stack/modesp32.c b/m5stack/modesp32.c
+--- a/m5stack/modesp32.c
++++ b/m5stack/modesp32.c
+@@ -280 +280 @@
+-    uint32_t total_time;
++    configRUN_TIME_COUNTER_TYPE total_time;
+@@ -291 +291 @@
+-            mp_obj_new_int_from_uint(task_array[i].ulRunTimeCounter),
++            mp_obj_new_int_from_ull((unsigned long long)task_array[i].ulRunTimeCounter),
+@@ -308 +308 @@
+-        MP_OBJ_NEW_SMALL_INT(total_time),
++        mp_obj_new_int_from_ull((unsigned long long)total_time),

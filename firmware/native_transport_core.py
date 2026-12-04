@@ -1,0 +1,35 @@
+"""Shared native transport limits and error identity."""
+
+MAX_COMMAND_BYTES = 64
+MAX_LOG_PAGE_BYTES = 4096
+MAX_RESOURCE_LOG_LINE_BYTES = 2048
+RESOURCE_LOG_NAMES = ("resource-history.jsonl",
+                      "resource-history-previous.jsonl")
+MAX_RECIPE_PAGE = 8
+MAX_SHOT_PAGE = 8
+MAX_SHOT_SAMPLE_PAGE = 16
+MAX_SHOT_SCALE_EVENT_PAGE = 16
+MAX_SHOT_PRESSURE_EVENT_PAGE = 16
+MAX_SHOT_RECORDING_PAGE = 80
+MAX_SHOT_RECORDING_COLUMNS_PAGE = 256
+MAX_SHOT_RECORDING_JOB_BYTES = 32 * 1024
+MAX_DISPLAY_CAPTURE_READ_BYTES = 4096
+MAX_DISPLAY_UI_COMMANDS = 320
+DISPLAY_CAPTURE_WIDTH = 320
+DISPLAY_CAPTURE_HEIGHT = 240
+DISPLAY_CAPTURE_BYTES = DISPLAY_CAPTURE_WIDTH * DISPLAY_CAPTURE_HEIGHT * 3
+MAX_OTA_IMAGE_BYTES = 0xE00000
+COMMAND_DIRECTIONS = ("lcc_to_gicar", "gicar_to_lcc")
+CAPTURE_SCHEMA_REVISION = 3
+TRANSPORT_REVISION = "coffee-uart-native-v5"
+CONTROL_OWNER_WAKE_FLOW_LEARNING = 1 << 0
+CONTROL_OWNER_WAKE_CONTROL = 1 << 1
+CONTROL_OWNER_WAKE_UI = 1 << 2
+
+class NativeTransportError(Exception):
+    def __init__(self, code, message):
+        self.code = code
+        self.message = message
+
+    def __str__(self):
+        return self.message

@@ -1,0 +1,36 @@
+diff --git a/m5stack/boards/M5STACK_CoreS3/mpconfigboard.cmake b/m5stack/boards/M5STACK_CoreS3/mpconfigboard.cmake
+index 7b71af3..7b71af3 100644
+--- a/m5stack/boards/M5STACK_CoreS3/mpconfigboard.cmake
++++ b/m5stack/boards/M5STACK_CoreS3/mpconfigboard.cmake
+@@ -36,6 +36,7 @@ set(SDKCONFIG_DEFAULTS
+     # boards/sdkconfig.disable_iram
+     boards/sdkconfig.spiram_sx
+     boards/sdkconfig.flash_16mb_omv
++    boards/sdkconfig.coffee_ota
+     boards/sdkconfig.flash_qio
+     boards/sdkconfig.freertos
+     boards/M5STACK_CoreS3/sdkconfig.board
+diff --git a/m5stack/boards/sdkconfig.coffee_ota b/m5stack/boards/sdkconfig.coffee_ota
+new file mode 100644
+index 0000000..0000000
+--- /dev/null
++++ b/m5stack/boards/sdkconfig.coffee_ota
+@@ -0,0 +1,18 @@
++CONFIG_PARTITION_TABLE_CUSTOM=y
++CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_coffee_ota.csv"
++CONFIG_PARTITION_TABLE_FILENAME="partitions_coffee_ota.csv"
++CONFIG_PARTITION_TABLE_OFFSET=0x8000
++CONFIG_PARTITION_TABLE_MD5=y
++CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
++CONFIG_FATFS_LFN_HEAP=y
++CONFIG_FATFS_MAX_LFN=128
++CONFIG_LWIP_TCP_WND_DEFAULT=32768
++CONFIG_LWIP_TCP_RECVMBOX_SIZE=24
++CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
++CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
++CONFIG_FREERTOS_RUN_TIME_STATS_USING_ESP_TIMER=y
++CONFIG_FREERTOS_RUN_TIME_COUNTER_TYPE_U64=y
++# UART0 and UART1 carry machine frames; SDK diagnostics must never use them.
++CONFIG_ESP_CONSOLE_NONE=y
++# Keep the existing nonblocking USB debug output alongside TinyUSB's REPL.
++CONFIG_ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG=y

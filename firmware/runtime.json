@@ -1,0 +1,34 @@
+{
+  "schema": "coffee-cores3-native-runtime-v1",
+  "distribution": "M5Stack UIFlow MicroPython 2.5.3",
+  "board": "M5STACK_CoreS3",
+  "transport_revision": "coffee-uart-native-v5",
+  "capture_schema_revision": 3,
+  "build_revisions": {
+    "uiflow": "50e440780492aa847378c7d3477ab912f7063bac",
+    "micropython": "78ff170de9e32c79db6e64d3e33d2bd60002bdcd",
+    "esp_idf": "735507283d5b2f9fb363a1901172dbd9e847945d"
+  },
+  "features": {
+    "native_forwarding": true,
+    "native_storage": true,
+    "native_display": true,
+    "micropython_lvgl": false,
+    "webrepl": false,
+    "board_hosted_application_assets": true
+  },
+  "storage": {
+    "mount": "/sd",
+    "format_on_mount_failure": false,
+    "logs_max_bytes": 104857600
+  },
+  "flash_layout": {
+    "merged_image_offset": "0x0",
+    "merged_image_bytes": "0xf60000",
+    "preserved_partition": {
+      "name": "storage",
+      "offset": "0xf60000",
+      "bytes": "0x0a0000"
+    }
+  }
+}

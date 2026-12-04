@@ -1,0 +1,327 @@
+# Live CoreS3 display composition
+
+The CoreS3 screen is rendered by the native display task. MicroPython builds a
+retained layout when it is installed or edited. Edit and replace its source
+through the controller workspace to change layout, text, colours, icons and
+view conditions without rebooting or reflashing. The shipped composition in
+[`firmware/display_ui.py`](../firmware/display_ui.py) preserves the validated
+brew and steam UI.
+
+The default installation uses CoreS3 rotation 1 in landscape (320×240), which
+matches the current physical mount. The Settings tab stores a screen orientation
+across restarts. Rotation numbers map to: 0 portrait (240×320), 1 landscape
+(320×240), 2 portrait reversed, and 3 landscape reversed. M5Unified maps touch
+coordinates through the selected rotation. The display owner pauses touch at a
+gesture boundary, drains queued old-geometry events, reallocates the canvas,
+and then publishes the new geometry generation. Composition and captures carry
+that generation so old frames cannot be presented or mixed into a new shape.
+
+The browser controls are available without a controller token or machine-state
+gate. Changes save through the existing storage worker and apply through the
+native display owner. A custom composition receives `display_geometry` in its
+snapshot; use its rotation, width, height and generation when laying out a frame.
+Screenshot captures stay bounded to the same maximum pixel allocation and
+return their own orientation, dimensions, stride and geometry generation.
+
+## Edit the current composition
+
+The host helper uses the existing authenticated workspace connection and its
+private `.local/workspace.json` configuration:
+
+```sh
+.venv/bin/python -m tools.workspace display-ui status
+.venv/bin/python -m tools.workspace display-ui source active --output /private/tmp/coffee-display.py
+```
+
+Read or change the saved rotation through the discoverable display area:
+
+```python
+workspace.area('display').rotation_status()
+workspace.area('display').rotation_request(request_id, 1, revision, runtime_id)
+```
+
+The request is fenced by the displayed revision and boot runtime. Rotation is a
+presentation setting and stays outside brew-temperature validation.
+
+Edit the downloaded Python file, then validate, save and activate it:
+
+```sh
+.venv/bin/python -m tools.workspace display-ui replace /private/tmp/coffee-display.py
+.venv/bin/python -m tools.workspace display-ui wake --seconds 10
+.venv/bin/python -m tools.workspace screenshot /private/tmp/coffee-display.png
+```
+
+Replacement transfers the source in bounded chunks, checks its SHA-256,
+compiles it, composes a candidate frame and validates the drawing commands
+before saving and selecting it. This validation preview does not present the
+candidate on the screen. Commit installs the accepted layout; native bindings
+read fresh values on subsequent frames. A sleeping display stays asleep; a screenshot remains the last frame
+actually presented. Machine traffic or the existing local wake control wakes
+the screen. `display-ui wake` requests 1–30 seconds of display time through the
+native display owner, so edits can be inspected while the coffee machine is off.
+
+Return to the shipped composition and disable the saved override:
+
+```sh
+.venv/bin/python -m tools.workspace display-ui reset
+```
+
+Saved overrides survive firmware updates and take precedence over the shipped
+composition. If a new display feature is missing, compare `active_revision`
+with `baseline_revision` in `status` first. When the shipped layout is wanted,
+`display-ui reset` selects it persistently without restarting the controller.
+Export the active source first if its customizations should be kept.
+
+`status` reports the active, baseline and saved source revisions, current
+transfer, worker errors and native freshness. If a transfer stops, inspect
+status before resuming with `replace --transfer-id ID`, or discard the exact
+transfer with `abort ID`. An unknown network outcome is reconciled through
+request/transfer identity rather than blindly replayed.
+
+## Build a retained layout
+
+The editable file defines this function:
+
+```python
+def compose(snapshot, wifi_connected=False, lcc_active=False,
+            gicar_active=False, firmware_version="unknown"):
+    return [
+        ["fillScreen", 0x1082],
+        ["setTextWrap", False],
+        ["setTextColor", 0xffff, 0x1082],
+        ["setFont", "DejaVu18"],
+        ["setTextSize", 1],
+        ["drawString", "VICTORIA", 8, 6],
+        ["drawValue", "temperature", "%.1f C", "--.- C", 8, 37, False],
+    ]
+```
+
+`snapshot` supplies edit-time inputs, including `display_geometry` and settings
+form state. It is not refreshed for each frame. Use `drawValue` for changing
+readings and `when`/`endWhen` for native view conditions. Reading a temperature
+from the edit-time snapshot into a literal string makes it static.
+Keep the layout builder free of hardware access and long-running work.
+
+`drawReadyGraph`, `drawTemperatureGraph` and `drawLiveGraph` draw native bounded
+traces. The temperature graph retains up to four extraction windows for the
+rolling minute. These mark the machine timer, not first liquid flow. Missing
+telemetry closes an interrupted window without a finish line. History queries
+remain event-driven Python work and publish their completed trace to native
+storage; a frame never waits on the database.
+
+## Task views
+
+The baseline `display_ui.py` builds at most 320 retained drawing commands.
+`display_model.h` owns readiness, active shot traces and frozen results inside
+the native display task. Python `TaskView` handles navigation, recipe selection
+and asynchronous history queries; its API reads the native live model on demand.
+
+Fresh Gicar timer telemetry determines whether the machine is inferred on. An
+off or stale interval shows standby. With fresh data, the idle display shows
+PREHEATING below target − 2 °C, COOLING DOWN above target + 2 °C, and
+READY inside that band, including both boundaries.
+The temperature-override preference is stored
+independently from PID settings; a missing choice defaults on. A selected
+recipe temperature is applied while idle, and changes during a shot wait until
+that machine shot ends.
+
+Standby shows the normal header and `standby`. The header places Bluetooth by
+Wi-Fi, followed by pump and pressure icons, with compact Font0 L/G activity
+marks at the far right. The remembered scale starts on the
+first observed machine-on transition; scale decoding and tare remain with the
+native scale owner. From Ready, swipe right for History, left for Recipes and
+down for the selected recipe's Plan. Swipe up or down to move through Recipes
+or History. Swipe right from Recipes or left from History to return to Ready.
+In Plan, swipe left for the next page, right for the previous page and up for
+Ready.
+
+Use the glass or the touch strip below it. M5GFX rotates the strip coordinates
+with the LCD, so it can report points outside the visible canvas. M5Unified
+derives the center button from a contact on that strip. The contact is routed
+as a swipe, a center press or a tap when it ends. The first touch on a sleeping
+display wakes it. Another center press in Standby turns on the machine. With
+the machine ready, hold the center button for at least one second and release
+to turn it off. A new shot takes priority over other views. The existing
+steam composition remains active outside a brew.
+
+Brew, result and history use one 76-bin temperature/heat/flow chart initially
+spanning at least 40 seconds or the immutable recipe target time plus ten seconds.
+Preinfusion and request-to-pump delay extend the horizon. If the shot outgrows
+that range, the span expands in five-second steps and existing live bins
+coarsen into the expanded range; memory stays bounded and the trace
+retains the beginning of the shot. History selects the same span from the
+recorded machine duration. The flow scale is fixed at 0–2.5 g/s, heat has no
+labeled axis, and samples after machine end are excluded. Brew shows current
+temperature, flow and heat request above the graph, using a thermometer,
+droplet and heat waves in the corresponding trace colors. Stale or missing
+readings show dashes. Metrics show total machine duration,
+confirmed cup-onset duration and baseline-relative average flow; invalid or
+missing scale evidence stays unavailable. The result holds the frozen
+machine-end chart for 60 seconds, then returns to ready without a countdown.
+A new brew replaces it immediately. Live bins use native 200 ms observations;
+history bins use stored roughly 540 ms machine samples. Both map observations
+through the same elapsed-time bins; sample cadence and live bin coarsening can
+produce differences. History metrics use scale observations at or before machine end and
+exclude later drip-tail updates.
+
+History uses the icon row for recorded temperature min/max, average flow and
+average heat request, with the shot timestamp below the chart. Temperature
+extrema cover valid stored interval means, since individual sensor extrema are
+not recorded. Average heat weights valid interval heat percentages by their
+heater-observation counts; average flow uses the existing baseline-relative
+coffee-onset metric. Statistics appear after all history pages load, and missing
+evidence stays unavailable. Current machine readings never fill history values.
+
+The prepared browser contract is `GET /v1/task-view` and Bearer-authenticated
+`POST /v1/task-view/actions`. Recipe pages and history detail use bounded
+native jobs; rendering never waits on SQLite. `GET` and `PUT /v1/wake` plus
+`POST /v1/wake` configure and request the wake action. Configuration accepts a
+local HTTP URL and POST method, is stored in NVS, and only exposes whether it
+is configured. HTTPS is rejected until a trusted certificate source is part
+of the controller contract. The outbound worker adds no Authorization header,
+follows no redirect, and does not retry an uncertain request. Status and
+diagnostics never return the URL.
+
+Each frame contains 1–320 ordered commands and begins with `fillScreen`.
+Colours are RGB565 integers. Drawing coordinates stay within the active
+240×320 portrait or 320×240 landscape frame; validation checks the geometry
+generation that the compositor used. Supported operations are `fillScreen`, `setTextWrap`, `setTextColor`,
+`setFont`, `setTextSize`, `drawString`, `drawRightString`, `drawLine`,
+`drawCircle`, `fillCircle` and `drawArc`. Fonts are `Font0`, `DejaVu9`,
+`DejaVu12`, `DejaVu18` and `DejaVu40`. Text contains at most 23 UTF-8 bytes per
+command. Retained commands also include:
+
+- `drawValue(field, format, missing, x, y, right)`: one `%f` conversion for a
+  numeric value or `%s` for a named label; `missing` holds at most seven bytes.
+- `when(field, enabled)` / `endWhen()`: include a group when a native boolean
+  field matches. Groups may nest.
+- `drawReadyGraph()`, `drawTemperatureGraph()`, `drawLiveGraph()`.
+- `drawPlan()` draws the current page of the selected recipe's Plan when open.
+- A colour argument may be `[field, true_colour, false_colour]` or `[field]`
+  for native palette fields such as `pump_color`.
+
+These are command lists, as in the example, rather than Python function calls.
+Available names are defined by `COFFEE_DISPLAY_FIELDS` in
+[`display_model.h`](../firmware/native_transport/display_model.h); the shipped
+layout demonstrates the view conditions and labels. The native binding checks
+arguments and geometry before installing a layout in its mailbox.
+
+Source files contain at most 20480 UTF-8 bytes. Source writes contain at most
+1024 bytes; source reads return at most 512 characters per slice. The host
+helper handles chunking and verifies the exported file hash.
+
+## Workspace interface and ownership
+
+Discover the same operations directly through code:
+
+```python
+display = workspace.area("display")
+display.describe("index")
+display.describe("edit_begin")
+display.ui_status()
+display.ui_source("active", 0, 256)
+display.ui_wake(expected_runtime, seconds=10)
+```
+
+The area publishes `edit_begin`, `edit_write`, `edit_status`, `edit_preview`,
+`edit_commit`, `edit_abort` and `ui_reset`. Edits carry the expected runtime and
+active source revision to reject changes based on obsolete state. Screenshot
+operations retain their existing names and identities.
+
+The native display task observes telemetry on a 200 ms schedule, resolves the
+installed bindings, draws and presents changed pixels. There is no Python
+render worker or recurring Python snapshot builder. UI handlers wake for
+actions, completion events, settings deadlines and native view transitions.
+They rebuild layouts only for edits, settings-form changes or geometry changes.
+The native task exclusively owns the canvas, bus, sleep/wake and captures.
+UART forwarding never waits for Python or rendering.
+
+The live Brew view, elapsed timer and start cue follow native brew admission,
+when shot preheat begins. The graph starts sampling at admission and keeps
+the press as its time origin. Extraction duration starts at the recorded
+machine start. A held flush displays Flushing while the runtime owns the
+open flush path.
+
+Display power and freshness decisions use a snapshot whose activity timestamps
+and clock sample are copied under the same native lock. The frame-start clock
+is used only for performance measurements. UART activity uses the native
+observation clock; delayed records cannot rewind the idle timer, and their
+original RX timestamps remain unchanged in captures. The display sleeps after
+30 seconds without UART activity unless a bounded manual wake, an OTA screen,
+or restoration of that screen keeps it awake.
+
+The task copies a changed layout under the mailbox mutex and releases it before
+resolving values, drawing or transferring pixels. Unchanged resolved commands
+and graphs skip drawing and presentation. OTA restoration and panel wake still
+require a complete canvas.
+
+Native health reports `display_power_reason` (`uart`, `manual`, `ota`,
+`restoring_ui`, or `uart_idle`), sleep/wake transition counts, their most recent
+timestamps, and UART age at the last sleep. `display_uart_activity_us` and
+`display_sampled_at_us` come from the same health snapshot. The browser health
+section shows the power reason, transition counts, and UART age at sleep so
+real power transitions can be distinguished from rendering failures.
+
+The bounded native command buffers are allocated once in PSRAM. They do not
+consume the internal RAM needed by UART drivers, networking and task stacks.
+An allocation failure leaves the UI unavailable and reports an error while
+controller startup remains independent.
+
+An installed layout has no heartbeat expiry. Native fields apply their sensor
+freshness rules and display unavailable readings as dashes. Source revision
+checks prevent an obsolete edit from replacing a newer one. Source is trusted
+Python: its edit-time execution has no hard timeout, and validation is not a
+sandbox. UI CLI errors and unknown outcomes return a nonzero exit status with
+diagnostic identities.
+
+Measure native cadence, actual presentations, draw/transfer timings and CPU:
+
+```sh
+.venv/bin/python -m tools.profile_runtime display --wait 30 --output /private/tmp/display-profile.json
+```
+
+The report separates scheduled cycles from actual presented frames and includes
+5 ms histogram bounds for median, p95 and p99 intervals. CPU shares use one
+core as 100%. Static screens can present less often while retaining a 5 Hz
+native observation schedule.
+
+## Persistence and firmware identity
+
+The baseline belongs to the immutable firmware release. Saved user source and
+its selection markers live under `/flash/user-ui`, outside the release
+directory, and carry their own SHA-256 revision. Reboot and application OTA
+preserve these files. Incompatible saved source falls back to the shipped
+baseline and remains inspectable for diagnosis. Reset selects the baseline and
+disables the saved override.
+
+Source cleanup retains only files referenced by the two selection markers or
+the current transfer. An older marker's source may remain after reset for
+fallback; it is pruned when the marker is replaced. Cleanup failures are
+reported separately from a successfully saved selection.
+
+Controller startup loads saved bytes and identities without executing user
+source. The editor installs the baseline first, then validates saved
+source. `load_state` distinguishes pending validation,
+loading, an active override and failure. Exceptions in user code leave the
+baseline or last good frame available; they do not stop controller startup.
+
+A full USB/bootstrap filesystem replacement can remove user source. Export an
+override before that operation if it must be retained. Native drawing backend
+changes still require firmware compilation and OTA; ordinary composition edits
+use the workspace replacement path above.
+
+### Flow-control badge, 2 November 2026
+
+Commit `c649881` adds the ready/brew `FLOW` state indicator. It passed 41 host
+display tests. The workspace activated and persisted the same helper in the
+existing L/G-corrected composition on runtime `80456b4e21a0-16839`, retaining
+the existing source and checking its revision before activation. The override
+revision is `10a56da882154cdee655a380768c62c3f66a2788cf29857beb3d63f021938989`.
+It skips its extra badge when the shipped task compositor already provides it.
+
+Native preview and 26 device ready/brew composition cases passed. The worker
+continued publishing with zero native UI errors and no stale status. A native
+capture at presented generation 772 confirmed the ready-screen placement and
+current `OFF` state; see the captured crop.
+No flow setting was changed and no physical shot was run for this validation.
+The firmware version remains `20261101232340`; this was a workspace update.

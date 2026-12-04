@@ -1,0 +1,25 @@
+diff --git a/components/esp_driver_spi/src/gpspi/spi_master.c b/components/esp_driver_spi/src/gpspi/spi_master.c
+index 2e53da0..03f70d1 100644
+--- a/components/esp_driver_spi/src/gpspi/spi_master.c
++++ b/components/esp_driver_spi/src/gpspi/spi_master.c
+@@ -1180,0 +1181,17 @@ static SPI_MASTER_ISR_ATTR void uninstall_priv_desc(spi_trans_priv_t* trans_buf)
++static SPI_MASTER_ISR_ATTR void cleanup_priv_desc_setup(spi_transaction_t *trans_desc,
++                                                          uint32_t *send_ptr,
++                                                          uint32_t *rcv_ptr)
++{
++    // Setup has not submitted the transfer, so only release local bounce buffers.
++    if ((const void *)send_ptr != (const void *)trans_desc->tx_data &&
++        (const void *)send_ptr != trans_desc->tx_buffer) {
++        free((void *)send_ptr); //force free, ignore const
++    }
++
++    void *orig_rx_buffer = (trans_desc->flags & SPI_TRANS_USE_RXDATA) ?
++                           trans_desc->rx_data : trans_desc->rx_buffer;
++    if ((void *)rcv_ptr != orig_rx_buffer) {
++        free(rcv_ptr);
++    }
++}
++
+@@ -1253 +1270 @@ clean_up:
+-    uninstall_priv_desc(priv_desc);
++    cleanup_priv_desc_setup(trans_desc, send_ptr, rcv_ptr);

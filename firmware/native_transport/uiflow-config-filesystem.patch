@@ -1,0 +1,18 @@
+--- a/m5stack/Makefile
++++ b/m5stack/Makefile
+@@ -279,15 +279,6 @@
+ fs: build
+ 	@rm -rf $(BUILD)/fs-system $(BUILD)/fs-user $(BUILD)/fs-system.bin $(BUILD)/fs-user.bin
+-	$(call system-files/install,fs/system,$(BUILD)/fs-system)
+-	$(call system-files/install,boards/$(BOARD)/files/system,$(BUILD)/fs-system)
+ 	$(call system-files/install,fs/user,$(BUILD)/fs-user)
+ 	$(call system-files/install,boards/$(BOARD)/files/user,$(BUILD)/fs-user)
+-	@$(PYTHON)                                     \
+-			./../tools/fs_packed.py                \
+-			./../tools/littlefs/prebuilt/littlefs2 \
+-			$(BOARD_TYPE)                          \
+-			$(BUILD)/fs-system                     \
+-			$(BUILD)/fs-system.bin                 \
+-			$(BUILD)/partition_table/partition-table.bin
+ 	@$(PYTHON)                                     \
+ 			./../tools/fs_packed.py                \

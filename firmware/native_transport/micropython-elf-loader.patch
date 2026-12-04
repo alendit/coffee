@@ -1,0 +1,13 @@
+diff --git a/ports/esp32/esp32_common.cmake b/ports/esp32/esp32_common.cmake
+index 0000000..0000000 100644
+--- a/ports/esp32/esp32_common.cmake
++++ b/ports/esp32/esp32_common.cmake
+@@ -167,6 +167,7 @@ list(APPEND IDF_COMPONENTS
+     esp_common
+     esp_driver_touch_sens
+     esp_eth
+     esp_event
++    elf_loader
+     esp_hw_support
+     esp_netif
+     esp_partition

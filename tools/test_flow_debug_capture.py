@@ -1,0 +1,275 @@
+import io
+import json
+import shutil
+import subprocess
+import tempfile
+import unittest
+from tools.native_source import read_native_source
+from pathlib import Path
+from unittest.mock import patch
+
+from tools.fetch_flow_debug import SNAPSHOT, decode, fetch
+from tools.data_plane_test_source import data_plane_source_for_test
+
+
+class FlowDebugFetcherTests(unittest.TestCase):
+    def test_capture_preference_production_load_save_and_restore(self):
+        root = Path(__file__).resolve().parents[1]
+        native = root / "firmware/native_transport"
+        source = read_native_source((native / "coffee_uart.c"))
+        loader_start = source.index("static bool flow_debug_capture_enabled;")
+        loader_end = source.index("// Only raw diagnostic log admission", loader_start)
+        api_start = source.index("static mp_obj_t coffee_uart_flow_debug_capture_settings(")
+        api_end = source.index("\nstatic MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(", api_start)
+        with tempfile.TemporaryDirectory(prefix="coffee-flow-settings-") as work:
+            directory = Path(work)
+            (directory / "flow_debug_settings_bridge.inc").write_text(
+                source[loader_start:loader_end] + source[api_start:api_end])
+            binary = directory / "settings"
+            built = subprocess.run([shutil.which("cc"), "-std=c11", "-Wall", "-Wextra",
+                "-Werror", "-I", str(native), "-I", str(directory),
+                str(root / "tools/native_transport/test_flow_debug_settings.c"),
+                "-o", str(binary)], capture_output=True, text=True, timeout=30)
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=5)
+            self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+
+    def test_production_wire_records_decode_to_named_units(self):
+        root = Path(__file__).resolve().parents[1]
+        native = root / "firmware/native_transport"
+        source = read_native_source((native / "shot_store.cpp"))
+        start = source.index("coffee_pump_flow_debug_snapshot_wire_t flow_debug_snapshot_wire(")
+        end = source.index("int write_flow_debug_payload(", start)
+        harness = r'''
+#include "pump_flow_debug.h"
+#include <stdio.h>
+#include <string.h>
+''' + source[start:end] + r'''
+static void emit(const void *payload, size_t size) {
+    const unsigned char *bytes = static_cast<const unsigned char *>(payload);
+    for (size_t index = 0; index < size; ++index) printf("%02x", bytes[index]);
+    puts("");
+}
+int main() {
+    coffee_pump_flow_debug_snapshot_t snapshot = {};
+    snapshot.format_version = 1; snapshot.flags = 3;
+    strcpy(snapshot.runtime_id, "native-runtime");
+    snapshot.settings.drive_exponent = 2.4f;
+    snapshot.settings.pressure_coefficient_per_bar = 0.14f;
+    snapshot.settings.delay_ms = 2367;
+    snapshot.model.flow_valid = 1;
+    snapshot.model.flow_cg_s[9] = 995;
+    snapshot.posterior.covariance_nn = 0.5f;
+    snapshot.posterior.delay_log_evidence[20] = -3.0f;
+    auto start = flow_debug_snapshot_wire(&snapshot, 3, 4);
+    emit(&start, sizeof(start));
+    coffee_pump_flow_debug_decision_t decision = {};
+    decision.sequence = 1; decision.pressure_mbar = 7200;
+    decision.weight_cg = 1234; decision.reported_flow_cg_s = 133;
+    decision.target_flow_g_s = 1.333f; decision.desired_percent = 58;
+    decision.flags = COFFEE_PUMP_FLOW_DEBUG_RAMP_COMPLETE;
+    decision.flow_error_percent = -13;
+    auto row = flow_debug_decision_wire(&decision);
+    emit(&row, sizeof(row));
+    coffee_pump_flow_debug_command_t command = {};
+    command.sequence = 2; command.sent_us = 1000000;
+    command.acknowledged_us = command.finished_us = 1001700;
+    command.percent = 58; command.result = COFFEE_PUMP_FLOW_DEBUG_COMMAND_ACK;
+    auto ack = flow_debug_command_wire(&command);
+    emit(&ack, sizeof(ack));
+}
+'''
+        with tempfile.TemporaryDirectory(prefix="coffee-flow-wire-") as work:
+            directory = Path(work)
+            path, binary = directory / "wire.cpp", directory / "wire"
+            path.write_text(harness)
+            built = subprocess.run([shutil.which("c++"), "-std=c++17", "-Wall", "-Wextra",
+                "-Werror", "-I", str(native), str(path), "-o", str(binary)],
+                capture_output=True, text=True, timeout=30)
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            payloads = subprocess.check_output([str(binary)], text=True, timeout=5).splitlines()
+        records = [decode({"kind": kind, "version": 1, "sequence": index,
+                           "payload_hex": payload})["data"]
+                   for index, (kind, payload) in enumerate(zip((1, 2, 3), payloads))]
+        self.assertEqual(records[0]["runtime_id"], "native-runtime")
+        self.assertEqual(records[0]["delay_ms"], 2367)
+        self.assertEqual(records[0]["flow_curve_cg_s"][-1], 995)
+        self.assertEqual(records[0]["dropped_decisions"], 3)
+        self.assertEqual(records[0]["covariance_nn"], 0.5)
+        self.assertEqual(records[0]["delay_log_evidence"][-1], -3.0)
+        self.assertEqual(records[1]["pressure_mbar"], 7200)
+        self.assertEqual(records[1]["weight_cg"], 1234)
+        self.assertEqual(records[1]["desired_percent"], 58)
+        self.assertEqual(records[1]["flow_error_percent"], -13)
+        legacy = bytearray.fromhex(payloads[1])[:-2]
+        self.assertEqual(decode({"kind": 2, "version": 1, "sequence": 1,
+            "payload_hex": legacy.hex()})["data"]["flow_error_percent"], 0)
+        self.assertIn("ramp_complete", records[1]["flags_set"])
+        self.assertEqual(records[2]["elapsed_us"], 1700)
+
+    def test_optional_capture_preserves_production_posterior_updates(self):
+        root = Path(__file__).resolve().parents[1]
+        native = root / "firmware" / "native_transport"
+        source = data_plane_source_for_test(__file__, 'test_optional_capture_preserves_production_posterior_updates')
+        start = source.index("static void flow_debug_capture_decision(")
+        end = source.index("\nstatic void flow_debug_capture_command(", start)
+        capture_helper = source[start:end]
+        start = source.index("static int8_t flow_debug_storage_ready_slot(")
+        end = source.index("\nstatic bool storage_optional_work_deferred(", start)
+        ready_helper = source[start:end]
+        compiler = shutil.which("c++") or shutil.which("clang++") or \
+            shutil.which("g++")
+        self.assertIsNotNone(compiler)
+        harness = r'''
+#include <assert.h>
+#include <stdint.h>
+#include <string.h>
+#include "pump_flow_debug.h"
+#include "pump_flow_model.hpp"
+#include "pump_flow_controller.hpp"
+static int s_lock;
+#define portENTER_CRITICAL(lock) ((void)(lock))
+#define portEXIT_CRITICAL(lock) ((void)(lock))
+static coffee_pump_flow_debug_slot_t *s_pump_flow_debug_slots;
+static bool s_pump_flow_debug_enabled;
+static uint32_t s_pump_flow_debug_dropped_decisions;
+static struct { bool shot_active; } s_pump_strength;
+''' + capture_helper + ready_helper + r'''
+static coffee_pump_flow_shot_fit_t run(bool capture) {
+    coffee_pump_flow_settings_t settings = {};
+    coffee_pump_flow_settings_default(&settings);
+    settings.drive_exponent = 2.4f;
+    settings.pressure_coefficient_per_bar = 0.14f;
+    coffee_pump_flow_learning_state_t posterior = {};
+    coffee_pump_flow_learning_state_default(&settings, &posterior);
+    coffee_pump_flow_debug_slot_t slot = {};
+    char shot_id[COFFEE_SHOT_ID_BYTES] = "equivalence-shot";
+    slot.state = COFFEE_PUMP_FLOW_DEBUG_SLOT_ACTIVE;
+    slot.next_sequence = 1;
+    memcpy(slot.start_snapshot.shot_id, shot_id, sizeof(shot_id));
+    s_pump_flow_debug_slots = capture ? &slot : nullptr;
+    s_pump_flow_debug_enabled = capture;
+    coffee_pump_flow_learner_t learner = {};
+    coffee_pump_flow_learner_reset(&learner, 1, 1, 1, &posterior, &settings);
+    uint32_t sequence = 0;
+    for (uint64_t at = 1000000; at <= 30000000; at += 100000) {
+        coffee_pump_flow_learner_record_prediction(&learner, 5.0f, 3000,
+            at, ++sequence, 1, 1, 1, true, true, false);
+        coffee_pump_flow_learner_update(&learner, &settings, 1.3f, at,
+            1000000, 10693, 10.0f, 1, 1, 1, sequence, true, false);
+    }
+    assert(learner.shot_fit.observations > 0);
+    assert(learner.candidate.mean_drive_exponent == settings.drive_exponent);
+    for (uint32_t index = 0; index < 32; ++index) {
+        coffee_pump_flow_debug_decision_t decision = {};
+        decision.decision_us = 1000000ULL + index * 200000ULL;
+        decision.desired_percent = static_cast<uint8_t>(40 + index % 10);
+        // Accepted observations arrive between records; repeated counts must not
+        // report another update. A jump of several observations remains visible.
+        decision.independent_observations = index < 2 ? 0 : (index < 4 ? 3 : 5);
+        flow_debug_capture_decision(0, &decision, shot_id);
+    }
+    if (capture) {
+        assert(slot.decision_count == 32 && slot.next_sequence == 33);
+        assert(!(slot.decisions[1].flags & COFFEE_PUMP_FLOW_DEBUG_LEARNER_UPDATED));
+        assert(slot.decisions[2].flags & COFFEE_PUMP_FLOW_DEBUG_LEARNER_UPDATED);
+        assert(!(slot.decisions[3].flags & COFFEE_PUMP_FLOW_DEBUG_LEARNER_UPDATED));
+        assert(slot.decisions[4].flags & COFFEE_PUMP_FLOW_DEBUG_LEARNER_UPDATED);
+        for (unsigned index = 32; index <= COFFEE_PUMP_FLOW_DEBUG_DECISIONS_PER_SLOT; ++index) {
+            coffee_pump_flow_debug_decision_t decision = {};
+            flow_debug_capture_decision(0, &decision, shot_id);
+        }
+        assert(slot.decision_count == COFFEE_PUMP_FLOW_DEBUG_DECISIONS_PER_SLOT);
+        assert(slot.dropped_decisions == 1);
+    } else assert(slot.decision_count == 0);
+    return learner.shot_fit;
+}
+int main() {
+    const coffee_pump_flow_shot_fit_t without_capture = run(false);
+    const coffee_pump_flow_shot_fit_t with_capture = run(true);
+    assert(memcmp(&without_capture, &with_capture, sizeof(with_capture)) == 0);
+    static coffee_pump_flow_debug_slot_t slots[COFFEE_PUMP_FLOW_DEBUG_SLOT_COUNT] = {};
+    slots[0].state = COFFEE_PUMP_FLOW_DEBUG_SLOT_READY;
+    s_pump_strength.shot_active = true;
+    assert(flow_debug_storage_ready_slot(slots) == -1);
+    s_pump_strength.shot_active = false;
+    assert(flow_debug_storage_ready_slot(slots) == 0);
+}
+'''
+        with tempfile.TemporaryDirectory(prefix="coffee-flow-equality-") as work:
+            source_file = Path(work) / "flow-equality.cpp"
+            binary = Path(work) / "flow-equality"
+            source_file.write_text(harness, encoding="utf-8")
+            built = subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra",
+                "-Werror", "-I", str(native), str(source_file), "-o", str(binary)],
+                capture_output=True, text=True, timeout=30)
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            completed = subprocess.run([str(binary)], capture_output=True,
+                text=True, timeout=10)
+            self.assertEqual(completed.returncode, 0,
+                             completed.stdout + completed.stderr)
+
+    def test_fetch_pages_in_sequence_and_validate_shot_and_eof(self):
+        values = list(SNAPSHOT.unpack(bytes(SNAPSHOT.size)))
+        values[0] = 1
+        payload_hex = SNAPSHOT.pack(*values).hex()
+        pages = [
+            {"shot_id": "shot-a", "offset": 0, "next_offset": 1,
+             "eof": False, "records": [
+                 {"sequence": 0, "at_us": 10, "kind": 1, "version": 1,
+                  "payload_hex": payload_hex}]},
+            {"shot_id": "shot-a", "offset": 1, "next_offset": 2,
+             "eof": True, "records": [
+                 {"sequence": 1, "at_us": 20, "kind": 4, "version": 1,
+                  "payload_hex": payload_hex}]},
+        ]
+        urls = []
+
+        class Response:
+            def __init__(self, page):
+                self.body = json.dumps({"value": page}).encode()
+            def __enter__(self): return self
+            def __exit__(self, *_): return False
+            def read(self): return self.body
+
+        def open_url(url, timeout):
+            self.assertEqual(timeout, 15)
+            urls.append(url)
+            return Response(pages[len(urls) - 1])
+
+        output = io.StringIO()
+        with patch("tools.fetch_flow_debug.urllib.request.urlopen", open_url):
+            self.assertEqual(fetch("http://controller", "shot-a", output), 2)
+        self.assertTrue(urls[0].endswith("?offset=0&limit=4"))
+        self.assertTrue(urls[1].endswith("?offset=1&limit=4"))
+        rows = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual([row["sequence"] for row in rows], [0, 1])
+        self.assertEqual([row["payload_length"] for row in rows], [293, 293])
+        self.assertEqual(rows[-1]["kind_name"], "end_snapshot")
+
+    def test_fetch_rejects_identity_sequence_and_version_mismatch(self):
+        class Response:
+            def __init__(self, page): self.body = json.dumps(page).encode()
+            def __enter__(self): return self
+            def __exit__(self, *_): return False
+            def read(self): return self.body
+
+        for page in (
+                {"shot_id": "other", "offset": 0, "next_offset": 0,
+                 "eof": True, "records": []},
+                {"shot_id": "shot-a", "offset": 0, "next_offset": 1,
+                 "eof": True, "records": [{"sequence": 1, "version": 1,
+                 "payload_hex": "01"}]},
+                {"shot_id": "shot-a", "offset": 0, "next_offset": 1,
+                 "eof": True, "records": [{"sequence": 0, "version": 2,
+                 "payload_hex": "01"}]},
+        ):
+            with self.subTest(page=page), patch(
+                    "tools.fetch_flow_debug.urllib.request.urlopen",
+                    lambda *_args, **_kwargs: Response(page)):
+                with self.assertRaises(ValueError):
+                    fetch("http://controller", "shot-a", io.StringIO())
+
+
+if __name__ == "__main__":
+    unittest.main()

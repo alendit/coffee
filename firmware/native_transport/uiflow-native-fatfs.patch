@@ -1,0 +1,33 @@
+diff --git a/m5stack/CMakeListsDefault.cmake b/m5stack/CMakeListsDefault.cmake
+index 2ea84c3..24f6108 100644
+--- a/m5stack/CMakeListsDefault.cmake
++++ b/m5stack/CMakeListsDefault.cmake
+@@ -220,6 +220,7 @@ list(APPEND IDF_COMPONENTS
+     bootloader_support
+     bt
+     driver
++    fatfs
+     esp_adc
+     esp_app_format
+     esp_mm
+diff --git a/m5stack/CMakeListsLvgl.cmake b/m5stack/CMakeListsLvgl.cmake
+index b4604c8..ba9d3f6 100644
+--- a/m5stack/CMakeListsLvgl.cmake
++++ b/m5stack/CMakeListsLvgl.cmake
+@@ -193,6 +193,7 @@ list(APPEND IDF_COMPONENTS
+     bootloader_support
+     bt
+     driver
++    fatfs
+     esp_adc
+     esp_app_format
+     esp_common
+diff --git a/m5stack/boards/M5STACK_CoreS3/sdkconfig.board b/m5stack/boards/M5STACK_CoreS3/sdkconfig.board
+index c8f490e..97eaf40 100644
+--- a/m5stack/boards/M5STACK_CoreS3/sdkconfig.board
++++ b/m5stack/boards/M5STACK_CoreS3/sdkconfig.board
+@@ -28,0 +29,4 @@
++# Native OTA basename length reaches 75 chars (64-hex ID + .backup.tmp).
++# Keep the long-filename buffer on heap and allow headroom for OTA names.
++CONFIG_FATFS_LFN_HEAP=y
++CONFIG_FATFS_MAX_LFN=128

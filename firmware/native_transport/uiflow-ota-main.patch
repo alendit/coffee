@@ -1,0 +1,50 @@
+--- a/m5stack/main.c
++++ b/m5stack/main.c
+@@ -122,1 +122,2 @@
+ void mp_task(void *pvParameter) {
++    static int coffee_startup_diagnostics_early_started;
+@@ -158,1 +159,6 @@
+     mp_init();
++    if (!coffee_startup_diagnostics_early_started) {
++        extern void coffee_startup_diagnostics_begin_early(void);
++        coffee_startup_diagnostics_begin_early();
++        coffee_startup_diagnostics_early_started = 1;
++    }
+@@ -177,1 +183,1 @@
+-    int ret = pyexec_file_if_exists("boot.py");
++    int ret = pyexec_frozen_module("coffee_boot.py", true);
+@@ -183,1 +189,1 @@
+-        int ret = pyexec_file_if_exists("main.py");
++        int ret = pyexec_frozen_module("coffee_main.py", true);
+@@ -308,0 +315,4 @@
++    extern void coffee_ota_watchdog_start(void);
++    coffee_ota_watchdog_start();
++    extern void coffee_usb_ota_poc_test_hold_if_requested(void);
++    coffee_usb_ota_poc_test_hold_if_requested();
+--- a/m5stack/modules/_boot.py
++++ b/m5stack/modules/_boot.py
+@@ -8,1 +8,1 @@
+-from flashbdev import sys_bdev, vfs_bdev
++from flashbdev import vfs_bdev
+@@ -23,3 +23,0 @@
+-    if sys_bdev:
+-        # fs_sys = os.VfsLfs2(sys_bdev, progsize=32, readsize=128, lookahead=128)
+-        vfs.mount(sys_bdev, "/system")
+@@ -40,0 +41,3 @@
++# Application imports belong to the running image, including after app-only OTA.
++# Private configuration remains on the filesystem search path.
++sys.path.insert(0, ".frozen")
+@@ -42,1 +45,0 @@
+-sys.path.append("/system")
+@@ -48,11 +47,0 @@
+-# copy OTA update file to main.py
+-# main_ota_temp.py this file name is fixed
+-try:
+-    s = open("/flash/main_ota_temp.py", "rb")
+-    f = open("/flash/main.py", "wb")
+-    f.write(s.read())
+-    s.close()
+-    f.close()
+-    os.remove("/flash/main_ota_temp.py")
+-except:
+-    pass

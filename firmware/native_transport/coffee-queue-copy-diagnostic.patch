@@ -1,0 +1,82 @@
+diff --git a/components/freertos/FreeRTOS-Kernel/queue.c b/components/freertos/FreeRTOS-Kernel/queue.c
+index 185dd47..2df1d1c 100644
+--- a/components/freertos/FreeRTOS-Kernel/queue.c
++++ b/components/freertos/FreeRTOS-Kernel/queue.c
+@@ -33,0 +34 @@
++#include <stdint.h>
+@@ -43,0 +45,7 @@
++
++/* Keep the scalar ABI in sync with coffee_panic_record.h. */
++extern void coffee_panic_record_queue_copy_fault(
++    uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t,
++    uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t,
++    uint32_t);
++
+@@ -226 +234,2 @@ static BaseType_t prvCopyDataToQueue( Queue_t * const pxQueue,
+-                                      const BaseType_t xPosition ) PRIVILEGED_FUNCTION;
++                                      const BaseType_t xPosition,
++                                      const uint32_t caller_pc ) PRIVILEGED_FUNCTION;
+@@ -964 +973,3 @@ BaseType_t xQueueGenericSend( QueueHandle_t xQueue,
+-                    xYieldRequired = prvCopyDataToQueue( pxQueue, pvItemToQueue, xCopyPosition );
++                    xYieldRequired = prvCopyDataToQueue(
++                        pxQueue, pvItemToQueue, xCopyPosition,
++                        ( uint32_t ) ( uintptr_t ) __builtin_return_address( 0 ) );
+@@ -1022 +1033,3 @@ BaseType_t xQueueGenericSend( QueueHandle_t xQueue,
+-                    xYieldRequired = prvCopyDataToQueue( pxQueue, pvItemToQueue, xCopyPosition );
++                    xYieldRequired = prvCopyDataToQueue(
++                        pxQueue, pvItemToQueue, xCopyPosition,
++                        ( uint32_t ) ( uintptr_t ) __builtin_return_address( 0 ) );
+@@ -1224 +1237,3 @@ BaseType_t xQueueGenericSendFromISR( QueueHandle_t xQueue,
+-            ( void ) prvCopyDataToQueue( pxQueue, pvItemToQueue, xCopyPosition );
++            ( void ) prvCopyDataToQueue(
++                pxQueue, pvItemToQueue, xCopyPosition,
++                ( uint32_t ) ( uintptr_t ) __builtin_return_address( 0 ) );
+@@ -2450,0 +2466,26 @@ void vQueueDelete( QueueHandle_t xQueue )
++static void IRAM_ATTR __attribute__((cold, noinline, noreturn))
++prvCoffeeQueueNullItemFault( Queue_t * const pxQueue,
++                            const BaseType_t xPosition,
++                            const uint32_t caller_pc )
++{
++    coffee_panic_record_queue_copy_fault(
++        ( uint32_t ) xPortGetCoreID(),
++        ( uint32_t ) ( uintptr_t ) pxQueue,
++        ( uint32_t ) pxQueue->uxItemSize,
++        ( uint32_t ) ( uintptr_t ) pxQueue->pcHead,
++        ( uint32_t ) ( uintptr_t ) pxQueue->pcWriteTo,
++        0U,
++        ( uint32_t ) ( uintptr_t ) xTaskGetCurrentTaskHandle(),
++        caller_pc,
++        #if ( configUSE_TRACE_FACILITY == 1 )
++            ( uint32_t ) pxQueue->ucQueueType,
++        #else
++            0U,
++        #endif
++        ( uint32_t ) pxQueue->uxLength,
++        ( uint32_t ) pxQueue->uxMessagesWaiting,
++        ( uint32_t ) xPosition,
++        ( uint32_t ) ( uintptr_t ) pxQueue->u.xQueue.pcReadFrom );
++    abort();
++}
++
+@@ -2453 +2494,2 @@ static BaseType_t prvCopyDataToQueue( Queue_t * const pxQueue,
+-                                      const BaseType_t xPosition )
++                                      const BaseType_t xPosition,
++                                      const uint32_t caller_pc )
+@@ -2478,0 +2521,5 @@ static BaseType_t prvCopyDataToQueue( Queue_t * const pxQueue,
++    else if( ( pxQueue->uxItemSize != ( UBaseType_t ) 0 ) &&
++        ( pvItemToQueue == NULL ) )
++    {
++        prvCoffeeQueueNullItemFault( pxQueue, xPosition, caller_pc );
++    }
+@@ -2803 +2850,2 @@ BaseType_t xQueueIsQueueFullFromISR( const QueueHandle_t xQueue )
+-                prvCopyDataToQueue( pxQueue, pvItemToQueue, queueSEND_TO_BACK );
++                prvCopyDataToQueue( pxQueue, pvItemToQueue, queueSEND_TO_BACK,
++                    ( uint32_t ) ( uintptr_t ) __builtin_return_address( 0 ) );
+@@ -2948 +2996,2 @@ BaseType_t xQueueIsQueueFullFromISR( const QueueHandle_t xQueue )
+-            prvCopyDataToQueue( pxQueue, pvItemToQueue, queueSEND_TO_BACK );
++            prvCopyDataToQueue( pxQueue, pvItemToQueue, queueSEND_TO_BACK,
++                    ( uint32_t ) ( uintptr_t ) __builtin_return_address( 0 ) );
+@@ -3380 +3429,2 @@ BaseType_t xQueueIsQueueFullFromISR( const QueueHandle_t xQueue )
+-                xReturn = prvCopyDataToQueue( pxQueueSetContainer, &pxQueue, queueSEND_TO_BACK );
++                xReturn = prvCopyDataToQueue( pxQueueSetContainer, &pxQueue,
++                                               queueSEND_TO_BACK, 0U );

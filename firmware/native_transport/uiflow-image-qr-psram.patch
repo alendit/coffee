@@ -1,0 +1,93 @@
+diff --git a/m5stack/cmodules/omv/modules/py_image.c b/m5stack/cmodules/omv/modules/py_image.c
+--- a/m5stack/cmodules/omv/modules/py_image.c
++++ b/m5stack/cmodules/omv/modules/py_image.c
+@@ -28,0 +29 @@
++#include <stdbool.h>
+@@ -43,0 +45 @@
++#include "esp_heap_caps.h"
+@@ -568,2 +570,14 @@
+-struct quirc_code code = {};
+-struct quirc_data qr_data = {};
++typedef struct {
++    struct quirc_data data;
++    struct quirc_code code;
++} py_image_qr_scratch_t;
++
++static py_image_qr_scratch_t *qr_scratch;
++
++static bool ensure_qr_scratch(void) {
++    if (qr_scratch != NULL) return true;
++    qr_scratch = heap_caps_calloc(1, sizeof(*qr_scratch),
++        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
++    return qr_scratch != NULL;
++}
++
+@@ -580,0 +595,5 @@
++    if (!ensure_qr_scratch()) {
++        quirc_destroy(qr_decoder);
++        qr_decoder = NULL;
++        return mp_const_none;
++    }
+@@ -597 +616 @@
+-        quirc_extract(qr_decoder, i, &code);
++        quirc_extract(qr_decoder, i, &qr_scratch->code);
+@@ -600 +619 @@
+-        err = quirc_decode(&code, &qr_data);
++        err = quirc_decode(&qr_scratch->code, &qr_scratch->data);
+@@ -602,2 +621,2 @@
+-            quirc_flip(&code);
+-            err = quirc_decode(&code, &qr_data);
++            quirc_flip(&qr_scratch->code);
++            err = quirc_decode(&qr_scratch->code, &qr_scratch->data);
+@@ -612,9 +631,9 @@
+-            mp_obj_new_tuple(2, (mp_obj_t []) { mp_obj_new_int(code.corners[0].x), mp_obj_new_int(code.corners[0].y) }),
+-            mp_obj_new_tuple(2, (mp_obj_t []) { mp_obj_new_int(code.corners[1].x), mp_obj_new_int(code.corners[1].y) }),
+-            mp_obj_new_tuple(2, (mp_obj_t []) { mp_obj_new_int(code.corners[2].x), mp_obj_new_int(code.corners[2].y) }),
+-            mp_obj_new_tuple(2, (mp_obj_t []) { mp_obj_new_int(code.corners[3].x), mp_obj_new_int(code.corners[3].y) })
+-        });
+-        int min_x = code.corners[0].x;
+-        int min_y = code.corners[0].y;
+-        int max_x = code.corners[0].x;
+-        int max_y = code.corners[0].y;
++            mp_obj_new_tuple(2, (mp_obj_t []) { mp_obj_new_int(qr_scratch->code.corners[0].x), mp_obj_new_int(qr_scratch->code.corners[0].y) }),
++            mp_obj_new_tuple(2, (mp_obj_t []) { mp_obj_new_int(qr_scratch->code.corners[1].x), mp_obj_new_int(qr_scratch->code.corners[1].y) }),
++            mp_obj_new_tuple(2, (mp_obj_t []) { mp_obj_new_int(qr_scratch->code.corners[2].x), mp_obj_new_int(qr_scratch->code.corners[2].y) }),
++            mp_obj_new_tuple(2, (mp_obj_t []) { mp_obj_new_int(qr_scratch->code.corners[3].x), mp_obj_new_int(qr_scratch->code.corners[3].y) })
++        });
++        int min_x = qr_scratch->code.corners[0].x;
++        int min_y = qr_scratch->code.corners[0].y;
++        int max_x = qr_scratch->code.corners[0].x;
++        int max_y = qr_scratch->code.corners[0].y;
+@@ -622,2 +641,2 @@
+-            if (code.corners[i].x < min_x) {
+-                min_x = code.corners[i].x;
++            if (qr_scratch->code.corners[i].x < min_x) {
++                min_x = qr_scratch->code.corners[i].x;
+@@ -625,2 +644,2 @@
+-            if (code.corners[i].y < min_y) {
+-                min_y = code.corners[i].y;
++            if (qr_scratch->code.corners[i].y < min_y) {
++                min_y = qr_scratch->code.corners[i].y;
+@@ -628,2 +647,2 @@
+-            if (code.corners[i].x > max_x) {
+-                max_x = code.corners[i].x;
++            if (qr_scratch->code.corners[i].x > max_x) {
++                max_x = qr_scratch->code.corners[i].x;
+@@ -631,2 +650,2 @@
+-            if (code.corners[i].y > max_y) {
+-                max_y = code.corners[i].y;
++            if (qr_scratch->code.corners[i].y > max_y) {
++                max_y = qr_scratch->code.corners[i].y;
+@@ -639,6 +658,6 @@
+-        o->payload = mp_obj_new_str((const char *)qr_data.payload, strlen((const char *)qr_data.payload));
+-        o->version = mp_obj_new_int(qr_data.version);
+-        o->ecc_level = mp_obj_new_int(qr_data.ecc_level);
+-        o->mask = mp_obj_new_int(qr_data.mask);
+-        o->data_type = mp_obj_new_int(qr_data.data_type);
+-        o->eci = mp_obj_new_int(qr_data.eci);
++        o->payload = mp_obj_new_str((const char *)qr_scratch->data.payload, strlen((const char *)qr_scratch->data.payload));
++        o->version = mp_obj_new_int(qr_scratch->data.version);
++        o->ecc_level = mp_obj_new_int(qr_scratch->data.ecc_level);
++        o->mask = mp_obj_new_int(qr_scratch->data.mask);
++        o->data_type = mp_obj_new_int(qr_scratch->data.data_type);
++        o->eci = mp_obj_new_int(qr_scratch->data.eci);

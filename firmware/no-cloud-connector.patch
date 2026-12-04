@@ -1,0 +1,10 @@
+diff --git a/m5stack/boards/M5STACK_CoreS3/mpconfigboard.cmake b/m5stack/boards/M5STACK_CoreS3/mpconfigboard.cmake
+index 8645dae..9fb6dba 100644
+--- a/m5stack/boards/M5STACK_CoreS3/mpconfigboard.cmake
++++ b/m5stack/boards/M5STACK_CoreS3/mpconfigboard.cmake
+@@ -6 +6 @@ set(IDF_TARGET esp32s3)
+-set(WEB_REPL_ENABLE 1)
++set(WEB_REPL_ENABLE 0)
+@@ -10 +10 @@ set(BOARD_ID 10)
+-set(MICROPY_PY_LVGL 1)
++set(MICROPY_PY_LVGL 0)

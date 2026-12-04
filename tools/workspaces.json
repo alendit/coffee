@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "workspaces": [
+    {
+      "id": "controller",
+      "title": "Coffee controller",
+      "adapter": "controller",
+      "config_path": ".local/workspace.json",
+      "ui_entrypoint_ref": "browser"
+    },
+    {
+      "id": "browser",
+      "title": "Coffee browser runtime",
+      "adapter": "browser",
+      "config_path": ".local/workspace.json",
+      "ui_entrypoints": [
+        {
+          "id": "default",
+          "title": "Coffee shared browser workspace",
+          "provider": "browser",
+          "url": "http://127.0.0.1:8000/",
+          "chrome_binary": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+          "profile_dir": ".local/p2-chrome-profile",
+          "debug_address": "127.0.0.1",
+          "debug_port": 9223
+        }
+      ]
+    }
+  ]
+}

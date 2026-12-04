@@ -1,0 +1,66 @@
+diff --git a/components/esp_system/ld/esp32s3/sections.ld.in b/components/esp_system/ld/esp32s3/sections.ld.in
+index bf71a95..b501708 100644
+--- a/components/esp_system/ld/esp32s3/sections.ld.in
++++ b/components/esp_system/ld/esp32s3/sections.ld.in
+@@ -119,0 +120,33 @@ SECTIONS
++  /* Shared by the coffee main and recovery images; fixed at the RTC tail. */
++  .coffee_panic_rtc 0x50001C00 (NOLOAD) :
++  {
++    _coffee_panic_rtc_start = ABSOLUTE(.);
++    KEEP(*(.coffee_panic_rtc))
++    _coffee_panic_rtc_end = ABSOLUTE(.);
++  } > rtc_slow_seg
++
++  ASSERT(ADDR(.coffee_panic_rtc) == 0x50001C00,
++         "coffee panic RTC region moved")
++  ASSERT(SIZEOF(.coffee_panic_rtc) == 0x400,
++         "coffee panic RTC region must be exactly 1 KiB")
++  ASSERT(ORIGIN(rtc_slow_seg) <= 0x50001C00,
++         "ULP reservation overlaps coffee panic RTC region")
++  ASSERT(0x50002000 <= ORIGIN(rtc_slow_seg) + LENGTH(rtc_slow_seg),
++         "coffee panic RTC region exceeds RTC slow memory")
++  ASSERT((ADDR(.rtc.data) + SIZEOF(.rtc.data) <= 0x50001C00) ||
++         (ADDR(.rtc.data) >= 0x50002000),
++         "coffee panic RTC region overlaps RTC data")
++  ASSERT((ADDR(.rtc.bss) + SIZEOF(.rtc.bss) <= 0x50001C00) ||
++         (ADDR(.rtc.bss) >= 0x50002000),
++         "coffee panic RTC region overlaps RTC BSS")
++  ASSERT((ADDR(.rtc_noinit) + SIZEOF(.rtc_noinit) <= 0x50001C00) ||
++         (ADDR(.rtc_noinit) >= 0x50002000),
++         "coffee panic RTC region overlaps RTC noinit")
++  ASSERT((ADDR(.rtc.force_slow) + SIZEOF(.rtc.force_slow) <= 0x50001C00) ||
++         (ADDR(.rtc.force_slow) >= 0x50002000),
++         "coffee panic RTC region overlaps forced slow data")
++  ASSERT((0x50002000 <= ORIGIN(rtc_reserved_seg)) ||
++         (ORIGIN(rtc_reserved_seg) + LENGTH(rtc_reserved_seg) <= 0x50001C00),
++         "coffee panic RTC region overlaps RTC reserved memory")
++
++
+diff --git a/components/esp_system/panic.c b/components/esp_system/panic.c
+index b0912da..42ab8b0 100644
+--- a/components/esp_system/panic.c
++++ b/components/esp_system/panic.c
+@@ -6,0 +7 @@
++#include <stdint.h>
+@@ -68,0 +70,4 @@
++#include "xtensa_context.h"
++extern void IRAM_ATTR coffee_panic_record_capture(
++    uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t,
++    uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
+@@ -307,0 +313,16 @@ void esp_panic_handler(panic_info_t *info)
++#ifdef __XTENSA__
++    // Store only fixed-width register scalars. The RTC writer performs no
++    // allocation, locking, logging, filesystem access, or stack unwinding.
++    const XtExcFrame *coffee_frame = (const XtExcFrame *)info->frame;
++    coffee_panic_record_capture(
++        (uint32_t)info->core, (uint32_t)info->exception,
++        g_panic_abort ? 1U : 0U,
++        coffee_frame == NULL ? 0U : (uint32_t)coffee_frame->pc,
++        coffee_frame == NULL ? 0U : (uint32_t)coffee_frame->a1,
++        coffee_frame == NULL ? 0U : (uint32_t)coffee_frame->a0,
++        coffee_frame == NULL ? 0U : (uint32_t)coffee_frame->ps,
++        coffee_frame == NULL ? 0U : (uint32_t)coffee_frame->exccause,
++        coffee_frame == NULL ? 0U : (uint32_t)coffee_frame->excvaddr,
++        (uint32_t)(uintptr_t)info->addr,
++        coffee_frame == NULL ? 0U : (uint32_t)coffee_frame->sar);
++#endif
