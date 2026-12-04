@@ -180,7 +180,7 @@ included); it reproduced using unchanged `4be313d` source. It is not counted
 as passing and was not modified by this package.
 
 Before changing source, `tools/profile_runtime.py` captured a read-only baseline
-on installed firmware `20261107121719`, runtime `80456b4e21a0-4412`, with the
+on installed firmware `20261107121719`, runtime `0200000000a1-4412`, with the
 machine off and no deliberately triggered audio. Over 5,328,952 us, all 29 tasks
 were observed; `spk_task` was suspended with zero measured CPU delta. This
 establishes that idle speaker CPU was already negligible, while its task was

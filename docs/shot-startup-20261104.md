@@ -1,6 +1,6 @@
 # Shot control before storage initialization
 
-Device firmware `20261104152840`, runtime `80456b4e21a0-19921`, retained
+Device firmware `20261104152840`, runtime `0200000000a1-19921`, retained
 `application_health_confirmed` at 85,973 ms after startup, with storage's final
 checkpoint `storage_initialization_returned`. Its last output-stop result was
 `Immutable shot output target is unavailable.` for shot
@@ -43,7 +43,7 @@ persisted history still require device verification.
 
 Firmware `20261104160530`, source `3975fdd0e730c3275a6d410a238d3af66d556a3d`,
 release `7db948b552e364e83267ba7941a65723fbbff44e55104f10cf7a230918845c06`
-is installed. Runtime `80456b4e21a0-19177` confirmed GOOD at generation 266,
+is installed. Runtime `0200000000a1-19177` confirmed GOOD at generation 266,
 slot 1, with application health confirmed at 34,228 ms after startup. The
 preceding power-on boot of the old firmware confirmed at 67,919 ms. These are
 individual observations with the machine switched off, not matched repeated

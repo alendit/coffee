@@ -51,7 +51,7 @@ timestamps are chunk-observation times, sometimes batched; they do not establish
 precise wire timing. The native excerpt has one runtime and uninterrupted global
 sequences 14806–15654. The native transition likewise has uninterrupted
 sequences 15716–15980 and no rejected frames. Both belong to capture runtime
-`80456b4e21a0-6733`. Partial JSONL lines at excerpt boundaries were discarded.
+`0200000000a1-6733`. Partial JSONL lines at excerpt boundaries were discarded.
 Tail provenance
 and transition provenance
 record source byte ranges and SHA-256 hashes. The reader's runtime had changed

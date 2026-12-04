@@ -14,7 +14,7 @@ Existing witnesses cover recording pagination and failures; added checks cover
 quiet chart readouts, quiet healthy pump telemetry, visible calibration and
 incomplete-trace feedback, and removal of internal history indexes.
 
-Applied through workspace runtime `80456b4e21a0-3621`, activation request
+Applied through workspace runtime `0200000000a1-3621`, activation request
 `host-d80ba82ac60045c095e0c99da39d03f6:93`. The previous app hash was checked
 before activation, and both replacement assets were hash-verified before a
 single asset-map handoff. The server remained ready.

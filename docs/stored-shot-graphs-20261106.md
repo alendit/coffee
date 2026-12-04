@@ -20,7 +20,7 @@ preferences, signed scale values, quality gaps and late-response isolation.
 Its machine intervals now fit the recording's actual duration so the drip-tail
 alignment is exercised meaningfully.
 
-Applied through controller workspace runtime `80456b4e21a0-3621` on firmware
+Applied through controller workspace runtime `0200000000a1-3621` on firmware
 `20261106095524`. Exact current hashes were checked before staging. The flash
 filesystem ran out of space while staging the uncompressed app; the failed
 stage had not activated. The replacement assets were then decompressed into

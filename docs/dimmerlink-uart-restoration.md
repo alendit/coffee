@@ -39,7 +39,7 @@ bytes, below the 16 KiB upload allocation. With DimmerLink disconnected and
 the coffee machine's Shelly off, one reboot restored a 30,720-byte block.
 The reboot request was reconciled by its changed runtime, not replayed.
 OTA activation was sent once and reached GOOD, generation 144, slot 0.
-The new runtime is `80456b4e21a0-27826`. Deployment evidence is in
+The new runtime is `0200000000a1-27826`. Deployment evidence is in
 `/private/tmp/coffee-uart-restore-boot.json` and
 `/private/tmp/coffee-uart-restore-ota.log`.
 
@@ -92,7 +92,7 @@ restore native startup configuration; no new diagnostic API was retained.
 
 The user subsequently reported corrected physical contacts and a supply of
 about 3 V, and authorized another pump test with the valve closed. Runtime
-`80456b4e21a0-13198` initially reported a connected UART interface and a valid
+`0200000000a1-13198` initially reported a connected UART interface and a valid
 0% level. The Shelly was found off and switched on for this test.
 
 Request `host-42683708a60c4257b570a873bfa9dfb0:4` provided a bounded pump-relay
@@ -147,7 +147,7 @@ command-pacing change was made in this repair.
 
 ## Intermediate level readback
 
-On runtime `80456b4e21a0-13477`, request
+On runtime `0200000000a1-13477`, request
 `host-f58a0bc10d9348d7b1e70cab9daeab3a:2` returned 51 Hz and GET 0%.
 SET 50% repeatedly acknowledged `00` while GET returned `00 31` (49%).
 The first exact-match diagnostic stopped before energizing the pump; request

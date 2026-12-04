@@ -83,7 +83,7 @@ was captured. These observations do not establish the cause of the hang or
 crash. Startup synchronization remains unchanged; a machine input gap is not
 treated as proof that DimmerLink lost power or needs another reset.
 
-The recovered idle-machine profile on runtime `80456b4e21a0-12355` covered
+The recovered idle-machine profile on runtime `0200000000a1-12355` covered
 10.741 seconds: storage used about 79% of one core and the pump worker about
 0.004%. Five state requests had median latency 2.787 seconds. User/browser
 activity was uncontrolled, so this is a diagnostic baseline, not evidence of
@@ -112,7 +112,7 @@ Mains was off and the shot owner idle for OTA. Fragmented internal memory
 required a controller reboot before upload; unknown reset outcomes were
 reconciled by changed runtimes and never replayed. Upload and image verification
 completed, and final activation was sent once. The candidate was confirmed GOOD
-on runtime `80456b4e21a0-15731`. Evidence:
+on runtime `0200000000a1-15731`. Evidence:
 `/private/tmp/coffee-dimmer-final-boot.json`,
 `/private/tmp/coffee-dimmer-final-upload.log`, and
 `/private/tmp/coffee-dimmer-final-activate.log`.
@@ -156,7 +156,7 @@ false before and after, so no physical power cycle was established. Calibration
 continued to report `frequency_no_ack`.
 
 After the user manually power-cycled DimmerLink, the unchanged firmware's
-automatic retry succeeded on runtime `80456b4e21a0-15731`: startup state `ready`,
+automatic retry succeeded on runtime `0200000000a1-15731`: startup state `ready`,
 UART connected without error, valid 50 Hz mains frequency, and valid GET 0%.
 Both pump and valve bits were off in the final forwarded LCC frame
 (`80 00 07 00 07`). Request evidence:
@@ -175,7 +175,7 @@ The post-calibration physical capture is
 Baseline idle profile: `/private/tmp/coffee-dimmer-startup-before.json`, five
 seconds on build `20261030125133`. No device performance improvement is claimed;
 the final idle-off sample is `/private/tmp/coffee-dimmer-final-idle-off.json`
-(valid 5.402-second native interval, 27 tasks, runtime `80456b4e21a0-15731`).
+(valid 5.402-second native interval, 27 tasks, runtime `0200000000a1-15731`).
 The workloads are not established as matched; do not infer an improvement from
 these separate samples.
 
@@ -188,7 +188,7 @@ Both recorded Pinoro revision 1 with pump strength 100% and target 40 g/30 s:
 | `dd6a6b2a6be1109ece7ca603d5be0327` | 15:04:46 | 35.505 s | Final yield unavailable; latest weight delta −0.50 g |
 | `46d19189ac5c5a2090230f8b9481eac1` | 14:45:44 | 71.157 s | 20.00 g |
 
-On runtime `80456b4e21a0-13477`, the current pump owner reported
+On runtime `0200000000a1-13477`, the current pump owner reported
 `frequency_no_ack`, disconnected UART, invalid frequency/calibration and
 uncertain SET acknowledgment. Its old applied value was 55%; that historical
 value does not establish current output. Independent idle FREQ and GET queries,
@@ -210,7 +210,7 @@ setting into the first recorded sample, changing it during the shot, returning
 to idle 100%, and starting a later shot with the recipe after an end or reset.
 
 Main and recovery build `20261031215826` (source `9cf863c`) were flashed and
-verified. On runtime `80456b4e21a0-30245`, shot
+verified. On runtime `0200000000a1-30245`, shot
 `1d243bcf1acc941bf27bc394fc021117` was stored complete with quality flags zero
 and a machine duration of 34.929 seconds. Its first stored sample requested
 33%, matching the pre-shot manual setting. The live capture observed requested
@@ -275,7 +275,7 @@ The native display owner frame is 1,088 bytes on its existing 4,096-byte stack;
 that frame measurement does not bound all descendant library calls.
 
 The first boot installed and hash-verified the embedded application payload.
-Runtime `80456b4e21a0-38776` served the expected release and graph preferences.
+Runtime `0200000000a1-38776` served the expected release and graph preferences.
 BLE connected with fresh samples and the standby screen remained fresh, without
 display errors. With the machine on, the browser and physical CoreS3 both showed
 a continuous flow trace for a 45-second historical shot, with all four series

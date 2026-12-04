@@ -13,7 +13,7 @@ and physical acceptance must be reported separately.
 
 ## Evidence and ownership
 
-- Runtime80456b4e21a0-13776 read the correct40g target, then inhibited shot
+- Runtime0200000000a1-13776 read the correct40g target, then inhibited shot
   70bb93fb8b2d8cb650fa946faf48df8a with a generic machine-input gap. It ended
   at47.30g. Shot and scale quality flags were zero.
 - A read-only reproduction of snapshot -> data_status -> events returned

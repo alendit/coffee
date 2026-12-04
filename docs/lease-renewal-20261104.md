@@ -114,7 +114,7 @@ prestage and OTA logs share the `/private/tmp/coffee-lease-renewal-` prefix.
 
 ## Machine-on timing capture
 
-Measured firmware `20261104205546`, runtime `80456b4e21a0-19034`, with normal
+Measured firmware `20261104205546`, runtime `0200000000a1-19034`, with normal
 machine traffic and the live ready graph. No shot occurred: every sampled
 phase was `waiting_for_start`, and algorithm steps remained zero. This measures
 the session lease and waiting cycle, not the heater-owner lease or shot PID.

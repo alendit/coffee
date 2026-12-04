@@ -314,7 +314,7 @@ use the workspace replacement path above.
 
 Commit `c649881` adds the ready/brew `FLOW` state indicator. It passed 41 host
 display tests. The workspace activated and persisted the same helper in the
-existing L/G-corrected composition on runtime `80456b4e21a0-16839`, retaining
+existing L/G-corrected composition on runtime `0200000000a1-16839`, retaining
 the existing source and checking its revision before activation. The override
 revision is `10a56da882154cdee655a380768c62c3f66a2788cf29857beb3d63f021938989`.
 It skips its extra badge when the shipped task compositor already provides it.

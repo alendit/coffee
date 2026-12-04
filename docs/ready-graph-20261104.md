@@ -5,7 +5,7 @@ restored that callback. A second defect prevented publication under active
 traffic: Python composition of the ready graph could exceed the existing
 one-second snapshot publication window, leaving the previous frame displayed.
 
-On firmware `20261104152840`, runtime `80456b4e21a0-19921`, the existing
+On firmware `20261104152840`, runtime `0200000000a1-19921`, the existing
 `tools/profile_runtime.py` render probe observed three frame attempts in five
 seconds, maximum composition 3,395,276 us, and zero native renders. A separate
 full-ready composition took 3,814,495 us. These were machine-on observations.
@@ -27,7 +27,7 @@ including empty, single-point, missing, clipped and full 60-point histories.
 The handoff witness checks that native rendering bypasses the Python loops
 and also works without a legacy callback.
 
-Before deployment, firmware `20261104160530`, runtime `80456b4e21a0-19177`,
+Before deployment, firmware `20261104160530`, runtime `0200000000a1-19177`,
 composed three full ready frames with fixed 60-point temperature and heat
 histories in 248,013 / 510,399 / 191,988 us, with 237 commands. The machine was
 off. Cache misses were forced by changing the first temperature each time.
@@ -65,7 +65,7 @@ by the task compositor; the routing wrapper returns the completed commands
 without another traversal. The host witness covers both layouts, pressure
 freshness, and a completed command list that rejects iteration by the wrapper.
 
-A RAM trial on runtime `80456b4e21a0-20135`, with the machine on and full 60-point
+A RAM trial on runtime `0200000000a1-20135`, with the machine on and full 60-point
 histories, produced exactly the same 237 commands for a fixed fixture. The live
 worker probe recorded 25 compositions, total 3,456,590 us, maximum 866,706 us;
 whole-frame maximum was 915,052 us. There were 21 native renders, zero stale
@@ -75,7 +75,7 @@ are short and not simultaneous. The profiler restored its instrumentation.
 Evidence: `/private/tmp/coffee-ready-layout-profile.json`.
 
 Firmware `20261104180832` (source `ff5792e`) was confirmed GOOD. On runtime
-`80456b4e21a0-19303`, 38 full-history machine-on frames averaged 112,283 us in
+`0200000000a1-19303`, 38 full-history machine-on frames averaged 112,283 us in
 composition, maximum 878,057 us, with zero stale skips and display errors. A
 capture of the actual 320x240 display showed both graph traces. Render attempts
 still had a 1,501,872 us maximum interval, including scheduling and worker sleep.
@@ -98,7 +98,7 @@ five-second test timeout, instead of asserting host thread progress within
 40 ms. The old timing assertion failed twice in the suite and passed alone.
 No production control timing was changed.
 
-On runtime `80456b4e21a0-18767`, with the machine on and all 60 graph points
+On runtime `0200000000a1-18767`, with the machine on and all 60 graph points
 present, 40 compositions totaled 2,288,511 us (average 57,213 us), maximum
 379,206 us. Whole-frame maximum was 467,425 us. There were 33 native renders,
 zero stale skips, and zero display errors. The worker reported no error and a
@@ -133,7 +133,7 @@ Firmware `20261104185537` (source `6d428fc`, release
 `1be752a24f53a9f587fba9a2f8959d8b802aad0238c722d4d47bbac74e87e7e3`)
 was confirmed GOOD after activation sent once, with no activation replay. All
 174 release tests passed. The app image is 10,019,328 bytes, within the existing
-10,027,008-byte slot. On runtime `80456b4e21a0-19290`, the same machine-on,
+10,027,008-byte slot. On runtime `0200000000a1-19290`, the same machine-on,
 full-60-point workload recorded 54 frames. Average frame-start interval was
 423,386 us versus 582,458 us in the preceding sample (27% lower); average wait
 was 332,865 us versus 500,237 us. Maximum interval was 1,046,134 us and maximum

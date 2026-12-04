@@ -33,7 +33,7 @@ static const esp_partition_t *s_running = &kOta0;
 static esp_ota_img_states_t s_image_state = ESP_OTA_IMG_VALID;
 extern "C" const char coffee_release_payload_id[] =
     "2222222222222222222222222222222222222222222222222222222222222222";
-static char s_runtime_id[] = "80456b4e21a0-11290";
+static char s_runtime_id[] = "0200000000a1-11290";
 static int s_lock;
 
 #define portENTER_CRITICAL(lock) ((void)(lock))

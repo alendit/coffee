@@ -11,11 +11,11 @@ this investigation. Temporary RAM-only display probes were restored.
 
 The inspected controller ran build `20261101232340`, source `2ee636e`, release
 `278716640f561503fdaa42ac6794484430668ee3cef57b8b373b8c9955e21ba4`, runtime
-`80456b4e21a0-16791`. Startup synchronization reported 50 Hz and GET 0%; the
+`0200000000a1-16791`. Startup synchronization reported 50 Hz and GET 0%; the
 current idle target and last acknowledged SET were 100%, without a UART error
 or uncertain acknowledgment. The historical GET is not current output sensing.
 
-The latest durable records used the earlier runtime `80456b4e21a0-17471`:
+The latest durable records used the earlier runtime `0200000000a1-17471`:
 
 | Berlin start | Shot ID | Machine duration | Final yield |
 | --- | --- | --- | --- |
@@ -160,7 +160,7 @@ scale therefore coloured both letters amber independently of UART traffic.
 Commit `32cdaff` resets text colour before those labels; 40 display tests passed.
 
 At the user's request, the display workspace persisted and activated an
-equivalent composition override on runtime `80456b4e21a0-16791`, without a
+equivalent composition override on runtime `0200000000a1-16791`, without a
 firmware flash or restart. It preserves the active source and inserts the text
 colour command immediately before the L label in composed task frames.
 Baseline revision `4065ccf07028ba84704811a50cbc1b96b6e05d3fe53590aab7b92e2cec456be9`

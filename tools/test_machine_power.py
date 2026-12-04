@@ -104,8 +104,8 @@ class FakeSocketModule:
 
 def settings(**overrides):
     value = dict(power.DEFAULT_SETTINGS)
-    value.update({"host": "192.168.178.142",
-                  "expected_device_id": "shellyplugsg3-d0cf13db5a20"})
+    value.update({"host": "192.168.50.10",
+                  "expected_device_id": "shellyplugsg3-0200000000a3"})
     value.update(overrides)
     return value
 
@@ -175,20 +175,20 @@ class MachinePowerTests(unittest.TestCase):
         self.assertEqual(service.status()["after_shot_minutes"], 15)
         self.assertTrue(service.status()["enabled"])
         saved = service.configure("runtime-a", 1, {
-            "enabled": True, "host": "192.168.178.142",
-            "expected_device_id": "shellyplugsg3-d0cf13db5a20",
+            "enabled": True, "host": "192.168.50.10",
+            "expected_device_id": "shellyplugsg3-0200000000a3",
             "no_shot_minutes": 60, "after_shot_minutes": 15})
         self.assertEqual(saved["revision"], 2)
-        self.assertEqual(absent.settings["host"], "192.168.178.142")
+        self.assertEqual(absent.settings["host"], "192.168.50.10")
         with self.assertRaisesRegex(power.MachinePowerError, "stale_revision"):
             service.configure("runtime-a", 1, {
-                "enabled": True, "host": "192.168.178.142",
-                "expected_device_id": "shellyplugsg3-d0cf13db5a20",
+                "enabled": True, "host": "192.168.50.10",
+                "expected_device_id": "shellyplugsg3-0200000000a3",
                 "no_shot_minutes": 60, "after_shot_minutes": 15})
         with self.assertRaisesRegex(power.MachinePowerError,
                                     "invalid_device_identity"):
             service.configure("runtime-a", 2, {
-                "enabled": True, "host": "192.168.178.142",
+                "enabled": True, "host": "192.168.50.10",
                 "expected_device_id": "bad",
                 "no_shot_minutes": 60, "after_shot_minutes": 15})
 
@@ -197,8 +197,8 @@ class MachinePowerTests(unittest.TestCase):
         with self.assertRaisesRegex(power.MachinePowerError,
                                     "storage_write_failed"):
             failed.configure("runtime-a", 1, {
-                "enabled": True, "host": "192.168.178.142",
-                "expected_device_id": "shellyplugsg3-d0cf13db5a20",
+                "enabled": True, "host": "192.168.50.10",
+                "expected_device_id": "shellyplugsg3-0200000000a3",
                 "no_shot_minutes": 60, "after_shot_minutes": 15})
         self.assertEqual(failed.status()["revision"], 1)
         self.assertFalse(failed.status()["settings_busy"])
@@ -209,8 +209,8 @@ class MachinePowerTests(unittest.TestCase):
             "runtime-a", lambda: None, lambda: None, storage=storage,
             thread_module=FakeThread())
         result = []
-        candidate = {"enabled": True, "host": "192.168.178.142",
-            "expected_device_id": "shellyplugsg3-d0cf13db5a20",
+        candidate = {"enabled": True, "host": "192.168.50.10",
+            "expected_device_id": "shellyplugsg3-0200000000a3",
             "no_shot_minutes": 61, "after_shot_minutes": 15}
         writer = threading.Thread(target=lambda: result.append(
             service.configure("runtime-a", 1, candidate)))
@@ -240,7 +240,7 @@ class MachinePowerTests(unittest.TestCase):
 
     def test_device_identity_and_switch_state_use_bounded_rpc(self):
         sockets = FakeSocketModule([
-            response({"id": "shellyplugsg3-d0cf13db5a20", "auth_en": False}),
+            response({"id": "shellyplugsg3-0200000000a3", "auth_en": False}),
             response({"output": True}),
         ])
         service = power.MachinePowerService(
@@ -248,7 +248,7 @@ class MachinePowerTests(unittest.TestCase):
             storage=MemoryStorage(settings()), thread_module=FakeThread(),
             socket_module=sockets)
         self.assertTrue(service._device_status(settings()))
-        self.assertEqual(sockets.destination, ("192.168.178.142", 80))
+        self.assertEqual(sockets.destination, ("192.168.50.10", 80))
         self.assertIn(b"GET /rpc/Shelly.GetDeviceInfo HTTP/1.1",
                       sockets.clients[0].sent[0])
         self.assertIn(b"GET /rpc/Switch.GetStatus?id=0 HTTP/1.1",
@@ -435,10 +435,10 @@ class MachinePowerTests(unittest.TestCase):
         service.machine_snapshot = lambda: native(ready)
         service.manual_snapshot = lambda: manual()
         service._socket = FakeSocketModule([
-            response({"id": "shellyplugsg3-d0cf13db5a20"}),
+            response({"id": "shellyplugsg3-0200000000a3"}),
             response({"output": True}),
             response({"was_on": True}),
-            response({"id": "shellyplugsg3-d0cf13db5a20"}),
+            response({"id": "shellyplugsg3-0200000000a3"}),
             response({"output": False}),
         ])
         service._perform_cutoff(settings(), signature)
@@ -457,7 +457,7 @@ class MachinePowerTests(unittest.TestCase):
             service.note_interaction("old-runtime")
 
     def test_button_uses_the_verified_switch_with_idle_cutoff_disabled(self):
-        identity = response({"id": "shellyplugsg3-d0cf13db5a20"})
+        identity = response({"id": "shellyplugsg3-0200000000a3"})
         for on in (True, False):
             with self.subTest(on=on):
                 service = self.make_service(enabled=False)

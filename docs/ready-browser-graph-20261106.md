@@ -18,7 +18,7 @@ node tools/test_browser_app.js
 COFFEE_BROWSER_APP_PATH=/private/tmp/coffee-ready-after.js node tools/test_browser_app.js
 ```
 
-Applied through controller workspace runtime `80456b4e21a0-3621`, firmware
+Applied through controller workspace runtime `0200000000a1-3621`, firmware
 `20261106095524`, without a firmware build or controller restart. The embedded
 app exactly matched the minified source before patching:
 

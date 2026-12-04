@@ -81,7 +81,7 @@ state is unknown; no live efficiency comparison is claimed for the new framework
 
 ## CoreS3 display capture, 2026-10-16
 
-Live discovery succeeded against controller runtime `80456b4e21a0-6733`. Its
+Live discovery succeeded against controller runtime `0200000000a1-6733`. Its
 published areas are machine, health, commands, logs, and configuration; none
 provides screenshots. The native `display_task` owns the canvas and display bus,
 so workspace code cannot obtain the rendered frame through a published operation.
@@ -120,7 +120,7 @@ from the updated board remains required for visual hardware acceptance.
 ## Active capture reads, 2026-10-17
 
 The latest shot could not be reconstructed on firmware `20261017015404`, runtime
-`80456b4e21a0-6526`. The logs area listed the active file
+`0200000000a1-6526`. The logs area listed the active file
 `capture-20261017T061105Z.jsonl` with zero bytes. Both its native ranged-read
 receipt and the HTTP ranged-read route returned zero bytes and EOF at offset
 zero; a read at offset 1048576 also returned zero bytes. Meanwhile machine

@@ -1731,15 +1731,15 @@ class TaskViewAndWakeRouteTests(unittest.TestCase):
         valid = self.invoke("PUT", "/v1/power", {
             "runtime_id": "runtime-a", "revision": 1, "enabled": True,
             "host": "192.168.1.8",
-            "expected_device_id": "shellyplugsg3-d0cf13db5a20",
+            "expected_device_id": "shellyplugsg3-0200000000a3",
             "no_shot_minutes": 60, "after_shot_minutes": 15},
             machine_power_service=service)
         self.assertEqual(valid[0], 200)
         self.assertEqual(storage.saves[0]["expected_device_id"],
-                         "shellyplugsg3-d0cf13db5a20")
+                         "shellyplugsg3-0200000000a3")
 
-        for device_id in ("shellyplugsg3-d0cf13db5a20é",
-                          "shellyplugsg3-d0cf13db5a20!"):
+        for device_id in ("shellyplugsg3-0200000000a3é",
+                          "shellyplugsg3-0200000000a3!"):
             with self.subTest(device_id=device_id):
                 invalid = self.invoke("PUT", "/v1/power", {
                     "runtime_id": "runtime-a", "revision": 2,

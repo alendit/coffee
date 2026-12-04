@@ -733,7 +733,7 @@ class ShotPredictionTests(unittest.TestCase):
         sample = {"filtered_delta_cg": 3470, "raw_weight_cg": 3490,
                   "flow_cg_s": 101, "scale_sequence": 2355,
                   "received_us": 265610943,
-                  "address": "ce:cc:5e:4e:44:3d"}
+                  "address": "02:00:00:00:00:a2"}
         now_us = sample["received_us"] + 300
         service = _CompositionService()
         scale = _scale_status(now_us, sequence=sample["scale_sequence"],
@@ -746,7 +746,7 @@ class ShotPredictionTests(unittest.TestCase):
                    sequence=sample["scale_sequence"],
                    received_us=sample["received_us"],
                    address=sample["address"],
-                   native_address=bytes.fromhex("3d444e5eccce"),
+                   native_address=bytes.fromhex(sample["address"].replace(":", ""))[::-1],
                    start_us=260000000)
 
         policy._evaluate()

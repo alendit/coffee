@@ -469,7 +469,7 @@ of transfer, then its candidate boot confirmed GOOD. The corrected receiver
 subsequently transferred all 9994496 bytes in unchanged default 1048576-byte
 HTTP batches, with no retries, in 104.34 seconds. Normal upload completion
 installed it and confirmed GOOD generation 16, slot 0, runtime
-`80456b4e21a0-4799`. Evidence is in
+`0200000000a1-4799`. Evidence is in
 `.local/deployments/20261115-114449-default-ota/`.
 
 Post-install web root, state, history and the complete retained failed-shot
@@ -502,7 +502,7 @@ stack check now follows the atomic admission call instead of the removed read.
 
 Default-batch network OTA transferred all 9994432 bytes without retries in
 134.13 seconds, then confirmed GOOD generation 20, slot 1, runtime
-`80456b4e21a0-5916`. Evidence is in
+`0200000000a1-5916`. Evidence is in
 `.local/deployments/20261115-121547-stop-snapshot/`. The host verification had
 treated a retained HTTP request-timeout message as an active transport failure.
 It now uses its complete health/status replies as current HTTP evidence and

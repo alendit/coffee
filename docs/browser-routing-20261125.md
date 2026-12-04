@@ -16,7 +16,7 @@ These checks passed against that commit:
 - `python3 -m tools.browser_source --check-source-refs` and `git diff --check`.
 
 The browser assets were applied through the controller workspace in runtime
-`80456b4e21a0-2402`, which reported firmware `20261125145832`. Activation
+`0200000000a1-2402`, which reported firmware `20261125145832`. Activation
 completed without restarting or compiling firmware. The override lasts until
 restart. All six assets selected by the active HTTP route inventory matched
 the planned SHA-256 hashes; `/app.js` selects compressed asset hash

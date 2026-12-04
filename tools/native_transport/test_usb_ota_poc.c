@@ -20,7 +20,7 @@ static const char kCandidateRelease[] =
     "2222222222222222222222222222222222222222222222222222222222222222";
 static const char kWrongRelease[] =
     "3333333333333333333333333333333333333333333333333333333333333333";
-static const char kBootNonce[] = "80456b4e21a0-11290";
+static const char kBootNonce[] = "0200000000a1-11290";
 
 typedef struct {
     char events[16];

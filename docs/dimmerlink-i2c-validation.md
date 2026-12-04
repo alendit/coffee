@@ -44,7 +44,7 @@ One normal `machine.reset()` was submitted as request
 `host-7eddbd584bae4258970bea82a96227b7:1` to recover contiguous memory.
 The initial health probe incorrectly reported no new runtime within 150 seconds:
 the OTA client truncated the 9,147-byte health JSON at 8 KiB. A full read confirmed
-runtime `80456b4e21a0-13347`, storage ready, GOOD journal and largest internal block
+runtime `0200000000a1-13347`, storage ready, GOOD journal and largest internal block
 30,720 bytes. No physical reconnection was needed. The client now accepts up to
 64 KiB and explicitly reports oversized responses; a regression witness covers
 both cases. Do not replay the reset or claim I2C commissioning before deployment.
@@ -53,7 +53,7 @@ both cases. Do not replay the reset or claim I2C commissioning before deployment
 
 OTA upload and one activation completed successfully. Passive observation
 reported `confirmed_candidate`. Live firmware/release match the candidate above,
-runtime is `80456b4e21a0-33898`, journal is GOOD at generation 140, slot 1.
+runtime is `0200000000a1-33898`, journal is GOOD at generation 140, slot 1.
 Storage is ready with zero storage errors. Evidence:
 `.local/deployments/20261030094024/{boot-observation,post-ota}.json`.
 
@@ -87,7 +87,7 @@ must not be described as successful physical pump operation.
 
 DimmerLink emitted calibration output identifying 50 Hz and UART readiness
 while the relay was on. A subsequent explicit test on runtime
-`80456b4e21a0-13000` received UART readiness at 678 ms, submitted binary SET 40%
+`0200000000a1-13000` received UART readiness at 678 ms, submitted binary SET 40%
 then GET, and received neither ACK nor level reply before relay expiry.
 The pump owner's desired generation stayed 3 and its power diagnostic sample
 stayed 14,413,384 us: it remained idle and did not reconfigure the port during
@@ -112,7 +112,7 @@ the native shot worker may need a bounded startup retry, since its first
 
 The original session records a successful SET acknowledgement `00` and GET
 readback `00 64` before the three-second relay claim on October 29, runtime
-`80456b4e21a0-31629`. The UART object was configured exactly as today's manual
+`0200000000a1-31629`. The UART object was configured exactly as today's manual
 test: UART2, 115200 requested / 115211 reported baud, 8N1, TX GPIO2, RX GPIO1,
 TX buffer 256, RX buffer 512, timeout 10 ms. SET was `02 53 00 64`; GET was
 `02 47 00`. The user reports that yesterday's pump test worked physically.
@@ -120,7 +120,7 @@ Yesterday also reported external-output latch false and VBUS 5225 mV, so that
 latch observation is not a newly demonstrated explanation for today's failure.
 
 The I2C-first commissioning path is new. Live inspection on runtime
-`80456b4e21a0-13000`, request `host-e79f6370085d493582f7604c6e8c5507:1`, found
+`0200000000a1-13000`, request `host-e79f6370085d493582f7604c6e8c5507:1`, found
 GPIO2 PAD_DRIVER set (`GPIO_PIN2_REG = 0x4`): UART TX retained I2C open-drain
 drive. The local ESP-IDF implementation of `gpio_reset_pin()` does not clear
 open-drain, and `uart_set_pin()` routes/enables TX without clearing it either.
