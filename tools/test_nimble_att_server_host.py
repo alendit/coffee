@@ -64,8 +64,8 @@ def _host_compile_flags(compiler_command, config_dir):
     flags.append(
         "-I" + str(PINNED_IDF /
                     "components/bt/host/nimble/nimble/nimble/host/src"))
-    # The NimBLE Linux port expects timer_t, which macOS does not provide.
     if sys.platform == "darwin":
+        # Supply a timer ID for the NimBLE port on macOS.
         flags.extend(("-D_DARWIN_C_SOURCE", "-Dtimer_t=uint64_t"))
     flags.extend(("-include", "stdint.h", "-include", "esp_err.h",
                   "-DMYNEWT_VAL_BLE_STATIC_TO_DYNAMIC=0",
@@ -114,6 +114,12 @@ class NimbleAttServerHostTests(unittest.TestCase):
                     "#undef CONFIG_BT_NIMBLE_GATT_SERVER\n"
                     f"#define CONFIG_BT_NIMBLE_GATT_SERVER {gatts}\n")
                 (config_dir / "sdkconfig.h").write_text(config_text)
+                if sys.platform == "linux":
+                    # Select ESP-IDF's libbsd queue shim for this host test.
+                    queue_header = config_dir / "sys/queue.h"
+                    queue_header.parent.mkdir()
+                    shutil.copyfile(PINNED_IDF / "components/linux/include/sys/queue.h",
+                                    queue_header)
 
                 flags = _host_compile_flags(dispatch_command, config_dir)
                 self.assertNotIn("COFFEE_BLE_ATT_RX_DIAG", " ".join(flags))
