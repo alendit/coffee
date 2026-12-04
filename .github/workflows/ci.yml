@@ -31,11 +31,17 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential flex bison gperf cmake ninja-build ccache pkg-config \
+            build-essential clang flex bison gperf cmake ninja-build ccache pkg-config \
             libssl-dev libffi-dev dfu-util libusb-1.0-0 rsync
           python -m venv .venv
           .venv/bin/python -m pip install -r tools/requirements.txt
           npm ci --prefix tools/browser-minifier
+          # The host witnesses call cc and c++ directly. Use Clang on both host platforms.
+          host_compilers="$RUNNER_TEMP/coffee-host-compilers"
+          mkdir -p "$host_compilers"
+          ln -s "$(command -v clang)" "$host_compilers/cc"
+          ln -s "$(command -v clang++)" "$host_compilers/c++"
+          echo "$host_compilers" >> "$GITHUB_PATH"
       - name: Build main and recovery images
         run: |
           git config user.name 'github-actions[bot]'
