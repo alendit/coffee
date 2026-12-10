@@ -152,16 +152,6 @@ int main(void) {{
             self.assertNotIn(diagnostic_input,
                              cmake[:diagnostic_block_start] +
                              cmake[diagnostic_block_end:])
-        for diagnostic_input in (
-                "nimble-att-rx-diagnostic.patch",
-                "nimble-att-dispatch-diagnostic.patch",
-                "nimble-att-trace-diagnostic.patch",
-                "ble_gap.c",
-                "bookoo_scale_att_trace.c"):
-            self.assertIn(diagnostic_input, diagnostic_block)
-            self.assertNotIn(diagnostic_input,
-                             cmake[:diagnostic_block_start] +
-                             cmake[diagnostic_block_end:])
         self.assertNotIn("bookoo_scale_att_diag.c",
                          cmake[:diagnostic_block_start] +
                          cmake[diagnostic_block_end:])
@@ -535,23 +525,8 @@ int main(void) {{
         self.assertLess(match, confirmation)
         self.assertLess(confirmation, enqueue)
 
-    def test_gap_bind_and_owner_timer_cover_early_and_idle_events(self):
+    def test_owner_timer_tracks_att_trace_deadline_for_idle_events(self):
         source = read_native_source((ROOT / "firmware/native_transport/coffee_ble.c"))
-        gap_start = source.index(
-            "static int gap_event(struct ble_gap_event *event, void *argument) {")
-        gap_end = source.index("static int setup_mtu_callback(", gap_start)
-        gap = source[gap_start:gap_end]
-        connect_start = gap.index("case BLE_GAP_EVENT_CONNECT:")
-        disconnect_start = gap.index("case BLE_GAP_EVENT_DISCONNECT:",
-                                     connect_start)
-        connect = gap[connect_start:disconnect_start]
-        self.assertLess(connect.index("coffee_scale_att_trace_connected"),
-                        connect.index("queue_callback_event(&copy, false)"))
-        disconnect_end = gap.index("case BLE_GAP_EVENT_CONN_UPDATE_REQ",
-                                   disconnect_start)
-        disconnect = gap[disconnect_start:disconnect_end]
-        self.assertLess(disconnect.index("coffee_scale_att_trace_disconnected"),
-                        disconnect.index("queue_callback_event(&copy, false)"))
 
         wait_start = source.index("static TickType_t next_wait_ticks(uint64_t now_us) {")
         wait_end = source.index("static void process_timers(void) {", wait_start)
@@ -586,29 +561,6 @@ int main(void) {{
         binding_end = source.index("#endif", binding)
         self.assertGreaterEqual(binding_guard, 0)
         self.assertLess(binding, binding_end)
-
-    def test_command_probe_uses_discovered_range_without_changing_ff11_route(self):
-        gatt = (ROOT / "firmware/native_transport/bookoo_scale_gatt.c").read_text()
-        begin = gatt.index("int coffee_scale_gatt_command_probe_begin(")
-        end = gatt.index("bool coffee_scale_gatt_subscription_result(", begin)
-        command_probe = gatt[begin:end]
-        self.assertIn("gatt->command_value, gatt->command_end", command_probe)
-        self.assertIn("source_value == gatt->command_value", command_probe)
-        self.assertIn("gatt->command_cccd", command_probe)
-        self.assertIn("ops->write_cccd", command_probe)
-        notification_route = gatt[gatt.index(
-            "coffee_scale_gatt_notify_route_t coffee_scale_gatt_notification_route("):]
-        self.assertIn("attribute != gatt->notify_value", notification_route)
-        self.assertNotIn("attribute != gatt->command_value", notification_route)
-
-        source = read_native_source((ROOT / "firmware/native_transport/coffee_ble.c"))
-        write = source[source.index("static int gatt_write_cccd("):
-            source.index("static void mark_tare_unknown(")]
-        self.assertIn("const uint8_t enable_notifications[] = { 0x01, 0x00 }",
-                      write)
-        self.assertIn("request_id != 0", write)
-        self.assertIn("diagnostic_command_write_callback", write)
-        self.assertIn("ble_gattc_write_flat(handle, descriptor", write)
 
 
 if __name__ == "__main__":

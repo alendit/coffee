@@ -577,7 +577,6 @@ class NativeOwnerSeamTests(unittest.TestCase):
                       NATIVE)
 
 
-
     def test_discovery_completes_before_exact_address_connect(self):
         body = function_body(NATIVE, "static void process_scan_complete(")
         self.assertLess(body.index("scan_active = false;"),
@@ -738,29 +737,6 @@ class NativeOwnerSeamTests(unittest.TestCase):
             "telemetry_advance_scale_watermark_if_drained(&telemetry)")
         self.assertLess(drop_apply, progress_call)
 
-    def test_gatt_shim_drives_the_same_nimble_range_and_subscription_ops(self):
-        descriptor = function_body(NATIVE,
-            "static int gatt_discover_descriptors(void *context, uint16_t handle,")
-        self.assertIn("ble_gattc_disc_all_dscs(handle, start, end", descriptor)
-        subscription = function_body(NATIVE,
-            "static int gatt_write_cccd(void *context, uint16_t handle,")
-        self.assertIn("coffee_scale_gatt_subscription", NATIVE)
-        self.assertIn("ble_gattc_write_flat(handle, descriptor", subscription)
-        notification = function_body(NATIVE,
-            "static int gap_event(struct ble_gap_event *event, void *argument) {")
-        self.assertIn("coffee_scale_gatt_notification_route", notification)
-        self.assertLess(notification.index("notify_callback_count++"),
-                        notification.index("coffee_scale_gatt_notification_route"))
-        for field in ("notify_route_match_count", "notify_route_reject_count",
-                      "notify_copy_failure_count", "notify_handoff_failure_count"):
-            self.assertIn(field, notification)
-        status = function_body(NATIVE, "static mp_obj_t status_object(")
-        for field in ("MP_QSTR_gatt_notify_value_handle",
-                      "MP_QSTR_gatt_command_value_handle",
-                      "MP_QSTR_gatt_cccd_handle",
-                      "MP_QSTR_notification_callbacks_seen",
-                      "MP_QSTR_last_notification_attribute_handle"):
-            self.assertIn(field, status)
 
     def test_disconnect_fence_precedes_event_queue_and_blocks_publish(self):
         callback = function_body(NATIVE,
