@@ -222,7 +222,6 @@ extern "C" bool coffee_data_plane_brew_pump_decision_step(
     uint32_t desired_generation = 0U;
     uint8_t active_override = 0U;
     uint8_t shot_active = 0U;
-    bool clear_completed_fit_for_override = false;
     char shot_id[COFFEE_SHOT_ID_BYTES] = {};
     portENTER_CRITICAL(&s_lock);
     const bool executing = snapshot->native_request.valid &&
@@ -271,7 +270,6 @@ extern "C" bool coffee_data_plane_brew_pump_decision_step(
             owner->pending_completed_manual_override = true;
             owner->flow_learning_manual_override = 1U;
             owner->pending_learning_promoted = false;
-            clear_completed_fit_for_override = true;
         }
     }
     owner->candidate = s_pump_strength;
@@ -285,11 +283,6 @@ extern "C" bool coffee_data_plane_brew_pump_decision_step(
         owner->flow_model_revision_seen = s_pump_flow_model_revision;
     }
     portEXIT_CRITICAL(&s_lock);
-    if (clear_completed_fit_for_override) {
-        memset(&owner->completed_fit_scratch, 0,
-               sizeof(owner->completed_fit_scratch));
-        clear_completed_fit_for_override = false;
-    }
 
     const bool debug_shot_ended = owner->flow_learning_shot_id[0] != '\0' &&
         (snapshot->shot_live.phase != COFFEE_SHOT_LIVE_MACHINE ||
@@ -306,51 +299,38 @@ extern "C" bool coffee_data_plane_brew_pump_decision_step(
 
     BrewPumpDecisionResult result = {};
     coffee_brew_pump_decision_calculate(owner, snapshot, &result);
-    if (result.learning_promoted && !owner->pending_completed_manual_override)
-        owner->pending_learning_promoted = true;
-    if (result.completed_manual_override) {
-        owner->pending_completed_manual_override = true;
-        owner->completed_fit_pending = true;
-        owner->pending_learning_promoted = false;
-    }
     if (result.completed_shot_id[0] != '\0') {
         const bool same_pending_identity = owner->completed_fit_pending &&
             owner->pending_completed_revision == result.completed_revision &&
             owner->pending_completed_model_revision == model_revision &&
             strcmp(owner->pending_completed_shot_id,
                    result.completed_shot_id) == 0;
-        const bool pending_manual_override =
-            result.completed_manual_override ||
-            (same_pending_identity &&
-             owner->pending_completed_manual_override);
-        if (!same_pending_identity || pending_manual_override) {
+        if (!same_pending_identity) {
             coffee_text_copy(owner->pending_completed_shot_id,
                 sizeof(owner->pending_completed_shot_id),
                 result.completed_shot_id);
             owner->pending_completed_revision = result.completed_revision;
             owner->pending_completed_model_revision = model_revision;
             owner->completed_fit_pending = true;
-            owner->pending_completed_manual_override =
-                pending_manual_override;
+            owner->pending_completed_manual_override = false;
+            owner->pending_learning_promoted = false;
+        }
+        if (result.completed_manual_override) {
+            owner->pending_completed_manual_override = true;
+            owner->pending_learning_promoted = false;
+        } else if (result.learning_promoted && !owner->pending_completed_manual_override) {
+            owner->pending_learning_promoted = true;
         }
     }
     /* A rejected close discarded the candidate's settings; reapply its prior
      * only when a later calculation closes that same shot. */
-    if (owner->pending_learning_promoted &&
-        !owner->pending_completed_manual_override &&
-        !owner->candidate.shot_active &&
-        owner->candidate.flow_revision == owner->pending_completed_revision &&
-        owner->candidate.flow_shot_revision ==
-            owner->pending_completed_revision &&
-        result.completed_shot_id[0] != '\0' &&
-        owner->pending_completed_revision == result.completed_revision &&
-        strcmp(owner->pending_completed_shot_id,
-               result.completed_shot_id) == 0 &&
-        !coffee_pump_strength_flow_learning_promote(
+    if (result.shot_ended && !result.learning_promoted &&
+        owner->pending_learning_promoted &&
+        strcmp(owner->pending_completed_shot_id, shot_id) == 0) {
+        owner->pending_learning_promoted = coffee_pump_strength_flow_learning_promote(
             &owner->candidate, owner->pending_completed_shot_id,
             owner->pending_completed_revision,
-            owner->pending_completed_revision, &owner->learning_prior)) {
-        owner->pending_learning_promoted = false;
+            owner->pending_completed_revision, &owner->learning_prior);
     }
     if (result.shot_started && owner->flow_debug_slot_index < 0)
         flow_debug_capture_begin(owner, &owner->candidate,
@@ -385,7 +365,6 @@ extern "C" bool coffee_data_plane_brew_pump_decision_step(
                owner->pending_completed_shot_id) == 0) {
         owner->pending_completed_manual_override = true;
         owner->pending_learning_promoted = false;
-        clear_completed_fit_for_override = true;
     }
     if (current_command && current_observation) {
         coffee_pump_strength_state_t &pump = owner->candidate;
@@ -433,30 +412,26 @@ extern "C" bool coffee_data_plane_brew_pump_decision_step(
             (!s_pump_strength.shot_active ||
              strcmp(s_pump_strength.shot_id,
                     owner->pending_completed_shot_id) != 0);
-        if (owner->pending_learning_promoted &&
-            !owner->pending_completed_manual_override &&
-            completed_shot_departed &&
-            owner->pending_completed_revision ==
-                s_pump_strength.flow_revision &&
-            owner->pending_completed_model_revision ==
-                s_pump_flow_model_revision) {
-            s_pump_flow_learning_state = owner->learning_prior;
-            owner->pending_learning_promoted = false;
-        }
-        if (owner->completed_fit_pending && completed_shot_departed &&
+        if (completed_shot_departed &&
             owner->pending_completed_revision == s_pump_strength.flow_revision &&
             owner->pending_completed_model_revision ==
                 s_pump_flow_model_revision) {
+            if (owner->pending_learning_promoted)
+                s_pump_flow_learning_state = owner->learning_prior;
             coffee_text_copy(s_pump_flow_learning_completed_shot_id,
                 sizeof(s_pump_flow_learning_completed_shot_id),
                 owner->pending_completed_shot_id);
             s_pump_flow_learning_completed_revision =
                 owner->pending_completed_revision;
-            s_pump_flow_completed_fit = owner->completed_fit_scratch;
+            if (owner->pending_completed_manual_override)
+                memset(&s_pump_flow_completed_fit, 0, sizeof(s_pump_flow_completed_fit));
+            else
+                s_pump_flow_completed_fit = owner->completed_fit_scratch;
             s_control_owner_wake_reasons |=
                 COFFEE_CONTROL_OWNER_WAKE_FLOW_LEARNING;
             flow_learning_completed = true;
             owner->completed_fit_pending = false;
+            owner->pending_learning_promoted = false;
             owner->pending_completed_manual_override = false;
             owner->pending_completed_shot_id[0] = '\0';
             owner->pending_completed_revision = UINT32_MAX;
@@ -469,9 +444,6 @@ extern "C" bool coffee_data_plane_brew_pump_decision_step(
             s_pump_auto_stop_handoff = {};
     }
     portEXIT_CRITICAL(&s_lock);
-    if (clear_completed_fit_for_override)
-        memset(&owner->completed_fit_scratch, 0,
-               sizeof(owner->completed_fit_scratch));
 
     if (flow_learning_completed)
         coffee_data_plane_control_owner_wake();
