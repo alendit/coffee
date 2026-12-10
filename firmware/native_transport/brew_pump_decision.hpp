@@ -21,15 +21,15 @@ struct BrewPumpDecisionScratch {
     uint32_t flow_settings_revision_seen = UINT32_MAX;
     uint32_t flow_learning_revision = UINT32_MAX;
     uint32_t flow_learning_shot_revision = UINT32_MAX;
+    /* One shot identity/revision pair fences both fit and optional prior promotion. */
     uint32_t pending_completed_revision = UINT32_MAX;
     uint32_t pending_completed_model_revision = UINT32_MAX;
-    uint32_t pending_learning_revision = UINT32_MAX;
-    uint32_t pending_learning_model_revision = UINT32_MAX;
     bool flow_model_changed = false;
     /* A completed fit waits here until its pump shot has departed. */
     bool completed_fit_pending = false;
     bool pending_completed_manual_override = false;
-    bool learning_prior_pending = false;
+    /* learning_prior contains the value for the same pending completion. */
+    bool pending_learning_promoted = false;
     uint8_t flow_learning_manual_override = 0U;
     uint64_t flow_learning_shot_start_us = 0U;
     int8_t flow_debug_slot_index = -1;

@@ -251,39 +251,32 @@ extern "C" bool coffee_data_plane_brew_pump_decision_step(
          owner->pending_completed_model_revision != model_revision)) {
         owner->completed_fit_pending = false;
         owner->pending_completed_manual_override = false;
+        owner->pending_learning_promoted = false;
         owner->pending_completed_shot_id[0] = '\0';
         owner->pending_completed_revision = UINT32_MAX;
         owner->pending_completed_model_revision = UINT32_MAX;
     }
-    if (owner->learning_prior_pending &&
-        (owner->pending_learning_revision != flow_revision ||
-         owner->pending_learning_model_revision != model_revision)) {
-        owner->learning_prior_pending = false;
-        owner->pending_learning_revision = UINT32_MAX;
-        owner->pending_learning_model_revision = UINT32_MAX;
-    }
     if (owner->completed_fit_pending && s_pump_strength.shot_active &&
         strcmp(s_pump_strength.shot_id,
-               owner->pending_completed_shot_id) == 0 &&
-        (owner->pending_completed_manual_override ||
-         s_pump_strength.active_override)) {
-        /* End-shot clears the override; latch its learning disqualification first. */
-        owner->pending_completed_manual_override = true;
+               owner->pending_completed_shot_id) == 0) {
         coffee_text_copy(owner->flow_learning_shot_id,
             sizeof(owner->flow_learning_shot_id),
             owner->pending_completed_shot_id);
         owner->flow_learning_revision = owner->pending_completed_revision;
         owner->flow_learning_shot_revision =
             s_pump_strength.flow_shot_revision;
-        owner->flow_learning_manual_override = 1U;
-        clear_completed_fit_for_override = true;
-        owner->learning_prior_pending = false;
-        owner->pending_learning_revision = UINT32_MAX;
-        owner->pending_learning_model_revision = UINT32_MAX;
+        if (owner->pending_completed_manual_override ||
+            s_pump_strength.active_override) {
+            /* End-shot clears the override; latch its learning disqualification first. */
+            owner->pending_completed_manual_override = true;
+            owner->flow_learning_manual_override = 1U;
+            owner->pending_learning_promoted = false;
+            clear_completed_fit_for_override = true;
+        }
     }
     owner->candidate = s_pump_strength;
     owner->profile_candidate = owner->profile;
-    if (!owner->learning_prior_pending)
+    if (!owner->pending_learning_promoted)
         owner->learning_prior = s_pump_flow_learning_state;
     owner->flow_model_changed =
         owner->flow_model_revision_seen != s_pump_flow_model_revision;
@@ -313,17 +306,12 @@ extern "C" bool coffee_data_plane_brew_pump_decision_step(
 
     BrewPumpDecisionResult result = {};
     coffee_brew_pump_decision_calculate(owner, snapshot, &result);
-    if (result.learning_promoted && !owner->pending_completed_manual_override) {
-        owner->learning_prior_pending = true;
-        owner->pending_learning_revision = flow_revision;
-        owner->pending_learning_model_revision = model_revision;
-    }
+    if (result.learning_promoted && !owner->pending_completed_manual_override)
+        owner->pending_learning_promoted = true;
     if (result.completed_manual_override) {
         owner->pending_completed_manual_override = true;
         owner->completed_fit_pending = true;
-        owner->learning_prior_pending = false;
-        owner->pending_learning_revision = UINT32_MAX;
-        owner->pending_learning_model_revision = UINT32_MAX;
+        owner->pending_learning_promoted = false;
     }
     if (result.completed_shot_id[0] != '\0') {
         const bool same_pending_identity = owner->completed_fit_pending &&
@@ -345,6 +333,24 @@ extern "C" bool coffee_data_plane_brew_pump_decision_step(
             owner->pending_completed_manual_override =
                 pending_manual_override;
         }
+    }
+    /* A rejected close discarded the candidate's settings; reapply its prior
+     * only when a later calculation closes that same shot. */
+    if (owner->pending_learning_promoted &&
+        !owner->pending_completed_manual_override &&
+        !owner->candidate.shot_active &&
+        owner->candidate.flow_revision == owner->pending_completed_revision &&
+        owner->candidate.flow_shot_revision ==
+            owner->pending_completed_revision &&
+        result.completed_shot_id[0] != '\0' &&
+        owner->pending_completed_revision == result.completed_revision &&
+        strcmp(owner->pending_completed_shot_id,
+               result.completed_shot_id) == 0 &&
+        !coffee_pump_strength_flow_learning_promote(
+            &owner->candidate, owner->pending_completed_shot_id,
+            owner->pending_completed_revision,
+            owner->pending_completed_revision, &owner->learning_prior)) {
+        owner->pending_learning_promoted = false;
     }
     if (result.shot_started && owner->flow_debug_slot_index < 0)
         flow_debug_capture_begin(owner, &owner->candidate,
@@ -378,10 +384,8 @@ extern "C" bool coffee_data_plane_brew_pump_decision_step(
         strcmp(s_pump_strength.shot_id,
                owner->pending_completed_shot_id) == 0) {
         owner->pending_completed_manual_override = true;
+        owner->pending_learning_promoted = false;
         clear_completed_fit_for_override = true;
-        owner->learning_prior_pending = false;
-        owner->pending_learning_revision = UINT32_MAX;
-        owner->pending_learning_model_revision = UINT32_MAX;
     }
     if (current_command && current_observation) {
         coffee_pump_strength_state_t &pump = owner->candidate;
@@ -429,18 +433,15 @@ extern "C" bool coffee_data_plane_brew_pump_decision_step(
             (!s_pump_strength.shot_active ||
              strcmp(s_pump_strength.shot_id,
                     owner->pending_completed_shot_id) != 0);
-        if (owner->learning_prior_pending &&
+        if (owner->pending_learning_promoted &&
             !owner->pending_completed_manual_override &&
             completed_shot_departed &&
-            owner->pending_learning_revision ==
-                owner->pending_completed_revision &&
-            owner->pending_learning_revision == s_pump_strength.flow_revision &&
-            owner->pending_learning_model_revision ==
+            owner->pending_completed_revision ==
+                s_pump_strength.flow_revision &&
+            owner->pending_completed_model_revision ==
                 s_pump_flow_model_revision) {
             s_pump_flow_learning_state = owner->learning_prior;
-            owner->learning_prior_pending = false;
-            owner->pending_learning_revision = UINT32_MAX;
-            owner->pending_learning_model_revision = UINT32_MAX;
+            owner->pending_learning_promoted = false;
         }
         if (owner->completed_fit_pending && completed_shot_departed &&
             owner->pending_completed_revision == s_pump_strength.flow_revision &&

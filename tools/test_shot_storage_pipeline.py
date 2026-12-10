@@ -2977,6 +2977,23 @@ static bool live_summary_publication_case(bool flow_enabled_first,
     auto &decision_owner = *s_brew_pump_decision;
     const uint32_t completion_revision =
         decision_owner.flow_learning_revision;
+    const auto original_live_settings = s_pump_strength.flow_settings;
+    auto synthetic_prior = s_pump_flow_learning_state;
+    synthetic_prior.mean_drive_exponent =
+        original_live_settings.drive_exponent + 0.2f;
+    synthetic_prior.mean_pressure_coefficient_per_bar =
+        original_live_settings.pressure_coefficient_per_bar + 0.04f;
+    synthetic_prior.delay_ms = original_live_settings.delay_ms + 500U;
+    if (!coffee_pump_flow_learning_state_valid(&synthetic_prior) ||
+        fabsf(synthetic_prior.mean_drive_exponent -
+            original_live_settings.drive_exponent) <= 0.0001f ||
+        fabsf(synthetic_prior.mean_pressure_coefficient_per_bar -
+            original_live_settings.pressure_coefficient_per_bar) <= 0.0001f ||
+        synthetic_prior.delay_ms == original_live_settings.delay_ms)
+        return false;
+    s_pump_flow_learning_state = synthetic_prior;
+    decision_owner.learning_prior = synthetic_prior;
+    const auto learning_prior_before_completion = s_pump_flow_learning_state;
     const auto &completion_settings = s_pump_strength.flow_settings;
     auto &completion_learner = decision_owner.flow_learner;
     coffee_pump_flow_learner_reset(&completion_learner,
@@ -3026,7 +3043,6 @@ static bool live_summary_publication_case(bool flow_enabled_first,
     if (close_race == LearningCloseRace::MANUAL_OVERRIDE)
         snprintf(s_test_override_shot_id, sizeof(s_test_override_shot_id),
                  "%s", started.shot_id);
-    const auto learning_prior_before_completion = s_pump_flow_learning_state;
 
     const uint32_t pressure_sequence_before =
         completion_snapshot.pump_measurements.pressure_sequence;
@@ -3083,7 +3099,7 @@ static bool live_summary_publication_case(bool flow_enabled_first,
     } else if (auto_stop_wait_case) {
         if (first_completion_accepted ||
             !decision_owner.completed_fit_pending ||
-            !decision_owner.learning_prior_pending ||
+            !decision_owner.pending_learning_promoted ||
             !s_pump_strength.shot_active) return false;
         const uint32_t waiting_wakes = s_control_owner_wake_calls;
         const uint32_t wait_count =
@@ -3103,7 +3119,7 @@ static bool live_summary_publication_case(bool flow_enabled_first,
             if (!wait_step || !s_pump_strength.shot_active ||
                 s_control_owner_wake_calls != waiting_wakes ||
                 found_while_waiting || !decision_owner.completed_fit_pending ||
-                !decision_owner.learning_prior_pending ||
+                !decision_owner.pending_learning_promoted ||
                 memcmp(&s_pump_flow_learning_state,
                        &learning_prior_before_completion,
                        sizeof(learning_prior_before_completion)) != 0)
@@ -3131,7 +3147,7 @@ static bool live_summary_publication_case(bool flow_enabled_first,
             coffee_pump_flow_shot_fit_t stale_fit = {};
             if (!revision_wait || !s_pump_strength.shot_active ||
                 decision_owner.completed_fit_pending ||
-                decision_owner.learning_prior_pending ||
+                decision_owner.pending_learning_promoted ||
                 coffee_data_plane_pump_flow_shot_fit(
                     started.shot_id, completion_revision, &stale_fit) ||
                 s_control_owner_wake_calls != waiting_wakes) return false;
@@ -3148,7 +3164,7 @@ static bool live_summary_publication_case(bool flow_enabled_first,
             !s_pump_strength.active_override ||
             !decision_owner.completed_fit_pending ||
             !decision_owner.pending_completed_manual_override ||
-            decision_owner.learning_prior_pending) return false;
+            decision_owner.pending_learning_promoted) return false;
         expected_fit_observations = 0U;
         completion_snapshot = {};
         if (!coffee_data_plane_brew_runtime_snapshot(&completion_snapshot) ||
@@ -3161,6 +3177,27 @@ static bool live_summary_publication_case(bool flow_enabled_first,
     coffee_pump_flow_shot_fit_t completed_fit = {};
     const bool completed_fit_found = coffee_data_plane_pump_flow_shot_fit(
         started.shot_id, published_revision, &completed_fit);
+    const bool pump_settings_match_learning =
+        fabsf(s_pump_strength.flow_settings.drive_exponent -
+            s_pump_flow_learning_state.mean_drive_exponent) <= 0.0001f &&
+        fabsf(s_pump_strength.flow_settings.pressure_coefficient_per_bar -
+            s_pump_flow_learning_state.mean_pressure_coefficient_per_bar) <=
+                0.0001f &&
+        s_pump_strength.flow_settings.delay_ms ==
+            s_pump_flow_learning_state.delay_ms &&
+        s_pump_strength.flow_delay_ms == s_pump_flow_learning_state.delay_ms;
+    const bool pump_settings_match_original =
+        fabsf(s_pump_strength.flow_settings.drive_exponent -
+            original_live_settings.drive_exponent) <= 0.0001f &&
+        fabsf(s_pump_strength.flow_settings.pressure_coefficient_per_bar -
+            original_live_settings.pressure_coefficient_per_bar) <= 0.0001f &&
+        s_pump_strength.flow_settings.delay_ms ==
+            original_live_settings.delay_ms &&
+        s_pump_strength.flow_delay_ms == original_live_settings.delay_ms;
+    const bool prior_promotion_expected =
+        close_race == LearningCloseRace::PRESSURE_REPUBLISH ||
+        close_race == LearningCloseRace::MACHINE_STOP ||
+        close_race == LearningCloseRace::AUTO_STOP_WAIT;
     if (!completion_accepted ||
         s_control_owner_wake_calls - wake_before_learning_completion != 1U ||
         !(s_control_owner_wake_reasons &
@@ -3169,30 +3206,62 @@ static bool live_summary_publication_case(bool flow_enabled_first,
         s_pump_flow_learning_completed_revision != published_revision ||
         !completed_fit_found ||
         completed_fit.observations != expected_fit_observations ||
+        (prior_promotion_expected &&
+         (!pump_settings_match_learning ||
+          s_pump_flow_learning_state.completed_shots <=
+            learning_prior_before_completion.completed_shots ||
+          fabsf(s_pump_flow_learning_state.mean_drive_exponent -
+              learning_prior_before_completion.mean_drive_exponent) >
+                  0.0001f ||
+          fabsf(s_pump_flow_learning_state.mean_pressure_coefficient_per_bar -
+              learning_prior_before_completion.mean_pressure_coefficient_per_bar) >
+                  0.0001f ||
+          s_pump_flow_learning_state.delay_ms !=
+              learning_prior_before_completion.delay_ms)) ||
+        (!prior_promotion_expected && !pump_settings_match_original) ||
         (close_race == LearningCloseRace::MANUAL_OVERRIDE &&
          memcmp(&s_pump_flow_learning_state,
                 &learning_prior_before_completion,
                 sizeof(learning_prior_before_completion)) != 0) ||
         (close_race == LearningCloseRace::MANUAL_OVERRIDE &&
          (decision_owner.completed_fit_pending ||
-          decision_owner.learning_prior_pending)) ||
-        (close_race == LearningCloseRace::AUTO_STOP_WAIT &&
-         s_pump_flow_learning_state.completed_shots <=
-            learning_prior_before_completion.completed_shots) ||
+          decision_owner.pending_learning_promoted)) ||
         (close_race == LearningCloseRace::AUTO_STOP_REVISION_CHANGE &&
          memcmp(&s_pump_flow_learning_state,
                 &learning_prior_before_completion,
                 sizeof(learning_prior_before_completion)) != 0)) {
-        fprintf(stderr, "flow completion accepted=%u first=%u wakes=%u/%u id=%s expected=%s revision=%u/%u fit=%u/%u\n",
+        fprintf(stderr, "flow completion accepted=%u first=%u wakes=%u/%u id=%s expected=%s revision=%u/%u fit=%u/%u settings_learning=%u settings_original=%u live=%.6f/%.6f/%u prior=%.6f/%.6f/%u original=%.6f/%.6f/%u\n",
             completion_accepted, first_completion_accepted,
             s_control_owner_wake_calls,
             wake_before_learning_completion,
             s_pump_flow_learning_completed_shot_id, started.shot_id,
             s_pump_flow_learning_completed_revision, completion_revision,
             completed_fit_found ? completed_fit.observations : 0U,
-            accepted_samples);
+            expected_fit_observations, pump_settings_match_learning,
+            pump_settings_match_original,
+            s_pump_strength.flow_settings.drive_exponent,
+            s_pump_strength.flow_settings.pressure_coefficient_per_bar,
+            s_pump_strength.flow_settings.delay_ms,
+            s_pump_flow_learning_state.mean_drive_exponent,
+            s_pump_flow_learning_state.mean_pressure_coefficient_per_bar,
+            s_pump_flow_learning_state.delay_ms,
+            original_live_settings.drive_exponent,
+            original_live_settings.pressure_coefficient_per_bar,
+            original_live_settings.delay_ms);
         return false;
     }
+    if (prior_promotion_expected)
+        printf("LEARNING_PRIOR case=%u original=%.6f/%.6f/%u prior=%.6f/%.6f/%u live=%.6f/%.6f/%u\n",
+            static_cast<unsigned>(close_race),
+            original_live_settings.drive_exponent,
+            original_live_settings.pressure_coefficient_per_bar,
+            original_live_settings.delay_ms,
+            s_pump_flow_learning_state.mean_drive_exponent,
+            s_pump_flow_learning_state.mean_pressure_coefficient_per_bar,
+            s_pump_flow_learning_state.delay_ms,
+            s_pump_strength.flow_settings.drive_exponent,
+            s_pump_strength.flow_settings.pressure_coefficient_per_bar,
+            s_pump_strength.flow_settings.delay_ms);
     publish_shot_live_status(&state);
     const uint8_t expected_end_percent = auto_stop_wait_case ?
         s_selected_recipe.pump_strength_percent :
