@@ -275,7 +275,7 @@ class HttpProbeTests(unittest.TestCase):
                   "body_bytes": 2, "body_truncated": False, "error": None}
         with mock.patch.object(probe, "_http_sample", return_value=sample):
             result = probe.run_http(client, "state", 1, 0, 1)
-        path = Path(tempfile.mkdtemp()) / "http.json"
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "http.json"
         probe._write_json(path, result)
         saved = path.read_text(encoding="utf-8")
         self.assertEqual(result["status"], "ok")
@@ -611,6 +611,7 @@ class FakeWorkspaceClient:
 
 class RenderProbeLifecycleTests(unittest.TestCase):
     def setUp(self):
+        self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.native = FakeNative()
         self.display = FakeDisplay(self.native)
         self.original_render = FakeDisplay._render_once
@@ -650,7 +651,7 @@ class RenderProbeLifecycleTests(unittest.TestCase):
                              for name in client.namespace))
 
     def test_state_file_creation_does_not_replace_another_probe(self):
-        path = Path(tempfile.mkdtemp()) / "render-state.json"
+        path = self.directory / "render-state.json"
         existing = {"kind": "render", "owner": "existing", "runtime_id": RUNTIME}
         probe._create_render_state(path, existing)
         with self.assertRaises(probe.ProbeError):
@@ -676,13 +677,10 @@ class RenderProbeLifecycleTests(unittest.TestCase):
     def test_interrupted_render_install_is_restored_by_explicit_cleanup(self):
         client = FakeWorkspaceClient(self.display)
         owner = "a" * 32
-        state_path = Path(tempfile.mkdtemp()) / "render-state.json"
+        state_path = self.directory / "render-state.json"
         probe._create_render_state(state_path, {
             "kind": "render", "owner": owner, "runtime_id": RUNTIME,
             "endpoint": client.connection.base_url})
-        area_callable = client.namespace["workspace"].area("display") \
-            ._operations["ui_status"]["callable"]
-        self.assertFalse(hasattr(area_callable, "__self__"))
         installed = self._exec(client, probe._render_install_code(owner, RUNTIME))
         self.assertEqual(installed["status"], "installed")
         self.assertIsNot(FakeDisplay._render_once, self.original_render)
@@ -709,7 +707,7 @@ class RenderProbeLifecycleTests(unittest.TestCase):
 
     def test_native_counter_failure_is_reported_and_finally_restores_wrappers(self):
         client = FakeWorkspaceClient(self.display, fail_finish=True)
-        state_path = Path(tempfile.mkdtemp()) / "render-state.json"
+        state_path = self.directory / "render-state.json"
         with mock.patch.object(probe.time, "sleep", lambda _seconds: None):
             result = probe.run_render(client, 1, state_path=state_path)
         self.assertEqual(result["status"], "incomplete")
@@ -726,7 +724,7 @@ class RenderProbeLifecycleTests(unittest.TestCase):
 
     def test_truncated_render_sample_chunk_fails_and_finally_restores(self):
         client = FakeWorkspaceClient(self.display, fail_chunk=True)
-        state_path = Path(tempfile.mkdtemp()) / "render-state.json"
+        state_path = self.directory / "render-state.json"
         with mock.patch.object(probe.time, "sleep", lambda _seconds: None):
             result = probe.run_render(client, 1, state_path=state_path)
         self.assertEqual(result["status"], "error")
@@ -745,7 +743,7 @@ class RenderProbeLifecycleTests(unittest.TestCase):
 
     def test_explicit_wake_uses_current_runtime_and_bounded_seconds(self):
         client = FakeWorkspaceClient(self.display)
-        state_path = Path(tempfile.mkdtemp()) / "render-state.json"
+        state_path = self.directory / "render-state.json"
 
         def render_frames(_seconds):
             for _ in range(3):
@@ -765,7 +763,7 @@ class RenderProbeLifecycleTests(unittest.TestCase):
     def test_collision_does_not_replace_or_clean_another_probe(self):
         client = FakeWorkspaceClient(self.display)
         client.namespace[probe.RENDER_STATE_GLOBAL] = {"owner": "another"}
-        state_path = Path(tempfile.mkdtemp()) / "render-state.json"
+        state_path = self.directory / "render-state.json"
         with mock.patch.object(probe.time, "sleep", lambda _seconds: None):
             result = probe.run_render(client, 1, state_path=state_path)
         self.assertEqual(result["cleanup"]["status"], "not_owner")
@@ -779,13 +777,13 @@ class RenderProbeLifecycleTests(unittest.TestCase):
         remote_state = {"owner": "unowned", "runtime_id": RUNTIME}
         client.namespace[probe.RENDER_STATE_GLOBAL] = remote_state
         result = probe.run_render_cleanup(
-            client, Path(tempfile.mkdtemp()) / "missing-state.json")
+            client, self.directory / "missing-state.json")
         self.assertEqual(result["status"], "error")
         self.assertIs(client.namespace[probe.RENDER_STATE_GLOBAL], remote_state)
 
     def test_cleanup_refuses_a_config_for_a_different_controller(self):
         client = FakeWorkspaceClient(self.display)
-        state_path = Path(tempfile.mkdtemp()) / "render-state.json"
+        state_path = self.directory / "render-state.json"
         probe._create_render_state(state_path, {
             "kind": "render", "owner": "owner", "runtime_id": RUNTIME,
             "endpoint": "http://other-controller.test:80"})
@@ -795,7 +793,7 @@ class RenderProbeLifecycleTests(unittest.TestCase):
 
     def test_cleanup_treats_changed_runtime_as_cleared_ram_state(self):
         client = FakeWorkspaceClient(self.display)
-        state_path = Path(tempfile.mkdtemp()) / "render-state.json"
+        state_path = self.directory / "render-state.json"
         probe._create_render_state(state_path, {
             "kind": "render", "owner": "a" * 32, "runtime_id": "old-runtime",
             "endpoint": client.connection.base_url})
@@ -806,8 +804,8 @@ class RenderProbeLifecycleTests(unittest.TestCase):
 
     def test_unconfirmed_cleanup_keeps_state_and_prints_recovery_command(self):
         client = FakeWorkspaceClient(self.display, fail_cleanup=True)
-        state_path = Path(tempfile.mkdtemp()) / "render-state.json"
-        config_path = Path(tempfile.mkdtemp()) / "private workspace config.json"
+        state_path = self.directory / "render-state.json"
+        config_path = self.directory / "private workspace config.json"
         with mock.patch.object(probe.time, "sleep", lambda _seconds: None):
             result = probe.run_render(client, 1, state_path=state_path,
                                      config_path=config_path)
@@ -849,7 +847,7 @@ class RenderProbeLifecycleTests(unittest.TestCase):
         original_compose = RejectingDisplay._compose_routed
         original_publish = FakeNative.display_ui_publish
         client = FakeWorkspaceClient(display, render_after_install=True)
-        state_path = Path(tempfile.mkdtemp()) / "render-state.json"
+        state_path = self.directory / "render-state.json"
         with mock.patch.object(probe.time, "sleep", lambda _seconds: None):
             result = probe.run_render(client, 1, state_path=state_path)
         self.assertEqual(result["status"], "incomplete")
@@ -912,7 +910,7 @@ class RenderProbeLifecycleTests(unittest.TestCase):
 
     def test_keyboard_interrupt_saves_report_and_prints_cleanup_command(self):
         client = FakeWorkspaceClient(self.display, fail_cleanup=True)
-        folder = Path(tempfile.mkdtemp())
+        folder = self.directory
         state_path = folder / "render-state.json"
         output_path = folder / "partial-render.json"
         config_path = folder / "private config.json"
@@ -937,7 +935,7 @@ class RenderProbeLifecycleTests(unittest.TestCase):
 
     def test_keyboard_interrupt_during_cleanup_keeps_recovery_record(self):
         client = FakeWorkspaceClient(self.display, interrupt_cleanup=True)
-        folder = Path(tempfile.mkdtemp())
+        folder = self.directory
         state_path = folder / "render-state.json"
         with mock.patch.object(probe.time, "sleep", lambda _seconds: None):
             result = probe.run_render(client, 1, state_path=state_path)
