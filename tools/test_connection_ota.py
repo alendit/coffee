@@ -372,17 +372,6 @@ class OtaConnectionTests(unittest.TestCase):
         scale = Scale()
         body = {"runtime_id": "runtime-test", "client_id": "client-a",
                 "request_id": "request-a", "action": "start"}
-        self.assertTrue(connection._public_typed_route("POST", "/v1/scale/actions"))
-        self.assertTrue(connection._public_typed_route(
-            "GET", "/v1/scale/requests/request-a"))
-        self.assertFalse(connection._public_typed_route(
-            "POST", "/v1/scale/actions/other"))
-        self.assertFalse(connection._public_typed_route(
-            "POST", "/v1/workspace/requests"))
-        for generic_path in ("/v1/workspace/jobs/1",
-                             "/v1/workspace/requests/request-a?runtime_id=runtime-test",
-                             "/v1/workspace/results/result-a"):
-            self.assertFalse(connection._public_typed_route("GET", generic_path.split("?", 1)[0]))
         self.run_scale_request("POST", "/v1/scale/actions", scale, body)
         self.assertEqual(self.replies[-1][0], 200)
         self.assertEqual(self.replies[-1][1]["action"], "start")
@@ -592,12 +581,6 @@ class OtaConnectionTests(unittest.TestCase):
         self.assertEqual(self.replies[-1], (200,
             {'offset': 16, 'next_offset': 16, 'eof': True, 'items': []}))
         self.assertEqual(native.calls, [('scale_events', ('shot-1', 16, 8))])
-        self.assertTrue(connection._public_typed_route('GET', '/v1/shots'))
-        self.assertTrue(connection._public_typed_route('GET', '/v1/shots/shot-1'))
-        self.assertTrue(connection._public_typed_route('GET', '/v1/shots/shot-1/samples'))
-        self.assertTrue(connection._public_typed_route(
-            'GET', '/v1/shots/shot-1/scale-events'))
-        self.assertFalse(connection._public_typed_route('POST', '/v1/shots'))
 
     def test_shot_statistics_pages_use_the_public_route_and_fixed_cursor(self):
         from_utc_us = 1760000000000000
@@ -620,8 +603,6 @@ class OtaConnectionTests(unittest.TestCase):
         self.assertEqual(self.replies[-1], (200, expected))
         self.assertEqual(native.calls, [('statistics', (
             from_utc_us, to_utc_us, None, None, None, 2))])
-        self.assertTrue(connection._public_typed_route(
-            'GET', '/v1/shots/statistics'))
 
         continuation = self.run_shot_request(
             '/v1/shots/statistics?from_utc_us=%d&to_utc_us=%d&'
@@ -684,8 +665,6 @@ class OtaConnectionTests(unittest.TestCase):
 
         native = FlowDebugNative()
         path = "/v1/shots/shot-a/flow-debug?offset=4&limit=3"
-        self.assertTrue(connection._public_typed_route(
-            "GET", "/v1/shots/shot-a/flow-debug"))
         self.run_shot_request(path, native)
         expected = {"shot_id": "shot-a", "offset": 4,
                     "next_offset": 5, "eof": True,
@@ -1341,6 +1320,20 @@ class TaskViewAndWakeRouteTests(unittest.TestCase):
             preferences_service=preferences_service))
         return self.replies[-1]
 
+    def test_authentication_precedes_privileged_routes_and_unknown_methods(self):
+        for method, path in (
+                ("GET", "/v1/discovery"), ("POST", "/v1/workspace/requests"),
+                ("GET", "/v1/ota/status"), ("POST", "/v1/ota/uploads"),
+                ("POST", "/v1/config/temperature-learning/reset"),
+                ("POST", "/v1/display/captures"),
+                ("GET", "/v1/display/captures/id/range"),
+                ("POST", "/v1/scale/actions/other"), ("POST", "/v1/shots"),
+                ("POST", "/v1/pump-interface")):
+            with self.subTest(method=method, path=path):
+                self.assertEqual(self.invoke(method, path)[0], 401)
+        self.assertEqual(self.invoke("POST", "/v1/pump-interface", token=True)[0], 404)
+        self.assertEqual(self.invoke("DELETE", "/v1/config", token=True)[0], 405)
+
     def test_display_settings_are_public_revision_fenced_and_graph_accepts_pressure_bit(self):
         class Display:
             def __init__(self): self.requests = []
@@ -1354,8 +1347,6 @@ class TaskViewAndWakeRouteTests(unittest.TestCase):
                     "state": "queued", "expected_revision": revision}
 
         display = Display()
-        self.assertTrue(connection._public_typed_route("GET", "/v1/display/settings"))
-        self.assertTrue(connection._public_typed_route("PUT", "/v1/display/settings"))
         self.assertEqual(self.invoke("GET", "/v1/display/settings",
             preferences_service=display), (200, display.display_rotation_status()))
         self.assertEqual(self.invoke("PUT", "/v1/display/settings", {
@@ -1443,8 +1434,6 @@ class TaskViewAndWakeRouteTests(unittest.TestCase):
                 return {"enabled": self.enabled, "error": None}
 
         native = CaptureNative()
-        for method in ("GET", "PUT"):
-            self.assertTrue(connection._public_typed_route(method, "/v1/uart-capture"))
         self.assertEqual(self.invoke("GET", "/v1/uart-capture", native=native),
                          (200, {"enabled": False, "error": None}))
         self.assertEqual(self.invoke("PUT", "/v1/uart-capture", {"enabled": True},
@@ -1470,9 +1459,6 @@ class TaskViewAndWakeRouteTests(unittest.TestCase):
                         "command_capacity": 640, "storage_errors": 0}
 
         native = CaptureNative()
-        for method in ("GET", "PUT"):
-            self.assertTrue(connection._public_typed_route(
-                method, "/v1/flow-debug-capture"))
         self.assertEqual(self.invoke("GET", "/v1/flow-debug-capture", native=native),
             (200, {"enabled": False, "decision_capacity": 640,
                    "command_capacity": 640, "storage_errors": 0}))
@@ -1505,12 +1491,6 @@ class TaskViewAndWakeRouteTests(unittest.TestCase):
                 return True
 
         native = PumpNative()
-        self.assertTrue(connection._public_typed_route(
-            "GET", "/v1/pump-interface"))
-        self.assertTrue(connection._public_typed_route(
-            "PUT", "/v1/pump-interface"))
-        self.assertFalse(connection._public_typed_route(
-            "POST", "/v1/pump-interface"))
         self.assertEqual(self.invoke("GET", "/v1/pump-interface",
             native=native), (200, {"status": {
                 "idle_generation": 7, "shot_active": False,
@@ -1634,9 +1614,6 @@ class TaskViewAndWakeRouteTests(unittest.TestCase):
 
     def test_view_reads_and_dashboard_actions_are_public(self):
         view = self.View()
-        self.assertTrue(connection._public_typed_route('GET', '/v1/task-view'))
-        self.assertTrue(connection._public_typed_route(
-            'POST', '/v1/task-view/actions'))
         self.assertEqual(self.invoke('GET', '/v1/task-view', task_view=view)[0], 200)
         navigated = self.invoke('POST', '/v1/task-view/actions',
             {'runtime_id': 'runtime-a', 'action': 'right'}, task_view=view)
@@ -1689,10 +1666,6 @@ class TaskViewAndWakeRouteTests(unittest.TestCase):
 
     def test_machine_power_settings_and_activity_are_public_typed_routes(self):
         power = self.MachinePower()
-        for method, path in (("GET", "/v1/power"),
-                             ("PUT", "/v1/power"),
-                             ("POST", "/v1/power/activity")):
-            self.assertTrue(connection._public_typed_route(method, path))
         loaded = self.invoke("GET", "/v1/power", machine_power_service=power)
         self.assertEqual(loaded[0], 200)
         self.assertEqual(loaded[1]["revision"], 4)
@@ -1884,8 +1857,6 @@ class TaskViewAndWakeRouteTests(unittest.TestCase):
             def unregister_owner_request_waiter(self, _request, _waiter):
                 return None
         control_service = Control()
-        self.assertTrue(connection._public_typed_route("GET", "/v1/auto-flow"))
-        self.assertTrue(connection._public_typed_route("POST", "/v1/auto-flow"))
         request = Request("GET", "/v1/auto-flow", {})
         asyncio.run(connection._application(request, Stream(b""), object(),
             "secret-token", Native(), lambda: {},
@@ -1945,8 +1916,6 @@ class TaskViewAndWakeRouteTests(unittest.TestCase):
         calibration_request = Request("POST", "/v1/auto-flow/calibration", {
             "content-type": "application/json",
             "content-length": str(len(payload))})
-        self.assertTrue(connection._public_typed_route(
-            "POST", "/v1/auto-flow/calibration"))
         asyncio.run(connection._application(calibration_request, Stream(payload),
             object(), "secret-token", Native(), lambda: {},
             control_service=control_service))

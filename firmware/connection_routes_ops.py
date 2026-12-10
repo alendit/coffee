@@ -25,7 +25,7 @@ except ImportError:
         _reply
     )
 
-async def _handle_ops_routes(request, stream, writer, path, query, native):
+async def _handle_authenticated_ota_routes(request, stream, writer, path, query, native):
     if request.method == "GET" and path == "/v1/ota/status":
         status = native.ota_status(query.get("transaction_id"))
         if status.get("backend") == "dual_slot":
@@ -130,6 +130,10 @@ async def _handle_ops_routes(request, stream, writer, path, query, native):
         await _reply(writer, 202, receipt)
         return True
 
+    return False
+
+
+async def _handle_public_ops_routes(request, stream, writer, path, native):
     if request.method == "GET" and path == "/v1/logs":
         await _reply(writer, 200, {"files": native.log_files()})
         return True

@@ -189,39 +189,6 @@ def _accepts_gzip(value):
         return gzip_quality > 0.0
     return wildcard_quality is not None and wildcard_quality > 0.0
 
-def _public_typed_route(method, path):
-    # Ordinary dashboard controls are available without a workspace credential.
-    if method == "GET" and (path in ("/v1/state", "/v1/config", "/v1/logs",
-                                     "/v1/health", "/v1/task-view",
-                                     "/v1/graph-settings", "/v1/recipes",
-                                     "/v1/pump-interface",
-                                     "/v1/display/settings", "/v1/uart-capture",
-                                     "/v1/flow-debug-capture") or
-                            _is_shot_read_path(path) or
-                            path.startswith("/v1/jobs/") or
-                            path.startswith("/v1/config/jobs/") or
-                            path.startswith("/v1/commands/")):
-        return True
-    return (method == "GET" and path.startswith("/v1/scale/requests/")) or \
-        (method == "PUT" and _is_shot_review_path(path)) or \
-        (method == "GET" and path.startswith("/v1/recipes/jobs/")) or \
-        (method == "POST" and path == "/v1/recipes") or \
-        (method == "POST" and path == "/v1/scale/actions") or \
-        (method == "PUT" and path in ("/v1/config", "/v1/wake", "/v1/power",
-                                       "/v1/graph-settings",
-                                       "/v1/pump-interface",
-                                       "/v1/display/settings", "/v1/uart-capture",
-                                       "/v1/flow-debug-capture")) or \
-        (method == "GET" and path in ("/v1/control", "/v1/auto-stop",
-                                       "/v1/auto-flow", "/v1/wake",
-                                       "/v1/power")) or \
-        (method == "POST" and path in ("/v1/logs/range", "/v1/commands",
-                                        "/v1/control", "/v1/auto-stop",
-                                        "/v1/auto-flow",
-                                        "/v1/auto-flow/calibration",
-                                        "/v1/task-view/actions", "/v1/wake",
-                                        "/v1/power/activity"))
-
 def _is_shot_review_path(path):
     return path.startswith("/v1/shots/") and path.endswith("/review") and path.count("/") == 4
 

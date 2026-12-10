@@ -45,7 +45,7 @@ except ImportError:
         _valid_pump_strength_scope
     )
 
-async def _handle_machine_routes(
+async def _handle_public_machine_routes(
         request, stream, writer, path, query, native, state_provider,
         live_state_provider, task_view, wake_service, machine_power_service,
         control_service, preferences_service):

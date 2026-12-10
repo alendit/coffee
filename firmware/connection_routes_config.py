@@ -33,8 +33,8 @@ except ImportError:
         _wait_config_job
     )
 
-async def _handle_config_routes(
-        request, stream, writer, path, query, native, state_provider,
+async def _handle_public_config_routes(
+        request, stream, writer, path, native, state_provider,
         workspace, brew_temperature, server_state):
     if request.method == "GET" and path == "/v1/config":
         if brew_temperature is None:
@@ -47,32 +47,6 @@ async def _handle_config_routes(
         value["minimum_temperature_c"] = 0
         value["maximum_temperature_c"] = 150
         await _reply(writer, 200, value)
-        return True
-
-    if request.method == "POST" and \
-            path == "/v1/config/temperature-learning/reset":
-        body = await _json_body(request, stream, MAX_CONTROL_BODY_BYTES)
-        if not isinstance(body, dict) or set(body) != {"runtime_id"} or \
-                not isinstance(body.get("runtime_id"), str) or \
-                not body.get("runtime_id"):
-            await _reply(writer, 400, _error(
-                "invalid_temperature_learning_reset",
-                "reset requires the current runtime_id"))
-            return True
-        if brew_temperature is None:
-            await _reply(writer, 503, _error(
-                "temperature_learning_unavailable",
-                "native temperature learning is unavailable"))
-            return True
-        try:
-            receipt = brew_temperature.reset_learning(
-                expected_runtime=body.get("runtime_id"))
-        except Exception as exc:
-            code = getattr(exc, "code", "temperature_learning_reset_failed")
-            await _reply(writer, 409 if code == "stale_runtime" else 503,
-                         _error(code, exc))
-            return True
-        await _reply(writer, 202, receipt)
         return True
 
     if request.method == "GET" and path.startswith("/v1/config/jobs/"):
@@ -179,6 +153,37 @@ async def _handle_config_routes(
             "async_loop": state.get("async_loop", {}),
             "scale": state.get("scale", {}),
         })
+        return True
+
+    return False
+
+
+async def _handle_authenticated_config_routes(
+        request, stream, writer, path, query, native, brew_temperature):
+    if request.method == "POST" and \
+            path == "/v1/config/temperature-learning/reset":
+        body = await _json_body(request, stream, MAX_CONTROL_BODY_BYTES)
+        if not isinstance(body, dict) or set(body) != {"runtime_id"} or \
+                not isinstance(body.get("runtime_id"), str) or \
+                not body.get("runtime_id"):
+            await _reply(writer, 400, _error(
+                "invalid_temperature_learning_reset",
+                "reset requires the current runtime_id"))
+            return True
+        if brew_temperature is None:
+            await _reply(writer, 503, _error(
+                "temperature_learning_unavailable",
+                "native temperature learning is unavailable"))
+            return True
+        try:
+            receipt = brew_temperature.reset_learning(
+                expected_runtime=body.get("runtime_id"))
+        except Exception as exc:
+            code = getattr(exc, "code", "temperature_learning_reset_failed")
+            await _reply(writer, 409 if code == "stale_runtime" else 503,
+                         _error(code, exc))
+            return True
+        await _reply(writer, 202, receipt)
         return True
 
     if request.method == "POST" and path == "/v1/display/captures":

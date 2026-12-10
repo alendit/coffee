@@ -33,7 +33,7 @@ except ImportError:
         _wait_control_owner_request
     )
 
-async def _handle_control_routes(request, stream, writer, path, control_service,
+async def _handle_public_control_routes(request, stream, writer, path, control_service,
                                  machine_power_service):
     if request.method == "GET" and path == "/v1/control":
         if control_service is None:

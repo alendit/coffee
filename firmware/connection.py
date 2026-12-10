@@ -71,7 +71,6 @@ try:
         _error,
         _is_shot_read_path,
         _json_body,
-        _public_typed_route,
         _query,
         _reply,
         token_matches
@@ -115,22 +114,22 @@ try:
         _wait_for_flag
     )
     from .connection_routes_machine import (
-        _handle_machine_routes
+        _handle_public_machine_routes
     )
     from .connection_routes_shots import (
-        _handle_shot_routes
+        _handle_public_shot_routes
     )
     from .connection_routes_control import (
-        _handle_control_routes
+        _handle_public_control_routes
     )
     from .connection_routes_workspace import (
-        _handle_workspace_routes
+        _handle_authenticated_workspace_routes
     )
     from .connection_routes_config import (
-        _handle_config_routes
+        _handle_public_config_routes, _handle_authenticated_config_routes
     )
     from .connection_routes_ops import (
-        _handle_ops_routes
+        _handle_public_ops_routes, _handle_authenticated_ota_routes
     )
     from .coffee_control_flow_settings import normalize_target_flow_settings
 except ImportError:
@@ -174,7 +173,6 @@ except ImportError:
         _error,
         _is_shot_read_path,
         _json_body,
-        _public_typed_route,
         _query,
         _reply,
         token_matches
@@ -218,22 +216,22 @@ except ImportError:
         _wait_for_flag
     )
     from connection_routes_machine import (
-        _handle_machine_routes
+        _handle_public_machine_routes
     )
     from connection_routes_shots import (
-        _handle_shot_routes
+        _handle_public_shot_routes
     )
     from connection_routes_control import (
-        _handle_control_routes
+        _handle_public_control_routes
     )
     from connection_routes_workspace import (
-        _handle_workspace_routes
+        _handle_authenticated_workspace_routes
     )
     from connection_routes_config import (
-        _handle_config_routes
+        _handle_public_config_routes, _handle_authenticated_config_routes
     )
     from connection_routes_ops import (
-        _handle_ops_routes
+        _handle_public_ops_routes, _handle_authenticated_ota_routes
     )
     from coffee_control_flow_settings import normalize_target_flow_settings
 
@@ -292,36 +290,39 @@ async def _application(request, stream, writer, token, native, state_provider,
         return
     if request.method == "GET" and await _serve_ui_asset(writer, path, ui_root):
         return
-    if not _public_typed_route(request.method, path):
+    try:
+        if await _handle_public_machine_routes(
+                request, stream, writer, path, query, native, state_provider,
+                live_state_provider, task_view, wake_service,
+                machine_power_service, control_service, preferences_service):
+            return
+        if await _handle_public_shot_routes(
+                request, stream, writer, path, query, native, scale_service,
+                _SERVER):
+            return
+        if await _handle_public_control_routes(
+                request, stream, writer, path, control_service,
+                machine_power_service):
+            return
+        if await _handle_public_config_routes(
+                request, stream, writer, path, native, state_provider,
+                workspace, brew_temperature, _SERVER_STATE):
+            return
+        if await _handle_public_ops_routes(request, stream, writer, path, native):
+            return
+
         authorization = request.headers.get("authorization", "")
         provided = authorization[7:] if authorization.startswith("Bearer ") else ""
         if not token_matches(token, provided):
             await _reply(writer, 401, _error("unauthorized", "authentication required"))
             return
-
-    try:
-        # Preserve dispatcher order and keep every route in this exception boundary.
-        if await _handle_machine_routes(
-                request, stream, writer, path, query, native, state_provider,
-                live_state_provider, task_view, wake_service,
-                machine_power_service, control_service, preferences_service):
-            return
-        if await _handle_shot_routes(
-                request, stream, writer, path, query, native, scale_service,
-                _SERVER):
-            return
-        if await _handle_control_routes(
-                request, stream, writer, path, control_service,
-                machine_power_service):
-            return
-        if await _handle_workspace_routes(
+        if await _handle_authenticated_workspace_routes(
                 request, stream, writer, path, query, workspace):
             return
-        if await _handle_config_routes(
-                request, stream, writer, path, query, native, state_provider,
-                workspace, brew_temperature, _SERVER_STATE):
+        if await _handle_authenticated_config_routes(
+                request, stream, writer, path, query, native, brew_temperature):
             return
-        if await _handle_ops_routes(
+        if await _handle_authenticated_ota_routes(
                 request, stream, writer, path, query, native):
             return
         if request.method not in ("GET", "PUT", "POST"):

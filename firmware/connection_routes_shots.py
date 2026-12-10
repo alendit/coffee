@@ -75,7 +75,7 @@ def _review_fields(body):
         raise ProtocolError("unknown shot review modifier")
     return fields + (modifier,)
 
-async def _handle_shot_routes(request, stream, writer, path, query, native,
+async def _handle_public_shot_routes(request, stream, writer, path, query, native,
                               scale_service, server):
     if (request.method == "GET" and _is_shot_read_path(path) or
             request.method == "PUT" and _is_shot_review_path(path)):

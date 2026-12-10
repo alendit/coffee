@@ -17,7 +17,7 @@ except ImportError:
         _reply
     )
 
-async def _handle_workspace_routes(request, stream, writer, path, query,
+async def _handle_authenticated_workspace_routes(request, stream, writer, path, query,
                                    workspace):
     if request.method == "GET" and path == "/v1/discovery":
         if workspace is None:
