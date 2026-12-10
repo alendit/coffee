@@ -19,6 +19,9 @@ Use the [project overview](project-summary.md) for hardware context and
 is an interactive runtime environment; an **area** groups its functionality.
 Neither term implies a separate process or a Python module.
 
+For examples of where a change crosses module boundaries and which refactors
+to do first, see the [architecture review](architecture-review.md).
+
 ## Contents
 
 - [Architecture overview](#architecture-overview)
@@ -48,27 +51,25 @@ against the controller and browser. A separate recovery application installs
 and restores the main firmware.
 
 ```mermaid
-flowchart LR
-    Machine["LCC and Gicar"] <--> UART["Native UART and control"]
-    UART --> Telemetry["Native telemetry and recorder"]
-    Telemetry --> Brew["Native brew and pump policy"]
-    Brew --> UART
-    Telemetry --> Storage["Native SD storage"]
-    Telemetry --> Display["Native display"]
-    Python["MicroPython services and HTTP"] <--> UART
-    Python <--> Storage
-    Python --> Display
-    Browser["Browser page and analysis Worker"] <--> Python
-    Agent["Host workspace adapter"] <--> Python
+flowchart TD
+    Browser["Browser page and analysis Worker"] <-->|HTTP| Python["MicroPython services"]
+    Agent["Host workspace adapter"] <-->|controller workspace| Python
     Agent <--> Browser
-    Scale["BOOKOO BLE scale"] --> Telemetry
-    Pressure["SEN0257 + Unit ADC"] --> PortA["Native Port-A I2C owner"]
-    PortA --> Telemetry
-    Python --> Wake["Configured wake webhook"]
-    Recovery["Recovery application"] <--> Storage
+    Python <-->|operations and snapshots| Native["Native runtime"]
+    LCC["Factory LCC"] <--> UART["Native UART forwarding"]
+    UART <--> Gicar["Gicar board"]
+    UART -->|bounded capture| Native
+    Native -->|claims and commands| UART
+    Sensors["BLE scale and Port-A pressure input"] --> Native
+    Native -->|requested drive| Pump["DimmerLink"]
+    Native --> Screen["CoreS3 display"]
+    Native <-->|storage worker| SD["microSD"]
+    Recovery["Separate recovery image"] <-->|staged firmware| SD
 ```
 
-The arrows show principal control and data relationships, not task scheduling.
+The arrows show principal control and data relationships. The UART workers run
+in the main image alongside the other native owners. Recovery boots separately
+and mounts the card itself.
 Native components share an address space, and Python code is trusted. The
 boundaries provide ownership and scheduling separation, not memory isolation.
 Runtime pins and build features live in [runtime.json](../firmware/runtime.json).
@@ -173,7 +174,7 @@ under that same lock. A changed observation or command leaves the newer state
 in control.
 
 ```mermaid
-flowchart LR
+flowchart TD
     Telemetry["Telemetry and shot recorder"] --> Publish["Publish brew observations under lock"]
     Publish --> Snapshot["Brew task copies snapshot"]
     Snapshot --> Decision["Calculate pump decision outside lock"]
@@ -187,13 +188,13 @@ publishes the brew inputs, pump measurements and stop-run snapshot. The
 live shot summary stays in the native status record. Display, sound and
 pump-control readers obtain their fields under the same data-plane lock.
 
-A pressure-ramp detector gates post-ramp
-pressure backoff. Timestamped scale observations jointly adapt the drive response
-exponent, pressure attenuation and scale delay. Delayed response windows crossing
-OPV or pressure-limited intervals are excluded from learning. Model tables and
-learning history stay outside stack-copied
-pump snapshots. See [calibrated pump flow control](pump-flow-control.md) for the
-model, calibration actions and tuning points.
+Native code collects eligible observations during the shot. Afterward,
+[PumpFlowControl](../firmware/coffee_control_pump_flow.py) fits drive response,
+pressure attenuation and scale delay over a bounded history via
+[flow_learning.py](../firmware/flow_learning.py). The native owner checks
+the shot identity and settings revision before accepting the result.
+See [calibrated pump flow control](pump-flow-control.md) for the model,
+calibration actions and tuning points.
 Routine adjustment sends the latest desired level and consumes its ACK; it
 does not require a GET readback. After a missing SET acknowledgement, the same
 worker automatically retries the latest target with bounded backoff while
@@ -216,8 +217,15 @@ different meanings; they must not be inferred from an HTTP polling instant.
 Recorded heat describes outgoing requests admitted to the UART FIFO, not
 measured electrical heater power.
 
-Recipes and immutable recipe revisions are stored with shot references. A shot
-captures its selected recipe rather than consulting later edits for its target.
+Recipes have immutable revisions. For a staged recipe,
+[recipe_profiles.py](../firmware/recipe_profiles.py) validates the definition
+and packs a bounded program at save time. The
+[pump decision](../firmware/native_transport/brew_pump_decision.cpp) interprets
+its stages during a native brew request. A draft can retain its imported
+source for review. At shot start the recorder captures the applicable recipe
+revision. A factory-initiated shot observed with a staged recipe selected is
+recorded as Unspecified. See [staged recipes](staged-recipes.md) and the
+[shot-start owner](../firmware/native_transport/data_plane_shot_state.inc.hpp).
 The storage worker (`data_plane.cpp::storage_task`) uses
 [shot_store.cpp](../firmware/native_transport/shot_store.cpp)
 to spool machine, scale and pressure events during a shot and import a qualified
@@ -301,12 +309,10 @@ replacement. Reflash therefore restores the image module. Staged SD files do
 not influence startup, and source selection is never persisted. There is no
 image-to-SD materialization or firmware cache purge.
 
-The same storage worker persists target-flow enablement, the measured flow and
-pressure tables, drive exponent, pressure coefficient, scale response delay,
-learning settings, drive slew and maximum pressure in a separate versioned
-record. Version 4 migration preserves measured tables and unaffected settings
-while replacing the previous model's learned values with a seed fitted to earlier
-shots. Saved preferences restore before machine forwarding starts.
+The settings storage worker persists target-flow settings and learning data in
+NVS. Settings include the measured flow and pressure tables, model parameters,
+scale response delay, handoff pressure and maximum pressure. Versioned reads
+migrate older records. Saved preferences restore before machine forwarding starts.
 The control owner runs each calibration only on its explicit browser action and
 replaces the corresponding completed result column. It queues learned parameter
 persistence once after a matching shot ends, guarded against newer settings.
@@ -424,7 +430,7 @@ transaction-specific rules and installation constraints.
 | Board-hosted dashboard, or local static launcher | Human monitoring, recipe/settings operations and browser workspace. [Browser app](browser-workspace.md), [task views](task-views.md), [live state](dashboard-live-state.md). |
 | Controller `/v1/` HTTP | Bounded typed state, configuration, recipes, shots, control, captures and update operations; authenticated workspace execution is a separate surface. [Router](../firmware/connection.py) is authoritative for route/auth admission; [protocol guide](workspace-protocols.md) supplies protocol context. |
 | Controller and browser `workspace` roots | Dynamic area discovery, operation descriptions, code execution context and source inspection. [Controller facade](../firmware/workspace.py), [framework](../firmware/workspace_framework.py), [browser Worker](../web/analysis-worker.js). |
-| Generic MCP and host CLI | Connect, execute, inspect results, reconcile and open a configured UI. [README](../README.md#host-workspace), [adapter contract](workspace-adapter.md). |
+| Generic MCP and host CLI | Connect, execute, inspect results, reconcile and open a configured UI. [Host setup](bring-up.md#configure-the-host-workspace), [adapter contract](workspace-adapter.md). |
 | CoreS3 display and capture | Editable composition plus native frame presentation/capture. [Display contract](live-display-ui.md). |
 | Release bundles and OTA receipts | Image/source identities, installation authority and boot outcome. [Build](firmware-build.md), [OTA](firmware-ota.md). |
 
@@ -438,9 +444,9 @@ native files; adding one does not require a new MCP tool.
 [Federated workspaces](federated-workspaces.md) is the accepted interaction
 direction: explicit connections, inspectable public objects, shared browser
 results and area-owned self-description. Complete self-description and a
-separate display workspace are not established runtime features. Pressure
-regulation and broader factory-interface control remain development objectives
-in [goals.md](goals.md), not capabilities implied by the present UART proxy.
+separate display workspace are not established runtime features. Staged recipes
+already support pressure targets through the native pump decision. The broader
+physical performance and factory-interface objectives are described in [goals.md](goals.md).
 
 ## Testing And Verification
 
