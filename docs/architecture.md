@@ -19,8 +19,9 @@ Use the [project overview](project-summary.md) for hardware context and
 is an interactive runtime environment; an **area** groups its functionality.
 Neither term implies a separate process or a Python module.
 
-For examples of where a change crosses module boundaries and which refactors
-to do first, see the [architecture review](architecture-review.md).
+The [architecture review](architecture-review.md) evaluates the current
+guards, their failure modes, and a design in which MicroPython authors the
+policy a native executor runs.
 
 ## Contents
 
@@ -75,6 +76,10 @@ boundaries provide ownership and scheduling separation, not memory isolation.
 Runtime pins and build features live in [runtime.json](../firmware/runtime.json).
 
 ## Boundaries And Invariants
+
+These are contracts of the current implementation. Some serve different
+callers and lifetimes. See the [safeguard assessment](architecture-review.md#what-the-safeguards-actually-do)
+before carrying a check over to a new owner.
 
 - **Forwarding owns the wire.** Python never forwards bytes or supplies a
   per-frame callback. Observation overload drops and counts capture data rather
@@ -494,9 +499,8 @@ than process containment.
 | Browser identity | Page and Worker share a reload lifetime, and execution tests cover their adapters. | The page adapter and Worker framework generate separate runtime IDs. MCP binds the page identity while code-level identity describes the Worker. The older single-browser-runtime description does not explain these layers. |
 | Documentation authority | Current code/configuration determines runtime behavior. | Older summaries contain stale claims: `project-summary.md` describes the saved target as display-only; `workspace-protocols.md` describes off-board-only hosting and earlier browser authentication rules. Use the linked current owners for those boundaries. Historical deployment notes remain scoped to their recorded identity. |
 
-The accepted direction remains the reversible machine proxy plus explicit,
-inspectable workspaces. Native control, durable recipes/shots and board-hosted
-interfaces extend the early observation-only baseline. The remaining delta is
-full area self-description, broader machine-function ambitions and hardware
-commissioning evidence appropriate to each change. These are distinct from
-the implemented software ownership boundaries described here.
+The design goals include a reversible machine proxy and inspectable
+workspaces. Staged recipes already combine Python policy definition with
+native execution. The [policy-engine proposal](architecture-review.md#micropython-as-a-policy-engine)
+examines how far that model can extend, and what moving machine startup into
+a native host would buy.
