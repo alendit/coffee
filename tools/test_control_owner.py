@@ -111,6 +111,16 @@ class ControlOwnerBootTests(unittest.TestCase):
         self.assertTrue(namespace["_start_control_worker"]())
         self.assertEqual(thread.starts, 1)
 
+    def test_worker_entry_registers_control_profile_role(self):
+        profile_roles = []
+        namespace = self.namespace()
+        namespace["_TRANSPORT"].profile_role = profile_roles.append
+
+        namespace["_control_worker_main"]()
+
+        self.assertEqual(profile_roles, ["control"])
+        self.assertEqual(namespace["_CONTROL"].failures, ["RuntimeError"])
+
     def test_python_owner_failures_do_not_disable_native_brew_owner(self):
         thread = FakeThread(fail=True)
         control = FakeControl()

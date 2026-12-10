@@ -414,6 +414,23 @@ class CodeWorkerTests(unittest.TestCase):
         self.assertEqual(result["status"], "recorded")
         self.assertEqual(result["job"]["job_id"], receipt["job_id"])
 
+    def test_worker_entry_registers_workspace_profile_role(self):
+        profile_roles = []
+        native = NativeStub()
+        native.profile_role = profile_roles.append
+        workspace = Workspace(
+            "runtime-role", native, lambda: {},
+            {"mode": "bench", "machine_io_enabled": True}, "d" * 64,
+            display_ui=DisplayUIStub())
+
+        with mock.patch.object(workspace_module, "_sleep_ms",
+                               side_effect=StopIteration):
+            with self.assertRaises(StopIteration):
+                workspace._worker_main()
+
+        self.assertEqual(profile_roles, ["workspace"])
+        self.assertEqual(workspace._worker_state, "ready")
+
 
 if __name__ == "__main__":
     unittest.main()

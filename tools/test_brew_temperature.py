@@ -1048,7 +1048,9 @@ class BrewTemperatureTests(unittest.TestCase):
 
     def test_storage_worker_wake_covers_enqueue_before_binary_wait(self):
         storage = FakeStorage()
-        service, _clock, _transport, _control = make_service(storage=storage)
+        service, _clock, transport, _control = make_service(storage=storage)
+        profile_roles = []
+        transport.profile_role = profile_roles.append
         wake = ObservedWake(service.storage_worker_state.event)
         service.storage_worker_state.event = wake
         wait_edge, allow_wait = threading.Event(), threading.Event()
@@ -1086,6 +1088,7 @@ class BrewTemperatureTests(unittest.TestCase):
         try:
             self.assertTrue(wait_edge.wait(1),
                             "worker did not register its empty-state wait")
+            self.assertEqual(profile_roles, ["brew_storage"])
             self.assertTrue(service.storage_worker_state.waiting)
             receipt = service.request_update(
                 {"kp": 0.25}, 1, "storage-worker-wake", "runtime-a")
