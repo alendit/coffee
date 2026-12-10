@@ -4,6 +4,7 @@ import json
 from unittest import mock
 
 from firmware import brew_temperature as brew
+from firmware.coffee_control_flow_settings import default_target_flow_learning_state
 from tools.native_protocol import NATIVE_PROTOCOL
 
 
@@ -932,7 +933,7 @@ class NVSStorageTests(unittest.TestCase):
                     self.state[key] = brew._json.dumps(record).encode()
             storage = brew.NVSConfigStorage(lambda: RoundedNVS(state))
             settings = dict(brew.DEFAULT_TARGET_FLOW_SETTINGS)
-            learning = storage._default_target_flow_learning_state(settings)
+            learning = default_target_flow_learning_state(settings)
             learning['delay_log_evidence'][13] = -0.45668673515319824
             if saved:
                 self.assertEqual(storage.save_target_flow_settings(settings, learning)['state'], 'saved')
@@ -946,7 +947,7 @@ class NVSStorageTests(unittest.TestCase):
             drive_exponent=2.0926256, pressure_coefficient_per_bar=0.16743764,
             delay_ms=2778, flow_curve_cg_s=[0, 0, 0, 0, 299, 706, 931, 960, 1053, 995],
             pressure_curve_mbar=[887, 655, 439, 1331, 1251, 1110, 830, 4934, 11170, 11193])
-        learning = brew.NVSConfigStorage._default_target_flow_learning_state(settings)
+        learning = default_target_flow_learning_state(settings)
         learning.update(independent_observations=95, completed_shots=3,
                         covariance_nn=0.026217, covariance_kk=0.000597)
         old = dict(settings, version=5, posterior_process_noise_per_shot=0.0001)

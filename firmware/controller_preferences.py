@@ -35,8 +35,10 @@ except ImportError:
         NVSConfigStorage
     )
 try:
+    from . import coffee_control_flow_settings as flow_settings
     from . import flow_learning
 except ImportError:
+    import coffee_control_flow_settings as flow_settings
     import flow_learning
 
 class ControllerPreferences:
@@ -55,7 +57,7 @@ class ControllerPreferences:
         self._next_output_stop_job_id = 1
         self._target_flow_settings = dict(DEFAULT_TARGET_FLOW_SETTINGS)
         self._target_flow_learning_state = \
-            NVSConfigStorage._default_target_flow_learning_state(
+            flow_settings.default_target_flow_learning_state(
                 self._target_flow_settings)
         self._target_flow_learning_archive = None
         self._target_flow_settings_state = "unavailable"
@@ -182,7 +184,7 @@ class ControllerPreferences:
         if state == "absent":
             self._target_flow_settings = dict(DEFAULT_TARGET_FLOW_SETTINGS)
             self._target_flow_learning_state = \
-                NVSConfigStorage._default_target_flow_learning_state(
+                flow_settings.default_target_flow_learning_state(
                     self._target_flow_settings)
             self._target_flow_settings_state = "default"
             self._target_flow_storage_state = "absent"
@@ -191,10 +193,10 @@ class ControllerPreferences:
         if state == "valid":
             try:
                 self._target_flow_settings = \
-                    NVSConfigStorage._normalize_target_flow_settings(
+                    flow_settings.normalize_target_flow_settings(
                         loaded.get("settings"))
                 self._target_flow_learning_state = \
-                    NVSConfigStorage._normalize_target_flow_learning_state(
+                    flow_settings.learning_state_for_settings(
                         loaded.get("learning_state"), self._target_flow_settings)
                 self._target_flow_learning_archive = loaded.get("learning_archive")
             except Exception as exc:
@@ -209,7 +211,7 @@ class ControllerPreferences:
         if state in ("corrupt", "unavailable"):
             self._target_flow_settings = dict(DEFAULT_TARGET_FLOW_SETTINGS)
             self._target_flow_learning_state = \
-                NVSConfigStorage._default_target_flow_learning_state(
+                flow_settings.default_target_flow_learning_state(
                     self._target_flow_settings)
             self._target_flow_settings_state = state
             self._target_flow_storage_state = state
@@ -258,19 +260,19 @@ class ControllerPreferences:
             raise BrewTemperatureError("invalid_request_id",
                                        "target-flow request id is invalid")
         try:
-            candidate = NVSConfigStorage._normalize_target_flow_settings(
+            candidate = flow_settings.normalize_target_flow_settings(
                 settings)
             if learning_state is None:
                 existing = self._target_flow_learning_state
                 try:
-                    learning_state = NVSConfigStorage._normalize_target_flow_learning_state(
+                    learning_state = flow_settings.learning_state_for_settings(
                         existing, candidate)
                 except (TypeError, ValueError):
                     learning_state = \
-                        NVSConfigStorage._default_target_flow_learning_state(
+                        flow_settings.default_target_flow_learning_state(
                             candidate)
-            learning_state = \
-                NVSConfigStorage._normalize_target_flow_learning_state(
+            else:
+                learning_state = flow_settings.learning_state_for_settings(
                     learning_state, candidate)
             if learning_archive is None:
                 learning_archive = flow_learning.encode(flow_learning.empty(candidate))
@@ -936,9 +938,10 @@ class ControllerPreferences:
             native = self.transport.pump_strength_status()
             if not isinstance(native, dict) or \
                     native.get("flow_revision") != revision or \
-                    not NVSConfigStorage._target_flow_native_matches(
-                        native, candidate) or \
-                    not NVSConfigStorage._target_flow_native_learning_matches(
+                    not flow_settings.target_flow_native_settings_match(
+                        native.get("flow_settings"), candidate) or \
+                    not flow_settings.target_flow_native_model_matches(native, candidate) or \
+                    not flow_settings.target_flow_native_learning_matches(
                         native, learning_state, candidate):
                 raise BrewTemperatureStorageError(
                     "target_flow_settings_stale",

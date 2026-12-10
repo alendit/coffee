@@ -30,8 +30,10 @@ except ImportError:
 import math
 
 try:
+    from . import coffee_control_flow_settings as flow_settings
     from .recipe_profiles import prepare_profile, MAX_PROFILE_BYTES
 except ImportError:
+    import coffee_control_flow_settings as flow_settings
     from recipe_profiles import prepare_profile, MAX_PROFILE_BYTES
 
 try:
@@ -207,157 +209,35 @@ class _NativeTransportRecipesMixin:
     def pump_flow_shot_fit(self, shot_id, revision):
         return self._require_driver().pump_flow_shot_fit(shot_id, revision)
 
-    def pump_flow_learning_commit(self, shot_id, revision, learning):
-        values = (1, learning["independent_observations"],
+    @staticmethod
+    def _native_learning_tuple(learning):
+        return (1, learning["independent_observations"],
             learning["delay_observations"], learning["completed_shots"],
             learning["delay_ms"], learning["mean_drive_exponent"],
             learning["mean_pressure_coefficient_per_bar"],
             learning["covariance_nn"], learning["covariance_nk"],
             learning["covariance_kk"]) + tuple(learning["delay_log_evidence"])
+
+    def pump_flow_learning_commit(self, shot_id, revision, learning):
         return self._require_driver().pump_flow_learning_commit(
-            shot_id, revision, values)
+            shot_id, revision, self._native_learning_tuple(learning))
 
     def pump_flow_configure(self, settings, expected_revision,
                             learning_state=None):
-        names = {"enabled", "delay_ms", "drive_exponent",
-                 "pressure_coefficient_per_bar",
-                 "delay_learning_rate", "log_flow_observation_noise_sd",
-                 "learning_window_shots",
-                 "max_pressure_mbar", "handoff_pressure_mbar",
-                 "flow_curve_cg_s",
-                 "pressure_curve_mbar"}
-        if not isinstance(settings, dict) or set(settings) != names:
-            raise NativeTransportError("invalid_target_flow_settings",
-                                       "target-flow settings are invalid")
-        enabled = settings["enabled"]
-        delay_ms = settings["delay_ms"]
-        if type(enabled) is not bool:
-            raise NativeTransportError("invalid_enabled",
-                                       "enabled must be a boolean")
-        if isinstance(delay_ms, bool) or not isinstance(delay_ms, int) or \
-                not 0 <= delay_ms <= 5000:
-            raise NativeTransportError("invalid_target_flow_settings",
-                                       "delay_ms must be an integer from 0 to 5000")
-        limits = {
-            "drive_exponent": (0.1, 10.0),
-            "pressure_coefficient_per_bar": (0.0, 2.0),
-            "delay_learning_rate": (0.0, 1.0),
-            "log_flow_observation_noise_sd": (0.005, 1.0),
-            "learning_window_shots": (1, 10),
-        }
-        normalized = {"enabled": enabled, "delay_ms": delay_ms}
-        for name, (minimum, maximum) in limits.items():
-            value = settings[name]
-            if isinstance(value, bool) or not isinstance(value, (int, float)) or \
-                    not minimum <= value <= maximum or \
-                    not math.isfinite(float(value)):
-                raise NativeTransportError("invalid_target_flow_settings",
-                                           "%s is out of range" % name)
-            normalized[name] = float(value)
-        if type(settings.get("learning_window_shots")) is not int:
-            raise NativeTransportError("invalid_target_flow_settings",
-                                       "learning window must be an integer")
-        normalized["learning_window_shots"] = settings["learning_window_shots"]
-        max_pressure_mbar = settings["max_pressure_mbar"]
-        if isinstance(max_pressure_mbar, bool) or \
-                not isinstance(max_pressure_mbar, int) or \
-                not 1000 <= max_pressure_mbar <= 12000:
-            raise NativeTransportError("invalid_target_flow_settings",
-                                       "max_pressure_mbar is out of range")
-        normalized["max_pressure_mbar"] = max_pressure_mbar
-        handoff_pressure_mbar = settings["handoff_pressure_mbar"]
-        if isinstance(handoff_pressure_mbar, bool) or \
-                not isinstance(handoff_pressure_mbar, int) or \
-                not 500 <= handoff_pressure_mbar <= 12000:
-            raise NativeTransportError("invalid_target_flow_settings",
-                "handoff_pressure_mbar is out of range")
-        normalized["handoff_pressure_mbar"] = handoff_pressure_mbar
-        for name, maximum in (("flow_curve_cg_s", 2000),
-                              ("pressure_curve_mbar", 12000)):
-            values = settings[name]
-            if not isinstance(values, (list, tuple)) or len(values) not in (0, 10):
-                raise NativeTransportError("invalid_target_flow_settings",
-                    "%s must contain zero or ten points" % name)
-            points = []
-            for value in values:
-                if isinstance(value, bool) or not isinstance(value, int) or \
-                        not 0 <= value <= maximum:
-                    raise NativeTransportError("invalid_target_flow_settings",
-                        "%s contains an invalid measurement" % name)
-                points.append(value)
-            normalized[name] = points
+        try:
+            normalized = flow_settings.normalize_target_flow_settings(settings)
+        except flow_settings.InvalidFlowEnabled as exc:
+            raise NativeTransportError("invalid_enabled", str(exc))
+        except ValueError as exc:
+            raise NativeTransportError("invalid_target_flow_settings", str(exc))
         native_learning = None
         if learning_state is not None:
-            learning_names = {
-                "valid", "independent_observations", "delay_observations",
-                "completed_shots", "delay_ms", "mean_drive_exponent",
-                "mean_pressure_coefficient_per_bar", "covariance_nn",
-                "covariance_nk", "covariance_kk", "delay_log_evidence"}
-            if not isinstance(learning_state, dict) or \
-                    set(learning_state) != learning_names:
-                raise NativeTransportError("invalid_target_flow_learning_state",
-                    "target-flow posterior is invalid")
-            valid = learning_state["valid"]
-            if type(valid) is not bool or not valid:
-                raise NativeTransportError("invalid_target_flow_learning_state",
-                    "target-flow posterior must be valid")
-            counts = []
-            for name in ("independent_observations", "delay_observations",
-                         "completed_shots"):
-                value = learning_state[name]
-                if isinstance(value, bool) or not isinstance(value, int) or \
-                        not 0 <= value <= 0xffffffff:
-                    raise NativeTransportError("invalid_target_flow_learning_state",
-                        "%s is out of range" % name)
-                counts.append(value)
-            delay = learning_state["delay_ms"]
-            if isinstance(delay, bool) or not isinstance(delay, int) or \
-                    not 0 <= delay <= 5000:
-                raise NativeTransportError("invalid_target_flow_learning_state",
-                    "posterior delay is out of range")
-            means = []
-            for name, minimum, maximum in (
-                    ("mean_drive_exponent", 0.1, 10.0),
-                    ("mean_pressure_coefficient_per_bar", 0.0, 2.0)):
-                value = learning_state[name]
-                if isinstance(value, bool) or not isinstance(value, (int, float)) or \
-                        not minimum <= value <= maximum or \
-                        not math.isfinite(float(value)):
-                    raise NativeTransportError("invalid_target_flow_learning_state",
-                        "%s is out of range" % name)
-                means.append(float(value))
-            covariance = []
-            for name in ("covariance_nn", "covariance_nk", "covariance_kk"):
-                value = learning_state[name]
-                if isinstance(value, bool) or not isinstance(value, (int, float)) or \
-                        not math.isfinite(float(value)):
-                    raise NativeTransportError("invalid_target_flow_learning_state",
-                        "%s is invalid" % name)
-                covariance.append(float(value))
-            if covariance[0] <= 0.0 or covariance[2] <= 0.0 or \
-                    covariance[0] * covariance[2] - covariance[1] ** 2 < -1e-5 or \
-                    covariance[0] > 100.0 or covariance[2] > 4.0:
-                raise NativeTransportError("invalid_target_flow_learning_state",
-                    "posterior covariance is invalid")
-            scores = learning_state["delay_log_evidence"]
-            if not isinstance(scores, (list, tuple)) or len(scores) != 21:
-                raise NativeTransportError("invalid_target_flow_learning_state",
-                    "delay evidence must contain 21 candidates")
-            normalized_scores = []
-            for value in scores:
-                if isinstance(value, bool) or not isinstance(value, (int, float)) or \
-                        not math.isfinite(float(value)) or not -32.0 <= value <= 0.0001:
-                    raise NativeTransportError("invalid_target_flow_learning_state",
-                        "delay evidence is out of range")
-                normalized_scores.append(float(value))
-            if delay != normalized["delay_ms"] or \
-                    abs(means[0] - normalized["drive_exponent"]) > 0.0001 or \
-                    abs(means[1] - normalized["pressure_coefficient_per_bar"]) > 0.0001:
-                raise NativeTransportError("invalid_target_flow_learning_state",
-                    "posterior does not match flow settings")
-            native_learning = (1, counts[0], counts[1], counts[2], delay,
-                means[0], means[1], covariance[0], covariance[1],
-                covariance[2]) + tuple(normalized_scores)
+            try:
+                learning = flow_settings.learning_state_for_settings(
+                    learning_state, normalized, native_input=True)
+            except ValueError as exc:
+                raise NativeTransportError("invalid_target_flow_learning_state", str(exc))
+            native_learning = self._native_learning_tuple(learning)
         if isinstance(expected_revision, bool) or \
                 not isinstance(expected_revision, int) or \
                 not 0 <= expected_revision <= 0x7ffffffe:

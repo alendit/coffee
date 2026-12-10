@@ -878,6 +878,27 @@ int main() {
             ran = subprocess.run([str(binary)], text=True, capture_output=True)
             self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
 
+    def test_native_flow_configuration_and_persisted_learning_admission(self):
+        uart = CoffeeUartStub()
+        transport = NativeTransport({}, "a" * 64, "boot", production_native_driver_builder()(uart))
+        settings = dict(DEFAULT_TARGET_FLOW_SETTINGS)
+        learning = default_target_flow_learning_state(settings)
+        with self.assertRaises(NativeTransportError) as invalid:
+            transport.pump_flow_configure(dict(settings, enabled=1), 0)
+        self.assertEqual(invalid.exception.code, "invalid_enabled")
+        annotated = dict(learning, note="saved with calibration")
+        with self.assertRaises(NativeTransportError) as invalid:
+            transport.pump_flow_configure(settings, 0, annotated)
+        self.assertEqual(invalid.exception.code, "invalid_target_flow_learning_state")
+        nvs = {}
+        storage = NVSConfigStorage(lambda: TargetFlowMemoryNVS(nvs))
+        storage.save_target_flow_settings(settings, annotated)
+        self.assertEqual(storage.load_target_flow_settings()["learning_state"], learning)
+        small_diagonal = dict(learning, covariance_nn=1e-7)
+        self.assertTrue(transport.pump_flow_configure(settings, 0, small_diagonal))
+        with self.assertRaises(ValueError):
+            storage.save_target_flow_settings(settings, small_diagonal)
+
     def test_target_flow_settings_use_native_revision_and_bounded_journal(self):
         class CountingNVS(TargetFlowMemoryNVS):
             def __init__(self, state):

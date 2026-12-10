@@ -2,6 +2,11 @@
 
 import math
 
+try:
+    from .coffee_control_flow_settings import TARGET_FLOW_DEFAULT_SETTINGS as DEFAULT_TARGET_FLOW_SETTINGS
+except ImportError:
+    from coffee_control_flow_settings import TARGET_FLOW_DEFAULT_SETTINGS as DEFAULT_TARGET_FLOW_SETTINGS
+
 SETTINGS_VERSION = 7
 SETTINGS_BLOB_KEY = "brew_cfg_blob"
 SETTINGS_VERSION_KEY = "brew_cfg_ver"
@@ -33,19 +38,6 @@ TARGET_FLOW_ARCHIVE_BLOB_KEY = "flow_win_blob"
 MAX_TARGET_FLOW_SETTINGS_JOBS = 8
 DEFAULT_OUTPUT_STOP_SETTINGS = {
     "enabled": True, "runout_cg": 0, "delay_ms": 500,
-}
-DEFAULT_TARGET_FLOW_SETTINGS = {
-    "enabled": True,
-    "delay_ms": 2750,
-    "drive_exponent": 1.7822627,
-    "pressure_coefficient_per_bar": 0.1591696,
-    "delay_learning_rate": 0.1,
-    "log_flow_observation_noise_sd": 0.08,
-    "learning_window_shots": 10,
-    "max_pressure_mbar": 9000,
-    "handoff_pressure_mbar": 4000,
-    "flow_curve_cg_s": [],
-    "pressure_curve_mbar": [],
 }
 MAX_REQUESTS = 16
 MAX_JOBS = 8

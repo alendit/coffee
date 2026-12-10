@@ -9,14 +9,6 @@ TARGET_FLOW_SETTING_LIMITS = {
     "log_flow_observation_noise_sd": (0.005, 1.0),
     "learning_window_shots": (1, 10),
 }
-TARGET_FLOW_SETTING_FIELDS = {
-    "enabled", "delay_ms",
-    "drive_exponent", "pressure_coefficient_per_bar",
-    "delay_learning_rate", "log_flow_observation_noise_sd",
-    "learning_window_shots",
-    "max_pressure_mbar", "handoff_pressure_mbar",
-    "flow_curve_cg_s", "pressure_curve_mbar",
-}
 TARGET_FLOW_NATIVE_SETTING_FIELDS = (
     "enabled", "delay_ms", "drive_exponent",
     "pressure_coefficient_per_bar", "delay_learning_rate",
@@ -35,6 +27,11 @@ TARGET_FLOW_DEFAULT_SETTINGS = {
     "flow_curve_cg_s": [],
     "pressure_curve_mbar": [],
 }
+TARGET_FLOW_SETTING_FIELDS = set(TARGET_FLOW_DEFAULT_SETTINGS)
+
+
+class InvalidFlowEnabled(ValueError):
+    pass
 
 
 def normalize_target_flow_settings(settings):
@@ -44,7 +41,7 @@ def normalize_target_flow_settings(settings):
     enabled = settings.get("enabled")
     delay_ms = settings.get("delay_ms")
     if type(enabled) is not bool:
-        raise ValueError("enabled must be a boolean")
+        raise InvalidFlowEnabled("enabled must be a boolean")
     if isinstance(delay_ms, bool) or not isinstance(delay_ms, int) or \
             not 0 <= delay_ms <= 5000:
         raise ValueError("delay_ms must be an integer from 0 to 5000")
@@ -127,8 +124,22 @@ def default_target_flow_learning_state(settings):
 
 
 def normalize_target_flow_learning_state(learning, settings=None):
+    if settings is not None:
+        settings = normalize_target_flow_settings(settings)
+    return learning_state_for_settings(learning, settings)
+
+
+def learning_state_for_settings(learning, settings, native_input=False):
+    """Validate a posterior, optionally against already admitted settings.
+
+    Native configure takes an exact ABI shape and permits any positive
+    covariance diagonal. Stored posteriors use the persistence precision floor
+    and may carry metadata alongside the model.
+    """
     if not isinstance(learning, dict) or not TARGET_FLOW_LEARNING_STATE_FIELDS.issubset(
             learning):
+        raise ValueError("target-flow posterior is invalid")
+    if native_input and len(learning) != len(TARGET_FLOW_LEARNING_STATE_FIELDS):
         raise ValueError("target-flow posterior is invalid")
     if learning.get("valid") is not True:
         raise ValueError("target-flow posterior is not valid")
@@ -145,12 +156,12 @@ def normalize_target_flow_learning_state(learning, settings=None):
             not 0 <= delay <= 5000:
         raise ValueError("posterior delay is out of range")
     result["delay_ms"] = delay
+    diagonal_min = 0.0 if native_input else 0.000001
     bounds = {
         "mean_drive_exponent": (0.1, 10.0),
         "mean_pressure_coefficient_per_bar": (0.0, 2.0),
-        "covariance_nn": (0.000001, 100.0),
-        "covariance_nk": (-20.0, 20.0),
-        "covariance_kk": (0.000001, 4.0),
+        "covariance_nn": (diagonal_min, 100.0),
+        "covariance_kk": (diagonal_min, 4.0),
     }
     for name, (minimum, maximum) in bounds.items():
         value = learning.get(name)
@@ -159,9 +170,14 @@ def normalize_target_flow_learning_state(learning, settings=None):
                 not math.isfinite(float(value)):
             raise ValueError("%s is out of range" % name)
         result[name] = float(value)
-    determinant = result["covariance_nn"] * result["covariance_kk"] - \
-        result["covariance_nk"] ** 2
-    if determinant < -1e-5:
+    cross = learning["covariance_nk"]
+    if isinstance(cross, bool) or not isinstance(cross, (int, float)) or \
+            not math.isfinite(cross) or (not native_input and abs(cross) > 20.0):
+        raise ValueError("covariance_nk is out of range")
+    cross = float(cross)
+    result["covariance_nk"] = cross
+    determinant = result["covariance_nn"] * result["covariance_kk"] - cross * cross
+    if result["covariance_nn"] <= 0 or result["covariance_kk"] <= 0 or determinant < -1e-5:
         raise ValueError("posterior covariance is not positive semidefinite")
     scores = learning.get("delay_log_evidence")
     if not isinstance(scores, (list, tuple)) or len(scores) != 21:
@@ -174,7 +190,6 @@ def normalize_target_flow_learning_state(learning, settings=None):
             raise ValueError("delay evidence is out of range")
         result["delay_log_evidence"].append(float(value))
     if settings is not None:
-        settings = normalize_target_flow_settings(settings)
         if result["delay_ms"] != settings["delay_ms"] or \
                 abs(result["mean_drive_exponent"] -
                     settings["drive_exponent"]) > 0.0001 or \
@@ -212,18 +227,28 @@ def target_flow_native_model_matches(status, persisted):
 
 
 def target_flow_native_learning_matches(status, persisted, settings):
+    return isinstance(status, dict) and target_flow_learning_matches(
+        status.get("flow_learning_state"), persisted, settings, compare_means=False)
+
+
+def target_flow_learning_matches(left, right, settings, compare_means=True):
+    # Native means are checked against the settings at admission. NVS readback
+    # also compares the two stored means at the tighter round-trip tolerance.
     try:
-        native = normalize_target_flow_learning_state(
-            status.get("flow_learning_state"), settings)
-        persisted = normalize_target_flow_learning_state(persisted, settings)
-    except (AttributeError, TypeError, ValueError):
+        settings = normalize_target_flow_settings(settings)
+        left = learning_state_for_settings(left, settings)
+        right = learning_state_for_settings(right, settings)
+    except (TypeError, ValueError):
         return False
-    for name in ("covariance_nn", "covariance_nk", "covariance_kk"):
-        if abs(native[name] - persisted[name]) > 0.00001:
+    floats = ("covariance_nn", "covariance_nk", "covariance_kk")
+    if compare_means:
+        floats += ("mean_drive_exponent", "mean_pressure_coefficient_per_bar")
+    for name in floats:
+        if abs(left[name] - right[name]) > 0.00001:
             return False
     for name in ("independent_observations", "delay_observations",
                  "completed_shots", "delay_ms"):
-        if native[name] != persisted[name]:
+        if left[name] != right[name]:
             return False
-    return all(abs(left - right) <= 0.00001 for left, right in zip(
-        native["delay_log_evidence"], persisted["delay_log_evidence"]))
+    return all(abs(a - b) <= 0.00001 for a, b in zip(
+        left["delay_log_evidence"], right["delay_log_evidence"]))
