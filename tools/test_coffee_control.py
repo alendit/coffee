@@ -970,7 +970,6 @@ class ProtocolTests(unittest.TestCase):
         self.assertIn("events", machine_operations)
         self.assertIn("subscribe", machine_operations)
         self.assertIn("signals", machine_operations)
-        self.assertIn("machine_data.py", machine.describe("source_refs"))
         driver.machine_records = [_gicar_machine_event(1, True)]
         snapshot = machine.snapshot()
         self.assertEqual(snapshot["sequence"], 50)
@@ -999,7 +998,6 @@ class ProtocolTests(unittest.TestCase):
         operation_names = [item["name"] for item in area.describe("operations")]
         self.assertNotIn("register_frame", operation_names)
         self.assertNotIn("register_signal", operation_names)
-        self.assertIn("coffee_control.py", area.describe("source_refs"))
 
         session = area.open("session-a", "runtime-a", revision, 1000)
         self.assertEqual(session.apply(

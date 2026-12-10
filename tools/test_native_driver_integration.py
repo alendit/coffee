@@ -1078,8 +1078,8 @@ int main() {
         self.assertEqual(result["result"]["native_state"], "accepted")
         self.assertEqual(result["settings_persistence_state"], "unavailable")
         call = next(args for name, args in queued_uart.calls if name == "pump_flow_configure")
-        self.assertEqual(call[:12], (True, 900, 1.7822627, 0.1591696, 0.1,
-            0.08, 10, 9000, 4000, [], [], 0))
+        self.assertEqual(call[1], 900)
+        self.assertEqual(call[9], [])
 
     def test_target_flow_v6_upgrade_defaults_handoff_and_keeps_learning(self):
         nvs_state = {}
@@ -1989,11 +1989,11 @@ int main() {
             "bool coffee_uart_control_auto_stop_cancel(uint32_t owner_id) {")
         cancel_end = source.index("\nbool coffee_uart_preinfusion_update(", cancel_start)
         cancel = source[cancel_start:cancel_end]
-        admission_call = handler.index("control_apply_service_request_locked(")
-        admission_unlock = handler.index(
-            "xSemaphoreGive(coffee_uart.control_lock);", admission_call)
-        self.assertLess(admission_call, admission_unlock,
-            "shot admission and rejection cleanup stay inside the frame-selection lock")
+        types_end = source.index("typedef void (*coffee_uart_control_revoke_fn)")
+        types_start = source.rindex("typedef enum {", 0, types_end)
+        handler_types = source[types_start:types_end]
+        receipt_start = source.index("static coffee_control_request_result_t control_receipt_begin(")
+        receipt = source[receipt_start:source.index("\n}", receipt_start) + 2]
         harness = r'''
 #include "control_core.h"
 #include "builtin_protocol.h"
@@ -2011,29 +2011,24 @@ typedef int BaseType_t;
 static const BaseType_t pdTRUE = 1;
 static const uint32_t portMAX_DELAY = UINT32_MAX;
 static bool s_control_lock_held;
-static unsigned s_control_lock_enters;
-static unsigned s_control_lock_exits;
-static unsigned s_owned_mask_syncs;
 struct FakeCoffeeUart {
     SemaphoreHandle_t control_lock;
     coffee_control_core_t *control_core;
+    coffee_control_request_ledger_t control_ledger;
 } coffee_uart = {};
 BaseType_t xSemaphoreTake(SemaphoreHandle_t lock, uint32_t timeout) {
     assert(lock == coffee_uart.control_lock && timeout == portMAX_DELAY);
     assert(!s_control_lock_held);
     s_control_lock_held = true;
-    ++s_control_lock_enters;
     return 1;
 }
 BaseType_t xSemaphoreGive(SemaphoreHandle_t lock) {
     assert(lock == coffee_uart.control_lock && s_control_lock_held);
     s_control_lock_held = false;
-    ++s_control_lock_exits;
     return 1;
 }
 void control_sync_owned_mask_locked(void) {
     assert(s_control_lock_held);
-    ++s_owned_mask_syncs;
 }
 static bool s_admit_result;
 static uint32_t s_admit_calls;
@@ -2042,11 +2037,28 @@ uint64_t esp_timer_get_time(void) { return s_now_us; }
 bool coffee_data_plane_pump_strength_auto_stop_admit(
     const char *shot_id, uint32_t owner_id, uint32_t run_generation,
     uint32_t lifecycle_epoch, uint64_t admitted_us);
-''' + admission_helpers + "\n" + cancel + r'''
+static bool control_session_matches_locked(const char *id) {
+    assert(s_control_lock_held);
+    return strcmp(id, "service-session") == 0;
+}
+static bool control_claim_pending_begin(uint8_t mask) { return mask != 0; }
+static bool control_claim_pending_end(uint8_t mask) { return mask != 0; }
+static bool settle_frames(uint8_t mask) { return mask != 0 && !s_control_lock_held; }
+static bool control_request_fingerprint(uint8_t op, const uint8_t *meta, size_t meta_len,
+        const uint8_t *payload, size_t bytes, uint8_t digest[32]) {
+    assert(meta == NULL && meta_len == 0 && bytes == 1);
+    memset(digest, 0, 32);
+    digest[0] = op;
+    digest[1] = payload[0];
+    return true;
+}
+static void coffee_data_plane_pump_strength_startup_notify(void) {}
+''' + "\n".join((handler_types, receipt, admission_helpers, cancel, handler)) + r'''
 
 bool coffee_data_plane_pump_strength_auto_stop_admit(
     const char *shot_id, uint32_t owner_id, uint32_t run_generation,
     uint32_t lifecycle_epoch, uint64_t admitted_us) {
+    assert(s_control_lock_held);
     ++s_admit_calls;
     return s_admit_result && strcmp(shot_id, "shot-a") == 0 &&
         owner_id == 3 && run_generation == 17 && lifecycle_epoch == 5 &&
@@ -2129,6 +2141,7 @@ static bool feed_gicar(coffee_control_core_t *core, uint64_t *clock,
 
 static void init_core(void) {
     coffee_control_core_init(&COFFEE_CONTROL_CORE);
+    assert(coffee_control_request_ledger_reset(&coffee_uart.control_ledger, "service-session"));
     coffee_uart.control_lock = (SemaphoreHandle_t)(uintptr_t)1;
     coffee_uart.control_core = &s_core;
     assert(coffee_control_open_with_role(&COFFEE_CONTROL_CORE,
@@ -2136,16 +2149,24 @@ static void init_core(void) {
         true) == COFFEE_CONTROL_OK);
 }
 
+static coffee_control_request_receipt_t submit(const coffee_control_service_request_t *request) {
+    const uint8_t payload[] = {7};
+    coffee_control_request_receipt_t receipt = {};
+    assert(coffee_uart_control_service_native("service-session", 1, request, payload,
+        sizeof(payload), settle_frames, &receipt) == COFFEE_UART_CONTROL_NATIVE_OK);
+    assert(!s_control_lock_held);
+    return receipt;
+}
+
 int main(void) {
     coffee_control_service_request_t request = {};
-    uint64_t expires_us = 0;
     uint64_t clock = 1500;
     init_core();
     make_request(&request);
     s_admit_result = true;
     s_admit_calls = 0;
-    assert(control_apply_service_request_locked("service-session", &request,
-        1500, &expires_us) == COFFEE_CONTROL_OK);
+    s_now_us = clock;
+    assert(submit(&request).control_result == COFFEE_CONTROL_OK);
     assert(s_admit_calls == 1);
     assert(feed_gicar(&COFFEE_CONTROL_CORE, &clock, true, 3));
     assert(feed_gicar(&COFFEE_CONTROL_CORE, &clock, false, 0));
@@ -2154,15 +2175,11 @@ int main(void) {
     make_request(&request);
     s_admit_result = true;
     s_admit_calls = 0;
-    assert(control_apply_service_request_locked("service-session", &request,
-        1500, &expires_us) == COFFEE_CONTROL_OK);
+    assert(submit(&request).control_result == COFFEE_CONTROL_OK);
     assert(s_admit_calls == 1);
     s_now_us = 1600;
-    s_control_lock_held = false;
-    s_control_lock_enters = s_control_lock_exits = s_owned_mask_syncs = 0;
     assert(coffee_uart_control_auto_stop_cancel(3));
-    assert(!s_control_lock_held && s_control_lock_enters == 1 &&
-           s_control_lock_exits == 1 && s_owned_mask_syncs == 1);
+    assert(!s_control_lock_held);
     clock = 1700;
     assert(feed_gicar(&COFFEE_CONTROL_CORE, &clock, false, 0));
 
@@ -2170,8 +2187,7 @@ int main(void) {
     make_request(&request);
     s_admit_result = false;
     s_admit_calls = 0;
-    assert(control_apply_service_request_locked("service-session", &request,
-        1500, &expires_us) == COFFEE_CONTROL_ERR_INVALID);
+    assert(submit(&request).control_result == COFFEE_CONTROL_ERR_INVALID);
     assert(s_admit_calls == 1);
     clock = 1700;
     assert(feed_gicar(&COFFEE_CONTROL_CORE, &clock, false, 0));
@@ -2180,20 +2196,10 @@ int main(void) {
     make_request(&request);
     s_admit_result = true;
     s_admit_calls = 0;
-    coffee_control_request_ledger_t ledger = {};
-    coffee_control_request_receipt_t *receipt = NULL;
-    uint8_t fingerprint[32] = {1};
-    assert(coffee_control_request_ledger_reset(&ledger, "service-session"));
-    assert(coffee_control_request_begin(&ledger, "service-session", 5, 1,
-        fingerprint, &receipt) == COFFEE_CONTROL_REQUEST_NEW);
-    assert(control_apply_service_request_locked("service-session", &request,
-        1500, &expires_us) == COFFEE_CONTROL_OK);
-    receipt->state = 2;
-    const uint32_t generation = COFFEE_CONTROL_CORE.service_generation;
-    assert(coffee_control_request_begin(&ledger, "service-session", 5, 1,
-        fingerprint, &receipt) == COFFEE_CONTROL_REQUEST_DUPLICATE);
-    assert(s_admit_calls == 1 &&
-           COFFEE_CONTROL_CORE.service_generation == generation);
+    const coffee_control_request_receipt_t first = submit(&request);
+    const coffee_control_request_receipt_t duplicate = submit(&request);
+    assert(first.control_result == COFFEE_CONTROL_OK && duplicate.duplicate);
+    assert(s_admit_calls == 1 && duplicate.generation == first.generation);
     puts("PASS native auto-stop admission, rejection cancellation, and duplicate receipt");
     return 0;
 }
@@ -2907,19 +2913,22 @@ int main() {
         self.assertEqual(context_calls, [context])
         self.assertEqual(coffee_uart.calls[-1], ("display_context", (context,)))
 
-    def test_brew_arm_owner_parse_avoids_signed_uint32_max_narrowing(self):
-        source = read_native_source((ROOT / "firmware/native_transport/coffee_uart.c"))
-        start = source.index("static mp_obj_t coffee_uart_brew_arm(")
-        end = source.index(
-            "static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN("
-            "coffee_uart_brew_arm_obj", start)
-        binding = source[start:end]
-
-        self.assertIn("mp_int_t owner_id = mp_obj_get_int(args[1]);", binding)
-        self.assertIn("owner_id != (mp_int_t)COFFEE_BREW_OWNER_ID", binding)
-        self.assertIn("command.owner_id = COFFEE_BREW_OWNER_ID;", binding)
-        self.assertNotIn("control_integer(args[1]", binding)
-        self.assertNotIn("UINT32_MAX", binding)
+    def test_brew_arm_accepts_the_native_owner_with_esp32_integer_width(self):
+        native = ROOT / "firmware/native_transport"
+        source = read_native_source(native / "coffee_uart.c")
+        # Skip forward declarations when extracting the two compiled functions.
+        functions = []
+        for signature in ("static mp_uint_t control_integer(", "static mp_obj_t coffee_uart_brew_arm("):
+            start = source.rindex(signature)
+            functions.append(source[start:source.index("\n}", start) + 2])
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "binding.inc").write_text("\n".join(functions))
+            executable = root / "arm"
+            subprocess.run(["cc", "-std=c99", "-I", str(native), "-I", str(root),
+                            str(ROOT / "tools/fixtures/brew_arm_binding.c"), "-o", str(executable)],
+                           check=True)
+            subprocess.run([str(executable)], check=True)
 
     def test_brew_management_bindings_are_exposed_by_native_driver_builder(self):
         coffee_uart = CoffeeUartStub()

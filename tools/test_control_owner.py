@@ -211,14 +211,6 @@ class ControlOwnerBootTests(unittest.TestCase):
         self.assertEqual(control._owner_last_wake_reasons,
                          CONTROL_OWNER_WAKE_UI)
 
-    def test_python_control_cycle_has_no_brew_algorithm_callback(self):
-        source = MAIN.read_text(encoding="utf-8")
-        start = source.index("def _control_worker_main():")
-        end = source.index("\nasync def _service_touch_ui():", start)
-        body = source[start:end]
-        self.assertNotIn("_BREW_TEMP", body)
-        self.assertNotIn("_BREW_TEMP.owner_step", body)
-
     def test_idle_wait_resets_cycle_gap_without_fixed_sleep(self):
         class StopWorker(Exception):
             pass

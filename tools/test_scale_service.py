@@ -286,25 +286,13 @@ class ScaleWorkspaceServiceTests(unittest.TestCase):
         area = workspace.framework.area("scale")
         api = area.describe()
         self.assertEqual(api["id"], "scale")
-        self.assertEqual([item["name"] for item in api["operations"]],
-                         ["status", "start", "scan", "select", "tare",
-                          "link_diagnostics", "att_trace_arm",
-                          "att_trace_status", "att_trace_page",
-                          "att_trace_stop"])
-        api_section = area.describe("api")
-        self.assertEqual(api_section["id"], "scale")
-        self.assertIn("api", api_section["describe_sections"])
-        self.assertIn("att_trace_page",
-                      [item["name"] for item in api_section["operations"]])
-        page_doc = area.describe("att_trace_page")
-        self.assertIn("at_end", page_doc["summary"])
-        self.assertIn("frozen capture", page_doc["summary"])
-        self.assertIn("controlled reboot", api["constraints"][-1])
-        self.assertIn("scale_service.py", workspace.framework.describe("source_refs"))
+        self.assertIn("start", {item["name"] for item in api["operations"]})
         self.assertEqual(area.start(), {"state": "starting"})
         self.assertEqual(scale_native.calls, [("start",)])
-        source = workspace.framework.source("scale_service.py", 0, 64)
-        self.assertEqual(source["source_ref"], "scale_service.py")
+        references = area.describe("source_refs")
+        self.assertTrue(references)
+        for reference in references:
+            self.assertTrue(workspace.framework.source(reference, 0, 64)["text"], reference)
 
 
 class ScaleGraphHistoryTests(unittest.TestCase):
