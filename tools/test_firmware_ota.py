@@ -207,12 +207,17 @@ class OtaLayoutTests(unittest.TestCase):
         self.assertRegex(defaults, r"(?m)^CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y$")
         self.assertLess(app.index("enable_core_s3_sd_power()"),
                         app.index("deassert_shared_lcd_cs()"))
-        self.assertLess(app.index("deassert_shared_lcd_cs()"), app.index("mount_sd(&card)"))
+        self.assertLess(app.index("deassert_shared_lcd_cs()"), app.index("mount_sd("))
         lcd_start = recovery.index("static bool deassert_shared_lcd_cs(void)")
-        lcd = recovery[lcd_start:recovery.index("\n}", lcd_start)]
-        self.assertIn("gpio_set_level(GPIO_NUM_3, 1)", lcd)
-        self.assertIn("GPIO_MODE_INPUT_OUTPUT", lcd)
-        self.assertIn("gpio_get_level(GPIO_NUM_3) == 1", lcd)
+        lcd = recovery[lcd_start:recovery.index("\n}", lcd_start) + 2]
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "lcd_cs.inc").write_text(lcd)
+            executable = root / "lcd-cs"
+            subprocess.run(["cc", "-std=c99", "-I", str(root),
+                            str(ROOT / "tools/fixtures/recovery_lcd_cs.c"), "-o", str(executable)],
+                           check=True)
+            subprocess.run([str(executable)], check=True)
 
 
 class OtaBundleTests(unittest.TestCase):
