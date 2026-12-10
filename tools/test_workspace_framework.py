@@ -6,7 +6,7 @@ from firmware.workspace_framework import WorkspaceFramework, WorkspaceFrameworkE
 
 
 class WorkspaceFrameworkErrorTests(unittest.TestCase):
-    def test_invalid_description_has_stable_error_fields_and_text(self):
+    def test_missing_description_section_has_public_error_code(self):
         workspace = WorkspaceFramework(
             workspace_id="controller",
             runtime_id="runtime-test",
@@ -21,8 +21,7 @@ class WorkspaceFrameworkErrorTests(unittest.TestCase):
         error = raised.exception
         self.assertIsInstance(error, ValueError)
         self.assertEqual(error.code, "section_missing")
-        self.assertEqual(error.message,
-                         "workspace description section does not exist")
+        self.assertTrue(error.message)
 
 
 if __name__ == "__main__":

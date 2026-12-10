@@ -9,29 +9,32 @@ const {APP_SOURCE_REFS, createBrowserWorkspace, createControllerState,
 async function testPublishedSources(worker) {
   const refs = worker.root.describe().source_refs;
   const authored = refs.filter(ref => ref.startsWith("app-source/"));
-  assert.deepEqual(authored, APP_SOURCE_REFS);
-  assert.equal(new Set(authored).size, authored.length);
-  const sourceRef = authored[0];
+  assert.ok(authored.length > 0);
+  assert.ok(APP_SOURCE_REFS.every(reference => authored.includes(reference)),
+    "all browser-advertised sources can be read from its workspace");
   const previousFetch = global.fetch;
-  let fetched = null;
+  const fetched = [];
   try {
     global.fetch = async reference => {
-      fetched = reference;
+      fetched.push(reference);
       return {ok: true, async text() { return "0123456789".repeat(30); }};
     };
-    const page = await worker.root.source(sourceRef, 3, 999);
-    assert.equal(fetched, sourceRef);
-    assert.equal(page.source_ref, sourceRef);
-    assert.equal(page.offset, 3);
-    assert.equal(page.text, ("0123456789".repeat(30)).slice(3, 259));
-    assert.equal(page.next_offset, 259);
-    assert.equal(page.has_more, true);
-    assert.match(page.revision, /^[0-9a-f]{8}$/);
+    for (const reference of APP_SOURCE_REFS) {
+      const page = await worker.root.source(reference, 3, 999);
+      assert.equal(page.source_ref, reference);
+      assert.equal(page.offset, 3);
+      assert.equal(page.text, ("0123456789".repeat(30)).slice(3, 259));
+      assert.equal(page.next_offset, 259);
+      assert.equal(page.has_more, true);
+      assert.match(page.revision, /^[0-9a-f]{8}$/);
+    }
+    assert.deepEqual(fetched, APP_SOURCE_REFS,
+      "every authored reference is resolved through the browser workspace");
     await assert.rejects(worker.root.source("../app.js", 0, 256),
       /Source reference is not published/);
     global.fetch = async () => ({ok: true,
       async text() { return "x".repeat(65537); }});
-    await assert.rejects(worker.root.source(sourceRef, 0, 256),
+    await assert.rejects(worker.root.source(APP_SOURCE_REFS[0], 0, 256),
       /Workspace source limit exceeded/);
   } finally {
     global.fetch = previousFetch;

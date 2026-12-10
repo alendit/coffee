@@ -63,7 +63,7 @@ class DashboardServerTests(unittest.TestCase):
     def test_serves_composed_app_and_authored_units(self):
         expected = assemble_browser_app(ROOT / "web")
         expected_worker = assemble_analysis_worker(ROOT / "web")
-        ref = app_source_refs(ROOT / "web")[0]
+        source_refs = app_source_refs(ROOT / "web")
         server = create_server("127.0.0.1", 0, ROOT / "web")
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
@@ -75,10 +75,11 @@ class DashboardServerTests(unittest.TestCase):
             self.assertEqual(app.status, 200)
             self.assertEqual(app.read(), expected)
             self.assertEqual(app.getheader("Content-Length"), str(len(expected)))
-            client.request("GET", "/" + ref)
-            source = client.getresponse()
-            self.assertEqual(source.status, 200)
-            self.assertEqual(source.read(), (ROOT / "web" / ref).read_bytes())
+            for ref in source_refs:
+                client.request("GET", "/" + ref)
+                source = client.getresponse()
+                self.assertEqual(source.status, 200, ref)
+                self.assertEqual(source.read(), (ROOT / "web" / ref).read_bytes(), ref)
             client.request("GET", "/analysis-worker.js?v=6")
             worker_asset = client.getresponse()
             self.assertEqual(worker_asset.status, 200)

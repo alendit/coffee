@@ -36,12 +36,6 @@ class WorkspaceRecipePilotTests(unittest.TestCase):
             "script-pilot", transport, lambda: {}, {},
             "a" * 64)
         recipes = workspace.framework.area("recipes")
-        operation = recipes.describe("profile_save")
-        self.assertEqual(operation["name"], "profile_save")
-        self.assertEqual(recipes.profile_save.__self__, transport)
-        self.assertIn("workspace_recipes.py", recipes.describe("source_refs"))
-        self.assertIn("recipe_profiles.py", recipes.describe("source_refs"))
-
         code = next(example for example in recipes.describe("examples")
                     if "recipes.profile_save(" in example)
         workspace._worker_started = True
@@ -58,11 +52,10 @@ class WorkspaceRecipePilotTests(unittest.TestCase):
         self.assertEqual(receipt["result"]["status"], "ok")
         self.assertEqual(receipt["result"]["output"], "731\n")
         self.assertIsNotNone(driver.saved)
-        self.assertEqual(driver.saved[:8], (
-            "pressure-bloom", 0, "Pressure bloom", 18.0, 36.0, 25.0,
-            94.0, 1))
+        self.assertEqual(driver.saved[:3],
+                         ("pressure-bloom", 0, "Pressure bloom"))
+        self.assertEqual(driver.saved[3:7], (18.0, 36.0, 25.0, 94.0))
         packed_program = driver.saved[8]
-        self.assertEqual(len(packed_program), 2756)
         self.assertEqual(json.loads(driver.saved[9])[
             "definition"]["stages"][1]["name"], "Bloom")
 

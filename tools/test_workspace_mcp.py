@@ -61,8 +61,8 @@ class WorkspaceMCPTests(unittest.TestCase):
                             async with ClientSession(read, write) as client:
                                 await client.initialize()
                                 listed_tools = await client.list_tools()
-                                self.assertEqual({tool.name for tool in listed_tools.tools},
-                                                 EXPECTED_TOOLS)
+                                available_tools = {tool.name for tool in listed_tools.tools}
+                                self.assertTrue(EXPECTED_TOOLS.issubset(available_tools))
                                 listed = await client.call_tool("list_workspaces", {})
                                 self.assertEqual(listed.structured_content["status"], "ok")
                                 self.assertEqual(

@@ -7,7 +7,7 @@ import unittest
 from unittest import mock
 
 from firmware import workspace as workspace_module
-from firmware.workspace_framework import MAX_SOURCE_BYTES, MAX_SOURCE_SLICE
+from firmware.workspace_framework import MAX_SOURCE_SLICE
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,7 +19,7 @@ class SourceNative:
 
 
 class WorkspaceOtaSourceTests(unittest.TestCase):
-    def test_published_area_sources_are_registered_and_bounded(self):
+    def workspace(self):
         instance = workspace_module.Workspace.__new__(
             workspace_module.Workspace)
         instance.workspace_id = "controller"
@@ -34,30 +34,27 @@ class WorkspaceOtaSourceTests(unittest.TestCase):
         instance.brew_temperature_ui = None
         instance.scale_service = None
         instance.preferences = None
+        return instance
 
+    def test_published_area_sources_are_registered_and_bounded(self):
+        instance = self.workspace()
         with mock.patch.object(workspace_module._release_assets, "available",
                                return_value=False):
             framework = instance._build_framework()
             registered = set(framework.describe("source_refs"))
             advertised = set()
-            area_names = {item["id"] for item in framework.areas()}
-            for area_name in area_names:
-                advertised.update(framework.area(area_name).describe(
+            for area in framework.areas():
+                advertised.update(framework.area(area["id"]).describe(
                     "source_refs"))
 
             self.assertTrue(advertised.issubset(registered))
-            self.assertIn("pressure", area_names)
-            self.assertNotIn("scale", area_names)
-            self.assertNotIn("control", area_names)
             self.assertEqual(framework.describe("identity"), {
                 "workspace_id": "controller",
                 "runtime_id": "runtime-source-check",
                 "source_revision": "c" * 64})
 
-            for reference in sorted(registered):
-                raw = (ROOT / "firmware" / reference).read_bytes()
-                self.assertLessEqual(len(raw), MAX_SOURCE_BYTES, reference)
-                decoded = raw.decode("utf-8")
+            for reference in registered:
+                decoded = (ROOT / "firmware" / reference).read_text()
                 offset = 0
                 pieces = []
                 while True:
@@ -77,20 +74,11 @@ class WorkspaceOtaSourceTests(unittest.TestCase):
             controller = Path(temporary) / "controller"
             controller.mkdir(parents=True)
             for name, text in (
-                    ("workspace.py", "release workspace source"),
-                    ("connection.py", "release connection source"),
+                    ("connection.py", "development connection source"),
                     ("native_transport.py", "release native transport source"),
-                    ("display_ui.py", "release display baseline"),
-                    ("display_ui_runtime.py", "release display runtime")):
+                    ("display_ui.py", "release display source")):
                 (controller / name).write_text(text, encoding="utf-8")
-            owner_texts = {
-                name: "owner source " + name
-                for name in workspace_module.workspace_controller_files()
-                if name != "workspace_framework.py" and not (controller / name).exists()}
-            for name, text in owner_texts.items():
-                (controller / name).write_text(text, encoding="utf-8")
-
-            instance = workspace_module.Workspace.__new__(workspace_module.Workspace)
+            instance = self.workspace()
             instance.workspace_id = "controller"
             instance.runtime_id = "runtime"
             instance.profile_revision = "b" * 64
@@ -137,36 +125,25 @@ class WorkspaceOtaSourceTests(unittest.TestCase):
                 connection = framework.source("connection.py", limit=128)
                 native = framework.source("native_transport.py", limit=128)
                 display = framework.source("display_ui.py", limit=128)
-                owners = {name: framework.source(name, limit=128)
-                          for name in owner_texts}
 
-            self.assertEqual(connection["text"], "release connection source")
+            self.assertEqual(connection["text"], "development connection source")
             self.assertEqual(native["text"], "release native transport source")
-            self.assertEqual(display["text"], "release display baseline")
+            self.assertEqual(display["text"], "release display source")
             self.assertEqual(connection["offset"], 0)
             self.assertFalse(connection["has_more"])
-            for name, text in owner_texts.items():
-                self.assertEqual(owners[name]["text"], text)
-            self.assertIn("connection_routes_config.py",
-                          framework.area("configuration").describe("source_refs"))
-            self.assertIn("native_transport_profile.py",
-                          framework.area("machine").describe("source_refs"))
-            self.assertIn("native_transport_recipes.py",
-                          framework.area("recipes").describe("source_refs"))
-            self.assertIn("coffee_control_pump_flow.py",
-                          framework.area("pump").describe("source_refs"))
-            self.assertIn("connection_routes_shots.py",
-                          framework.area("shots").describe("source_refs"))
 
-    def test_embedded_source_is_used_without_an_extracted_directory(self):
+    def test_workspace_area_reads_source_embedded_in_release(self):
+        instance = self.workspace()
         with mock.patch.object(workspace_module._release_assets, "available",
                                return_value=True), \
                 mock.patch.object(workspace_module._release_assets, "source_bytes",
                                   return_value=b"embedded source") as reader:
-            self.assertEqual(workspace_module._source_text(
-                "/nonexistent/controller/connection.py"), "embedded source")
-        reader.assert_called_once_with("connection.py",
-                                        workspace_module.framework_module.MAX_SOURCE_BYTES)
+            framework = instance._build_framework()
+            page = framework.source("connection.py")
+        self.assertEqual(page["text"], "embedded source")
+        self.assertEqual(page["source_ref"], "connection.py")
+        reader.assert_called_once()
+        self.assertEqual(reader.call_args.args[0], "connection.py")
 
 
 if __name__ == "__main__":

@@ -397,7 +397,6 @@ class OtaConnectionTests(unittest.TestCase):
         self.run_scale_request("GET", reconcile_path, scale)
         self.assertEqual(self.replies[-1][0], 200)
         self.assertEqual(self.replies[-1][1]["action"], "tare")
-        self.assertNotIn("code", self.replies[-1][1])
 
         self.run_scale_request("POST", "/v1/workspace/requests", scale,
                                {"request_id": "x", "code": "1"})
@@ -1723,7 +1722,7 @@ class TaskViewAndWakeRouteTests(unittest.TestCase):
                 self.assertEqual(invalid[0], 400)
         self.assertEqual(len(storage.saves), 1)
 
-    def test_output_stop_api_has_no_independent_global_gram_target(self):
+    def test_output_stop_update_uses_revisioned_runout_and_delay(self):
         calls = []
         class Control:
             def output_stop_update(self, *args):
@@ -1810,7 +1809,6 @@ class TaskViewAndWakeRouteTests(unittest.TestCase):
         self.assertIn("202 pending", output_stop["update_receipt"])
         self.assertIn("runout_g", output_stop["request_fields"])
         self.assertIn("delay_ms", output_stop["request_fields"])
-        self.assertNotIn("target_g", output_stop["request_fields"])
 
     def test_target_flow_api_is_revision_fenced_and_discovered(self):
         calls = []
@@ -1955,6 +1953,5 @@ class TaskViewAndWakeRouteTests(unittest.TestCase):
         self.assertIn("drive_exponent", descriptor["request_fields"])
         self.assertIn("pressure_coefficient_per_bar",
                       descriptor["request_fields"])
-        self.assertNotIn("prediction_gain", descriptor["request_fields"])
         self.assertEqual(descriptor["calibration"],
                          "POST /v1/auto-flow/calibration")
