@@ -247,8 +247,7 @@
     let dirty = false, failed = false, message = "";
     let calibrationStarting = false;
     let modelRefreshNeeded = false;
-    let sequence = 0, writeSequence = 0, activeWrite = null, readSequence = 0;
-    let runtimeEpoch = 0;
+    let sequence = 0, runtimeEpoch = 0;
 
     function reconcile(value) {
       const previous = snapshot;
@@ -259,8 +258,9 @@
         previous.runtime_id !== value.runtime_id;
       if (runtimeChanged) {
         runtimeEpoch++;
-        readSequence++;
         reading = false;
+        busy = false;
+        calibrationStarting = false;
       }
       const modelChanged = previous && value &&
         (previous.flow_model_revision !== value.flow_model_revision ||
@@ -283,8 +283,6 @@
         pending = null;
         dirty = false;
         failed = true;
-        activeWrite = null;
-        busy = false;
         message = "Target-flow outcome is unknown on the previous controller runtime. The request was not resent; review current settings before editing.";
         return;
       }
@@ -333,21 +331,20 @@
 
     async function refresh() {
       if (busy || reading) return;
-      const readId = ++readSequence;
       const startedAtEpoch = runtimeEpoch;
       reading = true;
       try {
         const response = await api("/v1/auto-flow");
-        if (readId !== readSequence || startedAtEpoch !== runtimeEpoch) return;
+        if (startedAtEpoch !== runtimeEpoch) return;
         reconcile(response.value);
         if (!pending && !dirty && !failed) message = "";
       } catch (error) {
-        if (readId === readSequence && startedAtEpoch === runtimeEpoch && !pending) {
+        if (startedAtEpoch === runtimeEpoch && !pending) {
           failed = true;
           message = error.message;
         }
       } finally {
-        if (readId === readSequence) reading = false;
+        if (startedAtEpoch === runtimeEpoch) reading = false;
       }
     }
 
@@ -359,7 +356,7 @@
     }
 
     async function startCalibration(kind) {
-      if (busy || !snapshot || snapshot.available !== true ||
+      if (calibrationStarting || busy || !snapshot || snapshot.available !== true ||
           typeof snapshot.runtime_id !== "string" ||
           !["flow", "pressure"].includes(kind) ||
           modelRefreshNeeded ||
@@ -381,7 +378,7 @@
         message = error.message;
         return false;
       } finally {
-        calibrationStarting = false;
+        if (startedAtEpoch === runtimeEpoch) calibrationStarting = false;
       }
     }
 
@@ -397,8 +394,7 @@
       const request = {runtime_id: snapshot.runtime_id, client_id: clientId,
         request_id: requestId, expected_revision: snapshot.revision,
         settings: {...settings}};
-      const writeId = ++writeSequence;
-      activeWrite = writeId;
+      const startedAtEpoch = runtimeEpoch;
       pending = {...request};
       busy = true;
       failed = false;
@@ -407,13 +403,13 @@
       try {
         const response = await api("/v1/auto-flow", {method: "POST",
           body: JSON.stringify(request)});
-        if (activeWrite !== writeId) return false;
+        if (startedAtEpoch !== runtimeEpoch) return false;
         reconcile(response.value);
-        if (activeWrite !== writeId) return false;
+        if (startedAtEpoch !== runtimeEpoch) return false;
         shouldReconcile = pending !== null;
         return true;
       } catch (error) {
-        if (activeWrite !== writeId) return false;
+        if (startedAtEpoch !== runtimeEpoch) return false;
         const definitelyNotApplied =
           (error.status >= 400 && error.status < 500) ||
           ["service_busy", "control_worker_unavailable",
@@ -431,8 +427,7 @@
         }
         return false;
       } finally {
-        if (activeWrite === writeId) {
-          activeWrite = null;
+        if (startedAtEpoch === runtimeEpoch) {
           busy = false;
           if (shouldReconcile) await refresh();
         }

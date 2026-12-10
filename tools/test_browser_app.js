@@ -807,6 +807,20 @@ async function testTargetFlowRetiresPreviousRuntimeWrite() {
   assert.equal(client.state().snapshot.settings.delay_ms, 1500);
   assert.equal(client.state().pending, null);
   assert.equal(client.needsReconcile(), false);
+  client.observe(frame("boot-A", 6));
+  const acknowledgedWrite = client.apply(settings);
+  const acknowledged = posts.at(-1);
+  const receipt = {...frame("boot-A", 7), requests: [{
+    request_id: acknowledged.request_id, client_id: acknowledged.client_id,
+    state: "saved"}]};
+  client.observe(receipt);
+  assert.equal(client.state().pending, null);
+  client.observe(frame("boot-B", 12));
+  assert.equal(await client.apply(nextSettings), true,
+    "a receipt arriving before its POST response cannot block the next runtime");
+  resolveOldWrite({value: receipt});
+  assert.equal(await acknowledgedWrite, false);
+  assert.equal(client.state().snapshot.runtime_id, "boot-B");
   console.log("PASS target-flow restart retires old write and uses current revision");
 }
 
