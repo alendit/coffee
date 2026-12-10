@@ -3,11 +3,13 @@
 import ast
 import asyncio
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
 
 from firmware import release_cache
+from tools.native_source import read_native_source
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,6 +19,21 @@ OLDER = "c" * 64
 FAILED_CANDIDATE = "d" * 64
 CURRENT_SHA = "1" * 64
 PREVIOUS_SHA = "2" * 64
+
+
+class NativeJournalStatusTests(unittest.TestCase):
+    def test_legacy_status_exposes_distinct_or_absent_predecessor(self):
+        native = ROOT / "firmware/native_transport"
+        source = read_native_source(native / "coffee_uart.c")
+        start = source.index("static mp_obj_t coffee_uart_ota_status(")
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "ota_status.inc").write_text(source[start:source.index("\n}", start) + 2])
+            exe = root / "status"
+            subprocess.run(["cc", "-std=c11", "-I", str(native), "-I", str(root),
+                            str(ROOT / "tools/fixtures/ota_status_release_ids.c"), "-o", str(exe)],
+                           check=True)
+            subprocess.run([str(exe)], check=True)
 
 
 class ReleaseCacheTests(unittest.TestCase):

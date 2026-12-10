@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import shlex
@@ -42,6 +43,23 @@ def sha256(path):
 
 
 class AtomicReleaseTests(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get("COFFEE_DIAG_BUILD_PATH"), "requires a completed firmware build")
+    def test_built_frozen_table_can_start_uiflow_and_coffee(self):
+        table = Path(os.environ["COFFEE_DIAG_BUILD_PATH"]) / "frozen_content.c"
+        with table.open() as generated:
+            for line in generated:
+                if line.startswith("const char mp_frozen_names[]"):
+                    break
+            names = set()
+            for line in generated:
+                if line.startswith("};"):
+                    break
+                name = re.search(r'"([^"]+)\\0"', line)
+                if name:
+                    names.add(name[1])
+        required = {"_boot.py", "startup/__init__.py", "coffee_boot.py", "coffee_main.py"}
+        self.assertFalse(required - names, f"missing frozen startup modules: {required - names}")
+
     def test_stage_requires_locked_minifier_before_committing_a_version_stamp(self):
         builder = load_script("coffee_bundle_builder", BUNDLE_BUILDER)
         with tempfile.TemporaryDirectory() as temporary:

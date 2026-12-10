@@ -163,6 +163,10 @@ class OtaLayoutTests(unittest.TestCase):
         workspace = os.environ.get("COFFEE_BUILD_WORKSPACE")
         if not workspace:
             self.skipTest("requires the built recovery ELF and pinned Xtensa tools")
+        config = (Path(workspace) / "recovery-sdkconfig").read_text()
+        stack_size = re.search(r"(?m)^CONFIG_ESP_MAIN_TASK_STACK_SIZE=(\d+)$", config)
+        self.assertIsNotNone(stack_size)
+        self.assertGreaterEqual(int(stack_size[1]), 8192, "recovery main task stack budget")
         output = Path(os.environ.get("COFFEE_BUILD_OUTPUT", Path(workspace) / "artifact"))
         elf = output / "recovery.elf"
         symbols = subprocess.check_output(
@@ -209,12 +213,15 @@ class OtaLayoutTests(unittest.TestCase):
                         app.index("deassert_shared_lcd_cs()"))
         self.assertLess(app.index("deassert_shared_lcd_cs()"), app.index("mount_sd("))
         lcd_start = recovery.index("static bool deassert_shared_lcd_cs(void)")
-        lcd = recovery[lcd_start:recovery.index("\n}", lcd_start) + 2]
+        power_start = recovery.index("static i2c_master_dev_handle_t sd_power_device(")
+        board_code = recovery[power_start:recovery.index("\n}", lcd_start) + 2]
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            (root / "lcd_cs.inc").write_text(lcd)
+            (root / "lcd_cs.inc").write_text(board_code)
             executable = root / "lcd-cs"
-            subprocess.run(["cc", "-std=c99", "-I", str(root),
+            platform = ROOT / "firmware/recovery/main"
+            subprocess.run(["cc", "-std=c99", "-I", str(root), "-I", str(platform),
+                            str(platform / "recovery_platform.c"),
                             str(ROOT / "tools/fixtures/recovery_lcd_cs.c"), "-o", str(executable)],
                            check=True)
             subprocess.run([str(executable)], check=True)
