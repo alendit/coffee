@@ -103,6 +103,12 @@ class DashboardUpdateSourceTests(unittest.TestCase):
 
         def materialize_base(root):
             (root / "controller").mkdir(parents=True)
+            # Use the controller sources shipped in the captured release so a
+            # cold import after staging can exercise its complete import path.
+            with ZipFile(LEGACY_DASHBOARD) as archive:
+                for entry in archive.namelist():
+                    if entry.startswith("firmware/") and entry.endswith(".py"):
+                        (root / "controller" / Path(entry).name).write_bytes(archive.read(entry))
             (root / "browser").mkdir()
             originals = {}
             for item in stage_items:
@@ -184,6 +190,10 @@ class DashboardUpdateSourceTests(unittest.TestCase):
             for item in stage_items:
                 self.assertEqual(hashlib.sha256((root / item["path"]).read_bytes()).hexdigest(),
                                  item["after"], item["path"])
+            subprocess.run([sys.executable, "-I", "-B", "-c",
+                            "import sys; sys.path.insert(0, sys.argv[1]); "
+                            "import connection, coffee_control, native_transport",
+                            str(root / "controller")], check=True)
             self.assertIn("/" + source_ref, connection_module._UI_ASSETS)
             self.assertEqual(connection_module._UI_ASSETS["/app.js"],
                 legacy_routes["/app.js"], "plain legacy app URL remains served during restart")

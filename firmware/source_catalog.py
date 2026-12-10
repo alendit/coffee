@@ -48,7 +48,6 @@ _WORKSPACE_ONLY = (
     "brew_temperature_display.py",
     "brew_temperature_ui.py",
     "lcc_protocol.py",
-    "recipe_profiles.py",
     "scale_service.py",
     "workspace.py",
     "workspace_framework.py",
@@ -103,6 +102,7 @@ _DASHBOARD_AND_WORKSPACE = (
     "native_transport_ota.py",
     "native_transport_profile.py",
     "native_transport_recipes.py",
+    "recipe_profiles.py",
     "source_catalog.py",
 )
 
