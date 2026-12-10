@@ -836,7 +836,7 @@ async function testRecipeDraftRestartAndConnectionFence() {
     preinfusion_target_pressure_mbar: 3000, bloom_duration_s: 5,
     pressurized_bloom_duration_s: 0, is_unspecified: false};
 
-  function makeHarness(controller, onPost = async () => {}) {
+  function makeHarness(controller, onPost = async () => {}, onRead = null) {
     const document = new FakeDocument();
     const records = new Map();
     const jobs = new Map();
@@ -849,6 +849,11 @@ async function testRecipeDraftRestartAndConnectionFence() {
         const body = JSON.parse(options.body);
         posts.push(body);
         return onPost(body, {jobs, records, nextJob: () => nextJob++});
+      }
+      if (onRead) {
+        const result = await onRead(path, {jobs, records,
+          nextJob: () => nextJob++});
+        if (result !== undefined) return result;
       }
       const jobMatch = /^\/v1\/recipes\/jobs\/(\d+)$/.exec(url.pathname);
       if (jobMatch) {
@@ -975,7 +980,195 @@ async function testRecipeDraftRestartAndConnectionFence() {
   assert.equal(edited.posts[0].action, "revise");
   assert.equal(edited.posts[0].expected_revision, 5,
     "the restarted save keeps the persisted revision CAS from the edited recipe");
-  console.log("PASS recipe drafts survive same-controller restart, preserve job identity and CAS");
+
+  const recipeApiError = (message, status, code) =>
+    Object.assign(new Error(message), {status, code});
+  const admittedController = {connected: true, state: {runtime_id: "boot-A"},
+    connection: {url: "http://machine-a"}};
+  let admittedJobId = null;
+  const admitted = makeHarness(admittedController, async (_body, context) => {
+    admittedJobId = context.nextJob();
+    context.jobs.set(admittedJobId, {state: "completed", value: null});
+    return {value: {job_id: admittedJobId}};
+  }, async path => {
+    const url = new URL(path, "http://controller");
+    if (admittedJobId !== null &&
+        url.pathname === "/v1/recipes/jobs/" + admittedJobId &&
+        url.searchParams.get("runtime_id") === "boot-A")
+      throw recipeApiError("request targets another runtime", 409, "stale_runtime");
+    return undefined;
+  });
+  await startNewDraft(admitted, "Accepted once");
+  await admitted.byId("task-recipe-form").dispatch("submit");
+  assert.equal(admitted.posts.length, 1);
+  assert.equal(admitted.byId("recipe-save").textContent, "Check save",
+    "a 202 remains an admitted, inspect-only submission after stale_runtime");
+  admittedController.state.runtime_id = "boot-B";
+  await admitted.library.enter();
+  assert.equal(admitted.byId("recipe-name").value, "Accepted once",
+    "entering B preserves the submitted draft contents alongside B's library");
+  assert.equal(admitted.byId("recipe-save").disabled, true,
+    "reboot keeps the admitted A job pinned instead of offering a B save");
+  await admitted.byId("task-recipe-form").dispatch("submit");
+  assert.equal(admitted.posts.length, 1,
+    "a second user action cannot create the admitted recipe on B");
+  assert.equal(admitted.posts[0].runtime_id, "boot-A");
+
+  const detailController = {connected: true, state: {runtime_id: "boot-A"},
+    connection: {url: "http://machine-a"}};
+  let detailJobId = null, failDetailRead = true;
+  const detailReads = [], polledJobIds = [];
+  const detailRetry = makeHarness(detailController, async (body, context) => {
+    const detail = {...body, id: body.recipe_id, revision: 1,
+      is_unspecified: false, profile_kind: "native"};
+    delete detail.runtime_id;
+    delete detail.action;
+    delete detail.expected_revision;
+    context.records.set(body.runtime_id, [detail]);
+    detailJobId = context.nextJob();
+    context.jobs.set(detailJobId, {state: "completed", value: null});
+    return {value: {job_id: detailJobId}};
+  }, async path => {
+    const url = new URL(path, "http://controller");
+    const jobMatch = /^\/v1\/recipes\/jobs\/(\d+)$/.exec(url.pathname);
+    if (jobMatch && Number(jobMatch[1]) === detailJobId)
+      polledJobIds.push(Number(jobMatch[1]));
+    if (url.pathname === "/v1/recipes" && url.searchParams.has("recipe_id")) {
+      detailReads.push(path);
+      if (failDetailRead) {
+        failDetailRead = false;
+        throw recipeApiError("saved detail read failed", 409, "stale_runtime");
+      }
+    }
+    return undefined;
+  });
+  await startNewDraft(detailRetry, "Detail read retry");
+  await detailRetry.byId("task-recipe-form").dispatch("submit");
+  assert.equal(detailRetry.posts.length, 1);
+  assert.equal(detailRetry.byId("recipe-save").textContent, "Check save",
+    "a post-admission detail read failure keeps Check save");
+  assert.equal(detailRetry.byId("recipe-save").disabled, false,
+    "same-runtime Check save remains available");
+  await detailRetry.byId("task-recipe-form").dispatch("submit");
+  assert.equal(detailRetry.posts.length, 1,
+    "Check save polls and reads the accepted job without another POST");
+  assert.deepEqual(polledJobIds, [detailJobId, detailJobId],
+    "each Check save inspects the original admitted job id");
+  assert.equal(detailReads.length, 2);
+
+  const failedController = {connected: true, state: {runtime_id: "boot-A"},
+    connection: {url: "http://machine-a"}};
+  const failedJob = makeHarness(failedController, async (_body, context) => {
+    const jobId = context.nextJob();
+    context.jobs.set(jobId, {state: "failed", error: {message: "write failed"}});
+    return {value: {job_id: jobId}};
+  });
+  await startNewDraft(failedJob, "Definitive failure");
+  await failedJob.byId("task-recipe-form").dispatch("submit");
+  assert.equal(failedJob.byId("recipe-save").disabled, false,
+    "a definitive write-job failure releases the editor for an explicit new save");
+  await failedJob.byId("task-recipe-form").dispatch("submit");
+  assert.equal(failedJob.posts.length, 2);
+
+  const rejectedController = {connected: true, state: {runtime_id: "boot-A"},
+    connection: {url: "http://machine-a"}};
+  let postAttempt = 0;
+  const rejected = makeHarness(rejectedController, async (_body, context) => {
+    postAttempt++;
+    if (postAttempt === 1)
+      throw recipeApiError("Recipe name already exists.", 409, "recipe_name_conflict");
+    const jobId = context.nextJob();
+    context.jobs.set(jobId, {state: "failed", error: {message: "stop after admission"}});
+    return {value: {job_id: jobId}};
+  });
+  await startNewDraft(rejected, "Rejected once");
+  await rejected.byId("task-recipe-form").dispatch("submit");
+  assert.equal(rejected.byId("recipe-save").disabled, false,
+    "an explicit POST admission rejection keeps the draft editable");
+  rejected.byId("recipe-name").value = "Corrected name";
+  await rejected.byId("task-recipe-form").dispatch("submit");
+  assert.equal(rejected.posts.length, 2);
+  assert.equal(rejected.posts[1].name, "Corrected name");
+  console.log("PASS recipe restart, admission lifecycle, and persisted revision CAS");
+}
+
+async function testRecipeLibraryFencesRuntimeReads() {
+  const {createRecipeLibrary} = await import(pathToFileURL(path.resolve(__dirname,
+    "../web/app-source/recipe-library.js")).href);
+  const document = new FakeDocument();
+  const controller = {connected: true, state: {runtime_id: "runtime-A"},
+    connection: {url: "http://machine"}};
+  const recipeA = {id: "recipe-a", revision: 1, name: "Recipe A",
+    is_unspecified: false};
+  const recipeB = {id: "recipe-b", revision: 1, name: "Recipe B",
+    is_unspecified: false};
+  const selectedA = {id: "selected-a", revision: 2, name: "Selected A"};
+  const selectedB = {id: "selected-b", revision: 3, name: "Selected B"};
+  const jobs = new Map();
+  let nextJob = 1, deferListA = true, deferSelectionA = false;
+  let resolveListA, resolveSelectionA, listAStarted, selectionAStarted;
+  const oldList = new Promise(resolve => { resolveListA = resolve; });
+  let oldSelection = null;
+  const startedListA = new Promise(resolve => { listAStarted = resolve; });
+  const startedSelectionA = new Promise(resolve => { selectionAStarted = resolve; });
+  const api = async path => {
+    const url = new URL(path, "http://controller");
+    const runtimeId = url.searchParams.get("runtime_id");
+    if (url.pathname === "/v1/recipes" && url.searchParams.has("offset")) {
+      const jobId = nextJob++;
+      jobs.set(jobId, runtimeId === "runtime-A" && deferListA ? oldList :
+        Promise.resolve({value: {state: "completed", value: {items:
+          [runtimeId === "runtime-A" ? recipeA : recipeB], eof: true}}}));
+      return {value: {job_id: jobId}};
+    }
+    const jobMatch = /^\/v1\/recipes\/jobs\/(\d+)$/.exec(url.pathname);
+    if (jobMatch) {
+      if (runtimeId === "runtime-A" && deferListA) listAStarted();
+      return await jobs.get(Number(jobMatch[1]));
+    }
+    if (url.pathname === "/v1/recipes" && url.searchParams.get("selected") === "1") {
+      if (runtimeId === "runtime-A" && deferSelectionA) {
+        selectionAStarted();
+        return await oldSelection;
+      }
+      return {value: {recipe: runtimeId === "runtime-A" ? selectedA : selectedB}};
+    }
+    throw new Error("Unexpected recipe request: " + path);
+  };
+  const byId = id => document.getElementById(id);
+  const library = createRecipeLibrary({api, byId, controller,
+    delay: async () => {}, document, sendTaskAction: async () => {}});
+  byId("recipe-new").dispatch("click");
+  byId("recipe-new-victoria").dispatch("click");
+
+  const enterA = library.enter();
+  await startedListA;
+  controller.state.runtime_id = "runtime-B";
+  await library.enter();
+  const itemIds = () => byId("recipe-library-entries").children.map(item => item.id);
+  assert.deepEqual(itemIds(), ["recipe-library-recipe-b"],
+    "entering B starts and displays B's page while A's page is still loading");
+  assert.match(byId("recipe-selection").textContent, /Selected B/);
+  resolveListA({value: {state: "completed", value: {items: [recipeA], eof: true}}});
+  await enterA;
+  assert.deepEqual(itemIds(), ["recipe-library-recipe-b"],
+    "a late A page cannot replace B's recipe list");
+  assert.match(byId("recipe-selection").textContent, /Selected B/);
+
+  deferListA = false;
+  deferSelectionA = true;
+  oldSelection = new Promise(resolve => { resolveSelectionA = resolve; });
+  controller.state.runtime_id = "runtime-A";
+  const enterASelection = library.enter();
+  await startedSelectionA;
+  controller.state.runtime_id = "runtime-B";
+  await library.enter();
+  assert.match(byId("recipe-selection").textContent, /Selected B/);
+  resolveSelectionA({value: {recipe: selectedA}});
+  await enterASelection;
+  assert.match(byId("recipe-selection").textContent, /Selected B/,
+    "a stale A selection response cannot paint over B");
+  console.log("PASS recipe list and selection reads remain scoped to the current runtime");
 }
 
 async function testDisplayRotationClientReconcilesAndRetriesSameRequest() {
@@ -4937,6 +5130,7 @@ async function main() {
   await testTargetFlowLoadsCalibrationAfterCompactStartupPolls();
   await testTargetFlowRetiresPreviousRuntimeWrite();
   await testRecipeDraftRestartAndConnectionFence();
+  await testRecipeLibraryFencesRuntimeReads();
   await testDisplayRotationClientReconcilesAndRetriesSameRequest();
   const makeTaskChart = (rows, target_s = 20) => ({
     schema: "coffee-task-trace-v1",

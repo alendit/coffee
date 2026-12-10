@@ -45,7 +45,8 @@ export function createRecipeLibrary({api, byId, controller, delay, document, sen
   const presentation = createRecipePresentation(document);
   const {node, button} = presentation;
   const state = {screen: "reader", offset: 0, page: null, loading: false,
-    selected: null, detail: null, readSequence: 0, runtimeId: null, pageRuntime: null,
+    loadingRuntime: null, selected: null, detail: null, readSequence: 0,
+    runtimeId: null, pageRuntime: null,
     draft: null, openStages: new Set(), importing: false, pending: null, saving: false,
     selecting: false, importSequence: 0};
   const screenIds = {reader: "recipe-reader", new: "recipe-new-view", import: "recipe-import-view",
@@ -53,12 +54,23 @@ export function createRecipeLibrary({api, byId, controller, delay, document, sen
   const message = text => { byId("recipe-action-status").textContent = text || ""; };
   const runtime = () => controller.connected ? controller.state?.runtime_id : null;
   const connectionUrl = () => controller.connection ? controller.connection.url : null;
+  let pageLoadSequence = 0, entrySequence = 0;
+
+  function isCurrentRuntimeRead(runtimeId, sequence = entrySequence) {
+    return runtime() === runtimeId && state.runtimeId === runtimeId &&
+      entrySequence === sequence;
+  }
+
+  function pendingRuntimeId() {
+    return state.pending?.runtimeId ?? state.pending?.body?.runtime_id ??
+      state.pending?.runtime_id;
+  }
 
   function draftUnavailableMessage() {
     if (!state.draft) return "";
     if (state.draft.connectionUrl !== connectionUrl())
       return "The selected controller changed. Return to the original controller to save this draft.";
-    if (state.pending && state.draft.runtimeId !== runtime())
+    if (state.pending && pendingRuntimeId() !== runtime())
       return "This submitted save belongs to the previous controller runtime. Cancel and reopen it before saving here.";
     return "";
   }
@@ -164,29 +176,38 @@ export function createRecipeLibrary({api, byId, controller, delay, document, sen
     return waitRecipeJob(receipt.job_id, runtimeId, true);
   }
 
-  async function readSelection(runtimeId) {
+  async function readSelection(runtimeId, sequence = entrySequence) {
     const result = await read("/v1/recipes?selected=1", runtimeId);
+    if (!isCurrentRuntimeRead(runtimeId, sequence)) return null;
     state.selected = result.recipe;
     return result.recipe;
   }
 
-  async function loadPage(offset = 0) {
-    const runtimeId = runtime();
-    if (!runtimeId || state.loading) return;
+  async function loadPage(offset = 0, runtimeId = runtime(), sequence = entrySequence) {
+    if (!runtimeId || state.loading && state.loadingRuntime === runtimeId) return;
+    const loadId = ++pageLoadSequence;
+    const isCurrentPage = () => loadId === pageLoadSequence &&
+      isCurrentRuntimeRead(runtimeId, sequence);
     state.loading = true;
+    state.loadingRuntime = runtimeId;
     renderAvailability();
     try {
       const receipt = await read("/v1/recipes?offset=" + offset + "&limit=" + pageSize, runtimeId);
+      if (!isCurrentPage()) return;
       const page = await waitRecipeJob(receipt.job_id, runtimeId);
+      if (!isCurrentPage()) return;
       state.page = page;
       state.offset = offset;
       state.pageRuntime = runtimeId;
     } catch (error) {
-      message(error.message);
+      if (isCurrentPage()) message(error.message);
     } finally {
-      state.loading = false;
-      renderLibrary();
-      renderAvailability();
+      if (loadId === pageLoadSequence) {
+        state.loading = false;
+        state.loadingRuntime = null;
+        renderLibrary();
+        renderAvailability();
+      }
     }
   }
 
@@ -214,7 +235,9 @@ export function createRecipeLibrary({api, byId, controller, delay, document, sen
 
   async function enter() {
     const runtimeId = runtime();
-    if (!runtimeId || state.runtimeId === runtimeId && state.loading) return;
+    if (!runtimeId || state.runtimeId === runtimeId && state.loading &&
+        state.loadingRuntime === runtimeId) return;
+    const sequence = ++entrySequence;
     if (state.runtimeId !== runtimeId) {
       state.runtimeId = runtimeId;
       state.page = null;
@@ -223,9 +246,15 @@ export function createRecipeLibrary({api, byId, controller, delay, document, sen
       ++state.readSequence;
       if (state.screen === "reader") renderReader(null);
     }
-    await loadPage(state.pageRuntime === runtimeId ? state.offset : 0);
-    if (runtime() !== runtimeId) return;
-    try { await readSelection(runtimeId); } catch (error) { message(error.message); }
+    await loadPage(state.pageRuntime === runtimeId ? state.offset : 0,
+      runtimeId, sequence);
+    if (!isCurrentRuntimeRead(runtimeId, sequence)) return;
+    try { await readSelection(runtimeId, sequence); }
+    catch (error) {
+      if (isCurrentRuntimeRead(runtimeId, sequence)) message(error.message);
+      return;
+    }
+    if (!isCurrentRuntimeRead(runtimeId, sequence)) return;
     renderLibrary();
     if (state.screen === "reader" && !state.detail && !state.draft) {
       const first = state.selected && !state.selected.is_unspecified ? state.selected :
@@ -405,6 +434,40 @@ export function createRecipeLibrary({api, byId, controller, delay, document, sen
     return null;
   }
 
+  function pendingSave(body, jobId = null) {
+    return {body, jobId: Number.isInteger(jobId) && jobId > 0 ? jobId : null,
+      runtimeId: body.runtime_id};
+  }
+
+  async function inspectPendingSave(pending) {
+    const body = pending.body;
+    if (pending.jobId !== null) {
+      try { await waitRecipeJob(pending.jobId, body.runtime_id); }
+      catch (error) {
+        return {error, writeFailed: error.completed === true};
+      }
+      try {
+        return {detail: await recipeDetail(body.recipe_id,
+          (body.expected_revision || 0) + 1, body.runtime_id)};
+      } catch (error) {
+        return {error};
+      }
+    }
+    try { return {detail: await checkSaved(body, 8)}; }
+    catch (error) { return {error}; }
+  }
+
+  function showPendingSave(messageText) {
+    message(messageText);
+    if (state.screen === "stages") renderStages();
+    byId("recipe-save").textContent = "Check save";
+  }
+
+  function showEditableSave() {
+    if (state.screen === "stages") renderStages();
+    byId("recipe-save").textContent = "Save recipe";
+  }
+
   async function save(event) {
     event?.preventDefault();
     if (state.saving || !state.draft || !runtime()) return;
@@ -415,7 +478,7 @@ export function createRecipeLibrary({api, byId, controller, delay, document, sen
     }
     const existing = state.pending;
     let body;
-    try { body = existing || payload(); }
+    try { body = existing ? existing.body : payload(); }
     catch (error) { message(error.message); return; }
     state.draft.runtimeId = body.runtime_id;
     state.saving = true;
@@ -424,21 +487,38 @@ export function createRecipeLibrary({api, byId, controller, delay, document, sen
     try {
       let detail = null;
       if (!existing) {
+        let receipt = null;
+        let postReturned = false;
         try {
-          const receipt = (await api("/v1/recipes", {method: "POST", body: JSON.stringify(body)})).value;
-          await waitRecipeJob(receipt.job_id, body.runtime_id);
-          detail = await recipeDetail(body.recipe_id, (body.expected_revision || 0) + 1, body.runtime_id);
+          receipt = (await api("/v1/recipes", {method: "POST",
+            body: JSON.stringify(body)})).value;
+          postReturned = true;
         } catch (error) {
+          // A definitive POST rejection was never admitted. Errors after the
+          // request may have been accepted keep an inspect-only pending record.
           if (error.completed || error.status >= 400 && error.status < 500) throw error;
-          state.pending = body;
+          state.pending = pendingSave(body);
         }
+        if (postReturned) state.pending = pendingSave(body, receipt?.job_id);
       }
-      if (!detail) detail = await checkSaved(body, 8);
+      const inspected = await inspectPendingSave(state.pending ||
+        pendingSave(body));
+      if (inspected.writeFailed) {
+        state.pending = null;
+        message(inspected.error.message);
+        showEditableSave();
+        return;
+      }
+      if (inspected.error) {
+        showPendingSave("Save was admitted, but its result could not be verified. " +
+          inspected.error.message + " Check save to inspect the same submission.");
+        return;
+      }
+      detail = inspected.detail;
       if (!detail) {
-        state.pending = body;
+        if (!state.pending) state.pending = pendingSave(body);
         message("Save outcome pending. Check the revision before saving again.");
-        if (state.screen === "stages") renderStages();
-        byId("recipe-save").textContent = "Check save";
+        showPendingSave("Save outcome pending. Check the revision before saving again.");
         return;
       }
       state.pending = null;
@@ -458,13 +538,12 @@ export function createRecipeLibrary({api, byId, controller, delay, document, sen
         renderReader(detail);
         message(saved);
       }
-      byId("recipe-save").textContent = "Save recipe";
+      showEditableSave();
       await loadPage(state.offset);
     } catch (error) {
-      state.pending = null;
       message(error.message);
-      if (state.screen === "stages") renderStages();
-      byId("recipe-save").textContent = "Save recipe";
+      if (state.pending) showPendingSave(error.message);
+      else showEditableSave();
     } finally {
       state.saving = false;
       renderAvailability();
@@ -478,10 +557,12 @@ export function createRecipeLibrary({api, byId, controller, delay, document, sen
     state.selecting = true;
     renderAvailability();
     message("Selecting v" + item.revision + "…");
+    const sequence = entrySequence;
     try {
       await sendTaskAction("select_recipe", {recipe_id: item.id, revision: item.revision});
       for (let attempt = 0; attempt < 20; attempt++) {
-        const selected = await readSelection(runtimeId);
+        const selected = await readSelection(runtimeId, sequence);
+        if (!isCurrentRuntimeRead(runtimeId, sequence)) return;
         if (sameRevision(item, selected)) {
           renderLibrary();
           byId("recipe-use").hidden = sameRevision(state.detail, item);
