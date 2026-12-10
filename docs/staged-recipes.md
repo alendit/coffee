@@ -72,7 +72,7 @@ recipes = workspace.area("recipes")
 save_job = recipes.profile_save(
     "pressure-bloom", 0, "Pressure bloom", 18, 36, 25, 94,
     pressure_bloom())
-save_job
+print(save_job["job_id"])
 ```
 
 Poll `recipes.job(save_job["job_id"])` until the save finishes, then select the committed recipe ID and revision. Use the same function with a positive expected revision to edit an existing recipe while preserving its prior revision.

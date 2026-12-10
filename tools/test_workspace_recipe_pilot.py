@@ -26,16 +26,6 @@ class CapturingProfileDriver:
         return 731
 
 
-class NativeWorkspaceView:
-    def __init__(self, transport):
-        self.transport = transport
-
-    def __getattr__(self, name):
-        if name == "recipe_profile_save":
-            return self.transport.recipe_profile_save
-        return lambda *args, **kwargs: {}
-
-
 class WorkspaceRecipePilotTests(unittest.TestCase):
     def test_public_script_save_runs_pressure_bloom_and_native_stop(self):
         compiler = shutil.which("c++") or shutil.which("clang++")
@@ -43,45 +33,17 @@ class WorkspaceRecipePilotTests(unittest.TestCase):
         driver = CapturingProfileDriver()
         transport = NativeTransport({}, "a" * 64, "script-pilot", driver)
         workspace = Workspace(
-            "script-pilot", NativeWorkspaceView(transport), lambda: {}, {},
+            "script-pilot", transport, lambda: {}, {},
             "a" * 64)
         recipes = workspace.framework.area("recipes")
         operation = recipes.describe("profile_save")
         self.assertEqual(operation["name"], "profile_save")
         self.assertEqual(recipes.profile_save.__self__, transport)
-        self.assertTrue(any("def pressure_bloom" in example
-                            for example in recipes.describe("examples")))
         self.assertIn("workspace_recipes.py", recipes.describe("source_refs"))
         self.assertIn("recipe_profiles.py", recipes.describe("source_refs"))
 
-        code = '''
-def pressure_bloom(pressure_bar=3.0, bloom_s=4.0):
-    return {
-        "origin": "workspace-script",
-        "definition": {
-            "version": 1,
-            "finish": [],
-            "stages": [
-                {"name": "Pressure acquisition",
-                 "pump": {"target": "pressure", "end": pressure_bar},
-                 "exits": [{"axis": "pressure", "op": "gte",
-                            "value": pressure_bar, "action": "advance"}]},
-                {"name": "Bloom", "pump": {"target": "off", "end": 0},
-                 "exits": [{"axis": "stage_time", "op": "gte",
-                            "value": bloom_s, "action": "advance"}]},
-                {"name": "Extraction", "pump": {"target": "drive", "end": 55},
-                 "exits": [{"axis": "stage_time", "op": "gte",
-                            "value": 20, "action": "finish"}]},
-            ],
-        },
-    }
-
-recipes = workspace.area("recipes")
-save_job = recipes.profile_save(
-    "pressure-bloom", 0, "Pressure bloom", 18, 36, 25, 94,
-    pressure_bloom())
-print(save_job["job_id"])
-'''
+        code = next(example for example in recipes.describe("examples")
+                    if "recipes.profile_save(" in example)
         workspace._worker_started = True
         submitted = workspace.submit(
             "pressure-bloom-script:1", code,

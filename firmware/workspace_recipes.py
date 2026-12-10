@@ -68,7 +68,7 @@ recipes = workspace.area('recipes')
 save_job = recipes.profile_save(
     'pressure-bloom', 0, 'Pressure bloom', 18, 36, 25, 94,
     pressure_bloom())
-save_job"""],
+print(save_job['job_id'])"""],
         constraints=[
             "Recipe pages contain at most eight entries and every mutation returns an asynchronous job id.",
             "Ordinary recipes require all requested fields; Sette number is 1..31 and letter is A..I.",
