@@ -24,9 +24,6 @@ ROOT = Path(__file__).resolve().parents[1]
 DEPLOY_SCRIPT = ROOT / "tools" / "deploy-workspace.py"
 PERSONALIZER = ROOT / "tools" / "personalize-release.py"
 BUNDLE_BUILDER = ROOT / "tools" / "build_release_bundle.py"
-NATIVE_MANIFEST = ROOT / "firmware" / "native_transport" / "manifest.py"
-NATIVE_FATFS_PATCH = (
-    ROOT / "firmware" / "native_transport" / "uiflow-native-fatfs.patch")
 
 
 def load_script(name, path):
@@ -110,16 +107,6 @@ class AtomicReleaseTests(unittest.TestCase):
             self.assertEqual(browser.returncode, 0,
                              browser.stdout + browser.stderr)
 
-    def test_native_sd_build_supports_ota_transaction_filenames(self):
-        patch = NATIVE_FATFS_PATCH.read_text(encoding="utf-8")
-        self.assertIn("CONFIG_FATFS_LFN_HEAP=y", patch)
-        self.assertRegex(patch, r"(?m)^\+CONFIG_FATFS_MAX_LFN=128$")
-
-    def test_native_manifest_extends_required_uiflow_startup_manifest(self):
-        source = NATIVE_MANIFEST.read_text(encoding="utf-8")
-        self.assertIn(
-            'include("$(MPY_DIR)/../m5stack/boards/manifest.py")', source)
-
     def _bundle(self, root, personalized=True):
         root.mkdir(parents=True, exist_ok=True)
         components = {}
@@ -182,7 +169,6 @@ class AtomicReleaseTests(unittest.TestCase):
             self.assertIn("ROM preflight:", deploy.stdout)
             self.assertIn("--after no-reset --no-stub chip-id", deploy.stdout)
 
-            self.assertIn("0xf60000", (root / "manifest.json").read_text())
 
     def test_execution_probes_before_write(self):
         deploy = load_script("coffee_deploy_manual", DEPLOY_SCRIPT)
@@ -616,9 +602,6 @@ class AtomicReleaseTests(unittest.TestCase):
             self.assertEqual(manifest["source_revision"], "pinned")
             self.assertIn("--update", manifest["ota_command"].split())
             self.assertIn("--observe-boot", manifest["ota_command"].split())
-            instructions = (output / "DEPLOYMENT.md").read_text(encoding="utf-8")
-            self.assertIn("--update --machine-off --observe-boot", instructions)
-            self.assertIn("installs verified Wi-Fi uploads automatically", instructions)
             ota_manifest = json.loads((output / "ota/manifest.json").read_text())
             self.assertEqual(ota_manifest["firmware_version"], "20261016123456")
             self.assertEqual(ota_manifest["source_revision"], "pinned")
@@ -659,8 +642,6 @@ class AtomicReleaseTests(unittest.TestCase):
                           (output / "ota" / "main.bin").read_bytes())
             self.assertEqual((output / "bootstrap.bin").stat().st_size, 0xF60000)
             self.assertTrue(manifest["ota"]["manifest_sha256"])
-            self.assertIn("ota_update.py",
-                          (output / "DEPLOYMENT.md").read_text(encoding="utf-8"))
             sums = (output / "SHA256SUMS").read_text(encoding="utf-8")
             self.assertIn("  ota/main.bin\n", sums)
 

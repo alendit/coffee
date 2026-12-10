@@ -12,7 +12,6 @@ from tools.build_release_bundle import (BOARD_FILES, ROOT,
                                        minify_analysis_worker,
                                        release_sources)
 from tools.browser_source import (app_source_refs, assemble_analysis_worker,
-                                  browser_source_refs_module,
                                   check_browser_source_refs,
                                   write_browser_source_refs)
 
@@ -20,35 +19,41 @@ from tools.browser_source import (app_source_refs, assemble_analysis_worker,
 class ReleaseSourceTests(unittest.TestCase):
     def test_firmware_browser_source_inventory_is_generated_from_app_imports(self):
         inventory_path = ROOT / "firmware" / "browser_source_refs.py"
-        expected = browser_source_refs_module()
-        self.assertEqual(inventory_path.read_bytes(), expected)
         self.assertTrue(check_browser_source_refs())
         namespace = {}
-        exec(compile(expected, str(inventory_path), "exec"), namespace)
+        exec(compile(inventory_path.read_bytes(), str(inventory_path), "exec"), namespace)
         self.assertEqual(namespace["APP_SOURCE_REFS"], app_source_refs())
 
         with tempfile.TemporaryDirectory() as directory:
             generated = Path(directory) / "browser_source_refs.py"
             write_browser_source_refs(generated)
-            self.assertEqual(generated.read_bytes(), expected)
             self.assertTrue(check_browser_source_refs(generated))
             generated.write_text('APP_SOURCE_REFS = ()\n', encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "is stale"):
                 check_browser_source_refs(generated)
 
-        self.assertIn("browser_source_refs.py", BOARD_FILES)
-
-    def test_board_python_sources_preserve_ast_and_line_count(self):
+    def test_packaged_python_preserves_code_line_numbers_and_local_imports(self):
+        packaged = release_sources(ROOT, minified_app=b"", minified_analysis_worker=b"")
+        firmware = ROOT / "firmware"
         for name in BOARD_FILES:
             if not name.endswith(".py"):
                 continue
-            original = (ROOT / "firmware" / name).read_bytes()
-            compact = compact_python_indentation(original)
-            self.assertEqual(
-                ast.dump(ast.parse(original.decode("utf-8"))),
-                ast.dump(ast.parse(compact.decode("utf-8"))), name)
-            self.assertEqual(original.count(b"\n"), compact.count(b"\n"),
-                             name)
+            original = (firmware / name).read_bytes()
+            compact = packaged["controller/" + name]
+            tree = ast.parse(compact)
+            self.assertEqual(ast.dump(ast.parse(original)), ast.dump(tree), name)
+            self.assertEqual(original.count(b"\n"), compact.count(b"\n"), name)
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) and node.module:
+                    modules = [node.module]
+                elif isinstance(node, (ast.Import, ast.ImportFrom)):
+                    modules = [alias.name for alias in node.names]
+                else:
+                    continue
+                for module in modules:
+                    dependency = module.split(".")[0] + ".py"
+                    if (firmware / dependency).is_file():
+                        self.assertIn("controller/" + dependency, packaged.keys(), name)
 
     def test_comments_shrink_without_changing_literals_or_error_lines(self):
         source = (b"# package comment\r\n"

@@ -104,6 +104,12 @@ def confirmation_runtime(completion_after_ms, fail_data_status=False):
             difference -= (1 << 30)
         return difference
 
+    async def cleanup():
+        events.append(("cache-cleanup", {
+            "boot_confirmed": transport.startup_confirmed_calls,
+            "job_complete": clock.now_ms - transport.confirmed_at >= completion_after_ms,
+        }))
+
     namespace = {
         "asyncio": FakeAsyncio,
         "time": FakeTime,
@@ -119,15 +125,11 @@ def confirmation_runtime(completion_after_ms, fail_data_status=False):
         "server_ready": lambda: True,
         "healthy_for_confirmation": lambda *args: True,
         "boot_log": lambda stage, **fields: events.append((stage, fields)),
-        "_cleanup_confirmed_release_cache": no_cleanup,
+        "_cleanup_confirmed_release_cache": cleanup,
         "NativeTransportError": RuntimeError,
     }
     exec(compile(isolated, "firmware/main.py", "exec"), namespace)
     return clock, transport, events, namespace["_confirm_pending_image"]
-
-
-async def no_cleanup():
-    return None
 
 
 class ConfirmationProgressTests(unittest.TestCase):
@@ -141,6 +143,8 @@ class ConfirmationProgressTests(unittest.TestCase):
             by_stage.setdefault(stage, []).append(fields)
         self.assertEqual(transport.confirm_calls, 1)
         self.assertEqual(transport.startup_confirmed_calls, 1)
+        self.assertEqual(by_stage["cache-cleanup"], [
+            {"boot_confirmed": 1, "job_complete": True}])
         self.assertEqual(by_stage["main:confirmation:queued"][0]["job_id"], 42)
         progress = by_stage["main:confirmation:progress"]
         self.assertEqual([item["operation"] for item in progress], [

@@ -1,10 +1,12 @@
 """Host protocol witnesses for the direct native USB POC receiver."""
 
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 from pathlib import Path
+import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -106,34 +108,45 @@ class FakeSession:
 
 
 class HostProtocolTests(unittest.TestCase):
-    def test_usb_activation_keeps_installed_native_method_and_identity_precheck(self):
+    def test_activation_rechecks_the_ready_candidate_on_the_controller(self):
         source = ota_usb_poc._event_source(
-            "activate", size=1234, digest="c" * 64, release_id="d" * 64,
-            expected_generation=9, candidate_slot=1).decode("ascii")
-        self.assertIn("status.get(\"generation\") != GENERATION", source)
-        self.assertIn("status.get(\"slots\", [])[SLOT]", source)
-        self.assertIn("native.usb_ota_poc_activate(True)", source)
-        self.assertNotIn("native.usb_ota_poc_activate_expected", source)
+            "activate", size=1234, digest=DIGEST, release_id=RELEASE,
+            expected_generation=9, candidate_slot=1)
+        candidate = {"size": 1234, "sha256": DIGEST, "release_id": RELEASE}
+        for field, value in ((None, None), ("generation", 10), ("good_slot", 1),
+                             ("state", "GOOD"), ("lookup", "absent"), ("size", 1233),
+                             ("sha256", "0" * 64), ("release_id", "1" * 64)):
+            with self.subTest(field=field):
+                status = poc_status("READY", 9, candidate=dict(candidate))
+                if field in candidate:
+                    status["slots"][1][field] = value
+                elif field is not None:
+                    status[field] = value
+                activate = mock.Mock(return_value={"accepted": True})
+                native = SimpleNamespace(usb_ota_poc_status=lambda: status,
+                                         usb_ota_poc_activate=activate)
+                output = io.StringIO()
+                with mock.patch.dict(sys.modules, coffee_uart=native), redirect_stdout(output):
+                    exec(source, {})
+                prefix, event, _ = output.getvalue().strip().split(":", 2)
+                self.assertEqual(prefix + ":", ota_usb_poc.EVENT_PREFIX.decode())
+                if field is None:
+                    self.assertEqual(event, "ATTEMPT")
+                    activate.assert_called_once_with(True)
+                else:
+                    self.assertEqual(event, "REJECTED")
+                    activate.assert_not_called()
 
-    def test_remote_emit_uses_micro_python_print_keywords(self):
-        source = ota_usb_poc._event_source("status").decode("ascii")
-        emit_start = source.index("def emit(kind, value):")
-        emit_source = source[emit_start:source.index("\ndef wait_job(", emit_start)]
+    def test_remote_status_works_with_micropython_print(self):
         emitted = []
-
-        def micropython_print(*args, **kwargs):
-            self.assertEqual(kwargs, {})
-            emitted.append(args[0])
-
-        namespace = {
-            "PREFIX": ota_usb_poc.EVENT_PREFIX.decode("ascii"),
-            "json": json,
-            "__builtins__": {"print": micropython_print},
-        }
-        exec(emit_source, namespace)
-        namespace["emit"]("RESULT", {"state": "GOOD"})
-        self.assertEqual(emitted,
-                         ['COFFEE_OTA_EVENT:RESULT:{"state":"GOOD"}'])
+        native = SimpleNamespace(usb_ota_poc_status=lambda: {"state": "GOOD"})
+        with mock.patch.dict(sys.modules, coffee_uart=native):
+            exec(ota_usb_poc._event_source("status"), {"print": emitted.append})
+        line, = emitted
+        prefix, event, payload = line.split(":", 2)
+        self.assertEqual(prefix + ":", ota_usb_poc.EVENT_PREFIX.decode())
+        self.assertEqual(event, "RESULT")
+        self.assertEqual(json.loads(payload), {"state": "GOOD"})
 
     def test_provision_binds_bundle_once_to_confirmed_good_slot(self):
         with tempfile.TemporaryDirectory() as temporary:

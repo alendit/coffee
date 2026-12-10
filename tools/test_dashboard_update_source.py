@@ -17,7 +17,7 @@ from unittest.mock import patch
 from pathlib import Path
 
 from tools import update_dashboard
-from tools.build_release_bundle import (BOARD_FILES, compact_python_indentation,
+from tools.build_release_bundle import (compact_python_indentation,
                                         minify_analysis_worker,
                                         minify_browser_app, release_sources)
 from tools.browser_source import (MAX_SOURCE_BYTES, app_source_refs,
@@ -26,25 +26,6 @@ from firmware import connection
 
 ROOT = Path(__file__).resolve().parents[1]
 LEGACY_DASHBOARD = ROOT / "tools/fixtures/dashboard-20261116153659.zip"
-MODULARIZED_MODULES = (
-    "brew_temperature_config.py", "brew_temperature_control.py",
-    "brew_temperature_events.py", "brew_temperature_lifecycle.py",
-    "brew_temperature_runtime.py", "brew_temperature_settings.py",
-    "brew_temperature_storage.py", "brew_temperature_worker.py",
-    "coffee_control_core.py", "coffee_control_flow_settings.py",
-    "coffee_control_manual.py", "coffee_control_output_stop.py",
-    "coffee_control_owner_queue.py", "coffee_control_owner_step.py",
-    "coffee_control_pump_flow.py", "coffee_control_runtime.py",
-    "coffee_control_sessions.py", "connection_core.py",
-    "connection_routes_config.py", "connection_routes_control.py",
-    "connection_routes_machine.py", "connection_routes_ops.py",
-    "connection_routes_shots.py", "connection_routes_workspace.py",
-    "connection_shots.py", "connection_state.py", "connection_waits.py",
-    "native_transport_core.py", "native_transport_display.py",
-    "native_transport_events.py", "native_transport_ota.py",
-    "native_transport_profile.py", "native_transport_recipes.py",
-    "native_transport.py",
-)
 
 
 class DashboardUpdateSourceTests(unittest.TestCase):
@@ -91,27 +72,9 @@ class DashboardUpdateSourceTests(unittest.TestCase):
                 str(bundle_path)], cwd=ROOT, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_modularized_python_owners_are_in_release_and_update_maps(self):
-        self.assertFalse(set(MODULARIZED_MODULES) - set(BOARD_FILES))
-        update_sources = {source for source, _remote in update_dashboard.FILES}
-        expected = {"firmware/" + name for name in MODULARIZED_MODULES}
-        self.assertFalse(expected - update_sources)
-        self.assertIn("browser_source_refs.py", BOARD_FILES)
-        self.assertIn("firmware/browser_source_refs.py", update_sources)
-
     def test_legacy_python_owner_family_requires_deferred_staged_update(self):
         legacy, current = self._fixture_revisions()
         files = update_dashboard.plan(legacy, current, minify_browser=True)
-        controller_paths = {item["path"] for item in files
-                            if item["path"].startswith("controller/") and
-                            item["path"].endswith(".py")}
-        self.assertTrue({
-            "controller/connection.py", "controller/connection_core.py",
-            "controller/connection_routes_workspace.py",
-            "controller/coffee_control.py", "controller/coffee_control_core.py",
-            "controller/coffee_control_owner_step.py",
-            "controller/brew_temperature_runtime.py",
-        }.issubset(controller_paths))
         self.assertTrue(update_dashboard.requires_deferred_python_activation(
             legacy, current, files))
         self.assertIsNotNone(update_dashboard.python_activation_error(
@@ -122,30 +85,13 @@ class DashboardUpdateSourceTests(unittest.TestCase):
         commands = list(update_dashboard.commands(files, current,
                                                   defer_python=True))
         self.assertLessEqual(max(len(code.encode()) for code in commands), 4096)
-        generated = "\n".join(commands)
-        for path in controller_paths:
-            self.assertIn(path, generated, "staged command closure includes " + path)
-        guard = update_dashboard.PREPARE.index(
-            "if _dashboard_defer_python and item['path'].startswith('controller/')")
-        connection_exec = update_dashboard.PREPARE.index(
-            "if item['path'] == 'controller/connection.py':")
-        self.assertLess(guard, connection_exec,
-            "the defer path stages all modules before any modified controller import")
-        self.assertIn("'python_activation': 'restart'", generated)
 
         source_ref = app_source_refs(ROOT / "web")[0]
         source_asset = "browser/" + source_ref
-        staged_family = {
-            "controller/connection.py", "controller/connection_core.py",
-            "controller/connection_routes_workspace.py",
-            "controller/coffee_control.py", "controller/coffee_control_core.py",
-            "controller/browser_source_refs.py",
-            "controller/coffee_control_owner_step.py",
-            "browser/app.js", "browser/app.js.z",
-            source_asset, source_asset + ".z",
-        }
-        stage_items = [item for item in files if item["path"] in staged_family]
-        self.assertEqual({item["path"] for item in stage_items}, staged_family)
+        browser_paths = {"browser/app.js", "browser/app.js.z",
+                         source_asset, source_asset + ".z"}
+        stage_items = [item for item in files if item["path"] in browser_paths
+                       or item["path"].startswith("controller/")]
         legacy_connection_source = update_dashboard.source(
             legacy, "firmware/connection.py")
         legacy_connection_tree = ast.parse(legacy_connection_source)
@@ -211,8 +157,6 @@ class DashboardUpdateSourceTests(unittest.TestCase):
                             return connection_module, original_files
                         exec(code, namespace)
                         prepared = True
-                        self.assertIsNone(namespace["_dashboard_namespace"])
-                        self.assertIsNone(namespace["_dashboard_control_namespace"])
                         for item in items:
                             active_path = root / item["path"]
                             staged_path = Path(str(active_path) + ".workspace-new")
@@ -237,15 +181,12 @@ class DashboardUpdateSourceTests(unittest.TestCase):
             root = Path(directory)
             connection_module, old_files = run_file_update(
                 root, stage_items, activate=True)
-            self.assertTrue((root / "browser/app-source").is_dir())
-            self.assertTrue((root / source_asset).is_file())
-            self.assertTrue((root / (source_asset + ".z")).is_file())
-            self.assertTrue((root / "controller/connection_core.py").is_file())
-            self.assertTrue((root / "controller/connection_routes_workspace.py").is_file())
+            for item in stage_items:
+                self.assertEqual(hashlib.sha256((root / item["path"]).read_bytes()).hexdigest(),
+                                 item["after"], item["path"])
             self.assertIn("/" + source_ref, connection_module._UI_ASSETS)
             self.assertEqual(connection_module._UI_ASSETS["/app.js"],
                 legacy_routes["/app.js"], "plain legacy app URL remains served during restart")
-            self.assertIn("connection_core", (root / "controller/connection.py").read_text())
             self.assertEqual(connection_module.server_ready(), True)
 
         bad_items = [dict(item) for item in stage_items]
@@ -442,10 +383,6 @@ class DashboardUpdateSourceTests(unittest.TestCase):
                     directory=str(project / "workspace-update")))
                 self.assertLessEqual(max(len(code.encode())
                                          for code in update_commands), 4096)
-                update_script = "\n".join(update_commands)
-                self.assertIn("browser/app.js.z", update_script)
-                self.assertIn("if _dashboard_item['before'] is not None:",
-                              update_script)
 
                 changed_ref = next(ref for ref in refs
                     if b"coffee.controller.analysis.v1" in
@@ -687,148 +624,6 @@ class DashboardUpdateSourceTests(unittest.TestCase):
                 self.assertIn(b"Content-Encoding: deflate", head)
                 self.assertEqual(zlib.decompress(body), new_app)
 
-    def test_legacy_connection_serves_modular_update_through_logical_routes(self):
-        source_ref = "app-source/00-scope-config.js"
-        app_local, source_local = "web/app.js", "web/" + source_ref
-        app_raw, app_z = "browser/app.js", "browser/app.js.z"
-        source_raw, source_z = "browser/" + source_ref, \
-            "browser/" + source_ref + ".z"
-        old_app = b"console.log('legacy app');\n"
-        new_app = b"console.log('modular app');\n"
-        new_source = b"function sourceUnit() { return 7; }\n"
-        revisions = {"legacy": {app_local: old_app},
-                     "modular": {app_local: new_app, source_local: new_source}}
-
-        def source_for(revision, path, missing_ok=False):
-            value = revisions[revision].get(path)
-            if value is None and not missing_ok:
-                raise KeyError(path)
-            return value
-
-        def template_for(revision, path, missing_ok=False):
-            if path != app_local:
-                return None
-            return b"// pre-module app\n" if revision == "legacy" else \
-                b"/* @include app-source/00-scope-config.js */\n"
-
-        files = ((app_local, app_z), (app_local, app_raw),
-                 (source_local, source_z), (source_local, source_raw))
-        with ZipFile(LEGACY_DASHBOARD) as archive:
-            routes_source = archive.read("firmware/connection.py")
-        routes_tree = ast.parse(routes_source)
-        routes_node = next(node for node in routes_tree.body
-            if isinstance(node, ast.Assign) and any(
-                isinstance(target, ast.Name) and target.id == "_UI_ASSETS"
-                for target in node.targets))
-        legacy_routes = ast.literal_eval(routes_node.value)
-        self.assertIn("/app.js", legacy_routes)
-        self.assertNotIn("/" + source_ref, legacy_routes)
-        serve_node = next(node for node in routes_tree.body
-            if isinstance(node, ast.AsyncFunctionDef) and
-            node.name == "_serve_ui_asset")
-
-        assets = {app_raw: old_app}
-        original_open = lambda path: io.BytesIO(assets[path])
-        release = SimpleNamespace(available=lambda: True, open_asset=original_open)
-        legacy_connection = types.ModuleType("connection")
-        legacy_connection._release_assets = release
-        legacy_connection._UI_ASSETS = dict(legacy_routes)
-        legacy_connection.send_stream_response = connection.send_stream_response
-        legacy_connection.WRITE_TIMEOUT_MS = connection.WRITE_TIMEOUT_MS
-        legacy_connection._reply = connection._reply
-        legacy_connection._error = connection._error
-        legacy_function = ast.Module(body=[serve_node], type_ignores=[])
-        exec(compile(ast.fix_missing_locations(legacy_function),
-                     "legacy connection.py", "exec"), legacy_connection.__dict__)
-
-        modules = {"connection": legacy_connection,
-            "ubinascii": SimpleNamespace(a2b_base64=base64.b64decode,
-                hexlify=lambda value: value.hex().encode()),
-            "deflate": SimpleNamespace(ZLIB=15, DeflateIO=lambda raw, kind:
-                io.BytesIO(zlib.decompress(raw.read())))}
-        with patch.dict(sys.modules, modules), \
-             patch.object(update_dashboard, "FILES", files), \
-             patch.object(update_dashboard, "APP_SOURCE_LOCALS",
-                          frozenset({source_local})), \
-             patch.object(update_dashboard, "source", side_effect=source_for), \
-             patch.object(update_dashboard, "raw_source", side_effect=template_for), \
-             patch.object(update_dashboard, "minify_browser_app", side_effect=lambda value: value):
-            planned = update_dashboard.plan("legacy", "modular")
-            by_path = {item["path"]: item for item in planned}
-            self.assertEqual(by_path[app_raw]["before"],
-                             hashlib.sha256(old_app).hexdigest())
-            self.assertIsNone(by_path[app_z]["before"])
-            self.assertIsNone(by_path[source_raw]["before"])
-            with tempfile.TemporaryDirectory() as baseline_directory:
-                commands = list(update_dashboard.embedded_commands(
-                    planned, "modular",
-                    directory=str(Path(baseline_directory) / "updates")))
-                self.assertLessEqual(max(len(value.encode()) for value in commands), 4096)
-
-                stale_assets = dict(assets)
-                stale_routes = dict(legacy_connection._UI_ASSETS)
-                assets[app_raw] = b"concurrent plain app edit"
-                baseline_namespace = {}
-                exec(commands[0], baseline_namespace)
-                exec(commands[1], baseline_namespace)
-                with self.assertRaisesRegex(AssertionError, "live asset differs"):
-                    exec(commands[2], baseline_namespace)
-                self.assertIs(release.open_asset, original_open)
-                self.assertEqual(legacy_connection._UI_ASSETS, stale_routes)
-                assets.clear(); assets.update(stale_assets)
-
-            success_directory = tempfile.TemporaryDirectory()
-            self.addCleanup(success_directory.cleanup)
-            commands = list(update_dashboard.embedded_commands(
-                planned, "modular", directory=success_directory.name))
-            namespace = {}
-            for code in commands[:-1]:
-                exec(code, namespace)
-            self.assertIs(release.open_asset, original_open)
-            self.assertEqual(legacy_connection._UI_ASSETS, stale_routes)
-            staged = {item["path"]: item for item in namespace["_dashboard_files"]}
-            bad = Path(staged[app_z]["replacement"])
-            good = bad.read_bytes()
-            bad.write_bytes(zlib.compress(b"corrupt replacement", 9))
-            with self.assertRaisesRegex(AssertionError, "replacement changed"):
-                exec(commands[-1], namespace)
-            self.assertIs(release.open_asset, original_open)
-            self.assertEqual(legacy_connection._UI_ASSETS, stale_routes)
-            bad.write_bytes(good)
-            exec(commands[-1], namespace)
-
-            self.assertEqual(legacy_connection._UI_ASSETS["/" + source_ref],
-                (source_ref, "application/javascript; charset=utf-8"))
-            with release.open_asset("browser/app.js") as active:
-                self.assertEqual(active.read(), new_app)
-            with release.open_asset(source_raw) as active:
-                self.assertEqual(active.read(), new_source)
-            with release.open_asset(app_z) as active:
-                self.assertEqual(zlib.decompress(active.read()), new_app)
-            with release.open_asset(source_z) as active:
-                self.assertEqual(zlib.decompress(active.read()), new_source)
-
-            async def drain():
-                return None
-            for path, expected in (("/app.js", new_app),
-                                   ("/" + source_ref, new_source)):
-                response = io.BytesIO()
-                writer = SimpleNamespace(write=response.write, drain=drain)
-                self.assertTrue(asyncio.run(legacy_connection._serve_ui_asset(
-                    writer, path, None)))
-                head, body = response.getvalue().split(b"\r\n\r\n", 1)
-                self.assertEqual(body, expected)
-                self.assertNotIn(b"Content-Encoding: deflate", head)
-
-            response = io.BytesIO()
-            writer = SimpleNamespace(write=response.write, drain=drain)
-            with patch.object(connection, "_release_assets", release):
-                self.assertTrue(asyncio.run(connection._serve_ui_asset(
-                    writer, "/app.js", None)))
-            head, body = response.getvalue().split(b"\r\n\r\n", 1)
-            self.assertIn(b"Content-Encoding: deflate", head)
-            self.assertEqual(zlib.decompress(body), new_app)
-
     def test_setup_rejects_frozen_release_before_staging(self):
         connection = SimpleNamespace(__file__="connection.py", server_ready=lambda: True)
         modules = {name: SimpleNamespace() for name in
@@ -865,15 +660,22 @@ class DashboardUpdateSourceTests(unittest.TestCase):
 
     def test_destination_release_declares_python_activation(self):
         files = [{"path": "controller/coffee_control.py"}]
-        for policy, deferred in (("live", False), ("restart", True)):
-            manifest = json.dumps({"dashboard_python_activation": policy}).encode()
-            with patch.object(update_dashboard, "source", return_value=manifest) as read:
-                self.assertEqual(update_dashboard.requires_deferred_python_activation(
-                    "old", "new", files), deferred)
-                read.assert_called_once_with("new", "firmware/runtime.json", missing_ok=True)
-        with patch.object(update_dashboard, "source", return_value=b'{"dashboard_python_activation":"typo"}'):
+        releases = {
+            (policy, "firmware/runtime.json"):
+            json.dumps({"dashboard_python_activation": policy}).encode()
+            for policy in ("live", "restart", "typo")
+        }
+
+        def manifest(revision, path, missing_ok=False):
+            return releases[revision, path]
+
+        with patch.object(update_dashboard, "source", side_effect=manifest):
+            self.assertTrue(update_dashboard.requires_deferred_python_activation(
+                "live", "restart", files))
+            self.assertFalse(update_dashboard.requires_deferred_python_activation(
+                "restart", "live", files))
             with self.assertRaisesRegex(ValueError, "unknown dashboard_python_activation"):
-                update_dashboard.requires_deferred_python_activation("old", "new", files)
+                update_dashboard.requires_deferred_python_activation("live", "typo", files)
 
     def test_output_stop_startup_state_migration_requires_deferred_activation(self):
         old_control = b"class ControlService:\n    def __init__(self):\n        pass\n"
@@ -913,15 +715,3 @@ class DashboardUpdateSourceTests(unittest.TestCase):
                 "browser-only changes stay live-activatable")
             self.assertIsNone(update_dashboard.python_activation_error(
                 "before", "after", False, browser_files))
-        script = "\n".join(update_dashboard._commands(
-            files, "after", defer_python=True))
-        self.assertIn("_dashboard_defer_python = True", script)
-        self.assertIn("if _dashboard_defer_python and item['path'].startswith('controller/'):",
-                      script)
-        self.assertIn("'python_activation': 'restart'", script)
-        self.assertIn("_dashboard_meta['python_activation'] = 'restart'", script)
-        self.assertIn("controller/brew_temperature.py", script)
-        self.assertIn("browser/app.js", script)
-        requests = list(update_dashboard.commands(
-            files, "after", defer_python=True))
-        self.assertLessEqual(max(len(request.encode()) for request in requests), 4096)

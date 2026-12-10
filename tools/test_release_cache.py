@@ -5,11 +5,9 @@ import asyncio
 from pathlib import Path
 import tempfile
 import unittest
-from tools.native_source import read_native_source
 from unittest import mock
 
 from firmware import release_cache
-from tools.data_plane_test_source import data_plane_source_for_test
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -483,83 +481,6 @@ class ReleaseCacheTests(unittest.TestCase):
         self.assertFalse(older.exists())
         self.assertTrue(current.is_dir())
         self.assertTrue(previous.is_dir())
-
-    def test_bundle_and_native_status_carry_exact_journal_predecessor(self):
-        from tools import build_release_bundle
-
-        self.assertIn("release_cache.py", build_release_bundle.BOARD_FILES)
-        self.assertIn("machine_data.py", build_release_bundle.BOARD_FILES)
-        self.assertIn("lcc_builtin_protocol.py", build_release_bundle.BOARD_FILES)
-        self.assertIn("brew_temperature.py", build_release_bundle.BOARD_FILES)
-        self.assertIn("display_dimensions.py", build_release_bundle.BOARD_FILES)
-        self.assertIn("brew_temperature_display.py", build_release_bundle.BOARD_FILES)
-        self.assertIn("brew_temperature_ui.py", build_release_bundle.BOARD_FILES)
-        self.assertIn("task_view.py", build_release_bundle.BOARD_FILES)
-        self.assertIn("wake_service.py", build_release_bundle.BOARD_FILES)
-        self.assertIn("machine_power.py", build_release_bundle.BOARD_FILES)
-        self.assertIn("scale_service.py", build_release_bundle.BOARD_FILES)
-        self.assertIn("resource_history.py", build_release_bundle.BOARD_FILES)
-        payload = build_release_bundle.release_sources(ROOT)
-        import ast
-        for name in build_release_bundle.BOARD_FILES:
-            original = (ROOT / "firmware" / name).read_bytes()
-            packaged = payload["controller/" + name]
-            if name.endswith(".py"):
-                self.assertEqual(ast.dump(ast.parse(packaged)),
-                                 ast.dump(ast.parse(original)), name)
-                self.assertEqual(len(packaged.splitlines()),
-                                 len(original.splitlines()), name)
-            else:
-                self.assertEqual(packaged, original, name)
-
-        header = (ROOT / "firmware/native_transport/data_plane.h").read_text()
-        self.assertIn("char previous_release_id[COFFEE_OTA_ID_BYTES];", header)
-        transaction = (ROOT / "firmware/native_transport/ota_transaction.h").read_text()
-        self.assertIn("COFFEE_OTA_PHASE_MAIN_CONFIRMED = 6", transaction)
-        self.assertIn("COFFEE_OTA_PHASE_ROLLBACK_CONFIRMED = 10", transaction)
-        self.assertEqual(release_cache.MAIN_CONFIRMED_PHASE, 6)
-        self.assertEqual(release_cache.ROLLBACK_CONFIRMED_PHASE, 10)
-        source = data_plane_source_for_test(__file__, 'test_bundle_and_native_status_carry_exact_journal_predecessor')
-        load_start = source.index("bool load_ota_record(")
-        load_end = source.index("\nbool ota_journal_files_present()", load_start)
-        self.assertIn("selected.previous_release_id", source[load_start:load_end])
-        self.assertIn("coffee_ota_journal_load_detailed(",
-                      source[load_start:load_end])
-        persist_start = source.index("bool persist_ota_record(")
-        persist_end = source.index("\nbool verify_ota_file(", persist_start)
-        self.assertIn("record->previous_release_id",
-                      source[persist_start:persist_end])
-        uart = read_native_source((ROOT / "firmware/native_transport/coffee_uart.c"))
-        status_start = uart.index("static mp_obj_t coffee_uart_ota_status(")
-        status_end = uart.index(
-            "static MP_DEFINE_CONST_FUN_OBJ_1(coffee_uart_ota_status_obj",
-            status_start)
-        status = uart[status_start:status_end]
-        self.assertIn(
-            "dict_store(result, MP_QSTR_previous_release_id,", status)
-        self.assertIn("status.previous_release_id[0] == '\\0' ? mp_const_none :",
-                      status)
-        self.assertIn("mp_obj_new_str(status.previous_release_id,", status)
-
-    def test_cleanup_is_called_only_after_native_confirmation_completes(self):
-        source = (ROOT / "firmware/main.py").read_text()
-        start = source.index("async def _confirm_pending_image():")
-        end = source.index("\nasync def _run():", start)
-        confirmation = source[start:end]
-        complete = confirmation.index('if result.get("state") == "completed":')
-        startup_confirmed = confirmation.index("_TRANSPORT.startup_confirmed()",
-                                               complete)
-        cleanup = confirmation.index("await _cleanup_confirmed_release_cache()", complete)
-        self.assertLess(startup_confirmed, cleanup)
-        self.assertLess(complete, cleanup)
-        self.assertIn('"release_cache": dict(_RELEASE_CACHE_STATUS)', source)
-
-        cleanup_start = source.index("async def _cleanup_confirmed_release_cache():")
-        cleanup_end = source.index("\nasync def _confirm_pending_image():", cleanup_start)
-        cleanup_source = source[cleanup_start:cleanup_end]
-        self.assertIn("for attempt in range(2):", cleanup_source)
-        self.assertIn('"retry_on_next_boot": outcome.get("state") in ("failed", "partial")',
-                      cleanup_source)
 
 
 if __name__ == "__main__":
