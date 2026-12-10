@@ -61,16 +61,11 @@ export function createRecipeLibrary({api, byId, controller, delay, document, sen
       entrySequence === sequence;
   }
 
-  function pendingRuntimeId() {
-    return state.pending?.runtimeId ?? state.pending?.body?.runtime_id ??
-      state.pending?.runtime_id;
-  }
-
   function draftUnavailableMessage() {
     if (!state.draft) return "";
     if (state.draft.connectionUrl !== connectionUrl())
       return "The selected controller changed. Return to the original controller to save this draft.";
-    if (state.pending && pendingRuntimeId() !== runtime())
+    if (state.pending && state.pending.body.runtime_id !== runtime())
       return "This submitted save belongs to the previous controller runtime. Cancel and reopen it before saving here.";
     return "";
   }
@@ -150,8 +145,10 @@ export function createRecipeLibrary({api, byId, controller, delay, document, sen
 
   async function read(path, runtimeId) {
     if (runtime() !== runtimeId) throw new Error("The controller changed. Reopen Recipes.");
-    return (await api(path + (path.includes("?") ? "&" : "?") +
-      "runtime_id=" + encodeURIComponent(runtimeId))).value;
+    const result = await api(path + (path.includes("?") ? "&" : "?") +
+      "runtime_id=" + encodeURIComponent(runtimeId));
+    if (runtime() !== runtimeId) throw new Error("The controller changed. Reopen Recipes.");
+    return result.value;
   }
 
   async function waitRecipeJob(id, runtimeId, effective = false) {
@@ -316,7 +313,7 @@ export function createRecipeLibrary({api, byId, controller, delay, document, sen
 
   function beginDraft(recipe, importing = false) {
     ++state.readSequence;
-    state.draft = {runtimeId: runtime(), connectionUrl: connectionUrl(),
+    state.draft = {connectionUrl: connectionUrl(),
       recipe: JSON.parse(JSON.stringify(recipe))};
     state.importing = importing;
     state.pending = null;
@@ -417,35 +414,36 @@ export function createRecipeLibrary({api, byId, controller, delay, document, sen
     const fields = Object.keys(body).filter(key =>
       !["runtime_id", "recipe_id", "action", "expected_revision"].includes(key));
     for (let attempt = 0; attempt < attempts; attempt++) {
+      let detail;
       try {
-        const detail = await recipeDetail(body.recipe_id, revision, body.runtime_id);
-        if (detail.id === body.recipe_id && detail.revision === revision &&
-            fields.every(key => sameValue(body[key], detail[key]))) return detail;
-        if (detail.id === body.recipe_id && detail.revision === revision) {
-          const error = new Error("Another edit already saved this revision. The draft is still open.");
-          error.completed = true;
-          throw error;
-        }
-      } catch (error) {
-        if (error.completed && error.message.startsWith("Another edit")) throw error;
+        detail = await recipeDetail(body.recipe_id, revision, body.runtime_id);
+      } catch {
+        if (runtime() !== body.runtime_id) return null;
+      }
+      if (detail?.id === body.recipe_id && detail.revision === revision) {
+        if (fields.every(key => sameValue(body[key], detail[key]))) return detail;
+        const error = new Error("Another edit already saved this revision. The draft is still open.");
+        error.completed = true;
+        throw error;
       }
       await delay(100);
     }
     return null;
   }
 
-  function pendingSave(body, jobId = null) {
-    return {body, jobId: Number.isInteger(jobId) && jobId > 0 ? jobId : null,
-      runtimeId: body.runtime_id};
-  }
-
   async function inspectPendingSave(pending) {
     const body = pending.body;
-    if (pending.jobId !== null) {
+    let hasReceipt = pending.jobId !== null;
+    if (hasReceipt) {
       try { await waitRecipeJob(pending.jobId, body.runtime_id); }
       catch (error) {
-        return {error, writeFailed: error.completed === true};
+        if (error.code !== "job_lookup_failed")
+          return {error, writeFailed: error.completed === true};
+        // The job can expire while its recipe revision remains in SQLite.
+        hasReceipt = false;
       }
+    }
+    if (hasReceipt) {
       try {
         return {detail: await recipeDetail(body.recipe_id,
           (body.expected_revision || 0) + 1, body.runtime_id)};
@@ -454,18 +452,12 @@ export function createRecipeLibrary({api, byId, controller, delay, document, sen
       }
     }
     try { return {detail: await checkSaved(body, 8)}; }
-    catch (error) { return {error}; }
+    catch (error) { return {error, writeFailed: error.completed === true}; }
   }
 
-  function showPendingSave(messageText) {
-    message(messageText);
+  function renderSaveAction() {
     if (state.screen === "stages") renderStages();
-    byId("recipe-save").textContent = "Check save";
-  }
-
-  function showEditableSave() {
-    if (state.screen === "stages") renderStages();
-    byId("recipe-save").textContent = "Save recipe";
+    byId("recipe-save").textContent = state.pending ? "Check save" : "Save recipe";
   }
 
   async function save(event) {
@@ -480,45 +472,36 @@ export function createRecipeLibrary({api, byId, controller, delay, document, sen
     let body;
     try { body = existing ? existing.body : payload(); }
     catch (error) { message(error.message); return; }
-    state.draft.runtimeId = body.runtime_id;
     state.saving = true;
     message(existing ? "Checking the saved revision…" : "Saving…");
     renderAvailability();
     try {
-      let detail = null;
       if (!existing) {
-        let receipt = null;
-        let postReturned = false;
+        state.pending = {body, jobId: null};
         try {
-          receipt = (await api("/v1/recipes", {method: "POST",
+          const receipt = (await api("/v1/recipes", {method: "POST",
             body: JSON.stringify(body)})).value;
-          postReturned = true;
+          if (Number.isInteger(receipt?.job_id) && receipt.job_id > 0)
+            state.pending.jobId = receipt.job_id;
         } catch (error) {
-          // A definitive POST rejection was never admitted. Errors after the
-          // request may have been accepted keep an inspect-only pending record.
-          if (error.completed || error.status >= 400 && error.status < 500) throw error;
-          state.pending = pendingSave(body);
+          if (error.status >= 400 && error.status < 500) {
+            state.pending = null;
+            throw error;
+          }
         }
-        if (postReturned) state.pending = pendingSave(body, receipt?.job_id);
       }
-      const inspected = await inspectPendingSave(state.pending ||
-        pendingSave(body));
+      const inspected = await inspectPendingSave(state.pending);
       if (inspected.writeFailed) {
         state.pending = null;
-        message(inspected.error.message);
-        showEditableSave();
-        return;
+        throw inspected.error;
       }
       if (inspected.error) {
-        showPendingSave("Save was admitted, but its result could not be verified. " +
-          inspected.error.message + " Check save to inspect the same submission.");
+        message(inspected.error.message + " Check save to inspect the same submission.");
         return;
       }
-      detail = inspected.detail;
+      const detail = inspected.detail;
       if (!detail) {
-        if (!state.pending) state.pending = pendingSave(body);
         message("Save outcome pending. Check the revision before saving again.");
-        showPendingSave("Save outcome pending. Check the revision before saving again.");
         return;
       }
       state.pending = null;
@@ -529,8 +512,7 @@ export function createRecipeLibrary({api, byId, controller, delay, document, sen
       if (moreEdits) {
         Object.assign(state.draft.recipe, {id: detail.id, revision: detail.revision});
         state.importing = false;
-        if (state.screen === "stages") renderStages();
-        else byId("recipe-simple-title").textContent = "Edit Victoria recipe";
+        if (state.screen === "simple") byId("recipe-simple-title").textContent = "Edit Victoria recipe";
         message(saved + " · Unsaved edits remain open.");
       } else {
         state.draft = null;
@@ -538,14 +520,12 @@ export function createRecipeLibrary({api, byId, controller, delay, document, sen
         renderReader(detail);
         message(saved);
       }
-      showEditableSave();
       await loadPage(state.offset);
     } catch (error) {
       message(error.message);
-      if (state.pending) showPendingSave(error.message);
-      else showEditableSave();
     } finally {
       state.saving = false;
+      renderSaveAction();
       renderAvailability();
     }
   }

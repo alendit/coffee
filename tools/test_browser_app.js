@@ -1056,6 +1056,30 @@ async function testRecipeDraftRestartAndConnectionFence() {
     "each Check save inspects the original admitted job id");
   assert.equal(detailReads.length, 2);
 
+  const evicted = makeHarness(detailController, async (body, context) => {
+    context.records.set(body.runtime_id, [{...body, id: body.recipe_id, revision: 1}]);
+    return {value: {job_id: 731}};
+  }, async path => {
+    if (path.startsWith("/v1/recipes/jobs/731?"))
+      throw recipeApiError("unknown job id", 503, "job_lookup_failed");
+  });
+  await startNewDraft(evicted, "Committed before receipt expired");
+  await evicted.byId("task-recipe-form").dispatch("submit");
+  assert.equal(evicted.posts.length, 1);
+  assert.match(evicted.byId("recipe-action-status").textContent, /Saved · v1/,
+    "the stored revision can confirm an admitted write after its job expires");
+
+  const conflicted = makeHarness(detailController, async (body, context) => {
+    context.records.set(body.runtime_id, [{...body, id: body.recipe_id,
+      revision: 1, name: "Other writer"}]);
+    throw new Error("response lost");
+  });
+  await startNewDraft(conflicted, "My draft");
+  await conflicted.byId("task-recipe-form").dispatch("submit");
+  assert.match(conflicted.byId("recipe-action-status").textContent, /Another edit/);
+  assert.equal(conflicted.byId("recipe-save").textContent, "Save recipe",
+    "a different writer's immutable revision resolves the pending check");
+
   const failedController = {connected: true, state: {runtime_id: "boot-A"},
     connection: {url: "http://machine-a"}};
   const failedJob = makeHarness(failedController, async (_body, context) => {
