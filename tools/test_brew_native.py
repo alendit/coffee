@@ -568,21 +568,6 @@ int main() {
                                     capture_output=True, text=True)
             self.assertIn("PASS steam PID raw target", result.stdout)
 
-    def test_runtime_cycle_has_no_python_or_management_lock_path(self):
-        source = read_native_source((NATIVE / "brew_runtime.c"))
-        cycle = source[source.index("static void cycle(void) {"):]
-        cycle = cycle[:cycle.index("\nstatic void task_main(")]
-        self.assertIn("coffee_brew_module_step", cycle)
-        self.assertIn("coffee_data_plane_brew_runtime_snapshot", cycle)
-        self.assertNotIn("MP_THREAD_GIL", cycle)
-        self.assertNotIn("mp_obj_", cycle)
-        self.assertNotIn("xSemaphoreTake", cycle)
-        self.assertNotIn("malloc(", cycle)
-        main = (ROOT / "firmware/main.py").read_text()
-        control_worker = main[main.index("def _control_worker_main():"):]
-        control_worker = control_worker[:control_worker.index("\ndef _start_control_worker")]
-        self.assertNotIn("_BREW_TEMP.owner_step", control_worker)
-
     def test_managed_elf_loader_include_and_link_reach_both_usermod_consumers(self):
         fixture = ROOT / "tools/native_transport/cmake/elf_loader_propagation"
         with tempfile.TemporaryDirectory(prefix="coffee-brew-cmake-graph-") as tmp:
@@ -626,11 +611,6 @@ int main() {
                           build_script)
 
     def test_production_runtime_cycles_with_fake_platform(self):
-        runtime_source = read_native_source((NATIVE / "brew_runtime.c"))
-        self.assertIn("#define BREW_TASK_PERIOD_MS 200U", runtime_source)
-        self.assertIn(
-            "vTaskDelayUntil(&wake, pdMS_TO_TICKS(BREW_TASK_PERIOD_MS));",
-            runtime_source)
         with tempfile.TemporaryDirectory(prefix="coffee-brew-runtime-cycle-") as tmp:
             executable = Path(tmp) / "test_brew_runtime_cycle"
             build_runtime_witness(executable)

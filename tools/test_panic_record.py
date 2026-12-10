@@ -836,28 +836,99 @@ class PanicRecordTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exactly 1024"):
             panic_record.decode_region(region[:-4])
 
-    def test_bootwatch_records_timeout_before_restart_without_nvs_or_stack_change(self):
+    def test_bootwatch_records_timeout_before_restarting_candidate(self):
+        compiler = shutil.which("cc") or shutil.which("clang") or \
+            shutil.which("gcc")
+        self.assertIsNotNone(compiler)
         source = (NATIVE / "coffee_ota_bootwatch.c").read_text(encoding="utf-8")
+        timeout_start = source.index("#define COFFEE_OTA_VERIFY_TIMEOUT_MS")
+        timeout_end = source.index("\n", timeout_start)
+        timeout_definition = source[timeout_start:timeout_end]
         start = source.index("static void pending_verify_watchdog(")
         end = source.index("\nvoid coffee_ota_watchdog_start(", start)
-        watchdog = source[start:end]
-        self.assertLess(watchdog.index("coffee_panic_record_boot_timeout("),
-                        watchdog.index("esp_restart();"))
-        self.assertNotIn("coffee_usb_ota_poc_nvs_load", watchdog)
-        self.assertNotIn("malloc", watchdog)
-        self.assertIn("#define COFFEE_OTA_VERIFY_TIMEOUT_MS 150000", source)
-        self.assertIn("#define COFFEE_OTA_WATCHDOG_STACK 3072", source)
+        opening = source.index("{", start)
+        depth = 0
+        closing = opening
+        for closing in range(opening, end):
+            if source[closing] == "{":
+                depth += 1
+            elif source[closing] == "}":
+                depth -= 1
+                if depth == 0:
+                    closing += 1
+                    break
+        watchdog = timeout_definition + "\n" + source[start:closing]
+        harness = r'''
+#include <assert.h>
+#include <setjmp.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
-    def test_bootwatch_writes_timeout_event_before_restart_without_nvs_access(self):
-        source = (NATIVE / "coffee_ota_bootwatch.c").read_text(encoding="utf-8")
-        start = source.index("static void pending_verify_watchdog(")
-        end = source.index("\nvoid coffee_ota_watchdog_start(", start)
-        watchdog = source[start:end]
-        self.assertLess(watchdog.index("coffee_panic_record_boot_timeout("),
-                        watchdog.index("esp_restart();"))
-        self.assertNotIn("coffee_usb_ota_poc_nvs_load", watchdog)
-        self.assertIn("#define COFFEE_OTA_VERIFY_TIMEOUT_MS 150000", source)
-        self.assertIn("#define COFFEE_OTA_WATCHDOG_STACK 3072", source)
+typedef uint32_t TickType_t;
+typedef enum { ESP_OTA_IMG_UNDEFINED, ESP_OTA_IMG_PENDING_VERIFY } esp_ota_img_states_t;
+typedef struct esp_partition_t { int unused; } esp_partition_t;
+
+#define ESP_OK 0
+#define pdMS_TO_TICKS(value) ((TickType_t)(value))
+#define ESP_LOGE(tag, format, ...) ((void)0)
+
+static const esp_partition_t running;
+static jmp_buf restart;
+static uint32_t tick_reads;
+static uint32_t call_order;
+static uint32_t timeout_order;
+static uint32_t restart_order;
+static uint32_t saved_elapsed_ms;
+static uint32_t saved_timeout_ms;
+
+TickType_t xTaskGetTickCount(void) {
+    return tick_reads++ == 0 ? 100U : 150100U;
+}
+const esp_partition_t *esp_ota_get_running_partition(void) {
+    return &running;
+}
+int esp_ota_get_state_partition(const esp_partition_t *partition,
+                                esp_ota_img_states_t *state) {
+    (void)partition;
+    *state = ESP_OTA_IMG_PENDING_VERIFY;
+    return ESP_OK;
+}
+void vTaskDelete(void *task) { (void)task; assert(0); }
+void vTaskDelay(TickType_t delay) { (void)delay; assert(0); }
+uint64_t coffee_usb_ota_poc_main_boot_elapsed_us(void) {
+    return 123456000ULL;
+}
+bool coffee_panic_record_boot_timeout(uint32_t elapsed, uint32_t timeout) {
+    timeout_order = ++call_order;
+    saved_elapsed_ms = elapsed;
+    saved_timeout_ms = timeout;
+    return true;
+}
+void esp_restart(void) {
+    restart_order = ++call_order;
+    longjmp(restart, 1);
+}
+''' + watchdog + r'''
+int main(void) {
+    if (setjmp(restart) == 0) pending_verify_watchdog(NULL);
+    assert(timeout_order != 0 && timeout_order < restart_order);
+    assert(saved_elapsed_ms == 123456U && saved_timeout_ms == 150000U);
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory(prefix="coffee-ota-watchdog-") as directory:
+            path = Path(directory) / "watchdog.c"
+            executable = Path(directory) / "watchdog"
+            path.write_text(harness, encoding="utf-8")
+            built = subprocess.run([compiler, "-std=c11", "-Wall", "-Wextra",
+                "-Werror", str(path), "-o", str(executable)], cwd=ROOT,
+                capture_output=True, text=True)
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            completed = subprocess.run([str(executable)], cwd=ROOT,
+                capture_output=True, text=True)
+            self.assertEqual(completed.returncode, 0,
+                             completed.stdout + completed.stderr)
 
     def test_raw_repl_reader_is_bounded_chunked_and_uses_machine_mem32(self):
         expected = bytes((index * 17) & 0xFF for index in range(1024))

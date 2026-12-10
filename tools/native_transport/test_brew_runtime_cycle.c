@@ -18,6 +18,10 @@
 #define TEST_CLEANING_QUALIFICATION_US 1000000ULL
 
 static int64_t s_now_us = 1000000;
+static uint32_t s_task_period_calls;
+static TickType_t s_last_task_period_ticks;
+static uint32_t s_management_mutex_takes;
+static uint32_t s_heap_allocations;
 static uint64_t s_session_expiry_us;
 static bool s_force_expired;
 static bool s_input_available;
@@ -111,11 +115,13 @@ int64_t esp_timer_get_time(void) {
 
 void *heap_caps_malloc(size_t bytes, int capabilities) {
     (void)capabilities;
+    ++s_heap_allocations;
     return malloc(bytes);
 }
 
 void *heap_caps_calloc(size_t count, size_t bytes, int capabilities) {
     (void)capabilities;
+    ++s_heap_allocations;
     return calloc(count, bytes);
 }
 
@@ -139,8 +145,9 @@ BaseType_t xTaskCreatePinnedToCore(void (*entry)(void *), const char *name,
 TickType_t xTaskGetTickCount(void) { return 0; }
 
 void vTaskDelayUntil(TickType_t *wake, TickType_t ticks) {
-    (void)wake;
-    (void)ticks;
+    if (wake != NULL) *wake += ticks;
+    s_last_task_period_ticks = ticks;
+    ++s_task_period_calls;
 }
 
 void vTaskDelay(TickType_t ticks) {
@@ -155,6 +162,7 @@ SemaphoreHandle_t xSemaphoreCreateMutex(void) {
 BaseType_t xSemaphoreTake(SemaphoreHandle_t mutex, TickType_t ticks) {
     (void)mutex;
     (void)ticks;
+    ++s_management_mutex_takes;
     return pdTRUE;
 }
 
@@ -3469,6 +3477,15 @@ static void test_output_stop_admission_preserves_control_deadline(void) {
 }
 
 int main(void) {
+    setup_runtime(true);
+    const uint32_t heap_before_cycle = s_heap_allocations;
+    const uint32_t locks_before_cycle = s_management_mutex_takes;
+    const uint32_t periods_before_cycle = s_task_period_calls;
+    coffee_brew_runtime_host_test_task_once();
+    assert(s_heap_allocations == heap_before_cycle);
+    assert(s_management_mutex_takes == locks_before_cycle);
+    assert(s_task_period_calls == periods_before_cycle + 1U);
+    assert(s_last_task_period_ticks == 200U);
     test_output_stop_admission_preserves_control_deadline();
     test_module_source_is_explicit_and_not_retained();
     test_event_backlog_keeps_original_request_lifecycle();

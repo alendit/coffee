@@ -1875,6 +1875,11 @@ int main() {
             extract(source,
                     'extern "C" bool coffee_data_plane_pump_flow_configure(',
                     'extern "C" bool coffee_data_plane_live_recipe('),
+            extract(source, "void pump_strength_copy_status(",
+                    "\nvoid pump_strength_notify_worker("),
+            extract(source,
+                    'extern "C" bool coffee_data_plane_pump_strength_status(',
+                    '\nextern "C" bool coffee_data_plane_pump_interface_select('),
             extract(source, "__attribute__((noinline))\nvoid process_shot_request(",
                     "\nvoid complete_log_request("),
         ))
@@ -1929,6 +1934,7 @@ static coffee_brew_input_t s_brew_input = {};
 static coffee_brew_pump_measurements_t s_brew_pump_measurements = {};
 coffee_pressure_status_t s_pressure_status = {};
 coffee_pump_strength_state_t s_pump_strength = {};
+coffee_pump_link_status_t s_pump_link_status = {};
 coffee_pump_flow_model_t s_pump_flow_model = {};
 coffee_pump_flow_learning_state_t s_pump_flow_learning_state = {};
 char s_pump_flow_learning_completed_shot_id[COFFEE_SHOT_ID_BYTES] = {};
@@ -3076,16 +3082,14 @@ static bool live_summary_publication_case(bool flow_enabled_first,
         if (republished.pressure_sequence != pressure_sequence_before + 1U ||
             republished.filtered_pressure_mbar != pressure_before ||
             !first_completion_accepted) {
-            fprintf(stderr, "live-summary republish first=%u seq=%u->%u mbar=%d->%d pending=%u\n",
+            fprintf(stderr, "live-summary republish first=%u seq=%u->%u mbar=%d->%d\n",
                 first_completion_accepted, pressure_sequence_before,
                 republished.pressure_sequence, pressure_before,
-                republished.filtered_pressure_mbar,
-                decision_owner.completed_fit_pending);
+                republished.filtered_pressure_mbar);
             return false;
         }
     } else if (close_race == LearningCloseRace::MACHINE_STOP) {
         if (first_completion_accepted ||
-            !decision_owner.completed_fit_pending ||
             !s_pump_strength.shot_active ||
             s_pump_strength.desired_percent ==
                 COFFEE_PUMP_STRENGTH_DEFAULT_PERCENT) return false;
@@ -3098,8 +3102,6 @@ static bool live_summary_publication_case(bool flow_enabled_first,
             &completion_snapshot, &completion_status);
     } else if (auto_stop_wait_case) {
         if (first_completion_accepted ||
-            !decision_owner.completed_fit_pending ||
-            !decision_owner.pending_learning_promoted ||
             !s_pump_strength.shot_active) return false;
         const uint32_t waiting_wakes = s_control_owner_wake_calls;
         const uint32_t wait_count =
@@ -3116,11 +3118,13 @@ static bool live_summary_publication_case(bool flow_enabled_first,
             coffee_pump_flow_shot_fit_t waiting_fit = {};
             const bool found_while_waiting = coffee_data_plane_pump_flow_shot_fit(
                 started.shot_id, completion_revision, &waiting_fit);
+            coffee_pump_strength_status_t waiting_status = {};
             if (!wait_step || !s_pump_strength.shot_active ||
                 s_control_owner_wake_calls != waiting_wakes ||
-                found_while_waiting || !decision_owner.completed_fit_pending ||
-                !decision_owner.pending_learning_promoted ||
-                memcmp(&s_pump_flow_learning_state,
+                found_while_waiting ||
+                !coffee_data_plane_pump_strength_status(&waiting_status) ||
+                !waiting_status.shot_active ||
+                memcmp(&waiting_status.flow_learning_state,
                        &learning_prior_before_completion,
                        sizeof(learning_prior_before_completion)) != 0)
                 return false;
@@ -3145,11 +3149,16 @@ static bool live_summary_publication_case(bool flow_enabled_first,
             const bool revision_wait = coffee_data_plane_brew_pump_decision_step(
                 &completion_snapshot, &completion_status);
             coffee_pump_flow_shot_fit_t stale_fit = {};
+            coffee_pump_strength_status_t revision_status = {};
             if (!revision_wait || !s_pump_strength.shot_active ||
-                decision_owner.completed_fit_pending ||
-                decision_owner.pending_learning_promoted ||
                 coffee_data_plane_pump_flow_shot_fit(
                     started.shot_id, completion_revision, &stale_fit) ||
+                !coffee_data_plane_pump_strength_status(&revision_status) ||
+                !revision_status.shot_active ||
+                revision_status.flow_model_revision == old_model_revision ||
+                memcmp(&revision_status.flow_learning_state,
+                       &learning_prior_before_completion,
+                       sizeof(learning_prior_before_completion)) != 0 ||
                 s_control_owner_wake_calls != waiting_wakes) return false;
         }
 
@@ -3162,9 +3171,17 @@ static bool live_summary_publication_case(bool flow_enabled_first,
         if (close_race != LearningCloseRace::MANUAL_OVERRIDE ||
             first_completion_accepted || !s_test_override_accepted ||
             !s_pump_strength.active_override ||
-            !decision_owner.completed_fit_pending ||
-            !decision_owner.pending_completed_manual_override ||
-            decision_owner.pending_learning_promoted) return false;
+            !s_pump_strength.shot_active) return false;
+        coffee_pump_flow_shot_fit_t unpublished_fit = {};
+        coffee_pump_strength_status_t override_status = {};
+        if (coffee_data_plane_pump_flow_shot_fit(
+                started.shot_id, completion_revision, &unpublished_fit) ||
+            !coffee_data_plane_pump_strength_status(&override_status) ||
+            !override_status.active_override ||
+            memcmp(&override_status.flow_learning_state,
+                   &learning_prior_before_completion,
+                   sizeof(learning_prior_before_completion)) != 0)
+            return false;
         expected_fit_observations = 0U;
         completion_snapshot = {};
         if (!coffee_data_plane_brew_runtime_snapshot(&completion_snapshot) ||
@@ -3177,23 +3194,27 @@ static bool live_summary_publication_case(bool flow_enabled_first,
     coffee_pump_flow_shot_fit_t completed_fit = {};
     const bool completed_fit_found = coffee_data_plane_pump_flow_shot_fit(
         started.shot_id, published_revision, &completed_fit);
+    coffee_pump_strength_status_t final_pump_status = {};
+    if (!coffee_data_plane_pump_strength_status(&final_pump_status))
+        return false;
     const bool pump_settings_match_learning =
-        fabsf(s_pump_strength.flow_settings.drive_exponent -
-            s_pump_flow_learning_state.mean_drive_exponent) <= 0.0001f &&
-        fabsf(s_pump_strength.flow_settings.pressure_coefficient_per_bar -
-            s_pump_flow_learning_state.mean_pressure_coefficient_per_bar) <=
+        fabsf(final_pump_status.flow_settings.drive_exponent -
+            final_pump_status.flow_learning_state.mean_drive_exponent) <= 0.0001f &&
+        fabsf(final_pump_status.flow_settings.pressure_coefficient_per_bar -
+            final_pump_status.flow_learning_state.mean_pressure_coefficient_per_bar) <=
                 0.0001f &&
-        s_pump_strength.flow_settings.delay_ms ==
-            s_pump_flow_learning_state.delay_ms &&
-        s_pump_strength.flow_delay_ms == s_pump_flow_learning_state.delay_ms;
+        final_pump_status.flow_settings.delay_ms ==
+            final_pump_status.flow_learning_state.delay_ms &&
+        final_pump_status.flow_delay_ms ==
+            final_pump_status.flow_learning_state.delay_ms;
     const bool pump_settings_match_original =
-        fabsf(s_pump_strength.flow_settings.drive_exponent -
+        fabsf(final_pump_status.flow_settings.drive_exponent -
             original_live_settings.drive_exponent) <= 0.0001f &&
-        fabsf(s_pump_strength.flow_settings.pressure_coefficient_per_bar -
+        fabsf(final_pump_status.flow_settings.pressure_coefficient_per_bar -
             original_live_settings.pressure_coefficient_per_bar) <= 0.0001f &&
-        s_pump_strength.flow_settings.delay_ms ==
+        final_pump_status.flow_settings.delay_ms ==
             original_live_settings.delay_ms &&
-        s_pump_strength.flow_delay_ms == original_live_settings.delay_ms;
+        final_pump_status.flow_delay_ms == original_live_settings.delay_ms;
     const bool prior_promotion_expected =
         close_race == LearningCloseRace::PRESSURE_REPUBLISH ||
         close_race == LearningCloseRace::MACHINE_STOP ||
@@ -3202,73 +3223,45 @@ static bool live_summary_publication_case(bool flow_enabled_first,
         s_control_owner_wake_calls - wake_before_learning_completion != 1U ||
         !(s_control_owner_wake_reasons &
           COFFEE_CONTROL_OWNER_WAKE_FLOW_LEARNING) ||
-        strcmp(s_pump_flow_learning_completed_shot_id, started.shot_id) != 0 ||
-        s_pump_flow_learning_completed_revision != published_revision ||
+        strcmp(final_pump_status.flow_learning_completed_shot_id,
+               started.shot_id) != 0 ||
+        final_pump_status.flow_learning_completed_revision != published_revision ||
         !completed_fit_found ||
         completed_fit.observations != expected_fit_observations ||
         (prior_promotion_expected &&
          (!pump_settings_match_learning ||
-          s_pump_flow_learning_state.completed_shots <=
+          final_pump_status.flow_learning_state.completed_shots <=
             learning_prior_before_completion.completed_shots ||
-          fabsf(s_pump_flow_learning_state.mean_drive_exponent -
+          fabsf(final_pump_status.flow_learning_state.mean_drive_exponent -
               learning_prior_before_completion.mean_drive_exponent) >
                   0.0001f ||
-          fabsf(s_pump_flow_learning_state.mean_pressure_coefficient_per_bar -
+          fabsf(final_pump_status.flow_learning_state.mean_pressure_coefficient_per_bar -
               learning_prior_before_completion.mean_pressure_coefficient_per_bar) >
                   0.0001f ||
-          s_pump_flow_learning_state.delay_ms !=
+          final_pump_status.flow_learning_state.delay_ms !=
               learning_prior_before_completion.delay_ms)) ||
         (!prior_promotion_expected && !pump_settings_match_original) ||
         (close_race == LearningCloseRace::MANUAL_OVERRIDE &&
-         memcmp(&s_pump_flow_learning_state,
+         memcmp(&final_pump_status.flow_learning_state,
                 &learning_prior_before_completion,
                 sizeof(learning_prior_before_completion)) != 0) ||
-        (close_race == LearningCloseRace::MANUAL_OVERRIDE &&
-         (decision_owner.completed_fit_pending ||
-          decision_owner.pending_learning_promoted)) ||
         (close_race == LearningCloseRace::AUTO_STOP_REVISION_CHANGE &&
-         memcmp(&s_pump_flow_learning_state,
+         memcmp(&final_pump_status.flow_learning_state,
                 &learning_prior_before_completion,
                 sizeof(learning_prior_before_completion)) != 0)) {
-        fprintf(stderr, "flow completion accepted=%u first=%u wakes=%u/%u id=%s expected=%s revision=%u/%u fit=%u/%u settings_learning=%u settings_original=%u live=%.6f/%.6f/%u prior=%.6f/%.6f/%u original=%.6f/%.6f/%u\n",
-            completion_accepted, first_completion_accepted,
-            s_control_owner_wake_calls,
-            wake_before_learning_completion,
-            s_pump_flow_learning_completed_shot_id, started.shot_id,
-            s_pump_flow_learning_completed_revision, completion_revision,
+        fprintf(stderr, "flow completion case=%u accepted=%u fit=%u/%u\n",
+            static_cast<unsigned>(close_race), completion_accepted,
             completed_fit_found ? completed_fit.observations : 0U,
-            expected_fit_observations, pump_settings_match_learning,
-            pump_settings_match_original,
-            s_pump_strength.flow_settings.drive_exponent,
-            s_pump_strength.flow_settings.pressure_coefficient_per_bar,
-            s_pump_strength.flow_settings.delay_ms,
-            s_pump_flow_learning_state.mean_drive_exponent,
-            s_pump_flow_learning_state.mean_pressure_coefficient_per_bar,
-            s_pump_flow_learning_state.delay_ms,
-            original_live_settings.drive_exponent,
-            original_live_settings.pressure_coefficient_per_bar,
-            original_live_settings.delay_ms);
+            expected_fit_observations);
         return false;
     }
-    if (prior_promotion_expected)
-        printf("LEARNING_PRIOR case=%u original=%.6f/%.6f/%u prior=%.6f/%.6f/%u live=%.6f/%.6f/%u\n",
-            static_cast<unsigned>(close_race),
-            original_live_settings.drive_exponent,
-            original_live_settings.pressure_coefficient_per_bar,
-            original_live_settings.delay_ms,
-            s_pump_flow_learning_state.mean_drive_exponent,
-            s_pump_flow_learning_state.mean_pressure_coefficient_per_bar,
-            s_pump_flow_learning_state.delay_ms,
-            s_pump_strength.flow_settings.drive_exponent,
-            s_pump_strength.flow_settings.pressure_coefficient_per_bar,
-            s_pump_strength.flow_settings.delay_ms);
     publish_shot_live_status(&state);
     const uint8_t expected_end_percent = auto_stop_wait_case ?
         s_selected_recipe.pump_strength_percent :
         COFFEE_PUMP_STRENGTH_DEFAULT_PERCENT;
-    if (s_pump_strength.shot_active || s_pump_strength.active_override ||
-        s_pump_strength.reset_once ||
-        s_pump_strength.desired_percent != expected_end_percent ||
+    if (final_pump_status.shot_active || final_pump_status.active_override ||
+        final_pump_status.reset_once ||
+        final_pump_status.desired_percent != expected_end_percent ||
         s_status.shot_live.phase != COFFEE_SHOT_LIVE_TAIL ||
         !s_status.shot_live.scale_eligible ||
         strcmp(s_status.shot_live.shot_id, started.shot_id) != 0 ||
@@ -3280,19 +3273,11 @@ static bool live_summary_publication_case(bool flow_enabled_first,
             s_status.shot_live.cup_onset_epoch ||
         !s_status.shot_live.has_last_weight_delta ||
             s_status.shot_live.last_weight_delta_cg != 50) {
-        fprintf(stderr, "completed flow state active=%u override=%u reset=%u desired=%u phase=%u eligible=%u id=%s/%s end=%u/%llu onset=%u/%llu epoch=%u/%u weight=%u/%d\n",
-            s_pump_strength.shot_active, s_pump_strength.active_override,
-            s_pump_strength.reset_once, s_pump_strength.desired_percent,
+        fprintf(stderr, "completed flow state active=%u override=%u reset=%u desired=%u phase=%u eligible=%u id=%s/%s\n",
+            final_pump_status.shot_active, final_pump_status.active_override,
+            final_pump_status.reset_once, final_pump_status.desired_percent,
             s_status.shot_live.phase, s_status.shot_live.scale_eligible,
-            s_status.shot_live.shot_id, started.shot_id,
-            s_status.shot_live.has_machine_end,
-            (unsigned long long)s_status.shot_live.machine_end_us,
-            s_status.shot_live.has_cup_onset,
-            (unsigned long long)s_status.shot_live.cup_onset_us,
-            s_status.shot_live.scale_flow_epoch,
-            s_status.shot_live.cup_onset_epoch,
-            s_status.shot_live.has_last_weight_delta,
-            s_status.shot_live.last_weight_delta_cg);
+            s_status.shot_live.shot_id, started.shot_id);
         return false;
     }
     const uint32_t wake_before_completed_metadata = s_control_owner_wake_calls;

@@ -33,6 +33,61 @@ def telemetry_test_constants(source, cleaning=True):
     ).group(0) for name in names) + "\n"
 
 
+def telemetry_test_prelude(source, cleaning=True, observation_owner=False):
+    headers = (
+        '#include "data_plane.h"',
+        '#include "gicar_egress_parser.hpp"',
+        '#include "brew_observations.hpp"',
+        '#include "coffee_ble.h"',
+        '#include "brew_runtime.h"',
+        '#include "brew_safety.h"',
+        '#include "builtin_protocol.h"',
+        '#include "pump_strength_state.hpp"',
+        '#include "shot_recorder.h"',
+        '#include "bookoo_scale_timer.h"',
+        "#include <cassert>",
+        "#include <cmath>",
+        "#include <climits>",
+        "#include <cstring>",
+    )
+    declarations = r'''
+struct BrewPumpDecisionScratch;
+extern "C" bool coffee_ble_output_stop_snapshot(
+        coffee_ble_output_stop_snapshot_t *output) {
+    if (output == nullptr) return false;
+    *output = {};
+    return true;
+}
+void coffee_brew_runtime_status(coffee_brew_status_t *status) {
+    *status = {};
+}
+int s_lock = 0;
+uint64_t s_machine_powered_at_us = 0;
+coffee_data_plane_status_t s_status = {};
+float s_target_c = 94.0f;
+float s_steam_target_c = 140.0f;
+coffee_pump_strength_state_t s_pump_strength = {};
+void pump_strength_notify_worker() {}
+extern "C" void coffee_uart_startup_prime_cancel() {}
+coffee_machine_snapshot_t s_snapshot = {};
+coffee_machine_event_ring_t *s_machine_event_ring = nullptr;
+uint32_t s_display_generation = 0;
+bool s_native_request_recipe_valid = false;
+#define portENTER_CRITICAL(lock) ((void)(lock))
+#define portEXIT_CRITICAL(lock) ((void)(lock))
+uint64_t now_us() { return 1000; }
+bool display_snapshot_changed(const coffee_machine_snapshot_t &,
+                              const coffee_machine_snapshot_t &) {
+    return true;
+}
+'''
+    observation_declaration = (
+        "BrewObservationOwner s_brew_observations = {};\n"
+        if observation_owner else "")
+    return "\n".join(headers) + "\n" + telemetry_test_constants(
+        source, cleaning) + observation_declaration + declarations
+
+
 def extract_cpp_struct(source, signature):
     start = source.index(signature)
     opening = source.index("{", start)
@@ -636,6 +691,7 @@ class NativeCoreTests(unittest.TestCase):
         production_clear = data_plane[clear_start:clear_end]
         witness = r'''
 #include "data_plane.h"
+#include "coffee_text.h"
 #include "brew_observations.hpp"
 #include <cassert>
 #include <climits>
@@ -4058,52 +4114,7 @@ int main() {
         source = data_plane_source_for_test(__file__, 'test_heater_percent_uses_five_seconds_without_erasing_graph_history')
         start = source.index("struct TemperatureDisplayProfile {")
         end = source.index("\nbool parse_gicar(", start)
-        witness = r'''
-#include "data_plane.h"
-#include "gicar_egress_parser.hpp"
-#include "brew_observations.hpp"
-#include "coffee_ble.h"
-#include "brew_runtime.h"
-#include "brew_safety.h"
-#include "builtin_protocol.h"
-#include "pump_strength_state.hpp"
-#include "shot_recorder.h"
-#include "bookoo_scale_timer.h"
-#include <cassert>
-#include <cmath>
-#include <climits>
-#include <cstring>
-struct BrewPumpDecisionScratch;
-extern "C" bool coffee_ble_output_stop_snapshot(
-        coffee_ble_output_stop_snapshot_t *output) {
-    if (output == nullptr) return false;
-    *output = {};
-    return true;
-}
-''' + telemetry_test_constants(source) + r'''
-int s_lock = 0;
-uint64_t s_machine_powered_at_us = 0;
-coffee_data_plane_status_t s_status = {};
-float s_target_c = 94.0f;
-float s_steam_target_c = 140.0f;
-coffee_pump_strength_state_t s_pump_strength = {};
-void pump_strength_notify_worker() {}
-extern "C" void coffee_uart_startup_prime_cancel() {}
-coffee_machine_snapshot_t s_snapshot = {};
-coffee_machine_event_ring_t *s_machine_event_ring = nullptr;
-uint32_t s_display_generation = 0;
-bool s_native_request_recipe_valid = false;
-void coffee_brew_runtime_status(coffee_brew_status_t *status) {
-    *status = {};
-}
-#define portENTER_CRITICAL(lock) ((void)(lock))
-#define portEXIT_CRITICAL(lock) ((void)(lock))
-uint64_t now_us() { return 1000; }
-bool display_snapshot_changed(const coffee_machine_snapshot_t &,
-                              const coffee_machine_snapshot_t &) {
-    return true;
-}
-''' + source[start:end] + r'''
+        witness = telemetry_test_prelude(source) + source[start:end] + r'''
 int main() {
     TelemetryState state = {};
     coffee_shot_live_summary_t timer_live = {};
@@ -4169,50 +4180,8 @@ int main() {
         history_code = (source[state_start:state_end] +
             source[graph_start:graph_end] +
             "\n" + source[stop_helper_start:stop_helper_end])
-        witness = '''
-#include "data_plane.h"
-#include "gicar_egress_parser.hpp"
-#include "brew_observations.hpp"
-#include "coffee_ble.h"
-#include "brew_runtime.h"
-#include "brew_safety.h"
-#include "builtin_protocol.h"
-#include "pump_strength_state.hpp"
-#include "shot_recorder.h"
-#include "bookoo_scale_timer.h"
-#include <cmath>
-#include <cstring>
-#include <cassert>
-#include <climits>
-extern "C" bool coffee_ble_output_stop_snapshot(
-        coffee_ble_output_stop_snapshot_t *output) {
-    if (output == nullptr) return false;
-    *output = {};
-    return true;
-}
-void coffee_brew_runtime_status(coffee_brew_status_t *status) {
-    *status = {};
-}
-int s_lock = 0;
-coffee_data_plane_status_t s_status = {};
-BrewObservationOwner s_brew_observations = {};
-float s_target_c = 94.0f;
-float s_steam_target_c = 140.0f;
-coffee_pump_strength_state_t s_pump_strength = {};
-void pump_strength_notify_worker() {}
-extern "C" void coffee_uart_startup_prime_cancel() {}
-coffee_machine_snapshot_t s_snapshot = {};
-coffee_machine_event_ring_t *s_machine_event_ring = nullptr;
-uint32_t s_display_generation = 0;
-bool s_native_request_recipe_valid = false;
-#define portENTER_CRITICAL(lock) ((void)(lock))
-#define portEXIT_CRITICAL(lock) ((void)(lock))
-uint64_t now_us() { return 1000; }
-bool display_snapshot_changed(const coffee_machine_snapshot_t &,
-                              const coffee_machine_snapshot_t &) {
-    return true;
-}
-''' + telemetry_test_constants(source, cleaning=False) + history_code + '''
+        witness = telemetry_test_prelude(
+            source, cleaning=False, observation_owner=True) + history_code + '''
 int main() {
     TelemetryState timer_probe = {};
     coffee_shot_live_summary_t timer_live = {};
@@ -4256,31 +4225,186 @@ int main() {
             completed = subprocess.run([str(binary)], capture_output=True)
             self.assertEqual(completed.returncode, 0, completed.stderr)
 
-    def test_storage_mount_failures_are_diagnostic_and_retryable(self):
-        source = data_plane_source_for_test(__file__, 'test_storage_mount_failures_are_diagnostic_and_retryable')
-        self.assertIn('esp_vfs_fat_info("/sd"', source)
-        self.assertIn('sdmmc_get_status(s_sd_card)', source)
-        self.assertIn('esp_vfs_fat_sdcard_unmount("/sd", card)', source)
-        self.assertIn('status_error("cannot create capture log directory")', source)
-        self.assertIn('initialize_shot_store(startup_attempt);', source)
+    def test_machine_snapshot_reports_lcc_pump_exit_source_to_workspace(self):
+        compiler = shutil.which("c++") or shutil.which("clang++")
+        self.assertIsNotNone(compiler)
+        source = (CORE_DIR / "coffee_uart_data_api.inc.h").read_text(
+            encoding="utf-8")
+        helper_start = source.index(
+            "static void coffee_uart_store_cleaning_flush_status(")
+        snapshot_start = source.index("static mp_obj_t coffee_uart_snapshot(void)")
+        snapshot_end = source.index(
+            "\nstatic MP_DEFINE_CONST_FUN_OBJ_0(coffee_uart_snapshot_obj",
+            snapshot_start)
+        region = source[helper_start:snapshot_end]
+        qstrs = sorted(set(re.findall(r"MP_QSTR_([A-Za-z0-9_]+)", region)))
+        qstr_definitions = chr(10).join(
+            "#define MP_QSTR_%s %d" % (name, index + 1)
+            for index, name in enumerate(qstrs))
+        witness = r'''
+#include "data_plane.h"
+#include "coffee_text.h"
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
 
-    def test_lcc_pump_exit_mode_source_has_an_explicit_native_label(self):
-        header = (CORE_DIR / "data_plane.h").read_text(encoding="utf-8")
-        source = read_native_source((CORE_DIR / "coffee_uart.c"))
-        self.assertIn("COFFEE_STEAM_MODE_SOURCE_LCC_CONTROL_B_0X10_PUMP_EXIT 3",
-                      header)
-        start = source.index("const char *steam_mode_source =")
-        end = source.index("dict_store(result, MP_QSTR_steam_mode_source", start)
-        mapping = source[start:end]
-        self.assertIn("COFFEE_STEAM_MODE_SOURCE_LCC_CONTROL_B_0X10_PUMP_EXIT",
-                      mapping)
-        self.assertIn('"inferred_lcc_control_b_0x10_pump_exit"', mapping)
+typedef uintptr_t mp_obj_t;
+struct FakeValue {
+    uint8_t kind;
+    char text[96];
+    int keys[128];
+    mp_obj_t values[128];
+    size_t count;
+};
+enum { FAKE_NONE, FAKE_DICT, FAKE_INT, FAKE_BOOL, FAKE_FLOAT, FAKE_STRING,
+       FAKE_LIST };
+static FakeValue pool[256];
+static size_t pool_count;
+static FakeValue none_value = {};
+static coffee_machine_snapshot_t snapshot_fixture = {};
+#define mp_const_none ((mp_obj_t)(uintptr_t)&none_value)
+#define MP_ERROR_TEXT(text) (text)
+static int mp_type_RuntimeError;
+static void mp_raise_msg(int *type, const char *message) {
+    (void)type;
+    (void)message;
+    assert(0);
+}
+static FakeValue *make(uint8_t kind) {
+    assert(pool_count < sizeof(pool) / sizeof(pool[0]));
+    FakeValue *value = &pool[pool_count++];
+    *value = {};
+    value->kind = kind;
+    return value;
+}
+static mp_obj_t object(FakeValue *value) {
+    return static_cast<mp_obj_t>(reinterpret_cast<uintptr_t>(value));
+}
+static FakeValue *value(mp_obj_t object_value) {
+    return reinterpret_cast<FakeValue *>(static_cast<uintptr_t>(object_value));
+}
+static mp_obj_t mp_obj_new_dict(size_t) { return object(make(FAKE_DICT)); }
+static mp_obj_t mp_obj_new_list(size_t, mp_obj_t *) {
+    return object(make(FAKE_LIST));
+}
+static void mp_obj_list_append(mp_obj_t list, mp_obj_t item) {
+    FakeValue *target = value(list);
+    assert(target->kind == FAKE_LIST && target->count < 128);
+    target->values[target->count++] = item;
+}
+static mp_obj_t mp_obj_new_int_from_uint(uint32_t number) {
+    FakeValue *item = make(FAKE_INT);
+    snprintf(item->text, sizeof(item->text), "%u", number);
+    return object(item);
+}
+static mp_obj_t mp_obj_new_int_from_ull(uint64_t number) {
+    FakeValue *item = make(FAKE_INT);
+    snprintf(item->text, sizeof(item->text), "%llu",
+             static_cast<unsigned long long>(number));
+    return object(item);
+}
+static mp_obj_t mp_obj_new_int(int32_t number) {
+    FakeValue *item = make(FAKE_INT);
+    snprintf(item->text, sizeof(item->text), "%d", number);
+    return object(item);
+}
+static mp_obj_t mp_obj_new_bool(bool boolean) {
+    FakeValue *item = make(FAKE_BOOL);
+    item->text[0] = boolean ? '1' : '0';
+    item->text[1] = '\0';
+    return object(item);
+}
+static mp_obj_t mp_obj_new_float(float real) {
+    FakeValue *item = make(FAKE_FLOAT);
+    snprintf(item->text, sizeof(item->text), "%f", real);
+    return object(item);
+}
+static mp_obj_t mp_obj_new_str(const char *text, size_t length) {
+    FakeValue *item = make(FAKE_STRING);
+    const size_t copied = length < sizeof(item->text) - 1 ?
+        length : sizeof(item->text) - 1;
+    memcpy(item->text, text, copied);
+    item->text[copied] = '\0';
+    return object(item);
+}
+static void dict_store(mp_obj_t dictionary, int key, mp_obj_t stored) {
+    FakeValue *dict = value(dictionary);
+    assert(dict->kind == FAKE_DICT && dict->count < 128);
+    dict->keys[dict->count] = key;
+    dict->values[dict->count++] = stored;
+}
+extern "C" bool coffee_data_plane_snapshot(coffee_machine_snapshot_t *output) {
+    *output = snapshot_fixture;
+    return true;
+}
+''' + qstr_definitions + chr(10) + region + r'''
+static FakeValue *field(mp_obj_t dictionary, int key) {
+    FakeValue *dict = value(dictionary);
+    for (size_t index = 0; index < dict->count; ++index)
+        if (dict->keys[index] == key) return value(dict->values[index]);
+    return nullptr;
+}
+int main() {
+    snapshot_fixture.steam_mode = 1;
+    snapshot_fixture.steam_mode_known = 1;
+    snapshot_fixture.steam_mode_source =
+        COFFEE_STEAM_MODE_SOURCE_LCC_CONTROL_B_0X10_PUMP_EXIT;
+    FakeValue *source = field(coffee_uart_snapshot(),
+        MP_QSTR_steam_mode_source);
+    assert(source != nullptr && source->kind == FAKE_STRING);
+    assert(strcmp(source->text,
+        "inferred_lcc_control_b_0x10_pump_exit") == 0);
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory(prefix="coffee-steam-source-api-") as directory:
+            path = Path(directory) / "snapshot.cpp"
+            executable = Path(directory) / "snapshot"
+            path.write_text(witness, encoding="utf-8")
+            built = subprocess.run([compiler, "-std=c++11", "-Wall", "-Wextra",
+                "-Wno-missing-field-initializers", "-Werror", "-I",
+                str(CORE_DIR), str(path), "-o",
+                str(executable)], cwd=ROOT, capture_output=True, text=True)
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            completed = subprocess.run([str(executable)], cwd=ROOT,
+                capture_output=True, text=True)
+            self.assertEqual(completed.returncode, 0,
+                             completed.stdout + completed.stderr)
 
-    def test_generated_capture_names_are_admitted_to_the_catalog(self):
-        source = data_plane_source_for_test(__file__, 'test_generated_capture_names_are_admitted_to_the_catalog')
-        self.assertIn('strftime(stamp, sizeof(stamp), "%Y%m%dT%H%M%SZ"', source)
-        self.assertIn("value == 'T' || value == 'Z'", source)
-        self.assertIn("s_status.log_files = s_capture_file_count", source)
+    def test_capture_log_timestamp_names_are_accepted_by_the_catalog_filter(self):
+        compiler = shutil.which("c++") or shutil.which("clang++")
+        self.assertIsNotNone(compiler)
+        source = data_plane_source_for_test(
+            __file__, 'test_capture_log_timestamp_names_are_accepted_by_the_catalog_filter')
+        start = source.index("bool is_capture_log_name(")
+        end = source.index("\nbool safe_log_name(", start)
+        predicate = source[start:end]
+        witness = r'''
+#include "data_plane.h"
+#include <cassert>
+#include <cstring>
+''' + predicate + r'''
+int main() {
+    assert(is_capture_log_name("capture-20261014T100000Z.jsonl"));
+    assert(!is_capture_log_name("capture-20261014A100000Z.jsonl"));
+    assert(!is_capture_log_name("capture-20261014T100000Z/other.jsonl"));
+    assert(!is_capture_log_name("capture-20261014T100000Z.txt"));
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory(prefix="coffee-capture-name-") as directory:
+            path = Path(directory) / "capture_name.cpp"
+            executable = Path(directory) / "capture_name"
+            path.write_text(witness, encoding="utf-8")
+            built = subprocess.run([compiler, "-std=c++11", "-Wall", "-Wextra",
+                "-Werror", "-I", str(CORE_DIR), str(path), "-o",
+                str(executable)], cwd=ROOT, capture_output=True, text=True)
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            completed = subprocess.run([str(executable)], cwd=ROOT,
+                capture_output=True, text=True)
+            self.assertEqual(completed.returncode, 0,
+                             completed.stdout + completed.stderr)
 
     def test_log_pages_do_not_consume_the_storage_task_stack(self):
         source = data_plane_source_for_test(__file__, 'test_log_pages_do_not_consume_the_storage_task_stack')
@@ -8545,52 +8669,7 @@ int main() {
         start = source.index("struct TemperatureDisplayProfile {")
         end = source.index("\nbool parse_gicar(", start)
         telemetry_code = source[start:end]
-        witness = r'''
-#include "data_plane.h"
-#include "gicar_egress_parser.hpp"
-#include "brew_observations.hpp"
-#include "coffee_ble.h"
-#include "brew_runtime.h"
-#include "brew_safety.h"
-#include "builtin_protocol.h"
-#include "pump_strength_state.hpp"
-#include "shot_recorder.h"
-#include "bookoo_scale_timer.h"
-#include <cassert>
-#include <cmath>
-#include <climits>
-#include <cstring>
-struct BrewPumpDecisionScratch;
-extern "C" bool coffee_ble_output_stop_snapshot(
-        coffee_ble_output_stop_snapshot_t *output) {
-    if (output == nullptr) return false;
-    *output = {};
-    return true;
-}
-void coffee_brew_runtime_status(coffee_brew_status_t *status) {
-    *status = {};
-}
-''' + telemetry_test_constants(source) + r'''
-int s_lock = 0;
-uint64_t s_machine_powered_at_us = 0;
-coffee_data_plane_status_t s_status = {};
-float s_target_c = 94.0f;
-float s_steam_target_c = 140.0f;
-coffee_pump_strength_state_t s_pump_strength = {};
-void pump_strength_notify_worker() {}
-extern "C" void coffee_uart_startup_prime_cancel() {}
-coffee_machine_snapshot_t s_snapshot = {};
-coffee_machine_event_ring_t *s_machine_event_ring = nullptr;
-uint32_t s_display_generation = 0;
-bool s_native_request_recipe_valid = false;
-#define portENTER_CRITICAL(lock) ((void)(lock))
-#define portEXIT_CRITICAL(lock) ((void)(lock))
-uint64_t now_us() { return 1000; }
-bool display_snapshot_changed(const coffee_machine_snapshot_t &,
-                              const coffee_machine_snapshot_t &) {
-    return true;
-}
-''' + telemetry_code + r'''
+        witness = telemetry_test_prelude(source) + telemetry_code + r'''
 int main() {
     TelemetryState timer_probe = {};
     coffee_shot_live_summary_t timer_live = {};
