@@ -205,21 +205,21 @@ async def _handle_public_control_routes(request, stream, writer, path, control_s
                 "request must contain runtime, client, revision and settings"))
             return True
         try:
-            settings = normalize_target_flow_settings(body["settings"])
-        except (TypeError, ValueError) as exc:
-            await _reply(writer, 400, _error(
-                "invalid_target_flow_settings", exc))
-            return True
-        try:
             submit = getattr(control_service,
                              "submit_pump_flow_update", None)
             if callable(submit):
                 pending = submit(body["runtime_id"], body["client_id"],
                     body["request_id"], body["expected_revision"],
-                    settings)
+                    body["settings"])
                 result = await _wait_control_owner_request(
                     control_service, pending)
             else:
+                # Older synchronous services have no queue admission step.
+                try:
+                    settings = normalize_target_flow_settings(body["settings"])
+                except (TypeError, ValueError) as exc:
+                    await _reply(writer, 400, _error("invalid_target_flow_settings", exc))
+                    return True
                 result = control_service.pump_flow_update(
                     body["runtime_id"], body["client_id"],
                     body["request_id"], body["expected_revision"],

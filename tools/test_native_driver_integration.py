@@ -1062,9 +1062,11 @@ int main() {
         queued_service = ControlService(queued_transport)
         queued_service.owner_started()
         queued_settings = dict(DEFAULT_TARGET_FLOW_SETTINGS)
-        queued_settings.update({"enabled": True, "delay_ms": 900})
+        queued_settings.update({"enabled": True, "delay_ms": 900, "flow_curve_cg_s": []})
         queued = queued_service.submit_pump_flow_update(
             "boot-d", "browser-a", "flow-queued", 0, queued_settings)
+        queued_settings["delay_ms"] = 450
+        queued_settings["flow_curve_cg_s"].append(1)
         self.assertEqual(queued_service.owner_request_status(queued)[0], "queued")
         self.assertEqual(queued_service.process_owner_request(), "pump_flow_update")
         state, result, error = queued_service.owner_request_status(queued)

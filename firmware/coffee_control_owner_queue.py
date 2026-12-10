@@ -533,7 +533,7 @@ class _ControlOwnerQueueMixin:
             elif request["kind"] == "output_stop_update":
                 result = self._output_stop_update_direct(*request["args"])
             elif request["kind"] == "pump_flow_update":
-                result = self.pump_flow._pump_flow_update_direct(
+                result = self.pump_flow._apply_admitted_flow_update(
                     *request["args"])
             elif request["kind"] == "pump_flow_calibration":
                 result = self.pump_flow._pump_flow_calibration_start_direct(

@@ -570,9 +570,18 @@ class PumpFlowControl:
                 break
             self._pump_flow_requests.pop(removable)
 
-    @_serialize_control_api
     def _pump_flow_update_direct(self, runtime_id, client_id, request_id,
                                  expected_revision, settings):
+        try:
+            settings = normalize_target_flow_settings(settings)
+        except (TypeError, ValueError) as exc:
+            raise ControlError("invalid_target_flow_settings", str(exc))
+        return self._apply_admitted_flow_update(
+            runtime_id, client_id, request_id, expected_revision, settings)
+
+    @_serialize_control_api
+    def _apply_admitted_flow_update(self, runtime_id, client_id, request_id,
+                                    expected_revision, settings):
         if runtime_id != self.transport.runtime_id:
             raise ControlError("stale_runtime",
                                "target-flow request targets another runtime")
@@ -580,14 +589,7 @@ class PumpFlowControl:
         request_id = _manual_text(request_id, "request_id")
         expected_revision = _integer(expected_revision,
                                      "expected_revision", 0, 0x7ffffffe)
-        try:
-            settings = normalize_target_flow_settings(settings)
-        except (TypeError, ValueError) as exc:
-            raise ControlError("invalid_target_flow_settings", str(exc))
-        try:
-            current = self.pump_flow_snapshot()
-        except ControlError:
-            raise
+        current = self.pump_flow_snapshot()
         fingerprint = (runtime_id, expected_revision,
                        tuple(sorted(settings.items())))
         for old in self._pump_flow_requests:
