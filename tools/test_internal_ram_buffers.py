@@ -233,6 +233,7 @@ int main() {
             source, "void destroy_brew_pump_decision_scratch()")
         harness = r'''
 #include "data_plane.h"
+#include "gicar_egress_parser.hpp"
 #include "builtin_protocol.h"
 #include "brew_runtime.h"
 #include "brew_pump_decision.hpp"

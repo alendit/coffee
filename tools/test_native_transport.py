@@ -4060,6 +4060,7 @@ int main() {
         end = source.index("\nbool parse_gicar(", start)
         witness = r'''
 #include "data_plane.h"
+#include "gicar_egress_parser.hpp"
 #include "brew_observations.hpp"
 #include "coffee_ble.h"
 #include "brew_runtime.h"
@@ -4170,6 +4171,7 @@ int main() {
             "\n" + source[stop_helper_start:stop_helper_end])
         witness = '''
 #include "data_plane.h"
+#include "gicar_egress_parser.hpp"
 #include "brew_observations.hpp"
 #include "coffee_ble.h"
 #include "brew_runtime.h"
@@ -6967,6 +6969,7 @@ int main() {
         request_stop_code = uart_source[request_start:request_end]
         witness = r'''
 #include "data_plane.h"
+#include "gicar_egress_parser.hpp"
 #include "brew_observations.hpp"
 #include "coffee_ble.h"
 #include "brew_runtime.h"
@@ -8014,6 +8017,7 @@ int main() {
         lifecycle_api = source[lifecycle_start:lifecycle_end]
         witness = r'''
 #include "data_plane.h"
+#include "gicar_egress_parser.hpp"
 #include "brew_observations.hpp"
 #include "coffee_ble.h"
 #include "brew_runtime.h"
@@ -8543,6 +8547,7 @@ int main() {
         telemetry_code = source[start:end]
         witness = r'''
 #include "data_plane.h"
+#include "gicar_egress_parser.hpp"
 #include "brew_observations.hpp"
 #include "coffee_ble.h"
 #include "brew_runtime.h"

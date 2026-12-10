@@ -2419,6 +2419,7 @@ int main(void) {
 #include "bookoo_scale_timer.h"
 #include "coffee_ble.h"
 #include "data_plane.h"
+#include "gicar_egress_parser.hpp"
 #include "brew_observations.hpp"
 #include "brew_runtime.h"
 #include "brew_safety.h"
