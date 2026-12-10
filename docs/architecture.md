@@ -19,9 +19,8 @@ Use the [project overview](project-summary.md) for hardware context and
 is an interactive runtime environment; an **area** groups its functionality.
 Neither term implies a separate process or a Python module.
 
-The [architecture review](architecture-review.md) evaluates the current
-guards, their failure modes, and a design in which MicroPython authors the
-policy a native executor runs.
+The [architecture review](architecture-review.md) records the reproduced
+failures and the alternatives considered for executing script-authored policy.
 
 ## Contents
 
@@ -173,19 +172,22 @@ flow calculation and SET/ACK transactions factored into
 and [pump_strength_transaction.hpp](../firmware/native_transport/pump_strength_transaction.hpp).
 Every 200 ms the brew task passes one observation snapshot and its reusable
 PSRAM scratch to the [pump calculation](../firmware/native_transport/brew_pump_decision.cpp).
-The calculation runs outside the data-plane lock. Before applying the result,
-the data plane rechecks the shot, inputs, run epoch, pump command and settings
-under that same lock. A changed observation or command leaves the newer state
-in control.
+The calculation runs outside the data-plane lock. The commit checks the pump
+command generation, desired generation, override, shot identity and settings
+revisions under the lock. A live drive decision also checks its sensor inputs.
+Closing a shot checks the shot lifecycle, brew inputs and stop handoff.
+Pressure or scale updates can arrive during close without delaying publication
+of the completed fit.
 
 ```mermaid
 flowchart TD
-    Telemetry["Telemetry and shot recorder"] --> Publish["Publish brew observations under lock"]
-    Publish --> Snapshot["Brew task copies snapshot"]
-    Snapshot --> Decision["Calculate pump decision outside lock"]
-    Decision --> Check{"Command and observations still current?"}
-    Check -->|Yes| Apply["Commit the pump state change"]
-    Check -->|No| Discard["Keep the current pump state"]
+    Snapshot["Copy observations and pump state under lock"] --> Decision["Calculate outside lock"]
+    Decision --> Fit["Hold fit for completed shot and revisions"]
+    Decision --> Check{"Command and inputs current?"}
+    Check -->|No| Retry["Recalculate pump transition"]
+    Check -->|Yes| Apply["Apply pump transition"]
+    Apply -->|matching shot ends| Publish["Publish fit and wake learner once"]
+    Fit --> Publish
 ```
 
 A single [observation owner](../firmware/native_transport/brew_observations.hpp)
@@ -222,6 +224,11 @@ different meanings; they must not be inferred from an HTTP polling instant.
 Recorded heat describes outgoing requests admitted to the UART FIFO, not
 measured electrical heater power.
 
+The Gicar egress parser retains at most one reply frame across UART chunks.
+Telemetry consumes its frame and gap events and owns their effects on the shot
+timer, recorder and cleaning cycle. [Gicar framing](../firmware/native_transport/gicar_egress_parser.hpp) ·
+[Telemetry handoff](../firmware/native_transport/data_plane_gicar_egress.inc.hpp)
+
 Recipes have immutable revisions. For a staged recipe,
 [recipe_profiles.py](../firmware/recipe_profiles.py) validates the definition
 and packs a bounded program at save time. The
@@ -231,6 +238,32 @@ source for review. At shot start the recorder captures the applicable recipe
 revision. A factory-initiated shot observed with a staged recipe selected is
 recorded as Unspecified. See [staged recipes](staged-recipes.md) and the
 [shot-start owner](../firmware/native_transport/data_plane_shot_state.inc.hpp).
+
+A trusted workspace script can submit its stage definition through
+`workspace.area("recipes").profile_save(...)`. The compiler runs when the
+revision is saved. A brew request captures the selected revision, and the
+pump owner takes its program when execution starts.
+
+```mermaid
+flowchart TD
+    Script["MicroPython workspace script"] -->|recipes.profile_save| Compile["Validate and pack stages"]
+    Compile --> Revision["Stored recipe revision"]
+    Revision -->|selected at brew request| Run["Native pump decision"]
+    Sensors["Pressure, scale and clock"] --> Run
+    Stop["Manual stop"] --> Run
+```
+
+The script example uses a pressure exit followed by a timed bloom. The
+workspace pilot replays the resulting program through the native decision code.
+[Script example](staged-recipes.md#script-authored-profiles) ·
+[Workspace pilot](../tools/test_workspace_recipe_pilot.py)
+
+Library, selected-recipe and shot-detail reads share the ordered recipe fields
+and row decoder. Each query chooses its revision. History joins the revision
+captured by the shot, including after a recipe is revised or archived.
+[Recipe projection](../firmware/native_transport/shot_store_recipe_projection.inc.hpp) ·
+[Shot reads](../firmware/native_transport/shot_store_shot_reads.inc.hpp)
+
 The storage worker (`data_plane.cpp::storage_task`) uses
 [shot_store.cpp](../firmware/native_transport/shot_store.cpp)
 to spool machine, scale and pressure events during a shot and import a qualified
@@ -257,6 +290,14 @@ Workspace. [ControlService](../firmware/coffee_control.py) owns the worker and
 queue for manual commands, flow calibration and output-stop settings changes.
 [ManualControl](../firmware/coffee_control_manual.py) owns sessions, signal
 claims, leases and manual request receipts.
+
+The target-flow settings module owns defaults, field admission and posterior
+validation. The control queue owns a validated copy of each submitted edit.
+The consumer checks the runtime and expected revision when it applies the edit.
+NVS adds version migration and readback reconciliation. The native
+adapter packs admitted values in ABI order. [Flow settings](../firmware/coffee_control_flow_settings.py) ·
+[NVS storage](../firmware/brew_temperature_storage.py)
+
 [PumpFlowControl](../firmware/coffee_control_pump_flow.py) owns flow learning,
 active settings and calibration sessions. Both use the control worker's API
 lock. For an output-stop settings update, the worker matches the completed
@@ -354,13 +395,40 @@ to controller and Workspace operations. The page forwards analysis and
 JavaScript evaluations to its Worker. User and
 agent selections can differ while sharing results and explicit presentation.
 
+When a controller restarts, the target-flow client retires unresolved writes
+with an unknown outcome. A new edit uses the current runtime and revision.
+An unsent recipe draft belongs to the controller URL and retains the revision
+it was based on. A submitted recipe job belongs to the runtime that accepted
+it. [Flow client](../web/app-source/control-clients.js) ·
+[Recipe editor](../web/app-source/recipe-library.js)
+
+Shot history owns bookmark and picker selection, date filters and pending
+reads. Leaving the view retires its outstanding requests. A comparison that
+finishes after Back has reopened history cannot paint the new view.
+[History transitions](../web/app-source/shot-history.js) ·
+[Recording and comparison](../web/app-source/recording-comparison.js)
+
+The HTTP dispatcher tries the bounded dashboard handlers first. A single
+bearer check precedes workspace execution, OTA and privileged configuration
+operations. Each handler matches the method and path it serves.
+[HTTP dispatcher](../firmware/connection.py)
+
 Controller workspace areas expose services through objects. The common framework
 provides progressive descriptions and registered source references in each
 runtime's language. The host adapter supplies connection, execution, bounded
 inspection and reconciliation, without interpreting area results. See
 [workspace adapter](workspace-adapter.md) and [live display](live-display-ui.md).
 
+The recipes and shots publication module owns their operations, descriptions
+and registered sources. [Recipes and shots](../firmware/workspace_recipes.py)
+
 ### Release installation and recovery
+
+For dashboard updates to a filesystem-based controller, the destination
+release declares when updated Python takes effect. The updater reads
+`dashboard_python_activation` from release metadata. Browser-only patches
+can activate immediately. [Release metadata](../firmware/runtime.json) ·
+[Dashboard updater](../tools/update_dashboard.py)
 
 [build_release_bundle.py](../tools/build_release_bundle.py) freezes application
 Python as MicroPython bytecode in the native image. The native entry runs frozen

@@ -1,5 +1,12 @@
 # Architecture review
 
+This review records the baseline at `e4bce377`. The current
+[architecture map](architecture.md) describes the implementation that followed.
+Its pump diagram shows which observations a shot close consumes. Its recipe
+diagram follows a script-defined pressure and bloom policy into native
+execution. [Pump control](architecture.md#components) ·
+[Runnable policy example](staged-recipes.md#script-authored-profiles)
+
 **Use MicroPython to author brew policy and native code to execute it.**
 Coffee already does this for staged recipes. Extend that path first. A C++
 application owning startup and hosting the VM is a separate investment. Its
