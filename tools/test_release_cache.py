@@ -22,16 +22,47 @@ PREVIOUS_SHA = "2" * 64
 
 
 class NativeJournalStatusTests(unittest.TestCase):
-    def test_legacy_status_exposes_distinct_or_absent_predecessor(self):
+    def test_legacy_status_projects_journal_predecessor_through_load_persist_and_api(self):
         native = ROOT / "firmware/native_transport"
-        source = read_native_source(native / "coffee_uart.c")
-        start = source.index("static mp_obj_t coffee_uart_ota_status(")
+        uart_source = read_native_source(native / "coffee_uart.c")
+        data_plane_source = read_native_source(native / "data_plane.cpp")
+
+        def production_function(source, signature):
+            start = source.index(signature)
+            opening = source.index("{", start)
+            depth = 0
+            for position in range(opening, len(source)):
+                if source[position] == "{":
+                    depth += 1
+                elif source[position] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        return source[start:position + 1]
+            raise AssertionError("production function is unterminated: " + signature)
+
+        uart_status = production_function(
+            uart_source, "static mp_obj_t coffee_uart_ota_status(")
+        load_ota = production_function(
+            data_plane_source,
+            "bool load_ota_record(coffee_ota_journal_load_result_t *result)")
+        persist_ota = production_function(
+            data_plane_source,
+            "bool persist_ota_record(void *context, const coffee_ota_record_t *record)")
+        status_api = production_function(
+            data_plane_source,
+            'extern "C" bool coffee_data_plane_ota_status(')
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            (root / "ota_status.inc").write_text(source[start:source.index("\n}", start) + 2])
+            (root / "ota_status.inc").write_text(uart_status, encoding="utf-8")
+            (root / "ota_journal_state.inc").write_text(
+                "\n".join((load_ota, persist_ota, status_api)) + "\n",
+                encoding="utf-8")
             exe = root / "status"
-            subprocess.run(["cc", "-std=c11", "-I", str(native), "-I", str(root),
-                            str(ROOT / "tools/fixtures/ota_status_release_ids.c"), "-o", str(exe)],
+            subprocess.run(["c++", "-std=c++11", "-Wall", "-Wextra",
+                            "-Wno-missing-field-initializers", "-Wno-missing-braces",
+                            "-Werror", "-I", str(native), "-I", str(root),
+                            str(ROOT / "tools/fixtures/ota_status_release_ids.cpp"),
+                            "-o", str(exe)],
                            check=True)
             subprocess.run([str(exe)], check=True)
 
