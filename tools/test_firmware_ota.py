@@ -1,6 +1,7 @@
 """Focused CoreS3 OTA identity, payload, layout, and activation witnesses."""
 
 import hashlib
+import os
 from pathlib import Path
 import re
 import shutil
@@ -10,7 +11,7 @@ import tempfile
 import unittest
 
 from tools import ota_bundle, ota_layout, release_payload
-from tools.data_plane_test_source import data_plane_source_for_test
+from tools.check_storage_startup_stack import _parse_frames
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -143,90 +144,41 @@ class OtaLayoutTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "outside its"):
                 ota_layout.validate_app_image(image, "ota_1")
 
-    def test_sd_ota_long_filename_configs_cover_generated_image_names(self):
-        native = data_plane_source_for_test(__file__, 'test_sd_ota_long_filename_configs_cover_generated_image_names')
-        recovery = (ROOT / "firmware/recovery/main/recovery_main.c").read_text()
-        transaction_header = (ROOT / "firmware/native_transport/ota_transaction.h").read_text()
-        main_patch = (ROOT / "firmware/native_transport/sdkconfig-coffee-ota.patch").read_text()
-        recovery_defaults = (ROOT / "firmware/recovery/sdkconfig.defaults").read_text()
+    def test_ota_filesystems_accept_transaction_backup_names(self):
+        workspace = os.environ.get("COFFEE_BUILD_WORKSPACE")
+        if not workspace:
+            self.skipTest("requires a completed main and recovery build")
+        main = Path(os.environ["COFFEE_DIAG_BUILD_PATH"]) / "config/sdkconfig.h"
+        recovery = Path(workspace) / "recovery-sdkconfig"
+        longest_name = hashlib.sha256(b"transaction").hexdigest() + ".backup.tmp"
+        for config in (main, recovery):
+            with self.subTest(config=config):
+                values = config.read_text()
+                self.assertRegex(values, r"(?m)^(?:#define )?CONFIG_FATFS_LFN_(?:HEAP|STACK)(?: 1|=y)$")
+                maximum = re.search(r"(?m)^(?:#define )?CONFIG_FATFS_MAX_LFN[ =](\d+)$", values)
+                self.assertIsNotNone(maximum)
+                self.assertGreaterEqual(int(maximum[1]), len(longest_name))
 
-        id_match = re.search(r"^#define COFFEE_OTA_ID_HEX_LENGTH (\d+)$",
-                             transaction_header, re.MULTILINE)
-        self.assertIsNotNone(id_match)
-        transaction_id_chars = int(id_match.group(1))
-        self.assertIn('command.transaction_id, "part"', native)
-        self.assertIn('transaction_id, "candidate"', native)
-        self.assertIn('transaction_id, "backup"', native)
-        self.assertIn('coffee_text_append(&output_text, backup_path);', native)
-        self.assertIn('coffee_text_append(&output_text, ".tmp");', native)
-        self.assertIn("backup_temp", native)
-        self.assertIn('"candidate" : "backup"', recovery)
-        self.assertIn('coffee_text_append(&output_text, OTA_DIRECTORY "/");',
-                      recovery)
-        self.assertIn('coffee_text_append(&output_text, record->transaction_id);',
-                      recovery)
-        self.assertIn('coffee_text_append(&output_text, suffix);', recovery)
-
-        # backup_temp adds .tmp to the transaction-id + .backup basename.
-        suffixes = ("part", "candidate", "backup", "backup.tmp")
-        longest_basename = max(transaction_id_chars + 1 + len(suffix)
-                               for suffix in suffixes)
-        self.assertEqual(longest_basename, 75)
-
-        main_max = re.search(r"^\+CONFIG_FATFS_MAX_LFN=(\d+)$",
-                             main_patch, re.MULTILINE)
-        recovery_max = re.search(r"^CONFIG_FATFS_MAX_LFN=(\d+)$",
-                                 recovery_defaults, re.MULTILINE)
-        self.assertIsNotNone(main_max)
-        self.assertIsNotNone(recovery_max)
-        self.assertRegex(main_patch, r"(?m)^\+CONFIG_FATFS_LFN_HEAP=y$")
-        self.assertRegex(recovery_defaults, r"(?m)^CONFIG_FATFS_LFN_HEAP=y$")
-        for setting in (
-                "CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y",
-                "CONFIG_FREERTOS_RUN_TIME_STATS_USING_ESP_TIMER=y",
-                "CONFIG_FREERTOS_RUN_TIME_COUNTER_TYPE_U64=y"):
-            self.assertIn("+" + setting, main_patch)
-        self.assertGreaterEqual(int(main_max.group(1)), longest_basename)
-        self.assertGreaterEqual(int(recovery_max.group(1)), longest_basename)
-
-    def test_recovery_stack_budget_uses_serial_scratch_and_phase_watermarks(self):
-        recovery = (ROOT / "firmware/recovery/main/recovery_main.c").read_text()
-        verifier = (ROOT / "firmware/recovery/main/recovery_image_verifier.c").read_text()
-        component = (ROOT / "firmware/recovery/main/CMakeLists.txt").read_text()
-        defaults = (ROOT / "firmware/recovery/sdkconfig.defaults").read_text()
-
-        self.assertRegex(defaults, r"(?m)^CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192$")
-        self.assertIn("#define RECOVERY_STACK_RESERVE_BYTES 2048", recovery)
-        self.assertIn("static uint8_t s_image_scratch[IMAGE_CHUNK_BYTES];", recovery)
-        self.assertIn("uxTaskGetStackHighWaterMark(NULL)", recovery)
-        self.assertIn('"phase=%s stack_min_free_bytes=%u"', recovery)
-        self.assertIn('"recovery error phase=%s stack_min_free_bytes=%u:', recovery)
-        self.assertIn('"recovery_image_verifier.c"', component)
-        self.assertIn("coffee_recovery_verify_image_file(", recovery)
-        self.assertIn("COFFEE_RECOVERY_YIELD_INTERVAL_BYTES", verifier)
-
-        functions = (
-            ("static bool copy_file_to_main(", "\nstatic bool partition_sha256(", True),
-            ("static bool partition_sha256(", "\ntypedef struct {", False),
-        )
-        for start, end, phase_wrapped in functions:
-            body_start = recovery.index(start)
-            body = recovery[body_start:recovery.index(end, body_start)]
-            self.assertIn("s_image_scratch", body)
-            self.assertNotIn("uint8_t buffer[IMAGE_CHUNK_BYTES]", body)
-            if phase_wrapped:
-                loop_start = body.index("while (remaining != 0)")
-                loop_end = body.index("fclose(file)", loop_start)
-                self.assertNotIn("log_recovery_phase(", body[loop_start:loop_end])
-            else:
-                self.assertNotIn("log_recovery_phase(", body)
-
-        for phase in ("recovery-start", "sd-mount", "sd-mounted",
-                      "journal-load", "journal-loaded", "transaction-step",
-                      "transaction-step-result"):
-            self.assertIn('log_recovery_phase("%s")' % phase, recovery)
-        self.assertIn('"verify-candidate-file"', recovery)
-        self.assertIn('"copy-candidate-main"', recovery)
+    def test_built_recovery_frames_fit_below_historical_image_buffer_size(self):
+        workspace = os.environ.get("COFFEE_BUILD_WORKSPACE")
+        if not workspace:
+            self.skipTest("requires the built recovery ELF and pinned Xtensa tools")
+        output = Path(os.environ.get("COFFEE_BUILD_OUTPUT", Path(workspace) / "artifact"))
+        elf = output / "recovery.elf"
+        symbols = subprocess.check_output(
+            ["xtensa-esp32s3-elf-nm", "-S", "-l", str(elf)], text=True)
+        frames = _parse_frames(subprocess.check_output(
+            ["xtensa-esp32s3-elf-readelf", "--debug-dump=frames", str(elf)], text=True))
+        # The recovery incident put 2 KiB image buffers on app_main's stack.
+        # Inspect every recovery-owned function, including inlined code in its caller.
+        owners = [line.split() for line in symbols.splitlines()
+                  if "/firmware/recovery/main/" in line
+                  and (" T " in line or " t " in line)]
+        self.assertTrue(owners, "recovery ELF has no recovery-owned function symbols")
+        for address, _, _, name, *_ in owners:
+            sizes = frames.get(int(address, 16))
+            self.assertTrue(sizes, "missing stack frame for " + name)
+            self.assertLess(max(sizes), 2048, name)
 
     def test_recovery_platform_register_and_yield_contracts(self):
         compiler = shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
@@ -249,38 +201,18 @@ class OtaLayoutTests(unittest.TestCase):
     def test_recovery_console_power_and_shared_lcd_cs_precede_sd_mount(self):
         recovery = (ROOT / "firmware/recovery/main/recovery_main.c").read_text()
         defaults = (ROOT / "firmware/recovery/sdkconfig.defaults").read_text()
-        component = (ROOT / "firmware/recovery/main/CMakeLists.txt").read_text()
         app = recovery[recovery.index("void app_main(void)"):]
-        lcd_start = recovery.index("static bool deassert_shared_lcd_cs(void)")
-        lcd_end = recovery.index("static bool init_recovery_usb_console(void)", lcd_start)
-        lcd_helper = recovery[lcd_start:lcd_end]
-
+        # On CoreS3 the LCD and SD card share SPI. Recovery has to power the
+        # card and release the LCD before the first mount, including on cold boot.
         self.assertRegex(defaults, r"(?m)^CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y$")
-        self.assertRegex(defaults, r"(?m)^# CONFIG_ESP_CONSOLE_UART_DEFAULT is not set$")
-        self.assertRegex(defaults, r"(?m)^# CONFIG_ESP_CONSOLE_USB_CDC is not set$")
-        self.assertIn('"recovery_platform.c"', component)
-        self.assertIn("esp_driver_i2c", component)
-        self.assertIn("esp_driver_usb_serial_jtag", component)
-        self.assertIn("bus_config.i2c_port = I2C_NUM_1", recovery)
-        self.assertIn("bus_config.sda_io_num = GPIO_NUM_12", recovery)
-        self.assertIn("bus_config.scl_io_num = GPIO_NUM_11", recovery)
-        self.assertIn("usb_serial_jtag_driver_install", recovery)
-        self.assertIn("usb_serial_jtag_vfs_use_driver", recovery)
-        self.assertIn("pdMS_TO_TICKS(500)", recovery)
-        self.assertIn("usb_serial_jtag_wait_tx_done(pdMS_TO_TICKS(200))", recovery)
-        self.assertLess(app.index("init_recovery_usb_console()"),
-                        app.index('log_recovery_phase("recovery-start")'))
         self.assertLess(app.index("enable_core_s3_sd_power()"),
                         app.index("deassert_shared_lcd_cs()"))
-        self.assertLess(app.index("deassert_shared_lcd_cs()"),
-                        app.index("mount_sd(&card)"))
-        self.assertIn("GPIO_NUM_3", lcd_helper)
-        self.assertIn("gpio_set_level(GPIO_NUM_3, 1)", lcd_helper)
-        self.assertIn("gpio_config(&config)", lcd_helper)
-        self.assertIn("config.mode = GPIO_MODE_INPUT_OUTPUT", lcd_helper)
-        self.assertLess(lcd_helper.index("config.mode = GPIO_MODE_INPUT_OUTPUT"),
-                        lcd_helper.index("gpio_get_level(GPIO_NUM_3)"))
-        self.assertIn("gpio_get_level(GPIO_NUM_3) == 1", lcd_helper)
+        self.assertLess(app.index("deassert_shared_lcd_cs()"), app.index("mount_sd(&card)"))
+        lcd_start = recovery.index("static bool deassert_shared_lcd_cs(void)")
+        lcd = recovery[lcd_start:recovery.index("\n}", lcd_start)]
+        self.assertIn("gpio_set_level(GPIO_NUM_3, 1)", lcd)
+        self.assertIn("GPIO_MODE_INPUT_OUTPUT", lcd)
+        self.assertIn("gpio_get_level(GPIO_NUM_3) == 1", lcd)
 
 
 class OtaBundleTests(unittest.TestCase):

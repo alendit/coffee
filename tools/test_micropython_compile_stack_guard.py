@@ -18,7 +18,6 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 PATCH = ROOT / "firmware/native_transport/micropython-compile-stack-guard.patch"
-BUILD = ROOT / "tools/build-firmware.sh"
 PINNED_MICROPYTHON = "78ff170de9e32c79db6e64d3e33d2bd60002bdcd"
 STACK_INIT = "mp_cstack_init_with_sp_here(40000 * (sizeof(void *) / 4));"
 
@@ -33,17 +32,12 @@ def _run_mpy_cross(binary, directory, source, label):
 
 
 class MicroPythonCompilerStackGuardTests(unittest.TestCase):
-    def test_build_entrypoint_applies_compiler_guard_patch(self):
-        source = BUILD.read_text(encoding="utf-8")
-        self.assertIn("micropython-compile-stack-guard.patch", source)
-        self.assertIn("git -C \"$workspace/uiflow/micropython\" apply --unidiff-zero --check \\",
-                      source)
-        self.assertIn("micropython_compile_stack_guards", source)
-
     @unittest.skipUnless(os.environ.get("MICROPYTHON_SOURCE"),
                          "set MICROPYTHON_SOURCE to pinned MicroPython checkout")
     def test_mpy_cross_turns_deep_compile_overflow_into_runtime_error(self):
         source_root = Path(os.environ["MICROPYTHON_SOURCE"]).resolve()
+        subprocess.run(["git", "apply", "--unidiff-zero", "--reverse", "--check", str(PATCH)],
+                       cwd=source_root, check=True)
         revision = subprocess.run(
             ["git", "-C", str(source_root), "rev-parse", "HEAD"],
             check=True, capture_output=True, text=True).stdout.strip()

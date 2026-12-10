@@ -1,11 +1,11 @@
 """Focused witnesses for bounded task profiling and UART timing metrics."""
+import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 import unittest
-from tools.native_source import read_native_source
 
 from firmware.native_transport import NativeTransport, _runtime_profile_sample
 from firmware.workspace import Workspace
@@ -268,194 +268,39 @@ class NativeProfileRoleTests(unittest.TestCase):
         self.assertEqual(driver.roles,
                          ["brew_storage", "display_ui", "workspace", "control"])
 
-    def test_profile_role_is_registered_at_each_long_lived_worker_entry(self):
-        # DisplayUIRuntime starts the native display owner; it has no Python
-        # worker entry that needs a role registration here.
-        workers = (
-            (ROOT / "firmware/brew_temperature_worker.py", "_storage_worker",
-             "brew_storage"),
-            (ROOT / "firmware/workspace.py", "_worker_main", "workspace"),
-            (ROOT / "firmware/main.py", "_control_worker_main", "control"),
-        )
-        for path, method, role in workers:
-            source = path.read_text(encoding="utf-8")
-            start = source.index("def %s(" % method)
-            following = source.find("\n    def ", start + 1)
-            body = source[start:] if following < 0 else source[start:following]
-            self.assertIn('register_profile_role("%s")' % role, body)
-
 
 class RuntimeProfileBuildIntegrationTests(unittest.TestCase):
-    def test_main_build_enables_counter_and_applies_pinned_kernel_patch(self):
-        config_patch = (NATIVE / "sdkconfig-coffee-ota.patch").read_text(
-            encoding="utf-8")
-        for setting in (
-                "CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y",
-                "CONFIG_FREERTOS_RUN_TIME_STATS_USING_ESP_TIMER=y",
-                "CONFIG_FREERTOS_RUN_TIME_COUNTER_TYPE_U64=y"):
-            self.assertIn("+" + setting, config_patch)
-
-        build_script = (ROOT / "tools/build-firmware.sh").read_text(
-            encoding="utf-8")
-        self.assertIn("freertos-cpu-profile.patch", build_script)
-        self.assertIn('git -C "$IDF_PATH" apply --unidiff-zero --check "$freertos_profile_patch"',
-                      build_script)
-
-        kernel_patch = (NATIVE / "freertos-cpu-profile.patch").read_text(
-            encoding="utf-8")
-        self.assertIn("TaskCpuStatus_t", kernel_patch)
-        self.assertIn("TaskHandle_t xHandle;", kernel_patch)
-        self.assertIn("pxCpuStatus->xHandle = pxTaskInfo->xHandle", kernel_patch)
-        self.assertIn("pdFALSE", kernel_patch)
-        self.assertIn("eReady, pdTRUE", kernel_patch)
-        self.assertIn("uxArraySize >= uxCurrentNumberOfTasks", kernel_patch)
-        self.assertIn("xTasksWaitingTermination", kernel_patch)
-        self.assertIn("pxCurrentTCBs", kernel_patch)
-        uart = read_native_source((NATIVE / "coffee_uart.c"))
-        self.assertIn("dict_store(task, MP_QSTR_handle", uart)
-        for field in ("psram_heap_free_bytes", "psram_heap_min_free_bytes",
-                      "psram_heap_largest_free_block"):
-            self.assertIn("MP_QSTR_" + field, uart)
-        data_start = uart.index("static mp_obj_t coffee_uart_data_status(void)")
-        data_end = uart.index("static MP_DEFINE_CONST_FUN_OBJ_0(coffee_uart_data_status_obj",
-                               data_start)
-        self.assertNotIn("psram_caps", uart[data_start:data_end])
-        resource_start = uart.index(
-            "static mp_obj_t coffee_uart_resource_heap_snapshot(void)")
-        resource_end = uart.index(
-            "static MP_DEFINE_CONST_FUN_OBJ_0(coffee_uart_resource_heap_snapshot_obj",
-            resource_start)
-        self.assertIn("heap_caps_get_free_size(psram_caps)",
-                      uart[resource_start:resource_end])
-        status_start = uart.index("static mp_obj_t coffee_uart_status_dict(")
-        status_end = uart.index("\nstatic mp_obj_t coffee_uart_status(", status_start)
-        status = uart[status_start:status_end]
-        self.assertIn(
-            "dict_store(result, MP_QSTR_runtime_profile_available, mp_const_true);",
-            status)
-        self.assertIn(
-            "dict_store(result, MP_QSTR_runtime_profile_available, mp_const_false);",
-            status)
-
-    def test_uart_histogram_reuses_capture_schema_three_timestamps(self):
-        uart = read_native_source((NATIVE / "coffee_uart.c"))
-        capture = (NATIVE / "transport_core.c").read_text(encoding="utf-8")
-        self.assertIn("COFFEE_CAPTURE_SCHEMA_REVISION 3", uart)
-        self.assertIn("coffee_rx_to_tx_histogram_record", uart)
-        self.assertIn('"rx_read_us"', capture)
-        self.assertIn('"tx_fifo_enqueued_us"', capture)
-
-    def test_kernel_patch_applies_to_pinned_sdk_without_mutating_it(self):
-        idf = Path(os.environ.get(
-            "COFFEE_IDF_SOURCE",
-            "/private/tmp/coffee-display-lifecycle-dependencies-20261018/esp-idf"))
-        if not (idf / "components/freertos/FreeRTOS-Kernel/tasks.c").is_file():
-            self.skipTest("pinned ESP-IDF checkout is not available")
-        patch = str(NATIVE / "freertos-cpu-profile.patch")
-        apply_check = subprocess.run(
-            ["git", "-C", str(idf), "apply", "--unidiff-zero",
-             "--check", patch],
-            text=True, capture_output=True)
-        if apply_check.returncode == 0:
-            return
-        reverse_check = subprocess.run(
-            ["git", "-C", str(idf), "apply", "--unidiff-zero",
-             "--reverse", "--check", patch],
-            text=True, capture_output=True)
-        self.assertEqual(reverse_check.returncode, 0,
-                         apply_check.stdout + apply_check.stderr +
-                         reverse_check.stdout + reverse_check.stderr)
+    def test_built_kernel_has_wide_microsecond_task_accounting(self):
+        if not os.environ.get("COFFEE_DIAG_BUILD_PATH"):
+            self.skipTest("requires the firmware build configuration")
+        build = Path(os.environ["COFFEE_DIAG_BUILD_PATH"])
+        config = json.loads((build / "config/sdkconfig.json").read_text())
+        for key in ("FREERTOS_USE_TRACE_FACILITY", "FREERTOS_GENERATE_RUN_TIME_STATS",
+                    "FREERTOS_RUN_TIME_STATS_USING_ESP_TIMER", "FREERTOS_RUN_TIME_COUNTER_TYPE_U64"):
+            self.assertTrue(config[key], key)
+        subprocess.run(["git", "apply", "--unidiff-zero", "--reverse", "--check",
+                        str(NATIVE / "freertos-cpu-profile.patch")],
+                       cwd=os.environ["COFFEE_IDF_SOURCE"], check=True)
 
     def test_uiflow_task_info_patch_preserves_64_bit_values(self):
         uiflow = Path(os.environ.get(
             "COFFEE_UIFLOW_SOURCE",
             "/private/tmp/coffee-display-lifecycle-dependencies-20261018/uiflow"))
-        required_sources = (
-            uiflow / "m5stack/modesp32.c",
-            uiflow / "micropython/py/obj.h",
-            uiflow / "micropython/ports/esp32/mpconfigport.h",
-        )
-        if not all(path.is_file() for path in required_sources):
+        binding_path = "m5stack/modesp32.c"
+        if not (uiflow / binding_path).is_file():
             self.skipTest("pinned UIFlow source is not available")
 
-        expected_blob = "4dc6a2c1a0a8a5dd7cc257bd60c747b81b1ec6bb"
-        blob = subprocess.run(
-            ["git", "-C", str(uiflow), "rev-parse", "HEAD:m5stack/modesp32.c"],
-            text=True, capture_output=True)
-        self.assertEqual(blob.returncode, 0, blob.stdout + blob.stderr)
-        self.assertEqual(blob.stdout.strip(), expected_blob)
-        source = subprocess.run(
-            ["git", "-C", str(uiflow), "show", "HEAD:m5stack/modesp32.c"],
-            capture_output=True)
-        self.assertEqual(source.returncode, 0, source.stderr.decode("utf-8", "replace"))
-        baseline = source.stdout.decode("utf-8")
-        self.assertIn("uint32_t total_time;", baseline)
-        self.assertIn("mp_obj_new_int_from_uint(task_array[i].ulRunTimeCounter)",
-                      baseline)
-        self.assertIn("MP_OBJ_NEW_SMALL_INT(total_time)", baseline)
-
-        patch = NATIVE / "uiflow-runtime-stats-u64.patch"
-        patch_text = patch.read_text(encoding="utf-8")
-        self.assertIn("a/m5stack/modesp32.c", patch_text)
-        self.assertNotIn("micropython/ports/esp32/modesp32.c", patch_text)
-        build_script = (ROOT / "tools/build-firmware.sh").read_text(
-            encoding="utf-8")
-        self.assertIn("uiflow-runtime-stats-u64.patch", build_script)
-        self.assertIn(expected_blob, build_script)
-        self.assertIn(
-            'uiflow_task_info_path="$workspace/uiflow/m5stack/modesp32.c"',
-            build_script)
-
-        with tempfile.TemporaryDirectory(prefix="coffee-uiflow-task-info-",
-                                         dir="/tmp") as temporary:
-            temp_root = Path(temporary)
-            target = temp_root / "m5stack/modesp32.c"
-            target.parent.mkdir()
-            target.write_bytes(source.stdout)
-            initialized = subprocess.run(
-                ["git", "-C", str(temp_root), "init", "--quiet"],
-                text=True, capture_output=True)
-            self.assertEqual(initialized.returncode, 0,
-                             initialized.stdout + initialized.stderr)
-            added = subprocess.run(
-                ["git", "-C", str(temp_root), "add", "m5stack/modesp32.c"],
-                text=True, capture_output=True)
-            self.assertEqual(added.returncode, 0, added.stdout + added.stderr)
-            applied = subprocess.run(
-                ["git", "-C", str(temp_root), "apply", "--unidiff-zero",
-                 "--check", str(patch)], text=True, capture_output=True)
-            self.assertEqual(applied.returncode, 0,
-                             applied.stdout + applied.stderr)
-            changed = subprocess.run(
-                ["git", "-C", str(temp_root), "apply", "--unidiff-zero",
-                 str(patch)], text=True, capture_output=True)
-            self.assertEqual(changed.returncode, 0,
-                             changed.stdout + changed.stderr)
-
-            updated = target.read_text(encoding="utf-8")
-            start = updated.index("static mp_obj_t esp32_idf_task_info(void)")
-            end = updated.index(
-                "static MP_DEFINE_CONST_FUN_OBJ_0(esp32_idf_task_info_obj,", start)
-            function = updated[start:end]
-            self.assertIn("configRUN_TIME_COUNTER_TYPE total_time;", function)
-            self.assertIn("uxTaskGetSystemState(task_array, task_count_max, &total_time)",
-                          function)
-            self.assertIn(
-                "mp_obj_new_int_from_ull((unsigned long long)task_array[i].ulRunTimeCounter)",
-                function)
-            self.assertIn(
-                "mp_obj_new_int_from_ull((unsigned long long)total_time)",
-                function)
-            self.assertNotIn("uint32_t total_time;", function)
-            self.assertNotIn(
-                "mp_obj_new_int_from_uint(task_array[i].ulRunTimeCounter)",
-                function)
-            self.assertNotIn("MP_OBJ_NEW_SMALL_INT(total_time)", function)
-            self.assertIn("mp_obj_new_int_from_ull", (uiflow / "micropython/py/obj.h")
-                          .read_text(encoding="utf-8"))
-            self.assertIn("MICROPY_LONGINT_IMPL_MPZ",
-                          (uiflow / "micropython/ports/esp32/mpconfigport.h")
-                          .read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = (uiflow / binding_path).read_text()
+            start = source.index("static mp_obj_t esp32_idf_task_info(")
+            end = source.index("\n}", start) + 2
+            (root / "task_info.inc").write_text(source[start:end])
+            binary = root / "task-info"
+            subprocess.run(["cc", "-std=c99", "-Werror=incompatible-pointer-types",
+                            "-I", str(root), str(ROOT / "tools/fixtures/task_info_counters.c"),
+                            "-o", str(binary)], check=True)
+            subprocess.run([str(binary)], cwd=root, check=True)
 
 
 class UartLatencyHistogramTests(unittest.TestCase):

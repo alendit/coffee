@@ -1,4 +1,5 @@
 """Host-semantic witness for the pinned ESP32 MicroPython lock patch."""
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -78,13 +79,10 @@ class ThreadLockFastpathTests(unittest.TestCase):
             self.assertEqual(bypassed.returncode, 42, bypassed.stderr)
             self.assertIn("CONTENDED_HANDOFF_NOT_PRESERVED", bypassed.stderr)
 
-    def test_release_build_applies_patch_inside_nested_micropython_repo(self):
-        source = (ROOT / "tools/build-firmware.sh").read_text(encoding="utf-8")
-        self.assertIn("micropython_thread_lock_patch=", source)
-        self.assertIn('git -C "$workspace/uiflow/micropython" apply --check',
-                      source)
-        self.assertIn("waiter-aware MicroPython thread-lock patch was not installed",
-                      source)
+    @unittest.skipUnless(os.environ.get("MICROPYTHON_SOURCE"), "requires the firmware SDK")
+    def test_firmware_sdk_contains_waiter_aware_lock_patch(self):
+        subprocess.run(["git", "apply", "--reverse", "--check", str(PATCH)],
+                       cwd=os.environ["MICROPYTHON_SOURCE"], check=True)
 
 
 if __name__ == "__main__":
