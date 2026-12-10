@@ -117,6 +117,8 @@ alignas(8) unsigned char s_host_sqlite_heap[kSqliteHeapBytes];
 
 #include "shot_store_migrations.inc.hpp"
 
+#include "shot_store_recipe_projection.inc.hpp"
+
 #include "shot_store_shot_reads.inc.hpp"
 
 #include "shot_store_pending_queries.inc.hpp"
@@ -148,6 +150,8 @@ namespace {
 #include "shot_store_event_api.inc.hpp"
 
 #include "shot_store_recipe_api.inc.hpp"
+
+#undef COFFEE_RECIPE_FIELDS
 
 #include "shot_store_shot_api.inc.hpp"
 

@@ -3,13 +3,7 @@ int read_recipe_by_revision(coffee_shot_store_t *store, const char *id,
                             coffee_shot_recipe_t *result) {
     sqlite3_stmt *statement = nullptr;
     int rc = prepare(store,
-        "SELECT r.id,rr.revision,rr.name,rr.coffee_kind,rr.coffee_beans,"
-        "r.is_unspecified,r.archived,rr.coffee_weight_g,rr.grind_number,"
-        "rr.grind_letter,rr.target_time_s,rr.target_output_g,"
-        "rr.target_temperature_c,rr.pump_strength_percent,"
-        "rr.preinfusion_enabled,rr.preinfusion_start_percent,"
-        "rr.preinfusion_target_pressure_mbar,rr.bloom_duration_s,rr.profile_kind,rr.stage_count,"
-        "rr.pressurized_bloom_duration_s "
+        "SELECT " COFFEE_RECIPE_FIELDS " "
         "FROM recipes r JOIN recipe_revisions rr ON rr.recipe_id=r.id "
         "WHERE r.id=? AND rr.revision=?",
         &statement, "read recipe revision");
@@ -18,7 +12,7 @@ int read_recipe_by_revision(coffee_shot_store_t *store, const char *id,
     sqlite3_bind_int64(statement, 2, revision);
     rc = sqlite3_step(statement);
     if (rc == SQLITE_ROW) {
-        read_recipe(statement, 0, result, 12, 13, 14, 15, 16, 17, 18, 19, 20);
+        read_recipe(statement, 0, result);
         rc = SQLITE_OK;
     } else if (rc == SQLITE_DONE) {
         rc = SQLITE_NOTFOUND;

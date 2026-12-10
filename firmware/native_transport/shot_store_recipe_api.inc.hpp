@@ -166,13 +166,7 @@ extern "C" int coffee_shot_store_selected_recipe(
     if (store == nullptr || !store->ready || result == nullptr) return SQLITE_MISUSE;
     sqlite3_stmt *statement = nullptr;
     int rc = prepare(store,
-        "SELECT r.id,rr.revision,rr.name,rr.coffee_kind,rr.coffee_beans,"
-        "r.is_unspecified,r.archived,rr.coffee_weight_g,rr.grind_number,"
-        "rr.grind_letter,rr.target_time_s,rr.target_output_g,"
-        "rr.target_temperature_c,rr.pump_strength_percent,"
-        "rr.preinfusion_enabled,rr.preinfusion_start_percent,"
-        "rr.preinfusion_target_pressure_mbar,rr.bloom_duration_s,rr.profile_kind,rr.stage_count,"
-        "rr.pressurized_bloom_duration_s "
+        "SELECT " COFFEE_RECIPE_FIELDS " "
         "FROM selected_recipe s JOIN recipes r ON r.id=s.recipe_id "
         "JOIN recipe_revisions rr ON rr.recipe_id=s.recipe_id AND rr.revision=s.revision "
         "WHERE s.singleton=1",
@@ -180,7 +174,7 @@ extern "C" int coffee_shot_store_selected_recipe(
     if (rc != SQLITE_OK) return rc;
     rc = sqlite3_step(statement);
     if (rc == SQLITE_ROW) {
-        read_recipe(statement, 0, result, 12, 13, 14, 15, 16, 17, 18, 19, 20);
+        read_recipe(statement, 0, result);
         rc = SQLITE_OK;
     } else if (rc == SQLITE_DONE) {
         rc = SQLITE_NOTFOUND;
@@ -222,13 +216,7 @@ extern "C" int coffee_shot_store_recipe_library(
     memset(page, 0, sizeof(*page));
     sqlite3_stmt *statement = nullptr;
     int rc = prepare(store,
-        "SELECT r.id,r.current_revision,rr.name,rr.coffee_kind,rr.coffee_beans,"
-        "r.is_unspecified,r.archived,rr.coffee_weight_g,rr.grind_number,"
-        "rr.grind_letter,rr.target_time_s,rr.target_output_g,"
-        "rr.target_temperature_c,rr.pump_strength_percent,"
-        "rr.preinfusion_enabled,rr.preinfusion_start_percent,"
-        "rr.preinfusion_target_pressure_mbar,rr.bloom_duration_s,rr.profile_kind,rr.stage_count,"
-        "rr.pressurized_bloom_duration_s "
+        "SELECT " COFFEE_RECIPE_FIELDS " "
         "FROM recipes r JOIN recipe_revisions rr ON rr.recipe_id=r.id "
         "AND rr.revision=r.current_revision WHERE (? OR r.archived=0) AND (? OR rr.profile_kind!=2) "
         "ORDER BY r.id LIMIT ? OFFSET ?",
@@ -243,8 +231,7 @@ extern "C" int coffee_shot_store_recipe_library(
             page->eof = 0;
             break;
         }
-        read_recipe(statement, 0, &page->recipes[page->count++],
-                    12, 13, 14, 15, 16, 17, 18, 19, 20);
+        read_recipe(statement, 0, &page->recipes[page->count++]);
     }
     if (rc == SQLITE_DONE) page->eof = 1;
     else if (rc != SQLITE_ROW) {
