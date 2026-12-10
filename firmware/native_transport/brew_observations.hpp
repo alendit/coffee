@@ -154,6 +154,31 @@ public:
                 snapshot->stop_input_lifecycle_epoch;
     }
 
+    bool matches_current_shot_close_locked(
+            const coffee_data_plane_status_t &status,
+            const coffee_brew_runtime_snapshot_t *snapshot) const {
+        if (snapshot == nullptr) return false;
+        const auto &current_measurements = pump_measurements;
+        const auto &snapshot_measurements = snapshot->pump_measurements;
+        /* Closing a shot consumes its identity and stop handoff, not a fresh
+         * pressure or scale sequence that arrived while the decision ran. */
+        return same_shot_identity(status.shot_live, snapshot->shot_live) &&
+            brew_input.brew_button == snapshot->input.brew_button &&
+            brew_input.brew_rise_rx_us == snapshot->input.brew_rise_rx_us &&
+            brew_input.timer_known == snapshot->input.timer_known &&
+            brew_input.timer_state == snapshot->input.timer_state &&
+            brew_input.steam_mode_known == snapshot->input.steam_mode_known &&
+            brew_input.steam_mode == snapshot->input.steam_mode &&
+            stop_input_cache.run_generation ==
+                snapshot->stop_input_run_generation &&
+            stop_input_cache.lifecycle_epoch ==
+                snapshot->stop_input_lifecycle_epoch &&
+            current_measurements.machine_stop_observed ==
+                snapshot_measurements.machine_stop_observed &&
+            same_auto_stop_handoff(current_measurements,
+                                   snapshot_measurements);
+    }
+
     BrewObservationPublicationChanges publish_live_state_locked(
             coffee_data_plane_status_t &status,
             const coffee_brew_input_t &input,
@@ -309,23 +334,39 @@ private:
             left.scale_generation == right.scale_generation &&
             left.scale_sequence == right.scale_sequence &&
             left.scale_flow_epoch == right.scale_flow_epoch &&
-            left.auto_stop_owner_id == right.auto_stop_owner_id &&
-            left.auto_stop_run_generation == right.auto_stop_run_generation &&
-            left.auto_stop_lifecycle_epoch ==
-                right.auto_stop_lifecycle_epoch &&
-            left.auto_stop_admitted_us == right.auto_stop_admitted_us &&
+            same_auto_stop_handoff(left, right) &&
             left.filtered_pressure_mbar == right.filtered_pressure_mbar &&
             left.reported_flow_cg_s == right.reported_flow_cg_s &&
             left.pressure_valid == right.pressure_valid &&
             left.pressure_fresh == right.pressure_fresh &&
             left.scale_valid == right.scale_valid &&
             left.scale_flow_valid == right.scale_flow_valid &&
-            left.machine_stop_observed == right.machine_stop_observed &&
+            left.machine_stop_observed == right.machine_stop_observed;
+    }
+
+    static bool same_auto_stop_handoff(
+            const coffee_brew_pump_measurements_t &left,
+            const coffee_brew_pump_measurements_t &right) {
+        return left.auto_stop_owner_id == right.auto_stop_owner_id &&
+            left.auto_stop_run_generation == right.auto_stop_run_generation &&
+            left.auto_stop_lifecycle_epoch ==
+                right.auto_stop_lifecycle_epoch &&
+            left.auto_stop_admitted_us == right.auto_stop_admitted_us &&
             left.auto_stop_pending == right.auto_stop_pending &&
             left.auto_stop_complete == right.auto_stop_complete;
     }
 
     static bool same_shot_observation(
+            const coffee_shot_live_summary_t &left,
+            const coffee_shot_live_summary_t &right) {
+        return same_shot_identity(left, right) &&
+            left.scale_eligible == right.scale_eligible &&
+            left.has_last_weight_delta == right.has_last_weight_delta &&
+            (!left.has_last_weight_delta ||
+             left.last_weight_delta_cg == right.last_weight_delta_cg);
+    }
+
+    static bool same_shot_identity(
             const coffee_shot_live_summary_t &left,
             const coffee_shot_live_summary_t &right) {
         return left.phase == right.phase &&

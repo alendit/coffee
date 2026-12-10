@@ -320,12 +320,20 @@ void __attribute__((noinline)) coffee_brew_pump_decision_calculate(
         }
     }
     if (previous_learning_shot_ended) {
-        memset(&state->completed_fit_scratch, 0,
-               sizeof(state->completed_fit_scratch));
-        if (!state->flow_learning_manual_override &&
-            state->flow_learning_revision == state->flow_learning_shot_revision &&
-            pump.flow_revision == state->flow_learning_revision)
-            state->completed_fit_scratch = state->flow_learner.shot_fit;
+        const bool same_pending_fit = state->completed_fit_pending &&
+            state->pending_completed_revision ==
+                state->flow_learning_revision &&
+            strcmp(state->pending_completed_shot_id,
+                   state->flow_learning_shot_id) == 0;
+        if (!same_pending_fit) {
+            memset(&state->completed_fit_scratch, 0,
+                   sizeof(state->completed_fit_scratch));
+            if (!state->flow_learning_manual_override &&
+                state->flow_learning_revision ==
+                    state->flow_learning_shot_revision &&
+                pump.flow_revision == state->flow_learning_revision)
+                state->completed_fit_scratch = state->flow_learner.shot_fit;
+        }
         memcpy(result->completed_shot_id, state->flow_learning_shot_id,
                sizeof(result->completed_shot_id));
         result->completed_revision = state->flow_learning_revision;

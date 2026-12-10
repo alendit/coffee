@@ -21,11 +21,18 @@ struct BrewPumpDecisionScratch {
     uint32_t flow_settings_revision_seen = UINT32_MAX;
     uint32_t flow_learning_revision = UINT32_MAX;
     uint32_t flow_learning_shot_revision = UINT32_MAX;
+    uint32_t pending_completed_revision = UINT32_MAX;
+    uint32_t pending_completed_model_revision = UINT32_MAX;
+    uint32_t pending_learning_revision = UINT32_MAX;
+    uint32_t pending_learning_model_revision = UINT32_MAX;
     bool flow_model_changed = false;
+    bool completed_fit_pending = false;
+    bool learning_prior_pending = false;
     uint8_t flow_learning_manual_override = 0U;
     uint64_t flow_learning_shot_start_us = 0U;
     int8_t flow_debug_slot_index = -1;
     char flow_learning_shot_id[COFFEE_SHOT_ID_BYTES] = {};
+    char pending_completed_shot_id[COFFEE_SHOT_ID_BYTES] = {};
 };
 
 struct BrewPumpDecisionResult {
