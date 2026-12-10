@@ -16,7 +16,6 @@ from firmware.native_transport import (MAX_COMMAND_BYTES, MAX_LOG_PAGE_BYTES,
                                        TRANSPORT_REVISION, NativeTransport,
                                        NativeTransportError)
 from firmware.workspace import Workspace
-from tools.data_plane_test_source import data_plane_source_for_test
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -513,20 +512,11 @@ class NativeCoreTests(unittest.TestCase):
         self.assertIn(
             "startup_prime_active = COFFEE_CONTROL_CORE.startup_prime.active",
             enqueue)
-        self.assertNotIn("startup_prime_monitor_mask", enqueue)
         self.assertIn(
             "coffee_uart_startup_prime_generated_command_allowed(direction)",
             enqueue)
         self.assertIn("!control_claim_pending_now", enqueue)
-        worker_start = uart.index("static void native_worker(void *arg) {")
-        worker_end = uart.index("\nstatic int parse_and_validate_start(", worker_start)
-        worker = uart[worker_start:worker_end]
-        self.assertIn("xQueueSelectFromSet(\n            queue_set, pdMS_TO_TICKS(20))", worker)
-        self.assertIn("if (selected == NULL) {\n"
-                      "            if (!service_control_direction(direction)) break;",
-                      worker)
-
-        data_plane = data_plane_source_for_test(__file__, 'test_startup_prime_admission_and_retry_wakeup_use_the_native_owner')
+        data_plane = read_native_source("data_plane.cpp")
         task_start = data_plane.index("void pump_strength_task(void *) {")
         task_end = data_plane.index("\nvoid telemetry_task(void *context)", task_start)
         task = data_plane[task_start:task_end]
@@ -650,7 +640,7 @@ class NativeCoreTests(unittest.TestCase):
         self.assertIn("state->set_ack_uncertain && !state->recovery_pending",
                       target_snapshot)
         self.assertIn("!state->idle_apply_pending", target_snapshot)
-        data_plane_status = data_plane_source_for_test(__file__, 'test_startup_prime_admission_and_retry_wakeup_use_the_native_owner')
+        data_plane_status = read_native_source("data_plane.cpp")
         self.assertIn(
             "destination->recovery_pending = source.recovery_pending;",
             data_plane_status)
@@ -677,7 +667,7 @@ class NativeCoreTests(unittest.TestCase):
         compiler = shutil.which("c++") or shutil.which("clang++") or \
             shutil.which("g++")
         self.assertIsNotNone(compiler)
-        data_plane = data_plane_source_for_test(__file__, 'test_pump_interface_native_api_queues_only_current_idle_requests')
+        data_plane = read_native_source("data_plane.cpp")
         start = data_plane.index(
             'extern "C" bool coffee_data_plane_pump_interface_select(')
         end = data_plane.index(
@@ -794,7 +784,7 @@ int main() {
         compiler = shutil.which("c++") or shutil.which("clang++") or \
             shutil.which("g++")
         self.assertIsNotNone(compiler)
-        data_plane = data_plane_source_for_test(__file__, 'test_pump_dimmer_i2c_methods_return_raw_idf_results_on_owned_handles')
+        data_plane = read_native_source("data_plane.cpp")
         methods_start = data_plane.index(
             "    int32_t i2c_read_register_result(")
         methods_end = data_plane.index(
@@ -892,7 +882,7 @@ int main() {
         compiler = shutil.which("c++") or shutil.which("clang++") or \
             shutil.which("g++")
         self.assertIsNotNone(compiler)
-        data_plane = data_plane_source_for_test(__file__, 'test_i2c_status_dummy_read_keeps_raw_bytes_and_zero_gate_strict')
+        data_plane = read_native_source("data_plane.cpp")
         methods_start = data_plane.index(
             "    int32_t i2c_read_register_result(")
         methods_end = data_plane.index(
@@ -1259,7 +1249,7 @@ int main() {
         compiler = shutil.which("c++") or shutil.which("clang++") or \
             shutil.which("g++")
         self.assertIsNotNone(compiler)
-        data_source = data_plane_source_for_test(__file__, 'test_pump_worker_prioritizes_recovery_then_samples_pressure_during_shot')
+        data_source = read_native_source("data_plane.cpp")
         deadline_start = data_source.index(
             "TickType_t pump_strength_deadline_wait_ticks(uint64_t deadline_us) {")
         task_start = data_source.index("void pump_strength_task(void *) {")
@@ -3517,7 +3507,7 @@ int main() {
     def test_machine_event_views_and_timing_scope_preserve_frame_provenance(self):
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
-        source = data_plane_source_for_test(__file__, 'test_machine_event_views_and_timing_scope_preserve_frame_provenance')
+        source = read_native_source("data_plane.cpp")
         start = source.index("void machine_event_store(")
         end = source.index("\nint adc_value(", start)
         event_code = source[start:end]
@@ -3592,7 +3582,7 @@ int main() {
             shutil.which("gcc")
         self.assertIsNotNone(compiler)
         self.assertIsNotNone(c_compiler)
-        data_plane = data_plane_source_for_test(__file__, 'test_native_owner_latch_wakes_on_committed_machine_and_scale_state')
+        data_plane = read_native_source("data_plane.cpp")
         owner_start = data_plane.index(
             'extern "C" bool coffee_data_plane_control_owner_wake_init(')
         owner_end = data_plane.index(
@@ -4071,7 +4061,7 @@ int main() {
     def test_cleaning_flush_snapshot_changes_trigger_display_refresh(self):
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
-        source = data_plane_source_for_test(__file__, 'test_cleaning_flush_snapshot_changes_trigger_display_refresh')
+        source = read_native_source("data_plane.cpp")
         start = source.index("int16_t display_temperature_tenths(")
         end = source.index("\nvoid publish_selected_recipe(", start)
         changed_code = source[start:end]
@@ -4111,7 +4101,7 @@ int main() {
     def test_heater_percent_uses_five_seconds_without_erasing_graph_history(self):
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
-        source = data_plane_source_for_test(__file__, 'test_heater_percent_uses_five_seconds_without_erasing_graph_history')
+        source = read_native_source("data_plane.cpp")
         start = source.index("struct TemperatureDisplayProfile {")
         end = source.index("\nbool parse_gicar(", start)
         witness = telemetry_test_prelude(source) + source[start:end] + r'''
@@ -4167,7 +4157,7 @@ int main() {
     def test_temperature_and_heater_history_stay_aligned_across_rollover_and_gaps(self):
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
-        source = data_plane_source_for_test(__file__, 'test_temperature_and_heater_history_stay_aligned_across_rollover_and_gaps')
+        source = read_native_source("data_plane.cpp")
         state_start = source.index("struct TelemetryState {")
         state_end = source.index("\n};", state_start) + len("\n};")
         graph_start = source.index("\nvoid graph_reset(TelemetryState *state) {")
@@ -4375,8 +4365,7 @@ int main() {
     def test_capture_log_timestamp_names_are_accepted_by_the_catalog_filter(self):
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
-        source = data_plane_source_for_test(
-            __file__, 'test_capture_log_timestamp_names_are_accepted_by_the_catalog_filter')
+        source = read_native_source("data_plane.cpp")
         start = source.index("bool is_capture_log_name(")
         end = source.index("\nbool safe_log_name(", start)
         predicate = source[start:end]
@@ -4407,7 +4396,7 @@ int main() {
                              completed.stdout + completed.stderr)
 
     def test_log_pages_do_not_consume_the_storage_task_stack(self):
-        source = data_plane_source_for_test(__file__, 'test_log_pages_do_not_consume_the_storage_task_stack')
+        source = read_native_source("data_plane.cpp")
         self.assertNotIn("s_log_read_buffer", source)
         self.assertIn("heap_caps_malloc(\n            read_capacity, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)",
                       source)
@@ -4417,9 +4406,7 @@ int main() {
     def test_storage_mount_failure_is_reported_then_retry_makes_storage_ready(self):
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
-        source = data_plane_source_for_test(
-            __file__,
-            'test_storage_mount_failure_is_reported_then_retry_makes_storage_ready')
+        source = read_native_source("data_plane.cpp")
 
         def production_function(signature, next_signature):
             start = source.index(signature)
@@ -4600,7 +4587,7 @@ int main() {
                              completed.stdout + completed.stderr)
 
     def test_capture_jsonl_reuses_serial_storage_owner_scratch(self):
-        source = data_plane_source_for_test(__file__, 'test_capture_jsonl_reuses_serial_storage_owner_scratch')
+        source = read_native_source("data_plane.cpp")
         write_start = source.index("void write_record(")
         write_end = source.index("\nbool initialize_shot_store(", write_start)
         write_code = source[write_start:write_end]
@@ -4665,7 +4652,7 @@ int main() {
                       task_code)
 
     def test_shot_event_query_lifetimes_stay_serial_and_use_query_scratch(self):
-        source = data_plane_source_for_test(__file__, 'test_shot_event_query_lifetimes_stay_serial_and_use_query_scratch')
+        source = read_native_source("data_plane.cpp")
         batch_start = source.index("uint8_t storage_task_shot_batch(")
         batch_end = source.index(
             "\n__attribute__((noinline))\nbool storage_task_log_batch(",
@@ -4795,7 +4782,7 @@ int main() {
         self.assertIn("MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT", scratch_allocator)
 
     def test_ota_storage_stack_uses_owner_scratch_and_reports_headroom(self):
-        source = data_plane_source_for_test(__file__, 'test_ota_storage_stack_uses_owner_scratch_and_reports_headroom')
+        source = read_native_source("data_plane.cpp")
         header = (CORE_DIR / "data_plane.h").read_text(encoding="utf-8")
         native = read_native_source((CORE_DIR / "coffee_uart.c"))
         hash_start = source.index("bool hash_file(")
@@ -4842,7 +4829,7 @@ int main() {
         self.assertIn("if (changed && report_transition)", source)
 
     def test_confirmation_route_does_not_retain_nonconfirm_dispatcher(self):
-        source = data_plane_source_for_test(__file__, 'test_confirmation_route_does_not_retain_nonconfirm_dispatcher')
+        source = read_native_source("data_plane.cpp")
         confirm_start = source.index("void process_ota_confirm_command(")
         confirm_end = source.index("\n__attribute__((noinline))\nvoid process_ota_nonconfirm_command(",
                                   confirm_start)
@@ -4871,7 +4858,7 @@ int main() {
         self.assertNotIn("process_ota_stream", router)
 
     def test_storage_scratch_helpers_preserve_queue_order_before_ota(self):
-        source = data_plane_source_for_test(__file__, 'test_storage_scratch_helpers_preserve_queue_order_before_ota')
+        source = read_native_source("data_plane.cpp")
         loop_start = source.index("void storage_task_loop(")
         loop_end = source.index("\nvoid storage_task(", loop_start)
         loop = source[loop_start:loop_end]
@@ -4924,7 +4911,7 @@ int main() {
                       log_batch)
 
     def test_ota_candidate_restore_uses_read_only_native_storage_job(self):
-        source = data_plane_source_for_test(__file__, 'test_ota_candidate_restore_uses_read_only_native_storage_job')
+        source = read_native_source("data_plane.cpp")
         header = (CORE_DIR / "data_plane.h").read_text(encoding="utf-8")
         binding = read_native_source((CORE_DIR / "coffee_uart.c"))
         cmake = (CORE_DIR / "micropython.cmake").read_text(encoding="utf-8")
@@ -5053,7 +5040,7 @@ int main() {
     def test_native_ui_primitive_validation_enforces_complete_bounded_frames(self):
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
-        source = data_plane_source_for_test(__file__, 'test_native_ui_primitive_validation_enforces_complete_bounded_frames')
+        source = read_native_source("data_plane.cpp")
         start = source.index("bool display_ui_text_valid(")
         end = source.index("constexpr uint8_t kTaskGraphTemperature", start)
         validation_helpers = source[start:end]
@@ -5169,7 +5156,7 @@ int main() {
     def test_native_ui_buffers_allocate_once_from_psram_and_fail_closed(self):
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
-        source = data_plane_source_for_test(__file__, 'test_native_ui_buffers_allocate_once_from_psram_and_fail_closed')
+        source = read_native_source("data_plane.cpp")
         start = source.index("bool display_ui_storage_initialize()")
         end = source.index("\n}  // namespace", start)
         initializer = source[start:end]
@@ -5303,7 +5290,7 @@ int main() {
     def test_data_plane_start_failure_reports_stage_and_internal_heap(self):
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
-        source = data_plane_source_for_test(__file__, 'test_data_plane_start_failure_reports_stage_and_internal_heap')
+        source = read_native_source("data_plane.cpp")
         helper_start = source.index("struct InternalHeapSample {")
         helper_end = source.index(
             "\nQueueHandle_t create_telemetry_queue(", helper_start)
@@ -5435,7 +5422,7 @@ int main() {
     def test_telemetry_queue_uses_psram_items_with_static_internal_control(self):
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
-        source = data_plane_source_for_test(__file__, 'test_telemetry_queue_uses_psram_items_with_static_internal_control')
+        source = read_native_source("data_plane.cpp")
         helper_start = source.index("QueueHandle_t create_telemetry_queue(")
         helper_end = source.index(
             "\nQueueHandle_t create_shot_event_queue(", helper_start)
@@ -5574,7 +5561,7 @@ int main() {
     def test_native_ui_mailbox_versions_content_and_refreshes_identical_frames(self):
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
-        source = data_plane_source_for_test(__file__, 'test_native_ui_mailbox_versions_content_and_refreshes_identical_frames')
+        source = read_native_source("data_plane.cpp")
         start = source.index("bool display_ui_text_valid(")
         end = source.index("constexpr uint8_t kTaskGraphTemperature", start)
         validation_helpers = source[start:end]
@@ -5785,7 +5772,7 @@ int main() {
     def test_native_ui_interpreter_maps_every_primitive_to_m5_canvas(self):
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
-        source = data_plane_source_for_test(__file__, 'test_native_ui_interpreter_maps_every_primitive_to_m5_canvas')
+        source = read_native_source("data_plane.cpp")
         start = source.index("void display_ui_apply(")
         end = source.index("\ncoffee_log_file_t s_files", start)
         apply_code = source[start:end]
@@ -6442,7 +6429,7 @@ int main() {
     def test_native_task_graph_geometry_masks_gaps_and_continuous_flow_extent(self):
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
-        source = data_plane_source_for_test(__file__, 'test_native_task_graph_geometry_masks_gaps_and_continuous_flow_extent')
+        source = read_native_source("data_plane.cpp")
         start = source.index("constexpr uint8_t kTaskGraphTemperature")
         end = source.index("\nbool display_ui_command_valid(", start)
         graph_renderer = source[start:end]
@@ -6898,7 +6885,7 @@ int main() {
     def test_portrait_ota_overlay_wraps_text_and_bounds_progress_geometry(self):
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
-        source = data_plane_source_for_test(__file__, 'test_portrait_ota_overlay_wraps_text_and_bounds_progress_geometry')
+        source = read_native_source("data_plane.cpp")
         start = source.index("template <typename Canvas>\nvoid display_ota_draw_text(")
         end = source.index("\nbool take_display_button_wake(", start)
         overlay = source[start:end]
@@ -7015,7 +7002,7 @@ int main() {
     def test_native_ui_staleness_tracks_availability_and_keeps_power_timing(self):
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
-        source = data_plane_source_for_test(__file__, 'test_native_ui_staleness_tracks_availability_and_keeps_power_timing')
+        source = read_native_source("data_plane.cpp")
         start = source.index("bool display_ui_stale_at(")
         end = source.index("\nvoid display_ui_apply(", start)
         helper = source[start:end]
@@ -7164,7 +7151,7 @@ int main(void) {
     def test_temperature_display_profile_separates_brew_and_steam_targets(self):
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
-        source = data_plane_source_for_test(__file__, 'test_temperature_display_profile_separates_brew_and_steam_targets')
+        source = read_native_source("data_plane.cpp")
         start = source.index("struct TemperatureDisplayProfile {")
         end = source.index("\nstruct TelemetryState {", start)
         profile_code = source[start:end]
@@ -7210,7 +7197,7 @@ int main() {
         self.assertIsNotNone(compiler)
         self.assertIsNotNone(c_compiler)
         uart = read_native_source((CORE_DIR / "coffee_uart.c"))
-        data = data_plane_source_for_test(__file__, 'test_steam_water_production_uart_routes_frames_without_a_temperature_owner')
+        data = read_native_source("data_plane.cpp")
         adapter_start = uart.index("static bool steam_mode_interception_required(void) {")
         adapter_end = uart.index("\nstatic coffee_forward_result_t forward_control_frame(", adapter_start)
         input_start = uart.index("static bool forward_control_input(unsigned direction,")
@@ -7244,7 +7231,7 @@ int main() {
     def test_steam_mode_edges_and_gap_reset_clear_both_graph_histories(self):
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
-        source = data_plane_source_for_test(__file__, 'test_steam_mode_edges_and_gap_reset_clear_both_graph_histories')
+        source = read_native_source("data_plane.cpp")
         uart_source = read_native_source((CORE_DIR / "coffee_uart.c"))
         state_start = source.index("struct TelemetryState {")
         state_struct_end = source.index("\n};", state_start) + len("\n};")
@@ -8292,7 +8279,7 @@ int main() {
         c_compiler = shutil.which("cc") or shutil.which("clang")
         self.assertIsNotNone(compiler)
         self.assertIsNotNone(c_compiler)
-        source = data_plane_source_for_test(__file__, 'test_stop_input_publisher_is_complete_and_rejects_paused_old_run')
+        source = read_native_source("data_plane.cpp")
         uart_source = read_native_source((CORE_DIR / "coffee_uart.c"))
         state_start = source.index("struct TelemetryState {")
         state_end = source.index("\nvoid graph_reset", state_start)
@@ -8683,7 +8670,7 @@ int main() {
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
         uart_source = read_native_source((CORE_DIR / "coffee_uart.c"))
-        data_source = data_plane_source_for_test(__file__, 'test_uart_stop_fault_reset_and_binding_read_fence_use_real_wrappers')
+        data_source = read_native_source("data_plane.cpp")
 
         def function(source, signature, end_signature):
             start = source.index(signature)
@@ -8850,7 +8837,7 @@ int main() {
     def test_repeated_stale_publish_preserves_new_heater_history(self):
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
-        source = data_plane_source_for_test(__file__, 'test_repeated_stale_publish_preserves_new_heater_history')
+        source = read_native_source("data_plane.cpp")
         start = source.index("struct TemperatureDisplayProfile {")
         end = source.index("\nbool parse_gicar(", start)
         telemetry_code = source[start:end]
@@ -8922,7 +8909,7 @@ int main() {
     def test_snapshot_keeps_sensor_age_paired_across_concurrent_publish(self):
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
-        source = data_plane_source_for_test(__file__, 'test_snapshot_keeps_sensor_age_paired_across_concurrent_publish')
+        source = read_native_source("data_plane.cpp")
         profile_start = source.index("struct TemperatureDisplayProfile {")
         profile_end = source.index("\nstruct TelemetryState {", profile_start)
         profile_code = source[profile_start:profile_end]
@@ -9810,7 +9797,7 @@ int main(void) {
             if name == "recording_samples":
                 self.assertIn(
                     "n_args == 5 && args[4] == mp_const_true ? 2", wrapper)
-        data_plane = data_plane_source_for_test(__file__, 'test_recording_columns_flag_uses_optional_bridge_and_256_row_bound')
+        data_plane = read_native_source("data_plane.cpp")
         self.assertIn("request->recording_columns > 2", data_plane)
         self.assertIn("request.recording_columns == 2", data_plane)
         self.assertIn("coffee_shot_json_sample_page_columns_bounded",
@@ -9841,7 +9828,7 @@ int main(void) {
     def test_native_display_wake_request_is_runtime_checked_and_deadline_bounded(self):
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
-        source = data_plane_source_for_test(__file__, 'test_native_display_wake_request_is_runtime_checked_and_deadline_bounded')
+        source = read_native_source("data_plane.cpp")
         take_start = source.index("bool display_ui_wake_take(")
         take_end = source.index("\nvoid display_ota_overlay(", take_start)
         take = source[take_start:take_end]

@@ -9,7 +9,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tools.fetch_flow_debug import SNAPSHOT, decode, fetch
-from tools.data_plane_test_source import data_plane_source_for_test
 
 
 class FlowDebugFetcherTests(unittest.TestCase):
@@ -110,7 +109,7 @@ int main() {
     def test_optional_capture_preserves_production_posterior_updates(self):
         root = Path(__file__).resolve().parents[1]
         native = root / "firmware" / "native_transport"
-        source = data_plane_source_for_test(__file__, 'test_optional_capture_preserves_production_posterior_updates')
+        source = read_native_source("data_plane.cpp")
         start = source.index("static void flow_debug_capture_decision(")
         end = source.index("\nstatic void flow_debug_capture_command(", start)
         capture_helper = source[start:end]

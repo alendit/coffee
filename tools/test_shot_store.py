@@ -10,7 +10,6 @@ import unittest
 from tools.native_source import read_native_source
 
 from tools.stage_sqlite import stage
-from tools.data_plane_test_source import data_plane_source_for_test
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -685,7 +684,7 @@ int main() {
             ], cwd=ROOT, text=True, capture_output=True, timeout=120)
             self.assertEqual(pressure_built.returncode, 0,
                              pressure_built.stdout + pressure_built.stderr)
-            data_plane_source = data_plane_source_for_test(__file__, 'test_automatic_recorder_and_real_store_scenario')
+            data_plane_source = read_native_source("data_plane.cpp")
             history_close_start = data_plane_source.index(
                 "bool shot_store_event_closes_history(")
             history_close_end = data_plane_source.index(

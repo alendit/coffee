@@ -6,7 +6,6 @@ import subprocess
 import tempfile
 import unittest
 from tools.native_source import read_native_source
-from tools.data_plane_test_source import data_plane_source_for_test
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -14,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class UsbOtaPocTests(unittest.TestCase):
     def test_activation_worker_rechecks_exact_ready_candidate_before_recovery(self):
-        native = data_plane_source_for_test(__file__, 'test_activation_worker_rechecks_exact_ready_candidate_before_recovery')
+        native = read_native_source("data_plane.cpp")
         worker_start = native.index("void process_usb_ota_poc_activate(")
         worker = native[worker_start:
             native.index("const char *usb_ota_poc_receive_path(", worker_start)]
@@ -96,7 +95,7 @@ class UsbOtaPocTests(unittest.TestCase):
         cxx = shutil.which("c++")
         if compiler is None or cxx is None:
             self.skipTest("C/C++ compiler unavailable")
-        native = data_plane_source_for_test(__file__, 'test_production_main_identity_admission_uses_embedded_release')
+        native = read_native_source("data_plane.cpp")
         start = native.index("bool usb_ota_poc_partition_is_confirmed_main(")
         implementation = native[start:
             native.index("\nbool usb_ota_poc_select_recovery(", start)]
@@ -135,7 +134,7 @@ class UsbOtaPocTests(unittest.TestCase):
         compiler = shutil.which("c++")
         if compiler is None:
             self.skipTest("C++ compiler unavailable")
-        native = data_plane_source_for_test(__file__, 'test_poc_diagnostics_are_cached_and_status_does_not_read_nvs')
+        native = read_native_source("data_plane.cpp")
         uart = read_native_source((ROOT / "firmware/native_transport/coffee_uart.c"))
         helper_start = native.index(
             "coffee_usb_ota_poc_lookup_t load_usb_ota_poc_state_and_diagnostics(")
@@ -204,7 +203,7 @@ class UsbOtaPocTests(unittest.TestCase):
         cxx = shutil.which("c++")
         if compiler is None or cxx is None:
             self.skipTest("C/C++ compiler unavailable")
-        native = data_plane_source_for_test(__file__, 'test_production_storage_writer_preserves_usb_and_http_sync_boundaries')
+        native = read_native_source("data_plane.cpp")
         writer_helper_start = native.index("const char *write_usb_ota_poc_block(")
         writer_helper = native[writer_helper_start:
             native.index("void process_usb_ota_poc_receive_write(",
@@ -356,7 +355,7 @@ class UsbOtaPocTests(unittest.TestCase):
         self.assertIn("vTaskDelay(1)", source)
 
     def test_storage_owner_commits_good_before_truncate_and_ready_after_sync(self):
-        native = data_plane_source_for_test(__file__, 'test_storage_owner_commits_good_before_truncate_and_ready_after_sync')
+        native = read_native_source("data_plane.cpp")
         writer_helper_start = native.index("const char *write_usb_ota_poc_block(")
         writer_helper = native[writer_helper_start:
             native.index("void process_usb_ota_poc_receive_write(",
@@ -399,8 +398,7 @@ class UsbOtaPocTests(unittest.TestCase):
         self.assertIn("wait_usb_ota_poc_command", write_api)
 
     def test_recovery_and_main_owner_wiring_preserves_authority_order(self):
-        native = data_plane_source_for_test(
-            __file__, "test_recovery_and_main_owner_wiring_preserves_authority_order")
+        native = read_native_source("data_plane.cpp")
         recovery = (ROOT / "firmware/recovery/main/recovery_main.c").read_text()
         bootwatch = (ROOT / "firmware/native_transport/coffee_ota_bootwatch.c").read_text()
         component = (ROOT / "firmware/native_transport/micropython.cmake").read_text()

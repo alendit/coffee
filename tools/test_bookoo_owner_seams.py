@@ -14,14 +14,13 @@ from types import SimpleNamespace
 
 from firmware import display_dimensions
 from firmware.task_view import TaskView
-from tools.data_plane_test_source import data_plane_source_for_test
 from tools.browser_source import assemble_browser_app
 
 
 ROOT = Path(__file__).resolve().parents[1]
 NATIVE = read_native_source((ROOT / "firmware/native_transport/coffee_ble.c"))
 COFFEE_UART = read_native_source((ROOT / "firmware/native_transport/coffee_uart.c"))
-DATA_PLANE = data_plane_source_for_test(__file__, '__module__')
+DATA_PLANE = read_native_source("data_plane.cpp")
 CORE_CMAKE = (ROOT / "firmware/native_transport/micropython.cmake").read_text()
 BREW_PATCH = (ROOT / "firmware/native_transport/uiflow-native-brew.patch").read_text()
 QR_PSRAM_PATCH = (ROOT / "firmware/native_transport/uiflow-image-qr-psram.patch").read_text()

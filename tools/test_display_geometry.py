@@ -14,7 +14,7 @@ ROTATION_STATE_SOURCE = ROOT / "tools" / "native_transport" / \
     "test_display_rotation_state.cpp"
 sys.path.insert(0, str(ROOT))
 from firmware import display_dimensions
-from tools.data_plane_test_source import data_plane_source_for_test
+from tools.native_source import read_native_source
 
 
 def main():
@@ -50,7 +50,7 @@ def main():
                                      check=False, timeout=5)
         if c_completed.returncode != 0:
             raise RuntimeError("C display geometry witness failed")
-        rotation_state_code = data_plane_source_for_test(__file__, 'main')
+        rotation_state_code = read_native_source("data_plane.cpp")
         for production_call in (
                 '#include "display_rotation_state.hpp"',
                 "coffee_display_rotation::request(&s_display_rotation_state",

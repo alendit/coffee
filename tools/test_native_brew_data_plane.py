@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import unittest
 from types import SimpleNamespace
-from tools.data_plane_test_source import data_plane_source_for_test
+from tools.native_source import read_native_source
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,7 +34,7 @@ class NativeBrewDataPlaneTests(unittest.TestCase):
         compiler = shutil.which("c++") or shutil.which("clang++") or \
             shutil.which("g++")
         self.assertIsNotNone(compiler, "a C++ host compiler is required")
-        source = data_plane_source_for_test(__file__, 'test_lifecycle_producer_snapshots_recipe_and_fences_cancelled_start')
+        source = read_native_source("data_plane.cpp")
         function = _extract_function(
             source, 'extern "C" bool coffee_data_plane_brew_lifecycle(')
         consumer = _extract_function(
@@ -772,7 +772,7 @@ int main(void) {
         compiler = shutil.which("c++") or shutil.which("clang++") or \
             shutil.which("g++")
         self.assertIsNotNone(compiler, "a C++ host compiler is required")
-        source = data_plane_source_for_test(__file__, 'test_telemetry_owner_builds_one_second_thermal_sample')
+        source = read_native_source("data_plane.cpp")
         milli = _extract_function(source, "int32_t thermal_milli(")
         sampler = _extract_function(
             source, "void sample_shot_thermal_context(")

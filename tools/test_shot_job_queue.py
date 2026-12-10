@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 from tools.test_ble_startup_queue import extract_function
-from tools.data_plane_test_source import data_plane_source_for_test
+from tools.native_source import read_native_source
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,7 +19,7 @@ class ShotJobQueueTests(unittest.TestCase):
         compiler = shutil.which("c++")
         if compiler is None:
             self.skipTest("C++ compiler required")
-        source = data_plane_source_for_test(__file__, 'test_production_allocation_preserves_request_capacity_and_can_retry')
+        source = read_native_source("data_plane.cpp")
         depth = re.search(r"constexpr size_t kShotJobQueueDepth = [^;]+;", source).group()
         production = "\n".join(extract_function(source, signature) for signature in (
             "QueueHandle_t create_shot_job_queue()",

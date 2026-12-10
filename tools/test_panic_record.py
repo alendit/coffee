@@ -11,7 +11,7 @@ import tempfile
 import unittest
 
 from tools import panic_record
-from tools.data_plane_test_source import data_plane_source_for_test
+from tools.native_source import read_native_source
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1084,7 +1084,7 @@ int main(void) {
                         recovery_main.index("nvs_flash_init()"))
 
     def test_activation_context_is_copied_before_backup_verification(self):
-        source = data_plane_source_for_test(__file__, 'test_activation_context_is_copied_before_backup_verification')
+        source = read_native_source("data_plane.cpp")
         activate_start = source.index("if (command.kind == kOtaCommandActivate) {")
         backup_call = source.index("backup_running_main(command, &record, error)",
                                    activate_start)

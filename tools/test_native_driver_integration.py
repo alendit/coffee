@@ -24,7 +24,6 @@ from firmware.brew_temperature import (BrewTemperatureService,
 from firmware.native_transport import NativeTransport, NativeTransportError
 from firmware.shot_output import OutputStopPolicy
 from firmware.workspace import Workspace
-from tools.data_plane_test_source import data_plane_source_for_test
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -559,7 +558,7 @@ class NativeDriverIntegrationTests(unittest.TestCase):
         compiler = shutil.which("c++") or shutil.which("clang++") or \
             shutil.which("g++")
         self.assertIsNotNone(compiler)
-        data_source = data_plane_source_for_test(__file__, 'test_recorder_make_start_extracted_callback_preserves_fields_and_notify')
+        data_source = read_native_source("data_plane.cpp")
         factory_start = data_source.index(
             "bool recorder_make_start(void *, uint64_t at_us,")
         factory_end = data_source.index("\n}\n", factory_start) + 2
@@ -2382,7 +2381,7 @@ int main(void) {
             shutil.which("gcc")
         self.assertIsNotNone(compiler)
         self.assertIsNotNone(c_compiler)
-        data_source = data_plane_source_for_test(__file__, 'test_real_ble_scale_delta_flows_through_publisher_adapter_and_policy')
+        data_source = read_native_source("data_plane.cpp")
         telemetry_start = data_source.index("struct TelemetryState {")
         telemetry_end = data_source.index("\n};", telemetry_start) + len("\n};")
         telemetry_state = data_source[telemetry_start:telemetry_end]

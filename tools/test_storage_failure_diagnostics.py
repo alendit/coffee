@@ -8,7 +8,6 @@ import unittest
 from tools.native_source import read_native_source
 
 from tools.stage_sqlite import stage
-from tools.data_plane_test_source import data_plane_source_for_test
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -45,7 +44,7 @@ class StorageFailureDiagnosticTests(unittest.TestCase):
         self.assertIsNotNone(compiler)
         self.assertIsNotNone(c_compiler)
         sqlite_dir = stage(SQLITE_STAGE)
-        source = data_plane_source_for_test(__file__, 'test_first_capture_and_sqlite_failures_are_retained')
+        source = read_native_source("data_plane.cpp")
         diagnostics = extract(source, "struct StorageFailureContext {",
                               "void storage_stage_error(")
         snapshot = extract(source,

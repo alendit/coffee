@@ -17,7 +17,7 @@ from tools.startup_diagnostics import (
     remote_read_code,
 )
 from tools.workspace import _parser, main as workspace_main
-from tools.data_plane_test_source import data_plane_source_for_test
+from tools.native_source import read_native_source
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -111,7 +111,7 @@ class StartupDiagnosticsNativeTests(unittest.TestCase):
         self.assertLessEqual(len(maximum_output), 2048)
 
     def test_production_startup_sites_cover_boundaries_outside_native_critical_sections(self):
-        source = data_plane_source_for_test(__file__, 'test_production_startup_sites_cover_boundaries_outside_native_critical_sections')
+        source = read_native_source("data_plane.cpp")
         start = source.index('extern "C" bool coffee_data_plane_start(void)')
         end = source.index(
             '\nextern "C" void coffee_data_plane_startup_confirmed(void)', start)

@@ -59,7 +59,6 @@ from tools.check_storage_startup_stack import (
     _require_direct_call_edge,
     _compiled_call_edges,
 )
-from tools.data_plane_test_source import data_plane_source_for_test
 from tools.data_plane_source import read_data_plane_source, read_data_plane_units
 from tools.native_source import read_native_source, read_native_units
 from tools.check_telemetry_stack import (
@@ -201,7 +200,7 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
                                       "coffee_shot_store_recipe_archive", edges)
 
     def test_source_preflight_rejects_missing_poc_writer_dispatch(self):
-        source = data_plane_source_for_test(__file__, 'test_source_preflight_rejects_missing_poc_writer_dispatch')
+        source = read_native_source("data_plane.cpp")
         broken_source = source.replace(
             "process_usb_ota_poc_receive_write(command);",
             "process_poc_write_removed(command);", 1)
@@ -214,7 +213,7 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
                 broken_source, read_native_source(SHOT_STORE))
 
     def test_source_preflight_rejects_missing_poc_http_stream_dispatch(self):
-        source = data_plane_source_for_test(__file__, 'test_source_preflight_rejects_missing_poc_http_stream_dispatch')
+        source = read_native_source("data_plane.cpp")
         broken_source = source.replace(
             "process_usb_ota_poc_http_stream(command, mounted);",
             "process_poc_http_stream_removed(command, mounted);", 1)
@@ -227,7 +226,7 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
                 broken_source, read_native_source(SHOT_STORE))
 
     def test_poc_nvs_temporaries_are_isolated_from_sql_startup(self):
-        source = data_plane_source_for_test(__file__, 'test_poc_nvs_temporaries_are_isolated_from_sql_startup')
+        source = read_native_source("data_plane.cpp")
         helper_signature = (
             "coffee_usb_ota_poc_lookup_t load_usb_ota_poc_state_and_diagnostics(")
         helper_start = source.index(helper_signature)
@@ -257,7 +256,7 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
                 broken_source, read_native_source(SHOT_STORE))
 
     def test_source_preflight_rejects_an_unprotected_storage_helper(self):
-        source = data_plane_source_for_test(__file__, 'test_source_preflight_rejects_an_unprotected_storage_helper')
+        source = read_native_source("data_plane.cpp")
         broken_source = source.replace(
             "__attribute__((noinline))\nuint8_t storage_task_capture_batch(",
             "uint8_t storage_task_capture_batch(", 1)
@@ -269,7 +268,7 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
                 broken_source, read_native_source(SHOT_STORE))
 
     def test_resource_writer_uses_checked_frames_and_existing_storage_owner(self):
-        source = data_plane_source_for_test(__file__, 'test_resource_writer_uses_checked_frames_and_existing_storage_owner')
+        source = read_native_source("data_plane.cpp")
         _check_source_invariants(source, read_native_source(SHOT_STORE))
         for edge in (
                 ("storage_task_loop", "storage_task_resource_history_batch"),
@@ -307,7 +306,7 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
             _check_source_invariants(broken, read_native_source(SHOT_STORE))
 
     def test_source_preflight_rejects_scratch_added_to_storage_task_loop(self):
-        source = data_plane_source_for_test(__file__, 'test_source_preflight_rejects_scratch_added_to_storage_task_loop')
+        source = read_native_source("data_plane.cpp")
         loop_signature = (
             "void storage_task_loop(bool mounted, uint64_t retry_at,\n"
             "                       uint64_t flush_deadline) {\n"
@@ -323,7 +322,7 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
                 broken_source, read_native_source(SHOT_STORE))
 
     def test_source_preflight_rejects_missing_candidate_restore_hash_or_release_scan(self):
-        source = data_plane_source_for_test(__file__, 'test_source_preflight_rejects_missing_candidate_restore_hash_or_release_scan')
+        source = read_native_source("data_plane.cpp")
         cases = (
             ("hash_file(candidate_path, command.size_bytes, actual_sha256)",
              "candidate restore no longer hashes the staged candidate"),
@@ -341,7 +340,7 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
                         broken_source, read_native_source(SHOT_STORE))
 
     def test_source_preflight_rejects_missing_activation_hash_or_backup_verifier(self):
-        source = data_plane_source_for_test(__file__, 'test_source_preflight_rejects_missing_activation_hash_or_backup_verifier')
+        source = read_native_source("data_plane.cpp")
         cases = (
             ("hash_file(candidate_path, candidate_bytes, candidate_digest)",
              "activation no longer revalidates the staged candidate"),
@@ -357,7 +356,7 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
                         broken_source, read_native_source(SHOT_STORE))
 
     def test_source_preflight_requires_backup_verification_before_journal_persist(self):
-        source = data_plane_source_for_test(__file__, 'test_source_preflight_requires_backup_verification_before_journal_persist')
+        source = read_native_source("data_plane.cpp")
         transaction_source = OTA_TRANSACTION.read_text(encoding="utf-8")
         broken_transaction = transaction_source.replace(
             "ops->verify_file(context, COFFEE_OTA_IMAGE_BACKUP, &next)",
@@ -371,7 +370,7 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
                 broken_transaction)
 
     def test_source_preflight_keeps_healthy_confirmation_off_backup_hash_path(self):
-        source = data_plane_source_for_test(__file__, 'test_source_preflight_keeps_healthy_confirmation_off_backup_hash_path')
+        source = read_native_source("data_plane.cpp")
         transaction_source = OTA_TRANSACTION.read_text(encoding="utf-8")
         broken_transaction = transaction_source.replace(
             "bool confirming_main =",
@@ -397,7 +396,7 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
                 broken_ops, read_native_source(SHOT_STORE))
 
     def test_source_preflight_requires_bounded_active_image_copy_frame(self):
-        source = data_plane_source_for_test(__file__, 'test_source_preflight_requires_bounded_active_image_copy_frame')
+        source = read_native_source("data_plane.cpp")
         broken_source = source.replace(
             "__attribute__((noinline))\nbool copy_active_main_to_backup(",
             "bool copy_active_main_to_backup(", 1)
@@ -581,7 +580,7 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
                          "wrapper plus shared helper frames stay in the query bound")
 
     def test_close_fit_isolated_frame_and_readback_chain_are_guarded(self):
-        source = data_plane_source_for_test(__file__, 'test_close_fit_isolated_frame_and_readback_chain_are_guarded')
+        source = read_native_source("data_plane.cpp")
         self.assertIn(
             "static void __attribute__((noinline)) temperature_fit_after_close(",
             source)

@@ -4,7 +4,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from tools.data_plane_test_source import data_plane_source_for_test
+from tools.native_source import read_native_source
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class OtaBatchTests(unittest.TestCase):
     def test_native_batch_ownership_and_durable_acknowledgements(self):
-        source = data_plane_source_for_test(__file__, 'test_native_batch_ownership_and_durable_acknowledgements')
+        source = read_native_source("data_plane.cpp")
         storage_yield_start = source.index(
             "constexpr uint32_t kStorageYieldIntervalBytes =")
         storage_yield_constant = source[storage_yield_start:

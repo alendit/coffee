@@ -4,7 +4,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from tools.data_plane_test_source import data_plane_source_for_test
+from tools.native_source import read_native_source
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,7 +27,7 @@ def extract_function(source, signature):
 
 class ActiveLogReadTests(unittest.TestCase):
     def test_sync_refresh_and_incremental_active_ranges(self):
-        source = data_plane_source_for_test(__file__, 'test_sync_refresh_and_incremental_active_ranges')
+        source = read_native_source("data_plane.cpp")
         signatures = (
             "bool is_resource_log_name(",
             "bool is_capture_log_name(",

@@ -4,7 +4,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from tools.data_plane_test_source import data_plane_source_for_test
+from tools.native_source import read_native_source
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,7 +27,7 @@ def extract_function(source, signature):
 
 class ResourceHistoryQueueTests(unittest.TestCase):
     def test_pool_is_small_psram_and_never_starts_another_worker(self):
-        source = data_plane_source_for_test(__file__, 'test_pool_is_small_psram_and_never_starts_another_worker')
+        source = read_native_source("data_plane.cpp")
         start = source.index("bool create_resource_history_queues()")
         end = source.index("\nvoid delete_resource_history_queues()", start)
         creation = source[start:end]
@@ -42,7 +42,7 @@ class ResourceHistoryQueueTests(unittest.TestCase):
         self.assertIn("xQueueSend(s_resource_ready_queue, &buffer, 0)", submit)
 
     def test_production_submit_pop_and_release_are_bounded(self):
-        source = data_plane_source_for_test(__file__, 'test_production_submit_pop_and_release_are_bounded')
+        source = read_native_source("data_plane.cpp")
         signatures = (
             "void resource_history_drop(",
             "ResourceHistoryBuffer *resource_history_pop()",

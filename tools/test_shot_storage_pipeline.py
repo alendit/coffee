@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 from tools.stage_sqlite import stage
-from tools.data_plane_test_source import data_plane_source_for_test
+from tools.native_source import read_native_source
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -217,7 +217,7 @@ int main() {
         compiler = shutil.which("c++") or shutil.which("clang++") or \
             shutil.which("g++")
         self.assertIsNotNone(compiler)
-        source = data_plane_source_for_test(__file__, 'test_real_telemetry_gicar_egress_edges_close_and_restart_shots')
+        source = read_native_source("data_plane.cpp")
         native_timer_helpers = extract(source,
             "static void telemetry_reset_native_shot_timer(",
             "static bool telemetry_machine_stop_observed(")
@@ -1046,7 +1046,7 @@ int main() {
         compiler = shutil.which("c++") or shutil.which("clang++") or \
             shutil.which("g++")
         self.assertIsNotNone(compiler)
-        source = data_plane_source_for_test(__file__, 'test_scale_input_handoff_and_loss_use_production_telemetry_owner')
+        source = read_native_source("data_plane.cpp")
         input_start = source.index("enum TelemetryInputKind : uint8_t {")
         input_end = source.index("\nQueueHandle_t s_telemetry_queue", input_start)
         input_types = source[input_start:input_end]
@@ -1586,7 +1586,7 @@ int main() {
         compiler = shutil.which("c++") or shutil.which("clang++") or \
             shutil.which("g++")
         self.assertIsNotNone(compiler)
-        source = data_plane_source_for_test(__file__, 'test_native_flow_settings_data_plane_admits_full_tuning')
+        source = read_native_source("data_plane.cpp")
         flow_api = extract(source,
             'extern "C" bool coffee_data_plane_pump_flow_configure(',
             '\nextern "C" bool coffee_data_plane_steam_water_ready(')
@@ -1697,7 +1697,7 @@ int main() {
         compiler = shutil.which("c++") or shutil.which("clang++") or \
             shutil.which("g++")
         self.assertIsNotNone(compiler)
-        source = data_plane_source_for_test(__file__, 'test_native_identity_change_clears_flow_state_before_startup_restore')
+        source = read_native_source("data_plane.cpp")
         set_identity = extract(source,
             'extern "C" void coffee_data_plane_set_identity(',
             '\nextern "C" void coffee_data_plane_capture(')
@@ -1796,7 +1796,7 @@ int main() {
         self.assertIsNotNone(compiler)
         self.assertIsNotNone(c_compiler)
         sqlite_dir = stage(SQLITE_STAGE)
-        source = data_plane_source_for_test(__file__, 'test_shot_queue_keeps_boundaries_and_history_after_reading_loss')
+        source = read_native_source("data_plane.cpp")
         self.assertIn("coffee_shot_json_recipe_page_bounded(&page", source)
         self.assertIn("coffee_shot_json_sample_page_bounded(&page", source)
         self.assertIn("kShotJobJsonBytes : COFFEE_LOG_PAGE_MAX", source)
@@ -5933,7 +5933,7 @@ int main() {
         compiler = shutil.which("c++") or shutil.which("clang++") or \
             shutil.which("g++")
         self.assertIsNotNone(compiler)
-        source = data_plane_source_for_test(__file__, 'test_stop_learning_pending_counts_queued_writes_and_queue_rollback')
+        source = read_native_source("data_plane.cpp")
         pending_status = extract(source,
             "void finish_stop_learning_request(",
             "void set_stop_learning_error(")

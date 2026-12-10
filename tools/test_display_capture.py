@@ -32,7 +32,7 @@ from tools.display_screenshot import (BYTE_COUNT, CAPTURE_PATH, HEIGHT, WIDTH,
                                       ScreenshotError, _metadata,
                                       export_screenshot)
 from tools.workspace_connection import WorkspaceConnection, WorkspaceConnectionError
-from tools.data_plane_test_source import data_plane_source_for_test
+from tools.native_source import read_native_source
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -80,8 +80,7 @@ class DisplayCaptureTests(unittest.TestCase):
         compiler = shutil.which("c++") or shutil.which("clang++") or \
             shutil.which("g++")
         self.assertIsNotNone(compiler)
-        source = data_plane_source_for_test(__file__,
-            "test_statistics_opcode_passes_the_native_display_admission_rule")
+        source = read_native_source("data_plane.cpp")
         def section(start, end):
             first = source.index(start)
             return source[first:source.index(end, first)]
@@ -259,7 +258,7 @@ int main() {
     def test_actual_display_loop_captures_asleep_and_unchanged_frames(self):
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
-        source = data_plane_source_for_test(__file__, 'test_actual_display_loop_captures_asleep_and_unchanged_frames')
+        source = read_native_source("data_plane.cpp")
         service_start = source.index("void display_capture_service(")
         service_end = source.index("\nbool display_ui_wake_take(", service_start)
         service_code = source[service_start:service_end]

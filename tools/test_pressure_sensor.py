@@ -8,7 +8,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from tools.data_plane_test_source import data_plane_source_for_test
+from tools.native_source import read_native_source
 
 
 NATIVE = ROOT / "firmware" / "native_transport"
@@ -18,7 +18,7 @@ DATA_PLANE = NATIVE / "data_plane.cpp"
 
 
 def verify_shared_porta_owner():
-    source = data_plane_source_for_test(__file__, 'verify_shared_porta_owner')
+    source = read_native_source("data_plane.cpp")
     pins = (NATIVE / "pump_strength_protocol.h").read_text(encoding="utf-8")
     assert source.count("i2c_new_master_bus(") == 1, \
         "pressure must not create an independent I2C master"

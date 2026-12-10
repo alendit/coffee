@@ -5,7 +5,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from tools.data_plane_test_source import data_plane_source_for_test
+from tools.native_source import read_native_source
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -67,7 +67,7 @@ def compile_and_run(test, name, source, extra_sources=()):
 
 class InternalRamBufferTests(unittest.TestCase):
     def test_job_payloads_are_psram_owned_copied_and_retired_outside_lock(self):
-        source = data_plane_source_for_test(__file__, 'test_job_payloads_are_psram_owned_copied_and_retired_outside_lock')
+        source = read_native_source("data_plane.cpp")
         functions = "\n\n".join((
             extract_function(source, "void set_job("),
             extract_function(source, "bool complete_job_payload("),
@@ -222,8 +222,7 @@ int main() {
         self.assertEqual(output, "")
 
     def test_brew_decision_scratch_has_separate_psram_startup_lifetime(self):
-        source = data_plane_source_for_test(
-            __file__, 'test_brew_decision_scratch_has_separate_psram_startup_lifetime')
+        source = read_native_source("data_plane.cpp")
         telemetry_type = extract_struct(source, "struct TelemetryState {")
         create = extract_function(source, "TelemetryState *create_telemetry_state()")
         destroy = extract_function(source, "void destroy_telemetry_state(")

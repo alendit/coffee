@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from tools.data_plane_test_source import data_plane_source_for_test
+from tools.native_source import read_native_source
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,7 +24,7 @@ class TargetMirrorNativeTests(unittest.TestCase):
         compiler = shutil.which("c++") or shutil.which("clang++") or \
             shutil.which("g++")
         self.assertIsNotNone(compiler)
-        source = data_plane_source_for_test(__file__, 'test_production_fallback_and_mirror_are_read_only_and_atomic')
+        source = read_native_source("data_plane.cpp")
         helpers = "\n".join((
             extract(source, "coffee_data_job_slot_t *new_job_locked(",
                     "uint32_t new_job("),
