@@ -1,34 +1,3 @@
-
-
-void feed_gicar_egress(TelemetryState *state, const uint8_t *bytes,
-                       size_t length, uint64_t at) {
-    const coffee_builtin_frame_descriptor_t *frame_descriptor =
-        coffee_builtin_frame_descriptor(COFFEE_BUILTIN_FRAME_GICAR_REPLY);
-    if (bytes == nullptr || length == 0 || frame_descriptor == nullptr) {
-        telemetry_gicar_egress_gap(state, at);
-        return;
-    }
-    const size_t frame_length = frame_descriptor->length;
-    for (size_t i = 0; i < length; ++i) {
-        const uint8_t byte = bytes[i];
-        if (state->gicar_egress_length == 0 &&
-            byte != frame_descriptor->header) {
-            telemetry_gicar_egress_gap(state, at);
-            continue;
-        }
-        state->gicar_egress_buffer[state->gicar_egress_length++] = byte;
-        if (state->gicar_egress_length < frame_length) continue;
-        if (!coffee_builtin_frame_validate(COFFEE_BUILTIN_FRAME_GICAR_REPLY,
-                state->gicar_egress_buffer, frame_length)) {
-            telemetry_gicar_egress_gap(state, at);
-            continue;
-        }
-        (void)telemetry_observe_gicar_egress(state,
-            state->gicar_egress_buffer, at);
-        state->gicar_egress_length = 0;
-    }
-}
-
 void process_gicar_egress_record(TelemetryState *state,
                                  const coffee_capture_record_t &record) {
     if (record.direction != COFFEE_DIR_GICAR_TO_LCC) return;
@@ -61,5 +30,11 @@ void process_gicar_egress_record(TelemetryState *state,
         telemetry_gicar_egress_gap(state, at);
         return;
     }
-    feed_gicar_egress(state, bytes, length, record.tx_fifo_enqueued_us);
+    for (size_t i = 0; i < length; ++i) {
+        const auto result = state->gicar_egress.push(bytes[i]);
+        if (result == GicarEgressParser::Gap)
+            telemetry_gicar_egress_gap(state, at);
+        else if (result == GicarEgressParser::Frame)
+            telemetry_observe_gicar_egress(state, state->gicar_egress.frame(), at);
+    }
 }

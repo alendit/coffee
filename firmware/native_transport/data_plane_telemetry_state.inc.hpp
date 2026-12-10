@@ -15,8 +15,7 @@ struct TelemetryState {
     uint8_t gicar_buffer[2U * COFFEE_BUILTIN_FRAME_GICAR_REPLY_LENGTH] = {};
     uint64_t gicar_times[2U * COFFEE_BUILTIN_FRAME_GICAR_REPLY_LENGTH] = {};
     size_t gicar_length = 0;
-    uint8_t gicar_egress_buffer[COFFEE_BUILTIN_FRAME_GICAR_REPLY_LENGTH] = {};
-    size_t gicar_egress_length = 0;
+    GicarEgressParser gicar_egress;
     uint8_t lcc_buffer[2U * COFFEE_BUILTIN_FRAME_LCC_COMMAND_LENGTH] = {};
     uint64_t lcc_times[2U * COFFEE_BUILTIN_FRAME_LCC_COMMAND_LENGTH] = {};
     size_t lcc_length = 0;

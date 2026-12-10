@@ -89,7 +89,7 @@ void telemetry_finish_cleaning(TelemetryState *state, uint64_t at) {
     telemetry_reset_native_shot_timer(state);
     state->brew_active = -1;
     state->gicar_length = 0;
-    state->gicar_egress_length = 0;
+    state->gicar_egress.reset();
     state->gicar_egress_gap_active = true;
     state->lcc_length = 0;
     state->brew_input.timer_state = COFFEE_MACHINE_TIMER_WARMING;

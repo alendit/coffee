@@ -15,9 +15,6 @@ void process_telemetry_record(TelemetryState *state,
             if (!coffee_stop_input_sequence_after(
                     record.sequence,
                     state->stop_input_capture_sequence_cutoff)) {
-                if (state->cleaning.active &&
-                    record.direction == COFFEE_DIR_LCC_TO_GICAR)
-                    telemetry_cleaning_lcc_gap(state);
                 return;
             }
             if (record.tx_fifo_enqueued_us == 0 ||

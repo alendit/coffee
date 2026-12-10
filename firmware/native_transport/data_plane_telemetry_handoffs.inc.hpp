@@ -38,7 +38,7 @@ void reset_machine_activity_after_gap(TelemetryState *state) {
     state->shot_recorder_last_us = 0;
     state->shot_display_temperature_c = NAN;
     state->shot_display_offset_c = NAN;
-    state->gicar_egress_length = 0;
+    state->gicar_egress.reset();
     state->gicar_egress_gap_active = true;
     telemetry_reset_cleaning_edges(state);
 }
@@ -65,7 +65,7 @@ bool telemetry_apply_drop_count(TelemetryState *state, uint32_t dropped,
     state->brew_input.valve = 0;
     reset_steam_mode_after_gap(state, now);
     state->gicar_length = 0;
-    state->gicar_egress_length = 0;
+    state->gicar_egress.reset();
     state->lcc_length = 0;
     telemetry_reset_native_shot_timer(state);
     state->brew_active = -1;

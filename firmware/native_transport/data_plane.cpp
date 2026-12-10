@@ -6,6 +6,7 @@
 #include "display_bindings.hpp"
 #include "ready_graph.h"
 #include "builtin_protocol.h"
+#include "gicar_egress_parser.hpp"
 #include "ota_display.h"
 #include "shot_recorder.h"
 #include "shot_sounds.h"

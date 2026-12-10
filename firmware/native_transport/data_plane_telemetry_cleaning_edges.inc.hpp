@@ -70,7 +70,7 @@ void telemetry_gicar_egress_gap(TelemetryState *state, uint64_t at) {
             COFFEE_SHOT_THERMAL_CLOSE_POWER_OR_TELEMETRY);
         state->gicar_egress_gap_active = true;
     }
-    state->gicar_egress_length = 0;
+    state->gicar_egress.reset();
     telemetry_reset_native_shot_timer(state);
     state->brew_active = -1;
     telemetry_reset_cleaning_edges(state);

@@ -243,9 +243,6 @@ int main() {
                            "bool parse_gicar(")
         stale_gap = extract(source, "bool begin_stale_gap(",
                             "void reset_machine_activity_after_gap(")
-        parser = extract(source, "bool parse_gicar(TelemetryState *state,",
-                         "void feed_gicar(")
-        feed = extract(source, "void feed_gicar(", "bool parse_lcc(")
         boundary = extract(source, "void telemetry_stop_input_boundary(",
                            "void telemetry_sync_stop_input_run(")
         sync_readiness = extract(source,
@@ -256,6 +253,7 @@ int main() {
         harness = r'''
 #include "shot_recorder.h"
 #include "builtin_protocol.h"
+#include "gicar_egress_parser.hpp"
 #include "data_plane.h"
 #include "brew_observations.hpp"
 #include "coffee_ble.h"
@@ -321,8 +319,7 @@ struct TelemetryState {
     uint8_t gicar_buffer[36];
     uint64_t gicar_times[36];
     size_t gicar_length;
-    uint8_t gicar_egress_buffer[18];
-    size_t gicar_egress_length;
+    GicarEgressParser gicar_egress;
     size_t lcc_length;
     uint64_t last_frame_us;
     uint64_t powered_at_us;
@@ -389,7 +386,11 @@ static void coffee_uart_startup_prime_cancel() { ++prime_cancels; }
 ''' + (cleaning_window + "\n" + native_timer_helpers +
     publish_shot_timer + "\n" +
     cleaning_reset + publish + steam_mode +
-    steam_button + parser + feed + sync_readiness + boundary) + r'''
+    steam_button) + r'''
+#include "data_plane_gicar_parser.inc.hpp"
+#include "data_plane_telemetry_cleaning_edges.inc.hpp"
+#include "data_plane_gicar_egress.inc.hpp"
+''' + sync_readiness + boundary + r'''
 static uint64_t current_now_us;
 static uint64_t now_us() { return current_now_us; }
 static void telemetry_mark_stop_input_gap(TelemetryState *, uint64_t) {}
@@ -1067,6 +1068,7 @@ int main() {
         witness = r'''
 #include "data_plane.h"
 #include "coffee_ble.h"
+#include "gicar_egress_parser.hpp"
 #include "shot_recorder.h"
 #include <assert.h>
 #include <stdint.h>
@@ -1121,7 +1123,7 @@ struct TelemetryState {
     uint64_t steam_mode_on_us;
     uint64_t steam_rearm_after_us;
     size_t gicar_length;
-    size_t gicar_egress_length;
+    GicarEgressParser gicar_egress;
     size_t lcc_length;
     float sensor_c;
     uint32_t heater_head;
@@ -1882,6 +1884,7 @@ int main() {
 #include "data_job_slot.h"
 #include "coffee_ble.h"
 #include "builtin_protocol.h"
+#include "gicar_egress_parser.hpp"
 #include "shot_recorder.h"
 #include "shot_store.h"
 #include "brew_pump_decision.hpp"
@@ -2150,8 +2153,7 @@ struct TelemetryState {
     uint8_t gicar_buffer[36];
     uint64_t gicar_times[36];
     size_t gicar_length;
-    uint8_t gicar_egress_buffer[18];
-    size_t gicar_egress_length;
+    GicarEgressParser gicar_egress;
     uint32_t gicar_bytes;
     uint32_t lcc_bytes;
     size_t lcc_length;
