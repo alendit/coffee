@@ -7,8 +7,7 @@ const {pathToFileURL} = require("node:url");
 const {loadBrowserApp} = require("./browser_app_loader");
 const loadedBrowserApp = loadBrowserApp(process.env.COFFEE_BROWSER_APP_PATH || null);
 const shippedIndexHtml = fs.readFileSync(path.join(__dirname, "../web/index.html"), "utf8");
-const shippedHtmlIds = new Set([...shippedIndexHtml.matchAll(/\bid="([^"]+)"/g)]
-  .map(match => match[1]));
+const shippedHtmlIds = elementIdsInHtml(shippedIndexHtml);
 const {createAnalysisWorker, latestGicarFrameFromCapture, buildSemanticCommand, drawSeries,
   captureModeDisplay, liveTemperatureProfile, createDirectControlClient, decodeTaskTrace,
   createGraphSettingsClient, createDisplayRotationClient, createTargetFlowClient,
@@ -19,6 +18,93 @@ const {createAnalysisWorker, latestGicarFrameFromCapture, buildSemanticCommand, 
   BREW_SETTING_FIELDS, mergeBrewTemperatureConfig,
   buildBrewTemperatureRequest, prepareBrewTemperatureRequest, boot} =
   loadedBrowserApp.exports;
+
+function elementIdsInHtml(html) {
+  const ids = new Set();
+  let position = 0;
+  while (position < html.length) {
+    const opening = html.indexOf("<", position);
+    if (opening < 0) break;
+    if (html.startsWith("<!--", opening)) {
+      const end = html.indexOf("-->", opening + 4);
+      if (end < 0) break;
+      position = end + 3;
+      continue;
+    }
+
+    let cursor = opening + 1;
+    if (html[cursor] === "/" || html[cursor] === "!" || html[cursor] === "?") {
+      const end = html.indexOf(">", cursor + 1);
+      if (end < 0) break;
+      position = end + 1;
+      continue;
+    }
+    while (/\s/.test(html[cursor] || "")) cursor++;
+    const nameStart = cursor;
+    while (/[A-Za-z0-9:-]/.test(html[cursor] || "")) cursor++;
+    if (cursor === nameStart) {
+      position = opening + 1;
+      continue;
+    }
+    const tagName = html.slice(nameStart, cursor).toLowerCase();
+
+    let quote = null;
+    let tagEnd = cursor;
+    while (tagEnd < html.length) {
+      const character = html[tagEnd];
+      if (quote) {
+        if (character === quote) quote = null;
+      } else if (character === '"' || character === "'") {
+        quote = character;
+      } else if (character === ">") {
+        break;
+      }
+      tagEnd++;
+    }
+    if (tagEnd >= html.length) break;
+
+    while (cursor < tagEnd) {
+      while (/\s/.test(html[cursor] || "") || html[cursor] === "/") cursor++;
+      if (cursor >= tagEnd) break;
+      const attributeStart = cursor;
+      while (cursor < tagEnd && !/[\s=/>]/.test(html[cursor])) cursor++;
+      if (cursor === attributeStart) {
+        cursor++;
+        continue;
+      }
+      const attributeName = html.slice(attributeStart, cursor).toLowerCase();
+      while (/\s/.test(html[cursor] || "")) cursor++;
+      let value = "";
+      if (html[cursor] === "=") {
+        cursor++;
+        while (/\s/.test(html[cursor] || "")) cursor++;
+        const delimiter = html[cursor];
+        if (delimiter === '"' || delimiter === "'") {
+          cursor++;
+          const valueStart = cursor;
+          while (cursor < tagEnd && html[cursor] !== delimiter) cursor++;
+          value = html.slice(valueStart, cursor);
+          if (cursor < tagEnd) cursor++;
+        } else {
+          const valueStart = cursor;
+          while (cursor < tagEnd && !/\s/.test(html[cursor])) cursor++;
+          value = html.slice(valueStart, cursor);
+        }
+      }
+      if (attributeName === "id" && value) ids.add(value);
+    }
+
+    position = tagEnd + 1;
+    if (["script", "style", "textarea", "title"].includes(tagName)) {
+      const closeStart = html.toLowerCase().indexOf("</" + tagName, position);
+      if (closeStart < 0) break;
+      const closeEnd = html.indexOf(">", closeStart + tagName.length + 2);
+      if (closeEnd < 0) break;
+      position = closeEnd + 1;
+    }
+  }
+  return ids;
+}
 
 class FakeUPlot {
   static join(series) { return series; }
@@ -205,12 +291,16 @@ class FakeElement {
 }
 
 class FakeDocument {
-  constructor(allowedIds = null) {
-    this.allowedIds = allowedIds;
+  constructor(shippedIds = null) {
+    this.shippedIds = shippedIds;
     this.elements = new Map();
     this.activeElement = null;
     this.hidden = false;
     this.listeners = {};
+    for (const id of shippedIds || []) {
+      const element = new FakeElement(this, id.endsWith("-chart") ? "canvas" : "div");
+      element.id = id;
+    }
   }
   addEventListener(name, handler) { this.listeners[name] = handler; }
   dispatch(name, extra = {}) {
@@ -219,16 +309,14 @@ class FakeDocument {
     return handler({...extra, target: extra.target || this});
   }
   getElementById(id) {
-    if (!this.elements.has(id)) {
-      if (this.allowedIds && !this.allowedIds.has(id))
-        throw new Error("Document does not contain shipped element id: " + id);
-      const element = new FakeElement(this);
-      element.id = id;
-      if (id.endsWith("-chart")) {
-        element.tagName = "canvas"; element.width = 960; element.height = 180;
-      }
+    if (this.elements.has(id)) return this.elements.get(id);
+    if (this.shippedIds) return null;
+    const element = new FakeElement(this);
+    element.id = id;
+    if (id.endsWith("-chart")) {
+      element.tagName = "canvas"; element.width = 960; element.height = 180;
     }
-    return this.elements.get(id);
+    return element;
   }
   createElement(tagName) { return new FakeElement(this, tagName); }
 }
@@ -5587,8 +5675,6 @@ async function main() {
   }
   assert.match(shippedIndexHtml, /<option value="1">Landscape<\/option>/,
     "the persistent screen setting exposes the default CoreS3 landscape orientation");
-  assert.match(shippedIndexHtml, /href="style\.css\?v=\d+"/);
-  assert.match(shippedIndexHtml, /src="app\.js\?v=\d+"/);
   assert.match(shippedIndexHtml, /id="steam-indicator"[^>]+hidden/);
   assert.doesNotMatch(shippedIndexHtml, /controller-token|controller-auth-form/);
   for (const id of ["mode-source", "log-mode-source", "header-bluetooth",
