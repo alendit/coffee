@@ -4,6 +4,7 @@ import ast
 import base64
 import hashlib
 import io
+import json
 import subprocess
 import sys
 import tempfile
@@ -862,6 +863,18 @@ class DashboardUpdateSourceTests(unittest.TestCase):
                 self.assertEqual(item['before'], hashlib.sha256(before).hexdigest())
                 self.assertEqual(item['after'], hashlib.sha256(after).hexdigest())
 
+    def test_destination_release_declares_python_activation(self):
+        files = [{"path": "controller/coffee_control.py"}]
+        for policy, deferred in (("live", False), ("restart", True)):
+            manifest = json.dumps({"dashboard_python_activation": policy}).encode()
+            with patch.object(update_dashboard, "source", return_value=manifest) as read:
+                self.assertEqual(update_dashboard.requires_deferred_python_activation(
+                    "old", "new", files), deferred)
+                read.assert_called_once_with("new", "firmware/runtime.json", missing_ok=True)
+        with patch.object(update_dashboard, "source", return_value=b'{"dashboard_python_activation":"typo"}'):
+            with self.assertRaisesRegex(ValueError, "unknown dashboard_python_activation"):
+                update_dashboard.requires_deferred_python_activation("old", "new", files)
+
     def test_output_stop_startup_state_migration_requires_deferred_activation(self):
         old_control = b"class ControlService:\n    def __init__(self):\n        pass\n"
         new_control = old_control + \
@@ -886,6 +899,8 @@ class DashboardUpdateSourceTests(unittest.TestCase):
         controller_files = [files[0]]
         browser_files = [files[1]]
         with patch.object(update_dashboard, "source", side_effect=source_for):
+            self.assertFalse(update_dashboard.requires_deferred_python_activation(
+                "after", "before", controller_files))
             self.assertTrue(update_dashboard.requires_deferred_python_activation(
                 "before", "after", controller_files))
             message = update_dashboard.python_activation_error(

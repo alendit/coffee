@@ -56,11 +56,8 @@ APP_SOURCE_COMPAT_FILES = (("web/app.js", "browser/app.js"),) + tuple(
 APP_SOURCE_COMPAT_PATHS = frozenset(remote for _, remote in APP_SOURCE_COMPAT_FILES)
 FILES += APP_SOURCE_COMPAT_FILES
 
-OUTPUT_STOP_STARTUP_STATE_MARKER = \
-    b"self._output_stop_persist_completion_pending = False"
-OUTPUT_STOP_RESTART_REQUIRED = (
-    "This codebase has startup-owned output-stop storage state; live Python "
-    "patching would attach methods to old service instances. Use --defer-python "
+PYTHON_RESTART_REQUIRED = (
+    "This release activates updated controller modules at restart. Use --defer-python "
     "to install the controller modules for restart while activating browser assets now.")
 
 
@@ -199,21 +196,31 @@ def verify_served_assets(base_url, files):
 
 
 def requires_deferred_python_activation(before, after, files=None):
-    """Require restart for controller Python changes once owner state is startup-bound."""
+    """Read the activation policy of the release being installed."""
     files = plan(before, after) if files is None else files
     has_controller_python = any(
         item["path"].startswith("controller/") and item["path"].endswith(".py")
         for item in files)
     if not has_controller_python:
         return False
-    return OUTPUT_STOP_STARTUP_STATE_MARKER in source(
+    manifest = source(after, "firmware/runtime.json", missing_ok=True)
+    if manifest is not None:
+        metadata = json.loads(manifest)
+        if "dashboard_python_activation" in metadata:
+            policy = metadata["dashboard_python_activation"]
+            if policy not in ("live", "restart"):
+                raise ValueError("unknown dashboard_python_activation: " + repr(policy))
+            return policy == "restart"
+    # Historical release trees predate the declaration. Preserve their updater's
+    # distinction even in a shallow clone without the migration commit.
+    return b"self._output_stop_persist_completion_pending = False" in source(
         after, "firmware/coffee_control.py")
 
 
 def python_activation_error(before, after, defer_python, files=None):
     if not defer_python and requires_deferred_python_activation(
             before, after, files):
-        return OUTPUT_STOP_RESTART_REQUIRED
+        return PYTHON_RESTART_REQUIRED
     return None
 
 
@@ -664,11 +671,9 @@ def main():
     if not files:
         print("No dashboard files differ.")
         return
-    deferred_python_required = requires_deferred_python_activation(
-        args.before, revision, files)
-    activation_error = python_activation_error(
-        args.before, revision, args.defer_python, files)
-    if args.apply and activation_error:
+    activation_error = python_activation_error(args.before, revision, False, files)
+    deferred_python_required = activation_error is not None
+    if args.apply and deferred_python_required and not args.defer_python:
         parser.error(activation_error)
     for local, remote in FILES:
         if remote.endswith('.py') and any(item['path'] == remote for item in files):

@@ -3,6 +3,7 @@
   "distribution": "M5Stack UIFlow MicroPython 2.5.3",
   "board": "M5STACK_CoreS3",
   "transport_revision": "coffee-uart-native-v5",
+  "dashboard_python_activation": "restart",
   "capture_schema_revision": 3,
   "build_revisions": {
     "uiflow": "50e440780492aa847378c7d3477ab912f7063bac",
