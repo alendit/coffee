@@ -18,12 +18,14 @@ try:
     from . import workspace_framework as framework_module
     from .workspace_framework import PublishedArea, WorkspaceFramework
     from .coffee_control import describe_limits as control_limits
+    from .workspace_recipes import build_recipe_shot_areas
 except ImportError:
     from source_catalog import workspace_controller_files
     import release_assets as _release_assets
     import workspace_framework as framework_module
     from workspace_framework import PublishedArea, WorkspaceFramework
     from coffee_control import describe_limits as control_limits
+    from workspace_recipes import build_recipe_shot_areas
 
 
 LIMITS = {
@@ -437,49 +439,6 @@ class Workspace:
             "Last-presented RGB screenshot and the live-editable native-owned composition.",
             operations=display_operations, examples=display_examples,
             constraints=display_constraints, source_refs=display_source_refs)
-        recipes = PublishedArea(
-            "recipes", "Shot recipes",
-            "Revisioned recipe snapshots used when a machine shot starts.",
-            operations={
-                "selected": {"signature": "()", "summary":
-                             "Read the prepared committed recipe selection.",
-                             "callable": self.native.recipe_selected},
-                "page": {"signature": "(offset=0, limit=8, include_archived=False)",
-                         "summary": "Queue a bounded recipe page read.",
-                         "callable": self.native.recipe_page},
-                "detail": {"signature": "(recipe_id, revision=0)",
-                           "summary": "Queue an exact or current recipe revision read.",
-                           "callable": self.native.recipe_detail},
-                "create": {"signature": "(recipe_id, name, coffee_kind, coffee_beans, coffee_weight_g, grind_number, grind_letter, target_time_s, target_output_g, target_temperature_c=None, pump_strength_percent=100, preinfusion_enabled=False, preinfusion_start_percent=30, preinfusion_target_pressure_mbar=3000, bloom_duration_s=5.0, pressurized_bloom_duration_s=0.0)",
-                           "summary": "Queue an ordinary recipe creation using caller-supplied identity.",
-                           "callable": self.native.recipe_create},
-                "revise": {"signature": "(recipe_id, expected_revision, name, coffee_kind, coffee_beans, coffee_weight_g, grind_number, grind_letter, target_time_s, target_output_g, target_temperature_c=None, pump_strength_percent=100, preinfusion_enabled=False, preinfusion_start_percent=30, preinfusion_target_pressure_mbar=3000, bloom_duration_s=5.0, pressurized_bloom_duration_s=0.0)",
-                           "summary": "Queue a compare-and-revise operation that preserves prior revisions.",
-                           "callable": self.native.recipe_revise},
-                "archive": {"signature": "(recipe_id, expected_revision)",
-                            "summary": "Queue an archive operation without deleting history.",
-                            "callable": self.native.recipe_archive},
-                "select": {"signature": "(recipe_id, revision)",
-                           "summary": "Queue a committed selection for future shot starts.",
-                           "callable": self.native.recipe_select},
-                "job": {"signature": "(job_id)", "summary":
-                        "Read a recipe operation receipt and decoded result.",
-                        "callable": self.native.shot_job},
-            },
-            examples=[
-                "workspace.area('recipes').selected()",
-                "job = workspace.area('recipes').create('espresso-a', 'Morning', 'espresso', 'House blend', 18, 9, 'E', 28, 36, 94, 100, True, 30, 3000, 5.0)",
-                "workspace.area('recipes').job(job['job_id'])"],
-            constraints=[
-                "Recipe pages contain at most eight entries and every mutation returns an asynchronous job id.",
-                "Ordinary recipes require all requested fields; Sette number is 1..31 and letter is A..I.",
-                "Pump strength is an integer percent from 0 to 100; older recipes default to 100.",
-                "Optional preinfusion is disabled by default. Its start pump target is 1..100%, target pressure 100..11000 mbar, and bloom duration 0.1..30.0 s; target_time_s is measured from normal brew start when enabled.",
-                "The Unspecified recipe retains unknown fields as null; recipe revisions remain immutable."],
-            source_refs=["workspace.py", "native_transport.py",
-                         "native_transport_core.py",
-                         "native_transport_recipes.py",
-                         "connection_routes_machine.py"])
         pump = PublishedArea(
             "pump", "Shot pump strength",
             "A 100% idle target, recipe strength during a shot, optional manual overrides, and target-flow control.",
@@ -532,59 +491,7 @@ class Workspace:
                          "coffee_control_output_stop.py",
                          "coffee_control_pump_flow.py",
                          "connection_routes_control.py"])
-        shots = PublishedArea(
-            "shots", "Shot recordings",
-            "Durable machine shots with separate bounded machine-sample, scale-event and pressure-event pages.",
-            operations={
-                "page": {"signature": "(offset=0, limit=8)",
-                         "summary": "Queue a bounded shot list page.",
-                         "callable": self.native.shot_page},
-                "detail": {"signature": "(shot_id)", "summary":
-                           "Queue shot metadata with its captured recipe revision.",
-                           "callable": self.native.shot_detail},
-                "samples": {"signature": "(shot_id, offset=0, limit=16)",
-                            "summary": "Queue one bounded machine-sample page, including the requested pump target at sample close when it is known.",
-                            "callable": self.native.shot_samples},
-                "scale_events": {"signature": "(shot_id, offset=0, limit=16)",
-                                 "summary": "Queue one bounded scale sample and quality-event page.",
-                                 "callable": self.native.shot_scale_events},
-                "pressure_events": {"signature": "(shot_id, offset=0, limit=16)",
-                                    "summary": "Queue one bounded pressure sample and quality-event page for this machine interval.",
-                                    "callable": getattr(self.native,
-                                        "shot_pressure_events", None)},
-                "flow_debug_page": {"signature": "(shot_id, offset=0, limit=4)",
-                                     "summary": "Read one bounded page of optional shot-linked controller diagnostics.",
-                                     "callable": getattr(self.native,
-                                         "shot_flow_debug_page", None)},
-                "job": {"signature": "(job_id)", "summary":
-                        "Read a shot query receipt and decoded result.",
-                        "callable": self.native.shot_job},
-                "health": {"signature": "()", "summary":
-                           "Read recording-store readiness and bounded machine, scale and pressure queue depth, high-water and loss counters.",
-                           "callable": self.native.shot_health},
-                "live_summary": {"signature": "()", "summary":
-                            "Read the native live shot/tail phase, machine and cup onset times, and latest eligible scale delta without querying SQLite.",
-                            "callable": self.native.shot_live_summary},
-            },
-            examples=[
-                "job = workspace.area('shots').page(0, 8)",
-                "workspace.area('shots').job(job['job_id'])",
-                "workspace.area('shots').samples(shot_id, 0, 16)",
-                "workspace.area('shots').scale_events(shot_id, 0, 16)",
-                "workspace.area('shots').pressure_events(shot_id, 0, 16)",
-                "workspace.area('shots').live_summary()"],
-            constraints=[
-                "Pages contain at most eight shots or sixteen machine samples, scale events or pressure events.",
-                "Each sample represents five qualified machine cycles; heat is the observed FIFO-admitted request percentage, not heater power.",
-                "pump_strength_percent is the requested target at sample emission, not a device readback; legacy or unmatched samples remain null.",
-                "Scale events retain native receive timestamps, connection generation and sequence; scale quality stays separate from machine quality.",
-                "Pressure events retain monotonic receive time, raw ADC evidence, calibration version and pressure quality; old shots have no pressure rows.",
-                "Unknown scale timing or yield remains null; interrupted or incomplete machine status is preserved."],
-            source_refs=["workspace.py", "native_transport.py",
-                         "native_transport_core.py",
-                         "native_transport_recipes.py",
-                         "connection_shots.py",
-                         "connection_routes_shots.py"])
+        recipes, shots = build_recipe_shot_areas(self.native)
         areas = [machine, configuration, health, logs, commands, display,
                  recipes, pump, shots]
         pressure_status = getattr(self.native, "pressure_status", None)
@@ -606,8 +513,7 @@ class Workspace:
                     "Calibration v1 is nominal and uncommissioned; invalid or stale readings remain unavailable and are not clamped."],
                 source_refs=["workspace.py", "native_transport.py",
                              "native_transport_core.py",
-                             "native_transport_recipes.py",
-                             "native_transport/pressure_sensor.h"])
+                             "native_transport_recipes.py"])
             areas.append(pressure)
         scale_service = getattr(self, "scale_service", None)
         if scale_service is not None:

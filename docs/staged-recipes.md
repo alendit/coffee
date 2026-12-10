@@ -40,6 +40,43 @@ Ramps use the first four axes. Exit rules use `axis`, `op` (`gte`, `lte`, `gt`, 
 
 Estimated inlet volume integrates the calibrated pump-water mass flow using approximately 1 g of water per mL. It excludes periods without a usable sample and is shown separately from the scale's cup weight and cup flow. It is an estimate of water delivered to the brew path. Stage traces label time requests as cup g/s and `water_flow` requests as estimated inlet mL/s. A stage temperature requests the Victoria brew temperature reference when the existing heat owner is enabled. The stored heat setting and control arbitration still apply. If the controller only observes a stock shot while a staged recipe is selected, it records that shot as Unspecified. The staged recipe remains selected for the next native brew request.
 
+## Script-authored profiles
+
+The public `recipes.profile_save` operation lets a workspace script build a profile with ordinary Python, then submit it through the same compiler and native storage path as other staged recipes. Revision `0` creates a recipe; a positive revision compare-and-revises that exact version. Saving queues a job and leaves the current selection unchanged. After the job commits, select its returned revision for a future shot. Native code owns and runs the compiled plan after the script returns, so a later script edit cannot change an active shot; the native machine owner still handles manual stop.
+
+This example enters a pump-off bloom when measured pressure reaches 3 bar, then continues extraction after four seconds:
+
+```python
+def pressure_bloom(pressure_bar=3.0, bloom_s=4.0):
+    return {
+        "origin": "workspace-script",
+        "definition": {
+            "version": 1,
+            "finish": [],
+            "stages": [
+                {"name": "Pressure acquisition",
+                 "pump": {"target": "pressure", "end": pressure_bar},
+                 "exits": [{"axis": "pressure", "op": "gte",
+                            "value": pressure_bar, "action": "advance"}]},
+                {"name": "Bloom", "pump": {"target": "off", "end": 0},
+                 "exits": [{"axis": "stage_time", "op": "gte",
+                            "value": bloom_s, "action": "advance"}]},
+                {"name": "Extraction", "pump": {"target": "drive", "end": 55},
+                 "exits": [{"axis": "stage_time", "op": "gte",
+                            "value": 20, "action": "finish"}]},
+            ],
+        },
+    }
+
+recipes = workspace.area("recipes")
+save_job = recipes.profile_save(
+    "pressure-bloom", 0, "Pressure bloom", 18, 36, 25, 94,
+    pressure_bloom())
+save_job
+```
+
+Poll `recipes.job(save_job["job_id"])` until the save finishes, then select the committed recipe ID and revision. Use the same function with a positive expected revision to edit an existing recipe while preserving its prior revision.
+
 ## Adaptations
 
 Use `origin` and `original` to retain the imported format and exact source text. `adaptations` contains `message`, `accepted`, and an optional zero-based `stage`. Permanent limitations use `draft_reasons`. A draft can retain a partial definition while the source is reviewed. A named sensor or separately selectable water path needs an explicit interpretation with an accepted substitution, or remains a draft. The controller supports only the Victoria brew temperature reference and the normal brew valve path. The Gaggiuino Blooming reference uses a calibrated stage-water estimate for its fill exit and a five-second quadratic ease-out for its 0–2 mL/s ramp.

@@ -504,6 +504,58 @@ static void check_pressurized_bloom() {
            legacy.owner.candidate.desired_percent == 75);
 }
 
+static void check_script_pilot(const coffee_profile_program_t &program) {
+    assert(program.stage_count == 3);
+    assert(program.stages[0].pump == COFFEE_PROFILE_PUMP_PRESSURE &&
+           program.stages[0].end == 3.0f &&
+           program.stages[0].exit_count == 1 &&
+           program.stages[0].exits[0].axis == COFFEE_PROFILE_PRESSURE &&
+           program.stages[0].exits[0].action == COFFEE_PROFILE_ADVANCE);
+    assert(program.stages[1].pump == COFFEE_PROFILE_PUMP_OFF &&
+           program.stages[1].exit_count == 1 &&
+           program.stages[1].exits[0].axis == COFFEE_PROFILE_STAGE_TIME &&
+           program.stages[1].exits[0].action == COFFEE_PROFILE_ADVANCE &&
+           program.stages[1].exits[0].value == 4.0f);
+    assert(program.stages[2].pump == COFFEE_PROFILE_PUMP_DRIVE &&
+           program.stages[2].end == 55.0f);
+
+    Shot shot(program);
+    auto reading = shot.step(0, 2000);
+    assert(reading.status.profile_stage == 0 &&
+           reading.status.profile_pump == COFFEE_PROFILE_PUMP_PRESSURE &&
+           reading.status.profile_target == 3.0f);
+    reading = shot.step(500000, 2900);
+    assert(reading.status.profile_stage == 0);
+    reading = shot.step(1000000, 3000);
+    assert(reading.status.profile_stage == 1 &&
+           reading.status.profile_pump == COFFEE_PROFILE_PUMP_OFF &&
+           reading.status.profile_target == 0.0f &&
+           shot.owner.candidate.desired_percent == 0);
+    reading = shot.step(4999999, 500);
+    assert(reading.status.profile_stage == 1);
+    reading = shot.step(5000000, 500);
+    assert(reading.status.profile_stage == 2 &&
+           reading.status.profile_pump == COFFEE_PROFILE_PUMP_DRIVE &&
+           reading.status.profile_target == 55.0f);
+
+    Shot stopped_bloom(program);
+    stopped_bloom.step(0, 2000);
+    stopped_bloom.step(1000000, 3000);
+    reading = stopped_bloom.step(4999999, 500);
+    assert(reading.status.profile_stage == 1);
+    stopped_bloom.input.input.brew_button = 1;
+    stopped_bloom.input.input.brew_rise_rx_us =
+        stopped_bloom.input.shot_live.start_monotonic_us + 5000000ULL;
+    stopped_bloom.step(5000000, 500);
+    assert(stopped_bloom.owner.profile_candidate.stage == 1 &&
+           stopped_bloom.owner.candidate.desired_percent == 0);
+
+    stopped_bloom.input.shot_live.phase = COFFEE_SHOT_LIVE_TAIL;
+    stopped_bloom.input.pump_measurements.machine_stop_observed = 1;
+    const auto stopped = stopped_bloom.step(5100000, 500);
+    assert(stopped.shot_ended && !stopped_bloom.owner.candidate.shot_active);
+}
+
 static coffee_profile_program_t read_program(const char *path) {
     FILE *input = fopen(path, "rb");
     assert(input);
@@ -515,6 +567,10 @@ static coffee_profile_program_t read_program(const char *path) {
 }
 
 int main(int argc, const char **argv) {
+    if (argc == 3 && strcmp(argv[1], "--script-pilot") == 0) {
+        check_script_pilot(read_program(argv[2]));
+        return 0;
+    }
     assert(argc == 5);
     check_blooming(read_program(argv[1]));
     check_gagne(read_program(argv[2]));

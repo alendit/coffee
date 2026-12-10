@@ -37,7 +37,6 @@ _RELEASE_ONLY = (
     "ota_upload.py",
     "release_assets.py",
     "release_cache.py",
-    "recipe_profiles.py",
     "resource_history.py",
     "runtime.json",
     "task_view.py",
@@ -49,9 +48,11 @@ _WORKSPACE_ONLY = (
     "brew_temperature_display.py",
     "brew_temperature_ui.py",
     "lcc_protocol.py",
+    "recipe_profiles.py",
     "scale_service.py",
     "workspace.py",
     "workspace_framework.py",
+    "workspace_recipes.py",
 )
 
 _DASHBOARD_ONLY = (

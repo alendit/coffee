@@ -7,9 +7,71 @@ import unittest
 from unittest import mock
 
 from firmware import workspace as workspace_module
+from firmware.workspace_framework import MAX_SOURCE_BYTES, MAX_SOURCE_SLICE
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class SourceNative:
+    def __getattr__(self, _name):
+        return lambda *args, **kwargs: {}
 
 
 class WorkspaceOtaSourceTests(unittest.TestCase):
+    def test_published_area_sources_are_registered_and_bounded(self):
+        instance = workspace_module.Workspace.__new__(
+            workspace_module.Workspace)
+        instance.workspace_id = "controller"
+        instance.runtime_id = "runtime-source-check"
+        instance.profile_revision = "c" * 64
+        instance.profile = {}
+        instance.native = SourceNative()
+        instance.display_ui = None
+        instance.control_service = None
+        instance.machine_data = None
+        instance.brew_temperature = None
+        instance.brew_temperature_ui = None
+        instance.scale_service = None
+        instance.preferences = None
+
+        with mock.patch.object(workspace_module._release_assets, "available",
+                               return_value=False):
+            framework = instance._build_framework()
+            registered = set(framework.describe("source_refs"))
+            advertised = set()
+            area_names = {item["id"] for item in framework.areas()}
+            for area_name in area_names:
+                advertised.update(framework.area(area_name).describe(
+                    "source_refs"))
+
+            self.assertTrue(advertised.issubset(registered))
+            self.assertIn("pressure", area_names)
+            self.assertNotIn("scale", area_names)
+            self.assertNotIn("control", area_names)
+            self.assertEqual(framework.describe("identity"), {
+                "workspace_id": "controller",
+                "runtime_id": "runtime-source-check",
+                "source_revision": "c" * 64})
+
+            for reference in sorted(registered):
+                raw = (ROOT / "firmware" / reference).read_bytes()
+                self.assertLessEqual(len(raw), MAX_SOURCE_BYTES, reference)
+                decoded = raw.decode("utf-8")
+                offset = 0
+                pieces = []
+                while True:
+                    page = framework.source(reference, offset,
+                                            MAX_SOURCE_SLICE)
+                    pieces.append(page["text"])
+                    self.assertEqual(page["offset"], offset)
+                    self.assertLessEqual(len(page["text"]), MAX_SOURCE_SLICE)
+                    if not page["has_more"]:
+                        break
+                    self.assertGreater(page["next_offset"], offset)
+                    offset = page["next_offset"]
+                self.assertEqual("".join(pieces), decoded, reference)
+
     def test_source_slices_read_connection_and_transport_from_development_path(self):
         with tempfile.TemporaryDirectory() as temporary:
             controller = Path(temporary) / "controller"
