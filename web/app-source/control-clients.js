@@ -247,7 +247,8 @@
     let dirty = false, failed = false, message = "";
     let calibrationStarting = false;
     let modelRefreshNeeded = false;
-    let sequence = 0;
+    let sequence = 0, writeSequence = 0, activeWrite = null, readSequence = 0;
+    let runtimeEpoch = 0;
 
     function reconcile(value) {
       const previous = snapshot;
@@ -256,6 +257,11 @@
         Array.isArray(value.settings.pressure_curve_mbar);
       const runtimeChanged = previous && value &&
         previous.runtime_id !== value.runtime_id;
+      if (runtimeChanged) {
+        runtimeEpoch++;
+        readSequence++;
+        reading = false;
+      }
       const modelChanged = previous && value &&
         (previous.flow_model_revision !== value.flow_model_revision ||
          previous.calibration?.state === "running" &&
@@ -274,8 +280,12 @@
       snapshot = value;
       if (!pending || !value || typeof value !== "object") return;
       if (pending.runtime_id !== value.runtime_id) {
-        pending.reconciliationBlocked = true;
-        message = "Controller restarted. Check restored flow settings; the request will not be resent.";
+        pending = null;
+        dirty = false;
+        failed = true;
+        activeWrite = null;
+        busy = false;
+        message = "Target-flow outcome is unknown on the previous controller runtime. The request was not resent; review current settings before editing.";
         return;
       }
       const receipt = Array.isArray(value.requests) ? value.requests.find(item =>
@@ -323,18 +333,21 @@
 
     async function refresh() {
       if (busy || reading) return;
+      const readId = ++readSequence;
+      const startedAtEpoch = runtimeEpoch;
       reading = true;
       try {
         const response = await api("/v1/auto-flow");
+        if (readId !== readSequence || startedAtEpoch !== runtimeEpoch) return;
         reconcile(response.value);
         if (!pending && !dirty && !failed) message = "";
       } catch (error) {
-        if (!pending) {
+        if (readId === readSequence && startedAtEpoch === runtimeEpoch && !pending) {
           failed = true;
           message = error.message;
         }
       } finally {
-        reading = false;
+        if (readId === readSequence) reading = false;
       }
     }
 
@@ -351,6 +364,7 @@
           !["flow", "pressure"].includes(kind) ||
           modelRefreshNeeded ||
           snapshot.calibration?.state === "running") return false;
+      const startedAtEpoch = runtimeEpoch;
       const request = {runtime_id: snapshot.runtime_id, client_id: clientId,
         request_id: "cal-" + now().toString(36) + "-" +
           (++sequence).toString(36), kind};
@@ -358,9 +372,11 @@
       try {
         const response = await api("/v1/auto-flow/calibration", {
           method: "POST", body: JSON.stringify(request)});
+        if (startedAtEpoch !== runtimeEpoch) return false;
         reconcile(response.value);
         return true;
       } catch (error) {
+        if (startedAtEpoch !== runtimeEpoch) return false;
         failed = true;
         message = error.message;
         return false;
@@ -381,6 +397,8 @@
       const request = {runtime_id: snapshot.runtime_id, client_id: clientId,
         request_id: requestId, expected_revision: snapshot.revision,
         settings: {...settings}};
+      const writeId = ++writeSequence;
+      activeWrite = writeId;
       pending = {...request};
       busy = true;
       failed = false;
@@ -389,10 +407,13 @@
       try {
         const response = await api("/v1/auto-flow", {method: "POST",
           body: JSON.stringify(request)});
+        if (activeWrite !== writeId) return false;
         reconcile(response.value);
+        if (activeWrite !== writeId) return false;
         shouldReconcile = pending !== null;
         return true;
       } catch (error) {
+        if (activeWrite !== writeId) return false;
         const definitelyNotApplied =
           (error.status >= 400 && error.status < 500) ||
           ["service_busy", "control_worker_unavailable",
@@ -410,8 +431,11 @@
         }
         return false;
       } finally {
-        busy = false;
-        if (shouldReconcile) await refresh();
+        if (activeWrite === writeId) {
+          activeWrite = null;
+          busy = false;
+          if (shouldReconcile) await refresh();
+        }
       }
     }
 

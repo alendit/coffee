@@ -3,6 +3,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const {pathToFileURL} = require("node:url");
 const {loadBrowserApp} = require("./browser_app_loader");
 const loadedBrowserApp = loadBrowserApp(process.env.COFFEE_BROWSER_APP_PATH || null);
 const appSource = process.env.COFFEE_BROWSER_APP_PATH ?
@@ -745,6 +746,222 @@ async function testTargetFlowLoadsCalibrationAfterCompactStartupPolls() {
   assert.equal(client.needsModelRefresh(), false,
     "explicit empty tables from the controller are a known uncalibrated model");
   assert.equal(reads, 2);
+}
+
+async function testTargetFlowRetiresPreviousRuntimeWrite() {
+  const settings = {enabled: true, delay_ms: 1000, drive_exponent: 1,
+    pressure_coefficient_per_bar: 0.1, delay_learning_rate: 0.1,
+    log_flow_observation_noise_sd: 0.1, learning_window_shots: 10,
+    max_pressure_mbar: 9000, handoff_pressure_mbar: 4000,
+    flow_curve_cg_s: [], pressure_curve_mbar: []};
+  const frame = (runtime_id, revision, value = settings) => ({available: true,
+    runtime_id, revision, flow_model_revision: 1, settings: {...value}, requests: []});
+  let current = frame("boot-B", 12);
+  const posts = [];
+  let resolveOldWrite;
+  const api = async (route, options) => {
+    assert.equal(route, "/v1/auto-flow");
+    assert.ok(options, "only the explicit settings updates should be sent");
+    const request = JSON.parse(options.body);
+    posts.push(request);
+    if (request.runtime_id === "boot-A")
+      return new Promise(resolve => { resolveOldWrite = resolve; });
+    current = frame("boot-B", 13, request.settings);
+    current.requests = [{request_id: request.request_id,
+      client_id: request.client_id, state: "saved"}];
+    return {value: current};
+  };
+  const client = createTargetFlowClient(api, "browser", () => 10);
+  client.observe(frame("boot-A", 4));
+  const oldWrite = client.apply({...settings, enabled: false});
+  assert.equal(posts.length, 1);
+  assert.equal(client.state().busy, true);
+
+  client.observe(frame("boot-B", 12));
+  assert.equal(client.state().pending, null,
+    "a request from the previous runtime is retired as unknown");
+  assert.equal(client.state().busy, false,
+    "a restarted controller releases the old in-flight write gate");
+  assert.equal(client.state().dirty, false,
+    "the renderer can load the current runtime settings");
+  assert.match(client.state().message, /outcome is unknown/i);
+  assert.equal(client.needsReconcile(), false,
+    "the old receipt is no longer polled");
+
+  const nextSettings = {...current.settings, delay_ms: 1500};
+  assert.equal(await client.apply(nextSettings), true,
+    "an explicit new edit can save against the current runtime");
+  assert.equal(posts.length, 2);
+  assert.equal(posts[1].runtime_id, "boot-B");
+  assert.equal(posts[1].expected_revision, 12);
+  assert.equal(posts[1].settings.delay_ms, 1500);
+  assert.notEqual(posts[1].request_id, posts[0].request_id);
+
+  resolveOldWrite({value: {...frame("boot-A", 5, posts[0].settings),
+    requests: [{request_id: posts[0].request_id,
+      client_id: posts[0].client_id, state: "saved"}]}});
+  assert.equal(await oldWrite, false,
+    "a late reply cannot reclaim the retired write");
+  assert.equal(client.state().snapshot.runtime_id, "boot-B");
+  assert.equal(client.state().snapshot.revision, 13);
+  assert.equal(client.state().snapshot.settings.delay_ms, 1500);
+  assert.equal(client.state().pending, null);
+  assert.equal(client.needsReconcile(), false);
+  console.log("PASS target-flow restart retires old write and uses current revision");
+}
+
+async function testRecipeDraftRestartAndConnectionFence() {
+  const {createRecipeLibrary} = await import(pathToFileURL(path.resolve(__dirname,
+    "../web/app-source/recipe-library.js")).href);
+  const recipe = {id: "recipe-a", revision: 5, name: "Pinoro",
+    coffee_kind: "espresso", coffee_beans: "House", coffee_weight_g: 18,
+    grind_number: 9, grind_letter: "E", target_time_s: 30,
+    target_output_g: 40, target_temperature_c: 94,
+    pump_strength_percent: 70, preinfusion_enabled: false,
+    preinfusion_start_percent: 30,
+    preinfusion_target_pressure_mbar: 3000, bloom_duration_s: 5,
+    pressurized_bloom_duration_s: 0, is_unspecified: false};
+
+  function makeHarness(controller, onPost = async () => {}) {
+    const document = new FakeDocument();
+    const records = new Map();
+    const jobs = new Map();
+    let nextJob = 1;
+    const posts = [];
+    const api = async (path, options) => {
+      const url = new URL(path, "http://controller");
+      const runtimeId = url.searchParams.get("runtime_id");
+      if (options?.method === "POST") {
+        const body = JSON.parse(options.body);
+        posts.push(body);
+        return onPost(body, {jobs, records, nextJob: () => nextJob++});
+      }
+      const jobMatch = /^\/v1\/recipes\/jobs\/(\d+)$/.exec(url.pathname);
+      if (jobMatch) {
+        const job = Number(jobMatch[1]);
+        return {value: jobs.get(job) || {state: "failed", error: "missing job"}};
+      }
+      if (url.pathname === "/v1/recipes" && url.searchParams.has("offset")) {
+        const id = nextJob++;
+        jobs.set(id, {state: "completed", value: {items: records.get(runtimeId) || [], eof: true}});
+        return {value: {job_id: id}};
+      }
+      if (url.pathname === "/v1/recipes" && url.searchParams.get("selected") === "1") {
+        return {value: {recipe: (records.get(runtimeId) || [])[0] || null}};
+      }
+      if (url.pathname === "/v1/recipes" && url.searchParams.has("recipe_id")) {
+        const id = url.searchParams.get("recipe_id");
+        const revision = Number(url.searchParams.get("revision"));
+        const detail = (records.get(runtimeId) || []).find(item =>
+          item.id === id && item.revision === revision);
+        if (!detail) {
+          const error = new Error("Recipe revision was not found.");
+          error.status = 404;
+          throw error;
+        }
+        const jobId = nextJob++;
+        jobs.set(jobId, {state: "completed", value: detail});
+        return {value: {job_id: jobId}};
+      }
+      throw new Error("Unexpected recipe request: " + path);
+    };
+    const byId = id => document.getElementById(id);
+    const library = createRecipeLibrary({api, byId, controller,
+      delay: async () => {}, document, sendTaskAction: async () => {}});
+    return {api, byId, controller, document, jobs, library, posts, records};
+  }
+
+  async function startNewDraft(harness, name) {
+    await harness.library.enter();
+    harness.byId("recipe-new").dispatch("click");
+    harness.byId("recipe-new-victoria").dispatch("click");
+    harness.byId("recipe-name").value = name;
+    harness.byId("recipe-beans").value = "House";
+    harness.byId("recipe-dose").value = "18";
+  }
+
+  const controller = {connected: true, state: {runtime_id: "boot-A"},
+    connection: {url: "http://machine-a"}};
+  const successful = makeHarness(controller, async (body, context) => {
+    const id = body.recipe_id;
+    const revision = (body.expected_revision || 0) + 1;
+    const detail = {...body, id, revision, is_unspecified: false,
+      profile_kind: "native"};
+    delete detail.runtime_id;
+    delete detail.action;
+    delete detail.expected_revision;
+    context.records.set(body.runtime_id, [detail]);
+    const jobId = context.nextJob();
+    context.jobs.set(jobId, {state: "completed", value: null});
+    return {value: {job_id: jobId}};
+  });
+  await startNewDraft(successful, "Never submitted");
+  controller.state.runtime_id = "boot-B";
+  await successful.library.enter();
+  assert.equal(successful.byId("recipe-save").disabled, false,
+    "an unsent draft remains editable across a restart at the same controller URL");
+  await successful.byId("task-recipe-form").dispatch("submit");
+  assert.equal(successful.posts.length, 1,
+    successful.byId("recipe-action-status").textContent);
+  assert.equal(successful.posts[0].runtime_id, "boot-B",
+    "the first submission binds to the current runtime");
+  assert.equal(successful.posts[0].action, "create");
+
+  const uncertainController = {connected: true, state: {runtime_id: "boot-A"},
+    connection: {url: "http://machine-a"}};
+  const uncertain = makeHarness(uncertainController, async (_body) => {
+    throw new Error("lost response");
+  });
+  await startNewDraft(uncertain, "Submitted once");
+  await uncertain.byId("task-recipe-form").dispatch("submit");
+  assert.equal(uncertain.posts.length, 1);
+  uncertainController.state.runtime_id = "boot-B";
+  await uncertain.library.enter();
+  assert.equal(uncertain.byId("recipe-save").disabled, true,
+    "an uncertain submitted job remains pinned to its original runtime");
+  await uncertain.byId("task-recipe-form").dispatch("submit");
+  assert.equal(uncertain.posts.length, 1,
+    "a previous-runtime job is never resubmitted to the restarted controller");
+  assert.match(uncertain.byId("recipe-action-status").textContent,
+    /previous controller runtime/i);
+
+  const switchingController = {connected: true, state: {runtime_id: "boot-A"},
+    connection: {url: "http://machine-a"}};
+  const switching = makeHarness(switchingController);
+  await startNewDraft(switching, "Machine choice");
+  switchingController.connection.url = "http://machine-b";
+  switchingController.state.runtime_id = "boot-C";
+  await switching.library.enter();
+  assert.equal(switching.byId("recipe-save").disabled, true,
+    "an unsent draft does not follow an explicit machine switch");
+  await switching.byId("task-recipe-form").dispatch("submit");
+  assert.equal(switching.posts.length, 0);
+  assert.match(switching.byId("recipe-action-status").textContent,
+    /selected controller changed/i);
+
+  const editedController = {connected: true, state: {runtime_id: "boot-A"},
+    connection: {url: "http://machine-a"}};
+  const edited = makeHarness(editedController, async (_body) => {
+    const error = new Error("Persisted recipe revision changed.");
+    error.status = 409;
+    error.code = "recipe_revision_conflict";
+    throw error;
+  });
+  edited.records.set("boot-A", [recipe]);
+  edited.records.set("boot-B", [{...recipe, revision: 6, name: "Changed elsewhere"}]);
+  await edited.library.enter();
+  edited.byId("recipe-edit").dispatch("click");
+  edited.byId("recipe-name").value = "Local edit";
+  editedController.state.runtime_id = "boot-B";
+  await edited.library.enter();
+  assert.equal(edited.byId("recipe-save").disabled, false);
+  await edited.byId("task-recipe-form").dispatch("submit");
+  assert.equal(edited.posts.length, 1);
+  assert.equal(edited.posts[0].runtime_id, "boot-B");
+  assert.equal(edited.posts[0].action, "revise");
+  assert.equal(edited.posts[0].expected_revision, 5,
+    "the restarted save keeps the persisted revision CAS from the edited recipe");
+  console.log("PASS recipe drafts survive same-controller restart, preserve job identity and CAS");
 }
 
 async function testDisplayRotationClientReconcilesAndRetriesSameRequest() {
@@ -4704,6 +4921,8 @@ async function main() {
   testColumnRecordingExpansion();
   await testGraphSettingsClientCoalescesAndUsesControllerReadback();
   await testTargetFlowLoadsCalibrationAfterCompactStartupPolls();
+  await testTargetFlowRetiresPreviousRuntimeWrite();
+  await testRecipeDraftRestartAndConnectionFence();
   await testDisplayRotationClientReconcilesAndRetriesSameRequest();
   const makeTaskChart = (rows, target_s = 20) => ({
     schema: "coffee-task-trace-v1",

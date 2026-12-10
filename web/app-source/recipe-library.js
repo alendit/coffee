@@ -52,6 +52,16 @@ export function createRecipeLibrary({api, byId, controller, delay, document, sen
     stages: "recipe-stage-editor", simple: "task-recipe-editor"};
   const message = text => { byId("recipe-action-status").textContent = text || ""; };
   const runtime = () => controller.connected ? controller.state?.runtime_id : null;
+  const connectionUrl = () => controller.connection ? controller.connection.url : null;
+
+  function draftUnavailableMessage() {
+    if (!state.draft) return "";
+    if (state.draft.connectionUrl !== connectionUrl())
+      return "The selected controller changed. Return to the original controller to save this draft.";
+    if (state.pending && state.draft.runtimeId !== runtime())
+      return "This submitted save belongs to the previous controller runtime. Cancel and reopen it before saving here.";
+    return "";
+  }
 
   function setScreen(screen) {
     state.screen = screen;
@@ -64,7 +74,11 @@ export function createRecipeLibrary({api, byId, controller, delay, document, sen
   function renderAvailability() {
     const connected = Boolean(runtime());
     const editing = state.screen === "simple" || state.screen === "stages";
-    const readOnly = editing && state.draft?.runtimeId && state.draft.runtimeId !== runtime();
+    const unavailable = editing ? draftUnavailableMessage() : "";
+    if (unavailable) message(unavailable);
+    else if (state.draftUnavailableMessage) message("");
+    state.draftUnavailableMessage = unavailable;
+    const readOnly = editing && !!unavailable;
     byId("recipe-editor-status").textContent = connected ? "" : "Connect to load recipes.";
     byId("recipe-import").disabled = editing || state.saving;
     byId("recipe-new").disabled = editing || state.saving;
@@ -273,7 +287,8 @@ export function createRecipeLibrary({api, byId, controller, delay, document, sen
 
   function beginDraft(recipe, importing = false) {
     ++state.readSequence;
-    state.draft = {runtimeId: runtime(), recipe: JSON.parse(JSON.stringify(recipe))};
+    state.draft = {runtimeId: runtime(), connectionUrl: connectionUrl(),
+      recipe: JSON.parse(JSON.stringify(recipe))};
     state.importing = importing;
     state.pending = null;
     state.openStages = new Set();
@@ -324,7 +339,7 @@ export function createRecipeLibrary({api, byId, controller, delay, document, sen
     const editor = byId("recipe-stage-editor");
     editor.replaceChildren(...presentation.stageEditor(state.draft.recipe, {
       importing: state.importing, cancel, move: moveStage, save, render: renderStages,
-      disabled: !runtime() || state.saving || state.draft.runtimeId && state.draft.runtimeId !== runtime(),
+      disabled: !runtime() || state.saving || !!draftUnavailableMessage(),
     }, state.openStages));
     if (state.pending) {
       const saveButton = editor.querySelector?.("#recipe-stage-save");
@@ -393,8 +408,9 @@ export function createRecipeLibrary({api, byId, controller, delay, document, sen
   async function save(event) {
     event?.preventDefault();
     if (state.saving || !state.draft || !runtime()) return;
-    if (state.draft.runtimeId && state.draft.runtimeId !== runtime()) {
-      message("The controller changed. Open this recipe on the current controller.");
+    const unavailable = draftUnavailableMessage();
+    if (unavailable) {
+      message(unavailable);
       return;
     }
     const existing = state.pending;
