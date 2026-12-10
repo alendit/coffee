@@ -4,7 +4,7 @@ export function createNavigationState() {
 
 export function createRecipeWakeView(dependencies) {
   const {analyzeLog, api, byId, controller, direct, displayRotationState, document,
-    loadShotPage, navigationState, openRecipeLibrary, powerState, pumpInterfaceState,
+    shotHistoryView, navigationState, openRecipeLibrary, powerState, pumpInterfaceState,
     refreshBrewSettings, refreshDisplayRotation, refreshFlowDebugCapture, refreshPumpInterface,
     refreshUartCapture, renderBrewSettings, renderDirect, renderDisplayRotation,
     renderPumpInterface, renderTargetFlow, renderTaskView, setBrewSettingsMessage,
@@ -70,6 +70,7 @@ export function createRecipeWakeView(dependencies) {
       if (typeof view === "boolean") view = view ? "control" : "monitor";
       if (!["monitor", "recipes", "settings", "shots", "control"].includes(view)) return;
       const leaving = navigationState.directVisible && view !== "control";
+      if (navigationState.view === "shots" && view !== "shots") shotHistoryView.leave();
       navigationState.view = view;
       dependencies.onNavigation();
       if (view !== "shots") shotStatisticsView.leave();
@@ -88,10 +89,6 @@ export function createRecipeWakeView(dependencies) {
       byId("show-control").setAttribute("aria-pressed", String(view === "control"));
       if (leaving) await applyDirect("release");
       if (view === "recipes") await openRecipeLibrary();
-      if (view !== "shots") {
-        ++shotState.shotHistory.selectionSequence;
-        ++shotState.shotHistory.comparisonSequence;
-      }
       if (view === "monitor" && workspaceState.pendingAutomaticAnalysis && !document.hidden) {
         const filename = workspaceState.pendingAutomaticAnalysis;
         workspaceState.pendingAutomaticAnalysis = null;
@@ -101,10 +98,8 @@ export function createRecipeWakeView(dependencies) {
       if (view === "shots") {
         if (shotState.shotHistory.subview === "statistics") {
           await shotStatisticsView.enter();
-        } else if (!shotState.shotHistory.loaded) {
-          await loadShotPage(true);
         } else {
-          await dependencies.selectVisibleShot();
+          await shotHistoryView.enter();
         }
       }
       if (navigationState.settingsVisible) {

@@ -114,9 +114,8 @@ export function createConnectionOperations(dependencies) {
     const maxShotSamples = 100000;
     const maxShotScaleEvents = 100000;
     const maxShotPressureEvents = 100000;
-    const shotRecordingLoads = new Map();
 
   return {connect, autoConnect, refreshLogs, waitForJob, runShotOperation,
     shotPageSize, maxShotSamples, maxShotScaleEvents, maxShotPressureEvents,
-    shotRecordingLoads, delay};
+    delay};
 }

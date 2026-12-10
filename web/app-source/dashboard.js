@@ -148,7 +148,8 @@ import {createBrowserRouter} from "./browser-router.js";
       readReview: (id, wanted) => connectionOperations.runShotOperation("review", [id], wanted)});
     const shotHistoryView = createShotHistory({
       byId, controller, document, monotonicNow,
-      onSelection: () => router?.sync(),
+      onSelection: mode => router?.sync(mode),
+      refreshComparison: () => recordingComparison.refreshShotComparison(),
       selectReview: shotReview.select,
       runShotOperation: connectionOperations.runShotOperation,
       shotPageSize: connectionOperations.shotPageSize, shotState,
@@ -182,7 +183,7 @@ import {createBrowserRouter} from "./browser-router.js";
       runShotOperation: connectionOperations.runShotOperation,
       setShotLoading: shotHistoryView.setShotLoading,
       shotLabel: shotHistoryView.shotLabel,
-      shotRecordingLoads: connectionOperations.shotRecordingLoads,
+      history: shotHistoryView,
       shotScaleCaptureOpen: shotHistoryView.shotScaleCaptureOpen, shotState,
     });
     const logAnalysis = createLogAnalysis({
@@ -198,8 +199,7 @@ import {createBrowserRouter} from "./browser-router.js";
       analyzeLog: logAnalysis.analyzeLog, api, byId, controller, flowModelFit,
       direct, displayRotationState, document,
       onNavigation: () => router?.sync("push"),
-      loadShotPage: shotHistoryView.loadShotPage, navigationState, openRecipeLibrary: recipeLibrary.enter,
-      selectVisibleShot: shotHistoryView.selectVisibleShot,
+      shotHistoryView, navigationState, openRecipeLibrary: recipeLibrary.enter,
       powerState, pumpInterfaceState,
       refreshBrewSettings: brewSettingsView.refreshBrewSettings,
       refreshDisplayRotation: displayRotationView.refreshDisplayRotation,
@@ -239,11 +239,11 @@ import {createBrowserRouter} from "./browser-router.js";
       reloadBrewSettingsDraft,
     } = brewSettingsView;
     const {
-      connect, autoConnect, refreshLogs, shotPageSize, delay,
+      connect, autoConnect, refreshLogs, delay,
     } = connectionOperations;
     const {
       shotDateValue, parseShotDate, lastSevenShotDays, renderShotDateLabel,
-      visibleShotItems, selectVisibleShot, renderShotPickers, loadShotPage,
+      renderShotPickers, loadShotPage,
     } = shotHistoryView;
     const {refreshShotComparison, showStoredShot} = recordingComparison;
     const {readLogTail, analyzeLog, downloadLog} = logAnalysis;
@@ -251,16 +251,8 @@ import {createBrowserRouter} from "./browser-router.js";
 
     function showShotSubview(subview, load = true) {
       if (subview !== "history" && subview !== "statistics") return;
-      const history = shotState.shotHistory;
-      const sameSubview = history.subview === subview;
       const statistics = subview === "statistics";
-      if (!sameSubview) {
-        history.subview = subview;
-        history.pageSequence++;
-        history.paging = false;
-        ++history.selectionSequence;
-        ++history.comparisonSequence;
-      }
+      shotHistoryView.changeSubview(subview);
       byId("shot-history-pane").hidden = statistics;
       byId("shot-statistics-pane").hidden = !statistics;
       byId("show-shot-history").setAttribute("aria-pressed",
@@ -272,7 +264,7 @@ import {createBrowserRouter} from "./browser-router.js";
       if (!load) return;
       if (statistics) return shotStatisticsView.enter();
       if (!controller.connected) return;
-      return history.loaded ? selectVisibleShot() : loadShotPage(true);
+      return shotHistoryView.enter();
     }
 
     router = createBrowserRouter({root,
@@ -281,13 +273,7 @@ import {createBrowserRouter} from "./browser-router.js";
       applyRoute: route => {
         if (route.view === "shots") {
           showShotSubview(route.subview, false);
-          if (route.subview === "history") {
-            const state = shotState.shotHistory;
-            ++state.pageSequence; state.paging = false;
-            ++state.selectionSequence; ++state.comparisonSequence;
-            state.linkedId = state.selectedId = route.shotId;
-            renderShotPickers();
-          }
+          if (route.subview === "history") shotHistoryView.openLink(route.shotId);
         }
         return showView(route.view).then(() => renderShotPickers());
       },
@@ -451,52 +437,19 @@ import {createBrowserRouter} from "./browser-router.js";
         error.textContent = "Enter a valid date range.";
         return;
       }
-      shotState.shotHistory.dateRange = {from, to};
-      shotState.shotHistory.linkedId = "";
       byId("shots-date-filter").open = false;
-      renderShotDateLabel();
-      return loadShotPage(true);
+      return shotHistoryView.applyDateRange(from, to);
     });
     setShotDateDraft(shotState.shotHistory.dateRange);
     renderShotDateLabel();
-    byId("shots-valid-only").addEventListener("change", event => {
-      const state = shotState.shotHistory;
-      state.linkedId = "";
-      state.validOnly = event.target.checked === true;
-      ++state.selectionSequence; ++state.comparisonSequence;
-      const selection = selectVisibleShot();
-      if (!state.paging && !state.eof && visibleShotItems().length < shotPageSize) {
-        return loadShotPage(false, shotPageSize);
-      }
-      return selection;
-    });
-    byId("shot-picker").addEventListener("change", event => {
-      const state = shotState.shotHistory;
-      state.selectedId = event.target.value;
-      state.linkedId = "";
-      router.sync("push");
-      if (state.compareId === state.selectedId) {
-        state.compareId = String(visibleShotItems().find(item => String(item.id) !== state.selectedId)?.id || "");
-      }
-      renderShotPickers();
-      return showStoredShot();
-    });
-    byId("compare-shot-picker").addEventListener("change", event => {
-      shotState.shotHistory.compareId = event.target.value;
-      return refreshShotComparison();
-    });
-    byId("enable-shot-comparison").addEventListener("change", event => {
-      const state = shotState.shotHistory;
-      state.comparisonEnabled = event.target.checked === true;
-      if (!state.comparisonEnabled) {
-        ++state.comparisonSequence;
-        byId("shot-comparison").hidden = true;
-      } else if (state.compareId === state.selectedId) {
-        state.compareId = String(visibleShotItems().find(item => String(item.id) !== state.selectedId)?.id || "");
-      }
-      renderShotPickers();
-      if (state.comparisonEnabled) return refreshShotComparison();
-    });
+    byId("shots-valid-only").addEventListener("change", event =>
+      shotHistoryView.setValidOnly(event.target.checked === true));
+    byId("shot-picker").addEventListener("change", event =>
+      shotHistoryView.selectShot(event.target.value));
+    byId("compare-shot-picker").addEventListener("change", event =>
+      shotHistoryView.selectComparison(event.target.value));
+    byId("enable-shot-comparison").addEventListener("change", event =>
+      shotHistoryView.enableComparison(event.target.checked === true));
     byId("load-more-samples").addEventListener("click", async () => {
       await showStoredShot();
     });

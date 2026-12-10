@@ -2,12 +2,8 @@ import {drawSeries} from "./chart-rendering.js";
 import {expandColumnRecording} from "./recording-expansion.js";
 
 export function createRecordingComparison(dependencies) {
-  const {byId, cacheShotPressureEvents, cacheShotSamples, cacheShotScaleEvents, maxShotPressureEvents, maxShotSamples, maxShotScaleEvents, renderRecordingDetails, renderStoredShot, runShotOperation, setShotLoading, shotLabel, shotRecordingLoads, shotScaleCaptureOpen, shotState} = dependencies;
-    function shotSamplesWanted(id) {
-      const state = shotState.shotHistory;
-      return !byId("shots-view").hidden && (id === state.selectedId ||
-        state.comparisonEnabled && id === state.compareId);
-    }
+  const {byId, cacheShotPressureEvents, cacheShotSamples, cacheShotScaleEvents, maxShotPressureEvents, maxShotSamples, maxShotScaleEvents, renderRecordingDetails, renderStoredShot, runShotOperation, setShotLoading, shotLabel, history, shotScaleCaptureOpen, shotState} = dependencies;
+    const shotRecordingLoads = new Map();
 
     async function loadStoredRecording(id) {
       const state = shotState.shotHistory;
@@ -20,12 +16,13 @@ export function createRecordingComparison(dependencies) {
         return {shot: cachedShot, samples: cached,
           scaleEvents: cachedScaleEvents, pressureEvents: cachedPressureEvents};
       }
-      if (shotRecordingLoads.has(id)) return shotRecordingLoads.get(id);
+      const pending = shotRecordingLoads.get(id);
+      if (pending && pending.wanted()) return pending.load;
+      const wanted = history.recordingWanted(id);
       const load = (async () => {
-        const wanted = () => shotSamplesWanted(id);
         const response = await runShotOperation("recording", [id], wanted);
-        const recording = expandColumnRecording(response);
         if (!wanted()) throw new Error("Shot selection changed.");
+        const recording = expandColumnRecording(response);
         const page = recording?.samples, scalePage = recording?.scale_events;
         const pressurePage = recording?.pressure_events ||
           {offset: 0, next_offset: 0, eof: true, items: []};
@@ -76,9 +73,9 @@ export function createRecordingComparison(dependencies) {
         }
         return {shot, samples, scaleEvents, pressureEvents};
       })();
-      shotRecordingLoads.set(id, load);
+      shotRecordingLoads.set(id, {load, wanted});
       try { return await load; }
-      finally { if (shotRecordingLoads.get(id) === load) shotRecordingLoads.delete(id); }
+      finally { if (shotRecordingLoads.get(id)?.load === load) shotRecordingLoads.delete(id); }
     }
 
     function drawShotComparison(first, firstSamples, second, secondSamples) {
@@ -152,7 +149,7 @@ export function createRecordingComparison(dependencies) {
 
     async function refreshShotComparison(loadedPrimary = null) {
       const state = shotState.shotHistory;
-      const sequence = ++state.comparisonSequence;
+      const current = history.beginComparisonRead();
       const first = state.items.find(item => String(item.id) === state.selectedId);
       const second = state.items.find(item => String(item.id) === state.compareId);
       if (!state.comparisonEnabled || !first || !second || first.id === second.id) {
@@ -164,17 +161,12 @@ export function createRecordingComparison(dependencies) {
       byId("comparison-metadata").dataset.loading = "true";
       byId("comparison-metadata").textContent = "Loading complete comparison traces…";
       try {
-        const loadAllSamples = async shot => {
-          const id = String(shot.id);
-          if (sequence !== state.comparisonSequence) return null;
-          if (loadedPrimary && id === state.selectedId) return loadedPrimary;
-          const recording = await loadStoredRecording(id);
-          if (sequence !== state.comparisonSequence) return null;
-          return recording;
-        };
-        const loaded = await Promise.all([loadAllSamples(first), loadAllSamples(second)]);
-        if (sequence !== state.comparisonSequence || loaded.some(item => !item)) return;
-        drawShotComparison(loaded[0].shot, loaded[0].samples, loaded[1].shot, loaded[1].samples);
+        const [left, right] = await Promise.all([
+          loadedPrimary || loadStoredRecording(String(first.id)),
+          loadStoredRecording(String(second.id)),
+        ]);
+        if (!current()) return;
+        drawShotComparison(left.shot, left.samples, right.shot, right.samples);
         const primary = state.samplesById.get(state.selectedId);
         if (primary) {
           renderStoredShot(state.detailById.get(state.selectedId) || first, primary,
@@ -182,25 +174,22 @@ export function createRecordingComparison(dependencies) {
             state.pressureEventsById.get(state.selectedId));
         }
       } catch (error) {
-        if (sequence === state.comparisonSequence) {
+        if (current()) {
           byId("comparison-metadata").textContent = "Comparison load failed: " + error.message;
           byId("shot-comparison").hidden = false;
         }
       } finally {
-        if (sequence === state.comparisonSequence) byId("comparison-metadata").dataset.loading = "false";
+        if (current()) byId("comparison-metadata").dataset.loading = "false";
       }
     }
 
     async function showStoredShot() {
       const state = shotState.shotHistory;
       const shotId = state.selectedId;
-      const sequence = ++state.selectionSequence;
-      ++state.comparisonSequence;
+      const current = history.beginSelectionRead(shotId);
       byId("shot-share-status").hidden = true;
       if (!shotId) return;
       byId("refresh-selected-shot").hidden = false;
-      const current = () => sequence === state.selectionSequence && shotId === state.selectedId &&
-        !byId("shots-view").hidden;
       const summary = state.items.find(shot => String(shot.id) === shotId);
       byId("stored-shot-detail").textContent = Number.isFinite(summary?.start_utc_us) ?
         new Date(summary.start_utc_us / 1000).toLocaleString() : "Selected shot";
@@ -242,5 +231,5 @@ export function createRecordingComparison(dependencies) {
       }
     }
 
-  return {shotSamplesWanted, loadStoredRecording, drawShotComparison, refreshShotComparison, showStoredShot};
+  return {refreshShotComparison, showStoredShot};
 }

@@ -2061,6 +2061,26 @@ async function testStoredShotHistoryInteraction() {
     assert.equal(linkedDocument.getElementById("shot-picker").value, shotIds[0]);
     assert.equal(linkedBrowser.location.hash, "#/shots/history/shot-one",
       "automatic selection gives a bare history link its selected recording URL");
+    const linkedCompare = linkedDocument.getElementById("enable-shot-comparison");
+    holdRecordingShot = linkedDocument.getElementById("compare-shot-picker").value;
+    releaseHeldRecording = null;
+    const comparisonId = holdRecordingShot;
+    const comparisonReads = () => calls.filter(call =>
+      call.operation === "recording" && call.args[0] === comparisonId).length;
+    const beforeCompare = comparisonReads();
+    linkedCompare.checked = true;
+    const oldComparison = linkedCompare.dispatch("change");
+    for (let attempt = 0; attempt < 100 && !releaseHeldRecording; ++attempt)
+      await new Promise(resolve => setImmediate(resolve));
+    assert.equal(typeof releaseHeldRecording, "function");
+    await linkedApp.showView("monitor");
+    const reopen = linkedBrowser.traverse(-1);
+    holdRecordingShot = null;
+    releaseHeldRecording();
+    await Promise.all([oldComparison, reopen]);
+    assert.equal(comparisonReads(), beforeCompare + 2,
+      "Back opens its own comparison read even when the previous view's request is in flight");
+    assert.equal(linkedDocument.getElementById("shot-comparison-charts").hidden, false);
     await linkedApp.showView("recipes");
     assert.equal(linkedBrowser.location.hash, "#/recipes");
     await linkedBrowser.openHash("#/broken/%zz");

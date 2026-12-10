@@ -10,11 +10,9 @@ export function createShotState(dateRange = null) {
   return {shotHistory: {subview: "history", items: [], nextOffset: 0, eof: false, loaded: false,
     loadError: "", storageRetryPending: false, storageRetryAtMs: 0,
     selectedId: "", linkedId: "", compareId: "", comparisonEnabled: false, validOnly: true,
-    dateRange, pageSequence: 0, undatedCount: 0, detailById: new Map(),
+    dateRange, undatedCount: 0, detailById: new Map(),
     samplesById: new Map(), scaleEventsById: new Map(),
-    pressureEventsById: new Map(), scaleEventLoads: new Map(),
-    pressureEventLoads: new Map(), selectionSequence: 0, comparisonSequence: 0,
-    paging: false},
+    pressureEventsById: new Map(), paging: false},
     shotStatistics: {items: [], loaded: false, loading: false, error: "",
       sequence: 0, snapshotRowid: null, cacheFromUtcUs: null,
       cacheToUtcUs: null, lastUpdatedMs: null, pendingRefresh: false,
@@ -26,6 +24,95 @@ export function createShotState(dateRange = null) {
 
 export function createShotHistory(dependencies) {
   const {byId, controller, document, monotonicNow, runShotOperation, shotPageSize, shotState, showStoredShot} = dependencies;
+    const state = shotState.shotHistory;
+    let recordingGeneration = 0, pageSequence = 0, selectionSequence = 0, comparisonSequence = 0;
+    const active = () => state.subview === "history" && !byId("shots-view").hidden;
+
+    function invalidateReads() {
+      ++recordingGeneration;
+      ++pageSequence;
+      ++selectionSequence;
+      ++comparisonSequence;
+      state.paging = false;
+    }
+
+    function changeSubview(subview) {
+      if (state.subview === subview) return;
+      invalidateReads();
+      state.subview = subview;
+    }
+
+    function openLink(id) {
+      invalidateReads();
+      state.linkedId = state.selectedId = id;
+      renderShotPickers();
+    }
+
+    function enter() {
+      return state.loaded ? selectVisibleShot() : loadShotPage(true);
+    }
+
+    function recordingWanted(id) {
+      const generation = recordingGeneration;
+      return () => generation === recordingGeneration && active() &&
+        (id === state.selectedId || state.comparisonEnabled && id === state.compareId);
+    }
+
+    function beginSelectionRead(id) {
+      const sequence = ++selectionSequence;
+      ++comparisonSequence;
+      return () => sequence === selectionSequence && id === state.selectedId && active();
+    }
+
+    function beginComparisonRead() {
+      const sequence = ++comparisonSequence;
+      return () => sequence === comparisonSequence && active();
+    }
+
+    function pickOtherShot(items) {
+      return String(items.find(item => String(item.id) !== state.selectedId)?.id || "");
+    }
+
+    function selectShot(id) {
+      state.selectedId = id;
+      state.linkedId = "";
+      if (state.compareId === id) state.compareId = pickOtherShot(visibleShotItems());
+      dependencies.onSelection("push");
+      renderShotPickers();
+      return showStoredShot();
+    }
+
+    function selectComparison(id) {
+      state.compareId = id;
+      return dependencies.refreshComparison();
+    }
+
+    function enableComparison(enabled) {
+      state.comparisonEnabled = enabled;
+      if (enabled && state.compareId === state.selectedId)
+        state.compareId = pickOtherShot(visibleShotItems());
+      renderShotPickers();
+      return dependencies.refreshComparison();
+    }
+
+    function applyDateRange(from, to) {
+      invalidateReads();
+      state.dateRange = {from, to};
+      state.linkedId = "";
+      renderShotDateLabel();
+      return loadShotPage(true);
+    }
+
+    function setValidOnly(enabled) {
+      state.linkedId = "";
+      state.validOnly = enabled;
+      ++selectionSequence;
+      ++comparisonSequence;
+      const selection = selectVisibleShot();
+      if (!state.paging && !state.eof && visibleShotItems().length < shotPageSize)
+        return loadShotPage(false, shotPageSize);
+      return selection;
+    }
     function shotDateValue(date) {
       return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"),
         String(date.getDate()).padStart(2, "0")].join("-");
@@ -83,7 +170,6 @@ export function createShotHistory(dependencies) {
     }
 
     function visibleShotItems() {
-      const state = shotState.shotHistory;
       return state.validOnly ? state.items.filter(shot =>
         Number.isFinite(shot.start_monotonic_us) && Number.isFinite(shot.end_monotonic_us) &&
         shot.end_monotonic_us - shot.start_monotonic_us >= 10000000) : state.items;
@@ -99,13 +185,13 @@ export function createShotHistory(dependencies) {
     }
 
     async function selectVisibleShot() {
-      const state = shotState.shotHistory, items = visibleShotItems();
+      const items = visibleShotItems();
       if (!state.linkedId && !items.some(item => String(item.id) === state.selectedId)) {
         state.selectedId = items.length ? String(items[0].id) : "";
       }
       dependencies.onSelection();
       if (!items.some(item => String(item.id) === state.compareId) || state.compareId === state.selectedId) {
-        state.compareId = String(items.find(item => String(item.id) !== state.selectedId)?.id || "");
+        state.compareId = pickOtherShot(items);
       }
       renderShotPickers();
       byId("shots-status").textContent = items.length ?
@@ -128,7 +214,6 @@ export function createShotHistory(dependencies) {
     }
 
     function renderShotPickers() {
-      const state = shotState.shotHistory;
       dependencies.selectReview(controller.connection ? state.selectedId : "");
       const items = visibleShotItems().slice();
       if (state.linkedId && !items.some(item => String(item.id) === state.linkedId)) {
@@ -156,12 +241,10 @@ export function createShotHistory(dependencies) {
     }
 
     async function loadShotPage(reset = false, minimumCount = null) {
-      const state = shotState.shotHistory;
       if (state.subview !== "history" ||
           (state.paging && !reset) || !controller.connection) return;
-      const sequence = ++state.pageSequence;
-      const current = () => sequence === state.pageSequence &&
-        state.subview === "history" && !byId("shots-view").hidden;
+      const sequence = ++pageSequence;
+      const current = () => sequence === pageSequence && active();
       const from = parseShotDate(state.dateRange.from).getTime();
       const through = parseShotDate(state.dateRange.to);
       const until = new Date(through.getFullYear(), through.getMonth(), through.getDate() + 1).getTime();
@@ -169,7 +252,7 @@ export function createShotHistory(dependencies) {
       state.loadError = "";
       state.storageRetryPending = false;
       if (reset) {
-        ++state.selectionSequence; ++state.comparisonSequence;
+        ++selectionSequence; ++comparisonSequence;
         state.items = []; state.nextOffset = 0; state.eof = false; state.loaded = false;
         state.selectedId = state.linkedId; state.compareId = ""; state.undatedCount = 0;
         byId("stored-shot-detail").textContent = "Loading shots in this date range…";
@@ -221,12 +304,16 @@ export function createShotHistory(dependencies) {
           byId("stored-shot-detail").textContent = "Unable to load stored shots.";
         }
       } finally {
-        if (sequence === state.pageSequence) {
+        if (sequence === pageSequence) {
           state.paging = false;
           renderShotPickers();
         }
       }
     }
 
-  return {shotDateValue, parseShotDate, lastSevenShotDays, shotLabel, renderShotDateLabel, shotScaleCaptureOpen, cacheShotSamples, cacheShotScaleEvents, cacheShotPressureEvents, visibleShotItems, setShotLoading, selectVisibleShot, renderShotPickers, loadShotPage};
+  return {shotDateValue, parseShotDate, lastSevenShotDays, shotLabel, renderShotDateLabel,
+    shotScaleCaptureOpen, cacheShotSamples, cacheShotScaleEvents, cacheShotPressureEvents,
+    setShotLoading, renderShotPickers, loadShotPage, enter, leave: invalidateReads,
+    openLink, changeSubview, selectShot, selectComparison, enableComparison, applyDateRange,
+    setValidOnly, recordingWanted, beginSelectionRead, beginComparisonRead};
 }
