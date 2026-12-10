@@ -229,6 +229,9 @@ void __attribute__((noinline)) coffee_brew_pump_decision_calculate(
     const bool cleaning = snapshot->input.timer_state ==
         COFFEE_MACHINE_TIMER_CLEANING;
     if (pump.shot_active && !same_shot) {
+        if (pump.active_override && state->flow_learning_shot_id[0] != '\0' &&
+            strcmp(state->flow_learning_shot_id, pump.shot_id) == 0)
+            state->flow_learning_manual_override = 1U;
         const bool auto_stop_waiting = measure.auto_stop_pending &&
             !measure.auto_stop_complete && !cleaning;
         if (!auto_stop_waiting &&
@@ -320,11 +323,14 @@ void __attribute__((noinline)) coffee_brew_pump_decision_calculate(
         }
     }
     if (previous_learning_shot_ended) {
+        result->completed_manual_override =
+            state->flow_learning_manual_override ? 1U : 0U;
         const bool same_pending_fit = state->completed_fit_pending &&
             state->pending_completed_revision ==
                 state->flow_learning_revision &&
             strcmp(state->pending_completed_shot_id,
-                   state->flow_learning_shot_id) == 0;
+                   state->flow_learning_shot_id) == 0 &&
+            !state->flow_learning_manual_override;
         if (!same_pending_fit) {
             memset(&state->completed_fit_scratch, 0,
                    sizeof(state->completed_fit_scratch));

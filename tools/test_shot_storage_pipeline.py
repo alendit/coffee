@@ -1940,6 +1940,7 @@ static uint32_t s_test_stale_measurement_exit = 0U;
 static bool s_test_bump_measurement_on_exit = false;
 static bool s_test_publish_manual_stop_on_exit = false;
 static bool s_test_publish_machine_stop_on_exit = false;
+static bool s_test_clear_auto_stop_complete_on_exit = false;
 static bool s_test_issue_override_on_exit = false;
 static bool s_test_override_accepted = false;
 static char s_test_override_shot_id[COFFEE_SHOT_ID_BYTES] = {};
@@ -2012,6 +2013,16 @@ static void test_port_exit_critical(void) {
         if (s_test_brew_snapshot != nullptr) {
             coffee_brew_runtime_snapshot_t current = *s_test_brew_snapshot;
             current.pump_measurements.machine_stop_observed = 1U;
+            s_brew_pump_measurements = current.pump_measurements;
+            publish_test_observation(current);
+        }
+    }
+    if (s_test_clear_auto_stop_complete_on_exit &&
+        s_test_critical_exits == s_test_stale_measurement_exit) {
+        s_test_clear_auto_stop_complete_on_exit = false;
+        if (s_test_brew_snapshot != nullptr) {
+            coffee_brew_runtime_snapshot_t current = *s_test_brew_snapshot;
+            current.pump_measurements.auto_stop_complete = 0U;
             s_brew_pump_measurements = current.pump_measurements;
             publish_test_observation(current);
         }
@@ -2747,7 +2758,13 @@ static bool parse_gicar_cycle_at(TelemetryState *state, bool pressed,
 static int pump_sample_percent(const FakeQueue &queue, const char *shot_id,
                                uint16_t sample_index);
 
-enum class LearningCloseRace { PRESSURE_REPUBLISH, MACHINE_STOP };
+enum class LearningCloseRace {
+    PRESSURE_REPUBLISH,
+    MACHINE_STOP,
+    AUTO_STOP_WAIT,
+    AUTO_STOP_REVISION_CHANGE,
+    MANUAL_OVERRIDE,
+};
 
 static bool live_summary_publication_case(bool flow_enabled_first,
         LearningCloseRace close_race) {
@@ -2758,6 +2775,14 @@ static bool live_summary_publication_case(bool flow_enabled_first,
     s_status = {};
     s_pump_strength = {};
     s_pump_flow_model = {};
+    s_brew_observations = BrewObservationOwner{};
+    s_brew_input = {};
+    s_brew_pump_measurements = {};
+    s_pump_auto_stop_handoff = {};
+    s_native_request_snapshot = {};
+    s_brew_pump_command_generation = 1U;
+    s_control_owner_wake_reasons = 0U;
+    s_pump_flow_model_revision = 0U;
     s_pump_flow_learning_completed_shot_id[0] = '\0';
     s_pump_flow_learning_completed_revision = UINT32_MAX;
     s_pump_flow_completed_fit = {};
@@ -2979,6 +3004,30 @@ static bool live_summary_publication_case(bool flow_enabled_first,
         return false;
     }
 
+    const bool auto_stop_wait_case =
+        close_race == LearningCloseRace::AUTO_STOP_WAIT ||
+        close_race == LearningCloseRace::AUTO_STOP_REVISION_CHANGE;
+    if (auto_stop_wait_case) {
+        auto &measurements = completion_snapshot.pump_measurements;
+        measurements.auto_stop_pending = 1U;
+        measurements.auto_stop_complete = 1U;
+        measurements.auto_stop_owner_id = 1234U;
+        measurements.auto_stop_run_generation = 3U;
+        measurements.auto_stop_lifecycle_epoch = 2U;
+        measurements.auto_stop_admitted_us = g_now_us - 15000U;
+        s_pump_auto_stop_handoff.pending = 1U;
+        s_pump_auto_stop_handoff.owner_id = 1234U;
+        s_pump_auto_stop_handoff.run_generation = 3U;
+        s_pump_auto_stop_handoff.lifecycle_epoch = 2U;
+        s_pump_auto_stop_handoff.admitted_us = g_now_us - 15000U;
+        s_brew_pump_measurements = measurements;
+        publish_test_observation(completion_snapshot);
+    }
+    if (close_race == LearningCloseRace::MANUAL_OVERRIDE)
+        snprintf(s_test_override_shot_id, sizeof(s_test_override_shot_id),
+                 "%s", started.shot_id);
+    const auto learning_prior_before_completion = s_pump_flow_learning_state;
+
     const uint32_t pressure_sequence_before =
         completion_snapshot.pump_measurements.pressure_sequence;
     const int32_t pressure_before =
@@ -2990,14 +3039,22 @@ static bool live_summary_publication_case(bool flow_enabled_first,
         close_race == LearningCloseRace::PRESSURE_REPUBLISH;
     s_test_publish_machine_stop_on_exit =
         close_race == LearningCloseRace::MACHINE_STOP;
+    s_test_clear_auto_stop_complete_on_exit = auto_stop_wait_case;
+    s_test_override_accepted = false;
+    s_test_issue_override_on_exit =
+        close_race == LearningCloseRace::MANUAL_OVERRIDE;
     coffee_brew_pump_decision_status_t completion_status = {};
     const bool first_completion_accepted =
         coffee_data_plane_brew_pump_decision_step(
         &completion_snapshot, &completion_status);
     s_test_bump_measurement_on_exit = false;
     s_test_publish_machine_stop_on_exit = false;
+    s_test_clear_auto_stop_complete_on_exit = false;
+    s_test_issue_override_on_exit = false;
     s_test_brew_snapshot = nullptr;
     bool completion_accepted = first_completion_accepted;
+    uint32_t published_revision = completion_revision;
+    uint32_t expected_fit_observations = accepted_samples;
     if (close_race == LearningCloseRace::PRESSURE_REPUBLISH) {
         const auto republished = current_owner_pump_measurements();
         if (republished.pressure_sequence != pressure_sequence_before + 1U ||
@@ -3010,7 +3067,7 @@ static bool live_summary_publication_case(bool flow_enabled_first,
                 decision_owner.completed_fit_pending);
             return false;
         }
-    } else {
+    } else if (close_race == LearningCloseRace::MACHINE_STOP) {
         if (first_completion_accepted ||
             !decision_owner.completed_fit_pending ||
             !s_pump_strength.shot_active ||
@@ -3023,18 +3080,109 @@ static bool live_summary_publication_case(bool flow_enabled_first,
         completion_snapshot.input.now_us = g_now_us;
         completion_accepted = coffee_data_plane_brew_pump_decision_step(
             &completion_snapshot, &completion_status);
+    } else if (auto_stop_wait_case) {
+        if (first_completion_accepted ||
+            !decision_owner.completed_fit_pending ||
+            !decision_owner.learning_prior_pending ||
+            !s_pump_strength.shot_active) return false;
+        const uint32_t waiting_wakes = s_control_owner_wake_calls;
+        const uint32_t wait_count =
+            close_race == LearningCloseRace::AUTO_STOP_WAIT ? 3U : 1U;
+        for (uint32_t wait_index = 0U; wait_index < wait_count; ++wait_index) {
+            completion_snapshot = {};
+            if (!coffee_data_plane_brew_runtime_snapshot(&completion_snapshot) ||
+                !completion_snapshot.pump_measurements.auto_stop_pending ||
+                completion_snapshot.pump_measurements.auto_stop_complete)
+                return false;
+            completion_snapshot.input.now_us = g_now_us;
+            const bool wait_step = coffee_data_plane_brew_pump_decision_step(
+                &completion_snapshot, &completion_status);
+            coffee_pump_flow_shot_fit_t waiting_fit = {};
+            const bool found_while_waiting = coffee_data_plane_pump_flow_shot_fit(
+                started.shot_id, completion_revision, &waiting_fit);
+            if (!wait_step || !s_pump_strength.shot_active ||
+                s_control_owner_wake_calls != waiting_wakes ||
+                found_while_waiting || !decision_owner.completed_fit_pending ||
+                !decision_owner.learning_prior_pending ||
+                memcmp(&s_pump_flow_learning_state,
+                       &learning_prior_before_completion,
+                       sizeof(learning_prior_before_completion)) != 0)
+                return false;
+        }
+
+        if (close_race == LearningCloseRace::AUTO_STOP_REVISION_CHANGE) {
+            const uint32_t old_model_revision = s_pump_flow_model_revision;
+            // Publish a newer model between wait ticks; the next production
+            // decision must drop the pending result from the prior model.
+            portENTER_CRITICAL(&s_lock);
+            s_pump_flow_model.pressure_mbar[0] = 1100U;
+            ++s_pump_flow_model_revision;
+            if (++s_brew_pump_command_generation == 0U)
+                s_brew_pump_command_generation = 1U;
+            portEXIT_CRITICAL(&s_lock);
+            if (s_pump_flow_model_revision == old_model_revision) return false;
+            expected_fit_observations = 0U;
+            completion_snapshot = {};
+            if (!coffee_data_plane_brew_runtime_snapshot(&completion_snapshot))
+                return false;
+            completion_snapshot.input.now_us = g_now_us;
+            const bool revision_wait = coffee_data_plane_brew_pump_decision_step(
+                &completion_snapshot, &completion_status);
+            coffee_pump_flow_shot_fit_t stale_fit = {};
+            if (!revision_wait || !s_pump_strength.shot_active ||
+                decision_owner.completed_fit_pending ||
+                decision_owner.learning_prior_pending ||
+                coffee_data_plane_pump_flow_shot_fit(
+                    started.shot_id, completion_revision, &stale_fit) ||
+                s_control_owner_wake_calls != waiting_wakes) return false;
+        }
+
+        completion_snapshot.pump_measurements.auto_stop_complete = 1U;
+        s_brew_pump_measurements = completion_snapshot.pump_measurements;
+        publish_test_observation(completion_snapshot);
+        completion_accepted = coffee_data_plane_brew_pump_decision_step(
+            &completion_snapshot, &completion_status);
+    } else {
+        if (close_race != LearningCloseRace::MANUAL_OVERRIDE ||
+            first_completion_accepted || !s_test_override_accepted ||
+            !s_pump_strength.active_override ||
+            !decision_owner.completed_fit_pending ||
+            !decision_owner.pending_completed_manual_override ||
+            decision_owner.learning_prior_pending) return false;
+        expected_fit_observations = 0U;
+        completion_snapshot = {};
+        if (!coffee_data_plane_brew_runtime_snapshot(&completion_snapshot) ||
+            !s_pump_strength.shot_active ||
+            !s_pump_strength.active_override) return false;
+        completion_snapshot.input.now_us = g_now_us;
+        completion_accepted = coffee_data_plane_brew_pump_decision_step(
+            &completion_snapshot, &completion_status);
     }
     coffee_pump_flow_shot_fit_t completed_fit = {};
     const bool completed_fit_found = coffee_data_plane_pump_flow_shot_fit(
-        started.shot_id, completion_revision, &completed_fit);
+        started.shot_id, published_revision, &completed_fit);
     if (!completion_accepted ||
         s_control_owner_wake_calls - wake_before_learning_completion != 1U ||
         !(s_control_owner_wake_reasons &
           COFFEE_CONTROL_OWNER_WAKE_FLOW_LEARNING) ||
         strcmp(s_pump_flow_learning_completed_shot_id, started.shot_id) != 0 ||
-        s_pump_flow_learning_completed_revision != completion_revision ||
+        s_pump_flow_learning_completed_revision != published_revision ||
         !completed_fit_found ||
-        completed_fit.observations != accepted_samples) {
+        completed_fit.observations != expected_fit_observations ||
+        (close_race == LearningCloseRace::MANUAL_OVERRIDE &&
+         memcmp(&s_pump_flow_learning_state,
+                &learning_prior_before_completion,
+                sizeof(learning_prior_before_completion)) != 0) ||
+        (close_race == LearningCloseRace::MANUAL_OVERRIDE &&
+         (decision_owner.completed_fit_pending ||
+          decision_owner.learning_prior_pending)) ||
+        (close_race == LearningCloseRace::AUTO_STOP_WAIT &&
+         s_pump_flow_learning_state.completed_shots <=
+            learning_prior_before_completion.completed_shots) ||
+        (close_race == LearningCloseRace::AUTO_STOP_REVISION_CHANGE &&
+         memcmp(&s_pump_flow_learning_state,
+                &learning_prior_before_completion,
+                sizeof(learning_prior_before_completion)) != 0)) {
         fprintf(stderr, "flow completion accepted=%u first=%u wakes=%u/%u id=%s expected=%s revision=%u/%u fit=%u/%u\n",
             completion_accepted, first_completion_accepted,
             s_control_owner_wake_calls,
@@ -3046,9 +3194,12 @@ static bool live_summary_publication_case(bool flow_enabled_first,
         return false;
     }
     publish_shot_live_status(&state);
+    const uint8_t expected_end_percent = auto_stop_wait_case ?
+        s_selected_recipe.pump_strength_percent :
+        COFFEE_PUMP_STRENGTH_DEFAULT_PERCENT;
     if (s_pump_strength.shot_active || s_pump_strength.active_override ||
         s_pump_strength.reset_once ||
-        s_pump_strength.desired_percent != COFFEE_PUMP_STRENGTH_DEFAULT_PERCENT ||
+        s_pump_strength.desired_percent != expected_end_percent ||
         s_status.shot_live.phase != COFFEE_SHOT_LIVE_TAIL ||
         !s_status.shot_live.scale_eligible ||
         strcmp(s_status.shot_live.shot_id, started.shot_id) != 0 ||
@@ -3060,7 +3211,19 @@ static bool live_summary_publication_case(bool flow_enabled_first,
             s_status.shot_live.cup_onset_epoch ||
         !s_status.shot_live.has_last_weight_delta ||
             s_status.shot_live.last_weight_delta_cg != 50) {
-        fprintf(stderr, "completed flow left shot state inconsistent\n");
+        fprintf(stderr, "completed flow state active=%u override=%u reset=%u desired=%u phase=%u eligible=%u id=%s/%s end=%u/%llu onset=%u/%llu epoch=%u/%u weight=%u/%d\n",
+            s_pump_strength.shot_active, s_pump_strength.active_override,
+            s_pump_strength.reset_once, s_pump_strength.desired_percent,
+            s_status.shot_live.phase, s_status.shot_live.scale_eligible,
+            s_status.shot_live.shot_id, started.shot_id,
+            s_status.shot_live.has_machine_end,
+            (unsigned long long)s_status.shot_live.machine_end_us,
+            s_status.shot_live.has_cup_onset,
+            (unsigned long long)s_status.shot_live.cup_onset_us,
+            s_status.shot_live.scale_flow_epoch,
+            s_status.shot_live.cup_onset_epoch,
+            s_status.shot_live.has_last_weight_delta,
+            s_status.shot_live.last_weight_delta_cg);
         return false;
     }
     const uint32_t wake_before_completed_metadata = s_control_owner_wake_calls;
@@ -5536,6 +5699,12 @@ int main() {
         LearningCloseRace::PRESSURE_REPUBLISH));
     assert(live_summary_publication_case(true,
         LearningCloseRace::MACHINE_STOP));
+    assert(live_summary_publication_case(false,
+        LearningCloseRace::AUTO_STOP_WAIT));
+    assert(live_summary_publication_case(true,
+        LearningCloseRace::AUTO_STOP_REVISION_CHANGE));
+    assert(live_summary_publication_case(false,
+        LearningCloseRace::MANUAL_OVERRIDE));
     assert(stale_brew_owner_observation_fence_case());
     assert(pressure_limiting_preserves_observations_and_output_priority());
     assert(preinfusion_dataplane_control_composition_case(

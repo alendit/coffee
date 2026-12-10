@@ -26,7 +26,9 @@ struct BrewPumpDecisionScratch {
     uint32_t pending_learning_revision = UINT32_MAX;
     uint32_t pending_learning_model_revision = UINT32_MAX;
     bool flow_model_changed = false;
+    /* A completed fit waits here until its pump shot has departed. */
     bool completed_fit_pending = false;
+    bool pending_completed_manual_override = false;
     bool learning_prior_pending = false;
     uint8_t flow_learning_manual_override = 0U;
     uint64_t flow_learning_shot_start_us = 0U;
@@ -50,6 +52,7 @@ struct BrewPumpDecisionResult {
     uint8_t debug_valid = 0U;
     uint8_t flow_candidate_valid = 0U;
     uint8_t learning_promoted = 0U;
+    uint8_t completed_manual_override = 0U;
     uint8_t shot_started = 0U;
     uint8_t shot_ended = 0U;
 };
