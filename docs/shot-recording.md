@@ -359,6 +359,27 @@ and shot rows are read through storage jobs, not by mounting the SD card in
 MicroPython. Human and agent clients share these domain operations. A generic
 unrestricted SQL execution service is not required for this increment.
 
+## Replay a pressure handoff
+
+Run the host replay from the repository root with Python 3, Git and a C++ compiler. The capture uses read-only controller requests. By default it checks the two newest recordings and requires both to be complete. Pass shot IDs to reproduce a particular investigation. Keep the JSON capture under `.local` so another session can use the same inputs without contacting the controller.
+
+```sh
+python3 -m tools.replay_pressure_handoffs \
+  --config /path/to/private/workspace.json \
+  --save-input .local/replays/pressure-handoffs.json
+```
+
+Replay that capture against the working tree and against an earlier commit. Each run compiles the saved recipe with that source tree's compiler and runs its native pump decision on the host. The output shows the prior recorded drive, the first recorded request after entry, and the request the replay produced at the handoff.
+
+```sh
+python3 -m tools.replay_pressure_handoffs --input .local/replays/pressure-handoffs.json
+python3 -m tools.replay_pressure_handoffs --input .local/replays/pressure-handoffs.json --ref d32a88ca
+```
+
+The capture uses the shot's exact recipe revision and the time-based stage advances in its stage trace. For each pressure-to-pressure advance, it uses the nearest valid filtered pressure within 500 ms and the pump request recorded at the previous sample close. It uses that request as a proxy for the acknowledged drive and aligns any pressure sample taken just after the transition to the handoff for replay. The report shows the original pressure sample offset. Calibration comes from the live controller at capture time. Check its provenance before comparing a shot recorded on another runtime or before a calibration change.
+
+This replay isolates one control decision at a recorded boundary. The shot history supplies sampled observations, so pressure-triggered advances, intermediate commands and the puck's hydraulic response require finer observations. Use a live shot to verify the measured pressure response to a changed drive command.
+
 ## Verification and future extension
 
 Acceptance must cover recipe history after edits, five-cycle aggregation at
