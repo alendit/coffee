@@ -111,7 +111,7 @@ static void check_blooming(const coffee_profile_program_t &program) {
 
 static void check_pressure() {
     coffee_profile_program_t program = {};
-    program.version = 1;
+    program.version = COFFEE_RECIPE_PROFILE_VERSION;
     program.stage_count = 2;
     auto &hold = program.stages[0];
     hold.pump = COFFEE_PROFILE_PUMP_PRESSURE;
@@ -227,7 +227,7 @@ static void check_time(const coffee_profile_program_t &compiled) {
            blind_pressure.owner.candidate.desired_percent == 0);
 
     coffee_profile_program_t reset = {};
-    reset.version = 1;
+    reset.version = COFFEE_RECIPE_PROFILE_VERSION;
     reset.stage_count = 2;
     set_time_stage(reset.stages[0], 6.0f, 2.0f);
     reset.stages[0].exit_count = 1;
@@ -249,7 +249,7 @@ static void check_time(const coffee_profile_program_t &compiled) {
     assert(fabsf(reading.status.profile_target - 5.0f / 3.0f) < 0.01f);
 
     coffee_profile_program_t recover_scale = {};
-    recover_scale.version = 1;
+    recover_scale.version = COFFEE_RECIPE_PROFILE_VERSION;
     recover_scale.stage_count = 2;
     recover_scale.stages[0].pump = COFFEE_PROFILE_PUMP_DRIVE;
     recover_scale.stages[0].end = 30.0f;
@@ -272,7 +272,7 @@ static void check_time(const coffee_profile_program_t &compiled) {
     assert(fabsf(reading.status.profile_target - 0.5f) < 0.01f);
 
     coffee_profile_program_t stage_limited = {};
-    stage_limited.version = 1;
+    stage_limited.version = COFFEE_RECIPE_PROFILE_VERSION;
     stage_limited.stage_count = 1;
     set_time_stage(stage_limited.stages[0], 12.0f, 4.0f);
     stage_limited.stages[0].limit_enabled = 1;
@@ -345,7 +345,7 @@ static void check_time(const coffee_profile_program_t &compiled) {
 
 static void check_off_first_without_recorder() {
     coffee_profile_program_t program = {};
-    program.version = 1;
+    program.version = COFFEE_RECIPE_PROFILE_VERSION;
     program.stage_count = 2;
     program.stages[0].pump = COFFEE_PROFILE_PUMP_OFF;
     program.stages[0].exit_count = 1;
@@ -366,6 +366,46 @@ static void check_off_first_without_recorder() {
     const auto drive = shot.step(1000000, 200);
     assert(drive.status.profile_stage == 1 && drive.status.profile_pump_on &&
            shot.owner.candidate.desired_percent == 42);
+}
+
+static void check_time_count_scope(const coffee_profile_program_t &program) {
+    assert(program.stage_count == 4 && program.count_time_from[3] == 0x0005U);
+    assert(coffee_profile_program_valid(&program));
+    coffee_profile_program_t pump_off_scope = program;
+    pump_off_scope.count_time_from[3] = 0x0007U;
+    assert(coffee_profile_program_valid(&pump_off_scope));
+    coffee_profile_program_t malformed = program;
+    malformed.count_time_from[0] = 1U;
+    assert(!coffee_profile_program_valid(&malformed));
+    malformed = program;
+    malformed.count_time_from[2] = 1U;
+    assert(!coffee_profile_program_valid(&malformed));
+    malformed = program;
+    malformed.count_time_from[3] = 0x000dU;
+    assert(!coffee_profile_program_valid(&malformed));
+    malformed = program;
+    malformed.count_time_from[4] = 1U;
+    assert(!coffee_profile_program_valid(&malformed));
+    Shot shot(program);
+    shot.cup_output(0.0f, 0);
+    auto reading = shot.step(0, 2100);
+    assert(reading.status.profile_stage == 0);
+    reading = shot.step(2000000, 2100);
+    assert(reading.status.profile_stage == 1);
+    reading = shot.step(7000000, 2100);
+    assert(reading.status.profile_stage == 2);
+    shot.cup_output(0.0f, 10000000);
+    reading = shot.step(10000000, 2100);
+    assert(reading.status.profile_stage == 3 &&
+           shot.owner.profile_candidate.stage_start_us == 11000000ULL &&
+           shot.owner.profile_candidate.stage_actual_duration_us[0] == 2000000ULL &&
+           shot.owner.profile_candidate.stage_actual_duration_us[1] == 5000000ULL &&
+           shot.owner.profile_candidate.stage_actual_duration_us[2] == 3000000ULL &&
+           shot.owner.profile_candidate.count_time_from_seconds == 5.0f);
+    shot.cup_output(0.0f, 11000000);
+    reading = shot.step(11000000, 2100);
+    assert(reading.status.profile_stage == 3 &&
+           fabsf(reading.status.profile_target - 2.0f) < 0.01f);
 }
 
 static void check_gagne(const coffee_profile_program_t &program) {
@@ -571,11 +611,12 @@ int main(int argc, const char **argv) {
         check_script_pilot(read_program(argv[2]));
         return 0;
     }
-    assert(argc == 5);
+    assert(argc == 6);
     check_blooming(read_program(argv[1]));
     check_gagne(read_program(argv[2]));
     check_gentle(read_program(argv[3]));
     check_time(read_program(argv[4]));
+    check_time_count_scope(read_program(argv[5]));
     check_pressure();
     check_pressurized_bloom();
     check_off_first_without_recorder();

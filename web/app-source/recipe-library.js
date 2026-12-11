@@ -48,7 +48,7 @@ export function createRecipeLibrary({api, byId, controller, delay, document, sen
     loadingRuntime: null, selected: null, detail: null, readSequence: 0,
     runtimeId: null, pageRuntime: null,
     draft: null, openStages: new Set(), importing: false, pending: null, saving: false,
-    selecting: false, importSequence: 0};
+    selecting: false, importSequence: 0, timeCountError: ""};
   const screenIds = {reader: "recipe-reader", new: "recipe-new-view", import: "recipe-import-view",
     stages: "recipe-stage-editor", simple: "task-recipe-editor"};
   const message = text => { byId("recipe-action-status").textContent = text || ""; };
@@ -67,6 +67,31 @@ export function createRecipeLibrary({api, byId, controller, delay, document, sen
       return "The selected controller changed. Return to the original controller to save this draft.";
     if (state.pending && state.pending.body.runtime_id !== runtime())
       return "This submitted save belongs to the previous controller runtime. Cancel and reopen it before saving here.";
+    return "";
+  }
+
+  function timeCountReferenceError(profile = state.draft?.recipe?.profile) {
+    const stages = profile?.definition?.stages;
+    if (!Array.isArray(stages)) return "";
+    for (const [index, stage] of stages.entries()) {
+      const pump = stage?.pump;
+      if (!pump || typeof pump !== "object" || Array.isArray(pump)) continue;
+      const hasReferences = Object.prototype.hasOwnProperty.call(pump, "count_time_from");
+      if (pump.target !== "time") {
+        if (hasReferences) return "Count time references only apply to Time priority stages.";
+        continue;
+      }
+      if (!hasReferences) continue;
+      if (!Array.isArray(pump.count_time_from))
+        return "Count time references must be a list of preceding stages.";
+      const seen = new Set();
+      for (const reference of pump.count_time_from) {
+        if (!Number.isInteger(reference) || reference < 0 || reference >= index ||
+            seen.has(reference))
+          return "Count time references must name unique stages before the Time priority stage.";
+        seen.add(reference);
+      }
+    }
     return "";
   }
 
@@ -99,7 +124,8 @@ export function createRecipeLibrary({api, byId, controller, delay, document, sen
     byId("recipe-use").disabled = !connected || state.selecting;
     byId("recipe-save").disabled = !connected || readOnly || state.saving;
     const stageSave = byId("recipe-stage-editor").querySelector?.("#recipe-stage-save");
-    if (stageSave) stageSave.disabled = !connected || readOnly || state.saving;
+    if (stageSave) stageSave.disabled = !connected || readOnly || state.saving ||
+      !!state.timeCountError;
   }
 
   function renderLibrary() {
@@ -315,6 +341,7 @@ export function createRecipeLibrary({api, byId, controller, delay, document, sen
     ++state.readSequence;
     state.draft = {connectionUrl: connectionUrl(),
       recipe: JSON.parse(JSON.stringify(recipe))};
+    state.timeCountError = timeCountReferenceError(state.draft.recipe.profile);
     state.importing = importing;
     state.pending = null;
     state.openStages = new Set();
@@ -331,6 +358,7 @@ export function createRecipeLibrary({api, byId, controller, delay, document, sen
     if (state.saving) return;
     ++state.importSequence;
     state.draft = null;
+    state.timeCountError = "";
     state.pending = null;
     setScreen("reader");
     renderReader(state.detail);
@@ -352,6 +380,15 @@ export function createRecipeLibrary({api, byId, controller, delay, document, sen
         rule.from_stage = next < 0 ? null : next;
       }
     }
+    for (const stage of stages) {
+      const references = stage.pump?.count_time_from;
+      if (!Array.isArray(references)) continue;
+      stage.pump.count_time_from = references.map(reference => {
+        if (reference === null) return null;
+        const next = order.indexOf(reference);
+        return next < 0 ? null : next;
+      });
+    }
     for (const adaptation of profile.adaptations || []) {
       if (adaptation.stage === undefined) continue;
       const next = order.indexOf(adaptation.stage);
@@ -361,12 +398,23 @@ export function createRecipeLibrary({api, byId, controller, delay, document, sen
     renderStages();
   }
 
-  function renderStages() {
+  function renderStages(focusCountTime = null) {
+    state.timeCountError = timeCountReferenceError();
     const editor = byId("recipe-stage-editor");
     editor.replaceChildren(...presentation.stageEditor(state.draft.recipe, {
       importing: state.importing, cancel, move: moveStage, save, render: renderStages,
-      disabled: !runtime() || state.saving || !!draftUnavailableMessage(),
+      disabled: !runtime() || state.saving || !!draftUnavailableMessage() ||
+        !!state.timeCountError,
     }, state.openStages));
+    if (focusCountTime) {
+      const targetIndex = state.draft.recipe.profile.definition.stages.indexOf(
+        focusCountTime.targetStage);
+      const candidates = editor.querySelectorAll?.("input[data-count-time-stage]") || [];
+      const input = [...candidates].find(element =>
+        element.dataset.countTimeTargetStage === String(targetIndex) &&
+        element.dataset.countTimeStage === String(focusCountTime.sourceIndex));
+      input?.focus();
+    }
     if (state.pending) {
       const saveButton = editor.querySelector?.("#recipe-stage-save");
       if (saveButton) saveButton.textContent = "Check save";
@@ -397,6 +445,8 @@ export function createRecipeLibrary({api, byId, controller, delay, document, sen
 
   function payload(existingId = null) {
     const recipe = state.draft.recipe;
+    const scopeError = timeCountReferenceError(recipe.profile);
+    if (scopeError) throw new Error(scopeError);
     const values = recipe.profile ? {
       name: recipe.name.trim(), profile: recipe.profile,
       ...Object.fromEntries(["coffee_weight_g", "target_output_g", "target_time_s",
@@ -516,6 +566,7 @@ export function createRecipeLibrary({api, byId, controller, delay, document, sen
         message(saved + " · Unsaved edits remain open.");
       } else {
         state.draft = null;
+        state.timeCountError = "";
         setScreen("reader");
         renderReader(detail);
         message(saved);

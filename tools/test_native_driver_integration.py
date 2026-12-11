@@ -820,7 +820,7 @@ int main() {
            s_live_recipe.is_unspecified && s_live_recipe_program.version == 0);
     assert(strcmp(s_selected_recipe.id, "stage-plan") == 0);
     s_native_request_recipe = s_selected_recipe;
-    s_native_request_recipe_program.version = 1;
+    s_native_request_recipe_program.version = COFFEE_RECIPE_PROFILE_VERSION;
     s_request_profile_yield_g = 36.0f;
     s_native_request_recipe_valid = true;
     s_native_request_us = 2345679;
@@ -828,7 +828,8 @@ int main() {
     coffee_shot_start_t staged = {};
     assert(recorder_make_start(nullptr, 2345680, &staged));
     assert(strcmp(staged.recipe_id, "stage-plan") == 0 && staged.recipe_revision == 4);
-    assert(s_live_recipe_program.version == 1 && s_live_profile_yield_g == 36.0f);
+    assert(s_live_recipe_program.version == COFFEE_RECIPE_PROFILE_VERSION &&
+           s_live_profile_yield_g == 36.0f);
 
     reset_fixture();
     set_short_metadata();
@@ -3055,7 +3056,7 @@ int main() {
             18, 36, None, 93, profile), {"job_id": 122, "state": "queued"})
         self.assertEqual(len(save_args), 1)
         self.assertEqual(save_args[0][:8], ("staged", 2, "Staged", 18.0, 36.0, None, 93.0, 1))
-        self.assertEqual(len(save_args[0][8]), 2756)
+        self.assertEqual(len(save_args[0][8]), 2788)
         self.assertEqual(json.loads(save_args[0][9]), profile)
         self.assertEqual(transport.recipe_page(0, 8, include_drafts=True),
                          {"job_id": 101, "state": "queued"})

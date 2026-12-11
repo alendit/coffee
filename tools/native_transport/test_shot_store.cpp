@@ -55,6 +55,25 @@ extern "C" bool coffee_shot_store_test_fail_admission_allocation() {
     "ALTER TABLE shots DROP COLUMN stage_trace;" \
     "DROP INDEX shots_by_utc_id;"
 
+typedef struct {
+    uint32_t version, stage_count, finish_count;
+    coffee_profile_exit_t finish[COFFEE_RECIPE_PROFILE_EXITS];
+    coffee_profile_stage_t stages[COFFEE_RECIPE_PROFILE_STAGES];
+} coffee_profile_program_v1_t;
+static_assert(sizeof(coffee_profile_program_v1_t) == COFFEE_RECIPE_PROFILE_V1_SIZE,
+              "fixture must use the exact prior v1 SQLite blob layout");
+
+static bool replace_stored_program(sqlite3 *connection, const void *bytes, size_t length) {
+    sqlite3_stmt *statement = nullptr;
+    if (sqlite3_prepare_v2(connection,
+            "UPDATE recipe_revisions SET profile_program=? WHERE recipe_id='staged' AND revision=1",
+            -1, &statement, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_blob(statement, 1, bytes, static_cast<int>(length), SQLITE_TRANSIENT);
+    const int step = sqlite3_step(statement);
+    const int finalized = sqlite3_finalize(statement);
+    return step == SQLITE_DONE && finalized == SQLITE_OK;
+}
+
 static coffee_shot_event_t start_event(const char *id, const char *recipe_id,
                                        uint32_t revision, uint64_t at) {
     coffee_shot_event_t event = {};
@@ -141,7 +160,7 @@ static int staged_revision_store(const char *path) {
     recipe.target_output_g = 36.0f;
     coffee_profile_write_t write = {};
     write.kind = COFFEE_RECIPE_STAGES;
-    write.program.version = 1;
+    write.program.version = COFFEE_RECIPE_PROFILE_VERSION;
     write.program.stage_count = 1;
     write.program.stages[0].pump = COFFEE_PROFILE_PUMP_PRESSURE;
     write.program.stages[0].end = 6.0f;
@@ -156,6 +175,51 @@ static int staged_revision_store(const char *path) {
     write.text_length = strlen(profile);
     recipe.profile = &write;
     CHECK(coffee_shot_store_recipe_create(&store, &recipe, &selected) == SQLITE_OK);
+
+    /* A pre-v2 SQLite row contains the exact 2756-byte v1 ABI prefix. The
+       store owner must normalize it in memory without rewriting history. */
+    coffee_profile_program_v1_t legacy_program = {};
+    legacy_program.version = COFFEE_RECIPE_PROFILE_V1_VERSION;
+    legacy_program.stage_count = 1;
+    legacy_program.stages[0].pump = COFFEE_PROFILE_PUMP_PRESSURE;
+    legacy_program.stages[0].end = 6.0f;
+    legacy_program.finish_count = 1;
+    legacy_program.finish[0] = {COFFEE_PROFILE_CUP_WEIGHT, 0,
+        COFFEE_PROFILE_FINISH, 0, 36.0f};
+    sqlite3 *connection = static_cast<sqlite3 *>(store.connection);
+    CHECK(sqlite3_exec(connection, "DROP TRIGGER recipe_revisions_no_update;",
+        nullptr, nullptr, nullptr) == SQLITE_OK);
+    CHECK(replace_stored_program(connection, &legacy_program, sizeof(legacy_program)));
+    coffee_profile_program_t normalized = {};
+    CHECK(coffee_shot_store_recipe_program(&store, &selected, &normalized) == SQLITE_OK &&
+        normalized.version == COFFEE_RECIPE_PROFILE_VERSION &&
+        normalized.stage_count == 1 && normalized.stages[0].end == 6.0f &&
+        normalized.count_time_from[0] == 0);
+    coffee_profile_program_v1_t mismatched_v1 = legacy_program;
+    mismatched_v1.version = COFFEE_RECIPE_PROFILE_VERSION;
+    CHECK(replace_stored_program(connection, &mismatched_v1, sizeof(mismatched_v1)));
+    CHECK(coffee_shot_store_recipe_program(&store, &selected, &normalized) == SQLITE_CORRUPT);
+    coffee_profile_program_t mismatched_v2 = write.program;
+    mismatched_v2.version = COFFEE_RECIPE_PROFILE_V1_VERSION;
+    CHECK(replace_stored_program(connection, &mismatched_v2, sizeof(mismatched_v2)));
+    CHECK(coffee_shot_store_recipe_program(&store, &selected, &normalized) == SQLITE_CORRUPT);
+    CHECK(replace_stored_program(connection, &legacy_program, sizeof(legacy_program)));
+    sqlite3_stmt *stored = nullptr;
+    CHECK(sqlite3_prepare_v2(connection,
+        "SELECT profile_program FROM recipe_revisions WHERE recipe_id='staged' AND revision=1",
+        -1, &stored, nullptr) == SQLITE_OK);
+    CHECK(sqlite3_step(stored) == SQLITE_ROW &&
+        sqlite3_column_bytes(stored, 0) == static_cast<int>(sizeof(legacy_program)));
+    coffee_profile_program_v1_t unchanged = {};
+    memcpy(&unchanged, sqlite3_column_blob(stored, 0), sizeof(unchanged));
+    CHECK(unchanged.version == COFFEE_RECIPE_PROFILE_V1_VERSION &&
+        unchanged.stages[0].end == 6.0f);
+    CHECK(sqlite3_finalize(stored) == SQLITE_OK);
+    CHECK(sqlite3_exec(connection,
+        "CREATE TRIGGER recipe_revisions_no_update BEFORE UPDATE ON recipe_revisions"
+        " BEGIN SELECT RAISE(ABORT,'recipe revisions are immutable'); END;",
+        nullptr, nullptr, nullptr) == SQLITE_OK);
+
     coffee_profile_program_t latched = {};
     CHECK(coffee_shot_store_recipe_select_program(&store, "staged", 1,
         &selected, &latched) == SQLITE_OK && latched.stages[0].end == 6.0f);

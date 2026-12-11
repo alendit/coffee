@@ -206,11 +206,25 @@ class FakeElement {
     return handler({...extra, target: extra.target || this,
       preventDefault() { this.defaultPrevented = true; }});
   }
+  focus() { this.document.activeElement = this; }
   setAttribute(name, value) { this[name] = value; }
   querySelector(selector) {
     if (selector === "button") return this.children.find(item => item.tagName === "button") ||
       new FakeElement(this.document, "button");
     return null;
+  }
+  querySelectorAll(selector) {
+    if (selector !== "input[data-count-time-stage]") return [];
+    const matches = [];
+    const visit = element => {
+      for (const child of element.children) {
+        if (child.tagName === "input" && child.dataset.countTimeStage !== undefined)
+          matches.push(child);
+        visit(child);
+      }
+    };
+    visit(this);
+    return matches;
   }
   get options() { return this.children.filter(item => item.tagName === "option"); }
   set selectedIndex(value) {
@@ -4728,7 +4742,9 @@ async function testTaskViewBrowserActionsRecipesAndWake() {
     assert.equal(gentleSave.profile.original, gentle);
     assert.equal(gentleSave.profile.adaptations.length, 8);
     assert.ok(gentleSave.profile.adaptations.every(item => item.accepted));
-    assert.equal(gentleSave.profile.definition.finish.find(item => item.axis === "water_from_stage").from_stage, 3);
+    const finishWater = gentleSave.profile.definition.finish.find(item =>
+      item.axis === "water_from_stage");
+    const finishWaterStageName = gentleSave.profile.definition.stages[finishWater.from_stage].name;
     assert.ok(descendants(recipeElement("recipe-reader-content"))
       .some(element => element.tagName === "dt" && element.textContent === "Stages"));
     assert.equal(selectedRecipe.id, newScalar.id);
@@ -4745,18 +4761,113 @@ async function testTaskViewBrowserActionsRecipesAndWake() {
     const editStages = () => stageEdit().filter(element => element.className === "recipe-stage");
     const stageField = (stage, label) => descendants(stage).find(element =>
       element.tagName === "label" && element.textContent === label).children[0];
+    const timeStageIndex = () => editStages().findIndex(stage =>
+      stageField(stage, "Stage name").value === "Stage 7");
     stageButton("Add stage").dispatch("click");
     assert.equal(editStages().length, 6);
-    const addedObjective = stageField(editStages()[5], "Pump objective");
+    const pumpOffObjective = stageField(editStages()[5], "Pump objective");
+    pumpOffObjective.value = "off";
+    pumpOffObjective.dispatch("change");
+    stageButton("Add stage").dispatch("click");
+    assert.equal(editStages().length, 7);
+    const addedObjective = stageField(editStages()[6], "Pump objective");
     addedObjective.value = "time";
     addedObjective.dispatch("change");
-    assert.equal(Number(stageField(editStages()[5], "Time target · s").value), 15,
+    assert.equal(Number(stageField(editStages()[6], "Time target · s").value), 15,
       "a new time objective uses the stage's existing time exit");
-    assert.equal(Number(stageField(editStages()[5], "s").value), 15,
+    assert.equal(Number(stageField(editStages()[6], "s").value), 15,
       "selecting a time objective preserves its declared stage exit");
+    const scopeFor = index => descendants(editStages()[timeStageIndex()]).find(element =>
+      element.dataset.countTimeStage === String(index));
+    const currentScope = descendants(editStages()[6]).find(element =>
+      element.dataset.timeScopeCurrent === "6");
+    assert.equal(currentScope.checked, true, "the Time stage is always included");
+    assert.equal(currentScope.disabled, true, "the mandatory current stage cannot be unchecked");
+    assert.deepEqual(descendants(editStages()[6]).filter(element =>
+      element.dataset.countTimeStage !== undefined ||
+      element.dataset.timeScopeCurrent !== undefined).map(element =>
+      element.dataset.timeScopeCurrent === undefined ? element.dataset.countTimeStage : "current"),
+    ["0", "1", "2", "3", "4", "5", "current"],
+    "eligible stages appear in recipe order before the mandatory current stage");
+    assert.deepEqual(descendants(editStages()[6]).filter(element =>
+      element.dataset.countTimeStage !== undefined).map(element => element.dataset.countTimeStage),
+    ["0", "1", "2", "3", "4", "5"], "the picker contains only preceding stages");
+    assert.equal(stageField(editStages()[5], "Pump objective").value, "off");
+    let pumpOffScope = scopeFor(5);
+    assert.ok(pumpOffScope, "pump-off stages are eligible count-time references");
+    pumpOffScope.checked = true;
+    pumpOffScope.dispatch("change");
+    pumpOffScope = scopeFor(5);
+    pumpOffScope.checked = false;
+    pumpOffScope.dispatch("change");
+    for (const index of [0, 2]) {
+      const input = scopeFor(index);
+      input.focus();
+      input.checked = true;
+      input.dispatch("change");
+      assert.strictEqual(document.activeElement, scopeFor(index),
+        "checkbox re-render restores focus to the same stage reference");
+      assert.equal(document.activeElement.dataset.countTimeStage, String(index));
+    }
+    const selectedStageName = stageField(editStages()[2], "Stage name").value;
+    const liveStageName = stageField(editStages()[0], "Stage name");
+    liveStageName.selectionStart = 3;
+    liveStageName.value = "Warmup";
+    liveStageName.dispatch("input");
+    assert.strictEqual(stageField(editStages()[0], "Stage name"), liveStageName,
+      "renaming updates scope labels without rebuilding the active input");
+    assert.equal(liveStageName.selectionStart, 3, "renaming preserves the caret");
+    const timeSummaries = descendants(editStages()[timeStageIndex()]).filter(element =>
+      element.tagName === "span").map(element => element.textContent);
+    assert.ok(timeSummaries.some(text =>
+      text.includes("1 Warmup") && text.includes("3 " + selectedStageName)),
+    "the collapsed editor summary follows stage names: " + JSON.stringify(timeSummaries));
+
+    while (timeStageIndex() > 0) {
+      const index = timeStageIndex();
+      stageButton("Move up", editStages()[index]).dispatch("click");
+    }
+    const movedScope = editStages()[0];
+    const movedWarnings = descendants(movedScope).filter(element =>
+      element.className === "recipe-warning" &&
+      element.dataset.countTimeInvalidIndex !== undefined);
+    assert.equal(movedWarnings.length, 2, "references moved after their target stay flagged");
+    const movedWarningText = movedWarnings.flatMap(row => descendants(row)
+      .filter(element => element.tagName === "span").map(element => element.textContent));
+    assert.ok(movedWarningText.includes("2 Warmup is after this Time stage."),
+      JSON.stringify(movedWarningText));
+    assert.equal(recipeElement("recipe-stage-save").disabled, true);
+    const requestsBeforeInvalid = recipeRequests.length;
+    await recipeElement("recipe-stage-save").dispatch("click");
+    assert.equal(recipeRequests.length, requestsBeforeInvalid,
+      "the payload validation prevents a POST with an ineligible reference");
+    assert.match(recipeElement("recipe-action-status").textContent, /unique stages before/);
+
+    const selectedDrive = editStages().findIndex(stage =>
+      stageField(stage, "Stage name").value === selectedStageName);
+    stageButton("Remove stage", editStages()[selectedDrive]).dispatch("click");
+    const unresolved = descendants(editStages()[0]).find(element =>
+      element.className === "recipe-warning" && element.dataset.countTimeInvalidIndex === "1");
+    assert.ok(unresolved && descendants(unresolved).some(element =>
+      element.textContent === "Selected stage was deleted. Remove this reference before saving."),
+    "deleting a selected stage leaves a visible unresolved reference");
+    assert.equal(recipeElement("recipe-stage-save").disabled, true);
+    descendants(unresolved).find(element => element.tagName === "button" &&
+      element.textContent === "Remove reference").dispatch("click");
+    assert.equal(recipeElement("recipe-stage-save").disabled, true,
+      "the remaining reference stays flagged until its stage is restored before the target");
+    stageButton("Move down", editStages()[0]).dispatch("click");
+    assert.equal(timeStageIndex(), 1);
+    assert.equal(scopeFor(0).checked, true,
+      "selection follows the renamed stage identity and is restored by reordering");
+    while (timeStageIndex() < editStages().length - 1) {
+      const index = timeStageIndex();
+      stageButton("Move down", editStages()[index]).dispatch("click");
+    }
+    assert.equal(recipeElement("recipe-stage-save").disabled, false);
+
     stageButton("Move up", editStages()[3]).dispatch("click");
-    stageButton("Remove stage", editStages()[5]).dispatch("click");
-    assert.equal(editStages().length, 5);
+    assert.equal(editStages().length, 6);
     const phaseTemperature = descendants(editStages()[0]).find(element => element.tagName === "label" &&
       element.textContent === "Brew temperature · °C").children[0];
     phaseTemperature.value = "93";
@@ -4767,26 +4878,38 @@ async function testTaskViewBrowserActionsRecipesAndWake() {
     const cupOutput = stageField(editStages()[0], "Additional cup output · g");
     const stageDuration = stageField(editStages()[0], "Time target · s");
     assert.equal(Number(cupOutput.value), 36);
-    assert.equal(Number(stageDuration.value), 2);
+    const declaredStageTime = gentleSave.profile.definition.stages[0].exits.find(
+      exit => exit.axis === "stage_time").value;
+    assert.equal(Number(stageDuration.value), declaredStageTime,
+      "a new time objective keeps the stage's declared time exit");
     cupOutput.value = "18";
     cupOutput.dispatch("input");
     stageDuration.value = "12";
     stageDuration.dispatch("input");
     await app.pollState();
     assert.equal(stageEdit().find(element => element.tagName === "label" &&
-      element.textContent === "Stage name").children[0].value, "Heat and fill");
+      element.textContent === "Stage name").children[0].value, "Warmup");
     await clickRecipe("recipe-stage-save");
     const revisedGentle = recipeRequests.at(-1);
     assert.equal(revisedGentle.expected_revision, 1);
-    assert.equal(revisedGentle.profile.definition.stages[0].name, "Heat and fill");
+    assert.equal(revisedGentle.profile.definition.stages[0].name, "Warmup");
     assert.deepEqual(revisedGentle.profile.definition.stages[0].pump,
       {target: "time", output_g: 18, duration_s: 12});
+    assert.deepEqual(revisedGentle.profile.definition.stages.at(-1).pump.count_time_from, [0],
+      "selected count-time stages survive save and readback");
     assert.deepEqual(revisedGentle.profile.definition.stages[0].exits,
       gentleSave.profile.definition.stages[0].exits,
       "editing the time target preserves the stage's declared exits");
     assert.ok(descendants(recipeElement("recipe-reader-content")).some(element =>
       element.textContent.includes("Time priority · 18 g cup output in 12 s")));
-    assert.equal(revisedGentle.profile.definition.finish.find(item => item.axis === "water_from_stage").from_stage, 2);
+    assert.equal(descendants(recipeElement("recipe-reader-content")).filter(element =>
+      element.textContent.includes("Count time from 1 Warmup")).length,
+    1, "the reader shows the selected scope once");
+    const revisedFinishWater = revisedGentle.profile.definition.finish.find(item =>
+      item.axis === "water_from_stage");
+    assert.equal(revisedFinishWater.from_stage, revisedGentle.profile.definition.stages.findIndex(
+      stage => stage.name === finishWaterStageName),
+    "existing water references remain attached to their stage identity through reorder");
     assert.equal(revisedGentle.profile.original, gentle);
     assert.deepEqual(revisedGentle.profile.adaptations.map(({stage, ...item}) => item),
       gentleSave.profile.adaptations.map(({stage, ...item}) => item));
@@ -4797,15 +4920,40 @@ async function testTaskViewBrowserActionsRecipesAndWake() {
     assert.equal(stageField(editStages()[0], "Pump objective").value, "time");
     assert.equal(Number(stageField(editStages()[0], "Additional cup output · g").value), 18);
     assert.equal(Number(stageField(editStages()[0], "Time target · s").value), 12);
+    assert.equal(scopeFor(0).checked, true, "saved count-time selection reopens checked");
     await clickRecipe("recipe-stage-save");
     const reopenedTime = recipeRequests.at(-1);
     assert.equal(reopenedTime.expected_revision, 2);
     assert.deepEqual(reopenedTime.profile.definition.stages[0].pump,
       {target: "time", output_g: 18, duration_s: 12});
+    assert.deepEqual(reopenedTime.profile.definition.stages.at(-1).pump.count_time_from, [0]);
     await clickRecipe("recipe-use");
     assert.equal(selectedRecipe.id, gentleSave.recipe_id);
     assert.equal(selectedRecipe.revision, 3);
     assert.equal(recipeElement("task-chart-recipe").textContent, "New recipe");
+
+    const savedKey = gentleSave.recipe_id + ":3";
+    const savedDetail = recipeRecords.get(savedKey);
+    const malformedDetail = JSON.parse(JSON.stringify(savedDetail));
+    malformedDetail.profile.definition.stages.at(-1).pump.count_time_from = {malformed: true};
+    recipeRecords.set(savedKey, malformedDetail);
+    await clickRecipe("recipe-library-" + gentleSave.recipe_id);
+    await clickRecipe("recipe-edit");
+    const malformedStage = editStages().at(-1);
+    assert.ok(descendants(malformedStage).some(element =>
+      element.tagName === "span" && element.textContent === "Invalid count-time stage references."),
+    "a malformed stored scope renders a repair action without throwing");
+    assert.equal(recipeElement("recipe-stage-save").disabled, true);
+    const requestsBeforeRepair = recipeRequests.length;
+    stageButton("Clear references", malformedStage).dispatch("click");
+    assert.equal(recipeElement("recipe-stage-save").disabled, false,
+      "clearing a malformed scope restores save availability");
+    assert.equal(recipeRequests.length, requestsBeforeRepair,
+      "repairing the local draft does not submit it");
+    stageButton("Cancel").dispatch("click");
+    recipeRecords.set(savedKey, savedDetail);
+    await clickRecipe("recipe-library-" + gentleSave.recipe_id);
+
     taskMode = "history";
     await app.pollState();
     assert.equal(recipeElement("task-chart-recipe").textContent, "New recipe");

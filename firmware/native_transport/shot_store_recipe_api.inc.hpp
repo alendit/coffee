@@ -276,10 +276,18 @@ extern "C" int coffee_shot_store_recipe_program(coffee_shot_store_t *store,
     int rc = read_profile_column(store, recipe,
         "SELECT profile_program FROM recipe_revisions WHERE recipe_id=? AND revision=?",
         program, sizeof(*program), &length);
-    if (rc == SQLITE_OK && (length != sizeof(*program) ||
-        program->stage_count != recipe->stage_count || !coffee_profile_program_valid(program))) {
-        copy_error(store, "stored recipe program is invalid");
-        return SQLITE_CORRUPT;
+    if (rc == SQLITE_OK) {
+        const bool legacy_v1 = length == COFFEE_RECIPE_PROFILE_V1_SIZE &&
+            program->version == COFFEE_RECIPE_PROFILE_V1_VERSION;
+        const bool current_v2 = length == sizeof(*program) &&
+            program->version == COFFEE_RECIPE_PROFILE_VERSION;
+        if (legacy_v1) program->version = COFFEE_RECIPE_PROFILE_VERSION;
+        if ((!legacy_v1 && !current_v2) ||
+            program->stage_count != recipe->stage_count ||
+            !coffee_profile_program_valid(program)) {
+            copy_error(store, "stored recipe program is invalid");
+            return SQLITE_CORRUPT;
+        }
     }
     return rc;
 }

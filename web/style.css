@@ -185,6 +185,13 @@ button.task-arrow { width: 42px; min-width: 42px; min-height: 42px; padding: 7px
 #recipe-stage-editor > .recipe-form-grid, #recipe-stage-editor > .recipe-section, #recipe-stage-editor > .recipe-actions { margin-top: 13px; }
 .recipe-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .recipe-form-grid .recipe-full-field { grid-column: 1 / -1; }
+.recipe-time-count-scope { min-width: 0; margin: 3px 0 0; padding: 8px 0 0; border: 0; border-top: 1px solid var(--line); }
+.recipe-time-count-scope legend { padding: 0; margin-bottom: 5px; color: var(--text); font-size: .85rem; font-weight: 600; }
+.recipe-time-count-scope .recipe-conditions { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.recipe-time-count-scope .recipe-conditions label { display: grid; grid-template-columns: 18px minmax(0, 1fr); align-items: center; gap: 8px; margin: 0; color: var(--text); font-size: .83rem; }
+.recipe-time-count-scope input[type="checkbox"] { width: 18px; height: 18px; min-height: 18px; margin: 0; padding: 0; justify-self: start; }
+.recipe-time-count-scope .recipe-warning { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 7px 0 0; }
+.recipe-time-count-scope .recipe-warning span { min-width: 0; overflow-wrap: anywhere; }
 .recipe-editor-exits { display: grid; gap: 7px; }
 .recipe-exit-form { display: grid; grid-template-columns: minmax(94px, 1.6fr) minmax(52px, .65fr) minmax(58px, .85fr) minmax(96px, 1fr) auto; gap: 6px; align-items: end; }
 .recipe-exit-form button { justify-self: end; }

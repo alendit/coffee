@@ -20,6 +20,10 @@ The `off`, `drive`, `water_flow`, and `pressure` objectives use `target` and `en
 
 To pace a shot to 36 g in 30 s, use one stage with `{"target": "time", "output_g": 36, "duration_s": 30}`. Both quantities must be positive. The first stage measures output from the start of the shot. A later stage measures additional grams from its own entry weight and time. If the scale is unavailable at entry, the first fresh weight becomes that stage’s baseline. The clock still runs from stage entry.
 
+A Time objective may add `"count_time_from": [0, 2]` to include the actual elapsed durations of earlier stages 1 and 3. References are unique, zero-based, and must point before the Time stage; any earlier objective, including pump-off, is eligible. The current Time stage is always counted. With no extra references, existing timing behavior is unchanged. Reordering keeps references attached to their stages. A selected stage moved after the Time stage or deleted leaves a flagged reference that must be restored or cleared before saving.
+
+Recipe definitions remain version 1. The compiled native program is version 2; existing version 1 SQLite programs are normalized in memory when read and are not rewritten.
+
 The controller divides the remaining cup grams by the remaining seconds. Halfway through the 36 g example, a cup holding 12 g calls for 1.6 g/s. A cup holding 24 g calls for 0.8 g/s. While the scale is unavailable, the controller uses the nominal 1.2 g/s. If the deadline passes with weight still to deliver, it requests the maximum flow the calibrated pump can provide at the measured pressure. Once the scale confirms the yield, the automatic flow request stays at zero for the rest of the stage.
 
 The machine pressure limiter takes precedence throughout. A stage can specify a tighter pressure ceiling in bar. Manual pump control and recipe exit rules keep their usual roles. To finish the shot by weight, use a whole-shot `cup_weight` finish rule.

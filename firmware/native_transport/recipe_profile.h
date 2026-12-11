@@ -6,7 +6,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define COFFEE_RECIPE_PROFILE_VERSION 1U
+#define COFFEE_RECIPE_PROFILE_VERSION 2U
+#define COFFEE_RECIPE_PROFILE_V1_VERSION 1U
+#define COFFEE_RECIPE_PROFILE_V1_SIZE 2756U
 #define COFFEE_RECIPE_PROFILE_STAGES 16U
 #define COFFEE_RECIPE_PROFILE_EXITS 6U
 #define COFFEE_RECIPE_PROFILE_MAX_TEXT 24000U
@@ -83,10 +85,14 @@ typedef struct {
     uint32_t version, stage_count, finish_count;
     coffee_profile_exit_t finish[COFFEE_RECIPE_PROFILE_EXITS];
     coffee_profile_stage_t stages[COFFEE_RECIPE_PROFILE_STAGES];
+    uint16_t count_time_from[COFFEE_RECIPE_PROFILE_STAGES];
 } coffee_profile_program_t;
 
 #if defined(__cplusplus)
-static_assert(sizeof(coffee_profile_program_t) == 2756,
+static_assert(offsetof(coffee_profile_program_t, count_time_from) ==
+                  COFFEE_RECIPE_PROFILE_V1_SIZE,
+              "profile v1 prefix must stay compatible with Python");
+static_assert(sizeof(coffee_profile_program_t) == 2788,
               "profile program wire layout must stay compatible with Python");
 #endif
 
@@ -150,6 +156,8 @@ static inline bool coffee_profile_program_valid(const coffee_profile_program_t *
     if (predictive_finishes > 1) return false;
     for (uint32_t i = 0; i < program->stage_count; ++i) {
         const coffee_profile_stage_t *stage = &program->stages[i];
+        const uint16_t time_scope = program->count_time_from[i];
+        const uint16_t eligible_scope = i == 0 ? 0U : (uint16_t)((1U << i) - 1U);
         const bool time_objective = stage->pump == COFFEE_PROFILE_PUMP_TIME;
         const bool pressure_guarded_flow =
             stage->pump == COFFEE_PROFILE_PUMP_WATER_FLOW || time_objective;
@@ -179,12 +187,17 @@ static inline bool coffee_profile_program_valid(const coffee_profile_program_t *
             !isfinite(stage->temperature_c) || stage->temperature_c < 0.0f ||
             stage->temperature_c > 150.0f || stage->exit_count > COFFEE_RECIPE_PROFILE_EXITS ||
             (stage->start_source == COFFEE_PROFILE_START_PREVIOUS_COMMAND &&
-                (i == 0 || program->stages[i - 1].pump != stage->pump)))
+                (i == 0 || program->stages[i - 1].pump != stage->pump)) ||
+            (!time_objective && time_scope != 0U) ||
+            (time_scope & (uint16_t)~eligible_scope) != 0U)
             return false;
         for (uint32_t j = 0; j < stage->exit_count; ++j) {
             if (!coffee_profile_exit_valid(&stage->exits[j], i + 1U, false))
                 return false;
         }
+    }
+    for (uint32_t i = program->stage_count; i < COFFEE_RECIPE_PROFILE_STAGES; ++i) {
+        if (program->count_time_from[i] != 0U) return false;
     }
     return true;
 }

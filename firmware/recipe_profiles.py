@@ -1,11 +1,13 @@
-"""Version 1 recipe admission shared by browser and workspace saves."""
+"""Version 1 recipe definitions compiled for the native profile program."""
 import math
 import struct
 
-VERSION = 1
+DEFINITION_VERSION = 1
+PROGRAM_VERSION = 2
 MAX_STAGES = 16
 MAX_EXITS = 6
 MAX_PROFILE_BYTES = 24000
+PROGRAM_V1_SIZE = 2756
 
 PUMP = ("off", "drive", "water_flow", "pressure", "time")
 START = ("literal", "actual", "previous_command")
@@ -77,14 +79,15 @@ def _pack_exits(rules, stage_count, whole_shot=False):
 
 def compile_definition(definition):
     _object(definition, ("version", "stages", "finish"))
-    if type(definition["version"]) is not int or definition["version"] != VERSION:
+    if type(definition["version"]) is not int or definition["version"] != DEFINITION_VERSION:
         raise ValueError("Unsupported recipe profile version")
     stages = definition["stages"]
     if not isinstance(stages, list) or not 1 <= len(stages) <= MAX_STAGES:
         raise ValueError("A recipe needs between one and sixteen stages")
     finish = _pack_exits(definition["finish"], len(stages), True)
-    program = bytearray(struct.pack("<III", VERSION, len(stages), len(definition["finish"])))
+    program = bytearray(struct.pack("<III", PROGRAM_VERSION, len(stages), len(definition["finish"])))
     program.extend(finish)
+    count_time_from = [0] * MAX_STAGES
     previous = None
     for index, stage in enumerate(stages):
         try:
@@ -94,7 +97,14 @@ def compile_definition(definition):
                 raise ValueError("Invalid stage name")
             objective = stage["pump"]
             if isinstance(objective, dict) and objective.get("target") == "time":
-                _object(objective, ("target", "output_g", "duration_s"))
+                _object(objective, ("target", "output_g", "duration_s"),
+                        ("count_time_from",))
+                references = objective.get("count_time_from", [])
+                if not isinstance(references, list) or any(
+                        type(reference) is not int or not 0 <= reference < index
+                        for reference in references) or len(set(references)) != len(references):
+                    raise ValueError("Invalid count-time stage references")
+                count_time_from[index] = sum(1 << reference for reference in references)
                 target = _choice(objective["target"], PUMP)
                 curve = _choice("hold", CURVE)
                 source, start, axis = 0, 0, _choice("stage_time", AXIS)
@@ -145,6 +155,7 @@ def compile_definition(definition):
         except (TypeError, ValueError, OverflowError) as error:
             raise ValueError("Stage %d: %s" % (index + 1, error))
     program.extend(bytes(164 * (MAX_STAGES - len(stages))))
+    program.extend(struct.pack("<16H", *count_time_from))
     return bytes(program)
 
 
@@ -236,6 +247,10 @@ def staged_plan_pages(definition, recipe_temperature):
         heading = _lcd_text(stage["name"])
         overview_rows.append((heading, target))
         rows = [("Target", target)]
+        if pump == "time" and objective.get("count_time_from"):
+            rows.extend(("Count time", _lcd_text("%d %s" %
+                (index + 1, stages[index]["name"])))
+                for index in objective["count_time_from"])
         curve = objective.get("curve", "hold")
         if curve != "hold":
             start = objective["start"]

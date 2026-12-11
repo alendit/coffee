@@ -19,6 +19,8 @@ struct BrewProfileState {
     uint64_t shot_start_us, stage_start_us, last_water_sample_us;
     float shot_water_ml, last_water_ml_s;
     float stage_water_at_entry[COFFEE_RECIPE_PROFILE_STAGES];
+    uint64_t stage_actual_duration_us[COFFEE_RECIPE_PROFILE_STAGES];
+    float count_time_from_seconds;
     BrewTimePriority time_priority;
     float anchor, target, pressure_drive;
     uint64_t last_pressure_us;
@@ -79,12 +81,23 @@ inline float brew_profile_actual(const coffee_profile_stage_t &stage,
 }
 
 inline void brew_profile_enter(BrewProfileState &state,
-        const coffee_profile_stage_t &stage, const BrewProfileObservation &input) {
+        const coffee_profile_program_t &program, const BrewProfileObservation &input) {
+    const coffee_profile_stage_t &stage = program.stages[state.stage];
     const float previous_target = state.target;
     state.stage_start_us = input.now_us;
     state.stage_water_at_entry[state.stage] = state.shot_water_ml;
-    if (stage.pump == COFFEE_PROFILE_PUMP_TIME)
+    state.stage_actual_duration_us[state.stage] = 0;
+    state.count_time_from_seconds = 0.0f;
+    if (stage.pump == COFFEE_PROFILE_PUMP_TIME) {
+        const uint16_t selected = program.count_time_from[state.stage];
+        uint64_t selected_duration_us = 0;
+        for (uint32_t index = 0; index < state.stage; ++index) {
+            if (selected & (uint16_t)(1U << index))
+                selected_duration_us += state.stage_actual_duration_us[index];
+        }
+        state.count_time_from_seconds = (float)selected_duration_us / 1000000.0f;
         state.time_priority.enter(state.stage == 0 ? 0.0f : input.cup_weight_g);
+    }
     state.anchor = stage.start_source == COFFEE_PROFILE_START_ACTUAL ?
         brew_profile_actual(stage, input) :
         stage.start_source == COFFEE_PROFILE_START_PREVIOUS_COMMAND ? previous_target :
@@ -99,7 +112,8 @@ inline float brew_profile_target(BrewProfileState &state,
         const FlowAtDrive &flow_at_drive) {
     if (stage.pump == COFFEE_PROFILE_PUMP_TIME)
         return state.time_priority.target(stage.end, stage.span,
-            brew_profile_seconds(state.stage_start_us, input.now_us),
+            state.count_time_from_seconds +
+                brew_profile_seconds(state.stage_start_us, input.now_us),
             input.cup_weight_g, flow_at_drive);
     const bool hold = stage.curve == COFFEE_PROFILE_CURVE_HOLD;
     if (hold && stage.start_source == COFFEE_PROFILE_START_LITERAL) return stage.end;
@@ -126,7 +140,7 @@ inline BrewProfileDecision brew_profile_step(const coffee_profile_program_t &pro
         state.shot_start_us = shot_start_us;
         BrewProfileObservation entry = input;
         entry.now_us = shot_start_us;
-        brew_profile_enter(state, program.stages[0], entry);
+        brew_profile_enter(state, program, entry);
         state.target = brew_profile_target(state, program.stages[0], entry, flow_at_drive);
     }
     if (input.water_sample_us != state.last_water_sample_us) {
@@ -168,8 +182,10 @@ inline BrewProfileDecision brew_profile_step(const coffee_profile_program_t &pro
         decision.exit_target = state.target;
         if (decision.exit_action == COFFEE_PROFILE_ADVANCE &&
             state.stage + 1U < program.stage_count) {
+            state.stage_actual_duration_us[state.stage] = input.now_us >= state.stage_start_us ?
+                input.now_us - state.stage_start_us : 0;
             ++state.stage;
-            brew_profile_enter(state, program.stages[state.stage], input);
+            brew_profile_enter(state, program, input);
         } else {
             if (decision.exit_action == COFFEE_PROFILE_ADVANCE)
                 decision.exit_action = COFFEE_PROFILE_FINISH;

@@ -25,10 +25,21 @@ function showValue(value, unit) {
   return Number.isFinite(value) ? Number(value.toFixed(3)) + (unit === "%" ? "%" : " " + unit) : "—";
 }
 
-function showPump(pump) {
+function countTimeStageNames(pump, stages) {
+  if (pump?.target !== "time" || !Array.isArray(pump.count_time_from) ||
+      !pump.count_time_from.length) return "";
+  return pump.count_time_from.map(index => Number.isInteger(index) && stages[index] ?
+    (index + 1) + " " + stages[index].name : "Unresolved stage reference").join(", ");
+}
+
+function showPump(pump, stages = []) {
   if (pump.target === "off") return pumpLabels.off;
-  if (pump.target === "time") return pumpLabels.time + " · " +
-    showValue(pump.output_g, "g") + " cup output in " + showValue(pump.duration_s, "s");
+  if (pump.target === "time") {
+    const target = pumpLabels.time + " · " + showValue(pump.output_g, "g") +
+      " cup output in " + showValue(pump.duration_s, "s");
+    const countFrom = countTimeStageNames(pump, stages);
+    return countFrom ? target + " · Count time from " + countFrom : target;
+  }
   if (typeof pump.end === "object" && pump.end?.source === "actual") return "Hold " +
     (pump.target === "water_flow" ? "estimated inlet flow" : pumpLabels[pump.target].toLowerCase()) + " at entry";
   return showValue(pump.end, pumpUnits[pump.target]);
@@ -161,7 +172,7 @@ export function createRecipePresentation(document) {
         const item = node("li");
         const detail = node("details", undefined, "recipe-stage");
         const summary = node("summary");
-        const target = node("span", stage.pump ? showPump(stage.pump) : stage.target);
+        const target = node("span", stage.pump ? showPump(stage.pump, stages) : stage.target);
         if (stage.pump) target.dataset.pump = stage.pump.target;
         summary.append(node("strong", stage.name), target);
         const body = node("div", undefined, "recipe-stage-body");
@@ -310,6 +321,121 @@ export function createRecipePresentation(document) {
     }
 
     if (definition) {
+      const stageNameRefreshers = new Map();
+      function registerStageNameRefresher(index, refresh) {
+        if (!Number.isInteger(index)) return;
+        if (!stageNameRefreshers.has(index)) stageNameRefreshers.set(index, []);
+        stageNameRefreshers.get(index).push(refresh);
+      }
+      function refreshStageName(index, value) {
+        for (const refresh of stageNameRefreshers.get(index) || []) refresh(value);
+      }
+      function timeCountScope(pump, stageIndex, targetStage) {
+        const scope = node("fieldset", undefined,
+          "recipe-full-field recipe-time-count-scope");
+        scope.append(node("legend", "Count time from"));
+        const list = node("ul", undefined, "recipe-conditions");
+        const references = Array.isArray(pump.count_time_from) ? pump.count_time_from : [];
+        for (const [sourceIndex, sourceStage] of definition.stages.slice(0, stageIndex).entries()) {
+          const item = node("li");
+          const label = node("label");
+          const input = node("input");
+          input.type = "checkbox";
+          input.checked = references.includes(sourceIndex);
+          input.dataset.countTimeStage = String(sourceIndex);
+          input.dataset.countTimeTargetStage = String(stageIndex);
+          const name = node("span", (sourceIndex + 1) + " " + sourceStage.name);
+          registerStageNameRefresher(sourceIndex, () => {
+            name.textContent = (sourceIndex + 1) + " " + sourceStage.name;
+          });
+          input.addEventListener("change", () => {
+            const next = Array.isArray(pump.count_time_from) ?
+              [...pump.count_time_from] : [];
+            if (input.checked) {
+              if (!next.includes(sourceIndex)) next.push(sourceIndex);
+            } else {
+              for (let index = next.length - 1; index >= 0; index--) {
+                if (next[index] === sourceIndex) next.splice(index, 1);
+              }
+            }
+            if (next.length) pump.count_time_from = next;
+            else delete pump.count_time_from;
+            handlers.render({targetStage, sourceIndex});
+          });
+          label.append(input, name);
+          item.append(label);
+          list.append(item);
+        }
+
+        const current = node("li");
+        const currentLabel = node("label");
+        const currentInput = node("input");
+        currentInput.type = "checkbox";
+        currentInput.checked = true;
+        currentInput.disabled = true;
+        currentInput.dataset.timeScopeCurrent = String(stageIndex);
+        const currentName = node("span");
+        const updateCurrent = () => {
+          currentName.textContent = (stageIndex + 1) + " " +
+            definition.stages[stageIndex].name + " · always included";
+        };
+        updateCurrent();
+        registerStageNameRefresher(stageIndex, updateCurrent);
+        currentLabel.append(currentInput, currentName);
+        current.append(currentLabel);
+        list.append(current);
+        scope.append(list);
+
+        function warning(message, referenceIndex) {
+          const row = node("div", undefined, "recipe-warning");
+          if (referenceIndex !== undefined)
+            row.dataset.countTimeInvalidIndex = String(referenceIndex);
+          row.append(node("span", message));
+          return row;
+        }
+        if (pump.count_time_from !== undefined && !Array.isArray(pump.count_time_from)) {
+          const row = warning("Invalid count-time stage references.");
+          row.append(button("Clear references", () => {
+            delete pump.count_time_from;
+            handlers.render();
+          }));
+          scope.append(row);
+        } else if (Array.isArray(pump.count_time_from)) {
+          const seen = new Set();
+          pump.count_time_from.forEach((reference, referenceIndex) => {
+            const duplicate = seen.has(reference);
+            seen.add(reference);
+            const eligible = Number.isInteger(reference) && reference >= 0 &&
+              reference < stageIndex && !duplicate;
+            if (eligible) return;
+            const row = warning("", referenceIndex);
+            if (Number.isInteger(reference) && reference >= 0 &&
+                reference < definition.stages.length) {
+              const referenceStage = definition.stages[reference];
+              const detail = node("span");
+              const updateDetail = () => {
+                detail.textContent = (reference + 1) + " " + referenceStage.name +
+                  (duplicate ? " is repeated." : " is after this Time stage.");
+              };
+              updateDetail();
+              registerStageNameRefresher(reference, updateDetail);
+              row.append(detail);
+            } else {
+              row.children[0].textContent = reference === null ?
+                "Selected stage was deleted. Remove this reference before saving." :
+                "Unresolved count-time stage reference (" + String(reference) + ").";
+            }
+            row.append(button("Remove reference", () => {
+              pump.count_time_from.splice(referenceIndex, 1);
+              if (!pump.count_time_from.length) delete pump.count_time_from;
+              handlers.render();
+            }));
+            scope.append(row);
+          });
+        }
+        return scope;
+      }
+
       const top = node("div", undefined, "recipe-title-row recipe-section");
       const add = button("Add stage", () => {
         openStages.add(definition.stages.length);
@@ -324,7 +450,18 @@ export function createRecipePresentation(document) {
         const detail = node("details", undefined, "recipe-stage");
         const summary = node("summary");
         const caption = node("strong", stage.name);
-        summary.append(caption, node("span", showPump(stage.pump)));
+        const target = node("span", showPump(stage.pump, definition.stages));
+        summary.append(caption, target);
+        registerStageNameRefresher(index, value => { caption.textContent = value; });
+        if (stage.pump.target === "time") {
+          const references = Array.isArray(stage.pump.count_time_from) ?
+            stage.pump.count_time_from : [];
+          for (const reference of references) {
+            registerStageNameRefresher(reference, () => {
+              target.textContent = showPump(stage.pump, definition.stages);
+            });
+          }
+        }
         detail.open = openStages.has(index);
         detail.addEventListener("toggle", () => {
           if (detail.open) openStages.add(index); else openStages.delete(index);
@@ -344,7 +481,8 @@ export function createRecipePresentation(document) {
           pump.target === "water_flow" || pump.target === "time" ? "pressure" : null;
         form.append(
           field("Stage name", {value: stage.name, maxLength: 64}, value => {
-            stage.name = value; caption.textContent = value;
+            stage.name = value;
+            refreshStageName(index, value);
           }),
           field("Pump objective", {value: pump.target, choices: Object.entries(pumpLabels)}, value => {
             if (value === "time") {
@@ -367,7 +505,8 @@ export function createRecipePresentation(document) {
               field("Additional cup output · g", {value: pump.output_g, number: true,
                 minimum: 0.000001}, value => { pump.output_g = value; }),
               field("Time target · s", {value: pump.duration_s, number: true,
-                minimum: 0.000001}, value => { pump.duration_s = value; }));
+                minimum: 0.000001}, value => { pump.duration_s = value; }),
+              timeCountScope(pump, index, stage));
           } else {
             form.append(field("Transition", {value: heldActual ? "capture" : curve,
               choices: [...Object.entries(curveLabels), ["capture", "Hold actual at entry"]]}, value => {
@@ -401,6 +540,16 @@ export function createRecipePresentation(document) {
               field("Span · " + axes[pump.axis][1], {number: true, value: pump.span},
                 value => { pump.span = value; }));
           }
+        }
+        if (pump.target !== "time" &&
+            Object.prototype.hasOwnProperty.call(pump, "count_time_from")) {
+          const warning = node("div", undefined, "recipe-warning");
+          warning.append(node("span", "Count time references only apply to Time priority."),
+            button("Clear references", () => {
+              delete pump.count_time_from;
+              handlers.render();
+            }));
+          form.append(warning);
         }
         body.append(order, form, node("h3", "Exits"), editRules(stage.exits, index));
         detail.append(summary, body);

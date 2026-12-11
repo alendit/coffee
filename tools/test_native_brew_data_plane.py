@@ -247,7 +247,7 @@ int main(void) {
     s_selected_recipe.target_time_s = 30.0f;
     s_selected_recipe.target_output_g = 36.0f;
     s_selected_recipe.profile_kind = COFFEE_RECIPE_STAGES;
-    s_selected_recipe_program.version = 1;
+    s_selected_recipe_program.version = COFFEE_RECIPE_PROFILE_VERSION;
     s_selected_recipe_program.stages[0].temperature_c = 91.0f;
     s_selected_profile_yield_g = 36.0f;
     assert(coffee_data_plane_brew_lifecycle(
