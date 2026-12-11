@@ -147,6 +147,17 @@ static void check_pressure() {
         settings.pressure_coefficient_per_bar);
     assert(flow <= 1.9f);
     assert(shot.step(4000000, 4200).status.profile_target == 4.0f);
+
+    program.stages[0].pump = COFFEE_PROFILE_PUMP_DRIVE;
+    program.stages[0].end = 25.0f;
+    decline.start_source = COFFEE_PROFILE_START_ACTUAL;
+    decline.limit_enabled = 0;
+    assert(coffee_profile_program_valid(&program));
+    Shot from_drive(program);
+    from_drive.step(0, 4200);
+    assert(from_drive.owner.candidate.desired_percent == 25U);
+    assert(from_drive.step(1000000, 4200).status.profile_stage == 1);
+    assert(from_drive.owner.candidate.desired_percent == 42U);
 }
 
 static void check_timed_pressure_ramps(const coffee_profile_program_t &program) {
@@ -154,6 +165,7 @@ static void check_timed_pressure_ramps(const coffee_profile_program_t &program) 
     auto reading = shot.step(0, 3000);
     assert(reading.status.profile_stage == 0 && reading.status.profile_target == 3.0f);
     const uint8_t initial_rise_drive = shot.owner.candidate.desired_percent;
+    assert(initial_rise_drive == 30U);
     reading = shot.step(2200000, 3800);
     assert(fabsf(reading.status.profile_target - 4.32f) < 0.001f);
     assert(shot.owner.candidate.desired_percent > initial_rise_drive);
@@ -161,11 +173,13 @@ static void check_timed_pressure_ramps(const coffee_profile_program_t &program) 
     reading = shot.step(9999000, 8000);
     assert(reading.status.profile_stage == 0 && reading.status.profile_exit == 0 &&
            fabsf(reading.status.profile_target - 8.9994f) < 0.0002f);
+    const uint8_t drive_before_handoff = shot.owner.candidate.desired_percent;
 
     reading = shot.step(10000000, 8000);
     assert(reading.status.profile_stage == 1 && reading.status.profile_exit == COFFEE_PROFILE_ADVANCE &&
            reading.status.profile_exit_stage == 0 && reading.status.profile_target == 8.0f);
     const uint8_t initial_decline_drive = shot.owner.candidate.desired_percent;
+    assert(initial_decline_drive == drive_before_handoff);
     reading = shot.step(12200000, 7800);
     assert(fabsf(reading.status.profile_target - 6.9f) < 0.001f);
     assert(shot.owner.candidate.desired_percent < initial_decline_drive);
@@ -177,6 +191,16 @@ static void check_timed_pressure_ramps(const coffee_profile_program_t &program) 
     reading = shot.step(20000000, 4000);
     assert(reading.status.profile_stage == 2 && reading.status.profile_exit == COFFEE_PROFILE_ADVANCE &&
            reading.status.profile_exit_stage == 1 && reading.status.profile_pump == COFFEE_PROFILE_PUMP_OFF);
+
+    Shot delayed_pressure(program);
+    delayed_pressure.step(0, 3000);
+    delayed_pressure.step(2200000, 3800);
+    const uint8_t drive_before_gap = delayed_pressure.owner.candidate.desired_percent;
+    assert(delayed_pressure.step(10000000, 8000, false).status.profile_stage == 1);
+    assert(delayed_pressure.owner.candidate.desired_percent == drive_before_gap);
+    const auto fresh = delayed_pressure.step(10100000, 8000);
+    assert(isfinite(fresh.status.profile_target));
+    assert(delayed_pressure.owner.candidate.desired_percent == drive_before_gap);
 }
 
 static void set_time_stage(coffee_profile_stage_t &stage, float output_g,

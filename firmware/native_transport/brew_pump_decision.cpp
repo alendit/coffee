@@ -68,7 +68,7 @@ static float staged_drive(const coffee_profile_stage_t &stage,
     /* The target-pressure owner integrates new sensor observations and keeps
      * its sub-percent accumulator across quantized dimmer commands. */
     float drive = pressure_tracking_drive(profile.pressure_drive,
-        profile.last_pressure_us, &model, target,
+        profile.last_pressure_us, profile.seed_pressure_from_calibration ? &model : nullptr, target,
         input.pressure_bar, measure.pressure_received_us,
         isfinite(input.drive_percent) ? input.drive_percent :
             pump.desired_percent, 0.0f);

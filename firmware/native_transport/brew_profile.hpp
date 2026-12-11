@@ -22,6 +22,7 @@ struct BrewProfileState {
     uint64_t stage_actual_duration_us[COFFEE_RECIPE_PROFILE_STAGES];
     float count_time_from_seconds;
     BrewTimePriority time_priority;
+    bool seed_pressure_from_calibration;
     float anchor, target, pressure_drive;
     uint64_t last_pressure_us;
     uint32_t path_generation;
@@ -102,6 +103,10 @@ inline void brew_profile_enter(BrewProfileState &state,
         brew_profile_actual(stage, input) :
         stage.start_source == COFFEE_PROFILE_START_PREVIOUS_COMMAND ? previous_target :
         stage.start;
+    // Consecutive pressure stages start from the current drive, even if the
+    // first fresh pressure sample arrives after the handoff.
+    state.seed_pressure_from_calibration = stage.pump == COFFEE_PROFILE_PUMP_PRESSURE &&
+        (state.stage == 0 || program.stages[state.stage - 1].pump != COFFEE_PROFILE_PUMP_PRESSURE);
     state.pressure_drive = input.drive_percent;
     state.last_pressure_us = 0;
 }
