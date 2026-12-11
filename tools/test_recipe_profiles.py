@@ -50,6 +50,19 @@ def time_scope_definition():
             "duration_s": 12, "count_time_from": [0, 2]}, "exits": []},
     ]}
 
+
+def pressure_ramp_definition():
+    stages = []
+    for name, target in (("Ramp up", 9), ("Ramp down", 3)):
+        stages.append({"name": name, "pump": {"target": "pressure",
+            "start": {"source": "actual"}, "end": target,
+            "curve": "linear", "axis": "stage_time", "span": 10},
+            "exits": [{"axis": "stage_time", "op": "gte", "value": 10,
+                       "action": "advance"}]})
+    stages.append({"name": "Rest", "pump": {"target": "off", "end": 0}, "exits": []})
+    return {"version": 1, "finish": [], "stages": stages}
+
+
 class RecipeProfilesTests(unittest.TestCase):
     def test_genuine_browser_imports_use_the_native_brew_pump_cycle(self):
         cc = shutil.which("c++") or shutil.which("clang++")
@@ -85,6 +98,9 @@ class RecipeProfilesTests(unittest.TestCase):
             scope_program = Path(directory) / "time-scope.bin"
             scope_program.write_bytes(scope_packed)
             programs.append(str(scope_program))
+            pressure_program = Path(directory) / "pressure-ramps.bin"
+            pressure_program.write_bytes(compile_definition(pressure_ramp_definition()))
+            programs.append(str(pressure_program))
             binary = Path(directory) / "native-profile"
             built = subprocess.run([cc, "-std=c++11", "-Wall", "-Wextra", "-Werror",
                 "-I", str(NATIVE), str(ROOT / "tools/native_transport/test_recipe_profiles.cpp"),

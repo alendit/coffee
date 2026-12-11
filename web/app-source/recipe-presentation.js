@@ -279,7 +279,7 @@ export function createRecipePresentation(document) {
       save.textContent = isRecipeDraft(profile) ? "Save draft" : "Save recipe";
     }));
 
-    function editRules(exits, stageIndex) {
+    function editRules(exits, stageIndex, onEdit) {
       const wholeShot = stageIndex === undefined;
       const list = node("div", undefined, "recipe-editor-exits");
       for (const [index, exit] of exits.entries()) {
@@ -295,10 +295,19 @@ export function createRecipePresentation(document) {
             if (wholeShot && value === "cup_weight") { exit.op = "gte"; exit.action = "finish"; }
             handlers.render();
           }),
-          field("When", {value: exit.op, choices: Object.entries(compare)}, value => { exit.op = value; }),
-          field(axes[exit.axis]?.[1] || "Value", {number: true, value: exit.value}, value => { exit.value = value; }),
+          field("When", {value: exit.op, choices: Object.entries(compare)}, value => {
+            exit.op = value;
+            onEdit?.();
+          }),
+          field(axes[exit.axis]?.[1] || "Value", {number: true, value: exit.value}, value => {
+            exit.value = value;
+            onEdit?.();
+          }),
           field("Action", {value: exit.action, choices: Object.entries(actions).filter(([key]) =>
-            !wholeShot || key !== "advance")}, value => { exit.action = value; }),
+            !wholeShot || key !== "advance")}, value => {
+            exit.action = value;
+            onEdit?.();
+          }),
           button("Remove", () => { exits.splice(index, 1); handlers.render(); }));
         if (exit.axis === "water_from_stage") {
           const choices = definition.stages.slice(0, wholeShot ? undefined : stageIndex + 1)
@@ -477,6 +486,20 @@ export function createRecipePresentation(document) {
         const pump = stage.pump;
         const curve = pump.curve || "hold";
         const heldActual = pump.end?.source === "actual";
+        const rampAdvance = pump.target === "pressure" && curve !== "hold" && pump.axis === "stage_time" ?
+          button("", () => {
+            if (rampAdvance.disabled) return;
+            stage.exits.push({axis: "stage_time", op: "gte", value: pump.span, action: "advance"});
+            handlers.render();
+          }) : null;
+        function refreshRampAdvance() {
+          if (!rampAdvance) return;
+          const validSpan = Number.isFinite(pump.span) && pump.span >= 0.000001;
+          rampAdvance.textContent = validSpan ? "Add advance at " + pump.span + " s" : "Add advance at ramp end";
+          rampAdvance.disabled = !validSpan || stage.exits.length >= 6 || stage.exits.some(exit =>
+            exit.axis === "stage_time" && exit.op === "gte" && exit.value === pump.span && exit.action === "advance");
+        }
+        refreshRampAdvance();
         const limitTarget = pump.target === "pressure" ? "water_flow" :
           pump.target === "water_flow" || pump.target === "time" ? "pressure" : null;
         form.append(
@@ -537,8 +560,10 @@ export function createRecipePresentation(document) {
             form.append(
               field("Ramp axis", {value: pump.axis, choices: Object.keys(axes).slice(0, 4)
                 .map(key => [key, axes[key][0]])}, value => { pump.axis = value; handlers.render(); }),
-              field("Span · " + axes[pump.axis][1], {number: true, value: pump.span},
-                value => { pump.span = value; }));
+              field("Span · " + axes[pump.axis][1], {number: true, value: pump.span}, value => {
+                pump.span = value;
+                refreshRampAdvance();
+              }));
           }
         }
         if (pump.target !== "time" &&
@@ -551,7 +576,9 @@ export function createRecipePresentation(document) {
             }));
           form.append(warning);
         }
-        body.append(order, form, node("h3", "Exits"), editRules(stage.exits, index));
+        const exits = editRules(stage.exits, index, rampAdvance ? refreshRampAdvance : undefined);
+        if (rampAdvance) exits.append(rampAdvance);
+        body.append(order, form, node("h3", "Exits"), exits);
         detail.append(summary, body);
         sequence.append(detail);
       }

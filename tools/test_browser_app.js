@@ -5001,6 +5001,42 @@ async function testTaskViewBrowserActionsRecipesAndWake() {
     assert.notEqual(scalarCopy.recipe_id, newScalar.id);
     assert.equal(selectedRecipe.id, newScalar.id);
     assert.equal(picker.value, scalarCopy.recipe_id + ":1", "the mobile picker includes an open copy beyond the current page");
+
+    await clickRecipe("recipe-new");
+    await clickRecipe("recipe-new-stages");
+    const rampRecipeName = stageField(recipeElement("recipe-stage-editor"), "Name");
+    rampRecipeName.value = "Timed pressure ramp";
+    rampRecipeName.dispatch("input");
+    const transition = stageField(editStages()[0], "Transition");
+    transition.value = "linear";
+    transition.dispatch("change");
+    const rampTarget = stageField(editStages()[0], "Target · bar");
+    rampTarget.value = "9";
+    rampTarget.dispatch("input");
+    const setRampSpan = value => {
+      const span = stageField(editStages()[0], "Span · s");
+      span.value = value;
+      span.dispatch("input");
+    };
+    setRampSpan("10");
+    const addRampExit = stageButton("Add advance at 10 s", editStages()[0]);
+    assert.equal(addRampExit.disabled, false);
+    addRampExit.dispatch("click");
+    assert.equal(stageButton("Add advance at 10 s", editStages()[0]).disabled, true,
+      "the shortcut cannot duplicate an equivalent exit");
+    setRampSpan("12");
+    assert.equal(stageButton("Add advance at 12 s", editStages()[0]).disabled, false);
+    await clickRecipe("recipe-stage-save");
+    const savedRamp = recipeRequests.at(-1).profile.definition.stages[0];
+    assert.deepEqual(savedRamp.pump, {target: "pressure", start: {source: "actual"},
+      end: 9, curve: "linear", axis: "stage_time", span: 12});
+    assert.deepEqual(savedRamp.exits, [
+      {axis: "stage_time", op: "gte", value: 15, action: "advance"},
+      {axis: "stage_time", op: "gte", value: 10, action: "advance"},
+    ], "the shortcut adds an independent exit without rewriting the existing rule");
+    assert.ok(descendants(recipeElement("recipe-reader-content")).some(element =>
+      element.textContent === "Advance · Stage time ≥ 10 s"));
+
     pinnedRecipe = null;
     taskMode = "ready";
     await app.pollState();

@@ -149,6 +149,36 @@ static void check_pressure() {
     assert(shot.step(4000000, 4200).status.profile_target == 4.0f);
 }
 
+static void check_timed_pressure_ramps(const coffee_profile_program_t &program) {
+    Shot shot(program);
+    auto reading = shot.step(0, 3000);
+    assert(reading.status.profile_stage == 0 && reading.status.profile_target == 3.0f);
+    const uint8_t initial_rise_drive = shot.owner.candidate.desired_percent;
+    reading = shot.step(2200000, 3800);
+    assert(fabsf(reading.status.profile_target - 4.32f) < 0.001f);
+    assert(shot.owner.candidate.desired_percent > initial_rise_drive);
+    assert(shot.step(5000000, 5200).status.profile_target == 6.0f);
+    reading = shot.step(9999000, 8000);
+    assert(reading.status.profile_stage == 0 && reading.status.profile_exit == 0 &&
+           fabsf(reading.status.profile_target - 8.9994f) < 0.0002f);
+
+    reading = shot.step(10000000, 8000);
+    assert(reading.status.profile_stage == 1 && reading.status.profile_exit == COFFEE_PROFILE_ADVANCE &&
+           reading.status.profile_exit_stage == 0 && reading.status.profile_target == 8.0f);
+    const uint8_t initial_decline_drive = shot.owner.candidate.desired_percent;
+    reading = shot.step(12200000, 7800);
+    assert(fabsf(reading.status.profile_target - 6.9f) < 0.001f);
+    assert(shot.owner.candidate.desired_percent < initial_decline_drive);
+    assert(shot.step(15000000, 6200).status.profile_target == 5.5f);
+    reading = shot.step(19999000, 4000);
+    assert(reading.status.profile_stage == 1 && reading.status.profile_exit == 0 &&
+           fabsf(reading.status.profile_target - 3.0005f) < 0.0002f);
+
+    reading = shot.step(20000000, 4000);
+    assert(reading.status.profile_stage == 2 && reading.status.profile_exit == COFFEE_PROFILE_ADVANCE &&
+           reading.status.profile_exit_stage == 1 && reading.status.profile_pump == COFFEE_PROFILE_PUMP_OFF);
+}
+
 static void set_time_stage(coffee_profile_stage_t &stage, float output_g,
         float duration_s) {
     stage.pump = COFFEE_PROFILE_PUMP_TIME;
@@ -611,12 +641,13 @@ int main(int argc, const char **argv) {
         check_script_pilot(read_program(argv[2]));
         return 0;
     }
-    assert(argc == 6);
+    assert(argc == 7);
     check_blooming(read_program(argv[1]));
     check_gagne(read_program(argv[2]));
     check_gentle(read_program(argv[3]));
     check_time(read_program(argv[4]));
     check_time_count_scope(read_program(argv[5]));
+    check_timed_pressure_ramps(read_program(argv[6]));
     check_pressure();
     check_pressurized_bloom();
     check_off_first_without_recorder();
