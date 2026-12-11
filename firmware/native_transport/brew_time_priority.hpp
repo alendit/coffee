@@ -4,23 +4,20 @@
 #include <math.h>
 
 struct BrewTimePriority {
-    float cup_weight_at_entry_g;
     bool completed;
 
-    void enter(float cup_weight_g) {
-        cup_weight_at_entry_g = cup_weight_g;
+    void enter() {
         completed = false;
     }
 
     template <typename FlowAtDrive>
     float target(float output_g, float duration_s, float elapsed_s,
-                 float cup_weight_g, const FlowAtDrive &flow_at_drive) {
+                 float shot_output_g, const FlowAtDrive &flow_at_drive) {
         if (completed) return 0.0f;
         const float nominal_g_s = output_g / duration_s;
-        if (!isfinite(cup_weight_g)) return nominal_g_s;
-        if (!isfinite(cup_weight_at_entry_g)) cup_weight_at_entry_g = cup_weight_g;
+        if (!isfinite(shot_output_g)) return nominal_g_s;
 
-        const float remaining_g = output_g - (cup_weight_g - cup_weight_at_entry_g);
+        const float remaining_g = output_g - shot_output_g;
         if (remaining_g <= 0.0f) {
             completed = true;
             return 0.0f;

@@ -96,7 +96,7 @@ inline void brew_profile_enter(BrewProfileState &state,
                 selected_duration_us += state.stage_actual_duration_us[index];
         }
         state.count_time_from_seconds = (float)selected_duration_us / 1000000.0f;
-        state.time_priority.enter(state.stage == 0 ? 0.0f : input.cup_weight_g);
+        state.time_priority.enter();
     }
     state.anchor = stage.start_source == COFFEE_PROFILE_START_ACTUAL ?
         brew_profile_actual(stage, input) :

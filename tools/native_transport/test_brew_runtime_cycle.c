@@ -2153,19 +2153,29 @@ static void test_heater_loss_preserves_extraction(void) {
 }
 
 static void test_staged_cycle_prioritizes_whole_shot_yield_and_releases_path(void) {
-    admit_output_stop(3999, 0, 0);
+    admit_output_stop(400, 100, 500);
+    coffee_brew_runtime_host_test_task_once();
+    coffee_brew_status_t status;
+    coffee_brew_runtime_status(&status);
+    assert(status.output_stop_state == 1 && status.output_stop_output_cg == 400);
+
+    /* Keep the pre-extraction 4 g in the shot total when adding 35.5 g. */
+    s_now_us += 100000;
+    refresh_fresh_sample((uint64_t)s_now_us);
+    s_stop_input.scale_received_us = s_stop_scale.sample_received_us = (uint64_t)s_now_us;
+    s_stop_input.scale_sequence = s_stop_scale.sample_sequence = 2;
+    s_shot_live.last_weight_delta_cg += 3550;
     s_staged_finish = true;
-    s_shot_live.last_weight_delta_cg = 4000;
     s_refuse_next_path_off = true;
     coffee_brew_runtime_host_test_task_once();
     assert(s_staged_decisions == 0 && s_lifecycle_stops == 0);
     assert(s_input.pump && s_input.valve);
     coffee_brew_runtime_host_test_task_once();
-    coffee_brew_status_t status;
     coffee_brew_runtime_status(&status);
     assert(s_staged_decisions == 0 && s_lifecycle_stops == 1);
     assert(strcmp(status.reason, "weight_stop") == 0);
     assert(status.output_stop_state == 2 && !s_input.pump && !s_input.valve);
+    assert(status.output_stop_output_cg == 3950 && status.output_stop_predicted_mcg == 4000000);
 
     admit_output_stop(3999, 0, 0);
     s_staged_finish = true;

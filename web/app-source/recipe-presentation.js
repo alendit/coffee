@@ -525,7 +525,7 @@ export function createRecipePresentation(document) {
         if (pump.target !== "off") {
           if (pump.target === "time") {
             form.append(
-              field("Additional cup output · g", {value: pump.output_g, number: true,
+              field("Total cup output · g", {value: pump.output_g, number: true,
                 minimum: 0.000001}, value => { pump.output_g = value; }),
               field("Time target · s", {value: pump.duration_s, number: true,
                 minimum: 0.000001}, value => { pump.duration_s = value; }),

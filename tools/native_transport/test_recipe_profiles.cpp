@@ -268,15 +268,16 @@ static void check_time(const coffee_profile_program_t &compiled) {
     Shot next_stage(reset);
     next_stage.cup_output(0.0f, 0);
     next_stage.step(0, 2100);
+    next_stage.cup_output(6.0f, 1500000);
+    assert(next_stage.step(1500000, 2100).status.profile_target == 0.0f);
     next_stage.cup_output(6.0f, 2000000);
     reading = next_stage.step(2000000, 2100);
     assert(reading.status.profile_stage == 1 &&
            next_stage.owner.profile_candidate.stage_start_us == 3000000ULL &&
-           next_stage.owner.profile_candidate.time_priority.cup_weight_at_entry_g == 6.0f &&
-           fabsf(reading.status.profile_target - 2.0f) < 0.01f);
+           fabsf(reading.status.profile_target - 0.5f) < 0.01f);
     next_stage.cup_output(9.0f, 3000000);
     reading = next_stage.step(3000000, 2100);
-    assert(fabsf(reading.status.profile_target - 5.0f / 3.0f) < 0.01f);
+    assert(reading.status.profile_target == 0.0f && !reading.status.profile_pump_on);
 
     coffee_profile_program_t recover_scale = {};
     recover_scale.version = COFFEE_RECIPE_PROFILE_VERSION;
@@ -292,14 +293,13 @@ static void check_time(const coffee_profile_program_t &compiled) {
     scale_returns.step(0, 2000);
     reading = scale_returns.step(2000000, 2000);
     assert(reading.status.profile_stage == 1 &&
-           isnan(scale_returns.owner.profile_candidate.time_priority.cup_weight_at_entry_g) &&
-           scale_returns.owner.profile_candidate.stage_start_us == 3000000ULL);
+           fabsf(reading.status.profile_target - 1.2f) < 0.01f);
     scale_returns.cup_output(3.0f, 3000000);
     reading = scale_returns.step(3000000, 2000);
-    assert(scale_returns.owner.profile_candidate.time_priority.cup_weight_at_entry_g == 3.0f);
+    assert(fabsf(reading.status.profile_target - 1.0f) < 0.01f);
     scale_returns.cup_output(11.0f, 4000000);
     reading = scale_returns.step(4000000, 2000);
-    assert(fabsf(reading.status.profile_target - 0.5f) < 0.01f);
+    assert(fabsf(reading.status.profile_target - 0.125f) < 0.01f);
 
     coffee_profile_program_t stage_limited = {};
     stage_limited.version = COFFEE_RECIPE_PROFILE_VERSION;
@@ -424,7 +424,9 @@ static void check_time_count_scope(const coffee_profile_program_t &program) {
     assert(reading.status.profile_stage == 1);
     reading = shot.step(7000000, 2100);
     assert(reading.status.profile_stage == 2);
-    shot.cup_output(0.0f, 10000000);
+    shot.cup_output(4.0f, 9000000);
+    assert(shot.step(9000000, 2100).status.profile_stage == 2);
+    shot.cup_output(4.0f, 10000000);
     reading = shot.step(10000000, 2100);
     assert(reading.status.profile_stage == 3 &&
            shot.owner.profile_candidate.stage_start_us == 11000000ULL &&
@@ -432,10 +434,10 @@ static void check_time_count_scope(const coffee_profile_program_t &program) {
            shot.owner.profile_candidate.stage_actual_duration_us[1] == 5000000ULL &&
            shot.owner.profile_candidate.stage_actual_duration_us[2] == 3000000ULL &&
            shot.owner.profile_candidate.count_time_from_seconds == 5.0f);
-    shot.cup_output(0.0f, 11000000);
+    shot.cup_output(4.0f, 11000000);
     reading = shot.step(11000000, 2100);
     assert(reading.status.profile_stage == 3 &&
-           fabsf(reading.status.profile_target - 2.0f) < 0.01f);
+           fabsf(reading.status.profile_target - 8.0f / 6.0f) < 0.01f);
 }
 
 static void check_gagne(const coffee_profile_program_t &program) {

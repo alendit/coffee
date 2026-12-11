@@ -61,7 +61,7 @@ enum {
 };
 
 /* Units are seconds, mL, bar, mL/s (estimated inlet), g and g/s (cup).
- * A time-pump end/span pair stores additional tared cup grams and seconds.
+ * A time-pump end/span pair stores total tared cup grams and seconds.
  * Predictive finish uses the existing native output stop for global cup weight.
  * A water-from-stage exit refers to a zero-based stage index. */
 typedef struct {

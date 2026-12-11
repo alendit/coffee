@@ -4875,7 +4875,7 @@ async function testTaskViewBrowserActionsRecipesAndWake() {
     const pumpObjective = stageField(editStages()[0], "Pump objective");
     pumpObjective.value = "time";
     pumpObjective.dispatch("change");
-    const cupOutput = stageField(editStages()[0], "Additional cup output · g");
+    const cupOutput = stageField(editStages()[0], "Total cup output · g");
     const stageDuration = stageField(editStages()[0], "Time target · s");
     assert.equal(Number(cupOutput.value), 36);
     const declaredStageTime = gentleSave.profile.definition.stages[0].exits.find(
@@ -4918,7 +4918,7 @@ async function testTaskViewBrowserActionsRecipesAndWake() {
     assert.equal(selectedRecipe.id, newScalar.id);
     await clickRecipe("recipe-edit");
     assert.equal(stageField(editStages()[0], "Pump objective").value, "time");
-    assert.equal(Number(stageField(editStages()[0], "Additional cup output · g").value), 18);
+    assert.equal(Number(stageField(editStages()[0], "Total cup output · g").value), 18);
     assert.equal(Number(stageField(editStages()[0], "Time target · s").value), 12);
     assert.equal(scopeFor(0).checked, true, "saved count-time selection reopens checked");
     await clickRecipe("recipe-stage-save");
