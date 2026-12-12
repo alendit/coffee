@@ -190,7 +190,7 @@ static void display_shot_plot(Canvas &canvas, const coffee_display_frame_t &fram
     }
     const int height = review ? (layout.height - 15) / 2 : layout.height;
     const auto &graph = frame.graph;
-    const double pump = frame.value[COFFEE_DISPLAY_FIELD_profile_pump];
+    const int pump = coffee_display_profile_pump(&frame);
     if (!review && pump == COFFEE_PROFILE_PUMP_DRIVE) {
         display_shot_lane(canvas, plot, frame, layout.top, height, graph.pump_trace, 100, 1, "%", 0xbb9f);
     } else if (!review && pump == COFFEE_PROFILE_PUMP_WATER_FLOW) {

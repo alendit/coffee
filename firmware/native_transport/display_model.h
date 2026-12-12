@@ -127,6 +127,13 @@ typedef struct {
     uint32_t stage_start_ms[COFFEE_RECIPE_PROFILE_STAGES];
 } coffee_display_frame_t;
 
+// Binding slots are doubles. A scalar shot has no objective code, which
+// must remain distinct from an explicit pump-off stage.
+static inline int coffee_display_profile_pump(const coffee_display_frame_t *frame) {
+    const double pump = frame->value[COFFEE_DISPLAY_FIELD_profile_pump];
+    return isfinite(pump) ? (int)pump : -1;
+}
+
 typedef struct {
     uint64_t now_us, start_us, request_us, admission_us, end_us, cup_us;
     uint64_t bloom_start_us, bloom_end_us, normal_start_us, tail_end_us;

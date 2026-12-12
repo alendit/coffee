@@ -693,7 +693,7 @@ static void display_shot_text(M5Canvas &canvas, unsigned field, coffee_display_u
         canvas.drawString(text, command.args[0], command.args[1]);
         if (unit) {
             const int x = command.args[0] + canvas.textWidth(text) + 5;
-            const double pump = frame.value[COFFEE_DISPLAY_FIELD_profile_pump];
+            const int pump = coffee_display_profile_pump(&frame);
             canvas.setTextColor(field == COFFEE_DISPLAY_FIELD_yield_g || pump == COFFEE_PROFILE_PUMP_TIME ?
                 0x66d7 : pump == COFFEE_PROFILE_PUMP_DRIVE ? 0xbb9f : 0x1dbf, 0x10a2);
             canvas.setFont(&fonts::DejaVu18);

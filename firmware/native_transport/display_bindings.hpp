@@ -62,7 +62,7 @@ inline const char *display_bound_text(const coffee_display_frame_t &frame, unsig
             return "";
         case COFFEE_DISPLAY_FIELD_shot_secondary:
             if (VALUE(bluetooth) != 1) return "Scale off";
-            if (VALUE(profile_pump) == COFFEE_PROFILE_PUMP_TIME) {
+            if (coffee_display_profile_pump(&frame) == COFFEE_PROFILE_PUMP_TIME) {
                 if (!isfinite(VALUE(pressure))) return "-- bar";
                 snprintf(buffer, size, "%.1f bar", VALUE(pressure));
             } else {
@@ -72,7 +72,7 @@ inline const char *display_bound_text(const coffee_display_frame_t &frame, unsig
             return buffer;
         case COFFEE_DISPLAY_FIELD_shot_pump:
             if (VALUE(pump_fault) == 1) return "Pump fault";
-            if (VALUE(profile_pump) == COFFEE_PROFILE_PUMP_DRIVE) {
+            if (coffee_display_profile_pump(&frame) == COFFEE_PROFILE_PUMP_DRIVE) {
                 if (!isfinite(VALUE(pressure))) return "-- bar";
                 snprintf(buffer, size, "%.1f bar", VALUE(pressure));
             } else {
@@ -81,7 +81,7 @@ inline const char *display_bound_text(const coffee_display_frame_t &frame, unsig
             }
             return buffer;
         case COFFEE_DISPLAY_FIELD_objective_reading: {
-            const int pump = isfinite(VALUE(profile_pump)) ? (int)VALUE(profile_pump) : COFFEE_PROFILE_PUMP_OFF;
+            const int pump = coffee_display_profile_pump(&frame);
             const double reading = pump == COFFEE_PROFILE_PUMP_DRIVE ? VALUE(pump) :
                 pump == COFFEE_PROFILE_PUMP_WATER_FLOW ? VALUE(estimated_flow) :
                 pump == COFFEE_PROFILE_PUMP_TIME ? VALUE(yield_g) : VALUE(pressure);
@@ -181,7 +181,8 @@ inline const char *display_bound_text(const coffee_display_frame_t &frame, unsig
             return VALUE(override) ? "ON" : "OFF";
         case COFFEE_DISPLAY_FIELD_recipe_footer: {
             if (VALUE(staged) == 1) {
-                const int pump = (int)VALUE(profile_pump);
+                const int pump = coffee_display_profile_pump(&frame);
+                if (pump < 0) return "Target --";
                 if (pump == COFFEE_PROFILE_PUMP_OFF) return "Pump off";
                 const double target = pump == COFFEE_PROFILE_PUMP_TIME ?
                     VALUE(profile_goal_g) : VALUE(profile_target);
