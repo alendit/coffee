@@ -2199,8 +2199,11 @@ async function testStoredShotHistoryInteraction() {
     assert.ok(storedPump, "stored shot details plot the persisted pump request");
     assert.ok(storedPump.values[1].includes(null),
       "nullable legacy pump samples remain missing graph intervals");
-    assert.equal(storedPump.values[1][storedPump.values[0].indexOf(17.5)], 0,
-      "the known pump-off request is visible across finishing");
+    const firstClose = (sampleRows(shotIds[1])[0].interval_end_us - 1000000) / 1e6;
+    assert.equal(storedPump.values[1][storedPump.values[0].indexOf(firstClose)], 75,
+      "the first interval close retains its own request when the next interval starts");
+    assert.equal(storedPump.values[0].includes(17.5), false,
+      "a tail temperature sample does not supply a pump request");
     const storedPressure = extractionChart.series.find(item => item.scale === "pressure");
     assert.ok(storedPressure, "the lower stored chart includes the pressure series");
     assert.ok(storedPressure.values[1].includes(7.15));

@@ -102,7 +102,6 @@ export function createRecordingDetails(dependencies) {
           sample.heater_request_permille : sample.heater_actual_permille;
         rows.temperature.push([time, temperature]);
         rows.heater.push([time, Number.isFinite(heater) ? heater / 10 : null]);
-        rows.pump.push([time, 0]);
         previousEnd = time;
       }
       for (const item of items) {
@@ -119,7 +118,7 @@ export function createRecordingDetails(dependencies) {
         const pumpPercent = Number.isInteger(item.pump_strength_percent) &&
           item.pump_strength_percent >= 0 && item.pump_strength_percent <= 100 ?
             item.pump_strength_percent : null;
-        rows.pump.push([start, pumpPercent], [end, pumpPercent]);
+        rows.pump.push([end, pumpPercent]);
         previousEnd = end;
       }
       const tailOpen = shot.scale_tail_reason === "open" ||
@@ -163,10 +162,7 @@ export function createRecordingDetails(dependencies) {
             sample.heater_request_permille : sample.heater_actual_permille;
           rows.temperature.push([time, temperature]);
           rows.heater.push([time, Number.isFinite(heater) ? heater / 10 : null]);
-          rows.pump.push([time, 0]);
         }
-        // The recorder's machine-stop boundary is also the known pump-off boundary.
-        rows.pump.push([plotDuration, 0], [tailEnd, 0]);
       }
       const pressureItems = Array.isArray(pressureEvents?.items) ?
         pressureEvents.items : [];
