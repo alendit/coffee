@@ -38,6 +38,16 @@ static inline coffee_display_graph_layout_t coffee_display_shot_layout(
     return layout;
 }
 
+/* A single left scale, with room below the plot for heat and the touch strip. */
+static inline coffee_display_graph_layout_t coffee_display_thermal_layout(
+    int width, int height) {
+    const bool landscape = width > height;
+    coffee_display_graph_layout_t layout = coffee_display_shot_layout(width, height, false);
+    layout.time_axis_y = height - (landscape ? 49 : 73);
+    layout.height = layout.time_axis_y - 19 - layout.top;
+    return layout;
+}
+
 static inline bool coffee_display_graph_layout_for_canvas(
     uint16_t width, uint16_t height,
     bool pressure_axis,

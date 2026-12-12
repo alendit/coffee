@@ -36,7 +36,8 @@
     X(flow_label) X(shot_label) X(preinfusion_error) X(steam_label) X(cleaning_label) \
     X(mode_label) X(control_label) X(control_value) X(recipe_footer) X(flow_caption) X(history_position) \
     X(stage_caption) X(objective_reading) X(review_stop) X(flow_readout) \
-    X(shot_target) X(shot_warning) X(shot_secondary) X(shot_pump) X(review_hint) X(pump_range)
+    X(shot_target) X(shot_warning) X(shot_secondary) X(shot_pump) X(review_hint) X(pump_range) \
+    X(thermal_title) X(thermal_reading) X(thermal_warning) X(thermal_override)
 
 typedef enum {
     COFFEE_DISPLAY_FIELD_NONE = 0,

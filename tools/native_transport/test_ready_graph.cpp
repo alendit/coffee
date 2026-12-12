@@ -1,5 +1,6 @@
 #include "ready_graph.h"
 #include <assert.h>
+#include <inttypes.h>
 #include <stdio.h>
 
 static bool first = true;
@@ -31,8 +32,18 @@ int main() {
         assert(scanf("%lf", &temperatures[i]) == 1);
     for (size_t i = 0; i < heater_count; ++i)
         assert(scanf("%lf", &heaters[i]) == 1);
+    uint64_t times[80];
+    size_t count = temperature_count > heater_count ? temperature_count : heater_count;
+    bool timed = count && scanf("%" SCNu64, times) == 1;
+    if (timed)
+        for (size_t i = 1; i < count; ++i)
+            assert(scanf("%" SCNu64, &times[i]) == 1);
     printf("[");
-    coffee_ready_graph_emit(temperatures, temperature_count, heaters,
-                            heater_count, target, width, height, emit, NULL);
+    if (timed)
+        coffee_temperature_graph_emit(temperatures, temperature_count, heaters,
+                                      heater_count, target, times, width, height, emit, NULL);
+    else
+        coffee_ready_graph_emit(temperatures, temperature_count, heaters,
+                                heater_count, target, width, height, emit, NULL);
     printf("]\n");
 }

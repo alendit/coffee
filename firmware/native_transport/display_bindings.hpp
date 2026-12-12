@@ -14,6 +14,37 @@ inline const char *display_bound_text(const coffee_display_frame_t &frame, unsig
     const auto *v = frame.value;
 #define VALUE(name) v[COFFEE_DISPLAY_FIELD_##name]
     switch (field) {
+        case COFFEE_DISPLAY_FIELD_thermal_title:
+            if (VALUE(cleaning) == 1) return "Cleaning";
+            if (VALUE(steam) == 1) return "Steam";
+            if (VALUE(flushing) == 1) return "Flushing";
+            switch (frame.temperature_state) {
+                case COFFEE_MACHINE_TIMER_WARMING: return "Preheating";
+                case COFFEE_MACHINE_TIMER_COOLING: return "Cooling down";
+                case COFFEE_MACHINE_TIMER_READY: return "Ready";
+                default: return "Temperature";
+            }
+        case COFFEE_DISPLAY_FIELD_thermal_reading:
+            if (!isfinite(VALUE(temperature))) return "-- C";
+            snprintf(buffer, size, "%.1f C", VALUE(temperature));
+            return buffer;
+        case COFFEE_DISPLAY_FIELD_thermal_warning:
+            if (VALUE(preinfusion_fault) > 0)
+                return display_bound_text(frame, COFFEE_DISPLAY_FIELD_preinfusion_error, buffer, size);
+            if (VALUE(pressure_fault) == 1 && VALUE(pump_fault) == 1) return "Pump/sensor";
+            if (VALUE(pressure_fault) == 1) return "Pressure fault";
+            if (VALUE(pump_fault) == 1) return "Pump fault";
+            if (VALUE(flow_control) == 1 && VALUE(flow_fault) == 1) return "Flow hold";
+            if (VALUE(bluetooth_enabled) == 1 && VALUE(bluetooth) == 0) return "Scale off";
+            if (VALUE(lcc) == 0 || VALUE(gicar) == 0) return "Link lost";
+            if (VALUE(wifi) == 0) return "Wi-Fi off";
+            return "";
+        case COFFEE_DISPLAY_FIELD_thermal_override:
+            if (VALUE(steam) == 1) {
+                if (VALUE(steam_override) != 1) return "Override off";
+                return VALUE(steam_active) == 1 ? "Override on" : "Override paused";
+            }
+            return VALUE(override) == 1 ? "Override on" : "Override off";
         case COFFEE_DISPLAY_FIELD_review_stop:
             if (VALUE(preinfusion_fault) > 0)
                 return display_bound_text(frame, COFFEE_DISPLAY_FIELD_preinfusion_error, buffer, size);

@@ -26,44 +26,12 @@ class DisplayUiBaselineTests(unittest.TestCase):
             lcc_active=True, gicar_active=False, firmware_version="test")
         return commands, width, height
 
-    def test_retained_layout_has_shared_header_and_native_bindings_in_both_orientations(self):
+    def test_retained_layout_fits_native_limits_in_both_orientations(self):
         for rotation in (0, 1):
             with self.subTest(rotation=rotation):
                 commands, width, height = self.layout(rotation)
                 self.assertEqual(commands[0], ["fillScreen", display_ui.BACKGROUND])
-                self.assertIn(["drawString", "VICTORIA", 8, 3], commands)
-                values = {command[1]: command for command in commands
-                          if command[0] == "drawValue"}
-                self.assertEqual(values["firmware"],
-                    ["drawValue", "firmware", "v%s", "--", 8, 22, False])
-                self.assertTrue({"temperature", "display_target", "recipe_name",
-                    "recipe_footer", "control_label", "control_value",
-                    "mode_label", "pressure", "flow_label", "temperature_label",
-                    "pump_range", "display_elapsed", "yield_g", "history_position",
-                    "objective_reading", "shot_warning", "shot_target", "review_stop",
-                    "average_flow", "cleaning_label"}.issubset(values))
                 self.assertLessEqual(len(commands), 320)
-                # Native drawValue stores fallback text in an 8-byte slot.
-                # A longer recipe-footer fallback rejected the entire layout.
-                for command in commands:
-                    if command[0] == "drawValue":
-                        self.assertLess(len(command[3].encode("utf-8")), 8)
-                self.assertIn(["drawReadyGraph"], commands)
-                self.assertIn(["drawLiveGraph"], commands)
-                self.assertIn(["drawTemperatureGraph"], commands)
-                self.assertIn(["drawPlan"], commands)
-                self.assertIn(["drawStatistics"], commands)
-                self.assertIn(["drawCircle", width - 110, 20, 2,
-                               ["wifi", display_ui.ACCENT, display_ui.MUTED]], commands)
-                self.assertIn(["fillCircle", width - 25, 16, 2,
-                               ["lcc", display_ui.ACCENT, display_ui.MUTED]], commands)
-                self.assertIn(["fillCircle", width - 7, 16, 2,
-                               ["gicar", display_ui.ACCENT, display_ui.MUTED]], commands)
-                conditions = [command[1] for command in commands
-                              if command[0] == "when"]
-                self.assertTrue({"standby", "common_page", "ready_page", "shot_page", "brew",
-                    "review_page", "steam", "cleaning", "navigation",
-                    "temperature_three_digits"}.issubset(conditions))
                 depth = 0
                 for command in commands:
                     if command[0] == "when":
@@ -71,18 +39,62 @@ class DisplayUiBaselineTests(unittest.TestCase):
                     elif command[0] == "endWhen":
                         depth -= 1
                         self.assertGreaterEqual(depth, 0)
+                    elif command[0] == "drawValue":
+                        # A long fallback rejects the whole retained layout.
+                        self.assertLess(len(command[3].encode("utf-8")), 8)
+                        self.assertTrue(0 <= command[4] < width)
+                        self.assertTrue(0 <= command[5] < height)
                 self.assertEqual(depth, 0)
 
-                self.assertEqual(values["recipe_footer"][4:6], [8, 97])
-                self.assertEqual(values["display_elapsed"][4:6],
-                    [width - 23, 57 if rotation == 1 else 75])
-                self.assertIn(["drawCircle", 14, 44, 8, display_ui.ACCENT], commands)
-                self.assertIn(["when", "temperature_three_digits", True], commands)
-                self.assertIn(["when", "temperature_three_digits", False], commands)
-                self.assertIn(["drawString", "C", 132, 75], commands)
-                self.assertIn(["drawString", "C", 106, 75], commands)
-                self.assertGreater(width, 0)
-                self.assertGreater(height, 0)
+    def test_visible_readings_follow_the_page(self):
+        for rotation in (0, 1):
+            commands, _, _ = self.layout(rotation)
+
+            def page(*flags):
+                visible, values, operations = [True], set(), set()
+                for command in commands:
+                    if command[0] == "when":
+                        visible.append(visible[-1] and (command[1] in flags) == command[2])
+                    elif command[0] == "endWhen":
+                        visible.pop()
+                    elif visible[-1]:
+                        operations.add(command[0])
+                        if command[0] == "drawValue":
+                            values.add(command[1])
+                return values, operations
+
+            with self.subTest(rotation=rotation):
+                standby, commands_shown = page("standby")
+                self.assertIn("firmware", standby)
+                self.assertIn("drawStatistics", commands_shown)
+                for mode in ("ready_page", "steam"):
+                    values, ops = page("common_page", mode)
+                    self.assertTrue({"thermal_title", "thermal_reading", "thermal_warning",
+                                     "reading_heat", "display_target", "thermal_override"} <= values)
+                    # Idle screens used to show an empty timer, unused shot
+                    # readings and permanent connection / flow status.
+                    self.assertFalse({"firmware", "flow_label", "flow_readout",
+                                      "average_flow", "pump", "pressure"} & values)
+                    self.assertEqual("display_elapsed" in values, mode == "steam")
+                    self.assertEqual("recipe_name" in values, mode == "ready_page")
+                    self.assertEqual("drawReadyGraph" in ops, mode == "ready_page")
+                    self.assertEqual("drawTemperatureGraph" in ops, mode == "steam")
+                cleaning, _ = page("common_page", "ready_page", "cleaning")
+                self.assertIn("cleaning_label", cleaning)
+                fault, _ = page("common_page", "ready_page", "preinfusion_fault")
+                self.assertIn("preinfusion_error", fault)
+                self.assertNotIn("recipe_name", fault)
+                recipe, _ = page("common_page", "ready_page", "navigation", "recipes")
+                self.assertTrue({"recipe_name", "recipe_footer"} <= recipe)
+                shot, ops = page("common_page", "shot_page", "brew")
+                self.assertTrue({"objective_reading", "stage_caption", "display_elapsed",
+                                 "shot_warning", "shot_target"} <= shot)
+                self.assertIn("drawLiveGraph", ops)
+                self.assertNotIn("thermal_title", shot)
+                history, _ = page("common_page", "shot_page", "review_page", "history")
+                self.assertTrue({"yield_g", "history_position", "review_stop"} <= history)
+                details, _ = page("common_page", "shot_page", "review_page", "history", "review_details")
+                self.assertTrue({"temperature_label", "pump_range", "average_flow"} <= details)
 
     def test_settings_layout_remains_a_live_editable_builtin_page(self):
         from firmware import brew_temperature_display
