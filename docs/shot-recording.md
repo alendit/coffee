@@ -427,11 +427,17 @@ python3 -m tools.replay_pressure_handoffs \
   --save-input .local/replays/pressure-handoffs.json
 ```
 
-Replay that capture against the working tree and against an earlier commit. Each run compiles the saved recipe with that source tree's compiler and runs its native pump decision on the host. The output shows the prior recorded drive, the first recorded request after entry, and the request the replay produced at the handoff.
+Replay that capture against the working tree and the build immediately
+before the pressure handoff change. Look up the build by its firmware
+version so the example also works in a clone of the public repository.
+Each run compiles the saved recipe and runs the native pump decision on
+the host. The output shows the prior recorded drive, the first recorded
+request after entry and the request the replay produced at the handoff.
 
 ```sh
 python3 -m tools.replay_pressure_handoffs --input .local/replays/pressure-handoffs.json
-python3 -m tools.replay_pressure_handoffs --input .local/replays/pressure-handoffs.json --ref d32a88ca
+previous=$(git log -1 --format=%H --grep='stamp firmware 20261211144412' -- firmware/version.txt)
+test -n "$previous" && python3 -m tools.replay_pressure_handoffs --input .local/replays/pressure-handoffs.json --ref "$previous"
 ```
 
 The capture uses the shot's exact recipe revision and the time-based stage advances in its stage trace. For each pressure-to-pressure advance, it uses the nearest valid filtered pressure within 500 ms and the pump request recorded at the previous sample close. It uses that request as a proxy for the acknowledged drive and aligns any pressure sample taken just after the transition to the handoff for replay. The report shows the original pressure sample offset. Calibration comes from the live controller at capture time. Check its provenance before comparing a shot recorded on another runtime or before a calibration change.
