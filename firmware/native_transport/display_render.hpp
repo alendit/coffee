@@ -200,6 +200,7 @@ void display_refresh_model(DisplayRenderState &state) {
         live.value[COFFEE_DISPLAY_FIELD_recipe_temperature] = recipe.target_temperature_c;
     }
     if (new_shot) {
+        live.review_stop[0] = 0;
         time_t timestamp = time(nullptr);
         struct tm utc = {};
         gmtime_r(&timestamp, &utc);
@@ -296,6 +297,7 @@ void display_refresh_model(DisplayRenderState &state) {
             partial ? "Partial / " : "", partial ? 13 : 23, reason[0] ? reason : "Stop unknown");
         for (char &c : frame.review_stop) if (c == '_') c = ' ';
     }
+    if (VALUE(result)) coffee_text_copy(live.review_stop, sizeof(live.review_stop), frame.review_stop);
     VALUE(review_details) = context.view == frame.view && context.value[COFFEE_DISPLAY_FIELD_review_details] == 1;
     VALUE(history) = frame.view == COFFEE_DISPLAY_HISTORY;
     VALUE(recipes) = frame.view == COFFEE_DISPLAY_RECIPES;

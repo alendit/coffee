@@ -175,16 +175,17 @@ export function createTaskView(dependencies) {
         stop_request_failed: "Shot stop request failed",
         control_owner_conflict: "Pump or valve control conflict · shot stopped",
       }[preinfusionReason];
-      setIfChanged(byId("task-chart-shot-state"), "textContent",
-        preinfusionReasonText || "");
+      const review = ["result", "history"].includes(task.view);
+      const shotSummary = [Number.isFinite(task.yield_g) ? task.yield_g.toFixed(1) + " g" : "",
+        preinfusionReasonText || (review ? task.review_stop : "")].filter(Boolean).join(" · ");
+      setIfChanged(byId("task-chart-shot-state"), "textContent", shotSummary);
       const shotDetail = task.history_detail && typeof task.history_detail === "object" ?
         task.history_detail : null;
       const shotStartUtcUs = shotDetail && shotDetail.start_utc_us;
       const shotTimestamp = Number.isFinite(shotStartUtcUs) && shotStartUtcUs >= 0 ?
-        new Date(shotStartUtcUs / 1000).toLocaleString() : "—";
+        new Date(shotStartUtcUs / 1000).toLocaleString() : task.view === "result" && task.timestamp || "—";
       setIfChanged(byId("task-chart-timestamp"), "textContent", shotTimestamp);
-      setIfChanged(byId("task-chart-timestamp"), "hidden",
-        !["history", "result"].includes(task.view));
+      setIfChanged(byId("task-chart-timestamp"), "hidden", !review);
       let chartTemperature = graphMask & 0x01 ? trace.temperature : [];
       let chartHeat = graphMask & 0x02 ? trace.heat : [];
       let chartPump = graphMask & 0x04 ? trace.pump : [];
@@ -261,7 +262,7 @@ export function createTaskView(dependencies) {
           }).catch(() => {});
         }
         const detail = task.history_detail || {recipe};
-        const phases = {pumpStart, brewStart,
+        const phases = {pumpStart, brewStart, preheat: pumpStart === null || pumpStart > 0,
           end: trace.observedSeconds,
           finishingStart: Number.isFinite(task.finishing_time) ?
             trace.observedSeconds - task.finishing_time : null,
@@ -271,22 +272,25 @@ export function createTaskView(dependencies) {
           events = task.stage_start_ms.slice(1).map((elapsed_ms, stage) =>
             ({elapsed_ms, stage, reason: "stage_exit", action: 1}));
           events.push({elapsed_ms: Math.max(task.stage_start_ms.at(-1),
-            Math.floor(1000 * ((phases.finishingStart ?? phases.end) - pumpStart))),
+            task.stage_end_ms ?? Math.round(1000 * ((phases.finishingStart ?? phases.end) - pumpStart))),
             stage: task.stage_start_ms.length - 1, reason: "observed"});
         }
         chartOptions.phases = recordedPhases({...detail, stage_definitions: stages,
           stage_trace: events}, phases);
+        const samples = trace.inspection;
+        const span = review ? trace.observedSeconds :
+          Math.max(20, (Math.floor(trace.observedSeconds / 5) + 2) * 5);
         inspect({...detail, id: detail.id || task.shot_id || recipe?.id, active_stage: task.active_stage,
-          binSeconds: trace.targetSeconds / Math.max(1, trace.bins - 1),
+          binSeconds: trace.binSeconds, pressureTargets: samples.target,
           start_monotonic_us: 1 + pumpStart * 1e6, requested_monotonic_us: 1,
           stage_definitions: stages, stage_trace: events, binned: true},
-          chartOptions.phases, chartXMax, [
-            ["Pressure", chartPressure, "bar", "#157ab4", graphMask & 16],
-            ["Pump request", chartPump, "%", "#815bb0", graphMask & 4, true],
-            ["Cup weight", trace.weight, "g", "#148879", true],
-            ["Reported flow", trace.flowSamples, "g/s", "#54768b", graphMask & 8],
-            ["Temperature", chartTemperature, "°C", "#527c6c", graphMask & 1, true],
-            ["Heater request", chartHeat, "%", "#956536", graphMask & 2, true],
+          chartOptions.phases, span, [
+            ["Pressure", samples.pressure, "bar", "#157ab4", graphMask & 16],
+            ["Pump request", samples.pump, "%", "#815bb0", graphMask & 4, true],
+            ["Cup weight", samples.weight, "g", "#148879", true],
+            ["Reported flow", samples.flow, "g/s", "#54768b", graphMask & 8],
+            ["Temperature", samples.temperature, "°C", "#527c6c", graphMask & 1, true],
+            ["Heater request", samples.heater, "%", "#956536", graphMask & 2, true],
           ]);
         chartOptions.pumpStart = pumpStart;
       }

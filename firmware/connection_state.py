@@ -187,6 +187,7 @@ def _browser_chart_trace(value):
     pump_trace = value.get("pump_trace")
     pressure_trace = value.get("pressure_trace")
     weight_trace = value.get("weight_trace")
+    target_pressure_trace = value.get("target_pressure_trace")
     bins = value.get("trace_bins")
     if type(bins) is not int or bins <= 0:
         try:
@@ -205,6 +206,8 @@ def _browser_chart_trace(value):
     rows = []
     if weight_trace is not None:
         result["units"].append("half_g")
+        if target_pressure_trace is not None:
+            result["units"].append("target_decibar")
     for index in range(bins):
         offset = index * 4
         low = _trace_byte(trace, offset, 255)
@@ -219,6 +222,8 @@ def _browser_chart_trace(value):
         ])
         if weight_trace is not None:
             rows[-1].append(_trace_byte(weight_trace, index, 254))
+            if target_pressure_trace is not None:
+                rows[-1].append(_trace_byte(target_pressure_trace, index, 254))
     result["rows"] = rows
     return result
 
@@ -230,7 +235,7 @@ def _browser_task_view(value):
     pump = _browser_pump_strength(value.get("pump_strength"))
     result["pump_strength"] = pump
     result["chart_trace"] = _browser_chart_trace(value)
-    for name in ("trace", "pump_trace", "pressure_trace", "weight_trace", "trace_bins",
+    for name in ("trace", "pump_trace", "pressure_trace", "weight_trace", "target_pressure_trace", "trace_bins",
                  "trace_target_s", "trace_revision"):
         result.pop(name, None)
     return result

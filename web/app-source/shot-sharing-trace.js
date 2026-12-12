@@ -170,7 +170,13 @@ import {phaseLabel} from "./shot-profile.js";
     }
     observedSeconds = Math.max(0, Math.min(targetSeconds, observedSeconds));
     const temperature = [], heat = [], flow = [], pump = [], pressure = [];
-    const weight = [], flowSamples = [];
+    // Each compact bin contains the latest observation in its interval.
+    // Inspection keeps blank bins so it cannot draw across a recording gap.
+    const inspection = {temperature: [], heater: [], pump: [], pressure: [], weight: [], flow: []};
+    if (chart?.units?.[6] === "target_decibar") inspection.target = [];
+    const binSeconds = targetSeconds / Math.max(1, bins - 1);
+    const reading = (value, max, scale = 1, min = 0) =>
+      Number.isInteger(value) && value >= min && value <= max ? value / scale : null;
     for (let index = 0; index < bins; index++) {
       const x = bins <= 1 ? 0 : index * targetSeconds / (bins - 1);
       const row = rows[index];
@@ -179,11 +185,15 @@ import {phaseLabel} from "./shot-profile.js";
       const reportedFlow = Array.isArray(row) ? row[2] : null;
       const request = Array.isArray(row) ? row[3] : null;
       const pressureDecibar = Array.isArray(row) ? row[4] : null;
-      if (x <= observedSeconds && Array.isArray(row)) {
-        if (row[5] !== 254)
-          weight.push([x, Number.isInteger(row[5]) && row[5] >= 0 && row[5] < 254 ? row[5] / 2 : null]);
-        flowSamples.push([x, Number.isInteger(reportedFlow) && Math.abs(reportedFlow) <= 250 ?
-          reportedFlow / 100 : null]);
+      if (x <= observedSeconds) {
+        const close = Math.min(observedSeconds, (index + 1) * binSeconds);
+        inspection.temperature.push([close, reading(temperatureDeciC, 1500, 10)]);
+        inspection.heater.push([close, reading(heater, 100)]);
+        inspection.pump.push([close, reading(request, 100)]);
+        inspection.pressure.push([close, reading(pressureDecibar, 160, 10)]);
+        inspection.weight.push([close, reading(row?.[5], 253, 2)]);
+        inspection.flow.push([close, reading(reportedFlow, 250, 100, -250)]);
+        if (inspection.target) inspection.target.push([close, reading(row?.[6], 160, 10)]);
       }
       const integer = value => Number.isInteger(value);
       const temperatureUnobserved = temperatureDeciC === 65534;
@@ -217,7 +227,7 @@ import {phaseLabel} from "./shot-profile.js";
       const last = flow[flow.length - 1];
       if (last[0] < observedSeconds) flow.push([observedSeconds, last[1]]);
     }
-    return {bins, targetSeconds, observedSeconds, temperature, heat, flow, flowSamples, weight, pump, pressure,
+    return {bins, binSeconds, targetSeconds, observedSeconds, temperature, heat, flow, inspection, pump, pressure,
       revision: chart && chart.revision, key: chart && chart.key};
   }
 

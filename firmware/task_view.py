@@ -652,6 +652,13 @@ class TaskView:
                 ("finishing_time", "finishing_time")):
             result[destination] = values.get(source) if active or source in ("heater", "flow") else None
         result["shot_id"] = model.get("shot_id")
+        if active:
+            result["yield_g"] = values.get("yield_g")
+            if model.get("target_pressure_trace") is not None:
+                result["target_pressure_trace"] = model["target_pressure_trace"]
+        if self._view == "result":
+            result["timestamp"] = model.get("timestamp")
+            result["review_stop"] = model.get("review_stop")
         for name in ("trace", "pump_trace", "pressure_trace", "weight_trace", "trace_revision", "trace_target_s",
                      "trace_observed_span_s", "bloom_start_s", "bloom_end_s", "pump_start_s"):
             result[name] = model.get(name) if active else None
@@ -687,19 +694,8 @@ class TaskView:
         name = _display_name(str(recipe.get("name") or "--"))
         timestamp = "--"
         detail = task.get("history_detail") or {}
-        final = detail.get("final_yield_cg")
-        partial = final is None and _integer(detail.get("last_weight_delta_cg"))
-        grams = detail.get("last_weight_delta_cg") if partial else final
-        fields["yield_g"] = grams / 100 if _integer(grams) else None
+        fields["yield_g"] = task.get("yield_g")
         fields["review_details"] = int(self._review_details)
-        reason = "Interrupted" if detail.get("status") == "interrupted" else detail.get("stop_reason")
-        # Older recordings can carry the weight-stop decision only in
-        # the sequencer trace. It says nothing about actuator timing.
-        trace = detail.get("stage_trace")
-        if not reason and detail.get("status") == "complete" and trace and \
-                trace[-1].get("reason") == "predictive_yield" and \
-                trace[-1].get("elapsed_ms") == detail.get("stage_end_ms"):
-            reason = "Predictive yield"
         start_utc_us = detail.get("start_utc_us")
         if _integer(start_utc_us) and start_utc_us >= 0:
             try:
@@ -716,8 +712,7 @@ class TaskView:
             "dismissed_result_start_us": self._dismissed_result_start_us,
             "graph_mask": task.get("graph_mask", GRAPH_MASK_DEFAULT),
             "statistics": self._statistics_display}
-        context["review_stop"] = _display_name(("Partial / " if partial else "") +
-            str(reason or "Stop unavailable").replace("_", " "))
+        context["review_stop"] = _display_name(task.get("review_stop") or "Stop unavailable")
         if self._view == "history" and detail:
             context["weight_trace"] = bytes(self._history_weight_trace)
         if self._view in ("history", "result") and recipe.get("profile_kind") == "stages":
@@ -966,7 +961,19 @@ class TaskView:
                     last_ms = (value["end_monotonic_us"] - value["start_monotonic_us"]) // 1000
             value["stage_start_ms"] = starts
             value["stage_end_ms"] = last_ms
+            final = value.get("final_yield_cg")
+            partial = final is None and _integer(value.get("last_weight_delta_cg"))
+            grams = value.get("last_weight_delta_cg") if partial else final
+            reason = "Interrupted" if value.get("status") == "interrupted" else value.get("stop_reason")
+            # Older recordings can carry the weight-stop decision only in
+            # the sequencer trace. It says nothing about actuator timing.
+            trace = value.get("stage_trace")
+            if not reason and value.get("status") == "complete" and trace and \
+                    trace[-1].get("reason") == "predictive_yield" and trace[-1].get("elapsed_ms") == last_ms:
+                reason = "Predictive yield"
             self._history_metrics = {
+                "yield_g": grams / 100 if _integer(grams) else None,
+                "review_stop": ("Partial / " if partial else "") + str(reason or "Stop unavailable").replace("_", " "),
                 "start_us": value.get("start_monotonic_us"),
                 "end_us": value.get("end_monotonic_us"),
                 "baseline_cg": value.get("scale_baseline_weight_cg"),
@@ -1997,6 +2004,8 @@ class TaskView:
                 "history_items": [dict(item) for item in self._history] if history else [],
                 "history_detail": dict(detail) if isinstance(detail, dict) else None,
                 "history_loading": history and not self._history_ready,
+                "yield_g": metric.get("yield_g"),
+                "review_stop": metric.get("review_stop"),
                 "total_duration_s": metric.get("total_duration_s"),
                 "coffee_duration_s": metric.get("coffee_duration_s"),
                 "average_flow_g_s": metric.get("average_flow_g_s"),
@@ -2037,6 +2046,8 @@ class TaskView:
                 value["pump_trace"] = list(value["pump_trace"])
             if isinstance(value.get("pressure_trace"), bytes):
                 value["pressure_trace"] = list(value["pressure_trace"])
+            if isinstance(value.get("target_pressure_trace"), bytes):
+                value["target_pressure_trace"] = list(value["target_pressure_trace"])
             if isinstance(value.get("weight_trace"), bytes):
                 value["weight_trace"] = list(value["weight_trace"])
         pump_status = getattr(self.transport, "pump_strength_status", None)

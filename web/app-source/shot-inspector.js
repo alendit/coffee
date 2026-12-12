@@ -2,10 +2,10 @@ import {pressureTarget} from "./shot-profile.js";
 import {drawSeries} from "./chart-rendering.js";
 
 // Pick whole shot-clock ticks even when the recording starts before the pump.
-function shotTicks(plot, origin) {
+function shotTicks(plot, origin, width) {
   const {min, max} = plot.scales.x;
   const span = max - min;
-  const spacing = Math.max(.001, span / Math.max(2, Math.floor(plot.over.clientWidth / 51)));
+  const spacing = Math.max(.001, span / Math.max(2, Math.floor(width / 51)));
   const order = 10 ** Math.floor(Math.log10(spacing));
   const step = [1, 2, 2.5, 5, 10].find(n => n * order >= spacing) * order;
   const ticks = [];
@@ -164,15 +164,25 @@ export function createShotInspector(document, container) {
     cursor = at;
     if (document.activeElement !== input || at == null)
       input.value = at == null ? "" : (at - origin).toFixed(3);
-    const phase = at == null ? selected : phases.find(p => p.start <= at && at < p.end);
+    const phase = at == null ? selected : phases.find(p => p.start <= at &&
+      (at < p.end || (shot.active_stage && p.index === shot.active_stage.index && at <= p.end + .0005)));
     const parts = [];
     if (phase && phase !== selected) parts.push(stageLabel(phase));
     const pump = shot.stage_definitions?.[phase?.index]?.pump;
     if (pump?.target === "time" && Number.isFinite(pump.output_g)) parts.push(pump.output_g + " g goal");
-    const target = targets.get(phase);
     const pressure = panels.get("Pressure");
-    pressure.note.textContent = target && at != null ?
-      "Estimated target " + target(at).toFixed(2) + " bar" : "Estimated target";
+    const target = targets.get(phase);
+    const measured = shot.pressureTargets;
+    let legend = measured ? "Pressure target" : "Estimated target";
+    if (at != null && target) legend += " " + target(at).toFixed(2) + " bar";
+    if (measured && at != null && !pressure.section.hidden) {
+      const trace = pressure.host.chartConfig.series.find(item => item.label === "Pressure target");
+      const sample = trace && sampleAt(trace.values, at);
+      if (Number.isFinite(sample?.value) && at - sample.time <= shot.binSeconds &&
+          phase && sample.time >= phase.start && sample.time <= phase.end + .0005)
+        legend += " " + sample.value.toFixed(1) + " bar";
+    }
+    pressure.note.textContent = legend;
     context.textContent = parts.join(" · ");
     for (const panel of panels.values())
       if (!panel.section.hidden) showReading(panel, panel.host.chart);
@@ -202,7 +212,12 @@ export function createShotInspector(document, container) {
       const start = Math.max(phase.start, left);
       segment.style.left = 100 * (start - left) / (right - left) + "%";
       segment.style.width = 100 * (Math.min(phase.end, right) - start) / (right - left) + "%";
-      segment.dataset.kind = Number.isInteger(phase.index) ? "stage" : "phase";
+      segment.dataset.kind = phase.unknown ? "unknown" :
+        Number.isInteger(phase.index) ? "stage" : "phase";
+      if (shot.active_stage && phase.index === shot.active_stage.index)
+        segment.setAttribute("aria-current", "step");
+      // Earlier subpixel markers must remain on top of the next stage.
+      segment.style.zIndex = selected === phase ? phases.length + 1 : phases.length - strip.children.length;
       strip.append(segment);
     }
     menu.hidden = strip.hidden = !phases.length;
@@ -243,7 +258,10 @@ export function createShotInspector(document, container) {
   function render() {
     const [left, right] = range || [0, end];
     renderStages(left, right);
+    const highlight = selected || (shot.active_stage && phases.find(p => p.index === shot.active_stage.index));
     const overlays = [];
+    if (shot.pressureTargets?.some(row => Number.isFinite(row[1])))
+      overlays.push({label: "Pressure target", stroke: "#657786", dash: [5, 4], rows: shot.pressureTargets});
     for (const [phase, target] of targets) {
       if (phase.end <= phase.start) continue;
       const rows = Array.from({length: 33}, (_, i) => {
@@ -265,16 +283,18 @@ export function createShotInspector(document, container) {
       if (panel.section.hidden) continue;
       const pressure = label === "Pressure";
       panel.title.textContent = label + " · " + unit;
-      panel.note.textContent = pressure && overlays.length ? "Estimated target" :
+      panel.note.textContent = pressure && overlays.length ? overlays[0].label :
         !shot.binned && (unit === "°C" || label === "Heater request") ? "Interval average" : "";
       panel.note.hidden = !panel.note.textContent;
       const host = panel.host;
       drawSeries(host, rows, null, color, {unit, primaryLabel: label, stepped,
         overlays: pressure ? overlays : [], ...traceRange(unit, pressure ? rows.concat(...overlays.map(o => o.rows)) : rows),
-        xMin: left, xMax: right, xSplits: plot => shotTicks(plot, origin),
+        // A newly created plot can still have the previous width during
+        // its first axis pass. Use the shared strip for every panel.
+        xMin: left, xMax: right, xSplits: plot => shotTicks(plot, origin, strip.clientWidth || charts.clientWidth - 60),
         timeLabel: at => +((at - origin).toFixed(3)) + " s",
         inspector: {resize: plot => showReading(panel, plot)},
-        phases: selected ? [{...selected, background: "rgba(22,126,185,.10)"}] : []});
+        phases: highlight ? [{...highlight, background: "rgba(22,126,185,.10)"}] : []});
       if (host.chart.over && panel.area !== host.chart.over) {
         panel.area = host.chart.over;
         bindPlot(host.chart, panel.point, panel.line, panel.selection, at => {
@@ -300,7 +320,7 @@ export function createShotInspector(document, container) {
     input.max = (end - origin).toFixed(3);
     if (selected) selected = phases.find(p => p.index === selected.index && p.start === selected.start);
     targets = new Map();
-    for (const phase of phases) {
+    if (!shot.pressureTargets) for (const phase of phases) {
       const target = pressureTarget(shot, phase, traces[0][1], origin);
       if (target) targets.set(phase, target);
     }
@@ -311,6 +331,10 @@ export function createShotInspector(document, container) {
       for (let i = 0; i < stage.count; ++i) {
         const segment = element("span", i < stage.index ? "complete" : i === stage.index ? "active" : "");
         segment.title = shot.stage_definitions?.[i]?.name || "Stage " + (i + 1);
+        if (i === stage.index && Number.isFinite(stage.fraction)) {
+          segment.style.setProperty("--progress", Math.max(0, Math.min(1, stage.fraction)) * 100 + "%");
+          segment.classList.add("measured");
+        }
         progress.append(segment);
       }
       const definition = shot.stage_definitions?.[stage.index];

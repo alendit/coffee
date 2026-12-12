@@ -542,6 +542,8 @@ static mp_obj_t coffee_uart_display_model(void) {
     dict_store(result, MP_QSTR_view, mp_obj_new_str(views[model.frame.view], strlen(views[model.frame.view])));
     dict_store(result, MP_QSTR_recipe_name, mp_obj_new_str(model.frame.recipe_name, strlen(model.frame.recipe_name)));
     dict_store(result, MP_QSTR_timestamp, mp_obj_new_str(model.frame.timestamp, strlen(model.frame.timestamp)));
+    if (model.frame.view == COFFEE_DISPLAY_RESULT)
+        dict_store(result, MP_QSTR_review_stop, mp_obj_new_str(model.frame.review_stop, strlen(model.frame.review_stop)));
     dict_store(result, MP_QSTR_shot_id, mp_obj_new_str(model.shot_id, strlen(model.shot_id)));
     dict_store(result, MP_QSTR_monotonic_us, mp_obj_new_int_from_ull(model.last_observed_us));
     dict_store(result, MP_QSTR_on_since_us, mp_obj_new_int_from_ull(model.on_since_us));
@@ -559,6 +561,9 @@ static mp_obj_t coffee_uart_display_model(void) {
     dict_store(result, MP_QSTR_weight_trace, mp_obj_new_bytes(model.frame.graph.weight_trace, sizeof(model.frame.graph.weight_trace)));
     dict_store(result, MP_QSTR_pump_trace, mp_obj_new_bytes(model.frame.graph.pump_trace, sizeof(model.frame.graph.pump_trace)));
     dict_store(result, MP_QSTR_pressure_trace, mp_obj_new_bytes(model.frame.graph.pressure_trace, sizeof(model.frame.graph.pressure_trace)));
+    if (model.frame.stage_count)
+        dict_store(result, MP_QSTR_target_pressure_trace, mp_obj_new_bytes(model.frame.graph.target_pressure_trace,
+            sizeof(model.frame.graph.target_pressure_trace)));
     return result;
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(coffee_uart_display_model_obj, coffee_uart_display_model);

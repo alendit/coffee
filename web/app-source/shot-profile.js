@@ -111,8 +111,9 @@ import {LCC_PUMP_EXIT_SOURCE} from "./config.js";
 
   function recordedPhases(shot, clock) {
     const scalar = shotPhases(clock);
-    if (shot.recipe?.profile_kind !== "stages" && !Array.isArray(shot.stage_trace)) return scalar;
+    if (shot.recipe?.profile_kind !== "stages" && !shot.stage_trace?.length) return scalar;
     const phases = scalar.filter(item => item.label === "Preheat");
+    if (!Number.isFinite(clock.pumpStart)) return phases;
     const stop = clock.finishingStart ?? clock.end;
     const count = shot.recipe?.stage_count;
     let index = 0, start = clock.pumpStart, last = start, observed = false;
@@ -123,9 +124,12 @@ import {LCC_PUMP_EXIT_SOURCE} from "./config.js";
       start = end;
     };
     for (const event of shot.stage_trace || []) {
-      const time = clock.pumpStart + event.elapsed_ms / 1000;
+      const observedAt = clock.pumpStart + event.elapsed_ms / 1000;
       if (event.stage !== index || !Number.isInteger(event.elapsed_ms) ||
-          time < last || time > stop) break;
+          observedAt < last || observedAt > stop + .001) break;
+      // The request offset and the observed endpoint are independently
+      // rounded to milliseconds in the native display handoff.
+      const time = Math.min(observedAt, stop);
       observed = true;
       last = time;
       if (event.reason === "entered" || event.reason === "pump_on") continue;
@@ -140,7 +144,7 @@ import {LCC_PUMP_EXIT_SOURCE} from "./config.js";
     }
     if (observed) add(index === count - 1 && shot.status !== "interrupted" ? stop : last);
     if (Number.isFinite(stop) && stop - start > .001)
-      phases.push({start, end: stop, label: "Unobserved", color: "#687581",
+      phases.push({start, end: stop, label: "Unobserved", unknown: true, color: "#687581",
         background: "rgba(104,117,129,.08)"});
     return phases.concat(scalar.filter(item => item.label === "Finishing"));
   }

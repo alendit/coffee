@@ -968,8 +968,11 @@ class TaskViewTests(unittest.TestCase):
         self.assertEqual(select_last[1][0], "recipe-9")
 
     def test_midshot_attach_keeps_native_entries_and_pinned_names_after_recipe_edit(self):
+        from firmware.connection_state import _browser_task_view
         recipe = dict(self.transport.selected, revision=3, stage_count=4, profile_kind="stages")
         self.transport.model.update(view="brew", recipe=recipe, shot_id="pinned",
+            weight_trace=bytes([0, 0, 2, 255] + [254] * (TRACE_BINS - 4)),
+            target_pressure_trace=bytes([15, 15, 28, 255] + [254] * (TRACE_BINS - 4)),
             stage_start_ms=[0, 2599, 15199], start_us=1000000)
         self.transport.model["values"].update(profile_stage=2, profile_pump=3,
             profile_target=2.77, stage_fraction=.1451)
@@ -985,10 +988,17 @@ class TaskViewTests(unittest.TestCase):
         self.assertEqual(status["stage_start_ms"], [0, 2599, 15199])
         self.assertEqual(status["active_stage"]["fraction"], .1451)
         self.assertEqual(self.transport.contexts[-1]["stage_names"][2], "Ramp")
+        browser = _browser_task_view(self.view.status(packed_traces=True))
+        self.assertEqual(browser["chart_trace"]["units"][-2:], ["half_g", "target_decibar"])
+        self.assertEqual(browser["chart_trace"]["rows"][2][-2:], [2, 28])
+        self.assertNotIn("target_pressure_trace", browser)
         self.transport.model.update(view="result", stage_start_ms=[0, 2599, 15199, 25399],
+                                    review_stop="weight stop", timestamp="12.12.2026 07:29 UTC",
                                     trace_observed_span_s=55.755, pump_start_s=4.605)
         self.transport.model["values"]["total_time"] = 48.4
         self.view.step()
+        self.assertEqual(self.view.status()["review_stop"], "weight stop")
+        self.assertEqual(self.view.status()["timestamp"], "12.12.2026 07:29 UTC")
         from firmware import display_dimensions
         for rotation in (0, 1):
             display_dimensions.configure(rotation)
