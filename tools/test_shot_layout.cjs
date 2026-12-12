@@ -68,7 +68,40 @@ async function check(page) {
     await root.getByRole("button", {name: "Reset view"}).click();
   }
   await checkExport(page, root);
+  await checkRecoveredHistory(page);
   await checkMonitor(page);
+}
+
+// Recovery may have committed the observations but no stop record. Exercise
+// the same interrupted timeline as the CoreS3 history navigation test.
+async function checkRecoveredHistory(page) {
+  const result = await page.evaluate(async () => {
+    const {createRecordingDetails} = await import("/app-source/recording-details.js");
+    const byId = id => document.getElementById(id);
+    const renderer = createRecordingDetails({document, byId,
+      graphSettings: {state: () => ({mask: 31})}, shotScaleCaptureOpen: () => false,
+      setIfChanged: (el, k, v) => { el[k] = v; },
+      setAttributeIfChanged: (el, k, v) => el.setAttribute(k, v)});
+    const shot = {id: "recovered", status: "interrupted", start_monotonic_us: 6000000,
+      requested_monotonic_us: 1000000, end_monotonic_us: null, last_weight_delta_cg: 132,
+      recipe: {profile_kind: "stages", stage_count: 4},
+      stage_definitions: ["Fill", "Fill", "Ramp", "Skipped"].map(name => ({name})),
+      stage_trace: [{stage: 0, elapsed_ms: 0, reason: "entered"},
+        {stage: 0, elapsed_ms: 1, reason: "pump_on"},
+        {stage: 0, elapsed_ms: 2, reason: "stage_exit", action: 1},
+        {stage: 1, elapsed_ms: 9500, reason: "stage_exit", action: 1}]};
+    renderer.renderStoredShot(shot, {items: [
+      {interval_start_us: 6000000, interval_end_us: 6500000, pump_strength_percent: 71},
+      {interval_start_us: 50500000, interval_end_us: 51000000, pump_strength_percent: 0}],
+      eof: true}, {items: [], eof: true}, {items: [{received_us: 52000000, kind: "sample",
+        pressure_valid: true, has_filtered_pressure: true, filtered_pressure_millibar: 6500}], eof: true});
+    const view = renderer.shareView(shot.id);
+    return {duration: byId("shot-duration").textContent, partial: byId("shot-yield-label").textContent,
+      interrupted: view.interrupted, end: view.max, phases: view.phases.map(p => [p.label, p.start, p.end])};
+  });
+  assert.deepEqual(result, {duration: "Interrupted", partial: "Last recorded yield",
+    interrupted: true, end: 51, phases: [["Preheat", 0, 5], ["1/4 Fill", 5, 5.002],
+      ["2/4 Fill", 5.002, 14.5], ["3/4 Ramp", 14.5, 14.5], ["Unobserved", 14.5, 51]]});
 }
 
 // Decode the actual PNG. The original exporter kept drawing collapsed

@@ -246,8 +246,12 @@ export function createRecordingDetails(dependencies) {
         lastScaleTime = time;
         gapPending = false;
       }
-      const xMax = Math.max(1, (duration || 0) + pumpStart, previousEnd || 0,
-        Number.isFinite(tailEnd) ? tailEnd : 0, lastEventTime);
+      // Recovery can preserve events without a machine stop. Size the plot
+      // from that evidence without turning its last sample into a stop.
+      const lastExit = shot.stage_trace?.at(-1)?.elapsed_ms;
+      const observedEnd = graphEnd ?? Math.max(previousEnd || 0, lastEventTime,
+        pressureRows.at(-1)?.[0] || 0, pumpStart + (Number.isFinite(lastExit) ? lastExit / 1000 : 0));
+      const xMax = Math.max(1, observedEnd, previousEnd || 0, lastEventTime);
       const flowValues = flowRows.map(row => row[1]).filter(Number.isFinite);
       const commonOptions = {
         xMin: 0, xMax, alignTimeAxes: true, pumpStart,
@@ -255,7 +259,7 @@ export function createRecordingDetails(dependencies) {
           brewStart: shot.recipe?.preinfusion_enabled ?
             Number.isFinite(shot.normal_brew_start_us) ?
               (shot.normal_brew_start_us - plotOrigin) / 1e6 : null : pumpStart,
-          end: graphEnd, finishingStart: hasFinishing ? plotDuration : null,
+          end: observedEnd, finishingStart: hasFinishing ? plotDuration : null,
           preinfusion: shot.recipe?.preinfusion_enabled,
           preheat: Number.isFinite(shot.requested_monotonic_us)}),
         timeLabel: seconds => seconds.toFixed(1) + " s",

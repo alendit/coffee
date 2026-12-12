@@ -1058,6 +1058,48 @@ class TaskViewTests(unittest.TestCase):
         self.view.handle_touch({"gesture": "left"})
         self.assertEqual(self.view.snapshot()["view"], "ready")
 
+    def test_recovered_history_uses_page_extent_without_inventing_a_stop(self):
+        self.view.step()
+        self.view.action("right")
+
+        def finish(kind, value):
+            operation, _, job = self.transport.issued[-1]
+            self.assertEqual(operation, kind)
+            self.transport.finish(job, value)
+            self.view.step()
+
+        finish("shot_page", {"offset": 0, "total_count": 1, "items": [{"id": "recovered"}]})
+        recipe = dict(self.transport.selected, revision=2, profile_kind="stages",
+                      stage_count=4, target_time_s=0)
+        finish("shot_detail", {"id": "recovered", "recipe": recipe, "status": "interrupted",
+            "start_monotonic_us": 6000000, "requested_monotonic_us": 1000000,
+            "end_monotonic_us": None, "last_weight_delta_cg": 132,
+            "stage_trace": [
+                {"elapsed_ms": 0, "stage": 0, "reason": "entered"},
+                {"elapsed_ms": 1, "stage": 0, "reason": "pump_on"},
+                {"elapsed_ms": 2, "stage": 0, "reason": "stage_exit", "action": 1},
+                {"elapsed_ms": 9500, "stage": 1, "reason": "stage_exit", "action": 1}]})
+        finish("shot_samples", {"offset": 0, "next_offset": 1, "eof": False, "items": [
+            {"interval_end_us": 6500000, "pump_strength_percent": 71, "temperature_mean_c": 92}]})
+        finish("shot_samples", {"offset": 1, "next_offset": 2, "eof": True, "items": [
+            {"interval_end_us": 51000000, "pump_strength_percent": 0}]})
+        finish("shot_scale_events", {"offset": 0, "next_offset": 0, "items": [], "eof": True})
+        finish("shot_pressure_events", {"offset": 0, "next_offset": 1, "eof": True, "items": [
+            {"received_us": 52000000, "kind": "sample", "pressure_valid": True,
+             "has_filtered_pressure": True, "filtered_pressure_millibar": 6500}]})
+        context = self.transport.contexts[-1]
+        self.assertIsNone(context["values"]["total_time"])
+        self.assertEqual(context["review_stop"], "Partial / Interrupted")
+        self.assertEqual(context["stage_start_ms"], [0, 2, 9500])
+        self.assertEqual(context["stage_end_ms"], 9500)
+        self.assertEqual(context["trace_observed_span_s"], 51)
+        def slot(seconds):
+            return int(seconds * (TRACE_BINS - 1) / context["trace_target_s"])
+        self.assertEqual(context["pump_trace"][slot(5.5)], 71)
+        self.assertEqual(context["pump_trace"][slot(50)], 0)
+        self.assertEqual(context["pressure_trace"][slot(51)], 65)
+        self.assertEqual(int.from_bytes(context["trace"][4*slot(5.5):4*slot(5.5)+2], "little"), 920)
+
     def test_history_queries_preserve_recorded_values_and_publish_native_context(self):
         self.view.step()
         initial_trace_revision = 0

@@ -158,6 +158,27 @@ def _empty_pressure_trace():
     return bytearray((TRACE_PRESSURE_UNOBSERVED,) * TRACE_BINS)
 
 
+def _fold_history_bins(trace, factor, stride=1, field=0, temperature=False):
+    """Widen bins in place, keeping the latest sample or an explicit break."""
+    empty = TRACE_TEMPERATURE_UNOBSERVED if temperature else TRACE_UNOBSERVED
+    for dest in range(TRACE_BINS):
+        value = empty
+        first = dest * factor
+        for i in range(first, min(TRACE_BINS, first + factor)):
+            at = i * stride + field
+            sample = trace[at]
+            if temperature:
+                sample |= trace[at + 1] << 8
+            if sample != empty:
+                value = sample
+            if value == empty + 1:  # explicit gap, including 0xffff for temperature
+                break
+        at = dest * stride + field
+        trace[at] = value & 255
+        if temperature:
+            trace[at + 1] = value >> 8
+
+
 class TaskView:
     """Own view routing and detached chart data; never reads SQLite directly."""
 
@@ -983,6 +1004,9 @@ class TaskView:
                 "temperature_min_c": None, "temperature_max_c": None,
                 "heat_sum": 0.0, "heat_observations": 0,
             }
+            if value.get("status") == "interrupted" and not _integer(value.get("end_monotonic_us")) \
+                    and _integer(value.get("start_monotonic_us")):
+                self._history_metrics["observed_us"] = value["start_monotonic_us"] + last_ms * 1000
             self._finish_history_metrics()
             self._history_trace = _empty_trace()
             self._history_pump_trace = _empty_pump_trace()
@@ -1037,6 +1061,8 @@ class TaskView:
     def _detail_trace_target(self, recipe, detail):
         start = detail.get("start_monotonic_us") if isinstance(detail, dict) else None
         end = detail.get("end_monotonic_us") if isinstance(detail, dict) else None
+        if _integer(start) and not _integer(end) and detail.get("status") == "interrupted":
+            end = start + detail.get("stage_end_ms", 0) * 1000
         tail_end = detail.get("scale_tail_end_us") if isinstance(detail, dict) else None
         if _integer(end) and _integer(tail_end) and tail_end > end:
             end = tail_end
@@ -1052,6 +1078,35 @@ class TaskView:
             _integer(start) and _integer(plot_start) else 0.0
         span = self._trace_target(recipe, duration, normal_offset) + preheat
         return int((span + 4.999999) / 5.0) * 5.0
+
+    def _history_page_target(self, items, time_field):
+        detail = self._history_detail
+        metric = self._history_metrics
+        if not metric or "observed_us" not in metric:
+            return self._detail_trace_target((detail or {}).get("recipe"), detail)
+        # A recovered shot can lack a terminal timestamp. Bound all channels
+        # to the same 76 bins as later pages extend the observed interval.
+        last = metric["observed_us"]
+        for row in items:
+            if isinstance(row, dict):
+                at = row.get(time_field)
+                if _integer(at) and at > last:
+                    last = at
+        metric["observed_us"] = last
+        target = metric.get("trace_target_s") or self._detail_trace_target(detail.get("recipe"), detail)
+        span = (last - self._detail_plot_start(detail)) / 1000000.0
+        if span > target:
+            factor = 2
+            while span > target * factor:
+                factor *= 2
+            for trace in (self._history_pump_trace, self._history_weight_trace, self._history_pressure_trace):
+                _fold_history_bins(trace, factor)
+            _fold_history_bins(self._history_trace, factor, TRACE_SLOT_BYTES, 0, True)
+            _fold_history_bins(self._history_trace, factor, TRACE_SLOT_BYTES, 2)
+            _fold_history_bins(self._history_trace, factor, TRACE_SLOT_BYTES, 3)
+            target *= factor
+            metric["trace_target_s"] = target
+        return target
 
     @staticmethod
     def _detail_has_finishing_tail(detail):
@@ -1179,7 +1234,7 @@ class TaskView:
             metrics.get("sample_at_us") >= onset and duration_us is not None and \
             duration_us > 0 and metrics["delta_cg"] >= 0
         metrics["total_duration_s"] = (end_us - start_us) / 1000000.0 \
-            if _integer(end_us) and _integer(start_us) and end_us >= start_us else 0.0
+            if _integer(end_us) and _integer(start_us) and end_us >= start_us else None
         metrics["coffee_duration_s"] = duration_us / 1000000.0 \
             if duration_us is not None else None
         metrics["average_flow_g_s"] = (metrics["delta_cg"] / 100.0) / \
@@ -1658,8 +1713,7 @@ class TaskView:
             self._history_ready = True
             return
         detail = self._history_detail
-        recipe = detail.get("recipe") if isinstance(detail, dict) else None
-        target = self._detail_trace_target(recipe, detail)
+        target = self._history_page_target(items, "interval_end_us")
         start_us = detail.get("start_monotonic_us") if isinstance(detail, dict) else None
         plot_start_us = self._detail_plot_start(detail)
         end_us = detail.get("end_monotonic_us") if isinstance(detail, dict) else None
@@ -1790,8 +1844,7 @@ class TaskView:
             self._history_ready = True
             return
         detail = self._history_detail
-        recipe = detail.get("recipe") if isinstance(detail, dict) else None
-        target = self._detail_trace_target(recipe, detail)
+        target = self._history_page_target(items, "received_us")
         start_us = detail.get("start_monotonic_us") if isinstance(detail, dict) else None
         plot_start_us = self._detail_plot_start(detail)
         end_us = detail.get("end_monotonic_us") if isinstance(detail, dict) else None
@@ -1871,8 +1924,7 @@ class TaskView:
             self._history_ready = True
             return
         detail = self._history_detail
-        recipe = detail.get("recipe") if isinstance(detail, dict) else None
-        target = self._detail_trace_target(recipe, detail)
+        target = self._history_page_target(items, "received_us")
         start_us = detail.get("start_monotonic_us") if isinstance(detail, dict) else None
         plot_start_us = self._detail_plot_start(detail)
         end_us = self._detail_trace_end(detail)
@@ -1881,6 +1933,8 @@ class TaskView:
         gap_bin = meta.get("gap_bin")
         if not _integer(gap_bin):
             gap_bin = None
+        elif meta.get("target") and meta["target"] < target:
+            gap_bin = int(gap_bin * meta["target"] / target)
         for event in items:
             if not isinstance(event, dict):
                 continue
@@ -1985,7 +2039,8 @@ class TaskView:
             start = detail.get("start_monotonic_us") if isinstance(detail, dict) else None
             end = detail.get("end_monotonic_us") if isinstance(detail, dict) else None
             tail_end = detail.get("scale_tail_end_us") if isinstance(detail, dict) else None
-            trace_end = self._detail_trace_end(detail)
+            trace_end = metric.get("observed_us", self._detail_trace_end(detail))
+            phase_end = metric.get("observed_us", end)
             requested = detail.get("requested_monotonic_us") if isinstance(detail, dict) else None
             plot_start = self._detail_plot_start(detail)
             normal_start = detail.get("normal_brew_start_us") if isinstance(detail, dict) else None
@@ -2018,12 +2073,12 @@ class TaskView:
                 "pressure_trace": bytes(self._history_pressure_trace) if history else None,
                 "weight_trace": bytes(self._history_weight_trace) if history else None,
                 "trace_revision": self._history_trace_revision,
-                "trace_target_s": self._detail_trace_target(recipe, detail),
+                "trace_target_s": metric.get("trace_target_s") or self._detail_trace_target(recipe, detail),
                 "trace_observed_span_s": offset(trace_end),
                 "shot_loading": False, "pump_start_s": offset(start),
                 "preheat_time": duration(requested, start) if requested == plot_start else None,
-                "preinfusion_time": duration(start, normal_start if _integer(normal_start) else end) if preinfusion else None,
-                "brewing_time": duration(normal_start if preinfusion else start, end),
+                "preinfusion_time": duration(start, normal_start if _integer(normal_start) else phase_end) if preinfusion else None,
+                "brewing_time": duration(normal_start if preinfusion else start, phase_end),
                 "finishing_time": duration(end, tail_end)
                     if self._detail_has_finishing_tail(detail) else None,
                 "preinfusion_enabled": preinfusion,
