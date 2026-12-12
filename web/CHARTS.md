@@ -7,7 +7,7 @@ The library handles screen pixel density; a ResizeObserver sizes charts in CSS
 pixels when a panel opens or the browser changes size. Axis labels use 12 px
 system text rather than scaling a fixed bitmap.
 
-The monitor's muted sage extraction bands come from prepared telemetry's
+The monitor's pale teal extraction bands come from prepared telemetry's
 bounded `extraction_windows`. Two canvas hooks shade behind the traces and draw
 start/finish boundaries above them; they reuse the existing redraw cadence and
 allocate no annotation DOM nodes. Duration also appears in a text readout for
@@ -20,6 +20,10 @@ revision and observed stage exits. `task-view.js` supplies compact live and
 review bins. `recording-details.js` supplies the stored sample series for
 Shot history. Pump requests step at `interval_end_us`. A missing interval
 breaks the trace and an explicit 0% remains a reading.
+
+`shot-inspector.js` defines the six traces once for Monitor and history.
+Both views and PNG exports use `chartColors` from `app-source/config.js`.
+The CSS legend and strip colors mirror those canvas colors.
 
 `shot-inspector.js` owns the shared time window, ticks, cursor and selection.
 It subtracts the request-to-start offset for shot-clock labels and adds it

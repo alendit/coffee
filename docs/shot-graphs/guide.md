@@ -5,7 +5,7 @@
 ![Preheating toward 92 C](../screenshots/preheating.png)
 ![Ready at 92 C](../screenshots/controller.png)
 
-The large number is the current temperature. The teal trace covers the last
+The large number is the current temperature. The cyan trace covers the last
 minute and the dashed line marks the target. The thin amber trace below shows
 heater request, with the current percentage at bottom left. A gap means
 the controller has no reading for that part of the minute.
@@ -29,8 +29,9 @@ statistics. Standby still shows the firmware version and connection indicators.
 ![The same shot with its ramp selected in history](previews/mcu-selected.png)
 
 Read the live bar from left to right. Each segment stands for one stage
-in the recipe used to start the shot. A partially filled segment shows
-progress through a measurable span such as a ramp. A stage waiting for a
+in the recipe used to start the shot. Mint marks completed stages, blue
+marks the active stage and gray marks what remains. A partially filled
+segment shows progress through a measurable span such as a ramp. A stage waiting for a
 pressure or weight threshold can remain highlighted until the machine
 actually advances. Two consecutive stages can have the same target.
 
@@ -47,7 +48,7 @@ observed phases, including preinfusion when enabled.
 
 On the result or a stored shot, the strip shows **time spent** in each
 stage. Tap a segment to see its name and duration and highlight the same
-time in the pressure and cup weight graphs. Tap again to clear it. Tap
+time in the cyan pressure and mint cup weight graphs. Tap again to clear it. Tap
 **Details** for temperature range, average flow, heat, pump request range,
 cup time and dose. **Graphs** returns to the plots.
 
@@ -60,6 +61,10 @@ which stage ran. **Partial** marks an incomplete yield. **Interrupted**
 refers to recording loss. A missing stop time leaves the duration unknown.
 
 ## Inspect a recording in the browser
+
+Pressure is blue, pump request is violet and cup weight is teal. The
+dashed slate line shows the pressure target. A pale blue band spans the
+selected interval across all plots. The same colors carry through to the PNG.
 
 1. Open **Shot history** and choose a recording. Select a segment or open
    **All stages** to pick a named stage, including one too short to tap.

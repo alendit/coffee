@@ -148,7 +148,7 @@ to turn it off. A new shot takes priority over other views.
 Ready, Preheating, Cooling down and Steam share one layout. The controller
 plots up to 60 samples on a rolling minute, with the newest sample at
 the right. The dashed line uses the target printed next to the reading.
-Temperature has its own scale. When both traces are enabled, the amber
+The cyan temperature trace has its own scale. When both traces are enabled, the amber
 heater request runs in a narrow strip below the temperature plot. A gap
 in one channel leaves the other visible. With only heat enabled the plot
 uses the full percentage scale.
@@ -158,6 +158,10 @@ has a separate timer and can show a paused override. The idle screens
 reserve space for actual faults and a disconnected selected scale.
 Standby retains version, connectivity and usage totals. Swipe up from
 Standby or Ready at temperature for the full statistics screen.
+
+The native graphs use the RGB565 palette in
+`firmware/native_transport/display_palette.h`. Keep the retained layout's
+base colors in `firmware/display_ui.py` in sync so labels blend into the canvas.
 
 ### Brewing and review
 

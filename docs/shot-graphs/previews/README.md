@@ -7,8 +7,10 @@ include dashboard navigation, the selected recording and graph preferences.
 
 The [desktop](desktop.png), [phone](phone.png) and [zoomed phone](phone-zoom.png)
 captures show the 08:29 Cremina Level Kimbo recording from 12 December 2026.
-Chrome loaded the history page from the controller. Stage 3 spans 15.199 to
-25.399 seconds. At the 16.650 s cursor the pressure, pump and cup readings
+Chrome loaded the history page from the controller after a temporary
+browser update through the controller workspace. The version in the header
+identifies the installed firmware. Stage 3 spans 15.199 to 25.399 seconds.
+At the 16.650 s cursor the pressure, pump and cup readings
 have different sample times. The dashed target is an estimate.
 
 **Share** produced the [overview PNG](export-overview.png) and the
@@ -17,7 +19,8 @@ options under **More traces**. Both files include the recording quality
 warning. The browser download and the file passed to the intercepted share
 request matched byte for byte for the same view. No file was sent.
 
-The CoreS3 images are host renders using the display code and bitmap fonts.
+The CoreS3 images are host renders using the display code, RGB565 palette
+and bitmap fonts from the build stamped `20261212153853`.
 [History](mcu-history.png), [stage inspection](mcu-selected.png) and
 [details](mcu-details.png) use the recording. The [live](mcu-live.png),
 [portrait](mcu-live-portrait.png) and [result](mcu-result.png) frames simulate
