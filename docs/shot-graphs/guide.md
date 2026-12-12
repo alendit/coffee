@@ -13,13 +13,15 @@ the controller has no reading for that part of the minute.
 ![Steam at 132.9 C with 19.3 seconds elapsed](../screenshots/steam.png)
 ![Cooling down after steaming](../screenshots/cooling-down.png)
 
-**Steam** uses the steam target and its own timer. **Override paused** means
-the steam override is enabled and currently inactive. After steaming, look
-for **Cooling down** and then **Ready** as temperature returns to within
-2 °C of the brew target.
+**Steam** uses the steam target and its own timer. After steaming, look
+for **Cooling down** and then **Ready** as the temperature returns to
+within 2 °C of the brew target.
 
-The footer shows the override state. Tapping the bottom strip on Ready
-changes the brew override. Swipe down for the selected recipe's plan, left
+The footer shows the heater request. Tap the bottom strip on Ready to
+toggle the brew temperature override. Check **Temp override** in the
+browser's Monitor to see the saved setting.
+
+Swipe down for the selected recipe's plan, left
 for Recipes or right for History. From Ready at temperature, swipe up for
 statistics. Standby still shows the firmware version and connection indicators.
 
@@ -34,6 +36,11 @@ marks the active stage and gray marks what remains. A partially filled
 segment shows progress through a measurable span such as a ramp. A stage waiting for a
 pressure or weight threshold can remain highlighted until the machine
 actually advances. Two consecutive stages can have the same target.
+
+For a custom recipe, **3 / 4** means stage three of four. Warnings have
+priority in this part of the screen. On a simple recipe with target-flow
+control, [Flow hold](previews/mcu-flow-hold.png) can indicate a pump
+link problem or an unconfirmed request. The bar stays visible.
 
 The large reading follows the active objective. Pressure uses bar, pump
 drive uses percent and estimated inlet flow uses mL/s. **Time priority**

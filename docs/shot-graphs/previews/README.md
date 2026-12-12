@@ -20,11 +20,14 @@ warning. The browser download and the file passed to the intercepted share
 request matched byte for byte for the same view. No file was sent.
 
 The CoreS3 images are host renders using the display code, RGB565 palette
-and bitmap fonts from the build stamped `20261212153853`.
+and bitmap fonts from the build stamped `20261212155803`.
 [History](mcu-history.png), [stage inspection](mcu-selected.png) and
 [details](mcu-details.png) use the recording. The [live](mcu-live.png),
 [portrait](mcu-live-portrait.png) and [result](mcu-result.png) frames simulate
-those states with replay data. The [interrupted](mcu-interrupted.png) and
+those states with replay data. The [Flow hold](mcu-flow-hold.png) example
+uses a simple recipe with a simulated pump link fault and the brew
+override enabled.
+The [interrupted](mcu-interrupted.png) and
 [recovered](mcu-recovered.png) cases truncate the recording. In the recovered
 case there is no stop timestamp, so the duration reads `-- s` and the dotted
 strip marks the interval without stage evidence.
@@ -35,7 +38,8 @@ The [Preheating](../../screenshots/preheating.png),
 [Steam](../../screenshots/steam.png) images use the production layout,
 native graph code and CoreS3 fonts with simulated temperature and heater
 readings. The portrait examples show [Ready](../../screenshots/ready-portrait.png)
-and [Steam with a paused override](../../screenshots/steam-portrait.png).
+and [Steam](../../screenshots/steam-portrait.png). With the same readings,
+the default graphs look identical with the overrides enabled or disabled.
 These host renders demonstrate layout. Physical readability, touch and
 redraw timing still need a device check.
 

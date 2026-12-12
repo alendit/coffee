@@ -153,9 +153,10 @@ heater request runs in a narrow strip below the temperature plot. A gap
 in one channel leaves the other visible. With only heat enabled the plot
 uses the full percentage scale.
 
-The footer keeps the heater request and override state visible. Steam
-has a separate timer and can show a paused override. The idle screens
-reserve space for actual faults and a disconnected selected scale.
+The footer shows only the heater request. Steam has a separate timer.
+The header reserves space for faults and a disconnected selected scale.
+The browser shows the override settings. Custom layouts can still bind
+`thermal_override` to display the brew or steam override state.
 Standby retains version, connectivity and usage totals. Swipe up from
 Standby or Ready at temperature for the full statistics screen.
 
@@ -171,6 +172,10 @@ Measured progress reflects the stage's own span or deadline. A completed
 ramp can hold while waiting to advance. The large reading follows
 pressure, drive, estimated inlet flow, or total cup weight. Scale flow
 is measured in g/s and estimated inlet flow in mL/s.
+
+The live shot reserves space for the stage number and count or a warning.
+Preinfusion errors, pressure faults and flow holds take priority. Changing
+the brew override setting leaves this part of the display unchanged.
 
 The result freezes at machine end for up to 60 seconds. History uses the
 stored revision and stage trace. Both reviews show elapsed time, yield,
