@@ -14,6 +14,23 @@ inline const char *display_bound_text(const coffee_display_frame_t &frame, unsig
     const auto *v = frame.value;
 #define VALUE(name) v[COFFEE_DISPLAY_FIELD_##name]
     switch (field) {
+        case COFFEE_DISPLAY_FIELD_review_stop: return frame.review_stop[0] ? frame.review_stop : "—";
+        case COFFEE_DISPLAY_FIELD_stage_caption:
+            if (frame.stage_entries && frame.review_stop[0]) return frame.review_stop;
+            if (!frame.stage_entries) return VALUE(shot_loading) ? "Loading" : VALUE(preinfusion) ? "Preinfusion" : "Brewing";
+            snprintf(buffer, size, "Stage %u / %u", frame.stage_entries, frame.stage_count);
+            return buffer;
+        case COFFEE_DISPLAY_FIELD_objective_reading: {
+            const int pump = (int)VALUE(profile_pump);
+            const double reading = pump == COFFEE_PROFILE_PUMP_DRIVE ? VALUE(pump) :
+                pump == COFFEE_PROFILE_PUMP_WATER_FLOW ? VALUE(estimated_flow) :
+                pump == COFFEE_PROFILE_PUMP_TIME ? VALUE(yield_g) : VALUE(pressure);
+            if (!isfinite(reading)) return "—";
+            snprintf(buffer, size, "%.1f %s", reading, pump == COFFEE_PROFILE_PUMP_DRIVE ? "%" :
+                pump == COFFEE_PROFILE_PUMP_TIME ? "g" :
+                pump == COFFEE_PROFILE_PUMP_WATER_FLOW ? "mL/s" : "bar");
+            return buffer;
+        }
         case COFFEE_DISPLAY_FIELD_recipe_name: return frame.recipe_name[0] ? frame.recipe_name : "—";
         case COFFEE_DISPLAY_FIELD_timestamp: return frame.timestamp;
         case COFFEE_DISPLAY_FIELD_firmware: return coffee_firmware_version;
@@ -88,6 +105,18 @@ inline const char *display_bound_text(const coffee_display_frame_t &frame, unsig
             }
             return VALUE(override) ? "ON" : "OFF";
         case COFFEE_DISPLAY_FIELD_recipe_footer: {
+            if (VALUE(staged) == 1) {
+                const int pump = (int)VALUE(profile_pump);
+                if (pump == COFFEE_PROFILE_PUMP_OFF) return "Pump off";
+                const double target = pump == COFFEE_PROFILE_PUMP_TIME ?
+                    VALUE(output) : VALUE(profile_target);
+                if (!isfinite(target)) return "Target unavailable";
+                snprintf(buffer, size, "Target %.1f %s", target,
+                    pump == COFFEE_PROFILE_PUMP_TIME ? "g" :
+                    pump == COFFEE_PROFILE_PUMP_PRESSURE ? "bar" :
+                    pump == COFFEE_PROFILE_PUMP_DRIVE ? "%" : "mL/s");
+                return buffer;
+            }
             char dose[12], output[12], duration[12], temperature[12];
             if (isfinite(VALUE(dose))) snprintf(dose, sizeof(dose), "%.0fg", VALUE(dose));
             else snprintf(dose, sizeof(dose), "--g");

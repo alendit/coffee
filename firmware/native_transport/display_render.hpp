@@ -1,4 +1,5 @@
 /* Included by the single native display owner, after its drawing helpers. */
+#include "display_shot_plot.hpp"
 
 struct DisplayRenderState {
     coffee_display_model_t model;
@@ -123,6 +124,7 @@ void display_refresh_model(DisplayRenderState &state) {
         isfinite(recipe.target_temperature_c) && recipe.target_temperature_c > 0 ?
             recipe.target_temperature_c : machine.target_temperature_c;
     observation.heater = machine.heater_samples ? machine.heater_percent : NAN;
+    observation.inlet = brew.estimated_flow_ml_s;
     const auto &measure = input.pump_measurements;
     observation.flow = !(observation.request_valid && !observation.start_us) &&
         measure.scale_valid && measure.scale_flow_valid &&
@@ -159,6 +161,16 @@ void display_refresh_model(DisplayRenderState &state) {
         context.dismissed_result_start_us == model.machine_start_us)
         model.frame.view = COFFEE_DISPLAY_READY;
     auto &live = model.frame;
+    live.stage_entries = 0;
+    live.stage_count = 0;
+    if (live.view == COFFEE_DISPLAY_BREW || live.view == COFFEE_DISPLAY_RESULT) {
+        portENTER_CRITICAL(&s_lock);
+        if (s_stage_entries && s_stage_shot_start_us == model.machine_start_us) {
+            live.stage_entries = s_stage_entries;
+            memcpy(live.stage_start_ms, s_stage_start_ms, s_stage_entries * sizeof(uint32_t));
+        }
+        portEXIT_CRITICAL(&s_lock);
+    }
     const bool new_shot = live.view == COFFEE_DISPLAY_BREW &&
         (previous_view != COFFEE_DISPLAY_BREW || previous_plot_start != model.plot_start_us);
     if ((live.view != COFFEE_DISPLAY_BREW && live.view != COFFEE_DISPLAY_RESULT) || new_shot) {
@@ -176,7 +188,20 @@ void display_refresh_model(DisplayRenderState &state) {
         strftime(live.timestamp, sizeof(live.timestamp), "%d.%m.%Y %H:%M UTC", &utc);
     }
     live.graph_mask = context.graph_mask;
+    if (model.recipe.profile_kind == COFFEE_RECIPE_STAGES &&
+        (live.view == COFFEE_DISPLAY_BREW || live.view == COFFEE_DISPLAY_RESULT)) {
+        live.stage_count = model.recipe.stage_count;
+        const double seconds = live.value[COFFEE_DISPLAY_FIELD_total_time];
+        live.stage_end_ms = live.view == COFFEE_DISPLAY_RESULT && isfinite(seconds) ?
+            seconds * 1000 : live.observed_ms > live.pump_start_ms ?
+            live.observed_ms - live.pump_start_ms : 0;
+    }
     frame = live;
+    if (frame.view == COFFEE_DISPLAY_BREW && frame.stage_entries &&
+        context.view == COFFEE_DISPLAY_BREW && model.recipe.revision == context.stage_labels.revision &&
+        strcmp(model.recipe.id, context.stage_labels.recipe_id) == 0)
+        coffee_text_copy(frame.review_stop, sizeof(frame.review_stop),
+            context.stage_labels.names[frame.stage_entries - 1]);
     const bool statistics_idle =
         ((live.view == COFFEE_DISPLAY_STANDBY && !model.machine_on) ||
          (live.view == COFFEE_DISPLAY_READY && model.machine_on && model.ready)) &&
@@ -202,6 +227,11 @@ void display_refresh_model(DisplayRenderState &state) {
         for (unsigned field = COFFEE_DISPLAY_FIELD_dose; field <= COFFEE_DISPLAY_FIELD_count; ++field)
             frame.value[field] = context.value[field];
         if (context.view == COFFEE_DISPLAY_HISTORY) {
+            memcpy(frame.review_stop, context.review_stop, sizeof(frame.review_stop));
+            frame.stage_count = context.stage_count;
+            frame.stage_entries = context.stage_entries;
+            frame.stage_end_ms = context.stage_end_ms;
+            memcpy(frame.stage_start_ms, context.stage_start_ms, sizeof(frame.stage_start_ms));
             frame.graph = context.graph;
             frame.span_ms = context.span_ms;
             frame.observed_ms = context.observed_ms;
@@ -224,6 +254,10 @@ void display_refresh_model(DisplayRenderState &state) {
     VALUE(standby) = frame.view == COFFEE_DISPLAY_STANDBY;
     VALUE(brew) = frame.view == COFFEE_DISPLAY_BREW;
     const bool staged = VALUE(brew) && input.pump_decision.profile_active;
+    VALUE(staged) = staged;
+    VALUE(stage_fraction) = staged ? input.pump_decision.profile_fraction : NAN;
+    VALUE(yield_g) = frame.view == COFFEE_DISPLAY_HISTORY ? context.value[COFFEE_DISPLAY_FIELD_yield_g] :
+        model.weight_valid ? model.weight : NAN;
     VALUE(profile_stage) = staged ? input.pump_decision.profile_stage : NAN;
     VALUE(profile_pump) = staged ? input.pump_decision.profile_pump : NAN;
     VALUE(profile_target) = staged ? input.pump_decision.profile_target : NAN;
@@ -570,7 +604,7 @@ void display_live_graph(M5Canvas &canvas, const coffee_display_frame_t &frame) {
     char labels[4][32] = {};
     int label_widths[4] = {}, total_width = 0, phase_count = 0;
     canvas.setFont(&fonts::Font0);
-    for (unsigned i = 0; i < 4; ++i) {
+    for (unsigned i = 0; !frame.stage_count && i < 4; ++i) {
         const double duration = frame.value[fields[i]];
         if (!isfinite(duration)) continue;
         snprintf(labels[i], sizeof(labels[i]), "%s %.1fs", names[i], duration);
@@ -581,6 +615,32 @@ void display_live_graph(M5Canvas &canvas, const coffee_display_frame_t &frame) {
         elapsed_ms += duration * 1000;
         const int x2 = layout.left + (int)(fmin(span_ms, elapsed_ms) * layout.width / span_ms + .5);
         if (x2 > x1) canvas.fillRect(x1, layout.top, x2 - x1, layout.height, background[i]);
+    }
+    if (frame.stage_count) {
+        for (unsigned i = 0; i < frame.stage_entries; ++i) {
+            const double start = frame.pump_start_ms + frame.stage_start_ms[i];
+            const double end = frame.pump_start_ms + (i + 1 < frame.stage_entries ?
+                frame.stage_start_ms[i + 1] : frame.stage_end_ms);
+            const int left = layout.left + (int)(fmin(span_ms, start) * layout.width / span_ms);
+            const int right = layout.left + (int)(fmin(span_ms, end) * layout.width / span_ms);
+            canvas.fillRect(left, layout.top, right > left ? right - left : 1,
+                            layout.height, background[i % 2 + 2]);
+            if (frame.view != COFFEE_DISPLAY_BREW)
+                canvas.fillRect(left, layout.footer_y, right > left ? right - left : 1, 4,
+                    i % 2 ? rgb565(0x24a4e8) : rgb565(0x5bcbbb));
+        }
+        const int width = canvas.width() - 16;
+        for (unsigned i = 0; frame.view == COFFEE_DISPLAY_BREW && i < frame.stage_count; ++i) {
+            int left = i * width / frame.stage_count;
+            int right = (i + 1) * width / frame.stage_count;
+            canvas.fillRect(8 + left, layout.footer_y, right - left - 1, 4,
+                i + 1 == frame.stage_entries ? rgb565(0x24a4e8) :
+                i < frame.stage_entries ? rgb565(0x5bcbbb) : rgb565(0x526170));
+            const double fraction = frame.value[COFFEE_DISPLAY_FIELD_stage_fraction];
+            if (i + 1 == frame.stage_entries && isfinite(fraction))
+                canvas.fillRect(8 + left, layout.footer_y, (int)((right - left - 1) *
+                    fmax(0, fmin(1, fraction))), 4, rgb565(0x5bcbbb));
+        }
     }
     coffee_display_ui_command_t command = {};
     command.opcode = COFFEE_DISPLAY_UI_TASK_GRAPH;
@@ -600,7 +660,9 @@ void display_live_graph(M5Canvas &canvas, const coffee_display_frame_t &frame) {
     command.payload.graph_args[5] = frame.pump_start_ms & 65535;
     command.payload.graph_args[6] = frame.pump_start_ms >> 16;
     command.payload.graph_args[7] = frame.pump_start_ms != 0;
-    display_ui_draw_task_graph(canvas, command, frame.graph);
+    if (frame.stage_count || frame.view != COFFEE_DISPLAY_BREW)
+        display_shot_plot(canvas, frame, layout);
+    else display_ui_draw_task_graph(canvas, command, frame.graph);
     canvas.setFont(&fonts::Font0);
     const char *separator = landscape && total_width + (phase_count - 1) * 18 > canvas.width() - 16 ? ">" : " > ";
     const int separator_width = canvas.textWidth(separator);

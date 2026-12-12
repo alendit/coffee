@@ -31,6 +31,7 @@
     X(display_elapsed) X(min_three_digits) X(max_three_digits) \
     X(pump_color) X(pressure_color) X(bluetooth_color) X(flow_color) X(steam_color) \
     X(profile_stage) X(profile_pump) X(profile_target) X(profile_water) \
+    X(staged) X(stage_caption) X(objective_reading) X(yield_g) X(review_stop) X(stage_fraction) \
     X(recipe_name) X(timestamp) X(firmware) X(override_label) X(temperature_label) \
     X(flow_label) X(shot_label) X(preinfusion_error) X(steam_label) X(cleaning_label) \
     X(mode_label) X(control_label) X(control_value) X(recipe_footer) X(flow_caption) X(history_position)
@@ -105,14 +106,23 @@ typedef struct {
     double value[COFFEE_DISPLAY_FIELD_COUNT];
     char recipe_name[COFFEE_DISPLAY_UI_TEXT_BYTES];
     char timestamp[COFFEE_DISPLAY_UI_TEXT_BYTES];
+    char review_stop[COFFEE_DISPLAY_UI_TEXT_BYTES];
     union {
         coffee_display_plan_t plan;
         coffee_display_statistics_t statistics;
+        struct {
+            char recipe_id[COFFEE_SHOT_ID_BYTES];
+            uint32_t revision;
+            char names[COFFEE_RECIPE_PROFILE_STAGES][COFFEE_DISPLAY_UI_TEXT_BYTES];
+        } stage_labels;
     };
     coffee_display_ui_graph_t graph;
     uint32_t span_ms, observed_ms, bloom_start_ms, bloom_end_ms, pump_start_ms;
     uint64_t dismissed_result_start_us;
     uint8_t graph_mask, view, temperature_state;
+    uint8_t stage_entries, stage_count;
+    uint32_t stage_end_ms;
+    uint32_t stage_start_ms[COFFEE_RECIPE_PROFILE_STAGES];
 } coffee_display_frame_t;
 
 typedef struct {
@@ -122,6 +132,7 @@ typedef struct {
     uint8_t timer, phase, request_valid, temperature_gap, scale_gap, pressure_gap;
     uint8_t preinfusion_enabled;
     double temperature, target, heater, flow, pressure, pump, weight;
+    double inlet;
     double recipe_time, recipe_output, recipe_temperature;
     bool cup_valid, weight_valid;
     char shot_id[COFFEE_SHOT_ID_BYTES];
@@ -255,6 +266,10 @@ static inline void coffee_display_graph_extend(coffee_display_frame_t *f,
         if (source[2] != 254 && target[2] != 255) target[2] = source[2];
         if (source[3] != 254 && target[3] != 255) target[3] = source[3];
         if (old.pump_trace[i] != 254) f->graph.pump_trace[dst] = old.pump_trace[i];
+        if (old.weight_trace[i] != 254 && f->graph.weight_trace[dst] != 255)
+            f->graph.weight_trace[dst] = old.weight_trace[i];
+        if (old.inlet_trace[i] != 254 && f->graph.inlet_trace[dst] != 255)
+            f->graph.inlet_trace[dst] = old.inlet_trace[i];
         if (old.pressure_trace[i] != 254 && f->graph.pressure_trace[dst] != 255)
             f->graph.pressure_trace[dst] = old.pressure_trace[i];
     }
@@ -374,6 +389,12 @@ static inline void coffee_display_model_observe(coffee_display_model_t *m,
             coffee_display_graph_extend(f, coffee_display_trace_span(o, f->observed_ms));
             unsigned bin = f->span_ms ? (unsigned)((uint64_t)f->observed_ms * 75 / f->span_ms) : 0;
             if (bin > 75) bin = 75;
+            if (f->graph.inlet_trace[bin] != 255)
+                f->graph.inlet_trace[bin] = isfinite(o->inlet) && o->inlet >= 0 && o->inlet <= 25.3 ?
+                    (uint8_t)(o->inlet * 10 + .5) : 255;
+            if (f->graph.weight_trace[bin] != 255)
+                f->graph.weight_trace[bin] = o->weight_valid && o->weight <= 126.5 ?
+                    (uint8_t)(o->weight * 2 + .5) : 255;
             uint8_t *slot = f->graph.trace + bin * 4;
             if (isfinite(o->temperature) && !o->temperature_gap &&
                 !(slot[0] == 255 && slot[1] == 255)) {

@@ -161,6 +161,8 @@ class TaskView:
         self._recipe_next_offset = 0
         self._recipe_eof = True
         self._plan_recipe = {}
+        self._shot_profile_key = None
+        self._shot_stage_names = ()
         self._plan_pages = ()
         self._plan_index = 0
         self._plan_needs_detail = False
@@ -169,6 +171,7 @@ class TaskView:
         self._history_offset = 0
         self._history_count = None
         self._history_detail = None
+        self._history_weight_trace = _empty_pressure_trace()
         self._history_trace = _empty_trace()
         self._history_pump_trace = _empty_pump_trace()
         self._history_pressure_trace = _empty_pressure_trace()
@@ -630,6 +633,8 @@ class TaskView:
                     [int(values["profile_pump"])],
                 "estimated_water_ml": values.get("profile_water"),
             }
+        if active and model.get("stage_start_ms"):
+            result["stage_start_ms"] = model["stage_start_ms"]
         return result
 
     def _publish_navigation(self):
@@ -651,6 +656,11 @@ class TaskView:
             name = name[:-1]
         timestamp = "—"
         detail = task.get("history_detail") or {}
+        final = detail.get("final_yield_cg")
+        partial = final is None and _integer(detail.get("last_weight_delta_cg"))
+        grams = detail.get("last_weight_delta_cg") if partial else final
+        fields["yield_g"] = grams / 100 if _integer(grams) else None
+        reason = "Interrupted" if detail.get("status") == "interrupted" else detail.get("stop_reason")
         start_utc_us = detail.get("start_utc_us")
         if _integer(start_utc_us) and start_utc_us >= 0:
             try:
@@ -667,6 +677,18 @@ class TaskView:
             "dismissed_result_start_us": self._dismissed_result_start_us,
             "graph_mask": task.get("graph_mask", GRAPH_MASK_DEFAULT),
             "statistics": self._statistics_display}
+        context["review_stop"] = (("Partial · " if partial else "") +
+            str(reason or "—").replace("_", " "))[:20]
+        if self._view == "history" and detail:
+            context["weight_trace"] = bytes(self._history_weight_trace)
+        if self._view == "history" and recipe.get("profile_kind") == "stages":
+            context.update(stage_start_ms=task.get("stage_start_ms", []),
+                stage_count=recipe.get("stage_count", 0), stage_end_ms=task.get("stage_end_ms", 0))
+        if self._view == "brew" and self._shot_stage_names and self._shot_profile_key == (
+                recipe.get("id"), recipe.get("revision")):
+            context["stage_names"] = self._shot_stage_names
+            context["stage_recipe_id"] = recipe["id"]
+            context["stage_recipe_revision"] = recipe["revision"]
         if self._view == "plan":
             heading, rows = self._plan_pages[self._plan_index]
             context["plan"] = {"heading": heading, "rows": rows,
@@ -782,7 +804,12 @@ class TaskView:
                 return
         elif meta.get("epoch") != self._view_generation and kind != "select_recipe":
             return
-        if kind == "plan":
+        if kind == "shot_profile":
+            if self._shot_profile_key == (value.get("id"), value.get("revision")):
+                definition = (value.get("profile") or {}).get("definition") or {}
+                self._shot_stage_names = tuple(str(stage.get("name") or "")[:20]
+                    for stage in definition.get("stages", ())[:16])
+        elif kind == "plan":
             definition = (value.get("profile") or {}).get("definition")
             if value.get("id") != self._plan_recipe.get("id") or \
                     value.get("revision") != self._plan_recipe.get("revision") or \
@@ -864,6 +891,29 @@ class TaskView:
             if shot_id != self._current_history_id(kind):
                 return
             self._history_detail = value
+            self._history_weight_trace = _empty_pressure_trace()
+            starts = []
+            last_ms = 0
+            count = (value.get("recipe") or {}).get("stage_count", 0)
+            for event in value.get("stage_trace") or ():
+                ms = event.get("elapsed_ms")
+                index = max(0, len(starts) - 1)
+                if event.get("stage") != index or not _integer(ms) or ms < last_ms:
+                    break
+                if not starts:
+                    starts.append(0)
+                last_ms = ms
+                if event.get("reason") in ("entered", "pump_on"):
+                    continue
+                if event.get("reason") == "stage_exit" and event.get("action") == 1 and len(starts) < count:
+                    starts.append(ms)
+                else:
+                    break
+            else:
+                if starts and len(starts) == count and _integer(value.get("end_monotonic_us")):
+                    last_ms = (value["end_monotonic_us"] - value["start_monotonic_us"]) // 1000
+            value["stage_start_ms"] = starts
+            value["stage_end_ms"] = last_ms
             self._history_metrics = {
                 "start_us": value.get("start_monotonic_us"),
                 "end_us": value.get("end_monotonic_us"),
@@ -1681,6 +1731,12 @@ class TaskView:
             flow = event.get("reported_flow_cg_s")
             flags = event.get("quality_flags", 0)
             is_sample = event.get("kind") == "sample"
+            index = self._pressure_trace_index((at_us - plot_start_us) / 1000000.0, target)
+            if index is not None and self._history_weight_trace[index] != 255:
+                baseline, weight = detail.get("scale_baseline_weight_cg"), event.get("filtered_weight_cg")
+                self._history_weight_trace[index] = (weight - baseline + 25) // 50 if (
+                    is_sample and flags == 0 and _integer(weight) and _integer(baseline)
+                    and 0 <= weight - baseline <= 12650) else 255
             if isinstance(metrics, dict) and \
                     (not _integer(end_us) or at_us <= end_us):
                 reason = event.get("reason")
@@ -1865,6 +1921,8 @@ class TaskView:
             preinfusion = recipe.get("preinfusion_enabled") is True
             result.update({
                 "recipe": recipe,
+                "stage_start_ms": detail.get("stage_start_ms", []) if detail else [],
+                "stage_end_ms": detail.get("stage_end_ms", 0) if detail else 0,
                 "recipes": [dict(item) for item in self._recipes] if not history else [],
                 "history_items": [dict(item) for item in self._history] if history else [],
                 "history_detail": dict(detail) if isinstance(detail, dict) else None,
@@ -1965,6 +2023,13 @@ class TaskView:
         self._start_pending_query()
         self._start_pending_statistics(now_us)
         self._request_plan_detail()
+        if self._view == "brew" and self._query is None:
+            recipe = (self._native_model or {}).get("recipe") or {}
+            key = (recipe.get("id"), recipe.get("revision"))
+            if recipe.get("profile_kind") == "stages" and key != self._shot_profile_key:
+                self._shot_stage_names = ()
+                if self._queue("shot_profile", "recipe_detail", *key):
+                    self._shot_profile_key = key
         if not self._selected_recipe_sync_done:
             self._reconcile_initial_selected_recipe()
         self._advance_target_application()

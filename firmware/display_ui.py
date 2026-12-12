@@ -183,14 +183,8 @@ def compose(snapshot, wifi_connected=False, lcc_active=False,
         end()
         end()
         end()
-        when("brew")
-        mode_icon("brew", MUTED)
-        end()
         when("steam")
         mode_icon("steam", MUTED)
-        end()
-        when("review_page")
-        mode_icon("review", MUTED)
         end()
         style("DejaVu12", TEXT)
         when("ready_page")
@@ -204,6 +198,7 @@ def compose(snapshot, wifi_connected=False, lcc_active=False,
 
         temperature_color = ["common_temperature_accent", ACCENT, AMBER]
         when("review_page", False)
+        when("staged", False)
         when("cleaning")
         baseline_value("temperature", "%.1f", 8, main, "DejaVu18",
                        temperature_color, "--.-")
@@ -218,6 +213,10 @@ def compose(snapshot, wifi_connected=False, lcc_active=False,
         when("temperature_three_digits", False)
         baseline_text("C", 106, main, "DejaVu18", temperature_color)
         end()
+        end()
+        end()
+        when("staged")
+        baseline_value("objective_reading", "%s", 8, main, "DejaVu18", TEXT)
         end()
         end()
         # Result and history share this range and every summary anchor below.
@@ -328,7 +327,7 @@ def compose(snapshot, wifi_connected=False, lcc_active=False,
         for start, stop in zip(points, points[1:]):
             line(start[0], start[1], stop[0], stop[1], color)
 
-    # The header is shared by every view and orientation.
+    when("shot_page", False)
     style("DejaVu18")
     text("VICTORIA", 8, 3)
     style("Font0", MUTED)
@@ -361,6 +360,17 @@ def compose(snapshot, wifi_connected=False, lcc_active=False,
                      ["drawLine", x + 7, y + 9, x + 10, y + 5, ["pressure_color"]],
                      ["fillCircle", x + 7, y + 9, 1, ["pressure_color"]]])
     line(0, 31, width - 1, 31, LINE)
+    end()
+    when("shot_page")
+    when("brew")
+    baseline_value("stage_caption", "%s", 8, 18, "DejaVu12", ACCENT)
+    baseline_value("temperature", "%.1fC", width - 8, 18, "DejaVu12", MUTED, "--", True)
+    end()
+    when("review_page")
+    baseline_value("yield_g", "%.1fg", 8, 23, "DejaVu18", ACCENT)
+    baseline_value("review_stop", "%s", width - 8, 21, "DejaVu9", MUTED, "--", True)
+    end()
+    end()
 
     when("standby")
     style("DejaVu18", MUTED)

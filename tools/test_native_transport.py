@@ -5226,14 +5226,14 @@ int main() {
     assert(sizeof(coffee_display_ui_command_t) == 46);
     static_assert(sizeof(coffee_display_ui_graph_t) ==
         COFFEE_DISPLAY_UI_GRAPH_TRACE_BYTES +
-            2U * COFFEE_DISPLAY_UI_GRAPH_BINS,
-        "host graph layout matches the three production traces");
+            4U * COFFEE_DISPLAY_UI_GRAPH_BINS,
+        "host graph layout matches the production traces");
     assert(!display_ui_storage_initialize());
     assert(allocation_calls == 1);
     assert(requested_count == 1U);
     assert(requested_size == 3U * COFFEE_DISPLAY_UI_MAX_COMMANDS *
         sizeof(coffee_display_ui_command_t) + 3U * sizeof(coffee_display_ui_graph_t));
-    assert(requested_size == 45528U);
+    assert(requested_size == 45984U);
     static_assert(COFFEE_DISPLAY_UI_MAX_COMMANDS *
         sizeof(coffee_display_ui_command_t) <= 16U * 1024U,
         "mailbox commands remain within the original 16 KiB budget");

@@ -529,6 +529,12 @@ static mp_obj_t coffee_uart_display_model(void) {
     COFFEE_DISPLAY_FIELDS(COFFEE_DISPLAY_PY_VALUE)
 #undef COFFEE_DISPLAY_PY_VALUE
     dict_store(result, MP_QSTR_values, values);
+    if (model.frame.stage_entries) {
+        mp_obj_t starts = mp_obj_new_list(0, NULL);
+        for (unsigned i = 0; i < model.frame.stage_entries; ++i)
+            mp_obj_list_append(starts, mp_obj_new_int_from_uint(model.frame.stage_start_ms[i]));
+        dict_store(result, MP_QSTR_stage_start_ms, starts);
+    }
     const char *temperature_status = coffee_machine_temperature_label(model.frame.temperature_state);
     dict_store(result, MP_QSTR_temperature_status,
         mp_obj_new_str(temperature_status, strlen(temperature_status)));
@@ -567,6 +573,7 @@ static mp_obj_t coffee_uart_display_context(mp_obj_t object) {
 #undef COFFEE_DISPLAY_CONTEXT_VALUE
     mp_obj_t view = coffee_display_member(object, "view");
     context.view = coffee_display_ui_name_is(view, "statistics") ? COFFEE_DISPLAY_STATISTICS :
+        coffee_display_ui_name_is(view, "brew") ? COFFEE_DISPLAY_BREW :
         coffee_display_ui_name_is(view, "recipes") ? COFFEE_DISPLAY_RECIPES :
         coffee_display_ui_name_is(view, "history") ? COFFEE_DISPLAY_HISTORY :
         coffee_display_ui_name_is(view, "plan") ? COFFEE_DISPLAY_PLAN : COFFEE_DISPLAY_READY;
@@ -643,6 +650,36 @@ static mp_obj_t coffee_uart_display_context(mp_obj_t object) {
         }
     }
     mp_obj_t mask = coffee_display_member(object, "graph_mask");
+    mp_obj_t names = coffee_display_member(object, "stage_names");
+    if (context.view == COFFEE_DISPLAY_BREW && names != mp_const_none) {
+        size_t count;
+        mp_obj_t *entries;
+        mp_obj_get_array(names, &count, &entries);
+        if (count > COFFEE_RECIPE_PROFILE_STAGES)
+            mp_raise_ValueError(MP_ERROR_TEXT("too many stage names"));
+        coffee_display_ui_text(coffee_display_member(object, "stage_recipe_id"),
+            context.stage_labels.recipe_id, sizeof(context.stage_labels.recipe_id));
+        context.stage_labels.revision = mp_obj_get_int(coffee_display_member(object, "stage_recipe_revision"));
+        for (size_t i = 0; i < count; ++i)
+            coffee_display_ui_text(entries[i], context.stage_labels.names[i], sizeof(context.stage_labels.names[i]));
+    }
+    mp_obj_t reason = coffee_display_member(object, "review_stop");
+    if (reason != mp_const_none)
+        coffee_display_ui_text(reason, context.review_stop, sizeof(context.review_stop));
+    mp_obj_t starts = coffee_display_member(object, "stage_start_ms");
+    if (starts != mp_const_none) {
+        size_t count;
+        mp_obj_t *entries;
+        mp_obj_get_array(starts, &count, &entries);
+        int stages = mp_obj_get_int(coffee_display_member(object, "stage_count"));
+        if (stages < 1 || stages > COFFEE_RECIPE_PROFILE_STAGES || count > (size_t)stages)
+            mp_raise_ValueError(MP_ERROR_TEXT("invalid stage count"));
+        context.stage_entries = count;
+        context.stage_count = stages;
+        for (size_t i = 0; i < count; ++i)
+            context.stage_start_ms[i] = mp_obj_get_int(entries[i]);
+        context.stage_end_ms = mp_obj_get_int(coffee_display_member(object, "stage_end_ms"));
+    }
     context.graph_mask = mask == mp_const_none ? 31 : mp_obj_get_int(mask);
     double span = coffee_ready_number(coffee_display_member(object, "trace_target_s"));
     double observed = coffee_ready_number(coffee_display_member(object, "trace_observed_span_s"));
@@ -663,10 +700,10 @@ static mp_obj_t coffee_uart_display_context(mp_obj_t object) {
     context.bloom_end_ms = isfinite(end) ? end * 1000 : 0;
     context.pump_start_ms = isfinite(pump) ? pump * 1000 : 0;
     coffee_display_graph_clear(&context.graph);
-    const char *trace_names[] = {"trace", "pump_trace", "pressure_trace"};
-    uint8_t *traces[] = {context.graph.trace, context.graph.pump_trace, context.graph.pressure_trace};
-    const size_t sizes[] = {sizeof(context.graph.trace), sizeof(context.graph.pump_trace), sizeof(context.graph.pressure_trace)};
-    for (unsigned i = 0; i < 3; ++i) {
+    const char *trace_names[] = {"trace", "pump_trace", "pressure_trace", "weight_trace"};
+    uint8_t *traces[] = {context.graph.trace, context.graph.pump_trace, context.graph.pressure_trace, context.graph.weight_trace};
+    const size_t sizes[] = {sizeof(context.graph.trace), sizeof(context.graph.pump_trace), sizeof(context.graph.pressure_trace), sizeof(context.graph.weight_trace)};
+    for (unsigned i = 0; i < 4; ++i) {
         mp_obj_t trace = coffee_display_member(object, trace_names[i]);
         if (trace == mp_const_none) continue;
         mp_buffer_info_t buffer;

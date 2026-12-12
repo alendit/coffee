@@ -407,6 +407,18 @@ extern "C" bool coffee_data_plane_brew_pump_decision_step(
             }
             s_pump_strength.idle_generation = pump.idle_generation;
             s_profile_decision = result.status;
+            if (result.status.profile_active) {
+                const auto &profile = owner->profile_candidate;
+                if (s_stage_shot_start_us != profile.shot_start_us) {
+                    s_stage_shot_start_us = profile.shot_start_us;
+                    s_stage_entries = 1;
+                    s_stage_start_ms[0] = 0;
+                }
+                if (profile.stage == s_stage_entries && profile.stage < COFFEE_RECIPE_PROFILE_STAGES) {
+                    s_stage_start_ms[s_stage_entries++] =
+                        (profile.stage_start_us - profile.shot_start_us) / 1000;
+                }
+            }
             committed = true;
         }
         /* Wait ticks can accept observations while the original pump shot remains live. */

@@ -123,6 +123,18 @@ static void calculate_staged_shot(BrewPumpDecisionScratch *state,
     status.profile_stage = decision.stage;
     status.profile_pump = stage.pump;
     status.profile_target = decision.target;
+    status.profile_fraction = NAN;
+    if (stage.pump != COFFEE_PROFILE_PUMP_TIME && stage.curve != COFFEE_PROFILE_CURVE_HOLD &&
+        stage.span > 0) {
+        status.profile_fraction = brew_profile_value(profile, observation, stage.axis) / stage.span;
+    } else if (stage.exit_count == 1 && stage.exits[0].action == COFFEE_PROFILE_ADVANCE &&
+               stage.exits[0].comparator == 0) {
+        const auto &exit = stage.exits[0];
+        const float span = exit.value - (exit.axis == COFFEE_PROFILE_SHOT_TIME ?
+            brew_profile_seconds(profile.shot_start_us, profile.stage_start_us) : 0);
+        if (span > 0 && (exit.axis == COFFEE_PROFILE_SHOT_TIME || exit.axis == COFFEE_PROFILE_STAGE_TIME))
+            status.profile_fraction = brew_profile_seconds(profile.stage_start_us, now_us) / span;
+    }
     status.profile_temperature_c = stage.temperature_c;
     status.profile_water_ml = profile.shot_water_ml;
     status.profile_exit = decision.exit_action;

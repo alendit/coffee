@@ -320,6 +320,9 @@ float s_selected_profile_yield_g = 0.0f;
 float s_request_profile_yield_g = 0.0f;
 float s_live_profile_yield_g = 0.0f;
 coffee_brew_pump_decision_status_t s_profile_decision = {};
+uint64_t s_stage_shot_start_us = 0;
+uint32_t s_stage_start_ms[COFFEE_RECIPE_PROFILE_STAGES] = {};
+uint8_t s_stage_entries = 0;
 char s_native_request_shot_id[COFFEE_SHOT_ID_BYTES] = {};
 uint64_t s_native_admission_us = 0;
 coffee_brew_request_snapshot_t s_native_request_snapshot = {};
@@ -411,8 +414,8 @@ static_assert(sizeof(coffee_display_ui_command_t) *
               "one display UI mailbox must remain below 16 KiB");
 static_assert(sizeof(coffee_display_ui_graph_t) ==
               COFFEE_DISPLAY_UI_GRAPH_TRACE_BYTES +
-                  2U * COFFEE_DISPLAY_UI_GRAPH_BINS,
-              "one compact TaskView graph sidecar must match its three traces");
+                  4U * COFFEE_DISPLAY_UI_GRAPH_BINS,
+              "compact display traces must fit the bounded graph sidecar");
 uint16_t s_display_ui_command_counts[2] = {};
 uint32_t s_display_ui_geometry_generations[2] = {};
 uint8_t s_display_ui_active_buffer = 0;
