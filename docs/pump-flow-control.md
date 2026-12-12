@@ -55,17 +55,13 @@ The transport's 100 ms command gap does not increase the
 chosen adjustment rate. These are configured periods; device scheduling can
 delay observations and commands.
 
-The pressure ramp detector is separate from prediction and learning. It observes
-a pressure rise followed by flattening or falling pressure, with a dwell before
-latching completion. Shot and bloom boundaries reset it. Pressure freshness gates
-control independently of a completed ramp. Detector thresholds are named constants
-in [pump_flow_model.hpp](../firmware/native_transport/pump_flow_model.hpp);
-`COFFEE_PUMP_FLOW_ADJUSTMENT_INTERVAL_US` in
-[pump_flow_controller.hpp](../firmware/native_transport/pump_flow_controller.hpp)
-sets the adjustment interval independently.
+The [handoff detector](../firmware/native_transport/pump_flow_controller.hpp)
+latches when fresh pressure reaches the configured threshold or fresh cup flow
+reaches a positive cup target. The regular automatic controller uses this to
+begin adjusting drive. A staged recipe continues to command its own drive.
 
-Until pressure ramp completion, the configured starting drive is held; cup
-onset does not enable model adjustments. Pressure near the effective maximum
+Until handoff, the regular automatic controller holds its starting drive.
+Pressure near the effective maximum
 takes priority throughout the shot, including preinfusion and before cup onset,
 and reduces drive. Bloom remains off. Two or more consecutive top calibration points within
 100 mbar of the highest pressure identify a plateau. The effective maximum is the
@@ -79,6 +75,22 @@ flow control can raise drive back up to that ceiling. Without calibration, the
 configured maximum still limits pressure.
 
 ## Learning and persistence
+
+Staged and regular shots share the same learning lifecycle. The
+[observer](../firmware/native_transport/brew_flow_observer.hpp) receives
+acknowledged drive, pressure and scale samples independently of which policy
+controls the pump. A moving stage curve or a pump rest resets qualification.
+After reaching a hold or Time priority, a staged shot needs a fresh handoff
+and more than 0.2 g/s of cup flow for one second. Time priority can use its cup
+target for handoff. Other stages use the pressure threshold. Stage names and
+positions have no meaning here. A scale discontinuity breaks the observation
+window. A manual override disqualifies the shot.
+
+Staged backoff starts from the active request and respects the acknowledged
+drive and existing ceiling. Limited samples block delayed staged observations.
+The ordinary controller retains its existing correction and sub-OPV learning
+policy. Both paths accumulate at most one fit per shot, independent of debug
+capture.
 
 Native history retains acknowledged drive capacity, measured pressure, timestamps
 and interval eligibility independently of scale observations. The model uses a
@@ -118,7 +130,7 @@ and the unchanged settings revision; a newly started shot wins that fence.
 OPV exclusion is independent of the configured maximum-pressure guard. Its
 threshold is the highest measured calibration pressure minus 500 mbar. A candidate
 observation window starts 500 ms before its delayed causal input and ends at the
-scale observation. Any OPV or configured pressure-limited interval, invalid data
+scale observation. Any OPV interval, staged backoff, invalid data
 or missing pressure history excludes that observation for every delay candidate.
 Every pressure observation records eligibility, including short OPV pulses
 between retained feature samples. Endpoint brackets must also be eligible, so

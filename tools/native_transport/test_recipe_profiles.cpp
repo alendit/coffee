@@ -85,6 +85,71 @@ static void check_staged_backoff() {
     assert(!pump.flow.pressure_limited && pump.desired_percent == 40);
 }
 
+static void check_staged_learning(bool override_after_fit) {
+    coffee_profile_program_t program = {};
+    program.version = COFFEE_RECIPE_PROFILE_VERSION;
+    program.stage_count = 2;
+    auto &ramp = program.stages[0];
+    ramp.pump = COFFEE_PROFILE_PUMP_PRESSURE;
+    ramp.curve = COFFEE_PROFILE_CURVE_LINEAR;
+    ramp.axis = COFFEE_PROFILE_STAGE_TIME;
+    ramp.start = 2;
+    ramp.end = 8;
+    ramp.span = 12;
+    ramp.exit_count = 1;
+    ramp.exits[0] = {COFFEE_PROFILE_STAGE_TIME, 0, COFFEE_PROFILE_ADVANCE, 0, 12};
+    auto &extract = program.stages[1];
+    extract.pump = COFFEE_PROFILE_PUMP_TIME;
+    extract.axis = COFFEE_PROFILE_STAGE_TIME;
+    extract.end = 36;
+    extract.span = 40;
+    assert(coffee_profile_program_valid(&program));
+    Shot shot(program);
+    auto &pump = shot.owner.candidate;
+    auto &live = shot.input.shot_live;
+    auto &sample = shot.input.pump_measurements;
+    live.has_cup_onset = 1;
+    live.cup_onset_us = live.start_monotonic_us;
+    live.shot_scale_epoch = live.cup_onset_epoch = live.scale_flow_epoch = 1;
+    sample.scale_flow_epoch = sample.scale_generation = 1;
+    sample.scale_flow_valid = 1;
+    sample.reported_flow_cg_s = 100;
+    const auto &fit = shot.owner.flow_learner.shot_fit;
+    unsigned before_limit = 0;
+    for (unsigned tick = 0; tick <= 165; ++tick) {
+        const uint64_t elapsed = tick * 200000ULL;
+        shot.cup_output(tick * 0.15f, elapsed);
+        ++sample.scale_sequence;
+        sample.scale_received_us -= 50000;
+        const auto result = shot.step(elapsed, tick == 105 ? 8900 : 5500);
+        if (tick < 60) {
+            assert(!pump.flow.learning_qualified && !fit.observations);
+            continue;
+        }
+        assert(result.status.profile_stage == 1 && !pump.flow.enabled);
+        if (tick == 61) assert(!pump.flow.learning_qualified);
+        if (tick == 70) assert(pump.flow.learning_qualified && !fit.observations);
+        if (tick == 104) {
+            assert(fit.observations > 0);
+            before_limit = fit.observations;
+            const float expected = coffee_pump_flow_model_target_drive(&shot.owner.flow_model,
+                result.status.profile_target, 5500, pump.flow.settings.drive_exponent,
+                pump.flow.settings.pressure_coefficient_per_bar);
+            assert(pump.desired_percent == lroundf(expected));
+        }
+        if (tick == 105) assert(pump.flow.pressure_limited);
+        if (tick >= 105 && tick <= 131) assert(fit.observations == before_limit);
+    }
+    assert(fit.observations > before_limit);
+    const unsigned accepted = fit.observations;
+    pump.active_override = override_after_fit;
+    live.phase = COFFEE_SHOT_LIVE_TAIL;
+    const auto end = shot.step(33200000, 0);
+    assert(end.shot_ended && !strcmp(end.completed_shot_id, "one-shot"));
+    assert(shot.owner.completed_fit_scratch.observations == (override_after_fit ? 0 : accepted));
+    assert(!shot.step(33400000, 0).completed_shot_id[0]);
+}
+
 static void check_blooming(const coffee_profile_program_t &program) {
     assert(coffee_profile_yield_target(&program) == 36.0f);
     Shot early(program);
@@ -705,6 +770,8 @@ int main(int argc, const char **argv) {
     check_timed_pressure_ramps(read_program(argv[6]));
     check_pressure();
     check_staged_backoff();
+    check_staged_learning(false);
+    check_staged_learning(true);
     check_pressurized_bloom();
     check_off_first_without_recorder();
 }

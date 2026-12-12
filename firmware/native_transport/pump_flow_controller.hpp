@@ -144,6 +144,15 @@ static inline bool coffee_pump_flow_settings_equal(
         left->handoff_pressure_mbar == right->handoff_pressure_mbar;
 }
 
+static inline void coffee_pump_flow_reset_qualification(coffee_pump_flow_controller_t *flow) {
+    flow->ramp_complete = 0U;
+    flow->ramp_complete_us = 0U;
+    flow->learning_flow_since_us = 0U;
+    flow->learning_flow_last_sample_us = 0U;
+    flow->learning_qualified_us = 0U;
+    flow->learning_qualified = 0U;
+}
+
 static inline bool coffee_pump_flow_controller_learning_prediction_allowed(
     const coffee_pump_flow_controller_t *flow, bool context_valid,
     uint64_t prediction_us) {
@@ -289,6 +298,49 @@ static inline void coffee_pump_flow_controller_handback(
     flow->reason = COFFEE_PUMP_FLOW_REASON_SCALE_FLOW_UNAVAILABLE;
 }
 
+// A stage timestamps its inlet estimate from pressure. Keep the scale clock
+// independent so a newer pressure sample cannot suppress delayed scale data.
+static inline bool coffee_pump_flow_observe_scale(
+    coffee_pump_flow_controller_t *flow, uint64_t &last_scale_us,
+    uint32_t current_scale_epoch, uint32_t sample_scale_epoch,
+    bool sample_valid, bool flow_valid, uint32_t sample_generation,
+    uint32_t sample_sequence, uint64_t sample_received_us,
+    int32_t reported_flow_cg_s, uint64_t now_us) {
+    const bool current_sample = sample_valid && current_scale_epoch != 0U &&
+        sample_scale_epoch == current_scale_epoch && sample_sequence != 0U &&
+        sample_received_us != 0U && sample_received_us <= now_us &&
+        now_us - sample_received_us <= COFFEE_PUMP_FLOW_MAX_SAMPLE_AGE_US;
+    flow->epoch_invalidated = sample_valid && !current_sample;
+    if (flow->epoch_invalidated || (flow->sample_seen &&
+            (sample_generation != flow->last_sample_generation || current_scale_epoch != flow->last_sample_epoch))) {
+        flow->observed_valid = 0U;
+        flow->error = {};
+    }
+
+    const bool scale_new = current_sample &&
+        (!flow->sample_seen || sample_generation != flow->last_sample_generation ||
+         (sample_sequence != flow->last_sample_sequence &&
+          sample_received_us > last_scale_us));
+    if (scale_new) {
+        flow->sample_seen = 1U;
+        flow->last_sample_generation = sample_generation;
+        flow->last_sample_epoch = current_scale_epoch;
+        flow->last_sample_sequence = sample_sequence;
+        last_scale_us = sample_received_us;
+        flow->observed_valid = flow_valid &&
+            reported_flow_cg_s >= 0 &&
+            reported_flow_cg_s <= COFFEE_PUMP_FLOW_MAX_REPORTED_CG_S;
+        if (flow->observed_valid)
+            flow->observed_flow_g_s =
+                static_cast<float>(reported_flow_cg_s) / 100.0f;
+    } else if (last_scale_us == 0U || now_us < last_scale_us ||
+               now_us - last_scale_us >
+                   COFFEE_PUMP_FLOW_MAX_SAMPLE_AGE_US) {
+        flow->observed_valid = 0U;
+    }
+    return scale_new;
+}
+
 static inline bool coffee_pump_flow_controller_observe(
     coffee_pump_flow_controller_t *flow, bool shot_active,
     bool manual_override, uint8_t current_percent, bool /* onset_valid */,
@@ -314,13 +366,8 @@ static inline bool coffee_pump_flow_controller_observe(
     if (handoff_just_completed)
         flow->ramp_complete_us = handoff_us != 0U ? handoff_us :
             pressure_received_us != 0U ? pressure_received_us : sample_received_us;
-    else if (!ramp_complete) {
-        flow->ramp_complete_us = 0U;
-        flow->learning_flow_since_us = 0U;
-        flow->learning_flow_last_sample_us = 0U;
-        flow->learning_qualified_us = 0U;
-        flow->learning_qualified = 0U;
-    }
+    else if (!ramp_complete)
+        coffee_pump_flow_reset_qualification(flow);
     flow->ramp_complete = ramp_complete ? 1U : 0U;
     const bool was_pressure_limited = flow->pressure_limited;
     const uint64_t pressure_at_us = pressure_received_us != 0U ?
@@ -428,38 +475,10 @@ static inline bool coffee_pump_flow_controller_observe(
             COFFEE_PUMP_FLOW_REASON_MANUAL_OVERRIDE;
         return pressure_guard_changed;
     }
-    const bool current_sample = sample_valid && current_scale_epoch != 0U &&
-        sample_scale_epoch == current_scale_epoch && sample_sequence != 0U &&
-        sample_received_us != 0U && sample_received_us <= now_us &&
-        now_us - sample_received_us <= COFFEE_PUMP_FLOW_MAX_SAMPLE_AGE_US;
-    flow->epoch_invalidated = sample_valid && !current_sample;
-    if (flow->epoch_invalidated || (flow->sample_seen &&
-            (sample_generation != flow->last_sample_generation || current_scale_epoch != flow->last_sample_epoch))) {
-        flow->observed_valid = 0U;
-        flow->error = {};
-    }
-
-    const bool scale_new = current_sample &&
-        (!flow->sample_seen || sample_generation != flow->last_sample_generation ||
-         (sample_sequence != flow->last_sample_sequence &&
-          sample_received_us > flow->last_sample_us));
-    if (scale_new) {
-        flow->sample_seen = 1U;
-        flow->last_sample_generation = sample_generation;
-        flow->last_sample_epoch = current_scale_epoch;
-        flow->last_sample_sequence = sample_sequence;
-        flow->last_sample_us = sample_received_us;
-        flow->observed_valid = flow_valid &&
-            reported_flow_cg_s >= 0 &&
-            reported_flow_cg_s <= COFFEE_PUMP_FLOW_MAX_REPORTED_CG_S;
-        if (flow->observed_valid)
-            flow->observed_flow_g_s =
-                static_cast<float>(reported_flow_cg_s) / 100.0f;
-    } else if (flow->last_sample_us == 0U || now_us < flow->last_sample_us ||
-               now_us - flow->last_sample_us >
-                   COFFEE_PUMP_FLOW_MAX_SAMPLE_AGE_US) {
-        flow->observed_valid = 0U;
-    }
+    coffee_pump_flow_observe_scale(flow, flow->last_sample_us,
+        current_scale_epoch, sample_scale_epoch, sample_valid, flow_valid,
+        sample_generation, sample_sequence, sample_received_us,
+        reported_flow_cg_s, now_us);
 
     if (!pressure_valid) {
         flow->state = COFFEE_PUMP_FLOW_STALE;

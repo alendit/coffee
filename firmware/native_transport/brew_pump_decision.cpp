@@ -1,4 +1,5 @@
 #include "brew_pump_decision.hpp"
+#include "brew_flow_observer.hpp"
 
 #include <math.h>
 #include <string.h>
@@ -178,13 +179,25 @@ static void calculate_staged_shot(BrewPumpDecisionScratch *state,
     pump.flow.output_percent = pump.desired_percent;
     pump.flow.drive_before_limiting = pump.desired_percent;
     const bool guard_enabled = stage.pump != COFFEE_PROFILE_PUMP_OFF;
+    const bool steady = guard_enabled && pump.desired_percent > 0 &&
+        (stage.curve == COFFEE_PROFILE_CURVE_HOLD ||
+         brew_profile_value(profile, observation, stage.axis) >= stage.span);
+    const auto samples = brew_stage_samples(state, measure, shot, stage, steady,
+        decision.target, pressure_is_fresh, now_us);
     const uint32_t before_guard = pump.desired_generation;
     if (guard_enabled) {
         (void)coffee_pump_strength_flow_observe(&pump,
-            false, 0, 0, 0, 0, false, false, 0, 0, 0, 0, now_us, 0,
+            shot.has_cup_onset, shot.cup_onset_us, shot.scale_flow_epoch, shot.cup_onset_epoch,
+            measure.scale_flow_epoch, measure.scale_valid, measure.scale_flow_valid,
+            measure.scale_generation, measure.scale_sequence, measure.scale_received_us,
+            measure.reported_flow_cg_s, now_us, shot.shot_scale_epoch,
             pressure_is_fresh, measure.filtered_pressure_mbar, &model,
-            measure.pressure_sequence, measure.pressure_received_us, false, false, 0);
+            measure.pressure_sequence, measure.pressure_received_us,
+            samples.ramp_complete, false, samples.handoff_us);
     }
+    coffee_pump_flow_controller_learning_flow_observe(&pump.flow,
+        samples.ramp_complete && measure.scale_flow_valid && !pump.flow.epoch_invalidated,
+        measure.scale_sequence, measure.scale_received_us, measure.reported_flow_cg_s, now_us);
     pump.flow.predicted_flow_g_s = observation.water_ml_s;
     pump.flow.last_sample_us = observation.water_sample_us;
     if (guard_enabled && isfinite(observation.water_ml_s))
@@ -192,6 +205,11 @@ static void calculate_staged_shot(BrewPumpDecisionScratch *state,
     if (previous != pump.desired_percent && pump.desired_generation == before_guard)
         coffee_pump_strength_next_generation(&pump.desired_generation);
     status.profile_pump_on = stage.pump != COFFEE_PROFILE_PUMP_OFF && pump.desired_percent > 0U;
+    const bool fresh_decision = pressure_is_fresh && measure.pressure_sequence != 0 &&
+        measure.pressure_sequence != pump.flow.last_pressure_sequence;
+    if (fresh_decision) pump.flow.last_pressure_sequence = measure.pressure_sequence;
+    brew_observe_flow(state, measure, shot, result, pressure_is_fresh, now_us,
+        samples.scale_new, fresh_decision);
 }
 
 void __attribute__((noinline)) coffee_brew_pump_decision_calculate(
@@ -314,14 +332,6 @@ void __attribute__((noinline)) coffee_brew_pump_decision_calculate(
         }
     }
 
-    const bool stage_stop_edge = snapshot->input.brew_button != 0U &&
-        snapshot->input.brew_rise_rx_us > shot.start_monotonic_us;
-    if (staged && pump.shot_active && live_shot) {
-        if (!measure.machine_stop_observed && !stage_stop_edge && !measure.auto_stop_pending)
-            calculate_staged_shot(state, measure, shot, result, pressure_is_fresh, now_us);
-        return;
-    }
-
     const bool flow_shot_changed = !pump.shot_active ||
         strcmp(state->flow_learning_shot_id, pump.shot_id) != 0;
     const bool previous_learning_shot_ended =
@@ -393,6 +403,14 @@ void __attribute__((noinline)) coffee_brew_pump_decision_calculate(
         state->flow_settings_revision_seen = pump.flow_revision;
     }
 
+    const bool stage_stop_edge = snapshot->input.brew_button != 0U &&
+        snapshot->input.brew_rise_rx_us > shot.start_monotonic_us;
+    if (staged && pump.shot_active && live_shot) {
+        if (!measure.machine_stop_observed && !stage_stop_edge && !measure.auto_stop_pending)
+            calculate_staged_shot(state, measure, shot, result, pressure_is_fresh, now_us);
+        return;
+    }
+
     const bool manual_stop_edge = snapshot->input.brew_button != 0U &&
         pump.shot_active && shot.start_monotonic_us != 0U &&
         snapshot->input.brew_rise_rx_us > shot.start_monotonic_us;
@@ -449,17 +467,8 @@ void __attribute__((noinline)) coffee_brew_pump_decision_calculate(
                 pump.preinfusion.enabled ?
                     pump.preinfusion.normal_brew_start_us :
                     shot.start_monotonic_us;
-            ramp_complete = coffee_pump_flow_handoff_observe(
-                &state->flow_handoff_detector, &pump.flow.settings,
-                pump.flow.target_g_s, normal_brew_start_us, now_us,
-                measure.pressure_sequence, measure.pressure_received_us,
-                measure.filtered_pressure_mbar,
-                measure.pressure_valid != 0U &&
-                    pressure_is_fresh,
-                measure.scale_valid != 0U,
-                measure.scale_flow_valid != 0U,
-                measure.scale_sequence, measure.scale_received_us,
-                measure.reported_flow_cg_s, &handoff_us);
+            ramp_complete = brew_flow_handoff(state, measure, pressure_is_fresh,
+                pump.flow.target_g_s, normal_brew_start_us, now_us, handoff_us);
         }
         const uint32_t previous_scale_sequence =
             pump.flow.last_sample_sequence;
@@ -484,109 +493,8 @@ void __attribute__((noinline)) coffee_brew_pump_decision_calculate(
                 measure.scale_sequence != 0U &&
                 measure.scale_sequence != previous_scale_sequence &&
                 pump.flow.last_sample_sequence == measure.scale_sequence;
-            const bool pressure_fresh = pressure_is_fresh;
-            const bool learner_context_valid =
-                !pump.active_override && flow_allowed &&
-                pump.flow_revision == pump.flow_shot_revision &&
-                shot.has_cup_onset && shot.cup_onset_us != 0U &&
-                pump.acknowledged_valid && !pump.flow.epoch_invalidated &&
-                coffee_pump_flow_model_valid(&state->flow_model);
-            const bool pressure_context_valid =
-                coffee_pump_flow_controller_learning_prediction_allowed(
-                    &pump.flow, learner_context_valid,
-                    measure.pressure_received_us) && pressure_fresh &&
-                measure.pressure_received_us != 0U &&
-                measure.pressure_sequence != 0U;
-            const int32_t estimated_opv_mbar =
-                coffee_pump_flow_model_estimated_opv_mbar(&state->flow_model);
-            const int32_t opv_learning_threshold_mbar =
-                estimated_opv_mbar > COFFEE_PUMP_FLOW_OPV_BACKOFF_MBAR ?
-                    estimated_opv_mbar -
-                        COFFEE_PUMP_FLOW_OPV_BACKOFF_MBAR : 0;
-            const bool opv_limited_sample =
-                opv_learning_threshold_mbar > 0 &&
-                measure.filtered_pressure_mbar >=
-                    opv_learning_threshold_mbar;
-            const float acknowledged_free_flow = pressure_context_valid ?
-                coffee_pump_flow_model_flow_at(&state->flow_model,
-                    static_cast<float>(pump.acknowledged_percent)) : NAN;
-            (void)coffee_pump_flow_learner_record_prediction(
-                &state->flow_learner, acknowledged_free_flow,
-                measure.filtered_pressure_mbar,
-                measure.pressure_received_us, measure.pressure_sequence,
-                pump.flow_revision, measure.scale_generation,
-                shot.shot_scale_epoch, pressure_context_valid,
-                ramp_complete, opv_limited_sample);
-            if (scale_sample_new && shot.has_cup_onset &&
-                shot.cup_onset_us != 0U) {
-                const bool learner_sample_valid =
-                    measure.scale_flow_valid != 0U &&
-                    measure.scale_received_us != 0U &&
-                    now_us >= measure.scale_received_us &&
-                    now_us - measure.scale_received_us <=
-                        COFFEE_PUMP_FLOW_MAX_SAMPLE_AGE_US &&
-                    pump.flow.learning_qualified &&
-                    measure.scale_received_us >=
-                        pump.flow.learning_qualified_us &&
-                    learner_context_valid;
-                const uint64_t minimum_source_us = shot.cup_onset_us +
-                    COFFEE_PUMP_FLOW_LEARN_SOURCE_WARMUP_US;
-                if (learner_sample_valid)
-                    (void)coffee_pump_flow_error_observe(&pump.flow.error,
-                        &state->flow_learner, &state->flow_model,
-                        &pump.flow.settings, &state->learning_prior,
-                        static_cast<float>(measure.reported_flow_cg_s) / 100.0f,
-                        measure.scale_received_us, minimum_source_us,
-                        opv_learning_threshold_mbar);
-                (void)coffee_pump_flow_learner_update(
-                    &state->flow_learner, &pump.flow.settings,
-                    static_cast<float>(measure.reported_flow_cg_s) / 100.0f,
-                    measure.scale_received_us, minimum_source_us,
-                    opv_learning_threshold_mbar,
-                    coffee_pump_flow_model_max_flow(&state->flow_model),
-                    pump.flow_revision, measure.scale_generation,
-                    shot.shot_scale_epoch, measure.scale_sequence,
-                    learner_sample_valid, pump.active_override != 0U);
-            }
-            if (pump.flow.last_control_us != previous_control_us) {
-                result->debug.decision_us = pump.flow.last_control_us;
-                result->debug.pressure_sequence = measure.pressure_sequence;
-                result->debug.scale_sequence = measure.scale_sequence;
-                result->debug.independent_observations =
-                    state->flow_learner.candidate.independent_observations;
-                result->debug.pressure_received_us =
-                    measure.pressure_received_us;
-                result->debug.scale_received_us = measure.scale_received_us;
-                result->debug.pressure_mbar =
-                    measure.filtered_pressure_mbar;
-                result->debug.reported_flow_cg_s =
-                    measure.reported_flow_cg_s;
-                result->debug.target_flow_g_s = pump.flow.target_g_s;
-                result->debug.predicted_flow_g_s =
-                    pump.flow.predicted_flow_g_s;
-                result->debug.target_drive_percent =
-                    pump.flow.target_drive_percent;
-                result->debug.observed_prediction_error_g_s =
-                    pump.flow.observed_flow_g_s - pump.flow.predicted_flow_g_s;
-                result->debug.desired_percent = pump.desired_percent;
-                result->debug.acknowledged_percent =
-                    pump.acknowledged_percent;
-                result->debug.flow_error_percent = pump.flow.flow_error_percent;
-                if (pressure_is_fresh)
-                    result->debug.flags |= COFFEE_PUMP_FLOW_DEBUG_PRESSURE_VALID;
-                if (pump.flow.observed_valid)
-                    result->debug.flags |= COFFEE_PUMP_FLOW_DEBUG_SCALE_VALID;
-                if (pump.acknowledged_valid)
-                    result->debug.flags |= COFFEE_PUMP_FLOW_DEBUG_ACKNOWLEDGED;
-                if (ramp_complete)
-                    result->debug.flags |= COFFEE_PUMP_FLOW_DEBUG_RAMP_COMPLETE;
-                if (pump.flow.pressure_limited)
-                    result->debug.flags |= COFFEE_PUMP_FLOW_DEBUG_PRESSURE_LIMITED;
-                if (learner_context_valid && !opv_limited_sample)
-                    result->debug.flags |=
-                        COFFEE_PUMP_FLOW_DEBUG_LEARNING_CONTEXT_VALID;
-                result->debug_valid = 1U;
-            }
+            brew_observe_flow(state, measure, shot, result, pressure_is_fresh, now_us,
+                scale_sample_new, pump.flow.last_control_us != previous_control_us);
         }
     }
 

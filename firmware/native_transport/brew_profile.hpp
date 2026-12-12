@@ -16,7 +16,7 @@ struct BrewProfileObservation {
 };
 
 struct BrewProfileState {
-    uint64_t shot_start_us, stage_start_us, last_water_sample_us;
+    uint64_t shot_start_us, stage_start_us, last_water_sample_us, last_scale_us;
     float shot_water_ml, last_water_ml_s;
     float stage_water_at_entry[COFFEE_RECIPE_PROFILE_STAGES];
     uint64_t stage_actual_duration_us[COFFEE_RECIPE_PROFILE_STAGES];
