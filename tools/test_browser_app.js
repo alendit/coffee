@@ -5355,6 +5355,9 @@ async function testSerializedControllerStateReachesMonitor() {
       await new Promise(resolve => setImmediate(resolve));
     }
     assert.ok(paths.includes("/v1/state"), "the real state payload reached boot()");
+    const sample = decodeTaskTrace(state.task_view).inspection;
+    assert.equal(sample.weight[0][1], 1.5, "half-gram bins decode to cup weight in grams");
+    assert.equal(sample.pump[0][1], 0, "a recorded zero request remains measurable");
     assert.ok(paths.includes("/v1/logs"), "initial state rendering completed");
     assert.equal(document.getElementById("task-chart-view").hidden, false,
       "a task_view from the server selects the prepared Monitor chart");

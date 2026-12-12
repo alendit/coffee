@@ -398,6 +398,7 @@ class TypedControllerHTTPTests(unittest.TestCase):
         task_view._history_trace[:4] = bytes([184, 3, 70, 120])
         task_view._history_pump_trace[0] = 0
         task_view._history_pressure_trace[0] = 75
+        task_view._history_weight_trace[0] = 3
         return task_view
 
     def test_state_health_and_preflight_are_typed_and_bounded(self):
@@ -633,12 +634,13 @@ const api = async (path, options = {}) => {
         chart = state["task_view"]["chart_trace"]
         self.assertEqual(chart["schema"], "coffee-task-trace-v1")
         self.assertEqual(chart["units"], [
-            "deci_c", "percent", "centi_g_s", "percent", "decibar"])
+            "deci_c", "percent", "centi_g_s", "percent", "decibar", "half_g"])
         self.assertEqual(chart["bins"], 76)
-        self.assertEqual(chart["rows"][0], [952, 70, 120, 0, 75])
-        self.assertEqual(chart["rows"][1], [65535, 255, 255, 254, 254])
+        self.assertEqual(chart["rows"][0], [952, 70, 120, 0, 75, 3])
+        self.assertEqual(chart["rows"][1], [65535, 255, 255, 254, 254, 254])
         self.assertNotIn("trace", state["task_view"])
         self.assertNotIn("pump_trace", state["task_view"])
+        self.assertNotIn("weight_trace", state["task_view"])
         self.assertEqual(len(state["task_view"]["history_items"]), 8)
         self.assertEqual(len(state["task_view"]["history_detail"]["recipe"]["name"]), 64)
         pump = state["task_view"]["pump_strength"]
