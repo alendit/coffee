@@ -67,7 +67,7 @@ bool telemetry_apply_drop_count(TelemetryState *state, uint32_t dropped,
     state->gicar_length = 0;
     state->gicar_egress.reset();
     state->lcc_length = 0;
-    telemetry_reset_native_shot_timer(state);
+    if (!state->native_shot_timer_owned) telemetry_reset_native_shot_timer(state);
     state->brew_active = -1;
     state->brew_input_active = -1;
     state->gicar_egress_gap_active = true;
@@ -121,6 +121,7 @@ void telemetry_stop_input_boundary(TelemetryState *state, bool run_active,
            sizeof(cleaning_shot_id));
     const uint64_t at_us = now_us();
     state->shot_recorder.uart_run_boundary(at_us);
+    state->native_shot_id[0] = '\0';
     reset_steam_mode_after_gap(state, at_us);
     reset_machine_activity_after_gap(state);
     state->brew_input = {};

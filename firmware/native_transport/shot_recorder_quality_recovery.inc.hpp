@@ -1,12 +1,12 @@
 bool CoffeeShotRecorder::emit_current_quality(uint64_t at_us,
                                                uint32_t quality_flags) {
-    if (!active_ || blocked_) return false;
+    if (!cup_.active_ || blocked_) return false;
     current_quality_flags_ |= quality_flags;
     coffee_shot_event_t event = {};
     event.type = COFFEE_SHOT_EVENT_QUALITY;
     event.sequence = current_sequence_ + 1;
     event.event_at_us = at_us;
-    event.start = current_start_;
+    event.start = cup_.current_start_;
     event.quality_flags = quality_flags;
     return deliver(&event, &current_sequence_);
 }
@@ -28,37 +28,41 @@ bool CoffeeShotRecorder::emit_span_quality(RecentSpan *span, uint64_t at_us,
 
 void CoffeeShotRecorder::remember_current(uint64_t end_us, uint8_t status) {
     RecentSpan *span = &recent_[recent_next_];
-    span->start = current_start_;
+    span->start = cup_.current_start_;
     span->end_us = end_us;
     span->last_sequence = current_sequence_;
     span->status = status;
     span->valid = 1;
     span->persistence_frozen = current_persistence_frozen_;
-    span->scale_device_known = scale_device_known_;
-    span->scale_address_type = scale_address_type_;
-    memcpy(span->scale_address, scale_address_, sizeof(span->scale_address));
-    span->scale_eligible = current_scale_eligible_;
-    span->scale_device_changed = scale_device_changed_;
-    span->scale_generation_known = scale_generation_known_;
-    span->scale_generation = scale_generation_;
-    span->previous_scale_generation = previous_scale_generation_;
-    span->scale_device_change_us = scale_device_change_us_;
-    span->scale_generation_change_us = scale_generation_change_us_;
-    span->machine_end_us = machine_end_us_;
-    span->tail_reason = tail_reason_;
-    span->scale_quality_flags = scale_quality_flags_;
-    span->scale_metrics = scale_metrics_snapshot(tail_reason_, true);
-    span->scale_onset_prefix_valid = scale_onset_prefix_valid_;
-    span->scale_onset_confirmed = scale_onset_confirmed_;
-    span->scale_complete = scale_complete_;
-    span->scale_baseline_valid = scale_baseline_valid_;
-    span->onset_candidate_count = onset_candidate_count_;
-    span->onset_candidate_start_us = onset_candidate_start_us_;
-    span->onset_candidate_last_us = onset_candidate_last_us_;
-    span->scale_last_sample_us = scale_last_sample_us_;
-    span->scale_last_filtered_weight_cg = scale_last_filtered_weight_cg_;
+    span->scale_device_known = cup_.scale_device_known_;
+    span->scale_address_type = cup_.scale_address_type_;
+    memcpy(span->scale_address, cup_.scale_address_, sizeof(span->scale_address));
+    span->scale_eligible = cup_.current_scale_eligible_;
+    span->scale_device_changed = cup_.scale_device_changed_;
+    span->scale_generation_known = cup_.scale_generation_known_;
+    span->scale_generation = cup_.scale_generation_;
+    span->previous_scale_generation = cup_.previous_scale_generation_;
+    span->scale_device_change_us = cup_.scale_device_change_us_;
+    span->scale_generation_change_us = cup_.scale_generation_change_us_;
+    span->machine_end_us = cup_.machine_end_us_;
+    span->tail_reason = cup_.tail_reason_;
+    snapshot_cup(span);
     recent_next_ = static_cast<uint8_t>((recent_next_ + 1) %
                                         COFFEE_SHOT_RECENT_SPANS);
+}
+
+void CoffeeShotRecorder::snapshot_cup(RecentSpan *span) const {
+    span->scale_quality_flags = cup_.scale_quality_flags_;
+    span->scale_metrics = metrics_.scale_metrics_snapshot(cup_.tail_reason_, true);
+    span->scale_onset_prefix_valid = cup_.scale_onset_prefix_valid_;
+    span->scale_onset_confirmed = cup_.scale_onset_confirmed_;
+    span->scale_complete = cup_.scale_complete_;
+    span->scale_baseline_valid = cup_.scale_baseline_valid_;
+    span->onset_candidate_count = cup_.onset_candidate_count_;
+    span->onset_candidate_start_us = cup_.onset_candidate_start_us_;
+    span->onset_candidate_last_us = cup_.onset_candidate_last_us_;
+    span->scale_last_sample_us = cup_.scale_last_sample_us_;
+    span->scale_last_filtered_weight_cg = cup_.scale_last_filtered_weight_cg_;
 }
 
 void CoffeeShotRecorder::reset_interval(uint64_t next_start_us) {
@@ -141,7 +145,7 @@ CoffeeShotRecorder::RecentSpan *CoffeeShotRecorder::find_recent(uint64_t at_us) 
 
 void CoffeeShotRecorder::route_late_quality(uint64_t at_us,
                                              uint32_t quality_flags) {
-    if (active_ && at_us >= current_start_.start_monotonic_us) {
+    if (cup_.active_ && at_us >= cup_.current_start_.start_monotonic_us) {
         emit_current_quality(at_us, quality_flags |
             COFFEE_SHOT_QUALITY_LATE_OBSERVATION);
         return;
@@ -158,7 +162,7 @@ void CoffeeShotRecorder::report_all_heat_unknown(uint64_t at_us,
     pending_count_ = 0;
     pending_scale_count_ = 0;
     pending_scale_unreported_ = 0;
-    if (active_) {
+    if (cup_.active_) {
         all_heat_unknown_ = 1;
         emit_current_quality(at_us, flags);
         return;
@@ -181,7 +185,7 @@ void CoffeeShotRecorder::output_failure(uint64_t at_us,
         report_all_heat_unknown(latest_cycle_us_, quality_flags);
         return;
     }
-    if (active_ && at_us >= current_start_.start_monotonic_us) {
+    if (cup_.active_ && at_us >= cup_.current_start_.start_monotonic_us) {
         const uint32_t flags = quality_flags | COFFEE_SHOT_QUALITY_HEAT_LOSS;
         if (at_us <= last_closed_end_us_ ||
             (at_us < sample_interval_start_us_ && at_us > last_closed_end_us_)) {
@@ -209,7 +213,7 @@ void CoffeeShotRecorder::transport_gap(uint64_t at_us,
                                        uint32_t quality_flags) {
     reset_output_parser();
     if (blocked_) return;
-    if (!active_) return;  // A stopped shot's scale tail has its own input.
+    if (!cup_.active_) return;  // A stopped shot's scale tail has its own input.
     const uint64_t close_at_us = at_us < latest_cycle_us_ ?
         latest_cycle_us_ : at_us;
     flush_pending_scale(close_at_us);
@@ -217,15 +221,17 @@ void CoffeeShotRecorder::transport_gap(uint64_t at_us,
     if ((flags & COFFEE_SHOT_QUALITY_HEAT_UNKNOWN_ALL) != 0)
         report_all_heat_unknown(close_at_us, flags);
     else if (!emit_current_quality(close_at_us, flags)) return;
-    if (!active_ || blocked_) return;
+    if (!cup_.active_ || blocked_) return;
     pending_count_ = 0;
     reset_interval(close_at_us);
     latest_cycle_us_ = close_at_us;
-    finish_shot(close_at_us, COFFEE_SHOT_INTERRUPTED);
+    // Stock shots rely on machine edges. A native shot has an explicit
+    // terminal event, even when its machine history is incomplete.
+    if (!owner_managed_) finish_shot(close_at_us, COFFEE_SHOT_INTERRUPTED);
 }
 
 void CoffeeShotRecorder::stale_machine(uint64_t at_us) {
-    if (!active_ || blocked_) return;
+    if (!cup_.active_ || blocked_) return;
     transport_gap(at_us, COFFEE_SHOT_QUALITY_STALE_MACHINE);
 }
 
@@ -233,41 +239,39 @@ bool CoffeeShotRecorder::discard_current(uint64_t at_us,
                                          uint64_t expected_start_us,
                                          char *discarded_shot_id,
                                          size_t discarded_shot_id_capacity) {
-    const bool current_start_valid = current_start_.id[0] != '\0' &&
-        current_start_.start_monotonic_us != 0 &&
+    const bool current_start_valid = cup_.current_start_.id[0] != '\0' &&
+        cup_.current_start_.start_monotonic_us != 0 &&
         expected_start_us != 0 &&
-        current_start_.start_monotonic_us == expected_start_us;
+        cup_.current_start_.start_monotonic_us == expected_start_us;
     if (!current_start_valid) return false;
-    const bool active_current = active_ || tail_active_;
+    const bool active_current = cup_.active_ || cup_.tail_active_;
     const bool completed_current = expected_start_us != 0 &&
         completed_summary_.available &&
-        strcmp(completed_summary_.shot_id, current_start_.id) == 0;
+        strcmp(completed_summary_.shot_id, cup_.current_start_.id) == 0;
     if (!active_current && !completed_current) return false;
 
     if (discarded_shot_id != nullptr && discarded_shot_id_capacity != 0)
         coffee_text_copy(discarded_shot_id, discarded_shot_id_capacity,
-            current_start_.id);
+            cup_.current_start_.id);
 
     coffee_shot_event_t discard = {};
     discard.type = COFFEE_SHOT_EVENT_DISCARD;
     discard.sequence = current_sequence_ + 1;
-    discard.event_at_us = at_us < current_start_.start_monotonic_us ?
-        current_start_.start_monotonic_us : at_us;
-    discard.start = current_start_;
+    discard.event_at_us = at_us < cup_.current_start_.start_monotonic_us ?
+        cup_.current_start_.start_monotonic_us : at_us;
+    discard.start = cup_.current_start_;
     uint32_t ignored_loss_generation = 0;
     if (emit_ != nullptr)
         (void)emit_(emit_context_, &discard, &ignored_loss_generation);
 
     for (size_t i = 0; i < COFFEE_SHOT_RECENT_SPANS; ++i) {
         if (recent_[i].valid &&
-            strcmp(recent_[i].start.id, current_start_.id) == 0)
+            strcmp(recent_[i].start.id, cup_.current_start_.id) == 0)
             memset(&recent_[i], 0, sizeof(recent_[i]));
     }
     if (completed_current) memset(&completed_summary_, 0,
                                   sizeof(completed_summary_));
 
-    active_ = 0;
-    tail_active_ = 0;
     current_terminal_status_ = 0;
     current_persistence_frozen_ = 1;
     current_sequence_ = 0;
@@ -289,12 +293,7 @@ bool CoffeeShotRecorder::discard_current(uint64_t at_us,
     pending_scale_unreported_ = 0;
     pending_scale_drop_first_us_ = 0;
     pending_scale_drop_last_us_ = 0;
-    prebrew_count_ = 0;
-    prebrew_invalidated_ = 0;
-    current_scale_eligible_ = 0;
     reset_output_parser();
-    reset_scale_policy();
-    memset(&current_start_, 0, sizeof(current_start_));
-    current_recipe_identity_hash_ = 0;
+    metrics_.reset();
     return true;
 }

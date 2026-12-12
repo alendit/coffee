@@ -45,6 +45,8 @@ class NativeBrewDataPlaneTests(unittest.TestCase):
             source, "static bool telemetry_machine_stop_observed(")
         egress_timer = _extract_function(
             source, "bool telemetry_observe_gicar_egress(")
+        egress_gap = _extract_function(source, "void telemetry_gicar_egress_gap(")
+        reset_timer = _extract_function(source, "static void telemetry_reset_native_shot_timer(")
         pending_terminal = _extract_function(
             source, "bool telemetry_finish_pending_brew_terminal(", last=True)
         recover_recording = _extract_function(
@@ -59,6 +61,7 @@ class NativeBrewDataPlaneTests(unittest.TestCase):
 
 #include "coffee_text.h"
 #include "shot_recorder.h"
+#include "gicar_egress_parser.hpp"
 #include "shot_store.h"
 #include "data_plane.h"
 #include "pump_strength_state.hpp"
@@ -171,7 +174,8 @@ uint32_t uxQueueMessagesWaiting(void *handle) {
 }
 
 struct FakeRecorder {
-    CoffeeShotRecorder recorder;
+    BrewCupMetrics recorder_cup{};
+    CoffeeShotRecorder recorder{recorder_cup};
     RecorderEventQueue *events;
     uint8_t stops;
     uint8_t last_stop_status;
@@ -204,6 +208,11 @@ struct FakeRecorder {
         recorder.native_stop(at_us, status, close_reason);
     }
     bool active() const { return recorder.active(); }
+    void stale_machine(uint64_t at) { recorder.stale_machine(at); }
+    void transport_gap(uint64_t at, uint32_t flags) { recorder.transport_gap(at, flags); }
+    void native_close_thermal_recovery(uint64_t at, uint8_t reason) {
+        recorder.native_close_thermal_recovery(at, reason);
+    }
     bool owns_native_lifecycle(const char *id) const { return recorder.owns_native_lifecycle(id); }
     void qualified_cycle(uint64_t at_us, float temperature_c,
                          float display_offset_c, bool machine_running) {
@@ -213,9 +222,11 @@ struct FakeRecorder {
 };
 struct TelemetryState {
     FakeRecorder shot_recorder;
+    GicarEgressParser gicar_egress;
     uint64_t shot_started_us = 0;
     uint32_t last_shot_ms = 0;
     uint64_t native_shot_start_us = 0;
+    char native_shot_id[COFFEE_SHOT_ID_BYTES] = {};
     uint64_t native_shot_stop_us = 0;
     int brew_active = -1;
     int brew_input_active = -1;
@@ -231,15 +242,12 @@ struct TelemetryState {
     coffee_cleaning_state_t cleaning = {};
     coffee_brew_input_t brew_input = {};
 };
-static void telemetry_gicar_egress_gap(TelemetryState *state, uint64_t at) {
-    state->shot_started_us = 0;
-    state->last_shot_ms = 0;
-    state->shot_recorder_last_us = at;
-}
+static void telemetry_reset_cleaning_edges(TelemetryState *state) { state->cleaning = {}; }
 bool telemetry_finish_pending_brew_terminal(TelemetryState *state);
 
 ''' + function + "\n" + consumer + "\n" + pending_terminal + "\n" + \
-    recover_recording + "\n" + publish_timer + "\n" + machine_stop + "\n" + egress_timer + r'''
+    recover_recording + "\n" + publish_timer + "\n" + machine_stop + "\n" + \
+    reset_timer + "\n" + egress_gap + "\n" + egress_timer + r'''
 int main(void) {
     strcpy(s_selected_recipe.id, "recipe-at-request");
     s_selected_recipe.revision = 7;
@@ -402,6 +410,15 @@ int main(void) {
     assert(s_native_request_snapshot.execution_start_us == 26200000);
     telemetry_recover_brew_recording(&state);
     assert(state.native_shot_start_us == 26200000 && state.shot_recorder.active());
+    // No next forwarded frame before the control tick. Elapsed time still
+    // comes from the execution edge recovered from the pinned request.
+    telemetry_gicar_egress_gap(&state, 26200000 + 6176463);
+    telemetry_publish_shot_timer(&state, &timer_snapshot, 26200000 + 6376463);
+    assert(timer_snapshot.timer_state == COFFEE_MACHINE_TIMER_SHOT &&
+           timer_snapshot.timer_seconds == 6 && state.brew_input.timer_known &&
+           state.shot_recorder.active() && state.native_shot_timer_owned);
+    assert(telemetry_observe_gicar_egress(&state, gicar_off, 32700000));
+    assert(!state.gicar_egress_gap_active && state.shot_recorder.active());
     assert(coffee_data_plane_brew_lifecycle(COFFEE_BREW_LIFECYCLE_STOP,
         33000000, COFFEE_SHOT_INTERRUPTED, COFFEE_SHOT_THERMAL_CLOSE_STEAM));
     assert(s_pending_brew_terminal_state == kPendingBrewTerminalDeferred);

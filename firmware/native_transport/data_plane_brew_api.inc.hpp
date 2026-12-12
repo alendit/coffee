@@ -573,9 +573,10 @@ extern "C" bool coffee_data_plane_brew_runtime_snapshot(
            sizeof(snapshot->runtime_id) - 1U);
     snapshot->temperature_learning_reset_epoch =
         s_temperature_learning_reset_epoch;
-    snapshot->preinfusion_enabled = s_live_recipe_valid ?
-        s_live_recipe.preinfusion_enabled : 0U;
     snapshot->native_request = s_native_request_snapshot;
+    snapshot->preinfusion_enabled = snapshot->native_request.valid ?
+        snapshot->native_request.preinfusion_enabled :
+        (s_live_recipe_valid ? s_live_recipe.preinfusion_enabled : 0U);
     snapshot->pump_decision.preinfusion.has_bloom_start_us =
         s_pump_strength.preinfusion.bloom_start_us != 0U;
     snapshot->pump_decision.preinfusion.has_bloom_end_us =
@@ -596,7 +597,9 @@ extern "C" bool coffee_data_plane_brew_runtime_snapshot(
         s_pump_strength.flow.ramp_complete;
     snapshot->pump_decision.flow_ramp_complete_us =
         s_pump_strength.flow.ramp_complete_us;
-    if (s_live_recipe_valid && s_live_recipe.profile_kind == COFFEE_RECIPE_STAGES)
+    if (snapshot->native_request.valid ?
+        snapshot->native_request.profile_kind == COFFEE_RECIPE_STAGES :
+        (s_live_recipe_valid && s_live_recipe.profile_kind == COFFEE_RECIPE_STAGES))
         snapshot->pump_decision = s_profile_decision;
     if (s_live_recipe_valid && !s_native_request_snapshot.valid) {
         snapshot->pump_recipe.valid = 1U;
@@ -655,6 +658,8 @@ extern "C" bool coffee_data_plane_brew_runtime_snapshot(
         snapshot->native_request.flow_ramp_complete_us =
             s_pump_strength.flow.ramp_complete_us;
         snapshot->native_request.output_so_far_g =
+            snapshot->native_request.execution_start_us == snapshot->shot_live.start_monotonic_us &&
+            strcmp(snapshot->native_request.shot_id, snapshot->shot_live.shot_id) == 0 &&
             snapshot->shot_live.has_last_weight_delta &&
             snapshot->shot_live.last_weight_delta_cg > 0 ?
                 (float)snapshot->shot_live.last_weight_delta_cg / 100.0f :

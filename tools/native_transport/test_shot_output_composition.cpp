@@ -113,7 +113,8 @@ int main() {
     constexpr uint64_t start_us = 10000000;
     const uint8_t address[6] = {0x10, 0x21, 0x32, 0x43, 0x54, 0x65};
     SinkStats sink = {};
-    CoffeeShotRecorder recorder;
+    BrewCupMetrics recorder_cup{};
+    CoffeeShotRecorder recorder{recorder_cup};
     recorder.configure(reject_crossing_sample, &sink,
                        make_pinoro_start, nullptr);
     recorder.qualified_cycle(start_us - 800000, 92.0f, 0.0f, false);

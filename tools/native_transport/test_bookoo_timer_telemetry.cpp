@@ -50,7 +50,8 @@ static void test_timer_phase_composes_recorder_to_ble_handoff(void) {
     constexpr uint64_t qualification_us = 1100000;
     constexpr uint64_t machine_end_us = 1300000;
     bool preinfusion_enabled = false;
-    CoffeeShotRecorder recorder;
+    BrewCupMetrics recorder_cup{};
+    CoffeeShotRecorder recorder{recorder_cup};
     coffee_bookoo_timer_phase_observer_t observer = {};
     coffee_bookoo_timer_event_queue_t handoff = {};
     coffee_bookoo_timer_event_t event = {};
@@ -120,7 +121,8 @@ static void test_preinfusion_starts_only_at_committed_normal_phase(void) {
     constexpr uint64_t normal_start_us = 3400000;
     constexpr uint64_t machine_end_us = 4000000;
     bool preinfusion_enabled = true;
-    CoffeeShotRecorder recorder;
+    BrewCupMetrics recorder_cup{};
+    CoffeeShotRecorder recorder{recorder_cup};
     coffee_bookoo_timer_phase_observer_t observer = {};
     coffee_bookoo_timer_event_queue_t handoff = {};
     coffee_bookoo_timer_event_t event = {};

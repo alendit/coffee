@@ -376,10 +376,31 @@ in controller output. These samples cannot identify the stop reason or
 confirm physical actuation.
 
 Quality flags 68 combine a telemetry gap (4) and stale machine data (64).
-Check the last machine interval and the forwarded Gicar frame stream if
-available. A frame gap can end the recording while a native request remains
-active. In that case check both Time priority's fallback without a live weight
-and predictive stop's requirement for a matching live shot.
+Older firmware also used this combination for a gap in forwarded Gicar
+frames. Those recordings can end before the actual stop. Check incoming
+machine samples and the forwarded stream separately when available.
+
+During native execution, a forwarded gap now marks history incomplete (4)
+and discards the partial interval. The next valid frame resumes recording.
+The native start and matching stop define the timer. The telemetry task
+feeds ordered scale samples to `BrewCupMetrics` and publishes its weight,
+flow and sample identity for both Time priority and predictive stop. The
+target comes from the same pinned request. Stock shots still depend on
+button edges. Loss of actual machine or scale inputs retains its own checks.
+
+Run the host interruption cases from the repository root with
+
+```sh
+python3 -m unittest tools.test_native_brew_data_plane \
+  tools.test_native_transport.NativeCoreTests.test_stop_input_publisher_is_complete_and_rejects_paused_old_run
+```
+
+The cases inject a forwarded gap at 6.176463 s (0.9 g) and 40.303096 s
+(22.9 g) with recording enabled, disabled and rejecting writes. The two
+points come from the December 12 Cremina shots. Intermediate samples and
+the continuation to the predictive threshold are synthetic. This checks
+controller behavior given a gap. It cannot establish what caused the
+original interruptions.
 
 ## Replay a pressure handoff
 

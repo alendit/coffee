@@ -3,14 +3,15 @@
 void process_brew_lifecycle_input(
     TelemetryState *state, const TelemetryBrewLifecycleInput &lifecycle) {
     if (state == nullptr || lifecycle.at_us == 0) return;
-    const bool matched = lifecycle.provisional_shot_id[0] == '\0' ||
-        state->shot_recorder.owns_native_lifecycle(lifecycle.provisional_shot_id);
+    const bool matched = lifecycle.provisional_shot_id[0] != '\0' &&
+        strcmp(state->native_shot_id, lifecycle.provisional_shot_id) == 0;
     if (lifecycle.kind == COFFEE_BREW_LIFECYCLE_REQUEST) {
         (void)telemetry_finish_pending_brew_terminal(state);
         coffee_shot_start_t provisional = {};
         portENTER_CRITICAL(&s_lock);
         if (s_native_request_recipe_valid && s_native_request_us == lifecycle.at_us &&
-            s_native_request_shot_id[0] != '\0') {
+            s_native_request_shot_id[0] != '\0' &&
+            strcmp(s_native_request_shot_id, lifecycle.provisional_shot_id) == 0) {
             coffee_text_copy(provisional.id, sizeof(provisional.id),
                 s_native_request_shot_id);
             coffee_text_copy(provisional.recipe_id,
@@ -32,30 +33,30 @@ void process_brew_lifecycle_input(
         portEXIT_CRITICAL(&s_lock);
         provisional.requested_monotonic_us = lifecycle.at_us;
         provisional.start_monotonic_us = lifecycle.at_us;
+        provisional.metric_definition_revision = 1;
+        memcpy(state->native_shot_id, provisional.id, sizeof(state->native_shot_id));
         state->shot_recorder.native_request(lifecycle.at_us,
             lifecycle.provisional_shot_id, &provisional);
     } else if (lifecycle.kind == COFFEE_BREW_LIFECYCLE_ADMISSION) {
         if (matched) state->shot_recorder.native_admission(lifecycle.at_us);
     } else if (lifecycle.kind == COFFEE_BREW_LIFECYCLE_START) {
-        if (!matched) return;
         portENTER_CRITICAL(&s_lock);
-        const bool current = s_native_request_snapshot.requested_us <= lifecycle.at_us;
+        const bool current = s_native_request_snapshot.execution_start_us == lifecycle.at_us &&
+            strcmp(s_native_request_snapshot.shot_id, lifecycle.provisional_shot_id) == 0;
         portEXIT_CRITICAL(&s_lock);
-        if (!current) return;
+        if (!matched || !current || state->native_shot_start_us == lifecycle.at_us) return;
+        state->shot_started_us = lifecycle.at_us;
+        state->last_shot_ms = 0;
+        state->native_shot_start_us = lifecycle.at_us;
+        state->native_shot_stop_us = 0;
+        state->native_shot_timer_owned = true;
+        state->suppress_egress_brew_edges = true;
+        state->brew_active = 1;
+        state->brew_input.timer_state = COFFEE_MACHINE_TIMER_SHOT;
+        state->brew_input.timer_known = 1;
         state->shot_recorder.native_start(lifecycle.at_us);
-        if (state->shot_recorder.active()) {
-            state->shot_started_us = lifecycle.at_us;
-            state->last_shot_ms = 0;
-            state->native_shot_start_us = lifecycle.at_us;
-            state->native_shot_stop_us = 0;
-            state->native_shot_timer_owned = true;
-            state->suppress_egress_brew_edges = true;
-            state->brew_active = 1;
-            state->brew_input.timer_state = COFFEE_MACHINE_TIMER_SHOT;
-            state->brew_input.timer_known = 1;
-        }
     } else if (lifecycle.kind == COFFEE_BREW_LIFECYCLE_NORMAL_START) {
-        state->shot_recorder.native_normal_brew_start(lifecycle.at_us);
+        if (matched) state->shot_recorder.native_normal_brew_start(lifecycle.at_us);
     } else if (lifecycle.kind == COFFEE_BREW_LIFECYCLE_PUMP_ON) {
         state->shot_recorder.profile_transition(lifecycle.provisional_shot_id,
             lifecycle.at_us, lifecycle.pump_on);
@@ -85,8 +86,10 @@ void process_brew_lifecycle_input(
                 state->shot_recorder.profile_transition(shot_id, lifecycle.at_us, trace);
             }
         }
-        if (matched && (!native_timer_owned || lifecycle.at_us >= native_start_us))
+        if (matched && (!native_timer_owned || lifecycle.at_us >= native_start_us)) {
             state->shot_recorder.native_stop(lifecycle.at_us, status, lifecycle.thermal_close_reason);
+            state->native_shot_id[0] = '\0';
+        }
         if (matched && native_timer_owned && lifecycle.at_us >= native_start_us) {
             state->last_shot_ms = static_cast<uint32_t>(
                 (lifecycle.at_us - native_start_us) / 1000ULL);
@@ -98,7 +101,8 @@ void process_brew_lifecycle_input(
             state->brew_input.timer_known = 1;
         }
         portENTER_CRITICAL(&s_lock);
-        if (s_native_request_snapshot.requested_us <= lifecycle.at_us) {
+        if (s_native_request_snapshot.requested_us <= lifecycle.at_us &&
+            strcmp(s_native_request_snapshot.shot_id, lifecycle.provisional_shot_id) == 0) {
             s_native_request_snapshot.valid = 0;
             s_native_request_recipe_valid = false;
         }
@@ -115,9 +119,13 @@ void process_brew_lifecycle_input(
         }
         portEXIT_CRITICAL(&s_lock);
     } else if (lifecycle.kind == COFFEE_BREW_LIFECYCLE_CANCEL) {
-        if (matched) state->shot_recorder.native_cancel(lifecycle.at_us);
+        if (matched && !state->native_shot_timer_owned) {
+            state->shot_recorder.native_cancel(lifecycle.at_us);
+            state->native_shot_id[0] = '\0';
+        }
         portENTER_CRITICAL(&s_lock);
-        if (s_native_request_snapshot.requested_us <= lifecycle.at_us) {
+        if (s_native_request_snapshot.requested_us <= lifecycle.at_us &&
+            strcmp(s_native_request_snapshot.shot_id, lifecycle.provisional_shot_id) == 0) {
             s_native_request_recipe_valid = false;
             s_native_request_us = 0;
             s_native_admission_us = 0;
@@ -139,7 +147,7 @@ bool telemetry_finish_pending_brew_terminal(TelemetryState *state) {
         return false;
     }
     terminal = s_pending_brew_terminal;
-    const bool start_pending = s_native_request_recipe_valid &&
+    const bool start_pending = !state->native_shot_timer_owned && s_native_request_recipe_valid &&
         s_native_request_us <= terminal.at_us;
     portEXIT_CRITICAL(&s_lock);
     if (start_pending && s_telemetry_queue != nullptr &&
@@ -178,7 +186,8 @@ void telemetry_recover_brew_recording(TelemetryState *state) {
     start_us = s_native_request_snapshot.execution_start_us;
     memcpy(event.provisional_shot_id, s_native_request_snapshot.shot_id, sizeof(event.provisional_shot_id));
     portEXIT_CRITICAL(&s_lock);
-    if (state->shot_recorder.active() && state->shot_recorder.owns_native_lifecycle(event.provisional_shot_id)) return;
+    if (state->native_shot_timer_owned &&
+        strcmp(state->native_shot_id, event.provisional_shot_id) == 0) return;
     event.kind = COFFEE_BREW_LIFECYCLE_REQUEST;
     event.at_us = request_us;
     process_brew_lifecycle_input(state, event);

@@ -21,9 +21,9 @@ bool CoffeeShotRecorder::insert_pending_pressure(
 void CoffeeShotRecorder::route_pressure_event(
     const coffee_pressure_event_t &event) {
     if (event.kind == COFFEE_PRESSURE_EVENT_SAMPLE) {
-        if (active_ && event.received_us >= current_start_.start_monotonic_us &&
+        if (cup_.active_ && event.received_us >= cup_.current_start_.start_monotonic_us &&
             event.received_us <= latest_cycle_us_) {
-            (void)emit_pressure_event(current_start_, &current_sequence_, event);
+            (void)emit_pressure_event(cup_.current_start_, &current_sequence_, event);
             return;
         }
         RecentSpan *best = nullptr;
@@ -69,9 +69,9 @@ void CoffeeShotRecorder::route_pressure_event(
         (void)emit_pressure_event(start, sequence, clipped);
     };
 
-    if (active_) {
+    if (cup_.active_) {
         const uint64_t end_us = latest_cycle_us_;
-        emit_range(current_start_, end_us, &current_sequence_);
+        emit_range(cup_.current_start_, end_us, &current_sequence_);
     }
     for (size_t index = 0; index < COFFEE_SHOT_RECENT_SPANS; ++index) {
         RecentSpan *span = &recent_[index];
@@ -95,8 +95,8 @@ void CoffeeShotRecorder::flush_pending_pressure(uint64_t watermark_us) {
            pending_pressure_[consumed].event.received_us <= watermark_us) {
         const coffee_pressure_event_t &event =
             pending_pressure_[consumed].event;
-        if (active_ && event.received_us > latest_cycle_us_) break;
-        if (!active_ && tail_active_ &&
+        if (cup_.active_ && event.received_us > latest_cycle_us_) break;
+        if (!cup_.active_ && cup_.tail_active_ &&
             event.received_us > last_machine_event_us_) break;
         route_pressure_event(event);
         ++consumed;
@@ -139,44 +139,7 @@ void CoffeeShotRecorder::pressure_event(const coffee_pressure_event_t &event) {
 
 void CoffeeShotRecorder::preinfusion_update(
     const coffee_shot_preinfusion_t &preinfusion) {
-    if (!active_ || blocked_ ||
-        (preinfusion.has_bloom_start_us &&
-         (preinfusion.bloom_start_us < current_start_.start_monotonic_us ||
-          preinfusion.bloom_start_us > kMaximumSqliteTime)) ||
-        (preinfusion.has_bloom_end_us &&
-         (!preinfusion.has_bloom_start_us ||
-          preinfusion.bloom_end_us < preinfusion.bloom_start_us ||
-          preinfusion.bloom_end_us > kMaximumSqliteTime)) ||
-        (preinfusion.has_normal_brew_start_us &&
-         (!preinfusion.has_bloom_end_us ||
-          preinfusion.normal_brew_start_us < preinfusion.bloom_end_us ||
-          preinfusion.normal_brew_start_us > kMaximumSqliteTime)) ||
-        preinfusion.failure_reason >
-            COFFEE_SHOT_PREINFUSION_FAILURE_CONTROL_CONFLICT) return;
-    const bool normal_start_changed =
-        !current_preinfusion_.has_normal_brew_start_us &&
-        preinfusion.has_normal_brew_start_us;
-    current_preinfusion_ = preinfusion;
-    if (!normal_start_changed || scale_onset_confirmed_) return;
-    onset_candidate_count_ = 0;
-    onset_candidate_start_us_ = onset_candidate_last_us_ = 0;
-    const uint64_t normal_start_us = preinfusion.normal_brew_start_us;
-    const bool fresh_weight = scale_last_sample_us_ != 0 &&
-        scale_last_sample_us_ <= normal_start_us &&
-        normal_start_us - scale_last_sample_us_ <=
-            kScaleContinuityMaximumGapUs;
-    if (current_scale_eligible_ && scale_baseline_valid_ &&
-        scale_onset_prefix_valid_ && fresh_weight &&
-        scale_last_filtered_weight_cg_ -
-            scale_metrics_.scale_baseline_weight_cg >=
-                kScaleOnsetThresholdCg) {
-        // Use the normal-brew boundary as the first-drop timestamp when
-        // weight already crossed the threshold during preinfusion or bloom.
-        // Retain the existing consecutive-reading/span confirmation.
-        onset_candidate_count_ = 1;
-        onset_candidate_start_us_ = normal_start_us;
-        onset_candidate_last_us_ = normal_start_us;
-    }
+    metrics_.preinfusion_update(preinfusion);
 }
 
 void CoffeeShotRecorder::advance_pressure_watermark(uint64_t watermark_us) {
@@ -186,9 +149,9 @@ void CoffeeShotRecorder::advance_pressure_watermark(uint64_t watermark_us) {
 void CoffeeShotRecorder::advance_scale_watermark(uint64_t watermark_us) {
     if (blocked_ || watermark_us == 0) return;
     flush_pending_scale(watermark_us);
-    if (tail_active_ && tail_deadline_us_ != 0 &&
-        watermark_us >= tail_deadline_us_)
-        close_scale_tail(tail_deadline_us_,
+    if (cup_.tail_active_ && cup_.tail_deadline_us_ != 0 &&
+        watermark_us >= cup_.tail_deadline_us_)
+        close_scale_tail(cup_.tail_deadline_us_,
             COFFEE_SHOT_SCALE_TAIL_TIMEOUT, false);
     flush_pending_pressure(watermark_us);
 }
@@ -202,7 +165,7 @@ bool CoffeeShotRecorder::deliver(coffee_shot_event_t *event,
     // as current scale updates, rather than issuing duplicate sequence IDs.
     const bool current_alias = sequence != nullptr &&
         sequence != &current_sequence_ &&
-        strcmp(event->start.id, current_start_.id) == 0;
+        strcmp(event->start.id, cup_.current_start_.id) == 0;
     if (current_alias) {
         event->sequence = current_sequence_ + 1;
         if (event->expected_sequence != 0)
@@ -216,11 +179,18 @@ bool CoffeeShotRecorder::deliver(coffee_shot_event_t *event,
 }
 
 bool CoffeeShotRecorder::start_shot(uint64_t at_us) {
-    if (blocked_ || make_start_ == nullptr || at_us > kMaximumSqliteTime)
-        return false;
+    if (blocked_ || at_us > kMaximumSqliteTime) return false;
     coffee_shot_start_t start = {};
-    if (!make_start_(start_context_, at_us, &start) || start.id[0] == '\0' ||
-        start.recipe_id[0] == '\0' || start.recipe_revision == 0) return false;
+    const bool ready = make_start_ && make_start_(start_context_, at_us, &start);
+    if (owner_managed_ && thermal_start_.recipe_id[0] != '\0') {
+        // The native request pins identity and recipe before storage has
+        // supplied optional wall-clock metadata.
+        const auto utc = ready ? start.start_utc_us : 0;
+        start = thermal_start_;
+        start.start_utc_us = utc;
+    } else if (!ready) return false;
+    if (start.id[0] == '\0' || start.recipe_id[0] == '\0' ||
+        start.recipe_revision == 0) return false;
     if (owner_managed_ && thermal_start_.id[0] != '\0')
         coffee_text_copy(start.id, sizeof(start.id), thermal_start_.id);
     start.start_monotonic_us = at_us;
@@ -228,11 +198,8 @@ bool CoffeeShotRecorder::start_shot(uint64_t at_us) {
         native_request_us_ : at_us;
     start.admission_monotonic_us = owner_managed_ ?
         native_admission_us_ : 0;
-    current_start_ = start;
+    metrics_.begin(start);
     memset(&review_stats_, 0, sizeof(review_stats_));
-    memset(&current_preinfusion_, 0, sizeof(current_preinfusion_));
-    current_recipe_identity_hash_ =
-        recipe_identity_hash64(current_start_.recipe_id);
     current_sequence_ = 0;
     sample_index_ = 0;
     current_quality_flags_ = 0;
@@ -240,39 +207,19 @@ bool CoffeeShotRecorder::start_shot(uint64_t at_us) {
     last_closed_end_us_ = 0;
     latest_cycle_us_ = at_us;
     pending_count_ = 0;
-    scale_address_type_ = selected_scale_address_type_;
-    memcpy(scale_address_, selected_scale_address_, sizeof(scale_address_));
-    scale_device_known_ = selected_scale_device_known_;
-    // Native START arrives after the observed pump edge. Newer callbacks may
-    // already be in this baseline-only history; they must not hide fresh
-    // readings from before that edge or enter its baseline.
-    while (prebrew_count_ != 0 &&
-           prebrew_[prebrew_count_ - 1].received_us > at_us)
-        --prebrew_count_;
-    current_scale_eligible_ = scale_stream_ready_ && scale_device_known_;
-    scale_device_changed_ = 0;
-    scale_sample_seen_ = 0;
-    scale_device_change_us_ = 0;
-    scale_generation_ = 0;
-    previous_scale_generation_ = 0;
-    scale_generation_known_ = 0;
-    scale_generation_change_us_ = 0;
-    reset_scale_policy();
-    if (scale_baseline_valid_) prebrew_count_ = 0;
     reset_interval(at_us);
     current_persistence_frozen_ = 0;
     current_terminal_status_ = COFFEE_SHOT_ACTIVE;
-    active_ = 1;
     native_request_pending_ = 0;
     coffee_shot_event_t event = {};
     event.type = COFFEE_SHOT_EVENT_START;
     event.sequence = 1;
     event.event_at_us = at_us;
-    event.start = current_start_;
+    event.start = cup_.current_start_;
     if (!deliver(&event, &current_sequence_)) return false;
     if (!thermal_context_emitted_ && thermal_start_.id[0] == '\0') {
         /* Legacy/direct recorder starts have no request identity to stage. */
-        thermal_start_ = current_start_;
+        thermal_start_ = cup_.current_start_;
         thermal_trace_active_ = 1;
         thermal_loading_active_ = 0;
         thermal_recovery_active_ = 0;
@@ -280,13 +227,13 @@ bool CoffeeShotRecorder::start_shot(uint64_t at_us) {
     } else if (!thermal_context_emitted_) {
         emit_thermal_pre_context(at_us);
     } else {
-        thermal_start_ = current_start_;
+        thermal_start_ = cup_.current_start_;
         thermal_trace_active_ = 1;
         thermal_loading_active_ = 0;
         thermal_recovery_active_ = 0;
         thermal_recovery_deadline_us_ = 0;
     }
-    if (current_scale_eligible_) emit_scale_update(at_us);
+    if (cup_.current_scale_eligible_) emit_scale_update(at_us);
     return !blocked_;
 }
 
@@ -311,7 +258,7 @@ void CoffeeShotRecorder::qualified_cycle(uint64_t at_us,
     if (blocked_) return;
     if (started) {
         if (at_us != 0) flush_pending_scale(at_us - 1);
-        if (tail_active_)
+        if (cup_.tail_active_)
             close_scale_tail(at_us, COFFEE_SHOT_SCALE_TAIL_NEW_BREW, false);
         if (!start_shot(at_us)) {
             flush_pending_scale(at_us);
@@ -326,7 +273,7 @@ void CoffeeShotRecorder::qualified_cycle(uint64_t at_us,
         flush_pending_scale(at_us);
         return;
     }
-    if (!active_) {
+    if (!cup_.active_) {
         flush_pending_scale(at_us);
         flush_pending_pressure(at_us);
         return;
@@ -338,13 +285,13 @@ void CoffeeShotRecorder::qualified_cycle(uint64_t at_us,
         append_cycle(at_us, display_temperature_c, display_offset_c);
     }
     flush_pending_scale(at_us);
-    if (stopped && active_ && !blocked_)
+    if (stopped && cup_.active_ && !blocked_)
         finish_shot(at_us, COFFEE_SHOT_COMPLETE);
 }
 
 bool CoffeeShotRecorder::append_cycle(uint64_t at_us, float temperature_c,
                                       float display_offset_c) {
-    if (!active_ || blocked_) return false;
+    if (!cup_.active_ || blocked_) return false;
     if (!isfinite(temperature_c) || !isfinite(display_offset_c) ||
         at_us > kMaximumSqliteTime ||
         at_us < sample_interval_start_us_) {
@@ -369,7 +316,7 @@ bool CoffeeShotRecorder::append_cycle(uint64_t at_us, float temperature_c,
 }
 
 bool CoffeeShotRecorder::close_interval(uint64_t at_us, bool partial) {
-    if (!active_ || cycle_count_ == 0 || at_us > kMaximumSqliteTime)
+    if (!cup_.active_ || cycle_count_ == 0 || at_us > kMaximumSqliteTime)
         return cycle_count_ == 0;
     uint32_t heater_count = 0;
     uint32_t heater_on = 0;
@@ -390,7 +337,7 @@ bool CoffeeShotRecorder::close_interval(uint64_t at_us, bool partial) {
     event.type = COFFEE_SHOT_EVENT_SAMPLE;
     event.sequence = current_sequence_ + 1;
     event.event_at_us = at_us;
-    event.start = current_start_;
+    event.start = cup_.current_start_;
     event.sample_index = sample_index_;
     event.interval_start_us = sample_interval_start_us_;
     event.interval_end_us = at_us;
@@ -443,15 +390,15 @@ bool CoffeeShotRecorder::close_interval(uint64_t at_us, bool partial) {
 
 void CoffeeShotRecorder::profile_transition(const char *shot_id, uint64_t at_us,
         const coffee_profile_trace_entry_t &entry) {
-    if (!active_ || blocked_ || emit_ == nullptr ||
-        strcmp(shot_id, current_start_.id) != 0 ||
-        at_us < current_start_.start_monotonic_us) return;
+    if (!cup_.active_ || blocked_ || emit_ == nullptr ||
+        strcmp(shot_id, cup_.current_start_.id) != 0 ||
+        at_us < cup_.current_start_.start_monotonic_us) return;
     coffee_shot_event_t event = {};
     event.type = COFFEE_SHOT_EVENT_PROFILE;
-    event.start = current_start_;
+    event.start = cup_.current_start_;
     event.event_at_us = at_us;
     event.profile = entry;
-    event.profile.elapsed_ms = (at_us - current_start_.start_monotonic_us) / 1000U;
+    event.profile.elapsed_ms = (at_us - cup_.current_start_.start_monotonic_us) / 1000U;
     uint32_t ignored_generation = 0;
     if (!emit_(emit_context_, &event, &ignored_generation))
         current_quality_flags_ |= COFFEE_SHOT_QUALITY_STORAGE_LOSS;
@@ -459,14 +406,14 @@ void CoffeeShotRecorder::profile_transition(const char *shot_id, uint64_t at_us,
 
 bool CoffeeShotRecorder::finish_shot(uint64_t at_us, uint8_t status,
                                     uint8_t thermal_close_reason) {
-    if (!active_ || blocked_) return false;
-    if (at_us >= current_start_.start_monotonic_us &&
+    if (!cup_.active_ || blocked_) return false;
+    if (at_us >= cup_.current_start_.start_monotonic_us &&
         at_us <= kMaximumSqliteTime) {
         latest_cycle_us_ = at_us;
         flush_pending_pressure(at_us);
     }
     if (cycle_count_ != 0 && !close_interval(at_us, true)) return false;
-    if (!active_ || blocked_) return false;
+    if (!cup_.active_ || blocked_) return false;
     if (current_quality_flags_ != 0 && status == COFFEE_SHOT_COMPLETE)
         status = COFFEE_SHOT_INCOMPLETE;
     current_terminal_status_ = status;
@@ -475,54 +422,17 @@ bool CoffeeShotRecorder::finish_shot(uint64_t at_us, uint8_t status,
     event.sequence = current_sequence_ + 1;
     event.expected_sequence = event.sequence;
     event.event_at_us = at_us;
-    event.start = current_start_;
+    event.start = cup_.current_start_;
     event.terminal_status = status;
     event.thermal_close_reason = thermal_close_reason;
     event.quality_flags = current_quality_flags_;
-    event.scale_quality_flags = scale_quality_flags_;
-    // A queued machine stop uses its receive time, while phase transitions
-    // use the control clock. Keep only boundaries reached before that stop;
-    // otherwise valid shot history would be rejected for future phase times.
-    if (current_preinfusion_.has_normal_brew_start_us &&
-        current_preinfusion_.normal_brew_start_us > at_us) {
-        current_preinfusion_.has_normal_brew_start_us = 0;
-        current_preinfusion_.normal_brew_start_us = 0;
-    }
-    if (current_preinfusion_.has_bloom_start_us &&
-        current_preinfusion_.bloom_start_us > at_us) {
-        current_preinfusion_.has_bloom_start_us = 0;
-        current_preinfusion_.bloom_start_us = 0;
-        current_preinfusion_.has_bloom_end_us = 0;
-        current_preinfusion_.bloom_end_us = 0;
-    } else if (current_preinfusion_.has_bloom_start_us &&
-        (!current_preinfusion_.has_bloom_end_us ||
-         current_preinfusion_.bloom_end_us > at_us)) {
-        current_preinfusion_.has_bloom_end_us = 1;
-        current_preinfusion_.bloom_end_us = at_us;
-    }
-    event.preinfusion = current_preinfusion_;
-    if (status != COFFEE_SHOT_INTERRUPTED && current_scale_eligible_) {
-        machine_end_us_ = at_us;
-        tail_active_ = 1;
-        tail_reason_ = COFFEE_SHOT_SCALE_TAIL_OPEN;
-        tail_deadline_us_ = at_us > kMaximumSqliteTime - kScaleTailMaximumUs ?
-            kMaximumSqliteTime : at_us + kScaleTailMaximumUs;
-        tail_window_count_ = tail_window_next_ = 0;
-        memset(tail_window_, 0, sizeof(tail_window_));
-    } else {
-        machine_end_us_ = at_us;
-        tail_active_ = 0;
-        tail_deadline_us_ = 0;
-        tail_reason_ = current_scale_eligible_ ?
-            COFFEE_SHOT_SCALE_TAIL_MACHINE_INTERRUPTED :
-            COFFEE_SHOT_SCALE_TAIL_NO_STREAM;
-    }
-    event.scale_metrics = scale_metrics_snapshot(tail_reason_, true);
+    event.scale_quality_flags = cup_.scale_quality_flags_;
+    metrics_.end(at_us, status);
+    event.preinfusion = cup_.current_preinfusion_;
+    event.scale_metrics = metrics_.scale_metrics_snapshot(cup_.tail_reason_, true);
     const bool stored = deliver(&event, &current_sequence_);
-    current_persistence_frozen_ = tail_active_ ? 0 : 1;
+    current_persistence_frozen_ = cup_.tail_active_ ? 0 : 1;
     remember_current(at_us, stored ? status : COFFEE_SHOT_INCOMPLETE);
-    active_ = 0;
-    prebrew_count_ = 0;
-    if (!tail_active_) capture_completed_summary(at_us);
+    if (!cup_.tail_active_) capture_completed_summary(at_us);
     return stored;
 }

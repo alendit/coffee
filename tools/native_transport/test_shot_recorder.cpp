@@ -126,7 +126,8 @@ static const coffee_shot_event_t *find_event(const RecorderHarness &harness,
 
 static bool test_irregular_cycles_and_output_sources() {
     RecorderHarness harness;
-    CoffeeShotRecorder recorder;
+    BrewCupMetrics recorder_cup{};
+    CoffeeShotRecorder recorder{recorder_cup};
     initialize(&recorder, &harness);
     const uint64_t first_times[] = {210, 317, 425, 542, 650};
     const float first_temps[] = {90, 92, 94, 96, 98};
@@ -234,7 +235,8 @@ static bool test_start_utc_uses_capture_clock_pair() {
 static bool test_native_lifecycle_ignores_lcc_edges_and_uses_request_time() {
     RecorderHarness harness = {};
     harness.recipe_revision = 3;
-    CoffeeShotRecorder recorder;
+    BrewCupMetrics recorder_cup{};
+    CoffeeShotRecorder recorder{recorder_cup};
     initialize(&recorder, &harness);
     recorder.native_request(1000);
     CHECK(!recorder.active());
@@ -260,7 +262,8 @@ static bool test_native_lifecycle_ignores_lcc_edges_and_uses_request_time() {
 
 static bool test_capture_gap_discards_partial_and_waits_for_owner_restart() {
     RecorderHarness harness;
-    CoffeeShotRecorder recorder;
+    BrewCupMetrics recorder_cup{};
+    CoffeeShotRecorder recorder{recorder_cup};
     recorder.configure(emit_event, &harness, make_start, &harness);
     recorder.qualified_cycle(100, 90.0f, 10.0f, false);
     recorder.qualified_cycle(200, 90.0f, 10.0f, true);
@@ -291,7 +294,8 @@ static bool test_capture_gap_discards_partial_and_waits_for_owner_restart() {
 
 static bool test_stale_gap_requires_fresh_toggle() {
     RecorderHarness harness;
-    CoffeeShotRecorder recorder;
+    BrewCupMetrics recorder_cup{};
+    CoffeeShotRecorder recorder{recorder_cup};
     initialize(&recorder, &harness);
     recorder.qualified_cycle(200, 90.0f, 10.0f, true);
     recorder.qualified_cycle(300, 91.0f, 10.0f, true);
@@ -315,7 +319,8 @@ static bool test_stale_gap_requires_fresh_toggle() {
 
 static bool test_late_output_failure_and_pending_overflow() {
     RecorderHarness late_harness;
-    CoffeeShotRecorder late_recorder;
+    BrewCupMetrics late_recorder_cup{};
+    CoffeeShotRecorder late_recorder{late_recorder_cup};
     initialize(&late_recorder, &late_harness);
     late_recorder.qualified_cycle(200, 90.0f, 10.0f, true);
     late_recorder.qualified_cycle(300, 91.0f, 10.0f, true);
@@ -337,7 +342,8 @@ static bool test_late_output_failure_and_pending_overflow() {
     CHECK(late);
 
     RecorderHarness failure_harness;
-    CoffeeShotRecorder failure_recorder;
+    BrewCupMetrics failure_recorder_cup{};
+    CoffeeShotRecorder failure_recorder{failure_recorder_cup};
     initialize(&failure_recorder, &failure_harness);
     failure_recorder.qualified_cycle(200, 90.0f, 10.0f, true);
     failure_recorder.qualified_cycle(300, 91.0f, 10.0f, true);
@@ -355,7 +361,8 @@ static bool test_late_output_failure_and_pending_overflow() {
     CHECK((failed_sample->quality_flags & COFFEE_SHOT_QUALITY_HEAT_LOSS) != 0);
 
     RecorderHarness overflow_harness;
-    CoffeeShotRecorder overflow_recorder;
+    BrewCupMetrics overflow_recorder_cup{};
+    CoffeeShotRecorder overflow_recorder{overflow_recorder_cup};
     initialize(&overflow_recorder, &overflow_harness);
     overflow_recorder.qualified_cycle(200, 90.0f, 10.0f, true);
     for (uint64_t i = 0; i <= COFFEE_SHOT_PENDING_OBSERVATIONS; ++i)
@@ -380,7 +387,8 @@ static bool test_event_loss_keeps_live_recorder_progress() {
          case_index < sizeof(failed_types) / sizeof(failed_types[0]);
          ++case_index) {
         RecorderHarness harness;
-        CoffeeShotRecorder recorder;
+        BrewCupMetrics recorder_cup{};
+        CoffeeShotRecorder recorder{recorder_cup};
         initialize(&recorder, &harness);
         harness.fail_type = failed_types[case_index];
         harness.fail_once = 1;
@@ -417,7 +425,8 @@ static bool test_event_loss_keeps_live_recorder_progress() {
 
 static bool test_connected_scale_start_event_order() {
     RecorderHarness harness;
-    CoffeeShotRecorder recorder;
+    BrewCupMetrics recorder_cup{};
+    CoffeeShotRecorder recorder{recorder_cup};
     initialize(&recorder, &harness);
     const uint8_t address[6] = {1, 2, 3, 4, 5, 6};
 
@@ -458,7 +467,8 @@ static bool test_connected_scale_start_event_order() {
 
 static bool test_pressure_events_follow_machine_time_not_arrival_order() {
     RecorderHarness harness;
-    CoffeeShotRecorder recorder;
+    BrewCupMetrics recorder_cup{};
+    CoffeeShotRecorder recorder{recorder_cup};
     initialize(&recorder, &harness);
     recorder.qualified_cycle(210, 93.0f, 10.0f, true);
     CHECK(recorder.active());
@@ -517,7 +527,8 @@ static bool test_pressure_events_follow_machine_time_not_arrival_order() {
 
 static bool test_cleaning_discard_cancels_live_and_completed_provisional() {
     RecorderHarness live_harness;
-    CoffeeShotRecorder live_recorder;
+    BrewCupMetrics live_recorder_cup{};
+    CoffeeShotRecorder live_recorder{live_recorder_cup};
     initialize(&live_recorder, &live_harness);
     live_recorder.qualified_cycle(200, 90.0f, 10.0f, true);
     CHECK(live_harness.count == 1 &&
@@ -539,7 +550,8 @@ static bool test_cleaning_discard_cancels_live_and_completed_provisional() {
           strcmp(live_harness.events[2].start.id, "shot-2") == 0);
 
     RecorderHarness completed_harness;
-    CoffeeShotRecorder completed_recorder;
+    BrewCupMetrics completed_recorder_cup{};
+    CoffeeShotRecorder completed_recorder{completed_recorder_cup};
     initialize(&completed_recorder, &completed_harness);
     completed_recorder.qualified_cycle(200, 90.0f, 10.0f, true);
     completed_recorder.qualified_cycle(300, 90.0f, 10.0f, false);
@@ -562,7 +574,8 @@ static bool test_cleaning_discard_cancels_live_and_completed_provisional() {
 
 static bool test_scale_overflow_range_marks_both_shots() {
     RecorderHarness harness;
-    CoffeeShotRecorder recorder;
+    BrewCupMetrics recorder_cup{};
+    CoffeeShotRecorder recorder{recorder_cup};
     initialize(&recorder, &harness);
     const uint8_t address[6] = {1, 2, 3, 4, 5, 6};
     coffee_shot_scale_event_t selected = {};

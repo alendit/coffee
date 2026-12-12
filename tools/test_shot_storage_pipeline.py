@@ -147,7 +147,8 @@ static void scale(CoffeeShotRecorder *recorder, uint32_t sequence,
     recorder->advance_scale_watermark(at);
 }
 int main() {
-    CoffeeShotRecorder recorder;
+    BrewCupMetrics recorder_cup{};
+    CoffeeShotRecorder recorder{recorder_cup};
     recorder.configure(emit, nullptr, make_start, nullptr);
     coffee_shot_scale_event_t selection = {};
     selection.kind = COFFEE_SHOT_SCALE_QUALITY;
@@ -313,7 +314,8 @@ struct TelemetryState {
     const coffee_capture_record_t *capture_record;
     void (*machine_event_callback)(const uint8_t *, uint8_t, uint64_t,
                                    const coffee_capture_record_t *);
-    CoffeeShotRecorder shot_recorder;
+    BrewCupMetrics cup{};
+    CoffeeShotRecorder shot_recorder{cup};
     coffee_brew_input_t brew_input;
     coffee_cleaning_state_t cleaning;
     uint8_t gicar_buffer[36];
@@ -326,6 +328,7 @@ struct TelemetryState {
     uint64_t shot_started_us;
     uint32_t last_shot_ms;
     uint64_t native_shot_start_us;
+    char native_shot_id[COFFEE_SHOT_ID_BYTES];
     uint64_t native_shot_stop_us;
     int brew_active = -1;
     int brew_input_active = -1;
@@ -1114,10 +1117,12 @@ static uint32_t uxQueueMessagesWaiting(QueueHandle_t queue) {
     return queue == nullptr ? 0 : queue->count;
 }
 struct TelemetryState {
-    CoffeeShotRecorder shot_recorder;
+    BrewCupMetrics cup{};
+    CoffeeShotRecorder shot_recorder{cup};
     coffee_brew_input_t brew_input;
     coffee_cleaning_state_t cleaning;
     uint32_t scale_input_dropped_seen;
+    char native_shot_id[COFFEE_SHOT_ID_BYTES];
     uint64_t last_frame_us;
     uint64_t shot_recorder_last_us;
     uint64_t steam_mode_on_us;
@@ -2197,7 +2202,8 @@ struct TelemetryState {
     const coffee_capture_record_t *capture_record;
     void (*machine_event_callback)(const uint8_t *, uint8_t, uint64_t,
                                    const coffee_capture_record_t *);
-    CoffeeShotRecorder shot_recorder;
+    BrewCupMetrics cup{};
+    CoffeeShotRecorder shot_recorder{cup};
     coffee_brew_input_t brew_input;
     coffee_cleaning_state_t cleaning;
     uint8_t gicar_buffer[36];
@@ -2212,6 +2218,7 @@ struct TelemetryState {
     uint64_t shot_started_us;
     uint32_t last_shot_ms;
     uint64_t native_shot_start_us;
+    char native_shot_id[COFFEE_SHOT_ID_BYTES];
     uint64_t native_shot_stop_us;
     uint64_t steam_rearm_after_us;
     uint32_t stop_input_run_generation;
@@ -4908,7 +4915,8 @@ static bool overlap_late_loss_case() {
     queue.capacity = 16;
     s_shot_event_queue = &queue;
     StartContext start = {};
-    CoffeeShotRecorder recorder;
+    BrewCupMetrics recorder_cup{};
+    CoffeeShotRecorder recorder{recorder_cup};
     recorder.configure(recorder_emit_event, nullptr, make_start, &start);
     recorder.qualified_cycle(100, 90.0f, 10.0f, false);
     recorder.qualified_cycle(200, 90.0f, 10.0f, true);
@@ -4979,7 +4987,8 @@ static bool run_drop_case(uint32_t capacity, uint8_t failed_type,
     queue.capacity = capacity;
     s_shot_event_queue = &queue;
     StartContext start = {};
-    CoffeeShotRecorder recorder;
+    BrewCupMetrics recorder_cup{};
+    CoffeeShotRecorder recorder{recorder_cup};
     recorder.configure(recorder_emit_event, nullptr, make_start, &start);
     recorder.qualified_cycle(100, 90.0f, 10.0f, false);
     recorder.qualified_cycle(200, 91.0f, 10.0f, true);
@@ -5207,7 +5216,8 @@ static bool input_gap_quality_case() {
     queue.capacity = 16;
     s_shot_event_queue = &queue;
     StartContext start = {};
-    CoffeeShotRecorder recorder;
+    BrewCupMetrics recorder_cup{};
+    CoffeeShotRecorder recorder{recorder_cup};
     recorder.configure(recorder_emit_event, nullptr, make_start, &start);
     recorder.qualified_cycle(1000000, 90.0f, 10.0f, false);
     recorder.qualified_cycle(2000000, 91.0f, 10.0f, true);
@@ -5504,7 +5514,8 @@ static bool preinfusion_shot_detail_roundtrip_case() {
         snprintf(start.recipe_id, sizeof(start.recipe_id), "%s", recipe.id);
         start.recipe_revision = recipe.revision;
         int store_rc = SQLITE_OK;
-        CoffeeShotRecorder recorder;
+        BrewCupMetrics recorder_cup{};
+        CoffeeShotRecorder recorder{recorder_cup};
         recorder.configure(
             [](void *context, coffee_shot_event_t *event, uint32_t *loss) {
                 *loss = 0;

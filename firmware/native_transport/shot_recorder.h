@@ -7,15 +7,13 @@
 #include <string.h>
 
 #include "builtin_protocol.h"
-#include "shot_store.h"
+#include "brew_cup_metrics.hpp"
 #include "transport_core.h"
 
 #define COFFEE_SHOT_PENDING_OBSERVATIONS 32
 // Keep late FIFO observations attributable across a bounded telemetry backlog.
 #define COFFEE_SHOT_RECENT_SPANS 16
 #define COFFEE_SHOT_PENDING_SCALE_EVENTS 64
-#define COFFEE_SHOT_SCALE_PREBREW_CAPACITY 10
-#define COFFEE_SHOT_SCALE_TAIL_WINDOW_CAPACITY 32
 #define COFFEE_SHOT_THERMAL_PRE_CONTEXT_CAPACITY 32
 #define COFFEE_SHOT_THERMAL_RECOVERY_US 90000000ULL
 
@@ -33,7 +31,10 @@ int64_t coffee_shot_start_utc_for_capture(int64_t wall_utc_us,
 
 class CoffeeShotRecorder {
 public:
-    CoffeeShotRecorder();
+    explicit CoffeeShotRecorder(BrewCupMetrics &cup);
+    CoffeeShotRecorder(const CoffeeShotRecorder &) = delete;
+    CoffeeShotRecorder &operator=(const CoffeeShotRecorder &) = delete;
+    void add_history(coffee_shot_live_summary_t *summary) const;
 
     void configure(coffee_shot_emit_fn emit, void *emit_context,
                    coffee_shot_start_fn make_start, void *start_context);
@@ -70,10 +71,10 @@ public:
                          size_t discarded_shot_id_capacity);
     void acknowledge_loss(uint32_t generation);
 
-    bool active() const { return active_; }
+    bool active() const { return cup_.active_; }
     bool owns_native_lifecycle(const char *id) const {
-        return id != nullptr && *id != '\0' && (active_ ?
-            strcmp(current_start_.id, id) == 0 :
+        return id != nullptr && *id != '\0' && (cup_.active_ ?
+            strcmp(cup_.current_start_.id, id) == 0 :
             native_request_pending_ && strcmp(thermal_start_.id, id) == 0);
     }
     bool thermal_recording_active() const { return thermal_trace_active_ != 0; }
@@ -142,11 +143,6 @@ private:
     struct PendingScale {
         coffee_shot_scale_event_t event;
     };
-    struct ScalePoint {
-        uint64_t received_us;
-        int32_t filtered_weight_cg;
-        uint32_t generation;
-    };
     struct PendingPressure {
         coffee_pressure_event_t event;
     };
@@ -191,24 +187,16 @@ private:
     void process_recent_scale_sample(RecentSpan *span,
                                      const coffee_shot_scale_event_t &event);
     void emit_recent_scale_update(RecentSpan *span, uint64_t at_us);
-    void observe_prebrew_scale(const coffee_shot_scale_event_t &event);
-    bool compute_scale_baseline(uint64_t at_us);
-    void process_scale_sample(const coffee_shot_scale_event_t &event,
-                              bool tail_sample);
-    void invalidate_scale_derivation(const coffee_shot_scale_event_t &event);
     void emit_scale_update(uint64_t at_us);
     void close_scale_tail(uint64_t at_us, uint8_t reason, bool stable);
     void capture_completed_summary(uint64_t at_us);
-    void advance_scale_flow_epoch();
-    coffee_shot_scale_metrics_t scale_metrics_snapshot(
-        uint8_t tail_reason, bool has_tail_reason) const;
-    void reset_scale_policy();
     bool insert_pending_scale(const coffee_shot_scale_event_t &event);
     void flush_pending_scale(uint64_t watermark_us);
     void record_scale_device_change(const coffee_shot_scale_event_t &event,
                                     const coffee_shot_start_t &start,
                                     uint64_t *sequence);
     void remember_current(uint64_t end_us, uint8_t status);
+    void snapshot_cup(RecentSpan *span) const;
     void reset_interval(uint64_t next_start_us);
     void reset_output_parser();
     void output_failure(uint64_t at_us, uint32_t quality_flags);
@@ -224,13 +212,12 @@ private:
     void feed_output_bytes(const uint8_t *bytes, size_t length,
                            uint64_t chunk_at_us);
 
+    BrewCupMetrics &metrics_;
+    const BrewCupState &cup_;
     coffee_shot_emit_fn emit_;
     void *emit_context_;
     coffee_shot_start_fn make_start_;
     void *start_context_;
-    coffee_shot_start_t current_start_;
-    coffee_shot_preinfusion_t current_preinfusion_;
-    uint64_t current_recipe_identity_hash_;
     uint64_t current_sequence_;
     uint64_t sample_interval_start_us_;
     uint64_t last_closed_end_us_;
@@ -262,7 +249,6 @@ private:
     uint8_t thermal_pre_context_count_;
     PendingThermalClose thermal_closes_[2];
     uint8_t thermal_close_next_;
-    uint8_t active_;
     uint8_t blocked_;
     uint8_t all_heat_unknown_;
     uint32_t current_quality_flags_;
@@ -276,63 +262,13 @@ private:
     uint8_t pending_pressure_count_;
     uint32_t pending_pressure_high_water_;
     uint32_t pending_pressure_dropped_;
-    uint8_t selected_scale_address_type_;
-    uint8_t selected_scale_address_[6];
-    uint8_t selected_scale_device_known_;
-    uint8_t scale_stream_ready_;
-    uint8_t scale_address_type_;
-    uint8_t scale_address_[6];
-    uint8_t scale_device_known_;
-    uint8_t current_scale_eligible_;
-    uint8_t scale_device_changed_;
-    uint8_t scale_sample_seen_;
-    uint64_t scale_device_change_us_;
-    uint32_t scale_generation_;
-    uint32_t previous_scale_generation_;
-    uint8_t scale_generation_known_;
-    uint64_t scale_generation_change_us_;
     uint32_t pending_scale_high_water_;
     uint32_t pending_scale_dropped_;
     uint32_t pending_scale_unreported_;
     uint64_t pending_scale_drop_first_us_;
     uint64_t pending_scale_drop_last_us_;
     uint64_t last_machine_event_us_;
-    ScalePoint prebrew_[COFFEE_SHOT_SCALE_PREBREW_CAPACITY];
-    uint8_t prebrew_count_;
-    uint8_t prebrew_invalidated_;
-    ScalePoint tail_window_[COFFEE_SHOT_SCALE_TAIL_WINDOW_CAPACITY];
-    uint8_t tail_window_count_;
-    uint8_t tail_window_next_;
-    uint8_t scale_baseline_valid_;
-    uint8_t scale_onset_prefix_valid_;
-    uint8_t scale_onset_confirmed_;
-    uint8_t scale_complete_;
-    uint8_t scale_seen_without_baseline_;
-    uint8_t tail_active_;
     uint8_t current_persistence_frozen_;
-    uint8_t tail_reason_;
-    uint8_t onset_candidate_count_;
-    uint8_t scale_last_generation_known_;
-    uint32_t scale_quality_flags_;
-    uint32_t shot_start_tare_id_ = 0;
-    uint32_t scale_last_generation_;
-    uint32_t scale_last_sequence_;
-    uint64_t onset_candidate_start_us_;
-    uint64_t onset_candidate_last_us_;
-    uint64_t scale_last_sample_us_;
-    int32_t scale_last_filtered_weight_cg_;
-    int32_t scale_last_reported_flow_cg_s_;
-    uint32_t scale_flow_epoch_;
-    uint32_t scale_last_flow_epoch_;
-    uint32_t scale_shot_epoch_;
-    uint32_t scale_cup_onset_epoch_;
-    uint8_t scale_last_reported_flow_valid_;
-    uint64_t last_selected_scale_us_;
-    uint8_t last_selected_scale_address_type_;
-    uint8_t last_selected_scale_address_[6];
-    uint64_t machine_end_us_;
-    uint64_t tail_deadline_us_;
-    coffee_shot_scale_metrics_t scale_metrics_;
     coffee_shot_review_stats_t review_stats_;
     coffee_shot_completed_summary_t completed_summary_;
     uint32_t completed_sequence_;

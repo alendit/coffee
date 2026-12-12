@@ -8301,7 +8301,7 @@ int main() {
         cleaning_start = source.index(
             "void telemetry_enter_cleaning(TelemetryState *state, uint64_t at) {")
         cleaning_end = source.index(
-            "\nvoid telemetry_gicar_egress_gap(", cleaning_start)
+            "\nbool telemetry_observe_gicar_egress(", cleaning_start)
         cleaning_code = source[cleaning_start:cleaning_end]
         request_start = uart_source.index("static void request_workers_stop(void) {")
         request_end = uart_source.index("\nstatic void mark_worker_fault(", request_start)
@@ -8340,6 +8340,8 @@ BrewObservationOwner s_brew_observations = {};
 coffee_pressure_status_t s_pressure_status = {};
 coffee_shot_recipe_t s_live_recipe = {};
 coffee_shot_recipe_t s_selected_recipe = {};
+coffee_brew_request_snapshot_t s_native_request_snapshot = {};
+float s_request_profile_yield_g = 0.0f;
 float s_live_profile_yield_g = 0.0f;
 float s_selected_profile_yield_g = 0.0f;
 bool s_live_recipe_valid = false;
@@ -8456,7 +8458,15 @@ static void feed_scale(CoffeeShotRecorder *recorder, uint8_t kind,
     recorder->advance_scale_watermark(at_us);
 }
 ''' + publisher_code + r'''
+#include "brew_time_priority.hpp"
+#include "brew_output_stop_decision.h"
+#include "test_native_gap.inc.hpp"
 int main() {
+    native_gap_cases();
+    s_brew_observations = {};
+    s_native_request_snapshot = {};
+    s_request_profile_yield_g = 0;
+    brew_timer_event_count = 0;
     static_assert(sizeof(coffee_stop_input_snapshot_t) == 632,
                   "stop observation matches the current host ABI layout");
     static_assert(sizeof(coffee_stop_input_cache_t) < 1024,
@@ -8658,6 +8668,8 @@ int main() {
                              built_timer.stdout + built_timer.stderr)
             built = subprocess.run([compiler, "-std=c++11", "-Wall", "-Wextra",
                                     "-Werror", "-I", str(CORE_DIR), str(path),
+                                    "-I", str(ROOT / "tools/native_transport"),
+                                    str(CORE_DIR / "brew_output_stop_decision.cpp"),
                                     str(CORE_DIR / "shot_recorder.cpp"),
                                     str(timer_object),
                                     "-o", str(binary)], text=True,

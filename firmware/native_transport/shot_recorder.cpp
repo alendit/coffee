@@ -94,6 +94,9 @@ int64_t coffee_shot_start_utc_for_capture(int64_t wall_utc_us,
     return wall_utc_us - static_cast<int64_t>(elapsed_us);
 }
 
+#include "brew_cup_metrics.inc.hpp"
+#include "brew_cup_routing.inc.hpp"
+
 #include "shot_recorder_native_lifecycle.inc.hpp"
 
 #include "shot_recorder_thermal_trace.inc.hpp"

@@ -64,16 +64,25 @@ void telemetry_gicar_egress_gap(TelemetryState *state, uint64_t at) {
     const uint64_t gap_at = at < state->shot_recorder_last_us ?
         state->shot_recorder_last_us : at;
     if (!state->gicar_egress_gap_active) {
-        ++state->brew_input.telemetry_gap_generation;
-        state->shot_recorder.stale_machine(gap_at);
-        state->shot_recorder.native_close_thermal_recovery(gap_at,
-            COFFEE_SHOT_THERMAL_CLOSE_POWER_OR_TELEMETRY);
+        if (state->native_shot_timer_owned) {
+            // A missing forwarded frame says nothing about the incoming
+            // machine signals. Only the brew owner can end this shot.
+            state->shot_recorder.transport_gap(gap_at,
+                COFFEE_SHOT_QUALITY_TELEMETRY_GAP);
+        } else {
+            ++state->brew_input.telemetry_gap_generation;
+            state->shot_recorder.stale_machine(gap_at);
+            state->shot_recorder.native_close_thermal_recovery(gap_at,
+                COFFEE_SHOT_THERMAL_CLOSE_POWER_OR_TELEMETRY);
+        }
         state->gicar_egress_gap_active = true;
     }
     state->gicar_egress.reset();
-    telemetry_reset_native_shot_timer(state);
-    state->brew_active = -1;
-    telemetry_reset_cleaning_edges(state);
+    if (!state->native_shot_timer_owned) {
+        telemetry_reset_native_shot_timer(state);
+        state->brew_active = -1;
+        telemetry_reset_cleaning_edges(state);
+    }
     if (gap_at > state->shot_recorder_last_us)
         state->shot_recorder_last_us = gap_at;
 }

@@ -218,10 +218,12 @@ void telemetry_publish_shot_timer(TelemetryState *state,
     if (state->cleaning.active) {
         snapshot->timer_state = COFFEE_MACHINE_TIMER_CLEANING;
     } else if (snapshot->sample_age_ms <= kFreshMs && state->powered) {
-        if (state->shot_started_us != 0 && now >= state->shot_started_us) {
+        const uint64_t start_us = state->native_shot_timer_owned ?
+            state->native_shot_start_us : state->shot_started_us;
+        if (start_us != 0 && now >= start_us) {
             snapshot->timer_state = COFFEE_MACHINE_TIMER_SHOT;
             snapshot->timer_seconds = static_cast<uint32_t>(
-                (now - state->shot_started_us) / 1000000ULL);
+                (now - start_us) / 1000000ULL);
         } else if (state->last_shot_ms != 0) {
             snapshot->timer_state = COFFEE_MACHINE_TIMER_LAST_SHOT;
             snapshot->timer_seconds = state->last_shot_ms / 1000U;

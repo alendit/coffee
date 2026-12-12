@@ -618,7 +618,8 @@ static int test_native_owner_lifecycle_store() {
     CHECK(coffee_shot_store_recipe_select(&store, recipe.id, 1,
         &bridge.selected) == SQLITE_OK &&
         bridge.selected.pressurized_bloom_duration_s == 0.5f);
-    CoffeeShotRecorder recorder;
+    BrewCupMetrics recorder_cup{};
+    CoffeeShotRecorder recorder{recorder_cup};
     recorder.configure(recorder_enqueue, &bridge, recorder_start, &bridge);
     printf("THERMAL_RESOURCE sizeof_sample=%zu sizeof_event=%zu "
            "baseline_event_bytes=712 event_queue_bytes=%zu "
@@ -1251,7 +1252,8 @@ static int test_stable_scale_policy_and_machine_end() {
     CHECK(coffee_shot_store_recipe_select(&store, recipe.id, 1,
         &bridge.selected) == SQLITE_OK);
 
-    CoffeeShotRecorder recorder;
+    BrewCupMetrics recorder_cup{};
+    CoffeeShotRecorder recorder{recorder_cup};
     recorder.configure(recorder_enqueue, &bridge, recorder_start, &bridge);
     const uint64_t start_us = 10000000;
     recorder.qualified_cycle(start_us - 2000000, 92.0f, 0.0f, false);
@@ -2050,7 +2052,8 @@ int main() {
     CHECK(coffee_shot_store_recipe_select(&store, input.id, 1,
         &bridge.selected) == SQLITE_OK);
 
-    CoffeeShotRecorder recorder;
+    BrewCupMetrics recorder_cup{};
+    CoffeeShotRecorder recorder{recorder_cup};
     recorder.configure(recorder_enqueue, &bridge, recorder_start, &bridge);
     const uint64_t shot_one_end_us = 5000600;
     const uint64_t shot_two_start_us = shot_one_end_us + 210;

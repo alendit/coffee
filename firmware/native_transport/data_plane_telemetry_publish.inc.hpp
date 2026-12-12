@@ -47,7 +47,8 @@ void publish_machine_snapshot(TelemetryState *state, uint64_t now,
     brew_input.steam_mode = state->steam_mode ? 1U : 0U;
     brew_input.timer_state = snapshot.timer_state;
     brew_input.timer_known = snapshot.sample_age_ms <= kFreshMs &&
-        (state->brew_active >= 0 || state->brew_input_active >= 0 ||
+        (state->native_shot_timer_owned ||
+         state->brew_active >= 0 || state->brew_input_active >= 0 ||
          state->cleaning.active) ? 1U : 0U;
     portENTER_CRITICAL(&s_lock);
     snapshot.shot_history_revision = s_snapshot.shot_history_revision;

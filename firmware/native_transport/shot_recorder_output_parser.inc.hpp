@@ -8,7 +8,7 @@ bool CoffeeShotRecorder::parse_output_frame(const uint8_t *frame,
                                       frame,
                                       COFFEE_BUILTIN_FRAME_LCC_COMMAND_LENGTH))
         return false;
-    if (active_ && at_us >= current_start_.start_monotonic_us) {
+    if (cup_.active_ && at_us >= cup_.current_start_.start_monotonic_us) {
         if (at_us <= last_closed_end_us_ ||
             (at_us < sample_interval_start_us_ && at_us > last_closed_end_us_)) {
             route_late_quality(at_us,

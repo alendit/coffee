@@ -4,7 +4,8 @@ struct TelemetryState {
     const coffee_capture_record_t *capture_record = nullptr;
     void (*machine_event_callback)(const uint8_t *, uint8_t, uint64_t,
                                    const coffee_capture_record_t *) = nullptr;
-    CoffeeShotRecorder shot_recorder;
+    BrewCupMetrics cup{};
+    CoffeeShotRecorder shot_recorder{cup};
     coffee_brew_status_t thermal_brew_status = {};
     coffee_pump_flow_controller_t thermal_flow = {};
     uint64_t thermal_last_sample_us = 0;
@@ -24,6 +25,7 @@ struct TelemetryState {
     uint64_t shot_started_us = 0;
     uint32_t last_shot_ms = 0;
     uint64_t native_shot_start_us = 0;
+    char native_shot_id[COFFEE_SHOT_ID_BYTES] = {};
     uint64_t native_shot_stop_us = 0;
     int brew_active = -1;
     int brew_input_active = -1;

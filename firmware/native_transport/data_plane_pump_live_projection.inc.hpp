@@ -7,14 +7,15 @@ __attribute__((noinline))
 void publish_shot_live_status(TelemetryState *state) {
     if (state == nullptr) return;
     coffee_shot_live_summary_t shot_live = {};
-    state->shot_recorder.live_summary(&shot_live);
+    state->cup.live_summary(&shot_live);
+    state->shot_recorder.add_history(&shot_live);
     if (state->cleaning.active &&
         state->cleaning.preserve_previous_tail &&
         shot_live.phase != COFFEE_SHOT_LIVE_TAIL)
         state->cleaning.preserve_previous_tail = 0;
 
     coffee_shot_stop_scale_sample_t scale_sample = {};
-    state->shot_recorder.stop_input_scale_sample(&scale_sample);
+    state->cup.stop_input_scale_sample(&scale_sample);
     const uint64_t captured_us = now_us();
     const bool machine_stop_observed =
         telemetry_machine_stop_observed(state, &shot_live);
@@ -53,7 +54,16 @@ void publish_shot_live_status(TelemetryState *state) {
             !state->brew_input.original_pump &&
             !state->brew_input.original_valve;
     }
-    if (s_live_recipe_valid && shot_live.phase != COFFEE_SHOT_LIVE_IDLE) {
+    if (state->native_shot_timer_owned) {
+        const auto &request = s_native_request_snapshot;
+        if (request.valid && request.execution_start_us == shot_live.start_monotonic_us &&
+            strcmp(request.shot_id, shot_live.shot_id) == 0) {
+            const bool stages = request.profile_kind == COFFEE_RECIPE_STAGES;
+            target_output_g = stages ? s_request_profile_yield_g : request.target_output_g;
+            target_valid = isfinite(target_output_g) && target_output_g > 0.0f;
+            profile_yield_requested = stages && target_valid;
+        }
+    } else if (s_live_recipe_valid && shot_live.phase != COFFEE_SHOT_LIVE_IDLE) {
         target_output_g = s_live_recipe.profile_kind == COFFEE_RECIPE_STAGES ?
             s_live_profile_yield_g : s_live_recipe.target_output_g;
         target_valid = !s_live_recipe.is_unspecified &&
@@ -85,8 +95,9 @@ void publish_shot_live_status(TelemetryState *state) {
          recorded.failure_reason != shot_live.preinfusion.failure_reason ||
          recorded.stop_request_failed !=
              shot_live.preinfusion.stop_request_failed)) {
-        state->shot_recorder.preinfusion_update(recorded);
-        state->shot_recorder.live_summary(&shot_live);
+        state->cup.preinfusion_update(recorded);
+        state->cup.live_summary(&shot_live);
+        state->shot_recorder.add_history(&shot_live);
     }
 
     coffee_stop_input_snapshot_t prepared = {};

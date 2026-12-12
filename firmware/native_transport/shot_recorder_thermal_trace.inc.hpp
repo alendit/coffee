@@ -1,7 +1,7 @@
 bool CoffeeShotRecorder::thermal_cup_onset(uint64_t *at_us) const {
-    if (!thermal_trace_active_ || !scale_metrics_.has_cup_onset ||
-        scale_metrics_.cup_onset_us == 0) return false;
-    if (at_us != nullptr) *at_us = scale_metrics_.cup_onset_us;
+    if (!thermal_trace_active_ || !cup_.scale_metrics_.has_cup_onset ||
+        cup_.scale_metrics_.cup_onset_us == 0) return false;
+    if (at_us != nullptr) *at_us = cup_.scale_metrics_.cup_onset_us;
     return true;
 }
 
@@ -34,7 +34,7 @@ bool CoffeeShotRecorder::emit_thermal(
 
 void CoffeeShotRecorder::emit_thermal_pre_context(uint64_t at_us) {
     if (!owner_managed_ || at_us == 0) return;
-    if (thermal_start_.id[0] == '\0') thermal_start_ = current_start_;
+    if (thermal_start_.id[0] == '\0') thermal_start_ = cup_.current_start_;
     thermal_trace_index_ = 0;
     thermal_lost_ = 0;
     thermal_trace_active_ = 1;
@@ -129,10 +129,10 @@ void CoffeeShotRecorder::thermal_observation(
                     COFFEE_SHOT_THERMAL_PRE_CONTEXT_CAPACITY);
         }
     }
-    if (thermal_trace_active_ && active_) {
+    if (thermal_trace_active_ && cup_.active_) {
         coffee_shot_thermal_sample_t sample = observation.sample;
         sample.phase = COFFEE_SHOT_THERMAL_EXTRACTION;
-        (void)emit_thermal(current_start_, observation.at_us, sample);
+        (void)emit_thermal(cup_.current_start_, observation.at_us, sample);
     } else if (thermal_loading_active_) {
         coffee_shot_thermal_sample_t sample = observation.sample;
         sample.phase = COFFEE_SHOT_THERMAL_LOADING;
