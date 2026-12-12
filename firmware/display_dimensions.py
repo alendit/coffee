@@ -73,7 +73,12 @@ def configure_from_touch(value):
 def history_navigation(width=None):
     width = WIDTH if width is None else width
     return {"up_x": width - 96, "down_x": width - 14,
-            "y": 137, "hit_radius": 14}
+            "y": (240 if width == LANDSCAPE_WIDTH else 320) - 16, "hit_radius": 14}
+
+
+def review_stage_strip():
+    """Same plot margins and stage center as coffee_display_shot_layout."""
+    return 52, WIDTH - 64, 90 if WIDTH > HEIGHT else 100
 
 
 def settings_layout():

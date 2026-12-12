@@ -575,6 +575,7 @@ static mp_obj_t coffee_uart_display_context(mp_obj_t object) {
     mp_obj_t view = coffee_display_member(object, "view");
     context.view = coffee_display_ui_name_is(view, "statistics") ? COFFEE_DISPLAY_STATISTICS :
         coffee_display_ui_name_is(view, "brew") ? COFFEE_DISPLAY_BREW :
+        coffee_display_ui_name_is(view, "result") ? COFFEE_DISPLAY_RESULT :
         coffee_display_ui_name_is(view, "recipes") ? COFFEE_DISPLAY_RECIPES :
         coffee_display_ui_name_is(view, "history") ? COFFEE_DISPLAY_HISTORY :
         coffee_display_ui_name_is(view, "plan") ? COFFEE_DISPLAY_PLAN : COFFEE_DISPLAY_READY;
@@ -667,6 +668,8 @@ static mp_obj_t coffee_uart_display_context(mp_obj_t object) {
     mp_obj_t reason = coffee_display_member(object, "review_stop");
     if (reason != mp_const_none)
         coffee_display_ui_text(reason, context.review_stop, sizeof(context.review_stop));
+    mp_obj_t selected = coffee_display_member(object, "inspected_stage");
+    if (selected != mp_const_none) context.inspected_stage_plus_one = mp_obj_get_int(selected) + 1;
     mp_obj_t starts = coffee_display_member(object, "stage_start_ms");
     if (starts != mp_const_none) {
         size_t count;
@@ -677,8 +680,6 @@ static mp_obj_t coffee_uart_display_context(mp_obj_t object) {
             mp_raise_ValueError(MP_ERROR_TEXT("invalid stage count"));
         context.stage_entries = count;
         context.stage_count = stages;
-        mp_obj_t selected = coffee_display_member(object, "inspected_stage");
-        if (selected != mp_const_none) context.inspected_stage_plus_one = mp_obj_get_int(selected) + 1;
         for (size_t i = 0; i < count; ++i)
             context.stage_start_ms[i] = mp_obj_get_int(entries[i]);
         context.stage_end_ms = mp_obj_get_int(coffee_display_member(object, "stage_end_ms"));

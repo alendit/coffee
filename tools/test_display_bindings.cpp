@@ -105,6 +105,31 @@ int main(void) {
     display_resolve_command(shot_label, frame);
     assert(strcmp(shot_label.payload.text, "SHOT 5.0s") == 0);
 
+    // Time priority can have a stage goal distinct from recipe yield
+    // and from the sequencer's changing cup-flow setpoint.
+    auto shot_frame = frame;
+    shot_frame.value[COFFEE_DISPLAY_FIELD_staged] = 1;
+    shot_frame.value[COFFEE_DISPLAY_FIELD_profile_pump] = COFFEE_PROFILE_PUMP_TIME;
+    shot_frame.value[COFFEE_DISPLAY_FIELD_output] = 36;
+    shot_frame.value[COFFEE_DISPLAY_FIELD_profile_target] = 1.2;
+    shot_frame.value[COFFEE_DISPLAY_FIELD_profile_goal_g] = 12;
+    shot_frame.value[COFFEE_DISPLAY_FIELD_bluetooth] = 1;
+    shot_frame.value[COFFEE_DISPLAY_FIELD_yield_g] = 4.5;
+    auto reading = [&](unsigned field) {
+        auto command = text_binding(field, "%s", "--");
+        display_resolve_command(command, shot_frame);
+        return command;
+    };
+    assert(!strcmp(reading(COFFEE_DISPLAY_FIELD_shot_target).payload.text, "Target 12.0 g"));
+    assert(!strcmp(reading(COFFEE_DISPLAY_FIELD_objective_reading).payload.text, "4.5 g"));
+    shot_frame.value[COFFEE_DISPLAY_FIELD_bluetooth] = 0;
+    assert(!strcmp(reading(COFFEE_DISPLAY_FIELD_objective_reading).payload.text, "--"));
+    assert(!strcmp(reading(COFFEE_DISPLAY_FIELD_shot_secondary).payload.text, "Scale off"));
+    shot_frame.value[COFFEE_DISPLAY_FIELD_override] = 1;
+    assert(!strcmp(reading(COFFEE_DISPLAY_FIELD_shot_warning).payload.text, "Override on"));
+    shot_frame.value[COFFEE_DISPLAY_FIELD_pressure_fault] = 1;
+    assert(!strcmp(reading(COFFEE_DISPLAY_FIELD_shot_warning).payload.text, "Pressure fault"));
+
     frame.value[COFFEE_DISPLAY_FIELD_steam_override] = 1.0;
     frame.value[COFFEE_DISPLAY_FIELD_steam_active] = 1.0;
     frame.value[COFFEE_DISPLAY_FIELD_steam_target] = 140.0;

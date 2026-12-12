@@ -320,6 +320,7 @@ static void check_time(const coffee_profile_program_t &compiled) {
     reading = scale_returns.step(2000000, 2000);
     assert(reading.status.profile_stage == 1 &&
            fabsf(reading.status.profile_target - 1.2f) < 0.01f);
+    assert(reading.status.profile_goal_g == 12.0f);
     scale_returns.cup_output(3.0f, 3000000);
     reading = scale_returns.step(3000000, 2000);
     assert(fabsf(reading.status.profile_target - 1.0f) < 0.01f);

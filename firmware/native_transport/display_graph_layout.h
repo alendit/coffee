@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "display_geometry.h"
 
@@ -20,6 +21,22 @@ typedef struct {
     int footer_y;
     bool pressure_axis;
 } coffee_display_graph_layout_t;
+
+/* Review tap coordinates in display_dimensions.review_stage_strip follow
+ * the same margins. The review lanes share one time axis and stage strip. */
+static inline coffee_display_graph_layout_t coffee_display_shot_layout(
+    int width, int height, bool review) {
+    const bool landscape = width > height;
+    coffee_display_graph_layout_t layout;
+    memset(&layout, 0, sizeof(layout));
+    layout.left = 52;
+    layout.width = width - layout.left - 12;
+    layout.top = review ? (landscape ? 104 : 114) : (landscape ? 98 : 136);
+    layout.height = height - 52 - layout.top;
+    layout.time_axis_y = height - 47;
+    layout.footer_y = review ? (landscape ? 86 : 96) : 31;
+    return layout;
+}
 
 static inline bool coffee_display_graph_layout_for_canvas(
     uint16_t width, uint16_t height,

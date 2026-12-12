@@ -535,7 +535,7 @@ typedef struct {
     uint8_t profile_path_unavailable;
     uint8_t profile_pump_on;
     float profile_target, profile_temperature_c, profile_water_ml;
-    float profile_fraction, profile_inlet_ml_s;
+    float profile_fraction, profile_inlet_ml_s, profile_goal_g;
 } coffee_brew_pump_decision_status_t;
 
 typedef struct {

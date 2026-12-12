@@ -123,6 +123,9 @@ static void calculate_staged_shot(BrewPumpDecisionScratch *state,
     status.profile_stage = decision.stage;
     status.profile_pump = stage.pump;
     status.profile_target = decision.target;
+    // Time priority commands cup flow. Its yield goal belongs to this
+    // stage and can differ from the recipe's overall output setting.
+    status.profile_goal_g = stage.pump == COFFEE_PROFILE_PUMP_TIME ? stage.end : NAN;
     status.profile_fraction = NAN;
     status.profile_inlet_ml_s = observation.water_ml_s;
     if (stage.pump != COFFEE_PROFILE_PUMP_TIME && stage.curve != COFFEE_PROFILE_CURVE_HOLD &&

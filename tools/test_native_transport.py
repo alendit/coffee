@@ -6485,7 +6485,7 @@ public:
         calls.push_back({2, x, y, x, y, radius, color, 0, {0}});
     }
     void setFont(const TestFont *font) { current_font = font->value; }
-    int textWidth(const char *text) const { assert(current_font == 0); return std::strlen(text) * 6; }
+    int textWidth(const char *text) const { return std::strlen(text) * 6; }
     void setTextColor(uint16_t foreground, uint16_t) {
         text_color = foreground;
     }
@@ -6589,58 +6589,68 @@ int main() {
     const uint16_t colors[] = {kTaskGraphTemperatureColor,
         kTaskGraphHeatColor, kTaskGraphPumpColor, kTaskGraphFlowColor,
         kTaskGraphPressureColor};
-    // Scalar live phase bands precede the traces on the planned time axis.
+    // The shot strip and both review lanes use observed time. A hard-coded
+    // nominal graph span used to disagree with the history touch positions.
     for (bool landscape : {false, true}) {
-        M5Canvas phases(landscape ? 320 : 240, landscape ? 240 : 320);
+        const int width = landscape ? 320 : 240, height = landscape ? 240 : 320;
+        M5Canvas phases(width, height);
         coffee_display_frame_t frame = {};
-        frame.view = COFFEE_DISPLAY_BREW;
+        frame.view = COFFEE_DISPLAY_HISTORY;
         frame.graph = graph;
-        frame.graph_mask = 31;
         frame.span_ms = 40000;
         frame.observed_ms = 29300;
-        frame.bloom_start_ms = 14000; frame.bloom_end_ms = 15500;
-        frame.value[COFFEE_DISPLAY_FIELD_recipe_temperature] = 94;
+        frame.pump_start_ms = 12300;
         frame.value[COFFEE_DISPLAY_FIELD_preheat_time] = 12.3;
         frame.value[COFFEE_DISPLAY_FIELD_preinfusion_time] = 3.2;
         frame.value[COFFEE_DISPLAY_FIELD_brewing_time] = 12.3;
         frame.value[COFFEE_DISPLAY_FIELD_finishing_time] = 1.5;
         display_live_graph(phases, frame);
-        const int left = landscape ? 48 : 40, width = landscape ? 224 : 148;
-        const int boundaries[] = {left, left + (landscape ? 69 : 46),
-            left + (landscape ? 87 : 57), left + (landscape ? 156 : 103),
-            left + (landscape ? 164 : 108)};
+        const auto layout = coffee_display_shot_layout(width, height, true);
+        const int boundaries[] = {0, 12300, 15500, 27800, 29300};
         for (unsigned i = 0; i < 4; ++i) {
-            assert(phases.calls[i].kind == 5);
-            assert(phases.calls[i].x1 == boundaries[i]);
-            assert(phases.calls[i].x2 == boundaries[i + 1]);
-            assert(phases.calls[i].x2 <= left + width);
-            if (i) assert(phases.calls[i].color != phases.calls[i - 1].color);
+            const DrawCall &band = phases.calls[i * 2], &strip = phases.calls[i * 2 + 1];
+            assert(band.kind == 5 && strip.kind == 5 && strip.y1 == layout.footer_y);
+            assert(band.x1 == layout.left + (boundaries[i] * layout.width + 14650) / 29300);
+            assert(band.x2 == layout.left + (boundaries[i + 1] * layout.width + 14650) / 29300);
+            assert(strip.x1 == band.x1 && strip.x2 <= band.x2);
+            if (i) assert(band.color != phases.calls[(i - 1) * 2].color);
         }
-        for (auto color : colors) assert(has_color(phases, color));
-        assert(!has_color(phases, kTaskGraphBloomColor));
-        unsigned labels = 0;
-        std::vector<int> label_rows;
-        for (const auto &call : phases.calls) {
-            if (call.kind != 3 || call.y1 < (landscape ? 231 : 290)) continue;
-            assert(call.x1 >= (landscape ? 6 : 8) &&
-                   call.x1 + (int)std::strlen(call.text) * 6 <= phases.width() - 8);
-            assert(call.y1 + 8 <= phases.height());
-            const char *expected_preheat = "preheat 12.3s";
-            const char *expected_preinfusion = landscape ? "preinf 3.2s" : "preinfusion 3.2s";
-            const char *expected_brewing = landscape ? "brew 12.3s" : "brewing 12.3s";
-            if (!strcmp(call.text, expected_preheat) ||
-                !strcmp(call.text, expected_preinfusion) ||
-                !strcmp(call.text, expected_brewing) ||
-                !strcmp(call.text, "finishing 1.5s")) {
-                ++labels;
-                label_rows.push_back(call.y1);
-            }
-        }
-        assert(labels == 4);
-        if (!landscape) {
-            bool wrapped = false;
-            for (int row : label_rows) wrapped = wrapped || row != label_rows[0];
-            assert(wrapped);
+        assert_canvas_bounds(phases);
+        frame.stage_count = 16;
+        frame.stage_entries = 3;
+        frame.stage_start_ms[1] = 2;
+        frame.stage_start_ms[2] = 7500;
+        frame.stage_end_ms = 15800;
+        frame.inspected_stage_plus_one = 3;
+        M5Canvas staged(width, height);
+        display_live_graph(staged, frame);
+        // Check the final pixels. A nonempty rectangle can still disappear
+        // when a neighbouring stage rounds to the very same start pixel.
+        auto strip_color = [&](int x) {
+            uint16_t color = 0;
+            for (const auto &call : staged.calls)
+                if (call.kind == 5 && call.y1 == layout.footer_y &&
+                    x >= call.x1 && x < call.x2) color = call.color;
+            return color;
+        };
+        int first = layout.left + (12300 * layout.width + 14650) / 29300;
+        assert(strip_color(first) && strip_color(first) != strip_color(first + 1));
+        int selected = layout.left + (19800 * layout.width + 14650) / 29300;
+        assert(strip_color(selected) && strip_color(selected) != strip_color(first + 1));
+        assert(!strip_color(layout.left + layout.width - 1));
+        assert_canvas_bounds(staged);
+        frame.view = COFFEE_DISPLAY_BREW;
+        frame.value[COFFEE_DISPLAY_FIELD_finishing_time] = NAN;
+        frame.value[COFFEE_DISPLAY_FIELD_stage_fraction] = .15;
+        for (int pump = 0; pump <= COFFEE_PROFILE_PUMP_TIME; ++pump) {
+            frame.value[COFFEE_DISPLAY_FIELD_profile_pump] = pump;
+            M5Canvas live(width, height);
+            display_live_graph(live, frame);
+            unsigned segments = 0;
+            for (const auto &call : live.calls)
+                if (call.kind == 5 && call.y1 == 31) ++segments;
+            assert(segments == 17); // 16 stages plus the measured fraction
+            assert_canvas_bounds(live);
         }
     }
     for (uint8_t mask = 0; mask <= 31; ++mask) {

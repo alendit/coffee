@@ -985,6 +985,68 @@ class TaskViewTests(unittest.TestCase):
         self.assertEqual(status["stage_start_ms"], [0, 2599, 15199])
         self.assertEqual(status["active_stage"]["fraction"], .1451)
         self.assertEqual(self.transport.contexts[-1]["stage_names"][2], "Ramp")
+        self.transport.model.update(view="result", stage_start_ms=[0, 2599, 15199, 25399],
+                                    trace_observed_span_s=55.755, pump_start_s=4.605)
+        self.transport.model["values"]["total_time"] = 48.4
+        self.view.step()
+        from firmware import display_dimensions
+        for rotation in (0, 1):
+            display_dimensions.configure(rotation)
+            left, span, center = display_dimensions.review_stage_strip()
+            tap = {"x": left + round(span * (4.605 + 16.65) / 55.755), "y": center}
+            self.view.handle_touch(tap)
+            context = self.transport.contexts[-1]
+            self.assertEqual(context["inspected_stage"], 2)
+            self.assertEqual(context["timestamp"], "Ramp 10.2 s")
+            self.assertEqual(context["stage_end_ms"], 48400)
+            self.view.handle_touch(tap)
+            self.assertNotIn("inspected_stage", self.transport.contexts[-1])
+
+    def test_strip_inspection_handles_a_two_ms_marker_and_partial_history(self):
+        from firmware import display_dimensions
+        self.view.step()
+        self.view.action("right")
+        self.transport.finish(self.transport.issued[-1][2], {"offset": 0, "total_count": 1,
+            "items": [{"id": "stopped"}]})
+        self.view.step()
+        recipe = dict(self.transport.selected, revision=2, profile_kind="stages", stage_count=4)
+        self.transport.selected = dict(recipe, revision=3)
+        self.transport.finish(self.transport.issued[-1][2], {"id": "stopped", "recipe": recipe,
+            "start_monotonic_us": 1000000, "end_monotonic_us": 21000000,
+            "status": "interrupted", "last_weight_delta_cg": 132,
+            "stage_trace": [
+                {"elapsed_ms": 0, "stage": 0, "reason": "entered"},
+                {"elapsed_ms": 1, "stage": 0, "reason": "pump_on"},
+                {"elapsed_ms": 2, "stage": 0, "reason": "stage_exit", "action": 1},
+                {"elapsed_ms": 9500, "stage": 1, "reason": "stage_exit", "action": 1}]})
+        self.view.step()
+        for kind in ("shot_samples", "shot_scale_events", "shot_pressure_events"):
+            self.assertEqual(self.transport.issued[-1][0], kind)
+            self.transport.finish(self.transport.issued[-1][2],
+                                  {"offset": 0, "next_offset": 0, "items": [], "eof": True})
+            self.view.step()
+        operation, args, job = self.transport.issued[-1]
+        self.assertEqual((operation, args), ("recipe_detail", (recipe["id"], 2)))
+        self.transport.finish(job, dict(recipe, profile={"definition": {
+            "stages": [{"name": "Fill"}, {"name": "Fill"}, {}, {"name": "Skipped"}]}}))
+        self.view.step()
+        for rotation in (0, 1):
+            display_dimensions.configure(rotation)
+            left, span, center = display_dimensions.review_stage_strip()
+            self.view.handle_touch({"x": left, "y": center})
+            context = self.transport.contexts[-1]
+            self.assertEqual(context["stage_start_ms"], [0, 2, 9500])
+            self.assertEqual(context["stage_end_ms"], 9500)
+            self.assertEqual(context["timestamp"], "Fill 0.002 s")
+            self.assertEqual(context["review_stop"], "Partial / Interrupted")
+            self.assertEqual(context["values"]["yield_g"], 1.32)
+            self.view.handle_touch({"x": left + span - 1, "y": center})
+            self.assertNotIn("inspected_stage", self.transport.contexts[-1])
+            self.view.handle_touch({"x": left + 1, "y": 10})
+            self.assertEqual(self.transport.contexts[-1]["values"]["review_details"], 1)
+            self.view.handle_touch({"x": left + 1, "y": 10})
+        self.view.handle_touch({"gesture": "left"})
+        self.assertEqual(self.view.snapshot()["view"], "ready")
 
     def test_history_queries_preserve_recorded_values_and_publish_native_context(self):
         self.view.step()
@@ -1199,6 +1261,12 @@ class TaskViewTests(unittest.TestCase):
             "absent recovery sensor readings remain unobserved")
         self.assertEqual(context["trace"][0:4], bytes((254, 255, 254, 254)),
             "history leaves unrecorded preheat samples empty")
+        from firmware import display_dimensions
+        left, span, center = display_dimensions.review_stage_strip()
+        for at, caption in ((1, "Preheat 12.3 s"), (13, "Preinfusion 3.2 s"),
+                            (20, "Brewing 12.3 s"), (30, "Finishing 5.5 s")):
+            self.view.handle_touch({"x": left + round(span * at / 33.3), "y": center})
+            self.assertEqual(self.transport.contexts[-1]["timestamp"], caption)
 
     def test_history_arrows_select_the_shot_at_the_drawn_positions(self):
         from firmware import display_dimensions

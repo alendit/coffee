@@ -99,6 +99,30 @@ def berlin_midnight_utc_us(year, month, day):
     return (wall_seconds - offset) * 1000000
 
 
+def _display_name(name, limit=23):
+    # Native display text slots hold 23 UTF-8 bytes plus the terminator.
+    while len(name.encode("utf-8")) > limit:
+        name = name[:-1]
+    return name
+
+
+def _review_intervals(task):
+    """Observed strip intervals on the same request clock as the plots."""
+    if (task.get("recipe") or {}).get("profile_kind") == "stages":
+        origin = int(1000 * (task.get("pump_start_s") or 0))
+        starts = task.get("stage_start_ms") or ()
+        for i, start in enumerate(starts):
+            end = starts[i + 1] if i + 1 < len(starts) else task["stage_end_ms"]
+            yield i, origin + start, origin + end, None
+    else:
+        start = 0
+        for i, phase in enumerate(("preheat", "preinfusion", "brewing", "finishing")):
+            length = round((task.get(phase + "_time") or 0) * 1000)
+            if length > 0:
+                yield i, start, start + length, phase[0].upper() + phase[1:]
+                start += length
+
+
 def _integer(value):
     return isinstance(value, int) and not isinstance(value, bool)
 
@@ -532,6 +556,8 @@ class TaskView:
                 if operating_priority or auto_view == "standby":
                     self._pending_query = None
                 if self._view != auto_view:
+                    self._review_details = False
+                    self._inspected_stage = None
                     self._view = auto_view
                     self._view_generation += 1
                     if self._query is not None and \
@@ -542,6 +568,8 @@ class TaskView:
                             self._statistics_refresh_pending = True
                     elif self._query is not None and \
                             self._query.get("kind") != "select_recipe":
+                        if self._query.get("kind") == "shot_profile":
+                            self._shot_profile_key = None
                         self._query = None
             self._native_auto_view = auto_view
         self._machine_on = values.get("machine_on") == 1
@@ -639,6 +667,7 @@ class TaskView:
             }
         if active and model.get("stage_start_ms"):
             result["stage_start_ms"] = model["stage_start_ms"]
+            result["stage_end_ms"] = round((values.get("total_time") or 0) * 1000)
         return result
 
     def _publish_navigation(self):
@@ -655,10 +684,8 @@ class TaskView:
             "preheat_time": task.get("preheat_time"), "preinfusion_time": task.get("preinfusion_time"),
             "brewing_time": task.get("brewing_time"), "finishing_time": task.get("finishing_time"),
             "index": task.get("history_index"), "count": task.get("history_count")}
-        name = str(recipe.get("name") or "—")
-        while len(name.encode("utf-8")) > 23:
-            name = name[:-1]
-        timestamp = "—"
+        name = _display_name(str(recipe.get("name") or "--"))
+        timestamp = "--"
         detail = task.get("history_detail") or {}
         final = detail.get("final_yield_cg")
         partial = final is None and _integer(detail.get("last_weight_delta_cg"))
@@ -666,6 +693,13 @@ class TaskView:
         fields["yield_g"] = grams / 100 if _integer(grams) else None
         fields["review_details"] = int(self._review_details)
         reason = "Interrupted" if detail.get("status") == "interrupted" else detail.get("stop_reason")
+        # Older recordings can carry the weight-stop decision only in
+        # the sequencer trace. It says nothing about actuator timing.
+        trace = detail.get("stage_trace")
+        if not reason and detail.get("status") == "complete" and trace and \
+                trace[-1].get("reason") == "predictive_yield" and \
+                trace[-1].get("elapsed_ms") == detail.get("stage_end_ms"):
+            reason = "Predictive yield"
         start_utc_us = detail.get("start_utc_us")
         if _integer(start_utc_us) and start_utc_us >= 0:
             try:
@@ -682,22 +716,25 @@ class TaskView:
             "dismissed_result_start_us": self._dismissed_result_start_us,
             "graph_mask": task.get("graph_mask", GRAPH_MASK_DEFAULT),
             "statistics": self._statistics_display}
-        context["review_stop"] = (("Partial · " if partial else "") +
-            str(reason or "—").replace("_", " "))[:20]
+        context["review_stop"] = _display_name(("Partial / " if partial else "") +
+            str(reason or "Stop unavailable").replace("_", " "))
         if self._view == "history" and detail:
             context["weight_trace"] = bytes(self._history_weight_trace)
-        if self._view == "history" and recipe.get("profile_kind") == "stages":
+        if self._view in ("history", "result") and recipe.get("profile_kind") == "stages":
             context.update(stage_start_ms=task.get("stage_start_ms", []),
                 stage_count=recipe.get("stage_count", 0), stage_end_ms=task.get("stage_end_ms", 0))
-            i = self._inspected_stage
-            starts = context["stage_start_ms"]
-            if i is not None and 0 <= i < len(starts):
-                end = starts[i + 1] if i + 1 < len(starts) else context["stage_end_ms"]
-                name = self._shot_stage_names[i] if self._shot_profile_key == (
-                    recipe.get("id"), recipe.get("revision")) and i < len(self._shot_stage_names) else ""
+        if self._view in ("history", "result") and not self._review_details and self._inspected_stage is not None:
+            for i, start, end, name in _review_intervals(task):
+                if i != self._inspected_stage:
+                    continue
+                if name is None and self._shot_profile_key == (recipe.get("id"), recipe.get("revision")) \
+                        and i < len(self._shot_stage_names):
+                    name = self._shot_stage_names[i]
                 context["inspected_stage"] = i
-                context["review_stop"] = ("%s %.1fs" % (name[:12] or "Stage %d" % (i + 1),
-                    (end - starts[i]) / 1000))
+                duration = (" %.3f s" if end - start < 100 else " %.1f s") % ((end - start) / 1000)
+                context["timestamp"] = _display_name(name or "Stage %d" % (i + 1),
+                    23 - len(duration)) + duration
+                break
         if self._view == "brew" and self._shot_stage_names and self._shot_profile_key == (
                 recipe.get("id"), recipe.get("revision")):
             context["stage_names"] = self._shot_stage_names
@@ -821,7 +858,7 @@ class TaskView:
         if kind == "shot_profile":
             if self._shot_profile_key == (value.get("id"), value.get("revision")):
                 definition = (value.get("profile") or {}).get("definition") or {}
-                self._shot_stage_names = tuple(str(stage.get("name") or "")[:20]
+                self._shot_stage_names = tuple(_display_name(str(stage.get("name") or ""))
                     for stage in definition.get("stages", ())[:16])
         elif kind == "plan":
             definition = (value.get("profile") or {}).get("definition")
@@ -1227,6 +1264,9 @@ class TaskView:
 
     def _enter_history(self):
         self._view_generation += 1
+        self._review_details = False
+        self._inspected_stage = None
+        self._history_detail = None
         self._view = "history"
         self._history = []
         self._history_offset = 0
@@ -1336,6 +1376,7 @@ class TaskView:
         self._history_trace = _empty_trace()
         self._history_pump_trace = _empty_pump_trace()
         self._history_pressure_trace = _empty_pressure_trace()
+        self._history_weight_trace = _empty_pressure_trace()
         self._history_trace_revision += 1
         self._history_ready = False
         self._history_metrics = None
@@ -1560,19 +1601,24 @@ class TaskView:
                 for action, center in (("up", nav["up_x"]), ("down", nav["down_x"])):
                     if abs(x - center) <= nav["hit_radius"]:
                         return self.action(action)
-            detail = self._history_detail or {}
-            starts = detail.get("stage_start_ms", [])
-            if starts and y >= _display_dimensions.HEIGHT - 24:
-                portrait = _display_dimensions.WIDTH < _display_dimensions.HEIGHT
-                left, span = (40, 148) if portrait else (48, 224)
-                if left <= x <= left + span:
-                    seconds = (self._detail_trace_end(detail) - self._detail_plot_start(detail)) * (x - left) / (span * 1000000)
-                    elapsed = seconds * 1000 - (detail["start_monotonic_us"] -
-                        self._detail_plot_start(detail)) / 1000
-                    if 0 <= elapsed <= detail["stage_end_ms"]:
-                        self._inspected_stage = sum(1 for t in starts if t <= elapsed) - 1
-                        self._publish_navigation()
-                        return True
+        if self._view in ("history", "result") and not self._review_details:
+            left, span, center = _display_dimensions.review_stage_strip()
+            if abs(y - center) <= 12 and left <= x <= left + span:
+                task = self.snapshot()
+                observed = int(1000 * (task.get("trace_observed_span_s") or 0))
+                stage = None
+                if observed:
+                    # Inverse of ShotPlot.x, including subpixel stages that
+                    # paint a one-pixel marker over the next interval.
+                    def pixel(ms):
+                        return left + (ms * span + observed // 2) // observed
+                    for index, start, end, _ in _review_intervals(task):
+                        if x == pixel(start) or pixel(start) < x < pixel(end):
+                            stage = index
+                            break
+                self._inspected_stage = None if stage == self._inspected_stage else stage
+                self._publish_navigation()
+                return True
         if self._view == "ready":
             if y >= _display_dimensions.task_button_hit_top():
                 return self.action("override")
@@ -2050,7 +2096,7 @@ class TaskView:
         self._start_pending_query()
         self._start_pending_statistics(now_us)
         self._request_plan_detail()
-        if self._view in ("brew", "history") and self._query is None:
+        if self._view in ("brew", "result", "history") and self._query is None:
             owner = self._history_detail if self._view == "history" else self._native_model
             recipe = (owner or {}).get("recipe") or {}
             key = (recipe.get("id"), recipe.get("revision"))

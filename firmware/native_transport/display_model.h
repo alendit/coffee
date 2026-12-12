@@ -30,12 +30,13 @@
     X(brew_reference) X(boiler_target) X(estimated_flow) X(sensor_fresh) X(uptime) X(mode_elapsed) \
     X(display_elapsed) X(min_three_digits) X(max_three_digits) \
     X(pump_color) X(pressure_color) X(bluetooth_color) X(flow_color) X(steam_color) \
-    X(profile_stage) X(profile_pump) X(profile_target) X(profile_water) \
+    X(profile_stage) X(profile_pump) X(profile_target) X(profile_water) X(profile_goal_g) \
     X(staged) X(yield_g) X(stage_fraction) X(review_details) \
     X(recipe_name) X(timestamp) X(firmware) X(override_label) X(temperature_label) \
     X(flow_label) X(shot_label) X(preinfusion_error) X(steam_label) X(cleaning_label) \
     X(mode_label) X(control_label) X(control_value) X(recipe_footer) X(flow_caption) X(history_position) \
-    X(stage_caption) X(objective_reading) X(review_stop) X(flow_readout)
+    X(stage_caption) X(objective_reading) X(review_stop) X(flow_readout) \
+    X(shot_target) X(shot_warning) X(shot_secondary) X(shot_pump) X(review_hint) X(pump_range)
 
 typedef enum {
     COFFEE_DISPLAY_FIELD_NONE = 0,

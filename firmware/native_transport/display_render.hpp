@@ -79,6 +79,10 @@ uint64_t display_frame_signature(const coffee_display_ui_command_t *commands,
             hash = display_hash(hash, &state.frame.span_ms, 5 * sizeof(uint32_t));
             hash = display_hash(hash, &state.frame.value[COFFEE_DISPLAY_FIELD_preheat_time], 4 * sizeof(double));
             hash = display_hash(hash, &state.frame.graph_mask, 1);
+            hash = display_hash(hash, &state.frame.view, sizeof(state.frame.view));
+            hash = display_hash(hash, &state.frame.value[COFFEE_DISPLAY_FIELD_profile_pump], sizeof(double));
+            hash = display_hash(hash, &state.frame.stage_count, sizeof(state.frame.stage_count));
+            hash = display_hash(hash, &state.frame.inspected_stage_plus_one, sizeof(state.frame.inspected_stage_plus_one));
             if (state.frame.stage_count) {
                 hash = display_hash(hash, state.frame.stage_start_ms, state.frame.stage_entries * sizeof(uint32_t));
                 hash = display_hash(hash, &state.frame.stage_end_ms, sizeof(uint32_t));
@@ -161,9 +165,11 @@ void display_refresh_model(DisplayRenderState &state) {
     state.scale_epoch = measure.scale_flow_epoch;
     state.pressure_generation = pressure.generation;
     state.pressure_quality_us = pressure.quality_received_us;
-    observation.recipe_time = recipe.target_time_s;
-    observation.recipe_output = recipe.target_output_g;
-    observation.recipe_temperature = recipe.target_temperature_c;
+    const auto &plot_recipe = model.frame.view == COFFEE_DISPLAY_BREW &&
+        !strcmp(model.shot_id, observation.shot_id) ? model.recipe : recipe;
+    observation.recipe_time = plot_recipe.target_time_s;
+    observation.recipe_output = plot_recipe.target_output_g;
+    observation.recipe_temperature = plot_recipe.target_temperature_c;
     observation.preinfusion_enabled = observation.request_valid ?
         input.native_request.preinfusion_enabled : recipe.preinfusion_enabled;
     const uint8_t previous_view = model.frame.view;
@@ -204,7 +210,7 @@ void display_refresh_model(DisplayRenderState &state) {
         (live.view == COFFEE_DISPLAY_BREW || live.view == COFFEE_DISPLAY_RESULT)) {
         live.stage_count = model.recipe.stage_count;
         const double seconds = live.value[COFFEE_DISPLAY_FIELD_total_time];
-        live.stage_end_ms = live.view == COFFEE_DISPLAY_RESULT && isfinite(seconds) ?
+        live.stage_end_ms = isfinite(seconds) ?
             seconds * 1000 : live.observed_ms > live.pump_start_ms ?
             live.observed_ms - live.pump_start_ms : 0;
     }
@@ -274,16 +280,23 @@ void display_refresh_model(DisplayRenderState &state) {
     VALUE(profile_stage) = staged ? input.pump_decision.profile_stage : NAN;
     VALUE(profile_pump) = staged ? input.pump_decision.profile_pump : NAN;
     VALUE(profile_target) = staged ? input.pump_decision.profile_target : NAN;
+    VALUE(profile_goal_g) = staged ? input.pump_decision.profile_goal_g : NAN;
     VALUE(profile_water) = staged ? input.pump_decision.profile_water_ml : NAN;
     VALUE(result) = frame.view == COFFEE_DISPLAY_RESULT;
+    if (VALUE(result) && context.view == COFFEE_DISPLAY_RESULT && context.inspected_stage_plus_one) {
+        frame.inspected_stage_plus_one = context.inspected_stage_plus_one;
+        coffee_text_copy(frame.timestamp, sizeof(frame.timestamp), context.timestamp);
+    }
     if (VALUE(result) && shot.completed.available && !strcmp(shot.completed.shot_id, model.shot_id)) {
         if (shot.completed.has_final_yield) VALUE(yield_g) = shot.completed.final_yield_cg / 100.0;
         const char *reason = shot.completed.terminal_status == COFFEE_SHOT_INTERRUPTED ?
             "Interrupted" : stop_reason;
-        snprintf(frame.review_stop, sizeof(frame.review_stop), "%s%.13s",
-            !shot.completed.has_final_yield && isfinite(VALUE(yield_g)) ? "Partial " : "", reason);
+        const bool partial = !shot.completed.has_final_yield && isfinite(VALUE(yield_g));
+        snprintf(frame.review_stop, sizeof(frame.review_stop), "%s%.*s",
+            partial ? "Partial / " : "", partial ? 13 : 23, reason[0] ? reason : "Stop unknown");
+        for (char &c : frame.review_stop) if (c == '_') c = ' ';
     }
-    VALUE(review_details) = context.value[COFFEE_DISPLAY_FIELD_review_details] == 1;
+    VALUE(review_details) = context.view == frame.view && context.value[COFFEE_DISPLAY_FIELD_review_details] == 1;
     VALUE(history) = frame.view == COFFEE_DISPLAY_HISTORY;
     VALUE(recipes) = frame.view == COFFEE_DISPLAY_RECIPES;
     VALUE(cleaning) = machine.timer_state == COFFEE_MACHINE_TIMER_CLEANING;
@@ -301,8 +314,7 @@ void display_refresh_model(DisplayRenderState &state) {
         (now - machine.steam_mode_on_us) / 1000000.0 :
         VALUE(brew) ? VALUE(brew_mode_elapsed) : NAN;
     VALUE(display_elapsed) = VALUE(review_page) ? VALUE(total_time) : VALUE(mode_elapsed);
-    if (staged && model.machine_start_us)
-        VALUE(display_elapsed) = coffee_display_elapsed_ms(now, model.machine_start_us) / 1000.0;
+    if (VALUE(brew) && model.machine_start_us) VALUE(display_elapsed) = VALUE(total_time);
     VALUE(min_three_digits) = coffee_display_temperature_three_digits(VALUE(temperature_min));
     VALUE(max_three_digits) = coffee_display_temperature_three_digits(VALUE(temperature_max));
     VALUE(common_temperature_accent) = VALUE(ready) || VALUE(brew) || VALUE(steam);
@@ -345,7 +357,7 @@ void display_refresh_model(DisplayRenderState &state) {
     VALUE(preinfusion_fault) = VALUE(history) ? context.value[COFFEE_DISPLAY_FIELD_preinfusion_fault] :
         live_matches ? shot.preinfusion.stop_request_failed ? 3 : shot.preinfusion.failure_reason : 0;
     VALUE(bloom) = observation.bloom_start_us && !observation.bloom_end_us;
-    VALUE(preinfusion) = recipe.preinfusion_enabled;
+    VALUE(preinfusion) = model.recipe.preinfusion_enabled;
     VALUE(navigation) = VALUE(recipes);
     VALUE(flow_state) = pump.flow_state;
     VALUE(flow_reason) = pump.flow_reason;
@@ -607,111 +619,9 @@ void display_statistics(M5Canvas &canvas,
 }
 
 void display_live_graph(M5Canvas &canvas, const coffee_display_frame_t &frame) {
-    // The phase legend and its chart bands share the same measured durations.
-    const bool landscape = canvas.width() > canvas.height();
-    const unsigned fields[] = {COFFEE_DISPLAY_FIELD_preheat_time,
-        COFFEE_DISPLAY_FIELD_preinfusion_time, COFFEE_DISPLAY_FIELD_brewing_time,
-        COFFEE_DISPLAY_FIELD_finishing_time};
-    const char *names[] = {"preheat",
-        landscape ? "preinf" : "preinfusion",
-        landscape ? "brew" : "brewing", "finishing"};
-    const uint16_t foreground[] = {rgb565(0xd8b78b), rgb565(0xb7a6cb),
-        rgb565(0x9fc7bf), rgb565(0x9aabb9)};
-    const uint16_t background[] = {rgb565(0x28251e), rgb565(0x282330),
-        rgb565(0x1b2b28), rgb565(0x222a31)};
-    coffee_display_graph_layout_t layout = {};
-    if (!coffee_display_graph_layout_for_canvas(canvas.width(), canvas.height(),
-            (frame.graph_mask & 16) != 0, &layout)) return;
-    const uint32_t span_ms = frame.view != COFFEE_DISPLAY_BREW && frame.observed_ms ?
-        frame.observed_ms : frame.span_ms ? frame.span_ms : 40000;
-    double elapsed_ms = 0;
-    char labels[4][32] = {};
-    int label_widths[4] = {}, total_width = 0, phase_count = 0;
-    canvas.setFont(&fonts::Font0);
-    for (unsigned i = 0; !frame.stage_count && i < 4; ++i) {
-        const double duration = frame.value[fields[i]];
-        if (!isfinite(duration)) continue;
-        snprintf(labels[i], sizeof(labels[i]), "%s %.1fs", names[i], duration);
-        label_widths[i] = canvas.textWidth(labels[i]);
-        total_width += label_widths[i];
-        ++phase_count;
-        const int x1 = layout.left + (int)(fmin(span_ms, elapsed_ms) * layout.width / span_ms + .5);
-        elapsed_ms += duration * 1000;
-        const int x2 = layout.left + (int)(fmin(span_ms, elapsed_ms) * layout.width / span_ms + .5);
-        if (x2 > x1) canvas.fillRect(x1, layout.top, x2 - x1, layout.height, background[i]);
-    }
-    if (frame.stage_count) {
-        for (unsigned i = 0; i < frame.stage_entries; ++i) {
-            const double start = frame.pump_start_ms + frame.stage_start_ms[i];
-            const double end = frame.pump_start_ms + (i + 1 < frame.stage_entries ?
-                frame.stage_start_ms[i + 1] : frame.stage_end_ms);
-            const int left = layout.left + (int)(fmin(span_ms, start) * layout.width / span_ms);
-            const int right = layout.left + (int)(fmin(span_ms, end) * layout.width / span_ms);
-            canvas.fillRect(left, layout.top, right > left ? right - left : 1,
-                            layout.height, frame.inspected_stage_plus_one == i + 1 ?
-                            rgb565(0x23506a) : background[i % 2 + 2]);
-            if (frame.view != COFFEE_DISPLAY_BREW)
-                canvas.fillRect(left, layout.footer_y, right > left ? right - left : 1, 4,
-                    i % 2 ? rgb565(0x24a4e8) : rgb565(0x5bcbbb));
-        }
-        const int width = canvas.width() - 16;
-        for (unsigned i = 0; frame.view == COFFEE_DISPLAY_BREW && i < frame.stage_count; ++i) {
-            int left = i * width / frame.stage_count;
-            int right = (i + 1) * width / frame.stage_count;
-            canvas.fillRect(8 + left, layout.footer_y, right - left - 1, 4,
-                i + 1 == frame.stage_entries ? rgb565(0x24a4e8) :
-                i < frame.stage_entries ? rgb565(0x5bcbbb) : rgb565(0x526170));
-            const double fraction = frame.value[COFFEE_DISPLAY_FIELD_stage_fraction];
-            if (i + 1 == frame.stage_entries && isfinite(fraction))
-                canvas.fillRect(8 + left, layout.footer_y, (int)((right - left - 1) *
-                    fmax(0, fmin(1, fraction))), 4, rgb565(0x5bcbbb));
-        }
-    }
-    coffee_display_ui_command_t command = {};
-    command.opcode = COFFEE_DISPLAY_UI_TASK_GRAPH;
-    command.args[0] = frame.graph_mask;
-    const double target = frame.value[COFFEE_DISPLAY_FIELD_recipe_temperature];
-    command.args[1] = isfinite(target) ? (int16_t)(target * 10 + .5) : -32768;
-    const uint32_t spans[] = {frame.span_ms ? frame.span_ms : 40000,
-        frame.observed_ms, frame.bloom_start_ms, frame.bloom_end_ms};
-    for (unsigned i = 0; i < 4; ++i) {
-        int16_t *destination = i < 2 ? command.args + 2 + i * 2 :
-            command.payload.graph_args + (i - 2) * 2;
-        destination[0] = spans[i] & 65535; destination[1] = spans[i] >> 16;
-    }
-    // The full preinfusion band includes pressure acquisition and bloom.
-    // Do not overlay the old bloom-only tint on these phase bands.
-    command.payload.graph_args[4] = 0;
-    command.payload.graph_args[5] = frame.pump_start_ms & 65535;
-    command.payload.graph_args[6] = frame.pump_start_ms >> 16;
-    command.payload.graph_args[7] = frame.pump_start_ms != 0;
-    if (frame.stage_count || frame.view != COFFEE_DISPLAY_BREW)
-        display_shot_plot(canvas, frame, layout);
-    else display_ui_draw_task_graph(canvas, command, frame.graph);
-    canvas.setFont(&fonts::Font0);
-    const char *separator = landscape && total_width + (phase_count - 1) * 18 > canvas.width() - 16 ? ">" : " > ";
-    const int separator_width = canvas.textWidth(separator);
-    // The compact landscape legend uses a 6 px inset to retain the full
-    // preheat and finishing names on its single row.
-    int x = landscape && phase_count > 3 ? 6 : 8;
-    int y = layout.footer_y - (landscape ? 0 : 12);
-    bool first = true;
-    for (unsigned i = 0; i < 4; ++i) {
-        if (!labels[i][0]) continue;
-        if (!first) {
-            if (!landscape && x + separator_width + label_widths[i] > canvas.width() - 8) {
-                x = 8;
-                y += 12;
-            }
-            canvas.setTextColor(kTaskGraphMutedColor, kTaskGraphBackgroundColor);
-            canvas.drawString(separator, x, y);
-            x += separator_width;
-        }
-        canvas.setTextColor(foreground[i], kTaskGraphBackgroundColor);
-        canvas.drawString(labels[i], x, y);
-        x += label_widths[i];
-        first = false;
-    }
+    canvas.setFont(&fonts::DejaVu12);
+    canvas.setTextColor(kTaskGraphMutedColor, kTaskGraphBackgroundColor);
+    display_shot_plot(canvas, frame);
 }
 
 void display_extraction_windows(M5Canvas &canvas, const DisplayRenderState &state, bool edges) {
@@ -747,6 +657,62 @@ void display_extraction_windows(M5Canvas &canvas, const DisplayRenderState &stat
             }
         }
     }
+}
+
+// Fit variable text against the other reading in its row. Measure using
+// the actual canvas font, including on a rotated display.
+static void display_shot_text(M5Canvas &canvas, unsigned field, coffee_display_ui_command_t &command,
+                              const coffee_display_frame_t &frame) {
+    char *text = command.payload.text;
+    const int width = canvas.width();
+    const bool landscape = width > canvas.height();
+    if (field == COFFEE_DISPLAY_FIELD_timestamp) {
+        if (canvas.textWidth(text) > width - 16) canvas.setFont(&fonts::DejaVu9);
+        canvas.drawString(text, command.args[0], command.args[1]);
+        canvas.setFont(&fonts::DejaVu12);
+        return;
+    }
+    if (field == COFFEE_DISPLAY_FIELD_shot_warning) {
+        if (landscape && canvas.textWidth(text) > 142) canvas.setFont(&fonts::DejaVu9);
+        if (text[0] >= '0' && text[0] <= '9') canvas.setTextColor(0xa5d6, 0x10a2);
+        canvas.drawRightString(text, command.args[0], command.args[1]);
+        return;
+    }
+    if (field == COFFEE_DISPLAY_FIELD_objective_reading || field == COFFEE_DISPLAY_FIELD_yield_g) {
+        const int room = field == COFFEE_DISPLAY_FIELD_yield_g ? width - 104 :
+            landscape ? width - 138 : width - 16;
+        char *unit = strchr(text, ' ');
+        if (unit) *unit++ = 0;
+        const int y = command.args[1];
+        if (canvas.textWidth(text) + 32 > room) {
+            canvas.setFont(&fonts::DejaVu18);
+            command.args[1] += 18;
+        }
+        canvas.drawString(text, command.args[0], command.args[1]);
+        if (unit) {
+            const int x = command.args[0] + canvas.textWidth(text) + 5;
+            const double pump = frame.value[COFFEE_DISPLAY_FIELD_profile_pump];
+            canvas.setTextColor(field == COFFEE_DISPLAY_FIELD_yield_g || pump == COFFEE_PROFILE_PUMP_TIME ?
+                0x66d7 : pump == COFFEE_PROFILE_PUMP_DRIVE ? 0xbb9f : 0x1dbf, 0x10a2);
+            canvas.setFont(&fonts::DejaVu18);
+            if (canvas.textWidth(unit) + x > room + 8) canvas.setFont(&fonts::DejaVu12);
+            canvas.drawString(unit, x, y + 18);
+        }
+        return;
+    }
+    const int room = field == COFFEE_DISPLAY_FIELD_stage_caption ? width - 98 :
+        field == COFFEE_DISPLAY_FIELD_recipe_name ? width - 76 :
+        frame.view == COFFEE_DISPLAY_HISTORY ? width - 120 : width - 16;
+    if (canvas.textWidth(text) > room) {
+        canvas.setFont(&fonts::DejaVu12);
+        if (canvas.textWidth(text) > room) canvas.setFont(&fonts::DejaVu9);
+    }
+    char fitted[COFFEE_DISPLAY_UI_TEXT_BYTES];
+    if (canvas.textWidth(text) > room) {
+        fit_plan_text(canvas, text, fitted, room - canvas.textWidth("..."));
+        if (strlen(fitted) + 3 < sizeof(fitted)) strcat(fitted, "...");
+    } else coffee_text_copy(fitted, sizeof(fitted), text);
+    canvas.drawString(fitted, command.args[0], command.args[1]);
 }
 
 void display_retained_apply(M5Canvas &canvas, const coffee_display_ui_command_t *commands,
@@ -800,7 +766,17 @@ void display_retained_apply(M5Canvas &canvas, const coffee_display_ui_command_t 
                 display_extraction_windows(canvas, state, true);
             continue;
         }
+        const unsigned field = command.binding;
         display_resolve_command(command, frame);
+        if (frame.value[COFFEE_DISPLAY_FIELD_shot_page] == 1 &&
+            (command.opcode == COFFEE_DISPLAY_UI_TEXT || command.opcode == COFFEE_DISPLAY_UI_TEXT_RIGHT) &&
+            (field == COFFEE_DISPLAY_FIELD_stage_caption || field == COFFEE_DISPLAY_FIELD_recipe_name ||
+             field == COFFEE_DISPLAY_FIELD_shot_warning || field == COFFEE_DISPLAY_FIELD_timestamp ||
+             field == COFFEE_DISPLAY_FIELD_objective_reading || field == COFFEE_DISPLAY_FIELD_yield_g ||
+             field == COFFEE_DISPLAY_FIELD_review_stop)) {
+            display_shot_text(canvas, field, command, frame);
+            continue;
+        }
         display_ui_apply(canvas, command, graph);
     }
 }

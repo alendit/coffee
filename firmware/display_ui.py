@@ -197,8 +197,6 @@ def compose(snapshot, wifi_connected=False, lcc_active=False,
         end()
 
         temperature_color = ["common_temperature_accent", ACCENT, AMBER]
-        when("review_page", False)
-        when("staged", False)
         when("cleaning")
         baseline_value("temperature", "%.1f", 8, main, "DejaVu18",
                        temperature_color, "--.-")
@@ -212,33 +210,6 @@ def compose(snapshot, wifi_connected=False, lcc_active=False,
         end()
         when("temperature_three_digits", False)
         baseline_text("C", 106, main, "DejaVu18", temperature_color)
-        end()
-        end()
-        end()
-        when("staged")
-        baseline_value("objective_reading", "%s", 8, main, "DejaVu18", TEXT)
-        end()
-        end()
-        # Result and history share this range and every summary anchor below.
-        when("review_page")
-        when("review_details", False)
-        baseline_value("yield_g", "%.1fg", 8, main, "DejaVu18", ACCENT)
-        end()
-        when("review_details")
-        style("DejaVu18", ACCENT)
-        value("temperature_min", "%.1f", 8, 70 - ascent["DejaVu18"], "--.-")
-        value("temperature_max", "%.1f", 8, 91 - ascent["DejaVu18"], "--.-")
-        style("DejaVu12", ACCENT)
-        for field, baseline in (("min_three_digits", 70), ("max_three_digits", 91)):
-            when(field)
-            text("C", 67, baseline - ascent["DejaVu12"])
-            end()
-            when(field, False)
-            text("C", 56, baseline - ascent["DejaVu12"])
-            end()
-        style("Font0", MUTED)
-        text("MIN", 86, 62)
-        text("MAX", 86, 83)
         end()
         end()
         timer_font = "DejaVu40" if landscape else "DejaVu18"
@@ -263,7 +234,6 @@ def compose(snapshot, wifi_connected=False, lcc_active=False,
         baseline_value("flow_caption", "%s", flow_label_x, first, "Font0", MUTED)
         baseline_value("flow_readout", "%s", flow_value_x, first, reading_font,
                        ["flow_reading_valid", FLOW_ICON, MUTED], "--g/s")
-        when("review_page", False)
         baseline_text("AVG", flow_label_x, second, "Font0", MUTED)
         baseline_value("average_flow", "%.2fg/s", flow_value_x, second,
                        reading_font, ["average_flow_reading_valid", FLOW_ICON, MUTED], "--g/s")
@@ -274,28 +244,10 @@ def compose(snapshot, wifi_connected=False, lcc_active=False,
         baseline_value("pump", "%.0f%%", pressure_value_x, second,
                        reading_font, ["pump_reading_valid", PUMP_ICON, MUTED], "--%")
         end()
-        end()
 
         reading_icon("heat", heat_center, first - 4, HEAT_ICON)
         baseline_value("reading_heat", "%.0f%%", right, first, reading_font,
                        AMBER, "--%", True)
-        when("review_page")
-        when("review_details")
-        baseline_text("AVG", 218 if landscape else 144, first)
-        end()
-        baseline_value("timestamp", "%s", 8, second,
-                       "DejaVu9" if landscape else "Font0", MUTED)
-        when("history")
-        nav = display_dimensions.history_navigation(width)
-        for cx, direction in ((nav["up_x"], -1), (nav["down_x"], 1)):
-            path(((cx - 4, nav["y"] - direction * 2),
-                  (cx, nav["y"] + direction * 2),
-                  (cx + 4, nav["y"] - direction * 2)))
-        baseline_value("history_position", "%s", width - 29, second,
-                       "Font0", TEXT, "--", True)
-        end()
-        end()
-        when("review_page", False)
         baseline_value("control_label", "%s", override_x, second,
                        "Font0", MUTED)
         control_font = "DejaVu9"
@@ -306,13 +258,9 @@ def compose(snapshot, wifi_connected=False, lcc_active=False,
         style(control_font, ["override", ACCENT, MUTED])
         end()
         value("control_value", "%s", right, second - ascent[control_font], "--", True)
-        end()
 
         when("ready_page")
         commands.append(["drawReadyGraph"])
-        end()
-        when("shot_page")
-        commands.append(["drawLiveGraph"])
         end()
         when("steam")
         commands.append(["drawTemperatureGraph"])
@@ -322,6 +270,66 @@ def compose(snapshot, wifi_connected=False, lcc_active=False,
         style("Font0", ["flow_color"])
         value("flow_label", "FLOW %s", right, footer, "FLOW --", True)
         end()
+
+    def shot_panel():
+        right = width - 8
+        title_font = "DejaVu18"
+        line(8, height - 31, right, height - 31, LINE)
+        when("brew")
+        style(title_font)
+        value("stage_caption", "%s", 8, 6)
+        style(title_font)
+        value("display_elapsed", "%.1f s", right, 6, "-- s", True)
+        baseline_value("objective_reading", "%s", 8, 79, "DejaVu40")
+        baseline_value("shot_target", "%s", right if landscape else 8,
+                       76 if landscape else 106, "DejaVu12", MUTED, "--", landscape)
+        baseline_value("shot_warning", "%s", right, 56 if landscape else 121,
+                       "DejaVu12", AMBER, "", True)
+        style("DejaVu12", ACCENT)
+        value("shot_secondary", "%s", 8, height - 22)
+        style("DejaVu12")
+        value("temperature", "%.1f C", width // 2 + 17, height - 22, "-- C", True)
+        value("shot_pump", "%s", right, height - 22, "--", True)
+        end()
+
+        when("review_page")
+        style(title_font)
+        value("recipe_name", "%s", 8, 5)
+        style("DejaVu12", MUTED)
+        value("timestamp", "%s", 8, 27)
+        value("review_hint", "%s", right, 6, "--", True)
+        when("review_details", False)
+        baseline_value("yield_g", "%.1f g", 8, 76, "DejaVu40", ACCENT, "-- g")
+        baseline_value("display_elapsed", "%.1f s", right, 76, "DejaVu18",
+                       TEXT, "-- s", True)
+        end()
+        when("review_details")
+        style("DejaVu12")
+        for i, (caption, field, fmt) in enumerate((
+                ("Temperature", "temperature_label", "%s"),
+                ("Average flow", "average_flow", "%.2f g/s"),
+                ("Average heat", "reading_heat", "%.0f%%"),
+                ("Pump request", "pump_range", "%s"),
+                ("Cup time", "coffee_time", "%.1f s"),
+                ("Dose", "dose", "%.1f g"))):
+            y = 52 + i * (25 if landscape else 37)
+            text(caption, 8, y)
+            value(field, fmt, right, y, "--", True)
+        end()
+        style("DejaVu12", TEXT)
+        value("review_stop", "%s", 8, height - 22)
+        when("history")
+        nav = display_dimensions.history_navigation(width)
+        for cx, direction in ((nav["up_x"], -1), (nav["down_x"], 1)):
+            for dy in (0, 1):
+                path(((cx - 6, nav["y"] + dy - direction * 3),
+                      (cx, nav["y"] + dy + direction * 3),
+                      (cx + 6, nav["y"] + dy - direction * 3)), TEXT)
+        baseline_value("history_position", "%s", width - 32, height - 12,
+                       "DejaVu9", MUTED, "--", True)
+        end()
+        end()
+        commands.append(["drawLiveGraph"])
 
     def line(x, y, x2, y2, color=MUTED):
         commands.append(["drawLine", x, y, x2, y2, color])
@@ -365,14 +373,7 @@ def compose(snapshot, wifi_connected=False, lcc_active=False,
     line(0, 31, width - 1, 31, LINE)
     end()
     when("shot_page")
-    when("brew")
-    baseline_value("stage_caption", "%s", 8, 18, "DejaVu12", ACCENT)
-    baseline_value("temperature", "%.1fC", width - 8, 18, "DejaVu12", MUTED, "--", True)
-    end()
-    when("review_page")
-    baseline_text("Tap for details", 8, 18)
-    baseline_value("review_stop", "%s", width - 8, 21, "DejaVu9", MUTED, "--", True)
-    end()
+    shot_panel()
     end()
 
     when("standby")
@@ -381,13 +382,8 @@ def compose(snapshot, wifi_connected=False, lcc_active=False,
     end()
 
     when("common_page")
+    when("shot_page", False)
     shared_panel()
-    end()
-
-    when("shot_page")
-    when("preinfusion_fault")
-    style("Font0", PUMP_RED)
-    value("preinfusion_error", "%s", 8, 147 if landscape else 153)
     end()
     end()
 
