@@ -41,6 +41,8 @@ enum {
     COFFEE_PUMP_FLOW_DEBUG_LEARNING_CONTEXT_VALID = 1U << 5,
     COFFEE_PUMP_FLOW_DEBUG_LEARNER_UPDATED = 1U << 6,
     COFFEE_PUMP_FLOW_DEBUG_ACKNOWLEDGED = 1U << 7,
+    COFFEE_PUMP_FLOW_DEBUG_STAGED = 1U << 8,
+    COFFEE_PUMP_FLOW_DEBUG_PRESSURE_RAMP = 1U << 9,
 };
 
 typedef struct {
@@ -78,6 +80,11 @@ typedef struct {
     uint8_t acknowledged_percent;
     uint16_t flags;
     int16_t flow_error_percent;
+    uint8_t stage;
+    uint8_t profile_pump;
+    float forecast_bar;
+    float preview_bar;
+    float shadow_drive_percent;
 } coffee_pump_flow_debug_decision_t;
 
 typedef struct {
@@ -185,6 +192,12 @@ typedef struct {
     uint8_t acknowledged_percent;
     /* Optional V1 tail: older decisions end immediately before this field. */
     int16_t flow_error_percent;
+    /* Staged decisions only. Shadow values are NaN outside a usable ramp. */
+    uint8_t stage;
+    uint8_t profile_pump;
+    float forecast_bar;
+    float preview_bar;
+    float shadow_drive_percent;
 } coffee_pump_flow_debug_decision_wire_t;
 
 typedef struct {

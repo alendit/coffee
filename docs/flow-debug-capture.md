@@ -47,8 +47,44 @@ context check; the `learner_updated` flag and observation count show an actual
 accepted update. Its prediction error compares current readings, rather than
 the learner's delay-aligned residual.
 
-The setting is stored as `coffee_flow_dbg/enabled` in NVS. Actual packed rows
-are 293 bytes per snapshot, 76 per decision and 47 per command: 615 bytes/s at
-five decisions and five commands per second, plus two snapshots per shot.
-The two PSRAM slots use 165,376 bytes in the current native layout. These are
-payload/RAM sizes, not measured SD write throughput.
+The setting is stored as `coffee_flow_dbg/enabled` in NVS. Packed rows use
+293 bytes per snapshot, 76 per ordinary decision, 90 per staged decision
+and 47 per command. The two fixed PSRAM slots have a combined 512 KiB limit.
+
+## Checking pressure forecasts
+
+With capture enabled, staged shots record one decision per fresh pressure
+observation seen by the pump calculation. Flag bit 8 marks the staged V1 tail
+(two unsigned bytes for stage index and pump mode, then three floats). Bit 9
+marks timed pressure ramps. The tail reports forecast pressure, the recipe
+target at the same horizon (both in bar), and the proposed drive percentage
+before pressure limiting. Missing values decode to null. The forecast has no
+actuator authority. The ordinary drive and pressure guard remain in charge.
+
+Fetch one JSONL per shot as above. Score the recorded shadow forecast with
+
+```sh
+python3 -m tools.fit_pressure_response shot.jsonl
+```
+
+For a new offline fit, supply several files with the test shot last. Fitting
+requires NumPy. The tool estimates the change in pressure 500 ms after the
+sensor timestamp from a constant, pressure in bar, slope in bar/s and estimated
+inlet flow in g/s at acknowledged drive. It interpolates the outcome within
+a single ramp and skips gaps over 300 ms. Compare with holding pressure
+constant on the same windows. Scores reflect the commands actually issued.
+They cannot predict the outcome of applying the proposed commands.
+
+The initial shadow coefficients came from three Dec 12 Cremina ramps
+(08:29, 08:32 and 08:35 Berlin time). For older columns-v1 recordings, supply
+the recorded settings and the zero-based pressure stage explicitly, e.g.
+
+```sh
+python3 -m tools.fit_pressure_response --calibration calibration.json --stage 2 \
+    082926.json 083234.json 083529.json 112258.json
+```
+
+This approximate mode uses sampled requests as proxies for acknowledgments
+and tolerates a 650 ms gap for the slower recording cadence. Keep its scores
+separate from native capture results. Check several new shots, including
+declining ramps, before considering live pressure control.

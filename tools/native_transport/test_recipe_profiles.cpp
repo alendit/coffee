@@ -253,6 +253,42 @@ static void check_pressure() {
 }
 
 static void check_timed_pressure_ramps(const coffee_profile_program_t &program) {
+    // Both runs consume the same observations. Enabling capture must not
+    // change the drive, advance an exit early or carry slope into the next stage.
+    Shot shadow(program), control(program);
+    shadow.owner.flow_debug_slot_index = 0;
+    for (unsigned tick = 0; tick <= 100; ++tick) {
+        const uint64_t elapsed = tick * 200000ULL;
+        const int pressure = tick < 50 ? 3000 + 100 * tick : 8000 - 80 * (tick - 50);
+        const auto plain = control.step(elapsed, pressure);
+        const auto recorded = shadow.step(elapsed, pressure);
+        const auto &row = recorded.debug;
+        assert(!plain.debug_valid && recorded.debug_valid);
+        assert(plain.status.profile_stage == recorded.status.profile_stage);
+        assert(control.owner.candidate.desired_percent == shadow.owner.candidate.desired_percent);
+        assert(row.stage == tick / 50 && row.flags & COFFEE_PUMP_FLOW_DEBUG_STAGED);
+        if (tick % 50 == 0) {
+            assert(isnan(row.forecast_bar));
+            continue;
+        }
+        assert(row.flags & COFFEE_PUMP_FLOW_DEBUG_PRESSURE_RAMP);
+        const float expected = tick < 50 ? fminf(9, 3 + 0.6f * (tick * 0.2f + 0.5f)) :
+            fmaxf(3, 8 - 0.5f * ((tick - 50) * 0.2f + 0.5f));
+        assert(fabsf(row.preview_bar - expected) < 0.001f);
+        assert(isfinite(row.forecast_bar) && row.shadow_drive_percent >= 0 &&
+               row.shadow_drive_percent <= 100);
+    }
+
+    Shot lag(program);
+    lag.owner.flow_debug_slot_index = 0;
+    lag.step(0, 3000);
+    lag.owner.candidate.acknowledged_percent = 70;
+    const auto rising = lag.step(200000, 3100);
+    assert(rising.debug.forecast_bar > rising.debug.preview_bar);
+    assert(rising.debug.shadow_drive_percent < rising.debug.acknowledged_percent);
+    assert(!lag.step(250000, 3100, true, true).debug_valid);
+    assert(isnan(lag.step(900000, 4200).debug.forecast_bar));
+
     Shot shot(program);
     auto reading = shot.step(0, 3000);
     assert(reading.status.profile_stage == 0 && reading.status.profile_target == 3.0f);

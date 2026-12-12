@@ -111,6 +111,14 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, fixed_reserve,
         "pump_wrapper": select("brew pump decision wrapper",
             lambda name: name == "coffee_data_plane_brew_pump_decision_step"),
         "pump_decision": pump_decision,
+        "flow_observer": select_inline("shared flow observer",
+            lambda name: name.startswith("brew_observe_flow(")),
+        "pressure_shadow": select_inline("pressure forecast",
+            lambda name: name.startswith("brew_pressure_shadow(")),
+        "curve": select_inline("profile curve",
+            lambda name: name.startswith("brew_profile_curve(")),
+        "scale_observer": select_inline("flow scale sample",
+            lambda name: name.startswith("coffee_pump_flow_observe_scale(")),
         "pressure_tracking_drive": select_inline("pressure tracking helper",
             lambda name: name.startswith("pressure_tracking_drive(")),
         "observation_match": select_inline("brew observation check",
@@ -280,13 +288,12 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, fixed_reserve,
     require("pump_decision", "flow_target_drive")
     # The initializer can be inlined here while retaining an out-of-line copy
     # for other callers. Its frame below remains a conservative extra charge.
-    require("pump_decision", "history_clear")
-    require("pump_decision", "pressure_window_clear")
-    require("pump_decision", "history_at")
-    require("pump_decision", "flow_at")
-    require("pump_decision", "flow_max")
-    require("pump_decision", "flow_valid")
-    require("pump_decision", "estimated_opv")
+    require("pump_decision", "flow_observer")
+    require("pump_decision", "pressure_shadow")
+    observer = "flow_observer" if selected["flow_observer"] else "pump_decision"
+    for callee in ("history_clear", "pressure_window_clear", "history_at",
+                   "flow_at", "flow_max", "flow_valid", "estimated_opv", "logf", "hypotf"):
+        require(observer, callee)
     require("pump_decision", "flow_observe")
     require("pump_decision", "flow_predict")
     require("flow_observe", "effective_pressure_limit")
@@ -308,8 +315,6 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, fixed_reserve,
         require("flow_target_drive", "powf")
         require("flow_target_drive", "expf")
     require("flow_observe", "expf")
-    require("pump_decision", "logf")
-    require("pump_decision", "hypotf")
     require("flow_max", "flow_at")
     require("effective_pressure_limit", "estimated_opv")
     for name in ("powf", "expf", "logf", "hypotf"):
@@ -336,14 +341,16 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, fixed_reserve,
         frames["fmaxf"], frames["fminf"], frames["flow_valid"])
     inversion = frames["flow_target_drive"] + model_math
     prediction = frames["flow_predict"] + model_math
-    pressure_guard = frames["flow_observe"] + max(inversion, prediction,
+    pressure_guard = frames["flow_observe"] + max(inversion, prediction, frames["scale_observer"],
         frames["effective_pressure_limit"] + frames["estimated_opv"],
         frames["pressure_drive"],
         frames["expf"] + frames["__ieee754_expf"], frames["floorf"])
     # Division and integer-to-float helpers are absolute ESP32-S3 ROM
     # symbols with no linked unwind data, as on the legacy flow path.
     profile_value = frames["profile_value"]
-    profile_target = frames["profile_target"] + max(profile_value, frames["fmaxf"], frames["fminf"])
+    curve = frames["curve"] + max(frames["fmaxf"], frames["fminf"])
+    profile_target = frames["profile_target"] + max(profile_value, curve)
+    learning_owner = owner + frames["flow_observer"]
     learning_history = max(frames["pressure_window_clear"],
         frames["history_at"] + frames["pressure_window_clear"])
     learning_reset = max(frames["history_clear"], frames["pressure_window_clear"],
@@ -358,7 +365,8 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, fixed_reserve,
     paths = {
         "flow_observation_check": frames["task_main"] + frames["cycle"] +
             frames["pump_wrapper"] + frames["observation_match"],
-        "flow_history_reset": owner + learning_reset,
+        "flow_history_reset": learning_owner + learning_reset,
+        "profile_pressure_shadow": owner + frames["pressure_shadow"] + max(curve, inversion),
         "flow_pressure_inversion": owner + max(
             frames["powf"] + frames["__ieee754_powf"], inversion, pressure_guard),
         "flow_pressure_prediction": owner + max(
@@ -370,9 +378,9 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, fixed_reserve,
         "profile_trace": frames["task_main"] + frames["cycle"] +
             frames["pump_wrapper"] + frames["queue_send"] +
             frames["critical_entry"] + frames["critical_compare"],
-        "flow_learning_log": owner + max(learning_history,
+        "flow_learning_log": learning_owner + max(learning_history, prediction,
             frames["logf"] + frames["__ieee754_logf"], frames["fmaxf"]),
-        "flow_learning_qr": owner + max(learning_history,
+        "flow_learning_qr": learning_owner + max(learning_history,
             frames["hypotf"] + frames["__ieee754_hypotf"], frames["fmaxf"]),
         "flow_phase_handoff": phase + frames["control_phase"] +
             phase_descendants,

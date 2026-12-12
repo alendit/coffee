@@ -1,5 +1,6 @@
 #include "brew_pump_decision.hpp"
 #include "brew_flow_observer.hpp"
+#include "brew_pressure_tracker.hpp"
 
 #include <math.h>
 #include <string.h>
@@ -18,29 +19,6 @@ static void write_preinfusion_status(
     status->bloom_start_us = controller->bloom_start_us;
     status->bloom_end_us = controller->bloom_end_us;
     status->normal_brew_start_us = controller->normal_brew_start_us;
-}
-
-static float pressure_tracking_drive(float &pressure_drive,
-        uint64_t &last_pressure_us, const coffee_pump_flow_model_t *seed_model,
-        float target_bar, float pressure_bar, uint64_t pressure_at_us,
-        float initial_drive, float minimum_drive) {
-    if (pressure_at_us == 0U) return initial_drive;
-    if (last_pressure_us == 0U) {
-        pressure_drive = initial_drive;
-        if (seed_model) {
-            const float seed = coffee_pump_flow_model_pressure_drive(
-                seed_model, target_bar * 1000.0f);
-            if (isfinite(seed)) pressure_drive = seed;
-        }
-        last_pressure_us = pressure_at_us;
-    } else if (pressure_at_us > last_pressure_us) {
-        const float seconds =
-            brew_profile_seconds(last_pressure_us, pressure_at_us);
-        pressure_drive += 12.0f * seconds * (target_bar - pressure_bar);
-        last_pressure_us = pressure_at_us;
-    }
-    pressure_drive = coffee_pump_flow_clamp(pressure_drive, minimum_drive, 100.0f);
-    return pressure_drive;
 }
 
 static float staged_drive(const coffee_profile_stage_t &stage,
@@ -209,7 +187,9 @@ static void calculate_staged_shot(BrewPumpDecisionScratch *state,
         measure.pressure_sequence != pump.flow.last_pressure_sequence;
     if (fresh_decision) pump.flow.last_pressure_sequence = measure.pressure_sequence;
     brew_observe_flow(state, measure, shot, result, pressure_is_fresh, now_us,
-        samples.scale_new, fresh_decision);
+        samples.scale_new, fresh_decision && state->flow_debug_slot_index >= 0);
+    if (result->debug_valid)
+        brew_pressure_shadow(profile, stage, model, settings, result->debug);
 }
 
 void __attribute__((noinline)) coffee_brew_pump_decision_calculate(

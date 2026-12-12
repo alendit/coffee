@@ -56,7 +56,7 @@ async function readLearnerUpdates(runShotOperation, id, wanted) {
       ended = record.kind === 4;
       if (record.kind !== 2) continue;
       const hex = record.payload_hex;
-      if (typeof hex !== "string" || ![148, 152].includes(hex.length) || !/^[0-9a-f]+$/i.test(hex)) {
+      if (typeof hex !== "string" || ![148, 152, 180].includes(hex.length) || !/^[0-9a-f]+$/i.test(hex)) {
         throw new Error("Invalid flow decision.");
       }
       const bytes = Uint8Array.from(hex.match(/../g), byte => parseInt(byte, 16));

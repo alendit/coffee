@@ -25,6 +25,8 @@ struct BrewProfileState {
     bool seed_pressure_from_calibration;
     float anchor, target, pressure_drive;
     uint64_t last_pressure_us;
+    uint64_t shadow_pressure_us;
+    float shadow_pressure_bar;
     uint32_t path_generation;
     uint8_t stage, terminal, pump_off, path_unavailable;
 };
@@ -109,6 +111,21 @@ inline void brew_profile_enter(BrewProfileState &state,
         (state.stage == 0 || program.stages[state.stage - 1].pump != COFFEE_PROFILE_PUMP_PRESSURE);
     state.pressure_drive = input.drive_percent;
     state.last_pressure_us = 0;
+    state.shadow_pressure_us = 0;
+}
+
+// Pure curve evaluation. Looking ahead cannot fire an exit or alter an anchor.
+inline float brew_profile_curve(const coffee_profile_stage_t &stage, float anchor,
+                                float position) {
+    float fraction = position / stage.span;
+    fraction = fminf(1.0f, fmaxf(0.0f, fraction));
+    if (stage.curve == COFFEE_PROFILE_CURVE_EASE_OUT) {
+        const float remain = 1.0f - fraction;
+        fraction = 1.0f - remain * remain;
+    } else if (stage.curve == COFFEE_PROFILE_CURVE_EASE_IN_OUT) {
+        fraction = fraction * fraction * (3.0f - 2.0f * fraction);
+    }
+    return anchor + (stage.end - anchor) * fraction;
 }
 
 template <typename FlowAtDrive>
@@ -126,15 +143,7 @@ inline float brew_profile_target(BrewProfileState &state,
         state.anchor = brew_profile_actual(stage, input);
     if (!isfinite(state.anchor)) return NAN;
     if (hold) return state.anchor;
-    float fraction = brew_profile_value(state, input, stage.axis) / stage.span;
-    fraction = fminf(1.0f, fmaxf(0.0f, fraction));
-    if (stage.curve == COFFEE_PROFILE_CURVE_EASE_OUT) {
-        const float remain = 1.0f - fraction;
-        fraction = 1.0f - remain * remain;
-    } else if (stage.curve == COFFEE_PROFILE_CURVE_EASE_IN_OUT) {
-        fraction = fraction * fraction * (3.0f - 2.0f * fraction);
-    }
-    return state.anchor + (stage.end - state.anchor) * fraction;
+    return brew_profile_curve(stage, state.anchor, brew_profile_value(state, input, stage.axis));
 }
 
 template <typename FlowAtDrive>

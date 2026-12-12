@@ -14,11 +14,12 @@ import urllib.request
 SNAPSHOT = struct.Struct("<HH65sIIIQQHH6fBB10H10H5IH5f21f")
 DECISION = struct.Struct("<HHIIIIQQQiii4fBB")
 DECISION_WITH_ERROR = struct.Struct("<HHIIIIQQQiii4fBBh")
+STAGED_DECISION = struct.Struct(DECISION_WITH_ERROR.format + "BB3f")
 COMMAND = struct.Struct("<HHIIQQQQBBB")
 KINDS = {1: "start_snapshot", 2: "decision", 3: "command", 4: "end_snapshot"}
 DECISION_FLAGS = ("pressure_valid", "scale_valid", "ramp_complete",
                   "pressure_limited", "slew_limited", "learning_context_valid",
-                  "learner_updated", "acknowledged")
+                  "learner_updated", "acknowledged", "staged", "pressure_ramp")
 
 
 def decode(record):
@@ -30,6 +31,8 @@ def decode(record):
     layout = SNAPSHOT if kind in (1, 4) else DECISION if kind == 2 else COMMAND
     if kind == 2 and len(payload) == DECISION_WITH_ERROR.size:
         layout = DECISION_WITH_ERROR
+    elif kind == 2 and len(payload) == STAGED_DECISION.size:
+        layout = STAGED_DECISION
     if len(payload) != layout.size:
         raise ValueError("flow-debug payload length does not match its kind")
     values = layout.unpack(payload)
@@ -63,8 +66,10 @@ def decode(record):
                          "weight_cg", "reported_flow_cg_s", "target_flow_g_s",
                          "predicted_flow_g_s", "target_drive_percent",
                          "observed_prediction_error_g_s", "desired_percent",
-                         "acknowledged_percent"), values))
-        data["flow_error_percent"] = values[-1] if layout is DECISION_WITH_ERROR else 0
+                         "acknowledged_percent", "flow_error_percent", "stage",
+                         "profile_pump", "forecast_bar", "preview_bar",
+                         "shadow_drive_percent"), values))
+        data.setdefault("flow_error_percent", 0)
         data["flags_set"] = [name for bit, name in enumerate(DECISION_FLAGS)
                              if data["flags"] & (1 << bit)]
     else:

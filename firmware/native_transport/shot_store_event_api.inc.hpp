@@ -194,7 +194,9 @@ extern "C" int coffee_shot_store_flow_debug_write(
                 flow_debug_decision_wire(&record);
             rc = write_flow_debug_payload(store, statement, shot_id,
                 record.sequence, record.decision_us,
-                COFFEE_PUMP_FLOW_DEBUG_ROW_DECISION, &wire, sizeof(wire));
+                COFFEE_PUMP_FLOW_DEBUG_ROW_DECISION, &wire,
+                (record.flags & COFFEE_PUMP_FLOW_DEBUG_STAGED) ? sizeof(wire) :
+                    offsetof(coffee_pump_flow_debug_decision_wire_t, stage));
         } else {
             const coffee_pump_flow_debug_command_t &record =
                 slot->commands[command_index++];

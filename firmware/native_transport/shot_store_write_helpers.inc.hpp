@@ -427,6 +427,11 @@ coffee_pump_flow_debug_decision_wire_t flow_debug_decision_wire(
     wire.desired_percent = decision->desired_percent;
     wire.acknowledged_percent = decision->acknowledged_percent;
     wire.flow_error_percent = decision->flow_error_percent;
+    wire.stage = decision->stage;
+    wire.profile_pump = decision->profile_pump;
+    wire.forecast_bar = decision->forecast_bar;
+    wire.preview_bar = decision->preview_bar;
+    wire.shadow_drive_percent = decision->shadow_drive_percent;
     return wire;
 }
 

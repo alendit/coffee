@@ -9,9 +9,30 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tools.fetch_flow_debug import SNAPSHOT, decode, fetch
+from tools.fit_pressure_response import captured_samples, examples, report
 
 
 class FlowDebugFetcherTests(unittest.TestCase):
+    def test_shadow_scoring_interpolates_in_stage_and_rejects_gaps(self):
+        events = [{"kind": 1}]
+        # A linear rise at 2 bar/s. The only complete 500 ms forecast
+        # after a slope observation falls between the 600 and 800 ms samples.
+        for ms in (0, 200, 400, 600, 800, 1400, 1600, 1800, 2000):
+            events.append({"kind": 2, "data": {
+                "pressure_received_us": ms * 1000, "pressure_mbar": 2000 + 2 * ms,
+                "flags_set": ["pressure_valid", "pressure_ramp", "acknowledged"],
+                "predicted_flow_g_s": 1.1, "forecast_bar": 3.5,
+                "stage": 1 if ms < 1800 else 2}})
+        events.append({"kind": 4})
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "ramp.jsonl"
+            path.write_text("".join(json.dumps(dict(row, sequence=i)) + "\n"
+                                    for i, row in enumerate(events)))
+            result = report([list(examples(captured_samples(path), 300000))])
+        self.assertEqual(result["shadow_windows"], 1)
+        self.assertAlmostEqual(result["shadow_mae_bar"], 0.1)
+        self.assertAlmostEqual(result["shadow_constant_mae_bar"], 1.0)
+
     def test_capture_preference_production_load_save_and_restore(self):
         root = Path(__file__).resolve().parents[1]
         native = root / "firmware/native_transport"
@@ -66,7 +87,12 @@ int main() {
     decision.sequence = 1; decision.pressure_mbar = 7200;
     decision.weight_cg = 1234; decision.reported_flow_cg_s = 133;
     decision.target_flow_g_s = 1.333f; decision.desired_percent = 58;
-    decision.flags = COFFEE_PUMP_FLOW_DEBUG_RAMP_COMPLETE;
+    decision.flags = COFFEE_PUMP_FLOW_DEBUG_STAGED | COFFEE_PUMP_FLOW_DEBUG_PRESSURE_RAMP;
+    decision.stage = 2;
+    decision.profile_pump = 3;
+    decision.forecast_bar = 6.25f;
+    decision.preview_bar = 5.5f;
+    decision.shadow_drive_percent = 54.5f;
     decision.flow_error_percent = -13;
     auto row = flow_debug_decision_wire(&decision);
     emit(&row, sizeof(row));
@@ -100,10 +126,18 @@ int main() {
         self.assertEqual(records[1]["weight_cg"], 1234)
         self.assertEqual(records[1]["desired_percent"], 58)
         self.assertEqual(records[1]["flow_error_percent"], -13)
-        legacy = bytearray.fromhex(payloads[1])[:-2]
-        self.assertEqual(decode({"kind": 2, "version": 1, "sequence": 1,
-            "payload_hex": legacy.hex()})["data"]["flow_error_percent"], 0)
-        self.assertIn("ramp_complete", records[1]["flags_set"])
+        self.assertIn("pressure_ramp", records[1]["flags_set"])
+        self.assertEqual(records[1]["stage"], 2)
+        self.assertEqual(records[1]["forecast_bar"], 6.25)
+        self.assertEqual(records[1]["preview_bar"], 5.5)
+        self.assertEqual(records[1]["shadow_drive_percent"], 54.5)
+        for size, error in ((74, 0), (76, -13)):
+            legacy = bytearray.fromhex(payloads[1])[:size]
+            legacy[2:4] = b"\x04\x00"
+            row = decode({"kind": 2, "version": 1, "sequence": 1,
+                          "payload_hex": legacy.hex()})["data"]
+            self.assertEqual(row["flow_error_percent"], error)
+            self.assertIn("ramp_complete", row["flags_set"])
         self.assertEqual(records[2]["elapsed_us"], 1700)
 
     def test_optional_capture_preserves_production_posterior_updates(self):
