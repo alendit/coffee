@@ -1,0 +1,108 @@
+# Read a shot on the CoreS3 and in the browser
+
+## Check the temperature
+
+![Preheating toward 92 C](../screenshots/preheating.png)
+![Ready at 92 C](../screenshots/controller.png)
+
+The large number is the current temperature. The teal trace covers the last
+minute and the dashed line marks the target. The thin amber trace below shows
+heater request, with the current percentage at bottom left. A gap means
+the controller has no reading for that part of the minute.
+
+![Steam at 132.9 C with 19.3 seconds elapsed](../screenshots/steam.png)
+![Cooling down after steaming](../screenshots/cooling-down.png)
+
+**Steam** uses the steam target and its own timer. **Override paused** means
+the steam override is enabled and currently inactive. After steaming, look
+for **Cooling down** and then **Ready** as temperature returns to within
+2 °C of the brew target.
+
+The footer shows the override state. Tapping the bottom strip on Ready
+changes the brew override. Swipe down for the selected recipe's plan, left
+for Recipes or right for History. From Ready at temperature, swipe up for
+statistics. Standby still shows the firmware version and connection indicators.
+
+## Follow the shot
+
+![Live pressure ramp, including a target, a measured pressure and a stage bar](previews/mcu-live.png)
+![The same shot with its ramp selected in history](previews/mcu-selected.png)
+
+Read the live bar from left to right. Each segment stands for one stage
+in the recipe used to start the shot. A partially filled segment shows
+progress through a measurable span such as a ramp. A stage waiting for a
+pressure or weight threshold can remain highlighted until the machine
+actually advances. Two consecutive stages can have the same target.
+
+The large reading follows the active objective. Pressure uses bar, pump
+drive uses percent and estimated inlet flow uses mL/s. **Time priority**
+shows cup weight against the total yield goal. The scale reports cup flow
+in g/s. With the pump off, pressure may take time to fall.
+
+You can edit or select another recipe during a shot. The current shot keeps
+its original recipe revision. Simple Lelit and Victoria recipes show the
+observed phases, including preinfusion when enabled.
+
+## Review on the CoreS3
+
+On the result or a stored shot, the strip shows **time spent** in each
+stage. Tap a segment to see its name and duration and highlight the same
+time in the pressure and cup weight graphs. Tap again to clear it. Tap
+**Details** for temperature range, average flow, heat, pump request range,
+cup time and dose. **Graphs** returns to the plots.
+
+![Secondary readings for the selected shot](previews/mcu-details.png)
+![A recovered recording with no known stop time](previews/mcu-recovered.png)
+
+Swipe up or down in History, or tap the arrows, to change shots. Swipe
+left to return to Ready. A dotted span means the controller cannot confirm
+which stage ran. **Partial** marks an incomplete yield. **Interrupted**
+refers to recording loss. A missing stop time leaves the duration unknown.
+
+## Inspect a recording in the browser
+
+1. Open **Shot history** and choose a recording. Select a segment or open
+   **All stages** to pick a named stage, including one too short to tap.
+2. Open **More traces** to add pump request, reported flow, temperature
+   or heater request. Check **Graph preferences** if a trace is hidden.
+3. Hover, tap or type seconds into **Cursor**. The vertical line marks
+   the same time in every panel. Each dot marks the sample used for that
+   reading. Look at its timestamp to see how far it is from the cursor.
+4. Choose **Zoom to stage** or drag horizontally across any plot.
+   **Earlier** and **Later** move all plots together. **Reset view** restores
+   the full recording. **Compare with another shot** opens a separate comparison.
+
+![The selected ramp on a phone](previews/phone.png)
+![The ramp zoomed in on a phone](previews/phone-zoom.png)
+
+### What happened at 16.650 seconds?
+
+In this [desktop recording](../screenshots/browser-shot-history.png) of
+Cremina Level Kimbo, the ramp started at 15.199 s and ended at 25.399 s.
+At the cursor, 1.451 s of the ten-second ramp had elapsed. The dashed
+pressure target is an estimate of 2.77 bar. In the next stage, 9 bar is a
+ceiling for Time priority.
+
+| Sample time | Reading |
+| ---: | --- |
+| 15.034 s | Pump request 0% |
+| 15.571 s | Pump request 71% |
+| 16.589 s | Cup weight 0.20 g |
+| 16.623 s | Pressure 6.474 bar |
+| 16.647 s | Pump request 28% |
+
+The pump trace steps at the end of each recording interval. These times
+establish the order of the stored samples. They cannot establish exactly
+when the pump changed speed. A blank span indicates missing data. A stale
+value shows its timestamp without presenting the old reading as current.
+
+## Share a PNG
+
+Save the tasting review first if you want to include it. **Share** uses
+the visible plots, zoom, selected stage, cursor readings and recording
+warnings. Check the notes before sending. The browser offers a share sheet
+when available or downloads the PNG.
+
+Compare the [whole shot](previews/export-overview.png) with the
+[zoomed six-trace export](previews/export.png). The [preview notes](previews/README.md)
+identify the controller captures and the CoreS3 host renders.

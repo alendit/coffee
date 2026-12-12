@@ -1,5 +1,10 @@
 # Shot graph previews
 
+The [illustrated guide](../guide.md) shows how to use these views. The
+full [desktop](../../screenshots/browser-shot-history.png) and
+[phone](../../screenshots/browser-shot-history-phone.png) screenshots
+include dashboard navigation, the selected recording and graph preferences.
+
 The [desktop](desktop.png), [phone](phone.png) and [zoomed phone](phone-zoom.png)
 captures show the 08:29 Cremina Level Kimbo recording from 12 December 2026.
 Chrome loaded the history page from the controller. Stage 3 spans 15.199 to
@@ -20,6 +25,16 @@ those states with replay data. The [interrupted](mcu-interrupted.png) and
 [recovered](mcu-recovered.png) cases truncate the recording. In the recovered
 case there is no stop timestamp, so the duration reads `-- s` and the dotted
 strip marks the interval without stage evidence.
+
+The [Preheating](../../screenshots/preheating.png),
+[Ready](../../screenshots/controller.png),
+[Cooling down](../../screenshots/cooling-down.png) and
+[Steam](../../screenshots/steam.png) images use the production layout,
+native graph code and CoreS3 fonts with simulated temperature and heater
+readings. The portrait examples show [Ready](../../screenshots/ready-portrait.png)
+and [Steam with a paused override](../../screenshots/steam-portrait.png).
+These host renders demonstrate layout. Physical readability, touch and
+redraw timing still need a device check.
 
 Run `node tools/test_shot_layout.cjs` with Chrome installed and Playwright
 on the Node module path. It serves the checkout in a local browser test,

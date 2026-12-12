@@ -12,51 +12,54 @@ An off machine shows standby. A press on the center touch button wakes a
 sleeping display. Press and release again with standby visible to turn the
 machine on. With the machine ready, hold for at least one second and release to
 turn it off. The button uses the Shelly configured in the browser power
-settings. Ready shows temperature, recipe details, the current temperature status, and the
-persisted temperature-override preference, which defaults to enabled. Bluetooth
-starts when the controller observes the machine turn on.
+settings. Bluetooth starts when the controller observes the machine turn on.
 
-`OVR ON`/`OVR OFF` shows that temperature-override preference, independently of
-pump or target-flow settings. An explicit saved Off choice survives reboot;
-enabling Temperature override saves On for subsequent boots.
+Ready, Preheating and Cooling down show the selected recipe, temperature,
+target and the last minute of temperature and heater requests. Steam uses
+its own target, elapsed time and override state. The bottom row shows
+heater request and override status. Tapping the bottom strip on Ready
+changes the saved brew temperature override. This preference defaults to
+enabled and survives a restart. Pump and target-flow settings are separate.
 
-A right swipe opens History, a left swipe opens Recipes, and a downward swipe
-opens Plan. Up and down browse recipes or recorded shots. In Plan, swipe left or
-right to page through the selected revision and swipe up to return to Ready.
-These gestures work on the LCD and its extended touch strip. A new brew takes priority
-over navigation and steam. Its chart combines
-temperature, heater demand, and flow. The horizontal range starts at recipe
-duration plus ten seconds and doubles when necessary to cover longer shots;
-flow is fixed at 0–2.5 g/s. A row of thermometer, droplet and heat-wave icons
-above the live chart shows current temperature, flow and heater request (%).
-The metrics show total duration,
-coffee-flow duration, and average flow since confirmed coffee onset.
-History replaces the live readings with temperature min/max over recorded
-interval means, average flow, and average heat request weighted by recorded
-heater observations. The timestamp sits below the chart.
+Swipe right for History, left for Recipes or down for Plan. Swipe up for
+Statistics from Standby or when the machine is at Ready temperature.
+Swipe up or down to change recipes or recorded shots. In Plan, swipe left
+or right to page through the selected revision and swipe up to return to
+Ready. These gestures work on the LCD and the extended touch strip.
+
+A new brew takes priority over navigation and steam. The stage bar follows
+the recipe revision selected at admission. The main reading and graph
+follow the active objective. Sensor-driven stages can advance early, so
+the bar changes stages only when the sequencer advances.
+
+On Result or History, tap a strip segment to highlight the same interval
+on the pressure and cup weight plots. Tap it again to clear the selection.
+Tap **Details** for the secondary readings and **Graphs** to return.
+The arrows in History also move between shots. See the [illustrated
+guide](shot-graphs/guide.md) for stage, sample and interruption examples.
 
 At the end of a qualifying shot, the result freezes at the machine end event.
-The middle button returns to ready, as does a 60-second timeout. A new brew
-starts a new result immediately. Shots shorter than five seconds never enter
-durable shot storage; earlier short recordings are retained.
+The middle button returns to Ready, as does a 60-second timeout. A new brew
+replaces the result immediately. The controller skips storage for shots
+shorter than five seconds and keeps older short recordings.
 
 The idle status follows the current displayed temperature. More than 2 °C
 below target shows Preheating, and more than 2 °C above target shows Cooling
 down. The full interval from target − 2 °C to target + 2 °C shows Ready.
 Temperature and target changes can move the machine back out of Ready.
 
-Ready keeps the four-number summary for Victoria recipes. Swipe down to see
-how the current settings turn that recipe into a shot plan. For imported and
+The Recipes screen shows dose, yield, time and temperature. Swipe down from
+Ready to see how those settings turn into a shot plan. For imported and
 custom staged recipes, Plan shows the selected revision's pump targets,
 limits, temperatures and exits. See [Victoria staged recipes](staged-recipes.md).
 
 Victoria recipe revisions own dose, target output, target duration, and optional target
 temperature. Existing revisions with no temperature keep that value unknown.
 The optional output-stop control uses the shot recipe's output target. The
-Target-flow enablement and its phase control remain visible in ready and active
-shots; detailed delay and ramp/hold tuning live in browser Settings. The target
-uses selected recipe output divided by duration. Settings persist in NVS across
-shots and restarts. Defaults are On, 1000 ms delay, 2 percentage points/s ramp,
+browser shows target-flow status and provides delay and ramp/hold tuning in
+Settings. The target uses selected recipe output divided by duration.
+Settings persist in NVS across shots and restarts.
+Defaults are On, 1000 ms delay, 2 percentage points/s ramp,
 95% target handover, 5 percentage points/(g/s)/s hold gain, 5 percentage
 points/s hold rate limit, 500 ms filter, deadband max(5% of target, 0.05 g/s),
 and pressure ceiling off. Legacy enable/delay preferences load with these
@@ -66,14 +69,9 @@ shows the ramp or hold phase, current target and observed flow, desired and
 acknowledged pump drive, latched shot tuning, pressure inhibition, and manual
 or scale-quality pauses. Bluetooth owns scale connectivity, samples, and tare.
 
-The CoreS3 FLOW badge sits to the right of OUT at DOSE height on ready and
-above the graph during brewing. OFF is disabled, ARM is enabled for next shot,
-WAIT is waiting for onset, delay or fresh flow, and RAMP shows upward ramp.
-Green HOLD means flow feedback is holding; amber HOLD means control is paused
-or the dimmer link is uncertain. LIM reports a pump limit. Missing status shows
---. During a shot the badge uses latched enablement and current phase, so
-next-shot tuning cannot misrepresent current control. History and result views
-do not show live flow-control state.
+The CoreS3 shows **Flow hold** when target-flow control is enabled and
+the controller detects a link problem or an uncertain acknowledgement.
+The browser has the detailed control state.
 
 ## Automatic power-off
 
@@ -103,7 +101,7 @@ uses explicit `on: false`, never toggle.
 
 ## Browser wake configuration
 
-The browser Settings view saves a local HTTP POST URL through authenticated
+The browser Settings view saves a local HTTP POST URL through
 `PUT /v1/wake`. Reads return redacted status. The controller stores configuration
 in NVS and never returns the URL through its read API. Each wake request has a
 runtime and request identity; an unknown outcome must be reconciled rather than
@@ -113,7 +111,7 @@ Configure a local Home Assistant POST webhook for your machine plug. Store the w
 
 ## Build and verification, 2026-10-24
 
-The current release is firmware **20261024225537**, source
+The October verification used firmware **20261024225537**, source
 `f9186067e8b5ae756bd51da3ddf07a37459dde15`, release
 `ed43f7273142207daeb0cb88519cf28a1f2803883739145f3b4c65d271ad9ffb`.
 Main and recovery images carry the same version. The bundle is at

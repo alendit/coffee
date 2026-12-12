@@ -218,7 +218,7 @@ With the private controller configuration already in `.local/workspace.json`,
 save a PNG on the host:
 
 ```sh
-.venv/bin/python tools/workspace.py screenshot /absolute/path/cores3.png
+.venv/bin/python -m tools.workspace screenshot /absolute/path/cores3.png
 ```
 
 The exporter validates each chunk against the same frame metadata, writes the

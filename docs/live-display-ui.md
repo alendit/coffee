@@ -141,46 +141,63 @@ derives the center button from a contact on that strip. The contact is routed
 as a swipe, a center press or a tap when it ends. The first touch on a sleeping
 display wakes it. Another center press in Standby turns on the machine. With
 the machine ready, hold the center button for at least one second and release
-to turn it off. A new shot takes priority over other views. The existing
-steam composition remains active outside a brew.
+to turn it off. A new shot takes priority over other views.
 
-Brew, result and history use one 76-bin temperature/heat/flow chart initially
-spanning at least 40 seconds or the immutable recipe target time plus ten seconds.
-Preinfusion and request-to-pump delay extend the horizon. If the shot outgrows
-that range, the span expands in five-second steps and existing live bins
-coarsen into the expanded range; memory stays bounded and the trace
-retains the beginning of the shot. History selects the same span from the
-recorded machine duration. The flow scale is fixed at 0–2.5 g/s, heat has no
-labeled axis, and samples after machine end are excluded. Brew shows current
-temperature, flow and heat request above the graph, using a thermometer,
-droplet and heat waves in the corresponding trace colors. Stale or missing
-readings show dashes. Metrics show total machine duration,
-confirmed cup-onset duration and baseline-relative average flow; invalid or
-missing scale evidence stays unavailable. The result holds the frozen
-machine-end chart for 60 seconds, then returns to ready without a countdown.
-A new brew replaces it immediately. Live bins use native 200 ms observations;
-history bins use stored roughly 540 ms machine samples. Both map observations
-through the same elapsed-time bins; sample cadence and live bin coarsening can
-produce differences. History metrics use scale observations at or before machine end and
-exclude later drip-tail updates.
+### Temperature screens
 
-History uses the icon row for recorded temperature min/max, average flow and
-average heat request, with the shot timestamp below the chart. Temperature
-extrema cover valid stored interval means, since individual sensor extrema are
-not recorded. Average heat weights valid interval heat percentages by their
-heater-observation counts; average flow uses the existing baseline-relative
-coffee-onset metric. Statistics appear after all history pages load, and missing
-evidence stays unavailable. Current machine readings never fill history values.
+Ready, Preheating, Cooling down and Steam share one layout. The controller
+plots up to 60 samples on a rolling minute, with the newest sample at
+the right. The dashed line uses the target printed next to the reading.
+Temperature has its own scale. When both traces are enabled, the amber
+heater request runs in a narrow strip below the temperature plot. A gap
+in one channel leaves the other visible. With only heat enabled the plot
+uses the full percentage scale.
 
-The prepared browser contract is `GET /v1/task-view` and Bearer-authenticated
-`POST /v1/task-view/actions`. Recipe pages and history detail use bounded
-native jobs; rendering never waits on SQLite. `GET` and `PUT /v1/wake` plus
+The footer keeps the heater request and override state visible. Steam
+has a separate timer and can show a paused override. The idle screens
+reserve space for actual faults and a disconnected selected scale.
+Standby retains version, connectivity and usage totals. Swipe up from
+Standby or Ready at temperature for the full statistics screen.
+
+### Brewing and review
+
+The native display model keeps the recipe selected at shot start and
+the observed sequencer transitions. Live segments represent order.
+Measured progress reflects the stage's own span or deadline. A completed
+ramp can hold while waiting to advance. The large reading follows
+pressure, drive, estimated inlet flow, or total cup weight. Scale flow
+is measured in g/s and estimated inlet flow in mL/s.
+
+The result freezes at machine end for up to 60 seconds. History uses the
+stored revision and stage trace. Both reviews show elapsed time, yield,
+stop evidence, and separate pressure and cup weight plots. Tap a segment
+to highlight its observed interval and show its name and duration. Tap
+again to clear it. A dotted strip marks missing stage evidence. A lost
+recording can leave the stop time unknown.
+
+Tap **Details** to see the temperature range, average flow, average heater
+request, pump request range, cup time and dose. History uses stored
+interval means for temperature extrema and weights heater percentages
+by observation count. Missing readings stay unavailable. Tap **Graphs**
+to return. Use either the arrows or vertical swipes to change shots.
+
+The CoreS3 keeps 76 bins per trace. Live bins coarsen as the shot outgrows
+the initial span. Stored intervals and live observations have different
+cadences. For sample-level timing, use the [browser inspector](shot-graphs/guide.md#inspect-a-recording-in-the-browser).
+
+### Controller routes
+
+The dashboard uses `GET /v1/task-view` and `POST /v1/task-view/actions`
+without a workspace token. Recipe pages and history detail use bounded
+native jobs. Rendering never waits on SQLite. `GET` and `PUT /v1/wake` plus
 `POST /v1/wake` configure and request the wake action. Configuration accepts a
 local HTTP URL and POST method, is stored in NVS, and only exposes whether it
 is configured. HTTPS is rejected until a trusted certificate source is part
 of the controller contract. The outbound worker adds no Authorization header,
 follows no redirect, and does not retry an uncertain request. Status and
 diagnostics never return the URL.
+
+### Retained drawing commands
 
 Each frame contains 1–320 ordered commands and begins with `fillScreen`.
 Colours are RGB565 integers. Drawing coordinates stay within the active

@@ -54,10 +54,12 @@ LCC idle commands pass through without cancelling the admitted shot; after the
 path first runs, clearing it releases preinfusion ownership. A requested stop
 can also release ownership before the path first runs.
 
-`target_time_s` measures normal brewing only when preinfusion is enabled. Shot
-graphs use the native request as their origin, include loading, mark actual pump
-start and shade the recorded pump-off bloom interval. The pressure hold remains
-inside preinfusion time. Extraction durations still begin at pump start.
+`target_time_s` measures normal brewing only when preinfusion is enabled.
+The recording can include loading before shot execution. The inspector labels
+`start_monotonic_us` as zero, so earlier readings have negative times. For
+simple recipes the pressure hold and pump-off bloom are part of preinfusion.
+Extraction durations still begin at pump start.
+
 Cup-onset time cannot precede normal brewing; if the scale already
 shows a fresh threshold-crossing weight at that boundary, onset is no earlier
 than the boundary. Scale yield continues to include bloom drips. Phase
@@ -95,6 +97,12 @@ Restarted firmware never resumes an earlier shot automatically.
 Record one sample per five machine cycles, approximately 540 ms at a 108 ms
 cycle interval. A cycle is one valid Gicar temperature-response frame. Store
 actual interval boundaries and cycle counts; do not impose a 500 ms grid.
+
+The stored pump request is a sample at `interval_end_us`. Its step begins
+there. The preceding interval contains no evidence that this request
+already applied. Preserve explicit zero requests and break the line across
+missing intervals. These samples alone cannot establish actuator timing.
+See the [recorded ramp example](shot-graphs/guide.md#what-happened-at-16650-seconds).
 
 New history stores the arithmetic mean of valid pressure, weight and flow
 readings within each machine interval, rounded to the stored sensor unit.

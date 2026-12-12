@@ -7,22 +7,26 @@ Coffee adds a touchscreen controller and local browser dashboard to the Lelit
 Victoria PL91T. An M5Stack CoreS3 SE sits between the factory display and machine
 control boards, running the proxy and recording shots on microSD.
 
-- **During a shot**, see temperature, heating requests, and pressure or cup flow
-  when the corresponding sensors are connected.
-- **After a shot**, review the recorded phases, traces, yield, and tasting notes
-  in the browser.
-- **For the next shot**, edit recipes with stages driven by pump power, pressure,
-  estimated inlet flow, or output over time. Calibrated pump control and a
-  compatible scale enable the corresponding targets and weight-based stopping.
+- **While warming up or steaming**, follow the temperature and heater request over the last minute.
+- **During a shot**, see the active recipe stage, its target and the measured response. Edit the next recipe at any time. The running shot keeps its original revision.
+- **Afterwards**, inspect the timing of pressure, pump request and first liquid. Add tasting notes or share the whole shot or a selected interval as a PNG.
 
-![CoreS3 controller showing the ready temperature, selected recipe, sensor status, and recent temperature and heating traces](docs/screenshots/controller.png)
+![CoreS3 showing the third stage of a pressure ramp](docs/shot-graphs/previews/mcu-live.png)
+![CoreS3 showing pressure and cup weight during that stage in History](docs/shot-graphs/previews/mcu-selected.png)
 
-<details>
-<summary>See a recorded shot in the browser dashboard</summary>
+These CoreS3 previews use the display renderer and fonts with replay data.
+See [how to read the graphs](docs/shot-graphs/guide.md) for Ready, Steam,
+shot navigation, sample timing and exports.
 
-![Browser shot history with duration, yield, brew phases, and control and scale traces](docs/screenshots/browser-shot-history.png)
+![Browser showing the same ramp across pressure, pump request and cup weight at 16.650 seconds](docs/shot-graphs/previews/desktop.png)
 
-</details>
+Open the full dashboard on [desktop](docs/screenshots/browser-shot-history.png)
+or [phone](docs/screenshots/browser-shot-history-phone.png), or see a
+[zoomed PNG with all six traces](docs/shot-graphs/previews/export.png).
+
+Recipes can target pump power, pressure, estimated inlet flow or output
+over time. Calibrated pump control and a compatible scale enable the
+corresponding targets and weight-based stopping.
 
 ## Try the dashboard without hardware
 

@@ -89,14 +89,24 @@ the browser keeps that outcome visible instead of showing only the next-shot arm
 An existing backup blocks another application until the previous update has been
 reviewed and its backups archived or restored.
 
-Selecting a stored shot automatically reads the complete recording in pages of
-eight samples, with one shot read in flight and a 50 ms pause between reads.
-Selection changes stop obsolete loads. The browser draws the trace and computes
-statistics; SQLite reads run on the native storage worker, with asynchronous job
-polling in HTTP. The selected trace reuses the monitor's dual-axis renderer and
-colors. Recording identifiers and revisions are in collapsed Recording details.
+## Shot history
 
-In **Shots**, select a recording and open **Tasting review**. Overall stars,
+Selecting a shot loads its recording from
+`GET /v1/shots/<id>/recording?format=columns`. The browser serializes shot
+reads, discards obsolete selections and resolves a staged recipe by the
+recorded ID and revision. **Recording details** includes the recording
+identifiers, revisions and quality flags. SQLite work stays on the native
+storage worker.
+
+Pressure and cup weight share a timeline. Choose a segment or open **All
+stages**, then hover, tap or type seconds into **Cursor**. **More traces**
+adds pump request, reported flow, temperature and heater request, subject
+to **Graph preferences**. Drag across a plot to zoom all visible panels.
+The [illustrated walkthrough](shot-graphs/guide.md) shows how the cursor
+and timestamps work on desktop and phone. **Combined traces** and
+**Compare with another shot** remain separate options.
+
+Select a recording and open **Tasting review**. Overall stars,
 sweetness, smoothness and acidity each accept 0–5 in half-point steps. You
 can leave any rating unrated or save notes alone. Choose a single modifier
 (Cappuccino, Americano, Milk, or Sugar) and select it again to clear it.
@@ -104,8 +114,14 @@ can leave any rating unrated or save notes alone. Choose a single modifier
 review with the shot on the controller so another browser can read it.
 Notes support 384 UTF-8 bytes. If another browser saves a change first,
 reload the saved review before editing again.
-**Share** includes the saved ratings, modifier and notes in the shot PNG, even
-when the review is collapsed. Shots without a review show the brew metrics and charts.
+
+**Share** creates a PNG with the saved review, statistics, visible plots at
+the current zoom, stage highlights, cursor readings and sample times.
+Recording warnings remain visible. Use **Reset view** before sharing the
+whole shot. The browser opens the native share sheet when file sharing is
+available over HTTPS. Otherwise it downloads the image.
+
+## Local development
 
 For isolated host-side development, the optional loopback launcher can serve
 the repository assets and proxy the authenticated controller API:
@@ -168,12 +184,7 @@ controller remains HTTP, as with direct dashboard access.
 This installation package adds no service worker or offline cache. Each launch
 loads current assets; readings, recipes and controls still need the live API.
 Installation does not provide background machine monitoring or change controller
-ownership. In Shot history, **Share** beside the selected shot's heading creates
-a PNG in the browser. It includes the saved tasting review and statistics, the
-visible plots at the current zoom, stage highlights, and any cursor readings
-with their sample times. Use **Reset view** before sharing the whole shot.
-The browser opens the native share sheet when file sharing is available over
-HTTPS. Otherwise it downloads the image. Useful future extensions are offline
+ownership. Useful future extensions are offline
 browsing of explicitly saved shots/recipes and ready/shot-complete notifications.
 Push notifications need a sender and permission; on iOS/iPadOS they require a
 Home Screen app. A keep-screen-awake option is also possible over HTTPS, including

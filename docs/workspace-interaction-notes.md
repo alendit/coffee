@@ -100,7 +100,7 @@ The subsequent screenshot implementation was accepted at `b211d52`. The
 the existing workspace framework. The native display task copies its last
 presented canvas, including on sleeping and unchanged-frame paths, without
 adding another display-bus owner. The host command
-`tools/workspace.py screenshot OUTPUT.png` saves the captured pixels as a PNG.
+`python3 -m tools.workspace screenshot OUTPUT.png` saves the captured pixels as a PNG.
 Tests execute the display-loop branches and compare every downloaded RGB byte
 with the decoded PNG. Lost submission responses preserve the capture identity
 without replay; acknowledged slots are released during cleanup.

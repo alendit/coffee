@@ -1,5 +1,9 @@
 # Shot graphs and stage progress
 
+Start with the [illustrated guide](guide.md) for the current CoreS3 and
+browser screens. The [previews and PNG exports](previews/README.md) show
+the implemented views. The two images below are the original design mockups.
+
 Design brief for the browser and CoreS3. The second mockup refines the first.
 The images illustrate hierarchy and interaction. Use recorded values, actual
 stage boundaries and the rules below for the implementation.
@@ -120,7 +124,7 @@ line if its inputs are unknown.
   values without implying simultaneous acquisition. Keep missing spans
   blank and distinguish a stale sample from a zero reading.
 * **Pump timing matters.** A stored pump request is a sample at interval
-  close. Plot it at `interval_end_us`. The current browser assigns it to
+  close. Plot it at `interval_end_us`. Earlier versions assigned it to
   the preceding interval too. In the example, 0% was recorded at 15.034 s,
   71% at 15.571 s and 28% at 16.647 s. Filtered pressure reached 6.474 bar
   at 16.623 s. A shared cursor must let users see the order and inspect

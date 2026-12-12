@@ -13,6 +13,29 @@ start/finish boundaries above them; they reuse the existing redraw cadence and
 allocate no annotation DOM nodes. Duration also appears in a text readout for
 narrow bands. A missing or interrupted finish never gets a normal end marker.
 
+## Shot inspection
+
+`shot-profile.js` resolves recorded intervals using the shot's own recipe
+revision and observed stage exits. `task-view.js` supplies compact live and
+review bins. `recording-details.js` supplies the stored sample series for
+Shot history. Pump requests step at `interval_end_us`. A missing interval
+breaks the trace and an explicit 0% remains a reading.
+
+`shot-inspector.js` owns the shared time window, ticks, cursor and selection.
+It subtracts the request-to-start offset for shot-clock labels and adds it
+back for numeric input. Each panel reads its last sample at or before the
+cursor and shows that sample's time. A stale reading loses its marker.
+Live pressure targets come from the sequencer. History marks reconstructed
+targets as estimated and skips curves with missing anchors. A Time priority
+pressure ceiling does not generate a pressure target line.
+
+`shot-sharing-trace.js` redraws the visible window and selected panels as
+a PNG using the inspector's data and axis scales. The
+[screenshots and exports](../docs/shot-graphs/previews/README.md) include
+the same recording at two zoom levels.
+
+## Vendored library
+
 The unmodified `uPlot.iife.min.js`, `uPlot.min.css` and `uPlot.LICENSE` are copied
 from the official npm package, with no CDN or runtime package resolution:
 
