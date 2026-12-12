@@ -14,6 +14,7 @@ async function check(page) {
   await page.evaluate(async () => {
     const {createShotInspector} = await import("/app-source/shot-inspector.js");
     const {recordedPhases} = await import("/app-source/shot-profile.js");
+    const {createShotShareFile} = await import("/app-source/shot-sharing-trace.js");
     document.getElementById("shots-view").hidden = false;
     document.getElementById("stored-shot-body").hidden = false;
     const inspect = createShotInspector(document, document.getElementById("shot-inspector"));
@@ -27,9 +28,12 @@ async function check(page) {
     const phases = recordedPhases(shot, {end: 45, pumpStart: 0, preheat: false});
     inspect(shot, phases, 45, [
       ["Pressure", [[0, 0], [16.623, 6.474]], "bar", "blue", true],
-      ["Pump request", [[15.571, 71], [16.647, 28], [17, null]], "%", "purple", true, true],
+      ["Pump request", [[15.571, 71], [16.647, 28], [17, null], [17.6, 0], [18, 0]], "%", "purple", true, true],
       ["Cup weight", [[0, 0], [16.589, .2]], "g", "teal", true],
     ]);
+    window.makeShare = () => createShotShareFile(document, shot.id, window,
+      {overall: 4.5, sweetness: 3, acidity: 2, smoothness: 4, modifier: "milk",
+        notes: "Tasting notes\n" + "Long review ".repeat(30)}, inspect.shareView(shot.id));
   });
   const root = page.locator("#shot-inspector");
   for (const width of [320, 390, 768, 1100]) {
@@ -63,7 +67,72 @@ async function check(page) {
     for (const bounds of layout.axes) assert.deepEqual(bounds, layout.axes[0]);
     await root.getByRole("button", {name: "Reset view"}).click();
   }
+  await checkExport(page, root);
   await checkMonitor(page);
+}
+
+// Decode the actual PNG. The original exporter kept drawing collapsed
+// combined charts even after zooming or revealing a new trace.
+async function checkExport(page, root) {
+  const capture = () => page.evaluate(async () => {
+    const labels = [];
+    let pumpRow = false, firstGrid = Infinity, lastGrid = 0;
+    const proto = CanvasRenderingContext2D.prototype, draw = proto.fillText;
+    let file;
+    try {
+      proto.fillText = function (text, x, y, ...args) {
+        const w = this.measureText(text).width;
+        const left = x - (this.textAlign === "center" ? w / 2 : this.textAlign === "right" ? w : 0);
+        const {a, d} = this.getTransform();
+        if (left < 0 || (left + w) * a > this.canvas.width || y * d >= this.canvas.height)
+          throw Error("Clipped export text: " + text);
+        if (text.includes(" · ")) pumpRow = text === "Pump request · %";
+        if (pumpRow && /^\d+$/.test(text)) {
+          firstGrid = Math.min(firstGrid, y * d);
+          lastGrid = Math.max(lastGrid, (y + this.measureText(text).fontBoundingBoxDescent) * d);
+        }
+        labels.push(text);
+        return draw.call(this, text, x, y, ...args);
+      };
+      file = window.makeShare();
+    } finally { proto.fillText = draw; }
+    const bitmap = await createImageBitmap(file);
+    const {width, height} = bitmap;
+    const ctx = new OffscreenCanvas(width, height).getContext("2d");
+    ctx.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    const pixels = lastGrid ? ctx.getImageData(0, firstGrid, width, lastGrid - firstGrid).data : [];
+    const pump = new Uint8Array(width);
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (pixels[i] === 128 && !pixels[i + 1] && pixels[i + 2] === 128) pump[(i / 4) % width] = 1;
+    }
+    const runs = pump.join("").match(/1{10,}/g)?.map(run => run.length) || [];
+    return {name: file.name, type: file.type, width, height, labels, runs};
+  });
+  await page.evaluate(() => {
+    document.getElementById("stored-shot-detail").textContent = "Long recipe ".repeat(8);
+    document.getElementById("shot-temperature-range").textContent = "100.0–140.8 °C";
+  });
+  const overview = await capture();
+  assert.equal(overview.type, "image/png");
+  assert.equal(overview.name, "victoria-shot-sixteen.png");
+  assert.equal(overview.width, 1080);
+  assert.ok(overview.labels.includes("Tasting notes") && overview.labels.includes("4.5 / 5"));
+  assert.equal(overview.labels.filter(t => /^\d+\/16 /.test(t)).length, 16);
+  assert.equal(overview.runs.length, 0);
+  await root.locator(".shot-stage-strip button").nth(6).click();
+  await root.getByRole("button", {name: "Zoom to stage"}).click();
+  const input = root.getByRole("spinbutton");
+  await input.fill("16.650");
+  await input.press("Enter");
+  const zoom = await capture();
+  assert.equal(zoom.runs.length, 2, "the zero request and preceding run must be separated by a gap");
+  assert.ok(zoom.labels.some(t => t.startsWith("7/16 ")));
+  for (const label of ["Cursor 16.650 s", "6.474 bar", "at 16.623 s", "28 %", "at 16.647 s"])
+    assert.ok(zoom.labels.includes(label), label);
+  await page.setViewportSize({width: 320, height: 740});
+  await input.blur();
+  assert.deepEqual(await capture(), zoom);
 }
 
 async function checkMonitor(page) {

@@ -2,16 +2,19 @@ import {pressureTarget} from "./shot-profile.js";
 import {drawSeries} from "./chart-rendering.js";
 
 // Pick whole shot-clock ticks even when the recording starts before the pump.
-function shotTicks(plot, origin, width) {
-  const {min, max} = plot.scales.x;
+function plotTicks({min, max}, origin, divisions) {
   const span = max - min;
-  const spacing = Math.max(.001, span / Math.max(2, Math.floor(width / 51)));
+  const spacing = Math.max(.001, span / divisions);
   const order = 10 ** Math.floor(Math.log10(spacing));
   const step = [1, 2, 2.5, 5, 10].find(n => n * order >= spacing) * order;
   const ticks = [];
   for (let i = Math.ceil((min - origin) / step); i * step <= max - origin; i++)
     ticks.push(origin + i * step);
   return ticks;
+}
+
+function shotTicks(scale, origin, width) {
+  return plotTicks(scale, origin, Math.max(2, Math.floor(width / 51)));
 }
 
 function traceRange(unit, rows) {
@@ -164,8 +167,7 @@ export function createShotInspector(document, container) {
     cursor = at;
     if (document.activeElement !== input || at == null)
       input.value = at == null ? "" : (at - origin).toFixed(3);
-    const phase = at == null ? selected : phases.find(p => p.start <= at &&
-      (at < p.end || (shot.active_stage && p.index === shot.active_stage.index && at <= p.end + .0005)));
+    const phase = cursorPhase();
     const parts = [];
     if (phase && phase !== selected) parts.push(stageLabel(phase));
     const pump = shot.stage_definitions?.[phase?.index]?.pump;
@@ -186,6 +188,11 @@ export function createShotInspector(document, container) {
     context.textContent = parts.join(" · ");
     for (const panel of panels.values())
       if (!panel.section.hidden) showReading(panel, panel.host.chart);
+  }
+
+  function cursorPhase() {
+    return cursor == null ? selected : phases.find(p => p.start <= cursor &&
+      (cursor < p.end || (shot.active_stage && p.index === shot.active_stage.index && cursor <= p.end + .0005)));
   }
 
   function stageLabel(phase) {
@@ -291,7 +298,7 @@ export function createShotInspector(document, container) {
         overlays: pressure ? overlays : [], ...traceRange(unit, pressure ? rows.concat(...overlays.map(o => o.rows)) : rows),
         // A newly created plot can still have the previous width during
         // its first axis pass. Use the shared strip for every panel.
-        xMin: left, xMax: right, xSplits: plot => shotTicks(plot, origin, strip.clientWidth || charts.clientWidth - 60),
+        xMin: left, xMax: right, xSplits: plot => shotTicks(plot.scales.x, origin, strip.clientWidth || charts.clientWidth - 60),
         timeLabel: at => +((at - origin).toFixed(3)) + " s",
         inspector: {resize: plot => showReading(panel, plot)},
         phases: highlight ? [{...highlight, background: "rgba(22,126,185,.10)"}] : []});
@@ -306,7 +313,7 @@ export function createShotInspector(document, container) {
     showCursor(cursor);
   }
 
-  return function inspect(recording, intervals, span, series) {
+  function inspect(recording, intervals, span, series) {
     if (shot?.id !== recording.id) {
       selected = range = cursor = null;
       menu.open = false;
@@ -351,5 +358,28 @@ export function createShotInspector(document, container) {
         fraction, reading].filter(Boolean).join(" · ")), progress);
     }
     render();
+  }
+
+  // Share the data and visible window, independent of the screen's
+  // pixel density or whether the older combined charts have been opened.
+  inspect.shareView = id => {
+    if (!shot || shot.id !== id) throw new Error("Wait for the selected shot to load.");
+    const [min, max] = range || [0, end];
+    const current = cursorPhase();
+    return {min, max, origin, cursor, interrupted: shot.status === "interrupted",
+      ticks: width => shotTicks({min, max}, origin, width),
+      phases: phases.filter(p => p.start < max && (p.end > min || p.start === min))
+        .map(p => ({...p, label: stageLabel(p), selected: selected === p, current: current === p})),
+      plots: [...panels.values()].filter(panel => !panel.section.hidden).map(panel => {
+        const {host, title, value, stamp, note} = panel;
+        const {min, max} = host.chart.scales.y;
+        const series = host.chartConfig.series;
+        const sample = cursor == null || panel.point.hidden ? null : sampleAt(series[0].values, cursor);
+        return {title: title.textContent, reading: value.textContent, stamp: stamp.textContent,
+          yTicks: plotTicks({min, max}, 0, 5),
+          note: note.hidden ? "" : note.textContent, min, max, sample,
+          series: series.filter((item, index) => !index || item.values[1].some(Number.isFinite))};
+      })};
   };
+  return inspect;
 }

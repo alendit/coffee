@@ -471,7 +471,7 @@ import {createBrowserRouter} from "./browser-router.js";
       try {
         const id = shotState.shotHistory.selectedId;
         const review = shotReview.savedForShare(id);
-        const file = createShotShareFile(document, id, root, review);
+        const file = createShotShareFile(document, id, root, review, recordingDetails.shareView(id));
         if (root.navigator.canShare?.({files: [file]})) {
           await root.navigator.share({files: [file]});
         } else {

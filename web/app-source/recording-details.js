@@ -6,6 +6,7 @@ import {drawSeries} from "./chart-rendering.js";
 export function createRecordingDetails(dependencies) {
   const {byId, document, graphSettings, secondsText, setAttributeIfChanged, setIfChanged, shotScaleCaptureOpen} = dependencies;
     const inspect = createShotInspector(document, byId("shot-inspector"));
+    let shareNotice = "";
     function renderRecordingDetails(shot) {
       const recipe = shot.recipe || {};
       const started = Number.isFinite(shot.start_utc_us) ?
@@ -59,7 +60,8 @@ export function createRecordingDetails(dependencies) {
         preinfusionFailure ? "Preinfusion stopped: " + preinfusionFailure :
           bloomInterval ? "Bloom " + bloomStart.toFixed(1) + " s–" +
             bloomEnd.toFixed(1) + " s" : "");
-      byId("shot-duration").textContent = Number.isFinite(duration) ? duration.toFixed(1) + " s" : "In progress";
+      byId("shot-duration").textContent = Number.isFinite(duration) ? duration.toFixed(1) + " s" :
+        shot.status === "interrupted" ? "Interrupted" : "In progress";
       const onsetUs = Number.isFinite(shot.cup_onset_us) ? shot.cup_onset_us : null;
       const hasCupDuration = Number.isFinite(shot.cup_duration_us);
       const hasTailEnd = Number.isFinite(shot.scale_tail_end_us);
@@ -343,14 +345,16 @@ export function createRecordingDetails(dependencies) {
       byId("shot-samples-status").textContent = recordingStatus +
         " · " + items.length + " samples" + warning;
       const notice = byId("shot-notice");
-      notice.textContent = !fullRecording ? recordingStatus :
-        (warning || reasons.length || pressureReasons.length) ?
-          "Some readings are missing or unreliable. See recording details." :
-        shotScaleCaptureOpen(shot) ? "Still recording drips. Refresh to update." : "";
+      const gaps = warning || reasons.length || pressureReasons.length;
+      shareNotice = !fullRecording ? "Incomplete recording." : gaps ?
+        "Some readings are missing or unreliable." : shotScaleCaptureOpen(shot) ? "Still recording drips." : "";
+      notice.textContent = !fullRecording ? recordingStatus : !shareNotice ? "" :
+        shareNotice + (gaps ? " See recording details." : " Refresh to update.");
       notice.hidden = !notice.textContent;
       byId("load-more-samples").hidden = samples?.eof || !samples?.incompleteReason;
       byId("share-shot").hidden = false;
     }
 
-  return {renderRecordingDetails, renderStoredShot};
+  return {renderRecordingDetails, renderStoredShot,
+    shareView: id => ({...inspect.shareView(id), notice: shareNotice})};
 }

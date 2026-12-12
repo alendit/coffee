@@ -1,6 +1,155 @@
-import {phaseLabel} from "./shot-profile.js";
+  function drawShareTrace(ctx, series, x, y) {
+    const [times, values] = series.values;
+    ctx.strokeStyle = series.stroke;
+    ctx.lineWidth = series.dash ? 1.5 : 2;
+    ctx.setLineDash(series.dash || []);
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    for (let i = 0; i < times.length; ++i) {
+      if (!Number.isFinite(values[i])) continue;
+      const at = x(times[i]), height = y(values[i]);
+      if (!Number.isFinite(values[i - 1])) {
+        ctx.moveTo(at, height);
+        if (!Number.isFinite(values[i + 1])) ctx.arc(at, height, 1, 0, Math.PI * 2);
+      } else {
+        if (series.stepped) ctx.lineTo(at, y(values[i - 1]));
+        ctx.lineTo(at, height);
+      }
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
 
-  function createShotShareFile(document, shotId, root = globalThis, review = null) {
+  function layoutSharePlots(view, {ctx, text, wrap, width, padding, font}) {
+    const inner = width - padding * 2;
+    const stageRows = view.phases.map(phase => ({
+      ...phase, lines: wrap(phase.label, inner - 115, "14px " + font),
+    }));
+    const duration = phase => (phase.end - phase.start).toFixed(3) + " s";
+    const time = t => (t - view.origin).toFixed(3);
+    const selected = stageRows.find(p => p.selected);
+    const current = stageRows.find(p => p.current) || (stageRows.length === 1 && stageRows[0]);
+    const caption = current ? wrap(current.label + " · " + time(current.start) + "–" +
+      time(current.end) + " s · " + duration(current), inner, "14px " + font) : [];
+    const warning = view.notice ? wrap(view.notice, inner, "14px " + font) : [];
+    const stageHeight = stageRows.length > 1 ?
+      32 + stageRows.reduce((n, p) => n + p.lines.length * 20 + 6, 0) : 0;
+    const plotHeight = 120, panelHeight = plotHeight + 77;
+    const heading = view.interrupted ? "Interrupted recording" : "Shot profile";
+    const height = 60 + (caption.length + warning.length) * 21 +
+      view.plots.length * panelHeight + stageHeight;
+
+    function draw(y) {
+      const left = padding + 42, right = width - padding - 16;
+      const x = t => left + (t - view.min) * (right - left) / (view.max - view.min);
+      const ticks = view.ticks(right - left);
+      const muted = "#536663", blue = "#0979bc";
+      const windowLabel = view.cursor == null ? "" : "Cursor " + time(view.cursor) + " s";
+      text(heading, padding, y, "600 17px");
+      ctx.textAlign = "right";
+      text(windowLabel, width - padding, y + 2, "14px", muted);
+      ctx.textAlign = "left";
+      y += 26;
+      for (const line of caption) {
+        text(line, padding, y, "14px", current.selected ? blue : muted);
+        y += 21;
+      }
+      y += 8;
+      // Keep the strip, highlight, cursor and every series on the same transform.
+      for (const phase of [...stageRows].reverse()) {
+        const start = x(Math.max(view.min, phase.start));
+        const stop = x(Math.min(view.max, phase.end));
+        ctx.fillStyle = phase.selected ? blue : Number.isInteger(phase.index) ? "#59ad9e" : "#a4b3b0";
+        if (phase.unknown) {
+          for (let at = start; at < stop; at += 5) ctx.fillRect(at, y + 4, 2, 2);
+        } else ctx.fillRect(start, y, Math.max(1, stop - start - 2), 10);
+      }
+      if (view.cursor != null && stageRows.length) {
+        ctx.fillStyle = "#293f4b";
+        ctx.fillRect(x(view.cursor) - .75, y - 2, 1.5, 14);
+      }
+      y += 26;
+      for (const plot of view.plots) {
+        const color = plot.series[0].stroke;
+        text(plot.title, padding, y, "600 15px");
+        ctx.textAlign = "right";
+        text(plot.reading, width - padding, y, "600 16px", color);
+        text(plot.stamp, width - padding, y + 20, "12px", muted);
+        ctx.textAlign = "left";
+        if (plot.note) {
+          const target = plot.series.find(series => series.dash);
+          if (target) {
+            ctx.fillStyle = target.stroke;
+            for (let at = 0; at < 24; at += 8) ctx.fillRect(padding + at, y + 26, 5, 1.5);
+          }
+          text(plot.note, padding + (target ? 29 : 0), y + 20, "12px", muted);
+        }
+        const top = y + 42, bottom = top + plotHeight;
+        const py = n => bottom - (n - plot.min) * plotHeight / (plot.max - plot.min);
+        if (selected) {
+          ctx.fillStyle = "#e7f0f3";
+          const start = Math.max(left, x(selected.start));
+          ctx.fillRect(start, top, Math.max(1, Math.min(right, x(selected.end)) - start), plotHeight);
+        }
+        ctx.textAlign = "right";
+        for (const value of plot.yTicks) {
+          ctx.fillStyle = "#dce2df";
+          ctx.fillRect(left, py(value), right - left, .75);
+          text(String(+value.toFixed(2)), left - 8, py(value) - 6, "12px", muted);
+        }
+        ctx.textAlign = "center";
+        let edge = 0;
+        for (const tick of ticks) {
+          ctx.fillStyle = "#dce2df";
+          ctx.fillRect(x(tick), top, .75, plotHeight);
+          const label = +(tick - view.origin).toFixed(3) + " s";
+          ctx.font = "12px " + font;
+          const half = ctx.measureText(label).width / 2;
+          const center = Math.min(width - half - 6, x(tick));
+          if (center - half > edge) {
+            text(label, center, bottom + 7, "12px", muted);
+            edge = center + half + 6;
+          }
+        }
+        ctx.textAlign = "left";
+        ctx.save();
+        ctx.beginPath(); ctx.rect(left, top - 1, right - left, plotHeight + 2); ctx.clip();
+        for (const series of plot.series) drawShareTrace(ctx, series, x, py);
+        if (!plot.series[0].values[1].some(Number.isFinite))
+          text("No readings", left + 10, top + 48, "14px", muted);
+        if (view.cursor != null) {
+          ctx.fillStyle = "#293f4b";
+          ctx.fillRect(x(view.cursor) - .5, top, 1, plotHeight);
+        }
+        ctx.restore();
+        if (plot.sample) {
+          ctx.beginPath(); ctx.arc(x(plot.sample.time), py(plot.sample.value), 4, 0, 2 * Math.PI);
+          ctx.fillStyle = color; ctx.fill();
+          ctx.strokeStyle = "#fffdf8"; ctx.lineWidth = 1.5; ctx.stroke();
+        }
+        y += panelHeight;
+      }
+      if (stageHeight) {
+        text("Observed stages", padding, y, "600 16px");
+        y += 32;
+        for (const phase of stageRows) {
+          const color = phase.selected ? blue : muted;
+          phase.lines.forEach((line, i) => text(line, padding, y + i * 20, "14px", color));
+          ctx.textAlign = "right";
+          text(duration(phase), width - padding, y, "14px", color);
+          ctx.textAlign = "left";
+          y += phase.lines.length * 20 + 6;
+        }
+      }
+      for (const line of warning) {
+        text(line, padding, y + 6, "14px", "#87551c");
+        y += 21;
+      }
+    }
+    return {height, draw};
+  }
+
+  function createShotShareFile(document, shotId, root, review, view) {
     const canvas = document.createElement("canvas"), width = 540, padding = 24;
     const inner = width - padding * 2, gap = 12, cardWidth = (inner - gap) / 2;
     canvas.width = width * 2;
@@ -36,33 +185,11 @@ import {phaseLabel} from "./shot-profile.js";
     }));
     const rowHeights = [0, 2].map(start => Math.max(...metrics.slice(start, start + 2)
       .map(metric => Math.max(96, 90 + metric.notes.length * 20))));
-    const charts = ["stored-shot-chart", "stored-scale-chart"].map((id, index) => {
-      const host = document.getElementById(id), source = host.chart.ctx.canvas;
-      let x = 0, y = 0;
-      ctx.font = "13px " + font;
-      const legend = [...host.previousElementSibling.querySelectorAll("span")]
-        .filter(item => !item.hidden).map(item => {
-          const itemWidth = 28 + ctx.measureText(item.textContent).width;
-          if (x && x + itemWidth > inner) { x = 0; y += 24; }
-          const entry = {text: item.textContent, x, y,
-            color: root.getComputedStyle(item).color};
-          x += itemWidth + 16;
-          return entry;
-        });
-      const legendHeight = legend.length ? y + 24 : 0;
-      x = 0; y = 0;
-      const phases = (host.chartConfig.options.phases || []).map((phase, index) => {
-        const text = (index ? "> " : "") + phaseLabel(phase);
-        const itemWidth = ctx.measureText(text).width;
-        if (x && x + itemWidth > inner) { x = 0; y += 24; }
-        const entry = {text, x, y, color: phase.color};
-        x += itemWidth + 8;
-        return entry;
-      });
-      return {source, legend, legendHeight, phases, phaseHeight: phases.length ? y + 24 : 0,
-        height: inner * source.height / source.width,
-        title: index === 0 ? "Temperature and control" : "Scale, pump and pressure"};
-    });
+    const text = (value, x, top, style, color = "#283f49") => {
+      ctx.font = style + " " + font; ctx.fillStyle = color;
+      ctx.fillText(value, x, top);
+    };
+    const plots = layoutSharePlots(view, {ctx, text, wrap, width, padding, font});
     const ratings = ["Overall", "Sweetness", "Smoothness", "Acidity"]
       .map(label => ({label, value: review?.[label.toLowerCase()]}))
       .filter(rating => Number.isFinite(rating.value));
@@ -75,17 +202,12 @@ import {phaseLabel} from "./shot-profile.js";
     const reviewHeight = ratings.length || modifier || lines.length ?
       55 + ratingHeight + lines.length * 21 : 0;
     const statsY = reviewY + (reviewHeight ? reviewHeight + gap : 0);
-    let y = statsY + rowHeights[0] + gap + rowHeights[1] + 28;
-    canvas.height = Math.ceil((y + charts.reduce((sum, chart) =>
-      sum + 30 + chart.legendHeight + chart.height + chart.phaseHeight + 28, 0)) * 2);
+    const plotsY = statsY + rowHeights[0] + gap + rowHeights[1] + 28;
+    canvas.height = Math.ceil((plotsY + plots.height + padding) * 2);
     ctx.scale(2, 2);
     ctx.fillStyle = "#fffdf8";
     ctx.fillRect(0, 0, width, canvas.height / 2);
     ctx.textBaseline = "top";
-    const text = (value, x, top, style, color = "#283f49") => {
-      ctx.font = style + " " + font; ctx.fillStyle = color;
-      ctx.fillText(value, x, top);
-    };
     title.forEach((line, index) => text(line, padding, padding + index * 26, "600 18px"));
     if (reviewHeight) {
       ctx.fillStyle = "#f6efdf";
@@ -124,25 +246,15 @@ import {phaseLabel} from "./shot-profile.js";
       ctx.beginPath(); ctx.roundRect(x, top, cardWidth, rowHeights[index < 2 ? 0 : 1], 14);
       ctx.fill();
       text(metric.label, x + 16, top + 16, "14px", "#65736f");
-      text(metric.value, x + 16, top + 40, "600 28px");
+      let size = 28;
+      ctx.font = "600 " + size + "px " + font;
+      while (size > 17 && ctx.measureText(metric.value).width > cardWidth - 32)
+        ctx.font = "600 " + --size + "px " + font;
+      text(metric.value, x + 16, top + 40, "600 " + size + "px");
       metric.notes.forEach((line, at) => text(line, x + 16, top + 78 + at * 20,
         "13px", "#65736f"));
     });
-    for (const chart of charts) {
-      text(chart.title, padding, y, "600 17px");
-      y += 30;
-      for (const entry of chart.legend) {
-        ctx.fillStyle = entry.color;
-        ctx.fillRect(padding + entry.x, y + entry.y + 7, 18, 2);
-        text(entry.text, padding + entry.x + 26, y + entry.y, "13px", entry.color);
-      }
-      y += chart.legendHeight;
-      ctx.drawImage(chart.source, padding, y, inner, chart.height);
-      y += chart.height + 8;
-      for (const entry of chart.phases)
-        text(entry.text, padding + entry.x, y + entry.y, "13px", entry.color);
-      y += chart.phaseHeight + 20;
-    }
+    plots.draw(plotsY);
     // Encode synchronously so navigator.share still runs in the tap's user activation.
     const bytes = Uint8Array.from(root.atob(canvas.toDataURL("image/png").split(",")[1]),
       character => character.charCodeAt(0));

@@ -168,12 +168,13 @@ controller remains HTTP, as with direct dashboard access.
 This installation package adds no service worker or offline cache. Each launch
 loads current assets; readings, recipes and controls still need the live API.
 Installation does not provide background machine monitoring or change controller
-ownership. In Shot history, **Share** beside the selected shot's heading exports
-its statistics, legends and both charts as a PNG, without the page controls.
-It opens the native share sheet when file sharing is available over HTTPS;
-otherwise it downloads the image. The image is created on tap, entirely in the
-browser. Useful future extensions are offline browsing of explicitly saved
-shots/recipes and ready/shot-complete notifications.
+ownership. In Shot history, **Share** beside the selected shot's heading creates
+a PNG in the browser. It includes the saved tasting review and statistics, the
+visible plots at the current zoom, stage highlights, and any cursor readings
+with their sample times. Use **Reset view** before sharing the whole shot.
+The browser opens the native share sheet when file sharing is available over
+HTTPS. Otherwise it downloads the image. Useful future extensions are offline
+browsing of explicitly saved shots/recipes and ready/shot-complete notifications.
 Push notifications need a sender and permission; on iOS/iPadOS they require a
 Home Screen app. A keep-screen-awake option is also possible over HTTPS, including
 in an ordinary browser tab. These features require separate implementation.
