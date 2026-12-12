@@ -359,6 +359,28 @@ and shot rows are read through storage jobs, not by mounting the SD card in
 MicroPython. Human and agent clients share these domain operations. A generic
 unrestricted SQL execution service is not required for this increment.
 
+## Diagnose an interrupted shot
+
+Check the controller's stop decision before another shot replaces it. Read
+`workspace.area("configuration").current()["last_stop"]` and match its
+`requested_monotonic_us` to the shot on the same runtime. Subtract the shot's
+`start_monotonic_us` from the receipt's `monotonic_us` to get elapsed time at
+the stop decision. Compare that with `end_monotonic_us`, which can mark an
+earlier loss of recording. A last weight at that point is only a partial yield.
+
+If a later shot has already started, check its `thermal_samples` prehistory
+on the same runtime. Subtract the **interrupted** shot's `start_monotonic_us`
+from each sample's `at_us`. The last active and first inactive
+`path_owner_id`, `pump_on` and `valve_on` observations can bracket the change
+in controller output. These samples cannot identify the stop reason or
+confirm physical actuation.
+
+Quality flags 68 combine a telemetry gap (4) and stale machine data (64).
+Check the last machine interval and the forwarded Gicar frame stream if
+available. A frame gap can end the recording while a native request remains
+active. In that case check both Time priority's fallback without a live weight
+and predictive stop's requirement for a matching live shot.
+
 ## Replay a pressure handoff
 
 Run the host replay from the repository root with Python 3, Git and a C++ compiler. The capture uses read-only controller requests. By default it checks the two newest recordings and requires both to be complete. Pass shot IDs to reproduce a particular investigation. Keep the JSON capture under `.local` so another session can use the same inputs without contacting the controller.
