@@ -3057,7 +3057,16 @@ async function testIncrementalLiveGraphsAndSessionIsolation() {
       [{label: "Preheat", start: 0, end: 12.3},
         {label: "Preinfusion", start: 12.3, end: 14.6}],
       "live shading extends only through the current phase");
-    assert.match(document.getElementById("task-chart-phases").innerHTML, /Preinfusion 2.3 s/);
+    const stageButtons = () => {
+      const labels = [];
+      function collect(node) {
+        if (node.tagName === "button" && node["aria-label"]) labels.push(node["aria-label"]);
+        node.children.forEach(collect);
+      }
+      collect(document.getElementById("task-shot-inspector"));
+      return labels;
+    };
+    assert.ok(stageButtons().includes("Preinfusion · 2.300 s"));
     assert.deepEqual(heaterValues().slice(0, 2), [10, 20]);
     assert.deepEqual(flowValues().slice(0, 2), [0.3, 0.4]);
     assert.equal(taskChart.options.scales.flow.min, 0);
@@ -3090,10 +3099,8 @@ async function testIncrementalLiveGraphsAndSessionIsolation() {
       ["x/y", "x/y", "pressure", "heat", "flow"]);
 
     await app.pollState();
-    assert.match(document.getElementById("task-chart-phases").innerHTML, /Preheat 12.3 s/);
-    assert.match(document.getElementById("task-chart-phases").innerHTML, /Preinfusion 3.2 s/);
-    assert.match(document.getElementById("task-chart-phases").innerHTML, /Brewing 12.3 s/);
-    assert.match(document.getElementById("task-chart-phases").innerHTML, /Finishing 1.5 s/);
+    assert.deepEqual(stageButtons(), ["Preheat · 12.300 s", "Preinfusion · 3.200 s",
+      "Brewing · 12.300 s", "Finishing · 1.500 s"]);
     assert.deepEqual(document.getElementById("live-chart").chartConfig.options.phases
       .map(({label, start, end}) => ({label, start, end})),
       [{label: "Preheat", start: 0, end: 12.3},

@@ -176,9 +176,10 @@ export function createRecordingDetails(dependencies) {
         if (!Number.isFinite(time) || time < 0 ||
             Number.isFinite(graphEnd) && time > graphEnd) continue;
         if (Number.isInteger(event.generation)) {
-          if (lastPressureGeneration !== null &&
-              event.generation !== lastPressureGeneration)
-            pressureRows.push([time, null]);
+          if (lastPressureGeneration !== null && event.generation !== lastPressureGeneration) {
+            const previous = pressureRows.at(-1)?.[0];
+            if (previous < time) pressureRows.push([(previous + time) / 2, null]);
+          }
           lastPressureGeneration = event.generation;
         }
         const flags = Number.isInteger(event.quality_flags) ?

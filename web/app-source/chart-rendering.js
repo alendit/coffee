@@ -66,32 +66,17 @@ import {drawExtractionWindows, drawChartIntervals, drawPumpStart} from "./chart-
     series.push({label: options.targetLabel || "Target", scale: "y", unit, stroke: "#a28b65", dash: [5, 5],
       values: [[first, last], [target ?? null, target ?? null]]});
     const data = root.uPlot.join(series.map(item => item.values));
-    const signature = JSON.stringify({aligned: options.alignTimeAxes === true,
+    const signature = JSON.stringify({aligned: options.alignTimeAxes === true, inspector: !!options.inspector,
       series: series.map(({label, stroke, scale, stepped, dash, spanGaps, points}) =>
         ({label, stroke, scale, stepped, dash, spanGaps, points}))});
     host.chartConfig = {options, formatTime, series};
-    const size = () => ({width: Math.max(240, Math.round(host.clientWidth)),
-      height: host.clientWidth < 480 ? 260 : 300});
+    const size = () => ({width: Math.max(options.inspector ? 1 : 240, Math.round(host.clientWidth)),
+      height: options.inspector ? (host.clientWidth < 480 ? 141 : 176) :
+        host.clientWidth < 480 ? 260 : 300});
     const updateReadout = plot => {
       const config = host.chartConfig, index = plot.cursor.idx;
       if (!config.options.readout) return;
       config.options.readout.hidden = config.options.readoutOnHover === true && index == null;
-      if (config.options.sampleTimes && index != null) {
-        const time = plot.posToVal(plot.cursor.left, "x");
-        const phase = config.options.phases.find(p => p.start <= time && time < p.end);
-        const [times, samples] = config.series[0].values;
-        let low = 0, high = times.length;
-        while (low < high) {
-          const middle = (low + high) >>> 1;
-          if (times[middle] <= time) low = middle + 1;
-          else high = middle;
-        }
-        const value = samples[low - 1];
-        config.options.readout.textContent = [config.formatTime(time), phase?.label, config.options.targetAt?.(time),
-          Number.isFinite(value) ? value.toFixed(precision) + " " + unit +
-            (config.options.binned ? " in bin " : " at ") + config.formatTime(times[low - 1]) : "—"].filter(Boolean).join(" · ");
-        return;
-      }
       config.options.readout.textContent = index == null ?
         (config.options.label || "History") + " · " + (config.options.caption || "Hover to inspect") :
         [(config.options.cursorLabel || config.formatTime)(plot.data[0][index]), ...config.series.slice(0, -1).map((item, i) => {
@@ -172,32 +157,34 @@ import {drawExtractionWindows, drawChartIntervals, drawPumpStart} from "./chart-
           compact(value) + "g/s") : value.toFixed(1) + " g/s")});
     const flowMin = options.tertiary?.min ?? 0;
     const flowMax = options.tertiary?.max ?? 2.5;
+    if (options.inspector) {
+      // The stage strip uses these same outer margins. Units live in the header.
+      axes[0].size = 29;
+      axes[1] = {...axis, size: 38, gap: 7, space: 28,
+        values: (plot, ticks) => ticks.map(value => String(+value.toFixed(3)))};
+    }
     const config = {
-      ...size(), padding: aligned ? [16, 2, 0, 2] : [16, options.xSplits ? 28 : 12, 0, 8],
+      ...size(), padding: options.inspector ? [10, 22, 0, 0] :
+        aligned ? [16, 2, 0, 2] : [16, options.xSplits ? 28 : 12, 0, 8],
       scales: {x: {time: false, auto: false, min: first, max: last},
         y: {auto: false, min, max}, heat: {auto: false, min: 0, max: 100},
         flow: {auto: false, min: flowMin, max: flowMax},
         pressure: {auto: false, min: 0, max: 12}},
       axes,
       series: [{}, ...series.map(item => ({label: item.label, stroke: item.stroke,
-        scale: item.scale, width: item.dash ? 1 : 1.8, dash: item.dash,
+        scale: item.scale, width: options.inspector ? (item.dash ? 1.6 : 2.2) : item.dash ? 1 : 1.8, dash: item.dash,
         spanGaps: item.spanGaps === true, points: {show: item.points === true},
         ...(item.stepped ? {paths: root.uPlot.paths.stepped({align: 1})} : {})}))],
-      legend: {show: options.legend === true, live: false}, select: {show: !!options.syncKey},
-      cursor: {y: false, drag: {x: !!options.syncKey, y: false},
-        ...(options.syncKey ? {sync: {key: options.syncKey, scales: ["x", null]}} : {})},
+      legend: {show: options.legend === true, live: false}, select: {show: false},
+      cursor: {show: !options.inspector, y: false, drag: {x: false, y: false}},
       hooks: {setCursor: [updateReadout],
-        setScale: [(plot, key) => {
-          if (key === "x" && host.chart && !host.refreshing && host.chartConfig.options.rememberZoom)
-            host.chartConfig.options.rememberZoom(plot.scales.x.min, plot.scales.x.max);
-        }],
+        setSize: [plot => host.chartConfig.options.inspector?.resize(plot)],
         drawClear: [plot => drawExtractionWindows(plot, host.chartConfig.options.extractions, false),
           plot => drawChartIntervals(plot, host.chartConfig.options.phases ||
             host.chartConfig.options.bloomInterval)],
         draw: [plot => drawExtractionWindows(plot, host.chartConfig.options.extractions, true),
           plot => drawPumpStart(plot, host.chartConfig.options.pumpStart)]},
     };
-    host.refreshing = true;
     if (!host.chart) host.chart = new root.uPlot(config, data, host);
     else host.chart.batch(() => {
       host.chart.setData(data, false);
@@ -205,7 +192,6 @@ import {drawExtractionWindows, drawChartIntervals, drawPumpStart} from "./chart-
       host.chart.setScale("y", {min, max});
       if (options.tertiary) host.chart.setScale("flow", {min: flowMin, max: flowMax});
     });
-    host.refreshing = false;
     if (!host.chartResizeObserver) {
       host.chartResizeObserver = new ResizeObserver(() => {
         // Resize the contained canvas after the host's layout has settled.

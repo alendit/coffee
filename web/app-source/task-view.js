@@ -239,7 +239,6 @@ export function createTaskView(dependencies) {
       const chartOptions = {xMin: chartXMin, xMax: chartXMax,
         alignTimeAxes: !readyGraphView,
         yMin: minTemp, yMax: maxTemp, unit: "°C", precision: 1, timeLabel,
-        phaseReadout: byId("task-chart-phases"),
         primaryLabel: "Temperature"};
       if (!readyGraphView) {
         const pumpStart = task.shot_loading ? null : task.pump_start_s ?? 0;
@@ -278,6 +277,7 @@ export function createTaskView(dependencies) {
         chartOptions.phases = recordedPhases({...detail, stage_definitions: stages,
           stage_trace: events}, phases);
         inspect({...detail, id: detail.id || task.shot_id || recipe?.id, active_stage: task.active_stage,
+          binSeconds: trace.targetSeconds / Math.max(1, trace.bins - 1),
           start_monotonic_us: 1 + pumpStart * 1e6, requested_monotonic_us: 1,
           stage_definitions: stages, stage_trace: events, binned: true},
           chartOptions.phases, chartXMax, [
