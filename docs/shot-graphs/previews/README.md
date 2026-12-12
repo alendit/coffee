@@ -1,0 +1,29 @@
+# Shot graph previews
+
+The [desktop](desktop.png), [phone](phone.png) and [zoomed phone](phone-zoom.png)
+captures show the 08:29 Cremina Level Kimbo recording from 12 December 2026.
+Chrome loaded the history page from the controller. Stage 3 spans 15.199 to
+25.399 seconds. At the 16.650 s cursor the pressure, pump and cup readings
+have different sample times. The dashed target is an estimate.
+
+**Share** produced the [overview PNG](export-overview.png) and the
+[six-trace PNG](export.png). The latter uses **Zoom to stage** and all the
+options under **More traces**. Both files include the recording quality
+warning. The browser download and the file passed to the intercepted share
+request matched byte for byte for the same view. No file was sent.
+
+The CoreS3 images are host renders using the display code and bitmap fonts.
+[History](mcu-history.png), [stage inspection](mcu-selected.png) and
+[details](mcu-details.png) use the recording. The [live](mcu-live.png),
+[portrait](mcu-live-portrait.png) and [result](mcu-result.png) frames simulate
+those states with replay data. The [interrupted](mcu-interrupted.png) and
+[recovered](mcu-recovered.png) cases truncate the recording. In the recovered
+case there is no stop timestamp, so the duration reads `-- s` and the dotted
+strip marks the interval without stage evidence.
+
+Run `node tools/test_shot_layout.cjs` with Chrome installed and Playwright
+on the Node module path. It serves the checkout in a local browser test,
+checks stage labels and axis alignment across four widths, and decodes the
+exported image to check the gap next to a zero pump request. Run
+`python3 -m unittest tools.test_task_view` for the parallel history and
+navigation checks. Neither test needs a controller.
