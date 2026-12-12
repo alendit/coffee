@@ -20,7 +20,7 @@ warning. The browser download and the file passed to the intercepted share
 request matched byte for byte for the same view. No file was sent.
 
 The CoreS3 images are host renders using the display code, RGB565 palette
-and bitmap fonts from the build stamped `20261212155803`.
+and bitmap fonts from the build stamped `20261212170300`.
 [History](mcu-history.png), [stage inspection](mcu-selected.png) and
 [details](mcu-details.png) use the recording. The [live](mcu-live.png),
 [portrait](mcu-live-portrait.png) and [result](mcu-result.png) frames simulate
@@ -38,14 +38,16 @@ The [Preheating](../../screenshots/preheating.png),
 [Steam](../../screenshots/steam.png) images use the production layout,
 native graph code and CoreS3 fonts with simulated temperature and heater
 readings. The portrait examples show [Ready](../../screenshots/ready-portrait.png)
-and [Steam](../../screenshots/steam-portrait.png). With the same readings,
-the default graphs look identical with the overrides enabled or disabled.
+and [Steam](../../screenshots/steam-portrait.png). These screens and the shot
+views use the same chart. With identical readings, the default graphs look
+the same with the overrides enabled or disabled.
 These host renders demonstrate layout. Physical readability, touch and
 redraw timing still need a device check.
 
 Run `node tools/test_shot_layout.cjs` with Chrome installed and Playwright
 on the Node module path. It serves the checkout in a local browser test,
-checks stage labels and axis alignment across four widths, and decodes the
+checks stage labels and axis alignment across four widths, compares the
+rendered line styles across Ready, Steam and Brewing, and decodes the
 exported image to check the gap next to a zero pump request. Run
 `python3 -m unittest tools.test_task_view` for the parallel history and
 navigation checks. Neither test needs a controller.

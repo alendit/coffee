@@ -5,10 +5,11 @@
 ![Preheating toward 92 C](../screenshots/preheating.png)
 ![Ready at 92 C](../screenshots/controller.png)
 
-The large number is the current temperature. The cyan trace covers the last
-minute and the dashed line marks the target. The thin amber trace below shows
-heater request, with the current percentage at bottom left. A gap means
-the controller has no reading for that part of the minute.
+The large number is the current temperature. The chart shows the last minute,
+with the newest reading on the right. Follow the solid cyan line to see the
+temperature approach the dashed target. The amber steps below show the heater
+request on a 0–100% scale. A gap means the controller has no reading for that
+part of the minute.
 
 ![Steam at 132.9 C with 19.3 seconds elapsed](../screenshots/steam.png)
 ![Cooling down after steaming](../screenshots/cooling-down.png)
@@ -17,8 +18,8 @@ the controller has no reading for that part of the minute.
 for **Cooling down** and then **Ready** as the temperature returns to
 within 2 °C of the brew target.
 
-The footer shows the heater request. Tap the bottom strip on Ready to
-toggle the brew temperature override. Check **Temp override** in the
+The footer shows the current heater request. On Ready, tap below the divider
+to toggle the brew temperature override. Check **Temp override** in the
 browser's Monitor to see the saved setting.
 
 Swipe down for the selected recipe's plan, left
@@ -71,7 +72,13 @@ refers to recording loss. A missing stop time leaves the duration unknown.
 
 Pressure is blue, pump request is violet and cup weight is teal. The
 dashed slate line shows the pressure target. A pale blue band spans the
-selected interval across all plots. The same colors carry through to the PNG.
+selected interval across all plots. The PNG keeps the visible traces,
+line styles, cursor and zoom level.
+
+Monitor uses the same colors for each signal as Shot history. Ready and
+Steam show a rolling minute. The temperature scale includes the measured
+temperature and the target, even during warm-up. When a shot starts,
+Monitor switches to the shot clock and the observed stages.
 
 1. Open **Shot history** and choose a recording. Select a segment or open
    **All stages** to pick a named stage, including one too short to tap.

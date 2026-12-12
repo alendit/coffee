@@ -17,7 +17,8 @@ settings. Bluetooth starts when the controller observes the machine turn on.
 Ready, Preheating and Cooling down show the selected recipe, temperature,
 target and the last minute of temperature and heater requests. Steam uses
 its own target and elapsed time. The bottom row shows the heater request.
-Tap the bottom strip on Ready to change the brew temperature override.
+Tap the footer below the time axis on Ready to change the brew temperature
+override. The time labels are outside the tap area in both orientations.
 The **Temp override** checkbox in the browser's Monitor shows the saved
 setting. It defaults to enabled and survives a restart. Pump and target-flow
 settings are separate.

@@ -1,8 +1,11 @@
 # Browser charts
 
 Monitor, capture, shot history and comparison charts use **uPlot 1.6.32**.
-`app.js` adapts controller rows to uPlot's aligned data, retaining explicit gaps,
-interval steps, separate temperature/heater scales and the live target line.
+`chart-rendering.js` adapts controller rows to uPlot's aligned data, retaining
+explicit gaps, interval steps, separate temperature and heater scales and
+the live target line. Ready and Steam show the last minute. Their temperature
+scale includes both the measured range and the target. A gap of two seconds
+or more breaks the one-second history.
 The library handles screen pixel density; a ResizeObserver sizes charts in CSS
 pixels when a panel opens or the browser changes size. Axis labels use 12 px
 system text rather than scaling a fixed bitmap.
@@ -16,14 +19,19 @@ narrow bands. A missing or interrupted finish never gets a normal end marker.
 ## Shot inspection
 
 `shot-profile.js` resolves recorded intervals using the shot's own recipe
-revision and observed stage exits. `task-view.js` supplies compact live and
-review bins. `recording-details.js` supplies the stored sample series for
+revision and observed stage exits. During a shot and review, Monitor renders
+only the inspector. `decodeTaskTrace` places the latest observation in each
+compact bin at the bin close, clipped to the observed time. Empty bins
+break a line. `recording-details.js` supplies the stored sample series for
 Shot history. Pump requests step at `interval_end_us`. A missing interval
 breaks the trace and an explicit 0% remains a reading.
 
 `shot-inspector.js` defines the six traces once for Monitor and history.
-Both views and PNG exports use `chartColors` from `app-source/config.js`.
-The CSS legend and strip colors mirror those canvas colors.
+Both views and PNG exports use the colors, grid and dashed target from
+`app-source/config.js`. The PNG takes each trace's stroke, width, dash
+pattern and step setting from the displayed series. Live measurements
+use solid lines. Requests and stored interval averages use steps.
+Comparison keeps the primary trace color and dashes the second recording.
 
 `shot-inspector.js` owns the shared time window, ticks, cursor and selection.
 It subtracts the request-to-start offset for shot-clock labels and adds it

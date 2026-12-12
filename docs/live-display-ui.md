@@ -145,17 +145,21 @@ to turn it off. A new shot takes priority over other views.
 
 ### Temperature screens
 
-Ready, Preheating, Cooling down and Steam share one layout. The controller
-plots up to 60 samples on a rolling minute, with the newest sample at
-the right. The dashed line uses the target printed next to the reading.
-The cyan temperature trace has its own scale. When both traces are enabled, the amber
-heater request runs in a narrow strip below the temperature plot. A gap
-in one channel leaves the other visible. With only heat enabled the plot
-uses the full percentage scale.
+Ready, Preheating, Cooling down, Steam, Brewing, Result and History use
+the chart in `firmware/native_transport/display_chart.h`. It draws the grid,
+axes, solid measurements, stepped requests, dashed targets and live end
+markers. The chart takes timestamped readings in their original units.
 
-The footer shows only the heater request. Steam has a separate timer.
+`ready_graph.h` supplies up to 60 samples on a rolling minute, with the
+newest sample at the right. The dashed line uses the target printed next
+to the reading. The cyan temperature trace has its own scale. The amber
+heater request uses the lower part of the chart, or the full height when
+only heat is enabled. A gap in one channel leaves the other visible.
+
+The footer shows only the heater request. In either orientation the Ready
+tap area starts at the footer divider, below the time labels. Steam has a separate timer.
 The header reserves space for faults and a disconnected selected scale.
-The browser shows the override settings. Custom layouts can still bind
+Monitor shows the brew override checkbox. Custom layouts can still bind
 `thermal_override` to display the brew or steam override state.
 Standby retains version, connectivity and usage totals. Swipe up from
 Standby or Ready at temperature for the full statistics screen.
@@ -167,7 +171,9 @@ base colors in `firmware/display_ui.py` in sync so labels blend into the canvas.
 ### Brewing and review
 
 The native display model keeps the recipe selected at shot start and
-the observed sequencer transitions. Live segments represent order.
+the observed sequencer transitions. `display_shot_plot.hpp` supplies the
+shot readings and places the stage bands using the chart's time scale.
+Live segments represent order.
 Measured progress reflects the stage's own span or deadline. A completed
 ramp can hold while waiting to advance. The large reading follows
 pressure, drive, estimated inlet flow, or total cup weight. Scale flow
