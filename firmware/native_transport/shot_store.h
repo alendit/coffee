@@ -384,7 +384,6 @@ typedef struct {
 typedef struct {
     uint8_t available;
     uint8_t terminal_status;
-    char stop_reason[COFFEE_SHOT_STOP_REASON_BYTES];
     uint8_t scale_tail_reason;
     uint8_t has_final_yield;
     uint32_t sequence;

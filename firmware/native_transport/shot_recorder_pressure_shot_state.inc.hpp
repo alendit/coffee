@@ -210,7 +210,6 @@ bool CoffeeShotRecorder::start_shot(uint64_t at_us) {
     reset_interval(at_us);
     current_persistence_frozen_ = 0;
     current_terminal_status_ = COFFEE_SHOT_ACTIVE;
-    current_stop_reason_[0] = 0;
     native_request_pending_ = 0;
     coffee_shot_event_t event = {};
     event.type = COFFEE_SHOT_EVENT_START;
@@ -429,7 +428,6 @@ bool CoffeeShotRecorder::finish_shot(uint64_t at_us, uint8_t status,
     event.thermal_close_reason = thermal_close_reason;
     if (stop_reason != nullptr)
         coffee_text_copy(event.stop_reason, sizeof(event.stop_reason), stop_reason);
-    memcpy(current_stop_reason_, event.stop_reason, sizeof(current_stop_reason_));
     event.quality_flags = current_quality_flags_;
     event.scale_quality_flags = cup_.scale_quality_flags_;
     metrics_.end(at_us, status);

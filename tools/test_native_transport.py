@@ -8468,7 +8468,7 @@ int main() {
     s_native_request_snapshot = {};
     s_request_profile_yield_g = 0;
     brew_timer_event_count = 0;
-    static_assert(sizeof(coffee_stop_input_snapshot_t) == 696,
+    static_assert(sizeof(coffee_stop_input_snapshot_t) == 632,
                   "stop observation matches the current host ABI layout");
     static_assert(sizeof(coffee_stop_input_cache_t) < 1024,
                   "publication cache stays bounded");

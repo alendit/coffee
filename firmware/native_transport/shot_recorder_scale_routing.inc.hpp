@@ -5,7 +5,6 @@ void CoffeeShotRecorder::capture_completed_summary(uint64_t at_us) {
     if (completed_sequence_ == 0) ++completed_sequence_;
     completed_summary_.available = 1;
     completed_summary_.terminal_status = current_terminal_status_;
-    memcpy(completed_summary_.stop_reason, current_stop_reason_, sizeof(current_stop_reason_));
     completed_summary_.scale_tail_reason = cup_.tail_reason_;
     completed_summary_.has_final_yield = cup_.scale_metrics_.has_final_yield;
     completed_summary_.sequence = completed_sequence_;

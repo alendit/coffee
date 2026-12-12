@@ -103,6 +103,7 @@ void display_refresh_model(DisplayRenderState &state) {
     auto &context = state.context;
     uint64_t stage_shot_start;
     uint8_t stage_entries;
+    char stop_reason[COFFEE_SHOT_STOP_REASON_BYTES] = {};
     coffee_data_plane_snapshot(&machine);
     coffee_data_plane_brew_runtime_snapshot(&input);
     coffee_brew_runtime_status(&brew);
@@ -113,6 +114,8 @@ void display_refresh_model(DisplayRenderState &state) {
     recipe = s_native_request_recipe_valid ? s_native_request_recipe :
         input.shot_live.phase == COFFEE_SHOT_LIVE_MACHINE ? s_live_recipe : s_selected_recipe;
     context = s_display_context;
+    if (model.machine_start_us && model.machine_start_us == s_display_stop_start_us)
+        memcpy(stop_reason, s_display_stop_reason, sizeof(stop_reason));
     stage_shot_start = s_stage_shot_start_us;
     stage_entries = s_stage_entries;
     if (stage_entries)
@@ -276,7 +279,7 @@ void display_refresh_model(DisplayRenderState &state) {
     if (VALUE(result) && shot.completed.available && !strcmp(shot.completed.shot_id, model.shot_id)) {
         if (shot.completed.has_final_yield) VALUE(yield_g) = shot.completed.final_yield_cg / 100.0;
         const char *reason = shot.completed.terminal_status == COFFEE_SHOT_INTERRUPTED ?
-            "Interrupted" : shot.completed.stop_reason;
+            "Interrupted" : stop_reason;
         snprintf(frame.review_stop, sizeof(frame.review_stop), "%s%.13s",
             !shot.completed.has_final_yield && isfinite(VALUE(yield_g)) ? "Partial " : "", reason);
     }

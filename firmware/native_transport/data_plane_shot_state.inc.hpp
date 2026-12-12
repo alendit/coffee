@@ -218,6 +218,10 @@ bool recorder_emit_event(void *, coffee_shot_event_t *event,
     portENTER_CRITICAL(&s_lock);
     bool loss_pending = s_shot_loss_pending;
     uint32_t pending_generation = s_shot_loss.generation;
+    if (event->type == COFFEE_SHOT_EVENT_TERMINAL) {
+        s_display_stop_start_us = event->start.start_monotonic_us;
+        memcpy(s_display_stop_reason, event->stop_reason, sizeof(s_display_stop_reason));
+    }
     if (event->type == COFFEE_SHOT_EVENT_SAMPLE) {
         event->pump_strength_percent_valid = 0;
         event->pump_strength_percent = 0;
