@@ -417,6 +417,7 @@ class ProfileUsbOtaPocTests(unittest.TestCase):
 
     def test_usb_profile_capture_reads_during_blocking_health_probe(self):
         reader_threads = []
+        reader_condition = threading.Condition()
         reads_during_probe = []
         state = {"release_id": "f" * 64, "runtime_id": "runtime-old",
                  "usb_ota_poc": {"lookup": "present", "state": "PENDING",
@@ -431,7 +432,9 @@ class ProfileUsbOtaPocTests(unittest.TestCase):
                 pass
 
             def read(self, _count):
-                reader_threads.append(threading.get_ident())
+                with reader_condition:
+                    reader_threads.append(threading.get_ident())
+                    reader_condition.notify()
                 return b"boot"
 
             def close(self):
@@ -442,9 +445,13 @@ class ProfileUsbOtaPocTests(unittest.TestCase):
             SerialException = OSError
 
         def request(_method, _path, timeout=None):
-            before = len(reader_threads)
-            time.sleep(0.12)
-            reads_during_probe.extend(reader_threads[before:])
+            # Wait for a new read during this request. A fixed sleep could
+            # end before the background reader was scheduled on a busy host.
+            with reader_condition:
+                before = len(reader_threads)
+                reader_condition.wait_for(lambda: len(reader_threads) > before,
+                                          timeout=1)
+                reads_during_probe.extend(reader_threads[before:])
             return state
 
         args = SimpleNamespace(no_serial=False, port="/dev/test",
