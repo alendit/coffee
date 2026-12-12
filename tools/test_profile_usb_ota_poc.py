@@ -400,11 +400,9 @@ class ProfileUsbOtaPocTests(unittest.TestCase):
         args = SimpleNamespace(no_serial=True, observation_timeout=0.25,
                                expected_release="e" * 64)
         report = {"update": {"activation": {"intent": {"generation": 8}}}}
+        probe_clock = SimpleNamespace(monotonic=lambda: clock[0], sleep=sleeps.append)
         with tempfile.TemporaryDirectory() as temporary, \
-                mock.patch.object(profile_usb_ota_poc.time, "monotonic",
-                                  side_effect=lambda: clock[0]), \
-                mock.patch.object(profile_usb_ota_poc.time, "sleep",
-                                  side_effect=lambda value: sleeps.append(value)), \
+                mock.patch.object(profile_usb_ota_poc, "time", probe_clock), \
                 mock.patch.object(profile_usb_ota_poc, "WorkspaceConnection") as connection:
             connection.return_value.request.side_effect = request
             result = profile_usb_ota_poc._observe(

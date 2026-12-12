@@ -178,15 +178,18 @@ class DeployFirmwareTests(unittest.TestCase):
                 def advance(seconds):
                     nonlocal elapsed
                     elapsed += seconds
+                clock = mock.Mock(wraps=ota_update.time)
+                clock.monotonic.side_effect = lambda: elapsed
+                clock.sleep.side_effect = advance
                 with mock.patch.object(ota_update.Path, "home", return_value=root), \
-                        mock.patch.object(ota_update.time, "monotonic", lambda: elapsed), \
-                        mock.patch.object(ota_update.time, "sleep", side_effect=advance) as sleep:
+                        mock.patch.object(ota_update, "time", clock), \
+                        mock.patch.object(deploy, "time", clock):
                     health = deploy.install(board, root / "bundle", run, quiet_seconds=85,
                                             recover_receiver=recover,
                                             batch_bytes=batch_bytes,
                                             before_activate=before_activate)
                     self.assertEqual(health["runtime_id"], "new-runtime")
-                    sleep.assert_any_call(85)
+                    clock.sleep.assert_any_call(85)
                     report = json.loads((run / "observation.json").read_text())
                     self.assertEqual(report["result"], "confirmed_candidate")
                     self.assertGreaterEqual(report["observation_elapsed_seconds"], 1.0)

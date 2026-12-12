@@ -432,7 +432,8 @@ class OtaUpdateTests(unittest.TestCase):
         client.status_value["state"] = "queued"
         client.status_sequence = ["queued", "receiving"]
 
-        with mock.patch.object(ota_update.time, "sleep"):
+        with mock.patch.object(ota_update, "time", wraps=ota_update.time) as clock:
+            clock.sleep.return_value = None
             result = ota_update.wait_for_received(client, "f" * 64, 0)
 
         self.assertEqual(result["state"], "receiving")
@@ -453,10 +454,9 @@ class OtaUpdateTests(unittest.TestCase):
 
         client = DeadlineClient()
 
-        with mock.patch.object(ota_update.time, "monotonic",
-                               side_effect=lambda: clock[0]), \
-                mock.patch.object(ota_update.time, "sleep",
-                                  side_effect=lambda value: sleeps.append(value)):
+        with mock.patch.object(ota_update, "time") as probe_clock:
+            probe_clock.monotonic.side_effect = lambda: clock[0]
+            probe_clock.sleep.side_effect = sleeps.append
             with self.assertRaisesRegex(ota_update.OtaCliError, "timed out"):
                 ota_update.wait_for_received(client, "f" * 64, 0,
                                              deadline_seconds=0.25)
@@ -484,8 +484,9 @@ class OtaUpdateTests(unittest.TestCase):
         response = mock.MagicMock()
         response.__enter__.return_value.read.return_value = \
             b'{"state":"receiving","received":1}'
-        with mock.patch.object(ota_update.time, "monotonic", return_value=5.0), \
+        with mock.patch.object(ota_update, "time") as clock, \
                 mock.patch.object(ota_update, "urlopen", return_value=response) as urlopen:
+            clock.monotonic.return_value = 5.0
             result = ota_update.wait_for_received(
                 client, "f" * 64, 1, deadline_seconds=0.25)
 
