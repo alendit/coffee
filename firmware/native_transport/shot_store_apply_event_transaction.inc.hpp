@@ -157,6 +157,7 @@ static int append_machine_event(coffee_shot_store_t *store,
         if (event->terminal_status < COFFEE_SHOT_COMPLETE ||
             event->terminal_status > COFFEE_SHOT_INTERRUPTED ||
             event->expected_sequence != event->sequence ||
+            strnlen(event->stop_reason, sizeof(event->stop_reason)) == sizeof(event->stop_reason) ||
             !valid_preinfusion_event(event)) return SQLITE_MISUSE;
         requested_status = event->terminal_status;
         if (requested_status == COFFEE_SHOT_COMPLETE && !contiguous)
@@ -166,6 +167,7 @@ static int append_machine_event(coffee_shot_store_t *store,
         state.scale_metrics = event->scale_metrics;
         state.scale_quality_flags |= event->scale_quality_flags;
         state.preinfusion = event->preinfusion;
+        memcpy(state.stop_reason, event->stop_reason, sizeof(state.stop_reason));
         break;
     default:
         return SQLITE_MISUSE;

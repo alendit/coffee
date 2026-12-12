@@ -28,6 +28,7 @@ void admission_reset_state(ShotAdmissionState *state) {
     state->transaction_batch = 0;
     state->minimum_duration_observed = 0;
     state->profile_trace_count = 0;
+    state->stop_reason[0] = '\0';
     memset(&state->start, 0, sizeof(state->start));
 }
 

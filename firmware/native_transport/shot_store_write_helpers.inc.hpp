@@ -93,6 +93,8 @@ int insert_completed_shot(coffee_shot_store_t *store,
     bind_optional(preinfusion.has_normal_brew_start_us, preinfusion.normal_brew_start_us);
     bind_int(preinfusion.failure_reason);
     bind_int(preinfusion.stop_request_failed != 0);
+    if (state.stop_reason[0]) bind_text(statement, index++, state.stop_reason);
+    else sqlite3_bind_null(statement, index++);
     if (state.profile_trace_count != 0)
         sqlite3_bind_blob(statement, index, state.profile_trace,
             sizeof(state.profile_trace[0]) * state.profile_trace_count, SQLITE_STATIC);

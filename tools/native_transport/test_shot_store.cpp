@@ -47,6 +47,7 @@ extern "C" bool coffee_shot_store_test_fail_admission_allocation() {
 
 #define DROP_RECIPE_PROFILE_COLUMNS \
     "DROP TABLE shot_reviews;" \
+    "ALTER TABLE shots DROP COLUMN stop_reason;" \
     "ALTER TABLE recipe_revisions DROP COLUMN pressurized_bloom_duration_s;" \
     "ALTER TABLE recipe_revisions DROP COLUMN profile_kind;" \
     "ALTER TABLE recipe_revisions DROP COLUMN stage_count;" \
@@ -767,11 +768,13 @@ static int shot_admission_contract() {
             SQLITE_NOTFOUND);
     coffee_shot_event_t exact_terminal = terminal_event(&exact_start.start, 4,
         25000000, COFFEE_SHOT_COMPLETE);
+    strcpy(exact_terminal.stop_reason, "manual_stop");
     CHECK(coffee_shot_store_apply_event(&store, &exact_terminal) == SQLITE_OK);
     CHECK(trace.begins == 2 && trace.commits == 2 && trace.rollbacks == 0);
     CHECK(coffee_shot_store_shot_detail(&store, "exact-five", &detail) ==
         SQLITE_OK && detail.status == COFFEE_SHOT_COMPLETE && detail.has_end &&
         detail.end_monotonic_us == 25000000 &&
+        strcmp(detail.stop_reason, "manual_stop") == 0 &&
         detail.recipe.target_temperature_c == 0.0f);
     coffee_shot_sample_page_t samples = {};
     CHECK(coffee_shot_store_sample_page(&store, "exact-five", 0, 8,
@@ -1516,6 +1519,7 @@ static int shot_statistics_page_contract(const char *path) {
     sqlite3_finalize(count_statement);
     CHECK(sqlite3_exec(connection,
         "DROP TABLE shot_reviews; DROP INDEX shots_by_utc_id;"
+        "ALTER TABLE shots DROP COLUMN stop_reason;"
         "ALTER TABLE recipe_revisions DROP COLUMN pressurized_bloom_duration_s;"
         "PRAGMA user_version=19;",
         nullptr, nullptr, nullptr) == SQLITE_OK);
@@ -1530,7 +1534,7 @@ static int shot_statistics_page_contract(const char *path) {
     CHECK(sqlite3_prepare_v2(connection, "PRAGMA user_version", -1,
         &count_statement, nullptr) == SQLITE_OK &&
         sqlite3_step(count_statement) == SQLITE_ROW &&
-        sqlite3_column_int(count_statement, 0) == 23);
+        sqlite3_column_int(count_statement, 0) == 24);
     sqlite3_finalize(count_statement);
     CHECK(sqlite3_prepare_v2(connection, "SELECT count(*) FROM shots", -1,
         &count_statement, nullptr) == SQLITE_OK &&
@@ -1549,6 +1553,7 @@ static int shot_statistics_page_contract(const char *path) {
     CHECK(coffee_shot_store_review(&store, "unknown-shot", &edit, &read) == SQLITE_NOTFOUND);
     // Reopen an installed v21 database containing a real scored review.
     CHECK(sqlite3_exec(connection, "ALTER TABLE shot_reviews DROP COLUMN modifier;"
+        "ALTER TABLE shots DROP COLUMN stop_reason;"
         "ALTER TABLE recipe_revisions DROP COLUMN pressurized_bloom_duration_s;"
         "PRAGMA user_version=21;", nullptr, nullptr, nullptr) == SQLITE_OK);
     coffee_shot_store_close(&store);
@@ -1612,7 +1617,7 @@ int main() {
     CHECK(sqlite3_prepare_v2(static_cast<sqlite3 *>(store.connection),
         "PRAGMA user_version", -1, &initial_version_statement, nullptr) == SQLITE_OK);
     CHECK(sqlite3_step(initial_version_statement) == SQLITE_ROW &&
-          sqlite3_column_int(initial_version_statement, 0) == 23);
+          sqlite3_column_int(initial_version_statement, 0) == 24);
     sqlite3_finalize(initial_version_statement);
     sqlite3_stmt *cache_size_statement = nullptr;
     CHECK(sqlite3_prepare_v2(static_cast<sqlite3 *>(store.connection),
@@ -2886,7 +2891,7 @@ int main() {
     CHECK(sqlite3_step(version_statement) == SQLITE_ROW);
     migrated_version = sqlite3_column_int(version_statement, 0);
     sqlite3_finalize(version_statement);
-    CHECK(migrated_version == 23);
+    CHECK(migrated_version == 24);
     CHECK(coffee_shot_store_sample_page(&hot_store, "version-three-shot", 0,
         4, &samples) == SQLITE_OK && samples.count == 1 &&
         !samples.samples[0].pump_strength_percent_valid);
@@ -2895,7 +2900,7 @@ int main() {
     CHECK(sqlite3_prepare_v2(static_cast<sqlite3 *>(hot_store.connection),
         "PRAGMA user_version", -1, &version_statement, nullptr) == SQLITE_OK);
     CHECK(sqlite3_step(version_statement) == SQLITE_ROW &&
-          sqlite3_column_int(version_statement, 0) == 23);
+          sqlite3_column_int(version_statement, 0) == 24);
     sqlite3_finalize(version_statement);
     CHECK(sqlite3_exec(static_cast<sqlite3 *>(hot_store.connection),
         "DROP TABLE shot_flow_debug_events;"
@@ -2941,7 +2946,7 @@ int main() {
     CHECK(sqlite3_prepare_v2(static_cast<sqlite3 *>(hot_store.connection),
         "PRAGMA user_version", -1, &version_statement, nullptr) == SQLITE_OK);
     CHECK(sqlite3_step(version_statement) == SQLITE_ROW &&
-          sqlite3_column_int(version_statement, 0) == 23);
+          sqlite3_column_int(version_statement, 0) == 24);
     sqlite3_finalize(version_statement);
     CHECK(coffee_shot_store_shot_detail(&hot_store, "version-three-shot",
         &record) == SQLITE_OK &&
@@ -3004,7 +3009,7 @@ int main() {
     CHECK(sqlite3_prepare_v2(static_cast<sqlite3 *>(hot_store.connection),
         "PRAGMA user_version", -1, &version_statement, nullptr) == SQLITE_OK);
     CHECK(sqlite3_step(version_statement) == SQLITE_ROW &&
-          sqlite3_column_int(version_statement, 0) == 23);
+          sqlite3_column_int(version_statement, 0) == 24);
     sqlite3_finalize(version_statement);
 
     coffee_stop_learning_state_t learned = {};

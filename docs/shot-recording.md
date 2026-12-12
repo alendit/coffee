@@ -361,7 +361,14 @@ unrestricted SQL execution service is not required for this increment.
 
 ## Diagnose an interrupted shot
 
-Check the controller's stop decision before another shot replaces it. Read
+Start with `shot_detail.stop_reason` and `end_monotonic_us`. A native shot
+with missing intervals can be `incomplete` and still have a confirmed
+`manual_stop`, `weight_stop` or `profile_finish`. A null reason means no
+native stop was recorded. Schema 24 adds this nullable field and leaves
+existing rows unchanged. Firmware limited to schema 23 cannot open a
+migrated database.
+
+For older recordings, check the controller's stop decision before another shot replaces it. Read
 `workspace.area("configuration").current()["last_stop"]` and match its
 `requested_monotonic_us` to the shot on the same runtime. Subtract the shot's
 `start_monotonic_us` from the receipt's `monotonic_us` to get elapsed time at

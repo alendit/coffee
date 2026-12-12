@@ -118,6 +118,7 @@ static uint8_t s_recorder_terminal_pending;
 static uint8_t s_recorder_terminal_kind;
 static uint8_t s_recorder_terminal_status;
 static uint8_t s_recorder_terminal_close_reason;
+static char s_recorder_terminal_reason[COFFEE_SHOT_STOP_REASON_BYTES];
 static uint64_t s_recorder_terminal_at_us;
 static uint8_t s_flush_active;
 static uint32_t s_arm_epoch;

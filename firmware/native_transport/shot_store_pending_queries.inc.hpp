@@ -89,8 +89,8 @@ int prepare_staging_statements(coffee_shot_store_t *store,
         "scale_baseline_start_us,scale_baseline_end_us,cup_onset_us,scale_tail_end_us,"
         "last_weight_delta_cg,final_yield_cg,cup_duration_us,scale_tail_reason,"
         "bloom_start_us,bloom_end_us,normal_brew_start_us,preinfusion_failure_reason,"
-        "preinfusion_stop_request_failed,stage_trace)"
-        " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "preinfusion_stop_request_failed,stop_reason,stage_trace)"
+        " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         &state->shot_insert, "prepare completed shot summary");
     if (rc == SQLITE_OK) rc = prepare(store,
         "INSERT INTO main.shot_samples(shot_id,sample_index,interval_start_us,"

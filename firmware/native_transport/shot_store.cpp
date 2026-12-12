@@ -24,7 +24,7 @@
 namespace {
 
 constexpr int kApplicationId = 1129270854;  // ASCII "COFF".
-constexpr int kSchemaVersion = 23;
+constexpr int kSchemaVersion = 24;
 #ifndef COFFEE_SHOT_SQLITE_HEAP_BYTES
 #define COFFEE_SHOT_SQLITE_HEAP_BYTES (2U * 1024U * 1024U)
 #endif
@@ -87,6 +87,7 @@ struct ShotAdmissionState {
     uint64_t end_us;
     coffee_shot_scale_metrics_t scale_metrics;
     coffee_shot_preinfusion_t preinfusion;
+    char stop_reason[COFFEE_SHOT_STOP_REASON_BYTES];
     uint8_t profile_trace_count;
 };
 

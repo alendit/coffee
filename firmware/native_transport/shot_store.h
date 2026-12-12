@@ -17,6 +17,7 @@ typedef struct coffee_pump_flow_debug_slot coffee_pump_flow_debug_slot_t;
 typedef struct coffee_pump_flow_debug_page coffee_pump_flow_debug_page_t;
 
 #define COFFEE_SHOT_ID_BYTES 33
+#define COFFEE_SHOT_STOP_REASON_BYTES 64
 #define COFFEE_SHOT_REVIEW_NOTES_BYTES 385
 typedef struct {
     uint32_t revision;
@@ -295,6 +296,7 @@ typedef struct {
     union {
         coffee_shot_scale_event_t scale;
         coffee_shot_thermal_sample_t thermal;
+        char stop_reason[COFFEE_SHOT_STOP_REASON_BYTES];  // Terminal only.
     };
     coffee_shot_scale_metrics_t scale_metrics;
     uint32_t scale_quality_flags;
@@ -361,6 +363,7 @@ typedef struct {
     coffee_shot_start_t identity;
     coffee_shot_recipe_t recipe;
     coffee_shot_preinfusion_t preinfusion;
+    char stop_reason[COFFEE_SHOT_STOP_REASON_BYTES];
     uint8_t profile_trace_count;
     coffee_profile_trace_entry_t profile_trace[COFFEE_RECIPE_PROFILE_TRACE_ENTRIES];
 } coffee_shot_record_t;

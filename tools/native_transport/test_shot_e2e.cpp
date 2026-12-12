@@ -769,7 +769,8 @@ static int test_native_owner_lifecycle_store() {
         94.0f, 10.0f, false);
     recorder.qualified_cycle(pump_start_us + 5000000ULL,
         94.0f, 10.0f, false);
-    recorder.native_stop(pump_start_us + 6000000, COFFEE_SHOT_COMPLETE);
+    recorder.native_stop(pump_start_us + 6000000, COFFEE_SHOT_COMPLETE,
+        COFFEE_SHOT_THERMAL_CLOSE_NONE, "weight_stop");
     CHECK(recorder.thermal_recording_active() &&
         recorder.thermal_recovery_active());
     CHECK(drain(&bridge) == SQLITE_OK);
@@ -786,6 +787,7 @@ static int test_native_owner_lifecycle_store() {
     char detail_json[2048] = {};
     CHECK(coffee_shot_json_shot_detail(&detail, detail_json,
         sizeof(detail_json)) != 0 &&
+        strstr(detail_json, "\"stop_reason\":\"weight_stop\"") != nullptr &&
         strstr(detail_json, "\"requested_monotonic_us\":120000000") != nullptr &&
         strstr(detail_json, "\"admission_monotonic_us\":121000000") != nullptr &&
         strstr(detail_json, "\"normal_brew_start_us\":148200000") != nullptr);
@@ -958,8 +960,11 @@ static int test_native_owner_lifecycle_store() {
     recorder.native_request(second_request_us);
     recorder.native_admission(second_request_us + 1000000ULL);
     recorder.native_start(second_start_us);
+    recorder.transport_gap(second_start_us + 2000000ULL,
+        COFFEE_SHOT_QUALITY_TELEMETRY_GAP);
+    recorder.qualified_cycle(second_start_us + 3000000ULL, 94.0f, 10.0f, true);
     recorder.native_stop(second_start_us + 6000000ULL,
-        COFFEE_SHOT_COMPLETE);
+        COFFEE_SHOT_COMPLETE, COFFEE_SHOT_THERMAL_CLOSE_NONE, "manual_stop");
     bridge.capacity = bridge.count;  // Preserve terminal, drop optional close.
     recorder.native_request(second_start_us + 7000000ULL);
     bridge.capacity = sizeof(bridge.queue) / sizeof(bridge.queue[0]);
@@ -968,8 +973,10 @@ static int test_native_owner_lifecycle_store() {
     recorder.thermal_observation(retry_close);
     CHECK(drain(&bridge) == SQLITE_OK);
     CHECK(coffee_shot_store_shot_detail(&store, "e2e-shot-2", &detail) ==
-        SQLITE_OK && detail.status == COFFEE_SHOT_COMPLETE &&
-        detail.quality_flags == 0);
+        SQLITE_OK && detail.status == COFFEE_SHOT_INCOMPLETE &&
+        (detail.quality_flags & COFFEE_SHOT_QUALITY_TELEMETRY_GAP) &&
+        detail.end_monotonic_us == second_start_us + 6000000ULL &&
+        strcmp(detail.stop_reason, "manual_stop") == 0);
     coffee_shot_sample_page_t preempted = {};
     CHECK(coffee_shot_store_recording_sample_page(&store, "e2e-shot-2", 0,
         64, &preempted) == SQLITE_OK && preempted.thermal_count == 1 &&
@@ -1204,6 +1211,7 @@ static int test_native_owner_lifecycle_store() {
         "ALTER TABLE recipe_revisions DROP COLUMN pressurized_bloom_duration_s;"
         "DROP TABLE recipe_profile_text_chunks;"
         "ALTER TABLE shots DROP COLUMN stage_trace;"
+        "ALTER TABLE shots DROP COLUMN stop_reason;"
         "DROP INDEX shots_by_utc_id;"
         "DROP TABLE shot_reviews;"
         "PRAGMA user_version=13;", nullptr, nullptr, nullptr) == SQLITE_OK);
@@ -1212,6 +1220,7 @@ static int test_native_owner_lifecycle_store() {
     coffee_shot_record_t migrated = {};
     CHECK(coffee_shot_store_shot_detail(&store, "e2e-shot-1", &migrated) ==
         SQLITE_OK && migrated.status == COFFEE_SHOT_COMPLETE &&
+        migrated.stop_reason[0] == '\0' &&
         migrated.start_monotonic_us == pump_start_us &&
         migrated.identity.requested_monotonic_us == 0 &&
         migrated.identity.admission_monotonic_us == 0 &&

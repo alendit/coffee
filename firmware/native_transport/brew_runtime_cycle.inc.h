@@ -371,14 +371,14 @@ static void cycle(void) {
 
         if (!coffee_data_plane_brew_lifecycle(
                 COFFEE_BREW_LIFECYCLE_REQUEST, input->brew_rise_rx_us, 0U,
-                COFFEE_SHOT_THERMAL_CLOSE_NONE)) {
+                COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL)) {
             release_output("recipe_request_unavailable", BREW_PHASE_BLOCKED);
             return;
         }
         s_request_us = input->brew_rise_rx_us;
         if (!coffee_data_plane_brew_lifecycle(
                 COFFEE_BREW_LIFECYCLE_ADMISSION, input->now_us, 0U,
-                COFFEE_SHOT_THERMAL_CLOSE_NONE)) {
+                COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL)) {
             release_output("recipe_request_unavailable", BREW_PHASE_BLOCKED);
             return;
         }
@@ -416,7 +416,7 @@ static void cycle(void) {
             if (staged) {
                 s_recorder_started = coffee_data_plane_brew_lifecycle(
                     COFFEE_BREW_LIFECYCLE_START, s_shot_start_us, 0U,
-                    COFFEE_SHOT_THERMAL_CLOSE_NONE);
+                    COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL);
                 set_reason("profile_start", BREW_PHASE_CONTROLLING);
                 return;
             }
@@ -428,7 +428,7 @@ static void cycle(void) {
             if (!path_started) {
                 (void)coffee_data_plane_brew_lifecycle(
                     COFFEE_BREW_LIFECYCLE_CANCEL, input->now_us, 0U,
-                    COFFEE_SHOT_THERMAL_CLOSE_NONE);
+                    COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL);
                 stop_runtime("brew_path_program_failed", BREW_PHASE_BLOCKED,
                              false);
                 return;
@@ -473,10 +473,10 @@ static void cycle(void) {
         s_first_pump_on_us = actual_start_us;
         if (staged) {
             (void)coffee_data_plane_brew_lifecycle(COFFEE_BREW_LIFECYCLE_PUMP_ON,
-                actual_start_us, 0U, COFFEE_SHOT_THERMAL_CLOSE_NONE);
+                actual_start_us, 0U, COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL);
         } else {
             s_recorder_started = coffee_data_plane_brew_lifecycle(COFFEE_BREW_LIFECYCLE_START,
-                actual_start_us, 0U, COFFEE_SHOT_THERMAL_CLOSE_NONE);
+                actual_start_us, 0U, COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL);
         }
     }
     if (s_shot_active &&

@@ -400,6 +400,9 @@ void shot_detail(Writer *writer, const coffee_shot_record_t &record) {
     else writer->raw("null");
     writer->raw(",\"status\":"); writer->string(shot_status(record.status));
     writer->raw(",\"quality_flags\":"); writer->unsigned_number(record.quality_flags);
+    writer->raw(",\"stop_reason\":");
+    if (record.stop_reason[0]) writer->string(record.stop_reason);
+    else writer->raw("null");
     writer->raw(",\"metric_definition_revision\":");
     writer->unsigned_number(record.identity.metric_definition_revision);
     writer->raw(",\"scale_quality_flags\":");

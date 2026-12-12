@@ -222,7 +222,10 @@ struct TelemetryBrewLifecycleInput {
     uint8_t reserved;
     uint64_t at_us;
     char provisional_shot_id[COFFEE_SHOT_ID_BYTES];
-    coffee_profile_trace_entry_t pump_on;
+    union {
+        coffee_profile_trace_entry_t pump_on;
+        char stop_reason[COFFEE_SHOT_STOP_REASON_BYTES];
+    };
 };
 
 struct TelemetryInput {

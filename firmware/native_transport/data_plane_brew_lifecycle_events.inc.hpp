@@ -87,7 +87,8 @@ void process_brew_lifecycle_input(
             }
         }
         if (matched && (!native_timer_owned || lifecycle.at_us >= native_start_us)) {
-            state->shot_recorder.native_stop(lifecycle.at_us, status, lifecycle.thermal_close_reason);
+            state->shot_recorder.native_stop(lifecycle.at_us, status,
+                lifecycle.thermal_close_reason, lifecycle.stop_reason);
             state->native_shot_id[0] = '\0';
         }
         if (matched && native_timer_owned && lifecycle.at_us >= native_start_us) {

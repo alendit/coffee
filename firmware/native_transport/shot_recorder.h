@@ -47,7 +47,8 @@ public:
                             const coffee_profile_trace_entry_t &entry);
     void native_stop(uint64_t at_us, uint8_t status,
                      uint8_t thermal_close_reason =
-                         COFFEE_SHOT_THERMAL_CLOSE_NONE);
+                         COFFEE_SHOT_THERMAL_CLOSE_NONE,
+                     const char *stop_reason = nullptr);
     void native_cancel(uint64_t at_us);
     // Close only the optional recovery segment; never changes main-shot state.
     void native_close_thermal_recovery(uint64_t at_us, uint8_t reason);
@@ -161,7 +162,8 @@ private:
     bool close_interval(uint64_t at_us, bool partial);
     bool finish_shot(uint64_t at_us, uint8_t status,
                      uint8_t thermal_close_reason =
-                         COFFEE_SHOT_THERMAL_CLOSE_NONE);
+                         COFFEE_SHOT_THERMAL_CLOSE_NONE,
+                     const char *stop_reason = nullptr);
     bool emit_thermal(const coffee_shot_start_t &start,
                       uint64_t at_us,
                       coffee_shot_thermal_sample_t sample);

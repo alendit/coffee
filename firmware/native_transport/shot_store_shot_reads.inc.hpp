@@ -46,7 +46,7 @@ int read_shot_preinfusion(coffee_shot_store_t *store, const char *id,
     sqlite3_stmt *statement = nullptr;
     int rc = prepare(store,
         "SELECT bloom_start_us,bloom_end_us,normal_brew_start_us,"
-        "preinfusion_failure_reason,preinfusion_stop_request_failed "
+        "preinfusion_failure_reason,preinfusion_stop_request_failed,stop_reason "
         "FROM shots WHERE id=?", &statement, "read shot preinfusion");
     if (rc != SQLITE_OK) return rc;
     bind_text(statement, 1, id);
@@ -71,6 +71,9 @@ int read_shot_preinfusion(coffee_shot_store_t *store, const char *id,
             static_cast<uint8_t>(sqlite3_column_int(statement, 3));
         record->preinfusion.stop_request_failed =
             static_cast<uint8_t>(sqlite3_column_int(statement, 4));
+        if (sqlite3_column_type(statement, 5) != SQLITE_NULL)
+            coffee_text_copy(record->stop_reason, sizeof(record->stop_reason),
+                reinterpret_cast<const char *>(sqlite3_column_text(statement, 5)));
         rc = SQLITE_OK;
     } else if (rc == SQLITE_DONE) {
         rc = SQLITE_NOTFOUND;

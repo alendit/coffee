@@ -857,7 +857,8 @@ bool coffee_data_plane_brew_pump_decision_step(
     coffee_brew_pump_decision_status_t *status);
 bool coffee_data_plane_brew_lifecycle(uint8_t kind, uint64_t at_us,
                                       uint8_t terminal_status,
-                                      uint8_t thermal_close_reason);
+                                      uint8_t thermal_close_reason,
+                                      const char *stop_reason);
 uint32_t coffee_data_plane_temperature_learning_reset(
     const char *profile_key);
 bool coffee_data_plane_temperature_learning_status(

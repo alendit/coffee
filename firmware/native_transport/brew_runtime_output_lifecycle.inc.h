@@ -12,7 +12,7 @@ static bool retry_recorder_terminal(void) {
     if (!s_recorder_terminal_pending) return true;
     if (!coffee_data_plane_brew_lifecycle(s_recorder_terminal_kind,
             s_recorder_terminal_at_us, s_recorder_terminal_status,
-            s_recorder_terminal_close_reason))
+            s_recorder_terminal_close_reason, s_recorder_terminal_reason))
         return false;
     s_recorder_terminal_pending = 0;
     s_recorder_terminal_kind = 0;
@@ -104,6 +104,8 @@ static void release_output(const char *reason, brew_phase_t phase) {
             (strcmp(reason, "manual_stop") == 0 || strcmp(reason, "weight_stop") == 0 ||
              strcmp(reason, "profile_finish") == 0) ? COFFEE_SHOT_COMPLETE : COFFEE_SHOT_INTERRUPTED;
         s_recorder_terminal_close_reason = thermal_close_reason_for_stop(reason);
+        coffee_text_copy(s_recorder_terminal_reason, sizeof(s_recorder_terminal_reason),
+            reason == NULL ? "unknown" : reason);
         s_recorder_terminal_at_us = stop_us;
         s_recorder_terminal_pending = 1;
         (void)retry_recorder_terminal();
@@ -112,7 +114,7 @@ static void release_output(const char *reason, brew_phase_t phase) {
         (void)coffee_data_plane_brew_lifecycle(
             COFFEE_BREW_LIFECYCLE_CANCEL,
             stop_us, 0U,
-            COFFEE_SHOT_THERMAL_CLOSE_NONE);
+            COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL);
     }
     if (s_output_claimed && s_path_on) (void)program_brew_path_off();
     if (s_output_claimed) {

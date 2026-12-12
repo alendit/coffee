@@ -115,14 +115,15 @@ void CoffeeShotRecorder::native_normal_brew_start(uint64_t at_us) {
 }
 
 void CoffeeShotRecorder::native_stop(uint64_t at_us, uint8_t status,
-                                     uint8_t thermal_close_reason) {
+                                     uint8_t thermal_close_reason,
+                                     const char *stop_reason) {
     if (!cup_.active_ || blocked_) {
         native_cancel(at_us);
         return;
     }
     const bool native_owner = owner_managed_ != 0;
     flush_pending_scale(at_us);
-    (void)finish_shot(at_us, status, thermal_close_reason);
+    (void)finish_shot(at_us, status, thermal_close_reason, stop_reason);
     if (!native_owner || cup_.active_) return;
     thermal_start_ = cup_.current_start_;
     thermal_trace_active_ = 1;

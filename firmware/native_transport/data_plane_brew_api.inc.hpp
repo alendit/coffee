@@ -1,6 +1,6 @@
 extern "C" bool coffee_data_plane_brew_lifecycle(
     uint8_t kind, uint64_t at_us, uint8_t terminal_status,
-    uint8_t thermal_close_reason) {
+    uint8_t thermal_close_reason, const char *stop_reason) {
     if (at_us == 0 || kind < COFFEE_BREW_LIFECYCLE_REQUEST ||
         kind > COFFEE_BREW_LIFECYCLE_PUMP_ON) return false;
     const bool terminal = kind == COFFEE_BREW_LIFECYCLE_STOP ||
@@ -36,6 +36,9 @@ extern "C" bool coffee_data_plane_brew_lifecycle(
 
     bool track_terminal = terminal;
     if (terminal) {
+        if (stop_reason != nullptr)
+            coffee_text_copy(input.value.brew_lifecycle.stop_reason,
+                sizeof(input.value.brew_lifecycle.stop_reason), stop_reason);
         portENTER_CRITICAL(&s_lock);
         if (s_native_request_snapshot.requested_us <= at_us) {
             memcpy(input.value.brew_lifecycle.provisional_shot_id, s_native_request_snapshot.shot_id,

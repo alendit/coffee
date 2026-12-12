@@ -192,6 +192,8 @@ extern "C" int coffee_shot_store_open(coffee_shot_store_t *store,
         rc = migrate_schema_21_to_22(store);
     if (rc == SQLITE_OK && (new_database || schema_version <= 22))
         rc = migrate_schema_22_to_23(store);
+    if (rc == SQLITE_OK && (new_database || schema_version <= 23))
+        rc = migrate_schema_23_to_24(store);
     if (rc != SQLITE_OK) {
         if (store->error[0] == '\0')
             copy_db_error(store, "configure or migrate database", db(store), rc);

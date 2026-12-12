@@ -82,7 +82,10 @@ typedef struct {
     uint8_t reserved;
     uint64_t at_us;
     char provisional_shot_id[COFFEE_SHOT_ID_BYTES];
-    coffee_profile_trace_entry_t pump_on;
+    union {
+        coffee_profile_trace_entry_t pump_on;
+        char stop_reason[COFFEE_SHOT_STOP_REASON_BYTES];
+    };
 } TelemetryBrewLifecycleInput;
 typedef struct {
     uint8_t kind;
@@ -200,12 +203,13 @@ struct FakeRecorder {
         recorder.profile_transition(id, at_us, entry);
     }
     void native_cancel(uint64_t at_us) { recorder.native_cancel(at_us); }
-    void native_stop(uint64_t at_us, uint8_t status, uint8_t close_reason) {
+    void native_stop(uint64_t at_us, uint8_t status, uint8_t close_reason,
+                     const char *stop_reason) {
         ++stops;
         last_stop_status = status;
         last_close_reason = close_reason;
         last_stop_us = at_us;
-        recorder.native_stop(at_us, status, close_reason);
+        recorder.native_stop(at_us, status, close_reason, stop_reason);
     }
     bool active() const { return recorder.active(); }
     void stale_machine(uint64_t at) { recorder.stale_machine(at); }
@@ -260,7 +264,7 @@ int main(void) {
     s_selected_profile_yield_g = 36.0f;
     assert(coffee_data_plane_brew_lifecycle(
         COFFEE_BREW_LIFECYCLE_REQUEST, 100, 0,
-        COFFEE_SHOT_THERMAL_CLOSE_NONE));
+        COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
     assert(s_native_request_recipe_valid);
     assert(s_native_request_us == 100);
     assert(strcmp(s_native_request_recipe.id, "recipe-at-request") == 0);
@@ -287,10 +291,10 @@ int main(void) {
     s_selected_profile_yield_g = 20.0f;
     assert(!coffee_data_plane_brew_lifecycle(
         COFFEE_BREW_LIFECYCLE_REQUEST, 110, 0,
-        COFFEE_SHOT_THERMAL_CLOSE_NONE));
+        COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
     assert(!coffee_data_plane_brew_lifecycle(
         COFFEE_BREW_LIFECYCLE_START, 99, 0,
-        COFFEE_SHOT_THERMAL_CLOSE_NONE));
+        COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
     assert(s_native_request_recipe_valid);
     assert(strcmp(s_native_request_recipe.id, "recipe-at-request") == 0);
     assert(s_native_request_snapshot.target_temperature_c == 93.0f);
@@ -301,23 +305,23 @@ int main(void) {
 
     assert(coffee_data_plane_brew_lifecycle(
         COFFEE_BREW_LIFECYCLE_CANCEL, 120, 0,
-        COFFEE_SHOT_THERMAL_CLOSE_NONE));
+        COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
     assert(!s_native_request_recipe_valid);
     assert(s_native_request_us == 0);
     assert(!coffee_data_plane_brew_lifecycle(
         COFFEE_BREW_LIFECYCLE_START, 130, 0,
-        COFFEE_SHOT_THERMAL_CLOSE_NONE));
+        COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
     assert(queue.last.value.brew_lifecycle.kind ==
            COFFEE_BREW_LIFECYCLE_CANCEL);
 
     queue.accept = false;
     assert(coffee_data_plane_brew_lifecycle(
         COFFEE_BREW_LIFECYCLE_REQUEST, 200, 0,
-        COFFEE_SHOT_THERMAL_CLOSE_NONE));
+        COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
     assert(s_native_request_recipe_valid && s_native_request_snapshot.requested_us == 200);
     assert(s_shot_admission_dropped == 1);
     assert(coffee_data_plane_brew_lifecycle(COFFEE_BREW_LIFECYCLE_CANCEL, 205, 0,
-        COFFEE_SHOT_THERMAL_CLOSE_NONE));
+        COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
     queue.accept = true;
     TelemetryState state = {};
     state.powered = true;
@@ -325,22 +329,22 @@ int main(void) {
         &s_native_request_recipe);
     assert(coffee_data_plane_brew_lifecycle(
         COFFEE_BREW_LIFECYCLE_REQUEST, 210, 0,
-        COFFEE_SHOT_THERMAL_CLOSE_NONE));
+        COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
     process_brew_lifecycle_input(&state, queue.last.value.brew_lifecycle);
     queue.accept = false;
     assert(coffee_data_plane_brew_lifecycle(
         COFFEE_BREW_LIFECYCLE_ADMISSION, 219, 0,
-        COFFEE_SHOT_THERMAL_CLOSE_NONE));
+        COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
     assert(s_native_request_snapshot.admission_us == 219);
     queue.accept = true;
     assert(coffee_data_plane_brew_lifecycle(
         COFFEE_BREW_LIFECYCLE_ADMISSION, 220, 0,
-        COFFEE_SHOT_THERMAL_CLOSE_NONE));
+        COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
     assert(s_native_request_snapshot.admission_us == 220);
     process_brew_lifecycle_input(&state, queue.last.value.brew_lifecycle);
     assert(coffee_data_plane_brew_lifecycle(
         COFFEE_BREW_LIFECYCLE_START, 230, 0,
-        COFFEE_SHOT_THERMAL_CLOSE_NONE));
+        COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
     assert(queue.last.value.brew_lifecycle.kind ==
            COFFEE_BREW_LIFECYCLE_START);
     assert(queue.last.value.brew_lifecycle.at_us == 230);
@@ -370,10 +374,12 @@ int main(void) {
            timer_snapshot.timer_seconds == 2);
     assert(coffee_data_plane_brew_lifecycle(
         COFFEE_BREW_LIFECYCLE_STOP, 25000230, COFFEE_SHOT_COMPLETE,
-        COFFEE_SHOT_THERMAL_CLOSE_NONE));
+        COFFEE_SHOT_THERMAL_CLOSE_NONE, "manual_stop"));
     assert(s_pending_brew_terminal_state == kPendingBrewTerminalQueued);
     process_brew_lifecycle_input(&state, queue.last.value.brew_lifecycle);
     assert(state.shot_recorder.stops == 1);
+    assert(!strcmp(recorder_events.events[recorder_events.count - 1U].stop_reason,
+                   "manual_stop"));
     assert(state.shot_recorder.last_stop_status == COFFEE_SHOT_COMPLETE);
     assert(state.shot_recorder.last_close_reason ==
            COFFEE_SHOT_THERMAL_CLOSE_NONE);
@@ -402,11 +408,11 @@ int main(void) {
     queue.depth = 8;
     queue.accept = false;
     assert(coffee_data_plane_brew_lifecycle(COFFEE_BREW_LIFECYCLE_REQUEST,
-        26000000, 0, COFFEE_SHOT_THERMAL_CLOSE_NONE));
+        26000000, 0, COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
     assert(coffee_data_plane_brew_lifecycle(COFFEE_BREW_LIFECYCLE_ADMISSION,
-        26100000, 0, COFFEE_SHOT_THERMAL_CLOSE_NONE));
+        26100000, 0, COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
     assert(coffee_data_plane_brew_lifecycle(COFFEE_BREW_LIFECYCLE_START,
-        26200000, 0, COFFEE_SHOT_THERMAL_CLOSE_NONE));
+        26200000, 0, COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
     assert(s_native_request_snapshot.execution_start_us == 26200000);
     telemetry_recover_brew_recording(&state);
     assert(state.native_shot_start_us == 26200000 && state.shot_recorder.active());
@@ -420,17 +426,17 @@ int main(void) {
     assert(telemetry_observe_gicar_egress(&state, gicar_off, 32700000));
     assert(!state.gicar_egress_gap_active && state.shot_recorder.active());
     assert(coffee_data_plane_brew_lifecycle(COFFEE_BREW_LIFECYCLE_STOP,
-        33000000, COFFEE_SHOT_INTERRUPTED, COFFEE_SHOT_THERMAL_CLOSE_STEAM));
+        33000000, COFFEE_SHOT_INTERRUPTED, COFFEE_SHOT_THERMAL_CLOSE_STEAM, NULL));
     assert(s_pending_brew_terminal_state == kPendingBrewTerminalDeferred);
     assert(coffee_data_plane_brew_lifecycle(COFFEE_BREW_LIFECYCLE_REQUEST,
-        34000000, 0, COFFEE_SHOT_THERMAL_CLOSE_NONE));
+        34000000, 0, COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
     assert(telemetry_finish_pending_brew_terminal(&state));
     assert(state.shot_recorder.last_stop_us == 33000000 && state.shot_recorder.stops == 2);
     assert(state.shot_recorder.last_close_reason == COFFEE_SHOT_THERMAL_CLOSE_STEAM);
     assert(s_native_request_snapshot.valid && s_native_request_snapshot.requested_us == 34000000);
     assert(!telemetry_finish_pending_brew_terminal(&state));
     assert(coffee_data_plane_brew_lifecycle(COFFEE_BREW_LIFECYCLE_CANCEL,
-        34100000, 0, COFFEE_SHOT_THERMAL_CLOSE_NONE));
+        34100000, 0, COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
     puts("PASS production DataPlane brew lifecycle producer");
     fflush(stdout);
 
@@ -487,12 +493,12 @@ int main(void) {
     const uint64_t start_us = 2000000ULL;
     assert(coffee_data_plane_brew_lifecycle(
         COFFEE_BREW_LIFECYCLE_REQUEST, request_us, 0,
-        COFFEE_SHOT_THERMAL_CLOSE_NONE));
+        COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
     process_brew_lifecycle_input(&p3c_state,
         queue.last.value.brew_lifecycle);
     assert(coffee_data_plane_brew_lifecycle(
         COFFEE_BREW_LIFECYCLE_ADMISSION, admission_us, 0,
-        COFFEE_SHOT_THERMAL_CLOSE_NONE));
+        COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
     process_brew_lifecycle_input(&p3c_state,
         queue.last.value.brew_lifecycle);
     // A scale callback can be consumed before the delayed native START event
@@ -500,7 +506,7 @@ int main(void) {
     sample_scale(start_us + 100000U, 0);
     assert(coffee_data_plane_brew_lifecycle(
         COFFEE_BREW_LIFECYCLE_START, start_us, 0,
-        COFFEE_SHOT_THERMAL_CLOSE_NONE));
+        COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
     process_brew_lifecycle_input(&p3c_state,
         queue.last.value.brew_lifecycle);
     assert(p3c_state.shot_recorder.active() &&
@@ -597,7 +603,7 @@ int main(void) {
     const uint64_t stop_us = 26000000ULL;
     assert(coffee_data_plane_brew_lifecycle(
         COFFEE_BREW_LIFECYCLE_WEIGHT_STOP, stop_us,
-        COFFEE_SHOT_COMPLETE, COFFEE_SHOT_THERMAL_CLOSE_NONE));
+        COFFEE_SHOT_COMPLETE, COFFEE_SHOT_THERMAL_CLOSE_NONE, "weight_stop"));
     process_brew_lifecycle_input(&p3c_state,
         queue.last.value.brew_lifecycle);
     coffee_machine_snapshot_t stopped_timer = {};
@@ -606,6 +612,7 @@ int main(void) {
     const coffee_shot_event_t &terminal_event =
         p3c_events.events[p3c_events.count - 1U];
     assert(terminal_event.type == COFFEE_SHOT_EVENT_TERMINAL &&
+           strcmp(terminal_event.stop_reason, "weight_stop") == 0 &&
            terminal_event.terminal_status == COFFEE_SHOT_COMPLETE &&
            strcmp(terminal_event.start.id, live.shot_id) == 0);
     printf("P3C_STOP {\"timer_state\":%u,\"timer_seconds\":%u,"
@@ -629,7 +636,7 @@ int main(void) {
                               COFFEE_BREW_LIFECYCLE_ADMISSION};
     for (uint8_t kind : phases) {
         assert(coffee_data_plane_brew_lifecycle(kind, 30000000U + kind, 0,
-            COFFEE_SHOT_THERMAL_CLOSE_NONE));
+            COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
         process_brew_lifecycle_input(&no_history_state,
             queue.last.value.brew_lifecycle);
     }
@@ -645,7 +652,7 @@ int main(void) {
     no_history_state.shot_recorder.recorder.scale_event(connected);
     no_history_state.shot_recorder.recorder.advance_scale_watermark(31000000U);
     assert(coffee_data_plane_brew_lifecycle(COFFEE_BREW_LIFECYCLE_START,
-        32000000U, 0, COFFEE_SHOT_THERMAL_CLOSE_NONE));
+        32000000U, 0, COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
     process_brew_lifecycle_input(&no_history_state,
         queue.last.value.brew_lifecycle);
     connected.kind = COFFEE_SHOT_SCALE_SAMPLE;

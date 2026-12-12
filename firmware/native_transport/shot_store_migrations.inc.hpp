@@ -495,3 +495,14 @@ int migrate_schema_22_to_23(coffee_shot_store_t *store) {
                                     "add pressurized bloom recipe duration");
     return commit_transaction(store);
 }
+
+int migrate_schema_23_to_24(coffee_shot_store_t *store) {
+    int rc = begin_transaction(store);
+    if (rc != SQLITE_OK) return rc;
+    rc = exec_sql(store,
+        "ALTER TABLE shots ADD COLUMN stop_reason TEXT;"
+        "PRAGMA user_version=24;", "add native shot stop reason");
+    if (rc != SQLITE_OK)
+        return rollback_transaction(store, rc, "add native shot stop reason");
+    return commit_transaction(store);
+}

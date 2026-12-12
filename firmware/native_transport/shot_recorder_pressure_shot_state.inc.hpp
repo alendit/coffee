@@ -405,7 +405,8 @@ void CoffeeShotRecorder::profile_transition(const char *shot_id, uint64_t at_us,
 }
 
 bool CoffeeShotRecorder::finish_shot(uint64_t at_us, uint8_t status,
-                                    uint8_t thermal_close_reason) {
+                                    uint8_t thermal_close_reason,
+                                    const char *stop_reason) {
     if (!cup_.active_ || blocked_) return false;
     if (at_us >= cup_.current_start_.start_monotonic_us &&
         at_us <= kMaximumSqliteTime) {
@@ -425,6 +426,8 @@ bool CoffeeShotRecorder::finish_shot(uint64_t at_us, uint8_t status,
     event.start = cup_.current_start_;
     event.terminal_status = status;
     event.thermal_close_reason = thermal_close_reason;
+    if (stop_reason != nullptr)
+        coffee_text_copy(event.stop_reason, sizeof(event.stop_reason), stop_reason);
     event.quality_flags = current_quality_flags_;
     event.scale_quality_flags = cup_.scale_quality_flags_;
     metrics_.end(at_us, status);

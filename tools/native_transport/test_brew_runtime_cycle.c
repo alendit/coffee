@@ -62,6 +62,7 @@ static uint32_t s_lifecycle_stops;
 static uint32_t s_control_owner_wake_calls;
 static uint32_t s_lifecycle_cancels;
 static uint8_t s_lifecycle_terminal_status;
+static char s_lifecycle_reason[COFFEE_SHOT_STOP_REASON_BYTES];
 static uint8_t s_lifecycle_thermal_close_reason;
 static uint32_t s_flush_target_calls;
 static bool s_physical_brew_held;
@@ -489,7 +490,8 @@ bool coffee_uart_brew_cleaning_handoff(const char *session_id,
 
 bool coffee_data_plane_brew_lifecycle(uint8_t kind, uint64_t at_us,
                                       uint8_t terminal_status,
-                                      uint8_t thermal_close_reason) {
+                                      uint8_t thermal_close_reason,
+                                      const char *stop_reason) {
     if (at_us == 0) return false;
     if ((kind == COFFEE_BREW_LIFECYCLE_STOP ||
          kind == COFFEE_BREW_LIFECYCLE_WEIGHT_STOP) &&
@@ -505,6 +507,8 @@ bool coffee_data_plane_brew_lifecycle(uint8_t kind, uint64_t at_us,
              kind == COFFEE_BREW_LIFECYCLE_WEIGHT_STOP) {
         ++s_lifecycle_stops;
         s_lifecycle_terminal_status = terminal_status;
+        assert(stop_reason && *stop_reason);
+        snprintf(s_lifecycle_reason, sizeof(s_lifecycle_reason), "%s", stop_reason);
         s_lifecycle_thermal_close_reason = thermal_close_reason;
     }
     else if (kind == COFFEE_BREW_LIFECYCLE_CANCEL) ++s_lifecycle_cancels;
@@ -1285,6 +1289,7 @@ static void test_thermal_history_retains_delay_grid_at_10ms_cycles(void) {
     coffee_brew_runtime_host_test_task_once();
     assert(s_lifecycle_stops == 1 &&
            s_lifecycle_terminal_status == COFFEE_SHOT_COMPLETE);
+    assert(strcmp(s_lifecycle_reason, "manual_stop") == 0);
     s_now_us += 10000;
     refresh_fresh_sample((uint64_t)s_now_us);
     s_input.brew_button = 0;
@@ -2174,6 +2179,7 @@ static void test_staged_cycle_prioritizes_whole_shot_yield_and_releases_path(voi
     coffee_brew_runtime_status(&status);
     assert(s_staged_decisions == 0 && s_lifecycle_stops == 1);
     assert(strcmp(status.reason, "weight_stop") == 0);
+    assert(strcmp(s_lifecycle_reason, "weight_stop") == 0);
     assert(status.output_stop_state == 2 && !s_input.pump && !s_input.valve);
     assert(status.output_stop_output_cg == 3950 && status.output_stop_predicted_mcg == 4000000);
 
@@ -2187,6 +2193,7 @@ static void test_staged_cycle_prioritizes_whole_shot_yield_and_releases_path(voi
     coffee_brew_runtime_status(&status);
     assert(s_staged_decisions == 1 && s_lifecycle_stops == 1);
     assert(strcmp(status.reason, "profile_finish") == 0);
+    assert(strcmp(s_lifecycle_reason, "profile_finish") == 0);
     assert(s_lifecycle_terminal_status == COFFEE_SHOT_COMPLETE);
     assert(s_lifecycle_thermal_close_reason == COFFEE_SHOT_THERMAL_CLOSE_NONE);
     assert(!s_input.pump && !s_input.valve);
