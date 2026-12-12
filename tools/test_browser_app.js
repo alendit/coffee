@@ -2170,7 +2170,8 @@ async function testStoredShotHistoryInteraction() {
     assert.equal(primaryChart.series[0].values[1][recoveryIndex], 94);
     assert.equal(preheatHeat.values[1][preheatHeat.values[0].indexOf(17.5)], 0,
       "recorded zero heater request remains visible during finishing");
-    assert.equal(primaryChart.options.secondary.color, "#956536");
+    assert.notEqual(preheatHeat.stroke, primaryChart.series[0].stroke,
+      "heater request stays distinct from temperature");
     assert.equal(primaryChart.options.xMin, 0);
     assert.deepEqual(primaryChart.options.phases.map(({label, start, end}) => ({label, start, end})),
       [{label: "Preheat", start: 0, end: 1},
@@ -3071,14 +3072,11 @@ async function testIncrementalLiveGraphsAndSessionIsolation() {
     assert.deepEqual(flowValues().slice(0, 2), [0.3, 0.4]);
     assert.equal(taskChart.options.scales.flow.min, 0);
     assert.equal(taskChart.options.scales.flow.max, 2.5);
-    assert.equal(taskChart.options.series[1].stroke, "#527c6c",
-      "temperature uses the green task-view accent");
-    assert.equal(taskChart.options.axes[1].stroke, "#527c6c",
+    const strokes = taskChart.options.series.slice(1, 5).map(s => s.stroke);
+    assert.equal(new Set(strokes).size, 4,
+      "each visible signal has its own trace color");
+    assert.equal(taskChart.options.axes[1].stroke, strokes[0],
       "temperature scale labels match the temperature trace");
-    assert.equal(taskChart.options.series[3].stroke, "#54768b",
-      "flow keeps its distinct blue accent");
-    assert.equal(taskChart.options.series[4].stroke, "#c14a90",
-      "pressure has a distinct magenta series");
     assert.equal(document.getElementById("live-chart").chart.options.scales.pressure.min, 0);
     assert.equal(document.getElementById("live-chart").chart.options.scales.pressure.max, 12);
     const pressureAxis = taskChart.options.axes.find(axis =>
@@ -3087,7 +3085,7 @@ async function testIncrementalLiveGraphsAndSessionIsolation() {
     assert.equal(pressureAxis.side, 3, "pressure labels sit on the left");
     assert.equal(pressureAxis.size(taskChart), 0,
       "the live pressure labels share the temperature gutter on mobile");
-    assert.equal(pressureAxis.stroke, "#c14a90",
+    assert.equal(pressureAxis.stroke, strokes[3],
       "pressure scale labels match the pressure trace");
     assert.deepEqual(pressureAxis.values(taskChart, [0, 6, 12]),
       ["0bar", "6bar", "12bar"]);

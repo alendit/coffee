@@ -1,6 +1,6 @@
-import {GRAPH_SERIES} from "./config.js";
+import {GRAPH_SERIES, chartColors} from "./config.js";
 import {recordedPhases} from "./shot-profile.js";
-import {createShotInspector} from "./shot-inspector.js";
+import {createShotInspector, shotTraces} from "./shot-inspector.js";
 import {drawSeries} from "./chart-rendering.js";
 
 export function createRecordingDetails(dependencies) {
@@ -265,36 +265,31 @@ export function createRecordingDetails(dependencies) {
         timeLabel: seconds => seconds.toFixed(1) + " s",
         readoutOnHover: true,
         ...(graphMask & 0x08 ? {tertiary: {rows: flowRows,
-          color: "#54768b", label: "Reported flow", spanGaps: false,
+          color: chartColors.flow, label: "Reported flow", spanGaps: false,
           min: flowValues.reduce((min, value) => Math.min(min, value), 0),
           max: flowValues.reduce((max, value) => Math.max(max, value), 2.5)}} : {}),
         ...(graphMask & 0x04 ? {secondaryOverlays: [{rows: rows.pump,
-          color: "#8b6fb1", label: "Pump request"}]} : {}),
+          color: chartColors.pump, label: "Pump request"}]} : {}),
       };
-      inspect(shot, commonOptions.phases, xMax, [
-        ["Pressure", pressureRows, "bar", "#157ab4", graphMask & 16],
-        ["Pump request", rows.pump, "%", "#815bb0", graphMask & 4, true],
-        ["Cup weight", weightRows, "g", "#148879", true],
-        ["Reported flow", flowRows, "g/s", "#54768b", graphMask & 8],
-        ["Temperature", rows.temperature, "°C", "#527c6c", graphMask & 1, true],
-        ["Heater request", rows.heater, "%", "#956536", graphMask & 2, true],
-      ]);
+      inspect(shot, commonOptions.phases, xMax, shotTraces({
+        ...rows, pressure: pressureRows, weight: weightRows, flow: flowRows,
+      }, graphMask));
       drawSeries(byId("stored-shot-chart"), graphMask & 0x01 ? rows.temperature : [],
-        null, "#527c6c", {
+        null, chartColors.temperature, {
         ...commonOptions, unit: "°C", stepped: true,
         label: "Temperature, heat request, pump request and flow",
         readout: byId("stored-shot-chart-value"),
         phaseReadout: byId("stored-shot-phases"),
         ...(graphMask & 0x02 ? {secondary: {rows: rows.heater,
-          color: "#956536", label: "Heat request"}} : {}),
+          color: chartColors.heater, label: "Heat request"}} : {}),
       });
-      drawSeries(byId("stored-scale-chart"), weightRows, null, "#527c6c", {
+      drawSeries(byId("stored-scale-chart"), weightRows, null, chartColors.weight, {
         ...commonOptions, unit: "g", precision: 2,
         primaryLabel: "Weight", label: "Scale weight, flow, pump request and pressure",
         readout: byId("stored-scale-value"),
         phaseReadout: byId("stored-scale-phases"),
         ...(graphMask & 0x10 ? {pressure: {rows: pressureRows,
-          color: "#c14a90", label: "Pressure"}} : {}),
+          color: chartColors.pressure, label: "Pressure"}} : {}),
       });
       for (const [id, mask] of [["stored-shot-chart", 0x0f], ["stored-scale-chart", 0x1c]]) {
         const names = GRAPH_SERIES.filter(item => graphMask & mask & item.bit)

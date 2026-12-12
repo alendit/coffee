@@ -1,4 +1,5 @@
 import {phaseLabel} from "./shot-profile.js";
+import {chartColors} from "./config.js";
 import {drawExtractionWindows, drawChartIntervals, drawPumpStart} from "./chart-overlays.js";
 
   function drawSeries(host, rows, target, color, options = {}, root = globalThis) {
@@ -33,7 +34,7 @@ import {drawExtractionWindows, drawChartIntervals, drawPumpStart} from "./chart-
       !!(options.secondaryOverlays && options.secondaryOverlays.length);
     const series = [{label: options.primaryLabel ||
       (unit === "%" ? "Heater request" : "Temperature"),
-      stroke: color || "#54768b", scale: "y", stepped: options.stepped, points: options.points,
+      stroke: color || chartColors.flow, scale: "y", stepped: options.stepped, points: options.points,
       values: primary, unit}, ...(options.overlays || []).map(item => ({
         ...item, scale: "y", unit, values: table(item.rows)}))];
     if (options.secondary) series.push({label: options.secondary.label || "Heat demand",
@@ -42,13 +43,13 @@ import {drawExtractionWindows, drawChartIntervals, drawPumpStart} from "./chart-
       values: table(options.secondary.rows)});
     if (options.tertiary) series.push({label: options.tertiary.label || "Flow",
       scale: "flow", unit: "g/s", precision: options.tertiary.precision ?? 2,
-      stroke: options.tertiary.color || "#54768b",
+      stroke: options.tertiary.color || chartColors.flow,
       spanGaps: options.tertiary.spanGaps ?? true,
       values: table(options.tertiary.rows)});
     if (options.pressure) series.push({
       label: options.pressure.label || "Pressure", scale: "pressure",
       unit: "bar", precision: 1,
-      stroke: options.pressure.color || "#c14a90",
+      stroke: options.pressure.color || chartColors.pressure,
       values: table(options.pressure.rows)});
     for (const item of options.secondaryOverlays || []) series.push({
       label: item.label || "Pump request", scale: "heat", unit: "%",
@@ -63,7 +64,7 @@ import {drawExtractionWindows, drawChartIntervals, drawPumpStart} from "./chart-
     if (options.yMin === undefined) min -= pad;
     if (options.yMax === undefined) max += pad;
     if (min === max) { min -= 1; max += 1; }
-    series.push({label: options.targetLabel || "Target", scale: "y", unit, stroke: "#a28b65", dash: [5, 5],
+    series.push({label: options.targetLabel || "Target", scale: "y", unit, stroke: chartColors.target, dash: [5, 5],
       values: [[first, last], [target ?? null, target ?? null]]});
     const data = root.uPlot.join(series.map(item => item.values));
     const signature = JSON.stringify({aligned: options.alignTimeAxes === true, inspector: !!options.inspector,
@@ -95,8 +96,8 @@ import {drawExtractionWindows, drawChartIntervals, drawPumpStart} from "./chart-
       host.chart = null;
       host.chartSignature = signature;
     }
-    const axis = {font: "12px system-ui, sans-serif", stroke: "#667675", gap: 8,
-      grid: {stroke: "#e5e7df", width: 1}, ticks: {show: false}};
+    const axis = {font: "12px system-ui, sans-serif", stroke: chartColors.muted, gap: 8,
+      grid: {stroke: chartColors.grid, width: 1}, ticks: {show: false}};
     const aligned = options.alignTimeAxes === true;
     const chartAxisFont = aligned || options.pressure ? "10px system-ui, sans-serif" :
       axis.font;
@@ -128,7 +129,7 @@ import {drawExtractionWindows, drawChartIntervals, drawPumpStart} from "./chart-
     if (options.pressure) axes.push({...axis, scale: "pressure", side: 3,
       size: 36, space: 48, font: "9px system-ui, sans-serif",
       splits: () => [0, 3, 6, 9, 12],
-      stroke: options.pressure.color || "#c14a90",
+      stroke: options.pressure.color || chartColors.pressure,
       grid: {show: false},
       ...(aligned ? {font: chartAxisFont, size: () => 0,
         gap: columnGap - leftColumn, splits: alignedSplits("pressure")} : {}),
@@ -136,7 +137,7 @@ import {drawExtractionWindows, drawChartIntervals, drawPumpStart} from "./chart-
         Math.round(value) === 12 ? "12 bar" : value.toFixed(0))});
     const percentColor = options.secondary ? options.secondary.color :
       options.secondaryOverlays && options.secondaryOverlays.length ?
-        options.secondaryOverlays[0].color : "#956536";
+        options.secondaryOverlays[0].color : chartColors.heater;
     if (hasSecondary && !options.hideSecondaryAxis) axes.push({...axis,
       font: chartAxisFont,
       scale: "heat", side: 1, size: aligned ? rightColumn : options.pressure ? 44 : 56,
@@ -147,7 +148,7 @@ import {drawExtractionWindows, drawChartIntervals, drawPumpStart} from "./chart-
     else if (aligned && !options.tertiary) axes.push(blankAxis(rightColumn, 1));
     if (options.tertiary) axes.push({...axis, font: chartAxisFont,
       scale: "flow", side: 1, size: options.pressure ? 50 : 62,
-      space: 48, stroke: options.tertiary.color || "#54768b",
+      space: 48, stroke: options.tertiary.color || chartColors.flow,
       grid: {show: false},
       ...(aligned ? {size: hasSecondary && !options.hideSecondaryAxis ? () => 0 : rightColumn,
         gap: columnGap - (hasSecondary && !options.hideSecondaryAxis ? rightColumn : 0),

@@ -12,7 +12,7 @@ async function check(page) {
   });
   await page.goto("http://dashboard.test/index.html");
   await page.evaluate(async () => {
-    const {createShotInspector} = await import("/app-source/shot-inspector.js");
+    const {createShotInspector, shotTraces} = await import("/app-source/shot-inspector.js");
     const {recordedPhases} = await import("/app-source/shot-profile.js");
     const {createShotShareFile} = await import("/app-source/shot-sharing-trace.js");
     document.getElementById("shots-view").hidden = false;
@@ -26,11 +26,11 @@ async function check(page) {
       })),
     };
     const phases = recordedPhases(shot, {end: 45, pumpStart: 0, preheat: false});
-    inspect(shot, phases, 45, [
-      ["Pressure", [[0, 0], [16.623, 6.474]], "bar", "blue", true],
-      ["Pump request", [[15.571, 71], [16.647, 28], [17, null], [17.6, 0], [18, 0]], "%", "purple", true, true],
-      ["Cup weight", [[0, 0], [16.589, .2]], "g", "teal", true],
-    ]);
+    inspect(shot, phases, 45, shotTraces({
+      pressure: [[0, 0], [16.623, 6.474]],
+      pump: [[15.571, 71], [16.647, 28], [17, null], [17.6, 0], [18, 0]],
+      weight: [[0, 0], [16.589, .2]],
+    }, 0x14));
     window.makeShare = () => createShotShareFile(document, shot.id, window,
       {overall: 4.5, sweetness: 3, acidity: 2, smoothness: 4, modifier: "milk",
         notes: "Tasting notes\n" + "Long review ".repeat(30)}, inspect.shareView(shot.id));
@@ -135,9 +135,13 @@ async function checkExport(page, root) {
     ctx.drawImage(bitmap, 0, 0);
     bitmap.close();
     const pixels = lastGrid ? ctx.getImageData(0, firstGrid, width, lastGrid - firstGrid).data : [];
+    // The exported pump line must use the same ink as its on-screen value.
+    const reading = [...document.querySelectorAll("#shot-inspector .shot-trace")]
+      .find(row => row.querySelector("h3").textContent.startsWith("Pump request")).querySelector("output");
+    const [r, g, b] = getComputedStyle(reading).color.match(/\d+/g).map(Number);
     const pump = new Uint8Array(width);
     for (let i = 0; i < pixels.length; i += 4) {
-      if (pixels[i] === 128 && !pixels[i + 1] && pixels[i + 2] === 128) pump[(i / 4) % width] = 1;
+      if (pixels[i] === r && pixels[i + 1] === g && pixels[i + 2] === b) pump[(i / 4) % width] = 1;
     }
     const runs = pump.join("").match(/1{10,}/g)?.map(run => run.length) || [];
     return {name: file.name, type: file.type, width, height, labels, runs};

@@ -1,3 +1,5 @@
+import {chartColors} from "./config.js";
+
   function drawExtractionWindows(plot, windows, edges) {
     if (!windows?.length) return;
     const {ctx, bbox} = plot, ratio = globalThis.uPlot.pxRatio;
@@ -9,11 +11,11 @@
       if (to < from) continue;
       const left = plot.valToPos(from, "x", true), right = plot.valToPos(to, "x", true);
       if (!edges) {
-        ctx.fillStyle = "rgba(91, 136, 120, 0.09)";
+        ctx.fillStyle = "rgba(0, 153, 135, 0.09)";
         ctx.fillRect(left, bbox.top, right - left, bbox.height);
         continue;
       }
-      ctx.strokeStyle = "#5b8878"; ctx.lineWidth = ratio;
+      ctx.strokeStyle = chartColors.stage; ctx.lineWidth = ratio;
       ctx.setLineDash([]); ctx.beginPath();
       if (window.start >= plot.scales.x.min) {
         ctx.moveTo(left, bbox.top); ctx.lineTo(left, bbox.top + bbox.height);
@@ -26,7 +28,7 @@
         window.duration.toFixed(1) + " s";
       ctx.font = `${12 * ratio}px system-ui, sans-serif`;
       if (right - left > ctx.measureText(label).width + 16 * ratio) {
-        ctx.fillStyle = "#42695b"; ctx.textBaseline = "top";
+        ctx.fillStyle = chartColors.weight; ctx.textBaseline = "top";
         ctx.fillText(label, left + 8 * ratio, bbox.top + 8 * ratio);
       }
     }
@@ -61,7 +63,7 @@
     const {ctx, bbox} = plot;
     const x = plot.valToPos(start, "x", true);
     ctx.save();
-    ctx.strokeStyle = "#8b6fb1";
+    ctx.strokeStyle = chartColors.pump;
     ctx.beginPath(); ctx.moveTo(x, bbox.top);
     ctx.lineTo(x, bbox.top + bbox.height); ctx.stroke();
     ctx.restore();

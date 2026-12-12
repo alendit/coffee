@@ -1,4 +1,4 @@
-import {LCC_PUMP_EXIT_SOURCE} from "./config.js";
+import {LCC_PUMP_EXIT_SOURCE, chartColors} from "./config.js";
 
   function liveTemperatureProfile(live) {
     const configuredTarget = live && Number.isFinite(live.target_temperature_c) ?
@@ -64,19 +64,19 @@ import {LCC_PUMP_EXIT_SOURCE} from "./config.js";
     const phases = [];
     const machineEnd = Number.isFinite(finishingStart) ?
       Math.min(end, finishingStart) : end;
-    const add = (label, start, stop, color, background) => {
+    const add = (label, start, stop, color, background, outside = false) => {
       if (!Number.isFinite(start) || !Number.isFinite(stop) || start > machineEnd) return;
-      phases.push({label, start, end: Math.min(machineEnd, stop), color, background});
+      phases.push({label, start, end: Math.min(machineEnd, stop), color, background, outside});
     };
     if (preheat) add("Preheat", 0, pumpStart ?? machineEnd,
-      "#89613d", "rgba(149,101,54,0.12)");
+      chartColors.heater, "rgba(210,133,39,.10)", true);
     if (preinfusion) add("Preinfusion", pumpStart, brewStart ?? machineEnd,
-      "#79618f", "rgba(139,111,177,0.12)");
+      chartColors.pump, "rgba(117,42,201,.08)");
     add("Brewing", brewStart, machineEnd,
-      "#426f65", "rgba(74,132,118,0.12)");
+      chartColors.weight, "rgba(0,153,135,.08)");
     if (Number.isFinite(finishingStart) && finishingStart <= end)
       phases.push({label: "Finishing", start: finishingStart, end,
-        color: "#526d87", background: "rgba(91,120,146,0.12)"});
+        color: chartColors.muted, background: "rgba(129,150,171,.10)", outside: true});
     return phases;
   }
 
@@ -119,8 +119,8 @@ import {LCC_PUMP_EXIT_SOURCE} from "./config.js";
     let index = 0, start = clock.pumpStart, last = start, observed = false;
     const add = end => {
       phases.push({index, start, end, label: shot.stage_definitions?.[index]?.name ||
-        "Stage " + (index + 1), color: "#32687c",
-        background: index % 2 ? "rgba(57,134,168,.14)" : "rgba(36,147,128,.09)"});
+        "Stage " + (index + 1), color: chartColors.flow,
+        background: index % 2 ? "rgba(0,104,214,.08)" : "rgba(0,153,135,.08)"});
       start = end;
     };
     for (const event of shot.stage_trace || []) {

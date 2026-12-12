@@ -1,5 +1,17 @@
 import {pressureTarget} from "./shot-profile.js";
 import {drawSeries} from "./chart-rendering.js";
+import {chartColors} from "./config.js";
+
+export function shotTraces(samples, mask) {
+  return [
+    ["Pressure", samples.pressure, "bar", chartColors.pressure, mask & 16],
+    ["Pump request", samples.pump, "%", chartColors.pump, mask & 4, true],
+    ["Cup weight", samples.weight, "g", chartColors.weight, true],
+    ["Reported flow", samples.flow, "g/s", chartColors.flow, mask & 8],
+    ["Temperature", samples.temperature, "°C", chartColors.temperature, mask & 1, true],
+    ["Heater request", samples.heater, "%", chartColors.heater, mask & 2, true],
+  ];
+}
 
 // Pick whole shot-clock ticks even when the recording starts before the pump.
 function plotTicks({min, max}, origin, divisions) {
@@ -219,8 +231,7 @@ export function createShotInspector(document, container) {
       const start = Math.max(phase.start, left);
       segment.style.left = 100 * (start - left) / (right - left) + "%";
       segment.style.width = 100 * (Math.min(phase.end, right) - start) / (right - left) + "%";
-      segment.dataset.kind = phase.unknown ? "unknown" :
-        Number.isInteger(phase.index) ? "stage" : "phase";
+      segment.dataset.kind = phase.unknown ? "unknown" : phase.outside ? "phase" : "stage";
       if (shot.active_stage && phase.index === shot.active_stage.index)
         segment.setAttribute("aria-current", "step");
       // Earlier subpixel markers must remain on top of the next stage.
@@ -268,14 +279,14 @@ export function createShotInspector(document, container) {
     const highlight = selected || (shot.active_stage && phases.find(p => p.index === shot.active_stage.index));
     const overlays = [];
     if (shot.pressureTargets?.some(row => Number.isFinite(row[1])))
-      overlays.push({label: "Pressure target", stroke: "#657786", dash: [5, 4], rows: shot.pressureTargets});
+      overlays.push({label: "Pressure target", stroke: chartColors.target, dash: [5, 4], rows: shot.pressureTargets});
     for (const [phase, target] of targets) {
       if (phase.end <= phase.start) continue;
       const rows = Array.from({length: 33}, (_, i) => {
         const at = phase.start + (phase.end - phase.start) * i / 32;
         return [at, target(at)];
       });
-      overlays.push({label: "Estimated pressure target", stroke: "#657786", dash: [5, 4], rows});
+      overlays.push({label: "Estimated pressure target", stroke: chartColors.target, dash: [5, 4], rows});
     }
     let optional = false;
     for (const [label, rows, unit, color, enabled, stepped] of traces) {
@@ -301,7 +312,7 @@ export function createShotInspector(document, container) {
         xMin: left, xMax: right, xSplits: plot => shotTicks(plot.scales.x, origin, strip.clientWidth || charts.clientWidth - 60),
         timeLabel: at => +((at - origin).toFixed(3)) + " s",
         inspector: {resize: plot => showReading(panel, plot)},
-        phases: highlight ? [{...highlight, background: "rgba(22,126,185,.10)"}] : []});
+        phases: highlight ? [{...highlight, background: chartColors.highlight}] : []});
       if (host.chart.over && panel.area !== host.chart.over) {
         panel.area = host.chart.over;
         bindPlot(host.chart, panel.point, panel.line, panel.selection, at => {

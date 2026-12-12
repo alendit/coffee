@@ -12,6 +12,13 @@
     {key: "pump", bit: 0x04}, {key: "flow", bit: 0x08},
     {key: "pressure", bit: 0x10},
   ];
+  // Canvas plots and PNGs share these colors without reading layout on redraw.
+  const chartColors = {
+    ink: "#0c1d32", muted: "#50647a", grid: "#d7e1eb", target: "#576c84",
+    paper: "#ffffff", highlight: "#eff6fc", stage: "#009987", outside: "#8196ab",
+    pressure: "#0068d6", pump: "#752ac9", weight: "#007f70",
+    flow: "#416784", temperature: "#a33660", heater: "#965307",
+  };
   const BREW_SETTING_FIELDS = [
     {key: "target_temperature_c", label: "Brew reference target", unit: "°C", step: 0.1, min: 0, max: 150},
     {key: "kp", label: "Kp · normalized duty / °C", unit: "", step: 0.01, min: 0, max: 5},
@@ -155,4 +162,4 @@
       payload_hex: payload.map(value => value.toString(16).padStart(2, "0")).join("")};
   }
 
-export {ANALYSIS_KEY, SCALE_CLIENT_KEY, DEFAULT_ANALYSIS, LCC_PUMP_EXIT_SOURCE, COMMAND_ACTIONS, PUMP_STRENGTH_DEBOUNCE_MS, GRAPH_SERIES, BREW_SETTING_FIELDS, storedScaleClientId, mergeBrewTemperatureConfig, buildBrewTemperatureRequest, prepareBrewTemperatureRequest, bytesFromHex, checksumValid, latestGicarFrameFromCapture, buildSemanticCommand};
+export {ANALYSIS_KEY, SCALE_CLIENT_KEY, DEFAULT_ANALYSIS, LCC_PUMP_EXIT_SOURCE, COMMAND_ACTIONS, PUMP_STRENGTH_DEBOUNCE_MS, GRAPH_SERIES, chartColors, BREW_SETTING_FIELDS, storedScaleClientId, mergeBrewTemperatureConfig, buildBrewTemperatureRequest, prepareBrewTemperatureRequest, bytesFromHex, checksumValid, latestGicarFrameFromCapture, buildSemanticCommand};

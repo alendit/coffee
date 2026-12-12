@@ -1,3 +1,5 @@
+import {chartColors} from "./config.js";
+
   function drawShareTrace(ctx, series, x, y) {
     const [times, values] = series.values;
     ctx.strokeStyle = series.stroke;
@@ -43,7 +45,7 @@
       const left = padding + 42, right = width - padding - 16;
       const x = t => left + (t - view.min) * (right - left) / (view.max - view.min);
       const ticks = view.ticks(right - left);
-      const muted = "#536663", blue = "#0979bc";
+      const {muted, pressure: blue} = chartColors;
       const windowLabel = view.cursor == null ? "" : "Cursor " + time(view.cursor) + " s";
       text(heading, padding, y, "600 17px");
       ctx.textAlign = "right";
@@ -59,13 +61,14 @@
       for (const phase of [...stageRows].reverse()) {
         const start = x(Math.max(view.min, phase.start));
         const stop = x(Math.min(view.max, phase.end));
-        ctx.fillStyle = phase.selected ? blue : Number.isInteger(phase.index) ? "#59ad9e" : "#a4b3b0";
+        ctx.fillStyle = phase.selected ? blue :
+          phase.outside || phase.unknown ? chartColors.outside : chartColors.stage;
         if (phase.unknown) {
           for (let at = start; at < stop; at += 5) ctx.fillRect(at, y + 4, 2, 2);
         } else ctx.fillRect(start, y, Math.max(1, stop - start - 2), 10);
       }
       if (view.cursor != null && stageRows.length) {
-        ctx.fillStyle = "#293f4b";
+        ctx.fillStyle = chartColors.ink;
         ctx.fillRect(x(view.cursor) - .75, y - 2, 1.5, 14);
       }
       y += 26;
@@ -87,20 +90,20 @@
         const top = y + 42, bottom = top + plotHeight;
         const py = n => bottom - (n - plot.min) * plotHeight / (plot.max - plot.min);
         if (selected) {
-          ctx.fillStyle = "#e7f0f3";
+          ctx.fillStyle = chartColors.highlight;
           const start = Math.max(left, x(selected.start));
           ctx.fillRect(start, top, Math.max(1, Math.min(right, x(selected.end)) - start), plotHeight);
         }
         ctx.textAlign = "right";
         for (const value of plot.yTicks) {
-          ctx.fillStyle = "#dce2df";
+          ctx.fillStyle = chartColors.grid;
           ctx.fillRect(left, py(value), right - left, .75);
           text(String(+value.toFixed(2)), left - 8, py(value) - 6, "12px", muted);
         }
         ctx.textAlign = "center";
         let edge = 0;
         for (const tick of ticks) {
-          ctx.fillStyle = "#dce2df";
+          ctx.fillStyle = chartColors.grid;
           ctx.fillRect(x(tick), top, .75, plotHeight);
           const label = +(tick - view.origin).toFixed(3) + " s";
           ctx.font = "12px " + font;
@@ -118,14 +121,14 @@
         if (!plot.series[0].values[1].some(Number.isFinite))
           text("No readings", left + 10, top + 48, "14px", muted);
         if (view.cursor != null) {
-          ctx.fillStyle = "#293f4b";
+          ctx.fillStyle = chartColors.ink;
           ctx.fillRect(x(view.cursor) - .5, top, 1, plotHeight);
         }
         ctx.restore();
         if (plot.sample) {
           ctx.beginPath(); ctx.arc(x(plot.sample.time), py(plot.sample.value), 4, 0, 2 * Math.PI);
           ctx.fillStyle = color; ctx.fill();
-          ctx.strokeStyle = "#fffdf8"; ctx.lineWidth = 1.5; ctx.stroke();
+          ctx.strokeStyle = chartColors.paper; ctx.lineWidth = 1.5; ctx.stroke();
         }
         y += panelHeight;
       }
@@ -185,7 +188,7 @@
     }));
     const rowHeights = [0, 2].map(start => Math.max(...metrics.slice(start, start + 2)
       .map(metric => Math.max(96, 90 + metric.notes.length * 20))));
-    const text = (value, x, top, style, color = "#283f49") => {
+    const text = (value, x, top, style, color = chartColors.ink) => {
       ctx.font = style + " " + font; ctx.fillStyle = color;
       ctx.fillText(value, x, top);
     };
@@ -205,12 +208,12 @@
     const plotsY = statsY + rowHeights[0] + gap + rowHeights[1] + 28;
     canvas.height = Math.ceil((plotsY + plots.height + padding) * 2);
     ctx.scale(2, 2);
-    ctx.fillStyle = "#fffdf8";
+    ctx.fillStyle = chartColors.paper;
     ctx.fillRect(0, 0, width, canvas.height / 2);
     ctx.textBaseline = "top";
     title.forEach((line, index) => text(line, padding, padding + index * 26, "600 18px"));
     if (reviewHeight) {
-      ctx.fillStyle = "#f6efdf";
+      ctx.fillStyle = chartColors.highlight;
       ctx.beginPath(); ctx.roundRect(padding, reviewY, inner, reviewHeight, 14); ctx.fill();
       text("Tasting review", padding + 16, reviewY + 13, "600 17px");
       if (modifier) {
@@ -218,9 +221,9 @@
         ctx.font = "600 13px " + font;
         const pill = ctx.measureText(label).width + 20;
         const x = width - padding - 16 - pill;
-        ctx.fillStyle = "#e1ebe2";
+        ctx.fillStyle = "#d1f4ef";
         ctx.beginPath(); ctx.roundRect(x, reviewY + 10, pill, 24, 12); ctx.fill();
-        text(label, x + 10, reviewY + 14, "600 13px", "#3d6555");
+        text(label, x + 10, reviewY + 14, "600 13px", "#00695e");
       }
       ratings.forEach(({label, value}, index) => {
         const x = padding + 16 + (index % 2) * (inner / 2);
@@ -229,12 +232,12 @@
         ctx.font = "20px " + font;
         const stars = "★★★★★", star = "★";
         const step = ctx.measureText(star).width;
-        text(stars, x, top + 17, "20px", "#c8bb9f");
+        text(stars, x, top + 17, "20px", "#c1d0df");
         ctx.save();
         ctx.beginPath(); ctx.rect(x, top + 17, value * step, 28); ctx.clip();
         text(stars, x, top + 17, "20px", "#a36420");
         ctx.restore();
-        text(value + " / 5", x + step * 5 + 9, top + 20, "14px", "#634b32");
+        text(value + " / 5", x + step * 5 + 9, top + 20, "14px", chartColors.muted);
       });
       lines.forEach((line, index) => text(line, padding + 16,
         reviewY + 43 + ratingHeight + index * 21, "15px"));
@@ -242,17 +245,17 @@
     metrics.forEach((metric, index) => {
       const x = padding + index % 2 * (cardWidth + gap);
       const top = statsY + (index < 2 ? 0 : rowHeights[0] + gap);
-      ctx.fillStyle = index === 1 ? "#eaf0f4" : "#edf2e8";
+      ctx.fillStyle = chartColors.highlight;
       ctx.beginPath(); ctx.roundRect(x, top, cardWidth, rowHeights[index < 2 ? 0 : 1], 14);
       ctx.fill();
-      text(metric.label, x + 16, top + 16, "14px", "#65736f");
+      text(metric.label, x + 16, top + 16, "14px", chartColors.muted);
       let size = 28;
       ctx.font = "600 " + size + "px " + font;
       while (size > 17 && ctx.measureText(metric.value).width > cardWidth - 32)
         ctx.font = "600 " + --size + "px " + font;
       text(metric.value, x + 16, top + 40, "600 " + size + "px");
       metric.notes.forEach((line, at) => text(line, x + 16, top + 78 + at * 20,
-        "13px", "#65736f"));
+        "13px", chartColors.muted));
     });
     plots.draw(plotsY);
     // Encode synchronously so navigator.share still runs in the tap's user activation.

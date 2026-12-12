@@ -1,8 +1,8 @@
-import {GRAPH_SERIES} from "./config.js";
+import {GRAPH_SERIES, chartColors} from "./config.js";
 import {cleaningFlushLabel, recordedPhases} from "./shot-profile.js";
 import {drawSeries} from "./chart-rendering.js";
 import {decodeTaskTrace} from "./shot-sharing-trace.js";
-import {createShotInspector} from "./shot-inspector.js";
+import {createShotInspector, shotTraces} from "./shot-inspector.js";
 
 export function createTaskState() {
   return {taskView: null, taskActionMessage: "", taskActionBusy: false,
@@ -284,26 +284,19 @@ export function createTaskView(dependencies) {
           binSeconds: trace.binSeconds, pressureTargets: samples.target,
           start_monotonic_us: 1 + pumpStart * 1e6, requested_monotonic_us: 1,
           stage_definitions: stages, stage_trace: events, binned: true},
-          chartOptions.phases, span, [
-            ["Pressure", samples.pressure, "bar", "#157ab4", graphMask & 16],
-            ["Pump request", samples.pump, "%", "#815bb0", graphMask & 4, true],
-            ["Cup weight", samples.weight, "g", "#148879", true],
-            ["Reported flow", samples.flow, "g/s", "#54768b", graphMask & 8],
-            ["Temperature", samples.temperature, "°C", "#527c6c", graphMask & 1, true],
-            ["Heater request", samples.heater, "%", "#956536", graphMask & 2, true],
-          ]);
+          chartOptions.phases, span, shotTraces(samples, graphMask));
         chartOptions.pumpStart = pumpStart;
       }
       if (graphMask & 0x02) chartOptions.secondary = {
-        rows: chartHeat, color: "#956536", label: "Heat demand"};
+        rows: chartHeat, color: chartColors.heater, label: "Heat demand"};
       if (!readyGraphView && graphMask & 0x04) chartOptions.secondaryOverlays = [{
-        rows: chartPump, color: "#8b6fb1", label: "Pump request"}];
+        rows: chartPump, color: chartColors.pump, label: "Pump request"}];
       if (!readyGraphView && graphMask & 0x08) chartOptions.tertiary = {
-        rows: chartFlow, color: "#54768b", label: "Flow", precision: 2};
+        rows: chartFlow, color: chartColors.flow, label: "Flow", precision: 2};
       if (!readyGraphView && graphMask & 0x10) chartOptions.pressure = {
-        rows: chartPressure, color: "#c14a90", label: "Pressure"};
+        rows: chartPressure, color: chartColors.pressure, label: "Pressure"};
       drawSeries(byId("live-chart"), chartTemperature, chartTarget,
-        "#527c6c", chartOptions);
+        chartColors.temperature, chartOptions);
       const visibleGraphNames = GRAPH_SERIES.filter(item =>
         graphMask & item.bit && (!readyGraphView || item.bit & 0x03))
         .map(item => item.key === "heat" ? "heat demand" :
