@@ -967,6 +967,25 @@ class TaskViewTests(unittest.TestCase):
         self.assertEqual(select_last[0], "recipe_select")
         self.assertEqual(select_last[1][0], "recipe-9")
 
+    def test_midshot_attach_keeps_native_entries_and_pinned_names_after_recipe_edit(self):
+        recipe = dict(self.transport.selected, revision=3, stage_count=4, profile_kind="stages")
+        self.transport.model.update(view="brew", recipe=recipe, shot_id="pinned",
+            stage_start_ms=[0, 2599, 15199], start_us=1000000)
+        self.transport.model["values"].update(profile_stage=2, profile_pump=3,
+            profile_target=2.77, stage_fraction=.1451)
+        self.view.step()
+        operation, arguments, job = self.transport.issued[-1]
+        self.assertEqual((operation, arguments), ("recipe_detail", (recipe["id"], 3)))
+        self.transport.selected = dict(recipe, revision=4, name="Edited during brewing")
+        self.transport.finish(job, dict(recipe, profile={"definition": {
+            "stages": [{"name": name} for name in ("Soak", "Soak", "Ramp", "Extract")]}}))
+        self.view.step()
+        status = self.view.snapshot()
+        self.assertEqual(status["recipe"]["revision"], 3)
+        self.assertEqual(status["stage_start_ms"], [0, 2599, 15199])
+        self.assertEqual(status["active_stage"]["fraction"], .1451)
+        self.assertEqual(self.transport.contexts[-1]["stage_names"][2], "Ramp")
+
     def test_history_queries_preserve_recorded_values_and_publish_native_context(self):
         self.view.step()
         initial_trace_revision = 0
@@ -1170,8 +1189,8 @@ class TaskViewTests(unittest.TestCase):
         self.assertEqual(context["trace"][tail_bin * 4:tail_bin * 4 + 4],
             bytes((172, 3, 0, 0)),
             "finishing keeps real temperature and heater zero plus valid flow zero")
-        self.assertEqual(context["pump_trace"][tail_bin], 0,
-            "pump request remains known off through finishing")
+        self.assertEqual(context["pump_trace"][tail_bin], 254,
+            "a thermal sample during finishing supplies no pump measurement")
         self.assertEqual(context["pressure_trace"][tail_bin], 0,
             "measured zero pressure remains visible through finishing")
         absent_bin = int(32.3 * 75 / 60.0)

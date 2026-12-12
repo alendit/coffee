@@ -237,6 +237,7 @@ private:
     uint64_t native_request_us_;
     uint64_t native_admission_us_;
     uint8_t current_terminal_status_;
+    char current_stop_reason_[COFFEE_SHOT_STOP_REASON_BYTES] = {};
     uint32_t thermal_trace_index_;
     uint32_t thermal_lost_;
     uint64_t thermal_recovery_deadline_us_;

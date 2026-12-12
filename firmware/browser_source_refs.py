@@ -14,6 +14,7 @@ APP_SOURCE_REFS = (
     "app-source/task-view.js",
     "app-source/chart-rendering.js",
     "app-source/chart-overlays.js",
+    "app-source/shot-inspector.js",
     "app-source/recipe-pump-ui.js",
     "app-source/recipe-library.js",
     "app-source/recipe-import.js",

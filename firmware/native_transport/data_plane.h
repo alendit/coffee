@@ -46,6 +46,7 @@ typedef struct {
     uint8_t pressure_trace[COFFEE_DISPLAY_UI_GRAPH_BINS];
     uint8_t weight_trace[COFFEE_DISPLAY_UI_GRAPH_BINS]; // half grams, 254 unobserved, 255 gap
     uint8_t inlet_trace[COFFEE_DISPLAY_UI_GRAPH_BINS]; // estimated inlet flow in tenths of mL/s
+    uint8_t target_pressure_trace[COFFEE_DISPLAY_UI_GRAPH_BINS];
 } coffee_display_ui_graph_t;
 
 typedef enum {
@@ -534,7 +535,7 @@ typedef struct {
     uint8_t profile_path_unavailable;
     uint8_t profile_pump_on;
     float profile_target, profile_temperature_c, profile_water_ml;
-    float profile_fraction;
+    float profile_fraction, profile_inlet_ml_s;
 } coffee_brew_pump_decision_status_t;
 
 typedef struct {

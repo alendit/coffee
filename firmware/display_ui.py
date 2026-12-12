@@ -221,6 +221,10 @@ def compose(snapshot, wifi_connected=False, lcc_active=False,
         end()
         # Result and history share this range and every summary anchor below.
         when("review_page")
+        when("review_details", False)
+        baseline_value("yield_g", "%.1fg", 8, main, "DejaVu18", ACCENT)
+        end()
+        when("review_details")
         style("DejaVu18", ACCENT)
         value("temperature_min", "%.1f", 8, 70 - ascent["DejaVu18"], "--.-")
         value("temperature_max", "%.1f", 8, 91 - ascent["DejaVu18"], "--.-")
@@ -235,6 +239,7 @@ def compose(snapshot, wifi_connected=False, lcc_active=False,
         style("Font0", MUTED)
         text("MIN", 86, 62)
         text("MAX", 86, 83)
+        end()
         end()
         timer_font = "DejaVu40" if landscape else "DejaVu18"
         seconds_font = "DejaVu18" if landscape else "DejaVu9"
@@ -252,15 +257,11 @@ def compose(snapshot, wifi_connected=False, lcc_active=False,
         text("TGT", 8, subline_y)
         value("display_target", "%.0fC", 28, subline_y, "--C")
         end()
-        when("shot_page")
-        baseline_value("coffee_time", "LIQ %.1fs", right, subline,
-                       "DejaVu9", MUTED, "LIQ --", True)
-        end()
 
         when("steam", False)
         reading_icon("flow", 13, first - 4, FLOW_ICON)
         baseline_value("flow_caption", "%s", flow_label_x, first, "Font0", MUTED)
-        baseline_value("reading_flow", "%.2fg/s", flow_value_x, first, reading_font,
+        baseline_value("flow_readout", "%s", flow_value_x, first, reading_font,
                        ["flow_reading_valid", FLOW_ICON, MUTED], "--g/s")
         when("review_page", False)
         baseline_text("AVG", flow_label_x, second, "Font0", MUTED)
@@ -279,7 +280,9 @@ def compose(snapshot, wifi_connected=False, lcc_active=False,
         baseline_value("reading_heat", "%.0f%%", right, first, reading_font,
                        AMBER, "--%", True)
         when("review_page")
+        when("review_details")
         baseline_text("AVG", 218 if landscape else 144, first)
+        end()
         baseline_value("timestamp", "%s", 8, second,
                        "DejaVu9" if landscape else "Font0", MUTED)
         when("history")
@@ -367,7 +370,7 @@ def compose(snapshot, wifi_connected=False, lcc_active=False,
     baseline_value("temperature", "%.1fC", width - 8, 18, "DejaVu12", MUTED, "--", True)
     end()
     when("review_page")
-    baseline_value("yield_g", "%.1fg", 8, 23, "DejaVu18", ACCENT)
+    baseline_text("Tap for details", 8, 18)
     baseline_value("review_stop", "%s", width - 8, 21, "DejaVu9", MUTED, "--", True)
     end()
     end()

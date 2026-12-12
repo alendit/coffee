@@ -77,6 +77,7 @@ static void check_blooming(const coffee_profile_program_t &program) {
     assert(ramp.status.profile_stage == 2 && ramp.status.profile_target == 0.0f);
     const auto halfway = early.step(2800000, 3600);
     assert(fabsf(halfway.status.profile_target - 1.5f) < 0.01f);
+    assert(fabsf(halfway.status.profile_fraction - 0.5f) < 0.001f);
     const auto extract = early.step(5300000, 4200);
     assert(extract.status.profile_stage == 3 && extract.status.profile_target == 2.0f);
     early.step(5500000, 8950);
@@ -181,6 +182,7 @@ static void check_timed_pressure_ramps(const coffee_profile_program_t &program) 
     const uint8_t initial_decline_drive = shot.owner.candidate.desired_percent;
     assert(initial_decline_drive == drive_before_handoff);
     reading = shot.step(12200000, 7800);
+    assert(fabsf(reading.status.profile_fraction - 0.22f) < 0.001f);
     assert(fabsf(reading.status.profile_target - 6.9f) < 0.001f);
     assert(shot.owner.candidate.desired_percent < initial_decline_drive);
     assert(shot.step(15000000, 6200).status.profile_target == 5.5f);

@@ -2,6 +2,7 @@ import {GRAPH_SERIES} from "./config.js";
 import {cleaningFlushLabel, recordedPhases} from "./shot-profile.js";
 import {drawSeries} from "./chart-rendering.js";
 import {decodeTaskTrace} from "./shot-sharing-trace.js";
+import {createShotInspector} from "./shot-inspector.js";
 
 export function createTaskState() {
   return {taskView: null, taskActionMessage: "", taskActionBusy: false,
@@ -12,6 +13,8 @@ export function createTaskView(dependencies) {
   const {byId, controller, graphSettings, monotonicNow, observeRecipeTask, powerState, pumpState, renderGraphSettings, renderOutputStop, renderPumpStrength, renderTargetFlow, sendTaskAction, setAttributeIfChanged, setIfChanged, taskState} = dependencies;
     let taskPointerStart = null;
     let profileKey, stages;
+    const inspection = byId("task-shot-inspector");
+    const inspect = createShotInspector(dependencies.document, inspection);
     function renderTaskView(task) {
       task = task && typeof task === "object" ? task : null;
       taskState.taskView = task;
@@ -28,6 +31,9 @@ export function createTaskView(dependencies) {
       const chart = !!task && (["brew", "result", "history"].includes(task.view) ||
         readyGraphView);
       const ready = readyGraphView;
+      inspection.hidden = !chart || readyGraphView;
+      setIfChanged(byId("live-chart"), "hidden", chart && !readyGraphView);
+      setIfChanged(byId("task-chart-legend"), "hidden", chart && !readyGraphView);
       setIfChanged(byId("task-standby-view"), "hidden", !standby);
       setIfChanged(byId("task-ready-view"), "hidden", !ready);
       setIfChanged(byId("task-chart-view"), "hidden", !chart);
@@ -244,7 +250,7 @@ export function createTaskView(dependencies) {
             pumpStart + task.normal_brew_start_s : null : pumpStart;
         const recipe = task.recipe;
         const key = recipe?.profile_kind === "stages" ? JSON.stringify(
-          [controller.runtimeId, recipe.id, recipe.revision]) : null;
+          [task.runtime_id, recipe.id, recipe.revision]) : null;
         if (key !== profileKey) {
           profileKey = key;
           stages = null;
@@ -271,6 +277,17 @@ export function createTaskView(dependencies) {
         }
         chartOptions.phases = recordedPhases({...detail, stage_definitions: stages,
           stage_trace: events}, phases);
+        inspect({...detail, id: detail.id || task.shot_id || recipe?.id, active_stage: task.active_stage,
+          start_monotonic_us: 1 + pumpStart * 1e6, requested_monotonic_us: 1,
+          stage_definitions: stages, stage_trace: events, binned: true},
+          chartOptions.phases, chartXMax, [
+            ["Pressure", chartPressure, "bar", "#157ab4", graphMask & 16],
+            ["Pump request", chartPump, "%", "#815bb0", graphMask & 4, true],
+            ["Cup weight", trace.weight, "g", "#148879", true],
+            ["Reported flow", trace.flowSamples, "g/s", "#54768b", graphMask & 8],
+            ["Temperature", chartTemperature, "°C", "#527c6c", graphMask & 1, true],
+            ["Heater request", chartHeat, "%", "#956536", graphMask & 2, true],
+          ]);
         chartOptions.pumpStart = pumpStart;
       }
       if (graphMask & 0x02) chartOptions.secondary = {

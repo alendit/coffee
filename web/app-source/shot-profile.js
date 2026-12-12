@@ -138,7 +138,7 @@ import {LCC_PUMP_EXIT_SOURCE} from "./config.js";
       observed = false;
       break;
     }
-    if (observed) add(index === count - 1 ? stop : last);
+    if (observed) add(index === count - 1 && shot.status !== "interrupted" ? stop : last);
     if (Number.isFinite(stop) && stop - start > .001)
       phases.push({start, end: stop, label: "Unobserved", color: "#687581",
         background: "rgba(104,117,129,.08)"});

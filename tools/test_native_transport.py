@@ -5226,14 +5226,14 @@ int main() {
     assert(sizeof(coffee_display_ui_command_t) == 46);
     static_assert(sizeof(coffee_display_ui_graph_t) ==
         COFFEE_DISPLAY_UI_GRAPH_TRACE_BYTES +
-            4U * COFFEE_DISPLAY_UI_GRAPH_BINS,
+            5U * COFFEE_DISPLAY_UI_GRAPH_BINS,
         "host graph layout matches the production traces");
     assert(!display_ui_storage_initialize());
     assert(allocation_calls == 1);
     assert(requested_count == 1U);
     assert(requested_size == 3U * COFFEE_DISPLAY_UI_MAX_COMMANDS *
         sizeof(coffee_display_ui_command_t) + 3U * sizeof(coffee_display_ui_graph_t));
-    assert(requested_size == 45984U);
+    assert(requested_size == 46212U);
     static_assert(COFFEE_DISPLAY_UI_MAX_COMMANDS *
         sizeof(coffee_display_ui_command_t) <= 16U * 1024U,
         "mailbox commands remain within the original 16 KiB budget");
@@ -6442,6 +6442,7 @@ int main() {
         witness = r'''
 #include "data_plane.h"
 #include "display_model.h"
+#include "display_shot_plot.hpp"
 #include <algorithm>
 #include <cassert>
 #include <cmath>
@@ -6588,11 +6589,11 @@ int main() {
     const uint16_t colors[] = {kTaskGraphTemperatureColor,
         kTaskGraphHeatColor, kTaskGraphPumpColor, kTaskGraphFlowColor,
         kTaskGraphPressureColor};
-    // Phase bands cover elapsed time, precede every trace, and share a legible
-    // legend in live, result and selected-history rendering.
+    // Scalar live phase bands precede the traces on the planned time axis.
     for (bool landscape : {false, true}) {
         M5Canvas phases(landscape ? 320 : 240, landscape ? 240 : 320);
         coffee_display_frame_t frame = {};
+        frame.view = COFFEE_DISPLAY_BREW;
         frame.graph = graph;
         frame.graph_mask = 31;
         frame.span_ms = 40000;
@@ -8467,7 +8468,7 @@ int main() {
     s_native_request_snapshot = {};
     s_request_profile_yield_g = 0;
     brew_timer_event_count = 0;
-    static_assert(sizeof(coffee_stop_input_snapshot_t) == 632,
+    static_assert(sizeof(coffee_stop_input_snapshot_t) == 696,
                   "stop observation matches the current host ABI layout");
     static_assert(sizeof(coffee_stop_input_cache_t) < 1024,
                   "publication cache stays bounded");

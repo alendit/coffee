@@ -556,6 +556,7 @@ static mp_obj_t coffee_uart_display_model(void) {
     dict_store(result, MP_QSTR_bloom_end_s, model.frame.bloom_end_ms ? mp_obj_new_float(model.frame.bloom_end_ms / 1000.0) : mp_const_none);
     dict_store(result, MP_QSTR_pump_start_s, model.frame.pump_start_ms ? mp_obj_new_float(model.frame.pump_start_ms / 1000.0) : mp_const_none);
     dict_store(result, MP_QSTR_trace, mp_obj_new_bytes(model.frame.graph.trace, sizeof(model.frame.graph.trace)));
+    dict_store(result, MP_QSTR_weight_trace, mp_obj_new_bytes(model.frame.graph.weight_trace, sizeof(model.frame.graph.weight_trace)));
     dict_store(result, MP_QSTR_pump_trace, mp_obj_new_bytes(model.frame.graph.pump_trace, sizeof(model.frame.graph.pump_trace)));
     dict_store(result, MP_QSTR_pressure_trace, mp_obj_new_bytes(model.frame.graph.pressure_trace, sizeof(model.frame.graph.pressure_trace)));
     return result;
@@ -676,6 +677,8 @@ static mp_obj_t coffee_uart_display_context(mp_obj_t object) {
             mp_raise_ValueError(MP_ERROR_TEXT("invalid stage count"));
         context.stage_entries = count;
         context.stage_count = stages;
+        mp_obj_t selected = coffee_display_member(object, "inspected_stage");
+        if (selected != mp_const_none) context.inspected_stage_plus_one = mp_obj_get_int(selected) + 1;
         for (size_t i = 0; i < count; ++i)
             context.stage_start_ms[i] = mp_obj_get_int(entries[i]);
         context.stage_end_ms = mp_obj_get_int(coffee_display_member(object, "stage_end_ms"));

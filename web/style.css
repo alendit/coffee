@@ -604,6 +604,12 @@ footer { padding: 0 0 32px; color: var(--muted); font-size: .74rem; }
 }
 .shot-stage-strip { display: flex; width: 100%; padding-inline: 38px; box-sizing: border-box; }
 #shot-inspector { min-width: 0; }
+#task-shot-inspector { min-width: 0; }
+.live-stage-progress { display: flex; gap: 2px; margin-block: .5rem; }
+.live-stage-progress span { height: 6px; flex: 1; background: #d3dad9; }
+.live-stage-progress .complete { background: #298c80; }
+.live-stage-progress .active { background: #167bac; }
+.shot-stage-strip ~ label input[type="number"] { width: 7em; }
 #shot-inspector section { min-width: 0; }
 #shot-inspector strong { margin-inline-start: .7rem; }
 .shot-stage-strip button { flex-basis: 0; min-width: 2px; padding: 5px 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

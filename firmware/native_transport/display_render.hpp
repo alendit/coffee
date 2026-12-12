@@ -79,6 +79,11 @@ uint64_t display_frame_signature(const coffee_display_ui_command_t *commands,
             hash = display_hash(hash, &state.frame.span_ms, 5 * sizeof(uint32_t));
             hash = display_hash(hash, &state.frame.value[COFFEE_DISPLAY_FIELD_preheat_time], 4 * sizeof(double));
             hash = display_hash(hash, &state.frame.graph_mask, 1);
+            if (state.frame.stage_count) {
+                hash = display_hash(hash, state.frame.stage_start_ms, state.frame.stage_entries * sizeof(uint32_t));
+                hash = display_hash(hash, &state.frame.stage_end_ms, sizeof(uint32_t));
+                hash = display_hash(hash, &state.frame.value[COFFEE_DISPLAY_FIELD_stage_fraction], sizeof(double));
+            }
         } else if (command.opcode == COFFEE_DISPLAY_UI_TASK_GRAPH && graph != nullptr)
             hash = display_hash(hash, graph, sizeof(*graph));
     }
@@ -96,6 +101,8 @@ void display_refresh_model(DisplayRenderState &state) {
     auto &scale = state.scale;
     auto &recipe = state.recipe;
     auto &context = state.context;
+    uint64_t stage_shot_start;
+    uint8_t stage_entries;
     coffee_data_plane_snapshot(&machine);
     coffee_data_plane_brew_runtime_snapshot(&input);
     coffee_brew_runtime_status(&brew);
@@ -106,6 +113,10 @@ void display_refresh_model(DisplayRenderState &state) {
     recipe = s_native_request_recipe_valid ? s_native_request_recipe :
         input.shot_live.phase == COFFEE_SHOT_LIVE_MACHINE ? s_live_recipe : s_selected_recipe;
     context = s_display_context;
+    stage_shot_start = s_stage_shot_start_us;
+    stage_entries = s_stage_entries;
+    if (stage_entries)
+        memcpy(model.frame.stage_start_ms, s_stage_start_ms, stage_entries * sizeof(uint32_t));
     portEXIT_CRITICAL(&s_lock);
     const auto &shot = input.shot_live;
     const uint64_t now = now_us();
@@ -124,7 +135,10 @@ void display_refresh_model(DisplayRenderState &state) {
         isfinite(recipe.target_temperature_c) && recipe.target_temperature_c > 0 ?
             recipe.target_temperature_c : machine.target_temperature_c;
     observation.heater = machine.heater_samples ? machine.heater_percent : NAN;
-    observation.inlet = brew.estimated_flow_ml_s;
+    observation.inlet = input.pump_decision.profile_active ? input.pump_decision.profile_inlet_ml_s : NAN;
+    observation.pressure_commanded = input.pump_decision.profile_active &&
+        input.pump_decision.profile_pump == COFFEE_PROFILE_PUMP_PRESSURE;
+    observation.pressure_target = input.pump_decision.profile_target;
     const auto &measure = input.pump_measurements;
     observation.flow = !(observation.request_valid && !observation.start_us) &&
         measure.scale_valid && measure.scale_flow_valid &&
@@ -164,12 +178,7 @@ void display_refresh_model(DisplayRenderState &state) {
     live.stage_entries = 0;
     live.stage_count = 0;
     if (live.view == COFFEE_DISPLAY_BREW || live.view == COFFEE_DISPLAY_RESULT) {
-        portENTER_CRITICAL(&s_lock);
-        if (s_stage_entries && s_stage_shot_start_us == model.machine_start_us) {
-            live.stage_entries = s_stage_entries;
-            memcpy(live.stage_start_ms, s_stage_start_ms, s_stage_entries * sizeof(uint32_t));
-        }
-        portEXIT_CRITICAL(&s_lock);
+        if (stage_shot_start == model.machine_start_us) live.stage_entries = stage_entries;
     }
     const bool new_shot = live.view == COFFEE_DISPLAY_BREW &&
         (previous_view != COFFEE_DISPLAY_BREW || previous_plot_start != model.plot_start_us);
@@ -229,6 +238,7 @@ void display_refresh_model(DisplayRenderState &state) {
         if (context.view == COFFEE_DISPLAY_HISTORY) {
             memcpy(frame.review_stop, context.review_stop, sizeof(frame.review_stop));
             frame.stage_count = context.stage_count;
+            frame.inspected_stage_plus_one = context.inspected_stage_plus_one;
             frame.stage_entries = context.stage_entries;
             frame.stage_end_ms = context.stage_end_ms;
             memcpy(frame.stage_start_ms, context.stage_start_ms, sizeof(frame.stage_start_ms));
@@ -263,6 +273,14 @@ void display_refresh_model(DisplayRenderState &state) {
     VALUE(profile_target) = staged ? input.pump_decision.profile_target : NAN;
     VALUE(profile_water) = staged ? input.pump_decision.profile_water_ml : NAN;
     VALUE(result) = frame.view == COFFEE_DISPLAY_RESULT;
+    if (VALUE(result) && shot.completed.available && !strcmp(shot.completed.shot_id, model.shot_id)) {
+        if (shot.completed.has_final_yield) VALUE(yield_g) = shot.completed.final_yield_cg / 100.0;
+        const char *reason = shot.completed.terminal_status == COFFEE_SHOT_INTERRUPTED ?
+            "Interrupted" : shot.completed.stop_reason;
+        snprintf(frame.review_stop, sizeof(frame.review_stop), "%s%.13s",
+            !shot.completed.has_final_yield && isfinite(VALUE(yield_g)) ? "Partial " : "", reason);
+    }
+    VALUE(review_details) = context.value[COFFEE_DISPLAY_FIELD_review_details] == 1;
     VALUE(history) = frame.view == COFFEE_DISPLAY_HISTORY;
     VALUE(recipes) = frame.view == COFFEE_DISPLAY_RECIPES;
     VALUE(cleaning) = machine.timer_state == COFFEE_MACHINE_TIMER_CLEANING;
@@ -280,6 +298,8 @@ void display_refresh_model(DisplayRenderState &state) {
         (now - machine.steam_mode_on_us) / 1000000.0 :
         VALUE(brew) ? VALUE(brew_mode_elapsed) : NAN;
     VALUE(display_elapsed) = VALUE(review_page) ? VALUE(total_time) : VALUE(mode_elapsed);
+    if (staged && model.machine_start_us)
+        VALUE(display_elapsed) = coffee_display_elapsed_ms(now, model.machine_start_us) / 1000.0;
     VALUE(min_three_digits) = coffee_display_temperature_three_digits(VALUE(temperature_min));
     VALUE(max_three_digits) = coffee_display_temperature_three_digits(VALUE(temperature_max));
     VALUE(common_temperature_accent) = VALUE(ready) || VALUE(brew) || VALUE(steam);
@@ -311,7 +331,7 @@ void display_refresh_model(DisplayRenderState &state) {
     VALUE(brew_reference) = machine.target_temperature_c;
     VALUE(boiler_target) = machine.steam_mode ? machine.steam_target_temperature_c :
         machine.target_temperature_c + machine.display_offset_c;
-    VALUE(estimated_flow) = brew.estimated_flow_ml_s;
+    VALUE(estimated_flow) = staged ? observation.inlet : brew.estimated_flow_ml_s;
     VALUE(uptime) = now / 1000000.0;
     VALUE(pid) = brew.steam_pid_demand;
     VALUE(flow_control) = VALUE(brew) ? pump.flow_shot_enabled : pump.flow_enabled;
@@ -599,7 +619,8 @@ void display_live_graph(M5Canvas &canvas, const coffee_display_frame_t &frame) {
     coffee_display_graph_layout_t layout = {};
     if (!coffee_display_graph_layout_for_canvas(canvas.width(), canvas.height(),
             (frame.graph_mask & 16) != 0, &layout)) return;
-    const uint32_t span_ms = frame.span_ms ? frame.span_ms : 40000;
+    const uint32_t span_ms = frame.view != COFFEE_DISPLAY_BREW && frame.observed_ms ?
+        frame.observed_ms : frame.span_ms ? frame.span_ms : 40000;
     double elapsed_ms = 0;
     char labels[4][32] = {};
     int label_widths[4] = {}, total_width = 0, phase_count = 0;
@@ -624,7 +645,8 @@ void display_live_graph(M5Canvas &canvas, const coffee_display_frame_t &frame) {
             const int left = layout.left + (int)(fmin(span_ms, start) * layout.width / span_ms);
             const int right = layout.left + (int)(fmin(span_ms, end) * layout.width / span_ms);
             canvas.fillRect(left, layout.top, right > left ? right - left : 1,
-                            layout.height, background[i % 2 + 2]);
+                            layout.height, frame.inspected_stage_plus_one == i + 1 ?
+                            rgb565(0x23506a) : background[i % 2 + 2]);
             if (frame.view != COFFEE_DISPLAY_BREW)
                 canvas.fillRect(left, layout.footer_y, right > left ? right - left : 1, 4,
                     i % 2 ? rgb565(0x24a4e8) : rgb565(0x5bcbbb));

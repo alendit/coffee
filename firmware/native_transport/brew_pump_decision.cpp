@@ -124,6 +124,7 @@ static void calculate_staged_shot(BrewPumpDecisionScratch *state,
     status.profile_pump = stage.pump;
     status.profile_target = decision.target;
     status.profile_fraction = NAN;
+    status.profile_inlet_ml_s = observation.water_ml_s;
     if (stage.pump != COFFEE_PROFILE_PUMP_TIME && stage.curve != COFFEE_PROFILE_CURVE_HOLD &&
         stage.span > 0) {
         status.profile_fraction = brew_profile_value(profile, observation, stage.axis) / stage.span;

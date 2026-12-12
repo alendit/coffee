@@ -39,7 +39,7 @@ class DisplayUiBaselineTests(unittest.TestCase):
                 self.assertTrue({"temperature", "display_target", "recipe_name",
                     "recipe_footer", "control_label", "control_value",
                     "mode_label", "pressure", "flow_label", "temperature_min",
-                    "temperature_max", "display_elapsed", "coffee_time", "history_position",
+                    "temperature_max", "display_elapsed", "yield_g", "history_position",
                     "average_flow", "cleaning_label"}.issubset(values))
                 self.assertLessEqual(len(commands), 320)
                 # Native drawValue stores fallback text in an 8-byte slot.

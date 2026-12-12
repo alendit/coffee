@@ -87,9 +87,9 @@ import {drawExtractionWindows, drawChartIntervals, drawPumpStart} from "./chart-
           else high = middle;
         }
         const value = samples[low - 1];
-        config.options.readout.textContent = [config.formatTime(time), phase?.label,
+        config.options.readout.textContent = [config.formatTime(time), phase?.label, config.options.targetAt?.(time),
           Number.isFinite(value) ? value.toFixed(precision) + " " + unit +
-            " at " + config.formatTime(times[low - 1]) : "—"].filter(Boolean).join(" · ");
+            (config.options.binned ? " in bin " : " at ") + config.formatTime(times[low - 1]) : "—"].filter(Boolean).join(" · ");
         return;
       }
       config.options.readout.textContent = index == null ?
@@ -183,16 +183,21 @@ import {drawExtractionWindows, drawChartIntervals, drawPumpStart} from "./chart-
         scale: item.scale, width: item.dash ? 1 : 1.8, dash: item.dash,
         spanGaps: item.spanGaps === true, points: {show: item.points === true},
         ...(item.stepped ? {paths: root.uPlot.paths.stepped({align: 1})} : {})}))],
-      legend: {show: options.legend === true, live: false}, select: {show: false},
+      legend: {show: options.legend === true, live: false}, select: {show: !!options.syncKey},
       cursor: {y: false, drag: {x: !!options.syncKey, y: false},
         ...(options.syncKey ? {sync: {key: options.syncKey, scales: ["x", null]}} : {})},
       hooks: {setCursor: [updateReadout],
+        setScale: [(plot, key) => {
+          if (key === "x" && host.chart && !host.refreshing && host.chartConfig.options.rememberZoom)
+            host.chartConfig.options.rememberZoom(plot.scales.x.min, plot.scales.x.max);
+        }],
         drawClear: [plot => drawExtractionWindows(plot, host.chartConfig.options.extractions, false),
           plot => drawChartIntervals(plot, host.chartConfig.options.phases ||
             host.chartConfig.options.bloomInterval)],
         draw: [plot => drawExtractionWindows(plot, host.chartConfig.options.extractions, true),
           plot => drawPumpStart(plot, host.chartConfig.options.pumpStart)]},
     };
+    host.refreshing = true;
     if (!host.chart) host.chart = new root.uPlot(config, data, host);
     else host.chart.batch(() => {
       host.chart.setData(data, false);
@@ -200,6 +205,7 @@ import {drawExtractionWindows, drawChartIntervals, drawPumpStart} from "./chart-
       host.chart.setScale("y", {min, max});
       if (options.tertiary) host.chart.setScale("flow", {min: flowMin, max: flowMax});
     });
+    host.refreshing = false;
     if (!host.chartResizeObserver) {
       host.chartResizeObserver = new ResizeObserver(() => {
         // Resize the contained canvas after the host's layout has settled.

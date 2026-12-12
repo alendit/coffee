@@ -79,6 +79,10 @@ inline const char *display_bound_text(const coffee_display_frame_t &frame, unsig
             snprintf(buffer, size, "Flushes %.0f%s", VALUE(cleaning_count),
                 VALUE(cleaning_uncertain) ? "+" : ""); return buffer;
         case COFFEE_DISPLAY_FIELD_mode_label:
+            if (VALUE(staged) == 1) {
+                snprintf(buffer, size, "%u/%u", frame.stage_entries, frame.stage_count);
+                return buffer;
+            }
             if (frame.view == COFFEE_DISPLAY_PLAN) return "SHOT PLAN";
             if (frame.view == COFFEE_DISPLAY_STATISTICS) return "STATISTICS";
             if (VALUE(cleaning)) return "CLEANING";
@@ -89,7 +93,18 @@ inline const char *display_bound_text(const coffee_display_frame_t &frame, unsig
             if (VALUE(history)) return "HISTORY";
             return coffee_machine_temperature_label(frame.temperature_state);
         case COFFEE_DISPLAY_FIELD_flow_caption:
+            if (VALUE(staged) == 1) return "CUP";
             return VALUE(review_page) ? "AVG" : "FLOW";
+        case COFFEE_DISPLAY_FIELD_flow_readout:
+            if (VALUE(staged) == 1) {
+                if (!VALUE(bluetooth)) return "Scale off";
+                if (!isfinite(VALUE(yield_g))) return "-- g";
+                snprintf(buffer, size, "%.1fg", VALUE(yield_g));
+            } else {
+                if (!isfinite(VALUE(reading_flow))) return "--g/s";
+                snprintf(buffer, size, "%.2fg/s", VALUE(reading_flow));
+            }
+            return buffer;
         case COFFEE_DISPLAY_FIELD_history_position:
             if (!isfinite(VALUE(index)) || !isfinite(VALUE(count))) return "-- / --";
             if (snprintf(buffer, size, "%.0f / %.0f", VALUE(index), VALUE(count)) > 6)

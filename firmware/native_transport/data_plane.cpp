@@ -414,7 +414,7 @@ static_assert(sizeof(coffee_display_ui_command_t) *
               "one display UI mailbox must remain below 16 KiB");
 static_assert(sizeof(coffee_display_ui_graph_t) ==
               COFFEE_DISPLAY_UI_GRAPH_TRACE_BYTES +
-                  4U * COFFEE_DISPLAY_UI_GRAPH_BINS,
+                  5U * COFFEE_DISPLAY_UI_GRAPH_BINS,
               "compact display traces must fit the bounded graph sidecar");
 uint16_t s_display_ui_command_counts[2] = {};
 uint32_t s_display_ui_geometry_generations[2] = {};

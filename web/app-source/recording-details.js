@@ -1,75 +1,11 @@
 import {GRAPH_SERIES} from "./config.js";
-import {recordedPhases, pressureTarget} from "./shot-profile.js";
+import {recordedPhases} from "./shot-profile.js";
+import {createShotInspector} from "./shot-inspector.js";
 import {drawSeries} from "./chart-rendering.js";
 
 export function createRecordingDetails(dependencies) {
   const {byId, document, graphSettings, secondsText, setAttributeIfChanged, setIfChanged, shotScaleCaptureOpen} = dependencies;
-    const panels = new Map();
-    let inspectedShot, selectedPhase;
-    function inspect(shot, phases, end, traces) {
-      const container = byId("shot-inspector");
-      if (inspectedShot !== shot.id) selectedPhase = null;
-      inspectedShot = shot.id;
-      const strip = document.createElement("div");
-      strip.className = "shot-stage-strip";
-      const select = phase => {
-        selectedPhase = phase;
-        inspect(shot, phases, end, traces);
-      };
-      for (const phase of phases) {
-        const button = document.createElement("button");
-        button.textContent = phase.label;
-        button.title = phase.label + " · " + (phase.end - phase.start).toFixed(3) + " s";
-        button.style.flexGrow = String(Math.max(.01, phase.end - phase.start));
-        button.setAttribute("aria-label", button.title);
-        button.setAttribute("aria-pressed", String(selectedPhase === phase));
-        button.addEventListener("click", () => select(phase));
-        strip.append(button);
-      }
-      const reset = document.createElement("button");
-      reset.textContent = "Reset view";
-      reset.addEventListener("click", () => select(null));
-      container.replaceChildren(strip, reset);
-      const origin = (shot.start_monotonic_us - (shot.requested_monotonic_us || shot.start_monotonic_us)) / 1e6;
-      const targets = [];
-      for (const phase of phases) {
-        const target = pressureTarget(shot, phase, traces[0][1], origin);
-        if (!target || phase.end <= phase.start) continue;
-        const points = [];
-        for (let i = 0; i <= 32; ++i) {
-          const time = phase.start + (phase.end - phase.start) * i / 32;
-          points.push([time, target(time)]);
-        }
-        targets.push({label: "Estimated pressure target", stroke: "#798793", dash: [4, 3], rows: points});
-      }
-      if (selectedPhase) {
-        const label = document.createElement("strong");
-        label.textContent = selectedPhase.label + " · " + (selectedPhase.end - selectedPhase.start).toFixed(3) + " s";
-        container.append(label);
-      }
-      for (const [label, rows, unit, color, visible, stepped] of traces) {
-        let panel = panels.get(label);
-        if (!panel) {
-          const section = document.createElement("section"), title = document.createElement("h3");
-          const chart = document.createElement("div"), readout = document.createElement("output");
-          title.textContent = label;
-          chart.className = "time-chart";
-          section.append(title, chart, readout);
-          panel = {section, chart, readout};
-          panels.set(label, panel);
-        }
-        container.append(panel.section);
-        panel.section.hidden = !visible;
-        if (!visible) continue;
-        drawSeries(panel.chart, rows, null, color, {unit, primaryLabel: label, stepped,
-          overlays: label === "Pressure" ? targets : [],
-          precision: unit === "bar" ? 3 : unit === "%" ? 0 : 2,
-          xMin: selectedPhase?.start ?? 0, xMax: selectedPhase?.end ?? end,
-          syncKey: "stored-shot", alignTimeAxes: true, sampleTimes: true,
-          phases: selectedPhase ? [selectedPhase] : phases, readout: panel.readout,
-          timeLabel: t => (t - origin).toFixed(3) + " s", readoutOnHover: true});
-      }
-    }
+    const inspect = createShotInspector(document, byId("shot-inspector"));
     function renderRecordingDetails(shot) {
       const recipe = shot.recipe || {};
       const started = Number.isFinite(shot.start_utc_us) ?
@@ -177,7 +113,7 @@ export function createRecordingDetails(dependencies) {
         if (previousEnd !== null && start > previousEnd + .001) {
           const gap = (previousEnd + start) / 2;
           rows.temperature.push([gap, null]); rows.heater.push([gap, null]);
-          rows.pump.push([gap, null]);
+          rows.pump.push([previousEnd + .000001, null]);
         }
         rows.temperature.push([start, item.temperature_mean_c], [end, item.temperature_mean_c]);
         rows.heater.push([start, item.heat_percent], [end, item.heat_percent]);
