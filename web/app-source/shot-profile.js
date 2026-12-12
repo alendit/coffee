@@ -84,4 +84,40 @@ import {LCC_PUMP_EXIT_SOURCE} from "./config.js";
     return phase.label + " " + (phase.end - phase.start).toFixed(1) + " s";
   }
 
-export {liveTemperatureProfile, captureModeDisplay, cleaningFlushLabel, shotPhases, phaseLabel};
+  function recordedPhases(shot, clock) {
+    const scalar = shotPhases(clock);
+    if (shot.recipe?.profile_kind !== "stages" && !Array.isArray(shot.stage_trace)) return scalar;
+    const phases = scalar.filter(item => item.label === "Preheat");
+    const stop = clock.finishingStart ?? clock.end;
+    const count = shot.recipe?.stage_count;
+    let index = 0, start = clock.pumpStart, last = start, observed = false;
+    const add = end => {
+      phases.push({index, start, end, label: shot.stage_definitions?.[index]?.name ||
+        "Stage " + (index + 1), color: "#32687c",
+        background: index % 2 ? "rgba(57,134,168,.14)" : "rgba(36,147,128,.09)"});
+      start = end;
+    };
+    for (const event of shot.stage_trace || []) {
+      const time = clock.pumpStart + event.elapsed_ms / 1000;
+      if (event.stage !== index || !Number.isInteger(event.elapsed_ms) ||
+          time < last || time > stop) break;
+      observed = true;
+      last = time;
+      if (event.reason === "entered" || event.reason === "pump_on") continue;
+      if (event.reason === "stage_exit" && event.action === 1 && index + 1 < count) {
+        add(time);
+        index++;
+        continue;
+      }
+      add(time);
+      observed = false;
+      break;
+    }
+    if (observed) add(index === count - 1 ? stop : last);
+    if (Number.isFinite(stop) && stop - start > .001)
+      phases.push({start, end: stop, label: "Unobserved", color: "#687581",
+        background: "rgba(104,117,129,.08)"});
+    return phases.concat(scalar.filter(item => item.label === "Finishing"));
+  }
+
+export {liveTemperatureProfile, captureModeDisplay, cleaningFlushLabel, shotPhases, recordedPhases, phaseLabel};

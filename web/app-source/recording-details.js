@@ -1,5 +1,5 @@
 import {GRAPH_SERIES} from "./config.js";
-import {shotPhases} from "./shot-profile.js";
+import {recordedPhases} from "./shot-profile.js";
 import {drawSeries} from "./chart-rendering.js";
 
 export function createRecordingDetails(dependencies) {
@@ -246,7 +246,7 @@ export function createRecordingDetails(dependencies) {
       const flowValues = flowRows.map(row => row[1]).filter(Number.isFinite);
       const commonOptions = {
         xMin: 0, xMax, alignTimeAxes: true, pumpStart,
-        phases: shotPhases({pumpStart,
+        phases: recordedPhases(shot, {pumpStart,
           brewStart: shot.recipe?.preinfusion_enabled ?
             Number.isFinite(shot.normal_brew_start_us) ?
               (shot.normal_brew_start_us - plotOrigin) / 1e6 : null : pumpStart,

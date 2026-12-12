@@ -6,7 +6,7 @@ import {drawExtractionWindows, drawChartIntervals, drawPumpStart} from "./chart-
     if (options.phaseReadout) {
       const phases = options.phases || [];
       const markup = phases.map(phase => '<span style="color:' + phase.color + '">' +
-        phaseLabel(phase) + '</span>').join(' ');
+        phaseLabel(phase).replaceAll("&", "&amp;").replaceAll("<", "&lt;") + '</span>').join(' ');
       options.phaseReadout.hidden = !phases.length;
       if (options.phaseReadout.innerHTML !== markup) options.phaseReadout.innerHTML = markup;
     }

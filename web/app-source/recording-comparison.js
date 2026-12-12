@@ -60,6 +60,13 @@ export function createRecordingComparison(dependencies) {
             (!recording.error.section || recording.error.section === "pressure_events") ?
               recording.error.message : pressurePage.eof ? null :
                 "Recording response was incomplete"};
+        if (shot.recipe?.profile_kind === "stages") {
+          const pinned = await dependencies.recipeDetail(shot.recipe_id, shot.recipe_revision)
+            .catch(() => null);
+          if (!wanted()) throw new Error("Shot selection changed.");
+          if (pinned?.id === shot.recipe_id && pinned.revision === shot.recipe_revision)
+            shot.stage_definitions = pinned.profile?.definition?.stages;
+        }
         state.detailById.set(id, shot);
         if (!shotScaleCaptureOpen(shot) && samples.eof && scaleEvents.eof &&
             pressureEvents.eof && !recording.error) {

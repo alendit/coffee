@@ -661,5 +661,5 @@ export function createRecipeLibrary({api, byId, controller, delay, document, sen
   });
   renderReader(null);
   renderAvailability();
-  return {enter, observeTask};
+  return {enter, observeTask, recipeDetail: (id, revision) => recipeDetail(id, revision, runtime())};
 }
