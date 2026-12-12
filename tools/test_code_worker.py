@@ -1,6 +1,7 @@
 """Host witnesses for queued controller code mode and typed health isolation."""
 import asyncio
 import builtins
+from functools import cached_property
 import json
 from pathlib import Path
 import threading
@@ -12,6 +13,7 @@ from unittest import mock
 from firmware.connection import _application
 from firmware import workspace as workspace_module
 from firmware.workspace import LIMITS, Workspace, WorkspaceError
+from tools.workspace_test_worker import start_workspace_worker
 
 
 class NativeStub:
@@ -182,20 +184,14 @@ class CodeWorkerTests(unittest.TestCase):
         self.display_ui = DisplayUIStub()
         self.state = {"machine": {"temperature_c": 93.5},
                       "network": {"connected": True}}
-        self.workspace = Workspace(
+
+    @cached_property
+    def workspace(self):
+        workspace = Workspace(
             "runtime-test", self.native, lambda: self.state,
             {"mode": "bench", "machine_io_enabled": True}, "a" * 64,
             display_ui=self.display_ui)
-        cpython_stack_size = workspace_module._thread.stack_size
-
-        def use_host_default_for_esp_stack_request(size):
-            if size == 12 * 1024:
-                return cpython_stack_size()
-            return cpython_stack_size(size)
-
-        with mock.patch.object(workspace_module._thread, "stack_size",
-                               side_effect=use_host_default_for_esp_stack_request):
-            self.workspace.start()
+        return start_workspace_worker(self, workspace)
 
     def enqueue(self, request_id, code, context_id="default"):
         return self.workspace.submit(request_id, code, context_id,

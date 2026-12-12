@@ -7,7 +7,6 @@ import json
 from pathlib import Path
 import sys
 import tempfile
-import threading
 import time
 import unittest
 from unittest import mock
@@ -17,6 +16,7 @@ from firmware.display_ui_runtime import DisplayUIRuntime
 from firmware.workspace import Workspace
 from tools.display_ui_editor import DisplayUIEditor
 from tools.workspace_connection import WorkspaceConnectionError
+from tools.workspace_test_worker import start_workspace_worker
 from tools import workspace as workspace_cli
 
 
@@ -158,10 +158,7 @@ class DisplayUIEditorTests(unittest.TestCase):
                                    baseline_path=str(ROOT / "firmware/display_ui.py"))
         workspace = Workspace("runtime-test", native, lambda: {}, {}, "a" * 64,
                               display_ui=runtime)
-        # CPython 3.14 rejects MicroPython's 12 KiB thread-stack request; use
-        # the host default stack for this behavioral worker fixture.
-        with mock.patch("firmware.workspace._thread.stack_size", return_value=0):
-            workspace.start()
+        start_workspace_worker(self, workspace)
         client = WorkspaceWorkerClient(workspace)
         client.unknown_after = unknown_after
         client.reconcile_unknown = reconcile_unknown
@@ -395,25 +392,24 @@ class DisplayUIEditorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="coffee-ui-busy-source-") as directory:
             client, runtime, _native = self.make_client(directory)
             expected = (ROOT / "firmware/display_ui.py").read_bytes()
-            runtime._lock.acquire()
+            execute = client.execute
 
-            def release_after_contention():
-                time.sleep(0.15)
-                runtime._lock.release()
+            def contend_on_first_read(*args, **kwargs):
+                if client.calls:
+                    return execute(*args, **kwargs)
+                with runtime._lock:
+                    return execute(*args, **kwargs)
 
-            unlocker = threading.Thread(target=release_after_contention, daemon=True)
-            unlocker.start()
-            result = DisplayUIEditor(client).read_source("baseline")
-            unlocker.join(timeout=2)
+            with mock.patch.object(client, "execute", contend_on_first_read):
+                result = DisplayUIEditor(client).read_source("baseline")
 
-            self.assertFalse(unlocker.is_alive())
             self.assertEqual(result["status"], "ok")
             self.assertEqual(result["source_bytes"], expected)
             self.assertEqual(result["revision"], hashlib.sha256(expected).hexdigest())
             source_calls = [call for call in client.calls if ".ui_source(" in call]
             expected_pages = (len(expected.decode("utf-8")) + 127) // 128
-            self.assertGreater(len(source_calls), expected_pages)
-            self.assertLessEqual(len(source_calls), expected_pages + 8)
+            self.assertEqual(len(source_calls), expected_pages + 1)
+            self.assertEqual(source_calls[0], source_calls[1])
             self.assertFalse(client.reconcile_requests)
 
     def test_admission_busy_retries_reads_but_not_reset(self):
