@@ -517,7 +517,7 @@ def _is_recorder_emit_event_symbol(name):
 
 
 def _select_core_symbols(symbols):
-    return {
+    selected = {
         "telemetry_task": _select_symbol(
             symbols, "telemetry_task",
             lambda name: name.endswith("telemetry_task(void*)")),
@@ -533,9 +533,6 @@ def _select_core_symbols(symbols):
         "scale_wrapper": _select_symbol(
             symbols, "CoffeeShotRecorder::emit_scale_update wrapper",
             lambda name: name.startswith("CoffeeShotRecorder::emit_scale_update(")),
-        "scale_part": _select_symbol(
-            symbols, "CoffeeShotRecorder::emit_scale_update split part",
-            lambda name: "CoffeeShotRecorder17emit_scale_updateEy$part$0" in name),
         "scale_snapshot": _select_symbol(
             symbols, "BrewCupMetrics::scale_metrics_snapshot",
             lambda name: name.startswith("BrewCupMetrics::scale_metrics_snapshot(")),
@@ -553,6 +550,14 @@ def _select_core_symbols(symbols):
             symbols, "esp_cpu_compare_and_set",
             lambda name: name == "esp_cpu_compare_and_set"),
     }
+    # GCC may outline the body after the guard. Verify the actual caller of
+    # snapshot and delivery in either layout and count each compiled frame once.
+    split = "CoffeeShotRecorder17emit_scale_updateEy$part$0"
+    if any(split in symbol[2] for symbol in symbols):
+        selected["scale_part"] = _select_symbol(
+            symbols, "CoffeeShotRecorder::emit_scale_update split part",
+            lambda name: split in name)
+    return selected
 
 
 def _symbol_target_matches(target, symbol):
@@ -1121,9 +1126,8 @@ def _path_depths(frames):
     callback_queue = sum(frames[name] for name in (
         "recorder_emit_event", "queue_send", "critical_entry", "critical_compare"))
     delivery = frames["deliver"] + callback_queue
-    scale_part = frames["scale_part"] + max(
-        frames["scale_snapshot"], delivery)
-    scale_update = frames["scale_wrapper"] + scale_part
+    scale_update = (frames["scale_wrapper"] + frames.get("scale_part", 0) +
+                    max(frames["scale_snapshot"], delivery))
     common = (frames["telemetry_task"] + frames["gicar_egress"] +
               frames["qualified_cycle"] + frames["start_shot"])
     return {
@@ -1232,25 +1236,28 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission):
     }
     frames.update(_callback_frame_sizes(symbols, frame_sets))
 
+    scale_body = "scale_part" if "scale_part" in selected else "scale_wrapper"
     direct_edges = {
         name: _direct_edges(objdump, elf, selected[name])
         for name in ("telemetry_task", "gicar_egress", "qualified_cycle", "start_shot",
                      "scale_wrapper", "scale_part", "queue_send",
-                     "critical_entry")
+                     "critical_entry") if name in selected
     }
+    if scale_body == "scale_part":
+        _require_direct_call(direct_edges["scale_wrapper"],
+                             selected["scale_wrapper"], selected["scale_part"])
     for caller, callee in (
             ("telemetry_task", "gicar_egress"),
             ("gicar_egress", "qualified_cycle"),
             ("qualified_cycle", "start_shot"),
             ("start_shot", "deliver"),
             ("start_shot", "scale_wrapper"),
-            ("scale_wrapper", "scale_part"),
-            ("scale_part", "scale_snapshot"),
-            ("scale_part", "deliver"),
+            (scale_body, "scale_snapshot"),
+            (scale_body, "deliver"),
             ("queue_send", "critical_entry"),
             ("critical_entry", "critical_compare")):
         if (caller, callee) in (("start_shot", "deliver"),
-                                ("scale_part", "deliver")):
+                                (scale_body, "deliver")):
             _require_direct_or_adjacent_literal_call(
                 direct_edges[caller],
                 _disassemble(objdump, elf, selected[caller]),
@@ -1330,7 +1337,7 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission):
         "%s=%d" % (name, frames[name]) for name in (
             "telemetry_task", "gicar_egress", "qualified_cycle", "start_shot", "scale_wrapper",
             "scale_part", "scale_snapshot", "deliver", "recorder_emit_event",
-            "queue_send", "critical_entry", "critical_compare")))
+            "queue_send", "critical_entry", "critical_compare") if name in frames))
     print("recorder factory frame: %d B; callback path: %d B" %
           (frames["recorder_make_start"], depths["make_start_callback"]))
     print("peak no-scale shot-start path: %d B" % depths["no_scale"])

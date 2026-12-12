@@ -148,6 +148,9 @@ class TelemetryStackPathTests(unittest.TestCase):
         self.assertEqual(depths["no_scale"], 51)
         self.assertEqual(depths["connected_scale"], 59)
         self.assertEqual(depths["make_start_callback"], 39)
+        # A single 8-byte function has the same peak as 3 + 5 nested bytes.
+        frames["scale_wrapper"] += frames.pop("scale_part")
+        self.assertEqual(_path_depths(frames), depths)
 
     def test_make_start_callback_is_included_in_peak_path(self):
         frames = {
