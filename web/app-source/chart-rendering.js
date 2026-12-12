@@ -76,6 +76,22 @@ import {drawExtractionWindows, drawChartIntervals, drawPumpStart} from "./chart-
       const config = host.chartConfig, index = plot.cursor.idx;
       if (!config.options.readout) return;
       config.options.readout.hidden = config.options.readoutOnHover === true && index == null;
+      if (config.options.sampleTimes && index != null) {
+        const time = plot.posToVal(plot.cursor.left, "x");
+        const phase = config.options.phases.find(p => p.start <= time && time < p.end);
+        const [times, samples] = config.series[0].values;
+        let low = 0, high = times.length;
+        while (low < high) {
+          const middle = (low + high) >>> 1;
+          if (times[middle] <= time) low = middle + 1;
+          else high = middle;
+        }
+        const value = samples[low - 1];
+        config.options.readout.textContent = [config.formatTime(time), phase?.label,
+          Number.isFinite(value) ? value.toFixed(precision) + " " + unit +
+            " at " + config.formatTime(times[low - 1]) : "—"].filter(Boolean).join(" · ");
+        return;
+      }
       config.options.readout.textContent = index == null ?
         (config.options.label || "History") + " · " + (config.options.caption || "Hover to inspect") :
         [(config.options.cursorLabel || config.formatTime)(plot.data[0][index]), ...config.series.slice(0, -1).map((item, i) => {
@@ -168,7 +184,8 @@ import {drawExtractionWindows, drawChartIntervals, drawPumpStart} from "./chart-
         spanGaps: item.spanGaps === true, points: {show: item.points === true},
         ...(item.stepped ? {paths: root.uPlot.paths.stepped({align: 1})} : {})}))],
       legend: {show: options.legend === true, live: false}, select: {show: false},
-      cursor: {y: false, drag: {x: false, y: false}},
+      cursor: {y: false, drag: {x: !!options.syncKey, y: false},
+        ...(options.syncKey ? {sync: {key: options.syncKey, scales: ["x", null]}} : {})},
       hooks: {setCursor: [updateReadout],
         drawClear: [plot => drawExtractionWindows(plot, host.chartConfig.options.extractions, false),
           plot => drawChartIntervals(plot, host.chartConfig.options.phases ||

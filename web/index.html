@@ -253,6 +253,8 @@
             <label><input id="stored-graph-pressure" type="checkbox" checked>Pressure</label>
             <small id="stored-graph-series-status" class="muted" role="status">Connect to load saved graph lines.</small>
           </fieldset>
+          <div id="shot-inspector"></div>
+          <details><summary>Combined traces</summary>
           <p class="chart-legend"><span id="stored-shot-temperature-legend" class="legend-temperature">Temperature · °C left</span><span id="stored-shot-heat-legend" class="legend-heater">Heat request · 0–100% right</span><span id="stored-shot-pump-legend" class="legend-pump">Pump request · 0–100% right</span><span id="stored-shot-flow-legend" class="legend-flow">Reported flow · g/s right</span></p>
           <div id="stored-shot-chart" class="time-chart" role="img" aria-label="Complete shot temperature, heat request, pump request and flow"></div>
           <p id="stored-shot-phases" class="shot-phases" aria-label="Shot phases" hidden></p>
@@ -263,6 +265,7 @@
             <p id="stored-scale-phases" class="shot-phases" aria-label="Shot phases" hidden></p>
             <output id="stored-scale-value" class="muted" aria-live="off" hidden></output>
           </section>
+          </details>
         </div>
         <p id="shot-notice" class="muted" role="status" hidden></p>
         <button id="load-more-samples" type="button" class="secondary" hidden>Retry loading shot</button>

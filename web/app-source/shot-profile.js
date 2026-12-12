@@ -84,6 +84,31 @@ import {LCC_PUMP_EXIT_SOURCE} from "./config.js";
     return phase.label + " " + (phase.end - phase.start).toFixed(1) + " s";
   }
 
+  function pressureTarget(shot, phase, pressure, origin) {
+    const pump = shot.stage_definitions?.[phase.index]?.pump;
+    if (pump?.target !== "pressure") return null;
+    const ramp = pump.curve && pump.curve !== "hold";
+    if (!ramp && Number.isFinite(pump.end)) return () => pump.end;
+    let anchor = pump.start?.value;
+    if (pump.start?.source === "previous_command") {
+      anchor = shot.stage_trace?.find(event => event.stage === phase.index - 1 &&
+        event.reason === "stage_exit" && event.action === 1)?.target;
+    } else if (pump.start?.source === "actual" || pump.end?.source === "actual") {
+      const sample = pressure.findLast(row => row[0] <= phase.start);
+      anchor = sample && phase.start - sample[0] <= 0.6 ? sample[1] : null;
+    }
+    if (!Number.isFinite(anchor)) return null;
+    if (!ramp) return () => anchor;
+    if (!["stage_time", "shot_time"].includes(pump.axis) || !(pump.span > 0)) return null;
+    return time => {
+      const elapsed = time - (pump.axis === "stage_time" ? phase.start : origin);
+      let fraction = Math.min(1, Math.max(0, elapsed / pump.span));
+      if (pump.curve === "ease_out") fraction = 1 - (1 - fraction) ** 2;
+      if (pump.curve === "ease_in_out") fraction *= fraction * (3 - 2 * fraction);
+      return anchor + (pump.end - anchor) * fraction;
+    };
+  }
+
   function recordedPhases(shot, clock) {
     const scalar = shotPhases(clock);
     if (shot.recipe?.profile_kind !== "stages" && !Array.isArray(shot.stage_trace)) return scalar;
@@ -120,4 +145,4 @@ import {LCC_PUMP_EXIT_SOURCE} from "./config.js";
     return phases.concat(scalar.filter(item => item.label === "Finishing"));
   }
 
-export {liveTemperatureProfile, captureModeDisplay, cleaningFlushLabel, shotPhases, recordedPhases, phaseLabel};
+export {liveTemperatureProfile, captureModeDisplay, cleaningFlushLabel, shotPhases, recordedPhases, phaseLabel, pressureTarget};

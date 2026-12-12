@@ -1,5 +1,5 @@
 import {GRAPH_SERIES} from "./config.js";
-import {cleaningFlushLabel, shotPhases} from "./shot-profile.js";
+import {cleaningFlushLabel, recordedPhases} from "./shot-profile.js";
 import {drawSeries} from "./chart-rendering.js";
 import {decodeTaskTrace} from "./shot-sharing-trace.js";
 
@@ -11,6 +11,7 @@ export function createTaskState() {
 export function createTaskView(dependencies) {
   const {byId, controller, graphSettings, monotonicNow, observeRecipeTask, powerState, pumpState, renderGraphSettings, renderOutputStop, renderPumpStrength, renderTargetFlow, sendTaskAction, setAttributeIfChanged, setIfChanged, taskState} = dependencies;
     let taskPointerStart = null;
+    let profileKey, stages;
     function renderTaskView(task) {
       task = task && typeof task === "object" ? task : null;
       taskState.taskView = task;
@@ -241,11 +242,35 @@ export function createTaskView(dependencies) {
         const brewStart = task.preinfusion_enabled ?
           Number.isFinite(task.normal_brew_start_s) && pumpStart !== null ?
             pumpStart + task.normal_brew_start_s : null : pumpStart;
-        chartOptions.phases = shotPhases({pumpStart, brewStart,
+        const recipe = task.recipe;
+        const key = recipe?.profile_kind === "stages" ? JSON.stringify(
+          [controller.runtimeId, recipe.id, recipe.revision]) : null;
+        if (key !== profileKey) {
+          profileKey = key;
+          stages = null;
+          if (key) dependencies.recipeDetail(recipe.id, recipe.revision).then(detail => {
+            if (profileKey === key && detail?.id === recipe.id && detail.revision === recipe.revision) {
+              stages = detail.profile?.definition?.stages;
+              renderTaskView(taskState.taskView);
+            }
+          }).catch(() => {});
+        }
+        const detail = task.history_detail || {recipe};
+        const phases = {pumpStart, brewStart,
           end: trace.observedSeconds,
           finishingStart: Number.isFinite(task.finishing_time) ?
             trace.observedSeconds - task.finishing_time : null,
-          preinfusion: task.preinfusion_enabled});
+          preinfusion: task.preinfusion_enabled};
+        let events = detail.stage_trace;
+        if (!events && task.stage_start_ms?.length) {
+          events = task.stage_start_ms.slice(1).map((elapsed_ms, stage) =>
+            ({elapsed_ms, stage, reason: "stage_exit", action: 1}));
+          events.push({elapsed_ms: Math.max(task.stage_start_ms.at(-1),
+            Math.floor(1000 * ((phases.finishingStart ?? phases.end) - pumpStart))),
+            stage: task.stage_start_ms.length - 1, reason: "observed"});
+        }
+        chartOptions.phases = recordedPhases({...detail, stage_definitions: stages,
+          stage_trace: events}, phases);
         chartOptions.pumpStart = pumpStart;
       }
       if (graphMask & 0x02) chartOptions.secondary = {

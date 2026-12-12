@@ -602,3 +602,9 @@ footer { padding: 0 0 32px; color: var(--muted); font-size: .74rem; }
   button { transition: none; }
   .shot-spinner::before, #comparison-metadata[data-loading="true"]::before { animation: none; }
 }
+.shot-stage-strip { display: flex; width: 100%; padding-inline: 38px; box-sizing: border-box; }
+#shot-inspector { min-width: 0; }
+#shot-inspector section { min-width: 0; }
+#shot-inspector strong { margin-inline-start: .7rem; }
+.shot-stage-strip button { flex-basis: 0; min-width: 2px; padding: 5px 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.shot-stage-strip button[aria-pressed="true"] { background: #14799a; color: white; }

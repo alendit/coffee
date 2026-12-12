@@ -125,6 +125,7 @@ import {createBrowserRouter} from "./browser-router.js";
       setIfChanged: controlView.setIfChanged, shotState, taskState,
     });
     taskView = createTaskView({
+      recipeDetail: (id, revision) => recipeLibrary.recipeDetail(id, revision),
       byId, controller, graphSettings, monotonicNow, powerState,
       pumpState: recipePumpUi.pumpState,
       renderGraphSettings: graphSettingsView.renderGraphSettings,
