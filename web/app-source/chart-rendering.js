@@ -1,5 +1,5 @@
 import {phaseLabel} from "./shot-profile.js";
-import {chartColors} from "./config.js";
+import {chartColors, chartGrid, targetStyle} from "./config.js";
 import {drawExtractionWindows, drawChartIntervals, drawPumpStart} from "./chart-overlays.js";
 
   function drawSeries(host, rows, target, color, options = {}, root = globalThis) {
@@ -60,12 +60,13 @@ import {drawExtractionWindows, drawChartIntervals, drawPumpStart} from "./chart-
     if (Number.isFinite(target)) readings.push(target);
     let min = options.yMin ?? (readings.length ? readings.reduce((a, b) => Math.min(a, b), Infinity) : 0);
     let max = options.yMax ?? (readings.length ? readings.reduce((a, b) => Math.max(a, b), -Infinity) : 1);
-    const pad = Math.max(.5, (max - min) * .08);
+    const pad = Math.max(options.minPadding ?? .5, (max - min) * .08);
     if (options.yMin === undefined) min -= pad;
     if (options.yMax === undefined) max += pad;
     if (min === max) { min -= 1; max += 1; }
-    series.push({label: options.targetLabel || "Target", scale: "y", unit, stroke: chartColors.target, dash: [5, 5],
+    series.push({label: options.targetLabel || "Target", scale: "y", unit, ...targetStyle,
       values: [[first, last], [target ?? null, target ?? null]]});
+    for (const item of series) item.width = item.dash ? 1.6 : 2.2;
     const data = root.uPlot.join(series.map(item => item.values));
     const signature = JSON.stringify({aligned: options.alignTimeAxes === true, inspector: !!options.inspector,
       series: series.map(({label, stroke, scale, stepped, dash, spanGaps, points}) =>
@@ -97,7 +98,7 @@ import {drawExtractionWindows, drawChartIntervals, drawPumpStart} from "./chart-
       host.chartSignature = signature;
     }
     const axis = {font: "12px system-ui, sans-serif", stroke: chartColors.muted, gap: 8,
-      grid: {stroke: chartColors.grid, width: 1}, ticks: {show: false}};
+      grid: {...chartGrid}, ticks: {show: false}};
     const aligned = options.alignTimeAxes === true;
     const chartAxisFont = aligned || options.pressure ? "10px system-ui, sans-serif" :
       axis.font;
@@ -158,14 +159,17 @@ import {drawExtractionWindows, drawChartIntervals, drawPumpStart} from "./chart-
           compact(value) + "g/s") : value.toFixed(1) + " g/s")});
     const flowMin = options.tertiary?.min ?? 0;
     const flowMax = options.tertiary?.max ?? 2.5;
-    if (options.inspector) {
-      // The stage strip uses these same outer margins. Units live in the header.
+    const compactAxes = options.inspector || options.unitsInLegend;
+    if (compactAxes) {
+      // The units are already in the heading or legend. Leave the plot
+      // room on phones, including when a second scale is visible.
       axes[0].size = 29;
-      axes[1] = {...axis, size: 38, gap: 7, space: 28,
-        values: (plot, ticks) => ticks.map(value => String(+value.toFixed(3)))};
+      const values = (plot, ticks) => ticks.map(value => String(+value.toFixed(3)));
+      axes[1] = {...axis, size: options.inspector ? 38 : 50, gap: 7, space: 28, values};
+      if (options.secondary) Object.assign(axes[2], {size: 32, gap: 7, values});
     }
     const config = {
-      ...size(), padding: options.inspector ? [10, 22, 0, 0] :
+      ...size(), padding: compactAxes ? [10, options.secondary ? 2 : 22, 0, 0] :
         aligned ? [16, 2, 0, 2] : [16, options.xSplits ? 28 : 12, 0, 8],
       scales: {x: {time: false, auto: false, min: first, max: last},
         y: {auto: false, min, max}, heat: {auto: false, min: 0, max: 100},
@@ -173,7 +177,7 @@ import {drawExtractionWindows, drawChartIntervals, drawPumpStart} from "./chart-
         pressure: {auto: false, min: 0, max: 12}},
       axes,
       series: [{}, ...series.map(item => ({label: item.label, stroke: item.stroke,
-        scale: item.scale, width: options.inspector ? (item.dash ? 1.6 : 2.2) : item.dash ? 1 : 1.8, dash: item.dash,
+        scale: item.scale, width: item.width, dash: item.dash,
         spanGaps: item.spanGaps === true, points: {show: item.points === true},
         ...(item.stepped ? {paths: root.uPlot.paths.stepped({align: 1})} : {})}))],
       legend: {show: options.legend === true, live: false}, select: {show: false},

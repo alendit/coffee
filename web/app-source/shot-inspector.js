@@ -1,14 +1,14 @@
 import {pressureTarget} from "./shot-profile.js";
 import {drawSeries} from "./chart-rendering.js";
-import {chartColors} from "./config.js";
+import {chartColors, targetStyle} from "./config.js";
 
-export function shotTraces(samples, mask) {
+export function shotTraces(samples, mask, {intervalMeans = true} = {}) {
   return [
     ["Pressure", samples.pressure, "bar", chartColors.pressure, mask & 16],
     ["Pump request", samples.pump, "%", chartColors.pump, mask & 4, true],
     ["Cup weight", samples.weight, "g", chartColors.weight, true],
     ["Reported flow", samples.flow, "g/s", chartColors.flow, mask & 8],
-    ["Temperature", samples.temperature, "°C", chartColors.temperature, mask & 1, true],
+    ["Temperature", samples.temperature, "°C", chartColors.temperature, mask & 1, intervalMeans],
     ["Heater request", samples.heater, "%", chartColors.heater, mask & 2, true],
   ];
 }
@@ -279,14 +279,14 @@ export function createShotInspector(document, container) {
     const highlight = selected || (shot.active_stage && phases.find(p => p.index === shot.active_stage.index));
     const overlays = [];
     if (shot.pressureTargets?.some(row => Number.isFinite(row[1])))
-      overlays.push({label: "Pressure target", stroke: chartColors.target, dash: [5, 4], rows: shot.pressureTargets});
+      overlays.push({label: "Pressure target", ...targetStyle, rows: shot.pressureTargets});
     for (const [phase, target] of targets) {
       if (phase.end <= phase.start) continue;
       const rows = Array.from({length: 33}, (_, i) => {
         const at = phase.start + (phase.end - phase.start) * i / 32;
         return [at, target(at)];
       });
-      overlays.push({label: "Estimated pressure target", stroke: chartColors.target, dash: [5, 4], rows});
+      overlays.push({label: "Estimated pressure target", ...targetStyle, rows});
     }
     let optional = false;
     for (const [label, rows, unit, color, enabled, stepped] of traces) {

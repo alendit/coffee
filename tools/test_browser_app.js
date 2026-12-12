@@ -241,6 +241,18 @@ class FakeElement {
   getBoundingClientRect() { return {left: 0, width: 480}; }
 }
 
+// Exercise the same inspector panels and More traces controls the user sees.
+function monitorPlots(document) {
+  const visit = node => [node, ...node.children.flatMap(visit)];
+  const controls = visit(document.getElementById("task-shot-inspector"));
+  for (const el of controls) {
+    if (el.type !== "checkbox" || el.checked) continue;
+    el.checked = true;
+    el.dispatch("change");
+  }
+  return label => controls.find(el => el.chartConfig?.series[0].label === label);
+}
+
 class FakeDocument {
   constructor(shippedIds = null) {
     this.shippedIds = shippedIds;
@@ -2335,6 +2347,13 @@ async function testStoredShotHistoryInteraction() {
     assert.equal(document.getElementById("shot-comparison").hidden, false,
       "enabling comparison reveals the selected pair");
     const chart = document.getElementById("shot-temperature-comparison");
+    const primary = document.getElementById("stored-shot-chart").chartConfig.series;
+    for (const [comparison, series] of [[chart, primary[0]],
+        [document.getElementById("shot-heater-comparison"), primary[1]]]) {
+      const shown = comparison.chartConfig.series[0];
+      assert.deepEqual([shown.stroke, shown.width, shown.stepped],
+        [series.stroke, series.width, series.stepped]);
+    }
     assert.equal(chart.comparisonState.first[0].time, 0);
     assert.equal(chart.comparisonState.second[0].time, 0,
       "each shot trace aligns to its own elapsed-time zero");
@@ -3024,15 +3043,13 @@ async function testIncrementalLiveGraphsAndSessionIsolation() {
       new URL(url, "http://controller").pathname === "/v1/logs"); attempt++) {
       await new Promise(resolve => setImmediate(resolve));
     }
-    const temperatureValues = () =>
-      document.getElementById("live-chart").chartConfig.series[0].values[1];
-    const temperatureTimes = () =>
-      document.getElementById("live-chart").chartConfig.series[0].values[0];
-    const heaterValues = () =>
-      document.getElementById("live-chart").chartConfig.series[1].values[1];
-    const flowValues = () =>
-      document.getElementById("live-chart").chartConfig.series[2].values[1];
-    const taskChart = document.getElementById("live-chart").chart;
+    const ready = document.getElementById("live-chart");
+    assert.equal(ready.chart, undefined, "a shot must not draw a second, hidden ready chart");
+    const panel = monitorPlots(document);
+    const readings = label => panel(label).chartConfig.series[0].values;
+    const temperatureValues = () => readings("Temperature")[1];
+    const heaterValues = () => readings("Heater request")[1];
+    const flowValues = () => readings("Reported flow")[1];
     assert.equal(document.getElementById("header-pump").dataset.state,
       "unsynced", "a connected UART stays amber until startup GET zero is confirmed");
     assert.equal(document.getElementById("header-pump").title,
@@ -3050,14 +3067,9 @@ async function testIncrementalLiveGraphsAndSessionIsolation() {
     assert.deepEqual(temperatureValues().slice(0, 2), [90, 91]);
     assert.ok(temperatureValues().slice(2).every(value => value === null),
       "unobserved prepared bins remain visible gaps");
-    assert.equal(temperatureTimes()[0], 0);
-    assert.equal(temperatureTimes().at(-1), 50,
-      "the graph shows normal-brew target time after the shot-start offset");
-    assert.deepEqual(document.getElementById("live-chart").chartConfig.options.phases
-      .map(({label, start, end}) => ({label, start, end})),
-      [{label: "Preheat", start: 0, end: 12.3},
-        {label: "Preinfusion", start: 12.3, end: 14.6}],
-      "live shading extends only through the current phase");
+    assert.equal(readings("Temperature")[0][0], 50 / 75);
+    assert.equal(readings("Temperature")[0].at(-1), 14.6,
+      "bin close is clipped to the observed span");
     const stageButtons = () => {
       const labels = [];
       function collect(node) {
@@ -3067,63 +3079,24 @@ async function testIncrementalLiveGraphsAndSessionIsolation() {
       collect(document.getElementById("task-shot-inspector"));
       return labels;
     };
-    assert.ok(stageButtons().includes("Preinfusion · 2.300 s"));
+    assert.deepEqual(stageButtons(), ["Preheat · 12.300 s", "Preinfusion · 2.300 s"]);
     assert.deepEqual(heaterValues().slice(0, 2), [10, 20]);
     assert.deepEqual(flowValues().slice(0, 2), [0.3, 0.4]);
-    assert.equal(taskChart.options.scales.flow.min, 0);
-    assert.equal(taskChart.options.scales.flow.max, 2.5);
-    const strokes = taskChart.options.series.slice(1, 5).map(s => s.stroke);
-    assert.equal(new Set(strokes).size, 4,
-      "each visible signal has its own trace color");
-    assert.equal(taskChart.options.axes[1].stroke, strokes[0],
-      "temperature scale labels match the temperature trace");
-    assert.equal(document.getElementById("live-chart").chart.options.scales.pressure.min, 0);
-    assert.equal(document.getElementById("live-chart").chart.options.scales.pressure.max, 12);
-    const pressureAxis = taskChart.options.axes.find(axis =>
-      axis.scale === "pressure");
-    assert.ok(pressureAxis, "pressure has a dedicated outside plot axis");
-    assert.equal(pressureAxis.side, 3, "pressure labels sit on the left");
-    assert.equal(pressureAxis.size(taskChart), 0,
-      "the live pressure labels share the temperature gutter on mobile");
-    assert.equal(pressureAxis.stroke, strokes[3],
-      "pressure scale labels match the pressure trace");
-    assert.deepEqual(pressureAxis.values(taskChart, [0, 6, 12]),
-      ["0bar", "6bar", "12bar"]);
-    const pressureValues = document.getElementById("live-chart").chartConfig.series
-      .find(item => item.scale === "pressure").values[1];
-    assert.deepEqual(pressureValues, [7.5],
-      "the TaskView pressure trace reaches the chart data");
-    assert.deepEqual(taskChart.options.axes.map(axis => axis.scale || "x/y"),
-      ["x/y", "x/y", "pressure", "heat", "flow"]);
+    const labels = ["Temperature", "Heater request", "Reported flow", "Pump request", "Pressure", "Cup weight"];
+    assert.equal(new Set(labels.map(label => panel(label).chartConfig.series[0].stroke)).size, labels.length);
+    assert.deepEqual(readings("Pressure")[1].filter(Number.isFinite), [7.5]);
+    assert.deepEqual(readings("Pressure")[0], readings("Temperature")[0]);
 
     await app.pollState();
     assert.deepEqual(stageButtons(), ["Preheat · 12.300 s", "Preinfusion · 3.200 s",
       "Brewing · 12.300 s", "Finishing · 1.500 s"]);
-    assert.deepEqual(document.getElementById("live-chart").chartConfig.options.phases
-      .map(({label, start, end}) => ({label, start, end})),
-      [{label: "Preheat", start: 0, end: 12.3},
-        {label: "Preinfusion", start: 12.3, end: 15.5},
-        {label: "Brewing", start: 15.5, end: 27.8},
-        {label: "Finishing", start: 27.8, end: 29.3}],
-      "the live Monitor separates the frozen machine phase from growing finishing");
-    const monitorChart = document.getElementById("live-chart").chartConfig;
-    const monitorTailIndex = monitorChart.series[0].values[0].indexOf(28);
-    assert.notEqual(monitorTailIndex, -1);
-    assert.equal(monitorChart.series[0].values[1][monitorTailIndex], 94);
-    assert.equal(monitorChart.series[1].values[1][monitorTailIndex], 0);
-    const monitorFlow = monitorChart.series.find(item => item.scale === "flow");
-    const monitorFlowIndex = monitorFlow.values[0].indexOf(28);
-    assert.notEqual(monitorFlowIndex, -1,
-      "a real finishing flow zero reaches the live Monitor series");
-    assert.equal(monitorFlow.values[1][monitorFlowIndex], 0);
-    const monitorPump = monitorChart.series.find(item => item.label === "Pump request");
-    const monitorPumpIndex = monitorPump.values[0].indexOf(28);
-    assert.notEqual(monitorPumpIndex, -1);
-    assert.equal(monitorPump.values[1][monitorPumpIndex], 0);
-    const monitorPressure = monitorChart.series.find(item => item.scale === "pressure");
-    const monitorPressureIndex = monitorPressure.values[0].indexOf(28);
-    assert.notEqual(monitorPressureIndex, -1);
-    assert.equal(monitorPressure.values[1][monitorPressureIndex], 0);
+    for (const [name, expected] of [["Temperature", 94], ["Heater request", 0],
+        ["Reported flow", 0], ["Pump request", 0], ["Pressure", 0]]) {
+      const [times, values] = readings(name);
+      const index = times.indexOf(43 * 50 / 75);
+      assert.notEqual(index, -1, name);
+      assert.equal(values[index], expected, name + " in finishing bin 42 at its close");
+    }
     assert.equal(document.getElementById("task-pressure").textContent, "—",
       "a stale pressure sample is not reused as a live shot value");
     assert.equal(document.getElementById("header-wifi").dataset.state, "connected",
@@ -3215,23 +3188,26 @@ async function testIncrementalLiveGraphsAndSessionIsolation() {
       readyState("ready-unchanged", {epoch: 1, sequence: 61, full: false,
         points: []}, 61500000, 0));
     await app.connect("http://ready-controller", "");
+    const temperatureTimes = () => ready.chartConfig.series[0].values[0];
+    const readyTemperatures = () => ready.chartConfig.series[0].values[1];
+    const readyHeaters = () => ready.chartConfig.series[1].values[1];
     assert.deepEqual(temperatureTimes(), readyPoints.map(point => point[0] / 1000 - .25),
       "full ready history occupies the seconds axis rather than disappearing off-screen");
     const heaterTimes = () =>
       document.getElementById("live-chart").chartConfig.series[1].values[0];
     assert.deepEqual(heaterTimes(), temperatureTimes());
-    assert.deepEqual(heaterValues(), readyPoints.map(point => point[2]));
+    assert.deepEqual(readyHeaters(), readyPoints.map(point => point[2]));
     const readyChart = document.getElementById("live-chart").chart;
     await app.pollState();
     assert.deepEqual(temperatureTimes(), readyPoints.map((_, index) => index - 59.25));
     assert.deepEqual(heaterTimes(), temperatureTimes());
-    assert.equal(temperatureValues().at(-1), 96);
-    assert.equal(heaterValues().at(-1), 60);
+    assert.equal(readyTemperatures().at(-1), 96);
+    assert.equal(readyHeaters().at(-1), 60);
     await app.pollState();
     assert.deepEqual(temperatureTimes(), readyPoints.map((_, index) => index - 59.5),
       "an empty delta retains both traces and advances their age in seconds");
     assert.deepEqual(heaterTimes(), temperatureTimes());
-    assert.equal(heaterValues().at(-1), 60);
+    assert.equal(readyHeaters().at(-1), 60);
     assert.equal(document.getElementById("live-chart").chart, readyChart,
       "ready polls update the existing chart");
   } finally {
@@ -3309,7 +3285,6 @@ async function testTaskViewBrowserActionsRecipesAndWake() {
   let pumpSetAckUncertain = false, pumpRecoveryPending = false;
   let holdPumpUpdate = false, releasePumpUpdate = null;
   let flowMetricsAvailable = true;
-  let steamOverrideEnabled = true, steamOverrideActive = true;
   let wakeConfigured = false, outputStopEnabled = true, outputStopRevision = 1;
   let machinePowerSettings = {runtime_id: "runtime-task", enabled: true,
     host: "", expected_device_id: "", no_shot_minutes: 60,
@@ -3444,8 +3419,6 @@ async function testTaskViewBrowserActionsRecipesAndWake() {
       cleaning_flush_count: cleaningMode ? 2 : 0,
       cleaning_flush_count_uncertain: cleaningMode,
       steam_mode: steamMode, steam_mode_known: true,
-      steam_override_enabled: steamOverrideEnabled,
-      steam_override_active: steamOverrideActive,
       heater_percent: steamMode ? 42 : 20,
       total_duration_s: shotView ? 18 : null,
       coffee_duration_s: shotView ? 11 : null,
@@ -3907,7 +3880,7 @@ async function testTaskViewBrowserActionsRecipesAndWake() {
     const initialGraph = document.getElementById("live-chart").chartConfig;
     assert.equal(document.getElementById("task-chart-view").hidden, false,
       "the ready view keeps its temperature/heat graph visible");
-    assert.equal(initialGraph.options.xMin, -59);
+    assert.equal(initialGraph.options.xMin, -60);
     assert.equal(initialGraph.options.xMax, 0);
     assert.deepEqual(initialGraph.series.map(item => item.label),
       ["Temperature", "Heat demand", "Target"]);
@@ -5115,21 +5088,28 @@ async function testTaskViewBrowserActionsRecipesAndWake() {
     assert.equal(document.getElementById("task-total-duration").textContent, "18.0 s");
     assert.equal(document.getElementById("task-coffee-duration").textContent, "11.0 s");
     assert.equal(document.getElementById("task-average-flow").textContent, "2.30 g/s");
-    const frozenChart = document.getElementById("live-chart").chart;
-    assert.equal(frozenChart.options.scales.x.max, 30);
-    assert.equal(frozenChart.options.scales.flow.min, 0);
-    assert.equal(frozenChart.options.scales.flow.max, 2.5);
-    assert.equal(frozenChart.options.series.find(series => series.scale === "flow").spanGaps,
-      true, "joined chart timestamps cannot introduce new flow breaks");
-    assert.ok(frozenChart.data[0][1].includes(null), "missing telemetry bins remain gaps");
-    const frozenData = JSON.parse(JSON.stringify(frozenChart.data));
-    assert.equal(frozenChart.options.axes.some(axis => axis.scale === "heat"), true,
-      "heater and pump request share a visible zero to 100 percent axis");
+    const panel = monitorPlots(document);
+    const snapshot = () => ["Pressure", "Cup weight", "Temperature", "Heater request",
+      "Pump request", "Reported flow"].map(label => {
+      const host = panel(label);
+      return [label, host.chart.scales.x.max, ...host.chartConfig.series[0].values];
+    });
+    const frozenData = snapshot();
+    assert.ok(frozenData.every(([, end]) => end === 19),
+      "review fills the 19 s recording, including the tail after the 18 s brew");
+    assert.ok(panel("Reported flow").chartConfig.series[0].values[1].includes(null),
+      "missing telemetry bins remain gaps");
+    for (const label of ["Pump request", "Heater request"]) {
+      const host = panel(label);
+      assert.equal(host.chart.scales.y.min, 0);
+      assert.equal(host.chart.scales.y.max, 100);
+      assert.equal(host.chartConfig.series[0].stepped, true);
+    }
     taskMode = "history";
     await app.pollState();
     assert.equal(document.getElementById("task-chart-recipe").textContent, "New recipe");
     assert.equal(document.getElementById("task-total-duration").textContent, "18.0 s");
-    assert.deepEqual(document.getElementById("live-chart").chart.data, frozenData,
+    assert.deepEqual(snapshot(), frozenData,
       "the selected history chart uses the same prepared trace and x extent as the frozen result");
     await document.getElementById("task-center-chart").dispatch("click");
     assert.equal(taskMode, "ready");
@@ -5138,11 +5118,11 @@ async function testTaskViewBrowserActionsRecipesAndWake() {
     await app.pollState();
     assert.equal(document.getElementById("task-average-flow").textContent, "—",
       "a scale gap does not become a made-up zero average");
-    const gappedResult = JSON.parse(JSON.stringify(document.getElementById("live-chart").chart.data));
+    const gappedResult = snapshot();
     taskMode = "history";
     await app.pollState();
     assert.equal(document.getElementById("task-average-flow").textContent, "—");
-    assert.deepEqual(document.getElementById("live-chart").chart.data, gappedResult);
+    assert.deepEqual(snapshot(), gappedResult);
     await document.getElementById("task-center-chart").dispatch("click");
     flowMetricsAvailable = true;
     taskMode = "brew";
@@ -5166,19 +5146,10 @@ async function testTaskViewBrowserActionsRecipesAndWake() {
     assert.equal(document.getElementById("task-steam-details").hidden, false);
     assert.equal(document.getElementById("task-steam-target").textContent, "130.0 °C");
     assert.equal(document.getElementById("task-steam-heater").textContent, "42%");
-    assert.equal(document.getElementById("task-steam-control").textContent,
-      "Enabled · active");
-    steamOverrideActive = false;
-    await app.pollState();
-    assert.equal(document.getElementById("task-steam-control").textContent,
-      "Enabled · paused", "saved enablement does not imply active control");
-    steamOverrideEnabled = false;
-    await app.pollState();
-    assert.equal(document.getElementById("task-steam-control").textContent, "Disabled");
     assert.equal(document.getElementById("task-chart-view").hidden, false);
-    assert.equal(document.getElementById("task-flow-legend").hidden, true);
+    assert.equal(document.getElementById("task-shot-inspector").hidden, true);
     assert.equal(document.getElementById("task-metrics").hidden, true);
-    assert.equal(document.getElementById("live-chart").chartConfig.options.xMin, -59);
+    assert.equal(document.getElementById("live-chart").chartConfig.options.xMin, -60);
     assert.equal(document.getElementById("live-chart").chartConfig.options.xMax, 0);
     assert.equal(document.getElementById("live-chart").chartConfig.series.length, 3,
       "steam reuses the temperature/heater chart without scale flow or shot target details");
@@ -5234,7 +5205,8 @@ async function testTaskViewBrowserActionsRecipesAndWake() {
       "an active shot keeps precedence over the steam view");
     assert.equal(document.getElementById("task-chart-view").hidden, false);
     assert.equal(document.getElementById("task-steam-details").hidden, true);
-    assert.equal(document.getElementById("task-flow-legend").hidden, false);
+    assert.equal(document.getElementById("task-shot-inspector").hidden, false);
+    assert.equal(document.getElementById("live-chart").hidden, true);
 
     taskMode = "standby";
     await app.pollState();
@@ -5392,117 +5364,37 @@ async function main() {
     ({...extra, chart_trace: makeTaskChart(rows, target_s)});
   const decodedRows = [
     [916, 100, 250, 0, 75],
+    [65534, 254, 255, 254, 254],
+    [1600, 101, 251, 255, 255],
+    [900, 0, -35, 75, 90],
     [65535, 255, 255, 254, 254],
-    [1600, 101, 251, 100, 255],
   ];
-  const decodedTrace = decodeTaskTrace(makeTraceTask(decodedRows, 20,
-    {total_duration_s: 20}));
-  assert.deepEqual(decodedTrace.temperature, [[0, 91.6], [10, null], [20, null]]);
-  assert.deepEqual(decodedTrace.heat, [[0, 100], [10, null], [20, null]]);
-  assert.deepEqual(decodedTrace.flow, [[0, 2.5], [20, 2.5]],
-    "flow holds through missing readings while other channels retain their gaps");
-  assert.deepEqual(decodedTrace.pressure, [[0, 7.5], [20, null]],
-    "pressure shares row alignment and preserves explicit missing samples");
-  const decodedPump = decodeTaskTrace(makeTraceTask(decodedRows, 20));
-  const loadingTrace = decodeTaskTrace(makeTraceTask(decodedRows, 20,
-    {total_duration_s: 0, trace_observed_span_s: 10, shot_loading: true}));
-  assert.deepEqual(loadingTrace.pressure, [[0, 7.5]],
-    "loading observations use the request clock before extraction begins");
-  assert.deepEqual(decodedPump.pump, [[0, 0], [20, 100]],
-    "unobserved pump bins are omitted and zero remains a valid request");
-  assert.deepEqual(decodeTaskTrace(makeTraceTask([
-    [65534, 254, 255, 43, 254],
-    [65534, 254, 255, 255, 254],
-    [65534, 254, 255, 75, 254],
-  ], 20)).pump,
-  [[0, 43], [10, null], [20, 75]],
-  "explicit unavailable pump samples break the request line");
-  assert.deepEqual(decodeTaskTrace(makeTraceTask([
-    [65535, 255, 255, 255, 255],
-    [65535, 255, 255, 255, 255],
-    [65535, 255, 255, 255, 255],
-  ], 20)).pump, [[0, null], [10, null], [20, null]],
-  "missing aligned pump values remain unknown, not fabricated");
-  const fallbackTrace = decodeTaskTrace({chart_trace: makeTaskChart([], null)});
-  assert.equal(fallbackTrace.targetSeconds, 40,
-    "unknown trace targets include ten seconds of headroom");
-  assert.equal(decodeTaskTrace(makeTraceTask(decodedRows, 1220))
-    .temperature[2][0], 1220,
-    "expanded traces keep their full time axis beyond 600 seconds");
-  const noObservation = decodeTaskTrace(makeTraceTask(
-    [[65534, 254, 255, 254, 254]], 30));
-  assert.deepEqual(noObservation.temperature, []);
-  assert.deepEqual(noObservation.heat, []);
-  assert.deepEqual(noObservation.flow, []);
-  const oneObservation = decodeTaskTrace(makeTraceTask(
-    [[916, 25, 250, 50, 75]], 30));
-  assert.deepEqual(oneObservation.temperature, [[0, 91.6]]);
-  assert.deepEqual(oneObservation.heat, [[0, 25]]);
-  assert.deepEqual(oneObservation.flow, [[0, 2.5]]);
-
-  const sparseRows = Array.from({length: 10},
-    () => [65534, 254, 255, 254, 254]);
-  const setTrace = (index, temperature, heat, flow, pump = 254, pressure = 254) => {
-    const row = sparseRows[index];
-    if (temperature !== null) row[0] = Math.round(temperature * 10);
-    row[1] = heat; row[2] = flow; row[3] = pump; row[4] = pressure;
-  };
-  setTrace(0, 92, 20, 100, 0, 75);
-  setTrace(2, 93, 30, 120, 43, 80);
-  setTrace(3, null, 254, 255, 255, 255);
-  sparseRows[3][0] = 65535;
-  setTrace(4, 94, 40, 140, 75, 90);
-  setTrace(5, null, 255, 255, 254, 255);
-  setTrace(6, 95, 50, 160, 50, 100);
-  setTrace(7, null, 254, 255, 255, 255);
-  setTrace(8, 96, 60, 180, 60, 110);
-  const sparseDecoded = decodeTaskTrace(makeTraceTask(sparseRows, 9,
-    {total_duration_s: 9}));
-  assert.deepEqual(sparseDecoded.temperature, [[0, 92], [2, 93], [3, null],
-    [4, 94], [6, 95], [8, 96]],
-  "unobserved bins are omitted while explicit temperature breaks remain null");
-  assert.deepEqual(sparseDecoded.heat, [[0, 20], [2, 30], [4, 40], [5, null],
-    [6, 50], [8, 60]],
-  "heater-only gaps remain distinct from unobserved bins");
-  assert.deepEqual(sparseDecoded.flow, [[0, 1], [2, 1.2], [4, 1.4],
-    [6, 1.6], [8, 1.8], [9, 1.8]],
-  "flow bridges both kinds of gaps and holds to observed shot end");
-  assert.deepEqual(sparseDecoded.pump, [[0, 0], [2, 43], [3, null], [4, 75],
-    [6, 50], [7, null], [8, 60]],
-  "pump samples remain aligned across explicit and unobserved bins");
-  assert.deepEqual(sparseDecoded.pressure, [[0, 7.5], [2, 8], [3, null],
-    [4, 9], [5, null], [6, 10], [7, null], [8, 11]],
-  "pressure preserves loss gaps and does not draw unobserved bins");
-
-  const edgeRows = Array.from({length: 10},
-    () => [65535, 255, 255, 254, 254]);
-  edgeRows[4][2] = 140;
-  edgeRows[8][2] = 180;
-  edgeRows[9][2] = 200;
-  assert.deepEqual(decodeTaskTrace(makeTraceTask(edgeRows, 9,
-    {total_duration_s: 8.75})).flow,
-  [[0, 1.4], [4, 1.4], [8, 1.8], [8.75, 1.8]],
-  "flow holds both observed edges without extending into future recipe padding");
-  for (const view of ["history", "result"]) {
-    assert.deepEqual(decodeTaskTrace(makeTraceTask(edgeRows, 9,
-      {view, total_duration_s: 100,
-      history_detail: {start_monotonic_us: 1000000, end_monotonic_us: 8500000}})).flow,
-    [[0, 1.4], [4, 1.4], [7.5, 1.4]],
-    "recorded machine end bounds flow even when other duration metadata includes tail");
+  const sample = decodeTaskTrace(makeTraceTask(decodedRows, 20, {total_duration_s: 20})).inspection;
+  for (const [signal, first, last] of [["temperature", 91.6, 90], ["heater", 100, 0],
+      ["flow", 2.5, -.35], ["pump", 0, 75], ["pressure", 7.5, 9]]) {
+    assert.deepEqual(sample[signal], [[5, first], [10, null], [15, null], [20, last]],
+      signal + " preserves both empty and invalid bins, and the final close");
   }
-  const absentFlowRows = Array.from({length: 10},
-    () => [65535, 255, 255, 254, 254]);
-  assert.deepEqual(decodeTaskTrace(makeTraceTask(absentFlowRows, 9,
-    {total_duration_s: 9})).flow, [],
-  "an absent scale does not fabricate a zero flow line");
-  edgeRows[0][2] = 0;
-  assert.deepEqual(decodeTaskTrace(makeTraceTask(edgeRows, 9,
-    {total_duration_s: 0})).flow, [[0, 0]],
-  "zero flow remains a valid observation at shot start");
-  const signedRows = [[65534, 254, -35, 254, 254]];
-  assert.deepEqual(decodeTaskTrace(makeTraceTask(signedRows, 1,
-    {total_duration_s: 1})).flow, [[0, -0.35], [1, -0.35]],
-  "signed centi-flow values remain representable in aligned chart rows");
+  assert.ok(sample.weight.every(([, value]) => value === null),
+    "a trace without scale data never fabricates zero weight");
+  const loading = decodeTaskTrace(makeTraceTask(decodedRows, 20,
+    {total_duration_s: 0, trace_observed_span_s: 5, shot_loading: true}));
+  assert.deepEqual(loading.inspection.pressure, [[5, 7.5]],
+    "an empty bin at the loading boundary must not erase the preceding reading");
+  const fallback = decodeTaskTrace({chart_trace: makeTaskChart([], null)});
+  assert.equal(fallback.binSeconds, 40 / 75);
+  assert.equal(decodeTaskTrace(makeTraceTask(decodedRows, 1220,
+    {total_duration_s: 1220})).inspection.temperature.at(-1)[0], 1220);
+  for (const view of ["history", "result"]) {
+    const trace = decodeTaskTrace(makeTraceTask(decodedRows, 20,
+      {view, total_duration_s: 100,
+        history_detail: {start_monotonic_us: 1000000, end_monotonic_us: 8500000}}));
+    assert.deepEqual(trace.inspection.flow, [[5, 2.5], [7.5, null]],
+      "a recorded end clips the last bin without extending flow into a gap");
+  }
+  assert.deepEqual(decodeTaskTrace(makeTraceTask([[65534, 254, 0, 254, 254]], 1,
+    {total_duration_s: 0})).inspection.flow, [[0, 0]],
+    "zero flow remains a valid observation at shot start");
 
   const draftState = {server: null, draft: {}, enabledDraft: false,
     steamEnabledDraft: false, preheatEnabledDraft: false,

@@ -32,8 +32,6 @@ export function createTaskView(dependencies) {
         readyGraphView);
       const ready = readyGraphView;
       inspection.hidden = !chart || readyGraphView;
-      setIfChanged(byId("live-chart"), "hidden", chart && !readyGraphView);
-      setIfChanged(byId("task-chart-legend"), "hidden", chart && !readyGraphView);
       setIfChanged(byId("task-standby-view"), "hidden", !standby);
       setIfChanged(byId("task-ready-view"), "hidden", !ready);
       setIfChanged(byId("task-chart-view"), "hidden", !chart);
@@ -66,19 +64,15 @@ export function createTaskView(dependencies) {
       setIfChanged(byId("task-recipe-specs"), "hidden", steamView);
       setIfChanged(byId("task-steam-details"), "hidden", !steamView);
       const machineSnapshot = controller.state && controller.state.machine || {};
-      const steamTarget = Number.isFinite(machineSnapshot.effective_target_temperature_c) ?
+      const target = Number.isFinite(machineSnapshot.effective_target_temperature_c) ?
         machineSnapshot.effective_target_temperature_c : machineSnapshot.target_temperature_c;
       const steamHeater = Number.isFinite(task.heater_percent) ? task.heater_percent :
         machineSnapshot.heater_percent;
       setIfChanged(byId("task-steam-target"), "textContent",
-        Number.isFinite(steamTarget) ? steamTarget.toFixed(1) + " °C" : "— °C");
+        Number.isFinite(target) ? target.toFixed(1) + " °C" : "— °C");
       setIfChanged(byId("task-steam-heater"), "textContent",
         Number.isFinite(steamHeater) ?
           Math.max(0, Math.min(100, steamHeater)).toFixed(0) + "%" : "— %");
-      setIfChanged(byId("task-steam-control"), "textContent",
-        task.steam_override_enabled === true ?
-          task.steam_override_active === true ? "Enabled · active" : "Enabled · paused" :
-          task.steam_override_enabled === false ? "Disabled" : "Unavailable");
       setIfChanged(byId("task-dose"), "textContent",
         Number.isFinite(recipe.coffee_weight_g) ?
           recipe.coffee_weight_g.toFixed(0) + " g" : "— g");
@@ -150,22 +144,16 @@ export function createTaskView(dependencies) {
         !controller.connected || taskState.taskActionBusy || pumpState.pumpStrengthBusy ||
         task.view === "brew");
 
-      const targetTemperature = Number.isFinite(task.target_temperature_c) ?
-        task.target_temperature_c : null;
-      const trace = decodeTaskTrace(task);
       const graphMask = graphSettings.state().mask;
+      const thermal = readyGraphView && (graphMask & 3) !== 0;
+      setIfChanged(byId("live-chart"), "hidden", !thermal);
+      setIfChanged(byId("task-chart-legend"), "hidden", !thermal);
       setIfChanged(byId("task-chart-recipe"), "textContent", recipe.name || "—");
       setIfChanged(byId("task-chart-heading"), "hidden", readyGraphView);
       setIfChanged(byId("task-temperature-legend"), "hidden",
         !(graphMask & 0x01));
       setIfChanged(byId("task-heat-legend"), "hidden",
         !(graphMask & 0x02));
-      setIfChanged(byId("task-pump-legend"), "hidden",
-        readyGraphView || !(graphMask & 0x04));
-      setIfChanged(byId("task-flow-legend"), "hidden",
-        readyGraphView || !(graphMask & 0x08));
-      setIfChanged(byId("task-pressure-legend"), "hidden",
-        readyGraphView || !(graphMask & 0x10));
       setIfChanged(byId("task-metrics"), "hidden", readyGraphView);
       setIfChanged(byId("task-chart-controls"), "hidden", readyGraphView);
       const preinfusionReason = task.preinfusion_failure_reason;
@@ -186,62 +174,51 @@ export function createTaskView(dependencies) {
         new Date(shotStartUtcUs / 1000).toLocaleString() : task.view === "result" && task.timestamp || "—";
       setIfChanged(byId("task-chart-timestamp"), "textContent", shotTimestamp);
       setIfChanged(byId("task-chart-timestamp"), "hidden", !review);
-      let chartTemperature = graphMask & 0x01 ? trace.temperature : [];
-      let chartHeat = graphMask & 0x02 ? trace.heat : [];
-      let chartPump = graphMask & 0x04 ? trace.pump : [];
-      let chartTarget = graphMask & 0x01 ? targetTemperature : null;
-      let chartPressure = graphMask & 0x10 ? trace.pressure : [];
-      let chartXMin = 0, chartXMax = trace.targetSeconds;
-      let timeLabel = seconds => Math.max(0, seconds).toFixed(0) + " s";
-      let chartFlow = trace.flow;
-      if (readyGraphView) {
-        const machineSnapshot = controller.state && controller.state.machine || {};
-        chartTarget = Number.isFinite(machineSnapshot.effective_target_temperature_c) ?
-          machineSnapshot.effective_target_temperature_c :
-          Number.isFinite(machineSnapshot.target_temperature_c) ?
-            machineSnapshot.target_temperature_c : null;
-        chartXMin = -59; chartXMax = 0;
-        timeLabel = seconds => seconds === 0 ? "Now" : Math.round(seconds) + " s";
-        const points = controller.graphs && controller.graphs.temperature &&
-          controller.graphs.temperature.points;
+      if (thermal) {
+        const host = byId("live-chart");
+        const chartTemperature = [], chartHeat = [];
+        const append = (seconds, temperature, heater) => {
+          chartTemperature.push([seconds, Number.isFinite(temperature) ? temperature : null]);
+          chartHeat.push([seconds, Number.isFinite(heater) ? heater : null]);
+        };
+        const points = controller.graphs?.temperature?.points;
         if (Array.isArray(points) && points.length) {
           const nowMs = Number.isFinite(machineSnapshot.monotonic_us) ?
             machineSnapshot.monotonic_us / 1000 : points[points.length - 1][0];
           // Cached graph timestamps are milliseconds; the ready axis is seconds.
-          chartTemperature = points.map(point => [(point[0] - nowMs) / 1000,
-            Number.isFinite(point[1]) ? point[1] : null]);
-          chartHeat = points.map(point => [(point[0] - nowMs) / 1000,
-            Number.isFinite(point[2]) ? point[2] : null]);
+          let previous;
+          for (const [ms, temperature, heater] of points) {
+            const seconds = (ms - nowMs) / 1000;
+            if (seconds < -60) continue;
+            if (seconds - previous >= 2) append(previous + 1, null, null);
+            append(seconds, temperature, heater);
+            previous = seconds;
+          }
         } else {
           const temperatures = Array.isArray(machineSnapshot.temperature_graph_60s) ?
             machineSnapshot.temperature_graph_60s : [];
           const heaters = Array.isArray(machineSnapshot.heater_graph_60s) ?
             machineSnapshot.heater_graph_60s : [];
           const count = Math.max(temperatures.length, heaters.length);
-          const xAt = index => count <= 1 ? 0 : -59 + index * 59 / (count - 1);
-          chartTemperature = temperatures.map((value, index) => [xAt(index),
-            Number.isFinite(value) ? value : null]);
-          chartHeat = heaters.map((value, index) => [xAt(index),
-            Number.isFinite(value) ? value : null]);
+          for (let i = 0; i < count; ++i) append(i + 1 - count, temperatures[i], heaters[i]);
         }
-        if (!(graphMask & 0x01)) chartTemperature = [];
-        if (!(graphMask & 0x02)) chartHeat = [];
-        chartPump = [];
-        chartFlow = null;
-        chartPressure = [];
-      }
-      if (!(graphMask & 0x01)) chartTarget = null;
-      const minTemp = chartTarget === null ? undefined : Math.max(0, chartTarget - 20);
-      const maxTemp = chartTarget === null ? undefined : chartTarget + 5;
-      setAttributeIfChanged(byId("live-chart"), "aria-label", readyGraphView ?
-        steamView ? "Original steam temperature and heater history" :
-          "Ready temperature and heater history" :
-        "Temperature, heat demand, pump request, scale-reported flow and pressure across recipe target time");
-      const chartOptions = {xMin: chartXMin, xMax: chartXMax,
-        alignTimeAxes: !readyGraphView,
-        yMin: minTemp, yMax: maxTemp, unit: "°C", precision: 1, timeLabel,
-        primaryLabel: "Temperature"};
-      if (!readyGraphView) {
+        const options = {xMin: -60, xMax: 0, unitsInLegend: true, minPadding: 2,
+          xSplits: () => host.clientWidth < 320 ? [-60, -30, 0] :
+            host.clientWidth < 480 ? [-60, -45, -30, -15, 0] : [-60, -50, -40, -30, -20, -10, 0],
+          timeLabel: seconds => seconds === 0 ? "Now" : Math.round(seconds) + " s"};
+        if (graphMask & 1) {
+          if (graphMask & 2) options.secondary = {
+            rows: chartHeat, color: chartColors.heater, label: "Heat demand"};
+          drawSeries(host, chartTemperature, Number.isFinite(target) ? target : null,
+            chartColors.temperature, options);
+        } else drawSeries(host, chartHeat, null, chartColors.heater, {
+          ...options, primaryLabel: "Heat demand", stepped: true, unit: "%", yMin: 0, yMax: 100});
+        const names = GRAPH_SERIES.filter(item => graphMask & item.bit & 3)
+          .map(item => item.key === "heat" ? "heat demand" : item.key);
+        setAttributeIfChanged(host, "aria-label",
+          (steamView ? "Steam graph of " : "Ready graph of ") + names.join(", "));
+      } else if (chart && !readyGraphView) {
+        const trace = decodeTaskTrace(task);
         const pumpStart = task.shot_loading ? null : task.pump_start_s ?? 0;
         // The normal-brew offset is measured from pump start. All plotted
         // phase boundaries use the request origin, just like the MCU chart.
@@ -275,7 +252,7 @@ export function createTaskView(dependencies) {
             task.stage_end_ms ?? Math.round(1000 * ((phases.finishingStart ?? phases.end) - pumpStart))),
             stage: task.stage_start_ms.length - 1, reason: "observed"});
         }
-        chartOptions.phases = recordedPhases({...detail, stage_definitions: stages,
+        const intervals = recordedPhases({...detail, stage_definitions: stages,
           stage_trace: events}, phases);
         const samples = trace.inspection;
         const span = review ? trace.observedSeconds :
@@ -284,28 +261,8 @@ export function createTaskView(dependencies) {
           binSeconds: trace.binSeconds, pressureTargets: samples.target,
           start_monotonic_us: 1 + pumpStart * 1e6, requested_monotonic_us: 1,
           stage_definitions: stages, stage_trace: events, binned: true},
-          chartOptions.phases, span, shotTraces(samples, graphMask));
-        chartOptions.pumpStart = pumpStart;
+          intervals, span, shotTraces(samples, graphMask, {intervalMeans: false}));
       }
-      if (graphMask & 0x02) chartOptions.secondary = {
-        rows: chartHeat, color: chartColors.heater, label: "Heat demand"};
-      if (!readyGraphView && graphMask & 0x04) chartOptions.secondaryOverlays = [{
-        rows: chartPump, color: chartColors.pump, label: "Pump request"}];
-      if (!readyGraphView && graphMask & 0x08) chartOptions.tertiary = {
-        rows: chartFlow, color: chartColors.flow, label: "Flow", precision: 2};
-      if (!readyGraphView && graphMask & 0x10) chartOptions.pressure = {
-        rows: chartPressure, color: chartColors.pressure, label: "Pressure"};
-      drawSeries(byId("live-chart"), chartTemperature, chartTarget,
-        chartColors.temperature, chartOptions);
-      const visibleGraphNames = GRAPH_SERIES.filter(item =>
-        graphMask & item.bit && (!readyGraphView || item.bit & 0x03))
-        .map(item => item.key === "heat" ? "heat demand" :
-          item.key === "pump" ? "pump request" : item.key);
-      setAttributeIfChanged(byId("live-chart"), "aria-label", readyGraphView ?
-        visibleGraphNames.length ? (steamView ? "Steam graph of " : "Ready graph of ") +
-          visibleGraphNames.join(", ") : "No ready graph lines selected" :
-        visibleGraphNames.length ? "Graph of " + visibleGraphNames.join(", ") +
-          " across recipe target time" : "No graph lines selected");
       const total = Number.isFinite(task.total_duration_s) ?
         task.total_duration_s.toFixed(1) + " s" : "—";
       const coffee = Number.isFinite(task.coffee_duration_s) ?

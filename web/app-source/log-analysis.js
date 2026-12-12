@@ -1,5 +1,6 @@
 import {captureModeDisplay} from "./shot-profile.js";
 import {drawSeries} from "./chart-rendering.js";
+import {chartColors} from "./config.js";
 
 export function createLogState() {
   return {downloading: false, analysisFile: null, analysisOffset: 0, logFiles: []};
@@ -116,12 +117,12 @@ export function createLogAnalysis(dependencies) {
       drawSeries(byId("log-temperature-chart"),
         summary.temperature_series.map(point => [point[0], point[1]]),
         Number.isFinite(summary.effective_target_temperature_c) ?
-          summary.effective_target_temperature_c : summary.target_temperature_c);
-      drawSeries(byId("log-heater-chart"), summary.heater_series, null, "#956536",
-        {yMin: 0, yMax: 100, unit: "%"});
+          summary.effective_target_temperature_c : summary.target_temperature_c, chartColors.temperature);
+      drawSeries(byId("log-heater-chart"), summary.heater_series, null, chartColors.heater,
+        {yMin: 0, yMax: 100, unit: "%", stepped: true});
       drawSeries(byId("log-applied-heater-chart"),
-        summary.applied_heater_series || [], null, "#527c6c",
-        {yMin: 0, yMax: 100, unit: "%"});
+        summary.applied_heater_series || [], null, chartColors.heater,
+        {yMin: 0, yMax: 100, unit: "%", primaryLabel: "Applied heat", stepped: true});
       const list = byId("shot-list"); list.replaceChildren();
       for (const [index, shot] of summary.shots.entries()) {
         const button = document.createElement("button");

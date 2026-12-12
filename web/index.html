@@ -86,7 +86,6 @@
         <div id="task-steam-details" class="task-recipe-specs task-steam-details" hidden>
           <span id="task-steam-target" data-label="Steam target">— °C</span>
           <span id="task-steam-heater" data-label="Heater">— %</span>
-          <span id="task-steam-control" data-label="Temp override">—</span>
         </div>
         <span id="task-ready-check" class="task-ready-check" role="status" hidden></span>
         <div id="task-ready-controls" class="task-controls">
@@ -114,9 +113,9 @@
       </section>
       <div id="task-chart-view" hidden>
         <div id="task-chart-heading" class="task-chart-heading"><strong id="task-chart-recipe">—</strong><span id="task-chart-shot-state"></span><time id="task-chart-timestamp" class="task-chart-timestamp" hidden>—</time></div>
-        <p id="task-chart-legend" class="chart-legend"><span id="task-temperature-legend" class="legend-temperature">Temperature · °C</span><span id="task-heat-legend" class="legend-heater">Heat demand · %</span><span id="task-flow-legend" class="legend-flow">Flow · g/s</span><span id="task-pump-legend" class="legend-pump">Pump request · %</span><span id="task-pressure-legend" class="legend-pressure">Pressure · 0–12 bar</span></p>
+        <p id="task-chart-legend" class="chart-legend"><span id="task-temperature-legend" class="legend-temperature">Temperature · °C</span><span id="task-heat-legend" class="legend-heater">Heat demand · %</span></p>
         <div id="task-shot-inspector" hidden></div>
-        <div id="live-chart" class="time-chart task-time-chart" role="img" aria-label="Temperature, heat demand, pump request, scale-reported flow and pressure across recipe target time"></div>
+        <div id="live-chart" class="time-chart task-time-chart" role="img" aria-label="Temperature and heat demand"></div>
         <div id="task-metrics" class="task-metrics"><span id="task-total-duration" data-label="Total">—</span><span id="task-coffee-duration" data-label="Coffee">—</span><span id="task-average-flow" data-label="Avg flow">—</span><div id="task-live-metrics" class="task-live-metrics" hidden><span id="task-pump-request" class="legend-pump" data-label="Pump">—</span><span id="task-pressure" class="legend-pressure" data-label="Press">—</span></div></div>
         <div id="task-chart-controls" class="task-controls">
           <button id="task-up-chart" type="button" class="secondary task-arrow" aria-label="Previous shot or recipe">↑</button>

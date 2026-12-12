@@ -180,7 +180,7 @@ async function checkMonitor(page) {
     // Measure the actual painted ticks across a resize and a view change.
     // Equal canvas widths alone missed different tick grids on the phone.
     CanvasRenderingContext2D.prototype.fillText = function (text, x, y, ...args) {
-      if (/^-?[\d.]+ s$/.test(text)) {
+      if (text === "Now" || /^-?[\d.]+ s$/.test(text)) {
         const row = labels.get(this.canvas) || [];
         if (row.at(-1)?.[1] >= x) row.length = 0;
         row.push([text, x]);
@@ -189,9 +189,12 @@ async function checkMonitor(page) {
       return fillText.call(this, text, x, y, ...args);
     };
     window.ticks = el => [...el.querySelectorAll(".shot-trace:not([hidden]) canvas")].map(c => labels.get(c));
+    window.thermalTicks = el => labels.get(el.querySelector("canvas"));
     const noop = () => {};
+    const machine = {effective_target_temperature_c: 92,
+      temperature_graph_60s: [91, 92, 93], heater_graph_60s: [41, 32, 0]};
     const render = createTaskView({document, byId: id => document.getElementById(id),
-      taskState: createTaskState(), controller: {state: {}, connected: true},
+      taskState: createTaskState(), controller: {state: {machine}, connected: true},
       powerState: {}, pumpState: {}, graphSettings: {state: () => ({mask: 31})},
       setIfChanged: (el, k, v) => { if (el[k] !== v) el[k] = v; },
       setAttributeIfChanged: (el, k, v) => el.setAttribute(k, v),
@@ -209,7 +212,13 @@ async function checkMonitor(page) {
         rows: Array.from({length: 76}, (_, i) =>
           [920, 30, 0, i === 24 ? 0 : i === 25 ? 254 : 28, 65, 1, i < 37 ? 28 : 255])}};
     window.display = view => {
-      if (view === "brew") render({...task, view, active_stage: {
+      if (view === "ready" || view === "steam") {
+        const steam = view === "steam";
+        machine.effective_target_temperature_c = steam ? 136 : 92;
+        render({view: "ready", temperature_c: 93, temperature_fresh: true,
+          steam_mode_known: true, steam_mode: steam, timer_state: "ready", heater_percent: 0,
+          target_temperature_c: machine.effective_target_temperature_c, recipe: task.recipe});
+      } else if (view === "brew") render({...task, view, active_stage: {
         index: 2, count: 4, target: 2.77, target_unit: "bar", pump: "pressure", fraction: .1451}});
       else if (view === "result") render({...task, view, stage_start_ms: [0,2599,15199,25399],
         trace_observed_span_s: 55.755, finishing_time: 2.75, total_duration_s: 48.4,
@@ -219,6 +228,29 @@ async function checkMonitor(page) {
     };
   });
   const root = page.locator("#task-shot-inspector");
+  const ready = page.locator("#live-chart");
+  const styles = host => host.evaluate(el => el.chart.series.slice(1).map(series => ({
+    width: series.width, dash: series.dash, stroke: series.stroke(el.chart),
+  })));
+  await page.setViewportSize({width: 1100, height: 844});
+  await page.evaluate(() => window.display("ready"));
+  const thermal = await styles(ready);
+  await page.evaluate(() => window.display("steam"));
+  assert.deepEqual(await styles(ready), thermal);
+  await page.setViewportSize({width: 320, height: 740});
+  await page.waitForFunction(() => {
+    const host = document.getElementById("live-chart");
+    return host.chart.width === host.clientWidth && window.thermalTicks(host)?.length === 3;
+  });
+  const warmup = await ready.evaluate(el => ({
+    ticks: window.thermalTicks(el).map(([text]) => text),
+    width: el.querySelector(".u-over").clientWidth,
+    min: el.chart.scales.y.min, max: el.chart.scales.y.max,
+  }));
+  assert.deepEqual(warmup.ticks, ["-60 s", "-30 s", "Now"]);
+  assert.ok(warmup.width >= 150 && warmup.min < 91 && warmup.max > 136,
+    "show the measured warm-up and steam target together on a narrow phone");
+  const lastReadyData = await ready.evaluate(el => el.chart.data);
   for (const [view, width] of [["brew", 1100], ["result", 390], ["preinfusion", 320], ["simple", 768]]) {
     await page.setViewportSize({width, height: 844});
     await page.evaluate(view => window.display(view), view);
@@ -232,7 +264,12 @@ async function checkMonitor(page) {
     assert.ok(ticks[0]?.length >= 2, JSON.stringify(ticks));
     for (const row of ticks) assert.deepEqual(row, ticks[0]);
     const stages = root.locator(".shot-stage-strip button");
+    assert.deepEqual(await ready.evaluate(el => el.chart.data), lastReadyData,
+      "the thermal chart must not redraw hidden shot data");
     if (view === "brew") {
+      const pressure = await styles(root.locator(".shot-trace .time-chart").first());
+      assert.equal(pressure[0].width, thermal[0].width);
+      assert.deepEqual(pressure[1], thermal.at(-1), "one target style in both charts");
       assert.match(await root.locator(".live-stage").innerText(), /Ramp to 9 bar.*3\/4.*15%.*2.77 bar/);
       await stages.nth(3).click();
       const input = root.getByRole("spinbutton");
@@ -245,6 +282,15 @@ async function checkMonitor(page) {
       await input.blur();
       await root.locator(".shot-stage-menu summary").click();
       await root.getByRole("button", {name: "All stages"}).click();
+      await root.getByText("More traces", {exact: true}).click();
+      for (const [label, expected] of [["Temperature", thermal[0]], ["Heater request", thermal[1]]]) {
+        const checkbox = root.getByRole("checkbox", {name: label});
+        await checkbox.check();
+        const host = root.locator(".shot-trace").filter({hasText: label}).locator(".time-chart");
+        assert.deepEqual((await styles(host))[0], expected, label);
+        await checkbox.uncheck();
+      }
+      await root.getByText("More traces", {exact: true}).click();
     } else if (view === "result") {
       assert.equal(await stages.count(), 6);
       assert.match(await stages.nth(3).getAttribute("aria-label"), /Ramp to 9 bar.*10.200 s/);

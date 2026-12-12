@@ -19,6 +19,8 @@
     pressure: "#0068d6", pump: "#752ac9", weight: "#007f70",
     flow: "#416784", temperature: "#a33660", heater: "#965307",
   };
+  export const chartGrid = {stroke: chartColors.grid, width: 1};
+  export const targetStyle = {stroke: chartColors.target, dash: [5, 4]};
   const BREW_SETTING_FIELDS = [
     {key: "target_temperature_c", label: "Brew reference target", unit: "°C", step: 0.1, min: 0, max: 150},
     {key: "kp", label: "Kp · normalized duty / °C", unit: "", step: 0.01, min: 0, max: 5},

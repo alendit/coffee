@@ -1,4 +1,5 @@
 import {drawSeries} from "./chart-rendering.js";
+import {chartColors} from "./config.js";
 import {expandColumnRecording} from "./recording-expansion.js";
 
 export function createRecordingComparison(dependencies) {
@@ -93,8 +94,8 @@ export function createRecordingComparison(dependencies) {
       const sampleSummary = samples => samples.items.length + " sample(s)" +
         (samples.eof ? " · complete" : " · incomplete (" +
           (samples.incompleteReason || "more samples are available") + ")");
-      byId("comparison-metadata").textContent = shotLabel(first) + " (blue) · " +
-        sampleSummary(firstSamples) + " | " + shotLabel(second) + " (lavender) · " +
+      byId("comparison-metadata").textContent = shotLabel(first) + " (solid) · " +
+        sampleSummary(firstSamples) + " | " + shotLabel(second) + " (dashed) · " +
         sampleSummary(secondSamples) + " · traces start at each shot's 0 s";
       const seriesFor = (shot, samples) => {
         const origin = shot.start_monotonic_us;
@@ -136,18 +137,17 @@ export function createRecordingComparison(dependencies) {
       const tempPad = Math.max(.5, (maxTemp - minTemp) * .08);
       const temperatureChart = byId("shot-temperature-comparison");
       const heaterChart = byId("shot-heater-comparison");
-      drawSeries(byId("shot-temperature-comparison"), a.map(row => [row.time, row.temperature]),
-        null, "#54768b", {xMin: 0, xMax, yMin: minTemp - tempPad,
+      const comparisonStyle = {label: "Comparison", stroke: "#837295", dash: [6, 4], stepped: true};
+      drawSeries(temperatureChart, a.map(row => [row.time, row.temperature]),
+        null, chartColors.temperature, {xMin: 0, xMax, yMin: minTemp - tempPad,
           yMax: maxTemp + tempPad, unit: "°C", timeLabel, label: "Temperature",
           bloomInterval: comparisonBloom,
-          stepped: true, overlays: [{label: "Comparison", stroke: "#837295", dash: [6, 4],
-            stepped: true, rows: b.map(row => [row.time, row.temperature])}]});
-      drawSeries(byId("shot-heater-comparison"), a.map(row => [row.time, row.heater]),
-        null, "#54768b", {xMin: 0, xMax, yMin: 0, yMax: 100, unit: "%", timeLabel,
+          stepped: true, overlays: [{...comparisonStyle, rows: b.map(row => [row.time, row.temperature])}]});
+      drawSeries(heaterChart, a.map(row => [row.time, row.heater]),
+        null, chartColors.heater, {xMin: 0, xMax, yMin: 0, yMax: 100, unit: "%", timeLabel,
           label: "Requested heater percentage", stepped: true,
           bloomInterval: comparisonBloom,
-          overlays: [{label: "Comparison", stroke: "#837295", dash: [6, 4],
-            stepped: true, rows: b.map(row => [row.time, row.heater])}]});
+          overlays: [{...comparisonStyle, rows: b.map(row => [row.time, row.heater])}]});
       temperatureChart.comparisonState = {first: a, second: b, xMax};
       heaterChart.comparisonState = {first: a, second: b, xMax};
       temperatureChart.dataset.comparisonReady = String(a.length + b.length > 0);
