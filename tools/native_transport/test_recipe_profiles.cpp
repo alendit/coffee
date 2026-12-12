@@ -59,6 +59,32 @@ struct Shot {
     }
 };
 
+static void check_staged_backoff() {
+    // The recipe's idle percentage is zero. On the recorded 8.86 bar
+    // crossing that stale value overrode the running stage's request.
+    coffee_profile_program_t program = {};
+    program.version = COFFEE_RECIPE_PROFILE_VERSION;
+    program.stage_count = 2;
+    auto &drive = program.stages[0];
+    drive.pump = COFFEE_PROFILE_PUMP_DRIVE;
+    drive.end = 66;
+    drive.exit_count = 1;
+    drive.exits[0] = {COFFEE_PROFILE_STAGE_TIME, 0, COFFEE_PROFILE_ADVANCE, 0, 0.6f};
+    program.stages[1].pump = COFFEE_PROFILE_PUMP_DRIVE;
+    program.stages[1].end = 40;
+    assert(coffee_profile_program_valid(&program));
+    Shot shot(program);
+    auto &pump = shot.owner.candidate;
+    shot.step(0, 7369);
+    assert(pump.desired_percent == 66);
+    shot.step(200000, 8860);
+    assert(pump.flow.pressure_limited && pump.desired_percent == 65);
+    shot.step(400000, 8900);
+    assert(pump.desired_percent == 64);
+    shot.step(700000, 6788);
+    assert(!pump.flow.pressure_limited && pump.desired_percent == 40);
+}
+
 static void check_blooming(const coffee_profile_program_t &program) {
     assert(coffee_profile_yield_target(&program) == 36.0f);
     Shot early(program);
@@ -678,6 +704,7 @@ int main(int argc, const char **argv) {
     check_time_count_scope(read_program(argv[5]));
     check_timed_pressure_ramps(read_program(argv[6]));
     check_pressure();
+    check_staged_backoff();
     check_pressurized_bloom();
     check_off_first_without_recorder();
 }

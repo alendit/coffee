@@ -173,6 +173,10 @@ static void calculate_staged_shot(BrewPumpDecisionScratch *state,
         coffee_pump_flow_clamp(staged_drive(stage, profile, observation, measure, pump,
                                            model, decision.target), 0.0f, 100.0f));
     pump.flow.base_percent = pump.desired_percent;
+    // The stage supplies a new request even during backoff. The guard must
+    // start and release from that request, never the idle recipe percentage.
+    pump.flow.output_percent = pump.desired_percent;
+    pump.flow.drive_before_limiting = pump.desired_percent;
     const bool guard_enabled = stage.pump != COFFEE_PROFILE_PUMP_OFF;
     const uint32_t before_guard = pump.desired_generation;
     if (guard_enabled) {
