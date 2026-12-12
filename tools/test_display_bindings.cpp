@@ -164,8 +164,17 @@ int main(void) {
     shot_frame.value[COFFEE_DISPLAY_FIELD_bluetooth] = 0;
     assert(!strcmp(reading(COFFEE_DISPLAY_FIELD_objective_reading).payload.text, "--"));
     assert(!strcmp(reading(COFFEE_DISPLAY_FIELD_shot_secondary).payload.text, "Scale off"));
+    // The enabled brew override used to obscure both the stage and Flow hold.
     shot_frame.value[COFFEE_DISPLAY_FIELD_override] = 1;
-    assert(!strcmp(reading(COFFEE_DISPLAY_FIELD_shot_warning).payload.text, "Override on"));
+    shot_frame.stage_count = 4;
+    shot_frame.stage_entries = 3;
+    assert(!strcmp(reading(COFFEE_DISPLAY_FIELD_shot_warning).payload.text, "3 / 4"));
+    shot_frame.stage_count = shot_frame.stage_entries = 0;
+    shot_frame.value[COFFEE_DISPLAY_FIELD_staged] = 0;
+    assert(!strcmp(reading(COFFEE_DISPLAY_FIELD_shot_warning).payload.text, ""));
+    shot_frame.value[COFFEE_DISPLAY_FIELD_flow_control] = 1;
+    shot_frame.value[COFFEE_DISPLAY_FIELD_flow_fault] = 1;
+    assert(!strcmp(reading(COFFEE_DISPLAY_FIELD_shot_warning).payload.text, "Flow hold"));
     shot_frame.value[COFFEE_DISPLAY_FIELD_pressure_fault] = 1;
     assert(!strcmp(reading(COFFEE_DISPLAY_FIELD_shot_warning).payload.text, "Pressure fault"));
 

@@ -67,18 +67,19 @@ class DisplayUiBaselineTests(unittest.TestCase):
                 standby, commands_shown = page("standby")
                 self.assertIn("firmware", standby)
                 self.assertIn("drawStatistics", commands_shown)
-                for mode in ("ready_page", "steam"):
-                    values, ops = page("common_page", mode)
-                    self.assertTrue({"thermal_title", "thermal_reading", "thermal_warning",
-                                     "reading_heat", "display_target", "thermal_override"} <= values)
-                    # Idle screens used to show an empty timer, unused shot
-                    # readings and permanent connection / flow status.
-                    self.assertFalse({"firmware", "flow_label", "flow_readout",
-                                      "average_flow", "pump", "pressure"} & values)
-                    self.assertEqual("display_elapsed" in values, mode == "steam")
-                    self.assertEqual("recipe_name" in values, mode == "ready_page")
-                    self.assertEqual("drawReadyGraph" in ops, mode == "ready_page")
-                    self.assertEqual("drawTemperatureGraph" in ops, mode == "steam")
+                # The default footer used to add permanent override status.
+                # Enabling a control must leave the same readings visible.
+                for mode, extra, states in (
+                        ("ready_page", "recipe_name", ((), ("override",))),
+                        ("steam", "display_elapsed", ((), ("steam_override",),
+                                                     ("steam_override", "steam_active")))):
+                    for flags in states:
+                        values, ops = page("common_page", mode, *flags)
+                        self.assertEqual(values, {"thermal_title", "thermal_reading",
+                                                  "thermal_warning", "reading_heat",
+                                                  "display_target", extra})
+                        self.assertEqual("drawReadyGraph" in ops, mode == "ready_page")
+                        self.assertEqual("drawTemperatureGraph" in ops, mode == "steam")
                 cleaning, _ = page("common_page", "ready_page", "cleaning")
                 self.assertIn("cleaning_label", cleaning)
                 fault, _ = page("common_page", "ready_page", "preinfusion_fault")

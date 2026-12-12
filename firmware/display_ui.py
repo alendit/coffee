@@ -106,8 +106,6 @@ def compose(snapshot, wifi_connected=False, lcc_active=False,
         when("navigation", False)
         style("DejaVu12", AMBER)
         value("reading_heat", "Heat %.0f%%", 8, row, "Heat --")
-        style("DejaVu12", MUTED)
-        value("thermal_override", "%s", right, row, "--", True)
         end()
 
     def shot_panel():

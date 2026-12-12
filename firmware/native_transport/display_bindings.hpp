@@ -84,7 +84,6 @@ inline const char *display_bound_text(const coffee_display_frame_t &frame, unsig
             if (VALUE(preinfusion_fault) > 0)
                 return display_bound_text(frame, COFFEE_DISPLAY_FIELD_preinfusion_error, buffer, size);
             if (VALUE(pressure_fault) == 1) return "Pressure fault";
-            if (VALUE(override) == 1) return "Override on";
             if (VALUE(flow_control) == 1 && VALUE(flow_fault) == 1) return "Flow hold";
             if (frame.stage_count && frame.stage_entries) {
                 snprintf(buffer, size, "%u / %u", frame.stage_entries, frame.stage_count);
