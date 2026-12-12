@@ -24,17 +24,17 @@ constexpr uint8_t kTaskGraphFlow = 0x08;
 constexpr uint8_t kTaskGraphPressure = 0x10;
 constexpr uint8_t kTaskGraphUnobserved = 254;
 constexpr uint8_t kTaskGraphMissing = 255;
-constexpr uint16_t kTaskGraphTemperatureColor = 0x9f18;
-constexpr uint16_t kTaskGraphHeatColor = 0xfdee;
-constexpr uint16_t kTaskGraphFlowColor = 0x53b1;
-constexpr uint16_t kTaskGraphPumpColor = 0x8b76;
-constexpr uint16_t kTaskGraphPressureColor = 0xc252;
-constexpr uint16_t kTaskGraphFlowAxisColor = 0x7d37;
-constexpr uint16_t kTaskGraphPressureAxisColor = 0xdbb7;
-constexpr uint16_t kTaskGraphLineColor = 0x3229;
-constexpr uint16_t kTaskGraphMutedColor = 0xa5d6;
-constexpr uint16_t kTaskGraphBackgroundColor = 0x10a2;
-constexpr uint16_t kTaskGraphBloomColor = 0x3aa5;
+constexpr uint16_t kTaskGraphTemperatureColor = kDisplayAccent;
+constexpr uint16_t kTaskGraphHeatColor = kDisplayAmber;
+constexpr uint16_t kTaskGraphFlowColor = kDisplayWeight;
+constexpr uint16_t kTaskGraphPumpColor = kDisplayPump;
+constexpr uint16_t kTaskGraphPressureColor = kDisplayBlue;
+constexpr uint16_t kTaskGraphFlowAxisColor = kTaskGraphFlowColor;
+constexpr uint16_t kTaskGraphPressureAxisColor = kTaskGraphPressureColor;
+constexpr uint16_t kTaskGraphLineColor = kDisplayGrid;
+constexpr uint16_t kTaskGraphMutedColor = kDisplayMuted;
+constexpr uint16_t kTaskGraphBackgroundColor = kDisplayBackground;
+constexpr uint16_t kTaskGraphBloomColor = kDisplayStageSelected;
 
 uint32_t display_ui_graph_u32_arg(
     const coffee_display_ui_command_t &command, size_t low_index) {

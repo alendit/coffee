@@ -341,11 +341,6 @@ struct StopLoop {};
 #define MALLOC_CAP_SPIRAM 1
 #define MALLOC_CAP_8BIT 2
 static esp_err_t esp_wifi_sta_get_ap_info(wifi_ap_record_t *) { return ESP_FAIL; }
-constexpr uint16_t rgb565(uint32_t rgb) {
-    return static_cast<uint16_t>((((rgb >> 19U) & 0x1fU) << 11U) |
-                                 (((rgb >> 10U) & 0x3fU) << 5U) |
-                                 ((rgb >> 3U) & 0x1fU));
-}
 static void coffee_startup_diagnostics_checkpoint(
     const char *, const char *, const char *, const char *) {}
 static coffee_brew_status_t s_brew_status = {};
@@ -362,8 +357,6 @@ extern "C" bool coffee_ble_output_stop_snapshot(
 static const uint32_t kDisplayIdleMs = 30000;
 static const uint32_t kFreshMs = 5000;
 constexpr int16_t kNoGraphPoint = INT16_MIN;
-constexpr uint16_t kTaskGraphMutedColor = 0xa5d6;
-constexpr uint16_t kTaskGraphBackgroundColor = 0x10a2;
 static portMUX_TYPE s_lock = 0;
 static int s_capture_mutex_storage = 0;
 static SemaphoreHandle_t s_display_capture_mutex = &s_capture_mutex_storage;
@@ -476,13 +469,6 @@ static std::vector<std::string> g_drawn_text;
 namespace fonts {
 TestFont Font0={0}, DejaVu9={1}, DejaVu12={2}, DejaVu18={3}, DejaVu40={4};
 }
-constexpr uint16_t kDisplayAmber = 1;
-constexpr uint16_t kDisplayBackground = 2;
-constexpr uint16_t kDisplayText = 3;
-constexpr uint16_t kDisplayMuted = 4;
-constexpr uint16_t kDisplayLine = 5;
-constexpr uint16_t kDisplayAccent = 6;
-constexpr uint16_t kDisplayError = 7;
 constexpr uint8_t kOtaIdle = coffee_ota_display::kIdle;
 
 bool display_capture_take(TickType_t timeout = 0) {

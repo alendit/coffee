@@ -3,6 +3,7 @@
 #include "coffee_ble.h"
 #include "display_capture.h"
 #include "display_model.h"
+#include "display_palette.h"
 #include "display_bindings.hpp"
 #include "ready_graph.h"
 #include "builtin_protocol.h"
@@ -178,20 +179,6 @@ struct OtaCommand {
     bool fail_candidate_boot;
 };
 static_assert(sizeof(OtaCommand) <= 256, "OTA queue descriptors must stay off large stack frames");
-
-constexpr uint16_t rgb565(uint32_t rgb) {
-    return static_cast<uint16_t>((((rgb >> 19U) & 0x1fU) << 11U) |
-                                 (((rgb >> 10U) & 0x3fU) << 5U) |
-                                 ((rgb >> 3U) & 0x1fU));
-}
-
-constexpr uint16_t kDisplayBackground = rgb565(0x161616);
-constexpr uint16_t kDisplayText = rgb565(0xedf4ef);
-constexpr uint16_t kDisplayMuted = rgb565(0xa7b8b4);
-constexpr uint16_t kDisplayLine = rgb565(0x334449);
-constexpr uint16_t kDisplayAccent = rgb565(0x9fe0c0);
-constexpr uint16_t kDisplayAmber = rgb565(0xffbd70);
-constexpr uint16_t kDisplayError = rgb565(0xff7c7c);
 
 struct LogRequest {
     uint32_t job_id;

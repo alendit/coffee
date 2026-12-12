@@ -2,8 +2,9 @@
 
 Native drawValue bindings and when/endWhen conditions resolve on each frame.
 """
-BACKGROUND, TEXT, MUTED, LINE = 0x10a2, 0xefbd, 0xa5d6, 0x3229
-ACCENT, AMBER = 0x9f18, 0xfdee
+# RGB565 counterparts of native_transport/display_palette.h.
+BACKGROUND, TEXT, MUTED, LINE = 0x10c4, 0xffff, 0xb63a, 0x63b1
+ACCENT, AMBER = 0x9fdc, 0xfdee
 HEAT = AMBER
 
 # Settings forms use the same palette and numeric formatting. Their layout is
@@ -137,7 +138,7 @@ def compose(snapshot, wifi_connected=False, lcc_active=False,
         value("timestamp", "%s", 8, 27)
         value("review_hint", "%s", right, 6, "--", True)
         when("review_details", False)
-        baseline_value("yield_g", "%.1f g", 8, 76, "DejaVu40", ACCENT, "-- g")
+        baseline_value("yield_g", "%.1f g", 8, 76, "DejaVu40", TEXT, "-- g")
         baseline_value("display_elapsed", "%.1f s", right, 76, "DejaVu18",
                        TEXT, "-- s", True)
         end()

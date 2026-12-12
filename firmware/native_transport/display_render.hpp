@@ -364,10 +364,10 @@ void display_refresh_model(DisplayRenderState &state) {
         pump.startup_calibration_get_percent == 0;
     VALUE(pump_color) = pump.link.interface_connected ?
         pump_synchronized && !pump.link.interface_error[0] && !pump.startup_calibration_error[0] ?
-        kDisplayAccent : kDisplayAmber : rgb565(0xa44f49);
+        kDisplayAccent : kDisplayAmber : kDisplayError;
     VALUE(bluetooth_color) = scale.connected ? kDisplayAccent : scale.selected ? kDisplayAmber : kDisplayMuted;
     VALUE(pressure_color) = pressure.state == COFFEE_PRESSURE_STATE_FAULT ?
-        pressure.quality_flags & 1 ? rgb565(0xa44f49) : kDisplayAmber :
+        pressure.quality_flags & 1 ? kDisplayError : kDisplayAmber :
         VALUE(pressure_ready) ? kDisplayAccent : kDisplayMuted;
     VALUE(flow_color) = !VALUE(flow_control) ? kDisplayMuted :
         pump.flow_state == COFFEE_PUMP_FLOW_TRACKING ? kDisplayAccent : kDisplayAmber;
@@ -569,7 +569,7 @@ void display_statistics(M5Canvas &canvas,
                  maximum / 2) / maximum);
             if (bar_height > 0) {
                 const uint16_t color = i + 1 == stats.week_count ?
-                    rgb565(0x80d8b9) : rgb565(0x9fb8b3);
+                    kDisplayAccent : kDisplayMuted;
                 canvas.fillRect(center - bar_width / 2,
                     baseline - bar_height, bar_width, bar_height, color);
             }
@@ -590,7 +590,7 @@ void display_statistics(M5Canvas &canvas,
 
 void display_live_graph(M5Canvas &canvas, const coffee_display_frame_t &frame) {
     canvas.setFont(&fonts::DejaVu12);
-    canvas.setTextColor(kTaskGraphMutedColor, kTaskGraphBackgroundColor);
+    canvas.setTextColor(kDisplayMuted, kDisplayBackground);
     display_shot_plot(canvas, frame);
 }
 
@@ -606,9 +606,9 @@ void display_extraction_windows(M5Canvas &canvas, const DisplayRenderState &stat
         const int x1 = coffee_thermal_x(&layout, now - window.start_us);
         const int x2 = coffee_thermal_x(&layout, now - end);
         if (!edges) {
-            if (x2 > x1) canvas.fillRect(x1, top, x2 - x1, height, 0x1145);
+            if (x2 > x1) canvas.fillRect(x1, top, x2 - x1, height, kDisplayStageAlternate);
         } else {
-            const uint16_t color = rgb565(0x5f9e85);
+            const uint16_t color = kDisplayWeight;
             if (now - window.start_us <= 60000000ULL)
                 canvas.drawLine(x1, top, x1, top + height, color);
             if (window.end_us && window.end_us <= now && window.complete)
@@ -653,7 +653,7 @@ static void display_panel_text(M5Canvas &canvas, unsigned field, coffee_display_
     }
     if (field == COFFEE_DISPLAY_FIELD_shot_warning) {
         if (landscape && canvas.textWidth(text) > 142) canvas.setFont(&fonts::DejaVu9);
-        if (text[0] >= '0' && text[0] <= '9') canvas.setTextColor(0xa5d6, 0x10a2);
+        if (text[0] >= '0' && text[0] <= '9') canvas.setTextColor(kDisplayMuted, kDisplayBackground);
         canvas.drawRightString(text, command.args[0], command.args[1]);
         return;
     }
@@ -672,8 +672,10 @@ static void display_panel_text(M5Canvas &canvas, unsigned field, coffee_display_
         if (unit) {
             const int x = command.args[0] + canvas.textWidth(text) + 5;
             const int pump = coffee_display_profile_pump(&frame);
-            canvas.setTextColor(thermal || field == COFFEE_DISPLAY_FIELD_yield_g || pump == COFFEE_PROFILE_PUMP_TIME ?
-                0x66d7 : pump == COFFEE_PROFILE_PUMP_DRIVE ? 0xbb9f : 0x1dbf, 0x10a2);
+            const uint16_t unit_color = thermal ? kDisplayBlue :
+                field == COFFEE_DISPLAY_FIELD_yield_g || pump == COFFEE_PROFILE_PUMP_TIME ?
+                kDisplayAccent : pump == COFFEE_PROFILE_PUMP_DRIVE ? kDisplayPump : kDisplayBlue;
+            canvas.setTextColor(unit_color, kDisplayBackground);
             canvas.setFont(&fonts::DejaVu18);
             if (canvas.textWidth(unit) + x > room + 8) canvas.setFont(&fonts::DejaVu12);
             canvas.drawString(unit, x, y + 18);

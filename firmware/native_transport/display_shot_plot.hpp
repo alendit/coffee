@@ -2,6 +2,7 @@
 #define COFFEE_DISPLAY_SHOT_PLOT_HPP
 
 #include "display_model.h"
+#include "display_palette.h"
 
 // Times here are relative to the recording request. Only the tick labels
 // subtract pump start. Stage starts are supplied in shot-clock milliseconds.
@@ -23,11 +24,13 @@ static void display_shot_band(Canvas &canvas, const ShotPlot &plot, uint32_t sta
     if (start >= plot.span || end < start) return;
     const int left = plot.x(start);
     const int width = plot.x(end) - left;
-    const uint16_t background = selected ? 0x224b : outside ? 0x2145 : index % 2 ? 0x1145 : 0x10e4;
+    const uint16_t background = selected ? kDisplayStageSelected : outside ? kDisplayBackground :
+        index % 2 ? kDisplayStageAlternate : kDisplayStage;
     canvas.fillRect(left, layout.top, width > 0 ? width : 1, layout.height, background);
     if (plot.review)
         canvas.fillRect(left, layout.footer_y, width > 2 ? width - 2 : 1, 8,
-                        selected ? 0x1dbf : outside ? 0x52ea : width < 3 ? 0xffff : 0x66d7);
+                        selected ? kDisplayBlue : outside ? kDisplayPending :
+                        width < 3 ? kDisplayText : kDisplayAccent);
 }
 
 template <typename Canvas>
@@ -48,7 +51,7 @@ static void display_shot_stages(Canvas &canvas, const ShotPlot &plot, const coff
             const int end = isfinite(seconds) && seconds >= 0 ?
                 plot.x(frame.pump_start_ms + (uint32_t)(seconds * 1000 + .5)) : plot.x(plot.span);
             for (int x = last + 2; x < end; x += 5)
-                canvas.fillRect(x, plot.layout.footer_y + 3, 2, 2, 0xa5d6);
+                canvas.fillRect(x, plot.layout.footer_y + 3, 2, 2, kDisplayMuted);
         }
     } else {
         const double *durations = frame.value + COFFEE_DISPLAY_FIELD_preheat_time;
@@ -75,11 +78,12 @@ static void display_shot_stages(Canvas &canvas, const ShotPlot &plot, const coff
         const bool active = i + 1 == current &&
             (!frame.stage_count || !isfinite(frame.value[COFFEE_DISPLAY_FIELD_finishing_time]));
         const bool measured = active && isfinite(fraction);
-        const uint16_t color = active ? (measured ? 0x2350 : 0x1dbf) : i < current ? 0x66d7 : 0x4228;
+        const uint16_t color = active ? (measured ? kDisplayPending : kDisplayBlue) :
+            i < current ? kDisplayAccent : kDisplayPending;
         canvas.fillRect(8 + left, plot.layout.footer_y, width, 8, color);
         if (measured) {
             const int filled = (int)(width * fmax(0, fmin(1, fraction)) + .5);
-            canvas.fillRect(8 + left, plot.layout.footer_y, filled ? filled : 1, 8, 0x1dbf);
+            canvas.fillRect(8 + left, plot.layout.footer_y, filled ? filled : 1, 8, kDisplayBlue);
         }
     }
 }
@@ -137,16 +141,14 @@ static void display_shot_lane(Canvas &canvas, const ShotPlot &plot,
     char label[16];
     for (unsigned i = 0; i <= steps; ++i) {
         const int y = top + i * height / steps;
-        canvas.drawLine(layout.left, y, layout.left + layout.width, y, 0x3208);
+        canvas.drawLine(layout.left, y, layout.left + layout.width, y, kDisplayGrid);
         if (i == 0) {
             snprintf(label, sizeof(label), "%u%s", maximum / divisor, unit);
-            canvas.setTextColor(color, 0x10a2);
             if (canvas.textWidth(label) > layout.left - 9) {
                 snprintf(label, sizeof(label), "%u", maximum / divisor);
                 canvas.drawRightString(unit, layout.left - 6, y + 8);
             }
             canvas.drawRightString(label, layout.left - 6, y - 6);
-            canvas.setTextColor(0xa5d6, 0x10a2);
         } else if (i == steps || (!plot.review && i == steps / 2)) {
             snprintf(label, sizeof(label), "%u", maximum * (steps - i) / (steps * divisor));
             canvas.drawRightString(label, layout.left - 6, y - 6);
@@ -154,7 +156,7 @@ static void display_shot_lane(Canvas &canvas, const ShotPlot &plot,
     }
     if (bins == frame.graph.pressure_trace)
         display_shot_trace(canvas, plot, frame, frame.graph.target_pressure_trace, top, height,
-                           maximum, 0xb619, true);
+                           maximum, kDisplayTarget, true);
     display_shot_trace(canvas, plot, frame, bins, top, height, maximum, color);
 }
 
@@ -173,13 +175,13 @@ static void display_shot_plot(Canvas &canvas, const coffee_display_frame_t &fram
     }
     const ShotPlot plot = {layout, span, review};
     display_shot_stages(canvas, plot, frame);
-    canvas.setTextColor(0xa5d6, 0x10a2);
+    canvas.setTextColor(review ? kDisplayMuted : kDisplayText, kDisplayBackground);
     const uint32_t step = ((span - 1) / (canvas.width() > 240 ? 30000 : 20000) + 1) * 5000;
     char label[16];
     int right = 0;
     for (uint32_t at = frame.pump_start_ms; at <= span; at += step) {
         const int x = plot.x(at);
-        canvas.drawLine(x, layout.top, x, layout.top + layout.height, 0x3208);
+        canvas.drawLine(x, layout.top, x, layout.top + layout.height, kDisplayGrid);
         snprintf(label, sizeof(label), "%us", (unsigned)((at - frame.pump_start_ms) / 1000));
         const int w = canvas.textWidth(label);
         const int left = x + w / 2 < canvas.width() - 3 ? x - w / 2 : canvas.width() - 3 - w;
@@ -192,19 +194,19 @@ static void display_shot_plot(Canvas &canvas, const coffee_display_frame_t &fram
     const auto &graph = frame.graph;
     const int pump = coffee_display_profile_pump(&frame);
     if (!review && pump == COFFEE_PROFILE_PUMP_DRIVE) {
-        display_shot_lane(canvas, plot, frame, layout.top, height, graph.pump_trace, 100, 1, "%", 0xbb9f);
+        display_shot_lane(canvas, plot, frame, layout.top, height, graph.pump_trace, 100, 1, "%", kDisplayPump);
     } else if (!review && pump == COFFEE_PROFILE_PUMP_WATER_FLOW) {
         const unsigned peak = display_shot_peak(graph.inlet_trace, 60, 20);
-        display_shot_lane(canvas, plot, frame, layout.top, height, graph.inlet_trace, peak, 10, "mL/s", 0x1dbf);
+        display_shot_lane(canvas, plot, frame, layout.top, height, graph.inlet_trace, peak, 10, "mL/s", kDisplayBlue);
     } else if (review || pump != COFFEE_PROFILE_PUMP_TIME) {
         const unsigned peak = display_shot_peak(graph.pressure_trace, 100, 20);
         display_shot_lane(canvas, plot, frame, layout.top, height, graph.pressure_trace,
-            display_shot_peak(graph.target_pressure_trace, peak, 20), 10, "bar", 0x1dbf);
+            display_shot_peak(graph.target_pressure_trace, peak, 20), 10, "bar", kDisplayBlue);
     }
     if (review || pump == COFFEE_PROFILE_PUMP_TIME) {
         const int top = review ? layout.top + height + 15 : layout.top;
         const unsigned maximum = display_shot_peak(graph.weight_trace, 20, 20);
-        display_shot_lane(canvas, plot, frame, top, height, graph.weight_trace, maximum, 2, "g", 0x66d7);
+        display_shot_lane(canvas, plot, frame, top, height, graph.weight_trace, maximum, 2, "g", kDisplayWeight);
     }
 }
 #endif

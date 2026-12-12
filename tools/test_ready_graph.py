@@ -7,9 +7,10 @@ import subprocess
 import tempfile
 import unittest
 
+from firmware.display_ui import AMBER, BACKGROUND, MUTED
+
 ROOT = Path(__file__).resolve().parents[1]
 NATIVE_TEST = ROOT / "tools/native_transport/test_ready_graph.cpp"
-ACCENT, AMBER, LINE, MUTED = 0x66d7, 0xfdee, 0x3229, 0xa5d6
 
 
 class ReadyGraphTests(unittest.TestCase):
@@ -53,26 +54,33 @@ class ReadyGraphTests(unittest.TestCase):
                     [90, None, 92], [20, None, 80], 94, width, height)
                 labels = {c[1] for c in commands if c[0] in ("drawString", "drawRightString")}
                 self.assertEqual(labels, {"96 C", "88 C", "-60 s", "now"})
-                edges = [c[2] for c in commands if c[0] == "drawLine" and c[-1] == LINE]
+                self.assertIn(["setTextColor", MUTED, BACKGROUND], commands)
+                lines = [c for c in commands if c[0] == "drawLine"]
+                edges = [c[2] for c in lines if c[3] - c[1] > width / 2]
                 top, bottom = min(edges), max(edges)
-                goal = [c for c in commands if c[0] == "drawLine" and c[-1] == MUTED]
+                goal = [c for c in lines if c[3] - c[1] < width / 2]
                 self.assertGreater(len(goal), 1)
                 self.assertAlmostEqual(goal[0][2], top + (bottom - top) / 4, delta=1)
                 points = [c for c in commands if c[0] == "fillCircle"]
-                for color in (ACCENT, AMBER):
+                colors = {c[-1] for c in points}
+                self.assertEqual(len(colors), 2)
+                self.assertIn(AMBER, colors)
+                for color in colors:
                     xy = {(c[1], c[2]) for c in points if c[-1] == color}
                     self.assertEqual(len(xy), 2)
                     self.assertTrue(all((y > bottom) == (color == AMBER) for x, y in xy))
-                self.assertFalse(any(c[0] == "drawLine" and c[-1] in (ACCENT, AMBER)
-                                     for c in commands), "a missing sample must break both traces")
+                self.assertTrue(colors.isdisjoint(c[-1] for c in lines),
+                                "a missing sample must break both traces")
 
     def test_short_history_uses_the_right_edge_and_real_elapsed_time(self):
         commands = self.native_commands(
             [80, 83, 87, 91], [80, 90, 100, 0], 92, 320, 240,
             [1000000, 51000000, 52000000, 62000000])
         left, right = next((c[1], c[3]) for c in commands
-                           if c[0] == "drawLine" and c[-1] == LINE)
-        for color in (ACCENT, AMBER):
+                           if c[0] == "drawLine" and c[3] - c[1] > 160)
+        colors = {c[-1] for c in commands if c[0] == "fillCircle"}
+        self.assertEqual(len(colors), 2)
+        for color in colors:
             # One point is outside the minute. Only the two one second
             # neighbours connect. The last sample follows a ten second gap.
             lines = [c for c in commands if c[0] == "drawLine" and c[-1] == color]

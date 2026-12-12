@@ -164,7 +164,7 @@ static void coffee_ready_command(void *context, unsigned kind,
     } else if (kind == COFFEE_READY_COLOR) {
         items[0] = MP_OBJ_NEW_QSTR(MP_QSTR_setTextColor);
         items[1] = mp_obj_new_int(color);
-        items[2] = mp_obj_new_int(0x10a2);
+        items[2] = mp_obj_new_int(kDisplayBackground);
         length = 3;
     } else if (kind == COFFEE_READY_TEXT || kind == COFFEE_READY_TEXT_RIGHT) {
         items[0] = kind == COFFEE_READY_TEXT ?

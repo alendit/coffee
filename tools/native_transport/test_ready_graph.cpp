@@ -15,7 +15,7 @@ static void emit(void *, unsigned kind, int x, int y, int x2, int y2,
     else if (kind == COFFEE_READY_FONT)
         printf("[\"setFont\",\"%s\"]", text);
     else if (kind == COFFEE_READY_COLOR)
-        printf("[\"setTextColor\",%u,4258]", color);
+        printf("[\"setTextColor\",%u,%u]", color, kDisplayBackground);
     else
         printf("[\"%s\",\"%s\",%d,%d]",
                kind == COFFEE_READY_TEXT ? "drawString" : "drawRightString", text, x, y);

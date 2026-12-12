@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include "display_graph_layout.h"
+#include "display_palette.h"
 
 /* Emit the existing ready graph primitives without running its per-point
  * numerical and coordinate loops in the Python display worker. */
@@ -55,8 +56,6 @@ static inline void coffee_temperature_graph_emit(
     const coffee_display_graph_layout_t layout =
         coffee_display_thermal_layout(canvas_width, canvas_height);
     const int left = layout.left, right = left + layout.width, top = layout.top;
-    const uint16_t line = 0x3229, muted = 0xa5d6;
-    const uint16_t accent = 0x66d7, amber = 0xfdee;
     size_t count = temperature_count > heater_count ? temperature_count : heater_count;
     if (count > 60) count = 60;
     const uint64_t now = timestamps && count ? timestamps[count - 1] : 0;
@@ -80,15 +79,15 @@ static inline void coffee_temperature_graph_emit(
     minimum = temperature ? floor(minimum - padding) : 0;
     maximum = temperature ? ceil(maximum + padding) : 100;
 
-    emit(context, COFFEE_READY_LINE, left, top, right, top, line, NULL);
-    emit(context, COFFEE_READY_LINE, left, bottom, right, bottom, line, NULL);
+    emit(context, COFFEE_READY_LINE, left, top, right, top, kDisplayGrid, NULL);
+    emit(context, COFFEE_READY_LINE, left, bottom, right, bottom, kDisplayGrid, NULL);
     if (isfinite(target)) {
         const int y = coffee_ready_temperature_y(target, minimum, maximum, top, height);
         for (int x = left; x < right; x += 10)
-            emit(context, COFFEE_READY_LINE, x, y, x + 5 < right ? x + 5 : right, y, muted, NULL);
+            emit(context, COFFEE_READY_LINE, x, y, x + 5 < right ? x + 5 : right, y, kDisplayTarget, NULL);
     }
     emit(context, COFFEE_READY_FONT, 0, 0, 0, 0, 0, "DejaVu12");
-    emit(context, COFFEE_READY_COLOR, 0, 0, 0, 0, muted, NULL);
+    emit(context, COFFEE_READY_COLOR, 0, 0, 0, 0, kDisplayMuted, NULL);
     char text[24];
     snprintf(text, sizeof(text), "%.0f%s", maximum, temperature ? " C" : "%");
     emit(context, COFFEE_READY_TEXT_RIGHT, left - 7, top - 6, 0, 0, 0, text);
@@ -110,7 +109,7 @@ static inline void coffee_temperature_graph_emit(
             const int y = coffee_ready_temperature_y(value, minimum, maximum, top, height);
             emit(context, previous_temperature ? COFFEE_READY_LINE : COFFEE_READY_DOT,
                  previous_temperature ? previous_x : x, previous_temperature ? temperature_y : y,
-                 previous_temperature ? x : 1, previous_temperature ? y : 0, accent, NULL);
+                 previous_temperature ? x : 1, previous_temperature ? y : 0, kDisplayBlue, NULL);
             previous_temperature = true;
             temperature_y = y;
         }
@@ -121,14 +120,14 @@ static inline void coffee_temperature_graph_emit(
             const int y = heat_bottom - percent * heat_height / 100;
             emit(context, previous_heater ? COFFEE_READY_LINE : COFFEE_READY_DOT,
                  previous_heater ? previous_x : x, previous_heater ? heater_y : y,
-                 previous_heater ? x : 1, previous_heater ? y : 0, amber, NULL);
+                 previous_heater ? x : 1, previous_heater ? y : 0, kDisplayAmber, NULL);
             previous_heater = true;
             heater_y = y;
         }
         previous_x = x;
     }
     if (previous_temperature)
-        emit(context, COFFEE_READY_DOT, previous_x, temperature_y, 2, 0, accent, NULL);
+        emit(context, COFFEE_READY_DOT, previous_x, temperature_y, 2, 0, kDisplayBlue, NULL);
 }
 
 static inline void coffee_ready_graph_emit(
