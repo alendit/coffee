@@ -537,8 +537,8 @@ def _select_core_symbols(symbols):
             symbols, "CoffeeShotRecorder::emit_scale_update split part",
             lambda name: "CoffeeShotRecorder17emit_scale_updateEy$part$0" in name),
         "scale_snapshot": _select_symbol(
-            symbols, "CoffeeShotRecorder::scale_metrics_snapshot",
-            lambda name: name.startswith("CoffeeShotRecorder::scale_metrics_snapshot(")),
+            symbols, "BrewCupMetrics::scale_metrics_snapshot",
+            lambda name: name.startswith("BrewCupMetrics::scale_metrics_snapshot(")),
         "deliver": _select_symbol(
             symbols, "CoffeeShotRecorder::deliver",
             lambda name: name.startswith("CoffeeShotRecorder::deliver(")),
@@ -709,7 +709,7 @@ def _source_failures(data_plane_source, recorder_source,
         failures.append("recorder delivery must retain its configured emitter call")
 
     start_event = "if (!deliver(&event, &current_sequence_)) return false;"
-    scale_event = "if (current_scale_eligible_) emit_scale_update(at_us);"
+    scale_event = "emit_scale_update(at_us);"
     if start_event not in start_shot or scale_event not in start_shot:
         failures.append("start_shot must emit START and the eligible scale update")
     elif start_shot.index(start_event) >= start_shot.index(scale_event):

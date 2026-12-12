@@ -1,7 +1,6 @@
 CoffeeShotRecorder::CoffeeShotRecorder(BrewCupMetrics &cup)
-    : metrics_(cup), cup_(cup.state()),
-      emit_(nullptr), emit_context_(nullptr), make_start_(nullptr),
-      start_context_(nullptr),
+    : emit_(nullptr), emit_context_(nullptr), make_start_(nullptr),
+      start_context_(nullptr), metrics_(cup), cup_(cup.state()),
       current_sequence_(0),
       sample_interval_start_us_(0), last_closed_end_us_(0), latest_cycle_us_(0),
       signed_temperature_sum_milli_c_(0),

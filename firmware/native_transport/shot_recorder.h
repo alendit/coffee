@@ -214,12 +214,13 @@ private:
     void feed_output_bytes(const uint8_t *bytes, size_t length,
                            uint64_t chunk_at_us);
 
-    BrewCupMetrics &metrics_;
-    const BrewCupState &cup_;
+    // The telemetry stack analyzer identifies these callbacks by ABI offset.
     coffee_shot_emit_fn emit_;
     void *emit_context_;
     coffee_shot_start_fn make_start_;
     void *start_context_;
+    BrewCupMetrics &metrics_;
+    const BrewCupState &cup_;
     uint64_t current_sequence_;
     uint64_t sample_interval_start_us_;
     uint64_t last_closed_end_us_;
