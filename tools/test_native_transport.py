@@ -87,21 +87,6 @@ bool display_snapshot_changed(const coffee_machine_snapshot_t &,
         source, cleaning) + observation_declaration + declarations
 
 
-def extract_cpp_struct(source, signature):
-    start = source.index(signature)
-    opening = source.index("{", start)
-    depth = 0
-    for position in range(opening, len(source)):
-        if source[position] == "{":
-            depth += 1
-        elif source[position] == "}":
-            depth -= 1
-            if depth == 0:
-                end = source.index(";", position) + 1
-                return source[start:end]
-    raise AssertionError("unterminated production type: " + signature)
-
-
 def proxy_profile():
     profile = json.loads((ROOT / "firmware/hardware.json").read_text())
     return profile
@@ -6451,9 +6436,6 @@ int main() {
 #include "coffee_text.h"
 #include <cstring>
 #include <vector>
-constexpr uint16_t rgb565(uint32_t value) {
-    return ((value >> 19 & 31) << 11) | ((value >> 10 & 63) << 5) | (value >> 3 & 31);
-}
 struct TestFont { int value; };
 namespace fonts {
 TestFont Font0={0}, DejaVu9={9}, DejaVu12={12}, DejaVu18={18}, DejaVu40={40};

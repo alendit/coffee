@@ -4,7 +4,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from tools.native_source import read_native_source
+from tools.native_source import extract_cpp_struct, read_native_source
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,8 +23,7 @@ class OtaBatchTests(unittest.TestCase):
         hash_start = source.index("bool hash_file(")
         hash_file = source[hash_start:
                            source.index("\nvoid ota_upload_integrity_reset", hash_start)]
-        command = source[source.index("struct OtaCommand {"):
-                         source.index("constexpr uint16_t rgb565(")]
+        command = extract_cpp_struct(source, "struct OtaCommand {")
         integrity_start = source.index("void ota_upload_integrity_reset()")
         integrity = source[integrity_start:
                            source.index("\nstruct OtaImageFileReader", integrity_start)]

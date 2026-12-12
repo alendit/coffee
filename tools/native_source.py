@@ -69,3 +69,19 @@ def _expand(path, active):
 def read_native_source(root):
     """Expand only explicit sibling ``*.inc.h``/``*.inc.hpp`` includes."""
     return _expand(_root_path(root), set())
+
+
+def extract_cpp_struct(source, signature):
+    """Extract a production type without depending on the declaration after it."""
+    start = source.index(signature)
+    opening = source.index("{", start)
+    depth = 0
+    for position in range(opening, len(source)):
+        if source[position] == "{":
+            depth += 1
+        elif source[position] == "}":
+            depth -= 1
+            if depth == 0:
+                end = source.index(";", position) + 1
+                return source[start:end]
+    raise AssertionError("unterminated production type: " + signature)
