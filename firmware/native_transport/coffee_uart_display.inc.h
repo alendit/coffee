@@ -151,39 +151,41 @@ static double coffee_ready_number(mp_obj_t value) {
     return mp_obj_get_float(value);
 }
 
-static void coffee_ready_command(void *context, unsigned kind,
+static int coffee_ready_command(void *context, unsigned kind,
                                   int x, int y, int x2, int y2,
                                   uint16_t color, const char *text) {
+    if (kind == COFFEE_CHART_MEASURE) return (int)strlen(text) * 8;
     mp_obj_t *commands = context;
     mp_obj_t items[6];
     size_t length = 0;
-    if (kind == COFFEE_READY_FONT) {
+    if (kind == COFFEE_CHART_FONT) {
         items[0] = MP_OBJ_NEW_QSTR(MP_QSTR_setFont);
         items[1] = mp_obj_new_str(text, strlen(text));
         length = 2;
-    } else if (kind == COFFEE_READY_COLOR) {
+    } else if (kind == COFFEE_CHART_COLOR) {
         items[0] = MP_OBJ_NEW_QSTR(MP_QSTR_setTextColor);
         items[1] = mp_obj_new_int(color);
         items[2] = mp_obj_new_int(kDisplayBackground);
         length = 3;
-    } else if (kind == COFFEE_READY_TEXT || kind == COFFEE_READY_TEXT_RIGHT) {
-        items[0] = kind == COFFEE_READY_TEXT ?
+    } else if (kind == COFFEE_CHART_TEXT || kind == COFFEE_CHART_TEXT_RIGHT) {
+        items[0] = kind == COFFEE_CHART_TEXT ?
             MP_OBJ_NEW_QSTR(MP_QSTR_drawString) : MP_OBJ_NEW_QSTR(MP_QSTR_drawRightString);
         items[1] = mp_obj_new_str(text, strlen(text));
         items[2] = mp_obj_new_int(x);
         items[3] = mp_obj_new_int(y);
         length = 4;
     } else {
-        items[0] = kind == COFFEE_READY_LINE ?
+        items[0] = kind == COFFEE_CHART_LINE ?
             MP_OBJ_NEW_QSTR(MP_QSTR_drawLine) : MP_OBJ_NEW_QSTR(MP_QSTR_fillCircle);
         items[1] = mp_obj_new_int(x);
         items[2] = mp_obj_new_int(y);
         items[3] = mp_obj_new_int(x2);
-        if (kind == COFFEE_READY_LINE) items[4] = mp_obj_new_int(y2);
-        length = kind == COFFEE_READY_LINE ? 6 : 5;
+        if (kind == COFFEE_CHART_LINE) items[4] = mp_obj_new_int(y2);
+        length = kind == COFFEE_CHART_LINE ? 6 : 5;
         items[length - 1] = mp_obj_new_int(color);
     }
     mp_obj_list_append(*commands, mp_obj_new_list(length, items));
+    return 0;
 }
 
 static mp_obj_t coffee_uart_display_ready_graph(size_t n_args, const mp_obj_t *args) {

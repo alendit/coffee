@@ -6422,12 +6422,15 @@ int main() {
         end = source.index("\ncoffee_log_file_t s_files", start)
         apply_code = source[start:end]
         render = (CORE_DIR / "display_render.hpp").read_text(encoding="utf-8")
+        start = render.index("int display_chart_emit(")
+        chart_emit = render[start:render.index("\nstatic void fit_plan_text(", start)]
         start = render.index("void display_live_graph(")
-        live_graph = render[start:render.index("\nvoid display_extraction_windows(", start)]
+        live_graph = chart_emit + render[start:render.index("\nvoid display_extraction_windows(", start)]
         witness = r'''
 #include "data_plane.h"
 #include "display_model.h"
 #include "display_shot_plot.hpp"
+#include "ready_graph.h"
 #include <algorithm>
 #include <cassert>
 #include <cmath>
@@ -6575,6 +6578,37 @@ int main() {
     // nominal graph span used to disagree with the history touch positions.
     for (bool landscape : {false, true}) {
         const int width = landscape ? 320 : 240, height = landscape ? 240 : 320;
+        // A 50 s live shot has a 60 s viewport. Feed the same normalized
+        // readings through the rolling-minute and shot adapters. The thermal
+        // graph used to omit the grid and draw a thinner line.
+        M5Canvas ready(width, height), brewing(width, height);
+        coffee_display_frame_t live_frame = {};
+        coffee_display_graph_clear(&live_frame.graph);
+        live_frame.view = COFFEE_DISPLAY_BREW;
+        live_frame.span_ms = (COFFEE_DISPLAY_UI_GRAPH_BINS - 1) * 1000;
+        live_frame.observed_ms = 50000;
+        double temperatures[60];
+        for (int i = 0; i < 60; ++i) {
+            temperatures[i] = NAN;
+            if (i == 12 || i >= 50) continue;
+            temperatures[i] = 92 + i % 7;
+            live_frame.graph.pressure_trace[i] = 10 * (2 + i % 7);
+        }
+        coffee_ready_graph_emit(temperatures, 60, nullptr, 0, 95, width, height,
+                                display_chart_emit, &ready);
+        display_live_graph(brewing, live_frame);
+        for (uint16_t color : {kDisplayGrid, kDisplayBlue}) {
+            assert(has_color(ready, color) && has_color(brewing, color));
+            for (const auto *source : {&ready, &brewing}) {
+                const auto &other = source == &ready ? brewing : ready;
+                for (const auto &call : source->calls)
+                    if (call.color == color && call.kind == 1)
+                        assert(has_line(other, color, call.x1, call.y1, call.x2, call.y2));
+            }
+        }
+        assert_canvas_bounds(ready);
+        assert_canvas_bounds(brewing);
+
         M5Canvas phases(width, height);
         coffee_display_frame_t frame = {};
         frame.view = COFFEE_DISPLAY_HISTORY;
@@ -6587,7 +6621,7 @@ int main() {
         frame.value[COFFEE_DISPLAY_FIELD_brewing_time] = 12.3;
         frame.value[COFFEE_DISPLAY_FIELD_finishing_time] = 1.5;
         display_live_graph(phases, frame);
-        const auto layout = coffee_display_shot_layout(width, height, true);
+        const auto layout = coffee_display_chart_layout(width, height, true);
         const int boundaries[] = {0, 12300, 15500, 27800, 29300};
         for (unsigned i = 0; i < 4; ++i) {
             const DrawCall &band = phases.calls[i * 2], &strip = phases.calls[i * 2 + 1];

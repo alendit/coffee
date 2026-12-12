@@ -2,23 +2,26 @@
 #include <assert.h>
 #include <inttypes.h>
 #include <stdio.h>
+#include <string.h>
 
 static bool first = true;
-static void emit(void *, unsigned kind, int x, int y, int x2, int y2,
+static int emit(void *, unsigned kind, int x, int y, int x2, int y2,
                  uint16_t color, const char *text) {
+    if (kind == COFFEE_CHART_MEASURE) return (int)strlen(text) * 8;
     if (!first) printf(",");
     first = false;
-    if (kind == COFFEE_READY_LINE)
+    if (kind == COFFEE_CHART_LINE)
         printf("[\"drawLine\",%d,%d,%d,%d,%u]", x, y, x2, y2, color);
-    else if (kind == COFFEE_READY_DOT)
+    else if (kind == COFFEE_CHART_DOT)
         printf("[\"fillCircle\",%d,%d,%d,%u]", x, y, x2, color);
-    else if (kind == COFFEE_READY_FONT)
+    else if (kind == COFFEE_CHART_FONT)
         printf("[\"setFont\",\"%s\"]", text);
-    else if (kind == COFFEE_READY_COLOR)
+    else if (kind == COFFEE_CHART_COLOR)
         printf("[\"setTextColor\",%u,%u]", color, kDisplayBackground);
     else
         printf("[\"%s\",\"%s\",%d,%d]",
-               kind == COFFEE_READY_TEXT ? "drawString" : "drawRightString", text, x, y);
+               kind == COFFEE_CHART_TEXT ? "drawString" : "drawRightString", text, x, y);
+    return 0;
 }
 
 int main() {

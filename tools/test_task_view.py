@@ -648,6 +648,20 @@ class TaskViewTests(unittest.TestCase):
         self.assertEqual(self.service.updates[-1][0],
                          {"target_temperature_c": 93.0})
 
+    def test_ready_chart_taps_leave_the_override_to_the_footer(self):
+        from firmware import display_dimensions
+        self.addCleanup(display_dimensions.configure, display_dimensions.ROTATION,
+                        generation=display_dimensions.GENERATION)
+        self.view.step()
+        for rotation in (0, 1):
+            width, height = display_dimensions.configure(rotation)
+            before = self.service.enabled
+            # The time axis moved into the old portrait touch region.
+            self.view.handle_touch({"x": width // 2, "y": height - 42})
+            self.assertEqual(self.service.enabled, before)
+            self.view.handle_touch({"x": width // 2, "y": height - 16})
+            self.assertEqual(self.service.enabled, not before)
+
     def test_touch_swipes_cover_the_content_and_bottom_arrow_selects_recipe(self):
         from firmware import display_dimensions
         display_dimensions.configure(0, 240, 320, 1)

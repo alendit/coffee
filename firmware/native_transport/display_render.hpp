@@ -388,17 +388,19 @@ void display_refresh_model(DisplayRenderState &state) {
         coffee_data_plane_control_owner_wake_ui();
 }
 
-void display_ready_emit(void *opaque, unsigned kind, int x, int y, int x2,
+int display_chart_emit(void *opaque, unsigned kind, int x, int y, int x2,
                         int y2, uint16_t color, const char *text) {
     auto &canvas = *static_cast<M5Canvas *>(opaque);
     switch (kind) {
-        case COFFEE_READY_LINE: canvas.drawLine(x, y, x2, y2, color); break;
-        case COFFEE_READY_DOT: canvas.fillCircle(x, y, x2, color); break;
-        case COFFEE_READY_FONT: canvas.setFont(&fonts::DejaVu12); break;
-        case COFFEE_READY_COLOR: canvas.setTextColor(color, kDisplayBackground); break;
-        case COFFEE_READY_TEXT: canvas.drawString(text, x, y); break;
-        case COFFEE_READY_TEXT_RIGHT: canvas.drawRightString(text, x, y); break;
+        case COFFEE_CHART_MEASURE: return canvas.textWidth(text);
+        case COFFEE_CHART_LINE: canvas.drawLine(x, y, x2, y2, color); break;
+        case COFFEE_CHART_DOT: canvas.fillCircle(x, y, x2, color); break;
+        case COFFEE_CHART_FONT: canvas.setFont(&fonts::DejaVu12); break;
+        case COFFEE_CHART_COLOR: canvas.setTextColor(color, kDisplayBackground); break;
+        case COFFEE_CHART_TEXT: canvas.drawString(text, x, y); break;
+        case COFFEE_CHART_TEXT_RIGHT: canvas.drawRightString(text, x, y); break;
     }
+    return 0;
 }
 
 static void fit_plan_text(M5Canvas &canvas, const char *source,
@@ -591,20 +593,20 @@ void display_statistics(M5Canvas &canvas,
 void display_live_graph(M5Canvas &canvas, const coffee_display_frame_t &frame) {
     canvas.setFont(&fonts::DejaVu12);
     canvas.setTextColor(kDisplayMuted, kDisplayBackground);
-    display_shot_plot(canvas, frame);
+    display_shot_plot(canvas, frame, display_chart_emit);
 }
 
 void display_extraction_windows(M5Canvas &canvas, const DisplayRenderState &state, bool edges) {
-    const auto layout = coffee_display_thermal_layout(canvas.width(), canvas.height());
-    const int top = layout.top, height = layout.height;
+    const auto chart = coffee_thermal_chart(canvas.width(), canvas.height(), display_chart_emit, &canvas);
+    const int top = chart.layout.top, height = chart.layout.height;
     const uint64_t now = state.machine.graph_head_us;
     if (!now) return;
     for (unsigned i = 0; i < state.model.window_count; ++i) {
         const auto &window = state.model.windows[i];
         const uint64_t end = window.end_us && window.end_us < now ? window.end_us : now;
         if (window.start_us > now || now - end > 60000000ULL) continue;
-        const int x1 = coffee_thermal_x(&layout, now - window.start_us);
-        const int x2 = coffee_thermal_x(&layout, now - end);
+        const int x1 = coffee_chart_x(&chart, coffee_thermal_ms(now - window.start_us));
+        const int x2 = coffee_chart_x(&chart, coffee_thermal_ms(now - end));
         if (!edges) {
             if (x2 > x1) canvas.fillRect(x1, top, x2 - x1, height, kDisplayStageAlternate);
         } else {
@@ -674,7 +676,7 @@ static void display_panel_text(M5Canvas &canvas, unsigned field, coffee_display_
             const int pump = coffee_display_profile_pump(&frame);
             const uint16_t unit_color = thermal ? kDisplayBlue :
                 field == COFFEE_DISPLAY_FIELD_yield_g || pump == COFFEE_PROFILE_PUMP_TIME ?
-                kDisplayAccent : pump == COFFEE_PROFILE_PUMP_DRIVE ? kDisplayPump : kDisplayBlue;
+                kDisplayWeight : pump == COFFEE_PROFILE_PUMP_DRIVE ? kDisplayPump : kDisplayBlue;
             canvas.setTextColor(unit_color, kDisplayBackground);
             canvas.setFont(&fonts::DejaVu18);
             if (canvas.textWidth(unit) + x > room + 8) canvas.setFont(&fonts::DejaVu12);
@@ -741,7 +743,7 @@ void display_retained_apply(M5Canvas &canvas, const coffee_display_ui_command_t 
             }
             coffee_temperature_graph_emit(state.temperatures, machine.graph_count, state.heaters,
                 machine.graph_count, frame.graph_mask & 1 ? frame.value[COFFEE_DISPLAY_FIELD_display_target] : NAN,
-                machine.graph_timestamps_us, canvas.width(), canvas.height(), display_ready_emit, &canvas);
+                machine.graph_timestamps_us, canvas.width(), canvas.height(), display_chart_emit, &canvas);
             if (windows)
                 display_extraction_windows(canvas, state, true);
             continue;

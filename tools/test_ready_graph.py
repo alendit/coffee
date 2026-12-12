@@ -53,12 +53,13 @@ class ReadyGraphTests(unittest.TestCase):
                 commands = self.native_commands(
                     [90, None, 92], [20, None, 80], 94, width, height)
                 labels = {c[1] for c in commands if c[0] in ("drawString", "drawRightString")}
-                self.assertEqual(labels, {"96 C", "88 C", "-60 s", "now"})
+                self.assertTrue({"96 C", "92", "88", "100%", "0", "-60s", "-30s", "now"} <= labels)
                 self.assertIn(["setTextColor", MUTED, BACKGROUND], commands)
                 lines = [c for c in commands if c[0] == "drawLine"]
                 edges = [c[2] for c in lines if c[3] - c[1] > width / 2]
-                top, bottom = min(edges), max(edges)
-                goal = [c for c in lines if c[3] - c[1] < width / 2]
+                heat_top = next(c[3] + 6 for c in commands if c[0] == "drawRightString" and c[1] == "100%")
+                top, bottom = min(edges), max(y for y in edges if y < heat_top)
+                goal = [c for c in lines if 0 < c[3] - c[1] < width / 2]
                 self.assertGreater(len(goal), 1)
                 self.assertAlmostEqual(goal[0][2], top + (bottom - top) / 4, delta=1)
                 points = [c for c in commands if c[0] == "fillCircle"]
@@ -84,18 +85,27 @@ class ReadyGraphTests(unittest.TestCase):
             # One point is outside the minute. Only the two one second
             # neighbours connect. The last sample follows a ten second gap.
             lines = [c for c in commands if c[0] == "drawLine" and c[-1] == color]
-            self.assertEqual(len(lines), 1)
-            self.assertAlmostEqual(lines[0][3], right - (right - left) / 6, delta=1)
-            self.assertTrue(any(c[0] == "fillCircle" and c[1] == right and c[-1] == color
+            self.assertTrue(lines)
+            for line in lines:
+                self.assertAlmostEqual(line[3], right - (right - left) / 6, delta=1)
+            if color == AMBER:
+                self.assertTrue(all(c[1] == c[3] or c[2] == c[4] for c in lines))
+            self.assertTrue(any(c[0] == "fillCircle" and c[1] == right and c[3] == 3 and c[-1] == color
                                 for c in commands))
 
     def test_single_channel_preferences_keep_only_the_relevant_scale(self):
         for temps, heat, target, unit in (([100], [], 136, " C"), ([], [0], None, "%")):
             commands = self.native_commands(temps, heat, target, 240, 320)
-            labels = [c[1] for c in commands if c[0] == "drawRightString" and c[1] != "now"]
-            self.assertEqual(len(labels), 2)
-            self.assertTrue(all(label.endswith(unit) for label in labels))
+            labels = [c[1] for c in commands if c[0] == "drawRightString"]
+            self.assertTrue(labels[0].endswith(unit))
+            self.assertEqual(len({c[-1] for c in commands if c[0] == "fillCircle"}), 1)
         self.assertEqual(self.native_commands([], [], None, 320, 240), [])
+
+    def test_editor_can_submit_a_full_minute_of_changing_samples(self):
+        commands = self.native_commands([91, 93] * 30, [100, 0] * 30, 92, 320, 240)
+        self.assertLessEqual(len(commands) + 1, 320)  # initial fillScreen
+        self.assertEqual(sum(c[0] == "drawLine" and c[-1] == AMBER and c[1] == c[3]
+                             for c in commands), 59)
 
 
 if __name__ == "__main__":

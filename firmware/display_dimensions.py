@@ -77,7 +77,7 @@ def history_navigation(width=None):
 
 
 def review_stage_strip():
-    """Same plot margins and stage center as coffee_display_shot_layout."""
+    """Same plot margins and stage center as coffee_display_chart_layout."""
     return 52, WIDTH - 64, 90 if WIDTH > HEIGHT else 100
 
 
@@ -114,6 +114,6 @@ def settings_layout():
     }
 
 
-def task_button_hit_top():
+def task_button_hit_top(height=None):
     """Top edge of the visible task-view action strip."""
-    return HEIGHT - (34 if WIDTH > HEIGHT else 60)
+    return (HEIGHT if height is None else height) - 31

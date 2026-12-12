@@ -1670,7 +1670,7 @@ class TaskView:
                 observed = int(1000 * (task.get("trace_observed_span_s") or 0))
                 stage = None
                 if observed:
-                    # Inverse of ShotPlot.x, including subpixel stages that
+                    # Inverse of coffee_chart_x, including subpixel stages that
                     # paint a one-pixel marker over the next interval.
                     def pixel(ms):
                         return left + (ms * span + observed // 2) // observed

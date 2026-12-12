@@ -24,7 +24,7 @@ typedef struct {
 
 /* Review tap coordinates in display_dimensions.review_stage_strip follow
  * the same margins. The review lanes share one time axis and stage strip. */
-static inline coffee_display_graph_layout_t coffee_display_shot_layout(
+static inline coffee_display_graph_layout_t coffee_display_chart_layout(
     int width, int height, bool review) {
     const bool landscape = width > height;
     coffee_display_graph_layout_t layout;
@@ -35,16 +35,6 @@ static inline coffee_display_graph_layout_t coffee_display_shot_layout(
     layout.height = height - 52 - layout.top;
     layout.time_axis_y = height - 47;
     layout.footer_y = review ? (landscape ? 86 : 96) : 31;
-    return layout;
-}
-
-/* A single left scale, with room below the plot for heat and the touch strip. */
-static inline coffee_display_graph_layout_t coffee_display_thermal_layout(
-    int width, int height) {
-    const bool landscape = width > height;
-    coffee_display_graph_layout_t layout = coffee_display_shot_layout(width, height, false);
-    layout.time_axis_y = height - (landscape ? 49 : 73);
-    layout.height = layout.time_axis_y - 19 - layout.top;
     return layout;
 }
 

@@ -100,18 +100,14 @@ def compose(snapshot, wifi_connected=False, lcc_active=False,
         commands.append(["drawTemperatureGraph"])
         end()
 
-        footer = height - (31 if landscape else 55)
-        line(8, footer, right, footer, LINE)
-        row = footer + (9 if landscape else 20)
         when("navigation", False)
         style("DejaVu12", AMBER)
-        value("reading_heat", "Heat %.0f%%", 8, row, "Heat --")
+        value("reading_heat", "Heat %.0f%%", 8, height - 22, "Heat --")
         end()
 
     def shot_panel():
         right = width - 8
         title_font = "DejaVu18"
-        line(8, height - 31, right, height - 31, LINE)
         when("brew")
         style(title_font)
         value("stage_caption", "%s", 8, 6)
@@ -209,23 +205,24 @@ def compose(snapshot, wifi_connected=False, lcc_active=False,
                      ["fillCircle", x + 7, y + 9, 1, ["pressure_color"]]])
     line(0, 31, width - 1, 31, LINE)
     end()
-    when("shot_page")
-    shot_panel()
-    end()
-
     when("standby")
     style("DejaVu18", MUTED)
     text("standby", max(8, width // 2 - 40), height // 2)
     end()
 
     when("common_page")
+    footer = display_dimensions.task_button_hit_top(height)
+    line(8, footer, width - 8, footer, LINE)
+    when("shot_page")
+    shot_panel()
+    end()
     when("shot_page", False)
     thermal_panel()
     end()
     end()
 
     when("navigation")
-    y = height - (16 if landscape else 28)
+    y = height - 16
     right = width - 48
     path(((32, y + 4), (40, y - 4), (48, y + 4), (32, y + 4)))
     path(((right, y - 4), (right + 8, y + 4), (right + 16, y - 4), (right, y - 4)))
