@@ -172,8 +172,15 @@ class DeployFirmwareTests(unittest.TestCase):
                     recoveries.append(True)
                     board.recovered = True
                 before_activate = mock.Mock()
+                # The observer schedules the second confirmation one second
+                # after the first. A no-op sleep spins and records every poll.
+                elapsed = 0.0
+                def advance(seconds):
+                    nonlocal elapsed
+                    elapsed += seconds
                 with mock.patch.object(ota_update.Path, "home", return_value=root), \
-                        mock.patch.object(ota_update.time, "sleep") as sleep:
+                        mock.patch.object(ota_update.time, "monotonic", lambda: elapsed), \
+                        mock.patch.object(ota_update.time, "sleep", side_effect=advance) as sleep:
                     health = deploy.install(board, root / "bundle", run, quiet_seconds=85,
                                             recover_receiver=recover,
                                             batch_bytes=batch_bytes,
@@ -182,6 +189,7 @@ class DeployFirmwareTests(unittest.TestCase):
                     sleep.assert_any_call(85)
                     report = json.loads((run / "observation.json").read_text())
                     self.assertEqual(report["result"], "confirmed_candidate")
+                    self.assertGreaterEqual(report["observation_elapsed_seconds"], 1.0)
                     before = len(board.calls)
                     deploy.install(board, root / "bundle", run)
                     self.assertFalse(any(call[0] == "POST" for call in board.calls[before:]))
