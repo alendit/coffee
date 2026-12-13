@@ -125,11 +125,17 @@ independently from PID settings; a missing choice defaults on. A selected
 recipe temperature is applied while idle, and changes during a shot wait until
 that machine shot ends.
 
-Standby shows the normal header and `standby`. The header places Bluetooth by
-Wi-Fi, followed by pump and pressure icons, with compact Font0 L/G activity
-marks at the far right. The remembered scale starts on the
-first observed machine-on transition; scale decoding and tare remain with the
-native scale owner. From Ready, swipe right for History, left for Recipes and
+Standby shows the status corner and `standby`. Across the default views,
+the top right shows Wi-Fi, the Bluetooth scale, the pump, the pressure
+sensor and a single proxy symbol. The upper arrow points right for messages
+from the LCC. The lower arrow points left for messages from the Gicar. Each
+arrow dims independently after one second without traffic. The full firmware
+version sits below the icons. When connected and ready, the scale, pump
+and pressure icons match the mint, lilac and cyan chart traces.
+
+The remembered scale starts on the first observed machine-on transition.
+The native scale owner handles decoding and tare.
+From Ready, swipe right for History, left for Recipes and
 down for the selected recipe's Plan. Swipe up or down to move through Recipes
 or History. Swipe right from Recipes or left from History to return to Ready.
 In Plan, swipe left for the next page, right for the previous page and up for
@@ -158,7 +164,7 @@ only heat is enabled. A gap in one channel leaves the other visible.
 
 The footer shows only the heater request. In either orientation the Ready
 tap area starts at the footer divider, below the time labels. Steam has a separate timer.
-The header reserves space for faults and a disconnected selected scale.
+Faults and a disconnected selected scale appear in amber above the chart.
 Monitor shows the brew override checkbox. Custom layouts can still bind
 `thermal_override` to display the brew or steam override state.
 Standby retains version, connectivity and usage totals. Swipe up from
@@ -191,7 +197,8 @@ again to clear it. A dotted strip marks missing stage evidence. A lost
 recording can leave the stop time unknown.
 
 Tap **Details** to see the temperature range, average flow, average heater
-request, pump request range, cup time and dose. History uses stored
+request, pump request range, cup time and dose. The whole header accepts
+the tap in its top 42 pixels. History uses stored
 interval means for temperature extrema and weights heater percentages
 by observation count. Missing readings stay unavailable. Tap **Graphs**
 to return. Use either the arrows or vertical swipes to change shots.
@@ -219,7 +226,9 @@ Colours are RGB565 integers. Drawing coordinates stay within the active
 240×320 portrait or 320×240 landscape frame; validation checks the geometry
 generation that the compositor used. Supported operations are `fillScreen`, `setTextWrap`, `setTextColor`,
 `setFont`, `setTextSize`, `drawString`, `drawRightString`, `drawLine`,
-`drawCircle`, `fillCircle` and `drawArc`. Fonts are `Font0`, `DejaVu9`,
+`drawSmoothLine`, `drawCircle`, `fillCircle` and `drawArc`.
+`drawSmoothLine` takes the same endpoints and color as `drawLine` and
+antialiases the stroke. The status icons use it. Fonts are `Font0`, `DejaVu9`,
 `DejaVu12`, `DejaVu18` and `DejaVu40`. Text contains at most 23 UTF-8 bytes per
 command. Retained commands also include:
 

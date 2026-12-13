@@ -5,6 +5,12 @@
 ![Preheating toward 92 C](../screenshots/preheating.png)
 ![Ready at 92 C](../screenshots/controller.png)
 
+The top right shows Wi-Fi, the Bluetooth scale, the pump, the pressure
+sensor and a pair of arrows for the proxy. The upper arrow lights for
+traffic from the LCC and the lower one for traffic from the Gicar.
+Each dims after a second without a message. The number below the icons is
+the controller's firmware version.
+
 The large number is the current temperature. The chart shows the last minute,
 with the newest reading on the right. Follow the solid cyan line to see the
 temperature approach the dashed target. The amber steps below show the heater
@@ -24,7 +30,7 @@ browser's Monitor to see the saved setting.
 
 Swipe down for the selected recipe's plan, left
 for Recipes or right for History. From Ready at temperature, swipe up for
-statistics. Standby still shows the firmware version and connection indicators.
+statistics.
 
 ## Follow the shot
 

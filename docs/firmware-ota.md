@@ -69,7 +69,9 @@ reserves leave 3,552 bytes. The pre-redesign image `20261212103124` used 3,536
 bytes on this path and `20261212170300` used 3,888. Moving the canvas and OTA
 snapshot into the display owner's existing PSRAM allocation and expanding the
 graph in place brought the measured path to 2,496 bytes in the first corrected
-ELF. See `stack-checks/check_telemetry_stack.log` for each build's numbers.
+ELF. With the new status corner, `20261213095552` uses 2,512 bytes, leaving
+1,040 bytes after both reserves on this path. See
+`stack-checks/check_telemetry_stack.log` for each build's numbers.
 
 The retained panic from `20261212170300` was an invalid read at address
 `0x10` in the I²C interrupt handler. The record identifies the null bus base

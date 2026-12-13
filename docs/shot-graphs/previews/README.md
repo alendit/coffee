@@ -20,7 +20,9 @@ warning. The browser download and the file passed to the intercepted share
 request matched byte for byte for the same view. No file was sent.
 
 The CoreS3 images are host renders using the display code, RGB565 palette
-and bitmap fonts from the build stamped `20261212170300`.
+and bitmap fonts from the build stamped `20261213095552`. The top right
+shows that build's version and simulated connections. The host approximates
+the display's antialiasing.
 [History](mcu-history.png), [stage inspection](mcu-selected.png) and
 [details](mcu-details.png) use the recording. The [live](mcu-live.png),
 [portrait](mcu-live-portrait.png) and [result](mcu-result.png) frames simulate
