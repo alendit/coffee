@@ -86,9 +86,9 @@ private settings.
 ## Private personalization
 
 Create `.local/atomic-bigbang/coffee_secrets.py` with literal string assignments
-to `SSID`, `WIFI_PASSWORD`, and `WEBREPL_PASSWORD`. Use the existing WebREPL
-password if migrating a board. For a fresh install, supply a private nonempty
-value for the recovery record. The firmware runs with WebREPL disabled.
+to `SSID` and `WIFI_PASSWORD`. If you want to keep a previous WebREPL password
+in a private recovery file, include `WEBREPL_PASSWORD`. The firmware leaves
+WebREPL disabled.
 
 In `.local/atomic-bigbang/workspace_secrets.board.py`, assign the string `TOKEN`
 to 64 lowercase hexadecimal characters generated with `openssl rand -hex 32`.
@@ -109,8 +109,7 @@ python3 tools/personalize-release.py \
   --output /tmp/coffee-cores3-personalized
 ```
 
-The supplied WebREPL password is stored in a private recovery file. To
-personalize a downloaded bundle, pass its extracted `artifact` directory as
+To personalize a downloaded bundle, pass its extracted `artifact` directory as
 `--bundle` and the matching build workspace as `--workspace`.
 
 ## Initial USB install and recovery

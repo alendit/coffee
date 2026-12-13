@@ -72,8 +72,6 @@ def collect_secrets(path, api_path=None):
         raise ValueError("Wi-Fi settings exceed CoreS3 limits")
     if len(token) != 64 or any(char not in "0123456789abcdef" for char in token):
         raise ValueError("a 64-character lowercase API token is required")
-    if not values["WEBREPL_PASSWORD"]:
-        raise ValueError("private WebREPL password must be supplied for local preservation")
     values["TOKEN"] = token
     return values
 

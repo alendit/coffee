@@ -344,6 +344,16 @@ class AtomicReleaseTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 personalizer.collect_secrets(None)
 
+    def test_new_board_only_needs_wifi_and_workspace_credentials(self):
+        personalizer = load_script("coffee_personalizer", PERSONALIZER)
+        with mock.patch.dict(os.environ, {
+            "COFFEE_WIFI_SSID": "bench", "COFFEE_WIFI_PASSWORD": "wifi",
+            "COFFEE_API_TOKEN": "a" * 64,
+        }, clear=True):
+            settings = personalizer.collect_secrets(None)
+        self.assertEqual(settings["SSID"], "bench")
+        self.assertEqual(settings["TOKEN"], "a" * 64)
+
     @unittest.skipUnless(os.environ.get("COFFEE_BUILD_WORKSPACE"), "requires MicroPython LittleFS")
     def test_personalization_adds_credentials_only_to_the_private_copy(self):
         personalizer = load_script("coffee_personalizer", PERSONALIZER)
