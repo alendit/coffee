@@ -96,7 +96,7 @@ class DeployFirmwareTests(unittest.TestCase):
             project, workspace = root / "project", root / "workspace"
             (project / "tools").mkdir(parents=True)
             (project / "tools/build-firmware.sh").write_text("unused recipe\n")
-            compiler = workspace / "uiflow/micropython/mpy-cross/build/mpy-cross"
+            compiler = workspace / "micropython/mpy-cross/build/mpy-cross"
             compiler.parent.mkdir(parents=True)
             compiler.touch()
             failure = subprocess.CompletedProcess([], 1, stdout="SyntaxError: target syntax")

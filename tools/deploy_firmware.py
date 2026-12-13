@@ -3,7 +3,6 @@
 import argparse
 from contextlib import contextmanager, nullcontext, redirect_stdout
 import datetime
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -134,7 +133,7 @@ def reusable_bundle(project, bundle):
 
 def check_cached_micropython_sources(project, workspace):
     """Catch target-language errors before stamping when the pinned compiler exists."""
-    compiler = workspace / "uiflow/micropython/mpy-cross/build/mpy-cross"
+    compiler = workspace / "micropython/mpy-cross/build/mpy-cross"
     if not compiler.is_file():
         return False
     with tempfile.TemporaryDirectory(prefix="coffee-mpy-preflight-") as temporary:
@@ -157,20 +156,10 @@ def build_bundle(project, workspace, output, log):
         command.append("--reuse")
     command.append(str(workspace))
     env = dict(os.environ, COFFEE_BUILD_OUTPUT=str(output))
-    # A changed bootstrap/patch recipe requires a fresh toolchain workspace.
-    digest = hashlib.sha256((project / "tools/build-firmware.sh").read_bytes())
-    for patch in sorted((project / "firmware/native_transport").glob("*.patch")):
-        digest.update(patch.name.encode())
-        digest.update(patch.read_bytes())
-    recipe = digest.hexdigest()
-    marker = workspace / ".coffee-build-recipe"
-    if marker.exists() and marker.read_text().strip() != recipe:
-        raise ValueError("build recipe changed; select a fresh --workspace")
     check_cached_micropython_sources(project, workspace)
     with log.open("w") as stream:
         subprocess.run(command, cwd=project, env=env, stdout=stream,
                        stderr=subprocess.STDOUT, check=True)
-    marker.write_text(recipe + "\n")
     ota_update.load_bundle(output)
     return output
 

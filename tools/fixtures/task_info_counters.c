@@ -1,4 +1,4 @@
-/* Exercise the patched UIFlow binding with ESP32-width integer conversions. */
+/* Exercise the patched MicroPython binding with ESP32-width integer conversions. */
 #include <assert.h>
 #include <stdint.h>
 #include <stdlib.h>

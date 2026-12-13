@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import unittest
 
-from tools import migrate_flash_layout as migration, ota_layout
+from tools import littlefs_image, migrate_flash_layout as migration, ota_layout
 from tools import test_atomic_release as atomic_test_support
 
 
@@ -35,10 +35,7 @@ class FlashLayoutMigrationTests(unittest.TestCase):
                 (config / cache).mkdir()
                 (config / cache / "old-cache").write_bytes(b"retired" * 100000)
             image = root / "old-user.bin"
-            packed = subprocess.run([str(workspace / "uiflow/tools/littlefs/prebuilt/littlefs2"),
-                "-c", "-b", "cores3", "-i", str(config), "-o", str(image), "-s", "0x3be000"],
-                capture_output=True)
-            self.assertEqual(packed.returncode, 0, packed.stderr)
+            littlefs_image.pack(workspace, config, image, 0x3be000)
             parser = migration.load_module("migration_test_nvs", workspace /
                 "esp-idf/components/nvs_flash/nvs_partition_tool/nvs_parser.py")
             blob = root / "slots.bin"
@@ -48,7 +45,8 @@ class FlashLayoutMigrationTests(unittest.TestCase):
                 "target,data,i32,940\nslots,data,string,keep this other namespace\n"
                 "coffee_usb_poc,namespace,,\nslots,file,binary,%s\n" % blob)
             nvs = root / "nvs.bin"
-            python = next((workspace / "idf-tools/python_env").glob("*/bin/python"))
+            tools = Path(os.environ.get("IDF_TOOLS_PATH", workspace / "idf-tools"))
+            python = next((tools / "python_env").glob("*/bin/python"))
             generated = subprocess.run([str(python), "-m", "esp_idf_nvs_partition_gen",
                 "generate", str(csv), str(nvs), "0x6000"], capture_output=True)
             self.assertEqual(generated.returncode, 0, generated.stderr)
@@ -104,7 +102,7 @@ storage,data,spiffs,0xf60000,0xa0000,
             self.assertEqual((output / "bootstrap.bin").stat().st_mode & 0o777, 0o600)
             self.assertTrue(json.loads((output / "manifest.json").read_text())["personalized"])
             resizer = root / "resize"
-            migration.build_resizer(workspace, resizer)
+            littlefs_image.build_tool(workspace, resizer)
             undersized = root / "too-small.bin"
             failed = subprocess.run([str(resizer), str(image), str(undersized), "0x10000"],
                                     capture_output=True)

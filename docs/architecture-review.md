@@ -78,7 +78,7 @@ turnover costs a cycle. The host interleaving establishes that the paths exist.
 
 ## MicroPython as a policy engine
 
-The [board entry](../firmware/native_transport/uiflow-ota-main.patch) now
+The [board entry](../firmware/upstream/main.patch) now
 starts a single native UART supervisor before initializing the VM.
 Python attaches to the running pair using the hardware file digest and a
 runtime ID. [Soft reset](../firmware/native_transport/coffee_machine_session.inc.h)

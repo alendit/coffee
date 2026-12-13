@@ -7,7 +7,7 @@ index 3e82d3e..9bcac40 100644
                         PRIV_REQUIRES ${priv_requires}
                        )
 +
-+# UIFlow's MicroPython build includes oofatfs in libmain.a. Keep this native
++# MicroPython includes oofatfs in libmain.a. Keep this native
 +# IDF FatFS instance independent when esp_vfs_fat pulls its implementation.
 +target_compile_definitions(${COMPONENT_LIB} PRIVATE
 +    VolToPart=coffee_idf_VolToPart

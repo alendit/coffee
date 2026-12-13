@@ -23,10 +23,8 @@ export PYTHONPATH="$project" PYTHONDONTWRITEBYTECODE=1
 export COFFEE_BUILD_WORKSPACE="$workspace" COFFEE_IDF_SOURCE="$workspace/esp-idf"
 export COFFEE_SDMMC_IDF_SOURCE="$COFFEE_IDF_SOURCE" COFFEE_PANIC_IDF_SOURCE="$COFFEE_IDF_SOURCE"
 export COFFEE_DIAG_IDF_PATH="$COFFEE_IDF_SOURCE"
-export COFFEE_UIFLOW_SOURCE="$workspace/uiflow" COFFEE_DIAG_UIFLOW_PATH="$workspace/uiflow"
-export COFFEE_DIAG_CAMERA_PATH="$workspace/uiflow/m5stack/components/esp32-camera"
-export COFFEE_DIAG_BUILD_PATH="$workspace/uiflow/m5stack/${COFFEE_BUILD_NAME:-build-coffee-atomic}"
-export COFFEE_MICROPYTHON_DIR="$workspace/uiflow/micropython" MICROPYTHON_SOURCE="$workspace/uiflow/micropython"
+export COFFEE_DIAG_BUILD_PATH="$workspace/${COFFEE_BUILD_NAME:-build-coffee-atomic}"
+export COFFEE_MICROPYTHON_DIR="$workspace/micropython" MICROPYTHON_SOURCE="$workspace/micropython"
 
 status=0
 run() {

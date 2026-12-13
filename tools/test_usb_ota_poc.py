@@ -405,8 +405,7 @@ class UsbOtaPocTests(unittest.TestCase):
         recovery_component = (
             ROOT / "firmware/recovery/main/CMakeLists.txt").read_text()
         startup_patch = (
-            ROOT / "firmware/native_transport/uiflow-ota-main.patch").read_text()
-        build = (ROOT / "tools/build-firmware.sh").read_text()
+            ROOT / "firmware/upstream/main.patch").read_text()
 
         self.assertEqual(component.count("${CMAKE_CURRENT_LIST_DIR}/usb_ota_poc.c"), 2)
         self.assertEqual(component.count("${CMAKE_CURRENT_LIST_DIR}/usb_ota_poc_nvs.c"), 2)
@@ -421,7 +420,6 @@ class UsbOtaPocTests(unittest.TestCase):
         self.assertLess(startup_patch.index("coffee_ota_watchdog_start();"),
                         startup_patch.index(
                             "coffee_usb_ota_poc_test_hold_if_requested();"))
-        self.assertIn("coffee_usb_ota_poc_test_hold_if_requested();", build)
         self.assertIn("coffee_usb_ota_poc_nvs_load(&s_test_record)", bootwatch)
         self.assertIn("for (;;) vTaskDelay(pdMS_TO_TICKS(1000));", bootwatch)
         nvs = (ROOT / "firmware/native_transport/usb_ota_poc_nvs.c").read_text()

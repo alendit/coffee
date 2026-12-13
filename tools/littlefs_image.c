@@ -1,5 +1,4 @@
-/* Repack a configuration image using the same LittleFS2 as the firmware.
- * Input is never modified. Retired root release/browser caches are omitted. */
+/* Build or resize configuration images with the firmware LittleFS2 implementation. */
 #include "lfs2.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -100,14 +99,80 @@ static int copy_tree(lfs2_t *source, lfs2_t *target, const char *parent, int ver
     int closed = lfs2_dir_close(source, &dir);
     return result < 0 ? result : closed;
 }
+// Entries are relative to the host staging directory, in parent-first order.
+static int transfer(lfs2_t *fs, const char *path, int verify) {
+    if (path[strlen(path) - 1] == '/') {
+        if (!verify) return lfs2_mkdir(fs, path);
+        struct lfs2_info info;
+        return lfs2_stat(fs, path, &info) == 0 && info.type == LFS2_TYPE_DIR
+            ? 0 : LFS2_ERR_CORRUPT;
+    }
+    FILE *source = fopen(path, "rb");
+    if (!source) return LFS2_ERR_IO;
+    lfs2_file_t file;
+    int result = lfs2_file_open(fs, &file, path, verify ? LFS2_O_RDONLY :
+                                LFS2_O_WRONLY | LFS2_O_CREAT | LFS2_O_EXCL);
+    if (!result) {
+        unsigned char bytes[512], check[512];
+        size_t count;
+        while ((count = fread(bytes, 1, sizeof(bytes), source))) {
+            if (verify) {
+                if (lfs2_file_read(fs, &file, check, count) != (lfs2_ssize_t)count ||
+                    memcmp(bytes, check, count)) { result = LFS2_ERR_CORRUPT; break; }
+            } else if (lfs2_file_write(fs, &file, bytes, count) != (lfs2_ssize_t)count) {
+                result = LFS2_ERR_NOSPC; break;
+            }
+        }
+        if (ferror(source)) result = LFS2_ERR_IO;
+        if (!result && verify && lfs2_file_read(fs, &file, check, 1) != 0)
+            result = LFS2_ERR_CORRUPT;
+        int closed = lfs2_file_close(fs, &file);
+        if (!result) result = closed;
+    }
+    fclose(source);
+    return result;
+}
+
+static int pack(int argc, char **argv, size_t size) {
+    image_t image = {malloc(size), size};
+    if (!image.data) return 2;
+    struct lfs2_config cfg;
+    configure(&cfg, &image);
+    lfs2_t fs;
+    int result = 0;
+    if (!strcmp(argv[1], "--create")) {
+        memset(image.data, 255, size);
+        result = lfs2_format(&fs, &cfg);
+    } else {
+        FILE *input = fopen(argv[2], "rb");
+        if (!input || fread(image.data, 1, size, input) != size ||
+            fgetc(input) != EOF || ferror(input) || fclose(input)) return 2;
+    }
+    for (int verify = 0; !result && verify < 2; ++verify) {
+        result = lfs2_mount(&fs, &cfg);
+        for (int i = 4; !result && i < argc; ++i)
+            result = transfer(&fs, argv[i], verify);
+        if (!result) result = lfs2_unmount(&fs);
+    }
+    if (result) { fprintf(stderr, "configuration image failed: %d\n", result); return 1; }
+    FILE *output = fopen(argv[2], "wb");
+    if (!output || fwrite(image.data, 1, size, output) != size || fclose(output)) return 2;
+    free(image.data);
+    return 0;
+}
+
 int main(int argc, char **argv) {
+    if (argc < 4) return 2;
+    char *end;
+    unsigned long target_size = strtoul(argv[3], &end, 0);
+    if (*end || !target_size || target_size % 4096) return 2;
+    if (!strcmp(argv[1], "--create") || !strcmp(argv[1], "--add"))
+        return pack(argc, argv, target_size);
     if (argc != 4) return 2;
     FILE *input = fopen(argv[1], "rb");
     if (!input || fseek(input, 0, SEEK_END)) return 2;
     long length = ftell(input);
-    char *end;
-    unsigned long target_size = strtoul(argv[3], &end, 0);
-    if (length <= 0 || length % 4096 || *end || !target_size || target_size % 4096) return 2;
+    if (length <= 0 || length % 4096) return 2;
     image_t old = { malloc(length), (size_t)length };
     image_t next = { malloc(target_size), target_size };
     if (!old.data || !next.data || fseek(input, 0, SEEK_SET) ||

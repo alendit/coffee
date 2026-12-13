@@ -230,11 +230,10 @@ require observation of the device.
 
 ## Build and tests
 
-The pinned target build restores the exact IDF 5.5 FATFS component and namespaces
-its `f_*` and `ff_*` symbols because UIFlow links its own oofatfs copy. The
-minimal MicroPython manifest keeps asyncio but excludes the UIFlow app modules;
-the controller Python files occupy the user partition and the four browser
-files stay in the off-board bundle.
+The pinned target build namespaces ESP-IDF's FATFS symbols so the native SD
+owner can coexist with MicroPython's oofatfs. The [board manifest](../firmware/upstream/manifest.py)
+freezes the Coffee application and asyncio. The main image embeds the dashboard.
+The user partition holds persistent configuration and stable launchers.
 
 Focused checks:
 

@@ -1,6 +1,6 @@
-diff --git a/m5stack/modesp32.c b/m5stack/modesp32.c
---- a/m5stack/modesp32.c
-+++ b/m5stack/modesp32.c
+diff --git a/ports/esp32/modesp32.c b/ports/esp32/modesp32.c
+--- a/ports/esp32/modesp32.c
++++ b/ports/esp32/modesp32.c
 @@ -280 +280 @@
 -    uint32_t total_time;
 +    configRUN_TIME_COUNTER_TYPE total_time;

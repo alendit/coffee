@@ -1,5 +1,5 @@
---- a/micropython/ports/esp32/machine_uart.c
-+++ b/micropython/ports/esp32/machine_uart.c
+--- a/ports/esp32/machine_uart.c
++++ b/ports/esp32/machine_uart.c
 @@ -40,6 +40,81 @@
  #include "py/mphal.h"
  #include "uart.h"
@@ -89,7 +89,7 @@
 +    if (coffee_machine_uart_is_reserved(self->uart_num)) {
 +        mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("UART reserved by native coffee transport"));
 +    }
-     enum { ARG_baudrate, ARG_bits, ARG_parity, ARG_stop, ARG_tx, ARG_rx, ARG_rts, ARG_cts, ARG_txbuf, ARG_rxbuf, ARG_timeout, ARG_timeout_char, ARG_invert, ARG_flow, ARG_mode };
+     enum { ARG_baudrate, ARG_bits, ARG_parity, ARG_stop, ARG_tx, ARG_rx, ARG_rts, ARG_cts, ARG_txbuf, ARG_rxbuf, ARG_timeout, ARG_timeout_char, ARG_invert, ARG_flow };
      static const mp_arg_t allowed_args[] = {
          { MP_QSTR_baudrate, MP_ARG_INT, {.u_int = 0} },
 @@ -502,6 +580,9 @@
@@ -121,11 +121,3 @@
      for (int i = 0; i < UART_NUM_MAX; i++) {
          machine_uart_obj_t *uart = MP_STATE_PORT(machine_uart_objs)[i];
          if (uart) {
---- a/m5stack/cmodules/cmodules.cmake
-+++ b/m5stack/cmodules/cmodules.cmake
-@@ -69,3 +69,5 @@
- include(${CMAKE_CURRENT_LIST_DIR}/lv_binding_micropython/micropython.cmake)
- include(${CMAKE_CURRENT_LIST_DIR}/lv_utils/lv_utils.cmake)
- endif()
-+
-+include(${CMAKE_CURRENT_LIST_DIR}/coffee_uart/micropython.cmake)

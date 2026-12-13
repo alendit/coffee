@@ -5,57 +5,23 @@ recovery images, the board-hosted dashboard, checksums, and deployment
 instructions. GitHub Releases publish the same base bundle. Initial USB
 installation requires a separate private personalization step.
 
-## Upstream MicroPython trial
+## CoreS3 build
 
-The [Coffee CoreS3 board](../firmware/upstream/) builds the main application
-on the upstream MicroPython 1.27.0 ESP32 port. It freezes the Coffee application
-and embeds the dashboard. Native M5Unified and M5GFX still handle the board.
-The image leaves out UIFlow's runtime, Python M5 bindings and peripheral apps.
+The [Coffee CoreS3 board](../firmware/upstream/) uses the upstream MicroPython
+1.27.0 ESP32 port on ESP-IDF 5.5.4. The build downloads both directly and
+checks the revisions of MicroPython, ESP-IDF, M5Unified and M5GFX against
+[the runtime pins](../firmware/runtime.json). The ESP32 port supplies the
+component lockfile for TinyUSB and mDNS. The native board code handles power
+and display initialization. WebREPL and MicroPython Bluetooth are disabled.
 
-Start with a completed release SDK, a clean checkout and a new output directory.
-The trial creates its own firmware version commit and tag.
+The board manifest freezes the application and its startup modules. The main
+image also carries the dashboard. The build uses the same LittleFS2 sources
+as the firmware to create and verify the configuration partition. A new USB
+bootstrap starts with erased NVS. An app-only OTA preserves NVS and LittleFS.
 
-```sh
-bash tools/build-upstream.sh /tmp/coffee-cores3-build /tmp/coffee-upstream-trial
-```
-
-The script exports pinned sources from the SDK cache and reuses the patched
-ESP-IDF, toolchain and component downloads. It compares the compiled partition
-table with the release build and runs the same stack checks. The output is
-`build/micropython.bin` under the trial directory, with evidence in
-`stack-checks/`. The trial produces no recovery image or release bundle.
-
-UIFlow remains the default for releases and their source catalog. Before
-switching, check the upstream image on a CoreS3 for USB access, display and
-power initialization, BLE, UART continuity across VM resets and OTA recovery.
-
-## CoreS3 code-size profile
-
-The main app uses component-local `-Os` overrides for the pinned `esp-dl`,
-`esp32-camera`, `espressif__esp_jpeg`, M5Stack face/pedestrian models and QR
-decoder, and the compiled audio pipeline, codec, and ADF library sources to fit
-the fixed `ota_0` slot. The build first resolves IDF-managed components, then
-applies `firmware/native_transport/peripheral-size-fit.patch` across the pinned
-UIFlow and ESP-ADF trees. Precompiled audio vendor archives remain untouched.
-The build does not change the partition layout, remove runtime features, or
-change global optimization settings. The native Coffee control, UART,
-telemetry, and network C modules keep their existing source-scoped `-Os`
-options.
-
-`manifest.json` records the exact source revision and recipe file hashes,
-component translation-unit counts, observed optimization flag sequences from
-the generated `compile_commands.json`, and the Coffee native module flags. This
-profile is a code-size fit; peripheral and audio runtime performance has not
-been measured, and no runtime improvement is claimed.
-
-The build pins UIFlow `50e440780492aa847378c7d3477ab912f7063bac`, MicroPython
-`78ff170de9e32c79db6e64d3e33d2bd60002bdcd`, and ESP-IDF
-`735507283d5b2f9fb363a1901172dbd9e847945d`. Its selected ESP-IDF patch removes
-the FATFS component, so the build restores the exact pinned component and
-namespaces its FATFS symbols to coexist with MicroPython oofatfs. The build also
-disables MicroPython LVGL and extends UIFlow's CoreS3 frozen manifest so the
-required `_boot.py` and board startup modules remain present. UIFlow display
-assets stay off the controller filesystem image.
+The release manifest records source revisions, recipe hashes and compiler
+flags from `compile_commands.json`. The build verifies the global ESP-IDF
+performance setting and the final `-Os` flag on the Coffee native modules.
 
 Use Python 3.12, Node.js/npm, Git, CMake, Ninja, GNU Make, a C/C++ toolchain,
 and the native dependencies in the [Actions workflow](../.github/workflows/ci.yml).
@@ -82,13 +48,14 @@ indentation, and horizontal operator/punctuation gaps. Packaging verifies token 
 and preserves string literals and traceback line numbers. This reduces flash
 usage without changing the partition layout or compiler optimization profile.
 
+Use a new workspace for the first build with this board. For a subsequent
+build, set a new output directory and reuse the pinned SDK.
+
 ```sh
-bash tools/build-firmware.sh /private/tmp/coffee-cores3-release
+COFFEE_BUILD_OUTPUT=/tmp/coffee-release-2 \
+  bash tools/build-firmware.sh --reuse /tmp/coffee-cores3-build
 ```
 
-For later builds with the same board patches, keep the pinned toolchain workspace and run
-`bash tools/build-firmware.sh --reuse /private/tmp/coffee-cores3-release`.
-Use a fresh workspace for the first build with the linked brew PID.
 Recovery CMake caches are separated by checkout path, so a different source
 worktree can reuse that toolchain without manually clearing a stale cache.
 Before stamping, the script runs host checks for the linked brew PID, the C flow
@@ -128,13 +95,12 @@ to 64 lowercase hexadecimal characters generated with `openssl rand -hex 32`.
 Set both files to mode 0600. The personalizer accepts literal assignments and
 keeps these inputs and the personalized artifact private.
 
-Source the pinned build environment and create a private personalized bundle:
+The personalizer needs a host C compiler and the pinned MicroPython source
+checkout. It adds credentials to a private copy of the bundled filesystem,
+remounts the image and verifies the files. It leaves the build workspace
+and both firmware images unchanged.
 
 ```sh
-export PATH=/tmp/coffee-cores3-build/bin:$PATH
-export IDF_PATH=/tmp/coffee-cores3-build/esp-idf
-export IDF_TOOLS_PATH=/tmp/coffee-cores3-build/idf-tools
-source "$IDF_PATH/export.sh"
 python3 tools/personalize-release.py \
   --bundle /tmp/coffee-cores3-build/artifact \
   --workspace /tmp/coffee-cores3-build \
@@ -143,11 +109,9 @@ python3 tools/personalize-release.py \
   --output /tmp/coffee-cores3-personalized
 ```
 
-Personalization uses the pinned local build workspace to create a filesystem
-with Wi-Fi and workspace settings. It also stores the supplied WebREPL password
-in a private recovery file. To personalize a downloaded bundle, pass its
-extracted `artifact` directory as `--bundle` and supply a compatible staged
-local build workspace as `--workspace`.
+The supplied WebREPL password is stored in a private recovery file. To
+personalize a downloaded bundle, pass its extracted `artifact` directory as
+`--bundle` and the matching build workspace as `--workspace`.
 
 ## Initial USB install and recovery
 

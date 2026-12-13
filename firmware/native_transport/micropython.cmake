@@ -88,14 +88,10 @@ target_sources(usermod_coffee_uart INTERFACE
 # SQLite's target-independent engine configuration lives in
 # coffee_sqlite3.c because each usermod consumer must compile it identically.
 
-get_filename_component(COFFEE_M5STACK_ROOT
-    "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
-
 target_include_directories(usermod_coffee_uart INTERFACE
     ${CMAKE_CURRENT_LIST_DIR}
-    ${COFFEE_M5STACK_ROOT}/components/M5Unified/M5Unified/src
-    ${COFFEE_M5STACK_ROOT}/components/M5Unified/M5GFX/src
-    ${COFFEE_M5STACK_ROOT}/components/M5Unified/LGFX_Fonts/src
+    ${MICROPY_PORT_DIR}/components/m5unified/src
+    ${MICROPY_PORT_DIR}/components/m5gfx/src
 )
 
 # One native scale owner uses the same IDF NimBLE component as the application;

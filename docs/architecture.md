@@ -38,7 +38,7 @@ failures and the alternatives considered for executing script-authored policy.
 ## Architecture Overview
 
 One main firmware image combines the native FreeRTOS owners with the pinned
-UIFlow MicroPython runtime. Native UART workers forward independently of
+upstream MicroPython ESP32 port. Native UART workers forward independently of
 Python. Native telemetry decodes observations and publishes machine and shot
 state. Native control consumes qualified inputs and executes bounded output
 handoffs. A storage worker handles SD work, while a display worker presents

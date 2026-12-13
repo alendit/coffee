@@ -1,13 +1,8 @@
 """Focused checks for Coffee BLE owners and memory-sensitive native seams."""
-import ast
-import io
 import os
 from pathlib import Path
-import re
-import shutil
 import subprocess
 import tempfile
-import tarfile
 import unittest
 from tools.native_source import read_native_source
 from types import SimpleNamespace
@@ -22,22 +17,6 @@ NATIVE = read_native_source((ROOT / "firmware/native_transport/coffee_ble.c"))
 COFFEE_UART = read_native_source((ROOT / "firmware/native_transport/coffee_uart.c"))
 DATA_PLANE = read_native_source("data_plane.cpp")
 CORE_CMAKE = (ROOT / "firmware/native_transport/micropython.cmake").read_text()
-BLE_PATCH = (ROOT / "firmware/native_transport/uiflow-native-ble.patch").read_text()
-QR_PSRAM_PATCH = (ROOT / "firmware/native_transport/uiflow-image-qr-psram.patch").read_text()
-JPEG_ERROR_PATCH = (ROOT / "firmware/native_transport/uiflow-jpg-error-propagation.patch").read_text()
-CAMERA_JPEG_PSRAM_PATCH = (
-    ROOT / "firmware/native_transport/esp32-camera-jpeg-scratch-psram.patch"
-).read_text()
-CAMERA_RODATA_PATCH_PATH = (
-    ROOT / "firmware/native_transport/esp32-camera-register-tables-flash.patch")
-CAMERA_RODATA_SETTINGS = (
-    "sensors/private_include/hm0360_settings.h",
-    "sensors/private_include/hm1055_settings.h",
-    "sensors/private_include/nt99141_settings.h",
-    "sensors/private_include/ov3660_settings.h",
-    "sensors/private_include/ov5640_settings.h",
-)
-BUILD = (ROOT / "tools/build-firmware.sh").read_text()
 MAIN = (ROOT / "firmware/main.py").read_text()
 
 
@@ -56,31 +35,6 @@ def function_body(source, signature):
 
 
 class NativeOwnerSeamTests(unittest.TestCase):
-    def test_native_transport_staging_copies_header_only_worker_sources(self):
-        self.assertIn('"$project"/firmware/native_transport/*.hpp', BUILD)
-        native = ROOT / "firmware" / "native_transport"
-        with tempfile.TemporaryDirectory(prefix="coffee-native-stage-") as directory:
-            staged = Path(directory)
-            for source_pattern in ("*.[ch]", "*.cpp", "*.hpp"):
-                for source in native.glob(source_pattern):
-                    shutil.copy2(source, staged / source.name)
-            for name in ("pump_strength_state.hpp",
-                         "pump_strength_transaction.hpp",
-                         "pump_strength_interface.hpp",
-                         "cores3_port_power_safety.hpp"):
-                self.assertTrue((staged / name).is_file(), name)
-                self.assertEqual((staged / name).read_bytes(),
-                                 (native / name).read_bytes())
-            self.assertFalse((staged / "pump_strength_i2c.hpp").exists())
-        self.assertIn(
-            'cp "$project/firmware/native_transport/cores3_port_power_safety.hpp"',
-            BUILD)
-        self.assertIn("m5unified-core-s3-porta-power.patch", BUILD)
-        self.assertIn('git -C "$m5unified_root" apply --check',
-                      BUILD)
-        self.assertIn("m5unified-core-s3-porta-power.patch", BUILD)
-        self.assertIn("cores3_port_power_safety.hpp", BUILD)
-
     def test_dimmerlink_owner_shares_standard_port_a_and_retries_active_shots(self):
         start = DATA_PLANE.index("constexpr int kPumpDimmerRxBufferBytes")
         end = DATA_PLANE.index("void telemetry_task", start)
@@ -129,222 +83,19 @@ class NativeOwnerSeamTests(unittest.TestCase):
         self.assertIn('id="header-pump"',
                       (ROOT / "web/index.html").read_text())
 
-    def test_coffee_config_preserves_client_and_enables_server_handlers(self):
-        for line in (
-            "+CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y",
-            "+CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE=6144",
-            "+CONFIG_BT_NIMBLE_ROLE_CENTRAL=y",
-            "+CONFIG_BT_NIMBLE_ROLE_OBSERVER=y",
-            "+CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=y",
-            "+# CONFIG_BT_NIMBLE_ROLE_BROADCASTER is not set",
-            "+CONFIG_BT_NIMBLE_GATT_CLIENT=y",
-            "+CONFIG_BT_NIMBLE_GATT_SERVER=y",
-            "+CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1",
-            "+CONFIG_BT_CTRL_BLE_MAX_ACT=2",
-        ):
-            self.assertIn(line, BLE_PATCH)
-        self.assertIn("boards/sdkconfig.coffee_ble", BLE_PATCH)
-        self.assertIn("#define MICROPY_PY_BLUETOOTH                (0)", BLE_PATCH)
-        self.assertIn("boards/sdkconfig.coffee_ble", BUILD)
-        self.assertIn("MICROPY_PY_BLUETOOTH", BUILD)
-        self.assertIn("CONFIG_BT_CTRL_BLE_MAX_ACT=2", BUILD)
-        self.assertIn("CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=y", BUILD)
-        self.assertIn("CONFIG_BT_NIMBLE_GATT_SERVER=y", BUILD)
-
-    def test_peer_att_server_support_does_not_add_advertising_or_local_services(self):
-        profile = BLE_PATCH.split(
-            "diff --git a/m5stack/boards/sdkconfig.coffee_ble", 1)[1]
-        profile = profile.split("diff --git ", 1)[0]
-        self.assertNotIn("COFFEE_BLE_ATT_RX_DIAG", profile)
-        for forbidden in ("ble_gap_adv_start(", "ble_svc_gap_init(",
-                          "ble_svc_gatt_init(", "ble_gatts_count_cfg(",
-                          "ble_gatts_add_svcs("):
-            self.assertNotIn(forbidden, NATIVE)
-        self.assertIn('"Enable bounded Bookoo ATT tracing and link diagnostics" OFF',
-                      (ROOT / "firmware/native_transport/micropython.cmake").read_text())
-
-    def test_uiflow_patches_apply_to_pristine_sources(self):
-        uiflow = Path(os.environ.get(
-            "COFFEE_DIAG_UIFLOW_PATH",
-            "/private/tmp/coffee-bookoo-native-build-20261021/uiflow"))
-        existing = (
-            "m5stack/main.c",
-            "m5stack/modules/_boot.py",
-            "m5stack/boards/M5STACK_CoreS3/mpconfigboard.cmake",
-            "m5stack/boards/M5STACK_CoreS3/mpconfigboard.h",
-            "m5stack/cmodules/omv/modules/py_image.c",
-            "m5stack/cmodules/omv/modules/py_jpg.c",
-        )
-        if not (uiflow / ".git").exists():
-            self.skipTest("pinned UIFlow source checkout is unavailable")
-        archived = subprocess.run(
-            ["git", "-C", str(uiflow), "archive", "--format=tar", "HEAD",
-             *existing],
-            capture_output=True, check=False)
-        self.assertEqual(archived.returncode, 0, archived.stderr.decode())
-        with tempfile.TemporaryDirectory(prefix="coffee-ble-profile-") as tmp:
-            with tarfile.open(fileobj=io.BytesIO(archived.stdout), mode="r:") as archive:
-                archive.extractall(tmp)
-            patches = (
-                (ROOT / "firmware/native_transport/sdkconfig-coffee-ota.patch", False),
-                (ROOT / "firmware/native_transport/uiflow-ota-main.patch", True),
-                (ROOT / "firmware/native_transport/uiflow-native-ble.patch", False),
-                (ROOT / "firmware/native_transport/uiflow-image-qr-psram.patch", True),
-                (ROOT / "firmware/native_transport/uiflow-jpg-error-propagation.patch", True),
-            )
-            for patch_path, unidiff_zero in patches:
-                mode = ["--unidiff-zero"] if unidiff_zero else []
-                checked = subprocess.run(
-                    ["git", "-C", tmp, "apply", "--check", *mode,
-                     str(patch_path)],
-                    text=True, capture_output=True, check=False)
-                self.assertEqual(checked.returncode, 0,
-                                 checked.stdout + checked.stderr)
-                applied = subprocess.run(
-                    ["git", "-C", tmp, "apply", *mode, str(patch_path)],
-                    text=True, capture_output=True, check=False)
-                self.assertEqual(applied.returncode, 0,
-                                 applied.stdout + applied.stderr)
-
-            profile = (Path(tmp) / "m5stack/boards/sdkconfig.coffee_ble").read_text()
-            for setting in (
-                    "CONFIG_BT_NIMBLE_ROLE_CENTRAL=y",
-                    "CONFIG_BT_NIMBLE_ROLE_OBSERVER=y",
-                    "CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=y",
-                    "CONFIG_BT_NIMBLE_GATT_CLIENT=y",
-                    "CONFIG_BT_NIMBLE_GATT_SERVER=y",
-                    "CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1",
-                    "CONFIG_BT_CTRL_BLE_MAX_ACT=2"):
-                self.assertIn(setting, profile)
-            self.assertIn("boards/sdkconfig.coffee_ble",
-                          (Path(tmp) /
-                           "m5stack/boards/M5STACK_CoreS3/mpconfigboard.cmake").read_text())
-            qr_source = (Path(tmp) /
-                         "m5stack/cmodules/omv/modules/py_image.c").read_text()
-            self.assertIn("heap_caps_calloc(1, sizeof(*qr_scratch)", qr_source)
-            self.assertIn("MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT", qr_source)
-            self.assertIn("quirc_decode(&qr_scratch->code, &qr_scratch->data)",
-                          qr_source)
-            self.assertNotIn("struct quirc_code code = {}", qr_source)
-            self.assertIn("if (!ensure_qr_scratch())", qr_source)
-            self.assertIn("quirc_destroy(qr_decoder);", qr_source)
-            self.assertNotIn("quirc_decode(&code, &qr_data)", qr_source)
-            jpg_source = (Path(tmp) /
-                          "m5stack/cmodules/omv/modules/py_jpg.c").read_text()
-            self.assertIn("img_jpg.data = NULL;", jpg_source)
-            self.assertIn("if (!fmt2jpg(", jpg_source)
-            self.assertIn("if (!jpg2rgb565(", jpg_source)
-            self.assertIn("JPEG encode failed", jpg_source)
-            self.assertIn("JPEG decode failed", jpg_source)
-        self.assertIn("heap_caps_calloc", QR_PSRAM_PATCH)
-        self.assertIn("if (!fmt2jpg(", JPEG_ERROR_PATCH)
-        self.assertIn('uiflow_qr_psram_patch="$project/firmware/native_transport/uiflow-image-qr-psram.patch"',
-                      BUILD)
-        self.assertIn('git -C "$workspace/uiflow" apply --unidiff-zero --check "$uiflow_qr_psram_patch"',
-                      BUILD)
-        self.assertIn('uiflow_jpg_error_patch="$project/firmware/native_transport/uiflow-jpg-error-propagation.patch"',
-                      BUILD)
-
-    def test_esp32_camera_jpeg_scratch_uses_reusable_psram_buffers(self):
-        camera = Path(os.environ.get(
-            "COFFEE_DIAG_CAMERA_PATH",
-            "/private/tmp/coffee-uart-build-20261029/uiflow/m5stack/components/esp32-camera"))
-        if not (camera / ".git").exists():
-            self.skipTest("pinned esp32-camera source checkout is unavailable")
-        sources = ("conversions/jpge.cpp", "conversions/to_bmp.c")
-        archived = subprocess.run(
-            ["git", "-C", str(camera), "archive", "--format=tar", "HEAD",
-             *sources],
-            capture_output=True, check=False)
-        self.assertEqual(archived.returncode, 0, archived.stderr.decode())
-        with tempfile.TemporaryDirectory(prefix="coffee-camera-jpeg-") as tmp:
-            with tarfile.open(fileobj=io.BytesIO(archived.stdout), mode="r:") as archive:
-                archive.extractall(tmp)
-            checked = subprocess.run(
-                ["git", "-C", tmp, "apply", "--unidiff-zero", "--check",
-                 str(ROOT / "firmware/native_transport/esp32-camera-jpeg-scratch-psram.patch")],
-                text=True, capture_output=True, check=False)
-            self.assertEqual(checked.returncode, 0,
-                             checked.stdout + checked.stderr)
-            applied = subprocess.run(
-                ["git", "-C", tmp, "apply", "--unidiff-zero",
-                 str(ROOT / "firmware/native_transport/esp32-camera-jpeg-scratch-psram.patch")],
-                text=True, capture_output=True, check=False)
-            self.assertEqual(applied.returncode, 0,
-                             applied.stdout + applied.stderr)
-
-            jpge = (Path(tmp) / "conversions/jpge.cpp").read_text()
-            self.assertNotIn("static uint m_huff_codes[4][256]", jpge)
-            self.assertIn("heap_caps_calloc(1, sizeof(*candidate)", jpge)
-            self.assertIn("MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT", jpge)
-            self.assertNotIn("MALLOC_CAP_INTERNAL", jpge)
-            encoder_init = function_body(jpge, "bool jpeg_encoder::init(")
-            self.assertIn("if (ensure_jpeg_scratch() == NULL) return false;",
-                          encoder_init)
-
-            decoder = (Path(tmp) / "conversions/to_bmp.c").read_text()
-            self.assertNotIn("static uint8_t work[3100]", decoder)
-            self.assertIn("MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT", decoder)
-            self.assertNotIn("MALLOC_CAP_INTERNAL", decoder)
-            self.assertEqual(decoder.count("ensure_jpeg_work_buffer()"), 3)
-            for signature in ("static bool jpg2rgb888(", "bool jpg2rgb565(",
-                              "bool jpg2bmp("):
-                decode_owner = function_body(decoder, signature)
-                self.assertIn("ensure_jpeg_work_buffer()", decode_owner)
-                self.assertIn("if (working_buffer == NULL)", decode_owner)
-                self.assertIn("return false;", decode_owner)
-
-        self.assertIn('camera_jpeg_scratch_patch="$project/firmware/native_transport/esp32-camera-jpeg-scratch-psram.patch"',
-                      BUILD)
-        self.assertIn('git -C "$camera_source" apply --unidiff-zero --check "$camera_jpeg_scratch_patch"',
-                      BUILD)
-        self.assertIn("heap_caps_calloc", CAMERA_JPEG_PSRAM_PATCH)
-
-    def test_camera_sensor_tables_move_to_flash_without_content_changes(self):
-        camera = Path(os.environ.get(
-            "COFFEE_DIAG_CAMERA_PATH",
-            "/private/tmp/coffee-average-release-549e36a/uiflow/m5stack/components/esp32-camera"))
-        if not (camera / ".git").exists():
-            self.skipTest("pinned esp32-camera source checkout is unavailable")
-        revision = subprocess.run(
-            ["git", "-C", str(camera), "rev-parse", "HEAD"],
-            text=True, capture_output=True, check=False)
-        self.assertEqual(revision.returncode, 0, revision.stderr)
-        if revision.stdout.strip() != "b817e9b81041980608d1a3d3e0b08d86e3666382":
-            self.skipTest("esp32-camera checkout does not match the pinned UIFlow gitlink")
-        archived = subprocess.run(
-            ["git", "-C", str(camera), "archive", "--format=tar", "HEAD",
-             *CAMERA_RODATA_SETTINGS],
-            capture_output=True, check=False)
-        self.assertEqual(archived.returncode, 0, archived.stderr.decode())
-        with tempfile.TemporaryDirectory(prefix="coffee-camera-rodata-") as tmp:
-            with tarfile.open(fileobj=io.BytesIO(archived.stdout), mode="r:") as archive:
-                archive.extractall(tmp)
-            original = {
-                relative: (Path(tmp) / relative).read_text(encoding="utf-8")
-                for relative in CAMERA_RODATA_SETTINGS
-            }
-            checked = subprocess.run(
-                ["git", "-C", tmp, "apply", "--check",
-                 str(CAMERA_RODATA_PATCH_PATH)],
-                text=True, capture_output=True, check=False)
-            self.assertEqual(checked.returncode, 0,
-                             checked.stdout + checked.stderr)
-            applied = subprocess.run(
-                ["git", "-C", tmp, "apply", str(CAMERA_RODATA_PATCH_PATH)],
-                text=True, capture_output=True, check=False)
-            self.assertEqual(applied.returncode, 0,
-                             applied.stdout + applied.stderr)
-            for relative in CAMERA_RODATA_SETTINGS:
-                with self.subTest(path=relative):
-                    before = original[relative]
-                    old = "static const DRAM_ATTR uint16_t sensor_default_regs[][2] = {"
-                    new = "static const uint16_t sensor_default_regs[][2] = {"
-                    self.assertEqual(before.count(old), 1)
-                    self.assertEqual(
-                        (Path(tmp) / relative).read_text(encoding="utf-8"),
-                        before.replace(old, new, 1),
-                        "the table contents stay byte-for-byte unchanged")
+    @unittest.skipUnless(os.environ.get("COFFEE_DIAG_BUILD_PATH"), "requires a firmware build")
+    def test_compiled_board_has_one_ble_owner_and_the_required_peer_roles(self):
+        build = Path(os.environ["COFFEE_DIAG_BUILD_PATH"])
+        config = set((build / "sdkconfig").read_text().splitlines())
+        for option in ("NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y", "NIMBLE_HOST_TASK_STACK_SIZE=6144",
+                       "NIMBLE_ROLE_CENTRAL=y", "NIMBLE_ROLE_OBSERVER=y",
+                       "NIMBLE_ROLE_PERIPHERAL=y", "NIMBLE_GATT_CLIENT=y",
+                       "NIMBLE_GATT_SERVER=y", "NIMBLE_MAX_CONNECTIONS=1", "CTRL_BLE_MAX_ACT=2"):
+            self.assertIn("CONFIG_BT_" + option, config)
+        self.assertNotIn("CONFIG_BT_NIMBLE_ROLE_BROADCASTER=y", config)
+        modules = (build / "genhdr" / "moduledefs.h").read_text()
+        self.assertIn("MP_QSTR_coffee_ble", modules)
+        self.assertNotIn("MP_QSTR_bluetooth,", modules)
 
     def test_capture_history_uses_psram_and_keeps_diagnostic_tasks_internal(self):
         ring_init = function_body(
@@ -591,38 +342,6 @@ class NativeOwnerSeamTests(unittest.TestCase):
         self.assertIn("coffee_scale_tare_disposition_unknown_on_disconnect", NATIVE)
         self.assertIn("BOOKOO_PLAIN_TARE[] = {0x03, 0x0A, 0x01, 0x00, 0x00, 0x08}",
                       NATIVE)
-
-    def test_build_prepares_empty_idf_include_dir_and_propagates_failure(self):
-        step = 'mspi_tuning_include_dir="$IDF_PATH/components/esp_hw_support/' \
-            'mspi_timing_tuning/port/esp32s3/include"'
-        self.assertIn(step, BUILD)
-        self.assertLess(BUILD.index(step), BUILD.index("make BOARD=M5STACK_CoreS3"))
-        lines = BUILD.splitlines()
-        index = lines.index(step)
-        script = "set -euo pipefail\n" + "\n".join(lines[index:index + 3]) + \
-            "\necho build-step-complete\n"
-        with tempfile.TemporaryDirectory(prefix="coffee-idf-include-") as temp:
-            root = Path(temp)
-            bad_idf = root / "bad-idf"
-            bad_parent = bad_idf / "components/esp_hw_support/mspi_timing_tuning/port"
-            bad_parent.mkdir(parents=True)
-            (bad_parent / "esp32s3").write_text("fault injection", encoding="ascii")
-            bad_log = root / "failed-stage.log"
-            with bad_log.open("w") as log:
-                failed = subprocess.run(["/bin/bash", "-c", script],
-                    env=dict(os.environ, IDF_PATH=str(bad_idf)), stdout=log,
-                    stderr=subprocess.STDOUT, check=False)
-            self.assertNotEqual(failed.returncode, 0)
-            self.assertNotIn("build-step-complete", bad_log.read_text())
-
-            good_idf = root / "good-idf"
-            success = subprocess.run(["/bin/bash", "-c", script],
-                env=dict(os.environ, IDF_PATH=str(good_idf)), capture_output=True,
-                text=True, check=False)
-            self.assertEqual(success.returncode, 0, success.stdout + success.stderr)
-            self.assertIn("build-step-complete", success.stdout)
-            self.assertTrue((good_idf /
-                "components/esp_hw_support/mspi_timing_tuning/port/esp32s3/include").is_dir())
 
     def test_clean_build_entrypoint_reports_precondition_failure_without_child_work(self):
         with tempfile.TemporaryDirectory(prefix="coffee-build-precondition-") as temp:

@@ -113,8 +113,6 @@ int main(void) {{
         self.assertIn("COFFEE_BLE_ATT_RX_DIAG must be 0 or 1", build_script)
         self.assertIn("-DCOFFEE_BLE_ATT_RX_DIAG=$coffee_ble_diag_cmake",
                       build_script)
-        self.assertIn("nimble-att-dispatch-diagnostic.patch", build_script)
-        self.assertIn("nimble-att-trace-diagnostic.patch", build_script)
         self.assertIn('"Enable bounded Bookoo ATT tracing and link diagnostics" OFF',
                       cmake)
         self.assertIn("${CMAKE_BINARY_DIR}/coffee_nimble_att_rx_diag", cmake)

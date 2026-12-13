@@ -2,7 +2,7 @@
 import gc
 import os
 
-# UIFlow's boot loader sets a small allocation threshold. Use a larger bounded
+# The board boot script sets a small allocation threshold. Use a larger bounded
 # threshold for the application so routine controller/UI allocations do not
 # trigger frequent whole-heap scans; normal GC remains enabled.
 _gc_threshold = getattr(gc, "threshold", None)

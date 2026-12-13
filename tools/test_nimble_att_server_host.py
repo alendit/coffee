@@ -17,7 +17,7 @@ PINNED_IDF = Path(os.environ.get(
     "/private/tmp/coffee-bookoo-native-build-20261021/esp-idf"))
 PINNED_BUILD = Path(os.environ.get(
     "COFFEE_DIAG_BUILD_PATH",
-    "/private/tmp/coffee-bookoo-native-build-20261021/uiflow/m5stack/build-coffee-atomic"))
+    "/private/tmp/coffee-cores3-build/build-coffee-atomic"))
 ATT_DISPATCH = (
     PINNED_IDF / "components/bt/host/nimble/nimble/nimble/host/src/ble_att.c")
 ATT_SERVER = (

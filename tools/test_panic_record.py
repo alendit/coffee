@@ -1049,30 +1049,11 @@ int main(void) {
             self.assertIn(section, patch)
         self.assertIn("ORIGIN(rtc_slow_seg) <= 0x50001C00", patch)
         self.assertIn("0x50002000 <= ORIGIN(rtc_slow_seg) + LENGTH", patch)
-        build = (ROOT / "tools" / "build-firmware.sh").read_text(encoding="utf-8")
-        self.assertIn("coffee-panic-rtc.patch", build)
-        self.assertIn("coffee-panic-register-extension.patch", build)
-        self.assertIn("coffee-panic-abort-context.patch", build)
-        self.assertIn("coffee-queue-copy-diagnostic.patch", build)
         system_abort = (ROOT / "firmware" / "native_transport" /
                         "coffee-panic-abort-context.patch").read_text(
                             encoding="utf-8")
         self.assertIn("components/esp_system/port/esp_system_chip.c",
                       system_abort)
-        base_apply = build.index(
-            'git -C "$IDF_PATH" apply --unidiff-zero "$coffee_panic_rtc_patch"')
-        register_apply = build.index(
-            'git -C "$IDF_PATH" apply --unidiff-zero "$panic_register_patch"')
-        abort_context_apply = build.index(
-            'git -C "$IDF_PATH" apply --unidiff-zero "$panic_abort_context_patch"')
-        profile_apply = build.index(
-            'git -C "$IDF_PATH" apply --unidiff-zero "$freertos_profile_patch"')
-        queue_apply = build.index(
-            'git -C "$IDF_PATH" apply --unidiff-zero "$queue_copy_diagnostic_patch"')
-        self.assertLess(base_apply, register_apply)
-        self.assertLess(register_apply, abort_context_apply)
-        self.assertLess(abort_context_apply, profile_apply)
-        self.assertLess(profile_apply, queue_apply)
         self.assertIn("coffee_panic_record.c",
                       (ROOT / "firmware" / "recovery" / "main" /
                        "CMakeLists.txt").read_text(encoding="utf-8"))

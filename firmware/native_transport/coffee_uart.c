@@ -98,11 +98,7 @@ extern bool coffee_data_plane_job(uint32_t job_id, coffee_data_job_t *job);
 #define COFFEE_GENERATED_COMMAND_LIMIT COFFEE_COMMAND_QUEUE_DEPTH
 #define COFFEE_COMMAND_RECEIPTS 16
 #define COFFEE_TRANSPORT_REVISION "coffee-uart-native-v5"
-#ifdef COFFEE_UPSTREAM_MICROPYTHON
 #define COFFEE_PORT_REVISION "esp32"
-#else
-#define COFFEE_PORT_REVISION "uiflow-50e440780492aa847378c7d3477ab912f7063bac"
-#endif
 #define COFFEE_FIRMWARE_REVISION \
     COFFEE_PORT_REVISION "+mpy-78ff170de9e32c79db6e64d3e33d2bd60002bdcd" \
     "+idf-735507283d5b2f9fb363a1901172dbd9e847945d"

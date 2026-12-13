@@ -27,7 +27,7 @@ from tools.browser_source import (assemble_analysis_worker, assemble_browser_app
                                   compressed_app_source_assets)
 from firmware.source_catalog import (
     BROWSER_ASSETS, browser_storage_name, controller_files)
-from tools import ota_bundle, ota_layout
+from tools import littlefs_image, ota_bundle, ota_layout
 from tools.firmware_version import prepare_build, verify_build
 
 
@@ -45,21 +45,7 @@ STABLE_FILES = {
 TERSER_VERSION = "5.51.2"
 MIN_BROWSER_APP_SAVINGS_BYTES = 45 * 1024
 MINIFIER_ROOT = ROOT / "tools" / "browser-minifier"
-PERIPHERAL_SIZE_TARGETS = (
-    ("esp-dl", "m5stack/components/esp_dl/esp-dl"),
-    ("esp32-camera", "m5stack/components/esp32-camera"),
-    ("espressif__esp_jpeg", "m5stack/managed_components/espressif__esp_jpeg"),
-    ("human_face_detect", "m5stack/components/esp_dl/models/human_face_detect"),
-    ("pedestrian_detect", "m5stack/components/esp_dl/models/pedestrian_detect"),
-    ("human_face_recognition",
-     "m5stack/components/esp_dl/models/human_face_recognition"),
-    ("espressif__quirc", "m5stack/managed_components/espressif__quirc"),
-    ("audio_pipeline", "esp-adf/components/audio_pipeline"),
-    ("espressif__esp_codec_dev",
-     "m5stack/managed_components/espressif__esp_codec_dev"),
-    ("esp-adf-libs", "esp-adf/components/esp-adf-libs"),
-)
-COFFEE_NATIVE_SOURCE_ROOT = "m5stack/cmodules/coffee_uart"
+COFFEE_NATIVE_SOURCE_ROOT = "coffee_uart"
 OPTIMIZATION_FLAG = re.compile(r"-O(?:[0-3sgz]|fast)")
 
 
@@ -113,14 +99,15 @@ def _compile_optimization_flags(entry):
 
 
 def build_optimization_evidence(project, workspace, build_dir, source_revision):
-    """Validate and describe the committed, component-local size-fit recipe."""
+    """Validate and describe the committed, native optimization settings."""
     project = Path(project).resolve()
     workspace = Path(workspace).resolve()
     build_dir = Path(build_dir).resolve()
     recipe_paths = (
         "tools/build-firmware.sh",
         "tools/build_release_bundle.py",
-        "firmware/native_transport/peripheral-size-fit.patch",
+        "firmware/native_transport/micropython.cmake",
+        "firmware/upstream/mpconfigboard.cmake",
     )
     recipe_files = []
     for relative in recipe_paths:
@@ -139,54 +126,13 @@ def build_optimization_evidence(project, workspace, build_dir, source_revision):
     if not isinstance(commands, list):
         raise ValueError("main build compile_commands.json must contain a list")
 
-    uiflow = workspace / "uiflow"
-    target_roots = [(name, (uiflow / relative).resolve(), relative)
-                    for name, relative in PERIPHERAL_SIZE_TARGETS]
-    target_commands = {name: [] for name, _, _ in target_roots}
-    native_root = (uiflow / COFFEE_NATIVE_SOURCE_ROOT).resolve()
+    native_root = (workspace / COFFEE_NATIVE_SOURCE_ROOT).resolve()
     native_commands = []
-    source_extensions = {".c", ".cc", ".cpp", ".cxx"}
-
     for entry in commands:
-        source = Path(entry.get("file", ""))
-        if not source.is_absolute():
-            source = Path(entry.get("directory", build_dir)) / source
-        source = source.resolve()
-        if source.suffix.lower() not in source_extensions:
-            continue
-        for name, root, _ in target_roots:
-            try:
-                source.relative_to(root)
-            except ValueError:
-                continue
-            target_commands[name].append((source, _compile_optimization_flags(entry)))
-            break
-        else:
-            try:
-                source.relative_to(native_root)
-            except ValueError:
-                continue
+        source = Path(entry.get("directory", build_dir)) / entry["file"]
+        if source.suffix.lower() in {".c", ".cc", ".cpp", ".cxx"} and \
+                source.resolve().is_relative_to(native_root):
             native_commands.append((source, _compile_optimization_flags(entry)))
-
-    component_evidence = []
-    for name, _, relative in target_roots:
-        rows = target_commands[name]
-        if not rows:
-            raise ValueError("compile commands contain no sources for %s" % name)
-        wrong = [source for source, flags in rows
-                 if not flags or flags[-1] != "-Os"]
-        if wrong:
-            raise ValueError("%s does not end with component-local -Os: %s" %
-                             (name, wrong[0].name))
-        sequences = sorted({tuple(flags) for _, flags in rows})
-        component_evidence.append({
-            "component": name,
-            "source_directory": relative,
-            "translation_units": len(rows),
-            "unique_sources": len({source for source, _ in rows}),
-            "optimization_flag_sequences": [list(sequence) for sequence in sequences],
-            "effective_final_optimization_flag": "-Os",
-        })
 
     if not native_commands:
         raise ValueError("compile commands contain no Coffee native C-module sources")
@@ -205,15 +151,8 @@ def build_optimization_evidence(project, workspace, build_dir, source_revision):
 
     native_sequences = sorted({tuple(flags) for _, flags in native_commands})
     return {
-        "profile": "cores3-peripheral-size-fit-v2",
-        "purpose": "Fit the fixed ota_0 app slot without removing features or changing partitions.",
-        "scope": (
-            "Component-local -Os for the ESP-DL/camera/JPEG libraries, M5Stack "
-            "vision models and QR decoder, and compiled ADF audio pipeline/codec "
-            "sources. Precompiled vendor audio archives are untouched. Global "
-            "PERF and Coffee native control, UART, telemetry, and network "
-            "compilation remain unchanged."),
-        "peripheral_runtime_performance": "Not measured by this code-size build profile.",
+        "profile": "cores3-micropython-v1",
+        "scope": "ESP-IDF PERF with -Os on the Coffee native modules.",
         "source_recipe": {
             "source_revision": source_revision,
             "files": recipe_files,
@@ -225,7 +164,6 @@ def build_optimization_evidence(project, workspace, build_dir, source_revision):
         "compile_command_evidence": {
             "file": "compile_commands.json",
             "sha256": sha256(compile_commands),
-            "peripheral_components": component_evidence,
             "coffee_native_cmodules": {
                 "source_directory": COFFEE_NATIVE_SOURCE_ROOT,
                 "translation_units": len(native_commands),
@@ -424,25 +362,18 @@ def stage(args):
     worker_source = assemble_analysis_worker(project / "web")
     minified_analysis_worker = minify_analysis_worker(worker_source)
     profile, profile_name, _ = selected_hardware_profile(project)
-    m5stack = workspace / "uiflow" / "m5stack"
-    if not m5stack.is_dir():
-        raise ValueError("pinned UIFlow checkout is missing under workspace")
     version, revision = prepare_build(project)
 
-    user_fs = m5stack / "fs" / "user"
-    system_fs = m5stack / "fs" / "system"
-    for path in (user_fs, system_fs,
-                 m5stack / "boards" / "M5STACK_CoreS3" / "files" / "user",
-                 m5stack / "boards" / "M5STACK_CoreS3" / "files" / "system"):
-        if path.exists():
-            shutil.rmtree(path)
+    user_fs = workspace / "fs" / "user"
+    if user_fs.exists():
+        shutil.rmtree(user_fs)
     user_fs.mkdir(mode=0o755, parents=True)
 
     payload_files = release_sources(project,
         minified_app=minified_app,
         minified_analysis_worker=minified_analysis_worker)
     payload, release_id, entries = build_payload(embedded_sources(payload_files))
-    frozen = m5stack / "coffee-frozen"
+    frozen = workspace / "coffee-frozen"
     if frozen.exists():
         shutil.rmtree(frozen)
     frozen.mkdir()
@@ -454,17 +385,12 @@ def stage(args):
     for name, source in STABLE_FILES.items():
         shutil.copy2(project / source, user_fs / name)
     shutil.copy2(profile, user_fs / "hardware.json")
-    cmodule_dir = m5stack / "cmodules" / "coffee_uart"
+    cmodule_dir = workspace / COFFEE_NATIVE_SOURCE_ROOT
     cmodule_dir.mkdir(mode=0o755, parents=True, exist_ok=True)
-    if (cmodule_dir / "micropython.cmake").is_file():
-        from tools.stage_sqlite import stage as stage_sqlite
-        sqlite_dir = stage_sqlite(workspace / "dependencies" / "sqlite-3.54.1")
-        for source_name in ("sqlite3.c", "sqlite3.h", "sqlite3ext.h"):
-            shutil.copy2(sqlite_dir / source_name, cmodule_dir / source_name)
-    shutil.copy2(project / "firmware/native_transport/coffee_release.c",
-                 cmodule_dir / "coffee_release.c")
-    shutil.copy2(project / "firmware/native_transport/coffee_release_assets.h",
-                 cmodule_dir / "coffee_release_assets.h")
+    from tools.stage_sqlite import stage as stage_sqlite
+    sqlite_dir = stage_sqlite(workspace / "dependencies" / "sqlite-3.54.1")
+    for source_name in ("sqlite3.c", "sqlite3.h", "sqlite3ext.h"):
+        shutil.copy2(sqlite_dir / source_name, cmodule_dir / source_name)
     (cmodule_dir / "coffee_release_payload.c").write_text(
         render_c_source(payload, release_id) +
         'const char coffee_firmware_version[] = "%s";\n' % version +
@@ -508,13 +434,14 @@ def finish(args):
     workspace = Path(args.workspace).resolve()
     version, revision = verify_build(project)
     profile, profile_name, profile_digest = selected_hardware_profile(project)
+    build_dir = Path(args.firmware).resolve().parent
     source_components = {
         "bootloader": Path(args.bootloader).resolve(),
         "partition_table": Path(args.partition_table).resolve(),
-        "nvs": Path(args.nvs).resolve(),
+        "nvs": build_dir / "nvs.bin",
         "main": Path(args.firmware).resolve(),
         "recovery": Path(args.recovery).resolve(),
-        "user_fs": Path(args.user_fs).resolve(),
+        "user_fs": build_dir / "fs-user.bin",
     }
     validate_main_fatfs_lfn(source_components["main"].parent / "sdkconfig")
     partition_csv = project / "firmware" / "partitions_coffee_ota.csv"
@@ -526,8 +453,10 @@ def finish(args):
     ota_layout.validate_app_image(source_components["main"], "ota_0")
     if source_components["recovery"].stat().st_size > layout["ota_1"][3]:
         raise ValueError("recovery image exceeds the 1 MiB ota_1 slot")
-    if source_components["user_fs"].stat().st_size > layout["vfs"][3]:
-        raise ValueError("LittleFS image exceeds its partition")
+    # A new board starts with erased NVS. App-only OTA never writes these partitions.
+    source_components["nvs"].write_bytes(b"\xff" * layout["nvs"][3])
+    littlefs_image.pack(workspace, workspace / "fs" / "user",
+                        source_components["user_fs"], layout["vfs"][3])
 
     payload, release_id, source_manifest = build_payload(
         embedded_sources(release_sources(project)))
@@ -564,7 +493,7 @@ def finish(args):
     _copy_mode(source_components["main"], ota_dir / "main.bin")
     ota_manifest = {
         "artifact_schema": "coffee-cores3-ota-v1",
-        "board": "M5STACK_CoreS3 / ESP32-S3",
+        "board": "COFFEE_CORES3 / ESP32-S3",
         "release_id": release_id,
         "firmware_version": version,
         "source_revision": revision,
@@ -584,15 +513,18 @@ def finish(args):
         encoding="utf-8")
 
     idf_path = workspace / "esp-idf"
-    uiflow_path = workspace / "uiflow"
+    mp = workspace / "micropython"
+    components = mp / "ports" / "esp32" / "components"
     manifest = {
         "artifact_schema": "coffee-cores3-ota-v1",
         "created_at_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "source_revision": revision,
         "firmware_version": version,
-        "board": "M5STACK_CoreS3 / ESP32-S3 / 16 MiB flash",
+        "board": "COFFEE_CORES3 / ESP32-S3 / 16 MiB flash",
         "build_revisions": {
-            "uiflow": _git_revision(uiflow_path),
+            "micropython": _git_revision(mp),
+            "M5Unified": _git_revision(components / "m5unified"),
+            "M5GFX": _git_revision(components / "m5gfx"),
             "esp_idf": _git_revision(idf_path),
         },
         "build_optimization": build_optimization,
@@ -697,8 +629,6 @@ def main():
             child.add_argument("--recovery", required=True)
             child.add_argument("--bootloader", required=True)
             child.add_argument("--partition-table", required=True)
-            child.add_argument("--nvs", required=True)
-            child.add_argument("--user-fs", required=True)
             child.add_argument("--output", required=True)
     args = parser.parse_args()
     try:

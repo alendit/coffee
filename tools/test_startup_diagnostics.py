@@ -164,13 +164,12 @@ class StartupDiagnosticsNativeTests(unittest.TestCase):
                         startup.index("xTaskCreate(storage_task,"))
 
     def test_sdk_has_early_startup_and_compile_diagnostics_installed(self):
-        patches = (("COFFEE_UIFLOW_SOURCE", "uiflow-ota-main.patch"),
-                   ("MICROPYTHON_SOURCE", "micropython-startup-diagnostics.patch"))
-        for variable, patch in patches:
-            checkout = os.environ.get(variable)
-            if not checkout:
-                self.skipTest("requires the firmware SDK")
-            subprocess.run(["git", "apply", "--reverse", "--unidiff-zero", "--check", str(NATIVE / patch)],
+        checkout = os.environ.get("MICROPYTHON_SOURCE")
+        if not checkout:
+            self.skipTest("requires the firmware SDK")
+        for patch in (ROOT / "firmware/upstream/main.patch",
+                      NATIVE / "micropython-startup-diagnostics.patch"):
+            subprocess.run(["git", "apply", "--reverse", "--unidiff-zero", "--check", str(patch)],
                            cwd=checkout, check=True)
 
 

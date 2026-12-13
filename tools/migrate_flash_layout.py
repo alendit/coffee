@@ -16,7 +16,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from tools import ota_bundle, ota_layout
+from tools import littlefs_image, ota_bundle, ota_layout
 LEGACY_VFS = (0xBA0000, 0x3BE000)
 
 
@@ -61,15 +61,6 @@ def clear_ota_authority(raw, parser):
     return bytes(result), removed
 
 
-def build_resizer(workspace, output):
-    littlefs = Path(workspace) / "uiflow/micropython/lib/littlefs"
-    subprocess.run(["cc", "-std=c99", "-O2", "-Wall", "-Wextra", "-Werror",
-        "-DLFS2_NO_DEBUG", "-DLFS2_NO_WARN", "-DLFS2_NO_ERROR", "-I", str(littlefs),
-        str(ROOT / "tools/littlefs_resize.c"), str(littlefs / "lfs2.c"),
-        str(littlefs / "lfs2_util.c"), "-o", str(output)], check=True,
-        capture_output=True)
-
-
 def prepare(bundle, backup, workspace, output):
     deploy = load_module("coffee_deploy_migration", ROOT / "tools/deploy-workspace.py")
     bundle, manifest = deploy.validate_bundle(bundle)
@@ -102,7 +93,7 @@ def prepare(bundle, backup, workspace, output):
         offset, size = old["vfs"]
         original.write_bytes(data[offset:offset + size])
         resizer = temporary / "littlefs-resize"
-        build_resizer(workspace, resizer)
+        littlefs_image.build_tool(workspace, resizer)
         resized = output / "bootstrap/user-fs.bin"
         completed = subprocess.run([str(resizer), str(original), str(resized),
             hex(ota_layout.EXPECTED["vfs"][3])], check=True, capture_output=True, text=True)

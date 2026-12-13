@@ -1,12 +1,13 @@
 {
   "schema": "coffee-cores3-native-runtime-v1",
-  "distribution": "M5Stack UIFlow MicroPython 2.5.3",
-  "board": "M5STACK_CoreS3",
+  "distribution": "MicroPython 1.27.0 (ESP32 port)",
+  "board": "COFFEE_CORES3",
   "transport_revision": "coffee-uart-native-v5",
   "dashboard_python_activation": "restart",
   "capture_schema_revision": 3,
   "build_revisions": {
-    "uiflow": "50e440780492aa847378c7d3477ab912f7063bac",
+    "M5Unified": "8530f5377d782e4a25a6c482de2e71c3f75ca8eb",
+    "M5GFX": "9bcedf4e19d4cab7a0793de0598ae5390b4689fe",
     "micropython": "78ff170de9e32c79db6e64d3e33d2bd60002bdcd",
     "esp_idf": "735507283d5b2f9fb363a1901172dbd9e847945d"
   },

@@ -11,11 +11,12 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from tools import ota_bundle
+from tools import littlefs_image, ota_bundle
 FLASH_BYTES = 16 * 1024 * 1024
 MERGED_IMAGE_BYTES = 0xF60000
 WIFI_KEYS = {"SSID", "WIFI_PASSWORD", "WEBREPL_PASSWORD"}
@@ -114,43 +115,23 @@ def personalize(args):
     os.chmod(output, 0o700)
     shutil.copytree(base, output, dirs_exist_ok=True)
     workspace = Path(args.workspace).resolve()
-    m5stack = workspace / "uiflow" / "m5stack"
-    idf_path = workspace / "esp-idf"
-    if not m5stack.is_dir() or not idf_path.is_dir():
-        raise ValueError("pinned build workspace is required for personalization")
-    idf_environment = Path(os.environ.get("IDF_PATH", "")).resolve()
-    if idf_environment != idf_path:
-        raise ValueError("source the pinned ESP-IDF export.sh before personalization")
-
-    user_fs = m5stack / "fs" / "user"
-    if not user_fs.is_dir():
-        raise ValueError("build workspace is missing staged stable launchers")
-    private_write(user_fs / "coffee_secrets.py",
-                  "SSID = %s\nWIFI_PASSWORD = %s\n" % (
-                      json.dumps(secrets_value["SSID"], ensure_ascii=True),
-                      json.dumps(secrets_value["WIFI_PASSWORD"], ensure_ascii=True)))
-    private_write(user_fs / "workspace_secrets.py",
-                  "TOKEN = %s\n" % json.dumps(secrets_value["TOKEN"]))
+    # Add credentials to the verified configuration image in the private
+    # copy. No firmware rebuild or private files in the SDK workspace.
+    user_fs_destination = output / "bootstrap" / "user-fs.bin"
+    os.chmod(user_fs_destination, 0o600)
+    with tempfile.TemporaryDirectory(dir=output) as temp:
+        private = Path(temp)
+        private_write(private / "coffee_secrets.py",
+                      "SSID = %s\nWIFI_PASSWORD = %s\n" % (
+                          json.dumps(secrets_value["SSID"], ensure_ascii=True),
+                          json.dumps(secrets_value["WIFI_PASSWORD"], ensure_ascii=True)))
+        private_write(private / "workspace_secrets.py",
+                      "TOKEN = %s\n" % json.dumps(secrets_value["TOKEN"]))
+        littlefs_image.pack(workspace, private, user_fs_destination,
+                            ota_bundle.COMPONENTS["user_fs"][1], append=True)
     if secrets_value["WEBREPL_PASSWORD"]:
         private_write(output / "recovery" / "legacy-webrepl-password.secret",
                       secrets_value["WEBREPL_PASSWORD"] + "\n")
-
-    build_name = manifest.get("build_name", "build-coffee-atomic")
-    cmake_args = "-DUSER_C_MODULES=%s -DMICROPY_FROZEN_MANIFEST=%s" % (
-        m5stack / "cmodules" / "cmodules.cmake",
-        ROOT / "firmware" / "native_transport" / "manifest.py")
-    subprocess.run([
-        "make", "BOARD=M5STACK_CoreS3", "BUILD=" + build_name,
-        "CMAKE_ARGS=" + cmake_args, "pack_all",
-    ], cwd=m5stack, check=True)
-    build_dir = m5stack / build_name
-    user_fs_image = build_dir / "fs-user.bin"
-    if not user_fs_image.is_file() or \
-            user_fs_image.stat().st_size > ota_bundle.COMPONENTS["user_fs"][1]:
-        raise ValueError("personalized filesystem does not fit the vfs partition")
-    user_fs_destination = output / "bootstrap" / "user-fs.bin"
-    shutil.copyfile(user_fs_image, user_fs_destination)
-    os.chmod(user_fs_destination, 0o600)
 
     component_paths = {
         "bootloader": output / "bootstrap" / "bootloader.bin",

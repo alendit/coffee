@@ -380,10 +380,6 @@ class ShotStoreTests(unittest.TestCase):
                 start = patched.index("esp_err_t " + name + "(")
                 functions.append(patched[start:patched.index("\n}", start) + 2])
 
-            build = (ROOT / "tools" / "build-firmware.sh").read_text(
-                encoding="utf-8")
-            self.assertIn(patch.name, build)
-            self.assertIn("coffee_single_crc_retries", build)
             harness = root / "sdmmc_retry_harness.c"
             harness.write_text(_SDMMC_RETRY_HARNESS.replace(
                 "/*__PATCHED_SDMMC_WRITE_FUNCTION__*/", "\n".join(functions)),

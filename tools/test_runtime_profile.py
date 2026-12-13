@@ -282,17 +282,13 @@ class RuntimeProfileBuildIntegrationTests(unittest.TestCase):
                         str(NATIVE / "freertos-cpu-profile.patch")],
                        cwd=os.environ["COFFEE_IDF_SOURCE"], check=True)
 
-    def test_uiflow_task_info_patch_preserves_64_bit_values(self):
-        uiflow = Path(os.environ.get(
-            "COFFEE_UIFLOW_SOURCE",
-            "/private/tmp/coffee-display-lifecycle-dependencies-20261018/uiflow"))
-        binding_path = "m5stack/modesp32.c"
-        if not (uiflow / binding_path).is_file():
-            self.skipTest("pinned UIFlow source is not available")
+    @unittest.skipUnless(os.environ.get("MICROPYTHON_SOURCE"), "requires MicroPython")
+    def test_task_info_preserves_64_bit_values(self):
+        binding_path = Path(os.environ["MICROPYTHON_SOURCE"]) / "ports/esp32/modesp32.c"
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            source = (uiflow / binding_path).read_text()
+            source = binding_path.read_text()
             start = source.index("static mp_obj_t esp32_idf_task_info(")
             end = source.index("\n}", start) + 2
             (root / "task_info.inc").write_text(source[start:end])

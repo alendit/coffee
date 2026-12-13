@@ -28,8 +28,11 @@
 +    coffee_usb_ota_poc_test_hold_if_requested();
 --- a/ports/esp32/main/CMakeLists.txt
 +++ b/ports/esp32/main/CMakeLists.txt
-@@ -11,1 +11,4 @@
-+# Local components bypass the component manager. Express the dependencies
-+# before the port configures the TinyUSB target.
-+list(APPEND IDF_COMPONENTS espressif__tinyusb espressif__mdns M5Unified fatfs json)
+@@ -11,1 +11,2 @@
++list(APPEND IDF_COMPONENTS m5unified fatfs json)
  include(${MICROPY_PORT_DIR}/esp32_common.cmake)
+--- a/ports/esp32/mpconfigport.h
++++ b/ports/esp32/mpconfigport.h
+@@ -206 +206 @@
+-#define MICROPY_PY_WEBREPL                  (MICROPY_PY_NETWORK)
++#define MICROPY_PY_WEBREPL                  (0)

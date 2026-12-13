@@ -334,13 +334,11 @@ class SpiDmaSetupCleanupTests(unittest.TestCase):
                        cwd=root, check=True, capture_output=True, text=True)
         return destination.read_text(encoding="utf-8")
 
-    def test_patch_is_pinned_and_build_script_applies_it_before_both_images(self):
+    @unittest.skipUnless(os.environ.get("COFFEE_IDF_SOURCE"), "requires the firmware SDK")
+    def test_firmware_uses_the_same_patch_as_the_fault_matrix(self):
         with tempfile.TemporaryDirectory(prefix="coffee-spi-patch-apply-") as temp:
-            self._patched_source(temp)
-        build = (ROOT / "tools" / "build-firmware.sh").read_text(encoding="utf-8")
-        self.assertIn("spi-dma-setup-cleanup.patch", build)
-        self.assertIn("apply --unidiff-zero --check \"$spi_dma_cleanup_patch\"",
-                      build)
+            actual = Path(os.environ["COFFEE_IDF_SOURCE"]) / SPI_SOURCE
+            self.assertEqual(self._patched_source(temp), actual.read_text(encoding="utf-8"))
 
     def test_fault_matrix_runs_extracted_production_cleanup_functions(self):
         if self.compiler is None:

@@ -83,11 +83,9 @@ sample invalidation and tare disposition. Firmware compilation and target
 admission are separate gates. Recording now includes native scale data and
 derived timing, with browser connection controls and shot traces.
 
-Reserve the existing ESP-IDF NimBLE host exclusively for native Coffee scale
-acquisition. Coffee builds disable MicroPython's Bluetooth bindings; there are
-no in-tree consumers requiring them. The current build pins ESP-IDF 5.5.4;
-UIFlow's MicroPython adapter otherwise installs global host callbacks and owns
-the lifecycle. Do not add a second host implementation. The
+The native Coffee scale service owns the ESP-IDF 5.5.4 NimBLE host and its
+global callbacks. The Coffee board disables MicroPython's Bluetooth bindings
+to keep that ownership exclusive. The
 [ESP-IDF NimBLE lifecycle documentation](https://docs.espressif.com/projects/esp-idf/en/v5.5.4/esp32s3/api-reference/bluetooth/nimble/index.html)
 describes the underlying lifecycle. Check the final generated build config:
 one connection, central/observer roles, an explicit 6,144-byte host task stack

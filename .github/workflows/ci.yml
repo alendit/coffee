@@ -68,7 +68,7 @@ jobs:
           install -Dm644 LICENSE "$bundle/LICENSE"
           install -Dm644 NOTICE "$bundle/NOTICE"
           install -Dm644 web/uPlot.LICENSE "$bundle/licenses/uPlot.LICENSE"
-          for dependency in esp-idf uiflow; do
+          for dependency in esp-idf micropython; do
             mkdir -p "$bundle/licenses/$dependency"
             rsync -rm --exclude='.git' --exclude='build*/' \
               --include='*/' --include='LICENSE*' --include='LICENCE*' \

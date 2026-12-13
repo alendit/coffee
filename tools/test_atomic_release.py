@@ -18,7 +18,7 @@ from unittest import mock
 from tools.serve_dashboard import resolve_web_root as resolve_dashboard_root
 from tools.browser_source import assemble_browser_app
 from tools.ota_bundle import COMPONENTS, assemble_bootstrap
-from tools import release_payload
+from tools import littlefs_image, release_payload
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,7 +44,7 @@ def sha256(path):
 
 class AtomicReleaseTests(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("COFFEE_DIAG_BUILD_PATH"), "requires a completed firmware build")
-    def test_built_frozen_table_can_start_uiflow_and_coffee(self):
+    def test_built_frozen_table_includes_the_board_and_coffee_entry_points(self):
         table = Path(os.environ["COFFEE_DIAG_BUILD_PATH"]) / "frozen_content.c"
         with table.open() as generated:
             for line in generated:
@@ -57,7 +57,7 @@ class AtomicReleaseTests(unittest.TestCase):
                 name = re.search(r'"([^"]+)\\0"', line)
                 if name:
                     names.add(name[1])
-        required = {"_boot.py", "startup/__init__.py", "coffee_boot.py", "coffee_main.py"}
+        required = {"_boot.py", "coffee_boot.py", "coffee_main.py", "asyncio/__init__.py"}
         self.assertFalse(required - names, f"missing frozen startup modules: {required - names}")
 
     def test_stage_requires_locked_minifier_before_committing_a_version_stamp(self):
@@ -344,7 +344,8 @@ class AtomicReleaseTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 personalizer.collect_secrets(None)
 
-    def test_personalization_stages_private_values_without_logging_them(self):
+    @unittest.skipUnless(os.environ.get("COFFEE_BUILD_WORKSPACE"), "requires MicroPython LittleFS")
+    def test_personalization_adds_credentials_only_to_the_private_copy(self):
         personalizer = load_script("coffee_personalizer", PERSONALIZER)
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -359,6 +360,12 @@ class AtomicReleaseTests(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(name.encode("ascii"))
                 component_paths[name] = path
+            workspace = Path(os.environ["COFFEE_BUILD_WORKSPACE"])
+            config = root / "config"
+            config.mkdir()
+            (config / "hardware.json").write_bytes((ROOT / "firmware/hardware.json").read_bytes())
+            littlefs_image.pack(workspace, config, component_paths["user_fs"], COMPONENTS["user_fs"][1])
+            base_config = component_paths["user_fs"].read_bytes()
             base_bootstrap = base / "bootstrap.bin"
             component_metadata = assemble_bootstrap(
                 component_paths, base_bootstrap,
@@ -405,31 +412,9 @@ class AtomicReleaseTests(unittest.TestCase):
             api_file = root / "workspace_secrets.py"
             api_file.write_text('TOKEN = "' + "b" * 64 + '"\n', encoding="utf-8")
             api_file.chmod(0o600)
-            workspace = root / "workspace"
-            m5stack = workspace / "uiflow" / "m5stack"
-            staged_user = m5stack / "fs" / "user"
-            staged_user.mkdir(parents=True)
-            for name in ("boot.py", "main.py", "ota_boot.py", "hardware.json"):
-                (staged_user / name).write_text("base " + name, encoding="utf-8")
-            build_dir = m5stack / "build-coffee-atomic"
-            build_dir.mkdir()
-            idf_path = workspace / "esp-idf"
-            idf_path.mkdir(parents=True)
-            generated = build_dir / "fs-user.bin"
-
-            def fake_make(command, cwd, check):
-                self.assertIn("pack_all", command)
-                self.assertEqual((staged_user / "coffee_secrets.py").stat().st_mode & 0o777,
-                                 0o600)
-                self.assertEqual((staged_user / "workspace_secrets.py").stat().st_mode & 0o777,
-                                 0o600)
-                generated.write_bytes(b"personalized filesystem image")
-
             output = root / "personalized"
             stdout = StringIO()
-            with mock.patch.dict(os.environ, {"IDF_PATH": str(idf_path)}, clear=True), \
-                    mock.patch.object(personalizer.subprocess, "run", fake_make), \
-                    redirect_stdout(stdout):
+            with redirect_stdout(stdout):
                 personalizer.personalize(type("Args", (), {
                     "bundle": base,
                     "workspace": workspace,
@@ -445,14 +430,15 @@ class AtomicReleaseTests(unittest.TestCase):
                              component_paths["main"].read_bytes())
             self.assertEqual((output / "ota" / "main.bin").read_bytes(),
                              ota_main.read_bytes())
-            self.assertEqual((output / "bootstrap" / "user-fs.bin").read_bytes(),
-                             b"personalized filesystem image")
+            private = output / "bootstrap" / "user-fs.bin"
+            self.assertEqual(private.stat().st_mode & 0o777, 0o600)
+            self.assertIn(b"private-wifi-password", private.read_bytes())
+            self.assertIn(b"b" * 64, private.read_bytes())
+            self.assertIn((config / "hardware.json").read_bytes(), private.read_bytes())
+            self.assertEqual(component_paths["user_fs"].read_bytes(), base_config)
+            self.assertNotIn(b"private-wifi-password", base_config)
             self.assertIn("  ota/main.bin\n",
                           (output / "SHA256SUMS").read_text(encoding="utf-8"))
-            self.assertEqual((staged_user / "coffee_secrets.py").stat().st_mode & 0o777,
-                             0o600)
-            self.assertEqual((staged_user / "workspace_secrets.py").stat().st_mode & 0o777,
-                             0o600)
             self.assertIn("legacy-webrepl",
                           (output / "recovery" / "legacy-webrepl-password.secret").read_text())
             updated = json.loads((output / "manifest.json").read_text())
@@ -463,14 +449,10 @@ class AtomicReleaseTests(unittest.TestCase):
         builder = load_script("coffee_bundle_builder", BUNDLE_BUILDER)
         with tempfile.TemporaryDirectory() as temporary:
             workspace = Path(temporary)
-            root = workspace / "uiflow" / "m5stack"
+            root = workspace
             (root / "fs" / "user").mkdir(parents=True)
             (root / "fs" / "user" / "old-app.py").write_text("old", encoding="utf-8")
-            board_files = root / "boards" / "M5STACK_CoreS3" / "files"
-            (board_files / "system").mkdir(parents=True)
-            (board_files / "user").mkdir(parents=True)
-            (board_files / "system" / "old.html").write_text("old", encoding="utf-8")
-            cmodule = root / "cmodules" / "coffee_uart"
+            cmodule = root / "coffee_uart"
             cmodule.mkdir(parents=True)
             (cmodule / "micropython.cmake").write_text("native", encoding="utf-8")
             sqlite_stage = workspace / "sqlite-stage"
@@ -495,8 +477,7 @@ class AtomicReleaseTests(unittest.TestCase):
                     (ROOT / "firmware" / "main.py").read_bytes()))
             self.assertTrue((frozen / "coffee_boot.py").is_file())
             self.assertTrue((frozen / "connection.py").is_file())
-            self.assertTrue((cmodule / "coffee_release_assets.h").is_file())
-            payload_source = (root / "cmodules" / "coffee_uart" /
+            payload_source = (cmodule /
                               "coffee_release_payload.c").read_bytes()
             for name in ("sqlite3.c", "sqlite3.h", "sqlite3ext.h"):
                 self.assertEqual((cmodule / name).read_text(encoding="ascii"), name)
@@ -504,13 +485,12 @@ class AtomicReleaseTests(unittest.TestCase):
             self.assertIn(b'coffee_firmware_version[] = "20261016123456"', payload_source)
             self.assertNotIn(b"private-wifi-password", payload_source)
             self.assertNotIn(b"coffee_secrets.py", payload_source)
-            self.assertFalse((board_files / "system").exists())
-            self.assertFalse((board_files / "user").exists())
             staged_profile = json.loads(
                 (root / "fs" / "user" / "hardware.json").read_text())
             self.assertEqual(staged_profile["mode"], "bench")
             self.assertTrue(staged_profile["machine_io_enabled"])
 
+    @unittest.skipUnless(os.environ.get("MICROPYTHON_SOURCE"), "requires MicroPython LittleFS")
     def test_finished_bundle_contains_ota_image_and_bootstrap_offsets(self):
         builder = load_script("coffee_bundle_builder", BUNDLE_BUILDER)
         with tempfile.TemporaryDirectory() as temporary:
@@ -534,7 +514,8 @@ class AtomicReleaseTests(unittest.TestCase):
             for relative in (
                     "tools/build-firmware.sh",
                     "tools/build_release_bundle.py",
-                    "firmware/native_transport/peripheral-size-fit.patch"):
+                    "firmware/native_transport/micropython.cmake",
+                    "firmware/upstream/mpconfigboard.cmake"):
                 path = project / relative
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("recipe fixture\n", encoding="utf-8")
@@ -542,8 +523,7 @@ class AtomicReleaseTests(unittest.TestCase):
                 builder.embedded_sources(
                     builder.release_sources(project)))[1]
             components = {}
-            for name in ("firmware", "recovery", "bootloader", "partition_table",
-                         "nvs", "user_fs"):
+            for name in ("firmware", "recovery", "bootloader", "partition_table"):
                 path = root / (name + ".bin")
                 path.write_bytes(name.encode("ascii"))
                 if name == "firmware":
@@ -558,24 +538,14 @@ class AtomicReleaseTests(unittest.TestCase):
             sdkconfig.write_text(
                 "CONFIG_FATFS_MAX_LFN=128\nCONFIG_COMPILER_OPTIMIZATION_PERF=y\n",
                 encoding="utf-8")
-            (workspace / "uiflow").mkdir(parents=True)
-            (workspace / "esp-idf").mkdir()
-            uiflow = workspace / "uiflow"
+            user = workspace / "fs" / "user"
+            user.mkdir(parents=True)
+            shutil.copyfile(firmware_source / "hardware.json", user / "hardware.json")
+            (workspace / "micropython").symlink_to(Path(os.environ["MICROPYTHON_SOURCE"]).resolve())
             response = root / "compile-flags.rsp"
             response.write_text("-O2 -O3\n", encoding="utf-8")
             compile_commands = []
-            for component, relative in builder.PERIPHERAL_SIZE_TARGETS:
-                source = uiflow / relative / (component.replace("-", "_") + ".c")
-                source.parent.mkdir(parents=True, exist_ok=True)
-                source.write_text("/* compile fixture */\n", encoding="utf-8")
-                compile_commands.append({
-                    "directory": str(root),
-                    "file": str(source),
-                    "command": shlex.join([
-                        "xtensa-esp32s3-elf-gcc", "@" + str(response),
-                        "-Os", "-c", str(source)]),
-                })
-            native_source = uiflow / builder.COFFEE_NATIVE_SOURCE_ROOT / \
+            native_source = workspace / builder.COFFEE_NATIVE_SOURCE_ROOT / \
                 "coffee_uart.c"
             native_source.parent.mkdir(parents=True, exist_ok=True)
             native_source.write_text("/* native compile fixture */\n",
@@ -600,8 +570,6 @@ class AtomicReleaseTests(unittest.TestCase):
                     "recovery": components["recovery"],
                     "bootloader": components["bootloader"],
                     "partition_table": components["partition_table"],
-                    "nvs": components["nvs"],
-                    "user_fs": components["user_fs"],
                     "output": output,
                 })()
                 builder.finish(finish_args)
@@ -618,15 +586,11 @@ class AtomicReleaseTests(unittest.TestCase):
             self.assertEqual(manifest["build_optimization"],
                              ota_manifest["build_optimization"])
             self.assertEqual(manifest["build_optimization"]["profile"],
-                             "cores3-peripheral-size-fit-v2")
-            self.assertEqual(
-                [row["component"] for row in
-                 manifest["build_optimization"]["compile_command_evidence"]
-                 ["peripheral_components"]],
-                ["esp-dl", "esp32-camera", "espressif__esp_jpeg",
-                 "human_face_detect", "pedestrian_detect",
-                 "human_face_recognition", "espressif__quirc",
-                 "audio_pipeline", "espressif__esp_codec_dev", "esp-adf-libs"])
+                             "cores3-micropython-v1")
+            self.assertEqual((output / "bootstrap/nvs.bin").read_bytes(),
+                             b"\xff" * COMPONENTS["nvs"][1])
+            self.assertEqual((output / "bootstrap/user-fs.bin").stat().st_size,
+                             COMPONENTS["user_fs"][1])
             self.assertEqual(manifest["release_id"],
                              builder.build_payload(builder.embedded_sources(
                                  builder.release_sources(project)))[1])

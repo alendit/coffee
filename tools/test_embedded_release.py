@@ -1,6 +1,6 @@
 """Run the production flash stream and source decoder in pinned MicroPython.
 
-COFFEE_MICROPYTHON_DIR=/path/to/uiflow/micropython python -m unittest \
+COFFEE_MICROPYTHON_DIR=/path/to/micropython python -m unittest \
     tools.test_embedded_release
 """
 import hashlib
@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 @unittest.skipUnless(os.environ.get("COFFEE_MICROPYTHON_DIR"),
-                     "set COFFEE_MICROPYTHON_DIR to the pinned UIFlow MicroPython")
+                     "set COFFEE_MICROPYTHON_DIR to the pinned MicroPython checkout")
 class EmbeddedReleaseTests(unittest.TestCase):
     def test_native_streams_and_frozen_source_decoder(self):
         micropython = Path(os.environ["COFFEE_MICROPYTHON_DIR"]).resolve()
