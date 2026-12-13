@@ -164,17 +164,14 @@ arbitrary startup scripts would be a separate feature.
    The existing browser-import-through-native test is a starting point. If
    the next useful recipe needs another native opcode for every rule, the
    current plan format is buying little extensibility. [Profile witness](../tools/test_recipe_profiles.py)
-2. **Does native startup earn its cost?** Bench one concrete capability:
-   continuous stock forwarding across a VM restart on a configured inline
-   profile. Let a native owner start the wire from the admitted profile, keep
-   its own machine lifetime and detach VM-scoped overrides on reset. Python
-   can reattach to that owner with a new workspace identity. Pass native-owned
-   values across this boundary so the native run holds no references into
-   the old VM heap. Compare startup-to-first-forward, missing bytes,
-   wire latency under traffic, and free internal RAM/largest block against the
-   present build. Check the disabled profile and OTA confirmation separately.
-   Continuing an active custom shot across reset is a different product
-   decision. Establish stock continuity first. [UART profile and startup](../firmware/main.py) ·
+2. **Does stock forwarding survive a VM restart on the board?** Feed known
+   traffic in both directions across a soft reset on an inline bench fixture.
+   Count missing or changed bytes, including frames split by the reset.
+   Check that old commands lose authority and an interrupted recipe stays
+   stopped. Compare time to first forward, tail latency, free internal RAM
+   and largest free block with the previous firmware under the same load.
+   Check the disabled profile and OTA confirmation separately.
+   [Native session test](../tools/native_transport/test_machine_session.c) ·
    [OTA health contract](../firmware/ota_health.py)
 
 ## Local changes that still pay off

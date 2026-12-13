@@ -5,6 +5,30 @@ recovery images, the board-hosted dashboard, checksums, and deployment
 instructions. GitHub Releases publish the same base bundle. Initial USB
 installation requires a separate private personalization step.
 
+## Upstream MicroPython trial
+
+The [Coffee CoreS3 board](../firmware/upstream/) builds the main application
+on the upstream MicroPython 1.27.0 ESP32 port. It freezes the Coffee application
+and embeds the dashboard. Native M5Unified and M5GFX still handle the board.
+The image leaves out UIFlow's runtime, Python M5 bindings and peripheral apps.
+
+Start with a completed release SDK, a clean checkout and a new output directory.
+The trial creates its own firmware version commit and tag.
+
+```sh
+bash tools/build-upstream.sh /tmp/coffee-cores3-build /tmp/coffee-upstream-trial
+```
+
+The script exports pinned sources from the SDK cache and reuses the patched
+ESP-IDF, toolchain and component downloads. It compares the compiled partition
+table with the release build and runs the same stack checks. The output is
+`build/micropython.bin` under the trial directory, with evidence in
+`stack-checks/`. The trial produces no recovery image or release bundle.
+
+UIFlow remains the default for releases and their source catalog. Before
+switching, check the upstream image on a CoreS3 for USB access, display and
+power initialization, BLE, UART continuity across VM resets and OTA recovery.
+
 ## CoreS3 code-size profile
 
 The main app uses component-local `-Os` overrides for the pinned `esp-dl`,

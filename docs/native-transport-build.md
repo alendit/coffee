@@ -2,8 +2,8 @@
 
 The runtime is compiled into the single atomic CoreS3 image by
 [`tools/build-firmware.sh`](../tools/build-firmware.sh). There is no optional
-native mode. The browser app is packaged separately in the release bundle and
-never served from the board.
+native mode. The board serves the embedded dashboard and hosts the controller
+workspace.
 
 When the native component's `micropython.cmake` is staged, release staging
 verifies the pinned SQLite 3.54.1 amalgamation by the SHA3-256 of its official
@@ -19,10 +19,11 @@ enter a bounded queue, return an ID immediately, serialize per destination, and
 publish completion or failure through command receipts. Storage, display,
 MicroPython, and networking are never awaited by a forwarding worker.
 
-Generated commands currently insert bytes without replacing incoming packets.
-The proposed [MicroPython control extension](python-control-extension.md) adds
-live packet and signal overrides in both directions, with native frame handling
-and Python-owned policies. It is a design contract, not a current runtime API.
+The native supervisor starts forwarding on cold boot with a valid, enabled
+hardware profile. Python attaches with a runtime ID and the profile digest.
+Native code executes admitted commands and signal overrides. A VM soft reset
+revokes that session's control while preserving the forwarding tasks and
+partial frames. See [machine ownership](architecture.md#native-machine-and-control-runtime).
 
 `HEAT %` averages valid LCC heater-request bits over the trailing five seconds,
 using available samples at startup. It counts ON requests divided by all requests;

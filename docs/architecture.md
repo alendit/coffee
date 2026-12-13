@@ -303,9 +303,9 @@ adaptation constraints, plus [temperature learning](temperature-learning.md).
 
 ### Python supervision and configuration
 
-[main.py](../firmware/main.py) is the composition root. It initializes the native
-transport, control and machine-data services, installs initial configuration
-before starting the data plane, and starts management, UI and networking.
+[main.py](../firmware/main.py) is the composition root. It attaches to the
+native UART supervisor, configures control and machine-data services, and
+starts management, UI and networking.
 Display initialization failure does not prevent UART/controller startup.
 
 Startup passes the same service instances to the HTTP routes and the controller
