@@ -50,6 +50,8 @@ cp "$files"/{mpconfigboard.cmake,mpconfigboard.h,sdkconfig.board,_boot.py,manife
 for patch in "$native"/micropython-{thread-lock-fastpath,compile-stack-guard,startup-diagnostics}.patch "$files/main.patch"; do
     git -C "$mp" apply --unidiff-zero "$patch"
 done
+git -C "$mp" apply -p2 --directory=ports/esp32 --unidiff-zero \
+    "$native/uiflow-runtime-stats-u64.patch"
 # Only apply the UART ownership changes. Upstream lacks UIFlow's mode argument.
 sed -e 's/ARG_flow, ARG_mode/ARG_flow/' "$native/uiflow-machine-uart.patch" |
     git -C "$mp" apply -p2 --include=ports/esp32/machine_uart.c -
