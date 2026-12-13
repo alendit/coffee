@@ -817,7 +817,11 @@ bool display_rotation_apply_pending(M5Canvas &) { return false; }
 void display_ui_draw_task_graph(M5Canvas &,
     const coffee_display_ui_command_t &, const coffee_display_ui_graph_t &) {}
 ''' + apply_code + "\n" +
-service_code + "\n" + wake_api_code + "\n" + task_code.replace("time(nullptr)", "g_wall_time") + r'''
+service_code + "\n" + wake_api_code + r'''
+// Use the same clock inside the included renderer and the display task.
+#define time(unused) g_wall_time
+''' + task_code + r'''
+#undef time
 uint8_t g_applied_sound_volume = coffee_shot_sounds::kVolume;
 void display_sound_service(coffee_shot_sounds::Observer &observer,
                            coffee_shot_sounds::ModeObserver &mode_observer,
@@ -1086,8 +1090,12 @@ int main() {
     assert(M5.Speaker.played.empty() && M5.Speaker.begin_calls == 0);
 
     s_native_request_snapshot.admission_us = g_now - 500000ULL;
+    const auto previous_time = g_wall_time;
+    g_wall_time = 1765756800;  // 15 December 2025, UTC midnight.
     display_refresh_model(coherent_start);
     assert(coherent_start.frame.view == COFFEE_DISPLAY_BREW);
+    assert(!strcmp(coherent_start.frame.timestamp, "15.12.2025 00:00 UTC"));
+    g_wall_time += 60;
     assert(coherent_start.frame.value[COFFEE_DISPLAY_FIELD_shot_loading] == 1.0);
     assert(coherent_start.input.shot_live.phase == COFFEE_SHOT_LIVE_IDLE);
     display_sound_service(coherent_sounds, coherent_modes,
@@ -1103,6 +1111,8 @@ int main() {
     display_refresh_model(coherent_start);
     assert(coherent_start.frame.view == COFFEE_DISPLAY_BREW);
     assert(coherent_start.frame.value[COFFEE_DISPLAY_FIELD_brew] == 1.0);
+    assert(!strcmp(coherent_start.frame.timestamp, "15.12.2025 00:00 UTC"));
+    g_wall_time = previous_time;
     assert(coherent_start.input.shot_live.start_monotonic_us ==
            s_status.shot_live.start_monotonic_us);
     display_sound_service(coherent_sounds, coherent_modes,

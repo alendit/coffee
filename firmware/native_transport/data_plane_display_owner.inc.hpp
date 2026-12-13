@@ -604,19 +604,30 @@ void display_task(void *) {
     portENTER_CRITICAL(&s_lock);
     s_display_rotation_initialized = true;
     portEXIT_CRITICAL(&s_lock);
-    M5Canvas canvas(&M5.Display);
-    auto *render_state = static_cast<DisplayRenderState *>(heap_caps_calloc(
-        1, sizeof(DisplayRenderState), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    if (render_state == nullptr) {
+    // Both objects would otherwise occupy the 4 KiB task stack through the
+    // entire shot-start refresh, including newlib's UTC formatter.
+    struct DisplayTaskState {
+        DisplayRenderState render;
+        coffee_ota_upload_status_t ota;
+        M5Canvas canvas{&M5.Display};
+    };
+    void *storage = heap_caps_calloc(1, sizeof(DisplayTaskState),
+                                     MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (storage == nullptr) {
         coffee_startup_diagnostics_checkpoint("display_model_create_failed", "display",
             "degraded", "display state allocation failed");
         vTaskDelete(nullptr);
         return;
     }
+    auto *task = new (storage) DisplayTaskState;
+    auto *render_state = &task->render;
+    auto &canvas = task->canvas;
     coffee_display_model_init(&render_state->model);
     s_display_context.graph_mask = 31;
     canvas.setColorDepth(16);
     if (canvas.createSprite(M5.Display.width(), M5.Display.height()) == nullptr) {
+        task->~DisplayTaskState();
+        free(storage);
         coffee_startup_diagnostics_checkpoint(
             "display_canvas_create_failed", "display", "degraded",
             "display sprite allocation failed");
@@ -714,7 +725,8 @@ void display_task(void *) {
             ++s_status.display_manual_wakes;
             portEXIT_CRITICAL(&s_lock);
         }
-        coffee_ota_upload_status_t ota_status = {};
+        auto &ota_status = task->ota;
+        memset(&ota_status, 0, sizeof(ota_status));
         const bool ota_status_available =
             coffee_data_plane_ota_status(nullptr, &ota_status);
         const coffee_ota_display::View ota_view =

@@ -640,14 +640,34 @@ def _source_body(source, signature):
     return source[start:end], start
 
 
-def _configured_task_stack_bytes(source):
+def _configured_task_stack_bytes(source, task="telemetry_task"):
     matches = re.findall(
-        r"\bxTaskCreate\(\s*telemetry_task\s*,\s*\"[^\"]+\"\s*,\s*(\d+)",
+        r"\bxTaskCreate\(\s*" + re.escape(task) + r"\s*,\s*\"[^\"]+\"\s*,\s*(\d+)",
         source)
     if len(matches) != 1:
-        raise RuntimeError("expected one literal telemetry_task stack size, found %d" %
-                           len(matches))
+        raise RuntimeError("expected one literal %s stack size, found %d" %
+                           (task, len(matches)))
     return int(matches[0])
+
+
+def _display_start_stack(objdump, elf, symbols, frame_sets):
+    """First Brew frame formats a numeric UTC date inside the model refresh.
+
+    Follow actual call addresses. This newlib links two different frames
+    with the same local __strftime symbol name.
+    """
+    frames = {}
+    caller = None
+    for label in ("display_task", "display_refresh_model", "strftime",
+                  "__strftime", "sniprintf", "_svfiprintf_r", "__ssprint_r"):
+        symbol = _select_symbol(
+            symbols, label,
+            lambda name: name == label or name.startswith(
+                ("(anonymous namespace)::" + label + "(", label + "$")),
+            caller_disassembly=caller)
+        frames[label] = _compiled_frame(frame_sets, symbol, label)
+        caller = _disassemble(objdump, elf, symbol)
+    return frames
 
 
 def _source_failures(data_plane_source, recorder_source,
@@ -1336,6 +1356,14 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission):
         except RuntimeError as exc:
             source_failures.append(str(exc))
 
+    display_frames = _display_start_stack(objdump, elf, symbols, frame_sets)
+    display_budget = (_configured_task_stack_bytes(data_plane_source, "display_task")
+                      - fixed_reserve - irq_admission)
+    display_depth = sum(display_frames.values())
+    print("display shot-start UTC frames: " + ", ".join(
+        "%s=%d" % item for item in display_frames.items()))
+    print("display shot-start UTC path: %d B; frame budget: %d B" %
+          (display_depth, display_budget))
     print("configured telemetry stack: %d B" % task_bytes)
     print("reserves: fixed=%d B; IRQ admission=%d B; frame budget=%d B" %
           (fixed_reserve, irq_admission, frame_budget))
@@ -1366,6 +1394,9 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission):
               (name, depth, brew_budget - depth))
 
     failures = _main_phase_frame_failures(main_frames)
+    if display_depth > display_budget:
+        failures.append("display shot-start UTC path is %d B over the %d B frame budget" %
+                        (display_depth - display_budget, display_budget))
     for path, depth in depths.items():
         if depth > frame_budget:
             failures.append("%s path is %d B over the %d B frame budget" %
@@ -1379,7 +1410,7 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission):
         for failure in failures:
             print("FAIL: %s" % failure)
         return 1
-    print("PASS: selected telemetry and brew owner paths fit with both reserves")
+    print("PASS: selected telemetry, display and brew owner paths fit with both reserves")
     return 0
 
 

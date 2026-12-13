@@ -44,6 +44,32 @@ static uint16_t temperature_at(const coffee_display_ui_graph_t *graph,
            (uint16_t)graph->trace[offset + 1] << 8;
 }
 
+static bool test_long_shot_merges_bins_without_reusing_old_samples(void) {
+    coffee_display_frame_t frame = {0};
+    frame.span_ms = 40000;
+    coffee_display_ui_graph_t *g = &frame.graph;
+    coffee_display_graph_clear(g);
+    // At double the span, 0/1 and 2/3 collide, and 75 is the last source.
+    g->weight_trace[0] = 255;
+    g->weight_trace[1] = 12;
+    g->pump_trace[2] = 48;
+    g->pump_trace[3] = 0;
+    g->pressure_trace[2] = 80;
+    g->pressure_trace[3] = 255;
+    g->target_pressure_trace[3] = 92;
+    g->inlet_trace[75] = 24;
+    g->trace[75 * 4] = 0xa2;
+    g->trace[75 * 4 + 1] = 3;
+    coffee_display_graph_extend(&frame, 80000);
+    CHECK(frame.span_ms == 80000 && g->weight_trace[0] == 255);
+    CHECK(g->pump_trace[1] == 0 && g->pressure_trace[1] == 255);
+    CHECK(g->target_pressure_trace[1] == 92 && g->inlet_trace[37] == 24);
+    CHECK(temperature_at(g, 37) == 930 && temperature_at(g, 75) == 0xfffe);
+    CHECK(g->inlet_trace[75] == 254 && g->weight_trace[1] == 254);
+    CHECK(g->pump_trace[2] == 254 && g->target_pressure_trace[3] == 254);
+    return true;
+}
+
 static bool test_idle_status_tracks_temperature_and_target(void) {
     CHECK(!coffee_display_temperature_three_digits(99.9));
     CHECK(coffee_display_temperature_three_digits(100.0));
@@ -490,6 +516,7 @@ static bool test_new_request_does_not_inherit_previous_tail(void) {
 
 int main(void) {
     bool passed = true;
+    passed = test_long_shot_merges_bins_without_reusing_old_samples() && passed;
     passed = test_idle_status_tracks_temperature_and_target() && passed;
     passed = test_request_admission_trace_horizon_and_gaps() && passed;
     passed = test_brew_mode_elapsed_starts_at_admission() && passed;

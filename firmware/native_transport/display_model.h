@@ -218,12 +218,18 @@ typedef struct {
     uint32_t cycle_intervals[64], present_intervals[64], prepare_times[64], push_times[64];
 } coffee_display_profile_t;
 
+static inline void coffee_display_graph_clear_bin(coffee_display_ui_graph_t *g,
+                                                   unsigned i) {
+    g->trace[i * 4] = 254;
+    g->trace[i * 4 + 1] = 255;
+    g->trace[i * 4 + 2] = g->trace[i * 4 + 3] = 254;
+    g->pump_trace[i] = g->pressure_trace[i] = g->weight_trace[i] = 254;
+    g->inlet_trace[i] = g->target_pressure_trace[i] = 254;
+}
+
 static inline void coffee_display_graph_clear(coffee_display_ui_graph_t *g) {
-    memset(g, 254, sizeof(*g));
-    for (unsigned i = 0; i < COFFEE_DISPLAY_UI_GRAPH_BINS; ++i) {
-        g->trace[i * 4] = 254;
-        g->trace[i * 4 + 1] = 255;
-    }
+    for (unsigned i = 0; i < COFFEE_DISPLAY_UI_GRAPH_BINS; ++i)
+        coffee_display_graph_clear_bin(g, i);
 }
 
 static inline void coffee_display_model_init(coffee_display_model_t *m) {
@@ -264,27 +270,29 @@ static inline void coffee_display_model_shot_review(coffee_display_model_t *m,
 static inline void coffee_display_graph_extend(coffee_display_frame_t *f,
                                                uint32_t span) {
     if (span <= f->span_ms) return;
-    coffee_display_ui_graph_t old = f->graph;
-    coffee_display_graph_clear(&f->graph);
-    for (unsigned i = 0; i < COFFEE_DISPLAY_UI_GRAPH_BINS; ++i) {
+    // The span only grows. Bin zero stays put and every other bin moves
+    // strictly left. Consume in order so no graph copy lives on the task stack.
+    coffee_display_ui_graph_t *g = &f->graph;
+    for (unsigned i = 1; i < COFFEE_DISPLAY_UI_GRAPH_BINS; ++i) {
         unsigned dst = (unsigned)((uint64_t)i * f->span_ms / span);
-        const uint8_t *source = old.trace + i * 4;
-        uint8_t *target = f->graph.trace + dst * 4;
+        const uint8_t *source = g->trace + i * 4;
+        uint8_t *target = g->trace + dst * 4;
         if ((source[0] != 254 || source[1] != 255) &&
             !(target[0] == 255 && target[1] == 255)) {
             target[0] = source[0]; target[1] = source[1];
         }
         if (source[2] != 254 && target[2] != 255) target[2] = source[2];
         if (source[3] != 254 && target[3] != 255) target[3] = source[3];
-        if (old.pump_trace[i] != 254) f->graph.pump_trace[dst] = old.pump_trace[i];
-        if (old.weight_trace[i] != 254 && f->graph.weight_trace[dst] != 255)
-            f->graph.weight_trace[dst] = old.weight_trace[i];
-        if (old.inlet_trace[i] != 254 && f->graph.inlet_trace[dst] != 255)
-            f->graph.inlet_trace[dst] = old.inlet_trace[i];
-        if (old.target_pressure_trace[i] != 254)
-            f->graph.target_pressure_trace[dst] = old.target_pressure_trace[i];
-        if (old.pressure_trace[i] != 254 && f->graph.pressure_trace[dst] != 255)
-            f->graph.pressure_trace[dst] = old.pressure_trace[i];
+        if (g->pump_trace[i] != 254) g->pump_trace[dst] = g->pump_trace[i];
+        if (g->weight_trace[i] != 254 && g->weight_trace[dst] != 255)
+            g->weight_trace[dst] = g->weight_trace[i];
+        if (g->inlet_trace[i] != 254 && g->inlet_trace[dst] != 255)
+            g->inlet_trace[dst] = g->inlet_trace[i];
+        if (g->target_pressure_trace[i] != 254)
+            g->target_pressure_trace[dst] = g->target_pressure_trace[i];
+        if (g->pressure_trace[i] != 254 && g->pressure_trace[dst] != 255)
+            g->pressure_trace[dst] = g->pressure_trace[i];
+        coffee_display_graph_clear_bin(g, i);
     }
     f->span_ms = span;
 }
