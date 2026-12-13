@@ -75,9 +75,8 @@ static int s_lock;
 coffee_data_plane_status_t s_status = {};
 coffee_capture_storage_failure_t s_first_capture_failure = {};
 coffee_shot_store_storage_failure_t s_first_shot_store_failure = {};
-coffee_shot_store_t s_shot_store = {};
-bool s_shot_store_ready = true;
-uint64_t s_shot_store_retry_at_us = 0;
+#include "shot_storage.hpp"
+ShotStorage storage = {};
 QueueHandle_t s_shot_event_queue = nullptr;
 uint32_t s_shot_events_dropped = 7;
 uint32_t s_shot_event_queue_high_water = 6;
@@ -199,10 +198,10 @@ int main() {
     const int rc = sqlite3_exec(db, "INSERT INTO t VALUES(1)", nullptr,
                                  nullptr, nullptr);
     assert((rc & 0xff) == SQLITE_IOERR);
-    s_shot_store.connection = db;
-    s_shot_store.ready = 1;
+    storage.db.connection = db;
+    storage.db.ready = 1;
     coffee_shot_event_t event = {};
-    shot_store_failed(event, rc);
+    shot_store_failed(storage, event, rc);
     assert(coffee_data_plane_storage_failure_diagnostics(&snapshot_copy));
     const coffee_shot_store_storage_failure_t first_sqlite =
         snapshot_copy.first_shot_store_failure;

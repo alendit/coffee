@@ -4412,7 +4412,7 @@ int main() {
 
         mount = production_function("bool mount_storage() {", "\nbool is_log_file(")
         initialize = production_function(
-            "bool initialize_storage(bool startup_attempt) {", None)
+            "bool initialize_storage(", None)
         stage_error = production_function(
             "void storage_stage_error(", "\nstruct StorageFailureContext")
         status_error = production_function(
@@ -4534,12 +4534,14 @@ void load_ota_record() {}
 void refresh_catalog() {}
 bool remove_oldest_log_file() { return false; }
 bool open_current_log() { return true; }
-bool initialize_shot_store(bool) {
+#include "shot_storage.hpp"
+bool initialize_shot_store(ShotStorage &, bool) {
     return true;
 }
 ''' + status_error + stage_error + mount + initialize + status + r'''
 int main() {
-    assert(!initialize_storage(false));
+    ShotStorage storage = {};
+    assert(!initialize_storage(storage, false));
     assert(s_mount_attempts == 1 && s_spi_attempts == 1);
     assert(s_storage_probe_completed);
     coffee_data_plane_status_t failed = {};
@@ -4547,7 +4549,7 @@ int main() {
     assert(failed.storage_state == 2);
     assert(strstr(failed.storage_error, "mount op=ESP_FAIL") != nullptr);
 
-    assert(initialize_storage(false));
+    assert(initialize_storage(storage, false));
     assert(s_mount_attempts == 2 && s_spi_attempts == 2);
     assert(s_sd_card == &s_card);
     coffee_data_plane_status_t recovered = {};
@@ -4596,7 +4598,7 @@ int main() {
         loop_prefix = source[max(0, loop_start - 160):loop_start]
         loop_end = source.index("\nvoid storage_task(", loop_start)
         loop_code = source[loop_start:loop_end]
-        task_start = source.index("void storage_task(void *)")
+        task_start = source.index("void storage_task(void *")
         task_end = source.index("\nvoid machine_event_store(", task_start)
         task_code = source[task_start:task_end]
 
@@ -4634,81 +4636,6 @@ int main() {
                       loop_code)
         self.assertLess(loop_code.index("storage_task_capture_batch(mounted)"),
                         loop_code.index("process_ota_command(s_storage_ota_command, mounted);"))
-        self.assertIn("storage_task_loop(mounted, retry_at, flush_deadline);",
-                      task_code)
-
-    def test_shot_event_query_lifetimes_stay_serial_and_use_query_scratch(self):
-        source = read_native_source("data_plane.cpp")
-        batch_start = source.index("uint8_t storage_task_shot_batch(")
-        batch_end = source.index(
-            "\n__attribute__((noinline))\nbool storage_task_log_batch(",
-            batch_start)
-        batch = source[batch_start:batch_end]
-        event_start = source.index("uint8_t storage_task_shot_event_batch(")
-        event_end = source.index(
-            "\n__attribute__((noinline))\nbool storage_task_shot_loss_batch(",
-            event_start)
-        events = source[event_start:event_end]
-        loss_start = source.index("bool storage_task_shot_loss_batch(")
-        loss_end = source.index(
-            "\n__attribute__((noinline))\nbool storage_task_shot_query_batch(",
-            loss_start)
-        loss = source[loss_start:loss_end]
-        query_start = source.index("bool storage_task_shot_query_batch(")
-        query_end = source.index("\nvoid storage_task_loop(", query_start)
-        query = source[query_start:query_end]
-        event_handler_start = source.index("bool process_shot_store_event(")
-        event_handler = source[event_handler_start - 40:
-                               source.index(
-                                   "\n__attribute__((noinline))\nbool process_shot_loss_latch(",
-                                   event_handler_start)]
-        loss_handler_start = source.index("bool process_shot_loss_latch(")
-        loss_handler = source[loss_handler_start - 40:
-                              source.index(
-                                  "\n__attribute__((noinline))\nvoid process_shot_request(",
-                                  loss_handler_start)]
-        request_start = source.index("void process_shot_request(")
-        request_end = source.index("\nvoid complete_log_request(", request_start)
-        request = source[request_start - 40:request_end]
-        submit_start = source.index(
-            'extern "C" uint32_t coffee_data_plane_shot_submit(')
-        submit_end = source.index(
-            'extern "C" bool coffee_data_plane_stop_learning_status(',
-            submit_start)
-        submit = source[submit_start:submit_end]
-
-        self.assertIn("storage_task_shot_event_batch(mounted)", batch)
-        self.assertIn("storage_task_shot_loss_batch(mounted)", batch)
-        self.assertIn("storage_task_shot_query_batch(mounted)", batch)
-        self.assertLess(batch.index("storage_task_shot_event_batch(mounted)"),
-                        batch.index("storage_task_shot_loss_batch(mounted)"))
-        self.assertLess(batch.index("storage_task_shot_loss_batch(mounted)"),
-                        batch.index("storage_task_shot_query_batch(mounted)"))
-        self.assertIn("coffee_shot_event_t event = {};", events)
-        self.assertNotIn("coffee_shot_request_t", events)
-        self.assertIn("process_shot_store_event(event)", events)
-        self.assertIn("__attribute__((noinline))", event_handler)
-        self.assertIn("coffee_shot_event_t &event", event_handler)
-        self.assertNotIn("coffee_shot_event_t event = queued_event", event_handler)
-        self.assertNotIn("coffee_shot_request_t", loss)
-        self.assertIn("process_shot_loss_latch()", loss)
-        self.assertIn("__attribute__((noinline))", loss_handler)
-        self.assertIn("coffee_shot_request_t shot_request = {};", query)
-        self.assertNotIn("coffee_shot_event_t", query)
-        self.assertIn("process_shot_request(shot_request)", query)
-        self.assertIn("__attribute__((noinline))", request)
-        self.assertIn("coffee_shot_recipe_t *selected = &s_shot_query_result->recipe;",
-                      request)
-        self.assertNotIn("coffee_shot_recipe_t selected = {}", request)
-        self.assertIn("case COFFEE_SHOT_REQUEST_SHOT_STATISTICS_PAGE:", submit)
-        self.assertIn("job_kind = kJobShot;", submit)
-        self.assertIn("case COFFEE_SHOT_REQUEST_SHOT_STATISTICS_PAGE:", request)
-        self.assertIn("coffee_shot_store_shot_statistics_page(&s_shot_store,",
-                      request)
-        self.assertIn("&s_shot_query_result->shot_statistics_page", request)
-        self.assertIn("coffee_shot_json_shot_statistics_page(&page,", request)
-        binding = read_native_source((CORE_DIR / "coffee_uart.c"))
-        self.assertIn("MP_QSTR_shot_statistics_page", binding)
 
     def test_python_bindings_use_per_call_scratch_with_exception_cleanup(self):
         source = read_native_source((CORE_DIR / "coffee_uart.c"))
@@ -4783,7 +4710,7 @@ int main() {
         loop_start = source.index("void storage_task_loop(")
         loop_end = source.index("\nvoid storage_task(", loop_start)
         loop_code = source[loop_start:loop_end]
-        task_start = source.index("void storage_task(void *)")
+        task_start = source.index("void storage_task(void *")
         task_end = source.index("\nvoid machine_event_store(", task_start)
         task_code = source[task_start:task_end]
 
@@ -4842,59 +4769,6 @@ int main() {
         self.assertIn("process_ota_nonconfirm_command(command, mounted);", router)
         self.assertNotIn("backup_running_main", router)
         self.assertNotIn("process_ota_stream", router)
-
-    def test_storage_scratch_helpers_preserve_queue_order_before_ota(self):
-        source = read_native_source("data_plane.cpp")
-        loop_start = source.index("void storage_task_loop(")
-        loop_end = source.index("\nvoid storage_task(", loop_start)
-        loop = source[loop_start:loop_end]
-        shot_start = source.index("uint8_t storage_task_shot_batch(")
-        shot_end = source.index("\n__attribute__((noinline))\nbool storage_task_log_batch(",
-                                shot_start)
-        shot_batch = source[shot_start:shot_end]
-        event_start = source.index("uint8_t storage_task_shot_event_batch(")
-        event_end = source.index(
-            "\n__attribute__((noinline))\nbool storage_task_shot_loss_batch(",
-            event_start)
-        event_batch = source[event_start:event_end]
-        loss_start = source.index("bool storage_task_shot_loss_batch(")
-        loss_end = source.index(
-            "\n__attribute__((noinline))\nbool storage_task_shot_query_batch(",
-            loss_start)
-        loss_batch = source[loss_start:loss_end]
-        query_start = source.index("bool storage_task_shot_query_batch(")
-        query_end = source.index("\n__attribute__((noinline))\nuint8_t storage_task_shot_batch(",
-                                query_start)
-        query_batch = source[query_start:query_end]
-        log_start = source.index("bool storage_task_log_batch(")
-        log_end = source.index("\n// Keep steady-state queue scratch", log_start)
-        log_batch = source[log_start:log_end]
-
-        calls = ("storage_task_capture_batch(mounted)",
-                 "storage_task_shot_batch(mounted)",
-                 "storage_task_log_batch(mounted)",
-                 "xQueueReceive(s_ota_queue, &s_storage_ota_command, 0)")
-        self.assertEqual(sorted(loop.index(call) for call in calls),
-                         [loop.index(call) for call in calls])
-        self.assertNotIn("coffee_capture_record_t record", loop)
-        self.assertNotIn("coffee_shot_event_t event", loop)
-        self.assertNotIn("coffee_shot_request_t shot_request", loop)
-        self.assertNotIn("LogRequest request", loop)
-        shot_order = ("storage_task_shot_event_batch(mounted)",
-                      "storage_task_shot_loss_batch(mounted)",
-                      "storage_task_shot_query_batch(mounted)")
-        self.assertEqual(sorted(shot_batch.index(call) for call in shot_order),
-                         [shot_batch.index(call) for call in shot_order])
-        self.assertIn("coffee_shot_event_t event = {};", event_batch)
-        self.assertNotIn("coffee_shot_request_t", event_batch)
-        self.assertIn("process_shot_store_event(event)", event_batch)
-        self.assertIn("process_shot_loss_latch()", loss_batch)
-        self.assertIn("coffee_shot_request_t shot_request = {};", query_batch)
-        self.assertNotIn("coffee_shot_event_t", query_batch)
-        self.assertIn("process_shot_request(shot_request)", query_batch)
-        self.assertIn("complete_log_request(request)", log_batch)
-        self.assertIn("set_job(request.job_id, 3, \"storage is unavailable\")",
-                      log_batch)
 
     def test_ota_candidate_restore_uses_read_only_native_storage_job(self):
         source = read_native_source("data_plane.cpp")

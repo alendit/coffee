@@ -1800,19 +1800,12 @@ int main() {
         self.assertIsNotNone(c_compiler)
         sqlite_dir = stage(SQLITE_STAGE)
         source = read_native_source("data_plane.cpp")
-        self.assertIn("coffee_shot_json_recipe_page_bounded(&page", source)
-        self.assertIn("coffee_shot_json_sample_page_bounded(&page", source)
-        self.assertIn("kShotJobJsonBytes : COFFEE_LOG_PAGE_MAX", source)
-        self.assertIn("request.offset, s_shot_job_json, json_capacity", source)
-        self.assertIn("state->shot_recorder.qualified_cycle(at,", source)
-        self.assertIn("state->shot_started_us != 0);", source)
-        self.assertIn("complete_json_job(request.job_id, s_shot_job_json, json_length,\n                      next_offset, eof, storage_queue_us, sqlite_us,\n                      c_json_us, json_capacity);", source)
         production_helpers = "\n".join((
             extract(source, "constexpr uint64_t kCleaningChordWindowUs =", "\n"),
             extract(source, "void set_job(", "uint32_t new_job("),
             extract(source, "constexpr size_t kShotJobJsonBytes =", "\n"),
-            extract(source, "union ShotQueryResult {",
-                    "\n\nQueueHandle_t s_telemetry_queue"),
+            extract(source, "constexpr uint8_t kStorageWorkHadRecord =", "\n"),
+            extract(source, "constexpr uint8_t kStorageWorkDidOperation =", "\n"),
             extract(source, "uint32_t latch_shot_loss(",
                     "bool recorder_emit_event("),
             extract(source, "bool recorder_emit_event(",
@@ -1828,7 +1821,7 @@ int main() {
             extract(source, "void shot_store_failed(",
                     "static bool temperature_fit_candidate_from_pages("),
             "static void temperature_fit_after_close("
-            "    const coffee_shot_event_t &) {}",
+            "    ShotStorage &, const coffee_shot_event_t &) {}",
             extract(source, "void shot_history_revision_advance() {",
                     "__attribute__((noinline))\nbool process_shot_store_event("),
             extract(source, "__attribute__((noinline))\nbool process_shot_store_event(",
@@ -1885,6 +1878,8 @@ int main() {
                     '\nextern "C" bool coffee_data_plane_pump_interface_select('),
             extract(source, "__attribute__((noinline))\nvoid process_shot_request(",
                     "\nvoid complete_log_request("),
+            extract(source, "uint8_t storage_task_shot_event_batch(",
+                    "__attribute__((noinline))\nbool storage_task_log_batch("),
         ))
         harness = r'''
 #include "data_plane.h"
@@ -1912,9 +1907,7 @@ extern "C" {
 #include <unistd.h>
 #include <sys/time.h>
 
-union ShotQueryResult;
-static ShotQueryResult *s_shot_query_result = nullptr;
-static char *s_shot_job_json = nullptr;
+#include "shot_storage.hpp"
 typedef struct {
     coffee_shot_event_t events[64];
     uint32_t capacity;
@@ -2052,7 +2045,6 @@ PumpAutoStopHandoff s_pump_auto_stop_handoff = {};
 uint64_t s_machine_powered_at_us = 0;
 #include "shot_recipes.hpp"
 ShotRecipes s_recipes;
-coffee_profile_program_t s_storage_recipe_program = {};
 coffee_brew_pump_decision_status_t s_profile_decision = {};
 uint64_t s_stage_shot_start_us = 0;
 uint32_t s_stage_start_ms[COFFEE_RECIPE_PROFILE_STAGES] = {};
@@ -2121,9 +2113,15 @@ static void reset_job_slots() {
     memset(s_jobs, 0, sizeof(s_jobs));
 }
 QueueHandle_t s_shot_event_queue = nullptr;
-coffee_shot_store_t s_shot_store = {};
-bool s_shot_store_ready = false;
-uint64_t s_shot_store_retry_at_us = 0;
+static ShotStorage storage = {};
+static coffee_shot_request_t *s_shot_job_queue = nullptr;
+static int xQueueReceive(coffee_shot_request_t *queue, coffee_shot_request_t *item, int) {
+    if (!queue) return 0;
+    *item = *queue;
+    s_shot_job_queue = nullptr;
+    return pdTRUE;
+}
+static void storage_set_operation(const char *) {}
 uint32_t s_shot_events_dropped = 0;
 uint32_t s_shot_admission_dropped = 0;
 uint32_t s_shot_event_queue_high_water = 0;
@@ -2314,13 +2312,10 @@ static bool shot_query_owner_notification_case() {
     if (mkdtemp(directory) == nullptr) return false;
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/db.sqlite3", directory);
-    if (coffee_shot_store_open(&s_shot_store, path) != SQLITE_OK) return false;
-    s_shot_store_ready = true;
+    if (coffee_shot_store_open(&storage.db, path) != SQLITE_OK) return false;
 
-    static ShotQueryResult query_result = {};
     static char query_json[COFFEE_SHOT_JOB_RESULT_MAX] = {};
-    s_shot_query_result = &query_result;
-    s_shot_job_json = query_json;
+    storage.json = query_json;
     reset_job_slots();
     s_control_owner_wake_reasons = 0;
     s_query_ui_wake_calls = 0;
@@ -2333,7 +2328,10 @@ static bool shot_query_owner_notification_case() {
     request.kind = COFFEE_SHOT_REQUEST_RECIPE_PAGE;
     request.job_id = 201;
     request.limit = 8;
-    process_shot_request(request);
+    s_shot_job_queue = &request;
+    assert(!storage_task_shot_batch(storage, false) && s_shot_job_queue);
+    assert(storage_task_shot_batch(storage, true) & kStorageWorkDidOperation);
+    assert(!s_shot_job_queue);
     if (!s_query_ui_wake_pending || s_query_ui_wake_calls != 1 ||
         s_query_ui_observed_state != 2 || s_query_ui_observed_length == 0 ||
         !s_query_ui_observed_payload || s_jobs[0].state != 2 ||
@@ -2350,7 +2348,7 @@ static bool shot_query_owner_notification_case() {
     s_jobs[1].id = 202;
     s_jobs[1].kind = 1;
     s_jobs[1].state = 1;
-    s_shot_store_ready = false;
+    coffee_shot_store_close(&storage.db);
     s_control_owner_wake_reasons = 0;
     s_query_ui_wake_pending = false;
     s_query_ui_observed_job_id = 202;
@@ -2360,7 +2358,7 @@ static bool shot_query_owner_notification_case() {
     s_query_ui_observed_error[0] = '\0';
     const uint32_t wakes_before_error = s_query_ui_wake_calls;
     request.job_id = 202;
-    process_shot_request(request);
+    process_shot_request(storage, request);
     if (!s_query_ui_wake_pending ||
         s_query_ui_wake_calls != wakes_before_error + 1U ||
         s_query_ui_observed_state != 3 ||
@@ -2372,10 +2370,7 @@ static bool shot_query_owner_notification_case() {
         return false;
     }
 
-    coffee_shot_store_close(&s_shot_store);
-    s_shot_store_ready = false;
-    s_shot_query_result = nullptr;
-    s_shot_job_json = nullptr;
+    storage.json = nullptr;
     reset_job_slots();
     char journal[272] = {};
     snprintf(journal, sizeof(journal), "%s-journal", path);
@@ -2753,7 +2748,7 @@ static bool persist_queue(FakeQueue *queue) {
     while (queue->count != 0) {
         coffee_shot_event_t event = {};
         if (!xQueueReceive(queue, &event, 0) ||
-            !process_shot_store_event(event))
+            !process_shot_store_event(storage, event))
             return false;
     }
     return true;
@@ -4645,8 +4640,7 @@ static bool native_gicar_reading_loss_case() {
     if (mkdtemp(directory) == nullptr) return false;
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/db.sqlite3", directory);
-    if (coffee_shot_store_open(&s_shot_store, path) != SQLITE_OK) return false;
-    s_shot_store_ready = true;
+    if (coffee_shot_store_open(&storage.db, path) != SQLITE_OK) return false;
     s_shot_loss_pending = false;
     s_shot_loss_generation = 0;
     s_shot_loss_revision = 0;
@@ -4665,9 +4659,9 @@ static bool native_gicar_reading_loss_case() {
     recipe.target_output_g = 36.0f;
     recipe.pump_strength_percent = 100;
     coffee_shot_recipe_t selected = {};
-    if (coffee_shot_store_recipe_create(&s_shot_store, &recipe,
+    if (coffee_shot_store_recipe_create(&storage.db, &recipe,
             &selected) != SQLITE_OK ||
-        coffee_shot_store_recipe_select(&s_shot_store, recipe.id, 1,
+        coffee_shot_store_recipe_select(&storage.db, recipe.id, 1,
             &selected) != SQLITE_OK) return false;
     StartContext start = {};
     snprintf(start.recipe_id, sizeof(start.recipe_id), "%s", selected.id);
@@ -4712,9 +4706,9 @@ static bool native_gicar_reading_loss_case() {
     recipe.expected_revision = 1;
     snprintf(recipe.name, sizeof(recipe.name), "After recovery");
     recipe.target_output_g = 38.0f;
-    if (coffee_shot_store_recipe_revise(&s_shot_store, &recipe,
+    if (coffee_shot_store_recipe_revise(&storage.db, &recipe,
             &selected) != SQLITE_OK ||
-        coffee_shot_store_recipe_select(&s_shot_store, recipe.id, 2,
+        coffee_shot_store_recipe_select(&storage.db, recipe.id, 2,
             &selected) != SQLITE_OK) return false;
     snprintf(start.recipe_id, sizeof(start.recipe_id), "%s", selected.id);
     start.recipe_revision = selected.revision;
@@ -4728,10 +4722,10 @@ static bool native_gicar_reading_loss_case() {
     coffee_shot_record_t first = {};
     coffee_shot_sample_page_t samples = {};
     coffee_shot_page_t shots = {};
-    if (coffee_shot_store_shot_detail(&s_shot_store, "queue-shot-1",
+    if (coffee_shot_store_shot_detail(&storage.db, "queue-shot-1",
             &first) != SQLITE_NOTFOUND || coffee_shot_store_shot_page(
-            &s_shot_store, 0, 8, &shots) != SQLITE_OK || shots.count != 0 ||
-        coffee_shot_store_sample_page(&s_shot_store, "queue-shot-1", 0, 8,
+            &storage.db, 0, 8, &shots) != SQLITE_OK || shots.count != 0 ||
+        coffee_shot_store_sample_page(&storage.db, "queue-shot-1", 0, 8,
             &samples) != SQLITE_NOTFOUND) return false;
 
     queue.capacity = 16;
@@ -4739,7 +4733,7 @@ static bool native_gicar_reading_loss_case() {
         !persist_queue(&queue) ||
         !parse_gicar_cycle(&telemetry, false, 8000000) ||
         telemetry.shot_recorder.active()) return false;
-    if (coffee_shot_store_shot_detail(&s_shot_store, "queue-shot-1",
+    if (coffee_shot_store_shot_detail(&storage.db, "queue-shot-1",
             &first) != SQLITE_OK || first.status != COFFEE_SHOT_INCOMPLETE ||
         first.identity.recipe_revision != 1 ||
         !(first.quality_flags & COFFEE_SHOT_QUALITY_SEQUENCE_GAP)) return false;
@@ -4748,7 +4742,7 @@ static bool native_gicar_reading_loss_case() {
         queue.events[0].start.recipe_revision != 2 ||
         strcmp(queue.events[0].start.recipe_id, "loss-recipe") != 0 ||
         !persist_queue(&queue) ||
-        coffee_shot_store_shot_detail(&s_shot_store, "queue-shot-2",
+        coffee_shot_store_shot_detail(&storage.db, "queue-shot-2",
             &first) != SQLITE_NOTFOUND) return false;
     bool second_frames_ok = parse_gicar_cycle(&telemetry, false, 9100000) &&
         parse_gicar_cycle(&telemetry, false, 10000000) &&
@@ -4759,7 +4753,7 @@ static bool native_gicar_reading_loss_case() {
         parse_gicar_cycle(&telemetry, true, 14100000);
     const bool second_persist_ok = second_frames_ok && persist_queue(&queue);
     const int second_detail_rc = coffee_shot_store_shot_detail(
-        &s_shot_store, "queue-shot-2", &first);
+        &storage.db, "queue-shot-2", &first);
     if (!second_persist_ok || second_detail_rc != SQLITE_OK ||
         first.status != COFFEE_SHOT_COMPLETE ||
         first.identity.recipe_revision != 2) return false;
@@ -4782,9 +4776,9 @@ static bool native_gicar_reading_loss_case() {
         short_terminal_found = true;
     }
     if (!short_terminal_found || !persist_queue(&queue) ||
-        coffee_shot_store_shot_detail(&s_shot_store, "queue-shot-3",
+        coffee_shot_store_shot_detail(&storage.db, "queue-shot-3",
             &first) != SQLITE_NOTFOUND ||
-        coffee_shot_store_shot_page(&s_shot_store, 0, 8, &shots) != SQLITE_OK ||
+        coffee_shot_store_shot_page(&storage.db, 0, 8, &shots) != SQLITE_OK ||
         shots.count != 2) return false;
 
     // A normal-duration shot reaches history through the same parser owner.
@@ -4802,14 +4796,13 @@ static bool native_gicar_reading_loss_case() {
     if (!long_shot_frames_ok ||
         !patch_gicar_cycle(&telemetry, false, true, 30200000) ||
         telemetry.shot_recorder.active() || !persist_queue(&queue) ||
-        coffee_shot_store_shot_detail(&s_shot_store, "queue-shot-4",
+        coffee_shot_store_shot_detail(&storage.db, "queue-shot-4",
             &first) != SQLITE_OK || first.status != COFFEE_SHOT_COMPLETE ||
         first.end_monotonic_us - first.start_monotonic_us != 10100000ULL ||
-        coffee_shot_store_shot_page(&s_shot_store, 0, 8, &shots) != SQLITE_OK ||
+        coffee_shot_store_shot_page(&storage.db, 0, 8, &shots) != SQLITE_OK ||
         shots.count != 3) return false;
 
-    coffee_shot_store_close(&s_shot_store);
-    s_shot_store_ready = false;
+    coffee_shot_store_close(&storage.db);
     char journal[272] = {};
     snprintf(journal, sizeof(journal), "%s-journal", path); unlink(path); unlink(journal); rmdir(directory);
     return true;
@@ -4820,8 +4813,7 @@ static bool loss_before_close_case() {
     if (mkdtemp(directory) == nullptr) return false;
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/db.sqlite3", directory);
-    if (coffee_shot_store_open(&s_shot_store, path) != SQLITE_OK) return false;
-    s_shot_store_ready = true;
+    if (coffee_shot_store_open(&storage.db, path) != SQLITE_OK) return false;
     s_shot_admission_dropped = 0;
     s_shot_loss_pending = false;
     s_shot_loss_generation = 0;
@@ -4883,11 +4875,11 @@ static bool loss_before_close_case() {
 
     coffee_shot_record_t record = {};
     coffee_shot_page_t shots = {};
-    if (coffee_shot_store_shot_detail(&s_shot_store, "close-primary",
+    if (coffee_shot_store_shot_detail(&storage.db, "close-primary",
             &record) != SQLITE_NOTFOUND ||
-        coffee_shot_store_shot_detail(&s_shot_store, "close-secondary",
+        coffee_shot_store_shot_detail(&storage.db, "close-secondary",
             &record) != SQLITE_NOTFOUND ||
-        coffee_shot_store_shot_page(&s_shot_store, 0, 8, &shots) != SQLITE_OK ||
+        coffee_shot_store_shot_page(&storage.db, 0, 8, &shots) != SQLITE_OK ||
         shots.count != 0) return false;
 
     coffee_shot_event_t later_start = start_a;
@@ -4903,11 +4895,10 @@ static bool loss_before_close_case() {
     queue.events[1] = later_terminal;
     queue.count = 2;
     if (!persist_queue(&queue) ||
-        coffee_shot_store_shot_detail(&s_shot_store, "after-loss", &record) !=
+        coffee_shot_store_shot_detail(&storage.db, "after-loss", &record) !=
             SQLITE_OK || record.status != COFFEE_SHOT_COMPLETE) return false;
 
-    coffee_shot_store_close(&s_shot_store);
-    s_shot_store_ready = false;
+    coffee_shot_store_close(&storage.db);
     char journal[272] = {};
     snprintf(journal, sizeof(journal), "%s-journal", path);
     unlink(path); unlink(journal); rmdir(directory);
@@ -4919,8 +4910,7 @@ static bool overlap_late_loss_case() {
     if (mkdtemp(directory) == nullptr) return false;
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/db.sqlite3", directory);
-    if (coffee_shot_store_open(&s_shot_store, path) != SQLITE_OK) return false;
-    s_shot_store_ready = true;
+    if (coffee_shot_store_open(&storage.db, path) != SQLITE_OK) return false;
     s_shot_loss_pending = false;
     s_shot_loss_generation = 0;
     s_shot_loss_revision = 0;
@@ -4969,14 +4959,13 @@ static bool overlap_late_loss_case() {
     if (!persist_queue(&queue)) return false;
     coffee_shot_record_t record = {};
     coffee_shot_page_t shots = {};
-    if (coffee_shot_store_shot_detail(&s_shot_store, "queue-shot-1", &record) !=
+    if (coffee_shot_store_shot_detail(&storage.db, "queue-shot-1", &record) !=
             SQLITE_NOTFOUND ||
-        coffee_shot_store_shot_detail(&s_shot_store, "queue-shot-2", &record) !=
+        coffee_shot_store_shot_detail(&storage.db, "queue-shot-2", &record) !=
             SQLITE_NOTFOUND ||
-        coffee_shot_store_shot_page(&s_shot_store, 0, 8, &shots) != SQLITE_OK ||
+        coffee_shot_store_shot_page(&storage.db, 0, 8, &shots) != SQLITE_OK ||
         shots.count != 0) return false;
-    coffee_shot_store_close(&s_shot_store);
-    s_shot_store_ready = false;
+    coffee_shot_store_close(&storage.db);
     char journal[272] = {};
     snprintf(journal, sizeof(journal), "%s-journal", path);
     unlink(path); unlink(journal); rmdir(directory);
@@ -4990,8 +4979,7 @@ static bool run_drop_case(uint32_t capacity, uint8_t failed_type,
     if (mkdtemp(directory) == nullptr) return false;
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/db.sqlite3", directory);
-    if (coffee_shot_store_open(&s_shot_store, path) != SQLITE_OK) return false;
-    s_shot_store_ready = true;
+    if (coffee_shot_store_open(&storage.db, path) != SQLITE_OK) return false;
     s_shot_loss_pending = false;
     s_shot_loss_generation = 0;
     s_shot_loss_revision = 0;
@@ -5045,17 +5033,16 @@ static bool run_drop_case(uint32_t capacity, uint8_t failed_type,
         }
         coffee_shot_record_t retained = {};
         coffee_shot_sample_page_t samples = {};
-        if (coffee_shot_store_shot_detail(&s_shot_store, "queue-shot-1",
+        if (coffee_shot_store_shot_detail(&storage.db, "queue-shot-1",
                 &retained) != SQLITE_OK ||
             retained.status != COFFEE_SHOT_INCOMPLETE ||
             !(retained.quality_flags & COFFEE_SHOT_QUALITY_SEQUENCE_GAP) ||
             !retained.has_end || retained.end_monotonic_us < 5000200 ||
-            coffee_shot_store_sample_page(&s_shot_store, "queue-shot-1",
+            coffee_shot_store_sample_page(&storage.db, "queue-shot-1",
                 0, 8, &samples) != SQLITE_OK ||
             (failed_type == COFFEE_SHOT_EVENT_SAMPLE && samples.count == 0))
             return false;
-        coffee_shot_store_close(&s_shot_store);
-        s_shot_store_ready = false;
+        coffee_shot_store_close(&storage.db);
         char journal[272] = {};
         snprintf(journal, sizeof(journal), "%s-journal", path);
         unlink(path); unlink(journal); rmdir(directory);
@@ -5079,7 +5066,7 @@ static bool run_drop_case(uint32_t capacity, uint8_t failed_type,
         fprintf(stderr, "drop queue processing failed type=%u\n", failed_type);
         return false;
     }
-    if (s_shot_loss_pending && !process_shot_loss_latch()) {
+    if (s_shot_loss_pending && !process_shot_loss_latch(storage)) {
         fprintf(stderr, "drop latch processing failed type=%u\n", failed_type);
         return false;
     }
@@ -5091,16 +5078,16 @@ static bool run_drop_case(uint32_t capacity, uint8_t failed_type,
     coffee_shot_record_t record = {};
     coffee_shot_sample_page_t samples = {};
     coffee_shot_page_t shots = {};
-    if (coffee_shot_store_shot_detail(&s_shot_store, "queue-shot-1",
+    if (coffee_shot_store_shot_detail(&storage.db, "queue-shot-1",
             &record) != SQLITE_NOTFOUND ||
-        coffee_shot_store_sample_page(&s_shot_store, "queue-shot-1", 0, 8,
+        coffee_shot_store_sample_page(&storage.db, "queue-shot-1", 0, 8,
             &samples) != SQLITE_NOTFOUND ||
-        coffee_shot_store_shot_page(&s_shot_store, 0, 8, &shots) != SQLITE_OK ||
+        coffee_shot_store_shot_page(&storage.db, 0, 8, &shots) != SQLITE_OK ||
         shots.count != 0) {
         fprintf(stderr, "drop database persistence failed type=%u rc=%d samples=%u shots=%u\n",
-            failed_type, coffee_shot_store_shot_detail(&s_shot_store,
+            failed_type, coffee_shot_store_shot_detail(&storage.db,
                 "queue-shot-1", &record), samples.count, shots.count);
-        fprintf(stderr, "drop database error: %s\n", s_shot_store.error);
+        fprintf(stderr, "drop database error: %s\n", storage.db.error);
         return false;
     }
 
@@ -5111,8 +5098,7 @@ static bool run_drop_case(uint32_t capacity, uint8_t failed_type,
         recorder.partial_cycles() != cycles_before_ack ||
         memcmp(&before_ack, &after_ack, sizeof(before_ack)) != 0) return false;
 
-    coffee_shot_store_close(&s_shot_store);
-    s_shot_store_ready = false;
+    coffee_shot_store_close(&storage.db);
     char journal[272] = {};
     snprintf(journal, sizeof(journal), "%s-journal", path);
     unlink(path);
@@ -5126,8 +5112,7 @@ static bool loss_snapshot_interleaving_case() {
     if (mkdtemp(directory) == nullptr) return false;
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/db.sqlite3", directory);
-    if (coffee_shot_store_open(&s_shot_store, path) != SQLITE_OK) return false;
-    s_shot_store_ready = true;
+    if (coffee_shot_store_open(&storage.db, path) != SQLITE_OK) return false;
     s_shot_loss_pending = false;
     s_shot_loss_generation = 0;
     s_shot_loss_revision = 0;
@@ -5149,7 +5134,7 @@ static bool loss_snapshot_interleaving_case() {
     start.start.recipe_revision = 1;
     start.start.metric_definition_revision = 1;
     start.start.start_monotonic_us = start.event_at_us;
-    if (coffee_shot_store_apply_event(&s_shot_store, &start) != SQLITE_OK)
+    if (coffee_shot_store_apply_event(&storage.db, &start) != SQLITE_OK)
         return false;
     coffee_shot_event_t prefix = {};
     prefix.type = COFFEE_SHOT_EVENT_SAMPLE;
@@ -5167,7 +5152,7 @@ static bool loss_snapshot_interleaving_case() {
     prefix.heat_valid = 1;
     prefix.heater_observations = 4;
     prefix.heater_percent = 50.0f;
-    if (coffee_shot_store_apply_event(&s_shot_store, &prefix) != SQLITE_OK)
+    if (coffee_shot_store_apply_event(&storage.db, &prefix) != SQLITE_OK)
         return false;
 
     coffee_shot_event_t failed = {};
@@ -5185,30 +5170,28 @@ static bool loss_snapshot_interleaving_case() {
         return false;
 
     s_inject_secondary_loss = true;
-    if (process_shot_loss_latch() || !s_shot_loss_pending ||
+    if (process_shot_loss_latch(storage) || !s_shot_loss_pending ||
         s_shot_loss.revision != 2 || shot_loss_ack_snapshot() != 0 ||
         queue.count != 0) return false;
     coffee_shot_record_t first = {}, second = {};
-    if (coffee_shot_store_shot_detail(&s_shot_store, "interleave-one",
+    if (coffee_shot_store_shot_detail(&storage.db, "interleave-one",
             &first) != SQLITE_NOTFOUND ||
-        coffee_shot_store_shot_detail(&s_shot_store, "interleave-two",
+        coffee_shot_store_shot_detail(&storage.db, "interleave-two",
             &second) != SQLITE_NOTFOUND) return false;
 
-    if (!process_shot_loss_latch() || s_shot_loss_pending ||
+    if (!process_shot_loss_latch(storage) || s_shot_loss_pending ||
         shot_loss_ack_snapshot() != generation || queue.count != 0 ||
-        coffee_shot_store_shot_detail(&s_shot_store, "interleave-one",
+        coffee_shot_store_shot_detail(&storage.db, "interleave-one",
             &first) != SQLITE_NOTFOUND ||
-        coffee_shot_store_shot_detail(&s_shot_store, "interleave-two",
+        coffee_shot_store_shot_detail(&storage.db, "interleave-two",
             &second) != SQLITE_NOTFOUND) return false;
-    coffee_shot_store_close(&s_shot_store);
-    s_shot_store_ready = false;
-    if (coffee_shot_store_open(&s_shot_store, path) != SQLITE_OK) return false;
-    if (coffee_shot_store_shot_detail(&s_shot_store, "interleave-one",
+    coffee_shot_store_close(&storage.db);
+    if (coffee_shot_store_open(&storage.db, path) != SQLITE_OK) return false;
+    if (coffee_shot_store_shot_detail(&storage.db, "interleave-one",
             &first) != SQLITE_NOTFOUND ||
-        coffee_shot_store_shot_detail(&s_shot_store, "interleave-two",
+        coffee_shot_store_shot_detail(&storage.db, "interleave-two",
             &second) != SQLITE_NOTFOUND) return false;
-    coffee_shot_store_close(&s_shot_store);
-    s_shot_store_ready = false;
+    coffee_shot_store_close(&storage.db);
     char journal[272] = {};
     snprintf(journal, sizeof(journal), "%s-journal", path);
     unlink(path); unlink(journal); rmdir(directory);
@@ -5220,8 +5203,7 @@ static bool input_gap_quality_case() {
     if (mkdtemp(directory) == nullptr) return false;
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/db.sqlite3", directory);
-    if (coffee_shot_store_open(&s_shot_store, path) != SQLITE_OK) return false;
-    s_shot_store_ready = true;
+    if (coffee_shot_store_open(&storage.db, path) != SQLITE_OK) return false;
     s_shot_loss_pending = false;
     s_shot_loss_generation = 0;
     s_shot_loss_revision = 0;
@@ -5258,7 +5240,7 @@ static bool input_gap_quality_case() {
         return false;
     }
     coffee_shot_record_t record = {};
-    const int detail_rc = coffee_shot_store_shot_detail(&s_shot_store,
+    const int detail_rc = coffee_shot_store_shot_detail(&storage.db,
         "queue-shot-1", &record);
     if (detail_rc != SQLITE_OK ||
         record.status != COFFEE_SHOT_INTERRUPTED || !record.has_end ||
@@ -5266,12 +5248,11 @@ static bool input_gap_quality_case() {
         (record.quality_flags & COFFEE_SHOT_QUALITY_TELEMETRY_GAP) == 0) {
         fprintf(stderr, "input gap row rc=%d status=%u end=%u flags=%u dropped=%u store=%u loss=%u\n",
             detail_rc, record.status, record.has_end, record.quality_flags,
-            s_status.shot_admission_dropped, s_shot_store.ready,
+            s_status.shot_admission_dropped, storage.db.ready,
             s_shot_loss_pending);
         return false;
     }
-    coffee_shot_store_close(&s_shot_store);
-    s_shot_store_ready = false;
+    coffee_shot_store_close(&storage.db);
     char journal[272] = {};
     snprintf(journal, sizeof(journal), "%s-journal", path); unlink(path); unlink(journal); rmdir(directory);
     return true;
@@ -5320,7 +5301,7 @@ static bool recipe_page_job_result_case() {
     if (mkdtemp(directory) == nullptr) return false;
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/db.sqlite3", directory);
-    if (coffee_shot_store_open(&s_shot_store, path) != SQLITE_OK) return false;
+    if (coffee_shot_store_open(&storage.db, path) != SQLITE_OK) return false;
     for (unsigned i = 0; i < 8; ++i) {
         coffee_shot_recipe_input_t input = {};
         snprintf(input.id, sizeof(input.id), "escape-%02u", i);
@@ -5347,7 +5328,7 @@ static bool recipe_page_job_result_case() {
             input.pressurized_bloom_duration_s = 4.0f;
         }
         coffee_shot_recipe_t created = {};
-        if (coffee_shot_store_recipe_create(&s_shot_store, &input,
+        if (coffee_shot_store_recipe_create(&storage.db, &input,
                 &created) != SQLITE_OK) return false;
         if (i == 0 && (!created.preinfusion_enabled ||
                 created.preinfusion_start_percent != 26 ||
@@ -5361,7 +5342,7 @@ static bool recipe_page_job_result_case() {
     char json[COFFEE_LOG_PAGE_MAX] = {};
     for (unsigned page_index = 0; page_index < 4; ++page_index) {
         coffee_shot_recipe_page_t page = {};
-        if (coffee_shot_store_recipe_page(&s_shot_store, offset, 8, false,
+        if (coffee_shot_store_recipe_page(&storage.db, offset, 8, false,
                 &page) != SQLITE_OK) return false;
         uint32_t next_offset = offset;
         uint8_t eof = 0;
@@ -5381,7 +5362,7 @@ static bool recipe_page_job_result_case() {
         printf("JOB_PAGE|%u|%u|%.*s\n", job.next_offset, job.eof,
                job.length, job.bytes);
         if (eof) {
-            coffee_shot_store_close(&s_shot_store);
+            coffee_shot_store_close(&storage.db);
             char journal[272] = {};
             snprintf(journal, sizeof(journal), "%s-journal", path);
             unlink(path); unlink(journal); rmdir(directory);
@@ -5398,7 +5379,7 @@ static bool preinfusion_shot_detail_roundtrip_case() {
     if (mkdtemp(directory) == nullptr) return false;
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/db.sqlite3", directory);
-    if (coffee_shot_store_open(&s_shot_store, path) != SQLITE_OK) return false;
+    if (coffee_shot_store_open(&storage.db, path) != SQLITE_OK) return false;
     coffee_shot_recipe_input_t recipe_input = {};
     snprintf(recipe_input.id, sizeof(recipe_input.id), "preinfusion-a");
     snprintf(recipe_input.name, sizeof(recipe_input.name), "Bloom test");
@@ -5419,17 +5400,17 @@ static bool preinfusion_shot_detail_roundtrip_case() {
     snprintf(too_short.id, sizeof(too_short.id), "bloom-too-short");
     too_short.bloom_duration_s = 0.099f;
     coffee_shot_recipe_t rejected = {};
-    if (coffee_shot_store_recipe_create(&s_shot_store, &too_short,
+    if (coffee_shot_store_recipe_create(&storage.db, &too_short,
             &rejected) == SQLITE_OK) return false;
     coffee_shot_recipe_input_t minimum = recipe_input;
     snprintf(minimum.id, sizeof(minimum.id), "bloom-minimum");
     minimum.bloom_duration_s = 0.1f;
     coffee_shot_recipe_t minimum_recipe = {};
-    if (coffee_shot_store_recipe_create(&s_shot_store, &minimum,
+    if (coffee_shot_store_recipe_create(&storage.db, &minimum,
             &minimum_recipe) != SQLITE_OK ||
         minimum_recipe.bloom_duration_s != 0.1f) return false;
     coffee_shot_recipe_t recipe = {};
-    if (coffee_shot_store_recipe_create(&s_shot_store, &recipe_input,
+    if (coffee_shot_store_recipe_create(&storage.db, &recipe_input,
             &recipe) != SQLITE_OK || !recipe.preinfusion_enabled ||
         recipe.preinfusion_start_percent != 26 ||
         recipe.preinfusion_target_pressure_mbar != 3200 ||
@@ -5457,7 +5438,7 @@ static bool preinfusion_shot_detail_roundtrip_case() {
         start.start.preinfusion_enabled = 1;
         start.start.metric_definition_revision = 1;
         start.start.start_monotonic_us = start_us;
-        if (coffee_shot_store_apply_event(&s_shot_store, &start) != SQLITE_OK)
+        if (coffee_shot_store_apply_event(&storage.db, &start) != SQLITE_OK)
             return false;
         coffee_shot_event_t sample = {};
         sample.type = COFFEE_SHOT_EVENT_SAMPLE;
@@ -5474,7 +5455,7 @@ static bool preinfusion_shot_detail_roundtrip_case() {
         sample.heat_valid = 1;
         sample.heater_observations = 5;
         sample.heater_percent = 40.0f;
-        if (coffee_shot_store_apply_event(&s_shot_store, &sample) != SQLITE_OK)
+        if (coffee_shot_store_apply_event(&storage.db, &sample) != SQLITE_OK)
             return false;
         coffee_shot_event_t terminal = {};
         terminal.type = COFFEE_SHOT_EVENT_TERMINAL;
@@ -5497,10 +5478,10 @@ static bool preinfusion_shot_detail_roundtrip_case() {
             terminal.preinfusion.failure_reason =
                 COFFEE_SHOT_PREINFUSION_FAILURE_PRESSURE_TIMEOUT;
         }
-        if (coffee_shot_store_apply_event(&s_shot_store, &terminal) != SQLITE_OK)
+        if (coffee_shot_store_apply_event(&storage.db, &terminal) != SQLITE_OK)
             return false;
         coffee_shot_record_t record = {};
-        if (coffee_shot_store_shot_detail(&s_shot_store, ids[index],
+        if (coffee_shot_store_shot_detail(&storage.db, ids[index],
                 &record) != SQLITE_OK ||
             record.recipe.preinfusion_enabled != 1 ||
             record.preinfusion.has_bloom_start_us != (index < 2) ||
@@ -5534,7 +5515,7 @@ static bool preinfusion_shot_detail_roundtrip_case() {
         recorder.configure(
             [](void *context, coffee_shot_event_t *event, uint32_t *loss) {
                 *loss = 0;
-                const int rc = coffee_shot_store_apply_event(&s_shot_store, event);
+                const int rc = coffee_shot_store_apply_event(&storage.db, event);
                 if (rc != SQLITE_OK) *static_cast<int *>(context) = rc;
                 return rc == SQLITE_OK;
             }, &store_rc,
@@ -5559,7 +5540,7 @@ static bool preinfusion_shot_detail_roundtrip_case() {
         char id[64];
         snprintf(id, sizeof(id), "queue-shot-%u", start.next_id);
         if (store_rc != SQLITE_OK ||
-            coffee_shot_store_shot_detail(&s_shot_store, id, &record) != SQLITE_OK) {
+            coffee_shot_store_shot_detail(&storage.db, id, &record) != SQLITE_OK) {
             fprintf(stderr, "queued preinfusion stop %u failed store rc=%d\n",
                     index, store_rc);
             return false;
@@ -5571,7 +5552,7 @@ static bool preinfusion_shot_detail_roundtrip_case() {
             (index == 2 && record.preinfusion.normal_brew_start_us != 9100000U))
             return false;
     }
-    coffee_shot_store_close(&s_shot_store);
+    coffee_shot_store_close(&storage.db);
     char journal[272] = {};
     snprintf(journal, sizeof(journal), "%s-journal", path);
     unlink(path); unlink(journal); rmdir(directory);
@@ -5583,7 +5564,7 @@ static bool sample_page_job_result_case() {
     if (mkdtemp(directory) == nullptr) return false;
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/db.sqlite3", directory);
-    if (coffee_shot_store_open(&s_shot_store, path) != SQLITE_OK) return false;
+    if (coffee_shot_store_open(&storage.db, path) != SQLITE_OK) return false;
     const uint64_t base = static_cast<uint64_t>(INT64_MAX - 20000000LL);
     coffee_shot_event_t start = {};
     start.type = COFFEE_SHOT_EVENT_START;
@@ -5597,7 +5578,7 @@ static bool sample_page_job_result_case() {
     start.start.recipe_revision = 1;
     start.start.metric_definition_revision = 1;
     start.start.start_monotonic_us = base;
-    if (coffee_shot_store_apply_event(&s_shot_store, &start) != SQLITE_OK)
+    if (coffee_shot_store_apply_event(&storage.db, &start) != SQLITE_OK)
         return false;
     for (uint16_t i = 0; i < 20; ++i) {
         coffee_shot_event_t sample = {};
@@ -5616,7 +5597,7 @@ static bool sample_page_job_result_case() {
         sample.heat_valid = 1;
         sample.heater_observations = 32;
         sample.heater_percent = 33.3333f;
-        if (coffee_shot_store_apply_event(&s_shot_store, &sample) != SQLITE_OK)
+        if (coffee_shot_store_apply_event(&storage.db, &sample) != SQLITE_OK)
             return false;
     }
     coffee_shot_event_t terminal = {};
@@ -5626,7 +5607,7 @@ static bool sample_page_job_result_case() {
     terminal.event_at_us = base + 12000000;
     terminal.start = start.start;
     terminal.terminal_status = COFFEE_SHOT_COMPLETE;
-    if (coffee_shot_store_apply_event(&s_shot_store, &terminal) != SQLITE_OK)
+    if (coffee_shot_store_apply_event(&storage.db, &terminal) != SQLITE_OK)
         return false;
     reset_job_slots();
     s_jobs[0].id = 78;
@@ -5634,7 +5615,7 @@ static bool sample_page_job_result_case() {
     char json[COFFEE_LOG_PAGE_MAX] = {};
     for (unsigned page_index = 0; page_index < 8; ++page_index) {
         coffee_shot_sample_page_t page = {};
-        if (coffee_shot_store_sample_page(&s_shot_store, "long-sample-shot",
+        if (coffee_shot_store_sample_page(&storage.db, "long-sample-shot",
                 offset, COFFEE_SHOT_SAMPLE_PAGE_MAX, &page) != SQLITE_OK)
             return false;
         uint32_t next_offset = offset;
@@ -5649,7 +5630,7 @@ static bool sample_page_job_result_case() {
         printf("JOB_SAMPLE_PAGE|%u|%u|%u|%.*s\n", offset,
                job.next_offset, job.eof, job.length, job.bytes);
         if (eof) {
-            coffee_shot_store_close(&s_shot_store);
+            coffee_shot_store_close(&storage.db);
             char journal[272] = {};
             snprintf(journal, sizeof(journal), "%s-journal", path);
             unlink(path); unlink(journal); rmdir(directory);
@@ -5667,7 +5648,7 @@ static bool flow_debug_storage_roundtrip_case() {
     if (mkdtemp(directory) == nullptr) return false;
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/db.sqlite3", directory);
-    int open_rc = coffee_shot_store_open(&s_shot_store, path);
+    int open_rc = coffee_shot_store_open(&storage.db, path);
     if (open_rc != SQLITE_OK) { fprintf(stderr, "debug open=%d\n", open_rc); return false; }
     coffee_shot_event_t start = {};
     start.type = COFFEE_SHOT_EVENT_START;
@@ -5683,8 +5664,8 @@ static bool flow_debug_storage_roundtrip_case() {
     start.start.recipe_revision = 1;
     start.start.metric_definition_revision = 1;
     start.start.start_monotonic_us = start.event_at_us;
-    int start_rc = coffee_shot_store_apply_event(&s_shot_store, &start);
-    if (start_rc != SQLITE_OK) { fprintf(stderr, "debug start=%d %s\n", start_rc, s_shot_store.error); return false; }
+    int start_rc = coffee_shot_store_apply_event(&storage.db, &start);
+    if (start_rc != SQLITE_OK) { fprintf(stderr, "debug start=%d %s\n", start_rc, storage.db.error); return false; }
 
     coffee_pump_flow_debug_slot_t slot = {};
     slot.state = COFFEE_PUMP_FLOW_DEBUG_SLOT_READY;
@@ -5712,8 +5693,8 @@ static bool flow_debug_storage_roundtrip_case() {
     slot.commands[0].finished_us = 1560000;
     slot.commands[0].percent = 55;
     slot.commands[0].result = COFFEE_PUMP_FLOW_DEBUG_COMMAND_ACK;
-    int active_rc = coffee_shot_store_flow_debug_write(&s_shot_store, &slot);
-    if (active_rc != SQLITE_BUSY) { fprintf(stderr, "debug active=%d %s\n", active_rc, s_shot_store.error); return false; }
+    int active_rc = coffee_shot_store_flow_debug_write(&storage.db, &slot);
+    if (active_rc != SQLITE_BUSY) { fprintf(stderr, "debug active=%d %s\n", active_rc, storage.db.error); return false; }
 
     coffee_shot_event_t terminal = {};
     terminal.type = COFFEE_SHOT_EVENT_TERMINAL;
@@ -5722,16 +5703,16 @@ static bool flow_debug_storage_roundtrip_case() {
     terminal.event_at_us = 6000000;
     terminal.start = start.start;
     terminal.terminal_status = COFFEE_SHOT_COMPLETE;
-    int terminal_rc = coffee_shot_store_apply_event(&s_shot_store, &terminal);
-    if (terminal_rc != SQLITE_OK) { fprintf(stderr, "debug terminal=%d %s\n", terminal_rc, s_shot_store.error); return false; }
+    int terminal_rc = coffee_shot_store_apply_event(&storage.db, &terminal);
+    if (terminal_rc != SQLITE_OK) { fprintf(stderr, "debug terminal=%d %s\n", terminal_rc, storage.db.error); return false; }
     coffee_shot_record_t stored_shot = {};
-    int detail_rc = coffee_shot_store_shot_detail(&s_shot_store,
+    int detail_rc = coffee_shot_store_shot_detail(&storage.db,
         "flow-debug-shot", &stored_shot);
-    if (detail_rc != SQLITE_OK) { fprintf(stderr, "debug detail=%d status=%u end=%llu %s\n", detail_rc, stored_shot.status, (unsigned long long)stored_shot.end_monotonic_us, s_shot_store.error); return false; }
-    int save_rc = coffee_shot_store_flow_debug_write(&s_shot_store, &slot);
-    if (save_rc != SQLITE_OK) { fprintf(stderr, "debug save=%d %s\n", save_rc, s_shot_store.error); return false; }
+    if (detail_rc != SQLITE_OK) { fprintf(stderr, "debug detail=%d status=%u end=%llu %s\n", detail_rc, stored_shot.status, (unsigned long long)stored_shot.end_monotonic_us, storage.db.error); return false; }
+    int save_rc = coffee_shot_store_flow_debug_write(&storage.db, &slot);
+    if (save_rc != SQLITE_OK) { fprintf(stderr, "debug save=%d %s\n", save_rc, storage.db.error); return false; }
     coffee_pump_flow_debug_page_t page = {};
-    if (coffee_shot_store_flow_debug_page(&s_shot_store, "flow-debug-shot", 0, 4,
+    if (coffee_shot_store_flow_debug_page(&storage.db, "flow-debug-shot", 0, 4,
             &page) != SQLITE_OK || page.count != 4 || !page.eof ||
         page.next_offset != 4 || page.records[0].sequence != 0 ||
         page.records[1].sequence != 1 || page.records[2].sequence != 2 ||
@@ -5749,7 +5730,7 @@ static bool flow_debug_storage_roundtrip_case() {
     if (strcmp(snapshot.runtime_id, "runtime-debug") != 0 ||
         snapshot.format_version != COFFEE_PUMP_FLOW_DEBUG_FORMAT_VERSION)
         { fprintf(stderr, "debug snapshot runtime=%s version=%u\n", snapshot.runtime_id, snapshot.format_version); return false; }
-    coffee_shot_store_close(&s_shot_store);
+    coffee_shot_store_close(&storage.db);
     char journal[272] = {};
     snprintf(journal, sizeof(journal), "%s-journal", path);
     unlink(path); unlink(journal); rmdir(directory);

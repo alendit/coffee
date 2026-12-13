@@ -230,7 +230,7 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
         helper_signature = (
             "coffee_usb_ota_poc_lookup_t load_usb_ota_poc_state_and_diagnostics(")
         helper_start = source.index(helper_signature)
-        initialize_start = source.index("bool initialize_storage(bool startup_attempt)")
+        initialize_start = source.index("bool initialize_storage(")
         helper = source[helper_start:initialize_start]
         initialize_end = source.index("void shot_store_failed(", initialize_start)
         initialize = source[initialize_start:initialize_end]
@@ -307,13 +307,9 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
 
     def test_source_preflight_rejects_scratch_added_to_storage_task_loop(self):
         source = read_native_source("data_plane.cpp")
-        loop_signature = (
-            "void storage_task_loop(bool mounted, uint64_t retry_at,\n"
-            "                       uint64_t flush_deadline) {\n"
-            "    for (;;) {")
-        loop_with_scratch = loop_signature.replace(
-            "    for (;;) {", "    coffee_capture_record_t record = {};\n    for (;;) {")
-        broken_source = source.replace(loop_signature, loop_with_scratch, 1)
+        loop = source.index("void storage_task_loop(")
+        start = source.index("for (;;) {", loop)
+        broken_source = source[:start] + "coffee_capture_record_t record = {};\n" + source[start:]
         self.assertNotEqual(source, broken_source)
 
         with self.assertRaisesRegex(

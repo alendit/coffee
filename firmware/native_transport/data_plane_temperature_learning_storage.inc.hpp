@@ -1,19 +1,20 @@
 
 
 static bool temperature_fit_candidate_from_pages(
-    const coffee_shot_start_t &identity, uint32_t delay_ms,
+    ShotStorage &storage, const coffee_shot_start_t &identity, uint32_t delay_ms,
     coffee_temperature_model_fit_t *fit) {
-    if (fit == nullptr || s_shot_query_result == nullptr) return false;
+    if (fit == nullptr) return false;
+    auto &workspace = storage.query.temperature_fit.workspace;
     memset(fit, 0, sizeof(*fit));
-    coffee_temperature_model_fit_reset(&s_temperature_model_fit_workspace,
+    coffee_temperature_model_fit_reset(&workspace,
         delay_ms, identity.requested_monotonic_us);
     uint32_t offset = 0;
     bool done = false;
     while (!done) {
         coffee_shot_sample_page_t *page =
-            &s_shot_query_result->temperature_fit.sample_page;
+            &storage.query.temperature_fit.sample_page;
         const int rc = coffee_shot_store_recording_sample_page(
-            &s_shot_store, identity.id, offset, 16U, page);
+            &storage.db, identity.id, offset, 16U, page);
         if (rc != SQLITE_OK || !page->thermal_page_available) {
             fit->reason = COFFEE_THERMAL_FIT_MISSING_INPUT;
             return false;
@@ -26,24 +27,22 @@ static bool temperature_fit_candidate_from_pages(
                 break;
             }
             coffee_temperature_model_fit_observe(
-                &s_temperature_model_fit_workspace, record.at_us,
+                &workspace, record.at_us,
                 &record.sample);
         }
         offset += page->thermal_count;
         if (page->thermal_eof || page->thermal_count == 0) done = true;
     }
-    const bool fitted = coffee_temperature_model_fit_finish(
-        &s_temperature_model_fit_workspace, fit);
-    return fitted;
+    return coffee_temperature_model_fit_finish(&workspace, fit);
 }
 
 static void __attribute__((noinline)) temperature_fit_after_close(
-    const coffee_shot_event_t &event) {
+    ShotStorage &storage, const coffee_shot_event_t &event) {
     portENTER_CRITICAL(&s_lock);
     const bool reset_unresolved = s_temperature_learning_reset_unresolved;
     portEXIT_CRITICAL(&s_lock);
     if (reset_unresolved) return;
-    auto &scratch = s_shot_query_result->temperature_fit;
+    auto &scratch = storage.query.temperature_fit;
     memset(&scratch, 0, sizeof(scratch));
     auto &fit = scratch.fit;
     auto &learned = scratch.learned;
@@ -53,10 +52,10 @@ static void __attribute__((noinline)) temperature_fit_after_close(
     coffee_text_copy(fit.recipe_id, sizeof(fit.recipe_id),
         event.start.recipe_id);
     fit.recipe_revision = event.start.recipe_revision;
-    if (coffee_shot_store_temperature_learning_load(&s_shot_store,
+    if (coffee_shot_store_temperature_learning_load(&storage.db,
             &prior) != SQLITE_OK) {
         fit.reason = COFFEE_THERMAL_FIT_STORAGE_ERROR;
-    } else if (coffee_shot_store_shot_detail(&s_shot_store, event.start.id,
+    } else if (coffee_shot_store_shot_detail(&storage.db, event.start.id,
             &detail) != SQLITE_OK) {
         fit.reason = COFFEE_THERMAL_FIT_MISSING_INPUT;
     } else if (detail.status == COFFEE_SHOT_INTERRUPTED) {
@@ -77,7 +76,7 @@ static void __attribute__((noinline)) temperature_fit_after_close(
         uint32_t best_observed_delay_index = 0;
         for (uint32_t delay_ms = 0; delay_ms <= 30000U; delay_ms += 1000U) {
             auto &candidate = scratch.candidate;
-            const bool candidate_ok = temperature_fit_candidate_from_pages(
+            const bool candidate_ok = temperature_fit_candidate_from_pages(storage,
                 event.start, delay_ms, &candidate);
             if (candidate.sample_count > best_observed_samples) {
                 best_observed_samples = candidate.sample_count;
@@ -113,7 +112,7 @@ static void __attribute__((noinline)) temperature_fit_after_close(
                 auto &gain_only = scratch.candidate;
                 const uint32_t prior_delay = prior.thermal_model_available ?
                     prior.heater_delay_ms : COFFEE_THERMAL_MODEL_SEED_DELAY_MS;
-                if (temperature_fit_candidate_from_pages(event.start,
+                if (temperature_fit_candidate_from_pages(storage, event.start,
                         prior_delay, &gain_only)) {
                     fit = gain_only;
                     fit.reason = COFFEE_THERMAL_FIT_DELAY_UNIDENTIFIABLE;
@@ -146,12 +145,12 @@ static void __attribute__((noinline)) temperature_fit_after_close(
     coffee_text_copy(fit.recipe_id, sizeof(fit.recipe_id), event.start.recipe_id);
     fit.recipe_revision = event.start.recipe_revision;
     const int rc = coffee_shot_store_temperature_model_fit_apply(
-        &s_shot_store, &fit, &learned);
+        &storage.db, &fit, &learned);
     if (rc == SQLITE_OK) {
         set_temperature_learning_status(&learned, true, nullptr);
     } else {
         set_temperature_learning_status(nullptr, s_temperature_learning_loaded,
-            s_shot_store.error[0] != '\0' ? s_shot_store.error :
+            storage.db.error[0] != '\0' ? storage.db.error :
                 "thermal response fit state could not be written");
     }
 }

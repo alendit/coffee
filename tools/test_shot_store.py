@@ -705,21 +705,13 @@ int main() {
                 history_close_start:history_close_end] + \
                 data_plane_source[fit_start:fit_temperature_end] + \
                 data_plane_source[history_revision_start:process_end]
-            fit_types = '#include "pump_flow_debug.h"\n' + data_plane_source[
-                data_plane_source.index("union ShotQueryResult {"):
-                data_plane_source.index("\nQueueHandle_t s_telemetry_queue")]
+            fit_types = '#include "shot_storage.hpp"\n'
             fit_support = r'''
 #include "coffee_text.h"
-#include "data_plane.h"
-static coffee_shot_store_t s_shot_store = {};
-static ShotQueryResult s_fit_query = {};
-static ShotQueryResult *s_shot_query_result = nullptr;
-static coffee_temperature_model_fit_workspace_t
-    s_temperature_model_fit_workspace = {};
+static ShotStorage storage = {};
 static bool s_temperature_learning_reset_unresolved = false;
 static bool s_temperature_learning_loaded = false;
 static coffee_temperature_learning_state_t s_temperature_learning_state = {};
-static bool s_shot_store_ready = true;
 static uint32_t s_shot_admission_dropped = 0;
 static coffee_data_plane_status_t s_status = {};
 static coffee_machine_snapshot_t s_snapshot = {};
@@ -734,11 +726,11 @@ static bool shot_loss_matches_event(const coffee_shot_loss_t &,
                                     const coffee_shot_event_t &) {
     return false;
 }
-static bool process_shot_loss_snapshot(const coffee_shot_loss_t &) {
+static bool process_shot_loss_snapshot(ShotStorage &, const coffee_shot_loss_t &) {
     return false;
 }
 void coffee_data_plane_control_owner_wake_ui() { ++s_test_history_wakes; }
-static void shot_store_failed(const coffee_shot_event_t &, int) {}
+static void shot_store_failed(ShotStorage &, const coffee_shot_event_t &, int) {}
 static void set_temperature_learning_status(
     const coffee_temperature_learning_state_t *state, bool loaded,
     const char *error) {
@@ -753,11 +745,10 @@ int coffee_data_plane_process_shot_event(
         coffee_temperature_learning_state_t *state) {
     if (store == nullptr || event == nullptr || state == nullptr) return -1;
     const uint32_t revision_before = s_status.shot_history_revision;
-    s_shot_store = *store;
-    s_shot_query_result = &s_fit_query;
+    storage.db = *store;
     s_temperature_learning_state = *state;
     coffee_shot_event_t queued = *event;
-    const bool processed = process_shot_store_event(queued);
+    const bool processed = process_shot_store_event(storage, queued);
     if (strcmp(event->start.id, "e2e-shot-1") == 0) {
         if (event->type == COFFEE_SHOT_EVENT_SAMPLE ||
             (event->type == COFFEE_SHOT_EVENT_TERMINAL &&
@@ -778,7 +769,7 @@ int coffee_data_plane_process_shot_event(
             s_test_e2e_tail_revision_seen = true;
         }
     }
-    *store = s_shot_store;
+    *store = storage.db;
     *state = s_temperature_learning_state;
     return processed ? 1 : 0;
 }

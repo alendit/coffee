@@ -1,7 +1,13 @@
 
 
-bool initialize_shot_store(bool startup_attempt) {
-    if (s_shot_store_ready) return true;
+bool initialize_shot_store(ShotStorage &storage, bool startup_attempt) {
+    if (storage.db.ready) return true;
+    const auto unavailable = [&](const char *error) {
+        set_shot_store_health(2, error);
+        set_stop_learning_status(nullptr, false, error);
+        set_temperature_learning_status(nullptr, false, error);
+        storage.retry_at_us = now_us() + 5000000ULL;
+    };
     if (startup_attempt) {
         coffee_startup_diagnostics_checkpoint(
             "sqlite_directory_enter", "storage", "enter", nullptr);
@@ -13,11 +19,7 @@ bool initialize_shot_store(bool startup_attempt) {
             coffee_text_append(&output_text, "database directory: errno ");
             coffee_text_signed(&output_text, errno);
         }
-        s_shot_store_ready = false;
-        set_shot_store_health(2, error);
-        set_stop_learning_status(nullptr, false, error);
-        set_temperature_learning_status(nullptr, false, error);
-        s_shot_store_retry_at_us = now_us() + 5000000ULL;
+        unavailable(error);
         if (startup_attempt) {
             coffee_startup_diagnostics_checkpoint(
                 "sqlite_directory_returned", "storage", "degraded", error);
@@ -28,81 +30,69 @@ bool initialize_shot_store(bool startup_attempt) {
         coffee_startup_diagnostics_checkpoint(
             "sqlite_open_migration_enter", "storage", "enter", nullptr);
     }
-    int rc = coffee_shot_store_open(&s_shot_store, kShotDatabasePath);
+    int rc = coffee_shot_store_open(&storage.db, kShotDatabasePath);
     if (startup_attempt) {
         coffee_startup_diagnostics_checkpoint(
             "sqlite_open_migration_returned", "storage",
             rc == SQLITE_OK ? "ok" : "degraded",
-            rc == SQLITE_OK ? nullptr : s_shot_store.error);
+            rc == SQLITE_OK ? nullptr : storage.db.error);
     }
     if (rc != SQLITE_OK) {
-        s_shot_store_ready = false;
-        const char *open_error = s_shot_store.error[0] == '\0' ?
-            "SQLite database open failed" : s_shot_store.error;
-        set_shot_store_health(2, open_error);
-        set_stop_learning_status(nullptr, false, open_error);
-        set_temperature_learning_status(nullptr, false, open_error);
-        s_shot_store_retry_at_us = now_us() + 5000000ULL;
+        const char *open_error = storage.db.error[0] == '\0' ?
+            "SQLite database open failed" : storage.db.error;
+        unavailable(open_error);
         return false;
     }
-    // These loads run sequentially. End each snapshot's lifetime after it is
-    // published so their stack storage can be reused.
+    // Each load publishes its value before the next reuses the query slot.
     {
-        coffee_shot_recipe_t selected = {};
+        auto &selected = storage.query.selection;
         if (startup_attempt) {
             coffee_startup_diagnostics_checkpoint(
                 "sqlite_selected_recipe_enter", "storage", "enter", nullptr);
         }
-        rc = coffee_shot_store_selected_recipe(&s_shot_store, &selected);
-        if (rc == SQLITE_OK) rc = coffee_shot_store_recipe_program(
-            &s_shot_store, &selected, &s_storage_recipe_program);
+        rc = storage.read_selection();
         if (rc != SQLITE_OK) {
             {
-                coffee_text_t output_text = coffee_text_begin(s_shot_store.error, sizeof(s_shot_store.error));
+                coffee_text_t output_text = coffee_text_begin(storage.db.error, sizeof(storage.db.error));
                 coffee_text_append(&output_text, "selected recipe read failed (");
                 coffee_text_signed(&output_text, rc);
                 coffee_text_append(&output_text, ")");
             }
-            coffee_shot_store_close(&s_shot_store);
-            s_shot_store_ready = false;
-            set_shot_store_health(2, s_shot_store.error);
-            set_stop_learning_status(nullptr, false, s_shot_store.error);
-            set_temperature_learning_status(nullptr, false, s_shot_store.error);
-            s_shot_store_retry_at_us = now_us() + 5000000ULL;
+            coffee_shot_store_close(&storage.db);
+            unavailable(storage.db.error);
             if (startup_attempt) {
                 coffee_startup_diagnostics_checkpoint(
                     "sqlite_selected_recipe_returned", "storage", "degraded",
-                    s_shot_store.error);
+                    storage.db.error);
             }
             return false;
         }
         // Publish shot control inputs before loading optional learned corrections.
-        publish_selected_recipe(selected, s_storage_recipe_program);
+        publish_selected_recipe(selected.recipe, selected.program);
     }
     {
-        coffee_stop_learning_state_t stop_learning = {};
+        auto &stop_learning = storage.query.stop_learning;
         const int learning_rc = coffee_shot_store_stop_learning_load(
-            &s_shot_store, &stop_learning);
+            &storage.db, &stop_learning);
         set_stop_learning_status(learning_rc == SQLITE_OK ? &stop_learning : nullptr,
             learning_rc == SQLITE_OK,
             learning_rc == SQLITE_OK ? nullptr :
-                (s_shot_store.error[0] != '\0' ? s_shot_store.error :
+                (storage.db.error[0] != '\0' ? storage.db.error :
                  "stop learning state could not be loaded"));
     }
     {
-        coffee_temperature_learning_state_t temperature_learning = {};
+        auto &temperature_learning = storage.query.temperature_learning;
         const int temperature_learning_rc =
             coffee_shot_store_temperature_learning_load(
-                &s_shot_store, &temperature_learning);
+                &storage.db, &temperature_learning);
         set_temperature_learning_status(
             temperature_learning_rc == SQLITE_OK ? &temperature_learning : nullptr,
             temperature_learning_rc == SQLITE_OK,
             temperature_learning_rc == SQLITE_OK ? nullptr :
-                (s_shot_store.error[0] != '\0' ? s_shot_store.error :
+                (storage.db.error[0] != '\0' ? storage.db.error :
                  "temperature learning state could not be loaded"));
     }
-    s_shot_store_ready = true;
-    s_shot_store_retry_at_us = 0;
+    storage.retry_at_us = 0;
     set_shot_store_health(1, nullptr);
     if (startup_attempt) {
         coffee_startup_diagnostics_checkpoint(
@@ -124,7 +114,7 @@ coffee_usb_ota_poc_lookup_t load_usb_ota_poc_state_and_diagnostics() {
     return poc_lookup;
 }
 
-bool initialize_storage(bool startup_attempt) {
+bool initialize_storage(ShotStorage &storage, bool startup_attempt) {
     if (startup_attempt) {
         coffee_startup_diagnostics_checkpoint(
             "storage_mount_enter", "storage", "enter", nullptr);
@@ -174,6 +164,6 @@ bool initialize_storage(bool startup_attempt) {
     if (!log_open) {
         status_error("cannot open capture log");
     }
-    initialize_shot_store(startup_attempt);
+    initialize_shot_store(storage, startup_attempt);
     return true;
 }

@@ -279,6 +279,7 @@ void vQueueDelete(QueueHandle_t q) {
 }
 ''' + constants + "\n" + types + r'''
 #include "data_plane_telemetry_state.inc.hpp"
+#include "shot_storage.hpp"
 #include "data_plane_startup.inc.hpp"
 int main() {
     const char *stages[] = {
@@ -311,6 +312,9 @@ int main() {
                std::isnan(startup.telemetry->sensor_c));
         assert(startup.brew->flow_model_revision_seen == UINT32_MAX &&
                startup.brew->flow_debug_slot_index == -1);
+        assert(allocations.at(startup.shots) == sizeof(ShotStorage));
+        assert(allocations.at(startup.shots->json) == kShotJobJsonBytes);
+        assert(!startup.shots->db.ready && !startup.shots->db.connection);
         assert(allocations.count(startup.brew) && allocations.count(startup.telemetry));
         assert(live_queues == 5);
     }

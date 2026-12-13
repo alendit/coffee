@@ -54,8 +54,7 @@ FUNCTION_MATCHERS = {
     "storage_task": lambda name: name.endswith("storage_task(void*)"),
     "storage_task_loop": lambda name: "storage_task_loop" in name,
     "initialize_storage": lambda name: "initialize_storage(" in name,
-    "initialize_storage_part": lambda name: name.endswith(
-        "initialize_storageEb$part$0"),
+    "initialize_storage_part": lambda name: _is_initialize_storage_part_symbol(name),
     "load_usb_ota_poc_state_and_diagnostics": lambda name:
         name.endswith("load_usb_ota_poc_state_and_diagnostics()"),
     "initialize_shot_store": lambda name: "initialize_shot_store" in name,
@@ -103,21 +102,16 @@ FUNCTION_MATCHERS = {
         "temperature_fit_after_close(" in name,
     "temperature_fit_candidate_from_pages": lambda name:
         "temperature_fit_candidate_from_pages(" in name,
-    "process_shot_loss_latch": lambda name: name.endswith(
-        "process_shot_loss_latch()"),
+    "process_shot_loss_latch": lambda name: "process_shot_loss_latch(" in name,
     "process_shot_loss_snapshot": lambda name:
         "process_shot_loss_snapshot(" in name,
     "process_shot_request": lambda name: "process_shot_request(" in name,
     "storage_task_capture_batch": lambda name: name.endswith(
         "storage_task_capture_batch(bool)"),
-    "storage_task_shot_batch": lambda name: name.endswith(
-        "storage_task_shot_batch(bool)"),
-    "storage_task_shot_event_batch": lambda name: name.endswith(
-        "storage_task_shot_event_batch(bool)"),
-    "storage_task_shot_loss_batch": lambda name: name.endswith(
-        "storage_task_shot_loss_batch(bool)"),
-    "storage_task_shot_query_batch": lambda name: name.endswith(
-        "storage_task_shot_query_batch(bool)"),
+    "storage_task_shot_batch": lambda name: "storage_task_shot_batch(" in name,
+    "storage_task_shot_event_batch": lambda name: "storage_task_shot_event_batch(" in name,
+    "storage_task_shot_loss_batch": lambda name: "storage_task_shot_loss_batch(" in name,
+    "storage_task_shot_query_batch": lambda name: "storage_task_shot_query_batch(" in name,
     "storage_task_log_batch": lambda name: name.endswith(
         "storage_task_log_batch(bool)"),
     "storage_task_resource_history_batch": lambda name:
@@ -667,7 +661,7 @@ def _select_optional_symbol(symbols, predicate):
 
 
 def _is_initialize_storage_part_symbol(name):
-    return name.endswith("initialize_storageEb$part$0")
+    return "initialize_storage" in name and name.endswith("$part$0")
 
 
 def _initializer_call_edges(part_present):
@@ -1198,22 +1192,13 @@ def _check_source_invariants(source, shot_store_source,
     if "coffee_shot_event_t" in shot_batch_source or \
             "coffee_shot_request_t" in shot_batch_source:
         raise RuntimeError("shot event and query scratch must stay in separate helpers")
-    request_start = source.index("void process_shot_request(")
-    request_end = source.index("\nvoid complete_log_request(", request_start)
-    request_source = source[request_start:request_end]
-    if "coffee_shot_recipe_t *selected = &s_shot_query_result->recipe;" \
-            not in request_source:
-        raise RuntimeError("archive query must reuse the storage-owned recipe result")
-    if "coffee_stop_learning_state_t stop_learning_result = {};" in request_source or \
-            "coffee_temperature_learning_state_t temperature_learning_result = {};" in request_source or \
-            "s_shot_query_result->stop_learning" not in request_source or \
-            "s_shot_query_result->temperature_learning" not in request_source:
-        raise RuntimeError("large shot-learning results must reuse the storage-owned PSRAM result")
+    # The compiled query frame budget guards stack use. The worker startup
+    # witness checks the PSRAM allocation shared by queries and close fitting.
     loop_start = source.index("void storage_task_loop(")
     loop_end = source.index("\nvoid storage_task(", loop_start)
     loop_source = source[loop_start:loop_end]
     queue_order = ("storage_task_capture_batch(mounted)",
-                   "storage_task_shot_batch(mounted)",
+                   "storage_task_shot_batch(storage, mounted)",
                    "storage_task_log_batch(mounted)",
                    "storage_task_resource_history_batch(mounted)",
                    "xQueueReceive(s_ota_queue, &s_storage_ota_command, 0)")
@@ -1259,7 +1244,7 @@ def _check_source_invariants(source, shot_store_source,
             "coffee_usb_ota_poc_nvs_diagnostics_read(&poc_diagnostics)" not in helper_source:
         raise RuntimeError("POC NVS snapshot helper must load authority and diagnostics")
     initialize_source = _source_function_body(
-        source, "bool initialize_storage(bool startup_attempt)")
+        source, "bool initialize_storage(")
     helper_call = "load_usb_ota_poc_state_and_diagnostics()"
     if helper_call not in initialize_source or \
             "coffee_usb_ota_poc_record_t poc_record" in initialize_source or \

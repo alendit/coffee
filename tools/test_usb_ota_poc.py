@@ -139,12 +139,12 @@ class UsbOtaPocTests(unittest.TestCase):
         helper_start = native.index(
             "coffee_usb_ota_poc_lookup_t load_usb_ota_poc_state_and_diagnostics(")
         helper = native[helper_start:
-            native.index("bool initialize_storage(bool startup_attempt)", helper_start)]
+            native.index("bool initialize_storage(", helper_start)]
         self.assertLess(helper.index("coffee_usb_ota_poc_nvs_load"),
                         helper.index("coffee_usb_ota_poc_nvs_diagnostics_read"))
         self.assertLess(helper.index("coffee_usb_ota_poc_nvs_diagnostics_read"),
                         helper.index("publish_usb_ota_poc_diagnostics"))
-        initialize_start = native.index("bool initialize_storage(bool startup_attempt)")
+        initialize_start = native.index("bool initialize_storage(")
         initialize = native[initialize_start:
             native.index("void shot_store_failed(", initialize_start)]
         self.assertIn("load_usb_ota_poc_state_and_diagnostics()", initialize)
@@ -478,14 +478,14 @@ class UsbOtaPocTests(unittest.TestCase):
         self.assertNotIn("nvs_", copy_loop)
 
         initialize = native[
-            native.index("bool initialize_storage(bool startup_attempt)"):
+            native.index("bool initialize_storage("):
             native.index("void shot_store_failed(")]
         self.assertLess(initialize.index("load_usb_ota_poc_state_and_diagnostics()"),
                         initialize.index("load_ota_record();"))
         self.assertIn("coffee_usb_ota_poc_nvs_load(&poc_record)",
                       native[native.index(
                           "coffee_usb_ota_poc_lookup_t load_usb_ota_poc_state_and_diagnostics("):
-                          native.index("bool initialize_storage(bool startup_attempt)")])
+                          native.index("bool initialize_storage(")])
         self.assertIn("if (poc_lookup == COFFEE_USB_OTA_POC_LOOKUP_ABSENT)",
                       initialize)
         confirm_start = native.index(

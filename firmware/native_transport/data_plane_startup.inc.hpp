@@ -33,8 +33,7 @@ struct WorkerStartup {
     StartupQueue captures, events, jobs;
     QueueHandle_t logs = nullptr;
     QueueHandle_t ota = nullptr;
-    ShotQueryResult *queries = nullptr;
-    char *json = nullptr;
+    ShotStorage *shots = nullptr;
     BrewPumpDecisionScratch *brew = nullptr;
     TelemetryState *telemetry = nullptr;
 
@@ -57,8 +56,10 @@ struct WorkerStartup {
         jobs.discard();
         if (logs) vQueueDelete(logs);
         if (ota) vQueueDelete(ota);
-        if (queries) heap_caps_free(queries);
-        if (json) heap_caps_free(json);
+        if (shots) {
+            if (shots->json) heap_caps_free(shots->json);
+            heap_caps_free(shots);
+        }
     }
 
     bool prepare() {
@@ -79,16 +80,17 @@ struct WorkerStartup {
         coffee_startup_diagnostics_checkpoint(
             "shot_query_buffers_enter", "main", "enter", nullptr);
         before = internal_heap_sample();
-        queries = static_cast<ShotQueryResult *>(heap_caps_calloc(
-            1, sizeof(ShotQueryResult), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-        json = static_cast<char *>(heap_caps_malloc(
+        void *storage = heap_caps_malloc(sizeof(ShotStorage), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!storage) return failure("shot query PSRAM buffers", before);
+        shots = new (storage) ShotStorage{};
+        shots->json = static_cast<char *>(heap_caps_malloc(
             kShotJobJsonBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-        if (!queries || !json) return failure("shot query PSRAM buffers", before);
+        if (!shots->json) return failure("shot query PSRAM buffers", before);
         coffee_startup_diagnostics_checkpoint(
             "shot_query_buffers_ready", "main", "ok", nullptr);
         before = internal_heap_sample();
-        void *storage = heap_caps_malloc(sizeof(BrewPumpDecisionScratch),
-                                          MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        storage = heap_caps_malloc(sizeof(BrewPumpDecisionScratch),
+                                   MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         if (!storage) return failure("brew pump decision scratch PSRAM", before);
         brew = new (storage) BrewPumpDecisionScratch{};
         before = internal_heap_sample();

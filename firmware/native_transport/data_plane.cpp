@@ -12,6 +12,7 @@
 #include "shot_recorder.h"
 #include "sensor_ingress.hpp"
 #include "shot_recipes.hpp"
+#include "shot_storage.hpp"
 #include "shot_sounds.h"
 #include "shot_json.h"
 #include "resource_history.h"
@@ -238,43 +239,12 @@ struct TelemetryInput {
     } value;
 };
 
-union ShotQueryResult {
-    coffee_shot_review_t review;
-    coffee_shot_recipe_t recipe;
-    coffee_shot_recipe_page_t recipe_page;
-    coffee_shot_record_t shot;
-    coffee_shot_page_t shot_page;
-    coffee_shot_statistics_page_t shot_statistics_page;
-    coffee_shot_sample_page_t sample_page;
-    coffee_shot_scale_page_t scale_page;
-    coffee_shot_pressure_page_t pressure_page;
-    coffee_pump_flow_debug_page_t flow_debug_page;
-    coffee_stop_learning_state_t stop_learning;
-    coffee_temperature_learning_state_t temperature_learning;
-    // Close fitting and queries run serially on the storage owner. Keep the
-    // fit's values beside its page in this existing PSRAM scratch allocation,
-    // rather than retaining them on the stack across nested SQLite calls.
-    struct {
-        coffee_shot_sample_page_t sample_page;
-        coffee_temperature_model_fit_t fit;
-        coffee_temperature_model_fit_t best;
-        coffee_temperature_model_fit_t candidate;
-        coffee_temperature_learning_state_t learned;
-        coffee_temperature_learning_state_t prior;
-        coffee_shot_record_t detail;
-    } temperature_fit;
-};
-
 QueueHandle_t s_telemetry_queue = nullptr;
 SensorIngress s_scale_input, s_pressure_input;
 uint32_t s_telemetry_dropped = 0;
 uint32_t s_telemetry_high_water = 0;
 QueueHandle_t s_shot_event_queue = nullptr;
 QueueHandle_t s_shot_job_queue = nullptr;
-ShotQueryResult *s_shot_query_result = nullptr;
-char *s_shot_job_json = nullptr;
-coffee_temperature_model_fit_workspace_t s_temperature_model_fit_workspace = {};
-coffee_shot_store_t s_shot_store = {};
 coffee_stop_learning_state_t s_stop_learning_state = {};
 bool s_stop_learning_loaded = false;
 bool s_stop_learning_pending = false;
@@ -289,7 +259,6 @@ char s_temperature_learning_error[COFFEE_SHOT_ERROR_BYTES] = {};
 uint32_t s_temperature_learning_reset_epoch = 1;
 char s_stop_learning_error[COFFEE_SHOT_ERROR_BYTES] = {};
 ShotRecipes s_recipes;
-coffee_profile_program_t s_storage_recipe_program = {};
 coffee_brew_pump_decision_status_t s_profile_decision = {};
 uint64_t s_stage_shot_start_us = 0;
 uint32_t s_stage_start_ms[COFFEE_RECIPE_PROFILE_STAGES] = {};
@@ -317,8 +286,6 @@ coffee_pump_link_status_t s_pump_link_status = {};
 coffee_pressure_status_t s_pressure_status = {};
 bool s_pump_startup_telemetry_safe = false;
 bool s_pump_strength_initialized = false;
-bool s_shot_store_ready = false;
-uint64_t s_shot_store_retry_at_us = 0;
 uint32_t s_shot_event_queue_high_water = 0;
 uint32_t s_shot_events_dropped = 0;
 uint32_t s_shot_admission_dropped = 0;
@@ -771,8 +738,6 @@ extern "C" bool coffee_data_plane_start(void) {
         "startup_queues_enter", "main", "enter", nullptr);
     WorkerStartup startup;
     if (!startup.prepare()) return false;
-    s_shot_query_result = startup.queries;
-    s_shot_job_json = startup.json;
     s_shot_event_queue = startup.events.handle;
     s_shot_job_queue = startup.jobs.handle;
     s_log_queue = startup.logs;
@@ -827,11 +792,9 @@ extern "C" bool coffee_data_plane_start(void) {
     coffee_startup_diagnostics_checkpoint(
         "storage_task_create_enter", "main", "enter", nullptr);
     auto before = internal_heap_sample();
-    if (xTaskCreate(storage_task, "coffee_storage", kStorageTaskStackBytes, nullptr,
+    if (xTaskCreate(storage_task, "coffee_storage", kStorageTaskStackBytes, startup.shots,
                     tskIDLE_PRIORITY + 1, &s_storage_task) != pdPASS) {
         delete_resource_history_queues();
-        s_shot_query_result = nullptr;
-        s_shot_job_json = nullptr;
         s_shot_event_queue = s_shot_job_queue = nullptr;
         s_log_queue = s_ota_queue = nullptr;
         return task_failed("storage task", before);

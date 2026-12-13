@@ -18,23 +18,22 @@ uint8_t storage_task_capture_batch(bool mounted) {
 
 // Keep serialized event, loss and query scratch in separate stack frames.
 __attribute__((noinline))
-uint8_t storage_task_shot_event_batch(bool mounted) {
+uint8_t storage_task_shot_event_batch(ShotStorage &storage, bool mounted) {
     uint8_t result = 0;
-    for (unsigned i = 0; i < 4 && mounted && s_shot_store_ready; ++i) {
+    for (unsigned i = 0; i < 4 && mounted && storage.db.ready; ++i) {
         coffee_shot_event_t event = {};
         if (s_shot_event_queue == nullptr ||
             xQueueReceive(s_shot_event_queue, &event, 0) != pdTRUE) break;
         result |= kStorageWorkHadRecord | kStorageWorkDidOperation;
         storage_set_operation("shot-record");
-        process_shot_store_event(event);
-        if (!s_shot_store_ready) break;
+        process_shot_store_event(storage, event);
     }
     return result;
 }
 
 __attribute__((noinline))
-bool storage_task_shot_loss_batch(bool mounted) {
-    if (mounted && s_shot_store_ready && process_shot_loss_latch()) {
+bool storage_task_shot_loss_batch(ShotStorage &storage, bool mounted) {
+    if (mounted && storage.db.ready && process_shot_loss_latch(storage)) {
         storage_set_operation("shot-loss-recovery");
         return true;
     }
@@ -42,8 +41,8 @@ bool storage_task_shot_loss_batch(bool mounted) {
 }
 
 __attribute__((noinline))
-bool storage_task_shot_query_batch(bool mounted) {
-    if (!mounted || !s_shot_store_ready || s_shot_job_queue == nullptr) {
+bool storage_task_shot_query_batch(ShotStorage &storage, bool mounted) {
+    if (!mounted || !storage.db.ready || s_shot_job_queue == nullptr) {
         return false;
     }
     coffee_shot_request_t shot_request = {};
@@ -51,19 +50,19 @@ bool storage_task_shot_query_batch(bool mounted) {
         return false;
     }
     storage_set_operation("shot-query");
-    process_shot_request(shot_request);
+    process_shot_request(storage, shot_request);
     if (shot_request.recipe.profile != nullptr)
         heap_caps_free(const_cast<coffee_profile_write_t *>(shot_request.recipe.profile));
     return true;
 }
 
 __attribute__((noinline))
-uint8_t storage_task_shot_batch(bool mounted) {
-    uint8_t result = storage_task_shot_event_batch(mounted);
-    if (storage_task_shot_loss_batch(mounted)) {
+uint8_t storage_task_shot_batch(ShotStorage &storage, bool mounted) {
+    uint8_t result = storage_task_shot_event_batch(storage, mounted);
+    if (storage_task_shot_loss_batch(storage, mounted)) {
         result |= kStorageWorkDidOperation;
     }
-    if (storage_task_shot_query_batch(mounted)) {
+    if (storage_task_shot_query_batch(storage, mounted)) {
         result |= kStorageWorkHadRecord | kStorageWorkDidOperation;
     }
     return result;
@@ -151,49 +150,36 @@ static bool storage_optional_work_deferred(void) {
 
 // Keep steady-state queue scratch out of the loop and its OTA confirmation path.
 __attribute__((noinline))
-void storage_task_loop(bool mounted, uint64_t retry_at,
+void storage_task_loop(ShotStorage &storage, bool mounted, uint64_t retry_at,
                        uint64_t flush_deadline) {
     for (;;) {
         uint8_t work = (!mounted || !storage_optional_work_deferred()) ?
             storage_task_capture_batch(mounted) : 0U;
-        bool had_record = (work & kStorageWorkHadRecord) != 0;
-        bool did_storage_operation =
-            (work & kStorageWorkDidOperation) != 0;
-        work = storage_task_shot_batch(mounted);
-        had_record = had_record ||
-            (work & kStorageWorkHadRecord) != 0;
-        did_storage_operation = did_storage_operation ||
-            (work & kStorageWorkDidOperation) != 0;
+        work |= storage_task_shot_batch(storage, mounted);
+        const bool had_record = (work & kStorageWorkHadRecord) != 0;
+        bool did_storage_operation = (work & kStorageWorkDidOperation) != 0;
         coffee_pump_flow_debug_slot_t *flow_debug_slots =
             __atomic_load_n(&s_pump_flow_debug_slots, __ATOMIC_ACQUIRE);
         if (mounted && !storage_optional_work_deferred() &&
-            s_shot_store_ready && s_shot_store.ready &&
+            storage.db.ready &&
             flow_debug_slots != nullptr) {
             const int8_t ready_slot =
                 flow_debug_storage_ready_slot(flow_debug_slots);
             if (ready_slot >= 0) {
                 storage_set_operation("flow-debug-store");
                 const int rc = coffee_shot_store_flow_debug_write(
-                    &s_shot_store,
+                    &storage.db,
                     &flow_debug_slots[static_cast<uint8_t>(ready_slot)]);
-                if (rc == SQLITE_OK) {
+                if (rc != SQLITE_BUSY) {
                     portENTER_CRITICAL(&s_lock);
-                    flow_debug_slots[
-                        static_cast<uint8_t>(ready_slot)].state =
-                            COFFEE_PUMP_FLOW_DEBUG_SLOT_FREE;
-                    s_pump_flow_debug_error[0] = '\0';
-                    portEXIT_CRITICAL(&s_lock);
-                    did_storage_operation = true;
-                } else if (rc != SQLITE_BUSY) {
-                    portENTER_CRITICAL(&s_lock);
-                    if (s_pump_flow_debug_storage_errors != UINT32_MAX)
-                        ++s_pump_flow_debug_storage_errors;
-                    coffee_text_copy(s_pump_flow_debug_error,
-                        sizeof(s_pump_flow_debug_error),
-                        "flow debug store failed");
-                    flow_debug_slots[
-                        static_cast<uint8_t>(ready_slot)].state =
-                            COFFEE_PUMP_FLOW_DEBUG_SLOT_FREE;
+                    flow_debug_slots[ready_slot].state = COFFEE_PUMP_FLOW_DEBUG_SLOT_FREE;
+                    if (rc == SQLITE_OK) s_pump_flow_debug_error[0] = '\0';
+                    else {
+                        if (s_pump_flow_debug_storage_errors != UINT32_MAX)
+                            ++s_pump_flow_debug_storage_errors;
+                        coffee_text_copy(s_pump_flow_debug_error, sizeof(s_pump_flow_debug_error),
+                                         "flow debug store failed");
+                    }
                     portEXIT_CRITICAL(&s_lock);
                     did_storage_operation = true;
                 }
@@ -222,50 +208,34 @@ void storage_task_loop(bool mounted, uint64_t retry_at,
         }
         if (!mounted && now >= retry_at) {
             storage_set_operation("storage-mount");
-            mounted = initialize_storage(false);
+            mounted = initialize_storage(storage, false);
             storage_sample_stack();
             storage_set_operation(mounted ? "idle" : "storage-degraded");
             retry_at = now_us() + 5000000ULL;
             did_storage_operation = true;
         }
-        if (mounted && !s_shot_store_ready &&
-            now >= s_shot_store_retry_at_us) {
+        if (mounted && !storage.db.ready &&
+            now >= storage.retry_at_us) {
             storage_set_operation("shot-database-open");
-            initialize_shot_store(false);
+            initialize_shot_store(storage, false);
             did_storage_operation = true;
         }
         if (did_storage_operation) {
             storage_sample_stack();
             storage_set_operation("idle");
         }
-        uint32_t depth = 0, high_water = 0, dropped = 0;
-        coffee_uart_storage_queue_snapshot(&depth, &high_water, &dropped);
-        uint32_t shot_depth = s_shot_event_queue == nullptr ? 0 :
-            uxQueueMessagesWaiting(s_shot_event_queue);
-        uint32_t resource_depth = s_resource_ready_queue == nullptr ? 0 :
-            uxQueueMessagesWaiting(s_resource_ready_queue);
-        portENTER_CRITICAL(&s_lock);
-        s_status.storage_queue_depth = depth;
-        s_status.storage_queue_high_water = high_water;
-        s_status.storage_dropped_records = dropped;
-        s_status.shot_queue_depth = shot_depth;
-        s_status.shot_queue_high_water = s_shot_event_queue_high_water;
-        s_status.shot_queue_dropped = s_shot_events_dropped;
-        s_status.resource_history_queue_depth = resource_depth;
-        if (resource_depth > s_status.resource_history_queue_high_water)
-            s_status.resource_history_queue_high_water = resource_depth;
-        portEXIT_CRITICAL(&s_lock);
         if (!had_record) {
             vTaskDelay(pdMS_TO_TICKS(10));
         }
     }
 }
 
-void storage_task(void *) {
+void storage_task(void *context) {
+    auto &storage = *static_cast<ShotStorage *>(context);
     coffee_startup_diagnostics_checkpoint(
         "storage_task_enter", "storage", "enter", nullptr);
     storage_set_operation("storage-mount");
-    bool mounted = initialize_storage(true);
+    bool mounted = initialize_storage(storage, true);
     storage_sample_stack();
     coffee_startup_diagnostics_checkpoint(
         "storage_initialization_returned", "storage",
@@ -274,5 +244,5 @@ void storage_task(void *) {
     storage_set_operation(mounted ? "idle" : "storage-degraded");
     const uint64_t retry_at = now_us() + 5000000ULL;
     const uint64_t flush_deadline = now_us() + 1000000ULL;
-    storage_task_loop(mounted, retry_at, flush_deadline);
+    storage_task_loop(storage, mounted, retry_at, flush_deadline);
 }

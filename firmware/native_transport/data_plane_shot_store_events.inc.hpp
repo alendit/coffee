@@ -11,17 +11,17 @@ void shot_history_revision_advance() {
 }
 
 __attribute__((noinline))
-bool process_shot_store_event(coffee_shot_event_t &event) {
-    if (!s_shot_store_ready || !s_shot_store.ready) return false;
+bool process_shot_store_event(ShotStorage &storage, coffee_shot_event_t &event) {
+    if (!storage.db.ready) return false;
     coffee_shot_loss_t loss = {};
     const bool has_loss = shot_loss_snapshot(&loss);
     if (has_loss && shot_store_event_closes_history(event) &&
         shot_loss_matches_event(loss, event)) {
-        const bool stored = process_shot_loss_snapshot(loss);
+        const bool stored = process_shot_loss_snapshot(storage, loss);
         if (stored) shot_history_revision_advance();
         return stored;
     }
-    int rc = coffee_shot_store_apply_event(&s_shot_store, &event);
+    int rc = coffee_shot_store_apply_event(&storage.db, &event);
     if (rc == COFFEE_SHOT_STORE_ADMISSION_DROPPED) {
         portENTER_CRITICAL(&s_lock);
         if (s_shot_admission_dropped != UINT32_MAX)
@@ -31,7 +31,7 @@ bool process_shot_store_event(coffee_shot_event_t &event) {
         return true;
     }
     if (rc != SQLITE_OK) {
-        shot_store_failed(event, rc);
+        shot_store_failed(storage, event, rc);
         return false;
     }
     const bool completed_history = shot_store_event_closes_history(event) &&
@@ -42,16 +42,16 @@ bool process_shot_store_event(coffee_shot_event_t &event) {
     if (completed_history) shot_history_revision_advance();
     if (event.type == COFFEE_SHOT_EVENT_THERMAL &&
         event.thermal.phase == COFFEE_SHOT_THERMAL_CLOSE)
-        temperature_fit_after_close(event);
+        temperature_fit_after_close(storage, event);
     return true;
 }
 
 __attribute__((noinline))
-bool process_shot_loss_latch() {
-    if (!s_shot_store_ready || !s_shot_store.ready ||
+bool process_shot_loss_latch(ShotStorage &storage) {
+    if (!storage.db.ready ||
         s_shot_event_queue == nullptr ||
         uxQueueMessagesWaiting(s_shot_event_queue) != 0) return false;
     coffee_shot_loss_t loss = {};
     if (!shot_loss_snapshot(&loss)) return false;
-    return process_shot_loss_snapshot(loss);
+    return process_shot_loss_snapshot(storage, loss);
 }
