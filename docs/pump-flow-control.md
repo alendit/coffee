@@ -39,12 +39,36 @@ this equation and then `F`, with the existing actuator handoff.
 
 The blind-pressure table supplies the empirical ceiling and pressure guard.
 Its intermediate points are not inverted for flow prediction. The measured OPV
-ceiling does not imply zero pump flow. When changing drive changes pressure, the
-next adjustment uses the new pressure reading; there is no future puck forecast.
+ceiling does not imply zero pump flow. Each flow adjustment uses the latest
+measured pressure. Timed pressure ramps also use a short forecast described below.
 
 Both measured columns are needed for model control. There is no alternate flow
 controller when a column is missing. Pump drive percentages are dimmer commands,
 not measurements of electrical power.
+
+## Staged pressure control
+
+The [pressure tracker](../firmware/native_transport/brew_pressure_tracker.hpp)
+starts a low-pressure fill at the first calibration point with measurable flow.
+It holds that request until pressure reaches a quarter of the target or 0.5 bar,
+whichever comes first. The recipe's exits remain active throughout filling.
+Consecutive pressure stages carry the current drive across the transition.
+The first positive correction skips the calibrated zero-flow range. An explicit
+pump-off stage still requests zero.
+
+On each new reading, the tracker projects the measured slope forward 500 ms.
+On timed ramps it also evaluates the recipe curve at that horizon and blends
+the trend with the pressure forecast from acknowledged inlet flow. The forecast
+can shift the projected pressure by at most 0.5 bar. Without a fresh pair of
+readings within 300 ms, the controller falls back to measured pressure and
+the current target. Corrections can add 12 or subtract 20 drive percentage
+points per second, with at most 300 ms of accumulated error per observation.
+Stage flow limits and the independent pressure guard can reduce drive further.
+The tracker retains the reduced request so it cannot wind up behind the guard.
+
+The [capture guide](flow-debug-capture.md#checking-pressure-forecasts) explains
+how to check forecast errors and distinguish the hypothetical inverse-model
+drive from the request sent to the pump.
 
 ## Timing, ramp recognition and pressure limiting
 

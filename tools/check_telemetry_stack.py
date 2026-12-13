@@ -115,8 +115,12 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, fixed_reserve,
         "pump_decision": pump_decision,
         "flow_observer": select_inline("shared flow observer",
             lambda name: name.startswith("brew_observe_flow(")),
-        "pressure_shadow": select_inline("pressure forecast",
+        "pressure_forecast": select_inline("pressure forecast",
+            lambda name: name.startswith("brew_pressure_forecast(")),
+        "pressure_shadow": select_inline("pressure forecast diagnostics",
             lambda name: name.startswith("brew_pressure_shadow(")),
+        "bloom_drive": select_inline("pressurized bloom drive",
+            lambda name: name.startswith("brew_bloom_drive(")),
         "curve": select_inline("profile curve",
             lambda name: name.startswith("brew_profile_curve(")),
         "scale_observer": select_inline("flow scale sample",
@@ -291,7 +295,9 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, fixed_reserve,
     # The initializer can be inlined here while retaining an out-of-line copy
     # for other callers. Its frame below remains a conservative extra charge.
     require("pump_decision", "flow_observer")
+    require("pump_decision", "pressure_forecast")
     require("pump_decision", "pressure_shadow")
+    require("pump_decision", "bloom_drive")
     observer = "flow_observer" if selected["flow_observer"] else "pump_decision"
     for callee in ("history_clear", "pressure_window_clear", "history_at",
                    "flow_at", "flow_max", "flow_valid", "estimated_opv", "logf", "hypotf"):
@@ -358,8 +364,8 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, fixed_reserve,
     learning_reset = max(frames["history_clear"], frames["pressure_window_clear"],
         frames["learner_reset"] + max(frames["learning_state_valid"],
                                       frames["learning_state_default"]))
-    pressure_tracking_depth = (frames["pressure_tracking_drive"] +
-                               frames["pressure_drive"])
+    pressure_tracking_depth = frames["pressure_tracking_drive"] + max(
+        frames["pressure_drive"], frames["fminf"], frames["fmaxf"])
     phase_descendants = max(
         frames.get("control_sync_owned_mask_locked", 0),
         frames.get("steam_water_plan_conflict", 0),
@@ -368,13 +374,14 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, fixed_reserve,
         "flow_observation_check": frames["task_main"] + frames["cycle"] +
             frames["pump_wrapper"] + frames["observation_match"],
         "flow_history_reset": learning_owner + learning_reset,
-        "profile_pressure_shadow": owner + frames["pressure_shadow"] + max(curve, inversion),
+        "profile_pressure_forecast": owner + frames["pressure_forecast"] + curve,
+        "profile_pressure_shadow": owner + frames["pressure_shadow"] + inversion,
         "flow_pressure_inversion": owner + max(
             frames["powf"] + frames["__ieee754_powf"], inversion, pressure_guard),
         "flow_pressure_prediction": owner + max(
             frames["expf"] + frames["__ieee754_expf"], prediction, pressure_guard),
         "profile_actuation": owner + max(inversion, prediction, pressure_guard,
-            pressure_tracking_depth, frames["pressure_drive"], frames["lroundf"]),
+            pressure_tracking_depth, frames["bloom_drive"], frames["lroundf"]),
         "profile_transition": owner + frames["profile_step"] +
             max(frames["profile_enter"], profile_value, profile_target),
         "profile_trace": frames["task_main"] + frames["cycle"] +

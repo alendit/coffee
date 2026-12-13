@@ -57,11 +57,14 @@ With capture enabled, staged shots record one decision per fresh pressure
 observation seen by the pump calculation. Flag bit 8 marks the staged V1 tail
 (two unsigned bytes for stage index and pump mode, then three floats). Bit 9
 marks timed pressure ramps. The tail reports forecast pressure, the recipe
-target at the same horizon (both in bar), and the proposed drive percentage
-before pressure limiting. Missing values decode to null. The forecast has no
-actuator authority. The ordinary drive and pressure guard remain in charge.
+target at the same horizon (both in bar), and the hypothetical drive percentage
+from directly inverting the model. Missing values decode to null. Timed ramps
+use a [bounded forecast correction](pump-flow-control.md#staged-pressure-control)
+even with capture disabled. The inverse estimate in `shadow_drive_percent`
+remains diagnostic. Compare `target_drive_percent` before the guard with
+`desired_percent` after the guard and `acknowledged_percent` at observation time.
 
-Fetch one JSONL per shot as above. Score the recorded shadow forecast with
+Fetch one JSONL per shot as above. Score the recorded forecast with
 
 ```sh
 python3 -m tools.fit_pressure_response shot.jsonl
@@ -86,5 +89,5 @@ python3 -m tools.fit_pressure_response --calibration calibration.json --stage 2 
 
 This approximate mode uses sampled requests as proxies for acknowledgments
 and tolerates a 650 ms gap for the slower recording cadence. Keep its scores
-separate from native capture results. Check several new shots, including
-declining ramps, before considering live pressure control.
+separate from native capture results. Check rising and declining ramps
+separately. A low prediction error alone cannot establish tracking accuracy.

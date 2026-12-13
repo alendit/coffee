@@ -252,7 +252,50 @@ static void check_pressure() {
     assert(from_drive.owner.candidate.desired_percent == 42U);
 }
 
+static void check_pressure_fill_and_recovery(const coffee_profile_program_t &ramps) {
+    coffee_profile_program_t program = {};
+    program.version = COFFEE_RECIPE_PROFILE_VERSION;
+    program.stage_count = 3;
+    auto &fill = program.stages[0];
+    fill.pump = COFFEE_PROFILE_PUMP_PRESSURE;
+    fill.end = 1.5f;
+    fill.exit_count = 1;
+    fill.exits[0] = {COFFEE_PROFILE_SHOT_TIME, 0, COFFEE_PROFILE_ADVANCE, 0, 15};
+    program.stages[1] = ramps.stages[0];
+    program.stages[2] = ramps.stages[2];
+    assert(coffee_profile_program_valid(&program));
+
+    // The 13:34 shot kept raising drive while the circuit filled. Exercise
+    // two dead zones so neither the fill nor recovery can assume 40%.
+    for (unsigned points = 3; points <= 4; ++points) {
+        Shot shot(program);
+        auto &model = shot.owner.flow_model;
+        auto &pump = shot.owner.candidate;
+        for (unsigned i = 0; i < points; ++i) model.flow_cg_s[i] = 0;
+        model.pressure_mbar[0] = 200;
+        const unsigned floor = 10 * points;
+        for (unsigned tick = 0; tick <= 15; ++tick) {
+            shot.step(tick * 200000ULL, tick * 10);
+            assert(pump.desired_percent == floor + 10);
+        }
+        shot.step(3200000, 1200);
+        assert(pump.desired_percent < floor + 10); // brake before crossing 1.5 bar
+        for (unsigned tick = 17; tick < 75; ++tick) shot.step(tick * 200000ULL, 3400);
+        assert(pump.desired_percent == floor);
+        assert(shot.step(15000000, 3400).status.profile_stage == 1);
+        assert(pump.desired_percent == floor);
+        shot.step(15200000, 3370);
+        assert(pump.desired_percent > floor && pump.desired_percent <= floor + 3);
+        const auto drive = pump.desired_percent;
+        shot.step(15250000, 3370, true, true);
+        assert(pump.desired_percent == drive);
+        assert(shot.step(25000000, 4000).status.profile_stage == 2);
+        assert(pump.desired_percent == 0);
+    }
+}
+
 static void check_timed_pressure_ramps(const coffee_profile_program_t &program) {
+    check_pressure_fill_and_recovery(program);
     // Both runs consume the same observations. Enabling capture must not
     // change the drive, advance an exit early or carry slope into the next stage.
     Shot shadow(program), control(program);
@@ -286,6 +329,16 @@ static void check_timed_pressure_ramps(const coffee_profile_program_t &program) 
     const auto rising = lag.step(200000, 3100);
     assert(rising.debug.forecast_bar > rising.debug.preview_bar);
     assert(rising.debug.shadow_drive_percent < rising.debug.acknowledged_percent);
+    // The measured pressure still trails the curve. Higher acknowledged
+    // inflow should already brake the rise, even with capture disabled.
+    Shot slow(program), fast(program);
+    slow.step(0, 3000);
+    fast.step(0, 3000);
+    fast.owner.candidate.acknowledged_percent = 70;
+    slow.step(200000, 3100);
+    fast.step(200000, 3100);
+    assert(fast.owner.candidate.desired_percent < slow.owner.candidate.desired_percent);
+    assert(fast.owner.candidate.desired_percent == lag.owner.candidate.desired_percent);
     assert(!lag.step(250000, 3100, true, true).debug_valid);
     assert(isnan(lag.step(900000, 4200).debug.forecast_bar));
 

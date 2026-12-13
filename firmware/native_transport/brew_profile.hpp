@@ -22,11 +22,9 @@ struct BrewProfileState {
     uint64_t stage_actual_duration_us[COFFEE_RECIPE_PROFILE_STAGES];
     float count_time_from_seconds;
     BrewTimePriority time_priority;
-    bool seed_pressure_from_calibration;
-    float anchor, target, pressure_drive;
+    bool seed_pressure_from_calibration, pressure_filling;
+    float anchor, target, pressure_drive, last_pressure_bar;
     uint64_t last_pressure_us;
-    uint64_t shadow_pressure_us;
-    float shadow_pressure_bar;
     uint32_t path_generation;
     uint8_t stage, terminal, pump_off, path_unavailable;
 };
@@ -111,7 +109,7 @@ inline void brew_profile_enter(BrewProfileState &state,
         (state.stage == 0 || program.stages[state.stage - 1].pump != COFFEE_PROFILE_PUMP_PRESSURE);
     state.pressure_drive = input.drive_percent;
     state.last_pressure_us = 0;
-    state.shadow_pressure_us = 0;
+    state.pressure_filling = false;
 }
 
 // Pure curve evaluation. Looking ahead cannot fire an exit or alter an anchor.
