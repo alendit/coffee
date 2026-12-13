@@ -465,56 +465,7 @@ void display_plan(M5Canvas &canvas, const coffee_display_frame_t &frame) {
     canvas.drawRightString(buffer, right, canvas.height() - 14);
 }
 
-void display_statistics_summary(M5Canvas &canvas,
-                                const coffee_display_frame_t &frame) {
-    const auto &stats = frame.statistics;
-    if (!stats.loaded) return;
-    const int width = canvas.width();
-    const int height = canvas.height();
-    const bool landscape = width > height;
-    for (int month = 0; month < 2; ++month) {
-        const int x = landscape && month ? width / 2 + 12 : 8;
-        const int top = landscape ? 57 : 42 + 122 * month;
-        const int room = (landscape && !month ? width / 2 : width) - 8 - x;
-        const char *count = month ? stats.month_count : stats.today_count;
-        const char *unit = strcmp(count, "1") == 0 ? "shot" : "shots";
-        const char *dose = month ? stats.month_dose : stats.today_dose;
-        canvas.setFont(&fonts::DejaVu18);
-        canvas.setTextColor(kDisplayMuted, kDisplayBackground);
-        canvas.drawString(month ? "This month" : "Today", x, top);
-        canvas.setFont(&fonts::DejaVu12);
-        const int available = room - canvas.textWidth(unit) - 4;
-        int ascent = 46;
-        canvas.setFont(&fonts::DejaVu56);
-        if (canvas.textWidth(count) > available) {
-            canvas.setFont(&fonts::DejaVu40);
-            ascent = 31;
-        }
-        if (canvas.textWidth(count) > available) {
-            canvas.setFont(&fonts::DejaVu24);
-            ascent = 19;
-        }
-        if (canvas.textWidth(count) > available) {
-            canvas.setFont(&fonts::DejaVu12);
-            ascent = 10;
-        }
-        canvas.setTextColor(kDisplayText, kDisplayBackground);
-        canvas.drawString(count, x - 3, top + 76 - ascent);
-        const int unit_x = x + canvas.textWidth(count) + 3;
-        canvas.setFont(&fonts::DejaVu12);
-        canvas.setTextColor(kDisplayMuted, kDisplayBackground);
-        canvas.drawString(unit, unit_x, top + 64);
-        char text[sizeof(stats.today_dose) + sizeof(" coffee")];
-        snprintf(text, sizeof(text), "%s coffee", dose);
-        canvas.setTextColor(kDisplayWeight, kDisplayBackground);
-        canvas.drawString(canvas.textWidth(text) <= room ? text : dose, x, top + 90);
-    }
-    canvas.drawLine(8, height - 31, width - 8, height - 31, kDisplayLine);
-    canvas.setTextColor(kDisplayMuted, kDisplayBackground);
-    canvas.drawSmoothLine(8, height - 14, 13, height - 19, kDisplayMuted);
-    canvas.drawSmoothLine(13, height - 19, 18, height - 14, kDisplayMuted);
-    canvas.drawString("Swipe up for statistics", 28, height - 22);
-}
+#include "display_standby.hpp"
 
 void display_statistics(M5Canvas &canvas,
                         const coffee_display_frame_t &frame) {

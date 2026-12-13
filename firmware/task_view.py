@@ -42,7 +42,6 @@ MAX_TRACE_SAMPLES = 1200
 MAX_TRACE_SCALE_EVENTS = 10000
 MAX_TRACE_PRESSURE_EVENTS = 10000
 STATISTICS_PAGE_LIMIT = 8
-STATISTICS_WEEK_LIMIT = 6
 _DAY_US = 86400000000
 _DAY_SECONDS = 86400
 _MIN_STATISTICS_UTC_US = 1577836800000000
@@ -260,7 +259,8 @@ class TaskView:
         return {"loaded": False, "today_count": "0", "today_dose": "--",
                 "today_partial": False, "month_count": "0", "month_dose": "--",
                 "month_partial": False, "date_label": "", "month_label": "",
-                "coverage_note": "", "status": "Loading statistics", "weeks": []}
+                "coverage_note": "", "status": "Loading statistics", "weeks": [],
+                "month_name": "", "day_counts": ()}
 
     def _fail_statistics(self, code):
         self._statistics_error = code
@@ -294,25 +294,19 @@ class TaskView:
         return year + 1, 1, 1
 
     @staticmethod
-    def _statistics_week_bins(year, month, day):
-        month_first = _days_from_civil(year, month, 1)
-        day_number = _days_from_civil(year, month, day)
-        if month == 12:
-            month_after = _days_from_civil(year + 1, 1, 1)
-        else:
-            month_after = _days_from_civil(year, month + 1, 1)
-        monday = month_first - ((month_first + 3) % 7)
+    def _statistics_week_bins(year, month, day_counts):
+        # Split the same Berlin calendar days as Standby at Monday boundaries.
+        weekday = (_days_from_civil(year, month, 1) + 3) % 7
         bins = []
-        while monday <= day_number and len(bins) < STATISTICS_WEEK_LIMIT:
-            start = max(month_first, monday)
-            end = min(month_after, monday + 7, day_number + 1)
-            if end > start:
-                first_day = start - month_first + 1
-                last_day = end - month_first
-                label = str(first_day) if first_day == last_day else \
-                    "%d-%d" % (first_day, last_day)
-                bins.append({"monday": monday, "label": label, "count": 0})
-            monday += 7
+        first = 1
+        count = 0
+        for day, shots in enumerate(day_counts, 1):
+            count += shots
+            if weekday == 6 or day == len(day_counts):
+                label = str(day) if first == day else "%d-%d" % (first, day)
+                bins.append((label, count))
+                first, count = day + 1, 0
+            weekday = (weekday + 1) % 7
         return bins
 
     @staticmethod
@@ -414,16 +408,14 @@ class TaskView:
             return False
         from_us, to_us, local = range_value
         year, month, day, _ = local
-        bins = self._statistics_week_bins(year, month, day)
         self._statistics_scan = {
             "generation": self._statistics_generation,
             "from_us": from_us, "to_us": to_us,
             "snapshot_rowid": None, "cursor": None,
             "year": year, "month": month, "day": day,
-            "day_number": _days_from_civil(year, month, day),
-            "weeks": bins, "count": 0, "dose_total": 0.0,
+            "day_counts": [0] * day, "dose_total": 0.0,
             "dose_known": 0, "dose_unknown": 0,
-            "today_count": 0, "today_dose_total": 0.0,
+            "today_dose_total": 0.0,
             "today_dose_known": 0, "today_dose_unknown": 0,
             "cancelled": False,
         }
@@ -475,18 +467,10 @@ class TaskView:
             start_us = item.get("start_utc_us")
             local = berlin_date_from_utc_us(start_us)
             if local is None or local[0] != scan["year"] or \
-                    local[1] != scan["month"]:
+                    local[1] != scan["month"] or local[2] > scan["day"]:
                 self._fail_statistics("invalid_statistics_row")
                 return
-            _, _, _, day_number = local
-            scan["count"] += 1
-            for week in scan["weeks"]:
-                monday = day_number - ((day_number + 3) % 7)
-                if monday == week["monday"]:
-                    week["count"] += 1
-                    break
-            if local[2] == scan["day"]:
-                scan["today_count"] += 1
+            scan["day_counts"][local[2] - 1] += 1
             dose = item.get("dry_dose_g")
             dose_valid = type(dose) in (int, float) and \
                 math.isfinite(float(dose)) and dose > 0
@@ -521,30 +505,35 @@ class TaskView:
                 scan.get("generation") != self._statistics_generation:
             self._statistics_scan = None
             return
+        day_counts = tuple(scan["day_counts"])
+        month_count = sum(day_counts)
+        today_count = day_counts[-1]
         today_partial = scan["today_dose_unknown"] > 0 and scan["today_dose_known"] > 0
         month_partial = scan["dose_unknown"] > 0 and scan["dose_known"] > 0
         month_text = self._statistics_dose_text(scan["dose_total"],
-            scan["count"], scan["dose_known"], month_partial)
+            month_count, scan["dose_known"], month_partial)
         today_text = self._statistics_dose_text(scan["today_dose_total"],
-            scan["today_count"], scan["today_dose_known"], today_partial)
-        month_name = ("JAN", "FEB", "MAR", "APR", "MAY", "JUN",
-                      "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")[scan["month"] - 1]
-        partial = today_partial or month_partial
+            today_count, scan["today_dose_known"], today_partial)
+        month_name = ("January", "February", "March", "April", "May", "June",
+                      "July", "August", "September", "October", "November",
+                      "December")[scan["month"] - 1]
+        short_month = month_name[:3].upper()
         self._statistics_display = {
             "loaded": True,
-            "today_count": str(scan["today_count"]),
+            "today_count": str(today_count),
             "today_dose": today_text,
             "today_partial": today_partial,
-            "month_count": str(scan["count"]),
+            "month_count": str(month_count),
             "month_dose": month_text,
             "month_partial": month_partial,
-            "date_label": "%02d %s" % (scan["day"], month_name),
-            "month_label": "%s %04d" % (month_name, scan["year"]),
+            "date_label": "%02d %s" % (scan["day"], short_month),
+            "month_label": "%s %04d" % (short_month, scan["year"]),
+            "month_name": month_name,
+            "day_counts": day_counts,
             "coverage_note": "* Some doses unknown" \
                 if scan["dose_unknown"] > 0 else "Recipe doses estimated",
             "status": "",
-            "weeks": [(week["label"], week["count"])
-                      for week in scan["weeks"]],
+            "weeks": self._statistics_week_bins(scan["year"], scan["month"], day_counts),
         }
         self._statistics_loaded = True
         self._statistics_error = None

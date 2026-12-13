@@ -615,7 +615,7 @@ static mp_obj_t coffee_uart_display_context(mp_obj_t object) {
         }
     }
     mp_obj_t statistics = coffee_display_member(object, "statistics");
-    if (context.view != COFFEE_DISPLAY_PLAN &&
+    if ((context.view == COFFEE_DISPLAY_READY || context.view == COFFEE_DISPLAY_STATISTICS) &&
         mp_obj_is_type(statistics, &mp_type_dict)) {
         coffee_display_statistics_t *target = &context.statistics;
         if (!coffee_display_ui_text(coffee_display_member(statistics, "status"),
@@ -636,15 +636,27 @@ static mp_obj_t coffee_uart_display_context(mp_obj_t object) {
                     target->date_label, sizeof(target->date_label)) ||
                 !coffee_display_ui_text(coffee_display_member(statistics, "month_label"),
                     target->month_label, sizeof(target->month_label)) ||
+                !coffee_display_ui_text(coffee_display_member(statistics, "month_name"),
+                    target->month_name, sizeof(target->month_name)) ||
                 !coffee_display_ui_text(coffee_display_member(statistics, "coverage_note"),
                     target->coverage_note, sizeof(target->coverage_note)))
                 mp_raise_ValueError(MP_ERROR_TEXT("invalid display statistics text"));
             target->today_partial = coffee_display_member(statistics, "today_partial") == mp_const_true;
             target->month_partial = coffee_display_member(statistics, "month_partial") == mp_const_true;
             size_t count = 0;
+            mp_obj_t *days = NULL;
+            mp_obj_get_array(coffee_display_member(statistics, "day_counts"), &count, &days);
+            if (!count || count > MP_ARRAY_SIZE(target->day_counts))
+                mp_raise_ValueError(MP_ERROR_TEXT("invalid display statistics day count"));
+            target->day_count = count;
+            for (size_t i = 0; i < count; ++i) {
+                if (!mp_obj_is_small_int(days[i]) || mp_obj_get_int(days[i]) < 0)
+                    mp_raise_ValueError(MP_ERROR_TEXT("invalid display statistics day"));
+                target->day_counts[i] = mp_obj_get_int(days[i]);
+            }
             mp_obj_t *weeks = NULL;
             mp_obj_get_array(coffee_display_member(statistics, "weeks"), &count, &weeks);
-            if (count > 6)
+            if (count > MP_ARRAY_SIZE(target->week_counts))
                 mp_raise_ValueError(MP_ERROR_TEXT("too many display statistics weeks"));
             target->week_count = count;
             for (size_t i = 0; i < count; ++i) {

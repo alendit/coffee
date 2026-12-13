@@ -315,6 +315,7 @@ int main() {
 #include "ota_display.h"
 #include "ready_graph.h"
 #include "shot_sounds.h"
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstdint>
@@ -721,6 +722,8 @@ static FakeM5 M5;
 class M5Canvas {
 public:
     std::vector<uint8_t> pixels;
+    struct Bar { int x, y, w, h; uint16_t color; };
+    std::vector<Bar> bars;
     bool portrait = false;
     explicit M5Canvas(FakeDisplay *) : pixels(COFFEE_DISPLAY_CAPTURE_BYTES) {}
     void setColorDepth(int) {}
@@ -765,7 +768,10 @@ public:
     void drawLine(int, int, int, int, uint16_t) {}
     void drawSmoothLine(int, int, int, int, uint16_t) {}
     void drawRect(int, int, int, int, uint16_t) {}
-    void fillRect(int, int, int, int, uint16_t) {}
+    void fillRect(int x, int y, int w, int h, uint16_t color) {
+        if (color == kDisplayDayBar || color == kDisplayWeight)
+            bars.push_back({x, y, w, h, color});
+    }
     void drawCircle(int x, int y, int radius, uint16_t color) {
         if (x + radius < width() - 82 && y <= 26 && radius == 3 && color == kDisplayAmber)
             ++g_stale_markers;
@@ -1051,14 +1057,40 @@ int main() {
         idle.frame.statistics.loaded = true;
         strcpy(idle.frame.statistics.today_count, "1");
         strcpy(idle.frame.statistics.today_dose, "~18 g");
-        strcpy(idle.frame.statistics.month_count, "125");
-        strcpy(idle.frame.statistics.month_dose, "~2250 g*");
+        strcpy(idle.frame.statistics.month_name, "January");
+        strcpy(idle.frame.statistics.month_count, "13");
+        strcpy(idle.frame.statistics.month_dose, "~216 g*");
+        auto &stats = idle.frame.statistics;
+        stats.day_count = 31;
+        stats.day_counts[0] = 8;
+        stats.day_counts[2] = 4;
+        stats.day_counts[30] = 1;
         coffee_display_ui_command_t summary = {};
         summary.opcode = COFFEE_DISPLAY_UI_STATISTICS;
         display_retained_apply(panel, &summary, 1, nullptr, idle);
-        const std::vector<std::string> expected = {"Today", "1", "shot", "~18 g coffee",
-            "This month", "125", "shots", "~2250 g* coffee", "Swipe up for statistics"};
-        assert(g_drawn_text == expected);
+        for (auto text : {"Today", "1", "shot", "~18 g coffee", "January", "13",
+                          "shots", "31", "Swipe up for statistics"})
+            assert(std::find(g_drawn_text.begin(), g_drawn_text.end(), text) != g_drawn_text.end());
+        assert(std::any_of(g_drawn_text.begin(), g_drawn_text.end(),
+            [](const std::string &s) { return s.find("~216 g*") == 0; }));
+        const auto &bars = panel.bars;
+        assert(bars.size() == 3);
+        assert(bars[0].x + 2 * bars[0].w <= bars[1].x); // Day two stays empty.
+        assert(bars[0].h > bars[1].h && bars[1].h > bars[2].h);
+        assert(bars[2].x > panel.width() * 9 / 10 && bars[2].color == kDisplayWeight);
+        for (const auto &bar : bars) {
+            assert(bar.w > 0 && bar.x >= 0 && bar.x + bar.w <= panel.width());
+            assert(bar.h > 0 && bar.y > 105 && bar.y + bar.h < panel.height() - 31);
+        }
+        const auto signature = display_frame_signature(&summary, 1, nullptr, idle);
+        std::swap(stats.day_counts[0], stats.day_counts[1]);
+        assert(signature != display_frame_signature(&summary, 1, nullptr, idle));
+        stats = {};
+        stats.loaded = true;
+        stats.day_count = 1;
+        panel.bars.clear();
+        display_retained_apply(panel, &summary, 1, nullptr, idle);
+        assert(panel.bars.empty());
         g_drawn_text.clear();
     }
     // On a rotated review, the stage duration must remain readable next to

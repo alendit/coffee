@@ -283,6 +283,7 @@ class TaskViewTests(unittest.TestCase):
             "next_cursor": {"start_utc_us": start_b, "id": "today-b"}})
         view.step()
         second_query = transport.issued[-1]
+        self.assertFalse(view.snapshot()["statistics"]["loaded"])
         self.assertEqual(second_query[1], (
             berlin_midnight_utc_us(2026, 11, 1),
             now[0] + 1, 41, start_b, "today-b", 8))
@@ -299,6 +300,10 @@ class TaskViewTests(unittest.TestCase):
         self.assertEqual(totals["month_dose"], "~34.5 g*")
         self.assertEqual(totals["date_label"], "21 NOV")
         self.assertEqual(totals["month_label"], "NOV 2026")
+        self.assertEqual(totals["month_name"], "November")
+        self.assertEqual(totals["day_counts"], (0,) * 17 + (1, 0, 0, 2))
+        self.assertEqual(transport.contexts[-1]["statistics"]["day_counts"],
+                         totals["day_counts"])
         self.assertEqual(totals["weeks"], [
             ("1", 0), ("2-8", 0), ("9-15", 0), ("16-21", 3)])
         ui = BrewTemperatureUI(self.service, transport, "runtime-stats",
@@ -339,6 +344,39 @@ class TaskViewTests(unittest.TestCase):
         self.assertEqual(rollover_query[0], "shot_statistics_page")
         self.assertEqual(rollover_query[1][:2], (
             berlin_midnight_utc_us(2026, 11, 1), now[0] + 1))
+
+    def test_standby_days_cross_berlin_summer_time_and_month_end(self):
+        transport = StatisticsTransport()
+        april = berlin_midnight_utc_us(2026, 4, 1)
+        now = [april - 1]
+        view = TaskView(self.service, transport, "runtime-stats-calendar",
+                        clock_us=lambda: now[0])
+        view.step()
+        # March 29 is a 23-hour Sunday. Midnight starts the sixth visible week.
+        monday = berlin_midnight_utc_us(2026, 3, 30)
+        transport.finish(transport.issued[-1][2], {"snapshot_rowid": 3, "items": [
+            {"id": "sunday", "start_utc_us": monday - 1},
+            {"id": "monday", "start_utc_us": monday},
+            {"id": "late", "start_utc_us": april - 1}], "next_cursor": None})
+        view.step()
+        march = view.snapshot()["statistics"]
+        self.assertEqual(march["day_counts"], (0,) * 28 + (1, 1, 1))
+        self.assertEqual(march["weeks"], [
+            ("1", 0), ("2-8", 0), ("9-15", 0), ("16-22", 0),
+            ("23-29", 1), ("30-31", 2)])
+        self.assertEqual(march["month_dose"], "--")
+
+        now[0] = april
+        view.step()
+        self.assertEqual(transport.issued[-1][1][:2], (april, april + 1))
+        transport.finish(transport.issued[-1][2], {"snapshot_rowid": 3,
+            "items": [], "next_cursor": None})
+        view.step()
+        empty = view.snapshot()["statistics"]
+        self.assertEqual(empty["month_name"], "April")
+        self.assertEqual(empty["day_counts"], (0,))
+        self.assertEqual(empty["month_count"], "0")
+        self.assertEqual(empty["weeks"], [("1", 0)])
 
     def test_statistics_error_retries_on_statistics_wake(self):
         transport = StatisticsTransport()

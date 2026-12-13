@@ -90,11 +90,13 @@ typedef struct {
     char today_count[12], today_dose[16];
     char month_count[12], month_dose[16];
     char date_label[16], month_label[16];
-    char coverage_note[48];
+    char month_name[10];
+    char coverage_note[32];
     char status[32];
-    char week_labels[6][12];
+    char week_labels[6][6]; // e.g. "25-31"
     uint32_t week_counts[6];
-    uint8_t week_count, loaded, today_partial, month_partial;
+    uint32_t day_counts[31];
+    uint8_t day_count, week_count, loaded, today_partial, month_partial;
 } coffee_display_statistics_t;
 
 #if defined(__cplusplus)
