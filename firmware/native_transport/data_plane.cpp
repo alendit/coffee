@@ -2,6 +2,7 @@
 #include "data_plane.h"
 #include "coffee_ble.h"
 #include "display_capture.h"
+#include "display_layout.hpp"
 #include "display_model.h"
 #include "display_palette.h"
 #include "display_bindings.hpp"
@@ -91,6 +92,8 @@ extern "C" bool coffee_uart_preinfusion_update(const char *shot_id,
     uint32_t generation, bool active, bool pump_enabled);
 extern "C" const char coffee_release_payload_id[];
 extern "C" const char coffee_firmware_version[];
+
+static bool display_ui_snapshot(DisplayLayout &out);
 
 namespace {
 
@@ -335,25 +338,12 @@ bool s_display_has_presented = false;
 uint32_t s_display_presented_generation = 0;
 uint64_t s_display_presented_at_us = 0;
 char s_display_ota_rebooting_ack[COFFEE_OTA_ID_BYTES] = {};
-coffee_display_ui_command_t *s_display_ui_storage = nullptr;
-coffee_display_ui_command_t *s_display_ui_parse_buffer = nullptr;
-coffee_display_ui_command_t *s_display_ui_commands[2] = {};
-coffee_display_ui_graph_t *s_display_ui_graph_storage = nullptr;
-coffee_display_ui_graph_t *s_display_ui_graph_parse_buffer = nullptr;
-coffee_display_ui_graph_t *s_display_ui_graph_commands[2] = {};
+DisplayMailbox *s_display_ui = nullptr;
 bool s_display_ui_storage_attempted = false;
-bool s_display_ui_storage_available = false;
-static_assert(sizeof(coffee_display_ui_command_t) *
-              COFFEE_DISPLAY_UI_MAX_COMMANDS <= 16384,
-              "one display UI mailbox must remain below 16 KiB");
 static_assert(sizeof(coffee_display_ui_graph_t) ==
               COFFEE_DISPLAY_UI_GRAPH_TRACE_BYTES +
                   5U * COFFEE_DISPLAY_UI_GRAPH_BINS,
               "compact display traces must fit the bounded graph sidecar");
-uint16_t s_display_ui_command_counts[2] = {};
-uint32_t s_display_ui_geometry_generations[2] = {};
-uint8_t s_display_ui_active_buffer = 0;
-bool s_display_ui_available = false;
 coffee_display_model_t s_display_model = {};
 coffee_display_frame_t s_display_context = {};
 bool s_display_model_available = false;

@@ -16,12 +16,10 @@ struct DisplayRenderState {
     uint64_t stage_shot_us;
     uint16_t counted;
     uint8_t stage_number;
-    coffee_display_ui_graph_t graph;
-    coffee_display_ui_command_t commands[COFFEE_DISPLAY_UI_MAX_COMMANDS];
+    DisplayLayout layout;
     double temperatures[COFFEE_GRAPH_POINTS], heaters[COFFEE_GRAPH_POINTS];
     uint64_t graph_sequence;
     uint64_t signature;
-    uint32_t layout_generation;
     uint32_t pressure_generation, scale_epoch;
     uint64_t pressure_quality_us;
 };

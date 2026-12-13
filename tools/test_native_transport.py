@@ -4487,7 +4487,6 @@ char s_storage_error[64] = "starting";
 uint64_t s_total_log_bytes;
 uint32_t s_file_count, s_pruned_files;
 uint64_t s_last_uart_activity_us;
-uint8_t s_display_ui_available;
 uint64_t s_display_ui_last_publish_us;
 bool s_storage_probe_completed;
 bool s_have_ota_record;
@@ -4598,10 +4597,6 @@ int main() {
         loop_prefix = source[max(0, loop_start - 160):loop_start]
         loop_end = source.index("\nvoid storage_task(", loop_start)
         loop_code = source[loop_start:loop_end]
-        task_start = source.index("void storage_task(void *")
-        task_end = source.index("\nvoid machine_event_store(", task_start)
-        task_code = source[task_start:task_end]
-
         self.assertIn("constexpr size_t kStorageIoBufferBytes = 2048;", source)
         self.assertIn("constexpr size_t kCaptureJsonLineBufferBytes = 1536;",
                       source)
@@ -4710,10 +4705,6 @@ int main() {
         loop_start = source.index("void storage_task_loop(")
         loop_end = source.index("\nvoid storage_task(", loop_start)
         loop_code = source[loop_start:loop_end]
-        task_start = source.index("void storage_task(void *")
-        task_end = source.index("\nvoid machine_event_store(", task_start)
-        task_code = source[task_start:task_end]
-
         self.assertIn("constexpr uint32_t kStorageTaskStackBytes = 8192;", source)
         self.assertIn("constexpr uint32_t kStorageTaskStackReserveBytes = 2048;", source)
         self.assertIn("OtaCommand s_storage_ota_command = {};", source)
@@ -4920,7 +4911,9 @@ int main() {
 #include "display_model.h"
 #include <cassert>
 #include <cstring>
-static bool s_display_ui_storage_available = true;
+#include "display_layout.hpp"
+static DisplayMailbox mailbox = {};
+static DisplayMailbox *s_display_ui = &mailbox;
 static int s_lock = 0;
 #define portENTER_CRITICAL(lock) ((void)(lock))
 #define portEXIT_CRITICAL(lock) ((void)(lock))
@@ -5020,6 +5013,8 @@ int main() {
         start = source.index("bool display_ui_storage_initialize()")
         end = source.index("\n}  // namespace", start)
         initializer = source[start:end]
+        parser_api = source[source.index('extern "C" coffee_display_ui_command_t *'):
+                            source.index('extern "C" bool coffee_data_plane_display_ui_validate(')]
         start = source.index('extern "C" bool coffee_data_plane_start(void)')
         end = source.index(
             '\nextern "C" void coffee_data_plane_set_identity(', start)
@@ -5061,14 +5056,10 @@ static portMUX_TYPE s_lock = 0;
 static const uint32_t MALLOC_CAP_SPIRAM = 0x1U;
 static const uint32_t MALLOC_CAP_8BIT = 0x2U;
 static coffee_data_plane_status_t s_status = {};
-static coffee_display_ui_command_t *s_display_ui_storage = nullptr;
-static coffee_display_ui_command_t *s_display_ui_parse_buffer = nullptr;
-static coffee_display_ui_command_t *s_display_ui_commands[2] = {};
-static coffee_display_ui_graph_t *s_display_ui_graph_storage = nullptr;
-static coffee_display_ui_graph_t *s_display_ui_graph_parse_buffer = nullptr;
-static coffee_display_ui_graph_t *s_display_ui_graph_commands[2] = {};
+#include "display_layout.hpp"
+#include <new>
+static DisplayMailbox *s_display_ui = nullptr;
 static bool s_display_ui_storage_attempted = false;
-static bool s_display_ui_storage_available = false;
 static bool fail_allocation = true;
 static size_t allocation_calls = 0;
 static size_t requested_count = 0;
@@ -5081,7 +5072,7 @@ static void *heap_caps_calloc(size_t count, size_t size, uint32_t caps) {
     requested_caps = caps;
     return fail_allocation ? nullptr : std::calloc(count, size);
 }
-''' + initializer + r'''
+''' + initializer + parser_api + r'''
 int main() {
     assert(sizeof(coffee_display_ui_command_t) == 46);
     static_assert(sizeof(coffee_display_ui_graph_t) ==
@@ -5091,20 +5082,10 @@ int main() {
     assert(!display_ui_storage_initialize());
     assert(allocation_calls == 1);
     assert(requested_count == 1U);
-    assert(requested_size == 3U * COFFEE_DISPLAY_UI_MAX_COMMANDS *
-        sizeof(coffee_display_ui_command_t) + 3U * sizeof(coffee_display_ui_graph_t));
-    assert(requested_size == 46212U);
-    static_assert(COFFEE_DISPLAY_UI_MAX_COMMANDS *
-        sizeof(coffee_display_ui_command_t) <= 16U * 1024U,
-        "mailbox commands remain within the original 16 KiB budget");
+    assert(requested_size == sizeof(DisplayMailbox) && requested_size <= 32U * 1024U);
     assert(requested_caps == (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    assert(s_display_ui_storage == nullptr);
-    assert(s_display_ui_parse_buffer == nullptr);
-    assert(s_display_ui_commands[0] == nullptr && s_display_ui_commands[1] == nullptr);
-    assert(s_display_ui_graph_storage == nullptr);
-    assert(s_display_ui_graph_parse_buffer == nullptr);
-    assert(s_display_ui_graph_commands[0] == nullptr &&
-           s_display_ui_graph_commands[1] == nullptr);
+    assert(!coffee_data_plane_display_ui_parser_buffer());
+    assert(!coffee_data_plane_display_ui_graph_parser_buffer());
     assert(s_status.display_ui_storage_available == 0);
     assert(s_status.display_ui_errors == 1);
     assert(!display_ui_storage_initialize());
@@ -5116,23 +5097,17 @@ int main() {
     allocation_calls = 0;
     assert(display_ui_storage_initialize());
     assert(allocation_calls == 1);
-    assert(s_display_ui_storage_available);
     assert(s_status.display_ui_storage_available == 1);
-    assert(s_display_ui_parse_buffer == s_display_ui_storage);
-    assert(s_display_ui_commands[0] ==
-        s_display_ui_storage + COFFEE_DISPLAY_UI_MAX_COMMANDS);
-    assert(s_display_ui_commands[1] ==
-        s_display_ui_storage + 2U * COFFEE_DISPLAY_UI_MAX_COMMANDS);
-    assert(s_display_ui_graph_storage == reinterpret_cast<
-        coffee_display_ui_graph_t *>(reinterpret_cast<uint8_t *>(
-            s_display_ui_storage) + 3U * COFFEE_DISPLAY_UI_MAX_COMMANDS *
-            sizeof(coffee_display_ui_command_t)));
-    assert(s_display_ui_graph_parse_buffer == s_display_ui_graph_storage);
-    assert(s_display_ui_graph_commands[0] == s_display_ui_graph_storage + 1);
-    assert(s_display_ui_graph_commands[1] == s_display_ui_graph_storage + 2);
+    auto *commands = coffee_data_plane_display_ui_parser_buffer();
+    auto *graph = coffee_data_plane_display_ui_graph_parser_buffer();
+    assert(commands && graph);
+    commands[COFFEE_DISPLAY_UI_MAX_COMMANDS - 1].color = 7;
+    graph->trace[0] = 3;
     assert(display_ui_storage_initialize());
+    assert(coffee_data_plane_display_ui_parser_buffer() == commands);
+    assert(coffee_data_plane_display_ui_graph_parser_buffer() == graph);
     assert(allocation_calls == 1); // One lifetime allocation.
-    std::free(s_display_ui_storage);
+    std::free(s_display_ui);
     return 0;
 }
 '''
@@ -5300,7 +5275,9 @@ static const int pdTRUE = 1;
 #define portMAX_DELAY 0xffffffffU
 #define portENTER_CRITICAL(lock) ((void)(lock))
 #define portEXIT_CRITICAL(lock) ((void)(lock))
-static bool s_display_ui_storage_available = true;
+#include "display_layout.hpp"
+static DisplayMailbox mailbox = {};
+static DisplayMailbox *s_display_ui = &mailbox;
 static int xSemaphoreTake(SemaphoreHandle_t mutex, int timeout) {
     assert(timeout == 0 || static_cast<uint32_t>(timeout) == portMAX_DELAY);
     if (mutex->locked) return 0;
@@ -5310,21 +5287,9 @@ static int xSemaphoreTake(SemaphoreHandle_t mutex, int timeout) {
 static void xSemaphoreGive(SemaphoreHandle_t mutex) { mutex->locked = false; }
 static FakeSemaphore fake_mutex = {};
 static SemaphoreHandle_t s_display_ui_mutex = &fake_mutex;
-static coffee_display_ui_command_t
-    s_display_ui_storage[3 * COFFEE_DISPLAY_UI_MAX_COMMANDS] = {};
-static coffee_display_ui_command_t *s_display_ui_commands[2] = {
-    s_display_ui_storage + COFFEE_DISPLAY_UI_MAX_COMMANDS,
-    s_display_ui_storage + (2 * COFFEE_DISPLAY_UI_MAX_COMMANDS)};
-static coffee_display_ui_graph_t s_display_ui_graph_storage[3] = {};
-static coffee_display_ui_graph_t *s_display_ui_graph_commands[2] = {
-    &s_display_ui_graph_storage[1], &s_display_ui_graph_storage[2]};
-static uint16_t s_display_ui_command_counts[2] = {};
-static uint8_t s_display_ui_active_buffer = 0;
-static bool s_display_ui_available = false;
 static coffee_data_plane_status_t s_status = {};
 static int s_lock = 0;
 static coffee_display_geometry_t s_display_geometry = {1, 320, 240, 1};
-static uint32_t s_display_ui_geometry_generations[2] = {};
 static uint64_t fake_now_us = 1233;
 static uint64_t now_us() { return ++fake_now_us; }
 ''' + validation_helpers + "\n" + graph_validation_helpers + "\n" + \
@@ -5337,10 +5302,11 @@ static void set_graph_u32(coffee_display_ui_command_t *command,
     std::memcpy(&command->args[first + 1], &high, sizeof(high));
 }
 int main() {
-    const coffee_display_ui_command_t *commands = nullptr;
-    const coffee_display_ui_graph_t *graph = nullptr;
-    size_t count = 0;
-    uint32_t generation = 0;
+    DisplayLayout frame = {};
+    auto &commands = frame.commands;
+    auto &generation = frame.generation;
+    auto &count = frame.count;
+    auto &graph = frame.graph;
     coffee_display_ui_command_t first[2] = {};
     first[0].opcode = COFFEE_DISPLAY_UI_FILL_SCREEN;
     first[0].color = 11;
@@ -5349,28 +5315,25 @@ int main() {
     first[1].args[1] = 30;
     std::memcpy(first[1].payload.text, "old", 4);
     coffee_display_ui_command_t same[2] = {first[0], first[1]};
-    s_display_ui_storage_available = false;
+    s_display_ui = nullptr;
     assert(!coffee_data_plane_display_ui_validate(first, 2, nullptr));
     assert(!coffee_data_plane_display_ui_submit(first, 2, nullptr));
     assert(!fake_mutex.locked);
-    s_display_ui_storage_available = true;
-    assert(!coffee_data_plane_display_ui_acquire(&commands, &count, &graph,
-                                                &generation));
+    s_display_ui = &mailbox;
+    assert(!display_ui_snapshot(frame));
     assert(!fake_mutex.locked); // Before the first frame, no uninitialized buffer is exposed.
     assert(coffee_data_plane_display_ui_submit(first, 2, nullptr));
     assert(s_status.display_ui_generation == 1);
     assert(s_status.display_ui_command_count == 2);
     assert(s_status.display_ui_last_publish_us == 1234);
-    const uint8_t first_buffer = s_display_ui_active_buffer;
 
     // Mutating caller memory cannot change the active mailbox. Republishing
     // the original normalized bytes refreshes freshness without a new content
-    // generation, buffer flip, or redraw trigger.
+    // generation or redraw trigger.
     first[0].color = 99;
     assert(coffee_data_plane_display_ui_submit(same, 2, nullptr));
     assert(s_status.display_ui_generation == 1);
     assert(s_status.display_ui_last_publish_us == 1235);
-    assert(s_display_ui_active_buffer == first_buffer);
     assert(s_status.display_ui_available == 1);
 
     // Publication time remains diagnostic; availability owns stale state.
@@ -5386,8 +5349,7 @@ int main() {
     assert(!coffee_display_timing::ui_stale(true,
         s_status.display_ui_last_publish_us, stale_at));
 
-    assert(coffee_data_plane_display_ui_acquire(&commands, &count, &graph,
-                                                &generation));
+    assert(display_ui_snapshot(frame));
     assert(count == 2 && generation == 1 && commands[0].color == 11);
     assert(std::strcmp(commands[1].payload.text, "old") == 0);
 
@@ -5398,28 +5360,31 @@ int main() {
     coffee_display_ui_command_t third = {};
     third.opcode = COFFEE_DISPLAY_UI_FILL_SCREEN;
     third.color = 33;
+    assert(!fake_mutex.locked);
+    fake_mutex.locked = true;
+    assert(!display_ui_snapshot(frame));
     assert(!coffee_data_plane_display_ui_submit(&third, 1, nullptr));
+    fake_mutex.locked = false;
     assert(commands[0].color == 11);
     assert(s_status.display_ui_generation == 1);
     assert(s_status.display_ui_last_publish_us == before_busy_publish);
-    coffee_data_plane_display_ui_release();
+    assert(!fake_mutex.locked);
 
     assert(coffee_data_plane_display_ui_submit(same, 2, nullptr));
     assert(s_status.display_ui_generation == 2);
+    assert(generation == 1 && std::strcmp(commands[1].payload.text, "old") == 0);
     assert(s_status.display_ui_last_publish_us == before_busy_publish + 1);
-    assert(coffee_data_plane_display_ui_acquire(&commands, &count, &graph,
-                                                &generation));
+    assert(display_ui_snapshot(frame));
     assert(count == 2 && generation == 2 && commands[1].payload.text[0] == 'n');
-    coffee_data_plane_display_ui_release();
+    assert(!fake_mutex.locked);
 
     // A changed frame length is also a content revision.
     assert(coffee_data_plane_display_ui_submit(&third, 1, nullptr));
     assert(s_status.display_ui_generation == 3);
     assert(s_status.display_ui_command_count == 1);
-    assert(coffee_data_plane_display_ui_acquire(&commands, &count, &graph,
-                                                &generation));
+    assert(display_ui_snapshot(frame));
     assert(count == 1 && generation == 3 && commands[0].color == 33);
-    coffee_data_plane_display_ui_release();
+    assert(!fake_mutex.locked);
 
     coffee_display_ui_command_t graph_frame[2] = {};
     graph_frame[0].opcode = COFFEE_DISPLAY_UI_FILL_SCREEN;
@@ -5433,39 +5398,31 @@ int main() {
     graph_input.trace[0] = 23;
     assert(coffee_data_plane_display_ui_submit(graph_frame, 2, &graph_input));
     assert(s_status.display_ui_generation == 4);
-    assert(coffee_data_plane_display_ui_acquire(&commands, &count, &graph,
-                                                &generation));
-    assert(count == 2 && generation == 4 && graph != nullptr);
-    assert(graph->trace[0] == 23);
-    graph_input.trace[0] = 24;
-    assert(!coffee_data_plane_display_ui_submit(graph_frame, 2, &graph_input));
-    assert(graph->trace[0] == 23); // The acquired frame pins its sidecar too.
-    coffee_data_plane_display_ui_release();
-    graph_input.trace[0] = 23;
+    assert(display_ui_snapshot(frame));
+    assert(count == 2 && generation == 4);
+    assert(graph.trace[0] == 23);
+    assert(!fake_mutex.locked);
     assert(coffee_data_plane_display_ui_submit(graph_frame, 2, &graph_input));
     assert(s_status.display_ui_generation == 4);
     graph_input.trace[0] = 24;
     assert(coffee_data_plane_display_ui_submit(graph_frame, 2, &graph_input));
+    assert(graph.trace[0] == 23); // The renderer still owns its old snapshot.
     assert(s_status.display_ui_generation == 5);
-    assert(coffee_data_plane_display_ui_acquire(&commands, &count, &graph,
-                                                &generation));
-    assert(count == 2 && generation == 5 && graph->trace[0] == 24);
-    coffee_data_plane_display_ui_release();
+    assert(display_ui_snapshot(frame));
+    assert(count == 2 && generation == 5 && graph.trace[0] == 24);
+    assert(!fake_mutex.locked);
 
     // A frame composed for the old dimensions cannot survive a rotation.
     s_display_geometry = {0, 240, 320, 2};
-    assert(!coffee_data_plane_display_ui_acquire(
-        &commands, &count, &graph, &generation));
+    assert(!display_ui_snapshot(frame));
     assert(!fake_mutex.locked);
     assert(!coffee_data_plane_display_ui_submit_for_geometry(
         same, 2, nullptr, 1));
     assert(coffee_data_plane_display_ui_submit_for_geometry(
         same, 2, nullptr, 2));
-    uint32_t geometry_generation = 0;
-    assert(coffee_data_plane_display_ui_acquire_for_geometry(
-        &commands, &count, &graph, &generation, &geometry_generation));
-    assert(geometry_generation == 2 && commands[1].payload.text[0] == 'n');
-    coffee_data_plane_display_ui_release();
+    assert(display_ui_snapshot(frame));
+    assert(frame.geometry_generation == 2 && commands[1].payload.text[0] == 'n');
+    assert(!fake_mutex.locked);
     return 0;
 }
 '''

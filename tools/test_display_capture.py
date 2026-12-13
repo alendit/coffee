@@ -308,6 +308,7 @@ int main() {
 #include "coffee_ble.h"
 #include "brew_observations.hpp"
 #include "display_capture.h"
+#include "display_layout.hpp"
 #include "display_bindings.hpp"
 #include "display_model.h"
 #include "display_rotation_state.hpp"
@@ -785,9 +786,7 @@ public:
     void drawArc(int, int, int, int, int, int, uint16_t) {}
 };
 
-bool coffee_data_plane_display_ui_acquire(
-    const coffee_display_ui_command_t **commands, size_t *count,
-    const coffee_display_ui_graph_t **graph, uint32_t *generation) {
+static bool display_ui_snapshot(DisplayLayout &out) {
     ++g_ui_acquire_calls;
     if (g_fail_first_wake_acquire && g_delay_calls == 3) {
         assert(!M5.Display.awake); // A busy mailbox must not wake the panel.
@@ -804,23 +803,13 @@ bool coffee_data_plane_display_ui_acquire(
         s_status.display_ui_last_publish_us = g_now + 1;
         ++s_status.display_ui_generation;
     }
-    *commands = s_ui_commands;
-    *count = 1;
-    *graph = &s_ui_graph;
-    *generation = s_status.display_ui_generation;
+    out.commands[0] = s_ui_commands[0];
+    out.count = 1;
+    out.graph = s_ui_graph;
+    out.generation = s_status.display_ui_generation;
+    out.geometry_generation = s_display_geometry.generation;
     return true;
 }
-bool coffee_data_plane_display_ui_acquire_for_geometry(
-    const coffee_display_ui_command_t **commands, size_t *count,
-    const coffee_display_ui_graph_t **graph, uint32_t *generation,
-    uint32_t *geometry_generation) {
-    const bool acquired = coffee_data_plane_display_ui_acquire(
-        commands, count, graph, generation);
-    if (geometry_generation != nullptr)
-        *geometry_generation = s_display_geometry.generation;
-    return acquired;
-}
-void coffee_data_plane_display_ui_release() {}
 bool coffee_data_plane_ota_status(const char *, coffee_ota_upload_status_t *status) {
     *status = s_ota_status;
     return true;

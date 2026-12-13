@@ -368,7 +368,7 @@ bool display_rotation_apply_pending(M5Canvas &canvas) {
                              static_cast<uint16_t>(display_height),
                              COFFEE_DISPLAY_ROTATION_ERROR_NONE);
     canvas.fillScreen(kDisplayBackground);
-    s_display_ui_available = false;
+    if (s_display_ui) s_display_ui->published.count = 0;
     portENTER_CRITICAL(&s_lock);
     s_status.display_ui_available = 0;
     s_status.display_ui_stale = 1;
@@ -790,16 +790,8 @@ void display_task(void *) {
             display_capture_service(canvas, display_awake);
             continue;
         }
-        const coffee_display_ui_command_t *commands = nullptr;
-        const coffee_display_ui_graph_t *graph = nullptr;
-        size_t command_count = 0;
-        uint32_t rendered_generation = 0;
-        uint32_t rendered_geometry_generation = 0;
-        const bool ui_acquired = frame_plan.acquire_ui &&
-            coffee_data_plane_display_ui_acquire_for_geometry(
-                &commands, &command_count, &graph, &rendered_generation,
-                &rendered_geometry_generation);
-        (void)rendered_geometry_generation;
+        auto &layout = render_state->layout;
+        const bool ui_acquired = frame_plan.acquire_ui && display_ui_snapshot(layout);
         if (!ui_acquired && !frame_plan.draw_overlay) {
             // Keep the last complete frame during a busy mailbox, including
             // OTA restoration. Never replace it with an intermediate blank.
@@ -808,20 +800,11 @@ void display_task(void *) {
             continue;
         }
         if (ui_acquired) {
-            // Retain the immutable layout locally. The editor never shares a
-            // lock with drawing or the display bus transfer.
-            if (render_state->layout_generation != rendered_generation) {
-                memcpy(render_state->commands, commands, command_count * sizeof(*commands));
-                if (graph != nullptr) render_state->graph = *graph;
-                render_state->layout_generation = rendered_generation;
-            }
-            coffee_data_plane_display_ui_release();
-            commands = render_state->commands;
-            graph = &render_state->graph;
-            const uint64_t signature = display_frame_signature(commands, command_count, graph, *render_state);
+            const uint64_t signature = display_frame_signature(
+                layout.commands, layout.count, &layout.graph, *render_state);
             if (!frame_plan.force_render && !waking && !manual_wake && !ui_stale_changed &&
                 render_state->signature == signature) {
-                last_generation = rendered_generation;
+                last_generation = layout.generation;
                 render_state->previous_frame = render_state->frame;
                 render_state->graph_sequence = render_state->machine.graph_sequence;
                 portENTER_CRITICAL(&s_lock);
@@ -840,14 +823,14 @@ void display_task(void *) {
             ui_stale = display_ui_stale_at(
                 acquired_timing.ui_available, acquired_timing.ui_publish_us,
                 acquired_timing.now_us);
-            display_retained_apply(canvas, commands, command_count, graph, *render_state);
+            display_retained_apply(canvas, layout.commands, layout.count, &layout.graph, *render_state);
             if (ui_stale) {
                 // This native health marker makes a frozen temperature visibly stale.
                 canvas.drawCircle(canvas.width() - 90, 23, 3, kDisplayAmber);
             }
         }
         if (ui_acquired) {
-            last_generation = rendered_generation;
+            last_generation = layout.generation;
             last_ui_stale = ui_stale;
             render_state->previous_frame = render_state->frame;
             render_state->graph_sequence = render_state->machine.graph_sequence;
@@ -939,40 +922,16 @@ const char *load_target_from_nvs() {
 }
 
 bool display_ui_storage_initialize() {
-    if (s_display_ui_storage_attempted) {
-        return s_display_ui_storage_available;
-    }
+    if (s_display_ui_storage_attempted) return s_display_ui != nullptr;
     s_display_ui_storage_attempted = true;
-    const size_t command_slots =
-        static_cast<size_t>(COFFEE_DISPLAY_UI_MAX_COMMANDS) * 3U;
-    const size_t command_bytes =
-        command_slots * sizeof(coffee_display_ui_command_t);
-    const size_t graph_bytes = 3U * sizeof(coffee_display_ui_graph_t);
-    s_display_ui_storage = static_cast<coffee_display_ui_command_t *>(
-        heap_caps_calloc(1U, command_bytes + graph_bytes,
-                         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    if (s_display_ui_storage == nullptr) {
-        portENTER_CRITICAL(&s_lock);
-        s_status.display_ui_storage_available = 0;
-        ++s_status.display_ui_errors;
-        portEXIT_CRITICAL(&s_lock);
-        return false;
-    }
-    s_display_ui_parse_buffer = s_display_ui_storage;
-    s_display_ui_commands[0] = s_display_ui_storage +
-        COFFEE_DISPLAY_UI_MAX_COMMANDS;
-    s_display_ui_commands[1] = s_display_ui_storage +
-        (2U * COFFEE_DISPLAY_UI_MAX_COMMANDS);
-    s_display_ui_graph_storage = reinterpret_cast<coffee_display_ui_graph_t *>(
-        reinterpret_cast<uint8_t *>(s_display_ui_storage) + command_bytes);
-    s_display_ui_graph_parse_buffer = s_display_ui_graph_storage;
-    s_display_ui_graph_commands[0] = s_display_ui_graph_storage + 1U;
-    s_display_ui_graph_commands[1] = s_display_ui_graph_storage + 2U;
-    s_display_ui_storage_available = true;
+    auto *storage = heap_caps_calloc(1, sizeof(DisplayMailbox),
+                                     MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (storage) s_display_ui = new (storage) DisplayMailbox;
     portENTER_CRITICAL(&s_lock);
-    s_status.display_ui_storage_available = 1;
+    s_status.display_ui_storage_available = s_display_ui != nullptr;
+    if (!s_display_ui) ++s_status.display_ui_errors;
     portEXIT_CRITICAL(&s_lock);
-    return true;
+    return s_display_ui != nullptr;
 }
 
 }  // namespace

@@ -1,11 +1,11 @@
 extern "C" coffee_display_ui_command_t *
 coffee_data_plane_display_ui_parser_buffer(void) {
-    return s_display_ui_parse_buffer;
+    return s_display_ui ? s_display_ui->parser : nullptr;
 }
 
 extern "C" coffee_display_ui_graph_t *
 coffee_data_plane_display_ui_graph_parser_buffer(void) {
-    return s_display_ui_graph_parse_buffer;
+    return s_display_ui ? &s_display_ui->parser_graph : nullptr;
 }
 
 extern "C" bool coffee_data_plane_display_ui_validate(
@@ -15,16 +15,15 @@ extern "C" bool coffee_data_plane_display_ui_validate(
         commands, count, graph, 0);
 }
 
-extern "C" bool coffee_data_plane_display_ui_validate_for_geometry(
+static bool display_ui_validate(
     const coffee_display_ui_command_t *commands, size_t count,
     const coffee_display_ui_graph_t *graph,
-    uint32_t expected_geometry_generation) {
-    if (!s_display_ui_storage_available || commands == nullptr || count == 0 ||
+    uint32_t expected_geometry_generation, coffee_display_geometry_t &geometry) {
+    if (!s_display_ui || commands == nullptr || count == 0 ||
         count > COFFEE_DISPLAY_UI_MAX_COMMANDS ||
         commands[0].opcode != COFFEE_DISPLAY_UI_FILL_SCREEN) {
         return false;
     }
-    coffee_display_geometry_t geometry;
     portENTER_CRITICAL(&s_lock);
     geometry = s_display_geometry;
     portEXIT_CRITICAL(&s_lock);
@@ -41,6 +40,13 @@ extern "C" bool coffee_data_plane_display_ui_validate_for_geometry(
     return graph_count == (graph == nullptr ? 0U : 1U);
 }
 
+extern "C" bool coffee_data_plane_display_ui_validate_for_geometry(
+    const coffee_display_ui_command_t *commands, size_t count,
+    const coffee_display_ui_graph_t *graph, uint32_t expected_geometry_generation) {
+    coffee_display_geometry_t geometry;
+    return display_ui_validate(commands, count, graph, expected_geometry_generation, geometry);
+}
+
 extern "C" bool coffee_data_plane_display_ui_submit(
     const coffee_display_ui_command_t *commands, size_t count,
     const coffee_display_ui_graph_t *graph) {
@@ -52,113 +58,36 @@ extern "C" bool coffee_data_plane_display_ui_submit_for_geometry(
     const coffee_display_ui_command_t *commands, size_t count,
     const coffee_display_ui_graph_t *graph,
     uint32_t expected_geometry_generation) {
-    if (!s_display_ui_storage_available || s_display_ui_commands[0] == nullptr ||
-        s_display_ui_commands[1] == nullptr ||
-        !coffee_data_plane_display_ui_validate_for_geometry(
-            commands, count, graph, expected_geometry_generation) ||
-        s_display_ui_mutex == nullptr ||
-        xSemaphoreTake(s_display_ui_mutex, portMAX_DELAY) != pdTRUE) {
+    if (!s_display_ui_mutex || xSemaphoreTake(s_display_ui_mutex, portMAX_DELAY) != pdTRUE)
         return false;
-    }
     coffee_display_geometry_t geometry;
-    portENTER_CRITICAL(&s_lock);
-    geometry = s_display_geometry;
-    portEXIT_CRITICAL(&s_lock);
-    if ((expected_geometry_generation != 0 &&
-         expected_geometry_generation != geometry.generation) ||
-        !coffee_display_geometry_valid(&geometry)) {
-        xSemaphoreGive(s_display_ui_mutex);
-        return false;
-    }
-    for (size_t i = 0; i < count; ++i) {
-        if (!display_ui_command_valid(commands[i], geometry.width,
-                                      geometry.height)) {
-            xSemaphoreGive(s_display_ui_mutex);
-            return false;
-        }
-    }
-    const uint8_t active = s_display_ui_active_buffer;
-    // coffee_uart zeroes each validated command struct before filling fields,
-    // making byte equality stable across unused args and text tails.
-    const bool unchanged = s_display_ui_available &&
-        s_display_ui_geometry_generations[active] == geometry.generation &&
-        s_display_ui_command_counts[active] == count &&
-        memcmp(s_display_ui_commands[active], commands,
-               count * sizeof(commands[0])) == 0 &&
-        (graph == nullptr ||
-         memcmp(s_display_ui_graph_commands[active], graph,
-                sizeof(*graph)) == 0);
-    if (!unchanged) {
-        const uint8_t inactive = static_cast<uint8_t>(1U - active);
-        memcpy(s_display_ui_commands[inactive], commands,
-               count * sizeof(commands[0]));
-        if (graph != nullptr) {
-            memcpy(s_display_ui_graph_commands[inactive], graph,
-                   sizeof(*graph));
-        } else {
-            memset(s_display_ui_graph_commands[inactive], 0,
-                   sizeof(*s_display_ui_graph_commands[inactive]));
-        }
-        s_display_ui_command_counts[inactive] = static_cast<uint16_t>(count);
-        s_display_ui_geometry_generations[inactive] = geometry.generation;
-        s_display_ui_active_buffer = inactive;
-    }
-    s_display_ui_available = true;
-    portENTER_CRITICAL(&s_lock);
-    if (!unchanged) ++s_status.display_ui_generation;
-    s_status.display_ui_command_count = static_cast<uint16_t>(count);
-    s_status.display_ui_available = 1;
-    s_status.display_ui_stale = 0;
-    s_status.display_ui_last_publish_us = now_us();
-    portEXIT_CRITICAL(&s_lock);
-    xSemaphoreGive(s_display_ui_mutex);
-    return true;
-}
-
-extern "C" bool coffee_data_plane_display_ui_acquire(
-    const coffee_display_ui_command_t **commands, size_t *count,
-    const coffee_display_ui_graph_t **graph, uint32_t *generation) {
-    return coffee_data_plane_display_ui_acquire_for_geometry(
-        commands, count, graph, generation, nullptr);
-}
-
-extern "C" bool coffee_data_plane_display_ui_acquire_for_geometry(
-    const coffee_display_ui_command_t **commands, size_t *count,
-    const coffee_display_ui_graph_t **graph, uint32_t *generation,
-    uint32_t *geometry_generation) {
-    if (commands == nullptr || count == nullptr || generation == nullptr ||
-        graph == nullptr ||
-        !s_display_ui_storage_available || s_display_ui_commands[0] == nullptr ||
-        s_display_ui_commands[1] == nullptr ||
-        s_display_ui_mutex == nullptr ||
-        xSemaphoreTake(s_display_ui_mutex, 0) != pdTRUE) {
-        return false;
-    }
-    if (!s_display_ui_available) {
-        xSemaphoreGive(s_display_ui_mutex);
-        return false;
-    }
-    const uint8_t active = s_display_ui_active_buffer;
-    coffee_display_geometry_t geometry;
-    portENTER_CRITICAL(&s_lock);
-    geometry = s_display_geometry;
-    if (s_display_ui_geometry_generations[active] != geometry.generation) {
+    const bool valid = display_ui_validate(commands, count, graph,
+                                           expected_geometry_generation, geometry);
+    if (valid) {
+        auto &layout = s_display_ui->published;
+        layout.publish(commands, count, graph, geometry.generation);
+        const uint64_t published_at = now_us();
+        portENTER_CRITICAL(&s_lock);
+        s_status.display_ui_generation = layout.generation;
+        s_status.display_ui_command_count = layout.count;
+        s_status.display_ui_available = 1;
+        s_status.display_ui_stale = 0;
+        s_status.display_ui_last_publish_us = published_at;
         portEXIT_CRITICAL(&s_lock);
-        xSemaphoreGive(s_display_ui_mutex);
-        return false;
     }
-    *commands = s_display_ui_commands[active];
-    *graph = s_display_ui_graph_commands[active];
-    *count = s_display_ui_command_counts[active];
-    *generation = s_status.display_ui_generation;
-    portEXIT_CRITICAL(&s_lock);
-    if (geometry_generation != nullptr)
-        *geometry_generation = geometry.generation;
-    return true;
+    xSemaphoreGive(s_display_ui_mutex);
+    return valid;
 }
 
-extern "C" void coffee_data_plane_display_ui_release(void) {
-    if (s_display_ui_mutex != nullptr) xSemaphoreGive(s_display_ui_mutex);
+static bool display_ui_snapshot(DisplayLayout &out) {
+    if (!s_display_ui || !s_display_ui_mutex ||
+        xSemaphoreTake(s_display_ui_mutex, 0) != pdTRUE) return false;
+    portENTER_CRITICAL(&s_lock);
+    const uint32_t geometry = s_display_geometry.generation;
+    portEXIT_CRITICAL(&s_lock);
+    const bool available = s_display_ui->published.snapshot(out, geometry);
+    xSemaphoreGive(s_display_ui_mutex);
+    return available;
 }
 
 extern "C" bool coffee_data_plane_display_model(coffee_display_model_t *model) {

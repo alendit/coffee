@@ -324,8 +324,11 @@ original RX timestamps remain unchanged in captures. The display sleeps after
 30 seconds without UART activity unless a bounded manual wake, an OTA screen,
 or restoration of that screen keeps it awake.
 
-The task copies a changed layout under the mailbox mutex and releases it before
-resolving values, drawing or transferring pixels. Unchanged resolved commands
+The [mailbox](../firmware/native_transport/display_layout.hpp) holds one parser
+buffer and one published layout. The display task copies a changed layout
+and its graph into its own storage under the mailbox mutex. It releases the
+mutex before resolving values, drawing or transferring pixels. A busy mailbox
+leaves the previous frame on screen. Unchanged resolved commands
 and graphs skip drawing and presentation. OTA restoration and panel wake still
 require a complete canvas.
 

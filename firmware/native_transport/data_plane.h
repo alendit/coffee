@@ -901,14 +901,6 @@ bool coffee_data_plane_display_ui_submit_for_geometry(
     const coffee_display_ui_command_t *commands, size_t count,
     const coffee_display_ui_graph_t *graph,
     uint32_t expected_geometry_generation);
-bool coffee_data_plane_display_ui_acquire(
-    const coffee_display_ui_command_t **commands, size_t *count,
-    const coffee_display_ui_graph_t **graph, uint32_t *generation);
-bool coffee_data_plane_display_ui_acquire_for_geometry(
-    const coffee_display_ui_command_t **commands, size_t *count,
-    const coffee_display_ui_graph_t **graph, uint32_t *generation,
-    uint32_t *geometry_generation);
-void coffee_data_plane_display_ui_release(void);
 void coffee_data_plane_display_ui_error(void);
 coffee_display_capture_result_t coffee_data_plane_display_capture_request(
     const char *capture_id, const char *expected_runtime,
