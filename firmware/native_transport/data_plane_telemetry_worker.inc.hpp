@@ -1,8 +1,7 @@
 void telemetry_task(void *context) {
     coffee_startup_diagnostics_checkpoint(
         "telemetry_task_enter", "telemetry", "enter", nullptr);
-    // The single-owner state is constructed in PSRAM before this worker starts;
-    // pass it as task context instead of reserving its 17 KiB in internal RAM.
+    // Startup constructs this worker's state in PSRAM and transfers ownership here.
     TelemetryState &telemetry = *static_cast<TelemetryState *>(context);
     telemetry.temperature_c = NAN;
     telemetry.sensor_c = NAN;
@@ -50,14 +49,7 @@ void telemetry_task(void *context) {
             xQueueReceive(s_telemetry_queue, &input,
                           telemetry_wait_ticks) == pdTRUE;
         telemetry_sync_stop_input_run(&telemetry);
-        uint32_t dropped = telemetry_dropped_snapshot();
-        uint32_t previously_dropped = telemetry.telemetry_dropped_seen;
-        uint64_t drop_observed_us = now_us();
-        if (telemetry_apply_drop_count(&telemetry, dropped,
-                                       drop_observed_us)) {
-            machine_event_push_gap(dropped - previously_dropped,
-                                   drop_observed_us);
-        }
+        telemetry_apply_capture_drops(&telemetry);
         if (received) {
             process_telemetry_input(&telemetry, input);
         }
@@ -70,14 +62,7 @@ void telemetry_task(void *context) {
         telemetry_apply_scale_drops(&telemetry);
         telemetry_apply_pressure_drops(&telemetry);
         telemetry_advance_scale_watermark_if_drained(&telemetry);
-        dropped = telemetry_dropped_snapshot();
-        previously_dropped = telemetry.telemetry_dropped_seen;
-        drop_observed_us = now_us();
-        if (telemetry_apply_drop_count(&telemetry, dropped,
-                                       drop_observed_us)) {
-            machine_event_push_gap(dropped - previously_dropped,
-                                   drop_observed_us);
-        }
+        telemetry_apply_capture_drops(&telemetry);
         publish_telemetry(&telemetry, now_us());
         publish_shot_live_status(&telemetry);
         pump_strength_startup_gate_notify(&telemetry);

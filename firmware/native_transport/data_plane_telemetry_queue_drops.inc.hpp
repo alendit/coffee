@@ -1,10 +1,13 @@
 
 
-uint32_t telemetry_dropped_snapshot() {
+void telemetry_apply_capture_drops(TelemetryState *state) {
     portENTER_CRITICAL(&s_lock);
     const uint32_t dropped = s_telemetry_dropped;
     portEXIT_CRITICAL(&s_lock);
-    return dropped;
+    const uint32_t previous = state->telemetry_dropped_seen;
+    const uint64_t observed_us = now_us();
+    if (telemetry_apply_drop_count(state, dropped, observed_us))
+        machine_event_push_gap(dropped - previous, observed_us);
 }
 
 template<class Event>
@@ -12,10 +15,7 @@ bool telemetry_take_loss(TelemetryState *state, SensorIngress &sensor, Event &ev
     portENTER_CRITICAL(&s_lock);
     const bool lost = sensor.take_loss_locked(event);
     portEXIT_CRITICAL(&s_lock);
-    if (!lost || !state->cleaning.active) return lost;
-    coffee_shot_live_summary_t live = {};
-    state->shot_recorder.live_summary(&live);
-    return live.phase == COFFEE_SHOT_LIVE_TAIL;
+    return lost && (!state->cleaning.active || state->cup.tail_active());
 }
 
 void telemetry_apply_scale_drops(TelemetryState *state) {

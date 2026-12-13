@@ -87,6 +87,7 @@ struct BrewCupMetrics : private BrewCupState {
     void close_tail(uint64_t at_us, uint8_t reason, bool stable);
     void invalidate_scale_derivation(const coffee_shot_scale_event_t &event);
     void reset();
+    bool tail_active() const { return tail_active_; }
     void normal_start(uint64_t at_us);
     void preinfusion_update(const coffee_shot_preinfusion_t &preinfusion);
     void live_summary(coffee_shot_live_summary_t *summary) const;

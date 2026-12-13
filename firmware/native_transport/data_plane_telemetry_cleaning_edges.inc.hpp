@@ -15,10 +15,8 @@ void telemetry_enter_cleaning(TelemetryState *state, uint64_t at) {
     state->cleaning.active = 1;
     state->cleaning.flushes_completed = 0;
     state->cleaning.flush_count_uncertain = 0;
-    coffee_shot_live_summary_t live = {};
-    state->shot_recorder.live_summary(&live);
     state->cleaning.preserve_previous_tail =
-        shot_start_us == 0 && live.phase == COFFEE_SHOT_LIVE_TAIL;
+        shot_start_us == 0 && state->cup.tail_active();
     state->brew_input.cleaning_shot_id[0] = '\0';
     if (shot_start_us != 0) {
         (void)state->shot_recorder.discard_current(at, shot_start_us,

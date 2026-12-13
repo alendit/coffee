@@ -1497,6 +1497,25 @@ int main() {
            emitted[2].scale.received_us == 8200 &&
            idle.shot_recorder.pending_scale_dropped() == 0);
 
+    // Cleaning can start while the previous shot still accepts scale data.
+    // Report losses for that tail, then discard losses once it has closed.
+    idle.shot_recorder.qualified_cycle(8300, 91.0f, 0.0f, false);
+    idle.cleaning.active = 1;
+    queue.capacity = 0;
+    emitted_count = 0;
+    after_idle.received_us = 8400;
+    assert(!coffee_data_plane_scale_event(&after_idle));
+    telemetry_apply_scale_drops(&idle);
+    idle.shot_recorder.advance_scale_watermark(8400);
+    assert(emitted_count && emitted[0].type == COFFEE_SHOT_EVENT_SCALE &&
+           emitted[0].scale.reason == COFFEE_SHOT_SCALE_REASON_INGRESS_LOSS &&
+           emitted[0].scale.received_us == 8400);
+    idle.shot_recorder.advance_scale_watermark(11000000);
+    after_idle.received_us = 11000100;
+    assert(!coffee_data_plane_scale_event(&after_idle));
+    telemetry_apply_scale_drops(&idle);
+    assert(idle.shot_recorder.pending_scale_depth() == 0);
+
     emitted_count = 0;
     s_scale_input = {};
     queue.capacity = 128;
