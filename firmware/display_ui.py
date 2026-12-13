@@ -57,37 +57,37 @@ def compose(snapshot, wifi_connected=False, lcc_active=False,
         right = width - 8
         when("navigation", False)
         style("DejaVu18")
-        value("thermal_title", "%s", 8, 6)
+        value("thermal_title", "%s", 8, 2)
         when("steam")
-        value("display_elapsed", "%.1f s", right, 6, "-- s", True)
+        value("display_elapsed", "%.1f s", 8, 25, "-- s")
         style("DejaVu12", AMBER)
-        value("thermal_warning", "%s", 8, 28, "")
+        value("thermal_warning", "%s", right, 47 if landscape else 112, "", True)
         end()
         when("cleaning")
         style("DejaVu12", AMBER)
-        value("cleaning_label", "%s", right, 8, "--", True)
-        value("thermal_warning", "%s", 8, 28, "")
+        value("cleaning_label", "%s", 8, 30)
+        value("thermal_warning", "%s", right, 47 if landscape else 112, "", True)
         end()
         when("ready_page")
         when("cleaning", False)
         when("preinfusion_fault")
         style("DejaVu12", AMBER)
-        value("preinfusion_error", "%s", 8, 28, "")
+        value("preinfusion_error", "%s", 8, 30, "")
         end()
         when("preinfusion_fault", False)
         style("DejaVu12", MUTED)
-        value("recipe_name", "%s", 8, 28)
+        value("recipe_name", "%s", 8, 30)
         style("DejaVu12", AMBER)
-        value("thermal_warning", "%s", right, 8, "", True)
+        value("thermal_warning", "%s", right, 47 if landscape else 112, "", True)
         end()
         end()
         end()
         end()
         when("navigation")
         style("DejaVu18")
-        value("recipe_name", "%s", 8, 6)
+        value("recipe_name", "%s", 8, 2)
         style("DejaVu12", MUTED)
-        value("recipe_footer", "%s", 8, 28)
+        value("recipe_footer", "%s", 8, 30)
         end()
 
         baseline_value("thermal_reading", "%s", 8, 79, "DejaVu40")
@@ -109,10 +109,10 @@ def compose(snapshot, wifi_connected=False, lcc_active=False,
         right = width - 8
         title_font = "DejaVu18"
         when("brew")
+        style("DejaVu12")
+        value("stage_caption", "%s", 8, 1)
         style(title_font)
-        value("stage_caption", "%s", 8, 6)
-        style(title_font)
-        value("display_elapsed", "%.1f s", right, 6, "-- s", True)
+        value("display_elapsed", "%.1f s", 8, 14, "-- s")
         baseline_value("objective_reading", "%s", 8, 79, "DejaVu40")
         baseline_value("shot_target", "%s", right if landscape else 8,
                        76 if landscape else 106, "DejaVu12", MUTED, "--", landscape)
@@ -127,10 +127,11 @@ def compose(snapshot, wifi_connected=False, lcc_active=False,
 
         when("review_page")
         style(title_font)
-        value("recipe_name", "%s", 8, 5)
+        value("recipe_name", "%s", 8, 2)
         style("DejaVu12", MUTED)
-        value("timestamp", "%s", 8, 27)
-        value("review_hint", "%s", right, 6, "--", True)
+        value("timestamp", "%s", 8, 30)
+        style("DejaVu12", ACCENT)
+        value("review_hint", "%s", right, 30, "--", True)
         when("review_details", False)
         baseline_value("yield_g", "%.1f g", 8, 76, "DejaVu40", TEXT, "-- g")
         baseline_value("display_elapsed", "%.1f s", right, 76, "DejaVu18",
@@ -171,38 +172,39 @@ def compose(snapshot, wifi_connected=False, lcc_active=False,
         for start, stop in zip(points, points[1:]):
             line(start[0], start[1], stop[0], stop[1], color)
 
+    def status_corner():
+        x, y = width - 82, 3
+
+        def icon(points, color):
+            for start, stop in zip(points, points[1:]):
+                commands.append(["drawSmoothLine", x + start[0], y + start[1],
+                                 x + stop[0], y + stop[1], color])
+
+        wifi = ["wifi", ACCENT, LINE]
+        icon(((0, 4), (3, 2), (6, 1), (9, 2), (12, 4)), wifi)
+        icon(((2, 7), (4, 6), (6, 5), (8, 6), (10, 7)), wifi)
+        commands.append(["fillCircle", x + 6, y + 10, 1, wifi])
+        icon(((16, 2), (23, 9), (19, 12), (19, 0), (23, 3), (16, 10)),
+             ["bluetooth_color"])
+        pump = ["pump_color"]
+        icon(((28, 6), (30, 6), (30, 2), (37, 2), (37, 9), (30, 9), (30, 6)), pump)
+        icon(((37, 4), (40, 4), (40, 7), (37, 7)), pump)
+        icon(((32, 9), (32, 11)), pump)
+        icon(((35, 9), (35, 11)), pump)
+        gauge = ["pressure_color"]
+        icon(((45, 10), (45, 7), (46, 4), (49, 2), (53, 2),
+              (56, 4), (57, 7), (57, 10), (45, 10)), gauge)
+        icon(((51, 10), (54, 6)), gauge)
+        # A single proxy symbol. Each arrow tracks one direction.
+        icon(((61, 4), (73, 4), (70, 1)), ["lcc", ACCENT, LINE])
+        icon(((73, 8), (61, 8), (64, 11)), ["gicar", ACCENT, LINE])
+        style("DejaVu9", MUTED)
+        value("firmware", "v%s", width - 8, 20, "", True)
+
+    status_corner()
     when("common_page", False)
     style("DejaVu18")
     text("VICTORIA", 8, 3)
-    style("Font0", MUTED)
-    value("firmware", "v%s", 8, 22)
-    x = width - 110
-    color = ["wifi", ACCENT, MUTED]
-    commands.extend([["drawCircle", x, 20, 2, color],
-                     ["drawArc", x, 20, 7, 7, 220, 320, color],
-                     ["drawArc", x, 20, 12, 12, 220, 320, color]])
-    x += 12
-    color = ["bluetooth_color"]
-    path(((x + 6, 7), (x + 6, 25)), color)
-    path(((x + 6, 7), (x + 12, 12), (x, 22)), color)
-    path(((x, 10), (x + 12, 20), (x + 6, 25)), color)
-    style("Font0")
-    for label, lx, cx, field in (("L", width - 35, width - 25, "lcc"),
-                                 ("G", width - 18, width - 7, "gicar")):
-        text(label, lx, 12)
-        commands.append(["fillCircle", cx, 16, 2, [field, ACCENT, MUTED]])
-    x, y = width - 75, 9
-    for points in (((x, y + 3), (x + 7, y + 3), (x + 7, y + 10), (x, y + 10), (x, y + 3)),
-                   ((x + 7, y + 5), (x + 10, y + 5), (x + 10, y + 8), (x + 7, y + 8)),
-                   ((x + 2, y + 10), (x + 2, y + 12)),
-                   ((x + 6, y + 10), (x + 6, y + 12)),
-                   ((x - 2, y + 6), (x, y + 6))):
-        path(points, ["pump_color"])
-    x, y = width - 58, 8
-    commands.extend([["drawArc", x + 7, y + 9, 6, 6, 180, 360, ["pressure_color"]],
-                     ["drawLine", x + 1, y + 9, x + 13, y + 9, ["pressure_color"]],
-                     ["drawLine", x + 7, y + 9, x + 10, y + 5, ["pressure_color"]],
-                     ["fillCircle", x + 7, y + 9, 1, ["pressure_color"]]])
     line(0, 31, width - 1, 31, LINE)
     end()
     when("standby")

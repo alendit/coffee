@@ -48,10 +48,11 @@ class DisplayUiBaselineTests(unittest.TestCase):
 
     def test_visible_readings_follow_the_page(self):
         for rotation in (0, 1):
-            commands, _, _ = self.layout(rotation)
+            commands, width, _ = self.layout(rotation)
 
             def page(*flags):
                 visible, values, operations = [True], set(), set()
+                indicators = set()
                 for command in commands:
                     if command[0] == "when":
                         visible.append(visible[-1] and (command[1] in flags) == command[2])
@@ -61,6 +62,16 @@ class DisplayUiBaselineTests(unittest.TestCase):
                         operations.add(command[0])
                         if command[0] == "drawValue":
                             values.add(command[1])
+                        for item in command[1:]:
+                            if isinstance(item, list):
+                                indicators.add(item[0])
+                                if command[0] in ("drawSmoothLine", "fillCircle"):
+                                    self.assertTrue(width * 0.6 < command[1] < width)
+                                    self.assertTrue(0 <= command[2] < 40)
+                self.assertEqual(indicators, {"wifi", "bluetooth_color", "pump_color",
+                                              "pressure_color", "lcc", "gicar"}, flags)
+                self.assertIn("firmware", values)
+                self.assertIn("drawSmoothLine", operations)
                 return values, operations
 
             with self.subTest(rotation=rotation):
@@ -75,7 +86,7 @@ class DisplayUiBaselineTests(unittest.TestCase):
                                                      ("steam_override", "steam_active")))):
                     for flags in states:
                         values, ops = page("common_page", mode, *flags)
-                        self.assertEqual(values, {"thermal_title", "thermal_reading",
+                        self.assertEqual(values, {"firmware", "thermal_title", "thermal_reading",
                                                   "thermal_warning", "reading_heat",
                                                   "display_target", extra})
                         self.assertEqual("drawReadyGraph" in ops, mode == "ready_page")
@@ -92,6 +103,8 @@ class DisplayUiBaselineTests(unittest.TestCase):
                                  "shot_warning", "shot_target"} <= shot)
                 self.assertIn("drawLiveGraph", ops)
                 self.assertNotIn("thermal_title", shot)
+                result, _ = page("common_page", "shot_page", "review_page", "result")
+                self.assertTrue({"timestamp", "review_hint", "review_stop"} <= result)
                 history, _ = page("common_page", "shot_page", "review_page", "history")
                 self.assertTrue({"yield_g", "history_position", "review_stop"} <= history)
                 details, _ = page("common_page", "shot_page", "review_page", "history", "review_details")

@@ -1653,9 +1653,9 @@ class TaskView:
         if isinstance(x, bool) or not isinstance(x, int) or \
                 isinstance(y, bool) or not isinstance(y, int):
             return False
+        if y < 42 and self._view in ("result", "history"):
+            return self.action("details")
         if y < 32 or self._view == "plan":
-            if y < 32 and self._view in ("result", "history"):
-                return self.action("details")
             return True
         if self._view == "history":
             nav = _display_dimensions.history_navigation()

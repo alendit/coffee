@@ -531,8 +531,13 @@ void display_ui_apply(M5Canvas &canvas,
             canvas.drawRightString(command.payload.text, command.args[0], command.args[1]);
             break;
         case COFFEE_DISPLAY_UI_LINE:
-            canvas.drawLine(command.args[0], command.args[1], command.args[2],
-                            command.args[3], command.color);
+            if (command.args[4]) {
+                canvas.drawSmoothLine(command.args[0], command.args[1], command.args[2],
+                                      command.args[3], command.color);
+            } else {
+                canvas.drawLine(command.args[0], command.args[1], command.args[2],
+                                command.args[3], command.color);
+            }
             break;
         case COFFEE_DISPLAY_UI_CIRCLE:
             canvas.drawCircle(command.args[0], command.args[1], command.args[2],

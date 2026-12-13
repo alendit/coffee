@@ -1066,7 +1066,7 @@ class TaskViewTests(unittest.TestCase):
             self.assertEqual(context["values"]["yield_g"], 1.32)
             self.view.handle_touch({"x": left + span - 1, "y": center})
             self.assertNotIn("inspected_stage", self.transport.contexts[-1])
-            self.view.handle_touch({"x": left + 1, "y": 10})
+            self.view.handle_touch({"x": display_dimensions.WIDTH - 18, "y": 36})
             self.assertEqual(self.transport.contexts[-1]["values"]["review_details"], 1)
             self.view.handle_touch({"x": left + 1, "y": 10})
         self.view.handle_touch({"gesture": "left"})

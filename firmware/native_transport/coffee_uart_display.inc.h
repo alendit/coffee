@@ -342,8 +342,10 @@ static bool coffee_display_ui_parse_command(mp_obj_t object,
                coffee_display_ui_integer(items[3], 0,
                    COFFEE_DISPLAY_MAX_HEIGHT - 1, &args[1]);
     }
-    if (coffee_display_ui_name_is(name, "drawLine") && length == 6) {
+    if (length == 6 && (coffee_display_ui_name_is(name, "drawLine") ||
+                        coffee_display_ui_name_is(name, "drawSmoothLine"))) {
         command->opcode = COFFEE_DISPLAY_UI_LINE;
+        args[4] = coffee_display_ui_name_is(name, "drawSmoothLine");
         return coffee_display_ui_integer(items[1], 0,
                    COFFEE_DISPLAY_MAX_WIDTH - 1, &args[0]) &&
                coffee_display_ui_integer(items[2], 0,

@@ -720,6 +720,7 @@ static FakeM5 M5;
 class M5Canvas {
 public:
     std::vector<uint8_t> pixels;
+    bool portrait = false;
     explicit M5Canvas(FakeDisplay *) : pixels(COFFEE_DISPLAY_CAPTURE_BYTES) {}
     void setColorDepth(int) {}
     void deleteSprite() { pixels.assign(COFFEE_DISPLAY_CAPTURE_BYTES, 0); }
@@ -728,8 +729,8 @@ public:
                height == COFFEE_DISPLAY_CAPTURE_HEIGHT);
         return this;
     }
-    int width() const { return COFFEE_DISPLAY_CAPTURE_WIDTH; }
-    int height() const { return COFFEE_DISPLAY_CAPTURE_HEIGHT; }
+    int width() const { return portrait ? 240 : COFFEE_DISPLAY_CAPTURE_WIDTH; }
+    int height() const { return portrait ? 320 : COFFEE_DISPLAY_CAPTURE_HEIGHT; }
     void pushSprite(int, int) {
         ++M5.Display.pushes;
         g_presented = pixels;
@@ -757,6 +758,7 @@ public:
     }
     void drawRightString(const char *text, int, int) { g_drawn_text.push_back(text); }
     void drawLine(int, int, int, int, uint16_t) {}
+    void drawSmoothLine(int, int, int, int, uint16_t) {}
     void drawRect(int, int, int, int, uint16_t) {}
     void fillRect(int, int, int, int, uint16_t) {}
     void drawCircle(int x, int y, int radius, uint16_t color) {
@@ -1020,6 +1022,27 @@ static void run_ota_overlay_capture_case() {
 }
 
 int main() {
+    // On a rotated review, the stage duration must remain readable next to
+    // the Details control even when the imported label fills the text slot.
+    DisplayRenderState review = {};
+    review.frame.view = COFFEE_DISPLAY_HISTORY;
+    review.frame.value[COFFEE_DISPLAY_FIELD_shot_page] = 1;
+    strcpy(review.frame.timestamp, "Extra long stage 10.2 s");
+    coffee_display_ui_command_t stamp = {};
+    stamp.opcode = COFFEE_DISPLAY_UI_TEXT;
+    stamp.binding = COFFEE_DISPLAY_FIELD_timestamp;
+    strcpy(stamp.payload.text, "%s");
+    stamp.args[0] = 8;
+    stamp.args[1] = 30;
+    M5Canvas portrait(&M5.Display);
+    portrait.portrait = true;
+    display_retained_apply(portrait, &stamp, 1, nullptr, review);
+    assert(g_drawn_text.size() == 1);
+    const auto &label = g_drawn_text.back();
+    assert(portrait.textWidth(label.c_str()) + 8 < 176);
+    assert(label.size() >= 6 && label.substr(label.size() - 6) == "10.2 s");
+    g_drawn_text.clear();
+
     DisplayRenderState planned = {};
     coffee_display_model_init(&planned.model);
     s_snapshot.timer_state = COFFEE_MACHINE_TIMER_READY;

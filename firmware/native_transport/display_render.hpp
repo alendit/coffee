@@ -364,11 +364,11 @@ void display_refresh_model(DisplayRenderState &state) {
         pump.startup_calibration_get_percent == 0;
     VALUE(pump_color) = pump.link.interface_connected ?
         pump_synchronized && !pump.link.interface_error[0] && !pump.startup_calibration_error[0] ?
-        kDisplayAccent : kDisplayAmber : kDisplayError;
-    VALUE(bluetooth_color) = scale.connected ? kDisplayAccent : scale.selected ? kDisplayAmber : kDisplayMuted;
+        kDisplayPump : kDisplayAmber : kDisplayError;
+    VALUE(bluetooth_color) = scale.connected ? kDisplayWeight : scale.selected ? kDisplayAmber : kDisplayLine;
     VALUE(pressure_color) = pressure.state == COFFEE_PRESSURE_STATE_FAULT ?
         pressure.quality_flags & 1 ? kDisplayError : kDisplayAmber :
-        VALUE(pressure_ready) ? kDisplayAccent : kDisplayMuted;
+        VALUE(pressure_ready) ? kDisplayBlue : kDisplayLine;
     VALUE(flow_color) = !VALUE(flow_control) ? kDisplayMuted :
         pump.flow_state == COFFEE_PUMP_FLOW_TRACKING ? kDisplayAccent : kDisplayAmber;
     VALUE(steam_color) = VALUE(steam_override) ? VALUE(steam_active) ? kDisplayAccent : kDisplayAmber : kDisplayMuted;
@@ -648,7 +648,19 @@ static void display_panel_text(M5Canvas &canvas, unsigned field, coffee_display_
     const int width = canvas.width();
     const bool landscape = width > canvas.height();
     if (field == COFFEE_DISPLAY_FIELD_timestamp) {
-        if (canvas.textWidth(text) > width - 16) canvas.setFont(&fonts::DejaVu9);
+        const int beside_hint = width - 76;
+        if (canvas.textWidth(text) > beside_hint) canvas.setFont(&fonts::DejaVu9);
+        // Inspecting a stage replaces the date with its label and duration.
+        // Preserve the measured time even with a wide imported stage name.
+        if (canvas.textWidth(text) > beside_hint) {
+            const char *suffix = text;
+            const int available = beside_hint - canvas.textWidth("...");
+            while (*suffix && (suffix - text < 3 || canvas.textWidth(suffix) > available)) {
+                do { ++suffix; } while ((*suffix & 0xc0) == 0x80);
+            }
+            memmove(text + 3, suffix, strlen(suffix) + 1);
+            memcpy(text, "...", 3);
+        }
         canvas.drawString(text, command.args[0], command.args[1]);
         canvas.setFont(&fonts::DejaVu12);
         return;
@@ -686,8 +698,11 @@ static void display_panel_text(M5Canvas &canvas, unsigned field, coffee_display_
     }
     const bool warning = field == COFFEE_DISPLAY_FIELD_thermal_warning &&
         command.opcode == COFFEE_DISPLAY_UI_TEXT_RIGHT;
-    const int room = warning ? width - 157 : field == COFFEE_DISPLAY_FIELD_stage_caption ? width - 98 :
-        field == COFFEE_DISPLAY_FIELD_recipe_name && frame.value[COFFEE_DISPLAY_FIELD_review_page] == 1 ? width - 76 :
+    const bool heading = field == COFFEE_DISPLAY_FIELD_stage_caption ||
+        (field == COFFEE_DISPLAY_FIELD_recipe_name &&
+         (frame.value[COFFEE_DISPLAY_FIELD_navigation] == 1 ||
+          frame.value[COFFEE_DISPLAY_FIELD_review_page] == 1));
+    const int room = warning && landscape ? width - 157 : heading ? width - 94 :
         frame.view == COFFEE_DISPLAY_HISTORY ? width - 120 : width - 16;
     if (canvas.textWidth(text) > room) {
         canvas.setFont(&fonts::DejaVu12);

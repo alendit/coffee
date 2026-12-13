@@ -5786,6 +5786,7 @@ public:
     void drawString(const char *v,int a,int b) { call=6;snprintf(text,sizeof(text),"%s",v);x=a;y=b; }
     void drawRightString(const char *v,int a,int b) { call=7;snprintf(text,sizeof(text),"%s",v);x=a;y=b; }
     void drawLine(int a,int b,int c,int d,uint16_t e) { call=8;x=a;y=b;x1=c;y1=d;color=e; }
+    void drawSmoothLine(int a,int b,int c,int d,uint16_t e) { call=12;x=a;y=b;x1=c;y1=d;color=e; }
     void drawCircle(int a,int b,int c,uint16_t d) { call=9;x=a;y=b;r=c;color=d; }
     void fillCircle(int a,int b,int c,uint16_t d) { call=10;x=a;y=b;r=c;color=d; }
     void drawArc(int a,int b,int c,int d,int e,int f,uint16_t g) {
@@ -5816,6 +5817,8 @@ int main() {
     assert(canvas.call==7);
     c={};c.opcode=COFFEE_DISPLAY_UI_LINE;c.args[0]=1;c.args[1]=2;c.args[2]=3;c.args[3]=4;c.color=5;display_ui_apply(canvas,c);
     assert(canvas.call==8 && canvas.x==1 && canvas.y==2 && canvas.x1==3 && canvas.y1==4 && canvas.color==5);
+    c.args[4]=1;display_ui_apply(canvas,c);
+    assert(canvas.call==12 && canvas.x==1 && canvas.y==2 && canvas.x1==3 && canvas.y1==4 && canvas.color==5);
     c={};c.opcode=COFFEE_DISPLAY_UI_CIRCLE;c.args[0]=6;c.args[1]=7;c.args[2]=8;c.color=9;display_ui_apply(canvas,c);
     assert(canvas.call==9 && canvas.x==6 && canvas.y==7 && canvas.r==8 && canvas.color==9);
     c.opcode=COFFEE_DISPLAY_UI_FILL_CIRCLE;display_ui_apply(canvas,c);assert(canvas.call==10);
@@ -6305,6 +6308,14 @@ int main() {
     assert(command.binding == COFFEE_DISPLAY_FIELD_lcc);
     assert(command.color == 0x9f18 && command.alternate_color == 0xa5d6);
     assert(command.background_color == 0x10a2);
+    FakeObject line_name = {}; line_name.kind=FAKE_STR;
+    line_name.text="drawSmoothLine"; line_name.length=strlen(line_name.text);
+    mp_obj_t line_items[] = {wrap(&line_name), wrap(&value_x), wrap(&value_y),
+        wrap(&value_y), wrap(&value_x), wrap(&bound_color)};
+    FakeObject line = {}; line.kind=FAKE_LIST; line.items=line_items; line.len=6;
+    assert(coffee_display_ui_parse_command(wrap(&line), &command, &graph));
+    assert(command.opcode==COFFEE_DISPLAY_UI_LINE && command.args[4]==1);
+    assert(command.binding==COFFEE_DISPLAY_FIELD_lcc && command.color==0x9f18);
 
     FakeObject fill_name = {}; fill_name.kind=FAKE_STR;
     fill_name.text="fillScreen"; fill_name.length=10;
@@ -6462,6 +6473,9 @@ public:
     void setTextSize(float) {}
     void drawLine(int x1, int y1, int x2, int y2, uint16_t color) {
         calls.push_back({1, x1, y1, x2, y2, 0, color, 0, {0}});
+    }
+    void drawSmoothLine(int x1, int y1, int x2, int y2, uint16_t color) {
+        calls.push_back({6, x1, y1, x2, y2, 0, color, 0, {0}});
     }
     void fillRect(int x, int y, int width, int height, uint16_t color) {
         calls.push_back({5, x, y, x + width, y + height, 0, color, 0, {0}});
