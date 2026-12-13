@@ -71,14 +71,6 @@ typedef enum {
     COFFEE_DISPLAY_UI_STATISTICS = 19
 } coffee_display_ui_opcode_t;
 
-typedef enum {
-    COFFEE_DISPLAY_UI_FONT_FONT0 = 0,
-    COFFEE_DISPLAY_UI_FONT_DEJAVU9 = 1,
-    COFFEE_DISPLAY_UI_FONT_DEJAVU12 = 2,
-    COFFEE_DISPLAY_UI_FONT_DEJAVU18 = 3,
-    COFFEE_DISPLAY_UI_FONT_DEJAVU40 = 4
-} coffee_display_ui_font_t;
-
 typedef union {
     char text[COFFEE_DISPLAY_UI_TEXT_BYTES];
     int16_t graph_args[8];

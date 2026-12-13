@@ -5770,6 +5770,7 @@ int main() {
 struct TestFont { int value; };
 namespace fonts {
 TestFont Font0={0}, DejaVu9={1}, DejaVu12={2}, DejaVu18={3}, DejaVu40={4};
+TestFont DejaVu24={24}, DejaVu56={56};
 }
 class M5Canvas {
 public:
@@ -5809,6 +5810,13 @@ int main() {
     assert(canvas.call==3 && canvas.color==11 && canvas.background==12);
     c={};c.opcode=COFFEE_DISPLAY_UI_FONT;c.font=COFFEE_DISPLAY_UI_FONT_DEJAVU40;display_ui_apply(canvas,c);
     assert(canvas.call==4 && canvas.font==4);
+    assert(coffee_display_ui_font_name("DejaVu56",8,&c.font));
+    display_ui_apply(canvas,c);
+    assert(canvas.font==56);
+    assert(coffee_display_ui_font_name("DejaVu24",8,&c.font));
+    display_ui_apply(canvas,c);
+    assert(canvas.font==24);
+    assert(!coffee_display_ui_font_name("DejaVu24x",9,&c.font));
     c={};c.opcode=COFFEE_DISPLAY_UI_TEXT_SIZE;c.args[0]=1500;display_ui_apply(canvas,c);
     assert(canvas.call==5 && fabsf(canvas.size-1.5f)<0.001f);
     c={};c.opcode=COFFEE_DISPLAY_UI_TEXT;strcpy(c.payload.text,"left");c.args[0]=8;c.args[1]=6;display_ui_apply(canvas,c);
@@ -6453,6 +6461,7 @@ int main() {
 struct TestFont { int value; };
 namespace fonts {
 TestFont Font0={0}, DejaVu9={9}, DejaVu12={12}, DejaVu18={18}, DejaVu40={40};
+TestFont DejaVu24={24}, DejaVu56={56};
 }
 struct DrawCall {
     int kind, x1, y1, x2, y2, radius;

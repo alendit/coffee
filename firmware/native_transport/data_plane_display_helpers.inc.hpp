@@ -426,7 +426,7 @@ bool display_ui_command_valid(const coffee_display_ui_command_t &command,
         case COFFEE_DISPLAY_UI_TEXT_COLOR:
             return true;
         case COFFEE_DISPLAY_UI_FONT:
-            return command.font <= COFFEE_DISPLAY_UI_FONT_DEJAVU40;
+            return command.font < COFFEE_DISPLAY_UI_FONT_COUNT;
         case COFFEE_DISPLAY_UI_TEXT_SIZE:
             return command.args[0] >= 250 && command.args[0] <= 4000;
         case COFFEE_DISPLAY_UI_TEXT:
@@ -517,6 +517,10 @@ void display_ui_apply(M5Canvas &canvas,
                 canvas.setFont(&fonts::DejaVu12);
             else if (command.font == COFFEE_DISPLAY_UI_FONT_DEJAVU18)
                 canvas.setFont(&fonts::DejaVu18);
+            else if (command.font == COFFEE_DISPLAY_UI_FONT_DEJAVU24)
+                canvas.setFont(&fonts::DejaVu24);
+            else if (command.font == COFFEE_DISPLAY_UI_FONT_DEJAVU56)
+                canvas.setFont(&fonts::DejaVu56);
             else
                 canvas.setFont(&fonts::DejaVu40);
             break;

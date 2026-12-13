@@ -843,7 +843,7 @@ void display_task(void *) {
             display_retained_apply(canvas, commands, command_count, graph, *render_state);
             if (ui_stale) {
                 // This native health marker makes a frozen temperature visibly stale.
-                canvas.drawCircle(216, 20, 3, kDisplayAmber);
+                canvas.drawCircle(canvas.width() - 90, 23, 3, kDisplayAmber);
             }
         }
         if (ui_acquired) {

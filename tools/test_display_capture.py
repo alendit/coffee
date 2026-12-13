@@ -468,6 +468,7 @@ struct TestFont { int value; };
 static std::vector<std::string> g_drawn_text;
 namespace fonts {
 TestFont Font0={0}, DejaVu9={1}, DejaVu12={2}, DejaVu18={3}, DejaVu40={4};
+TestFont DejaVu24={24}, DejaVu56={56};
 }
 constexpr uint8_t kOtaIdle = coffee_ota_display::kIdle;
 
@@ -511,7 +512,7 @@ extern "C" bool coffee_data_plane_pump_strength_status(
     return true;
 }
 extern "C" void coffee_data_plane_control_owner_wake_ui(void) {}
-extern "C" const char coffee_firmware_version[] = "test";
+extern "C" const char coffee_firmware_version[] = "20260718094325";
 uint64_t now_us() { g_now += 1000; return g_now; }
 extern "C" void coffee_data_plane_sound_settings_get(uint8_t *volume,
                                                        bool *muted) {
@@ -757,12 +758,16 @@ public:
         g_drawn_text.push_back(text);
     }
     void drawRightString(const char *text, int, int) { g_drawn_text.push_back(text); }
+    void drawPixel(int x, int y, uint16_t color) {
+        assert(x >= 0 && x < width() && y >= 0 && y < height());
+        pixels[(y * width() + x) * 3] = color != 0;
+    }
     void drawLine(int, int, int, int, uint16_t) {}
     void drawSmoothLine(int, int, int, int, uint16_t) {}
     void drawRect(int, int, int, int, uint16_t) {}
     void fillRect(int, int, int, int, uint16_t) {}
     void drawCircle(int x, int y, int radius, uint16_t color) {
-        if (x == 216 && y == 20 && radius == 3 && color == kDisplayAmber)
+        if (x + radius < width() - 82 && y <= 26 && radius == 3 && color == kDisplayAmber)
             ++g_stale_markers;
     }
     void fillCircle(int, int, int, uint16_t) {}
@@ -1022,6 +1027,40 @@ static void run_ota_overlay_capture_case() {
 }
 
 int main() {
+    // Both rotations must show every build digit beneath the icon row.
+    for (bool rotated : {false, true}) {
+        M5Canvas panel(&M5.Display);
+        panel.portrait = rotated;
+        DisplayRenderState idle = {};
+        coffee_display_ui_command_t version = {};
+        version.opcode = COFFEE_DISPLAY_UI_TEXT_RIGHT;
+        version.binding = COFFEE_DISPLAY_FIELD_firmware;
+        strcpy(version.payload.text, "v%s");
+        version.args[0] = panel.width() - 8;
+        version.args[1] = 20;
+        display_retained_apply(panel, &version, 1, nullptr, idle);
+        for (int digit = 0; digit < 14; ++digit) {
+            int dots = 0;
+            const int left = panel.width() - 77 + digit * 5;
+            for (int y = 20; y < 26; ++y)
+                for (int x = left; x < left + 4; ++x)
+                    dots += panel.pixels[(y * panel.width() + x) * 3];
+            assert(dots > 0);
+        }
+        idle.frame.view = COFFEE_DISPLAY_STANDBY;
+        idle.frame.statistics.loaded = true;
+        strcpy(idle.frame.statistics.today_count, "1");
+        strcpy(idle.frame.statistics.today_dose, "~18 g");
+        strcpy(idle.frame.statistics.month_count, "125");
+        strcpy(idle.frame.statistics.month_dose, "~2250 g*");
+        coffee_display_ui_command_t summary = {};
+        summary.opcode = COFFEE_DISPLAY_UI_STATISTICS;
+        display_retained_apply(panel, &summary, 1, nullptr, idle);
+        const std::vector<std::string> expected = {"Today", "1", "shot", "~18 g coffee",
+            "This month", "125", "shots", "~2250 g* coffee", "Swipe up for statistics"};
+        assert(g_drawn_text == expected);
+        g_drawn_text.clear();
+    }
     // On a rotated review, the stage duration must remain readable next to
     // the Details control even when the imported label fills the text slot.
     DisplayRenderState review = {};

@@ -4,7 +4,34 @@
 #include "coffee_text.h"
 extern "C" const char coffee_firmware_version[];
 
+inline const char *display_preinfusion_error(double fault) {
+    if (fault == 1) return "PRESSURE UNAVAILABLE";
+    if (fault == 2) return "PRESSURE TIMEOUT";
+    if (fault == 3) return "STOP REQUEST FAILED";
+    if (fault == 4) return "CONTROL CONFLICT";
+    return "";
+}
+
+// The retained layout uses the same warning for the amber text and for
+// deciding whether the recipe name can occupy the right side of the footer.
+inline const char *display_thermal_warning(const coffee_display_frame_t &frame) {
+    const auto *v = frame.value;
+#define VALUE(name) v[COFFEE_DISPLAY_FIELD_##name]
+    if (VALUE(preinfusion_fault) > 0) return display_preinfusion_error(VALUE(preinfusion_fault));
+    if (VALUE(pressure_fault) == 1 && VALUE(pump_fault) == 1) return "Pump/sensor";
+    if (VALUE(pressure_fault) == 1) return "Pressure fault";
+    if (VALUE(pump_fault) == 1) return "Pump fault";
+    if (VALUE(flow_control) == 1 && VALUE(flow_fault) == 1) return "Flow hold";
+    if (VALUE(bluetooth_enabled) == 1 && VALUE(bluetooth) == 0) return "Scale off";
+    if (VALUE(lcc) == 0 || VALUE(gicar) == 0) return "Link lost";
+    if (VALUE(wifi) == 0) return "Wi-Fi off";
+    return "";
+#undef VALUE
+}
+
 inline bool display_binding_true(const coffee_display_frame_t &frame, unsigned field) {
+    if (field == COFFEE_DISPLAY_FIELD_thermal_warning)
+        return display_thermal_warning(frame)[0] != 0;
     return field && field < COFFEE_DISPLAY_FIELD_COUNT &&
         isfinite(frame.value[field]) && frame.value[field] != 0;
 }
@@ -29,16 +56,7 @@ inline const char *display_bound_text(const coffee_display_frame_t &frame, unsig
             snprintf(buffer, size, "%.1f C", VALUE(temperature));
             return buffer;
         case COFFEE_DISPLAY_FIELD_thermal_warning:
-            if (VALUE(preinfusion_fault) > 0)
-                return display_bound_text(frame, COFFEE_DISPLAY_FIELD_preinfusion_error, buffer, size);
-            if (VALUE(pressure_fault) == 1 && VALUE(pump_fault) == 1) return "Pump/sensor";
-            if (VALUE(pressure_fault) == 1) return "Pressure fault";
-            if (VALUE(pump_fault) == 1) return "Pump fault";
-            if (VALUE(flow_control) == 1 && VALUE(flow_fault) == 1) return "Flow hold";
-            if (VALUE(bluetooth_enabled) == 1 && VALUE(bluetooth) == 0) return "Scale off";
-            if (VALUE(lcc) == 0 || VALUE(gicar) == 0) return "Link lost";
-            if (VALUE(wifi) == 0) return "Wi-Fi off";
-            return "";
+            return display_thermal_warning(frame);
         case COFFEE_DISPLAY_FIELD_thermal_override:
             if (VALUE(steam) == 1) {
                 if (VALUE(steam_override) != 1) return "Override off";
@@ -47,7 +65,7 @@ inline const char *display_bound_text(const coffee_display_frame_t &frame, unsig
             return VALUE(override) == 1 ? "Override on" : "Override off";
         case COFFEE_DISPLAY_FIELD_review_stop:
             if (VALUE(preinfusion_fault) > 0)
-                return display_bound_text(frame, COFFEE_DISPLAY_FIELD_preinfusion_error, buffer, size);
+                return display_preinfusion_error(VALUE(preinfusion_fault));
             return frame.review_stop[0] ? frame.review_stop : "Stop unavailable";
         case COFFEE_DISPLAY_FIELD_review_hint:
             return VALUE(review_details) == 1 ? "Graphs" : "Details";
@@ -82,7 +100,7 @@ inline const char *display_bound_text(const coffee_display_frame_t &frame, unsig
             return buffer;
         case COFFEE_DISPLAY_FIELD_shot_warning:
             if (VALUE(preinfusion_fault) > 0)
-                return display_bound_text(frame, COFFEE_DISPLAY_FIELD_preinfusion_error, buffer, size);
+                return display_preinfusion_error(VALUE(preinfusion_fault));
             if (VALUE(pressure_fault) == 1) return "Pressure fault";
             if (VALUE(flow_control) == 1 && VALUE(flow_fault) == 1) return "Flow hold";
             if (frame.stage_count && frame.stage_entries) {
@@ -154,13 +172,7 @@ inline const char *display_bound_text(const coffee_display_frame_t &frame, unsig
             if (!isfinite(VALUE(total_time))) return "SHOT --";
             snprintf(buffer, size, "SHOT %.1fs", VALUE(total_time)); return buffer;
         case COFFEE_DISPLAY_FIELD_preinfusion_error:
-            switch ((int)VALUE(preinfusion_fault)) {
-                case 1: return "PRESSURE UNAVAILABLE";
-                case 2: return "PRESSURE TIMEOUT";
-                case 3: return "STOP REQUEST FAILED";
-                case 4: return "CONTROL CONFLICT";
-                default: return "";
-            }
+            return display_preinfusion_error(VALUE(preinfusion_fault));
         case COFFEE_DISPLAY_FIELD_steam_label:
             if (!VALUE(steam_override)) return "Temp OFF";
             if (!VALUE(steam_active)) return "Temp ON - paused";

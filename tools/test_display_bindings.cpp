@@ -40,6 +40,7 @@ int main(void) {
         assert(!strcmp(label(COFFEE_DISPLAY_FIELD_thermal_reading), "73.1 C"));
         assert(!strcmp(label(COFFEE_DISPLAY_FIELD_thermal_override), "Override on"));
         assert(!strcmp(label(COFFEE_DISPLAY_FIELD_thermal_warning), ""));
+        assert(!display_binding_true(idle, COFFEE_DISPLAY_FIELD_thermal_warning));
         idle.temperature_state = COFFEE_MACHINE_TIMER_READY;
         assert(!strcmp(label(COFFEE_DISPLAY_FIELD_thermal_title), "Ready"));
         idle.value[COFFEE_DISPLAY_FIELD_steam] = 1;
@@ -57,12 +58,16 @@ int main(void) {
         idle.value[COFFEE_DISPLAY_FIELD_bluetooth_enabled] = 1;
         idle.value[COFFEE_DISPLAY_FIELD_bluetooth] = 0;
         assert(!strcmp(label(COFFEE_DISPLAY_FIELD_thermal_warning), "Scale off"));
+        assert(display_binding_true(idle, COFFEE_DISPLAY_FIELD_thermal_warning));
         idle.value[COFFEE_DISPLAY_FIELD_flow_fault] = 1;
         assert(!strcmp(label(COFFEE_DISPLAY_FIELD_thermal_warning), "Flow hold"));
         idle.value[COFFEE_DISPLAY_FIELD_pressure_fault] = 1;
         assert(!strcmp(label(COFFEE_DISPLAY_FIELD_thermal_warning), "Pressure fault"));
         idle.value[COFFEE_DISPLAY_FIELD_pump_fault] = 1;
         assert(!strcmp(label(COFFEE_DISPLAY_FIELD_thermal_warning), "Pump/sensor"));
+        idle.value[COFFEE_DISPLAY_FIELD_preinfusion_fault] = 3;
+        assert(!strcmp(label(COFFEE_DISPLAY_FIELD_thermal_warning), "STOP REQUEST FAILED"));
+        assert(display_binding_true(idle, COFFEE_DISPLAY_FIELD_thermal_warning));
     }
 
     frame.value[COFFEE_DISPLAY_FIELD_temperature] = 93.6;

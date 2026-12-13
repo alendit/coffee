@@ -471,34 +471,49 @@ void display_statistics_summary(M5Canvas &canvas,
     if (!stats.loaded) return;
     const int width = canvas.width();
     const int height = canvas.height();
-    constexpr size_t summary_text_bytes = sizeof(" coffee") + sizeof(stats.today_dose);
-    char source[summary_text_bytes];
-    char text[COFFEE_DISPLAY_UI_TEXT_BYTES];
+    const bool landscape = width > height;
+    for (int month = 0; month < 2; ++month) {
+        const int x = landscape && month ? width / 2 + 12 : 8;
+        const int top = landscape ? 57 : 42 + 122 * month;
+        const int room = (landscape && !month ? width / 2 : width) - 8 - x;
+        const char *count = month ? stats.month_count : stats.today_count;
+        const char *unit = strcmp(count, "1") == 0 ? "shot" : "shots";
+        const char *dose = month ? stats.month_dose : stats.today_dose;
+        canvas.setFont(&fonts::DejaVu18);
+        canvas.setTextColor(kDisplayMuted, kDisplayBackground);
+        canvas.drawString(month ? "This month" : "Today", x, top);
+        canvas.setFont(&fonts::DejaVu12);
+        const int available = room - canvas.textWidth(unit) - 4;
+        int ascent = 46;
+        canvas.setFont(&fonts::DejaVu56);
+        if (canvas.textWidth(count) > available) {
+            canvas.setFont(&fonts::DejaVu40);
+            ascent = 31;
+        }
+        if (canvas.textWidth(count) > available) {
+            canvas.setFont(&fonts::DejaVu24);
+            ascent = 19;
+        }
+        if (canvas.textWidth(count) > available) {
+            canvas.setFont(&fonts::DejaVu12);
+            ascent = 10;
+        }
+        canvas.setTextColor(kDisplayText, kDisplayBackground);
+        canvas.drawString(count, x - 3, top + 76 - ascent);
+        const int unit_x = x + canvas.textWidth(count) + 3;
+        canvas.setFont(&fonts::DejaVu12);
+        canvas.setTextColor(kDisplayMuted, kDisplayBackground);
+        canvas.drawString(unit, unit_x, top + 64);
+        char text[sizeof(stats.today_dose) + sizeof(" coffee")];
+        snprintf(text, sizeof(text), "%s coffee", dose);
+        canvas.setTextColor(kDisplayWeight, kDisplayBackground);
+        canvas.drawString(canvas.textWidth(text) <= room ? text : dose, x, top + 90);
+    }
+    canvas.drawLine(8, height - 31, width - 8, height - 31, kDisplayLine);
     canvas.setTextColor(kDisplayMuted, kDisplayBackground);
-    const int top = height - 80;
-    const int middle = width / 2;
-    canvas.drawLine(8, top, width - 8, top, kDisplayLine);
-    canvas.setFont(&fonts::Font0);
-    canvas.drawString("TODAY", 8, top + 7);
-    canvas.drawString("THIS MONTH", middle + 3, top + 7);
-    canvas.setFont(&fonts::DejaVu12);
-    canvas.setTextColor(kDisplayText, kDisplayBackground);
-    snprintf(source, sizeof(source), "%s shots", stats.today_count);
-    canvas.drawString(source, 8, top + 21);
-    snprintf(source, sizeof(source), "%s shots", stats.month_count);
-    canvas.drawString(source, middle + 3, top + 21);
-    canvas.setFont(&fonts::DejaVu9);
-    canvas.setTextColor(kDisplayAccent, kDisplayBackground);
-    int dose_limit = middle - 18;
-    snprintf(source, sizeof(source), "%s coffee", stats.today_dose);
-    fit_plan_text(canvas, source, text, dose_limit);
-    canvas.drawString(text, 8, top + 42);
-    snprintf(source, sizeof(source), "%s coffee", stats.month_dose);
-    fit_plan_text(canvas, source, text, width - middle - 12);
-    canvas.drawString(text, middle + 3, top + 42);
-    canvas.setFont(&fonts::Font0);
-    canvas.setTextColor(kDisplayMuted, kDisplayBackground);
-    canvas.drawString("^ Swipe up for statistics", 8, height - 13);
+    canvas.drawSmoothLine(8, height - 14, 13, height - 19, kDisplayMuted);
+    canvas.drawSmoothLine(13, height - 19, 18, height - 14, kDisplayMuted);
+    canvas.drawString("Swipe up for statistics", 28, height - 22);
 }
 
 void display_statistics(M5Canvas &canvas,
@@ -622,6 +637,7 @@ void display_extraction_windows(M5Canvas &canvas, const DisplayRenderState &stat
 static bool display_panel_binding(const coffee_display_frame_t &frame, unsigned field) {
     const bool shot = display_binding_true(frame, COFFEE_DISPLAY_FIELD_shot_page);
     switch (field) {
+        case COFFEE_DISPLAY_FIELD_firmware:
         case COFFEE_DISPLAY_FIELD_thermal_reading:
         case COFFEE_DISPLAY_FIELD_thermal_warning:
             return true;
@@ -640,6 +656,30 @@ static bool display_panel_binding(const coffee_display_frame_t &frame, unsigned 
     }
 }
 
+// Four pixels per digit, one nibble per row. The full stamped version
+// occupies the same 74 pixels as the five status icons.
+static void display_version(M5Canvas &canvas, const char *text, int right, int y) {
+    static constexpr uint32_t digits[] = {
+        0x699996, 0x262227, 0x69124f, 0xe1611e, 0x1359f1,
+        0xf8e196, 0x68e996, 0xf11244, 0x696996, 0x699716
+    };
+    if (text[0] != 'v' || strlen(text) != 15 || strspn(text + 1, "0123456789") != 14) {
+        canvas.drawRightString(text, right, y);
+        return;
+    }
+    const int left = right - 74;
+    canvas.drawLine(left, y + 2, left, y + 4, kDisplayMuted);
+    canvas.drawLine(left + 2, y + 2, left + 2, y + 4, kDisplayMuted);
+    canvas.drawPixel(left + 1, y + 5, kDisplayMuted);
+    for (int i = 1; i <= 14; ++i) {
+        const uint32_t glyph = digits[text[i] - '0'];
+        for (int bit = 0; bit < 24; ++bit) {
+            if (glyph & (0x800000U >> bit))
+                canvas.drawPixel(left + i * 5 + bit % 4, y + bit / 4, kDisplayMuted);
+        }
+    }
+}
+
 // Fit variable text against the other reading in its row. Measure using
 // the actual canvas font, including on a rotated display.
 static void display_panel_text(M5Canvas &canvas, unsigned field, coffee_display_ui_command_t &command,
@@ -647,6 +687,12 @@ static void display_panel_text(M5Canvas &canvas, unsigned field, coffee_display_
     char *text = command.payload.text;
     const int width = canvas.width();
     const bool landscape = width > canvas.height();
+    if (field == COFFEE_DISPLAY_FIELD_firmware) {
+        if (command.opcode == COFFEE_DISPLAY_UI_TEXT_RIGHT)
+            display_version(canvas, text, command.args[0], command.args[1]);
+        else canvas.drawString(text, command.args[0], command.args[1]);
+        return;
+    }
     if (field == COFFEE_DISPLAY_FIELD_timestamp) {
         const int beside_hint = width - 76;
         if (canvas.textWidth(text) > beside_hint) canvas.setFont(&fonts::DejaVu9);
@@ -673,36 +719,41 @@ static void display_panel_text(M5Canvas &canvas, unsigned field, coffee_display_
     }
     const bool thermal = field == COFFEE_DISPLAY_FIELD_thermal_reading;
     if (thermal || field == COFFEE_DISPLAY_FIELD_objective_reading || field == COFFEE_DISPLAY_FIELD_yield_g) {
+        const bool large = thermal && !display_binding_true(frame, COFFEE_DISPLAY_FIELD_navigation);
         const int room = field == COFFEE_DISPLAY_FIELD_yield_g ? width - 104 :
-            landscape ? width - 138 : width - 16;
+            landscape ? width - (large ? 116 : 138) : width - 16;
         char *unit = strchr(text, ' ');
         if (unit) *unit++ = 0;
         const int y = command.args[1];
+        if (large && canvas.textWidth(text) + 32 > room) {
+            canvas.setFont(&fonts::DejaVu40);
+            command.args[1] = y + 14;
+        }
         if (canvas.textWidth(text) + 32 > room) {
             canvas.setFont(&fonts::DejaVu18);
-            command.args[1] += 18;
+            command.args[1] = y + (large ? 32 : 18);
         }
         canvas.drawString(text, command.args[0], command.args[1]);
         if (unit) {
-            const int x = command.args[0] + canvas.textWidth(text) + 5;
+            const int x = command.args[0] + canvas.textWidth(text) + (large ? 3 : 5);
             const int pump = coffee_display_profile_pump(&frame);
             const uint16_t unit_color = thermal ? kDisplayBlue :
                 field == COFFEE_DISPLAY_FIELD_yield_g || pump == COFFEE_PROFILE_PUMP_TIME ?
                 kDisplayWeight : pump == COFFEE_PROFILE_PUMP_DRIVE ? kDisplayPump : kDisplayBlue;
             canvas.setTextColor(unit_color, kDisplayBackground);
-            canvas.setFont(&fonts::DejaVu18);
+            canvas.setFont(large ? &fonts::DejaVu24 : &fonts::DejaVu18);
             if (canvas.textWidth(unit) + x > room + 8) canvas.setFont(&fonts::DejaVu12);
-            canvas.drawString(unit, x, y + 18);
+            canvas.drawString(unit, x, y + (large ? 27 : 18));
         }
         return;
     }
-    const bool warning = field == COFFEE_DISPLAY_FIELD_thermal_warning &&
-        command.opcode == COFFEE_DISPLAY_UI_TEXT_RIGHT;
+    const bool beside_heat = command.opcode == COFFEE_DISPLAY_UI_TEXT_RIGHT &&
+        (field == COFFEE_DISPLAY_FIELD_thermal_warning || field == COFFEE_DISPLAY_FIELD_recipe_name);
     const bool heading = field == COFFEE_DISPLAY_FIELD_stage_caption ||
         (field == COFFEE_DISPLAY_FIELD_recipe_name &&
          (frame.value[COFFEE_DISPLAY_FIELD_navigation] == 1 ||
           frame.value[COFFEE_DISPLAY_FIELD_review_page] == 1));
-    const int room = warning && landscape ? width - 157 : heading ? width - 94 :
+    const int room = beside_heat ? width - 100 : heading ? width - 94 :
         frame.view == COFFEE_DISPLAY_HISTORY ? width - 120 : width - 16;
     if (canvas.textWidth(text) > room) {
         canvas.setFont(&fonts::DejaVu12);
