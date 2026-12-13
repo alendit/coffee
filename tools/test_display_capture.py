@@ -383,10 +383,8 @@ static coffee_display_profile_t s_display_profile = {};
 #include "shot_recipes.hpp"
 ShotRecipes s_recipes;
 static coffee_display_frame_t s_display_context = {};
-static uint64_t s_stage_shot_start_us = 0, s_display_stop_start_us = 0;
-static uint32_t s_stage_start_ms[COFFEE_RECIPE_PROFILE_STAGES] = {};
-static uint8_t s_stage_entries = 0;
-static char s_display_stop_reason[COFFEE_SHOT_STOP_REASON_BYTES] = {};
+#include "shot_progress.hpp"
+ShotProgress s_progress;
 static coffee_pressure_status_t s_pressure_status = {};
 static coffee_pump_strength_status_t s_pump_strength_status = {};
 static uint8_t s_sound_volume = COFFEE_SOUND_DEFAULT_VOLUME;
@@ -396,7 +394,6 @@ static time_t g_wall_time = 1765756800; // 01:00 Berlin in winter.
 static bool g_advance_to_morning = false;
 static bool s_sound_muted = false;
 static BrewObservationOwner s_brew_observations = {};
-static coffee_brew_pump_decision_status_t s_profile_decision = {};
 static coffee_data_plane_status_t s_status = {};
 static int *s_telemetry_queue = nullptr;
 static uint32_t s_telemetry_dropped = 0, s_telemetry_high_water = 0;
@@ -497,7 +494,7 @@ extern "C" bool coffee_data_plane_brew_runtime_snapshot(
     portENTER_CRITICAL(&s_lock);
     s_brew_observations.copy_runtime_projection_locked(s_status, out);
     out->native_request = s_recipes.request;
-    out->pump_decision = s_profile_decision;
+    out->pump_decision = s_progress.decision;
     portEXIT_CRITICAL(&s_lock);
     return true;
 }
@@ -1263,11 +1260,13 @@ int main() {
     // The operator changes the selected recipe while the pinned profile runs.
     // A pressure ramp after two sensor exits uses its observed entry time.
     s_recipes.selected.recipe.revision = 3;
-    s_stage_shot_start_us = s_status.shot_live.start_monotonic_us;
-    s_recipes.request.execution_start_us = s_stage_shot_start_us;
-    s_stage_entries = 3;
-    s_stage_start_ms[1] = 2599;
-    s_stage_start_ms[2] = 15199;
+    const auto profile_start_us = s_status.shot_live.start_monotonic_us;
+    s_recipes.request.execution_start_us = profile_start_us;
+    coffee_brew_pump_decision_status_t step = {};
+    step.profile_active = true;
+    s_progress.publish(step, profile_start_us, profile_start_us);
+    step.profile_stage = 1;
+    s_progress.publish(step, profile_start_us, profile_start_us + 2599000);
     auto &program = s_recipes.requested.program;
     program.version = COFFEE_RECIPE_PROFILE_VERSION;
     program.stage_count = 4;
@@ -1280,20 +1279,18 @@ int main() {
     ramp.exit_count = 2;
     ramp.exits[0] = {COFFEE_PROFILE_PRESSURE, 0, COFFEE_PROFILE_ADVANCE, 0, 9};
     ramp.exits[1] = {COFFEE_PROFILE_SHOT_TIME, 0, COFFEE_PROFILE_ADVANCE, 0, 27};
-    s_profile_decision.profile_active = true;
-    s_profile_decision.profile_stage = 2;
-    s_profile_decision.profile_pump = ramp.pump;
-    s_profile_decision.profile_target = 2.77;
+    step.profile_stage = 2;
+    step.profile_pump = ramp.pump;
+    step.profile_target = 2.77;
+    s_progress.publish(step, profile_start_us, profile_start_us + 15199000);
     const uint64_t saved_now = g_now;
-    g_now = s_stage_shot_start_us + 16650000;
+    g_now = profile_start_us + 16650000;
     display_refresh_model(coherent_start);
     const auto &goal = coherent_start.frame.goal;
     assert(goal.value == 9 && goal.target_ms == 25199 && goal.exit_ms == 27000);
     assert(coherent_start.frame.pump_start_ms ==
-           (s_stage_shot_start_us - s_recipes.request.requested_us) / 1000);
+           (profile_start_us - s_recipes.request.requested_us) / 1000);
     // End the ramp early. Only the first and third intervals count here.
-    s_stage_start_ms[3] = 18000;
-    s_stage_entries = 4;
     program.stages[3].pump = COFFEE_PROFILE_PUMP_TIME;
     program.stages[3].end = 36;
     program.stages[3].span = 50;
@@ -1301,9 +1298,10 @@ int main() {
     s_recipes.live.recipe = s_recipes.requested.recipe;
     s_recipes.live.program = program;
     s_recipes.recording_pending = false;
-    s_profile_decision.profile_stage = 3;
-    s_profile_decision.profile_pump = COFFEE_PROFILE_PUMP_TIME;
-    g_now = s_stage_shot_start_us + 40300000;
+    step.profile_stage = 3;
+    step.profile_pump = COFFEE_PROFILE_PUMP_TIME;
+    s_progress.publish(step, profile_start_us, profile_start_us + 18000000);
+    g_now = profile_start_us + 40300000;
     display_refresh_model(coherent_start);
     assert(goal.value == 36 && goal.target_ms == 62600 && !goal.exit_ms);
     assert(fabs(coherent_start.frame.value[COFFEE_DISPLAY_FIELD_stage_fraction] - .5) < .0001);
@@ -1344,10 +1342,8 @@ int main() {
     display_brew_goal(active, scalar, {}, {}, nullptr, 0);
     assert(goal.target_ms == 30000);
     g_now = saved_now;
-    s_stage_entries = 0;
-    s_stage_shot_start_us = 0;
+    s_progress = {};
     s_recipes.selected.recipe = s_recipes.live.recipe = s_recipes.requested.recipe = {};
-    s_profile_decision = {};
     s_brew_status = {};
     M5.Speaker.reset();
     s_status = {};

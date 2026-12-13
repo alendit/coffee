@@ -92,7 +92,8 @@ static const int pdTRUE = 1;
 static void *s_telemetry_queue = &queue;
 #include "shot_recipes.hpp"
 ShotRecipes s_recipes;
-static coffee_brew_pump_decision_status_t s_profile_decision;
+#include "shot_progress.hpp"
+ShotProgress s_progress;
 static coffee_pump_strength_state_t s_pump_strength;
 static char s_runtime_id[COFFEE_SHOT_RUNTIME_BYTES] = "runtime-test";
 static char s_firmware_revision[COFFEE_SHOT_FIRMWARE_BYTES] = "firmware-test";

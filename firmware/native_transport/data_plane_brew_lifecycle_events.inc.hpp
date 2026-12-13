@@ -69,19 +69,13 @@ void process_brew_lifecycle_input(
             lifecycle.terminal_status == COFFEE_SHOT_INTERRUPTED ?
                 lifecycle.terminal_status : COFFEE_SHOT_INTERRUPTED;
         if (lifecycle.kind == COFFEE_BREW_LIFECYCLE_WEIGHT_STOP) {
-            coffee_brew_pump_decision_status_t decision = {};
             char shot_id[COFFEE_SHOT_ID_BYTES] = {};
             portENTER_CRITICAL(&s_lock);
-            decision = s_profile_decision;
+            const bool active = s_progress.decision.profile_active;
+            auto trace = s_progress.trace(COFFEE_PROFILE_TRACE_PREDICTIVE_YIELD);
             memcpy(shot_id, s_pump_strength.shot_id, sizeof(shot_id));
             portEXIT_CRITICAL(&s_lock);
-            if (decision.profile_active) {
-                coffee_profile_trace_entry_t trace = {};
-                trace.stage = decision.profile_stage;
-                trace.pump = decision.profile_pump;
-                trace.target = decision.profile_target;
-                trace.water_ml = decision.profile_water_ml;
-                trace.reason = COFFEE_PROFILE_TRACE_PREDICTIVE_YIELD;
+            if (active) {
                 trace.action = COFFEE_PROFILE_FINISH;
                 state->shot_recorder.profile_transition(shot_id, lifecycle.at_us, trace);
             }

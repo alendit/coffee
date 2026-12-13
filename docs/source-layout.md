@@ -12,13 +12,14 @@ and accepts a snapshot and scratch storage from its caller.
 
 | Behavior | Start here |
 | --- | --- |
-| Startup, task creation and shared native state | `firmware/native_transport/data_plane.cpp` |
+| Task creation, PSRAM allocation and rollback | `firmware/native_transport/data_plane.cpp`, `data_plane_startup.inc.hpp` |
+| Scale and pressure queue depth, loss and recovery | `sensor_ingress.hpp`, `data_plane_telemetry_queue_drops.inc.hpp` |
 | Machine telemetry and frame decoding | `data_plane_telemetry_*`, `data_plane_gicar_*`, `data_plane_lcc_parser.inc.hpp` |
-| Recording queues, shot queries and log storage | `data_plane_storage_*`, `data_plane_shot_*`, `data_plane_log_*` |
+| Recording queues, shot queries and log storage | `shot_storage.hpp`, `data_plane_storage_*`, `data_plane_shot_*`, `data_plane_log_*` |
 | OTA storage transactions | `data_plane_ota_*` |
-| Display, capture and touch | `data_plane_display_*` |
+| Display layout, rendering, capture and touch | `display_layout.hpp`, `display_render.hpp`, `data_plane_display_*` |
 | Pump hardware and flow projection | `data_plane_pump_*` |
-| Brew admission and lifecycle | `data_plane_brew_*` |
+| Recipe selection, brew admission, recorded revision and stage transitions | `shot_recipes.hpp`, `shot_progress.hpp`, `data_plane_brew_*` |
 | Brew input publication, coherent reads and stop-run lifecycle | `brew_observations.hpp` |
 | Pump decision calculation and conditional commit | `brew_pump_decision.cpp`, `data_plane_brew_api.inc.hpp` |
 | UART forwarding, native control operations and MicroPython bindings | `coffee_uart.c`, `coffee_uart_control_native.inc.h`, `coffee_uart_control_binding.inc.h` |

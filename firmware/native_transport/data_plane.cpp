@@ -13,6 +13,7 @@
 #include "shot_recorder.h"
 #include "sensor_ingress.hpp"
 #include "shot_recipes.hpp"
+#include "shot_progress.hpp"
 #include "shot_storage.hpp"
 #include "shot_sounds.h"
 #include "shot_json.h"
@@ -262,12 +263,7 @@ char s_temperature_learning_error[COFFEE_SHOT_ERROR_BYTES] = {};
 uint32_t s_temperature_learning_reset_epoch = 1;
 char s_stop_learning_error[COFFEE_SHOT_ERROR_BYTES] = {};
 ShotRecipes s_recipes;
-coffee_brew_pump_decision_status_t s_profile_decision = {};
-uint64_t s_stage_shot_start_us = 0;
-uint32_t s_stage_start_ms[COFFEE_RECIPE_PROFILE_STAGES] = {};
-uint8_t s_stage_entries = 0;
-uint64_t s_display_stop_start_us = 0;
-char s_display_stop_reason[COFFEE_SHOT_STOP_REASON_BYTES] = {};
+ShotProgress s_progress;
 TelemetryBrewLifecycleInput s_pending_brew_terminal = {};
 uint8_t s_pending_brew_terminal_state = kPendingBrewTerminalEmpty;
 coffee_pump_strength_state_t s_pump_strength = {};

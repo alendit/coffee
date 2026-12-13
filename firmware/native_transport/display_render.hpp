@@ -120,12 +120,12 @@ void display_refresh_model(DisplayRenderState &state) {
     recipe = s_recipes.recording_pending ? s_recipes.requested.recipe :
         input.shot_live.phase == COFFEE_SHOT_LIVE_MACHINE ? s_recipes.live.recipe : s_recipes.selected.recipe;
     context = s_display_context;
-    if (model.machine_start_us && model.machine_start_us == s_display_stop_start_us)
-        memcpy(stop_reason, s_display_stop_reason, sizeof(stop_reason));
-    stage_shot_start = s_stage_shot_start_us;
-    stage_entries = s_stage_entries;
+    if (model.machine_start_us && model.machine_start_us == s_progress.stopped_shot_us)
+        memcpy(stop_reason, s_progress.stop_reason, sizeof(stop_reason));
+    stage_shot_start = s_progress.shot_start_us;
+    stage_entries = s_progress.entries;
     if (stage_entries)
-        memcpy(model.frame.stage_start_ms, s_stage_start_ms, stage_entries * sizeof(uint32_t));
+        memcpy(model.frame.stage_start_ms, s_progress.stage_start_ms, stage_entries * sizeof(uint32_t));
     // The executing program is immutable. Copy one stage per transition,
     // never the editable selection or a full program on the display stack.
     if (stage_shot_start && stage_entries &&

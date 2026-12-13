@@ -47,8 +47,8 @@ extern "C" void coffee_data_plane_set_identity(const char *runtime_id,
             }
             memset(&s_pump_flow_model, 0, sizeof(s_pump_flow_model));
             s_pump_flow_model_revision = 0U;
-        s_pump_flow_learning_completed_shot_id[0] = '\0';
-        s_pump_flow_learning_completed_revision = UINT32_MAX;
+            s_pump_flow_learning_completed_shot_id[0] = '\0';
+            s_pump_flow_learning_completed_revision = UINT32_MAX;
             coffee_pump_flow_learning_state_default(&reset_settings,
                 &s_pump_flow_learning_state);
         }
@@ -72,13 +72,13 @@ extern "C" void coffee_data_plane_capture(const coffee_capture_record_t *record)
     TelemetryInput input = {};
     input.kind = TELEMETRY_INPUT_CAPTURE;
     input.value.capture = *record;
-    if (s_telemetry_queue == nullptr ||
-        xQueueSend(s_telemetry_queue, &input, 0) != pdTRUE) {
+    auto queue = __atomic_load_n(&s_telemetry_queue, __ATOMIC_ACQUIRE);
+    if (!queue || xQueueSend(queue, &input, 0) != pdTRUE) {
         portENTER_CRITICAL(&s_lock);
         if (s_telemetry_dropped != UINT32_MAX) ++s_telemetry_dropped;
         portEXIT_CRITICAL(&s_lock);
     } else {
-        uint32_t depth = uxQueueMessagesWaiting(s_telemetry_queue);
+        const uint32_t depth = uxQueueMessagesWaiting(queue);
         portENTER_CRITICAL(&s_lock);
         if (depth > s_telemetry_high_water) s_telemetry_high_water = depth;
         portEXIT_CRITICAL(&s_lock);

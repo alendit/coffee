@@ -40,8 +40,8 @@ extern "C" bool coffee_data_plane_status(coffee_data_plane_status_t *status) {
     status->display_uart_activity_us = s_last_uart_activity_us;
     portEXIT_CRITICAL(&s_lock);
     status->display_sampled_at_us = now_us();
-    status->telemetry_queue_depth = s_telemetry_queue ?
-        uxQueueMessagesWaiting(s_telemetry_queue) : 0;
+    auto queue = __atomic_load_n(&s_telemetry_queue, __ATOMIC_ACQUIRE);
+    status->telemetry_queue_depth = queue ? uxQueueMessagesWaiting(queue) : 0;
     status->scale_input_capacity = status->pressure_input_capacity = kCaptureQueueDepth;
     status->scale_input_depth = s_scale_input.depth();
     status->scale_input_high_water = s_scale_input.high_water();

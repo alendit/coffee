@@ -44,6 +44,11 @@ state. Native control consumes qualified inputs and executes bounded output
 handoffs. A storage worker handles SD work, while a display worker presents
 frames. Python composes these services and exposes their bounded operations.
 
+[Worker startup](../firmware/native_transport/data_plane_startup.inc.hpp)
+reserves queue buffers and task state before starting the storage worker.
+If startup fails, it releases only resources that no running worker owns.
+Sensor producers can see the telemetry queue only after that handoff.
+
 The browser connects directly to the controller over HTTP. Its page renders
 prepared state and charts; a Web Worker owns analysis and shared JavaScript
 code execution. A host MCP adapter offers generic connection and code execution
@@ -177,7 +182,9 @@ command generation, desired generation, override, shot identity and settings
 revisions under the lock. A live drive decision also checks its sensor inputs.
 Closing a shot checks the shot lifecycle, brew inputs and stop handoff.
 Pressure or scale updates can arrive during close without delaying publication
-of the completed fit.
+of the completed fit. The commit preserves worker acknowledgements and edits
+to the next recipe. The recorder and display read the resulting
+[shot progress](../firmware/native_transport/shot_progress.hpp).
 
 ```mermaid
 flowchart TD
@@ -234,8 +241,10 @@ Recipes have immutable revisions. For a staged recipe,
 and packs a bounded program at save time. The
 [pump decision](../firmware/native_transport/brew_pump_decision.cpp) interprets
 its stages during a native brew request. A draft can retain its imported
-source for review. At shot start the recorder captures the applicable recipe
-revision. A factory-initiated shot observed with a staged recipe selected is
+source for review. [ShotRecipes](../firmware/native_transport/shot_recipes.hpp)
+keeps the editable selection separate from the revision pinned at request time.
+Starting the recorder consumes that pending request while the controller keeps
+its execution identity. A factory-initiated shot observed with a staged recipe selected is
 recorded as Unspecified. See [staged recipes](staged-recipes.md) and the
 [shot-start owner](../firmware/native_transport/data_plane_shot_state.inc.hpp).
 
@@ -264,7 +273,10 @@ captured by the shot, including after a recipe is revised or archived.
 [Recipe projection](../firmware/native_transport/shot_store_recipe_projection.inc.hpp) ·
 [Shot reads](../firmware/native_transport/shot_store_shot_reads.inc.hpp)
 
-The storage worker (`data_plane.cpp::storage_task`) uses
+The [storage worker](../firmware/native_transport/data_plane_storage_worker.inc.hpp)
+owns the [database handle and query buffers](../firmware/native_transport/shot_storage.hpp).
+Queries, recipe loading and thermal fitting run serially in one PSRAM workspace.
+The worker uses
 [shot_store.cpp](../firmware/native_transport/shot_store.cpp)
 to spool machine, scale and pressure events during a shot and import a qualified
 completed recording in one SQLite transaction after closure, including any

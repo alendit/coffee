@@ -2045,12 +2045,8 @@ PumpAutoStopHandoff s_pump_auto_stop_handoff = {};
 uint64_t s_machine_powered_at_us = 0;
 #include "shot_recipes.hpp"
 ShotRecipes s_recipes;
-coffee_brew_pump_decision_status_t s_profile_decision = {};
-uint64_t s_stage_shot_start_us = 0;
-uint32_t s_stage_start_ms[COFFEE_RECIPE_PROFILE_STAGES] = {};
-uint8_t s_stage_entries = 0;
-uint64_t s_display_stop_start_us = 0;
-char s_display_stop_reason[COFFEE_SHOT_STOP_REASON_BYTES] = {};
+#include "shot_progress.hpp"
+ShotProgress s_progress;
 struct TelemetryBrewLifecycleInput {
     uint8_t kind;
     uint8_t terminal_status;
