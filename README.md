@@ -7,26 +7,41 @@ Coffee adds a touchscreen controller and local browser dashboard to the Lelit
 Victoria PL91T. An M5Stack CoreS3 SE sits between the factory display and machine
 control boards, running the proxy and recording shots on microSD.
 
+## On the CoreS3
+
+<p align="center">
+  <img src="docs/shot-graphs/previews/mcu-heat-loading.png" alt="Heat loading at 77% with a 92 °C target">
+  <img src="docs/shot-graphs/previews/mcu-live.png" alt="Stage 3 of 4, ramping toward 9 bar at 25.2 seconds">
+  <br>
+  <img src="docs/shot-graphs/previews/mcu-timed.png" alt="Timed extraction with dashed targets at 36 g and 50 seconds">
+  <img src="docs/shot-graphs/previews/mcu-selected.png" alt="History with the 10.2-second ramp highlighted on the pressure and cup weight graphs">
+</p>
+
+These [display previews](docs/shot-graphs/previews/README.md) show simulated
+heat loading, a ramp to 9 bar, timed extraction and the recorded ramp in History.
+
 - **While warming up or steaming**, follow the temperature and heater request over the last minute.
 - **During a shot**, see the active recipe stage, its target and the measured response. Edit the next recipe at any time. The running shot keeps its original revision.
-- **Afterwards**, inspect the timing of pressure, pump request and first liquid. Add tasting notes or share the whole shot or a selected interval as a PNG.
+- **In History**, tap a colored segment to see the stage duration and highlight it on both graphs.
 
-![CoreS3 showing the third stage of a pressure ramp](docs/shot-graphs/previews/mcu-live.png)
-![CoreS3 showing pressure and cup weight during that stage in History](docs/shot-graphs/previews/mcu-selected.png)
+## In the browser
 
-These CoreS3 previews use the display renderer and fonts with replay data.
-See [how to read the graphs](docs/shot-graphs/guide.md) for Ready, Steam,
-shot navigation, sample timing and exports.
+In **Shot history**, move the cursor to compare pressure, pump request and
+cup weight. In this Cremina Level Kimbo recording, the
+[cursor at 16.650 seconds](docs/shot-graphs/guide.md#what-happened-at-16650-seconds)
+shows the latest reading from each trace with its own timestamp.
 
-![Browser showing the same ramp across pressure, pump request and cup weight at 16.650 seconds](docs/shot-graphs/previews/desktop.png)
+<p align="center">
+  <picture>
+    <source media="(max-width: 700px)" srcset="docs/screenshots/browser-shot-review-phone.png">
+    <img src="docs/screenshots/browser-shot-review.png" alt="Cremina Level Kimbo shot history with the pressure ramp selected and a shared cursor at 16.650 seconds">
+  </picture>
+</p>
 
-Open the full dashboard on [desktop](docs/screenshots/browser-shot-history.png)
-or [phone](docs/screenshots/browser-shot-history-phone.png), or see a
-[zoomed PNG with all six traces](docs/shot-graphs/previews/export.png).
-
-Recipes can target pump power, pressure, estimated inlet flow or output
-over time. Calibrated pump control and a compatible scale enable the
-corresponding targets and weight-based stopping.
+Add tasting notes and share the whole shot or a selected interval as a PNG.
+See the full dashboard on [desktop](docs/screenshots/browser-shot-history.png)
+or [phone](docs/screenshots/browser-shot-history-phone.png) and the
+[export with all six traces](docs/shot-graphs/previews/export.png).
 
 ## Try the dashboard without hardware
 
@@ -49,6 +64,10 @@ Start with the [hardware bill of materials and setup](docs/hardware-setup.md).
 It covers the passive UART connection, the inline proxy, and the optional
 pressure sensor, pump dimmer, and Bluetooth scale. Once installed, the
 controller serves the dashboard at its address on your local network.
+
+Recipes can target pump power, pressure, estimated inlet flow or output
+over time. Calibrated pump control and a compatible scale enable the
+corresponding targets and weight-based stopping.
 
 Get the main and recovery images, manifest, and checksums from
 [GitHub Releases](https://github.com/alendit/coffee/releases). Use the

@@ -5,6 +5,11 @@ full [desktop](../../screenshots/browser-shot-history.png) and
 [phone](../../screenshots/browser-shot-history-phone.png) screenshots
 include dashboard navigation, the selected recording and graph preferences.
 
+The README shows the shot review on [desktop](../../screenshots/browser-shot-review.png)
+and [phone](../../screenshots/browser-shot-review-phone.png). Chrome rendered
+both views in the local dashboard using the recorded Cremina Level Kimbo
+shot with the ramp selected and the cursor at 16.650 s.
+
 The [desktop](desktop.png), [phone](phone.png) and [zoomed phone](phone-zoom.png)
 captures show the 08:29 Cremina Level Kimbo recording from 12 December 2026.
 Chrome loaded the history page from the controller after a temporary
