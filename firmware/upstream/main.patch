@@ -26,3 +26,10 @@
 +    extern void coffee_usb_ota_poc_test_hold_if_requested(void);
 +    coffee_ota_watchdog_start();
 +    coffee_usb_ota_poc_test_hold_if_requested();
+--- a/ports/esp32/main/CMakeLists.txt
++++ b/ports/esp32/main/CMakeLists.txt
+@@ -11,1 +11,4 @@
++# Local components bypass the component manager. Express the dependencies
++# before the port configures the TinyUSB target.
++list(APPEND IDF_COMPONENTS espressif__tinyusb espressif__mdns M5Unified fatfs json)
+ include(${MICROPY_PORT_DIR}/esp32_common.cmake)
