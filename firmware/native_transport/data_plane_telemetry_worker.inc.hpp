@@ -110,16 +110,3 @@ void pump_strength_startup_gate_notify(TelemetryState *state) {
     portEXIT_CRITICAL(&s_lock);
     if (became_safe) pump_strength_notify_worker();
 }
-
-TelemetryState *create_telemetry_state() {
-    void *storage = heap_caps_malloc(sizeof(TelemetryState),
-                                     MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (storage == nullptr) return nullptr;
-    return new (storage) TelemetryState{};
-}
-
-void destroy_telemetry_state(TelemetryState *state) {
-    if (state == nullptr) return;
-    state->~TelemetryState();
-    heap_caps_free(state);
-}

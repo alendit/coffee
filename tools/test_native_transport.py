@@ -5278,7 +5278,7 @@ int main() {
         source = read_native_source("data_plane.cpp")
         helper_start = source.index("struct InternalHeapSample {")
         helper_end = source.index(
-            "\nQueueHandle_t create_telemetry_queue(", helper_start)
+            "\nvoid delete_resource_history_queues(", helper_start)
         heap_helpers = source[helper_start:helper_end]
         record_start = source.index(
             "void record_data_plane_start_allocation_failure(")
@@ -5289,11 +5289,6 @@ int main() {
         getter_end = source.index(
             '\nextern "C" bool coffee_data_plane_display_ui_wake(', getter_start)
         getter = source[getter_start:getter_end]
-        startup_start = source.index(
-            'extern "C" bool coffee_data_plane_start(void)')
-        startup_end = source.index(
-            '\nextern "C" void coffee_data_plane_set_identity(', startup_start)
-        startup = source[startup_start:startup_end]
         header = (CORE_DIR / "data_plane.h").read_text(encoding="utf-8")
         binding = read_native_source((CORE_DIR / "coffee_uart.c"))
         raise_start = binding.index(
@@ -5305,11 +5300,6 @@ int main() {
             encoding="utf-8")
         main = (ROOT / "firmware/main.py").read_text(encoding="utf-8")
 
-        for stage in ("display capture mutex", "telemetry queue",
-                      "storage log queue", "OTA queue", "storage task",
-                      "telemetry task", "display task"):
-            self.assertIn(stage, startup)
-        self.assertIn("record_data_plane_start_allocation_failure(", startup)
         self.assertIn("coffee_data_plane_start_error(detail, sizeof(detail));",
                       raise_helper)
         self.assertIn('mp_raise_msg_varg(&mp_type_OSError, MP_ERROR_TEXT("%s"), detail);',
@@ -5396,145 +5386,6 @@ int main() {
         with tempfile.TemporaryDirectory(prefix="coffee-data-plane-start-") as directory:
             path = Path(directory) / "start_failure.cpp"
             binary = Path(directory) / "start_failure"
-            path.write_text(witness)
-            built = subprocess.run([compiler, "-std=c++11", "-Wall", "-Wextra",
-                                    "-Werror", "-I", str(CORE_DIR), str(path),
-                                    "-o", str(binary)], text=True, capture_output=True)
-            self.assertEqual(built.returncode, 0, built.stderr)
-            completed = subprocess.run([str(binary)], capture_output=True)
-            self.assertEqual(completed.returncode, 0, completed.stderr)
-
-    def test_telemetry_queue_uses_psram_items_with_static_internal_control(self):
-        compiler = shutil.which("c++") or shutil.which("clang++")
-        self.assertIsNotNone(compiler)
-        source = read_native_source("data_plane.cpp")
-        helper_start = source.index("QueueHandle_t create_telemetry_queue(")
-        helper_end = source.index(
-            "\nQueueHandle_t create_shot_event_queue(", helper_start)
-        input_start = source.index("enum TelemetryInputKind : uint8_t {")
-        input_end = source.index("\nQueueHandle_t s_telemetry_queue",
-                                 input_start)
-        helpers = source[input_start:input_end] + source[helper_start:helper_end]
-        startup_start = source.index(
-            'extern "C" bool coffee_data_plane_start(void)')
-        startup_end = source.index(
-            '\nextern "C" void coffee_data_plane_set_identity(', startup_start)
-        startup = source[startup_start:startup_end]
-
-        self.assertIn("DRAM_ATTR StaticQueue_t s_telemetry_queue_control = {};",
-                      source)
-        self.assertIn("MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT", helpers)
-        self.assertIn("telemetry = create_telemetry_queue(&telemetry_failure_stage);",
-                      startup)
-        self.assertIn("if (telemetry != nullptr) delete_telemetry_queue(telemetry);",
-                      startup)
-        self.assertNotIn("xQueueCreate(kCaptureQueueDepth", startup)
-        self.assertIn("xQueueSend(s_telemetry_queue, &input, 0)", source)
-        self.assertIn("constexpr size_t kCaptureQueueDepth = 128;", source)
-
-        witness = r'''
-#include "data_plane.h"
-#include <cassert>
-#include <cstdint>
-#include <cstdlib>
-#include <cstring>
-typedef void *QueueHandle_t;
-typedef struct { uint32_t marker; } StaticQueue_t;
-static const size_t kCaptureQueueDepth = 128;
-static const uint32_t MALLOC_CAP_SPIRAM = 0x1U;
-static const uint32_t MALLOC_CAP_8BIT = 0x2U;
-static StaticQueue_t s_telemetry_queue_control = {};
-static uint8_t *s_telemetry_queue_storage = nullptr;
-static int s_fake_queue = 0;
-static bool fail_psram = false;
-static bool fail_static_queue = false;
-static size_t allocation_calls = 0;
-static size_t free_calls = 0;
-static size_t static_queue_calls = 0;
-static size_t last_allocation_bytes = 0;
-static size_t last_queue_depth = 0;
-static size_t last_item_size = 0;
-static uint32_t last_caps = 0;
-static StaticQueue_t *last_control = nullptr;
-static void *heap_caps_malloc(size_t bytes, uint32_t caps) {
-    ++allocation_calls;
-    last_allocation_bytes = bytes;
-    last_caps = caps;
-    return fail_psram ? nullptr : std::malloc(bytes);
-}
-static void heap_caps_free(void *pointer) {
-    assert(pointer != nullptr);
-    ++free_calls;
-    std::free(pointer);
-}
-static QueueHandle_t xQueueCreateStatic(size_t depth, size_t item_size,
-                                        uint8_t *storage,
-                                        StaticQueue_t *control) {
-    ++static_queue_calls;
-    last_queue_depth = depth;
-    last_item_size = item_size;
-    last_control = control;
-    assert(storage != nullptr);
-    if (fail_static_queue) return nullptr;
-    control->marker = 77U;
-    return &s_fake_queue;
-}
-static void vQueueDelete(QueueHandle_t queue) {
-    assert(queue == &s_fake_queue);
-    assert(s_telemetry_queue_storage != nullptr);
-    assert(s_telemetry_queue_control.marker == 77U);
-}
-''' + helpers + r'''
-int main() {
-    assert(kCaptureQueueDepth == 128U);
-
-    const char *failure_stage = nullptr;
-    fail_psram = true;
-    assert(create_telemetry_queue(&failure_stage) == nullptr);
-    assert(std::strcmp(failure_stage, "telemetry PSRAM buffer") == 0);
-    assert(static_queue_calls == 0U && free_calls == 0U);
-
-    fail_psram = false;
-    fail_static_queue = true;
-    assert(create_telemetry_queue(&failure_stage) == nullptr);
-    assert(std::strcmp(failure_stage, "telemetry static queue") == 0);
-    assert(allocation_calls == 2U && static_queue_calls == 1U);
-    assert(free_calls == 1U && s_telemetry_queue_storage == nullptr);
-    assert(s_telemetry_queue_control.marker == 0U);
-
-    fail_static_queue = false;
-    QueueHandle_t queue = create_telemetry_queue(&failure_stage);
-    assert(queue == &s_fake_queue && failure_stage == nullptr);
-    assert(last_allocation_bytes ==
-           kCaptureQueueDepth * sizeof(TelemetryInput));
-    assert(last_caps == (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    assert(last_queue_depth == 128U &&
-           last_item_size == sizeof(TelemetryInput));
-    assert(last_control == &s_telemetry_queue_control);
-    assert(s_telemetry_queue_storage != nullptr);
-
-    uint8_t *live_storage = s_telemetry_queue_storage;
-    assert(create_telemetry_queue(&failure_stage) == nullptr);
-    assert(std::strcmp(failure_stage, "telemetry queue active") == 0);
-    assert(s_telemetry_queue_storage == live_storage);
-    assert(allocation_calls == 3U);
-
-    delete_telemetry_queue(queue);
-    assert(s_telemetry_queue_storage == nullptr);
-    assert(s_telemetry_queue_control.marker == 0U);
-    assert(free_calls == 2U);
-
-    queue = create_telemetry_queue(&failure_stage);
-    assert(queue == &s_fake_queue && failure_stage == nullptr);
-    assert(allocation_calls == 4U);
-    delete_telemetry_queue(queue);
-    assert(free_calls == 3U);
-    return 0;
-}
-'''
-        with tempfile.TemporaryDirectory(prefix="coffee-telemetry-queue-") as directory:
-            path = Path(directory) / "telemetry_queue.cpp"
-            binary = Path(directory) / "telemetry_queue"
             path.write_text(witness)
             built = subprocess.run([compiler, "-std=c++11", "-Wall", "-Wextra",
                                     "-Werror", "-I", str(CORE_DIR), str(path),

@@ -13,78 +13,7 @@ InternalHeapSample internal_heap_sample() {
     };
 }
 
-QueueHandle_t create_telemetry_queue(const char **failure_stage) {
-    if (failure_stage != nullptr) {
-        *failure_stage = "telemetry PSRAM buffer";
-    }
-    if (s_telemetry_queue_storage != nullptr) {
-        if (failure_stage != nullptr) {
-            *failure_stage = "telemetry queue active";
-        }
-        return nullptr;
-    }
-
-    const size_t storage_bytes = kCaptureQueueDepth * sizeof(TelemetryInput);
-    uint8_t *storage = static_cast<uint8_t *>(heap_caps_malloc(
-        storage_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    if (storage == nullptr) return nullptr;
-
-    if (failure_stage != nullptr) {
-        *failure_stage = "telemetry static queue";
-    }
-    QueueHandle_t queue = xQueueCreateStatic(
-        kCaptureQueueDepth, sizeof(TelemetryInput), storage,
-        &s_telemetry_queue_control);
-    if (queue == nullptr) {
-        heap_caps_free(storage);
-        s_telemetry_queue_control = {};
-        return nullptr;
-    }
-
-    s_telemetry_queue_storage = storage;
-    if (failure_stage != nullptr) *failure_stage = nullptr;
-    return queue;
-}
-
-void delete_telemetry_queue(QueueHandle_t queue) {
-    if (queue != nullptr) vQueueDelete(queue);
-    uint8_t *storage = s_telemetry_queue_storage;
-    s_telemetry_queue_storage = nullptr;
-    s_telemetry_queue_control = {};
-    if (storage != nullptr) heap_caps_free(storage);
-}
-
-QueueHandle_t create_shot_event_queue(const char **failure_stage) {
-    if (failure_stage != nullptr) *failure_stage = "shot event PSRAM buffer";
-    if (s_shot_event_queue_storage != nullptr) {
-        if (failure_stage != nullptr) *failure_stage = "shot event queue active";
-        return nullptr;
-    }
-    const size_t storage_bytes =
-        kShotEventQueueDepth * sizeof(coffee_shot_event_t);
-    uint8_t *storage = static_cast<uint8_t *>(heap_caps_malloc(
-        storage_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    if (storage == nullptr) return nullptr;
-    if (failure_stage != nullptr) *failure_stage = "shot event static queue";
-    QueueHandle_t queue = xQueueCreateStatic(kShotEventQueueDepth,
-        sizeof(coffee_shot_event_t), storage, &s_shot_event_queue_control);
-    if (queue == nullptr) {
-        heap_caps_free(storage);
-        s_shot_event_queue_control = {};
-        return nullptr;
-    }
-    s_shot_event_queue_storage = storage;
-    if (failure_stage != nullptr) *failure_stage = nullptr;
-    return queue;
-}
-
-void delete_shot_event_queue(QueueHandle_t queue) {
-    if (queue != nullptr) vQueueDelete(queue);
-    uint8_t *storage = s_shot_event_queue_storage;
-    s_shot_event_queue_storage = nullptr;
-    s_shot_event_queue_control = {};
-    if (storage != nullptr) heap_caps_free(storage);
-}
+void delete_resource_history_queues();
 
 bool create_resource_history_queues() {
     if (s_resource_free_queue != nullptr && s_resource_ready_queue != nullptr &&
@@ -106,20 +35,7 @@ bool create_resource_history_queues() {
         okay = xQueueSend(s_resource_free_queue, &buffer, 0) == pdTRUE;
     }
     if (!okay) {
-        if (s_resource_free_queue != nullptr) {
-            vQueueDelete(s_resource_free_queue);
-            s_resource_free_queue = nullptr;
-        }
-        if (s_resource_ready_queue != nullptr) {
-            vQueueDelete(s_resource_ready_queue);
-            s_resource_ready_queue = nullptr;
-        }
-        for (size_t i = 0; i < 2; ++i) {
-            if (s_resource_buffers[i] != nullptr) {
-                heap_caps_free(s_resource_buffers[i]);
-                s_resource_buffers[i] = nullptr;
-            }
-        }
+        delete_resource_history_queues();
         portENTER_CRITICAL(&s_lock);
         s_status.resource_history_state = 2;
         coffee_text_copy(s_status.resource_history_error,
@@ -180,31 +96,4 @@ void resource_history_release(ResourceHistoryBuffer *buffer) {
         xQueueSend(s_resource_free_queue, &buffer, 0) != pdTRUE) {
         resource_history_drop("resource buffer return failed", true);
     }
-}
-
-QueueHandle_t create_shot_job_queue() {
-    if (s_shot_job_queue_storage != nullptr) return nullptr;
-    const size_t bytes = kShotJobQueueDepth * sizeof(coffee_shot_request_t);
-    uint8_t *storage = static_cast<uint8_t *>(heap_caps_malloc(
-        bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    if (storage == nullptr) return nullptr;
-    // Requests are copied by ordinary tasks before file/flash processing.
-    // Keep FreeRTOS control data internal, as for the recording-event queue.
-    QueueHandle_t queue = xQueueCreateStatic(kShotJobQueueDepth,
-        sizeof(coffee_shot_request_t), storage, &s_shot_job_queue_control);
-    if (queue == nullptr) {
-        heap_caps_free(storage);
-        s_shot_job_queue_control = {};
-        return nullptr;
-    }
-    s_shot_job_queue_storage = storage;
-    return queue;
-}
-
-void delete_shot_job_queue(QueueHandle_t queue) {
-    if (queue != nullptr) vQueueDelete(queue);
-    uint8_t *storage = s_shot_job_queue_storage;
-    s_shot_job_queue_storage = nullptr;
-    s_shot_job_queue_control = {};
-    if (storage != nullptr) heap_caps_free(storage);
 }

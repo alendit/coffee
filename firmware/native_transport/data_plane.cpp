@@ -258,11 +258,6 @@ union ShotQueryResult {
 };
 
 QueueHandle_t s_telemetry_queue = nullptr;
-// Queue control remains internal for cache-disabled FreeRTOS operation. The
-// item array is accessed only by task-context capture/telemetry code, never an
-// ISR or DMA; those tasks do not run during flash cache-disabled sections.
-DRAM_ATTR StaticQueue_t s_telemetry_queue_control = {};
-DRAM_ATTR uint8_t *s_telemetry_queue_storage = nullptr;
 int32_t s_scale_input_depth = 0;
 uint32_t s_scale_input_high_water = 0;
 uint32_t s_scale_input_dropped = 0;
@@ -274,11 +269,7 @@ uint32_t s_pressure_input_dropped = 0;
 uint64_t s_pressure_input_drop_first_us = 0;
 uint64_t s_pressure_input_drop_last_us = 0;
 QueueHandle_t s_shot_event_queue = nullptr;
-DRAM_ATTR StaticQueue_t s_shot_event_queue_control = {};
-DRAM_ATTR uint8_t *s_shot_event_queue_storage = nullptr;
 QueueHandle_t s_shot_job_queue = nullptr;
-StaticQueue_t s_shot_job_queue_control = {};
-uint8_t *s_shot_job_queue_storage = nullptr;
 ShotQueryResult *s_shot_query_result = nullptr;
 char *s_shot_job_json = nullptr;
 coffee_temperature_model_fit_workspace_t s_temperature_model_fit_workspace = {};
@@ -669,7 +660,8 @@ constexpr uint8_t kStorageWorkDidOperation = 2U;
 
 #include "data_plane_telemetry_worker.inc.hpp"
 
-#include "data_plane_brew_owner.inc.hpp"
+BrewPumpDecisionScratch *s_brew_pump_decision = nullptr;
+#include "data_plane_startup.inc.hpp"
 
 #include "data_plane_display_owner.inc.hpp"
 
@@ -782,125 +774,23 @@ extern "C" bool coffee_data_plane_start(void) {
         s_display_presented_at_us = 0;
         xSemaphoreGive(s_display_capture_mutex);
     }
-    InternalHeapSample queue_before[5] = {};
-    InternalHeapSample queue_after[5] = {};
-    QueueHandle_t telemetry = nullptr;
-    QueueHandle_t shot_events = nullptr;
-    QueueHandle_t shot_jobs = nullptr;
-    QueueHandle_t logs = nullptr;
-    QueueHandle_t ota = nullptr;
-    if (startup_attempt) {
-        coffee_startup_diagnostics_checkpoint(
-            "startup_queues_enter", "main", "enter", nullptr);
-    }
-    queue_before[0] = internal_heap_sample();
-    const char *telemetry_failure_stage = nullptr;
-    telemetry = create_telemetry_queue(&telemetry_failure_stage);
-    queue_after[0] = internal_heap_sample();
-    queue_before[1] = internal_heap_sample();
-    const char *shot_failure_stage = nullptr;
-    shot_events = create_shot_event_queue(&shot_failure_stage);
-    queue_after[1] = internal_heap_sample();
-    queue_before[2] = internal_heap_sample();
-    shot_jobs = create_shot_job_queue();
-    queue_after[2] = internal_heap_sample();
-    queue_before[3] = internal_heap_sample();
-    logs = xQueueCreate(kLogRequestQueueDepth, sizeof(LogRequest));
-    queue_after[3] = internal_heap_sample();
-    queue_before[4] = internal_heap_sample();
-    ota = xQueueCreate(kOtaQueueDepth, sizeof(OtaCommand));
-    queue_after[4] = internal_heap_sample();
-    if (telemetry == nullptr || shot_events == nullptr || shot_jobs == nullptr ||
-        logs == nullptr || ota == nullptr) {
-        const size_t failed_queue = telemetry == nullptr ? 0U :
-            shot_events == nullptr ? 1U : shot_jobs == nullptr ? 2U :
-            logs == nullptr ? 3U : 4U;
-        static const char *const queue_stages[] = {
-            "telemetry queue", "shot recording queue", "shot job queue",
-            "storage log queue", "OTA queue",
-        };
-        const char *failed_stage = failed_queue == 0U &&
-                telemetry_failure_stage != nullptr ? telemetry_failure_stage :
-            failed_queue == 1U && shot_failure_stage != nullptr ?
-                shot_failure_stage :
-            queue_stages[failed_queue];
-        record_data_plane_start_allocation_failure(
-            failed_stage, queue_before[failed_queue],
-            queue_after[failed_queue]);
-        if (telemetry != nullptr) delete_telemetry_queue(telemetry);
-        if (shot_events != nullptr) delete_shot_event_queue(shot_events);
-        if (shot_jobs != nullptr) delete_shot_job_queue(shot_jobs);
-        if (logs != nullptr) vQueueDelete(logs);
-        if (ota != nullptr) vQueueDelete(ota);
+    // A previous attempt may already have handed off the queues to storage.
+    if (s_storage_task != nullptr) {
+        const auto heap = internal_heap_sample();
+        record_data_plane_start_allocation_failure("telemetry queue active", heap, heap);
         return false;
     }
-    if (startup_attempt) {
-        coffee_startup_diagnostics_checkpoint(
-            "startup_queues_ready", "main", "ok", nullptr);
-    }
-    if (startup_attempt) {
-        coffee_startup_diagnostics_checkpoint(
-            "shot_query_buffers_enter", "main", "enter", nullptr);
-    }
-    InternalHeapSample result_before = internal_heap_sample();
-    ShotQueryResult *shot_result = static_cast<ShotQueryResult *>(
-        heap_caps_calloc(1, sizeof(ShotQueryResult),
-                         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    char *shot_json = static_cast<char *>(heap_caps_malloc(
-        kShotJobJsonBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    if (shot_result == nullptr || shot_json == nullptr) {
-        if (shot_result != nullptr) heap_caps_free(shot_result);
-        if (shot_json != nullptr) heap_caps_free(shot_json);
-        record_data_plane_start_allocation_failure(
-            "shot query PSRAM buffers", result_before, internal_heap_sample());
-        delete_telemetry_queue(telemetry);
-        delete_shot_event_queue(shot_events);
-        delete_shot_job_queue(shot_jobs);
-        vQueueDelete(logs);
-        vQueueDelete(ota);
-        return false;
-    }
-    if (startup_attempt) {
-        coffee_startup_diagnostics_checkpoint(
-            "shot_query_buffers_ready", "main", "ok", nullptr);
-    }
-    const InternalHeapSample brew_decision_before = internal_heap_sample();
-    if (!create_brew_pump_decision_scratch()) {
-        record_data_plane_start_allocation_failure(
-            "brew pump decision scratch PSRAM", brew_decision_before,
-            internal_heap_sample());
-        heap_caps_free(shot_result);
-        heap_caps_free(shot_json);
-        delete_telemetry_queue(telemetry);
-        delete_shot_event_queue(shot_events);
-        delete_shot_job_queue(shot_jobs);
-        vQueueDelete(logs);
-        vQueueDelete(ota);
-        return false;
-    }
-    const InternalHeapSample telemetry_before = internal_heap_sample();
-    TelemetryState *telemetry_state = create_telemetry_state();
-    if (telemetry_state == nullptr) {
-        record_data_plane_start_allocation_failure(
-            "telemetry state PSRAM", telemetry_before,
-            internal_heap_sample());
-        destroy_brew_pump_decision_scratch();
-        heap_caps_free(shot_result);
-        heap_caps_free(shot_json);
-        delete_telemetry_queue(telemetry);
-        delete_shot_event_queue(shot_events);
-        delete_shot_job_queue(shot_jobs);
-        vQueueDelete(logs);
-        vQueueDelete(ota);
-        return false;
-    }
-    s_shot_query_result = shot_result;
-    s_shot_job_json = shot_json;
-    s_telemetry_queue = telemetry;
-    s_shot_event_queue = shot_events;
-    s_shot_job_queue = shot_jobs;
-    s_log_queue = logs;
-    s_ota_queue = ota;
+    coffee_startup_diagnostics_checkpoint(
+        "startup_queues_enter", "main", "enter", nullptr);
+    WorkerStartup startup;
+    if (!startup.prepare()) return false;
+    s_shot_query_result = startup.queries;
+    s_shot_job_json = startup.json;
+    s_telemetry_queue = startup.captures.handle;
+    s_shot_event_queue = startup.events.handle;
+    s_shot_job_queue = startup.jobs.handle;
+    s_log_queue = startup.logs;
+    s_ota_queue = startup.ota;
     portENTER_CRITICAL(&s_lock);
     s_snapshot.temperature_c = NAN;
     s_snapshot.sensor_temperature_c = NAN;
@@ -953,94 +843,63 @@ extern "C" bool coffee_data_plane_start(void) {
     s_status.touch_events_overwritten = 0;
     s_last_uart_activity_us = now_us();
     portEXIT_CRITICAL(&s_lock);
-    InternalHeapSample task_before = internal_heap_sample();
-    InternalHeapSample task_after = {};
-    const char *failed_worker = nullptr;
-    bool telemetry_task_started = false;
-    // Resource-history admission is optional and bounded. Failure degrades
-    // diagnostics only; it must not prevent UART/control startup.
+    // Optional diagnostics may degrade without preventing control startup.
     create_resource_history_queues();
-    if (startup_attempt) {
-        coffee_startup_diagnostics_checkpoint(
-            "storage_task_create_enter", "main", "enter", nullptr);
-    }
-    // Bulk persistence yields to telemetry, pump UART, and display workers.
-    BaseType_t created = xTaskCreate(storage_task, "coffee_storage",
-                                     kStorageTaskStackBytes, nullptr,
-                                     tskIDLE_PRIORITY + 1, &s_storage_task);
-    task_after = internal_heap_sample();
-    if (created != pdPASS) failed_worker = "storage task";
-    if (startup_attempt && created == pdPASS) {
-        coffee_startup_diagnostics_checkpoint(
-            "storage_task_created", "main", "ok", nullptr);
-    }
-    if (created == pdPASS) {
-        if (startup_attempt) {
-            coffee_startup_diagnostics_checkpoint(
-                "telemetry_task_create_enter", "main", "enter", nullptr);
-        }
-        task_before = internal_heap_sample();
-        // Keep the capture consumer ahead of bulk storage work.
-        created = xTaskCreate(telemetry_task, "coffee_telemetry", 4096,
-                              telemetry_state,
-                              tskIDLE_PRIORITY + 5, &s_telemetry_task);
-        task_after = internal_heap_sample();
-        if (created != pdPASS) failed_worker = "telemetry task";
-        if (startup_attempt && created == pdPASS) {
-            coffee_startup_diagnostics_checkpoint(
-                "telemetry_task_created", "main", "ok", nullptr);
-        }
-        telemetry_task_started = created == pdPASS;
-    }
-    if (created == pdPASS) {
-        if (startup_attempt) {
-            coffee_startup_diagnostics_checkpoint(
-                "touch_task_create_enter", "main", "enter", nullptr);
-        }
-        task_before = internal_heap_sample();
-        const BaseType_t touch_created = xTaskCreate(
-            touch_task, "coffee_touch", 3072, nullptr,
-            tskIDLE_PRIORITY + 2, &s_touch_task);
-        task_after = internal_heap_sample();
-        portENTER_CRITICAL(&s_lock);
-        s_touch_task_ready = touch_created == pdPASS;
-        s_status.touch_input_available = s_touch_task_ready ? 1U : 0U;
-        portEXIT_CRITICAL(&s_lock);
-        coffee_data_plane_control_owner_wake_ui();
-        if (startup_attempt) {
-            coffee_startup_diagnostics_checkpoint(
-                "touch_task_create_returned", "main",
-                touch_created == pdPASS ? "ok" : "degraded",
-                touch_created == pdPASS ? nullptr : "touch task unavailable");
-        }
-    }
-    if (created == pdPASS) {
-        if (startup_attempt) {
-            coffee_startup_diagnostics_checkpoint(
-                "display_task_create_enter", "main", "enter", nullptr);
-        }
-        task_before = internal_heap_sample();
-        created = xTaskCreate(display_task, "coffee_display", 4096, nullptr,
-                              tskIDLE_PRIORITY + 2, &s_display_task);
-        task_after = internal_heap_sample();
-        if (created != pdPASS) failed_worker = "display task";
-        if (startup_attempt && created == pdPASS) {
-            coffee_startup_diagnostics_checkpoint(
-                "display_task_created", "main", "ok", nullptr);
-        }
-    }
-    if (created != pdPASS) {
-        record_data_plane_start_allocation_failure(
-            failed_worker == nullptr ? "unknown worker" : failed_worker,
-            task_before, task_after);
+    auto task_failed = [](const char *name, InternalHeapSample before) {
+        record_data_plane_start_allocation_failure(name, before, internal_heap_sample());
         status_error(s_data_plane_start_error);
-        if (s_storage_task == nullptr) delete_resource_history_queues();
-        if (!telemetry_task_started) {
-            destroy_brew_pump_decision_scratch();
-            destroy_telemetry_state(telemetry_state);
-        }
         return false;
+    };
+    coffee_startup_diagnostics_checkpoint(
+        "storage_task_create_enter", "main", "enter", nullptr);
+    auto before = internal_heap_sample();
+    if (xTaskCreate(storage_task, "coffee_storage", kStorageTaskStackBytes, nullptr,
+                    tskIDLE_PRIORITY + 1, &s_storage_task) != pdPASS) {
+        delete_resource_history_queues();
+        s_shot_query_result = nullptr;
+        s_shot_job_json = nullptr;
+        s_telemetry_queue = s_shot_event_queue = s_shot_job_queue = nullptr;
+        s_log_queue = s_ota_queue = nullptr;
+        return task_failed("storage task", before);
     }
+    startup.storage_running = true;
+    coffee_startup_diagnostics_checkpoint(
+        "storage_task_created", "main", "ok", nullptr);
+
+    coffee_startup_diagnostics_checkpoint(
+        "telemetry_task_create_enter", "main", "enter", nullptr);
+    before = internal_heap_sample();
+    if (xTaskCreate(telemetry_task, "coffee_telemetry", 4096, startup.telemetry,
+                    tskIDLE_PRIORITY + 5, &s_telemetry_task) != pdPASS)
+        return task_failed("telemetry task", before);
+    startup.telemetry = nullptr;
+    s_brew_pump_decision = startup.brew;
+    startup.brew = nullptr;
+    coffee_startup_diagnostics_checkpoint(
+        "telemetry_task_created", "main", "ok", nullptr);
+
+    coffee_startup_diagnostics_checkpoint(
+        "touch_task_create_enter", "main", "enter", nullptr);
+    const bool touch_ready = xTaskCreate(
+        touch_task, "coffee_touch", 3072, nullptr,
+        tskIDLE_PRIORITY + 2, &s_touch_task) == pdPASS;
+    portENTER_CRITICAL(&s_lock);
+    s_touch_task_ready = touch_ready;
+    s_status.touch_input_available = touch_ready ? 1U : 0U;
+    portEXIT_CRITICAL(&s_lock);
+    coffee_data_plane_control_owner_wake_ui();
+    coffee_startup_diagnostics_checkpoint(
+        "touch_task_create_returned", "main", touch_ready ? "ok" : "degraded",
+        touch_ready ? nullptr : "touch task unavailable");
+
+    coffee_startup_diagnostics_checkpoint(
+        "display_task_create_enter", "main", "enter", nullptr);
+    before = internal_heap_sample();
+    if (xTaskCreate(display_task, "coffee_display", 4096, nullptr,
+                    tskIDLE_PRIORITY + 2, &s_display_task) != pdPASS)
+        return task_failed("display task", before);
+    coffee_startup_diagnostics_checkpoint(
+        "display_task_created", "main", "ok", nullptr);
     if (s_pump_strength_task == nullptr) {
         TaskHandle_t pump_task = nullptr;
         const BaseType_t pump_created = xTaskCreate(

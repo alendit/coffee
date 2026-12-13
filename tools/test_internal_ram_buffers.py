@@ -27,21 +27,6 @@ def extract_function(source, signature):
     raise AssertionError(f"unterminated production function: {signature}")
 
 
-def extract_struct(source, signature):
-    start = source.index(signature)
-    opening = source.index("{", start)
-    depth = 0
-    for position in range(opening, len(source)):
-        if source[position] == "{":
-            depth += 1
-        elif source[position] == "}":
-            depth -= 1
-            if depth == 0:
-                end = source.index(";", position) + 1
-                return source[start:end]
-    raise AssertionError(f"unterminated production type: {signature}")
-
-
 def compile_and_run(test, name, source, extra_sources=()):
     compiler = shutil.which("c++") or shutil.which("clang++") or \
         shutil.which("g++")
@@ -221,15 +206,13 @@ int main() {
         output = compile_and_run(self, "data-job-payloads", harness)
         self.assertEqual(output, "")
 
-    def test_brew_decision_scratch_has_separate_psram_startup_lifetime(self):
+    def test_startup_rolls_back_each_failed_reservation_and_can_retry(self):
         source = read_native_source("data_plane.cpp")
-        telemetry_type = extract_struct(source, "struct TelemetryState {")
-        create = extract_function(source, "TelemetryState *create_telemetry_state()")
-        destroy = extract_function(source, "void destroy_telemetry_state(")
-        create_brew = extract_function(
-            source, "bool create_brew_pump_decision_scratch()")
-        destroy_brew = extract_function(
-            source, "void destroy_brew_pump_decision_scratch()")
+        types = source[source.index("struct OtaCommand {"):
+                       source.index("QueueHandle_t s_telemetry_queue")]
+        constants = "\n".join(line for line in source.splitlines()
+                              if line.startswith("constexpr size_t k") and
+                              ("QueueDepth =" in line or "kShotJobJsonBytes =" in line))
         harness = r'''
 #include "data_plane.h"
 #include "gicar_egress_parser.hpp"
@@ -237,96 +220,104 @@ int main() {
 #include "brew_runtime.h"
 #include "brew_pump_decision.hpp"
 #include "coffee_ble.h"
-#include "pump_flow_controller.hpp"
-#include "pump_strength_state.hpp"
 #include "pump_strength_protocol.h"
 #include "shot_recorder.h"
+#include "resource_history.h"
 #include <cassert>
 #include <cmath>
-#include <cstddef>
-#include <cstdint>
 #include <cstdlib>
 #include <new>
+#include <map>
 
-#define MALLOC_CAP_SPIRAM 1U
-#define MALLOC_CAP_8BIT 2U
-static bool fail_allocation = false;
-static unsigned allocations = 0;
-static unsigned frees = 0;
-static BrewPumpDecisionScratch *s_brew_pump_decision = nullptr;
-static void *heap_caps_malloc(size_t bytes, uint32_t capabilities) {
-    assert(capabilities == (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    ++allocations;
-    return fail_allocation ? nullptr : std::malloc(bytes);
+#define DRAM_ATTR
+constexpr int MALLOC_CAP_SPIRAM = 1, MALLOC_CAP_8BIT = 2;
+struct StaticQueue_t { size_t length, size; uint8_t *items; };
+using QueueHandle_t = StaticQueue_t *;
+struct InternalHeapSample {};
+InternalHeapSample internal_heap_sample() { return {}; }
+static const char *failure;
+void record_data_plane_start_allocation_failure(
+        const char *stage, InternalHeapSample, InternalHeapSample) { failure = stage; }
+void coffee_startup_diagnostics_checkpoint(const char *, const char *,
+                                           const char *, const char *) {}
+static int attempt, fail_at, live_queues;
+static std::map<void *, size_t> allocations;
+void *heap_caps_malloc(size_t size, int caps) {
+    assert(caps == (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (++attempt == fail_at) return nullptr;
+    void *p = std::malloc(size);
+    assert(p);
+    allocations[p] = size;
+    return p;
 }
-static void heap_caps_free(void *memory) {
-    assert(memory != nullptr);
-    ++frees;
-    std::free(memory);
+void *heap_caps_calloc(size_t count, size_t size, int caps) {
+    void *p = heap_caps_malloc(count * size, caps);
+    if (p) memset(p, 0, count * size);
+    return p;
 }
-''' + telemetry_type + \
-            "\n" + create + "\n" + destroy + "\n" + create_brew + \
-            "\n" + destroy_brew + r'''
+void heap_caps_free(void *p) {
+    assert(allocations.erase(p) == 1);
+    std::free(p);
+}
+QueueHandle_t xQueueCreateStatic(size_t n, size_t size, uint8_t *items,
+                                 StaticQueue_t *control) {
+    assert(allocations.at(items) == n * size && !allocations.count(control));
+    if (++attempt == fail_at) return nullptr;
+    ++live_queues;
+    *control = {n, size, items};
+    return control;
+}
+QueueHandle_t xQueueCreate(size_t n, size_t size) {
+    if (++attempt == fail_at) return nullptr;
+    ++live_queues;
+    return new StaticQueue_t{n, size, nullptr};
+}
+void vQueueDelete(QueueHandle_t q) {
+    --live_queues;
+    if (q->items) assert(allocations.count(q->items));
+    else delete q;
+}
+''' + constants + "\n" + types + r'''
+#include "data_plane_telemetry_state.inc.hpp"
+#include "data_plane_startup.inc.hpp"
 int main() {
-    TelemetryState *state = create_telemetry_state();
-    assert(state != nullptr && allocations == 1 && frees == 0);
-    assert(state->brew_active == -1 && state->steam_mode_known &&
-           !state->steam_mode && std::isnan(state->temperature_c) &&
-           std::isnan(state->sensor_c));
-    for (size_t i = 0; i < 1024; ++i) {
-        assert(state->heater_times[i] == 0 && !state->heater_values[i]);
+    const char *stages[] = {
+        "telemetry PSRAM buffer", "telemetry static queue",
+        "shot event PSRAM buffer", "shot event static queue",
+        "shot job queue", "shot job queue", "storage log queue", "OTA queue",
+        "shot query PSRAM buffers", "shot query PSRAM buffers",
+        "brew pump decision scratch PSRAM", "telemetry state PSRAM"
+    };
+    for (const char *stage : stages) {
+        ++fail_at;
+        attempt = 0;
+        failure = nullptr;
+        {
+            WorkerStartup startup;
+            assert(!startup.prepare() && failure && !strcmp(stage, failure));
+        }
+        assert(allocations.empty() && live_queues == 0);
     }
-
-    fail_allocation = true;
-    assert(!create_brew_pump_decision_scratch());
-    assert(s_brew_pump_decision == nullptr && allocations == 2 && frees == 0);
-
-    fail_allocation = false;
-    assert(create_brew_pump_decision_scratch());
-    assert(s_brew_pump_decision != nullptr &&
-           static_cast<void *>(s_brew_pump_decision) !=
-               static_cast<void *>(state) && allocations == 3);
-    assert(s_brew_pump_decision->flow_model_revision_seen == UINT32_MAX &&
-           s_brew_pump_decision->flow_settings_revision_seen == UINT32_MAX &&
-           s_brew_pump_decision->flow_debug_slot_index == -1);
-    destroy_brew_pump_decision_scratch();
-    assert(s_brew_pump_decision == nullptr && frees == 1);
-    destroy_telemetry_state(state);
-    assert(frees == 2);
-
-    assert(create_brew_pump_decision_scratch());
-    fail_allocation = true;
-    assert(create_telemetry_state() == nullptr);
-    destroy_brew_pump_decision_scratch();
-    assert(s_brew_pump_decision == nullptr && allocations == 5 && frees == 3);
-    assert(!create_brew_pump_decision_scratch());
-    assert(s_brew_pump_decision == nullptr && allocations == 6 && frees == 3);
-    return 0;
+    {
+        WorkerStartup startup;
+        assert(startup.prepare());
+        assert(startup.captures.handle->length == 128 &&
+               startup.captures.handle->size == sizeof(TelemetryInput));
+        assert(startup.events.handle->length == 128 &&
+               startup.events.handle->size == sizeof(coffee_shot_event_t));
+        assert(startup.jobs.handle->length == 8 &&
+               startup.jobs.handle->size == sizeof(coffee_shot_request_t));
+        assert(startup.telemetry->brew_active == -1 &&
+               std::isnan(startup.telemetry->sensor_c));
+        assert(startup.brew->flow_model_revision_seen == UINT32_MAX &&
+               startup.brew->flow_debug_slot_index == -1);
+        assert(allocations.count(startup.brew) && allocations.count(startup.telemetry));
+        assert(live_queues == 5);
+    }
+    assert(allocations.empty() && live_queues == 0);
 }
 '''
-        output = compile_and_run(
-            self, "telemetry-state-psram", harness,
-            (NATIVE / "shot_recorder.cpp",))
-        self.assertEqual(output, "")
-
-        start = extract_function(source,
-                                 'extern "C" bool coffee_data_plane_start(void)')
-        task = extract_function(source, "void telemetry_task(void *context)")
-        self.assertIn('record_data_plane_start_allocation_failure(\n'
-                      '            "brew pump decision scratch PSRAM"', start)
-        self.assertLess(start.index("create_brew_pump_decision_scratch()"),
-                        start.index("create_telemetry_state()"))
-        self.assertIn('record_data_plane_start_allocation_failure(\n'
-                      '            "telemetry state PSRAM"', start)
-        self.assertIn("heap_caps_free(shot_result);", start)
-        self.assertIn("heap_caps_free(shot_json);", start)
-        self.assertIn("xTaskCreate(telemetry_task, \"coffee_telemetry\", 4096,\n"
-                      "                              telemetry_state,", start)
-        self.assertIn("destroy_telemetry_state(telemetry_state);", start)
-        self.assertEqual(start.count("destroy_brew_pump_decision_scratch();"), 2)
-        self.assertIn("TelemetryState &telemetry = *static_cast<TelemetryState *>(context);",
-                      task)
-        self.assertNotIn("static TelemetryState telemetry", task)
+        compile_and_run(self, "worker-startup", harness, (NATIVE / "shot_recorder.cpp",))
 
 
 if __name__ == "__main__":
