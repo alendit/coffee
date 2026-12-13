@@ -107,12 +107,20 @@ _Static_assert(sizeof(coffee_display_statistics_t) <= sizeof(coffee_display_plan
                "statistics display payload must fit the existing plan slot");
 #endif
 
+/* Live only. Both clocks are relative to shot execution, before adding
+ * the recorded request-to-pump offset. Zero denotes no timed guide. */
+typedef struct {
+    uint32_t target_ms, exit_ms;
+    float value, projected_c;
+} coffee_display_goal_t;
+
 typedef struct {
     double value[COFFEE_DISPLAY_FIELD_COUNT];
     char recipe_name[COFFEE_DISPLAY_UI_TEXT_BYTES];
     char timestamp[COFFEE_DISPLAY_UI_TEXT_BYTES];
     char review_stop[COFFEE_DISPLAY_UI_TEXT_BYTES];
     union {
+        coffee_display_goal_t goal;
         coffee_display_plan_t plan;
         coffee_display_statistics_t statistics;
         struct {
@@ -135,6 +143,14 @@ typedef struct {
 static inline int coffee_display_profile_pump(const coffee_display_frame_t *frame) {
     const double pump = frame->value[COFFEE_DISPLAY_FIELD_profile_pump];
     return isfinite(pump) ? (int)pump : -1;
+}
+
+static inline bool coffee_display_weight_objective(const coffee_display_frame_t *frame) {
+    return coffee_display_profile_pump(frame) == COFFEE_PROFILE_PUMP_TIME ||
+        (frame->view == COFFEE_DISPLAY_BREW && !frame->stage_count &&
+         frame->value[COFFEE_DISPLAY_FIELD_shot_loading] != 1 &&
+         isfinite(frame->value[COFFEE_DISPLAY_FIELD_brewing_time]) &&
+         frame->value[COFFEE_DISPLAY_FIELD_output] > 0);
 }
 
 typedef struct {

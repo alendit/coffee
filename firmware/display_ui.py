@@ -122,7 +122,9 @@ def compose(snapshot, wifi_connected=False, lcc_active=False,
         style("DejaVu12", ACCENT)
         value("shot_secondary", "%s", 8, height - 22)
         style("DejaVu12")
+        when("shot_loading", False)
         value("temperature", "%.1f C", width // 2 + 17, height - 22, "-- C", True)
+        end()
         value("shot_pump", "%s", right, height - 22, "--", True)
         end()
 

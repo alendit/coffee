@@ -82,7 +82,7 @@ inline const char *display_bound_text(const coffee_display_frame_t &frame, unsig
             return buffer;
         }
         case COFFEE_DISPLAY_FIELD_stage_caption:
-            if (VALUE(shot_loading) == 1) return "Loading";
+            if (VALUE(shot_loading) == 1) return "Heat loading";
             if (isfinite(VALUE(finishing_time))) return "Finishing";
             if (frame.stage_entries && frame.review_stop[0]) return frame.review_stop;
             if (!frame.stage_entries) {
@@ -92,25 +92,56 @@ inline const char *display_bound_text(const coffee_display_frame_t &frame, unsig
             }
             snprintf(buffer, size, "Stage %u / %u", frame.stage_entries, frame.stage_count);
             return buffer;
-        case COFFEE_DISPLAY_FIELD_shot_target:
+        case COFFEE_DISPLAY_FIELD_shot_target: {
+            const auto &goal = frame.goal;
+            const uint32_t clock = frame.view == COFFEE_DISPLAY_BREW ?
+                (goal.target_ms ? goal.target_ms : goal.exit_ms) : 0;
+            if (VALUE(shot_loading) == 1) {
+                if (!(goal.value > 0)) return "Target --";
+                snprintf(buffer, size, "Target %.1f C", goal.value);
+                return buffer;
+            }
+            if (frame.view == COFFEE_DISPLAY_BREW && isfinite(goal.value)) {
+                const int pump = coffee_display_profile_pump(&frame);
+                const char *unit = coffee_display_weight_objective(&frame) ? "g" :
+                    pump == COFFEE_PROFILE_PUMP_DRIVE ? "%" :
+                    pump == COFFEE_PROFILE_PUMP_WATER_FLOW ? "mL/s" : "bar";
+                if (clock) snprintf(buffer, size, "%.3g %s / %.1f s", goal.value, unit, clock / 1000.0);
+                else snprintf(buffer, size, "Target %.3g %s", goal.value, unit);
+                return buffer;
+            }
+            if (clock) {
+                snprintf(buffer, size, "End %.1f s", clock / 1000.0);
+                return buffer;
+            }
             if (VALUE(staged) == 1)
                 return display_bound_text(frame, COFFEE_DISPLAY_FIELD_recipe_footer, buffer, size);
             if (!isfinite(VALUE(output))) return "";
             snprintf(buffer, size, "Goal %.1f g", VALUE(output));
             return buffer;
+        }
         case COFFEE_DISPLAY_FIELD_shot_warning:
             if (VALUE(preinfusion_fault) > 0)
                 return display_preinfusion_error(VALUE(preinfusion_fault));
             if (VALUE(pressure_fault) == 1) return "Pressure fault";
             if (VALUE(flow_control) == 1 && VALUE(flow_fault) == 1) return "Flow hold";
+            if (VALUE(shot_loading) == 1 && isfinite(VALUE(stage_fraction))) {
+                snprintf(buffer, size, "%.0f%%", VALUE(stage_fraction) * 100);
+                return buffer;
+            }
             if (frame.stage_count && frame.stage_entries) {
                 snprintf(buffer, size, "%u / %u", frame.stage_entries, frame.stage_count);
                 return buffer;
             }
             return "";
         case COFFEE_DISPLAY_FIELD_shot_secondary:
+            if (VALUE(shot_loading) == 1) {
+                if (!isfinite(frame.goal.projected_c)) return "Projected --";
+                snprintf(buffer, size, "Projected %.1f C", frame.goal.projected_c);
+                return buffer;
+            }
             if (VALUE(bluetooth) != 1) return "Scale off";
-            if (coffee_display_profile_pump(&frame) == COFFEE_PROFILE_PUMP_TIME) {
+            if (coffee_display_weight_objective(&frame)) {
                 if (!isfinite(VALUE(pressure))) return "-- bar";
                 snprintf(buffer, size, "%.1f bar", VALUE(pressure));
             } else {
@@ -120,6 +151,12 @@ inline const char *display_bound_text(const coffee_display_frame_t &frame, unsig
             return buffer;
         case COFFEE_DISPLAY_FIELD_shot_pump:
             if (VALUE(pump_fault) == 1) return "Pump fault";
+            if (VALUE(shot_loading) == 1) {
+                if (VALUE(bluetooth) != 1) return "Scale off";
+                if (!isfinite(VALUE(heater))) return "Heat --";
+                snprintf(buffer, size, "Heat %.0f%%", VALUE(heater));
+                return buffer;
+            }
             if (coffee_display_profile_pump(&frame) == COFFEE_PROFILE_PUMP_DRIVE) {
                 if (!isfinite(VALUE(pressure))) return "-- bar";
                 snprintf(buffer, size, "%.1f bar", VALUE(pressure));
@@ -129,13 +166,19 @@ inline const char *display_bound_text(const coffee_display_frame_t &frame, unsig
             }
             return buffer;
         case COFFEE_DISPLAY_FIELD_objective_reading: {
+            if (VALUE(shot_loading) == 1) {
+                if (!isfinite(VALUE(temperature))) return "-- C";
+                snprintf(buffer, size, "%.1f C", VALUE(temperature));
+                return buffer;
+            }
             const int pump = coffee_display_profile_pump(&frame);
+            const bool weight = coffee_display_weight_objective(&frame);
             const double reading = pump == COFFEE_PROFILE_PUMP_DRIVE ? VALUE(pump) :
                 pump == COFFEE_PROFILE_PUMP_WATER_FLOW ? VALUE(estimated_flow) :
-                pump == COFFEE_PROFILE_PUMP_TIME ? VALUE(yield_g) : VALUE(pressure);
-            if (!isfinite(reading) || (pump == COFFEE_PROFILE_PUMP_TIME && VALUE(bluetooth) != 1)) return "--";
+                weight ? VALUE(yield_g) : VALUE(pressure);
+            if (!isfinite(reading) || (weight && VALUE(bluetooth) != 1)) return "--";
             if (pump == COFFEE_PROFILE_PUMP_DRIVE) snprintf(buffer, size, "%.0f %%", reading);
-            else snprintf(buffer, size, "%.1f %s", reading, pump == COFFEE_PROFILE_PUMP_TIME ? "g" :
+            else snprintf(buffer, size, "%.1f %s", reading, weight ? "g" :
                 pump == COFFEE_PROFILE_PUMP_WATER_FLOW ? "est. mL/s" : "bar");
             return buffer;
         }
@@ -168,7 +211,7 @@ inline const char *display_bound_text(const coffee_display_frame_t &frame, unsig
                 default: return "HOLD";
             }
         case COFFEE_DISPLAY_FIELD_shot_label:
-            if (VALUE(shot_loading)) return "LOADING";
+            if (VALUE(shot_loading) == 1) return "HEAT LOADING";
             if (!isfinite(VALUE(total_time))) return "SHOT --";
             snprintf(buffer, size, "SHOT %.1fs", VALUE(total_time)); return buffer;
         case COFFEE_DISPLAY_FIELD_preinfusion_error:

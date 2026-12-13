@@ -142,7 +142,7 @@ int main(void) {
     coffee_display_ui_command_t shot_label = text_binding(
         COFFEE_DISPLAY_FIELD_shot_label, "%s", "--");
     display_resolve_command(shot_label, frame);
-    assert(strcmp(shot_label.payload.text, "LOADING") == 0);
+    assert(strcmp(shot_label.payload.text, "HEAT LOADING") == 0);
     frame.value[COFFEE_DISPLAY_FIELD_shot_loading] = 0.0;
     frame.value[COFFEE_DISPLAY_FIELD_total_time] = 5.0;
     shot_label = text_binding(COFFEE_DISPLAY_FIELD_shot_label, "%s", "--");

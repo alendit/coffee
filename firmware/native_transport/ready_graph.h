@@ -47,7 +47,8 @@ static inline coffee_chart_t coffee_thermal_chart(int width, int height,
         area.right_axis_x = area.left + area.width + 8;
     }
     const coffee_chart_t chart = {area,
-        COFFEE_THERMAL_SPAN_MS, COFFEE_THERMAL_SPAN_MS, COFFEE_CHART_ROLLING, emit, context};
+        COFFEE_THERMAL_SPAN_MS, COFFEE_THERMAL_SPAN_MS, COFFEE_CHART_ROLLING, emit, context,
+        NAN, 0, 0};
     return chart;
 }
 

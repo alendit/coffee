@@ -25,6 +25,8 @@ typedef struct {
     coffee_chart_mode_t mode;
     coffee_chart_emit_fn emit;
     void *context;
+    float goal;
+    uint32_t target_ms, exit_ms;
 } coffee_chart_t;
 
 typedef struct {
@@ -83,6 +85,13 @@ static inline int coffee_chart_dash(const coffee_chart_t *chart, int x, int y,
     return phase;
 }
 
+static inline int coffee_chart_y(const coffee_chart_lane_t *lane, double value,
+                                 int top, int height, double scale) {
+    if (value >= lane->maximum) return top;
+    if (value <= lane->minimum) return top + height;
+    return top + height - (int)((value - lane->minimum) * scale + .5);
+}
+
 static inline void coffee_chart_trace(const coffee_chart_t *chart,
         const coffee_chart_lane_t *lane, const coffee_chart_series_t *series,
         int top, int height) {
@@ -104,9 +113,7 @@ static inline void coffee_chart_trace(const coffee_chart_t *chart,
             continue;
         }
         const int x = coffee_chart_x(chart, point.at_ms);
-        const int y = point.value >= lane->maximum ? top :
-            point.value <= lane->minimum ? top + height :
-            top + height - (int)((point.value - lane->minimum) * scale + .5);
+        const int y = coffee_chart_y(lane, point.value, top, height, scale);
         if (last_x < 0) {
             phase = 0;
             if (target) coffee_chart_line(chart, x, y, x, y, color);
@@ -168,6 +175,19 @@ static inline void coffee_chart_lane(const coffee_chart_t *chart,
         } else continue;
         chart->emit(chart->context, COFFEE_CHART_TEXT_RIGHT, scale_x, y - 6, 0, 0, 0, label);
     }
+    if (chart->mode == COFFEE_CHART_BREW && lane) {
+        if (isfinite(chart->goal)) {
+            const int y = coffee_chart_y(lane, chart->goal, top, height,
+                (double)height / (lane->maximum - lane->minimum));
+            coffee_chart_dash(chart, left, y, right, y, 0);
+        }
+        const uint32_t clocks[] = {chart->target_ms, chart->exit_ms};
+        for (unsigned i = 0; i < 2; ++i) {
+            if (!clocks[i]) continue;
+            const int x = coffee_chart_x(chart, chart->zero_ms + clocks[i]);
+            coffee_chart_dash(chart, x, top, x, top + height, 0);
+        }
+    }
     if (lane && lane->target) coffee_chart_trace(chart, lane, lane->target, top, height);
     if (heater) {
         chart->emit(chart->context, COFFEE_CHART_COLOR, 0, 0, 0, 0, kDisplayAmber, NULL);
@@ -192,6 +212,7 @@ static inline void coffee_chart_draw(const coffee_chart_t *chart,
     // Keep ticks stable across gaps in heater data. The right gutter also
     // leaves space to center "now" on the newest sample.
     const uint32_t step = area->right_axis_x ? (area->width > 200 ? 15000 : 20000) :
+        span < 5000 ? 1000 : span < 12000 ? 2000 :
         ((span - 1) / (area->width > 200 ? 30000 : 20000) + 1) * 5000;
     int edge = 0;
     for (uint32_t at = chart->zero_ms % step; at <= span; at += step) {

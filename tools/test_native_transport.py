@@ -6632,6 +6632,60 @@ int main() {
         assert_canvas_bounds(ready);
         assert_canvas_bounds(brewing);
 
+        // A 36 g / 50 s objective should already be visible at 4 g. The
+        // recording starts 4 s before the shot. Dashes belong at 54 s
+        // on this recording, with a little room beyond both guides.
+        const auto area = coffee_display_chart_layout(width, height, false);
+        auto guided = live_frame;
+        guided.pump_start_ms = 4000;
+        guided.observed_ms = 31000;
+        guided.value[COFFEE_DISPLAY_FIELD_profile_pump] = COFFEE_PROFILE_PUMP_TIME;
+        guided.graph.weight_trace[30] = 8;
+        guided.goal = {50000, 0, 36, NAN};
+        auto check_guides = [&](int span, int deadline, int goal_y) {
+            M5Canvas plot(width, height);
+            display_live_graph(plot, guided);
+            const int x = area.left + (deadline * area.width + span / 2) / span;
+            assert(has_line(plot, kDisplayTarget, x, area.top, x, area.top + 4));
+            assert(has_line(plot, kDisplayTarget, x, area.top + 9, x, area.top + 13));
+            assert(has_line(plot, kDisplayTarget, area.left, goal_y, area.left + 4, goal_y));
+            assert(has_line(plot, kDisplayTarget, area.left + 9, goal_y, area.left + 13, goal_y));
+            assert_canvas_bounds(plot);
+        };
+        const int goal_y = area.top + area.height - (int)(.9 * area.height + .5);
+        check_guides(60000, 54000, goal_y);
+        // 9 bar must be on the scale even before the ramp gets close.
+        guided.value[COFFEE_DISPLAY_FIELD_profile_pump] = COFFEE_PROFILE_PUMP_PRESSURE;
+        guided.goal = {25199, 0, 9, NAN};
+        guided.observed_ms = 20650;
+        check_guides(33000, 29199, goal_y);
+        guided.graph.pressure_trace[20] = 123;
+        check_guides(33000, 29199, area.top + area.height - (int)(9. * area.height / 13 + .5));
+
+        coffee_display_graph_clear(&guided.graph);
+        guided.goal = {0, 0, 92, 89};
+        guided.pump_start_ms = 0;
+        guided.observed_ms = 4000;
+        guided.value[COFFEE_DISPLAY_FIELD_shot_loading] = 1;
+        guided.value[COFFEE_DISPLAY_FIELD_stage_fraction] = .5;
+        guided.graph.trace[0] = 0x20; // 80 C
+        guided.graph.trace[1] = 3;
+        guided.graph.trace[4] = guided.graph.trace[5] = 255; // explicit gap
+        guided.graph.trace[8] = 0x66; // 87 C
+        guided.graph.trace[9] = 3;
+        M5Canvas loading(width, height);
+        display_live_graph(loading, guided);
+        assert(has_fill(loading, kDisplayStages[kDisplayHeatLoading].ink,
+            8, area.footer_y, 8 + (width - 18) / 2, area.footer_y + 8));
+        unsigned readings = 0;
+        for (const auto &call : loading.calls) {
+            if (call.color != kDisplayBlue) continue;
+            assert(call.kind != 1);
+            if (call.kind == 2) ++readings;
+        }
+        assert(readings == 2 && has_color(loading, kDisplayTarget));
+        assert_canvas_bounds(loading);
+
         M5Canvas phases(width, height);
         coffee_display_frame_t frame = {};
         frame.view = COFFEE_DISPLAY_HISTORY;
@@ -6678,6 +6732,24 @@ int main() {
         assert(strip_color(selected) && strip_color(selected) != strip_color(first + 1));
         assert(!strip_color(layout.left + layout.width - 1));
         assert_canvas_bounds(staged);
+        frame.stage_entries = 7;
+        frame.inspected_stage_plus_one = 0;
+        for (unsigned i = 0; i < frame.stage_entries; ++i) frame.stage_start_ms[i] = i * 2000;
+        staged.calls.clear();
+        display_live_graph(staged, frame);
+        uint16_t strip_colors[7], bands[7];
+        for (int i = 0; i < 7; ++i) {
+            const int x = layout.left + ((13300 + i * 2000) * layout.width + 14650) / 29300;
+            strip_colors[i] = strip_color(x);
+            bands[i] = 0;
+            for (const auto &call : staged.calls)
+                if (call.kind == 5 && call.y1 == layout.top && call.x1 <= x && x < call.x2)
+                    bands[i] = call.color;
+            assert(strip_colors[i] && bands[i] && strip_colors[i] != bands[i]);
+            for (int j = 0; j < i && i < 6; ++j)
+                assert(strip_colors[i] != strip_colors[j] && bands[i] != bands[j]);
+        }
+        assert(strip_colors[6] == strip_colors[0] && bands[6] == bands[0]);
         frame.view = COFFEE_DISPLAY_BREW;
         frame.value[COFFEE_DISPLAY_FIELD_finishing_time] = NAN;
         frame.value[COFFEE_DISPLAY_FIELD_stage_fraction] = .15;
