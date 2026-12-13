@@ -69,11 +69,14 @@ extern "C" void coffee_data_plane_capture(const coffee_capture_record_t *record)
     if (record->length != 0) {
         display_observe_uart_activity();
     }
+    // Forwarding starts before telemetry subscribes. There is no stream to
+    // mark as interrupted until the queue is published for the first time.
+    auto queue = __atomic_load_n(&s_telemetry_queue, __ATOMIC_ACQUIRE);
+    if (!queue) return;
     TelemetryInput input = {};
     input.kind = TELEMETRY_INPUT_CAPTURE;
     input.value.capture = *record;
-    auto queue = __atomic_load_n(&s_telemetry_queue, __ATOMIC_ACQUIRE);
-    if (!queue || xQueueSend(queue, &input, 0) != pdTRUE) {
+    if (xQueueSend(queue, &input, 0) != pdTRUE) {
         portENTER_CRITICAL(&s_lock);
         if (s_telemetry_dropped != UINT32_MAX) ++s_telemetry_dropped;
         portEXIT_CRITICAL(&s_lock);

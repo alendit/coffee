@@ -107,6 +107,10 @@ int main(void) {
     d->hold_us = frame->hold_us;
     memcpy(d->editable_mask, frame->editable_mask, frame->length);
     assert(coffee_control_publish(&core, "old", &plan, 0, 1000, NULL) == COFFEE_CONTROL_OK);
+    // A queued preinfusion stop would otherwise edit a future Gicar frame
+    // independently of the already closed session.
+    assert(coffee_control_preinfusion_stop_request(&core, "shot", 3, 1000)
+           == COFFEE_CONTROL_OK);
     control_sync_owned_mask();
     assert(enqueue_command_native(0, bytes, 1, &receipt) == COMMAND_OWNED);
     uint8_t original[5] = {d->header, 1, 2, 3, 0};
@@ -119,6 +123,8 @@ int main(void) {
             assert(!total && coffee_machine_detach());
             assert(!run && revokes == 1 && resets == 1 && releases == 1);
             assert(!core.session.active && !control_session_matches_locked("old"));
+            assert(!coffee_control_direction_enabled(&core, COFFEE_DIR_GICAR_TO_LCC));
+            assert(coffee_uart.control_owned_mask == 1); // Partial LCC frame only.
             assert(!coffee_uart.command_receipts[0].id);
             assert(enqueue_command_native(0, bytes, 1, &receipt) == COMMAND_OFFLINE);
         }

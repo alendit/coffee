@@ -1410,6 +1410,7 @@ int main() {
     coffee_data_plane_capture(&record);
     const uint64_t first_activity = s_last_uart_activity_us;
     assert(first_activity == g_now && record.rx_read_us > g_now);
+    assert(!s_telemetry_queue && !s_telemetry_dropped);
     record.rx_read_us = 1; // Delayed records from another UART cannot rewind idle time.
     coffee_data_plane_capture(&record);
     assert(s_last_uart_activity_us > first_activity && record.rx_read_us == 1);

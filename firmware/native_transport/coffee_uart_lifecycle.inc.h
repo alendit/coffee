@@ -110,6 +110,10 @@ static void control_revoke_all(const char *reason, const char *source) {
         control_session_matches_locked(session_id)) {
         coffee_control_close(&COFFEE_CONTROL_CORE, session_id);
     }
+    // Preinfusion can pin either direction even after its session closes.
+    // Discard its edits and pending stop, preserving the in-progress framers.
+    memset(&COFFEE_CONTROL_CORE.preinfusion, 0, sizeof(COFFEE_CONTROL_CORE.preinfusion));
+    control_sync_owned_mask_locked();
     for (unsigned direction = 0; direction < COFFEE_TRANSPORT_PORTS;
          direction++) {
         control_sync_injection_receipt(direction);

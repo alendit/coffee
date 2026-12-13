@@ -96,7 +96,10 @@ void coffee_machine_boot(void) {
     if (!coffee_machine_profile_load(coffee_uart.ports, coffee_uart.profile_revision) ||
         !ensure_control_core_storage() || !ensure_supervisor_primitives()) return;
     uart_capture_settings_load();
-    if (uart_capture_enabled && !ensure_storage_record_ring()) return;
+    if (uart_capture_enabled && !ensure_storage_record_ring()) {
+        uart_capture_enabled = false;
+        uart_capture_settings_error = ESP_ERR_NO_MEM;
+    }
     if (coffee_reservation_preclaim(&coffee_uart.reservation,
                                     idf_claim_reservation, NULL) != COFFEE_OK) return;
     if (xTaskCreatePinnedToCoreWithCaps(
