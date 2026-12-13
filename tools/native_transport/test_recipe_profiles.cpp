@@ -49,13 +49,12 @@ struct Shot {
             ++measurement.pressure_sequence;
         }
         owner.profile_candidate = owner.profile;
-        BrewPumpDecisionResult decision = {};
-        coffee_brew_pump_decision_calculate(&owner, &input, &decision);
+        coffee_brew_pump_decision_calculate(&owner, &input);
         owner.profile = owner.profile_candidate;
         // The host drives the dimmer receipt that the next control cycle sees.
         owner.candidate.acknowledged_valid = 1;
         owner.candidate.acknowledged_percent = owner.candidate.desired_percent;
-        return decision;
+        return owner.result;
     }
 };
 

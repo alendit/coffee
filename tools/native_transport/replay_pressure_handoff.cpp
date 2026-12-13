@@ -43,8 +43,8 @@ int main(int argc, char **argv) {
     input.pump_recipe.pump_strength_percent = 100;
     std::snprintf(input.pump_recipe.recipe_id, sizeof(input.pump_recipe.recipe_id), "replay-profile");
     input.input.now_us = shot_start;
-    BrewPumpDecisionResult result = {};
-    coffee_brew_pump_decision_calculate(&owner, &input, &result);
+    coffee_brew_pump_decision_calculate(&owner, &input);
+    const auto &result = owner.result;
     if (!result.shot_started) {
         std::fputs("Native pump decision did not admit the replay shot\n", stderr);
         return 2;
@@ -67,7 +67,7 @@ int main(int argc, char **argv) {
     measurement.pressure_received_us = shot_start + pressure_at;
     measurement.filtered_pressure_mbar = pressure;
     measurement.pressure_sequence = 1;
-    coffee_brew_pump_decision_calculate(&owner, &input, &result);
+    coffee_brew_pump_decision_calculate(&owner, &input);
     if (result.status.profile_stage != stage + 1U ||
         result.status.profile_exit_stage != stage ||
         result.status.profile_exit != COFFEE_PROFILE_ADVANCE) {

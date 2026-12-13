@@ -64,8 +64,8 @@ int main() {
     snapshot.pump_measurements.pressure_received_us = 4000000U;
     snapshot.pump_measurements.filtered_pressure_mbar = 2500;
 
-    BrewPumpDecisionResult result = {};
-    coffee_brew_pump_decision_calculate(&scratch, &snapshot, &result);
+    coffee_brew_pump_decision_calculate(&scratch, &snapshot);
+    const auto &result = scratch.result;
 
     assert(result.shot_started == 1U && result.flow_candidate_valid == 1U);
     assert(scratch.candidate.shot_active &&
@@ -1951,6 +1951,7 @@ static bool s_test_publish_manual_stop_on_exit = false;
 static bool s_test_publish_machine_stop_on_exit = false;
 static bool s_test_clear_auto_stop_complete_on_exit = false;
 static bool s_test_issue_override_on_exit = false;
+static bool s_test_edit_recipe_on_exit = false;
 static bool s_test_override_accepted = false;
 static char s_test_override_shot_id[COFFEE_SHOT_ID_BYTES] = {};
 static coffee_brew_runtime_snapshot_t *s_test_brew_snapshot = nullptr;
@@ -1993,9 +1994,13 @@ static void publish_test_observation(
         handoff, snapshot.pump_measurements.auto_stop_complete != 0U);
 }
 static void test_port_exit_critical(void) {
-    ++s_test_critical_exits;
-    if (s_test_bump_measurement_on_exit &&
-        s_test_critical_exits == s_test_stale_measurement_exit) {
+    if (++s_test_critical_exits != s_test_stale_measurement_exit) return;
+    if (s_test_edit_recipe_on_exit) {
+        s_test_edit_recipe_on_exit = false;
+        assert(coffee_pump_strength_record_set_ack(&s_pump_strength, 42U));
+        assert(coffee_pump_strength_select_recipe(&s_pump_strength, "next", 2U, 65U));
+    }
+    if (s_test_bump_measurement_on_exit) {
         ++s_brew_pump_measurements.pressure_sequence;
         ++s_brew_pump_measurements.captured_us;
         if (s_test_brew_snapshot != nullptr) {
@@ -2004,8 +2009,7 @@ static void test_port_exit_critical(void) {
             publish_test_observation(current);
         }
     }
-    if (s_test_publish_manual_stop_on_exit &&
-        s_test_critical_exits == s_test_stale_measurement_exit) {
+    if (s_test_publish_manual_stop_on_exit) {
         s_test_publish_manual_stop_on_exit = false;
         if (s_test_brew_snapshot != nullptr) {
             coffee_brew_runtime_snapshot_t current = *s_test_brew_snapshot;
@@ -2016,8 +2020,7 @@ static void test_port_exit_critical(void) {
             publish_test_observation(current);
         }
     }
-    if (s_test_publish_machine_stop_on_exit &&
-        s_test_critical_exits == s_test_stale_measurement_exit) {
+    if (s_test_publish_machine_stop_on_exit) {
         s_test_publish_machine_stop_on_exit = false;
         if (s_test_brew_snapshot != nullptr) {
             coffee_brew_runtime_snapshot_t current = *s_test_brew_snapshot;
@@ -2026,8 +2029,7 @@ static void test_port_exit_critical(void) {
             publish_test_observation(current);
         }
     }
-    if (s_test_clear_auto_stop_complete_on_exit &&
-        s_test_critical_exits == s_test_stale_measurement_exit) {
+    if (s_test_clear_auto_stop_complete_on_exit) {
         s_test_clear_auto_stop_complete_on_exit = false;
         if (s_test_brew_snapshot != nullptr) {
             coffee_brew_runtime_snapshot_t current = *s_test_brew_snapshot;
@@ -2036,8 +2038,7 @@ static void test_port_exit_critical(void) {
             publish_test_observation(current);
         }
     }
-    if (s_test_issue_override_on_exit &&
-        s_test_critical_exits == s_test_stale_measurement_exit) {
+    if (s_test_issue_override_on_exit) {
         s_test_issue_override_on_exit = false;
         s_test_override_accepted = coffee_data_plane_pump_strength_override(
             100U, s_test_override_shot_id, 0U);
@@ -2468,9 +2469,17 @@ static bool stale_brew_owner_observation_fence_case() {
 
     snapshot.pump_measurements = current_owner_pump_measurements();
     publish_test_observation(snapshot);
+    // Both the next recipe selection and the shot start invalidate idle requests.
+    // Copying the candidate wholesale would lose the edit and the worker receipt.
+    const uint32_t previous_idle = s_pump_strength.idle_generation;
+    s_test_stale_measurement_exit = s_test_critical_exits + 1U;
+    s_test_edit_recipe_on_exit = true;
     const bool current_accepted =
         coffee_data_plane_brew_pump_decision_step(&snapshot, &decision);
     if (!current_accepted || !s_pump_strength.shot_active ||
+        s_pump_strength.idle_generation != previous_idle + 2U ||
+        strcmp(s_pump_strength.selected_recipe_id, "next") != 0 ||
+        !s_pump_strength.acknowledged_valid || s_pump_strength.acknowledged_percent != 42U ||
         strcmp(s_pump_strength.shot_id, "fence-shot") != 0) return false;
 
     const uint8_t drive_before_manual_stop = s_pump_strength.desired_percent;
@@ -2491,8 +2500,23 @@ static bool stale_brew_owner_observation_fence_case() {
     snapshot.input = stopped.input;
     snapshot.pump_measurements = stopped.pump_measurements;
     publish_test_observation(snapshot);
-    return coffee_data_plane_brew_pump_decision_step(&snapshot, &decision) &&
-        s_pump_strength.desired_percent == drive_before_manual_stop;
+    if (!coffee_data_plane_brew_pump_decision_step(&snapshot, &decision) ||
+        s_pump_strength.desired_percent != drive_before_manual_stop) return false;
+
+    // A stop suppresses flow, but a preinfusion update can still be outstanding.
+    // If telemetry moves on, that update must also wait for a fresh observation.
+    assert(coffee_preinfusion_begin(&s_pump_strength.preinfusion, true, 30, 3000,
+                                    1.0f, snapshot.shot_live.start_monotonic_us));
+    assert(coffee_preinfusion_fail(&s_pump_strength.preinfusion,
+                                   COFFEE_PREINFUSION_FAILURE_PRESSURE_TIMEOUT));
+    s_test_brew_snapshot = &snapshot;
+    s_test_stale_measurement_exit = s_test_critical_exits + 1U;
+    s_test_bump_measurement_on_exit = true;
+    const bool stale_phase = coffee_data_plane_brew_pump_decision_step(&snapshot, &decision);
+    s_test_bump_measurement_on_exit = false;
+    s_test_brew_snapshot = nullptr;
+    return !stale_phase && s_brew_pump_decision->result.preinfusion_changed &&
+        !s_brew_pump_decision->result.flow_candidate_valid;
 }
 
 static bool pressure_limiting_preserves_observations_and_output_priority() {

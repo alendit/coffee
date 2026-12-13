@@ -177,11 +177,110 @@ static void calculate_staged_shot(BrewPumpDecisionScratch *state,
         brew_pressure_shadow(profile, stage, model, settings, forecast, result->debug);
 }
 
+void BrewPumpDecisionScratch::prepare(const coffee_pump_strength_state_t &pump,
+        uint32_t generation, const coffee_pump_flow_model_t &model,
+        uint32_t model_revision, const coffee_pump_flow_learning_state_t &prior) {
+    command.generation = generation;
+    command.flow_revision = pump.flow_revision;
+    command.desired_generation = pump.desired_generation;
+    command.active_override = pump.active_override;
+    command.shot_active = pump.shot_active;
+    memcpy(command.shot_id, pump.shot_id, sizeof(command.shot_id));
+
+    if (pending.active() && (pending.revision != pump.flow_revision ||
+                             pending.model_revision != model_revision)) pending = {};
+    if (pending.owns(pump)) {
+        memcpy(flow_learning_shot_id, pending.shot_id, sizeof(flow_learning_shot_id));
+        flow_learning_revision = pending.revision;
+        flow_learning_shot_revision = pump.flow_shot_revision;
+        if (pending.manual_override || pump.active_override) {
+            pending.disqualify();
+            flow_learning_manual_override = 1U;
+        }
+    }
+    candidate = pump;
+    profile_candidate = profile;
+    if (!pending.promoted) learning_prior = prior;
+    flow_model_changed = flow_model_revision_seen != model_revision;
+    if (flow_model_changed) {
+        flow_model = model;
+        flow_model_revision_seen = model_revision;
+    }
+}
+
+void BrewPumpDecisionScratch::retain_completion() {
+    if (result.completed_shot_id[0]) {
+        if (pending.revision != result.completed_revision ||
+            pending.model_revision != flow_model_revision_seen ||
+            strcmp(pending.shot_id, result.completed_shot_id) != 0) {
+            pending = {};
+            memcpy(pending.shot_id, result.completed_shot_id, sizeof(pending.shot_id));
+            pending.revision = result.completed_revision;
+            pending.model_revision = flow_model_revision_seen;
+        }
+        if (result.completed_manual_override) pending.disqualify();
+        else if (result.learning_promoted && !pending.manual_override) pending.promoted = true;
+    }
+    // A rejected close discarded the candidate's settings. Reapply the prior
+    // only when a later calculation closes that same shot.
+    if (result.shot_ended && !result.learning_promoted && pending.promoted &&
+        strcmp(pending.shot_id, command.shot_id) == 0)
+        pending.promoted = coffee_pump_strength_flow_learning_promote(
+            &candidate, pending.shot_id, pending.revision, pending.revision, &learning_prior);
+}
+
+bool BrewPumpDecisionScratch::command_current(const coffee_pump_strength_state_t &pump,
+        uint32_t generation, uint32_t model_revision) {
+    // An override received during calculation disqualifies even a retried fit.
+    if (pump.active_override && pending.owns(pump)) pending.disqualify();
+    return command.generation == generation && command.flow_revision == pump.flow_revision &&
+        flow_model_revision_seen == model_revision &&
+        command.desired_generation == pump.desired_generation &&
+        command.active_override == pump.active_override && command.shot_active == pump.shot_active &&
+        strcmp(command.shot_id, pump.shot_id) == 0;
+}
+
+// Worker acknowledgements and edits to the next recipe can arrive while
+// calculating. Publish only the fields owned by the brew task.
+bool BrewPumpDecisionScratch::apply_to(coffee_pump_strength_state_t &pump) const {
+    pump.shot_active = candidate.shot_active;
+    pump.active_override = candidate.active_override;
+    pump.active_override_percent = candidate.active_override_percent;
+    if (result.shot_started || result.shot_ended) {
+        pump.idle_request_valid = candidate.idle_request_valid;
+        pump.idle_apply_pending = candidate.idle_apply_pending;
+        // Advance the live generation so a concurrent selection is retained.
+        if (result.shot_ended) coffee_pump_strength_next_generation(&pump.idle_generation);
+        if (result.shot_started) coffee_pump_strength_next_generation(&pump.idle_generation);
+    }
+    pump.shot_recipe_percent = candidate.shot_recipe_percent;
+    pump.flow_shot_revision = candidate.flow_shot_revision;
+    memcpy(pump.shot_id, candidate.shot_id, sizeof(pump.shot_id));
+    pump.flow = candidate.flow;
+    pump.preinfusion = candidate.preinfusion;
+    if (!coffee_pump_flow_settings_equal(&pump.flow_settings, &candidate.flow_settings)) {
+        pump.flow_settings = candidate.flow_settings;
+        pump.flow_delay_ms = candidate.flow_delay_ms;
+        pump.flow_enabled = candidate.flow_enabled;
+    }
+    if (!result.shot_started && !result.shot_ended && !result.preinfusion_changed &&
+        candidate.desired_percent == pump.desired_percent) return false;
+    pump.desired_percent = candidate.desired_percent;
+    pump.desired_valid = candidate.desired_valid;
+    pump.desired_generation = candidate.desired_generation;
+    if (!pump.set_ack_uncertain) {
+        pump.readiness = pump.worker_available ?
+            COFFEE_PUMP_STRENGTH_WAITING : COFFEE_PUMP_STRENGTH_UNAVAILABLE;
+        coffee_pump_strength_set_error(&pump, nullptr);
+    }
+    return true;
+}
+
 void __attribute__((noinline)) coffee_brew_pump_decision_calculate(
         BrewPumpDecisionScratch *state,
-        const coffee_brew_runtime_snapshot_t *snapshot,
-        BrewPumpDecisionResult *result) {
-    if (state == nullptr || snapshot == nullptr || result == nullptr) return;
+        const coffee_brew_runtime_snapshot_t *snapshot) {
+    if (state == nullptr || snapshot == nullptr) return;
+    auto *result = &state->result;
     memset(result, 0, sizeof(*result));
     result->completed_revision = UINT32_MAX;
     result->preinfusion_owner_pump_enabled = 1U;
@@ -320,10 +419,10 @@ void __attribute__((noinline)) coffee_brew_pump_decision_calculate(
     if (previous_learning_shot_ended) {
         result->completed_manual_override =
             state->flow_learning_manual_override ? 1U : 0U;
-        const bool same_pending_fit = state->completed_fit_pending &&
-            state->pending_completed_revision ==
+        const bool same_pending_fit = state->pending.active() &&
+            state->pending.revision ==
                 state->flow_learning_revision &&
-            strcmp(state->pending_completed_shot_id,
+            strcmp(state->pending.shot_id,
                    state->flow_learning_shot_id) == 0 &&
             !state->flow_learning_manual_override;
         if (!same_pending_fit) {

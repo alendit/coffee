@@ -136,8 +136,7 @@ extern "C" void coffee_data_plane_preinfusion_stop_failed(
         s_pump_strength.preinfusion.generation == generation) {
         coffee_preinfusion_stop_request_failed(
             &s_pump_strength.preinfusion);
-        if (++s_brew_pump_command_generation == 0U)
-            s_brew_pump_command_generation = 1U;
+        coffee_pump_strength_next_generation(&s_brew_pump_command_generation);
     }
     portEXIT_CRITICAL(&s_lock);
 }
@@ -154,8 +153,7 @@ extern "C" bool coffee_data_plane_pump_strength_override(
     accepted = !s_pump_auto_stop_handoff.pending &&
         coffee_pump_strength_override(&s_pump_strength, percent,
             expected_shot_id, expected_idle_generation);
-    if (accepted && ++s_brew_pump_command_generation == 0U)
-        s_brew_pump_command_generation = 1U;
+    if (accepted) coffee_pump_strength_next_generation(&s_brew_pump_command_generation);
     notify_worker = accepted &&
         s_pump_strength.desired_generation != previous_generation;
     idle_target_started = accepted && !s_pump_strength.shot_active &&
@@ -177,8 +175,7 @@ extern "C" bool coffee_data_plane_pump_strength_reset(
     accepted = !s_pump_auto_stop_handoff.pending &&
         coffee_pump_strength_reset(&s_pump_strength,
             expected_shot_id, expected_idle_generation, handback_us);
-    if (accepted && ++s_brew_pump_command_generation == 0U)
-        s_brew_pump_command_generation = 1U;
+    if (accepted) coffee_pump_strength_next_generation(&s_brew_pump_command_generation);
     notify_worker = accepted &&
         s_pump_strength.desired_generation != previous_generation;
     idle_target_started = accepted && !s_pump_strength.shot_active &&
@@ -283,8 +280,7 @@ extern "C" bool coffee_data_plane_pump_flow_configure_state(
             s_pump_flow_learning_state = next_learning;
         }
         s_pump_flow_model_revision = s_pump_strength.flow_revision;
-        if (++s_brew_pump_command_generation == 0U)
-            s_brew_pump_command_generation = 1U;
+        coffee_pump_strength_next_generation(&s_brew_pump_command_generation);
     }
     notify_worker = accepted &&
         s_pump_strength.desired_generation != previous_generation;
