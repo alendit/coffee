@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import unittest
 from types import SimpleNamespace
-from tools.native_source import read_native_source
+from tools.native_source import extract_cpp_struct, read_native_source
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -75,18 +75,7 @@ enum {
     kPendingBrewTerminalQueued = 1,
     kPendingBrewTerminalDeferred = 2,
 };
-typedef struct {
-    uint8_t kind;
-    uint8_t terminal_status;
-    uint8_t thermal_close_reason;
-    uint8_t reserved;
-    uint64_t at_us;
-    char provisional_shot_id[COFFEE_SHOT_ID_BYTES];
-    union {
-        coffee_profile_trace_entry_t pump_on;
-        char stop_reason[COFFEE_SHOT_STOP_REASON_BYTES];
-    };
-} TelemetryBrewLifecycleInput;
+''' + extract_cpp_struct(source, "struct TelemetryBrewLifecycleInput {") + r'''
 typedef struct {
     uint8_t kind;
     union { TelemetryBrewLifecycleInput brew_lifecycle; } value;
@@ -101,22 +90,13 @@ static int s_lock;
 static FakeQueue queue = {true, 0, {}};
 static const int pdTRUE = 1;
 static void *s_telemetry_queue = &queue;
-static coffee_shot_recipe_t s_selected_recipe;
-static coffee_shot_recipe_t s_native_request_recipe;
-static coffee_profile_program_t s_selected_recipe_program;
-static coffee_profile_program_t s_native_request_recipe_program;
-static float s_selected_profile_yield_g;
-static float s_request_profile_yield_g;
+#include "shot_recipes.hpp"
+ShotRecipes s_recipes;
 static coffee_brew_pump_decision_status_t s_profile_decision;
 static coffee_pump_strength_state_t s_pump_strength;
-static char s_native_request_shot_id[COFFEE_SHOT_ID_BYTES];
-static uint64_t s_native_request_us;
-static uint64_t s_native_admission_us;
-static coffee_brew_request_snapshot_t s_native_request_snapshot;
 static char s_runtime_id[COFFEE_SHOT_RUNTIME_BYTES] = "runtime-test";
 static char s_firmware_revision[COFFEE_SHOT_FIRMWARE_BYTES] = "firmware-test";
 static char s_profile_revision[COFFEE_SHOT_PROFILE_BYTES] = "profile-test";
-static bool s_native_request_recipe_valid;
 static TelemetryBrewLifecycleInput s_pending_brew_terminal;
 static uint8_t s_pending_brew_terminal_state;
 static uint32_t s_telemetry_high_water;
@@ -141,7 +121,7 @@ static bool recorder_make_start(void *context, uint64_t at_us,
         static_cast<const coffee_shot_recipe_t *>(context);
     if (recipe == nullptr || start == nullptr || recipe->id[0] == '\0')
         return false;
-    coffee_text_copy(start->id, sizeof(start->id), s_native_request_shot_id);
+    coffee_text_copy(start->id, sizeof(start->id), s_recipes.request.shot_id);
     coffee_text_copy(start->recipe_id, sizeof(start->recipe_id), recipe->id);
     start->recipe_revision = recipe->revision;
     start->preinfusion_enabled = recipe->preinfusion_enabled;
@@ -253,61 +233,61 @@ bool telemetry_finish_pending_brew_terminal(TelemetryState *state);
     recover_recording + "\n" + publish_timer + "\n" + machine_stop + "\n" + \
     reset_timer + "\n" + egress_gap + "\n" + egress_timer + r'''
 int main(void) {
-    strcpy(s_selected_recipe.id, "recipe-at-request");
-    s_selected_recipe.revision = 7;
-    s_selected_recipe.target_temperature_c = 93.0f;
-    s_selected_recipe.target_time_s = 30.0f;
-    s_selected_recipe.target_output_g = 36.0f;
-    s_selected_recipe.profile_kind = COFFEE_RECIPE_STAGES;
-    s_selected_recipe_program.version = COFFEE_RECIPE_PROFILE_VERSION;
-    s_selected_recipe_program.stages[0].temperature_c = 91.0f;
-    s_selected_profile_yield_g = 36.0f;
+    strcpy(s_recipes.selected.recipe.id, "recipe-at-request");
+    s_recipes.selected.recipe.revision = 7;
+    s_recipes.selected.recipe.target_temperature_c = 93.0f;
+    s_recipes.selected.recipe.target_time_s = 30.0f;
+    s_recipes.selected.recipe.target_output_g = 36.0f;
+    s_recipes.selected.recipe.profile_kind = COFFEE_RECIPE_STAGES;
+    s_recipes.selected.program.version = COFFEE_RECIPE_PROFILE_VERSION;
+    s_recipes.selected.program.stages[0].temperature_c = 91.0f;
+    s_recipes.selected.yield_g = 36.0f;
     assert(coffee_data_plane_brew_lifecycle(
         COFFEE_BREW_LIFECYCLE_REQUEST, 100, 0,
         COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
-    assert(s_native_request_recipe_valid);
-    assert(s_native_request_us == 100);
-    assert(strcmp(s_native_request_recipe.id, "recipe-at-request") == 0);
-    assert(s_native_request_recipe.revision == 7);
-    assert(s_native_request_snapshot.valid &&
-           s_native_request_snapshot.target_temperature_c == 93.0f &&
-           s_native_request_snapshot.target_output_g == 36.0f &&
-           fabsf(s_native_request_snapshot.target_flow_g_s - 1.2f) < 0.001f);
-    assert(s_native_request_snapshot.profile_kind == COFFEE_RECIPE_STAGES &&
-           s_native_request_snapshot.profile_entry_temperature_c == 91.0f &&
-           s_request_profile_yield_g == 36.0f);
+    assert(s_recipes.recording_pending);
+    assert(s_recipes.request.requested_us == 100);
+    assert(strcmp(s_recipes.requested.recipe.id, "recipe-at-request") == 0);
+    assert(s_recipes.requested.recipe.revision == 7);
+    assert(s_recipes.request.valid &&
+           s_recipes.request.target_temperature_c == 93.0f &&
+           s_recipes.request.target_output_g == 36.0f &&
+           fabsf(s_recipes.request.target_flow_g_s - 1.2f) < 0.001f);
+    assert(s_recipes.request.profile_kind == COFFEE_RECIPE_STAGES &&
+           s_recipes.request.profile_entry_temperature_c == 91.0f &&
+           s_recipes.requested.yield_g == 36.0f);
     assert(queue.last.kind == TELEMETRY_INPUT_BREW_LIFECYCLE);
     assert(queue.last.value.brew_lifecycle.kind ==
            COFFEE_BREW_LIFECYCLE_REQUEST);
     assert(queue.last.value.brew_lifecycle.at_us == 100);
     assert(queue.last.value.brew_lifecycle.terminal_status == 0);
 
-    strcpy(s_selected_recipe.id, "recipe-edited-later");
-    s_selected_recipe.revision = 8;
-    s_selected_recipe.target_temperature_c = 104.0f;
-    s_selected_recipe.target_time_s = 10.0f;
-    s_selected_recipe.target_output_g = 20.0f;
-    s_selected_recipe_program.stages[0].temperature_c = 104.0f;
-    s_selected_profile_yield_g = 20.0f;
+    strcpy(s_recipes.selected.recipe.id, "recipe-edited-later");
+    s_recipes.selected.recipe.revision = 8;
+    s_recipes.selected.recipe.target_temperature_c = 104.0f;
+    s_recipes.selected.recipe.target_time_s = 10.0f;
+    s_recipes.selected.recipe.target_output_g = 20.0f;
+    s_recipes.selected.program.stages[0].temperature_c = 104.0f;
+    s_recipes.selected.yield_g = 20.0f;
     assert(!coffee_data_plane_brew_lifecycle(
         COFFEE_BREW_LIFECYCLE_REQUEST, 110, 0,
         COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
     assert(!coffee_data_plane_brew_lifecycle(
         COFFEE_BREW_LIFECYCLE_START, 99, 0,
         COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
-    assert(s_native_request_recipe_valid);
-    assert(strcmp(s_native_request_recipe.id, "recipe-at-request") == 0);
-    assert(s_native_request_snapshot.target_temperature_c == 93.0f);
-    assert(s_native_request_recipe_program.stages[0].temperature_c == 91.0f &&
-           s_request_profile_yield_g == 36.0f);
-    assert(s_native_request_snapshot.target_output_g == 36.0f &&
-           fabsf(s_native_request_snapshot.target_flow_g_s - 1.2f) < 0.001f);
+    assert(s_recipes.recording_pending);
+    assert(strcmp(s_recipes.requested.recipe.id, "recipe-at-request") == 0);
+    assert(s_recipes.request.target_temperature_c == 93.0f);
+    assert(s_recipes.requested.program.stages[0].temperature_c == 91.0f &&
+           s_recipes.requested.yield_g == 36.0f);
+    assert(s_recipes.request.target_output_g == 36.0f &&
+           fabsf(s_recipes.request.target_flow_g_s - 1.2f) < 0.001f);
 
     assert(coffee_data_plane_brew_lifecycle(
         COFFEE_BREW_LIFECYCLE_CANCEL, 120, 0,
         COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
-    assert(!s_native_request_recipe_valid);
-    assert(s_native_request_us == 0);
+    assert(!s_recipes.recording_pending);
+    assert(s_recipes.request.requested_us == 0);
     assert(!coffee_data_plane_brew_lifecycle(
         COFFEE_BREW_LIFECYCLE_START, 130, 0,
         COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
@@ -318,7 +298,7 @@ int main(void) {
     assert(coffee_data_plane_brew_lifecycle(
         COFFEE_BREW_LIFECYCLE_REQUEST, 200, 0,
         COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
-    assert(s_native_request_recipe_valid && s_native_request_snapshot.requested_us == 200);
+    assert(s_recipes.recording_pending && s_recipes.request.requested_us == 200);
     assert(s_shot_admission_dropped == 1);
     assert(coffee_data_plane_brew_lifecycle(COFFEE_BREW_LIFECYCLE_CANCEL, 205, 0,
         COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
@@ -326,7 +306,7 @@ int main(void) {
     TelemetryState state = {};
     state.powered = true;
     state.shot_recorder.configure(&recorder_events,
-        &s_native_request_recipe);
+        &s_recipes.requested.recipe);
     assert(coffee_data_plane_brew_lifecycle(
         COFFEE_BREW_LIFECYCLE_REQUEST, 210, 0,
         COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
@@ -335,12 +315,12 @@ int main(void) {
     assert(coffee_data_plane_brew_lifecycle(
         COFFEE_BREW_LIFECYCLE_ADMISSION, 219, 0,
         COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
-    assert(s_native_request_snapshot.admission_us == 219);
+    assert(s_recipes.request.admission_us == 219);
     queue.accept = true;
     assert(coffee_data_plane_brew_lifecycle(
         COFFEE_BREW_LIFECYCLE_ADMISSION, 220, 0,
         COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
-    assert(s_native_request_snapshot.admission_us == 220);
+    assert(s_recipes.request.admission_us == 220);
     process_brew_lifecycle_input(&state, queue.last.value.brew_lifecycle);
     assert(coffee_data_plane_brew_lifecycle(
         COFFEE_BREW_LIFECYCLE_START, 230, 0,
@@ -413,7 +393,7 @@ int main(void) {
         26100000, 0, COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
     assert(coffee_data_plane_brew_lifecycle(COFFEE_BREW_LIFECYCLE_START,
         26200000, 0, COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
-    assert(s_native_request_snapshot.execution_start_us == 26200000);
+    assert(s_recipes.request.execution_start_us == 26200000);
     telemetry_recover_brew_recording(&state);
     assert(state.native_shot_start_us == 26200000 && state.shot_recorder.active());
     // No next forwarded frame before the control tick. Elapsed time still
@@ -433,7 +413,7 @@ int main(void) {
     assert(telemetry_finish_pending_brew_terminal(&state));
     assert(state.shot_recorder.last_stop_us == 33000000 && state.shot_recorder.stops == 2);
     assert(state.shot_recorder.last_close_reason == COFFEE_SHOT_THERMAL_CLOSE_STEAM);
-    assert(s_native_request_snapshot.valid && s_native_request_snapshot.requested_us == 34000000);
+    assert(s_recipes.request.valid && s_recipes.request.requested_us == 34000000);
     assert(!telemetry_finish_pending_brew_terminal(&state));
     assert(coffee_data_plane_brew_lifecycle(COFFEE_BREW_LIFECYCLE_CANCEL,
         34100000, 0, COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
@@ -443,23 +423,23 @@ int main(void) {
     queue.accept = true;
     queue.depth = 0;
     s_telemetry_high_water = 0;
-    s_native_request_recipe_valid = false;
+    s_recipes.recording_pending = false;
     s_pending_brew_terminal_state = kPendingBrewTerminalEmpty;
     memset(&s_pending_brew_terminal, 0, sizeof(s_pending_brew_terminal));
-    memset(&s_selected_recipe, 0, sizeof(s_selected_recipe));
-    coffee_text_copy(s_selected_recipe.id, sizeof(s_selected_recipe.id),
+    memset(&s_recipes.selected.recipe, 0, sizeof(s_recipes.selected.recipe));
+    coffee_text_copy(s_recipes.selected.recipe.id, sizeof(s_recipes.selected.recipe.id),
         "stop-native-recipe");
-    s_selected_recipe.revision = 9U;
-    s_selected_recipe.target_temperature_c = 94.0f;
-    s_selected_recipe.target_time_s = 25.0f;
-    s_selected_recipe.target_output_g = 40.0f;
-    s_selected_recipe.pump_strength_percent = 70U;
+    s_recipes.selected.recipe.revision = 9U;
+    s_recipes.selected.recipe.target_temperature_c = 94.0f;
+    s_recipes.selected.recipe.target_time_s = 25.0f;
+    s_recipes.selected.recipe.target_output_g = 40.0f;
+    s_recipes.selected.recipe.pump_strength_percent = 70U;
 
     TelemetryState p3c_state = {};
     p3c_state.powered = true;
     RecorderEventQueue p3c_events = {};
     p3c_state.shot_recorder.configure(&p3c_events,
-        &s_native_request_recipe);
+        &s_recipes.requested.recipe);
     const uint8_t scale_address[6] = {0x65, 0x54, 0x43, 0x32, 0x21, 0x10};
     coffee_shot_scale_event_t scale_event = {};
     scale_event.kind = COFFEE_SHOT_SCALE_QUALITY;
@@ -627,11 +607,11 @@ int main(void) {
     puts("PASS native timer and Output Stop handoff");
     // A connected stream without pre-shot weight history still records scale
     // data. Missing baseline means no weight delta, not no scale stream.
-    s_native_request_recipe_valid = false;
+    s_recipes.recording_pending = false;
     TelemetryState no_history_state = {};
     RecorderEventQueue no_history_events = {};
     no_history_state.shot_recorder.configure(&no_history_events,
-        &s_native_request_recipe);
+        &s_recipes.requested.recipe);
     const uint8_t phases[] = {COFFEE_BREW_LIFECYCLE_REQUEST,
                               COFFEE_BREW_LIFECYCLE_ADMISSION};
     for (uint8_t kind : phases) {
@@ -828,7 +808,8 @@ typedef struct {
 typedef struct { coffee_pump_flow_controller_t flow; }
     coffee_pump_strength_state_t;
 static int s_lock;
-static bool s_native_request_recipe_valid;
+#include "shot_recipes.hpp"
+ShotRecipes s_recipes;
 static coffee_pump_strength_state_t s_pump_strength;
 coffee_data_plane_status_t s_status = {};
 BrewObservationOwner s_brew_observations = {};
@@ -958,7 +939,7 @@ int main() {
     state.shot_recorder.trace_active = true;
     state.shot_recorder.cup_valid = true;
     state.shot_recorder.cup_at_us = now + 500000ULL;
-    s_native_request_recipe_valid = true;
+    s_recipes.recording_pending = true;
     s_runtime_status.brew_path_owner_active = 1;
     s_runtime_status.brew_path_pump_on = 1;
     s_runtime_status.brew_path_valve_on = 1;
@@ -976,7 +957,7 @@ int main() {
         state.shot_recorder.last.water_load_milli_g_s == 1800);
     assert(state.shot_recorder.last.pump_on &&
         state.shot_recorder.last.valve_on);
-    s_native_request_recipe_valid = false;
+    s_recipes.recording_pending = false;
     state.shot_recorder.trace_active = false;
     s_runtime_status.brew_path_owner_active = 0;
     s_runtime_status.brew_path_pump_on = 0;

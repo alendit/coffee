@@ -142,7 +142,7 @@ void sample_shot_thermal_context(TelemetryState *state, uint64_t now,
     uint64_t reported_output_flow_at_us = 0;
     portENTER_CRITICAL(&s_lock);
     state->thermal_flow = s_pump_strength.flow;
-    request_pending = s_native_request_recipe_valid;
+    request_pending = s_recipes.recording_pending;
     output_flow_valid = s_brew_observations.recent_output_flow_locked(
         now, &reported_output_flow_cg_s, &reported_output_flow_at_us);
     portEXIT_CRITICAL(&s_lock);

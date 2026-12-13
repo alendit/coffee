@@ -67,6 +67,21 @@ typedef struct {
     char startup_calibration_error[COFFEE_PUMP_STRENGTH_ERROR_BYTES];
 } coffee_pump_strength_state_t;
 
+static inline void coffee_pump_preinfusion_snapshot(
+        const coffee_preinfusion_controller_t *controller,
+        coffee_shot_preinfusion_t *status) {
+    memset(status, 0, sizeof(*status));
+    status->has_bloom_start_us = controller->bloom_start_us != 0U;
+    status->has_bloom_end_us = controller->bloom_end_us != 0U;
+    status->has_normal_brew_start_us =
+        controller->normal_brew_start_us != 0U;
+    status->failure_reason = controller->failure_reason;
+    status->stop_request_failed = controller->stop_request_failed;
+    status->bloom_start_us = controller->bloom_start_us;
+    status->bloom_end_us = controller->bloom_end_us;
+    status->normal_brew_start_us = controller->normal_brew_start_us;
+}
+
 static inline void coffee_pump_strength_next_generation(uint32_t *generation) {
     if (generation == nullptr) return;
     ++*generation;

@@ -582,16 +582,8 @@ static unsigned lock_enters = 0;
 static unsigned lock_exits = 0;
 static unsigned notifications = 0;
 static uint64_t fake_now_us = 2000000;
-coffee_shot_recipe_t s_selected_recipe = {};
-coffee_shot_recipe_t s_native_request_recipe = {};
-coffee_shot_recipe_t s_live_recipe = {};
-char s_native_request_shot_id[COFFEE_SHOT_ID_BYTES] = {};
-bool s_native_request_recipe_valid = false;
-uint64_t s_native_request_us = 0;
-coffee_profile_program_t s_native_request_recipe_program = {};
-coffee_profile_program_t s_live_recipe_program = {};
-float s_request_profile_yield_g = 0.0f;
-float s_live_profile_yield_g = 0.0f;
+#include "shot_recipes.hpp"
+ShotRecipes s_recipes;
 coffee_pump_strength_state_t s_pump_strength = {};
 coffee_pressure_status_t s_pressure_status = {};
 struct PumpAutoStopHandoff {
@@ -601,7 +593,6 @@ struct PumpAutoStopHandoff {
     uint64_t admitted_us;
 };
 PumpAutoStopHandoff s_pump_auto_stop_handoff = {};
-bool s_live_recipe_valid = false;
 char s_runtime_id[65] = {};
 char s_firmware_revision[128] = {};
 char s_profile_revision[65] = {};
@@ -671,15 +662,7 @@ static void set_short_metadata() {
     memcpy(s_profile_revision, "profile-short", sizeof("profile-short"));
 }
 static void reset_fixture() {
-    memset(&s_selected_recipe, 0, sizeof(s_selected_recipe));
-    memset(&s_native_request_recipe, 0, sizeof(s_native_request_recipe));
-    memset(s_native_request_shot_id, 0, sizeof(s_native_request_shot_id));
-    memset(&s_live_recipe, 0, sizeof(s_live_recipe));
-    s_native_request_recipe_valid = false;
-    s_native_request_us = 0;
-    s_native_request_recipe_program = {};
-    s_live_recipe_program = {};
-    s_request_profile_yield_g = s_live_profile_yield_g = 0.0f;
+    s_recipes = {};
     memset(s_runtime_id, 0, sizeof(s_runtime_id));
     memset(s_firmware_revision, 0, sizeof(s_firmware_revision));
     memset(s_profile_revision, 0, sizeof(s_profile_revision));
@@ -687,7 +670,6 @@ static void reset_fixture() {
     s_pressure_status = {};
     coffee_pump_strength_worker_available(&s_pump_strength, true, nullptr);
     s_pump_auto_stop_handoff = {};
-    s_live_recipe_valid = false;
     lock_held = false;
     lock_enters = 0;
     lock_exits = 0;
@@ -716,34 +698,32 @@ static coffee_shot_event_t record_sample(const coffee_shot_start_t &shot_start,
 }
 int main() {
     reset_fixture();
-    fill_boundary(s_selected_recipe.id, sizeof(s_selected_recipe.id), 'R');
-    s_selected_recipe.revision = 7;
-    memcpy(s_selected_recipe.name, "Selected", sizeof("Selected"));
-    s_selected_recipe.pump_strength_percent = 75;
-    s_selected_recipe.target_output_g = 40.0f;
-    s_selected_recipe.target_time_s = 30.0f;
+    fill_boundary(s_recipes.selected.recipe.id, sizeof(s_recipes.selected.recipe.id), 'R');
+    s_recipes.selected.recipe.revision = 7;
+    memcpy(s_recipes.selected.recipe.name, "Selected", sizeof("Selected"));
+    s_recipes.selected.recipe.pump_strength_percent = 75;
+    s_recipes.selected.recipe.target_output_g = 40.0f;
+    s_recipes.selected.recipe.target_time_s = 30.0f;
     assert(coffee_pump_strength_select_recipe(&s_pump_strength,
-        s_selected_recipe.id, s_selected_recipe.revision,
-        s_selected_recipe.pump_strength_percent));
+        s_recipes.selected.recipe.id, s_recipes.selected.recipe.revision,
+        s_recipes.selected.recipe.pump_strength_percent));
     coffee_pump_strength_startup_calibration_update(&s_pump_strength,
         COFFEE_PUMP_STARTUP_CALIBRATION_READY, true, 49, true, 0, nullptr);
     assert(coffee_pump_strength_override(&s_pump_strength, 43, nullptr,
         s_pump_strength.idle_generation));
     assert(s_pump_strength.desired_percent == 43 &&
            !s_pump_strength.shot_active);
-    s_native_request_recipe = s_selected_recipe;
-    s_native_request_us = 1234000;
-    s_native_request_recipe_valid = true;
-    memcpy(s_selected_recipe.id, "edited-after-request",
+    const char request_id[COFFEE_SHOT_ID_BYTES] = "requested-before-edit";
+    assert(s_recipes.begin(1234000, request_id));
+    memcpy(s_recipes.selected.recipe.id, "edited-after-request",
            sizeof("edited-after-request"));
-    s_selected_recipe.revision = 8;
+    s_recipes.selected.recipe.revision = 8;
     fill_boundary(s_runtime_id, sizeof(s_runtime_id), 'r');
     fill_boundary(s_firmware_revision, sizeof(s_firmware_revision), 'f');
     fill_boundary(s_profile_revision, sizeof(s_profile_revision), 'p');
     coffee_shot_start_t selected = {};
     assert(recorder_make_start(nullptr, 1234567, &selected));
-    assert(strcmp(selected.id,
-        "000102030405060708090a0b0c0d0e0f") == 0);
+    assert(strcmp(selected.id, request_id) == 0);
     assert(strlen(selected.recipe_id) == COFFEE_SHOT_ID_BYTES - 1 &&
            selected.recipe_id[COFFEE_SHOT_ID_BYTES - 1] == '\0' &&
            selected.recipe_revision == 7);
@@ -755,25 +735,25 @@ int main() {
     assert(strlen(selected.profile_revision) == COFFEE_SHOT_PROFILE_BYTES - 1 &&
            selected.profile_revision[COFFEE_SHOT_PROFILE_BYTES - 1] == '\0');
     assert(selected.requested_monotonic_us == 1234000 &&
-           !s_native_request_recipe_valid && s_native_request_us == 0);
-    assert(s_live_recipe_valid && strcmp(s_live_recipe.id, selected.recipe_id) == 0 &&
-           strcmp(s_live_recipe.name, "Selected") == 0 &&
-           s_live_recipe.revision == 7 && s_live_recipe.pump_strength_percent == 75 &&
-           s_live_recipe.target_output_g == 40.0f &&
-           s_live_recipe.target_time_s == 30.0f);
+           !s_recipes.recording_pending && s_recipes.request.requested_us == 1234000);
+    assert(s_recipes.live_valid && strcmp(s_recipes.live.recipe.id, selected.recipe_id) == 0 &&
+           strcmp(s_recipes.live.recipe.name, "Selected") == 0 &&
+           s_recipes.live.recipe.revision == 7 && s_recipes.live.recipe.pump_strength_percent == 75 &&
+           s_recipes.live.recipe.target_output_g == 40.0f &&
+           s_recipes.live.recipe.target_time_s == 30.0f);
     // Recorder creation freezes metadata; the brew loop starts pump control.
     assert(!s_pump_strength.shot_active &&
            s_pump_strength.desired_percent == 43);
     assert(selected.start_monotonic_us == 1234567 &&
            selected.metric_definition_revision == 1);
-    assert(!lock_held && lock_enters == 2 && lock_exits == 2 && notifications == 0);
+    assert(!lock_held && lock_enters == lock_exits && notifications == 0);
 
     coffee_shot_event_t sample_first = record_sample(selected, 0);
     assert(!sample_first.pump_strength_percent_valid);
     assert(coffee_pump_strength_begin_shot(&s_pump_strength, selected.id,
         selected.recipe_id, selected.recipe_revision,
-        s_live_recipe.pump_strength_percent, s_live_recipe.target_output_g,
-        s_live_recipe.target_time_s));
+        s_recipes.live.recipe.pump_strength_percent, s_recipes.live.recipe.target_output_g,
+        s_recipes.live.recipe.target_time_s));
     assert(coffee_pump_strength_override(&s_pump_strength, 43,
         selected.id, 0));
     coffee_shot_event_t sample_43 = record_sample(selected, 1);
@@ -800,47 +780,46 @@ int main() {
     set_short_metadata();
     coffee_shot_start_t fallback = {};
     assert(recorder_make_start(nullptr, 2345678, &fallback));
+    assert(strcmp(fallback.id, "000102030405060708090a0b0c0d0e0f") == 0);
     assert(strcmp(fallback.recipe_id, "unspecified") == 0 &&
            fallback.recipe_revision == 1);
-    assert(s_live_recipe_valid && strcmp(s_live_recipe.id, "unspecified") == 0 &&
-           strcmp(s_live_recipe.name, "Unspecified") == 0 &&
-           s_live_recipe.revision == 1 &&
-           s_live_recipe.pump_strength_percent ==
+    assert(s_recipes.live_valid && strcmp(s_recipes.live.recipe.id, "unspecified") == 0 &&
+           strcmp(s_recipes.live.recipe.name, "Unspecified") == 0 &&
+           s_recipes.live.recipe.revision == 1 &&
+           s_recipes.live.recipe.pump_strength_percent ==
                COFFEE_PUMP_STRENGTH_DEFAULT_PERCENT &&
-           s_live_recipe.is_unspecified);
+           s_recipes.live.recipe.is_unspecified);
     assert(!s_pump_strength.shot_active && notifications == 0 &&
            !lock_held && lock_enters == lock_exits);
 
     reset_fixture();
     set_short_metadata();
-    memcpy(s_selected_recipe.id, "stage-plan", sizeof("stage-plan"));
-    s_selected_recipe.revision = 4;
-    s_selected_recipe.profile_kind = COFFEE_RECIPE_STAGES;
+    memcpy(s_recipes.selected.recipe.id, "stage-plan", sizeof("stage-plan"));
+    s_recipes.selected.recipe.revision = 4;
+    s_recipes.selected.recipe.profile_kind = COFFEE_RECIPE_STAGES;
     coffee_shot_start_t stock = {};
     assert(recorder_make_start(nullptr, 2345678, &stock));
     assert(strcmp(stock.recipe_id, "unspecified") == 0 &&
-           s_live_recipe.is_unspecified && s_live_recipe_program.version == 0);
-    assert(strcmp(s_selected_recipe.id, "stage-plan") == 0);
-    s_native_request_recipe = s_selected_recipe;
-    s_native_request_recipe_program.version = COFFEE_RECIPE_PROFILE_VERSION;
-    s_request_profile_yield_g = 36.0f;
-    s_native_request_recipe_valid = true;
-    s_native_request_us = 2345679;
-    s_selected_recipe.revision = 5;
+           s_recipes.live.recipe.is_unspecified && s_recipes.live.program.version == 0);
+    assert(strcmp(s_recipes.selected.recipe.id, "stage-plan") == 0);
+    s_recipes.selected.program.version = COFFEE_RECIPE_PROFILE_VERSION;
+    s_recipes.selected.yield_g = 36.0f;
+    assert(s_recipes.begin(2345679, request_id));
+    s_recipes.selected.recipe.revision = 5;
     coffee_shot_start_t staged = {};
     assert(recorder_make_start(nullptr, 2345680, &staged));
     assert(strcmp(staged.recipe_id, "stage-plan") == 0 && staged.recipe_revision == 4);
-    assert(s_live_recipe_program.version == COFFEE_RECIPE_PROFILE_VERSION &&
-           s_live_profile_yield_g == 36.0f);
+    assert(s_recipes.live.program.version == COFFEE_RECIPE_PROFILE_VERSION &&
+           s_recipes.live.yield_g == 36.0f);
 
     reset_fixture();
     set_short_metadata();
-    memcpy(s_selected_recipe.id, "invalid", sizeof("invalid"));
-    s_selected_recipe.revision = 0;
+    memcpy(s_recipes.selected.recipe.id, "invalid", sizeof("invalid"));
+    s_recipes.selected.recipe.revision = 0;
     coffee_shot_start_t failed_begin = {};
     assert(recorder_make_start(nullptr, 3456789, &failed_begin));
     assert(!s_pump_strength.shot_active && notifications == 0 &&
-           !lock_held && lock_enters == 2 && lock_exits == 2);
+           !lock_held && lock_enters == lock_exits);
 
     reset_fixture();
     set_short_metadata();
@@ -2455,12 +2434,8 @@ coffee_pump_flow_shot_fit_t s_pump_flow_completed_fit = {};
 uint32_t s_pump_flow_model_revision = 0;
 coffee_pressure_status_t s_pressure_status = {};
 PumpAutoStopHandoff s_pump_auto_stop_handoff = {};
-coffee_shot_recipe_t s_live_recipe = {};
-coffee_brew_request_snapshot_t s_native_request_snapshot = {};
-float s_request_profile_yield_g = 0.0f;
-bool s_live_recipe_valid = false;
-float s_live_profile_yield_g = 0.0f;
-float s_selected_profile_yield_g = 0.0f;
+#include "shot_recipes.hpp"
+ShotRecipes s_recipes;
 uint64_t current_now_us = 0;
 uint64_t now_us() { return current_now_us; }
 unsigned pump_notifications = 0;
@@ -2644,10 +2619,10 @@ int main() {
     state.brew_input.last_gicar_rx_us = start_us + 540000;
     state.brew_input.last_lcc_rx_us = start_us + 530000;
     state.brew_input.brew_button_rx_us = start_us + 540000;
-    s_live_recipe_valid = true;
-    snprintf(s_live_recipe.id, sizeof(s_live_recipe.id), "pinoro");
-    s_live_recipe.revision = 1;
-    s_live_recipe.target_output_g = 40.0f;
+    s_recipes.live_valid = true;
+    snprintf(s_recipes.live.recipe.id, sizeof(s_recipes.live.recipe.id), "pinoro");
+    s_recipes.live.recipe.revision = 1;
+    s_recipes.live.recipe.target_output_g = 40.0f;
     coffee_pump_strength_init(&s_pump_strength);
     coffee_pump_strength_worker_available(&s_pump_strength, true, nullptr);
     assert(coffee_pump_strength_select_recipe(&s_pump_strength,

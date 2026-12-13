@@ -9,17 +9,17 @@ void process_brew_lifecycle_input(
         (void)telemetry_finish_pending_brew_terminal(state);
         coffee_shot_start_t provisional = {};
         portENTER_CRITICAL(&s_lock);
-        if (s_native_request_recipe_valid && s_native_request_us == lifecycle.at_us &&
-            s_native_request_shot_id[0] != '\0' &&
-            strcmp(s_native_request_shot_id, lifecycle.provisional_shot_id) == 0) {
+        if (s_recipes.recording_pending && s_recipes.request.requested_us == lifecycle.at_us &&
+            s_recipes.request.shot_id[0] != '\0' &&
+            strcmp(s_recipes.request.shot_id, lifecycle.provisional_shot_id) == 0) {
             coffee_text_copy(provisional.id, sizeof(provisional.id),
-                s_native_request_shot_id);
+                s_recipes.request.shot_id);
             coffee_text_copy(provisional.recipe_id,
                 sizeof(provisional.recipe_id),
-                s_native_request_recipe.id);
-            provisional.recipe_revision = s_native_request_recipe.revision;
+                s_recipes.requested.recipe.id);
+            provisional.recipe_revision = s_recipes.requested.recipe.revision;
             provisional.preinfusion_enabled =
-                s_native_request_recipe.preinfusion_enabled;
+                s_recipes.requested.recipe.preinfusion_enabled;
             coffee_text_copy(provisional.runtime_id,
                 sizeof(provisional.runtime_id), s_runtime_id);
             coffee_text_copy(provisional.firmware_revision,
@@ -41,8 +41,8 @@ void process_brew_lifecycle_input(
         if (matched) state->shot_recorder.native_admission(lifecycle.at_us);
     } else if (lifecycle.kind == COFFEE_BREW_LIFECYCLE_START) {
         portENTER_CRITICAL(&s_lock);
-        const bool current = s_native_request_snapshot.execution_start_us == lifecycle.at_us &&
-            strcmp(s_native_request_snapshot.shot_id, lifecycle.provisional_shot_id) == 0;
+        const bool current = s_recipes.request.execution_start_us == lifecycle.at_us &&
+            strcmp(s_recipes.request.shot_id, lifecycle.provisional_shot_id) == 0;
         portEXIT_CRITICAL(&s_lock);
         if (!matched || !current || state->native_shot_start_us == lifecycle.at_us) return;
         state->shot_started_us = lifecycle.at_us;
@@ -102,18 +102,13 @@ void process_brew_lifecycle_input(
             state->brew_input.timer_known = 1;
         }
         portENTER_CRITICAL(&s_lock);
-        if (s_native_request_snapshot.requested_us <= lifecycle.at_us &&
-            strcmp(s_native_request_snapshot.shot_id, lifecycle.provisional_shot_id) == 0) {
-            s_native_request_snapshot.valid = 0;
-            s_native_request_recipe_valid = false;
+        if (s_recipes.request.requested_us <= lifecycle.at_us &&
+            strcmp(s_recipes.request.shot_id, lifecycle.provisional_shot_id) == 0) {
+            s_recipes.request.valid = 0;
+            s_recipes.recording_pending = false;
         }
         if (s_pending_brew_terminal_state == kPendingBrewTerminalQueued &&
-            s_pending_brew_terminal.kind == lifecycle.kind &&
-            s_pending_brew_terminal.at_us == lifecycle.at_us &&
-            s_pending_brew_terminal.terminal_status ==
-                lifecycle.terminal_status &&
-            s_pending_brew_terminal.thermal_close_reason ==
-                lifecycle.thermal_close_reason) {
+            s_pending_brew_terminal.same_terminal(lifecycle)) {
             memset(&s_pending_brew_terminal, 0,
                    sizeof(s_pending_brew_terminal));
             s_pending_brew_terminal_state = kPendingBrewTerminalEmpty;
@@ -125,15 +120,9 @@ void process_brew_lifecycle_input(
             state->native_shot_id[0] = '\0';
         }
         portENTER_CRITICAL(&s_lock);
-        if (s_native_request_snapshot.requested_us <= lifecycle.at_us &&
-            strcmp(s_native_request_snapshot.shot_id, lifecycle.provisional_shot_id) == 0) {
-            s_native_request_recipe_valid = false;
-            s_native_request_us = 0;
-            s_native_admission_us = 0;
-            memset(&s_native_request_snapshot, 0,
-                   sizeof(s_native_request_snapshot));
-            memset(s_native_request_shot_id, 0,
-                   sizeof(s_native_request_shot_id));
+        if (s_recipes.request.requested_us <= lifecycle.at_us &&
+            strcmp(s_recipes.request.shot_id, lifecycle.provisional_shot_id) == 0) {
+            s_recipes.cancel();
         }
         portEXIT_CRITICAL(&s_lock);
     }
@@ -148,8 +137,8 @@ bool telemetry_finish_pending_brew_terminal(TelemetryState *state) {
         return false;
     }
     terminal = s_pending_brew_terminal;
-    const bool start_pending = !state->native_shot_timer_owned && s_native_request_recipe_valid &&
-        s_native_request_us <= terminal.at_us;
+    const bool start_pending = !state->native_shot_timer_owned && s_recipes.recording_pending &&
+        s_recipes.request.requested_us <= terminal.at_us;
     portEXIT_CRITICAL(&s_lock);
     if (start_pending && s_telemetry_queue != nullptr &&
         uxQueueMessagesWaiting(s_telemetry_queue) != 0U) return false;
@@ -161,11 +150,7 @@ bool telemetry_finish_pending_brew_terminal(TelemetryState *state) {
 
     portENTER_CRITICAL(&s_lock);
     if (s_pending_brew_terminal_state == kPendingBrewTerminalDeferred &&
-        s_pending_brew_terminal.kind == terminal.kind &&
-        s_pending_brew_terminal.at_us == terminal.at_us &&
-        s_pending_brew_terminal.terminal_status == terminal.terminal_status &&
-        s_pending_brew_terminal.thermal_close_reason ==
-            terminal.thermal_close_reason) {
+        s_pending_brew_terminal.same_terminal(terminal)) {
         memset(&s_pending_brew_terminal, 0, sizeof(s_pending_brew_terminal));
         s_pending_brew_terminal_state = kPendingBrewTerminalEmpty;
     }
@@ -177,15 +162,15 @@ void telemetry_recover_brew_recording(TelemetryState *state) {
     TelemetryBrewLifecycleInput event = {};
     uint64_t request_us, admission_us, start_us;
     portENTER_CRITICAL(&s_lock);
-    if (!s_native_request_snapshot.valid || !s_native_request_snapshot.recording_update_pending) {
+    if (!s_recipes.request.valid || !s_recipes.request.recording_update_pending) {
         portEXIT_CRITICAL(&s_lock);
         return;
     }
-    s_native_request_snapshot.recording_update_pending = 0;
-    request_us = s_native_request_snapshot.requested_us;
-    admission_us = s_native_request_snapshot.admission_us;
-    start_us = s_native_request_snapshot.execution_start_us;
-    memcpy(event.provisional_shot_id, s_native_request_snapshot.shot_id, sizeof(event.provisional_shot_id));
+    s_recipes.request.recording_update_pending = 0;
+    request_us = s_recipes.request.requested_us;
+    admission_us = s_recipes.request.admission_us;
+    start_us = s_recipes.request.execution_start_us;
+    memcpy(event.provisional_shot_id, s_recipes.request.shot_id, sizeof(event.provisional_shot_id));
     portEXIT_CRITICAL(&s_lock);
     if (state->native_shot_timer_owned &&
         strcmp(state->native_shot_id, event.provisional_shot_id) == 0) return;

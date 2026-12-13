@@ -5,22 +5,6 @@
 #include <math.h>
 #include <string.h>
 
-static void write_preinfusion_status(
-        const coffee_preinfusion_controller_t *controller,
-        coffee_shot_preinfusion_t *status) {
-    if (controller == nullptr || status == nullptr) return;
-    memset(status, 0, sizeof(*status));
-    status->has_bloom_start_us = controller->bloom_start_us != 0U;
-    status->has_bloom_end_us = controller->bloom_end_us != 0U;
-    status->has_normal_brew_start_us =
-        controller->normal_brew_start_us != 0U;
-    status->failure_reason = controller->failure_reason;
-    status->stop_request_failed = controller->stop_request_failed;
-    status->bloom_start_us = controller->bloom_start_us;
-    status->bloom_end_us = controller->bloom_end_us;
-    status->normal_brew_start_us = controller->normal_brew_start_us;
-}
-
 static float staged_drive(const coffee_profile_stage_t &stage,
         BrewProfileState &profile, const BrewProfileObservation &input,
         const coffee_brew_pump_measurements_t &measure,
@@ -488,7 +472,7 @@ void __attribute__((noinline)) coffee_brew_pump_decision_calculate(
     result->preinfusion_owner_pump_enabled =
         pump.preinfusion.phase != COFFEE_PREINFUSION_BLOOM &&
         pump.preinfusion.phase != COFFEE_PREINFUSION_FAILED;
-    write_preinfusion_status(&pump.preinfusion, &result->status.preinfusion);
+    coffee_pump_preinfusion_snapshot(&pump.preinfusion, &result->status.preinfusion);
     result->status.flow_ramp_complete = pump.flow.ramp_complete;
     result->status.flow_ramp_complete_us = pump.flow.ramp_complete_us;
 }

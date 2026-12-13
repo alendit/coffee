@@ -20,7 +20,7 @@ void publish_shot_live_status(TelemetryState *state) {
     const bool machine_stop_observed =
         telemetry_machine_stop_observed(state, &shot_live);
     coffee_pressure_status_t pressure = {};
-    coffee_preinfusion_controller_t preinfusion = {};
+    coffee_shot_preinfusion_t recorded = {};
     char pump_shot_id[COFFEE_SHOT_ID_BYTES] = {};
     bool pump_shot_active = false;
     bool preinfusion_enabled = false;
@@ -34,9 +34,9 @@ void publish_shot_live_status(TelemetryState *state) {
 
     portENTER_CRITICAL(&s_lock);
     pressure = s_pressure_status;
-    preinfusion = s_pump_strength.preinfusion;
+    coffee_pump_preinfusion_snapshot(&s_pump_strength.preinfusion, &recorded);
     pump_shot_active = s_pump_strength.shot_active != 0U;
-    preinfusion_enabled = preinfusion.enabled != 0U;
+    preinfusion_enabled = s_pump_strength.preinfusion.enabled != 0U;
     memcpy(pump_shot_id, s_pump_strength.shot_id, sizeof(pump_shot_id));
     if (s_pump_auto_stop_handoff.pending) {
         auto_stop = s_pump_auto_stop_handoff;
@@ -55,36 +55,26 @@ void publish_shot_live_status(TelemetryState *state) {
             !state->brew_input.original_valve;
     }
     if (state->native_shot_timer_owned) {
-        const auto &request = s_native_request_snapshot;
+        const auto &request = s_recipes.request;
         if (request.valid && request.execution_start_us == shot_live.start_monotonic_us &&
             strcmp(request.shot_id, shot_live.shot_id) == 0) {
             const bool stages = request.profile_kind == COFFEE_RECIPE_STAGES;
-            target_output_g = stages ? s_request_profile_yield_g : request.target_output_g;
+            target_output_g = stages ? s_recipes.requested.yield_g : request.target_output_g;
             target_valid = isfinite(target_output_g) && target_output_g > 0.0f;
             profile_yield_requested = stages && target_valid;
         }
-    } else if (s_live_recipe_valid && shot_live.phase != COFFEE_SHOT_LIVE_IDLE) {
-        target_output_g = s_live_recipe.profile_kind == COFFEE_RECIPE_STAGES ?
-            s_live_profile_yield_g : s_live_recipe.target_output_g;
-        target_valid = !s_live_recipe.is_unspecified &&
+    } else if (s_recipes.live_valid && shot_live.phase != COFFEE_SHOT_LIVE_IDLE) {
+        target_output_g = s_recipes.live.recipe.profile_kind == COFFEE_RECIPE_STAGES ?
+            s_recipes.live.yield_g : s_recipes.live.recipe.target_output_g;
+        target_valid = !s_recipes.live.recipe.is_unspecified &&
             isfinite(target_output_g) && target_output_g > 0.0f;
-        profile_yield_requested = s_live_profile_yield_g > 0.0f;
+        profile_yield_requested = s_recipes.live.yield_g > 0.0f;
     } else {
-        profile_yield_requested = s_selected_profile_yield_g > 0.0f;
+        profile_yield_requested = s_recipes.selected.yield_g > 0.0f;
     }
     portEXIT_CRITICAL(&s_lock);
 
     coffee_pressure_status_refresh(&pressure, captured_us);
-    coffee_shot_preinfusion_t recorded = {};
-    recorded.has_bloom_start_us = preinfusion.bloom_start_us != 0U;
-    recorded.has_bloom_end_us = preinfusion.bloom_end_us != 0U;
-    recorded.has_normal_brew_start_us =
-        preinfusion.normal_brew_start_us != 0U;
-    recorded.failure_reason = preinfusion.failure_reason;
-    recorded.stop_request_failed = preinfusion.stop_request_failed;
-    recorded.bloom_start_us = preinfusion.bloom_start_us;
-    recorded.bloom_end_us = preinfusion.bloom_end_us;
-    recorded.normal_brew_start_us = preinfusion.normal_brew_start_us;
     if (pump_shot_active && preinfusion_enabled &&
         shot_live.phase == COFFEE_SHOT_LIVE_MACHINE &&
         strcmp(pump_shot_id, shot_live.shot_id) == 0 &&
@@ -150,9 +140,9 @@ void publish_shot_live_status(TelemetryState *state) {
     }
     if (state->brew_input.timer_state == COFFEE_MACHINE_TIMER_CLEANING ||
         (!pump_shot_active && shot_live.phase != COFFEE_SHOT_LIVE_MACHINE)) {
-        if (s_live_recipe_valid) {
-            s_live_recipe_valid = false;
-            memset(&s_live_recipe, 0, sizeof(s_live_recipe));
+        if (s_recipes.live_valid) {
+            s_recipes.live_valid = false;
+            memset(&s_recipes.live.recipe, 0, sizeof(s_recipes.live.recipe));
         }
     }
     portEXIT_CRITICAL(&s_lock);

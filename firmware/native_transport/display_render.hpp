@@ -119,8 +119,8 @@ void display_refresh_model(DisplayRenderState &state) {
     coffee_data_plane_pressure_status(&pressure);
     coffee_ble_output_stop_snapshot(&scale);
     portENTER_CRITICAL(&s_lock);
-    recipe = s_native_request_recipe_valid ? s_native_request_recipe :
-        input.shot_live.phase == COFFEE_SHOT_LIVE_MACHINE ? s_live_recipe : s_selected_recipe;
+    recipe = s_recipes.recording_pending ? s_recipes.requested.recipe :
+        input.shot_live.phase == COFFEE_SHOT_LIVE_MACHINE ? s_recipes.live.recipe : s_recipes.selected.recipe;
     context = s_display_context;
     if (model.machine_start_us && model.machine_start_us == s_display_stop_start_us)
         memcpy(stop_reason, s_display_stop_reason, sizeof(stop_reason));
@@ -132,11 +132,11 @@ void display_refresh_model(DisplayRenderState &state) {
     // never the editable selection or a full program on the display stack.
     if (stage_shot_start && stage_entries &&
         (state.stage_shot_us != stage_shot_start || state.stage_number != stage_entries) &&
-        (s_native_request_recipe_valid ?
-            s_native_request_snapshot.execution_start_us == stage_shot_start :
+        (s_recipes.recording_pending ?
+            s_recipes.request.execution_start_us == stage_shot_start :
             s_status.shot_live.start_monotonic_us == stage_shot_start)) {
-        const auto &program = s_native_request_recipe_valid ?
-            s_native_request_recipe_program : s_live_recipe_program;
+        const auto &program = s_recipes.recording_pending ?
+            s_recipes.requested.program : s_recipes.live.program;
         if (program.version && stage_entries <= program.stage_count) {
             state.stage = program.stages[stage_entries - 1];
             state.counted = program.count_time_from[stage_entries - 1];

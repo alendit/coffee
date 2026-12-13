@@ -8,10 +8,7 @@ void publish_selected_recipe(const coffee_shot_recipe_t &recipe,
     const uint32_t previous_generation = s_pump_strength.desired_generation;
     const bool idle_target_pending = s_pump_strength.idle_apply_pending != 0;
     const bool reset_once = s_pump_strength.reset_once != 0;
-    s_selected_recipe = recipe;
-    s_selected_profile_yield_g = profile_yield;
-    if (program.version != 0) s_selected_recipe_program = program;
-    else s_selected_recipe_program.version = 0;
+    s_recipes.selected.set(recipe, program, profile_yield);
     (void)coffee_pump_strength_select_recipe(&s_pump_strength, recipe.id,
         recipe.revision, recipe.preinfusion_enabled ?
             recipe.preinfusion_start_percent : recipe.pump_strength_percent);
@@ -291,72 +288,18 @@ bool recorder_make_start(void *, uint64_t at_us,
     }
     start->id[32] = '\0';
     portENTER_CRITICAL(&s_lock);
-    const coffee_shot_recipe_t &selected = s_native_request_recipe_valid ?
-        s_native_request_recipe : s_selected_recipe;
-    if (s_native_request_recipe_valid &&
-        s_native_request_shot_id[0] != '\0') {
-        memcpy(start->id, s_native_request_shot_id,
-               sizeof(start->id));
-    }
-    start->requested_monotonic_us = s_native_request_recipe_valid ?
-        s_native_request_us : at_us;
-    // A new recorder identity fences off any prior auto-stop handoff.
-    if (!s_native_request_recipe_valid) s_pump_auto_stop_handoff = {};
-    // This callback runs nested in telemetry_task's shot-start stack; copy
-    // fixed fields directly instead of entering the printf formatter.
-    // Stock timer observations can arrive without a native brew request.
-    // They have no staged controller owner and are recorded as unspecified.
-    if (selected.id[0] != '\0' &&
-        (selected.profile_kind != COFFEE_RECIPE_STAGES || s_native_request_recipe_valid)) {
-        size_t recipe_id_length = 0;
-        while (recipe_id_length < sizeof(start->recipe_id) - 1 &&
-               selected.id[recipe_id_length] != '\0')
-            ++recipe_id_length;
-        memcpy(start->recipe_id, selected.id, recipe_id_length);
-        start->recipe_id[recipe_id_length] = '\0';
-        start->recipe_revision = selected.revision;
-        s_live_recipe = selected;
-        s_live_profile_yield_g = s_native_request_recipe_valid ? s_request_profile_yield_g : 0.0f;
-        if (s_native_request_recipe_valid && s_native_request_recipe_program.version != 0)
-            s_live_recipe_program = s_native_request_recipe_program;
-        else s_live_recipe_program.version = 0;
-        start->preinfusion_enabled = s_live_recipe.preinfusion_enabled;
-        s_live_recipe_valid = true;
-    } else {
-        memcpy(start->recipe_id, "unspecified", sizeof("unspecified"));
-        start->recipe_revision = 1;
-        memset(&s_live_recipe, 0, sizeof(s_live_recipe));
-        s_live_recipe_program.version = 0;
-        s_live_profile_yield_g = 0.0f;
-        memcpy(s_live_recipe.id, "unspecified", sizeof("unspecified"));
-        memcpy(s_live_recipe.name, "Unspecified", sizeof("Unspecified"));
-        s_live_recipe.revision = 1;
-        s_live_recipe.pump_strength_percent =
-            COFFEE_PUMP_STRENGTH_DEFAULT_PERCENT;
-        s_live_recipe.is_unspecified = 1;
-        start->preinfusion_enabled = 0;
-        s_live_recipe_valid = true;
-    }
-    size_t runtime_id_length = 0;
-    while (runtime_id_length < sizeof(start->runtime_id) - 1 &&
-           s_runtime_id[runtime_id_length] != '\0')
-        ++runtime_id_length;
-    memcpy(start->runtime_id, s_runtime_id, runtime_id_length);
-    start->runtime_id[runtime_id_length] = '\0';
-    size_t firmware_revision_length = 0;
-    while (firmware_revision_length < sizeof(start->firmware_revision) - 1 &&
-           s_firmware_revision[firmware_revision_length] != '\0')
-        ++firmware_revision_length;
+    if (!s_recipes.recording_pending) s_pump_auto_stop_handoff = {};
+    s_recipes.start_recording(*start, at_us);
+    // Keep the nested telemetry callback off the formatter stack.
+    memcpy(start->runtime_id, s_runtime_id,
+           strnlen(s_runtime_id, sizeof(start->runtime_id) - 1));
     memcpy(start->firmware_revision, s_firmware_revision,
-           firmware_revision_length);
-    start->firmware_revision[firmware_revision_length] = '\0';
-    size_t profile_revision_length = 0;
-    while (profile_revision_length < sizeof(start->profile_revision) - 1 &&
-           s_profile_revision[profile_revision_length] != '\0')
-        ++profile_revision_length;
+           strnlen(s_firmware_revision, sizeof(start->firmware_revision) - 1));
     memcpy(start->profile_revision, s_profile_revision,
-           profile_revision_length);
-    start->profile_revision[profile_revision_length] = '\0';
+           strnlen(s_profile_revision, sizeof(start->profile_revision) - 1));
+    const bool ready = start->runtime_id[0] && start->firmware_revision[0] &&
+        start->profile_revision[0];
+    if (ready) s_recipes.recording_pending = false;
     portEXIT_CRITICAL(&s_lock);
     start->start_monotonic_us = at_us;
     start->metric_definition_revision = 1;
@@ -371,20 +314,6 @@ bool recorder_make_start(void *, uint64_t at_us,
             (monotonic_after_wall_us - monotonic_before_wall_us) / 2;
         start->start_utc_us = coffee_shot_start_utc_for_capture(
             wall_utc_us, monotonic_at_wall_us, at_us);
-    }
-    const bool ready = start->runtime_id[0] != '\0' &&
-        start->firmware_revision[0] != '\0' &&
-        start->profile_revision[0] != '\0';
-    if (ready) {
-        portENTER_CRITICAL(&s_lock);
-        if (s_native_request_recipe_valid &&
-            s_native_request_us == start->requested_monotonic_us) {
-            s_native_request_recipe_valid = false;
-            s_native_request_us = 0;
-            memset(s_native_request_shot_id, 0,
-                   sizeof(s_native_request_shot_id));
-        }
-        portEXIT_CRITICAL(&s_lock);
     }
     return ready;
 }

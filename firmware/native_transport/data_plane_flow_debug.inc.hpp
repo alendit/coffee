@@ -14,9 +14,9 @@ static void flow_debug_snapshot_fill(
     coffee_text_copy(snapshot->shot_id, sizeof(snapshot->shot_id),
         shot_id == nullptr ? "" : shot_id);
     coffee_text_copy(snapshot->recipe_id, sizeof(snapshot->recipe_id),
-        s_live_recipe_valid ? s_live_recipe.id : "");
-    snapshot->recipe_revision = s_live_recipe_valid ?
-        s_live_recipe.revision : 0U;
+        s_recipes.live_valid ? s_recipes.live.recipe.id : "");
+    snapshot->recipe_revision = s_recipes.live_valid ?
+        s_recipes.live.recipe.revision : 0U;
     snapshot->flow_revision = flow_revision;
     snapshot->model_revision = model_revision;
     snapshot->shot_start_us = shot_start_us;

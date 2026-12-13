@@ -14,205 +14,98 @@ extern "C" bool coffee_data_plane_brew_lifecycle(
         thermal_close_reason > COFFEE_SHOT_THERMAL_CLOSE_OWNER_REVOKED ||
         (terminal_status == COFFEE_SHOT_COMPLETE &&
             thermal_close_reason != COFFEE_SHOT_THERMAL_CLOSE_NONE)) return false;
-    char request_shot_id[COFFEE_SHOT_ID_BYTES] = {};
+    TelemetryInput input = {};
+    input.kind = TELEMETRY_INPUT_BREW_LIFECYCLE;
+    auto &event = input.value.brew_lifecycle;
+    event.kind = kind;
+    event.terminal_status = terminal_status;
+    event.thermal_close_reason = thermal_close_reason;
+    event.at_us = at_us;
     if (kind == COFFEE_BREW_LIFECYCLE_REQUEST) {
         uint8_t random_id[16] = {};
         static const char hex[] = "0123456789abcdef";
         esp_fill_random(random_id, sizeof(random_id));
         for (size_t i = 0; i < sizeof(random_id); ++i) {
-            request_shot_id[i * 2U] = hex[random_id[i] >> 4];
-            request_shot_id[i * 2U + 1U] = hex[random_id[i] & 0x0fU];
+            event.provisional_shot_id[i * 2U] = hex[random_id[i] >> 4];
+            event.provisional_shot_id[i * 2U + 1U] = hex[random_id[i] & 0x0fU];
         }
     }
-    TelemetryInput input = {};
-    input.kind = TELEMETRY_INPUT_BREW_LIFECYCLE;
-    input.value.brew_lifecycle.kind = kind;
-    input.value.brew_lifecycle.terminal_status = terminal_status;
-    input.value.brew_lifecycle.thermal_close_reason = thermal_close_reason;
-    input.value.brew_lifecycle.at_us = at_us;
-    if (kind == COFFEE_BREW_LIFECYCLE_REQUEST)
-        memcpy(input.value.brew_lifecycle.provisional_shot_id,
-               request_shot_id, sizeof(request_shot_id));
-
     bool track_terminal = terminal;
     if (terminal) {
         if (stop_reason != nullptr)
-            coffee_text_copy(input.value.brew_lifecycle.stop_reason,
-                sizeof(input.value.brew_lifecycle.stop_reason), stop_reason);
+            coffee_text_copy(event.stop_reason,
+                sizeof(event.stop_reason), stop_reason);
         portENTER_CRITICAL(&s_lock);
-        if (s_native_request_snapshot.requested_us <= at_us) {
-            memcpy(input.value.brew_lifecycle.provisional_shot_id, s_native_request_snapshot.shot_id,
-                   sizeof(input.value.brew_lifecycle.provisional_shot_id));
-            s_native_request_snapshot.valid = 0U;
+        if (s_recipes.request.requested_us <= at_us) {
+            memcpy(event.provisional_shot_id, s_recipes.request.shot_id,
+                   sizeof(event.provisional_shot_id));
+            s_recipes.request.valid = 0U;
         }
         if (s_pending_brew_terminal_state != kPendingBrewTerminalEmpty) {
-            const bool duplicate =
-                s_pending_brew_terminal.kind == kind &&
-                s_pending_brew_terminal.at_us == at_us &&
-                s_pending_brew_terminal.terminal_status == terminal_status &&
-                s_pending_brew_terminal.thermal_close_reason ==
-                    thermal_close_reason;
-            if (duplicate) {
+            if (s_pending_brew_terminal.same_terminal(event)) {
                 portEXIT_CRITICAL(&s_lock);
                 return true;
             }
             track_terminal = false;
         } else {
-            s_pending_brew_terminal = input.value.brew_lifecycle;
+            s_pending_brew_terminal = event;
             s_pending_brew_terminal_state = kPendingBrewTerminalQueued;
         }
         portEXIT_CRITICAL(&s_lock);
     } else {
         portENTER_CRITICAL(&s_lock);
         if (kind == COFFEE_BREW_LIFECYCLE_REQUEST) {
-            if (s_native_request_snapshot.valid) {
+            if (!s_recipes.begin(at_us, event.provisional_shot_id)) {
                 portEXIT_CRITICAL(&s_lock);
                 return false;
             }
-            s_native_request_recipe = s_selected_recipe;
-            s_request_profile_yield_g = s_selected_profile_yield_g;
-            if (s_selected_recipe_program.version != 0)
-                s_native_request_recipe_program = s_selected_recipe_program;
-            else s_native_request_recipe_program.version = 0;
-            s_native_request_us = at_us;
-            memcpy(s_native_request_shot_id, request_shot_id,
-                   sizeof(s_native_request_shot_id));
-            s_native_admission_us = 0;
-            memset(&s_native_request_snapshot, 0,
-                   sizeof(s_native_request_snapshot));
-            s_native_request_snapshot.valid = 1U;
-            s_native_request_snapshot.profile_kind = s_selected_recipe.profile_kind;
-            s_native_request_snapshot.preinfusion_enabled =
-                s_selected_recipe.preinfusion_enabled;
-            s_native_request_snapshot.preinfusion_start_percent =
-                s_selected_recipe.preinfusion_start_percent;
-            s_native_request_snapshot.pump_strength_percent =
-                s_selected_recipe.pump_strength_percent;
-            s_native_request_snapshot.preinfusion_target_pressure_mbar =
-                s_selected_recipe.preinfusion_target_pressure_mbar;
-            s_native_request_snapshot.recipe_revision =
-                s_selected_recipe.revision;
-            s_native_request_snapshot.requested_us = at_us;
-            s_native_request_snapshot.target_temperature_c =
-                s_selected_recipe.target_temperature_c;
-            if (s_native_request_recipe_program.version != 0)
-                s_native_request_snapshot.profile_entry_temperature_c =
-                    s_native_request_recipe_program.stages[0].temperature_c;
-            s_native_request_snapshot.target_time_s =
-                s_selected_recipe.target_time_s;
-            s_native_request_snapshot.target_output_g =
-                s_selected_recipe.target_output_g;
-            s_native_request_snapshot.bloom_duration_s =
-                s_selected_recipe.bloom_duration_s;
-            s_native_request_snapshot.pressurized_bloom_duration_s =
-                s_selected_recipe.pressurized_bloom_duration_s;
-            s_native_request_snapshot.target_flow_g_s =
-                isfinite(s_selected_recipe.target_output_g) &&
-                isfinite(s_selected_recipe.target_time_s) &&
-                s_selected_recipe.target_time_s > 0.0f ?
-                    s_selected_recipe.target_output_g /
-                        s_selected_recipe.target_time_s : 0.0f;
-            memcpy(s_native_request_snapshot.shot_id, request_shot_id,
-                   sizeof(s_native_request_snapshot.shot_id));
-            memcpy(s_native_request_snapshot.recipe_id,
-                   s_selected_recipe.id,
-                   sizeof(s_native_request_snapshot.recipe_id));
-            s_native_request_recipe_valid = true;
-        } else if (kind == COFFEE_BREW_LIFECYCLE_ADMISSION) {
-            if (!s_native_request_snapshot.valid || at_us < s_native_request_snapshot.requested_us) {
+        } else if (kind == COFFEE_BREW_LIFECYCLE_ADMISSION ||
+                   kind == COFFEE_BREW_LIFECYCLE_START) {
+            auto &request = s_recipes.request;
+            if (!request.valid || at_us < request.requested_us) {
                 portEXIT_CRITICAL(&s_lock);
                 return false;
             }
-            s_native_admission_us = at_us;
-            s_native_request_snapshot.admission_us = at_us;
-        } else if (kind == COFFEE_BREW_LIFECYCLE_START) {
-            if (!s_native_request_snapshot.valid || at_us < s_native_request_snapshot.requested_us) {
-                portEXIT_CRITICAL(&s_lock);
-                return false;
-            }
-            s_native_request_snapshot.execution_start_us = at_us;
+            if (kind == COFFEE_BREW_LIFECYCLE_ADMISSION) request.admission_us = at_us;
+            else request.execution_start_us = at_us;
         } else if (kind == COFFEE_BREW_LIFECYCLE_PUMP_ON) {
-            auto &trace = input.value.brew_lifecycle.pump_on;
+            auto &trace = event.pump_on;
             trace.stage = s_profile_decision.profile_stage;
             trace.pump = s_profile_decision.profile_pump;
             trace.target = s_profile_decision.profile_target;
             trace.water_ml = s_profile_decision.profile_water_ml;
             trace.reason = COFFEE_PROFILE_TRACE_PUMP_ON;
         }
-        memcpy(input.value.brew_lifecycle.provisional_shot_id,
-               s_native_request_snapshot.shot_id, sizeof(input.value.brew_lifecycle.provisional_shot_id));
+        memcpy(event.provisional_shot_id,
+               s_recipes.request.shot_id, sizeof(event.provisional_shot_id));
         portEXIT_CRITICAL(&s_lock);
     }
-    if (s_telemetry_queue == nullptr ||
-        xQueueSend(s_telemetry_queue, &input, 0) != pdTRUE) {
-        if (terminal && !track_terminal) return false;
-        if (terminal) {
-            portENTER_CRITICAL(&s_lock);
-            if (s_pending_brew_terminal_state ==
-                    kPendingBrewTerminalQueued &&
-                s_pending_brew_terminal.kind == kind &&
-                s_pending_brew_terminal.at_us == at_us &&
-                s_pending_brew_terminal.terminal_status == terminal_status &&
-                s_pending_brew_terminal.thermal_close_reason ==
-                    thermal_close_reason)
-                s_pending_brew_terminal_state = kPendingBrewTerminalDeferred;
-            const bool retained =
-                s_pending_brew_terminal_state ==
-                    kPendingBrewTerminalDeferred &&
-                s_pending_brew_terminal.kind == kind &&
-                s_pending_brew_terminal.at_us == at_us &&
-                s_pending_brew_terminal.terminal_status == terminal_status &&
-                s_pending_brew_terminal.thermal_close_reason ==
-                    thermal_close_reason;
-            portEXIT_CRITICAL(&s_lock);
-            return retained;
-        }
-        if (kind == COFFEE_BREW_LIFECYCLE_CANCEL) {
-            portENTER_CRITICAL(&s_lock);
-            const bool matches = s_native_request_snapshot.valid &&
-                at_us >= s_native_request_snapshot.requested_us;
-            if (matches) {
-                s_native_request_recipe_valid = false;
-                s_native_request_us = 0;
-                s_native_admission_us = 0;
-                memset(&s_native_request_snapshot, 0,
-                       sizeof(s_native_request_snapshot));
-                memset(s_native_request_shot_id, 0,
-                       sizeof(s_native_request_shot_id));
-            }
-            portEXIT_CRITICAL(&s_lock);
-        }
+    const bool queued = s_telemetry_queue &&
+        xQueueSend(s_telemetry_queue, &input, 0) == pdTRUE;
+    if (!queued && terminal) {
+        if (!track_terminal) return false;
         portENTER_CRITICAL(&s_lock);
-        if (s_native_request_snapshot.valid && (kind == COFFEE_BREW_LIFECYCLE_REQUEST ||
-            kind == COFFEE_BREW_LIFECYCLE_ADMISSION || kind == COFFEE_BREW_LIFECYCLE_START))
-            s_native_request_snapshot.recording_update_pending = 1U;
-        if (s_shot_admission_dropped != UINT32_MAX) ++s_shot_admission_dropped;
+        const bool retained = s_pending_brew_terminal_state != kPendingBrewTerminalEmpty &&
+            s_pending_brew_terminal.same_terminal(event);
+        if (retained) s_pending_brew_terminal_state = kPendingBrewTerminalDeferred;
         portEXIT_CRITICAL(&s_lock);
-        coffee_data_plane_control_owner_wake();
-        return true;
+        return retained;
     }
-    if (kind == COFFEE_BREW_LIFECYCLE_CANCEL) {
-        portENTER_CRITICAL(&s_lock);
-        if (s_native_request_snapshot.valid &&
-            at_us >= s_native_request_snapshot.requested_us) {
-            s_native_request_recipe_valid = false;
-            s_native_request_us = 0;
-            s_native_admission_us = 0;
-            memset(&s_native_request_snapshot, 0,
-                   sizeof(s_native_request_snapshot));
-            memset(s_native_request_shot_id, 0,
-                   sizeof(s_native_request_shot_id));
-        }
-        portEXIT_CRITICAL(&s_lock);
-    }
-    const uint32_t depth = uxQueueMessagesWaiting(s_telemetry_queue);
+    const uint32_t depth = queued ? uxQueueMessagesWaiting(s_telemetry_queue) : 0;
     portENTER_CRITICAL(&s_lock);
-    if (depth > s_telemetry_high_water) s_telemetry_high_water = depth;
+    auto &request = s_recipes.request;
+    if (kind == COFFEE_BREW_LIFECYCLE_CANCEL && request.valid &&
+        at_us >= request.requested_us) s_recipes.cancel();
+    if (!queued) {
+        if (request.valid && (kind == COFFEE_BREW_LIFECYCLE_REQUEST ||
+            kind == COFFEE_BREW_LIFECYCLE_ADMISSION || kind == COFFEE_BREW_LIFECYCLE_START))
+            request.recording_update_pending = 1U;
+        if (s_shot_admission_dropped != UINT32_MAX) ++s_shot_admission_dropped;
+    } else if (depth > s_telemetry_high_water) s_telemetry_high_water = depth;
     portEXIT_CRITICAL(&s_lock);
     coffee_data_plane_control_owner_wake();
     return true;
 }
-
 
 extern "C" bool coffee_data_plane_brew_pump_decision_step(
     const coffee_brew_runtime_snapshot_t *snapshot,
@@ -234,11 +127,11 @@ extern "C" bool coffee_data_plane_brew_pump_decision_step(
          strcmp(s_pump_strength.shot_id, snapshot->native_request.shot_id) != 0))) {
         coffee_pump_strength_interface_preempt_for_shot(&s_pump_strength);
         if (executing) s_pump_auto_stop_handoff = {};
-        if (executing && strcmp(s_native_request_snapshot.shot_id, snapshot->native_request.shot_id) == 0)
-            owner->profile_program = s_native_request_recipe_program;
-        else if (s_live_recipe_program.version != 0 && s_live_recipe_valid &&
+        if (executing && strcmp(s_recipes.request.shot_id, snapshot->native_request.shot_id) == 0)
+            owner->profile_program = s_recipes.requested.program;
+        else if (s_recipes.live.program.version != 0 && s_recipes.live_valid &&
             strcmp(snapshot->shot_live.shot_id, s_status.shot_live.shot_id) == 0)
-            owner->profile_program = s_live_recipe_program;
+            owner->profile_program = s_recipes.live.program;
         else owner->profile_program.version = 0;
     }
     command_generation = s_brew_pump_command_generation;
@@ -360,8 +253,8 @@ extern "C" bool coffee_data_plane_brew_pump_decision_step(
             s_brew_observations.matches_current_shot_close_locked(
                 s_status, snapshot) :
             s_brew_observations.matches_current_locked(s_status, snapshot)) &&
-        s_native_request_snapshot.valid == snapshot->native_request.valid &&
-        s_native_request_snapshot.requested_us == snapshot->native_request.requested_us;
+        s_recipes.request.valid == snapshot->native_request.valid &&
+        s_recipes.request.requested_us == snapshot->native_request.requested_us;
     if (owner->completed_fit_pending && s_pump_strength.shot_active &&
         s_pump_strength.active_override &&
         strcmp(s_pump_strength.shot_id,
@@ -530,7 +423,7 @@ extern "C" bool coffee_data_plane_brew_pump_decision_step(
 extern "C" void coffee_data_plane_brew_request_snapshot(
     coffee_brew_request_snapshot_t *request) {
     portENTER_CRITICAL(&s_lock);
-    *request = s_native_request_snapshot;
+    *request = s_recipes.request;
     portEXIT_CRITICAL(&s_lock);
 }
 
@@ -541,131 +434,20 @@ extern "C" bool coffee_data_plane_brew_runtime_snapshot(
     portENTER_CRITICAL(&s_lock);
     s_brew_observations.copy_runtime_projection_locked(s_status, snapshot);
     snapshot->machine_powered_at_us = s_machine_powered_at_us;
-    snapshot->selected_recipe_valid = s_selected_recipe.id[0] != '\0';
-    snapshot->selected_recipe_target_temperature_c =
-        s_selected_recipe.target_temperature_c;
-    snapshot->temperature_learning.loaded =
-        s_temperature_learning_status.loaded;
-    snapshot->temperature_learning.pending =
-        s_temperature_learning_status.pending;
-    snapshot->temperature_learning.reset_pending =
-        s_temperature_learning_status.reset_pending;
-    snapshot->temperature_learning.revision =
-        s_temperature_learning_status.revision;
-    snapshot->temperature_learning.reset_epoch =
-        s_temperature_learning_status.reset_epoch;
-    snapshot->temperature_learning.thermal_model_available =
-        s_temperature_learning_status.thermal_model_available;
-    snapshot->temperature_learning.thermal_fit_reason =
-        s_temperature_learning_status.thermal_fit_reason;
-    snapshot->temperature_learning.thermal_fit_support_count =
-        s_temperature_learning_status.thermal_fit_support_count;
-    snapshot->temperature_learning.heater_gain_micro_c_s =
-        s_temperature_learning_status.heater_gain_micro_c_s;
-    snapshot->temperature_learning.heater_delay_ms =
-        s_temperature_learning_status.heater_delay_ms;
-    snapshot->temperature_learning.thermal_fit_rmse_milli_c =
-        s_temperature_learning_status.thermal_fit_rmse_milli_c;
-    snapshot->temperature_learning.thermal_fit_sample_count =
-        s_temperature_learning_status.thermal_fit_sample_count;
-    snapshot->temperature_learning.thermal_fit_delay_grid_index =
-        s_temperature_learning_status.thermal_fit_delay_grid_index;
-    snapshot->temperature_learning.thermal_fit_recipe_revision =
-        s_temperature_learning_status.thermal_fit_recipe_revision;
-    memcpy(snapshot->temperature_learning.thermal_fit_shot_id,
-        s_temperature_learning_status.thermal_fit_shot_id,
-        sizeof(snapshot->temperature_learning.thermal_fit_shot_id));
-    memcpy(snapshot->temperature_learning.thermal_fit_recipe_id,
-        s_temperature_learning_status.thermal_fit_recipe_id,
-        sizeof(snapshot->temperature_learning.thermal_fit_recipe_id));
-    memcpy(snapshot->temperature_learning.profile_key,
-        s_temperature_learning_status.profile_key,
-        sizeof(snapshot->temperature_learning.profile_key));
-    memcpy(snapshot->temperature_learning.error,
-        s_temperature_learning_status.error,
-        sizeof(snapshot->temperature_learning.error));
+    snapshot->temperature_learning = s_temperature_learning_status;
     memcpy(snapshot->runtime_id, s_runtime_id,
            sizeof(snapshot->runtime_id) - 1U);
     snapshot->temperature_learning_reset_epoch =
         s_temperature_learning_reset_epoch;
-    snapshot->native_request = s_native_request_snapshot;
-    snapshot->preinfusion_enabled = snapshot->native_request.valid ?
-        snapshot->native_request.preinfusion_enabled :
-        (s_live_recipe_valid ? s_live_recipe.preinfusion_enabled : 0U);
-    snapshot->pump_decision.preinfusion.has_bloom_start_us =
-        s_pump_strength.preinfusion.bloom_start_us != 0U;
-    snapshot->pump_decision.preinfusion.has_bloom_end_us =
-        s_pump_strength.preinfusion.bloom_end_us != 0U;
-    snapshot->pump_decision.preinfusion.has_normal_brew_start_us =
-        s_pump_strength.preinfusion.normal_brew_start_us != 0U;
-    snapshot->pump_decision.preinfusion.failure_reason =
-        s_pump_strength.preinfusion.failure_reason;
-    snapshot->pump_decision.preinfusion.stop_request_failed =
-        s_pump_strength.preinfusion.stop_request_failed;
-    snapshot->pump_decision.preinfusion.bloom_start_us =
-        s_pump_strength.preinfusion.bloom_start_us;
-    snapshot->pump_decision.preinfusion.bloom_end_us =
-        s_pump_strength.preinfusion.bloom_end_us;
-    snapshot->pump_decision.preinfusion.normal_brew_start_us =
-        s_pump_strength.preinfusion.normal_brew_start_us;
-    snapshot->pump_decision.flow_ramp_complete =
-        s_pump_strength.flow.ramp_complete;
-    snapshot->pump_decision.flow_ramp_complete_us =
-        s_pump_strength.flow.ramp_complete_us;
-    if (snapshot->native_request.valid ?
-        snapshot->native_request.profile_kind == COFFEE_RECIPE_STAGES :
-        (s_live_recipe_valid && s_live_recipe.profile_kind == COFFEE_RECIPE_STAGES))
+    s_recipes.project(*snapshot);
+    if (snapshot->pump_recipe.valid &&
+        snapshot->pump_recipe.profile_kind == COFFEE_RECIPE_STAGES) {
         snapshot->pump_decision = s_profile_decision;
-    if (s_live_recipe_valid && !s_native_request_snapshot.valid) {
-        snapshot->pump_recipe.valid = 1U;
-        snapshot->pump_recipe.profile_kind = s_live_recipe.profile_kind;
-        snapshot->pump_recipe.preinfusion_enabled =
-            s_live_recipe.preinfusion_enabled;
-        snapshot->pump_recipe.preinfusion_start_percent =
-            s_live_recipe.preinfusion_start_percent;
-        snapshot->pump_recipe.pump_strength_percent =
-            s_live_recipe.pump_strength_percent;
-        snapshot->pump_recipe.preinfusion_target_pressure_mbar =
-            s_live_recipe.preinfusion_target_pressure_mbar;
-        snapshot->pump_recipe.recipe_revision = s_live_recipe.revision;
-        snapshot->pump_recipe.target_output_g =
-            s_live_recipe.target_output_g;
-        snapshot->pump_recipe.target_time_s = s_live_recipe.target_time_s;
-        snapshot->pump_recipe.bloom_duration_s =
-            s_live_recipe.bloom_duration_s;
-        snapshot->pump_recipe.pressurized_bloom_duration_s =
-            s_live_recipe.pressurized_bloom_duration_s;
-        memcpy(snapshot->pump_recipe.recipe_id, s_live_recipe.id,
-               sizeof(snapshot->pump_recipe.recipe_id));
-        memcpy(snapshot->pump_recipe.shot_id, snapshot->shot_live.shot_id,
-               sizeof(snapshot->pump_recipe.shot_id));
-    } else if (s_native_request_snapshot.valid) {
-        snapshot->pump_recipe.valid = 1U;
-        snapshot->pump_recipe.profile_kind = s_native_request_snapshot.profile_kind;
-        snapshot->pump_recipe.preinfusion_enabled =
-            s_native_request_snapshot.preinfusion_enabled;
-        snapshot->pump_recipe.preinfusion_start_percent =
-            s_native_request_snapshot.preinfusion_start_percent;
-        snapshot->pump_recipe.pump_strength_percent =
-            s_native_request_snapshot.pump_strength_percent;
-        snapshot->pump_recipe.preinfusion_target_pressure_mbar =
-            s_native_request_snapshot.preinfusion_target_pressure_mbar;
-        snapshot->pump_recipe.recipe_revision =
-            s_native_request_snapshot.recipe_revision;
-        snapshot->pump_recipe.target_output_g =
-            s_native_request_snapshot.target_output_g;
-        snapshot->pump_recipe.target_time_s =
-            s_native_request_snapshot.target_time_s;
-        snapshot->pump_recipe.bloom_duration_s =
-            s_native_request_snapshot.bloom_duration_s;
-        snapshot->pump_recipe.pressurized_bloom_duration_s =
-            s_native_request_snapshot.pressurized_bloom_duration_s;
-        memcpy(snapshot->pump_recipe.recipe_id,
-               s_native_request_snapshot.recipe_id,
-               sizeof(snapshot->pump_recipe.recipe_id));
-        memcpy(snapshot->pump_recipe.shot_id,
-               s_native_request_snapshot.shot_id,
-               sizeof(snapshot->pump_recipe.shot_id));
+    } else {
+        coffee_pump_preinfusion_snapshot(&s_pump_strength.preinfusion,
+                                         &snapshot->pump_decision.preinfusion);
+        snapshot->pump_decision.flow_ramp_complete = s_pump_strength.flow.ramp_complete;
+        snapshot->pump_decision.flow_ramp_complete_us = s_pump_strength.flow.ramp_complete_us;
     }
     if (snapshot->native_request.valid) {
         snapshot->native_request.flow_ramp_complete =

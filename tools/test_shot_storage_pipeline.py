@@ -2049,26 +2049,15 @@ extern "C" void coffee_pressure_status_refresh(
         coffee_pressure_status_t *, uint64_t) {}
 PumpAutoStopHandoff s_pump_auto_stop_handoff = {};
 uint64_t s_machine_powered_at_us = 0;
-coffee_shot_recipe_t s_selected_recipe = {};
-coffee_shot_recipe_t s_live_recipe = {};
-coffee_shot_recipe_t s_native_request_recipe = {};
-coffee_profile_program_t s_live_recipe_program = {};
-coffee_profile_program_t s_selected_recipe_program = {};
-coffee_profile_program_t s_native_request_recipe_program = {};
+#include "shot_recipes.hpp"
+ShotRecipes s_recipes;
 coffee_profile_program_t s_storage_recipe_program = {};
-float s_selected_profile_yield_g = 0.0f;
-float s_live_profile_yield_g = 0.0f;
-float s_request_profile_yield_g = 0.0f;
 coffee_brew_pump_decision_status_t s_profile_decision = {};
 uint64_t s_stage_shot_start_us = 0;
 uint32_t s_stage_start_ms[COFFEE_RECIPE_PROFILE_STAGES] = {};
 uint8_t s_stage_entries = 0;
 uint64_t s_display_stop_start_us = 0;
 char s_display_stop_reason[COFFEE_SHOT_STOP_REASON_BYTES] = {};
-char s_native_request_shot_id[COFFEE_SHOT_ID_BYTES] = {};
-bool s_native_request_recipe_valid = false;
-uint64_t s_native_request_us = 0;
-coffee_brew_request_snapshot_t s_native_request_snapshot = {};
 struct TelemetryBrewLifecycleInput {
     uint8_t kind;
     uint8_t terminal_status;
@@ -2088,7 +2077,6 @@ struct TelemetryInput {
     } value;
 };
 QueueHandle_t s_telemetry_queue = nullptr;
-bool s_live_recipe_valid = false;
 coffee_temperature_learning_runtime_status_t s_temperature_learning_status = {};
 uint32_t s_temperature_learning_reset_epoch = 1U;
 char s_runtime_id[64] = "runtime-carry";
@@ -2421,13 +2409,13 @@ static bool stale_brew_owner_observation_fence_case() {
     if (!coffee_pump_strength_flow_configure(
             &s_pump_strength, true, 0U, s_pump_strength.flow_revision))
         return false;
-    memset(&s_selected_recipe, 0, sizeof(s_selected_recipe));
-    snprintf(s_selected_recipe.id, sizeof(s_selected_recipe.id), "fence-recipe");
-    s_selected_recipe.revision = 1U;
-    s_selected_recipe.pump_strength_percent = 75U;
-    s_selected_recipe.target_output_g = 36.0f;
-    s_selected_recipe.target_time_s = 30.0f;
-    publish_selected_recipe(s_selected_recipe, s_selected_recipe_program);
+    memset(&s_recipes.selected.recipe, 0, sizeof(s_recipes.selected.recipe));
+    snprintf(s_recipes.selected.recipe.id, sizeof(s_recipes.selected.recipe.id), "fence-recipe");
+    s_recipes.selected.recipe.revision = 1U;
+    s_recipes.selected.recipe.pump_strength_percent = 75U;
+    s_recipes.selected.recipe.target_output_g = 36.0f;
+    s_recipes.selected.recipe.target_time_s = 30.0f;
+    publish_selected_recipe(s_recipes.selected.recipe, s_recipes.selected.program);
 
     coffee_brew_runtime_snapshot_t snapshot = {};
     snapshot.input.now_us = 5000000U;
@@ -2795,7 +2783,7 @@ static bool live_summary_publication_case(bool flow_enabled_first,
     s_brew_input = {};
     s_brew_pump_measurements = {};
     s_pump_auto_stop_handoff = {};
-    s_native_request_snapshot = {};
+    s_recipes.request = {};
     s_brew_pump_command_generation = 1U;
     s_control_owner_wake_reasons = 0U;
     s_pump_flow_model_revision = 0U;
@@ -2822,14 +2810,14 @@ static bool live_summary_publication_case(bool flow_enabled_first,
     coffee_pump_strength_worker_available(&s_pump_strength, true, nullptr);
     coffee_pump_flow_learning_state_default(&s_pump_strength.flow_settings,
         &s_pump_flow_learning_state);
-    memset(&s_selected_recipe, 0, sizeof(s_selected_recipe));
-    snprintf(s_selected_recipe.id, sizeof(s_selected_recipe.id), "espresso");
-    snprintf(s_selected_recipe.name, sizeof(s_selected_recipe.name), "Espresso");
-    s_selected_recipe.revision = 2;
-    s_selected_recipe.pump_strength_percent = 72;
-    s_selected_recipe.target_output_g = 36.0f;
-    s_selected_recipe.target_time_s = 30.0f;
-    publish_selected_recipe(s_selected_recipe, s_selected_recipe_program);
+    memset(&s_recipes.selected.recipe, 0, sizeof(s_recipes.selected.recipe));
+    snprintf(s_recipes.selected.recipe.id, sizeof(s_recipes.selected.recipe.id), "espresso");
+    snprintf(s_recipes.selected.recipe.name, sizeof(s_recipes.selected.recipe.name), "Espresso");
+    s_recipes.selected.recipe.revision = 2;
+    s_recipes.selected.recipe.pump_strength_percent = 72;
+    s_recipes.selected.recipe.target_output_g = 36.0f;
+    s_recipes.selected.recipe.target_time_s = 30.0f;
+    publish_selected_recipe(s_recipes.selected.recipe, s_recipes.selected.program);
     coffee_pump_strength_startup_calibration_update(&s_pump_strength,
         COFFEE_PUMP_STARTUP_CALIBRATION_READY, true, 49, true, 0, nullptr);
     if (flow_enabled_first && !coffee_data_plane_pump_flow_configure(
@@ -3267,7 +3255,7 @@ static bool live_summary_publication_case(bool flow_enabled_first,
     }
     publish_shot_live_status(&state);
     const uint8_t expected_end_percent = auto_stop_wait_case ?
-        s_selected_recipe.pump_strength_percent :
+        s_recipes.selected.recipe.pump_strength_percent :
         COFFEE_PUMP_STRENGTH_DEFAULT_PERCENT;
     if (final_pump_status.shot_active || final_pump_status.active_override ||
         final_pump_status.reset_once ||
@@ -3339,14 +3327,14 @@ static bool auto_stop_handoff_publication_case(bool lifecycle_mismatch) {
     s_brew_input = {};
     coffee_pump_strength_init(&s_pump_strength);
     coffee_pump_strength_worker_available(&s_pump_strength, true, nullptr);
-    memset(&s_selected_recipe, 0, sizeof(s_selected_recipe));
-    snprintf(s_selected_recipe.id, sizeof(s_selected_recipe.id), "espresso");
-    snprintf(s_selected_recipe.name, sizeof(s_selected_recipe.name), "Espresso");
-    s_selected_recipe.revision = 2;
-    s_selected_recipe.pump_strength_percent = 72;
-    s_selected_recipe.target_output_g = 36.0f;
-    s_selected_recipe.target_time_s = 30.0f;
-    publish_selected_recipe(s_selected_recipe, s_selected_recipe_program);
+    memset(&s_recipes.selected.recipe, 0, sizeof(s_recipes.selected.recipe));
+    snprintf(s_recipes.selected.recipe.id, sizeof(s_recipes.selected.recipe.id), "espresso");
+    snprintf(s_recipes.selected.recipe.name, sizeof(s_recipes.selected.recipe.name), "Espresso");
+    s_recipes.selected.recipe.revision = 2;
+    s_recipes.selected.recipe.pump_strength_percent = 72;
+    s_recipes.selected.recipe.target_output_g = 36.0f;
+    s_recipes.selected.recipe.target_time_s = 30.0f;
+    publish_selected_recipe(s_recipes.selected.recipe, s_recipes.selected.program);
     coffee_pump_strength_startup_calibration_update(&s_pump_strength,
         COFFEE_PUMP_STARTUP_CALIBRATION_READY, true, 49, true, 0, nullptr);
     if (!coffee_data_plane_pump_flow_configure(
@@ -3391,7 +3379,7 @@ static bool auto_stop_handoff_publication_case(bool lifecycle_mismatch) {
     publish_and_brew_step(&state);
     fprintf(stderr, "auto-step 1 active=%u desired=%u live=%u recipe=%u id=%s\n",
         s_pump_strength.shot_active, s_pump_strength.desired_percent,
-        s_status.shot_live.phase, s_live_recipe_valid,
+        s_status.shot_live.phase, s_recipes.live_valid,
         s_status.shot_live.shot_id);
     if (!s_pump_strength.shot_active || s_pump_strength.active_override ||
         s_pump_strength.desired_percent != 40) return false;
@@ -3567,18 +3555,18 @@ static bool cleaning_auto_stop_cancellation_case() {
     s_pump_strength = {};
     s_pump_auto_stop_handoff = {};
     s_brew_observations = BrewObservationOwner{};
-    s_live_recipe_valid = false;
+    s_recipes.live_valid = false;
     s_cancelled_auto_stop_owner = 0;
     coffee_pump_strength_init(&s_pump_strength);
     coffee_pump_strength_worker_available(&s_pump_strength, true, nullptr);
-    memset(&s_selected_recipe, 0, sizeof(s_selected_recipe));
-    snprintf(s_selected_recipe.id, sizeof(s_selected_recipe.id), "clean-recipe");
-    snprintf(s_selected_recipe.name, sizeof(s_selected_recipe.name), "Cleaning test");
-    s_selected_recipe.revision = 1;
-    s_selected_recipe.pump_strength_percent = 73;
-    s_selected_recipe.target_output_g = 36.0f;
-    s_selected_recipe.target_time_s = 30.0f;
-    publish_selected_recipe(s_selected_recipe, s_selected_recipe_program);
+    memset(&s_recipes.selected.recipe, 0, sizeof(s_recipes.selected.recipe));
+    snprintf(s_recipes.selected.recipe.id, sizeof(s_recipes.selected.recipe.id), "clean-recipe");
+    snprintf(s_recipes.selected.recipe.name, sizeof(s_recipes.selected.recipe.name), "Cleaning test");
+    s_recipes.selected.recipe.revision = 1;
+    s_recipes.selected.recipe.pump_strength_percent = 73;
+    s_recipes.selected.recipe.target_output_g = 36.0f;
+    s_recipes.selected.recipe.target_time_s = 30.0f;
+    publish_selected_recipe(s_recipes.selected.recipe, s_recipes.selected.program);
     coffee_pump_strength_startup_calibration_update(&s_pump_strength,
         COFFEE_PUMP_STARTUP_CALIBRATION_READY, true, 49, true, 0, nullptr);
 
@@ -3636,7 +3624,7 @@ static bool cleaning_auto_stop_cancellation_case() {
         !s_pump_strength.shot_active && !s_pump_strength.active_override &&
         s_pump_strength.desired_percent ==
             COFFEE_PUMP_STRENGTH_DEFAULT_PERCENT &&
-        !s_pump_auto_stop_handoff.pending && !s_live_recipe_valid &&
+        !s_pump_auto_stop_handoff.pending && !s_recipes.live_valid &&
         s_cancelled_auto_stop_owner == 55 && queue.count == 2 &&
         queue.events[1].type == COFFEE_SHOT_EVENT_DISCARD;
 }
@@ -3654,13 +3642,13 @@ static bool flow_handback_publication_case() {
     state.shot_recorder.configure(recorder_emit_event, nullptr,
                                   make_start, &start);
     state.shot_recorder.qualified_cycle(50000, 90.0f, 0.0f, false);
-    memset(&s_live_recipe, 0, sizeof(s_live_recipe));
-    snprintf(s_live_recipe.id, sizeof(s_live_recipe.id), "espresso");
-    s_live_recipe.revision = 3;
-    s_live_recipe.pump_strength_percent = 80;
-    s_live_recipe.target_output_g = 36.0f;
-    s_live_recipe.target_time_s = 30.0f;
-    s_live_recipe_valid = true;
+    memset(&s_recipes.live.recipe, 0, sizeof(s_recipes.live.recipe));
+    snprintf(s_recipes.live.recipe.id, sizeof(s_recipes.live.recipe.id), "espresso");
+    s_recipes.live.recipe.revision = 3;
+    s_recipes.live.recipe.pump_strength_percent = 80;
+    s_recipes.live.recipe.target_output_g = 36.0f;
+    s_recipes.live.recipe.target_time_s = 30.0f;
+    s_recipes.live_valid = true;
     const uint8_t address[6] = {1, 2, 3, 4, 5, 6};
     coffee_shot_scale_event_t selected = {};
     selected.kind = COFFEE_SHOT_SCALE_QUALITY;
@@ -3911,17 +3899,17 @@ static bool native_preinfusion_flow_case() {
         s_pump_flow_model.pressure_mbar[i] = (i + 1U) * 1000U;
     }
     ++s_pump_flow_model_revision;
-    s_selected_recipe = {};
-    strcpy(s_selected_recipe.id, "native-pipeline");
-    s_selected_recipe.revision = 1;
-    s_selected_recipe.pump_strength_percent = 75;
-    s_selected_recipe.target_output_g = 40;
-    s_selected_recipe.target_time_s = 30;
-    s_selected_recipe.preinfusion_enabled = 1;
-    s_selected_recipe.preinfusion_start_percent = 60;
-    s_selected_recipe.preinfusion_target_pressure_mbar = 4000;
-    s_selected_recipe.bloom_duration_s = 6;
-    publish_selected_recipe(s_selected_recipe, s_selected_recipe_program);
+    s_recipes.selected.recipe = {};
+    strcpy(s_recipes.selected.recipe.id, "native-pipeline");
+    s_recipes.selected.recipe.revision = 1;
+    s_recipes.selected.recipe.pump_strength_percent = 75;
+    s_recipes.selected.recipe.target_output_g = 40;
+    s_recipes.selected.recipe.target_time_s = 30;
+    s_recipes.selected.recipe.preinfusion_enabled = 1;
+    s_recipes.selected.recipe.preinfusion_start_percent = 60;
+    s_recipes.selected.recipe.preinfusion_target_pressure_mbar = 4000;
+    s_recipes.selected.recipe.bloom_duration_s = 6;
+    publish_selected_recipe(s_recipes.selected.recipe, s_recipes.selected.program);
     assert(coffee_data_plane_pump_flow_configure(true, 0,
         s_pump_strength.flow_revision));
     s_control_core = {};
@@ -3968,11 +3956,11 @@ static bool native_preinfusion_flow_case() {
     uint32_t sequence = 0;
     for (uint64_t at = 200000; at < 1000000; at += 100000)
         live_scale_sample(&state.shot_recorder, address, ++sequence, at, 0);
-    s_native_request_recipe = s_selected_recipe;
-    s_native_request_recipe_valid = true;
-    strcpy(s_native_request_shot_id, "native-pipeline-shot");
-    s_native_request_us = 800000;
-    state.shot_recorder.native_request(800000, s_native_request_shot_id);
+    s_recipes.requested.recipe = s_recipes.selected.recipe;
+    s_recipes.recording_pending = true;
+    strcpy(s_recipes.request.shot_id, "native-pipeline-shot");
+    s_recipes.request.requested_us = 800000;
+    state.shot_recorder.native_request(800000, s_recipes.request.shot_id);
     state.shot_recorder.native_admission(900000);
     s_pressure_status = {};
     s_pressure_status.sample_valid = s_pressure_status.sample_fresh =
@@ -4056,7 +4044,7 @@ static bool native_preinfusion_flow_case() {
     g_capture_timer_events = false;
     s_control_core_enabled = false;
     s_control_path_owner_id = 0;
-    s_native_request_recipe_valid = false;
+    s_recipes.recording_pending = false;
     return true;
 }
 static bool preinfusion_dataplane_control_composition_case(
@@ -4081,18 +4069,18 @@ static bool preinfusion_dataplane_control_composition_case(
     s_pressure_status.sample_fresh = 1;
     s_pressure_status.has_filtered_pressure = 1;
     s_pressure_status.filtered_pressure_millibar = 2500;
-    memset(&s_selected_recipe, 0, sizeof(s_selected_recipe));
-    snprintf(s_selected_recipe.id, sizeof(s_selected_recipe.id), "bloom-e2e");
-    snprintf(s_selected_recipe.name, sizeof(s_selected_recipe.name), "Bloom E2E");
-    s_selected_recipe.revision = 1;
-    s_selected_recipe.pump_strength_percent = 75;
-    s_selected_recipe.target_output_g = 36.0f;
-    s_selected_recipe.target_time_s = 28.0f;
-    s_selected_recipe.preinfusion_enabled = 1;
-    s_selected_recipe.preinfusion_start_percent = 26;
-    s_selected_recipe.preinfusion_target_pressure_mbar = 3000;
-    s_selected_recipe.bloom_duration_s = 0.5f;
-    publish_selected_recipe(s_selected_recipe, s_selected_recipe_program);
+    memset(&s_recipes.selected.recipe, 0, sizeof(s_recipes.selected.recipe));
+    snprintf(s_recipes.selected.recipe.id, sizeof(s_recipes.selected.recipe.id), "bloom-e2e");
+    snprintf(s_recipes.selected.recipe.name, sizeof(s_recipes.selected.recipe.name), "Bloom E2E");
+    s_recipes.selected.recipe.revision = 1;
+    s_recipes.selected.recipe.pump_strength_percent = 75;
+    s_recipes.selected.recipe.target_output_g = 36.0f;
+    s_recipes.selected.recipe.target_time_s = 28.0f;
+    s_recipes.selected.recipe.preinfusion_enabled = 1;
+    s_recipes.selected.recipe.preinfusion_start_percent = 26;
+    s_recipes.selected.recipe.preinfusion_target_pressure_mbar = 3000;
+    s_recipes.selected.recipe.bloom_duration_s = 0.5f;
+    publish_selected_recipe(s_recipes.selected.recipe, s_recipes.selected.program);
     if (guard_only) s_pump_strength.flow_settings.max_pressure_mbar = 2000;
     if (!coffee_data_plane_pump_flow_configure(true, 1000,
             s_pump_strength.flow_revision)) return false;
@@ -4349,19 +4337,19 @@ static bool preinfusion_dataplane_control_composition_case(
     s_pressure_status.sample_fresh = 0;
     s_pressure_status.has_filtered_pressure = 1;
     s_pressure_status.filtered_pressure_millibar = 2500;
-    memset(&s_selected_recipe, 0, sizeof(s_selected_recipe));
-    snprintf(s_selected_recipe.id, sizeof(s_selected_recipe.id), "bloom-failure");
-    snprintf(s_selected_recipe.name, sizeof(s_selected_recipe.name),
+    memset(&s_recipes.selected.recipe, 0, sizeof(s_recipes.selected.recipe));
+    snprintf(s_recipes.selected.recipe.id, sizeof(s_recipes.selected.recipe.id), "bloom-failure");
+    snprintf(s_recipes.selected.recipe.name, sizeof(s_recipes.selected.recipe.name),
              "Bloom failure");
-    s_selected_recipe.revision = 1;
-    s_selected_recipe.pump_strength_percent = 75;
-    s_selected_recipe.target_output_g = 36.0f;
-    s_selected_recipe.target_time_s = 28.0f;
-    s_selected_recipe.preinfusion_enabled = 1;
-    s_selected_recipe.preinfusion_start_percent = 26;
-    s_selected_recipe.preinfusion_target_pressure_mbar = 3000;
-    s_selected_recipe.bloom_duration_s = 0.5f;
-    publish_selected_recipe(s_selected_recipe, s_selected_recipe_program);
+    s_recipes.selected.recipe.revision = 1;
+    s_recipes.selected.recipe.pump_strength_percent = 75;
+    s_recipes.selected.recipe.target_output_g = 36.0f;
+    s_recipes.selected.recipe.target_time_s = 28.0f;
+    s_recipes.selected.recipe.preinfusion_enabled = 1;
+    s_recipes.selected.recipe.preinfusion_start_percent = 26;
+    s_recipes.selected.recipe.preinfusion_target_pressure_mbar = 3000;
+    s_recipes.selected.recipe.bloom_duration_s = 0.5f;
+    publish_selected_recipe(s_recipes.selected.recipe, s_recipes.selected.program);
     TelemetryState failure_state = {};
     failure_state.shot_recorder.configure(recorder_emit_event, nullptr,
         recorder_make_start, nullptr);
@@ -4452,14 +4440,14 @@ static bool idle_manual_handoff_case() {
 
     coffee_pump_strength_init(&s_pump_strength);
     coffee_pump_strength_worker_available(&s_pump_strength, true, nullptr);
-    memset(&s_selected_recipe, 0, sizeof(s_selected_recipe));
-    snprintf(s_selected_recipe.id, sizeof(s_selected_recipe.id), "espresso");
-    snprintf(s_selected_recipe.name, sizeof(s_selected_recipe.name), "Espresso");
-    s_selected_recipe.revision = 1;
-    s_selected_recipe.pump_strength_percent = 75;
-    s_selected_recipe.target_output_g = 40.0f;
-    s_selected_recipe.target_time_s = 30.0f;
-    publish_selected_recipe(s_selected_recipe, s_selected_recipe_program);
+    memset(&s_recipes.selected.recipe, 0, sizeof(s_recipes.selected.recipe));
+    snprintf(s_recipes.selected.recipe.id, sizeof(s_recipes.selected.recipe.id), "espresso");
+    snprintf(s_recipes.selected.recipe.name, sizeof(s_recipes.selected.recipe.name), "Espresso");
+    s_recipes.selected.recipe.revision = 1;
+    s_recipes.selected.recipe.pump_strength_percent = 75;
+    s_recipes.selected.recipe.target_output_g = 40.0f;
+    s_recipes.selected.recipe.target_time_s = 30.0f;
+    publish_selected_recipe(s_recipes.selected.recipe, s_recipes.selected.program);
     coffee_pump_strength_startup_calibration_update(&s_pump_strength,
         COFFEE_PUMP_STARTUP_CALIBRATION_READY, true, 49, true, 0, nullptr);
     if (!coffee_data_plane_pump_flow_configure(true, 0,

@@ -11,6 +11,7 @@
 #include "ota_display.h"
 #include "shot_recorder.h"
 #include "sensor_ingress.hpp"
+#include "shot_recipes.hpp"
 #include "shot_sounds.h"
 #include "shot_json.h"
 #include "resource_history.h"
@@ -214,6 +215,12 @@ struct TelemetryBrewLifecycleInput {
         coffee_profile_trace_entry_t pump_on;
         char stop_reason[COFFEE_SHOT_STOP_REASON_BYTES];
     };
+
+    bool same_terminal(const TelemetryBrewLifecycleInput &other) const {
+        return kind == other.kind && at_us == other.at_us &&
+            terminal_status == other.terminal_status &&
+            thermal_close_reason == other.thermal_close_reason;
+    }
 };
 
 struct TelemetryInput {
@@ -281,25 +288,14 @@ bool s_temperature_learning_reset_unresolved = false;
 char s_temperature_learning_error[COFFEE_SHOT_ERROR_BYTES] = {};
 uint32_t s_temperature_learning_reset_epoch = 1;
 char s_stop_learning_error[COFFEE_SHOT_ERROR_BYTES] = {};
-coffee_shot_recipe_t s_selected_recipe = {};
-coffee_shot_recipe_t s_live_recipe = {};
-coffee_shot_recipe_t s_native_request_recipe = {};
-coffee_profile_program_t s_selected_recipe_program = {};
-coffee_profile_program_t s_live_recipe_program = {};
-coffee_profile_program_t s_native_request_recipe_program = {};
+ShotRecipes s_recipes;
 coffee_profile_program_t s_storage_recipe_program = {};
-float s_selected_profile_yield_g = 0.0f;
-float s_request_profile_yield_g = 0.0f;
-float s_live_profile_yield_g = 0.0f;
 coffee_brew_pump_decision_status_t s_profile_decision = {};
 uint64_t s_stage_shot_start_us = 0;
 uint32_t s_stage_start_ms[COFFEE_RECIPE_PROFILE_STAGES] = {};
 uint8_t s_stage_entries = 0;
 uint64_t s_display_stop_start_us = 0;
 char s_display_stop_reason[COFFEE_SHOT_STOP_REASON_BYTES] = {};
-char s_native_request_shot_id[COFFEE_SHOT_ID_BYTES] = {};
-uint64_t s_native_admission_us = 0;
-coffee_brew_request_snapshot_t s_native_request_snapshot = {};
 TelemetryBrewLifecycleInput s_pending_brew_terminal = {};
 uint8_t s_pending_brew_terminal_state = kPendingBrewTerminalEmpty;
 coffee_pump_strength_state_t s_pump_strength = {};
@@ -321,9 +317,6 @@ coffee_pump_link_status_t s_pump_link_status = {};
 coffee_pressure_status_t s_pressure_status = {};
 bool s_pump_startup_telemetry_safe = false;
 bool s_pump_strength_initialized = false;
-bool s_live_recipe_valid = false;
-bool s_native_request_recipe_valid = false;
-uint64_t s_native_request_us = 0;
 bool s_shot_store_ready = false;
 uint64_t s_shot_store_retry_at_us = 0;
 uint32_t s_shot_event_queue_high_water = 0;
@@ -798,22 +791,10 @@ extern "C" bool coffee_data_plane_start(void) {
     s_snapshot.steam_mode = false;
     s_snapshot.steam_mode_known = true;
     s_snapshot.steam_mode_source = COFFEE_STEAM_MODE_SOURCE_ASSUMED_BREW;
-    memset(&s_selected_recipe, 0, sizeof(s_selected_recipe));
-    s_selected_recipe_program.version = 0;
-    s_live_recipe_program.version = 0;
-    s_native_request_recipe_program.version = 0;
-    memset(&s_live_recipe, 0, sizeof(s_live_recipe));
-    s_live_recipe_valid = false;
-    coffee_text_copy(s_selected_recipe.id, sizeof(s_selected_recipe.id), "unspecified");
-    coffee_text_copy(s_selected_recipe.name, sizeof(s_selected_recipe.name),
-        "Unspecified");
-    s_selected_recipe.revision = 1;
-    s_selected_recipe.pump_strength_percent =
-        COFFEE_PUMP_STRENGTH_DEFAULT_PERCENT;
-    s_selected_recipe.is_unspecified = 1;
+    s_recipes.selected.unspecified();
     (void)coffee_pump_strength_select_recipe(&s_pump_strength,
-        s_selected_recipe.id, s_selected_recipe.revision,
-        s_selected_recipe.pump_strength_percent);
+        s_recipes.selected.recipe.id, s_recipes.selected.recipe.revision,
+        s_recipes.selected.recipe.pump_strength_percent);
     s_status.shot_store_state = 0;
     coffee_text_copy(s_status.shot_store_error, sizeof(s_status.shot_store_error),
         "starting");

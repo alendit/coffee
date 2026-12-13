@@ -24,7 +24,7 @@ extern "C" bool coffee_data_plane_selected_recipe(
     coffee_shot_recipe_t *recipe) {
     if (recipe == nullptr) return false;
     portENTER_CRITICAL(&s_lock);
-    *recipe = s_selected_recipe;
+    *recipe = s_recipes.selected.recipe;
     portEXIT_CRITICAL(&s_lock);
     return recipe->id[0] != '\0';
 }
@@ -358,9 +358,9 @@ extern "C" bool coffee_data_plane_live_recipe(
     coffee_shot_recipe_t *recipe) {
     if (recipe == nullptr) return false;
     portENTER_CRITICAL(&s_lock);
-    const bool available = s_live_recipe_valid &&
+    const bool available = s_recipes.live_valid &&
         !s_brew_observations.shot_idle_locked(s_status);
-    if (available) *recipe = s_live_recipe;
+    if (available) *recipe = s_recipes.live.recipe;
     portEXIT_CRITICAL(&s_lock);
     return available;
 }
