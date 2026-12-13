@@ -57,7 +57,8 @@ FUNCTION_MATCHERS = {
     "initialize_storage_part": lambda name: _is_initialize_storage_part_symbol(name),
     "load_usb_ota_poc_state_and_diagnostics": lambda name:
         name.endswith("load_usb_ota_poc_state_and_diagnostics()"),
-    "initialize_shot_store": lambda name: "initialize_shot_store" in name,
+    "initialize_shot_store": lambda name:
+        "initialize_shot_store" in name and "::{lambda" not in name,
     "process_ota_command": lambda name: "process_ota_command" in name,
     "process_usb_ota_poc_receive_begin": lambda name:
         "process_usb_ota_poc_receive_begin" in name,
@@ -106,6 +107,8 @@ FUNCTION_MATCHERS = {
     "process_shot_loss_snapshot": lambda name:
         "process_shot_loss_snapshot(" in name,
     "process_shot_request": lambda name: "process_shot_request(" in name,
+    "read_selection": lambda name: name == "ShotStorage::read_selection()",
+    "coffee_shot_store_selected_recipe": lambda name: name == "coffee_shot_store_selected_recipe",
     "storage_task_capture_batch": lambda name: name.endswith(
         "storage_task_capture_batch(bool)"),
     "storage_task_shot_batch": lambda name: "storage_task_shot_batch(" in name,
@@ -294,6 +297,8 @@ COMPILED_FRAME_BUDGETS = {
     "process_shot_loss_latch": 1664,
     "process_shot_loss_snapshot": 896,
     "process_shot_request": 512,
+    "read_selection": 64,
+    "coffee_shot_store_selected_recipe": 128,
     "coffee_shot_store_apply_event": 1024,
     "admission_finalize": 512,
     "apply_late_pressure_event": 512,
@@ -447,7 +452,11 @@ CALL_EDGES = (
     ("process_shot_request", "coffee_shot_store_recipe_detail"),
     ("process_shot_request", "coffee_shot_store_recipe_library"),
     ("process_shot_request", "coffee_shot_store_recipe_profile_text"),
-    ("process_shot_request", "coffee_shot_store_recipe_program"),
+    ("process_shot_request", "read_selection"),
+    ("initialize_shot_store", "read_selection"),
+    ("read_selection", "coffee_shot_store_selected_recipe"),
+    ("read_selection", "coffee_shot_store_recipe_program"),
+    ("coffee_shot_store_selected_recipe", "sqlite3_step"),
     ("coffee_shot_store_recipe_select_program", "recipe_select_program_body"),
     ("recipe_select_program_body", "coffee_shot_store_recipe_program"),
     ("coffee_shot_store_recipe_create", "insert_recipe_revision"),
@@ -1082,6 +1091,8 @@ def _shot_query_store_frame(frame_sizes):
 
 def _recipe_revision_store_frame(frames):
     return _max_compiled_path_depth(frames, (
+        ("read_selection", "coffee_shot_store_selected_recipe"),
+        ("read_selection", "coffee_shot_store_recipe_program"),
         ("coffee_shot_store_recipe_create", "insert_recipe_revision"),
         ("coffee_shot_store_recipe_revise", "insert_recipe_revision"),
         ("coffee_shot_store_recipe_select_program", "recipe_select_program_body",

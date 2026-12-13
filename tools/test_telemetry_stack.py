@@ -268,20 +268,19 @@ class TelemetryStackPathTests(unittest.TestCase):
             failures)
 
     def test_source_guard_rejects_printf_in_callback_and_error_copy(self):
+        def inject_printf(source, signature):
+            body = source.index("{", source.index(signature)) + 1
+            return source[:body] + '\n    printf("unexpected");' + source[body:]
+
         data = read_data_plane_source("storage", "telemetry", "brew")
         state = PUMP_STRENGTH_STATE.read_text(encoding="utf-8")
-        broken_callback = data.replace(
-            "memcpy(start->runtime_id, s_runtime_id, runtime_id_length);",
-            'snprintf(start->runtime_id, sizeof(start->runtime_id), "%s", s_runtime_id);',
-            1)
+        broken_callback = inject_printf(data, "bool recorder_make_start(")
         failures = _source_failures(
             broken_callback, read_native_source(SHOT_RECORDER), state)
         self.assertIn(
             "recorder_make_start must not call printf-family functions", failures)
 
-        broken_error = state.replace(
-            "memcpy(state->error, error, length);",
-            'snprintf(state->error, sizeof(state->error), "%s", error);', 1)
+        broken_error = inject_printf(state, "void coffee_pump_strength_set_error(")
         failures = _source_failures(
             data, read_native_source(SHOT_RECORDER), broken_error)
         self.assertIn(

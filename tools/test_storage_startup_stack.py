@@ -622,7 +622,9 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
             "42025474 000001fd t (anonymous namespace)::initialize_storage(bool)\n"
             "42025318 00000121 t _ZN12_GLOBAL__N_118initialize_storageEb$part$0\n"
             "42025200 00000140 t (anonymous namespace)::load_usb_ota_poc_state_and_diagnostics()\n"
-            "4202513c 000001c2 t _ZN12_GLOBAL__N_121initialize_shot_storeEb$isra$0\n")
+            "4202513c 000001c2 t _ZN12_GLOBAL__N_121initialize_shot_storeER11ShotStorageb$isra$0\n"
+            "42024f30 00000040 t (anonymous namespace)::initialize_shot_store(ShotStorage&, bool)"
+            "::{lambda(char const*)#1}::operator()(char const*) const\n")
         self.assertEqual(_select_symbol(symbols, "initialize_storage")[0],
                          0x42025474)
         part = _select_optional_symbol(symbols,
