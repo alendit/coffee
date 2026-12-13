@@ -360,6 +360,11 @@ static const coffee_scale_gatt_ops_t gatt_ops = {
 
 /* Caller holds owner_mux; keep the last link's discovered handles out of the
  * next connection's status snapshot. */
+static void reset_bookoo_gatt(void) {
+    coffee_scale_gatt_init(&gatt, BOOKOO_SERVICE_UUID.value, BOOKOO_NOTIFY_UUID.value,
+                           BOOKOO_COMMAND_UUID.value, BOOKOO_CCCD_UUID.value);
+}
+
 #include "coffee_ble_event_setup.inc.h"
 
 #include "coffee_ble_scale_ingress.inc.h"

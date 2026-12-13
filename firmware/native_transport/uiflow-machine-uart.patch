@@ -116,7 +116,7 @@
  }
  
  void machine_uart_deinit_all(void) {
-+    // Stop native workers before MicroPython tears down their UART drivers.
++    // Revoke the VM session. The reserved machine UARTs keep forwarding.
 +    coffee_uart_native_soft_reset_cleanup();
      for (int i = 0; i < UART_NUM_MAX; i++) {
          machine_uart_obj_t *uart = MP_STATE_PORT(machine_uart_objs)[i];

@@ -33,12 +33,16 @@ module="$up/uiflow/m5stack/cmodules/coffee_uart"
 libraries="$up/uiflow/m5stack/components/M5Unified"
 mkdir -p "$module" "$libraries" "$port/components" "$port/boards/COFFEE_CORES3"
 for name in berkeley-db-1.xx micropython-lib tinyusb; do
-    git -C "$ui/micropython/lib/$name" archive HEAD | tar -xf - -C "$mp/lib/$name"
+    revision=$(git -C "$ui/micropython" rev-parse "HEAD:lib/$name")
+    git -C "$ui/micropython/lib/$name" archive "$revision" | tar -xf - -C "$mp/lib/$name"
 done
 for name in M5GFX M5Unified LGFX_Fonts; do
     mkdir -p "$libraries/$name"
-    git -C "$board/components/M5Unified/$name" archive HEAD | tar -xf - -C "$libraries/$name"
+    revision=$(git -C "$ui" rev-parse "HEAD:m5stack/components/M5Unified/$name")
+    git -C "$board/components/M5Unified/$name" archive "$revision" | tar -xf - -C "$libraries/$name"
 done
+cp "$native/cores3_port_power_safety.hpp" "$libraries/M5Unified/src/utility/"
+git -C "$libraries/M5Unified" apply "$native/m5unified-core-s3-porta-power.patch"
 for name in M5GFX M5Unified; do ln -s "$libraries/$name" "$port/components/$name"; done
 for name in espressif__mdns espressif__tinyusb; do
     ln -s "$board/managed_components/$name" "$port/components/$name"

@@ -508,7 +508,7 @@ static void process_connection(const callback_event_t *event) {
         set_runtime_error(COFFEE_SCALE_STAGE_CONNECT_EVENT, event->status);
         return;
     }
-    coffee_scale_gatt_init(&gatt, 0x0FFE, 0xFF11, 0xFF12, 0x2902);
+    reset_bookoo_gatt();
     uint32_t generation = event->connection_generation;
     if (!lifecycle_transition(COFFEE_SCALE_DISCOVERING,
                               COFFEE_SCALE_STAGE_MTU_EXCHANGE)) return;
