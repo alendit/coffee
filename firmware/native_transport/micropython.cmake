@@ -451,6 +451,9 @@ target_compile_options(usermod_coffee_uart INTERFACE
     -Os
 )
 target_compile_options(usermod INTERFACE
+    # Keep frame metadata in the ELF for the release stack checks. The
+    # upstream port also builds these objects directly on the final target.
+    -g
     -ffunction-sections
     -fdata-sections
     -mtext-section-literals
