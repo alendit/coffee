@@ -1,3 +1,17 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -14,9 +14,2 @@
+-# ESP-IDF uses the directory name as the component name (case sensitive).
+-# Use "M5GFX" when a sibling components/M5GFX checkout exists, otherwise "m5gfx"
+-# (managed_components/m5stack__m5gfx is registered as the lower-case "m5gfx").
+-get_filename_component(_m5u_parent "${CMAKE_CURRENT_LIST_DIR}" DIRECTORY)
+-if(EXISTS "${_m5u_parent}/M5GFX/CMakeLists.txt")
+-    set(_m5gfx_name M5GFX)
+-else()
+-    set(_m5gfx_name m5gfx)
+-endif()
++# The filesystem may ignore case, while ESP-IDF registers the exact directory name.
++set(_m5gfx_name m5gfx)
 --- a/src/utility/Power_Class.cpp
 +++ b/src/utility/Power_Class.cpp
 @@ -3,12 +3,15 @@

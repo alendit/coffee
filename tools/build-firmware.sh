@@ -92,7 +92,7 @@ mp_patches=(
 # A reused CMake cache also contains resolved board defaults. Rebuild from
 # scratch when either the patch series or board configuration changes.
 patch_files=("$board/main.patch" "$board/sdkconfig.board" "$board/mpconfigboard.cmake"
-             "$native/m5unified-core-s3-porta-power.patch")
+             "$native/m5unified-cores3.patch")
 for name in "${idf_patches[@]}" "${mp_patches[@]}"; do patch_files+=("$native/$name.patch"); done
 sdk_inputs=$(git hash-object "${patch_files[@]}")
 if [ "$reuse" = 1 ]; then
@@ -102,12 +102,12 @@ if [ "$reuse" = 1 ]; then
     fi
     git -C "$mp" apply --reverse --check --unidiff-zero "$board/main.patch"
     git -C "$IDF_PATH" apply --reverse --check "$native/coffee-panic-callers.patch"
-    git -C "$m5" apply --reverse --check "$native/m5unified-core-s3-porta-power.patch"
+    git -C "$m5" apply --unidiff-zero --reverse --check "$native/m5unified-cores3.patch"
 else
     for name in "${idf_patches[@]}"; do git -C "$IDF_PATH" apply --unidiff-zero "$native/$name.patch"; done
     for name in "${mp_patches[@]}"; do git -C "$mp" apply --unidiff-zero "$native/$name.patch"; done
     git -C "$mp" apply --unidiff-zero "$board/main.patch"
-    git -C "$m5" apply "$native/m5unified-core-s3-porta-power.patch"
+    git -C "$m5" apply --unidiff-zero "$native/m5unified-cores3.patch"
     "$IDF_PATH/install.sh" esp32s3
     printf '%s\n' "$sdk_inputs" > "$workspace/sdk-inputs"
 fi
