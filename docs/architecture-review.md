@@ -78,31 +78,22 @@ turnover costs a cycle. The host interleaving establishes that the paths exist.
 
 ## MicroPython as a policy engine
 
-The CoreS3 already enters through native ESP-IDF/UIFlow code, which creates the
-VM task and runs frozen Python. Python reads the hardware profile, composes
-the services, starts the data plane and supervises when UART forwarding starts.
-Once running, native workers forward UART traffic and execute brew control.
-VM soft reset currently calls native cleanup that stops forwarding and revokes
-brew control. That coupling is a design choice visible in code.
-[Pinned runtime](../firmware/runtime.json) · [Boot patch](../firmware/native_transport/uiflow-ota-main.patch) ·
-[Python startup](../firmware/main.py) · [Reset hook](../firmware/native_transport/uiflow-machine-uart.patch) ·
-[Cleanup](../firmware/native_transport/coffee_uart_system_api.inc.h)
+The [board entry](../firmware/native_transport/uiflow-ota-main.patch) now
+starts a single native UART supervisor before initializing the VM.
+Python attaches to the running pair using the hardware file digest and a
+runtime ID. [Soft reset](../firmware/native_transport/coffee_machine_session.inc.h)
+revokes control while retaining forwarding and partial frames. The native
+data plane starts on the first attachment. See the [startup and reset
+contract](architecture.md#native-machine-and-control-runtime).
 
 ```mermaid
 flowchart TD
-    subgraph Today["Current startup"]
-        direction TB
-        IDF["UIFlow native entry"] --> VM["MicroPython VM"]
-        VM --> Main["Python application and profile"]
-        Main -->|starts| Wire["Native forwarding"]
-    end
-    subgraph Option["Native-host option"]
-        direction TB
-        Host["Native application host"] --> Profile["Read hardware profile"]
-        Profile -->|starts| Proxy["Native forwarding"]
-        Host --> Scripting["Single MicroPython VM"]
-        Scripting -->|attaches to running owner| Proxy
-    end
+    IDF["ESP-IDF board entry"] --> Profile["Read hardware profile"]
+    Profile -->|valid| Wire["Native UART supervisor"]
+    IDF --> VM["Single MicroPython VM"]
+    VM -->|attach| Client["Application session"]
+    Client -->|commands and observations| Wire
+    VM -->|soft reset| Close["Revoke session and disarm brew control"]
 ```
 
 **Proposed division of work.** A trusted Python function can express a recipe
@@ -135,7 +126,7 @@ flowchart TD
 | --- | --- |
 | **Python returns a plan, native executes it.** | **Adopt for recipe policy.** Existing Python compiles staged definitions into a fixed-layout program. C++ interprets stage transitions and feedback against live observations. Try a trusted policy function that composes existing stages differently according to the recipe. That should require only a script edit. A genuinely new feedback algorithm or sensor still needs a native primitive. The brew PID is compiled into the firmware. [Compiler](../firmware/recipe_profiles.py) · [Stage executor](../firmware/native_transport/brew_profile.hpp) · [Native PID](native-brew-algorithms.md) |
 | **Python returns a new action each control tick.** | **Use for experiments that can tolerate late decisions.** This offers arbitrary feedback logic but makes VM scheduling part of actuator timing. On a historical ready-screen workload a requested 50 ms Python sampler interval had a 271 ms median and a 1,097 ms p99. That measured the application scheduler while the machine waited. A proposed dedicated VM task would need its own active-shot measurements before it could take over the 200 ms brew loop. [Measurement and workload](lease-renewal-20261104.md) |
-| **A native application boots and owns a single MicroPython VM.** | **Defer the boot inversion until independent forwarding is a concrete requirement.** Upstream supports embedding. Coffee already pays for and integrates a VM with the CoreS3 board, networking, frozen modules and workspace. Reuse that port. Moving the entry point alone would leave soft-reset cleanup and runtime identity coupled to the machine. A second VM adds heap and binding work without helping plan execution. [Upstream embedding example](https://github.com/micropython/micropython/blob/master/examples/embedding/README.md) · [Runtime identity handling](../firmware/native_transport/data_plane_identity_api.inc.hpp) |
+| **A native application boots and owns a single MicroPython VM.** | The native supervisor now owns forwarding independently. The [session test](../tools/native_transport/test_machine_session.c) exercises a VM restart within a frame. Verifying physical UART continuity still requires a CoreS3 bench test. |
 
 **What worked on the host.** A small arm64 C++ program embedded the pinned
 MicroPython core, executed Coffee's production `compile_definition()` on a

@@ -4,7 +4,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from tools.native_source import read_native_source
+from tools.native_source import extract_function, read_native_source
 
 ROOT = Path(__file__).resolve().parents[1]
 NATIVE = ROOT / "firmware/native_transport"
@@ -13,15 +13,12 @@ NATIVE = ROOT / "firmware/native_transport"
 class UartCaptureTests(unittest.TestCase):
     def test_native_admission_persistence_and_telemetry(self):
         source = read_native_source((NATIVE / "coffee_uart.c"))
-        sections = []
-        for first, last in (
-            ("// Only raw diagnostic log admission is optional.",
-             "\nbool coffee_uart_storage_pop("),
-            ("static bool ensure_storage_record_ring(void) {",
-             "\nstatic MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(coffee_uart_uart_capture_settings_obj,"),
-        ):
-            start = source.index(first)
-            sections.append(source[start:source.index(last, start)])
+        start = source.index("// Only raw diagnostic log admission is optional.")
+        sections = [
+            source[start:source.index("\nbool coffee_uart_storage_pop(", start)],
+            extract_function(source, "static bool ensure_storage_record_ring(void) {"),
+            extract_function(source, "static mp_obj_t coffee_uart_uart_capture_settings("),
+        ]
         with tempfile.TemporaryDirectory(prefix="coffee-uart-capture-") as tmp:
             path = Path(tmp)
             (path / "uart_capture_bridge.inc").write_text("\n".join(sections))

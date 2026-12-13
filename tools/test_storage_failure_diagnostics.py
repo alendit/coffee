@@ -284,7 +284,6 @@ int main() {
             encoding="utf-8")
         config_routes = (ROOT / "firmware" / "connection_routes_config.py").read_text(
             encoding="utf-8")
-        main = (ROOT / "firmware" / "main.py").read_text(encoding="utf-8")
         transport = (ROOT / "firmware" / "native_transport_profile.py").read_text(
             encoding="utf-8")
         connection_state = (ROOT / "firmware" / "connection_state.py").read_text(
@@ -323,7 +322,6 @@ int main() {
         self.assertIn("storage_failure_diagnostics", health_route)
         self.assertIn('getattr(native, "storage_failure_diagnostics", None)',
                       health_route)
-        self.assertIn('"storage_failure_diagnostics": staticmethod(getattr(', main)
         self.assertIn('getattr(self._require_driver(),', transport)
         self.assertIn('"storage_failure_diagnostics", None)', transport)
         transport_data_status = extract(transport, "    def data_status(self):",
