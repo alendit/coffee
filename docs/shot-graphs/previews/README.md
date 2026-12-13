@@ -20,9 +20,10 @@ warning. The browser download and the file passed to the intercepted share
 request matched byte for byte for the same view. No file was sent.
 
 The CoreS3 images are host renders using the display code, RGB565 palette
-and bitmap fonts. Standby uses build `20261213114805`. The other views use
-build `20261213105902`. The top right shows the corresponding version and
-simulated connections. The host approximates the display's antialiasing.
+and bitmap fonts. The temperature screens use build `20261213133512`,
+Standby uses `20261213114805` and the shot views use `20261213105902`.
+The top right shows the corresponding version and simulated connections.
+The host approximates the display's antialiasing.
 [History](mcu-history.png), [stage inspection](mcu-selected.png) and
 [details](mcu-details.png) use the recording. The [live](mcu-live.png),
 [portrait](mcu-live-portrait.png) and [result](mcu-result.png) frames simulate
@@ -43,8 +44,9 @@ The [Preheating](../../screenshots/preheating.png),
 [Cooling down](../../screenshots/cooling-down.png) and
 [Steam](../../screenshots/steam.png) images use the production layout,
 native graph code and CoreS3 fonts with simulated temperature and heater
-readings. The portrait examples show [Ready](../../screenshots/ready-portrait.png)
-and [Steam](../../screenshots/steam-portrait.png). These screens and the shot
+readings. The portrait examples show [Preheating](../../screenshots/preheating-portrait.png),
+[Ready](../../screenshots/ready-portrait.png) and
+[Steam](../../screenshots/steam-portrait.png). These screens and the shot
 views use the same chart. With identical readings, the default graphs look
 the same with the overrides enabled or disabled.
 These host renders demonstrate layout. Physical readability, touch and

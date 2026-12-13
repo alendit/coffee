@@ -168,10 +168,15 @@ axes, solid measurements, stepped requests, dashed targets and live end
 markers. The chart takes timestamped readings in their original units.
 
 `ready_graph.h` supplies up to 60 samples on a rolling minute, with the
-newest sample at the right. The dashed line uses the target printed next
-to the reading. The cyan temperature trace has its own scale. The amber
-heater request uses the lower part of the chart, or the full height when
-only heat is enabled. A gap in one channel leaves the other visible.
+newest sample at the right. Temperature and heater request share the full
+chart height. The cyan scale on the left follows the temperature readings
+and the dashed target. The amber scale on the right runs from 0% at the
+bottom to 100% at the top.
+
+With both traces enabled, time labels are 15 seconds apart in landscape
+and 20 seconds apart in portrait. Extraction markers use the same time
+axis as the samples. Hiding a trace frees space on its side of the chart.
+A gap in one trace leaves the other visible and keeps the time axis fixed.
 
 The main temperature uses DejaVu56 and the target uses DejaVu24.
 The target moves below the reading in portrait. Steam has its own timer.

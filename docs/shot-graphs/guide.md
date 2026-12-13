@@ -2,8 +2,8 @@
 
 ## Check the temperature
 
-![Preheating toward 92 C](../screenshots/preheating.png)
-![Ready at 92 C](../screenshots/controller.png)
+![Preheating at 50.5 °C with a 100% heater request](../screenshots/preheating.png)
+![Ready at 91.8 °C with a 6% heater request](../screenshots/controller.png)
 
 The top right shows Wi-Fi, the Bluetooth scale, the pump, the pressure
 sensor and a pair of arrows for the proxy. The upper arrow lights for
@@ -12,10 +12,13 @@ Each dims after a second without a message. The number below the icons is
 the controller's firmware version.
 
 The large number is the current temperature. The chart shows the last minute,
-with the newest reading on the right. Follow the solid cyan line to see the
-temperature approach the dashed target. The amber steps below show the heater
-request on a 0–100% scale. A gap means the controller has no reading for that
-part of the minute.
+with the newest reading on the right. Read the cyan temperature line against
+the left scale and the amber heater steps against the right scale. Both use
+the full height of the chart. The dashed line marks the temperature target.
+A gap means the controller has no reading for that part of the minute.
+
+In the Preheating example, the heater request reaches 100% at the top of
+the chart while the temperature is still rising toward 91.5 °C.
 
 ![Steam at 132.9 C with 19.3 seconds elapsed](../screenshots/steam.png)
 ![Cooling down after steaming](../screenshots/cooling-down.png)
