@@ -62,6 +62,21 @@ are also checked as separate paths. Machine snapshot construction follows therma
 recording in its own non-inlined helper; both thermal emitters reuse one
 recorder-owned event buffer in PSRAM, retaining the queue's copy-on-send behavior.
 
+The first Brew frame formats its UTC timestamp inside the native display
+refresh. The release check follows the linked calls into newlib and charges
+their frames to the 4,096-byte display task. The ESP32-S3 port and interrupt
+reserves leave 3,552 bytes. The pre-redesign image `20261212103124` used 3,536
+bytes on this path and `20261212170300` used 3,888. Moving the canvas and OTA
+snapshot into the display owner's existing PSRAM allocation and expanding the
+graph in place brought the measured path to 2,496 bytes in the first corrected
+ELF. See `stack-checks/check_telemetry_stack.log` for each build's numbers.
+
+The retained panic from `20261212170300` was an invalid read at address
+`0x10` in the I²C interrupt handler. The record identifies the null bus base
+but cannot identify the writer. A passing stack check covers the selected
+call path. Verify the first Brew frame, continued sensor updates and a
+recorded stop on hardware before accepting a corrected release.
+
 To repeat acceptance against an existing bundle without uploading, activating,
 restarting or building, use:
 

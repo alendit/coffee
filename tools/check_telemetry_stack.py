@@ -17,6 +17,7 @@ if __package__:
         _compiled_frame,
         _direct_edges,
         _indirect_call_targets,
+        _local_branch_targets,
         _parse_frames,
         _parse_symbols,
         _reachable_direct_edges,
@@ -30,6 +31,7 @@ else:
         _compiled_frame,
         _direct_edges,
         _indirect_call_targets,
+        _local_branch_targets,
         _parse_frames,
         _parse_symbols,
         _reachable_direct_edges,
@@ -1172,6 +1174,30 @@ def _disassemble(objdump, elf, symbol):
                  "--stop-address=0x%x" % (address + size), str(elf)])
 
 
+def _disassemble_shot_start(objdump, elf, symbol):
+    """Restart at branch destinations swallowed by Xtensa alignment padding.
+
+    A linear decode of the 20261213093525 ELF consumes the first byte of
+    the factory block as part of a dead instruction after the early return.
+    Keep the real entry and all branch checks in the callback witness.
+    """
+    start, size, name = symbol
+    end = start + size
+    code = _disassemble(objdump, elf, symbol)
+    instruction = re.compile(r"^\s*([0-9a-fA-F]+):\s+([0-9a-fA-F]+)\s+")
+    for _ in range(32):
+        lines = [(int(m[1], 16), len(m[2]) // 2, line)
+                 for line in code.splitlines() if (m := instruction.match(line))]
+        missing = _local_branch_targets(code, start, end) - {pc for pc, _, _ in lines}
+        if not missing:
+            return code
+        target = min(missing)
+        prefix = [line for pc, length, line in lines if pc + length <= target]
+        code = "\n".join(prefix) + "\n" + _disassemble(
+            objdump, elf, (target, end - target, name))
+    raise RuntimeError("could not resolve shot-start branch boundaries")
+
+
 def _check_gap_elf(elf, toolchain_dir, fixed_reserve, irq_admission):
     """Check the observed telemetry overflow's stale-shot finalization path.
 
@@ -1311,7 +1337,7 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission):
     make_start_source, make_start_line = _source_marker_location(
         recorder_units, "bool CoffeeShotRecorder::start_shot(",
         "make_start_(start_context_, at_us, &start)")
-    start_shot_disassembly = _disassemble(
+    start_shot_disassembly = _disassemble_shot_start(
         objdump, elf, selected["start_shot"])
     callx_sites = _callx8_instructions(start_shot_disassembly)
     if not callx_sites:
