@@ -42,10 +42,12 @@ int main() {
         for (size_t i = 1; i < count; ++i)
             assert(scanf("%" SCNu64, &times[i]) == 1);
     printf("[");
-    if (timed)
-        coffee_temperature_graph_emit(temperatures, temperature_count, heaters,
-                                      heater_count, target, times, width, height, emit, NULL);
-    else
+    if (timed) {
+        const auto chart = coffee_thermal_chart(width, height,
+            temperature_count || isfinite(target), heater_count != 0, emit, NULL);
+        coffee_temperature_graph_emit(&chart, temperatures, temperature_count,
+                                      heaters, heater_count, target, times);
+    } else
         coffee_ready_graph_emit(temperatures, temperature_count, heaters,
                                 heater_count, target, width, height, emit, NULL);
     printf("]\n");

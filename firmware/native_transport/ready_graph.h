@@ -38,19 +38,24 @@ static inline coffee_chart_point_t coffee_thermal_target(const void *source, siz
 }
 
 static inline coffee_chart_t coffee_thermal_chart(int width, int height,
-        coffee_chart_emit_fn emit, void *context) {
-    const coffee_chart_t chart = {coffee_display_chart_layout(width, height, false),
+        bool temperature, bool heat, coffee_chart_emit_fn emit, void *context) {
+    coffee_display_graph_layout_t area = coffee_display_chart_layout(width, height, false);
+    if (heat) {
+        // Leave space for both scales, or just the first time label at left.
+        area.left = temperature ? 55 : 22;
+        area.width = width - area.left - 55;
+        area.right_axis_x = area.left + area.width + 8;
+    }
+    const coffee_chart_t chart = {area,
         COFFEE_THERMAL_SPAN_MS, COFFEE_THERMAL_SPAN_MS, COFFEE_CHART_ROLLING, emit, context};
     return chart;
 }
 
 static inline void coffee_temperature_graph_emit(
+    const coffee_chart_t *chart,
     const double *temperatures, size_t temperature_count,
     const double *heaters, size_t heater_count, double target,
-    const uint64_t *timestamps, int canvas_width, int canvas_height,
-    coffee_chart_emit_fn emit, void *context) {
-    if (!((canvas_width == 320 && canvas_height == 240) ||
-          (canvas_width == 240 && canvas_height == 320))) return;
+    const uint64_t *timestamps) {
     size_t count = temperature_count > heater_count ? temperature_count : heater_count;
     if (count > 60) count = 60;
     if (!count || !timestamps || !timestamps[count - 1]) timestamps = NULL;
@@ -66,14 +71,13 @@ static inline void coffee_temperature_graph_emit(
         minimum = fmin(minimum, temperatures[i]);
         maximum = fmax(maximum, temperatures[i]);
     }
-    const coffee_chart_t chart = coffee_thermal_chart(canvas_width, canvas_height, emit, context);
     const coffee_thermal_samples_t heater = {heaters, heater_count, timestamps, first, count};
     const coffee_chart_lane_t request = {0, 100, "%",
         {COFFEE_CHART_HEAT, count - first, coffee_thermal_point, &heater}, NULL};
     // The editor can supply arbitrary floats. Leave room for padding and
     // for the integer midpoint and range calculations on the axis.
     if (!isfinite(minimum) || minimum < INT_MIN / 4 || maximum > INT_MAX / 4) {
-        if (heat) coffee_chart_draw(&chart, &request, NULL);
+        if (heat) coffee_chart_draw(chart, NULL, &request);
         return;
     }
     const double padding = fmax(2, (maximum - minimum) / 10);
@@ -83,7 +87,7 @@ static inline void coffee_temperature_graph_emit(
         (int)ceil(maximum + padding), " C",
         {COFFEE_CHART_READING, count - first, coffee_thermal_point, &reading},
         isfinite(target) ? &reference : NULL};
-    coffee_chart_draw(&chart, &temperature, heat ? &request : NULL);
+    coffee_chart_draw(chart, &temperature, heat ? &request : NULL);
 }
 
 static inline void coffee_ready_graph_emit(
@@ -91,7 +95,11 @@ static inline void coffee_ready_graph_emit(
     const double *heaters, size_t heater_count, double target,
     int canvas_width, int canvas_height,
     coffee_chart_emit_fn emit, void *context) {
-    coffee_temperature_graph_emit(temperatures, temperature_count, heaters, heater_count,
-        target, NULL, canvas_width, canvas_height, emit, context);
+    if (!((canvas_width == 320 && canvas_height == 240) ||
+          (canvas_width == 240 && canvas_height == 320))) return;
+    const coffee_chart_t chart = coffee_thermal_chart(canvas_width, canvas_height,
+        temperature_count || isfinite(target), heater_count != 0, emit, context);
+    coffee_temperature_graph_emit(&chart, temperatures, temperature_count,
+        heaters, heater_count, target, NULL);
 }
 #endif

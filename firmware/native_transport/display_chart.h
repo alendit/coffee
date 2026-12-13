@@ -129,21 +129,31 @@ static inline void coffee_chart_trace(const coffee_chart_t *chart,
         last_y = y;
     }
     if (target) return;
-    if (!any) chart->emit(chart->context, COFFEE_CHART_TEXT, chart->layout.left + 8,
-                         top + height / 2 - 5, 0, 0, 0, "Unavailable");
+    // A missing thermal channel must not obscure the other trace or target.
+    if (!any && chart->mode != COFFEE_CHART_ROLLING)
+        chart->emit(chart->context, COFFEE_CHART_TEXT, chart->layout.left + 8,
+                    top + height / 2 - 5, 0, 0, 0, "Unavailable");
     else if (chart->mode != COFFEE_CHART_REVIEW && last_x >= 0)
         chart->emit(chart->context, COFFEE_CHART_DOT, last_x, last_y, 3, 0, color, NULL);
 }
 
+/* A thermal plot can have either axis or both. Draw one grid and keep
+ * the solid reading visible where it crosses a stepped heater request. */
 static inline void coffee_chart_lane(const coffee_chart_t *chart,
-        const coffee_chart_lane_t *lane, int top, int height) {
+        const coffee_chart_lane_t *lane, const coffee_chart_lane_t *heater,
+        int top, int height) {
     const int left = chart->layout.left, right = left + chart->layout.width;
     const int steps = height < 30 ? 1 : height < 50 ? 2 : 4;
-    const int scale_x = left - 6;
+    const bool rolling = chart->mode == COFFEE_CHART_ROLLING;
+    const int grid_bias = chart->layout.right_axis_x ? steps / 2 : 0;
+    const int scale_x = left - (rolling ? 7 : 6);
+    if (rolling && lane)
+        chart->emit(chart->context, COFFEE_CHART_COLOR, 0, 0, 0, 0, kDisplayBlue, NULL);
     char label[24];
     for (int i = 0; i <= steps; ++i) {
-        const int y = top + i * height / steps;
+        const int y = top + (i * height + grid_bias) / steps;
         coffee_chart_line(chart, left, y, right, y, kDisplayGrid);
+        if (!lane) continue;
         if (!i) {
             snprintf(label, sizeof(label), "%d%s", lane->maximum, lane->unit);
             if (chart->emit(chart->context, COFFEE_CHART_MEASURE, 0, 0, 0, 0, 0, label) > scale_x - 3) {
@@ -158,12 +168,20 @@ static inline void coffee_chart_lane(const coffee_chart_t *chart,
         } else continue;
         chart->emit(chart->context, COFFEE_CHART_TEXT_RIGHT, scale_x, y - 6, 0, 0, 0, label);
     }
-    if (lane->target) coffee_chart_trace(chart, lane, lane->target, top, height);
-    coffee_chart_trace(chart, lane, &lane->series, top, height);
+    if (lane && lane->target) coffee_chart_trace(chart, lane, lane->target, top, height);
+    if (heater) {
+        chart->emit(chart->context, COFFEE_CHART_COLOR, 0, 0, 0, 0, kDisplayAmber, NULL);
+        static const char *const labels[] = {"100%", "50%", "0%"};
+        for (int i = 0; i < 3; ++i)
+            chart->emit(chart->context, COFFEE_CHART_TEXT, chart->layout.right_axis_x,
+                        top + i * height / 2 - 6, 0, 0, 0, labels[i]);
+        coffee_chart_trace(chart, heater, &heater->series, top, height);
+    }
+    if (lane) coffee_chart_trace(chart, lane, &lane->series, top, height);
 }
 
-/* Both lanes share the grid, zero and labels. A rolling minute ends at
- * zero; a shot starts at its recorded pump offset within the display span. */
+/* A rolling minute ends at zero. Its heater request shares the temperature
+ * grid. Shot reviews stack pressure and weight on one elapsed time axis. */
 static inline void coffee_chart_draw(const coffee_chart_t *chart,
         const coffee_chart_lane_t *primary, const coffee_chart_lane_t *secondary) {
     const coffee_display_graph_layout_t *area = &chart->layout;
@@ -171,7 +189,10 @@ static inline void coffee_chart_draw(const coffee_chart_t *chart,
     chart->emit(chart->context, COFFEE_CHART_COLOR, 0, 0, 0, 0, kDisplayMuted, NULL);
     const uint32_t span = chart->span_ms;
     if (!span) return;
-    const uint32_t step = ((span - 1) / (area->width > 200 ? 30000 : 20000) + 1) * 5000;
+    // Keep ticks stable across gaps in heater data. The right gutter also
+    // leaves space to center "now" on the newest sample.
+    const uint32_t step = area->right_axis_x ? (area->width > 200 ? 15000 : 20000) :
+        ((span - 1) / (area->width > 200 ? 30000 : 20000) + 1) * 5000;
     int edge = 0;
     for (uint32_t at = chart->zero_ms % step; at <= span; at += step) {
         const int x = coffee_chart_x(chart, at);
@@ -181,16 +202,20 @@ static inline void coffee_chart_draw(const coffee_chart_t *chart,
         else snprintf(label, sizeof(label), "%ds", ((int)at - (int)chart->zero_ms) / 1000);
         const int width = chart->emit(chart->context, COFFEE_CHART_MEASURE, 0, 0, 0, 0, 0, label);
         const int limit = area->left + area->width + 9 - width;
-        const int left = x - width / 2 < limit ? x - width / 2 : limit;
+        int left = x - width / 2;
+        if (!area->right_axis_x && left > limit) left = limit;
         if (left >= edge + 5) {
             chart->emit(chart->context, COFFEE_CHART_TEXT, left, area->time_axis_y, 0, 0, 0, label);
             edge = left + width;
         }
         if (span - at < step) break;
     }
-    const int lower = !secondary ? 0 : chart->mode == COFFEE_CHART_REVIEW ?
-        (area->height - 15) / 2 : area->height / 4;
-    coffee_chart_lane(chart, primary, area->top, secondary ? area->height - lower - 15 : area->height);
-    if (secondary) coffee_chart_lane(chart, secondary, area->top + area->height - lower, lower);
+    if (chart->mode == COFFEE_CHART_REVIEW && secondary) {
+        const int lower = (area->height - 15) / 2;
+        coffee_chart_lane(chart, primary, NULL, area->top, area->height - lower - 15);
+        coffee_chart_lane(chart, secondary, NULL, area->top + area->height - lower, lower);
+    } else {
+        coffee_chart_lane(chart, primary, secondary, area->top, area->height);
+    }
 }
 #endif

@@ -562,8 +562,8 @@ void display_live_graph(M5Canvas &canvas, const coffee_display_frame_t &frame) {
     display_shot_plot(canvas, frame, display_chart_emit);
 }
 
-void display_extraction_windows(M5Canvas &canvas, const DisplayRenderState &state, bool edges) {
-    const auto chart = coffee_thermal_chart(canvas.width(), canvas.height(), display_chart_emit, &canvas);
+void display_extraction_windows(M5Canvas &canvas, const DisplayRenderState &state,
+                                const coffee_chart_t &chart, bool edges) {
     const int top = chart.layout.top, height = chart.layout.height;
     const uint64_t now = state.machine.graph_head_us;
     if (!now) return;
@@ -749,20 +749,23 @@ void display_retained_apply(M5Canvas &canvas, const coffee_display_ui_command_t 
             continue;
         }
         if (command.opcode == COFFEE_DISPLAY_UI_READY_GRAPH || command.opcode == COFFEE_DISPLAY_UI_TEMPERATURE_GRAPH) {
-            const bool windows = command.opcode == COFFEE_DISPLAY_UI_TEMPERATURE_GRAPH && (frame.graph_mask & 1);
+            const bool temperature = frame.graph_mask & 1, heat = frame.graph_mask & 2;
+            const auto chart = coffee_thermal_chart(canvas.width(), canvas.height(),
+                temperature, heat, display_chart_emit, &canvas);
+            const bool windows = command.opcode == COFFEE_DISPLAY_UI_TEMPERATURE_GRAPH && temperature;
             if (windows)
-                display_extraction_windows(canvas, state, false);
+                display_extraction_windows(canvas, state, chart, false);
             for (unsigned j = 0; j < machine.graph_count; ++j) {
-                state.temperatures[j] = frame.graph_mask & 1 && machine.graph_tenths[j] != kNoGraphPoint ?
+                state.temperatures[j] = temperature && machine.graph_tenths[j] != kNoGraphPoint ?
                     machine.graph_tenths[j] / 10.0 : NAN;
-                state.heaters[j] = frame.graph_mask & 2 && machine.heater_graph_percent[j] != kNoGraphPoint ?
+                state.heaters[j] = heat && machine.heater_graph_percent[j] != kNoGraphPoint ?
                     machine.heater_graph_percent[j] : NAN;
             }
-            coffee_temperature_graph_emit(state.temperatures, machine.graph_count, state.heaters,
-                machine.graph_count, frame.graph_mask & 1 ? frame.value[COFFEE_DISPLAY_FIELD_display_target] : NAN,
-                machine.graph_timestamps_us, canvas.width(), canvas.height(), display_chart_emit, &canvas);
+            coffee_temperature_graph_emit(&chart, state.temperatures, machine.graph_count, state.heaters,
+                machine.graph_count, temperature ? frame.value[COFFEE_DISPLAY_FIELD_display_target] : NAN,
+                machine.graph_timestamps_us);
             if (windows)
-                display_extraction_windows(canvas, state, true);
+                display_extraction_windows(canvas, state, chart, true);
             continue;
         }
         const unsigned field = command.binding;

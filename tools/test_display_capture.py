@@ -724,6 +724,7 @@ public:
     std::vector<uint8_t> pixels;
     struct Bar { int x, y, w, h; uint16_t color; };
     std::vector<Bar> bars;
+    std::vector<int> window_edges, readings, requests;
     bool portrait = false;
     explicit M5Canvas(FakeDisplay *) : pixels(COFFEE_DISPLAY_CAPTURE_BYTES) {}
     void setColorDepth(int) {}
@@ -765,7 +766,9 @@ public:
         assert(x >= 0 && x < width() && y >= 0 && y < height());
         pixels[(y * width() + x) * 3] = color != 0;
     }
-    void drawLine(int, int, int, int, uint16_t) {}
+    void drawLine(int x, int, int end_x, int, uint16_t color) {
+        if (x == end_x && color == kDisplayWeight) window_edges.push_back(x);
+    }
     void drawSmoothLine(int, int, int, int, uint16_t) {}
     void drawRect(int, int, int, int, uint16_t) {}
     void fillRect(int x, int y, int w, int h, uint16_t color) {
@@ -776,7 +779,10 @@ public:
         if (x + radius < width() - 82 && y <= 26 && radius == 3 && color == kDisplayAmber)
             ++g_stale_markers;
     }
-    void fillCircle(int, int, int, uint16_t) {}
+    void fillCircle(int x, int, int radius, uint16_t color) {
+        if (radius == 1 && color == kDisplayBlue) readings.push_back(x);
+        if (radius == 1 && color == kDisplayAmber) requests.push_back(x);
+    }
     void drawArc(int, int, int, int, int, int, uint16_t) {}
 };
 
@@ -1091,6 +1097,32 @@ int main() {
         panel.bars.clear();
         display_retained_apply(panel, &summary, 1, nullptr, idle);
         assert(panel.bars.empty());
+
+        // The extra heater scale narrows the plot. A completed extraction
+        // must still start and end at the samples with those timestamps.
+        for (int mask : {1, 3}) {
+            M5Canvas steam(&M5.Display);
+            steam.portrait = rotated;
+            DisplayRenderState state = {};
+            state.frame.graph_mask = mask;
+            state.frame.value[COFFEE_DISPLAY_FIELD_display_target] = 136;
+            state.machine.graph_count = 2;
+            state.machine.graph_head_us = 61000000;
+            state.machine.graph_timestamps_us[0] = 31000000;
+            state.machine.graph_timestamps_us[1] = 61000000;
+            state.machine.graph_tenths[0] = 920;
+            state.machine.graph_tenths[1] = 1250;
+            state.machine.heater_graph_percent[1] = 100;
+            state.model.window_count = 1;
+            state.model.windows[0] = {31000000, 61000000, true};
+            coffee_display_ui_command_t graph = {};
+            graph.opcode = COFFEE_DISPLAY_UI_TEMPERATURE_GRAPH;
+            display_retained_apply(steam, &graph, 1, nullptr, state);
+            assert(steam.window_edges.size() == 2);
+            assert(steam.window_edges == steam.readings);
+            if (mask & 2) assert(steam.requests == steam.readings);
+            else assert(steam.requests.empty());
+        }
         g_drawn_text.clear();
     }
     // On a rotated review, the stage duration must remain readable next to
