@@ -1149,10 +1149,11 @@ static void process_telemetry_record(TelemetryState *, const coffee_capture_reco
 static void reset_steam_mode_after_gap(TelemetryState *, uint64_t) {}
 static void reset_machine_activity_after_gap(TelemetryState *) {}
 void telemetry_reset_cleaning_edges(TelemetryState *) {}
-static coffee_shot_event_t emitted[8];
+static coffee_shot_event_t emitted[16];
 static uint8_t emitted_count;
 static bool emit(void *, coffee_shot_event_t *event, uint32_t *loss) {
     *loss = 0;
+    assert(emitted_count < sizeof(emitted) / sizeof(*emitted));
     emitted[emitted_count++] = *event;
     return true;
 }
@@ -1594,6 +1595,7 @@ int main() {
             source_file.write_text(witness, encoding="utf-8")
             built = subprocess.run([
                 compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
+                "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
                 "-I", str(NATIVE), str(source_file),
                 str(NATIVE / "shot_recorder.cpp"),
                 "-o", str(executable),

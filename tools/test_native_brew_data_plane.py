@@ -344,11 +344,18 @@ int main(void) {
     assert(!telemetry_machine_stop_observed(&state, &shot_live));
     coffee_machine_snapshot_t timer_snapshot = {};
     timer_snapshot.sample_age_ms = 0;
-    const uint8_t gicar_on[] = {1};
-    const uint8_t gicar_off[] = {0};
+    uint8_t gicar_on[COFFEE_BUILTIN_FRAME_GICAR_REPLY_LENGTH];
+    uint8_t gicar_off[COFFEE_BUILTIN_FRAME_GICAR_REPLY_LENGTH];
+    uint8_t payload[sizeof(gicar_on) - 2] = {};
+    assert(coffee_builtin_frame_make(COFFEE_BUILTIN_FRAME_GICAR_REPLY,
+                                     payload, sizeof(payload), gicar_off));
+    payload[0] = 0x08;  // Brew button pressed.
+    assert(coffee_builtin_frame_make(COFFEE_BUILTIN_FRAME_GICAR_REPLY,
+                                     payload, sizeof(payload), gicar_on));
     assert(telemetry_observe_gicar_egress(&state, gicar_on, 240));
+    assert(state.brew_active == 1);
     assert(telemetry_observe_gicar_egress(&state, gicar_off, 250));
-    assert(state.shot_started_us == 230 && state.last_shot_ms == 0 &&
+    assert(state.brew_active == 0 && state.shot_started_us == 230 && state.last_shot_ms == 0 &&
            state.shot_recorder.stops == 0);
     telemetry_publish_shot_timer(&state, &timer_snapshot, 2000230);
     assert(timer_snapshot.timer_state == COFFEE_MACHINE_TIMER_SHOT &&
@@ -663,6 +670,7 @@ int main(void) {
             harness_path.write_text(harness, encoding="utf-8")
             built = subprocess.run([
                 compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
+                "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
                 "-I", str(ROOT / "firmware/native_transport"),
                 str(harness_path),
                 str(ROOT / "firmware/native_transport/shot_recorder.cpp"),
