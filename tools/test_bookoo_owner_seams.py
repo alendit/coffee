@@ -356,9 +356,6 @@ class NativeOwnerSeamTests(unittest.TestCase):
         self.assertNotIn("heap_caps_free(coffee_uart.storage_records)",
                          COFFEE_UART)
 
-        start = function_body(COFFEE_UART, "static mp_obj_t coffee_uart_start(")
-        self.assertLess(start.index("ensure_storage_record_ring()"),
-                        start.index("coffee_data_plane_start()"))
         storage_pop = function_body(COFFEE_UART, "bool coffee_uart_storage_pop(")
         self.assertIn("storage_records != NULL", storage_pop)
         self.assertIn("coffee_capture_ring_pop(storage_records, record)",

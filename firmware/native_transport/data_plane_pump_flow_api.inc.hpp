@@ -333,6 +333,25 @@ extern "C" bool coffee_data_plane_steam_water_ready(void) {
     return ready;
 }
 
+// Called after the brew owner has disarmed. Expire the old client's pending
+// handoffs without erasing the recorder's observation of the physical shot.
+extern "C" void coffee_data_plane_release_pump_control(void) {
+    portENTER_CRITICAL(&s_lock);
+    s_recipes.request.valid = 0;
+    s_pump_auto_stop_handoff = {};
+    coffee_pump_strength_next_generation(&s_brew_pump_command_generation);
+    const uint32_t previous = s_pump_strength.desired_generation;
+    (void)coffee_pump_strength_brew_flush_set(&s_pump_strength, false);
+    if (s_pump_strength.shot_active) {
+        (void)coffee_pump_strength_end_shot(&s_pump_strength, s_pump_strength.shot_id);
+    } else if (s_pump_strength.idle_request_valid) {
+        coffee_pump_strength_reset_idle(&s_pump_strength);
+    }
+    const bool notify = previous != s_pump_strength.desired_generation;
+    portEXIT_CRITICAL(&s_lock);
+    if (notify) pump_strength_notify_worker();
+}
+
 extern "C" bool coffee_data_plane_brew_flush_override(bool active) {
     bool accepted = !active;
     bool notify_worker = false;

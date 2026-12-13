@@ -415,6 +415,7 @@ static int execute_command(const coffee_brew_command_t *command) {
     }
     if (command->kind == COFFEE_BREW_CMD_RESET) {
         stop_runtime("awaiting_configuration", BREW_PHASE_STOCK);
+        s_reset_after_us = (uint64_t)esp_timer_get_time();
         s_brew_enabled = s_steam_enabled = s_preheat_enabled = 0;
         s_config = (coffee_brew_pid_config_t){0};
         status_write_begin();

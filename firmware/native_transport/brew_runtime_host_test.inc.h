@@ -44,6 +44,7 @@ void coffee_brew_runtime_host_test_init(void) {
     s_pending_shot_stop_reason = NULL;
     s_cleaning_handoff_done = 0;
     s_idle_ready = 0;
+    s_reset_after_us = 0;
     s_shot_active = 0;
     s_recorder_started = 0;
     s_flush_active = 0;

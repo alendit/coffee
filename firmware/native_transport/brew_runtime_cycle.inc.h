@@ -12,6 +12,18 @@ static void cycle(void) {
     /* The decoder snapshot may be cached; freshness must use current monotonic
      * time even when no telemetry packet has arrived since the previous pass. */
     input->now_us = (uint64_t)esp_timer_get_time();
+    // The pump calculation also runs while heating is disarmed. Never resume
+    // an interrupted profile from a cached shot or a new VM's configuration.
+    if (s_reset_after_us) {
+        if (!s_status.configured || !input->timer_known ||
+            !coffee_brew_timer_is_idle(input->timer_state) ||
+            temperature_snapshot.shot_live.phase == COFFEE_SHOT_LIVE_MACHINE ||
+            input->last_gicar_rx_us <= s_reset_after_us ||
+            input->last_lcc_rx_us <= s_reset_after_us ||
+            !coffee_brew_rx_fresh(input, input->last_gicar_rx_us) ||
+            !coffee_brew_rx_fresh(input, input->last_lcc_rx_us)) return;
+        s_reset_after_us = 0;
+    }
     const bool armed = s_armed;
     uint32_t epoch = s_arm_epoch;
     if (armed && !coffee_brew_epoch_current(epoch,

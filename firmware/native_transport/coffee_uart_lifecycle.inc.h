@@ -544,6 +544,6 @@ static int idf_delete_driver(void *context, unsigned port) {
 
 static void idf_release(void *context) {
     (void)context;
-    coffee_reservation_release(&coffee_uart.reservation,
-                               idf_release_reservation, NULL);
+    // The persistent supervisor keeps both ports reserved between retries.
+    coffee_uart.reservation.state = COFFEE_RESERVATION_PRECLAIMED;
 }

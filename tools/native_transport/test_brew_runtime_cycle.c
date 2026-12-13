@@ -3239,6 +3239,25 @@ static void test_configuration_and_reset_lifecycle(void) {
     assert(!status.configured && !status.armed && !status.engaged);
     assert(s_release_calls == releases + 1U && status.total_demand == 0.0f);
     assert(command(COFFEE_BREW_CMD_ARM, &status) == COFFEE_BREW_RESULT_FAILED);
+
+    // Reconfiguring from a new VM must not resume the old physical shot.
+    s_staged_finish = true;
+    s_shot_live.phase = COFFEE_SHOT_LIVE_MACHINE;
+    const uint32_t decisions = s_staged_decisions;
+    assert(command(COFFEE_BREW_CMD_CONFIGURE, &status) == COFFEE_BREW_RESULT_OK);
+    s_now_us += 100000;
+    fill_input((uint64_t)s_now_us, 3);
+    coffee_brew_runtime_host_test_task_once();
+    assert(s_staged_decisions == decisions);
+    memset(&s_shot_live, 0, sizeof(s_shot_live));
+    s_now_us += 100000;
+    fill_input((uint64_t)s_now_us, COFFEE_MACHINE_TIMER_READY);
+    coffee_brew_runtime_host_test_task_once();
+    s_shot_live.phase = COFFEE_SHOT_LIVE_MACHINE;
+    s_now_us += 100000;
+    fill_input((uint64_t)s_now_us, 2);
+    coffee_brew_runtime_host_test_task_once();
+    assert(s_staged_decisions == decisions + 1U);
 }
 
 static void test_short_brew_button_starts_staged_path_with_heat_off(void) {

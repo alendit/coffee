@@ -14,6 +14,7 @@ set_source_files_properties(
 # Keep this optional owner small enough for the pinned CoreS3 app partition.
 set_source_files_properties(
     ${CMAKE_CURRENT_LIST_DIR}/coffee_uart.c
+    ${CMAKE_CURRENT_LIST_DIR}/machine_profile.c
     ${CMAKE_CURRENT_LIST_DIR}/clock_sync.c
     ${CMAKE_CURRENT_LIST_DIR}/temperature_learning.c
     ${CMAKE_CURRENT_LIST_DIR}/transport_core.c
@@ -50,6 +51,7 @@ set_source_files_properties(
 
 target_sources(usermod_coffee_uart INTERFACE
     ${CMAKE_CURRENT_LIST_DIR}/coffee_uart.c
+    ${CMAKE_CURRENT_LIST_DIR}/machine_profile.c
     ${CMAKE_CURRENT_LIST_DIR}/clock_sync.c
     ${CMAKE_CURRENT_LIST_DIR}/temperature_learning.c
     ${CMAKE_CURRENT_LIST_DIR}/transport_core.c

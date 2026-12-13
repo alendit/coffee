@@ -1,101 +1,14 @@
+// Called by the port with the GIL held before Python threads are deleted.
+// No new bridge call can enter. Let finite native calls finish without needing
+// to re-enter Python, then detach the client while the wire workers keep running.
 void coffee_uart_native_soft_reset_cleanup(void) {
-    coffee_uart_soft_reset_revoke_stop_input();
-    state_lock();
-    bool active = coffee_uart.supervisor_active;
-    bool pending = coffee_uart.supervisor_completion_pending;
-    state_unlock();
-    if (active) {
-        request_owner_stop();
+    TickType_t started = xTaskGetTickCount();
+    while (__atomic_load_n(&binding_calls, __ATOMIC_ACQUIRE)) {
+        if (xTaskGetTickCount() - started >= pdMS_TO_TICKS(COFFEE_OWNER_API_TIMEOUT_MS))
+            esp_restart();
+        vTaskDelay(1);
     }
-    if ((active || pending) &&
-        !reap_supervisor(COFFEE_OWNER_API_TIMEOUT_MS)) {
-        esp_restart();
-    }
-    coffee_lifecycle_t lifecycle = lifecycle_snapshot();
-    if (lifecycle.reserved || lifecycle.installed_mask != 0 ||
-        lifecycle.worker_mask != 0 ||
-        coffee_uart.reservation.state != COFFEE_RESERVATION_NONE) {
-        esp_restart();
-    }
-    char brew_session[COFFEE_CONTROL_SESSION_ID_BYTES] = {0};
-    if (coffee_uart.control_lock != NULL &&
-        xSemaphoreTake(coffee_uart.control_lock, portMAX_DELAY) == pdTRUE) {
-        if (COFFEE_CONTROL_CORE.session.active)
-            memcpy(brew_session, COFFEE_CONTROL_CORE.session.session_id,
-                   sizeof(brew_session));
-        xSemaphoreGive(coffee_uart.control_lock);
-    }
-    MP_THREAD_GIL_EXIT();
-    if (brew_session[0] != '\0')
-        coffee_brew_runtime_revoke(brew_session, "runtime_soft_reset",
-                                 "coffee_uart.native_soft_reset_cleanup");
-    coffee_brew_command_t reset = { .kind = COFFEE_BREW_CMD_RESET };
-    coffee_brew_status_t brew_status;
-    coffee_brew_command_result_t brew_result = coffee_brew_runtime_command(
-        &reset, COFFEE_BREW_COMMAND_WAIT_MS, &brew_status);
-    MP_THREAD_GIL_ENTER();
-    if (brew_result == COFFEE_BREW_RESULT_TIMEOUT ||
-        brew_result == COFFEE_BREW_RESULT_BUSY ||
-        brew_result == COFFEE_BREW_RESULT_FAILED) {
-        esp_restart();
-    }
-    if (coffee_uart.control_core != NULL && coffee_uart.control_lock != NULL &&
-        xSemaphoreTake(coffee_uart.control_lock, portMAX_DELAY) == pdTRUE) {
-        coffee_control_core_init(&COFFEE_CONTROL_CORE);
-        memset(&coffee_uart.control_ledger, 0,
-               sizeof(coffee_uart.control_ledger));
-        xSemaphoreGive(coffee_uart.control_lock);
-    }
-    coffee_lifecycle_init(&coffee_uart.lifecycle);
-    state_lock();
-    coffee_uart.published_lifecycle = coffee_uart.lifecycle;
-    coffee_uart.stop_requested = true;
-    coffee_uart.start_committed = false;
-    coffee_uart.async_fault = 0;
-    coffee_uart.profile_revision[0] = '\0';
-    coffee_uart.runtime_id[0] = '\0';
-    memset(coffee_uart.rx_bytes, 0, sizeof(coffee_uart.rx_bytes));
-    memset(coffee_uart.tx_fifo_bytes, 0, sizeof(coffee_uart.tx_fifo_bytes));
-    memset(coffee_uart.rx_to_tx_fifo, 0, sizeof(coffee_uart.rx_to_tx_fifo));
-    coffee_uart.generated_command_count = 0;
-    memset(coffee_uart.generated_bytes_requested, 0,
-           sizeof(coffee_uart.generated_bytes_requested));
-    memset(coffee_uart.generated_bytes_enqueued, 0,
-           sizeof(coffee_uart.generated_bytes_enqueued));
-    coffee_uart.target_write_lock_timeouts = 0;
-    memset(coffee_uart.rx_buffer_discarded, 0,
-           sizeof(coffee_uart.rx_buffer_discarded));
-    coffee_uart.abandoned_bytes = 0;
-    coffee_uart.read_errors = 0;
-    coffee_uart.rx_overruns = 0;
-    coffee_uart.framing_errors = 0;
-    coffee_uart.parity_errors = 0;
-    coffee_uart.worker_errors = 0;
-    memset(&coffee_uart.generated_admission, 0,
-           sizeof(coffee_uart.generated_admission));
-    coffee_uart.supervisor_active = false;
-    coffee_uart.supervisor_completion_pending = false;
-    coffee_uart.control_owned_mask = 0;
-    coffee_uart.startup_prime_monitor_mask = 0;
-    memset(coffee_uart.control_claim_pending_waiters, 0,
-           sizeof(coffee_uart.control_claim_pending_waiters));
-    control_claim_pending_sync_mask_locked();
-    coffee_uart.control_inflight_mask = 0;
-    coffee_uart.control_last_session_id[0] = '\0';
-    state_unlock();
-    if (coffee_uart.control_events != NULL) {
-        xEventGroupClearBits(coffee_uart.control_events,
-                             COFFEE_EVENT_WORKERS_START |
-                             COFFEE_EVENT_WORKERS_STOP |
-                             COFFEE_EVENT_OWNER_STOP |
-                             COFFEE_EVENT_OWNER_FAULT);
-    }
-    while (coffee_uart.supervisor_start_done != NULL &&
-           xSemaphoreTake(coffee_uart.supervisor_start_done, 0) == pdTRUE) {
-    }
-    while (coffee_uart.supervisor_done != NULL &&
-           xSemaphoreTake(coffee_uart.supervisor_done, 0) == pdTRUE) {
-    }
+    if (!coffee_machine_detach()) esp_restart();
 }
 
 static mp_obj_t coffee_uart_clock_sync_set_connected(mp_obj_t connected) {

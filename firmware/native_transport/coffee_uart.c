@@ -28,6 +28,7 @@
 #include "soc/soc_caps.h"
 
 #include "transport_core.h"
+#include "machine_profile.h"
 #include "control_core.h"
 #include "data_plane.h"
 #include "display_ui_contract.h"
@@ -89,8 +90,6 @@ extern bool coffee_data_plane_job(uint32_t job_id, coffee_data_job_t *job);
 #define COFFEE_TX_DRAIN_TIMEOUT_MS 500
 #define COFFEE_OWNER_API_TIMEOUT_MS 8000
 #define COFFEE_OWNER_RETRY_DELAY_MS 100
-#define COFFEE_MAX_BAUDRATE 115200
-#define COFFEE_MIN_BAUDRATE 1200
 #define COFFEE_COMMAND_QUEUE_DEPTH 8
 #define COFFEE_WORKER_QUEUE_SET_DEPTH \
     (COFFEE_UART_EVENT_QUEUE + COFFEE_COMMAND_QUEUE_DEPTH)
@@ -129,11 +128,6 @@ extern bool coffee_data_plane_job(uint32_t job_id, coffee_data_job_t *job);
 #define COFFEE_UART_EVENT_INTR_MASK \
     (COFFEE_UART_DEFAULT_INTR_MASK | UART_INTR_FRAM_ERR | \
      UART_INTR_CMD_CHAR_DET)
-#define COFFEE_SAFE_GPIO_MASK (UINT64_C(1) << 1 | UINT64_C(1) << 2 | \
-                               UINT64_C(1) << 6 | \
-                               UINT64_C(1) << 7 | UINT64_C(1) << 8 | \
-                               UINT64_C(1) << 9 | UINT64_C(1) << 10 | \
-                               UINT64_C(1) << 17 | UINT64_C(1) << 18)
 
 extern bool coffee_machine_uart_reserve_native(uint32_t mask);
 extern void coffee_machine_uart_release_native(uint32_t mask);
@@ -184,8 +178,6 @@ typedef struct {
     TaskHandle_t workers[COFFEE_TRANSPORT_PORTS];
     TaskHandle_t supervisor;
     EventGroupHandle_t control_events;
-    SemaphoreHandle_t supervisor_start_done;
-    SemaphoreHandle_t supervisor_done;
     coffee_worker_arg_t worker_args[COFFEE_TRANSPORT_PORTS];
     // The capture history is consumed by the storage task independently of
     // UART start/stop, so retain this PSRAM ring for the module lifetime.
@@ -195,9 +187,6 @@ typedef struct {
     portMUX_TYPE capture_mux;
     bool start_committed;
     bool stop_requested;
-    bool supervisor_active;
-    bool supervisor_completion_pending;
-    int supervisor_start_result;
     uint8_t async_fault;
     uint32_t capture_sequence;
     uint32_t rx_bytes[COFFEE_TRANSPORT_PORTS];
@@ -264,12 +253,61 @@ static void control_sync_owned_mask(void);
 static void control_sync_owned_mask_locked(void);
 static void steam_water_prepare_event(const coffee_control_event_t *event);
 static void control_claim_pending_sync_mask_locked(void);
+static void reset_run_counters(void);
 static bool control_session_matches_locked(const char *session_id);
+static bool control_commands_settled(uint8_t mask);
 static const char *control_action_name(uint8_t action);
 static void dict_store_dynamic_key(mp_obj_t dict, const char *key, mp_obj_t value);
 static void dict_store(mp_obj_t dict, qstr key, mp_obj_t value);
 static mp_uint_t control_integer(mp_obj_t object, mp_uint_t minimum,
                                 mp_uint_t maximum, const char *message);
+
+static bool profile_revision_is_hex(const char *value, size_t length) {
+    if (length != 64) {
+        return false;
+    }
+    for (size_t i = 0; i < length; i++) {
+        char c = value[i];
+        if (!((c >= '0' && c <= '9') ||
+              (c >= 'a' && c <= 'f') ||
+              (c >= 'A' && c <= 'F'))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void copy_text_arg(char *destination, size_t destination_size,
+                          mp_obj_t object, bool is_revision) {
+    size_t length;
+    const char *value = mp_obj_str_get_data(object, &length);
+    if (length == 0 || length >= destination_size ||
+        (is_revision && !profile_revision_is_hex(value, length))) {
+        mp_raise_ValueError(MP_ERROR_TEXT("invalid transport identity"));
+    }
+    for (size_t i = 0; i < length; i++) {
+        if ((unsigned char)value[i] < 0x21 || (unsigned char)value[i] > 0x7e) {
+            mp_raise_ValueError(MP_ERROR_TEXT("invalid transport identity"));
+        }
+    }
+    memcpy(destination, value, length);
+    destination[length] = '\0';
+}
+
+// Only finite Python calls that release the GIL can overlap VM teardown.
+// Complete their native work before waiting to re-enter the interpreter.
+// The UART workers and native control loop never enter this adapter.
+static unsigned binding_calls;
+
+static void binding_leave_vm(void) {
+    __atomic_add_fetch(&binding_calls, 1, __ATOMIC_ACQ_REL);
+    MP_THREAD_GIL_EXIT();
+}
+
+static void binding_return_to_vm(void) {
+    __atomic_sub_fetch(&binding_calls, 1, __ATOMIC_RELEASE);
+    MP_THREAD_GIL_ENTER();
+}
 
 #include "coffee_uart_lifecycle.inc.h"
 
@@ -319,8 +357,7 @@ typedef struct {
 #include "coffee_uart_native_worker.inc.h"
 
 #include "coffee_uart_startup.inc.h"
-static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(coffee_uart_start_obj, 5, 5,
-                                           coffee_uart_start);
+static MP_DEFINE_CONST_FUN_OBJ_2(coffee_uart_start_obj, coffee_uart_start);
 
 #include "coffee_uart_status.inc.h"
 static MP_DEFINE_CONST_FUN_OBJ_0(coffee_uart_live_status_obj,
@@ -330,10 +367,12 @@ static MP_DEFINE_CONST_FUN_OBJ_0(coffee_uart_live_status_obj,
 static MP_DEFINE_CONST_FUN_OBJ_0(coffee_uart_panic_snapshot_obj,
                                  coffee_uart_panic_snapshot);
 
+#include "coffee_uart_command_native.inc.h"
 #include "coffee_uart_command_api.inc.h"
 static MP_DEFINE_CONST_FUN_OBJ_1(coffee_uart_command_status_obj,
                                  coffee_uart_command_status);
 
+#include "coffee_machine_session.inc.h"
 #include "coffee_uart_data_api.inc.h"
 static MP_DEFINE_CONST_FUN_OBJ_0(coffee_uart_live_data_status_obj,
                                  coffee_uart_live_data_status);

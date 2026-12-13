@@ -1,7 +1,6 @@
-"""Start board hardware; main.py owns strongest-AP Wi-Fi selection."""
+"""Start Python services after native board and UART initialization."""
 import machine
 import network
-import M5
 import time
 
 from boot_diagnostics import append as boot_log, reset_cause_name
@@ -52,11 +51,6 @@ def _start_scale_early():
 reset_cause = machine.reset_cause()
 boot_log("boot.py:start", reset_cause=reset_cause,
          reset_name=reset_cause_name(reset_cause, machine))
-
-# M5Unified initializes the physical display before the native render task owns it.
-M5.begin()
-# CoreS3 defaults to landscape rotation 1; the native display owner applies the
-# persisted screen preference before it allocates its canvas.
 
 network.WLAN(network.AP_IF).active(False)
 wlan = network.WLAN(network.STA_IF)

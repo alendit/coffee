@@ -11,13 +11,6 @@ static const char *data_job_state_name(uint8_t state) {
     }
 }
 
-static void coffee_uart_seed_data_identity(const char *runtime_id,
-                                           const char *profile_revision) {
-    coffee_data_plane_set_identity(runtime_id, profile_revision,
-                                   COFFEE_FIRMWARE_REVISION,
-                                   COFFEE_TRANSPORT_REVISION);
-}
-
 static mp_obj_t coffee_uart_data_start(size_t n_args, const mp_obj_t *args) {
     if (n_args != 2) {
         mp_raise_TypeError(MP_ERROR_TEXT(
@@ -27,8 +20,16 @@ static mp_obj_t coffee_uart_data_start(size_t n_args, const mp_obj_t *args) {
     char profile_revision[65];
     copy_text_arg(runtime_id, sizeof(runtime_id), args[0], false);
     copy_text_arg(profile_revision, sizeof(profile_revision), args[1], true);
-    coffee_uart_seed_data_identity(runtime_id, profile_revision);
-    if (!coffee_data_plane_start()) {
+    const machine_attach_result_t result = coffee_machine_attach(runtime_id, profile_revision);
+    if (result == MACHINE_BOOT_FAILED) {
+        mp_raise_msg(&mp_type_OSError,
+                     MP_ERROR_TEXT("native UART boot failed, check hardware.json and reboot"));
+    }
+    if (result == MACHINE_PROFILE_MISMATCH) {
+        mp_raise_msg(&mp_type_RuntimeError,
+                     MP_ERROR_TEXT("native UART boot profile or runtime mismatch"));
+    }
+    if (result == MACHINE_START_FAILED) {
         coffee_uart_raise_data_plane_start_error();
     }
     return mp_const_true;

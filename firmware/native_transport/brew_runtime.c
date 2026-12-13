@@ -103,6 +103,7 @@ static uint8_t s_output_claimed;
 static uint8_t s_path_on;
 static uint8_t s_cleaning_handoff_done;
 static uint8_t s_idle_ready;
+static uint64_t s_reset_after_us;
 static uint8_t s_shot_active;
 static const char *s_pending_shot_stop_reason;
 static brew_phase_t s_pending_shot_stop_phase;

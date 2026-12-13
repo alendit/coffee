@@ -47,7 +47,6 @@ PROFILE_PATH = "/flash/hardware.json"
 MAX_PROFILE_BYTES = 4096
 CONTROL_WORKER_STACK_BYTES = 10 * 1024
 _LAST_ERROR = None
-_LAST_START_MS = 0
 _TRANSPORT = None
 _CONTROL = None
 _MACHINE_DATA = None
@@ -617,27 +616,6 @@ def _maybe_record_resource_history(machine_snapshot, scale_status):
     sampler.admitted(now_ms, reason, scale_status)
 
 
-async def _supervise_transport():
-    global _LAST_ERROR, _LAST_START_MS
-    auto_start = _PROFILE.get("mode") == "bench" and \
-        _PROFILE.get("machine_io_enabled") is True
-    while True:
-        if auto_start:
-            try:
-                status = _TRANSPORT.status()
-                now = time.ticks_ms()
-                if status.get("state") in ("stopped", "fault") and \
-                        _ticks_diff(now, _LAST_START_MS) >= 5000:
-                    _LAST_START_MS = now
-                    _TRANSPORT.start(_PROFILE_REVISION)
-                    _LAST_ERROR = None
-                elif status.get("state") == "starting":
-                    pass
-            except NativeTransportError as exc:
-                _LAST_ERROR = {"code": exc.code, "message": exc.message}
-        await asyncio.sleep_ms(500)
-
-
 def _update_clock_sync(connected):
     global _CLOCK_SYNC_LINK, _CLOCK_SYNC_LAST_ATTEMPT_MS, _CLOCK_SYNC_ERROR
     if _CLOCK_SYNC_NATIVE is None:
@@ -1035,7 +1013,6 @@ async def _run():
     _start_machine_power_service()
     install_http_stream_transport()
     boot_log("main:run:http-installed")
-    asyncio.create_task(_supervise_transport())
     asyncio.create_task(_supervise_network())
     asyncio.create_task(_service_touch_ui())
     boot_log("main:run:supervisors-started")

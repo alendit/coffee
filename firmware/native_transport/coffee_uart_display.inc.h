@@ -500,11 +500,11 @@ static mp_obj_t coffee_uart_display_ui_publish(size_t n_args,
         coffee_data_plane_display_ui_error();
         mp_raise_ValueError(MP_ERROR_TEXT("display command list is out of bounds"));
     }
-    MP_THREAD_GIL_EXIT();
+    binding_leave_vm();
     bool submitted = coffee_data_plane_display_ui_submit_for_geometry(
         commands, count, graph, geometry_generation);
-    MP_THREAD_GIL_ENTER();
     coffee_display_ui_parse_end();
+    binding_return_to_vm();
     return submitted ? mp_const_true : mp_const_false;
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(coffee_uart_display_ui_publish_obj,

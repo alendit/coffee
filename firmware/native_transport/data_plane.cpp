@@ -590,6 +590,15 @@ BrewPumpDecisionScratch *s_brew_pump_decision = nullptr;
 
 #include "data_plane_display_api.inc.hpp"
 
+// The display and internal I2C bus remain owned by native tasks across VM resets.
+extern "C" void coffee_board_begin(void) {
+    auto config = M5.config();
+    config.external_display_value = 0;
+    M5.begin(config);
+    M5.Power.setExtOutput(config.output_power);
+    M5.Display.setRotation(1);
+}
+
 extern "C" bool coffee_data_plane_start(void) {
     portENTER_CRITICAL(&s_lock);
     const bool startup_attempt = !s_started;

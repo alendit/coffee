@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from tools.native_source import read_native_source
+from tools.native_source import extract_function, read_native_source
 
 from firmware.hardware_profile import ProfileError, validate_profile
 from firmware.native_transport import (MAX_COMMAND_BYTES, MAX_LOG_PAGE_BYTES,
@@ -125,8 +125,8 @@ class FakeNativeDriver:
     def data_start(self, runtime_id, profile_revision):
         self.calls.append(("data_start", runtime_id, profile_revision))
 
-    def start(self, lcc, gicar, revision, expected, runtime_id):
-        self.calls.append(("start", lcc, gicar, revision, expected, runtime_id))
+    def start(self, expected, runtime_id):
+        self.calls.append(("start", expected, runtime_id))
         self.current.update({"state": "starting", "stopped": False,
                              "generated_command_available": False})
 
@@ -487,18 +487,6 @@ class NativeCoreTests(unittest.TestCase):
 
     def test_startup_prime_admission_and_retry_wakeup_use_the_native_owner(self):
         uart = read_native_source((CORE_DIR / "coffee_uart.c"))
-        enqueue_start = uart.index("static mp_obj_t coffee_uart_enqueue_command(")
-        enqueue_end = uart.index(
-            "\nstatic MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN("
-            "coffee_uart_enqueue_command_obj", enqueue_start)
-        enqueue = uart[enqueue_start:enqueue_end]
-        self.assertIn(
-            "startup_prime_active = COFFEE_CONTROL_CORE.startup_prime.active",
-            enqueue)
-        self.assertIn(
-            "coffee_uart_startup_prime_generated_command_allowed(direction)",
-            enqueue)
-        self.assertIn("!control_claim_pending_now", enqueue)
         data_plane = read_native_source("data_plane.cpp")
         task_start = data_plane.index("void pump_strength_task(void *) {")
         task_end = data_plane.index("\nvoid telemetry_task(void *context)", task_start)
@@ -1810,10 +1798,8 @@ int main(void) {
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
         source = read_native_source((CORE_DIR / "coffee_uart.c"))
-        start = source.index(
+        allocator = extract_function(source,
             "static coffee_command_receipt_t *command_receipt_reserve_locked(")
-        end = source.index("\nstatic mp_obj_t coffee_uart_enqueue_command(", start)
-        allocator = source[start:end]
         witness = r'''
 #include <cassert>
 #include <cstddef>
@@ -1920,17 +1906,6 @@ int main() {
             "static void control_claim_pending_sync_mask_locked(void) {")
         end = source.index("\nstatic bool control_commands_settled(", start)
         barrier = source[start:end]
-        uart_start = source.index("static mp_obj_t coffee_uart_start(")
-        uart_start_end = source.index("\nstatic MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN("
-                                     "coffee_uart_start_obj", uart_start)
-        start_body = source[uart_start:uart_start_end]
-        self.assertIn("control_claim_pending_sync_mask_locked();", start_body)
-        self.assertNotIn("memset(coffee_uart.control_claim_pending_waiters", start_body)
-        enqueue_start = source.index("static mp_obj_t coffee_uart_enqueue_command(")
-        enqueue_end = source.index(
-            "\nstatic MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN("
-            "coffee_uart_enqueue_command_obj", enqueue_start)
-        enqueue = source[enqueue_start:enqueue_end]
         witness = r'''
 #include "transport_core.h"
 #include <cassert>
@@ -1981,7 +1956,6 @@ int main() {
     return 0;
 }
 '''
-        self.assertGreaterEqual(enqueue.count("control_claim_pending_mask"), 2)
         with tempfile.TemporaryDirectory(prefix="coffee-claim-barrier-refs-") as directory:
             root = Path(directory)
             caller = root / "claim_barrier_refs.cpp"
@@ -2275,37 +2249,8 @@ int main() {
             "\nstatic coffee_uart_control_native_error_t "
             "coffee_uart_control_publish_fingerprint(", settle_start)
         settling = source[settle_start:settle_end]
-        callback_start = source.index(
-            "static bool control_commands_settled_releasing_gil(uint8_t mask)")
-        callback_end = source.index("\nstatic void control_revoke_runtime_releasing_gil(",
-                                    callback_start)
-        callback = source[callback_start:callback_end]
-        service_start = source.index(
-            "static coffee_uart_control_native_error_t "
-            "coffee_uart_control_service_native(")
-        service_end = source.index(
-            "\nstatic coffee_uart_control_native_error_t "
-            "coffee_uart_control_inject_native(", service_start)
-        service = source[service_start:service_end]
-        service_binding_start = source.index(
-            "static mp_obj_t coffee_uart_control_service(")
-        service_binding_end = source.index(
-            "\nstatic MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN("
-            "coffee_uart_control_service_obj", service_binding_start)
-        service_binding = source[service_binding_start:service_binding_end]
-        publish_start = source.index(
-            "static coffee_uart_control_native_error_t "
-            "coffee_uart_control_publish_native(")
-        publish_end = source.index("\nstatic bool control_auto_stop_program_valid(",
-                                  publish_start)
-        publish_native = source[publish_start:publish_end]
-        publish_binding_start = source.index(
-            "static mp_obj_t coffee_uart_control_publish(")
-        publish_binding_end = source.index(
-            "\nstatic MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN("
-            "coffee_uart_control_publish_obj", publish_binding_start)
-        publish_binding = source[publish_binding_start:publish_binding_end]
-
+        adapter = source[source.index("static unsigned binding_calls;"):
+                         source.index("\nstatic void state_lock(void) {")]
         witness = r'''
 #include "transport_core.h"
 #include <cassert>
@@ -2336,33 +2281,32 @@ static void vTaskDelay(unsigned ticks) {
     assert(!gil_held && !state_locked);
     ++delay_calls;
 }
-''' + settling + "\n" + callback + r'''
+''' + settling + "\n" + adapter + r'''
 int main() {
     assert(control_claim_pending_begin(1));
     assert(coffee_uart.control_claim_pending_mask == 1);
-    assert(control_commands_settled_releasing_gil(1));
+    binding_leave_vm();
+    assert(binding_calls == 1);
+    assert(control_commands_settled(1));
+    binding_return_to_vm();
+    assert(binding_calls == 0);
     assert(gil_held && gil_exits == 1 && gil_enters == 1);
     assert(delay_calls == 0 && !state_locked);
     assert(control_claim_pending_end(1));
     assert(coffee_uart.control_claim_pending_mask == 0);
     assert(control_claim_pending_begin(1));
     coffee_uart.generated_admission.pending_by_direction[0] = 1;
-    assert(!control_commands_settled_releasing_gil(1));
+    binding_leave_vm();
+    assert(binding_calls == 1);
+    assert(!control_commands_settled(1));
+    binding_return_to_vm();
+    assert(binding_calls == 0);
     assert(gil_held && gil_exits == 2 && gil_enters == 2);
     assert(delay_calls == 800 && !state_locked);
     assert(control_claim_pending_end(1));
     return 0;
 }
 '''
-        self.assertNotIn("MP_THREAD_GIL", publish_native)
-        self.assertLess(publish_binding.index("MP_THREAD_GIL_EXIT();"),
-                        publish_binding.index("coffee_uart_control_publish_native("))
-        self.assertLess(publish_binding.index("coffee_uart_control_publish_native("),
-                        publish_binding.index("MP_THREAD_GIL_ENTER();"))
-        self.assertIn("wait_until_settled(claim_mask)", service)
-        self.assertLess(service.index("xSemaphoreGive(coffee_uart.control_lock);"),
-                        service.index("wait_until_settled(claim_mask)"))
-        self.assertIn("control_commands_settled_releasing_gil", service_binding)
         with tempfile.TemporaryDirectory(prefix="coffee-control-gil-wait-") as directory:
             root = Path(directory)
             caller = root / "control_gil_wait.cpp"
@@ -2388,7 +2332,7 @@ int main() {
                                   member_start)
         member = source[member_start:member_end]
         worker_start = source.index("static void native_worker(void *arg) {")
-        worker_end = source.index("\nstatic int parse_and_validate_start(",
+        worker_end = source.index("\nstatic void reset_run_counters(void) {",
                                   worker_start)
         worker = source[worker_start:worker_end]
         worker = worker.replace(
@@ -2904,17 +2848,12 @@ int main(void) {
         detach_end = source.index("\nstatic int idf_delete_driver(", detach_start)
         drain_and_detach = source[drain_start:detach_end]
         mask_start = source.index("#if SOC_UART_SUPPORT_WAKEUP_INT")
-        mask_end = source.index("#define COFFEE_SAFE_GPIO_MASK", mask_start)
+        mask_end = source.index("\n\n", mask_start)
         uart_masks = source[mask_start:mask_end]
         worker_start = source.index("static void native_worker(void *arg) {")
-        worker_end = source.index("\nstatic int parse_and_validate_start(",
+        worker_end = source.index("\nstatic void reset_run_counters(void) {",
                                   worker_start)
         worker = source[worker_start:worker_end]
-        enqueue_start = source.index("static mp_obj_t coffee_uart_enqueue_command(")
-        enqueue_end = source.index(
-            "\nstatic MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN("
-            "coffee_uart_enqueue_command_obj", enqueue_start)
-        enqueue = source[enqueue_start:enqueue_end]
         claim_start = source.index("static bool generated_commands_settled_locked(")
         claim_end = source.index("\nstatic bool control_commands_settled(",
                                  claim_start)
@@ -2957,8 +2896,6 @@ int main(void) {
                 "UART_INTR_CMD_CHAR_DET", "UART_INTR_WAKEUP"):
             self.assertIn(interrupt, uart_masks)
         self.assertIn("xQueueSelectFromSet(", worker)
-        self.assertIn("coffee_generated_admission_reserve(", enqueue)
-        self.assertIn("COFFEE_GENERATED_COMMAND_LIMIT", enqueue)
         self.assertIn("generated_admission.pending_by_direction", claim)
         self.assertIn("control_inflight_mask", claim)
         self.assertIn("queue_to_tx_fifo_us", source)
@@ -4842,7 +4779,7 @@ int main() {
         serialized_end = transport.index("\nvoid coffee_lifecycle_init(", serialized_start)
         serialized = transport[serialized_start:serialized_end]
         worker_start = source.index("static void native_worker(void *arg) {")
-        worker_end = source.index("\nstatic int parse_and_validate_start(", worker_start)
+        worker_end = source.index("\nstatic void reset_run_counters(void) {", worker_start)
         worker = source[worker_start:worker_end]
         reset_start = source.index("static void reset_run_counters(")
         reset_end = source.index("\nstatic bool ensure_supervisor_primitives(", reset_start)
@@ -6991,13 +6928,12 @@ int main() {
         adapter_end = uart.index("\nstatic coffee_forward_result_t forward_control_frame(", adapter_start)
         input_start = uart.index("static bool forward_control_input(unsigned direction,")
         input_end = uart.index("\nstatic bool forward_read_chunk(unsigned direction,", input_start)
-        data_start = data.index('extern "C" bool coffee_data_plane_steam_water_ready(')
-        data_end = data.index('\nextern "C" bool coffee_data_plane_brew_flush_override(', data_start)
+        steam_ready = extract_function(data, 'extern "C" bool coffee_data_plane_steam_water_ready(')
         template = ROOT / "tools/native_transport/test_steam_water_forwarding.cpp"
         witness = template.read_text(encoding="utf-8")
         for marker, body in (("/* INSERT_UART_ADAPTER */", uart[adapter_start:adapter_end]),
                              ("/* INSERT_FORWARD_INPUT */", uart[input_start:input_end]),
-                             ("/* INSERT_DATA_PLANE */", data[data_start:data_end])):
+                             ("/* INSERT_DATA_PLANE */", steam_ready)):
             self.assertEqual(witness.count(marker), 1)
             witness = witness.replace(marker, body)
         with tempfile.TemporaryDirectory(prefix="coffee-steam-forwarding-") as directory:
@@ -8501,9 +8437,6 @@ int main() {
         self.assertIn('STOP_INPUT_US("hot_water_button_rx_us",', binding)
         self.assertLess(binding.index("coffee_uart_copy_current_stop_input"),
                         binding.index("if (!snapshot.ready)"))
-        self.assertIn("coffee_uart_soft_reset_revoke_stop_input();",
-                      uart_source[uart_source.index(
-                          "void coffee_uart_native_soft_reset_cleanup(void) {"):])
 
         witness = r'''
 #include "data_plane.h"
@@ -8984,13 +8917,7 @@ class NativeTransportProfileTests(unittest.TestCase):
         self.controller.set_sound_settings(160, True)
         self.assertEqual(self.driver.calls[-1], ("sound_configure", 160, True))
 
-    def test_proxy_profile_routes_each_physical_port_in_one_signal_direction(self):
-        validate_profile(self.profile)
-        ports = self.controller._bench_ports()
-        self.assertEqual((ports[0][1], ports[0][2]), (8, 17))
-        self.assertEqual((ports[1][1], ports[1][2]), (10, 9))
-
-    def test_gpio5_pressure_reservation_is_rejected_by_host_and_native_admission(self):
+    def test_gpio5_pressure_reservation_is_rejected_by_host_admission(self):
         self.assertFalse(self.profile["interfaces"]["external_i2c"]["enabled"])
         for interface, field in (("lcc", "rx"), ("lcc", "tx"),
                                  ("gicar", "rx"), ("gicar", "tx"),
@@ -9002,53 +8929,6 @@ class NativeTransportProfileTests(unittest.TestCase):
                 with self.assertRaisesRegex(ProfileError,
                                             "GPIO 5 is unavailable or reserved"):
                     validate_profile(profile)
-
-        uart_source = read_native_source((CORE_DIR / "coffee_uart.c"))
-        mask_start = uart_source.index("#define COFFEE_SAFE_GPIO_MASK")
-        mask_end = uart_source.index("\n\n", mask_start)
-        native_mask = uart_source[mask_start:mask_end]
-        witness = r'''
-#include <assert.h>
-#include <stdint.h>
-#include "transport_core.h"
-''' + native_mask + r'''
-int main(void) {
-    coffee_uart_config_t ports[2] = {
-        {0, 8, 17, 9600, 8, -1, 1, true, true},
-        {1, 10, 9, 9600, 8, -1, 1, true, true},
-    };
-    assert(coffee_validate_uart_pair(ports, COFFEE_SAFE_GPIO_MASK,
-                                    1200, 115200));
-    ports[0].rx = 5;
-    assert(!coffee_validate_uart_pair(ports, COFFEE_SAFE_GPIO_MASK,
-                                     1200, 115200));
-    ports[0].rx = 8;
-    ports[1].rx = 5;
-    assert(!coffee_validate_uart_pair(ports, COFFEE_SAFE_GPIO_MASK,
-                                     1200, 115200));
-    ports[1].rx = 10;
-    ports[1].tx = 5;
-    assert(!coffee_validate_uart_pair(ports, COFFEE_SAFE_GPIO_MASK,
-                                     1200, 115200));
-    return 0;
-}
-'''
-        compiler = shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
-        self.assertIsNotNone(compiler)
-        with tempfile.TemporaryDirectory(prefix="coffee-gpio5-reservation-") as directory:
-            root = Path(directory)
-            caller = root / "gpio5.c"
-            binary = root / "gpio5"
-            caller.write_text(witness, encoding="utf-8")
-            built = subprocess.run([
-                compiler, "-std=c99", "-Wall", "-Wextra", "-Werror",
-                "-I", str(CORE_DIR), str(caller),
-                str(CORE_DIR / "transport_core.c"), "-o", str(binary)],
-                text=True, capture_output=True, check=False)
-            self.assertEqual(built.returncode, 0, built.stderr)
-            completed = subprocess.run([str(binary)], capture_output=True,
-                                       check=False, timeout=5)
-            self.assertEqual(completed.returncode, 0, completed.stderr)
 
     def test_live_status_adapters_return_only_presentation_fields(self):
         self.driver.current.update({"state": "running", "stopped": False,
@@ -9076,82 +8956,7 @@ int main(void) {
         self.assertEqual(self.driver.calls[0],
                          ("data_start", "runtime-a", self.revision))
         self.assertEqual(self.driver.calls[1], self.driver.calls[0])
-        self.assertEqual(self.driver.calls[2][0], "start")
-        ports = self.profile["interfaces"]
-        for name, start_args in zip(("lcc", "gicar"), self.driver.calls[2][1:3]):
-            self.assertEqual(start_args[1:3],
-                             tuple(ports[name][field] for field in ("rx", "tx")))
-
-    def test_native_data_start_seeds_complete_identity_and_repeats_stably(self):
-        compiler = shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
-        self.assertIsNotNone(compiler)
-        source = read_native_source((CORE_DIR / "coffee_uart.c"))
-        helper_start = source.index("static void coffee_uart_seed_data_identity(")
-        helper_end = source.index("\nstatic mp_obj_t coffee_uart_data_start", helper_start)
-        helper = source[helper_start:helper_end]
-        start_end = source.index(
-            "\nstatic MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(coffee_uart_data_start_obj",
-            helper_end)
-        data_start = source[helper_end:start_end]
-        self.assertIn("coffee_uart_seed_data_identity(runtime_id, profile_revision);",
-                      data_start)
-        self.assertIn("COFFEE_FIRMWARE_REVISION", helper)
-        self.assertIn("COFFEE_TRANSPORT_REVISION", helper)
-        witness = r'''
-#include <assert.h>
-#include <stdio.h>
-#include <string.h>
-#define COFFEE_FIRMWARE_REVISION "compiled-firmware-revision"
-#define COFFEE_TRANSPORT_REVISION "compiled-transport-revision"
-
-typedef struct {
-    char runtime_id[65];
-    char profile_revision[65];
-    char firmware_revision[128];
-    char transport_revision[48];
-} identity_t;
-static identity_t identity;
-
-void coffee_data_plane_set_identity(const char *runtime_id,
-                                    const char *profile_revision,
-                                    const char *firmware_revision,
-                                    const char *transport_revision) {
-    snprintf(identity.runtime_id, sizeof(identity.runtime_id), "%s", runtime_id);
-    snprintf(identity.profile_revision, sizeof(identity.profile_revision), "%s",
-             profile_revision);
-    snprintf(identity.firmware_revision, sizeof(identity.firmware_revision), "%s",
-             firmware_revision);
-    snprintf(identity.transport_revision, sizeof(identity.transport_revision), "%s",
-             transport_revision);
-}
-''' + helper + r'''
-int main(void) {
-    coffee_data_plane_set_identity("old-runtime", "old-profile",
-                                   "old-firmware", "old-transport");
-    coffee_uart_seed_data_identity("runtime-new", "profile-new");
-    identity_t first = identity;
-    assert(strcmp(first.runtime_id, "runtime-new") == 0);
-    assert(strcmp(first.profile_revision, "profile-new") == 0);
-    assert(strcmp(first.firmware_revision, COFFEE_FIRMWARE_REVISION) == 0);
-    assert(strcmp(first.transport_revision, COFFEE_TRANSPORT_REVISION) == 0);
-    coffee_uart_seed_data_identity("runtime-new", "profile-new");
-    assert(strcmp(identity.runtime_id, first.runtime_id) == 0);
-    assert(strcmp(identity.profile_revision, first.profile_revision) == 0);
-    assert(strcmp(identity.firmware_revision, first.firmware_revision) == 0);
-    assert(strcmp(identity.transport_revision, first.transport_revision) == 0);
-    return 0;
-}
-'''
-        with tempfile.TemporaryDirectory(prefix="coffee-data-identity-") as directory:
-            path = Path(directory) / "identity.c"
-            binary = Path(directory) / "identity"
-            path.write_text(witness, encoding="utf-8")
-            built = subprocess.run(
-                [compiler, "-std=c99", "-Wall", "-Wextra", "-Werror",
-                 str(path), "-o", str(binary)], text=True, capture_output=True)
-            self.assertEqual(built.returncode, 0, built.stderr)
-            completed = subprocess.run([str(binary)], capture_output=True)
-            self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(self.driver.calls[2], ("start", self.revision, "runtime-a"))
 
     def test_disabled_uart_profile_is_rejected(self):
         profile = copy.deepcopy(self.profile)

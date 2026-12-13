@@ -297,6 +297,8 @@ for patch_path in \
         git -C "$workspace/uiflow" apply --unidiff-zero "$patch_path"
         if ! grep -q 'coffee_ota_watchdog_start();' \
             "$workspace/uiflow/m5stack/main.c" || \
+            ! grep -q 'coffee_machine_boot();' \
+            "$workspace/uiflow/m5stack/main.c" || \
             ! grep -q 'coffee_usb_ota_poc_test_hold_if_requested();' \
             "$workspace/uiflow/m5stack/main.c" || \
             ! grep -q 'pyexec_frozen_module("coffee_main.py", true)' \

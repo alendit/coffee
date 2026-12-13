@@ -1956,7 +1956,7 @@ int main() {
             "bool coffee_uart_control_auto_stop_cancel(uint32_t owner_id) {")
         cancel_end = source.index("\nbool coffee_uart_preinfusion_update(", cancel_start)
         cancel = source[cancel_start:cancel_end]
-        types_end = source.index("typedef void (*coffee_uart_control_revoke_fn)")
+        types_end = source.index("} coffee_uart_control_native_error_t;") + len("} coffee_uart_control_native_error_t;")
         types_start = source.rindex("typedef enum {", 0, types_end)
         handler_types = source[types_start:types_end]
         receipt_start = source.index("static coffee_control_request_result_t control_receipt_begin(")
@@ -2010,7 +2010,7 @@ static bool control_session_matches_locked(const char *id) {
 }
 static bool control_claim_pending_begin(uint8_t mask) { return mask != 0; }
 static bool control_claim_pending_end(uint8_t mask) { return mask != 0; }
-static bool settle_frames(uint8_t mask) { return mask != 0 && !s_control_lock_held; }
+static bool control_commands_settled(uint8_t mask) { return mask != 0 && !s_control_lock_held; }
 static bool control_request_fingerprint(uint8_t op, const uint8_t *meta, size_t meta_len,
         const uint8_t *payload, size_t bytes, uint8_t digest[32]) {
     assert(meta == NULL && meta_len == 0 && bytes == 1);
@@ -2120,7 +2120,7 @@ static coffee_control_request_receipt_t submit(const coffee_control_service_requ
     const uint8_t payload[] = {7};
     coffee_control_request_receipt_t receipt = {};
     assert(coffee_uart_control_service_native("service-session", 1, request, payload,
-        sizeof(payload), settle_frames, &receipt) == COFFEE_UART_CONTROL_NATIVE_OK);
+        sizeof(payload), &receipt) == COFFEE_UART_CONTROL_NATIVE_OK);
     assert(!s_control_lock_held);
     return receipt;
 }

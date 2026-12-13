@@ -250,10 +250,10 @@ static mp_obj_t brew_issue_command(coffee_brew_command_t *command,
     /* Commands release the GIL: each caller needs its own detached response.
      * Keep the expanded diagnostic snapshot off the control worker stack. */
     coffee_brew_status_t *status = m_new0(coffee_brew_status_t, 1);
-    MP_THREAD_GIL_EXIT();
+    binding_leave_vm();
     coffee_brew_command_result_t result = coffee_brew_runtime_command(
         command, timeout_ms, status);
-    MP_THREAD_GIL_ENTER();
+    binding_return_to_vm();
     if (result == COFFEE_BREW_RESULT_BUSY) {
         m_del(coffee_brew_status_t, status, 1);
         mp_raise_msg(&mp_type_RuntimeError,
@@ -421,9 +421,9 @@ static mp_obj_t coffee_uart_brew_revoke(size_t n_args, const mp_obj_t *args) {
     copy_text_arg(session_id, sizeof(session_id), args[0], false);
     if (n_args > 1) copy_text_arg(reason, sizeof(reason), args[1], false);
     if (n_args > 2) copy_text_arg(source, sizeof(source), args[2], false);
-    MP_THREAD_GIL_EXIT();
+    binding_leave_vm();
     coffee_brew_runtime_revoke(session_id, reason, source);
-    MP_THREAD_GIL_ENTER();
+    binding_return_to_vm();
     return mp_const_true;
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(coffee_uart_brew_revoke_obj, 1, 3,

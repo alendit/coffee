@@ -13,6 +13,8 @@ static bool abort_tx_on_fault(void *context) {
     coffee_tx_context_t *tx = context;
     state_lock();
     bool abort = coffee_uart.async_fault != 0;
+    // Detach blocks admission under the TX lock. Let a frame already on the
+    // wire finish while the old session drains.
     if (tx->origin == COFFEE_ORIGIN_GENERATED && coffee_uart.stop_requested) {
         abort = true;
     }
@@ -24,7 +26,7 @@ static bool generated_command_running(void) {
     state_lock();
     bool running = coffee_uart.published_lifecycle.state == COFFEE_STATE_RUNNING &&
         coffee_uart.start_committed && !coffee_uart.stop_requested &&
-        coffee_uart.async_fault == 0;
+        coffee_uart.async_fault == 0 && coffee_uart.runtime_id[0] != '\0';
     state_unlock();
     return running;
 }

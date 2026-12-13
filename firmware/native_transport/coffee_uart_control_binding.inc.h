@@ -126,22 +126,6 @@ static void control_raise_native_error(coffee_uart_control_native_error_t error)
     }
 }
 
-/* This adapter owns the MicroPython thread transition; the service operation
- * owns the barrier and the settlement decision. */
-static bool control_commands_settled_releasing_gil(uint8_t mask) {
-    MP_THREAD_GIL_EXIT();
-    const bool settled = control_commands_settled(mask);
-    MP_THREAD_GIL_ENTER();
-    return settled;
-}
-
-static void control_revoke_runtime_releasing_gil(const char *session_id) {
-    MP_THREAD_GIL_EXIT();
-    coffee_brew_runtime_revoke(session_id, "explicit_close",
-                               "coffee_uart.control_close");
-    MP_THREAD_GIL_ENTER();
-}
-
 static mp_obj_t coffee_uart_control_open(size_t n_args, const mp_obj_t *args) {
     if (n_args < 4 || n_args > 5) {
         mp_raise_TypeError(MP_ERROR_TEXT(
@@ -225,11 +209,11 @@ static mp_obj_t coffee_uart_control_publish(size_t n_args,
         control_raise_native_error(fingerprint_error);
     }
     coffee_control_request_receipt_t receipt = {0};
-    MP_THREAD_GIL_EXIT();
+    binding_leave_vm();
     const coffee_uart_control_native_error_t error =
         coffee_uart_control_publish_native(session_id, expected_generation,
             request_id, plan, fingerprint, &receipt);
-    MP_THREAD_GIL_ENTER();
+    binding_return_to_vm();
     m_del(coffee_control_plan_t, plan, 1);
     if (error != COFFEE_UART_CONTROL_NATIVE_OK) control_raise_native_error(error);
     return control_request_receipt_object(&receipt);
@@ -260,10 +244,11 @@ static mp_obj_t coffee_uart_control_service(size_t n_args,
         mp_raise_ValueError(MP_ERROR_TEXT("invalid bounded service request"));
     }
     coffee_control_request_receipt_t receipt = {0};
+    binding_leave_vm();
     const coffee_uart_control_native_error_t error =
         coffee_uart_control_service_native(session_id, request_id, request,
-            payload.buf, payload.len, control_commands_settled_releasing_gil,
-            &receipt);
+            payload.buf, payload.len, &receipt);
+    binding_return_to_vm();
     m_del(coffee_control_service_request_t, request, 1);
     if (error != COFFEE_UART_CONTROL_NATIVE_OK) control_raise_native_error(error);
     return control_request_receipt_object(&receipt);
@@ -333,9 +318,10 @@ static mp_obj_t coffee_uart_control_close(size_t n_args,
     const uint32_t request_id = control_integer(args[1], 1, INT32_MAX,
         "control request_id is out of range");
     coffee_control_request_receipt_t receipt = {0};
+    binding_leave_vm();
     const coffee_uart_control_native_error_t error =
-        coffee_uart_control_close_native(session_id, request_id,
-            control_revoke_runtime_releasing_gil, &receipt);
+        coffee_uart_control_close_native(session_id, request_id, &receipt);
+    binding_return_to_vm();
     if (error != COFFEE_UART_CONTROL_NATIVE_OK) control_raise_native_error(error);
     return control_request_receipt_object(&receipt);
 }

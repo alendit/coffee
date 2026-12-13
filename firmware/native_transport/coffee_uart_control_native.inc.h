@@ -20,9 +20,6 @@ typedef enum {
     COFFEE_UART_CONTROL_NATIVE_POLL_REJECTED,
 } coffee_uart_control_native_error_t;
 
-typedef bool (*coffee_uart_control_settled_fn)(uint8_t mask);
-typedef void (*coffee_uart_control_revoke_fn)(const char *session_id);
-
 typedef struct {
     const char *session_id;
     const char *runtime_id;
@@ -511,7 +508,6 @@ static coffee_uart_control_native_error_t coffee_uart_control_service_native(
     const char *session_id, uint32_t request_id,
     const coffee_control_service_request_t *request,
     const uint8_t *payload, size_t payload_length,
-    coffee_uart_control_settled_fn wait_until_settled,
     coffee_control_request_receipt_t *receipt_snapshot) {
     if (xSemaphoreTake(coffee_uart.control_lock, portMAX_DELAY) != pdTRUE)
         return COFFEE_UART_CONTROL_NATIVE_BUSY;
@@ -543,7 +539,7 @@ static coffee_uart_control_native_error_t coffee_uart_control_service_native(
     if (!control_claim_pending_begin(claim_mask))
         return COFFEE_UART_CONTROL_NATIVE_BARRIER;
     const bool pending_mask_set = claim_mask != 0;
-    if (claim_mask != 0 && !wait_until_settled(claim_mask)) {
+    if (claim_mask != 0 && !control_commands_settled(claim_mask)) {
         (void)control_claim_pending_end(claim_mask);
         return COFFEE_UART_CONTROL_NATIVE_UNSETTLED;
     }
@@ -688,9 +684,8 @@ static coffee_uart_control_native_error_t coffee_uart_control_renew_native(
 
 static coffee_uart_control_native_error_t coffee_uart_control_close_native(
     const char *session_id, uint32_t request_id,
-    coffee_uart_control_revoke_fn revoke_runtime,
     coffee_control_request_receipt_t *receipt_snapshot) {
-    revoke_runtime(session_id);
+    coffee_brew_runtime_revoke(session_id, "explicit_close", "coffee_uart.control_close");
     if (xSemaphoreTake(coffee_uart.control_lock, portMAX_DELAY) != pdTRUE)
         return COFFEE_UART_CONTROL_NATIVE_BUSY;
     if (!control_session_matches_locked(session_id)) {

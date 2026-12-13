@@ -152,6 +152,21 @@ execution; Python protocol helpers support inspection and experiments.
 The concrete boundaries are [coffee_uart.c](../firmware/native_transport/coffee_uart.c),
 [transport_core.c](../firmware/native_transport/transport_core.c) and
 [control_core.c](../firmware/native_transport/control_core.c).
+
+On cold boot the board starts once. The [native profile reader](../firmware/native_transport/machine_profile.c)
+temporarily mounts the configuration partition read-only and validates
+`hardware.json` before reserving either machine UART. The forwarding
+supervisor owns retries. Missing or invalid configuration leaves the ports
+inactive. Changing the hardware profile requires a full reboot.
+
+Python [attaches a session](../firmware/native_transport/coffee_machine_session.inc.h)
+using a fresh runtime ID and the digest of the same file. On a VM soft reset
+the binding drains outstanding calls, revokes control and clears pending
+commands. The UART tasks, counters and partially received frames survive.
+An interrupted profile stays stopped. Brew control can resume after the new
+session configures it and both ports supply fresh observations of an idle
+machine. A failed drain or failed brew reset triggers a device restart.
+
 The MicroPython bindings translate arguments and return values. The
 [native UART control service](../firmware/native_transport/coffee_uart_control_native.inc.h)
 performs each authority or ledger operation and copies its result while the

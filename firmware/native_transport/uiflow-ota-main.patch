@@ -3,20 +3,26 @@
 @@ -122,1 +122,2 @@
  void mp_task(void *pvParameter) {
 +    static int coffee_startup_diagnostics_early_started;
-@@ -158,1 +159,6 @@
+@@ -154,1 +155,5 @@
++    extern void coffee_board_begin(void);
++    extern void coffee_machine_boot(void);
++    coffee_board_begin();
++    coffee_machine_boot();
+ soft_reset:
+@@ -158,1 +163,6 @@
      mp_init();
 +    if (!coffee_startup_diagnostics_early_started) {
 +        extern void coffee_startup_diagnostics_begin_early(void);
 +        coffee_startup_diagnostics_begin_early();
 +        coffee_startup_diagnostics_early_started = 1;
 +    }
-@@ -177,1 +183,1 @@
+@@ -177,1 +187,1 @@
 -    int ret = pyexec_file_if_exists("boot.py");
 +    int ret = pyexec_frozen_module("coffee_boot.py", true);
-@@ -183,1 +189,1 @@
+@@ -183,1 +193,1 @@
 -        int ret = pyexec_file_if_exists("main.py");
 +        int ret = pyexec_frozen_module("coffee_main.py", true);
-@@ -308,0 +315,4 @@
+@@ -308,0 +319,4 @@
 +    extern void coffee_ota_watchdog_start(void);
 +    coffee_ota_watchdog_start();
 +    extern void coffee_usb_ota_poc_test_hold_if_requested(void);

@@ -244,36 +244,18 @@ class _NativeTransportProfileMixin:
                                        "loaded profile differs from its revisioned bytes")
         return profile
 
-    def _bench_ports(self):
+    def _check_bench_profile(self):
         try:
-            profile = self._profile()
-            if profile["mode"] != "bench" or \
-                    profile["machine_io_enabled"] is not True:
-                raise NativeTransportError(
-                    "bench_profile_required",
-                    "native UART start requires a validated bench profile")
-            values = []
-            for name in ("lcc", "gicar"):
-                item = profile["interfaces"][name]
-                if item["enabled"] is not True:
-                    raise NativeTransportError(
-                        "bench_profile_required",
-                        "%s UART is not enabled in the bench profile" % name)
-                parity = {None: None, "even": 0, "odd": 1}[item["parity"]]
-                values.append((item["id"], item["rx"], item["tx"],
-                               item["baudrate"], item["bits"], parity,
-                               item["stop"], item["invert_rx"],
-                               item["invert_tx"]))
+            self._profile()
         except NativeTransportError:
             self._bench_status_profile_ready = False
             raise
         self._bench_status_profile_ready = True
-        return values
 
     def _bench_profile_ready_for_status(self):
         if self._bench_status_profile_ready is None:
             try:
-                self._bench_ports()
+                self._check_bench_profile()
             except NativeTransportError:
                 pass
         return self._bench_status_profile_ready is True
@@ -323,16 +305,15 @@ class _NativeTransportProfileMixin:
         return True
 
     def start(self, expected_profile_revision):
-        """Queue native UART startup against the exact loaded bench profile."""
+        """Wake a stopped or faulted UART supervisor for an immediate retry."""
         if expected_profile_revision != self.profile_revision:
             raise NativeTransportError(
                 "stale_profile",
                 "expected profile revision does not match the loaded profile")
-        ports = self._bench_ports()
+        self._check_bench_profile()
         driver = self._require_driver()
         try:
-            driver.start(ports[0], ports[1], self.profile_revision,
-                         expected_profile_revision, self.runtime_id)
+            driver.start(expected_profile_revision, self.runtime_id)
         except Exception as exc:
             raise NativeTransportError("native_start_failed", str(exc))
         return self.status()

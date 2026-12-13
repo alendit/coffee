@@ -261,7 +261,7 @@ class _NativeTransportDisplayMixin:
             raise NativeTransportError(
                 "invalid_command_payload",
                 "command payload must contain 1..%d bytes" % MAX_COMMAND_BYTES)
-        self._bench_ports()
+        self._check_bench_profile()
         if self.status().get("generated_command_available") is not True:
             raise NativeTransportError(
                 "native_transport_stopped",

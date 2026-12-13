@@ -940,6 +940,7 @@ bool coffee_data_plane_pump_strength_reset(
 bool coffee_data_plane_steam_water_ready(void);
 /* Temporarily set the existing pump-strength owner to 100% for ready flush. */
 bool coffee_data_plane_brew_flush_override(bool active);
+void coffee_data_plane_release_pump_control(void);
 bool coffee_data_plane_pump_flow_configure(
     bool enabled, uint32_t delay_ms, uint32_t expected_revision);
 bool coffee_data_plane_pump_flow_configure_settings(

@@ -1,0 +1,142 @@
+#include <assert.h>
+#include <string.h>
+
+#include "builtin_protocol.h"
+#include "coffee_profile_metrics.h"
+#include "control_core.h"
+#include "brew_runtime.h"
+
+typedef void *QueueHandle_t, *QueueSetHandle_t, *SemaphoreHandle_t, *TaskHandle_t, *EventGroupHandle_t;
+typedef int portMUX_TYPE;
+#define COFFEE_COMMAND_RECEIPTS 16
+#define COFFEE_GENERATED_COMMAND_LIMIT 8
+#define COFFEE_PORT_MASK 3
+#define COFFEE_FIRMWARE_REVISION "firmware"
+#define COFFEE_TRANSPORT_REVISION "transport"
+#define pdTRUE 1
+#define portMAX_DELAY 0
+#include "state.h"
+
+static coffee_uart_state_t coffee_uart;
+static coffee_control_core_t core;
+#define COFFEE_CONTROL_CORE core
+static bool locked, data_available = true;
+static uint32_t cutoff, run, resets, revokes, releases;
+static void state_lock(void) { assert(!locked); locked = true; }
+static void state_unlock(void) { assert(locked); locked = false; }
+static void capture_lock(void) { state_lock(); }
+static void capture_unlock(void) { state_unlock(); }
+static int xSemaphoreTake(void *lock, int delay) { (void)delay; return lock != NULL; }
+static void xSemaphoreGive(void *lock) { assert(lock); }
+static void vTaskDelay(int ticks) { assert(ticks == 1); }
+static uint64_t esp_timer_get_time(void) { return 1000; }
+static int xQueueSend(void *queue, const coffee_generated_command_t *item, int wait) {
+    assert(queue && item->length && !locked && !wait);
+    return 0; // Simulate a full queue so the owner must unwind its reservation.
+}
+static void control_sync_injection_receipt(unsigned direction) { (void)direction; }
+static void flow_debug_capture_settings_load(void) {}
+static void coffee_data_plane_set_identity(const char *id, const char *profile,
+        const char *firmware, const char *transport) {
+    assert(id && profile && firmware && transport && !locked);
+}
+static bool coffee_data_plane_start(void) { return data_available; }
+static void coffee_data_plane_pump_strength_startup_notify(void) {}
+static void coffee_data_plane_release_pump_control(void) { releases++; }
+static void coffee_data_plane_stop_input_run_begin(uint32_t generation, uint64_t now,
+                                                   uint32_t sequence) {
+    assert(now && !locked);
+    run = generation;
+    cutoff = sequence;
+}
+static void coffee_data_plane_stop_input_run_invalidate(uint32_t generation) {
+    if (run == generation) run = 0;
+}
+bool coffee_brew_runtime_start(void) { return true; }
+void coffee_brew_runtime_revoke(const char *id, const char *reason, const char *source) {
+    assert(!strcmp(id, "old") && reason && source);
+    revokes++;
+}
+coffee_brew_command_result_t coffee_brew_runtime_command(
+        const coffee_brew_command_t *command, uint32_t wait, coffee_brew_status_t *status) {
+    assert(command->kind == COFFEE_BREW_CMD_RESET && wait && !status);
+    resets++;
+    return COFFEE_BREW_RESULT_OK;
+}
+
+#include "owner.h"
+#include "coffee_uart_command_native.inc.h"
+#include "coffee_machine_session.inc.h"
+
+int main(void) {
+    coffee_control_core_init(&core);
+    strcpy(coffee_uart.profile_revision, "profile");
+    coffee_uart.supervisor = coffee_uart.control_lock = &core;
+    coffee_uart.workers[0] = coffee_uart.worker_queue_sets[0] = coffee_uart.command_queues[0] = &core;
+    coffee_uart.published_lifecycle.state = COFFEE_STATE_RUNNING;
+    coffee_uart.start_committed = true;
+    coffee_uart.run_generation = 7;
+    coffee_uart.capture_sequence = 50;
+    assert(coffee_machine_attach("a", "other") == MACHINE_PROFILE_MISMATCH);
+    data_available = false;
+    assert(coffee_machine_attach("a", "profile") == MACHINE_START_FAILED && !run);
+    data_available = true;
+    assert(coffee_machine_attach("a", "profile") == MACHINE_ATTACHED && cutoff == 50);
+    coffee_uart.capture_sequence++;
+    assert(coffee_machine_attach("a", "profile") == MACHINE_ATTACHED && cutoff == 50);
+    assert(coffee_machine_attach("b", "profile") == MACHINE_PROFILE_MISMATCH);
+    coffee_command_receipt_t receipt;
+    const uint8_t bytes[] = {0x80, 0x11, 0x02, 0x03};
+    coffee_uart.control_claim_pending_mask = 1;
+    assert(enqueue_command_native(0, bytes, 1, &receipt) == COMMAND_OWNED);
+    coffee_uart.control_claim_pending_mask = 0;
+    assert(enqueue_command_native(0, bytes, 1, &receipt) == COMMAND_ACCEPTED);
+    assert(receipt.id && receipt.error == COFFEE_ERR_BUSY && generated_commands_settled_locked(3));
+    assert(coffee_control_open(&core, "old", "a", "profile", 7, 1000, 10000) == COFFEE_CONTROL_OK);
+    coffee_control_plan_t plan = {0};
+    plan.enabled[0] = true;
+    const coffee_builtin_frame_descriptor_t *frame = coffee_builtin_frame_descriptor(
+        COFFEE_BUILTIN_FRAME_LCC_COMMAND);
+    coffee_control_descriptor_t *d = &plan.descriptors[0];
+    d->length = frame->length;
+    d->header = frame->header;
+    d->checksum_start = frame->checksum_start;
+    d->checksum_end = frame->checksum_end;
+    d->checksum_offset = frame->checksum_offset;
+    d->checksum_mask = frame->checksum_mask;
+    d->hold_us = frame->hold_us;
+    memcpy(d->editable_mask, frame->editable_mask, frame->length);
+    assert(coffee_control_publish(&core, "old", &plan, 0, 1000, NULL) == COFFEE_CONTROL_OK);
+    control_sync_owned_mask();
+    assert(enqueue_command_native(0, bytes, 1, &receipt) == COMMAND_OWNED);
+    uint8_t original[5] = {d->header, 1, 2, 3, 0};
+    original[4] = coffee_protocol_checksum(original, d->checksum_start,
+                                            d->checksum_end, d->checksum_mask);
+    uint8_t output[5];
+    unsigned total = 0;
+    for (unsigned i = 0; i < sizeof(original); ++i) {
+        if (i == 2) {
+            assert(!total && coffee_machine_detach());
+            assert(!run && revokes == 1 && resets == 1 && releases == 1);
+            assert(!core.session.active && !control_session_matches_locked("old"));
+            assert(!coffee_uart.command_receipts[0].id);
+            assert(enqueue_command_native(0, bytes, 1, &receipt) == COMMAND_OFFLINE);
+        }
+        bool consumed = false;
+        while (!consumed) {
+            coffee_control_event_t event = {0};
+            if (coffee_control_feed_byte(&core, 0, original[i], 1000 + i * 100,
+                                         &event, &consumed)) {
+                assert(total + event.output_length <= sizeof(output));
+                memcpy(output + total, event.output, event.output_length);
+                total += event.output_length;
+            } else assert(consumed);
+        }
+    }
+    assert(total == sizeof(output) && !memcmp(original, output, total));
+    assert(coffee_machine_attach("b", "profile") == MACHINE_ATTACHED);
+    assert(run == 7 && cutoff == 51 && generated_command_running());
+    assert(coffee_control_close(&core, "old") == COFFEE_CONTROL_ERR_SESSION);
+    assert(coffee_control_open(&core, "new", "b", "profile", 7, 2000, 10000) == COFFEE_CONTROL_OK);
+    return 0;
+}

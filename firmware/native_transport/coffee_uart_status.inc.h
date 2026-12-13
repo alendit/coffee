@@ -135,7 +135,7 @@ static mp_obj_t coffee_uart_status_dict(void) {
     }
     command_available = coffee_uart.published_lifecycle.state == COFFEE_STATE_RUNNING &&
         coffee_uart.start_committed && !coffee_uart.stop_requested &&
-        coffee_uart.async_fault == 0;
+        coffee_uart.async_fault == 0 && coffee_uart.runtime_id[0] != '\0';
     state_unlock();
     last_error = lifecycle.last_error;
     drained = lifecycle.tx_drain_complete;
