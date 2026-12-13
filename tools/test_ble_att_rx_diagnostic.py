@@ -1,5 +1,6 @@
 """Focused wiring checks for opt-in NimBLE ATT receive and link diagnostics."""
 
+import json
 import os
 from pathlib import Path
 import re
@@ -104,64 +105,21 @@ int main(void) {{
                                  check=False)
             self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
 
-    def test_build_flag_is_default_off_and_bad_values_fail_before_build_setup(self):
-        build_script = (ROOT / "tools/build-firmware.sh").read_text()
-        cmake = (ROOT / "firmware/native_transport/micropython.cmake").read_text()
+    @unittest.skipUnless(os.environ.get("COFFEE_DIAG_BUILD_PATH"), "requires a firmware build")
+    def test_compiled_board_includes_tracing_only_when_requested(self):
+        build = Path(os.environ["COFFEE_DIAG_BUILD_PATH"])
+        commands = json.loads((build / "compile_commands.json").read_bytes())
+        sources = {Path(row["file"]).name for row in commands}
+        requested = os.environ.get("COFFEE_BLE_ATT_RX_DIAG", "0") == "1"
+        for name in ("bookoo_scale_att_diag.c", "bookoo_scale_att_trace.c",
+                     "bookoo_scale_link_diag.c"):
+            self.assertEqual(name in sources, requested, name)
+        owner = [row for row in commands if Path(row["file"]).name == "coffee_ble.c"]
+        self.assertTrue(owner)
+        for row in owner:
+            self.assertEqual("-DCOFFEE_BLE_ATT_RX_DIAG=1" in row["command"], requested)
 
-        self.assertIn("coffee_ble_diag_flag=${COFFEE_BLE_ATT_RX_DIAG:-0}",
-                      build_script)
-        self.assertIn("COFFEE_BLE_ATT_RX_DIAG must be 0 or 1", build_script)
-        self.assertIn("-DCOFFEE_BLE_ATT_RX_DIAG=$coffee_ble_diag_cmake",
-                      build_script)
-        self.assertIn('"Enable bounded Bookoo ATT tracing and link diagnostics" OFF',
-                      cmake)
-        self.assertIn("${CMAKE_BINARY_DIR}/coffee_nimble_att_rx_diag", cmake)
-        self.assertIn("host/nimble/nimble/nimble/host/src", cmake)
-        self.assertIn("apply --check", cmake)
-        self.assertIn("apply --check --unidiff-zero", cmake)
-        self.assertIn("Pinned NimBLE ATT diagnostic patch does not apply", cmake)
-        self.assertIn("nimble-att-dispatch-diagnostic.patch", cmake)
-        self.assertIn("nimble-att-trace-diagnostic.patch", cmake)
-        self.assertIn("coffee_ble_diag_att_trace_connection_birth(conn->bhc_handle,",
-                      cmake)
-        self.assertIn("COFFEE_NIMBLE_ATT_DISPATCH_SOURCE_REPLACED", cmake)
-        self.assertIn("COFFEE_NIMBLE_ATT_CMD_SOURCE_REPLACED", cmake)
-        self.assertIn("COFFEE_NIMBLE_GATTC_SOURCE_REPLACED", cmake)
-        self.assertIn("COFFEE_NIMBLE_GAP_SOURCE_REPLACED", cmake)
-        self.assertIn("COFFEE_NIMBLE_GAP_TRACE_PATCHED", cmake)
-        self.assertIn("bookoo_scale_att_diag.c", cmake)
-        self.assertIn("bookoo_scale_att_trace.c", cmake)
-        self.assertIn("bookoo_scale_link_diag.c", cmake)
-        diagnostic_block_start = cmake.index("if(COFFEE_BLE_ATT_RX_DIAG)")
-        diagnostic_block_end = cmake.index("\nelse()", diagnostic_block_start)
-        diagnostic_block = cmake[diagnostic_block_start:diagnostic_block_end]
-        self.assertIn("target_compile_definitions(usermod_coffee_ble INTERFACE",
-                      diagnostic_block)
-        self.assertIn("target_sources(usermod_coffee_ble INTERFACE",
-                      diagnostic_block)
-        self.assertIn("bookoo_scale_link_diag.c", diagnostic_block)
-        for diagnostic_input in (
-                "nimble-att-rx-diagnostic.patch",
-                "nimble-att-dispatch-diagnostic.patch",
-                "nimble-att-trace-diagnostic.patch",
-                "ble_gap.c",
-                "bookoo_scale_att_trace.c"):
-            self.assertIn(diagnostic_input, diagnostic_block)
-            self.assertNotIn(diagnostic_input,
-                             cmake[:diagnostic_block_start] +
-                             cmake[diagnostic_block_end:])
-        self.assertNotIn("bookoo_scale_att_diag.c",
-                         cmake[:diagnostic_block_start] +
-                         cmake[diagnostic_block_end:])
-        self.assertNotIn("bookoo_scale_link_diag.c",
-                         cmake[:diagnostic_block_start] +
-                         cmake[diagnostic_block_end:])
-        self.assertNotIn("bookoo_scale_att_trace.c",
-                         cmake[:diagnostic_block_start] +
-                         cmake[diagnostic_block_end:])
-        self.assertIn('message(STATUS "Bookoo ATT trace and link diagnostics disabled")',
-                      cmake[diagnostic_block_end:])
-
+    def test_invalid_diagnostic_flag_fails_before_build_setup(self):
         with tempfile.TemporaryDirectory(prefix="coffee-att-diag-invalid-") as tmp:
             workspace = Path(tmp) / "must-not-be-created"
             env = os.environ.copy()

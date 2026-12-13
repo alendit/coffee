@@ -94,8 +94,8 @@ class NativeOwnerSeamTests(unittest.TestCase):
             self.assertIn("CONFIG_BT_" + option, config)
         self.assertNotIn("CONFIG_BT_NIMBLE_ROLE_BROADCASTER=y", config)
         modules = (build / "genhdr" / "moduledefs.h").read_text()
-        self.assertIn("MP_QSTR_coffee_ble", modules)
-        self.assertNotIn("MP_QSTR_bluetooth,", modules)
+        self.assertIn("MP_QSTR_coffee_ble)", modules)
+        self.assertNotIn("MP_QSTR_bluetooth)", modules)
 
     def test_capture_history_uses_psram_and_keeps_diagnostic_tasks_internal(self):
         ring_init = function_body(
