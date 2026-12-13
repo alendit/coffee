@@ -125,13 +125,14 @@ independently from PID settings; a missing choice defaults on. A selected
 recipe temperature is applied while idle, and changes during a shot wait until
 that machine shot ends.
 
-Standby shows the status corner and `standby`. Across the default views,
-the top right shows Wi-Fi, the Bluetooth scale, the pump, the pressure
+Standby shows shot counts and coffee totals for today and this month.
+The totals sit side by side in landscape and stack in portrait.
+The top right of each default view shows Wi-Fi, the Bluetooth scale, the pump, the pressure
 sensor and a single proxy symbol. The upper arrow points right for messages
 from the LCC. The lower arrow points left for messages from the Gicar. Each
 arrow dims independently after one second without traffic. The full firmware
-version sits below the icons. When connected and ready, the scale, pump
-and pressure icons match the mint, lilac and cyan chart traces.
+version fits directly below the 74-pixel icon row. When connected and ready,
+the scale, pump and pressure icons match the mint, lilac and cyan chart traces.
 
 The remembered scale starts on the first observed machine-on transition.
 The native scale owner handles decoding and tare.
@@ -162,13 +163,15 @@ to the reading. The cyan temperature trace has its own scale. The amber
 heater request uses the lower part of the chart, or the full height when
 only heat is enabled. A gap in one channel leaves the other visible.
 
-The footer shows only the heater request. In either orientation the Ready
-tap area starts at the footer divider, below the time labels. Steam has a separate timer.
-Faults and a disconnected selected scale appear in amber above the chart.
+The main temperature uses DejaVu56 and the target uses DejaVu24.
+The target moves below the reading in portrait. Steam has its own timer.
+The footer shows the heater request on the left. On Ready, Preheating
+and Cooling down the selected recipe appears on the right. Amber warnings
+take priority there, including a disconnected selected scale. In either
+orientation the Ready tap area starts at the divider below the time labels.
 Monitor shows the brew override checkbox. Custom layouts can still bind
 `thermal_override` to display the brew or steam override state.
-Standby retains version, connectivity and usage totals. Swipe up from
-Standby or Ready at temperature for the full statistics screen.
+Swipe up from Standby or Ready at temperature for the full statistics screen.
 
 The native graphs use the RGB565 palette in
 `firmware/native_transport/display_palette.h`. Keep the retained layout's
@@ -229,13 +232,14 @@ generation that the compositor used. Supported operations are `fillScreen`, `set
 `drawSmoothLine`, `drawCircle`, `fillCircle` and `drawArc`.
 `drawSmoothLine` takes the same endpoints and color as `drawLine` and
 antialiases the stroke. The status icons use it. Fonts are `Font0`, `DejaVu9`,
-`DejaVu12`, `DejaVu18` and `DejaVu40`. Text contains at most 23 UTF-8 bytes per
-command. Retained commands also include:
+`DejaVu12`, `DejaVu18`, `DejaVu24`, `DejaVu40` and `DejaVu56`.
+Each command can hold up to 23 UTF-8 bytes of text.
 
 - `drawValue(field, format, missing, x, y, right)`: one `%f` conversion for a
   numeric value or `%s` for a named label; `missing` holds at most seven bytes.
 - `when(field, enabled)` / `endWhen()`: include a group when a native boolean
-  field matches. Groups may nest.
+  field matches. Groups may nest. A condition on `thermal_warning` is true
+  when its label is nonempty.
 - `drawReadyGraph()`, `drawTemperatureGraph()`, `drawLiveGraph()`.
 - `drawPlan()` draws the current page of the selected recipe's Plan when open.
 - A colour argument may be `[field, true_colour, false_colour]` or `[field]`

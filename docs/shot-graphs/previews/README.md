@@ -20,7 +20,7 @@ warning. The browser download and the file passed to the intercepted share
 request matched byte for byte for the same view. No file was sent.
 
 The CoreS3 images are host renders using the display code, RGB565 palette
-and bitmap fonts from the build stamped `20261213095552`. The top right
+and bitmap fonts from the build stamped `20261213105902`. The top right
 shows that build's version and simulated connections. The host approximates
 the display's antialiasing.
 [History](mcu-history.png), [stage inspection](mcu-selected.png) and
@@ -34,6 +34,9 @@ The [interrupted](mcu-interrupted.png) and
 case there is no stop timestamp, so the duration reads `-- s` and the dotted
 strip marks the interval without stage evidence.
 
+[Standby](../../screenshots/standby.png) and
+[portrait Standby](../../screenshots/standby-portrait.png) use example
+shot counts and coffee totals.
 The [Preheating](../../screenshots/preheating.png),
 [Ready](../../screenshots/controller.png),
 [Cooling down](../../screenshots/cooling-down.png) and

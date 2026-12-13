@@ -24,13 +24,16 @@ part of the minute.
 for **Cooling down** and then **Ready** as the temperature returns to
 within 2 °C of the brew target.
 
-The footer shows the current heater request. On Ready, tap below the divider
-to toggle the brew temperature override. Check **Temp override** in the
+The footer shows the heater request on the left. On Preheating, Ready and
+Cooling down, the recipe name on the right gives way to any active warning.
+On Ready, tap below the divider to toggle the brew temperature override.
+Check **Temp override** in the
 browser's Monitor to see the saved setting.
 
 Swipe down for the selected recipe's plan, left
-for Recipes or right for History. From Ready at temperature, swipe up for
-statistics.
+for Recipes or right for History. [Standby](../screenshots/standby.png)
+shows the shot count and coffee total for today and this month.
+Swipe up from Standby or Ready at temperature for detailed statistics.
 
 ## Follow the shot
 

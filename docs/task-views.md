@@ -8,15 +8,17 @@ and native control.
 
 ## Interaction
 
-An off machine shows standby. A press on the center touch button wakes a
-sleeping display. Press and release again with standby visible to turn the
+An off machine shows [Standby](screenshots/standby.png) with shot counts
+and coffee totals for today and this month. The center touch button wakes
+a sleeping display. Press and release again with Standby visible to turn the
 machine on. With the machine ready, hold for at least one second and release to
 turn it off. The button uses the Shelly configured in the browser power
 settings. Bluetooth starts when the controller observes the machine turn on.
 
 Ready, Preheating and Cooling down show the selected recipe, temperature,
 target and the last minute of temperature and heater requests. Steam uses
-its own target and elapsed time. The bottom row shows the heater request.
+its own target and elapsed time. The bottom row shows the heater request
+on the left. A warning takes priority over the recipe name on the right.
 Tap the footer below the time axis on Ready to change the brew temperature
 override. The time labels are outside the tap area in both orientations.
 The **Temp override** checkbox in the browser's Monitor shows the saved
