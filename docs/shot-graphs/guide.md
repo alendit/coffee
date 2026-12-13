@@ -32,8 +32,10 @@ browser's Monitor to see the saved setting.
 
 Swipe down for the selected recipe's plan, left
 for Recipes or right for History. [Standby](../screenshots/standby.png)
-shows the shot count and coffee total for today and this month.
-Swipe up from Standby or Ready at temperature for detailed statistics.
+shows today's shot count and estimated coffee use beside the monthly totals.
+The bars count shots per day from the first of the month through today.
+Look for today's date in mint. Swipe up from Standby or Ready at temperature
+for weekly totals and details about the coffee estimates.
 
 ## Follow the shot
 

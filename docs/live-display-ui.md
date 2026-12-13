@@ -125,8 +125,18 @@ independently from PID settings; a missing choice defaults on. A selected
 recipe temperature is applied while idle, and changes during a shot wait until
 that machine shot ends.
 
-Standby shows shot counts and coffee totals for today and this month.
-The totals sit side by side in landscape and stack in portrait.
+Standby shows today's totals beside the monthly totals in both
+[landscape](screenshots/standby.png) and
+[portrait](screenshots/standby-portrait.png). The bars below count shots
+from the first of the month through today. Today's date and bar are mint.
+Dates with zero shots have an empty slot.
+
+`TaskView` groups the completed statistics scan by shot start date in
+Europe/Berlin. The daily counts supply both totals and the Monday-based
+weeks on the Statistics screen. A shot with an unknown dose still counts.
+An asterisk marks a partial coffee estimate. The native Standby renderer
+reads at most 31 counts from the display frame.
+
 The top right of each default view shows Wi-Fi, the Bluetooth scale, the pump, the pressure
 sensor and a single proxy symbol. The upper arrow points right for messages
 from the LCC. The lower arrow points left for messages from the Gicar. Each

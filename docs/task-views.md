@@ -8,12 +8,16 @@ and native control.
 
 ## Interaction
 
-An off machine shows [Standby](screenshots/standby.png) with shot counts
-and coffee totals for today and this month. The center touch button wakes
-a sleeping display. Press and release again with Standby visible to turn the
-machine on. With the machine ready, hold for at least one second and release to
-turn it off. The button uses the Shelly configured in the browser power
-settings. Bluetooth starts when the controller observes the machine turn on.
+When the machine is off, [Standby](screenshots/standby.png) shows shot
+counts and estimated coffee use for today and the current month. Each bar
+shows how many shots started on that date in Berlin. Today's bar and date
+are mint. Days without shots keep their place on the axis.
+
+The center touch button wakes a sleeping display. Press and release again
+with Standby visible to turn the machine on. With the machine ready, hold
+for at least one second and release to turn it off. The button uses the
+Shelly configured in the browser power settings. Bluetooth starts when the
+controller observes the machine turn on.
 
 Ready, Preheating and Cooling down show the selected recipe, temperature,
 target and the last minute of temperature and heater requests. Steam uses
@@ -27,9 +31,12 @@ settings are separate.
 
 Swipe right for History, left for Recipes or down for Plan. Swipe up for
 Statistics from Standby or when the machine is at Ready temperature.
-Swipe up or down to change recipes or recorded shots. In Plan, swipe left
-or right to page through the selected revision and swipe up to return to
-Ready. These gestures work on the LCD and the extended touch strip.
+This view groups the month's shots by week. Swipe down to return.
+
+In Recipes or History, swipe up or down to change recipes or recorded shots.
+In Plan, swipe left or right to page through the selected revision and swipe
+up to return to Ready. These gestures work on the LCD and the extended touch
+strip.
 
 A new brew takes priority over navigation and steam. The stage bar follows
 the recipe revision selected at admission. The main reading and graph
