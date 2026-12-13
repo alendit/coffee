@@ -140,8 +140,6 @@ def run_production_boot(nvs, ble, use_production_logger=False):
     network.WLAN = lambda interface: ap if interface == 1 else sta
     machine = types.ModuleType("machine")
     machine.reset_cause = lambda: 1
-    m5 = types.ModuleType("M5")
-    m5.begin = lambda: events.append(("m5.begin", None))
     diagnostics = boot_diagnostics if use_production_logger else \
         types.ModuleType("boot_diagnostics")
     logs = []
@@ -173,7 +171,6 @@ def run_production_boot(nvs, ble, use_production_logger=False):
     time_module.ticks_diff = clock.ticks_diff
     time_module.sleep_ms = clock.sleep_ms
     modules = {
-        "M5": m5,
         "boot_diagnostics": diagnostics,
         "coffee_ble": coffee_ble,
         "coffee_secrets": secrets,
@@ -210,8 +207,6 @@ class EarlyScaleStartupTests(unittest.TestCase):
         self.assertEqual(ble.configure_calls, [DEVICE])
         self.assertEqual(ble.start_calls, 1)
         self.assertEqual(ble.status_calls, 1)
-        self.assertLess(events.index(("m5.begin", None)),
-                        events.index(("sta.active", True)))
         self.assertLess(events.index(("sta.active", True)),
                         events.index(("ble.configure", DEVICE["address"], 1)))
         self.assertLess(events.index(("ble.configure", DEVICE["address"], 1)),

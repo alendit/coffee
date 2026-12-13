@@ -170,26 +170,19 @@ class WifiSupervisionTests(unittest.TestCase):
         network.WLAN = lambda interface: ap if interface == 1 else sta
         machine = types.ModuleType("machine")
         machine.reset_cause = lambda: 1
-        m5 = types.ModuleType("M5")
-        display_calls = []
-        m5.begin = lambda: display_calls.append(("begin", None))
-        m5.Display = types.SimpleNamespace(
-            setRotation=lambda rotation: display_calls.append(("rotation", rotation)))
         diagnostics = types.ModuleType("boot_diagnostics")
         diagnostics.append = lambda event, **fields: logs.append((event, fields))
         diagnostics.reset_cause_name = lambda reset_cause, _machine: "soft"
         secrets = types.ModuleType("coffee_secrets")
         secrets.SSID = "CoffeeNet"
         secrets.WIFI_PASSWORD = "never-print-this"
-        modules = {"network": network, "machine": machine, "M5": m5,
+        modules = {"network": network, "machine": machine,
                    "boot_diagnostics": diagnostics,
                    "coffee_secrets": secrets}
         with patch.dict(sys.modules, modules):
             namespace = {"__name__": "boot"}
             exec(compile(source, "firmware/boot.py", "exec"), namespace)
 
-        # Boot starts M5 hardware; main.py loads and applies persisted rotation.
-        self.assertIn(("begin", None), display_calls)
         self.assertEqual(ap.active_calls, [False])
         self.assertEqual(sta.active_calls, [True])
         self.assertEqual(sta.config_calls, [{"reconnects": -1}])

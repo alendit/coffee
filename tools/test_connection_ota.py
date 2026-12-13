@@ -1582,7 +1582,7 @@ class TaskViewAndWakeRouteTests(unittest.TestCase):
             recipe_page=lambda *args: calls.append(("page", args)) or 10,
             recipe_detail=lambda *args: calls.append(("detail", args)) or 11,
             recipe_profile_save=lambda *args: calls.append(("save", args)) or 12,
-            recipe_selected=lambda: json.dumps(selected),
+            recipe_selected=lambda: selected,
             job=lambda job_id: {"job_id": job_id, "state": "completed", "kind": "recipe",
                 "bytes": json.dumps(dict(staged, profile=profile)).encode()})
         native = NativeTransport({}, "a" * 64, "runtime-a", native_driver=driver)
