@@ -69,6 +69,12 @@ typedef struct {
     uint8_t recorder_started;
 } coffee_brew_last_stop_t;
 
+/* Temperatures seen by the admission gate, in display degrees Celsius. */
+typedef struct {
+    uint64_t requested_us;
+    float initial_c, projected_c, target_c;
+} coffee_brew_loading_t;
+
 typedef struct {
     uint32_t sequence;
     uint32_t steps;
@@ -119,6 +125,7 @@ typedef struct {
     uint8_t horizon_latched;
     uint8_t reserved3;
     uint64_t latched_horizon_us;
+    coffee_brew_loading_t loading;
     /* Current native path owner output, including the preinfusion pump gate. */
     uint8_t brew_path_owner_active;
     uint8_t brew_path_pump_on;

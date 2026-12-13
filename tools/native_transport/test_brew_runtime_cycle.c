@@ -1150,6 +1150,11 @@ static void test_cancelled_loading_request_never_starts_late(void) {
     coffee_brew_runtime_host_test_task_once();
     assert(s_lifecycle_admissions == 1 && s_lifecycle_starts == 0 &&
            !s_input.pump && !s_input.valve);
+    coffee_brew_runtime_status(&status);
+    assert(status.loading.requested_us == requested_us &&
+           status.loading.initial_c == status.loading.projected_c &&
+           status.loading.projected_c < status.loading.target_c &&
+           fabsf(status.loading.target_c - 94.0f) < .001f);
 
     s_now_us += 100000;
     refresh_fresh_sample((uint64_t)s_now_us);
@@ -1213,6 +1218,8 @@ static void test_loading_completion_skips_cached_real_pid_sample(void) {
     assert(s_lifecycle_admissions == 1U && s_lifecycle_starts == 0U &&
            s_plugin_step_calls != 0U && !s_input.pump && !s_input.valve);
 
+    coffee_brew_runtime_status(&status);
+    const float initial_c = status.loading.initial_c;
     const uint64_t cached_sample_rx_us = s_input.sensor_rx_us;
     const uint32_t steps_before_loading_end = s_plugin_step_calls;
     const uint32_t resets_before_loading_end = s_plugin_reset_calls;
@@ -1227,6 +1234,8 @@ static void test_loading_completion_skips_cached_real_pid_sample(void) {
     s_now_us += 100000;
     coffee_brew_runtime_host_test_task_once();
     coffee_brew_runtime_status(&status);
+    assert(status.loading.initial_c == initial_c &&
+           status.loading.projected_c >= status.loading.target_c);
     assert(s_input.sensor_rx_us == cached_sample_rx_us &&
            s_plugin_step_calls == steps_before_loading_end &&
            s_plugin_reset_calls == resets_before_loading_end &&

@@ -405,6 +405,18 @@ static void cycle(void) {
         const bool thermal_ready = !s_brew_enabled ||
             (temperature_fresh && isfinite(projected) &&
              projected >= s_thermal_model.target_raw_c);
+        // Publish the gate's existing projection. Keep the first fresh sample
+        // for this request even when the display joins partway through loading.
+        status_write_begin();
+        if (s_status.loading.requested_us != s_request_us) {
+            s_status.loading.requested_us = s_request_us;
+            s_status.loading.initial_c = NAN;
+        }
+        s_status.loading.target_c = s_thermal_model.target_raw_c - s_config.e_c;
+        s_status.loading.projected_c = temperature_fresh ? projected - s_config.e_c : NAN;
+        if (!isfinite(s_status.loading.initial_c))
+            s_status.loading.initial_c = s_status.loading.projected_c;
+        status_write_end();
         if (!thermal_ready) {
             set_reason("thermal_loading", BREW_PHASE_WAIT_PATH);
         } else {
