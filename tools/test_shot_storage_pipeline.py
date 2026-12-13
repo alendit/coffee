@@ -1053,13 +1053,14 @@ int main() {
         input_start = source.index("enum TelemetryInputKind : uint8_t {")
         input_end = source.index("\nQueueHandle_t s_telemetry_queue", input_start)
         input_types = source[input_start:input_end]
-        submit = extract(source,
-            'extern "C" bool coffee_data_plane_scale_event(',
-            '\nextern "C" bool coffee_data_plane_pressure_event(')
+        submit = extract(source, "template<class Event>\nbool submit_sensor_event(",
+                         'extern "C" void coffee_data_plane_set_identity(')
+        submit += extract(source, 'extern "C" bool coffee_data_plane_scale_event(',
+                          'extern "C" bool coffee_data_plane_pressure_status(')
         dispatch = extract(source, "void process_telemetry_input(",
                            "void process_brew_lifecycle_input(")
-        loss = extract(source, "void telemetry_apply_scale_drops(",
-                       "void telemetry_apply_pressure_drops(")
+        loss = extract(source, "template<class Event>\nbool telemetry_take_loss(",
+                       "void telemetry_advance_scale_watermark_if_drained(")
         watermark = extract(source,
             "void telemetry_advance_scale_watermark_if_drained(",
             "void publish_shot_live_status(")
@@ -1101,12 +1102,8 @@ struct FakeTelemetryQueue {
 };
 typedef FakeTelemetryQueue *QueueHandle_t;
 static QueueHandle_t s_telemetry_queue;
-static int32_t s_scale_input_depth;
-static int32_t s_pressure_input_depth;
-static uint32_t s_scale_input_high_water;
-static uint32_t s_scale_input_dropped;
-static uint64_t s_scale_input_drop_first_us;
-static uint64_t s_scale_input_drop_last_us;
+#include "sensor_ingress.hpp"
+static SensorIngress s_scale_input, s_pressure_input;
 static uint32_t s_telemetry_high_water;
 static BaseType_t xQueueSend(QueueHandle_t queue, const void *item, uint32_t) {
     if (queue == nullptr || queue->count >= queue->capacity) return 0;
@@ -1121,7 +1118,6 @@ struct TelemetryState {
     CoffeeShotRecorder shot_recorder{cup};
     coffee_brew_input_t brew_input;
     coffee_cleaning_state_t cleaning;
-    uint32_t scale_input_dropped_seen;
     char native_shot_id[COFFEE_SHOT_ID_BYTES];
     uint64_t last_frame_us;
     uint64_t shot_recorder_last_us;
@@ -1203,6 +1199,20 @@ int main() {
     lost_ready.reason = COFFEE_SHOT_SCALE_REASON_STREAM_READY;
     lost_ready.received_us = 130000;
     assert(!coffee_data_plane_scale_event(&lost_ready));
+    coffee_pressure_event_t gap = {};
+    gap.kind = COFFEE_PRESSURE_EVENT_QUALITY;
+    gap.reason = COFFEE_PRESSURE_REASON_INGRESS_LOSS;
+    gap.count = 4;
+    gap.received_us = 145000;
+    gap.loss_first_us = 124000;
+    gap.loss_last_us = 140000;
+    assert(!coffee_data_plane_pressure_event(&gap));
+    assert(s_pressure_input.depth() == 0 && s_pressure_input.dropped_locked() == 4);
+    assert(s_scale_input.dropped_locked() == 2);
+    coffee_pressure_event_t loss = {};
+    assert(s_pressure_input.take_loss_locked(loss) && loss.count == 4 &&
+           loss.loss_first_us == 124000 && loss.loss_last_us == 140000);
+    assert(!s_pressure_input.take_loss_locked(loss));
     s_telemetry_queue = &queue;
     telemetry_sync_scale_readiness(&recovered, 150000);
     for (uint32_t i = 0; i < 5; ++i) {
@@ -1316,12 +1326,8 @@ int main() {
            recovered_live.last_weight_delta_cg == 800 && recovered_scale_row);
 
     emitted_count = 0;
-    s_scale_input_depth = 0;
-    s_scale_input_dropped = 0;
-    s_scale_input_high_water = 0;
+    s_scale_input = {};
     s_telemetry_high_water = 0;
-    s_scale_input_drop_first_us = 0;
-    s_scale_input_drop_last_us = 0;
     g_ble_scale_snapshot = {};
     TelemetryState state = {};
     state.shot_recorder.configure(emit, nullptr, make_start, nullptr);
@@ -1362,12 +1368,12 @@ int main() {
     sample.address_type = 1;
     sample.address[5] = 7;
     assert(coffee_data_plane_scale_event(&sample));
-    assert(queue.count == 1 && s_scale_input_depth == 1 &&
-           s_scale_input_high_water == 1 && s_scale_input_dropped == 0);
+    assert(queue.count == 1 && s_scale_input.depth() == 1 &&
+           s_scale_input.high_water() == 1 && s_scale_input.dropped_locked() == 0);
     TelemetryInput input = queue.items[0];
     queue.count = 0;
     process_telemetry_input(&state, input);
-    assert(s_scale_input_depth == 0);
+    assert(s_scale_input.depth() == 0);
     state.shot_recorder.qualified_cycle(300, 91.0f, 10.0f, true);
     assert(emitted_count == 3 &&
            emitted[0].type == COFFEE_SHOT_EVENT_START &&
@@ -1384,9 +1390,7 @@ int main() {
     assert(!coffee_data_plane_scale_event(&dropped));
     dropped.received_us = 370;
     assert(!coffee_data_plane_scale_event(&dropped));
-    assert(s_scale_input_dropped == 2 && s_scale_input_depth == 0 &&
-           s_scale_input_drop_first_us == 350 &&
-           s_scale_input_drop_last_us == 370);
+    assert(s_scale_input.dropped_locked() == 2 && s_scale_input.depth() == 0);
     telemetry_apply_scale_drops(&state);
     state.shot_recorder.qualified_cycle(400, 92.0f, 10.0f, true);
     assert(emitted_count == 5 && emitted[3].type == COFFEE_SHOT_EVENT_SCALE &&
@@ -1400,10 +1404,7 @@ int main() {
     queue.capacity = 128;
     queue.count = 0;
     emitted_count = 0;
-    s_scale_input_depth = 0;
-    s_scale_input_dropped = 0;
-    s_scale_input_drop_first_us = 0;
-    s_scale_input_drop_last_us = 0;
+    s_scale_input = {};
     TelemetryState idle = {};
     idle.shot_recorder.configure(emit, nullptr, make_start, nullptr);
     idle.shot_recorder.qualified_cycle(1000, 90.0f, 0.0f, false);
@@ -1439,7 +1440,7 @@ int main() {
     }
     assert(idle.shot_recorder.pending_scale_depth() == 0 &&
            idle.shot_recorder.pending_scale_dropped() == 0 &&
-           s_scale_input_dropped == 0);
+           s_scale_input.dropped_locked() == 0);
     idle_event.reason = COFFEE_SHOT_SCALE_REASON_DISCONNECT;
     idle_event.received_us = 7500;
     g_now_us = idle_event.received_us;
@@ -1497,10 +1498,7 @@ int main() {
            idle.shot_recorder.pending_scale_dropped() == 0);
 
     emitted_count = 0;
-    s_scale_input_dropped = 0;
-    s_scale_input_depth = 0;
-    s_scale_input_drop_first_us = 0;
-    s_scale_input_drop_last_us = 0;
+    s_scale_input = {};
     queue.capacity = 128;
     TelemetryState overlap = {};
     overlap.shot_recorder.configure(emit, nullptr, make_start, nullptr);

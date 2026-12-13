@@ -119,7 +119,7 @@ void process_telemetry_input(TelemetryState *state,
     if (input.kind == TELEMETRY_INPUT_CAPTURE) {
         process_telemetry_record(state, input.value.capture);
     } else if (input.kind == TELEMETRY_INPUT_SCALE) {
-        __atomic_sub_fetch(&s_scale_input_depth, 1, __ATOMIC_RELAXED);
+        s_scale_input.release();
         if (state->stop_input_run_active &&
             input.value.scale.received_us < state->stop_input_admission_us)
             return;
@@ -128,7 +128,7 @@ void process_telemetry_input(TelemetryState *state,
         }
         state->shot_recorder.scale_event(input.value.scale);
     } else if (input.kind == TELEMETRY_INPUT_PRESSURE) {
-        __atomic_sub_fetch(&s_pressure_input_depth, 1, __ATOMIC_RELAXED);
+        s_pressure_input.release();
         if (state->cleaning.active &&
             !state->cleaning.preserve_previous_tail) return;
         state->shot_recorder.pressure_event(input.value.pressure);

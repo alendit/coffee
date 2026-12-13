@@ -4476,9 +4476,8 @@ uint32_t s_shot_loss_generation;
 uint32_t s_storage_errors;
 uint32_t s_telemetry_high_water;
 uint32_t s_telemetry_dropped;
-int32_t s_scale_input_depth, s_pressure_input_depth;
-uint32_t s_scale_input_high_water, s_scale_input_dropped;
-uint32_t s_pressure_input_high_water, s_pressure_input_dropped;
+#include "sensor_ingress.hpp"
+SensorIngress s_scale_input, s_pressure_input;
 bool s_touch_task_ready;
 coffee_touch_event_ring_t s_touch_event_ring = {};
 uint8_t s_storage_state;

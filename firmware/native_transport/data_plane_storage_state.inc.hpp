@@ -1,7 +1,5 @@
 coffee_log_file_t s_files[COFFEE_LOG_MAX_FILES] = {};
 size_t s_file_count = 0;
-uint32_t s_telemetry_dropped = 0;
-uint32_t s_telemetry_high_water = 0;
 uint32_t s_storage_errors = 0;
 uint8_t s_storage_state = 0;
 char s_storage_error[64] = "starting";

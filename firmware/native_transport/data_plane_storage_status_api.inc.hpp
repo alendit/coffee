@@ -27,23 +27,8 @@ extern "C" bool coffee_data_plane_status(coffee_data_plane_status_t *status) {
     status->storage_errors = s_storage_errors;
     status->telemetry_queue_high_water = s_telemetry_high_water;
     status->telemetry_dropped_records = s_telemetry_dropped;
-    status->telemetry_queue_depth = s_telemetry_queue == nullptr ? 0 :
-                                    uxQueueMessagesWaiting(s_telemetry_queue);
-    status->scale_input_capacity = kCaptureQueueDepth;
-    const int32_t scale_depth = __atomic_load_n(&s_scale_input_depth,
-                                                 __ATOMIC_RELAXED);
-    status->scale_input_depth = scale_depth > 0 ? (uint32_t)scale_depth : 0;
-    status->scale_input_high_water = __atomic_load_n(
-        &s_scale_input_high_water, __ATOMIC_RELAXED);
-    status->scale_input_dropped = s_scale_input_dropped;
-    status->pressure_input_capacity = kCaptureQueueDepth;
-    const int32_t pressure_depth = __atomic_load_n(&s_pressure_input_depth,
-                                                    __ATOMIC_RELAXED);
-    status->pressure_input_depth = pressure_depth > 0 ?
-        (uint32_t)pressure_depth : 0;
-    status->pressure_input_high_water = __atomic_load_n(
-        &s_pressure_input_high_water, __ATOMIC_RELAXED);
-    status->pressure_input_dropped = s_pressure_input_dropped;
+    status->scale_input_dropped = s_scale_input.dropped_locked();
+    status->pressure_input_dropped = s_pressure_input.dropped_locked();
     status->touch_input_available = s_touch_task_ready ? 1U : 0U;
     status->touch_events_overwritten = s_touch_event_ring.overwritten;
     status->storage_state = s_storage_state;
@@ -53,8 +38,15 @@ extern "C" bool coffee_data_plane_status(coffee_data_plane_status_t *status) {
     status->log_files = s_file_count;
     status->log_pruned_files = s_pruned_files;
     status->display_uart_activity_us = s_last_uart_activity_us;
-    status->display_sampled_at_us = now_us();
     portEXIT_CRITICAL(&s_lock);
+    status->display_sampled_at_us = now_us();
+    status->telemetry_queue_depth = s_telemetry_queue ?
+        uxQueueMessagesWaiting(s_telemetry_queue) : 0;
+    status->scale_input_capacity = status->pressure_input_capacity = kCaptureQueueDepth;
+    status->scale_input_depth = s_scale_input.depth();
+    status->scale_input_high_water = s_scale_input.high_water();
+    status->pressure_input_depth = s_pressure_input.depth();
+    status->pressure_input_high_water = s_pressure_input.high_water();
     status->display_ui_stale = display_ui_stale_at(
         status->display_ui_available != 0,
         status->display_ui_last_publish_us, status->display_sampled_at_us);

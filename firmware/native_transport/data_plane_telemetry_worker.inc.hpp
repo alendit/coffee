@@ -79,12 +79,6 @@ void telemetry_task(void *context) {
                                    drop_observed_us);
         }
         publish_telemetry(&telemetry, now_us());
-        if (s_telemetry_queue != nullptr) {
-            uint32_t depth = uxQueueMessagesWaiting(s_telemetry_queue);
-            portENTER_CRITICAL(&s_lock);
-            s_status.telemetry_queue_depth = depth;
-            portEXIT_CRITICAL(&s_lock);
-        }
         publish_shot_live_status(&telemetry);
         pump_strength_startup_gate_notify(&telemetry);
     }

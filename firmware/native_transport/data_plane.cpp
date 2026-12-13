@@ -10,6 +10,7 @@
 #include "gicar_egress_parser.hpp"
 #include "ota_display.h"
 #include "shot_recorder.h"
+#include "sensor_ingress.hpp"
 #include "shot_sounds.h"
 #include "shot_json.h"
 #include "resource_history.h"
@@ -258,16 +259,9 @@ union ShotQueryResult {
 };
 
 QueueHandle_t s_telemetry_queue = nullptr;
-int32_t s_scale_input_depth = 0;
-uint32_t s_scale_input_high_water = 0;
-uint32_t s_scale_input_dropped = 0;
-uint64_t s_scale_input_drop_first_us = 0;
-uint64_t s_scale_input_drop_last_us = 0;
-int32_t s_pressure_input_depth = 0;
-uint32_t s_pressure_input_high_water = 0;
-uint32_t s_pressure_input_dropped = 0;
-uint64_t s_pressure_input_drop_first_us = 0;
-uint64_t s_pressure_input_drop_last_us = 0;
+SensorIngress s_scale_input, s_pressure_input;
+uint32_t s_telemetry_dropped = 0;
+uint32_t s_telemetry_high_water = 0;
 QueueHandle_t s_shot_event_queue = nullptr;
 QueueHandle_t s_shot_job_queue = nullptr;
 ShotQueryResult *s_shot_query_result = nullptr;
@@ -786,7 +780,6 @@ extern "C" bool coffee_data_plane_start(void) {
     if (!startup.prepare()) return false;
     s_shot_query_result = startup.queries;
     s_shot_job_json = startup.json;
-    s_telemetry_queue = startup.captures.handle;
     s_shot_event_queue = startup.events.handle;
     s_shot_job_queue = startup.jobs.handle;
     s_log_queue = startup.logs;
@@ -858,11 +851,13 @@ extern "C" bool coffee_data_plane_start(void) {
         delete_resource_history_queues();
         s_shot_query_result = nullptr;
         s_shot_job_json = nullptr;
-        s_telemetry_queue = s_shot_event_queue = s_shot_job_queue = nullptr;
+        s_shot_event_queue = s_shot_job_queue = nullptr;
         s_log_queue = s_ota_queue = nullptr;
         return task_failed("storage task", before);
     }
     startup.storage_running = true;
+    // BLE may already be sending. Publish only once rollback cannot free the queue.
+    __atomic_store_n(&s_telemetry_queue, startup.captures.handle, __ATOMIC_RELEASE);
     coffee_startup_diagnostics_checkpoint(
         "storage_task_created", "main", "ok", nullptr);
 

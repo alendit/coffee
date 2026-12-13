@@ -1,3 +1,24 @@
+template<class Event>
+bool submit_sensor_event(SensorIngress &sensor, const TelemetryInput &input,
+                         const Event &event, bool quality) {
+    sensor.reserve(kCaptureQueueDepth);
+    auto queue = __atomic_load_n(&s_telemetry_queue, __ATOMIC_ACQUIRE);
+    if (queue && xQueueSend(queue, &input, 0) == pdTRUE) {
+        const uint32_t depth = uxQueueMessagesWaiting(queue);
+        portENTER_CRITICAL(&s_lock);
+        if (depth > s_telemetry_high_water) s_telemetry_high_water = depth;
+        portEXIT_CRITICAL(&s_lock);
+        return true;
+    }
+    sensor.release();
+    portENTER_CRITICAL(&s_lock);
+    sensor.drop_locked(quality && event.count ? event.count : 1,
+                       event.loss_first_us ? event.loss_first_us : event.received_us,
+                       event.loss_last_us);
+    portEXIT_CRITICAL(&s_lock);
+    return false;
+}
+
 extern "C" void coffee_data_plane_set_identity(const char *runtime_id,
                                                  const char *profile_revision,
                                                  const char *firmware_revision,
@@ -72,46 +93,10 @@ extern "C" bool coffee_data_plane_scale_event(
     TelemetryInput input = {};
     input.kind = TELEMETRY_INPUT_SCALE;
     input.value.scale = *event;
-    int32_t scale_depth =
-        __atomic_add_fetch(&s_scale_input_depth, 1, __ATOMIC_RELAXED);
-    uint32_t high_water = __atomic_load_n(&s_scale_input_high_water,
-                                          __ATOMIC_RELAXED);
-    const uint32_t bounded_depth = scale_depth > (int32_t)kCaptureQueueDepth ?
-        kCaptureQueueDepth : scale_depth > 0 ? (uint32_t)scale_depth : 0;
-    while (bounded_depth > high_water &&
-           !__atomic_compare_exchange_n(&s_scale_input_high_water,
-               &high_water, bounded_depth, false, __ATOMIC_RELAXED,
-               __ATOMIC_RELAXED)) {
-    }
-    if (s_telemetry_queue == nullptr ||
-        xQueueSend(s_telemetry_queue, &input, 0) != pdTRUE) {
-        __atomic_sub_fetch(&s_scale_input_depth, 1, __ATOMIC_RELAXED);
-        portENTER_CRITICAL(&s_lock);
-        uint32_t dropped = event->count != 0 &&
-            event->kind == COFFEE_SHOT_SCALE_QUALITY ? event->count : 1;
-        if (UINT32_MAX - s_scale_input_dropped < dropped)
-            s_scale_input_dropped = UINT32_MAX;
-        else
-            s_scale_input_dropped += dropped;
-        uint64_t first_us = event->loss_first_us != 0 ?
-            event->loss_first_us : event->received_us;
-        uint64_t last_us = event->loss_last_us >= first_us ?
-            event->loss_last_us : first_us;
-        if (s_scale_input_drop_first_us == 0 ||
-            first_us < s_scale_input_drop_first_us)
-            s_scale_input_drop_first_us = first_us;
-        if (last_us > s_scale_input_drop_last_us)
-            s_scale_input_drop_last_us = last_us;
-        portEXIT_CRITICAL(&s_lock);
-        coffee_data_plane_control_owner_wake_for_scale();
-        return false;
-    }
-    uint32_t depth = uxQueueMessagesWaiting(s_telemetry_queue);
-    portENTER_CRITICAL(&s_lock);
-    if (depth > s_telemetry_high_water) s_telemetry_high_water = depth;
-    portEXIT_CRITICAL(&s_lock);
+    const bool queued = submit_sensor_event(s_scale_input, input, *event,
+                                            event->kind == COFFEE_SHOT_SCALE_QUALITY);
     coffee_data_plane_control_owner_wake_for_scale();
-    return true;
+    return queued;
 }
 
 extern "C" bool coffee_data_plane_pressure_event(
@@ -125,42 +110,8 @@ extern "C" bool coffee_data_plane_pressure_event(
     TelemetryInput input = {};
     input.kind = TELEMETRY_INPUT_PRESSURE;
     input.value.pressure = *event;
-    const int32_t pressure_depth =
-        __atomic_add_fetch(&s_pressure_input_depth, 1, __ATOMIC_RELAXED);
-    uint32_t high_water = __atomic_load_n(&s_pressure_input_high_water,
-                                          __ATOMIC_RELAXED);
-    const uint32_t bounded_depth = pressure_depth > (int32_t)kCaptureQueueDepth ?
-        kCaptureQueueDepth : pressure_depth > 0 ? (uint32_t)pressure_depth : 0;
-    while (bounded_depth > high_water &&
-           !__atomic_compare_exchange_n(&s_pressure_input_high_water,
-               &high_water, bounded_depth, false, __ATOMIC_RELAXED,
-               __ATOMIC_RELAXED)) {
-    }
-    if (s_telemetry_queue == nullptr ||
-        xQueueSend(s_telemetry_queue, &input, 0) != pdTRUE) {
-        __atomic_sub_fetch(&s_pressure_input_depth, 1, __ATOMIC_RELAXED);
-        portENTER_CRITICAL(&s_lock);
-        const uint32_t dropped = event->kind == COFFEE_PRESSURE_EVENT_QUALITY &&
-            event->count != 0 ? event->count : 1;
-        s_pressure_input_dropped = UINT32_MAX - s_pressure_input_dropped < dropped ?
-            UINT32_MAX : s_pressure_input_dropped + dropped;
-        const uint64_t first_us = event->loss_first_us != 0 ?
-            event->loss_first_us : event->received_us;
-        const uint64_t last_us = event->loss_last_us >= first_us ?
-            event->loss_last_us : first_us;
-        if (s_pressure_input_drop_first_us == 0 ||
-            first_us < s_pressure_input_drop_first_us)
-            s_pressure_input_drop_first_us = first_us;
-        if (last_us > s_pressure_input_drop_last_us)
-            s_pressure_input_drop_last_us = last_us;
-        portEXIT_CRITICAL(&s_lock);
-        return false;
-    }
-    const uint32_t depth = uxQueueMessagesWaiting(s_telemetry_queue);
-    portENTER_CRITICAL(&s_lock);
-    if (depth > s_telemetry_high_water) s_telemetry_high_water = depth;
-    portEXIT_CRITICAL(&s_lock);
-    return true;
+    return submit_sensor_event(s_pressure_input, input, *event,
+                               event->kind == COFFEE_PRESSURE_EVENT_QUALITY);
 }
 
 extern "C" bool coffee_data_plane_pressure_status(
