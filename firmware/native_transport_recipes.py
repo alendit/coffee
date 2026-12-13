@@ -141,8 +141,7 @@ class _NativeTransportRecipesMixin:
 
     def recipe_selected(self):
         try:
-            value = self._require_driver().recipe_selected()
-            return _json.loads(value)
+            return self._require_driver().recipe_selected()
         except NativeTransportError:
             raise
         except Exception as exc:
@@ -150,12 +149,7 @@ class _NativeTransportRecipesMixin:
 
     def shot_live_recipe(self):
         try:
-            value = self._require_driver().shot_live_recipe()
-            if value is None:
-                return None
-            if isinstance(value, bytes):
-                value = value.decode("utf-8")
-            return _json.loads(value)
+            return self._require_driver().shot_live_recipe()
         except NativeTransportError:
             raise
         except Exception as exc:

@@ -525,6 +525,7 @@ class MainScaleWiringTests(unittest.TestCase):
         release.release_id = lambda: "a" * 64
         release.version = lambda: "test-version"
         uart = types.ModuleType("coffee_uart")
+        uart.panic_context = native.panic_context
         ble = types.ModuleType("coffee_ble")
         ble.status = native.status
         ble.configure = native.configure
@@ -572,7 +573,6 @@ class MainScaleWiringTests(unittest.TestCase):
                     set=lambda: None, wait=lambda: None)),
             "time": types.SimpleNamespace(ticks_ms=lambda: 123),
             "boot_log": lambda *_args, **_kwargs: None,
-            "_native_driver": lambda _module: native,
             "_wake_asyncio_main_task": lambda: None,
             "NativeTransport": FakeTransport, "ControlService": FakeControl,
             "BrewTemperatureService": FakeTemperature,

@@ -113,7 +113,7 @@ class _NativeTransportOtaMixin:
             raise NativeTransportError("invalid_ota_job_id",
                                        "confirmation job id must be positive")
         try:
-            return dict(self._require_driver().boot_confirm_status(job_id))
+            return dict(self._require_driver().job(job_id))
         except Exception as exc:
             raise NativeTransportError("ota_confirmation_status_failed", str(exc))
 

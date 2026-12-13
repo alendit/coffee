@@ -102,148 +102,6 @@ _CLOCK_SYNC_STATUS_RUNNING = 1
 _CLOCK_SYNC_STATUS_SYNCHRONIZED = 2
 
 
-def _native_driver(native):
-    """Expose the supported coffee_uart bindings to NativeTransport."""
-    return type("NativeDriver", (), {
-        "data_start": staticmethod(native.data_start),
-        "control_owner_wake": staticmethod(native.control_owner_wake),
-        "control_owner_wait": staticmethod(native.control_owner_wait),
-        "asyncio_wake_main_task": staticmethod(native.asyncio_wake_main_task),
-        "startup_confirmed": staticmethod(native.startup_confirmed),
-        "data_status": staticmethod(native.data_status),
-        "storage_failure_diagnostics": staticmethod(getattr(
-            native, "storage_failure_diagnostics", lambda: {})),
-        "resource_heap_snapshot": staticmethod(native.resource_heap_snapshot),
-        "live_data_status": staticmethod(native.live_data_status),
-        "enqueue_command": staticmethod(native.enqueue_command),
-        "job": staticmethod(native.job),
-        "command_status": staticmethod(native.command_status),
-        "log_files": staticmethod(native.log_files),
-        "uart_capture_settings": staticmethod(native.uart_capture_settings),
-        "sound_configure": staticmethod(native.sound_configure),
-        "display_sleep_configure": staticmethod(native.display_sleep_configure),
-        "flow_debug_capture_settings": staticmethod(native.flow_debug_capture_settings),
-        "request_log_range": staticmethod(native.request_log_range),
-        "resource_history_submit": staticmethod(native.resource_history_submit),
-        "set_target": staticmethod(native.set_target),
-        "set_target_profile": staticmethod(native.set_target_profile),
-        "set_steam_target_profile": staticmethod(
-            native.set_steam_target_profile),
-        "snapshot": staticmethod(native.snapshot),
-        "touch_events": staticmethod(native.touch_events),
-        "display_capture_request": staticmethod(native.display_capture_request),
-        "display_capture_status": staticmethod(native.display_capture_status),
-        "display_capture_read": staticmethod(native.display_capture_read),
-        "display_capture_release": staticmethod(native.display_capture_release),
-        "display_ui_validate": staticmethod(native.display_ui_validate),
-        "display_ui_publish": staticmethod(native.display_ui_publish),
-        "display_model": staticmethod(native.display_model),
-        "display_context": staticmethod(native.display_context),
-        "display_ui_wake": staticmethod(native.display_ui_wake),
-        "display_rotation_initialize": staticmethod(
-            native.display_rotation_initialize),
-        "display_rotation_request": staticmethod(
-            native.display_rotation_request),
-        "start": staticmethod(native.start),
-        "status": staticmethod(native.status),
-        "live_status": staticmethod(native.live_status),
-        "stop": staticmethod(native.stop),
-        "ota_upload_begin": staticmethod(native.ota_upload_begin),
-        "ota_candidate_restore": staticmethod(native.ota_candidate_restore),
-        "ota_upload_stream": staticmethod(native.ota_upload_stream),
-        "ota_upload_complete": staticmethod(native.ota_upload_complete),
-        "ota_status": staticmethod(native.ota_status),
-        "ota_activate": staticmethod(native.ota_activate),
-        "usb_ota_poc_status": staticmethod(native.usb_ota_poc_status),
-        "usb_ota_poc_activate_expected": staticmethod(
-            native.usb_ota_poc_activate_expected),
-        "usb_ota_poc_http_receive_begin": staticmethod(
-            native.usb_ota_poc_http_receive_begin),
-        "usb_ota_poc_http_receive_stream": staticmethod(
-            native.usb_ota_poc_http_receive_stream),
-        "usb_ota_poc_http_receive_complete": staticmethod(
-            native.usb_ota_poc_http_receive_complete),
-        "usb_ota_poc_http_receive_abort": staticmethod(
-            native.usb_ota_poc_http_receive_abort),
-        "boot_confirm": staticmethod(native.boot_confirm),
-        "boot_confirm_status": staticmethod(native.job),
-        "control_open": staticmethod(native.control_open),
-        "control_publish": staticmethod(native.control_publish),
-        "control_inject": staticmethod(native.control_inject),
-        "control_renew": staticmethod(native.control_renew),
-        "control_close": staticmethod(native.control_close),
-        "control_status": staticmethod(native.control_status),
-        "control_receipt": staticmethod(native.control_receipt),
-        "control_poll": staticmethod(native.control_poll),
-        "control_service": staticmethod(native.control_service),
-        "machine_events": staticmethod(native.machine_events),
-        "machine_events_filtered": staticmethod(native.machine_events_filtered),
-        "protocol_validate_frame": staticmethod(native.protocol_validate_frame),
-        "protocol_decode_frame": staticmethod(native.protocol_decode_frame),
-        "protocol_decode_signal": staticmethod(native.protocol_decode_signal),
-        "protocol_encode_signal": staticmethod(native.protocol_encode_signal),
-        "protocol_repair_frame": staticmethod(native.protocol_repair_frame),
-        "protocol_make_frame": staticmethod(native.protocol_make_frame),
-        "profile_role": staticmethod(native.profile_role),
-        "profile_snapshot": staticmethod(native.profile_snapshot),
-        "panic_context": staticmethod(native.panic_context),
-        "panic_snapshot": staticmethod(native.panic_snapshot),
-        "recipe_selected": staticmethod(native.recipe_selected),
-        "shot_live_recipe": staticmethod(native.shot_live_recipe),
-        "pump_strength_status": staticmethod(native.pump_strength_status),
-        "pressure_status": staticmethod(getattr(
-            native, "pressure_status", lambda: {})),
-        "pump_interface_select": staticmethod(native.pump_interface_select),
-        "pump_flow_configure": staticmethod(native.pump_flow_configure),
-        "pump_flow_shot_fit": staticmethod(native.pump_flow_shot_fit),
-        "pump_flow_learning_commit": staticmethod(native.pump_flow_learning_commit),
-        "pump_strength_override": staticmethod(native.pump_strength_override),
-        "pump_strength_reset": staticmethod(native.pump_strength_reset),
-        "stop_input_snapshot": staticmethod(getattr(
-            native, "stop_input_snapshot", lambda: None)),
-        "recipe_page": staticmethod(native.recipe_page),
-        "recipe_detail": staticmethod(native.recipe_detail),
-        "recipe_profile_save": staticmethod(native.recipe_profile_save),
-        "recipe_create": staticmethod(native.recipe_create),
-        "recipe_revise": staticmethod(native.recipe_revise),
-        "recipe_archive": staticmethod(native.recipe_archive),
-        "recipe_select": staticmethod(native.recipe_select),
-        "shot_page": staticmethod(native.shot_page),
-        "shot_statistics_page": staticmethod(native.shot_statistics_page),
-        "shot_detail": staticmethod(native.shot_detail),
-        "shot_review": staticmethod(getattr(native, "shot_review", None)),
-        "shot_samples": staticmethod(native.shot_samples),
-        "shot_scale_events": staticmethod(native.shot_scale_events),
-        "shot_pressure_events": staticmethod(native.shot_pressure_events),
-        "shot_flow_debug_page": staticmethod(native.shot_flow_debug_page),
-        "recording_samples": staticmethod(native.recording_samples),
-        "recording_scale_events": staticmethod(
-            native.recording_scale_events),
-        "recording_pressure_events": staticmethod(
-            native.recording_pressure_events),
-        "job_payload": staticmethod(native.job_payload),
-        "stop_learning_update": staticmethod(native.stop_learning_update),
-        "stop_learning_reset": staticmethod(native.stop_learning_reset),
-        "stop_learning_status": staticmethod(native.stop_learning_status),
-        "stop_learning_completion": staticmethod(
-            native.stop_learning_completion),
-        "temperature_learning_reset": staticmethod(getattr(
-            native, "temperature_learning_reset", None)),
-        "brew_configure": staticmethod(native.brew_configure),
-        "brew_steam_configure": staticmethod(native.brew_steam_configure),
-        "brew_preheat_configure": staticmethod(native.brew_preheat_configure),
-        "brew_arm": staticmethod(native.brew_arm),
-        "brew_weight_stop": staticmethod(native.brew_weight_stop),
-        "brew_output_stop": staticmethod(native.brew_output_stop),
-        "brew_disarm": staticmethod(native.brew_disarm),
-        "brew_revoke": staticmethod(native.brew_revoke),
-        "brew_status": staticmethod(native.brew_status),
-        "clock_sync_set_connected": staticmethod(
-            native.clock_sync_set_connected),
-        "clock_sync_status": staticmethod(native.clock_sync_status),
-    })()
-
-
 def _read_small_file(path, limit):
     with open(path, "rb") as source:
         value = source.read(limit + 1)
@@ -296,11 +154,10 @@ def _load_identity():
              release_id=_RELEASE_ID)
     import coffee_uart
     boot_log("main:identity:native-imported")
-    native_driver = _native_driver(coffee_uart)
-    _CLOCK_SYNC_NATIVE = native_driver
-    native_driver.panic_context(_RELEASE_ID, _RUNTIME_ID, _FIRMWARE_VERSION)
+    _CLOCK_SYNC_NATIVE = coffee_uart
+    coffee_uart.panic_context(_RELEASE_ID, _RUNTIME_ID, _FIRMWARE_VERSION)
     _TRANSPORT = NativeTransport(_PROFILE, _PROFILE_REVISION, _RUNTIME_ID,
-                                 native_driver, raw)
+                                 coffee_uart, raw)
     _CONTROL = ControlService(_TRANSPORT)
     _UI_WAKE_FLAG = asyncio.ThreadSafeFlag()
     _CONTROL.bind_ui_wakeup(_UI_WAKE_FLAG)

@@ -338,6 +338,8 @@ static MP_DEFINE_CONST_FUN_OBJ_1(coffee_uart_command_status_obj,
 static MP_DEFINE_CONST_FUN_OBJ_0(coffee_uart_live_data_status_obj,
                                  coffee_uart_live_data_status);
 
+#include "coffee_uart_recipe_snapshot.inc.h"
+
 static portMUX_TYPE coffee_display_ui_parser_mux = portMUX_INITIALIZER_UNLOCKED;
 static bool coffee_display_ui_parser_busy;
 

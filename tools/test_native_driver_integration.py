@@ -1,6 +1,5 @@
 """Exercise the production coffee_uart adapter through its workspace consumers."""
 
-import ast
 import json
 from firmware import flow_learning
 from tools.test_flow_learning import summary as flow_summary
@@ -81,19 +80,6 @@ class TargetFlowMemoryNVS(MemoryNVS):
         return len(value)
 
 
-def production_native_driver_builder():
-    """Load the board-independent adapter function from firmware/main.py."""
-    source = (ROOT / "firmware" / "main.py").read_text(encoding="utf-8")
-    tree = ast.parse(source, filename="firmware/main.py")
-    function = next(node for node in tree.body
-                    if isinstance(node, ast.FunctionDef) and
-                    node.name == "_native_driver")
-    module = ast.Module(body=[function], type_ignores=[])
-    namespace = {}
-    exec(compile(module, "firmware/main.py", "exec"), namespace)
-    return namespace["_native_driver"]
-
-
 def stop_input_projection(target_g=40.0, **overrides):
     projection = {
         "run_generation": 3, "lifecycle_epoch": 5,
@@ -171,7 +157,7 @@ class CoffeeUartStub:
             if name == "panic_snapshot":
                 return bytes(1024)
             if name == "recipe_selected":
-                return json.dumps({"recipe_id": "espresso-a", "revision": 2})
+                return {"recipe_id": "espresso-a", "revision": 2}
             if name == "pump_strength_status":
                 learning_state = dict(self.flow_learning_state)
                 learning_state["mean_drive_exponent"] = \
@@ -349,10 +335,10 @@ class CoffeeUartStub:
 
     def shot_live_recipe(self):
         self.calls.append(("shot_live_recipe", ()))
-        return json.dumps({
+        return {
             "id": "pinoro", "revision": 1, "name": "Pinoro",
             "target_output_g": 40.0, "is_unspecified": False,
-            "archived": False})
+            "archived": False}
 
     def stop_input_snapshot(self):
         self.calls.append(("stop_input_snapshot", ()))
@@ -363,7 +349,7 @@ class NativeDriverIntegrationTests(unittest.TestCase):
     def test_control_owner_wait_and_wake_reach_native_driver_bindings(self):
         uart = CoffeeUartStub()
         transport = NativeTransport({}, "a" * 64, "owner-wake-runtime",
-            production_native_driver_builder()(uart))
+            uart)
         transport._control_owner_wake()
         transport._control_owner_wait(125)
         transport._control_owner_wait(None)
@@ -378,7 +364,7 @@ class NativeDriverIntegrationTests(unittest.TestCase):
     def test_flow_calibration_sweep_replaces_only_complete_table(self):
         uart = CoffeeUartStub()
         transport = NativeTransport({}, "a" * 64, "calibration-runtime",
-            production_native_driver_builder()(uart))
+            uart)
         control = ControlService(transport)
         settings = dict(DEFAULT_TARGET_FLOW_SETTINGS)
         settings["flow_curve_cg_s"] = [100 + index * 10 for index in range(10)]
@@ -510,7 +496,7 @@ class NativeDriverIntegrationTests(unittest.TestCase):
             "steam_button_rx_us": 999500,
             "hot_water_button_rx_us": 999500,
         })
-        driver = production_native_driver_builder()(coffee_uart)
+        driver = coffee_uart
         transport = NativeTransport({}, "a" * 64, "boot-power", driver)
 
         snapshot = transport.stop_input_snapshot()
@@ -528,7 +514,7 @@ class NativeDriverIntegrationTests(unittest.TestCase):
 
     def test_normal_owner_request_drain_skips_output_stop_completion_lock(self):
         uart = CoffeeUartStub()
-        driver = production_native_driver_builder()(uart)
+        driver = uart
         transport = NativeTransport({}, "a" * 64, "boot-owner-lock", driver)
         service = ControlService(transport)
         service.owner_started()
@@ -861,7 +847,7 @@ int main() {
 
     def test_native_flow_configuration_and_persisted_learning_admission(self):
         uart = CoffeeUartStub()
-        transport = NativeTransport({}, "a" * 64, "boot", production_native_driver_builder()(uart))
+        transport = NativeTransport({}, "a" * 64, "boot", uart)
         settings = dict(DEFAULT_TARGET_FLOW_SETTINGS)
         learning = default_target_flow_learning_state(settings)
         with self.assertRaises(NativeTransportError) as invalid:
@@ -906,7 +892,7 @@ int main() {
         def make_services(runtime_id):
             coffee_uart = CoffeeUartStub()
             transport = NativeTransport({}, "a" * 64, runtime_id,
-                production_native_driver_builder()(coffee_uart))
+                coffee_uart)
             control = ControlService(transport)
             storage = NVSConfigStorage(
                 lambda: CountingNVS(nvs_state))
@@ -1039,7 +1025,7 @@ int main() {
 
         queued_uart = CoffeeUartStub()
         queued_transport = NativeTransport(
-            {}, "a" * 64, "boot-d", production_native_driver_builder()(queued_uart))
+            {}, "a" * 64, "boot-d", queued_uart)
         queued_service = ControlService(queued_transport)
         queued_service.owner_started()
         queued_settings = dict(DEFAULT_TARGET_FLOW_SETTINGS)
@@ -1111,7 +1097,7 @@ int main() {
                 uart = CoffeeUartStub()
                 transport = NativeTransport({}, "a" * 64,
                     "boot-flow-%s" % mode,
-                    production_native_driver_builder()(uart))
+                    uart)
                 control = ControlService(transport)
                 storage = FaultStorage()
                 persistence = BrewTemperatureService(control, transport,
@@ -1139,7 +1125,7 @@ int main() {
         nvs_state = {}
         uart = CoffeeUartStub()
         transport = NativeTransport({}, "a" * 64, "boot-flow-worker",
-            production_native_driver_builder()(uart))
+            uart)
         control = ControlService(transport)
         persistence = BrewTemperatureService(control, transport,
             storage=NVSConfigStorage(lambda: TargetFlowMemoryNVS(nvs_state)),
@@ -1199,7 +1185,7 @@ int main() {
                 uart.control_owner_wake = signal.wake
                 uart.control_owner_wait = signal.wait
             transport = NativeTransport({}, "a" * 64, runtime,
-                production_native_driver_builder()(uart))
+                uart)
             control = ControlService(transport)
             persistence = BrewTemperatureService(control, transport,
                 storage=storage, start_worker=False)
@@ -1275,7 +1261,7 @@ int main() {
     def test_late_learning_handoff_retries_idle_fence_and_rejects_stale_revision(self):
         uart = CoffeeUartStub()
         transport = NativeTransport({}, "a" * 64, "late-learning",
-            production_native_driver_builder()(uart))
+            uart)
         control = ControlService(transport)
         persistence = BrewTemperatureService(control, transport,
             storage=NVSConfigStorage(lambda: TargetFlowMemoryNVS({})),
@@ -1324,7 +1310,7 @@ int main() {
         uart.control_owner_wait = lambda _timeout: (
             flow_events.pop(0) if flow_events else False)
         transport = NativeTransport({}, "a" * 64, "empty-learning",
-            production_native_driver_builder()(uart))
+            uart)
         control = ControlService(transport)
         persistence = BrewTemperatureService(control, transport,
             storage=NVSConfigStorage(
@@ -1365,7 +1351,7 @@ int main() {
         nvs_state = {"flow_cfg_ver": 9, "flow_cfg_blob": b'{"version":9}'}
         uart = CoffeeUartStub()
         transport = NativeTransport({}, "a" * 64, "boot-corrupt-flow",
-            production_native_driver_builder()(uart))
+            uart)
         control = ControlService(transport)
         storage = NVSConfigStorage(lambda: TargetFlowMemoryNVS(nvs_state))
         persistence = BrewTemperatureService(control, transport,
@@ -1398,7 +1384,7 @@ int main() {
                          b'{"version":1,"enabled":false,"delay_ms":900}'}
         uart = CoffeeUartStub()
         transport = NativeTransport({}, "a" * 64, "boot-unavailable-flow",
-            production_native_driver_builder()(uart))
+            uart)
         control = ControlService(transport)
         storage = NVSConfigStorage(lambda: UnavailableReadNVS(nvs_state))
         persistence = BrewTemperatureService(control, transport,
@@ -1430,7 +1416,7 @@ int main() {
 
         def make_settings(runtime_id, selected_storage=storage):
             uart = CoffeeUartStub()
-            driver = production_native_driver_builder()(uart)
+            driver = uart
             transport = NativeTransport({}, "a" * 64, runtime_id, driver)
             control = ControlService(transport)
             settings = BrewTemperatureService(control, transport,
@@ -1494,7 +1480,7 @@ int main() {
 
         def make_owner(runtime_id, selected_scale=None):
             uart = CoffeeUartStub()
-            driver = production_native_driver_builder()(uart)
+            driver = uart
             transport = NativeTransport({}, "a" * 64, runtime_id, driver)
             control = ControlService(transport)
             settings = BrewTemperatureService(control, transport,
@@ -1596,7 +1582,7 @@ int main() {
                 storage = FaultingStorage(
                     NVSConfigStorage(lambda: MemoryNVS(nvs_state)), uncertain)
                 uart = CoffeeUartStub()
-                driver = production_native_driver_builder()(uart)
+                driver = uart
                 transport = NativeTransport({}, "a" * 64, "boot-fail", driver)
                 service = ControlService(transport)
                 settings = BrewTemperatureService(service, transport,
@@ -1627,7 +1613,7 @@ int main() {
         nvs_state = {}
         storage = NVSConfigStorage(lambda: MemoryNVS(nvs_state))
         uart = CoffeeUartStub()
-        driver = production_native_driver_builder()(uart)
+        driver = uart
         transport = NativeTransport({}, "a" * 64, "boot-exhausted", driver)
         service = ControlService(transport)
         settings = BrewTemperatureService(service, transport, storage=storage,
@@ -1669,7 +1655,7 @@ int main() {
         storage = BlockingStorage(
             NVSConfigStorage(lambda: MemoryNVS(nvs_state)))
         uart = CoffeeUartStub()
-        driver = production_native_driver_builder()(uart)
+        driver = uart
         transport = NativeTransport({}, "a" * 64, "boot-blocked", driver)
         service = ControlService(transport)
         # CPython rejects the MCU's 8 KiB request. Emulate only that platform
@@ -1744,7 +1730,7 @@ int main() {
                 storage = ImmediateStorage(
                     NVSConfigStorage(lambda: MemoryNVS(nvs_state)), fail)
                 uart = CoffeeUartStub()
-                driver = production_native_driver_builder()(uart)
+                driver = uart
                 transport = NativeTransport({}, "a" * 64,
                     "boot-fast-fail" if fail else "boot-fast-save", driver)
                 service = ControlService(transport)
@@ -1795,7 +1781,7 @@ int main() {
                  "unavailable")):
             with self.subTest(state=expected_state):
                 uart = CoffeeUartStub()
-                driver = production_native_driver_builder()(uart)
+                driver = uart
                 transport = NativeTransport({}, "a" * 64, runtime_id, driver)
                 control = ControlService(transport)
                 BrewTemperatureService(control, transport, storage=storage,
@@ -1813,7 +1799,7 @@ int main() {
         nvs_state = {}
         storage = NVSConfigStorage(lambda: MemoryNVS(nvs_state))
         uart = CoffeeUartStub()
-        driver = production_native_driver_builder()(uart)
+        driver = uart
         transport = NativeTransport({}, "a" * 64, "boot-before-apply", driver)
         service = ControlService(transport)
         settings = BrewTemperatureService(service, transport, storage=storage,
@@ -1836,7 +1822,7 @@ int main() {
                          (0.0, 500))
 
         fresh_uart = CoffeeUartStub()
-        fresh_driver = production_native_driver_builder()(fresh_uart)
+        fresh_driver = fresh_uart
         fresh_transport = NativeTransport({}, "a" * 64, "boot-after-apply", fresh_driver)
         fresh = ControlService(fresh_transport)
         BrewTemperatureService(fresh, fresh_transport, storage=storage,
@@ -1849,7 +1835,7 @@ int main() {
 
     def test_output_stop_reads_target_through_production_driver_builder(self):
         coffee_uart = CoffeeUartStub()
-        driver = production_native_driver_builder()(coffee_uart)
+        driver = coffee_uart
         transport = NativeTransport({}, "a" * 64, "boot-a", driver)
         service = ControlService(transport)
         self.assertTrue(service.bind_output_stop_scale_provider(lambda: {}))
@@ -1879,7 +1865,7 @@ int main() {
 
         coffee_uart.brew_output_stop = brew_output_stop
         transport = NativeTransport({}, "a" * 64, "boot-weight-stop",
-            production_native_driver_builder()(coffee_uart))
+            coffee_uart)
         service = ControlService(transport)
         service.manual_control._native_brew_hold = {
             "session_id": "native-brew-session",
@@ -1925,7 +1911,7 @@ int main() {
 
     def test_stop_policy_reads_scale_before_real_native_driver_projection(self):
         coffee_uart = CoffeeUartStub()
-        driver = production_native_driver_builder()(coffee_uart)
+        driver = coffee_uart
         transport = NativeTransport({}, "a" * 64, "boot-a", driver)
         service = ControlService(transport)
         calls = []
@@ -2212,7 +2198,7 @@ int main(void) {
             "publication_generation": 10, "telemetry_gap_generation": 3,
             "admission_us": 900000, "read_us": 1000100,
         }
-        driver = production_native_driver_builder()(coffee_uart)
+        driver = coffee_uart
         transport = NativeTransport({}, "a" * 64, "boot-a", driver)
         service = ControlService(transport)
         scale = {
@@ -2257,7 +2243,7 @@ int main(void) {
         coffee_uart.stop_input = stop_input_projection(
             now_us=1000000, timer_state=2, shot_phase=0, shot_id="",
             shot_start_us=0, shot_has_delta=False, shot_delta_cg=0)
-        driver = production_native_driver_builder()(coffee_uart)
+        driver = coffee_uart
         transport = NativeTransport({}, "a" * 64, "boot-a", driver)
         service = ControlService(transport)
         now_us = 1000000
@@ -2789,7 +2775,7 @@ int main() {
                 coffee_uart.calls.append(("brew_output_stop", args))
                 return native_stop.brew_output_stop(*args)
             coffee_uart.brew_output_stop = admit
-            driver = production_native_driver_builder()(coffee_uart)
+            driver = coffee_uart
             transport = NativeTransport({}, "a" * 64, "boot-a", driver)
             service = ControlService(transport)
             owner_session = service._native_brew_session_for_arm(0x42525701)
@@ -2842,22 +2828,12 @@ int main() {
         self.assertEqual([args for name, args in mismatch_uart.calls
                           if name == "brew_output_stop"], [])
 
-    def test_live_status_bindings_are_exposed_by_production_native_driver_builder(self):
-        coffee_uart = CoffeeUartStub()
-        driver = production_native_driver_builder()(coffee_uart)
-        self.assertTrue(callable(driver.live_status))
-        self.assertTrue(callable(driver.live_data_status))
-        driver.live_status()
-        driver.live_data_status()
-        self.assertIn(("live_status", ()), coffee_uart.calls)
-        self.assertIn(("live_data_status", ()), coffee_uart.calls)
-
-    def test_display_model_json_and_context_round_trip_through_production_driver(self):
+    def test_display_model_and_context_round_trip_through_production_driver(self):
         coffee_uart = CoffeeUartStub()
         recipe = {"id": "shot-recipe", "revision": 4,
                   "name": "Shot snapshot", "target_time_s": 30.0}
         native_model = {"view": "result", "recipe_name": "Shot snapshot",
-            "recipe_json": json.dumps(recipe),
+            "recipe": recipe,
             "values": {"machine_on": 1, "total_time": 7.0},
             "trace": bytes(76 * 4), "pump_trace": bytes(76),
             "pressure_trace": bytes(76), "trace_revision": 9}
@@ -2875,11 +2851,10 @@ int main() {
         coffee_uart.display_model = display_model
         coffee_uart.display_context = display_context
         transport = NativeTransport({}, "a" * 64, "display-runtime",
-            production_native_driver_builder()(coffee_uart))
+            coffee_uart)
 
         projected = transport.display_model()
         self.assertEqual(projected["recipe"], recipe)
-        self.assertNotIn("recipe_json", projected)
         self.assertEqual(projected["view"], "result")
         self.assertEqual(projected["trace_revision"], 9)
         self.assertEqual(coffee_uart.calls[-1], ("display_model", ()))
@@ -2911,7 +2886,7 @@ int main() {
 
     def test_brew_management_bindings_are_exposed_by_native_driver_builder(self):
         coffee_uart = CoffeeUartStub()
-        driver = production_native_driver_builder()(coffee_uart)
+        driver = coffee_uart
         names = (
             "brew_configure", "brew_steam_configure",
             "brew_preheat_configure",
@@ -2947,7 +2922,7 @@ int main() {
             return expected
 
         coffee_uart.machine_events_filtered = filtered
-        driver = production_native_driver_builder()(coffee_uart)
+        driver = coffee_uart
         result = driver.machine_events_filtered(3, 2, 3, 0x7ff, 0x1f, 2, None)
         self.assertIs(result, expected)
         self.assertIn(("machine_events_filtered",
@@ -2955,7 +2930,7 @@ int main() {
 
     def test_recording_native_operations_reach_production_driver_adapter(self):
         coffee_uart = CoffeeUartStub()
-        driver = production_native_driver_builder()(coffee_uart)
+        driver = coffee_uart
         transport = NativeTransport({}, "a" * 64, "boot-a", driver)
 
         sample_job = transport.shot_recording_samples("shot-a", 0, 80)
@@ -3026,7 +3001,7 @@ int main() {
             "length": len(document), "bytes": b"",
         }
         coffee_uart.job_payload = job_payload
-        driver = production_native_driver_builder()(coffee_uart)
+        driver = coffee_uart
         transport = NativeTransport({}, "a" * 64, "boot-a", driver)
 
         self.assertEqual(transport.recipe_profile_save("staged", 2, "Staged",
@@ -3046,7 +3021,7 @@ int main() {
 
     def test_workspace_recipe_shot_and_profile_calls_reach_coffee_uart_exports(self):
         coffee_uart = CoffeeUartStub()
-        driver = production_native_driver_builder()(coffee_uart)
+        driver = coffee_uart
         transport = NativeTransport({}, "a" * 64, "boot-a", driver)
         class DirectControlService(ControlService):
             def pump_flow_update(self, *args):
@@ -3132,7 +3107,7 @@ int main() {
 
     def test_output_stop_learning_reset_uses_existing_workspace_owner(self):
         coffee_uart = CoffeeUartStub()
-        driver = production_native_driver_builder()(coffee_uart)
+        driver = coffee_uart
         transport = NativeTransport({}, "a" * 64, "boot-a", driver)
         service = ControlService(transport)
         self.assertTrue(service.bind_output_stop_scale_provider(
@@ -3147,7 +3122,7 @@ int main() {
 
     def test_temperature_learning_reset_uses_native_storage_queue(self):
         coffee_uart = CoffeeUartStub()
-        driver = production_native_driver_builder()(coffee_uart)
+        driver = coffee_uart
         transport = NativeTransport({}, "a" * 64, "boot-a", driver)
         receipt = transport.temperature_learning_reset()
         self.assertEqual(receipt["job_id"], 401)

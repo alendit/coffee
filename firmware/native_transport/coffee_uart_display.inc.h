@@ -523,9 +523,7 @@ static mp_obj_t coffee_uart_display_model(void) {
     if (!coffee_data_plane_display_model(&model)) return mp_const_none;
     mp_obj_t result = mp_obj_new_dict(0);
     mp_obj_t values = mp_obj_new_dict(0);
-    char recipe_json[768];
-    size_t recipe_length = coffee_shot_json_recipe(&model.recipe, recipe_json, sizeof(recipe_json));
-    dict_store(result, MP_QSTR_recipe_json, mp_obj_new_str(recipe_json, recipe_length));
+    dict_store(result, MP_QSTR_recipe, recipe_object(&model.recipe));
 #define COFFEE_DISPLAY_PY_VALUE(name) \
     mp_obj_dict_store(values, MP_OBJ_NEW_QSTR(qstr_from_str(#name)), \
         isfinite(model.frame.value[COFFEE_DISPLAY_FIELD_##name]) ? \

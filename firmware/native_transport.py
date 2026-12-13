@@ -7,11 +7,6 @@ except ImportError:
     _thread = None
 
 try:
-    import ujson as _json
-except ImportError:
-    import json as _json
-
-try:
     from .hardware_profile import (ProfileError, decode_profile,
                                    profile_revision, validate_profile)
 except ImportError:

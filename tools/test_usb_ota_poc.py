@@ -513,8 +513,6 @@ class UsbOtaPocTests(unittest.TestCase):
         self.assertIn("MP_QSTR_source_generation", status_binding)
         main = (ROOT / "firmware/main.py").read_text()
         transport = (ROOT / "firmware/native_transport_profile.py").read_text()
-        self.assertIn('"usb_ota_poc_status": staticmethod(native.usb_ota_poc_status)',
-                      main)
         self.assertIn('"usb_ota_poc": usb_ota_poc', main)
         self.assertIn("def usb_ota_poc_status(self):", transport)
         router = native[

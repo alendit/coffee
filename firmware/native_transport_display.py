@@ -23,11 +23,6 @@ except ImportError:
         TRANSPORT_REVISION
     )
 
-try:
-    import ujson as _json
-except ImportError:
-    import json as _json
-
 class _NativeTransportDisplayMixin:
     @staticmethod
     def _display_capture_id(capture_id):
@@ -167,10 +162,7 @@ class _NativeTransportDisplayMixin:
         return commands
 
     def display_model(self):
-        result = self._require_driver().display_model()
-        if isinstance(result, dict):
-            result["recipe"] = _json.loads(result.pop("recipe_json"))
-        return result
+        return self._require_driver().display_model()
 
     def display_context(self, context):
         return self._require_driver().display_context(context)

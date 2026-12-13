@@ -205,23 +205,23 @@ class FakeNativeDriver:
                 "psram_heap_largest_free_block": 512}
 
     def recipe_selected(self):
-        return json.dumps({"id": "unspecified", "revision": 1,
+        return {"id": "unspecified", "revision": 1,
                            "name": "Unspecified", "coffee_kind": None,
                            "coffee_beans": None, "coffee_weight_g": None,
                            "grind_number": None, "grind_letter": None,
                            "target_time_s": None, "target_output_g": None,
                            "target_temperature_c": None,
                            "pump_strength_percent": 100,
-                           "is_unspecified": True, "archived": False})
+                           "is_unspecified": True, "archived": False}
 
     def shot_live_recipe(self):
         self.calls.append(("shot_live_recipe",))
-        return json.dumps({"id": "espresso", "revision": 4,
+        return {"id": "espresso", "revision": 4,
             "name": "Shot snapshot", "coffee_weight_g": 18.0,
             "target_time_s": 28.0, "target_output_g": 36.0,
             "target_temperature_c": 94.0, "is_unspecified": False,
             "pump_strength_percent": 100,
-            "archived": False})
+            "archived": False}
 
     def pump_strength_status(self):
         self.calls.append(("pump_strength_status",))
@@ -418,11 +418,8 @@ class FakeNativeDriver:
 
     def boot_confirm(self, release_id):
         self.calls.append(("boot_confirm", release_id))
+        self.jobs[32] = {"id": 32, "state": "completed"}
         return 32
-
-    def boot_confirm_status(self, job_id):
-        self.calls.append(("boot_confirm_status", job_id))
-        return {"id": job_id, "state": "completed"}
 
     def set_target(self, temperature):
         self.calls.append(("set_target", temperature))
@@ -4638,11 +4635,6 @@ int main() {
         log_end = source.index("\nstatic MP_DEFINE_CONST_FUN_OBJ_0(coffee_uart_log_files_obj",
                                 log_start)
         log_files = source[log_start:log_end]
-        recipe_start = source.index("static mp_obj_t coffee_uart_recipe_selected(void)")
-        recipe_end = source.index(
-            "\nstatic MP_DEFINE_CONST_FUN_OBJ_0(coffee_uart_recipe_selected_obj",
-            recipe_start)
-        recipe = source[recipe_start:recipe_end]
         poll_start = source.index("static mp_obj_t coffee_uart_control_poll(")
         poll_end = source.index(
             "\nstatic MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(coffee_uart_control_poll_obj",
@@ -4665,14 +4657,6 @@ int main() {
         self.assertIn("nlr_push(&nlr)", log_files)
         self.assertIn("heap_caps_free(files)", log_files)
         self.assertIn("nlr_jump(exception)", log_files)
-
-        self.assertNotIn("coffee_shot_recipe_t recipe =", recipe)
-        self.assertNotIn("char json[768]", recipe)
-        self.assertIn("coffee_uart_binding_scratch_alloc(scratch_bytes)", recipe)
-        self.assertIn("mp_obj_new_str(json, length)", recipe)
-        self.assertIn("nlr_push(&nlr)", recipe)
-        self.assertIn("heap_caps_free(scratch)", recipe)
-        self.assertIn("nlr_jump(exception)", recipe)
 
         self.assertNotIn("coffee_control_poll_t poll =", poll)
         self.assertIn("coffee_uart_binding_scratch_alloc(sizeof(*poll))", poll)

@@ -1953,15 +1953,11 @@ class _HTTPBody:
 
 class _NativeDisplayHTTPIntegrationTests(unittest.TestCase):
     def _boot_native(self, display_driver):
-        # Execute the real startup adapter, with only hardware and credentials
-        # replaced. The HTTP witness must not bypass NativeDriver construction.
+        # Exercise the actual boot wiring with the native module injected.
         tree = ast.parse((ROOT / "firmware/main.py").read_text())
         load_identity = next(node for node in tree.body
                              if isinstance(node, ast.FunctionDef) and
                              node.name == "_load_identity")
-        native_driver_builder = next(node for node in tree.body
-                                     if isinstance(node, ast.FunctionDef) and
-                                     node.name == "_native_driver")
         wake_asyncio_main_task = next(node for node in tree.body
                                       if isinstance(node, ast.FunctionDef) and
                                       node.name == "_wake_asyncio_main_task")
@@ -1970,57 +1966,10 @@ class _NativeDisplayHTTPIntegrationTests(unittest.TestCase):
                                   any(isinstance(target, ast.Name) and
                                       target.id == "CONTROL_WORKER_STACK_BYTES"
                                       for target in node.targets))
-        native_module = SimpleNamespace(**{
-            name: (lambda *args: {}) for name in (
-                "data_start", "data_status", "live_data_status",
-                "resource_heap_snapshot",
-                "startup_confirmed",
-                "enqueue_command", "job", "job_payload",
-                "command_status", "log_files", "uart_capture_settings", "sound_configure",
-                "display_sleep_configure",
-                "flow_debug_capture_settings", "shot_flow_debug_page",
-                "request_log_range",
-                "resource_history_submit",
-                "machine_events_filtered",
-                "set_target", "set_target_profile", "snapshot", "start",
-                "status", "stop", "touch_events",
-                "live_status", "usb_ota_poc_status",
-                "control_owner_wake", "control_owner_wait",
-                "asyncio_wake_main_task", "brew_output_stop",
-                "usb_ota_poc_activate_expected",
-                "usb_ota_poc_http_receive_begin",
-                "usb_ota_poc_http_receive_stream",
-                "usb_ota_poc_http_receive_complete",
-                "usb_ota_poc_http_receive_abort",
-                "ota_upload_begin", "ota_candidate_restore", "ota_upload_stream", "ota_upload_complete",
-                "ota_status", "ota_activate", "boot_confirm",
-                "control_open", "control_publish", "control_inject",
-                "control_renew", "control_close", "control_status",
-                "control_receipt", "control_poll", "control_service",
-                "display_ui_validate", "display_ui_publish",
-                "display_ui_wake", "display_model", "display_context",
-                "profile_role", "profile_snapshot",
-                "panic_context", "panic_snapshot",
-                "recipe_selected", "shot_live_recipe", "pump_strength_status",
-                "pump_flow_configure", "pump_flow_shot_fit",
-                "pump_flow_learning_commit", "pump_strength_override",
-                "pump_strength_reset", "pump_interface_select",
-                "recipe_page", "recipe_detail", "recipe_profile_save",
-                "recipe_create", "recipe_revise", "recipe_archive",
-                "recipe_select", "shot_page", "shot_detail", "shot_samples",
-                "shot_statistics_page",
-                "shot_scale_events", "shot_pressure_events",
-                "recording_samples", "recording_scale_events",
-                "recording_pressure_events", "stop_learning_update",
-                "stop_learning_reset", "stop_learning_status",
-                "stop_learning_completion", "clock_sync_set_connected",
-                "clock_sync_status",
-                "brew_configure", "brew_steam_configure",
-                "brew_preheat_configure",
-                "brew_arm", "brew_disarm", "brew_weight_stop",
-                "brew_revoke",
-                "display_rotation_initialize", "display_rotation_request",
-                "brew_status")})
+        native_module = SimpleNamespace(
+            data_start=lambda *_: {}, data_status=lambda: {}, snapshot=lambda: {},
+            panic_context=lambda *_: None,
+            control_owner_wake=lambda *_: None, asyncio_wake_main_task=lambda: None)
         # This HTTP/display witness takes snapshots only; it does not exercise
         # filtered subscription decoding, which has a separate native C test.
         for name in ("protocol_validate_frame", "protocol_decode_frame",
@@ -2133,7 +2082,6 @@ class _NativeDisplayHTTPIntegrationTests(unittest.TestCase):
         }
         with mock.patch.dict(sys.modules, modules):
             exec(compile(ast.Module(body=[control_stack_size,
-                                         native_driver_builder,
                                          wake_asyncio_main_task, load_identity],
                                     type_ignores=[]),
                          "firmware/main.py", "exec"), namespace)
