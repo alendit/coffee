@@ -1,0 +1,5 @@
+include("$(MPY_DIR)/extmod/asyncio")
+require("ssl")
+require("ntptime")
+freeze_as_mpy("$(PORT_DIR)/boards/COFFEE_CORES3", "_boot.py")
+freeze_as_mpy("$(MPY_DIR)/../uiflow/m5stack/coffee-frozen")

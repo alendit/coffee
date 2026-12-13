@@ -1,0 +1,28 @@
+--- a/ports/esp32/main.c
++++ b/ports/esp32/main.c
+@@ -136,1 +136,6 @@
++    extern void coffee_board_begin(void);
++    extern void coffee_machine_boot(void);
++    coffee_board_begin();
++    coffee_machine_boot();
++    bool first_boot = true;
+ soft_reset:
+@@ -140,1 +145,6 @@
+     mp_init();
++    if (first_boot) {
++        extern void coffee_startup_diagnostics_begin_early(void);
++        coffee_startup_diagnostics_begin_early();
++        first_boot = false;
++    }
+@@ -152,1 +162,1 @@
+-    int ret = pyexec_file_if_exists("boot.py");
++    int ret = pyexec_frozen_module("coffee_boot.py", true);
+@@ -162,1 +172,1 @@
+-        int ret = pyexec_file_if_exists("main.py");
++        int ret = pyexec_frozen_module("coffee_main.py", true);
+@@ -278,1 +288,5 @@
+     MICROPY_BOARD_STARTUP();
++    extern void coffee_ota_watchdog_start(void);
++    extern void coffee_usb_ota_poc_test_hold_if_requested(void);
++    coffee_ota_watchdog_start();
++    coffee_usb_ota_poc_test_hold_if_requested();
