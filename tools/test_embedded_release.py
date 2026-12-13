@@ -27,7 +27,7 @@ class EmbeddedReleaseTests(unittest.TestCase):
             module.mkdir(parents=True)
             native = ROOT / "firmware" / "native_transport"
             files = builder.release_sources(ROOT)
-            files["controller/brew/algorithm.so"] = b"\x7fELF\0binary\xff\0"
+            files["controller/sample.bin"] = b"\x7f\0binary\xff\0"
             packed = builder.embedded_sources(files)
             payload, release_id, _ = release_payload.build_payload(packed)
             (module / "payload.c").write_text(

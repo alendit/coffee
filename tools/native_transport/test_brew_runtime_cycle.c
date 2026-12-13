@@ -69,18 +69,17 @@ static bool s_physical_brew_held;
 static coffee_brew_input_t s_gesture_input;
 static bool s_flush_target_active;
 static bool s_flush_target_accept;
-static uint32_t s_plugin_step_calls;
-static uint32_t s_plugin_reset_calls;
-static char s_module_path[96];
-static uint8_t s_last_plugin_extraction_active;
-static float s_last_plugin_sensor_temperature;
+static uint32_t s_pid_step_calls;
+static uint32_t s_pid_reset_calls;
+static uint8_t s_last_pid_extraction_active;
+static float s_last_pid_sensor_temperature;
 static bool s_model_feedback_mode;
 static bool s_use_real_pid;
 static bool s_fail_next_pid_step;
 static bool s_delay_admission_snapshot;
 static uint32_t s_bridge_delay_us;
-static bool s_override_plugin_demand;
-static float s_plugin_demand;
+static bool s_override_pid_demand;
+static float s_pid_demand;
 static uint64_t s_last_program_origin_us;
 static uint32_t s_last_program_period_us;
 static uint32_t s_last_program_on_us;
@@ -96,19 +95,6 @@ static void start_controlled_shot(void);
 static void add_bridge_delay(void) {
     s_now_us += (int64_t)s_bridge_delay_us;
 }
-
-typedef struct {
-    uint32_t configured;
-} plugin_state_t;
-
-uint32_t coffee_brew_algorithm_state_size(void);
-int coffee_brew_algorithm_configure(
-    void *state, const coffee_brew_algorithm_config_t *config);
-void coffee_brew_algorithm_reset(void *state);
-int coffee_brew_algorithm_step(
-    void *state, const coffee_brew_algorithm_config_t *config,
-    const coffee_brew_algorithm_input_t *input,
-    coffee_brew_algorithm_output_t *output);
 
 int64_t esp_timer_get_time(void) {
     return s_now_us;
@@ -170,15 +156,6 @@ BaseType_t xSemaphoreTake(SemaphoreHandle_t mutex, TickType_t ticks) {
 BaseType_t xSemaphoreGive(SemaphoreHandle_t mutex) {
     (void)mutex;
     return pdTRUE;
-}
-
-int mbedtls_sha256(const unsigned char *input, size_t length,
-                   unsigned char output[32], int is224) {
-    (void)input;
-    (void)length;
-    (void)is224;
-    memset(output, 0, 32);
-    return 0;
 }
 
 void coffee_data_plane_control_owner_wake(void) {
@@ -271,11 +248,6 @@ bool coffee_data_plane_machine_events(uint32_t after_sequence, uint8_t limit,
     coffee_machine_event_batch_t *batch) {
     return coffee_machine_event_ring_read(&s_machine_event_ring,
                                           after_sequence, limit, batch);
-}
-
-int coffee_data_plane_brew_asset_writer_state(uint32_t token) {
-    (void)token;
-    return 0;
 }
 
 bool coffee_uart_brew_session_valid(const char *session_id) {
@@ -576,52 +548,31 @@ bool coffee_data_plane_pump_strength_auto_stop_cancel(
     return true;
 }
 
-static uint32_t plugin_abi(void) {
-    return COFFEE_BREW_ALGORITHM_ABI_VERSION;
+/* The host build redirects only the runtime calls so we can count PID steps,
+ * inject faults, and exercise revocation in the middle of a calculation. */
+void test_pid_reset(coffee_brew_pid_state_t *state) {
+    s_pid_reset_calls++;
+    coffee_brew_pid_reset(state);
 }
 
-static uint32_t plugin_state_size(void) {
-    return s_use_real_pid ? coffee_brew_algorithm_state_size() :
-        sizeof(plugin_state_t);
-}
-
-static int plugin_configure(void *state,
-    const coffee_brew_algorithm_config_t *config) {
-    if (state == NULL || config == NULL ||
-        config->abi_version != COFFEE_BREW_ALGORITHM_ABI_VERSION) return -1;
-    if (s_use_real_pid)
-        return coffee_brew_algorithm_configure(state, config);
-    ((plugin_state_t *)state)->configured = 1;
-    return 0;
-}
-
-static void plugin_reset(void *state) {
-    if (state != NULL) {
-        s_plugin_reset_calls++;
-        if (s_use_real_pid) coffee_brew_algorithm_reset(state);
-    }
-}
-
-static int plugin_step(void *state,
-    const coffee_brew_algorithm_config_t *config,
-    const coffee_brew_algorithm_input_t *input,
-    coffee_brew_algorithm_output_t *output) {
-    if (state == NULL || config == NULL || input == NULL || output == NULL ||
-        (!s_use_real_pid && ((plugin_state_t *)state)->configured == 0)) return -1;
-    s_plugin_step_calls++;
-    s_last_plugin_extraction_active = input->extraction_active;
-    s_last_plugin_sensor_temperature = input->sensor_temperature_c;
+int test_pid_step(coffee_brew_pid_state_t *state,
+    const coffee_brew_pid_config_t *config,
+    const coffee_brew_pid_input_t *input,
+    coffee_brew_pid_output_t *output) {
+    s_pid_step_calls++;
+    s_last_pid_extraction_active = input->extraction_active;
+    s_last_pid_sensor_temperature = input->sensor_temperature_c;
     if (s_fail_next_pid_step) {
         s_fail_next_pid_step = false;
         return -1;
     }
     if (s_use_real_pid) {
-        const int result = coffee_brew_algorithm_step(state, config, input,
+        const int result = coffee_brew_pid_step(state, config, input,
                                                       output);
         if (s_revoke_on_step) {
             s_revoke_on_step = false;
             coffee_brew_runtime_revoke(TEST_SESSION, "test_policy_cancel",
-                                      "test_brew_runtime_cycle.plugin_step");
+                                      "test_brew_runtime_cycle.pid_step");
         }
         return result;
     }
@@ -639,71 +590,18 @@ static int plugin_step(void *state,
             input->idle_duty + output->pid_demand +
                 output->feedforward_demand));
     }
-    if (s_override_plugin_demand) {
-        output->pid_demand = s_plugin_demand;
+    if (s_override_pid_demand) {
+        output->pid_demand = s_pid_demand;
         output->feedforward_demand = 0.0f;
         output->total_demand = fminf(1.0f, fmaxf(0.0f,
-            input->idle_duty + s_plugin_demand));
+            input->idle_duty + s_pid_demand));
     }
     if (s_revoke_on_step) {
         s_revoke_on_step = false;
         coffee_brew_runtime_revoke(TEST_SESSION, "test_policy_cancel",
-                                  "test_brew_runtime_cycle.plugin_step");
+                                  "test_brew_runtime_cycle.pid_step");
     }
     return 0;
-}
-
-static void *function_symbol(const void *function, size_t size) {
-    void *symbol = NULL;
-    assert(size == sizeof(symbol));
-    memcpy(&symbol, function, size);
-    return symbol;
-}
-
-static void *loader_open(void *context, const char *path) {
-    snprintf(s_module_path, sizeof(s_module_path), "%s", path);
-    return context;
-}
-
-static void *loader_symbol(void *context, void *handle, const char *name) {
-    (void)context;
-    (void)handle;
-#define SYMBOL(symbol_name, function_name) \
-    if (strcmp(name, symbol_name) == 0) { \
-        __typeof__(&function_name) function = &function_name; \
-        return function_symbol(&function, sizeof(function)); \
-    }
-    SYMBOL(COFFEE_BREW_EXPORT_ABI, plugin_abi)
-    SYMBOL(COFFEE_BREW_EXPORT_STATE_SIZE, plugin_state_size)
-    SYMBOL(COFFEE_BREW_EXPORT_CONFIGURE, plugin_configure)
-    SYMBOL(COFFEE_BREW_EXPORT_RESET, plugin_reset)
-    SYMBOL(COFFEE_BREW_EXPORT_STEP, plugin_step)
-#undef SYMBOL
-    return NULL;
-}
-
-static int loader_close(void *context, void *handle) {
-    (void)context;
-    (void)handle;
-    return 0;
-}
-
-static bool loader_preflight(void *context, const char *path,
-    char *reason, size_t reason_capacity) {
-    (void)context;
-    (void)path;
-    if (reason_capacity != 0) reason[0] = '\0';
-    return true;
-}
-
-static void *loader_allocate(void *context, size_t bytes) {
-    (void)context;
-    return calloc(1, bytes);
-}
-
-static void loader_deallocate(void *context, void *memory) {
-    (void)context;
-    free(memory);
 }
 
 static void setup_runtime(bool input_available) {
@@ -759,36 +657,25 @@ static void setup_runtime(bool input_available) {
     memset(&s_gesture_input, 0, sizeof(s_gesture_input));
     s_flush_target_active = false;
     s_flush_target_accept = true;
-    s_plugin_step_calls = 0;
-    s_plugin_reset_calls = 0;
-    s_last_plugin_extraction_active = 0;
-    s_last_plugin_sensor_temperature = 0.0f;
+    s_pid_step_calls = 0;
+    s_pid_reset_calls = 0;
+    s_last_pid_extraction_active = 0;
+    s_last_pid_sensor_temperature = 0.0f;
     s_model_feedback_mode = false;
     s_delay_admission_snapshot = false;
     s_bridge_delay_us = 0;
-    s_override_plugin_demand = false;
+    s_override_pid_demand = false;
     s_use_real_pid = false;
     s_fail_next_pid_step = false;
-    s_plugin_demand = 0.0f;
+    s_pid_demand = 0.0f;
     s_last_program_origin_us = 0;
     s_last_program_period_us = 0;
     s_last_program_on_us = 0;
-    coffee_brew_loader_ops_t ops = {
-        .context = &s_input,
-        .open = loader_open,
-        .symbol = loader_symbol,
-        .close = loader_close,
-        .preflight = loader_preflight,
-        .allocate = loader_allocate,
-        .deallocate = loader_deallocate,
-    };
-    coffee_brew_runtime_host_test_init(&ops);
+    coffee_brew_runtime_host_test_init();
 }
 
-static coffee_brew_algorithm_config_t config(void) {
-    coffee_brew_algorithm_config_t value = {0};
-    value.abi_version = COFFEE_BREW_ALGORITHM_ABI_VERSION;
-    value.struct_bytes = sizeof(value);
+static coffee_brew_pid_config_t config(void) {
+    coffee_brew_pid_config_t value = {0};
     value.target_temperature_c = 94.0f;
     value.kp = 0.2f;
     value.flow_ml_s = 1.0f;
@@ -1027,7 +914,7 @@ static void test_idle_session_renewal_and_terminal_expiry(void) {
     s_now_us = 1000000;
     setup_runtime(false);
     coffee_brew_status_t status = {0};
-    assert(command(COFFEE_BREW_CMD_REPLACE, &status) == COFFEE_BREW_RESULT_OK);
+    assert(command(COFFEE_BREW_CMD_CONFIGURE, &status) == COFFEE_BREW_RESULT_OK);
     assert(command(COFFEE_BREW_CMD_ARM, &status) == COFFEE_BREW_RESULT_OK);
 
     coffee_brew_runtime_host_test_reset_slot_checks();
@@ -1063,7 +950,7 @@ static void test_event_backlog_keeps_original_request_lifecycle(void) {
     setup_runtime(true);
     fill_input((uint64_t)s_now_us, 2);
     coffee_brew_status_t status = {0};
-    assert(command(COFFEE_BREW_CMD_REPLACE, &status) == COFFEE_BREW_RESULT_OK);
+    assert(command(COFFEE_BREW_CMD_CONFIGURE, &status) == COFFEE_BREW_RESULT_OK);
     assert(command(COFFEE_BREW_CMD_ARM, &status) == COFFEE_BREW_RESULT_OK);
     coffee_brew_runtime_host_test_task_once();
     const uint32_t path_programs = s_path_program_calls;
@@ -1099,7 +986,7 @@ static void test_cached_signal_timestamps_age_in_runtime(void) {
     setup_runtime(true);
     fill_input((uint64_t)s_now_us - 1000, 2);
     coffee_brew_status_t status = {0};
-    assert(command(COFFEE_BREW_CMD_REPLACE, &status) == COFFEE_BREW_RESULT_OK);
+    assert(command(COFFEE_BREW_CMD_CONFIGURE, &status) == COFFEE_BREW_RESULT_OK);
     assert(command(COFFEE_BREW_CMD_ARM, &status) == COFFEE_BREW_RESULT_OK);
     coffee_brew_runtime_host_test_task_once();
 
@@ -1132,7 +1019,7 @@ static void test_cancelled_loading_request_never_starts_late(void) {
     fill_input((uint64_t)s_now_us, COFFEE_MACHINE_TIMER_READY);
     s_input.sensor_temperature_c = 80.0f;
     coffee_brew_status_t status = {0};
-    assert(command(COFFEE_BREW_CMD_REPLACE, &status) == COFFEE_BREW_RESULT_OK);
+    assert(command(COFFEE_BREW_CMD_CONFIGURE, &status) == COFFEE_BREW_RESULT_OK);
     assert(command(COFFEE_BREW_CMD_ARM, &status) == COFFEE_BREW_RESULT_OK);
     coffee_brew_runtime_host_test_task_once();
     s_now_us += 100000;
@@ -1199,7 +1086,7 @@ static void test_loading_completion_skips_cached_real_pid_sample(void) {
     fill_input((uint64_t)s_now_us, COFFEE_MACHINE_TIMER_READY);
     s_input.sensor_temperature_c = 80.0f;
     coffee_brew_status_t status = {0};
-    assert(command(COFFEE_BREW_CMD_REPLACE, &status) == COFFEE_BREW_RESULT_OK);
+    assert(command(COFFEE_BREW_CMD_CONFIGURE, &status) == COFFEE_BREW_RESULT_OK);
     assert(command(COFFEE_BREW_CMD_ARM, &status) == COFFEE_BREW_RESULT_OK);
     coffee_brew_runtime_host_test_task_once();
 
@@ -1216,20 +1103,20 @@ static void test_loading_completion_skips_cached_real_pid_sample(void) {
     push_gicar_event(false, false, false);
     coffee_brew_runtime_host_test_task_once();
     assert(s_lifecycle_admissions == 1U && s_lifecycle_starts == 0U &&
-           s_plugin_step_calls != 0U && !s_input.pump && !s_input.valve);
+           s_pid_step_calls != 0U && !s_input.pump && !s_input.valve);
 
     coffee_brew_runtime_status(&status);
     const float initial_c = status.loading.initial_c;
     const uint64_t cached_sample_rx_us = s_input.sensor_rx_us;
-    const uint32_t steps_before_loading_end = s_plugin_step_calls;
-    const uint32_t resets_before_loading_end = s_plugin_reset_calls;
+    const uint32_t steps_before_loading_end = s_pid_step_calls;
+    const uint32_t resets_before_loading_end = s_pid_reset_calls;
     /* Move the already-admitted fixture's loading threshold below the current
      * projection so the next cycle crosses the existing completion branch. */
     s_native_request_snapshot.target_temperature_c = 1.0f;
     s_now_us += 100000; /* Let the owner advance while the sensor sample is cached. */
     coffee_brew_runtime_host_test_task_once();
     assert(s_input.sensor_rx_us == cached_sample_rx_us &&
-           s_plugin_step_calls == steps_before_loading_end);
+           s_pid_step_calls == steps_before_loading_end);
 
     s_now_us += 100000;
     coffee_brew_runtime_host_test_task_once();
@@ -1237,8 +1124,8 @@ static void test_loading_completion_skips_cached_real_pid_sample(void) {
     assert(status.loading.initial_c == initial_c &&
            status.loading.projected_c >= status.loading.target_c);
     assert(s_input.sensor_rx_us == cached_sample_rx_us &&
-           s_plugin_step_calls == steps_before_loading_end &&
-           s_plugin_reset_calls == resets_before_loading_end &&
+           s_pid_step_calls == steps_before_loading_end &&
+           s_pid_reset_calls == resets_before_loading_end &&
            s_lifecycle_cancels == 0U && s_lifecycle_stops == 0U &&
            s_input.pump && s_input.valve && status.armed && status.engaged);
 
@@ -1247,7 +1134,7 @@ static void test_loading_completion_skips_cached_real_pid_sample(void) {
     push_lcc_event(true, true);
     coffee_brew_runtime_host_test_task_once();
     coffee_brew_runtime_status(&status);
-    assert(s_plugin_step_calls == steps_before_loading_end + 1U &&
+    assert(s_pid_step_calls == steps_before_loading_end + 1U &&
            s_lifecycle_starts == 1U && s_lifecycle_cancels == 0U &&
            status.armed && status.engaged);
 }
@@ -1529,7 +1416,7 @@ static void test_disarm_and_post_step_epoch_rejection(void) {
     setup_runtime(false);
     coffee_brew_status_t status = {0};
     uint32_t ready = 0, take = 0;
-    assert(command(COFFEE_BREW_CMD_REPLACE, &status) == COFFEE_BREW_RESULT_OK);
+    assert(command(COFFEE_BREW_CMD_CONFIGURE, &status) == COFFEE_BREW_RESULT_OK);
     assert(command(COFFEE_BREW_CMD_ARM, &status) == COFFEE_BREW_RESULT_OK);
     coffee_brew_runtime_host_test_reset_slot_checks();
     assert(command(COFFEE_BREW_CMD_DISARM, &status) == COFFEE_BREW_RESULT_OK);
@@ -1549,7 +1436,7 @@ static void test_disarm_and_post_step_epoch_rejection(void) {
     s_now_us = 1000000;
     setup_runtime(true);
     fill_input((uint64_t)s_now_us - 1000, 2);
-    assert(command(COFFEE_BREW_CMD_REPLACE, &status) == COFFEE_BREW_RESULT_OK);
+    assert(command(COFFEE_BREW_CMD_CONFIGURE, &status) == COFFEE_BREW_RESULT_OK);
     assert(command(COFFEE_BREW_CMD_ARM, &status) == COFFEE_BREW_RESULT_OK);
     coffee_brew_runtime_host_test_task_once();
     submit_native_brew_request();
@@ -1557,7 +1444,7 @@ static void test_disarm_and_post_step_epoch_rejection(void) {
     uint32_t epoch = coffee_brew_runtime_epoch();
     acknowledge_native_path_start();
     coffee_brew_runtime_status(&status);
-    assert(s_plugin_step_calls == 1 && s_claim_calls == 1);
+    assert(s_pid_step_calls == 1 && s_claim_calls == 1);
     assert(status.armed == 0);
     assert(strcmp(status.reason, "session_revoked") == 0);
     assert(status.total_demand == 0.0f);
@@ -1569,7 +1456,7 @@ static void test_disarm_and_post_step_epoch_rejection(void) {
     assert(strcmp(revocation.session_id, TEST_SESSION) == 0);
     assert(strcmp(revocation.reason, "test_policy_cancel") == 0);
     assert(strcmp(revocation.source,
-                  "test_brew_runtime_cycle.plugin_step") == 0);
+                  "test_brew_runtime_cycle.pid_step") == 0);
     coffee_brew_revocation_t original = revocation;
     coffee_brew_runtime_revoke(TEST_SESSION, "explicit_close", "test_cleanup");
     coffee_brew_runtime_revocation(&revocation);
@@ -1598,14 +1485,14 @@ static void start_controlled_shot(void) {
     setup_runtime(true);
     fill_input((uint64_t)s_now_us - 1000U, 2);
     coffee_brew_status_t status = {0};
-    assert(command(COFFEE_BREW_CMD_REPLACE, &status) == COFFEE_BREW_RESULT_OK);
+    assert(command(COFFEE_BREW_CMD_CONFIGURE, &status) == COFFEE_BREW_RESULT_OK);
     assert(command(COFFEE_BREW_CMD_ARM, &status) == COFFEE_BREW_RESULT_OK);
     coffee_brew_runtime_host_test_task_once();
 
     submit_native_brew_request();
     acknowledge_native_path_start();
     coffee_brew_runtime_status(&status);
-    assert(status.engaged == 1 && s_plugin_step_calls == 1 &&
+    assert(status.engaged == 1 && s_pid_step_calls == 1 &&
            s_lifecycle_requests == 1 && s_lifecycle_admissions == 1 &&
            s_lifecycle_starts == 1);
 }
@@ -1616,13 +1503,13 @@ static void start_real_pid_shot(void) {
     s_use_real_pid = true;
     fill_input((uint64_t)s_now_us - 1000U, 2);
     coffee_brew_status_t status = {0};
-    assert(command(COFFEE_BREW_CMD_REPLACE, &status) == COFFEE_BREW_RESULT_OK);
+    assert(command(COFFEE_BREW_CMD_CONFIGURE, &status) == COFFEE_BREW_RESULT_OK);
     assert(command(COFFEE_BREW_CMD_ARM, &status) == COFFEE_BREW_RESULT_OK);
     coffee_brew_runtime_host_test_task_once();
     submit_native_brew_request();
     acknowledge_native_path_start();
     coffee_brew_runtime_status(&status);
-    assert(status.armed && status.engaged && s_plugin_step_calls != 0U &&
+    assert(status.armed && status.engaged && s_pid_step_calls != 0U &&
            s_lifecycle_requests == 1U && s_lifecycle_admissions == 1U &&
            s_lifecycle_starts == 1U);
 }
@@ -1632,7 +1519,7 @@ static void test_cleaning_handoff_with_water_held(void) {
     setup_runtime(true);
     fill_input((uint64_t)s_now_us, 2);
     coffee_brew_status_t status = {0};
-    assert(command(COFFEE_BREW_CMD_REPLACE, &status) == COFFEE_BREW_RESULT_OK);
+    assert(command(COFFEE_BREW_CMD_CONFIGURE, &status) == COFFEE_BREW_RESULT_OK);
     assert(command(COFFEE_BREW_CMD_ARM, &status) == COFFEE_BREW_RESULT_OK);
     coffee_brew_runtime_host_test_task_once();
 
@@ -1714,7 +1601,7 @@ static void test_ready_hold_flush_releases_and_rearms_tap_and_hold(void) {
         "runtime-test", "profile-test", 7U, (uint64_t)s_now_us,
         60000U, true) == COFFEE_CONTROL_OK);
     coffee_brew_status_t status = {0};
-    assert(command(COFFEE_BREW_CMD_REPLACE, &status) ==
+    assert(command(COFFEE_BREW_CMD_CONFIGURE, &status) ==
            COFFEE_BREW_RESULT_OK);
     assert(command(COFFEE_BREW_CMD_ARM, &status) == COFFEE_BREW_RESULT_OK);
     coffee_brew_runtime_host_test_task_once();
@@ -1822,7 +1709,7 @@ static void test_ready_hold_flush_releases_and_rearms_tap_and_hold(void) {
 static void test_native_manual_stop_ends_owned_path(void) {
     start_controlled_shot();
     const uint64_t requested_us = s_native_request_snapshot.requested_us;
-    const uint32_t steps_before = s_plugin_step_calls;
+    const uint32_t steps_before = s_pid_step_calls;
     const uint32_t programs_before = s_program_calls;
     for (unsigned index = 0; index < 10; ++index) {
         s_now_us += 100000;
@@ -1854,7 +1741,7 @@ static void test_native_manual_stop_ends_owned_path(void) {
            stopped.last_stop.recorder_started == 1U);
     const coffee_brew_last_stop_t last_stop = stopped.last_stop;
     assert(s_lifecycle_stops == 0);
-    assert(s_plugin_step_calls == steps_before + 10U &&
+    assert(s_pid_step_calls == steps_before + 10U &&
            s_program_calls >= programs_before);
     s_now_us += 100000;
     fill_input((uint64_t)s_now_us, 2);
@@ -1884,7 +1771,7 @@ static void test_native_manual_stop_ends_owned_path(void) {
            stopped.last_stop.recorder_started == 1U);
 }
 
-static void test_timing_gap_and_module_error_recover_for_next_shot(void) {
+static void test_timing_gap_and_pid_error_recover_for_next_shot(void) {
     start_real_pid_shot();
     coffee_brew_status_t status = {0};
     coffee_brew_runtime_status(&status);
@@ -1892,30 +1779,30 @@ static void test_timing_gap_and_module_error_recover_for_next_shot(void) {
     const uint32_t stops_before = s_lifecycle_stops;
     const uint32_t cancels_before = s_lifecycle_cancels;
     const uint32_t releases_before = s_release_calls;
-    uint32_t steps = s_plugin_step_calls;
-    uint32_t resets = s_plugin_reset_calls;
+    uint32_t steps = s_pid_step_calls;
+    uint32_t resets = s_pid_reset_calls;
 
     s_now_us += 600000U; /* A fresh sample 100 ms beyond the PID timing limit. */
     refresh_fresh_sample((uint64_t)s_now_us);
     push_gicar_event(false, false, false);
     coffee_brew_runtime_host_test_task_once();
     coffee_brew_runtime_status(&status);
-    assert(s_plugin_step_calls == steps + 1U &&
-           s_plugin_reset_calls > resets && status.armed && status.engaged &&
+    assert(s_pid_step_calls == steps + 1U &&
+           s_pid_reset_calls > resets && status.armed && status.engaged &&
            s_lifecycle_stops == stops_before &&
            s_lifecycle_cancels == cancels_before &&
            s_release_calls == releases_before);
 
-    steps = s_plugin_step_calls;
-    resets = s_plugin_reset_calls;
+    steps = s_pid_step_calls;
+    resets = s_pid_reset_calls;
     s_fail_next_pid_step = true;
     s_now_us += 100000U;
     refresh_fresh_sample((uint64_t)s_now_us);
     push_gicar_event(false, false, false);
     coffee_brew_runtime_host_test_task_once();
     coffee_brew_runtime_status(&status);
-    assert(!s_fail_next_pid_step && s_plugin_step_calls == steps + 1U &&
-           s_plugin_reset_calls > resets && status.armed && status.engaged &&
+    assert(!s_fail_next_pid_step && s_pid_step_calls == steps + 1U &&
+           s_pid_reset_calls > resets && status.armed && status.engaged &&
            status.total_demand == 0.0f &&
            s_lifecycle_stops == stops_before &&
            s_lifecycle_cancels == cancels_before &&
@@ -1926,7 +1813,7 @@ static void test_timing_gap_and_module_error_recover_for_next_shot(void) {
     push_gicar_event(false, false, false);
     coffee_brew_runtime_host_test_task_once();
     coffee_brew_runtime_status(&status);
-    assert(s_plugin_step_calls == steps + 2U && status.armed && status.engaged &&
+    assert(s_pid_step_calls == steps + 2U && status.armed && status.engaged &&
            status.command_id == command_id &&
            s_lifecycle_stops == stops_before &&
            s_lifecycle_cancels == cancels_before &&
@@ -1960,7 +1847,7 @@ static void test_native_preinfusion_bloom_resume_manual_and_fault_stop_compose(v
         "profile-test", 7U, (uint64_t)s_now_us, 60000U, true) ==
         COFFEE_CONTROL_OK);
     coffee_brew_status_t status = {0};
-    assert(command(COFFEE_BREW_CMD_REPLACE, &status) ==
+    assert(command(COFFEE_BREW_CMD_CONFIGURE, &status) ==
            COFFEE_BREW_RESULT_OK);
     assert(command(COFFEE_BREW_CMD_ARM, &status) == COFFEE_BREW_RESULT_OK);
     coffee_brew_runtime_host_test_task_once();
@@ -2341,12 +2228,12 @@ static void test_reset_does_not_rearm_active_native_path(void) {
            s_release_calls == releases + 1U);
 }
 
-static void test_cycle_metrics_include_bridge_waits_not_plugin_only(void) {
+static void test_cycle_metrics_include_bridge_waits_not_pid_only(void) {
     s_now_us = 1000000;
     setup_runtime(true);
     fill_input((uint64_t)s_now_us - 1000U, 2);
     coffee_brew_status_t status = {0};
-    assert(command(COFFEE_BREW_CMD_REPLACE, &status) == COFFEE_BREW_RESULT_OK);
+    assert(command(COFFEE_BREW_CMD_CONFIGURE, &status) == COFFEE_BREW_RESULT_OK);
     assert(command(COFFEE_BREW_CMD_ARM, &status) == COFFEE_BREW_RESULT_OK);
     coffee_brew_runtime_host_test_task_once();
 
@@ -2369,7 +2256,7 @@ static void test_cycle_metrics_include_bridge_waits_not_plugin_only(void) {
     coffee_brew_runtime_status(&status);
 
     assert(s_claim_calls == 1 && s_program_calls == 1);
-    assert(s_plugin_step_calls == 1);
+    assert(s_pid_step_calls == 1);
     assert(status.last_step_us == 0);
     assert(status.last_bridge_us >= 5000);
     assert(status.last_cycle_us >= status.last_bridge_us);
@@ -2377,9 +2264,9 @@ static void test_cycle_metrics_include_bridge_waits_not_plugin_only(void) {
     assert(status.max_cycle_us >= status.last_cycle_us);
 }
 
-static void test_repeated_fresh_sample_renews_owner_without_plugin_step(void) {
+static void test_repeated_fresh_sample_renews_owner_without_pid_step(void) {
     start_controlled_shot();
-    uint32_t steps = s_plugin_step_calls;
+    uint32_t steps = s_pid_step_calls;
     uint32_t programs = s_program_calls;
     uint32_t renewals = s_owner_renew_calls;
     const uint64_t last_sample_rx_us = s_input.sensor_rx_us;
@@ -2391,7 +2278,7 @@ static void test_repeated_fresh_sample_renews_owner_without_plugin_step(void) {
     s_now_us += 200000;
     coffee_brew_runtime_host_test_task_once();
 
-    assert(s_plugin_step_calls == steps);
+    assert(s_pid_step_calls == steps);
     assert(s_program_calls == programs);
     assert(s_owner_renew_calls == renewals + 1U);
 
@@ -2404,7 +2291,7 @@ static void test_repeated_fresh_sample_renews_owner_without_plugin_step(void) {
     coffee_brew_runtime_host_test_task_once();
     coffee_brew_status_t status = {0};
     coffee_brew_runtime_status(&status);
-    assert(s_plugin_step_calls == steps && status.armed && status.engaged &&
+    assert(s_pid_step_calls == steps && status.armed && status.engaged &&
            s_lifecycle_stops == 0U && s_lifecycle_cancels == 0U);
 
     s_now_us += 100000U;
@@ -2412,7 +2299,7 @@ static void test_repeated_fresh_sample_renews_owner_without_plugin_step(void) {
     push_gicar_event(false, false, false);
     coffee_brew_runtime_host_test_task_once();
     coffee_brew_runtime_status(&status);
-    assert(s_plugin_step_calls == steps + 1U && status.armed && status.engaged &&
+    assert(s_pid_step_calls == steps + 1U && status.armed && status.engaged &&
            s_lifecycle_stops == 0U && s_lifecycle_cancels == 0U);
 }
 
@@ -2425,26 +2312,26 @@ static void test_duty_updates_keep_window_origin_and_cover_extremes(void) {
     coffee_brew_runtime_host_test_task_once();
     const uint64_t origin = s_last_program_origin_us;
     const uint32_t programs = s_program_calls;
-    const uint32_t steps = s_plugin_step_calls;
+    const uint32_t steps = s_pid_step_calls;
     coffee_brew_status_t status = {0};
 
-    s_override_plugin_demand = true;
-    s_plugin_demand = 0.25f;
+    s_override_pid_demand = true;
+    s_pid_demand = 0.25f;
     s_now_us += 250000;
     refresh_fresh_sample((uint64_t)s_now_us);
     coffee_brew_runtime_host_test_task_once();
     assert(s_program_calls == programs + 1U);
     assert(s_last_program_origin_us == origin);
     assert(s_last_program_on_us == 288938U);
-    assert(s_plugin_step_calls == steps + 1U);
+    assert(s_pid_step_calls == steps + 1U);
 
     /* No new sample means the executor keeps its last duty; PID is not rerun. */
     s_now_us += 100000;
     coffee_brew_runtime_host_test_task_once();
     assert(s_program_calls == programs + 1U &&
-           s_plugin_step_calls == steps + 1U);
+           s_pid_step_calls == steps + 1U);
 
-    s_plugin_demand = 0.0f;
+    s_pid_demand = 0.0f;
     s_now_us += 100000;
     refresh_fresh_sample((uint64_t)s_now_us);
     coffee_brew_runtime_host_test_task_once();
@@ -2452,7 +2339,7 @@ static void test_duty_updates_keep_window_origin_and_cover_extremes(void) {
            s_last_program_on_us == 38938U);
     assert(s_last_program_origin_us == origin);
 
-    s_plugin_demand = 1.0f;
+    s_pid_demand = 1.0f;
     s_now_us += 100000;
     refresh_fresh_sample((uint64_t)s_now_us);
     coffee_brew_runtime_host_test_task_once();
@@ -2460,14 +2347,14 @@ static void test_duty_updates_keep_window_origin_and_cover_extremes(void) {
            s_last_program_on_us == 1000000U);
     assert(s_last_program_origin_us == origin);
 
-    s_plugin_demand = 0.000001f;
+    s_pid_demand = 0.000001f;
     s_now_us += 100000;
     refresh_fresh_sample((uint64_t)s_now_us);
     coffee_brew_runtime_host_test_task_once();
     assert(s_program_calls == programs + 4U &&
            s_last_program_on_us == 38939U);
     assert(s_last_program_origin_us == origin);
-    assert(s_plugin_step_calls == steps + 4U);
+    assert(s_pid_step_calls == steps + 4U);
     coffee_brew_runtime_status(&status);
     assert(status.engaged == 1 && s_release_calls == 0);
 }
@@ -2487,7 +2374,7 @@ static void test_ring_retention_counter_does_not_block_active_control(void) {
         coffee_brew_runtime_status(&status);
         assert(status.engaged == 1);
         assert(strcmp(status.reason, "controlling") == 0);
-        assert(s_plugin_step_calls == i + 2U);
+        assert(s_pid_step_calls == i + 2U);
     }
     assert(s_machine_event_ring.lost > 0);
     assert(status.machine_event_lost == s_machine_event_ring.lost);
@@ -2496,7 +2383,7 @@ static void test_ring_retention_counter_does_not_block_active_control(void) {
 static void test_active_press_during_ring_gap(void) {
     start_controlled_shot();
     coffee_brew_status_t status = {0};
-    uint32_t steps = s_plugin_step_calls;
+    uint32_t steps = s_pid_step_calls;
     for (unsigned i = 0; i < COFFEE_MACHINE_EVENT_CAPACITY + 1U; ++i)
         push_gicar_event(true, false, false);
     s_now_us += 100000;
@@ -2507,11 +2394,11 @@ static void test_active_press_during_ring_gap(void) {
     s_input.valve = 1;
     coffee_brew_runtime_host_test_task_once();
     coffee_brew_runtime_status(&status);
-    assert(s_plugin_step_calls == steps && status.engaged == 0);
+    assert(s_pid_step_calls == steps && status.engaged == 0);
     assert(strcmp(status.reason, "manual_stop") == 0 && !s_input.pump && !s_input.valve);
 
     start_controlled_shot();
-    steps = s_plugin_step_calls;
+    steps = s_pid_step_calls;
     push_gap_event(1);
     s_now_us += 100000;
     fill_input((uint64_t)s_now_us, 3);
@@ -2521,14 +2408,14 @@ static void test_active_press_during_ring_gap(void) {
     s_input.valve = 1;
     coffee_brew_runtime_host_test_task_once();
     coffee_brew_runtime_status(&status);
-    assert(s_plugin_step_calls == steps && status.engaged == 0);
+    assert(s_pid_step_calls == steps && status.engaged == 0);
     assert(strcmp(status.reason, "manual_stop") == 0 && !s_input.pump && !s_input.valve);
 }
 
 static void test_saturated_event_sequence_reports_failed_pushes(void) {
     start_controlled_shot();
     coffee_brew_status_t status = {0};
-    uint32_t steps = s_plugin_step_calls;
+    uint32_t steps = s_pid_step_calls;
     s_machine_event_ring.sequence = UINT32_MAX;
     coffee_machine_event_t failed_event = {0};
     failed_event.kind = COFFEE_MACHINE_EVENT_FRAME;
@@ -2543,7 +2430,7 @@ static void test_saturated_event_sequence_reports_failed_pushes(void) {
     s_input.valve = 1;
     coffee_brew_runtime_host_test_task_once();
     coffee_brew_runtime_status(&status);
-    assert(s_plugin_step_calls == steps && status.engaged == 0);
+    assert(s_pid_step_calls == steps && status.engaged == 0);
     assert(strcmp(status.reason, "telemetry_gap") == 0);
 }
 
@@ -2551,8 +2438,8 @@ static void test_lcc_timer_does_not_end_native_shot(void) {
     coffee_brew_status_t status = {0};
     uint32_t steps;
     start_controlled_shot();
-    steps = s_plugin_step_calls;
-    uint32_t resets = s_plugin_reset_calls;
+    steps = s_pid_step_calls;
+    uint32_t resets = s_pid_reset_calls;
     s_now_us += 100000;
     fill_input((uint64_t)s_now_us, 3);
     s_input.brew_button = 0;
@@ -2561,20 +2448,20 @@ static void test_lcc_timer_does_not_end_native_shot(void) {
     push_gicar_event(false, false, false);
     coffee_brew_runtime_host_test_task_once();
     coffee_brew_runtime_status(&status);
-    assert(s_plugin_step_calls == steps + 1U);
-    assert(s_plugin_reset_calls == resets);
+    assert(s_pid_step_calls == steps + 1U);
+    assert(s_pid_reset_calls == resets);
     assert(status.engaged == 1 && s_claim_calls == 1 && s_release_calls == 0);
     assert(strcmp(status.reason, "controlling") == 0);
 
-    steps = s_plugin_step_calls;
+    steps = s_pid_step_calls;
     s_now_us += 100000;
     fill_input((uint64_t)s_now_us, 4);
     s_input.brew_button = 0;
     push_gicar_event(false, false, false);
     coffee_brew_runtime_host_test_task_once();
     coffee_brew_runtime_status(&status);
-    assert(s_plugin_step_calls == steps + 1U && status.engaged == 1);
-    assert(s_plugin_reset_calls == resets && s_release_calls == 0);
+    assert(s_pid_step_calls == steps + 1U && status.engaged == 1);
+    assert(s_pid_reset_calls == resets && s_release_calls == 0);
 
     s_now_us += 100000;
     fill_input((uint64_t)s_now_us, 2);
@@ -2592,12 +2479,12 @@ static void test_transient_steam_and_hot_water_events_block_control(void) {
     uint32_t steps;
 
     start_controlled_shot();
-    steps = s_plugin_step_calls;
+    steps = s_pid_step_calls;
     push_gicar_event(true, true, false);
     push_gicar_event(true, false, false);
     coffee_brew_runtime_host_test_task_once();
     coffee_brew_runtime_status(&status);
-    assert(s_plugin_step_calls == steps && status.engaged == 0);
+    assert(s_pid_step_calls == steps && status.engaged == 0);
     assert(strcmp(status.reason, "steam_button_event") == 0);
     assert(status.armed && !status.brew_path_owner_active &&
            !status.brew_path_pump_on && !status.brew_path_valve_on &&
@@ -2605,12 +2492,12 @@ static void test_transient_steam_and_hot_water_events_block_control(void) {
                COFFEE_SHOT_THERMAL_CLOSE_STEAM);
 
     start_controlled_shot();
-    steps = s_plugin_step_calls;
+    steps = s_pid_step_calls;
     push_gicar_event(true, false, true);
     push_gicar_event(true, false, false);
     coffee_brew_runtime_host_test_task_once();
     coffee_brew_runtime_status(&status);
-    assert(s_plugin_step_calls == steps && status.engaged == 0);
+    assert(s_pid_step_calls == steps && status.engaged == 0);
     assert(strcmp(status.reason, "hot_water_button_event") == 0);
     assert(status.armed && !status.brew_path_owner_active &&
            !status.brew_path_pump_on && !status.brew_path_valve_on &&
@@ -2645,14 +2532,14 @@ static void start_steam_override(void) {
     s_input.hot_water_button_rx_us = (uint64_t)s_now_us;
     s_input.sensor_temperature_c = 139.0f;
     coffee_brew_status_t status = {0};
-    assert(command(COFFEE_BREW_CMD_REPLACE, &status) == COFFEE_BREW_RESULT_OK);
+    assert(command(COFFEE_BREW_CMD_CONFIGURE, &status) == COFFEE_BREW_RESULT_OK);
     configure_steam_override();
     assert(command(COFFEE_BREW_CMD_ARM, &status) == COFFEE_BREW_RESULT_OK);
     push_gicar_event(false, false, true);
     coffee_brew_runtime_host_test_task_once();
     coffee_brew_runtime_status(&status);
     assert(status.engaged == 1 && status.control_mode == 2);
-    assert(s_plugin_step_calls == 0 && s_claim_calls == 1);
+    assert(s_pid_step_calls == 0 && s_claim_calls == 1);
     assert(fabsf(status.steam_pid_demand - 0.2f) < 0.001f &&
            fabsf(status.total_demand - 0.2f) < 0.001f &&
            status.feedforward_demand == 0.0f);
@@ -2676,7 +2563,7 @@ static void test_steam_pid_uses_raw_target_and_survives_held_water(void) {
         assert(status.engaged == 1 && status.control_mode == 2);
     }
     assert(s_now_us > 3000000);
-    assert(s_plugin_step_calls == 0 && s_release_calls == 0);
+    assert(s_pid_step_calls == 0 && s_release_calls == 0);
     assert(fabsf(status.steam_target_temperature_c - 140.0f) < 0.001f);
 
     const uint32_t releases_before = s_release_calls;
@@ -2688,7 +2575,7 @@ static void test_steam_pid_uses_raw_target_and_survives_held_water(void) {
     coffee_brew_runtime_host_test_task_once();
     coffee_brew_runtime_status(&status);
     assert(status.armed && status.engaged && status.control_mode == 2 &&
-           s_plugin_step_calls == 0 && s_release_calls == releases_before);
+           s_pid_step_calls == 0 && s_release_calls == releases_before);
 }
 
 static void test_steam_pid_releases_on_stale_input_and_mode_exit(void) {
@@ -2743,13 +2630,13 @@ static void start_preheat_override(void) {
     s_selected_recipe_valid = 1U;
     s_selected_recipe_target_temperature_c = 97.0f;
     coffee_brew_status_t status = {0};
-    coffee_brew_command_t replace = {0};
-    replace.kind = COFFEE_BREW_CMD_REPLACE;
-    replace.owner_id = COFFEE_BREW_OWNER_ID;
-    memcpy(replace.session_id, TEST_SESSION, sizeof(TEST_SESSION));
-    replace.config = config();
-    replace.config.e_c = 10.0f;
-    assert(coffee_brew_runtime_command(&replace, 100, &status) ==
+    coffee_brew_command_t configure = {0};
+    configure.kind = COFFEE_BREW_CMD_CONFIGURE;
+    configure.owner_id = COFFEE_BREW_OWNER_ID;
+    memcpy(configure.session_id, TEST_SESSION, sizeof(TEST_SESSION));
+    configure.config = config();
+    configure.config.e_c = 10.0f;
+    assert(coffee_brew_runtime_command(&configure, 100, &status) ==
            COFFEE_BREW_RESULT_OK);
     configure_preheat_override(true);
     assert(command(COFFEE_BREW_CMD_ARM, &status) == COFFEE_BREW_RESULT_OK);
@@ -2759,7 +2646,7 @@ static void start_preheat_override(void) {
     assert(status.preheat_override_enabled == 1U);
     assert(fabsf(status.preheat_target_temperature_c - 106.0f) < 0.001f);
     assert(fabsf(status.preheat_pid_demand - 0.2f) < 0.001f);
-    assert(s_plugin_step_calls == 0U && s_claim_calls == 1U);
+    assert(s_pid_step_calls == 0U && s_claim_calls == 1U);
 }
 
 static void start_cold_preheat_override(void) {
@@ -2771,13 +2658,13 @@ static void start_cold_preheat_override(void) {
     s_selected_recipe_valid = 1U;
     s_selected_recipe_target_temperature_c = 94.0f;
     coffee_brew_status_t status = {0};
-    coffee_brew_command_t replace = {0};
-    replace.kind = COFFEE_BREW_CMD_REPLACE;
-    replace.owner_id = COFFEE_BREW_OWNER_ID;
-    memcpy(replace.session_id, TEST_SESSION, sizeof(TEST_SESSION));
-    replace.config = config();
-    replace.config.e_c = 10.0f;
-    assert(coffee_brew_runtime_command(&replace, 100, &status) ==
+    coffee_brew_command_t configure = {0};
+    configure.kind = COFFEE_BREW_CMD_CONFIGURE;
+    configure.owner_id = COFFEE_BREW_OWNER_ID;
+    memcpy(configure.session_id, TEST_SESSION, sizeof(TEST_SESSION));
+    configure.config = config();
+    configure.config.e_c = 10.0f;
+    assert(coffee_brew_runtime_command(&configure, 100, &status) ==
            COFFEE_BREW_RESULT_OK);
     configure_preheat_default_gains(true);
     assert(command(COFFEE_BREW_CMD_ARM, &status) == COFFEE_BREW_RESULT_OK);
@@ -2803,7 +2690,7 @@ static void test_preheat_uses_selected_recipe_target_minus_one_with_e(void) {
     coffee_brew_runtime_status(&status);
     assert(status.armed && status.engaged && status.control_mode == 3U);
     assert(s_release_calls == releases && s_lifecycle_requests == 0U);
-    assert(s_plugin_step_calls == 0U);
+    assert(s_pid_step_calls == 0U);
 }
 
 static void test_preheat_cold_epoch_waits_for_history_then_uses_learned_model(void) {
@@ -2822,13 +2709,13 @@ static void test_preheat_cold_epoch_waits_for_history_then_uses_learned_model(vo
     /* The cold sample arrives before powered_at_us and before calibration. */
     coffee_brew_runtime_host_test_task_once();
     coffee_brew_status_t status = {0};
-    coffee_brew_command_t replace = {0};
-    replace.kind = COFFEE_BREW_CMD_REPLACE;
-    replace.owner_id = COFFEE_BREW_OWNER_ID;
-    memcpy(replace.session_id, TEST_SESSION, sizeof(TEST_SESSION));
-    replace.config = config();
-    replace.config.e_c = 10.0f;
-    assert(coffee_brew_runtime_command(&replace, 100, &status) ==
+    coffee_brew_command_t configure = {0};
+    configure.kind = COFFEE_BREW_CMD_CONFIGURE;
+    configure.owner_id = COFFEE_BREW_OWNER_ID;
+    memcpy(configure.session_id, TEST_SESSION, sizeof(TEST_SESSION));
+    configure.config = config();
+    configure.config.e_c = 10.0f;
+    assert(coffee_brew_runtime_command(&configure, 100, &status) ==
            COFFEE_BREW_RESULT_OK);
     configure_preheat_default_gains(true);
     assert(command(COFFEE_BREW_CMD_ARM, &status) == COFFEE_BREW_RESULT_OK);
@@ -3009,7 +2896,7 @@ static void test_preheat_is_disabled_by_default_and_releases_unsafe_input(void) 
     setup_runtime(true);
     fill_input((uint64_t)s_now_us, COFFEE_MACHINE_TIMER_READY);
     coffee_brew_status_t status = {0};
-    assert(command(COFFEE_BREW_CMD_REPLACE, &status) == COFFEE_BREW_RESULT_OK);
+    assert(command(COFFEE_BREW_CMD_CONFIGURE, &status) == COFFEE_BREW_RESULT_OK);
     assert(command(COFFEE_BREW_CMD_ARM, &status) == COFFEE_BREW_RESULT_OK);
     coffee_brew_runtime_host_test_task_once();
     coffee_brew_runtime_status(&status);
@@ -3024,7 +2911,7 @@ static void test_preheat_is_disabled_by_default_and_releases_unsafe_input(void) 
     coffee_brew_runtime_status(&status);
     assert(status.armed && !status.engaged && status.control_mode == 0U);
     assert(strcmp(status.reason, "stale_gicar") == 0);
-    assert(s_release_calls == releases + 1U && s_plugin_step_calls == 0U);
+    assert(s_release_calls == releases + 1U && s_pid_step_calls == 0U);
 }
 
 static void test_preheat_hands_off_to_brew_on_release(void) {
@@ -3055,7 +2942,7 @@ static void test_preheat_hands_off_to_brew_on_release(void) {
     coffee_brew_runtime_host_test_task_once();
     coffee_brew_runtime_status(&status);
     assert(status.armed && status.engaged && status.control_mode == 1U);
-    assert(s_plugin_step_calls != 0U && status.preheat_pid_demand == 0.0f);
+    assert(s_pid_step_calls != 0U && status.preheat_pid_demand == 0.0f);
 
     s_now_us += 100000;
     refresh_fresh_sample((uint64_t)s_now_us);
@@ -3226,8 +3113,8 @@ static void test_preheat_releases_for_hot_water_and_resumes_after_exit(void) {
 static void test_cleaning_releases_override_and_rearms_following_shot(void) {
     start_controlled_shot();
     coffee_brew_status_t status = {0};
-    const uint32_t steps = s_plugin_step_calls;
-    const uint32_t resets = s_plugin_reset_calls;
+    const uint32_t steps = s_pid_step_calls;
+    const uint32_t resets = s_pid_reset_calls;
 
     s_now_us += 100000;
     fill_input((uint64_t)s_now_us, COFFEE_MACHINE_TIMER_CLEANING);
@@ -3235,7 +3122,7 @@ static void test_cleaning_releases_override_and_rearms_following_shot(void) {
     push_gicar_event(true, false, true);
     coffee_brew_runtime_host_test_task_once();
     coffee_brew_runtime_status(&status);
-    assert(s_plugin_step_calls == steps && s_plugin_reset_calls > resets);
+    assert(s_pid_step_calls == steps && s_pid_reset_calls > resets);
     assert(status.engaged == 0 && s_claim_calls == 1 && s_release_calls == 1);
     assert(s_cleaning_handoff_calls == 1);
     assert(strcmp(status.reason, "cleaning_cycle") == 0);
@@ -3245,7 +3132,7 @@ static void test_cleaning_releases_override_and_rearms_following_shot(void) {
     push_gicar_event(false, false, false);
     coffee_brew_runtime_host_test_task_once();
     coffee_brew_runtime_status(&status);
-    assert(s_plugin_step_calls == steps && status.engaged == 0 &&
+    assert(s_pid_step_calls == steps && status.engaged == 0 &&
            s_claim_calls == 1 && s_release_calls == 1);
 
     s_now_us += 100000;
@@ -3263,15 +3150,15 @@ static void test_cleaning_releases_override_and_rearms_following_shot(void) {
     push_lcc_event(true, true);
     coffee_brew_runtime_host_test_task_once();
     coffee_brew_runtime_status(&status);
-    assert(s_plugin_step_calls == steps + 1U && s_claim_calls == 2 &&
+    assert(s_pid_step_calls == steps + 1U && s_claim_calls == 2 &&
            s_release_calls == 1 && status.engaged == 1);
 }
 
 static void test_original_path_edge_does_not_change_native_thermal_plan(void) {
     start_controlled_shot();
     coffee_brew_status_t status = {0};
-    uint32_t steps = s_plugin_step_calls;
-    uint32_t resets = s_plugin_reset_calls;
+    uint32_t steps = s_pid_step_calls;
+    uint32_t resets = s_pid_reset_calls;
 
     s_now_us += 100000;
     fill_input((uint64_t)s_now_us, 3);
@@ -3281,9 +3168,9 @@ static void test_original_path_edge_does_not_change_native_thermal_plan(void) {
     push_lcc_event(false, true);
     coffee_brew_runtime_host_test_task_once();
     coffee_brew_runtime_status(&status);
-    assert(s_plugin_step_calls == steps + 1U);
-    assert(s_plugin_reset_calls == resets);
-    assert(s_last_plugin_extraction_active == 0);
+    assert(s_pid_step_calls == steps + 1U);
+    assert(s_pid_reset_calls == resets);
+    assert(s_last_pid_extraction_active == 0);
     assert(status.engaged == 1 && s_claim_calls == 1 && s_release_calls == 0);
     assert(status.pid_demand == 0.5f);
     const float expected_model_feedforward = 4.18f * (94.0f - 22.0f) * 1.3f /
@@ -3301,9 +3188,9 @@ static void test_original_path_edge_does_not_change_native_thermal_plan(void) {
     push_lcc_event(true, true);
     coffee_brew_runtime_host_test_task_once();
     coffee_brew_runtime_status(&status);
-    assert(s_plugin_step_calls == steps + 2U);
-    assert(s_plugin_reset_calls == resets);
-    assert(s_last_plugin_extraction_active == 1);
+    assert(s_pid_step_calls == steps + 2U);
+    assert(s_pid_reset_calls == resets);
+    assert(s_last_pid_extraction_active == 1);
     assert(status.engaged == 1 && s_claim_calls == 1 && s_release_calls == 0);
     assert(fabsf(status.feedforward_demand - expected_model_feedforward) <
            0.001f);
@@ -3313,8 +3200,8 @@ static void test_original_path_edge_does_not_change_native_thermal_plan(void) {
 static void test_original_lcc_event_does_not_override_output_path_snapshot(void) {
     start_controlled_shot();
     coffee_brew_status_t status = {0};
-    uint32_t steps = s_plugin_step_calls;
-    uint32_t resets = s_plugin_reset_calls;
+    uint32_t steps = s_pid_step_calls;
+    uint32_t resets = s_pid_reset_calls;
     s_now_us += 100000;
     fill_input((uint64_t)s_now_us, 3);
     s_input.brew_button = 1;
@@ -3324,9 +3211,9 @@ static void test_original_lcc_event_does_not_override_output_path_snapshot(void)
     push_lcc_event(false, false);
     coffee_brew_runtime_host_test_task_once();
     coffee_brew_runtime_status(&status);
-    assert(s_plugin_step_calls == steps + 1U);
-    assert(s_plugin_reset_calls == resets);
-    assert(s_last_plugin_extraction_active == 1);
+    assert(s_pid_step_calls == steps + 1U);
+    assert(s_pid_reset_calls == resets);
+    assert(s_last_pid_extraction_active == 1);
     assert(status.engaged == 1 && s_claim_calls == 1 && s_release_calls == 0);
     assert(fabsf(status.feedforward_demand -
         4.18f * (94.0f - 22.0f) * 1.3f /
@@ -3334,25 +3221,24 @@ static void test_original_lcc_event_does_not_override_output_path_snapshot(void)
     assert(status.estimated_flow_ml_s == 1.0f);
 }
 
-static void test_module_source_is_explicit_and_not_retained(void) {
+static void test_configuration_and_reset_lifecycle(void) {
+    s_now_us = 1000000;
     setup_runtime(false);
     coffee_brew_status_t status = {0};
-    assert(command(COFFEE_BREW_CMD_REPLACE, &status) == COFFEE_BREW_RESULT_OK);
-    assert(status.loaded == 1 && status.armed == 0);
-    assert(strcmp(s_module_path, "controller/brew/algorithm.so") == 0);
-    coffee_brew_command_t custom = {0};
-    custom.kind = COFFEE_BREW_CMD_REPLACE;
-    custom.module_from_sd = 1;
-    custom.config = config();
-    assert(coffee_brew_runtime_command(&custom, 100, &status) == COFFEE_BREW_RESULT_OK);
-    assert(status.loaded == 1 && status.armed == 0);
-    assert(strcmp(s_module_path, "/sd/modules/brew/algorithm.so") == 0);
-    /* An ordinary reload and a newly initialized runtime both select stock. */
-    assert(command(COFFEE_BREW_CMD_REPLACE, &status) == COFFEE_BREW_RESULT_OK);
-    assert(strcmp(s_module_path, "controller/brew/algorithm.so") == 0);
-    setup_runtime(false);
-    assert(command(COFFEE_BREW_CMD_REPLACE, &status) == COFFEE_BREW_RESULT_OK);
-    assert(strcmp(s_module_path, "controller/brew/algorithm.so") == 0);
+    assert(command(COFFEE_BREW_CMD_ARM, &status) == COFFEE_BREW_RESULT_FAILED);
+    assert(!status.configured && !status.armed);
+    assert(command(COFFEE_BREW_CMD_CONFIGURE, &status) == COFFEE_BREW_RESULT_OK);
+    assert(status.configured && !status.armed);
+    assert(command(COFFEE_BREW_CMD_ARM, &status) == COFFEE_BREW_RESULT_OK);
+    assert(command(COFFEE_BREW_CMD_CONFIGURE, &status) == COFFEE_BREW_RESULT_OK);
+    assert(status.configured && status.armed);
+
+    start_controlled_shot();
+    const uint32_t releases = s_release_calls;
+    assert(command(COFFEE_BREW_CMD_RESET, &status) == COFFEE_BREW_RESULT_OK);
+    assert(!status.configured && !status.armed && !status.engaged);
+    assert(s_release_calls == releases + 1U && status.total_demand == 0.0f);
+    assert(command(COFFEE_BREW_CMD_ARM, &status) == COFFEE_BREW_RESULT_FAILED);
 }
 
 static void test_short_brew_button_starts_staged_path_with_heat_off(void) {
@@ -3365,7 +3251,7 @@ static void test_short_brew_button_starts_staged_path_with_heat_off(void) {
     assert(coffee_control_open_with_role(&s_control_core, TEST_SESSION, "runtime-test",
         "profile-test", 7U, (uint64_t)s_now_us, 60000U, true) == COFFEE_CONTROL_OK);
     coffee_brew_status_t status = {0};
-    assert(command(COFFEE_BREW_CMD_REPLACE, &status) == COFFEE_BREW_RESULT_OK);
+    assert(command(COFFEE_BREW_CMD_CONFIGURE, &status) == COFFEE_BREW_RESULT_OK);
     assert(command(COFFEE_BREW_CMD_ARM, &status) == COFFEE_BREW_RESULT_OK);
     coffee_brew_command_t disable_heat = {0};
     disable_heat.kind = COFFEE_BREW_CMD_STEAM_CONFIGURE;
@@ -3450,7 +3336,7 @@ static void test_fresh_measured_overshoot_brakes_model_feedback(void) {
     coffee_brew_runtime_host_test_task_once();
     coffee_brew_status_t status = {0};
     coffee_brew_runtime_status(&status);
-    assert(s_last_plugin_sensor_temperature > 118.0f);
+    assert(s_last_pid_sensor_temperature > 118.0f);
     assert(status.pid_demand < 0.0f && status.total_demand == 0.0f &&
            s_last_program_on_us == 0U);
 }
@@ -3465,7 +3351,7 @@ static void test_output_stop_admission_preserves_control_deadline(void) {
         60000U, true) == COFFEE_CONTROL_OK);
 
     coffee_brew_status_t status = {0};
-    assert(command(COFFEE_BREW_CMD_REPLACE, &status) ==
+    assert(command(COFFEE_BREW_CMD_CONFIGURE, &status) ==
            COFFEE_BREW_RESULT_OK);
     assert(command(COFFEE_BREW_CMD_ARM, &status) == COFFEE_BREW_RESULT_OK);
     coffee_brew_runtime_host_test_task_once();
@@ -3513,7 +3399,7 @@ int main(void) {
     assert(s_task_period_calls == periods_before_cycle + 1U);
     assert(s_last_task_period_ticks == 200U);
     test_output_stop_admission_preserves_control_deadline();
-    test_module_source_is_explicit_and_not_retained();
+    test_configuration_and_reset_lifecycle();
     test_event_backlog_keeps_original_request_lifecycle();
     test_cleaning_handoff_with_water_held();
     test_ready_hold_flush_releases_and_rearms_tap_and_hold();
@@ -3526,8 +3412,8 @@ int main(void) {
     test_learned_model_is_frozen_then_promoted_between_requests();
     test_post_cup_reported_flow_drives_actual_water_history();
     test_one_trace_fit_recovers_known_gain_and_delay();
-    test_cycle_metrics_include_bridge_waits_not_plugin_only();
-    test_repeated_fresh_sample_renews_owner_without_plugin_step();
+    test_cycle_metrics_include_bridge_waits_not_pid_only();
+    test_repeated_fresh_sample_renews_owner_without_pid_step();
     test_duty_updates_keep_window_origin_and_cover_extremes();
     test_disarm_and_post_step_epoch_rejection();
     test_ring_retention_counter_does_not_block_active_control();
@@ -3550,7 +3436,7 @@ int main(void) {
     test_cleaning_releases_override_and_rearms_following_shot();
     test_original_path_edge_does_not_change_native_thermal_plan();
     test_native_manual_stop_ends_owned_path();
-    test_timing_gap_and_module_error_recover_for_next_shot();
+    test_timing_gap_and_pid_error_recover_for_next_shot();
     test_native_preinfusion_bloom_resume_manual_and_fault_stop_compose();
     test_weight_stop_routes_directly_to_native_owner();
     test_output_stop_runs_in_brew_cycle();

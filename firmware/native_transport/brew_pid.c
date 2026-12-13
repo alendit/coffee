@@ -1,22 +1,8 @@
-#include "../brew_algorithm_abi.h"
+#include "brew_pid.h"
 
 #include <math.h>
-#include <stddef.h>
 #include <stdbool.h>
-
-#define BREW_EXPORT __attribute__((visibility("default")))
-
-#if defined(__XTENSA__)
-#pragma GCC optimize ("Os")
-#endif
-
-typedef struct {
-    uint64_t previous_rx_us;
-    float previous_temperature_c;
-    float integral;
-    float filtered_derivative;
-    uint8_t initialized;
-} brew_pid_state_t;
+#include <stddef.h>
 
 static float clamp01(float value) {
     if (value < 0.0f) return 0.0f;
@@ -24,42 +10,14 @@ static float clamp01(float value) {
     return value;
 }
 
-BREW_EXPORT uint32_t coffee_brew_algorithm_abi_version(void) {
-    return COFFEE_BREW_ALGORITHM_ABI_VERSION;
+void coffee_brew_pid_reset(coffee_brew_pid_state_t *pid) {
+    *pid = (coffee_brew_pid_state_t){0};
 }
 
-BREW_EXPORT uint32_t coffee_brew_algorithm_state_size(void) {
-    return (uint32_t)sizeof(brew_pid_state_t);
-}
-
-BREW_EXPORT int coffee_brew_algorithm_configure(
-    void *state, const coffee_brew_algorithm_config_t *config) {
-    if (state == NULL || config == NULL ||
-        config->abi_version != COFFEE_BREW_ALGORITHM_ABI_VERSION ||
-        config->struct_bytes != sizeof(*config)) {
-        return -1;
-    }
-    for (size_t i = 0; i < sizeof(brew_pid_state_t); ++i) {
-        ((uint8_t *)state)[i] = 0;
-    }
-    return 0;
-}
-
-BREW_EXPORT void coffee_brew_algorithm_reset(void *state) {
-    brew_pid_state_t *pid = (brew_pid_state_t *)state;
-    if (pid == NULL) return;
-    pid->previous_rx_us = 0;
-    pid->previous_temperature_c = 0.0f;
-    pid->integral = 0.0f;
-    pid->filtered_derivative = 0.0f;
-    pid->initialized = 0;
-}
-
-BREW_EXPORT int coffee_brew_algorithm_step(
-    void *state, const coffee_brew_algorithm_config_t *config,
-    const coffee_brew_algorithm_input_t *input,
-    coffee_brew_algorithm_output_t *output) {
-    brew_pid_state_t *pid = (brew_pid_state_t *)state;
+int coffee_brew_pid_step(coffee_brew_pid_state_t *pid,
+    const coffee_brew_pid_config_t *config,
+    const coffee_brew_pid_input_t *input,
+    coffee_brew_pid_output_t *output) {
     if (pid == NULL || config == NULL || input == NULL || output == NULL ||
         input->sample_rx_us == 0 ||
         !isfinite(input->external_feedforward_demand) ||

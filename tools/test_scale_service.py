@@ -571,7 +571,6 @@ class MainScaleWiringTests(unittest.TestCase):
                 ThreadSafeFlag=lambda: types.SimpleNamespace(
                     set=lambda: None, wait=lambda: None)),
             "time": types.SimpleNamespace(ticks_ms=lambda: 123),
-            "register_active_management_service": lambda _service: None,
             "boot_log": lambda *_args, **_kwargs: None,
             "_native_driver": lambda _module: native,
             "_wake_asyncio_main_task": lambda: None,

@@ -157,16 +157,12 @@ The MicroPython bindings translate arguments and return values. The
 performs each authority or ledger operation and copies its result while the
 relevant native state is locked.
 
-The [brew task](../firmware/native_transport/brew_runtime.c) owns the loaded
-algorithm and its state. Its trusted native plugin
-computes PID/feedforward output; the native executor applies the retained duty.
-The native runtime applies the optional heat schedule around the ABI v1 plugin
-step; the plugin configuration bytes stay unchanged. Python manages schedule
-settings and plugin lifecycle. Replacement occurs between calls and leaves
-control disarmed. A plugin is not sandboxed: an expired lease can release output
-authority, but cannot make arbitrary native code safe.
-See [native algorithm lifecycle](native-brew-algorithms.md) and
-[temperature control](brew-temperature-control.md) for the interfaces and model.
+The [brew task](../firmware/native_transport/brew_runtime.c) owns the
+[linked PID](../firmware/native_transport/brew_pid.c) and its state. It
+applies saved parameters at cycle boundaries, calculates feedforward and PID
+demand, and hands the retained duty to the native executor. See the
+[PID lifecycle](native-brew-algorithms.md) and
+[thermal model](native-brew-thermal-control.md).
 
 Pump strength has one native DimmerLink hardware owner in
 [data_plane.cpp](../firmware/native_transport/data_plane.cpp) (`pump_strength_task`), with state,
@@ -328,7 +324,7 @@ Python does not run the production brew PID. The trusted workspace code worker
 is separate from this control worker and from the HTTP event loop.
 
 [BrewTemperatureService](../firmware/brew_temperature.py) owns versioned NVS
-brew, steam and preheat settings and manages the native algorithm.
+brew, steam and preheat settings and configures the native task.
 [ControllerPreferences](../firmware/controller_preferences.py) owns the display
 rotation, graph, output-stop and target-flow preferences and their save receipts.
 Both use one storage worker. It checks for pending changes under the existing
@@ -350,22 +346,14 @@ flowchart LR
 ```
 
 The native brew task owns the shared heater claim and selects
-the shot plugin or raw-target steam PID from fresh mode inputs; Python does not
-run either production PID. Telemetry resets the idle drive to 100% on steam
+the brew, preheat or steam PID from fresh mode inputs.
+Telemetry resets the idle drive to 100% on steam
 entry through the DimmerLink worker. The native UART path handles the
 held-water pump and valve commands during steam.
 Persisted preferences are distinct from active authority: restoring an enabled
 preference does not restore a stale claim or bypass native freshness checks.
-The module also retains compatibility Python controller code; production
-bootstrap requires the native algorithm path.
-The shared native module loader reads embedded image assets or custom SD files
-and uses the same ELF relocation, symbol lookup and unload lifecycle for both.
-The brew algorithm defaults to `controller/brew/algorithm.so` in the running
-image on every boot and ordinary reload. A custom `/sd/modules/brew/algorithm.so`
-is loaded only by an explicit management request and is active until reboot or
-replacement. Reflash therefore restores the image module. Staged SD files do
-not influence startup, and source selection is never persisted. There is no
-image-to-SD materialization or firmware cache purge.
+Production bootstrap requires the native task. Saved settings can change
+while it runs. The PID implementation changes with the firmware image.
 
 The settings storage worker persists target-flow settings and learning data in
 NVS. Settings include the measured flow and pressure tables, model parameters,
@@ -450,8 +438,7 @@ with the native runtime, without a boot-time extraction to `/flash/releases`.
 Browser assets stream directly from the embedded payload through
 `coffee_release.open()`. Compressed source in the same payload is decompressed
 on demand for workspace inspection and display editing. Saved display overrides
-remain in `/flash/user-ui`. The shared native loader reads the default brew
-algorithm directly from the image; SD modules require explicit hotloading.
+remain in `/flash/user-ui`.
 Legacy filesystem launchers are retained as files; the frozen application does
 not execute them. The previous full flash backup can restore the older layout
 and its extracted releases.
@@ -521,7 +508,7 @@ transaction-specific rules and installation constraints.
 
 ## Extension Points
 
-Established seams include registered workspace areas, native algorithm ABI,
+Established seams include registered workspace areas, native control commands,
 validated display compositions and board profiles. Changes use each seam's
 existing admission and ownership rules. An area can span Python modules and
 native files; adding one does not require a new MCP tool.

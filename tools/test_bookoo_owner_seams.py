@@ -22,7 +22,7 @@ NATIVE = read_native_source((ROOT / "firmware/native_transport/coffee_ble.c"))
 COFFEE_UART = read_native_source((ROOT / "firmware/native_transport/coffee_uart.c"))
 DATA_PLANE = read_native_source("data_plane.cpp")
 CORE_CMAKE = (ROOT / "firmware/native_transport/micropython.cmake").read_text()
-BREW_PATCH = (ROOT / "firmware/native_transport/uiflow-native-brew.patch").read_text()
+BLE_PATCH = (ROOT / "firmware/native_transport/uiflow-native-ble.patch").read_text()
 QR_PSRAM_PATCH = (ROOT / "firmware/native_transport/uiflow-image-qr-psram.patch").read_text()
 JPEG_ERROR_PATCH = (ROOT / "firmware/native_transport/uiflow-jpg-error-propagation.patch").read_text()
 CAMERA_JPEG_PSRAM_PATCH = (
@@ -142,9 +142,9 @@ class NativeOwnerSeamTests(unittest.TestCase):
             "+CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1",
             "+CONFIG_BT_CTRL_BLE_MAX_ACT=2",
         ):
-            self.assertIn(line, BREW_PATCH)
-        self.assertIn("boards/sdkconfig.coffee_ble", BREW_PATCH)
-        self.assertIn("#define MICROPY_PY_BLUETOOTH                (0)", BREW_PATCH)
+            self.assertIn(line, BLE_PATCH)
+        self.assertIn("boards/sdkconfig.coffee_ble", BLE_PATCH)
+        self.assertIn("#define MICROPY_PY_BLUETOOTH                (0)", BLE_PATCH)
         self.assertIn("boards/sdkconfig.coffee_ble", BUILD)
         self.assertIn("MICROPY_PY_BLUETOOTH", BUILD)
         self.assertIn("CONFIG_BT_CTRL_BLE_MAX_ACT=2", BUILD)
@@ -152,7 +152,7 @@ class NativeOwnerSeamTests(unittest.TestCase):
         self.assertIn("CONFIG_BT_NIMBLE_GATT_SERVER=y", BUILD)
 
     def test_peer_att_server_support_does_not_add_advertising_or_local_services(self):
-        profile = BREW_PATCH.split(
+        profile = BLE_PATCH.split(
             "diff --git a/m5stack/boards/sdkconfig.coffee_ble", 1)[1]
         profile = profile.split("diff --git ", 1)[0]
         self.assertNotIn("COFFEE_BLE_ATT_RX_DIAG", profile)
@@ -168,7 +168,6 @@ class NativeOwnerSeamTests(unittest.TestCase):
             "COFFEE_DIAG_UIFLOW_PATH",
             "/private/tmp/coffee-bookoo-native-build-20261021/uiflow"))
         existing = (
-            "m5stack/main/idf_component.yml",
             "m5stack/main.c",
             "m5stack/modules/_boot.py",
             "m5stack/boards/M5STACK_CoreS3/mpconfigboard.cmake",
@@ -189,7 +188,7 @@ class NativeOwnerSeamTests(unittest.TestCase):
             patches = (
                 (ROOT / "firmware/native_transport/sdkconfig-coffee-ota.patch", False),
                 (ROOT / "firmware/native_transport/uiflow-ota-main.patch", True),
-                (ROOT / "firmware/native_transport/uiflow-native-brew.patch", False),
+                (ROOT / "firmware/native_transport/uiflow-native-ble.patch", False),
                 (ROOT / "firmware/native_transport/uiflow-image-qr-psram.patch", True),
                 (ROOT / "firmware/native_transport/uiflow-jpg-error-propagation.patch", True),
             )
@@ -237,8 +236,6 @@ class NativeOwnerSeamTests(unittest.TestCase):
             self.assertIn("if (!jpg2rgb565(", jpg_source)
             self.assertIn("JPEG encode failed", jpg_source)
             self.assertIn("JPEG decode failed", jpg_source)
-        self.assertIn('git -C "$workspace/uiflow" apply --check "$uiflow_brew_patch"',
-                      BUILD)
         self.assertIn("heap_caps_calloc", QR_PSRAM_PATCH)
         self.assertIn("if (!fmt2jpg(", JPEG_ERROR_PATCH)
         self.assertIn('uiflow_qr_psram_patch="$project/firmware/native_transport/uiflow-image-qr-psram.patch"',

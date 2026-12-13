@@ -9,9 +9,6 @@ import unittest
 from tools.check_firmware_stacks import check, verify_analysis_copy
 
 
-ROOT = Path(__file__).resolve().parents[1]
-
-
 class FirmwareStackTests(unittest.TestCase):
     def setUp(self):
         objcopy = shutil.which("xtensa-esp32s3-elf-objcopy")
@@ -23,16 +20,11 @@ class FirmwareStackTests(unittest.TestCase):
         self.root = Path(self.temporary.name)
         self.original = self.root / "original.elf"
         self.analysis = self.root / "analysis.elf"
-        # The checked-in plugin ELF provides real Xtensa code/allocated sections.
-        # Add nonallocated metadata to exercise the analysis copy's certificate.
-        frame = self.root / "frames"
-        frame.write_bytes(b"unwind evidence")
-        properties = self.root / "properties"
-        properties.write_bytes(b"")
-        self.copy("--add-section", ".debug_frame=" + str(frame),
-                  "--add-section", ".xt.prop=" + str(properties),
-                  ROOT / "tools/native_transport/fixtures/brew_algorithm_esp32s3.elf",
-                  self.original)
+        # Generate real Xtensa code, properties and unwind metadata together.
+        compiler = self.objcopy.with_name("xtensa-esp32s3-elf-gcc")
+        subprocess.run([compiler, "-g", "-nostdlib", "-Wl,-e,main", "-x", "c",
+                        "-", "-o", self.original], check=True,
+                       input=b"int main(void) { return 42; }\n")
         self.copy("--remove-section=.xt.prop", self.original, self.analysis)
 
     def copy(self, *args):
@@ -63,7 +55,7 @@ class FirmwareStackTests(unittest.TestCase):
         output.mkdir()
         receipt = output / "result.json"
         receipt.write_text('{"result": "PASS"}')
-        # A plugin lacks the firmware telemetry owners. The actual gate must
+        # This small program lacks the firmware telemetry owners. The gate must
         # reject it and cannot leave an earlier PASS for this output directory.
         with self.assertRaisesRegex(RuntimeError, "check_telemetry_stack failed"):
             check(self.original, self.objcopy.parent, output)

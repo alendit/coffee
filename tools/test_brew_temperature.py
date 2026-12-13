@@ -1399,7 +1399,7 @@ class BrewTemperatureTests(unittest.TestCase):
             storage=storage, transport=transport)
         transport.set_sound_settings.assert_called_once_with(80, False)
         service._native_required = True
-        service._native_asset_ready = True
+        service._native_configured = True
         service._native_command = mock.Mock(side_effect=AssertionError("PID reset"))
         receipt = service.request_update({"sound_volume": 160, "sound_muted": 1},
                                          1, "sound-save", "runtime-a")
@@ -1422,7 +1422,7 @@ class BrewTemperatureTests(unittest.TestCase):
         service, _, _, _ = make_service(storage=storage, transport=transport)
         transport.set_display_sleep_settings.assert_called_once_with(1, 1, 1320, 420)
         service._native_required = True
-        service._native_asset_ready = True
+        service._native_configured = True
         service._native_command = mock.Mock(side_effect=AssertionError("PID reset"))
         with self.assertRaises(brew.BrewTemperatureError):
             service.request_update({"display_sleep_start_minute": 420},

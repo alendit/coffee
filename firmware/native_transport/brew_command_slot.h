@@ -40,9 +40,4 @@ static inline uint32_t coffee_brew_command_slot_state(
     return __atomic_load_n(state, __ATOMIC_ACQUIRE);
 }
 
-static inline bool coffee_brew_update_command_allowed(bool reserved,
-        uint8_t command_kind, uint8_t update_end_kind) {
-    return !reserved || command_kind == update_end_kind;
-}
-
 #endif

@@ -48,8 +48,8 @@ proprietary LCC algorithm and gain scaling have not been established. Numeric
 parity does not establish equivalent controller behavior. B's Fahrenheit-band
 interpretation is a family reference, not an independently verified Victoria
 implementation. F01 and F02 are references and do not change machine settings.
-Heat schedule times are independently tunable engineering estimates, not
-measured delays. The estimated pump-on flow represents boiler inlet flow, not
+The original boost and taper settings have since been replaced by the
+[thermal response model](native-brew-thermal-control.md). The estimated pump-on flow represents boiler inlet flow, not
 scale cup output.
 
 Steam override defaults are separately configured project policy and are not
@@ -92,62 +92,17 @@ shot's window origin and take effect at the next candidate boundary; 0% stays
 off and 100% stays on. Large timing gaps reset the controller instead of
 integrating the missing time.
 
-Feedforward follows the physical disturbance model in
-[GaggiMate v1.8.0 Heater.cpp](https://github.com/jniebuhr/gaggimate/blob/cb9d20ed33fed1def022c70e5732fd8df06107c6/lib/GaggiMateController/src/peripherals/Heater.cpp):
+### Native brew calculation
 
-`thermal_watts = (4.18 * flow_ml_s * max(boiler_target_c - inlet_c, 0) + loss_watts) / efficiency`
+The [brew task](native-brew-algorithms.md) projects boiler temperature over
+the heater delay and estimates the energy needed for incoming water. It
+passes that temperature and feedforward demand to the linked PID. The model
+uses measured history and the admitted recipe to anticipate loading, bloom
+and the planned end of the shot. Changes to gains and offsets use the same
+saved settings as before. See the [thermal model](native-brew-thermal-control.md)
+for the calculation and learning rules.
 
-`feedforward_duty = scale * thermal_watts / heater_watts`
-
-It is applied only while a confirmed extraction has fresh pump and brew-path
-commands on. A pump pause immediately sets estimated flow and feedforward to
-zero; PID may continue during the logical extraction. A continuous over-target
-taper reduces feedforward to zero two degrees above the boiler target. The
-source supplies the heat-balance approach and combined saturation handling;
-this implementation does not reproduce its sampling-time arithmetic or copy
-its source wholesale.
-
-### Anticipatory heat schedule
-
-The native brew runtime surrounds the plugin step with a best-effort schedule;
-the plugin ABI v1 configuration bytes do not change. On the first authorized
-preinfusion pressure-building or brew pump path, the runtime raises the
-feedforward base to at least the configured boost duty, derated by the same
-temperature taper. Pump/valve PWM edges do not restart the boost. Once the
-observed preinfusion timeline enters bloom, pump feedforward is zero; a
-confirmed normal-brew resume after bloom can start a fresh boost at its first
-eligible pump path. Without preinfusion, the initial boost starts on the first
-authorized brew pump path.
-
-During sustaining control, the existing energy balance remains the base and
-the PID correction is limited to plus or minus the configured trim limit. A
-fresh forecast from the existing Output Stop policy supplies an advisory
-deadline for reaching that policy's current predicted output threshold:
-
-stop_deadline = read_us + max(0, target_mcg - predicted_mcg) / (flow_cg_s * 1000)
-
-The deadline uses the consumed scale sample and its reported flow. It does not
-change stop policy, send a pump command, or claim heater authority. When the
-forecast is within the configured taper lead, the runtime latches a linear
-ceiling from sustaining demand to zero at the predicted threshold. Taper takes
-priority over boost and caps total demand after PID, so positive correction
-cannot bypass it. Later or expired estimates cannot raise a latched taper
-ceiling.
-
-Without a fresh matching forecast before taper begins, sustaining energy demand
-continues and status reports the forecast unavailable. The runtime has no
-recipe-clock fallback. Disabling the heat schedule preserves legacy plugin
-output. With the schedule enabled, the existing raw-target-plus-2°C temperature
-derating also caps final demand. No idle, pre-shot, delayed-start, or post-stop
-heater ownership is added.
-
-The initial flow estimate is a configurable nominal rate gated by observed
-stock pump/brew-path commands. It is neither a flow-meter reading nor espresso
-yield divided by time. A future calibrated dimmer input can supply a timestamped
-flow estimate at this boundary. Stale, invalid or unavailable future input must
-fall back explicitly to the labelled nominal estimate or inhibit feedforward;
-it cannot be silently treated as measured flow. No dimmer hardware is added in
-this package.
+### Steam control
 
 The steam PID uses the configured raw steam target directly; it does not add
 brew E or use extraction feedforward. Its state and integrator reset on steam

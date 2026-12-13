@@ -578,6 +578,7 @@ class _BrewTemperatureControlMixin:
             self._release()
         if self._native_required:
             if native_status is None:
+                result["configured"] = False
                 result["armed"] = False
                 result["active"] = False
                 result["phase"] = "stock"
@@ -593,18 +594,11 @@ class _BrewTemperatureControlMixin:
                 result["last_stop"] = native_status.get("last_stop")
                 phase = native_status.get("phase", "stock")
                 result["phase"] = "disabled" if phase == "disarmed" else phase
-                result["reason"] = (
-                    self._native_error if not native_status.get("loaded") else None
-                ) or native_status.get("reason") or self._native_error
-                result["algorithm_loaded"] = bool(native_status.get("loaded"))
-                result["algorithm_identity"] = native_status.get("identity")
-                result["algorithm_source"] = native_status.get("algorithm_source")
-                result["algorithm_abi_version"] = native_status.get(
-                    "algorithm_abi_version", 0)
-                result["algorithm_error"] = None if native_status.get("loaded") else \
-                    self._native_error or native_status.get("reason")
-                result["algorithm_error_detail"] = None if native_status.get("loaded") else \
-                    self._native_error_detail
+                result["configured"] = self._native_configured
+                result["reason"] = self._native_error or native_status.get("reason")
+                result["algorithm_error"] = self._native_error or (
+                    None if self._native_configured else native_status.get("reason"))
+                result["algorithm_error_detail"] = self._native_error_detail
                 result["sensor_temperature_c"] = native_status.get(
                     "sensor_temperature_c")
                 result["sample_age_ms"] = native_status.get("sensor_age_ms")

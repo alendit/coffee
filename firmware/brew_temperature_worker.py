@@ -145,21 +145,12 @@ class _BrewTemperatureWorkerMixin:
             self.preferences.process_graph_mask_pending()
             self.preferences.process_display_rotation_pending()
             if self._available and self._native_required and \
-                    not self._native_asset_ready and \
-                    not self._native_attempted and \
+                    not self._native_configured and \
+                    self._native_retry_at_ms is not None and \
                     _ticks_diff(self._clock_ms(), self._native_retry_at_ms) >= 0:
-                self._ensure_native_algorithm()
-                if self._native_retryable:
-                    delay_ms = 1000 if self._native_error in (
-                        "algorithm_storage_not_ready",
-                        "algorithm_asset_writer_busy",
-                        "native_brew_command_failed") else 5000
-                    self._native_retry_at_ms = self._clock_ms() + delay_ms
-                else:
-                    self._native_attempted = True
-                    self._native_retry_at_ms = self._clock_ms() + 5000
+                self._configure_native_control()
             if self._available and self._native_required and \
-                    self._native_asset_ready and \
+                    self._native_configured and \
                     self._boot_enable_pending and not self._boot_enable_attempted:
                 self._boot_enable_attempted = True
                 try:
@@ -168,7 +159,7 @@ class _BrewTemperatureWorkerMixin:
                     self._enabled_preference_error = getattr(
                         exc, "code", type(exc).__name__)
             if self._available and self._native_required and \
-                    self._native_asset_ready and \
+                    self._native_configured and \
                     self._boot_steam_enable_pending and \
                     not self._boot_steam_enable_attempted:
                 self._boot_steam_enable_attempted = True
@@ -178,7 +169,7 @@ class _BrewTemperatureWorkerMixin:
                     self._steam_enabled_preference_error = getattr(
                         exc, "code", type(exc).__name__)
             if self._available and self._native_required and \
-                    self._native_asset_ready and \
+                    self._native_configured and \
                     self._boot_preheat_enable_pending and \
                     not self._boot_preheat_enable_attempted:
                 self._boot_preheat_enable_attempted = True
@@ -188,10 +179,10 @@ class _BrewTemperatureWorkerMixin:
                     self._preheat_enabled_preference_error = getattr(
                         exc, "code", type(exc).__name__)
             if self._available and self._native_required and \
-                    not self._native_asset_ready and \
-                    not self._native_attempted and self._native_retryable:
+                    not self._native_configured and \
+                    self._native_retry_at_ms is not None:
                 # Preserve the retry deadline polling only for transient native
-                # asset/readiness failures. Stable idle states sleep on the
+                # task readiness failures. Stable idle states sleep on the
                 # binary event until a settings job is committed.
                 _sleep_ms(10)
             else:
@@ -269,18 +260,10 @@ class _BrewTemperatureWorkerMixin:
             except Exception as exc:
                 steam_mirror_error = getattr(exc, "code", type(exc).__name__)
         native_config_error = None
-        if control_changed and self._native_required and self._native_asset_ready:
+        if control_changed and self._native_required and self._native_configured:
             try:
-                native_status = self._native_command("brew_configure",
-                    self._native_config_bytes(candidate), 5000)
-                if native_status.get("command_result") != 0:
-                    native_config_error = native_status.get("reason") or \
-                        "algorithm_configure_failed"
-                else:
-                    self._native_last_status = native_status
-                    self._native_error = None
-                    self._native_configure_steam(candidate, self._enabled,
-                        self._steam_enabled and steam_mirror_error is None)
+                self._apply_native_settings(candidate,
+                    self._steam_enabled and steam_mirror_error is None)
             except Exception as exc:
                 native_config_error = getattr(exc, "code", type(exc).__name__)
         self._acquire()
@@ -324,7 +307,7 @@ class _BrewTemperatureWorkerMixin:
             self._cleanup_deactivated_resources(disabled_claim,
                 disabled_subscriptions, disabled_generation)
         if steam_mirror_error:
-            if self._native_required and self._native_asset_ready:
+            if self._native_required and self._native_configured:
                 try:
                     self._native_configure_steam(candidate, self._enabled, False)
                 except Exception:

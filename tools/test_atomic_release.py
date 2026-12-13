@@ -477,15 +477,11 @@ class AtomicReleaseTests(unittest.TestCase):
             sqlite_stage.mkdir()
             for name in ("sqlite3.c", "sqlite3.h", "sqlite3ext.h"):
                 (sqlite_stage / name).write_text(name, encoding="ascii")
-            algorithm_asset = workspace / "algorithm.so"
-            algorithm_asset.write_bytes(b"fixture brew plugin")
             with mock.patch.object(builder, "prepare_build", return_value=("20261016123456", "pinned")):
-                with mock.patch.object(builder, "build_brew_algorithm",
-                                       return_value=algorithm_asset):
-                    with mock.patch("tools.stage_sqlite.stage", return_value=sqlite_stage):
-                        builder.stage(type("Args", (), {
-                            "project": str(ROOT), "workspace": str(workspace),
-                        })())
+                with mock.patch("tools.stage_sqlite.stage", return_value=sqlite_stage):
+                    builder.stage(type("Args", (), {
+                        "project": str(ROOT), "workspace": str(workspace),
+                    })())
             staged = {path.name for path in (root / "fs" / "user").iterdir()}
             self.assertEqual(staged, {"boot.py", "main.py", "ota_boot.py",
                                       "hardware.json"})
@@ -535,10 +531,6 @@ class AtomicReleaseTests(unittest.TestCase):
                 text = "console.log('fixture');\n" if name == "app.js" else name
                 (web_source / name).write_text(text, encoding="utf-8")
             workspace = root / "workspace"
-            algorithm_asset = workspace / "brew-plugin-artifact" / \
-                "coffee_brew_algorithm.so"
-            algorithm_asset.parent.mkdir(parents=True)
-            algorithm_asset.write_bytes(b"fixture brew plugin")
             for relative in (
                     "tools/build-firmware.sh",
                     "tools/build_release_bundle.py",
@@ -548,7 +540,7 @@ class AtomicReleaseTests(unittest.TestCase):
                 path.write_text("recipe fixture\n", encoding="utf-8")
             release_id = builder.build_payload(
                 builder.embedded_sources(
-                    builder.release_sources(project, algorithm_asset)))[1]
+                    builder.release_sources(project)))[1]
             components = {}
             for name in ("firmware", "recovery", "bootloader", "partition_table",
                          "nvs", "user_fs"):
@@ -637,9 +629,9 @@ class AtomicReleaseTests(unittest.TestCase):
                  "audio_pipeline", "espressif__esp_codec_dev", "esp-adf-libs"])
             self.assertEqual(manifest["release_id"],
                              builder.build_payload(builder.embedded_sources(
-                                 builder.release_sources(project, algorithm_asset)))[1])
+                                 builder.release_sources(project)))[1])
             minified_app = builder.release_sources(
-                project, algorithm_asset)["browser/app.js.z"]
+                project)["browser/app.js.z"]
             app_source = next(item for item in ota_manifest["sources"]
                               if item["path"] == "browser/app.js.z")
             self.assertEqual(app_source["bytes"], len(minified_app))

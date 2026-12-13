@@ -29,22 +29,14 @@ void coffee_uart_native_soft_reset_cleanup(void) {
     if (brew_session[0] != '\0')
         coffee_brew_runtime_revoke(brew_session, "runtime_soft_reset",
                                  "coffee_uart.native_soft_reset_cleanup");
-    coffee_brew_command_t unload = {0};
+    coffee_brew_command_t reset = { .kind = COFFEE_BREW_CMD_RESET };
     coffee_brew_status_t brew_status;
-    coffee_brew_runtime_status(&brew_status);
-    if (brew_status.update_reserved && brew_status.update_token != 0) {
-        coffee_data_plane_brew_asset_abort(brew_status.update_token);
-        unload.kind = COFFEE_BREW_CMD_UPDATE_END;
-    } else {
-        unload.kind = COFFEE_BREW_CMD_UNLOAD;
-    }
     coffee_brew_command_result_t brew_result = coffee_brew_runtime_command(
-        &unload, COFFEE_BREW_COMMAND_WAIT_MS, &brew_status);
+        &reset, COFFEE_BREW_COMMAND_WAIT_MS, &brew_status);
     MP_THREAD_GIL_ENTER();
     if (brew_result == COFFEE_BREW_RESULT_TIMEOUT ||
         brew_result == COFFEE_BREW_RESULT_BUSY ||
-        (brew_result == COFFEE_BREW_RESULT_FAILED &&
-         brew_status.update_reserved)) {
+        brew_result == COFFEE_BREW_RESULT_FAILED) {
         esp_restart();
     }
     if (coffee_uart.control_core != NULL && coffee_uart.control_lock != NULL &&

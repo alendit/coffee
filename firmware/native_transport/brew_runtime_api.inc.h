@@ -1,8 +1,6 @@
 static void task_iteration(void) {
     uint64_t cycle_start_us = (uint64_t)esp_timer_get_time();
     s_iteration_bridge_us = 0;
-    /* Dispatch before entering cycle: its control frame otherwise remains on
-     * the 4 KiB worker stack throughout ELF loading and its library calls. */
     if (BREW_SLOT_READY()) service_command();
     /* Management work must not consume a control deadline: even one skipped
      * cycle can let the retained 500 ms claims expire between renewals. */
@@ -47,7 +45,7 @@ bool coffee_brew_runtime_start(void) {
     s_status.sensor_age_ms = UINT32_MAX;
     memset(&s_command, 0, sizeof(s_command));
     memset(&s_arm_session, 0, sizeof(s_arm_session));
-    s_last_plugin_pid_demand = 0.0f;
+    s_last_pid_demand = 0.0f;
 #ifdef COFFEE_BREW_RUNTIME_HOST_TEST
     s_thermal_projection_calculations = 0;
 #endif
@@ -68,14 +66,6 @@ bool coffee_brew_runtime_start(void) {
     s_machine_event_lost_seen_valid = false;
     __atomic_store_n(&s_command_state, 0U, __ATOMIC_RELEASE);
     __atomic_store_n(&s_epoch, 1U, __ATOMIC_RELEASE);
-    s_loader_ops.context = NULL;
-    s_loader_ops.open = loader_open;
-    s_loader_ops.symbol = loader_symbol;
-    s_loader_ops.close = loader_close;
-    s_loader_ops.preflight = loader_preflight;
-    s_loader_ops.allocate = loader_allocate;
-    s_loader_ops.deallocate = loader_deallocate;
-    coffee_brew_module_init(&s_module, &s_loader_ops);
     s_management_mutex = xSemaphoreCreateMutex();
     if (s_management_mutex == NULL) {
         heap_caps_free(s_machine_event_batch);
@@ -86,7 +76,7 @@ bool coffee_brew_runtime_start(void) {
         return false;
     }
     coffee_text_copy(s_status.reason, sizeof(s_status.reason),
-        "stock_module_not_loaded");
+        "awaiting_configuration");
     s_status.phase = BREW_PHASE_STOCK;
     BaseType_t created = xTaskCreatePinnedToCore(task_main, "coffee_brew",
         BREW_TASK_STACK_BYTES, NULL, ESP_TASKD_EVENT_PRIO - 1, &s_task,

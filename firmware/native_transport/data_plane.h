@@ -862,14 +862,6 @@ bool coffee_data_plane_temperature_learning_status(
 bool coffee_data_plane_flow_debug_capture_configure(bool enabled);
 bool coffee_data_plane_flow_debug_capture_status(
     coffee_pump_flow_debug_status_t *status);
-int coffee_data_plane_brew_asset_prepare(void);
-bool coffee_data_plane_brew_asset_begin(uint32_t token, uint32_t size_bytes,
-                                        const char *sha256);
-bool coffee_data_plane_brew_asset_write(uint32_t token, uint32_t offset,
-                                        const uint8_t *bytes, size_t length);
-bool coffee_data_plane_brew_asset_commit(uint32_t token);
-void coffee_data_plane_brew_asset_abort(uint32_t token);
-int coffee_data_plane_brew_asset_writer_state(uint32_t token);
 bool coffee_data_plane_machine_events(
     uint32_t after_sequence, uint8_t limit,
     coffee_machine_event_batch_t *batch);

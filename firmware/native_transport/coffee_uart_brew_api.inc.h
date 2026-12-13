@@ -41,11 +41,7 @@ static mp_obj_t brew_status_object(const coffee_brew_status_t *status) {
         mp_obj_new_int_from_ull(status->output_stop_scale_received_us));
     dict_store(result, MP_QSTR_worker_stack_min_free_bytes,
         mp_obj_new_int_from_uint(coffee_brew_runtime_stack_min_free_bytes()));
-    dict_store(result, MP_QSTR_loaded, mp_obj_new_bool(status->loaded));
-    const char *module_source = !status->loaded ? "none" :
-        status->module_source == 2 ? "sd" : "image";
-    dict_store(result, MP_QSTR_algorithm_source,
-        mp_obj_new_str(module_source, strlen(module_source)));
+    dict_store(result, MP_QSTR_configured, mp_obj_new_bool(status->configured));
     dict_store(result, MP_QSTR_armed, mp_obj_new_bool(status->armed));
     dict_store(result, MP_QSTR_active, mp_obj_new_bool(status->engaged));
     dict_store(result, MP_QSTR_brew_override_enabled,
@@ -56,12 +52,8 @@ static mp_obj_t brew_status_object(const coffee_brew_status_t *status) {
         mp_obj_new_bool(status->preheat_override_enabled));
     dict_store(result, MP_QSTR_control_mode,
         mp_obj_new_int(status->control_mode));
-    dict_store(result, MP_QSTR_update_reserved,
-        mp_obj_new_bool(status->update_reserved));
     dict_store(result, MP_QSTR_management_busy,
         mp_obj_new_bool(status->management_busy));
-    dict_store(result, MP_QSTR_algorithm_abi_version,
-        mp_obj_new_int(status->algorithm_abi_version));
     dict_store(result, MP_QSTR_phase, mp_obj_new_str(brew_phase_name(status->phase),
         strlen(brew_phase_name(status->phase))));
     dict_store(result, MP_QSTR_reason, mp_obj_new_str(status->reason,
@@ -103,11 +95,7 @@ static mp_obj_t brew_status_object(const coffee_brew_status_t *status) {
             mp_obj_new_int_from_ull(status->last_stop.first_pump_on_us));
     }
     dict_store(result, MP_QSTR_last_stop, last_stop);
-    dict_store(result, MP_QSTR_identity, status->identity[0] == '\0' ?
-        mp_const_none : mp_obj_new_str(status->identity, strlen(status->identity)));
     dict_store(result, MP_QSTR_command_id, mp_obj_new_int_from_uint(status->command_id));
-    dict_store(result, MP_QSTR_update_token,
-        mp_obj_new_int_from_uint(status->update_token));
     dict_store(result, MP_QSTR_command_result, mp_obj_new_int(status->command_result));
     dict_store(result, MP_QSTR_steps, mp_obj_new_int_from_uint(status->steps));
     dict_store(result, MP_QSTR_step_interval_count,
@@ -228,10 +216,7 @@ static mp_obj_t brew_status_object(const coffee_brew_status_t *status) {
     return result;
 }
 
-static bool brew_config_valid(const coffee_brew_algorithm_config_t *config) {
-    if (config == NULL ||
-        config->abi_version != COFFEE_BREW_ALGORITHM_ABI_VERSION ||
-        config->struct_bytes != sizeof(*config)) return false;
+static bool brew_config_valid(const coffee_brew_pid_config_t *config) {
     const float values[] = { config->target_temperature_c, config->kp,
         config->ki, config->kd, config->e_c, config->flow_ml_s };
     for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); ++i) {
@@ -248,13 +233,13 @@ static bool brew_config_valid(const coffee_brew_algorithm_config_t *config) {
 }
 
 static void brew_config_from_arg(mp_obj_t object,
-                                 coffee_brew_algorithm_config_t *config) {
+                                 coffee_brew_pid_config_t *config) {
     if (!mp_obj_is_type(object, &mp_type_bytes))
         mp_raise_TypeError(MP_ERROR_TEXT("brew config must be bytes"));
     mp_buffer_info_t buffer;
     mp_get_buffer_raise(object, &buffer, MP_BUFFER_READ);
     if (buffer.len != sizeof(*config))
-        mp_raise_ValueError(MP_ERROR_TEXT("brew config ABI size is invalid"));
+        mp_raise_ValueError(MP_ERROR_TEXT("brew config size is invalid"));
     memcpy(config, buffer.buf, sizeof(*config));
     if (!brew_config_valid(config))
         mp_raise_ValueError(MP_ERROR_TEXT("brew config values are invalid"));
@@ -288,24 +273,6 @@ static mp_obj_t brew_issue_command(coffee_brew_command_t *command,
     m_del(coffee_brew_status_t, status, 1);
     return response;
 }
-
-static mp_obj_t coffee_uart_brew_replace(size_t n_args, const mp_obj_t *args) {
-    if (n_args < 2 || n_args > 3)
-        mp_raise_TypeError(MP_ERROR_TEXT("brew_replace expects config bytes, timeout_ms, and optional from_sd"));
-    coffee_brew_command_t command = {0};
-    command.kind = COFFEE_BREW_CMD_REPLACE;
-    if (n_args >= 3) {
-        if (!mp_obj_is_bool(args[2]))
-            mp_raise_TypeError(MP_ERROR_TEXT("from_sd must be bool"));
-        command.module_from_sd = args[2] == mp_const_true;
-    }
-    brew_config_from_arg(args[0], &command.config);
-    uint32_t timeout = control_integer(args[1], 1, 30000,
-        "brew command timeout is out of range");
-    return brew_issue_command(&command, timeout);
-}
-static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(coffee_uart_brew_replace_obj, 2, 3,
-                                           coffee_uart_brew_replace);
 
 static mp_obj_t coffee_uart_brew_configure(size_t n_args, const mp_obj_t *args) {
     if (n_args != 2)
@@ -446,121 +413,6 @@ static mp_obj_t coffee_uart_brew_disarm(mp_obj_t timeout_object) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(coffee_uart_brew_disarm_obj,
                                  coffee_uart_brew_disarm);
-
-static mp_obj_t coffee_uart_brew_unload(mp_obj_t timeout_object) {
-    coffee_brew_command_t command = {0};
-    command.kind = COFFEE_BREW_CMD_UNLOAD;
-    uint32_t timeout = control_integer(timeout_object, 1, 30000,
-        "brew command timeout is out of range");
-    return brew_issue_command(&command, timeout);
-}
-static MP_DEFINE_CONST_FUN_OBJ_1(coffee_uart_brew_unload_obj,
-                                 coffee_uart_brew_unload);
-
-static mp_obj_t coffee_uart_brew_update_begin(mp_obj_t timeout_object) {
-    coffee_brew_command_t command = {0};
-    command.kind = COFFEE_BREW_CMD_UPDATE_BEGIN;
-    uint32_t timeout = control_integer(timeout_object, 1, 30000,
-        "brew command timeout is out of range");
-    return brew_issue_command(&command, timeout);
-}
-static MP_DEFINE_CONST_FUN_OBJ_1(coffee_uart_brew_update_begin_obj,
-                                 coffee_uart_brew_update_begin);
-
-static bool brew_update_token_valid(uint32_t token) {
-    coffee_brew_status_t status = {0};
-    coffee_brew_runtime_status(&status);
-    return token != 0 && status.update_token == token &&
-        status.update_reserved &&
-        !status.loaded && !status.armed && !status.engaged;
-}
-
-static mp_obj_t coffee_uart_brew_update_end(mp_obj_t token_object) {
-    uint32_t token = control_integer(token_object, 1, INT32_MAX,
-        "brew update token is invalid");
-    if (!brew_update_token_valid(token))
-        mp_raise_ValueError(MP_ERROR_TEXT("brew update reservation is stale"));
-    coffee_brew_command_t command = {0};
-    command.kind = COFFEE_BREW_CMD_UPDATE_END;
-    return brew_issue_command(&command, COFFEE_BREW_COMMAND_WAIT_MS);
-}
-static MP_DEFINE_CONST_FUN_OBJ_1(coffee_uart_brew_update_end_obj,
-                                 coffee_uart_brew_update_end);
-
-static mp_obj_t coffee_uart_brew_asset_prepare(void) {
-    int result = coffee_data_plane_brew_asset_prepare();
-    mp_obj_t output = mp_obj_new_dict(0);
-    const char *state = result == 1 ? "present" : result == 0 ? "missing" :
-        result == -2 ? "not_ready" : result == -3 ? "busy" : "error";
-    dict_store(output, MP_QSTR_state, mp_obj_new_str(state, strlen(state)));
-    return output;
-}
-static MP_DEFINE_CONST_FUN_OBJ_0(coffee_uart_brew_asset_prepare_obj,
-                                 coffee_uart_brew_asset_prepare);
-
-static mp_obj_t coffee_uart_brew_asset_begin(size_t n_args,
-                                              const mp_obj_t *args) {
-    if (n_args != 3)
-        mp_raise_TypeError(MP_ERROR_TEXT("brew_asset_begin expects token, size, and SHA-256"));
-    uint32_t token = control_integer(args[0], 1, INT32_MAX,
-        "brew update token is invalid");
-    uint32_t size = control_integer(args[1], 1, 256U * 1024U,
-        "brew asset size is out of range");
-    char digest[65];
-    copy_text_arg(digest, sizeof(digest), args[2], false);
-    if (!brew_update_token_valid(token) ||
-        !coffee_data_plane_brew_asset_begin(token, size, digest))
-        mp_raise_msg(&mp_type_RuntimeError,
-                     MP_ERROR_TEXT("brew asset write could not begin"));
-    return mp_const_true;
-}
-static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(coffee_uart_brew_asset_begin_obj, 3, 3,
-                                           coffee_uart_brew_asset_begin);
-
-static mp_obj_t coffee_uart_brew_asset_write(size_t n_args,
-                                              const mp_obj_t *args) {
-    if (n_args != 3)
-        mp_raise_TypeError(MP_ERROR_TEXT("brew_asset_write expects token, offset, and bytes"));
-    uint32_t token = control_integer(args[0], 1, INT32_MAX,
-        "brew update token is invalid");
-    uint32_t offset = control_integer(args[1], 0, 256U * 1024U,
-        "brew asset offset is out of range");
-    if (!mp_obj_is_type(args[2], &mp_type_bytes))
-        mp_raise_TypeError(MP_ERROR_TEXT("brew asset chunk must be bytes"));
-    mp_buffer_info_t buffer;
-    mp_get_buffer_raise(args[2], &buffer, MP_BUFFER_READ);
-    if (!brew_update_token_valid(token) ||
-        !coffee_data_plane_brew_asset_write(token, offset,
-            (const uint8_t *)buffer.buf, buffer.len))
-        mp_raise_msg(&mp_type_RuntimeError,
-                     MP_ERROR_TEXT("brew asset chunk was rejected"));
-    return mp_obj_new_int_from_uint(offset + buffer.len);
-}
-static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(coffee_uart_brew_asset_write_obj, 3, 3,
-                                           coffee_uart_brew_asset_write);
-
-static mp_obj_t coffee_uart_brew_asset_commit(mp_obj_t token_object) {
-    uint32_t token = control_integer(token_object, 1, INT32_MAX,
-        "brew update token is invalid");
-    if (!brew_update_token_valid(token) ||
-        !coffee_data_plane_brew_asset_commit(token))
-        mp_raise_msg(&mp_type_RuntimeError,
-                     MP_ERROR_TEXT("brew asset verification or install failed"));
-    return mp_const_true;
-}
-static MP_DEFINE_CONST_FUN_OBJ_1(coffee_uart_brew_asset_commit_obj,
-                                 coffee_uart_brew_asset_commit);
-
-static mp_obj_t coffee_uart_brew_asset_abort(mp_obj_t token_object) {
-    uint32_t token = control_integer(token_object, 1, INT32_MAX,
-        "brew update token is invalid");
-    if (!brew_update_token_valid(token))
-        mp_raise_ValueError(MP_ERROR_TEXT("brew update reservation is stale"));
-    coffee_data_plane_brew_asset_abort(token);
-    return mp_const_true;
-}
-static MP_DEFINE_CONST_FUN_OBJ_1(coffee_uart_brew_asset_abort_obj,
-                                 coffee_uart_brew_asset_abort);
 
 static mp_obj_t coffee_uart_brew_revoke(size_t n_args, const mp_obj_t *args) {
     char session_id[COFFEE_CONTROL_SESSION_ID_BYTES];

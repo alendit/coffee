@@ -62,12 +62,13 @@ usage without changing the partition layout or compiler optimization profile.
 bash tools/build-firmware.sh /private/tmp/coffee-cores3-release
 ```
 
-For later builds, keep the pinned toolchain workspace and run
+For later builds with the same board patches, keep the pinned toolchain workspace and run
 `bash tools/build-firmware.sh --reuse /private/tmp/coffee-cores3-release`.
+Use a fresh workspace for the first build with the linked brew PID.
 Recovery CMake caches are separated by checkout path, so a different source
 worktree can reuse that toolchain without manually clearing a stale cache.
-Before stamping, the script host-compiles the staged brew plugin and the C flow
-settings admission boundary to catch missing headers and C/C++ visibility errors.
+Before stamping, the script runs host checks for the linked brew PID, the C flow
+settings admission boundary and SQLite shot storage.
 
 The build runs the compiled telemetry and storage stack gates before building
 recovery and packaging. It removes Xtensa property metadata only from a temporary

@@ -12,11 +12,11 @@ static void cycle(void) {
     /* The decoder snapshot may be cached; freshness must use current monotonic
      * time even when no telemetry packet has arrived since the previous pass. */
     input->now_us = (uint64_t)esp_timer_get_time();
-    const bool armed = s_armed && coffee_brew_module_loaded(&s_module);
+    const bool armed = s_armed;
     uint32_t epoch = s_arm_epoch;
     if (armed && !coffee_brew_epoch_current(epoch,
             __atomic_load_n(&s_epoch, __ATOMIC_ACQUIRE))) {
-        stop_runtime("session_revoked", BREW_PHASE_DISARMED, false);
+        stop_runtime("session_revoked", BREW_PHASE_DISARMED);
         return;
     }
     bool event_backlog = false;
@@ -42,7 +42,7 @@ static void cycle(void) {
     }
     if (!changing_mode && s_pending_shot_stop_reason != NULL) {
         if (request_shot_stop(s_pending_shot_stop_reason, s_pending_shot_stop_phase))
-            s_idle_ready = timer_idle(input->timer_state) ? 1U : 0U;
+            s_idle_ready = coffee_brew_timer_is_idle(input->timer_state) ? 1U : 0U;
         return;
     }
     if (armed && brew_rise_us != 0) s_last_brew_rise_us = brew_rise_us;
@@ -222,18 +222,18 @@ static void cycle(void) {
         return;
     }
     if (s_flush_active) {
-        const char *flush_input_reason = NULL;
-        const bool flush_inputs_fresh = fresh_inputs(input,
-            &flush_input_reason) && input->timer_known;
-        if (!flush_inputs_fresh || !timer_idle(input->timer_state) ||
+        const coffee_brew_input_safety_t safety = coffee_brew_input_safety(input);
+        const bool flush_inputs_fresh = safety == COFFEE_BREW_INPUT_SAFE &&
+            input->timer_known;
+        if (!flush_inputs_fresh || !coffee_brew_timer_is_idle(input->timer_state) ||
             input->brew_gesture != COFFEE_BREW_GESTURE_FLUSH ||
             input->brew_rise_rx_us != s_last_resolved_brew_press_us) {
             release_output(flush_inputs_fresh ? "ready_flush_released" :
-                (flush_input_reason == NULL ? "timer_state_uncertain" :
-                                               flush_input_reason),
+                (safety == COFFEE_BREW_INPUT_SAFE ? "timer_state_uncertain" :
+                 coffee_brew_input_safety_name(safety)),
                 flush_inputs_fresh ? BREW_PHASE_WAIT_START : BREW_PHASE_BLOCKED);
             s_idle_ready = flush_inputs_fresh &&
-                timer_idle(input->timer_state) ? 1U : 0U;
+                coffee_brew_timer_is_idle(input->timer_state) ? 1U : 0U;
             return;
         }
         set_reason("ready_flush", BREW_PHASE_CONTROLLING);
@@ -286,13 +286,13 @@ static void cycle(void) {
         s_idle_ready = 0;
         return;
     }
-    s_idle_ready = timer_idle(input->timer_state) ? 1U : 0U;
+    s_idle_ready = coffee_brew_timer_is_idle(input->timer_state) ? 1U : 0U;
     if (!s_button_intercept_claimed && s_idle_ready) {
         uint64_t bridge_start_us = (uint64_t)esp_timer_get_time();
         bool claimed = coffee_uart_brew_button_claim(s_arm_session, epoch);
         record_bridge_call(bridge_start_us);
         if (!claimed) {
-            stop_runtime("brew_button_claim_failed", BREW_PHASE_BLOCKED, false);
+            stop_runtime("brew_button_claim_failed", BREW_PHASE_BLOCKED);
             return;
         }
         s_button_intercept_claimed = 1;
@@ -305,8 +305,7 @@ static void cycle(void) {
             s_arm_session, epoch);
         record_bridge_call(bridge_start_us);
         if (!programmed) {
-            stop_runtime("brew_button_suppress_failed", BREW_PHASE_BLOCKED,
-                         false);
+            stop_runtime("brew_button_suppress_failed", BREW_PHASE_BLOCKED);
             return;
         }
         s_cleaning_handoff_done = 0;
@@ -441,8 +440,7 @@ static void cycle(void) {
                 (void)coffee_data_plane_brew_lifecycle(
                     COFFEE_BREW_LIFECYCLE_CANCEL, input->now_us, 0U,
                     COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL);
-                stop_runtime("brew_path_program_failed", BREW_PHASE_BLOCKED,
-                             false);
+                stop_runtime("brew_path_program_failed", BREW_PHASE_BLOCKED);
                 return;
             }
             s_path_on = 1;
@@ -472,7 +470,7 @@ static void cycle(void) {
         if (s_claimed || s_shot_active) {
             release_output("extraction_stopped", BREW_PHASE_WAIT_START);
         }
-        s_idle_ready = timer_idle(input->timer_state) ? 1U : 0U;
+        s_idle_ready = coffee_brew_timer_is_idle(input->timer_state) ? 1U : 0U;
         if (s_idle_ready) {
             set_reason("waiting_for_start", BREW_PHASE_WAIT_START);
         }
@@ -522,7 +520,7 @@ static void cycle(void) {
         status_write_end();
         return;
     }
-    coffee_brew_algorithm_config_t effective_config = s_config;
+    coffee_brew_pid_config_t effective_config = s_config;
     if (!s_claimed && !path_active && !staged_pump_off && !s_thermal_model.loading_active) {
         set_reason("waiting_for_pump_and_valve", BREW_PHASE_WAIT_PATH);
         return;
@@ -531,7 +529,7 @@ static void cycle(void) {
         set_reason("claim_pending", BREW_PHASE_CLAIM_PENDING);
         if (!coffee_brew_epoch_current(epoch,
                 __atomic_load_n(&s_epoch, __ATOMIC_ACQUIRE))) {
-            stop_runtime("session_revoked", BREW_PHASE_DISARMED, false);
+            stop_runtime("session_revoked", BREW_PHASE_DISARMED);
             return;
         }
         uint64_t bridge_start_us = (uint64_t)esp_timer_get_time();
@@ -548,12 +546,12 @@ static void cycle(void) {
     }
     if (!coffee_brew_epoch_current(epoch,
             __atomic_load_n(&s_epoch, __ATOMIC_ACQUIRE))) {
-        stop_runtime("session_revoked", BREW_PHASE_DISARMED, false);
+        stop_runtime("session_revoked", BREW_PHASE_DISARMED);
         return;
     }
     if (input->sensor_rx_us == s_last_control_sample_rx_us) {
-        coffee_brew_algorithm_output_t scheduled_output = {0};
-        scheduled_output.pid_demand = s_last_plugin_pid_demand;
+        coffee_brew_pid_output_t scheduled_output = {0};
+        scheduled_output.pid_demand = s_last_pid_demand;
         scheduled_output.feedforward_demand = thermal_feedforward_demand(
             &s_thermal_model, input->now_us,
             live->preinfusion.bloom_start_us, bloom_end_us);
@@ -593,38 +591,37 @@ static void cycle(void) {
     if (s_last_control_sample_rx_us != 0 &&
         input->sensor_rx_us - s_last_control_sample_rx_us >
             BREW_CONTROL_MAX_GAP_US) {
-        if (s_module.reset != NULL && s_module.state != NULL)
-            s_module.reset(s_module.state);
-        s_last_plugin_pid_demand = 0.0f;
+        coffee_brew_pid_reset(&s_pid);
+        s_last_pid_demand = 0.0f;
     }
-    coffee_brew_algorithm_input_t algorithm_input = {0};
-    algorithm_input.sample_rx_us = input->sensor_rx_us;
+    coffee_brew_pid_input_t pid_input = {0};
+    pid_input.sample_rx_us = input->sensor_rx_us;
     const float predicted_temperature = thermal_project_at_heater_delay(
         &s_thermal_model, input->now_us,
         live->preinfusion.bloom_start_us, bloom_end_us);
-    algorithm_input.sensor_temperature_c = isfinite(predicted_temperature) ?
+    pid_input.sensor_temperature_c = isfinite(predicted_temperature) ?
         predicted_temperature : input->sensor_temperature_c;
     if (s_thermal_model.request_active &&
         isfinite(s_thermal_model.target_raw_c) && (staged || s_config.e_c != 0.0f))
         effective_config.target_temperature_c =
             s_thermal_model.target_raw_c - s_config.e_c;
-    algorithm_input.external_feedforward_demand =
+    pid_input.external_feedforward_demand =
         thermal_feedforward_demand(&s_thermal_model, input->now_us,
             live->preinfusion.bloom_start_us, bloom_end_us);
-    algorithm_input.idle_duty = THERMAL_IDLE_DUTY;
-    algorithm_input.previous_total_demand =
+    pid_input.idle_duty = THERMAL_IDLE_DUTY;
+    pid_input.previous_total_demand =
         s_thermal_model.previous_total_demand;
-    algorithm_input.previous_applied_duty = s_have_heater_program ?
+    pid_input.previous_applied_duty = s_have_heater_program ?
         (float)s_last_heater_on_us / (float)BREW_WINDOW_US : 0.0f;
-    algorithm_input.previous_applied_valid = s_have_heater_program ? 1U : 0U;
-    algorithm_input.extraction_active = path_active ? 1U : 0U;
-    coffee_brew_algorithm_output_t output = {0};
+    pid_input.previous_applied_valid = s_have_heater_program ? 1U : 0U;
+    pid_input.extraction_active = path_active ? 1U : 0U;
+    coffee_brew_pid_output_t output = {0};
     uint64_t step_start = esp_timer_get_time();
-    bool success = coffee_brew_module_step(&s_module, &effective_config,
-        &algorithm_input, &output);
+    bool success = coffee_brew_pid_step(&s_pid, &effective_config,
+        &pid_input, &output) == 0;
     uint64_t step_end = esp_timer_get_time();
     uint64_t duration = step_end >= step_start ? step_end - step_start : 0;
-    if (success) s_last_plugin_pid_demand = output.pid_demand;
+    if (success) s_last_pid_demand = output.pid_demand;
     s_last_control_sample_rx_us = input->sensor_rx_us;
     status_write_begin();
     s_status.last_step_us = duration;
@@ -650,18 +647,14 @@ static void cycle(void) {
     status_write_end();
     if (!coffee_brew_epoch_current(epoch,
             __atomic_load_n(&s_epoch, __ATOMIC_ACQUIRE))) {
-        stop_runtime("session_revoked", BREW_PHASE_DISARMED, false);
+        stop_runtime("session_revoked", BREW_PHASE_DISARMED);
         return;
     }
     if (!success || !isfinite(output.pid_demand) ||
         !isfinite(output.feedforward_demand) || !isfinite(output.total_demand) ||
         !isfinite(output.estimated_flow_ml_s) || output.total_demand < 0.0f ||
         output.total_demand > 1.0f) {
-        if (s_module.reset != NULL && s_module.state != NULL)
-            s_module.reset(s_module.state);
-        s_last_plugin_pid_demand = 0.0f;
-        coffee_brew_algorithm_output_t safe_output = {0};
-        update_demand(&safe_output);
+        reset_brew_demand();
         if (!s_have_heater_program || s_last_heater_on_us != 0U) {
             uint64_t bridge_start_us = (uint64_t)esp_timer_get_time();
             bool programmed = coffee_uart_brew_program(
@@ -693,7 +686,7 @@ static void cycle(void) {
     update_demand(&output);
     if (!coffee_brew_epoch_current(epoch,
             __atomic_load_n(&s_epoch, __ATOMIC_ACQUIRE))) {
-        stop_runtime("session_revoked", BREW_PHASE_DISARMED, false);
+        stop_runtime("session_revoked", BREW_PHASE_DISARMED);
         return;
     }
     uint32_t on_us = duty_on_duration_us(output.total_demand);

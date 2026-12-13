@@ -22,9 +22,6 @@
 #include "stop_learning_queue.h"
 #include "coffee_sqlite_vfs.h"
 #include "data_job_slot.h"
-#include "brew_elf_check.h"
-#include "brew_asset_transaction.h"
-#include "native_module_loader.h"
 #include "brew_runtime.h"
 #include "brew_safety.h"
 #include "brew_observations.hpp"
@@ -98,8 +95,6 @@ static bool display_ui_snapshot(DisplayLayout &out);
 
 namespace {
 
-bool brew_asset_take();
-
 enum : uint8_t {
     kPendingBrewTerminalEmpty = 0,
     kPendingBrewTerminalQueued = 1,
@@ -109,11 +104,6 @@ enum : uint8_t {
 constexpr char kLogDirectory[] = "/sd/coffee-logs";
 constexpr char kShotDataDirectory[] = "/sd/coffee-data";
 constexpr char kShotDatabasePath[] = "/sd/coffee-data/coffee.sqlite3";
-constexpr char kBrewDirectory[] = COFFEE_NATIVE_MODULE_SD_ROOT "/brew";
-constexpr char kBrewAlgorithmPath[] = COFFEE_NATIVE_MODULE_SD_ROOT "/brew/algorithm.so";
-constexpr char kBrewAlgorithmTempPath[] = COFFEE_NATIVE_MODULE_SD_ROOT "/brew/algorithm.so.tmp";
-constexpr char kBrewAlgorithmBackupPath[] = COFFEE_NATIVE_MODULE_SD_ROOT "/brew/algorithm.so.prev";
-constexpr uint32_t kBrewAlgorithmMaxBytes = 256U * 1024U;
 constexpr uint64_t kMaxLogBytes = 100ULL * 1024ULL * 1024ULL;
 constexpr uint64_t kMaxFileBytes = 8ULL * 1024ULL * 1024ULL;
 constexpr uint32_t kFreshMs = 5000;
@@ -470,13 +460,6 @@ coffee_capture_storage_failure_t s_first_capture_failure = {};
 coffee_shot_store_storage_failure_t s_first_shot_store_failure = {};
 coffee_machine_snapshot_t s_snapshot = {};
 uint64_t s_machine_powered_at_us = 0;
-SemaphoreHandle_t s_brew_asset_mutex = nullptr;
-FILE *s_brew_asset_file = nullptr;
-bool s_brew_asset_active = false;
-uint32_t s_brew_asset_token = 0;
-uint32_t s_brew_asset_size = 0;
-uint32_t s_brew_asset_received = 0;
-char s_brew_asset_sha256[65] = {};
 // Bulk event records live in PSRAM; s_lock remains internal for synchronization.
 coffee_machine_event_ring_t *s_machine_event_ring = nullptr;
 coffee_touch_event_ring_t s_touch_event_ring = {};
@@ -932,9 +915,6 @@ extern "C" void coffee_data_plane_display_sleep_settings_set(
 #include "data_plane_identity_api.inc.hpp"
 
 #include "data_plane_brew_api.inc.hpp"
-
-#include "data_plane_brew_asset_api.inc.hpp"
-
 
 #include "data_plane_display_capture_api.inc.hpp"
 

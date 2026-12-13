@@ -2015,12 +2015,10 @@ class _NativeDisplayHTTPIntegrationTests(unittest.TestCase):
                 "stop_learning_reset", "stop_learning_status",
                 "stop_learning_completion", "clock_sync_set_connected",
                 "clock_sync_status",
-                "brew_replace", "brew_configure", "brew_steam_configure",
+                "brew_configure", "brew_steam_configure",
                 "brew_preheat_configure",
                 "brew_arm", "brew_disarm", "brew_weight_stop",
-                "brew_unload", "brew_update_begin", "brew_update_end",
-                "brew_asset_prepare", "brew_asset_begin", "brew_asset_write",
-                "brew_asset_commit", "brew_asset_abort", "brew_revoke",
+                "brew_revoke",
                 "display_rotation_initialize", "display_rotation_request",
                 "brew_status")})
         # This HTTP/display witness takes snapshots only; it does not exercise
@@ -2096,7 +2094,6 @@ class _NativeDisplayHTTPIntegrationTests(unittest.TestCase):
             "ScaleService": lambda *args, **kwargs: SimpleNamespace(),
             "ControlService": ControlService,
             "BrewTemperatureService": BrewTemperatureService,
-            "register_active_management_service": lambda _service: None,
             "BrewTemperatureUI": BrewTemperatureUI,
             "TaskView": TaskView,
             "WakeService": lambda *_args: SimpleNamespace(

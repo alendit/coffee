@@ -8,25 +8,13 @@ import subprocess
 import tempfile
 import unittest
 from types import SimpleNamespace
-from tools.native_source import extract_cpp_struct, read_native_source
+from tools.native_source import (
+    extract_cpp_struct, extract_function as _extract_function, read_native_source,
+)
 
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA_PLANE = ROOT / "firmware/native_transport/data_plane.cpp"
-
-
-def _extract_function(source, signature, last=False):
-    start = source.rindex(signature) if last else source.index(signature)
-    opening = source.index("{", start)
-    depth = 0
-    for index in range(opening, len(source)):
-        if source[index] == "{":
-            depth += 1
-        elif source[index] == "}":
-            depth -= 1
-            if depth == 0:
-                return source[start:index + 1]
-    raise AssertionError("production lifecycle function has no closing brace")
 
 
 class NativeBrewDataPlaneTests(unittest.TestCase):

@@ -16,7 +16,7 @@ static bool run_steam_temperature_control(const coffee_brew_input_t *input,
         set_reason("steam_claim_pending", BREW_PHASE_CLAIM_PENDING);
         if (!coffee_brew_epoch_current(epoch,
                 __atomic_load_n(&s_epoch, __ATOMIC_ACQUIRE))) {
-            stop_runtime("session_revoked", BREW_PHASE_DISARMED, false);
+            stop_runtime("session_revoked", BREW_PHASE_DISARMED);
             return false;
         }
         uint64_t bridge_start_us = (uint64_t)esp_timer_get_time();
@@ -33,7 +33,7 @@ static bool run_steam_temperature_control(const coffee_brew_input_t *input,
     }
     if (!coffee_brew_epoch_current(epoch,
             __atomic_load_n(&s_epoch, __ATOMIC_ACQUIRE))) {
-        stop_runtime("session_revoked", BREW_PHASE_DISARMED, false);
+        stop_runtime("session_revoked", BREW_PHASE_DISARMED);
         return false;
     }
     if (input->sensor_rx_us == s_last_control_sample_rx_us)
@@ -60,7 +60,7 @@ static bool run_steam_temperature_control(const coffee_brew_input_t *input,
     status_write_end();
     if (result != 0 || !isfinite(demand) || demand < 0.0f || demand > 1.0f) {
         coffee_steam_pid_reset(&s_steam_pid);
-        coffee_brew_algorithm_output_t safe_output = {0};
+        coffee_brew_pid_output_t safe_output = {0};
         update_demand(&safe_output);
         if (!s_have_heater_program ||
             s_last_heater_on_us != 0U) {
@@ -88,7 +88,7 @@ static bool run_steam_temperature_control(const coffee_brew_input_t *input,
         set_reason("steam_pid_recovered", BREW_PHASE_CONTROLLING);
         return renew_heater_owner_if_due(input->now_us, epoch);
     }
-    coffee_brew_algorithm_output_t output = {0};
+    coffee_brew_pid_output_t output = {0};
     output.pid_demand = demand;
     output.total_demand = demand;
     update_demand(&output);
@@ -118,7 +118,6 @@ static bool run_steam_temperature_control(const coffee_brew_input_t *input,
     return true;
 }
 
-/* Keep control locals out of the module-loader call chain. */
 static bool output_stop_step(void) {
     if (s_status.output_stop_state != 1) return false;
     static coffee_stop_input_snapshot_t snapshot;

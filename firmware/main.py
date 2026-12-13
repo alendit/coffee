@@ -30,8 +30,7 @@ from http_stream_transport import install_http_stream_transport
 from native_transport import (CONTROL_OWNER_WAKE_UI, NativeTransport,
                               NativeTransportError)
 from coffee_control import ControlService
-from brew_temperature import (BrewTemperatureService,
-                              register_active_management_service)
+from brew_temperature import BrewTemperatureService
 from brew_temperature_ui import BrewTemperatureUI
 from scale_service import ScaleService
 from task_view import TaskView
@@ -230,7 +229,6 @@ def _native_driver(native):
             native.stop_learning_completion),
         "temperature_learning_reset": staticmethod(getattr(
             native, "temperature_learning_reset", None)),
-        "brew_replace": staticmethod(native.brew_replace),
         "brew_configure": staticmethod(native.brew_configure),
         "brew_steam_configure": staticmethod(native.brew_steam_configure),
         "brew_preheat_configure": staticmethod(native.brew_preheat_configure),
@@ -238,14 +236,6 @@ def _native_driver(native):
         "brew_weight_stop": staticmethod(native.brew_weight_stop),
         "brew_output_stop": staticmethod(native.brew_output_stop),
         "brew_disarm": staticmethod(native.brew_disarm),
-        "brew_unload": staticmethod(native.brew_unload),
-        "brew_update_begin": staticmethod(native.brew_update_begin),
-        "brew_update_end": staticmethod(native.brew_update_end),
-        "brew_asset_prepare": staticmethod(native.brew_asset_prepare),
-        "brew_asset_begin": staticmethod(native.brew_asset_begin),
-        "brew_asset_write": staticmethod(native.brew_asset_write),
-        "brew_asset_commit": staticmethod(native.brew_asset_commit),
-        "brew_asset_abort": staticmethod(native.brew_asset_abort),
         "brew_revoke": staticmethod(native.brew_revoke),
         "brew_status": staticmethod(native.brew_status),
         "clock_sync_set_connected": staticmethod(
@@ -278,7 +268,6 @@ def _load_identity():
     global _ESP32_TASK_INFO, _RESOURCE_HISTORY_SAMPLER
     global _RESOURCE_HISTORY_STORAGE_READY, _RESOURCE_HISTORY_DISABLED
     global _RESOURCE_BOOT_ID
-    register_active_management_service(None)
     boot_log("main:identity:start")
     raw = _read_small_file(PROFILE_PATH, MAX_PROFILE_BYTES)
     _PROFILE = decode_profile(raw)
@@ -324,7 +313,6 @@ def _load_identity():
         _PREFERENCES = _BREW_TEMP.preferences
         _BREW_TEMP.bind_ui_wakeup(_UI_WAKE_FLAG)
         _BREW_TEMP.bind_asyncio_wake_main_task(_wake_asyncio_main_task)
-        register_active_management_service(_BREW_TEMP)
         target_profile = _BREW_TEMP.initial_target_profile()
         if target_profile is not None:
             try:
@@ -347,7 +335,6 @@ def _load_identity():
     except Exception as exc:
         _BREW_TEMP = None
         _PREFERENCES = None
-        register_active_management_service(None)
         _BREW_TEMP_ERROR = type(exc).__name__
     initial_display_rotation = 1
     if _PREFERENCES is not None:

@@ -71,9 +71,7 @@ def read_native_source(root):
     return _expand(_root_path(root), set())
 
 
-def extract_cpp_struct(source, signature):
-    """Extract a production type without depending on the declaration after it."""
-    start = source.index(signature)
+def _definition_end(source, start):
     opening = source.index("{", start)
     depth = 0
     for position in range(opening, len(source)):
@@ -82,6 +80,17 @@ def extract_cpp_struct(source, signature):
         elif source[position] == "}":
             depth -= 1
             if depth == 0:
-                end = source.index(";", position) + 1
-                return source[start:end]
-    raise AssertionError("unterminated production type: " + signature)
+                return position + 1
+    raise AssertionError("unterminated production definition at offset %d" % start)
+
+
+def extract_cpp_struct(source, signature):
+    """Extract a production type without depending on the declaration after it."""
+    start = source.index(signature)
+    return source[start:source.index(";", _definition_end(source, start)) + 1]
+
+
+def extract_function(source, signature, last=False):
+    """Extract one function without including the next native owner."""
+    start = source.rindex(signature) if last else source.index(signature)
+    return source[start:_definition_end(source, start)]

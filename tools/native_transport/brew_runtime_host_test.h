@@ -5,11 +5,10 @@
 #include <stddef.h>
 #include <stdbool.h>
 
-#include "brew_module.h"
+#include "brew_pid.h"
 #include "temperature_learning.h"
 
-void coffee_brew_runtime_host_test_init(
-    const coffee_brew_loader_ops_t *loader_ops);
+void coffee_brew_runtime_host_test_init(void);
 void coffee_brew_runtime_host_test_task_once(void);
 void coffee_brew_runtime_host_test_reset_slot_checks(void);
 void coffee_brew_runtime_host_test_slot_checks(uint32_t *ready_checks,

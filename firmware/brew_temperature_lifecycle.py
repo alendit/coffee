@@ -1,4 +1,4 @@
-"""Native algorithm lifecycle, activation, and subscriptions."""
+"""Native temperature configuration, activation, and subscriptions."""
 
 try:
     from .brew_temperature_config import (
@@ -20,14 +20,6 @@ except ImportError:
     from brew_temperature_runtime import (
         _thread
     )
-try:
-    import ubinascii as _binascii
-except ImportError:
-    import binascii as _binascii
-try:
-    import uhashlib as _hashlib
-except ImportError:
-    import hashlib as _hashlib
 try:
     import ustruct as _struct
 except ImportError:
@@ -75,11 +67,10 @@ class _BrewTemperatureLifecycleMixin:
     def start(self):
         """Start the settings worker after the native data plane is ready."""
         if self._native_required:
-            self._native_retry_at_ms = 0
             if self._native_driver is not None:
-                if not self._native_asset_ready:
-                    self._ensure_native_algorithm()
-                if self._native_asset_ready:
+                if not self._native_configured:
+                    self._configure_native_control()
+                if self._native_configured:
                     self._ensure_native_owner_armed()
             self.start_worker()
             return self.storage_worker_state.started
@@ -101,23 +92,20 @@ class _BrewTemperatureLifecycleMixin:
         values = (settings["target_temperature_c"], settings["kp"],
             settings["ki"], settings["kd"], settings["e_c"],
             settings["flow_ml_s"])
-        size = _struct.calcsize("<II6f")
-        return _struct.pack("<II6f", 3, size, *values)
+        return _struct.pack("<6f", *values)
 
     @staticmethod
     def _native_steam_config_bytes(settings):
         values = (settings["steam_target_c"], settings["steam_kp"],
             settings["steam_ki"], settings["steam_kd"], 0.0,
             settings["flow_ml_s"])
-        size = _struct.calcsize("<II6f")
-        return _struct.pack("<II6f", 3, size, *values)
+        return _struct.pack("<6f", *values)
 
     @staticmethod
     def _native_preheat_config_bytes(settings):
         values = (0.0, settings["preheat_kp"], settings["preheat_ki"],
             settings["preheat_kd"], 0.0, settings["flow_ml_s"])
-        size = _struct.calcsize("<II6f")
-        return _struct.pack("<II6f", 3, size, *values)
+        return _struct.pack("<6f", *values)
 
     def _native_configure_steam(self, settings=None, brew_enabled=None,
                                 steam_enabled=None):
@@ -171,108 +159,34 @@ class _BrewTemperatureLifecycleMixin:
                                        "native brew status is invalid")
         return result
 
-    def _native_transfer_module(self, data, timeout_ms):
-        if not isinstance(data, bytes) or not data or len(data) > 256 * 1024:
-            raise BrewTemperatureError("invalid_algorithm_asset",
-                                       "algorithm asset size is invalid")
-        digest = _binascii.hexlify(_hashlib.sha256(data).digest())
-        if not isinstance(digest, str):
-            digest = digest.decode()
-        driver = self._native_driver_or_raise()
-        current = driver.brew_status()
-        resuming = False
-        if isinstance(current, dict) and current.get("update_reserved") is True:
-            if current.get("management_busy") is True:
-                raise BrewTemperatureError("algorithm_update_busy",
-                    "native update command has not completed")
-            prepared = driver.brew_asset_prepare()
-            if not isinstance(prepared, dict) or prepared.get("state") == "busy":
-                raise BrewTemperatureError("algorithm_update_busy",
-                    "another native asset writer is active")
-            reservation = current
-            resuming = True
-        else:
-            reservation = self._native_command("brew_update_begin", timeout_ms)
-        if (not resuming and reservation.get("command_result") != 0) or \
-                reservation.get("update_reserved") is not True or \
-                reservation.get("loaded") is True:
-            raise BrewTemperatureError("algorithm_update_unavailable",
-                reservation.get("reason", "native update reservation failed"))
-        token = reservation.get("update_token")
-        if isinstance(token, bool) or not isinstance(token, int) or token <= 0:
-            raise BrewTemperatureError("algorithm_update_unavailable",
-                                       "native update token is invalid")
-        writer_started = False
-        try:
-            driver.brew_asset_begin(token, len(data), digest)
-            writer_started = True
-            offset = 0
-            chunk_bytes = 2048
-            while offset < len(data):
-                chunk = data[offset:offset + chunk_bytes]
-                next_offset = driver.brew_asset_write(token, offset, chunk)
-                if next_offset != offset + len(chunk):
-                    raise BrewTemperatureError("algorithm_update_incomplete",
-                                               "native asset offset did not advance")
-                offset = next_offset
-            driver.brew_asset_commit(token)
-            writer_started = False
-        except Exception as exc:
-            if writer_started:
-                try:
-                    driver.brew_asset_abort(token)
-                except Exception:
-                    pass
-            try:
-                driver.brew_update_end(token)
-            except Exception:
-                pass
-            self._settle_native_hold()
-            if isinstance(exc, BrewTemperatureError):
-                raise
-            raise BrewTemperatureError("algorithm_update_failed",
-                                       type(exc).__name__)
-        ended = driver.brew_update_end(token)
-        if not isinstance(ended, dict) or ended.get("command_result") != 0:
-            raise BrewTemperatureError("algorithm_update_end_failed",
-                ended.get("reason", "native update reservation remains active")
-                if isinstance(ended, dict) else
-                "native update reservation remains active")
+    def _apply_native_settings(self, settings, steam_enabled):
+        status = self._native_command("brew_configure",
+            self._native_config_bytes(settings), 5000)
+        if status.get("command_result") != 0 or not status.get("configured"):
+            raise BrewTemperatureError("algorithm_configure_failed",
+                status.get("reason") or "native brew configuration failed")
+        self._native_configure_steam(settings, self._enabled, steam_enabled)
+        self._native_error = None
+        self._native_error_detail = None
+        self._native_configured = True
 
-    def _ensure_native_algorithm(self):
+    def _configure_native_control(self):
+        # A timeout can leave an accepted command in flight. Only retry
+        # explicit refusals from a task that was busy or unavailable.
+        self._native_retry_at_ms = None
         if not self._native_required or self._native_driver is None:
             return False
-        self._native_retryable = False
-        self._native_error_detail = None
         try:
-            # Startup always loads the image. SD readiness, files and recovery
-            # are relevant only to an explicit custom-module operation.
-            status = self._native_command("brew_replace",
-                self._native_config_bytes(self._settings), 5000, False)
-            self._native_attempted = True
-            self._native_last_status = status
-            if status.get("command_result") != 0 or \
-                    status.get("loaded") is not True:
-                self._native_error = status.get("reason") or "algorithm_load_failed"
-                self._native_asset_ready = False
-                return False
-            self._native_asset_ready = True
-            self._native_configure_steam(self._settings, self._enabled,
-                                         self._steam_enabled)
-            self._native_error = None
-            self._native_error_detail = None
-            self._native_attempted = True
-            self._native_retry_at_ms = 0
-            self._settle_native_hold()
+            self._apply_native_settings(self._settings, self._steam_enabled)
             return True
         except Exception as exc:
             self._native_error = getattr(exc, "code", type(exc).__name__)
             self._native_error_detail = getattr(exc, "message", None) or str(exc)
-            if self._native_error == "native_brew_command_failed":
-                self._native_retryable = self._native_error_detail in (
-                    "native brew task is unavailable",
-                    "native brew management is busy")
-            self._native_asset_ready = False
+            if self._native_error == "native_brew_command_failed" and \
+                    self._native_error_detail in ("native brew task is unavailable",
+                                                  "native brew management is busy"):
+                self._native_retry_at_ms = self._clock_ms() + 1000
+            self._native_configured = False
             return False
 
     def _ensure_native_owner_armed(self):
@@ -298,7 +212,6 @@ class _BrewTemperatureLifecycleMixin:
             raise BrewTemperatureError("native_arm_failed",
                                        type(exc).__name__)
         self._native_last_status = result
-        self._native_asset_ready = bool(result.get("loaded"))
         self._armed = True
         return True
 
@@ -330,7 +243,10 @@ class _BrewTemperatureLifecycleMixin:
                 if status.get("reason") == "status_snapshot_busy":
                     return self._native_last_status
                 self._native_last_status = status
-                self._native_asset_ready = bool(status.get("loaded"))
+                # Only a successful configuration of all three paths marks
+                # the service ready. The task reports the brew path alone.
+                if not status.get("configured"):
+                    self._native_configured = False
                 before_id = self._native_pending_command_before_id
                 if before_id is not None and \
                         status.get("command_id") != before_id and \
@@ -353,17 +269,9 @@ class _BrewTemperatureLifecycleMixin:
         """Copy saved parameters into the native task at its next cycle boundary."""
         if not self._native_required:
             return self.status()
-        if not self._native_asset_ready and not self._ensure_native_algorithm():
-            raise BrewTemperatureError("algorithm_unavailable",
-                                       self._native_error or "algorithm is not loaded")
-        status = self._native_command("brew_configure",
-            self._native_config_bytes(self._settings), 5000)
-        if status.get("command_result") != 0:
+        if not self._configure_native_control():
             raise BrewTemperatureError("algorithm_configure_failed",
-                status.get("reason", "native configuration failed"))
-        self._native_last_status = status
-        self._native_configure_steam(self._settings, self._enabled,
-                                     self._steam_enabled)
+                self._native_error_detail or self._native_error or "native configuration failed")
         return self.status()
 
     def reset_learning(self, expected_runtime=None, profile_key=None):
@@ -385,52 +293,6 @@ class _BrewTemperatureLifecycleMixin:
                                        str(exc))
         return {"state": "queued", "job_id": job_id,
                 "reset_pending": True}
-
-    def replace_algorithm(self, module_bytes=None, source="image"):
-        """Load the image, or explicitly hotload SD code until the next reboot.
-
-        Passing module bytes stages and loads them from SD in this operation.
-        The source choice is never saved with settings.
-        """
-        if not self._native_required:
-            raise BrewTemperatureError("native_brew_unavailable",
-                                       "native plugin management is required")
-        if source not in ("image", "sd"):
-            raise BrewTemperatureError("invalid_algorithm_source",
-                                       "algorithm source must be image or sd")
-        hold = self._native_hold()
-        if module_bytes is not None:
-            self._native_transfer_module(module_bytes, 5000)
-            source = "sd"
-        args = (self._native_config_bytes(self._settings), 5000,
-                source == "sd")
-        if source == "sd":
-            prepared = self._native_driver.brew_asset_prepare()
-            if not isinstance(prepared, dict) or prepared.get("state") != "present":
-                raise BrewTemperatureError("algorithm_sd_unavailable",
-                                           "custom SD algorithm is not ready")
-        status = self._native_command("brew_replace", *args)
-        self._native_asset_ready = status.get("loaded") is True
-        if self._native_asset_ready:
-            self._native_configure_steam(self._settings, False,
-                                         self._steam_enabled)
-        self._native_last_status = status
-        self._enabled = False
-        self._armed = False
-        self._phase = "disarmed"
-        self._reason = status.get("reason", "module_replaced")
-        self._native_asset_ready = bool(status.get("loaded"))
-        self._native_attempted = True
-        self._native_error = None if self._native_asset_ready else self._reason
-        if hold is not None:
-            try:
-                self.control._native_brew_hold_settle(
-                    hold.get("session_id"), hold.get("owner_id"))
-            except Exception:
-                pass
-        if status.get("command_result") != 0 or not self._native_asset_ready:
-            raise BrewTemperatureError("algorithm_load_failed", self._reason)
-        return self.status()
 
     def arm_algorithm(self):
         return self.set_enabled(True)
@@ -502,10 +364,10 @@ class _BrewTemperatureLifecycleMixin:
             self._release()
 
         if self._native_required:
-            if not self._native_asset_ready and \
-                    not self._ensure_native_algorithm():
+            if not self._native_configured and \
+                    not self._configure_native_control():
                 raise BrewTemperatureError("algorithm_unavailable",
-                    self._native_error or "algorithm is not loaded")
+                    self._native_error or "brew control is not configured")
             self._native_configure_steam(settings, brew_enabled, enabled)
             self._ensure_native_owner_armed()
 
@@ -526,7 +388,7 @@ class _BrewTemperatureLifecycleMixin:
         finally:
             self._release()
         if not self._save_steam_enabled_preference(enabled):
-            if self._native_required and self._native_asset_ready:
+            if self._native_required and self._native_configured:
                 try:
                     self._native_configure_steam(settings, brew_enabled, False)
                     self._ensure_native_owner_armed()
@@ -560,10 +422,10 @@ class _BrewTemperatureLifecycleMixin:
             self._release()
 
         if self._native_required:
-            if not self._native_asset_ready and \
-                    not self._ensure_native_algorithm():
+            if not self._native_configured and \
+                    not self._configure_native_control():
                 raise BrewTemperatureError("algorithm_unavailable",
-                    self._native_error or "algorithm is not loaded")
+                    self._native_error or "brew control is not configured")
             self._native_configure_preheat(settings, enabled)
             self._ensure_native_owner_armed()
 
@@ -584,7 +446,7 @@ class _BrewTemperatureLifecycleMixin:
         finally:
             self._release()
         if not self._save_preheat_enabled_preference(enabled):
-            if self._native_required and self._native_asset_ready:
+            if self._native_required and self._native_configured:
                 try:
                     self._native_configure_preheat(settings, False)
                     self._ensure_native_owner_armed()
@@ -657,12 +519,12 @@ class _BrewTemperatureLifecycleMixin:
 
     def _set_native_enabled_state(self, enabled, generation):
         if not enabled:
-            if not self._native_asset_ready:
-                self._ensure_native_algorithm()
-            if self._native_asset_ready:
+            if not self._native_configured:
+                self._configure_native_control()
+            if self._native_configured:
                 self._native_configure_steam(self._settings, False,
                                              self._steam_enabled)
-            if self._native_asset_ready:
+            if self._native_configured:
                 self._ensure_native_owner_armed()
             self._acquire()
             try:
@@ -695,9 +557,9 @@ class _BrewTemperatureLifecycleMixin:
                 generation = self._enable_generation
         finally:
             self._release()
-        if not self._native_asset_ready and not self._ensure_native_algorithm():
+        if not self._native_configured and not self._configure_native_control():
             raise BrewTemperatureError("algorithm_unavailable",
-                                       self._native_error or "algorithm is not loaded")
+                                       self._native_error or "brew control is not configured")
         self._native_configure_steam(settings, True, self._steam_enabled)
         self._ensure_native_owner_armed()
         result = self._native_last_status

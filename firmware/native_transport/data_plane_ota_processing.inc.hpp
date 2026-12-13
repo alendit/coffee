@@ -300,46 +300,28 @@ bool backup_running_main(const OtaCommand &command,
     return true;
 }
 
-bool usb_ota_poc_legacy_work_active() {
-    portENTER_CRITICAL(&s_lock);
+bool usb_ota_poc_legacy_work_active_locked() {
     const uint8_t state = s_ota_upload.state;
-    const bool active = s_usb_ota_poc_storage_active ||
+    return s_usb_ota_poc_storage_active ||
         s_ota_restore_or_begin_pending || s_ota_batch_in_use ||
         state == kOtaQueued || state == kOtaReceiving ||
         state == kOtaVerifying || state == kOtaActivating ||
         state == kOtaRebooting;
-    portEXIT_CRITICAL(&s_lock);
-    if (active) return true;
-    if (!brew_asset_take()) return true;
-    const bool brew_writer_active = s_brew_asset_active ||
-        s_brew_asset_file != nullptr;
-    xSemaphoreGive(s_brew_asset_mutex);
-    return brew_writer_active;
 }
 
-bool usb_ota_poc_storage_is_reserved() {
+bool usb_ota_poc_legacy_work_active() {
     portENTER_CRITICAL(&s_lock);
-    const bool reserved = s_usb_ota_poc_storage_active;
+    const bool active = usb_ota_poc_legacy_work_active_locked();
     portEXIT_CRITICAL(&s_lock);
-    return reserved;
+    return active;
 }
 
 bool usb_ota_poc_reserve_storage() {
-    if (!brew_asset_take()) return false;
-    const bool brew_writer_active = s_brew_asset_active ||
-        s_brew_asset_file != nullptr;
     portENTER_CRITICAL(&s_lock);
-    const uint8_t state = s_ota_upload.state;
-    const bool legacy_work_active = s_usb_ota_poc_storage_active ||
-        s_ota_restore_or_begin_pending || s_ota_batch_in_use ||
-        state == kOtaQueued || state == kOtaReceiving ||
-        state == kOtaVerifying || state == kOtaActivating ||
-        state == kOtaRebooting;
-    const bool reserve = !brew_writer_active && !legacy_work_active &&
+    const bool reserve = !usb_ota_poc_legacy_work_active_locked() &&
         s_ota_upload_file == nullptr;
     if (reserve) s_usb_ota_poc_storage_active = true;
     portEXIT_CRITICAL(&s_lock);
-    xSemaphoreGive(s_brew_asset_mutex);
     return reserve;
 }
 
@@ -431,8 +413,7 @@ void process_usb_ota_poc_provision(const OtaCommand &command,
     }
     UsbOtaPocFatReservation reservation;
     if (!reservation.acquire()) {
-        usb_ota_poc_finish_job(command.job_id,
-                               "legacy OTA or brew asset writer is active");
+        usb_ota_poc_finish_job(command.job_id, "OTA storage is busy");
         return;
     }
     const esp_partition_t *running = nullptr;

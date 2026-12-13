@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "brew_algorithm_abi.h"
+#include "brew_pid.h"
 #include "steam_temperature_pid.h"
 #include "temperature_learning.h"
 
@@ -15,13 +15,10 @@
 #define COFFEE_BREW_COMMAND_WAIT_MS 5000U
 
 typedef enum {
-    COFFEE_BREW_CMD_REPLACE = 1,
+    COFFEE_BREW_CMD_RESET = 1,
     COFFEE_BREW_CMD_CONFIGURE = 2,
     COFFEE_BREW_CMD_ARM = 3,
     COFFEE_BREW_CMD_DISARM = 4,
-    COFFEE_BREW_CMD_UNLOAD = 5,
-    COFFEE_BREW_CMD_UPDATE_BEGIN = 6,
-    COFFEE_BREW_CMD_UPDATE_END = 7,
     COFFEE_BREW_CMD_STEAM_CONFIGURE = 8,
     COFFEE_BREW_CMD_WEIGHT_STOP = 9,
     COFFEE_BREW_CMD_OUTPUT_STOP = 10,
@@ -31,16 +28,13 @@ typedef enum {
 typedef struct {
     uint32_t request_id;
     uint8_t kind;
-    uint8_t module_from_sd; /* explicit, per-command selection; never persisted */
-    uint8_t reserved[2];
     uint32_t epoch;
     uint32_t owner_id;
     uint8_t brew_enabled;
     uint8_t steam_enabled;
     uint8_t preheat_enabled;
-    uint8_t reserved2;
     char session_id[COFFEE_BREW_SESSION_BYTES];
-    coffee_brew_algorithm_config_t config;
+    coffee_brew_pid_config_t config;
     char stop_shot_id[COFFEE_SHOT_ID_BYTES];
     uint32_t stop_run_generation;
     uint32_t stop_lifecycle_epoch;
@@ -84,7 +78,6 @@ typedef struct {
     uint32_t machine_event_sequence;
     uint32_t machine_event_lost;
     uint32_t command_id;
-    uint32_t update_token;
     int32_t command_result;
     uint64_t last_step_us;
     uint64_t max_step_us;
@@ -94,14 +87,11 @@ typedef struct {
     uint64_t max_bridge_us;
     uint64_t average_interval_us;
     uint32_t sensor_age_ms;
-    uint8_t loaded;
-    uint8_t module_source; /* 0 absent, 1 image, 2 custom SD module */
+    uint8_t configured;
     uint8_t armed;
     uint8_t engaged;
     uint8_t phase;
-    uint8_t update_reserved;
     uint8_t management_busy;
-    uint8_t algorithm_abi_version;
     uint8_t brew_override_enabled;
     uint8_t steam_override_enabled;
     uint8_t preheat_override_enabled;
@@ -118,7 +108,6 @@ typedef struct {
     coffee_temperature_learning_runtime_status_t temperature_learning;
     uint32_t active_heater_gain_micro_c_s;
     uint32_t active_heater_delay_ms;
-    char identity[65];
     char reason[64];
     uint8_t active_model_source; /* 0 unavailable, 1 seed, 2 learned */
     uint8_t loading_active;
@@ -166,7 +155,7 @@ uint32_t coffee_brew_runtime_epoch(void);
 uint32_t coffee_brew_runtime_stack_min_free_bytes(void);
 
 /* Native UART authority bridge. The task never holds the UART lock while
- * entering plugin code. Claim/program/release use the existing settle fence;
+ * calculating PID demand. Claim/program/release use the existing settle fence;
  * renewal only extends expiry under the existing control lock. */
 bool coffee_uart_brew_session_valid(const char *session_id);
 bool coffee_uart_brew_session_renew(const char *session_id, uint32_t epoch);

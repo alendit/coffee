@@ -4,7 +4,6 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <dlfcn.h>
 
 typedef int BaseType_t;
 typedef uint32_t TickType_t;
@@ -38,7 +37,5 @@ void vTaskDelay(TickType_t ticks);
 SemaphoreHandle_t xSemaphoreCreateMutex(void);
 BaseType_t xSemaphoreTake(SemaphoreHandle_t mutex, TickType_t ticks);
 BaseType_t xSemaphoreGive(SemaphoreHandle_t mutex);
-int mbedtls_sha256(const unsigned char *input, size_t length,
-                   unsigned char output[32], int is224);
 
 #endif

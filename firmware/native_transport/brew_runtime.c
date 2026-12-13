@@ -1,10 +1,7 @@
 #include "coffee_text.h"
 #include "brew_runtime.h"
 
-#include "brew_elf_check.h"
 #include "brew_command_slot.h"
-#include "brew_module.h"
-#include "native_module_loader.h"
 #include "brew_safety.h"
 #include "data_plane.h"
 #include "machine_event_subscription.h"
@@ -25,7 +22,6 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
-#include "mbedtls/sha256.h"
 #endif
 
 #define BREW_TASK_STACK_BYTES 4096U
@@ -75,9 +71,8 @@ static coffee_brew_last_stop_t s_last_stop;
 static char s_arm_session[COFFEE_BREW_SESSION_BYTES];
 static coffee_brew_status_t s_status;
 static volatile uint32_t s_status_sequence;
-static coffee_brew_module_t s_module;
-static coffee_brew_loader_ops_t s_loader_ops;
-static coffee_brew_algorithm_config_t s_config;
+static coffee_brew_pid_state_t s_pid;
+static coffee_brew_pid_config_t s_config;
 static coffee_steam_pid_config_t s_steam_config = {
     140.0f, 0.2f, 0.07f, 12.0f
 };
@@ -98,7 +93,6 @@ static uint64_t s_preheat_power_epoch_us;
 static uint8_t s_preheat_power_epoch_seen;
 static uint8_t s_preheat_cold_sample_pending;
 static uint8_t s_preheat_cold_epoch_eligible;
-static uint8_t s_configured;
 static uint8_t s_armed;
 static uint8_t s_brew_enabled;
 static uint8_t s_steam_enabled;
@@ -108,7 +102,6 @@ static uint8_t s_button_intercept_claimed;
 static uint8_t s_output_claimed;
 static uint8_t s_path_on;
 static uint8_t s_cleaning_handoff_done;
-static uint8_t s_update_reserved;
 static uint8_t s_idle_ready;
 static uint8_t s_shot_active;
 static const char *s_pending_shot_stop_reason;
@@ -146,7 +139,7 @@ static uint64_t s_interval_total_us;
 static uint32_t s_interval_count;
 static uint32_t s_last_heater_on_us;
 static bool s_have_heater_program;
-static float s_last_plugin_pid_demand;
+static float s_last_pid_demand;
 /* Per-shot settings admitted by the settings/learning owner. Shot lifecycle
  * and stop execution remain in this runtime; there is no second controller. */
 static struct {
@@ -218,9 +211,6 @@ _Static_assert(sizeof(thermal_model_state_t) <= 6000U,
 static thermal_model_state_t s_thermal_model;
 static uint8_t s_bloom_active;
 static uint8_t s_started;
-static char s_candidate_identity[65];
-static coffee_native_module_input_t s_module_input;
-static bool s_candidate_from_sd;
 static uint64_t s_iteration_bridge_us;
 #ifdef COFFEE_BREW_RUNTIME_HOST_TEST
 static uint32_t s_thermal_projection_calculations;
@@ -269,8 +259,6 @@ static uint32_t s_host_slot_take_checks;
 #endif
 
 #include "brew_runtime_thermal_model.inc.h"
-
-#include "brew_runtime_module_loader.inc.h"
 
 typedef struct {
     const char *reason;

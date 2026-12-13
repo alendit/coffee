@@ -8,7 +8,7 @@ pump when the thermal estimate calls for it. One loading phase belongs to the
 brew request; preinfusion, bloom and pump changes never restart it.
 
 Use the existing native command executor, recipe/preinfusion/flow owners,
-temperature plugin and shot recorder/SQLite storage worker. Do not add a
+temperature PID and shot recorder/SQLite storage worker. Do not add a
 workspace area, database, worker task, generic scheduler or diagnostic service.
 Do not change recipes' output targets, normal-brew timing meaning, flow control,
 steam behavior, cleaning behavior or recipe-edit availability beyond integration

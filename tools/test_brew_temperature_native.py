@@ -20,9 +20,8 @@ class StopAtWake:
 
 class Driver:
     def __init__(self):
-        self.status = {"loaded": True, "armed": False, "active": False,
-            "phase": "disarmed", "reason": "loaded_disarmed",
-            "identity": "a" * 64, "algorithm_abi_version": 2,
+        self.status = {"configured": True, "armed": False, "active": False,
+            "phase": "disarmed", "reason": "configured_disarmed",
             "command_id": 0, "command_result": 0, "steps": 0,
             "last_step_us": 30, "max_step_us": 40,
             "last_cycle_us": 9000, "max_cycle_us": 12000,
@@ -35,7 +34,7 @@ class Driver:
             "steam_target_temperature_c": 140.0, "steam_pid_demand": 0.0,
             "preheat_override_enabled": False,
             "preheat_target_temperature_c": 0.0, "preheat_pid_demand": 0.0,
-            "update_reserved": False, "management_busy": False,
+            "management_busy": False,
             "temperature_learning": {
                 "loaded": True, "pending": False,
                 "reset_pending": False, "reset_epoch": 1,
@@ -86,16 +85,9 @@ class Driver:
     def brew_status(self):
         return dict(self.status)
 
-    def brew_replace(self, config, timeout, from_sd=False):
-        self.calls.append(("replace", config, timeout, from_sd))
-        self.status.update(loaded=True, armed=False, active=False,
-                           phase="disarmed", reason="loaded_disarmed",
-                           command_result=0, algorithm_source="sd" if from_sd else "image")
-        return dict(self.status)
-
-    def brew_configure(self, config, timeout, schedule=None):
-        self.calls.append(("configure", config, timeout, schedule))
-        self.status["command_result"] = 0
+    def brew_configure(self, config, timeout):
+        self.calls.append(("configure", config, timeout))
+        self.status.update(command_result=0, configured=True)
         return dict(self.status)
 
     def brew_steam_configure(self, config, brew_enabled, steam_enabled, timeout):
@@ -132,37 +124,6 @@ class Driver:
         self.status.update(armed=False, active=False, phase="disarmed",
                            reason="disarmed", command_result=0)
         return dict(self.status)
-
-    def brew_unload(self, timeout):
-        self.calls.append(("unload", timeout))
-        self.status.update(loaded=False, armed=False, active=False,
-                           phase="stock", reason="unloaded", command_result=0)
-        return dict(self.status)
-
-    def brew_update_begin(self, timeout):
-        self.status.update(loaded=False, armed=False, update_reserved=True,
-                           command_id=44, update_token=44, command_result=0)
-        return dict(self.status)
-
-    def brew_update_end(self, token):
-        self.status.update(update_reserved=False, update_token=0,
-                           command_result=0)
-        return dict(self.status)
-
-    def brew_asset_prepare(self):
-        return {"state": "present"}
-
-    def brew_asset_begin(self, *args):
-        return True
-
-    def brew_asset_write(self, token, offset, chunk):
-        return offset + len(chunk)
-
-    def brew_asset_commit(self, token):
-        return True
-
-    def brew_asset_abort(self, token):
-        return True
 
 
 class Transport:
@@ -235,15 +196,15 @@ class NativeBrewFacadeTests(unittest.TestCase):
             self.control, self.transport, storage=Storage(),
             runtime_id=self.transport.runtime_id, start_worker=False,
             native_required=True)
-        self.service._native_asset_ready = True
+        self.service._native_configured = True
 
     def test_custom_errors_keep_portable_message_and_code(self):
         error = brew_temperature.BrewTemperatureError(
-            "algorithm_load_failed", "module open failed")
-        self.assertEqual(error.code, "algorithm_load_failed")
-        self.assertEqual(error.message, "module open failed")
-        self.assertEqual(error.args, ("module open failed",))
-        self.assertEqual(str(error), "module open failed")
+            "algorithm_configure_failed", "invalid PID settings")
+        self.assertEqual(error.code, "algorithm_configure_failed")
+        self.assertEqual(error.message, "invalid PID settings")
+        self.assertEqual(error.args, ("invalid PID settings",))
+        self.assertEqual(str(error), "invalid PID settings")
 
         storage_error = brew_temperature.BrewTemperatureStorageError(
             "storage_uncertain", "save outcome is unknown", True)
@@ -251,16 +212,16 @@ class NativeBrewFacadeTests(unittest.TestCase):
         self.assertEqual(storage_error.args, ("save outcome is unknown",))
         self.assertTrue(storage_error.uncertain)
 
-    def test_native_status_keeps_specific_python_load_error(self):
-        self.driver.status.update(loaded=False, phase="stock",
-                                  reason="module_open_failed")
-        self.service._native_error = "algorithm_update_failed"
-        self.service._native_error_detail = "module preflight rejected the asset"
+    def test_native_status_keeps_specific_python_configuration_error(self):
+        self.driver.status.update(configured=False, phase="stock",
+                                  reason="awaiting_configuration")
+        self.service._native_error = "algorithm_configure_failed"
+        self.service._native_error_detail = "invalid PID settings"
         status = self.service.status()
-        self.assertEqual(status["reason"], "algorithm_update_failed")
-        self.assertEqual(status["algorithm_error"], "algorithm_update_failed")
+        self.assertEqual(status["reason"], "algorithm_configure_failed")
+        self.assertEqual(status["algorithm_error"], "algorithm_configure_failed")
         self.assertEqual(status["algorithm_error_detail"],
-                         "module preflight rejected the asset")
+                         "invalid PID settings")
 
     def test_start_arms_path_owner_with_temperature_preference_off(self):
         self.service._available = True
@@ -290,19 +251,18 @@ class NativeBrewFacadeTests(unittest.TestCase):
 
     def test_startup_seed_retries_native_task_readiness_with_visible_detail(self):
         driver = Driver()
-        driver.status.update(loaded=False, phase="stock",
-                             reason="stock_module_not_loaded")
-        driver.brew_asset_prepare = lambda: {"state": "present"}
-        replace = driver.brew_replace
+        driver.status.update(configured=False, phase="stock",
+                             reason="awaiting_configuration")
+        configure = driver.brew_configure
         attempts = []
 
-        def delayed_replace(config, timeout, from_sd=False):
-            attempts.append((config, timeout, from_sd))
+        def delayed_configure(config, timeout):
+            attempts.append((config, timeout))
             if len(attempts) == 1:
                 raise RuntimeError("native brew task is unavailable")
-            return replace(config, timeout, from_sd)
+            return configure(config, timeout)
 
-        driver.brew_replace = delayed_replace
+        driver.brew_configure = delayed_configure
         transport = Transport(driver)
         control = coffee_control.ControlService(transport, registry=object())
         now_ms = [0]
@@ -315,8 +275,6 @@ class NativeBrewFacadeTests(unittest.TestCase):
             with self.assertRaises(StopIteration):
                 service._storage_worker()
         self.assertEqual(len(attempts), 1)
-        self.assertFalse(service._native_attempted)
-        self.assertTrue(service._native_retryable)
         self.assertFalse(service.storage_worker_state.waiting,
                          "transient native readiness keeps the deadline poll active")
         self.assertEqual(service._native_retry_at_ms, 1000)
@@ -334,27 +292,23 @@ class NativeBrewFacadeTests(unittest.TestCase):
         with self.assertRaises(StopIteration):
             service._storage_worker()
         self.assertTrue(service.storage_worker_state.waiting,
-                        "a loaded module parks the settings worker")
+                        "successful configuration parks the settings worker")
         self.assertEqual(len(attempts), 2)
-        self.assertTrue(service._native_asset_ready)
-        self.assertTrue(service._native_attempted)
-        self.assertFalse(service._native_retryable)
+        self.assertTrue(service._native_configured)
         self.assertIsNone(service._native_error)
         self.assertIsNone(service._native_error_detail)
 
     def test_startup_seed_does_not_retry_an_uncertain_native_timeout(self):
         driver = Driver()
-        driver.status.update(loaded=False, phase="stock",
-                             reason="stock_module_not_loaded")
-        driver.brew_asset_prepare = lambda: {"state": "present"}
+        driver.status.update(configured=False, phase="stock",
+                             reason="awaiting_configuration")
         attempts = []
 
-        def timed_out_replace(_config, _timeout, _from_sd=False,
-                              _schedule=None):
+        def timed_out_configure(_config, _timeout):
             attempts.append(True)
             raise RuntimeError("native brew management timed out")
 
-        driver.brew_replace = timed_out_replace
+        driver.brew_configure = timed_out_configure
         transport = Transport(driver)
         control = coffee_control.ControlService(transport, registry=object())
         now_ms = [0]
@@ -366,8 +320,6 @@ class NativeBrewFacadeTests(unittest.TestCase):
         with self.assertRaises(StopIteration):
             service._storage_worker()
         self.assertEqual(len(attempts), 1)
-        self.assertTrue(service._native_attempted)
-        self.assertFalse(service._native_retryable)
         self.assertTrue(service.storage_worker_state.waiting,
                         "a terminal startup error parks until a new settings job")
         self.assertEqual(service._native_error_detail,
@@ -379,55 +331,21 @@ class NativeBrewFacadeTests(unittest.TestCase):
         self.assertEqual(len(attempts), 1)
         self.assertTrue(service.storage_worker_state.waiting)
 
-    def test_startup_loads_image_without_inspecting_sd(self):
-        driver = Driver()
-        driver.brew_asset_prepare = mock.Mock(side_effect=OSError("broken SD card"))
-        transport = Transport(driver)
-        control = coffee_control.ControlService(transport, registry=object())
-        service = brew_temperature.BrewTemperatureService(
-            control, transport, storage=Storage(), start_worker=False,
-            native_required=True)
-        with mock.patch.object(service, "_native_transfer_module") as transfer:
-            self.assertTrue(service._ensure_native_algorithm())
-        transfer.assert_not_called()
-        driver.brew_asset_prepare.assert_not_called()
-        self.assertTrue(any(call[0] == "replace" for call in driver.calls))
-        self.assertEqual(driver.status["algorithm_source"], "image")
+    def test_partial_configuration_does_not_mark_native_control_ready(self):
+        self.driver.brew_preheat_configure = lambda *_: dict(
+            self.driver.status, command_result=1, reason="invalid_preheat")
+        self.assertFalse(self.service._configure_native_control())
+        status = self.service.status()
+        self.assertFalse(status["configured"])
+        self.assertEqual(status["algorithm_error"], "preheat_configure_failed")
+        self.assertEqual(status["algorithm_error_detail"], "invalid_preheat")
 
-    def test_failed_image_load_is_a_visible_terminal_error(self):
-        self.driver.brew_replace = lambda config, timeout, _from_sd=False, \
-            _schedule=None: dict(
-            self.driver.status, loaded=False, command_result=1,
-            phase="stock", reason="module_open_failed")
-        self.assertFalse(self.service._ensure_native_algorithm())
-        self.assertTrue(self.service._native_attempted)
-        self.assertFalse(self.service._native_retryable)
-        self.assertEqual(self.service._native_error, "module_open_failed")
-
-    def test_explicit_sd_load_is_temporary_and_normal_reload_selects_image(self):
-        custom = self.service.replace_algorithm(source="sd")
-        self.assertEqual(custom["algorithm_source"], "sd")
-        self.assertFalse(custom["enabled"])
-        self.assertFalse(custom["armed"])
-        normal = self.service.replace_algorithm()
-        self.assertEqual(normal["algorithm_source"], "image")
-        self.service.replace_algorithm(source="sd")
-        self.assertTrue(self.service._ensure_native_algorithm())
-        self.assertEqual(self.driver.status["algorithm_source"], "image")
-
-    def test_module_bytes_are_staged_and_explicitly_loaded_from_sd(self):
-        with mock.patch.object(self.service, "_native_transfer_module") as transfer:
-            status = self.service.replace_algorithm(b"custom bytes")
-        transfer.assert_called_once_with(b"custom bytes", 5000)
-        self.assertEqual(status["algorithm_source"], "sd")
-
-    def test_missing_custom_module_does_not_issue_a_replacement(self):
-        self.driver.brew_asset_prepare = lambda: {"state": "missing"}
-        before = list(self.driver.calls)
-        with self.assertRaises(brew_temperature.BrewTemperatureError) as caught:
-            self.service.replace_algorithm(source="sd")
-        self.assertEqual(caught.exception.code, "algorithm_sd_unavailable")
-        self.assertEqual(self.driver.calls, before)
+    def test_live_configuration_preserves_the_native_session(self):
+        self.service.arm_algorithm()
+        hold = self.control.manual_control._native_brew_hold_snapshot()
+        self.assertIsNotNone(hold)
+        self.assertTrue(self.service.configure_algorithm()["armed"])
+        self.assertEqual(self.control.manual_control._native_brew_hold_snapshot(), hold)
 
     def test_public_enable_status_and_disarm_use_native_owner(self):
         initial = self.service.status()
@@ -437,8 +355,7 @@ class NativeBrewFacadeTests(unittest.TestCase):
         self.assertTrue(status["enabled"])
         self.assertTrue(status["armed"])
         self.assertFalse(status["active"])
-        self.assertEqual(status["algorithm_abi_version"], 2)
-        self.assertEqual(status["algorithm_identity"], "a" * 64)
+        self.assertTrue(status["configured"])
         self.assertAlmostEqual(status["heater_demand"], 0.3)
         self.assertEqual(status["native_last_cycle_us"], 9000)
         self.assertEqual(status["native_max_cycle_us"], 12000)
@@ -455,7 +372,7 @@ class NativeBrewFacadeTests(unittest.TestCase):
         self.assertFalse(any(item[0] == "disarm"
                              for item in self.driver.calls))
 
-    def test_saved_settings_configure_loaded_native_module(self):
+    def test_saved_settings_configure_native_control(self):
         receipt = self.service.request_update({"kp": 0.4}, 1, "request-1",
             runtime_id=self.transport.runtime_id)
         self.assertEqual(receipt["state"], "queued")
@@ -467,35 +384,23 @@ class NativeBrewFacadeTests(unittest.TestCase):
                          ["configure", "steam_configure",
                           "preheat_configure"])
 
-    def test_abi3_config_contains_only_target_pid_offset_and_flow(self):
+    def test_brew_config_contains_only_target_pid_offset_and_flow(self):
         self.service.configure_algorithm()
         configure = next(call for call in self.driver.calls
                          if call[0] == "configure")
-        self.assertEqual(len(configure[1]), struct.calcsize("<II6f"))
-        abi_config = struct.unpack("<II6f", configure[1])
-        self.assertEqual(abi_config[0], 3)
-        self.assertEqual(abi_config[1], struct.calcsize("<II6f"))
-        for actual, expected in zip(abi_config[2:],
+        self.assertEqual(len(configure[1]), struct.calcsize("<6f"))
+        values = struct.unpack("<6f", configure[1])
+        for actual, expected in zip(values,
                                     (94.0, 0.2, 0.07, 12.0, 10.0, 2.0)):
             self.assertAlmostEqual(actual, expected, places=6)
-
-        self.driver.brew_asset_prepare = lambda: {"state": "present"}
-        self.service.replace_algorithm(source="sd")
-        replace = [call for call in self.driver.calls
-                   if call[0] == "replace"][-1]
-        self.assertEqual(replace[3], True,
-                         "the SD selection slot keeps its original position")
-        self.assertEqual(len(replace), 4)
 
     def test_steam_settings_are_raw_and_path_owner_survives_disabled_overrides(self):
         config = brew_temperature.BrewTemperatureService._native_steam_config_bytes(
             self.service.status()["settings"])
-        values = struct.unpack("<II6f", config)
-        self.assertEqual(values[0], 3)
-        self.assertEqual(values[1], struct.calcsize("<II6f"))
-        self.assertAlmostEqual(values[2], 140.0)
-        self.assertEqual(values[6], 0.0, "steam PID never adds brew E")
-        self.assertEqual(values[7], 2.0, "configured pump flow is retained")
+        values = struct.unpack("<6f", config)
+        self.assertAlmostEqual(values[0], 140.0)
+        self.assertEqual(values[4], 0.0, "steam PID never adds brew E")
+        self.assertEqual(values[5], 2.0, "configured pump flow is retained")
         enabled = self.service.set_steam_enabled(True)
         self.assertFalse(enabled["enabled"])
         self.assertTrue(enabled["steam_enabled"])
@@ -511,9 +416,8 @@ class NativeBrewFacadeTests(unittest.TestCase):
         config = brew_temperature.BrewTemperatureService._native_preheat_config_bytes(
             dict(self.service.status()["settings"], preheat_kp=0.31,
                  preheat_ki=0.04, preheat_kd=6.5))
-        values = struct.unpack("<II6f", config)
-        self.assertEqual(values[:2], (3, struct.calcsize("<II6f")))
-        for actual, expected in zip(values[2:],
+        values = struct.unpack("<6f", config)
+        for actual, expected in zip(values,
                                     (0.0, 0.31, 0.04, 6.5, 0.0, 2.0)):
             self.assertAlmostEqual(actual, expected, places=6)
 
@@ -530,8 +434,8 @@ class NativeBrewFacadeTests(unittest.TestCase):
         self.assertTrue(self.service.storage.preheat_enabled)
         preheat_call = [call for call in self.driver.calls
                         if call[0] == "preheat_configure"][-1]
-        for actual, expected in zip(struct.unpack("<II6f",
-                preheat_call[1])[2:], (0.0, 0.31, 0.04, 6.5, 0.0, 2.0)):
+        for actual, expected in zip(struct.unpack("<6f",
+                preheat_call[1]), (0.0, 0.31, 0.04, 6.5, 0.0, 2.0)):
             self.assertAlmostEqual(actual, expected, places=6)
 
     def test_explicit_steam_enable_rearms_after_native_session_revocation(self):
@@ -570,9 +474,9 @@ class NativeBrewFacadeTests(unittest.TestCase):
         steam_configs = [call for call in self.driver.calls
                          if call[0] == "steam_configure"]
         self.assertTrue(steam_configs)
-        values = struct.unpack("<II6f", steam_configs[-1][1])
-        self.assertAlmostEqual(values[2], 141.5)
-        self.assertEqual(values[6], 0.0)
+        values = struct.unpack("<6f", steam_configs[-1][1])
+        self.assertAlmostEqual(values[0], 141.5)
+        self.assertEqual(values[4], 0.0)
 
     def test_session_hold_blocks_automatic_close_until_settled(self):
         session = self.control.manual_control._native_brew_session_for_arm(0x42525701)
@@ -649,12 +553,12 @@ class NativeBrewFacadeTests(unittest.TestCase):
         self.driver.status["last_stop"] = stop
         self.assertEqual(self.service.current()["last_stop"], stop,
             "GET /v1/config's existing current projection exposes the native last-stop record")
-        self.driver.status = {"loaded": False, "armed": False,
+        self.driver.status = {"configured": False, "armed": False,
             "command_id": 0, "reason": "status_snapshot_busy",
             "last_stop": stop}
         status = self.service.status()
         self.assertTrue(status["armed"])
-        self.assertTrue(self.service._native_asset_ready)
+        self.assertTrue(self.service._native_configured)
         self.assertEqual(status["last_revocation"], record)
         self.assertEqual(status["last_stop"], stop,
             "a busy current-status read does not erase the native last-stop record")
@@ -667,8 +571,8 @@ class NativeBrewFacadeTests(unittest.TestCase):
         self.control.manual_control._native_brew_session_for_arm(0x42525701)
         self.service._native_pending_command_before_id = 8
         self.driver.status.update(command_id=9, command_result=0,
-            armed=False, active=False, update_reserved=False,
-            phase="disarmed", reason="loaded_disarmed")
+            armed=False, active=False,
+            phase="disarmed", reason="configured_disarmed")
         status = self.service.status()
         self.assertFalse(status["armed"])
         self.assertIsNone(self.control.manual_control._native_brew_hold_snapshot())

@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 from tools.stage_sqlite import stage
-from tools.native_source import read_native_source
+from tools.native_source import extract_function, read_native_source
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -5983,9 +5983,8 @@ int main() {
         temperature_reset_api = extract(source,
             'extern "C" uint32_t coffee_data_plane_temperature_learning_reset(',
             'extern "C" bool coffee_data_plane_temperature_learning_status(')
-        temperature_getter = extract(source,
-            'extern "C" bool coffee_data_plane_temperature_learning_status(',
-            '\nnamespace {')
+        temperature_getter = extract_function(source,
+            'extern "C" bool coffee_data_plane_temperature_learning_status(')
         harness = r'''
 #include "data_plane.h"
 #include "shot_store.h"

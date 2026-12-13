@@ -46,6 +46,13 @@ static uint8_t thermal_close_reason_for_stop(const char *reason) {
     return COFFEE_SHOT_THERMAL_CLOSE_OWNER_REVOKED;
 }
 
+static void reset_brew_demand(void) {
+    coffee_brew_pid_reset(&s_pid);
+    s_last_pid_demand = 0.0f;
+    const coffee_brew_pid_output_t zero = {0};
+    update_demand(&zero);
+}
+
 static void release_heater_output_only(const char *reason) {
     preheat_warmup_consume();
     if (s_claimed) {
@@ -57,11 +64,7 @@ static void release_heater_output_only(const char *reason) {
     s_last_control_sample_rx_us = 0;
     s_last_heater_on_us = 0;
     s_have_heater_program = false;
-    s_last_plugin_pid_demand = 0.0f;
-    if (s_module.reset != NULL && s_module.state != NULL)
-        s_module.reset(s_module.state);
-    coffee_brew_algorithm_output_t zero = {0};
-    update_demand(&zero);
+    reset_brew_demand();
     coffee_steam_pid_reset(&s_steam_pid);
     coffee_steam_pid_reset(&s_preheat_pid);
     status_write_begin();
@@ -153,14 +156,9 @@ static void release_output(const char *reason, brew_phase_t phase) {
     s_last_control_sample_rx_us = 0;
     s_last_heater_on_us = 0;
     s_have_heater_program = false;
-    s_last_plugin_pid_demand = 0.0f;
-    if (s_module.reset != NULL && s_module.state != NULL) {
-        s_module.reset(s_module.state);
-    }
+    reset_brew_demand();
     coffee_steam_pid_reset(&s_steam_pid);
     coffee_steam_pid_reset(&s_preheat_pid);
-    coffee_brew_algorithm_output_t zero = {0};
-    update_demand(&zero);
     status_write_begin();
     s_status.engaged = 0;
     s_status.armed = s_armed;
@@ -183,11 +181,10 @@ static bool request_shot_stop(const char *reason, brew_phase_t phase) {
     return true;
 }
 
-static void stop_runtime(const char *reason, brew_phase_t phase, bool unload) {
+static void stop_runtime(const char *reason, brew_phase_t phase) {
     portENTER_CRITICAL(&s_identity_mux);
     s_armed = 0;
     portEXIT_CRITICAL(&s_identity_mux);
-    s_configured = unload ? 0U : s_configured;
     release_output(reason, phase);
     if (s_button_intercept_claimed) {
         uint64_t bridge_start_us = (uint64_t)esp_timer_get_time();
@@ -198,15 +195,6 @@ static void stop_runtime(const char *reason, brew_phase_t phase, bool unload) {
         s_last_button_renew_us = 0;
         publish_path_output(false);
     }
-    if (unload) {
-        (void)coffee_brew_module_unload(&s_module);
-            status_write_begin();
-        s_status.loaded = 0;
-        s_status.module_source = 0;
-        s_status.identity[0] = '\0';
-        s_status.algorithm_abi_version = 0;
-        status_write_end();
-        }
     portENTER_CRITICAL(&s_identity_mux);
     s_arm_session[0] = '\0';
     portEXIT_CRITICAL(&s_identity_mux);
@@ -216,7 +204,7 @@ static void heater_output_failed(const char *reason, uint32_t epoch) {
     if (!coffee_brew_epoch_current(epoch,
             __atomic_load_n(&s_epoch, __ATOMIC_ACQUIRE)) ||
         !coffee_uart_brew_session_valid(s_arm_session)) {
-        stop_runtime("session_revoked", BREW_PHASE_DISARMED, false);
+        stop_runtime("session_revoked", BREW_PHASE_DISARMED);
     } else {
         release_heater_output_only(reason);
     }
@@ -242,69 +230,22 @@ static int weight_stop(const char *shot_id, uint32_t run, uint32_t lifecycle) {
 }
 
 static int execute_command(const coffee_brew_command_t *command) {
-    if (!coffee_brew_update_command_allowed(s_update_reserved != 0,
-            command->kind, COFFEE_BREW_CMD_UPDATE_END))
-        return -7;
-    if (command->kind == COFFEE_BREW_CMD_REPLACE) {
-        stop_runtime("replacing", BREW_PHASE_DISARMED, true);
-        if (!coffee_brew_module_replace(&s_module,
-                command->module_from_sd ?
-                    COFFEE_NATIVE_MODULE_SD_ROOT "/brew/algorithm.so" :
-                    "controller/brew/algorithm.so",
-                s_candidate_identity, &command->config)) {
-            status_write_begin();
-            s_status.loaded = 0;
-            coffee_text_copy(s_status.reason, sizeof(s_status.reason),
-                s_module.error[0] != '\0' ? s_module.error : "module_load_failed");
-            s_status.phase = BREW_PHASE_ERROR;
-            status_write_end();
-            return -1;
-        }
-        s_config = command->config;
-            s_configured = 1;
-        /* Preserve the old host/runtime contract until the Python settings
-         * owner immediately publishes its explicit mode preferences. */
-        s_brew_enabled = 1;
-        s_steam_enabled = 0;
-        s_preheat_enabled = 0;
-        coffee_steam_pid_reset(&s_steam_pid);
-        coffee_steam_pid_reset(&s_preheat_pid);
-            status_write_begin();
-        s_status.loaded = 1;
-        s_status.module_source = s_candidate_from_sd ? 2 : 1;
-        s_status.algorithm_abi_version = COFFEE_BREW_ALGORITHM_ABI_VERSION;
-        coffee_text_copy(s_status.identity, sizeof(s_status.identity),
-            s_module.identity);
-        s_status.armed = 0;
-        s_status.engaged = 0;
-        s_status.brew_override_enabled = 1;
-        s_status.steam_override_enabled = 0;
-        s_status.preheat_override_enabled = 0;
-        s_status.control_mode = 0;
-        s_status.steam_target_temperature_c = s_steam_config.target_c;
-        s_status.steam_pid_demand = 0.0f;
-        s_status.preheat_target_temperature_c = 0.0f;
-        s_status.preheat_pid_demand = 0.0f;
-        s_status.phase = BREW_PHASE_DISARMED;
-        coffee_text_copy(s_status.reason, sizeof(s_status.reason), "loaded_disarmed");
-        status_write_end();
-        publish_path_output(false);
-        return 0;
-    }
     if (command->kind == COFFEE_BREW_CMD_CONFIGURE) {
-        if (!coffee_brew_module_loaded(&s_module)) return -2;
-        if (s_module.configure(s_module.state, &command->config) != 0) {
-            return -3;
-        }
         s_config = command->config;
-        s_configured = 1;
-        s_last_plugin_pid_demand = 0.0f;
-            coffee_brew_algorithm_output_t zero = {0};
-        update_demand(&zero);
+        reset_brew_demand();
+        if (!s_status.configured) {
+            s_brew_enabled = 1;
+            status_write_begin();
+            s_status.configured = 1;
+            s_status.brew_override_enabled = 1;
+            s_status.phase = BREW_PHASE_DISARMED;
+            coffee_text_copy(s_status.reason, sizeof(s_status.reason), "configured_disarmed");
+            status_write_end();
+        }
         return 0;
     }
     if (command->kind == COFFEE_BREW_CMD_STEAM_CONFIGURE) {
-        if (!coffee_brew_module_loaded(&s_module) || !s_configured) return -2;
+        if (!s_status.configured) return -2;
         coffee_steam_pid_config_t candidate = {
             command->config.target_temperature_c,
             command->config.kp, command->config.ki, command->config.kd
@@ -335,7 +276,7 @@ static int execute_command(const coffee_brew_command_t *command) {
         return 0;
     }
     if (command->kind == COFFEE_BREW_CMD_PREHEAT_CONFIGURE) {
-        if (!coffee_brew_module_loaded(&s_module) || !s_configured) return -2;
+        if (!s_status.configured) return -2;
         coffee_steam_pid_config_t candidate = {
             0.0f, command->config.kp, command->config.ki, command->config.kd
         };
@@ -415,7 +356,7 @@ static int execute_command(const coffee_brew_command_t *command) {
                            command->stop_lifecycle_epoch);
     }
     if (command->kind == COFFEE_BREW_CMD_ARM) {
-        if (!coffee_brew_module_loaded(&s_module) || !s_configured) return -2;
+        if (!s_status.configured) return -2;
         if (command->owner_id != COFFEE_BREW_OWNER_ID) return -6;
         if (!coffee_brew_epoch_current(command->epoch,
                 __atomic_load_n(&s_epoch, __ATOMIC_ACQUIRE)))
@@ -469,31 +410,18 @@ static int execute_command(const coffee_brew_command_t *command) {
         return 0;
     }
     if (command->kind == COFFEE_BREW_CMD_DISARM) {
-        stop_runtime("disarmed", BREW_PHASE_DISARMED, false);
+        stop_runtime("disarmed", BREW_PHASE_DISARMED);
         return 0;
     }
-    if (command->kind == COFFEE_BREW_CMD_UNLOAD) {
-        stop_runtime("unloaded", BREW_PHASE_STOCK, true);
-        return 0;
-    }
-    if (command->kind == COFFEE_BREW_CMD_UPDATE_BEGIN) {
-        if (s_update_reserved) return -7;
-        stop_runtime("update_reserved", BREW_PHASE_DISARMED, true);
-        s_update_reserved = 1;
+    if (command->kind == COFFEE_BREW_CMD_RESET) {
+        stop_runtime("awaiting_configuration", BREW_PHASE_STOCK);
+        s_brew_enabled = s_steam_enabled = s_preheat_enabled = 0;
+        s_config = (coffee_brew_pid_config_t){0};
         status_write_begin();
-        s_status.update_reserved = 1;
-        s_status.update_token = command->request_id;
-        status_write_end();
-        return 0;
-    }
-    if (command->kind == COFFEE_BREW_CMD_UPDATE_END) {
-        if (!s_update_reserved || s_status.update_token == 0 ||
-            coffee_data_plane_brew_asset_writer_state(
-                s_status.update_token) != 0) return -8;
-        s_update_reserved = 0;
-        status_write_begin();
-        s_status.update_reserved = 0;
-        s_status.update_token = 0;
+        s_status.configured = 0;
+        s_status.brew_override_enabled = 0;
+        s_status.steam_override_enabled = 0;
+        s_status.preheat_override_enabled = 0;
         status_write_end();
         return 0;
     }
@@ -518,7 +446,7 @@ static bool maintain_armed_session(void) {
     uint32_t epoch = s_arm_epoch;
     if (!coffee_brew_epoch_current(epoch,
             __atomic_load_n(&s_epoch, __ATOMIC_ACQUIRE))) {
-        stop_runtime("session_revoked", BREW_PHASE_DISARMED, false);
+        stop_runtime("session_revoked", BREW_PHASE_DISARMED);
         return false;
     }
     uint64_t now_us = (uint64_t)esp_timer_get_time();
@@ -531,12 +459,12 @@ static bool maintain_armed_session(void) {
             const char *reason = coffee_brew_epoch_current(epoch,
                 __atomic_load_n(&s_epoch, __ATOMIC_ACQUIRE)) ?
                 "session_expired" : "session_revoked";
-            stop_runtime(reason, BREW_PHASE_DISARMED, false);
+            stop_runtime(reason, BREW_PHASE_DISARMED);
             return false;
         }
         if (!coffee_brew_epoch_current(epoch,
                 __atomic_load_n(&s_epoch, __ATOMIC_ACQUIRE))) {
-            stop_runtime("session_revoked", BREW_PHASE_DISARMED, false);
+            stop_runtime("session_revoked", BREW_PHASE_DISARMED);
             return false;
         }
         s_last_session_renew_us = now_us;
@@ -547,8 +475,7 @@ static bool maintain_armed_session(void) {
         bool renewed = coffee_uart_brew_button_renew(s_arm_session, epoch);
         record_bridge_call(bridge_start_us);
         if (!renewed) {
-            stop_runtime("brew_button_lease_renew_failed", BREW_PHASE_BLOCKED,
-                         false);
+            stop_runtime("brew_button_lease_renew_failed", BREW_PHASE_BLOCKED);
             return false;
         }
         s_last_button_renew_us = now_us;
@@ -559,8 +486,7 @@ static bool maintain_armed_session(void) {
         bool renewed = coffee_uart_brew_output_renew(s_arm_session, epoch);
         record_bridge_call(bridge_start_us);
         if (!renewed) {
-            stop_runtime("brew_output_lease_renew_failed", BREW_PHASE_BLOCKED,
-                         false);
+            stop_runtime("brew_output_lease_renew_failed", BREW_PHASE_BLOCKED);
             return false;
         }
         s_last_output_renew_us = now_us;

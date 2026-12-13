@@ -11,11 +11,8 @@ The normal deployment command builds only when firmware, browser, or build-tool
 sources changed, then uploads, waits for the controller to install and confirm GOOD,
 and verifies the running version and post-boot owner health. It reads the machine
 plug through `hass-cli` before uploading, again before upload completion starts installation, and after the
-attempt. Native modules load directly from embedded
-image assets on every boot. Custom files under `/sd/modules` require an explicit
-hotload that lasts until reboot; reflash restores the image module. No separate
-module installation or image-to-SD copy
-is needed. Settings, recipes, recordings and OTA recovery slots are preserved:
+attempt. The brew PID is part of the application image and rolls back with it.
+Updates preserve settings, recipes, recordings and OTA recovery slots.
 
 ```sh
 python3 tools/deploy_firmware.py --machine-off

@@ -32,7 +32,7 @@ PYTHONPATH="$project" "$python_executable" -c \
 # Check staged include closure, settings admission and SQLite history queries
 # before spending a build stamp or invoking the target toolchain.
 (cd "$project" && "$python_executable" -m unittest \
-    tools.test_brew_native.NativeBrewTests.test_plugin_staging_keeps_project_sources_out_of_repo \
+    tools.test_brew_native.NativeBrewTests.test_linked_pid_with_serialized_settings \
     tools.test_pump_strength.PumpStrengthTests.test_flow_settings_admission_is_available_to_c_binding \
     tools.test_shot_store.ShotStoreTests.test_real_sqlite_store_vfs_and_recovery)
 mkdir -p "$workspace/bin"
@@ -49,6 +49,10 @@ if [ "$reuse" = 1 ]; then
     git -C "$IDF_PATH" apply --reverse --check "$project/firmware/native_transport/coffee-panic-callers.patch"
     git -C "$workspace/uiflow" apply --reverse --unidiff-zero --check "$project/firmware/native_transport/uiflow-ota-main.patch"
     git -C "$workspace/uiflow" apply --reverse --check "$project/firmware/native_transport/uiflow-config-filesystem.patch"
+    git -C "$workspace/uiflow" apply --reverse --check "$project/firmware/native_transport/uiflow-native-ble.patch" || {
+        echo "The CoreS3 board configuration has changed. Build in a fresh workspace without --reuse." >&2
+        exit 2
+    }
     source "$IDF_PATH/export.sh"
     export ADF_PATH="$workspace/uiflow/esp-adf"
     cd "$workspace/uiflow/m5stack"
@@ -309,9 +313,9 @@ for patch_path in \
         git -C "$workspace/uiflow" apply "$patch_path"
     fi
 done
-uiflow_brew_patch="$project/firmware/native_transport/uiflow-native-brew.patch"
-git -C "$workspace/uiflow" apply --check "$uiflow_brew_patch"
-git -C "$workspace/uiflow" apply "$uiflow_brew_patch"
+uiflow_ble_patch="$project/firmware/native_transport/uiflow-native-ble.patch"
+git -C "$workspace/uiflow" apply --check "$uiflow_ble_patch"
+git -C "$workspace/uiflow" apply "$uiflow_ble_patch"
 uiflow_qr_psram_patch="$project/firmware/native_transport/uiflow-image-qr-psram.patch"
 git -C "$workspace/uiflow" apply --unidiff-zero --check "$uiflow_qr_psram_patch"
 git -C "$workspace/uiflow" apply --unidiff-zero "$uiflow_qr_psram_patch"
@@ -336,11 +340,6 @@ if ! grep -Fq 'if (!fmt2jpg(' "$uiflow_jpg_source" || \
     echo "JPEG scratch allocation failures are not propagated to Python" >&2
     exit 2
 fi
-micropython_elf_loader_patch="$project/firmware/native_transport/micropython-elf-loader.patch"
-git -C "$workspace/uiflow/micropython" apply --check \
-    "$micropython_elf_loader_patch"
-git -C "$workspace/uiflow/micropython" apply \
-    "$micropython_elf_loader_patch"
 micropython_thread_lock_patch="$project/firmware/native_transport/micropython-thread-lock-fastpath.patch"
 git -C "$workspace/uiflow/micropython" apply --check \
     "$micropython_thread_lock_patch"
@@ -372,9 +371,7 @@ if ! grep -Fq 'self->waiters += 1;' \
     echo "waiter-aware MicroPython thread-lock patch was not installed" >&2
     exit 2
 fi
-if ! grep -q 'boards/sdkconfig.coffee_brew' \
-    "$workspace/uiflow/m5stack/boards/M5STACK_CoreS3/mpconfigboard.cmake" || \
-    ! grep -q 'boards/sdkconfig.coffee_ble' \
+if ! grep -q 'boards/sdkconfig.coffee_ble' \
     "$workspace/uiflow/m5stack/boards/M5STACK_CoreS3/mpconfigboard.cmake" || \
     ! grep -Fq '#define MICROPY_PY_BLUETOOTH                (0)' \
     "$workspace/uiflow/m5stack/boards/M5STACK_CoreS3/mpconfigboard.h" || \
@@ -402,11 +399,9 @@ if ! grep -q 'boards/sdkconfig.coffee_brew' \
     "$project/firmware/native_transport/micropython.cmake" || \
     ! grep -q 'bookoo_scale_lifecycle.c' \
     "$project/firmware/native_transport/micropython.cmake" || \
-    ! grep -q 'elf_loader' \
-    "$workspace/uiflow/micropython/ports/esp32/esp32_common.cmake" || \
-    ! grep -q 'espressif/elf_loader: "==1.3.5"' \
-    "$workspace/uiflow/m5stack/main/idf_component.yml"; then
-    echo "Pinned Coffee NimBLE GATT roles or native loader integration is incomplete" >&2
+    ! grep -q 'brew_pid.c' \
+    "$project/firmware/native_transport/micropython.cmake"; then
+    echo "Pinned Coffee NimBLE GATT roles or native PID integration is incomplete" >&2
     exit 2
 fi
 cp "$project/firmware/partitions_coffee_ota.csv" \
@@ -433,7 +428,6 @@ cp "$project"/firmware/native_transport/*.[ch] \
    "$project"/firmware/native_transport/*.cpp \
    "$project"/firmware/native_transport/*.hpp \
    "$project/firmware/native_transport/micropython.cmake" \
-   "$project/firmware/native_transport/elf-loader-1.3.5-dynsym-cache-offset.patch" \
    "$project/firmware/native_transport/nimble-att-rx-diagnostic.patch" \
    "$project/firmware/native_transport/nimble-att-dispatch-diagnostic.patch" \
    "$project/firmware/native_transport/nimble-att-trace-diagnostic.patch" \

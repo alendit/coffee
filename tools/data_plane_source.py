@@ -94,7 +94,6 @@ DATA_PLANE_OWNER_FILES = {
         "data_plane_flow_debug.inc.hpp",
         "data_plane_flow_debug_storage.inc.hpp",
     ),
-    "asset": ("data_plane_brew_asset_api.inc.hpp",),
     "core": ("data_plane.cpp", "data_plane_startup.inc.hpp"),
 }
 

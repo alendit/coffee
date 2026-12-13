@@ -1,7 +1,5 @@
-void coffee_brew_runtime_host_test_init(
-    const coffee_brew_loader_ops_t *loader_ops) {
-    if (coffee_brew_module_loaded(&s_module))
-        (void)coffee_brew_module_unload(&s_module);
+void coffee_brew_runtime_host_test_init(void) {
+    coffee_brew_pid_reset(&s_pid);
     memset(&s_command, 0, sizeof(s_command));
     memset(&s_status, 0, sizeof(s_status));
     memset(&s_thermal_model, 0, sizeof(s_thermal_model));
@@ -21,9 +19,6 @@ void coffee_brew_runtime_host_test_init(
     s_preheat_config.kd = 0.0f;
     coffee_steam_pid_reset(&s_preheat_pid);
     s_preheat_enabled = 0;
-    memset(&s_loader_ops, 0, sizeof(s_loader_ops));
-    if (loader_ops != NULL) s_loader_ops = *loader_ops;
-    coffee_brew_module_init(&s_module, &s_loader_ops);
     s_task = (TaskHandle_t)(uintptr_t)1U;
     s_management_mutex = (SemaphoreHandle_t)(uintptr_t)1U;
     s_status.sensor_age_ms = UINT32_MAX;
@@ -38,7 +33,9 @@ void coffee_brew_runtime_host_test_init(
     memset(&s_last_revocation, 0, sizeof(s_last_revocation));
     memset(&s_last_stop, 0, sizeof(s_last_stop));
     s_status_sequence = 0;
-    s_configured = 0;
+    s_brew_enabled = 0;
+    s_steam_enabled = 0;
+    s_preheat_enabled = 0;
     s_armed = 0;
     s_claimed = 0;
     s_button_intercept_claimed = 0;
@@ -46,7 +43,6 @@ void coffee_brew_runtime_host_test_init(
     s_path_on = 0;
     s_pending_shot_stop_reason = NULL;
     s_cleaning_handoff_done = 0;
-    s_update_reserved = 0;
     s_idle_ready = 0;
     s_shot_active = 0;
     s_recorder_started = 0;
@@ -76,10 +72,8 @@ void coffee_brew_runtime_host_test_init(
     coffee_machine_subscription_reset_baseline(&s_machine_event_baseline);
     s_last_heater_on_us = 0;
     s_have_heater_program = false;
-    s_last_plugin_pid_demand = 0.0f;
+    s_last_pid_demand = 0.0f;
     s_started = 1;
-    coffee_text_copy(s_candidate_identity, sizeof(s_candidate_identity),
-        "host-runtime-test");
     s_host_slot_ready_checks = 0;
     s_host_slot_take_checks = 0;
 }

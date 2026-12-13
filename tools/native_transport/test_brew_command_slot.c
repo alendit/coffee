@@ -1,6 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
 #include "brew_command_slot.h"
-#include "brew_runtime.h"
 
 #include <pthread.h>
 #include <sched.h>
@@ -34,15 +33,6 @@ static void require(bool condition, const char *message) {
 }
 
 int main(void) {
-    require(!coffee_brew_update_command_allowed(true,
-                COFFEE_BREW_CMD_ARM, COFFEE_BREW_CMD_UPDATE_END),
-            "update reservation rejects arm");
-    require(!coffee_brew_update_command_allowed(true,
-                COFFEE_BREW_CMD_REPLACE, COFFEE_BREW_CMD_UPDATE_END),
-            "update reservation rejects replacement");
-    require(coffee_brew_update_command_allowed(true,
-                COFFEE_BREW_CMD_UPDATE_END, COFFEE_BREW_CMD_UPDATE_END),
-            "update reservation permits release");
     slot_test_t test = {0};
     require(coffee_brew_command_slot_begin(&test.state), "first producer owns idle slot");
     test.payload = 101;

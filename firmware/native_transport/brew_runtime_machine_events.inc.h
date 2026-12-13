@@ -79,7 +79,7 @@ static const char *consume_machine_events(const coffee_brew_input_t *input,
     return NULL;
 }
 
-static void update_demand(const coffee_brew_algorithm_output_t *output) {
+static void update_demand(const coffee_brew_pid_output_t *output) {
     status_write_begin();
     s_status.pid_demand = output->pid_demand;
     s_status.feedforward_demand = output->feedforward_demand;

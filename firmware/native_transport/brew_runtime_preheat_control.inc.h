@@ -23,7 +23,7 @@ static void preheat_observe_power_epoch(
         s_preheat_cold_epoch_eligible = 0U;
         s_preheat_warmup_stage = PREHEAT_WARMUP_UNDECIDED;
     }
-    if (!s_configured || !s_preheat_cold_sample_pending ||
+    if (!s_status.configured || !s_preheat_cold_sample_pending ||
         input->sensor_rx_us == 0 ||
         input->sensor_rx_us < snapshot->machine_powered_at_us ||
         input->sensor_rx_us > input->now_us ||
@@ -123,7 +123,7 @@ static bool run_preheat_temperature_control(
         set_reason("preheat_claim_pending", BREW_PHASE_CLAIM_PENDING);
         if (!coffee_brew_epoch_current(epoch,
                 __atomic_load_n(&s_epoch, __ATOMIC_ACQUIRE))) {
-            stop_runtime("session_revoked", BREW_PHASE_DISARMED, false);
+            stop_runtime("session_revoked", BREW_PHASE_DISARMED);
             return false;
         }
         uint64_t bridge_start_us = (uint64_t)esp_timer_get_time();
@@ -140,7 +140,7 @@ static bool run_preheat_temperature_control(
     }
     if (!coffee_brew_epoch_current(epoch,
             __atomic_load_n(&s_epoch, __ATOMIC_ACQUIRE))) {
-        stop_runtime("session_revoked", BREW_PHASE_DISARMED, false);
+        stop_runtime("session_revoked", BREW_PHASE_DISARMED);
         return false;
     }
     float demand = 0.0f;
@@ -240,7 +240,7 @@ static bool run_preheat_temperature_control(
             if (result != 0 || !isfinite(demand) || demand < 0.0f ||
                 demand > 1.0f) {
                 coffee_steam_pid_reset(&s_preheat_pid);
-                coffee_brew_algorithm_output_t safe_output = {0};
+                coffee_brew_pid_output_t safe_output = {0};
                 update_demand(&safe_output);
                 if (!s_have_heater_program || s_last_heater_on_us != 0U) {
                     uint64_t bridge_start_us =
@@ -272,7 +272,7 @@ static bool run_preheat_temperature_control(
         }
     }
 
-    coffee_brew_algorithm_output_t output = {0};
+    coffee_brew_pid_output_t output = {0};
     output.pid_demand = demand;
     output.total_demand = demand;
     update_demand(&output);

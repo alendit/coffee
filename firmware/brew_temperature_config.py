@@ -41,7 +41,7 @@ DEFAULT_OUTPUT_STOP_SETTINGS = {
 }
 MAX_REQUESTS = 16
 MAX_JOBS = 8
-# Startup module management descends through native status/configuration calls.
+# Startup applies native temperature settings and reads back status.
 # Give this worker its own budget instead of inheriting MicroPython's 5 KiB.
 STORAGE_WORKER_STACK_BYTES = 8 * 1024
 OWNER_INPUT_BATCH_CAPACITY = 8

@@ -199,16 +199,6 @@ except ImportError:
         _BrewTemperatureControlMixin
     )
 
-_ACTIVE_MANAGEMENT_SERVICE = None
-
-def register_active_management_service(service):
-    """Publish the main firmware service for out-of-band management scripts."""
-    global _ACTIVE_MANAGEMENT_SERVICE
-    _ACTIVE_MANAGEMENT_SERVICE = service
-
-def active_management_service():
-    """Return the service explicitly registered by the firmware main module."""
-    return _ACTIVE_MANAGEMENT_SERVICE
 
 class BrewTemperatureService(
         _BrewTemperatureSettingsMixin, _BrewTemperatureWorkerMixin,
@@ -229,19 +219,13 @@ class BrewTemperatureService(
         self._native_required = bool(native_required)
         self._native_error = "native_brew_api_unavailable"
         self._native_error_detail = None
-        self._native_asset_ready = False
-        self._native_attempted = False
-        self._native_retryable = False
+        self._native_configured = False
         self._native_retry_at_ms = 0
         self._native_last_status = None
         self._native_pending_command_before_id = None
-        self._native_methods = (
-            "brew_replace", "brew_configure", "brew_steam_configure",
-            "brew_preheat_configure",
-            "brew_arm", "brew_weight_stop", "brew_disarm",
-            "brew_unload", "brew_update_begin", "brew_update_end",
-            "brew_asset_prepare", "brew_asset_begin", "brew_asset_write",
-            "brew_asset_commit", "brew_asset_abort", "brew_revoke",
+        native_methods = (
+            "brew_configure", "brew_steam_configure", "brew_preheat_configure",
+            "brew_arm", "brew_weight_stop", "brew_disarm", "brew_revoke",
             "brew_status")
         self._native_driver = None
         try:
@@ -249,7 +233,7 @@ class BrewTemperatureService(
         except Exception:
             candidate_driver = None
         if candidate_driver is not None and all(callable(getattr(
-                candidate_driver, name, None)) for name in self._native_methods):
+                candidate_driver, name, None)) for name in native_methods):
             self._native_driver = candidate_driver
             self._native_error = None
         self._lock = _thread.allocate_lock() if _thread is not None else None

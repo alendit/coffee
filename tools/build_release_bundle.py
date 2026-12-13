@@ -29,7 +29,6 @@ from firmware.source_catalog import (
     BROWSER_ASSETS, browser_storage_name, controller_files)
 from tools import ota_bundle, ota_layout
 from tools.firmware_version import prepare_build, verify_build
-from tools.build_brew_algorithm import build as build_brew_algorithm
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -359,7 +358,7 @@ def minify_analysis_worker(source):
     return minify_pinned_javascript(source, "browser/analysis-worker.js")
 
 
-def release_sources(project, algorithm_asset=None, minified_app=None,
+def release_sources(project, minified_app=None,
                     minified_analysis_worker=None):
     files = {}
     for name in BOARD_FILES:
@@ -379,11 +378,6 @@ def release_sources(project, algorithm_asset=None, minified_app=None,
         stored = browser_storage_name(asset)
         files["browser/" + stored] = zlib.compress(source, 9) if stored != name else source
     files.update(compressed_app_source_assets(project / "web"))
-    if algorithm_asset is not None:
-        source = Path(algorithm_asset)
-        if not source.is_file():
-            raise ValueError("built brew algorithm asset is missing: %s" % source)
-        files["controller/brew/algorithm.so"] = source.read_bytes()
     return files
 
 
@@ -434,7 +428,6 @@ def stage(args):
     if not m5stack.is_dir():
         raise ValueError("pinned UIFlow checkout is missing under workspace")
     version, revision = prepare_build(project)
-    algorithm_asset = build_brew_algorithm(project, workspace)
 
     user_fs = m5stack / "fs" / "user"
     system_fs = m5stack / "fs" / "system"
@@ -445,7 +438,7 @@ def stage(args):
             shutil.rmtree(path)
     user_fs.mkdir(mode=0o755, parents=True)
 
-    payload_files = release_sources(project, algorithm_asset,
+    payload_files = release_sources(project,
         minified_app=minified_app,
         minified_analysis_worker=minified_analysis_worker)
     payload, release_id, entries = build_payload(embedded_sources(payload_files))
@@ -536,10 +529,8 @@ def finish(args):
     if source_components["user_fs"].stat().st_size > layout["vfs"][3]:
         raise ValueError("LittleFS image exceeds its partition")
 
-    algorithm_asset = workspace / "brew-plugin-artifact" / \
-        "coffee_brew_algorithm.so"
     payload, release_id, source_manifest = build_payload(
-        embedded_sources(release_sources(project, algorithm_asset)))
+        embedded_sources(release_sources(project)))
     release_marker = ("COFFEE_RELEASE_ID:" + release_id).encode("ascii") + b"\0"
     image = source_components["main"].read_bytes()
     if release_marker not in image:

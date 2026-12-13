@@ -2913,12 +2913,10 @@ int main() {
         coffee_uart = CoffeeUartStub()
         driver = production_native_driver_builder()(coffee_uart)
         names = (
-            "brew_replace", "brew_configure", "brew_steam_configure",
+            "brew_configure", "brew_steam_configure",
             "brew_preheat_configure",
             "brew_arm", "brew_disarm",
-            "brew_unload", "brew_update_begin", "brew_update_end",
-            "brew_asset_prepare", "brew_asset_begin", "brew_asset_write",
-            "brew_asset_commit", "brew_asset_abort", "brew_revoke",
+            "brew_revoke",
             "brew_status")
         for name in names:
             self.assertTrue(callable(getattr(driver, name)))
