@@ -195,13 +195,27 @@ base colors in `firmware/display_ui.py` in sync so labels blend into the canvas.
 ### Brewing and review
 
 The native display model keeps the recipe selected at shot start and
-the observed sequencer transitions. `display_shot_plot.hpp` supplies the
-shot readings and places the stage bands using the chart's time scale.
-Live segments represent order.
-Measured progress reflects the stage's own span or deadline. A completed
-ramp can hold while waiting to advance. The large reading follows
-pressure, drive, estimated inlet flow, or total cup weight. Scale flow
-is measured in g/s and estimated inlet flow in mL/s.
+the observed sequencer transitions. During Heat loading the native brew
+owner publishes the same temperature projection it uses to start the shot.
+The display matches it to the request and measures progress from the first
+fresh projection to the entry temperature target. The temperature trace
+shows measurements. A missing projection leaves progress unknown.
+
+The display takes one stage from the pinned program at each transition.
+`display_stage_targets.hpp` translates its goals to the shot clock.
+Stage time starts at observed entry. Shot time starts at machine start.
+Time priority deducts the observed durations of the earlier stages selected
+by `count_time_from`. Simple recipes start their extraction budget after
+observed preinfusion. `display_shot_plot.hpp` adds the request-to-start
+offset once when placing the goals and stage bands alongside the readings.
+
+Live segments show order. Six hues repeat by stage index, with darker
+shades for the observed graph bands. Straight dashed lines mark the final
+objective and any known time goal or timed exit. Sensor exits have no
+predicted time. The axes include the goals with headroom and retain
+measured overshoot. The dashed pressure command can reach its endpoint
+and hold until the sequencer advances. The large reading follows pressure,
+drive, estimated inlet flow in mL/s or total cup weight in grams.
 
 The live shot reserves space for the stage number and count or a warning.
 Preinfusion errors, pressure faults and flow holds take priority. Changing
@@ -297,7 +311,7 @@ The native task exclusively owns the canvas, bus, sleep/wake and captures.
 UART forwarding never waits for Python or rendering.
 
 The live Brew view, elapsed timer and start cue follow native brew admission,
-when shot preheat begins. The graph starts sampling at admission and keeps
+when Heat loading begins. The graph starts sampling at admission and keeps
 the press as its time origin. Extraction duration starts at the recorded
 machine start. A held flush displays Flushing while the runtime owns the
 open flush path.

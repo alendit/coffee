@@ -42,15 +42,31 @@ for weekly totals and details about the coffee estimates.
 
 ## Follow the shot
 
-![Live pressure ramp, including a target, a measured pressure and a stage bar](previews/mcu-live.png)
-![The same shot with its ramp selected in history](previews/mcu-selected.png)
+![Heat loading at 77 percent, with a measured 87.6 °C and projected 89 °C](previews/mcu-heat-loading.png)
 
-Read the live bar from left to right. Each segment stands for one stage
-in the recipe used to start the shot. Mint marks completed stages, blue
-marks the active stage and gray marks what remains. A partially filled
-segment shows progress through a measurable span such as a ramp. A stage waiting for a
-pressure or weight threshold can remain highlighted until the machine
-actually advances. Two consecutive stages can have the same target.
+**Heat loading** can appear after you press Brew. The large number and
+blue line show measured temperature. The controller projects the temperature
+at the end of the heater delay. The gold bar tracks that projection
+from its first reading toward the target. Here it has moved from 79 °C to
+89 °C on the way to 92 °C. If the projection is unavailable, the percentage
+disappears. The shot clock resets to zero at machine start.
+
+![Live pressure ramp with guides at 9 bar and 25.2 seconds](previews/mcu-live.png)
+![Timed extraction with guides at 36 grams and 50 seconds](previews/mcu-timed.png)
+
+Read the live bar from left to right. The six colors repeat from stage
+seven. Each segment shares its color with the background behind that
+stage's readings. Completed segments are bright and upcoming ones are dim.
+The active segment fills as a measurable ramp or timer progresses. A
+pressure or weight threshold can end a stage early. The bar moves to the
+next segment only when the machine advances.
+
+The straight dashed lines mark the stage goal and, when known, its time on
+the shot clock. The axes leave room beyond both and expand if the readings go
+further. During a ramp the short, changing dashed trace follows the
+pressure command. In the first example, the ten-second ramp starts at
+15.199 s, so its 9 bar goal is at 25.2 s. In the second, the recipe counts
+all three preceding stages toward the 50 s budget for 36 g.
 
 For a custom recipe, **3 / 4** means stage three of four. Warnings have
 priority in this part of the screen. On a simple recipe with target-flow
@@ -67,6 +83,8 @@ its original recipe revision. Simple Lelit and Victoria recipes show the
 observed phases, including preinfusion when enabled.
 
 ## Review on the CoreS3
+
+![The ramp selected in history with its observed duration of 10.2 seconds](previews/mcu-selected.png)
 
 On the result or a stored shot, the strip shows **time spent** in each
 stage. Tap a segment to see its name and duration and highlight the same

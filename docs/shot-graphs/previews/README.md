@@ -21,13 +21,20 @@ request matched byte for byte for the same view. No file was sent.
 
 The CoreS3 images are host renders using the display code, RGB565 palette
 and bitmap fonts. The temperature screens use build `20261213133512`,
-Standby uses `20261213114805` and the shot views use `20261213105902`.
+Standby uses `20261213114805` and the shot views use `20261213140419`.
 The top right shows the corresponding version and simulated connections.
 The host approximates the display's antialiasing.
 [History](mcu-history.png), [stage inspection](mcu-selected.png) and
-[details](mcu-details.png) use the recording. The [live](mcu-live.png),
-[portrait](mcu-live-portrait.png) and [result](mcu-result.png) frames simulate
-those states with replay data. The [Flow hold](mcu-flow-hold.png) example
+[details](mcu-details.png) use the recording.
+[Heat loading](mcu-heat-loading.png) and [portrait Heat loading](mcu-heat-loading-portrait.png)
+use a simulated projection of 89 °C against a 92 °C target.
+The [live ramp](mcu-live.png), [portrait ramp](mcu-live-portrait.png),
+[timed extraction](mcu-timed.png), [portrait extraction](mcu-timed-portrait.png)
+and [result](mcu-result.png) frames simulate those states with replay data.
+The ramp's changing command is reconstructed. The straight guides use the
+recorded recipe revision. Its ten-second ramp reaches its planned endpoint
+at 25.199 s and the observed transition is at 25.399 s.
+The [Flow hold](mcu-flow-hold.png) example
 uses a simple recipe with a simulated pump link fault and the brew
 override enabled.
 The [interrupted](mcu-interrupted.png) and
