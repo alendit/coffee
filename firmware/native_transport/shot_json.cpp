@@ -70,6 +70,16 @@ public:
 
     size_t finish() const { return okay_ ? length_ : 0; }
 
+    bool begin_item(uint16_t index) {
+        // Only count the previous item if the closing "]}\0" still fits.
+        if (!okay_ || capacity_ - length_ < 3) return false;
+        complete_items_ = index;
+        if (index != 0) character(',');
+        return true;
+    }
+
+    uint16_t complete_items() const { return complete_items_; }
+
 private:
     void put(char value) {
         if (!okay_) return;
@@ -84,6 +94,7 @@ private:
     char *output_;
     size_t capacity_;
     size_t length_;
+    uint16_t complete_items_ = 0;
     bool okay_;
 };
 
@@ -216,7 +227,7 @@ void sample_page_items(Writer *writer,
                        uint16_t count) {
     for (uint16_t i = 0; i < count; ++i) {
         const coffee_shot_sample_t &sample = page->samples[i];
-        if (i != 0) writer->character(',');
+        if (!writer->begin_item(i)) return;
         writer->raw("{\"sample_index\":"); writer->unsigned_number(sample.index);
         writer->raw(",\"interval_start_us\":"); writer->unsigned_number(sample.start_us);
         writer->raw(",\"interval_end_us\":"); writer->unsigned_number(sample.end_us);
@@ -250,7 +261,7 @@ void sample_page_columns_items(Writer *writer,
                                uint16_t count) {
     for (uint16_t i = 0; i < count; ++i) {
         const coffee_shot_sample_t &sample = page->samples[i];
-        if (i != 0) writer->character(',');
+        if (!writer->begin_item(i)) return;
         writer->character('[');
         writer->unsigned_number(sample.index);
         writer->character(','); writer->unsigned_number(sample.start_us);
@@ -285,7 +296,7 @@ void thermal_sample_page_columns_items(Writer *writer,
         const coffee_shot_thermal_record_t &record =
             page->thermal_samples[i];
         const coffee_shot_thermal_sample_t &sample = record.sample;
-        if (i != 0) writer->character(',');
+        if (!writer->begin_item(i)) return;
         writer->character('[');
         writer->unsigned_number(record.trace_index);
         writer->character(','); writer->unsigned_number(record.at_us);
@@ -509,7 +520,7 @@ void scale_event_items(Writer *writer,
     for (uint16_t i = 0; i < count; ++i) {
         const coffee_shot_scale_record_t &record = page->events[i];
         const coffee_shot_scale_event_t &event = record.event;
-        if (i != 0) writer->character(',');
+        if (!writer->begin_item(i)) return;
         writer->raw("{\"event_sequence\":");
         writer->unsigned_number(record.event_sequence);
         writer->raw(",\"kind\":");
@@ -573,7 +584,7 @@ void scale_event_columns_items(Writer *writer,
     for (uint16_t i = 0; i < count; ++i) {
         const coffee_shot_scale_record_t &record = page->events[i];
         const coffee_shot_scale_event_t &event = record.event;
-        if (i != 0) writer->character(',');
+        if (!writer->begin_item(i)) return;
         writer->character('[');
         writer->string(event.kind == COFFEE_SHOT_SCALE_SAMPLE ?
                        "sample" : "quality");
@@ -629,7 +640,7 @@ void pressure_event_items(Writer *writer,
     for (uint16_t i = 0; i < count; ++i) {
         const coffee_shot_pressure_record_t &record = page->events[i];
         const coffee_pressure_event_t &event = record.event;
-        if (i != 0) writer->character(',');
+        if (!writer->begin_item(i)) return;
         writer->raw("{\"event_sequence\":");
         writer->unsigned_number(record.event_sequence);
         writer->raw(",\"kind\":");
@@ -694,7 +705,7 @@ void pressure_event_columns_items(Writer *writer,
     for (uint16_t i = 0; i < count; ++i) {
         const coffee_shot_pressure_record_t &record = page->events[i];
         const coffee_pressure_event_t &event = record.event;
-        if (i != 0) writer->character(',');
+        if (!writer->begin_item(i)) return;
         writer->character('[');
         writer->string(event.kind == COFFEE_PRESSURE_EVENT_SAMPLE ?
                        "sample" : "quality");
@@ -731,6 +742,42 @@ void pressure_event_columns_items(Writer *writer,
     }
 }
 
+void recipe_items(Writer *writer, const coffee_shot_recipe_page_t *page,
+                  uint16_t count) {
+    for (uint16_t i = 0; i < count; ++i) {
+        if (!writer->begin_item(i)) return;
+        recipe_value(writer, page->recipes[i]);
+    }
+}
+
+// Most pages fit on the first attempt. On overflow, jump straight to
+// the last complete prefix instead of encoding N, N-1, ... rows. Allow
+// one extra row on the first retry in case next_offset loses a digit.
+template <typename Page>
+size_t bounded_page(const Page *page, uint32_t offset, char *output,
+                    size_t capacity, uint32_t *next_offset, uint8_t *eof,
+                    uint16_t total, bool final_page,
+                    void (*items)(Writer *, const Page *, uint16_t)) {
+    if (!output || !next_offset || !eof || offset > UINT32_MAX - total) return 0;
+    uint16_t count = total;
+    while (true) {
+        const uint32_t next = offset + count;
+        const bool at_eof = final_page && count == total;
+        Writer writer(output, capacity);
+        page_start(&writer, offset, next, at_eof);
+        items(&writer, page, count);
+        page_end(&writer);
+        if (writer.finish()) {
+            *next_offset = next;
+            *eof = at_eof;
+            return writer.finish();
+        }
+        if (!count) return 0;
+        const uint16_t complete = writer.complete_items();
+        count = count == total && complete + 1 < count ? complete + 1 : complete;
+    }
+}
+
 }  // namespace
 
 size_t coffee_shot_json_recipe(const coffee_shot_recipe_t *recipe,
@@ -747,10 +794,7 @@ size_t coffee_shot_json_recipe_page(const coffee_shot_recipe_page_t *page,
     if (page == nullptr) return 0;
     Writer writer(output, capacity);
     page_start(&writer, offset, page->next_offset, page->eof != 0);
-    for (uint16_t i = 0; i < page->count; ++i) {
-        if (i != 0) writer.character(',');
-        recipe_value(&writer, page->recipes[i]);
-    }
+    recipe_items(&writer, page, page->count);
     page_end(&writer);
     return writer.finish();
 }
@@ -758,30 +802,9 @@ size_t coffee_shot_json_recipe_page(const coffee_shot_recipe_page_t *page,
 size_t coffee_shot_json_recipe_page_bounded(
     const coffee_shot_recipe_page_t *page, uint32_t offset, char *output,
     size_t capacity, uint32_t *next_offset, uint8_t *eof) {
-    if (page == nullptr || output == nullptr || next_offset == nullptr ||
-        eof == nullptr) return 0;
-    uint16_t count = page->count;
-    while (true) {
-        if (offset > UINT32_MAX - count) return 0;
-        const bool truncated = count < page->count;
-        const uint32_t next = offset + count;
-        const bool at_eof = !truncated && page->eof != 0;
-        Writer writer(output, capacity);
-        page_start(&writer, offset, next, at_eof);
-        for (uint16_t i = 0; i < count; ++i) {
-            if (i != 0) writer.character(',');
-            recipe_value(&writer, page->recipes[i]);
-        }
-        page_end(&writer);
-        const size_t length = writer.finish();
-        if (length != 0) {
-            *next_offset = next;
-            *eof = at_eof ? 1 : 0;
-            return length;
-        }
-        if (count == 0) return 0;
-        --count;
-    }
+    if (!page) return 0;
+    return bounded_page(page, offset, output, capacity, next_offset, eof,
+                        page->count, page->eof, recipe_items);
 }
 
 size_t coffee_shot_json_shot_page(const coffee_shot_page_t *page,
@@ -886,176 +909,56 @@ size_t coffee_shot_json_sample_page(const coffee_shot_sample_page_t *page,
 size_t coffee_shot_json_sample_page_bounded(
     const coffee_shot_sample_page_t *page, uint32_t offset, char *output,
     size_t capacity, uint32_t *next_offset, uint8_t *eof) {
-    if (page == nullptr || output == nullptr || next_offset == nullptr ||
-        eof == nullptr) return 0;
-    uint16_t count = page->count;
-    while (true) {
-        if (offset > UINT32_MAX - count) return 0;
-        const bool truncated = count < page->count;
-        const uint32_t next = offset + count;
-        const bool at_eof = !truncated && page->eof != 0;
-        Writer writer(output, capacity);
-        page_start(&writer, offset, next, at_eof);
-        sample_page_items(&writer, page, count);
-        page_end(&writer);
-        const size_t length = writer.finish();
-        if (length != 0) {
-            *next_offset = next;
-            *eof = at_eof ? 1 : 0;
-            return length;
-        }
-        if (count == 0) return 0;
-        --count;
-    }
+    if (!page) return 0;
+    return bounded_page(page, offset, output, capacity, next_offset, eof,
+                        page->count, page->eof, sample_page_items);
 }
 
 size_t coffee_shot_json_sample_page_columns_bounded(
     const coffee_shot_sample_page_t *page, uint32_t offset, char *output,
     size_t capacity, uint32_t *next_offset, uint8_t *eof) {
-    if (page == nullptr || output == nullptr || next_offset == nullptr ||
-        eof == nullptr) return 0;
-    uint16_t count = page->count;
-    while (true) {
-        if (offset > UINT32_MAX - count) return 0;
-        const bool sample_eof = page->eof && count == page->count;
-        const uint32_t next = offset + count;
-        Writer writer(output, capacity);
-        page_start(&writer, offset, next, sample_eof);
-        sample_page_columns_items(&writer, page, count);
-        page_end(&writer);
-        const size_t length = writer.finish();
-        if (length != 0) {
-            *next_offset = next;
-            *eof = sample_eof ? 1 : 0;
-            return length;
-        }
-        if (count == 0) return 0;
-        --count;
-    }
+    if (!page) return 0;
+    return bounded_page(page, offset, output, capacity, next_offset, eof,
+                        page->count, page->eof, sample_page_columns_items);
 }
 
 size_t coffee_shot_json_thermal_page_columns_bounded(
     const coffee_shot_sample_page_t *page, uint32_t offset, char *output,
     size_t capacity, uint32_t *next_offset, uint8_t *eof) {
-    uint16_t count = page->thermal_count;
-    while (true) {
-        const uint32_t next = offset + count;
-        const bool at_eof = page->thermal_eof && count == page->thermal_count;
-        Writer writer(output, capacity);
-        page_start(&writer, offset, next, at_eof);
-        thermal_sample_page_columns_items(&writer, page, count);
-        page_end(&writer);
-        const size_t length = writer.finish();
-        if (length != 0) {
-            *next_offset = next;
-            *eof = at_eof;
-            return length;
-        }
-        if (count == 0) return 0;
-        --count;
-    }
+    if (!page) return 0;
+    return bounded_page(page, offset, output, capacity, next_offset, eof,
+                        page->thermal_count, page->thermal_eof,
+                        thermal_sample_page_columns_items);
 }
 
 size_t coffee_shot_json_scale_event_page_bounded(
     const coffee_shot_scale_page_t *page, uint32_t offset, char *output,
     size_t capacity, uint32_t *next_offset, uint8_t *eof) {
-    if (page == nullptr || output == nullptr || next_offset == nullptr ||
-        eof == nullptr) return 0;
-    uint16_t count = page->count;
-    while (true) {
-        if (offset > UINT32_MAX - count) return 0;
-        const bool truncated = count < page->count;
-        const uint32_t next = offset + count;
-        const bool at_eof = !truncated && page->eof != 0;
-        Writer writer(output, capacity);
-        page_start(&writer, offset, next, at_eof);
-        scale_event_items(&writer, page, count);
-        page_end(&writer);
-        const size_t length = writer.finish();
-        if (length != 0) {
-            *next_offset = next;
-            *eof = at_eof ? 1 : 0;
-            return length;
-        }
-        if (count == 0) return 0;
-        --count;
-    }
+    if (!page) return 0;
+    return bounded_page(page, offset, output, capacity, next_offset, eof,
+                        page->count, page->eof, scale_event_items);
 }
 
 size_t coffee_shot_json_scale_event_page_columns_bounded(
     const coffee_shot_scale_page_t *page, uint32_t offset, char *output,
     size_t capacity, uint32_t *next_offset, uint8_t *eof) {
-    if (page == nullptr || output == nullptr || next_offset == nullptr ||
-        eof == nullptr) return 0;
-    uint16_t count = page->count;
-    while (true) {
-        if (offset > UINT32_MAX - count) return 0;
-        const bool truncated = count < page->count;
-        const uint32_t next = offset + count;
-        const bool at_eof = !truncated && page->eof != 0;
-        Writer writer(output, capacity);
-        page_start(&writer, offset, next, at_eof);
-        scale_event_columns_items(&writer, page, count);
-        page_end(&writer);
-        const size_t length = writer.finish();
-        if (length != 0) {
-            *next_offset = next;
-            *eof = at_eof ? 1 : 0;
-            return length;
-        }
-        if (count == 0) return 0;
-        --count;
-    }
+    if (!page) return 0;
+    return bounded_page(page, offset, output, capacity, next_offset, eof,
+                        page->count, page->eof, scale_event_columns_items);
 }
 
 size_t coffee_shot_json_pressure_event_page_bounded(
     const coffee_shot_pressure_page_t *page, uint32_t offset, char *output,
     size_t capacity, uint32_t *next_offset, uint8_t *eof) {
-    if (page == nullptr || output == nullptr || next_offset == nullptr ||
-        eof == nullptr) return 0;
-    uint16_t count = page->count;
-    while (true) {
-        if (offset > UINT32_MAX - count) return 0;
-        const bool truncated = count < page->count;
-        const uint32_t next = offset + count;
-        const bool at_eof = !truncated && page->eof != 0;
-        Writer writer(output, capacity);
-        page_start(&writer, offset, next, at_eof);
-        pressure_event_items(&writer, page, count);
-        page_end(&writer);
-        const size_t length = writer.finish();
-        if (length != 0) {
-            *next_offset = next;
-            *eof = at_eof ? 1 : 0;
-            return length;
-        }
-        if (count == 0) return 0;
-        --count;
-    }
+    if (!page) return 0;
+    return bounded_page(page, offset, output, capacity, next_offset, eof,
+                        page->count, page->eof, pressure_event_items);
 }
 
 size_t coffee_shot_json_pressure_event_page_columns_bounded(
     const coffee_shot_pressure_page_t *page, uint32_t offset, char *output,
     size_t capacity, uint32_t *next_offset, uint8_t *eof) {
-    if (page == nullptr || output == nullptr || next_offset == nullptr ||
-        eof == nullptr) return 0;
-    uint16_t count = page->count;
-    while (true) {
-        if (offset > UINT32_MAX - count) return 0;
-        const bool truncated = count < page->count;
-        const uint32_t next = offset + count;
-        const bool at_eof = !truncated && page->eof != 0;
-        Writer writer(output, capacity);
-        page_start(&writer, offset, next, at_eof);
-        pressure_event_columns_items(&writer, page, count);
-        page_end(&writer);
-        const size_t length = writer.finish();
-        if (length != 0) {
-            *next_offset = next;
-            *eof = at_eof ? 1 : 0;
-            return length;
-        }
-        if (count == 0) return 0;
-        --count;
-    }
+    if (!page) return 0;
+    return bounded_page(page, offset, output, capacity, next_offset, eof,
+                        page->count, page->eof, pressure_event_columns_items);
 }

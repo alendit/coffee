@@ -2018,6 +2018,19 @@ int main() {
         !constrained_columns_eof &&
         strstr(constrained_columns_json, "]}") != nullptr);
     printf("COLUMNS_LIMITED_PAGE_JSON:%s\n", constrained_columns_json);
+    // At offset 7 the two-row prefix ends at 9. Its shorter header can
+    // recover a row that looked too large with the full page's header.
+    CHECK(constrained_columns_next == 9);
+    for (unsigned spare = 0; spare <= 1; ++spare) {
+        char exact[512] = {};
+        uint32_t next = 0;
+        uint8_t eof = 1;
+        const size_t length = coffee_shot_json_scale_event_page_columns_bounded(
+            &widest_columns_page, 7, exact, constrained_columns_length + spare,
+            &next, &eof);
+        CHECK(length > 0 && !eof && next == 8 + spare);
+        if (spare) CHECK(strcmp(exact, constrained_columns_json) == 0);
+    }
 
     coffee_shot_sample_page_t recording_samples = {};
     CHECK(coffee_shot_store_sample_page(&store, "shot-one", 0,
