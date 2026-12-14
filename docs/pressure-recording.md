@@ -82,9 +82,10 @@ Recordings that predate pressure capture have an empty pressure event page.
 The store adds nullable I²C columns together in a transaction. The previous
 schema 24 firmware can still read and append shots after a rollback.
 
-The controller exposes `pressure_status()` and pages at
-`/v1/shots/<id>/pressure-events`. A recording response includes a separate
-`pressure_events` collection. The browser and CoreS3 use a 0–12 bar display
+Use `GET /v1/shots/<id>/pressure-events?offset=0&limit=16` to read up to
+16 events per page. Follow `next_offset` until `eof` is true. The full
+recording response includes the same events in `pressure_events`.
+The browser and CoreS3 use a 0–12 bar display
 axis. The stored sensor values keep the full 0–16 bar measurement range; values
 above 12 bar can reach the graph boundary but are not rewritten as 12 bar.
 

@@ -200,4 +200,4 @@ def _is_shot_read_path(path):
         return False
     parts = path[len(prefix):].split("/")
     return len(parts) == 1 or len(parts) == 2 and parts[1] in (
-        "samples", "recording", "scale-events", "flow-debug", "review")
+        "samples", "recording", "scale-events", "pressure-events", "flow-debug", "review")

@@ -169,6 +169,12 @@ class ShotNative:
         return self._submit('scale_events', (shot_id, offset, limit),
                             {'offset': offset, 'next_offset': offset,
                              'eof': True, 'items': []})
+    def shot_pressure_events(self, shot_id, offset, limit):
+        return self._submit('pressure_events', (shot_id, offset, limit),
+                            {'offset': offset, 'next_offset': offset + 1,
+                             'eof': True, 'items': [{'kind': 'quality',
+                             'reason': 'i2c_error', 'i2c_operation': 'read_conversion',
+                             'i2c_error_code': 0x107}]})
     def _recording_page(self, operation, shot_id, offset, limit, section,
                         columns=False):
         section_items = self.recording_items.get(section, [])
@@ -582,6 +588,11 @@ class OtaConnectionTests(unittest.TestCase):
         self.assertEqual(self.replies[-1], (200,
             {'offset': 16, 'next_offset': 16, 'eof': True, 'items': []}))
         self.assertEqual(native.calls, [('scale_events', ('shot-1', 16, 8))])
+        native = self.run_shot_request(
+            '/v1/shots/shot-1/pressure-events?offset=29&limit=1')
+        self.assertEqual(self.replies[-1][0], 200)
+        self.assertEqual(native.calls, [('pressure_events', ('shot-1', 29, 1))])
+        self.assertEqual(self.replies[-1][1]['items'][0]['i2c_error_code'], 0x107)
 
     def test_shot_statistics_pages_use_the_public_route_and_fixed_cursor(self):
         from_utc_us = 1760000000000000
@@ -1244,7 +1255,8 @@ class OtaConnectionTests(unittest.TestCase):
     def test_shot_read_bounds_authentication_errors_and_timeout(self):
         for path in ('/v1/shots?offset=-1', '/v1/shots?limit=9',
                      '/v1/shots/Invalid', '/v1/shots/shot-1/samples?limit=17',
-                     '/v1/shots/shot-1/scale-events?limit=17'):
+                     '/v1/shots/shot-1/scale-events?limit=17',
+                     '/v1/shots/shot-1/pressure-events?limit=17'):
             native = self.run_shot_request(path)
             self.assertEqual(self.replies[-1][0], 400, path)
             self.assertEqual(native.calls, [], path)
