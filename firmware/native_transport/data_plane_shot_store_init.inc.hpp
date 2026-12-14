@@ -2,6 +2,7 @@
 
 bool initialize_shot_store(ShotStorage &storage, bool startup_attempt) {
     if (storage.db.ready) return true;
+    storage.fit_pending = false;  // Loading the selected recipe reuses query scratch.
     const auto unavailable = [&](const char *error) {
         set_shot_store_health(2, error);
         set_stop_learning_status(nullptr, false, error);

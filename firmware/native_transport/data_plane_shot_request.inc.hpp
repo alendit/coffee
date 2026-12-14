@@ -184,9 +184,10 @@ void process_shot_request(ShotStorage &storage, const coffee_shot_request_t &req
             const uint64_t started = now_us();
             if (request.kind == COFFEE_SHOT_REQUEST_RECORDING_SAMPLES &&
                 request.recording_columns == 2) {
-                rc = coffee_shot_store_recording_sample_page(&db,
-                    request.id, request.offset, request.limit,
-                    &query.sample_page);
+                auto &page = query.sample_page;
+                rc = coffee_shot_store_thermal_page(&db, request.id, 0,
+                    request.offset, request.limit, page.thermal_samples,
+                    &page.thermal_count, &page.thermal_eof);
             } else {
                 rc = coffee_shot_store_sample_page(&db,
                     request.id, request.offset, request.limit,

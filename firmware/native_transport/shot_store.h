@@ -479,7 +479,6 @@ typedef struct {
     uint32_t next_offset;
     uint8_t eof;
     uint8_t thermal_eof;
-    uint8_t thermal_page_available;
     coffee_shot_sample_t samples[COFFEE_SHOT_RECORDING_COLUMNS_PAGE_MAX];
     coffee_shot_thermal_record_t thermal_samples[
         COFFEE_SHOT_RECORDING_COLUMNS_PAGE_MAX];
@@ -664,13 +663,12 @@ int coffee_shot_store_sample_page(coffee_shot_store_t *store,
                                   const char *id, uint32_t offset,
                                   uint16_t limit,
                                   coffee_shot_sample_page_t *page);
-/* Same bounded recording page with optional thermal rows for the existing
- * RECORDING_SAMPLES request when its column representation is requested. */
-int coffee_shot_store_recording_sample_page(
-                                  coffee_shot_store_t *store,
-                                  const char *id, uint32_t offset,
-                                  uint16_t limit,
-                                  coffee_shot_sample_page_t *page);
+/* History pages by row offset. Sequential fitting seeks by trace index
+ * instead, so skipped indices and long shots need no repeated scans. */
+int coffee_shot_store_thermal_page(
+    coffee_shot_store_t *store, const char *id, uint32_t first_index,
+    uint32_t offset, uint16_t limit, coffee_shot_thermal_record_t *rows,
+    uint16_t *count, uint8_t *eof);
 int coffee_shot_store_scale_event_page(coffee_shot_store_t *store,
                                        const char *id, uint32_t offset,
                                        uint16_t limit,

@@ -238,8 +238,16 @@ or recording events remain queued. It rechecks before each optional operation;
 an operation already in progress cannot be preempted. Recipe access remains
 available during brewing.
 
-Capacity, queue or allocation loss discards that recording; it does not write a
-fallback incomplete header. A matching primary or secondary
+Recording events drain before queries and thermal learning. After thermal
+close the worker reads up to 64 thermal rows per turn, seeks from the last
+trace index, and feeds all delay candidates including the prior in one pass.
+The next turn checks the recording queue again. The fit shares the query
+buffer, so queries resume when the fit releases it.
+
+Loss of individual readings can leave a retained shot with gaps. Lost
+stage transitions can mark it incomplete with the storage-loss flag.
+Failure to admit a recording or loss of a required boundary discards it.
+A matching primary or secondary
 out-of-queue loss latch is applied before a queued close can start import.
 Acknowledging storage loss leaves the live recorder's identity, sequence,
 baseline and fresh weight intact. Actual machine/scale input gaps retain their

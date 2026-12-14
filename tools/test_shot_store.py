@@ -688,7 +688,7 @@ int main() {
             history_revision_start = data_plane_source.index(
                 "void shot_history_revision_advance() {")
             fit_start = data_plane_source.index(
-                "static bool temperature_fit_candidate_from_pages(")
+                "static bool __attribute__((noinline)) temperature_fit_page(")
             fit_temperature_end = data_plane_source.index(
                 "void shot_history_revision_advance() {", fit_start)
             process_start = data_plane_source.index(
@@ -745,6 +745,7 @@ int coffee_data_plane_process_shot_event(
     s_temperature_learning_state = *state;
     coffee_shot_event_t queued = *event;
     const bool processed = process_shot_store_event(storage, queued);
+    while (storage.fit_pending) temperature_fit_after_close(storage);
     if (strcmp(event->start.id, "e2e-shot-1") == 0) {
         if (event->type == COFFEE_SHOT_EVENT_SAMPLE ||
             (event->type == COFFEE_SHOT_EVENT_TERMINAL &&

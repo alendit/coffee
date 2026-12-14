@@ -9,6 +9,9 @@ struct ShotStorage {
     coffee_shot_store_t db;
     uint64_t retry_at_us;
     char *json;
+    bool fit_pending;
+    static constexpr unsigned delay_candidates = 31;
+    static constexpr unsigned fit_page_rows = 64;
     union {
         coffee_shot_review_t review;
         struct {
@@ -26,8 +29,12 @@ struct ShotStorage {
         coffee_stop_learning_state_t stop_learning;
         coffee_temperature_learning_state_t temperature_learning;
         struct {
-            coffee_temperature_model_fit_workspace_t workspace;
-            coffee_shot_sample_page_t sample_page;
+            coffee_shot_start_t start;
+            uint8_t close_reason;
+            uint32_t next_index;
+            // The final slot evaluates a potentially off-grid prior delay.
+            coffee_temperature_model_fit_workspace_t trials[delay_candidates + 1];
+            coffee_shot_thermal_record_t rows[fit_page_rows];
             coffee_temperature_model_fit_t fit;
             coffee_temperature_model_fit_t best;
             coffee_temperature_model_fit_t candidate;

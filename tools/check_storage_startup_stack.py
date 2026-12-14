@@ -101,8 +101,8 @@ FUNCTION_MATCHERS = {
     "process_shot_store_event": lambda name: "process_shot_store_event" in name,
     "temperature_fit_after_close": lambda name:
         "temperature_fit_after_close(" in name,
-    "temperature_fit_candidate_from_pages": lambda name:
-        "temperature_fit_candidate_from_pages(" in name,
+    "temperature_fit_page": lambda name:
+        "temperature_fit_page(" in name,
     "process_shot_loss_latch": lambda name: "process_shot_loss_latch(" in name,
     "process_shot_loss_snapshot": lambda name:
         "process_shot_loss_snapshot(" in name,
@@ -211,8 +211,8 @@ FUNCTION_MATCHERS = {
     "coffee_shot_store_shot_page": lambda name: name == "coffee_shot_store_shot_page",
     "coffee_shot_store_shot_detail": lambda name: name == "coffee_shot_store_shot_detail",
     "coffee_shot_store_sample_page": lambda name: name == "coffee_shot_store_sample_page",
-    "coffee_shot_store_recording_sample_page": lambda name: name == "coffee_shot_store_recording_sample_page",
-    "shot_sample_page": lambda name: name.startswith("shot_sample_page("),
+    "coffee_shot_store_thermal_page": lambda name: name == "coffee_shot_store_thermal_page",
+    "shot_sample_page_owner": lambda name: name.startswith("shot_sample_page_owner("),
     "coffee_shot_store_temperature_learning_load": lambda name: name == "coffee_shot_store_temperature_learning_load",
     "load_temperature_learning_row": lambda name:
         "load_temperature_learning_row(" in name,
@@ -291,7 +291,7 @@ COMPILED_FRAME_BUDGETS = {
     # The thermal close fitter is worker-only and must not inflate the always-on
     # event handler frame. Its target frame is checked with the recovery path.
     "temperature_fit_after_close": 256,
-    "temperature_fit_candidate_from_pages": 256,
+    "temperature_fit_page": 256,
     # The exact 20261018133726 ELF uses 1584 B here; keep 80 B of bounded
     # headroom while the complete guarded owner chain remains far below reserve.
     "process_shot_loss_latch": 1664,
@@ -325,8 +325,8 @@ COMPILED_FRAME_BUDGETS = {
     "coffee_shot_store_shot_page": 512,
     "coffee_shot_store_shot_detail": 512,
     "coffee_shot_store_sample_page": 512,
-    "coffee_shot_store_recording_sample_page": 512,
-    "shot_sample_page": 512,
+    "coffee_shot_store_thermal_page": 512,
+    "shot_sample_page_owner": 512,
     "coffee_shot_store_temperature_learning_load": 128,
     "load_temperature_learning_row": 512,
     "coffee_shot_store_temperature_model_fit_apply": 1024,
@@ -405,12 +405,12 @@ CALL_EDGES = (
     ("storage_task_shot_event_batch", "process_shot_store_event"),
     ("process_shot_store_event", "coffee_shot_store_apply_event"),
     ("process_shot_store_event", "process_shot_loss_snapshot"),
-    ("process_shot_store_event", "temperature_fit_after_close"),
-    ("temperature_fit_after_close", "temperature_fit_candidate_from_pages"),
+    ("storage_task_shot_batch", "temperature_fit_after_close"),
+    ("temperature_fit_after_close", "temperature_fit_page"),
     ("temperature_fit_after_close", "coffee_shot_store_temperature_learning_load"),
     ("temperature_fit_after_close", "coffee_shot_store_shot_detail"),
     ("temperature_fit_after_close", "coffee_shot_store_temperature_model_fit_apply"),
-    ("temperature_fit_candidate_from_pages", "coffee_shot_store_recording_sample_page"),
+    ("temperature_fit_page", "coffee_shot_store_thermal_page"),
     ("coffee_shot_store_temperature_learning_load", "load_temperature_learning_row"),
     ("coffee_shot_store_shot_detail", "select_shot_row"),
     ("coffee_shot_store_temperature_model_fit_apply", "load_temperature_learning_row"),
@@ -464,15 +464,17 @@ CALL_EDGES = (
     ("process_shot_request", "coffee_shot_store_shot_page"),
     ("process_shot_request", "coffee_shot_store_shot_detail"),
     ("process_shot_request", "coffee_shot_store_sample_page"),
-    ("process_shot_request", "coffee_shot_store_recording_sample_page"),
+    ("process_shot_request", "coffee_shot_store_thermal_page"),
     ("process_shot_request", "set_job"),
     ("coffee_shot_store_recipe_library", "sqlite3_step"),
     ("coffee_shot_store_recipe_program", "sqlite3_step"),
     ("coffee_shot_store_recipe_profile_text", "sqlite3_step"),
     ("coffee_shot_store_shot_page", "sqlite3_step"),
-    ("coffee_shot_store_sample_page", "shot_sample_page"),
-    ("coffee_shot_store_recording_sample_page", "shot_sample_page"),
-    ("shot_sample_page", "sqlite3_step"),
+    ("coffee_shot_store_sample_page", "shot_sample_page_owner"),
+    ("coffee_shot_store_thermal_page", "shot_sample_page_owner"),
+    ("coffee_shot_store_sample_page", "sqlite3_step"),
+    ("coffee_shot_store_thermal_page", "sqlite3_step"),
+    ("shot_sample_page_owner", "sqlite3_step"),
     ("initialize_shot_store", "coffee_shot_store_open"),
     ("coffee_shot_store_open", "exec_sql"),
     ("exec_sql", "sqlite3_exec"),
@@ -544,8 +546,8 @@ SHOT_THERMAL_FIT_PATHS = (
      "load_temperature_learning_row", "sqlite3_step"),
     ("temperature_fit_after_close", "coffee_shot_store_shot_detail",
      "select_shot_row", "sqlite3_step"),
-    ("temperature_fit_after_close", "temperature_fit_candidate_from_pages",
-     "coffee_shot_store_recording_sample_page", "shot_sample_page",
+    ("temperature_fit_after_close", "temperature_fit_page",
+     "coffee_shot_store_thermal_page", "shot_sample_page_owner",
      "sqlite3_step"),
     ("temperature_fit_after_close",
      "coffee_shot_store_temperature_model_fit_apply",
@@ -1081,12 +1083,12 @@ def _max_compiled_path_depth(frame_sizes, paths):
 def _shot_query_store_frame(frame_sizes):
     """Bound the largest public query-page frame chain."""
     sample_page = frame_sizes["coffee_shot_store_sample_page"] + \
-        frame_sizes["shot_sample_page"]
-    recording_page = frame_sizes["coffee_shot_store_recording_sample_page"] + \
-        frame_sizes["shot_sample_page"]
+        frame_sizes["shot_sample_page_owner"]
+    thermal_page = frame_sizes["coffee_shot_store_thermal_page"] + \
+        frame_sizes["shot_sample_page_owner"]
     return max(frame_sizes["coffee_shot_store_recipe_library"],
                frame_sizes["coffee_shot_store_shot_page"],
-               sample_page, recording_page)
+               sample_page, thermal_page)
 
 
 def _recipe_revision_store_frame(frames):
@@ -1112,7 +1114,8 @@ def _shot_event_owner_depth(frame_sizes, steady_outer_depth):
     event_path = _max_compiled_path_depth(frame_sizes, SHOT_EVENT_SQL_PATHS)
     close_fit_path = _max_compiled_path_depth(
         frame_sizes, SHOT_THERMAL_FIT_PATHS)
-    return common + max(event_path, close_fit_path) + steady_outer_depth
+    return steady_outer_depth + max(common + event_path,
+        frame_sizes["storage_task_shot_batch"] + close_fit_path)
 
 
 def _shot_loss_owner_depth(frame_sizes, steady_outer_depth):

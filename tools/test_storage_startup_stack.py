@@ -551,26 +551,28 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
         edge_names = {name for edge in CALL_EDGES for name in edge}
         self.assertLessEqual(edge_names, matcher_names)
 
-    def test_sample_readback_requires_shared_helper_and_counts_its_frame(self):
+    def test_independent_sample_reads_include_the_shared_owner_check(self):
         required_edges = (
-            ("coffee_shot_store_sample_page", "shot_sample_page"),
-            ("coffee_shot_store_recording_sample_page", "shot_sample_page"),
-            ("shot_sample_page", "sqlite3_step"),
+            ("coffee_shot_store_sample_page", "shot_sample_page_owner"),
+            ("coffee_shot_store_thermal_page", "shot_sample_page_owner"),
+            ("coffee_shot_store_sample_page", "sqlite3_step"),
+            ("coffee_shot_store_thermal_page", "sqlite3_step"),
+            ("shot_sample_page_owner", "sqlite3_step"),
         )
         for edge in required_edges:
             self.assertIn(edge, CALL_EDGES)
-        self.assertTrue(FUNCTION_MATCHERS["shot_sample_page"](
-            "shot_sample_page(coffee_shot_store_t*, char const*, unsigned long, "
-            "unsigned short, bool, coffee_shot_sample_page_t*)"))
-        self.assertGreaterEqual(COMPILED_FRAME_BUDGETS["shot_sample_page"], 80)
+        self.assertTrue(FUNCTION_MATCHERS["shot_sample_page_owner"](
+            "shot_sample_page_owner(coffee_shot_store_t*, char const*, unsigned long, "
+            "unsigned short)"))
+        self.assertGreaterEqual(COMPILED_FRAME_BUDGETS["shot_sample_page_owner"], 80)
 
         frames = dict(COMPILED_FRAME_BUDGETS)
         frames.update({
             "coffee_shot_store_recipe_library": 48,
             "coffee_shot_store_shot_page": 64,
             "coffee_shot_store_sample_page": 32,
-            "coffee_shot_store_recording_sample_page": 32,
-            "shot_sample_page": 80,
+            "coffee_shot_store_thermal_page": 32,
+            "shot_sample_page_owner": 80,
         })
         self.assertEqual(_shot_query_store_frame(frames), 112,
                          "wrapper plus shared helper frames stay in the query bound")
@@ -581,13 +583,13 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
             "static void __attribute__((noinline)) temperature_fit_after_close(",
             source)
         required_edges = (
-            ("process_shot_store_event", "temperature_fit_after_close"),
+            ("storage_task_shot_batch", "temperature_fit_after_close"),
             ("temperature_fit_after_close",
-             "temperature_fit_candidate_from_pages"),
-            ("temperature_fit_candidate_from_pages",
-             "coffee_shot_store_recording_sample_page"),
-            ("coffee_shot_store_recording_sample_page", "shot_sample_page"),
-            ("shot_sample_page", "sqlite3_step"),
+             "temperature_fit_page"),
+            ("temperature_fit_page",
+             "coffee_shot_store_thermal_page"),
+            ("coffee_shot_store_thermal_page", "shot_sample_page_owner"),
+            ("shot_sample_page_owner", "sqlite3_step"),
         )
         for edge in required_edges:
             self.assertIn(edge, CALL_EDGES)
@@ -598,9 +600,9 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
                       CALL_EDGES)
         self.assertIn(("select_shot_row", "sqlite3_step"), CALL_EDGES)
         self.assertIn(("temperature_fit_after_close",
-                       "temperature_fit_candidate_from_pages",
-                       "coffee_shot_store_recording_sample_page",
-                       "shot_sample_page", "sqlite3_step"),
+                       "temperature_fit_page",
+                       "coffee_shot_store_thermal_page",
+                       "shot_sample_page_owner", "sqlite3_step"),
                       SHOT_THERMAL_FIT_PATHS)
 
         frames = {name: 0 for path in SHOT_EVENT_SQL_PATHS +
@@ -610,12 +612,12 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
             "storage_task_shot_event_batch": 32,
             "process_shot_store_event": 64,
             "temperature_fit_after_close": 100,
-            "temperature_fit_candidate_from_pages": 30,
-            "coffee_shot_store_recording_sample_page": 20,
-            "shot_sample_page": 80,
+            "temperature_fit_page": 30,
+            "coffee_shot_store_thermal_page": 20,
+            "shot_sample_page_owner": 80,
             "sqlite3_step": 112,
         })
-        self.assertEqual(_shot_event_owner_depth(frames, 112), 582)
+        self.assertEqual(_shot_event_owner_depth(frames, 112), 486)
 
     def test_initializer_partial_inline_and_isra_symbols_are_selected(self):
         symbols = _parse_symbols(

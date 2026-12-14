@@ -1840,9 +1840,7 @@ int main() {
             extract(source, "bool shot_store_event_closes_history(",
                     "void shot_store_failed("),
             extract(source, "void shot_store_failed(",
-                    "static bool temperature_fit_candidate_from_pages("),
-            "static void temperature_fit_after_close("
-            "    ShotStorage &, const coffee_shot_event_t &) {}",
+                    "void shot_history_revision_advance() {"),
             extract(source, "void shot_history_revision_advance() {",
                     "__attribute__((noinline))\nbool process_shot_store_event("),
             extract(source, "__attribute__((noinline))\nbool process_shot_store_event(",
@@ -2131,6 +2129,8 @@ static void reset_job_slots() {
 }
 QueueHandle_t s_shot_event_queue = nullptr;
 static ShotStorage storage = {};
+static bool s_temperature_learning_reset_unresolved = false;
+static bool s_temperature_learning_loaded = false;
 static coffee_shot_request_t *s_shot_job_queue = nullptr;
 static int xQueueReceive(coffee_shot_request_t *queue, coffee_shot_request_t *item, int) {
     if (!queue) return 0;
@@ -2297,9 +2297,13 @@ static uint32_t uxQueueMessagesWaiting(QueueHandle_t queue) {
 static __attribute__((unused)) uint32_t uxQueueSpacesAvailable(QueueHandle_t queue) {
     return queue == nullptr ? 0 : queue->capacity - queue->count;
 }
-static int xQueueReceive(QueueHandle_t queue, void *item, int) {
+static int xQueuePeek(QueueHandle_t queue, void *item, int) {
     if (queue == nullptr || queue->count == 0) return 0;
     *static_cast<coffee_shot_event_t *>(item) = queue->events[0];
+    return pdTRUE;
+}
+static int xQueueReceive(QueueHandle_t queue, void *item, int) {
+    if (!xQueuePeek(queue, item, 0)) return 0;
     memmove(queue->events, queue->events + 1,
             (queue->count - 1) * sizeof(queue->events[0]));
     --queue->count;
@@ -2325,6 +2329,8 @@ static void set_temperature_learning_error(const char *) {}
 #undef coffee_shot_store_apply_loss
 
 static bool shot_query_owner_notification_case() {
+    s_shot_event_queue = nullptr;
+    storage.fit_pending = false;
     char directory[] = "/tmp/coffee-shot-query-wake-XXXXXX";
     if (mkdtemp(directory) == nullptr) return false;
     char path[256] = {};
@@ -2347,7 +2353,23 @@ static bool shot_query_owner_notification_case() {
     request.limit = 8;
     s_shot_job_queue = &request;
     assert(!storage_task_shot_batch(storage, false) && s_shot_job_queue);
+    // A read used to start after four writes even with a backlog.
+    FakeQueue incoming = {};
+    incoming.capacity = 8;
+    for (unsigned i = 0; i < 5; ++i) {
+        coffee_shot_event_t cancel = {};
+        cancel.type = COFFEE_SHOT_EVENT_DISCARD;
+        snprintf(cancel.start.id, sizeof(cancel.start.id), "cancel-%u", i);
+        strcpy(cancel.start.recipe_id, "unspecified");
+        cancel.start.recipe_revision = 1;
+        assert(xQueueSend(&incoming, &cancel, 0));
+    }
+    s_shot_event_queue = &incoming;
     assert(storage_task_shot_batch(storage, true) & kStorageWorkDidOperation);
+    assert(incoming.count == 1 && s_shot_job_queue && !s_query_ui_wake_calls);
+    assert(storage_task_shot_batch(storage, true) & kStorageWorkDidOperation);
+    assert(!incoming.count);
+    s_shot_event_queue = nullptr;
     assert(!s_shot_job_queue);
     if (!s_query_ui_wake_pending || s_query_ui_wake_calls != 1 ||
         s_query_ui_observed_state != 2 || s_query_ui_observed_length == 0 ||

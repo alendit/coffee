@@ -1,149 +1,148 @@
-
-
-static bool temperature_fit_candidate_from_pages(
-    ShotStorage &storage, const coffee_shot_start_t &identity, uint32_t delay_ms,
-    coffee_temperature_model_fit_t *fit) {
-    if (fit == nullptr) return false;
-    auto &workspace = storage.query.temperature_fit.workspace;
-    memset(fit, 0, sizeof(*fit));
-    coffee_temperature_model_fit_reset(&workspace,
-        delay_ms, identity.requested_monotonic_us);
-    uint32_t offset = 0;
-    bool done = false;
-    while (!done) {
-        coffee_shot_sample_page_t *page =
-            &storage.query.temperature_fit.sample_page;
-        const int rc = coffee_shot_store_recording_sample_page(
-            &storage.db, identity.id, offset, 16U, page);
-        if (rc != SQLITE_OK || !page->thermal_page_available) {
-            fit->reason = COFFEE_THERMAL_FIT_MISSING_INPUT;
-            return false;
-        }
-        for (uint16_t index = 0; index < page->thermal_count; ++index) {
-            const coffee_shot_thermal_record_t &record =
-                page->thermal_samples[index];
-            if (record.sample.phase == COFFEE_SHOT_THERMAL_CLOSE) {
-                done = true;
-                break;
-            }
-            coffee_temperature_model_fit_observe(
-                &workspace, record.at_us,
-                &record.sample);
-        }
-        offset += page->thermal_count;
-        if (page->thermal_eof || page->thermal_count == 0) done = true;
+// All delay trials consume the same rows in trace order, including the
+// off-grid prior used by the quantized-RMSE tie break.
+static bool __attribute__((noinline)) temperature_fit_page(ShotStorage &storage) {
+    auto &scratch = storage.query.temperature_fit;
+    uint16_t count = 0;
+    uint8_t eof = 0;
+    const int rc = coffee_shot_store_thermal_page(&storage.db, scratch.start.id,
+        scratch.next_index, 0, storage.fit_page_rows, scratch.rows, &count, &eof);
+    if (rc != SQLITE_OK) {
+        scratch.fit.reason = COFFEE_THERMAL_FIT_MISSING_INPUT;
+        return true;
     }
-    return coffee_temperature_model_fit_finish(&workspace, fit);
+    for (uint16_t i = 0; i < count; ++i) {
+        const auto &record = scratch.rows[i];
+        if (record.sample.phase == COFFEE_SHOT_THERMAL_CLOSE) return true;
+        for (auto &trial : scratch.trials)
+            coffee_temperature_model_fit_observe(&trial, record.at_us, &record.sample);
+        scratch.next_index = record.trace_index + 1U;
+    }
+    return eof || count == 0;
 }
 
-static void __attribute__((noinline)) temperature_fit_after_close(
-    ShotStorage &storage, const coffee_shot_event_t &event) {
+static void temperature_fit_select(ShotStorage &storage) {
+    auto &scratch = storage.query.temperature_fit;
+    auto &fit = scratch.fit;
+    auto &best = scratch.best;
+    uint32_t second_best_rmse = UINT32_MAX;
+    uint8_t accepted_candidates = 0;
+    uint8_t best_reason = COFFEE_THERMAL_FIT_INSUFFICIENT;
+    uint32_t best_observed_samples = 0;
+    uint16_t best_observed_support = 0;
+    uint32_t best_observed_delay_index = 0;
+    for (unsigned index = 0; index < storage.delay_candidates; ++index) {
+        auto &candidate = scratch.candidate;
+        candidate = {};
+        const bool candidate_ok = coffee_temperature_model_fit_finish(
+            &scratch.trials[index], &candidate);
+        if (candidate.sample_count > best_observed_samples) {
+            best_observed_samples = candidate.sample_count;
+            best_observed_support = candidate.support_count;
+            best_observed_delay_index = index;
+        }
+        if (candidate_ok) {
+            ++accepted_candidates;
+            if (candidate.rmse_milli_c < best.rmse_milli_c ||
+                best.reason != COFFEE_THERMAL_FIT_ACCEPTED) {
+                if (best.reason == COFFEE_THERMAL_FIT_ACCEPTED)
+                    second_best_rmse = best.rmse_milli_c;
+                best = candidate;
+            } else if (static_cast<uint32_t>(candidate.rmse_milli_c) <
+                       second_best_rmse) {
+                second_best_rmse = candidate.rmse_milli_c;
+            }
+        } else if (best_reason == COFFEE_THERMAL_FIT_INSUFFICIENT ||
+                   candidate.reason == COFFEE_THERMAL_FIT_MISSING_INPUT ||
+                   candidate.reason == COFFEE_THERMAL_FIT_DEGENERATE ||
+                   candidate.reason == COFFEE_THERMAL_FIT_UNPHYSICAL) {
+            best_reason = candidate.reason;
+        }
+    }
+    if (best.reason == COFFEE_THERMAL_FIT_ACCEPTED) {
+        /* Recorded temperatures are quantized to 1mC. If the delay
+         * candidates cannot be separated by that resolution, retain the
+         * prior delay and still use an identifiable gain fit. */
+        if (accepted_candidates >= 2U &&
+            second_best_rmse != UINT32_MAX &&
+            second_best_rmse <=
+                static_cast<uint32_t>(best.rmse_milli_c) + 1U) {
+            auto &gain_only = scratch.candidate;
+            gain_only = {};
+            const auto &prior_trial = scratch.trials[storage.delay_candidates];
+            const uint32_t prior_delay = prior_trial.heater_delay_ms;
+            if (coffee_temperature_model_fit_finish(&prior_trial, &gain_only)) {
+                fit = gain_only;
+                fit.reason = COFFEE_THERMAL_FIT_DELAY_UNIDENTIFIABLE;
+                fit.heater_delay_ms = prior_delay;
+                fit.delay_grid_index = prior_delay / 1000U;
+            } else {
+                fit.reason = gain_only.reason == COFFEE_THERMAL_FIT_NONE ?
+                    COFFEE_THERMAL_FIT_DEGENERATE : gain_only.reason;
+                fit.rmse_milli_c = gain_only.rmse_milli_c;
+                fit.support_count = gain_only.support_count;
+                fit.sample_count = gain_only.sample_count;
+                fit.delay_grid_index = prior_delay / 1000U;
+            }
+        } else {
+            fit = best;
+        }
+    } else {
+        fit.reason = best_reason;
+        fit.sample_count = best_observed_samples;
+        fit.support_count = best_observed_support;
+        fit.delay_grid_index = best_observed_delay_index;
+    }
+}
+
+// Return to the recording queue after each page. No open SQL statement or
+// transaction spans a yield, and no other query can reuse scratch mid-fit.
+static void __attribute__((noinline)) temperature_fit_after_close(ShotStorage &storage) {
     portENTER_CRITICAL(&s_lock);
     const bool reset_unresolved = s_temperature_learning_reset_unresolved;
     portEXIT_CRITICAL(&s_lock);
-    if (reset_unresolved) return;
+    storage.fit_pending = false;
+    if (reset_unresolved || !storage.db.ready) return;
     auto &scratch = storage.query.temperature_fit;
-    memset(&scratch, 0, sizeof(scratch));
     auto &fit = scratch.fit;
     auto &learned = scratch.learned;
-    auto &prior = scratch.prior;
-    auto &detail = scratch.detail;
-    coffee_text_copy(fit.shot_id, sizeof(fit.shot_id), event.start.id);
-    coffee_text_copy(fit.recipe_id, sizeof(fit.recipe_id),
-        event.start.recipe_id);
-    fit.recipe_revision = event.start.recipe_revision;
-    if (coffee_shot_store_temperature_learning_load(&storage.db,
-            &prior) != SQLITE_OK) {
-        fit.reason = COFFEE_THERMAL_FIT_STORAGE_ERROR;
-    } else if (coffee_shot_store_shot_detail(&storage.db, event.start.id,
-            &detail) != SQLITE_OK) {
-        fit.reason = COFFEE_THERMAL_FIT_MISSING_INPUT;
-    } else if (detail.status == COFFEE_SHOT_INTERRUPTED) {
-        fit.reason = event.thermal.close_reason ==
-                COFFEE_SHOT_THERMAL_CLOSE_STEAM ||
-            event.thermal.close_reason == COFFEE_SHOT_THERMAL_CLOSE_WATER ?
-                COFFEE_THERMAL_FIT_MODE_PREEMPTED :
-                COFFEE_THERMAL_FIT_MISSING_INPUT;
-    } else if (detail.status != COFFEE_SHOT_COMPLETE) {
-        fit.reason = COFFEE_THERMAL_FIT_INSUFFICIENT;
-    } else {
-        auto &best = scratch.best;
-        uint32_t second_best_rmse = UINT32_MAX;
-        uint8_t accepted_candidates = 0;
-        uint8_t best_reason = COFFEE_THERMAL_FIT_INSUFFICIENT;
-        uint32_t best_observed_samples = 0;
-        uint16_t best_observed_support = 0;
-        uint32_t best_observed_delay_index = 0;
-        for (uint32_t delay_ms = 0; delay_ms <= 30000U; delay_ms += 1000U) {
-            auto &candidate = scratch.candidate;
-            const bool candidate_ok = temperature_fit_candidate_from_pages(storage,
-                event.start, delay_ms, &candidate);
-            if (candidate.sample_count > best_observed_samples) {
-                best_observed_samples = candidate.sample_count;
-                best_observed_support = candidate.support_count;
-                best_observed_delay_index = delay_ms / 1000U;
-            }
-            if (candidate_ok) {
-                ++accepted_candidates;
-                if (candidate.rmse_milli_c < best.rmse_milli_c ||
-                    best.reason != COFFEE_THERMAL_FIT_ACCEPTED) {
-                    if (best.reason == COFFEE_THERMAL_FIT_ACCEPTED)
-                        second_best_rmse = best.rmse_milli_c;
-                    best = candidate;
-                } else if (static_cast<uint32_t>(candidate.rmse_milli_c) <
-                           second_best_rmse) {
-                    second_best_rmse = candidate.rmse_milli_c;
-                }
-            } else if (best_reason == COFFEE_THERMAL_FIT_INSUFFICIENT ||
-                       candidate.reason == COFFEE_THERMAL_FIT_MISSING_INPUT ||
-                       candidate.reason == COFFEE_THERMAL_FIT_DEGENERATE ||
-                       candidate.reason == COFFEE_THERMAL_FIT_UNPHYSICAL) {
-                best_reason = candidate.reason;
-            }
-        }
-        if (best.reason == COFFEE_THERMAL_FIT_ACCEPTED) {
-            /* Recorded temperatures are quantized to 1mC. If the delay
-             * candidates cannot be separated by that resolution, retain the
-             * prior delay and still use an identifiable gain fit. */
-            if (accepted_candidates >= 2U &&
-                second_best_rmse != UINT32_MAX &&
-                second_best_rmse <=
-                    static_cast<uint32_t>(best.rmse_milli_c) + 1U) {
-                auto &gain_only = scratch.candidate;
-                const uint32_t prior_delay = prior.thermal_model_available ?
-                    prior.heater_delay_ms : COFFEE_THERMAL_MODEL_SEED_DELAY_MS;
-                if (temperature_fit_candidate_from_pages(storage, event.start,
-                        prior_delay, &gain_only)) {
-                    fit = gain_only;
-                    fit.reason = COFFEE_THERMAL_FIT_DELAY_UNIDENTIFIABLE;
-                    fit.heater_delay_ms = prior_delay;
-                    fit.delay_grid_index = prior_delay / 1000U;
-                } else {
-                    fit.reason = gain_only.reason == COFFEE_THERMAL_FIT_NONE ?
-                        COFFEE_THERMAL_FIT_DEGENERATE : gain_only.reason;
-                    fit.rmse_milli_c = gain_only.rmse_milli_c;
-                    fit.support_count = gain_only.support_count;
-                    fit.sample_count = gain_only.sample_count;
-                    fit.delay_grid_index = prior_delay / 1000U;
-                }
-            } else {
-                fit = best;
-                coffee_text_copy(fit.shot_id, sizeof(fit.shot_id),
-                    event.start.id);
-                coffee_text_copy(fit.recipe_id, sizeof(fit.recipe_id),
-                    event.start.recipe_id);
-                fit.recipe_revision = event.start.recipe_revision;
-            }
+    const auto &start = scratch.start;
+    if (scratch.next_index == 0) {
+        auto &prior = scratch.prior;
+        auto &detail = scratch.detail;
+        fit = {};
+        scratch.best = {};
+        if (coffee_shot_store_temperature_learning_load(&storage.db,
+                &prior) != SQLITE_OK) {
+            fit.reason = COFFEE_THERMAL_FIT_STORAGE_ERROR;
+        } else if (coffee_shot_store_shot_detail(&storage.db, start.id,
+                &detail) != SQLITE_OK) {
+            fit.reason = COFFEE_THERMAL_FIT_MISSING_INPUT;
+        } else if (detail.status == COFFEE_SHOT_INTERRUPTED) {
+            fit.reason = scratch.close_reason == COFFEE_SHOT_THERMAL_CLOSE_STEAM ||
+                scratch.close_reason == COFFEE_SHOT_THERMAL_CLOSE_WATER ?
+                    COFFEE_THERMAL_FIT_MODE_PREEMPTED :
+                    COFFEE_THERMAL_FIT_MISSING_INPUT;
+        } else if (detail.status != COFFEE_SHOT_COMPLETE) {
+            fit.reason = COFFEE_THERMAL_FIT_INSUFFICIENT;
         } else {
-            fit.reason = best_reason;
-            fit.sample_count = best_observed_samples;
-            fit.support_count = best_observed_support;
-            fit.delay_grid_index = best_observed_delay_index;
+            const uint32_t prior_delay = prior.thermal_model_available ?
+                prior.heater_delay_ms : COFFEE_THERMAL_MODEL_SEED_DELAY_MS;
+            for (unsigned i = 0; i <= storage.delay_candidates; ++i)
+                coffee_temperature_model_fit_reset(&scratch.trials[i],
+                    i == storage.delay_candidates ? prior_delay : i * 1000U,
+                    start.requested_monotonic_us);
         }
     }
-    coffee_text_copy(fit.shot_id, sizeof(fit.shot_id), event.start.id);
-    coffee_text_copy(fit.recipe_id, sizeof(fit.recipe_id), event.start.recipe_id);
-    fit.recipe_revision = event.start.recipe_revision;
+    if (fit.reason == COFFEE_THERMAL_FIT_NONE) {
+        if (!temperature_fit_page(storage)) {
+            storage.fit_pending = true;
+            return;
+        }
+        if (fit.reason == COFFEE_THERMAL_FIT_NONE) temperature_fit_select(storage);
+    }
+    coffee_text_copy(fit.shot_id, sizeof(fit.shot_id), start.id);
+    coffee_text_copy(fit.recipe_id, sizeof(fit.recipe_id), start.recipe_id);
+    fit.recipe_revision = start.recipe_revision;
     const int rc = coffee_shot_store_temperature_model_fit_apply(
         &storage.db, &fit, &learned);
     if (rc == SQLITE_OK) {

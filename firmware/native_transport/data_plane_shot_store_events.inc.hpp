@@ -41,8 +41,13 @@ bool process_shot_store_event(ShotStorage &storage, coffee_shot_event_t &event) 
          event.terminal_status == COFFEE_SHOT_INCOMPLETE);
     if (completed_history) shot_history_revision_advance();
     if (event.type == COFFEE_SHOT_EVENT_THERMAL &&
-        event.thermal.phase == COFFEE_SHOT_THERMAL_CLOSE)
-        temperature_fit_after_close(storage, event);
+        event.thermal.phase == COFFEE_SHOT_THERMAL_CLOSE) {
+        auto &fit = storage.query.temperature_fit;
+        fit.start = event.start;
+        fit.close_reason = event.thermal.close_reason;
+        fit.next_index = 0;
+        storage.fit_pending = true;
+    }
     return true;
 }
 

@@ -272,16 +272,11 @@ extern "C" int coffee_shot_store_shot_detail(
     return finish_statement(store, statement, rc, "read shot stage trace");
 }
 
-static int shot_sample_page(
-    coffee_shot_store_t *store, const char *id, uint32_t offset,
-    uint16_t limit, bool include_thermal,
-    coffee_shot_sample_page_t *page) {
+static __attribute__((noinline)) int shot_sample_page_owner(
+    coffee_shot_store_t *store, const char *id, uint32_t offset, uint16_t limit) {
     if (store == nullptr || !store->ready || !valid_entity_id(id) ||
-        page == nullptr || validate_page(offset, limit,
+        validate_page(offset, limit,
             COFFEE_SHOT_RECORDING_COLUMNS_PAGE_MAX) != SQLITE_OK) return SQLITE_RANGE;
-    memset(page, 0, sizeof(*page));
-    page->thermal_eof = include_thermal ? 0U : 1U;
-    page->thermal_page_available = include_thermal ? 1U : 0U;
     sqlite3_stmt *statement = nullptr;
     int rc = prepare(store, "SELECT 1 FROM shots WHERE id=?",
                      &statement, "check shot sample owner");
@@ -291,12 +286,18 @@ static int shot_sample_page(
     if (rc == SQLITE_ROW) rc = SQLITE_OK;
     else if (rc == SQLITE_DONE) rc = SQLITE_NOTFOUND;
     rc = finish_statement(store, statement, rc, "check shot sample owner");
-    if (rc == SQLITE_NOTFOUND) {
-        copy_error(store, "shot does not exist");
-        return rc;
-    }
+    if (rc == SQLITE_NOTFOUND) copy_error(store, "shot does not exist");
+    return rc;
+}
+
+extern "C" int coffee_shot_store_sample_page(
+    coffee_shot_store_t *store, const char *id, uint32_t offset,
+    uint16_t limit, coffee_shot_sample_page_t *page) {
+    if (page == nullptr) return SQLITE_RANGE;
+    int rc = shot_sample_page_owner(store, id, offset, limit);
     if (rc != SQLITE_OK) return rc;
-    statement = nullptr;
+    memset(page, 0, sizeof(*page));
+    sqlite3_stmt *statement = nullptr;
     rc = prepare(store,
         "SELECT sample_index,cycle_count,temperature_observations,"
         "heater_observations,temperature_mean_c,temperature_display_offset_c,"
@@ -347,139 +348,111 @@ static int shot_sample_page(
     }
     rc = finish_statement(store, statement, SQLITE_OK, "read shot sample page");
     if (rc != SQLITE_OK) return rc;
-    const bool sample_eof = page->eof != 0;
-    if (include_thermal) {
-        statement = nullptr;
-        rc = prepare(store,
-            "SELECT trace_index,at_us,phase,close_reason,"
-            "sensor_temperature_milli_c,display_offset_milli_c,"
-            "heater_request_permille,heater_actual_permille,heater_owner_id,"
-            "pump_on,valve_on,path_owner_id,reported_output_flow_at_us,"
-            "reported_output_flow_cg_s,reported_output_flow_source,"
-            "pump_inlet_estimate_at_us,pump_inlet_estimate_milli_g_s,"
-            "pump_inlet_estimate_source,water_load_milli_g_s,"
-            "water_load_source,lost_before FROM shot_thermal_samples "
-            "WHERE shot_id=? ORDER BY trace_index LIMIT ? OFFSET ?",
-            &statement, "prepare shot thermal context page");
-        if (rc != SQLITE_OK) return rc;
-        bind_text(statement, 1, id);
-        sqlite3_bind_int(statement, 2, limit + 1);
-        sqlite3_bind_int64(statement, 3, offset);
-        while ((rc = sqlite3_step(statement)) == SQLITE_ROW) {
-            if (page->thermal_count == limit) {
-                page->thermal_eof = 0;
-                break;
-            }
-            coffee_shot_thermal_record_t *record =
-                &page->thermal_samples[page->thermal_count++];
-            record->trace_index = static_cast<uint32_t>(
-                sqlite3_column_int64(statement, 0));
-            record->at_us = static_cast<uint64_t>(
-                sqlite3_column_int64(statement, 1));
-            coffee_shot_thermal_sample_t *sample = &record->sample;
-            sample->phase = static_cast<uint8_t>(
-                sqlite3_column_int(statement, 2));
-            sample->close_reason = static_cast<uint8_t>(
-                sqlite3_column_int(statement, 3));
-            sample->sensor_temperature_valid =
-                sqlite3_column_type(statement, 4) != SQLITE_NULL;
-            if (sample->sensor_temperature_valid)
-                sample->sensor_temperature_milli_c = sqlite3_column_int(
-                    statement, 4);
-            sample->display_offset_valid =
-                sqlite3_column_type(statement, 5) != SQLITE_NULL;
-            if (sample->display_offset_valid)
-                sample->display_offset_milli_c = sqlite3_column_int(
-                    statement, 5);
-            sample->heater_request_valid =
-                sqlite3_column_type(statement, 6) != SQLITE_NULL;
-            if (sample->heater_request_valid)
-                sample->heater_request_permille = sqlite3_column_int(
-                    statement, 6);
-            sample->heater_actual_valid =
-                sqlite3_column_type(statement, 7) != SQLITE_NULL;
-            if (sample->heater_actual_valid)
-                sample->heater_actual_permille = sqlite3_column_int(
-                    statement, 7);
-            sample->heater_owner_id = static_cast<uint32_t>(
-                sqlite3_column_int64(statement, 8));
-            sample->pump_on = static_cast<uint8_t>(
-                sqlite3_column_int(statement, 9));
-            sample->valve_on = static_cast<uint8_t>(
-                sqlite3_column_int(statement, 10));
-            sample->path_owner_id = static_cast<uint32_t>(
-                sqlite3_column_int64(statement, 11));
-            sample->reported_output_flow_valid =
-                sqlite3_column_type(statement, 13) != SQLITE_NULL;
-            if (sqlite3_column_type(statement, 12) != SQLITE_NULL)
-                sample->reported_output_flow_at_us = static_cast<uint64_t>(
-                    sqlite3_column_int64(statement, 12));
-            if (sample->reported_output_flow_valid)
-                sample->reported_output_flow_cg_s = sqlite3_column_int(
-                    statement, 13);
-            sample->reported_output_flow_source = static_cast<uint8_t>(
-                sqlite3_column_int(statement, 14));
-            sample->pump_inlet_estimate_valid =
-                sqlite3_column_type(statement, 16) != SQLITE_NULL;
-            if (sqlite3_column_type(statement, 15) != SQLITE_NULL)
-                sample->pump_inlet_estimate_at_us = static_cast<uint64_t>(
-                    sqlite3_column_int64(statement, 15));
-            if (sample->pump_inlet_estimate_valid)
-                sample->pump_inlet_estimate_milli_g_s = sqlite3_column_int(
-                    statement, 16);
-            sample->pump_inlet_estimate_source = static_cast<uint8_t>(
-                sqlite3_column_int(statement, 17));
-            sample->water_load_valid =
-                sqlite3_column_type(statement, 18) != SQLITE_NULL;
-            if (sample->water_load_valid)
-                sample->water_load_milli_g_s = sqlite3_column_int(
-                    statement, 18);
-            sample->water_load_source = static_cast<uint8_t>(
-                sqlite3_column_int(statement, 19));
-            sample->lost_before = static_cast<uint32_t>(
-                sqlite3_column_int64(statement, 20));
-        }
-        if (rc == SQLITE_DONE) page->thermal_eof = 1;
-        else if (rc != SQLITE_ROW) {
-            rc = finish_statement(store, statement, rc,
-                                  "read shot thermal context page");
-            return rc;
-        }
-        rc = finish_statement(store, statement, SQLITE_OK,
-                              "read shot thermal context page");
-        if (rc != SQLITE_OK) return rc;
-    }
-    if (!include_thermal) {
-        page->next_offset = offset + page->count;
-        return SQLITE_OK;
-    }
-    const bool thermal_eof = page->thermal_eof != 0;
-    uint16_t advance = 0;
-    if (sample_eof && thermal_eof) {
-        advance = page->count > page->thermal_count ?
-            page->count : page->thermal_count;
-    } else if (sample_eof) {
-        advance = page->thermal_count;
-    } else if (thermal_eof) {
-        advance = page->count;
-    } else {
-        advance = page->count < page->thermal_count ?
-            page->count : page->thermal_count;
-    }
-    page->next_offset = offset + advance;
+    page->next_offset = offset + page->count;
     return SQLITE_OK;
 }
 
-extern "C" int coffee_shot_store_sample_page(
-    coffee_shot_store_t *store, const char *id, uint32_t offset,
-    uint16_t limit, coffee_shot_sample_page_t *page) {
-    return shot_sample_page(store, id, offset, limit, false, page);
-}
-
-extern "C" int coffee_shot_store_recording_sample_page(
-    coffee_shot_store_t *store, const char *id, uint32_t offset,
-    uint16_t limit, coffee_shot_sample_page_t *page) {
-    return shot_sample_page(store, id, offset, limit, true, page);
+extern "C" int coffee_shot_store_thermal_page(
+    coffee_shot_store_t *store, const char *id, uint32_t first_index,
+    uint32_t offset, uint16_t limit, coffee_shot_thermal_record_t *rows,
+    uint16_t *count, uint8_t *eof) {
+    if (!rows || !count || !eof) return SQLITE_RANGE;
+    int rc = shot_sample_page_owner(store, id, offset, limit);
+    if (rc != SQLITE_OK) return rc;
+    *count = 0;
+    *eof = 0;
+    sqlite3_stmt *statement = nullptr;
+    rc = prepare(store,
+        "SELECT trace_index,at_us,phase,close_reason,"
+        "sensor_temperature_milli_c,display_offset_milli_c,"
+        "heater_request_permille,heater_actual_permille,heater_owner_id,"
+        "pump_on,valve_on,path_owner_id,reported_output_flow_at_us,"
+        "reported_output_flow_cg_s,reported_output_flow_source,"
+        "pump_inlet_estimate_at_us,pump_inlet_estimate_milli_g_s,"
+        "pump_inlet_estimate_source,water_load_milli_g_s,"
+        "water_load_source,lost_before FROM shot_thermal_samples "
+        "WHERE shot_id=?1 AND trace_index>=?2 ORDER BY trace_index LIMIT ?3 OFFSET ?4",
+        &statement, "prepare shot thermal context page");
+    if (rc != SQLITE_OK) return rc;
+    bind_text(statement, 1, id);
+    sqlite3_bind_int64(statement, 2, first_index);
+    sqlite3_bind_int(statement, 3, limit + 1);
+    sqlite3_bind_int64(statement, 4, offset);
+    while ((rc = sqlite3_step(statement)) == SQLITE_ROW) {
+        if (*count == limit) break;
+        coffee_shot_thermal_record_t *record = &rows[(*count)++];
+        *record = {};
+        record->trace_index = static_cast<uint32_t>(
+            sqlite3_column_int64(statement, 0));
+        record->at_us = static_cast<uint64_t>(
+            sqlite3_column_int64(statement, 1));
+        coffee_shot_thermal_sample_t *sample = &record->sample;
+        sample->phase = static_cast<uint8_t>(
+            sqlite3_column_int(statement, 2));
+        sample->close_reason = static_cast<uint8_t>(
+            sqlite3_column_int(statement, 3));
+        sample->sensor_temperature_valid =
+            sqlite3_column_type(statement, 4) != SQLITE_NULL;
+        if (sample->sensor_temperature_valid)
+            sample->sensor_temperature_milli_c = sqlite3_column_int(
+                statement, 4);
+        sample->display_offset_valid =
+            sqlite3_column_type(statement, 5) != SQLITE_NULL;
+        if (sample->display_offset_valid)
+            sample->display_offset_milli_c = sqlite3_column_int(
+                statement, 5);
+        sample->heater_request_valid =
+            sqlite3_column_type(statement, 6) != SQLITE_NULL;
+        if (sample->heater_request_valid)
+            sample->heater_request_permille = sqlite3_column_int(
+                statement, 6);
+        sample->heater_actual_valid =
+            sqlite3_column_type(statement, 7) != SQLITE_NULL;
+        if (sample->heater_actual_valid)
+            sample->heater_actual_permille = sqlite3_column_int(
+                statement, 7);
+        sample->heater_owner_id = static_cast<uint32_t>(
+            sqlite3_column_int64(statement, 8));
+        sample->pump_on = static_cast<uint8_t>(
+            sqlite3_column_int(statement, 9));
+        sample->valve_on = static_cast<uint8_t>(
+            sqlite3_column_int(statement, 10));
+        sample->path_owner_id = static_cast<uint32_t>(
+            sqlite3_column_int64(statement, 11));
+        sample->reported_output_flow_valid =
+            sqlite3_column_type(statement, 13) != SQLITE_NULL;
+        if (sqlite3_column_type(statement, 12) != SQLITE_NULL)
+            sample->reported_output_flow_at_us = static_cast<uint64_t>(
+                sqlite3_column_int64(statement, 12));
+        if (sample->reported_output_flow_valid)
+            sample->reported_output_flow_cg_s = sqlite3_column_int(
+                statement, 13);
+        sample->reported_output_flow_source = static_cast<uint8_t>(
+            sqlite3_column_int(statement, 14));
+        sample->pump_inlet_estimate_valid =
+            sqlite3_column_type(statement, 16) != SQLITE_NULL;
+        if (sqlite3_column_type(statement, 15) != SQLITE_NULL)
+            sample->pump_inlet_estimate_at_us = static_cast<uint64_t>(
+                sqlite3_column_int64(statement, 15));
+        if (sample->pump_inlet_estimate_valid)
+            sample->pump_inlet_estimate_milli_g_s = sqlite3_column_int(
+                statement, 16);
+        sample->pump_inlet_estimate_source = static_cast<uint8_t>(
+            sqlite3_column_int(statement, 17));
+        sample->water_load_valid =
+            sqlite3_column_type(statement, 18) != SQLITE_NULL;
+        if (sample->water_load_valid)
+            sample->water_load_milli_g_s = sqlite3_column_int(
+                statement, 18);
+        sample->water_load_source = static_cast<uint8_t>(
+            sqlite3_column_int(statement, 19));
+        sample->lost_before = static_cast<uint32_t>(
+            sqlite3_column_int64(statement, 20));
+    }
+    if (rc == SQLITE_DONE) *eof = 1;
+    return finish_statement(store, statement,
+        rc == SQLITE_DONE || rc == SQLITE_ROW ? SQLITE_OK : rc,
+        "read shot thermal context page");
 }
 
 extern "C" int coffee_shot_store_scale_event_page(

@@ -55,6 +55,11 @@ int coffee_data_plane_process_shot_event(
     coffee_shot_store_t *store, const coffee_shot_event_t *event,
     coffee_temperature_learning_state_t *state);
 bool coffee_data_plane_history_revision_witness();
+static int read_thermal(coffee_shot_store_t *store, const char *id,
+                        uint32_t offset, uint16_t limit, coffee_shot_sample_page_t *page) {
+    return coffee_shot_store_thermal_page(store, id, 0, offset, limit,
+        page->thermal_samples, &page->thermal_count, &page->thermal_eof);
+}
 static coffee_temperature_learning_state_t s_test_temperature_learning_state = {};
 
 struct PressureAdcHarness {
@@ -831,9 +836,11 @@ static int test_native_owner_lifecycle_store() {
         after_recovery.status == COFFEE_SHOT_COMPLETE &&
         after_recovery.quality_flags == 0);
     coffee_shot_sample_page_t recording = {};
-    CHECK(coffee_shot_store_recording_sample_page(&store, "e2e-shot-1", 0,
+    CHECK(coffee_shot_store_sample_page(&store, "e2e-shot-1", 0,
         64, &recording) == SQLITE_OK);
-    CHECK(recording.thermal_page_available && recording.eof &&
+    CHECK(read_thermal(&store, "e2e-shot-1", 0,
+        64, &recording) == SQLITE_OK);
+    CHECK(recording.eof &&
         recording.thermal_eof && recording.thermal_count == 60);
     CHECK(recording.thermal_samples[0].sample.phase ==
             COFFEE_SHOT_THERMAL_PRE_CONTEXT &&
@@ -914,7 +921,7 @@ static int test_native_owner_lifecycle_store() {
     uint8_t sample_eof = 0;
     do {
         coffee_shot_sample_page_t sample_page = {};
-        CHECK(coffee_shot_store_recording_sample_page(&store, "e2e-shot-1",
+        CHECK(coffee_shot_store_sample_page(&store, "e2e-shot-1",
             sample_offset, 16, &sample_page) == SQLITE_OK);
         char sample_json[8192] = {};
         uint32_t next = 0;
@@ -934,9 +941,8 @@ static int test_native_owner_lifecycle_store() {
     thermal_eof = 0;
     do {
         coffee_shot_sample_page_t thermal_page = {};
-        CHECK(coffee_shot_store_recording_sample_page(&store, "e2e-shot-1",
-            thermal_offset, 16, &thermal_page) == SQLITE_OK &&
-            thermal_page.thermal_page_available);
+        CHECK(read_thermal(&store, "e2e-shot-1",
+            thermal_offset, 16, &thermal_page) == SQLITE_OK);
         char thermal_page_json[8192] = {};
         uint32_t next = 0;
         uint8_t eof = 0;
@@ -978,7 +984,7 @@ static int test_native_owner_lifecycle_store() {
         detail.end_monotonic_us == second_start_us + 6000000ULL &&
         strcmp(detail.stop_reason, "manual_stop") == 0);
     coffee_shot_sample_page_t preempted = {};
-    CHECK(coffee_shot_store_recording_sample_page(&store, "e2e-shot-2", 0,
+    CHECK(read_thermal(&store, "e2e-shot-2", 0,
         64, &preempted) == SQLITE_OK && preempted.thermal_count == 1 &&
         preempted.thermal_samples[0].sample.phase == COFFEE_SHOT_THERMAL_CLOSE &&
         preempted.thermal_samples[0].sample.close_reason ==
@@ -1001,7 +1007,7 @@ static int test_native_owner_lifecycle_store() {
     CHECK(coffee_shot_store_shot_detail(&store, "e2e-shot-3", &detail) ==
         SQLITE_OK && detail.status == COFFEE_SHOT_INTERRUPTED);
     coffee_shot_sample_page_t mode_closed = {};
-    CHECK(coffee_shot_store_recording_sample_page(&store, "e2e-shot-3", 0,
+    CHECK(read_thermal(&store, "e2e-shot-3", 0,
         64, &mode_closed) == SQLITE_OK && mode_closed.thermal_count >= 1 &&
         mode_closed.thermal_samples[mode_closed.thermal_count - 1].sample.phase ==
             COFFEE_SHOT_THERMAL_CLOSE &&
@@ -1083,8 +1089,22 @@ static int test_native_owner_lifecycle_store() {
         false, &thermal_state));
     CHECK(coffee_shot_store_temperature_learning_load(&store, &thermal_state) ==
         SQLITE_OK && thermal_state.thermal_fit_shot_id[0] == '\0');
+    // Regression: a fit used to reread the entire shot for each delay,
+    // starving recording of the next shot. Count real SQL reads at close.
+    unsigned reads[2] = {};
+    auto trace = [](unsigned, void *data, void *, void *sql) -> int {
+        auto *counts = static_cast<unsigned *>(data);
+        const auto *text = static_cast<const char *>(sql);
+        if (strstr(text, "FROM shot_thermal_samples ")) ++counts[0];
+        if (strstr(text, "FROM shot_samples ")) ++counts[1];
+        return 0;
+    };
+    auto *connection = static_cast<sqlite3 *>(store.connection);
+    CHECK(sqlite3_trace_v2(connection, SQLITE_TRACE_STMT, trace, reads) == SQLITE_OK);
     CHECK(process_synthetic_close(&store, &known_fit_start, 25U, 90U,
         COFFEE_SHOT_THERMAL_CLOSE_RECOVERY_COMPLETE, &thermal_state) == 1);
+    CHECK(sqlite3_trace_v2(connection, 0, nullptr, nullptr) == SQLITE_OK);
+    CHECK(reads[0] == 3 && reads[1] == 0);
     CHECK(coffee_shot_store_temperature_learning_load(&store, &thermal_state) ==
         SQLITE_OK && thermal_state.thermal_model_available &&
         (thermal_state.thermal_fit_reason == COFFEE_THERMAL_FIT_ACCEPTED ||

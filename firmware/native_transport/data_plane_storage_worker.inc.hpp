@@ -18,12 +18,23 @@ uint8_t storage_task_capture_batch(bool mounted) {
 
 // Keep serialized event, loss and query scratch in separate stack frames.
 __attribute__((noinline))
-uint8_t storage_task_shot_event_batch(ShotStorage &storage, bool mounted) {
+uint8_t storage_task_shot_event_batch(ShotStorage &storage, bool mounted,
+                                      bool &waiting_close) {
     uint8_t result = 0;
     for (unsigned i = 0; i < 4 && mounted && storage.db.ready; ++i) {
         coffee_shot_event_t event = {};
-        if (s_shot_event_queue == nullptr ||
-            xQueueReceive(s_shot_event_queue, &event, 0) != pdTRUE) break;
+        if (s_shot_event_queue == nullptr) break;
+        // The worker is the sole consumer. Leave a second close in FIFO
+        // order until the prior fit releases its slot.
+        if (storage.fit_pending) {
+            if (xQueuePeek(s_shot_event_queue, &event, 0) != pdTRUE) break;
+            if (event.type == COFFEE_SHOT_EVENT_THERMAL &&
+                event.thermal.phase == COFFEE_SHOT_THERMAL_CLOSE) {
+                waiting_close = true;
+                break;
+            }
+        }
+        if (xQueueReceive(s_shot_event_queue, &event, 0) != pdTRUE) break;
         result |= kStorageWorkHadRecord | kStorageWorkDidOperation;
         storage_set_operation("shot-record");
         process_shot_store_event(storage, event);
@@ -58,9 +69,21 @@ bool storage_task_shot_query_batch(ShotStorage &storage, bool mounted) {
 
 __attribute__((noinline))
 uint8_t storage_task_shot_batch(ShotStorage &storage, bool mounted) {
-    uint8_t result = storage_task_shot_event_batch(storage, mounted);
+    if (!mounted || !storage.db.ready) return 0;
+    bool waiting_close = false;
+    uint8_t result = storage_task_shot_event_batch(storage, mounted, waiting_close);
     if (storage_task_shot_loss_batch(storage, mounted)) {
         result |= kStorageWorkDidOperation;
+    }
+    // Keep draining incoming observations before starting a read. Fit
+    // scratch shares the query slot, so a page always ends this turn.
+    if (!waiting_close && s_shot_event_queue &&
+        uxQueueMessagesWaiting(s_shot_event_queue))
+        return result;
+    if (storage.db.ready && storage.fit_pending) {
+        storage_set_operation("thermal-fit");
+        temperature_fit_after_close(storage);
+        return result | kStorageWorkHadRecord | kStorageWorkDidOperation;
     }
     if (storage_task_shot_query_batch(storage, mounted)) {
         result |= kStorageWorkHadRecord | kStorageWorkDidOperation;
