@@ -33,7 +33,13 @@ pattern and step setting from the displayed series. Live measurements
 use solid lines. Requests and stored interval averages use steps.
 Comparison keeps the primary trace color and dashes the second recording.
 
-`shot-inspector.js` owns the shared time window, ticks, cursor and selection.
+`shot-profile.js` assigns cyan, violet, coral, mint, rose and gold in
+recipe order, repeating after six stages. Preheat and finishing sit outside
+that sequence. `shot-inspector.js` passes the same interval colors to the
+strip, plots and PNG, with a deeper tint for the selected or active stage.
+Zoom clips each band to the visible window.
+
+The inspector owns the shared time window, ticks, cursor and selection.
 It subtracts the request-to-start offset for shot-clock labels and adds it
 back for numeric input. Each panel reads its last sample at or before the
 cursor and shows that sample's time. A stale reading loses its marker.

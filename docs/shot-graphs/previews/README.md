@@ -5,18 +5,16 @@ full [desktop](../../screenshots/browser-shot-history.png) and
 [phone](../../screenshots/browser-shot-history-phone.png) screenshots
 include dashboard navigation, the selected recording and graph preferences.
 
-The README shows the shot review on [desktop](../../screenshots/browser-shot-review.png)
-and [phone](../../screenshots/browser-shot-review-phone.png). Chrome rendered
-both views in the local dashboard using the recorded Cremina Level Kimbo
-shot with the ramp selected and the cursor at 16.650 s.
+Chrome rendered the [desktop](../../screenshots/browser-shot-review.png)
+and [phone](../../screenshots/browser-shot-review-phone.png) reviews using
+the minified dashboard and a local controller fixture. The header shows
+simulated connections. The shot data comes from the 08:29 Cremina Level
+Kimbo recording on 12 December 2026.
 
 The [desktop](desktop.png), [phone](phone.png) and [zoomed phone](phone-zoom.png)
-captures show the 08:29 Cremina Level Kimbo recording from 12 December 2026.
-Chrome loaded the history page from the controller after a temporary
-browser update through the controller workspace. The version in the header
-identifies the installed firmware. Stage 3 spans 15.199 to 25.399 seconds.
-At the 16.650 s cursor the pressure, pump and cup readings
-have different sample times. The dashed target is an estimate.
+captures show the selected ramp in coral from 15.199 to 25.399 seconds.
+At the 16.650 s cursor the pressure, pump and cup readings have different
+sample times. The dashed target is an estimate.
 
 **Share** produced the [overview PNG](export-overview.png) and the
 [six-trace PNG](export.png). The latter uses **Zoom to stage** and all the

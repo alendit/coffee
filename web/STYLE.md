@@ -14,8 +14,9 @@ decorative bitmap assets, or additional dependencies are required.
 
 Use blue for pressure, violet for pump request, teal for cup weight,
 steel blue for flow, berry for temperature and amber for heater request.
-Use a dashed slate target and a thin navy cursor. Keep axis labels legible
-against both white plots and the pale blue selection. The chart legend,
+Use a dashed slate target and a thin navy cursor. Shade each observed
+stage with its strip color and deepen that shade on selection. Keep the
+grid, cursor and traces legible across all six colors. The chart legend,
 readings, dots and [PNG exports](../docs/shot-graphs/previews/export.png)
 should match their traces. Maintain the responsive uPlot instance and
 extraction hooks.

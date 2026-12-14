@@ -26,8 +26,10 @@ heat loading, a ramp to 9 bar, timed extraction and the recorded ramp in History
 
 ## In the browser
 
-In **Shot history**, move the cursor to compare pressure, pump request and
-cup weight. In this Cremina Level Kimbo recording, the
+In **Shot history**, each stage colors the same time interval on every
+plot and in the shared PNG. Select a stage to deepen its shading, then
+move the cursor to compare pressure, pump request and cup weight.
+In this Cremina Level Kimbo recording, the
 [cursor at 16.650 seconds](docs/shot-graphs/guide.md#what-happened-at-16650-seconds)
 shows the latest reading from each trace with its own timestamp.
 

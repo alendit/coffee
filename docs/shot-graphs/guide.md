@@ -102,10 +102,14 @@ refers to recording loss. A missing stop time leaves the duration unknown.
 
 ## Inspect a recording in the browser
 
+Read the stage strip from left to right. Each segment shades the same
+time interval on every plot. Selecting the ramp in this example deepens
+the coral shading from 15.199 to 25.399 seconds. The six colors repeat
+in recipe order. Diagonal stripes mark an unobserved interval in the strip.
+
 Pressure is blue, pump request is violet and cup weight is teal. The
-dashed slate line shows the pressure target. A pale blue band spans the
-selected interval across all plots. The PNG keeps the visible traces,
-line styles, cursor and zoom level.
+dashed slate line shows the pressure target. The PNG keeps the stage
+colors, visible traces, line styles, cursor and zoom level.
 
 Monitor uses the same colors for each signal as Shot history. Ready and
 Steam show a rolling minute. The temperature scale includes the measured
