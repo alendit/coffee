@@ -95,9 +95,17 @@ export function createRecordingDetails(dependencies) {
         range[0].toFixed(1) + "–" + range[1].toFixed(1) + " °C" : "—";
       const rows = {temperature: [], heater: [], pump: []};
       let previousEnd = null;
-      for (const sample of samples?.thermal_samples || []) {
-        if (sample.at_us < plotOrigin || sample.at_us >= shot.start_monotonic_us) continue;
+      let missingThermal = false;
+      const addThermal = sample => {
         const time = (sample.at_us - plotOrigin) / 1e6;
+        // Context is sampled once per second with some scheduling jitter.
+        if (previousEnd !== null && time > previousEnd &&
+            (sample.lost_before || time - previousEnd > 1.5)) {
+          const gap = (previousEnd + time) / 2;
+          rows.temperature.push([gap, null]);
+          rows.heater.push([gap, null]);
+          missingThermal = true;
+        }
         const temperature = Number.isFinite(sample.sensor_temperature_milli_c) &&
           Number.isFinite(sample.display_offset_milli_c) ?
             (sample.sensor_temperature_milli_c -
@@ -107,6 +115,10 @@ export function createRecordingDetails(dependencies) {
         rows.temperature.push([time, temperature]);
         rows.heater.push([time, Number.isFinite(heater) ? heater / 10 : null]);
         previousEnd = time;
+      };
+      for (const sample of samples?.thermal_samples || []) {
+        if (sample.at_us >= plotOrigin && sample.at_us < shot.start_monotonic_us)
+          addThermal(sample);
       }
       for (const item of items) {
         const start = (item.interval_start_us - plotOrigin) / 1e6;
@@ -157,33 +169,34 @@ export function createRecordingDetails(dependencies) {
         for (const sample of samples?.thermal_samples || []) {
           if (!Number.isFinite(sample.at_us) || sample.at_us < shot.end_monotonic_us ||
               sample.at_us > finishingEndUs) continue;
-          const time = (sample.at_us - plotOrigin) / 1e6;
-          const temperature = Number.isFinite(sample.sensor_temperature_milli_c) &&
-            Number.isFinite(sample.display_offset_milli_c) ?
-              (sample.sensor_temperature_milli_c -
-                sample.display_offset_milli_c) / 1000 : null;
-          const heater = Number.isFinite(sample.heater_request_permille) ?
-            sample.heater_request_permille : sample.heater_actual_permille;
-          rows.temperature.push([time, temperature]);
-          rows.heater.push([time, Number.isFinite(heater) ? heater / 10 : null]);
+          addThermal(sample);
         }
       }
       const pressureItems = Array.isArray(pressureEvents?.items) ?
         pressureEvents.items : [];
       const pressureRows = [], pressureReasons = [];
+      // Queue loss can remove the quality event too. Use the same one-second
+      // freshness window as the cursor, independently for each instrument.
+      const discontinuity = (previous, time, generation, next, reasons) => {
+        if (previous == null || time <= previous) return false;
+        const changed = Number.isInteger(generation) && Number.isInteger(next) &&
+          generation !== next;
+        if (!changed && time - previous <= 1) return false;
+        const reason = changed ? "connection changed" : "missing readings";
+        if (!reasons.includes(reason)) reasons.push(reason);
+        return true;
+      };
       let lastPressureGeneration = null, pressureSamples = 0;
       for (const event of pressureItems) {
         if (!Number.isFinite(event.received_us)) continue;
         const time = (event.received_us - plotOrigin) / 1e6;
         if (!Number.isFinite(time) || time < 0 ||
             Number.isFinite(graphEnd) && time > graphEnd) continue;
-        if (Number.isInteger(event.generation)) {
-          if (lastPressureGeneration !== null && event.generation !== lastPressureGeneration) {
-            const previous = pressureRows.at(-1)?.[0];
-            if (previous < time) pressureRows.push([(previous + time) / 2, null]);
-          }
-          lastPressureGeneration = event.generation;
-        }
+        const previous = pressureRows.at(-1);
+        if (Number.isFinite(previous?.[1]) && discontinuity(previous[0], time,
+            lastPressureGeneration, event.generation, pressureReasons))
+          pressureRows.push([previous[0] + .000001, null]);
+        if (Number.isInteger(event.generation)) lastPressureGeneration = event.generation;
         const flags = Number.isInteger(event.quality_flags) ?
           event.quality_flags : 0;
         const isSample = event.kind === "sample";
@@ -206,7 +219,7 @@ export function createRecordingDetails(dependencies) {
       }
       const events = Array.isArray(scaleEvents?.items) ? scaleEvents.items : [];
       const weightRows = [], flowRows = [], reasons = [];
-      let lastScaleTime = null, gapPending = false, lastEventTime = 0;
+      let lastScaleTime = null, lastScaleGeneration = null, gapPending = false, lastEventTime = 0;
       const addGap = time => {
         if (!Number.isFinite(time) || time < 0) return;
         weightRows.push([time, null]); flowRows.push([time, null]);
@@ -231,8 +244,11 @@ export function createRecordingDetails(dependencies) {
           gapPending = true;
           continue;
         }
-        if (event.kind !== "sample" || !Number.isFinite(event.weight_cg) ||
-            !Number.isFinite(event.reported_flow_cg_s)) continue;
+        if (event.kind !== "sample") continue;
+        if (discontinuity(lastScaleTime, time, lastScaleGeneration,
+            event.connection_generation, reasons)) addGap(lastScaleTime + .000001);
+        if (Number.isInteger(event.connection_generation))
+          lastScaleGeneration = event.connection_generation;
         if ((event.quality_flags || 0) !== 0) {
           if (event.quality_flags && !reasons.includes("sample_quality")) reasons.push("sample_quality");
           if (lastScaleTime !== null && time > lastScaleTime) addGap((lastScaleTime + time) / 2);
@@ -240,8 +256,8 @@ export function createRecordingDetails(dependencies) {
         } else if (gapPending && lastScaleTime !== null && time > lastScaleTime) {
           addGap((lastScaleTime + time) / 2);
         }
-        const weight = event.weight_cg / 100;
-        const flow = event.reported_flow_cg_s / 100;
+        const weight = Number.isFinite(event.weight_cg) ? event.weight_cg / 100 : null;
+        const flow = Number.isFinite(event.reported_flow_cg_s) ? event.reported_flow_cg_s / 100 : null;
         weightRows.push([time, weight]); flowRows.push([time, flow]);
         lastScaleTime = time;
         gapPending = false;
@@ -344,7 +360,7 @@ export function createRecordingDetails(dependencies) {
       byId("shot-samples-status").textContent = recordingStatus +
         " · " + items.length + " samples" + warning;
       const notice = byId("shot-notice");
-      const gaps = warning || reasons.length || pressureReasons.length;
+      const gaps = warning || missingThermal || reasons.length || pressureReasons.length;
       shareNotice = !fullRecording ? "Incomplete recording." : gaps ?
         "Some readings are missing or unreliable." : shotScaleCaptureOpen(shot) ? "Still recording drips." : "";
       notice.textContent = !fullRecording ? recordingStatus : !shareNotice ? "" :

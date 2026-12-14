@@ -90,16 +90,33 @@ async function checkRecoveredHistory(page) {
         {stage: 0, elapsed_ms: 1, reason: "pump_on"},
         {stage: 0, elapsed_ms: 2, reason: "stage_exit", action: 1},
         {stage: 1, elapsed_ms: 9500, reason: "stage_exit", action: 1}]};
+    // Lost readings can include the quality event itself. A straight line
+    // from an empty cup to the final weight would fabricate the extraction.
+    const times = [6500000, 52000000];
     renderer.renderStoredShot(shot, {items: [
-      {interval_start_us: 6000000, interval_end_us: 6500000, pump_strength_percent: 71},
-      {interval_start_us: 50500000, interval_end_us: 51000000, pump_strength_percent: 0}],
-      eof: true}, {items: [], eof: true}, {items: [{received_us: 52000000, kind: "sample",
-        pressure_valid: true, has_filtered_pressure: true, filtered_pressure_millibar: 6500}], eof: true});
+      {interval_start_us: 6000000, interval_end_us: 6500000, pump_strength_percent: 71,
+        temperature_mean_c: 93, heat_percent: 50},
+      {interval_start_us: 50500000, interval_end_us: 51000000, pump_strength_percent: 0,
+        temperature_mean_c: 94, heat_percent: 60}],
+      eof: true}, {items: times.map((received_us, i) => ({received_us, kind: "sample",
+        weight_cg: i * 3272, reported_flow_cg_s: i * 115})), eof: true},
+      {items: times.map(received_us => ({received_us, kind: "sample", pressure_valid: true,
+        has_filtered_pressure: true, filtered_pressure_millibar: 6500})), eof: true});
+    for (const toggle of byId("shot-inspector").querySelectorAll(".shot-traces input"))
+      if (!toggle.checked) toggle.click();
     const view = renderer.shareView(shot.id);
+    for (const plot of view.plots) {
+      const [x, y] = plot.series[0].values;
+      if (!y.some((v, i) => v === null && x[i] > 5.5 && x[i] < 49.5) ||
+          !Number.isFinite(y[0]) || !Number.isFinite(y.at(-1)))
+        throw new Error("Missing gap or lost endpoint in " + plot.title);
+    }
     return {duration: byId("shot-duration").textContent, partial: byId("shot-yield-label").textContent,
+      traces: view.plots.length,
       interrupted: view.interrupted, end: view.max, phases: view.phases.map(p => [p.label, p.start, p.end])};
   });
   assert.deepEqual(result, {duration: "Interrupted", partial: "Last recorded yield",
+    traces: 6,
     interrupted: true, end: 51, phases: [["Preheat", 0, 5], ["1/4 Fill", 5, 5.002],
       ["2/4 Fill", 5.002, 14.5], ["3/4 Ramp", 14.5, 14.5], ["Unobserved", 14.5, 51]]});
 }

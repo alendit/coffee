@@ -21,6 +21,7 @@
       }
     };
     validateColumns(recording.samples.columns);
+    if (recording.thermal_samples) validateColumns(recording.thermal_samples.columns);
     validateColumns(recording.scale_events.columns.sample);
     validateColumns(recording.scale_events.columns.quality);
     const hasPressure = !!recording.pressure_events;
