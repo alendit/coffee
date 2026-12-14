@@ -75,8 +75,13 @@ link problem or an unconfirmed request. The bar stays visible.
 
 The large reading follows the active objective. Pressure uses bar, pump
 drive uses percent and estimated inlet flow uses mL/s. **Time priority**
-shows cup weight against the total yield goal. The scale reports cup flow
-in g/s. With the pump off, pressure may take time to fall.
+shows cup weight against the total yield goal. With the pump off, pressure
+may take time to fall.
+
+Once brewing starts, the bottom bar shows the scale’s current cup flow in
+g/s. The examples show **0.06 g/s** during the ramp and **1.35 g/s** during
+timed extraction. A measured zero reads **0.00 g/s**. Missing or stale
+readings show **-- g/s**. A disconnected scale shows **Scale off**.
 
 You can edit or select another recipe during a shot. The current shot keeps
 its original recipe revision. Simple Lelit and Victoria recipes show the

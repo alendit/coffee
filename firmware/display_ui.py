@@ -119,13 +119,24 @@ def compose(snapshot, wifi_connected=False, lcc_active=False,
                        76 if landscape else 106, "DejaVu12", MUTED, "--", landscape)
         baseline_value("shot_warning", "%s", right, 56 if landscape else 121,
                        "DejaVu12", AMBER, "", True)
-        style("DejaVu12", ACCENT)
-        value("shot_secondary", "%s", 8, height - 22)
-        style("DejaVu12")
-        when("shot_loading", False)
-        value("temperature", "%.1f C", width // 2 + 17, height - 22, "-- C", True)
-        end()
-        value("shot_pump", "%s", right, height - 22, "--", True)
+        # Keep the heat projection and heater request on one line. During
+        # extraction portrait uses two rows within the same footer strip.
+        for loading in (True, False):
+            when("shot_loading", loading)
+            stacked = not landscape and not loading
+            top = height - (29 if stacked else 22)
+            bottom = height - (15 if stacked else 22)
+            style("DejaVu12", ACCENT)
+            value("shot_secondary", "%s", 8, top)
+            if not loading:
+                when("bluetooth")
+                value("flow", "%.2f g/s", 94 if landscape else right, top, "-- g/s", not landscape)
+                end()
+            style("DejaVu12")
+            if not loading:
+                value("temperature", "%.1f C", 223 if landscape else 8, bottom, "-- C", landscape)
+            value("shot_pump", "%s", right, bottom, "--", True)
+            end()
         end()
 
         when("review_page")

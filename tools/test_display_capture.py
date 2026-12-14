@@ -1307,7 +1307,21 @@ int main() {
     s_progress.publish(step, profile_start_us, profile_start_us + 15199000);
     const uint64_t saved_now = g_now;
     g_now = profile_start_us + 16650000;
-    display_refresh_model(coherent_start);
+    // The live footer follows the scale, even while the objective is pressure.
+    // Zero is a reading. The last sample must expire as the shot continues.
+    auto publish_flow = [&](int32_t cg_s) {
+        coffee_shot_stop_scale_sample_t sample = {};
+        sample.valid = sample.flow_valid = 1;
+        sample.received_us = g_now;
+        sample.reported_flow_cg_s = cg_s;
+        s_brew_observations.publish_live_state_locked(s_status, coherent_start.input.input,
+            s_status.shot_live, g_now, {}, sample, false, {}, false);
+        display_refresh_model(coherent_start);
+    };
+    publish_flow(0);
+    assert(coherent_start.frame.value[COFFEE_DISPLAY_FIELD_flow] == 0);
+    publish_flow(135);
+    assert(coherent_start.frame.value[COFFEE_DISPLAY_FIELD_flow] == 1.35);
     const auto &goal = coherent_start.frame.goal;
     assert(goal.value == 9 && goal.target_ms == 25199 && goal.exit_ms == 27000);
     assert(coherent_start.frame.pump_start_ms ==
@@ -1325,6 +1339,7 @@ int main() {
     s_progress.publish(step, profile_start_us, profile_start_us + 18000000);
     g_now = profile_start_us + 40300000;
     display_refresh_model(coherent_start);
+    assert(!isfinite(coherent_start.frame.value[COFFEE_DISPLAY_FIELD_flow]));
     assert(goal.value == 36 && goal.target_ms == 62600 && !goal.exit_ms);
     assert(fabs(coherent_start.frame.value[COFFEE_DISPLAY_FIELD_stage_fraction] - .5) < .0001);
     assert(!strcmp(display_bound_text(coherent_start.frame, COFFEE_DISPLAY_FIELD_shot_target,
