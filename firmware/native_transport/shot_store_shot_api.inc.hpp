@@ -592,7 +592,7 @@ extern "C" int coffee_shot_store_pressure_event_page(
         "sensor_generation,sensor_sequence,adc_code,sensor_voltage_uv,"
         "raw_pressure_millibar,filtered_pressure_millibar,pressure_valid,"
         "calibration_version,quality_flags,count,loss_first_monotonic_us,"
-        "loss_last_monotonic_us FROM shot_pressure_events "
+        "loss_last_monotonic_us,i2c_operation,i2c_error_code FROM shot_pressure_events "
         "WHERE shot_id=? ORDER BY received_monotonic_us,event_sequence "
         "LIMIT ? OFFSET ?",
         &statement, "prepare shot pressure event page");
@@ -631,6 +631,9 @@ extern "C" int coffee_shot_store_pressure_event_page(
             }
             event->pressure_valid = static_cast<uint8_t>(
                 sqlite3_column_int(statement, 10));
+        } else if (event->reason == COFFEE_PRESSURE_REASON_I2C_ERROR) {
+            event->i2c_operation = static_cast<uint8_t>(sqlite3_column_int(statement, 16));
+            event->i2c_error_code = sqlite3_column_int(statement, 17);
         }
         event->calibration_version = static_cast<uint16_t>(
             sqlite3_column_int(statement, 11));

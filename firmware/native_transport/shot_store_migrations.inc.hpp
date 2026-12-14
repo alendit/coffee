@@ -506,3 +506,21 @@ int migrate_schema_23_to_24(coffee_shot_store_t *store) {
         return rollback_transaction(store, rc, "add native shot stop reason");
     return commit_transaction(store);
 }
+
+// Both columns are optional and v24 writers name their insert columns. Keep
+// the store readable by the previous GOOD image if installation rolls back.
+int ensure_pressure_i2c_columns(coffee_shot_store_t *store) {
+    int rc = sqlite3_table_column_metadata(db(store), "main",
+        "shot_pressure_events", "i2c_operation", nullptr, nullptr,
+        nullptr, nullptr, nullptr);
+    if (rc != SQLITE_ERROR) return rc;
+    rc = begin_transaction(store);
+    if (rc != SQLITE_OK) return rc;
+    rc = exec_sql(store,
+        "ALTER TABLE shot_pressure_events ADD COLUMN i2c_operation INTEGER;"
+        "ALTER TABLE shot_pressure_events ADD COLUMN i2c_error_code INTEGER;",
+        "add pressure I2C diagnostics");
+    if (rc != SQLITE_OK)
+        return rollback_transaction(store, rc, "add pressure I2C diagnostics");
+    return commit_transaction(store);
+}

@@ -66,22 +66,23 @@ struct PressureAdcHarness {
     uint8_t conversion[3];
     uint8_t starts;
     uint8_t reads;
+    int32_t read_result;
 };
 
-static bool pressure_start_conversion(void *context) {
+static coffee_pressure_io_result_t pressure_start_conversion(void *context) {
     PressureAdcHarness *adc = static_cast<PressureAdcHarness *>(context);
-    if (adc == nullptr) return false;
+    if (adc == nullptr) return -1;
     ++adc->starts;
-    return true;
+    return COFFEE_PRESSURE_IO_OK;
 }
 
 static coffee_pressure_io_result_t pressure_read_conversion(
     void *context, uint8_t output[3]) {
     PressureAdcHarness *adc = static_cast<PressureAdcHarness *>(context);
-    if (adc == nullptr || output == nullptr) return COFFEE_PRESSURE_IO_ERROR;
+    if (adc == nullptr || output == nullptr) return -1;
     memcpy(output, adc->conversion, sizeof(adc->conversion));
     ++adc->reads;
-    return COFFEE_PRESSURE_IO_OK;
+    return adc->read_result;
 }
 
 struct RecorderBridge {
@@ -2242,7 +2243,7 @@ int main() {
     recorder.qualified_cycle(5000320, 100.0f, 10.0f, true);
     recorder.qualified_cycle(5000420, 101.0f, 10.0f, true);
     recorder.qualified_cycle(5000530, 102.0f, 0.0f, true);
-    PressureAdcHarness adc = {{0x17, 0x70, 0x00}, 0, 0};
+    PressureAdcHarness adc = {{0x17, 0x70, 0x00}, 0, 0, 0x107};
     const coffee_pressure_io_t pressure_io = {
         &adc, pressure_start_conversion, pressure_read_conversion};
     coffee_pressure_acquisition_t acquisition = {};
@@ -2252,14 +2253,21 @@ int main() {
         COFFEE_PRESSURE_SAMPLE_PERIOD_US;
     coffee_pressure_event_t pressure_in_shot = {};
     coffee_pressure_status_t pressure_status = {};
+    const uint64_t failed_read_us = pressure_started_us - COFFEE_PRESSURE_SAMPLE_PERIOD_US;
+    CHECK(!coffee_pressure_acquisition_step(&acquisition, &pressure_io, true,
+        failed_read_us - COFFEE_PRESSURE_SAMPLE_PERIOD_US, &pressure_in_shot, &pressure_status));
+    CHECK(coffee_pressure_acquisition_step(&acquisition, &pressure_io, true,
+        failed_read_us, &pressure_in_shot, &pressure_status));
+    recorder.pressure_event(pressure_in_shot);
+    adc.read_result = COFFEE_PRESSURE_IO_OK;
     CHECK(!coffee_pressure_acquisition_step(&acquisition, &pressure_io, true,
         pressure_started_us, &pressure_in_shot, &pressure_status));
-    CHECK(adc.starts == 1 && adc.reads == 0);
+    CHECK(adc.starts == 2 && adc.reads == 1);
     CHECK(coffee_pressure_acquisition_step(&acquisition, &pressure_io, true,
         pressure_received_us, &pressure_in_shot, &pressure_status));
-    CHECK(adc.starts == 1 && adc.reads == 1);
+    CHECK(adc.starts == 2 && adc.reads == 2);
     CHECK(pressure_in_shot.kind == COFFEE_PRESSURE_EVENT_SAMPLE &&
-        pressure_in_shot.sequence == 1 && pressure_in_shot.generation == 1 &&
+        pressure_in_shot.sequence == 2 && pressure_in_shot.generation == 1 &&
         pressure_in_shot.received_us == pressure_received_us &&
         pressure_in_shot.has_sample && pressure_in_shot.pressure_valid &&
         pressure_in_shot.adc_code == 6000 &&
@@ -2274,7 +2282,7 @@ int main() {
     recorder.qualified_cycle(shot_one_end_us, 100.0f, 0.0f, false);
     CHECK(drain(&bridge) == SQLITE_OK);
     coffee_pressure_event_t delayed_pressure = pressure_in_shot;
-    delayed_pressure.sequence = 2;
+    delayed_pressure.sequence = 3;
     delayed_pressure.received_us = shot_one_end_us - 10;
     delayed_pressure.raw_pressure_millibar = 7350;
     delayed_pressure.filtered_pressure_millibar = 7250;
@@ -2282,7 +2290,7 @@ int main() {
     recorder.advance_pressure_watermark(shot_one_end_us + 50);
     CHECK(drain(&bridge) == SQLITE_OK);
     coffee_pressure_event_t after_machine_end = pressure_in_shot;
-    after_machine_end.sequence = 3;
+    after_machine_end.sequence = 4;
     after_machine_end.received_us = shot_one_end_us + 100;
     recorder.pressure_event(after_machine_end);
     recorder.advance_pressure_watermark(shot_one_end_us + 200);
@@ -2336,11 +2344,14 @@ int main() {
     CHECK(coffee_data_plane_history_revision_witness());
     coffee_shot_pressure_page_t old_pressure = {};
     CHECK(coffee_shot_store_pressure_event_page(&store, "e2e-shot-1", 0, 16,
-        &old_pressure) == SQLITE_OK && old_pressure.count == 1 &&
-        old_pressure.eof &&
-        old_pressure.events[0].event.received_us == shot_one_end_us - 10 &&
-        old_pressure.events[0].event.raw_pressure_millibar == 7608 &&
-        old_pressure.events[0].event.filtered_pressure_millibar == 7558);
+        &old_pressure) == SQLITE_OK && old_pressure.count == 2 && old_pressure.eof);
+    const auto &fault = old_pressure.events[0].event;
+    CHECK(fault.received_us == failed_read_us && fault.reason == COFFEE_PRESSURE_REASON_I2C_ERROR &&
+          fault.i2c_operation == COFFEE_PRESSURE_I2C_READ && fault.i2c_error_code == 0x107);
+    const auto &recovered = old_pressure.events[1].event;
+    CHECK(recovered.received_us == shot_one_end_us - 10 &&
+          recovered.i2c_operation == COFFEE_PRESSURE_I2C_NONE &&
+          recovered.raw_pressure_millibar == 7608 && recovered.filtered_pressure_millibar == 7558);
     coffee_shot_scale_page_t old_scale = {};
     CHECK(coffee_shot_store_scale_event_page(&store, "e2e-shot-1", 0, 16,
         &old_scale) == SQLITE_OK && old_scale.count == 9 && old_scale.eof);

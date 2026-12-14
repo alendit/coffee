@@ -75,7 +75,7 @@ SHOT_RECORDING_PRESSURE_COLUMNS = {
     "quality": (
         "event_sequence", "received_us", "generation", "sequence",
         "quality_flags", "reason", "count", "loss_first_received_us",
-        "loss_last_received_us", "calibration_version",
+        "loss_last_received_us", "calibration_version", "i2c_operation", "i2c_error_code",
     ),
 }
 MAX_SHOT_QUERY_OFFSET = 100000

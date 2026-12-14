@@ -899,6 +899,15 @@ bool coffee_data_plane_history_revision_witness() {
                 if line.startswith("COLUMNS_SAMPLE_PAGE_JSON:")))
             self.assertEqual(columns_sample["items"], [[
                 0, 1000000, 1540000, 5, 93.25, 0, 5, 50, 4, None, 0]])
+            from firmware.connection_core import SHOT_RECORDING_PRESSURE_COLUMNS
+            pressure = json.loads(next(line.split(":", 1)[1]
+                for line in result.stdout.splitlines()
+                if line.startswith("COLUMNS_PRESSURE_PAGE_JSON:")))
+            kind, *values = pressure["items"][0]
+            self.assertEqual(kind, "quality")
+            fault = dict(zip(SHOT_RECORDING_PRESSURE_COLUMNS[kind], values, strict=True))
+            self.assertEqual((fault["reason"], fault["i2c_operation"], fault["i2c_error_code"]),
+                             ("i2c_error", "start_conversion", -1))
             columns_scale = json.loads(next(line.split(":", 1)[1]
                 for line in result.stdout.splitlines()
                 if line.startswith("COLUMNS_SCALE_PAGE_JSON:")))

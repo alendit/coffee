@@ -73,6 +73,7 @@ static void fill_status(const coffee_pressure_acquisition_t *state,
     status->filtered_pressure_millibar = state->filtered_pressure_millibar;
     status->consecutive_errors = state->consecutive_errors;
     status->last_reason = state->last_reason;
+    status->i2c = state->i2c;
     if (state->has_sample && now_us >= state->received_us) {
         const uint64_t age_ms = (now_us - state->received_us) / 1000ULL;
         status->sample_age_ms = age_ms > UINT32_MAX ? UINT32_MAX :
@@ -158,6 +159,29 @@ static bool fail_attempt(coffee_pressure_acquisition_t *state, uint8_t reason,
     return false;
 }
 
+static bool fail_i2c(coffee_pressure_acquisition_t *state, uint8_t operation,
+                     int32_t code, uint64_t now_us, coffee_pressure_event_t *event) {
+    coffee_pressure_i2c_diagnostics_t *diag = &state->i2c;
+    const bool changed = state->quality_flags != COFFEE_PRESSURE_QUALITY_I2C_ERROR ||
+        diag->last_operation != operation || diag->last_error_code != code;
+    const bool first = fail_attempt(state, COFFEE_PRESSURE_REASON_I2C_ERROR,
+        COFFEE_PRESSURE_QUALITY_I2C_ERROR, now_us, event);
+    // Missing device/callback: no transaction ran and there is no driver code.
+    if (code == 0) return first;
+    uint32_t *errors = operation == COFFEE_PRESSURE_I2C_START ?
+        &diag->start_errors : &diag->read_errors;
+    if (*errors != UINT32_MAX) ++*errors;
+    diag->last_operation = operation;
+    diag->last_error_code = code;
+    diag->last_error_us = now_us;
+    // Coalesce identical retries, but retain changes during the same outage.
+    if (!first && !changed) return false;
+    if (!first) fill_event(state, state->last_reason, state->quality_flags, now_us, event);
+    event->i2c_operation = operation;
+    event->i2c_error_code = code;
+    return true;
+}
+
 static int32_t median_pressure(const int32_t *values, uint8_t count) {
     int32_t sorted[3];
     for (uint8_t i = 0; i < count; ++i) sorted[i] = values[i];
@@ -240,11 +264,10 @@ bool coffee_pressure_acquisition_step(coffee_pressure_acquisition_t *state,
             return emitted;
         }
         uint8_t bytes[3] = {};
-        const bool io_ready = io != NULL && io->read_conversion != NULL &&
-            io->read_conversion(io->context, bytes) == COFFEE_PRESSURE_IO_OK;
-        if (!io_ready) {
-            emitted = fail_attempt(state, COFFEE_PRESSURE_REASON_I2C_ERROR,
-                COFFEE_PRESSURE_QUALITY_I2C_ERROR, now_us, event);
+        const bool can_read = io != NULL && io->read_conversion != NULL;
+        const int32_t result = can_read ? io->read_conversion(io->context, bytes) : 0;
+        if (!can_read || result != COFFEE_PRESSURE_IO_OK) {
+            emitted = fail_i2c(state, COFFEE_PRESSURE_I2C_READ, result, now_us, event);
             fill_status(state, now_us, status);
             return emitted;
         }
@@ -342,11 +365,11 @@ bool coffee_pressure_acquisition_step(coffee_pressure_acquisition_t *state,
     if (state->next_sequence == 0) state->next_sequence = 1;
     state->sequence = state->next_sequence++;
     if (state->next_sequence == 0) state->next_sequence = 1;
-    if (io == NULL || io->start_conversion == NULL ||
-        !io->start_conversion(io->context)) {
+    const bool can_start = io != NULL && io->start_conversion != NULL;
+    const int32_t result = can_start ? io->start_conversion(io->context) : 0;
+    if (!can_start || result != COFFEE_PRESSURE_IO_OK) {
         state->connected = 0;
-        emitted = fail_attempt(state, COFFEE_PRESSURE_REASON_I2C_ERROR,
-            COFFEE_PRESSURE_QUALITY_I2C_ERROR, now_us, event);
+        emitted = fail_i2c(state, COFFEE_PRESSURE_I2C_START, result, now_us, event);
         fill_status(state, now_us, status);
         return emitted;
     }
