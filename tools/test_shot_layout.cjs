@@ -109,10 +109,17 @@ async function checkRecoveredHistory(page) {
 async function checkExport(page, root) {
   const capture = () => page.evaluate(async () => {
     const labels = [];
+    const plots = [];
     let pumpRow = false, firstGrid = Infinity, lastGrid = 0;
-    const proto = CanvasRenderingContext2D.prototype, draw = proto.fillText;
+    const proto = CanvasRenderingContext2D.prototype, draw = proto.fillText, rect = proto.rect;
     let file;
     try {
+      // Use the export's own trace clips to locate the plot pixels.
+      proto.rect = function (x, y, w, h) {
+        const {a, d} = this.getTransform();
+        if (labels.includes("Shot profile")) plots.push([x * a, y * d, w * a]);
+        return rect.call(this, x, y, w, h);
+      };
       proto.fillText = function (text, x, y, ...args) {
         const w = this.measureText(text).width;
         const left = x - (this.textAlign === "center" ? w / 2 : this.textAlign === "right" ? w : 0);
@@ -128,7 +135,7 @@ async function checkExport(page, root) {
         return draw.call(this, text, x, y, ...args);
       };
       file = window.makeShare();
-    } finally { proto.fillText = draw; }
+    } finally { proto.fillText = draw; proto.rect = rect; }
     const bitmap = await createImageBitmap(file);
     const {width, height} = bitmap;
     const ctx = new OffscreenCanvas(width, height).getContext("2d");
@@ -144,8 +151,44 @@ async function checkExport(page, root) {
       if (pixels[i] === r && pixels[i + 1] === g && pixels[i + 2] === b) pump[(i / 4) % width] = 1;
     }
     const runs = pump.join("").match(/1{10,}/g)?.map(run => run.length) || [];
-    return {name: file.name, type: file.type, width, height, labels, runs};
+    // Sample the dominant paint near each stage midpoint, avoiding the
+    // trace, grid and cursor. The first 2 ms only fit on the strip.
+    const strip = [...document.querySelectorAll("#shot-inspector .shot-stage-strip button")];
+    const inks = strip.map(button =>
+      getComputedStyle(button, "::before").backgroundColor.match(/\d+/g).map(Number));
+    const count = strip.length === 1 ? 1 : 15;
+    function bands(context, left, top, span) {
+      return Array.from({length: count}, (_, i) => {
+        const x = left + span * (i + .5) / count;
+        const block = context.getImageData(x - 4, top + 8, 8, 60).data;
+        const colors = new Map();
+        for (let j = 0; j < block.length; j += 4) {
+          const rgb = block.slice(j, j + 3).join();
+          colors.set(rgb, (colors.get(rgb) || 0) + 1);
+        }
+        return [...colors].sort((a, b) => b[1] - a[1])[0][0].split(",").map(Number);
+      });
+    }
+    const charts = [...document.querySelectorAll("#shot-inspector .shot-trace:not([hidden]) .time-chart")];
+    const screen = charts.map(({chart}) => {
+      const {canvas} = chart.ctx;
+      const copy = new OffscreenCanvas(canvas.width, canvas.height).getContext("2d");
+      copy.fillStyle = "white";
+      copy.fillRect(0, 0, canvas.width, canvas.height);
+      copy.drawImage(canvas, 0, 0);
+      return bands(copy, chart.bbox.left, chart.bbox.top, chart.bbox.width);
+    });
+    const exported = plots.map(bounds => bands(ctx, ...bounds));
+    return {name: file.name, type: file.type, width, height, labels, runs, inks, screen, exported};
   });
+  function checkBands(view) {
+    assert.equal(view.screen.length, view.exported.length);
+    const reference = view.screen[0];
+    for (const plot of [...view.screen, ...view.exported])
+      plot.forEach((rgb, i) => assert.ok(rgb.every((value, c) => Math.abs(value - reference[i][c]) <= 2),
+        "stage " + i + " color mismatch " + rgb + " vs " + reference[i]));
+    return reference;
+  }
   await page.evaluate(() => {
     document.getElementById("stored-shot-detail").textContent = "Long recipe ".repeat(8);
     document.getElementById("shot-temperature-range").textContent = "100.0–140.8 °C";
@@ -157,12 +200,27 @@ async function checkExport(page, root) {
   assert.ok(overview.labels.includes("Tasting notes") && overview.labels.includes("4.5 / 5"));
   assert.equal(overview.labels.filter(t => /^\d+\/16 /.test(t)).length, 16);
   assert.equal(overview.runs.length, 0);
+  assert.equal(new Set(overview.inks.map(String)).size, 6);
+  assert.deepEqual(overview.inks.slice(6), overview.inks.slice(0, -6));
+  const normal = checkBands(overview);
+  assert.equal(new Set(normal.map(String)).size, 6);
+  assert.deepEqual(normal.slice(6), normal.slice(0, -6));
+  // The strongest and weakest channels of each tint follow its segment.
+  const hue = rgb => [rgb.indexOf(Math.max(...rgb)), rgb.indexOf(Math.min(...rgb))];
+  assert.deepEqual(normal.map(hue), overview.inks.slice(1).map(hue));
   await root.locator(".shot-stage-strip button").nth(6).click();
+  const selected = await capture();
+  assert.deepEqual(selected.inks, overview.inks);
+  const focused = checkBands(selected);
+  assert.deepEqual(focused.filter((_, i) => i !== 5), normal.filter((_, i) => i !== 5));
+  assert.ok(focused[5].every((v, i) => v < normal[5][i]));
   await root.getByRole("button", {name: "Zoom to stage"}).click();
   const input = root.getByRole("spinbutton");
   await input.fill("16.650");
   await input.press("Enter");
   const zoom = await capture();
+  assert.deepEqual(zoom.inks, [overview.inks[6]]);
+  assert.deepEqual(checkBands(zoom), [focused[5]]);
   assert.equal(zoom.runs.length, 2, "the zero request and preceding run must be separated by a gap");
   assert.ok(zoom.labels.some(t => t.startsWith("7/16 ")));
   for (const label of ["Cursor 16.650 s", "6.474 bar", "at 16.623 s", "28 %", "at 16.647 s"])
@@ -251,6 +309,7 @@ async function checkMonitor(page) {
   assert.ok(warmup.width >= 150 && warmup.min < 91 && warmup.max > 136,
     "show the measured warm-up and steam target together on a narrow phone");
   const lastReadyData = await ready.evaluate(el => el.chart.data);
+  let recipeColors;
   for (const [view, width] of [["brew", 1100], ["result", 390], ["preinfusion", 320], ["simple", 768]]) {
     await page.setViewportSize({width, height: 844});
     await page.evaluate(view => window.display(view), view);
@@ -264,6 +323,18 @@ async function checkMonitor(page) {
     assert.ok(ticks[0]?.length >= 2, JSON.stringify(ticks));
     for (const row of ticks) assert.deepEqual(row, ticks[0]);
     const stages = root.locator(".shot-stage-strip button");
+    const colors = await stages.evaluateAll(nodes => nodes.map(n => getComputedStyle(n, "::before").backgroundColor));
+    if (view === "brew") {
+      recipeColors = colors;
+      const progress = await root.locator(".live-stage-progress span").evaluateAll(nodes =>
+        nodes.map(n => getComputedStyle(n).color));
+      assert.deepEqual(progress.slice(0, 3), colors.slice(1));
+    } else {
+      // Loading stays gold. A simple brew starts at slot zero unless
+      // preinfusion used it, and recorded custom stages keep their slots.
+      const shared = Math.min(colors.length, recipeColors.length);
+      assert.deepEqual(colors.slice(0, shared), recipeColors.slice(0, shared));
+    }
     assert.deepEqual(await ready.evaluate(el => el.chart.data), lastReadyData,
       "the thermal chart must not redraw hidden shot data");
     if (view === "brew") {

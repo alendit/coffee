@@ -58,25 +58,33 @@ import {LCC_PUMP_EXIT_SOURCE, chartColors} from "./config.js";
       (source && source.cleaning_flush_count_uncertain === true ? "+" : "");
   }
 
+  // CoreS3 stage order, darkened for a white chart. Heat loading borrows
+  // gold without advancing the recipe index.
+  const stageColors = ["#008bbd", "#8656cf", "#de643d", "#009977", "#cf518c", "#ce900b"];
+  export function stageColor(index) {
+    return stageColors[index % stageColors.length];
+  }
+
+  function phasePaint(color) {
+    return {color, background: color + "1c"};
+  }
+
   function shotPhases({pumpStart, brewStart, end, finishingStart,
                        preinfusion, preheat = true}) {
     if (!Number.isFinite(end)) return [];
     const phases = [];
     const machineEnd = Number.isFinite(finishingStart) ?
       Math.min(end, finishingStart) : end;
-    const add = (label, start, stop, color, background, outside = false) => {
+    const add = (label, start, stop, color, outside = false) => {
       if (!Number.isFinite(start) || !Number.isFinite(stop) || start > machineEnd) return;
-      phases.push({label, start, end: Math.min(machineEnd, stop), color, background, outside});
+      phases.push({label, start, end: Math.min(machineEnd, stop), ...phasePaint(color), outside});
     };
-    if (preheat) add("Preheat", 0, pumpStart ?? machineEnd,
-      chartColors.heater, "rgba(210,133,39,.10)", true);
-    if (preinfusion) add("Preinfusion", pumpStart, brewStart ?? machineEnd,
-      chartColors.pump, "rgba(117,42,201,.08)");
-    add("Brewing", brewStart, machineEnd,
-      chartColors.weight, "rgba(0,153,135,.08)");
+    if (preheat) add("Preheat", 0, pumpStart ?? machineEnd, stageColors.at(-1), true);
+    if (preinfusion) add("Preinfusion", pumpStart, brewStart ?? machineEnd, stageColor(0));
+    add("Brewing", brewStart, machineEnd, stageColor(preinfusion ? 1 : 0));
     if (Number.isFinite(finishingStart) && finishingStart <= end)
       phases.push({label: "Finishing", start: finishingStart, end,
-        color: chartColors.muted, background: "rgba(129,150,171,.10)", outside: true});
+        ...phasePaint(chartColors.outside), outside: true});
     return phases;
   }
 
@@ -119,8 +127,7 @@ import {LCC_PUMP_EXIT_SOURCE, chartColors} from "./config.js";
     let index = 0, start = clock.pumpStart, last = start, observed = false;
     const add = end => {
       phases.push({index, start, end, label: shot.stage_definitions?.[index]?.name ||
-        "Stage " + (index + 1), color: chartColors.flow,
-        background: index % 2 ? "rgba(0,104,214,.08)" : "rgba(0,153,135,.08)"});
+        "Stage " + (index + 1), ...phasePaint(stageColor(index))});
       start = end;
     };
     for (const event of shot.stage_trace || []) {
@@ -144,8 +151,8 @@ import {LCC_PUMP_EXIT_SOURCE, chartColors} from "./config.js";
     }
     if (observed) add(index === count - 1 && shot.status !== "interrupted" ? stop : last);
     if (Number.isFinite(stop) && stop - start > .001)
-      phases.push({start, end: stop, label: "Unobserved", unknown: true, color: "#687581",
-        background: "rgba(104,117,129,.08)"});
+      phases.push({start, end: stop, label: "Unobserved", unknown: true,
+        color: chartColors.outside, background: "transparent"});
     return phases.concat(scalar.filter(item => item.label === "Finishing"));
   }
 

@@ -25,11 +25,10 @@ import {chartColors, chartGrid} from "./config.js";
   function layoutSharePlots(view, {ctx, text, wrap, width, padding, font}) {
     const inner = width - padding * 2;
     const stageRows = view.phases.map(phase => ({
-      ...phase, lines: wrap(phase.label, inner - 115, "14px " + font),
+      ...phase, lines: wrap(phase.label, inner - 131, "14px " + font),
     }));
     const duration = phase => (phase.end - phase.start).toFixed(3) + " s";
     const time = t => (t - view.origin).toFixed(3);
-    const selected = stageRows.find(p => p.selected);
     const current = stageRows.find(p => p.current) || (stageRows.length === 1 && stageRows[0]);
     const caption = current ? wrap(current.label + " · " + time(current.start) + "–" +
       time(current.end) + " s · " + duration(current), inner, "14px " + font) : [];
@@ -45,7 +44,7 @@ import {chartColors, chartGrid} from "./config.js";
       const left = padding + 42, right = width - padding - 16;
       const x = t => left + (t - view.min) * (right - left) / (view.max - view.min);
       const ticks = view.ticks(right - left);
-      const {muted, pressure: blue} = chartColors;
+      const {muted, ink} = chartColors;
       const windowLabel = view.cursor == null ? "" : "Cursor " + time(view.cursor) + " s";
       text(heading, padding, y, "600 17px");
       ctx.textAlign = "right";
@@ -53,7 +52,7 @@ import {chartColors, chartGrid} from "./config.js";
       ctx.textAlign = "left";
       y += 26;
       for (const line of caption) {
-        text(line, padding, y, "14px", current.selected ? blue : muted);
+        text(line, padding, y, "14px", current.selected ? ink : muted);
         y += 21;
       }
       y += 8;
@@ -61,11 +60,11 @@ import {chartColors, chartGrid} from "./config.js";
       for (const phase of [...stageRows].reverse()) {
         const start = x(Math.max(view.min, phase.start));
         const stop = x(Math.min(view.max, phase.end));
-        ctx.fillStyle = phase.selected ? blue :
-          phase.outside || phase.unknown ? chartColors.outside : chartColors.stage;
+        ctx.fillStyle = phase.color;
         if (phase.unknown) {
           for (let at = start; at < stop; at += 5) ctx.fillRect(at, y + 4, 2, 2);
-        } else ctx.fillRect(start, y, Math.max(1, stop - start - 2), 10);
+        } else ctx.fillRect(start, y - (phase.selected ? 3 : 0),
+          Math.max(1, stop - start - 2), phase.selected ? 16 : 10);
       }
       if (view.cursor != null && stageRows.length) {
         ctx.fillStyle = chartColors.ink;
@@ -89,10 +88,10 @@ import {chartColors, chartGrid} from "./config.js";
         }
         const top = y + 42, bottom = top + plotHeight;
         const py = n => bottom - (n - plot.min) * plotHeight / (plot.max - plot.min);
-        if (selected) {
-          ctx.fillStyle = chartColors.highlight;
-          const start = Math.max(left, x(selected.start));
-          ctx.fillRect(start, top, Math.max(1, Math.min(right, x(selected.end)) - start), plotHeight);
+        for (const phase of stageRows) {
+          ctx.fillStyle = phase.background;
+          const start = Math.max(left, x(phase.start));
+          ctx.fillRect(start, top, Math.min(right, x(phase.end)) - start, plotHeight);
         }
         ctx.textAlign = "right";
         for (const value of plot.yTicks) {
@@ -136,8 +135,12 @@ import {chartColors, chartGrid} from "./config.js";
         text("Observed stages", padding, y, "600 16px");
         y += 32;
         for (const phase of stageRows) {
-          const color = phase.selected ? blue : muted;
-          phase.lines.forEach((line, i) => text(line, padding, y + i * 20, "14px", color));
+          const color = phase.selected ? ink : muted;
+          ctx.fillStyle = phase.color;
+          if (phase.unknown) {
+            for (let x = 0; x < 10; x += 4) ctx.fillRect(padding + x, y + 6, 2, 2);
+          } else ctx.fillRect(padding, y + 2, 9, 10);
+          phase.lines.forEach((line, i) => text(line, padding + 16, y + i * 20, "14px", color));
           ctx.textAlign = "right";
           text(duration(phase), width - padding, y, "14px", color);
           ctx.textAlign = "left";

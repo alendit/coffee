@@ -1,4 +1,4 @@
-import {pressureTarget} from "./shot-profile.js";
+import {pressureTarget, stageColor} from "./shot-profile.js";
 import {drawSeries} from "./chart-rendering.js";
 import {chartColors, targetStyle} from "./config.js";
 
@@ -212,6 +212,12 @@ export function createShotInspector(document, container) {
       (phase.index + 1) + "/" + shot.recipe.stage_count + " " + phase.label : phase.label;
   }
 
+  function stageBand(phase) {
+    const focus = selected ? selected === phase :
+      shot.active_stage && shot.active_stage.index === phase.index;
+    return focus ? {...phase, background: phase.color + "3d"} : phase;
+  }
+
   function renderStages(left, right) {
     const duration = phase => (phase.end - phase.start).toFixed(3) + " s";
     summary.textContent = selected ? stageLabel(selected) + " · " + duration(selected) : "All stages";
@@ -220,11 +226,14 @@ export function createShotInspector(document, container) {
     for (const phase of phases) {
       const label = stageLabel(phase);
       const choice = button(label, () => select(phase));
+      choice.style.borderInlineStart = "4px solid " + phase.color;
+      if (selected === phase) choice.style.backgroundColor = stageBand(phase).background;
       choice.append(element("span", "", duration(phase)));
       choice.setAttribute("aria-pressed", String(selected === phase));
       choices.append(choice);
       if ((phase.end <= left && phase.start < left) || phase.start >= right) continue;
       const segment = button("", () => select(phase));
+      segment.style.color = phase.color;
       segment.title = label + " · " + duration(phase);
       segment.setAttribute("aria-label", segment.title);
       segment.setAttribute("aria-pressed", String(selected === phase));
@@ -276,7 +285,7 @@ export function createShotInspector(document, container) {
   function render() {
     const [left, right] = range || [0, end];
     renderStages(left, right);
-    const highlight = selected || (shot.active_stage && phases.find(p => p.index === shot.active_stage.index));
+    const bands = phases.map(stageBand);
     const overlays = [];
     if (shot.pressureTargets?.some(row => Number.isFinite(row[1])))
       overlays.push({label: "Pressure target", ...targetStyle, rows: shot.pressureTargets});
@@ -312,7 +321,7 @@ export function createShotInspector(document, container) {
         xMin: left, xMax: right, xSplits: plot => shotTicks(plot.scales.x, origin, strip.clientWidth || charts.clientWidth - 60),
         timeLabel: at => +((at - origin).toFixed(3)) + " s",
         inspector: {resize: plot => showReading(panel, plot)},
-        phases: highlight ? [{...highlight, background: chartColors.highlight}] : []});
+        phases: bands});
       if (host.chart.over && panel.area !== host.chart.over) {
         panel.area = host.chart.over;
         bindPlot(host.chart, panel.point, panel.line, panel.selection, at => {
@@ -348,6 +357,7 @@ export function createShotInspector(document, container) {
       const progress = element("div", "live-stage-progress");
       for (let i = 0; i < stage.count; ++i) {
         const segment = element("span", i < stage.index ? "complete" : i === stage.index ? "active" : "");
+        segment.style.color = stageColor(i);
         segment.title = shot.stage_definitions?.[i]?.name || "Stage " + (i + 1);
         if (i === stage.index && Number.isFinite(stage.fraction)) {
           segment.style.setProperty("--progress", Math.max(0, Math.min(1, stage.fraction)) * 100 + "%");
@@ -380,7 +390,7 @@ export function createShotInspector(document, container) {
     return {min, max, origin, cursor, interrupted: shot.status === "interrupted",
       ticks: width => shotTicks({min, max}, origin, width),
       phases: phases.filter(p => p.start < max && (p.end > min || p.start === min))
-        .map(p => ({...p, label: stageLabel(p), selected: selected === p, current: current === p})),
+        .map(p => ({...stageBand(p), label: stageLabel(p), selected: selected === p, current: current === p})),
       plots: [...panels.values()].filter(panel => !panel.section.hidden).map(panel => {
         const {host, title, value, stamp, note} = panel;
         const {min, max} = host.chart.scales.y;
