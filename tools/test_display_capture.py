@@ -1167,6 +1167,28 @@ int main() {
     g_drawn_text.clear();
     display_retained_apply(plan_canvas, &plan_command, 1, nullptr, planned);
     assert(g_drawn_text.empty());
+    // A stock timer can run without an active recording. The previous
+    // request and the currently selected plan do not describe that timer.
+    s_display_context = {};
+    s_status.shot_live = {};
+    s_status.shot_live.completed.available = 1;
+    strcpy(s_status.shot_live.completed.shot_id, "previous-shot");
+    s_recipes.request = {};
+    s_recipes.request.requested_us = g_now - 1000000;
+    s_recipes.selected.recipe.profile_kind = COFFEE_RECIPE_STAGES;
+    s_recipes.selected.recipe.stage_count = 4;
+    s_recipes.selected.recipe.target_output_g = 36;
+    DisplayRenderState stock = {};
+    coffee_display_model_init(&stock.model);
+    display_refresh_model(stock);
+    assert(stock.frame.view == COFFEE_DISPLAY_BREW);
+    assert(stock.frame.pump_start_ms == 0 && !stock.frame.stage_count &&
+           !stock.model.shot_id[0] &&
+           !(stock.frame.value[COFFEE_DISPLAY_FIELD_output] > 0));
+    g_now += 6000000;
+    s_snapshot.timer_state = COFFEE_MACHINE_TIMER_READY;
+    display_refresh_model(stock);
+    assert(stock.frame.view == COFFEE_DISPLAY_READY && stock.model.window_count == 0);
     s_snapshot = {};
     s_display_context = {};
 

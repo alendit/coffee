@@ -353,6 +353,14 @@ static inline void coffee_display_model_observe(coffee_display_model_t *m,
     const bool active = loading || (!pending && (o->phase == COFFEE_SHOT_LIVE_MACHINE ||
         o->phase == COFFEE_SHOT_LIVE_TAIL ||
         o->timer == COFFEE_MACHINE_TIMER_SHOT));
+    // An unconfirmed stock timer returned to idle without a shot or stop.
+    // Withdraw its provisional window before resolving any prior completion.
+    if (on && !active && f->view == COFFEE_DISPLAY_BREW && !m->shot_id[0] &&
+        o->timer != COFFEE_MACHINE_TIMER_LAST_SHOT) {
+        if (m->window_count && m->windows[m->window_count - 1].start_us == m->machine_start_us)
+            --m->window_count;
+        f->view = COFFEE_DISPLAY_READY;
+    }
     const uint64_t start = o->start_us;
     if (on && active && start && (m->window_count == 0 ||
         m->windows[m->window_count - 1].start_us != start)) {

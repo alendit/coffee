@@ -149,11 +149,20 @@ void display_refresh_model(DisplayRenderState &state) {
     observation.now_us = now;
     observation.sample_age_ms = machine.sample_age_ms;
     observation.timer = machine.timer_state;
-    const bool live_matches = coffee_display_shot_observation(&observation, &input.native_request, &shot);
-    if (!observation.request_valid && !observation.start_us && machine.timer_state == COFFEE_MACHINE_TIMER_SHOT) {
+    const bool stock_timer = machine.timer_state == COFFEE_MACHINE_TIMER_SHOT &&
+        !input.native_request.valid && shot.phase == COFFEE_SHOT_LIVE_IDLE;
+    const bool live_matches = !stock_timer &&
+        coffee_display_shot_observation(&observation, &input.native_request, &shot);
+    if (stock_timer) {
+        // The stock timer has no recording. The last completed shot and
+        // the selected recipe do not supply its identity, loading or goals.
         const uint64_t elapsed = (uint64_t)machine.timer_seconds * 1000000;
         observation.start_us = model.frame.view == COFFEE_DISPLAY_BREW && model.machine_start_us ?
             model.machine_start_us : now > elapsed ? now - elapsed : 1;
+        recipe = {};
+        recipe.is_unspecified = 1;
+        recipe.target_output_g = NAN;
+        coffee_text_copy(recipe.name, sizeof(recipe.name), "Stock brew");
     }
     observation.temperature = machine.temperature_c;
     observation.target = machine.steam_mode ? machine.steam_target_temperature_c :

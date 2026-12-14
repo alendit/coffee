@@ -403,6 +403,15 @@ flow and sample identity for both Time priority and predictive stop. The
 target comes from the same pinned request. Stock shots still depend on
 button edges. Loss of actual machine or scale inputs retains its own checks.
 
+A forwarded Brew press can leave a stock timer running without a recorded
+shot. While this timer is alone, the display omits the previous request and
+the selected recipe's targets. The timer clears after more than two seconds
+of fresh, ordered Victoria idle commands (`00 07 00` with the heater bit
+masked), with buttons released and steam inactive. A modified command or
+a stale interval breaks the observation. Recovery removes the provisional
+graph window without creating a result. It cannot end a native shot, an
+active recording, a scale tail or cleaning.
+
 Run the host interruption cases from the repository root with
 
 ```sh

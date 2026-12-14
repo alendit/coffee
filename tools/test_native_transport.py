@@ -7179,6 +7179,71 @@ static void observe_frame_time(const uint8_t *, uint8_t length, uint64_t start,
     observed_final_chunk_us = record->rx_read_us;
     observed_frame_length = length;
 }
+static void check_stock_timer_after_steam() {
+    // After a native brew the recorder follows explicit lifecycle events.
+    // A lone forwarded Brew edge can still latch the stock timer. Reproduce
+    // that disagreement independently of the Steam and Water button trace.
+    TelemetryState after_steam = {};
+    ShotEventLog stock_events = {};
+    after_steam.shot_recorder.configure(capture_shot_event, &stock_events,
+        make_cleaning_test_start, nullptr);
+    after_steam.shot_recorder.native_request(100000, "native");
+    after_steam.shot_recorder.native_start(200000);
+    after_steam.shot_recorder.native_stop(600000, COFFEE_SHOT_COMPLETE);
+    const auto buttons = [&](uint64_t at, uint8_t flags) {
+        process_gicar(&after_steam, gicar_frame(flags), at,
+            COFFEE_ORIGIN_MIRRORED, true, true);
+    };
+    buttons(700000, 0);
+    buttons(800000, 0x10);
+    buttons(900000, 0);
+    buttons(1000000, 0x20);
+    process_control_lcc(&after_steam, lcc_frame(4), lcc_frame(0x14), 1010000);
+    buttons(1100000, 0);
+    assert(after_steam.steam_mode && !after_steam.shot_started_us);
+    buttons(1200000, 0x10);
+    buttons(1300000, 0);
+    assert(!after_steam.steam_mode && !after_steam.shot_started_us);
+    buttons(2400000, 8);  // Outside the Water + Brew cleaning chord.
+    buttons(2500000, 0);
+    assert(after_steam.shot_started_us == 2400000 &&
+           !after_steam.shot_recorder.active());
+    const size_t events_before_idle = stock_events.count;
+    const auto idle_reply = [&](uint64_t at) {
+        buttons(at, 0);
+        current_now_us = at + 1000;
+        process_lcc(&after_steam, lcc_frame(at % 200000 ? 0x0f : 7), at + 1000);
+    };
+    for (uint64_t at = 2600000; at <= 4600000; at += 100000) idle_reply(at);
+    assert(after_steam.shot_started_us);
+    // A patched-off path and a telemetry gap both break the idle interval.
+    process_control_lcc(&after_steam, lcc_frame(0x37), lcc_frame(7), 4650000);
+    idle_reply(4700000);
+    assert(after_steam.shot_started_us);
+    for (uint64_t at = 5600000; at <= 7600000; at += 100000) idle_reply(at);
+    assert(after_steam.shot_started_us);
+    idle_reply(7700000);
+    assert(!after_steam.shot_started_us && !after_steam.last_shot_ms &&
+           stock_events.count == events_before_idle);
+    // The native button owner can again resolve an intercepted physical tap.
+    assert(parse_gicar(&after_steam, gicar_frame(8).data(), 7800000));
+    assert(parse_gicar(&after_steam, gicar_frame(0).data(), 7900000));
+    assert(after_steam.brew_input.brew_gesture == COFFEE_BREW_GESTURE_TAP);
+
+    // Neither a native-owned extraction nor a recorded stock extraction
+    // may be ended by the idle indication, even through a long pause.
+    after_steam.native_shot_timer_owned = true;
+    after_steam.shot_started_us = 8000000;
+    for (uint64_t at = 8100000; at < 11000000; at += 100000) idle_reply(at);
+    assert(after_steam.shot_started_us == 8000000);
+    after_steam.shot_recorder.uart_run_boundary(11000000);
+    after_steam.native_shot_timer_owned = false;
+    after_steam.shot_started_us = 0;
+    buttons(11100000, 0);
+    buttons(11200000, 8);
+    for (uint64_t at = 11300000; at < 14000000; at += 100000) idle_reply(at);
+    assert(after_steam.shot_started_us == 11200000 && after_steam.shot_recorder.active());
+}
 int main() {
     TelemetryState state = {};
     coffee_shot_live_summary_t timer_live = {};
@@ -7984,6 +8049,7 @@ int main() {
     for (int i = 0; i < 3; ++i)
         telemetry_sync_stop_input_run(&unchanged_run);
     assert(cache_lock_entries == transition_lock_count);
+    check_stock_timer_after_steam();
     return 0;
 }
 '''

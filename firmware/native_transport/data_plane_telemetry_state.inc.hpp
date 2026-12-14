@@ -21,6 +21,7 @@ struct TelemetryState {
     uint64_t last_frame_us = 0;
     uint64_t powered_at_us = 0;
     uint64_t shot_started_us = 0;
+    uint64_t stock_idle_since_us = 0;
     uint32_t last_shot_ms = 0;
     uint64_t native_shot_start_us = 0;
     char native_shot_id[COFFEE_SHOT_ID_BYTES] = {};
