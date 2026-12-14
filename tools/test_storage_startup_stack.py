@@ -798,6 +798,18 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
         self.assertEqual(selected[:2], (0x4201f3bc, 0xd2))
         self.assertIn("process_shot_store_event", selected[2])
 
+    def test_shot_batch_frames_survive_mount_specialization(self):
+        # All three owners in the linked CoreS3 image lost their demangled
+        # signatures when the outer batch started checking the mount.
+        symbols = _parse_symbols(
+            "42038084 0000007e t _ZN12_GLOBAL__N_129storage_task_shot_event_batchER11ShotStoragebRb$constprop$0\n"
+            "42037934 00000028 t _ZN12_GLOBAL__N_128storage_task_shot_loss_batchER11ShotStorageb$constprop$0\n"
+            "42038ab4 00000058 t _ZN12_GLOBAL__N_129storage_task_shot_query_batchER11ShotStorageb$constprop$0\n")
+        for owner, address in (("event", 0x42038084), ("loss", 0x42037934),
+                               ("query", 0x42038ab4)):
+            self.assertEqual(_select_symbol(
+                symbols, "storage_task_shot_%s_batch" % owner)[0], address)
+
     def test_resource_file_size_constprop_and_demangled_symbols_are_selected(self):
         emitted = (
             "42038328 0000005c t "

@@ -112,9 +112,11 @@ FUNCTION_MATCHERS = {
     "storage_task_capture_batch": lambda name: name.endswith(
         "storage_task_capture_batch(bool)"),
     "storage_task_shot_batch": lambda name: "storage_task_shot_batch(" in name,
-    "storage_task_shot_event_batch": lambda name: "storage_task_shot_event_batch(" in name,
-    "storage_task_shot_loss_batch": lambda name: "storage_task_shot_loss_batch(" in name,
-    "storage_task_shot_query_batch": lambda name: "storage_task_shot_query_batch(" in name,
+    # The caller's mount check lets GCC specialize all three helpers.
+    # Xtensa nm leaves those $constprop clones mangled.
+    "storage_task_shot_event_batch": lambda name: "storage_task_shot_event_batch" in name,
+    "storage_task_shot_loss_batch": lambda name: "storage_task_shot_loss_batch" in name,
+    "storage_task_shot_query_batch": lambda name: "storage_task_shot_query_batch" in name,
     "storage_task_log_batch": lambda name: name.endswith(
         "storage_task_log_batch(bool)"),
     "storage_task_resource_history_batch": lambda name:
