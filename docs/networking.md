@@ -48,7 +48,7 @@ Replacing that stack is unnecessary. The reusable HTTP options evaluated were:
 | [MicroPython asyncio](https://github.com/micropython/micropython/blob/v1.27.0/extmod/asyncio/stream.py) | Canonical async TCP streams, already used for control requests. Its Python body loop does not provide a native SD pipeline. |
 | [Microdot](https://github.com/miguelgrinberg/microdot/blob/main/src/microdot/microdot.py) | Maintained HTTP framework with streaming bodies, implemented on asyncio. Useful HTTP machinery; its source does not establish a native bulk receive/storage acceleration for this application. |
 | [MicroWebSrv2 / XAsyncSockets](https://github.com/jczic/MicroWebSrv2) | Asynchronous sockets and reusable buffers in Python, with optional Python worker threads. Its documented performance claims are not a CoreS3 OTA-to-SD benchmark. |
-| [ESP-IDF HTTP server](https://docs.espressif.com/projects/esp-idf/en/v5.5.4/esp32s3/api-reference/protocols/esp_http_server.html) | Native HTTP implementation and upload examples. Adopting it for the whole server would also require bridging the live Python request handlers; it is not a drop-in MicroPython replacement. |
+| [ESP-IDF HTTP server](https://docs.espressif.com/projects/esp-idf/en/v5.5.5/esp32s3/api-reference/protocols/esp_http_server.html) | Native HTTP implementation and upload examples. Adopting it for the whole server would also require bridging the live Python request handlers; it is not a drop-in MicroPython replacement. |
 
 The selected implementation reuses lwIP socket operations and FreeRTOS queues
 for the measured bulk-transfer bottleneck, leaving application HTTP interfaces

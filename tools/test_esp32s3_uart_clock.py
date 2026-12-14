@@ -29,6 +29,7 @@ def main():
 #include <assert.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdlib.h>
 #define FORCE_INLINE_ATTR static inline
 #define BIT(n) (1U << (n))
 #define DR_REG_SYSTEM_BASE 0

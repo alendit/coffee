@@ -1,8 +1,7 @@
 diff --git a/components/esp_system/ld/esp32s3/sections.ld.in b/components/esp_system/ld/esp32s3/sections.ld.in
-index bf71a95..b501708 100644
 --- a/components/esp_system/ld/esp32s3/sections.ld.in
 +++ b/components/esp_system/ld/esp32s3/sections.ld.in
-@@ -119,0 +120,33 @@ SECTIONS
+@@ -122,2 +122,35 @@ SECTIONS
 +  /* Shared by the coffee main and recovery images; fixed at the RTC tail. */
 +  .coffee_panic_rtc 0x50001C00 (NOLOAD) :
 +  {
@@ -36,6 +35,8 @@ index bf71a95..b501708 100644
 +         "coffee panic RTC region overlaps RTC reserved memory")
 +
 +
+   /**
+    * This section holds RTC data that should have fixed addresses.
 diff --git a/components/esp_system/panic.c b/components/esp_system/panic.c
 index b0912da..42ab8b0 100644
 --- a/components/esp_system/panic.c

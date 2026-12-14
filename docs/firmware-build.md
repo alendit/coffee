@@ -8,7 +8,7 @@ installation requires a separate private personalization step.
 ## CoreS3 build
 
 The [Coffee CoreS3 board](../firmware/upstream/) uses the upstream MicroPython
-1.27.0 ESP32 port on ESP-IDF 5.5.4. The build downloads both directly and
+1.27.0 ESP32 port on ESP-IDF 5.5.5. The build downloads both directly and
 checks the revisions of MicroPython, ESP-IDF, M5Unified and M5GFX against
 [the runtime pins](../firmware/runtime.json). The ESP32 port supplies the
 component lockfile for TinyUSB and mDNS. The native board code handles power
