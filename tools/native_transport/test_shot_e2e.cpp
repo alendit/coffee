@@ -57,7 +57,7 @@ int coffee_data_plane_process_shot_event(
 bool coffee_data_plane_history_revision_witness();
 static int read_thermal(coffee_shot_store_t *store, const char *id,
                         uint32_t offset, uint16_t limit, coffee_shot_sample_page_t *page) {
-    return coffee_shot_store_thermal_page(store, id, 0, offset, limit,
+    return coffee_shot_store_thermal_page(store, id, 0, offset, limit, false,
         page->thermal_samples, &page->thermal_count, &page->thermal_eof);
 }
 static coffee_temperature_learning_state_t s_test_temperature_learning_state = {};
@@ -875,6 +875,29 @@ static int test_native_owner_lifecycle_store() {
         recording.thermal_samples[59].sample.close_reason ==
             COFFEE_SHOT_THERMAL_CLOSE_RECOVERY_COMPLETE);
     CHECK(recording.count != recording.thermal_count);
+    // History uses request-to-start and stop-to-tail context only. Verify
+    // the SQL projection against the unabridged recording across pages.
+    coffee_shot_thermal_record_t window[8] = {};
+    uint16_t plotted = 0, page_count = 0;
+    uint8_t window_eof = 0;
+    uint16_t next = 0;
+    do {
+        CHECK(coffee_shot_store_thermal_page(&store, "e2e-shot-1", 0,
+            plotted, 8, true, window, &page_count, &window_eof) == SQLITE_OK);
+        CHECK(window_eof || page_count);
+        for (unsigned i = 0; i < page_count; ++i) {
+            while (next < recording.thermal_count) {
+                const auto at = recording.thermal_samples[next].at_us;
+                if ((at >= requested_us && at < pump_start_us) ||
+                    (at >= detail.end_monotonic_us && at <= detail.scale_tail_end_us)) break;
+                ++next;
+            }
+            CHECK(next < recording.thermal_count &&
+                window[i].trace_index == recording.thermal_samples[next++].trace_index);
+            ++plotted;
+        }
+    } while (!window_eof);
+    CHECK(plotted >= 25 && plotted < recording.thermal_count);
     char recording_json[8192] = {};
     char thermal_json[8192] = {};
     char expected_prefix[128] = {};

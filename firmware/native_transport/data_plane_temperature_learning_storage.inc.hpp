@@ -5,7 +5,7 @@ static bool __attribute__((noinline)) temperature_fit_page(ShotStorage &storage)
     uint16_t count = 0;
     uint8_t eof = 0;
     const int rc = coffee_shot_store_thermal_page(&storage.db, scratch.start.id,
-        scratch.next_index, 0, storage.fit_page_rows, scratch.rows, &count, &eof);
+        scratch.next_index, 0, storage.fit_page_rows, false, scratch.rows, &count, &eof);
     if (rc != SQLITE_OK) {
         scratch.fit.reason = COFFEE_THERMAL_FIT_MISSING_INPUT;
         return true;

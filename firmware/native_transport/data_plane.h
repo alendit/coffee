@@ -724,6 +724,7 @@ typedef struct {
     uint16_t limit;
     uint8_t recording_columns;
     uint8_t exclude_drafts;
+    uint8_t history_thermal;
     uint32_t job_id;
     uint32_t revision;
     uint32_t offset;

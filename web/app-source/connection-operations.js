@@ -91,9 +91,9 @@ export function createConnectionOperations(dependencies) {
             encodeURIComponent(String(args[index])));
         }
         path = "/v1/shots/statistics?" + query.join("&");
-      } else if (operation === "recording") {
+      } else if (operation === "recording" || operation === "history") {
         path = "/v1/shots/" + encodeURIComponent(args[0]) +
-          "/recording?format=columns";
+          "/recording?format=columns" + (operation === "history" ? "&view=history" : "");
       } else if (operation === "flow-debug") {
         path = "/v1/shots/" + encodeURIComponent(args[0]) +
           "/flow-debug?offset=" + args[1] + "&limit=4&batch=1";

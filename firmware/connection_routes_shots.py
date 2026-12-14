@@ -112,10 +112,13 @@ async def _handle_public_shot_routes(request, stream, writer, path, query, nativ
             format_value = query.get("format")
             if format_value not in (None, "columns"):
                 raise ProtocolError("recording format must be columns")
+            history = query.get("view") == "history"
+            if history and format_value != "columns":
+                raise ProtocolError("history requires columnar recordings")
             await _shot_recording_response(writer, native, shot_id,
                 profile_value == "1",
                 request.headers.get("accept-encoding", ""),
-                format_value == "columns", server)
+                format_value == "columns", server, history)
             return True
         if parts[1] == "scale-events":
             offset, limit = _shot_page_args(

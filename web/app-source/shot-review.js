@@ -71,6 +71,7 @@ export function createShotReview({api, byId, document, readReview}) {
     key, key === "overall" ? "Overall" : key[0].toUpperCase() + key.slice(1), changed);
 
   let shotId = "", generation = 0, saved = null;
+  let pending = false;
   let modifier = null;
   const modifiers = ["cappuccino", "americano", "milk", "sugar"];
   function setModifier(choice) {
@@ -175,7 +176,15 @@ export function createShotReview({api, byId, document, readReview}) {
     byId("review-modifier").hidden = true;
     setModifier(null);
     for (const key of scores) ratings[key].set(null);
-    if (id) return load();
+    // Invalidate edits immediately, but leave the serialized read queue
+    // available for the selected recording until the charts are visible.
+    pending = !!id;
+    share.disabled = pending;
+  }
+  function loadSelected(id) {
+    if (!pending || shotId !== id) return;
+    pending = false;
+    return load();
   }
   function savedForShare(id) {
     if (id !== shotId || !saved || fields.disabled) {
@@ -184,5 +193,5 @@ export function createShotReview({api, byId, document, readReview}) {
     }
     return saved;
   }
-  return {select, savedForShare};
+  return {select, loadSelected, savedForShare};
 }

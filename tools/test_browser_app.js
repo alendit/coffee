@@ -1875,6 +1875,7 @@ async function testStoredShotHistoryInteraction() {
   };
   const columnPressureRows = pressureEventRows(shotIds[1]);
   const reviews = new Map();
+  const historyReads = [];
   let shotStoreUnavailable = false;
   const columnPressureFields = {
     sample: Object.keys(columnPressureRows.find(item => item.kind === "sample"))
@@ -1895,6 +1896,7 @@ async function testStoredShotHistoryInteraction() {
     const pathname = parsed.pathname;
     if (pathname.endsWith("/review")) {
       assert.equal(options.headers.Authorization, undefined);
+      historyReads.push("review");
       if (options.method === "PUT") {
         const review = JSON.parse(options.body);
         reviews.set(pathname, {...review, revision: review.revision + 1});
@@ -1951,6 +1953,8 @@ async function testStoredShotHistoryInteraction() {
       shotRequestAuth.push(options.headers && options.headers.Authorization);
       const id = decodeURIComponent(recordingRoute[1]);
       recordingFormats.push(parsed.searchParams.get("format"));
+      historyReads.push("recording");
+      assert.equal(parsed.searchParams.get("view"), "history");
       calls.push({operation: "recording", args: [id]});
       const shot = {...shots.find(item => item.id === id),
         runtime_id: "runtime-test", firmware_revision: "fw-r1", profile_revision: "p2",
@@ -2319,6 +2323,8 @@ async function testStoredShotHistoryInteraction() {
       calls.filter(call => call.operation === "recording").length);
     assert.ok(recordingFormats.every(format => format === "columns"),
       "stored shot reads use the compact recording format including thermal samples");
+    assert.equal(historyReads[0], "recording",
+      "the first graph need not wait for a separate tasting review");
     assert.ok(!calls.some(call => call.operation === "scale-events"),
       "browser history does not issue separate scale-event requests");
     assert.equal(document.getElementById("shot-temperature-range").textContent, "84.0–95.0 °C");

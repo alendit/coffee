@@ -354,7 +354,7 @@ extern "C" int coffee_shot_store_sample_page(
 
 extern "C" int coffee_shot_store_thermal_page(
     coffee_shot_store_t *store, const char *id, uint32_t first_index,
-    uint32_t offset, uint16_t limit, coffee_shot_thermal_record_t *rows,
+    uint32_t offset, uint16_t limit, bool history, coffee_shot_thermal_record_t *rows,
     uint16_t *count, uint8_t *eof) {
     if (!rows || !count || !eof) return SQLITE_RANGE;
     int rc = shot_sample_page_owner(store, id, offset, limit);
@@ -371,13 +371,21 @@ extern "C" int coffee_shot_store_thermal_page(
         "pump_inlet_estimate_at_us,pump_inlet_estimate_milli_g_s,"
         "pump_inlet_estimate_source,water_load_milli_g_s,"
         "water_load_source,lost_before FROM shot_thermal_samples "
-        "WHERE shot_id=?1 AND trace_index>=?2 ORDER BY trace_index LIMIT ?3 OFFSET ?4",
+        "JOIN shots s ON s.id=shot_id WHERE shot_id=?1 AND trace_index>=?2 "
+        // Extraction uses the interval means. History only plots thermal
+        // context during heat loading and the observed drip tail. Keep both
+        // windows open to all phases so missing phase markers cost no data.
+        "AND (?5=0 OR (at_us >= NULLIF(s.requested_monotonic_us,0) "
+        "AND at_us < s.start_monotonic_us) OR (at_us >= s.end_monotonic_us "
+        "AND (at_us <= s.scale_tail_end_us OR s.scale_tail_reason=?5))) "
+        "ORDER BY trace_index LIMIT ?3 OFFSET ?4",
         &statement, "prepare shot thermal context page");
     if (rc != SQLITE_OK) return rc;
     bind_text(statement, 1, id);
     sqlite3_bind_int64(statement, 2, first_index);
     sqlite3_bind_int(statement, 3, limit + 1);
     sqlite3_bind_int64(statement, 4, offset);
+    sqlite3_bind_int(statement, 5, history ? COFFEE_SHOT_SCALE_TAIL_OPEN : 0);
     while ((rc = sqlite3_step(statement)) == SQLITE_ROW) {
         if (*count == limit) break;
         coffee_shot_thermal_record_t *record = &rows[(*count)++];

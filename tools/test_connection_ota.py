@@ -203,7 +203,9 @@ class ShotNative:
             self.recording_failures.add((job_id, failure[2]))
         return receipt
     def shot_recording_samples(self, shot_id, offset, limit, columns=False,
-                               thermal=False):
+                               thermal=False, history=False):
+        if thermal:
+            self.thermal_history = history
         section = 'thermal_samples' if thermal else 'samples'
         self.recording_format_requests.append((section, columns))
         return self._recording_page('recording_samples', shot_id, offset,
@@ -835,6 +837,34 @@ class OtaConnectionTests(unittest.TestCase):
                          "Accept-Encoding")
         self.assertEqual(deflate_calls["created"], 0,
                          "compact columns skip the measured CPU-heavy compressor")
+
+    def test_history_includes_only_the_recorded_profile_revision(self):
+        class ProfileShot(ShotNative):
+            def shot_detail(self, shot_id):
+                return self._submit("detail", (shot_id,), {
+                    "id": shot_id, "recipe_id": "custom", "recipe_revision": 3,
+                    "recipe": {"profile_kind": "stages"}})
+
+            def recipe_detail(self, recipe_id, revision):
+                return self._submit("recipe_detail", (recipe_id, revision), {
+                    "id": recipe_id, "revision": self.returned_revision,
+                    "profile": {"definition": {"stages": [{"name": "Fill"}]}}})
+
+        path = "/v1/shots/shot-1/recording?format=columns"
+        for revision in (3, 4):
+            native = ProfileShot()
+            native.returned_revision = revision
+            _, result = self.run_recording_request(path + "&view=history", native)
+            self.assertTrue(native.thermal_history)
+            self.assertIn(("recipe_detail", ("custom", 3)), native.calls)
+            self.assertEqual(result["view"], "history")
+            self.assertEqual(result["stage_definitions"],
+                             [{"name": "Fill"}] if revision == 3 else None)
+        native = ProfileShot()
+        _, full = self.run_recording_request(path, native)
+        self.assertFalse(native.thermal_history)
+        self.assertNotIn("view", full)
+        self.assertNotIn(("recipe_detail", ("custom", 3)), native.calls)
 
     def test_recording_columns_pages_thermal_independently_and_keeps_empty_trace(self):
         native = ShotNative()

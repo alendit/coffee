@@ -2941,6 +2941,8 @@ int main() {
             "shot-a", 0, 256, columns=True)
         thermal_sample_job = transport.shot_recording_samples(
             "shot-a", 0, 256, columns=True, thermal=True)
+        transport.shot_recording_samples(
+            "shot-a", 0, 256, columns=True, thermal=True, history=True)
         payload = transport.shot_recording_job_payload(205, 0)
 
         self.assertEqual(sample_job, {"job_id": 205, "state": "queued"})
@@ -2958,6 +2960,7 @@ int main() {
             ("recording_samples", ("shot-a", 0, 256, True)),
             ("recording_scale_events", ("shot-a", 0, 256, True)),
             ("recording_samples", ("shot-a", 0, 256, True, True)),
+            ("recording_samples", ("shot-a", 0, 256, True, True, True)),
             ("job_payload", (205, 0)),
         ])
         before_invalid_limit = len(coffee_uart.calls)

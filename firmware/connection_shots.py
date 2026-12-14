@@ -275,7 +275,8 @@ async def _shot_query_response(writer, native, operation, args, flow_debug_batch
 
 async def _shot_recording_response(writer, native, shot_id,
                                    include_diagnostics=False,
-                                   accept_encoding="", columns=False, server=None):
+                                   accept_encoding="", columns=False, server=None,
+                                   history=False):
     """Stream one complete machine, scale and pressure recording in bounded pages."""
     started = _monotonic_ms()
     profile = None
@@ -798,6 +799,8 @@ async def _shot_recording_response(writer, native, shot_id,
                         MAX_SHOT_QUERY_OFFSET - thermal_items)
             try:
                 args = (shot_id, thermal_items, limit, True, True)
+                if history:
+                    args += (True,)
                 receipt = submit("shot_recording_samples", args)
                 await make_room_for_recording_page()
                 page = await query("shot_recording_samples", args,
@@ -814,6 +817,24 @@ async def _shot_recording_response(writer, native, shot_id,
         await chunk('],"next_offset":' + str(thermal_items) +
                     ',"eof":' + ("true" if thermal_eof else "false") +
                     ',"error":' + json.dumps(thermal_error) + '}')
+    if history:
+        # Use the immutable revision from this recording. Keep the ordinary
+        # columns endpoint complete for analysis and raw downloads.
+        await chunk(',"view":"history"')
+        recipe = detail.get("recipe") or {}
+        if recipe.get("profile_kind") == "stages":
+            stages = None
+            recipe_id = detail.get("recipe_id")
+            revision = detail.get("recipe_revision")
+            if recipe_id and type(revision) is int and revision > 0:
+                try:
+                    pinned = await query("recipe_detail", (recipe_id, revision))
+                    if pinned.get("id") == recipe_id and pinned.get("revision") == revision:
+                        stages = pinned["profile"]["definition"]["stages"]
+                except Exception:
+                    # Preserve the recorded stage trace if the revision is unavailable.
+                    stages = None
+            await chunk(',"stage_definitions":' + json.dumps(stages))
     if profile is not None:
         profile["sample_pages"] = sample_pages
         profile["scale_event_pages"] = scale_pages

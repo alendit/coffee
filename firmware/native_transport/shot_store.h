@@ -667,7 +667,7 @@ int coffee_shot_store_sample_page(coffee_shot_store_t *store,
  * instead, so skipped indices and long shots need no repeated scans. */
 int coffee_shot_store_thermal_page(
     coffee_shot_store_t *store, const char *id, uint32_t first_index,
-    uint32_t offset, uint16_t limit, coffee_shot_thermal_record_t *rows,
+    uint32_t offset, uint16_t limit, bool history, coffee_shot_thermal_record_t *rows,
     uint16_t *count, uint8_t *eof);
 int coffee_shot_store_scale_event_page(coffee_shot_store_t *store,
                                        const char *id, uint32_t offset,

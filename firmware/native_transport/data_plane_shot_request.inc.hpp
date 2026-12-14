@@ -186,7 +186,8 @@ void process_shot_request(ShotStorage &storage, const coffee_shot_request_t &req
                 request.recording_columns == 2) {
                 auto &page = query.sample_page;
                 rc = coffee_shot_store_thermal_page(&db, request.id, 0,
-                    request.offset, request.limit, page.thermal_samples,
+                    request.offset, request.limit, request.history_thermal,
+                    page.thermal_samples,
                     &page.thermal_count, &page.thermal_eof);
             } else {
                 rc = coffee_shot_store_sample_page(&db,

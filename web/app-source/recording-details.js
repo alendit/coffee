@@ -125,9 +125,9 @@ export function createRecordingDetails(dependencies) {
         const end = (item.interval_end_us - plotOrigin) / 1e6;
         if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) continue;
         if (previousEnd !== null && start > previousEnd + .001) {
-          const gap = (previousEnd + start) / 2;
+          const gap = previousEnd + .000001;
           rows.temperature.push([gap, null]); rows.heater.push([gap, null]);
-          rows.pump.push([previousEnd + .000001, null]);
+          rows.pump.push([gap, null]);
         }
         rows.temperature.push([start, item.temperature_mean_c], [end, item.temperature_mean_c]);
         rows.heater.push([start, item.heat_percent], [end, item.heat_percent]);
@@ -351,7 +351,8 @@ export function createRecordingDetails(dependencies) {
       const fullRecording = samples?.eof && scaleEvents?.eof && pressureEvents?.eof &&
         !samples?.incompleteReason && !scaleEvents?.incompleteReason &&
         !pressureEvents?.incompleteReason;
-      const recordingStatus = fullRecording ? "Full shot loaded" :
+      const recordingStatus = fullRecording ?
+        (shot.status === "incomplete" ? "All available readings loaded" : "Full shot loaded") :
         !samples?.eof ? "Incomplete shot: " +
           (samples?.incompleteReason || "machine samples are incomplete") :
           "Machine or sensor trace incomplete: " +

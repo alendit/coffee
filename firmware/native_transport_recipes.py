@@ -488,12 +488,13 @@ class _NativeTransportRecipesMixin:
 
     def shot_recording_samples(self, shot_id, offset=0,
                                limit=MAX_SHOT_RECORDING_PAGE,
-                               columns=False, thermal=False):
+                               columns=False, thermal=False, history=False):
         shot_id = self._recipe_id(shot_id)
         if isinstance(offset, bool) or not isinstance(offset, int) or \
                 not 0 <= offset <= 100000 or isinstance(limit, bool) or \
                 not isinstance(limit, int) or \
-                type(columns) is not bool or not 1 <= limit <= (
+                type(columns) is not bool or type(thermal) is not bool or \
+                type(history) is not bool or (history and not thermal) or not 1 <= limit <= (
                     MAX_SHOT_RECORDING_COLUMNS_PAGE if columns else
                     MAX_SHOT_RECORDING_PAGE):
             raise NativeTransportError("invalid_recording_sample_page",
@@ -501,6 +502,8 @@ class _NativeTransportRecipesMixin:
         args = (shot_id, offset, limit, True, True) if thermal else \
             (shot_id, offset, limit, True) if columns else \
             (shot_id, offset, limit)
+        if history:
+            args += (True,)
         return self._submit_shot_request("recording_samples", *args)
 
     def shot_recording_scale_events(self, shot_id, offset=0,

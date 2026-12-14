@@ -175,3 +175,31 @@ comparison; OTA observation; CPU and memory/health snapshots; linked query-frame
 check; and the reusable profiler's columns response. These local artifacts are
 not committed. The reusable profiler request succeeded with 111/535 rows and
 both EOF flags, completing in 1.830 s on the final release.
+
+## Recording and browser follow-up, 2026-12-14
+
+Opening History on build `20261214094715` took 5.74 s median in five
+browser trials. The selected Cremina recording was incomplete. A review
+read ran ahead of the recording, and the browser fetched the saved profile
+through a second request and a job poll before drawing.
+
+The history request now includes the pinned stage definitions and limits
+thermal context to heat loading and the drip tail. The recording endpoint
+without `view=history` still serves the full trace. In local replay the
+complete response fell from 41,734 to 28,475 bytes and the incomplete one
+from 15,695 to 11,572 bytes, including stage definitions in the new sizes.
+Machine intervals, pressure and scale rows matched exactly. The charts
+were visible with the review response held back.
+
+The same investigation found that closing one thermal trace could occupy
+the storage worker while the next shot was recording. In five host runs
+of the production SQLite fit scenario the median close CPU time fell from
+15.80 to 1.11 ms. Three thermal page reads replaced 310 thermal and 310
+machine page reads. Gain, delay, support and error matched. The device
+queue counters cover the whole boot, so they cannot prove which operation
+blocked a particular shot.
+
+For device acceptance, repeat the timed selection with state polling active
+and compare the full and history responses. Record consecutive shots across
+thermal close and check queue high water, the change in drop counters,
+stage exits and independent sample timestamps.

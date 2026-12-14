@@ -21,7 +21,7 @@ export function createRecordingComparison(dependencies) {
       if (pending && pending.wanted()) return pending.load;
       const wanted = history.recordingWanted(id);
       const load = (async () => {
-        const response = await runShotOperation("recording", [id], wanted);
+        const response = await runShotOperation("history", [id], wanted);
         if (!wanted()) throw new Error("Shot selection changed.");
         const recording = expandColumnRecording(response);
         const page = recording?.samples, scalePage = recording?.scale_events;
@@ -45,11 +45,14 @@ export function createRecordingComparison(dependencies) {
             (!pressurePage.eof && pressurePage.items.length === 0 && !recording.error)) {
           throw new Error("Controller returned an invalid recording.");
         }
-        const samples = {items: page.items, nextOffset: page.next_offset, eof: page.eof,
+        const thermal = recording.thermal_samples;
+        const thermalFailure = thermal && (thermal.error || thermal.eof === false);
+        const samples = {items: page.items, nextOffset: page.next_offset, eof: page.eof && !thermalFailure,
           thermal_samples: page.thermal_samples,
           incompleteReason: recording.error &&
             (!recording.error.section || recording.error.section === "samples") ?
-              recording.error.message : page.eof ? null : "Recording response was incomplete"};
+              recording.error.message : thermalFailure ? thermal.error?.message ||
+                "Thermal trace was incomplete" : page.eof ? null : "Recording response was incomplete"};
         const scaleEvents = {items: scalePage.items, nextOffset: scalePage.next_offset,
           eof: scalePage.eof, incompleteReason: recording.error &&
             (!recording.error.section || recording.error.section === "scale_events") ?
@@ -61,7 +64,11 @@ export function createRecordingComparison(dependencies) {
             (!recording.error.section || recording.error.section === "pressure_events") ?
               recording.error.message : pressurePage.eof ? null :
                 "Recording response was incomplete"};
-        if (shot.recipe?.profile_kind === "stages") {
+        if (recording.view === "history") {
+          if (Array.isArray(recording.stage_definitions))
+            shot.stage_definitions = recording.stage_definitions;
+        } else if (shot.recipe?.profile_kind === "stages") {
+          // Controllers predating the history projection ignore the view flag.
           const pinned = await dependencies.recipeDetail(shot.recipe_id, shot.recipe_revision)
             .catch(() => null);
           if (!wanted()) throw new Error("Shot selection changed.");
@@ -106,7 +113,7 @@ export function createRecordingComparison(dependencies) {
           const end = (sample.interval_end_us - origin) / 1e6;
           if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) continue;
           if (previousEnd !== null && start > previousEnd + .001) {
-            rows.push({time: (previousEnd + start) / 2, temperature: null, heater: null});
+            rows.push({time: previousEnd + .000001, temperature: null, heater: null});
           }
           for (const time of [start, end]) rows.push({time,
             temperature: sample.temperature_mean_c, heater: sample.heat_percent});
@@ -209,9 +216,7 @@ export function createRecordingComparison(dependencies) {
       const cached = existing?.eof && existingEvents?.eof &&
         existingPressureEvents?.eof && state.detailById.has(shotId);
       setShotLoading(!cached);
-      if (cached) renderStoredShot(state.detailById.get(shotId), existing,
-        existingEvents, existingPressureEvents);
-      else {
+      if (!cached) {
         byId("stored-shot-body").hidden = true;
         byId("shot-samples-status").textContent = "";
         byId("load-more-samples").hidden = true;
@@ -234,7 +239,10 @@ export function createRecordingComparison(dependencies) {
           byId("load-more-samples").hidden = false;
         }
       } finally {
-        if (current()) setShotLoading(false);
+        if (current()) {
+          setShotLoading(false);
+          dependencies.loadReview(shotId);
+        }
       }
     }
 

@@ -91,10 +91,17 @@ reviewed and its backups archived or restored.
 
 ## Shot history
 
-Selecting a shot loads its recording from
-`GET /v1/shots/<id>/recording?format=columns`. The browser serializes shot
-reads, discards obsolete selections and resolves a staged recipe by the
-recorded ID and revision. **Recording details** includes the recording
+Selecting a shot loads the plots from
+`GET /v1/shots/<id>/recording?format=columns&view=history`. This response
+includes machine intervals, pressure and scale events, thermal readings for
+heat loading and the drip tail, and stage definitions from the recorded
+recipe revision when available. Omit `view=history` for the full thermal
+trace including pre-context, extraction and recovery.
+
+The browser serializes reads and discards obsolete selections. The charts
+appear before the review request. Editing and sharing wait for that shot's
+saved review. Gaps in the readings remain blank in plots and exported PNGs.
+**Recording details** includes the recording
 identifiers, revisions and quality flags. SQLite work stays on the native
 storage worker.
 

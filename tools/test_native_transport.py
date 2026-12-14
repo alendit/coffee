@@ -5611,15 +5611,19 @@ int main() {
                                        check=False)
             self.assertEqual(completed.returncode, 0, completed.stderr)
 
-    def test_uart_recipe_marshalling_accepts_only_supported_bloom_duration(self):
+    def test_uart_marshalling_for_bloom_duration_and_recording_pages(self):
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
         source = read_native_source((CORE_DIR / "coffee_uart.c"))
         start = source.index("static void shot_recipe_fields(")
         end = source.index("\nstatic mp_obj_t coffee_uart_recipe_create", start)
         region = source[start:end]
+        for name in ("recording_samples", "recording_scale_events", "recording_pressure_events"):
+            start = source.index("static mp_obj_t coffee_uart_%s(" % name)
+            region += source[start:source.index("static MP_DEFINE_CONST_FUN_OBJ", start)]
         witness = r'''
-#include "shot_store.h"
+#include "data_plane.h"
+#include <initializer_list>
 #include <assert.h>
 #include <stdint.h>
 #include <stddef.h>
@@ -5637,9 +5641,17 @@ static FakeObject *object(mp_obj_t value) {
 }
 static float shot_real(mp_obj_t value) { return object(value)->real; }
 static float shot_optional_real(mp_obj_t value) { return shot_real(value); }
-static uint32_t shot_uint32(mp_obj_t value, uint32_t, uint32_t) {
+static uint32_t shot_uint32(mp_obj_t value, uint32_t low, uint32_t high) {
+    if (object(value)->integer < low || object(value)->integer > high) throw ValueError{};
     return object(value)->integer;
 }
+static coffee_shot_request_t submitted;
+static uint32_t submit_shot_request(const coffee_shot_request_t *request) {
+    submitted = *request;
+    return 17;
+}
+static mp_obj_t mp_obj_new_int_from_uint(uint32_t value) { return value; }
+static void mp_raise_TypeError(const char *) { throw ValueError{}; }
 static void shot_copy_text(char *output, size_t capacity, mp_obj_t value,
                            const char *) {
     const char *text = object(value)->text;
@@ -5656,6 +5668,21 @@ static FakeObject strings[] = {{0, 0.0f, "Shot"},
     {3000, 3000.0f, nullptr}, {0, 0.1f, nullptr},
     {0, 5.0f, nullptr}};
 int main() {
+    FakeObject limit = {256, 0, nullptr};
+    mp_obj_t read[] = {(mp_obj_t)&strings[0], (mp_obj_t)&strings[1],
+        (mp_obj_t)&limit, mp_const_true, mp_const_true, mp_const_true};
+    for (auto call : {coffee_uart_recording_samples, coffee_uart_recording_scale_events,
+                      coffee_uart_recording_pressure_events}) {
+        assert(call(4, read) == 17 && submitted.recording_columns == 1 &&
+               submitted.limit == 256 && !submitted.history_thermal);
+        bool rejected = false;
+        try { call(3, read); } catch (ValueError &) { rejected = true; }
+        assert(rejected);
+    }
+    assert(coffee_uart_recording_samples(5, read) == 17 &&
+           submitted.recording_columns == 2 && !submitted.history_thermal);
+    assert(coffee_uart_recording_samples(6, read) == 17 &&
+           submitted.recording_columns == 2 && submitted.history_thermal);
     mp_obj_t args[15] = {};
     for (size_t index = 0; index < 10; ++index)
         args[index] = static_cast<mp_obj_t>(
@@ -9448,31 +9475,6 @@ class NativeTransportProfileTests(unittest.TestCase):
         with self.assertRaises(NativeTransportError):
             self.controller.shot_recording_pressure_events(
                 "shot-a", 0, 257, columns=True)
-
-        uart = read_native_source((CORE_DIR / "coffee_uart.c"))
-        for name in ("recording_samples", "recording_scale_events",
-                     "recording_pressure_events"):
-            start = uart.index("static mp_obj_t coffee_uart_%s(" % name)
-            end = uart.index("coffee_uart_%s_obj" % name, start)
-            wrapper = uart[start:end]
-            self.assertIn("n_args < 3 || n_args > " +
-                          ("5" if name == "recording_samples" else "4"),
-                          wrapper)
-            self.assertIn("request.recording_columns", wrapper)
-            self.assertIn("COFFEE_SHOT_RECORDING_COLUMNS_PAGE_MAX", wrapper)
-            self.assertIn("columns flag must be boolean", wrapper)
-            if name == "recording_samples":
-                self.assertIn(
-                    "n_args == 5 && args[4] == mp_const_true ? 2", wrapper)
-        data_plane = read_native_source("data_plane.cpp")
-        self.assertIn("request->recording_columns > 2", data_plane)
-        self.assertIn("request.recording_columns == 2", data_plane)
-        self.assertIn("coffee_shot_json_sample_page_columns_bounded",
-                      data_plane)
-        self.assertIn("coffee_shot_json_scale_event_page_columns_bounded",
-                      data_plane)
-        self.assertIn("coffee_shot_json_pressure_event_page_columns_bounded",
-                      data_plane)
 
     def test_display_ui_validation_and_publish_keep_last_mailbox_on_busy(self):
         frame = [["fillScreen", 4258], ["drawString", "safe", 8, 6]]

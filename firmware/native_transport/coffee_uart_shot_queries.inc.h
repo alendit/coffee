@@ -162,27 +162,26 @@ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(
 
 static mp_obj_t coffee_uart_recording_samples(size_t n_args,
                                               const mp_obj_t *args) {
-    if (n_args < 3 || n_args > 5) {
-        mp_raise_TypeError(MP_ERROR_TEXT(
-            "recording_samples expects id, offset, limit, optional columns and thermal flags"));
-    }
-    if (n_args == 4 && args[3] != mp_const_true &&
-        args[3] != mp_const_false) {
-        mp_raise_ValueError(MP_ERROR_TEXT("columns flag must be boolean"));
+    for (size_t i = 3; i < n_args; ++i) {
+        if (args[i] != mp_const_true && args[i] != mp_const_false)
+            mp_raise_ValueError(MP_ERROR_TEXT("recording flags must be boolean"));
     }
     coffee_shot_request_t request = {};
     request.kind = COFFEE_SHOT_REQUEST_RECORDING_SAMPLES;
     shot_copy_text(request.id, sizeof(request.id), args[0], "id");
     request.offset = shot_uint32(args[1], 0, 100000);
-    request.recording_columns = n_args == 5 && args[4] == mp_const_true ? 2 :
+    request.recording_columns = n_args >= 5 && args[4] == mp_const_true ? 2 :
         n_args >= 4 && args[3] == mp_const_true;
+    request.history_thermal = n_args == 6 && args[5] == mp_const_true;
+    if (request.history_thermal && request.recording_columns != 2)
+        mp_raise_ValueError(MP_ERROR_TEXT("history window requires thermal samples"));
     request.limit = (uint16_t)shot_uint32(args[2], 1,
         request.recording_columns ? COFFEE_SHOT_RECORDING_COLUMNS_PAGE_MAX :
                                     COFFEE_SHOT_RECORDING_PAGE_MAX);
     return mp_obj_new_int_from_uint(submit_shot_request(&request));
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(coffee_uart_recording_samples_obj,
-    3, 5, coffee_uart_recording_samples);
+    3, 6, coffee_uart_recording_samples);
 
 static mp_obj_t coffee_uart_recording_scale_events(size_t n_args,
                                                    const mp_obj_t *args) {

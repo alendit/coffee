@@ -173,6 +173,7 @@ import {createBrowserRouter} from "./browser-router.js";
       shotScaleCaptureOpen: shotHistoryView.shotScaleCaptureOpen,
     });
     recordingComparison = createRecordingComparison({
+      loadReview: shotReview.loadSelected,
       recipeDetail: (id, revision) => recipeLibrary.recipeDetail(id, revision),
       byId,
       cacheShotPressureEvents: shotHistoryView.cacheShotPressureEvents,

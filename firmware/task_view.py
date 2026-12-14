@@ -1753,7 +1753,7 @@ class TaskView:
             return
         if self._detail_has_finishing_tail(detail):
             self._queue("history_thermal", "shot_recording_samples", shot_id,
-                0, SHOT_QUERY_LIMIT, False, True, shot_id=shot_id,
+                0, SHOT_QUERY_LIMIT, True, True, True, shot_id=shot_id,
                 offset=0, count=0, target=target)
         else:
             self._queue("history_flow", "shot_scale_events", shot_id, 0,
@@ -1810,7 +1810,7 @@ class TaskView:
             return
         if not eof and items and count <= MAX_TRACE_SAMPLES:
             self._queue("history_thermal", "shot_recording_samples", shot_id,
-                next_offset, SHOT_QUERY_LIMIT, False, True, shot_id=shot_id,
+                next_offset, SHOT_QUERY_LIMIT, True, True, True, shot_id=shot_id,
                 offset=next_offset, count=count, target=target)
             return
         self._queue("history_flow", "shot_scale_events", shot_id, 0,

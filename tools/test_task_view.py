@@ -180,9 +180,9 @@ class Transport:
         return self._issue("shot_samples", (shot_id, offset, limit))
 
     def shot_recording_samples(self, shot_id, offset=0, limit=80,
-                               columns=False, thermal=False):
+                               columns=False, thermal=False, history=False):
         return self._issue("shot_recording_samples",
-                           (shot_id, offset, limit, columns, thermal))
+                           (shot_id, offset, limit, columns, thermal, history))
 
     def shot_scale_events(self, shot_id, offset=0, limit=16):
         return self._issue("shot_scale_events", (shot_id, offset, limit))
@@ -1314,7 +1314,7 @@ class TaskViewTests(unittest.TestCase):
         self.view.step()
         thermal_job = self.transport.issued[-1][2]
         self.assertEqual(self.transport.issued[-1][:2],
-            ("shot_recording_samples", ("phases", 0, 16, False, True)))
+            ("shot_recording_samples", ("phases", 0, 16, True, True, True)))
         self.transport.finish(thermal_job, {"offset": 0, "next_offset": 2,
             "eof": True, "items": [
                 [1, 30100000, 4, 0, 0, 104000, 10000, 0, 0, 1,
