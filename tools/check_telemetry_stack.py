@@ -461,10 +461,9 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
             lambda name: name == "esp_cpu_compare_and_set"),
     }
     model = {
-        "flow_predict": "predict", "flow_target_drive": "target_drive",
+        "flow_predict": "predict",
         "flow_at": "flow_at", "flow_max": "max_flow", "flow_valid": "valid",
         "estimated_opv": "estimated_opv_mbar",
-        "effective_pressure_limit": "effective_pressure_limit_mbar",
         "zero_flow_drive": "zero_flow_drive",
     }
     for key, suffix in model.items():
@@ -646,7 +645,6 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
     # This includes out-of-line and inlined forms of the same model lookup.
     peaks = {key: rust["coffee_pump_flow_model_" + suffix] for key, suffix in model.items()}
     prediction = peaks["flow_predict"]
-    inversion = peaks["flow_target_drive"]
     model_peak = max(peaks.values())
     learning_peaks = {key: rust[selected[key][2]] for key in learner}
     # The guard is allowed to lower drive on every observation, even
@@ -655,6 +653,11 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
     pressure_guard = frames["flow_observe"] + max(
         controller_peaks["controller_observe"], frames["fminf"])
     profile_peaks = {key: rust[selected[key][2]] for key in profile}
+    # The inversion and pressure limit are private Rust helpers. Charge the
+    # entire controller and profile entries including their compiled callees
+    # even when LLVM has inlined the lookup or folded a symbol.
+    inversion = max(pressure_guard, profile_peaks["profile_drive"],
+                    profile_peaks["profile_shadow_drive"])
     learning_owner = owner + frames["flow_observer"]
     # All history scans, delayed observations and QR operations (including
     # their libm descendants) are in the linked Rust graph.
@@ -677,11 +680,11 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
         "profile_pressure_shadow": owner + frames["pressure_shadow"] +
             profile_peaks["profile_shadow_drive"],
         "flow_pressure_inversion": owner + max(
-            frames["powf"] + frames["__ieee754_powf"], inversion, pressure_guard),
+            frames["powf"] + frames["__ieee754_powf"], inversion),
         "flow_pressure_prediction": owner + max(
             frames["expf"] + frames["__ieee754_expf"], prediction, pressure_guard),
-        "profile_actuation": owner + max(inversion, prediction, pressure_guard,
-            profile_peaks["profile_drive"], profile_peaks["profile_bloom_drive"], frames["lroundf"]),
+        "profile_actuation": owner + max(inversion, prediction,
+            profile_peaks["profile_bloom_drive"], frames["lroundf"]),
         "profile_transition": owner + max(profile_peaks["profile_step"],
                                            profile_peaks["profile_value"]),
         "profile_trace": frames["task_main"] + frames["cycle"] +
