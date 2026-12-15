@@ -42,3 +42,13 @@ target=xtensa-esp32s3-none-elf
 "$prefix/bin/cargo" build --manifest-path "$project/Cargo.toml" --locked --release \
     -Z build-std=core --target "$target" --target-dir "$workspace/rust"
 cp "$workspace/rust/$target/release/libcoffee.a" "$workspace/coffee_uart/libcoffee.a"
+# The IDF toolchain owns libgcc and libm. The staticlib also bundles Rust's
+# weak math symbols, which would otherwise replace IDF powf/expf for C callers.
+archive="$workspace/coffee_uart/libcoffee.a"
+ar=xtensa-esp32s3-elf-ar
+builtins=$("$ar" t "$archive" | grep '^compiler_builtins-.*\.o$')
+"$ar" d "$archive" "$builtins"
+if "$ar" t "$archive" | grep '^compiler_builtins-' >/dev/null; then
+    echo "Unexpected compiler_builtins members in $archive" >&2
+    exit 2
+fi
