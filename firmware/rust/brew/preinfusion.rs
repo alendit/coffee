@@ -1,7 +1,6 @@
 //! Pressure acquisition and the two optional bloom phases.
 #[cfg(not(target_arch = "xtensa"))]
 use super::profile::Exit;
-#[cfg(not(target_arch = "xtensa"))]
 use core::mem::MaybeUninit;
 
 const ACQUIRE: u8 = 1;
@@ -12,7 +11,7 @@ pub(crate) const PRESSURIZED: u8 = 5;
 const MISSING: u8 = 1;
 const TIMEOUT: u8 = 2;
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 #[repr(C)]
 pub struct Controller {
     pub(crate) enabled: u8,
@@ -39,7 +38,6 @@ const _: () = {
 };
 
 impl Controller {
-    #[cfg(not(target_arch = "xtensa"))]
     fn init(out: &mut MaybeUninit<Self>) -> &mut Self {
         // All fields are numeric. Zero denotes the inactive phase.
         unsafe {
@@ -75,8 +73,8 @@ pub extern "C" fn coffee_preinfusion_init(out: Option<&mut MaybeUninit<Controlle
 
 impl Controller {
     #[allow(clippy::too_many_arguments)]
-    fn start_if(
-        &mut self,
+    pub(crate) fn begin(
+        out: &mut MaybeUninit<Self>,
         enabled: bool,
         percent: u8,
         pressure: u16,
@@ -84,7 +82,7 @@ impl Controller {
         start: u64,
         pressurized: f32,
         abort: f32,
-    ) -> Option<bool> {
+    ) -> Option<&mut Self> {
         if start == 0
             || !(1..=100).contains(&percent)
             || !(100..=11000).contains(&pressure)
@@ -93,31 +91,19 @@ impl Controller {
         {
             return None;
         }
-        *self = Self::default();
+        // Initialize the destination itself, including ABI padding. An
+        // invalid request leaves it untouched. Clock overflow clears it.
+        let c = Self::init(out);
         if !enabled {
-            return Some(true);
+            return Some(c);
         }
-        let Some(deadline) = start.checked_add((abort * 1_000_000.0) as u64) else {
-            return Some(false);
-        };
-        self.enabled = 1;
-        self.phase = ACQUIRE;
-        self.percent = percent;
-        self.pressure = pressure;
-        self.deadline = deadline;
-        Some(true)
-    }
-
-    pub(crate) fn start(
-        &mut self,
-        percent: u8,
-        pressure: u16,
-        bloom: f32,
-        start: u64,
-        pressurized: f32,
-        abort: f32,
-    ) -> bool {
-        self.start_if(true, percent, pressure, bloom, start, pressurized, abort) == Some(true)
+        let deadline = start.checked_add((abort * 1_000_000.0) as u64)?;
+        c.enabled = 1;
+        c.phase = ACQUIRE;
+        c.percent = percent;
+        c.pressure = pressure;
+        c.deadline = deadline;
+        Some(c)
     }
 }
 
@@ -134,8 +120,8 @@ pub extern "C" fn coffee_preinfusion_begin(
     abort: &Exit,
 ) -> bool {
     let Some(out) = out else { return false };
-    let mut c = Controller::default();
-    let Some(ok) = c.start_if(
+    Controller::begin(
+        out,
         enabled,
         percent,
         pressure,
@@ -143,11 +129,8 @@ pub extern "C" fn coffee_preinfusion_begin(
         start,
         pressurized,
         abort.value,
-    ) else {
-        return false;
-    };
-    out.write(c);
-    ok
+    )
+    .is_some()
 }
 
 #[unsafe(no_mangle)]

@@ -20,21 +20,25 @@ impl State {
         {
             return false;
         }
-        let mut preinfusion = Preinfusion::default();
         let pre = r.active != 0;
-        if pre
-            && !preinfusion.start(
+        let mut preinfusion = if pre {
+            let mut slot = MaybeUninit::uninit();
+            let Some(controller) = Preinfusion::begin(
+                &mut slot,
+                true,
                 r.start_percent,
                 r.threshold,
                 r.bloom,
                 r.at,
                 r.pressurized,
                 r.abort_seconds,
-            )
-        {
-            return false;
-        }
-
+            ) else {
+                return false;
+            };
+            *controller
+        } else {
+            Preinfusion::default()
+        };
         let idle =
             self.idle_request_valid != 0 && self.desired_valid != 0 && self.desired_percent <= 100;
         let target = self.desired_percent;
