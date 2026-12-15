@@ -30,7 +30,7 @@ impl Reader<'_> {
     fn fill(&mut self, out: &mut [u8], length: u8) -> Option<()> {
         let n = length as usize;
         let (bytes, rest) = self.0.split_at_checked(n)?;
-        out.get_mut(..n)?.copy_from_slice(bytes);
+        super::copy_prefix(out, bytes)?;
         self.0 = rest;
         Some(())
     }

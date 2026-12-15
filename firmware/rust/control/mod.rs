@@ -20,6 +20,16 @@ const fn padded<const N: usize>(input: [u8; N]) -> [u8; 64] {
     result
 }
 
+// Copy a checked prefix without introducing a runtime length-mismatch
+// panic path in core::slice::copy_from_slice_impl on Xtensa.
+fn copy_prefix(out: &mut [u8], data: &[u8]) -> Option<()> {
+    let dst = out.get_mut(..data.len())?;
+    for (byte, &value) in dst.iter_mut().zip(data) {
+        *byte = value;
+    }
+    Some(())
+}
+
 impl Descriptor {
     fn valid(&self) -> bool {
         let n = self.length as usize;

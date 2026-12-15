@@ -246,6 +246,14 @@ def check(objdump, elf, symbols, frame_sets):
         if (name in ROOTS or name.startswith(("coffee::", "<coffee::", "core::", "<core::"))
                 or " as core::" in name):
             if address in functions:
+                # The linker can fold equivalent immutable and mutable
+                # iterator helpers. Only merge identical instruction ranges
+                # with identical (ordinary, no-callback) analysis rules.
+                old_size, old_name = functions[address]
+                if (size == old_size and " as core::" in old_name
+                        and " as core::" in name and not old_name.startswith("<coffee::")
+                        and not name.startswith("<coffee::")):
+                    continue
                 raise ValueError("ambiguous Rust symbol at %#x" % address)
             functions[address] = (size, name)
     missing = ROOTS - {name for _, name in functions.values()}
