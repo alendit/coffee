@@ -3,7 +3,7 @@
 #include "coffee_text.h"
 #include "network_stream.h"
 #include "ota_image_identity.h"
-#include "ota_transaction.h"
+#include "ota_journal.h"
 #include <algorithm>
 #include <cassert>
 #include <cstdio>
@@ -78,8 +78,7 @@ void mbedtls_sha256_free(mbedtls_sha256_context *context) {
 }
 
 coffee_ota_upload_status_t s_ota_upload = {};
-coffee_ota_record_t s_ota_record = {};
-bool s_have_ota_record = false;
+StorageJournal journal = {};
 uint8_t s_ota_batch_buffer[512] = {};
 bool s_ota_batch_in_use = false;
 bool s_ota_restore_or_begin_pending = false;
@@ -174,7 +173,7 @@ uint64_t now_us() { static uint64_t t = 0; return t += 100; }
 void set_ota_state(uint8_t state, const char * = nullptr) {
     s_ota_upload.state = state;
 }
-bool load_ota_record() { return s_have_ota_record; }
+bool load_ota_record(StorageJournal &journal) { return journal.available; }
 bool verify_ota_file(void *, coffee_ota_image_t image,
                      const coffee_ota_record_t *) {
     ++file_verifications;
@@ -396,31 +395,31 @@ static bool test_legacy_admission_is_fenced_by_usb_poc_authority() {
 
 static bool test_same_transaction_backup_reuse_verifies_only_backup() {
     reset();
-    strcpy(s_ota_record.transaction_id, transaction);
-    strcpy(s_ota_record.candidate_sha256, s_ota_upload.sha256);
-    strcpy(s_ota_record.candidate_release_id, release_id);
-    s_ota_record.candidate_bytes = body.size();
-    s_ota_record.phase = COFFEE_OTA_PHASE_BACKUP_VERIFIED;
-    s_have_ota_record = true;
+    strcpy(journal.selected().transaction_id, transaction);
+    strcpy(journal.selected().candidate_sha256, s_ota_upload.sha256);
+    strcpy(journal.selected().candidate_release_id, release_id);
+    journal.selected().candidate_bytes = body.size();
+    journal.selected().phase = COFFEE_OTA_PHASE_BACKUP_VERIFIED;
+    journal.available = true;
     file_verifications = 0;
     backup_file_valid = true;
-    assert(ota_backup_matches_candidate(transaction, body.size(),
+    assert(ota_backup_matches_candidate(journal, transaction, body.size(),
                                         s_ota_upload.sha256, release_id));
     assert(file_verifications == 1 &&
            last_verified_image == COFFEE_OTA_IMAGE_BACKUP);
 
     file_verifications = 0;
-    assert(!ota_backup_matches_candidate(transaction, body.size() + 1,
+    assert(!ota_backup_matches_candidate(journal, transaction, body.size() + 1,
                                          s_ota_upload.sha256, release_id));
     assert(file_verifications == 0);
     file_verifications = 0;
     backup_file_valid = false;
-    assert(!ota_backup_matches_candidate(transaction, body.size(),
+    assert(!ota_backup_matches_candidate(journal, transaction, body.size(),
                                          s_ota_upload.sha256, release_id));
     assert(file_verifications == 1 &&
            last_verified_image == COFFEE_OTA_IMAGE_BACKUP);
     backup_file_valid = true;
-    s_have_ota_record = false;
+    journal.available = false;
     remove_test_files();
     return true;
 }

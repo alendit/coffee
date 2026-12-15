@@ -4496,7 +4496,6 @@ uint32_t s_file_count, s_pruned_files;
 uint64_t s_last_uart_activity_us;
 uint64_t s_display_ui_last_publish_us;
 bool s_storage_probe_completed;
-bool s_have_ota_record;
 constexpr char kLogDirectory[] = "/sd/coffee-logs";
 constexpr uint64_t kMaxLogBytes = 1000000ULL;
 static const uint32_t kCaptureQueueDepth = 8U;
@@ -4536,11 +4535,11 @@ void coffee_startup_diagnostics_checkpoint(const char *, const char *,
 coffee_usb_ota_poc_lookup_t load_usb_ota_poc_state_and_diagnostics() {
     return COFFEE_USB_OTA_POC_LOOKUP_ABSENT;
 }
-void load_ota_record() {}
+#include "shot_storage.hpp"
+void load_ota_record(StorageJournal &) {}
 void refresh_catalog() {}
 bool remove_oldest_log_file() { return false; }
 bool open_current_log() { return true; }
-#include "shot_storage.hpp"
 bool initialize_shot_store(ShotStorage &, bool) {
     return true;
 }
@@ -4626,7 +4625,7 @@ int main() {
         self.assertIn("mbedtls_sha256_update(&hash, buffer, length)",
                       backup_copy_code)
         self.assertNotIn("hash_file(", backup_copy_code)
-        self.assertIn("backup_running_main(command, scratch)",
+        self.assertIn("backup_running_main(command, scratch, files.journal)",
                       dispatch_code)
         self.assertIn("__attribute__((noinline))", dispatch_prefix)
         self.assertIn("__attribute__((noinline))", loop_prefix)
@@ -4740,13 +4739,13 @@ int main() {
                             (router_start, router)):
             self.assertIn("__attribute__((noinline))",
                           source[max(0, start - 100):start])
-        self.assertIn("confirm_running_image(command, command.job_id);", confirm)
+        self.assertIn("confirm_running_image(command, command.job_id, journal);", confirm)
         self.assertIn('storage_set_operation("ota-confirm", false);', confirm)
         self.assertNotIn("confirm_running_image", nonconfirm)
         self.assertIn("process_ota_stream(command, mounted);", nonconfirm)
         self.assertIn("process_ota_candidate_restore(command, mounted, files);", nonconfirm)
-        self.assertIn("backup_running_main(command, scratch)", nonconfirm)
-        self.assertIn("process_ota_confirm_command(command);", router)
+        self.assertIn("backup_running_main(command, scratch, files.journal)", nonconfirm)
+        self.assertIn("process_ota_confirm_command(command, files.journal);", router)
         self.assertIn("process_ota_nonconfirm_command(command, mounted, files);", router)
         self.assertNotIn("backup_running_main", router)
         self.assertNotIn("process_ota_stream", router)

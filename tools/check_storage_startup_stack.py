@@ -134,7 +134,6 @@ FUNCTION_MATCHERS = {
     "resource_sync_and_close": lambda name:
         "resource_history_sync_and_close(" in name,
     "refresh_catalog": lambda name: name.endswith("refresh_catalog()"),
-    "load_ota_record_wrapper": lambda name: name.endswith("load_ota_record()"),
     "status_error": lambda name: name.endswith("status_error(char const*)"),
     "set_job": lambda name: name.endswith(
         "set_job(unsigned long, unsigned char, char const*)"),
@@ -177,7 +176,7 @@ FUNCTION_MATCHERS = {
     "shot_store_prepare": lambda name:
         "prepare(coffee_shot_store_t*" in name,
     "load_ota_record": lambda name: name.endswith(
-        "load_ota_record(coffee_ota_journal_load_result_t*)"),
+        "load_ota_record(StorageJournal&)"),
     "journal_load": lambda name: name == "coffee_ota_journal_load_detailed",
     "journal_read": lambda name: name == "coffee_ota_journal_read_detailed",
     "journal_select": lambda name: name == "coffee_ota_record_select",
@@ -287,7 +286,6 @@ COMPILED_FRAME_BUDGETS = {
     "resource_rotate_current": 128,
     "resource_sync_and_close": 128,
     "refresh_catalog": 1280,
-    "load_ota_record_wrapper": 128,
     "load_ota_record": 512,
     "process_shot_store_event": 1024,
     # The thermal close fitter is worker-only and must not inflate the always-on
@@ -390,7 +388,6 @@ CALL_EDGES = (
     ("storage_service", "storage_task_log_batch"),
     ("storage_service", "storage_task_resource_history_batch"),
     ("initialize_storage", "status_error"),
-    ("load_ota_record_wrapper", "load_ota_record"),
     ("storage_capture", "refresh_catalog"),
     ("storage_task_log_batch", "refresh_catalog"),
     ("storage_task_resource_history_batch", "coffee_resource_history_append"),
@@ -682,13 +679,13 @@ def _initializer_call_edges(part_present):
         return (
             ("initialize_storage", "initialize_storage_part"),
             ("initialize_storage_part", "load_usb_ota_poc_state_and_diagnostics"),
-            ("initialize_storage_part", "load_ota_record_wrapper"),
+            ("initialize_storage_part", "load_ota_record"),
             ("initialize_storage_part", "refresh_catalog"),
             ("initialize_storage_part", "initialize_shot_store"),
         )
     return (
         ("initialize_storage", "load_usb_ota_poc_state_and_diagnostics"),
-        ("initialize_storage", "load_ota_record_wrapper"),
+        ("initialize_storage", "load_ota_record"),
         ("initialize_storage", "refresh_catalog"),
         ("initialize_storage", "initialize_shot_store"),
     )
@@ -1310,7 +1307,7 @@ def _check_source_invariants(source, shot_store_source,
     nonconfirm_source = _source_function_body(
         source, "void process_ota_nonconfirm_command(")
     if "process_ota_candidate_restore(command, mounted, files)" not in nonconfirm_source or \
-            "backup_running_main(command, scratch)" not in nonconfirm_source:
+            "backup_running_main(command, scratch, files.journal)" not in nonconfirm_source:
         raise RuntimeError("OTA router no longer dispatches restore and activation owners")
     return task_bytes, reserve_bytes
 
@@ -1328,7 +1325,8 @@ def verify_storage(rust):
     if set(depths) != {
         "initial mount", "staging", "mount retry", "database retry", "catalog",
         "resource history", "shot event", "shot loss", "shot query",
-        "confirmation", "journal", "OTA files", "USB operations", "NVS setup",
+        "confirmation", "journal", "mount journal", "activation journal",
+        "OTA files", "USB operations", "NVS setup",
     }:
         raise ValueError("missing selected storage paths")
     for name, native in depths.items():
@@ -1558,7 +1556,7 @@ def _check_elf(elf, toolchain_dir, rust=None):
     confirm_source_start = source.index("bool confirm_running_image(")
     confirm_source_end = source.index("\n}", confirm_source_start)
     confirm_source = source[confirm_source_start:confirm_source_end]
-    if "load_ota_record(&s_ota_confirmation_journal_diagnostic)" not in confirm_source:
+    if "load_ota_record(journal)" not in confirm_source:
         raise RuntimeError("confirmation no longer validates a fresh durable journal")
     confirm_ops_start = source.index("const coffee_ota_ops_t kConfirmOtaOps")
     confirm_ops_end = source.index("};", confirm_ops_start)
@@ -1712,14 +1710,21 @@ def _check_elf(elf, toolchain_dir, rust=None):
     journal_decode_depth = _journal_decode_depth(
         frame_sizes["journal_read"], frame_sizes["journal_select"],
         frame_sizes["ota_record_valid"], frame_sizes["ota_record_crc32"])
-    # Either the C reader calls validation or selection owns the entire
-    # decode. Charge nested Rust helpers and ROM leaves on both routes.
+    # The reader returns before selection runs. Include the checked Rust
+    # subtrees (including ROM leaves) on both paths through the driver.
+    roots = rust["entry_peaks_bytes"]
     journal_decode_depth = max(journal_decode_depth,
-                               frame_sizes["journal_read"] + rust_stack.MAX_INTERNAL_BYTES)
-    journal_depth = _journal_guarded_depth((
-        steady_outer_depth, router_frame, confirm_handler_frame,
-        confirm_core_frame, frame_sizes["load_ota_record"],
-        frame_sizes["journal_load"], journal_decode_depth))
+        frame_sizes["journal_read"] + roots["coffee_ota_record_valid"],
+        roots["coffee_ota_record_select"])
+    journal_io = _journal_guarded_depth((
+        frame_sizes["load_ota_record"], frame_sizes["journal_load"],
+        journal_decode_depth))
+    _require_direct_call_edge("confirmation", "load_ota_record",
+                              _compiled_call_edges(objdump, elf, confirmation_core))
+    journal_depth = (steady_outer_depth + router_frame + confirm_handler_frame +
+                     confirm_core_frame + journal_io)
+    mount_journal_depth = (max(steady_outer_depth, frame_sizes["storage_dispatch"])
+                           + initializer_frame_depth + journal_io)
 
     ota_owner_frames = [steady_outer_depth, router_frame]
     if split_confirmation_route:
@@ -1729,6 +1734,18 @@ def _check_elf(elf, toolchain_dir, rust=None):
                         "process_ota_candidate_restore")
     backup_running_helper_frame = 0 if backup_running_symbol is None else \
         _compiled_frame(frame_sets, backup_running_symbol, "backup_running_main")
+    reuse = _select_optional_symbol(
+        all_symbols, lambda name: "ota_backup_matches_candidate" in name)
+    reuse_frame = 0
+    if reuse is not None:
+        if not any("ota_backup_matches_candidate" in target for _, target in activation_edges):
+            raise RuntimeError("missing activation backup reuse edge")
+        reuse_frame = _compiled_frame(frame_sets, reuse, "ota_backup_matches_candidate")
+    reuse_edges = activation_edges if reuse is None else _compiled_call_edges(objdump, elf, reuse)
+    _require_direct_call_edge("activation", "load_ota_record", reuse_edges)
+    _require_direct_call_edge("backup reuse", "verify_ota_file", reuse_edges)
+    reuse_owner = sum(ota_owner_frames) + backup_running_helper_frame + reuse_frame
+    activation_journal_depth = reuse_owner + journal_io
     backup_copy_symbol = symbols["copy_active_main_to_backup"]
     backup_copy_owner = nonconfirm_owner if backup_running_symbol is None else \
         backup_running_symbol
@@ -1764,6 +1781,8 @@ def _check_elf(elf, toolchain_dir, rust=None):
         "activation candidate hash": activation_candidate_hash_depth,
         "activation backup copy": activation_backup_copy_depth,
         "activation backup verification": activation_backup_verify_depth,
+        "reuse backup verification": _file_hash_guarded_depth(
+            (reuse_owner, frame_sizes["verify_ota_file"]), hash_frame),
     }
     poc_storage_depths = _usb_ota_poc_storage_depths(
         (steady_outer_depth, router_frame), frame_sizes,
@@ -1774,6 +1793,7 @@ def _check_elf(elf, toolchain_dir, rust=None):
     known_depth = max(startup_depth, staging_prepare_depth,
                       retry_mount_depth, retry_store_depth,
                       confirmation_path_depth, journal_depth,
+                      mount_journal_depth, activation_journal_depth,
                       resource_history_owner_depth,
                       *ota_file_depths.values(),
                       *poc_nvs_initialization_depths.values(),
@@ -1786,6 +1806,7 @@ def _check_elf(elf, toolchain_dir, rust=None):
         "shot event": shot_event_owner_depth, "shot loss": shot_loss_owner_depth,
         "shot query": max(shot_query_owner_depth, shot_query_error_depth),
         "confirmation": confirmation_path_depth, "journal": journal_depth,
+        "mount journal": mount_journal_depth, "activation journal": activation_journal_depth,
         "OTA files": max(ota_file_depths.values()),
         "USB operations": max(poc_storage_depths.values()),
         "NVS setup": max(poc_nvs_initialization_depths.values()),
@@ -1864,7 +1885,8 @@ def _check_elf(elf, toolchain_dir, rust=None):
     print("  observed stdio/VFS/FAT/SD file-read allowance: %d B" %
           OTA_FILE_IO_STACK_ALLOWANCE_BYTES)
     print("  guarded confirmation path depth: %d B" % confirmation_path_depth)
-    print("  guarded fresh-journal/CRC depth: %d B" % journal_depth)
+    print("  guarded journal depth: confirmation=%d B, mount=%d B, activation=%d B" %
+          (journal_depth, mount_journal_depth, activation_journal_depth))
     print("  guarded candidate/activation file paths: %s" %
           ", ".join("%s=%d B" % item for item in ota_file_depths.items()))
     print("  guarded dual-slot POC storage paths: %s" %

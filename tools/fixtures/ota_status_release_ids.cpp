@@ -26,10 +26,7 @@ typedef const char *mp_obj_t;
 static int s_lock;
 static coffee_ota_record_t journal_record;
 static coffee_ota_record_t written_record;
-static coffee_ota_record_t s_ota_record;
 static coffee_ota_upload_status_t s_ota_upload;
-static bool s_have_ota_record;
-static uint8_t s_ota_journal_slot;
 static coffee_usb_ota_poc_lookup_t s_poc_lookup =
     COFFEE_USB_OTA_POC_LOOKUP_ABSENT;
 static bool saw_current;
@@ -41,9 +38,9 @@ static const char kStorageLogTag[] = "test";
 static int mp_type_KeyError;
 
 bool coffee_ota_journal_load_detailed(
-        const char *, const char *, coffee_ota_record_t *record,
+        const char *, const char *, coffee_ota_journal_slots_t *workspace,
         coffee_ota_journal_load_result_t *result) {
-    *record = journal_record;
+    workspace->slots[1] = journal_record;
     result->selected_slot = 1U;
     return true;
 }
@@ -113,28 +110,28 @@ static void assert_status_ids(void) {
 }
 
 int main(void) {
-    coffee_ota_journal_load_result_t load_result = {};
+    StorageJournal journal = {};
     set_journal_ids("aaaaaaaa", "bbbbbbbb");
-    assert(load_ota_record(&load_result));
+    assert(load_ota_record(journal));
     assert(strcmp(s_ota_upload.release_id, "aaaaaaaa") == 0);
     assert(strcmp(s_ota_upload.previous_release_id, "bbbbbbbb") == 0);
     assert_status_ids();
 
     set_journal_ids("aaaaaaaa", "");
-    assert(load_ota_record(&load_result));
+    assert(load_ota_record(journal));
     assert(s_ota_upload.previous_release_id[0] == '\0');
     assert_status_ids();
 
     set_journal_ids("aaaaaaaa", "cccccccc");
-    s_ota_journal_slot = 1U;
+    assert(journal.slot == 1U);
     saw_journal_write = false;
-    assert(persist_ota_record(NULL, &journal_record));
+    assert(persist_ota_record(&journal, &journal_record));
     assert(saw_journal_write && strcmp(written_path,
         "/sd/coffee-ota/journal.0") == 0);
     assert(strcmp(written_record.previous_release_id, "cccccccc") == 0);
     assert(strcmp(s_ota_upload.previous_release_id, "cccccccc") == 0);
     journal_record = written_record;
-    assert(load_ota_record(&load_result));
+    assert(load_ota_record(journal));
     assert_status_ids();
     return 0;
 }

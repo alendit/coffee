@@ -1,7 +1,7 @@
 #pragma once
 
 #include "data_plane.h"
-#include "ota_transaction.h"
+#include "ota_journal.h"
 #include <new>
 
 struct OtaCommand {
@@ -39,6 +39,7 @@ static_assert(sizeof(ActivationScratch) <= kStorageIoBufferBytes, "activation wo
 
 struct StorageFiles {
     OtaCommand ota;
+    StorageJournal journal;
     alignas(ActivationScratch) uint8_t bytes[kStorageIoBufferBytes];
 
     StorageFiles() = default;

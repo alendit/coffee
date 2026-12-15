@@ -72,7 +72,7 @@ int main(int argc, char **argv) {
     snprintf(diagnostic_paths[1], sizeof(diagnostic_paths[1]),
              "%s/diagnostic.1", argv[1]);
     coffee_ota_record_t diagnostic_record = {0};
-    coffee_ota_record_t diagnostic_selected = {0};
+    coffee_ota_journal_slots_t workspace = {0};
     coffee_ota_record_t invalid_record = {0};
     coffee_ota_record_t conflicting_record = {0};
     coffee_ota_journal_load_result_t diagnostic = {0};
@@ -80,7 +80,7 @@ int main(int argc, char **argv) {
     CHECK(coffee_ota_record_init(&diagnostic_record, id, id, id, 1024, id));
 
     CHECK(!coffee_ota_journal_load_detailed(
-        diagnostic_paths[0], diagnostic_paths[1], &diagnostic_selected,
+        diagnostic_paths[0], diagnostic_paths[1], &workspace,
         &diagnostic));
     CHECK(diagnostic.selection == COFFEE_OTA_JOURNAL_SELECTION_NO_VALID_SLOT);
     CHECK(diagnostic.slots[0].status == COFFEE_OTA_JOURNAL_READ_MISSING);
@@ -99,11 +99,11 @@ int main(int argc, char **argv) {
     CHECK(coffee_ota_journal_write(diagnostic_paths[0], &diagnostic_record));
     CHECK(write_raw_record(diagnostic_paths[1], &diagnostic_record, 17, false));
     CHECK(coffee_ota_journal_load_detailed(
-        diagnostic_paths[0], diagnostic_paths[1], &diagnostic_selected,
+        diagnostic_paths[0], diagnostic_paths[1], &workspace,
         &diagnostic));
     CHECK(diagnostic.selection == COFFEE_OTA_JOURNAL_SELECTION_SLOT0);
     CHECK(diagnostic.selected_slot == 0 &&
-          diagnostic_selected.generation == diagnostic_record.generation);
+          workspace.slots[diagnostic.selected_slot].generation == diagnostic_record.generation);
     CHECK(diagnostic.slots[1].status == COFFEE_OTA_JOURNAL_READ_SHORT &&
           diagnostic.slots[1].bytes_read == 17);
     CHECK(coffee_ota_journal_format_load_error(
@@ -119,7 +119,7 @@ int main(int argc, char **argv) {
     coffee_ota_journal_test_fail_next(
         COFFEE_OTA_JOURNAL_TEST_FAIL_READ, EIO, 13);
     CHECK(coffee_ota_journal_load_detailed(
-        diagnostic_paths[0], diagnostic_paths[1], &diagnostic_selected,
+        diagnostic_paths[0], diagnostic_paths[1], &workspace,
         &diagnostic));
     CHECK(diagnostic.selection == COFFEE_OTA_JOURNAL_SELECTION_SLOT1);
     CHECK(diagnostic.slots[0].status == COFFEE_OTA_JOURNAL_READ_ERROR);
@@ -127,13 +127,13 @@ int main(int argc, char **argv) {
           diagnostic.slots[0].bytes_read == 13);
     CHECK(diagnostic.slots[1].status == COFFEE_OTA_JOURNAL_READ_OK);
     CHECK(diagnostic.selected_slot == 1 &&
-          diagnostic_selected.generation == diagnostic_record.generation);
+          workspace.slots[diagnostic.selected_slot].generation == diagnostic_record.generation);
 
     CHECK(write_raw_record(diagnostic_paths[1], &diagnostic_record, 17, false));
     coffee_ota_journal_test_fail_next(
         COFFEE_OTA_JOURNAL_TEST_FAIL_READ, EIO, 13);
     CHECK(!coffee_ota_journal_load_detailed(
-        diagnostic_paths[0], diagnostic_paths[1], &diagnostic_selected,
+        diagnostic_paths[0], diagnostic_paths[1], &workspace,
         &diagnostic));
     CHECK(diagnostic.selection == COFFEE_OTA_JOURNAL_SELECTION_NO_VALID_SLOT);
     CHECK(diagnostic.slots[0].status == COFFEE_OTA_JOURNAL_READ_ERROR);
@@ -149,7 +149,7 @@ int main(int argc, char **argv) {
     coffee_ota_journal_test_fail_next(
         COFFEE_OTA_JOURNAL_TEST_FAIL_OPEN, ENFILE, 0);
     CHECK(!coffee_ota_journal_load_detailed(
-        diagnostic_paths[0], diagnostic_paths[1], &diagnostic_selected,
+        diagnostic_paths[0], diagnostic_paths[1], &workspace,
         &diagnostic));
     CHECK(diagnostic.slots[0].status == COFFEE_OTA_JOURNAL_READ_OPEN_ERROR);
     CHECK(diagnostic.slots[0].error_number == ENFILE &&
@@ -158,7 +158,7 @@ int main(int argc, char **argv) {
     coffee_ota_journal_test_fail_next(
         COFFEE_OTA_JOURNAL_TEST_FAIL_CLOSE, EIO, 0);
     CHECK(!coffee_ota_journal_load_detailed(
-        diagnostic_paths[0], diagnostic_paths[1], &diagnostic_selected,
+        diagnostic_paths[0], diagnostic_paths[1], &workspace,
         &diagnostic));
     CHECK(diagnostic.slots[0].status == COFFEE_OTA_JOURNAL_READ_CLOSE_ERROR);
     CHECK(diagnostic.slots[0].error_number == EIO &&
@@ -169,7 +169,7 @@ int main(int argc, char **argv) {
     CHECK(write_raw_record(diagnostic_paths[0], &invalid_record,
                            sizeof(invalid_record), false));
     CHECK(!coffee_ota_journal_load_detailed(
-        diagnostic_paths[0], diagnostic_paths[1], &diagnostic_selected,
+        diagnostic_paths[0], diagnostic_paths[1], &workspace,
         &diagnostic));
     CHECK(diagnostic.slots[0].status ==
           COFFEE_OTA_JOURNAL_READ_INVALID_RECORD);
@@ -178,7 +178,7 @@ int main(int argc, char **argv) {
     CHECK(write_raw_record(diagnostic_paths[0], &diagnostic_record,
                            sizeof(diagnostic_record), true));
     CHECK(!coffee_ota_journal_load_detailed(
-        diagnostic_paths[0], diagnostic_paths[1], &diagnostic_selected,
+        diagnostic_paths[0], diagnostic_paths[1], &workspace,
         &diagnostic));
     CHECK(diagnostic.slots[0].status == COFFEE_OTA_JOURNAL_READ_TRAILING);
     CHECK(diagnostic.slots[0].bytes_read == sizeof(diagnostic_record) + 1);
@@ -189,7 +189,7 @@ int main(int argc, char **argv) {
     coffee_ota_record_seal(&conflicting_record);
     CHECK(coffee_ota_journal_write(diagnostic_paths[1], &conflicting_record));
     CHECK(!coffee_ota_journal_load_detailed(
-        diagnostic_paths[0], diagnostic_paths[1], &diagnostic_selected,
+        diagnostic_paths[0], diagnostic_paths[1], &workspace,
         &diagnostic));
     CHECK(diagnostic.slots[0].status == COFFEE_OTA_JOURNAL_READ_OK &&
           diagnostic.slots[1].status == COFFEE_OTA_JOURNAL_READ_OK);

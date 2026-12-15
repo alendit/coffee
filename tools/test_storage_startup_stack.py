@@ -626,13 +626,13 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
         self.assertEqual(_initializer_call_edges(True), (
             ("initialize_storage", "initialize_storage_part"),
             ("initialize_storage_part", "load_usb_ota_poc_state_and_diagnostics"),
-            ("initialize_storage_part", "load_ota_record_wrapper"),
+            ("initialize_storage_part", "load_ota_record"),
             ("initialize_storage_part", "refresh_catalog"),
             ("initialize_storage_part", "initialize_shot_store"),
         ))
         self.assertEqual(_initializer_call_edges(False), (
             ("initialize_storage", "load_usb_ota_poc_state_and_diagnostics"),
-            ("initialize_storage", "load_ota_record_wrapper"),
+            ("initialize_storage", "load_ota_record"),
             ("initialize_storage", "refresh_catalog"),
             ("initialize_storage", "initialize_shot_store"),
         ))
@@ -655,7 +655,7 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
             symbols, _is_initialize_storage_part_symbol))
         self.assertEqual(_initializer_call_edges(False), (
             ("initialize_storage", "load_usb_ota_poc_state_and_diagnostics"),
-            ("initialize_storage", "load_ota_record_wrapper"),
+            ("initialize_storage", "load_ota_record"),
             ("initialize_storage", "refresh_catalog"),
             ("initialize_storage", "initialize_shot_store"),
         ))

@@ -217,18 +217,13 @@ void ota_image_path(char *path, size_t capacity,
     }
 }
 
-bool load_ota_record(coffee_ota_journal_load_result_t *result) {
-    if (result == nullptr) return false;
-    coffee_ota_record_t selected = {};
-    if (!coffee_ota_journal_load_detailed(
-            "/sd/coffee-ota/journal.0", "/sd/coffee-ota/journal.1",
-            &selected, result)) {
-        s_have_ota_record = false;
-        return false;
-    }
-    s_ota_record = selected;
-    s_ota_journal_slot = result->selected_slot;
-    s_have_ota_record = true;
+bool load_ota_record(StorageJournal &journal) {
+    journal.available = coffee_ota_journal_load_detailed(
+        "/sd/coffee-ota/journal.0", "/sd/coffee-ota/journal.1",
+        &journal.workspace, &journal.diagnostic);
+    if (!journal.available) return false;
+    journal.slot = journal.diagnostic.selected_slot;
+    const auto &selected = journal.selected();
     portENTER_CRITICAL(&s_lock);
     coffee_text_copy(s_ota_upload.transaction_id, sizeof(s_ota_upload.transaction_id),
         selected.transaction_id);
@@ -248,11 +243,6 @@ bool load_ota_record(coffee_ota_journal_load_result_t *result) {
         kOtaConfirmed : kOtaStaged;
     portEXIT_CRITICAL(&s_lock);
     return true;
-}
-
-bool load_ota_record() {
-    coffee_ota_journal_load_result_t diagnostic = {};
-    return load_ota_record(&diagnostic);
 }
 
 coffee_usb_ota_poc_lookup_t usb_ota_poc_lookup_snapshot() {
@@ -319,9 +309,9 @@ bool ota_journal_files_present() {
 }
 
 bool persist_ota_record(void *context, const coffee_ota_record_t *record) {
-    (void)context;
-    if (record == nullptr || !coffee_ota_record_valid(record)) return false;
-    uint8_t slot = s_ota_journal_slot ^ 1U;
+    if (context == nullptr || !coffee_ota_record_valid(record)) return false;
+    auto &journal = *static_cast<StorageJournal *>(context);
+    uint8_t slot = journal.slot ^ 1U;
     char path[96];
     {
         coffee_text_t output_text = coffee_text_begin(path, sizeof(path));
@@ -333,9 +323,9 @@ bool persist_ota_record(void *context, const coffee_ota_record_t *record) {
                  slot, (unsigned long)record->generation, record->phase, errno);
         return false;
     }
-    s_ota_record = *record;
-    s_ota_journal_slot = slot;
-    s_have_ota_record = true;
+    journal.slot = slot;
+    journal.selected() = *record;
+    journal.available = true;
     portENTER_CRITICAL(&s_lock);
     s_ota_upload.journal_phase = record->phase;
     s_ota_upload.journal_generation = record->generation;

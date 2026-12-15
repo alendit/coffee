@@ -193,14 +193,14 @@ bool coffee_ota_journal_read_detailed(
 
 bool coffee_ota_journal_load_detailed(
     const char *slot0_path, const char *slot1_path,
-    coffee_ota_record_t *record,
+    coffee_ota_journal_slots_t *workspace,
     coffee_ota_journal_load_result_t *result) {
     if (result == NULL) {
         errno = EINVAL;
         return false;
     }
     memset(result, 0, sizeof(*result));
-    if (slot0_path == NULL || slot1_path == NULL || record == NULL) {
+    if (slot0_path == NULL || slot1_path == NULL || workspace == NULL) {
         result->selection = COFFEE_OTA_JOURNAL_SELECTION_INVALID_ARGUMENT;
         for (size_t i = 0; i < 2; ++i) {
             result->slots[i].status =
@@ -210,8 +210,8 @@ bool coffee_ota_journal_load_detailed(
         return false;
     }
 
-    coffee_ota_record_t slots[2];
-    memset(slots, 0, sizeof(slots));
+    coffee_ota_record_t *slots = workspace->slots;
+    memset(workspace, 0, sizeof(*workspace));
     coffee_ota_journal_read_detailed(slot0_path, &slots[0], &result->slots[0]);
     coffee_ota_journal_read_detailed(slot1_path, &slots[1], &result->slots[1]);
     const bool valid0 = result->slots[0].status == COFFEE_OTA_JOURNAL_READ_OK;
@@ -224,7 +224,7 @@ bool coffee_ota_journal_load_detailed(
     unsigned selected_slot = 0;
     if (!coffee_ota_record_select(valid0 ? &slots[0] : NULL,
                                   valid1 ? &slots[1] : NULL,
-                                  record, &selected_slot)) {
+                                  NULL, &selected_slot)) {
         result->selection = COFFEE_OTA_JOURNAL_SELECTION_CONFLICT;
         return false;
     }

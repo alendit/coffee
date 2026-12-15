@@ -49,9 +49,15 @@ typedef struct {
 bool coffee_ota_journal_read_detailed(
     const char *path, coffee_ota_record_t *record,
     coffee_ota_journal_read_result_t *result);
+// The storage task owns these two slots. Only selected_slot on success
+// designates a verified record. Failed reads leave the slots untrusted.
+typedef struct {
+    coffee_ota_record_t slots[2];
+} coffee_ota_journal_slots_t;
+
 bool coffee_ota_journal_load_detailed(
     const char *slot0_path, const char *slot1_path,
-    coffee_ota_record_t *record,
+    coffee_ota_journal_slots_t *workspace,
     coffee_ota_journal_load_result_t *result);
 const char *coffee_ota_journal_read_status_name(
     coffee_ota_journal_read_status_t status);
@@ -85,5 +91,18 @@ void coffee_ota_journal_test_fail_next(
 
 #ifdef __cplusplus
 }
+
+struct StorageJournal {
+    coffee_ota_journal_slots_t workspace;
+    coffee_ota_journal_load_result_t diagnostic;
+    char error[96];
+    uint8_t slot;
+    bool available;
+
+    coffee_ota_record_t &selected() { return workspace.slots[slot]; }
+    StorageJournal() = default;
+    StorageJournal(const StorageJournal &) = delete;
+    StorageJournal &operator=(const StorageJournal &) = delete;
+};
 #endif
 #endif

@@ -468,9 +468,6 @@ char s_ota_upload_temp_path[160] = {};
 mbedtls_sha256_context s_ota_upload_hash = {};
 coffee_ota_release_scanner_t s_ota_upload_release_scanner = {};
 bool s_ota_upload_integrity_active = false;
-coffee_ota_record_t s_ota_record = {};
-bool s_have_ota_record = false;
-uint8_t s_ota_journal_slot = 0;
 coffee_usb_ota_poc_record_t s_usb_ota_poc_record = {};
 coffee_usb_ota_poc_lookup_t s_usb_ota_poc_lookup =
     COFFEE_USB_OTA_POC_LOOKUP_ERROR;
@@ -507,10 +504,6 @@ uint64_t s_usb_ota_poc_wait_started_us = 0;
 uint64_t s_usb_ota_poc_finish_started_us = 0;
 coffee_usb_ota_poc_receive_stats_t s_usb_ota_poc_last_receive_stats = {};
 mbedtls_sha256_context s_usb_ota_poc_receive_hash = {};
-// Confirmation runs on the storage owner; keep its bounded report off that
-// task's stack and copy it into the public job/status records before reuse.
-coffee_ota_journal_load_result_t s_ota_confirmation_journal_diagnostic = {};
-char s_ota_confirmation_error[96] = {};
 
 uint64_t now_us() {
     return static_cast<uint64_t>(esp_timer_get_time());

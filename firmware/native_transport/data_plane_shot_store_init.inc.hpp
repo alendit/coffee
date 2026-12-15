@@ -137,12 +137,12 @@ bool initialize_storage(ShotStorage &storage, bool startup_attempt) {
     const coffee_usb_ota_poc_lookup_t poc_lookup =
         load_usb_ota_poc_state_and_diagnostics();
     if (poc_lookup == COFFEE_USB_OTA_POC_LOOKUP_ABSENT) {
-        load_ota_record();
+        load_ota_record(storage.files.journal);
     } else {
         // A prototype record is the sole OTA authority once present. Corrupt
         // or unavailable authority fails closed instead of falling through to
         // the legacy transaction journal.
-        s_have_ota_record = false;
+        storage.files.journal.available = false;
         if (poc_lookup != COFFEE_USB_OTA_POC_LOOKUP_PRESENT) {
             status_error("USB OTA POC record is corrupt or unavailable");
         }

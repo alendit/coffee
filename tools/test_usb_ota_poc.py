@@ -472,7 +472,7 @@ class UsbOtaPocTests(unittest.TestCase):
             native.index("bool initialize_storage("):
             native.index("void shot_store_failed(")]
         self.assertLess(initialize.index("load_usb_ota_poc_state_and_diagnostics()"),
-                        initialize.index("load_ota_record();"))
+                        initialize.index("load_ota_record(storage.files.journal);"))
         self.assertIn("coffee_usb_ota_poc_nvs_load(&poc_record)",
                       native[native.index(
                           "coffee_usb_ota_poc_lookup_t load_usb_ota_poc_state_and_diagnostics("):
@@ -484,7 +484,7 @@ class UsbOtaPocTests(unittest.TestCase):
         confirm = native[confirm_start:
                          native.index("void make_ota_path(", confirm_start)]
         self.assertLess(confirm.index("confirm_running_usb_ota_poc"),
-                        confirm.index("load_ota_record()"))
+                        confirm.index("load_ota_record(journal)"))
         poc_confirm = native[
             native.index("bool confirm_running_usb_ota_poc("):
             native.index("bool confirm_running_image(")]

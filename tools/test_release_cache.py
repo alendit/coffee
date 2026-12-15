@@ -44,7 +44,7 @@ class NativeJournalStatusTests(unittest.TestCase):
             uart_source, "static mp_obj_t coffee_uart_ota_status(")
         load_ota = production_function(
             data_plane_source,
-            "bool load_ota_record(coffee_ota_journal_load_result_t *result)")
+            "bool load_ota_record(StorageJournal &journal)")
         persist_ota = production_function(
             data_plane_source,
             "bool persist_ota_record(void *context, const coffee_ota_record_t *record)")

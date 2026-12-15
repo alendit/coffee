@@ -88,24 +88,25 @@ bool copy_active_main_to_backup(const esp_partition_t *running,
 void make_ota_path(char *path, size_t capacity, const char *transaction_id,
                    const char *suffix);
 
-bool ota_backup_matches_candidate(const char *transaction_id,
+bool ota_backup_matches_candidate(StorageJournal &journal, const char *transaction_id,
                                   uint32_t candidate_bytes,
                                   const char *candidate_sha,
                                   const char *candidate_release) {
-    if (!load_ota_record() ||
-        strcmp(s_ota_record.transaction_id, transaction_id) != 0 ||
-        s_ota_record.phase != COFFEE_OTA_PHASE_BACKUP_VERIFIED ||
-        s_ota_record.candidate_bytes != candidate_bytes ||
-        strcmp(s_ota_record.candidate_sha256, candidate_sha) != 0 ||
-        strcmp(s_ota_record.candidate_release_id, candidate_release) != 0) {
+    if (!load_ota_record(journal) ||
+        strcmp(journal.selected().transaction_id, transaction_id) != 0 ||
+        journal.selected().phase != COFFEE_OTA_PHASE_BACKUP_VERIFIED ||
+        journal.selected().candidate_bytes != candidate_bytes ||
+        strcmp(journal.selected().candidate_sha256, candidate_sha) != 0 ||
+        strcmp(journal.selected().candidate_release_id, candidate_release) != 0) {
         return false;
     }
     // The caller already rehashed this candidate. Only the retained backup
     // needs a second-path check before reuse.
-    return verify_ota_file(nullptr, COFFEE_OTA_IMAGE_BACKUP, &s_ota_record);
+    return verify_ota_file(nullptr, COFFEE_OTA_IMAGE_BACKUP, &journal.selected());
 }
 
-bool backup_running_main(const OtaCommand &command, ActivationScratch &scratch) {
+bool backup_running_main(const OtaCommand &command, ActivationScratch &scratch,
+                         StorageJournal &journal) {
     auto *record = &scratch.record;
     auto &error = scratch.error;
     auto &transaction_id = scratch.transaction_id;
@@ -167,7 +168,7 @@ bool backup_running_main(const OtaCommand &command, ActivationScratch &scratch) 
     // stopped before reboot. Keep its complete backup immutable and retry only
     // the final boot selection after checking the backup.
     bool has_matching_backup = ota_backup_matches_candidate(
-        transaction_id, candidate_bytes, candidate_sha, candidate_release);
+        journal, transaction_id, candidate_bytes, candidate_sha, candidate_release);
     esp_ota_img_states_t running_state = ESP_OTA_IMG_UNDEFINED;
     esp_err_t running_state_result =
         esp_ota_get_state_partition(running, &running_state);
@@ -180,7 +181,7 @@ bool backup_running_main(const OtaCommand &command, ActivationScratch &scratch) 
     }
     if (running_lookup == COFFEE_OTA_STATE_LOOKUP_ABSENT) {
         const coffee_ota_record_t *record =
-            s_have_ota_record ? &s_ota_record : nullptr;
+            journal.available ? &journal.selected() : nullptr;
         if (coffee_ota_untracked_boot_decision(
                 ota_journal_files_present(), record) !=
             COFFEE_OTA_UNTRACKED_BOOT_NOOP) {
@@ -273,21 +274,21 @@ bool backup_running_main(const OtaCommand &command, ActivationScratch &scratch) 
             open_current_log();
             return false;
         }
-        if (s_have_ota_record) {
-            record->generation = s_ota_record.generation + 1U;
+        if (journal.available) {
+            record->generation = journal.selected().generation + 1U;
             if (record->generation == 0) record->generation = 1;
             coffee_ota_record_seal(record);
         }
         if (!coffee_ota_record_set_backup(
                 record, metadata.image_len, backup_digest,
-                &kMainOtaOps, nullptr)) {
+                &kMainOtaOps, &journal)) {
             coffee_text_copy(error, 64,
                 "backup verification or durable journal failed");
             open_current_log();
             return false;
         }
     } else {
-        *record = s_ota_record;
+        *record = journal.selected();
     }
 
     if (!activation_uart_unchanged(idle_since)) {
@@ -950,7 +951,8 @@ bool confirm_running_usb_ota_poc(const OtaCommand &command,
     return true;
 }
 
-bool confirm_running_image(const OtaCommand &command, uint32_t job_id) {
+bool confirm_running_image(const OtaCommand &command, uint32_t job_id,
+                           StorageJournal &journal) {
     coffee_usb_ota_poc_lookup_t poc_lookup = usb_ota_poc_lookup_snapshot();
     if (poc_lookup == COFFEE_USB_OTA_POC_LOOKUP_PRESENT) {
         return confirm_running_usb_ota_poc(command, job_id);
@@ -975,8 +977,8 @@ bool confirm_running_image(const OtaCommand &command, uint32_t job_id) {
         return false;
     }
     if (lookup == COFFEE_OTA_STATE_LOOKUP_ABSENT) {
-        bool has_journal = load_ota_record();
-        const coffee_ota_record_t *record = has_journal ? &s_ota_record : nullptr;
+        bool has_journal = load_ota_record(journal);
+        const coffee_ota_record_t *record = has_journal ? &journal.selected() : nullptr;
         if (coffee_ota_untracked_boot_decision(
                 ota_journal_files_present(), record) !=
             COFFEE_OTA_UNTRACKED_BOOT_NOOP) {
@@ -988,31 +990,31 @@ bool confirm_running_image(const OtaCommand &command, uint32_t job_id) {
         set_job(job_id, 2);
         return true;
     }
-    bool has_journal = load_ota_record(&s_ota_confirmation_journal_diagnostic);
+    bool has_journal = load_ota_record(journal);
     const uint32_t stack_min_free_bytes = storage_sample_stack();
     const InternalHeapSample heap = internal_heap_sample();
     if (state != ESP_OTA_IMG_PENDING_VERIFY &&
         !(state == ESP_OTA_IMG_VALID && has_journal &&
-          (s_ota_record.phase == COFFEE_OTA_PHASE_MAIN_CONFIRMING ||
-           s_ota_record.phase == COFFEE_OTA_PHASE_ROLLBACK_CONFIRMING))) {
+          (journal.selected().phase == COFFEE_OTA_PHASE_MAIN_CONFIRMING ||
+           journal.selected().phase == COFFEE_OTA_PHASE_ROLLBACK_CONFIRMING))) {
         // USB bootstrap and already-confirmed boots have no pending update.
         set_job(job_id, 2);
         return true;
     }
     if (!has_journal) {
         coffee_ota_journal_format_load_error(
-            &s_ota_confirmation_journal_diagnostic, stack_min_free_bytes,
+            &journal.diagnostic, stack_min_free_bytes,
             heap.free_bytes, heap.largest_block,
-            s_ota_confirmation_error, sizeof(s_ota_confirmation_error));
-        set_ota_state(kOtaStaged, s_ota_confirmation_error);
-        set_job(job_id, 3, s_ota_confirmation_error);
+            journal.error, sizeof(journal.error));
+        set_ota_state(kOtaStaged, journal.error);
+        set_job(job_id, 3, journal.error);
         return false;
     }
     coffee_ota_error_t error = COFFEE_OTA_ERROR_NONE;
     set_ota_state(kOtaStaged);
     storage_set_operation("ota-confirm-transaction", true);
     coffee_ota_result_t result = coffee_ota_confirm_running_main(
-        &s_ota_record, command.release_id, &kConfirmOtaOps, nullptr, &error);
+        &journal.selected(), command.release_id, &kConfirmOtaOps, &journal, &error);
     if (result != COFFEE_OTA_RESULT_DONE_MAIN &&
         result != COFFEE_OTA_RESULT_DONE_RESTORED) {
         set_ota_state(kOtaStaged, "boot confirmation transaction failed");
@@ -1258,9 +1260,9 @@ void process_ota_candidate_restore(const OtaCommand &command, bool mounted,
 
 // Keep non-confirm OTA branch scratch out of the live confirmation path.
 __attribute__((noinline))
-void process_ota_confirm_command(const OtaCommand &command) {
+void process_ota_confirm_command(const OtaCommand &command, StorageJournal &journal) {
     storage_set_operation("ota-confirm", false);
-    confirm_running_image(command, command.job_id);
+    confirm_running_image(command, command.job_id, journal);
 }
 
 __attribute__((noinline))
@@ -1351,7 +1353,7 @@ void process_ota_nonconfirm_command(const OtaCommand &command, bool mounted,
                                           command.release_id);
         storage_set_operation("ota-activate", false);
         auto &scratch = *new (files.bytes) ActivationScratch{};
-        if (!backup_running_main(command, scratch)) {
+        if (!backup_running_main(command, scratch, files.journal)) {
             const auto &error = scratch.error;
             set_ota_state(kOtaStaged,
                           error[0] == '\0' ? "activation preparation failed" : error);
@@ -1403,7 +1405,7 @@ void process_ota_command(const OtaCommand &command, bool mounted,
         return;
     }
     if (command.kind == kOtaCommandConfirm) {
-        process_ota_confirm_command(command);
+        process_ota_confirm_command(command, files.journal);
         return;
     }
     if (usb_ota_poc_lookup_snapshot() !=
