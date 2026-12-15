@@ -92,13 +92,11 @@ add_library(usermod_coffee_ble INTERFACE)
 set_source_files_properties(
     ${CMAKE_CURRENT_LIST_DIR}/coffee_ble.c
     ${CMAKE_CURRENT_LIST_DIR}/bookoo_scale_timer.c
-    ${CMAKE_CURRENT_LIST_DIR}/bookoo_scale_gatt.c
     PROPERTIES COMPILE_OPTIONS "-Os"
 )
 target_sources(usermod_coffee_ble INTERFACE
     ${CMAKE_CURRENT_LIST_DIR}/coffee_ble.c
     ${CMAKE_CURRENT_LIST_DIR}/bookoo_scale_timer.c
-    ${CMAKE_CURRENT_LIST_DIR}/bookoo_scale_gatt.c
 )
 target_include_directories(usermod_coffee_ble INTERFACE
     ${CMAKE_CURRENT_LIST_DIR}

@@ -29,12 +29,38 @@ PRESSURE = "coffee_pressure_acquisition_step"
 # Only these single-purpose C ABI thunks may dispatch an argument as code.
 # Every one must call precisely the pointer received in a2. The call graph
 # ends at the external callback, whose separate budget includes all reentry.
-UART_CALLBACKS = {"coffee::transport::" + name for name in (
+CALLBACKS = {"coffee::transport::" + name for name in (
     "notify", "check", "forward::write", "forward::lock", "forward::finish",
     "lifecycle::reserve", "lifecycle::install", "lifecycle::port_op",
     "lifecycle::timed", "lifecycle::publish",
 )}
+CALLBACKS.update("coffee::scale::gatt::" + name for name in (
+    "request", "characteristics", "descriptors", "subscribe",
+))
+# The BLE diagnostic configuration links probe operations on demand.
+DIAGNOSTICS = {
+    "coffee_scale_diag_probe_admit", "coffee_scale_diag_probe_disconnect",
+    "coffee_scale_diag_probe_finish", "coffee_scale_diag_probe_init",
+    "coffee_scale_diag_probe_matches", "coffee_scale_diag_probe_reject",
+    "coffee_scale_diag_probe_start", "coffee_scale_gatt_command_probe_begin",
+    "coffee_scale_gatt_command_probe_descriptor_event",
+    "coffee_scale_gatt_command_probe_subscription_result",
+}
 ROOTS = {
+    "coffee_scale_gatt_characteristic_event",
+    "coffee_scale_gatt_descriptor_event",
+    "coffee_scale_gatt_init",
+    "coffee_scale_gatt_mtu_evidence_matches",
+    "coffee_scale_gatt_mtu_evidence_record",
+    "coffee_scale_gatt_mtu_evidence_reset",
+    "coffee_scale_gatt_notification_route",
+    "coffee_scale_gatt_service_event",
+    "coffee_scale_gatt_setup_begin_peer_mtu",
+    "coffee_scale_gatt_setup_begin_wait_peer_mtu",
+    "coffee_scale_gatt_setup_expire",
+    "coffee_scale_gatt_setup_mtu_result",
+    "coffee_scale_gatt_setup_peer_mtu_result",
+    "coffee_scale_gatt_subscription_result",
     "coffee_scale_lifecycle_begin_activation",
     "coffee_scale_lifecycle_expire_startup",
     "coffee_scale_lifecycle_fail",
@@ -166,8 +192,8 @@ def calls(disassembly, start, size, frame, name):
     first = code[start][0]
     pending = deque([first])
     states = {first: {"a3": "io"} if name == PRESSURE else {}}
-    if name in UART_CALLBACKS:
-        states[first]["a2"] = "uart"
+    if name in CALLBACKS:
+        states[first]["a2"] = "callback"
     callees = set()
     callbacks = set()
 
@@ -208,7 +234,7 @@ def calls(disassembly, start, size, frame, name):
                 callees.update(target)
             elif name == PRESSURE and target in ("read", "start"):
                 callbacks.add(target)
-            elif name in UART_CALLBACKS and target == "uart":
+            elif name in CALLBACKS and target == "callback":
                 callbacks.add(target)
             else:
                 raise ValueError(f"unresolved call at {pc:#x}")
@@ -246,8 +272,8 @@ def calls(disassembly, start, size, frame, name):
         join(following, facts)
     if name == PRESSURE and callbacks != {"start", "read"}:
         raise ValueError("could not identify both pressure I/O callback sites")
-    if name in UART_CALLBACKS and (callbacks != {"uart"} or callees):
-        raise ValueError(f"unrecognized UART dispatch in {name}")
+    if name in CALLBACKS and (callbacks != {"callback"} or callees):
+        raise ValueError(f"unrecognized callback dispatch in {name}")
     return callees
 
 
@@ -274,6 +300,7 @@ def check(objdump, elf, symbols, frame_sets, evidence=None):
     if hashlib.sha256(rom.read_bytes()).hexdigest() != ROM_SHA256:
         raise ValueError("unrecognized ESP32-S3 ROM image")
     print("Rust ROM SHA-256:", ROM_SHA256)
+    roots = ROOTS | DIAGNOSTICS.intersection(name for _, _, name in symbols)
     # During firmware builds also catch any newly linked FFI export. A
     # standalone recheck on an archived ELF can use the recorded root set.
     if archive := os.environ.get("COFFEE_RUST_ARCHIVE"):
@@ -282,11 +309,11 @@ def check(objdump, elf, symbols, frame_sets, evidence=None):
             [nm, "-g", "--defined-only", archive], text=True)
         exports = set(re.findall(r" T (coffee_\w+)$", defined, re.MULTILINE))
         linked = exports.intersection(name for _, _, name in symbols)
-        if linked != ROOTS:
-            raise ValueError(f"Rust export coverage mismatch: {sorted(linked ^ ROOTS)}")
+        if linked != roots:
+            raise ValueError(f"Rust export coverage mismatch: {sorted(linked ^ roots)}")
     functions = {}
     for address, size, name in symbols:
-        if (name in ROOTS or name.startswith(("coffee::", "<coffee::", "core::", "<core::"))
+        if (name in roots or name.startswith(("coffee::", "<coffee::", "core::", "<core::"))
                 or " as core::" in name):
             if address in functions:
                 # The linker can fold equivalent immutable and mutable
@@ -299,7 +326,7 @@ def check(objdump, elf, symbols, frame_sets, evidence=None):
                     continue
                 raise ValueError("ambiguous Rust symbol at %#x" % address)
             functions[address] = (size, name)
-    missing = ROOTS - {name for _, name in functions.values()}
+    missing = roots - {name for _, name in functions.values()}
     if missing:
         raise ValueError("missing Rust entry points: " + ", ".join(sorted(missing)))
     frames, graph = {}, {}
@@ -317,11 +344,11 @@ def check(objdump, elf, symbols, frame_sets, evidence=None):
     for address, (_, name) in sorted(functions.items()):
         targets = [functions[t][1] if t in functions else ROM_LEAVES[t][0]
                    for t in sorted(graph[address])]
-        if name == PRESSURE or name in UART_CALLBACKS:
+        if name == PRESSURE or name in CALLBACKS:
             targets.append("external I/O excluded")
         print(f"Rust {name}: frame={frames[address]} peak={depths[address]} B",
               ", ".join(targets))
-        if name in ROOTS:
+        if name in roots:
             results[name] = depths[address]
     print(f"Verified {len(results)} Rust entry points, {len(graph)} linked functions")
     if evidence is not None:
@@ -335,7 +362,7 @@ def check(objdump, elf, symbols, frame_sets, evidence=None):
             "functions": {hex(a): {
                 "name": name, "frame_bytes": frames[a], "peak_bytes": depths[a],
                 "callees": [hex(t) for t in sorted(graph[a])],
-                "excludes_external_callback": name in UART_CALLBACKS or name == PRESSURE,
+                "excludes_external_callback": name in CALLBACKS or name == PRESSURE,
             } for a, (_, name) in sorted(functions.items())},
         })
     return results

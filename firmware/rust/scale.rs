@@ -1,7 +1,9 @@
 //! Bookoo BLE advertisements, notification handoff, filtering and live state.
 use core::mem::MaybeUninit;
 
+mod gatt;
 mod lifecycle;
+mod probe;
 
 const FRAME_BYTES: usize = 20;
 const CAPACITY: usize = 8;
