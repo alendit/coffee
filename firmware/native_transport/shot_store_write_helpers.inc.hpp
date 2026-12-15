@@ -1,53 +1,6 @@
-bool valid_start(const coffee_shot_start_t *start) {
-    return start != nullptr && valid_entity_id(start->id) &&
-        valid_entity_id(start->recipe_id) && start->recipe_revision > 0 &&
-        text_fits(start->runtime_id, sizeof(start->runtime_id)) &&
-        text_fits(start->firmware_revision, sizeof(start->firmware_revision)) &&
-        text_fits(start->profile_revision, sizeof(start->profile_revision)) &&
-        start->preinfusion_enabled <= 1U &&
-        start->requested_monotonic_us <=
-            static_cast<uint64_t>(INT64_MAX) &&
-        start->admission_monotonic_us <=
-            static_cast<uint64_t>(INT64_MAX) &&
-        (start->requested_monotonic_us == 0 ||
-         start->requested_monotonic_us <= start->start_monotonic_us) &&
-        (start->admission_monotonic_us == 0 ||
-         start->admission_monotonic_us <= start->start_monotonic_us) &&
-        start->start_monotonic_us <= static_cast<uint64_t>(INT64_MAX);
-}
-
-bool valid_preinfusion_event(const coffee_shot_event_t *event) {
-    if (event == nullptr) return false;
-    const coffee_shot_preinfusion_t &phase = event->preinfusion;
-    if (phase.has_bloom_start_us > 1U || phase.has_bloom_end_us > 1U ||
-        phase.has_normal_brew_start_us > 1U ||
-        phase.stop_request_failed > 1U ||
-        phase.failure_reason >
-            COFFEE_SHOT_PREINFUSION_FAILURE_CONTROL_CONFLICT) return false;
-    if (event->start.preinfusion_enabled == 0 &&
-        (phase.has_bloom_start_us || phase.has_bloom_end_us ||
-         phase.has_normal_brew_start_us ||
-         phase.failure_reason != COFFEE_SHOT_PREINFUSION_FAILURE_NONE ||
-         phase.stop_request_failed)) return false;
-    if (phase.has_bloom_start_us &&
-        (phase.bloom_start_us < event->start.start_monotonic_us ||
-         phase.bloom_start_us > event->event_at_us)) return false;
-    if (phase.has_bloom_end_us &&
-        (!phase.has_bloom_start_us ||
-         phase.bloom_end_us < phase.bloom_start_us ||
-         phase.bloom_end_us > event->event_at_us)) return false;
-    if (phase.has_normal_brew_start_us &&
-        (!phase.has_bloom_end_us ||
-         phase.normal_brew_start_us < phase.bloom_end_us ||
-         phase.normal_brew_start_us > event->event_at_us)) return false;
-    if (phase.stop_request_failed && phase.failure_reason ==
-            COFFEE_SHOT_PREINFUSION_FAILURE_NONE) return false;
-    return true;
-}
-
 int insert_completed_shot(coffee_shot_store_t *store,
-                          const ShotAdmissionState &state) {
-    sqlite3_stmt *statement = state.shot_insert;
+                          const coffee_staged_shot_t &state) {
+    sqlite3_stmt *statement = admission(store)->shot_insert;
     int rc = reset_cached_statement(store, statement, "reset completed shot summary");
     if (rc != SQLITE_OK) return rc;
     int index = 1;
@@ -501,9 +454,9 @@ int stage_heat_correction(coffee_shot_store_t *store,
 }
 
 int apply_heat_corrections(coffee_shot_store_t *store,
-                           const ShotAdmissionState &state) {
-    sqlite3_stmt *read = state.heat_read;
-    sqlite3_stmt *update = state.heat_invalidate;
+                           const coffee_staged_shot_t &state) {
+    sqlite3_stmt *read = admission(store)->heat_read;
+    sqlite3_stmt *update = admission(store)->heat_invalidate;
     const char *operation = "apply staged heat corrections";
     int rc = reset_cached_statement(store, read, operation);
     if (rc != SQLITE_OK) return rc;
@@ -523,14 +476,4 @@ int apply_heat_corrections(coffee_shot_store_t *store,
     }
     sqlite3_clear_bindings(update);
     return finish_cached_statement(store, read, rc, operation);
-}
-
-uint8_t worsened_status(uint8_t current, uint8_t requested,
-                        uint32_t quality_flags, bool contiguous) {
-    if (requested == COFFEE_SHOT_INTERRUPTED || current == COFFEE_SHOT_INTERRUPTED)
-        return COFFEE_SHOT_INTERRUPTED;
-    if (requested == COFFEE_SHOT_INCOMPLETE || current == COFFEE_SHOT_INCOMPLETE ||
-        quality_flags != 0 || !contiguous) return COFFEE_SHOT_INCOMPLETE;
-    if (current == COFFEE_SHOT_ACTIVE) return requested;
-    return current;
 }

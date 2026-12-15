@@ -1,127 +1,95 @@
-extern "C" bool coffee_shot_event_has_minimum_duration(
-    const coffee_shot_event_t *event) {
-    return shot_event_proves_minimum_duration(event);
+// Rust owns admission, validation and sequencing. Each operation consumes
+// a single synchronous receipt before asking SQLite for any further work.
+__attribute__((noinline))
+static int run_admission(coffee_shot_store_t *store,
+                         const coffee_shot_event_t *event,
+                         const coffee_shot_loss_t *loss) {
+    auto *state = admission(store);
+    coffee_sql_receipt_t reply = {};
+    const char *message = nullptr;
+    if (state == nullptr) {
+        coffee_admission_step(nullptr, nullptr, event, loss, &reply, &message);
+        return reply.code;
+    }
+    if (state->applying) return SQLITE_BUSY;
+    AdmissionLease lease(store);
+    // Longest turn: BEGIN, write, discard, remove orphans, DONE.
+    for (unsigned step = 0; step < 5; ++step) {
+        const auto op = coffee_admission_step(state->owner, &state->row,
+            event, loss, &reply, &message);
+        if (message != nullptr) copy_error(store, message);
+        switch (op) {
+        case COFFEE_SQL_DONE:
+            return reply.code;
+        case COFFEE_SQL_ROLLBACK:
+            if (state->transaction_batch && db(store) != nullptr)
+                (void)rollback_transaction(store, reply.code, "stage shot reading");
+            // Fall through.
+        case COFFEE_SQL_CLEAR:
+            reply.code = admission_clear_current(store, state);
+            break;
+        case COFFEE_SQL_PURGE:
+        case COFFEE_SQL_PURGE_IDLE:
+            reply.code = clear_pending_rows(store, event->start.id);
+            if (reply.code == SQLITE_OK && op == COFFEE_SQL_PURGE_IDLE)
+                reply.code = flush_admission_transaction(store);
+            break;
+        case COFFEE_SQL_DELETE_ORPHANS:
+            reply.code = delete_orphan_thermal_rows(store, event->start.id);
+            break;
+        case COFFEE_SQL_BEGIN:
+            reply.code = begin_pending_transaction(store, state);
+            break;
+        case COFFEE_SQL_SAMPLE:
+            reply.code = insert_sample(store, event);
+            break;
+        case COFFEE_SQL_CORRECTION:
+            reply.code = stage_heat_correction(store, event);
+            break;
+        case COFFEE_SQL_SCALE:
+            reply.code = insert_scale_event(store, event, reply.flags);
+            break;
+        case COFFEE_SQL_PRESSURE:
+            reply.code = insert_pressure_event(store, event, reply.flags);
+            break;
+        case COFFEE_SQL_FINALIZE:
+            coffee_sqlite_vfs_error_scope_begin();
+            reply.code = admission_finalize(store, state, reply);
+            coffee_sqlite_vfs_error_scope_end();
+            break;
+        case COFFEE_SQL_THERMAL_PENDING:
+        case COFFEE_SQL_THERMAL_DURABLE:
+            reply.code = apply_thermal_event(store, state, event,
+                op == COFFEE_SQL_THERMAL_PENDING);
+            break;
+        case COFFEE_SQL_LATE_READ:
+            reply.code = read_late_pressure_owner(store, event, reply);
+            break;
+        case COFFEE_SQL_LATE_ABORT:
+            reply.code = rollback_transaction(store, SQLITE_CONSTRAINT, "late pressure event");
+            break;
+        case COFFEE_SQL_LATE_WRITE:
+            reply.code = apply_late_pressure_event(store, event, reply);
+            break;
+        default:
+            invalidate_store(store);
+            return SQLITE_MISUSE;
+        }
+    }
+    invalidate_store(store);
+    return SQLITE_MISUSE;
 }
 
 extern "C" int coffee_shot_store_apply_event(
     coffee_shot_store_t *store, const coffee_shot_event_t *event) {
-    if (store == nullptr || !store->ready || event == nullptr)
-        return SQLITE_MISUSE;
-    if (admission(store) == nullptr)
-        return COFFEE_SHOT_STORE_ADMISSION_DROPPED;
-    if (admission(store)->applying) return SQLITE_BUSY;
-    AdmissionLease lease(store);
-    ShotAdmissionState *state = admission(store);
-    if (event->type == COFFEE_SHOT_EVENT_START) {
-        store->error[0] = '\0';
-        if (event->sequence != 1 ||
-            event->start.start_monotonic_us != event->event_at_us ||
-            !valid_start(&event->start)) return SQLITE_MISUSE;
-        if (admission_has_tombstone(state, event->start.id)) return SQLITE_OK;
-        if (state->phase != kAdmissionIdle &&
-            strcmp(admission_start_data(state)->id, event->start.id) == 0)
-            return SQLITE_CONSTRAINT;
-        const bool superseded = state->phase != kAdmissionIdle;
-        if (superseded) {
-            const int clear_rc = admission_clear_current(store, state, true);
-            if (clear_rc != SQLITE_OK) return clear_rc;
-        }
-        admission_begin(state, event);
-        return superseded ? COFFEE_SHOT_STORE_ADMISSION_DROPPED : SQLITE_OK;
-    }
+    if (store == nullptr || !store->ready || event == nullptr) return SQLITE_MISUSE;
+    return run_admission(store, event, nullptr);
+}
 
-    if (event->type == COFFEE_SHOT_EVENT_DISCARD) {
-        if (!valid_start(&event->start) ||
-            event->event_at_us < event->start.start_monotonic_us ||
-            event->event_at_us > static_cast<uint64_t>(INT64_MAX))
-            return SQLITE_MISUSE;
-        if (admission_has_tombstone(state, event->start.id)) {
-            int rc = clear_pending_rows(store, event->start.id);
-            if (rc == SQLITE_OK && state->phase == kAdmissionIdle)
-                rc = flush_admission_transaction(store);
-            if (rc != SQLITE_OK) return rc;
-            return delete_orphan_thermal_rows(store, event->start.id);
-        }
-        if (state->phase != kAdmissionIdle &&
-            admission_same_start(*admission_start_data(state), event->start)) {
-            const int rc = admission_discard_current(store, state);
-            return rc == SQLITE_OK ?
-                delete_orphan_thermal_rows(store, event->start.id) : rc;
-        } else {
-            // A queued START for this identity must remain discarded even if
-            // the store owner sees DISCARD before it sees that START.
-            admission_add_tombstone(state, event->start.id);
-            int rc = clear_pending_rows(store, event->start.id);
-            if (rc == SQLITE_OK && state->phase == kAdmissionIdle)
-                rc = flush_admission_transaction(store);
-            if (rc != SQLITE_OK) return rc;
-        }
-        return delete_orphan_thermal_rows(store, event->start.id);
-    }
-
-    if (event->type == COFFEE_SHOT_EVENT_THERMAL)
-        return apply_thermal_event(store, state, event);
-    if (event->type == COFFEE_SHOT_EVENT_PROFILE) {
-        if (state->phase == kAdmissionPending && admission_event_matches(state, event) &&
-            state->profile_trace_count < COFFEE_RECIPE_PROFILE_TRACE_ENTRIES) {
-            state->profile_trace[state->profile_trace_count++] = event->profile;
-        }
-        return SQLITE_OK;
-    }
-
-    if (!valid_start(&event->start)) return SQLITE_MISUSE;
-    const bool pressure_admitted = event->type == COFFEE_SHOT_EVENT_PRESSURE &&
-        state->phase == kAdmissionPending &&
-        admission_event_matches(state, event);
-    if (event->type == COFFEE_SHOT_EVENT_PRESSURE && !pressure_admitted) {
-        const int pressure_rc = apply_late_pressure_event(store, event);
-        if (pressure_rc == SQLITE_NOTFOUND) {
-            // The shot did not qualify for durable history (or has been
-            // pruned); retain the existing machine-only admission policy.
-            store->error[0] = '\0';
-            return SQLITE_OK;
-        }
-        return pressure_rc;
-    }
-    if (admission_has_tombstone(state, event->start.id)) return SQLITE_OK;
-    if (state->phase == kAdmissionIdle) {
-        admission_add_tombstone(state, event->start.id);
-        return SQLITE_OK;
-    }
-    if (!admission_event_matches(state, event)) {
-        if (strcmp(admission_start_data(state)->id, event->start.id) == 0) {
-            const int clear_rc = admission_clear_current(store, state, true);
-            if (clear_rc != SQLITE_OK) return clear_rc;
-            return COFFEE_SHOT_STORE_ADMISSION_DROPPED;
-        }
-        admission_add_tombstone(state, event->start.id);
-        return SQLITE_OK;
-    }
-    if (state->phase != kAdmissionPending) return SQLITE_OK;
-
-    if (event->event_at_us <
-            admission_start_data(state)->start_monotonic_us ||
-        event->event_at_us > static_cast<uint64_t>(INT64_MAX))
-        return SQLITE_MISUSE;
-    const bool qualifies = shot_event_proves_minimum_duration(event);
-    if (event->type == COFFEE_SHOT_EVENT_TERMINAL && !qualifies &&
-        !state->minimum_duration_observed) {
-        const int clear_rc = admission_clear_current(store, state, true);
-        if (clear_rc != SQLITE_OK) return clear_rc;
-        return SQLITE_OK;
-    }
-    if (qualifies) state->minimum_duration_observed = 1;
-    int rc = apply_pending_event(store, state, event);
-    if (rc != SQLITE_OK) {
-        (void)admission_clear_current(store, state, true);
-        return rc;
-    }
-    const bool finalizes = admission_event_finalizes(event);
-    if (!finalizes) return SQLITE_OK;
-    coffee_sqlite_vfs_error_scope_begin();
-    const int finalize_rc = admission_finalize(store, state);
-    coffee_sqlite_vfs_error_scope_end();
-    return finalize_rc;
+extern "C" int coffee_shot_store_apply_loss(
+    coffee_shot_store_t *store, const coffee_shot_loss_t *loss) {
+    if (store == nullptr || !store->ready || loss == nullptr) return SQLITE_MISUSE;
+    return run_admission(store, nullptr, loss);
 }
 
 extern "C" int coffee_shot_store_flow_debug_write(
@@ -140,6 +108,7 @@ extern "C" int coffee_shot_store_flow_debug_write(
         strcmp(slot->start_snapshot.shot_id,
                slot->end_snapshot.shot_id) != 0) return SQLITE_MISUSE;
 
+    if (!admission(store)) return SQLITE_NOTFOUND;
     const char *shot_id = slot->start_snapshot.shot_id;
     int64_t previous_sequence = 0;
     uint8_t status = 0;
@@ -150,9 +119,8 @@ extern "C" int coffee_shot_store_flow_debug_write(
     int rc = read_shot_sequence(store, shot_id, &previous_sequence, &status,
         &contiguous, &has_end, &shot_start_us, &shot_end_us, nullptr, nullptr);
     if (rc == SQLITE_NOTFOUND) {
-        if (admission(store) != nullptr &&
-            admission(store)->phase == kAdmissionPending &&
-            strcmp(admission_start_data(admission(store))->id, shot_id) == 0) {
+        if (admission(store)->row.pending &&
+            strcmp(admission(store)->row.start.id, shot_id) == 0) {
             store->error[0] = '\0';
             return SQLITE_BUSY;
         }
@@ -291,25 +259,4 @@ extern "C" int coffee_shot_store_flow_debug_page(
     if (rc != SQLITE_OK) return rc;
     page->next_offset = offset + page->count;
     return SQLITE_OK;
-}
-
-extern "C" int coffee_shot_store_apply_loss(
-    coffee_shot_store_t *store, const coffee_shot_loss_t *loss) {
-    if (store == nullptr || !store->ready || loss == nullptr ||
-        !valid_start(&loss->start) ||
-        loss->failed_at_us > static_cast<uint64_t>(INT64_MAX))
-        return SQLITE_MISUSE;
-    if (admission(store) == nullptr)
-        return COFFEE_SHOT_STORE_ADMISSION_DROPPED;
-    if (admission(store)->applying) return SQLITE_BUSY;
-    AdmissionLease lease(store);
-    ShotAdmissionState *state = admission(store);
-    const bool matching = state->phase != kAdmissionIdle &&
-        strcmp(admission_start_data(state)->id, loss->start.id) == 0;
-    if (matching) {
-        const int rc = admission_clear_current(store, state, true);
-        if (rc != SQLITE_OK) return rc;
-    }
-    else admission_add_tombstone(state, loss->start.id);
-    return COFFEE_SHOT_STORE_ADMISSION_DROPPED;
 }

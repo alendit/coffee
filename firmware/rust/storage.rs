@@ -1,6 +1,7 @@
 //! The storage task owns the media lease and database workspace from startup.
 //! Each call borrows them synchronously for one bounded operation. The native
 //! side never decides which queue, retry or maintenance step runs next.
+mod admission;
 use crate::Context;
 use core::ptr::NonNull;
 

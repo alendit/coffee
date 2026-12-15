@@ -36,7 +36,7 @@ fn copy_text(dst: &mut [u8], src: &[u8]) {
     }
 }
 
-mod constants;
+pub(crate) mod constants;
 use constants::*;
 fn hash_id(id: &[u8]) -> u64 {
     if id.first().copied().unwrap_or_default() == 0 {

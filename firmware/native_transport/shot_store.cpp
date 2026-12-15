@@ -1,5 +1,6 @@
 #include "coffee_text.h"
 #include "shot_store.h"
+#include "storage_commands.h"
 #include "pump_flow_debug.h"
 #include "temperature_learning.h"
 
@@ -35,13 +36,6 @@ constexpr uint32_t kMaximumOffset = 100000;
 // Bound the database to 256 MiB while retaining shot history.
 constexpr uint32_t kMaximumPageCount = 65536;
 constexpr const char kUnspecifiedId[] = "unspecified";
-constexpr size_t kAdmissionTombstoneCount = 16;
-
-enum : uint8_t {
-    kAdmissionIdle = 0,
-    kAdmissionPending = 1,
-    kAdmissionFinalizing = 2,
-};
 enum : unsigned {
     kTestInsertSample = 1U,
     kTestInsertScale = 2U,
@@ -50,9 +44,8 @@ enum : unsigned {
 };
 
 struct ShotAdmissionState {
-    char dropped_ids[kAdmissionTombstoneCount][COFFEE_SHOT_ID_BYTES];
-    coffee_shot_start_t start;
-    coffee_profile_trace_entry_t profile_trace[COFFEE_RECIPE_PROFILE_TRACE_ENTRIES];
+    alignas(8) uint8_t owner[COFFEE_SQL_STORAGE_BYTES];
+    coffee_staged_shot_t row;
     sqlite3_stmt *sample_insert;
     sqlite3_stmt *thermal_insert_pending;
     sqlite3_stmt *thermal_insert_durable;
@@ -74,22 +67,8 @@ struct ShotAdmissionState {
     sqlite3_stmt *scale_aggregate;
     sqlite3_stmt *tail_cadence;
     sqlite3_stmt *pending_delete[5];
-    uint8_t phase;
-    uint8_t tombstone_next;
     uint8_t transaction_batch;
     bool applying;
-    uint8_t minimum_duration_observed;
-    uint8_t status;
-    bool sequence_contiguous;
-    bool has_end;
-    uint32_t quality_flags;
-    uint32_t scale_quality_flags;
-    uint64_t last_sequence;
-    uint64_t end_us;
-    coffee_shot_scale_metrics_t scale_metrics;
-    coffee_shot_preinfusion_t preinfusion;
-    char stop_reason[COFFEE_SHOT_STOP_REASON_BYTES];
-    uint8_t profile_trace_count;
 };
 
 static_assert(sizeof(ShotAdmissionState) <= 2U * 1024U,
@@ -136,8 +115,6 @@ namespace {
 #include "shot_store_write_helpers.inc.hpp"
 
 }  // namespace
-
-#include "shot_store_apply_event_transaction.inc.hpp"
 
 namespace {
 

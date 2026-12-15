@@ -119,12 +119,12 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
         self.assertEqual(wrong_file, ())
 
         apply_event = _source_call_locations_for_edge(
-            source_units, "coffee_shot_store_apply_event", "admission_finalize")
+            source_units, "run_admission", "admission_finalize")
         self.assertTrue(apply_event)
         self.assertTrue(all(name == "shot_store_event_api.inc.hpp"
                             for name, _line in apply_event))
         commit_calls = _source_call_locations_for_edge(
-            source_units, "coffee_shot_store_apply_event", "commit_transaction")
+            source_units, "run_admission", "commit_transaction")
         self.assertTrue(commit_calls)
         self.assertTrue(all(name == "shot_store_admission_events.inc.hpp"
                             for name, _line in commit_calls))
@@ -473,7 +473,7 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
             "coffee_shot_store_apply_loss": 6,
             "admission_finalize": 10,
             "admission_validate_start": 11,
-            "apply_pending_event": 12,
+            "run_admission": 12,
             "insert_sample": 13,
             "insert_scale_event": 14,
             "insert_pressure_event": 15,

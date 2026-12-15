@@ -147,6 +147,7 @@ ROOTS = OTA_COMMON | {
     "coffee_ota_record_init", "coffee_ota_record_seal", "coffee_ota_prepare_backup",
     "coffee_ota_classify_state_lookup", "coffee_ota_untracked_boot_decision",
     "coffee_telemetry_task", "coffee_storage_task", "coffee_recorder_step",
+    "coffee_admission_step", "coffee_shot_event_has_minimum_duration",
     "coffee_shot_start_utc_for_capture",
     "coffee_display_link", "coffee_display_validate", "coffee_display_next",
     "coffee_display_task", "coffee_display_utc", "coffee_display_update", "coffee_display_shot_observation",

@@ -15,6 +15,7 @@ const HEADERS: &[&str] = &[
     "temperature_learning",
     "recovery_commands",
     "recorder_commands",
+    "storage_commands",
     "display_ui_contract",
     "display_model",
 ];
@@ -38,6 +39,9 @@ const RECORDS: &[(&str, &str)] = &[
     ("profile_trace_entry", "TraceEntry"),
     ("shot_start", "Start"),
     ("shot_event", "ShotEvent"),
+    ("shot_loss", "ShotLoss"),
+    ("staged_shot", "StagedShot"),
+    ("sql_receipt", "SqlReceipt"),
     ("shot_scale_metrics", "Metrics"),
     ("shot_thermal_observation", "ThermalObservation"),
     ("shot_thermal_sample", "ThermalSample"),
@@ -108,7 +112,7 @@ fn main() {
     for line in source.lines() {
         let words: Vec<_> = line.split_whitespace().collect();
         if let ["#define", name, value] = words.as_slice() {
-            if let Ok(n) = value.trim_end_matches('U').parse::<usize>() {
+            if let Ok(n) = value.trim_end_matches(['U', 'L']).parse::<usize>() {
                 sizes.insert(*name, n);
             }
         }
@@ -135,6 +139,9 @@ fn main() {
         count += 1;
     }
     sizes.insert("COFFEE_DISPLAY_FIELD_COUNT", count);
+    let stages = sizes["COFFEE_RECIPE_PROFILE_STAGES"];
+    assert!(source.contains("(COFFEE_RECIPE_PROFILE_STAGES + 2U)"));
+    sizes.insert("COFFEE_RECIPE_PROFILE_TRACE_ENTRIES", stages + 2);
     let bins = sizes["COFFEE_DISPLAY_UI_GRAPH_BINS"];
     assert!(source.contains("(COFFEE_DISPLAY_UI_GRAPH_BINS * 4)"));
     sizes.insert("COFFEE_DISPLAY_UI_GRAPH_TRACE_BYTES", bins * 4);
@@ -142,6 +149,7 @@ fn main() {
     for (prefix, filename) in [
         ("COFFEE_RECOVERY_", "recovery_commands.rs"),
         ("COFFEE_RECORD_", "recorder_commands.rs"),
+        ("COFFEE_SQL_", "storage_commands.rs"),
     ] {
         let mut commands = String::new();
         for (name, value) in &sizes {
@@ -153,6 +161,20 @@ fn main() {
                 };
                 writeln!(commands, "const {key}: {ty} = {value};").unwrap();
             }
+        }
+        if prefix == "COFFEE_SQL_" {
+            writeln!(
+                commands,
+                "const ID_BYTES: usize = {};",
+                sizes["COFFEE_SHOT_ID_BYTES"]
+            )
+            .unwrap();
+            writeln!(
+                commands,
+                "const MINIMUM_DURATION_US: u64 = {};",
+                sizes["COFFEE_SHOT_MINIMUM_DURATION_US"]
+            )
+            .unwrap();
         }
         fs::write(output.join(filename), commands).unwrap();
     }
