@@ -1,6 +1,7 @@
 """Re-run deterministic differential witnesses against the unported upstream."""
 import gzip
 import json
+import os
 from pathlib import Path
 import struct
 import re
@@ -89,6 +90,42 @@ def compare_input(work, flags, archive):
     subprocess.run([binary], check=True)
 
 
+def compare_profile(work, flags, archive, idf):
+    source = upstream("machine_profile.c")
+    parser = source[source.index("static const cJSON *field"):source.index("bool coffee_machine_profile_load")]
+    admission = source[source.index("    bool ok = false;"):source.index("        uint8_t hash[32];")]
+    (work / "upstream_profile.h").write_text("""
+bool upstream_coffee_validate_uart_pair(const coffee_uart_config_t [2], uint64_t, uint32_t, uint32_t);
+""" + parser.replace("coffee_validate_uart_pair", "upstream_coffee_validate_uart_pair") + """
+static bool original_decode(char *bytes, size_t size, coffee_uart_config_t ports[2]) {
+    enum { PROFILE_BYTES = 4096 };
+""" + admission + """
+        ok = root && admit(root, ports);
+        cJSON_Delete(root);
+    }
+done:
+    return ok;
+}
+""")
+    directory = Path(idf) / "components/json/cJSON"
+    binary = work / "boot"
+    subprocess.run(["cc", "-std=c11", *flags, "-I", work, "-I", directory,
+                    ROOT / "tools/native_transport/compare_profile.c", directory / "cJSON.c",
+                    work / "transport_core.o", archive, "-lm", "-o", binary], check=True)
+    sample = (ROOT / "firmware/hardware.json").read_bytes()
+    cases = [sample, b"\xef\xbb\xbf" + sample, sample.ljust(4096), sample.ljust(4097),
+             b"{" * 4096, b"[" * 4096, sample + b"{}",
+             sample.replace(b'"rx"', b'"tx"'), sample.replace(b"9600,", b"2147483648,")]
+    for parity in (None, "odd", "even", "none"):
+        for baud in (1199, 1200, 115200, 115201):
+            profile = json.loads(sample)
+            for name in ("lcc", "gicar"):
+                profile["interfaces"][name].update(parity=parity, baudrate=baud, invert_rx=False)
+            cases.append(json.dumps(profile, sort_keys=True, separators=(",", ":")).encode())
+    subprocess.run([binary], check=True,
+                   input=b"".join(str(len(s)).encode() + b":" + s for s in cases))
+
+
 def run():
     archive = rust_library()
     with tempfile.TemporaryDirectory(prefix="coffee-parity-") as tmp:
@@ -114,6 +151,8 @@ def run():
         subprocess.run([binary], check=True, input=replay() * 2 + replay(damaged=True) * 2)
         compare_thermal(work, flags, archive)
         compare_input(work, flags, archive)
+        if idf := os.environ.get("COFFEE_IDF_SOURCE"):
+            compare_profile(work, flags, archive, idf)
         # C++ argument-dependent lookup would otherwise also see the new
         # global functions while compiling the original inline definitions.
         status = upstream("pump_strength_status.h")

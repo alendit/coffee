@@ -2,8 +2,10 @@
 use core::mem::MaybeUninit;
 
 mod capture;
+mod profile;
 
 #[repr(C)]
+#[derive(Default)]
 pub struct UartConfig {
     id: u8,
     rx: i32,

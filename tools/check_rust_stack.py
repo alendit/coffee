@@ -77,6 +77,7 @@ DIAGNOSTICS = {
     "coffee_scale_gatt_command_probe_subscription_result",
 }
 ROOTS = {
+    "coffee_machine_profile_decode",
     "coffee_preinfusion_begin", "coffee_preinfusion_fail", "coffee_preinfusion_init",
     "coffee_preinfusion_observe", "coffee_preinfusion_stop_request_failed",
     "coffee_profile_step", "coffee_profile_value", "coffee_profile_forecast",

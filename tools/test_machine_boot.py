@@ -55,7 +55,6 @@ class MachineBootTests(unittest.TestCase):
         self.assertIn(profile, image)
         mpy = Path(os.environ["MICROPYTHON_SOURCE"])
         components = Path(os.environ["COFFEE_IDF_SOURCE"]) / "components"
-        json = components / "json/cJSON"
         tls = components / "mbedtls/mbedtls"
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
@@ -98,12 +97,12 @@ int main(void) {
             binary = root / "boot"
             subprocess.run([
                 "cc", "-std=c11", "-I", root, "-I", NATIVE, "-I", mpy,
-                "-I", json, "-I", tls / "include", "-DLFS2_NO_MALLOC",
+                "-I", tls / "include", "-DLFS2_NO_MALLOC",
                 "-DLFS2_NO_DEBUG", "-DLFS2_NO_WARN", "-DLFS2_NO_ERROR",
                 root / "main.c", NATIVE / "machine_profile.c", *rust_link_args(),
                 mpy / "lib/littlefs/lfs2.c", mpy / "lib/littlefs/lfs2_util.c",
-                json / "cJSON.c", tls / "library/sha256.c", tls / "library/platform_util.c",
-                "-lm", "-o", binary], check=True)
+                tls / "library/sha256.c", tls / "library/platform_util.c",
+                "-o", binary], check=True)
 
             def boot(data, accepted):
                 result = subprocess.run([binary], input=data, capture_output=True, timeout=5)

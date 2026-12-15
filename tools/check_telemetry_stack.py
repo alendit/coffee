@@ -145,6 +145,23 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
         paths[label] = {"depth_bytes": depth, "available_bytes": available}
         print(f"{label}: {depth} B of {available} B")
 
+    # Cold boot enters before the VM starts, on the newly created mp_task.
+    # This path does not include unrelated LittleFS reads or hashing.
+    boot_budget = _boot_stack_bytes(assembly("app_main"), symbol("app_main"),
+        frame("app_main"), symbol("mp_task"), symbol("xTaskCreatePinnedToCore")) - reserve
+    boot = ("mp_task", "coffee_machine_boot")
+    check("Cold boot hardware profile", path(*boot, "coffee_machine_profile_load",
+          "coffee_machine_profile_decode"), boot_budget)
+    claim = path(*boot, "coffee_reservation_preclaim")
+    release = path(*boot, "coffee_reservation_release")
+    for callback in ("idf_claim_reservation", "idf_release_reservation"):
+        if f"({symbol(callback)[0]:x} <{callback}>)" not in assembly("coffee_machine_boot"):
+            raise RuntimeError(f"unverified cold boot callback {callback}")
+    check("Cold boot UART ownership", claim + path("idf_claim_reservation",
+          "coffee_machine_uart_reserve_native", "coffee_owner_claim_mask"), boot_budget)
+    check("Cold boot UART release before driver", release + frame("idf_release_reservation"),
+          boot_budget)
+
     forward = "coffee_forward_serialized_chunk"
     control = "forward_control_frame"
     target = "forward_target_chunk"
@@ -236,8 +253,38 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
         path("telemetry_task", "coffee_brew_" + name) for name in
         ("gesture_observe", "startup_prime_safe", "steam_pump_exit_suppressed")),
         _configured_task_stack_bytes(source) - reserve)
-    return {"each_transmit_callback": worker - tx, "each_supervisor_callback": supervisor - lifecycle,
+    return {"cold_boot_reservation_callback": boot_budget - max(claim, release),
+            "each_transmit_callback": worker - tx, "each_supervisor_callback": supervisor - lifecycle,
             "each_gatt_callback": manager - gatt}
+
+
+def _boot_stack_bytes(assembly, app, frame, task, create):
+    """Verify mp_task and the byte count in the pinned app_main's CALL8 arguments."""
+    code = check_rust_stack.decode(assembly, app[0], app[1], frame)
+    # The pinned app_main is straight-line. Between the last startup
+    # call and task creation the compiler builds 16 KiB as 1 << 14.
+    pending = {}
+    sizes = []
+    for _, op, args in code.values():
+        if op in ("entry", "retw.n", "retw", "s32i", "s32i.n", "nop", "nop.n"):
+            continue
+        if op in ("call8", "callx8"):
+            dest = int(args[0].split()[0], 16) if op == "call8" else pending.get(args[0])
+            if dest == create[0] and pending.get("a10") == task[0]:
+                sizes.append(pending.get("a12"))
+            pending.clear()
+        elif op == "l32r":
+            literal = re.search(r"\(([0-9a-f]+)(?: |\))", args[1])
+            pending[args[0]] = int(literal[1], 16) if literal else None
+        elif op in ("movi", "movi.n"):
+            pending[args[0]] = int(args[1], 0)
+        elif op == "slli" and pending.get(args[1]) is not None:
+            pending[args[0]] = (pending[args[1]] << int(args[2], 0)) & 0xffffffff
+        else:
+            raise ValueError(f"unrecognized task creation instruction {op}")
+    if sizes != [16384]:
+        raise ValueError(f"unverified mp_task stack reservation {sizes}")
+    return sizes[0]
 
 
 def _verify_gatt_callbacks(objdump, elf, table, callbacks):
