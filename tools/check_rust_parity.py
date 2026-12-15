@@ -72,6 +72,16 @@ def run():
         subprocess.run(["cc", "-std=c11", *flags, ROOT / "tools/native_transport/compare_rust.c",
                         *objects, archive, "-lm", "-o", binary], check=True)
         subprocess.run([binary], check=True, input=replay() * 2 + replay(damaged=True) * 2)
+        # C++ argument-dependent lookup would otherwise also see the new
+        # global functions while compiling the original inline definitions.
+        original = upstream("pump_flow_model.hpp")
+        for name in set(re.findall(r"^static .*? (coffee_pump_flow_\w+)\(", original, re.M)):
+            original = re.sub(r"\b" + name + r"\b", "upstream_" + name, original)
+        (work / "upstream_pump_flow_model.hpp").write_text(original)
+        subprocess.run(["c++", "-std=c++11", *flags, "-I", work,
+                        ROOT / "tools/native_transport/compare_pump.cpp",
+                        archive, "-lm", "-o", binary], check=True)
+        subprocess.run([binary], check=True)
 
 
 if __name__ == "__main__":

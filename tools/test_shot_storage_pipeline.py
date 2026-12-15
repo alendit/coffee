@@ -91,7 +91,7 @@ int main() {
             built = subprocess.run([
                 compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
                 "-I", str(NATIVE), str(source_file),
-                str(NATIVE / "brew_pump_decision.cpp"), "-lm",
+                str(NATIVE / "brew_pump_decision.cpp"), *rust_link_args(),
                 "-o", str(executable),
             ], cwd=ROOT, text=True, capture_output=True, check=False, timeout=120)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)

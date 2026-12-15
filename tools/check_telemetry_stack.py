@@ -358,32 +358,9 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
                 name.startswith("_ZL39coffee_pump_flow_learning_state_default")),
         "history_at": select("flow learner history lookup",
             lambda name: name.startswith("_ZL27coffee_pump_flow_history_at")),
-        "flow_target_drive": select_inline("flow pressure model target drive",
-            lambda name: name.startswith("coffee_pump_flow_model_target_drive(")),
         "flow_observe": select("compiled flow observation",
             lambda name: name.startswith(("coffee_pump_strength_flow_observe(",
                                           "_ZL33coffee_pump_strength_flow_observe"))),
-        "flow_predict": select("flow model prediction",
-            lambda name: name.startswith("coffee_pump_flow_model_predict(")),
-        "pressure_drive": select("flow model pressure drive",
-            lambda name: name.startswith("coffee_pump_flow_model_pressure_drive(")),
-        "flow_at": select("flow model curve lookup",
-            lambda name: name.startswith("coffee_pump_flow_model_flow_at(") or
-                name.startswith("_ZL30coffee_pump_flow_model_flow_at")),
-        "flow_max": select("flow model maximum",
-            lambda name: name.startswith("coffee_pump_flow_model_max_flow(") or
-                name.startswith("_ZL31coffee_pump_flow_model_max_flow")),
-        "flow_valid": select("flow model validity",
-            lambda name: name.startswith("coffee_pump_flow_model_valid(") or
-                name.startswith("_ZL28coffee_pump_flow_model_valid")),
-        "estimated_opv": select("flow model OPV estimate",
-            lambda name: name.startswith("coffee_pump_flow_model_estimated_opv_mbar(") or
-                name.startswith(
-                "_ZL41coffee_pump_flow_model_estimated_opv_mbar")),
-        "effective_pressure_limit": select("flow model effective pressure limit",
-            lambda name: name.startswith("coffee_pump_flow_model_effective_pressure_limit_mbar(") or
-                name.startswith(
-                "_ZL52coffee_pump_flow_model_effective_pressure_limit_mbar")),
         "fmaxf": select("fmaxf", lambda name: name == "fmaxf"),
         "fminf": select("fminf", lambda name: name == "fminf"),
         "floorf": select("floorf", lambda name: name == "floorf"),
@@ -407,6 +384,16 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
         "critical_compare": select("critical compare-and-set",
             lambda name: name == "esp_cpu_compare_and_set"),
     }
+    model = {
+        "flow_predict": "predict", "flow_target_drive": "target_drive",
+        "flow_at": "flow_at", "flow_max": "max_flow", "flow_valid": "valid",
+        "pressure_drive": "pressure_drive", "estimated_opv": "estimated_opv_mbar",
+        "effective_pressure_limit": "effective_pressure_limit_mbar",
+        "zero_flow_drive": "zero_flow_drive",
+    }
+    for key, suffix in model.items():
+        name = "coffee_pump_flow_model_" + suffix
+        selected[key] = select(name, lambda candidate, name=name: candidate == name)
     for name in ("step", "enter", "value", "target"):
         prefix = "brew_profile_" + name + "("
         selected["profile_" + name] = select_inline(prefix[:-1],
@@ -530,9 +517,6 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
     require("flow_observe", "flow_target_drive")
     require("flow_observe", "flow_predict")
     require("flow_observe", "pressure_drive")
-    require("flow_predict", "flow_max")
-    require("flow_predict", "powf")
-    require("flow_predict", "expf")
     # The stage interpreter can be inlined into the pump calculation. When
     # the compiler retains its own frame, verify and charge that extra level.
     profile_caller = "profile_step" if selected["profile_step"] else "pump_decision"
@@ -541,12 +525,7 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
         require(profile_caller, "profile_" + name)
     if selected["profile_target"]:
         require("profile_target", "profile_value")
-    if selected["flow_target_drive"]:
-        require("flow_target_drive", "powf")
-        require("flow_target_drive", "expf")
     require("flow_observe", "expf")
-    require("flow_max", "flow_at")
-    require("effective_pressure_limit", "estimated_opv")
     for name in ("powf", "expf", "logf", "hypotf"):
         require(name, "__ieee754_" + name)
 
@@ -563,17 +542,14 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
                 ("task_main", "cycle", "pump_wrapper", "phase_update"))
     notify = sum(frames[name] for name in
                  ("task_main", "cycle", "pump_wrapper", "pump_notify"))
-    flow_curve_depth = max(frames["flow_at"],
-                           frames["flow_max"] + frames["flow_at"])
-    model_math = max(flow_curve_depth,
-        frames["powf"] + frames["__ieee754_powf"],
-        frames["expf"] + frames["__ieee754_expf"],
-        frames["fmaxf"], frames["fminf"], frames["flow_valid"])
-    inversion = frames["flow_target_drive"] + model_math
-    prediction = frames["flow_predict"] + model_math
+    # Use the verified Rust graph through libm and the ROM veneers.
+    # This includes out-of-line and inlined forms of the same model lookup.
+    peaks = {key: rust["coffee_pump_flow_model_" + suffix] for key, suffix in model.items()}
+    prediction = peaks["flow_predict"]
+    inversion = peaks["flow_target_drive"]
+    model_peak = max(peaks.values())
     pressure_guard = frames["flow_observe"] + max(inversion, prediction, frames["scale_observer"],
-        frames["effective_pressure_limit"] + frames["estimated_opv"],
-        frames["pressure_drive"],
+        model_peak,
         frames["expf"] + frames["__ieee754_expf"], frames["floorf"])
     # Division and integer-to-float helpers are absolute ESP32-S3 ROM
     # symbols with no linked unwind data, as on the legacy flow path.
@@ -587,7 +563,7 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
         frames["learner_reset"] + max(frames["learning_state_valid"],
                                       frames["learning_state_default"]))
     pressure_tracking_depth = frames["pressure_tracking_drive"] + max(
-        frames["pressure_drive"], frames["fminf"], frames["fmaxf"])
+        model_peak, frames["fminf"], frames["fmaxf"])
     phase_descendants = max(
         frames.get("control_sync_owned_mask_locked", 0),
         frames["queue_send"], frames["queue_take"])
@@ -596,7 +572,7 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
             frames["pump_wrapper"] + frames["observation_match"],
         "flow_history_reset": learning_owner + learning_reset,
         "profile_pressure_forecast": owner + frames["pressure_forecast"] + curve,
-        "profile_pressure_shadow": owner + frames["pressure_shadow"] + inversion,
+        "profile_pressure_shadow": owner + frames["pressure_shadow"] + model_peak,
         "flow_pressure_inversion": owner + max(
             frames["powf"] + frames["__ieee754_powf"], inversion, pressure_guard),
         "flow_pressure_prediction": owner + max(
@@ -608,7 +584,7 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
         "profile_trace": frames["task_main"] + frames["cycle"] +
             frames["pump_wrapper"] + frames["queue_send"] +
             frames["critical_entry"] + frames["critical_compare"],
-        "flow_learning_log": learning_owner + max(learning_history, prediction,
+        "flow_learning_log": learning_owner + max(learning_history, model_peak,
             frames["logf"] + frames["__ieee754_logf"], frames["fmaxf"]),
         "flow_learning_qr": learning_owner + max(learning_history,
             frames["hypotf"] + frames["__ieee754_hypotf"], frames["fmaxf"]),

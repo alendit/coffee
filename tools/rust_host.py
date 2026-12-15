@@ -8,13 +8,13 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 @cache
-def rust_library():
-    target = ROOT / "target"
+def rust_library(root=ROOT):
+    target = root / "target"
     subprocess.run(["cargo", "build", "--release", "--locked", "--target-dir", str(target)],
-                   check=True, cwd=ROOT)
+                   check=True, cwd=root)
     return str(target / "release" / "libcoffee.a")
 
 
-def rust_link_args():
+def rust_link_args(root=ROOT):
     """The host C linker needs libm after the Rust static archive."""
-    return rust_library(), "-lm"
+    return rust_library(root), "-lm"

@@ -35,6 +35,7 @@ macro_rules! callback {
 }
 
 mod pressure;
+mod pump;
 mod scale;
 mod thermal;
 

@@ -48,7 +48,7 @@ ROM_LEAVES = {
 }
 MATH_HELPERS = {"expf", "__ieee754_expf", "finitef", "__math_oflowf", "__math_uflowf",
                 "xflowf", "with_errnof", "__errno", "__getreent", "sqrt", "__ieee754_sqrt",
-                "llround", "lrint"}
+                "llround", "lrint", "powf", "__ieee754_powf", "fabsf", "scalbnf"}
 PRESSURE = "coffee_pressure_acquisition_step"
 # Only these single-purpose C ABI thunks may dispatch an argument as code.
 # Every one must call precisely the pointer received in a2. The call graph
@@ -72,6 +72,15 @@ DIAGNOSTICS = {
     "coffee_scale_gatt_command_probe_subscription_result",
 }
 ROOTS = {
+    "coffee_pump_flow_model_effective_pressure_limit_mbar",
+    "coffee_pump_flow_model_estimated_opv_mbar",
+    "coffee_pump_flow_model_flow_at",
+    "coffee_pump_flow_model_max_flow",
+    "coffee_pump_flow_model_predict",
+    "coffee_pump_flow_model_pressure_drive",
+    "coffee_pump_flow_model_target_drive",
+    "coffee_pump_flow_model_valid",
+    "coffee_pump_flow_model_zero_flow_drive",
     "coffee_temperature_model_fit_reset", "coffee_temperature_model_fit_observe",
     "coffee_temperature_model_fit_finish", "coffee_thermal_fit_reason_name",
     "coffee_bookoo_timer_begin",
@@ -169,7 +178,8 @@ add add.n add.s addi addi.n addmi addx2 addx4 addx8 and extui float.s l16ui l16s
 l32i l32i.n l32r l8ui lsi max maxu min minu mov.n mov.s movi movi.n
 mul.s mull mulsh muluh neg ole.s olt.s or rfr sext sll slli src srl srai srli sub sub.s
 trunc.s ufloat.s ule.s ult.s un.s wfr xor rsil rsr.prid moveqz neg.s saltu
-madd.s msub.s sra movltz
+madd.s msub.s sra movltz oeq.s nsau movnez movf
+addexp.s addexpm.s const.s divn.s maddn.s mksadj.s nexp01.s sqrt0.s
 """.split())
 STORES = {"s8i", "s16i", "s32i", "s32i.n", "ssi"}
 BRANCHES = set("""
@@ -441,12 +451,23 @@ def check(objdump, elf, symbols, frame_sets, evidence=None):
     if missing:
         raise ValueError("missing Rust entry points: " + ", ".join(sorted(missing)))
     math = {addr: (size, name) for addr, size, name in symbols if name in MATH_HELPERS}
+    # The pinned Xtensa library implements sqrtf in hand-written assembly
+    # without size or CFI. Require its exact 98-byte, single-frame layout.
+    nm = Path(objdump).with_name("xtensa-esp32s3-elf-nm")
+    listing = subprocess.check_output([nm, "--defined-only", elf], text=True)
+    matches = re.findall(r"^([0-9a-f]+) T __ieee754_sqrtf$", listing, re.MULTILINE)
+    if len(matches) != 1:
+        raise ValueError("unrecognized newlib sqrtf symbol")
+    sqrtf = int(matches[0], 16)
+    math[sqrtf] = (98, "__ieee754_sqrtf")
     frames, graph = {}, {}
     pending = deque(functions)
     while pending:
         address = pending.popleft()
         size, name = functions[address]
         values = frame_sets.get(address, set())
+        if address == sqrtf and not values:
+            values = {16}
         if len(values) != 1:
             raise ValueError(f"missing or ambiguous frame for {name}")
         frames[address] = next(iter(values))
@@ -457,6 +478,8 @@ def check(objdump, elf, symbols, frame_sets, evidence=None):
 
         graph[address] = calls(disassemble(address), address, size, frames[address], name,
                                disassemble_at=disassemble if name in MATH_HELPERS else None)
+        if address == sqrtf and (frames[address] != 16 or graph[address]):
+            raise ValueError("expected a leaf assembly sqrtf with a 16-byte frame")
         for target in graph[address]:
             if target in math and target not in functions:
                 functions[target] = math[target]

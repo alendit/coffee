@@ -20,13 +20,6 @@ static const uint64_t COFFEE_PUMP_FLOW_HISTORY_HOLD_US = 150000ULL;
 static const int32_t COFFEE_PUMP_FLOW_OPV_BACKOFF_MBAR = 500;
 static const float COFFEE_PUMP_FLOW_MIN_LEARN_FLOW_G_S = 0.05f;
 
-static inline float coffee_pump_flow_model_clamp(float value, float minimum,
-                                                 float maximum) {
-    if (value < minimum) return minimum;
-    if (value > maximum) return maximum;
-    return value;
-}
-
 typedef struct {
     uint64_t at_us;
     float free_flow_g_s;
@@ -81,192 +74,33 @@ static inline void coffee_pump_flow_handoff_reset(
     if (detector != nullptr) memset(detector, 0, sizeof(*detector));
 }
 
-static inline bool coffee_pump_flow_model_valid(
-    const coffee_pump_flow_model_t *model) {
-    return model != nullptr && model->flow_valid <= 1U &&
-        model->pressure_valid <= 1U && model->flow_valid &&
-        model->pressure_valid;
-}
-
-static inline uint8_t coffee_pump_flow_model_zero_flow_drive(
-    const coffee_pump_flow_model_t &model) {
-    if (!model.flow_valid) return 0;
-    uint8_t index = 0;
-    while (index < COFFEE_PUMP_FLOW_CALIBRATION_POINTS &&
-           model.flow_cg_s[index] == 0U) ++index;
-    return index * 10U;
-}
-
-static inline float coffee_pump_flow_model_flow_at(
-    const coffee_pump_flow_model_t *model, float drive_percent) {
-    if (model == nullptr || !model->flow_valid ||
-        !isfinite(drive_percent)) return NAN;
-    const float drive = coffee_pump_flow_model_clamp(drive_percent, 0.0f,
-                                                      100.0f);
-    if (drive <= 0.0f) return 0.0f;
-    uint16_t previous_cg_s = 0U;
-    float previous_drive = 0.0f;
-    for (uint8_t index = 0; index < COFFEE_PUMP_FLOW_CALIBRATION_POINTS;
-         ++index) {
-        const float point_drive = static_cast<float>((index + 1U) * 10U);
-        const uint16_t measured = model->flow_cg_s[index];
-        const uint16_t envelope_cg_s = measured > previous_cg_s ?
-            measured : previous_cg_s;
-        if (drive <= point_drive) {
-            const float fraction = (drive - previous_drive) /
-                (point_drive - previous_drive);
-            return (static_cast<float>(previous_cg_s) +
-                fraction * static_cast<float>(envelope_cg_s - previous_cg_s)) /
-                100.0f;
-        }
-        previous_drive = point_drive;
-        previous_cg_s = envelope_cg_s;
-    }
-    return static_cast<float>(previous_cg_s) / 100.0f;
-}
-
-static inline float coffee_pump_flow_model_pressure_drive(
-    const coffee_pump_flow_model_t *model, float pressure_mbar) {
-    if (model == nullptr || !model->pressure_valid ||
-        !isfinite(pressure_mbar)) return NAN;
-    const float pressure = pressure_mbar < 0.0f ? 0.0f : pressure_mbar;
-    if (pressure <= 0.0f) return 0.0f;
-    uint16_t previous_mbar = 0U;
-    float previous_drive = 0.0f;
-    float highest_pressure_drive = 0.0f;
-    for (uint8_t index = 0; index < COFFEE_PUMP_FLOW_CALIBRATION_POINTS;
-         ++index) {
-        const float point_drive = static_cast<float>((index + 1U) * 10U);
-        const uint16_t measured = model->pressure_mbar[index];
-        const uint16_t envelope_mbar = measured > previous_mbar ?
-            measured : previous_mbar;
-        if (envelope_mbar > previous_mbar)
-            highest_pressure_drive = point_drive;
-        if (static_cast<float>(envelope_mbar) >= pressure) {
-            if (envelope_mbar == previous_mbar) return previous_drive;
-            const float fraction = (pressure -
-                static_cast<float>(previous_mbar)) /
-                static_cast<float>(envelope_mbar - previous_mbar);
-            return previous_drive + fraction * (point_drive - previous_drive);
-        }
-        previous_drive = point_drive;
-        previous_mbar = envelope_mbar;
-    }
-    return highest_pressure_drive;
-}
-
-static inline float coffee_pump_flow_model_inverse_flow(
-    const coffee_pump_flow_model_t *model, float flow_g_s) {
-    if (model == nullptr || !model->flow_valid || !isfinite(flow_g_s))
-        return NAN;
-    const float target = flow_g_s < 0.0f ? 0.0f : flow_g_s;
-    if (target <= 0.0f) return 0.0f;
-    uint16_t previous_cg_s = 0U;
-    float previous_drive = 0.0f;
-    for (uint8_t index = 0; index < COFFEE_PUMP_FLOW_CALIBRATION_POINTS;
-         ++index) {
-        const float point_drive = static_cast<float>((index + 1U) * 10U);
-        const uint16_t measured = model->flow_cg_s[index];
-        const uint16_t envelope_cg_s = measured > previous_cg_s ?
-            measured : previous_cg_s;
-        const float point_flow = static_cast<float>(envelope_cg_s) / 100.0f;
-        if (point_flow >= target) {
-            const float previous_flow = static_cast<float>(previous_cg_s) /
-                100.0f;
-            if (point_flow <= previous_flow) return previous_drive;
-            const float fraction = (target - previous_flow) /
-                (point_flow - previous_flow);
-            return previous_drive + fraction * (point_drive - previous_drive);
-        }
-        previous_drive = point_drive;
-        previous_cg_s = envelope_cg_s;
-    }
-    return 100.0f;
-}
-
-static inline float coffee_pump_flow_model_max_flow(
-    const coffee_pump_flow_model_t *model) {
-    if (model == nullptr || !model->flow_valid) return NAN;
-    return coffee_pump_flow_model_flow_at(model, 100.0f);
-}
-
-static inline float coffee_pump_flow_model_predict(
+// The Rust controller shares the two ten-point calibration curves across
+// the brew, pump and telemetry owners. The learner below keeps its own history.
+extern "C" {
+bool coffee_pump_flow_model_valid(
+    const coffee_pump_flow_model_t *model);
+uint8_t coffee_pump_flow_model_zero_flow_drive(
+    const coffee_pump_flow_model_t &model);
+float coffee_pump_flow_model_flow_at(
+    const coffee_pump_flow_model_t *model, float drive_percent);
+float coffee_pump_flow_model_pressure_drive(
+    const coffee_pump_flow_model_t *model, float pressure_mbar);
+float coffee_pump_flow_model_inverse_flow(
+    const coffee_pump_flow_model_t *model, float flow_g_s);
+float coffee_pump_flow_model_max_flow(
+    const coffee_pump_flow_model_t *model);
+float coffee_pump_flow_model_predict(
     const coffee_pump_flow_model_t *model, float drive_percent,
     float pressure_mbar, float drive_exponent,
-    float pressure_coefficient_per_bar) {
-    if (!coffee_pump_flow_model_valid(model)) return NAN;
-    if (!isfinite(drive_exponent) || drive_exponent < 0.1f ||
-        drive_exponent > 10.0f ||
-        !isfinite(pressure_coefficient_per_bar) ||
-        pressure_coefficient_per_bar < 0.0f ||
-        pressure_coefficient_per_bar > 2.0f || !isfinite(pressure_mbar))
-        return NAN;
-    const float free_flow = coffee_pump_flow_model_flow_at(model, drive_percent);
-    const float maximum = coffee_pump_flow_model_max_flow(model);
-    if (!isfinite(free_flow) || !isfinite(maximum) || maximum <= 0.0f)
-        return NAN;
-    if (free_flow <= 0.0f) return 0.0f;
-    const float pressure_bar = fmaxf(pressure_mbar, 0.0f) / 1000.0f;
-    return maximum * powf(fminf(free_flow / maximum, 1.0f), drive_exponent) *
-        expf(-pressure_coefficient_per_bar * pressure_bar);
-}
-
-static inline float coffee_pump_flow_model_target_drive(
+    float pressure_coefficient_per_bar);
+float coffee_pump_flow_model_target_drive(
     const coffee_pump_flow_model_t *model, float target_flow_g_s,
     float pressure_mbar, float drive_exponent,
-    float pressure_coefficient_per_bar) {
-    if (!coffee_pump_flow_model_valid(model) || !isfinite(target_flow_g_s) ||
-        !isfinite(pressure_mbar) || !isfinite(drive_exponent) ||
-        drive_exponent < 0.1f || drive_exponent > 10.0f ||
-        !isfinite(pressure_coefficient_per_bar) ||
-        pressure_coefficient_per_bar < 0.0f ||
-        pressure_coefficient_per_bar > 2.0f) return NAN;
-    if (target_flow_g_s <= 0.0f) return 0.0f;
-    const float maximum = coffee_pump_flow_model_max_flow(model);
-    if (!isfinite(maximum) || maximum <= 0.0f) return NAN;
-    const float pressure_bar = fmaxf(pressure_mbar, 0.0f) / 1000.0f;
-    const float pressure_factor =
-        expf(-pressure_coefficient_per_bar * pressure_bar);
-    const float achievable_maximum = maximum * pressure_factor;
-    if (achievable_maximum <= 0.0f) return 100.0f;
-    const float normalized_target = target_flow_g_s / achievable_maximum;
-    if (normalized_target >= 1.0f) return 100.0f;
-    const float required_free_flow = maximum *
-        powf(fmaxf(0.0f, normalized_target), 1.0f / drive_exponent);
-    return coffee_pump_flow_model_inverse_flow(model, required_free_flow);
-}
-
-static inline int32_t coffee_pump_flow_model_estimated_opv_mbar(
-    const coffee_pump_flow_model_t *model) {
-    if (model == nullptr || !model->pressure_valid) return 0;
-    uint16_t highest = 0U;
-    for (uint8_t index = 0; index < COFFEE_PUMP_FLOW_CALIBRATION_POINTS;
-         ++index) {
-        if (model->pressure_mbar[index] > highest)
-            highest = model->pressure_mbar[index];
-    }
-    if (highest == 0U) return 0;
-    return static_cast<int32_t>(highest);
-}
-
-static inline int32_t coffee_pump_flow_model_effective_pressure_limit_mbar(
-    const coffee_pump_flow_model_t *model, uint16_t configured_max_mbar) {
-    const int32_t measured_ceiling =
-        coffee_pump_flow_model_estimated_opv_mbar(model);
-    if (measured_ceiling <= 0) return configured_max_mbar;
-    int32_t effective_ceiling = measured_ceiling;
-    uint8_t top_points = 0U;
-    for (uint8_t index = 0; index < COFFEE_PUMP_FLOW_CALIBRATION_POINTS;
-         ++index) {
-        if (model->pressure_mbar[index] + 100U >=
-                static_cast<uint16_t>(measured_ceiling)) ++top_points;
-        else top_points = 0U;
-    }
-    if (top_points >= 2U)
-        effective_ceiling -= COFFEE_PUMP_FLOW_OPV_BACKOFF_MBAR;
-    if (effective_ceiling > configured_max_mbar)
-        effective_ceiling = configured_max_mbar;
-    return effective_ceiling > 0 ? effective_ceiling : 1;
+    float pressure_coefficient_per_bar);
+int32_t coffee_pump_flow_model_estimated_opv_mbar(
+    const coffee_pump_flow_model_t *model);
+int32_t coffee_pump_flow_model_effective_pressure_limit_mbar(
+    const coffee_pump_flow_model_t *model, uint16_t configured_max_mbar);
 }
 
 static inline void coffee_pump_flow_learning_state_default(

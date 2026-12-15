@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from tools.rust_host import rust_link_args
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -71,7 +72,7 @@ int main(void) {
                 compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror",
                 "-I", str(ROOT / "firmware" / "native_transport"),
                 str(ROOT / "tools" / "native_transport" /
-                    "test_pump_strength.cpp"), "-o", str(binary),
+                    "test_pump_strength.cpp"), *rust_link_args(), "-o", str(binary),
             ], cwd=ROOT, text=True, capture_output=True, timeout=120)
             self.assertEqual(compile_result.returncode, 0,
                              compile_result.stdout + compile_result.stderr)

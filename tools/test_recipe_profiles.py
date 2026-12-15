@@ -6,6 +6,7 @@ import struct
 import subprocess
 import tempfile
 import unittest
+from tools.rust_host import rust_link_args
 
 from firmware.recipe_profiles import (PROGRAM_V1_SIZE, PROGRAM_VERSION,
                                       compile_definition, prepare_profile,
@@ -104,7 +105,7 @@ class RecipeProfilesTests(unittest.TestCase):
             binary = Path(directory) / "native-profile"
             built = subprocess.run([cc, "-std=c++11", "-Wall", "-Wextra", "-Werror",
                 "-I", str(NATIVE), str(ROOT / "tools/native_transport/test_recipe_profiles.cpp"),
-                str(NATIVE / "brew_pump_decision.cpp"), "-lm", "-o", str(binary)],
+                str(NATIVE / "brew_pump_decision.cpp"), *rust_link_args(), "-o", str(binary)],
                 capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stderr)
             outcome = subprocess.run([str(binary), *programs],

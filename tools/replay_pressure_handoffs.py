@@ -14,6 +14,7 @@ from urllib.parse import urlencode
 
 from firmware.coffee_control_flow_settings import normalize_target_flow_settings
 from tools.seed_pump_flow_model import rows
+from tools.rust_host import rust_link_args
 from tools.workspace_connection import (WorkspaceConnection, WorkspaceConnectionError,
                                         load_private_token)
 
@@ -153,14 +154,20 @@ def replay(data, ref):
             source = tmp
             archive = tmp / "source.tar"
             with archive.open("wb") as stream:
-                subprocess.run(["git", "archive", revision, "firmware"], cwd=ROOT,
+                # Old controller revisions predate the Rust crate. When a
+                # manifest exists, compile the library at the replay revision.
+                manifests = subprocess.check_output(
+                    ["git", "ls-tree", "--name-only", revision, "Cargo.toml", "Cargo.lock"],
+                    cwd=ROOT, text=True).splitlines()
+                subprocess.run(["git", "archive", revision, "firmware", *manifests], cwd=ROOT,
                                stdout=stream, check=True)
             subprocess.run(["tar", "-xf", str(archive), "-C", str(source)], check=True)
         native = source / "firmware/native_transport"
+        link = rust_link_args(source) if (source / "Cargo.toml").exists() else []
         runner = tmp / "replay"
         subprocess.run(["c++", "-std=c++11", "-Wall", "-Wextra", "-Werror", "-I", str(native),
                         str(ROOT / "tools/native_transport/replay_pressure_handoff.cpp"),
-                        str(native / "brew_pump_decision.cpp"), "-o", str(runner)], check=True)
+                        str(native / "brew_pump_decision.cpp"), *link, "-o", str(runner)], check=True)
         plan = tmp / "recipe.bin"
         for shot in data["shots"]:
             if shot["shot_runtime_id"] != data["capture_runtime_id"]:
