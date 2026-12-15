@@ -71,6 +71,47 @@ def compare_calendar(work, flags, archive):
     subprocess.run([binary], check=True)
 
 
+def compare_admission(work, base, archive):
+    import sqlite3
+    from tools.stage_sqlite import stage
+
+    sqlite = stage(Path(tempfile.gettempdir()) / "coffee-sqlite-3.54.1")
+    engine = work / "engine.o"
+    subprocess.run(["cc", "-std=c99", "-D_POSIX_C_SOURCE=200809L", "-I", sqlite,
+                    "-c", ROOT / "firmware/native_transport/coffee_sqlite3.c",
+                    "-o", engine], check=True)
+
+    def replay_sql(directory, name, libraries):
+        native = directory / "firmware/native_transport"
+        database = work / f"{name}.db"
+        binary = work / name
+        subprocess.run(["c++", "-std=c++11", "-O2", "-D_POSIX_C_SOURCE=200809L",
+                        "-D_DARWIN_C_SOURCE=1", "-I", sqlite, "-I", native,
+                        ROOT / "tools/native_transport/compare_admission.cpp",
+                        native / "shot_store.cpp", native / "coffee_sqlite_vfs.cpp",
+                        engine, *libraries, "-lm", "-o", binary], check=True)
+        replies = subprocess.check_output([binary, database]).splitlines()
+        connection = sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)
+        try:
+            rows = {name: connection.execute(f'SELECT * FROM "{name}" ORDER BY rowid').fetchall()
+                    for name, in connection.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'shot%'")}
+        finally:
+            connection.close()
+        return replies, rows
+
+    expected, tables = replay_sql(base, "admit-old", [])
+    actual, history = replay_sql(ROOT, "admit-new", [archive])
+    if not expected or actual != expected:
+        first = next((i for i, pair in enumerate(zip(expected, actual))
+                      if pair[0] != pair[1]), min(len(expected), len(actual)))
+        raise RuntimeError(f"admission receipt {first}: {expected[first:first+1]} vs {actual[first:first+1]}")
+    if not tables.get("shots") or not tables.get("shot_samples") or tables != history:
+        changed = [key for key, rows in tables.items() if history.get(key) != rows]
+        raise RuntimeError(f"unexpected durable shot histories, changed tables {changed}")
+    print(f"PASS admission: {len(expected)} event and loss receipts, {len(tables['shots'])} durable shots, {sum(map(len, tables.values()))} SQLite rows")
+
+
 def compare_recording(work, flags, archive):
     baseline = work / "recorder"
     baseline.mkdir()
@@ -171,17 +212,20 @@ done:
                    input=b"".join(str(len(s)).encode() + b":" + s for s in cases))
 
 
-def compare_brew_turns(work):
-    """Trace the old and new task at the same point after every turn."""
-    from tools.test_brew_native import build_runtime_witness
-
+def reference_tree(work):
     base = work / "reference"
     base.mkdir()
     with subprocess.Popen(["git", "archive", UPSTREAM, "firmware/native_transport",
                            "tools/native_transport"], cwd=ROOT, stdout=subprocess.PIPE) as archive:
         subprocess.run(["tar", "-xf", "-", "-C", base], stdin=archive.stdout, check=True)
         if archive.wait():
-            raise RuntimeError("could not load upstream brew harness")
+            raise RuntimeError("could not load upstream native sources")
+    return base
+
+
+def compare_brew_turns(base):
+    """Trace the old and new task at the same point after every turn."""
+    from tools.test_brew_native import build_runtime_witness
 
     tests = ROOT / "tools/native_transport"
     header = tests / "trace_brew.h"
@@ -263,7 +307,9 @@ def run():
                         ROOT / "firmware/native_transport/usb_ota_poc.c", work / "usb_ota_poc.o",
                         archive, "-lm", "-o", binary], check=True)
         subprocess.run([binary], check=True)
-        compare_brew_turns(work)
+        base = reference_tree(work)
+        compare_brew_turns(base)
+        compare_admission(work, base, archive)
         compare_calendar(work, flags, archive)
         compare_display(work, flags, archive)
         compare_recording(work, flags, archive)
