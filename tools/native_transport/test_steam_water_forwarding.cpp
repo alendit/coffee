@@ -62,7 +62,7 @@ static void add_abandoned_bytes(size_t) { assert(false); }
 static void mark_worker_fault(int) { assert(false); }
 static bool send_boundary_injection(unsigned, uint32_t) { return true; }
 static coffee_forward_result_t forward_control_frame(
-    coffee_control_event_t *event, coffee_capture_record_t *, size_t *enqueued) {
+    coffee_control_event_t *event, size_t *enqueued) {
     assert(!s_mutex);
     if (s_delay_tx) { s_now+=600000; s_delay_tx=false; }
     // Production lock_target_port repeats authorization immediately before TX.

@@ -36,6 +36,59 @@ pub struct Record {
     control_owner_ids: [u32; 8],
 }
 
+/// Fill the worker's single, zeroed record. A modified frame records both
+/// directions of the transformation. An injection has no received bytes.
+#[unsafe(no_mangle)]
+pub extern "C" fn coffee_capture_from_control(
+    record: &mut Record,
+    event: &crate::control::Event,
+) -> bool {
+    let (length, bytes) = if event.injection {
+        (event.output_length, &event.output)
+    } else {
+        (event.length, &event.original)
+    };
+    let Some(original) = bytes.get(..length as usize) else {
+        return false;
+    };
+    let Some(output) = event.output.get(..event.output_length as usize) else {
+        return false;
+    };
+    let Some(owners) = event
+        .service_owner_ids
+        .get(..event.service_owner_count as usize)
+    else {
+        return false;
+    };
+    record.direction = event.direction;
+    record.origin = if event.injection { 1 } else { 2 };
+    record.record_type = if event.injection { 2 } else { 1 };
+    record.length = length.into();
+    record.rx_read_us = if event.injection { 0 } else { event.rx_us };
+    record.frame_ready_us = event.frame_ready_us;
+    record.rule_processed_us = event.rule_processed_us;
+    record.tx_lock_wait_us = event.tx_lock_wait_us;
+    record.timing_flags = event.timing_flags;
+    record.control_action = event.action;
+    record.output_length = event.output_length;
+    record.frame_id = event.frame_id;
+    record.control_generation = event.generation;
+    record.control_rule_id = event.rule_id;
+    record.control_request_id = event.request_id;
+    record.control_owner_count = event.service_owner_count;
+    record.control_session_id = event.session_id;
+    for (dst, src) in record.bytes.iter_mut().zip(original) {
+        *dst = *src;
+    }
+    for (dst, src) in record.output_bytes.iter_mut().zip(output) {
+        *dst = *src;
+    }
+    for (dst, src) in record.control_owner_ids.iter_mut().zip(owners) {
+        *dst = *src;
+    }
+    true
+}
+
 #[repr(C)]
 pub struct CaptureRing {
     records: [Record; CAPACITY as usize],

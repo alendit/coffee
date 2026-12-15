@@ -347,8 +347,7 @@ typedef struct {
     size_t length;
     bool stopped_before_write;
     bool control_owned_rejection;
-    bool record_created;
-    coffee_capture_record_t record;
+    uint64_t tx_fifo_enqueued_us;
     bool has_control_event;
     // Borrowed from the caller through synchronous coffee_forward_serialized_chunk only.
     coffee_control_event_t *control_event;

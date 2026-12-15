@@ -42,13 +42,28 @@ static void uart_capture_settings_load(void) {
     uart_capture_settings_loaded = true;
 }
 
-static coffee_capture_record_t record_capture(
+static void publish_capture(coffee_capture_record_t *record) {
+    capture_lock();
+    coffee_uart.capture_sequence++;
+    record->sequence = coffee_uart.capture_sequence;
+    coffee_capture_ring_t *storage_records = coffee_uart.storage_records;
+    if (uart_capture_enabled && storage_records != NULL &&
+        coffee_capture_ring_push(storage_records, record) &&
+        storage_records->count > coffee_uart.storage_queue_high_water) {
+        coffee_uart.storage_queue_high_water = storage_records->count;
+    }
+    capture_unlock();
+    coffee_data_plane_capture(record);
+}
+
+static void record_capture(
     unsigned direction, coffee_capture_origin_t origin, const uint8_t *bytes,
     size_t length, size_t tx_enqueued, uint64_t rx_read_us,
     uint64_t tx_enqueued_us, uint64_t tx_lock_wait_us,
     bool tx_lock_wait_measured, bool tx_enqueue_measured,
     coffee_capture_flags_t flags) {
     coffee_capture_record_t record = {0};
+    if (length > sizeof(record.bytes) || tx_enqueued > length) return;
     record.direction = (uint8_t)direction;
     record.origin = (uint8_t)origin;
     record.flags = (uint8_t)flags;
@@ -66,65 +81,18 @@ static coffee_capture_record_t record_capture(
     }
     memcpy(record.bytes, bytes, length);
 
-    capture_lock();
-    coffee_uart.capture_sequence++;
-    record.sequence = coffee_uart.capture_sequence;
-    coffee_capture_ring_t *storage_records = coffee_uart.storage_records;
-    if (uart_capture_enabled && storage_records != NULL &&
-        coffee_capture_ring_push(storage_records, &record) &&
-        storage_records->count > coffee_uart.storage_queue_high_water) {
-        coffee_uart.storage_queue_high_water = storage_records->count;
-    }
-    capture_unlock();
-    coffee_data_plane_capture(&record);
-    return record;
+    publish_capture(&record);
 }
 
-static coffee_capture_record_t record_control_capture(
+static void record_control_capture(
     const coffee_control_event_t *event, size_t tx_enqueued,
     uint64_t tx_enqueued_us, coffee_capture_flags_t flags) {
     coffee_capture_record_t record = {0};
-    record.direction = event->direction;
-    record.origin = event->injection ? COFFEE_ORIGIN_GENERATED :
-        COFFEE_ORIGIN_CONTROL;
+    if (tx_enqueued > event->output_length) return;
     record.flags = (uint8_t)flags;
-    record.length = event->injection ? event->output_length : event->length;
     record.tx_fifo_enqueued = (uint16_t)tx_enqueued;
-    record.rx_read_us = event->injection ? 0 : event->rx_us;
     record.tx_fifo_enqueued_us = tx_enqueued_us;
-    record.frame_ready_us = event->frame_ready_us;
-    record.rule_processed_us = event->rule_processed_us;
-    record.tx_lock_wait_us = event->tx_lock_wait_us;
-    record.timing_flags = event->timing_flags;
-    memcpy(record.bytes, event->injection ? event->output : event->original,
-           record.length);
-    record.record_type = event->injection ? 2 : 1;
-    record.control_action = event->action;
-    record.output_length = event->output_length;
-    if (event->output_length != 0) {
-        memcpy(record.output_bytes, event->output, event->output_length);
-    }
-    record.frame_id = event->frame_id;
-    record.control_generation = event->generation;
-    record.control_rule_id = event->rule_id;
-    record.control_request_id = event->request_id;
-    record.control_owner_count = event->service_owner_count;
-    memcpy(record.control_owner_ids, event->service_owner_ids,
-           event->service_owner_count * sizeof(record.control_owner_ids[0]));
-    memcpy(record.control_session_id, event->session_id,
-           sizeof(record.control_session_id));
-    capture_lock();
-    coffee_uart.capture_sequence++;
-    record.sequence = coffee_uart.capture_sequence;
-    coffee_capture_ring_t *storage_records = coffee_uart.storage_records;
-    if (uart_capture_enabled && storage_records != NULL &&
-        coffee_capture_ring_push(storage_records, &record) &&
-        storage_records->count > coffee_uart.storage_queue_high_water) {
-        coffee_uart.storage_queue_high_water = storage_records->count;
-    }
-    capture_unlock();
-    coffee_data_plane_capture(&record);
-    return record;
+    if (coffee_capture_from_control(&record, event)) publish_capture(&record);
 }
 
 bool coffee_uart_storage_pop(coffee_capture_record_t *record) {

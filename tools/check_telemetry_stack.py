@@ -207,9 +207,11 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     check("UART TX reauthorization", tx + max(
         path("lock_target_port", authorize),
         path("lock_target_port", "steam_water_prepare_event", steam)), worker)
-    capture = max(path("finish_target_write", record, "coffee_capture_ring_push")
+    capture = max(path("finish_target_write", record, "publish_capture", "coffee_capture_ring_push")
                   for record in ("record_capture", "record_control_capture"))
     check("UART forwarding through capture push", tx + capture, worker)
+    check("UART control frame capture", tx + path(
+        "finish_target_write", "record_control_capture", "coffee_capture_from_control"), worker)
     print(f"Required external bound for each complete TX callback: <= {worker - tx} B")
 
     lifecycle = max(path("native_supervisor", "coffee_lifecycle_start_with_snapshot"),

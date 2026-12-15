@@ -83,8 +83,19 @@ static void record_both(void) {
     assert(last_telemetry.length == 2 && last_telemetry.bytes[1] == 0x42);
     coffee_control_event_t event = {0};
     event.direction = 1; event.length = 2; event.original[1] = 0x77;
+    event.output_length = 2; event.output[1] = 0x55;
+    event.service_owner_count = 1; event.service_owner_ids[0] = 81;
+    event.frame_id = 74; event.rx_us = 100;
     (void)record_control_capture(&event, 2, 200, COFFEE_CAPTURE_COMPLETE);
     assert(last_telemetry.length == 2 && last_telemetry.bytes[1] == 0x77);
+    assert(last_telemetry.tx_fifo_enqueued == 2 && last_telemetry.tx_fifo_enqueued_us == 200);
+    assert(last_telemetry.frame_id == 74 && last_telemetry.rx_read_us == 100);
+    assert(last_telemetry.control_owner_count == 1 && last_telemetry.control_owner_ids[0] == 81);
+    assert(last_telemetry.output_bytes[1] == 0x55 && last_telemetry.record_type == 1);
+    event.service_owner_count = 9;
+    unsigned before = telemetry_records;
+    record_control_capture(&event, 2, 201, COFFEE_CAPTURE_COMPLETE);
+    assert(telemetry_records == before);
 }
 
 int main(void) {
@@ -131,6 +142,14 @@ int main(void) {
         coffee_uart_uart_capture_settings(1, &invalid);
         assert(!"non-boolean must be rejected");
     }
+    coffee_control_event_t injection = {0};
+    injection.injection = true; injection.rx_us = 1;
+    injection.output_length = 3; injection.output[2] = 0x89;
+    record_control_capture(&injection, 1, 202, COFFEE_CAPTURE_TX_STALLED);
+    assert(telemetry_records == 9 && last_telemetry.record_type == 2);
+    assert(last_telemetry.origin == COFFEE_ORIGIN_GENERATED && last_telemetry.rx_read_us == 0);
+    assert(last_telemetry.length == 3 && last_telemetry.bytes[2] == 0x89);
+    assert(last_telemetry.tx_fifo_enqueued == 1 && last_telemetry.flags == COFFEE_CAPTURE_TX_STALLED);
     free(coffee_uart.storage_records);
     puts("PASS capture: default off, persistent toggle, failed save, queue discard, telemetry in both modes; no NVS/allocation under capture lock");
 }

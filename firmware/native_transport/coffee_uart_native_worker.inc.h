@@ -173,17 +173,17 @@ static void finish_target_write(void *context,
     if (tx->has_control_event) {
         tx->control_event->tx_fifo_enqueued_us = tx_enqueued_us;
         tx->control_event->timing_flags |= COFFEE_TIMING_TX_ENQUEUE;
-        tx->record = record_control_capture(tx->control_event, enqueued,
+        record_control_capture(tx->control_event, enqueued,
             tx_enqueued_us, capture_flag_for_result(result));
     } else {
-        tx->record = record_capture(tx->direction, tx->origin, tx->bytes,
+        record_capture(tx->direction, tx->origin, tx->bytes,
                                     tx->length, enqueued, tx->rx_read_us,
                                     tx_enqueued_us,
                                     tx->tx_lock_wait_us,
                                     tx->tx_lock_wait_measured, true,
                                     capture_flag_for_result(result));
     }
-    tx->record_created = true;
+    tx->tx_fifo_enqueued_us = tx_enqueued_us;
 }
 
 static coffee_forward_result_t forward_target_chunk(
@@ -225,12 +225,12 @@ static coffee_forward_result_t forward_target_chunk(
             } else {
                 add_generated_counters(direction, (uint32_t)length, 0);
             }
-            tx.record = record_capture(
+            tx.tx_fifo_enqueued_us = (uint64_t)esp_timer_get_time();
+            record_capture(
                 direction, origin, bytes, length, 0, rx_read_us,
-                (uint64_t)esp_timer_get_time(), tx.tx_lock_wait_us,
+                tx.tx_fifo_enqueued_us, tx.tx_lock_wait_us,
                 tx.tx_lock_wait_measured, false,
                 COFFEE_CAPTURE_TX_STALLED);
-            tx.record_created = true;
         }
     }
     if (!tx.rx_to_tx_accounted) {
@@ -238,8 +238,7 @@ static coffee_forward_result_t forward_target_chunk(
         tx.rx_to_tx_accounted = rx_read_us != 0;
     }
     if (tx_fifo_enqueued_us_out != NULL) {
-        *tx_fifo_enqueued_us_out = tx.record_created ?
-            tx.record.tx_fifo_enqueued_us : 0;
+        *tx_fifo_enqueued_us_out = tx.tx_fifo_enqueued_us;
     }
     if (enqueued_out != NULL) {
         *enqueued_out = enqueued;
@@ -276,8 +275,7 @@ static void steam_water_prepare_event(const coffee_control_event_t *event) {
 }
 
 static coffee_forward_result_t forward_control_frame(
-    coffee_control_event_t *event, coffee_capture_record_t *record_out,
-    size_t *enqueued_out) {
+    coffee_control_event_t *event, size_t *enqueued_out) {
     unsigned direction = event->direction;
     unsigned target_port = direction == COFFEE_DIR_LCC_TO_GICAR ? 1 : 0;
     coffee_tx_context_t tx = {
@@ -313,15 +311,13 @@ static coffee_forward_result_t forward_control_frame(
         tx.rx_to_tx_accounted = tx.rx_read_us != 0;
         event->tx_lock_wait_us = tx.tx_lock_wait_us;
         event->timing_flags |= COFFEE_TIMING_TX_LOCK_WAIT;
-        tx.record = record_control_capture(event, 0,
+        record_control_capture(event, 0,
             (uint64_t)esp_timer_get_time(), COFFEE_CAPTURE_TX_STALLED);
-        tx.record_created = true;
     }
     if (!tx.rx_to_tx_accounted) {
         add_rx_to_tx_incomplete(direction, tx.rx_read_us);
         tx.rx_to_tx_accounted = tx.rx_read_us != 0;
     }
-    if (record_out != NULL && tx.record_created) *record_out = tx.record;
     if (enqueued_out != NULL) *enqueued_out = enqueued;
     return result;
 }
@@ -393,7 +389,7 @@ static bool forward_control_service_event(coffee_control_event_t *event) {
     }
     size_t enqueued = 0;
     const coffee_forward_result_t result = forward_control_frame(
-        event, NULL, &enqueued);
+        event, &enqueued);
     event->tx_succeeded = result == COFFEE_FORWARD_COMPLETE;
     complete_control_event(event);
     control_sync_owned_mask();
@@ -432,7 +428,7 @@ static bool send_boundary_injection(unsigned direction,
     }
     size_t enqueued = 0;
     coffee_forward_result_t result = forward_control_frame(
-        &injection, NULL, &enqueued);
+        &injection, &enqueued);
     if (xSemaphoreTake(coffee_uart.control_lock, portMAX_DELAY) == pdTRUE) {
         coffee_control_finish_injection(&COFFEE_CONTROL_CORE,
             (coffee_direction_t)direction, injection.request_id, enqueued,
@@ -502,7 +498,7 @@ static bool forward_control_input(unsigned direction, const uint8_t *bytes,
                     } else {
                         size_t enqueued = 0;
                         coffee_forward_result_t result = forward_control_frame(
-                            &event, NULL, &enqueued);
+                            &event, &enqueued);
                         event.tx_succeeded =
                             result == COFFEE_FORWARD_COMPLETE;
                         if (result != COFFEE_FORWARD_COMPLETE) {

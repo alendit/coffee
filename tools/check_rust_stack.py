@@ -187,7 +187,7 @@ ROOTS = RECOVERY_ROOTS | {
     "coffee_control_startup_prime_preempt", "coffee_control_startup_prime_release",
     "coffee_control_startup_prime_start", "coffee_control_steam_water_mode_update",
     "coffee_control_take_injection", "coffee_control_validate_descriptor",
-    "coffee_capture_record_jsonl", "coffee_capture_ring_pop", "coffee_capture_ring_push",
+    "coffee_capture_from_control", "coffee_capture_record_jsonl", "coffee_capture_ring_pop", "coffee_capture_ring_push",
     "coffee_forward_serialized_chunk",
     "coffee_generated_admission_dequeued", "coffee_generated_admission_reserve",
     "coffee_generated_admission_submission_complete", "coffee_lifecycle_fault",

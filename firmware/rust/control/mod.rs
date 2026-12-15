@@ -1,6 +1,7 @@
 //! Two-port control owner. Decode plans into caller storage, pin the selected
 //! bank per candidate, and authorize output again under the transport lock.
 mod layout;
+pub(crate) use layout::Event;
 use layout::*;
 mod ledger;
 #[cfg(not(target_arch = "xtensa"))]
