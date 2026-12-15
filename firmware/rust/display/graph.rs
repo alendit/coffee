@@ -15,7 +15,7 @@ fn ceil_positive(n: f64) -> f64 {
 impl Observation {
     pub(super) fn span(&self, elapsed: u32) -> u32 {
         let target = if self.recipe_time.is_finite() && self.recipe_time > 0.0 {
-            self.recipe_time.min(600.0)
+            self.recipe_time.clamp(0.0, 600.0)
         } else {
             30.0
         };
@@ -29,9 +29,10 @@ impl Observation {
         } else {
             0.0
         };
-        let required = 40.0_f64
-            .max(target + origin + 10.0)
-            .max(f64::from(elapsed) / 1000.0 - offset);
+        let planned = target + origin + 10.0;
+        let actual = f64::from(elapsed) / 1000.0 - offset;
+        let required = if planned > actual { planned } else { actual };
+        let required = if required > 40.0 { required } else { 40.0 };
         (ceil_positive((ceil_positive(required / 5.0) * 5.0 + offset) / 5.0) * 5000.0) as u32
     }
 }
