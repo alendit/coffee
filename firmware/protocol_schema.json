@@ -10,7 +10,7 @@
       "checksum_end": 3,
       "checksum_offset": 4,
       "checksum_mask": "0x7f",
-      "hold_us": 5000,
+      "hold_us": 10000,
       "editable_mask": ["0x00", "0x7f", "0x7f", "0x7f", "0x00"],
       "valid_mask": ["0xff", "0x7f", "0x7f", "0x7f", "0x7f"],
       "evidence": "confirmed",

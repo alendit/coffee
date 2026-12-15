@@ -792,6 +792,17 @@ static int test_native_brew_path_and_heater_compose(void) {
     CHECK(log.count == 1 && (log.events[0].output[2] & 0x38U) == 0x38U);
     CHECK(feed_lcc_at(&core, frame, 1300000U, &log) == 0);
     CHECK(log.count == 1 && (log.events[0].output[2] & 0x38U) == 0x30U);
+    /* A delayed checksum used to pass the idle path through at 5 ms
+     * even with a live brew owner. Complete just inside the 10 ms window. */
+    log.count = 0;
+    log.clock_us = 1400000U;
+    CHECK(!feed_part(&core, COFFEE_DIR_LCC_TO_GICAR, frame, 0, 4, &log));
+    CHECK(log.count == 0);
+    log.clock_us = 1409999U;
+    CHECK(!feed_one(&core, COFFEE_DIR_LCC_TO_GICAR, frame[4], &log));
+    CHECK(log.count == 1);
+    CHECK(coffee_control_authorize_event(&core, &log.events[0], log.clock_us));
+    CHECK((log.events[0].output[2] & 0x30U) == 0x30U);
     return 0;
 }
 
@@ -1294,25 +1305,25 @@ static int test_hold_lease_and_authorization_expiry(void) {
     plan.rules[0][0].direction = COFFEE_DIR_LCC_TO_GICAR;
     plan.rules[0][0].action = COFFEE_CONTROL_ACTION_DROP;
     plan.rule_count[0] = 1;
-    CHECK(!open_with_plan(&core, &plan, 10));
+    CHECK(!open_with_plan(&core, &plan, 20));
     uint8_t frame[5];
     make_frame(&descriptor, frame, 7);
     event_log_t log = {.clock_us = 1100};
     CHECK(!feed_part(&core, COFFEE_DIR_LCC_TO_GICAR, frame, 0, 3, &log));
     coffee_control_event_t event = {0};
     CHECK(coffee_control_service_direction(&core, COFFEE_DIR_LCC_TO_GICAR,
-        log.clock_us + 5000, &event));
+        1100U + 10000U, &event));
     CHECK(event.length == 3 && event.output_length == 3 &&
           memcmp(event.original, frame, 3) == 0);
     CHECK(core.framers[0].hold_expired == 1);
 
-    log.clock_us += 5100;
+    log.clock_us = 11200U;
     CHECK(!feed_part(&core, COFFEE_DIR_LCC_TO_GICAR, frame, 0, 5, &log));
     CHECK(log.count == 1 && log.events[0].dropped);
-    CHECK(!coffee_control_authorize_event(&core, &log.events[0], 12000));
+    CHECK(!coffee_control_authorize_event(&core, &log.events[0], 22000));
     CHECK(!log.events[0].dropped && log.events[0].output_length == 5);
     CHECK(memcmp(log.events[0].output, frame, 5) == 0);
-    CHECK(coffee_control_renew(&core, "session-a", 12000, 1000, NULL) ==
+    CHECK(coffee_control_renew(&core, "session-a", 22000, 1000, NULL) ==
           COFFEE_CONTROL_ERR_EXPIRED);
     return 0;
 }

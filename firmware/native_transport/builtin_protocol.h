@@ -82,7 +82,7 @@ static const uint8_t coffee_builtin_valid_masks[COFFEE_BUILTIN_FRAME_COUNT][COFF
 };
 
 static const coffee_builtin_frame_descriptor_t coffee_builtin_frames[COFFEE_BUILTIN_FRAME_COUNT] = {
-    { "lcc_command", COFFEE_PROTOCOL_DIRECTION_LCC_TO_GICAR, 5U, 0x80U, 0U, 3U, 4U, 0x7fU, 5000U, coffee_builtin_editable_masks[0], coffee_builtin_valid_masks[0] },
+    { "lcc_command", COFFEE_PROTOCOL_DIRECTION_LCC_TO_GICAR, 5U, 0x80U, 0U, 3U, 4U, 0x7fU, 10000U, coffee_builtin_editable_masks[0], coffee_builtin_valid_masks[0] },
     { "gicar_reply", COFFEE_PROTOCOL_DIRECTION_GICAR_TO_LCC, 18U, 0x81U, 0U, 16U, 17U, 0x7fU, 25000U, coffee_builtin_editable_masks[1], coffee_builtin_valid_masks[1] },
 };
 
