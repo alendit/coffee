@@ -4,28 +4,38 @@ Resolve every application dispatch. Keep SDK calls whose implementations
 are outside this proof explicit in the receipt, with their maximum admissible
 depth including any nested calls or re-entry. Never count them as proven leaves.
 """
+from pathlib import Path
 import re
 
 if __package__:
     from . import check_platform_stack as native, check_rust_stack as xt
-    from . import check_telemetry_stack as tasks
+    from . import check_telemetry_stack as tasks, check_recovery_drivers as drivers
 else:
     import check_platform_stack as native
     import check_rust_stack as xt
-    import check_telemetry_stack as tasks
+    import check_telemetry_stack as tasks, check_recovery_drivers as drivers
 
 
 MAIN_BYTES = 8704  # CONFIG_ESP_MAIN_TASK_STACK_SIZE + pinned IDF extra
 RESERVE = 2048  # retain the recovery diagnostic threshold
 DRIVER_ALLOWANCE = 3072
 SDK = set("""
-mbedtls_sha256_update mbedtls_sha256_finish esp_log
 nvs_commit nvs_set_blob nvs_set_i32 nvs_set_u32 nvs_get_blob nvs_close nvs_set_u64
 fclose fopen fread fgetc fsync fflush fwrite mkdir stat
-esp_vfs_fat_sdspi_mount spi_bus_initialize esp_restart nvs_flash_init nvs_open
+esp_vfs_fat_sdspi_mount esp_restart nvs_flash_init nvs_open
 esp_flash_read esp_flash_read_encrypted esp_flash_write esp_flash_write_encrypted
 esp_flash_erase_region
 """.split())
+
+
+def check_log_formats(image):
+    # IDF 5.5.5 LOG_V1 uses literal, timestamped lines. Its ROM formatter
+    # supports the integer and string subset below. An unrecognized length
+    # modifier could desynchronize the remaining arguments.
+    lines = re.findall(rb"[IWE] \(%lu\) %s: [^\x00]+", image)
+    if not lines or any(b"%" in re.sub(rb"%(?:%|[scp]|[0-9]*l?[duxX])", b"", line)
+                        for line in lines):
+        raise ValueError("unrecognized recovery log format")
 
 
 class RecoveryFrame(native.Frame):
@@ -36,6 +46,9 @@ class RecoveryFrame(native.Frame):
     USB_CALLS = {0x40048804: {0x40048c4b, 0x40048c69}, 0x40048bf4: {0x40048c56}}
 
     def check_arguments(self, targets, facts, pc):
+        if (targets & self.tables[drivers.SEARCH, -1]
+                and pc not in self.tables[drivers.SEARCH, -2]):
+            raise ValueError(f"unverified GDMA configuration at {pc:#x}")
         for target in targets & self.USB_CALLS.keys():
             if pc not in self.USB_CALLS[target]:
                 raise ValueError(f"unverified ROM output channel at {pc:#x}")
@@ -49,7 +62,12 @@ class RecoveryFrame(native.Frame):
         if self.name == "Cache_Op_Addr":
             # The seventh argument lives at the base of the caller's frame.
             return {48: frozenset([0x4004e514])}
-        return super().initial()
+        return drivers.dma_initial(self.name) or super().initial()
+
+    def return_value(self, targets):
+        if self.name == "spi_bus_initialize" and targets == self.tables["calloc", 0]:
+            return "heap_or_null"
+        return None
 
     def private_spill(self, slot, value):
         # ROM ETS formatter spills its putc callback separately from
@@ -101,6 +119,22 @@ class Recovery(native.Platform):
             for offset in range(0, length, 4):
                 self.tables[expected, offset] = {self._word(self.rom, expected + offset)}
 
+    def bind_log(self):
+        # The logger keeps the original installation for the entire boot.
+        # The IDF copy of ets_vprintf is separate from the ROM routine.
+        check_log_formats(Path(self.elf).read_bytes())
+        if {"esp_log_set_vprintf", "esp_rom_install_channel_putc"} & self.by_name.keys():
+            raise ValueError("mutable recovery log target")
+        for variable, expected in (("esp_log_vprint_func", self.by_name["esp_rom_vprintf"][0]),
+                                   ("_putc1", 0x400006b4),
+                                   ("_putc2", self.by_name["esp_rom_output_noop"][0])):
+            slot, length = self.by_name[variable]
+            if length != 4 or self._word(self.elf, slot) != expected:
+                raise ValueError(f"unrecognized log dispatch through {variable}")
+            self.tables[slot, 0] = {expected}
+        output = self.by_name["esp_rom_output_to_channels"][0]
+        self.inputs[self.by_name["ets_vprintf"][0]] = {"a2": frozenset([output])}
+
     def bind_tables(self):
         def location(prefix):
             candidates = [(a, size) for a, (size, name) in self.symbols.items()
@@ -143,9 +177,12 @@ class Recovery(native.Platform):
         self.required_dispatches = set(self.inputs)
         super().bind_tables()
         self.bind_rom()
-        # SPI also passes a field of an allocated bus object. Follow both
-        # the NULL error and the success path in this build.
-        self.inputs.pop(location("esp_cache_get_alignment")[0], None)
+        drivers.bind_dma(self, native.ble)
+        self.bind_log()
+        # SPI passes fields of an allocated bus object. Check every
+        # alignment call before excluding the NULL logging path.
+        self.tables["calloc", 0] = {location("heap_caps_calloc")[0]}
+        self.inputs[location("esp_cache_get_alignment")[0]] = {"a3": "nonnull"}
         # Mbed TLS stores the zeroizer target in a volatile pointer in flash.
         slot, size = location("memset_func")
         memset = self._word(self.elf, slot)

@@ -303,6 +303,8 @@ class Frame:
         for target in targets:
             for reg, expected in self.inputs.get(target, {}).items():
                 outgoing = reg if reg.startswith("stack_arg") else f"a{int(reg[1:]) + 8}"
+                if expected == "nonnull" and facts.get(outgoing) == "stack":
+                    continue
                 if facts.get(outgoing) != expected:
                     raise ValueError(f"unverified {outgoing} at {pc:#x} -> {target:#x}")
 
@@ -321,6 +323,9 @@ class Frame:
         return None
 
     def fixed_branch(self, pc):
+        return None
+
+    def return_value(self, targets):
         return None
 
     def load(self, bases, offset):

@@ -1,0 +1,64 @@
+"""Verify the recovery SPI and SHA DMA methods on the ESP32-S3."""
+import re
+
+# Abstract identities of initialized SDK objects. These cannot collide
+# with addresses or a null pointer in an Xtensa register.
+SEARCH, CHANNEL, HAL = -20, -21, -22
+
+
+def dma_initial(name):
+    if name == "do_allocate_gdma_channel":
+        return {"a2": frozenset([SEARCH])}
+    if name == "gdma_del_channel":
+        return {"a2": frozenset([CHANNEL])}
+    if name.startswith("gdma_hal_"):
+        return {"a2": frozenset([HAL])}
+    return {}
+
+
+def bind_dma(owner, rules):
+    if "gdma_new_axi_channel" in owner.by_name:
+        raise ValueError("unhandled AXI channel")
+    def address(name):
+        return owner.by_name[name][0]
+
+    new = "gdma_new_ahb_channel"
+    allocate = "do_allocate_gdma_channel"
+    acquire = "gdma_acquire_group_handle"
+    init = "gdma_ahb_hal_init"
+    config = owner._body(new)
+    entry = re.match(r"a11, .*\(([0-9a-f]+) ", config[2][1])
+    if not entry or not 0x3c000000 <= int(entry[1], 16) < 0x3e000000:
+        raise ValueError("unverified GDMA search configuration")
+    source = int(entry[1], 16)
+    if owner._word(owner.elf, source + 20) != address(init):
+        raise ValueError("unexpected AHB initializer")
+    labels = {source: "config", 0x400011f4: "memcpy", address(allocate): allocate}
+    rules._require(rules._instructions(owner, new, labels),
+                   "movi a12,24|l32r a11,config|or a10,a1,a1|l32r a8,memcpy|callx8 a8|"
+                   "or a12,a3,a3|mov a11,a2|mov a10,a1|call8 " + allocate, "DMA setup")
+    owner.tables[SEARCH, -1] = {address(allocate)}
+    owner.tables[SEARCH, -2] = {address(new) + 25}
+    owner.tables[SEARCH, 20] = {address(init)}
+    owner.inputs[address(acquire)] = {"a3": frozenset([address(init)])}
+
+    for direction, base in (("tx", "a11"), ("rx", "a4")):
+        method = address(f"gdma_del_{direction}_channel")
+        rules._require(rules._instructions(owner, allocate, {method: "delete"}),
+                       f"l32r a8,delete|s32i a8,{base},32|l32i a8,a1,28|s32i {base},a8,0",
+                       f"DMA {direction} release")
+        owner.tables.setdefault((CHANNEL, 32), set()).add(method)
+
+    # In gdma_ahb_hal_init each method is unconditionally installed
+    # after choosing the device register bank. Check offsets, not order.
+    entries = {address(n): n for n in owner.by_name if n.startswith("gdma_ahb_hal_")}
+    code = rules._instructions(owner, init, entries)
+    if code[6] != "s32i a8,a2,0" or code[-1] != "retw" or len(code) != 42:
+        raise ValueError("unrecognized DMA HAL initializer")
+    for load, store in zip(code[7:-3:2], code[8:-3:2]):
+        literal = re.fullmatch(r"l32r a8,(gdma_ahb_hal_\w+)", load)
+        write = re.fullmatch(r"s32i a8,a2,([0-9]+)", store)
+        if not literal or not write or (HAL, int(write[1])) in owner.tables:
+            raise ValueError("incorrect DMA HAL method")
+        owner.tables[HAL, int(write[1])] = {address(literal[1])}
+

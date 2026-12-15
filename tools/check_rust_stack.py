@@ -442,10 +442,14 @@ def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=
                 continue
             nonnull = None
             if platform and op in ("beqz", "beqz.n", "bnez", "bnez.n"):
-                if facts.get(dest) == "stack":
+                value = facts.get(dest)
+                if value in ("stack", "nonnull"):
                     nonnull = True
-                elif facts.get(dest) == frozenset({0}):
+                elif value == frozenset({0}):
                     nonnull = False
+                elif isinstance(value, frozenset) and value and all(
+                        0x40000000 <= v < 0x44000000 for v in value):
+                    nonnull = True
             if nonnull is None or op.startswith("bnez") == nonnull:
                 join(int(args[-1].split()[0], 16), facts)
             if op == "j" or nonnull is not None and op.startswith("bnez") == nonnull:
@@ -469,6 +473,8 @@ def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=
             # CALL8 rotates eight registers. The caller retains a0 through a7.
             for index in range(8, 16):
                 facts.pop(f"a{index}", None)
+            if platform and (result := platform.return_value(target)) is not None:
+                facts["a10"] = result
         elif op == "or" and args == ["a1", "a1", "a1"]:
             pass  # Three-byte alignment NOP in newlib.
         elif op in WRITES:
@@ -485,6 +491,11 @@ def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=
                     facts[dest] = "stack"
                 elif source is not None:
                     facts[dest] = source
+            elif (platform and op in ("addi", "addi.n") and source == "heap_or_null"
+                  and 0 < int(args[2], 0) <= 128):
+                # On this target neither NULL nor an IDF heap pointer can
+                # wrap to zero when adding a small positive field offset.
+                facts[dest] = "nonnull"
             elif op == "l8ui" and platform:
                 if value := platform.load_byte(source, int(args[2], 0)):
                     facts[dest] = value
