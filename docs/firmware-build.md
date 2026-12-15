@@ -72,12 +72,12 @@ worktree can reuse that toolchain without manually clearing a stale cache.
 Before stamping, the script runs host checks for the linked brew PID, the C flow
 settings admission boundary and SQLite shot storage.
 
-The build runs the compiled telemetry and storage stack gates before building
+The build runs the [Rust call graph](rust-stack.md), telemetry and storage stack gates before building
 recovery and packaging. It removes Xtensa property metadata only from a temporary
 analysis ELF and verifies that every allocated section and `.debug_frame` retain
 their addresses, flags, sizes and bytes. A failed gate stops the build; passing
 logs and the ELF hash receipt are copied into `artifact/stack-checks/`.
-To repeat these checks on an existing image without compiling or stamping:
+To repeat these checks on an existing image, source the pinned ESP-IDF export script first.
 
 ```sh
 python3 tools/check_firmware_stacks.py /path/to/micropython.elf \

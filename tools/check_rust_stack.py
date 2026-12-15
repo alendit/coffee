@@ -1,0 +1,212 @@
+"""Bound the linked Coffee Rust call graph on the ESP32-S3.
+
+Track possible code addresses in the windowed ABI, joining facts at branches
+and around loops until stable. No extrapolation from source-level frame sizes.
+An unknown instruction, stack adjustment, target, or cycle blocks the build.
+"""
+from collections import deque
+import hashlib
+import os
+from pathlib import Path
+import re
+import subprocess
+
+
+# The pinned IDF ROM image contains jump veneers and the leaf implementations.
+# The hash covers the veneers, auxiliary unaligned memcpy code and loop bodies.
+ROM_SHA256 = "c0ce0f338d1de1bdc6efbef1591779a2a42c1ab7d759d3c6ae8ae63a7dd34cfd"
+ROM_LEAVES = {
+    # veneer      implementation  entry bytes
+    0x400011E8: ("memset",   0x400570C8, 16),
+    0x400011F4: ("memcpy",   0x40056F44, 16),
+    0x40002274: ("__divsf3", 0x40056124, 16),
+    0x40002544: ("__udivdi3", 0x400568FC, 32),
+}
+PRESSURE = "coffee_pressure_acquisition_step"
+ROOTS = {
+    "coffee_pressure_acquisition_next_wakeup_us", "coffee_scale_live_disconnect",
+    "coffee_scale_live_invalidate", "coffee_scale_processor_new_generation",
+    "coffee_brew_pid_step", "coffee_brew_pid_reset", "coffee_brew_output_stop_calculate",
+    "coffee_pressure_acquisition_init", PRESSURE, "coffee_pressure_status_refresh",
+    "coffee_scale_handoff_init", "coffee_scale_handoff_push", "coffee_scale_handoff_take",
+    "coffee_scale_live_init", "coffee_scale_live_connect", "coffee_scale_live_publish",
+    "coffee_scale_live_snapshot", "coffee_scale_parse_advertisement",
+    "coffee_scale_processor_init", "coffee_scale_processor_process_one",
+    "coffee_scale_processor_snapshot", "coffee_scale_record_event_from_frame",
+}
+# All accepted instructions other than control flow, stores and ENTRY either
+# write their first operand or leave integer registers unchanged.
+WRITES = set("""
+add add.n add.s addi addi.n addx2 addx4 addx8 and extui float.s l16ui l16si
+l32i l32i.n l32r l8ui lsi max maxu min minu mov.n mov.s movi movi.n
+mul.s mull mulsh muluh neg ole.s olt.s or rfr sext slli srai srli sub sub.s
+trunc.s ufloat.s ule.s ult.s un.s wfr xor
+""".split())
+STORES = {"s8i", "s16i", "s32i", "s32i.n", "ssi"}
+BRANCHES = set("""
+beq beqi beqz beqz.n bf bge bgei bgeu bgeui bgez blt blti bltu bltui bltz
+bne bnei bnez bnez.n bt bbci bbsi
+""".split())
+INSTRUCTION = re.compile(r"^\s*([0-9a-f]+):\s+([0-9a-f]{4,6})\s+(\S+)\s*(.*)$")
+
+
+def decode(disassembly, start, size, frame):
+    code = {}
+    next_address = start
+    for line in disassembly.splitlines():
+        m = INSTRUCTION.match(line)
+        if not m:
+            continue
+        address, raw, op, args = m.groups()
+        pc = int(address, 16)
+        if pc != next_address or len(raw) not in (4, 6):
+            raise ValueError(f"discontinuous instructions at {pc:#x}")
+        next_address = pc + len(raw) // 2
+        code[pc] = (next_address, op, [arg.strip() for arg in args.split(",")])
+    if not code or next_address != start + size:
+        raise ValueError(f"missing instructions at {next_address:#x}")
+    _, op, args = code[start]
+    if (op != "entry" or args[0] != "a1" or int(args[1], 0) != frame
+            or frame < 16 or frame % 16):
+        raise ValueError(f"ENTRY and unwind frame disagree at {start:#x}")
+    return code
+
+
+def calls(disassembly, start, size, frame, name):
+    """Prove fixed SP and resolve every reachable call. Keep only must-facts."""
+    code = decode(disassembly, start, size, frame)
+    first = code[start][0]
+    pending = deque([first])
+    states = {first: {"a3": "io"} if name == PRESSURE else {}}
+    callees = set()
+    callbacks = set()
+
+    def join(pc, facts):
+        if pc not in code or pc == start:
+            raise ValueError(f"branch outside body or into ENTRY at {pc:#x}")
+        if pc in states:
+            previous = states[pc]
+            facts = {k: v for k, v in previous.items() if facts.get(k) == v}
+            if facts == previous:
+                return
+        states[pc] = facts.copy()
+        pending.append(pc)
+
+    while pending:
+        pc = pending.popleft()
+        facts = states[pc].copy()
+        following, op, args = code[pc]
+        dest = args[0]
+        if op in ("retw.n", "retw"):
+            continue
+        if op in BRANCHES or op == "j":
+            join(int(args[-1].split()[0], 16), facts)
+            if op == "j":
+                continue
+        elif op in ("call8", "callx8"):
+            target = int(dest.split()[0], 16) if op == "call8" else facts.get(dest)
+            if isinstance(target, int):
+                callees.add(target)
+            elif name == PRESSURE and target in ("read", "start"):
+                callbacks.add(target)
+            else:
+                raise ValueError(f"unresolved call at {pc:#x}")
+            # CALL8 rotates eight registers. The caller retains a0 through a7.
+            for index in range(8, 16):
+                facts.pop(f"a{index}", None)
+        elif op in WRITES:
+            if dest in ("a1", "a0"):
+                raise ValueError(f"unexpected SP or return register write at {pc:#x}")
+            source = facts.get(args[1])
+            facts.pop(dest, None)
+            if op == "l32r":
+                literal = re.search(r"\(([0-9a-f]+)(?: |\))", args[1])
+                if literal:
+                    facts[dest] = int(literal[1], 16)
+            elif op == "mov.n" and source is not None:
+                facts[dest] = source
+            elif op in ("l32i", "l32i.n"):
+                offset = int(args[2], 0)
+                if args[1] == "a1" and facts.get(offset) == "io":
+                    facts[dest] = "io"
+                elif source == "io" and offset in (4, 8):
+                    facts[dest] = "start" if offset == 4 else "read"
+        elif op in STORES:
+            if args[1] == "a1":
+                slot = int(args[2], 0) & ~3
+                facts.pop(slot, None)
+                if op in ("s32i", "s32i.n") and facts.get(dest) == "io":
+                    facts[slot] = "io"
+        elif op not in ("nop", "nop.n"):
+            raise ValueError(f"unsupported instruction {op} at {pc:#x}")
+        join(following, facts)
+    if name == PRESSURE and callbacks != {"start", "read"}:
+        raise ValueError("could not identify both pressure I/O callback sites")
+    return callees
+
+
+def peaks(graph, frames, leaves):
+    """Remove leaves iteratively. A remaining component has a cycle or unknown edge."""
+    depths = leaves.copy()
+    remaining = set(graph)
+    while remaining:
+        ready = {node for node in remaining if graph[node] <= depths.keys()}
+        if not ready:
+            raise ValueError("recursive or unresolved stack path: " +
+                             ", ".join(hex(pc) for pc in sorted(remaining)))
+        for node in ready:
+            depths[node] = frames[node] + max((depths[c] for c in graph[node]), default=0)
+        remaining -= ready
+    return depths
+
+
+def check(objdump, elf, symbols, frame_sets):
+    directory = os.environ.get("ESP_ROM_ELF_DIR")
+    if not directory:
+        raise ValueError("source the pinned ESP-IDF environment for ESP_ROM_ELF_DIR")
+    rom = Path(directory) / "esp32s3_rev0_rom.elf"
+    if hashlib.sha256(rom.read_bytes()).hexdigest() != ROM_SHA256:
+        raise ValueError("unrecognized ESP32-S3 ROM image")
+    print("Rust ROM SHA-256:", ROM_SHA256)
+    # During firmware builds also catch any newly linked FFI export. A
+    # standalone recheck on an archived ELF can use the recorded root set.
+    if archive := os.environ.get("COFFEE_RUST_ARCHIVE"):
+        nm = Path(objdump).with_name("xtensa-esp32s3-elf-nm")
+        defined = subprocess.check_output(
+            [nm, "-g", "--defined-only", archive], text=True)
+        exports = set(re.findall(r" T (coffee_\w+)$", defined, re.MULTILINE))
+        linked = exports.intersection(name for _, _, name in symbols)
+        if linked != ROOTS:
+            raise ValueError(f"Rust export coverage mismatch: {sorted(linked ^ ROOTS)}")
+    functions = {}
+    for address, size, name in symbols:
+        if name in ROOTS or name.startswith(("coffee::", "<coffee::")):
+            if address in functions:
+                raise ValueError("ambiguous Rust symbol at %#x" % address)
+            functions[address] = (size, name)
+    missing = ROOTS - {name for _, name in functions.values()}
+    if missing:
+        raise ValueError("missing Rust entry points: " + ", ".join(sorted(missing)))
+    frames, graph = {}, {}
+    for address, (size, name) in functions.items():
+        values = frame_sets.get(address, set())
+        if len(values) != 1:
+            raise ValueError(f"missing or ambiguous frame for {name}")
+        frames[address] = next(iter(values))
+        assembly = subprocess.check_output([
+            str(objdump), "-d", "--start-address=%#x" % address,
+            "--stop-address=%#x" % (address+size), str(elf)], text=True)
+        graph[address] = calls(assembly, address, size, frames[address], name)
+    depths = peaks(graph, frames, {a: item[2] for a, item in ROM_LEAVES.items()})
+    results = {}
+    for address, (_, name) in sorted(functions.items()):
+        targets = [functions[t][1] if t in functions else ROM_LEAVES[t][0]
+                   for t in sorted(graph[address])]
+        if name == PRESSURE:
+            targets.append("external I/O excluded")
+        print(f"Rust {name}: frame={frames[address]} peak={depths[address]} B",
+              ", ".join(targets))
+        if name in ROOTS:
+            results[name] = depths[address]
+    print(f"Verified {len(results)} Rust entry points, {len(graph)} linked functions")
+    return results

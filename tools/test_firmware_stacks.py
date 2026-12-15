@@ -62,6 +62,48 @@ class FirmwareStackTests(unittest.TestCase):
         self.assertFalse(receipt.exists())
         self.assertTrue((output / "check_telemetry_stack.log").read_text())
 
+    def test_stack_checker_rejects_recursion_indirection_and_stack_adjustment(self):
+        from tools.check_rust_stack import calls, peaks
+        from tools.check_storage_startup_stack import _parse_symbols
+        # Assemble actual windowed ABI instructions. These stand-alone ELFs
+        # are negative controls for the checker, never executable firmware.
+        for instruction, error in [
+                ("call8 main", "recursive"),
+                ("callx8 a2", "unresolved call"),
+                ("movsp a1, a2", "unsupported instruction"),
+                ("j main", "into ENTRY")]:
+            with self.subTest(instruction=instruction):
+                source = f"""
+                .text
+                .global main
+                .type main, @function
+                .align 4
+                main:
+                    entry a1, 32
+                    {instruction}
+                    retw.n
+                .size main, . - main
+                """
+                prefix = str(self.objcopy).removesuffix("objcopy")
+                subprocess.run([prefix+"gcc", "-nostdlib", "-Wl,-e,main", "-x",
+                                "assembler", "-", "-o", self.original], check=True,
+                               input=source, text=True)
+                symbols = _parse_symbols(subprocess.check_output(
+                    [prefix+"nm", "-S", self.original], text=True))
+                address, size, name = next(s for s in symbols if s[2] == "main")
+                assembly = subprocess.check_output(
+                    [prefix+"objdump", "-d", self.original], text=True)
+                with self.assertRaisesRegex(ValueError, error):
+                    edges = calls(assembly, address, size, 32, name)
+                    peaks({address: edges}, {address: 32}, {})
+
+    def test_static_depth_uses_the_deepest_nested_path(self):
+        from tools.check_rust_stack import peaks
+        # At runtime these siblings return to the same frame between calls.
+        depths = peaks({1: {2, 3}, 2: {4}, 3: {4, 5}},
+                       {1: 64, 2: 96, 3: 32}, {4: 16, 5: 32})
+        self.assertEqual(depths[1], 176)
+
 
 if __name__ == "__main__":
     unittest.main()

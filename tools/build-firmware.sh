@@ -132,6 +132,7 @@ idf.py -C "$port" -B "$build_dir" \
     -DUSER_C_MODULES="$module/micropython.cmake" \
     -DCOFFEE_BLE_ATT_RX_DIAG="$coffee_ble_diag_cmake" build
 coffee_toolchain_dir=$(dirname "$(command -v xtensa-esp32s3-elf-objcopy)")
+COFFEE_RUST_ARCHIVE="$module/libcoffee.a" \
 "$python_executable" "$project/tools/check_firmware_stacks.py" \
     "$build_dir/micropython.elf" \
     --toolchain-dir "$coffee_toolchain_dir" --output-dir "$workspace/stack-checks"

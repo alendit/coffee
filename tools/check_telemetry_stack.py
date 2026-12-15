@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 if __package__:
+    from . import check_rust_stack
     from .check_storage_startup_stack import (
         _compiled_frame,
         _direct_edges,
@@ -27,6 +28,7 @@ if __package__:
     from .data_plane_source import read_data_plane_source
     from .native_source import read_native_source, read_native_units
 else:
+    import check_rust_stack
     from check_storage_startup_stack import (
         _compiled_frame,
         _direct_edges,
@@ -92,7 +94,51 @@ def _main_phase_frame_failures(frames):
             if frames[name] > budget]
 
 
-def _brew_owner_stack(objdump, elf, symbols, frame_sets, fixed_reserve,
+def _pressure_stack(objdump, elf, symbols, frame_sets, source, rust, reserve):
+    """Report the exact precondition at each of the two I2C driver boundaries."""
+    sizes = re.findall(r"constexpr int kPumpStrengthTaskStackBytes = (\d+);", source)
+    if len(sizes) != 1:
+        raise RuntimeError("expected one pump task stack reservation")
+    budget = int(sizes[0]) - reserve
+
+    def symbol(name):
+        return _select_symbol(symbols, name, lambda n: n == name or
+                              n.startswith("(anonymous namespace)::" + name + "("))
+
+    task, wrapper, acquire = map(symbol, (
+        "pump_strength_task", "pump_strength_pressure_step", check_rust_stack.PRESSURE))
+
+    def require(caller, callee):
+        _require_direct_or_adjacent_literal_call(
+            _direct_edges(objdump, elf, caller), _disassemble(objdump, elf, caller),
+            caller, callee)
+
+    def frame(sym):
+        return _compiled_frame(frame_sets, sym, sym[2])
+
+    require(task, wrapper)
+    require(wrapper, acquire)
+    base = frame(task) + frame(wrapper)
+    internal = base + rust[check_rust_stack.PRESSURE]
+    if internal > budget:
+        raise RuntimeError("pressure calculation exceeds the pump task stack")
+    print(f"Pump pressure path before external I/O: {internal} B of {budget} B")
+    caller = _disassemble(objdump, elf, wrapper)
+    for operation, driver in (("start", "i2c_master_transmit"), ("read", "i2c_master_receive")):
+        callback = symbol(f"pump_pressure_{operation}_conversion")
+        if f"({callback[0]:x} <{callback[2]}>)" not in caller:
+            raise RuntimeError(f"pressure callback address missing for {operation}")
+        callee = symbol(driver)
+        require(callback, callee)
+        # The state machine calls I/O directly. Its internal helpers do not
+        # stay on the stack while the synchronous callback runs.
+        remaining = budget - base - frame(acquire) - frame(callback)
+        if remaining < frame(callee):
+            raise RuntimeError(f"insufficient stack to enter {driver}")
+        print(f"Required external bound for {driver} and all descendants: <= {remaining} B")
+
+
+def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
                       irq_admission):
     """Bound the moved flow/phase paths on the existing brew task stack."""
     def select(label, predicate):
@@ -213,6 +259,8 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, fixed_reserve,
             selected[name] = matches[0]
 
     stop_functions = {
+        "pid_step": "coffee_brew_pid_step", "pid_reset": "coffee_brew_pid_reset",
+        "service_command": "service_command", "reset_demand": "reset_brew_demand",
         "stop_step": "output_stop_step", "weight_stop": "weight_stop",
         "stop_calculate": "coffee_brew_output_stop_calculate",
         "stop_input": "coffee_data_plane_stop_input_snapshot",
@@ -257,6 +305,12 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, fixed_reserve,
             selected[caller], selected[callee])
 
     require("task_main", "cycle")
+    require("task_main", "service_command")
+    require("service_command", "stop_calculate")
+    require("cycle", "pid_step")
+    require("cycle", "pid_reset")
+    require("cycle", "reset_demand")
+    require("reset_demand", "pid_reset")
     require("cycle", "pump_wrapper")
     require("pump_wrapper", "pump_decision")
     require("pump_decision", "pressure_tracking_drive")
@@ -412,6 +466,9 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, fixed_reserve,
     for name in stop_helper_names:
         matches = [symbol for symbol in symbols if symbol[2] == name or
                    symbol[2].startswith(name + ".")]
+        if name in rust:
+            stop_helpers += rust[name]
+            continue
         stop_helpers += max((_compiled_frame(frame_sets, symbol, name)
                             for symbol in matches), default=0)
     stop_owner = frames["task_main"] + frames["cycle"] + frames["stop_step"]
@@ -422,7 +479,12 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, fixed_reserve,
                frames["critical_entry"] + frames["critical_compare"],
                frames["critical_exit"])
     paths.update({
-        "output_stop_prediction": stop_owner + frames["stop_calculate"],
+        "pid_step": frames["task_main"] + frames["cycle"] + rust["coffee_brew_pid_step"],
+        "pid_reset": frames["task_main"] + frames["cycle"] + frames["reset_demand"] +
+            rust["coffee_brew_pid_reset"],
+        "output_stop_prediction": stop_owner + rust["coffee_brew_output_stop_calculate"],
+        "output_stop_command": frames["task_main"] + frames["service_command"] +
+            rust["coffee_brew_output_stop_calculate"],
         "output_stop_inputs": stop_owner + stop_helpers + sync + max(
             frames["stop_input"], frames["stop_scale"]),
         "output_stop_admission": stop_executor + sync + frames["stop_admit"],
@@ -1369,8 +1431,11 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission):
     main_frames = _main_phase_frames(
         objdump, elf, symbols, frame_sets, selected["telemetry_task"])
     depths.update(_main_phase_depths(main_frames))
+    rust = check_rust_stack.check(objdump, elf, symbols, frame_sets)
+    _pressure_stack(objdump, elf, symbols, frame_sets, read_data_plane_source("pump"),
+                    rust, fixed_reserve + irq_admission)
     brew_frames, brew_depths, brew_budget = _brew_owner_stack(
-        objdump, elf, symbols, frame_sets, fixed_reserve, irq_admission)
+        objdump, elf, symbols, frame_sets, rust, fixed_reserve, irq_admission)
     source_failures = _source_failures(
         data_plane_source, recorder_source, pump_strength_state_source)
     publish_matches = [symbol for symbol in symbols
@@ -1469,7 +1534,7 @@ def main(argv=None):
         check = _check_gap_elf if args.stale_shot else _check_elf
         return check(args.elf, args.toolchain_dir,
                      args.fixed_reserve_bytes, args.irq_admission_bytes)
-    except (OSError, RuntimeError) as exc:
+    except (OSError, RuntimeError, ValueError) as exc:
         print("ERROR: %s" % exc, file=sys.stderr)
         return 2
 
