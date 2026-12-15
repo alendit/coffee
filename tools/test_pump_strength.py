@@ -57,7 +57,7 @@ int main(void) {
             compiled = subprocess.run([
                 "cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
                 "-I", str(ROOT / "firmware/native_transport"),
-                "-x", "c", "-", "-o", str(binary)],
+                "-x", "c", "-", "-x", "none", *rust_link_args(), "-o", str(binary)],
                 input=source, text=True, capture_output=True)
             self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
             subprocess.run([str(binary)], check=True)

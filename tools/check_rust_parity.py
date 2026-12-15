@@ -74,7 +74,10 @@ def run():
         subprocess.run([binary], check=True, input=replay() * 2 + replay(damaged=True) * 2)
         # C++ argument-dependent lookup would otherwise also see the new
         # global functions while compiling the original inline definitions.
-        original = upstream("pump_flow_model.hpp")
+        status = upstream("pump_strength_status.h")
+        start = status.index("static inline bool coffee_pump_flow_settings_valid")
+        validators = status[start:status.index("typedef struct", start)]
+        original = validators + upstream("pump_flow_model.hpp")
         for name in set(re.findall(r"^static .*? (coffee_pump_flow_\w+)\(", original, re.M)):
             original = re.sub(r"\b" + name + r"\b", "upstream_" + name, original)
         (work / "upstream_pump_flow_model.hpp").write_text(original)

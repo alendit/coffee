@@ -48,7 +48,8 @@ ROM_LEAVES = {
 }
 MATH_HELPERS = {"expf", "__ieee754_expf", "finitef", "__math_oflowf", "__math_uflowf",
                 "xflowf", "with_errnof", "__errno", "__getreent", "sqrt", "__ieee754_sqrt",
-                "llround", "lrint", "powf", "__ieee754_powf", "fabsf", "scalbnf"}
+                "llround", "lrint", "powf", "__ieee754_powf", "fabsf", "scalbnf",
+                "logf", "__ieee754_logf", "hypotf", "__ieee754_hypotf", "nanf"}
 PRESSURE = "coffee_pressure_acquisition_step"
 # Only these single-purpose C ABI thunks may dispatch an argument as code.
 # Every one must call precisely the pointer received in a2. The call graph
@@ -72,6 +73,14 @@ DIAGNOSTICS = {
     "coffee_scale_gatt_command_probe_subscription_result",
 }
 ROOTS = {
+    "coffee_pump_flow_error_observe",
+    "coffee_pump_flow_learner_promote",
+    "coffee_pump_flow_learner_record_prediction",
+    "coffee_pump_flow_learner_reset",
+    "coffee_pump_flow_learner_update",
+    "coffee_pump_flow_learning_state_default",
+    "coffee_pump_flow_learning_state_valid",
+    "coffee_pump_flow_settings_valid",
     "coffee_pump_flow_model_effective_pressure_limit_mbar",
     "coffee_pump_flow_model_estimated_opv_mbar",
     "coffee_pump_flow_model_flow_at",
@@ -178,13 +187,13 @@ add add.n add.s addi addi.n addmi addx2 addx4 addx8 and extui float.s l16ui l16s
 l32i l32i.n l32r l8ui lsi max maxu min minu mov.n mov.s movi movi.n
 mul.s mull mulsh muluh neg ole.s olt.s or rfr sext sll slli src srl srai srli sub sub.s
 trunc.s ufloat.s ule.s ult.s un.s wfr xor rsil rsr.prid moveqz neg.s saltu
-madd.s msub.s sra movltz oeq.s nsau movnez movf
+madd.s msub.s sra movltz oeq.s nsau movnez movf movt
 addexp.s addexpm.s const.s divn.s maddn.s mksadj.s nexp01.s sqrt0.s
 """.split())
 STORES = {"s8i", "s16i", "s32i", "s32i.n", "ssi"}
 BRANCHES = set("""
 beq beqi beqz beqz.n bf bge bgei bgeu bgeui bgez blt blti bltu bltui bltz
-bne bnei bnez bnez.n bt bbci bbsi bnall
+bne bnei bnez bnez.n bt bbci bbsi bnall bany
 """.split())
 INSTRUCTION = re.compile(r"^\s*([0-9a-f]+):\s+([0-9a-f]{4,6})\s+(\S+)\s*(.*)$")
 

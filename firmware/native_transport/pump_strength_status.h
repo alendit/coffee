@@ -144,57 +144,16 @@ typedef struct {
 } coffee_pump_flow_learning_state_t;
 
 /* Shared by the C MicroPython admission boundary and the C++ pump owner. */
-static inline bool coffee_pump_flow_settings_valid(
-    const coffee_pump_flow_settings_t *settings) {
-    return settings != NULL && settings->enabled <= 1U &&
-        settings->delay_ms <= 5000U &&
-        isfinite(settings->drive_exponent) &&
-        settings->drive_exponent >= 0.1f &&
-        settings->drive_exponent <= 10.0f &&
-        isfinite(settings->pressure_coefficient_per_bar) &&
-        settings->pressure_coefficient_per_bar >= 0.0f &&
-        settings->pressure_coefficient_per_bar <= 2.0f &&
-        isfinite(settings->delay_learning_rate) &&
-        settings->delay_learning_rate >= 0.0f &&
-        settings->delay_learning_rate <= 1.0f &&
-        isfinite(settings->log_flow_observation_noise_sd) &&
-        settings->log_flow_observation_noise_sd >= 0.005f &&
-        settings->log_flow_observation_noise_sd <= 1.0f &&
-        settings->learning_window_shots >= 1U &&
-        settings->learning_window_shots <= 10U &&
-        settings->max_pressure_mbar >= 1000U &&
-        settings->max_pressure_mbar <= 12000U &&
-        settings->handoff_pressure_mbar >= 500U &&
-        settings->handoff_pressure_mbar <= 12000U;
+#ifdef __cplusplus
+extern "C" {
+#endif
+bool coffee_pump_flow_settings_valid(
+    const coffee_pump_flow_settings_t *settings);
+bool coffee_pump_flow_learning_state_valid(
+    const coffee_pump_flow_learning_state_t *learning);
+#ifdef __cplusplus
 }
-
-static inline bool coffee_pump_flow_learning_state_valid(
-    const coffee_pump_flow_learning_state_t *learning) {
-    if (learning == NULL || learning->valid != 1U ||
-        !isfinite(learning->mean_drive_exponent) ||
-        learning->mean_drive_exponent < 0.1f ||
-        learning->mean_drive_exponent > 10.0f ||
-        !isfinite(learning->mean_pressure_coefficient_per_bar) ||
-        learning->mean_pressure_coefficient_per_bar < 0.0f ||
-        learning->mean_pressure_coefficient_per_bar > 2.0f ||
-        learning->delay_ms > 5000U || !isfinite(learning->covariance_nn) ||
-        !isfinite(learning->covariance_nk) ||
-        !isfinite(learning->covariance_kk) ||
-        learning->covariance_nn <= 0.0f || learning->covariance_kk <= 0.0f ||
-        learning->covariance_nn > 100.0f || learning->covariance_kk > 4.0f)
-        return false;
-    const float determinant = learning->covariance_nn *
-        learning->covariance_kk - learning->covariance_nk *
-        learning->covariance_nk;
-    if (!isfinite(determinant) || determinant < -0.00001f) return false;
-    for (uint8_t index = 0; index < COFFEE_PUMP_FLOW_DELAY_CANDIDATES;
-         ++index) {
-        if (!isfinite(learning->delay_log_evidence[index]) ||
-            learning->delay_log_evidence[index] < -32.0f ||
-            learning->delay_log_evidence[index] > 0.0001f) return false;
-    }
-    return true;
-}
+#endif
 
 typedef struct {
     uint64_t power_diag_sampled_us;

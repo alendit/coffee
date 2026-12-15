@@ -9563,7 +9563,7 @@ int main() {
             path.write_text(witness, encoding="utf-8")
             built = subprocess.run([compiler, "-std=c++11", "-Wall", "-Wextra",
                                     "-Werror", "-I", str(CORE_DIR), str(path),
-                                    "-o", str(binary)], text=True, capture_output=True)
+                                    *rust_link_args(), "-o", str(binary)], text=True, capture_output=True)
             self.assertEqual(built.returncode, 0, built.stderr)
             completed = subprocess.run([str(binary)], capture_output=True)
             self.assertEqual(completed.returncode, 0, completed.stderr)

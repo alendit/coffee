@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from tools.rust_host import rust_link_args
 from tools.native_source import read_native_source
 from pathlib import Path
 from unittest.mock import patch
@@ -234,7 +235,7 @@ int main() {
             binary = Path(work) / "flow-equality"
             source_file.write_text(harness, encoding="utf-8")
             built = subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra",
-                "-Werror", "-I", str(native), str(source_file), "-o", str(binary)],
+                "-Werror", "-I", str(native), str(source_file), *rust_link_args(), "-o", str(binary)],
                 capture_output=True, text=True, timeout=30)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             completed = subprocess.run([str(binary)], capture_output=True,

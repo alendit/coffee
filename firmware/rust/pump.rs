@@ -1,6 +1,8 @@
 //! Interpolate the monotone envelope of the two measured pump curves.
 //! A pressure plateau saturates at its first drive. A requested flow above
 //! the achievable maximum instead uses the entire drive range.
+mod learn;
+
 unsafe extern "C" {
     fn powf(x: f32, y: f32) -> f32;
     fn expf(x: f32) -> f32;

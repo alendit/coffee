@@ -339,25 +339,6 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
             lambda name: name.startswith("pressure_tracking_drive(")),
         "observation_match": select_inline("brew observation check",
             lambda name: name.startswith("BrewObservationOwner::matches_current_locked(")),
-        "learner_reset": select_inline("flow learner reset",
-            lambda name: name.startswith("coffee_pump_flow_learner_reset(")),
-        "history_clear": select("flow learner history reset",
-            lambda name: name.startswith(
-                "coffee_pump_flow_learner_clear_history(") or
-                name.startswith("_ZL38coffee_pump_flow_learner_clear_history")),
-        "pressure_window_clear": select("flow learner pressure-window reset",
-            lambda name: name.startswith(
-                "coffee_pump_flow_pressure_window_clear(") or
-                name.startswith("_ZL38coffee_pump_flow_pressure_window_clear")),
-        "learning_state_valid": _select_symbol(symbols, "flow learning state validator",
-            lambda name: name.startswith(
-                "coffee_pump_flow_learning_state_valid("),
-            caller_disassembly=_disassemble(objdump, elf, pump_decision)),
-        "learning_state_default": select_inline("flow learning state initializer",
-            lambda name: name.startswith("coffee_pump_flow_learning_state_default(") or
-                name.startswith("_ZL39coffee_pump_flow_learning_state_default")),
-        "history_at": select("flow learner history lookup",
-            lambda name: name.startswith("_ZL27coffee_pump_flow_history_at")),
         "flow_observe": select("compiled flow observation",
             lambda name: name.startswith(("coffee_pump_strength_flow_observe(",
                                           "_ZL33coffee_pump_strength_flow_observe"))),
@@ -393,6 +374,12 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
     }
     for key, suffix in model.items():
         name = "coffee_pump_flow_model_" + suffix
+        selected[key] = select(name, lambda candidate, name=name: candidate == name)
+    learner = ("settings_valid", "learning_state_valid", "learning_state_default",
+               "learner_reset", "learner_record_prediction", "learner_promote",
+               "error_observe", "learner_update")
+    for key in learner:
+        name = "coffee_pump_flow_" + key
         selected[key] = select(name, lambda candidate, name=name: candidate == name)
     for name in ("step", "enter", "value", "target"):
         prefix = "brew_profile_" + name + "("
@@ -496,20 +483,17 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
     require("phase_update", "queue_take")
     require("pump_notify", "critical_entry")
     require("pump_notify", "critical_exit")
-    require("pump_decision", "learning_state_valid")
     require("pump_decision", "learner_reset")
-    if selected["learner_reset"]:
-        require("learner_reset", "learning_state_valid")
+    require("pump_decision", "learner_promote")
     require("pump_decision", "flow_target_drive")
-    # The initializer can be inlined here while retaining an out-of-line copy
-    # for other callers. Its frame below remains a conservative extra charge.
+    require("flow_observe", "settings_valid")
     require("pump_decision", "flow_observer")
     require("pump_decision", "pressure_forecast")
     require("pump_decision", "pressure_shadow")
     require("pump_decision", "bloom_drive")
     observer = "flow_observer" if selected["flow_observer"] else "pump_decision"
-    for callee in ("history_clear", "pressure_window_clear", "history_at",
-                   "flow_at", "flow_max", "flow_valid", "estimated_opv", "logf", "hypotf"):
+    for callee in ("learner_record_prediction", "learner_update", "error_observe",
+                   "flow_at", "flow_max", "flow_valid", "estimated_opv"):
         require(observer, callee)
     require("pump_decision", "flow_observe")
     require("pump_decision", "flow_predict")
@@ -548,8 +532,9 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
     prediction = peaks["flow_predict"]
     inversion = peaks["flow_target_drive"]
     model_peak = max(peaks.values())
+    learning_peaks = {key: rust[selected[key][2]] for key in learner}
     pressure_guard = frames["flow_observe"] + max(inversion, prediction, frames["scale_observer"],
-        model_peak,
+        model_peak, learning_peaks["settings_valid"],
         frames["expf"] + frames["__ieee754_expf"], frames["floorf"])
     # Division and integer-to-float helpers are absolute ESP32-S3 ROM
     # symbols with no linked unwind data, as on the legacy flow path.
@@ -557,11 +542,10 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
     curve = frames["curve"] + max(frames["fmaxf"], frames["fminf"])
     profile_target = frames["profile_target"] + max(profile_value, curve)
     learning_owner = owner + frames["flow_observer"]
-    learning_history = max(frames["pressure_window_clear"],
-        frames["history_at"] + frames["pressure_window_clear"])
-    learning_reset = max(frames["history_clear"], frames["pressure_window_clear"],
-        frames["learner_reset"] + max(frames["learning_state_valid"],
-                                      frames["learning_state_default"]))
+    # All history scans, delayed observations and QR operations (including
+    # their libm descendants) are in the linked Rust graph.
+    learning_reset = max(learning_peaks[key] for key in learner
+                         if key not in ("error_observe", "learner_update"))
     pressure_tracking_depth = frames["pressure_tracking_drive"] + max(
         model_peak, frames["fminf"], frames["fmaxf"])
     phase_descendants = max(
@@ -584,10 +568,10 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
         "profile_trace": frames["task_main"] + frames["cycle"] +
             frames["pump_wrapper"] + frames["queue_send"] +
             frames["critical_entry"] + frames["critical_compare"],
-        "flow_learning_log": learning_owner + max(learning_history, model_peak,
-            frames["logf"] + frames["__ieee754_logf"], frames["fmaxf"]),
-        "flow_learning_qr": learning_owner + max(learning_history,
-            frames["hypotf"] + frames["__ieee754_hypotf"], frames["fmaxf"]),
+        "flow_learning_log": learning_owner + max(learning_peaks["error_observe"],
+            model_peak, frames["fmaxf"]),
+        "flow_learning_qr": learning_owner + max(learning_peaks["learner_update"],
+            frames["fmaxf"]),
         "flow_phase_handoff": phase + max(rust["coffee_control_preinfusion_update"],
                                           phase_descendants),
         "flow_handoff_queue": notify + max(
