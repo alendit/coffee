@@ -1,6 +1,8 @@
 /* Compile with python -m tools.check_rust_parity. Both implementations see
  * identical data and C headers, including the layout of caller-owned state. */
 #include "bookoo_scale.h"
+#include "bookoo_scale_lifecycle.h"
+#include "bookoo_scale_timer.h"
 #include "brew_output_stop_decision.h"
 #include "brew_pid.h"
 #include "control_core.h"
@@ -20,6 +22,15 @@ REFERENCE(coffee_brew_output_stop_calculate);
 REFERENCE(coffee_pressure_decode_conversion);
 REFERENCE(coffee_scale_decode_frame);
 REFERENCE(coffee_scale_parse_advertisement);
+REFERENCE(coffee_scale_lifecycle_transition);
+REFERENCE(coffee_bookoo_timer_begin);
+REFERENCE(coffee_bookoo_timer_start);
+REFERENCE(coffee_bookoo_timer_end);
+REFERENCE(coffee_bookoo_timer_next_command);
+REFERENCE(coffee_bookoo_timer_mark_submitted);
+REFERENCE(coffee_bookoo_timer_complete);
+REFERENCE(coffee_bookoo_timer_expire);
+REFERENCE(coffee_bookoo_timer_connection_lost);
 REFERENCE(coffee_control_core_init);
 REFERENCE(coffee_control_open_with_role);
 REFERENCE(coffee_control_service_claim);
@@ -144,6 +155,61 @@ static void scale(void) {
         assert(left == right && !strncmp(x, y, capacity));
     }
     puts("PASS 100,000 scale frames and 100,000 BLE advertisements");
+}
+
+static void scale_ownership(void) {
+    for (unsigned from = 0; from <= COFFEE_SCALE_FAILED; from++) {
+        for (unsigned to = 0; to <= COFFEE_SCALE_FAILED; to++) {
+            coffee_scale_lifecycle_t a = {.state = from, .reconnect_attempts = 2}, b = a;
+            bool accepted = upstream_coffee_scale_lifecycle_transition(&a, to, COFFEE_SCALE_STAGE_SCAN);
+            assert(accepted == coffee_scale_lifecycle_transition(&b, to, COFFEE_SCALE_STAGE_SCAN));
+            assert(a.state == b.state && a.stage == b.stage && a.error_code == b.error_code);
+            assert(a.reconnect_attempts == b.reconnect_attempts);
+        }
+    }
+    const uint8_t address[6] = {6, 5, 4, 3, 2, 1};
+    for (unsigned i = 0; i < 10000; ++i) {
+        coffee_bookoo_timer_owner_t a = {0}, b = {0};
+        a.next_request_id = b.next_request_id = i % 2 ? UINT32_MAX : i;
+        coffee_bookoo_timer_event_t event = {.phase = COFFEE_BOOKOO_TIMER_PHASE_SHOT_START,
+            .flags = 1, .shot_start_us = 100, .phase_boundary_us = 100, .phase_at_us = 105,
+            .lifecycle_epoch = i, .shot_id = "fixture"};
+        assert(upstream_coffee_bookoo_timer_begin(&a, &event, 50, 1, 0, address, 105, 80));
+        assert(coffee_bookoo_timer_begin(&b, &event, 50, 1, 0, address, 105, 80));
+        for (unsigned step = 0; step < 24; ++step) {
+            uint64_t now = 110 + 10 * step;
+            event.phase_at_us = event.phase_boundary_us = now;
+            uint8_t command = upstream_coffee_bookoo_timer_next_command(&a);
+            assert(command == coffee_bookoo_timer_next_command(&b));
+            unsigned action = next_word() % 16;
+            if (action < 3) {
+                event.phase = COFFEE_BOOKOO_TIMER_PHASE_START;
+                event.flags = 0;
+                assert(upstream_coffee_bookoo_timer_start(&a, &event) == coffee_bookoo_timer_start(&b, &event));
+            } else if (action < 5) {
+                event.phase = COFFEE_BOOKOO_TIMER_PHASE_END;
+                event.flags = 0;
+                assert(upstream_coffee_bookoo_timer_end(&a, &event, now, 80) ==
+                       coffee_bookoo_timer_end(&b, &event, now, 80));
+            } else if (action == 5) {
+                upstream_coffee_bookoo_timer_connection_lost(&a, 1, -3);
+                coffee_bookoo_timer_connection_lost(&b, 1, -3);
+            } else if (action < 8) {
+                assert(upstream_coffee_bookoo_timer_expire(&a, now) ==
+                       coffee_bookoo_timer_expire(&b, now));
+            } else if (command) {
+                assert(upstream_coffee_bookoo_timer_mark_submitted(&a, command, now, 80));
+                assert(coffee_bookoo_timer_mark_submitted(&b, command, now, 80));
+            } else {
+                uint8_t pending = a.inflight_command;
+                int status = action == 8 ? -1 : action == 9 ? 1 : 0;
+                assert(upstream_coffee_bookoo_timer_complete(&a, pending, status, now) ==
+                       coffee_bookoo_timer_complete(&b, pending, status, now));
+            }
+            assert(!memcmp(&a, &b, sizeof a));
+        }
+    }
+    puts("PASS all 144 lifecycle transitions and 10,000 scale timer sequences");
 }
 
 static void capture(void) {
@@ -344,5 +410,6 @@ int main(void) {
     pressure();
     scale();
     capture();
+    scale_ownership();
     return 0;
 }

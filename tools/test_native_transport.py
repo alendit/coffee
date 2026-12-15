@@ -8070,9 +8070,7 @@ int main() {
 
     def test_stop_input_publisher_is_complete_and_rejects_paused_old_run(self):
         compiler = shutil.which("c++") or shutil.which("clang++")
-        c_compiler = shutil.which("cc") or shutil.which("clang")
         self.assertIsNotNone(compiler)
-        self.assertIsNotNone(c_compiler)
         source = read_native_source("data_plane.cpp")
         uart_source = read_native_source((CORE_DIR / "coffee_uart.c"))
         state_start = source.index("struct TelemetryState {")
@@ -8444,21 +8442,12 @@ int main() {
         with tempfile.TemporaryDirectory(prefix="coffee-stop-input-publisher-") as directory:
             path = Path(directory) / "stop_input_publisher.cpp"
             binary = Path(directory) / "stop_input_publisher"
-            timer_object = Path(directory) / "bookoo_scale_timer.o"
             path.write_text(witness)
-            built_timer = subprocess.run([
-                c_compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
-                "-I", str(CORE_DIR), "-c",
-                str(CORE_DIR / "bookoo_scale_timer.c"), "-o", str(timer_object)],
-                text=True, capture_output=True)
-            self.assertEqual(built_timer.returncode, 0,
-                             built_timer.stdout + built_timer.stderr)
             built = subprocess.run([compiler, "-std=c++11", "-Wall", "-Wextra",
                                     "-Werror", "-I", str(CORE_DIR), str(path),
                                     "-I", str(ROOT / "tools/native_transport"),
-                                    rust_library(),
                                     str(CORE_DIR / "shot_recorder.cpp"),
-                                    str(timer_object),
+                                    rust_library(),
                                     "-o", str(binary)], text=True,
                                    capture_output=True)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)

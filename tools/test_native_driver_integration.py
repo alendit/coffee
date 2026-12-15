@@ -2335,10 +2335,7 @@ int main(void) {
         native = ROOT / "firmware" / "native_transport"
         compiler = shutil.which("c++") or shutil.which("clang++") or \
             shutil.which("g++")
-        c_compiler = shutil.which("cc") or shutil.which("clang") or \
-            shutil.which("gcc")
         self.assertIsNotNone(compiler)
-        self.assertIsNotNone(c_compiler)
         data_source = read_native_source("data_plane.cpp")
         telemetry_start = data_source.index("struct TelemetryState {")
         telemetry_end = data_source.index("\n};", telemetry_start) + len("\n};")
@@ -2671,22 +2668,13 @@ int main() {
 '''
         with tempfile.TemporaryDirectory(prefix="coffee-stop-scale-chain-") as directory:
             work = Path(directory)
-            timer_object = work / "bookoo_scale_timer.o"
             witness_path = work / "stop_scale_chain.cpp"
             binary = work / "stop_scale_chain"
             witness_path.write_text(witness)
-            built_timer = subprocess.run([
-                c_compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
-                "-I", str(native), "-c",
-                str(native / "bookoo_scale_timer.c"), "-o", str(timer_object)],
-                text=True, capture_output=True)
-            self.assertEqual(built_timer.returncode, 0,
-                             built_timer.stdout + built_timer.stderr)
             built = subprocess.run([
                 compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
                 "-I", str(native), str(witness_path),
                 str(native / "shot_recorder.cpp"),
-                str(timer_object),
                 rust_library(),
                 "-o", str(binary)], text=True, capture_output=True)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)

@@ -4,6 +4,7 @@ use core::mem::MaybeUninit;
 mod gatt;
 mod lifecycle;
 mod probe;
+mod timer;
 
 const FRAME_BYTES: usize = 20;
 const CAPACITY: usize = 8;

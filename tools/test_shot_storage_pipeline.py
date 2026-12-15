@@ -5842,7 +5842,6 @@ int main() {
             source_file = work / "test-shot-pipeline.cpp"
             sqlite_object = work / "sqlite3.o"
             temperature_object = work / "temperature_learning.o"
-            timer_object = work / "bookoo_scale_timer.o"
             executable = work / "test-shot-pipeline"
             source_file.write_text(harness, encoding="utf-8")
             definitions = [
@@ -5867,13 +5866,6 @@ int main() {
             ], cwd=ROOT, text=True, capture_output=True, timeout=120)
             self.assertEqual(temperature_built.returncode, 0,
                              temperature_built.stdout + temperature_built.stderr)
-            timer_built = subprocess.run([
-                c_compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
-                "-I", str(NATIVE), "-c",
-                str(NATIVE / "bookoo_scale_timer.c"), "-o", str(timer_object),
-            ], cwd=ROOT, text=True, capture_output=True, timeout=120)
-            self.assertEqual(timer_built.returncode, 0,
-                             timer_built.stdout + timer_built.stderr)
             command = [
                 compiler, "-std=c++11", "-D_POSIX_C_SOURCE=200809L",
                 "-D_DARWIN_C_SOURCE=1", "-DCOFFEE_SQLITE_VFS_TESTING=1",
@@ -5885,7 +5877,7 @@ int main() {
                 str(NATIVE / "shot_json.cpp"),
                 str(NATIVE / "brew_pump_decision.cpp"),
                 str(NATIVE / "coffee_sqlite_vfs.cpp"), str(sqlite_object),
-                str(temperature_object), str(timer_object), rust_library(),
+                str(temperature_object), rust_library(),
                 "-o", str(executable),
             ]
             built = subprocess.run(command, cwd=ROOT, text=True,
