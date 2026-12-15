@@ -160,6 +160,7 @@ class NimbleAttServerHostTests(unittest.TestCase):
                     gattc_object = tmp_path / "ble_gattc-on.o"
                     compiled = subprocess.run(
                         [compiler, *_host_compile_flags(gattc_command, config_dir),
+                         "-include", str(ROOT / "firmware/native_transport/nimble_gatt_log.h"),
                          "-c", str(ATT_GATTC), "-o", str(gattc_object)],
                         text=True, capture_output=True, check=False)
                     self.assertEqual(compiled.returncode, 0,
