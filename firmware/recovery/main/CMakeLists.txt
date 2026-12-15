@@ -14,3 +14,6 @@ idf_component_register(
              spi_flash vfs nvs_flash esp_system
     PRIV_REQUIRES esp_timer
 )
+
+# Link the exact planner archive already built for this stamped main image.
+target_link_libraries(${COMPONENT_LIB} PRIVATE "${COFFEE_RUST_ARCHIVE}")

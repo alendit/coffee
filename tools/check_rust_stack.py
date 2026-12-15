@@ -82,7 +82,8 @@ DIAGNOSTICS = {
     "coffee_scale_gatt_command_probe_descriptor_event",
     "coffee_scale_gatt_command_probe_subscription_result",
 }
-ROOTS = {
+RECOVERY_ROOTS = {"coffee_ota_plan"}
+ROOTS = RECOVERY_ROOTS | {
     "coffee_brew_task", "coffee_brew_decide",
     "coffee_machine_profile_decode",
     "coffee_preinfusion_begin", "coffee_preinfusion_fail", "coffee_preinfusion_init",
@@ -485,14 +486,14 @@ def _verify_rom(objdump, rom):
             raise ValueError(f"non-leaf ROM function {name}")
 
 
-def check(objdump, elf, symbols, frame_sets, evidence=None):
+def check(objdump, elf, symbols, frame_sets, evidence=None, *, recovery=False):
     directory = os.environ.get("ESP_ROM_ELF_DIR")
     if not directory:
         raise ValueError("source the pinned ESP-IDF environment for ESP_ROM_ELF_DIR")
     rom = Path(directory) / "esp32s3_rev0_rom.elf"
     _verify_rom(objdump, rom)
     print("Rust ROM SHA-256:", ROM_SHA256)
-    roots = ROOTS | DIAGNOSTICS.intersection(name for _, _, name in symbols)
+    roots = RECOVERY_ROOTS if recovery else ROOTS | DIAGNOSTICS.intersection(name for _, _, name in symbols)
     # During firmware builds also catch any newly linked FFI export. A
     # standalone recheck on an archived ELF can use the recorded root set.
     if archive := os.environ.get("COFFEE_RUST_ARCHIVE"):
@@ -527,10 +528,12 @@ def check(objdump, elf, symbols, frame_sets, evidence=None):
     nm = Path(objdump).with_name("xtensa-esp32s3-elf-nm")
     listing = subprocess.check_output([nm, "--defined-only", elf], text=True)
     matches = re.findall(r"^([0-9a-f]+) T __ieee754_sqrtf$", listing, re.MULTILINE)
-    if len(matches) != 1:
-        raise ValueError("unrecognized newlib sqrtf symbol")
-    sqrtf = int(matches[0], 16)
-    math[sqrtf] = (98, "__ieee754_sqrtf")
+    sqrtf = None
+    if not recovery:
+        if len(matches) != 1:
+            raise ValueError("unrecognized newlib sqrtf symbol")
+        sqrtf = int(matches[0], 16)
+        math[sqrtf] = (98, "__ieee754_sqrtf")
     frames, graph = {}, {}
     pending = deque(functions)
     while pending:

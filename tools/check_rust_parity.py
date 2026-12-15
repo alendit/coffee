@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 UPSTREAM = "b992e86366c965ee872e5d42815d8cfc11236341"
 SOURCES = ("brew_pid.c", "brew_output_stop_decision.cpp", "pressure_sensor.c",
            "bookoo_scale.c", "bookoo_scale_timer.c", "bookoo_scale_lifecycle.c",
-           "temperature_learning.c", "transport_core.c", "control_core.c")
+           "temperature_learning.c", "transport_core.c", "control_core.c", "ota_transaction.c")
 
 
 def upstream(name):
@@ -154,6 +154,10 @@ def run():
         subprocess.run(["cc", "-std=c11", *flags, ROOT / "tools/native_transport/compare_rust.c",
                         *objects, archive, "-lm", "-o", binary], check=True)
         subprocess.run([binary], check=True, input=replay() * 2 + replay(damaged=True) * 2)
+        subprocess.run(["cc", "-std=c11", *flags, ROOT / "tools/native_transport/compare_ota.c",
+                        ROOT / "firmware/native_transport/ota_transaction.c", work / "ota_transaction.o",
+                        archive, "-lm", "-o", binary], check=True)
+        subprocess.run([binary], check=True)
         compare_thermal(work, flags, archive)
         compare_input(work, flags, archive)
         if idf := os.environ.get("COFFEE_IDF_SOURCE"):

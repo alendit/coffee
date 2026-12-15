@@ -1642,6 +1642,20 @@ def _check_elf(elf, toolchain_dir):
         shot_query_error_depth)
 
     confirm_main_frame = frame_sizes["confirm_running_main"]
+    # The Rust plan is fully materialized before the first platform call.
+    # Charge its entire gated entry budget, and all out-of-line adapter
+    # frames conservatively, without changing the existing I/O allowance.
+    if any(name == "coffee_ota_plan" for _, _, name in all_symbols):
+        if __package__:
+            from .check_rust_stack import MAX_INTERNAL_BYTES
+        else:
+            from check_rust_stack import MAX_INTERNAL_BYTES
+        confirm_main_frame += MAX_INTERNAL_BYTES
+        for helper in ("ota_run_plan", "ota_perform_step", "persist_phase"):
+            confirm_main_frame += max((
+                _compiled_frame(frame_sets, sym, helper) for sym in all_symbols
+                if sym[2] == helper or sym[2].startswith((helper + "$", helper + "."))),
+                default=0)
     hash_frame = frame_sizes["hash_file"]
     confirmation_path_depth = _confirmation_guarded_depth((
         steady_outer_depth, router_frame, confirm_handler_frame,

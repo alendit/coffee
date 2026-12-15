@@ -369,9 +369,8 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
         source = read_native_source("data_plane.cpp")
         transaction_source = OTA_TRANSACTION.read_text(encoding="utf-8")
         broken_transaction = transaction_source.replace(
-            "bool confirming_main =",
-            "if (ops->verify_file == NULL) return COFFEE_OTA_RESULT_ERROR;\n"
-            "    bool confirming_main =", 1)
+            "!ops->mark_running_valid ||",
+            "!ops->verify_file || !ops->mark_running_valid ||", 1)
         self.assertNotEqual(transaction_source, broken_transaction)
         with self.assertRaisesRegex(
                 RuntimeError, "healthy confirmation must not revalidate the SD backup"):

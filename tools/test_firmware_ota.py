@@ -10,6 +10,7 @@ import struct
 import tempfile
 import unittest
 
+from tools.rust_host import rust_link_args
 from tools import ota_bundle, ota_layout, release_payload
 from tools.check_storage_startup_stack import _parse_frames
 
@@ -117,7 +118,7 @@ class OtaLayoutTests(unittest.TestCase):
                 "-I", str(ROOT / "firmware/native_transport"),
                 str(ROOT / "tools/native_transport/test_ota_journal.c"),
                 str(ROOT / "firmware/native_transport/ota_journal.c"),
-                str(ROOT / "firmware/native_transport/ota_transaction.c"),
+                str(ROOT / "firmware/native_transport/ota_transaction.c"), *rust_link_args(),
                 "-o", str(binary),
             ], check=True, capture_output=True, text=True)
             subprocess.run([str(binary), temporary], check=True,

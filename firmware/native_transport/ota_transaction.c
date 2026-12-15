@@ -170,48 +170,10 @@ bool coffee_ota_record_init(coffee_ota_record_t *record,
     return coffee_ota_record_valid(record);
 }
 
-static bool phase_transition_allowed(uint8_t from, uint8_t to) {
-    if (from == to) {
-        return from == COFFEE_OTA_PHASE_MAIN_COPYING ||
-               from == COFFEE_OTA_PHASE_RESTORE_COPYING;
-    }
-    switch (from) {
-        case COFFEE_OTA_PHASE_STAGED:
-            return to == COFFEE_OTA_PHASE_BACKUP_VERIFIED;
-        case COFFEE_OTA_PHASE_BACKUP_VERIFIED:
-            return to == COFFEE_OTA_PHASE_MAIN_COPYING;
-        case COFFEE_OTA_PHASE_MAIN_COPYING:
-            return to == COFFEE_OTA_PHASE_MAIN_VERIFIED;
-        case COFFEE_OTA_PHASE_MAIN_VERIFIED:
-            return to == COFFEE_OTA_PHASE_MAIN_SELECTED ||
-                   to == COFFEE_OTA_PHASE_RESTORE_COPYING;
-        case COFFEE_OTA_PHASE_MAIN_SELECTED:
-            return to == COFFEE_OTA_PHASE_MAIN_CONFIRMING ||
-                   to == COFFEE_OTA_PHASE_RESTORE_COPYING;
-        case COFFEE_OTA_PHASE_RESTORE_COPYING:
-            return to == COFFEE_OTA_PHASE_RESTORE_VERIFIED;
-        case COFFEE_OTA_PHASE_RESTORE_VERIFIED:
-            return to == COFFEE_OTA_PHASE_RESTORE_SELECTED ||
-                   to == COFFEE_OTA_PHASE_RESTORE_COPYING;
-        case COFFEE_OTA_PHASE_RESTORE_SELECTED:
-            return to == COFFEE_OTA_PHASE_ROLLBACK_CONFIRMING ||
-                   to == COFFEE_OTA_PHASE_RESTORE_COPYING;
-        case COFFEE_OTA_PHASE_MAIN_CONFIRMING:
-            return to == COFFEE_OTA_PHASE_MAIN_CONFIRMED ||
-                   to == COFFEE_OTA_PHASE_RESTORE_COPYING;
-        case COFFEE_OTA_PHASE_ROLLBACK_CONFIRMING:
-            return to == COFFEE_OTA_PHASE_ROLLBACK_CONFIRMED ||
-                   to == COFFEE_OTA_PHASE_RESTORE_COPYING;
-        default:
-            return false;
-    }
-}
-
 static bool persist_phase(coffee_ota_record_t *record, uint8_t phase,
                           const coffee_ota_ops_t *ops, void *context) {
     if (record == NULL || ops == NULL || ops->persist == NULL ||
-        !coffee_ota_record_valid(record) ||
-        !phase_transition_allowed(record->phase, phase)) {
+        !coffee_ota_record_valid(record)) {
         return false;
     }
     coffee_ota_record_t next = *record;
@@ -266,222 +228,105 @@ static void set_error(coffee_ota_error_t *error, coffee_ota_error_t value) {
     }
 }
 
-static bool ops_for_recovery_valid(const coffee_ota_ops_t *ops) {
-    return ops != NULL && ops->persist != NULL && ops->verify_file != NULL &&
-           ops->copy_file_to_main != NULL && ops->verify_main != NULL &&
-           ops->select_main != NULL;
+// The Rust planner owns the legal sequences. Values 3 through 12 are
+// durable journal writes, the remaining operations are platform calls.
+enum {
+    CHECK_CANDIDATE = 13, CHECK_BACKUP, WRITE_CANDIDATE, WRITE_BACKUP,
+    VERIFY_CANDIDATE, VERIFY_BACKUP, SELECT_SLOT, MARK_VALID,
+};
+
+typedef struct {
+    uint8_t steps[8];
+    int8_t outcome;
+} ota_plan_t;
+
+extern void coffee_ota_plan(uint8_t phase, int32_t slot, bool candidate,
+    bool previous, bool confirming, ota_plan_t *out);
+
+static coffee_ota_error_t ota_perform_step(uint8_t step, coffee_ota_record_t *record,
+        const coffee_ota_ops_t *ops, void *context) {
+    switch (step) {
+        case CHECK_CANDIDATE:
+            return ops->verify_file(context, COFFEE_OTA_IMAGE_CANDIDATE, record) ?
+                COFFEE_OTA_ERROR_NONE : COFFEE_OTA_ERROR_CANDIDATE_INVALID;
+        case CHECK_BACKUP:
+            return ops->verify_file(context, COFFEE_OTA_IMAGE_BACKUP, record) ?
+                COFFEE_OTA_ERROR_NONE : COFFEE_OTA_ERROR_BACKUP_INVALID;
+        case WRITE_CANDIDATE:
+        case WRITE_BACKUP:
+            return ops->copy_file_to_main(context, step == WRITE_CANDIDATE ?
+                COFFEE_OTA_IMAGE_CANDIDATE : COFFEE_OTA_IMAGE_BACKUP, record) ?
+                COFFEE_OTA_ERROR_NONE : COFFEE_OTA_ERROR_COPY;
+        case VERIFY_CANDIDATE:
+        case VERIFY_BACKUP:
+            return ops->verify_main(context, step == VERIFY_CANDIDATE ?
+                COFFEE_OTA_IMAGE_CANDIDATE : COFFEE_OTA_IMAGE_BACKUP, record) ?
+                COFFEE_OTA_ERROR_NONE : COFFEE_OTA_ERROR_FLASH_VERIFY;
+        case SELECT_SLOT:
+            return ops->select_main(context) ?
+                COFFEE_OTA_ERROR_NONE : COFFEE_OTA_ERROR_BOOT_SELECT;
+        case MARK_VALID:
+            return ops->mark_running_valid(context) ?
+                COFFEE_OTA_ERROR_NONE : COFFEE_OTA_ERROR_BOOT_SELECT;
+        default:
+            if (step < COFFEE_OTA_PHASE_MAIN_COPYING ||
+                step > COFFEE_OTA_PHASE_ROLLBACK_CONFIRMING) return COFFEE_OTA_ERROR_PHASE;
+            return persist_phase(record, step, ops, context) ?
+                COFFEE_OTA_ERROR_NONE : COFFEE_OTA_ERROR_JOURNAL;
+    }
 }
 
-static coffee_ota_result_t restore_main(
-    coffee_ota_record_t *record, const coffee_ota_ops_t *ops, void *context,
-    coffee_ota_error_t *error) {
-    if (!ops->verify_file(context, COFFEE_OTA_IMAGE_BACKUP, record)) {
-        set_error(error, COFFEE_OTA_ERROR_BACKUP_INVALID);
+static coffee_ota_result_t ota_run_plan(coffee_ota_record_t *record,
+        coffee_ota_slot_state_t slot, const char *release, bool confirming,
+        const coffee_ota_ops_t *ops, void *context, coffee_ota_error_t *error) {
+    ota_plan_t plan;
+    coffee_ota_plan(record->phase, slot,
+        release != NULL && strcmp(release, record->candidate_release_id) == 0,
+        release != NULL && strcmp(release, record->previous_release_id) == 0,
+        confirming, &plan);
+    for (size_t i = 0; i < sizeof(plan.steps) && plan.steps[i] != 0; ++i) {
+        const uint8_t step = plan.steps[i];
+        // Capabilities are different in the two images. Never call a missing
+        // recovery hook from confirmation or mark a slot valid in recovery.
+        if (step >= CHECK_CANDIDATE && (step == MARK_VALID) != confirming) {
+            set_error(error, COFFEE_OTA_ERROR_CALLBACK);
+            return COFFEE_OTA_RESULT_ERROR;
+        }
+        const coffee_ota_error_t failed = ota_perform_step(step, record, ops, context);
+        if (failed != COFFEE_OTA_ERROR_NONE) {
+            set_error(error, failed);
+            return COFFEE_OTA_RESULT_ERROR;
+        }
+    }
+    if (plan.outcome < 0) {
+        set_error(error, (coffee_ota_error_t)-plan.outcome);
         return COFFEE_OTA_RESULT_ERROR;
     }
-    if (!persist_phase(record, COFFEE_OTA_PHASE_RESTORE_COPYING,
-                       ops, context)) {
-        set_error(error, COFFEE_OTA_ERROR_JOURNAL);
-        return COFFEE_OTA_RESULT_ERROR;
-    }
-    if (!ops->copy_file_to_main(context, COFFEE_OTA_IMAGE_BACKUP, record)) {
-        set_error(error, COFFEE_OTA_ERROR_COPY);
-        return COFFEE_OTA_RESULT_ERROR;
-    }
-    if (!ops->verify_main(context, COFFEE_OTA_IMAGE_BACKUP, record)) {
-        set_error(error, COFFEE_OTA_ERROR_FLASH_VERIFY);
-        return COFFEE_OTA_RESULT_ERROR;
-    }
-    if (!persist_phase(record, COFFEE_OTA_PHASE_RESTORE_VERIFIED,
-                       ops, context)) {
-        set_error(error, COFFEE_OTA_ERROR_JOURNAL);
-        return COFFEE_OTA_RESULT_ERROR;
-    }
-    if (!persist_phase(record, COFFEE_OTA_PHASE_RESTORE_SELECTED,
-                       ops, context)) {
-        set_error(error, COFFEE_OTA_ERROR_JOURNAL);
-        return COFFEE_OTA_RESULT_ERROR;
-    }
-    if (!ops->select_main(context)) {
-        set_error(error, COFFEE_OTA_ERROR_BOOT_SELECT);
-        return COFFEE_OTA_RESULT_ERROR;
-    }
-    return COFFEE_OTA_RESULT_REBOOT_RESTORED;
+    set_error(error, COFFEE_OTA_ERROR_NONE);
+    return (coffee_ota_result_t)plan.outcome;
 }
 
 coffee_ota_result_t coffee_ota_recovery_step(
     coffee_ota_record_t *record, coffee_ota_slot_state_t main_state,
     const char *main_release_id, const coffee_ota_ops_t *ops, void *context,
     coffee_ota_error_t *error) {
-    set_error(error, COFFEE_OTA_ERROR_NONE);
-    if (record == NULL || !coffee_ota_record_valid(record) ||
-        !ops_for_recovery_valid(ops)) {
+    if (!coffee_ota_record_valid(record) || !ops || !ops->persist ||
+        !ops->verify_file || !ops->copy_file_to_main || !ops->verify_main ||
+        !ops->select_main) {
         set_error(error, COFFEE_OTA_ERROR_RECORD);
         return COFFEE_OTA_RESULT_ERROR;
     }
-    if (record->phase == COFFEE_OTA_PHASE_MAIN_CONFIRMED) {
-        return COFFEE_OTA_RESULT_DONE_MAIN;
-    }
-    if (record->phase == COFFEE_OTA_PHASE_ROLLBACK_CONFIRMED) {
-        return COFFEE_OTA_RESULT_DONE_RESTORED;
-    }
-    if (record->phase == COFFEE_OTA_PHASE_STAGED) {
-        set_error(error, COFFEE_OTA_ERROR_PHASE);
-        return COFFEE_OTA_RESULT_ERROR;
-    }
-
-    if (main_state == COFFEE_OTA_SLOT_VALID &&
-        main_release_id != NULL &&
-        strcmp(main_release_id, record->candidate_release_id) == 0 &&
-        (record->phase == COFFEE_OTA_PHASE_MAIN_VERIFIED ||
-         record->phase == COFFEE_OTA_PHASE_MAIN_SELECTED ||
-         record->phase == COFFEE_OTA_PHASE_MAIN_CONFIRMING)) {
-        if (!persist_phase(record, COFFEE_OTA_PHASE_MAIN_CONFIRMED,
-                           ops, context)) {
-            set_error(error, COFFEE_OTA_ERROR_JOURNAL);
-            return COFFEE_OTA_RESULT_ERROR;
-        }
-        return COFFEE_OTA_RESULT_DONE_MAIN;
-    }
-    if (main_state == COFFEE_OTA_SLOT_VALID &&
-        main_release_id != NULL &&
-        strcmp(main_release_id, record->previous_release_id) == 0 &&
-        (record->phase == COFFEE_OTA_PHASE_ROLLBACK_CONFIRMING ||
-         record->phase == COFFEE_OTA_PHASE_RESTORE_SELECTED)) {
-        if (!persist_phase(record, COFFEE_OTA_PHASE_ROLLBACK_CONFIRMED,
-                           ops, context)) {
-            set_error(error, COFFEE_OTA_ERROR_JOURNAL);
-            return COFFEE_OTA_RESULT_ERROR;
-        }
-        return COFFEE_OTA_RESULT_DONE_RESTORED;
-    }
-
-    if ((main_state == COFFEE_OTA_SLOT_ABORTED ||
-         main_state == COFFEE_OTA_SLOT_INVALID ||
-         (main_state == COFFEE_OTA_SLOT_UNKNOWN &&
-          record->phase == COFFEE_OTA_PHASE_MAIN_SELECTED)) &&
-        record->phase >= COFFEE_OTA_PHASE_MAIN_VERIFIED) {
-        return restore_main(record, ops, context, error);
-    }
-    if (record->phase == COFFEE_OTA_PHASE_RESTORE_COPYING ||
-        record->phase == COFFEE_OTA_PHASE_RESTORE_VERIFIED ||
-        record->phase == COFFEE_OTA_PHASE_RESTORE_SELECTED ||
-        record->phase == COFFEE_OTA_PHASE_ROLLBACK_CONFIRMING) {
-        return restore_main(record, ops, context, error);
-    }
-    if (record->phase == COFFEE_OTA_PHASE_MAIN_SELECTED &&
-        (main_state == COFFEE_OTA_SLOT_NEW ||
-         main_state == COFFEE_OTA_SLOT_PENDING_VERIFY)) {
-        return COFFEE_OTA_RESULT_WAIT;
-    }
-
-    if (!ops->verify_file(context, COFFEE_OTA_IMAGE_CANDIDATE, record)) {
-        set_error(error, COFFEE_OTA_ERROR_CANDIDATE_INVALID);
-        return COFFEE_OTA_RESULT_ERROR;
-    }
-    if (!ops->verify_file(context, COFFEE_OTA_IMAGE_BACKUP, record)) {
-        set_error(error, COFFEE_OTA_ERROR_BACKUP_INVALID);
-        return COFFEE_OTA_RESULT_ERROR;
-    }
-
-    if (record->phase == COFFEE_OTA_PHASE_MAIN_SELECTED) {
-        if (!ops->verify_main(context, COFFEE_OTA_IMAGE_CANDIDATE, record)) {
-            set_error(error, COFFEE_OTA_ERROR_FLASH_VERIFY);
-            return COFFEE_OTA_RESULT_ERROR;
-        }
-    } else if (record->phase == COFFEE_OTA_PHASE_MAIN_VERIFIED) {
-        if (!ops->verify_main(context, COFFEE_OTA_IMAGE_CANDIDATE, record)) {
-            set_error(error, COFFEE_OTA_ERROR_FLASH_VERIFY);
-            return COFFEE_OTA_RESULT_ERROR;
-        }
-    } else {
-        if (!persist_phase(record, COFFEE_OTA_PHASE_MAIN_COPYING,
-                           ops, context)) {
-            set_error(error, COFFEE_OTA_ERROR_JOURNAL);
-            return COFFEE_OTA_RESULT_ERROR;
-        }
-        if (!ops->copy_file_to_main(context, COFFEE_OTA_IMAGE_CANDIDATE,
-                                    record)) {
-            set_error(error, COFFEE_OTA_ERROR_COPY);
-            return COFFEE_OTA_RESULT_ERROR;
-        }
-        if (!ops->verify_main(context, COFFEE_OTA_IMAGE_CANDIDATE, record)) {
-            set_error(error, COFFEE_OTA_ERROR_FLASH_VERIFY);
-            return COFFEE_OTA_RESULT_ERROR;
-        }
-        if (!persist_phase(record, COFFEE_OTA_PHASE_MAIN_VERIFIED,
-                           ops, context)) {
-            set_error(error, COFFEE_OTA_ERROR_JOURNAL);
-            return COFFEE_OTA_RESULT_ERROR;
-        }
-    }
-
-    if (record->phase != COFFEE_OTA_PHASE_MAIN_SELECTED) {
-        if (!persist_phase(record, COFFEE_OTA_PHASE_MAIN_SELECTED,
-                           ops, context)) {
-            set_error(error, COFFEE_OTA_ERROR_JOURNAL);
-            return COFFEE_OTA_RESULT_ERROR;
-        }
-    }
-    if (!ops->select_main(context)) {
-        set_error(error, COFFEE_OTA_ERROR_BOOT_SELECT);
-        return COFFEE_OTA_RESULT_ERROR;
-    }
-    return COFFEE_OTA_RESULT_REBOOT_MAIN;
+    return ota_run_plan(record, main_state, main_release_id, false, ops, context, error);
 }
 
 coffee_ota_result_t coffee_ota_confirm_running_main(
     coffee_ota_record_t *record, const char *running_release_id,
     const coffee_ota_ops_t *ops, void *context, coffee_ota_error_t *error) {
-    set_error(error, COFFEE_OTA_ERROR_NONE);
-    if (record == NULL || !coffee_ota_record_valid(record) || ops == NULL ||
-        ops->persist == NULL || ops->mark_running_valid == NULL ||
-        !is_hex_id(running_release_id)) {
+    if (!coffee_ota_record_valid(record) || !ops || !ops->persist ||
+        !ops->mark_running_valid || !is_hex_id(running_release_id)) {
         set_error(error, COFFEE_OTA_ERROR_RECORD);
         return COFFEE_OTA_RESULT_ERROR;
     }
-
-    bool confirming_main =
-        strcmp(running_release_id, record->candidate_release_id) == 0 &&
-        (record->phase == COFFEE_OTA_PHASE_MAIN_SELECTED ||
-         record->phase == COFFEE_OTA_PHASE_MAIN_CONFIRMING);
-    bool confirming_rollback =
-        strcmp(running_release_id, record->previous_release_id) == 0 &&
-        (record->phase == COFFEE_OTA_PHASE_RESTORE_SELECTED ||
-         record->phase == COFFEE_OTA_PHASE_ROLLBACK_CONFIRMING);
-    if (!confirming_main && !confirming_rollback) {
-        set_error(error, COFFEE_OTA_ERROR_RELEASE_ID);
-        return COFFEE_OTA_RESULT_ERROR;
-    }
-    uint8_t next_phase;
-    coffee_ota_result_t result;
-    if (confirming_main) {
-        if (record->phase != COFFEE_OTA_PHASE_MAIN_CONFIRMING &&
-            !persist_phase(record, COFFEE_OTA_PHASE_MAIN_CONFIRMING,
-                           ops, context)) {
-            set_error(error, COFFEE_OTA_ERROR_JOURNAL);
-            return COFFEE_OTA_RESULT_ERROR;
-        }
-        next_phase = COFFEE_OTA_PHASE_MAIN_CONFIRMED;
-        result = COFFEE_OTA_RESULT_DONE_MAIN;
-    } else {
-        if (record->phase != COFFEE_OTA_PHASE_ROLLBACK_CONFIRMING &&
-            !persist_phase(record, COFFEE_OTA_PHASE_ROLLBACK_CONFIRMING,
-                           ops, context)) {
-            set_error(error, COFFEE_OTA_ERROR_JOURNAL);
-            return COFFEE_OTA_RESULT_ERROR;
-        }
-        next_phase = COFFEE_OTA_PHASE_ROLLBACK_CONFIRMED;
-        result = COFFEE_OTA_RESULT_DONE_RESTORED;
-    }
-
-    if (!ops->mark_running_valid(context)) {
-        set_error(error, COFFEE_OTA_ERROR_BOOT_SELECT);
-        return COFFEE_OTA_RESULT_ERROR;
-    }
-    if (!persist_phase(record, next_phase, ops, context)) {
-        set_error(error, COFFEE_OTA_ERROR_JOURNAL);
-        return COFFEE_OTA_RESULT_ERROR;
-    }
-    return result;
+    return ota_run_plan(record, COFFEE_OTA_SLOT_UNKNOWN, running_release_id, true,
+        ops, context, error);
 }

@@ -144,7 +144,12 @@ recovery_source_id=$("$python_executable" -c \
 recovery_build_dir="$workspace/build-coffee-recovery-$recovery_source_id"
 recovery_sdkconfig="$workspace/recovery-sdkconfig"
 idf.py -C "$project/firmware/recovery" -B "$recovery_build_dir" \
+    -D "COFFEE_RUST_ARCHIVE=$module/libcoffee.a" \
     -D "SDKCONFIG=$recovery_sdkconfig" build
+COFFEE_RUST_ARCHIVE="$module/libcoffee.a" \
+"$python_executable" "$project/tools/check_firmware_stacks.py" \
+    "$recovery_build_dir/coffee_recovery.elf" --recovery \
+    --toolchain-dir "$coffee_toolchain_dir" --output-dir "$workspace/stack-checks/recovery"
 "$python_executable" "$project/tools/build_release_bundle.py" finish \
     --project "$project" --workspace "$workspace" \
     --firmware "$build_dir/micropython.bin" \
@@ -157,3 +162,5 @@ cp "$recovery_build_dir/coffee_recovery.elf" "$release_output/recovery.elf"
 mkdir -p "$release_output/stack-checks"
 cp "$workspace/stack-checks/"*.log "$workspace/stack-checks/result.json" \
     "$release_output/stack-checks/"
+mkdir -p "$release_output/stack-checks/recovery"
+cp "$workspace/stack-checks/recovery/result.json" "$release_output/stack-checks/recovery/"

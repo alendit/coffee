@@ -91,7 +91,7 @@ def check_brew_cycle_frame(elf, toolchain):
     return frame
 
 
-def verify_rust_bounds(rust):
+def verify_rust_bounds(rust, *, recovery=False):
     """Check the graph's local proof obligations without running objdump.
 
     Positive frames and equality at each node force the peak to decrease
@@ -135,11 +135,17 @@ def verify_rust_bounds(rust):
             entries[name] = peak
     external = {graph[a]["name"]: size for a, size in retained.items()
                 if graph[a]["name"] in entries}
-    if (not spec.ROOTS.issubset(entries) or entries != rust["entry_peaks_bytes"]
+    required = spec.RECOVERY_ROOTS if recovery else spec.ROOTS
+    if (not required.issubset(entries) or entries != rust["entry_peaks_bytes"]
             or external != rust["retained_at_callback_bytes"]
             or max(entries.values()) != rust["max_internal_bytes"]
             or max(entries.values()) > spec.MAX_INTERNAL_BYTES):
         raise ValueError("inconsistent Rust entry bounds")
+    if recovery:
+        if set(entries) != required or external:
+            raise ValueError("unexpected recovery entry or external callback")
+        print(f"Recovery planner internal peak {max(entries.values())} B. No callbacks.")
+        return
     paths = rust["selected_task_paths"]
     if (not paths or rust["port_reserve_bytes"] < task.FIXED_PORT_RESERVE_BYTES
             or rust["irq_reserve_bytes"] < task.MINIMUM_IRQ_ADMISSION_BYTES):
@@ -159,17 +165,34 @@ def verify_rust_bounds(rust):
     print("Required external subtree limits (bytes)", limits)
 
 
-def verify_receipt(elf, receipt):
+def verify_receipt(elf, receipt, *, recovery=False):
     report = json.loads(receipt.read_text())
     if (report["result"] != "PASS" or
             report["elf_sha256"] != hashlib.sha256(elf.read_bytes()).hexdigest()):
         raise ValueError("receipt does not record a pass for this firmware ELF")
-    verify_rust_bounds(report["rust"])
+    verify_rust_bounds(report["rust"], recovery=recovery)
     print("PASS: ELF identity and recorded Rust stack arithmetic. "
           "Rerun the full gate to verify the disassembly.")
 
 
-def check(elf, toolchain, output):
+def check_recovery(elf, toolchain):
+    if __package__:
+        from . import check_rust_stack, check_storage_startup_stack as stack
+    else:
+        import check_rust_stack
+        import check_storage_startup_stack as stack
+    symbols = stack._parse_symbols(stack._run([
+        str(toolchain / "xtensa-esp32s3-elf-nm"), "-C", "-S", str(elf)]))
+    frames = stack._parse_frames(stack._run([
+        str(toolchain / "xtensa-esp32s3-elf-readelf"), "--debug-dump=frames", str(elf)]))
+    rust = {}
+    check_rust_stack.check(toolchain / "xtensa-esp32s3-elf-objdump", elf,
+                           symbols, frames, rust, recovery=True)
+    verify_rust_bounds(rust, recovery=True)
+    return rust
+
+
+def check(elf, toolchain, output, *, recovery=False):
     elf, toolchain, output = elf.resolve(), toolchain.resolve(), output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     receipt = output / "result.json"
@@ -182,34 +205,38 @@ def check(elf, toolchain, output):
         subprocess.run([str(toolchain / "xtensa-esp32s3-elf-objcopy"),
                         "--remove-section=.xt.prop", str(elf), str(analysis)], check=True)
         protected = verify_analysis_copy(elf, analysis)
-        evidence = Path(directory) / "rust.json"
-        for gate in ("check_telemetry_stack", "check_storage_startup_stack"):
-            log = output / (gate + ".log")
-            options = ["--rust-evidence", str(evidence)] if gate == "check_telemetry_stack" else []
-            with log.open("w") as stream:
-                completed = subprocess.run(
-                    [sys.executable, str(ROOT / "tools" / (gate + ".py")),
-                     str(analysis), "--toolchain-dir", str(toolchain), *options],
-                    stdout=stream, stderr=subprocess.STDOUT)
-            if completed.returncode:
-                raise RuntimeError("%s failed; see %s" % (gate, log))
-        brew_frame = check_brew_cycle_frame(analysis, toolchain)
-        rust = json.loads(evidence.read_text())
-        verify_rust_bounds(rust)
-        (output / "check_brew_cycle_frame.log").write_text(
-            "PASS: brew cycle frame %d B; budget 1024 B\n" % brew_frame)
+        if recovery:
+            rust = check_recovery(analysis, toolchain)
+        else:
+            evidence = Path(directory) / "rust.json"
+            for gate in ("check_telemetry_stack", "check_storage_startup_stack"):
+                log = output / (gate + ".log")
+                options = ["--rust-evidence", str(evidence)] if gate == "check_telemetry_stack" else []
+                with log.open("w") as stream:
+                    completed = subprocess.run(
+                        [sys.executable, str(ROOT / "tools" / (gate + ".py")),
+                         str(analysis), "--toolchain-dir", str(toolchain), *options],
+                        stdout=stream, stderr=subprocess.STDOUT)
+                if completed.returncode:
+                    raise RuntimeError("%s failed; see %s" % (gate, log))
+            brew_frame = check_brew_cycle_frame(analysis, toolchain)
+            rust = json.loads(evidence.read_text())
+            verify_rust_bounds(rust)
+            (output / "check_brew_cycle_frame.log").write_text(
+                "PASS: brew cycle frame %d B; budget 1024 B\n" % brew_frame)
         if hashlib.sha256(elf.read_bytes()).hexdigest() != original_hash:
             raise ValueError("original firmware ELF changed during stack checks")
     receipt.write_text(json.dumps({"result": "PASS", "elf_sha256": original_hash,
                                    "rust": rust,
                                    "protected_sections": protected}, indent=2) + "\n")
-    print("PASS: telemetry/storage stack gates and brew cycle frame; evidence: %s" % output)
+    print("PASS: %s stack evidence in %s" % ("recovery planner" if recovery else "main firmware", output))
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("elf", type=Path)
     parser.add_argument("--toolchain-dir", type=Path)
+    parser.add_argument("--recovery", action="store_true", help="check the recovery image Rust planner")
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--verify-receipt", type=Path, metavar="RESULT_JSON",
                         help="check the ELF hash and graph arithmetic without Xtensa tools")
@@ -218,11 +245,11 @@ def main(argv=None):
         if args.verify_receipt:
             if args.toolchain_dir or args.output_dir:
                 parser.error("--verify-receipt cannot be combined with a fresh analysis")
-            verify_receipt(args.elf, args.verify_receipt)
+            verify_receipt(args.elf, args.verify_receipt, recovery=args.recovery)
         else:
             if not args.toolchain_dir or not args.output_dir:
                 parser.error("analysis requires --toolchain-dir and --output-dir")
-            check(args.elf, args.toolchain_dir, args.output_dir)
+            check(args.elf, args.toolchain_dir, args.output_dir, recovery=args.recovery)
     except (OSError, ValueError, RuntimeError, TypeError, KeyError, subprocess.CalledProcessError) as error:
         print("ERROR: %s" % error, file=sys.stderr)
         return 1

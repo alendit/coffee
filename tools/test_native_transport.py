@@ -8985,7 +8985,7 @@ int main() {
             ota_command = [compiler, "-std=c99", "-Wall", "-Wextra", "-Werror",
                            "-I", str(CORE_DIR),
                            str(ROOT / "tools/native_transport/test_ota_transaction.c"),
-                           str(CORE_DIR / "ota_transaction.c"), "-o", str(ota_binary)]
+                           str(CORE_DIR / "ota_transaction.c"), *rust_link_args(), "-o", str(ota_binary)]
             ota_built = subprocess.run(ota_command, text=True, capture_output=True,
                                        check=False)
             self.assertEqual(ota_built.returncode, 0, ota_built.stderr)
