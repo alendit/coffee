@@ -345,7 +345,47 @@ static void test_late_join_stale_end_and_timeout(void) {
            COFFEE_BOOKOO_TIMER_REASON_LATE_CONNECTION);
 }
 
+static void test_manager_handoff(void) {
+    coffee_bookoo_timer_owner_t owner = {0};
+    coffee_bookoo_timer_event_queue_t events = {0};
+    coffee_timer_link_t link = {
+        .ready_us = 10, .generation = 7, .address_type = 1,
+        .address = {1, 2, 3, 4, 5, 6}, .ready = true,
+    };
+    coffee_bookoo_timer_event_t shot = event(
+        COFFEE_BOOKOO_TIMER_PHASE_SHOT_START, "timer", 9, 20, 20);
+    shot.flags = COFFEE_BOOKOO_TIMER_EVENT_START_READY;
+    assert(coffee_timer_admit(&owner, &events, &shot, true, 20, 1000, -1));
+    assert(coffee_timer_drain(&owner, &events, &link, 20, 1000));
+    assert(!coffee_timer_drain(&owner, &events, &link, 20, 1000));
+    uint8_t bytes[6] = {0};
+    // An outstanding tare delays reset. A completion on a replaced link
+    // must not unlock a queued start for this generation.
+    assert(!coffee_timer_prepare(&owner, &link, true, 21, 1000, -1, bytes));
+    assert(coffee_timer_prepare(&owner, &link, false, 22, 1000, -1, bytes)
+        == COFFEE_BOOKOO_TIMER_COMMAND_RESET && bytes[2] == 6);
+    assert(!coffee_timer_receipt(&owner, 8, 1, link.address, 0, 0, 23));
+    assert(!coffee_timer_prepare(&owner, &link, false, 24, 1000, -1, bytes));
+    assert(coffee_timer_receipt(&owner, 7, 1, link.address, 0, 0, 25));
+    assert(coffee_timer_prepare(&owner, &link, false, 26, 1000, -1, bytes)
+        == COFFEE_BOOKOO_TIMER_COMMAND_START && bytes[2] == 4);
+    assert(coffee_timer_receipt(&owner, 7, 1, link.address, 0, 0, 27));
+    for (unsigned i = 0; i < COFFEE_BOOKOO_TIMER_EVENT_QUEUE_CAPACITY; ++i)
+        assert(coffee_timer_admit(&owner, &events, &shot, true, 28, 1000, -1));
+    coffee_bookoo_timer_event_t end = event(
+        COFFEE_BOOKOO_TIMER_PHASE_END, "timer", 9, 20, 29);
+    assert(coffee_timer_admit(&owner, &events, &end, true, 29, 1000, -1));
+    assert(!coffee_timer_drain(&owner, &events, &link, 29, 1000));
+    const uint8_t stop = coffee_timer_prepare(&owner, &link, false, 30, 1000, -1, bytes);
+    assert(stop == COFFEE_BOOKOO_TIMER_COMMAND_STOP && bytes[2] == 5);
+    assert(coffee_timer_receipt(&owner, 7, 0, NULL, stop, -17, 31));
+    coffee_bookoo_timer_status_t status = {0};
+    assert(coffee_timer_snapshot(&owner, &events, &status) == 1);
+    assert(status.transport_status == -17 && !coffee_bookoo_timer_write_pending(&owner));
+}
+
 int main(void) {
+    test_manager_handoff();
     test_qualified_native_start_without_provisional_shot();
     test_payloads();
     test_phase_observer();

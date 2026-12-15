@@ -288,14 +288,11 @@ static void process_write_event(const callback_event_t *event) {
     }
     if (event->subkind == WRITE_BREW_TIMER) {
         portENTER_CRITICAL(&owner_mux);
-        const uint8_t command = brew_timer_owner.inflight_command;
-        if (connected_device_set && event->conn_handle == connection_handle &&
-            coffee_bookoo_timer_link_matches(&brew_timer_owner,
+        if (connected_device_set && event->conn_handle == connection_handle)
+            (void)coffee_timer_receipt(&brew_timer_owner,
                 event->connection_generation, connected_device.type,
-                connected_device.val)) {
-            (void)coffee_bookoo_timer_complete(&brew_timer_owner, command,
+                connected_device.val, COFFEE_BOOKOO_TIMER_COMMAND_NONE,
                 event->status, event->received_us);
-        }
         portEXIT_CRITICAL(&owner_mux);
         return;
     }

@@ -254,15 +254,13 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
                           "record_event_from_frame", "tare_verify_candidate")), manager)
     timer = "advance_brew_timer"
     queue = "process_brew_timer_events_locked"
-    check("BLE timer transitions", max(
-        path(task, timer, queue, "coffee_bookoo_timer_" + operation)
-        for operation in ("begin", "start", "end", "event_queue_pop", "skip")), manager)
-    check("BLE timer writes", max(path(task, timer, "coffee_bookoo_timer_" + operation)
-        for operation in ("complete", "mark_submitted", "next_command", "connection_lost")), manager)
+    check("BLE timer transitions", path(task, timer, queue, "coffee_timer_drain"), manager)
+    check("BLE timer writes", max(path(task, timer, "coffee_timer_prepare"),
+        path(task, timer, "coffee_timer_receipt")), manager)
     live = ("telemetry_task", "publish_shot_live_status")
     check("Telemetry timer phase and queue", max(
         path(*live, "coffee_bookoo_timer_phase_observe"),
-        path(*live, "coffee_ble_brew_timer_event", "coffee_bookoo_timer_event_queue_push")),
+        path(*live, "coffee_ble_brew_timer_event", "coffee_timer_admit")),
         _configured_task_stack_bytes(source) - reserve)
     check("Telemetry input checks", max(
         path("telemetry_task", "coffee_brew_" + name) for name in

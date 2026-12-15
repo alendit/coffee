@@ -406,13 +406,9 @@ class NativeOwnerSeamTests(unittest.TestCase):
         self.assertIn("telemetry_expire_cleaning_edges(state, at)", cleaning)
 
         enqueue = function_body(NATIVE, "bool coffee_ble_brew_timer_event(")
-        self.assertIn("coffee_bookoo_timer_event_queue_push", enqueue)
         self.assertIn("xTaskNotifyGive(task)", enqueue)
-        self.assertIn("COFFEE_BOOKOO_TIMER_REASON_OWNER_NOT_READY", enqueue)
 
         advance = function_body(NATIVE, "static void advance_brew_timer(")
-        self.assertIn("coffee_bookoo_timer_link_matches", advance)
-        self.assertIn("coffee_bookoo_timer_command_payload", advance)
         self.assertIn("ble_gattc_write_flat", advance)
         self.assertIn("COFFEE_BLE_MTU_SETUP_TIMEOUT_US", advance)
         self.assertIn("tare_state == TARE_QUEUED", advance)
@@ -421,7 +417,6 @@ class NativeOwnerSeamTests(unittest.TestCase):
 
         callback = function_body(NATIVE, "static void process_write_event(")
         self.assertIn("WRITE_BREW_TIMER", callback)
-        self.assertIn("coffee_bookoo_timer_complete", callback)
         manager = function_body(NATIVE, "static void manager_task(void *argument) {")
         self.assertIn("process_brew_timer_events()", manager)
         self.assertIn("advance_brew_timer()", manager)

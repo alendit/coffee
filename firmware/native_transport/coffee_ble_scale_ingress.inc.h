@@ -3,36 +3,12 @@ bool coffee_ble_brew_timer_event(const coffee_bookoo_timer_event_t *event) {
     TaskHandle_t task = NULL;
     bool accepted = false;
     portENTER_CRITICAL(&owner_mux);
-    if (!initialized || request_queue == NULL || manager_task_handle == NULL ||
-        lifecycle.state == COFFEE_SCALE_FAILED) {
-        if (event->phase == COFFEE_BOOKOO_TIMER_PHASE_SHOT_START ||
-            event->phase == COFFEE_BOOKOO_TIMER_PHASE_START) {
-            coffee_bookoo_timer_skip(&brew_timer_owner, event,
-                COFFEE_BOOKOO_TIMER_REASON_OWNER_NOT_READY);
-        } else {
-            uint32_t generation = brew_timer_owner.status.connection_generation;
-            coffee_bookoo_timer_end(&brew_timer_owner, event,
-                (uint64_t)esp_timer_get_time(),
-                COFFEE_BLE_MTU_SETUP_TIMEOUT_US);
-            if (generation != 0)
-                coffee_bookoo_timer_connection_lost(&brew_timer_owner,
-                    generation, ESP_ERR_INVALID_STATE);
-        }
-    } else if (coffee_bookoo_timer_event_queue_push(
-            &brew_timer_events, event)) {
-        accepted = true;
-        task = manager_task_handle;
-    } else if (event->phase == COFFEE_BOOKOO_TIMER_PHASE_END &&
-               coffee_bookoo_timer_end(&brew_timer_owner, event,
-                   (uint64_t)esp_timer_get_time(),
-                   COFFEE_BLE_MTU_SETUP_TIMEOUT_US)) {
-        /* A real machine-end edge must survive a full start/event backlog. */
-        accepted = true;
-        task = manager_task_handle;
-    } else {
-        coffee_bookoo_timer_skip(&brew_timer_owner, event,
-            COFFEE_BOOKOO_TIMER_REASON_EVENT_QUEUE_FULL);
-    }
+    const bool online = initialized && request_queue != NULL &&
+        manager_task_handle != NULL && lifecycle.state != COFFEE_SCALE_FAILED;
+    accepted = coffee_timer_admit(&brew_timer_owner, &brew_timer_events,
+        event, online, (uint64_t)esp_timer_get_time(),
+        COFFEE_BLE_MTU_SETUP_TIMEOUT_US, ESP_ERR_INVALID_STATE);
+    if (accepted) task = manager_task_handle;
     portEXIT_CRITICAL(&owner_mux);
     if (task != NULL) xTaskNotifyGive(task);
     return accepted;

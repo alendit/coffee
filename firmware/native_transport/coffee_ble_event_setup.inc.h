@@ -175,7 +175,6 @@ static void ensure_initialized(void) {
         coffee_scale_handoff_init(&handoff);
         coffee_scale_processor_init(&processor);
         coffee_scale_live_init(&live);
-        coffee_bookoo_timer_event_queue_init(&brew_timer_events);
 #ifdef COFFEE_BLE_ATT_RX_DIAG
         coffee_scale_att_trace_init(&att_trace);
         coffee_scale_link_diag_init(&link_diag);

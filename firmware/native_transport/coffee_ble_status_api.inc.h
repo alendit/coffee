@@ -161,8 +161,8 @@ static mp_obj_t status_object(void) {
     tare_status = tare_transport_status;
     tare_started = tare_started_us;
     tare_completed = tare_completed_us;
-    brew_timer_status = brew_timer_owner.status;
-    brew_timer_event_drops = brew_timer_events.dropped;
+    brew_timer_event_drops = coffee_timer_snapshot(&brew_timer_owner,
+        &brew_timer_events, &brew_timer_status);
     gatt_ready_at_us_copy = gatt_ready_at_us;
     stage_started = stage_started_us;
     start_started = startup_started_us;

@@ -199,45 +199,29 @@ static void execute_request(const owner_request_t *request) {
     }
 }
 
-static void process_brew_timer_phase_event_locked(
-        const coffee_bookoo_timer_event_t *event, uint64_t now_us) {
-    if (event == NULL) return;
-    if (event->phase == COFFEE_BOOKOO_TIMER_PHASE_SHOT_START) {
-        const bool ready = lifecycle.state == COFFEE_SCALE_READY &&
-            live.connected && !disconnect_pending && !termination_pending &&
-            gatt_phase == GATT_READY && command_value_handle != 0 &&
-            connected_device_set;
-        if (ready) {
-            const bool began = coffee_bookoo_timer_begin(&brew_timer_owner, event,
-                gatt_ready_at_us, live.generation, connected_device.type,
-                connected_device.val, now_us,
-                COFFEE_BLE_MTU_SETUP_TIMEOUT_US);
-            if (began && !tare_diagnostic_busy_locked() &&
-                coffee_scale_tare_request_allowed(tare_state, tare_id, tare_id)) {
-                owner_request_t request = { .kind = REQUEST_TARE,
-                    .acknowledge_tare_id = tare_id, .shot_start_tare = true };
-                (void)queue_tare_locked(&request, now_us);
-            }
-            if (began &&
-                (event->flags & COFFEE_BOOKOO_TIMER_EVENT_START_READY) != 0)
-                (void)coffee_bookoo_timer_start(&brew_timer_owner, event);
-        } else {
-            coffee_bookoo_timer_skip(&brew_timer_owner, event,
-                COFFEE_BOOKOO_TIMER_REASON_OWNER_NOT_READY);
-        }
-    } else if (event->phase == COFFEE_BOOKOO_TIMER_PHASE_START) {
-        (void)coffee_bookoo_timer_start(&brew_timer_owner, event);
-    } else if (event->phase == COFFEE_BOOKOO_TIMER_PHASE_END) {
-        (void)coffee_bookoo_timer_end(&brew_timer_owner, event, now_us,
-            COFFEE_BLE_MTU_SETUP_TIMEOUT_US);
-    }
+static coffee_timer_link_t timer_link_locked(void) {
+    coffee_timer_link_t link = {
+        .ready_us = gatt_ready_at_us,
+        .generation = live.generation,
+        .address_type = connected_device.type,
+        .ready = lifecycle.state == COFFEE_SCALE_READY && live.connected &&
+            !disconnect_pending && !termination_pending && connected_device_set &&
+            gatt_phase == GATT_READY && command_value_handle != 0,
+    };
+    memcpy(link.address, connected_device.val, sizeof(link.address));
+    return link;
 }
 
 static void process_brew_timer_events_locked(uint64_t now_us) {
-    coffee_bookoo_timer_event_t event = { 0 };
-    while (coffee_bookoo_timer_event_queue_pop(&brew_timer_events, &event)) {
-        process_brew_timer_phase_event_locked(&event, now_us);
-        memset(&event, 0, sizeof(event));
+    const coffee_timer_link_t link = timer_link_locked();
+    while (coffee_timer_drain(&brew_timer_owner, &brew_timer_events, &link,
+            now_us, COFFEE_BLE_MTU_SETUP_TIMEOUT_US)) {
+        if (!tare_diagnostic_busy_locked() &&
+            coffee_scale_tare_request_allowed(tare_state, tare_id, tare_id)) {
+            owner_request_t request = { .kind = REQUEST_TARE,
+                .acknowledge_tare_id = tare_id, .shot_start_tare = true };
+            (void)queue_tare_locked(&request, now_us);
+        }
     }
 }
 
@@ -249,67 +233,28 @@ static void process_brew_timer_events(void) {
 }
 
 static void advance_brew_timer(void) {
-    uint8_t command = COFFEE_BOOKOO_TIMER_COMMAND_NONE;
-    uint16_t handle = 0;
-    uint16_t connection = BLE_HS_CONN_HANDLE_NONE;
-    uint32_t generation = 0;
     uint8_t payload[6] = { 0 };
-    bool submit = false;
     const uint64_t now_us = (uint64_t)esp_timer_get_time();
-
     portENTER_CRITICAL(&owner_mux);
-    /* An end edge already published by telemetry cancels an unsent start. */
+    /* An end already published by telemetry cancels an unsent start. */
     process_brew_timer_events_locked(now_us);
-    const uint64_t deadline_us =
-        coffee_bookoo_timer_deadline_us(&brew_timer_owner);
-    if (deadline_us != 0 && now_us >= deadline_us) {
-        portEXIT_CRITICAL(&owner_mux);
-        return;
-    }
-    command = coffee_bookoo_timer_next_command(&brew_timer_owner);
-    if (command == COFFEE_BOOKOO_TIMER_COMMAND_NONE) {
-        portEXIT_CRITICAL(&owner_mux);
-        return;
-    }
-    generation = brew_timer_owner.status.connection_generation;
-    if (lifecycle.state != COFFEE_SCALE_READY || !live.connected ||
-        disconnect_pending || termination_pending || !connected_device_set ||
-        gatt_phase != GATT_READY || command_value_handle == 0 ||
-        !coffee_bookoo_timer_link_matches(&brew_timer_owner, live.generation,
-            connected_device.type, connected_device.val)) {
-        coffee_bookoo_timer_connection_lost(&brew_timer_owner, generation,
-                                           ESP_ERR_INVALID_STATE);
-        portEXIT_CRITICAL(&owner_mux);
-        return;
-    }
-    if (tare_state == TARE_QUEUED || tare_state == TARE_SUBMITTED ||
-        tare_diagnostic_busy_locked()) {
-        portEXIT_CRITICAL(&owner_mux);
-        return;
-    }
-    if (!coffee_bookoo_timer_command_payload(command, payload) ||
-        !coffee_bookoo_timer_mark_submitted(&brew_timer_owner, command,
-            now_us, COFFEE_BLE_MTU_SETUP_TIMEOUT_US)) {
-        portEXIT_CRITICAL(&owner_mux);
-        return;
-    }
-    connection = connection_handle;
-    handle = command_value_handle;
-    submit = true;
+    const coffee_timer_link_t link = timer_link_locked();
+    const bool busy = tare_state == TARE_QUEUED || tare_state == TARE_SUBMITTED ||
+        tare_diagnostic_busy_locked();
+    const uint8_t command = coffee_timer_prepare(&brew_timer_owner, &link, busy,
+        now_us, COFFEE_BLE_MTU_SETUP_TIMEOUT_US, ESP_ERR_INVALID_STATE, payload);
+    const uint16_t connection = connection_handle;
+    const uint16_t handle = command_value_handle;
     portEXIT_CRITICAL(&owner_mux);
 
-    if (!submit) return;
+    if (command == COFFEE_BOOKOO_TIMER_COMMAND_NONE) return;
     const int result = ble_gattc_write_flat(connection, handle, payload,
         sizeof(payload), brew_timer_write_complete_callback,
-        (void *)(uintptr_t)generation);
+        (void *)(uintptr_t)link.generation);
     if (result != 0) {
         portENTER_CRITICAL(&owner_mux);
-        if (brew_timer_owner.inflight_command == command &&
-            brew_timer_owner.status.connection_generation == generation) {
-            (void)coffee_bookoo_timer_complete(&brew_timer_owner, command,
-                1, (uint64_t)esp_timer_get_time());
-            brew_timer_owner.status.transport_status = result;
-        }
+        (void)coffee_timer_receipt(&brew_timer_owner, link.generation, 0,
+            NULL, command, result, (uint64_t)esp_timer_get_time());
         portEXIT_CRITICAL(&owner_mux);
     }
 }
