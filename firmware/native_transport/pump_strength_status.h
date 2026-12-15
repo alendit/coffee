@@ -197,6 +197,10 @@ typedef struct {
     char interface_error[COFFEE_PUMP_INTERFACE_ERROR_BYTES];
 } coffee_pump_link_status_t;
 
+#ifdef __cplusplus
+extern "C" void coffee_pump_link_pending(coffee_pump_link_status_t *link);
+#endif
+
 typedef struct {
     uint32_t idle_generation;
     uint32_t desired_generation;

@@ -62,7 +62,15 @@ int main(void) {
             self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
             subprocess.run([str(binary)], check=True)
 
-    def test_native_override_fences_and_uart_dimmer_protocol(self):
+    def test_task_runs_through_interface_changes_calibration_and_recovery(self):
+        from tools.check_rust_parity import build_dimmer
+        with tempfile.TemporaryDirectory(prefix="coffee-dimmer-") as directory:
+            task = Path(directory) / "dimmer"
+            build_dimmer(task, ROOT, rust_link_args()[0])
+            for args in ([], ["lifetime"]):
+                subprocess.run([task, *args], check=True, stdout=subprocess.DEVNULL, timeout=30)
+
+    def test_native_override_fences_and_recipe_handoff(self):
         compiler = shutil.which("c++") or shutil.which("g++") or \
             shutil.which("clang++")
         self.assertIsNotNone(compiler)

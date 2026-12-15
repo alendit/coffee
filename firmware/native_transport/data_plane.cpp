@@ -28,9 +28,6 @@
 #include "brew_pump_decision.hpp"
 #include "pump_strength_state.hpp"
 #include "pump_strength_protocol.h"
-#include "pump_strength_transaction.hpp"
-#include "pump_strength_interface.hpp"
-#include "pump_strength_transport.hpp"
 #include "pump_port_idf.hpp"
 #include "data_plane_workers.hpp"
 
@@ -821,10 +818,9 @@ extern "C" bool coffee_data_plane_start(void) {
         "display_task_created", "main", "ok", nullptr);
     if (s_pump_strength_task == nullptr) {
         TaskHandle_t pump_task = nullptr;
-        static coffee_port_driver_t s_port_driver = pump_port_driver(pump_strength_task);
         const BaseType_t pump_created = xTaskCreate(
             coffee_pump_task, "coffee_pump_strength",
-            kPumpStrengthTaskStackBytes, &s_port_driver, tskIDLE_PRIORITY + 2,
+            kPumpStrengthTaskStackBytes, const_cast<coffee_pump_driver_t *>(&s_port_driver), tskIDLE_PRIORITY + 2,
             &pump_task);
         bool pump_work_pending = false;
         portENTER_CRITICAL(&s_lock);

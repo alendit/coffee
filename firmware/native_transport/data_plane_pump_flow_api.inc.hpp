@@ -58,8 +58,7 @@ extern "C" bool coffee_data_plane_pump_interface_select(
     accepted = machine_idle && coffee_pump_strength_interface_request(
         &s_pump_strength, mode, expected_idle_generation);
     if (accepted) {
-        s_pump_link_status.interface_transition_pending = 1;
-        pump_link_clear_stale_readback(&s_pump_link_status);
+        coffee_pump_link_pending(&s_pump_link_status);
         s_pump_strength.readiness = COFFEE_PUMP_STRENGTH_WAITING;
         coffee_pump_strength_startup_calibration_update(
             &s_pump_strength, COFFEE_PUMP_STARTUP_CALIBRATION_WAITING,

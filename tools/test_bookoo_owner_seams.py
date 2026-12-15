@@ -10,7 +10,6 @@ from types import SimpleNamespace
 
 from firmware import display_dimensions
 from firmware.task_view import TaskView
-from tools.browser_source import assemble_browser_app
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,48 +35,6 @@ def function_body(source, signature):
 
 
 class NativeOwnerSeamTests(unittest.TestCase):
-    def test_dimmerlink_owner_shares_standard_port_a_and_retries_active_shots(self):
-        start = DATA_PLANE.index("constexpr int kPumpDimmerRxBufferBytes")
-        end = DATA_PLANE.index("\n}", DATA_PLANE.index("void pump_strength_task(", start)) + 2
-        owner = DATA_PLANE[start:end]
-        for token in ("COFFEE_PUMP_STRENGTH_UART_BAUD",
-                      "UART_DATA_8_BITS", "UART_PARITY_DISABLE",
-                      "UART_STOP_BITS_1",
-                      "COFFEE_PUMP_STRENGTH_UART_TX_GPIO",
-                      "COFFEE_PUMP_STRENGTH_UART_RX_GPIO",
-                      "pump_strength_boot_probe(io, &link)",
-                      "kPumpUartCommandGapUs",
-                      "wait_command_gap()",
-                      "coffee_pump_strength_startup_calibration_attempt",
-                      "kPumpStartupPrimeOnUs",
-                      "coffee_brew_startup_prime_safe",
-                      "coffee_uart_startup_prime_claim",
-                      "coffee_uart_startup_prime_release",
-                      "coffee_pump_strength_startup_retry_wait_required",
-                      "pump_strength_deadline_wait_ticks(startup_retry_at_us)"):
-            self.assertIn(token, owner)
-        self.assertIn("coffee_pump_strength_retry_wait_remaining_us(", owner)
-        self.assertIn("if (set_ack_uncertain && recovery_pending && retry_wait_us != 0)",
-                      owner)
-        self.assertIn("(void)ulTaskNotifyTake(pdTRUE, retry_wait);", owner)
-        for token in ("M5.Ex_I2C", "COFFEE_PUMP_DIMMER_UART_SET_I2C",
-                      "coffee_pump_link_resolve"):
-            self.assertNotIn(token, owner)
-        self.assertIn("bool uart_switch_to_i2c()", owner)
-        self.assertIn("if (!interface_switch_committed()) return false;", owner)
-        self.assertIn("if (uart_installed && !end_uart()) return false;", owner)
-        self.assertIn("if (uart_ready) return true;", owner)
-        self.assertIn("pump_strength_wait_for_work(io,", owner)
-        self.assertIn("(void)ulTaskNotifyTake(pdTRUE, timeout);", owner)
-        self.assertIn("coffee_uart_startup_prime_cancel", DATA_PLANE)
-        self.assertIn("coffee_data_plane_pump_strength_startup_notify", COFFEE_UART)
-        self.assertIn("MP_QSTR_startup_calibration_get_valid", COFFEE_UART)
-        browser = assemble_browser_app(ROOT / "web").decode("utf-8")
-        self.assertIn('value.task_view.pump_strength', browser)
-        self.assertIn('pumpIndicator.dataset.state = pumpState', browser)
-        self.assertIn('id="header-pump"',
-                      (ROOT / "web/index.html").read_text())
-
     @unittest.skipUnless(os.environ.get("COFFEE_DIAG_BUILD_PATH"), "requires a firmware build")
     def test_compiled_board_has_one_ble_owner_and_the_required_peer_roles(self):
         build = Path(os.environ["COFFEE_DIAG_BUILD_PATH"])

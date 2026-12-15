@@ -223,6 +223,36 @@ def reference_tree(work):
     return base
 
 
+def build_dimmer(binary, root, archive, reference=False):
+    tests = ROOT / "tools/native_transport"
+    native = root / "firmware/native_transport"
+    extra = []
+    if reference:
+        pressure = binary.with_suffix(".o")
+        subprocess.run(["cc", "-O2", "-std=c11", "-ffp-contract=off", "-c",
+                        native / "pressure_sensor.c", "-o", pressure], check=True)
+        extra = ["-DREFERENCE", pressure]
+    subprocess.run(["c++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-O2",
+                    "-ffp-contract=off", "-I", native, "-I", tests / "port",
+                    tests / "compare_dimmer.cpp", *extra, archive, "-lm", "-o", binary],
+                   check=True)
+
+
+def compare_dimmer(base, archive):
+    outputs = []
+    for label, root in (("original", base), ("rust", ROOT)):
+        binary = base / ("pump-" + label)
+        build_dimmer(binary, root, archive, root == base)
+        outputs.append(subprocess.check_output([binary], timeout=30).splitlines())
+    count = 0
+    for count, (old, new) in enumerate(zip(*outputs, strict=True), 1):
+        if old != new:
+            raise RuntimeError(f"dimmer trace {count} differs: {old!r} != {new!r}")
+    if not count:
+        raise RuntimeError("empty dimmer comparison")
+    print(f"PASS pump task, {count} waits with control, wire and pressure traces", flush=True)
+
+
 def compare_brew_turns(base):
     """Trace the old and new task at the same point after every turn."""
     from tools.test_brew_native import build_runtime_witness
@@ -316,6 +346,7 @@ def run():
         subprocess.run([binary], check=True)
         base = reference_tree(work)
         compare_brew_turns(base)
+        compare_dimmer(base, archive)
         compare_admission(work, base, archive)
         compare_calendar(work, flags, archive)
         compare_display(work, flags, archive)

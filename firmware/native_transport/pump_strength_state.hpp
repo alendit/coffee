@@ -113,11 +113,6 @@ static inline bool coffee_pump_strength_startup_calibration_confirmed(
         state->startup_calibration_get_percent == 0U;
 }
 
-static inline bool coffee_pump_strength_startup_retry_wait_required(
-    uint64_t retry_at_us, uint64_t now_us) {
-    return retry_at_us != 0 && retry_at_us > now_us;
-}
-
 static inline void coffee_pump_strength_set_error(
     coffee_pump_strength_state_t *state, const char *error) {
     if (state == nullptr) return;

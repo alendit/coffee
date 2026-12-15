@@ -1,12 +1,86 @@
-//! Exclusive owner of Port A. The FreeRTOS task lends its state to the worker
-//! for the task lifetime. No handle is published with the link snapshot.
+//! One task owns both transports on the shared pins. Only commands and
+//! detached readings cross the board boundary.
+mod dimmer;
+mod startup;
+mod worker;
+
 use crate::{
     Context,
     pressure::{Acquisition, Event, Io, Status, coffee_pressure_acquisition_step},
+    snapshots::{Link, PumpPower, PumpReceipt, PumpTurn},
 };
-use core::{ffi::c_void, mem::MaybeUninit, ptr::NonNull};
+use core::{
+    cell::UnsafeCell,
+    ffi::c_void,
+    mem::MaybeUninit,
+    ptr::NonNull,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
-callback!(worker, Worker, () -> ());
+include!(concat!(env!("OUT_DIR"), "/dimmer_commands.rs"));
+
+type Error = &'static [u8];
+type Result<T> = core::result::Result<T, Error>;
+const NONE: u8 = 0;
+const I2C: u8 = 1;
+const UART: u8 = 2;
+const RETRY_US: u64 = 10_000_000;
+const PREEMPTED: Error = b"interface_change_preempted";
+const SET_NO_ACK: Error = b"set_no_ack";
+
+fn copy(dst: &mut [u8], src: &[u8]) {
+    for (out, byte) in dst.iter_mut().zip(src.iter().chain(core::iter::once(&0))) {
+        *out = *byte;
+        if *byte == 0 {
+            break;
+        }
+    }
+    if let Some(last) = dst.last_mut() {
+        *last = 0;
+    }
+}
+
+#[derive(Default)]
+struct Retry {
+    failures: u8,
+    next: u64,
+}
+
+impl Retry {
+    fn failed(&mut self, now: u64) {
+        self.failures = self.failures.saturating_add(1);
+        let shift = self.failures - 1;
+        let delay = if shift > 50 {
+            u64::MAX
+        } else {
+            10_000u64 << shift
+        };
+        self.next = now.saturating_add(delay);
+    }
+}
+
+type Clock = extern "C" fn() -> u64;
+type Uart = extern "C" fn(u8, *const u8, u32) -> i32;
+type Selection = extern "C" fn(u8) -> i32;
+type Power = extern "C" fn(&mut PumpPower);
+type Publish = extern "C" fn(&Link);
+type Exchange = extern "C" fn(u8, &mut PumpTurn) -> i32;
+type Pressure = extern "C" fn(&Status, Option<&Event>);
+
+#[repr(C)]
+pub struct Driver {
+    bus: BusDriver,
+    start: unsafe extern "C" fn(Context) -> i32,
+    receive: unsafe extern "C" fn(Context, *mut u8) -> i32,
+    pressure: Pressure,
+    clock: Clock,
+    uart: Uart,
+    selection: Selection,
+    power: Power,
+    publish: Publish,
+    exchange: Exchange,
+}
+
 callback!(create, Create, () -> Context);
 callback!(attach, Attach, (adc: bool) -> Context);
 callback!(release, Release, () -> bool);
@@ -15,8 +89,7 @@ callback!(write, Write, (reg: u8, value: u8) -> i32);
 callback!(probe, Probe, (address: u16) -> i32);
 
 #[repr(C)]
-pub struct Driver {
-    run: Worker,
+pub struct BusDriver {
     create: Create,
     attach: Attach,
     remove: Release,
@@ -36,6 +109,8 @@ struct Adc(NonNull<c_void>);
 
 enum Port {
     Closed,
+    Installed,
+    Uart,
     Ready(Bus, Dimmer, Option<Adc>),
     RemovingDimmer(Bus, Dimmer),
     RemovingBus(Bus),
@@ -43,21 +118,35 @@ enum Port {
     RemovingAdc(Bus, Dimmer, Adc),
 }
 
-pub struct Pump {
-    driver: &'static Driver,
+struct Pump<'a> {
+    driver: &'a Driver,
+    io: &'a mut Buffers,
+    last_tx: u64,
+    startup_retry: u64,
+    last_failure: Error,
+    retry: Retry,
+    running: bool,
     port: Port,
-    pressure: Acquisition,
 }
 
-impl Pump {
+impl Pump<'_> {
     fn close(&mut self) -> bool {
         use Port::*;
-        let d = self.driver;
+        let d = &self.driver.bus;
         // Leave Ready *before* tearing down. Each successful transition drops
         // exactly the handle the driver consumed. Retry from the first failure.
         loop {
             let (next, failed) = match core::mem::replace(&mut self.port, Closed) {
                 Closed => return true,
+                Installed | Uart => {
+                    let _ = self.uart(FLUSH, &[], 0);
+                    if self.uart(DELETE, &[], 0) != 0 {
+                        (ResettingPins, false)
+                    } else {
+                        // Never issue a transfer on a partially removed port.
+                        (Installed, true)
+                    }
+                }
                 Ready(b, m, Some(a)) => (RemovingAdc(b, m, a), false),
                 Ready(b, m, None) => (RemovingDimmer(b, m), false),
                 RemovingAdc(b, m, a) => {
@@ -103,7 +192,7 @@ impl Pump {
         if !self.close() {
             return false;
         }
-        let d = self.driver;
+        let d = &self.driver.bus;
         let Some(bus) = NonNull::new(create(d.create, core::ptr::null_mut())).map(Bus) else {
             return false;
         };
@@ -114,98 +203,181 @@ impl Pump {
         };
         // A missing ADC is a pressure fault, not a dimmer startup failure.
         let adc = NonNull::new(attach(d.attach, bus.0.as_ptr(), true)).map(Adc);
-        self.pressure.attached();
+        self.io.pressure.attached();
         self.port = Port::Ready(bus, dimmer, adc);
         true
     }
 }
 
-// FreeRTOS supplies a static adapter table. The callback runs synchronously
-// and must neither retain the loan nor reenter an active operation. Production
-// runs forever. A host worker can return after draining a finite trace.
+#[inline(never)]
+extern "C" fn clock(f: Clock) -> u64 {
+    f()
+}
+#[inline(never)]
+extern "C" fn serial(f: Uart, op: u8, data: *const u8, arg: u32) -> i32 {
+    f(op, data, arg)
+}
+#[inline(never)]
+extern "C" fn selection(f: Selection, mode: u8) -> i32 {
+    f(mode)
+}
+#[inline(never)]
+extern "C" fn power(f: Power, sample: &mut PumpPower) {
+    f(sample)
+}
+#[inline(never)]
+extern "C" fn publish(f: Publish, link: &Link) {
+    f(link)
+}
+#[inline(never)]
+extern "C" fn exchange(f: Exchange, op: u8, turn: &mut PumpTurn) -> i32 {
+    f(op, turn)
+}
+#[inline(never)]
+extern "C" fn pressure(f: Pressure, status: &Status, event: Option<&Event>) {
+    f(status, event)
+}
+
+struct Buffers {
+    turn: PumpTurn,
+    link: Link,
+    last_shot: [u8; PumpTurn::EMPTY.shot_id.len()],
+    pressure: Acquisition,
+    status: MaybeUninit<Status>,
+    event: MaybeUninit<Event>,
+}
+
+// Borrow the buffers for the task lifetime, including all transfer waits.
+// SAFETY: ACTIVE is acquired before initialization. No reference is kept by
+// the driver. Only a host adapter can finish and release the slot.
+struct Slot(UnsafeCell<MaybeUninit<Buffers>>);
+unsafe impl Sync for Slot {}
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+static SLOT: Slot = Slot(UnsafeCell::new(MaybeUninit::uninit()));
+
 #[unsafe(no_mangle)]
-pub extern "C" fn coffee_pump_task(driver: &'static Driver) {
+pub extern "C" fn coffee_pump_task(driver: &Driver) {
+    if ACTIVE.swap(true, Ordering::Acquire) {
+        return;
+    }
+    // SAFETY: the single owner has exclusive use of this storage.
+    let slot = unsafe { &mut *SLOT.0.get() };
+    let io = slot.write(Buffers {
+        link: Link::EMPTY,
+        turn: PumpTurn::EMPTY,
+        last_shot: [0; PumpTurn::EMPTY.shot_id.len()],
+        pressure: Acquisition::new(),
+        status: MaybeUninit::uninit(),
+        event: MaybeUninit::uninit(),
+    });
     let mut pump = Pump {
         driver,
+        io,
         port: Port::Closed,
-        pressure: Acquisition::new(),
+        last_tx: 0,
+        startup_retry: 0,
+        last_failure: b"",
+        retry: Retry::default(),
+        running: true,
     };
-    worker(driver.run, (&raw mut pump).cast());
-    pump.close();
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_port_open(pump: &mut Pump) -> bool {
-    pump.open()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_port_close(pump: &mut Pump) -> bool {
-    pump.close()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_port_ready(pump: &Pump) -> bool {
-    matches!(pump.port, Port::Ready(..))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_port_read(pump: &mut Pump, reg: u8, value: *mut u8) -> i32 {
-    match &mut pump.port {
-        Port::Ready(_, dimmer, _) => read(pump.driver.read, dimmer.0.as_ptr(), reg, value),
-        _ => pump.driver.invalid_state,
+    pump.run();
+    #[cfg(not(target_arch = "xtensa"))]
+    if pump.close() {
+        ACTIVE.store(false, Ordering::Release);
     }
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_port_write(pump: &mut Pump, reg: u8, value: u8) -> i32 {
-    match &mut pump.port {
-        Port::Ready(_, dimmer, _) => write(pump.driver.write, dimmer.0.as_ptr(), reg, value),
-        _ => pump.driver.invalid_state,
+impl Pump<'_> {
+    fn now(&self) -> u64 {
+        clock(self.driver.clock)
+    }
+
+    fn send(&mut self, op: u8) -> i32 {
+        exchange(self.driver.exchange, op, &mut self.io.turn)
+    }
+
+    fn publish(&self) {
+        publish(self.driver.publish, &self.io.link);
+    }
+
+    fn sample(&mut self) {
+        let io = match &mut self.port {
+            Port::Ready(_, _, Some(adc)) => Some(Io {
+                context: adc.0.as_ptr(),
+                start: Some(self.driver.start),
+                read: Some(self.driver.receive),
+            }),
+            _ => None,
+        };
+        let now = self.now();
+        let available = self.i2c();
+        let b = &mut self.io;
+        let emitted = coffee_pressure_acquisition_step(
+            Some(&mut b.pressure),
+            io.as_ref(),
+            available,
+            now,
+            Some(&mut b.event),
+            Some(&mut b.status),
+        );
+        // SAFETY: all three required outputs are supplied. Acquisition
+        // initializes both records on every such call.
+        unsafe {
+            pressure(
+                self.driver.pressure,
+                b.status.assume_init_ref(),
+                emitted.then(|| b.event.assume_init_ref()),
+            );
+        }
+    }
+
+    fn i2c(&self) -> bool {
+        matches!(self.port, Port::Ready(..))
+    }
+    fn ready(&self) -> bool {
+        self.i2c() || matches!(self.port, Port::Uart)
+    }
+    fn uart(&self, op: u8, data: &[u8], arg: u32) -> i32 {
+        serial(self.driver.uart, op, data.as_ptr(), arg)
+    }
+
+    fn begin(&mut self, mode: u8) -> bool {
+        if mode == I2C {
+            return self.open();
+        }
+        if matches!(self.port, Port::Uart) {
+            return true;
+        }
+        if mode != UART || !self.close() || self.uart(INSTALL, &[], 0) == 0 {
+            return false;
+        }
+        self.port = Port::Installed;
+        if self.uart(ROUTE, &[], 0) == 0 {
+            self.close();
+            return false;
+        }
+        self.port = Port::Uart;
+        true
     }
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_port_probe(pump: &mut Pump, address: u16) -> i32 {
-    match &mut pump.port {
-        Port::Ready(bus, _, _) => probe(pump.driver.probe, bus.0.as_ptr(), address),
-        _ => pump.driver.invalid_state,
-    }
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_port_wakeup(pump: &Pump) -> u64 {
-    if coffee_port_ready(pump) {
-        pump.pressure.wakeup()
-    } else {
-        0
+    #[test]
+    fn lost_acks_back_off_without_wrapping_the_clock() {
+        let mut retry = Retry::default();
+        for delay in [10_000, 20_000, 40_000, 80_000, 160_000, 320_000, 640_000] {
+            let at = retry.next;
+            retry.failed(at);
+            assert_eq!(retry.next - at, delay);
+        }
+        retry.failed(u64::MAX - 1);
+        assert_eq!(retry.next, u64::MAX);
+        for _ in 0..300 {
+            retry.failed(1);
+        }
+        assert_eq!(retry.next, u64::MAX);
     }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_port_sample(
-    pump: &mut Pump,
-    start: unsafe extern "C" fn(Context) -> i32,
-    receive: unsafe extern "C" fn(Context, *mut u8) -> i32,
-    now: u64,
-    event: &mut MaybeUninit<Event>,
-    status: &mut MaybeUninit<Status>,
-) -> bool {
-    let io = match &mut pump.port {
-        Port::Ready(_, _, Some(adc)) => Some(Io {
-            context: adc.0.as_ptr(),
-            start: Some(start),
-            read: Some(receive),
-        }),
-        _ => None,
-    };
-    let ready = coffee_port_ready(pump);
-    coffee_pressure_acquisition_step(
-        Some(&mut pump.pressure),
-        io.as_ref(),
-        ready,
-        now,
-        Some(event),
-        Some(status),
-    )
 }
