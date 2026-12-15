@@ -1725,7 +1725,10 @@ def _check_elf(elf, toolchain_dir):
         "activation backup verification": activation_backup_verify_depth,
     }
     poc_storage_depths = _usb_ota_poc_storage_depths(
-        (steady_outer_depth, router_frame), frame_sizes)
+        (steady_outer_depth, router_frame), frame_sizes,
+        # Each Rust operation returns before the adapter starts I/O. Include
+        # the Rust cap even if the driver allowance is reduced in the future.
+        io_allowance=max(OTA_FILE_IO_STACK_ALLOWANCE_BYTES, rust_stack.MAX_INTERNAL_BYTES))
 
     known_depth = max(startup_depth, staging_prepare_depth,
                       retry_mount_depth, retry_store_depth,

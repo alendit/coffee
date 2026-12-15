@@ -14,7 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 UPSTREAM = "b992e86366c965ee872e5d42815d8cfc11236341"
 SOURCES = ("brew_pid.c", "brew_output_stop_decision.cpp", "pressure_sensor.c",
            "bookoo_scale.c", "bookoo_scale_timer.c", "bookoo_scale_lifecycle.c",
-           "temperature_learning.c", "transport_core.c", "control_core.c", "ota_transaction.c")
+           "temperature_learning.c", "transport_core.c", "control_core.c", "ota_transaction.c",
+           "usb_ota_poc.c")
 
 
 def upstream(name):
@@ -236,6 +237,10 @@ def run():
         subprocess.run([binary], check=True, input=replay() * 2 + replay(damaged=True) * 2)
         subprocess.run(["cc", "-std=c11", *flags, ROOT / "tools/native_transport/compare_ota.c",
                         ROOT / "firmware/native_transport/ota_transaction.c", work / "ota_transaction.o",
+                        archive, "-lm", "-o", binary], check=True)
+        subprocess.run([binary], check=True)
+        subprocess.run(["cc", "-std=c11", *flags, ROOT / "tools/native_transport/compare_usb_ota.c",
+                        ROOT / "firmware/native_transport/usb_ota_poc.c", work / "usb_ota_poc.o",
                         archive, "-lm", "-o", binary], check=True)
         subprocess.run([binary], check=True)
         compare_brew_turns(work)

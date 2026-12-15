@@ -7,8 +7,8 @@ use core::mem::{MaybeUninit, offset_of};
 
 const MAGIC: [u8; 8] = *b"COFOTA1\0";
 const VERSION: [u8; 2] = 1u16.to_le_bytes();
-const MAX_IMAGE: u32 = 0xe00000;
-type Id = [u8; 65];
+pub(super) const MAX_IMAGE: u32 = 0xe00000;
+pub(super) type Id = [u8; 65];
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -47,11 +47,17 @@ fn valid_id(id: &Id) -> bool {
 // An ID supplied by the platform can be a short C string. Inspect only
 // through the first terminator. All 65 bytes must be present on success.
 pub(super) unsafe fn read_id<'a>(src: *const u8) -> Option<&'a Id> {
+    unsafe { read_hex::<false>(src) }
+}
+
+// The USB format allows both hex cases. SD documents require lowercase.
+pub(super) unsafe fn read_hex<'a, const UPPER: bool>(src: *const u8) -> Option<&'a Id> {
     if src.is_null() {
         return None;
     }
     for i in 0..64 {
-        if !hex(unsafe { *src.add(i) }) {
+        let b = unsafe { *src.add(i) };
+        if !(hex(b) || UPPER && (b'A'..=b'F').contains(&b)) {
             return None;
         }
     }
@@ -97,8 +103,12 @@ pub extern "C" fn coffee_ota_record_crc32(record: Option<&Record>) -> u32 {
     let Some(record) = record else {
         return 0;
     };
+    crc32(&record.bytes()[..offset_of!(Record, crc)])
+}
+
+pub(super) fn crc32(bytes: &[u8]) -> u32 {
     let mut crc = u32::MAX;
-    for &byte in &record.bytes()[..offset_of!(Record, crc)] {
+    for &byte in bytes {
         crc ^= u32::from(byte);
         for _ in 0..8 {
             crc = (crc >> 1) ^ (0xedb88320 & (0u32.wrapping_sub(crc & 1)));

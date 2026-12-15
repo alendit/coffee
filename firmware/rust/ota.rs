@@ -4,6 +4,7 @@
 //! A reset always resumes from the last durable record.
 mod identity;
 mod record;
+mod usb;
 
 use core::mem::MaybeUninit;
 use record::{Record, coffee_ota_record_valid};

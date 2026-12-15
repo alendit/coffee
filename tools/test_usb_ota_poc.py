@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from tools.rust_host import rust_link_args
 from tools.native_source import read_native_source
 
 
@@ -41,7 +42,7 @@ class UsbOtaPocTests(unittest.TestCase):
                 "-I", str(ROOT / "firmware/native_transport"),
                 str(ROOT / "tools/native_transport/test_usb_ota_poc.c"),
                 str(ROOT / "firmware/native_transport/usb_ota_poc.c"),
-                "-o", str(binary),
+                *rust_link_args(), "-o", str(binary),
             ], check=False, capture_output=True, text=True)
             self.assertEqual(compile_result.returncode, 0,
                              compile_result.stderr)
@@ -121,7 +122,7 @@ class UsbOtaPocTests(unittest.TestCase):
             built_fixture = subprocess.run([
                 cxx, "-std=c++17", "-Wall", "-Wextra", "-Werror",
                 "-I", str(ROOT / "firmware/native_transport"),
-                str(fixture_path), str(core_object), "-o", str(binary),
+                str(fixture_path), str(core_object), *rust_link_args(), "-o", str(binary),
             ], check=False, capture_output=True, text=True)
             self.assertEqual(built_fixture.returncode, 0, built_fixture.stderr)
             result = subprocess.run([str(binary)], check=False,
@@ -327,7 +328,7 @@ class UsbOtaPocTests(unittest.TestCase):
                 "-I", str(ROOT / "firmware/native_transport"),
                 str(fixture_path),
                 str(ROOT / "firmware/native_transport/network_stream.cpp"),
-                str(core_object), "-o", str(binary),
+                str(core_object), *rust_link_args(), "-o", str(binary),
             ], check=False, capture_output=True, text=True)
             self.assertEqual(built_fixture.returncode, 0, built_fixture.stderr)
             result = subprocess.run([str(binary)], check=False,
