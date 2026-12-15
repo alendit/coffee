@@ -461,11 +461,11 @@ class NativeOwnerSeamTests(unittest.TestCase):
 
     def test_startup_deadline_fences_each_slow_host_stage(self):
         manager = function_body(NATIVE, "static void manager_task(void *argument) {")
-        init_call = manager.index("start_ops.nimble_init")
+        init_call = manager.index("start_nimble()")
         init_fence = manager.index("expire_startup_at_deadline", init_call)
         init_result = manager.index("coffee_scale_lifecycle_nimble_init_result", init_fence)
         host_gate = manager.index("may_start_host", init_result)
-        host_call = manager.index("start_ops.host_task_start", host_gate)
+        host_call = manager.index("start_nimble_host_task()", host_gate)
         host_fence = manager.index("expire_startup_at_deadline", host_call)
         host_result = manager.index("coffee_scale_lifecycle_host_task_result", host_fence)
         self.assertLess(init_call, init_fence)

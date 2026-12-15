@@ -65,14 +65,14 @@ static int nimble_port_init(void) {
 ''' + production + r'''
 int main(void) {
     available = 40 * 1024 - 1; largest = 32 * 1024;
-    assert(start_nimble(NULL) == ESP_ERR_NO_MEM && calls == 0);
+    assert(start_nimble() == ESP_ERR_NO_MEM && calls == 0);
     assert(!nimble_init_memory.attempted && nimble_init_memory.complete);
     assert(nimble_init_memory.before_free == available);
     assert(nimble_init_memory.result == ESP_ERR_NO_MEM);
     available = 64 * 1024; largest = 16 * 1024 - 1;
-    assert(start_nimble(NULL) == ESP_ERR_NO_MEM && calls == 0);
+    assert(start_nimble() == ESP_ERR_NO_MEM && calls == 0);
     available = 40 * 1024; largest = 16 * 1024;
-    assert(start_nimble(NULL) == 123 && calls == 1);
+    assert(start_nimble() == 123 && calls == 1);
     assert(nimble_init_memory.attempted && nimble_init_memory.complete);
     assert(nimble_init_memory.before_free == 40 * 1024);
     assert(nimble_init_memory.before_largest == 16 * 1024);

@@ -264,8 +264,7 @@ static void start_cccd_readback(uint16_t connection, uint16_t descriptor) {
 }
 #endif
 
-static int start_nimble(void *context) {
-    (void)context;
+static int start_nimble(void) {
     // The S3 controller's ROM asserts after an internal DMA allocation fails,
     // before nimble_port_init can return an error. The measured startup uses
     // about 31 KiB; require 40 KiB and a 16 KiB block before entering that path.
@@ -306,8 +305,7 @@ static void nimble_host_task(void *argument) {
     return;
 }
 
-static int start_nimble_host_task(void *context) {
-    (void)context;
+static int start_nimble_host_task(void) {
     BaseType_t result = xTaskCreatePinnedToCoreWithCaps(
         nimble_host_task, "nimble_host", NIMBLE_HS_STACK_SIZE, NULL,
         COFFEE_BLE_HOST_PRIORITY, &host_task_handle, NIMBLE_CORE,

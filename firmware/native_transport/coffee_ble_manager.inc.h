@@ -459,7 +459,7 @@ static void manager_task(void *argument) {
         return;
     }
 
-    int result = start_ops.nimble_init(start_ops.context);
+    int result = start_nimble();
     expire_startup_at_deadline();
     uint64_t init_result_us = (uint64_t)esp_timer_get_time();
     portENTER_CRITICAL(&owner_mux);
@@ -482,7 +482,7 @@ static void manager_task(void *argument) {
     }
     ble_hs_cfg.sync_cb = sync_callback;
     ble_hs_cfg.reset_cb = reset_callback;
-    result = start_ops.host_task_start(start_ops.context);
+    result = start_nimble_host_task();
     expire_startup_at_deadline();
     uint64_t task_result_us = (uint64_t)esp_timer_get_time();
     portENTER_CRITICAL(&owner_mux);

@@ -375,12 +375,6 @@ static void reset_bookoo_gatt(void) {
 
 #include "coffee_ble_gatt_callbacks.inc.h"
 
-static const coffee_scale_start_ops_t start_ops = {
-    .context = NULL,
-    .nimble_init = start_nimble,
-    .host_task_start = start_nimble_host_task,
-};
-
 #include "coffee_ble_connection_lifecycle.inc.h"
 
 #include "coffee_ble_gatt_setup.inc.h"
