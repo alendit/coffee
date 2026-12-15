@@ -311,7 +311,7 @@ class NativeOwnerSeamTests(unittest.TestCase):
 
     def test_native_module_is_staged_and_links_the_existing_idf_bt_owner(self):
         for source in ("coffee_ble.c",
-                       "bookoo_scale_gatt.c", "bookoo_scale_lifecycle.c"):
+                       "bookoo_scale_gatt.c"):
             self.assertIn(source, CORE_CMAKE)
         self.assertIn("idf_component_get_property(COFFEE_BT_COMPONENT_LIB bt COMPONENT_LIB)",
                       CORE_CMAKE)

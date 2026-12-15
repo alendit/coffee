@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import unittest
 from tools.native_source import read_native_source
+from tools.rust_host import rust_library
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -299,7 +300,7 @@ int main(void) {
                 [compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
                  "-I", str(ROOT / "firmware/native_transport"),
                  str(harness_path),
-                 str(ROOT / "firmware/native_transport/bookoo_scale_lifecycle.c"),
+                 rust_library(),
                  "-o", str(executable)],
                 text=True, capture_output=True, check=False)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
