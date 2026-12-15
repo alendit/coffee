@@ -32,8 +32,6 @@ SLOTS = {
     "npl_funcs_ro": (None, 176, (40, 68, 72, 100, 104, 108, 132, 144, 160, 164)),
 }
 POOL = -2  # Abstract, initialized NimBLE memory pool.
-ROM_VPRINTF = 0x40043D8C
-ROM_WRITE_CHAR = 0x40043CC4
 
 
 def _instructions(platform, name, literals):
@@ -61,9 +59,9 @@ def _require(code, pattern, context):
 
 def _console(platform, body):
     # CONFIG_ESP_CONSOLE_NONE on both builds. CPU1 clears both ROM outputs
-    # before it signals ready. The ROM lock slots retain their reset value.
-    # This requires the stock reset environment and no later application
-    # installation of a printf hook or ROM output channel.
+    # before it signals ready. With both slots null, the pinned ROM
+    # ets_printf returns before its lock and formatter. Installing an
+    # output channel at runtime would invalidate this precondition.
     _require(body("call_start_cpu1"),
              "movi a11,0|movi a10,1|call8 esp_rom_install_channel_putc|"
              "movi a11,0|movi a10,2|call8 esp_rom_install_channel_putc", "ROM console")
@@ -71,9 +69,8 @@ def _console(platform, body):
     for slot in (1, 2):
         _require(setter, "mov a10,a3|s32i a3,a8,0|"
                  f"l32r a8,ets_install_putc{slot}|callx8 a8", "putc")
-    for slot in (0x3FCEF74C, 0x3FCEF748, 0x3FCEF754, 0x3FCEF750):
+    for slot in (0x3FCEF754, 0x3FCEF750):
         platform.tables[slot, 0] = {0}
-    platform.inputs[ROM_VPRINTF] = {"a2": frozenset([ROM_WRITE_CHAR])}
 
 
 def _controller(body):

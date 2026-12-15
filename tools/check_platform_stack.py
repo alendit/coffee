@@ -111,7 +111,7 @@ def verify(rust):
         raise ValueError("unreachable platform function")
     bluetooth = reachable(roots[name]["address"] for name in ble.GATT)
     required = {"ble_hs_hci_acl_tx_now", "ble_gattc_exchange_mtu", "ble_att_tx",
-                "ble_transport_acl_put", "npl_freertos_mutex_pend", "ets_vprintf",
+                "ble_transport_acl_put", "npl_freertos_mutex_pend", "ets_printf",
                 *ble.CONTROLLER}
     if missing := required - {graph[pc]["name"] for pc in bluetooth}:
         raise ValueError(f"missing Bluetooth paths to {sorted(missing)}")
@@ -267,13 +267,7 @@ class Frame:
                     raise ValueError(f"uninitialized ring method at offset {offset}")
         self.returns = True
 
-    def known_spill(self, slot, value):
-        # The hash-checked ROM saves its putc argument at SP+52. Its
-        # address-taken array at SP holds the base 8/10/16 conversion of
-        # at most 64 bits (at most 22 digits and a trailing NUL).
-        if self.name == "ets_vprintf":
-            return slot == 52 and value == frozenset([ble.ROM_WRITE_CHAR])
-
+    def ring_spill(self, slot, value):
         # The parameter is spilled for the final xQueueGenericSend, where
         # its address is the read-only queue payload. Never treat another
         # address-taken slot as a private code pointer.

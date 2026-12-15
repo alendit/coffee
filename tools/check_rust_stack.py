@@ -508,7 +508,7 @@ def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=
                 slot = int(args[2], 0) & ~3
                 facts.pop(slot, None)
                 if (op in ("s32i", "s32i.n") and dest in facts and
-                        (slot + 4 <= private or platform and platform.known_spill(slot, facts[dest]))):
+                        (slot + 4 <= private or platform and platform.ring_spill(slot, facts[dest]))):
                     facts[slot] = facts[dest]
         elif platform and op == "ill" and platform.terminal(op, args, False):
             continue
