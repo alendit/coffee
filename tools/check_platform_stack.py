@@ -8,9 +8,11 @@ import re
 import subprocess
 
 if __package__:
+    from . import check_touch_stack as touch, check_port_yield
     from . import check_rust_stack as xt, check_nimble_stack as ble
     from .check_storage_startup_stack import _parse_symbols
 else:
+    import check_touch_stack as touch, check_port_yield
     import check_rust_stack as xt, check_nimble_stack as ble
     from check_storage_startup_stack import _parse_symbols
 
@@ -27,7 +29,7 @@ PRESSURE_IO = {
     "(anonymous namespace)::pump_pressure_start_conversion(void*)": "i2c_master_transmit",
     "(anonymous namespace)::pump_pressure_read_conversion(void*, unsigned char*)": "i2c_master_receive",
 }
-DRIVERS = {*ble.GATT, *BOOT, *xt.TASK_STACK, *PRESSURE_IO}
+DRIVERS = {"coffee_touch_service", *ble.GATT, *BOOT, *xt.TASK_STACK, *PRESSURE_IO}
 
 
 def verify(rust):
@@ -88,6 +90,12 @@ def verify(rust):
             if (prefix != depth or prefix != rust["retained_at_callback_bytes"]["coffee_scale_task"]
                     or path["available_bytes"] != available):
                 raise ValueError(f"unverified GATT dispatch depth for {name}")
+        if name == "coffee_touch_service":
+            allocation = tasks["coffee_touch_task"]["bytes"]
+            available = allocation - rust["port_reserve_bytes"] - rust["irq_reserve_bytes"]
+            if (prefix != rust["retained_at_callback_bytes"]["coffee_touch_task"]
+                    or path["available_bytes"] != available):
+                raise ValueError("unverified touch worker dispatch")
         if name in PRESSURE_IO:
             callees = graph[addr]["callees"]
             if len(callees) != 1 or graph[callees[0]]["name"] != PRESSURE_IO[name]:
@@ -110,6 +118,11 @@ def verify(rust):
 
     if reachable(r["address"] for r in roots.values()) != graph.keys():
         raise ValueError("unreachable platform function")
+    inputs = reachable([roots["coffee_touch_service"]["address"]])
+    required = {touch.TOUCH_UPDATE, touch.PANEL_READ, touch.TOUCH_READ,
+                "vPortYield", "vTaskSwitchContext", "coffee_startup_diagnostics_worker"}
+    if missing := required - {graph[pc]["name"] for pc in inputs}:
+        raise ValueError(f"missing touch paths to {sorted(missing)}")
     bluetooth = reachable(roots[name]["address"] for name in ble.GATT)
     required = {"ble_hs_hci_acl_tx_now", "ble_gattc_exchange_mtu", "ble_att_tx",
                 "ble_transport_acl_put", "npl_freertos_mutex_pend", "ets_printf",
@@ -233,6 +246,10 @@ class Frame:
         self.returns = False
 
     def initial(self):
+        if self.name == touch.TOUCH_UPDATE:
+            return {"a2": frozenset([touch.POLL])}
+        if self.name == touch.PANEL_READ:
+            return {"a2": frozenset([touch.PANEL])}
         if self.name in {"os_memblock_get", "os_memblock_put"}:
             return {"a2": frozenset([ble.POOL])}
         if self.name in RING_USERS:
@@ -295,6 +312,12 @@ class Frame:
             if any(arg in self.inputs.get(target, {}) for target in targets):
                 facts.pop(slot, None)
 
+    def load_byte(self, base, offset):
+        if (self.name == touch.PANEL_READ and base == frozenset([touch.SENSOR])
+                and offset == 16 and (touch.SENSOR, 0) in self.tables):
+            return frozenset([0])  # CoreS3 Touch::_cfg.bus_shared
+        return None
+
     def load(self, bases, offset):
         result = set()
         for base in bases:
@@ -347,6 +370,7 @@ class Platform:
         self.by_name = {n: (a, s) for a, s, n in symbols}
         self.leaves.update({body: size for _, body, size in xt.ROM_LEAVES.values()})
         self.inputs = {}
+        self.port_yield = None
         self.bind_tables()
         self.names = {}
         self.sizes = {}
@@ -395,6 +419,9 @@ class Platform:
         listing = subprocess.check_output(
             [self.objdump.with_name("xtensa-esp32s3-elf-nm"), "-SC", self.elf], text=True)
         ble.bind(self, listing)
+        if "coffee_touch_service" in self.by_name:
+            touch.bind(self)
+            self.port_yield = check_port_yield.validate(self, listing)
         hook = re.findall(r"^([0-9a-f]+) 00000004 b alloc_failed_callback$", listing, re.M)
         if len(hook) == 1 and "heap_caps_register_failed_alloc_callback" not in listing:
             self.tables[int(hook[0], 16), 0] = {0}
@@ -508,6 +535,11 @@ class Platform:
         raise ValueError(f"unknown ROM veneer at {address:#x}")
 
     def visit(self, address):
+        if self.port_yield and address == self.port_yield[0]:
+            self.names[address] = "vPortYield"
+            self.sizes[address] = 32
+            self.edges[address] = {self.port_yield[1]}
+            return
         if address in self.rust:
             node = self.rust[address]
             name = node["name"]

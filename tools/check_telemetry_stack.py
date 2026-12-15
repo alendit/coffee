@@ -274,9 +274,10 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     _verify_callbacks(objdump, elf, table, [symbol(touch_service)[0]])
     if application[symbol(touch)[0]][1] != table[0]:
         raise ValueError("unexpected touch task argument")
-    check("Touch input and history", max(rust[touch],
-          platform.retained[touch] + path(touch_service, "coffee_touch_history")),
-          linked_tasks[touch]["bytes"] - reserve)
+    available = linked_tasks[touch]["bytes"] - reserve
+    check("Touch sampling and gestures", rust[touch], available)
+    platform.charge(touch_service, symbol(touch_service)[0],
+                    platform.retained[touch], available, paths)
     panel = "coffee_panel_service"
     display = "coffee_display_task"
     budget_display = _configured_task_stack_bytes(source, "coffee_display_timing::" + display) - reserve

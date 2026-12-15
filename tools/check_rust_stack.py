@@ -481,6 +481,9 @@ def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=
                     facts[dest] = "stack"
                 elif source is not None:
                     facts[dest] = source
+            elif op == "l8ui" and platform:
+                if value := platform.load_byte(source, int(args[2], 0)):
+                    facts[dest] = value
             elif op in ("l32i", "l32i.n"):
                 offset = int(args[2], 0)
                 if args[1] == "a1" and offset in facts:

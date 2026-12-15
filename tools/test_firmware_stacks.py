@@ -51,7 +51,7 @@ class FirmwareReceiptTests(unittest.TestCase):
             for change in ("image", "cycle", "peak", "callback", "overflow",
                            "driver", "prefix", "allocation", "import", "task_budget",
                            "telemetry", "detached_recorder", "ring_method", "creation",
-                           "gatt_prefix", "controller", "storage_owner", "storage_reserve",
+                           "gatt_prefix", "controller", "yield", "touch_device", "storage_owner", "storage_reserve",
                            "storage_journal"):
                 with self.subTest(change=change):
                     report = json.loads(receipt.read_text())
@@ -90,10 +90,15 @@ class FirmwareReceiptTests(unittest.TestCase):
                                 caller["callees"].remove(recorder)
                     elif change == "gatt_prefix":
                         rust["platform"]["roots"]["gatt_exchange_mtu"]["prefix_bytes"] -= 16
-                    elif change in ("ring_method", "controller"):
+                    elif change in ("ring_method", "controller", "yield", "touch_device"):
+                        from tools.check_touch_stack import TOUCH_READ
                         graph = rust["platform"]["functions"]
-                        name = ("prvGetItemByteBuf" if change == "ring_method"
-                                else "API_vhci_host_send_packet")
+                        name = {
+                            "ring_method": "prvGetItemByteBuf",
+                            "controller": "API_vhci_host_send_packet",
+                            "yield": "vTaskSwitchContext",
+                            "touch_device": TOUCH_READ,
+                        }[change]
                         method = next(a for a, n in graph.items() if n["name"] == name)
                         for caller in graph.values():
                             if method in caller["callees"]:
