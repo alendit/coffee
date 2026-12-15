@@ -1783,7 +1783,7 @@ int main(void) {
             built = subprocess.run([
                 compiler, "-std=c99", "-Wall", "-Wextra", "-Werror",
                 "-I", str(CORE_DIR), str(caller),
-                str(CORE_DIR / "transport_core.c"), "-o", str(binary)],
+                rust_library(), "-o", str(binary)],
                 text=True, capture_output=True, check=False)
             self.assertEqual(built.returncode, 0, built.stderr)
             completed = subprocess.run([str(binary)], text=True,
@@ -3487,7 +3487,7 @@ int main() {
             path.write_text(witness)
             built = subprocess.run([compiler, "-std=c++11", "-Wall", "-Wextra",
                 "-Werror", "-I", str(CORE_DIR), "-x", "c++", str(path),
-                str(CORE_DIR / "transport_core.c"), "-o", str(binary)],
+                "-x", "none", rust_library(), "-o", str(binary)],
                 text=True, capture_output=True)
             self.assertEqual(built.returncode, 0, built.stderr)
             completed = subprocess.run([str(binary)], capture_output=True)
@@ -3794,7 +3794,7 @@ int main() {
             path.write_text(witness, encoding="utf-8")
             built = subprocess.run([compiler, "-std=c++11", "-Wall", "-Wextra",
                 "-Werror", "-pthread", "-I", str(CORE_DIR), "-x", "c++",
-                str(path), str(CORE_DIR / "transport_core.c"),
+                str(path),
                 "-x", "none", rust_library(), "-o", str(binary)],
                 text=True, capture_output=True, check=False)
             self.assertEqual(built.returncode, 0, built.stderr)
@@ -4751,7 +4751,6 @@ int main() {
 
     def test_control_worker_stack_margin_and_borrowed_frame_event_are_observable(self):
         source = read_native_source((CORE_DIR / "coffee_uart.c"))
-        transport = (CORE_DIR / "transport_core.c").read_text(encoding="utf-8")
         tx_start = source.index("typedef struct {\n    unsigned direction;\n    unsigned tx_port;")
         tx_end = source.index("} coffee_tx_context_t;", tx_start)
         tx_context = source[tx_start:tx_end]
@@ -4771,10 +4770,6 @@ int main() {
         status_start = source.index("static mp_obj_t coffee_uart_status_dict(")
         status_end = source.index("\nstatic mp_obj_t coffee_uart_status(", status_start)
         status = source[status_start:status_end]
-        serialized_start = transport.index(
-            "coffee_forward_result_t coffee_forward_serialized_chunk(")
-        serialized_end = transport.index("\nvoid coffee_lifecycle_init(", serialized_start)
-        serialized = transport[serialized_start:serialized_end]
         worker_start = source.index("static void native_worker(void *arg) {")
         worker_end = source.index("\nstatic void reset_run_counters(void) {", worker_start)
         worker = source[worker_start:worker_end]
@@ -4791,11 +4786,6 @@ int main() {
         self.assertIn(".control_event = event", frame)
         self.assertNotIn(".control_event = *event", frame)
         self.assertIn("coffee_forward_serialized_chunk(", frame)
-        self.assertIn("coffee_forward_chunk(", serialized)
-        self.assertIn("finish(context", serialized)
-        self.assertIn("unlock(context)", serialized)
-        self.assertLess(serialized.index("coffee_forward_chunk("),
-                        serialized.index("finish(context"))
         self.assertIn("if (tx->has_control_event)", lock)
         self.assertIn("coffee_control_authorize_event(", lock)
         self.assertIn("if (tx->has_control_event)", finish)
@@ -8885,9 +8875,9 @@ int main() {
         with tempfile.TemporaryDirectory(prefix="coffee-native-core-") as directory:
             binary = Path(directory) / "test-core"
             command = [compiler, "-std=c99", "-Wall", "-Wextra", "-Werror",
-                       "-DCOFFEE_CAPTURE_RING_CAPACITY=2", "-I", str(CORE_DIR),
+                       "-I", str(CORE_DIR),
                        str(ROOT / "tools/native_transport/test_core.c"),
-                       str(CORE_DIR / "transport_core.c"), "-o", str(binary)]
+                       rust_library(), "-o", str(binary)]
             built = subprocess.run(command, text=True, capture_output=True,
                                    check=False)
             self.assertEqual(built.returncode, 0, built.stderr)
@@ -8930,7 +8920,7 @@ int main() {
             owner_command = [compiler, "-std=c99", "-Wall", "-Wextra", "-Werror",
                              "-pthread", "-I", str(CORE_DIR),
                              str(ROOT / "tools/native_transport/test_owner.c"),
-                             str(CORE_DIR / "transport_core.c"), "-o", str(owner_binary)]
+                             rust_library(), "-o", str(owner_binary)]
             owner_built = subprocess.run(owner_command, text=True,
                                          capture_output=True, check=False)
             self.assertEqual(owner_built.returncode, 0, owner_built.stderr)

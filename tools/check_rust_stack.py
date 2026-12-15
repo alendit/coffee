@@ -23,7 +23,24 @@ ROM_LEAVES = {
     0x40002544: ("__udivdi3", 0x400568FC, 32),
 }
 PRESSURE = "coffee_pressure_acquisition_step"
+# Only these single-purpose C ABI thunks may dispatch an argument as code.
+# Every one must call precisely the pointer received in a2. The call graph
+# ends at the external callback, whose separate budget includes all reentry.
+UART_CALLBACKS = {"coffee::transport::" + name for name in (
+    "notify", "check", "forward::write", "forward::lock", "forward::finish",
+    "lifecycle::reserve", "lifecycle::install", "lifecycle::port_op",
+    "lifecycle::timed", "lifecycle::publish",
+)}
 ROOTS = {
+    "coffee_capture_record_jsonl", "coffee_capture_ring_pop", "coffee_capture_ring_push",
+    "coffee_forward_chunk", "coffee_forward_serialized_chunk",
+    "coffee_generated_admission_dequeued", "coffee_generated_admission_reserve",
+    "coffee_generated_admission_submission_complete", "coffee_lifecycle_fault",
+    "coffee_lifecycle_start", "coffee_lifecycle_start_with_snapshot", "coffee_lifecycle_stop",
+    "coffee_machine_event_ring_push", "coffee_machine_event_ring_read",
+    "coffee_owner_claim_mask", "coffee_reservation_preclaim", "coffee_reservation_release",
+    "coffee_reservation_transfer_to_lifecycle", "coffee_validate_egress_bytes",
+    "coffee_validate_uart_pair",
     "coffee_pressure_acquisition_next_wakeup_us", "coffee_scale_live_disconnect",
     "coffee_scale_live_invalidate", "coffee_scale_processor_new_generation",
     "coffee_brew_pid_step", "coffee_brew_pid_reset", "coffee_brew_output_stop_calculate",
@@ -78,6 +95,8 @@ def calls(disassembly, start, size, frame, name):
     first = code[start][0]
     pending = deque([first])
     states = {first: {"a3": "io"} if name == PRESSURE else {}}
+    if name in UART_CALLBACKS:
+        states[first]["a2"] = "uart"
     callees = set()
     callbacks = set()
 
@@ -108,6 +127,8 @@ def calls(disassembly, start, size, frame, name):
             if isinstance(target, int):
                 callees.add(target)
             elif name == PRESSURE and target in ("read", "start"):
+                callbacks.add(target)
+            elif name in UART_CALLBACKS and target == "uart":
                 callbacks.add(target)
             else:
                 raise ValueError(f"unresolved call at {pc:#x}")
@@ -142,6 +163,8 @@ def calls(disassembly, start, size, frame, name):
         join(following, facts)
     if name == PRESSURE and callbacks != {"start", "read"}:
         raise ValueError("could not identify both pressure I/O callback sites")
+    if name in UART_CALLBACKS and (callbacks != {"uart"} or callees):
+        raise ValueError(f"unrecognized UART dispatch in {name}")
     return callees
 
 
@@ -202,7 +225,7 @@ def check(objdump, elf, symbols, frame_sets):
     for address, (_, name) in sorted(functions.items()):
         targets = [functions[t][1] if t in functions else ROM_LEAVES[t][0]
                    for t in sorted(graph[address])]
-        if name == PRESSURE:
+        if name == PRESSURE or name in UART_CALLBACKS:
             targets.append("external I/O excluded")
         print(f"Rust {name}: frame={frames[address]} peak={depths[address]} B",
               ", ".join(targets))

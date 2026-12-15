@@ -18,9 +18,8 @@
 #define COFFEE_TIMING_TX_LOCK_WAIT 0x08U
 #define COFFEE_TIMING_TX_ENQUEUE 0x10U
 #define COFFEE_INSTALL_PARTIAL 1
-#ifndef COFFEE_CAPTURE_RING_CAPACITY
+// Shared ABI with the fixed-size capture ring in Rust.
 #define COFFEE_CAPTURE_RING_CAPACITY 32
-#endif
 
 typedef enum {
     COFFEE_STATE_STOPPED = 0,
@@ -166,6 +165,23 @@ typedef struct {
     uint32_t abandoned_bytes;
     coffee_error_t last_error;
 } coffee_lifecycle_t;
+
+// A stride mismatch here would let Rust overwrite the next C object.
+#if defined(__cplusplus) || __STDC_VERSION__ >= 201112L
+#ifdef __cplusplus
+#define COFFEE_TRANSPORT_SIZE(t, n) static_assert(sizeof(t) == n, #t)
+#else
+#define COFFEE_TRANSPORT_SIZE(t, n) _Static_assert(sizeof(t) == n, #t)
+#endif
+COFFEE_TRANSPORT_SIZE(coffee_capture_record_t, 304);
+COFFEE_TRANSPORT_SIZE(coffee_capture_ring_t, 9736);
+COFFEE_TRANSPORT_SIZE(coffee_machine_event_t, 232);
+COFFEE_TRANSPORT_SIZE(coffee_machine_event_batch_t, 3728);
+COFFEE_TRANSPORT_SIZE(coffee_machine_event_ring_t, 7440);
+COFFEE_TRANSPORT_SIZE(coffee_lifecycle_t, 20);
+COFFEE_TRANSPORT_SIZE(coffee_uart_config_t, 32);
+#undef COFFEE_TRANSPORT_SIZE
+#endif
 
 typedef enum {
     COFFEE_RESERVATION_NONE = 0,

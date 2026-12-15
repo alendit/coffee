@@ -105,10 +105,10 @@ static int test_capture_full_does_not_hold_forwarding(void) {
     fake_writer_t writer = {0};
     size_t enqueued = 0;
 
-    record.sequence = 1;
-    CHECK(coffee_capture_ring_push(&ring, &record));
-    record.sequence = 2;
-    CHECK(coffee_capture_ring_push(&ring, &record));
+    for (unsigned i = 1; i <= COFFEE_CAPTURE_RING_CAPACITY; ++i) {
+        record.sequence = i;
+        CHECK(coffee_capture_ring_push(&ring, &record));
+    }
     CHECK(ring.count == COFFEE_CAPTURE_RING_CAPACITY);
 
     coffee_forward_result_t result = coffee_forward_chunk(
@@ -119,7 +119,7 @@ static int test_capture_full_does_not_hold_forwarding(void) {
     CHECK(writer.output_length == sizeof(input));
     CHECK(memcmp(writer.output, input, sizeof(input)) == 0);
 
-    record.sequence = 3;
+    record.sequence = COFFEE_CAPTURE_RING_CAPACITY + 1;
     record.length = sizeof(input);
     CHECK(!coffee_capture_ring_push(&ring, &record));
     CHECK(ring.count == COFFEE_CAPTURE_RING_CAPACITY);

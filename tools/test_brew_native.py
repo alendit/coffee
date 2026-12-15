@@ -21,7 +21,7 @@ def build_runtime_witness(executable, harness=None, shared=False):
     cxx = os.environ.get("CXX", "c++")
     sources = [NATIVE / name for name in (
         "brew_runtime.c", "temperature_learning.c",
-        "transport_core.c", "control_core.c")]
+        "control_core.c")]
     sources.append(harness or ROOT / "tools/native_transport/test_brew_runtime_cycle.c")
     include_flags = ["-I", str(NATIVE), "-I", str(ROOT / "tools/native_transport")]
     with tempfile.TemporaryDirectory(prefix="coffee-brew-runtime-objects-",
