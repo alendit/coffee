@@ -49,7 +49,7 @@ the compiler, ROM, linked objects or flags requires repeating the check.
    fail the check. The checker tracks word spills in the private part of a
    frame. It excludes the 16-byte register save area and slots at or beyond
    a materialized local address. Partial writes invalidate the whole word.
-   Pressure calls through the start/read fields and typed UART dispatch
+   Pressure calls through the start/read fields and typed UART and BLE dispatch
    through the first ABI argument are external boundaries. The checker
    rejects any other unresolved dispatch. The compiler can fold equivalent
    dispatch functions together, including install, join and write.
@@ -85,7 +85,7 @@ by branch within the same frame.
 
 ## Scope of the evidence
 
-In main image `20261215113804` the PID step used 96 bytes plus a 16-byte
+In main image `20261215115047` the PID step used 96 bytes plus a 16-byte
 division helper. Including the 48-byte task and 320-byte cycle gives
 480 bytes against 3,552 available. The output-stop prediction uses
 592 bytes through the cycle and 608 through command processing. Those
@@ -100,7 +100,7 @@ These are **requirements on ESP-IDF**, not measured bounds on its drivers.
 The callbacks must not reenter acquisition. The checker verifies the driver
 entry frames fit and reports the remaining proof obligations explicitly.
 
-The gate covers 81 linked Rust entry points and 136 functions including
+The gate covers 130 linked Rust entry points and 195 functions including
 the iterator helpers pulled in from core. The largest internal peak is
 880 bytes in the cleaning handoff. Thus 880
 available bytes at the Rust boundary suffice for the Rust frames and
@@ -116,6 +116,11 @@ excludes the stack used by external callbacks and the task reserves.
 | Same paths through finish, capture and ring push | 3,936 B | 4,576 B |
 | UART supervisor, startup and cleanup before callbacks | 320 B | 3,552 B |
 | Storage task through batch capture and JSONL encoding | 1,200 B | 7,648 B |
+| BLE manager through discovery before GATT callbacks | 992 B | 3,552 B |
+| BLE manager through sample processing | 960 B | 3,552 B |
+| BLE manager through timer transitions | 1,152 B | 3,552 B |
+| BLE manager through timer write decisions | 960 B | 3,552 B |
+| Telemetry through timer phase observation and queue handoff | 2,224 B | 3,552 B |
 
 For those paths a complete synchronous transmit callback, including any
 nested calls back into Rust, must fit in 1,440 bytes. A supervisor callback
@@ -123,6 +128,11 @@ must fit in 3,232 bytes. The capture row covers one such nested path.
 Other driver calls, telemetry branches, and alternative callers require
 their own bounds. The table deliberately charges each transmit callback
 the maximum internal forwarding depth even if it runs higher in the chain.
+
+For discovery the checker verifies the linked GATT operations table and
+the manager reference to it. Each complete synchronous callback, including
+NimBLE and any reentry, must fit in 2,560 bytes. A later GAP or discovery
+event on the host task needs its own caller bound.
 
 The check cannot certify arbitrary workspace programs, FreeRTOS or SDK
 internals, other native paths, recovery firmware, or hardware behavior.

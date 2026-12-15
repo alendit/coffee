@@ -196,7 +196,57 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve):
     print(f"Required external bound for each supervisor callback: <= {supervisor - lifecycle} B")
     check("Storage capture JSONL", path("storage_task", "storage_task_loop",
           "storage_task_capture_batch", "encode_record", "coffee_capture_record_jsonl"), storage)
-    return {"each_transmit_callback": worker - tx, "each_supervisor_callback": supervisor - lifecycle}
+    # BLE manager and telemetry call the same timer owner on different stacks.
+    manager = budget(read_native_source("coffee_ble.c"), r"#define COFFEE_BLE_MANAGER_STACK_BYTES (\d+)")
+    task = "manager_task"
+    gatt = max(path(task, "coffee_scale_gatt_" + operation) for operation in (
+        "setup_begin_peer_mtu", "setup_begin_wait_peer_mtu", "setup_mtu_result",
+        "setup_peer_mtu_result", "service_event", "characteristic_event", "descriptor_event"))
+    check("BLE discovery before callbacks", gatt, manager)
+    callbacks = ("gatt_exchange_mtu", "gatt_discover_service", "gatt_discover_characteristics",
+                 "gatt_discover_descriptors", "gatt_write_cccd")
+    if f"({symbol('gatt_ops')[0]:x} <gatt_ops>)" not in assembly(task):
+        raise RuntimeError("BLE manager does not reference the checked GATT table")
+    _verify_gatt_callbacks(objdump, elf, symbol("gatt_ops"), [symbol(fn) for fn in callbacks])
+    check("BLE discovery through adapter entry", gatt + max(map(frame, callbacks)), manager)
+    print(f"Required external bound for each complete GATT callback: <= {manager - gatt} B")
+    check("BLE parsing and live sample", max(path(task, "coffee_scale_" + operation)
+        for operation in ("parse_advertisement", "processor_process_one", "live_publish",
+                          "record_event_from_frame", "tare_verify_candidate")), manager)
+    timer = "advance_brew_timer"
+    queue = "process_brew_timer_events_locked"
+    check("BLE timer transitions", max(
+        path(task, timer, queue, "coffee_bookoo_timer_" + operation)
+        for operation in ("begin", "start", "end", "event_queue_pop", "skip")), manager)
+    check("BLE timer writes", max(path(task, timer, "coffee_bookoo_timer_" + operation)
+        for operation in ("complete", "mark_submitted", "next_command", "connection_lost")), manager)
+    live = ("telemetry_task", "publish_shot_live_status")
+    check("Telemetry timer phase and queue", max(
+        path(*live, "coffee_bookoo_timer_phase_observe"),
+        path(*live, "coffee_ble_brew_timer_event", "coffee_bookoo_timer_event_queue_push")),
+        _configured_task_stack_bytes(source) - reserve)
+    return {"each_transmit_callback": worker - tx, "each_supervisor_callback": supervisor - lifecycle,
+            "each_gatt_callback": manager - gatt}
+
+
+def _verify_gatt_callbacks(objdump, elf, table, callbacks):
+    # GATT uses a constant table of six little-endian 32-bit pointers.
+    address, size, _ = table
+    dump = _run([str(objdump), "-s", "--start-address=%#x" % address,
+                 "--stop-address=%#x" % (address + size), str(elf)])
+    words = []
+    for line in dump.splitlines():
+        columns = line.split()
+        if not columns or not re.fullmatch(r"[a-f0-9]{8}", columns[0]):
+            continue
+        if int(columns[0], 16) != address + 4 * len(words):
+            raise RuntimeError("discontinuous GATT operations table")
+        for value in columns[1:5]:
+            if not re.fullmatch(r"[a-f0-9]{8}", value):
+                break
+            words.append(int.from_bytes(bytes.fromhex(value), "little"))
+    if size != 24 or words != [0, *(callback[0] for callback in callbacks)]:
+        raise RuntimeError("unexpected BLE dispatch table")
 
 
 def _pressure_stack(objdump, elf, symbols, frame_sets, source, rust, reserve):
