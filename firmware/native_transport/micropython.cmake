@@ -416,8 +416,6 @@ if(NOT COFFEE_TINYUSB_COMPONENT_DIR OR
    NOT EXISTS "${COFFEE_TINYUSB_COMPONENT_DIR}/src/tusb.h")
     message(FATAL_ERROR "pinned espressif/tinyusb component is not available")
 endif()
-target_link_libraries(usermod_coffee_uart INTERFACE "${CMAKE_CURRENT_LIST_DIR}/libcoffee.a")
-
 target_include_directories(usermod_coffee_uart INTERFACE
     "${COFFEE_TINYUSB_COMPONENT_DIR}/src")
 
