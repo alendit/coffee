@@ -34,7 +34,7 @@ if [[ ! -x "$prefix/bin/rustc" && -z "${COFFEE_ESP_RUST:-}" ]]; then
 fi
 export PATH="$prefix/bin:$PATH"
 export RUSTC="$prefix/bin/rustc"
-if ! "$RUSTC" -vV | grep -Fxq "commit-hash: $revision"; then
+if ! "$RUSTC" -vV | grep -Fx "commit-hash: $revision" >/dev/null; then
     echo "Expected esp-rs/rust-build v$version under $prefix" >&2
     exit 2
 fi
