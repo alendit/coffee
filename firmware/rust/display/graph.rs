@@ -43,8 +43,11 @@ fn merged(old: u8, new: u8) -> u8 {
 
 impl Graph {
     pub(super) fn clear(&mut self) {
-        for bin in self.trace.chunks_exact_mut(4) {
-            bin.copy_from_slice(&[EMPTY, GAP, EMPTY, EMPTY]);
+        for i in 0..BINS {
+            self.trace[i * 4] = EMPTY;
+            self.trace[i * 4 + 1] = GAP;
+            self.trace[i * 4 + 2] = EMPTY;
+            self.trace[i * 4 + 3] = EMPTY;
         }
         self.pump_trace.fill(EMPTY);
         self.pressure_trace.fill(EMPTY);
