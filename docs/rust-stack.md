@@ -48,6 +48,16 @@ With a standalone ELF the checker uses the recorded root set. Supply the
 matching Rust archive for the independent export coverage check. Changing
 the compiler, ROM, linked objects or flags requires repeating the check.
 
+To check the Bluetooth diagnostic variant, reuse the SDK from the standard
+build with a fresh output directory. Each build stamps a new commit and
+tag, so expect new image hashes. Keep each bundle's own report with its ELF.
+
+```sh
+COFFEE_BLE_ATT_RX_DIAG=1 COFFEE_BUILD_NAME=build-coffee-rust-diag \
+    COFFEE_BUILD_OUTPUT="$work/artifact-diagnostic" \
+    bash tools/build-firmware.sh --reuse "$work"
+```
+
 ## Why the bound holds
 
 1. [The build gate](../tools/check_firmware_stacks.py) checks that the
@@ -89,7 +99,10 @@ the compiler, ROM, linked objects or flags requires repeating the check.
    `max(P, R + C)` bounds the whole invocation. For entries without
    callbacks, `P` alone suffices.
 5. The telemetry checker adds the resulting peaks to the selected caller
-   chains. It subtracts 336 bytes for port state and alignment and 208 bytes
+   chains. For transport calls it restarts decoding at branch targets
+   obscured by alignment padding. A literal call requires a matching
+   target address and register, with the call immediately after the load.
+   The checker subtracts 336 bytes for port state and alignment and 208 bytes
    for interrupt admission and spill before comparing with the configured
    task reservation. The bounds assume the pinned windowed ABI, valid C
    arguments and stack slots, no asynchronous reentry on that task stack,
@@ -119,10 +132,13 @@ by branch within the same frame.
 
 ## Scope of the evidence
 
-For main image `20261215125831` (commit `2d45eea318f33cfe074cb2b332dc025077b27956`),
-the ELF SHA-256 is `e0c4a1b609a58d6bdbc631c3bf50fcedc6846ff54a7c484beece0e67ee1d6afb`.
+Both builds use the ESP-IDF 5.5.5 pin and the pressure diagnostics from
+upstream commit `b992e86366c965ee872e5d42815d8cfc11236341`.
+
+For main image `20261215132300` (commit `65b9c0857e47aa2941995a00a2b5962b4e9cbc94`),
+the ELF SHA-256 is `97c1ec6de284cadac6fb0dbd3d0c0ff7ba67bad9a683e81794172afb36a51eb3`.
 The SHA-256 of `result.json` is
-`e99fee3a971702e344ffb6105f90a2a1283182398866797a11bf360250ec759e`.
+`dda48c66052a2c0fe175c358c4432c8f05fd0266e289e32f8627d664d73ed76b`.
 The gate covers 61 task paths in this image. The smallest margin after
 reserves is 640 bytes on UART capture. The following table lists a subset.
 The PID step uses 96 bytes plus a 16-byte division helper. Including
@@ -130,16 +146,17 @@ the 48-byte task and 368-byte cycle gives 528 bytes against 3,552 available.
 The output-stop prediction uses 624 bytes through the cycle and 592
 through command processing. Other branches need separate checks.
 
-The pressure acquisition entry uses 224 bytes. Its internal peak is
-288 bytes including nested helpers. During synchronous I/O the caller
-retains 592 + 208 + 224 bytes and the start or read adapter adds 48 or 32
-bytes. With a 3,072-byte pump task and the same reserves, the entire
-transmit subtree must fit in 1,456 bytes and the receive subtree in 1,472.
+The pressure acquisition entry uses 176 bytes. Its internal peak is
+272 bytes including nested helpers. During synchronous I/O the pump task,
+pressure wrapper and acquisition entry retain 624 + 240 + 176 bytes.
+The start and read adapters add 48 and 32 bytes respectively. With a
+3,072-byte pump task and the same reserves, the entire transmit subtree
+must fit in 1,440 bytes and the receive subtree in 1,456.
 These are **requirements on ESP-IDF**. The driver subtrees remain unproven.
 The callbacks must not reenter acquisition. The checker verifies the driver
 entry frames fit and reports the remaining proof obligations explicitly.
 
-The gate covers 193 linked Rust entry points, 314 functions including
+The gate covers 193 linked Rust entry points, 315 functions including
 core and newlib math helpers, and 29 ROM veneers. Of these entries, 178
 have no path to a callback. For those 178, **880 available bytes at
 entry suffice** under the assumptions above. The other 15 need an
@@ -175,10 +192,10 @@ These sum to 880 bytes before task and interrupt reserves.
 | BLE manager through sample processing | 960 B | 3,552 B |
 | BLE manager through timer transitions | 1,152 B | 3,552 B |
 | BLE manager through timer write decisions | 960 B | 3,552 B |
-| Telemetry through timer phase observation and queue handoff | 2,224 B | 3,552 B |
+| Telemetry through timer phase observation and queue handoff | 2,240 B | 3,552 B |
 | Telemetry through machine input checks | 592 B | 3,552 B |
-| Pump through startup safety checks | 1,104 B | 2,528 B |
-| Pump through pressure calculation before external I/O | 1,088 B | 2,528 B |
+| Pump through startup safety checks | 1,136 B | 2,528 B |
+| Pump through pressure calculation before external I/O | 1,136 B | 2,528 B |
 
 For boot the gate verifies the task entry and 16,384-byte reservation
 in the compiled call from `app_main` to `xTaskCreatePinnedToCore`. Decoding
@@ -201,18 +218,18 @@ event on the host task needs its own caller bound.
 
 ## Bluetooth diagnostic build
 
-The same checker ran on `20261215125419` (commit
-`9ed41ac5a1270e71ab779a5f5c876401f0c07d11`, main ELF SHA-256
-`18d350712bec1477c81282a9d2ccf063adfa333359f07f7e177409b317c89b1c`).
-With `COFFEE_BLE_ATT_RX_DIAG=1`, 203 Rust entries and 324 functions
+The same checker ran on `20261215132022` (commit
+`a2d96e42258dd2f7d4dcac0e6d258d2ec614f639`, main ELF SHA-256
+`1ca6de6c938f5f5920cbcd4d7d624bc75370d1f9cdb4a41c9d199ac165669cbf`).
+With `COFFEE_BLE_ATT_RX_DIAG=1`, 203 Rust entries and 325 functions
 were linked. Of the 203 entries, 186 have no path to a callback and
 17 require a bound on external code. The internal peak remained 880
 bytes. The diagnostic BLE manager uses 1,008 bytes before discovery
 callbacks, leaving 2,544 bytes per complete GATT callback. The command
-probe uses at most 928 bytes before callbacks. The original build
-receipt lists 61 paths. Reanalysis with the probe checks added in
-`ab25c5c` covers 63. The reanalysis report has SHA-256
-`f360fb24430269c0834faa96d46dd6a6d2894e31e05b50f082b98da892eebf61`.
+probe uses at most 928 bytes before callbacks. The build checks 63
+task paths, including both Bluetooth probe paths. The SHA-256 of
+`result.json` is
+`eb5a61aa6b5dab0ffb631d1044e0105625417afaee32816a2c070c7ca4d82fd6`.
 Both builds had a minimum reported margin of 640 bytes through UART capture.
 
 ## What remains unproved
