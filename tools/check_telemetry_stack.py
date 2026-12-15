@@ -159,9 +159,11 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
           "coffee_machine_profile_decode"), boot_budget)
     claim = path(*boot, "coffee_reservation_preclaim")
     release = path(*boot, "coffee_reservation_release")
-    for callback in ("idf_claim_reservation", "idf_release_reservation"):
-        if f"({symbol(callback)[0]:x} <{callback}>)" not in assembly("coffee_machine_boot"):
+    for callback, prefix in zip(check_platform_stack.BOOT, (claim, release), strict=True):
+        addr = symbol(callback)[0]
+        if f"({addr:x} <{callback}>)" not in assembly("coffee_machine_boot"):
             raise RuntimeError(f"unverified cold boot callback {callback}")
+        platform.charge(callback, addr, prefix, boot_budget, paths)
     check("Cold boot UART ownership", claim + path("idf_claim_reservation",
           "coffee_machine_uart_reserve_native", "coffee_owner_claim_mask"), boot_budget)
     check("Cold boot UART release before driver", release + frame("idf_release_reservation"),
@@ -208,7 +210,17 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     lifecycle = max(path("native_supervisor", "coffee_lifecycle_start_with_snapshot"),
                     path("native_supervisor", "supervisor_cleanup", "coffee_lifecycle_stop"))
     check("UART lifecycle before callbacks", lifecycle, supervisor)
-    print(f"Required external bound for each supervisor callback: <= {supervisor - lifecycle} B")
+    table = symbol("coffee_idf_ops")
+    for caller in ("native_supervisor", "supervisor_cleanup"):
+        if f"({table[0]:x} <coffee_idf_ops>)" not in assembly(caller):
+            raise RuntimeError(f"unverified UART lifecycle table in {caller}")
+    _verify_callbacks(objdump, elf, table,
+                      [symbol(n)[0] for n in check_platform_stack.SUPERVISOR_TABLE])
+    publish = "publish_lifecycle_view"
+    if f"({symbol(publish)[0]:x} <{publish}>)" not in assembly("native_supervisor"):
+        raise RuntimeError("unverified UART lifecycle publisher")
+    for name in sorted(check_platform_stack.SUPERVISOR):
+        platform.charge(name, symbol(name)[0], lifecycle, supervisor, paths)
     check("Storage capture JSONL", path("storage_task", "storage_task_loop",
           "storage_task_capture_batch", "encode_record", "coffee_capture_record_jsonl"), storage)
     fit = ("storage_task", "storage_task_loop", "storage_task_shot_batch", "temperature_fit_after_close")
@@ -270,9 +282,10 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
         path("telemetry_task", "coffee_brew_" + name) for name in
         ("gesture_observe", "startup_prime_safe", "steam_pump_exit_suppressed")),
         _configured_task_stack_bytes(source) - reserve)
-    return {"cold_boot_reservation_callback": boot_budget - max(claim, release),
-            "each_supervisor_callback": supervisor - lifecycle,
-            "each_gatt_callback": manager - gatt}
+    limits = {name: supervisor - lifecycle for name in check_platform_stack.SUPERVISOR_TABLE
+              if name not in check_platform_stack.SUPERVISOR}
+    limits["each_gatt_callback"] = manager - gatt
+    return limits
 
 
 def _boot_stack_bytes(assembly, app, frame, task, create):
@@ -304,9 +317,7 @@ def _boot_stack_bytes(assembly, app, frame, task, create):
     return sizes[0]
 
 
-def _verify_callbacks(objdump, elf, table, expected):
-    # Check the ordered little-endian words of the linked adapter, including
-    # every callback assumed by a selected path. None skips unselected slots.
+def _table_words(objdump, elf, table):
     address, size, _ = table
     dump = _run([str(objdump), "-s", "--start-address=%#x" % address,
                  "--stop-address=%#x" % (address + size), str(elf)])
@@ -321,6 +332,14 @@ def _verify_callbacks(objdump, elf, table, expected):
             if not re.fullmatch(r"[a-f0-9]{8}", value):
                 break
             words.append(int.from_bytes(bytes.fromhex(value), "little"))
+    return words
+
+
+def _verify_callbacks(objdump, elf, table, expected):
+    # Check the ordered little-endian words of the linked adapter, including
+    # every callback assumed by a selected path. None skips unselected slots.
+    size = table[1]
+    words = _table_words(objdump, elf, table)
     if (size != 4 * len(expected) or len(words) != len(expected) or
             any(a is not None and a != b for a, b in zip(expected, words))):
         raise RuntimeError(f"unexpected {table[2]} dispatch table {words} vs {expected}")
@@ -1139,6 +1158,75 @@ def _disassemble(objdump, elf, symbol):
                  "--stop-address=0x%x" % (address + size), str(elf)])
 
 
+def _switch_entries(objdump, elf, symbol, code):
+    """Locate case boundaries for selected call-edge witnesses only.
+
+    Xtensa can pad after a jump with zero bytes. In particular the MTU
+    case in the BLE manager follows a jump and two pad bytes. A linear
+    decode there invents a branch into the middle of its own call site.
+    Seed the listing with local code addresses in the indexed table.
+    Whole-subtree analysis still rejects an unresolved JX.
+    """
+    start, size, name = symbol
+    lines = [m for line in code.splitlines() if (m := check_rust_stack.INSTRUCTION.match(line))]
+    targets = set()
+    for i, op in enumerate(lines):
+        if i < 3 or op[3] != "jx":
+            continue
+        load, scale, fetch = lines[i - 3:i]
+        if (load[3] != "l32r" or scale[3] != "addx4" or fetch[3] not in ("l32i", "l32i.n")
+                or fetch[4].split(",")[0] != op[4]):
+            continue
+        literal = re.search(r"\(([0-9a-f]+)(?: |\))", load[4])
+        if literal is None:
+            continue
+        table = (int(literal[1], 16), 256, name)
+        for pc in _table_words(objdump, elf, table):
+            if not start < pc < start + size:
+                break
+            targets.add(pc)
+    return targets
+
+
+def _case_blocks(objdump, elf, symbol, code, cases):
+    # Decode reachable blocks independently. Restarting one linear suffix
+    # would discard the case boundaries already recovered farther down.
+    start, size, name = symbol
+    end = start + size
+    pending = [start, *sorted(cases)]
+    lines, visited = {}, {}
+
+    def add(listing):
+        for line in listing.splitlines():
+            if match := check_rust_stack.INSTRUCTION.match(line):
+                lines[int(match[1], 16)] = match
+
+    add(code)
+    while pending:
+        pc = pending.pop()
+        while pc not in visited:
+            if not start <= pc < end:
+                raise RuntimeError(f"branch outside {name} at {pc:#x}")
+            if pc not in lines:
+                add(_disassemble(objdump, elf, (pc, end - pc, name)))
+            if pc not in lines:
+                raise RuntimeError(f"missing instruction in {name} at {pc:#x}")
+            match = lines[pc]
+            visited[pc] = match
+            op = match[3]
+            if op in check_rust_stack.BRANCHES or op == "j":
+                pending.append(int(match[4].partition("<")[0].split(",")[-1].split()[0], 16))
+            if op in ("j", "jx", "retw", "retw.n", "ill"):
+                break
+            pc += len(match[2]) // 2
+    previous = start
+    for pc in sorted(visited):
+        if pc < previous:
+            raise RuntimeError(f"overlapping instructions in {name} at {pc:#x}")
+        previous = pc + len(visited[pc][2]) // 2
+    return "\n".join(visited[pc][0] for pc in sorted(visited))
+
+
 def _disassemble_blocks(objdump, elf, symbol):
     """Restart at branch destinations swallowed by Xtensa alignment padding.
 
@@ -1149,6 +1237,9 @@ def _disassemble_blocks(objdump, elf, symbol):
     start, size, name = symbol
     end = start + size
     code = _disassemble(objdump, elf, symbol)
+    cases = _switch_entries(objdump, elf, symbol, code)
+    if cases:
+        return _case_blocks(objdump, elf, symbol, code, cases)
     instruction = re.compile(r"^\s*([0-9a-fA-F]+):\s+([0-9a-fA-F]+)\s+")
     for _ in range(512):
         lines = [(int(m[1], 16), len(m[2]) // 2, line)

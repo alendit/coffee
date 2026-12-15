@@ -139,7 +139,7 @@ def verify_rust_bounds(rust, *, recovery=False):
     if (not required.issubset(entries) or entries != rust["entry_peaks_bytes"]
             or external != rust["retained_at_callback_bytes"]
             or max(entries.values()) != rust["max_internal_bytes"]
-            or any(v > spec.entry_budget(k) for k, v in entries.items())):
+            or max(entries.values()) > spec.MAX_INTERNAL_BYTES):
         raise ValueError("inconsistent Rust entry bounds")
     if recovery:
         if set(entries) != required or external:
@@ -155,8 +155,8 @@ def verify_rust_bounds(rust, *, recovery=False):
             raise ValueError(f"invalid task budget for {path}")
     check_platform_stack.verify(rust)
     limits = rust["required_external_subtree_limits_bytes"]
-    if (set(limits) != {"cold_boot_reservation_callback", "each_supervisor_callback",
-                        "each_gatt_callback"} or min(limits.values()) <= 0):
+    pending = set(check_platform_stack.SUPERVISOR_TABLE) - check_platform_stack.SUPERVISOR
+    if set(limits) != pending | {"each_gatt_callback"} or min(limits.values()) <= 0:
         raise ValueError("missing external callback allowance")
     margin, path = min((v["available_bytes"] - v["depth_bytes"], k) for k, v in paths.items())
     print(f"{len(entries) - len(external)} closed Rust entries, {len(external)} with callbacks. "

@@ -55,8 +55,8 @@ PRESSURE = "coffee_pressure_acquisition_step"
 # Internal stack contract at every linked Rust entry, even when no task
 # caller is selected below. External callbacks need a separate allowance.
 MAX_INTERNAL_BYTES = 880
-# These entries are complete workers. Their budget includes the whole
-# task loop and is checked again with every native import expanded.
+# In addition to the internal cap, check these workers a second time
+# from their entry point with every native import expanded.
 TASK_STACK = {"coffee_brew_task": 4096}
 DIRECT_IMPORTS = {
     "coffee_ble_output_stop_snapshot",
@@ -102,10 +102,6 @@ DIRECT_IMPORTS = {
     "coffee_uart_brew_session_renew",
     "coffee_uart_brew_session_valid",
 }
-
-
-def entry_budget(name):
-    return TASK_STACK.get(name, MAX_INTERNAL_BYTES)
 
 
 # Only these single-purpose C ABI thunks may dispatch an argument as code.
@@ -263,7 +259,7 @@ add add.n add.s addi addi.n addmi addx2 addx4 addx8 and extui float.s l16ui l16s
 l32i l32i.n l32r l8ui lsi max maxu min minu mov.n mov.s movi movi.n
 mul.s mull mulsh muluh neg ole.s olt.s or rfr sext sll slli src srl srai srli sub sub.s
 trunc.s utrunc.s ufloat.s ule.s ult.s un.s wfr xor rsil rsr.prid moveqz neg.s saltu
-madd.s msub.s sra movltz oeq.s ueq.s abs.s nsau movnez movf movt
+madd.s msub.s sra movltz oeq.s ueq.s abs.s nsau movnez movf movt movf.s movt.s salt
 addexp.s addexpm.s const.s divn.s maddn.s mksadj.s nexp01.s sqrt0.s
 div0.s mkdadj.s rsr.ps movgez abs quos quou remu subx2 subx4 subx8
 """.split())
@@ -472,14 +468,14 @@ def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=
                     facts[slot] = facts[dest]
         elif platform and op == "ill" and platform.terminal(op, args, False):
             continue
-        elif platform and op in ("s32c1i", "rsr.ccount"):
+        elif op in ("s32c1i", "rsr.ccount"):
             if dest in ("a1", "a0") or (op == "s32c1i" and args[1] == "a1"):
                 raise ValueError(f"invalid register or stack access at {pc:#x}")
             facts.pop(dest, None)
-        elif platform and op in ("movsp", "ssa8b", "wsr.scompare1"):
+        elif platform and op in ("movsp", "ssa8b"):
             pass  # Any MOVSP must have been separately proven by platform.check.
         elif op not in ("nop", "nop.n", "ssl", "ssr", "ssai", "ssa8l",
-                        "loop", "memw", "rsync", "wsr.ps"):
+                        "loop", "memw", "rsync", "wsr.ps", "wsr.scompare1"):
             raise ValueError(f"unsupported instruction {op} at {pc:#x}")
         join(following, facts)
     if name == PRESSURE and callbacks != {"start", "read"}:
@@ -570,8 +566,15 @@ def check(objdump, elf, symbols, frame_sets, evidence=None, *, recovery=False):
         linked = exports.intersection(name for _, _, name in symbols)
         if linked != roots:
             raise ValueError(f"Rust export coverage mismatch: {sorted(linked ^ roots)}")
+    # Rust task storage also has demangled symbols. Identify objects by
+    # their ELF symbol class, never by the absence of an unwind record.
+    nm = Path(objdump).with_name("xtensa-esp32s3-elf-nm")
+    listing = subprocess.check_output([nm, "--defined-only", elf], text=True)
+    data = {int(a, 16) for a in re.findall(r"^([0-9a-f]+) [bBdDrR] ", listing, re.MULTILINE)}
     functions = {}
     for address, size, name in symbols:
+        if address in data and name not in roots:
+            continue
         if (name in roots or name.startswith(("coffee::", "<coffee::", "core::", "<core::", "<["))
                 or " as core::" in name):
             if address in functions:
@@ -591,8 +594,6 @@ def check(objdump, elf, symbols, frame_sets, evidence=None, *, recovery=False):
     math = {addr: (size, name) for addr, size, name in symbols if name in MATH_HELPERS}
     # The pinned Xtensa library implements sqrtf in hand-written assembly
     # without size or CFI. Require its exact 98-byte, single-frame layout.
-    nm = Path(objdump).with_name("xtensa-esp32s3-elf-nm")
-    listing = subprocess.check_output([nm, "--defined-only", elf], text=True)
     matches = re.findall(r"^([0-9a-f]+) T __ieee754_sqrtf$", listing, re.MULTILINE)
     sqrtf = None
     if not recovery:
@@ -619,7 +620,7 @@ def check(objdump, elf, symbols, frame_sets, evidence=None, *, recovery=False):
                 "--stop-address=%#x" % (address+size), str(elf)], text=True)
 
         graph[address] = calls(disassemble(address), address, size, frames[address], name,
-                               disassemble_at=disassemble)
+                               disassemble_at=disassemble if name in MATH_HELPERS else None)
         native[address] = graph[address].intersection(imports)
         graph[address] -= native[address]
         if address == sqrtf and (frames[address] != 16 or graph[address]):
@@ -645,9 +646,9 @@ def check(objdump, elf, symbols, frame_sets, evidence=None, *, recovery=False):
             results[name] = depths[address]
             if address in retained:
                 external[name] = retained[address]
-            if depths[address] > entry_budget(name):
+            if depths[address] > MAX_INTERNAL_BYTES:
                 raise ValueError(f"{name} requires {depths[address]} B internally, "
-                                 f"above the {entry_budget(name)} B Rust entry budget")
+                                 f"above the {MAX_INTERNAL_BYTES} B Rust entry budget")
     print(f"Verified {len(results)} Rust entry points, {len(graph)} linked functions")
     print(f"Closed call graphs: {len(results) - len(external)}. "
           f"Entries requiring an external callback bound: {len(external)}.")

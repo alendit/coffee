@@ -17,7 +17,13 @@ else:
 
 TX = ("lock_target_port", "unlock_target_port", "write_fifo_some",
       "abort_tx_on_fault", "pause_one_tick", "finish_target_write")
-DRIVERS = {*TX, *xt.TASK_STACK, "i2c_master_transmit", "i2c_master_receive"}
+BOOT = ("idf_claim_reservation", "idf_release_reservation")
+SUPERVISOR_TABLE = ("idf_reserve", "idf_install", "idf_create_worker", "idf_request_stop",
+                    "idf_join_worker", "idf_drain_tx", "idf_delete_driver", "idf_release")
+SUPERVISOR = {"idf_reserve", "idf_request_stop", "idf_drain_tx", "idf_release",
+              "publish_lifecycle_view"}
+DRIVERS = {*BOOT, *SUPERVISOR, *TX, *xt.TASK_STACK,
+           "i2c_master_transmit", "i2c_master_receive"}
 
 
 def verify(rust):
