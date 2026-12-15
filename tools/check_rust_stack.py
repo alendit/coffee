@@ -345,7 +345,7 @@ def decode(disassembly, start, size, frame, *, disassemble_at=None, before=0,
     return code
 
 
-def _private_slots(code, frame):
+def _private_slots(code, frame, platform=None):
     """Exclude the register save area and address-taken locals from spill facts."""
     limit = frame - 16
     branches = {int(args[-1].split()[0], 16) for _, op, args in code.values()
@@ -356,6 +356,8 @@ def _private_slots(code, frame):
             offset = int(args[2], 0)
             width = {"s8i": 1, "s16i": 2}.get(op, 4)
             if offset < 0 or offset + width > frame - 16 or offset % width:
+                if platform and platform.incoming_argument(frame, op, args):
+                    continue
                 raise ValueError(f"invalid stack store at offset {offset} in {frame} B frame")
         if op not in WRITES or "a1" not in args[1:]:
             continue
@@ -382,7 +384,7 @@ def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=
     """Prove fixed SP and resolve every reachable call. Keep only must-facts."""
     code = decode(disassembly, start, size, frame, disassemble_at=disassemble_at,
                   before=before, platform=platform)
-    private = _private_slots(code, frame)
+    private = _private_slots(code, frame, platform)
     if platform:
         platform.check(code)
         if platform.dynamic_bytes:
@@ -506,7 +508,7 @@ def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=
                 slot = int(args[2], 0) & ~3
                 facts.pop(slot, None)
                 if (op in ("s32i", "s32i.n") and dest in facts and
-                        (slot + 4 <= private or platform and platform.ring_spill(slot, facts[dest]))):
+                        (slot + 4 <= private or platform and platform.known_spill(slot, facts[dest]))):
                     facts[slot] = facts[dest]
         elif platform and op == "ill" and platform.terminal(op, args, False):
             continue

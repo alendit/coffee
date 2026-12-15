@@ -8,15 +8,16 @@ import re
 import subprocess
 
 if __package__:
-    from . import check_rust_stack as xt
+    from . import check_rust_stack as xt, check_nimble_stack as ble
     from .check_storage_startup_stack import _parse_symbols
 else:
-    import check_rust_stack as xt
+    import check_rust_stack as xt, check_nimble_stack as ble
     from check_storage_startup_stack import _parse_symbols
 
 
 BOOT = ("idf_claim_reservation", "idf_release_reservation")
 APPLICATION_TASKS = {
+    "manager_task": (4096, 20),
     "coffee_uart_worker_task": (5120, 20), "coffee_uart_supervisor_task": (4096, 20),
     "coffee_brew_task": (4096, 19), "coffee_telemetry_task": (4096, 5),
     "coffee_storage_task": (8192, 1), "touch_task": (3072, 2),
@@ -26,7 +27,7 @@ PRESSURE_IO = {
     "(anonymous namespace)::pump_pressure_start_conversion(void*)": "i2c_master_transmit",
     "(anonymous namespace)::pump_pressure_read_conversion(void*, unsigned char*)": "i2c_master_receive",
 }
-DRIVERS = {*BOOT, *xt.TASK_STACK, *PRESSURE_IO}
+DRIVERS = {*ble.GATT, *BOOT, *xt.TASK_STACK, *PRESSURE_IO}
 
 
 def verify(rust):
@@ -80,6 +81,12 @@ def verify(rust):
                 raise ValueError(f"incorrect full task budget for {name}")
         elif prefix <= 0:
             raise ValueError(f"missing driver prefix for {name}")
+        if name in ble.GATT:
+            depth = rust["selected_task_paths"]["BLE discovery before callbacks"]["depth_bytes"]
+            allocation = tasks["manager_task"]["bytes"]
+            available = allocation - rust["port_reserve_bytes"] - rust["irq_reserve_bytes"]
+            if prefix != depth or path["available_bytes"] != available:
+                raise ValueError(f"unverified GATT dispatch depth for {name}")
         if name in PRESSURE_IO:
             callees = graph[addr]["callees"]
             if len(callees) != 1 or graph[callees[0]]["name"] != PRESSURE_IO[name]:
@@ -102,6 +109,12 @@ def verify(rust):
 
     if reachable(r["address"] for r in roots.values()) != graph.keys():
         raise ValueError("unreachable platform function")
+    bluetooth = reachable(roots[name]["address"] for name in ble.GATT)
+    required = {"ble_hs_hci_acl_tx_now", "ble_gattc_exchange_mtu", "ble_att_tx",
+                "ble_transport_acl_put", "npl_freertos_mutex_pend", "ets_vprintf",
+                *ble.CONTROLLER}
+    if missing := required - {graph[pc]["name"] for pc in bluetooth}:
+        raise ValueError(f"missing Bluetooth paths to {sorted(missing)}")
     supervisor = reachable([roots["coffee_uart_supervisor_task"]["address"]])
     required = {RING_CONSTRUCTOR, "coffee_uart_supervisor_io", "uart_driver_install",
                 "uart_driver_delete", "xTaskCreatePinnedToCoreWithCaps"}
@@ -219,11 +232,22 @@ class Frame:
         self.returns = False
 
     def initial(self):
+        if self.name in {"os_memblock_get", "os_memblock_put"}:
+            return {"a2": frozenset([ble.POOL])}
         if self.name in RING_USERS:
             return {"a2": frozenset([RING_HANDLE])}
         return {}
 
+    def incoming_argument(self, frame, op, args):
+        # Only this specific spill is valid beyond the allocated frame.
+        # check_arguments requires the seventh argument at every call.
+        return (self.name == "ble_att_clt_tx_find_type_value" and
+                frame == 48 and op in ("s32i", "s32i.n") and args == ["a9", "a1", "48"])
+
     def on_store(self, op, args, facts):
+        if args[1] == "a1" and int(args[2], 0) < 4:
+            facts["stack_arg0"] = op in ("s32i", "s32i.n") and args[2] == "0"
+
         if self.name != RING_CONSTRUCTOR:
             return
         src, base, immediate = args
@@ -243,7 +267,13 @@ class Frame:
                     raise ValueError(f"uninitialized ring method at offset {offset}")
         self.returns = True
 
-    def ring_spill(self, slot, value):
+    def known_spill(self, slot, value):
+        # The hash-checked ROM saves its putc argument at SP+52. Its
+        # address-taken array at SP holds the base 8/10/16 conversion of
+        # at most 64 bits (at most 22 digits and a trailing NUL).
+        if self.name == "ets_vprintf":
+            return slot == 52 and value == frozenset([ble.ROM_WRITE_CHAR])
+
         # The parameter is spilled for the final xQueueGenericSend, where
         # its address is the read-only queue payload. Never treat another
         # address-taken slot as a private code pointer.
@@ -255,9 +285,15 @@ class Frame:
         # (including all alternatives at joins) to supply the pinned argument.
         for target in targets:
             for reg, expected in self.inputs.get(target, {}).items():
-                outgoing = f"a{int(reg[1:]) + 8}"
+                outgoing = "stack_arg0" if reg == "stack_arg0" else f"a{int(reg[1:]) + 8}"
                 if facts.get(outgoing) != expected:
                     raise ValueError(f"unverified {outgoing} at {pc:#x} -> {target:#x}")
+
+        # A later call needs its own argument store. Discard value
+        # facts only across callees allowed to write this slot.
+        facts.pop("stack_arg0", None)
+        if any("stack_arg0" in self.inputs.get(target, {}) for target in targets):
+            facts.pop(0, None)
 
     def load(self, bases, offset):
         result = set()
@@ -358,6 +394,7 @@ class Platform:
         # edge and the ordinary unresolved-call check must fail.
         listing = subprocess.check_output(
             [self.objdump.with_name("xtensa-esp32s3-elf-nm"), "-SC", self.elf], text=True)
+        ble.bind(self, listing)
         hook = re.findall(r"^([0-9a-f]+) 00000004 b alloc_failed_callback$", listing, re.M)
         if len(hook) == 1 and "heap_caps_register_failed_alloc_callback" not in listing:
             self.tables[int(hook[0], 16), 0] = {0}
@@ -444,6 +481,13 @@ class Platform:
                      ("l32i.n", "a8, a3, 4"), ("s32i.n", "a8, a2, 8")])):
             raise ValueError("unknown timer conversion table")
         self.tables[hal, 4] = {ticks}
+        if "systimer_hal_set_alarm_target" in self.by_name:
+            inverse = self.by_name["systimer_us_to_ticks"][0]
+            if self._word(self.elf, int(table[1], 16) + 4) != inverse:
+                raise ValueError("unverified inverse timer conversion")
+            self.tables[hal, 8] = {inverse}
+            target = self.by_name["systimer_hal_set_alarm_target"][0]
+            self.inputs[target] = {"a2": frozenset([hal])}
 
     def read(self, elf, pc, end):
         return subprocess.check_output([
@@ -527,6 +571,7 @@ class Platform:
                     size != (24 if name == "xt_ints_on" else 27)):
                 raise ValueError(f"unexpected interrupt mask leaf {name}")
         if (not rom and not info.dynamic_bytes and self.frames.get(pc) != {frame}
+                and not (pc not in self.frames and ble.CONTROLLER.get(name) == (size, frame))
                 and not (pc not in self.frames and name in {
                     "_frxt_setup_switch", "xt_ints_on", "xt_ints_off", "ram_get_i2c_hostid",
                     "ram_chip_i2c_readReg", "ram_chip_i2c_writeReg"})):

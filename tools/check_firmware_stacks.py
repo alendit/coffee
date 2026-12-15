@@ -162,8 +162,8 @@ def verify_rust_bounds(rust, *, recovery=False):
         from check_storage_startup_stack import verify_storage
     verify_storage(rust)
     limits = rust["required_external_subtree_limits_bytes"]
-    if set(limits) != {"each_gatt_callback"} or min(limits.values()) <= 0:
-        raise ValueError("missing external callback allowance")
+    if limits != {}:
+        raise ValueError("unexpected external callback allowance")
     margin, path = min((v["available_bytes"] - v["depth_bytes"], k) for k, v in paths.items())
     print(f"{len(entries) - len(external)} closed Rust entries, {len(external)} with callbacks. "
           f"Internal peak {max(entries.values())} B.")

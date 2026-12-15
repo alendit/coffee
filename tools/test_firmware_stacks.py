@@ -51,7 +51,8 @@ class FirmwareReceiptTests(unittest.TestCase):
             for change in ("image", "cycle", "peak", "callback", "overflow",
                            "driver", "prefix", "allocation", "import", "task_budget",
                            "telemetry", "detached_recorder", "ring_method", "creation",
-                           "storage_owner", "storage_reserve", "storage_journal"):
+                           "gatt_prefix", "controller", "storage_owner", "storage_reserve",
+                           "storage_journal"):
                 with self.subTest(change=change):
                     report = json.loads(receipt.read_text())
                     rust = report["rust"]
@@ -87,10 +88,13 @@ class FirmwareReceiptTests(unittest.TestCase):
                         for caller in graph.values():
                             if recorder in caller["callees"]:
                                 caller["callees"].remove(recorder)
-                    elif change == "ring_method":
+                    elif change == "gatt_prefix":
+                        rust["platform"]["roots"]["gatt_exchange_mtu"]["prefix_bytes"] -= 16
+                    elif change in ("ring_method", "controller"):
                         graph = rust["platform"]["functions"]
-                        method = next(a for a, n in graph.items()
-                                      if n["name"] == "prvGetItemByteBuf")
+                        name = ("prvGetItemByteBuf" if change == "ring_method"
+                                else "API_vhci_host_send_packet")
+                        method = next(a for a, n in graph.items() if n["name"] == name)
                         for caller in graph.values():
                             if method in caller["callees"]:
                                 caller["callees"].remove(method)

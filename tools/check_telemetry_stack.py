@@ -182,7 +182,8 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     create_caps = symbol("xTaskCreatePinnedToCoreWithCaps")[0]
     workers = _created_tasks(assembly("idf_create_worker"), create_caps)
     owner = _created_tasks(assembly("coffee_machine_boot"), create_caps)
-    special = {"coffee_brew_task": brew, "coffee_uart_worker_task": workers,
+    manager_table = _created_tasks(assembly("coffee_ble_start"), create_caps)
+    special = {"manager_task": manager_table, "coffee_brew_task": brew, "coffee_uart_worker_task": workers,
                "coffee_uart_supervisor_task": owner}
     linked_tasks = {}
     for task, (size, priority) in check_platform_stack.APPLICATION_TASKS.items():
@@ -252,13 +253,12 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
             *(path(task, "coffee_scale_diag_probe_" + operation)
               for operation in ("start", "finish", "reject", "disconnect"))), manager)
     check("BLE discovery before callbacks", gatt, manager)
-    callbacks = ("gatt_exchange_mtu", "gatt_discover_service", "gatt_discover_characteristics",
-                 "gatt_discover_descriptors", "gatt_write_cccd")
+    callbacks = check_platform_stack.ble.GATT
     if f"({symbol('gatt_ops')[0]:x} <gatt_ops>)" not in assembly(task):
         raise RuntimeError("BLE manager does not reference the checked GATT table")
     _verify_callbacks(objdump, elf, symbol("gatt_ops"), [0] + [symbol(fn)[0] for fn in callbacks])
-    check("BLE discovery through adapter entry", gatt + max(map(frame, callbacks)), manager)
-    print(f"Required external bound for each complete GATT callback: <= {manager - gatt} B")
+    for callback in callbacks:
+        platform.charge(callback, symbol(callback)[0], gatt, manager, paths)
     check("BLE parsing and live sample", max(path(task, "coffee_scale_" + operation)
         for operation in ("parse_advertisement", "processor_process_one", "live_publish",
                           "record_event_from_frame", "tare_verify_candidate")), manager)
@@ -287,7 +287,7 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     check("Display shot observation and graph", prefix + max(
         path(panel, "display_refresh_model", leaf)
         for leaf in ("coffee_display_shot_observation", "coffee_display_update")), budget_display)
-    return {"each_gatt_callback": manager - gatt}
+    return {}
 
 
 def _boot_stack_bytes(assembly, app, frame, task, create):
