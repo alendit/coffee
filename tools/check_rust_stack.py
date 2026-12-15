@@ -439,6 +439,11 @@ def peaks(graph, frames, leaves):
     while remaining:
         ready = {node for node in remaining if graph[node] <= depths.keys()}
         if not ready:
+            missing = {target for node in remaining for target in graph[node]
+                       if target not in graph and target not in leaves}
+            if missing:
+                raise ValueError("unresolved stack callees: " +
+                                 ", ".join(hex(pc) for pc in sorted(missing)))
             raise ValueError("recursive or unresolved stack path: " +
                              ", ".join(hex(pc) for pc in sorted(remaining)))
         for node in ready:
@@ -510,7 +515,7 @@ def check(objdump, elf, symbols, frame_sets, evidence=None):
             raise ValueError(f"Rust export coverage mismatch: {sorted(linked ^ roots)}")
     functions = {}
     for address, size, name in symbols:
-        if (name in roots or name.startswith(("coffee::", "<coffee::", "core::", "<core::"))
+        if (name in roots or name.startswith(("coffee::", "<coffee::", "core::", "<core::", "<["))
                 or " as core::" in name):
             if address in functions:
                 # The linker can fold equivalent immutable and mutable

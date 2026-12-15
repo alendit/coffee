@@ -210,18 +210,25 @@ pub unsafe extern "C" fn coffee_control_service_program(
     p.generation = c.service_generation;
     p.first_candidate_sequence = c.candidate_sequence[d] + 1;
     p.frames_to_skip = after;
-    p.data = ProgramData::Sequence(Sequence {
-        repeat,
-        hold,
-        step_count: count,
+    // A runtime aggregate here materializes two step arrays on the Xtensa
+    // stack. Install a constant, then fill the resident variant in place.
+    const EMPTY_SEQUENCE: ProgramData = ProgramData::Sequence(Sequence {
+        repeat: false,
+        hold: false,
+        step_count: 0,
         step_index: 0,
-        frames_remaining: first.duration_frames,
+        frames_remaining: 0,
         steps: [ProgramStep {
             duration_frames: 0,
             values: [0; 64],
         }; 8],
     });
+    p.data = EMPTY_SEQUENCE;
     if let ProgramData::Sequence(seq) = &mut p.data {
+        seq.repeat = repeat;
+        seq.hold = hold;
+        seq.step_count = count;
+        seq.frames_remaining = first.duration_frames;
         for (dst, src) in seq.steps.iter_mut().zip(steps) {
             *dst = *src;
         }
