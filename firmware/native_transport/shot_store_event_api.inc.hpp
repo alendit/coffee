@@ -7,9 +7,11 @@ extern "C" int coffee_shot_store_apply_event(
     coffee_shot_store_t *store, const coffee_shot_event_t *event) {
     if (store == nullptr || !store->ready || event == nullptr)
         return SQLITE_MISUSE;
-    if (s_admission_state == nullptr)
+    if (admission(store) == nullptr)
         return COFFEE_SHOT_STORE_ADMISSION_DROPPED;
-    ShotAdmissionState *state = s_admission_state;
+    if (admission(store)->applying) return SQLITE_BUSY;
+    AdmissionLease lease(store);
+    ShotAdmissionState *state = admission(store);
     if (event->type == COFFEE_SHOT_EVENT_START) {
         store->error[0] = '\0';
         if (event->sequence != 1 ||
@@ -148,9 +150,9 @@ extern "C" int coffee_shot_store_flow_debug_write(
     int rc = read_shot_sequence(store, shot_id, &previous_sequence, &status,
         &contiguous, &has_end, &shot_start_us, &shot_end_us, nullptr, nullptr);
     if (rc == SQLITE_NOTFOUND) {
-        if (s_admission_state != nullptr &&
-            s_admission_state->phase == kAdmissionPending &&
-            strcmp(admission_start_data(s_admission_state)->id, shot_id) == 0) {
+        if (admission(store) != nullptr &&
+            admission(store)->phase == kAdmissionPending &&
+            strcmp(admission_start_data(admission(store))->id, shot_id) == 0) {
             store->error[0] = '\0';
             return SQLITE_BUSY;
         }
@@ -297,9 +299,11 @@ extern "C" int coffee_shot_store_apply_loss(
         !valid_start(&loss->start) ||
         loss->failed_at_us > static_cast<uint64_t>(INT64_MAX))
         return SQLITE_MISUSE;
-    if (s_admission_state == nullptr)
+    if (admission(store) == nullptr)
         return COFFEE_SHOT_STORE_ADMISSION_DROPPED;
-    ShotAdmissionState *state = s_admission_state;
+    if (admission(store)->applying) return SQLITE_BUSY;
+    AdmissionLease lease(store);
+    ShotAdmissionState *state = admission(store);
     const bool matching = state->phase != kAdmissionIdle &&
         strcmp(admission_start_data(state)->id, loss->start.id) == 0;
     if (matching) {

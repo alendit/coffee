@@ -583,6 +583,8 @@ typedef enum {
 
 typedef struct {
     void *connection;
+    void *sqlite_heap;
+    void *staging;
     uint8_t ready;
     uint8_t owns_sqlite_runtime;
     char error[COFFEE_SHOT_ERROR_BYTES];

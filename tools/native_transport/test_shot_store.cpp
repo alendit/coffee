@@ -1639,8 +1639,14 @@ int main() {
     CHECK(strstr(selected_json, "\"target_temperature_c\":null") != nullptr);
     CHECK(strstr(selected_json, "\"pump_strength_percent\":100") != nullptr);
 
+    // A rejected second open on the same handle used to zero the active
+    // connection and its close authority. Both kinds of rejection must
+    // leave the live connection usable by the original owner.
+    CHECK(coffee_shot_store_open(&store, other_path) == SQLITE_BUSY);
     coffee_shot_store_t second_store = {};
     CHECK(coffee_shot_store_open(&second_store, other_path) == SQLITE_BUSY);
+    coffee_shot_store_close(&second_store);
+    CHECK(coffee_shot_store_selected_recipe(&store, &selected) == SQLITE_OK);
     sqlite3 *second_connection = nullptr;
     int rc = sqlite3_open_v2(other_path, &second_connection,
         SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, "coffee");

@@ -77,6 +77,7 @@ struct ShotAdmissionState {
     uint8_t phase;
     uint8_t tombstone_next;
     uint8_t transaction_batch;
+    bool applying;
     uint8_t minimum_duration_observed;
     uint8_t status;
     bool sequence_contiguous;
@@ -95,8 +96,10 @@ static_assert(sizeof(ShotAdmissionState) <= 2U * 1024U,
               "shot staging metadata and statements must fit the PSRAM budget");
 
 coffee_shot_store_t *s_active_store = nullptr;
-void *s_sqlite_heap = nullptr;
-ShotAdmissionState *s_admission_state = nullptr;
+
+ShotAdmissionState *admission(coffee_shot_store_t *store) {
+    return static_cast<ShotAdmissionState *>(store->staging);
+}
 #if defined(COFFEE_SHOT_STORE_TESTING)
 coffee_shot_store_test_insert_timing_fn s_test_insert_timing_hook = nullptr;
 void *s_test_insert_timing_context = nullptr;

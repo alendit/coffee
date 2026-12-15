@@ -9,9 +9,7 @@ ShotAdmissionState *allocate_admission_state() {
     void *memory = malloc(sizeof(ShotAdmissionState));
 #endif
     if (memory == nullptr) return nullptr;
-    memset(memory, 0, sizeof(ShotAdmissionState));
-    ShotAdmissionState *state = static_cast<ShotAdmissionState *>(memory);
-    return state;
+    return new (memory) ShotAdmissionState{};
 }
 
 void finalize_admission_statements(ShotAdmissionState *state) {
@@ -38,16 +36,32 @@ void finalize_admission_statements(ShotAdmissionState *state) {
     }
 }
 
-void release_admission_state() {
-    if (s_admission_state == nullptr) return;
-    finalize_admission_statements(s_admission_state);
+void release_admission_state(coffee_shot_store_t *store) {
+    if (admission(store) == nullptr) return;
+    finalize_admission_statements(admission(store));
 #if defined(ESP_PLATFORM)
-    heap_caps_free(s_admission_state);
+    heap_caps_free(admission(store));
 #else
-    free(s_admission_state);
+    free(admission(store));
 #endif
-    s_admission_state = nullptr;
+    store->staging = nullptr;
 }
+
+// A failed SQLite call can invalidate the connection while its caller
+// still needs the in-flight admission record to finish error handling.
+class AdmissionLease {
+    coffee_shot_store_t *store;
+public:
+    explicit AdmissionLease(coffee_shot_store_t *owner) : store(owner) {
+        admission(store)->applying = true;
+    }
+    ~AdmissionLease() {
+        admission(store)->applying = false;
+        if (!store->ready) release_admission_state(store);
+    }
+    AdmissionLease(const AdmissionLease &) = delete;
+    AdmissionLease &operator=(const AdmissionLease &) = delete;
+};
 
 bool admission_same_start(const coffee_shot_start_t &left,
                           const coffee_shot_start_t &right) {

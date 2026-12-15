@@ -238,9 +238,9 @@ int execute_cached_for_shot_cadence(coffee_shot_store_t *store,
 
 int read_tail_cadence(coffee_shot_store_t *store, const char *shot_id,
                       uint64_t *cadence) {
-    if (s_admission_state == nullptr || cadence == nullptr)
+    if (admission(store) == nullptr || cadence == nullptr)
         return SQLITE_MISUSE;
-    sqlite3_stmt *statement = s_admission_state->tail_cadence;
+    sqlite3_stmt *statement = admission(store)->tail_cadence;
     int rc = reset_cached_statement(store, statement,
                                     "reset scale tail cadence lookup");
     if (rc != SQLITE_OK) return rc;
@@ -262,7 +262,7 @@ int read_tail_cadence(coffee_shot_store_t *store, const char *shot_id,
 }
 
 int clear_pending_rows(coffee_shot_store_t *store, const char *shot_id) {
-    if (s_admission_state == nullptr || shot_id == nullptr) return SQLITE_OK;
+    if (admission(store) == nullptr || shot_id == nullptr) return SQLITE_OK;
     static const char *const operations[] = {
         "clear staged thermal samples",
         "clear staged pressure readings", "clear staged scale readings",
@@ -270,7 +270,7 @@ int clear_pending_rows(coffee_shot_store_t *store, const char *shot_id) {
     };
     for (unsigned i = 0; i < 5; ++i) {
         int rc = execute_cached_for_shot(store,
-            s_admission_state->pending_delete[i], shot_id, operations[i]);
+            admission(store)->pending_delete[i], shot_id, operations[i]);
         if (rc != SQLITE_OK) return rc;
     }
     return SQLITE_OK;

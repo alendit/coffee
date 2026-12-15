@@ -104,8 +104,8 @@ int insert_completed_shot(coffee_shot_store_t *store,
 
 int insert_sample(coffee_shot_store_t *store,
                   const coffee_shot_event_t *event) {
-    sqlite3_stmt *statement = s_admission_state == nullptr ? nullptr :
-        s_admission_state->sample_insert;
+    sqlite3_stmt *statement = admission(store) == nullptr ? nullptr :
+        admission(store)->sample_insert;
     int rc = reset_cached_statement(store, statement,
                                     "reset staged machine interval");
     if (rc != SQLITE_OK) return rc;
@@ -149,11 +149,11 @@ int insert_sample(coffee_shot_store_t *store,
 int insert_thermal_sample(coffee_shot_store_t *store,
                            const coffee_shot_event_t *event,
                            bool pending) {
-    if (s_admission_state == nullptr || event == nullptr)
+    if (admission(store) == nullptr || event == nullptr)
         return SQLITE_MISUSE;
     sqlite3_stmt *statement = pending ?
-        s_admission_state->thermal_insert_pending :
-        s_admission_state->thermal_insert_durable;
+        admission(store)->thermal_insert_pending :
+        admission(store)->thermal_insert_durable;
     int rc = reset_cached_statement(store, statement,
                                     "reset thermal context insert");
     if (rc != SQLITE_OK) return rc;
@@ -221,9 +221,9 @@ int insert_thermal_sample(coffee_shot_store_t *store,
 
 int delete_orphan_thermal_rows(coffee_shot_store_t *store,
                                const char *shot_id) {
-    if (s_admission_state == nullptr || shot_id == nullptr ||
+    if (admission(store) == nullptr || shot_id == nullptr ||
         shot_id[0] == '\0') return SQLITE_MISUSE;
-    sqlite3_stmt *check = s_admission_state->thermal_orphan_check;
+    sqlite3_stmt *check = admission(store)->thermal_orphan_check;
     int rc = reset_cached_statement(store, check,
                                     "reset provisional thermal lookup");
     if (rc != SQLITE_OK) return rc;
@@ -234,7 +234,7 @@ int delete_orphan_thermal_rows(coffee_shot_store_t *store,
     rc = finish_cached_statement(store, check, rc,
                                  "read provisional thermal context");
     if (rc != SQLITE_OK || !has_rows) return rc;
-    sqlite3_stmt *statement = s_admission_state->thermal_orphan_delete;
+    sqlite3_stmt *statement = admission(store)->thermal_orphan_delete;
     rc = begin_transaction(store);
     if (rc != SQLITE_OK) return rc;
     rc = reset_cached_statement(store, statement,
@@ -255,8 +255,8 @@ int delete_orphan_thermal_rows(coffee_shot_store_t *store,
 
 int insert_scale_event(coffee_shot_store_t *store,
                        const coffee_shot_event_t *event, uint32_t quality_flags) {
-    sqlite3_stmt *statement = s_admission_state == nullptr ? nullptr :
-        s_admission_state->scale_insert;
+    sqlite3_stmt *statement = admission(store) == nullptr ? nullptr :
+        admission(store)->scale_insert;
     int rc = reset_cached_statement(store, statement,
                                     "reset staged scale event");
     if (rc != SQLITE_OK) return rc;
@@ -306,8 +306,8 @@ int insert_scale_event(coffee_shot_store_t *store,
 int insert_pressure_event(coffee_shot_store_t *store,
                           const coffee_shot_event_t *event,
                           uint32_t extra_quality_flags = 0) {
-    sqlite3_stmt *statement = s_admission_state == nullptr ? nullptr :
-        s_admission_state->pressure_insert;
+    sqlite3_stmt *statement = admission(store) == nullptr ? nullptr :
+        admission(store)->pressure_insert;
     int rc = reset_cached_statement(store, statement,
                                     "reset staged pressure event");
     if (rc != SQLITE_OK) return rc;
@@ -488,7 +488,7 @@ int stage_heat_correction(coffee_shot_store_t *store,
     if (!all_samples && (flags & (COFFEE_SHOT_QUALITY_HEAT_LOSS |
                                  COFFEE_SHOT_QUALITY_LATE_OBSERVATION)) == 0)
         return SQLITE_OK;
-    sqlite3_stmt *statement = s_admission_state->heat_insert;
+    sqlite3_stmt *statement = admission(store)->heat_insert;
     int rc = reset_cached_statement(store, statement, "reset staged heat correction");
     if (rc != SQLITE_OK) return rc;
     bind_text(statement, 1, event->start.id);

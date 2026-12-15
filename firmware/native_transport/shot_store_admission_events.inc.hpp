@@ -132,12 +132,12 @@ int apply_late_pressure_event(coffee_shot_store_t *store,
     rc = insert_pressure_event(store, event, prefix_expected ? 0U :
         static_cast<uint32_t>(COFFEE_PRESSURE_QUALITY_INGRESS_LOSS));
     if (rc == SQLITE_OK)
-        rc = execute_cached_for_shot(store, s_admission_state->late_samples_copy,
+        rc = execute_cached_for_shot(store, admission(store)->late_samples_copy,
                                      event->start.id,
                                      "copy late pressure machine intervals");
     if (rc == SQLITE_OK)
         rc = execute_cached_for_shot(store,
-            s_admission_state->pressure_aggregate, event->start.id,
+            admission(store)->pressure_aggregate, event->start.id,
             "aggregate late pressure history");
     if (rc == SQLITE_OK)
         rc = update_durable_pressure_event_sequence(store, event, next_contiguous);

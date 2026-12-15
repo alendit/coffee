@@ -222,7 +222,7 @@ const char kShotStatisticsSameTimePageSelect[] =
 int update_durable_pressure_event_sequence(coffee_shot_store_t *store,
                                            const coffee_shot_event_t *event,
                                            bool contiguous) {
-    sqlite3_stmt *statement = s_admission_state->durable_pressure_sequence_update;
+    sqlite3_stmt *statement = admission(store)->durable_pressure_sequence_update;
     int rc = reset_cached_statement(store, statement, "reset durable pressure shot sequence");
     if (rc != SQLITE_OK) return rc;
     sqlite3_bind_int64(statement, 1,
@@ -243,7 +243,7 @@ int read_shot_sequence(coffee_shot_store_t *store, const char *id,
                        bool *contiguous, bool *has_end,
                        uint64_t *start_us, uint64_t *end_us,
                        uint8_t *tail_reason, uint64_t *tail_end_us) {
-    sqlite3_stmt *statement = s_admission_state->durable_sequence;
+    sqlite3_stmt *statement = admission(store)->durable_sequence;
     int rc = reset_cached_statement(store, statement, "reset durable shot sequence lookup");
     if (rc != SQLITE_OK) return rc;
     bind_text(statement, 1, id);

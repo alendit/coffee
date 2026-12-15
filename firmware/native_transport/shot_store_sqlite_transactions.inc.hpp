@@ -25,29 +25,34 @@ void copy_db_error(coffee_shot_store_t *store, const char *operation,
     copy_error(store, buffer);
 }
 
-void release_sqlite_heap() {
-    if (s_sqlite_heap == nullptr) return;
+void release_sqlite_heap(coffee_shot_store_t *store) {
+    if (store->sqlite_heap == nullptr) return;
 #if defined(ESP_PLATFORM)
-    heap_caps_free(s_sqlite_heap);
+    heap_caps_free(store->sqlite_heap);
 #endif
-    s_sqlite_heap = nullptr;
+    store->sqlite_heap = nullptr;
 }
 
-void stop_sqlite_runtime() {
+void stop_sqlite_runtime(coffee_shot_store_t *store) {
     sqlite3_shutdown();
-    release_sqlite_heap();
+    release_sqlite_heap(store);
 }
 
 void invalidate_store(coffee_shot_store_t *store) {
     if (store == nullptr) return;
-    finalize_admission_statements(s_admission_state);
+    if (admission(store) != nullptr && admission(store)->applying) {
+        admission(store)->transaction_batch = 0;
+        finalize_admission_statements(admission(store));
+    } else {
+        release_admission_state(store);
+    }
     sqlite3 *connection = db(store);
     store->connection = nullptr;
     store->ready = 0;
     store->owns_sqlite_runtime = 0;
     if (connection != nullptr) sqlite3_close_v2(connection);
     if (s_active_store == store) s_active_store = nullptr;
-    stop_sqlite_runtime();
+    stop_sqlite_runtime(store);
 }
 
 bool is_io_error(int rc) {
@@ -62,7 +67,7 @@ int fail_sql(coffee_shot_store_t *store, const char *operation, int rc) {
 }
 
 int flush_admission_transaction(coffee_shot_store_t *store) {
-    ShotAdmissionState *state = s_admission_state;
+    ShotAdmissionState *state = admission(store);
     if (state == nullptr || state->transaction_batch == 0) return SQLITE_OK;
     state->transaction_batch = 0;
     char *detail = nullptr;
@@ -172,8 +177,8 @@ int step_cached_insert(sqlite3_stmt *statement, unsigned kind) {
 #endif
 
 int begin_transaction(coffee_shot_store_t *store) {
-    if (s_admission_state != nullptr &&
-        s_admission_state->transaction_batch != 0) {
+    if (admission(store) != nullptr &&
+        admission(store)->transaction_batch != 0) {
         const int flush_rc = flush_admission_transaction(store);
         if (flush_rc != SQLITE_OK) return flush_rc;
     }
@@ -182,15 +187,15 @@ int begin_transaction(coffee_shot_store_t *store) {
 
 int rollback_transaction(coffee_shot_store_t *store, int original_rc,
                           const char *operation) {
-    const bool admission_batch = s_admission_state != nullptr &&
-        s_admission_state->transaction_batch != 0;
+    const bool admission_batch = admission(store) != nullptr &&
+        admission(store)->transaction_batch != 0;
     char original_error[COFFEE_SHOT_ERROR_BYTES] = {};
     coffee_text_copy(original_error, sizeof(original_error), store->error);
     sqlite3 *connection = db(store);
     int rollback_rc = connection == nullptr ? SQLITE_MISUSE :
         sqlite3_exec(connection, "ROLLBACK", nullptr, nullptr, nullptr);
     if (admission_batch)
-        s_admission_state->transaction_batch = 0;
+        admission(store)->transaction_batch = 0;
     if (rollback_rc != SQLITE_OK || is_io_error(original_rc) ||
         is_io_error(rollback_rc)) {
         copy_error(store, original_error[0] == '\0' ?
