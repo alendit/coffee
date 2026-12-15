@@ -63,7 +63,8 @@ MAX_INTERNAL_BYTES = 880
 # In addition to the internal cap, check these workers a second time
 # from their entry point with every native import expanded.
 TASK_STACK = {"coffee_brew_task": 4096, "coffee_telemetry_task": 4096,
-              "coffee_uart_worker_task": 5120, "coffee_uart_supervisor_task": 4096}
+              "coffee_uart_worker_task": 5120, "coffee_uart_supervisor_task": 4096,
+              "coffee_pump_task": 3072}
 UART_TX = {"coffee_uart_" + name for name in (
     "lock_target_port", "unlock_target_port", "write_fifo_some",
     "abort_tx_on_fault", "pause_one_tick", "finish_target_write",
@@ -127,7 +128,8 @@ CALLBACKS.add("coffee::display::touch::invoke")
 CALLBACKS.add("coffee::storage::invoke")
 CALLBACKS.add("coffee::scale::manager::invoke")
 CALLBACKS.update("coffee::pump::port::" + name for name in (
-    "worker", "create", "attach", "release", "read", "write", "probe",
+    "create", "attach", "release", "read", "write", "probe",
+    "clock", "pressure", "serial", "power", "selection", "publish", "exchange",
 ))
 CALLBACKS.update("coffee::scale::gatt::" + name for name in (
     "request", "characteristics", "descriptors", "subscribe",
@@ -253,12 +255,11 @@ ROOTS = OTA_COMMON | {
     "coffee_machine_event_ring_push", "coffee_machine_event_ring_read",
     "coffee_owner_claim_mask", "coffee_reservation_preclaim", "coffee_reservation_release",
     "coffee_reservation_transfer_to_lifecycle", "coffee_validate_egress_bytes",
-    "coffee_port_wakeup", "coffee_scale_live_disconnect",
+    "coffee_scale_live_disconnect",
     "coffee_scale_live_invalidate", "coffee_scale_task",
     "coffee_brew_gesture_observe", "coffee_brew_startup_prime_safe",
     "coffee_brew_steam_input_safe", "coffee_brew_steam_pump_exit_suppressed",
-    "coffee_pump_task", "coffee_port_open", "coffee_port_close", "coffee_port_ready",
-    "coffee_port_read", "coffee_port_write", "coffee_port_probe", "coffee_port_sample",
+    "coffee_pump_task", "coffee_pump_link_pending",
     PRESSURE, "coffee_pressure_status_refresh",
     "coffee_scale_handoff_init", "coffee_scale_handoff_push", "coffee_scale_handoff_take",
     "coffee_scale_live_init", "coffee_scale_live_connect", "coffee_scale_live_publish",

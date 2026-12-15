@@ -288,6 +288,10 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     port = _select_symbol(symbols, "pump driver", lambda n: n.endswith("::s_port_driver"))
     if application[symbol("coffee_pump_task")[0]][1] != port[0]:
         raise ValueError("unexpected pump task argument")
+    _verify_callbacks(objdump, elf, port, [
+        symbol(fn)[0] if isinstance(fn, str) else fn
+        for fn in check_platform_stack.PUMP_TABLE
+    ])
     prefix = platform.retained[display]
     check("Display power and presentation", rust[display], budget_display)
     check("Display shot-start UTC", prefix +
@@ -355,70 +359,6 @@ def _verify_callbacks(objdump, elf, table, expected):
     if (size != 4 * len(expected) or len(words) != len(expected) or
             any(a is not None and a != b for a, b in zip(expected, words))):
         raise RuntimeError(f"unexpected {table[2]} dispatch table {words} vs {expected}")
-
-
-def _pressure_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, paths, platform):
-    """Charge both acquisition calls through the IDF transfer and ROM paths."""
-    sizes = re.findall(r"constexpr int kPumpStrengthTaskStackBytes = (\d+);", source)
-    if len(sizes) != 1:
-        raise RuntimeError("expected one pump task stack reservation")
-    budget = int(sizes[0]) - reserve
-
-    def symbol(name):
-        return _select_symbol(symbols, name, lambda n: n == name or
-                              n.startswith("(anonymous namespace)::" + name + "(")
-                              or (name == "pump_strength_pressure_step" and
-                                  n.startswith("_ZN12_GLOBAL__N_127pump_strength_pressure_stepERNS_12PumpDimmerIoE$isra$")))
-
-    task, wrapper, sample, acquire = map(symbol, (
-        "pump_strength_task", "pump_strength_pressure_step", "coffee_port_sample",
-        check_rust_stack.PRESSURE))
-
-    def require(caller, callee):
-        _require_direct_or_adjacent_literal_call(
-            _direct_edges(objdump, elf, caller), _disassemble(objdump, elf, caller),
-            caller, callee)
-
-    def frame(sym):
-        return _compiled_frame(frame_sets, sym, sym[2])
-
-    # The Rust FreeRTOS entry holds the port and acquisition state across
-    # the entire worker callback. Charge even its non-overlapping branches.
-    table = _select_symbol(symbols, "pump driver", lambda n: n.endswith("::s_port_driver"))
-    _verify_callbacks(objdump, elf, table, [task[0]] + [None] * 9)
-    prefix = rust["coffee_pump_task"] + frame(task)
-    require(task, wrapper)
-    require(wrapper, sample)
-    require(sample, acquire)
-    prime = symbol("coffee_brew_startup_prime_safe")
-    for name in ("pump_strength_startup_gate_ready", "pump_strength_interface_change_safe"):
-        gate = symbol(name)
-        require(task, gate)
-        require(gate, prime)
-        depth = prefix + frame(gate) + rust[prime[2]]
-        if depth > budget:
-            raise RuntimeError(f"{name} exceeds the pump task stack")
-        paths["Pump " + name] = {"depth_bytes": depth, "available_bytes": budget}
-        print(f"Pump through {name}: {depth} B of {budget} B")
-    base = prefix + frame(wrapper)
-    internal = base + rust[sample[2]]
-    if internal > budget:
-        raise RuntimeError("pressure calculation exceeds the pump task stack")
-    paths["Pump pressure before external I/O"] = {"depth_bytes": internal, "available_bytes": budget}
-    print(f"Pump pressure path before external I/O: {internal} B of {budget} B")
-    caller = _disassemble(objdump, elf, wrapper)
-    for operation, driver in (("start", "i2c_master_transmit"), ("read", "i2c_master_receive")):
-        callback = symbol(f"pump_pressure_{operation}_conversion")
-        if f"({callback[0]:x} <{callback[2]}>)" not in caller:
-            raise RuntimeError(f"pressure callback address missing for {operation}")
-        callee = symbol(driver)
-        require(callback, callee)
-        # The retained depth follows every nested Rust helper to dispatch.
-        retained = platform.retained[sample[2]]
-        platform.charge(callback[2], callback[0], base + retained, budget, paths)
-        if platform.edges[callback[0]] != {callee[0]}:
-            raise RuntimeError(f"additional calls in {callback[2]}")
-
 
 
 def _configured_brew_task_stack_bytes():
@@ -631,9 +571,8 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission, evidence_path=N
     platform = check_platform_stack.Platform(objdump, elf, symbols, frame_sets, evidence)
     limits = _transport_stack(objdump, elf, symbols, frame_sets, data_plane_source, rust,
                               fixed_reserve + irq_admission, paths, platform)
-    _pressure_stack(objdump, elf, symbols, frame_sets, read_data_plane_source("pump"),
-                    rust, fixed_reserve + irq_admission, paths, platform)
     for task, allocation in (("coffee_brew_task", _configured_brew_task_stack_bytes()),
+                             ("coffee_pump_task", platform.tasks["coffee_pump_task"]["bytes"]),
                              ("coffee_telemetry_task", task_bytes)):
         if allocation != check_rust_stack.TASK_STACK[task]:
             raise RuntimeError(f"{task} allocation differs from its stack contract")

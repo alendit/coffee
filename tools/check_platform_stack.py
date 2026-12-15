@@ -25,11 +25,26 @@ APPLICATION_TASKS = {
     "coffee_storage_task": (8192, 1), "coffee_touch_task": (3072, 2),
     "coffee_display_task": (4096, 2), "coffee_pump_task": (3072, 2),
 }
-PRESSURE_IO = {
-    "(anonymous namespace)::pump_pressure_start_conversion(void*)": "i2c_master_transmit",
-    "(anonymous namespace)::pump_pressure_read_conversion(void*, unsigned char*)": "i2c_master_receive",
+# Every slot is checked against the immutable FreeRTOS argument. Follow
+# both ADC operations and all three legal consumers of a release token.
+PUMP_TABLE = (
+    "coffee_bus_create", "coffee_bus_attach", "coffee_bus_remove", "coffee_bus_destroy",
+    "coffee_bus_reset_pins", "coffee_bus_read", "coffee_bus_write", "coffee_bus_probe",
+    0x103, "pump_pressure_start_conversion", "pump_pressure_read_conversion",
+    "pump_pressure_publish", "pump_clock", "pump_uart", "pump_preference",
+    "pump_power_sample", "pump_link_publish", "pump_exchange",
+)
+PUMP_CALLBACKS = {
+    "coffee::pump::port::" + key: {PUMP_TABLE[slot] for slot in slots}
+    for key, slots in (
+        ("create", [0]), ("attach", [1]), ("release", [2, 3, 4]), ("read", [5]),
+        ("write", [6]), ("probe", [7]), ("pressure", [11]), ("clock", [12]),
+        ("serial", [13]), ("selection", [14]), ("power", [15]),
+        ("publish", [16]), ("exchange", [17]),
+    )
 }
-DRIVERS = {"coffee_touch_service", *ble.GATT, *BOOT, *xt.TASK_STACK, *PRESSURE_IO}
+PUMP_CALLBACKS[xt.PRESSURE] = set(PUMP_TABLE[9:11])
+DRIVERS = {"coffee_touch_service", *ble.GATT, *BOOT, *xt.TASK_STACK}
 
 
 def verify(rust):
@@ -55,11 +70,15 @@ def verify(rust):
         for target, name in imports.items():
             if graph.get(target, {}).get("name") != name or target in rust["functions"]:
                 raise ValueError(f"missing platform call to {name}")
-        if addr in graph or imports:
+        dispatch = PUMP_CALLBACKS.get(rust_node["name"], set())
+        if addr in graph or imports or dispatch:
             node = graph.get(addr, {})
+            dynamic = {pc for pc in node.get("callees", []) if graph.get(pc, {}).get("name") in dispatch}
+            if {graph[pc]["name"] for pc in dynamic} != dispatch:
+                raise ValueError(f"incomplete pump dispatch at {addr}")
             if (node.get("name") != rust_node["name"]
                     or node["frame_bytes"] != rust_node["frame_bytes"]
-                    or set(node["callees"]) != set(rust_node["callees"]) | imports.keys()):
+                    or set(node["callees"]) != set(rust_node["callees"]) | imports.keys() | dynamic):
                 raise ValueError(f"inconsistent shared graph at {addr}")
     for addr, node in sorted(graph.items(), key=lambda item: item[1]["peak_bytes"]):
         frame = node["frame_bytes"]
@@ -96,10 +115,6 @@ def verify(rust):
             if (prefix != rust["retained_at_callback_bytes"]["coffee_touch_task"]
                     or path["available_bytes"] != available):
                 raise ValueError("unverified touch worker dispatch")
-        if name in PRESSURE_IO:
-            callees = graph[addr]["callees"]
-            if len(callees) != 1 or graph[callees[0]]["name"] != PRESSURE_IO[name]:
-                raise ValueError(f"unverified pressure driver for {name}")
         if (addr not in graph or graph[addr]["name"] != name or not path
                 or path["depth_bytes"] != prefix + known[addr]):
             raise ValueError(f"incorrect driver budget at {name}")
@@ -118,6 +133,11 @@ def verify(rust):
 
     if reachable(r["address"] for r in roots.values()) != graph.keys():
         raise ValueError("unreachable platform function")
+    pump = reachable([roots["coffee_pump_task"]["address"]])
+    required = {*PUMP_CALLBACKS, "i2c_master_transmit", "i2c_master_transmit_receive",
+                "i2c_master_receive", "i2c_del_master_bus", "uart_driver_delete", "nvs_commit"}
+    if missing := required - {graph[pc]["name"] for pc in pump}:
+        raise ValueError(f"missing pump owner calls to {sorted(missing)}")
     inputs = reachable([roots["coffee_touch_service"]["address"]])
     required = {touch.TOUCH_UPDATE, touch.PANEL_READ, touch.TOUCH_READ,
                 "vPortYield", "vTaskSwitchContext", "coffee_startup_diagnostics_worker"}
@@ -235,7 +255,8 @@ RING_METHODS = {
 }
 RING_HANDLE = -1  # An abstract data pointer outside the Xtensa address space.
 RING_CONSTRUCTOR = "prvInitializeNewRingbuffer"
-RING_USERS = {"prvSendAcquireGeneric", "prvReceiveGeneric", "vRingbufferReturnItem"}
+RING_USERS = {"prvSendAcquireGeneric", "prvReceiveGeneric", "vRingbufferReturnItem",
+              "xRingbufferGetCurFreeSize"}
 
 
 class Frame:
@@ -581,12 +602,13 @@ class Platform:
         if address in self.rust:
             node = self.rust[address]
             name = node["name"]
-            if name in xt.CALLBACKS or name == xt.PRESSURE:
+            if name in xt.CALLBACKS and name not in PUMP_CALLBACKS:
                 raise ValueError(f"unresolved callback in {name}")
             self.names[address] = name
             self.sizes[address] = node["frame_bytes"]
             self.edges[address] = {int(x, 16) for x in
                                    (*node["callees"], *node["platform_callees"])}
+            self.edges[address].update(self.by_name[t][0] for t in PUMP_CALLBACKS.get(name, ()))
             return
         rom = 0x40000000 <= address < 0x40070000
         pc = self.rom_body(address) if rom else address
