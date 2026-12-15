@@ -285,7 +285,7 @@ div0.s mkdadj.s rsr.ps movgez abs quos quou remu subx2 subx4 subx8
 STORES = {"s8i", "s16i", "s32i", "s32i.n", "ssi"}
 BRANCHES = set("""
 beq beqi beqz beqz.n bf bge bgei bgeu bgeui bgez blt blti bltu bltui bltz
-bne bnei bnez bnez.n bt bbci bbsi bnall bany ball bnone loopnez
+bne bnei bnez bnez.n bt bbc bbs bbci bbsi bnall bany ball bnone loopnez
 """.split())
 INSTRUCTION = re.compile(r"^\s*([0-9a-f]+):\s+([0-9a-f]{4,6})\s+(\S+)\s*(.*)$")
 
@@ -507,6 +507,17 @@ def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=
             if dest in ("a1", "a0") or (op == "s32c1i" and args[1] == "a1"):
                 raise ValueError(f"invalid register or stack access at {pc:#x}")
             facts.pop(dest, None)
+        elif platform and op in ("rsr.intenable", "xsr.intenable"):
+            if dest in ("a1", "a0"):
+                raise ValueError(f"unexpected interrupt register exchange at {pc:#x}")
+            facts.pop(dest, None)
+        elif platform and op in ("wsr.intclear", "wsr.intenable"):
+            pass
+        elif (platform and op == "break" and name == "heap_caps_free"
+              and args == ["1", "15"]):
+            # Invalid-heap trap. Include the continuation as well, even
+            # when a debugger resumes execution after the breakpoint.
+            pass
         elif platform and op in ("movsp", "ssa8b"):
             pass  # Any MOVSP must have been separately proven by platform.check.
         elif op not in ("nop", "nop.n", "ssl", "ssr", "ssai", "ssa8l",

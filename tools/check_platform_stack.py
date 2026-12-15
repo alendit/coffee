@@ -21,7 +21,7 @@ BOOT = ("idf_claim_reservation", "idf_release_reservation")
 SUPERVISOR_TABLE = ("idf_reserve", "idf_install", "idf_create_worker", "idf_request_stop",
                     "idf_join_worker", "idf_drain_tx", "idf_delete_driver", "idf_release")
 SUPERVISOR = {"idf_reserve", "idf_request_stop", "idf_drain_tx", "idf_release",
-              "publish_lifecycle_view"}
+              "publish_lifecycle_view", "idf_create_worker"}
 APPLICATION_TASKS = {
     "coffee_brew_task": (4096, 19), "coffee_telemetry_task": (4096, 5),
     "coffee_storage_task": (8192, 1), "touch_task": (3072, 2),
@@ -279,6 +279,13 @@ class Platform:
     def bind_tables(self):
         self._phy()
         self._timer()
+        # The interrupt allocator can free on the opposite core via IPC.
+        # Require the supplied function address at *each* call in our
+        # graph, including the direct-execution arm of the IPC wrapper.
+        if callback := self.by_name.get("intr_free_for_other_cpu"):
+            for name in ("esp_ipc_call_blocking", "esp_ipc_call_and_wait$part$0"):
+                if fn := self.by_name.get(name):
+                    self.inputs[fn[0]] = {"a3": frozenset([callback[0]])}
         # The only reachable heap caller passes the address of its local
         # word. Verify a11 at every call before excluding the NULL error log.
         if target := self.by_name.get("esp_cache_get_alignment"):
@@ -451,9 +458,15 @@ class Platform:
                 or not any(m and m[3] == "retw.n" and int(m[1], 16) == pc + 19
                            for m in map(xt.INSTRUCTION.match, body.splitlines()))):
             raise ValueError("unexpected context switch leaf")
+        # The Xtensa assembly interrupt mask helpers omit CFI. Require
+        # leaf bodies of the linked ABI size and the exact stack allocation.
+        if name in ("xt_ints_on", "xt_ints_off"):
+            if (frame != 16 or targets or not info.returns or
+                    size != (24 if name == "xt_ints_on" else 27)):
+                raise ValueError(f"unexpected interrupt mask leaf {name}")
         if (not rom and not info.dynamic_bytes and self.frames.get(pc) != {frame}
                 and not (pc not in self.frames and name in {
-                    "_frxt_setup_switch", "ram_get_i2c_hostid",
+                    "_frxt_setup_switch", "xt_ints_on", "xt_ints_off", "ram_get_i2c_hostid",
                     "ram_chip_i2c_readReg", "ram_chip_i2c_writeReg"})):
             raise ValueError(f"missing or inconsistent unwind frame for {name}")
         self.sizes[address] = frame + info.dynamic_bytes
