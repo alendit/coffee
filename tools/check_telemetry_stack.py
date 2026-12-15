@@ -1520,11 +1520,16 @@ def _disassemble_blocks(objdump, elf, symbol):
         missing = _local_branch_targets(code, start, end) - {pc for pc, _, _ in lines}
         if not missing:
             return code
-        target = min(missing)
+        # A spurious instruction decoded in alignment padding can
+        # itself invent a backwards edge. Prioritize a destination
+        # immediately following padding after a jump or return.
+        after_jump = {pc + length + 1 for pc, length, line in lines
+                      if re.search(r"\s(?:j|j\.l|retw|retw\.n)\s", line + " ")}
+        target = min(missing & after_jump or missing)
         prefix = [line for pc, length, line in lines if pc + length <= target]
         code = "\n".join(prefix) + "\n" + _disassemble(
             objdump, elf, (target, end - target, name))
-    raise RuntimeError(f"could not resolve branch boundaries in {name}")
+    raise RuntimeError(f"could not resolve branch boundaries in {name} at {target:#x}")
 
 
 def _check_gap_elf(elf, toolchain_dir, fixed_reserve, irq_admission):
