@@ -91,6 +91,84 @@ def check_brew_cycle_frame(elf, toolchain):
     return frame
 
 
+def verify_rust_bounds(rust):
+    """Check the graph's local proof obligations without running objdump.
+
+    Positive frames and equality at each node force the peak to decrease
+    strictly down a call chain. Even a mutually recursive cycle therefore
+    cannot pass. This checks arithmetic, not completeness of disassembly.
+    """
+    if __package__:
+        from . import check_rust_stack as spec, check_telemetry_stack as task
+    else:
+        import check_rust_stack as spec
+        import check_telemetry_stack as task
+    graph = rust["functions"]
+    leaves = {hex(addr): item[2] for addr, item in spec.ROM_LEAVES.items()}
+    if rust["rom_sha256"] != spec.ROM_SHA256 or rust["rom_leaf_bytes"] != leaves:
+        raise ValueError("unexpected ROM stack evidence")
+    if set(graph).intersection(leaves) or rust["internal_budget_bytes"] != spec.MAX_INTERNAL_BYTES:
+        raise ValueError("unexpected firmware or stack budget")
+    entries, retained = {}, {}
+    # Use the *recorded* peaks to order the proof. A higher or equal child
+    # (or a missing node) cannot have a checked value when the parent runs.
+    checked = dict(leaves)
+    for addr, node in sorted(graph.items(), key=lambda item: item[1]["peak_bytes"]):
+        name, frame = node["name"], node["frame_bytes"]
+        children = node["callees"]
+        if (type(frame) is not int or frame < 16 or frame % 16
+                or any(child not in checked for child in children)):
+            raise ValueError(f"invalid frame or call graph at {name}")
+        peak = frame + max((checked[c] for c in children), default=0)
+        if node["peak_bytes"] != peak:
+            raise ValueError(f"incorrect internal peak for {name}")
+        checked[addr] = peak
+        dispatch = name == spec.PRESSURE or name in spec.CALLBACKS
+        if node["excludes_external_callback"] is not dispatch:
+            raise ValueError(f"incorrect callback classification for {name}")
+        below = max((retained.get(c, 0) for c in children), default=0)
+        if dispatch or below:
+            retained[addr] = frame + below
+        if name in spec.ROOTS or name in spec.DIAGNOSTICS:
+            if name in entries:
+                raise ValueError(f"duplicate entry {name}")
+            entries[name] = peak
+    external = {graph[a]["name"]: size for a, size in retained.items()
+                if graph[a]["name"] in entries}
+    if (not spec.ROOTS.issubset(entries) or entries != rust["entry_peaks_bytes"]
+            or external != rust["retained_at_callback_bytes"]
+            or max(entries.values()) != rust["max_internal_bytes"]
+            or max(entries.values()) > spec.MAX_INTERNAL_BYTES):
+        raise ValueError("inconsistent Rust entry bounds")
+    paths = rust["selected_task_paths"]
+    if (not paths or rust["port_reserve_bytes"] < task.FIXED_PORT_RESERVE_BYTES
+            or rust["irq_reserve_bytes"] < task.MINIMUM_IRQ_ADMISSION_BYTES):
+        raise ValueError("missing paths or inadequate stack reserves")
+    for path, values in paths.items():
+        if not 0 < values["depth_bytes"] <= values["available_bytes"]:
+            raise ValueError(f"invalid task budget for {path}")
+    limits = rust["required_external_subtree_limits_bytes"]
+    if (set(limits) != {"cold_boot_reservation_callback", "each_transmit_callback",
+                        "each_supervisor_callback", "each_gatt_callback",
+                        "i2c_master_transmit", "i2c_master_receive"} or min(limits.values()) <= 0):
+        raise ValueError("missing external callback allowance")
+    margin, path = min((v["available_bytes"] - v["depth_bytes"], k) for k, v in paths.items())
+    print(f"{len(entries) - len(external)} closed Rust entries, {len(external)} with callbacks. "
+          f"Internal peak {max(entries.values())} B.")
+    print(f"{len(paths)} selected task paths. Smallest reported margin {margin} B on {path}.")
+    print("Required external subtree limits (bytes)", limits)
+
+
+def verify_receipt(elf, receipt):
+    report = json.loads(receipt.read_text())
+    if (report["result"] != "PASS" or
+            report["elf_sha256"] != hashlib.sha256(elf.read_bytes()).hexdigest()):
+        raise ValueError("receipt does not record a pass for this firmware ELF")
+    verify_rust_bounds(report["rust"])
+    print("PASS: ELF identity and recorded Rust stack arithmetic. "
+          "Rerun the full gate to verify the disassembly.")
+
+
 def check(elf, toolchain, output):
     elf, toolchain, output = elf.resolve(), toolchain.resolve(), output.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -117,6 +195,7 @@ def check(elf, toolchain, output):
                 raise RuntimeError("%s failed; see %s" % (gate, log))
         brew_frame = check_brew_cycle_frame(analysis, toolchain)
         rust = json.loads(evidence.read_text())
+        verify_rust_bounds(rust)
         (output / "check_brew_cycle_frame.log").write_text(
             "PASS: brew cycle frame %d B; budget 1024 B\n" % brew_frame)
         if hashlib.sha256(elf.read_bytes()).hexdigest() != original_hash:
@@ -124,22 +203,27 @@ def check(elf, toolchain, output):
     receipt.write_text(json.dumps({"result": "PASS", "elf_sha256": original_hash,
                                    "rust": rust,
                                    "protected_sections": protected}, indent=2) + "\n")
-    print("Rust graph covers %d linked entries and %d functions. Maximum internal stack is %d B."
-          % (len(rust["entry_peaks_bytes"]), len(rust["functions"]), rust["max_internal_bytes"]))
-    print("Selected task paths depend on external subtree limits (bytes)",
-          rust["required_external_subtree_limits_bytes"])
     print("PASS: telemetry/storage stack gates and brew cycle frame; evidence: %s" % output)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("elf", type=Path)
-    parser.add_argument("--toolchain-dir", type=Path, required=True)
-    parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--toolchain-dir", type=Path)
+    parser.add_argument("--output-dir", type=Path)
+    parser.add_argument("--verify-receipt", type=Path, metavar="RESULT_JSON",
+                        help="check the ELF hash and graph arithmetic without Xtensa tools")
     args = parser.parse_args(argv)
     try:
-        check(args.elf, args.toolchain_dir, args.output_dir)
-    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
+        if args.verify_receipt:
+            if args.toolchain_dir or args.output_dir:
+                parser.error("--verify-receipt cannot be combined with a fresh analysis")
+            verify_receipt(args.elf, args.verify_receipt)
+        else:
+            if not args.toolchain_dir or not args.output_dir:
+                parser.error("analysis requires --toolchain-dir and --output-dir")
+            check(args.elf, args.toolchain_dir, args.output_dir)
+    except (OSError, ValueError, RuntimeError, TypeError, KeyError, subprocess.CalledProcessError) as error:
         print("ERROR: %s" % error, file=sys.stderr)
         return 1
     return 0

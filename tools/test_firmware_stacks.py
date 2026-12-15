@@ -1,12 +1,44 @@
 """Exercise analysis-copy integrity with the real Xtensa ELF and objcopy."""
 
+import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 import unittest
 
-from tools.check_firmware_stacks import check, verify_analysis_copy
+from tools.check_firmware_stacks import check, verify_analysis_copy, verify_receipt
+
+
+@unittest.skipUnless(os.getenv("COFFEE_BUILD_WORKSPACE"), "requires a firmware build")
+class FirmwareReceiptTests(unittest.TestCase):
+    def test_receipt_is_bound_to_the_image_and_requires_consistent_bounds(self):
+        work = Path(os.environ["COFFEE_BUILD_WORKSPACE"])
+        elf = Path(os.environ["COFFEE_DIAG_BUILD_PATH"]) / "micropython.elf"
+        receipt = work / "stack-checks/result.json"
+        verify_receipt(elf, receipt)
+        with tempfile.TemporaryDirectory() as output:
+            path = Path(output) / "changed.json"
+            for change in ("image", "cycle", "peak", "callback", "overflow"):
+                with self.subTest(change=change):
+                    report = json.loads(receipt.read_text())
+                    rust = report["rust"]
+                    address, node = next(iter(rust["functions"].items()))
+                    if change == "image":
+                        report["elf_sha256"] = "0" * 64
+                    elif change == "cycle":
+                        node["callees"].append(address)
+                    elif change == "peak":
+                        node["peak_bytes"] += 16
+                    elif change == "callback":
+                        rust["retained_at_callback_bytes"].popitem()
+                    else:
+                        task = next(iter(rust["selected_task_paths"].values()))
+                        task["depth_bytes"] = task["available_bytes"] + 16
+                    path.write_text(json.dumps(report))
+                    with self.assertRaises(ValueError):
+                        verify_receipt(elf, path)
 
 
 class FirmwareStackTests(unittest.TestCase):
