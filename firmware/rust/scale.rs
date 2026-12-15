@@ -49,31 +49,12 @@ pub struct Snapshot {
     lost_frames: u32,
 }
 
-#[derive(Default, Clone, Copy)]
-#[repr(C)]
-pub struct Event {
-    kind: u8,
-    reason: u8,
-    address_type: u8,
-    display_unit_code: u8,
-    battery_percent: u8,
-    smoothing: u8,
-    raw_byte_18: u8,
-    reserved: u8,
-    address: [u8; 6],
-    generation: u32,
-    scale_sequence: u32,
-    count: u32,
-    request_id: u32,
-    detail_status: i32,
-    quality_flags: u32,
-    received_us: u64,
-    loss_first_us: u64,
-    loss_last_us: u64,
-    weight_cg: i32,
-    filtered_weight_cg: i32,
-    reported_flow_cg_s: i32,
-    scale_timer_ms: u32,
+pub use crate::snapshots::ScaleEvent as Event;
+
+impl Default for Event {
+    fn default() -> Self {
+        Self::EMPTY
+    }
 }
 
 #[derive(Default, Clone, Copy)]

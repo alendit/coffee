@@ -4,6 +4,9 @@
 use std::{collections::BTreeMap, env, fmt::Write, fs, path::PathBuf};
 
 const HEADERS: &[&str] = &[
+    "bookoo_scale",
+    "pressure_sensor",
+    "recipe_profile",
     "brew_runtime",
     "brew_pid",
     "coffee_ble",
@@ -26,6 +29,15 @@ const RECORDS: &[(&str, &str)] = &[
     ("brew_pump_recipe", "PumpRecipe"),
     ("brew_pump_decision_status", "PumpDecision"),
     ("temperature_learning_runtime_status", "Learning"),
+    ("pressure_event", "PressureEvent"),
+    ("shot_scale_event", "ScaleEvent"),
+    ("shot_stop_scale_sample", "StopSample"),
+    ("profile_trace_entry", "TraceEntry"),
+    ("shot_start", "Start"),
+    ("shot_event", "ShotEvent"),
+    ("shot_scale_metrics", "Metrics"),
+    ("shot_thermal_observation", "ThermalObservation"),
+    ("shot_thermal_sample", "ThermalSample"),
     ("shot_live_summary", "Live"),
     ("shot_preinfusion", "Preinfusion"),
     ("shot_review_stats", "Review"),
@@ -40,6 +52,7 @@ fn field_type(c: &str) -> &str {
         "uint16_t" => "u16",
         "uint32_t" => "u32",
         "uint64_t" => "u64",
+        "int16_t" => "i16",
         "int32_t" => "i32",
         "int64_t" => "i64",
         "float" => "f32",
@@ -61,6 +74,11 @@ fn main() {
         let path = format!("firmware/native_transport/{header}.h");
         println!("cargo:rerun-if-changed={path}");
         let text = fs::read_to_string(path).unwrap();
+        let text = text
+            .lines()
+            .map(|line| line.split("//").next().unwrap())
+            .collect::<Vec<_>>()
+            .join("\n");
         let mut rest = text.as_str();
         while let Some((before, comment)) = rest.split_once("/*") {
             source.push_str(before);
@@ -98,23 +116,30 @@ fn main() {
             "#[derive(Clone, Copy)] #[repr(C)] pub struct {rust} {{"
         )
         .unwrap();
-        for field in fields.trim().strip_suffix(';').unwrap().split(';') {
-            let (ty, names) = field.trim().split_once(char::is_whitespace).unwrap();
-            let ty = field_type(ty);
-            for name in names.split(',').map(str::trim) {
-                let (name, ty) = if let Some((name, size)) = name.split_once('[') {
-                    let size = size.strip_suffix(']').unwrap();
-                    let n = size.parse::<usize>().unwrap_or_else(|_| sizes[size]);
-                    assert!(n > 0);
-                    (name, format!("[{ty}; {n}]"))
-                } else {
-                    (name, ty.to_owned())
-                };
-                assert!(name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
-                writeln!(out, "pub {name}: {ty},").unwrap();
-            }
+        // A queue message can contain anonymous, write-only wire unions.
+        // Generate them from the C declaration. They never hold owner state.
+        let mut unions = String::new();
+        let mut rest = fields;
+        let mut count = 0;
+        while let Some((before, union)) = rest.split_once("union {") {
+            assert_eq!(*name, "shot_event");
+            let (members, after) = union.split_once("};").unwrap();
+            write_fields(&mut out, before, &sizes);
+            let field = ["payload", "detail"][count];
+            writeln!(out, "pub {field}: {rust}Data{count},").unwrap();
+            writeln!(
+                unions,
+                "#[derive(Clone, Copy)] #[repr(C)] pub union {rust}Data{count} {{"
+            )
+            .unwrap();
+            write_fields(&mut unions, members, &sizes);
+            writeln!(unions, "}}").unwrap();
+            rest = after;
+            count += 1;
         }
+        write_fields(&mut out, rest, &sizes);
         writeln!(out, "}}").unwrap();
+        out.push_str(&unions);
         // All generated members are numbers or arrays of the same. In
         // particular no references, enum tags, bools or niches are allowed.
         writeln!(
@@ -124,4 +149,27 @@ fn main() {
         .unwrap();
     }
     fs::write(output.join("snapshots.rs"), out).unwrap();
+}
+
+fn write_fields(out: &mut String, fields: &str, sizes: &BTreeMap<&str, usize>) {
+    if fields.trim().is_empty() {
+        return;
+    }
+    for field in fields.trim().strip_suffix(';').unwrap().split(';') {
+        let (ty, names) = field.trim().split_once(char::is_whitespace).unwrap();
+        let ty = field_type(ty);
+        for name in names.split(',').map(str::trim) {
+            let (name, ty) = if let Some((name, size)) = name.split_once('[') {
+                let size = size.strip_suffix(']').unwrap();
+                let n = size.parse::<usize>().unwrap_or_else(|_| sizes[size]);
+                assert!(n > 0);
+                (name, format!("[{ty}; {n}]"))
+            } else {
+                (name, ty.to_owned())
+            };
+            assert!(name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
+            let name = if name == "type" { "kind" } else { name };
+            writeln!(out, "pub {name}: {ty},").unwrap();
+        }
+    }
 }

@@ -17,12 +17,7 @@ mod profile;
 mod runtime;
 mod steam;
 
-// The board and the production host witnesses use the same fixed-size
-// command and snapshot declarations. No mutable owner state crosses here.
-#[allow(dead_code)]
-mod snapshots {
-    include!(concat!(env!("OUT_DIR"), "/snapshots.rs"));
-}
+use crate::snapshots;
 use snapshots::Config;
 
 #[derive(Default)]

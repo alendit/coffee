@@ -77,29 +77,12 @@ pub extern "C" fn coffee_pressure_decode_conversion(
     true
 }
 
-#[derive(Default, Clone, Copy)]
-#[repr(C)]
-pub struct Event {
-    kind: u8,
-    reason: u8,
-    pressure_valid: u8,
-    has_sample: u8,
-    sequence: u32,
-    generation: u32,
-    quality_flags: u32,
-    count: u32,
-    i2c_error_code: i32,
-    received_us: u64,
-    loss_first_us: u64,
-    loss_last_us: u64,
-    adc_code: i16,
-    calibration_version: u16,
-    sensor_voltage_uv: i32,
-    raw_pressure_millibar: i32,
-    filtered_pressure_millibar: i32,
-    has_filtered_pressure: u8,
-    i2c_operation: u8,
-    reserved: [u8; 2],
+pub use crate::snapshots::PressureEvent as Event;
+
+impl Default for Event {
+    fn default() -> Self {
+        Self::EMPTY
+    }
 }
 
 #[derive(Default, Clone, Copy)]

@@ -7,6 +7,13 @@
 #![cfg_attr(not(test), no_std)]
 #![deny(unsafe_op_in_unsafe_fn)]
 
+// The board and the production host witnesses use the same fixed-size
+// command and snapshot declarations. No mutable owner state crosses here.
+#[allow(dead_code)]
+mod snapshots {
+    include!(concat!(env!("OUT_DIR"), "/snapshots.rs"));
+}
+
 mod control;
 
 #[cfg(not(test))]
