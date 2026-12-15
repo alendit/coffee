@@ -389,6 +389,10 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
     for key in learner + controller:
         name = "coffee_pump_flow_" + key
         selected[key] = select(name, lambda candidate, name=name: candidate == name)
+    thermal = ("thermal_update", "thermal_coast", "thermal_project", "thermal_feedforward")
+    for key in thermal:
+        name = "coffee_" + key
+        selected[key] = select(name, lambda candidate, name=name: candidate == name)
     for name in ("step", "enter", "value", "target"):
         prefix = "brew_profile_" + name + "("
         selected["profile_" + name] = select_inline(prefix[:-1],
@@ -459,6 +463,8 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
     require("cleaning", "control_cleaning")
     require("cycle", "pid_step")
     require("cycle", "pid_reset")
+    for key in thermal:
+        require("cycle", key)
     require("cycle", "reset_demand")
     require("reset_demand", "pid_reset")
     require("cycle", "pump_wrapper")
@@ -644,6 +650,8 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
                 frames["stop_path_release"] + rust["coffee_control_service_release"],
                 frames["stop_heater_release"] + rust["coffee_control_service_release"]),
     })
+    for key in thermal:
+        paths[key] = frames["task_main"] + frames["cycle"] + rust[selected[key][2]]
     return frames, paths, budget
 
 

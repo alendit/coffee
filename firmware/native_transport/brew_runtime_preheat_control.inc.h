@@ -161,7 +161,7 @@ static bool run_preheat_temperature_control(
                 (float)s_last_heater_on_us / (float)BREW_WINDOW_US : 0.0f;
         } else {
             float coast_peak_c = NAN;
-            const bool forecast_valid = thermal_off_now_coast_peak(
+            const bool forecast_valid = coffee_thermal_coast(
                 &s_thermal_model, input->now_us, &coast_peak_c, NULL);
             if (s_preheat_warmup_stage == PREHEAT_WARMUP_HEATING) {
                 if (input->sensor_temperature_c >= warmup_target_c ||

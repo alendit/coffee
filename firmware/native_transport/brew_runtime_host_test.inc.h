@@ -107,10 +107,10 @@ void coffee_brew_runtime_host_test_thermal_history(
         model->history[(model->history_head + model->history_count - 1U) %
             THERMAL_HISTORY_CAPACITY].at_us : 0U;
     if (heater_duty != NULL)
-        (void)thermal_history_value(model, delayed_at_us, true, NAN,
+        (void)coffee_thermal_history_value(model, delayed_at_us, true, NAN,
                                     heater_duty);
     if (water_g_s != NULL)
-        (void)thermal_history_value(model, delayed_at_us, false, NAN,
+        (void)coffee_thermal_history_value(model, delayed_at_us, false, NAN,
                                     water_g_s);
     if (raw_temperature_c != NULL)
         *raw_temperature_c = model->raw_temperature_c;
@@ -161,11 +161,11 @@ bool coffee_brew_runtime_host_test_coast_peak(float queue_duty,
         slot->heater_valid = 1U;
         slot->water_valid = 1U;
     }
-    return thermal_off_now_coast_peak(&model, now_us, peak_c, delay_end_c);
+    return coffee_thermal_coast(&model, now_us, peak_c, delay_end_c);
 }
 
 bool coffee_brew_runtime_host_test_current_coast_peak(float *peak_c) {
-    return thermal_off_now_coast_peak(&s_thermal_model,
+    return coffee_thermal_coast(&s_thermal_model,
         (uint64_t)esp_timer_get_time(), peak_c, NULL);
 }
 

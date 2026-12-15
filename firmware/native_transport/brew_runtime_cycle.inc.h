@@ -564,7 +564,7 @@ static void cycle(void) {
     if (input->sensor_rx_us == s_last_control_sample_rx_us) {
         coffee_brew_pid_output_t scheduled_output = {0};
         scheduled_output.pid_demand = s_last_pid_demand;
-        scheduled_output.feedforward_demand = thermal_feedforward_demand(
+        scheduled_output.feedforward_demand = coffee_thermal_feedforward(
             &s_thermal_model, input->now_us,
             live->preinfusion.bloom_start_us, bloom_end_us);
         scheduled_output.total_demand = thermal_clamp(
@@ -618,7 +618,7 @@ static void cycle(void) {
         effective_config.target_temperature_c =
             s_thermal_model.target_raw_c - s_config.e_c;
     pid_input.external_feedforward_demand =
-        thermal_feedforward_demand(&s_thermal_model, input->now_us,
+        coffee_thermal_feedforward(&s_thermal_model, input->now_us,
             live->preinfusion.bloom_start_us, bloom_end_us);
     pid_input.idle_duty = THERMAL_IDLE_DUTY;
     pid_input.previous_total_demand =

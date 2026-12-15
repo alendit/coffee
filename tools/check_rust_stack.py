@@ -105,6 +105,8 @@ ROOTS = {
     "coffee_pump_flow_settings_valid",
     "coffee_temperature_model_fit_reset", "coffee_temperature_model_fit_observe",
     "coffee_temperature_model_fit_finish", "coffee_thermal_fit_reason_name",
+    "coffee_thermal_update", "coffee_thermal_project",
+    "coffee_thermal_coast", "coffee_thermal_feedforward",
     "coffee_bookoo_timer_begin",
     "coffee_bookoo_timer_command_name",
     "coffee_bookoo_timer_command_payload",

@@ -49,6 +49,29 @@ def replay(damaged=False):
     return stream
 
 
+def compare_thermal(work, flags, archive):
+    # Compile the live physics directly from the original brew owner.
+    # Its C-only globals are used for admission, outside the integration step.
+    original = upstream("brew_runtime_thermal_model.inc.h")
+    history = original[original.index("static float thermal_clamp"):
+                       original.index("static void thermal_model_select_parameters")]
+    water = original[original.index("static float thermal_planned_water"):
+                     original.index("static uint64_t thermal_bloom_end_us")]
+    projection = original[original.index("static float thermal_project_at_heater_delay"):]
+    update = original.index("static void thermal_model_update")
+    admission = original[original.index("    if (model == NULL", update):
+                         original.index("    if (!model->params_initialized)", update)]
+    start = original.index("    if (!model->initialized) {", update)
+    integration = admission + original[start:original.index("    model->loading_active = model->request_active", start)]
+    (work / "upstream_thermal.h").write_text(history + water + projection)
+    (work / "upstream_integrate.h").write_text(integration)
+    binary = work / "live"
+    subprocess.run(["cc", "-std=c11", *flags, "-I", work,
+                    ROOT / "tools/native_transport/compare_thermal.c",
+                    archive, "-lm", "-o", binary], check=True)
+    subprocess.run([binary], check=True)
+
+
 def run():
     archive = rust_library()
     with tempfile.TemporaryDirectory(prefix="coffee-parity-") as tmp:
@@ -72,6 +95,7 @@ def run():
         subprocess.run(["cc", "-std=c11", *flags, ROOT / "tools/native_transport/compare_rust.c",
                         *objects, archive, "-lm", "-o", binary], check=True)
         subprocess.run([binary], check=True, input=replay() * 2 + replay(damaged=True) * 2)
+        compare_thermal(work, flags, archive)
         # C++ argument-dependent lookup would otherwise also see the new
         # global functions while compiling the original inline definitions.
         status = upstream("pump_strength_status.h")
