@@ -162,9 +162,8 @@ int main(void) {{
             shutil.copy2(gattc_source, gattc_copy)
             shutil.copy2(gap_source, gap_copy)
             for patch_path in (PATCH, DISPATCH_PATCH, TRACE_PATCH):
-                unidiff_zero = ["--unidiff-zero"] if patch_path == TRACE_PATCH else []
                 checked = subprocess.run(
-                    ["git", "-C", tmp, "apply", "--check", *unidiff_zero,
+                    ["git", "-C", tmp, "apply", "--check",
                      str(patch_path)],
                     text=True,
                     capture_output=True,
@@ -173,7 +172,7 @@ int main(void) {{
                 self.assertEqual(checked.returncode, 0,
                                  checked.stdout + checked.stderr)
                 applied = subprocess.run(
-                    ["git", "-C", tmp, "apply", *unidiff_zero,
+                    ["git", "-C", tmp, "apply",
                      str(patch_path)],
                     text=True,
                     capture_output=True,

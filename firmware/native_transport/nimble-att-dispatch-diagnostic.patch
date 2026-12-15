@@ -1,10 +1,10 @@
 diff --git a/ble_att.c b/ble_att.c
-index 840c8d1..0000000 100644
+index b9d033296f..e356024194 100644
 --- a/ble_att.c
 +++ b/ble_att.c
-@@ -20,5 +20,10 @@
- #include "ble_hs_priv.h"
+@@ -22,5 +22,10 @@
  #include "host/ble_att.h"
+ #include "host/ble_hs_log.h"
  
 +#if defined(COFFEE_BLE_ATT_RX_DIAG)
 +extern void coffee_ble_diag_att_dispatch(uint16_t conn_handle, uint8_t opcode)
@@ -13,7 +13,7 @@ index 840c8d1..0000000 100644
 +
  #if NIMBLE_BLE_CONNECT
  
-@@ -585,7 +590,12 @@ ble_att_rx_extended(uint16_t conn_handle, uint16_t cid, struct os_mbuf **om)
+@@ -588,7 +593,12 @@ ble_att_rx_extended(uint16_t conn_handle, uint16_t cid, struct os_mbuf **om)
      rc = os_mbuf_copydata(*om, 0, 1, &op);
      if (rc != 0) {
          return BLE_HS_EMSGSIZE;
