@@ -8,9 +8,11 @@ from pathlib import Path
 import re
 
 if __package__:
+    from . import check_recovery_nvs as nvs
     from . import check_platform_stack as native, check_rust_stack as xt
     from . import check_telemetry_stack as tasks, check_recovery_drivers as drivers
 else:
+    import check_recovery_nvs as nvs
     import check_platform_stack as native
     import check_rust_stack as xt
     import check_telemetry_stack as tasks, check_recovery_drivers as drivers
@@ -20,9 +22,8 @@ MAIN_BYTES = 8704  # CONFIG_ESP_MAIN_TASK_STACK_SIZE + pinned IDF extra
 RESERVE = 2048  # retain the recovery diagnostic threshold
 DRIVER_ALLOWANCE = 3072
 SDK = set("""
-nvs_commit nvs_set_blob nvs_set_i32 nvs_set_u32 nvs_get_blob nvs_close nvs_set_u64
 fclose fopen fread fgetc fsync fflush fwrite mkdir stat
-esp_vfs_fat_sdspi_mount esp_restart nvs_flash_init nvs_open
+esp_vfs_fat_sdspi_mount esp_restart
 """.split())
 
 
@@ -44,6 +45,7 @@ class RecoveryFrame(native.Frame):
     USB_CALLS = {0x40048804: {0x40048c4b, 0x40048c69}, 0x40048bf4: {0x40048c56}}
 
     def check_arguments(self, targets, facts, pc):
+        nvs.outputs(self.tables, targets, facts)
         if (targets & self.tables[drivers.SEARCH, -1]
                 and pc not in self.tables[drivers.SEARCH, -2]):
             raise ValueError(f"unverified GDMA configuration at {pc:#x}")
@@ -60,7 +62,7 @@ class RecoveryFrame(native.Frame):
         if self.name == "Cache_Op_Addr":
             # The seventh argument lives at the base of the caller's frame.
             return {48: frozenset([0x4004e514])}
-        return (drivers.dma_initial(self.name) or drivers.flash_initial(self.name)
+        return (nvs.initial(self.name) or drivers.dma_initial(self.name) or drivers.flash_initial(self.name)
                 or super().initial())
 
     def check(self, code):
@@ -69,11 +71,17 @@ class RecoveryFrame(native.Frame):
             drivers.flash_frame(code)
 
     def return_value(self, targets):
+        if targets == self.tables["new_handler", 0]:
+            return frozenset([0])
+        if targets == self.tables[nvs.STORAGE_LOOKUP, 0]:
+            return frozenset([nvs.STORAGE])
         if self.name == "spi_bus_initialize" and targets == self.tables["calloc", 0]:
             return "heap_or_null"
         return None
 
     def private_spill(self, slot, value):
+        if self.name == nvs.LOAD and slot == 64 and value == frozenset([nvs.PARTITION]):
+            return True
         # ROM ETS formatter spills its putc callback separately from
         # the 32-byte integer conversion buffer starting at offset 0.
         if self.name == "ets_vprintf" and slot == 52 and value == frozenset([0x40043cc4]):
@@ -184,6 +192,9 @@ class Recovery(native.Platform):
         self.bind_rom()
         drivers.bind_dma(self, native.ble)
         drivers.bind_flash(self, native.ble)
+        nvs.bind(self, native.ble)
+        self.noreturn.update(location(name)[0] for name in
+                             ("__wrap___cxa_allocate_exception", "__wrap___cxa_throw"))
         self.bind_log()
         # SPI passes fields of an allocated bus object. Check every
         # alignment call before excluding the NULL logging path.

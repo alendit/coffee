@@ -446,6 +446,7 @@ class Platform:
         # edge and the ordinary unresolved-call check must fail.
         listing = subprocess.check_output(
             [self.objdump.with_name("xtensa-esp32s3-elf-nm"), "-SC", self.elf], text=True)
+        self.listing = listing
         ble.bind(self, listing)
         if "coffee_touch_service" in self.by_name:
             touch.bind(self)

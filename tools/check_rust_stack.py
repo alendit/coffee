@@ -496,6 +496,8 @@ def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=
                 # On this target neither NULL nor an IDF heap pointer can
                 # wrap to zero when adding a small positive field offset.
                 facts[dest] = "nonnull"
+            elif platform and op in ("addi", "addi.n") and args[1] == "a1":
+                facts[dest] = ("local", int(args[2], 0))
             elif op == "l8ui" and platform:
                 if value := platform.load_byte(source, int(args[2], 0)):
                     facts[dest] = value

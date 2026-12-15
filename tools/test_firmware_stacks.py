@@ -23,7 +23,7 @@ class FirmwareReceiptTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             changed = Path(tmp) / "changed.json"
             for change in ("sdk", "reserve", "cycle", "peak", "allocation", "console", "dma", "flash",
-                           "disconnected"):
+                           "nvs", "disconnected"):
                 with self.subTest(change=change):
                     report = json.loads(receipt.read_text())
                     data = report["rust"]["recovery"]
@@ -45,9 +45,12 @@ class FirmwareReceiptTests(unittest.TestCase):
                         for node in data["functions"].values():
                             if "0x40043ce8" in node["callees"]:
                                 node["callees"].remove("0x40043ce8")
-                    elif change in ("dma", "flash"):
-                        target = ("gdma_ahb_hal_start_with_desc" if change == "dma"
-                                  else "spi_flash_chip_winbond_erase_sector")
+                    elif change in ("dma", "flash", "nvs"):
+                        target = {
+                            "dma": "gdma_ahb_hal_start_with_desc",
+                            "flash": "spi_flash_chip_winbond_erase_sector",
+                            "nvs": "nvs::NVSHandleSimple::commit()",
+                        }[change]
                         method = next(a for a, n in data["functions"].items()
                                       if n["name"] == target)
                         for node in data["functions"].values():
