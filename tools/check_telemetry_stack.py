@@ -101,7 +101,9 @@ def _created_tasks(assembly, create):
                 found[entry] = (pending["a12"], pending.get("a13"), pending.get("a14"))
             pending.clear()
         elif op == "l32r":
-            literal = re.search(r"\(([0-9a-f]+)(?: |\))", args[1])
+            # A demangled symbol between the pool address and the loaded
+            # word may itself contain commas (e.g. C++ parameter lists).
+            literal = re.search(r"\(([0-9a-f]+)(?: |\))", m[4])
             pending[dst] = int(literal[1], 16) if literal else None
         elif op in ("movi", "movi.n"):
             pending[dst] = int(args[1], 0)

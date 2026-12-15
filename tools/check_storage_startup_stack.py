@@ -1323,6 +1323,10 @@ def _check_source_invariants(source, shot_store_source,
 
 
 def _check_elf(elf, toolchain_dir):
+    if __package__:
+        from . import check_telemetry_stack as tasks
+    else:
+        import check_telemetry_stack as tasks
     nm = toolchain_dir / "xtensa-esp32s3-elf-nm"
     objdump = toolchain_dir / "xtensa-esp32s3-elf-objdump"
     readelf = toolchain_dir / "xtensa-esp32s3-elf-readelf"
@@ -1399,6 +1403,13 @@ def _check_elf(elf, toolchain_dir):
             caller_edges[caller] = _compiled_call_edges(
                 objdump, elf, symbols[caller])
         edges = caller_edges[caller]
+        if not _has_function_edge(edges, callee) and caller.startswith("storage_"):
+            # A linear disassembly can consume a call after Xtensa padding.
+            # Re-enter at actual branch destinations before consulting DWARF.
+            code = tasks._disassemble_blocks(objdump, elf, symbols[caller])
+            edges = tuple(_parse_direct_edges(code)) + tuple(
+                ("callx8", target) for target in _parse_indirect_call_targets(
+                    code, adjacent_only=True))
         if not _has_function_edge(edges, callee) and caller in source_callers:
             if decoded_source_lines is None:
                 decoded_source_lines = _run([
@@ -1604,10 +1615,6 @@ def _check_elf(elf, toolchain_dir):
     staging_prepare_depth = _max_compiled_path_depth(frame_sizes, (staging_path,))
     retry_mount_depth = selected_path_depth(retry_mount_path)
     retry_store_depth = sum(frame_sizes[key] for key in RETRY_STORE_PATH)
-    if __package__:
-        from . import check_telemetry_stack as tasks
-    else:
-        import check_telemetry_stack as tasks
     port = tasks.FIXED_PORT_RESERVE_BYTES + tasks.MINIMUM_IRQ_ADMISSION_BYTES
     safe_depth = task_bytes - reserve_bytes - port
     task_loop_edges = _compiled_call_edges(objdump, elf, symbols["storage_task"])
