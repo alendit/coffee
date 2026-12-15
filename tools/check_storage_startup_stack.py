@@ -1423,7 +1423,7 @@ def _check_elf(elf, toolchain_dir, rust=None):
             caller_edges[caller] = _compiled_call_edges(
                 objdump, elf, symbols[caller])
         edges = caller_edges[caller]
-        if not _has_function_edge(edges, callee) and (caller.startswith("storage_") or caller == "run_admission"):
+        if not _has_function_edge(edges, callee):
             # A linear disassembly can consume a call after Xtensa padding.
             # Re-enter at actual branch destinations before consulting DWARF.
             code = tasks._disassemble_blocks(objdump, elf, symbols[caller])
