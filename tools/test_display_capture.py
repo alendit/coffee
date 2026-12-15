@@ -24,6 +24,7 @@ from firmware.resource_history import ResourceHistorySampler
 from firmware.coffee_control import ControlService
 from firmware.brew_temperature import BrewTemperatureService
 from tools.native_protocol import NATIVE_PROTOCOL
+from tools.rust_host import rust_link_args
 from firmware.brew_temperature_ui import BrewTemperatureUI
 from firmware.task_view import TaskView
 from firmware.workspace import Workspace
@@ -1719,7 +1720,7 @@ int main() {
             path.write_text(witness, encoding="utf-8")
             built = subprocess.run(
                 [compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
-                 "-I", str(CORE), str(path), "-o", str(binary)],
+                 "-I", str(CORE), str(path), *rust_link_args(), "-o", str(binary)],
                 text=True, capture_output=True)
             self.assertEqual(built.returncode, 0, built.stderr)
             completed = subprocess.run([str(binary)], capture_output=True)
