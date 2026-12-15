@@ -23,11 +23,22 @@ The release manifest records source revisions, recipe hashes and compiler
 flags from `compile_commands.json`. The build verifies the global ESP-IDF
 performance setting and the final `-Os` flag on the Coffee native modules.
 
-Use Python 3.12, Node.js/npm, Git, CMake, Ninja, GNU Make, a C/C++ toolchain,
+Use Rust 1.85+ with Cargo, Python 3.12, Node.js/npm, Git, CMake, Ninja, GNU Make, a C/C++ toolchain,
 and the native dependencies in the [Actions workflow](../.github/workflows/ci.yml).
 On macOS, install the Xcode command-line tools and make GNU Make available on
 `PATH`. Start from a clean Git checkout and a new build workspace with several
 GB free.
+
+The host witnesses use the installed Rust toolchain. The firmware build
+downloads the pinned Espressif Rust compiler and matching core source into the
+build workspace on Apple Silicon and x86-64 Linux. It verifies both SHA-256
+digests before installation. To use an existing installation, set
+`COFFEE_ESP_RUST` to the root containing `bin/rustc`, `bin/cargo` and the
+Rust source for esp-rs/rust-build v1.100.0.0. The board links the
+[no_std library](../firmware/rust/lib.rs) through the existing C headers.
+
+On macOS use a workspace outside the symlinked `/tmp` directory, for example
+`"$HOME/coffee-cores3-build"`, so ESP-IDF and CMake resolve the same paths.
 
 Acorn reads the browser source imports, esbuild bundles the page and Terser
 minifies the release scripts. Install the locked versions after checkout and

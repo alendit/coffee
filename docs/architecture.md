@@ -173,7 +173,7 @@ performs each authority or ledger operation and copies its result while the
 relevant native state is locked.
 
 The [brew task](../firmware/native_transport/brew_runtime.c) owns the
-[linked PID](../firmware/native_transport/brew_pid.c) and its state. It
+[linked PID](../firmware/rust/brew.rs) and its state. It
 applies saved parameters at cycle boundaries, calculates feedforward and PID
 demand, and hands the retained duty to the native executor. See the
 [PID lifecycle](native-brew-algorithms.md) and
@@ -329,7 +329,7 @@ save to its pending token and revision before applying it. The
 delay and learned correction, retains learning provenance, and observes native
 results for display and completed-shot learning. The brew task reads coherent
 stop inputs and current scale state, computes the existing prediction in
-[C++](../firmware/native_transport/brew_output_stop_decision.cpp), and makes the
+[Rust](../firmware/rust/brew.rs), and makes the
 stop decision at its 200 ms cadence. It repeats the input read at a threshold
 crossing, then uses the existing native weight-stop executor and authority
 checks. Python polling neither calculates the live threshold nor requests the

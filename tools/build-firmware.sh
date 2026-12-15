@@ -124,6 +124,7 @@ cp "$native"/*.[ch] "$native"/*.cpp "$native"/*.hpp "$native"/micropython.cmake 
 
 "$python_executable" "$project/tools/build_release_bundle.py" stage \
     --project "$project" --workspace "$workspace"
+bash "$project/tools/build-rust.sh" "$workspace"
 make -C "$mp/mpy-cross" -j4
 idf.py -C "$port" -B "$build_dir" \
     -DMICROPY_BOARD=COFFEE_CORES3 \

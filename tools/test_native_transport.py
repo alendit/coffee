@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from tools.rust_host import rust_library
 from tools.native_source import extract_function, read_native_source
 
 from firmware.hardware_profile import ProfileError, validate_profile
@@ -8482,7 +8483,7 @@ int main() {
             built = subprocess.run([compiler, "-std=c++11", "-Wall", "-Wextra",
                                     "-Werror", "-I", str(CORE_DIR), str(path),
                                     "-I", str(ROOT / "tools/native_transport"),
-                                    str(CORE_DIR / "brew_output_stop_decision.cpp"),
+                                    rust_library(),
                                     str(CORE_DIR / "shot_recorder.cpp"),
                                     str(timer_object),
                                     "-o", str(binary)], text=True,

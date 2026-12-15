@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 
 
 VERSION_FILE = "firmware/version.txt"
-BUILD_PATHS = ("firmware", "web", "tools")
+BUILD_PATHS = ("firmware", "web", "tools", "Cargo.toml", "Cargo.lock")
 
 
 def git(project, *arguments):

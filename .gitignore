@@ -1,5 +1,6 @@
 .venv/
 .local/
+/target/
 backups/
 downloads/
 __pycache__/

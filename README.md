@@ -80,7 +80,7 @@ connection and optional workspace access.
 ## Build and test
 
 Build the pinned CoreS3 firmware from a clean Git checkout with Python 3.12,
-Node.js, and the [host build tools](docs/firmware-build.md). The build stamps
+Node.js, Rust 1.85+ with Cargo, and the [host build tools](docs/firmware-build.md). The build stamps
 and tags its source commit before compiling both images.
 
 ```sh

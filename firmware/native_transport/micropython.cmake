@@ -43,8 +43,6 @@ set_source_files_properties(
     ${CMAKE_CURRENT_LIST_DIR}/coffee_profile_metrics.c
     ${CMAKE_CURRENT_LIST_DIR}/coffee_panic_record.c
     ${CMAKE_CURRENT_LIST_DIR}/brew_runtime.c
-    ${CMAKE_CURRENT_LIST_DIR}/brew_output_stop_decision.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/brew_pid.c
     ${CMAKE_CURRENT_LIST_DIR}/release_asset.c
     PROPERTIES COMPILE_OPTIONS "-Os"
 )
@@ -80,13 +78,13 @@ target_sources(usermod_coffee_uart INTERFACE
     ${CMAKE_CURRENT_LIST_DIR}/coffee_profile_metrics.c
     ${CMAKE_CURRENT_LIST_DIR}/coffee_panic_record.c
     ${CMAKE_CURRENT_LIST_DIR}/brew_runtime.c
-    ${CMAKE_CURRENT_LIST_DIR}/brew_output_stop_decision.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/brew_pid.c
     ${CMAKE_CURRENT_LIST_DIR}/release_asset.c
 )
 
 # SQLite's target-independent engine configuration lives in
 # coffee_sqlite3.c because each usermod consumer must compile it identically.
+
+target_link_libraries(usermod_coffee_uart INTERFACE "${CMAKE_CURRENT_LIST_DIR}/libcoffee.a")
 
 target_include_directories(usermod_coffee_uart INTERFACE
     ${CMAKE_CURRENT_LIST_DIR}
@@ -434,6 +432,8 @@ if(NOT COFFEE_TINYUSB_COMPONENT_DIR OR
    NOT EXISTS "${COFFEE_TINYUSB_COMPONENT_DIR}/src/tusb.h")
     message(FATAL_ERROR "pinned espressif/tinyusb component is not available")
 endif()
+target_link_libraries(usermod_coffee_uart INTERFACE "${CMAKE_CURRENT_LIST_DIR}/libcoffee.a")
+
 target_include_directories(usermod_coffee_uart INTERFACE
     "${COFFEE_TINYUSB_COMPONENT_DIR}/src")
 
