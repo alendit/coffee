@@ -16,7 +16,6 @@ set_source_files_properties(
     ${CMAKE_CURRENT_LIST_DIR}/coffee_uart.c
     ${CMAKE_CURRENT_LIST_DIR}/machine_profile.c
     ${CMAKE_CURRENT_LIST_DIR}/clock_sync.c
-    ${CMAKE_CURRENT_LIST_DIR}/temperature_learning.c
     ${CMAKE_CURRENT_LIST_DIR}/data_plane.cpp
     ${CMAKE_CURRENT_LIST_DIR}/brew_pump_decision.cpp
     ${CMAKE_CURRENT_LIST_DIR}/startup_diagnostics.cpp
@@ -48,7 +47,6 @@ target_sources(usermod_coffee_uart INTERFACE
     ${CMAKE_CURRENT_LIST_DIR}/coffee_uart.c
     ${CMAKE_CURRENT_LIST_DIR}/machine_profile.c
     ${CMAKE_CURRENT_LIST_DIR}/clock_sync.c
-    ${CMAKE_CURRENT_LIST_DIR}/temperature_learning.c
     ${CMAKE_CURRENT_LIST_DIR}/data_plane.cpp
     ${CMAKE_CURRENT_LIST_DIR}/brew_pump_decision.cpp
     ${CMAKE_CURRENT_LIST_DIR}/startup_diagnostics.cpp

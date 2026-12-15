@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from tools.rust_host import rust_library
+from tools.rust_host import rust_link_args
 from tools.native_source import extract_function, read_native_source
 
 from firmware.hardware_profile import ProfileError, validate_profile
@@ -1498,7 +1498,7 @@ int main() {
 ''', encoding="utf-8")
             built = subprocess.run([
                 compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror",
-                "-I", str(CORE_DIR), str(witness_path), rust_library(), "-o", str(binary),
+                "-I", str(CORE_DIR), str(witness_path), *rust_link_args(), "-o", str(binary),
             ], text=True, capture_output=True, check=False, timeout=120)
             self.assertEqual(built.returncode, 0,
                              built.stdout + built.stderr)
@@ -1695,7 +1695,7 @@ int main() {
             caller.write_text(witness, encoding="utf-8")
             built = subprocess.run([
                 compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
-                "-I", str(CORE_DIR), str(caller), rust_library(), "-o", str(binary)],
+                "-I", str(CORE_DIR), str(caller), *rust_link_args(), "-o", str(binary)],
                 text=True, capture_output=True, check=False)
             self.assertEqual(built.returncode, 0, built.stderr)
             completed = subprocess.run([str(binary)], text=True,
@@ -1779,7 +1779,7 @@ int main(void) {
             built = subprocess.run([
                 compiler, "-std=c99", "-Wall", "-Wextra", "-Werror",
                 "-I", str(CORE_DIR), str(caller),
-                rust_library(), "-o", str(binary)],
+                *rust_link_args(), "-o", str(binary)],
                 text=True, capture_output=True, check=False)
             self.assertEqual(built.returncode, 0, built.stderr)
             completed = subprocess.run([str(binary)], text=True,
@@ -3483,7 +3483,7 @@ int main() {
             path.write_text(witness)
             built = subprocess.run([compiler, "-std=c++11", "-Wall", "-Wextra",
                 "-Werror", "-I", str(CORE_DIR), "-x", "c++", str(path),
-                "-x", "none", rust_library(), "-o", str(binary)],
+                "-x", "none", *rust_link_args(), "-o", str(binary)],
                 text=True, capture_output=True)
             self.assertEqual(built.returncode, 0, built.stderr)
             completed = subprocess.run([str(binary)], capture_output=True)
@@ -3791,7 +3791,7 @@ int main() {
             built = subprocess.run([compiler, "-std=c++11", "-Wall", "-Wextra",
                 "-Werror", "-pthread", "-I", str(CORE_DIR), "-x", "c++",
                 str(path),
-                "-x", "none", rust_library(), "-o", str(binary)],
+                "-x", "none", *rust_link_args(), "-o", str(binary)],
                 text=True, capture_output=True, check=False)
             self.assertEqual(built.returncode, 0, built.stderr)
             completed = subprocess.run([str(binary)], text=True,
@@ -6949,7 +6949,7 @@ int main() {
             binary = Path(directory) / "steam_forwarding"
             path.write_text(witness, encoding="utf-8")
             built = subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra",
-                "-Werror", "-Wno-missing-field-initializers", "-I", str(CORE_DIR), str(path), rust_library(),
+                "-Werror", "-Wno-missing-field-initializers", "-I", str(CORE_DIR), str(path), *rust_link_args(),
                 "-o", str(binary)], text=True, capture_output=True)
             self.assertEqual(built.returncode, 0, built.stderr)
             completed = subprocess.run([str(binary)], text=True, capture_output=True)
@@ -8447,7 +8447,7 @@ int main() {
                                     "-Werror", "-I", str(CORE_DIR), str(path),
                                     "-I", str(ROOT / "tools/native_transport"),
                                     str(CORE_DIR / "shot_recorder.cpp"),
-                                    rust_library(),
+                                    *rust_link_args(),
                                     "-o", str(binary)], text=True,
                                    capture_output=True)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
@@ -8855,7 +8855,7 @@ int main() {
             command = [compiler, "-std=c99", "-Wall", "-Wextra", "-Werror",
                        "-I", str(CORE_DIR),
                        str(ROOT / "tools/native_transport/test_core.c"),
-                       rust_library(), "-o", str(binary)]
+                       *rust_link_args(), "-o", str(binary)]
             built = subprocess.run(command, text=True, capture_output=True,
                                    check=False)
             self.assertEqual(built.returncode, 0, built.stderr)
@@ -8868,7 +8868,7 @@ int main() {
             control_command = [compiler, "-std=c99", "-Wall", "-Wextra", "-Werror",
                                "-I", str(CORE_DIR),
                                str(ROOT / "tools/native_transport/test_control_core.c"),
-                               rust_library(), "-o", str(control_binary)]
+                               *rust_link_args(), "-o", str(control_binary)]
             control_built = subprocess.run(control_command, text=True,
                                            capture_output=True, check=False)
             self.assertEqual(control_built.returncode, 0, control_built.stderr)
@@ -8898,7 +8898,7 @@ int main() {
             owner_command = [compiler, "-std=c99", "-Wall", "-Wextra", "-Werror",
                              "-pthread", "-I", str(CORE_DIR),
                              str(ROOT / "tools/native_transport/test_owner.c"),
-                             rust_library(), "-o", str(owner_binary)]
+                             *rust_link_args(), "-o", str(owner_binary)]
             owner_built = subprocess.run(owner_command, text=True,
                                          capture_output=True, check=False)
             self.assertEqual(owner_built.returncode, 0, owner_built.stderr)

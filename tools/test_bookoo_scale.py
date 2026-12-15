@@ -10,7 +10,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from tools.rust_host import rust_library
+from tools.rust_host import rust_link_args
 
 FIXTURE = ROOT / "tools/fixtures/captures/bookoo-weight-frames.json"
 
@@ -44,7 +44,7 @@ def main():
             command = [compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
                        *diagnostic_flag,
                        "-I", str(ROOT / "firmware/native_transport"),
-                       *sources, rust_library(), "-o", str(executable)]
+                       *sources, *rust_link_args(), "-o", str(executable)]
             subprocess.run(command, check=True)
             subprocess.run([str(executable), str(fixture_path)], check=True)
 

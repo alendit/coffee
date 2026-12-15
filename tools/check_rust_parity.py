@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 UPSTREAM = "b4539a251239d9a407f93e873c6323e12424cd68"
 SOURCES = ("brew_pid.c", "brew_output_stop_decision.cpp", "pressure_sensor.c",
            "bookoo_scale.c", "bookoo_scale_timer.c", "bookoo_scale_lifecycle.c",
-           "transport_core.c", "control_core.c")
+           "temperature_learning.c", "transport_core.c", "control_core.c")
 
 
 def upstream(name):

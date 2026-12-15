@@ -8,7 +8,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from tools.rust_host import rust_library
+from tools.rust_host import rust_link_args
 from tools.native_source import read_native_source
 
 
@@ -57,7 +57,7 @@ def main():
         cxx_compiler = os.environ.get("CXX", "c++")
         subprocess.run([
             cxx_compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror",
-            "-I", str(NATIVE), str(TEST), rust_library(), "-o", str(executable),
+            "-I", str(NATIVE), str(TEST), *rust_link_args(), "-o", str(executable),
         ], check=True)
         subprocess.run([str(executable)], check=True)
 

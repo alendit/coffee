@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 import unittest
 
-from tools.rust_host import rust_library
+from tools.rust_host import rust_link_args
 from tools.native_source import extract_function, read_native_source
 
 
@@ -44,7 +44,7 @@ class MachineBootTests(unittest.TestCase):
             subprocess.run([
                 "cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", path, "-I", NATIVE,
                 ROOT / "tools/native_transport/test_machine_session.c",
-                rust_library(),
+                *rust_link_args(),
                 "-o", executable], check=True)
             subprocess.run([executable], check=True, timeout=5)
 
@@ -100,7 +100,7 @@ int main(void) {
                 "cc", "-std=c11", "-I", root, "-I", NATIVE, "-I", mpy,
                 "-I", json, "-I", tls / "include", "-DLFS2_NO_MALLOC",
                 "-DLFS2_NO_DEBUG", "-DLFS2_NO_WARN", "-DLFS2_NO_ERROR",
-                root / "main.c", NATIVE / "machine_profile.c", rust_library(),
+                root / "main.c", NATIVE / "machine_profile.c", *rust_link_args(),
                 mpy / "lib/littlefs/lfs2.c", mpy / "lib/littlefs/lfs2_util.c",
                 json / "cJSON.c", tls / "library/sha256.c", tls / "library/platform_util.c",
                 "-lm", "-o", binary], check=True)

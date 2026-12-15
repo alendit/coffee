@@ -3,6 +3,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from tools.rust_host import rust_link_args
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,10 +21,9 @@ class TemperatureLearningNativeTests(unittest.TestCase):
             built = subprocess.run([
                 compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
                 "-I", str(NATIVE),
-                str(NATIVE / "temperature_learning.c"),
                 str(ROOT / "tools" / "native_transport" /
                     "test_temperature_learning.c"),
-                "-lm", "-o", str(executable),
+                *rust_link_args(), "-o", str(executable),
             ], cwd=ROOT, text=True, capture_output=True, timeout=30)
             self.assertEqual(built.returncode, 0,
                              built.stdout + built.stderr)

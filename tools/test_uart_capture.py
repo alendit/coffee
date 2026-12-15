@@ -4,7 +4,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from tools.rust_host import rust_library
+from tools.rust_host import rust_link_args
 from tools.native_source import extract_function, read_native_source
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,7 +28,7 @@ class UartCaptureTests(unittest.TestCase):
                 shutil.which("cc"), "-std=c11", "-Wall", "-Wextra", "-Werror",
                 "-I", str(NATIVE), "-I", str(path),
                 str(ROOT / "tools/native_transport/test_uart_capture.c"),
-                rust_library(), "-o", str(binary),
+                *rust_link_args(), "-o", str(binary),
             ], capture_output=True, text=True)
             self.assertEqual(build.returncode, 0, build.stderr)
             run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=5)

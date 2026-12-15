@@ -1,5 +1,5 @@
 import unittest
-from tools.rust_host import rust_library
+from tools.rust_host import rust_link_args
 import ctypes
 import json
 from pathlib import Path
@@ -460,7 +460,7 @@ class NativeOutputCompositionTests(unittest.TestCase):
                 "-I", str(native),
                 str(root / "tools" / "native_transport" /
                     "test_shot_output_composition.cpp"),
-                str(native / "shot_recorder.cpp"), rust_library(),
+                str(native / "shot_recorder.cpp"), *rust_link_args(),
                 "-o", str(executable),
             ], cwd=root, text=True, capture_output=True, timeout=120)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)

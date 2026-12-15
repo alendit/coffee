@@ -9,6 +9,7 @@
 #include "builtin_protocol.h"
 #include "pressure_sensor.h"
 #include "transport_core.h"
+#include "temperature_learning.h"
 
 #include <assert.h>
 #include <math.h>
@@ -45,6 +46,9 @@ REFERENCE(coffee_control_decode_service_request);
 REFERENCE(coffee_control_request_ledger_reset);
 REFERENCE(coffee_control_request_begin);
 REFERENCE(coffee_capture_record_jsonl);
+REFERENCE(coffee_temperature_model_fit_reset);
+REFERENCE(coffee_temperature_model_fit_observe);
+REFERENCE(coffee_temperature_model_fit_finish);
 
 static uint32_t seed = 596425;
 static uint32_t next_word(void) {
@@ -101,6 +105,44 @@ static void brew(void) {
         assert(!memcmp(&one, &two, sizeof one));
     }
     puts("PASS 1,000,000 stateful PID steps and 1,000,000 output-stop predictions");
+}
+
+static void thermal_fit(void) {
+    unsigned accepted = 0;
+    for (unsigned trial = 0; trial < 10000; ++trial) {
+        coffee_temperature_model_fit_workspace_t a, b;
+        uint32_t delay = (trial % 13) * 1000;
+        upstream_coffee_temperature_model_fit_reset(&a, delay, 8000000);
+        coffee_temperature_model_fit_reset(&b, delay, 8000000);
+        uint64_t now = 0;
+        for (unsigned index = 0; index < 96; ++index) {
+            now += 500000 + next_word() % 600001;
+            coffee_shot_thermal_sample_t sample = {
+                .phase = 1 + index / 24,
+                .lost_before = trial % 17 == 0 && index == 30,
+                .heater_request_valid = index % 7 != 0,
+                .heater_owner_id = 1,
+                .heater_request_permille = next_word() % 1001,
+                .heater_actual_valid = trial % 23 != 0,
+                .heater_actual_permille = next_word() % 1001,
+                .sensor_temperature_valid = 1, .display_offset_valid = 1,
+                .sensor_temperature_milli_c = 82000 + index * 120 + next_word() % 500,
+                .water_load_valid = 1,
+                .water_load_milli_g_s = next_word() % 5001,
+            };
+            if (trial % 11 == 0 && index == 60) now += 2000001;
+            upstream_coffee_temperature_model_fit_observe(&a, now, &sample);
+            coffee_temperature_model_fit_observe(&b, now, &sample);
+            assert(!memcmp(&a, &b, sizeof a));
+        }
+        coffee_temperature_model_fit_t x = {0}, y = {0};
+        bool ok = upstream_coffee_temperature_model_fit_finish(&a, &x);
+        assert(coffee_temperature_model_fit_finish(&b, &y) == ok);
+        assert(!memcmp(&x, &y, sizeof x));
+        accepted += ok;
+    }
+    assert(accepted > 0 && accepted < 10000);
+    printf("PASS 960,000 thermal updates and 10,000 fits (%u accepted)\n", accepted);
 }
 
 static void pressure(void) {
@@ -411,5 +453,6 @@ int main(void) {
     scale();
     capture();
     scale_ownership();
+    thermal_fit();
     return 0;
 }

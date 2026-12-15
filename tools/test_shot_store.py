@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from tools.rust_host import rust_library
+from tools.rust_host import rust_link_args
 from tools.native_source import read_native_source
 
 from tools.stage_sqlite import stage
@@ -641,7 +641,6 @@ int main() {
                                          dir="/tmp") as work:
             work = Path(work)
             sqlite_object = work / "sqlite3.o"
-            temperature_object = work / "temperature_learning.o"
             executable = work / "test-shot-e2e"
             definitions = [
                 "-DSQLITE_OS_OTHER=1", "-DSQLITE_THREADSAFE=0",
@@ -657,14 +656,6 @@ int main() {
                 str(sqlite_dir / "sqlite3.c"), "-o", str(sqlite_object),
             ], cwd=ROOT, text=True, capture_output=True, timeout=120)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
-            temperature_built = subprocess.run([
-                c_compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
-                "-I", str(NATIVE), "-c",
-                str(NATIVE / "temperature_learning.c"),
-                "-o", str(temperature_object),
-            ], cwd=ROOT, text=True, capture_output=True, timeout=120)
-            self.assertEqual(temperature_built.returncode, 0,
-                             temperature_built.stdout + temperature_built.stderr)
             data_plane_source = read_native_source("data_plane.cpp")
             history_close_start = data_plane_source.index(
                 "bool shot_store_event_closes_history(")
@@ -776,7 +767,7 @@ bool coffee_data_plane_history_revision_witness() {
                 str(NATIVE / "shot_store.cpp"),
                 str(NATIVE / "shot_json.cpp"),
                 str(NATIVE / "coffee_sqlite_vfs.cpp"),
-                str(temperature_object), rust_library(),
+                *rust_link_args(),
                 str(sqlite_object),
                 "-o", str(executable),
             ]
@@ -800,7 +791,6 @@ bool coffee_data_plane_history_revision_witness() {
                                          dir="/tmp") as work:
             work = Path(work)
             sqlite_object = work / "sqlite3.o"
-            temperature_object = work / "temperature_learning.o"
             executable = work / "test-shot-store"
             definitions = [
                 "-DSQLITE_OS_OTHER=1",
@@ -824,14 +814,6 @@ bool coffee_data_plane_history_revision_witness() {
             built = subprocess.run(compile_sqlite, cwd=ROOT, text=True,
                                    capture_output=True, timeout=120)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
-            temperature_built = subprocess.run([
-                c_compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
-                "-I", str(NATIVE), "-c",
-                str(NATIVE / "temperature_learning.c"),
-                "-o", str(temperature_object),
-            ], cwd=ROOT, text=True, capture_output=True, timeout=120)
-            self.assertEqual(temperature_built.returncode, 0,
-                             temperature_built.stdout + temperature_built.stderr)
             command = [
                 compiler, "-std=c++11", "-D_POSIX_C_SOURCE=200809L",
                 "-D_DARWIN_C_SOURCE=1",
@@ -842,7 +824,7 @@ bool coffee_data_plane_history_revision_witness() {
                 str(NATIVE / "shot_store.cpp"),
                 str(NATIVE / "shot_json.cpp"),
                 str(NATIVE / "coffee_sqlite_vfs.cpp"), str(sqlite_object),
-                str(temperature_object),
+                *rust_link_args(),
                 "-o", str(executable),
             ]
             built = subprocess.run(command, cwd=ROOT, text=True,

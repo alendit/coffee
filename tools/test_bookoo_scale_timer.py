@@ -9,7 +9,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from tools.rust_host import rust_library
+from tools.rust_host import rust_link_args
 
 NATIVE = ROOT / "firmware/native_transport"
 
@@ -28,7 +28,7 @@ def main():
             compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
             "-I", str(NATIVE),
             str(ROOT / "tools/test_bookoo_scale_timer.c"),
-            rust_library(), "-o", str(binary),
+            *rust_link_args(), "-o", str(binary),
         ], text=True, capture_output=True, check=False, timeout=30)
         if built.returncode != 0:
             raise SystemExit(built.stdout + built.stderr)
@@ -44,7 +44,7 @@ def main():
             "-I", str(NATIVE),
             str(ROOT / "tools/native_transport/test_bookoo_timer_telemetry.cpp"),
             str(NATIVE / "shot_recorder.cpp"),
-            rust_library(), "-o", str(composition),
+            *rust_link_args(), "-o", str(composition),
         ], text=True, capture_output=True, check=False, timeout=30)
         if composed.returncode != 0:
             raise SystemExit(composed.stdout + composed.stderr)

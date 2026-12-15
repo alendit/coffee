@@ -8,7 +8,7 @@ import tempfile
 import threading
 import time
 import unittest
-from tools.rust_host import rust_library
+from tools.rust_host import rust_link_args
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1031,7 +1031,7 @@ class ProtocolTests(unittest.TestCase):
                 compiler, "-std=c99", "-Wall", "-Wextra", "-Werror",
                 "-I", str(ROOT / "firmware/native_transport"),
                 str(ROOT / "tools/native_transport/test_control_plan_wire.c"),
-                rust_library(),
+                *rust_link_args(),
                 "-o", str(binary)], capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stderr)
             result = subprocess.run([str(binary), str(plan_path)],
@@ -1101,7 +1101,7 @@ class ProtocolTests(unittest.TestCase):
                 compiler, "-std=c99", "-Wall", "-Wextra", "-Werror",
                 "-I", str(ROOT / "firmware/native_transport"),
                 str(ROOT / "tools/native_transport/test_control_service_wire.c"),
-                rust_library(),
+                *rust_link_args(),
                 "-o", str(binary)], capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stderr)
             result = subprocess.run([str(binary)] + [str(path) for path in paths],

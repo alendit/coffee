@@ -11,6 +11,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tools.stage_sqlite import stage
+from tools.rust_host import rust_link_args
 
 
 NATIVE = ROOT / "firmware" / "native_transport"
@@ -44,23 +45,14 @@ def main():
         "-DSQLITE_DEFAULT_PAGE_SIZE=4096", "-DSQLITE_MAX_PAGE_SIZE=4096",
         "-DSQLITE_MAX_LENGTH=8192", "-DSQLITE_MAX_SQL_LENGTH=8192",
     ]
-    with tempfile.TemporaryDirectory(prefix="coffee-shot-bench-",
-                                     dir="/private/tmp") as work_name:
+    with tempfile.TemporaryDirectory(prefix="coffee-shot-bench-") as work_name:
         work = Path(work_name)
         sqlite_object = work / "sqlite3.o"
-        temperature_object = work / "temperature_learning.o"
         executable = work / "bench-shot-storage"
         built = run([
             c_compiler, "-std=c99", "-O2", "-D_POSIX_C_SOURCE=200809L",
             *definitions, "-I", str(sqlite_dir), "-c",
             str(sqlite_dir / "sqlite3.c"), "-o", str(sqlite_object),
-        ])
-        if built.returncode != 0:
-            raise SystemExit(built.stdout + built.stderr)
-        built = run([
-            c_compiler, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
-            "-I", str(NATIVE), "-c", str(NATIVE / "temperature_learning.c"),
-            "-o", str(temperature_object),
         ])
         if built.returncode != 0:
             raise SystemExit(built.stdout + built.stderr)
@@ -72,7 +64,7 @@ def main():
             "-I", str(sqlite_dir), "-I", str(NATIVE), str(BENCH_SOURCE),
             str(NATIVE / "shot_store.cpp"), str(NATIVE / "shot_json.cpp"),
             str(NATIVE / "coffee_sqlite_vfs.cpp"), str(sqlite_object),
-            str(temperature_object), "-o", str(executable),
+            *rust_link_args(), "-o", str(executable),
         ])
         if built.returncode != 0:
             raise SystemExit(built.stdout + built.stderr)

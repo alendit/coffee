@@ -10,7 +10,7 @@ import threading
 import tempfile
 import time
 import unittest
-from tools.rust_host import rust_library
+from tools.rust_host import rust_link_args
 from tools.native_source import read_native_source
 from unittest import mock
 
@@ -828,7 +828,7 @@ int main() {
             built = subprocess.run([
                 compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
                 "-I", str(ROOT / "firmware/native_transport"),
-                str(source), rust_library(), "-o", str(binary)],
+                str(source), *rust_link_args(), "-o", str(binary)],
                 text=True, capture_output=True)
             self.assertEqual(built.returncode, 0,
                              built.stdout + built.stderr)
@@ -2170,7 +2170,7 @@ int main(void) {
                 c_compiler, "-std=c99", "-Wall", "-Wextra", "-Werror",
                 "-I", str(ROOT / "firmware/native_transport"),
                 str(harness_path),
-                rust_library(),
+                *rust_link_args(),
                 "-o", str(executable)], cwd=ROOT, text=True,
                 capture_output=True, timeout=120)
             self.assertEqual(built.returncode, 0,
@@ -2675,7 +2675,7 @@ int main() {
                 compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
                 "-I", str(native), str(witness_path),
                 str(native / "shot_recorder.cpp"),
-                rust_library(),
+                *rust_link_args(),
                 "-o", str(binary)], text=True, capture_output=True)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             completed = subprocess.run([str(binary)], text=True,

@@ -8,7 +8,7 @@ import sys
 import tempfile
 import unittest
 
-from tools.rust_host import rust_library
+from tools.rust_host import rust_link_args
 from tools.native_source import extract_function, read_native_source
 
 
@@ -19,8 +19,7 @@ NATIVE = ROOT / "firmware/native_transport"
 def build_runtime_witness(executable, harness=None, shared=False):
     compiler = os.environ.get("CC", "cc")
     cxx = os.environ.get("CXX", "c++")
-    sources = [NATIVE / name for name in (
-        "brew_runtime.c", "temperature_learning.c")]
+    sources = [NATIVE / "brew_runtime.c"]
     sources.append(harness or ROOT / "tools/native_transport/test_brew_runtime_cycle.c")
     include_flags = ["-I", str(NATIVE), "-I", str(ROOT / "tools/native_transport")]
     with tempfile.TemporaryDirectory(prefix="coffee-brew-runtime-objects-",
@@ -37,7 +36,7 @@ def build_runtime_witness(executable, harness=None, shared=False):
                 check=True, cwd=ROOT, capture_output=True, text=True)
             objects.append(str(output))
         subprocess.run([cxx, *(["-shared"] if shared else []),
-            *objects, rust_library(), "-lm", "-o", str(executable)],
+            *objects, *rust_link_args(), "-o", str(executable)],
             check=True, cwd=ROOT, capture_output=True, text=True)
 
 
@@ -227,7 +226,7 @@ int main() {
             subprocess.run([os.environ.get("CC", "cc"), "-std=c11", "-O2",
                 "-Wall", "-Wextra", "-Werror", "-pthread", "-I", str(NATIVE),
                 str(ROOT / "tools/native_transport/test_brew_pid.c"),
-                rust_library(), "-lm", "-o", str(executable)],
+                *rust_link_args(), "-o", str(executable)],
                 check=True, cwd=ROOT)
             subprocess.run([str(executable)], input=config, check=True, timeout=5)
 

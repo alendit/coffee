@@ -13,3 +13,8 @@ def rust_library():
     subprocess.run(["cargo", "build", "--release", "--locked", "--target-dir", str(target)],
                    check=True, cwd=ROOT)
     return str(target / "release" / "libcoffee.a")
+
+
+def rust_link_args():
+    """The host C linker needs libm after the Rust static archive."""
+    return rust_library(), "-lm"

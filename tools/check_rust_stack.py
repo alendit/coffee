@@ -21,10 +21,34 @@ ROM_LEAVES = {
     0x400011F4: ("memcpy",   0x40056F44, 16),
     0x40001200: ("memmove",  0x4005703C, 32),
     0x4000120C: ("memcmp", 0x40056EB0, 32),
+    0x40001C38: ("_xtos_set_intlevel", 0x400559CC, 16),
+    0x40002184: ("__adddf3", 0x400547C4, 16),
+    0x400021B4: ("__ashldi3", 0x400560D8, 16),
+    0x40002250: ("__divdf3", 0x40054B98, 16),
     0x40002274: ("__divsf3", 0x40056124, 16),
+    0x4000228C: ("__eqdf2", 0x400336DC, 16),
+    0x400022A4: ("__extendsfdf2", 0x40054E78, 16),
+    0x400022C8: ("__fixdfdi", 0x40054D08, 16),
+    0x400022D4: ("__fixdfsi", 0x40054CBC, 16),
+    0x40002334: ("__floatsidf", 0x40056260, 16),
+    0x40002358: ("__floatundisf", 0x400561CC, 16),
+    0x40002364: ("__floatunsidf", 0x40056254, 16),
+    0x40002388: ("__gedf2", 0x4003379C, 16),
+    0x400023A0: ("__gtdf2", 0x40033710, 16),
+    0x400023B8: ("__ledf2", 0x40033738, 16),
+    0x400023DC: ("__ltdf2", 0x400337C4, 16),
+    0x40002418: ("__muldf3", 0x400335C0, 32),
+    0x4000246C: ("__nedf2", 0x400336DC, 16),
+    0x40002478: ("__negdf2", 0x400334D0, 16),
+    0x400024FC: ("__subdf3", 0x40054920, 16),
+    0x4000252C: ("__truncdfsf2", 0x40054DD4, 16),
     0x40002544: ("__udivdi3", 0x400568FC, 32),
     0x40002574: ("__umoddi3", 0x40056B6C, 32),
+    0x4000258C: ("__unorddf2", 0x40033828, 16),
 }
+MATH_HELPERS = {"expf", "__ieee754_expf", "finitef", "__math_oflowf", "__math_uflowf",
+                "xflowf", "with_errnof", "__errno", "__getreent", "sqrt", "__ieee754_sqrt",
+                "llround", "lrint"}
 PRESSURE = "coffee_pressure_acquisition_step"
 # Only these single-purpose C ABI thunks may dispatch an argument as code.
 # Every one must call precisely the pointer received in a2. The call graph
@@ -48,6 +72,8 @@ DIAGNOSTICS = {
     "coffee_scale_gatt_command_probe_subscription_result",
 }
 ROOTS = {
+    "coffee_temperature_model_fit_reset", "coffee_temperature_model_fit_observe",
+    "coffee_temperature_model_fit_finish", "coffee_thermal_fit_reason_name",
     "coffee_bookoo_timer_begin",
     "coffee_bookoo_timer_command_name",
     "coffee_bookoo_timer_command_payload",
@@ -142,31 +168,59 @@ WRITES = set("""
 add add.n add.s addi addi.n addmi addx2 addx4 addx8 and extui float.s l16ui l16si
 l32i l32i.n l32r l8ui lsi max maxu min minu mov.n mov.s movi movi.n
 mul.s mull mulsh muluh neg ole.s olt.s or rfr sext sll slli src srl srai srli sub sub.s
-trunc.s ufloat.s ule.s ult.s un.s wfr xor
+trunc.s ufloat.s ule.s ult.s un.s wfr xor rsil rsr.prid moveqz neg.s saltu
+madd.s msub.s sra movltz
 """.split())
 STORES = {"s8i", "s16i", "s32i", "s32i.n", "ssi"}
 BRANCHES = set("""
 beq beqi beqz beqz.n bf bge bgei bgeu bgeui bgez blt blti bltu bltui bltz
-bne bnei bnez bnez.n bt bbci bbsi
+bne bnei bnez bnez.n bt bbci bbsi bnall
 """.split())
 INSTRUCTION = re.compile(r"^\s*([0-9a-f]+):\s+([0-9a-f]{4,6})\s+(\S+)\s*(.*)$")
 
 
-def decode(disassembly, start, size, frame):
+def decode(disassembly, start, size, frame, *, disassemble_at=None):
     code = {}
-    next_address = start
-    for line in disassembly.splitlines():
-        m = INSTRUCTION.match(line)
-        if not m:
+    pending = [start]
+    while pending:
+        pc = pending.pop()
+        if pc in code:
             continue
-        address, raw, op, args = m.groups()
-        pc = int(address, 16)
-        if pc != next_address or len(raw) not in (4, 6):
-            raise ValueError(f"discontinuous instructions at {pc:#x}")
-        next_address = pc + len(raw) // 2
-        code[pc] = (next_address, op, [arg.strip() for arg in args.split(",")])
-    if not code or next_address != start + size:
-        raise ValueError(f"missing instructions at {next_address:#x}")
+        if not start <= pc < start + size:
+            raise ValueError(f"branch outside body at {pc:#x}")
+        # Newlib inserts padding after unconditional transfers. A linear
+        # sweep can decode it together with part of the next instruction.
+        # Restart objdump at each reachable destination following a gap.
+        block = disassembly if pc == start else disassemble_at(pc)
+        for line in block.splitlines():
+            m = INSTRUCTION.match(line)
+            if not m:
+                continue
+            address, raw, op, args = m.groups()
+            if int(address, 16) != pc or len(raw) not in (4, 6):
+                raise ValueError(f"discontinuous instructions at {pc:#x}")
+            following = pc + len(raw) // 2
+            if following > start + size:
+                raise ValueError(f"instruction extends outside body at {pc:#x}")
+            operands = [arg.strip() for arg in args.split(",")]
+            code[pc] = (following, op, operands)
+            pc = following
+            if disassemble_at:
+                if op in BRANCHES or op == "j":
+                    pending.append(int(operands[-1].split()[0], 16))
+                if op in ("j", "retw", "retw.n") or pc in code:
+                    break
+        else:
+            if disassemble_at or pc != start + size:
+                raise ValueError(f"missing instructions at {pc:#x}")
+    if start not in code:
+        raise ValueError(f"missing entry at {start:#x}")
+    if disassemble_at:
+        end = start
+        for pc in sorted(code):
+            if pc < end:
+                raise ValueError(f"overlapping instructions at {pc:#x}")
+            end = code[pc][0]
     _, op, args = code[start]
     if (op != "entry" or args[0] != "a1" or int(args[1], 0) != frame
             or frame < 16 or frame % 16):
@@ -198,17 +252,26 @@ def _private_slots(code, frame):
             # Offsets above ADDI's range use MOVI followed by ADD.
             prev, src = preceding[pc]
             if prev not in ("movi", "movi.n") or src[0] != args[2]:
-                return 0
+                limit = 0
+                continue
             limit = min(limit, int(src[1], 0))
         else:
             limit = 0
     return limit
 
 
-def calls(disassembly, start, size, frame, name):
+def calls(disassembly, start, size, frame, name, *, disassemble_at=None):
     """Prove fixed SP and resolve every reachable call. Keep only must-facts."""
-    code = decode(disassembly, start, size, frame)
+    code = decode(disassembly, start, size, frame, disassemble_at=disassemble_at)
     private = _private_slots(code, frame)
+    loops = {}
+    for pc, (begin, op, args) in code.items():
+        if op == "loop":
+            end = int(args[-1].split()[0], 16)
+            if begin >= end or end not in code or end in loops:
+                raise ValueError(f"invalid hardware loop at {pc:#x}")
+            loops[end] = begin
+            private = 0
     first = code[start][0]
     pending = deque([first])
     states = {first: {"a3": "io"} if name == PRESSURE else {}}
@@ -241,6 +304,10 @@ def calls(disassembly, start, size, frame, name):
         pc = pending.popleft()
         facts = states[pc].copy()
         following, op, args = code[pc]
+        if pc in loops:
+            # At LEND the processor may instead execute LBEG again. Include
+            # that edge before the instruction at LEND changes registers.
+            join(loops[pc], facts)
         dest = args[0]
         if op in ("retw.n", "retw"):
             continue
@@ -261,10 +328,12 @@ def calls(disassembly, start, size, frame, name):
             # CALL8 rotates eight registers. The caller retains a0 through a7.
             for index in range(8, 16):
                 facts.pop(f"a{index}", None)
+        elif op == "or" and args == ["a1", "a1", "a1"]:
+            pass  # Three-byte alignment NOP in newlib.
         elif op in WRITES:
             if dest in ("a1", "a0"):
                 raise ValueError(f"unexpected SP or return register write at {pc:#x}")
-            source = facts.get(args[1])
+            source = facts.get(args[1]) if len(args) > 1 else None
             facts.pop(dest, None)
             if op == "l32r":
                 literal = re.search(r"\(([0-9a-f]+)(?: |\))", args[1])
@@ -287,7 +356,7 @@ def calls(disassembly, start, size, frame, name):
                 facts.pop(slot, None)
                 if op in ("s32i", "s32i.n") and dest in facts and slot + 4 <= private:
                     facts[slot] = facts[dest]
-        elif op not in ("nop", "nop.n", "ssl", "ssr"):
+        elif op not in ("nop", "nop.n", "ssl", "ssr", "ssai", "loop", "memw"):
             raise ValueError(f"unsupported instruction {op} at {pc:#x}")
         join(following, facts)
     if name == PRESSURE and callbacks != {"start", "read"}:
@@ -349,16 +418,27 @@ def check(objdump, elf, symbols, frame_sets, evidence=None):
     missing = roots - {name for _, name in functions.values()}
     if missing:
         raise ValueError("missing Rust entry points: " + ", ".join(sorted(missing)))
+    math = {addr: (size, name) for addr, size, name in symbols if name in MATH_HELPERS}
     frames, graph = {}, {}
-    for address, (size, name) in functions.items():
+    pending = deque(functions)
+    while pending:
+        address = pending.popleft()
+        size, name = functions[address]
         values = frame_sets.get(address, set())
         if len(values) != 1:
             raise ValueError(f"missing or ambiguous frame for {name}")
         frames[address] = next(iter(values))
-        assembly = subprocess.check_output([
-            str(objdump), "-d", "--start-address=%#x" % address,
-            "--stop-address=%#x" % (address+size), str(elf)], text=True)
-        graph[address] = calls(assembly, address, size, frames[address], name)
+        def disassemble(pc):
+            return subprocess.check_output([
+                str(objdump), "-d", "--start-address=%#x" % pc,
+                "--stop-address=%#x" % (address+size), str(elf)], text=True)
+
+        graph[address] = calls(disassemble(address), address, size, frames[address], name,
+                               disassemble_at=disassemble if name in MATH_HELPERS else None)
+        for target in graph[address]:
+            if target in math and target not in functions:
+                functions[target] = math[target]
+                pending.append(target)
     depths = peaks(graph, frames, {a: item[2] for a, item in ROM_LEAVES.items()})
     results = {}
     for address, (_, name) in sorted(functions.items()):

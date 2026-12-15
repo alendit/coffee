@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from tools.rust_host import rust_library
+from tools.rust_host import rust_link_args
 
 from tools.stage_sqlite import stage
 from tools.native_source import extract_function, read_native_source
@@ -5841,7 +5841,6 @@ int main() {
             work = Path(work)
             source_file = work / "test-shot-pipeline.cpp"
             sqlite_object = work / "sqlite3.o"
-            temperature_object = work / "temperature_learning.o"
             executable = work / "test-shot-pipeline"
             source_file.write_text(harness, encoding="utf-8")
             definitions = [
@@ -5858,14 +5857,6 @@ int main() {
                 str(sqlite_dir / "sqlite3.c"), "-o", str(sqlite_object),
             ], cwd=ROOT, text=True, capture_output=True, timeout=120)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
-            temperature_built = subprocess.run([
-                c_compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
-                "-I", str(NATIVE), "-c",
-                str(NATIVE / "temperature_learning.c"),
-                "-o", str(temperature_object),
-            ], cwd=ROOT, text=True, capture_output=True, timeout=120)
-            self.assertEqual(temperature_built.returncode, 0,
-                             temperature_built.stdout + temperature_built.stderr)
             command = [
                 compiler, "-std=c++11", "-D_POSIX_C_SOURCE=200809L",
                 "-D_DARWIN_C_SOURCE=1", "-DCOFFEE_SQLITE_VFS_TESTING=1",
@@ -5877,7 +5868,7 @@ int main() {
                 str(NATIVE / "shot_json.cpp"),
                 str(NATIVE / "brew_pump_decision.cpp"),
                 str(NATIVE / "coffee_sqlite_vfs.cpp"), str(sqlite_object),
-                str(temperature_object), rust_library(),
+                *rust_link_args(),
                 "-o", str(executable),
             ]
             built = subprocess.run(command, cwd=ROOT, text=True,
