@@ -13,7 +13,7 @@ from tools.check_firmware_stacks import check, verify_analysis_copy, verify_rece
 
 @unittest.skipUnless(os.getenv("COFFEE_BUILD_WORKSPACE"), "requires a firmware build")
 class FirmwareReceiptTests(unittest.TestCase):
-    def test_recovery_graph_rejects_missing_sdk_and_tampered_task_bounds(self):
+    def test_recovery_graph_rejects_sdk_allowances_and_tampered_task_bounds(self):
         if not os.getenv("COFFEE_BUILD_OUTPUT"):
             self.skipTest("requires a matching recovery bundle")
         output = Path(os.environ["COFFEE_BUILD_OUTPUT"])
@@ -29,7 +29,8 @@ class FirmwareReceiptTests(unittest.TestCase):
                     data = report["rust"]["recovery"]
                     start = data["functions"][data["entry"]]
                     if change == "sdk":
-                        data["external"].popitem()
+                        data["external"]["0x1"] = "snprintf"
+                        data["external_allowance_bytes"] = 3072
                     elif change == "reserve":
                         data["available_bytes"] += 16
                     elif change == "cycle":

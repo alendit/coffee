@@ -1,8 +1,8 @@
 """Follow the recovery owner from the linked app_main through both journals.
 
-Resolve every application dispatch. Keep SDK calls whose implementations
-are outside this proof explicit in the receipt, with their maximum admissible
-depth including any nested calls or re-entry. Never count them as proven leaves.
+Walk every reachable SDK call, including failure continuations, through
+the platform adapter tables for the supported ESP32-S3 recovery configuration.
+There is no allowance for an unresolved SDK call.
 """
 from pathlib import Path
 import re
@@ -21,8 +21,6 @@ else:
 
 MAIN_BYTES = 8704  # CONFIG_ESP_MAIN_TASK_STACK_SIZE + pinned IDF extra
 RESERVE = 2048  # retain the recovery diagnostic threshold
-DRIVER_ALLOWANCE = 3072
-SDK = {"snprintf"}
 
 
 def check_log_formats(image):
@@ -300,8 +298,6 @@ def check(objdump, elf, symbols, frames, rust):
     tasks.verify_port_layout(objdump, elf, symbols, recovery=True)
     owner = Recovery(objdump, elf, symbols, frames, rust)
     prefix = owner.prefix()
-    sdk = {a: name for a, _, name in symbols if name in SDK}
-    owner.leaves.update({a: DRIVER_ALLOWANCE for a in sdk})
     root = owner.by_name["app_main"][0]
     depth = owner.bound(root)
     if not owner.required_dispatches <= owner.edges.keys():
@@ -321,8 +317,7 @@ def check(objdump, elf, symbols, frames, rust):
         "entry": hex(root), "prefix": prefix, "depth_bytes": depth,
         "available_bytes": available(prefix),
         "functions": owner.evidence()["functions"],
-        "external": {hex(a): name for a, name in sdk.items() if a in used},
-        "external_allowance_bytes": DRIVER_ALLOWANCE,
+        "external": {}, "external_allowance_bytes": 0,
     }
     verify(rust)
 
@@ -333,16 +328,12 @@ def verify(rust):
     if (set(prefix) != {"main_task", "vPortTaskWrapper"}
             or any(type(f) is not int or f < 16 or f % 16 for f in prefix.values())
             or available(prefix) != data["available_bytes"]
-            or data["external_allowance_bytes"] != DRIVER_ALLOWANCE):
+            or data["external"] != {} or data["external_allowance_bytes"] != 0):
         raise ValueError("incorrect recovery task reservation")
     known = dict(rust["rom_leaf_bytes"])
     known.update({hex(body): frame for _, body, frame in xt.ROM_LEAVES.values()})
     known.update({a: node["peak_bytes"] for a, node in rust["functions"].items()
                   if node["name"] in xt.RECOVERY_ROOTS})
-    for a, name in data["external"].items():
-        if name not in SDK or a in known:
-            raise ValueError("unexpected recovery SDK assumption")
-        known[a] = DRIVER_ALLOWANCE
     graph = data["functions"]
     for a, node in sorted(graph.items(), key=lambda item: item[1]["peak_bytes"]):
         frame = node["frame_bytes"]
@@ -363,11 +354,19 @@ def verify(rust):
         reachable.add(addr)
         pending.extend(graph.get(addr, rust["functions"].get(addr, {})).get("callees", []))
     roots = {a for a, node in rust["functions"].items() if node["name"] in xt.RECOVERY_ROOTS}
-    if not graph.keys() | data["external"].keys() | roots <= reachable:
+    if not graph.keys() | roots <= reachable:
         raise ValueError("detached recovery graph")
+    required = {
+        "gdma_ahb_hal_start_with_desc", "spi_flash_chip_winbond_erase_sector",
+        "esp_sync_timekeeping_timers", "esp_restart_noos", "nvs::NVSHandleSimple::commit()",
+        "sdspi_host_do_transaction", "esp_rom_vprintf", "ets_write_char_uart",
+        "s_i2c_start_end_command", "vfs_fat_fsync", "vfs_fat_read", "vfs_fat_write",
+    }
+    if missing := required - {node["name"] for node in graph.values()}:
+        raise ValueError(f"incomplete recovery driver coverage: {sorted(missing)}")
     if (graph[start]["name"] != "app_main" or known[start] != data["depth_bytes"]
             or known[start] > available(prefix)):
         raise ValueError("insufficient recovery stack")
     print(f"Recovery app_main: {len(graph)} functions, {known[start]} of "
-          f"{available(prefix)} B with {len(data['external'])} SDK subtree assumptions.")
+          f"{available(prefix)} B with no SDK subtree allowances.")
 
