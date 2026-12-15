@@ -34,6 +34,7 @@ CALLBACKS = {"coffee::transport::" + name for name in (
     "lifecycle::reserve", "lifecycle::install", "lifecycle::port_op",
     "lifecycle::timed", "lifecycle::publish",
 )}
+CALLBACKS.add("coffee::scale::lifecycle::start")
 CALLBACKS.update("coffee::scale::gatt::" + name for name in (
     "request", "characteristics", "descriptors", "subscribe",
 ))
@@ -68,8 +69,6 @@ ROOTS = {
     "coffee_scale_lifecycle_init",
     "coffee_scale_lifecycle_nimble_init_result",
     "coffee_scale_lifecycle_on_sync",
-    "coffee_scale_lifecycle_reconnect_delay_ms",
-    "coffee_scale_lifecycle_reconnect_failed",
     "coffee_scale_lifecycle_request_start",
     "coffee_scale_lifecycle_schedule_reconnect_retry_us",
     "coffee_scale_lifecycle_take_connection_attempt",
@@ -121,7 +120,7 @@ ROOTS = {
 WRITES = set("""
 add add.n add.s addi addi.n addmi addx2 addx4 addx8 and extui float.s l16ui l16si
 l32i l32i.n l32r l8ui lsi max maxu min minu mov.n mov.s movi movi.n
-mul.s mull mulsh muluh neg ole.s olt.s or rfr sext sll slli src srai srli sub sub.s
+mul.s mull mulsh muluh neg ole.s olt.s or rfr sext sll slli src srl srai srli sub sub.s
 trunc.s ufloat.s ule.s ult.s un.s wfr xor
 """.split())
 STORES = {"s8i", "s16i", "s32i", "s32i.n", "ssi"}
@@ -267,7 +266,7 @@ def calls(disassembly, start, size, frame, name):
                 facts.pop(slot, None)
                 if op in ("s32i", "s32i.n") and dest in facts and slot + 4 <= private:
                     facts[slot] = facts[dest]
-        elif op not in ("nop", "nop.n", "ssl"):
+        elif op not in ("nop", "nop.n", "ssl", "ssr"):
             raise ValueError(f"unsupported instruction {op} at {pc:#x}")
         join(following, facts)
     if name == PRESSURE and callbacks != {"start", "read"}:
