@@ -10,6 +10,7 @@ const HEADERS: &[&str] = &[
     "data_plane",
     "shot_store",
     "temperature_learning",
+    "recovery_commands",
 ];
 
 const RECORDS: &[(&str, &str)] = &[
@@ -77,6 +78,14 @@ fn main() {
             }
         }
     }
+    let output = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let mut commands = String::new();
+    for (name, value) in &sizes {
+        if let Some(key) = name.strip_prefix("COFFEE_RECOVERY_") {
+            writeln!(commands, "const {key}: u8 = {value};").unwrap();
+        }
+    }
+    fs::write(output.join("recovery_commands.rs"), commands).unwrap();
     let mut out = String::new();
     for (name, rust) in RECORDS {
         let end = format!("}} coffee_{name}_t;");
@@ -114,9 +123,5 @@ fn main() {
         )
         .unwrap();
     }
-    fs::write(
-        PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("snapshots.rs"),
-        out,
-    )
-    .unwrap();
+    fs::write(output.join("snapshots.rs"), out).unwrap();
 }

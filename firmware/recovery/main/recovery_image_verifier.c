@@ -30,7 +30,6 @@ static bool update_integrity(
 bool coffee_recovery_verify_image_file(
     const char *path, uint32_t expected_size, const char *expected_sha256,
     const char *expected_release_id, uint8_t *scratch, size_t scratch_bytes,
-    coffee_recovery_image_yield_fn yield, void *yield_context,
     const char **failure_reason) {
     const char *failure = "file size/stat";
     FILE *file = NULL;
@@ -132,9 +131,9 @@ bool coffee_recovery_verify_image_file(
             remaining -= (uint32_t)count;
             offset += (uint32_t)count;
             processed_bytes += (uint32_t)count;
-            if (yield != NULL && coffee_recovery_progress_due(
+            if (coffee_recovery_progress_due(
                     processed_bytes, &next_yield_bytes)) {
-                yield(yield_context);
+                coffee_recovery_yield_image();
             }
         }
     }

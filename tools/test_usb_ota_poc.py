@@ -413,11 +413,6 @@ class UsbOtaPocTests(unittest.TestCase):
         self.assertIn('"../../native_transport/usb_ota_poc.c"', recovery_component)
         self.assertIn('"../../native_transport/usb_ota_poc_nvs.c"', recovery_component)
         self.assertIn("PRIV_REQUIRES esp_timer", recovery_component)
-        recovery_error_prototype = (
-            "static void __attribute__((noreturn)) recovery_error("
-            "const char *message);")
-        self.assertLess(recovery.index(recovery_error_prototype),
-                        recovery.index("static void run_usb_poc_recovery("))
         self.assertLess(startup_patch.index("coffee_ota_watchdog_start();"),
                         startup_patch.index(
                             "coffee_usb_ota_poc_test_hold_if_requested();"))
@@ -444,9 +439,6 @@ class UsbOtaPocTests(unittest.TestCase):
         self.assertIn("nvs_set_blob(", nvs)
         self.assertIn("memset(&diagnostics->recovery_profile, 0", nvs)
 
-        app_main = recovery[recovery.index("void app_main(void)"):]
-        self.assertLess(app_main.index("coffee_usb_ota_poc_nvs_load"),
-                        app_main.index("if (!load_record(&record))"))
         poc_write = recovery[
             recovery.index("static bool usb_poc_write_main_from_slot("):
             recovery.index("static bool usb_poc_persist(")]

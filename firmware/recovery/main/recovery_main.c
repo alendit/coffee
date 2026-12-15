@@ -29,6 +29,7 @@
 #include "ota_transaction.h"
 #include "recovery_image_verifier.h"
 #include "recovery_platform.h"
+#include "recovery_commands.h"
 #include "coffee_panic_record.h"
 #include "usb_ota_poc.h"
 #include "usb_ota_poc_nvs.h"
@@ -175,8 +176,7 @@ static bool persist_record(void *context,
     return true;
 }
 
-static void yield_image_validation(void *context) {
-    (void)context;
+void coffee_recovery_yield_image(void) {
     vTaskDelay(1);
 }
 
@@ -195,8 +195,7 @@ static bool verify_file(void *context, coffee_ota_image_t image,
     image_path(path, sizeof(path), record, image);
     bool verified = coffee_recovery_verify_image_file(
         path, bytes, expected_digest, release_id, s_image_scratch,
-        sizeof(s_image_scratch), yield_image_validation, NULL,
-        &s_validation_failure);
+        sizeof(s_image_scratch), &s_validation_failure);
     log_recovery_phase(image == COFFEE_OTA_IMAGE_CANDIDATE ?
                        "verify-candidate-file-done" : "verify-backup-file-done");
     return verified;
@@ -493,10 +492,10 @@ static bool usb_poc_select_main(void *context) {
     return selected;
 }
 
-static void run_usb_poc_recovery(
+static void __attribute__((noreturn)) run_usb_poc_recovery(
     coffee_usb_ota_poc_record_t *record) {
     s_usb_poc_recovery_source_generation = record->generation;
-    const coffee_usb_ota_poc_recovery_ops_t ops = {
+    static const coffee_usb_ota_poc_recovery_ops_t usb_recovery_ops = {
         .persist = usb_poc_persist,
         .write_main_from_slot = usb_poc_write_main_from_slot,
         .select_main = usb_poc_select_main,
@@ -506,7 +505,7 @@ static void run_usb_poc_recovery(
              record->good_slot);
     log_recovery_phase("usb-poc-recovery-step");
     coffee_usb_ota_poc_recovery_result_t result =
-        coffee_usb_ota_poc_recovery_step(record, &ops, NULL);
+        coffee_usb_ota_poc_recovery_step(record, &usb_recovery_ops, NULL);
     if (result == COFFEE_USB_OTA_POC_RECOVERY_ERROR) {
         recovery_error("USB POC recovery failed; recovery remains selected");
     }
@@ -593,13 +592,13 @@ static const char *enable_core_s3_sd_power(void) {
         return "CoreS3 AXP2101 I2C device setup failed";
     }
 
-    const coffee_recovery_register_io_t io = {
+    static const coffee_recovery_register_io_t power_io = {
         .context = &s_sd_power_i2c,
         .read_register = sd_power_read_register,
         .write_register = sd_power_write_register,
     };
     coffee_recovery_power_result_t result =
-        coffee_recovery_enable_core_s3_sd_power(&io);
+        coffee_recovery_enable_core_s3_sd_power(&power_io);
     return result == COFFEE_RECOVERY_POWER_OK ? NULL :
         coffee_recovery_power_error_name(result);
 }
@@ -670,126 +669,7 @@ static void __attribute__((noreturn)) recovery_error(const char *message) {
     for (;;) vTaskDelay(pdMS_TO_TICKS(1000));
 }
 
-void app_main(void) {
-    s_recovery_entry_us = (uint64_t)esp_timer_get_time();
-    coffee_panic_record_prepare_boot();
-    // Preserve existing NVS on any initialization failure. Diagnostics survive
-    // a USB repair and do not depend on SD mounting or a connected terminal.
-    if (nvs_flash_init() == ESP_OK &&
-        nvs_open("coffee_recovery", NVS_READWRITE, &s_diagnostics) == ESP_OK) {
-        s_diagnostics_ready = true;
-    }
-    save_recovery_diagnostic("startup", "");
-    s_recovery_phase = "usb-console-init";
-    if (!init_recovery_usb_console()) {
-        recovery_error("USB Serial/JTAG driver initialization failed");
-    }
-    log_recovery_phase("usb-console-ready");
-    log_recovery_phase("recovery-start");
-    const esp_partition_t *running = esp_ota_get_running_partition();
-    esp_ota_img_states_t recovery_state = ESP_OTA_IMG_UNDEFINED;
-    if (running == NULL || esp_ota_get_state_partition(running, &recovery_state) != ESP_OK) {
-        recovery_error("cannot inspect recovery boot state");
-    }
-    if (recovery_state == ESP_OTA_IMG_PENDING_VERIFY &&
-        esp_ota_mark_app_valid_cancel_rollback() != ESP_OK) {
-        recovery_error("cannot confirm recovery app before writes");
-    }
-    log_recovery_phase("recovery-confirmed");
-
-    s_main_partition = esp_partition_find_first(
-        ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_0, NULL);
-    const esp_partition_t *recovery_partition = esp_partition_find_first(
-        ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_1, NULL);
-    if (s_main_partition == NULL || recovery_partition == NULL ||
-        running->subtype != ESP_PARTITION_SUBTYPE_APP_OTA_1) {
-        recovery_error("partition layout does not contain ota_0 and ota_1 recovery apps");
-    }
-
-    log_recovery_phase("core-s3-sd-power");
-    const char *power_error = enable_core_s3_sd_power();
-    if (power_error != NULL) recovery_error(power_error);
-    log_recovery_phase("core-s3-sd-powered");
-    log_recovery_phase("shared-lcd-cs-idle");
-    if (!deassert_shared_lcd_cs()) {
-        recovery_error("cannot deassert CoreS3 LCD CS before SD SPI mount");
-    }
-    log_recovery_phase("shared-lcd-cs-ready");
-
-    sdmmc_card_t *card = NULL;
-    log_recovery_phase("sd-mount");
-    s_sd_mount_started_us = (uint64_t)esp_timer_get_time();
-    if (!mount_sd(&card)) recovery_error("SD card is absent or could not be mounted");
-    log_recovery_phase("sd-mounted");
-    coffee_usb_ota_poc_record_t usb_poc_record = {};
-    coffee_usb_ota_poc_lookup_t usb_poc_lookup =
-        coffee_usb_ota_poc_nvs_load(&usb_poc_record);
-    if (usb_poc_lookup == COFFEE_USB_OTA_POC_LOOKUP_PRESENT) {
-        const uint64_t mounted_us = (uint64_t)esp_timer_get_time();
-        save_usb_poc_diagnostic("rec_entry_us", mounted_us - s_recovery_entry_us);
-        save_usb_poc_diagnostic("rec_mount_us", mounted_us - s_sd_mount_started_us);
-        run_usb_poc_recovery(&usb_poc_record);
-    }
-    if (usb_poc_lookup != COFFEE_USB_OTA_POC_LOOKUP_ABSENT) {
-        recovery_error("USB POC authority is corrupt or unavailable");
-    }
-    if (mkdir(OTA_DIRECTORY, 0775) != 0 && errno != EEXIST) {
-        recovery_error("cannot create SD transaction directory");
-    }
-    coffee_ota_record_t record = {};
-    log_recovery_phase("journal-load");
-    if (!load_record(&record)) {
-        recovery_error("no valid durable OTA journal; cannot claim rollback");
-    }
-    log_recovery_phase("journal-loaded");
-    ESP_LOGI(TAG, "journal generation=%lu phase=%u transaction=%s",
-             (unsigned long)record.generation, record.phase, record.transaction_id);
-
-    esp_ota_img_states_t image_state = ESP_OTA_IMG_UNDEFINED;
-    coffee_ota_slot_state_t main_state = COFFEE_OTA_SLOT_UNKNOWN;
-    if (esp_ota_get_state_partition(s_main_partition, &image_state) == ESP_OK) {
-        switch (image_state) {
-            case ESP_OTA_IMG_NEW: main_state = COFFEE_OTA_SLOT_NEW; break;
-            case ESP_OTA_IMG_PENDING_VERIFY: main_state = COFFEE_OTA_SLOT_PENDING_VERIFY; break;
-            case ESP_OTA_IMG_VALID: main_state = COFFEE_OTA_SLOT_VALID; break;
-            case ESP_OTA_IMG_INVALID: main_state = COFFEE_OTA_SLOT_INVALID; break;
-            case ESP_OTA_IMG_ABORTED: main_state = COFFEE_OTA_SLOT_ABORTED; break;
-            default: break;
-        }
-    }
-    char main_release[65] = {};
-    const char *main_release_pointer = NULL;
-    esp_partition_pos_t main_position = {
-        .offset = s_main_partition->address,
-        .size = s_main_partition->size,
-    };
-    esp_image_metadata_t main_metadata = {};
-    log_recovery_phase("main-inspection");
-    if (esp_image_verify(ESP_IMAGE_VERIFY_SILENT, &main_position,
-                         &main_metadata) == ESP_OK &&
-        partition_release_id(s_main_partition, main_metadata.image_len,
-                             main_release)) {
-        main_release_pointer = main_release;
-    }
-    log_recovery_phase("main-inspected");
-    coffee_ota_error_t error = COFFEE_OTA_ERROR_NONE;
-    log_recovery_phase("transaction-step");
-    coffee_ota_result_t result = coffee_ota_recovery_step(
-        &record, main_state, main_release_pointer, &s_ops, &s_context, &error);
-    log_recovery_phase("transaction-step-result");
-    if (result == COFFEE_OTA_RESULT_REBOOT_MAIN ||
-        result == COFFEE_OTA_RESULT_REBOOT_RESTORED) {
-        log_recovery_phase("main-selected-for-reboot");
-        vTaskDelay(pdMS_TO_TICKS(100));
-        esp_restart();
-    }
-    if (result == COFFEE_OTA_RESULT_DONE_MAIN ||
-        result == COFFEE_OTA_RESULT_DONE_RESTORED) {
-        recovery_error("recovery is no longer needed but remains selected");
-    }
-    if (result == COFFEE_OTA_RESULT_WAIT) {
-        recovery_error("main slot is pending verification; unexpected recovery boot");
-    }
+static void __attribute__((noreturn)) transaction_error(coffee_ota_error_t error) {
     char message[64];
     {
         coffee_text_t output_text = coffee_text_begin(message, sizeof(message));
@@ -800,4 +680,180 @@ void app_main(void) {
         coffee_text_append(&output_text, s_validation_failure ? s_validation_failure : "");
     }
     recovery_error(message);
+}
+
+void app_main(void) {
+    s_recovery_entry_us = (uint64_t)esp_timer_get_time();
+    coffee_panic_record_prepare_boot();
+    // Preserve existing NVS on any initialization failure. Diagnostics survive
+    // a USB repair and do not depend on SD mounting or a connected terminal.
+    if (nvs_flash_init() == ESP_OK &&
+        nvs_open("coffee_recovery", NVS_READWRITE, &s_diagnostics) == ESP_OK) {
+        s_diagnostics_ready = true;
+    }
+    save_recovery_diagnostic("startup", "");
+
+    // Boot owns these wire buffers for its lifetime. Main and USB operations
+    // are serialized. Only the selected authority may touch the main partition.
+    static coffee_usb_ota_poc_record_t usb_poc_record;
+    static coffee_ota_record_t record;
+    static char main_release[65];
+    const char *main_release_pointer = NULL;
+    const esp_partition_t *running = NULL;
+    coffee_ota_slot_state_t main_state = COFFEE_OTA_SLOT_UNKNOWN;
+    coffee_ota_error_t error = COFFEE_OTA_ERROR_NONE;
+    coffee_recovery_boot_t boot = {0};
+    const char *failure = NULL;
+    int32_t receipt = 0;
+    for (;;) {
+        const uint8_t action = coffee_recovery_step(&boot, receipt);
+        receipt = 0;
+        switch (action) {
+            case COFFEE_RECOVERY_CONSOLE: {
+                s_recovery_phase = "usb-console-init";
+                if (!init_recovery_usb_console()) {
+                    failure = "USB Serial/JTAG driver initialization failed";
+                } else {
+                    log_recovery_phase("usb-console-ready");
+                    log_recovery_phase("recovery-start");
+                }
+                break;
+            }
+            case COFFEE_RECOVERY_INSPECT_SELF: {
+                running = esp_ota_get_running_partition();
+                esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
+                if (!running || esp_ota_get_state_partition(running, &state) != ESP_OK) {
+                    failure = "cannot inspect recovery boot state";
+                } else {
+                    receipt = state == ESP_OTA_IMG_PENDING_VERIFY;
+                }
+                break;
+            }
+            case COFFEE_RECOVERY_CONFIRM_SELF: {
+                if (esp_ota_mark_app_valid_cancel_rollback() != ESP_OK) {
+                    failure = "cannot confirm recovery app before writes";
+                }
+                break;
+            }
+            case COFFEE_RECOVERY_CHECK_LAYOUT: {
+                log_recovery_phase("recovery-confirmed");
+
+                s_main_partition = esp_partition_find_first(
+                    ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_0, NULL);
+                const esp_partition_t *recovery_partition = esp_partition_find_first(
+                    ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_1, NULL);
+                if (s_main_partition == NULL || recovery_partition == NULL ||
+                    !running || running->subtype != ESP_PARTITION_SUBTYPE_APP_OTA_1) {
+                    failure = "partition layout does not contain ota_0 and ota_1 recovery apps";
+                }
+                break;
+            }
+            case COFFEE_RECOVERY_POWER: {
+                log_recovery_phase("core-s3-sd-power");
+                failure = enable_core_s3_sd_power();
+                if (!failure) log_recovery_phase("core-s3-sd-powered");
+                break;
+            }
+            case COFFEE_RECOVERY_RELEASE_LCD: {
+                log_recovery_phase("shared-lcd-cs-idle");
+                if (!deassert_shared_lcd_cs()) {
+                    failure = "cannot deassert CoreS3 LCD CS before SD SPI mount";
+                } else {
+                    log_recovery_phase("shared-lcd-cs-ready");
+                }
+                break;
+            }
+            case COFFEE_RECOVERY_MOUNT: {
+                sdmmc_card_t *card = NULL;
+                log_recovery_phase("sd-mount");
+                s_sd_mount_started_us = (uint64_t)esp_timer_get_time();
+                if (!mount_sd(&card)) {
+                    failure = "SD card is absent or could not be mounted";
+                } else {
+                    log_recovery_phase("sd-mounted");
+                }
+                break;
+            }
+            case COFFEE_RECOVERY_AUTHORITY: {
+                receipt = coffee_usb_ota_poc_nvs_load(&usb_poc_record);
+                break;
+            }
+            case COFFEE_RECOVERY_USB: {
+                const uint64_t mounted_us = (uint64_t)esp_timer_get_time();
+                save_usb_poc_diagnostic("rec_entry_us", mounted_us - s_recovery_entry_us);
+                save_usb_poc_diagnostic("rec_mount_us", mounted_us - s_sd_mount_started_us);
+                run_usb_poc_recovery(&usb_poc_record);
+            }
+            case COFFEE_RECOVERY_BAD_AUTHORITY: {
+                recovery_error("USB POC authority is corrupt or unavailable");
+            }
+            case COFFEE_RECOVERY_JOURNAL: {
+                if (mkdir(OTA_DIRECTORY, 0775) != 0 && errno != EEXIST) {
+                    failure = "cannot create SD transaction directory";
+                    break;
+                }
+                log_recovery_phase("journal-load");
+                if (!load_record(&record)) {
+                    failure = "no valid durable OTA journal; cannot claim rollback";
+                    break;
+                }
+                log_recovery_phase("journal-loaded");
+                ESP_LOGI(TAG, "journal generation=%lu phase=%u transaction=%s",
+                         (unsigned long)record.generation, record.phase, record.transaction_id);
+                break;
+            }
+            case COFFEE_RECOVERY_INSPECT_MAIN: {
+                esp_ota_img_states_t image_state = ESP_OTA_IMG_UNDEFINED;
+                if (esp_ota_get_state_partition(s_main_partition, &image_state) == ESP_OK) {
+                    switch (image_state) {
+                        case ESP_OTA_IMG_NEW: main_state = COFFEE_OTA_SLOT_NEW; break;
+                        case ESP_OTA_IMG_PENDING_VERIFY: main_state = COFFEE_OTA_SLOT_PENDING_VERIFY; break;
+                        case ESP_OTA_IMG_VALID: main_state = COFFEE_OTA_SLOT_VALID; break;
+                        case ESP_OTA_IMG_INVALID: main_state = COFFEE_OTA_SLOT_INVALID; break;
+                        case ESP_OTA_IMG_ABORTED: main_state = COFFEE_OTA_SLOT_ABORTED; break;
+                        default: break;
+                    }
+                }
+                esp_partition_pos_t main_position = {
+                    .offset = s_main_partition->address,
+                    .size = s_main_partition->size,
+                };
+                esp_image_metadata_t main_metadata = {};
+                log_recovery_phase("main-inspection");
+                if (esp_image_verify(ESP_IMAGE_VERIFY_SILENT, &main_position,
+                                     &main_metadata) == ESP_OK &&
+                    partition_release_id(s_main_partition, main_metadata.image_len,
+                                         main_release)) {
+                    main_release_pointer = main_release;
+                }
+                log_recovery_phase("main-inspected");
+                break;
+            }
+            case COFFEE_RECOVERY_TRANSACTION: {
+                log_recovery_phase("transaction-step");
+                receipt = coffee_ota_recovery_step(
+                    &record, main_state, main_release_pointer, &s_ops, &s_context, &error);
+                log_recovery_phase("transaction-step-result");
+                break;
+            }
+            case COFFEE_RECOVERY_REBOOT: {
+                log_recovery_phase("main-selected-for-reboot");
+                vTaskDelay(pdMS_TO_TICKS(100));
+                esp_restart();
+            }
+            case COFFEE_RECOVERY_ALREADY_DONE: {
+                recovery_error("recovery is no longer needed but remains selected");
+            }
+            case COFFEE_RECOVERY_MAIN_PENDING: {
+                recovery_error("main slot is pending verification; unexpected recovery boot");
+            }
+            case COFFEE_RECOVERY_TRANSACTION_ERROR: {
+                transaction_error(error);
+            }
+            case COFFEE_RECOVERY_HALT:
+            default:
+                recovery_error(failure ? failure : "invalid recovery state");
+        }
+        if (failure) receipt = -1;
+    }
 }

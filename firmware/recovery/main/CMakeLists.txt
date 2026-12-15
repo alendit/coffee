@@ -15,5 +15,8 @@ idf_component_register(
     PRIV_REQUIRES esp_timer
 )
 
-# Link the exact planner archive already built for this stamped main image.
+# Keep dispatch branches explicit for the linked stack verifier.
+target_compile_options(${COMPONENT_LIB} PRIVATE -fno-jump-tables -fno-tree-switch-conversion)
+
+# Use the same OTA implementation as the stamped main image.
 target_link_libraries(${COMPONENT_LIB} PRIVATE "${COFFEE_RUST_ARCHIVE}")

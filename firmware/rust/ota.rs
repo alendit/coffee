@@ -4,6 +4,7 @@
 //! A reset always resumes from the last durable record.
 mod identity;
 mod record;
+mod recovery;
 mod usb;
 
 use core::mem::MaybeUninit;

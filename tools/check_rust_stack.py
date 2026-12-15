@@ -132,7 +132,7 @@ OTA_COMMON = {"coffee_usb_ota_poc_record_valid", "coffee_ota_begin", "coffee_ota
                   "coffee_ota_record_select", "coffee_ota_record_valid",
                   "coffee_ota_release_scanner_init", "coffee_ota_release_scanner_update",
                   "coffee_ota_release_scanner_finish"}
-RECOVERY_ROOTS = OTA_COMMON | {"coffee_usb_ota_next"}
+RECOVERY_ROOTS = OTA_COMMON | {"coffee_usb_ota_next", "coffee_recovery_step"}
 ROOTS = OTA_COMMON | {
     "coffee_usb_ota_can_activate", "coffee_usb_ota_poc_record_init",
     "coffee_usb_ota_poc_begin_upload", "coffee_usb_ota_poc_finish_upload",
