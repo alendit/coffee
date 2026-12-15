@@ -129,7 +129,9 @@ DIAGNOSTICS = {
     "coffee_scale_gatt_command_probe_subscription_result",
 }
 RECOVERY_ROOTS = {"coffee_ota_begin", "coffee_ota_advance", "coffee_ota_record_crc32",
-                  "coffee_ota_record_select", "coffee_ota_record_valid"}
+                  "coffee_ota_record_select", "coffee_ota_record_valid",
+                  "coffee_ota_release_scanner_init", "coffee_ota_release_scanner_update",
+                  "coffee_ota_release_scanner_finish"}
 ROOTS = RECOVERY_ROOTS | {
     "coffee_ota_record_init", "coffee_ota_record_seal", "coffee_ota_prepare_backup",
     "coffee_ota_classify_state_lookup", "coffee_ota_untracked_boot_decision",

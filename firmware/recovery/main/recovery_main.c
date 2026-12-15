@@ -317,7 +317,8 @@ static bool partition_release_id(const esp_partition_t *partition,
         .next_yield_bytes = COFFEE_RECOVERY_YIELD_INTERVAL_BYTES,
     };
     return coffee_ota_find_release_id(read_partition_chunk, &reader,
-                                      image_bytes, output);
+                                      image_bytes, output, s_image_scratch,
+                                      sizeof(s_image_scratch));
 }
 
 static bool verify_main(void *context, coffee_ota_image_t image,

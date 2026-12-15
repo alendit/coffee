@@ -4806,7 +4806,7 @@ int main() {
                 '#include "ota_image_identity.h"\n'
                 'int main() { char release_id[65]; '
                 'return coffee_ota_find_release_id(nullptr, nullptr, 0, '
-                'release_id) ? 1 : 0; }\n',
+                'release_id, nullptr, 0) ? 1 : 0; }\n',
                 encoding="utf-8")
             object_file = root / "ota_image_identity.o"
             built_c = subprocess.run([
@@ -4818,7 +4818,7 @@ int main() {
             binary = root / "identity-link"
             linked = subprocess.run([
                 cpp_compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
-                "-I", str(CORE_DIR), str(caller), str(object_file),
+                "-I", str(CORE_DIR), str(caller), str(object_file), *rust_link_args(),
                 "-o", str(binary)], text=True, capture_output=True, check=False)
             self.assertEqual(linked.returncode, 0, linked.stderr)
             completed = subprocess.run([str(binary)], text=True,
@@ -9018,7 +9018,7 @@ int main() {
             image_command = [compiler, "-std=c99", "-Wall", "-Wextra", "-Werror",
                              "-I", str(CORE_DIR),
                              str(ROOT / "tools/native_transport/test_ota_image_identity.c"),
-                             str(CORE_DIR / "ota_image_identity.c"),
+                             str(CORE_DIR / "ota_image_identity.c"), *rust_link_args(),
                              "-o", str(image_binary)]
             image_built = subprocess.run(image_command, text=True,
                                          capture_output=True, check=False)

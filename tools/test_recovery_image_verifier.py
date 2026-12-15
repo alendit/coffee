@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from tools.rust_host import rust_link_args
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -41,7 +42,7 @@ class RecoveryImageVerifierTests(unittest.TestCase):
                 "-I", str(ROOT / "firmware/recovery/main"),
                 "-I", str(ROOT / "firmware/native_transport"),
                 str(harness), str(verifier), str(identity),
-                str(recovery_platform), *shlex.split(openssl.stdout),
+                str(recovery_platform), *shlex.split(openssl.stdout), *rust_link_args(),
                 "-o", str(binary),
             ]
             built = subprocess.run(command, capture_output=True, text=True,

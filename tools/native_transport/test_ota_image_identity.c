@@ -16,6 +16,8 @@ typedef struct {
     size_t maximum_request;
 } fake_image_t;
 
+static uint8_t scratch[SCAN_CHUNK_BYTES];
+
 static size_t fake_read(void *context, uint8_t *destination,
                         size_t requested_bytes) {
     fake_image_t *image = context;
@@ -48,7 +50,8 @@ static bool test_marker_crossing_chunk_boundary_uses_bounded_reads(void) {
     fake_image_t image = {bytes, sizeof(bytes), 0, 0, 0};
     char result[65] = {};
 
-    CHECK(coffee_ota_find_release_id(fake_read, &image, sizeof(bytes), result));
+    CHECK(coffee_ota_find_release_id(fake_read, &image, sizeof(bytes),
+                                     result, scratch, sizeof(scratch)));
     CHECK(strcmp(result, RELEASE_ID) == 0);
     CHECK(image.calls == 2);
     CHECK(image.maximum_request == SCAN_CHUNK_BYTES);
@@ -61,7 +64,8 @@ static bool test_missing_or_malformed_marker_fails(void) {
     char result[65] = {};
     memset(bytes, 0x5a, sizeof(bytes));
     fake_image_t image = {bytes, sizeof(bytes), 0, 0, 0};
-    CHECK(!coffee_ota_find_release_id(fake_read, &image, sizeof(bytes), result));
+    CHECK(!coffee_ota_find_release_id(fake_read, &image, sizeof(bytes),
+                                     result, scratch, sizeof(scratch)));
     CHECK(image.calls == 3);
     CHECK(image.maximum_request == SCAN_CHUNK_BYTES);
 
@@ -72,7 +76,8 @@ static bool test_missing_or_malformed_marker_fails(void) {
            sizeof(RELEASE_ID) - 1U);
     bytes[marker_offset + strlen(RELEASE_MARKER) + 5U] = 'g';
     image = (fake_image_t){bytes, sizeof(bytes), 0, 0, 0};
-    CHECK(!coffee_ota_find_release_id(fake_read, &image, sizeof(bytes), result));
+    CHECK(!coffee_ota_find_release_id(fake_read, &image, sizeof(bytes),
+                                     result, scratch, sizeof(scratch)));
     CHECK(image.calls == 3);
     CHECK(image.maximum_request == SCAN_CHUNK_BYTES);
     return true;
@@ -92,7 +97,8 @@ static bool test_linked_scanner_literal_before_real_identity(void) {
            sizeof(RELEASE_ID) - 1U);
     fake_image_t image = {bytes, sizeof(bytes), 0, 0, 0};
     char result[65] = {};
-    CHECK(coffee_ota_find_release_id(fake_read, &image, sizeof(bytes), result));
+    CHECK(coffee_ota_find_release_id(fake_read, &image, sizeof(bytes),
+                                     result, scratch, sizeof(scratch)));
     CHECK(strcmp(result, RELEASE_ID) == 0);
     CHECK(image.calls == 3);
     CHECK(image.maximum_request == SCAN_CHUNK_BYTES);

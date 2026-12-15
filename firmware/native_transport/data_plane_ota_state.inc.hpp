@@ -193,7 +193,8 @@ bool ota_file_release_id(const char *path, uint32_t image_bytes,
     if (file == nullptr) return false;
     OtaImageFileReader reader = {file, 0, kStorageYieldIntervalBytes};
     bool found = coffee_ota_find_release_id(read_ota_image_file, &reader,
-                                            image_bytes, release_id);
+                                            image_bytes, release_id,
+                                            s_storage_io_buffer, sizeof(s_storage_io_buffer));
     fclose(file);
     return found;
 }

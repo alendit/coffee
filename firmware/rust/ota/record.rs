@@ -36,7 +36,7 @@ const _: () = {
     assert!(offset_of!(Record, crc) == 353);
 };
 
-fn hex(byte: u8) -> bool {
+pub(super) fn hex(byte: u8) -> bool {
     byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
 }
 

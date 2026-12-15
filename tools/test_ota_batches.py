@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from tools.rust_host import rust_link_args
 from tools.native_source import extract_cpp_struct, read_native_source
 
 
@@ -68,7 +69,7 @@ class OtaBatchTests(unittest.TestCase):
             built = subprocess.run([
                 shutil.which("c++"), "-std=c++17", "-Wall", "-Wextra", "-Werror",
                 "-I", str(ROOT / "firmware/native_transport"),
-                str(path / "test.cpp"), str(identity_object),
+                str(path / "test.cpp"), str(identity_object), *rust_link_args(),
                 "-o", str(path / "test")],
                 capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stderr)

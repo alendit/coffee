@@ -2,6 +2,7 @@
 //! The caller can only perform the current bounded command. Its receipt
 //! determines whether a prepared journal generation can become current.
 //! A reset always resumes from the last durable record.
+mod identity;
 mod record;
 
 use core::mem::MaybeUninit;
