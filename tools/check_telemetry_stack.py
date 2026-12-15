@@ -333,7 +333,9 @@ def _pressure_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, pa
 
     def symbol(name):
         return _select_symbol(symbols, name, lambda n: n == name or
-                              n.startswith("(anonymous namespace)::" + name + "("))
+                              n.startswith("(anonymous namespace)::" + name + "(")
+                              or (name == "pump_strength_pressure_step" and
+                                  n.startswith("_ZN12_GLOBAL__N_127pump_strength_pressure_stepERNS_12PumpDimmerIoE$isra$")))
 
     task, wrapper, sample, acquire = map(symbol, (
         "pump_strength_task", "pump_strength_pressure_step", "coffee_port_sample",
@@ -519,27 +521,18 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
         selected[key] = (select_inline if key in ("stop_step", "weight_stop", "stop_request", "stop_path_off")
                          else select)(name, predicate)
 
-    def edges(key):
-        symbol = selected[key]
-        if symbol is None:
-            return ()
-        compiled = tuple(_compiled_call_edges(objdump, elf, symbol))
-        if key in ("powf", "expf", "logf", "hypotf",
-                   "__ieee754_powf", "__ieee754_expf",
-                   "__ieee754_logf", "__ieee754_hypotf"):
-            return compiled
-        return tuple(_reachable_direct_edges(objdump, elf, symbol,
-                                              max_blocks=512)) + compiled
-
-    compiled_edges = {name: edges(name) for name in selected
-                      if selected[name] is not None}
+    # Resolve fixed calls on the same instruction stream as direct calls.
+    # A branch over padding can otherwise conceal an adjacent L32R/CALLX8.
+    listings = {}
 
     def require(caller, callee):
         if selected.get(callee) is None:
             return
+        if caller not in listings:
+            listings[caller] = _disassemble_blocks(objdump, elf, selected[caller])
+        listing = listings[caller]
         _require_direct_or_adjacent_literal_call(
-            compiled_edges[caller], _disassemble(objdump, elf, selected[caller]),
-            selected[caller], selected[callee])
+            _parse_direct_edges(listing), listing, selected[caller], selected[callee])
 
     driver = select("brew task driver", lambda n: n == "s_brew_driver")
     _verify_callbacks(objdump, elf, driver, [
@@ -547,6 +540,9 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
             "brew_take", "brew_begin", "brew_ready", "service_command", "cycle",
             "brew_finish", "brew_wait")])
     ops = select("brew operations", lambda n: n == "coffee_data_plane_brew_pump_decision_step::ops")
+    require("pump_wrapper", "transaction")
+    if f"({ops[0]:x} <{ops[2]}>)" not in listings["pump_wrapper"]:
+        raise RuntimeError("brew transaction does not reference its adapter table")
     _verify_callbacks(objdump, elf, ops, [
         select(name, lambda n: n.startswith(name + "("))[0] for name in (
             "brew_enter", "brew_leave", "brew_prepare_locked", "brew_calculate",
@@ -566,7 +562,6 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
     require("cycle", "reset_demand")
     require("reset_demand", "pid_reset")
     require("cycle", "pump_wrapper")
-    require("pump_wrapper", "transaction")
     require("calculate", "pump_decision")
     require("observe", "observation_match")
     stop_caller = "stop_step" if selected["stop_step"] else "cycle"
@@ -1510,7 +1505,7 @@ def _disassemble_blocks(objdump, elf, symbol):
     end = start + size
     code = _disassemble(objdump, elf, symbol)
     instruction = re.compile(r"^\s*([0-9a-fA-F]+):\s+([0-9a-fA-F]+)\s+")
-    for _ in range(32):
+    for _ in range(512):
         lines = [(int(m[1], 16), len(m[2]) // 2, line)
                  for line in code.splitlines() if (m := instruction.match(line))]
         missing = _local_branch_targets(code, start, end) - {pc for pc, _, _ in lines}
