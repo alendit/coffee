@@ -69,6 +69,7 @@ CALLBACKS.update("coffee::pump::port::" + name for name in (
 CALLBACKS.update("coffee::brew::owner::" + name for name in (
     "take", "begin", "check", "action", "finish", "prepare", "calculate", "observe",
 ))
+CALLBACKS.add("coffee::workers::dispatch")
 CALLBACKS.add("coffee::scale::lifecycle::start")
 CALLBACKS.update("coffee::scale::gatt::" + name for name in (
     "request", "characteristics", "descriptors", "subscribe",
@@ -84,6 +85,7 @@ DIAGNOSTICS = {
 }
 RECOVERY_ROOTS = {"coffee_ota_plan"}
 ROOTS = RECOVERY_ROOTS | {
+    "coffee_telemetry_task", "coffee_storage_next",
     "coffee_brew_task", "coffee_brew_decide",
     "coffee_machine_profile_decode",
     "coffee_preinfusion_begin", "coffee_preinfusion_fail", "coffee_preinfusion_init",

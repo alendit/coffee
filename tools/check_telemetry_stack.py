@@ -257,12 +257,15 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     check("BLE timer transitions", path(task, timer, queue, "coffee_timer_drain"), manager)
     check("BLE timer writes", max(path(task, timer, "coffee_timer_prepare"),
         path(task, timer, "coffee_timer_receipt")), manager)
+    check("Storage queue and retry schedule", path("storage_task", "storage_task_loop",
+          "coffee_storage_next"), storage)
+    telemetry = rust["coffee_telemetry_task"]
     live = ("telemetry_task", "publish_shot_live_status")
-    check("Telemetry timer phase and queue", max(
+    check("Telemetry timer phase and queue", telemetry + max(
         path(*live, "coffee_bookoo_timer_phase_observe"),
         path(*live, "coffee_ble_brew_timer_event", "coffee_timer_admit")),
         _configured_task_stack_bytes(source) - reserve)
-    check("Telemetry input checks", max(
+    check("Telemetry input checks", telemetry + max(
         path("telemetry_task", "coffee_brew_" + name) for name in
         ("gesture_observe", "startup_prime_safe", "steam_pump_exit_suppressed")),
         _configured_task_stack_bytes(source) - reserve)
@@ -960,7 +963,7 @@ def _source_body(source, signature):
     return source[start:end], start
 
 
-def _configured_task_stack_bytes(source, task="telemetry_task"):
+def _configured_task_stack_bytes(source, task="coffee_telemetry_task"):
     matches = re.findall(
         r"\bxTaskCreate\(\s*" + re.escape(task) + r"\s*,\s*\"[^\"]+\"\s*,\s*(\d+)",
         source)
@@ -1566,7 +1569,9 @@ def _check_gap_elf(elf, toolchain_dir, fixed_reserve, irq_admission):
     task_bytes = _configured_task_stack_bytes(
         read_data_plane_source("telemetry"))
     budget = task_bytes - fixed_reserve - irq_admission
-    depths = {"stale_pressure_flush": sum(frames[n] for n in prefix + pressure + queue)}
+    rust = check_rust_stack.check(objdump, elf, symbols, frame_sets)
+    depths = {"stale_pressure_flush": rust["coffee_telemetry_task"] +
+              sum(frames[n] for n in prefix + pressure + queue)}
     print("configured telemetry stack: %d B; frame budget: %d B" % (task_bytes, budget))
     print("selected frames: " + ", ".join("%s=%d" % item for item in frames.items()))
     for name, depth in depths.items():
@@ -1682,6 +1687,12 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission, evidence_path=N
     depths.update(_main_phase_depths(main_frames))
     evidence = {"port_reserve_bytes": fixed_reserve, "irq_reserve_bytes": irq_admission}
     rust = check_rust_stack.check(objdump, elf, symbols, frame_sets, evidence)
+    # The Rust task retains its turn while the native adapter runs. Charge
+    # the whole entry peak even when only the dispatch prefix overlaps.
+    prefix = rust["coffee_telemetry_task"]
+    table = _select_symbol(symbols, "telemetry driver", lambda n: n.endswith("::telemetry_driver"))
+    _verify_callbacks(objdump, elf, table, [0, selected["telemetry_task"][0], None, None])
+    depths = {name: depth + prefix for name, depth in depths.items()}
     paths = evidence["selected_task_paths"] = {}
     limits = _transport_stack(objdump, elf, symbols, frame_sets, data_plane_source, rust,
                               fixed_reserve + irq_admission, paths)

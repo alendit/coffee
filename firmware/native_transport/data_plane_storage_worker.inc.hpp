@@ -173,82 +173,101 @@ static bool storage_optional_work_deferred(void) {
 
 // Keep steady-state queue scratch out of the loop and its OTA confirmation path.
 __attribute__((noinline))
-void storage_task_loop(ShotStorage &storage, bool mounted, uint64_t retry_at,
-                       uint64_t flush_deadline) {
+void storage_task_loop(ShotStorage &storage, bool initially_mounted) {
+    StorageOwner owner;
+    StorageReceipt reply = {};
+    reply.mounted = initially_mounted;
+    reply.clock = now_us();
     for (;;) {
-        uint8_t work = (!mounted || !storage_optional_work_deferred()) ?
-            storage_task_capture_batch(mounted) : 0U;
-        work |= storage_task_shot_batch(storage, mounted);
-        const bool had_record = (work & kStorageWorkHadRecord) != 0;
-        bool did_storage_operation = (work & kStorageWorkDidOperation) != 0;
-        coffee_pump_flow_debug_slot_t *flow_debug_slots =
-            __atomic_load_n(&s_pump_flow_debug_slots, __ATOMIC_ACQUIRE);
-        if (mounted && !storage_optional_work_deferred() &&
-            storage.db.ready &&
-            flow_debug_slots != nullptr) {
-            const int8_t ready_slot =
-                flow_debug_storage_ready_slot(flow_debug_slots);
-            if (ready_slot >= 0) {
-                storage_set_operation("flow-debug-store");
-                const int rc = coffee_shot_store_flow_debug_write(
-                    &storage.db,
-                    &flow_debug_slots[static_cast<uint8_t>(ready_slot)]);
-                if (rc != SQLITE_BUSY) {
-                    portENTER_CRITICAL(&s_lock);
-                    flow_debug_slots[ready_slot].state = COFFEE_PUMP_FLOW_DEBUG_SLOT_FREE;
-                    if (rc == SQLITE_OK) s_pump_flow_debug_error[0] = '\0';
-                    else {
-                        if (s_pump_flow_debug_storage_errors != UINT32_MAX)
-                            ++s_pump_flow_debug_storage_errors;
-                        coffee_text_copy(s_pump_flow_debug_error, sizeof(s_pump_flow_debug_error),
-                                         "flow debug store failed");
+        const StorageCommand command = coffee_storage_next(&owner, &reply);
+        const bool mounted = command.mounted;
+        reply.work = 0;
+        switch (command.work) {
+        case StorageWork::Capture:
+            if (!mounted || !storage_optional_work_deferred())
+                reply.work = storage_task_capture_batch(mounted);
+            break;
+        case StorageWork::Shots:
+            reply.work = storage_task_shot_batch(storage, mounted);
+            break;
+        case StorageWork::Debug: {
+            coffee_pump_flow_debug_slot_t *flow_debug_slots =
+                __atomic_load_n(&s_pump_flow_debug_slots, __ATOMIC_ACQUIRE);
+            if (mounted && !storage_optional_work_deferred() &&
+                storage.db.ready &&
+                flow_debug_slots != nullptr) {
+                const int8_t ready_slot =
+                    flow_debug_storage_ready_slot(flow_debug_slots);
+                if (ready_slot >= 0) {
+                    storage_set_operation("flow-debug-store");
+                    const int rc = coffee_shot_store_flow_debug_write(
+                        &storage.db,
+                        &flow_debug_slots[static_cast<uint8_t>(ready_slot)]);
+                    if (rc != SQLITE_BUSY) {
+                        portENTER_CRITICAL(&s_lock);
+                        flow_debug_slots[ready_slot].state = COFFEE_PUMP_FLOW_DEBUG_SLOT_FREE;
+                        if (rc == SQLITE_OK) s_pump_flow_debug_error[0] = '\0';
+                        else {
+                            if (s_pump_flow_debug_storage_errors != UINT32_MAX)
+                                ++s_pump_flow_debug_storage_errors;
+                            coffee_text_copy(s_pump_flow_debug_error, sizeof(s_pump_flow_debug_error),
+                                             "flow debug store failed");
+                        }
+                        portEXIT_CRITICAL(&s_lock);
+                        reply.work = kStorageWorkDidOperation;
                     }
-                    portEXIT_CRITICAL(&s_lock);
-                    did_storage_operation = true;
                 }
             }
+            break;
         }
-        if ((!mounted || !storage_optional_work_deferred()) &&
-            storage_task_log_batch(mounted)) {
-            did_storage_operation = true;
-        }
-        if ((!mounted || !storage_optional_work_deferred()) &&
-            storage_task_resource_history_batch(mounted)) {
-            did_storage_operation = true;
-        }
-        if (s_ota_queue != nullptr &&
-            xQueueReceive(s_ota_queue, &s_storage_ota_command, 0) == pdTRUE) {
-            process_ota_command(s_storage_ota_command, mounted);
-            did_storage_operation = true;
-        }
-        uint64_t now = now_us();
-        if (mounted && !storage_optional_work_deferred() &&
-            now >= flush_deadline) {
-            storage_set_operation("log-flush");
-            flush_log();
-            flush_deadline = now + 1000000ULL;
-            did_storage_operation = true;
-        }
-        if (!mounted && now >= retry_at) {
+        case StorageWork::Log:
+            if ((!mounted || !storage_optional_work_deferred()) &&
+                storage_task_log_batch(mounted)) reply.work = kStorageWorkDidOperation;
+            break;
+        case StorageWork::History:
+            if ((!mounted || !storage_optional_work_deferred()) &&
+                storage_task_resource_history_batch(mounted)) reply.work = kStorageWorkDidOperation;
+            break;
+        case StorageWork::Ota:
+            if (s_ota_queue != nullptr &&
+                xQueueReceive(s_ota_queue, &s_storage_ota_command, 0) == pdTRUE) {
+                process_ota_command(s_storage_ota_command, mounted);
+                reply.work = kStorageWorkDidOperation;
+            }
+            reply.clock = now_us();
+            break;
+        case StorageWork::Flush:
+            if (!storage_optional_work_deferred()) {
+                storage_set_operation("log-flush");
+                flush_log();
+                reply.work = kStorageWorkDidOperation;
+            }
+            break;
+        case StorageWork::Mount:
             storage_set_operation("storage-mount");
-            mounted = initialize_storage(storage, false);
+            reply.mounted = initialize_storage(storage, false);
             storage_sample_stack();
-            storage_set_operation(mounted ? "idle" : "storage-degraded");
-            retry_at = now_us() + 5000000ULL;
-            did_storage_operation = true;
-        }
-        if (mounted && !storage.db.ready &&
-            now >= storage.retry_at_us) {
+            storage_set_operation(reply.mounted ? "idle" : "storage-degraded");
+            reply.clock = now_us();
+            break;
+        case StorageWork::Database:
             storage_set_operation("shot-database-open");
             initialize_shot_store(storage, false);
-            did_storage_operation = true;
+            break;
+        case StorageWork::Finish:
+            if (command.sample) {
+                storage_sample_stack();
+                storage_set_operation("idle");
+            }
+            if (command.sleep) vTaskDelay(pdMS_TO_TICKS(10));
+            break;
+        case StorageWork::Start:
+            return; // initialization is internal to the owner
         }
-        if (did_storage_operation) {
-            storage_sample_stack();
-            storage_set_operation("idle");
-        }
-        if (!had_record) {
-            vTaskDelay(pdMS_TO_TICKS(10));
+        if (command.work == StorageWork::Ota || command.work == StorageWork::Mount ||
+            command.work == StorageWork::Flush) {
+            reply.database_ready = storage.db.ready;
+            reply.database_retry = storage.retry_at_us;
         }
     }
 }
@@ -265,7 +284,5 @@ void storage_task(void *context) {
         mounted ? "ok" : "degraded",
         mounted ? nullptr : "storage initialization failed");
     storage_set_operation(mounted ? "idle" : "storage-degraded");
-    const uint64_t retry_at = now_us() + 5000000ULL;
-    const uint64_t flush_deadline = now_us() + 1000000ULL;
-    storage_task_loop(storage, mounted, retry_at, flush_deadline);
+    storage_task_loop(storage, mounted);
 }

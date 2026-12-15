@@ -106,7 +106,7 @@ class NativeOwnerSeamTests(unittest.TestCase):
         self.assertIn("coffee_capture_ring_pop(storage_records, record)",
                       storage_pop)
 
-        self.assertIn('xTaskCreate(telemetry_task, "coffee_telemetry"',
+        self.assertIn('xTaskCreate(coffee_telemetry_task, "coffee_telemetry"',
                       DATA_PLANE)
         self.assertIn('xTaskCreate(display_task, "coffee_display"',
                       DATA_PLANE)
@@ -390,10 +390,6 @@ class NativeOwnerSeamTests(unittest.TestCase):
         self.assertIn("cleaning_brew_rise_us", publisher)
         telemetry = function_body(DATA_PLANE, "void telemetry_task(void *context) {")
         self.assertIn("xQueueReceive(s_telemetry_queue, &input", telemetry)
-        self.assertIn("pdMS_TO_TICKS(100)", telemetry)
-        self.assertIn("qualification_deadline_us", telemetry)
-        self.assertIn("qualification_wait_ticks", telemetry)
-        self.assertIn("input_queue_drained", telemetry)
         self.assertIn("telemetry_cleaning_qualification_advance(&telemetry",
                       telemetry)
         self.assertIn("uxQueueMessagesWaiting(s_telemetry_queue) == 0",

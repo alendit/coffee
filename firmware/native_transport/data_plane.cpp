@@ -32,6 +32,7 @@
 #include "pump_strength_interface.hpp"
 #include "pump_strength_transport.hpp"
 #include "pump_port_idf.hpp"
+#include "data_plane_workers.hpp"
 
 #include <math.h>
 #include <inttypes.h>
@@ -795,9 +796,13 @@ extern "C" bool coffee_data_plane_start(void) {
     coffee_startup_diagnostics_checkpoint(
         "telemetry_task_create_enter", "main", "enter", nullptr);
     before = internal_heap_sample();
-    if (xTaskCreate(telemetry_task, "coffee_telemetry", 4096, startup.telemetry,
-                    tskIDLE_PRIORITY + 5, &s_telemetry_task) != pdPASS)
+    static TelemetryDriver telemetry_driver = {nullptr, telemetry_task, kCleaningChordWindowUs};
+    telemetry_driver.context = startup.telemetry;
+    if (xTaskCreate(coffee_telemetry_task, "coffee_telemetry", 4096, &telemetry_driver,
+                    tskIDLE_PRIORITY + 5, &s_telemetry_task) != pdPASS) {
+        telemetry_driver.context = nullptr;
         return task_failed("telemetry task", before);
+    }
     startup.telemetry = nullptr;
     s_brew_startup_scratch = startup.brew;
     startup.brew = nullptr;

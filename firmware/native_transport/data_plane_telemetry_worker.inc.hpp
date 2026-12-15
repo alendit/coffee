@@ -1,71 +1,57 @@
 void telemetry_task(void *context) {
-    coffee_startup_diagnostics_checkpoint(
-        "telemetry_task_enter", "telemetry", "enter", nullptr);
-    // Startup constructs this worker's state in PSRAM and transfers ownership here.
-    TelemetryState &telemetry = *static_cast<TelemetryState *>(context);
-    telemetry.temperature_c = NAN;
-    telemetry.sensor_c = NAN;
-    telemetry.machine_event_callback = machine_event_push_frame;
-    telemetry.shot_recorder.configure(recorder_emit_event, nullptr,
-                                     recorder_make_start, nullptr);
-    telemetry_sync_scale_readiness(&telemetry, now_us());
-    for (size_t i = 0; i < COFFEE_GRAPH_POINTS; ++i) {
-        telemetry.graph[i] = kNoGraphPoint;
-    }
-    coffee_startup_diagnostics_checkpoint(
-        "telemetry_worker_ready", "telemetry", "ok", nullptr);
-    for (;;) {
-        uint32_t loss_ack = shot_loss_ack_snapshot();
-        if (loss_ack != 0 && loss_ack != telemetry.shot_loss_ack_seen) {
-            telemetry.shot_recorder.acknowledge_loss(loss_ack);
-            telemetry.shot_loss_ack_seen = loss_ack;
+    auto &turn = *static_cast<TelemetryTurn *>(context);
+    auto &telemetry = *static_cast<TelemetryState *>(turn.context);
+    switch (turn.phase) {
+    case TelemetryPhase::Initialize:
+        coffee_startup_diagnostics_checkpoint(
+            "telemetry_task_enter", "telemetry", "enter", nullptr);
+        telemetry.temperature_c = NAN;
+        telemetry.sensor_c = NAN;
+        telemetry.machine_event_callback = machine_event_push_frame;
+        telemetry.shot_recorder.configure(recorder_emit_event, nullptr,
+                                         recorder_make_start, nullptr);
+        telemetry_sync_scale_readiness(&telemetry, now_us());
+        for (size_t i = 0; i < COFFEE_GRAPH_POINTS; ++i) {
+            telemetry.graph[i] = kNoGraphPoint;
         }
+        coffee_startup_diagnostics_checkpoint(
+            "telemetry_worker_ready", "telemetry", "ok", nullptr);
+        break;
+    case TelemetryPhase::Snapshot:
+        turn.ack = shot_loss_ack_snapshot();
+        turn.rise = telemetry.cleaning.active ? 0 : telemetry.cleaning.brew_rise_us;
+        turn.now = now_us();
+        break;
+    case TelemetryPhase::Receive: {
+        if (turn.ack) telemetry.shot_recorder.acknowledge_loss(turn.ack);
         TelemetryInput input = {};
-        const uint64_t wait_started_us = now_us();
-        TickType_t telemetry_wait_ticks = pdMS_TO_TICKS(100);
-        // Wake at cleaning qualification even if no newer phase/input arrives.
-        const uint64_t provisional_brew_rise_us =
-            telemetry.cleaning.brew_rise_us;
-        if (!telemetry.cleaning.active && provisional_brew_rise_us != 0 &&
-            provisional_brew_rise_us <=
-                UINT64_MAX - kCleaningChordWindowUs - 1ULL) {
-            const uint64_t qualification_deadline_us =
-                provisional_brew_rise_us + kCleaningChordWindowUs + 1ULL;
-            if (qualification_deadline_us <= wait_started_us) {
-                telemetry_wait_ticks = 0;
-            } else {
-                const uint64_t remaining_ms =
-                    (qualification_deadline_us - wait_started_us + 999ULL) /
-                    1000ULL;
-                TickType_t qualification_wait_ticks =
-                    pdMS_TO_TICKS((uint32_t)remaining_ms);
-                if (qualification_wait_ticks == 0)
-                    qualification_wait_ticks = 1;
-                if (qualification_wait_ticks < telemetry_wait_ticks)
-                    telemetry_wait_ticks = qualification_wait_ticks;
-            }
-        }
+        TickType_t wait = pdMS_TO_TICKS(turn.wait_ms);
+        if (turn.wait_ms && wait == 0) wait = 1;
         const bool received = s_telemetry_queue != nullptr &&
-            xQueueReceive(s_telemetry_queue, &input,
-                          telemetry_wait_ticks) == pdTRUE;
+            xQueueReceive(s_telemetry_queue, &input, wait) == pdTRUE;
         telemetry_sync_stop_input_run(&telemetry);
         telemetry_apply_capture_drops(&telemetry);
-        if (received) {
-            process_telemetry_input(&telemetry, input);
-        }
-        const bool input_queue_drained = s_telemetry_queue == nullptr ||
+        if (received) process_telemetry_input(&telemetry, input);
+        turn.drained = s_telemetry_queue == nullptr ||
             uxQueueMessagesWaiting(s_telemetry_queue) == 0;
-        telemetry_cleaning_qualification_advance(&telemetry, now_us(),
-            input_queue_drained);
+        break;
+    }
+    case TelemetryPhase::Qualify:
+        telemetry_cleaning_qualification_advance(&telemetry, now_us(), turn.drained);
+        break;
+    case TelemetryPhase::Reconcile:
         (void)telemetry_finish_pending_brew_terminal(&telemetry);
         telemetry_recover_brew_recording(&telemetry);
         telemetry_apply_scale_drops(&telemetry);
         telemetry_apply_pressure_drops(&telemetry);
         telemetry_advance_scale_watermark_if_drained(&telemetry);
         telemetry_apply_capture_drops(&telemetry);
+        break;
+    case TelemetryPhase::Publish:
         publish_telemetry(&telemetry, now_us());
         publish_shot_live_status(&telemetry);
         pump_strength_startup_gate_notify(&telemetry);
+        break;
     }
 }
 

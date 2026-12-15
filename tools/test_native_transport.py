@@ -477,6 +477,15 @@ class FakeNativeDriver:
 
 
 class NativeCoreTests(unittest.TestCase):
+    def test_worker_deadlines_retries_and_telemetry_order(self):
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / "workers"
+            subprocess.run(["c++", "-std=c++17", "-Wall", "-Wextra", "-Werror",
+                            "-I", str(CORE_DIR),
+                            str(ROOT / "tools/native_transport/test_workers.cpp"),
+                            *rust_link_args(), "-o", str(binary)], check=True)
+            subprocess.run([binary], check=True, timeout=10)
+
     def test_transport_revision_tracks_directional_uart_scheduling(self):
         native = read_native_source((CORE_DIR / "coffee_uart.c"))
         runtime = json.loads((ROOT / "firmware/runtime.json").read_text(
