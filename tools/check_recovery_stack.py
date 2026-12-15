@@ -6,6 +6,7 @@ depth including any nested calls or re-entry. Never count them as proven leaves.
 """
 from pathlib import Path
 import re
+import subprocess
 
 if __package__:
     from . import check_recovery_nvs as nvs
@@ -23,7 +24,7 @@ RESERVE = 2048  # retain the recovery diagnostic threshold
 DRIVER_ALLOWANCE = 3072
 SDK = set("""
 fclose fopen fread fgetc fsync fflush fwrite mkdir stat
-esp_vfs_fat_sdspi_mount esp_restart
+esp_vfs_fat_sdspi_mount
 """.split())
 
 
@@ -42,7 +43,14 @@ class RecoveryFrame(native.Frame):
     # USB Serial/JTAG port (4) or the result of ets_get_printf_channel.
     # These are the only callers allowed to rely on that channel. Reject
     # other entries, even if reached through a different ROM veneer.
-    USB_CALLS = {0x40048804: {0x40048c4b, 0x40048c69}, 0x40048bf4: {0x40048c56}}
+    # uart_tx_wait_idle also calls flush, guarded by port < 3 in ROM.
+    USB_CALLS = {0x40048804: {0x40048c4b, 0x40048c69},
+                 0x40048bf4: {0x40048c56, 0x40048c8b}}
+
+    def indexed(self, base):
+        if self.name == "esp_restart" and base == self.tables["handlers", 0]:
+            return base  # all five slots share the same target set
+        return None
 
     def check_arguments(self, targets, facts, pc):
         nvs.outputs(self.tables, targets, facts)
@@ -90,10 +98,10 @@ class RecoveryFrame(native.Frame):
                 or super().private_spill(slot, value))
 
     def fixed_branch(self, pc):
-        # Skip the OTG (3) and UART (0..2) paths in the two ROM helpers.
+        # OTG (3) is unreachable. Include both USB and UART in flush.
         if pc in (0x40048809, 0x40048bfa):
             return True
-        if pc in (0x40048815, 0x40048c04):
+        if pc == 0x40048815:
             return False
         return None
 
@@ -148,6 +156,40 @@ class Recovery(native.Platform):
         output = self.by_name["esp_rom_output_to_channels"][0]
         self.inputs[self.by_name["ets_vprintf"][0]] = {"a2": frozenset([output])}
 
+    def bind_restart(self):
+        # IDF registers a single timekeeping callback before app_main.
+        register = self.by_name["esp_register_shutdown_handler"][0]
+        sync = self.by_name["esp_sync_timekeeping_timers"][0]
+        handlers, length = self.by_name["shutdown_handlers"]
+        listing = subprocess.check_output([self.objdump, "-d", self.elf], text=True)
+        if (length != 20 or not re.search(rf"^{handlers:x} 00000014 b shutdown_handlers$",
+                                         self.listing, re.M)
+                or len(re.findall(rf"\b{register:x} <esp_register_shutdown_handler>", listing)) != 2):
+            raise ValueError("unverified shutdown registration")
+        instructions = native.ble._instructions
+        require = native.ble._require
+        require(instructions(self, "esp_timer_impl_init_system_time",
+                             {register: "register", sync: "sync"}),
+                "l32r a10,sync|call8 register", "timekeeping")
+        require(instructions(self, "esp_restart", {handlers: "list"}),
+                "l32r a8,list|addx4 a8,a7,a8|l32i a8,a8,0|beqz a8|callx8 a8|"
+                "addi a7,a7,-1|bgez a7", "recovery shutdown")
+        self.tables["handlers", 0] = frozenset([handlers])
+        self.tables[handlers, 0] = {sync}
+        self.noreturn.add(self.by_name["esp_restart_noos"][0])
+
+        # Even the ROM watchdog's bad-stage fallback must reach the IDF
+        # abort handler through the actual boot-time newlib syscall table.
+        table, length = self.by_name["s_stub_table"]
+        abort = self.by_name["abort"][0]
+        if length != 156 or self._word(self.elf, table + 20) != abort:
+            raise ValueError("unverified ROM abort syscall")
+        require(instructions(self, "esp_setup_newlib_syscalls",
+                             {0x3fceffd4: "slot", table: "table"}),
+                "l32r a8,slot|l32r a9,table|s32i a9,a8,0", "newlib syscall table")
+        self.tables[0x3fceffd4, 0] = {table}
+        self.tables[table, 20] = {abort}
+
     def bind_tables(self):
         def location(prefix):
             candidates = [(a, size) for a, (size, name) in self.symbols.items()
@@ -196,6 +238,7 @@ class Recovery(native.Platform):
         self.noreturn.update(location(name)[0] for name in
                              ("__wrap___cxa_allocate_exception", "__wrap___cxa_throw"))
         self.bind_log()
+        self.bind_restart()
         # SPI passes fields of an allocated bus object. Check every
         # alignment call before excluding the NULL logging path.
         self.tables["calloc", 0] = {location("heap_caps_calloc")[0]}

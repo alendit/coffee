@@ -328,6 +328,9 @@ class Frame:
     def return_value(self, targets):
         return None
 
+    def indexed(self, base):
+        return None
+
     def load(self, bases, offset):
         result = set()
         for base in bases:

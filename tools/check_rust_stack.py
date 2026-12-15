@@ -481,6 +481,7 @@ def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=
             if dest in ("a1", "a0"):
                 raise ValueError(f"unexpected SP or return register write at {pc:#x}")
             source = facts.get(args[1]) if len(args) > 1 else None
+            indexed_base = facts.get(args[2]) if op == "addx4" else None
             facts.pop(dest, None)
             if op == "l32r":
                 literal = re.search(r"\(([0-9a-f]+)(?: |\))", args[1])
@@ -498,6 +499,9 @@ def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=
                 facts[dest] = "nonnull"
             elif platform and op in ("addi", "addi.n") and args[1] == "a1":
                 facts[dest] = ("local", int(args[2], 0))
+            elif platform and op == "addx4":
+                if value := platform.indexed(indexed_base):
+                    facts[dest] = value
             elif op == "l8ui" and platform:
                 if value := platform.load_byte(source, int(args[2], 0)):
                     facts[dest] = value
