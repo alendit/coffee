@@ -5,6 +5,17 @@
 #include <stdio.h>
 #include <string.h>
 
+#ifndef __cplusplus
+#include "fat_path.h"
+static int fat_path(char *output, size_t capacity, int kind,
+                    const char *drive, const char *name) {
+    if (kind == 0) return snprintf(output, capacity, "%s%s", drive, name);
+    if (kind == 1) return snprintf(output, capacity, "/%s", name);
+    return snprintf(output, capacity, "%s/%s", drive, name);
+}
+#undef snprintf
+#endif
+
 /* The replacement is shared by C and C++ production owners. Check the output
  * contract, including snprintf's required-length result when truncated. */
 static void compare(const char *expected, const char *actual, size_t required,
@@ -23,6 +34,17 @@ int main(void) {
     const int64_t signed_values[] = {0, -1, INT32_MIN, INT64_MIN, INT64_MAX};
     char expected[128], actual[129];
     for (size_t capacity = 0; capacity <= 128; ++capacity) {
+#ifndef __cplusplus
+        const char *formats[] = {"%s%s", "/%s", "%s/%s"};
+        for (int kind = 0; kind < 3; ++kind) {
+            const char *name = "journal-0.bin";
+            int length = snprintf(expected, sizeof(expected), formats[kind],
+                                  kind == 1 ? name : "0:", name);
+            memset(actual, '#', sizeof(actual));
+            compare(expected, actual, length, capacity,
+                    fat_path(actual, capacity, kind, "0:", name));
+        }
+#endif
         memset(actual, '#', sizeof(actual));
         const char *source = "temperature learning storage error";
         size_t required = (size_t)snprintf(expected, sizeof(expected), "%s", source);

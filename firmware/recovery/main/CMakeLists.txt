@@ -17,6 +17,7 @@ idf_component_register(
 
 # Keep dispatch branches explicit for the linked stack verifier.
 target_compile_options(${COMPONENT_LIB} PRIVATE -fno-jump-tables -fno-tree-switch-conversion)
+include("${CMAKE_CURRENT_LIST_DIR}/../../native_transport/fat_path.cmake")
 
 # Route just the recovery logger to the pinned integer/string formatter
 # on the same ROM USB Serial/JTAG console. This avoids re-entering the

@@ -119,7 +119,7 @@ mkdir -p "$port/boards/COFFEE_CORES3" "$module"
 cp "$board"/{mpconfigboard.cmake,mpconfigboard.h,sdkconfig.board,_boot.py,manifest.py} \
     "$port/boards/COFFEE_CORES3/"
 cp "$project/firmware/partitions_coffee_ota.csv" "$port/"
-cp "$native"/*.[ch] "$native"/*.cpp "$native"/*.hpp "$native"/micropython.cmake \
+cp "$native"/*.[ch] "$native"/*.cpp "$native"/*.hpp "$native"/*.cmake \
     "$native"/nimble-att-*-diagnostic.patch "$module/"
 
 "$python_executable" "$project/tools/build_release_bundle.py" stage \
