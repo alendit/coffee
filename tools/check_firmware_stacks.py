@@ -99,10 +99,11 @@ def verify_rust_bounds(rust, *, recovery=False):
     cannot pass. This checks arithmetic, not completeness of disassembly.
     """
     if __package__:
-        from . import check_rust_stack as spec, check_telemetry_stack as task
+        from . import check_rust_stack as spec, check_telemetry_stack as task, check_platform_stack
     else:
         import check_rust_stack as spec
         import check_telemetry_stack as task
+        import check_platform_stack
     graph = rust["functions"]
     leaves = {hex(addr): item[2] for addr, item in spec.ROM_LEAVES.items()}
     if rust["rom_sha256"] != spec.ROM_SHA256 or rust["rom_leaf_bytes"] != leaves:
@@ -153,10 +154,10 @@ def verify_rust_bounds(rust, *, recovery=False):
     for path, values in paths.items():
         if not 0 < values["depth_bytes"] <= values["available_bytes"]:
             raise ValueError(f"invalid task budget for {path}")
+    check_platform_stack.verify(rust)
     limits = rust["required_external_subtree_limits_bytes"]
-    if (set(limits) != {"cold_boot_reservation_callback", "each_transmit_callback",
-                        "each_supervisor_callback", "each_gatt_callback",
-                        "i2c_master_transmit", "i2c_master_receive"} or min(limits.values()) <= 0):
+    if (set(limits) != {"cold_boot_reservation_callback", "each_supervisor_callback",
+                        "each_gatt_callback"} or min(limits.values()) <= 0):
         raise ValueError("missing external callback allowance")
     margin, path = min((v["available_bytes"] - v["depth_bytes"], k) for k, v in paths.items())
     print(f"{len(entries) - len(external)} closed Rust entries, {len(external)} with callbacks. "

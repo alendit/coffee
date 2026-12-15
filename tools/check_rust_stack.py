@@ -222,7 +222,7 @@ mul.s mull mulsh muluh neg ole.s olt.s or rfr sext sll slli src srl srai srli su
 trunc.s utrunc.s ufloat.s ule.s ult.s un.s wfr xor rsil rsr.prid moveqz neg.s saltu
 madd.s msub.s sra movltz oeq.s ueq.s abs.s nsau movnez movf movt
 addexp.s addexpm.s const.s divn.s maddn.s mksadj.s nexp01.s sqrt0.s
-div0.s mkdadj.s rsr.ps movgez abs quou remu
+div0.s mkdadj.s rsr.ps movgez abs quou remu subx2 subx4 subx8
 """.split())
 STORES = {"s8i", "s16i", "s32i", "s32i.n", "ssi"}
 BRANCHES = set("""
@@ -232,7 +232,8 @@ bne bnei bnez bnez.n bt bbci bbsi bnall bany ball bnone loopnez
 INSTRUCTION = re.compile(r"^\s*([0-9a-f]+):\s+([0-9a-f]{4,6})\s+(\S+)\s*(.*)$")
 
 
-def decode(disassembly, start, size, frame, *, disassemble_at=None, before=0):
+def decode(disassembly, start, size, frame, *, disassemble_at=None, before=0,
+           platform=None):
     code = {}
     pending = [start]
     while pending:
@@ -259,6 +260,8 @@ def decode(disassembly, start, size, frame, *, disassemble_at=None, before=0):
             code[pc] = (following, op, operands)
             pc = following
             if disassemble_at:
+                if platform and platform.terminal(op, operands, pc == start + size):
+                    break
                 if op in BRANCHES or op == "j":
                     pending.append(int(operands[-1].split()[0], 16))
                 if op in ("j", "retw", "retw.n") or pc in code:
@@ -313,11 +316,16 @@ def _private_slots(code, frame):
     return limit
 
 
-def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=0):
+def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=0,
+          platform=None):
     """Prove fixed SP and resolve every reachable call. Keep only must-facts."""
     code = decode(disassembly, start, size, frame, disassemble_at=disassemble_at,
-                  before=before)
+                  before=before, platform=platform)
     private = _private_slots(code, frame)
+    if platform:
+        platform.check(code)
+        if platform.dynamic_bytes:
+            private = 0
     loops = {}
     for pc, (begin, op, args) in code.items():
         if op in ("loop", "loopnez"):
@@ -364,6 +372,8 @@ def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=
             join(loops[pc], facts)
         dest = args[0]
         if op in ("retw.n", "retw"):
+            if platform:
+                platform.returns = True
             continue
         if op in BRANCHES or op == "j":
             join(int(args[-1].split()[0], 16), facts)
@@ -379,6 +389,10 @@ def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=
                 callbacks.add(target)
             else:
                 raise ValueError(f"unresolved call at {pc:#x}")
+            if platform and platform.terminal(op, args, following == start + size):
+                if not target or not target <= platform.noreturn:
+                    raise ValueError(f"unproven terminal call at {pc:#x}")
+                continue
             # CALL8 rotates eight registers. The caller retains a0 through a7.
             for index in range(8, 16):
                 facts.pop(f"a{index}", None)
@@ -393,7 +407,7 @@ def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=
                 literal = re.search(r"\(([0-9a-f]+)(?: |\))", args[1])
                 if literal:
                     facts[dest] = frozenset([int(literal[1], 16)])
-            elif op == "mov.n" and source is not None:
+            elif (op == "mov.n" or (op == "or" and args[1] == args[2])) and source is not None:
                 facts[dest] = source
             elif op in ("l32i", "l32i.n"):
                 offset = int(args[2], 0)
@@ -401,6 +415,9 @@ def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=
                     facts[dest] = facts[offset]
                 elif source == "io" and offset in (4, 8):
                     facts[dest] = "start" if offset == 4 else "read"
+                elif platform and isinstance(source, frozenset):
+                    if addresses := platform.load(source, offset):
+                        facts[dest] = addresses
         elif op in STORES:
             # Register spills use private ABI slots, separate from borrowed
             # buffers and the rotating window save area. A partial overwrite
@@ -410,6 +427,14 @@ def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=
                 facts.pop(slot, None)
                 if op in ("s32i", "s32i.n") and dest in facts and slot + 4 <= private:
                     facts[slot] = facts[dest]
+        elif platform and op == "ill" and platform.terminal(op, args, False):
+            continue
+        elif platform and op in ("s32c1i", "rsr.ccount"):
+            if dest in ("a1", "a0") or (op == "s32c1i" and args[1] == "a1"):
+                raise ValueError(f"invalid register or stack access at {pc:#x}")
+            facts.pop(dest, None)
+        elif platform and op in ("movsp", "ssa8b", "wsr.scompare1"):
+            pass  # Any MOVSP must have been separately proven by platform.check.
         elif op not in ("nop", "nop.n", "ssl", "ssr", "ssai", "ssa8l",
                         "loop", "memw", "rsync", "wsr.ps"):
             raise ValueError(f"unsupported instruction {op} at {pc:#x}")

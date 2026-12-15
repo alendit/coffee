@@ -1,0 +1,373 @@
+"""Follow synchronous ESP32-S3 driver calls in the actual linked image."""
+
+from collections import deque
+import hashlib
+import os
+from pathlib import Path
+import re
+import subprocess
+
+if __package__:
+    from . import check_rust_stack as xt
+    from .check_storage_startup_stack import _parse_symbols
+else:
+    import check_rust_stack as xt
+    from check_storage_startup_stack import _parse_symbols
+
+
+TX = ("lock_target_port", "unlock_target_port", "write_fifo_some",
+      "abort_tx_on_fault", "pause_one_tick", "finish_target_write")
+DRIVERS = {*TX, "i2c_master_transmit", "i2c_master_receive"}
+
+
+def verify(rust):
+    """Reconstruct driver peaks from the linked receipt and closed Rust roots."""
+    data = rust["platform"]
+    roots, graph = data["roots"], data["functions"]
+    known = dict(rust["rom_leaf_bytes"])
+    known.update({hex(body): frame for _, body, frame in xt.ROM_LEAVES.values()})
+    for addr, node in rust["functions"].items():
+        if (node["name"] in rust["entry_peaks_bytes"]
+                and node["name"] not in rust["retained_at_callback_bytes"]):
+            known[addr] = node["peak_bytes"]
+    if set(roots) != DRIVERS or set(graph).intersection(known):
+        raise ValueError("unexpected driver evidence")
+    for addr, node in sorted(graph.items(), key=lambda item: item[1]["peak_bytes"]):
+        frame = node["frame_bytes"]
+        extra = 32 if node["name"] == "s_i2c_start_end_command" else 0
+        if (type(frame) is not int or frame < 16 + extra or frame % 16
+                or node["dynamic_bytes"] != extra or any(c not in known for c in node["callees"])):
+            raise ValueError(f"unresolved platform frame at {addr}")
+        peak = frame + max((known[c] for c in node["callees"]), default=0)
+        if peak != node["peak_bytes"]:
+            raise ValueError(f"incorrect platform peak at {addr}")
+        known[addr] = peak
+    for name, root in roots.items():
+        addr = root["address"]
+        path = rust["selected_task_paths"].get("Platform " + name)
+        if (addr not in graph or graph[addr]["name"] != name or not path
+                or root["prefix_bytes"] <= 0
+                or path["depth_bytes"] != root["prefix_bytes"] + known[addr]):
+            raise ValueError(f"incorrect driver budget at {name}")
+    print(f"Verified {len(roots)} platform subtrees across {len(graph)} functions.")
+
+
+def _address_buffers(code):
+    """Bound the two IDF I2C address VLAs, including Xtensa alignment.
+
+    Follow every route into MOVSP with constant propagation. A second
+    visit to a stack adjustment, a computed buffer size, or an instruction
+    outside the small supported prologue language is a proof failure.
+    """
+    moves = {pc for pc, (_, op, _) in code.items() if op == "movsp"}
+    if len(moves) != 2:
+        raise ValueError("unexpected address allocations")
+    parents = {}
+    for pc, (end, op, args) in code.items():
+        if op in ("loop", "loopnez"):
+            raise ValueError("hardware loop across dynamic frame")
+        if op in xt.BRANCHES or op == "j":
+            parents.setdefault(int(args[-1].split()[0], 16), set()).add(pc)
+        if op not in ("j", "retw", "retw.n"):
+            parents.setdefault(end, set()).add(pc)
+    # Compute the backwards slice, then require a DAG. No back edge may
+    # repeat an allocation or introduce a new definition of its operands.
+    needed = set(moves)
+    todo = list(moves)
+    while todo:
+        for prev in parents.get(todo.pop(), ()):
+            if prev not in needed:
+                todo.append(prev)
+                needed.add(prev)
+    states = {}
+    high = 0
+    while needed:
+        ready = {p for p in needed if not parents.get(p, set()) & needed}
+        if not ready:
+            raise ValueError("cyclic dynamic frame")
+        for pc in ready:
+            _, op, args = code[pc]
+            if op == "entry" and pc == next(iter(code)):
+                states[pc] = [({}, 0)]
+                continue
+            states[pc] = []
+            for prev in parents[pc]:
+                for incoming, depth in states[prev]:
+                    known = incoming.copy()
+                    dst = args[0]
+                    if op in xt.WRITES:
+                        known.pop(dst, None)
+                        if op in ("movi", "movi.n"):
+                            known[dst] = int(args[1], 0)
+                        elif (op in ("addi", "addi.n", "slli", "srli")
+                              and isinstance(incoming.get(args[1]), int)):
+                            x, k = incoming[args[1]], int(args[2], 0)
+                            known[dst] = {"slli": lambda: x << k, "srli": lambda: x >> k}.get(
+                                op, lambda: x + k)() & 0xFFFFFFFF
+                        elif (op == "sub" and args[1] == "a1"
+                              and isinstance(incoming.get(args[2]), int)):
+                            known[dst] = ("sp", depth + incoming[args[2]])
+                    elif op == "movsp":
+                        offset = incoming.get(args[1])
+                        if args[0] != "a1" or offset != ("sp", depth + 16):
+                            raise ValueError(f"unbounded address allocation at {pc:#x}")
+                        depth += 16
+                        high = max(high, depth)
+                    elif op not in xt.STORES | xt.BRANCHES | {"j", "memw", "nop", "nop.n"}:
+                        raise ValueError(f"unexpected {op} before address allocation")
+                    states[pc].append((known, depth))
+        needed -= ready
+    if high != 32:
+        raise ValueError("missing I2C address allocation path")
+    return high
+
+
+class Frame:
+    def __init__(self, name, noreturn, tables):
+        self.tables = tables
+        self.name = name
+        self.noreturn = noreturn
+        self.dynamic_bytes = 0
+        self.returns = False
+
+    def load(self, bases, offset):
+        result = set()
+        for base in bases:
+            if (base, offset) not in self.tables:
+                return None
+            result.update(self.tables[base, offset])
+        return frozenset(result)
+
+    def terminal(self, op, args, at_end):
+        # A non-returning call still contributes its whole subtree. Check
+        # that every specified non-returning function actually has no RETW.
+        if op == "ill":
+            return self.name == "panic_abort"
+        if op == "call8":
+            return int(args[0].split()[0], 16) in self.noreturn
+        return op == "callx8" and at_end
+
+    def check(self, code):
+        if any(op == "movsp" for _, op, _ in code.values()):
+            if self.name != "s_i2c_start_end_command":
+                raise ValueError("unexpected dynamic stack adjustment")
+            self.dynamic_bytes = _address_buffers(code)
+
+
+class Platform:
+    """Derive closed native graphs. No unknown indirect edges or cut points."""
+
+    def __init__(self, objdump, elf, symbols, frames, rust):
+        self.objdump = Path(objdump)
+        self.elf = elf
+        self.frames = frames
+        self.rom = Path(os.environ["ESP_ROM_ELF_DIR"]) / "esp32s3_rev0_rom.elf"
+        if hashlib.sha256(self.rom.read_bytes()).hexdigest() != xt.ROM_SHA256:
+            raise ValueError("unrecognized ESP32-S3 ROM image")
+        nm = self.objdump.with_name("xtensa-esp32s3-elf-nm")
+        rom = _parse_symbols(subprocess.check_output([nm, "-SC", self.rom], text=True))
+        self.rom_symbols = {a: (s, n) for a, s, n in rom}
+        self.symbols = {a: (s, n) for a, s, n in symbols}
+        self.noreturn = {a for a, _, n in symbols if n in (
+            "prvCoffeeQueueNullItemFault", "abort", "esp_system_abort", "panic_abort")}
+        self.leaves = {a: item[2] for a, item in xt.ROM_LEAVES.items()}
+        for key, node in rust["functions"].items():
+            if node["name"] in rust["entry_peaks_bytes"] and (
+                    node["name"] not in rust["retained_at_callback_bytes"]):
+                self.leaves[int(key, 16)] = node["peak_bytes"]
+        self.tables = {}
+        self.by_name = {n: (a, s) for a, s, n in symbols}
+        self.leaves.update({body: size for _, body, size in xt.ROM_LEAVES.values()})
+        self._phy()
+        self._timer()
+        self.names = {}
+        self.sizes = {}
+        self.dynamic = {}
+        self.edges = {}
+        self.roots = {}
+        self.retained = rust["retained_at_callback_bytes"]
+
+    def _word(self, elf, address):
+        out = subprocess.check_output([
+            self.objdump, "-s", "--start-address=%#x" % address,
+            "--stop-address=%#x" % (address + 4), elf], text=True)
+        words = re.findall(rf"^\s*{address:x} ([0-9a-f]{{8}})\b", out, re.MULTILINE)
+        if len(words) != 1:
+            raise ValueError(f"unresolved table word {address:#x}")
+        return int.from_bytes(bytes.fromhex(words[0]), "little")
+
+    def _body(self, name):
+        start, size = self.by_name[name]
+        return [(m[3], m[4]) for line in self.read(self.elf, start, start + size).splitlines()
+                if (m := xt.INSTRUCTION.match(line))]
+
+    def _phy(self):
+        # The ROM dispatch table is patched by the pinned PHY library on
+        # initialization. Analyze both the reset and installed targets.
+        slot = 0x3FCEF3D4
+        table = self._word(self.rom, slot)
+        if table != 0x3FCEF3D8:
+            raise ValueError("unexpected PHY table")
+        self.tables[slot, 0] = {table}
+        for offset in range(0, 0x294, 4):
+            self.tables[table, offset] = set()
+        if "phy_get_romfunc_addr" in self.by_name:
+            init = self._body("phy_get_romfunc_addr")
+            g_phy = self.by_name["g_phyFuns"][0]
+            if (init[0] != ("entry", "a1, 32") or init[1][0] != "l32r"
+                    or "(40005c58 " not in init[1][1] or init[2] != ("callx8", "a8")
+                    or init[3][0] != "l32r" or f"({g_phy:x} " not in init[3][1]
+                    or init[4] != ("s32i.n", "a10, a8, 0")):
+                raise ValueError("unrecognized PHY setup")
+            self.tables[g_phy, 0] = {table}
+            i = 5
+            while i < len(init) - 1 and init[i + 1][0] in ("s32i", "s32i.n"):
+                op, value = init[i]
+                match = re.match(r"a8, .*\(([0-9a-f]+) ", value)
+                if op != "l32r" or not match or not init[i + 1][1].startswith("a8, a10, "):
+                    raise ValueError("unknown PHY patch")
+                offset = int(init[i + 1][1].split(", ")[2], 0)
+                self.tables[table, offset].add(int(match[1], 16))
+                i += 2
+            if (i != len(init) - 4 or [op for op, _ in init[i:]] !=
+                    ["l32r", "l32r", "callx8", "retw.n"]):
+                raise ValueError("unexpected PHY setup tail")
+        offsets = (0x154, 0x15c, 0x160, 0x164, 0x168, 0x16c, 0x188, 0x18c, 0x190)
+        for offset in offsets:
+            self.tables[table, offset].add(self._word(self.rom, table + offset))
+        # Never reason from a patch alone if the original table slot
+        # has not also been checked.
+        for key in list(self.tables):
+            if key[0] == table and key[1] not in offsets:
+                del self.tables[key]
+
+    def _timer(self):
+        if "esp_timer_impl_early_init" not in self.by_name:
+            return
+        hal = self.by_name["systimer_hal"][0]
+        ticks = self.by_name["systimer_ticks_to_us"][0]
+        init = self._body("esp_timer_impl_early_init")
+        setter = self._body("systimer_hal_set_tick_rate_ops")
+        sites = [i for i, (op, args) in enumerate(init)
+                 if op == "l32r" and f"({hal:x} " in args]
+        if len(sites) != 1 or sites[0] == 0:
+            raise ValueError("unknown timer setup")
+        i = sites[0] - 1
+        table = re.match(r"a8, .*\(([0-9a-f]+) ", init[i][1])
+        if (not table or self._word(self.elf, int(table[1], 16)) != ticks
+                or init[i][0] != "l32r" or not init[i + 1][1].startswith("a7, ")
+                or init[i + 2:i + 7] != [
+                    ("l32i.n", "a9, a8, 0"), ("l32i.n", "a8, a8, 4"),
+                    ("mov.n", "a10, a7"), ("s32i.n", "a9, a1, 0"), ("s32i.n", "a8, a1, 4")]
+                or init[i + 8:i + 11] != [("callx8", "a8"), ("mov.n", "a11, a1"),
+                                          ("mov.n", "a10, a7")]
+                or "<systimer_hal_init>" not in init[i + 7][1]
+                or "<systimer_hal_set_tick_rate_ops>" not in init[i + 11][1]
+                or init[i + 12] != ("callx8", "a8")
+                or setter[1:5] != [("l32i.n", "a9, a3, 0"), ("l32i.n", "a8, a3, 4"),
+                                   ("s32i.n", "a9, a2, 4"), ("s32i.n", "a8, a2, 8")]):
+            raise ValueError("unknown timer conversion table")
+        self.tables[hal, 4] = {ticks}
+
+    def read(self, elf, pc, end):
+        return subprocess.check_output([
+            self.objdump, "-d", "--start-address=%#x" % pc,
+            "--stop-address=%#x" % end, elf], text=True)
+
+    def rom_body(self, address):
+        if address in self.rom_symbols:
+            return address
+        jump = [(int(m[1], 16), m[3], m[4])
+                for line in self.read(self.rom, address, address + 6).splitlines()
+                if (m := xt.INSTRUCTION.match(line))]
+        if (len(jump) == 2 and jump[0][:2] == (address, "l32r")
+                and jump[1] == (address + 3, "jx", "a9")):
+            match = re.match(r"a9, .*\(([0-9a-f]+) ", jump[0][2])
+            if match:
+                return int(match[1], 16)
+        raise ValueError(f"unknown ROM veneer at {address:#x}")
+
+    def visit(self, address):
+        rom = 0x40000000 <= address < 0x40070000
+        pc = self.rom_body(address) if rom else address
+        elf = self.rom if rom else self.elf
+        table = self.rom_symbols if rom else self.symbols
+        if pc not in table:
+            raise ValueError(f"unknown call target {pc:#x}")
+        size, name = table[pc]
+        self.names[address] = name
+        # Decode an instruction only when reachable. Reuse linear disassembly
+        # wherever it agrees with a branch target, retry at padding gaps.
+        lines = {}
+        def block(start):
+            if start not in lines:
+                out = self.read(elf, start, pc + size)
+                for line in out.splitlines():
+                    if m := xt.INSTRUCTION.match(line):
+                        lines[int(m[1], 16)] = line
+            result = []
+            while start in lines:
+                line = lines[start]
+                result.append(line)
+                m = xt.INSTRUCTION.match(line)
+                if m[3] in ("retw", "retw.n", "j", "ill"):
+                    break
+                start += len(m[2]) // 2
+            return "\n".join(result)
+
+        body = block(pc)
+        entry = xt.INSTRUCTION.match(body.splitlines()[0]) if body else None
+        if not entry or entry[3] != "entry":
+            raise ValueError(f"missing entry for {name}")
+        frame = int(entry[4].split(",")[1], 0)
+        info = Frame(name, self.noreturn, self.tables)
+        try:
+            targets = xt.calls(body, pc, size, frame, name,
+                               disassemble_at=block, platform=info)
+        except ValueError as exc:
+            raise ValueError(f"{name}: {exc}") from exc
+        if name == xt.PRESSURE or name in xt.CALLBACKS:
+            raise ValueError(f"external callback from {name}")
+        if address in self.noreturn and info.returns:
+            raise ValueError(f"unexpected return from {name}")
+        if (not rom and not info.dynamic_bytes and self.frames.get(pc) != {frame}
+                and not (pc not in self.frames and name in {
+                    "ram_get_i2c_hostid", "ram_chip_i2c_readReg", "ram_chip_i2c_writeReg"})):
+            raise ValueError(f"missing or inconsistent unwind frame for {name}")
+        self.sizes[address] = frame + info.dynamic_bytes
+        if info.dynamic_bytes:
+            self.dynamic[address] = info.dynamic_bytes
+        self.edges[address] = targets
+
+    def bound(self, address):
+        pending = deque([address])
+        while pending:
+            pc = pending.popleft()
+            if pc not in self.leaves and pc not in self.edges:
+                self.visit(pc)
+                pending.extend(sorted(self.edges[pc]))
+        self.depths = xt.peaks(self.edges, self.sizes, self.leaves)
+        return self.depths[address]
+
+    def charge(self, name, address, prefix, available, paths):
+        peak = self.bound(address)
+        if self.names[address] != name:
+            raise ValueError(f"driver entry mismatch at {address:#x}")
+        path = f"Platform {name}"
+        depth = prefix + peak
+        print(f"{path}: {prefix} + {peak} = {depth} B of {available} B")
+        if depth > available:
+            raise ValueError(f"{path} exceeds task stack by {depth - available} B")
+        self.roots[name] = {"address": hex(address), "prefix_bytes": prefix}
+        paths[path] = {"depth_bytes": depth, "available_bytes": available}
+
+    def evidence(self):
+        return {
+            "roots": self.roots,
+            "functions": {hex(a): {
+                "name": self.names[a], "frame_bytes": size,
+                "dynamic_bytes": self.dynamic.get(a, 0),
+                "peak_bytes": self.depths[a],
+                "callees": [hex(t) for t in sorted(self.edges[a])],
+            } for a, size in self.sizes.items()},
+        }

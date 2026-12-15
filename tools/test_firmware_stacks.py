@@ -20,7 +20,8 @@ class FirmwareReceiptTests(unittest.TestCase):
         verify_receipt(elf, receipt)
         with tempfile.TemporaryDirectory() as output:
             path = Path(output) / "changed.json"
-            for change in ("image", "cycle", "peak", "callback", "overflow"):
+            for change in ("image", "cycle", "peak", "callback", "overflow",
+                           "driver", "prefix", "allocation"):
                 with self.subTest(change=change):
                     report = json.loads(receipt.read_text())
                     rust = report["rust"]
@@ -33,6 +34,14 @@ class FirmwareReceiptTests(unittest.TestCase):
                         node["peak_bytes"] += 16
                     elif change == "callback":
                         rust["retained_at_callback_bytes"].popitem()
+                    elif change == "driver":
+                        rust["platform"]["roots"].popitem()
+                    elif change == "prefix":
+                        rust["platform"]["roots"]["finish_target_write"]["prefix_bytes"] -= 16
+                    elif change == "allocation":
+                        driver = next(n for n in rust["platform"]["functions"].values()
+                                      if n["dynamic_bytes"])
+                        driver["dynamic_bytes"] = 0
                     else:
                         task = next(iter(rust["selected_task_paths"].values()))
                         task["depth_bytes"] = task["available_bytes"] + 16
@@ -185,6 +194,42 @@ class FirmwareStackTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, error):
                     edges = calls(assembly, address, size, 32, name)
                     peaks({address: edges}, {address: 32}, {})
+
+    def test_aligned_address_buffers_require_a_bound_on_both_branches(self):
+        from tools.check_rust_stack import calls
+        from tools.check_platform_stack import Frame
+        # A change in one branch can grow both buffers even though
+        # ENTRY and the complete nominal call graph remain identical.
+        for alternate in ("movi.n a5, 2", "movi.n a5, 17", "mov.n a5, a4"):
+            source = f"""
+                .text
+                .global main
+                .type main, @function
+                .align 4
+                main:
+                    entry a1, 96
+                    beqz a3, 1f
+                    movi.n a5, 1
+                    j 2f
+                1:  {alternate}
+                2:  addi.n a9, a5, 15
+                    srli a9, a9, 4
+                    slli a9, a9, 4
+                    sub a8, a1, a9
+                    movsp a1, a8
+                    sub a8, a1, a9
+                    movsp a1, a8
+                    retw.n
+                .size main, . - main
+            """
+            assembly, address, size, name = self.assemble(source)
+            info = Frame("s_i2c_start_end_command", set(), {})
+            if alternate.endswith(", 2"):
+                calls(assembly, address, size, 96, name, platform=info)
+                self.assertEqual(info.dynamic_bytes, 32)
+            else:
+                with self.assertRaisesRegex(ValueError, "unbounded address allocation"):
+                    calls(assembly, address, size, 96, name, platform=info)
 
     def test_shared_call_must_account_for_every_incoming_target(self):
         # Xtensa Rust shares one callx8 among the service request handlers.

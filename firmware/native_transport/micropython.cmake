@@ -407,6 +407,23 @@ endif()
 target_link_libraries(usermod_coffee_uart INTERFACE
     ${COFFEE_I2C_COMPONENT_LIB})
 
+# These transfer functions run on small real-time stacks. They return
+# errors to their owners, which already record faults. Do not enter the
+# replaceable vprintf hook on timeout, or ROM printf on the RTC warning
+# path in the PM lock. Keep error reporting elsewhere in IDF unchanged.
+function(coffee_driver_logging component source level)
+    idf_component_get_property(lib ${component} COMPONENT_LIB)
+    idf_component_get_property(dir ${component} COMPONENT_DIR)
+    if(NOT EXISTS "${dir}/${source}")
+        message(FATAL_ERROR "Missing pinned driver ${component}/${source}")
+    endif()
+    set_property(SOURCE "${dir}/${source}" TARGET_DIRECTORY ${lib}
+        APPEND PROPERTY COMPILE_DEFINITIONS "LOG_LOCAL_LEVEL=${level}")
+endfunction()
+coffee_driver_logging(esp_driver_i2c i2c_master.c 0)
+coffee_driver_logging(esp_driver_uart src/uart.c 0)
+coffee_driver_logging(esp_hw_support port/esp32s3/rtc_clk.c 1)
+
 # coffee_usb.c includes MicroPython's shared TinyUSB CDC interface. The usermod
 # sources are also compiled through M5Unified, so propagate the component's
 # public TinyUSB headers to both consumers.

@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 if __package__:
-    from . import check_rust_stack
+    from . import check_rust_stack, check_platform_stack
     from .check_storage_startup_stack import (
         _compiled_frame,
         _direct_edges,
@@ -31,6 +31,7 @@ if __package__:
     from .native_source import read_native_source, read_native_units
 else:
     import check_rust_stack
+    import check_platform_stack
     from check_storage_startup_stack import (
         _compiled_frame,
         _direct_edges,
@@ -97,7 +98,7 @@ def _main_phase_frame_failures(frames):
             if frames[name] > budget]
 
 
-def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, paths):
+def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, paths, platform):
     """Bound the UART paths through synchronous forwarding and diagnostic capture."""
     uart = read_native_source("coffee_uart.c")
 
@@ -196,23 +197,13 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     check("UART control initialization",
           path("native_supervisor", "coffee_control_core_init"), supervisor)
     check("UART forwarding before callbacks", tx, worker)
-    # Use the deepest Rust path for every callback, including those which
-    # actually run one frame higher. The rest of each C subtree must fit.
-    for callback in ("lock_target_port", "unlock_target_port", "write_fifo_some",
-                     "abort_tx_on_fault", "pause_one_tick", "finish_target_write"):
+    # Even though some callbacks run one frame higher, charge each
+    # complete native subtree at the deepest compiled forwarding prefix.
+    for callback in check_platform_stack.TX:
         address = symbol(callback)[0]
         if not all(f"({address:x} <{callback}>)" in assembly(fn) for fn in (control, target)):
             raise RuntimeError(f"missing UART callback {callback}")
-        check("UART through " + callback, tx + frame(callback), worker)
-    check("UART TX reauthorization", tx + max(
-        path("lock_target_port", authorize),
-        path("lock_target_port", "steam_water_prepare_event", steam)), worker)
-    capture = max(path("finish_target_write", record, "publish_capture", "coffee_capture_ring_push")
-                  for record in ("record_capture", "record_control_capture"))
-    check("UART forwarding through capture push", tx + capture, worker)
-    check("UART control frame capture", tx + path(
-        "finish_target_write", "record_control_capture", "coffee_capture_from_control"), worker)
-    print(f"Required external bound for each complete TX callback: <= {worker - tx} B")
+        platform.charge(callback, address, tx, worker, paths)
 
     lifecycle = max(path("native_supervisor", "coffee_lifecycle_start_with_snapshot"),
                     path("native_supervisor", "supervisor_cleanup", "coffee_lifecycle_stop"))
@@ -280,7 +271,7 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
         ("gesture_observe", "startup_prime_safe", "steam_pump_exit_suppressed")),
         _configured_task_stack_bytes(source) - reserve)
     return {"cold_boot_reservation_callback": boot_budget - max(claim, release),
-            "each_transmit_callback": worker - tx, "each_supervisor_callback": supervisor - lifecycle,
+            "each_supervisor_callback": supervisor - lifecycle,
             "each_gatt_callback": manager - gatt}
 
 
@@ -335,8 +326,8 @@ def _verify_callbacks(objdump, elf, table, expected):
         raise RuntimeError(f"unexpected {table[2]} dispatch table {words} vs {expected}")
 
 
-def _pressure_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, paths):
-    """Report the exact precondition at each of the two I2C driver boundaries."""
+def _pressure_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, paths, platform):
+    """Charge both acquisition calls through the IDF transfer and ROM paths."""
     sizes = re.findall(r"constexpr int kPumpStrengthTaskStackBytes = (\d+);", source)
     if len(sizes) != 1:
         raise RuntimeError("expected one pump task stack reservation")
@@ -385,21 +376,19 @@ def _pressure_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, pa
     paths["Pump pressure before external I/O"] = {"depth_bytes": internal, "available_bytes": budget}
     print(f"Pump pressure path before external I/O: {internal} B of {budget} B")
     caller = _disassemble(objdump, elf, wrapper)
-    limits = {}
     for operation, driver in (("start", "i2c_master_transmit"), ("read", "i2c_master_receive")):
         callback = symbol(f"pump_pressure_{operation}_conversion")
         if f"({callback[0]:x} <{callback[2]}>)" not in caller:
             raise RuntimeError(f"pressure callback address missing for {operation}")
         callee = symbol(driver)
         require(callback, callee)
-        # The state machine calls I/O directly. Its internal helpers do not
-        # stay on the stack while the synchronous callback runs.
-        remaining = budget - base - frame(sample) - frame(acquire) - frame(callback)
-        if remaining < frame(callee):
-            raise RuntimeError(f"insufficient stack to enter {driver}")
-        print(f"Required external bound for {driver} and all descendants: <= {remaining} B")
-        limits[driver] = remaining
-    return limits
+        # The retained depth follows every nested Rust helper to dispatch.
+        retained = platform.retained[sample[2]]
+        platform.visit(callback[0])
+        if platform.edges[callback[0]] != {callee[0]}:
+            raise RuntimeError(f"additional calls in {callback[2]}")
+        platform.charge(driver, callee[0], base + retained + frame(callback), budget, paths)
+
 
 
 def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
@@ -1712,11 +1701,12 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission, evidence_path=N
     _verify_callbacks(objdump, elf, table, [0, selected["telemetry_task"][0], None, None])
     depths = {name: depth + prefix for name, depth in depths.items()}
     paths = evidence["selected_task_paths"] = {}
+    platform = check_platform_stack.Platform(objdump, elf, symbols, frame_sets, evidence)
     limits = _transport_stack(objdump, elf, symbols, frame_sets, data_plane_source, rust,
-                              fixed_reserve + irq_admission, paths)
-    limits.update(_pressure_stack(objdump, elf, symbols, frame_sets,
-                                  read_data_plane_source("pump"), rust, fixed_reserve + irq_admission,
-                                  paths))
+                              fixed_reserve + irq_admission, paths, platform)
+    _pressure_stack(objdump, elf, symbols, frame_sets, read_data_plane_source("pump"),
+                    rust, fixed_reserve + irq_admission, paths, platform)
+    evidence["platform"] = platform.evidence()
     evidence["required_external_subtree_limits_bytes"] = limits
     brew_frames, brew_depths, brew_budget = _brew_owner_stack(
         objdump, elf, symbols, frame_sets, rust, fixed_reserve, irq_admission)
