@@ -88,6 +88,9 @@ pub extern "C" fn coffee_ota_release_scanner_finish(
         return false;
     }
     let id = out.write([0; DIGITS + 1]);
-    id[..DIGITS].copy_from_slice(&scanner.digits);
+    // A fixed-width copy avoids linking the generic length-mismatch panic.
+    for (dst, digit) in id.iter_mut().zip(scanner.digits.iter()) {
+        *dst = *digit;
+    }
     true
 }
