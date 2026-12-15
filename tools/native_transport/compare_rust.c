@@ -4,6 +4,7 @@
 #include "brew_output_stop_decision.h"
 #include "brew_pid.h"
 #include "control_core.h"
+#include "builtin_protocol.h"
 #include "pressure_sensor.h"
 #include "transport_core.h"
 
@@ -19,6 +20,15 @@ REFERENCE(coffee_brew_output_stop_calculate);
 REFERENCE(coffee_pressure_decode_conversion);
 REFERENCE(coffee_scale_decode_frame);
 REFERENCE(coffee_scale_parse_advertisement);
+REFERENCE(coffee_control_core_init);
+REFERENCE(coffee_control_open_with_role);
+REFERENCE(coffee_control_service_claim);
+REFERENCE(coffee_control_service_program_window);
+REFERENCE(coffee_control_service_cancel);
+REFERENCE(coffee_control_publish);
+REFERENCE(coffee_control_feed_byte);
+REFERENCE(coffee_control_authorize_event);
+REFERENCE(coffee_control_complete_event);
 REFERENCE(coffee_control_decode_plan);
 REFERENCE(coffee_control_decode_service_request);
 REFERENCE(coffee_control_request_ledger_reset);
@@ -236,7 +246,96 @@ static void control(void) {
     puts("PASS control packet bit flips, truncations and 100,000 request ledger transitions");
 }
 
+/* Each run starts a new session. One pass publishes a rule, the other
+ * drives an elapsed-time heater window and cancels it between bytes. */
+static void replay(bool service) {
+    coffee_control_core_t a, b;
+    upstream_coffee_control_core_init(&a);
+    coffee_control_core_init(&b);
+    const char *id = "captured";
+    assert(upstream_coffee_control_open_with_role(&a, id, "boot", "profile", 1,
+                                                1, 60000, service) == COFFEE_CONTROL_OK);
+    assert(coffee_control_open_with_role(&b, id, "boot", "profile", 1,
+                                       1, 60000, service) == COFFEE_CONTROL_OK);
+    coffee_control_plan_t plan = {0};
+    for (unsigned d = 0; d < 2; ++d) {
+        const coffee_builtin_frame_descriptor_t *src =
+            coffee_builtin_frame_descriptor((coffee_builtin_frame_id_t)d);
+        coffee_control_descriptor_t *dst = &plan.descriptors[d];
+        plan.enabled[d] = true;
+        dst->length = src->length;
+        dst->header = src->header;
+        dst->checksum_start = src->checksum_start;
+        dst->checksum_end = src->checksum_end;
+        dst->checksum_offset = src->checksum_offset;
+        dst->checksum_mask = src->checksum_mask;
+        dst->hold_us = src->hold_us;
+        memcpy(dst->editable_mask, src->editable_mask, src->length);
+    }
+    if (service) {
+        const bool enabled[] = {true, false};
+        const uint8_t masks[2][64] = {{0, 0, 8}};
+        assert(upstream_coffee_control_service_claim(&a, id, 11, enabled, plan.descriptors,
+                                                    masks, 2, 60000) == COFFEE_CONTROL_OK);
+        assert(coffee_control_service_claim(&b, id, 11, enabled, plan.descriptors,
+                                           masks, 2, 60000) == COFFEE_CONTROL_OK);
+        assert(upstream_coffee_control_service_program_window(&a, id, 11, 0, 3,
+            250000, 89000, 2, 8, 3) == COFFEE_CONTROL_OK);
+        assert(coffee_control_service_program_window(&b, id, 11, 0, 3,
+            250000, 89000, 2, 8, 3) == COFFEE_CONTROL_OK);
+    } else {
+        plan.rule_count[0] = 1;
+        coffee_control_rule_t *rule = &plan.rules[0][0];
+        rule->id = 12;
+        rule->max_applications = 37;
+        rule->action = COFFEE_CONTROL_ACTION_PATCH;
+        rule->edit_mask[2] = 8;
+        assert(upstream_coffee_control_publish(&a, id, &plan, 0, 2, NULL) == COFFEE_CONTROL_OK);
+        assert(coffee_control_publish(&b, id, &plan, 0, 2, NULL) == COFFEE_CONTROL_OK);
+    }
+
+    unsigned events = 0, bytes = 0;
+    for (;;) {
+        uint64_t now;
+        assert(fread(&now, sizeof now, 1, stdin) == 1);
+        if (!now) break;
+        int direction = getchar(), value = getchar();
+        assert(direction == 0 || direction == 1);
+        assert(value >= 0);
+        ++bytes;
+        if (service && bytes == 2049) {
+            /* The actual auto-stop caller passes an ID inside the owner. */
+            assert(upstream_coffee_control_service_cancel(&a, a.session.session_id,
+                                                        11, now) == COFFEE_CONTROL_OK);
+            assert(coffee_control_service_cancel(&b, b.session.session_id,
+                                               11, now) == COFFEE_CONTROL_OK);
+        }
+        bool left, right;
+        unsigned retries = 0;
+        do {
+            assert(++retries <= COFFEE_CONTROL_MAX_FRAME_BYTES + 2);
+            coffee_control_event_t x, y;
+            bool ready = upstream_coffee_control_feed_byte(&a, direction, value, now, &x, &left);
+            assert(ready == coffee_control_feed_byte(&b, direction, value, now, &y, &right));
+            assert(left == right && !memcmp(&x, &y, sizeof x));
+            if (!ready) continue;
+            ++events;
+            bool authorized = upstream_coffee_control_authorize_event(&a, &x, now + 42);
+            assert(authorized == coffee_control_authorize_event(&b, &y, now + 42));
+            assert(!memcmp(&x, &y, sizeof x));
+            x.tx_succeeded = y.tx_succeeded = authorized;
+            upstream_coffee_control_complete_event(&a, &x);
+            coffee_control_complete_event(&b, &y);
+        } while (!left);
+        assert(!memcmp(&a, &b, sizeof a));
+    }
+    assert(events && bytes > 2049);
+    printf("PASS %s replay, %u bytes and %u events\n", service ? "service" : "plan", bytes, events);
+}
+
 int main(void) {
+    replay(false);
+    replay(true);
     control();
     brew();
     pressure();

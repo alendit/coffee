@@ -151,7 +151,7 @@ than Python callbacks. Protocol framing and signal meaning live beside native
 execution; Python protocol helpers support inspection and experiments.
 The concrete boundaries are [coffee_uart.c](../firmware/native_transport/coffee_uart.c),
 [Rust transport](../firmware/rust/transport/mod.rs) and
-[control_core.c](../firmware/native_transport/control_core.c).
+[control/mod.rs](../firmware/rust/control/mod.rs).
 
 On cold boot the board starts once. The [native profile reader](../firmware/native_transport/machine_profile.c)
 temporarily mounts the configuration partition read-only and validates
@@ -574,7 +574,7 @@ than process containment.
 
 | Concern | Behavioral preservation evidence | Physical decomposition and direction |
 | --- | --- | --- |
-| Wire/control boundary | Production-linked capture, control and lease witnesses target the critical handoffs. Their existence is not device performance evidence. | `coffee_uart.c`, `transport/mod.rs` and `control_core.c` expose recoverable owners; policy must not introduce Python or SD waits into forwarding. |
+| Wire/control boundary | Production-linked capture, control and lease witnesses target the critical handoffs. Their existence is not device performance evidence. | `coffee_uart.c`, `transport/mod.rs` and `control/mod.rs` expose recoverable owners; policy must not introduce Python or SD waits into forwarding. |
 | Telemetry, storage and UI integration | Recorder, storage and UI witnesses exercise their handoffs. A host test compiles the pump decision directly. | `data_plane.cpp` owns task coordination and the lock. `brew_observations.hpp` owns the coherent observation operations. `brew_pump_decision.cpp` calculates from a detached snapshot. |
 | Workspace/domain separation | Host and runtime tests cover execution identities, bounded results and reconciliation. | Generic host adapters stay separate from domain facades. An area is a semantic boundary, not a promised module boundary. |
 | Source discovery | Registered references and slices support progressive inspection for admitted sources. | Python facades and extracted owners are published through the controller catalog. Browser source discovery includes the bounded authored `app-source/` units; the assembled app can still exceed the reader's whole-source cap. Full area-owned self-description remains a separate direction. |

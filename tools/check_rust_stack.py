@@ -22,6 +22,7 @@ ROM_LEAVES = {
     0x4000120C: ("memcmp", 0x40056EB0, 32),
     0x40002274: ("__divsf3", 0x40056124, 16),
     0x40002544: ("__udivdi3", 0x400568FC, 32),
+    0x40002574: ("__umoddi3", 0x40056B6C, 32),
 }
 PRESSURE = "coffee_pressure_acquisition_step"
 # Only these single-purpose C ABI thunks may dispatch an argument as code.
@@ -33,10 +34,26 @@ UART_CALLBACKS = {"coffee::transport::" + name for name in (
     "lifecycle::timed", "lifecycle::publish",
 )}
 ROOTS = {
-    "coffee_control_validate_plan", "coffee_control_validate_descriptor",
-    "coffee_control_validate_frame", "coffee_control_decode_service_request",
-    "coffee_control_decode_plan", "coffee_control_request_begin",
+    "coffee_control_apply_service_request", "coffee_control_authorize_event",
+    "coffee_control_close", "coffee_control_complete_event",
+    "coffee_control_core_init", "coffee_control_decode_plan",
+    "coffee_control_decode_service_request", "coffee_control_direction_enabled",
+    "coffee_control_feed_byte", "coffee_control_finish_injection",
+    "coffee_control_generation", "coffee_control_inject",
+    "coffee_control_open_with_role", "coffee_control_poll",
+    "coffee_control_preinfusion_update", "coffee_control_publish",
+    "coffee_control_renew", "coffee_control_request_begin",
     "coffee_control_request_find", "coffee_control_request_ledger_reset",
+    "coffee_control_service_cancel", "coffee_control_service_claim",
+    "coffee_control_service_cleaning_handoff", "coffee_control_service_direction",
+    "coffee_control_service_program", "coffee_control_service_program_window",
+    "coffee_control_service_release", "coffee_control_service_renew",
+    "coffee_control_startup_prime_claim", "coffee_control_startup_prime_current",
+    "coffee_control_startup_prime_generated_command_allowed", "coffee_control_startup_prime_observes_direction",
+    "coffee_control_startup_prime_preempt", "coffee_control_startup_prime_release",
+    "coffee_control_startup_prime_start", "coffee_control_steam_water_mode_update",
+    "coffee_control_take_injection", "coffee_control_validate_descriptor",
+    "coffee_control_validate_frame",
     "coffee_capture_record_jsonl", "coffee_capture_ring_pop", "coffee_capture_ring_push",
     "coffee_forward_chunk", "coffee_forward_serialized_chunk",
     "coffee_generated_admission_dequeued", "coffee_generated_admission_reserve",

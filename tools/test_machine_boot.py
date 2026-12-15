@@ -44,7 +44,7 @@ class MachineBootTests(unittest.TestCase):
             subprocess.run([
                 "cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", path, "-I", NATIVE,
                 ROOT / "tools/native_transport/test_machine_session.c",
-                NATIVE / "control_core.c", rust_library(),
+                rust_library(),
                 "-o", executable], check=True)
             subprocess.run([executable], check=True, timeout=5)
 

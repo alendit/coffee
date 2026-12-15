@@ -2059,8 +2059,6 @@ static void test_port_exit_critical(void) {
 }
 uint32_t s_brew_pump_command_generation = 1U;
 struct BrewPumpDecisionScratch;
-extern "C" void coffee_pressure_status_refresh(
-        coffee_pressure_status_t *, uint64_t) {}
 PumpAutoStopHandoff s_pump_auto_stop_handoff = {};
 uint64_t s_machine_powered_at_us = 0;
 #include "shot_recipes.hpp"
@@ -5844,7 +5842,6 @@ int main() {
             source_file = work / "test-shot-pipeline.cpp"
             sqlite_object = work / "sqlite3.o"
             temperature_object = work / "temperature_learning.o"
-            control_core_object = work / "control_core.o"
             timer_object = work / "bookoo_scale_timer.o"
             executable = work / "test-shot-pipeline"
             source_file.write_text(harness, encoding="utf-8")
@@ -5870,13 +5867,6 @@ int main() {
             ], cwd=ROOT, text=True, capture_output=True, timeout=120)
             self.assertEqual(temperature_built.returncode, 0,
                              temperature_built.stdout + temperature_built.stderr)
-            control_core_built = subprocess.run([
-                c_compiler, "-std=c99", "-Wall", "-Wextra", "-Werror",
-                "-I", str(NATIVE), "-c",
-                str(NATIVE / "control_core.c"), "-o", str(control_core_object),
-            ], cwd=ROOT, text=True, capture_output=True, timeout=120)
-            self.assertEqual(control_core_built.returncode, 0,
-                             control_core_built.stdout + control_core_built.stderr)
             timer_built = subprocess.run([
                 c_compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
                 "-I", str(NATIVE), "-c",
@@ -5895,7 +5885,7 @@ int main() {
                 str(NATIVE / "shot_json.cpp"),
                 str(NATIVE / "brew_pump_decision.cpp"),
                 str(NATIVE / "coffee_sqlite_vfs.cpp"), str(sqlite_object),
-                str(temperature_object), str(control_core_object), str(timer_object), rust_library(),
+                str(temperature_object), str(timer_object), rust_library(),
                 "-o", str(executable),
             ]
             built = subprocess.run(command, cwd=ROOT, text=True,

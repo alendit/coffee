@@ -1,5 +1,8 @@
 """Re-run deterministic differential witnesses against the unported upstream."""
+import gzip
+import json
 from pathlib import Path
+import struct
 import re
 import subprocess
 import tempfile
@@ -16,6 +19,21 @@ def upstream(name):
     return subprocess.check_output(
         ["git", "show", f"{UPSTREAM}:firmware/native_transport/{name}"],
         cwd=ROOT, text=True)
+
+
+def replay():
+    stream = bytearray()
+    start = None
+    with gzip.open(ROOT / "tools/fixtures/captures/brew-shot.jsonl.gz", "rt") as rows:
+        for line in rows:
+            row = json.loads(line)
+            if start is None:
+                start = row["elapsed_us"]
+            direction = {"lcc": 0, "gicar": 1}[row["source"]]
+            for byte in bytes.fromhex(row["hex"]):
+                stream.extend(struct.pack("<QBB", row["elapsed_us"] - start + 100, direction, byte))
+    stream.extend(bytes(8))
+    return stream
 
 
 def run():
@@ -40,7 +58,7 @@ def run():
         binary = work / "compare"
         subprocess.run(["cc", "-std=c11", *flags, ROOT / "tools/native_transport/compare_rust.c",
                         *objects, archive, "-lm", "-o", binary], check=True)
-        subprocess.run([binary], check=True)
+        subprocess.run([binary], check=True, input=replay() * 2)
 
 
 if __name__ == "__main__":

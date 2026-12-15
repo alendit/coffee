@@ -463,6 +463,9 @@ def _render_native(frames, signals):
 
 
 def _render_rust(frames):
+    # The control owner indexes these two built-ins by wire direction.
+    priority = {"lcc_command": 0, "gicar_reply": 1}
+    frames = sorted(frames, key=lambda row: priority.get(row[0], 2))
     lines = ["// Generated from protocol_schema.json. Run tools/generate_protocol_schema.py --write.",
              "use super::Descriptor;", "", "#[rustfmt::skip]",
              "pub const FRAMES: &[(Descriptor, &[u8])] = &["]

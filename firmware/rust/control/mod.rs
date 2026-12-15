@@ -1,4 +1,5 @@
-//! Control-wire admission. All decoders fill existing owner storage in place.
+//! Two-port control owner. Decode plans into caller storage, pin the selected
+//! bank per candidate, and authorize output again under the transport lock.
 mod layout;
 use layout::*;
 mod ledger;
@@ -162,7 +163,133 @@ pub unsafe extern "C" fn coffee_control_validate_frame(
         && desc.accepts(unsafe { core::slice::from_raw_parts(bytes, len) })
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_control_validate_plan(plan: Option<&Plan>) -> bool {
-    plan.is_some_and(Plan::valid)
+mod authority;
+mod frame;
+mod owners;
+mod prime;
+mod service;
+mod sessions;
+
+const LCC: usize = 0;
+const GICAR: usize = 1;
+const PATH: u8 = 0x30;
+const OK: u32 = 0;
+const INVALID: u32 = 1;
+const BUSY: u32 = 2;
+const SESSION: u32 = 3;
+const EXPIRED: u32 = 4;
+const GENERATION: u32 = 5;
+const CAPACITY: u32 = 6;
+const PROFILE: u32 = 7;
+const CONFLICT: u32 = 8;
+type Masks = [[u8; 64]; 2];
+type Output<'a, T> = Option<&'a mut MaybeUninit<T>>;
+
+fn deadline(now: u64, ms: u32) -> u64 {
+    now.wrapping_add(u64::from(ms) * 1000)
 }
+fn lease(ms: u32) -> bool {
+    (10..=60000).contains(&ms)
+}
+
+// Bounded C string view. The C caller supplies readable storage up to a
+// terminator or capacity. Never borrow or retain one beyond the entry point.
+unsafe fn name<'a>(p: *const u8, cap: usize) -> Option<&'a [u8]> {
+    if p.is_null() {
+        return None;
+    }
+    for n in 0..cap {
+        if unsafe { *p.add(n) } == 0 {
+            return Some(unsafe { core::slice::from_raw_parts(p, n) });
+        }
+    }
+    None
+}
+
+fn matches_id(stored: &[u8], id: &[u8]) -> bool {
+    stored.get(id.len()) == Some(&0) && stored.starts_with(id)
+}
+
+fn copy_id(out: &mut [u8], id: &[u8]) {
+    if let Some((head, tail)) = out.split_at_mut_checked(id.len()) {
+        let _ = copy_prefix(head, id);
+        if let Some(last) = tail.first_mut() {
+            *last = 0;
+        }
+    }
+}
+
+impl Core {
+    fn active(&self) -> usize {
+        (self.active_bank & 1) as usize
+    }
+    fn plan(&self) -> &Plan {
+        &self.banks[self.active()].plan
+    }
+    fn owner(&self, id: u32) -> Option<usize> {
+        self.owners
+            .iter()
+            .position(|o| o.active && o.owner_id == id)
+    }
+
+    fn direction_enabled(&self, d: usize) -> bool {
+        let Some(f) = self.framers.get(d) else {
+            return false;
+        };
+        f.candidate.pinned
+            || f.rescan.count != 0
+            || (d == LCC && self.startup_prime.held())
+            || self.service_descriptor_set[d]
+            || (self.steam_water.active && self.steam_water.descriptors[d].length != 0)
+            || (self.preinfusion.enabled[d]
+                && (d == LCC && self.preinfusion.active
+                    || d == GICAR && self.preinfusion.needs_stop()))
+            || (self.session.active && self.plan().enabled[d])
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn coffee_control_core_init(core: Output<Core>) {
+    if let Some(c) = core {
+        unsafe { c.as_mut_ptr().write_bytes(0, 1) };
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn coffee_control_direction_enabled(c: Option<&Core>, d: u32) -> bool {
+    c.is_some_and(|c| c.direction_enabled(d as usize))
+}
+
+impl Core {
+    unsafe fn matches(&self, id: *const u8) -> bool {
+        unsafe { name(id, 64) }.is_some_and(|id| matches_id(&self.session.session_id, id))
+    }
+}
+impl Event {
+    fn empty(out: &mut MaybeUninit<Event>) -> &mut Event {
+        // All event fields admit zero, including the C booleans.
+        unsafe {
+            out.as_mut_ptr().write_bytes(0, 1);
+            out.assume_init_mut()
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+#[repr(u8)]
+enum Port {
+    Lcc = 0,
+    Gicar = 1,
+}
+impl Port {
+    fn new(index: u32) -> Option<Self> {
+        match index {
+            0 => Some(Self::Lcc),
+            1 => Some(Self::Gicar),
+            _ => None,
+        }
+    }
+}
+const WATER_LEASE: u64 = 500_000;
+const BUTTON_OWNER: u32 = 0x42525702;
+mod schedule;

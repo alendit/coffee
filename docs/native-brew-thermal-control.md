@@ -242,7 +242,7 @@ routes an accepted stop to that owner. The existing storage worker owns
 persistence, recovery append and the bounded response fit. Status distinguishes
 the frozen active model from the stored fit promoted for a later request.
 
-Relevant baseline owners are brew_runtime.c, control_core.c, coffee_uart.c,
+Relevant baseline owners are brew_runtime.c, control/mod.rs, coffee_uart.c,
 data_plane.cpp, shot_output.py, shot_recorder.cpp, shot_store.cpp and the shared
 native snapshot/event headers. Existing browser settings and recording consumers
 must reflect the final model and lifecycle without adding a new user flow.

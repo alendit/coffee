@@ -422,6 +422,22 @@ typedef struct {
     coffee_control_observation_t records[COFFEE_CONTROL_POLL_MAX];
 } coffee_control_poll_t;
 
+// These are caller-owned, fixed-size allocations shared with Rust.
+#if defined(__cplusplus) || __STDC_VERSION__ >= 201112L
+#ifdef __cplusplus
+#define COFFEE_CONTROL_SIZE(t, n) static_assert(sizeof(t) == n, #t)
+#else
+#define COFFEE_CONTROL_SIZE(t, n) _Static_assert(sizeof(t) == n, #t)
+#endif
+COFFEE_CONTROL_SIZE(coffee_control_core_t, 33176);
+COFFEE_CONTROL_SIZE(coffee_control_plan_t, 5540);
+COFFEE_CONTROL_SIZE(coffee_control_service_request_t, 896);
+COFFEE_CONTROL_SIZE(coffee_control_request_ledger_t, 1096);
+COFFEE_CONTROL_SIZE(coffee_control_event_t, 432);
+COFFEE_CONTROL_SIZE(coffee_control_poll_t, 1544);
+#undef COFFEE_CONTROL_SIZE
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -511,7 +527,6 @@ bool coffee_control_validate_descriptor(
 bool coffee_control_validate_frame(
     const coffee_control_descriptor_t *descriptor,
     const uint8_t *frame, size_t length);
-bool coffee_control_validate_plan(const coffee_control_plan_t *plan);
 bool coffee_control_decode_plan(const uint8_t *bytes, size_t length,
                                 coffee_control_plan_t *plan);
 bool coffee_control_decode_service_request(

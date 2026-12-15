@@ -34,7 +34,7 @@ for an old shot can reach an owner already controlling the next one.
 `c0628e0c` checks the shot at that handoff. The regression exercises the
 two-shot ordering. This is a reason to compare the shot ID at output
 execution, independent of how often the pressure sensor publishes.
-[Control core](../firmware/native_transport/control_core.c) ·
+[Control core](../firmware/rust/control/mod.rs) ·
 [Two-shot witness](../tools/native_transport/test_control_core.c)
 
 ### The pump commit check can discard useful work

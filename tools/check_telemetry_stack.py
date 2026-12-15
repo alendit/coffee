@@ -325,7 +325,7 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
         implementation = "__ieee754_" + name
         selected[implementation] = select(implementation,
             lambda candidate, expected=implementation: candidate == expected)
-    for name in ("control_sync_owned_mask_locked", "steam_water_plan_conflict"):
+    for name in ("control_sync_owned_mask_locked",):
         matches = [symbol for symbol in symbols if symbol[2] == name]
         if len(matches) == 1:
             selected[name] = matches[0]
@@ -494,7 +494,6 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
         frames["pressure_drive"], frames["fminf"], frames["fmaxf"])
     phase_descendants = max(
         frames.get("control_sync_owned_mask_locked", 0),
-        frames.get("steam_water_plan_conflict", 0),
         frames["queue_send"], frames["queue_take"])
     paths = {
         "flow_observation_check": frames["task_main"] + frames["cycle"] +
@@ -517,8 +516,8 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
             frames["logf"] + frames["__ieee754_logf"], frames["fmaxf"]),
         "flow_learning_qr": learning_owner + max(learning_history,
             frames["hypotf"] + frames["__ieee754_hypotf"], frames["fmaxf"]),
-        "flow_phase_handoff": phase + frames["control_phase"] +
-            phase_descendants,
+        "flow_phase_handoff": phase + max(rust["coffee_control_preinfusion_update"],
+                                          phase_descendants),
         "flow_handoff_queue": notify + max(
             frames["task_notify"], frames["critical_exit"],
             frames["critical_entry"] + frames["critical_compare"]),
@@ -561,12 +560,12 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
             frames["stop_input"], frames["stop_scale"]),
         "output_stop_admission": stop_executor + sync + frames["stop_admit"],
         "output_stop_program": stop_command + stop_helpers + sync + frames["stop_path_off"] +
-            frames["stop_program"] + frames["control_program"],
+            frames["stop_program"] + rust["coffee_control_service_program"],
         "output_stop_release": stop_command + frames["stop_release"] +
             stop_helpers + sync + max(frames["stop_lifecycle"],
-                frames["stop_path_off"] + frames["stop_program"] + frames["control_program"],
-                frames["stop_path_release"] + frames["control_release"],
-                frames["stop_heater_release"] + frames["control_release"]),
+                frames["stop_path_off"] + frames["stop_program"] + rust["coffee_control_service_program"],
+                frames["stop_path_release"] + rust["coffee_control_service_release"],
+                frames["stop_heater_release"] + rust["coffee_control_service_release"]),
     })
     return frames, paths, budget
 

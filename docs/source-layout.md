@@ -25,7 +25,7 @@ and accepts a snapshot and scratch storage from its caller.
 | UART forwarding, native control operations and MicroPython bindings | `coffee_uart.c`, `coffee_uart_control_native.inc.h`, `coffee_uart_control_binding.inc.h` |
 | BLE connection, GATT, scale events and bindings | `coffee_ble.c`, `coffee_ble_*.inc.h` |
 | SQLite schema, transactions, admission and queries | `shot_store.cpp`, `shot_store_*.inc.hpp` |
-| Control admission, plans and frame processing | [Rust decoders and request ledger](../firmware/rust/control/mod.rs), `control_core.c`, `control_core_*.inc.h` |
+| Control admission, plans and frame processing | [Rust control core](../firmware/rust/control/mod.rs), `control_core.h` |
 | Recurring native brew cycle and thermal calculation | `brew_runtime.c`, `brew_runtime_*.inc.h` |
 | Shot lifecycle, scale/pressure routing and trace emission | `shot_recorder.cpp`, `shot_recorder_*.inc.hpp` |
 

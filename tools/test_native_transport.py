@@ -1619,7 +1619,6 @@ struct {
 #define pdTRUE 1
 #define portMAX_DELAY 0
 static bool control_lock_held = false;
-static unsigned injection_calls = 0;
 static int xSemaphoreTake(void *lock, int timeout) {
     (void)timeout;
     assert(lock == coffee_uart.control_lock && !control_lock_held);
@@ -1631,20 +1630,19 @@ static void xSemaphoreGive(void *lock) {
     control_lock_held = false;
 }
 static int64_t esp_timer_get_time(void) { return 9000; }
-coffee_control_result_t coffee_control_inject(
-    coffee_control_core_t *, const char *, coffee_direction_t,
-    const uint8_t *, size_t, uint32_t, uint64_t, uint32_t) {
-    ++injection_calls;
-    return COFFEE_CONTROL_OK;
-}
-uint32_t coffee_control_generation(const coffee_control_core_t *) { return 42; }
+
 
 ''' + session_match + encode + fingerprint + receipt_begin + receipt_find + injection_receipt + inject + receipt + r'''
 int main() {
     coffee_control_core_t core = {};
     coffee_uart.control_lock = &core;
     coffee_uart.control_core = &core;
-    std::strcpy(core.session.session_id, "native-session");
+    assert(coffee_control_open(&core,"native-session","runtime","profile",1,100,1000)==COFFEE_CONTROL_OK);
+    coffee_control_plan_t plan = {};
+    plan.enabled[0] = true;
+    plan.descriptors[0] = {3, 0x10, 0, 1, 2, 0xff, 5000, {}};
+    uint32_t generation = 0;
+    assert(coffee_control_publish(&core, "native-session", &plan, 0, 1000, &generation) == COFFEE_CONTROL_OK);
     assert(coffee_control_request_ledger_reset(&coffee_uart.control_ledger,
                                                 "native-session"));
     const uint8_t frame[] = {0x10, 0x20, 0x30};
@@ -1653,23 +1651,27 @@ int main() {
     assert(coffee_uart_control_inject_native("native-session",
         COFFEE_DIR_LCC_TO_GICAR, frame, sizeof(frame), 7, 250, &snapshot) ==
         COFFEE_UART_CONTROL_NATIVE_OK);
-    assert(snapshot.state == 3 && !snapshot.duplicate && snapshot.generation == 42);
-    assert(injection_calls == 1 && !control_lock_held);
+    assert(snapshot.state == 3 && !snapshot.duplicate && snapshot.generation == generation);
+    assert(!control_lock_held);
+    coffee_control_event_t event = {};
+    assert(coffee_control_take_injection(&core, COFFEE_DIR_LCC_TO_GICAR, 1, 9001, &event));
+    assert(event.request_id == 7 && event.output_length == sizeof(frame));
+    assert(!std::memcmp(event.output, frame, sizeof(frame)));
 
     assert(coffee_uart_control_inject_native("native-session",
         COFFEE_DIR_LCC_TO_GICAR, frame, sizeof(frame), 7, 250, &snapshot) ==
         COFFEE_UART_CONTROL_NATIVE_OK);
-    assert(snapshot.state == 3 && snapshot.duplicate && injection_calls == 1);
+    assert(snapshot.state == 3 && snapshot.duplicate && !core.injections[0].pending);
 
     const uint8_t changed[] = {0x10, 0x20, 0x31};
     assert(coffee_uart_control_inject_native("native-session",
         COFFEE_DIR_LCC_TO_GICAR, changed, sizeof(changed), 7, 250, &snapshot) ==
         COFFEE_UART_CONTROL_NATIVE_REQUEST);
-    assert(injection_calls == 1 && !control_lock_held);
+    assert(!core.injections[0].pending && !control_lock_held);
     assert(coffee_uart_control_inject_native("native-session",
         COFFEE_DIR_LCC_TO_GICAR, frame, sizeof(frame), 6, 250, &snapshot) ==
         COFFEE_UART_CONTROL_NATIVE_REQUEST);
-    assert(injection_calls == 1 && !control_lock_held);
+    assert(!core.injections[0].pending && !control_lock_held);
 
     assert(coffee_uart_control_receipt_native("native-session", 7, &snapshot) ==
         COFFEE_UART_CONTROL_NATIVE_OK);
@@ -6927,9 +6929,7 @@ int main() {
 
     def test_steam_water_production_uart_routes_frames_without_a_temperature_owner(self):
         compiler = shutil.which("c++") or shutil.which("clang++")
-        c_compiler = shutil.which("cc")
         self.assertIsNotNone(compiler)
-        self.assertIsNotNone(c_compiler)
         uart = read_native_source((CORE_DIR / "coffee_uart.c"))
         data = read_native_source("data_plane.cpp")
         adapter_start = uart.index("static bool steam_mode_interception_required(void) {")
@@ -6947,14 +6947,9 @@ int main() {
         with tempfile.TemporaryDirectory(prefix="coffee-steam-forwarding-") as directory:
             path = Path(directory) / "steam_forwarding.cpp"
             binary = Path(directory) / "steam_forwarding"
-            core_object = Path(directory) / "control_core.o"
             path.write_text(witness, encoding="utf-8")
-            built = subprocess.run([c_compiler, "-std=c99", "-Wall", "-Wextra",
-                "-Werror", "-I", str(CORE_DIR), "-c", str(CORE_DIR / "control_core.c"),
-                "-o", str(core_object)], text=True, capture_output=True)
-            self.assertEqual(built.returncode, 0, built.stderr)
             built = subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra",
-                "-Werror", "-Wno-missing-field-initializers", "-I", str(CORE_DIR), str(path), str(core_object), rust_library(),
+                "-Werror", "-Wno-missing-field-initializers", "-I", str(CORE_DIR), str(path), rust_library(),
                 "-o", str(binary)], text=True, capture_output=True)
             self.assertEqual(built.returncode, 0, built.stderr)
             completed = subprocess.run([str(binary)], text=True, capture_output=True)
@@ -8884,7 +8879,7 @@ int main() {
             control_command = [compiler, "-std=c99", "-Wall", "-Wextra", "-Werror",
                                "-I", str(CORE_DIR),
                                str(ROOT / "tools/native_transport/test_control_core.c"),
-                               str(CORE_DIR / "control_core.c"), rust_library(), "-o", str(control_binary)]
+                               rust_library(), "-o", str(control_binary)]
             control_built = subprocess.run(control_command, text=True,
                                            capture_output=True, check=False)
             self.assertEqual(control_built.returncode, 0, control_built.stderr)
