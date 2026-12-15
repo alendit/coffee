@@ -49,7 +49,8 @@ class FirmwareReceiptTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as output:
             path = Path(output) / "changed.json"
             for change in ("image", "cycle", "peak", "callback", "overflow",
-                           "driver", "prefix", "allocation", "import", "task_budget"):
+                           "driver", "prefix", "allocation", "import", "task_budget",
+                           "telemetry", "detached_recorder"):
                 with self.subTest(change=change):
                     report = json.loads(receipt.read_text())
                     rust = report["rust"]
@@ -68,6 +69,15 @@ class FirmwareReceiptTests(unittest.TestCase):
                         caller["platform_callees"].popitem()
                     elif change == "task_budget":
                         rust["selected_task_paths"]["Platform coffee_brew_task"]["available_bytes"] += 16
+                    elif change == "telemetry":
+                        rust["platform"]["roots"]["coffee_telemetry_task"]["prefix_bytes"] = 16
+                    elif change == "detached_recorder":
+                        graph = rust["platform"]["functions"]
+                        recorder = next(a for a, n in graph.items()
+                                        if n["name"] == "coffee_recorder_step")
+                        for caller in graph.values():
+                            if recorder in caller["callees"]:
+                                caller["callees"].remove(recorder)
                     elif change == "driver":
                         rust["platform"]["roots"].popitem()
                     elif change == "prefix":
@@ -264,6 +274,36 @@ class FirmwareStackTests(unittest.TestCase):
             else:
                 with self.assertRaisesRegex(ValueError, "unbounded address allocation"):
                     calls(assembly, address, size, 96, name, platform=info)
+
+    def test_only_a_proven_nonnull_pointer_excludes_the_error_logger(self):
+        from tools.check_rust_stack import calls
+        from tools.check_platform_stack import Frame
+        # IDF checks the output argument of esp_cache_get_alignment.
+        # The logger on the null arm has an unconstrained function pointer.
+        for alternate in ("mov.n a3, a1", "mov.n a3, a4"):
+            source = f"""
+                .text
+                .global main
+                .type main, @function
+                .align 4
+                main:
+                    entry a1, 48
+                    beqz a2, 1f
+                    mov.n a3, a1
+                    j 2f
+                1:  {alternate}
+                2:  bnez a3, 3f
+                    callx8 a8
+                3:  retw.n
+                .size main, . - main
+            """
+            assembly, address, size, name = self.assemble(source)
+            info = Frame(name, set(), {})
+            if alternate.endswith("a1"):
+                self.assertEqual(calls(assembly, address, size, 48, name, platform=info), set())
+            else:
+                with self.assertRaisesRegex(ValueError, "unresolved call"):
+                    calls(assembly, address, size, 48, name, platform=info)
 
     def test_shared_call_must_account_for_every_incoming_target(self):
         # Xtensa Rust shares one callx8 among the service request handlers.

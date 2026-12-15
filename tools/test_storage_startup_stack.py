@@ -61,11 +61,6 @@ from tools.check_storage_startup_stack import (
 )
 from tools.data_plane_source import read_data_plane_source, read_data_plane_units
 from tools.native_source import read_native_source, read_native_units
-from tools.check_telemetry_stack import (
-    PUMP_STRENGTH_STATE,
-    SHOT_RECORDER,
-    _source_failures as _telemetry_source_failures,
-)
 
 
 class StorageStartupStackSymbolTests(unittest.TestCase):
@@ -75,13 +70,6 @@ class StorageStartupStackSymbolTests(unittest.TestCase):
 
         self.assertEqual(_check_source_invariants(source, shot_store_source),
                          (8192, 2048))
-
-    def test_telemetry_preflight_reads_moved_owner_units(self):
-        source = read_data_plane_source("storage", "telemetry", "brew")
-        failures = _telemetry_source_failures(
-            source, read_native_source(SHOT_RECORDER),
-            PUMP_STRENGTH_STATE.read_text(encoding="utf-8"))
-        self.assertEqual(failures, [])
 
 
 class StorageStartupStackSwitchEdgeTests(unittest.TestCase):

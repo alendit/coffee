@@ -76,6 +76,26 @@ def verify(rust):
         if (addr not in graph or graph[addr]["name"] != name or not path
                 or path["depth_bytes"] != prefix + known[addr]):
             raise ValueError(f"incorrect driver budget at {name}")
+    # A missing edge on a non-maximal branch can leave all peaks intact.
+    # Reject orphaned nodes and require the complete recorder transaction
+    # on the telemetry stack, including its queue and late-sample paths.
+    def reachable(starts):
+        reached = set()
+        pending = list(starts)
+        while pending:
+            pc = pending.pop()
+            if pc in graph and pc not in reached:
+                reached.add(pc)
+                pending.extend(graph[pc]["callees"])
+        return reached
+
+    if reachable(r["address"] for r in roots.values()) != graph.keys():
+        raise ValueError("unreachable platform function")
+    telemetry = reachable([roots["coffee_telemetry_task"]["address"]])
+    required = {"coffee_recorder_step", "recorder_make_start", "recorder_emit_event",
+                "xQueueGenericSend", "xQueueReceive"}
+    if missing := required - {graph[pc]["name"] for pc in telemetry}:
+        raise ValueError(f"missing telemetry edges to {sorted(missing)}")
     print(f"Verified {len(roots)} platform subtrees across {len(graph)} functions.")
 
 
@@ -242,6 +262,24 @@ class Platform:
     def bind_tables(self):
         self._phy()
         self._timer()
+        # The only reachable heap caller passes the address of its local
+        # word. Verify a11 at every call before excluding the NULL error log.
+        if target := self.by_name.get("esp_cache_get_alignment"):
+            self.inputs[target[0]] = {"a3": "stack"}
+        # The pinned IDF heap_caps.c keeps a private zero-initialized hook.
+        # Its sole writer must have been discarded by the linker. Require
+        # the actual BSS symbol too. A retained setter reopens the indirect
+        # edge and the ordinary unresolved-call check must fail.
+        listing = subprocess.check_output(
+            [self.objdump.with_name("xtensa-esp32s3-elf-nm"), "-SC", self.elf], text=True)
+        hook = re.findall(r"^([0-9a-f]+) 00000004 b alloc_failed_callback$", listing, re.M)
+        if len(hook) == 1 and "heap_caps_register_failed_alloc_callback" not in listing:
+            self.tables[int(hook[0], 16), 0] = {0}
+        # portasm.S omits size and CFI. Require the exact extent, ENTRY,
+        # and a closed non-allocating leaf before accepting this exception.
+        switch = re.findall(r"^([0-9a-f]+) T _frxt_setup_switch$", listing, re.M)
+        if len(switch) == 1:
+            self.symbols[int(switch[0], 16)] = (21, "_frxt_setup_switch")
 
     def _phy(self):
         # The ROM dispatch table is patched by the pinned PHY library on
@@ -392,9 +430,14 @@ class Platform:
             raise ValueError(f"external callback from {name}")
         if address in self.noreturn and info.returns:
             raise ValueError(f"unexpected return from {name}")
+        if name == "_frxt_setup_switch" and (frame != 16 or targets or not info.returns
+                or not any(m and m[3] == "retw.n" and int(m[1], 16) == pc + 19
+                           for m in map(xt.INSTRUCTION.match, body.splitlines()))):
+            raise ValueError("unexpected context switch leaf")
         if (not rom and not info.dynamic_bytes and self.frames.get(pc) != {frame}
                 and not (pc not in self.frames and name in {
-                    "ram_get_i2c_hostid", "ram_chip_i2c_readReg", "ram_chip_i2c_writeReg"})):
+                    "_frxt_setup_switch", "ram_get_i2c_hostid",
+                    "ram_chip_i2c_readReg", "ram_chip_i2c_writeReg"})):
             raise ValueError(f"missing or inconsistent unwind frame for {name}")
         self.sizes[address] = frame + info.dynamic_bytes
         if info.dynamic_bytes:

@@ -31,6 +31,7 @@ ROM_LEAVES = {
     0x400022C8: ("__fixdfdi", 0x40054D08, 16),
     0x400022D4: ("__fixdfsi", 0x40054CBC, 16),
     0x40002304: ("__fixunssfdi", 0x40054728, 16),
+    0x4000231C: ("__floatdidf", 0x400562A4, 16),
     0x40002334: ("__floatsidf", 0x40056260, 16),
     0x40002358: ("__floatundisf", 0x400561CC, 16),
     0x40002364: ("__floatunsidf", 0x40056254, 16),
@@ -57,7 +58,7 @@ PRESSURE = "coffee_pressure_acquisition_step"
 MAX_INTERNAL_BYTES = 880
 # In addition to the internal cap, check these workers a second time
 # from their entry point with every native import expanded.
-TASK_STACK = {"coffee_brew_task": 4096}
+TASK_STACK = {"coffee_brew_task": 4096, "coffee_telemetry_task": 4096}
 DIRECT_IMPORTS = {
     "telemetry_service", "recorder_emit_event", "recorder_make_start",
     "coffee_ble_output_stop_snapshot",
@@ -428,8 +429,17 @@ def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=
                 platform.returns = True
             continue
         if op in BRANCHES or op == "j":
-            join(int(args[-1].split()[0], 16), facts)
-            if op == "j":
+            # Only prune a successor for facts proved at every predecessor.
+            # Re-visiting a join with weaker facts explores both successors.
+            nonnull = None
+            if platform and op in ("beqz", "beqz.n", "bnez", "bnez.n"):
+                if facts.get(dest) == "stack":
+                    nonnull = True
+                elif facts.get(dest) == frozenset({0}):
+                    nonnull = False
+            if nonnull is None or op.startswith("bnez") == nonnull:
+                join(int(args[-1].split()[0], 16), facts)
+            if op == "j" or nonnull is not None and op.startswith("bnez") == nonnull:
                 continue
         elif op in ("call8", "callx8"):
             target = frozenset([int(dest.split()[0], 16)]) if op == "call8" else facts.get(dest)
@@ -461,8 +471,11 @@ def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=
                 literal = re.search(r"\(([0-9a-f]+)(?: |\))", args[1])
                 if literal:
                     facts[dest] = frozenset([int(literal[1], 16)])
-            elif (op == "mov.n" or (op == "or" and args[1] == args[2])) and source is not None:
-                facts[dest] = source
+            elif op == "mov.n" or (op == "or" and args[1] == args[2]):
+                if platform and args[1] == "a1":
+                    facts[dest] = "stack"
+                elif source is not None:
+                    facts[dest] = source
             elif op in ("l32i", "l32i.n"):
                 offset = int(args[2], 0)
                 if args[1] == "a1" and offset in facts:
