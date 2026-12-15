@@ -341,10 +341,9 @@ def _pressure_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, pa
         require(callback, callee)
         # The retained depth follows every nested Rust helper to dispatch.
         retained = platform.retained[sample[2]]
-        platform.visit(callback[0])
+        platform.charge(callback[2], callback[0], base + retained, budget, paths)
         if platform.edges[callback[0]] != {callee[0]}:
             raise RuntimeError(f"additional calls in {callback[2]}")
-        platform.charge(driver, callee[0], base + retained + frame(callback), budget, paths)
 
 
 
