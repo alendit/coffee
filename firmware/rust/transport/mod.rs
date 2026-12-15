@@ -1,7 +1,7 @@
 //! Two-port UART transport. Field layout and result codes follow transport_core.h.
 use core::mem::MaybeUninit;
 
-mod capture;
+pub(crate) mod capture;
 mod profile;
 
 #[repr(C)]

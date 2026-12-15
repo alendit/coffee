@@ -56,14 +56,14 @@ def compare_recording(work, flags, archive):
     baseline.mkdir()
     source = upstream("shot_recorder.cpp")
     (baseline / "shot_recorder.cpp").write_text(source)
-    for name in ["shot_recorder.h", *re.findall(r'#include "(.*?\.inc\.hpp)"', source)]:
+    for name in ["shot_recorder.h", "brew_cup_metrics.hpp", *re.findall(r'#include "(.*?\.inc\.hpp)"', source)]:
         (baseline / name).write_text(upstream(name))
 
     def observe(directory, libraries):
         binary = work / "recording"
         subprocess.run(["c++", "-std=c++11", "-I", directory, *flags,
                         ROOT / "tools/native_transport/compare_recording.cpp",
-                        directory / "shot_recorder.cpp", *libraries, "-o", binary], check=True)
+                        directory / "shot_recorder.cpp", *(["-DCOFFEE_ORIGINAL_RECORDER"] if not libraries else []), *libraries, "-o", binary], check=True)
         return subprocess.check_output([binary]).splitlines()
 
     expected = observe(baseline, [])
@@ -72,7 +72,7 @@ def compare_recording(work, flags, archive):
         first = next((i for i, pair in enumerate(zip(expected, actual))
                       if pair[0] != pair[1]), min(len(expected), len(actual)))
         raise RuntimeError(f"recorder event {first}: {expected[first:first+1]} vs {actual[first:first+1]}")
-    print(f"PASS recording: {len(actual)} events from 2048 shots with split, damaged and missing traffic")
+    print(f"PASS recording: {len(actual)} events from 2048 shot pairs with damaged frames and late scale, pressure and thermal data")
 
 
 def compare_thermal(work, flags, archive):

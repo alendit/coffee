@@ -7,15 +7,14 @@ __attribute__((noinline))
 void publish_shot_live_status(TelemetryState *state) {
     if (state == nullptr) return;
     coffee_shot_live_summary_t shot_live = {};
-    state->cup.live_summary(&shot_live);
-    state->shot_recorder.add_history(&shot_live);
+    state->shot_recorder.live_summary(&shot_live);
     if (state->cleaning.active &&
         state->cleaning.preserve_previous_tail &&
         shot_live.phase != COFFEE_SHOT_LIVE_TAIL)
         state->cleaning.preserve_previous_tail = 0;
 
     coffee_shot_stop_scale_sample_t scale_sample = {};
-    state->cup.stop_input_scale_sample(&scale_sample);
+    state->shot_recorder.stop_input_scale_sample(&scale_sample);
     const uint64_t captured_us = now_us();
     const bool machine_stop_observed =
         telemetry_machine_stop_observed(state, &shot_live);
@@ -85,9 +84,8 @@ void publish_shot_live_status(TelemetryState *state) {
          recorded.failure_reason != shot_live.preinfusion.failure_reason ||
          recorded.stop_request_failed !=
              shot_live.preinfusion.stop_request_failed)) {
-        state->cup.preinfusion_update(recorded);
-        state->cup.live_summary(&shot_live);
-        state->shot_recorder.add_history(&shot_live);
+        state->shot_recorder.preinfusion_update(recorded);
+        state->shot_recorder.live_summary(&shot_live);
     }
 
     coffee_stop_input_snapshot_t prepared = {};

@@ -36,7 +36,7 @@ and accepts a snapshot and scratch storage from its caller.
 | SQLite schema, transactions, admission and queries | `shot_store.cpp`, `shot_store_*.inc.hpp` |
 | Control admission, plans and frame processing | [Rust control core](../firmware/rust/control/mod.rs), `control_core.h` |
 | Recurring native brew cycle and output lifecycle | `brew_runtime.c`, `brew_runtime_*.inc.h` |
-| Shot lifecycle, scale/pressure routing and trace emission | `shot_recorder.cpp`, `shot_recorder_*.inc.hpp` |
+| Shot lifecycle, scale/pressure routing and trace emission | [Rust recorder](../firmware/rust/recorder.rs), [queues and history](../firmware/rust/recorder/) |
 
 The existing flat native-source copy in the firmware build includes these
 private headers. Stack-audit tools resolve call sites to their actual file

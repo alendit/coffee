@@ -195,7 +195,7 @@ uint32_t latch_shot_loss(const coffee_shot_event_t *event,
     return generation;
 }
 
-bool recorder_emit_event(void *, coffee_shot_event_t *event,
+extern "C" bool recorder_emit_event(void *, coffee_shot_event_t *event,
                          uint32_t *loss_generation) {
     if (loss_generation != nullptr) *loss_generation = 0;
     if (event == nullptr) {
@@ -275,7 +275,7 @@ bool recorder_emit_event(void *, coffee_shot_event_t *event,
     return true;
 }
 
-bool recorder_make_start(void *, uint64_t at_us,
+extern "C" bool recorder_make_start(void *, uint64_t at_us,
                          coffee_shot_start_t *start) {
     if (start == nullptr || at_us == 0) return false;
     memset(start, 0, sizeof(*start));
@@ -334,16 +334,8 @@ bool acknowledge_shot_loss(uint32_t generation, uint32_t revision) {
     if (s_shot_loss_pending && s_shot_loss.generation == generation &&
         s_shot_loss.revision == revision) {
         s_shot_loss_pending = false;
-        s_shot_loss_ack_generation = generation;
         acknowledged = true;
     }
     portEXIT_CRITICAL(&s_lock);
     return acknowledged;
-}
-
-uint32_t shot_loss_ack_snapshot() {
-    portENTER_CRITICAL(&s_lock);
-    const uint32_t generation = s_shot_loss_ack_generation;
-    portEXIT_CRITICAL(&s_lock);
-    return generation;
 }

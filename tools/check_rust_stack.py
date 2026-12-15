@@ -59,6 +59,7 @@ MAX_INTERNAL_BYTES = 880
 # from their entry point with every native import expanded.
 TASK_STACK = {"coffee_brew_task": 4096}
 DIRECT_IMPORTS = {
+    "telemetry_service", "recorder_emit_event", "recorder_make_start",
     "coffee_ble_output_stop_snapshot",
     "coffee_brew_calculate",
     "coffee_brew_enter",
@@ -115,7 +116,6 @@ CALLBACKS = {"coffee::transport::" + name for name in (
 CALLBACKS.update("coffee::pump::port::" + name for name in (
     "worker", "create", "attach", "release", "read", "write", "probe",
 ))
-CALLBACKS.add("coffee::workers::dispatch")
 CALLBACKS.update("coffee::scale::gatt::" + name for name in (
     "request", "characteristics", "descriptors", "subscribe",
 ))
@@ -140,7 +140,8 @@ ROOTS = OTA_COMMON | {
     "coffee_usb_ota_poc_should_hold_candidate_boot", "coffee_usb_ota_poc_confirm_for_command",
     "coffee_ota_record_init", "coffee_ota_record_seal", "coffee_ota_prepare_backup",
     "coffee_ota_classify_state_lookup", "coffee_ota_untracked_boot_decision",
-    "coffee_telemetry_task", "coffee_storage_next", "coffee_record_heat",
+    "coffee_telemetry_task", "coffee_storage_next", "coffee_recorder_step",
+    "coffee_shot_start_utc_for_capture",
     "coffee_display_plan", "coffee_display_applied",
     "coffee_brew_task",
     "coffee_machine_profile_decode",

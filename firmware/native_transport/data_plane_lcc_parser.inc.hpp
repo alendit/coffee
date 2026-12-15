@@ -4,7 +4,7 @@ static void observe_stock_idle(TelemetryState *state, const uint8_t *frame,
                                uint64_t at) {
     auto &since = state->stock_idle_since_us;
     if (state->native_shot_id[0] || state->shot_recorder.active() ||
-        state->cup.tail_active() || state->cleaning.active || state->steam_mode) {
+        state->shot_recorder.tail_active() || state->cleaning.active || state->steam_mode) {
         since = 0;
         return;
     }

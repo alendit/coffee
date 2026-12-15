@@ -282,7 +282,6 @@ uint32_t s_shot_events_dropped = 0;
 uint32_t s_shot_admission_dropped = 0;
 uint32_t s_shot_loss_generation = 0;
 uint32_t s_shot_loss_revision = 0;
-uint32_t s_shot_loss_ack_generation = 0;
 bool s_shot_loss_pending = false;
 coffee_shot_loss_t s_shot_loss = {};
 QueueHandle_t s_log_queue = nullptr;
@@ -796,7 +795,7 @@ extern "C" bool coffee_data_plane_start(void) {
     coffee_startup_diagnostics_checkpoint(
         "telemetry_task_create_enter", "main", "enter", nullptr);
     before = internal_heap_sample();
-    static TelemetryDriver telemetry_driver = {nullptr, telemetry_task, kCleaningChordWindowUs};
+    static TelemetryDriver telemetry_driver = {nullptr, kCleaningChordWindowUs};
     telemetry_driver.context = startup.telemetry;
     if (xTaskCreate(coffee_telemetry_task, "coffee_telemetry", 4096, &telemetry_driver,
                     tskIDLE_PRIORITY + 5, &s_telemetry_task) != pdPASS) {

@@ -1,6 +1,6 @@
 //! Classify the actual outgoing bytes for the shot recorder. A complete
 //! command inherits the enqueue time of its final byte, even across chunks.
-use super::{MaybeUninit, Record};
+use super::Record;
 use crate::control::{COMMAND_BYTES, COMMAND_HEADER, heater_request};
 
 const LOST: u8 = 2;
@@ -39,37 +39,37 @@ impl Parser {
     }
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_record_heat(
-    state: &mut Parser,
-    record: &Record,
-    observations: &mut [MaybeUninit<u8>; 64],
-) -> u8 {
-    if record.direction != 0 {
-        return 0;
+impl Parser {
+    pub(crate) fn reset(&mut self) {
+        self.used = 0;
     }
-    let (data, length) = match record.origin {
-        0 | 1 => (&record.bytes, record.length),
-        2 => (&record.output_bytes, u16::from(record.output_length)),
-        _ => return 0,
-    };
-    let bytes = data.get(..length as usize).filter(|bytes| {
-        !bytes.is_empty()
-            && record.flags == 0
-            && record.tx_fifo_enqueued_us != 0
-            && record.timing_flags & TX_ENQUEUED != 0
-            && record.tx_fifo_enqueued == length
-    });
-    let Some(bytes) = bytes else {
-        state.used = 0;
-        observations[0].write(LOST);
-        return 1;
-    };
-    let mut count = 0;
-    let events = bytes.iter().filter_map(|&byte| state.push(byte));
-    for (slot, event) in observations.iter_mut().zip(events) {
-        slot.write(event);
-        count += 1;
+    pub(crate) fn observe(&mut self, record: &Record, observations: &mut [u8; 64]) -> usize {
+        if record.direction != 0 {
+            return 0;
+        }
+        let (data, length) = match record.origin {
+            0 | 1 => (&record.bytes, record.length),
+            2 => (&record.output_bytes, u16::from(record.output_length)),
+            _ => return 0,
+        };
+        let bytes = data.get(..length as usize).filter(|bytes| {
+            !bytes.is_empty()
+                && record.flags == 0
+                && record.tx_fifo_enqueued_us != 0
+                && record.timing_flags & TX_ENQUEUED != 0
+                && record.tx_fifo_enqueued == length
+        });
+        let Some(bytes) = bytes else {
+            self.used = 0;
+            observations[0] = LOST;
+            return 1;
+        };
+        let mut count = 0;
+        let events = bytes.iter().filter_map(|&byte| self.push(byte));
+        for (slot, event) in observations.iter_mut().zip(events) {
+            *slot = event;
+            count += 1;
+        }
+        count
     }
-    count
 }

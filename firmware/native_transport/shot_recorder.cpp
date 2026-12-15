@@ -1,111 +1,300 @@
-#include "coffee_text.h"
 #include "shot_recorder.h"
-#include "builtin_protocol.h"
-
-#include <math.h>
-#include <stdio.h>
-#include <string.h>
 
 namespace {
+struct Message {
+    uint64_t at, expected;
+    float temperature, offset;
+    uint32_t flags;
+    uint8_t action, status, reason, reserved;
+    const char *text;
+    const coffee_shot_start_t *start;
+    const coffee_shot_thermal_observation_t *thermal;
+    const coffee_shot_scale_event_t *scale;
+    const coffee_pressure_event_t *pressure;
+    const coffee_shot_preinfusion_t *preinfusion;
+    const coffee_profile_trace_entry_t *trace;
+    const coffee_capture_record_t *capture;
+    coffee_shot_live_summary_t *live;
+    coffee_shot_stop_scale_sample_t *stop;
+    char *discarded;
+};
+static_assert(sizeof(Message) == (sizeof(void*) == 4 ? 80 : 120), "recorder message");
+extern "C" uint64_t coffee_recorder_step(void *, Message *);
+}
 
-constexpr uint64_t kMaximumSqliteTime = static_cast<uint64_t>(INT64_MAX);
-constexpr uint16_t kScalePolicyRevision = 1;
-constexpr uint8_t kScaleBaselineMinimumReadings = 5;
-constexpr uint64_t kScaleBaselineMinimumSpanUs = 500000ULL;
-constexpr uint64_t kScaleBaselineWindowUs = 750000ULL;
-constexpr int32_t kScaleBaselineMaximumRangeCg = 20;
-constexpr uint64_t kScaleBaselineMaximumAgeUs = 250000ULL;
-constexpr uint64_t kScaleContinuityMaximumGapUs = 500000ULL;
-constexpr int32_t kScaleOnsetThresholdCg = 30;
-constexpr uint8_t kScaleOnsetRequiredReadings = 3;
-constexpr uint64_t kScaleOnsetMinimumSpanUs = 200000ULL;
-constexpr uint64_t kScaleStableTailSpanUs = 2000000ULL;
-constexpr int32_t kScaleStableTailMaximumRangeCg = 20;
-constexpr uint64_t kScaleTailMaximumUs = 10000000ULL;
-constexpr int32_t kScaleDiscontinuityFallCg = 100;
-constexpr int32_t kScaleMaximumReportedFlowCgS = 1000;
+#ifndef ESP_PLATFORM
+extern "C" void coffee_record_configure(void *, coffee_shot_emit_fn, void *,
+                                         coffee_shot_start_fn, void *);
+void CoffeeShotRecorder::configure(coffee_shot_emit_fn emit, void *emitter,
+                                   coffee_shot_start_fn start, void *identity) {
+    coffee_record_configure(owner_, emit, emitter, start, identity);
+}
+#endif
 
-uint64_t recipe_identity_hash64(const char *recipe_id) {
-    if (recipe_id == nullptr || recipe_id[0] == '\0') return 0;
-    uint64_t hash = 14695981039346656037ULL;
-    for (const unsigned char *byte =
-             reinterpret_cast<const unsigned char *>(recipe_id);
-         *byte != 0; ++byte) {
-        hash ^= *byte;
-        hash *= 1099511628211ULL;
+void CoffeeShotRecorder::native_request(uint64_t at, const char *id,
+                                        const coffee_shot_start_t *start) {
+    Message m = {};
+    m.action = COFFEE_RECORD_REQUEST;
+    m.at = at;
+    m.text = id;
+    m.start = start;
+    (void)coffee_recorder_step(owner_, &m);
+}
+
+void CoffeeShotRecorder::native_admission(uint64_t at) {
+    Message m = {};
+    m.action = COFFEE_RECORD_ADMIT;
+    m.at = at;
+    (void)coffee_recorder_step(owner_, &m);
+}
+
+void CoffeeShotRecorder::native_start(uint64_t at) {
+    Message m = {};
+    m.action = COFFEE_RECORD_START;
+    m.at = at;
+    (void)coffee_recorder_step(owner_, &m);
+}
+
+void CoffeeShotRecorder::native_normal_brew_start(uint64_t at) {
+    Message m = {};
+    m.action = COFFEE_RECORD_NORMAL;
+    m.at = at;
+    (void)coffee_recorder_step(owner_, &m);
+}
+
+void CoffeeShotRecorder::native_cancel(uint64_t at) {
+    Message m = {};
+    m.action = COFFEE_RECORD_CANCEL;
+    m.at = at;
+    (void)coffee_recorder_step(owner_, &m);
+}
+
+void CoffeeShotRecorder::stale_machine(uint64_t at) {
+    Message m = {};
+    m.action = COFFEE_RECORD_STALE;
+    m.at = at;
+    (void)coffee_recorder_step(owner_, &m);
+}
+
+void CoffeeShotRecorder::uart_run_boundary(uint64_t at) {
+    Message m = {};
+    m.action = COFFEE_RECORD_BOUNDARY;
+    m.at = at;
+    (void)coffee_recorder_step(owner_, &m);
+}
+
+void CoffeeShotRecorder::advance_pressure_watermark(uint64_t at) {
+    Message m = {};
+    m.action = COFFEE_RECORD_PRESSURE_WATERMARK;
+    m.at = at;
+    (void)coffee_recorder_step(owner_, &m);
+}
+
+void CoffeeShotRecorder::advance_scale_watermark(uint64_t at) {
+    Message m = {};
+    m.action = COFFEE_RECORD_SCALE_WATERMARK;
+    m.at = at;
+    (void)coffee_recorder_step(owner_, &m);
+}
+
+void CoffeeShotRecorder::native_stop(uint64_t at, uint8_t status, uint8_t reason,
+                                     const char *text) {
+    Message m = {};
+    m.action = COFFEE_RECORD_STOP;
+    m.at = at;
+    m.status = status;
+    m.reason = reason;
+    m.text = text;
+    (void)coffee_recorder_step(owner_, &m);
+}
+
+void CoffeeShotRecorder::native_close_thermal_recovery(uint64_t at, uint8_t reason) {
+    Message m = {};
+    m.action = COFFEE_RECORD_CLOSE;
+    m.at = at;
+    m.reason = reason;
+    (void)coffee_recorder_step(owner_, &m);
+}
+
+void CoffeeShotRecorder::profile_transition(const char *id, uint64_t at,
+        const coffee_profile_trace_entry_t &entry) {
+    Message m = {};
+    m.action = COFFEE_RECORD_PROFILE;
+    m.text = id;
+    m.at = at;
+    m.trace = &entry;
+    (void)coffee_recorder_step(owner_, &m);
+}
+
+void CoffeeShotRecorder::qualified_cycle(uint64_t at, float temperature, float offset,
+                                         bool running) {
+    Message m = {};
+    m.action = COFFEE_RECORD_CYCLE;
+    m.at = at;
+    m.temperature = temperature;
+    m.offset = offset;
+    m.status = running;
+    (void)coffee_recorder_step(owner_, &m);
+}
+
+void CoffeeShotRecorder::transport_gap(uint64_t at, uint32_t flags) {
+    Message m = {};
+    m.action = COFFEE_RECORD_GAP;
+    m.at = at;
+    m.flags = flags;
+    (void)coffee_recorder_step(owner_, &m);
+}
+
+void CoffeeShotRecorder::thermal_observation(const coffee_shot_thermal_observation_t &value) {
+    Message m = {};
+    m.action = COFFEE_RECORD_THERMAL;
+    m.thermal = &value;
+    (void)coffee_recorder_step(owner_, &m);
+}
+
+void CoffeeShotRecorder::scale_event(const coffee_shot_scale_event_t &value) {
+    Message m = {};
+    m.action = COFFEE_RECORD_SCALE;
+    m.scale = &value;
+    (void)coffee_recorder_step(owner_, &m);
+}
+
+void CoffeeShotRecorder::pressure_event(const coffee_pressure_event_t &value) {
+    Message m = {};
+    m.action = COFFEE_RECORD_PRESSURE;
+    m.pressure = &value;
+    (void)coffee_recorder_step(owner_, &m);
+}
+
+void CoffeeShotRecorder::preinfusion_update(const coffee_shot_preinfusion_t &value) {
+    Message m = {};
+    m.action = COFFEE_RECORD_PREINFUSION;
+    m.preinfusion = &value;
+    (void)coffee_recorder_step(owner_, &m);
+}
+
+void CoffeeShotRecorder::capture_output(const coffee_capture_record_t &value) {
+    Message m = {};
+    m.action = COFFEE_RECORD_CAPTURE;
+    m.capture = &value;
+    (void)coffee_recorder_step(owner_, &m);
+}
+
+bool CoffeeShotRecorder::discard_current(uint64_t at, uint64_t expected, char *dest,
+                                         size_t capacity) {
+    Message m = {};
+    m.action = COFFEE_RECORD_DISCARD;
+    m.at = at;
+    m.expected = expected;
+    char id[COFFEE_SHOT_ID_BYTES] = {};
+    m.discarded = id;
+    if (!coffee_recorder_step(owner_, &m)) return false;
+    if (dest && capacity) {
+        size_t length = strnlen(id, sizeof(id));
+        if (length >= capacity) length = capacity - 1;
+        memcpy(dest, id, length);
+        dest[length] = 0;
     }
-    return hash == 0 ? 1 : hash;
+    return true;
 }
 
-uint32_t scale_quality_flags(uint8_t reason) {
-    switch (reason) {
-        case COFFEE_SHOT_SCALE_REASON_MALFORMED:
-            return COFFEE_SHOT_SCALE_QUALITY_MALFORMED;
-        case COFFEE_SHOT_SCALE_REASON_STALE_GENERATION:
-            return COFFEE_SHOT_SCALE_QUALITY_STALE_GENERATION;
-        case COFFEE_SHOT_SCALE_REASON_HANDOFF_LOSS:
-            return COFFEE_SHOT_SCALE_QUALITY_HANDOFF_LOSS;
-        case COFFEE_SHOT_SCALE_REASON_CALLBACK_LOSS:
-            return COFFEE_SHOT_SCALE_QUALITY_CALLBACK_LOSS;
-        case COFFEE_SHOT_SCALE_REASON_DISCONNECT:
-            return COFFEE_SHOT_SCALE_QUALITY_DISCONNECT;
-        case COFFEE_SHOT_SCALE_REASON_HOST_FAILURE:
-            return COFFEE_SHOT_SCALE_QUALITY_HOST_FAILURE;
-        case COFFEE_SHOT_SCALE_REASON_DEVICE_SELECTION:
-            return COFFEE_SHOT_SCALE_QUALITY_DEVICE_SELECTION;
-        case COFFEE_SHOT_SCALE_REASON_TARE_REQUEST:
-            return 0;
-        case COFFEE_SHOT_SCALE_REASON_TARE_SUBMITTED:
-        case COFFEE_SHOT_SCALE_REASON_TARE_TRANSPORT_COMPLETE:
-        case COFFEE_SHOT_SCALE_REASON_TARE_VERIFIED:
-        case COFFEE_SHOT_SCALE_REASON_TARE_UNKNOWN:
-            return COFFEE_SHOT_SCALE_QUALITY_TARE;
-        case COFFEE_SHOT_SCALE_REASON_INGRESS_LOSS:
-            return COFFEE_SHOT_SCALE_QUALITY_INGRESS_LOSS;
-        case COFFEE_SHOT_SCALE_REASON_GENERATION_CHANGE:
-            return COFFEE_SHOT_SCALE_QUALITY_GENERATION_GAP;
-        case COFFEE_SHOT_SCALE_REASON_DISCONTINUITY:
-            return COFFEE_SHOT_SCALE_QUALITY_DISCONTINUITY;
-        case COFFEE_SHOT_SCALE_REASON_GAP:
-            return COFFEE_SHOT_SCALE_QUALITY_GAP;
-        case COFFEE_SHOT_SCALE_REASON_STREAM_READY:
-            return 0;
-        default:
-            return 0;
-    }
+void CoffeeShotRecorder::live_summary(coffee_shot_live_summary_t *live) const {
+    Message m = {};
+    m.action = COFFEE_RECORD_LIVE;
+    m.live = live;
+    (void)coffee_recorder_step(owner_, &m);
 }
 
-bool same_scale_device(uint8_t first_type, const uint8_t first[6],
-                       uint8_t second_type, const uint8_t second[6]) {
-    return first_type == second_type &&
-        memcmp(first, second, 6) == 0;
+void CoffeeShotRecorder::stop_input_scale_sample(coffee_shot_stop_scale_sample_t *stop) const {
+    Message m = {};
+    m.action = COFFEE_RECORD_STOP_SAMPLE;
+    m.stop = stop;
+    (void)coffee_recorder_step(owner_, &m);
 }
 
-}  // namespace
-
-int64_t coffee_shot_start_utc_for_capture(int64_t wall_utc_us,
-                                          uint64_t monotonic_at_wall_us,
-                                          uint64_t event_at_us) {
-    if (wall_utc_us <= 0 || event_at_us > monotonic_at_wall_us ||
-        event_at_us > static_cast<uint64_t>(INT64_MAX)) return 0;
-    const uint64_t elapsed_us = monotonic_at_wall_us - event_at_us;
-    if (elapsed_us > static_cast<uint64_t>(wall_utc_us)) return 0;
-    return wall_utc_us - static_cast<int64_t>(elapsed_us);
+bool CoffeeShotRecorder::thermal_cup_onset(uint64_t *at) const {
+    Message m = {};
+    m.action = COFFEE_RECORD_ONSET;
+    uint64_t value = coffee_recorder_step(owner_, &m);
+    if (value && at) *at = value;
+    return value != 0;
 }
 
-#include "brew_cup_metrics.inc.hpp"
-#include "brew_cup_routing.inc.hpp"
+bool CoffeeShotRecorder::owns_native_lifecycle(const char *id) const {
+    Message m = {};
+    m.action = COFFEE_RECORD_OWNS;
+    m.text = id;
+    return coffee_recorder_step(owner_, &m);
+}
 
-#include "shot_recorder_native_lifecycle.inc.hpp"
+bool CoffeeShotRecorder::active() const {
+    Message m = {};
+    m.action = COFFEE_RECORD_ACTIVE_NOW;
+    return coffee_recorder_step(owner_, &m);
+}
 
-#include "shot_recorder_thermal_trace.inc.hpp"
+bool CoffeeShotRecorder::tail_active() const {
+    Message m = {};
+    m.action = COFFEE_RECORD_TAIL;
+    return coffee_recorder_step(owner_, &m);
+}
 
-#include "shot_recorder_scale_qualification.inc.hpp"
+bool CoffeeShotRecorder::thermal_recording_active() const {
+    Message m = {};
+    m.action = COFFEE_RECORD_TRACING;
+    return coffee_recorder_step(owner_, &m);
+}
 
-#include "shot_recorder_scale_routing.inc.hpp"
+bool CoffeeShotRecorder::thermal_recovery_active() const {
+    Message m = {};
+    m.action = COFFEE_RECORD_RECOVERING;
+    return coffee_recorder_step(owner_, &m);
+}
 
-#include "shot_recorder_pressure_shot_state.inc.hpp"
+uint8_t CoffeeShotRecorder::partial_cycles() const {
+    Message m = {};
+    m.action = COFFEE_RECORD_PARTIAL;
+    return coffee_recorder_step(owner_, &m);
+}
 
-#include "shot_recorder_quality_recovery.inc.hpp"
+uint64_t CoffeeShotRecorder::last_closed_interval_us() const {
+    Message m = {};
+    m.action = COFFEE_RECORD_LAST;
+    return coffee_recorder_step(owner_, &m);
+}
 
-#include "shot_recorder_output_parser.inc.hpp"
+uint32_t CoffeeShotRecorder::pending_scale_depth() const {
+    Message m = {};
+    m.action = COFFEE_RECORD_SCALE_DEPTH;
+    return coffee_recorder_step(owner_, &m);
+}
+
+uint32_t CoffeeShotRecorder::pending_scale_high_water() const {
+    Message m = {};
+    m.action = COFFEE_RECORD_SCALE_HIGH;
+    return coffee_recorder_step(owner_, &m);
+}
+
+uint32_t CoffeeShotRecorder::pending_scale_dropped() const {
+    Message m = {};
+    m.action = COFFEE_RECORD_SCALE_DROPPED;
+    return coffee_recorder_step(owner_, &m);
+}
+
+uint32_t CoffeeShotRecorder::pending_pressure_depth() const {
+    Message m = {};
+    m.action = COFFEE_RECORD_PRESSURE_DEPTH;
+    return coffee_recorder_step(owner_, &m);
+}
+
+uint32_t CoffeeShotRecorder::pending_pressure_high_water() const {
+    Message m = {};
+    m.action = COFFEE_RECORD_PRESSURE_HIGH;
+    return coffee_recorder_step(owner_, &m);
+}
+
+uint32_t CoffeeShotRecorder::pending_pressure_dropped() const {
+    Message m = {};
+    m.action = COFFEE_RECORD_PRESSURE_DROPPED;
+    return coffee_recorder_step(owner_, &m);
+}

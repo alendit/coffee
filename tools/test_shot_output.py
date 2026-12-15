@@ -484,7 +484,6 @@ class NativeOutputCompositionTests(unittest.TestCase):
             self.assertEqual(captured["quality_flags"], 0)
             self.assertGreater(captured["rejected_persistence_samples"], 0)
             self.assertTrue(captured["active"])
-            self.assertFalse(captured["blocked"])
 
             now_us = 10500000
             scale = _scale_status(now_us, sequence=9)

@@ -1,5 +1,4 @@
-void telemetry_task(void *context) {
-    auto &turn = *static_cast<TelemetryTurn *>(context);
+extern "C" void telemetry_service(TelemetryTurn &turn) {
     auto &telemetry = *static_cast<TelemetryState *>(turn.context);
     switch (turn.phase) {
     case TelemetryPhase::Initialize:
@@ -8,8 +7,6 @@ void telemetry_task(void *context) {
         telemetry.temperature_c = NAN;
         telemetry.sensor_c = NAN;
         telemetry.machine_event_callback = machine_event_push_frame;
-        telemetry.shot_recorder.configure(recorder_emit_event, nullptr,
-                                         recorder_make_start, nullptr);
         telemetry_sync_scale_readiness(&telemetry, now_us());
         for (size_t i = 0; i < COFFEE_GRAPH_POINTS; ++i) {
             telemetry.graph[i] = kNoGraphPoint;
@@ -18,12 +15,10 @@ void telemetry_task(void *context) {
             "telemetry_worker_ready", "telemetry", "ok", nullptr);
         break;
     case TelemetryPhase::Snapshot:
-        turn.ack = shot_loss_ack_snapshot();
         turn.rise = telemetry.cleaning.active ? 0 : telemetry.cleaning.brew_rise_us;
         turn.now = now_us();
         break;
     case TelemetryPhase::Receive: {
-        if (turn.ack) telemetry.shot_recorder.acknowledge_loss(turn.ack);
         TelemetryInput input = {};
         TickType_t wait = pdMS_TO_TICKS(turn.wait_ms);
         if (turn.wait_ms && wait == 0) wait = 1;

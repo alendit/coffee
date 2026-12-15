@@ -61,13 +61,11 @@ static void telemetry(void *arg) {
         break;
     case Phase::Snapshot:
         assert(step++ == 1);
-        turn.ack = cycle == 2 ? 8 : 7;
         turn.rise = 1000;
         turn.now = 2000 + cycle;
         break;
     case Phase::Receive:
         assert(step++ == 2);
-        assert(turn.ack == (cycle == 0 ? 7u : cycle == 1 ? 0u : 8u));
         assert(turn.wait_ms == (cycle == 0 ? 1u : 0u));
         turn.drained = cycle != 0;
         break;

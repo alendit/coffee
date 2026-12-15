@@ -2,7 +2,7 @@
 //! oldest entry instead, so a late reader sees the gap and current state.
 use core::mem::MaybeUninit;
 
-mod recording;
+pub(crate) mod recording;
 
 const CAPACITY: u8 = 32;
 const BATCH: u8 = 16;
@@ -17,7 +17,7 @@ pub struct Record {
     length: u16,
     tx_fifo_enqueued: u16,
     rx_read_us: u64,
-    tx_fifo_enqueued_us: u64,
+    pub(crate) tx_fifo_enqueued_us: u64,
     frame_ready_us: u64,
     rule_processed_us: u64,
     tx_lock_wait_us: u64,

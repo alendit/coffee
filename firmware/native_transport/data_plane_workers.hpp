@@ -4,7 +4,9 @@
 // The telemetry task takes the startup allocation exactly once.
 struct TelemetryDriver {
     void *context;
+#ifndef ESP_PLATFORM
     void (*service)(void *);
+#endif
     uint64_t chord_us;
 };
 enum class TelemetryPhase : uint8_t {
@@ -13,7 +15,7 @@ enum class TelemetryPhase : uint8_t {
 struct TelemetryTurn {
     uint64_t now, rise;
     void *context;
-    uint32_t ack, wait_ms;
+    uint32_t wait_ms;
     TelemetryPhase phase;
     bool drained;
 };

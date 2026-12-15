@@ -147,8 +147,7 @@ uint32_t uxQueueMessagesWaiting(void *handle) {
 }
 
 struct FakeRecorder {
-    BrewCupMetrics recorder_cup{};
-    CoffeeShotRecorder recorder{recorder_cup};
+    CoffeeShotRecorder recorder{};
     RecorderEventQueue *events;
     uint8_t stops;
     uint8_t last_stop_status;

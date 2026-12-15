@@ -16,7 +16,7 @@ void telemetry_enter_cleaning(TelemetryState *state, uint64_t at) {
     state->cleaning.flushes_completed = 0;
     state->cleaning.flush_count_uncertain = 0;
     state->cleaning.preserve_previous_tail =
-        shot_start_us == 0 && state->cup.tail_active();
+        shot_start_us == 0 && state->shot_recorder.tail_active();
     state->brew_input.cleaning_shot_id[0] = '\0';
     if (shot_start_us != 0) {
         (void)state->shot_recorder.discard_current(at, shot_start_us,

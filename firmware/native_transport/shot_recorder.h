@@ -7,7 +7,8 @@
 #include <string.h>
 
 #include "builtin_protocol.h"
-#include "brew_cup_metrics.hpp"
+#include "shot_store.h"
+#include "recorder_commands.h"
 #include "transport_core.h"
 
 #define COFFEE_SHOT_PENDING_OBSERVATIONS 32
@@ -25,261 +26,60 @@ typedef bool (*coffee_shot_start_fn)(void *context, uint64_t at_us,
 
 #define COFFEE_SHOT_PENDING_PRESSURE_EVENTS 32U
 
-int64_t coffee_shot_start_utc_for_capture(int64_t wall_utc_us,
+extern "C" int64_t coffee_shot_start_utc_for_capture(int64_t wall_utc_us,
                                           uint64_t monotonic_at_wall_us,
                                           uint64_t event_at_us);
 
-class CoffeeShotRecorder {
+// Noncopyable storage embedded in the task's PSRAM workspace. No recorder
+// internals or long-lived references cross this adapter.
+class CoffeeShotRecorder final {
+    alignas(8) mutable uint8_t owner_[COFFEE_RECORD_STORAGE_BYTES] = {};
 public:
-    explicit CoffeeShotRecorder(BrewCupMetrics &cup);
+    CoffeeShotRecorder() = default;
     CoffeeShotRecorder(const CoffeeShotRecorder &) = delete;
     CoffeeShotRecorder &operator=(const CoffeeShotRecorder &) = delete;
-    void add_history(coffee_shot_live_summary_t *summary) const;
-
-    void configure(coffee_shot_emit_fn emit, void *emit_context,
-                   coffee_shot_start_fn make_start, void *start_context);
-    void native_request(uint64_t at_us, const char *provisional_shot_id = nullptr,
-                        const coffee_shot_start_t *provisional_start = nullptr);
-    void native_admission(uint64_t at_us);
-    void native_start(uint64_t at_us);
-    void native_normal_brew_start(uint64_t at_us);
-    void profile_transition(const char *shot_id, uint64_t at_us,
-                            const coffee_profile_trace_entry_t &entry);
-    void native_stop(uint64_t at_us, uint8_t status,
-                     uint8_t thermal_close_reason =
-                         COFFEE_SHOT_THERMAL_CLOSE_NONE,
-                     const char *stop_reason = nullptr);
-    void native_cancel(uint64_t at_us);
-    // Close only the optional recovery segment; never changes main-shot state.
-    void native_close_thermal_recovery(uint64_t at_us, uint8_t reason);
-    // One-second aggregate supplied by the telemetry owner. The recorder
-    // retains ready context and emits optional records through its existing
-    // event handoff only for admitted native shots.
-    void thermal_observation(
-        const coffee_shot_thermal_observation_t &observation);
-    // Receives the native parser's logical brew-running state, not a button level.
-    void qualified_cycle(uint64_t at_us, float display_temperature_c,
-                         float display_offset_c, bool machine_brew_running);
-    void scale_event(const coffee_shot_scale_event_t &event);
-    void pressure_event(const coffee_pressure_event_t &event);
-    void preinfusion_update(const coffee_shot_preinfusion_t &preinfusion);
-    void capture_output(const coffee_capture_record_t &record);
-    void transport_gap(uint64_t at_us, uint32_t quality_flags);
-    void stale_machine(uint64_t at_us);
-    // Forget a provisional cleaning-trigger shot without a terminal event.
-    bool discard_current(uint64_t at_us, uint64_t expected_start_us,
-                         char *discarded_shot_id,
-                         size_t discarded_shot_id_capacity);
-    void acknowledge_loss(uint32_t generation);
-
-    bool active() const { return cup_.active_; }
-    bool owns_native_lifecycle(const char *id) const {
-        return id != nullptr && *id != '\0' && (cup_.active_ ?
-            strcmp(cup_.current_start_.id, id) == 0 :
-            native_request_pending_ && strcmp(thermal_start_.id, id) == 0);
-    }
-    bool thermal_recording_active() const { return thermal_trace_active_ != 0; }
-    bool thermal_recovery_active() const { return thermal_recovery_active_ != 0; }
-    bool thermal_cup_onset(uint64_t *at_us) const;
-    bool blocked() const { return blocked_; }
-    uint8_t partial_cycles() const { return cycle_count_; }
-    uint64_t last_closed_interval_us() const { return last_closed_end_us_; }
-    uint32_t pending_scale_dropped() const { return pending_scale_dropped_; }
-    uint32_t pending_scale_high_water() const { return pending_scale_high_water_; }
-    uint32_t pending_scale_depth() const { return pending_scale_count_; }
-    void advance_scale_watermark(uint64_t watermark_us);
-    uint32_t pending_pressure_dropped() const {
-        return pending_pressure_dropped_;
-    }
-    uint32_t pending_pressure_high_water() const {
-        return pending_pressure_high_water_;
-    }
-    uint32_t pending_pressure_depth() const {
-        return pending_pressure_count_;
-    }
-    void advance_pressure_watermark(uint64_t watermark_us);
-    void live_summary(coffee_shot_live_summary_t *summary) const;
-    void stop_input_scale_sample(
-        coffee_shot_stop_scale_sample_t *sample) const;
-    void uart_run_boundary(uint64_t at_us);
-
-private:
-    struct PendingObservation {
-        uint64_t at_us;
-        uint32_t quality_flags;
-        uint8_t heater_on;
-        uint8_t invalid;
-    };
-    struct RecentSpan {
-        coffee_shot_start_t start;
-        uint64_t end_us;
-        uint64_t last_sequence;
-        uint8_t status;
-        uint8_t valid;
-        uint8_t persistence_frozen;
-        uint8_t scale_device_known;
-        uint8_t scale_address_type;
-        uint8_t scale_address[6];
-        uint8_t scale_eligible;
-        uint8_t scale_device_changed;
-        uint8_t scale_generation_known;
-        uint32_t scale_generation;
-        uint32_t previous_scale_generation;
-        uint64_t scale_device_change_us;
-        uint64_t scale_generation_change_us;
-        uint64_t machine_end_us;
-        uint8_t tail_reason;
-        uint32_t scale_quality_flags;
-        coffee_shot_scale_metrics_t scale_metrics;
-        uint8_t scale_onset_prefix_valid;
-        uint8_t scale_onset_confirmed;
-        uint8_t scale_complete;
-        uint8_t scale_baseline_valid;
-        uint8_t onset_candidate_count;
-        uint64_t onset_candidate_start_us;
-        uint64_t onset_candidate_last_us;
-        uint64_t scale_last_sample_us;
-        int32_t scale_last_filtered_weight_cg;
-    };
-    struct PendingScale {
-        coffee_shot_scale_event_t event;
-    };
-    struct PendingPressure {
-        coffee_pressure_event_t event;
-    };
-    struct PendingThermalClose {
-        coffee_shot_start_t start;
-        uint32_t trace_index;
-        uint64_t at_us;
-        coffee_shot_thermal_sample_t sample;
-        uint8_t valid;
-    };
-
-    bool deliver(coffee_shot_event_t *event, uint64_t *sequence);
-    bool start_shot(uint64_t at_us);
-    bool append_cycle(uint64_t at_us, float temperature_c,
-                      float display_offset_c);
-    bool close_interval(uint64_t at_us, bool partial);
-    bool finish_shot(uint64_t at_us, uint8_t status,
-                     uint8_t thermal_close_reason =
-                         COFFEE_SHOT_THERMAL_CLOSE_NONE,
-                     const char *stop_reason = nullptr);
-    bool emit_thermal(const coffee_shot_start_t &start,
-                      uint64_t at_us,
-                      coffee_shot_thermal_sample_t sample);
-    void emit_thermal_pre_context(uint64_t at_us);
-    void close_thermal(uint64_t at_us, uint8_t reason);
-    void flush_thermal_closes();
-    bool emit_current_quality(uint64_t at_us, uint32_t quality_flags);
-    bool emit_span_quality(RecentSpan *span, uint64_t at_us,
-                           uint32_t quality_flags);
-    bool emit_scale_event(const coffee_shot_start_t &start,
-                          uint64_t *sequence,
-                          const coffee_shot_scale_event_t &event);
-    bool emit_pressure_event(const coffee_shot_start_t &start,
-                             uint64_t *sequence,
-                             const coffee_pressure_event_t &event);
-    void route_pressure_event(const coffee_pressure_event_t &event);
-    bool insert_pending_pressure(const coffee_pressure_event_t &event);
-    void flush_pending_pressure(uint64_t watermark_us);
-    void route_scale_event(const coffee_shot_scale_event_t &event);
-    void route_scale_loss_range(const coffee_shot_scale_event_t &event);
-    void route_recent_scale_event(RecentSpan *span,
-                                  const coffee_shot_scale_event_t &event);
-    void process_recent_scale_sample(RecentSpan *span,
-                                     const coffee_shot_scale_event_t &event);
-    void emit_recent_scale_update(RecentSpan *span, uint64_t at_us);
-    void emit_scale_update(uint64_t at_us);
-    void close_scale_tail(uint64_t at_us, uint8_t reason, bool stable);
-    void capture_completed_summary(uint64_t at_us);
-    bool insert_pending_scale(const coffee_shot_scale_event_t &event);
-    void flush_pending_scale(uint64_t watermark_us);
-    void record_scale_device_change(const coffee_shot_scale_event_t &event,
-                                    const coffee_shot_start_t &start,
-                                    uint64_t *sequence);
-    void remember_current(uint64_t end_us, uint8_t status);
-    void snapshot_cup(RecentSpan *span) const;
-    void reset_interval(uint64_t next_start_us);
-    void reset_output_parser();
-    void output_failure(uint64_t at_us, uint32_t quality_flags);
-    bool insert_pending(const PendingObservation &observation);
-    bool collect_pending(uint64_t interval_start_us, uint64_t interval_end_us,
-                         bool first_interval, uint32_t *heater_count,
-                         uint32_t *heater_on, bool *heat_invalid,
-                         uint32_t *quality_flags);
-    RecentSpan *find_recent(uint64_t at_us);
-    void route_late_quality(uint64_t at_us, uint32_t quality_flags);
-    void report_all_heat_unknown(uint64_t at_us, uint32_t quality_flags);
-    void record_heater(bool heater_on, uint64_t at_us);
-
-    // The telemetry stack analyzer identifies these callbacks by ABI offset.
-    coffee_shot_emit_fn emit_;
-    void *emit_context_;
-    coffee_shot_start_fn make_start_;
-    void *start_context_;
-    BrewCupMetrics &metrics_;
-    const BrewCupState &cup_;
-    uint64_t current_sequence_;
-    uint64_t sample_interval_start_us_;
-    uint64_t last_closed_end_us_;
-    uint64_t latest_cycle_us_;
-    int64_t signed_temperature_sum_milli_c_;
-    int64_t signed_display_offset_sum_milli_c_;
-    uint8_t cycle_count_;
-    uint8_t temperature_observations_;
-    uint16_t sample_index_;
-    uint8_t machine_state_known_;
-    uint8_t machine_brew_running_;
-    uint8_t owner_managed_;
-    uint8_t native_request_pending_;
-    uint64_t native_request_us_;
-    uint64_t native_admission_us_;
-    uint8_t current_terminal_status_;
-    uint32_t thermal_trace_index_;
-    uint32_t thermal_lost_;
-    uint64_t thermal_recovery_deadline_us_;
-    uint8_t thermal_trace_active_;
-    uint8_t thermal_recovery_active_;
-    uint8_t thermal_loading_active_;
-    uint8_t thermal_context_emitted_;
-    uint8_t thermal_request_context_frozen_;
-    coffee_shot_start_t thermal_start_;
-    coffee_shot_thermal_observation_t thermal_pre_context_[
-        COFFEE_SHOT_THERMAL_PRE_CONTEXT_CAPACITY];
-    uint8_t thermal_pre_context_head_;
-    uint8_t thermal_pre_context_count_;
-    PendingThermalClose thermal_closes_[2];
-    uint8_t thermal_close_next_;
-    uint8_t blocked_;
-    uint8_t all_heat_unknown_;
-    uint32_t current_quality_flags_;
-    PendingObservation pending_[COFFEE_SHOT_PENDING_OBSERVATIONS];
-    uint8_t pending_count_;
-    RecentSpan recent_[COFFEE_SHOT_RECENT_SPANS];
-    uint8_t recent_next_;
-    PendingScale pending_scale_[COFFEE_SHOT_PENDING_SCALE_EVENTS];
-    uint8_t pending_scale_count_;
-    PendingPressure pending_pressure_[COFFEE_SHOT_PENDING_PRESSURE_EVENTS];
-    uint8_t pending_pressure_count_;
-    uint32_t pending_pressure_high_water_;
-    uint32_t pending_pressure_dropped_;
-    uint32_t pending_scale_high_water_;
-    uint32_t pending_scale_dropped_;
-    uint32_t pending_scale_unreported_;
-    uint64_t pending_scale_drop_first_us_;
-    uint64_t pending_scale_drop_last_us_;
-    uint64_t last_machine_event_us_;
-    uint8_t current_persistence_frozen_;
-    coffee_shot_review_stats_t review_stats_;
-    coffee_shot_completed_summary_t completed_summary_;
-    uint32_t completed_sequence_;
-    // The Rust decoder retains at most one incomplete frame. Each byte
-    // consumed can complete at most one observation (including a loss).
-    uint8_t output_parser_[COFFEE_BUILTIN_FRAME_LCC_COMMAND_LENGTH + 1U];
-    uint8_t heat_observations_[COFFEE_TRANSPORT_CHUNK_BYTES];
-    // Recorder is telemetry-owned (in PSRAM in production). The queue copies
-    // each event before the emitter returns, so thermal sends reuse this slot.
-    coffee_shot_event_t thermal_event_scratch_;
+#ifndef ESP_PLATFORM
+    void configure(coffee_shot_emit_fn, void *, coffee_shot_start_fn, void *);
+#endif
+    void native_request(uint64_t at, const char *id = nullptr,
+                    const coffee_shot_start_t *start = nullptr);
+    void native_admission(uint64_t at);
+    void native_start(uint64_t at);
+    void native_normal_brew_start(uint64_t at);
+    void native_cancel(uint64_t at);
+    void stale_machine(uint64_t at);
+    void uart_run_boundary(uint64_t at);
+    void advance_pressure_watermark(uint64_t at);
+    void advance_scale_watermark(uint64_t at);
+    void native_stop(uint64_t at, uint8_t status,
+                 uint8_t reason = COFFEE_SHOT_THERMAL_CLOSE_NONE, const char *text = nullptr);
+    void native_close_thermal_recovery(uint64_t at, uint8_t reason);
+    void profile_transition(const char *id, uint64_t at,
+                        const coffee_profile_trace_entry_t &entry);
+    void qualified_cycle(uint64_t at, float temperature, float offset, bool running);
+    void transport_gap(uint64_t at, uint32_t flags);
+    void thermal_observation(const coffee_shot_thermal_observation_t &value);
+    void scale_event(const coffee_shot_scale_event_t &value);
+    void pressure_event(const coffee_pressure_event_t &value);
+    void preinfusion_update(const coffee_shot_preinfusion_t &value);
+    void capture_output(const coffee_capture_record_t &value);
+    bool discard_current(uint64_t at, uint64_t expected, char *dest, size_t capacity);
+    void live_summary(coffee_shot_live_summary_t *live) const;
+    void stop_input_scale_sample(coffee_shot_stop_scale_sample_t *stop) const;
+    bool thermal_cup_onset(uint64_t *at) const;
+    bool owns_native_lifecycle(const char *id) const;
+    bool active() const;
+    bool tail_active() const;
+    bool thermal_recording_active() const;
+    bool thermal_recovery_active() const;
+    uint8_t partial_cycles() const;
+    uint64_t last_closed_interval_us() const;
+    uint32_t pending_scale_depth() const;
+    uint32_t pending_scale_high_water() const;
+    uint32_t pending_scale_dropped() const;
+    uint32_t pending_pressure_depth() const;
+    uint32_t pending_pressure_high_water() const;
+    uint32_t pending_pressure_dropped() const;
 };
 
 #endif

@@ -148,8 +148,7 @@ static void scale(CoffeeShotRecorder *recorder, uint32_t sequence,
     recorder->advance_scale_watermark(at);
 }
 int main() {
-    BrewCupMetrics recorder_cup{};
-    CoffeeShotRecorder recorder{recorder_cup};
+    CoffeeShotRecorder recorder{};
     recorder.configure(emit, nullptr, make_start, nullptr);
     coffee_shot_scale_event_t selection = {};
     selection.kind = COFFEE_SHOT_SCALE_QUALITY;
@@ -315,8 +314,7 @@ struct TelemetryState {
     const coffee_capture_record_t *capture_record;
     void (*machine_event_callback)(const uint8_t *, uint8_t, uint64_t,
                                    const coffee_capture_record_t *);
-    BrewCupMetrics cup{};
-    CoffeeShotRecorder shot_recorder{cup};
+    CoffeeShotRecorder shot_recorder{};
     coffee_brew_input_t brew_input;
     coffee_cleaning_state_t cleaning;
     uint8_t gicar_buffer[36];
@@ -1115,8 +1113,7 @@ static uint32_t uxQueueMessagesWaiting(QueueHandle_t queue) {
     return queue == nullptr ? 0 : queue->count;
 }
 struct TelemetryState {
-    BrewCupMetrics cup{};
-    CoffeeShotRecorder shot_recorder{cup};
+    CoffeeShotRecorder shot_recorder{};
     coffee_brew_input_t brew_input;
     coffee_cleaning_state_t cleaning;
     char native_shot_id[COFFEE_SHOT_ID_BYTES];
@@ -1835,8 +1832,6 @@ int main() {
             extract(source, "bool shot_loss_snapshot(",
                     "bool acknowledge_shot_loss("),
             extract(source, "bool acknowledge_shot_loss(",
-                    "uint32_t shot_loss_ack_snapshot("),
-            extract(source, "uint32_t shot_loss_ack_snapshot(",
                     "struct InternalHeapSample"),
             extract(source, "bool shot_store_event_closes_history(",
                     "void shot_store_failed("),
@@ -2143,7 +2138,6 @@ uint32_t s_shot_admission_dropped = 0;
 uint32_t s_shot_event_queue_high_water = 0;
 uint32_t s_shot_loss_generation = 0;
 uint32_t s_shot_loss_revision = 0;
-uint32_t s_shot_loss_ack_generation = 0;
 bool s_shot_loss_pending = false;
 coffee_shot_loss_t s_shot_loss = {};
 static coffee_ble_output_stop_snapshot_t g_ble_scale_snapshot = {};
@@ -2208,8 +2202,7 @@ struct TelemetryState {
     const coffee_capture_record_t *capture_record;
     void (*machine_event_callback)(const uint8_t *, uint8_t, uint64_t,
                                    const coffee_capture_record_t *);
-    BrewCupMetrics cup{};
-    CoffeeShotRecorder shot_recorder{cup};
+    CoffeeShotRecorder shot_recorder{};
     coffee_brew_input_t brew_input;
     coffee_cleaning_state_t cleaning;
     uint8_t gicar_buffer[36];
@@ -4492,7 +4485,6 @@ static bool idle_manual_handoff_case() {
     s_shot_loss_pending = false;
     s_shot_loss_generation = 0;
     s_shot_loss_revision = 0;
-    s_shot_loss_ack_generation = 0;
     s_shot_loss = {};
 
     coffee_pump_strength_init(&s_pump_strength);
@@ -4682,7 +4674,6 @@ static bool native_gicar_reading_loss_case() {
     s_shot_loss_pending = false;
     s_shot_loss_generation = 0;
     s_shot_loss_revision = 0;
-    s_shot_loss_ack_generation = 0;
     s_shot_loss = {};
 
     coffee_shot_recipe_input_t recipe = {};
@@ -4724,11 +4715,10 @@ static bool native_gicar_reading_loss_case() {
         !parse_gicar_cycle(&telemetry, false, 4000000) ||
         !parse_gicar_cycle(&telemetry, false, 5000000) ||
         !parse_gicar_cycle(&telemetry, false, 6000000) ||
-        telemetry.shot_recorder.blocked() ||
         !telemetry.shot_recorder.active() || s_shot_loss_pending ||
         s_shot_events_dropped == 0 || queue.count != 1) {
-        fprintf(stderr, "GICAR initial drop failed active=%u blocked=%u loss=%u seq=%llu count=%u\n",
-            telemetry.shot_recorder.active(), telemetry.shot_recorder.blocked(),
+        fprintf(stderr, "GICAR initial drop failed active=%u loss=%u seq=%llu count=%u\n",
+            telemetry.shot_recorder.active(),
             s_shot_loss_pending,
             static_cast<unsigned long long>(s_shot_loss.failed_sequence), queue.count);
         return false;
@@ -4754,7 +4744,6 @@ static bool native_gicar_reading_loss_case() {
     coffee_shot_live_summary_t after_ack = {};
     telemetry.shot_recorder.live_summary(&after_ack);
     if (memcmp(&before_ack, &after_ack, sizeof(before_ack)) != 0 ||
-        telemetry.shot_recorder.blocked() ||
         telemetry.shot_recorder.active() != active_before_ack) return false;
 
     coffee_shot_record_t first = {};
@@ -4856,7 +4845,6 @@ static bool loss_before_close_case() {
     s_shot_loss_pending = false;
     s_shot_loss_generation = 0;
     s_shot_loss_revision = 0;
-    s_shot_loss_ack_generation = 0;
     s_shot_loss = {};
     FakeQueue queue = {};
     queue.capacity = 8;
@@ -4908,8 +4896,7 @@ static bool loss_before_close_case() {
     if (!s_shot_loss_pending || !s_shot_loss.has_secondary ||
         strcmp(s_shot_loss.start.id, "close-primary") != 0 ||
         strcmp(s_shot_loss.secondary_start.id, "close-secondary") != 0 ||
-        !persist_queue(&queue) || s_shot_loss_pending ||
-        shot_loss_ack_snapshot() == 0) return false;
+        !persist_queue(&queue) || s_shot_loss_pending) return false;
 
     coffee_shot_record_t record = {};
     coffee_shot_page_t shots = {};
@@ -4952,14 +4939,12 @@ static bool overlap_late_loss_case() {
     s_shot_loss_pending = false;
     s_shot_loss_generation = 0;
     s_shot_loss_revision = 0;
-    s_shot_loss_ack_generation = 0;
     s_shot_loss = {};
     FakeQueue queue = {};
     queue.capacity = 16;
     s_shot_event_queue = &queue;
     StartContext start = {};
-    BrewCupMetrics recorder_cup{};
-    CoffeeShotRecorder recorder{recorder_cup};
+    CoffeeShotRecorder recorder{};
     recorder.configure(recorder_emit_event, nullptr, make_start, &start);
     recorder.qualified_cycle(100, 90.0f, 10.0f, false);
     recorder.qualified_cycle(200, 90.0f, 10.0f, true);
@@ -4987,11 +4972,10 @@ static bool overlap_late_loss_case() {
     if (queue.count != 1 ||
         queue.events[0].type != COFFEE_SHOT_EVENT_START ||
         strcmp(queue.events[0].start.id, "queue-shot-2") != 0 ||
-        s_shot_loss_pending ||
-        recorder.blocked()) return false;
+        s_shot_loss_pending) return false;
     output.tx_fifo_enqueued_us = 350;
     recorder.capture_output(output);
-    if (queue.count != 1 || s_shot_loss_pending || recorder.blocked())
+    if (queue.count != 1 || s_shot_loss_pending)
         return false;
 
     if (!persist_queue(&queue)) return false;
@@ -5021,15 +5005,13 @@ static bool run_drop_case(uint32_t capacity, uint8_t failed_type,
     s_shot_loss_pending = false;
     s_shot_loss_generation = 0;
     s_shot_loss_revision = 0;
-    s_shot_loss_ack_generation = 0;
     s_shot_events_dropped = 0;
     s_shot_loss = {};
     FakeQueue queue = {};
     queue.capacity = capacity;
     s_shot_event_queue = &queue;
     StartContext start = {};
-    BrewCupMetrics recorder_cup{};
-    CoffeeShotRecorder recorder{recorder_cup};
+    CoffeeShotRecorder recorder{};
     recorder.configure(recorder_emit_event, nullptr, make_start, &start);
     recorder.qualified_cycle(100, 90.0f, 10.0f, false);
     recorder.qualified_cycle(200, 91.0f, 10.0f, true);
@@ -5086,10 +5068,10 @@ static bool run_drop_case(uint32_t capacity, uint8_t failed_type,
         unlink(path); unlink(journal); rmdir(directory);
         return true;
     }
-    if (recorder.blocked() || !s_shot_loss_pending ||
+    if (!s_shot_loss_pending ||
         queue.count != capacity) {
-        fprintf(stderr, "drop stage failed type=%u blocked=%u loss=%u queue=%u/%u\n",
-            failed_type, recorder.blocked(), s_shot_loss_pending,
+        fprintf(stderr, "drop stage failed type=%u loss=%u queue=%u/%u\n",
+            failed_type, s_shot_loss_pending,
             queue.count, capacity);
         return false;
     }
@@ -5108,9 +5090,9 @@ static bool run_drop_case(uint32_t capacity, uint8_t failed_type,
         fprintf(stderr, "drop latch processing failed type=%u\n", failed_type);
         return false;
     }
-    if (s_shot_loss_pending || shot_loss_ack_snapshot() != generation)
-        { fprintf(stderr, "drop ack failed type=%u pending=%u ack=%u generation=%u\n",
-            failed_type, s_shot_loss_pending, shot_loss_ack_snapshot(), generation);
+    if (s_shot_loss_pending)
+        { fprintf(stderr, "drop ack failed type=%u pending=%u generation=%u\n",
+            failed_type, s_shot_loss_pending, generation);
           return false; }
 
     coffee_shot_record_t record = {};
@@ -5129,10 +5111,9 @@ static bool run_drop_case(uint32_t capacity, uint8_t failed_type,
         return false;
     }
 
-    recorder.acknowledge_loss(generation);
     coffee_shot_live_summary_t after_ack = {};
     recorder.live_summary(&after_ack);
-    if (recorder.blocked() || recorder.active() != active_before_ack ||
+    if (recorder.active() != active_before_ack ||
         recorder.partial_cycles() != cycles_before_ack ||
         memcmp(&before_ack, &after_ack, sizeof(before_ack)) != 0) return false;
 
@@ -5154,7 +5135,6 @@ static bool loss_snapshot_interleaving_case() {
     s_shot_loss_pending = false;
     s_shot_loss_generation = 0;
     s_shot_loss_revision = 0;
-    s_shot_loss_ack_generation = 0;
     s_shot_loss = {};
     FakeQueue queue = {};
     queue.capacity = 16;
@@ -5209,7 +5189,7 @@ static bool loss_snapshot_interleaving_case() {
 
     s_inject_secondary_loss = true;
     if (process_shot_loss_latch(storage) || !s_shot_loss_pending ||
-        s_shot_loss.revision != 2 || shot_loss_ack_snapshot() != 0 ||
+        s_shot_loss.revision != 2 || s_shot_loss.generation != generation ||
         queue.count != 0) return false;
     coffee_shot_record_t first = {}, second = {};
     if (coffee_shot_store_shot_detail(&storage.db, "interleave-one",
@@ -5218,7 +5198,7 @@ static bool loss_snapshot_interleaving_case() {
             &second) != SQLITE_NOTFOUND) return false;
 
     if (!process_shot_loss_latch(storage) || s_shot_loss_pending ||
-        shot_loss_ack_snapshot() != generation || queue.count != 0 ||
+        queue.count != 0 ||
         coffee_shot_store_shot_detail(&storage.db, "interleave-one",
             &first) != SQLITE_NOTFOUND ||
         coffee_shot_store_shot_detail(&storage.db, "interleave-two",
@@ -5245,14 +5225,12 @@ static bool input_gap_quality_case() {
     s_shot_loss_pending = false;
     s_shot_loss_generation = 0;
     s_shot_loss_revision = 0;
-    s_shot_loss_ack_generation = 0;
     s_shot_loss = {};
     FakeQueue queue = {};
     queue.capacity = 16;
     s_shot_event_queue = &queue;
     StartContext start = {};
-    BrewCupMetrics recorder_cup{};
-    CoffeeShotRecorder recorder{recorder_cup};
+    CoffeeShotRecorder recorder{};
     recorder.configure(recorder_emit_event, nullptr, make_start, &start);
     recorder.qualified_cycle(1000000, 90.0f, 10.0f, false);
     recorder.qualified_cycle(2000000, 91.0f, 10.0f, true);
@@ -5268,9 +5246,9 @@ static bool input_gap_quality_case() {
     recorder.transport_gap(12000000,
         COFFEE_SHOT_QUALITY_STALE_MACHINE |
         COFFEE_SHOT_QUALITY_TELEMETRY_GAP);
-    if (recorder.active() || recorder.blocked() || queue.count < 3) {
-        fprintf(stderr, "input gap recorder shape active=%u blocked=%u queue=%u\n",
-            recorder.active(), recorder.blocked(), queue.count);
+    if (recorder.active() || queue.count < 3) {
+        fprintf(stderr, "input gap recorder shape active=%u queue=%u\n",
+            recorder.active(), queue.count);
         return false;
     }
     if (!persist_queue(&queue)) {
@@ -5548,8 +5526,7 @@ static bool preinfusion_shot_detail_roundtrip_case() {
         snprintf(start.recipe_id, sizeof(start.recipe_id), "%s", recipe.id);
         start.recipe_revision = recipe.revision;
         int store_rc = SQLITE_OK;
-        BrewCupMetrics recorder_cup{};
-        CoffeeShotRecorder recorder{recorder_cup};
+        CoffeeShotRecorder recorder{};
         recorder.configure(
             [](void *context, coffee_shot_event_t *event, uint32_t *loss) {
                 *loss = 0;

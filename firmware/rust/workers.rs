@@ -3,11 +3,18 @@
 use crate::Context;
 use core::ptr::NonNull;
 
+#[cfg(target_arch = "xtensa")]
+unsafe extern "C" {
+    fn telemetry_service(turn: &mut Turn);
+}
+
+#[cfg(not(target_arch = "xtensa"))]
 callback!(dispatch, Dispatch, () -> ());
 
 #[repr(C)]
 pub struct TelemetryDriver {
     context: Context,
+    #[cfg(not(target_arch = "xtensa"))]
     service: Dispatch,
     chord_us: u64,
 }
@@ -23,22 +30,28 @@ enum Phase {
 }
 
 // The telemetry adapter supplies the most recent snapshot, then consumes
-// a wait and at most one loss acknowledgement. It owns the detached input.
+// the bounded wait. It owns the detached input.
 #[repr(C)]
 struct Turn {
     now: u64,
     rise: u64,
     context: Context,
-    ack: u32,
     wait_ms: u32,
     phase: Phase,
     drained: bool,
 }
 
 impl Turn {
-    fn run(&mut self, driver: &TelemetryDriver, phase: Phase) {
+    fn run(&mut self, _driver: &TelemetryDriver, phase: Phase) {
         self.phase = phase;
-        dispatch(driver.service, (self as *mut Self).cast());
+        // The adapter borrows this detached turn synchronously. Its context
+        // belongs exclusively to this task for the duration of the loop.
+        #[cfg(target_arch = "xtensa")]
+        unsafe {
+            telemetry_service(self)
+        }
+        #[cfg(not(target_arch = "xtensa"))]
+        dispatch(_driver.service, (self as *mut Self).cast());
     }
 }
 
@@ -66,20 +79,13 @@ pub extern "C" fn coffee_telemetry_task(driver: &mut TelemetryDriver) {
         now: 0,
         rise: 0,
         context: state.as_ptr(),
-        ack: 0,
         wait_ms: 0,
         phase: Phase::Initialize,
         drained: false,
     };
     turn.run(driver, Phase::Initialize);
-    let mut seen = 0;
     loop {
         turn.run(driver, Phase::Snapshot);
-        if turn.ack == 0 || turn.ack == seen {
-            turn.ack = 0;
-        } else {
-            seen = turn.ack;
-        }
         turn.wait_ms = wait_ms(turn.now, turn.rise, driver.chord_us);
         turn.run(driver, Phase::Receive);
         // A queued machine edge can still qualify the chord. Settle the
