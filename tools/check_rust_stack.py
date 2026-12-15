@@ -114,6 +114,7 @@ CALLBACKS = {"coffee::transport::" + name for name in (
     "lifecycle::reserve", "lifecycle::install", "lifecycle::port_op",
     "lifecycle::timed", "lifecycle::publish",
 )}
+CALLBACKS.add("coffee::display::worker::invoke")
 CALLBACKS.update("coffee::pump::port::" + name for name in (
     "worker", "create", "attach", "release", "read", "write", "probe",
 ))
@@ -143,7 +144,7 @@ ROOTS = OTA_COMMON | {
     "coffee_ota_classify_state_lookup", "coffee_ota_untracked_boot_decision",
     "coffee_telemetry_task", "coffee_storage_next", "coffee_recorder_step",
     "coffee_shot_start_utc_for_capture",
-    "coffee_display_plan", "coffee_display_applied",
+    "coffee_display_task", "coffee_display_utc",
     "coffee_brew_task",
     "coffee_machine_profile_decode",
     "coffee_preinfusion_begin", "coffee_preinfusion_fail", "coffee_preinfusion_init",

@@ -108,13 +108,13 @@ class NativeOwnerSeamTests(unittest.TestCase):
 
         self.assertIn('xTaskCreate(coffee_telemetry_task, "coffee_telemetry"',
                       DATA_PLANE)
-        self.assertIn('xTaskCreate(display_task, "coffee_display"',
+        self.assertIn('xTaskCreate(coffee_display_timing::coffee_display_task, "coffee_display"',
                       DATA_PLANE)
         for stage in ("telemetry_task_enter", "telemetry_worker_ready",
                       "display_task_enter", "display_canvas_ready",
                       "display_canvas_create_failed"):
             self.assertIn('"%s"' % stage, DATA_PLANE)
-        display_task = function_body(DATA_PLANE, "void display_task(")
+        display_task = function_body(DATA_PLANE, "DisplayTaskState *display_open(")
         self.assertIn("vTaskDelete(nullptr)", display_task)
 
     def test_connect_call_and_connect_event_failures_have_distinct_status_stages(self):

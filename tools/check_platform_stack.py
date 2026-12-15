@@ -25,7 +25,7 @@ SUPERVISOR = {"idf_reserve", "idf_request_stop", "idf_drain_tx", "idf_release",
 APPLICATION_TASKS = {
     "coffee_brew_task": (4096, 19), "coffee_telemetry_task": (4096, 5),
     "storage_task": (8192, 1), "touch_task": (3072, 2),
-    "display_task": (4096, 2), "coffee_pump_task": (3072, 2),
+    "coffee_display_task": (4096, 2), "coffee_pump_task": (3072, 2),
 }
 PRESSURE_IO = {
     "(anonymous namespace)::pump_pressure_start_conversion(void*)": "i2c_master_transmit",

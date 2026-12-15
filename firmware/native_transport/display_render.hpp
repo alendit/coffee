@@ -19,7 +19,6 @@ struct DisplayRenderState {
     DisplayLayout layout;
     double temperatures[COFFEE_GRAPH_POINTS], heaters[COFFEE_GRAPH_POINTS];
     uint64_t graph_sequence;
-    uint64_t signature;
     uint32_t pressure_generation, scale_epoch;
     uint64_t pressure_quality_us;
 };
@@ -96,6 +95,7 @@ uint64_t display_frame_signature(const coffee_display_ui_command_t *commands,
     return hash;
 }
 
+__attribute__((noinline))
 void display_refresh_model(DisplayRenderState &state) {
     auto &model = state.model;
     auto &frame = state.frame;
@@ -228,10 +228,8 @@ void display_refresh_model(DisplayRenderState &state) {
     }
     if (new_shot) {
         live.review_stop[0] = 0;
-        time_t timestamp = time(nullptr);
-        struct tm utc = {};
-        gmtime_r(&timestamp, &utc);
-        strftime(live.timestamp, sizeof(live.timestamp), "%d.%m.%Y %H:%M UTC", &utc);
+        static_assert(sizeof(live.timestamp) == 24, "display UTC buffer");
+        coffee_display_timing::coffee_display_utc(time(nullptr), live.timestamp);
     }
     live.graph_mask = context.graph_mask;
     if (model.recipe.profile_kind == COFFEE_RECIPE_STAGES &&

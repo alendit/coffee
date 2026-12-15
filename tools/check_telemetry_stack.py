@@ -301,10 +301,20 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
         path(task, timer, "coffee_timer_receipt")), manager)
     check("Storage queue and retry schedule", path("storage_task", "storage_task_loop",
           "coffee_storage_next"), storage)
-    check("Display power and presentation", max(
-        path("display_task", "coffee_display_plan"),
-        path("display_task", "coffee_display_applied")),
-        _configured_task_stack_bytes(source, "display_task") - reserve)
+    panel = "coffee_panel_service"
+    display = "coffee_display_task"
+    budget_display = _configured_task_stack_bytes(source, "coffee_display_timing::" + display) - reserve
+    table = _select_symbol(symbols, "panel driver", lambda n: n.endswith("::panel_driver"))
+    _verify_callbacks(objdump, elf, table, [symbol(panel)[0]])
+    if application[symbol(display)[0]][1] != table[0]:
+        raise ValueError("unexpected display task argument")
+    port = _select_symbol(symbols, "pump driver", lambda n: n.endswith("::s_port_driver"))
+    if application[symbol("coffee_pump_task")[0]][1] != port[0]:
+        raise ValueError("unexpected pump task argument")
+    prefix = platform.retained[display]
+    check("Display power and presentation", rust[display], budget_display)
+    check("Display shot-start UTC", prefix +
+          path(panel, "display_refresh_model", "coffee_display_utc"), budget_display)
     limits = {name: supervisor - lifecycle for name in check_platform_stack.SUPERVISOR_TABLE
               if name not in check_platform_stack.SUPERVISOR}
     limits["each_gatt_callback"] = manager - gatt
@@ -528,26 +538,6 @@ def _configured_task_stack_bytes(source, task="coffee_telemetry_task"):
     return int(matches[0])
 
 
-def _display_start_stack(objdump, elf, symbols, frame_sets):
-    """First Brew frame formats a numeric UTC date inside the model refresh.
-
-    Follow actual call addresses. This newlib links two different frames
-    with the same local __strftime symbol name.
-    """
-    frames = {}
-    caller = None
-    for label in ("display_task", "display_refresh_model", "strftime",
-                  "__strftime", "sniprintf", "_svfiprintf_r", "__ssprint_r"):
-        symbol = _select_symbol(
-            symbols, label,
-            lambda name: name == label or name.startswith(
-                ("(anonymous namespace)::" + label + "(", label + "$")),
-            caller_disassembly=caller)
-        frames[label] = _compiled_frame(frame_sets, symbol, label)
-        caller = _disassemble(objdump, elf, symbol)
-    return frames
-
-
 def _disassemble(objdump, elf, symbol):
     address, size, _name = symbol
     return _run([str(objdump), "-dC",
@@ -672,18 +662,6 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission, evidence_path=N
         platform.charge(task, start, 0, allocation - fixed_reserve - irq_admission, paths)
     evidence["platform"] = platform.evidence()
     evidence["required_external_subtree_limits_bytes"] = limits
-    display_frames = _display_start_stack(objdump, elf, symbols, frame_sets)
-    display_budget = (_configured_task_stack_bytes(data_plane_source, "display_task")
-                      - fixed_reserve - irq_admission)
-    display_depth = sum(display_frames.values())
-    print("display shot-start UTC frames: " + ", ".join(
-        "%s=%d" % item for item in display_frames.items()))
-    print("display shot-start UTC path: %d B; frame budget: %d B" %
-          (display_depth, display_budget))
-    if display_depth > display_budget:
-        raise ValueError(f"display shot-start UTC path exceeds {display_budget} B")
-    paths["Display shot-start UTC"] = {"depth_bytes": display_depth,
-                                       "available_bytes": display_budget}
     if evidence_path is not None:
         evidence_path.write_text(json.dumps(evidence, sort_keys=True))
     print("PASS: telemetry and brew tasks and selected display paths fit with both reserves")

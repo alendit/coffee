@@ -1,6 +1,17 @@
-//! Display-task policy. A busy mailbox never advances the presented frame.
-//! The caller owns the panel, calendar clock, canvas and retained layout.
+//! Frame admission, sleep schedules and presentation receipts.
+mod calendar;
+mod worker;
 
+#[derive(Default)]
+#[repr(C)]
+pub struct SleepSettings {
+    enabled: bool,
+    scheduled: bool,
+    start: u16,
+    end: u16,
+}
+
+#[derive(Default)]
 pub struct Display {
     awake_until: u64,
     generation: u32,
@@ -12,6 +23,7 @@ pub struct Display {
 const _: () = assert!(size_of::<Display>() <= 16 && align_of::<Display>() <= 8);
 
 #[repr(C)]
+#[derive(Default)]
 pub struct Input {
     now: u64,
     uart: u64,
@@ -25,15 +37,19 @@ pub struct Input {
 }
 
 #[repr(u8)]
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub enum Reason {
+    #[default]
     Idle,
     Uart,
     Manual,
     Ota,
     Restoring,
+    KeptAwake,
 }
 
 #[repr(u8)]
+#[derive(PartialEq, Eq)]
 pub enum Draw {
     IfChanged,
     CompareSignature,
@@ -48,7 +64,7 @@ pub struct Plan {
     manual: bool,
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_display_plan(state: &mut Display, snapshot: &Input) -> Plan {
     let idle = u64::from(snapshot.idle_ms) * 1000;
     if snapshot.button {
@@ -97,7 +113,7 @@ const LAYOUT: u8 = 0;
 const OVERLAY: u8 = 1;
 const ROTATED: u8 = 2;
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_display_applied(
     state: &mut Display,
     event: u8,

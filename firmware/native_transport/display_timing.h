@@ -1,6 +1,7 @@
 #ifndef COFFEE_DISPLAY_TIMING_H
 #define COFFEE_DISPLAY_TIMING_H
 
+#include <stddef.h>
 #include <stdint.h>
 #include <time.h>
 
@@ -25,38 +26,20 @@ struct Snapshot {
     SleepSettings sleep_settings;
 };
 
-inline int berlin_minute(time_t now) {
-    // The UTC clock starts at the Unix epoch until SNTP initializes it.
-    if (now < 1577836800) return -1;
-    struct tm utc = {};
-    if (!gmtime_r(&now, &utc)) return -1;
-    // Berlin changes offset at 01:00 UTC on the last Sunday of March and October.
-    const bool after_change = utc.tm_mday - utc.tm_wday >= 25 &&
-        (utc.tm_wday != 0 || utc.tm_hour >= 1);
-    const bool summer = (utc.tm_mon > 2 && utc.tm_mon < 9) ||
-        (utc.tm_mon == 2 && after_change) ||
-        (utc.tm_mon == 9 && !after_change);
-    return ((utc.tm_hour + (summer ? 2 : 1)) * 60 + utc.tm_min) % 1440;
-}
-
+extern "C" void coffee_display_utc(int64_t seconds, char *text);
+#ifndef ESP_PLATFORM
+struct ScheduleClock;
+extern "C" bool coffee_display_allows_sleep(ScheduleClock *, const SleepSettings *, int64_t);
+extern "C" int coffee_berlin_minute(int64_t now);
+inline int berlin_minute(time_t now) { return coffee_berlin_minute(now); }
 struct ScheduleClock {
-    time_t utc_minute = -1;
-    int local_minute = -1;
-
+    int64_t minute = -1;
+    int32_t local = -1;
     bool allows_sleep(const SleepSettings &settings, time_t now) {
-        if (!settings.enabled) return false;
-        if (!settings.scheduled) return true;
-        if (now / 60 != utc_minute) {
-            utc_minute = now / 60;
-            local_minute = berlin_minute(now);
-        }
-        if (local_minute < 0) return false;
-        const bool after_start = local_minute >= settings.start_minute;
-        const bool before_end = local_minute < settings.end_minute;
-        return settings.start_minute > settings.end_minute ?
-            after_start || before_end : after_start && before_end;
+        return coffee_display_allows_sleep(this, &settings, now);
     }
 };
+#endif
 
 inline uint64_t age_us(uint64_t timestamp, uint64_t now) {
     return now >= timestamp ? now - timestamp : 0;
@@ -69,6 +52,31 @@ inline bool ui_stale(bool available, uint64_t, uint64_t) {
 
 enum class PowerReason : uint8_t { Idle, Uart, Manual, Ota, Restoring, KeptAwake };
 
+struct Input {
+    uint64_t now, uart, requested_until;
+    uint32_t generation, idle_ms;
+    bool button, overlay, awake, stale;
+};
+enum class Operation : uint8_t {
+    Open, Refresh, Clock, Power, Compare, Acquire, Remember, Skip,
+    Overlay, Layout, Present, Installed, Record, Capture
+};
+struct Exchange {
+    Input input;
+    uint64_t signature;
+    int64_t utc;
+    uint32_t generation;
+    SleepSettings sleep;
+    Operation operation;
+    PowerReason reason;
+    bool manual, rotated, unchanged, acquired, installing;
+};
+static_assert(sizeof(Exchange) == 80 && offsetof(Exchange, operation) == 66, "panel exchange");
+struct Driver {
+    void *(*service)(void *, Exchange *);
+};
+extern "C" void coffee_display_task(void *);
+#ifndef ESP_PLATFORM
 class DisplayOwner {
     [[maybe_unused]] alignas(8) uint64_t storage[2] = {};
 public:
@@ -77,11 +85,6 @@ public:
     DisplayOwner &operator=(const DisplayOwner &) = delete;
 };
 
-struct Input {
-    uint64_t now, uart, requested_until;
-    uint32_t generation, idle_ms;
-    bool button, overlay, awake, stale;
-};
 enum class Draw : uint8_t { IfChanged, CompareSignature, Redraw, Overlay };
 struct Plan {
     PowerReason reason;
@@ -91,6 +94,8 @@ struct Plan {
 enum class Event : uint8_t { Layout, Overlay, Rotated };
 extern "C" Plan coffee_display_plan(DisplayOwner *, const Input *);
 extern "C" void coffee_display_applied(DisplayOwner *, Event, uint32_t generation, bool stale);
+
+#endif
 
 inline const char *reason_name(PowerReason reason) {
     switch (reason) {

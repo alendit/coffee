@@ -847,7 +847,8 @@ extern "C" bool coffee_data_plane_start(void) {
     coffee_startup_diagnostics_checkpoint(
         "display_task_create_enter", "main", "enter", nullptr);
     before = internal_heap_sample();
-    if (xTaskCreate(display_task, "coffee_display", 4096, nullptr,
+    if (xTaskCreate(coffee_display_timing::coffee_display_task, "coffee_display", 4096,
+                    const_cast<coffee_display_timing::Driver *>(&panel_driver),
                     tskIDLE_PRIORITY + 2, &s_display_task) != pdPASS)
         return task_failed("display task", before);
     coffee_startup_diagnostics_checkpoint(

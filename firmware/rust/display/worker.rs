@@ -1,0 +1,164 @@
+//! Single display owner. Only a successfully acquired layout can change
+//! the retained signature. A failed mailbox read cannot wake a blank panel.
+use super::*;
+use crate::Context;
+use calendar::{Schedule, coffee_display_allows_sleep};
+use core::ptr::NonNull;
+
+#[repr(u8)]
+#[derive(Default)]
+enum Operation {
+    #[default]
+    Open,
+    Refresh,
+    Clock,
+    Power,
+    Compare,
+    Acquire,
+    Remember,
+    Skip,
+    Overlay,
+    Layout,
+    Present,
+    Installed,
+    Record,
+    Capture,
+}
+
+#[derive(Default)]
+#[repr(C)]
+struct Exchange {
+    input: Input,
+    signature: u64,
+    utc: i64,
+    generation: u32,
+    sleep: SleepSettings,
+    operation: Operation,
+    reason: Reason,
+    manual: bool,
+    rotated: bool,
+    unchanged: bool,
+    acquired: bool,
+    installing: bool,
+}
+
+const _: () =
+    assert!(size_of::<Exchange>() == 80 && core::mem::offset_of!(Exchange, operation) == 66);
+
+callback!(invoke, Service, (turn: &mut Exchange) -> Context);
+
+// One immutable port, pinned to the linked M5 adapter. Open consumes the
+// driver setup and returns the PSRAM canvas and snapshot workspace once.
+#[repr(C)]
+pub struct Driver {
+    service: Service,
+}
+
+struct Panel {
+    workspace: NonNull<core::ffi::c_void>,
+    service: Service,
+    turn: Exchange,
+}
+
+impl Panel {
+    fn open(service: Service) -> Option<Self> {
+        let mut turn = Exchange::default();
+        let workspace = NonNull::new(invoke(service, core::ptr::null_mut(), &mut turn))?;
+        turn.input.awake = true;
+        Some(Self {
+            workspace,
+            service,
+            turn,
+        })
+    }
+
+    fn perform(&mut self, operation: Operation) -> Option<()> {
+        self.turn.operation = operation;
+        let ptr = self.workspace.as_ptr();
+        (invoke(self.service, ptr, &mut self.turn) == ptr).then_some(())
+    }
+}
+
+#[derive(Default)]
+struct Owner {
+    display: Display,
+    schedule: Schedule,
+    signature: u64,
+}
+
+impl Owner {
+    fn cycle(&mut self, panel: &mut Panel) -> Option<()> {
+        use Operation::*;
+        panel.perform(Refresh)?;
+        if panel.turn.rotated {
+            coffee_display_applied(&mut self.display, ROTATED, 0, false);
+            return Some(());
+        }
+        let plan = coffee_display_plan(&mut self.display, &panel.turn.input);
+        panel.turn.manual = plan.manual;
+        panel.turn.reason = plan.reason;
+        if plan.reason == Reason::Idle {
+            if panel.turn.sleep.enabled && panel.turn.sleep.scheduled {
+                panel.perform(Clock)?;
+            }
+            if !coffee_display_allows_sleep(&mut self.schedule, &panel.turn.sleep, panel.turn.utc) {
+                panel.turn.reason = Reason::KeptAwake;
+            }
+        }
+        panel.perform(Power)?;
+        if panel.turn.reason == Reason::Idle {
+            panel.turn.input.awake = false;
+            return panel.perform(Capture);
+        }
+
+        if plan.draw == Draw::IfChanged {
+            panel.perform(Compare)?;
+            if panel.turn.unchanged {
+                panel.perform(Skip)?;
+                return panel.perform(Capture);
+            }
+        }
+        let presented;
+        if plan.draw == Draw::Overlay {
+            presented = true;
+            panel.perform(Overlay)?;
+            panel.perform(Present)?;
+            coffee_display_applied(&mut self.display, OVERLAY, 0, false);
+            if panel.turn.installing {
+                panel.perform(Installed)?;
+            }
+        } else {
+            panel.perform(Acquire)?;
+            if !panel.turn.acquired {
+                return panel.perform(Capture);
+            }
+            let unchanged = plan.draw != Draw::Redraw && self.signature == panel.turn.signature;
+            presented = !unchanged;
+            if !unchanged {
+                panel.perform(Layout)?;
+            }
+            panel.perform(Remember)?;
+            panel.perform(if unchanged { Skip } else { Present })?;
+            self.signature = panel.turn.signature;
+            coffee_display_applied(
+                &mut self.display,
+                LAYOUT,
+                panel.turn.generation,
+                panel.turn.input.stale,
+            );
+        }
+        panel.turn.input.awake = true;
+        if presented {
+            panel.perform(Record)?;
+        }
+        panel.perform(Capture)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn coffee_display_task(driver: &Driver) {
+    if let Some(mut panel) = Panel::open(driver.service) {
+        let mut owner = Owner::default();
+        while owner.cycle(&mut panel).is_some() {}
+    }
+}

@@ -827,6 +827,18 @@ service_code + "\n" + wake_api_code + r'''
 #define time(unused) g_wall_time
 ''' + task_code + r'''
 #undef time
+// End a simulated run inside the adapter. No C++ exception crosses Rust.
+static void *simulated_panel(void *workspace, coffee_display_timing::Exchange *turn) {
+    try {
+        return panel_driver.service(workspace, turn);
+    } catch (const StopLoop &) {
+        return nullptr;
+    }
+}
+static void run_panel() {
+    coffee_display_timing::Driver port = {simulated_panel};
+    coffee_display_timing::coffee_display_task(&port);
+}
 uint8_t g_applied_sound_volume = coffee_shot_sounds::kVolume;
 void display_sound_service(coffee_shot_sounds::Observer &observer,
                            coffee_shot_sounds::ModeObserver &mode_observer,
@@ -874,7 +886,7 @@ static void run_case(bool sleeping, bool stale = false,
     g_publish_after_frame_start = publish_after_frame_start;
     g_publish_during_acquire = publish_during_acquire;
     g_inject_remote_wake = false;
-    try { display_task(nullptr); } catch (const StopLoop &) {}
+    run_panel();
 
     const int expected_frames = publish_after_frame_start || g_advance_to_morning ? 2 : 1;
     assert(g_render_count == expected_frames);
@@ -936,7 +948,7 @@ static void run_explicit_wake_case(bool busy_mailbox = false) {
     g_inject_sleep = true;
     g_inject_remote_wake = true;
     g_fail_first_wake_acquire = busy_mailbox;
-    try { display_task(nullptr); } catch (const StopLoop &) {}
+    run_panel();
 
     assert(g_delay_calls == (busy_mailbox ? 6 : 5));
     assert(M5.Display.sleep_calls == 2); // It returns to normal idle sleep after the request expires.
@@ -1000,7 +1012,7 @@ static void run_ota_overlay_capture_case() {
     g_inject_ota_on_second_frame = true;
     g_inject_confirm_after_ota = true;
     g_fail_first_ota_restore_acquire = true;
-    try { display_task(nullptr); } catch (const StopLoop &) {}
+    run_panel();
 
     assert(M5.Display.sleep_calls == 0); // OTA and restoration bypass UART-idle sleep.
     assert(M5.Display.pushes == 3); // Baseline, OTA, then the complete restored UI.
@@ -1481,7 +1493,7 @@ int main() {
     s_sound_volume = 120;
     s_sound_muted = false;
     M5.Speaker.played.clear();
-    try { display_task(nullptr); } catch (const StopLoop &) {}
+    run_panel();
     assert((M5.Speaker.played == std::vector<Cue>{Cue::Start, Cue::PreinfusionEnd,
         Cue::End, Cue::Standby, Cue::Wake, Cue::SteamStart, Cue::SteamEnd,
         Cue::SteamStart, Cue::SteamEnd}));

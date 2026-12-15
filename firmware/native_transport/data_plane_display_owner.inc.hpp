@@ -571,7 +571,27 @@ void display_sound_service(coffee_shot_sounds::Observer &observer,
 
 #include "display_render.hpp"
 
-void display_task(void *) {
+// Only the display task receives this PSRAM allocation. The driver
+// borrows the canvas, speakers and detached layout for one operation.
+struct DisplayTaskState {
+    DisplayRenderState render;
+    coffee_ota_upload_status_t ota;
+    coffee_ota_display::View view;
+    M5Canvas canvas{&M5.Display};
+    coffee_shot_sounds::Observer sound;
+    coffee_shot_sounds::ModeObserver mode_sound;
+    bool speaker_ready = false, speaker_active = false;
+    uint8_t volume = coffee_shot_sounds::kVolume;
+    uint64_t speaker_idle_us = 0;
+    TickType_t last_frame = 0;
+    uint64_t cycle_started = 0, render_done = 0, finished = 0;
+    uint64_t previous_cycle = 0, previous_present = 0;
+    DisplayTaskState() = default;
+    DisplayTaskState(const DisplayTaskState &) = delete;
+    DisplayTaskState &operator=(const DisplayTaskState &) = delete;
+};
+
+static __attribute__((noinline)) DisplayTaskState *display_open() {
     coffee_startup_diagnostics_checkpoint(
         "display_task_enter", "display", "enter", nullptr);
     uint8_t initial_rotation = COFFEE_DISPLAY_DEFAULT_ROTATION;
@@ -595,7 +615,7 @@ void display_task(void *) {
             "display_rotation_init_failed", "display", "degraded",
             "rotation dimensions did not match CoreS3 panel");
         vTaskDelete(nullptr);
-        return;
+        return nullptr;
     }
     display_geometry_publish(initial_rotation,
         static_cast<uint16_t>(initial_width),
@@ -604,20 +624,13 @@ void display_task(void *) {
     portENTER_CRITICAL(&s_lock);
     s_display_rotation_initialized = true;
     portEXIT_CRITICAL(&s_lock);
-    // Both objects would otherwise occupy the 4 KiB task stack through the
-    // entire shot-start refresh, including newlib's UTC formatter.
-    struct DisplayTaskState {
-        DisplayRenderState render;
-        coffee_ota_upload_status_t ota;
-        M5Canvas canvas{&M5.Display};
-    };
     void *storage = heap_caps_calloc(1, sizeof(DisplayTaskState),
                                      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (storage == nullptr) {
         coffee_startup_diagnostics_checkpoint("display_model_create_failed", "display",
             "degraded", "display state allocation failed");
         vTaskDelete(nullptr);
-        return;
+        return nullptr;
     }
     auto *task = new (storage) DisplayTaskState;
     auto *render_state = &task->render;
@@ -636,27 +649,23 @@ void display_task(void *) {
         ++s_status.display_errors;
         portEXIT_CRITICAL(&s_lock);
         vTaskDelete(nullptr);
-        return;
+        return nullptr;
     }
     coffee_startup_diagnostics_checkpoint(
         "display_canvas_ready", "display", "ok", nullptr);
-    coffee_shot_sounds::Observer sound_observer;
-    coffee_shot_sounds::ModeObserver mode_sound_observer;
     auto speaker_config = M5.Speaker.config();
     speaker_config.sample_rate = coffee_shot_sounds::kOutputSampleRate;
     speaker_config.dma_buf_count = coffee_shot_sounds::kDmaBufferCount;
     speaker_config.dma_buf_len = coffee_shot_sounds::kDmaBufferLength;
     M5.Speaker.config(speaker_config);
-    const bool speaker_ready = M5.Speaker.isEnabled();
-    uint8_t applied_sound_volume = coffee_shot_sounds::kVolume;
+    const bool speaker_ready = task->speaker_ready = M5.Speaker.isEnabled();
+    auto &applied_sound_volume = task->volume;
     coffee_data_plane_sound_settings_get(&applied_sound_volume, nullptr);
     if (speaker_ready) M5.Speaker.setVolume(applied_sound_volume);
     coffee_startup_diagnostics_checkpoint("shot_sound_ready", "display",
         speaker_ready ? "ok" : "degraded",
         speaker_ready ? "speaker initialization deferred until first cue" :
                         "speaker unavailable");
-    bool speaker_active = false;
-    uint64_t speaker_idle_since_us = 0;
     portENTER_CRITICAL(&s_lock);
     s_display_task_ready = true;
     portEXIT_CRITICAL(&s_lock);
@@ -667,38 +676,45 @@ void display_task(void *) {
         s_display_presented_at_us = 0;
         xSemaphoreGive(s_display_capture_mutex);
     }
-    TickType_t last_frame_at = xTaskGetTickCount();
-    using coffee_display_timing::Draw;
-    using coffee_display_timing::Event;
-    coffee_display_timing::DisplayOwner display;
-    coffee_display_timing::ScheduleClock schedule_clock;
-    bool display_awake = true;
-    uint64_t previous_cycle_us = 0, previous_present_us = 0;
+    task->last_frame = xTaskGetTickCount();
     portENTER_CRITICAL(&s_lock);
     s_status.display_awake = 1;
     portEXIT_CRITICAL(&s_lock);
-    for (;;) {
-        vTaskDelayUntil(&last_frame_at, pdMS_TO_TICKS(200));
-        const uint64_t cycle_started = now_us();
+    return task;
+}
+
+extern "C" void *coffee_panel_service(void *workspace,
+                                       coffee_display_timing::Exchange *turn) {
+    using coffee_display_timing::Operation;
+    using coffee_display_timing::PowerReason;
+    if (!workspace) return display_open();
+    auto *task = static_cast<DisplayTaskState *>(workspace);
+    auto *render_state = &task->render;
+    auto &canvas = task->canvas;
+    auto &layout = render_state->layout;
+    auto &input = turn->input;
+    switch (turn->operation) {
+    case Operation::Open:
+        return nullptr;
+    case Operation::Refresh: {
+        vTaskDelayUntil(&task->last_frame, pdMS_TO_TICKS(200));
+        const uint64_t cycle_started = task->cycle_started = now_us();
         portENTER_CRITICAL(&s_lock);
         ++s_display_profile.cycles;
-        if (previous_cycle_us) {
-            unsigned bucket = (cycle_started - previous_cycle_us) / 5000;
+        if (task->previous_cycle) {
+            unsigned bucket = (cycle_started - task->previous_cycle) / 5000;
             ++s_display_profile.cycle_intervals[bucket < 64 ? bucket : 63];
         }
         portEXIT_CRITICAL(&s_lock);
-        previous_cycle_us = cycle_started;
+        task->previous_cycle = cycle_started;
         display_refresh_model(*render_state);
-        display_sound_service(sound_observer, mode_sound_observer,
-                              render_state->input,
-                              render_state->frame.view == COFFEE_DISPLAY_BREW,
-                              speaker_ready, applied_sound_volume,
-                              speaker_active,
-                              speaker_idle_since_us);
-        if (display_rotation_apply_pending(canvas)) {
-            coffee_display_applied(&display, Event::Rotated, 0, false);
+        display_sound_service(task->sound, task->mode_sound, render_state->input,
+            render_state->frame.view == COFFEE_DISPLAY_BREW, task->speaker_ready,
+            task->volume, task->speaker_active, task->speaker_idle_us);
+        turn->rotated = display_rotation_apply_pending(canvas);
+        if (turn->rotated) {
             coffee_data_plane_control_owner_wake_ui();
-            continue;
+            break;
         }
         if (!s_touch_task_ready) M5.update();
         const bool button_wake = s_touch_task_ready ? take_display_button_wake() :
@@ -710,7 +726,7 @@ void display_task(void *) {
         memset(&ota_status, 0, sizeof(ota_status));
         const bool ota_status_available =
             coffee_data_plane_ota_status(nullptr, &ota_status);
-        const coffee_ota_display::View ota_view =
+        task->view =
             coffee_ota_display::make_view(
                 ota_status_available ? ota_status.state : kOtaIdle,
                 ota_status_available ? ota_status.journal_phase : 0,
@@ -719,107 +735,83 @@ void display_task(void *) {
                 ota_status_available ? ota_status.size_bytes : 0);
         bool ui_stale = display_ui_stale_at(
             timing.ui_available, timing.ui_publish_us, timing.now_us);
-        const coffee_display_timing::Input input = {
+        turn->sleep = timing.sleep_settings;
+        turn->installing = task->view.phase == coffee_ota_display::Phase::Installing;
+        input = {
             timing.now_us, timing.uart_activity_us,
             wake_pending ? requested_wake_deadline_us : 0,
             timing.ui_generation, kDisplayIdleMs,
-            button_wake, ota_view.visible, display_awake, ui_stale,
+            button_wake, task->view.visible, input.awake, ui_stale,
         };
-        const auto plan = coffee_display_plan(&display, &input);
-        auto power_reason = plan.reason;
-        if (power_reason == coffee_display_timing::PowerReason::Idle &&
-            !schedule_clock.allows_sleep(timing.sleep_settings,
-                timing.sleep_settings.enabled && timing.sleep_settings.scheduled ?
-                    time(nullptr) : 0)) {
-            power_reason = coffee_display_timing::PowerReason::KeptAwake;
-        }
+        break;
+    }
+    case Operation::Clock:
+        turn->utc = time(nullptr);
+        break;
+    case Operation::Power: {
         portENTER_CRITICAL(&s_lock);
-        if (plan.manual) ++s_status.display_manual_wakes;
+        if (turn->manual) ++s_status.display_manual_wakes;
         coffee_text_copy(s_status.display_power_reason,
-            sizeof(s_status.display_power_reason), coffee_display_timing::reason_name(power_reason));
+            sizeof(s_status.display_power_reason), coffee_display_timing::reason_name(turn->reason));
         portEXIT_CRITICAL(&s_lock);
-        if (power_reason == coffee_display_timing::PowerReason::Idle) {
-            if (display_awake) {
+        if (turn->reason == PowerReason::Idle) {
+            if (input.awake) {
                 M5.Display.sleep();
-                display_awake = false;
                 __atomic_store_n(&s_display_touch_awake, 0, __ATOMIC_RELEASE);
                 portENTER_CRITICAL(&s_lock);
                 s_status.display_awake = 0;
                 ++s_status.display_sleep_transitions;
                 s_status.display_last_sleep_us = now_us();
                 const uint64_t uart_age_ms = coffee_display_timing::age_us(
-                    timing.uart_activity_us, timing.now_us) / 1000ULL;
+                    input.uart, input.now) / 1000ULL;
                 s_status.display_last_sleep_uart_age_ms =
-                    timing.uart_activity_us == 0 || uart_age_ms > UINT32_MAX ?
+                    input.uart == 0 || uart_age_ms > UINT32_MAX ?
                         UINT32_MAX : static_cast<uint32_t>(uart_age_ms);
                 portEXIT_CRITICAL(&s_lock);
             }
             portENTER_CRITICAL(&s_lock);
             ++s_status.display_stale_skipped;
             portEXIT_CRITICAL(&s_lock);
-            display_capture_service(canvas, display_awake);
-            continue;
         }
-        bool waking = !display_awake;
-        if (plan.draw == Draw::IfChanged &&
-            memcmp(&render_state->frame, &render_state->previous_frame,
-                   sizeof(render_state->frame)) == 0 &&
-            render_state->machine.graph_sequence == render_state->graph_sequence) {
-            portENTER_CRITICAL(&s_lock);
-            ++s_status.display_skipped;
-            portEXIT_CRITICAL(&s_lock);
-            display_capture_service(canvas, display_awake);
-            continue;
-        }
-        auto &layout = render_state->layout;
-        const bool overlay = plan.draw == Draw::Overlay;
-        const bool ui_acquired = !overlay && display_ui_snapshot(layout);
-        if (!ui_acquired && !overlay) {
-            // Keep the last complete frame during a busy mailbox, including
-            // OTA restoration. Never replace it with an intermediate blank.
-            display_capture_service(canvas, display_awake);
-            continue;
-        }
-        if (ui_acquired) {
-            const uint64_t signature = display_frame_signature(
+        break;
+    }
+    case Operation::Compare:
+        turn->unchanged = render_state->machine.graph_sequence == render_state->graph_sequence &&
+            memcmp(&render_state->frame, &render_state->previous_frame, sizeof(render_state->frame)) == 0;
+        break;
+    case Operation::Acquire:
+        turn->acquired = display_ui_snapshot(layout);
+        if (turn->acquired) {
+            turn->signature = display_frame_signature(
                 layout.commands, layout.count, &layout.graph, *render_state);
-            if (plan.draw != Draw::Redraw &&
-                render_state->signature == signature) {
-                coffee_display_applied(&display, Event::Layout, layout.generation, ui_stale);
-                render_state->previous_frame = render_state->frame;
-                render_state->graph_sequence = render_state->machine.graph_sequence;
-                portENTER_CRITICAL(&s_lock);
-                ++s_status.display_skipped;
-                portEXIT_CRITICAL(&s_lock);
-                display_capture_service(canvas, display_awake);
-                continue;
-            }
-            render_state->signature = signature;
+            turn->generation = layout.generation;
         }
-        if (overlay) {
-            display_ota_overlay(canvas, ota_status, ota_view);
-        } else if (ui_acquired) {
-            // Layouts do not expire; sensor freshness belongs to native fields.
-            const auto acquired_timing = display_timing_snapshot();
-            ui_stale = display_ui_stale_at(
-                acquired_timing.ui_available, acquired_timing.ui_publish_us,
-                acquired_timing.now_us);
-            display_retained_apply(canvas, layout.commands, layout.count, &layout.graph, *render_state);
-            if (ui_stale) {
-                // This native health marker makes a frozen temperature visibly stale.
-                canvas.drawCircle(canvas.width() - 90, 23, 3, kDisplayAmber);
-            }
-        }
-        if (ui_acquired) {
-            render_state->previous_frame = render_state->frame;
-            render_state->graph_sequence = render_state->machine.graph_sequence;
-        }
-        uint64_t render_done = now_us();
-        if (waking) {
+        break;
+    case Operation::Remember:
+        render_state->previous_frame = render_state->frame;
+        render_state->graph_sequence = render_state->machine.graph_sequence;
+        break;
+    case Operation::Skip:
+        portENTER_CRITICAL(&s_lock);
+        ++s_status.display_skipped;
+        portEXIT_CRITICAL(&s_lock);
+        break;
+    case Operation::Overlay:
+        display_ota_overlay(canvas, task->ota, task->view);
+        break;
+    case Operation::Layout: {
+        const auto timing = display_timing_snapshot();
+        input.stale = display_ui_stale_at(timing.ui_available, timing.ui_publish_us, timing.now_us);
+        display_retained_apply(canvas, layout.commands, layout.count, &layout.graph, *render_state);
+        if (input.stale) canvas.drawCircle(canvas.width() - 90, 23, 3, kDisplayAmber);
+        break;
+    }
+    case Operation::Present:
+        task->render_done = now_us();
+        if (!input.awake) {
             // Compose a complete frame before waking the panel. A failed UI
             // acquisition must not expose an uninitialized canvas.
             M5.Display.wakeup();
-            display_awake = true;
             __atomic_store_n(&s_display_touch_awake, 1, __ATOMIC_RELEASE);
             portENTER_CRITICAL(&s_lock);
             s_status.display_awake = 1;
@@ -831,12 +823,15 @@ void display_task(void *) {
         canvas.pushSprite(0, 0);
         M5.Display.endWrite();
         M5.Display.waitDisplay();
-        uint64_t finished = now_us();
-        coffee_display_applied(&display, overlay ? Event::Overlay : Event::Layout,
-                               overlay ? 0 : layout.generation, ui_stale);
-        if (ota_view.phase == coffee_ota_display::Phase::Installing) {
-            record_ota_rebooting_frame(ota_status.transaction_id);
-        }
+        task->finished = now_us();
+        break;
+    case Operation::Installed:
+        record_ota_rebooting_frame(task->ota.transaction_id);
+        break;
+    case Operation::Record: {
+        const uint64_t finished = task->finished;
+        const uint64_t cycle_started = task->cycle_started;
+        const uint64_t render_done = task->render_done;
         uint64_t render_us = render_done - cycle_started;
         uint64_t push_us = finished - render_done;
         portENTER_CRITICAL(&s_lock);
@@ -848,19 +843,19 @@ void display_task(void *) {
         ++s_display_profile.prepare_times[bucket < 64 ? bucket : 63];
         bucket = push_us / 5000;
         ++s_display_profile.push_times[bucket < 64 ? bucket : 63];
-        if (previous_present_us) {
-            bucket = (finished - previous_present_us) / 5000;
+        if (task->previous_present) {
+            bucket = (finished - task->previous_present) / 5000;
             ++s_display_profile.present_intervals[bucket < 64 ? bucket : 63];
         }
-        previous_present_us = finished;
-        s_status.display_ui_stale = ui_stale ? 1 : 0;
+        task->previous_present = finished;
+        s_status.display_ui_stale = input.stale ? 1 : 0;
         s_status.last_render_us = render_us;
         s_status.last_push_us = push_us;
         if (render_us > s_status.max_render_us) s_status.max_render_us = render_us;
         if (push_us > s_status.max_push_us) s_status.max_push_us = push_us;
         if (finished - cycle_started >= 200000ULL) {
             ++s_status.display_skipped;
-            last_frame_at = xTaskGetTickCount();
+            task->last_frame = xTaskGetTickCount();
         }
         portEXIT_CRITICAL(&s_lock);
         if (display_capture_take(portMAX_DELAY)) {
@@ -869,9 +864,16 @@ void display_task(void *) {
             s_display_presented_at_us = finished;
             xSemaphoreGive(s_display_capture_mutex);
         }
-        display_capture_service(canvas, display_awake);
+        break;
     }
+    case Operation::Capture:
+        display_capture_service(canvas, input.awake);
+        break;
+    }
+    return task;
 }
+
+static const coffee_display_timing::Driver panel_driver = {coffee_panel_service};
 
 // Called synchronously before native workers start. Python's installed profile
 // wins; the legacy NVS value is a read-only fallback and is rechecked after I/O.
