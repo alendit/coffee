@@ -15,7 +15,7 @@ use backlog::Pending;
 use bridge::Port;
 use output::Writer;
 use routing::recent;
-fn same_id(first: &[u8], second: &[u8]) -> bool {
+pub(crate) fn same_id(first: &[u8], second: &[u8]) -> bool {
     first
         .iter()
         .take_while(|&&v| v != 0)

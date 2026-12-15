@@ -205,8 +205,7 @@ void display_refresh_model(DisplayRenderState &state) {
     const uint8_t previous_temperature_state = model.frame.temperature_state;
     const double previous_bluetooth = model.frame.value[COFFEE_DISPLAY_FIELD_bluetooth];
     const double previous_bluetooth_enabled = model.frame.value[COFFEE_DISPLAY_FIELD_bluetooth_enabled];
-    coffee_display_model_observe(&model, &observation);
-    coffee_display_model_shot_review(&model, &shot);
+    coffee_display_update(&model, &observation, &shot);
     if (model.frame.view == COFFEE_DISPLAY_RESULT && context.dismissed_result_start_us &&
         context.dismissed_result_start_us == model.machine_start_us)
         model.frame.view = COFFEE_DISPLAY_READY;

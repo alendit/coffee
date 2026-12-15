@@ -51,6 +51,15 @@ def replay(damaged=False):
     return stream
 
 
+def compare_display(work, flags, archive):
+    (work / "original_model.h").write_text(upstream("display_model.h"))
+    binary = work / "display"
+    subprocess.run(["cc", "-std=c11", "-I", work, *flags,
+                    ROOT / "tools/native_transport/compare_display.c",
+                    archive, "-lm", "-o", binary], check=True)
+    subprocess.run([binary], check=True)
+
+
 def compare_calendar(work, flags, archive):
     # Compare against both upstream's Berlin policy and the format it
     # renders through gmtime_r and strftime on the first Brew frame.
@@ -256,6 +265,7 @@ def run():
         subprocess.run([binary], check=True)
         compare_brew_turns(work)
         compare_calendar(work, flags, archive)
+        compare_display(work, flags, archive)
         compare_recording(work, flags, archive)
         compare_thermal(work, flags, archive)
         compare_input(work, flags, archive)

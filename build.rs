@@ -15,6 +15,8 @@ const HEADERS: &[&str] = &[
     "temperature_learning",
     "recovery_commands",
     "recorder_commands",
+    "display_ui_contract",
+    "display_model",
 ];
 
 const RECORDS: &[(&str, &str)] = &[
@@ -46,11 +48,21 @@ const RECORDS: &[(&str, &str)] = &[
     ("shot_completed_summary", "Completed"),
     ("stop_input_snapshot", "StopInput"),
     ("ble_output_stop_snapshot", "Scale"),
+    ("shot_recipe", "Recipe"),
+    ("display_ui_graph", "Graph"),
+    ("display_statistics", "Statistics"),
+    ("display_plan", "PlanPage"),
+    ("display_goal", "Goal"),
+    ("display_stage_labels", "StageLabels"),
+    ("display_frame", "Frame"),
+    ("display_observation", "Observation"),
+    ("display_window", "Window"),
+    ("display_model", "Model"),
 ];
 
 fn field_type(c: &str) -> &str {
     match c {
-        "char" | "uint8_t" => "u8",
+        "char" | "uint8_t" | "bool" => "u8",
         "uint16_t" => "u16",
         "uint32_t" => "u32",
         "uint64_t" => "u64",
@@ -99,6 +111,31 @@ fn main() {
         }
     }
     let output = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    // The binding names are also used by the MicroPython layout parser.
+    let fields = source
+        .split_once("#define COFFEE_DISPLAY_FIELDS(X)")
+        .unwrap()
+        .1
+        .split_once("typedef enum")
+        .unwrap()
+        .0;
+    let mut constants = String::new();
+    let mut count = 1;
+    for field in fields.split("X(").skip(1) {
+        let name = field.split_once(')').unwrap().0;
+        writeln!(
+            constants,
+            "pub const {}: usize = {count};",
+            name.to_ascii_uppercase()
+        )
+        .unwrap();
+        count += 1;
+    }
+    sizes.insert("COFFEE_DISPLAY_FIELD_COUNT", count);
+    let bins = sizes["COFFEE_DISPLAY_UI_GRAPH_BINS"];
+    assert!(source.contains("(COFFEE_DISPLAY_UI_GRAPH_BINS * 4)"));
+    sizes.insert("COFFEE_DISPLAY_UI_GRAPH_TRACE_BYTES", bins * 4);
+    fs::write(output.join("display_fields.rs"), constants).unwrap();
     for (prefix, filename) in [
         ("COFFEE_RECOVERY_", "recovery_commands.rs"),
         ("COFFEE_RECORD_", "recorder_commands.rs"),
@@ -128,16 +165,19 @@ fn main() {
             "#[derive(Clone, Copy)] #[repr(C)] pub struct {rust} {{"
         )
         .unwrap();
-        // A queue message can contain anonymous, write-only wire unions.
+        // A queue message can contain anonymous wire unions.
         // Generate them from the C declaration. They never hold owner state.
         let mut unions = String::new();
         let mut rest = fields;
         let mut count = 0;
         while let Some((before, union)) = rest.split_once("union {") {
-            assert_eq!(*name, "shot_event");
             let (members, after) = union.split_once("};").unwrap();
             write_fields(&mut out, before, &sizes);
-            let field = ["payload", "detail"][count];
+            let field = match *name {
+                "shot_event" => ["payload", "detail"][count],
+                "display_frame" if count == 0 => "page",
+                _ => panic!("unexpected wire union in {name}"),
+            };
             writeln!(out, "pub {field}: {rust}Data{count},").unwrap();
             writeln!(
                 unions,
@@ -171,14 +211,15 @@ fn write_fields(out: &mut String, fields: &str, sizes: &BTreeMap<&str, usize>) {
         let (ty, names) = field.trim().split_once(char::is_whitespace).unwrap();
         let ty = field_type(ty);
         for name in names.split(',').map(str::trim) {
-            let (name, ty) = if let Some((name, size)) = name.split_once('[') {
+            let mut fields = name.split('[');
+            let name = fields.next().unwrap();
+            let mut ty = ty.to_owned();
+            for size in fields.rev() {
                 let size = size.strip_suffix(']').unwrap();
                 let n = size.parse::<usize>().unwrap_or_else(|_| sizes[size]);
                 assert!(n > 0);
-                (name, format!("[{ty}; {n}]"))
-            } else {
-                (name, ty.to_owned())
-            };
+                ty = format!("[{ty}; {n}]");
+            }
             assert!(name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
             let name = if name == "type" { "kind" } else { name };
             writeln!(out, "pub {name}: {ty},").unwrap();

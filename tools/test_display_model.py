@@ -6,6 +6,11 @@ import subprocess
 import tempfile
 import unittest
 
+if __package__:
+    from .rust_host import rust_link_args
+else:
+    from rust_host import rust_link_args
+
 
 ROOT = Path(__file__).resolve().parents[1]
 NATIVE_TEST = ROOT / "tools/test_display_model.c"
@@ -23,7 +28,7 @@ class DisplayModelTests(unittest.TestCase):
         compile_result = subprocess.run([
             compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
             "-I", str(ROOT / "firmware/native_transport"),
-            str(NATIVE_TEST), "-lm", "-o", str(cls.binary),
+            str(NATIVE_TEST), *rust_link_args(), "-lm", "-o", str(cls.binary),
         ], capture_output=True, text=True)
         if compile_result.returncode != 0:
             raise AssertionError(compile_result.stderr)

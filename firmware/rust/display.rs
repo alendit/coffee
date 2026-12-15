@@ -1,6 +1,12 @@
 //! Frame admission, sleep schedules and presentation receipts.
 mod calendar;
+mod graph;
+mod model;
 mod worker;
+#[allow(dead_code)]
+mod field {
+    include!(concat!(env!("OUT_DIR"), "/display_fields.rs"));
+}
 
 #[derive(Default)]
 #[repr(C)]
