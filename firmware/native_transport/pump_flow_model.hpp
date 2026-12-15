@@ -83,24 +83,30 @@ uint8_t coffee_pump_flow_model_zero_flow_drive(
     const coffee_pump_flow_model_t &model);
 float coffee_pump_flow_model_flow_at(
     const coffee_pump_flow_model_t *model, float drive_percent);
+#ifndef ESP_PLATFORM
 float coffee_pump_flow_model_pressure_drive(
     const coffee_pump_flow_model_t *model, float pressure_mbar);
 float coffee_pump_flow_model_inverse_flow(
     const coffee_pump_flow_model_t *model, float flow_g_s);
+#endif
 float coffee_pump_flow_model_max_flow(
     const coffee_pump_flow_model_t *model);
 float coffee_pump_flow_model_predict(
     const coffee_pump_flow_model_t *model, float drive_percent,
     float pressure_mbar, float drive_exponent,
     float pressure_coefficient_per_bar);
+#ifndef ESP_PLATFORM
 float coffee_pump_flow_model_target_drive(
     const coffee_pump_flow_model_t *model, float target_flow_g_s,
     float pressure_mbar, float drive_exponent,
     float pressure_coefficient_per_bar);
+#endif
 int32_t coffee_pump_flow_model_estimated_opv_mbar(
     const coffee_pump_flow_model_t *model);
+#ifndef ESP_PLATFORM
 int32_t coffee_pump_flow_model_effective_pressure_limit_mbar(
     const coffee_pump_flow_model_t *model, uint16_t configured_max_mbar);
+#endif
 
 void coffee_pump_flow_learning_state_default(
     const coffee_pump_flow_settings_t *settings,
@@ -110,20 +116,20 @@ void coffee_pump_flow_learner_reset(
     uint32_t scale_generation, uint32_t scale_epoch,
     const coffee_pump_flow_learning_state_t *initial_learning,
     const coffee_pump_flow_settings_t *settings);
+#ifndef ESP_PLATFORM
 void coffee_pump_flow_learner_clear_history(
     coffee_pump_flow_learner_t *learner, uint32_t settings_revision,
     uint32_t scale_generation, uint32_t scale_epoch);
 bool coffee_pump_flow_pressure_at(
     const coffee_pump_flow_learner_t *learner, uint64_t at_us,
     float *pressure_mbar);
-bool coffee_pump_flow_pressure_brackets_eligible(
-    const coffee_pump_flow_learner_t *learner, uint64_t at_us);
 bool coffee_pump_flow_pressure_window_clear(
     const coffee_pump_flow_learner_t *learner, uint64_t start_us,
     uint64_t end_us, int32_t opv_threshold_mbar);
 bool coffee_pump_flow_history_at(
     const coffee_pump_flow_learner_t *learner, uint64_t at_us,
     float *free_flow_g_s, float *pressure_mbar);
+#endif
 bool coffee_pump_flow_error_observe(
     coffee_pump_flow_error_t *error, const coffee_pump_flow_learner_t *history,
     const coffee_pump_flow_model_t *model,

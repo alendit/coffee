@@ -88,14 +88,6 @@ pub struct EventRing {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn coffee_capture_ring_reset(ring: Option<&mut MaybeUninit<CaptureRing>>) {
-    if let Some(r) = ring {
-        // All fields are integers. Never materialize the full ring by value.
-        unsafe { r.as_mut_ptr().write_bytes(0, 1) };
-    }
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn coffee_capture_ring_push(
     ring: Option<&mut CaptureRing>,
     record: Option<&Record>,

@@ -120,9 +120,6 @@ typedef struct {
 #ifdef __cplusplus
 extern "C" {
 #endif
-bool coffee_profile_objective_value_valid(uint32_t pump, float value);
-bool coffee_profile_exit_valid(const coffee_profile_exit_t *rule,
-        uint32_t stage_count, bool global);
 bool coffee_profile_program_valid(const coffee_profile_program_t *program);
 float coffee_profile_yield_target(const coffee_profile_program_t *program);
 #ifdef __cplusplus

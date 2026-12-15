@@ -36,7 +36,7 @@ pub extern "C" fn coffee_owner_claim_mask(
     true
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_validate_uart_pair(
     ports: Option<&[UartConfig; 2]>,
     allowed: u64,
@@ -150,6 +150,7 @@ pub extern "C" fn coffee_generated_admission_dequeued(
     }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn coffee_profile_revision_matches(
     actual: *const u8,

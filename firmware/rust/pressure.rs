@@ -56,6 +56,7 @@ fn decode([hi, lo, flags]: [u8; 3]) -> Option<Reading> {
     })
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_pressure_decode_conversion(
     bytes: Option<&[u8; 3]>,

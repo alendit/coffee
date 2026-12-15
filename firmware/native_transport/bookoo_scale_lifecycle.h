@@ -47,11 +47,13 @@ typedef enum {
     COFFEE_SCALE_TARE_UNKNOWN,
 } coffee_scale_tare_state_t;
 
+#ifndef ESP_PLATFORM
 typedef struct {
     void *context;
     int (*nimble_init)(void *context);
     int (*host_task_start)(void *context);
 } coffee_scale_start_ops_t;
+#endif
 
 typedef struct {
     coffee_scale_owner_state_t state;
@@ -75,8 +77,10 @@ bool coffee_scale_lifecycle_nimble_init_result(
     coffee_scale_lifecycle_t *lifecycle, int result);
 bool coffee_scale_lifecycle_host_task_result(
     coffee_scale_lifecycle_t *lifecycle, int result);
+#ifndef ESP_PLATFORM
 bool coffee_scale_lifecycle_activate(coffee_scale_lifecycle_t *lifecycle,
                                      const coffee_scale_start_ops_t *ops);
+#endif
 bool coffee_scale_lifecycle_on_sync(coffee_scale_lifecycle_t *lifecycle);
 bool coffee_scale_lifecycle_expire_startup(
     coffee_scale_lifecycle_t *lifecycle, int timeout_error);
@@ -86,10 +90,10 @@ bool coffee_scale_lifecycle_transition(coffee_scale_lifecycle_t *lifecycle,
 void coffee_scale_lifecycle_fail(coffee_scale_lifecycle_t *lifecycle,
                                  coffee_scale_owner_stage_t stage,
                                  int error_code);
-bool coffee_scale_lifecycle_reconnect_failed(
-    coffee_scale_lifecycle_t *lifecycle);
+#ifndef ESP_PLATFORM
 uint32_t coffee_scale_lifecycle_reconnect_delay_ms(
     const coffee_scale_lifecycle_t *lifecycle);
+#endif
 uint64_t coffee_scale_lifecycle_schedule_reconnect_retry_us(
     coffee_scale_lifecycle_t *lifecycle, uint64_t now_us);
 bool coffee_scale_tare_request_allowed(coffee_scale_tare_state_t state,

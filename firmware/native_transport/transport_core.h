@@ -234,7 +234,6 @@ typedef void (*coffee_tx_finish_fn)(void *context,
 extern "C" {
 #endif
 
-void coffee_capture_ring_reset(coffee_capture_ring_t *ring);
 bool coffee_capture_ring_push(coffee_capture_ring_t *ring,
                               const coffee_capture_record_t *record);
 bool coffee_capture_ring_pop(coffee_capture_ring_t *ring,
@@ -253,11 +252,13 @@ size_t coffee_capture_record_jsonl(const coffee_capture_record_t *record,
 bool coffee_owner_claim_mask(uint32_t current_mask, uint32_t occupied_mask,
                              uint32_t requested_mask, uint32_t allowed_mask,
                              uint32_t *new_mask);
+#ifndef ESP_PLATFORM
 bool coffee_validate_uart_pair(const coffee_uart_config_t ports[2],
                                uint64_t allowed_gpio_mask,
                                uint32_t minimum_baudrate,
                                uint32_t maximum_baudrate);
 bool coffee_profile_revision_matches(const char *actual, const char *expected);
+#endif
 bool coffee_validate_egress_bytes(coffee_direction_t direction,
                                   const uint8_t *bytes, size_t length);
 bool coffee_generated_admission_reserve(
@@ -269,10 +270,12 @@ void coffee_generated_admission_submission_complete(
 void coffee_generated_admission_dequeued(
     coffee_generated_admission_t *admission, coffee_direction_t direction);
 
+#ifndef ESP_PLATFORM
 coffee_forward_result_t coffee_forward_chunk(
     const uint8_t *bytes, size_t length, uint32_t max_wait_steps,
     coffee_tx_write_some_fn write_some, coffee_tx_abort_fn should_abort,
     coffee_tx_pause_fn pause, void *context, size_t *enqueued);
+#endif
 coffee_forward_result_t coffee_forward_serialized_chunk(
     coffee_direction_t direction, const uint8_t *bytes, size_t length,
     uint32_t lock_wait_steps,
@@ -281,7 +284,9 @@ coffee_forward_result_t coffee_forward_serialized_chunk(
     coffee_tx_abort_fn should_abort, coffee_tx_pause_fn pause,
     coffee_tx_finish_fn finish, void *context, size_t *enqueued);
 
+#ifndef ESP_PLATFORM
 void coffee_lifecycle_init(coffee_lifecycle_t *lifecycle);
+#endif
 int coffee_reservation_preclaim(coffee_reservation_t *reservation,
                                 coffee_reservation_claim_fn claim,
                                 void *context);
@@ -290,9 +295,11 @@ bool coffee_reservation_transfer_to_lifecycle(
 void coffee_reservation_release(coffee_reservation_t *reservation,
                                 coffee_reservation_release_fn release,
                                 void *context);
+#ifndef ESP_PLATFORM
 int coffee_lifecycle_start(coffee_lifecycle_t *lifecycle,
                            const coffee_lifecycle_ops_t *ops, void *context,
                            const void *port_configs[COFFEE_TRANSPORT_PORTS]);
+#endif
 int coffee_lifecycle_start_with_snapshot(
     coffee_lifecycle_t *lifecycle, const coffee_lifecycle_ops_t *ops,
     void *context, const void *port_configs[COFFEE_TRANSPORT_PORTS],

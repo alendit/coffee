@@ -143,11 +143,13 @@ bool coffee_scale_gatt_mtu_evidence_record(
 bool coffee_scale_gatt_mtu_evidence_matches(
     const coffee_scale_gatt_mtu_evidence_t *evidence, uint16_t connection,
     uint32_t generation, uint16_t att_cid, uint16_t minimum_mtu);
+#ifndef ESP_PLATFORM
 int coffee_scale_gatt_setup_begin(coffee_scale_gatt_t *gatt,
                                   uint16_t connection,
                                   uint32_t connection_generation,
                                   uint64_t now_us, uint64_t timeout_us,
                                   const coffee_scale_gatt_ops_t *ops);
+#endif
 int coffee_scale_gatt_setup_begin_wait_peer_mtu(
     coffee_scale_gatt_t *gatt, uint16_t connection,
     uint32_t connection_generation, uint64_t now_us, uint64_t timeout_us,
@@ -198,9 +200,11 @@ bool coffee_scale_gatt_subscription_result(coffee_scale_gatt_t *gatt,
 coffee_scale_gatt_notify_route_t coffee_scale_gatt_notification_route(
     const coffee_scale_gatt_t *gatt, uint16_t connection,
     uint16_t attribute, bool has_mbuf);
+#ifndef ESP_PLATFORM
 bool coffee_scale_gatt_notification_matches(const coffee_scale_gatt_t *gatt,
                                             uint16_t connection,
                                             uint16_t attribute);
+#endif
 
 void coffee_scale_diag_probe_init(coffee_scale_diag_probe_t *probe);
 bool coffee_scale_diag_probe_admit(coffee_scale_diag_probe_t *probe,

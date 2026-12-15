@@ -225,6 +225,7 @@ pub unsafe extern "C" fn coffee_control_open_with_role(
     c.open(id, runtime, profile, generation, deadline(now, ms), service)
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn coffee_control_open(
     core: Option<&mut Core>,
@@ -342,9 +343,14 @@ pub unsafe extern "C" fn coffee_control_inject(
         return BUSY;
     }
     let p = c.plan();
-    if !p.enabled[d]
-        || !unsafe { coffee_control_validate_frame(Some(&p.descriptors[d]), bytes, len) }
-    {
+    let descriptor = &p.descriptors[d];
+    if !p.enabled[d] || !descriptor.valid() || len != descriptor.length as usize {
+        return INVALID;
+    }
+    // Borrow the caller's validated extent once. Authorization and copying
+    // must use exactly the same bytes.
+    let frame = unsafe { core::slice::from_raw_parts(bytes, len) };
+    if !descriptor.accepts(frame) {
         return INVALID;
     }
     let cmd = &mut c.injections[d];
@@ -357,9 +363,7 @@ pub unsafe extern "C" fn coffee_control_inject(
     cmd.deadline_us = deadline(now, ms);
     cmd.state = 1;
     cmd.length = len as u8;
-    let _ = copy_prefix(&mut cmd.bytes, unsafe {
-        core::slice::from_raw_parts(bytes, len)
-    });
+    let _ = copy_prefix(&mut cmd.bytes, frame);
     OK
 }
 

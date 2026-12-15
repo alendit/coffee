@@ -225,6 +225,7 @@ pub extern "C" fn coffee_brew_path_active(input: Option<&Signals>, start: u64) -
     })
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_brew_original_path_active(input: Option<&Signals>, start: u64) -> bool {
     input.is_some_and(|s| {

@@ -185,14 +185,6 @@ impl Program {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn coffee_profile_objective_value_valid(pump: u32, value: f32) -> bool {
-    objective(pump, value)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_profile_exit_valid(rule: Option<&Exit>, count: u32, global: bool) -> bool {
-    rule.is_some_and(|r| r.valid(count, global))
-}
-#[unsafe(no_mangle)]
 pub extern "C" fn coffee_profile_program_valid(program: Option<&Program>) -> bool {
     program.is_some_and(Program::valid)
 }

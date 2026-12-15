@@ -289,6 +289,7 @@ pub extern "C" fn coffee_thermal_update(
     }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_thermal_history_value(
     m: &Model,

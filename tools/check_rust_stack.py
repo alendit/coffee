@@ -70,7 +70,6 @@ CALLBACKS.update("coffee::brew::owner::" + name for name in (
     "take", "begin", "check", "action", "finish", "prepare", "calculate", "observe",
 ))
 CALLBACKS.add("coffee::workers::dispatch")
-CALLBACKS.add("coffee::scale::lifecycle::start")
 CALLBACKS.update("coffee::scale::gatt::" + name for name in (
     "request", "characteristics", "descriptors", "subscribe",
 ))
@@ -110,12 +109,10 @@ ROOTS = RECOVERY_ROOTS | {
     "coffee_pump_flow_learner_update",
     "coffee_pump_flow_learning_state_default",
     "coffee_pump_flow_learning_state_valid",
-    "coffee_pump_flow_model_effective_pressure_limit_mbar",
     "coffee_pump_flow_model_estimated_opv_mbar",
     "coffee_pump_flow_model_flow_at",
     "coffee_pump_flow_model_max_flow",
     "coffee_pump_flow_model_predict",
-    "coffee_pump_flow_model_target_drive",
     "coffee_pump_flow_model_valid",
     "coffee_pump_flow_model_zero_flow_drive",
     "coffee_pump_flow_observe_scale",
@@ -190,16 +187,14 @@ ROOTS = RECOVERY_ROOTS | {
     "coffee_control_startup_prime_preempt", "coffee_control_startup_prime_release",
     "coffee_control_startup_prime_start", "coffee_control_steam_water_mode_update",
     "coffee_control_take_injection", "coffee_control_validate_descriptor",
-    "coffee_control_validate_frame",
     "coffee_capture_record_jsonl", "coffee_capture_ring_pop", "coffee_capture_ring_push",
-    "coffee_forward_chunk", "coffee_forward_serialized_chunk",
+    "coffee_forward_serialized_chunk",
     "coffee_generated_admission_dequeued", "coffee_generated_admission_reserve",
     "coffee_generated_admission_submission_complete", "coffee_lifecycle_fault",
-    "coffee_lifecycle_start", "coffee_lifecycle_start_with_snapshot", "coffee_lifecycle_stop",
+    "coffee_lifecycle_start_with_snapshot", "coffee_lifecycle_stop",
     "coffee_machine_event_ring_push", "coffee_machine_event_ring_read",
     "coffee_owner_claim_mask", "coffee_reservation_preclaim", "coffee_reservation_release",
     "coffee_reservation_transfer_to_lifecycle", "coffee_validate_egress_bytes",
-    "coffee_validate_uart_pair",
     "coffee_port_wakeup", "coffee_scale_live_disconnect",
     "coffee_scale_live_invalidate", "coffee_scale_processor_new_generation",
     "coffee_brew_pid_step", "coffee_brew_pid_reset", "coffee_brew_output_stop_calculate",

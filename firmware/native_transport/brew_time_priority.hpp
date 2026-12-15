@@ -5,12 +5,15 @@
 
 #include <stdint.h>
 
+#ifndef ESP_PLATFORM
 extern "C" bool coffee_profile_time_target(uint8_t &completed, float goal,
         float duration, float elapsed, float weight, float *result);
+#endif
 
 struct BrewTimePriority {
     uint8_t completed;
 
+#ifndef ESP_PLATFORM
     void enter() { completed = 0; }
 
     template <typename FlowAtDrive>
@@ -22,6 +25,7 @@ struct BrewTimePriority {
         const float full = flow_at_drive(100.0f);
         return isfinite(full) ? full : output_g / duration_s;
     }
+#endif
 };
 
 #endif

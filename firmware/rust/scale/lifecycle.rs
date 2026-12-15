@@ -1,4 +1,5 @@
 //! Startup, reconnect backoff, and verification of a tare after write completion.
+#[cfg(not(target_arch = "xtensa"))]
 use crate::Context;
 use core::mem::MaybeUninit;
 
@@ -30,7 +31,9 @@ pub struct Lifecycle {
     attempts: u8,
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 callback!(start, Start, () -> i32);
+#[cfg(not(target_arch = "xtensa"))]
 #[repr(C)]
 pub struct Ops {
     ctx: Context,
@@ -155,6 +158,7 @@ pub extern "C" fn coffee_scale_lifecycle_host_task_result(
     owner.is_some_and(|o| o.result(HOST_TASK, status, HOST_SYNC, SYNC_STAGE))
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn coffee_scale_lifecycle_activate(
     owner: *mut Lifecycle,
@@ -209,8 +213,7 @@ pub extern "C" fn coffee_scale_lifecycle_transition(
     owner.is_some_and(|o| o.transition(next, stage))
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_scale_lifecycle_reconnect_failed(owner: Option<&mut Lifecycle>) -> bool {
+fn reconnect_failed(owner: Option<&mut Lifecycle>) -> bool {
     let Some(o) = owner else { return false };
     if o.state != RECONNECTING {
         return false;
@@ -221,7 +224,7 @@ pub extern "C" fn coffee_scale_lifecycle_reconnect_failed(owner: Option<&mut Lif
     true
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_scale_lifecycle_reconnect_delay_ms(owner: Option<&Lifecycle>) -> u32 {
     match owner.map_or(0, |o| o.attempts) {
         0 | 1 => 500,
@@ -235,7 +238,7 @@ pub extern "C" fn coffee_scale_lifecycle_schedule_reconnect_retry_us(
     mut owner: Option<&mut Lifecycle>,
     now: u64,
 ) -> u64 {
-    if !coffee_scale_lifecycle_reconnect_failed(owner.as_deref_mut()) {
+    if !reconnect_failed(owner.as_deref_mut()) {
         return 0;
     }
     let delay = coffee_scale_lifecycle_reconnect_delay_ms(owner.as_deref());

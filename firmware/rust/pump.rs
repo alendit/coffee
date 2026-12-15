@@ -172,11 +172,12 @@ pub extern "C" fn coffee_pump_flow_model_flow_at(m: Option<&Model>, drive: f32) 
     m.map_or(f32::NAN, |m| m.flow_at(drive))
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_pump_flow_model_pressure_drive(m: Option<&Model>, pressure: f32) -> f32 {
     m.map_or(f32::NAN, |m| m.inverse(pressure, true))
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_pump_flow_model_inverse_flow(m: Option<&Model>, target: f32) -> f32 {
     m.map_or(f32::NAN, |m| m.inverse(target, false))
@@ -212,7 +213,7 @@ pub extern "C" fn coffee_pump_flow_model_predict(
     maximum * unsafe { powf(normalized, exponent) } * factor(pressure, coefficient)
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_pump_flow_model_target_drive(
     m: Option<&Model>,
     target: f32,
@@ -248,7 +249,7 @@ pub extern "C" fn coffee_pump_flow_model_estimated_opv_mbar(m: Option<&Model>) -
     m.map_or(0, Model::ceiling)
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_pump_flow_model_effective_pressure_limit_mbar(
     m: Option<&Model>,
     configured: u16,

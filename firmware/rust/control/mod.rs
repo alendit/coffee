@@ -151,6 +151,7 @@ pub extern "C" fn coffee_control_validate_descriptor(desc: Option<&Descriptor>) 
     desc.is_some_and(Descriptor::valid)
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn coffee_control_validate_frame(
     desc: Option<&Descriptor>,

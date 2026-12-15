@@ -134,6 +134,7 @@ fn decode(b: &[u8; FRAME_BYTES]) -> Option<Decoded> {
     })
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn coffee_scale_decode_frame(
     bytes: *const u8,
@@ -314,6 +315,7 @@ pub extern "C" fn coffee_scale_processor_process_one(
     result
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn coffee_scale_processor_process(
     p: Option<&mut Processor>,

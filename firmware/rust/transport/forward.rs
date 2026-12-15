@@ -12,7 +12,8 @@ callback!(write, Write, (bytes: *const u8, len: usize) -> i32);
 callback!(lock, Lock, (wait: u32) -> bool);
 callback!(finish, Finish, (result: u32, count: usize) -> ());
 
-#[unsafe(no_mangle)]
+#[inline(never)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub unsafe extern "C" fn coffee_forward_chunk(
     bytes: *const u8,
     len: usize,

@@ -78,8 +78,10 @@ extern "C" {
 void coffee_thermal_update(thermal_model_state_t *model, uint64_t now_us,
     uint64_t sensor_rx_us, float sensor_c, float heater_duty, float water_g_s,
     bool heater_valid, bool water_valid);
+#ifndef ESP_PLATFORM
 bool coffee_thermal_history_value(const thermal_model_state_t *model,
     uint64_t at_us, bool heater, float fallback, float *value);
+#endif
 bool coffee_thermal_coast(const thermal_model_state_t *model, uint64_t now_us,
     float *peak_c, float *delay_end_c);
 float coffee_thermal_project(thermal_model_state_t *model, uint64_t now_us,

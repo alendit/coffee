@@ -188,6 +188,7 @@ impl Learner {
     }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_pump_flow_learner_clear_history(
     l: Option<&mut Learner>,
@@ -417,6 +418,7 @@ impl Learner {
     }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_pump_flow_pressure_at(
     l: Option<&Learner>,
@@ -430,14 +432,7 @@ pub extern "C" fn coffee_pump_flow_pressure_at(
     true
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_pump_flow_pressure_brackets_eligible(
-    l: Option<&Learner>,
-    at: u64,
-) -> bool {
-    l.is_some_and(|l| l.eligible(at))
-}
-
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_pump_flow_pressure_window_clear(
     l: Option<&Learner>,
@@ -448,6 +443,7 @@ pub extern "C" fn coffee_pump_flow_pressure_window_clear(
     l.is_some_and(|l| l.clear_window(from, to, limit))
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_pump_flow_history_at(
     l: Option<&Learner>,

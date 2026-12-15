@@ -266,6 +266,7 @@ fn exchange(
     result
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_scale_gatt_setup_begin(
     g: Option<&mut Gatt>,
@@ -579,6 +580,7 @@ pub extern "C" fn coffee_scale_gatt_notification_route(
     }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_scale_gatt_notification_matches(
     g: Option<&Gatt>,

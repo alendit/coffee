@@ -56,8 +56,10 @@ bool coffee_brew_startup_prime_safe(
     bool idle_control_active, bool active_override, bool reset_pending);
 bool coffee_brew_path_active(const coffee_brew_input_t *input,
                                            uint64_t shot_start_us);
+#ifndef ESP_PLATFORM
 bool coffee_brew_original_path_active(
     const coffee_brew_input_t *input, uint64_t shot_start_us);
+#endif
 bool coffee_brew_telemetry_gap_changed(
     const coffee_brew_input_t *input, uint32_t previous_gap_generation);
 #ifdef __cplusplus

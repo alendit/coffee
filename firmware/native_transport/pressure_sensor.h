@@ -189,9 +189,11 @@ bool coffee_pressure_acquisition_step(coffee_pressure_acquisition_t *state,
 #endif
 void coffee_pressure_status_refresh(coffee_pressure_status_t *status,
                                     uint64_t now_us);
+#ifndef ESP_PLATFORM
 bool coffee_pressure_decode_conversion(const uint8_t bytes[3],
     int16_t *adc_code, int32_t *sensor_voltage_uv,
     int32_t *raw_pressure_millibar, bool *in_range);
+#endif
 
 #ifdef __cplusplus
 }

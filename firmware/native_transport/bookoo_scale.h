@@ -166,8 +166,10 @@ typedef enum {
     COFFEE_SCALE_PROCESS_STALE_GENERATION = 2,
 } coffee_scale_process_result_t;
 
+#ifndef ESP_PLATFORM
 bool coffee_scale_decode_frame(const uint8_t *bytes, size_t length,
                                coffee_scale_decoded_t *decoded);
+#endif
 void coffee_scale_handoff_init(coffee_scale_handoff_t *handoff);
 bool coffee_scale_handoff_push(coffee_scale_handoff_t *handoff,
                                 const uint8_t *bytes, size_t length,
@@ -183,9 +185,11 @@ size_t coffee_scale_handoff_take(coffee_scale_handoff_t *handoff,
 void coffee_scale_processor_init(coffee_scale_processor_t *processor);
 uint32_t coffee_scale_processor_new_generation(
     coffee_scale_processor_t *processor);
+#ifndef ESP_PLATFORM
 void coffee_scale_processor_process(coffee_scale_processor_t *processor,
                                    const coffee_scale_raw_frame_t *frames,
                                    size_t count, uint32_t lost_frames);
+#endif
 coffee_scale_process_result_t coffee_scale_processor_process_one(
     coffee_scale_processor_t *processor,
     const coffee_scale_raw_frame_t *frame,

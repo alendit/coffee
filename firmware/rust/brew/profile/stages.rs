@@ -142,6 +142,7 @@ fn time_target(done: &mut u8, goal: f32, duration: f32, elapsed: f32, grams: f32
     None
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_profile_time_target(
     done: &mut u8,

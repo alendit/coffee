@@ -1,7 +1,9 @@
 //! The supervisor is the sole writer. Workers receive snapshots. Partial
 //! installs must be torn down and failed joins retain ownership for retry.
 use super::{Check, Context, Notify, check, notify};
-use core::{ffi::c_void, mem::MaybeUninit};
+use core::ffi::c_void;
+#[cfg(not(target_arch = "xtensa"))]
+use core::mem::MaybeUninit;
 
 const STOPPED: u32 = 0;
 const STARTING: u32 = 1;
@@ -176,6 +178,7 @@ impl Lifecycle {
     }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_lifecycle_init(state: Option<&mut MaybeUninit<Lifecycle>>) {
     if let Some(state) = state {
@@ -193,7 +196,8 @@ pub extern "C" fn coffee_lifecycle_fault(state: Option<&mut Lifecycle>, error: i
     }
 }
 
-#[unsafe(no_mangle)]
+#[inline(never)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_lifecycle_start(
     state: Option<&mut Lifecycle>,
     ops: Option<&Operations>,

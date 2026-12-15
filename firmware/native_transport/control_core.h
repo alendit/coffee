@@ -284,10 +284,12 @@ void coffee_control_snapshot(const coffee_control_core_t *core,
 bool coffee_control_auto_stop_valid(const coffee_control_core_t *core,
     const coffee_control_service_request_t *request, uint8_t offset, uint8_t mask);
 void coffee_control_core_init(coffee_control_core_t *core);
+#ifndef ESP_PLATFORM
 coffee_control_result_t coffee_control_open(
     coffee_control_core_t *core, const char *session_id,
     const char *runtime_id, const char *profile_revision,
     uint32_t run_generation, uint64_t now_us, uint32_t lease_ms);
+#endif
 coffee_control_result_t coffee_control_open_with_role(
     coffee_control_core_t *core, const char *session_id,
     const char *runtime_id, const char *profile_revision,
@@ -365,9 +367,11 @@ void coffee_control_finish_injection(coffee_control_core_t *core,
                                      bool complete, bool cancelled);
 bool coffee_control_validate_descriptor(
     const coffee_control_descriptor_t *descriptor);
+#ifndef ESP_PLATFORM
 bool coffee_control_validate_frame(
     const coffee_control_descriptor_t *descriptor,
     const uint8_t *frame, size_t length);
+#endif
 bool coffee_control_decode_plan(const uint8_t *bytes, size_t length,
                                 coffee_control_plan_t *plan);
 bool coffee_control_decode_service_request(
