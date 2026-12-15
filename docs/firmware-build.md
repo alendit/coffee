@@ -44,8 +44,9 @@ including `b4539a251239d9a407f93e873c6323e12424cd68`. This compiles the original
 implementation from that commit in a temporary directory, links it with the
 Rust code, and compares PID state, stop predictions, ADC conversions, scale
 frames, advertisements, capture JSONL, control packets and request receipts.
-It does not change the checkout
-or use the board. The [stack proof](rust-stack.md) uses the linked firmware
+It compares events and controller state after each input byte for a recorded
+shot and a damaged replay, both with a plan and with a timed service command.
+This host-only check runs in CI. The [stack proof](rust-stack.md) uses the linked firmware
 and is separate from these host comparisons.
 
 On macOS use a workspace outside the symlinked `/tmp` directory, for example

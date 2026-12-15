@@ -79,6 +79,13 @@ connection and optional workspace access.
 
 ## Build and test
 
+The [Rust controller library](firmware/rust/) runs on the CoreS3. It handles
+UART forwarding and capture, control sessions and frame editing, heater
+scheduling, PID and weight-based stopping, pressure samples and scale data.
+It uses the board's existing FreeRTOS tasks, C/C++ device adapters and
+MicroPython workspace. See the [stack analysis](docs/rust-stack.md) for
+the compiled bounds and their assumptions.
+
 Build the pinned CoreS3 firmware from a clean Git checkout with Python 3.12,
 Node.js, Rust 1.85+ with Cargo, and the [host build tools](docs/firmware-build.md). The build stamps
 and tags its source commit before compiling both images.

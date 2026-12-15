@@ -336,6 +336,9 @@ static void replay(bool service) {
 int main(void) {
     replay(false);
     replay(true);
+    puts("Replaying dropped, duplicated and damaged data");
+    replay(false);
+    replay(true);
     control();
     brew();
     pressure();

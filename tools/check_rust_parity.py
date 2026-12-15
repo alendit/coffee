@@ -21,16 +21,28 @@ def upstream(name):
         cwd=ROOT, text=True)
 
 
-def replay():
+def replay(damaged=False):
     stream = bytearray()
     start = None
     with gzip.open(ROOT / "tools/fixtures/captures/brew-shot.jsonl.gz", "rt") as rows:
-        for line in rows:
+        for index, line in enumerate(rows):
             row = json.loads(line)
             if start is None:
                 start = row["elapsed_us"]
             direction = {"lcc": 0, "gicar": 1}[row["source"]]
-            for byte in bytes.fromhex(row["hex"]):
+            payload = bytearray.fromhex(row["hex"])
+            if damaged:
+                # Insert stray headers, truncate frames, corrupt checksums
+                # and skip records so held prefixes cross the timeout.
+                if index % 17 == 0:
+                    continue
+                if index % 7 == 0:
+                    payload[:0] = payload[:2]
+                if index % 3 == 0:
+                    payload[-1] ^= 0x40
+                if index % 5 == 0:
+                    del payload[-2:]
+            for byte in payload:
                 stream.extend(struct.pack("<QBB", row["elapsed_us"] - start + 100, direction, byte))
     stream.extend(bytes(8))
     return stream
@@ -58,7 +70,7 @@ def run():
         binary = work / "compare"
         subprocess.run(["cc", "-std=c11", *flags, ROOT / "tools/native_transport/compare_rust.c",
                         *objects, archive, "-lm", "-o", binary], check=True)
-        subprocess.run([binary], check=True, input=replay() * 2)
+        subprocess.run([binary], check=True, input=replay() * 2 + replay(damaged=True) * 2)
 
 
 if __name__ == "__main__":
