@@ -81,41 +81,45 @@ class DisplayCaptureTests(unittest.TestCase):
         compiler = shutil.which("c++") or shutil.which("clang++") or \
             shutil.which("g++")
         self.assertIsNotNone(compiler)
-        source = read_native_source("data_plane.cpp")
-        def section(start, end):
-            first = source.index(start)
-            return source[first:source.index(end, first)]
-        helpers = "\n".join((
-            section("bool display_ui_text_valid(", "\nbool display_ui_point_valid("),
-            section("bool display_ui_point_valid(", "\nconstexpr uint8_t kTaskGraphTemperature"),
-            section("uint32_t display_ui_graph_u32_arg(", "\nint display_ui_graph_temperature_y("),
-            section("bool display_ui_command_valid(",
-                    "\ncoffee_display_timing::Snapshot display_timing_snapshot("),
-        ))
         witness = r'''
-#include "data_plane.h"
 #include "display_model.h"
 #include <cassert>
-
-__HELPERS__
-
 int main() {
-    coffee_display_ui_command_t command = {};
-    command.opcode = COFFEE_DISPLAY_UI_STATISTICS;
-    assert(display_ui_command_valid(command, 320, 240));
-    command.opcode = COFFEE_DISPLAY_UI_PLAN;
-    assert(display_ui_command_valid(command, 240, 320));
-    command.opcode = 255;
-    assert(!display_ui_command_valid(command, 320, 240));
+    coffee_display_ui_command_t commands[COFFEE_DISPLAY_UI_MAX_COMMANDS] = {};
+    auto &c = commands[1];
+    commands[0].opcode = COFFEE_DISPLAY_UI_FILL_SCREEN;
+    c.opcode = COFFEE_DISPLAY_UI_STATISTICS;
+    assert(coffee_display_validate(commands, 2, 320, 240, false));
+    c.opcode = COFFEE_DISPLAY_UI_PLAN;
+    assert(coffee_display_validate(commands, 2, 240, 320, false));
+    c.opcode = 255;
+    assert(!coffee_display_validate(commands, 2, 320, 240, false));
+    // Exercise the real parser's full layout capacity. Each nested branch
+    // must jump past its own end. A partial layout cannot be published.
+    const size_t count = COFFEE_DISPLAY_UI_MAX_COMMANDS;
+    for (size_t i = 1; i < count/2; ++i) {
+        commands[i].opcode = COFFEE_DISPLAY_UI_WHEN;
+        commands[i].binding = COFFEE_DISPLAY_FIELD_ready;
+        commands[count - i].opcode = COFFEE_DISPLAY_UI_END_WHEN;
+    }
+    commands[count/2].opcode = COFFEE_DISPLAY_UI_PLAN;
+    assert(coffee_display_link(commands, count - 1) < 0);
+    assert(coffee_display_link(commands, count) == 0);
+    assert(coffee_display_validate(commands, count, 320, 240, false));
+    for (size_t i = 1; i < count/2; ++i) assert(size_t(commands[i].args[0]) == count - i);
+    commands[1].args[0] = 0;
+    assert(!coffee_display_validate(commands, count, 320, 240, false));
+    commands[1].opcode = COFFEE_DISPLAY_UI_END_WHEN;
+    assert(coffee_display_link(commands, count) < 0);
 }
-'''.replace("__HELPERS__", helpers)
+'''
         with tempfile.TemporaryDirectory(prefix="coffee-display-admission-",
                                          dir="/tmp") as directory:
             path = Path(directory) / "display_admission.cpp"
             binary = Path(directory) / "display_admission"
             path.write_text(witness, encoding="utf-8")
             built = subprocess.run([compiler, "-std=c++11", "-Wall", "-Wextra",
-                "-Werror", "-I", str(CORE), str(path), "-o", str(binary)],
+                "-Werror", "-I", str(CORE), str(path), *rust_link_args(), "-o", str(binary)],
                 cwd=ROOT, text=True, capture_output=True, timeout=30)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             completed = subprocess.run([str(binary)], cwd=ROOT,

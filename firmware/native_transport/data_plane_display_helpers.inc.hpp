@@ -1,22 +1,3 @@
-bool display_ui_text_valid(const char *text) {
-    if (text == nullptr) return false;
-    bool terminated = false;
-    for (size_t i = 0; i < COFFEE_DISPLAY_UI_TEXT_BYTES; ++i) {
-        const unsigned char value = static_cast<unsigned char>(text[i]);
-        if (value == 0) {
-            terminated = true;
-            break;
-        }
-        if (value < 0x20U) return false;
-    }
-    return terminated;
-}
-
-bool display_ui_point_valid(int16_t x, int16_t y,
-                            uint16_t width, uint16_t height) {
-    return x >= 0 && x < width && y >= 0 && y < height;
-}
-
 constexpr uint8_t kTaskGraphTemperature = 0x01;
 constexpr uint8_t kTaskGraphHeat = 0x02;
 constexpr uint8_t kTaskGraphPump = 0x04;
@@ -404,71 +385,6 @@ void display_ui_draw_task_graph(M5Canvas &canvas,
         canvas.drawLine(marker_x, top, marker_x, top + height,
                         kTaskGraphPumpColor);
     }
-}
-
-bool display_ui_command_valid(const coffee_display_ui_command_t &command,
-                              uint16_t width, uint16_t height) {
-    switch (command.opcode) {
-        case COFFEE_DISPLAY_UI_WHEN:
-            return command.binding > 0 && command.binding < COFFEE_DISPLAY_FIELD_COUNT &&
-                command.args[0] >= 0 && command.args[0] < COFFEE_DISPLAY_UI_MAX_COMMANDS;
-        case COFFEE_DISPLAY_UI_END_WHEN:
-        case COFFEE_DISPLAY_UI_READY_GRAPH:
-        case COFFEE_DISPLAY_UI_LIVE_GRAPH:
-        case COFFEE_DISPLAY_UI_TEMPERATURE_GRAPH:
-        case COFFEE_DISPLAY_UI_PLAN:
-        case COFFEE_DISPLAY_UI_STATISTICS:
-            return true;
-        case COFFEE_DISPLAY_UI_FILL_SCREEN:
-            return true;
-        case COFFEE_DISPLAY_UI_TEXT_WRAP:
-            return command.args[0] == 0 || command.args[0] == 1;
-        case COFFEE_DISPLAY_UI_TEXT_COLOR:
-            return true;
-        case COFFEE_DISPLAY_UI_FONT:
-            return command.font < COFFEE_DISPLAY_UI_FONT_COUNT;
-        case COFFEE_DISPLAY_UI_TEXT_SIZE:
-            return command.args[0] >= 250 && command.args[0] <= 4000;
-        case COFFEE_DISPLAY_UI_TEXT:
-        case COFFEE_DISPLAY_UI_TEXT_RIGHT:
-            return display_ui_text_valid(command.payload.text) &&
-                   display_ui_point_valid(command.args[0], command.args[1],
-                                          width, height);
-        case COFFEE_DISPLAY_UI_LINE:
-            return display_ui_point_valid(command.args[0], command.args[1],
-                                          width, height) &&
-                   display_ui_point_valid(command.args[2], command.args[3],
-                                          width, height);
-        case COFFEE_DISPLAY_UI_CIRCLE:
-        case COFFEE_DISPLAY_UI_FILL_CIRCLE:
-            return display_ui_point_valid(command.args[0], command.args[1],
-                                          width, height) &&
-                   command.args[2] >= 0 && command.args[2] <= 32;
-        case COFFEE_DISPLAY_UI_ARC:
-            return display_ui_point_valid(command.args[0], command.args[1],
-                                          width, height) &&
-                   command.args[2] >= 0 && command.args[2] <= 32 &&
-                   command.args[3] >= 0 && command.args[3] <= 32 &&
-                   command.args[4] >= 0 && command.args[4] <= 360 &&
-                   command.args[5] >= 0 && command.args[5] <= 360;
-        case COFFEE_DISPLAY_UI_TASK_GRAPH: {
-            constexpr uint8_t kTaskGraphDefaultMask = 0x1f;
-            const uint32_t target_ms = display_ui_graph_u32_arg(command, 2);
-            const uint32_t bloom_start_ms =
-                display_ui_graph_u32_arg(command, 6);
-            const uint32_t bloom_end_ms =
-                display_ui_graph_u32_arg(command, 8);
-            return command.args[0] >= 0 &&
-                   command.args[0] <= kTaskGraphDefaultMask &&
-                   (command.args[1] == -32768 ||
-                    (command.args[1] >= 0 && command.args[1] <= 1500)) &&
-                   (command.payload.graph_args[4] == 0 ||
-                    (command.payload.graph_args[4] == 1 &&
-                     bloom_end_ms > bloom_start_ms)) &&
-                   target_ms >= 100U;
-        }
-    }
-    return false;
 }
 
 coffee_display_timing::Snapshot display_timing_snapshot() {

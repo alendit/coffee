@@ -50,6 +50,7 @@ const RECORDS: &[(&str, &str)] = &[
     ("ble_output_stop_snapshot", "Scale"),
     ("shot_recipe", "Recipe"),
     ("display_ui_graph", "Graph"),
+    ("display_ui_command", "UiCommand"),
     ("display_statistics", "Statistics"),
     ("display_plan", "PlanPage"),
     ("display_goal", "Goal"),
@@ -71,6 +72,7 @@ fn field_type(c: &str) -> &str {
         "int64_t" => "i64",
         "float" => "f32",
         "double" => "f64",
+        "coffee_display_ui_payload_t" => "UiPayload",
         "coffee_temperature_learning_control_state_t" => "Learning",
         _ => {
             RECORDS
@@ -153,7 +155,39 @@ fn main() {
         }
         fs::write(output.join(filename), commands).unwrap();
     }
-    let mut out = String::new();
+    let opcodes = source
+        .split_once("} coffee_display_ui_opcode_t;")
+        .unwrap()
+        .0
+        .rsplit_once("typedef enum {")
+        .unwrap()
+        .1;
+    let mut ops = String::new();
+    for entry in opcodes.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        let (key, value) = entry.split_once('=').unwrap();
+        let name = key.trim().strip_prefix("COFFEE_DISPLAY_UI_").unwrap();
+        let code = value.trim().parse::<u8>().unwrap();
+        writeln!(ops, "pub const {name}: u8 = {code};").unwrap();
+    }
+    let fonts = source
+        .split_once("COFFEE_DISPLAY_UI_FONT_COUNT")
+        .unwrap()
+        .0
+        .rsplit_once("typedef enum {")
+        .unwrap()
+        .1;
+    let font_count = fonts.matches("COFFEE_DISPLAY_UI_FONT_").count();
+    let maximum = sizes["COFFEE_DISPLAY_UI_MAX_COMMANDS"];
+    assert!(maximum < i16::MAX as usize && font_count > 0);
+    writeln!(ops, "pub const MAX_COMMANDS: usize = {maximum};").unwrap();
+    writeln!(ops, "pub const FONT_COUNT: u8 = {font_count};").unwrap();
+    fs::write(output.join("display_ops.rs"), ops).unwrap();
+    // A command payload is always fully initialized. Decode graph words
+    // from the same raw bytes as the text without reading a union in Rust.
+    let mut out = format!(
+        "pub type UiPayload = [u8; {}];\n",
+        sizes["COFFEE_DISPLAY_UI_TEXT_BYTES"]
+    );
     for (name, rust) in RECORDS {
         let end = format!("}} coffee_{name}_t;");
         let (prefix, _) = source

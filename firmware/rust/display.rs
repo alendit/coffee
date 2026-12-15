@@ -1,4 +1,5 @@
 //! Frame admission, sleep schedules and presentation receipts.
+mod admit;
 mod calendar;
 mod graph;
 mod model;

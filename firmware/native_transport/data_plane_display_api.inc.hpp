@@ -19,25 +19,15 @@ static bool display_ui_validate(
     const coffee_display_ui_command_t *commands, size_t count,
     const coffee_display_ui_graph_t *graph,
     uint32_t expected_geometry_generation, coffee_display_geometry_t &geometry) {
-    if (!s_display_ui || commands == nullptr || count == 0 ||
-        count > COFFEE_DISPLAY_UI_MAX_COMMANDS ||
-        commands[0].opcode != COFFEE_DISPLAY_UI_FILL_SCREEN) {
-        return false;
-    }
+    if (!s_display_ui) return false;
     portENTER_CRITICAL(&s_lock);
     geometry = s_display_geometry;
     portEXIT_CRITICAL(&s_lock);
     if (!coffee_display_geometry_valid(&geometry) ||
         (expected_geometry_generation != 0 &&
          expected_geometry_generation != geometry.generation)) return false;
-    size_t graph_count = 0;
-    for (size_t i = 0; i < count; ++i) {
-        if (!display_ui_command_valid(commands[i], geometry.width,
-                                      geometry.height)) return false;
-        if (commands[i].opcode == COFFEE_DISPLAY_UI_TASK_GRAPH &&
-            ++graph_count > 1U) return false;
-    }
-    return graph_count == (graph == nullptr ? 0U : 1U);
+    return coffee_display_validate(commands, count, geometry.width, geometry.height,
+                                   graph != nullptr);
 }
 
 extern "C" bool coffee_data_plane_display_ui_validate_for_geometry(

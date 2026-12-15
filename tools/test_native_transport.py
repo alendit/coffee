@@ -4876,15 +4876,6 @@ int main() {
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
         source = read_native_source("data_plane.cpp")
-        start = source.index("bool display_ui_text_valid(")
-        end = source.index("constexpr uint8_t kTaskGraphTemperature", start)
-        validation_helpers = source[start:end]
-        start = source.index("uint32_t display_ui_graph_u32_arg(")
-        end = source.index("\nint display_ui_graph_temperature_y(", start)
-        graph_validation_helpers = source[start:end]
-        start = source.index("bool display_ui_command_valid(")
-        end = source.index("\ncoffee_display_timing::Snapshot display_timing_snapshot(", start)
-        command_validator = source[start:end]
         start = source.index(
             'extern "C" bool coffee_data_plane_display_ui_validate(')
         end = source.index(
@@ -4902,8 +4893,7 @@ static int s_lock = 0;
 #define portENTER_CRITICAL(lock) ((void)(lock))
 #define portEXIT_CRITICAL(lock) ((void)(lock))
 static coffee_display_geometry_t s_display_geometry = {0, 240, 320, 1};
-''' + validation_helpers + "\n" + graph_validation_helpers + "\n" + \
-command_validator + "\n" + validation_entry + r'''
+''' + validation_entry + r'''
 static void set_graph_u32(coffee_display_ui_command_t *command,
                           size_t first, uint32_t value) {
     uint16_t low = static_cast<uint16_t>(value);
@@ -4985,7 +4975,7 @@ int main() {
             path.write_text(witness)
             built = subprocess.run([compiler, "-std=c++11", "-Wall", "-Wextra",
                                     "-Werror", "-I", str(CORE_DIR), str(path),
-                                    "-o", str(binary)], text=True, capture_output=True)
+                                    *rust_link_args(), "-o", str(binary)], text=True, capture_output=True)
             self.assertEqual(built.returncode, 0, built.stderr)
             completed = subprocess.run([str(binary)], capture_output=True)
             self.assertEqual(completed.returncode, 0, completed.stderr)
@@ -5232,15 +5222,6 @@ int main() {
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
         source = read_native_source("data_plane.cpp")
-        start = source.index("bool display_ui_text_valid(")
-        end = source.index("constexpr uint8_t kTaskGraphTemperature", start)
-        validation_helpers = source[start:end]
-        start = source.index("uint32_t display_ui_graph_u32_arg(")
-        end = source.index("\nint display_ui_graph_temperature_y(", start)
-        graph_validation_helpers = source[start:end]
-        start = source.index("bool display_ui_command_valid(")
-        end = source.index("\ncoffee_display_timing::Snapshot display_timing_snapshot(", start)
-        command_validator = source[start:end]
         start = source.index(
             'extern "C" bool coffee_data_plane_display_ui_validate(')
         end = source.index(
@@ -5276,8 +5257,7 @@ static int s_lock = 0;
 static coffee_display_geometry_t s_display_geometry = {1, 320, 240, 1};
 static uint64_t fake_now_us = 1233;
 static uint64_t now_us() { return ++fake_now_us; }
-''' + validation_helpers + "\n" + graph_validation_helpers + "\n" + \
-command_validator + "\n" + mailbox_functions + r'''
+''' + mailbox_functions + r'''
 static void set_graph_u32(coffee_display_ui_command_t *command,
                           size_t first, uint32_t value) {
     uint16_t low = static_cast<uint16_t>(value);
@@ -5416,7 +5396,7 @@ int main() {
             path.write_text(witness)
             built = subprocess.run([compiler, "-std=c++11", "-Wall", "-Wextra",
                                     "-Werror", "-I", str(CORE_DIR), str(path),
-                                    "-o", str(binary)], text=True, capture_output=True)
+                                    *rust_link_args(), "-o", str(binary)], text=True, capture_output=True)
             self.assertEqual(built.returncode, 0, built.stderr)
             completed = subprocess.run([str(binary)], capture_output=True)
             self.assertEqual(completed.returncode, 0, completed.stderr)
@@ -6129,7 +6109,7 @@ int main() {
         self.assertIsNotNone(compiler)
         source = read_native_source("data_plane.cpp")
         start = source.index("constexpr uint8_t kTaskGraphTemperature")
-        end = source.index("\nbool display_ui_command_valid(", start)
+        end = source.index("\ncoffee_display_timing::Snapshot display_timing_snapshot(", start)
         graph_renderer = source[start:end]
         start = source.index("void display_ui_apply(")
         end = source.index("\ncoffee_log_file_t s_files", start)

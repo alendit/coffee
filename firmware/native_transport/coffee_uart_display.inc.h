@@ -414,24 +414,12 @@ static int coffee_display_ui_parse_begin(mp_obj_t object,
     size_t length = 0;
     bool valid = coffee_display_ui_sequence(object, &items, &length) &&
         length > 0 && length <= COFFEE_DISPLAY_UI_MAX_COMMANDS;
-    bool graph_seen = false;
-    uint16_t condition_stack[COFFEE_DISPLAY_UI_MAX_COMMANDS];
-    size_t condition_depth = 0;
     for (size_t i = 0; valid && i < length; ++i) {
         valid = coffee_display_ui_parse_command(
             items[i], &parse_buffer[i], graph_buffer);
-        if (valid && parse_buffer[i].opcode == COFFEE_DISPLAY_UI_TASK_GRAPH) {
-            graph_seen = true;
-        }
-        if (valid && parse_buffer[i].opcode == COFFEE_DISPLAY_UI_WHEN)
-            condition_stack[condition_depth++] = i;
-        if (valid && parse_buffer[i].opcode == COFFEE_DISPLAY_UI_END_WHEN) {
-            if (!condition_depth) valid = false;
-            else parse_buffer[condition_stack[--condition_depth]].args[0] = i;
-        }
     }
-    if (condition_depth) valid = false;
-    if (!valid) {
+    const int graph_seen = valid ? coffee_display_link(parse_buffer, length) : -1;
+    if (graph_seen < 0) {
         portENTER_CRITICAL(&coffee_display_ui_parser_mux);
         coffee_display_ui_parser_busy = false;
         portEXIT_CRITICAL(&coffee_display_ui_parser_mux);
