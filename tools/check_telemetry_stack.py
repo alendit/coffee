@@ -94,6 +94,78 @@ def _main_phase_frame_failures(frames):
             if frames[name] > budget]
 
 
+def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve):
+    """Bound the UART paths through synchronous forwarding and diagnostic capture."""
+    uart = read_native_source("coffee_uart.c")
+
+    def budget(text, pattern):
+        values = re.findall(pattern, text)
+        if len(values) != 1:
+            raise RuntimeError(f"unknown task reservation for {pattern}")
+        return int(values[0]) - reserve
+
+    worker = budget(uart, r"#define COFFEE_WORKER_STACK_BYTES (\d+)")
+    supervisor = budget(uart, r"#define COFFEE_SUPERVISOR_STACK_BYTES (\d+)")
+    storage = budget(source, r"constexpr uint32_t kStorageTaskStackBytes = (\d+);")
+    functions = {}
+    code = {}
+
+    def symbol(name):
+        if name not in functions:
+            functions[name] = _select_symbol(symbols, name, lambda n: (
+                n == name or n.startswith(name + "$")
+                or n.startswith("(anonymous namespace)::" + name + "(")
+                or (name == "encode_record" and n.startswith("_ZN12_GLOBAL__N_113encode_recordE"))))
+        return functions[name]
+
+    def assembly(name):
+        if name not in code:
+            code[name] = _disassemble(objdump, elf, symbol(name))
+        return code[name]
+
+    def frame(name):
+        return _compiled_frame(frame_sets, symbol(name), name)
+
+    def path(*names):
+        for caller, callee in zip(names, names[1:]):
+            _require_direct_or_adjacent_literal_call(
+                _direct_edges(objdump, elf, symbol(caller)), assembly(caller),
+                symbol(caller), symbol(callee))
+        return sum(frame(name) for name in names[:-1]) + rust[names[-1]]
+
+    def check(label, depth, available):
+        if depth > available:
+            raise RuntimeError(f"{label} needs {depth} B, only {available} B available")
+        print(f"{label}: {depth} B of {available} B")
+
+    forward = "coffee_forward_serialized_chunk"
+    control = "forward_control_frame"
+    target = "forward_target_chunk"
+    tx = max(path("native_worker", control, forward),
+             path("native_worker", "forward_read_chunk", target, forward),
+             path("native_worker", "process_selected_worker_member", target, forward))
+    check("UART forwarding before callbacks", tx, worker)
+    # Use the deepest Rust path for every callback, including those which
+    # actually run one frame higher. The rest of each C subtree must fit.
+    for callback in ("lock_target_port", "unlock_target_port", "write_fifo_some",
+                     "abort_tx_on_fault", "pause_one_tick", "finish_target_write"):
+        address = symbol(callback)[0]
+        if not all(f"({address:x} <{callback}>)" in assembly(fn) for fn in (control, target)):
+            raise RuntimeError(f"missing UART callback {callback}")
+        check("UART through " + callback, tx + frame(callback), worker)
+    capture = max(path("finish_target_write", record, "coffee_capture_ring_push")
+                  for record in ("record_capture", "record_control_capture"))
+    check("UART forwarding through capture push", tx + capture, worker)
+    print(f"Required external bound for each complete TX callback: <= {worker - tx} B")
+
+    lifecycle = max(path("native_supervisor", "coffee_lifecycle_start_with_snapshot"),
+                    path("native_supervisor", "supervisor_cleanup", "coffee_lifecycle_stop"))
+    check("UART lifecycle before callbacks", lifecycle, supervisor)
+    print(f"Required external bound for each supervisor callback: <= {supervisor - lifecycle} B")
+    check("Storage capture JSONL", path("storage_task", "storage_task_loop",
+          "storage_task_capture_batch", "encode_record", "coffee_capture_record_jsonl"), storage)
+
+
 def _pressure_stack(objdump, elf, symbols, frame_sets, source, rust, reserve):
     """Report the exact precondition at each of the two I2C driver boundaries."""
     sizes = re.findall(r"constexpr int kPumpStrengthTaskStackBytes = (\d+);", source)
@@ -1432,6 +1504,8 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission):
         objdump, elf, symbols, frame_sets, selected["telemetry_task"])
     depths.update(_main_phase_depths(main_frames))
     rust = check_rust_stack.check(objdump, elf, symbols, frame_sets)
+    _transport_stack(objdump, elf, symbols, frame_sets, data_plane_source, rust,
+                     fixed_reserve + irq_admission)
     _pressure_stack(objdump, elf, symbols, frame_sets, read_data_plane_source("pump"),
                     rust, fixed_reserve + irq_admission)
     brew_frames, brew_depths, brew_budget = _brew_owner_stack(

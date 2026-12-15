@@ -41,7 +41,13 @@ the compiler, ROM, linked objects or flags requires repeating the check.
    allocation and is rejected. Register facts at a join survive only when all
    incoming paths agree. A `call8` or `callx8` invalidates the outgoing register
    window. Unknown instructions, unresolved call targets and escaping jumps
-   fail the check. The two pressure callbacks are explicit external boundaries.
+   fail the check. The checker tracks word spills in the private part of a
+   frame. It excludes the 16-byte register save area and slots at or beyond
+   a materialized local address. Partial writes invalidate the whole word.
+   Pressure calls through the start/read fields and typed UART dispatch
+   through the first ABI argument are external boundaries. The checker
+   rejects any other unresolved dispatch. The compiler can fold equivalent
+   dispatch functions together, including install, join and write.
 3. For each leaf, the peak is its frame. For every other function, it is
    its frame plus the largest callee peak. Sibling calls return before the
    next call starts. Removing resolved leaves proves the recurrence by
@@ -85,6 +91,27 @@ transmit subtree must fit in 1,456 bytes and the receive subtree in 1,472.
 These are **requirements on ESP-IDF**, not measured bounds on its drivers.
 The callbacks must not reenter acquisition. The checker verifies the driver
 entry frames fit and reports the remaining proof obligations explicitly.
+
+In main image \`20261215111414\` the gate covers 42 linked Rust entry points
+and 68 functions including the two iterator helpers pulled in from core.
+The largest internal peak is 368 bytes, in the JSONL encoder. Thus 368
+available bytes at the Rust boundary suffice for the Rust frames and
+listed ROM helpers, conditional on the assumptions above. This number
+excludes the stack used by external callbacks and the task reserves.
+
+| Checked path | Upper bound | Available after reserves |
+| --- | ---: | ---: |
+| UART worker, deepest of immediate control, raw read and selected command forwarding, before callbacks | 2,576 B | 4,576 B |
+| Same paths through finish, capture and ring push | 3,376 B | 4,576 B |
+| UART supervisor, startup and cleanup before callbacks | 320 B | 3,552 B |
+| Storage task through batch capture and JSONL encoding | 1,200 B | 7,648 B |
+
+For those paths a complete synchronous transmit callback, including any
+nested calls back into Rust, must fit in 2,000 bytes. A supervisor callback
+must fit in 3,232 bytes. The capture row covers one such nested path.
+Other driver calls, telemetry branches, and alternative callers require
+their own bounds. The table deliberately charges each transmit callback
+the maximum internal forwarding depth even if it runs higher in the chain.
 
 The check cannot certify arbitrary workspace programs, FreeRTOS or SDK
 internals, other native paths, recovery firmware, or hardware behavior.

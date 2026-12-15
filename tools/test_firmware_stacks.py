@@ -70,6 +70,8 @@ class FirmwareStackTests(unittest.TestCase):
         for instruction, error in [
                 ("call8 main", "recursive"),
                 ("callx8 a2", "unresolved call"),
+                ("s32i a2, a1, 16", "invalid stack store"),
+                ("s32i a2, a1, 32", "invalid stack store"),
                 ("movsp a1, a2", "unsupported instruction"),
                 ("j main", "into ENTRY")]:
             with self.subTest(instruction=instruction):

@@ -54,9 +54,9 @@ ROOTS = {
 # All accepted instructions other than control flow, stores and ENTRY either
 # write their first operand or leave integer registers unchanged.
 WRITES = set("""
-add add.n add.s addi addi.n addx2 addx4 addx8 and extui float.s l16ui l16si
+add add.n add.s addi addi.n addmi addx2 addx4 addx8 and extui float.s l16ui l16si
 l32i l32i.n l32r l8ui lsi max maxu min minu mov.n mov.s movi movi.n
-mul.s mull mulsh muluh neg ole.s olt.s or rfr sext slli srai srli sub sub.s
+mul.s mull mulsh muluh neg ole.s olt.s or rfr sext sll slli src srai srli sub sub.s
 trunc.s ufloat.s ule.s ult.s un.s wfr xor
 """.split())
 STORES = {"s8i", "s16i", "s32i", "s32i.n", "ssi"}
@@ -89,9 +89,41 @@ def decode(disassembly, start, size, frame):
     return code
 
 
+def _private_slots(code, frame):
+    """Exclude the register save area and address-taken locals from spill facts."""
+    limit = frame - 16
+    branches = {int(args[-1].split()[0], 16) for _, op, args in code.values()
+                if op in BRANCHES or op == "j"}
+    preceding = {end: (op, args) for end, op, args in code.values()}
+    for pc, (_, op, args) in code.items():
+        if op in STORES and args[1] == "a1":
+            offset = int(args[2], 0)
+            width = {"s8i": 1, "s16i": 2}.get(op, 4)
+            if offset < 0 or offset + width > frame - 16 or offset % width:
+                raise ValueError(f"invalid stack store at offset {offset} in {frame} B frame")
+        if op not in WRITES or "a1" not in args[1:]:
+            continue
+        if op in ("l8ui", "l16ui", "l16si", "l32i", "l32i.n", "lsi"):
+            continue
+        if op in ("addi", "addi.n", "addmi") and args[1] == "a1":
+            # Under the ABI, a pointer to a local may access its own object
+            # or later bytes, never storage preceding that local.
+            limit = min(limit, int(args[2], 0))
+        elif op in ("add", "add.n") and args[1] == "a1" and pc not in branches:
+            # Offsets above ADDI's range use MOVI followed by ADD.
+            prev, src = preceding[pc]
+            if prev not in ("movi", "movi.n") or src[0] != args[2]:
+                return 0
+            limit = min(limit, int(src[1], 0))
+        else:
+            limit = 0
+    return limit
+
+
 def calls(disassembly, start, size, frame, name):
     """Prove fixed SP and resolve every reachable call. Keep only must-facts."""
     code = decode(disassembly, start, size, frame)
+    private = _private_slots(code, frame)
     first = code[start][0]
     pending = deque([first])
     states = {first: {"a3": "io"} if name == PRESSURE else {}}
@@ -148,17 +180,20 @@ def calls(disassembly, start, size, frame, name):
                 facts[dest] = source
             elif op in ("l32i", "l32i.n"):
                 offset = int(args[2], 0)
-                if args[1] == "a1" and facts.get(offset) == "io":
-                    facts[dest] = "io"
+                if args[1] == "a1" and offset in facts:
+                    facts[dest] = facts[offset]
                 elif source == "io" and offset in (4, 8):
                     facts[dest] = "start" if offset == 4 else "read"
         elif op in STORES:
+            # Register spills use private ABI slots, separate from borrowed
+            # buffers and the rotating window save area. A partial overwrite
+            # destroys any previous address fact for the whole word.
             if args[1] == "a1":
                 slot = int(args[2], 0) & ~3
                 facts.pop(slot, None)
-                if op in ("s32i", "s32i.n") and facts.get(dest) == "io":
-                    facts[slot] = "io"
-        elif op not in ("nop", "nop.n"):
+                if op in ("s32i", "s32i.n") and dest in facts and slot + 4 <= private:
+                    facts[slot] = facts[dest]
+        elif op not in ("nop", "nop.n", "ssl"):
             raise ValueError(f"unsupported instruction {op} at {pc:#x}")
         join(following, facts)
     if name == PRESSURE and callbacks != {"start", "read"}:
@@ -203,7 +238,8 @@ def check(objdump, elf, symbols, frame_sets):
             raise ValueError(f"Rust export coverage mismatch: {sorted(linked ^ ROOTS)}")
     functions = {}
     for address, size, name in symbols:
-        if name in ROOTS or name.startswith(("coffee::", "<coffee::")):
+        if (name in ROOTS or name.startswith(("coffee::", "<coffee::", "core::", "<core::"))
+                or " as core::" in name):
             if address in functions:
                 raise ValueError("ambiguous Rust symbol at %#x" % address)
             functions[address] = (size, name)
