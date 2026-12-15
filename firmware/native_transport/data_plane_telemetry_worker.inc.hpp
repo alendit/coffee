@@ -2,17 +2,14 @@ extern "C" void telemetry_service(TelemetryTurn &turn) {
     auto &telemetry = *static_cast<TelemetryState *>(turn.context);
     switch (turn.phase) {
     case TelemetryPhase::Initialize:
-        coffee_startup_diagnostics_checkpoint(
-            "telemetry_task_enter", "telemetry", "enter", nullptr);
+        xSemaphoreGive(s_telemetry_startup);
         telemetry.temperature_c = NAN;
         telemetry.sensor_c = NAN;
-        telemetry.machine_event_callback = machine_event_push_frame;
         telemetry_sync_scale_readiness(&telemetry, now_us());
         for (size_t i = 0; i < COFFEE_GRAPH_POINTS; ++i) {
             telemetry.graph[i] = kNoGraphPoint;
         }
-        coffee_startup_diagnostics_checkpoint(
-            "telemetry_worker_ready", "telemetry", "ok", nullptr);
+        xSemaphoreGive(s_telemetry_startup);
         break;
     case TelemetryPhase::Snapshot:
         turn.rise = telemetry.cleaning.active ? 0 : telemetry.cleaning.brew_rise_us;

@@ -37,7 +37,7 @@ def function_body(source, signature):
 class NativeOwnerSeamTests(unittest.TestCase):
     def test_dimmerlink_owner_shares_standard_port_a_and_retries_active_shots(self):
         start = DATA_PLANE.index("constexpr int kPumpDimmerRxBufferBytes")
-        end = DATA_PLANE.index("void telemetry_task", start)
+        end = DATA_PLANE.index("\n}", DATA_PLANE.index("void pump_strength_task(", start)) + 2
         owner = DATA_PLANE[start:end]
         for token in ("COFFEE_PUMP_STRENGTH_UART_BAUD",
                       "UART_DATA_8_BITS", "UART_PARITY_DISABLE",
@@ -388,7 +388,7 @@ class NativeOwnerSeamTests(unittest.TestCase):
         self.assertIn("shot_live.preinfusion.normal_brew_start_us", publisher)
         self.assertIn("shot_live.machine_end_us", publisher)
         self.assertIn("cleaning_brew_rise_us", publisher)
-        telemetry = function_body(DATA_PLANE, "void telemetry_task(void *context) {")
+        telemetry = function_body(DATA_PLANE, "void telemetry_service(")
         self.assertIn("xQueueReceive(s_telemetry_queue, &input", telemetry)
         self.assertIn("telemetry_cleaning_qualification_advance(&telemetry",
                       telemetry)
@@ -426,7 +426,7 @@ class NativeOwnerSeamTests(unittest.TestCase):
             "void telemetry_advance_scale_watermark_if_drained(")
         self.assertIn("uxQueueMessagesWaiting(s_telemetry_queue) != 0", progress)
         self.assertIn("advance_scale_watermark(now_us())", progress)
-        worker = function_body(DATA_PLANE, "void telemetry_task(void *context) {")
+        worker = function_body(DATA_PLANE, "void telemetry_service(")
         drop_apply = worker.index("telemetry_apply_scale_drops(&telemetry)")
         progress_call = worker.index(
             "telemetry_advance_scale_watermark_if_drained(&telemetry)")

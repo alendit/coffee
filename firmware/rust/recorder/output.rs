@@ -43,11 +43,15 @@ impl Writer {
         }
     }
 
+    // Build synthetic quality events directly in the queue slot. Keeping a
+    // second sample in each caller stacks multiple copies on a late update.
+    #[inline(never)]
     pub(super) fn scale(
         &mut self,
         cup: &Cup,
         span: Option<&mut RecentSpan>,
         sample: &ScaleEvent,
+        quality: Option<(u8, u32)>,
     ) -> bool {
         if sample.received_us == 0 || sample.received_us > i64::MAX as u64 {
             return false;
@@ -56,7 +60,12 @@ impl Writer {
         event.kind = EVENT_SCALE;
         event.event_at_us = sample.received_us;
         let mut scale = *sample;
-        if scale.kind == SCALE_QUALITY && scale.quality_flags == 0 {
+        if let Some((reason, count)) = quality {
+            scale.kind = SCALE_QUALITY;
+            scale.reason = reason;
+            scale.count = count;
+            scale.quality_flags = scale_quality_flags(reason);
+        } else if scale.kind == SCALE_QUALITY && scale.quality_flags == 0 {
             scale.quality_flags = scale_quality_flags(scale.reason);
         }
         event.payload.scale = scale;

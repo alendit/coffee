@@ -301,6 +301,10 @@ bool s_ota_batch_in_use = false;
 // this scratch, avoiding a 1536-byte automatic buffer in its startup frame.
 uint8_t s_storage_io_buffer[kStorageIoBufferBytes] = {};
 TaskHandle_t s_telemetry_task = nullptr;
+// Startup persists both telemetry milestones from the creating task.
+// No flash, NVS, or formatting runs on the telemetry task's stack.
+StaticSemaphore_t s_telemetry_startup_storage = {};
+SemaphoreHandle_t s_telemetry_startup = nullptr;
 TaskHandle_t s_display_task = nullptr;
 TaskHandle_t s_touch_task = nullptr;
 bool s_display_task_ready = false;
@@ -795,6 +799,9 @@ extern "C" bool coffee_data_plane_start(void) {
     coffee_startup_diagnostics_checkpoint(
         "telemetry_task_create_enter", "main", "enter", nullptr);
     before = internal_heap_sample();
+    s_telemetry_startup = xSemaphoreCreateCountingStatic(
+        2, 0, &s_telemetry_startup_storage);
+    if (!s_telemetry_startup) return task_failed("telemetry startup", before);
     static TelemetryDriver telemetry_driver = {nullptr, kCleaningChordWindowUs};
     telemetry_driver.context = startup.telemetry;
     if (xTaskCreate(coffee_telemetry_task, "coffee_telemetry", 4096, &telemetry_driver,
@@ -803,6 +810,14 @@ extern "C" bool coffee_data_plane_start(void) {
         return task_failed("telemetry task", before);
     }
     startup.telemetry = nullptr;
+    // The higher priority worker only signals. Neither its initialization
+    // nor its first queue receive waits for diagnostic storage.
+    if (xSemaphoreTake(s_telemetry_startup, portMAX_DELAY) == pdTRUE)
+        coffee_startup_diagnostics_checkpoint(
+            "telemetry_task_enter", "telemetry", "enter", nullptr);
+    if (xSemaphoreTake(s_telemetry_startup, portMAX_DELAY) == pdTRUE)
+        coffee_startup_diagnostics_checkpoint(
+            "telemetry_worker_ready", "telemetry", "ok", nullptr);
     s_brew_startup_scratch = startup.brew;
     startup.brew = nullptr;
     coffee_startup_diagnostics_checkpoint(

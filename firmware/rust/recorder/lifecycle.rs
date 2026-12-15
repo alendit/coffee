@@ -24,7 +24,7 @@ impl Recorder {
         self.native_request_pending = 1;
         self.native_request_us = at_us;
         self.native_admission_us = 0;
-        self.thermal_start = provisional_start.copied().unwrap_or(Start::EMPTY);
+        self.thermal_start = *provisional_start.unwrap_or(&Start::EMPTY);
         if let Some(id) = provisional_shot_id.filter(|id| id.len() < self.thermal_start.id.len()) {
             copy_text(&mut self.thermal_start.id, id);
             self.thermal_start.requested_monotonic_us = at_us;

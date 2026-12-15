@@ -499,7 +499,7 @@ class NativeCoreTests(unittest.TestCase):
         uart = read_native_source((CORE_DIR / "coffee_uart.c"))
         data_plane = read_native_source("data_plane.cpp")
         task_start = data_plane.index("void pump_strength_task(void *context) {")
-        task_end = data_plane.index("\nvoid telemetry_task(void *context)", task_start)
+        task_end = data_plane.index("\n}", task_start) + 2
         task = data_plane[task_start:task_end]
         mode_claim = task.index("coffee_uart_startup_prime_claim(")
         mode_apply = task.index("pump_strength_apply_interface_request(")
@@ -1290,7 +1290,7 @@ int main() {
             "TickType_t pump_strength_deadline_wait_ticks(uint64_t deadline_us) {")
         task_start = data_source.index("void pump_strength_task(void *context) {")
         deadline_wait = data_source[deadline_start:task_start]
-        task_end = data_source.index("\nvoid telemetry_task(void *context)", task_start)
+        task_end = data_source.index("\n}", task_start) + 2
         worker = data_source[task_start:task_end]
         transport_start = data_source.index("bool pump_strength_record_set_ack(")
         transport_end = data_source.index(

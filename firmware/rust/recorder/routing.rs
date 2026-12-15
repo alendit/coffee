@@ -86,7 +86,7 @@ impl Recorder {
         }
     }
 
-    pub(super) fn route_scale_event(&mut self, event: &ScaleEvent) {
+    pub(super) fn route_scale_event(&mut self, event: &mut ScaleEvent) {
         if event.kind == SCALE_QUALITY
             && event.loss_first_us != 0
             && event.loss_last_us >= event.loss_first_us
@@ -125,13 +125,18 @@ impl Recorder {
         let mut update = Update::default();
         self.cup.observe(event, &mut update);
         if update.device_changed {
-            self.writer.device_change(&self.cup, None, event);
+            self.writer.scale(
+                &self.cup,
+                None,
+                event,
+                Some((SCALE_REASON_DEVICE_SELECTION, event.count.max(1))),
+            );
         }
         if update.generation_changed {
             self.scale_quality(event, SCALE_REASON_GENERATION_CHANGE);
         }
         if update.record {
-            self.writer.scale(&self.cup, None, event);
+            self.writer.scale(&self.cup, None, event, None);
         }
         if update.sample_quality != 0 {
             self.scale_quality(event, update.sample_quality);
@@ -149,20 +154,12 @@ impl Recorder {
     }
 
     fn scale_quality(&mut self, event: &ScaleEvent, reason: u8) {
-        self.writer.scale(
-            &self.cup,
-            None,
-            &ScaleEvent {
-                kind: SCALE_QUALITY,
-                reason,
-                quality_flags: scale_quality_flags(reason),
-                count: 1,
-                ..*event
-            },
-        );
+        self.writer.scale(&self.cup, None, event, Some((reason, 1)));
     }
 
-    fn route_scale_loss_range(&mut self, event: &ScaleEvent) {
+    // The drain owns the detached queue sample. Clip its timestamp for
+    // each affected shot, keeping the original loss range unchanged.
+    fn route_scale_loss_range(&mut self, event: &mut ScaleEvent) {
         for i in 0..self.recent.len() {
             let Some(span) = self.recent.get_mut(i) else {
                 break;
@@ -182,14 +179,11 @@ impl Recorder {
             {
                 continue;
             }
-            let copy = ScaleEvent {
-                received_us: event.loss_first_us.max(span.start.start_monotonic_us),
-                ..*event
-            };
+            event.received_us = event.loss_first_us.max(span.start.start_monotonic_us);
             if open {
-                self.cup.invalidate_scale_derivation(&copy);
-                if self.writer.scale(&self.cup, None, &copy) {
-                    self.emit_scale_update(copy.received_us);
+                self.cup.invalidate_scale_derivation(event);
+                if self.writer.scale(&self.cup, None, event, None) {
+                    self.emit_scale_update(event.received_us);
                 }
                 let Some(span) = self.recent.get_mut(i) else {
                     break;
@@ -197,23 +191,20 @@ impl Recorder {
                 span.last_sequence = self.writer.sequence;
                 span.snapshot(&self.cup);
             } else {
-                self.writer.route_recent_scale_event(&self.cup, span, &copy);
+                self.writer.route_recent_scale_event(&self.cup, span, event);
             }
         }
         if self.cup.active != 0
             && self.cup.current_scale_eligible != 0
             && event.loss_last_us >= self.cup.current_start.start_monotonic_us
         {
-            let copy = ScaleEvent {
-                received_us: event
-                    .loss_first_us
-                    .max(self.cup.current_start.start_monotonic_us),
-                ..*event
-            };
-            if copy.received_us <= event.loss_last_us {
+            event.received_us = event
+                .loss_first_us
+                .max(self.cup.current_start.start_monotonic_us);
+            if event.received_us <= event.loss_last_us {
                 self.cup.invalidate_scale_derivation(event);
-                self.writer.scale(&self.cup, None, &copy);
-                self.emit_scale_update(copy.received_us);
+                self.writer.scale(&self.cup, None, event, None);
+                self.emit_scale_update(event.received_us);
             }
         }
     }
@@ -247,25 +238,6 @@ impl Recorder {
 }
 
 impl Writer {
-    pub(super) fn device_change(
-        &mut self,
-        cup: &Cup,
-        span: Option<&mut RecentSpan>,
-        event: &ScaleEvent,
-    ) {
-        self.scale(
-            cup,
-            span,
-            &ScaleEvent {
-                kind: SCALE_QUALITY,
-                reason: SCALE_REASON_DEVICE_SELECTION,
-                quality_flags: SCALE_QUALITY_DEVICE_SELECTION,
-                count: event.count.max(1),
-                ..*event
-            },
-        );
-    }
-
     pub(super) fn emit_recent_scale_update(
         &mut self,
         cup: &Cup,

@@ -38,7 +38,12 @@ impl Writer {
                 || !(span.scale_address_type == event.address_type
                     && span.scale_address == event.address)
             {
-                self.device_change(cup, Some(span), event);
+                self.scale(
+                    cup,
+                    Some(span),
+                    event,
+                    Some((SCALE_REASON_DEVICE_SELECTION, event.count.max(1))),
+                );
                 span.scale_device_changed = 1;
                 span.scale_device_change_us = event.received_us;
                 span.scale_baseline_valid = 0;
@@ -61,12 +66,12 @@ impl Writer {
             && !(span.scale_address_type == event.address_type
                 && span.scale_address == event.address)
         {
-            let mut quality = *event;
-            quality.kind = SCALE_QUALITY;
-            quality.reason = SCALE_REASON_DEVICE_SELECTION;
-            quality.quality_flags = SCALE_QUALITY_DEVICE_SELECTION;
-            quality.count = 1;
-            self.scale(cup, Some(span), &quality);
+            self.scale(
+                cup,
+                Some(span),
+                event,
+                Some((SCALE_REASON_DEVICE_SELECTION, 1)),
+            );
             return;
         }
         if event.kind == SCALE_SAMPLE && (span.scale_device_known == 0) {
@@ -74,7 +79,7 @@ impl Writer {
             span.scale_address_type = event.address_type;
             span.scale_address = event.address;
         }
-        if self.scale(cup, Some(span), event) {
+        if self.scale(cup, Some(span), event, None) {
             if event.kind == SCALE_SAMPLE {
                 self.process_recent_scale_sample(cup, span, event);
             } else if event.kind == SCALE_QUALITY

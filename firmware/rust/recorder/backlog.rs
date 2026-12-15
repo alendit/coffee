@@ -135,7 +135,7 @@ impl Recorder {
     pub(super) fn flush_pending_scale(&mut self, watermark_us: u64) {
         let mut n = 0;
         while n < self.pending_scale.count {
-            let Some(event) = self.pending_scale.items.get(usize::from(n)).copied() else {
+            let Some(mut event) = self.pending_scale.items.get(usize::from(n)).copied() else {
                 return;
             };
             let ready = if event.loss_last_us != 0 {
@@ -147,7 +147,7 @@ impl Recorder {
                 break;
             }
             n += 1;
-            self.route_scale_event(&event);
+            self.route_scale_event(&mut event);
         }
         self.pending_scale.remove_prefix(n);
         if self.pending_scale_unreported != 0
@@ -169,7 +169,7 @@ impl Recorder {
                 loss.address_type = self.cup.scale_address_type;
                 loss.address = self.cup.scale_address;
             }
-            self.route_scale_event(&loss);
+            self.route_scale_event(&mut loss);
             self.pending_scale_unreported = 0;
             self.pending_scale_drop_first_us = 0;
             self.pending_scale_drop_last_us = 0;
