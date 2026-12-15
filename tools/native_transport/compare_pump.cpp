@@ -1,11 +1,12 @@
 // Compiled by tools.check_rust_parity against both the linked Rust library
 // and the original header selected from Git.
-#include "pump_flow_model.hpp"
+#include "pump_flow_controller.hpp"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
 
 #undef COFFEE_PUMP_FLOW_MODEL_HPP
+#undef COFFEE_PUMP_FLOW_CONTROLLER_HPP
 namespace original {
 #include "upstream_pump_flow_model.hpp"
 }
@@ -82,7 +83,78 @@ static void compare_learning() {
            accepted, corrections);
 }
 
+static void compare_controller() {
+    coffee_pump_flow_model_t m = {};
+    m.flow_valid = m.pressure_valid = 1;
+    for (unsigned j = 0; j < 10; ++j) {
+        m.flow_cg_s[j] = 100 * (j + 1);
+        m.pressure_mbar[j] = 1200 * (j + 1);
+    }
+    unsigned guards = 0, tracking = 0, releases = 0;
+    for (unsigned trial = 0; trial < 500; ++trial) {
+        original::coffee_pump_flow_controller_t a = {};
+        coffee_pump_flow_controller_t b = {};
+        original::coffee_pump_flow_handoff_detector_t da = {};
+        coffee_pump_flow_handoff_detector_t db = {};
+        static_assert(sizeof a == sizeof b, "controller ABI");
+        coffee_pump_flow_settings_t s = {}, old = {};
+        coffee_pump_flow_settings_default(&s);
+        original::upstream_coffee_pump_flow_settings_default(&old);
+        assert(coffee_pump_flow_settings_equal(&s, &old));
+        if (trial % 41 == 0) s.enabled = 0;
+        if (trial % 67 == 0) s.delay_ms = 5001;
+        float output = trial % 37 == 0 ? NAN : 36.0f;
+        uint8_t current = word() % 101;
+        original::upstream_coffee_pump_flow_controller_begin_shot(&a, &s, output, 28, current);
+        coffee_pump_flow_controller_begin_shot(&b, &s, output, 28, current);
+        assert(!memcmp(&a, &b, sizeof a));
+        for (unsigned i = 1; i <= 200; ++i) {
+            uint64_t now = 10000000 + i * 100000;
+            uint64_t at = now - (i % 23 ? word() % 80000 : 500001);
+            uint64_t pressure_at = now - (i % 13 ? 10000 : 600000);
+            unsigned seq = i % 17 ? i : i - 1;
+            int pressure = word() % 10500;
+            int reported = int(word() % 1101) - 25;
+            uint64_t ta = 0, tb = 0;
+#define HANDOFF_ARGS &s, 1.25f, 10400000, now, seq, pressure_at, pressure, i % 3 != 0, true, true, seq, at, reported
+            bool ramp = coffee_pump_flow_handoff_observe(&db, HANDOFF_ARGS, &tb);
+            assert(ramp == original::upstream_coffee_pump_flow_handoff_observe(&da, HANDOFF_ARGS, &ta));
+            assert(ta == tb);
+#undef HANDOFF_ARGS
+            if (i == 61) {
+                original::upstream_coffee_pump_flow_controller_suspend_manual(&a, current);
+                coffee_pump_flow_controller_suspend_manual(&b, current);
+            }
+            if (i == 82 || i == 134) {
+                original::upstream_coffee_pump_flow_controller_handback(&a, current, now);
+                coffee_pump_flow_controller_handback(&b, current, now);
+            }
+            if (i % 37 == 0) {
+                a.error.received_us = b.error.received_us = now;
+                a.error.log_ratio = b.error.log_ratio = (int(word() % 601) - 300) / 100.f;
+            }
+            uint8_t xa = 255, xb = 255;
+            const auto *model = i % 41 ? &m : nullptr;
+#define OBS_ARGS i < 200, i == 130, current, true, now, 1, 1, i % 31 ? 1 : 2, i % 17 != 0, i % 11 != 0, i / 123, seq, at, reported, now
+#define GUARD_ARGS 1, i % 29 != 0, pressure, model, seq, pressure_at, ramp, i % 7 != 0, current, i % 9 != 0, ta
+            assert(original::upstream_coffee_pump_flow_controller_observe(&a, OBS_ARGS, &xa, GUARD_ARGS) ==
+                   coffee_pump_flow_controller_observe(&b, OBS_ARGS, &xb, GUARD_ARGS));
+#undef OBS_ARGS
+#undef GUARD_ARGS
+            assert(xa == xb && !memcmp(&a, &b, sizeof a));
+            current = xb;
+            guards += b.pressure_limited;
+            releases += b.pressure_release_seen;
+            tracking += b.state == COFFEE_PUMP_FLOW_TRACKING && !b.pressure_limited;
+        }
+    }
+    assert(guards && releases && tracking);
+    printf("PASS 100,000 pump decisions, %u pressure-limited, %u releases, %u tracking\n",
+           guards, releases, tracking);
+}
+
 int main() {
+    compare_controller();
     compare_learning();
     for (unsigned i = 0; i < 100000; ++i) {
         coffee_pump_flow_model_t m = {};

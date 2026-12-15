@@ -1,7 +1,7 @@
 //! Shot-local pump learning. Pressure and drive use separate bounded
 //! histories. All 21 candidate delays must admit an observation before
 //! any QR accumulator changes.
-use super::Model;
+use super::{Error, Model, Settings};
 use core::mem::MaybeUninit;
 
 unsafe extern "C" {
@@ -14,19 +14,6 @@ const GAP: u64 = 300_000;
 const LEARNING_PERIOD: u64 = 500_000;
 const AVERAGING_LEAD: u64 = 500_000;
 const DELAYS: usize = 21;
-
-#[repr(C)]
-pub struct Settings {
-    enabled: u8,
-    delay: u16,
-    exponent: f32,
-    coefficient: f32,
-    rate: f32,
-    noise: f32,
-    window: u8,
-    max_pressure: u16,
-    handoff_pressure: u16,
-}
 
 #[derive(Copy, Clone)]
 #[repr(C)]
@@ -88,13 +75,6 @@ pub struct Learner {
     valid: u8,
 }
 
-#[repr(C)]
-pub struct Error {
-    log_ratio: f32,
-    variance: f32,
-    received: u64,
-}
-
 const _: () = {
     assert!(size_of::<Settings>() == 28);
     assert!(size_of::<Learning>() == 124);
@@ -104,20 +84,6 @@ const _: () = {
     assert!(core::mem::offset_of!(Learner, last_history) == 3200);
     assert!(size_of::<Error>() == 16);
 };
-
-impl Settings {
-    fn valid(&self) -> bool {
-        self.enabled <= 1
-            && self.delay <= 5000
-            && (0.1..=10.0).contains(&self.exponent)
-            && (0.0..=2.0).contains(&self.coefficient)
-            && (0.0..=1.0).contains(&self.rate)
-            && (0.005..=1.0).contains(&self.noise)
-            && (1..=10).contains(&self.window)
-            && (1000..=12000).contains(&self.max_pressure)
-            && (500..=12000).contains(&self.handoff_pressure)
-    }
-}
 
 impl Learning {
     fn valid(&self) -> bool {

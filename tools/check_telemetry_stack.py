@@ -333,13 +333,11 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
             lambda name: name.startswith("brew_bloom_drive(")),
         "curve": select_inline("profile curve",
             lambda name: name.startswith("brew_profile_curve(")),
-        "scale_observer": select_inline("flow scale sample",
-            lambda name: name.startswith("coffee_pump_flow_observe_scale(")),
         "pressure_tracking_drive": select_inline("pressure tracking helper",
             lambda name: name.startswith("pressure_tracking_drive(")),
         "observation_match": select_inline("brew observation check",
             lambda name: name.startswith("BrewObservationOwner::matches_current_locked(")),
-        "flow_observe": select("compiled flow observation",
+        "flow_observe": select_inline("compiled flow observation",
             lambda name: name.startswith(("coffee_pump_strength_flow_observe(",
                                           "_ZL33coffee_pump_strength_flow_observe"))),
         "fmaxf": select("fmaxf", lambda name: name == "fmaxf"),
@@ -378,7 +376,10 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
     learner = ("settings_valid", "learning_state_valid", "learning_state_default",
                "learner_reset", "learner_record_prediction", "learner_promote",
                "error_observe", "learner_update")
-    for key in learner:
+    controller = ("controller_observe", "controller_begin_shot",
+                  "controller_learning_flow_observe", "controller_learning_prediction_allowed",
+                  "handoff_observe", "reset_qualification", "observe_scale")
+    for key in learner + controller:
         name = "coffee_pump_flow_" + key
         selected[key] = select(name, lambda candidate, name=name: candidate == name)
     for name in ("step", "enter", "value", "target"):
@@ -486,21 +487,20 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
     require("pump_decision", "learner_reset")
     require("pump_decision", "learner_promote")
     require("pump_decision", "flow_target_drive")
-    require("pump_decision", "settings_valid")
+    require("pump_decision", "controller_begin_shot")
+    require("pump_decision", "controller_learning_flow_observe")
     require("pump_decision", "flow_observer")
     require("pump_decision", "pressure_forecast")
     require("pump_decision", "pressure_shadow")
     require("pump_decision", "bloom_drive")
     observer = "flow_observer" if selected["flow_observer"] else "pump_decision"
-    for callee in ("learner_record_prediction", "learner_update", "error_observe",
+    for callee in ("controller_learning_prediction_allowed", "learner_record_prediction", "learner_update", "error_observe",
                    "flow_at", "flow_max", "flow_valid", "estimated_opv"):
         require(observer, callee)
     require("pump_decision", "flow_observe")
     require("pump_decision", "flow_predict")
-    require("flow_observe", "effective_pressure_limit")
-    require("flow_observe", "flow_target_drive")
-    require("flow_observe", "flow_predict")
-    require("flow_observe", "pressure_drive")
+    require("flow_observe" if selected["flow_observe"] else "pump_decision",
+            "controller_observe")
     # The stage interpreter can be inlined into the pump calculation. When
     # the compiler retains its own frame, verify and charge that extra level.
     profile_caller = "profile_step" if selected["profile_step"] else "pump_decision"
@@ -510,7 +510,6 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
     if selected["profile_target"]:
         require("profile_target", "profile_value")
     require("profile_target" if selected["profile_target"] else profile_caller, "flow_predict")
-    require("flow_observe", "expf")
     for name in ("powf", "expf", "logf", "hypotf"):
         require(name, "__ieee754_" + name)
 
@@ -534,9 +533,11 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
     inversion = peaks["flow_target_drive"]
     model_peak = max(peaks.values())
     learning_peaks = {key: rust[selected[key][2]] for key in learner}
-    pressure_guard = frames["flow_observe"] + max(inversion, prediction, frames["scale_observer"],
-        model_peak, learning_peaks["settings_valid"],
-        frames["expf"] + frames["__ieee754_expf"], frames["floorf"])
+    # The guard is allowed to lower drive on every observation, even
+    # while normal flow tracking is suspended.
+    controller_peaks = {key: rust[selected[key][2]] for key in controller}
+    pressure_guard = frames["flow_observe"] + max(
+        controller_peaks["controller_observe"], frames["fminf"])
     # Division and integer-to-float helpers are absolute ESP32-S3 ROM
     # symbols with no linked unwind data, as on the legacy flow path.
     profile_value = frames["profile_value"]
@@ -555,6 +556,7 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
     paths = {
         "flow_observation_check": frames["task_main"] + frames["cycle"] +
             frames["pump_wrapper"] + frames["observation_match"],
+        "flow_handoff_observation": learning_owner + max(controller_peaks.values()),
         "flow_history_reset": learning_owner + learning_reset,
         "profile_pressure_forecast": owner + frames["pressure_forecast"] + curve,
         "profile_pressure_shadow": owner + frames["pressure_shadow"] + model_peak,

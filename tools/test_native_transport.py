@@ -743,7 +743,7 @@ int main() {
                                     encoding="utf-8")
             built = subprocess.run([
                 compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror",
-                "-I", str(CORE_DIR), str(witness_path), "-o", str(binary),
+                "-I", str(CORE_DIR), str(witness_path), *rust_link_args(), "-o", str(binary),
             ], text=True, capture_output=True, check=False, timeout=120)
             self.assertEqual(built.returncode, 0,
                              built.stdout + built.stderr)
