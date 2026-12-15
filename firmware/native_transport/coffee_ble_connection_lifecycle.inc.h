@@ -332,9 +332,14 @@ static void begin_scan(bool manual) {
     }
 }
 
-static void begin_connect(const ble_addr_t *peer) {
+static void request_connection(coffee_radio_turn_t *turn, const ble_addr_t *peer) {
+    turn->dial = true;
+    turn->address_type = peer->type;
+    memcpy(turn->address, peer->val, sizeof(turn->address));
+}
+
+static void begin_connect(const ble_addr_t *peer, uint32_t generation) {
     if (peer == NULL) return;
-    uint32_t generation = coffee_scale_processor_new_generation(&processor);
     portENTER_CRITICAL(&owner_mux);
     pending_connection_generation = generation;
     coffee_scale_gatt_mtu_evidence_reset(&peer_mtu_evidence);

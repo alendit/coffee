@@ -91,30 +91,3 @@ static void submit_scale_quality(uint8_t reason, uint64_t received_us,
     event.received_us = received_us;
     (void)coffee_data_plane_scale_event(&event);
 }
-
-static void submit_scale_loss(uint8_t reason, uint64_t first_us,
-                              uint64_t last_us, uint32_t generation,
-                              uint32_t sequence, uint8_t address_type,
-                              const uint8_t address[6], uint32_t count) {
-    coffee_shot_scale_event_t event = { 0 };
-    event.kind = COFFEE_SHOT_SCALE_QUALITY;
-    event.reason = reason;
-    event.address_type = address_type;
-    if (address != NULL) memcpy(event.address, address, sizeof(event.address));
-    event.generation = generation;
-    event.scale_sequence = sequence;
-    event.count = count;
-    event.quality_flags = scale_quality_flag(reason);
-    event.received_us = first_us;
-    event.loss_first_us = first_us;
-    event.loss_last_us = last_us;
-    (void)coffee_data_plane_scale_event(&event);
-}
-
-static void submit_scale_frame(const coffee_scale_raw_frame_t *raw,
-                               coffee_scale_process_result_t result,
-                               const coffee_scale_snapshot_t *snapshot) {
-    coffee_shot_scale_event_t event;
-    if (coffee_scale_record_event_from_frame(raw, result, snapshot, &event))
-        (void)coffee_data_plane_scale_event(&event);
-}

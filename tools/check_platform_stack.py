@@ -17,7 +17,7 @@ else:
 
 BOOT = ("idf_claim_reservation", "idf_release_reservation")
 APPLICATION_TASKS = {
-    "manager_task": (4096, 20),
+    "coffee_scale_task": (4096, 20),
     "coffee_uart_worker_task": (5120, 20), "coffee_uart_supervisor_task": (4096, 20),
     "coffee_brew_task": (4096, 19), "coffee_telemetry_task": (4096, 5),
     "coffee_storage_task": (8192, 1), "touch_task": (3072, 2),
@@ -83,7 +83,7 @@ def verify(rust):
             raise ValueError(f"missing driver prefix for {name}")
         if name in ble.GATT:
             depth = rust["selected_task_paths"]["BLE discovery before callbacks"]["depth_bytes"]
-            allocation = tasks["manager_task"]["bytes"]
+            allocation = tasks["coffee_scale_task"]["bytes"]
             available = allocation - rust["port_reserve_bytes"] - rust["irq_reserve_bytes"]
             if prefix != depth or path["available_bytes"] != available:
                 raise ValueError(f"unverified GATT dispatch depth for {name}")

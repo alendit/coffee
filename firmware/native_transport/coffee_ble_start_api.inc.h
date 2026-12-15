@@ -162,8 +162,9 @@ static mp_obj_t coffee_ble_start(void) {
         reset_retryable_start_error(timer_start_error);
         return status_object();
     }
-    BaseType_t task_result = xTaskCreateWithCaps(manager_task,
-        COFFEE_BLE_MANAGER_TASK_NAME, COFFEE_BLE_MANAGER_STACK_BYTES, NULL,
+    BaseType_t task_result = xTaskCreateWithCaps(coffee_scale_task,
+        COFFEE_BLE_MANAGER_TASK_NAME, COFFEE_BLE_MANAGER_STACK_BYTES,
+        (void *)&scale_driver,
         COFFEE_BLE_MANAGER_PRIORITY, &manager_task_handle,
         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (task_result != pdPASS) {

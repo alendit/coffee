@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from tools.rust_host import rust_link_args
 from tools.native_source import read_native_source
 from types import SimpleNamespace
 
@@ -135,7 +136,6 @@ class NativeOwnerSeamTests(unittest.TestCase):
 
     def test_mtu_setup_precedes_discovery_and_fences_each_connection_generation(self):
         connect = function_body(NATIVE, "static void begin_connect(")
-        self.assertIn("coffee_scale_processor_new_generation", connect)
         self.assertIn("pending_connection_generation = generation", connect)
         self.assertIn("(void *)(uintptr_t)generation", connect)
 
@@ -184,7 +184,7 @@ class NativeOwnerSeamTests(unittest.TestCase):
                           function_body(NATIVE, signature))
         disconnect = function_body(NATIVE, "static void process_disconnect(")
         self.assertIn("event->connection_generation == live.generation", disconnect)
-        wait = function_body(NATIVE, "static TickType_t next_wait_ticks(")
+        wait = function_body(NATIVE, "static void sample_deadlines(")
         self.assertIn("gatt.setup_deadline_us", wait)
         self.assertIn("COFFEE_SCALE_GATT_SETUP_MTU_PEER_PENDING", wait)
         timers = function_body(NATIVE, "static void process_timers(")
@@ -318,7 +318,7 @@ class NativeOwnerSeamTests(unittest.TestCase):
         self.assertLess(body.index("scan_active = false;"),
                         body.index("find_remembered_candidate"))
         self.assertLess(body.index("find_remembered_candidate"),
-                        body.index("begin_connect"))
+                        body.index("request_connection"))
         self.assertIn("find_remembered_candidate", body)
         self.assertIn("COFFEE_SCALE_CONNECTING", body)
         self.assertIn("BLE_GAP_EVENT_DISC_COMPLETE", NATIVE)
@@ -349,26 +349,14 @@ class NativeOwnerSeamTests(unittest.TestCase):
             self.assertEqual(result.returncode, 2)
             self.assertIn("Usage:", log_path.read_text(encoding="utf-8"))
 
-    def test_pipeline_decoder_runs_after_handoff_lock_is_released(self):
-        body = function_body(NATIVE, "static void process_timers(")
-        lock_release = body.index("portEXIT_CRITICAL(&pipeline_mux)")
-        decoder = body.index("coffee_scale_processor_process_one(")
-        self.assertLess(lock_release, decoder)
-        self.assertNotIn("portENTER_CRITICAL(&pipeline_mux)",
-                         body[lock_release + 1:decoder])
-
-    def test_scale_handoff_loss_retains_callback_receive_range(self):
-        body = function_body(NATIVE, "static void process_timers(")
-        self.assertIn("&handoff_loss_first_us", body)
-        self.assertIn("&handoff_loss_last_us", body)
-        loss_start = body.index("if (lost_frames != last_handoff_lost_frames)")
-        loss_end = body.index("uint32_t callback_drops", loss_start)
-        handoff = body[loss_start:loss_end]
-        self.assertIn("submit_scale_loss", handoff)
-        self.assertIn("handoff_loss_first_us", handoff)
-        self.assertIn("handoff_loss_last_us", handoff)
-        self.assertNotIn("submit_scale_quality(COFFEE_SHOT_SCALE_REASON_HANDOFF_LOSS",
-                         handoff)
+    def test_scale_owner_startup_deadlines_fairness_and_loss(self):
+        with tempfile.TemporaryDirectory() as work:
+            exe = Path(work) / "scale-manager"
+            subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
+                            "-I", ROOT / "firmware/native_transport",
+                            ROOT / "tools/native_transport/test_scale_manager.c",
+                            *rust_link_args(), "-o", exe], check=True)
+            subprocess.run([exe], check=True, timeout=10)
 
     def test_tare_submission_is_recorded_before_plain_write(self):
         body = function_body(NATIVE, "static void execute_request(")
@@ -413,11 +401,7 @@ class NativeOwnerSeamTests(unittest.TestCase):
 
         callback = function_body(NATIVE, "static void process_write_event(")
         self.assertIn("WRITE_BREW_TIMER", callback)
-        manager = function_body(NATIVE, "static void manager_task(void *argument) {")
-        self.assertIn("process_brew_timer_events()", manager)
-        self.assertIn("advance_brew_timer()", manager)
-        self.assertIn("request_conflicts_with_brew_timer_write", manager)
-        timeout = function_body(NATIVE, "static void process_timers(void) {")
+        timeout = function_body(NATIVE, "static void process_timers(")
         self.assertIn("coffee_bookoo_timer_expire", timeout)
         self.assertIn("begin_reconnect(ESP_ERR_TIMEOUT)", timeout)
 
@@ -442,11 +426,8 @@ class NativeOwnerSeamTests(unittest.TestCase):
         self.assertLess(disconnect.index("disconnect_pending = true"),
                         disconnect.index("queue_callback_event"))
         self.assertIn("coffee_scale_live_invalidate", disconnect)
-        timers = function_body(NATIVE, "static void process_timers(")
         publisher = function_body(NATIVE,
             "static void coffee_ble_publish_scale_snapshot_for_owner(")
-        self.assertIn("coffee_ble_publish_scale_snapshot_for_owner(&processed, &snapshot)",
-                      timers)
         self.assertIn("lifecycle.state == COFFEE_SCALE_READY &&\n"
                       "        !disconnect_pending", publisher)
 
@@ -458,21 +439,6 @@ class NativeOwnerSeamTests(unittest.TestCase):
         self.assertIn("begin_scan(!selected)", sync)
         scan = function_body(NATIVE, "static mp_obj_t coffee_ble_scan(")
         self.assertIn("state == COFFEE_SCALE_RECONNECTING", scan)
-
-    def test_startup_deadline_fences_each_slow_host_stage(self):
-        manager = function_body(NATIVE, "static void manager_task(void *argument) {")
-        init_call = manager.index("start_nimble()")
-        init_fence = manager.index("expire_startup_at_deadline", init_call)
-        init_result = manager.index("coffee_scale_lifecycle_nimble_init_result", init_fence)
-        host_gate = manager.index("may_start_host", init_result)
-        host_call = manager.index("start_nimble_host_task()", host_gate)
-        host_fence = manager.index("expire_startup_at_deadline", host_call)
-        host_result = manager.index("coffee_scale_lifecycle_host_task_result", host_fence)
-        self.assertLess(init_call, init_fence)
-        self.assertLess(init_fence, init_result)
-        self.assertLess(host_gate, host_call)
-        self.assertLess(host_call, host_fence)
-        self.assertLess(host_fence, host_result)
 
     def test_connect_gatt_and_disconnect_failures_share_capped_retry(self):
         retry = function_body(NATIVE,

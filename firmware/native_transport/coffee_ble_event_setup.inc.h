@@ -173,7 +173,6 @@ static void ensure_initialized(void) {
         coffee_scale_lifecycle_init(&lifecycle);
         reset_bookoo_gatt();
         coffee_scale_handoff_init(&handoff);
-        coffee_scale_processor_init(&processor);
         coffee_scale_live_init(&live);
 #ifdef COFFEE_BLE_ATT_RX_DIAG
         coffee_scale_att_trace_init(&att_trace);

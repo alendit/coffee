@@ -3599,12 +3599,6 @@ int main() {
             "static void coffee_ble_publish_scale_snapshot_for_owner(")
         publish_end = ble.index("\nstatic void process_timers(", publish_start)
         scale_publish = ble[publish_start:publish_end]
-        process_start = ble.index("static void process_timers(void) {")
-        sample_submit = ble.index("submit_scale_frame(&batch[index]", process_start)
-        live_publish = ble.index(
-            "coffee_ble_publish_scale_snapshot_for_owner(", sample_submit)
-        self.assertLess(sample_submit, live_publish,
-                        "the wake must follow BLE status publication")
         self.assertLess(scale_publish.index("portEXIT_CRITICAL(&owner_mux)"),
                         scale_publish.index("coffee_data_plane_control_owner_wake_for_scale()"))
 

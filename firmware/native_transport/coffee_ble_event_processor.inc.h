@@ -337,7 +337,8 @@ static void process_write_event(const callback_event_t *event) {
     }
 }
 
-static void process_scan_complete(const callback_event_t *event) {
+static void process_scan_complete(const callback_event_t *event,
+                         coffee_radio_turn_t *turn) {
     portENTER_CRITICAL(&owner_mux);
     if (!scan_active || event->scan_generation != scan_generation) {
         portEXIT_CRITICAL(&owner_mux);
@@ -369,7 +370,7 @@ static void process_scan_complete(const callback_event_t *event) {
             portEXIT_CRITICAL(&owner_mux);
             if (lifecycle_transition(COFFEE_SCALE_CONNECTING,
                                     COFFEE_SCALE_STAGE_CONNECT)) {
-                begin_connect(&exact_target);
+                request_connection(turn, &exact_target);
             }
             return;
         }
@@ -384,7 +385,7 @@ static void process_scan_complete(const callback_event_t *event) {
     if (found) {
         if (lifecycle_transition(COFFEE_SCALE_CONNECTING,
                                  COFFEE_SCALE_STAGE_CONNECT)) {
-            begin_connect(&exact_target);
+            request_connection(turn, &exact_target);
         }
         return;
     }
@@ -392,7 +393,8 @@ static void process_scan_complete(const callback_event_t *event) {
                                COFFEE_SCALE_STAGE_SCAN);
 }
 
-static void process_disconnect(const callback_event_t *event) {
+static void process_disconnect(const callback_event_t *event,
+                         coffee_radio_turn_t *turn) {
     portENTER_CRITICAL(&owner_mux);
     bool current = (live.connected || disconnect_pending || termination_pending) &&
         event->conn_handle == connection_handle &&
@@ -424,7 +426,7 @@ static void process_disconnect(const callback_event_t *event) {
     if (!current) return;
     submit_scale_quality(COFFEE_SHOT_SCALE_REASON_DISCONNECT,
         event->received_us, event->connection_generation,
-        processor.latest.sequence, event->address_type, event->address,
+        turn->sequence, event->address_type, event->address,
         1, 0, event->status);
     mark_tare_unknown(event->status);
     begin_reconnect_with_policy(event->status,
@@ -435,7 +437,7 @@ static void process_disconnect(const callback_event_t *event) {
         portEXIT_CRITICAL(&owner_mux);
         if (lifecycle_transition(COFFEE_SCALE_CONNECTING,
                                  COFFEE_SCALE_STAGE_CONNECT)) {
-            begin_connect(&target);
+            request_connection(turn, &target);
         }
     } else if (manual_scan) {
         portENTER_CRITICAL(&owner_mux);
@@ -513,7 +515,8 @@ static void process_connection(const callback_event_t *event) {
     if (result != 0) begin_reconnect(result);
 }
 
-static void process_event(const callback_event_t *event) {
+static void process_event(const callback_event_t *event,
+                         coffee_radio_turn_t *turn) {
     expire_startup_at_deadline();
     portENTER_CRITICAL(&owner_mux);
     bool unavailable = lifecycle.state == COFFEE_SCALE_FAILED;
@@ -558,7 +561,7 @@ static void process_event(const callback_event_t *event) {
             submit_scale_quality(COFFEE_SHOT_SCALE_REASON_HOST_FAILURE,
                 event->received_us != 0 ? event->received_us :
                     (uint64_t)esp_timer_get_time(), generation,
-                processor.latest.sequence, address_type, address, 1, 0,
+                turn->sequence, address_type, address, 1, 0,
                 event->status);
             mark_tare_unknown(event->status);
             lifecycle_fail(COFFEE_SCALE_STAGE_HOST_SYNC, event->status);
@@ -568,13 +571,13 @@ static void process_event(const callback_event_t *event) {
             add_candidate(event);
             break;
         case EVENT_SCAN_COMPLETE:
-            process_scan_complete(event);
+            process_scan_complete(event, turn);
             break;
         case EVENT_CONNECT:
             process_connection(event);
             break;
         case EVENT_DISCONNECT:
-            process_disconnect(event);
+            process_disconnect(event, turn);
             break;
 #ifdef COFFEE_BLE_ATT_RX_DIAG
         case EVENT_DIAG_TERM_FAILURE:

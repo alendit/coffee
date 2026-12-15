@@ -123,6 +123,7 @@ CALLBACKS = {"coffee::transport::" + name for name in (
 )}
 CALLBACKS.add("coffee::display::worker::invoke")
 CALLBACKS.add("coffee::storage::invoke")
+CALLBACKS.add("coffee::scale::manager::invoke")
 CALLBACKS.update("coffee::pump::port::" + name for name in (
     "worker", "create", "attach", "release", "read", "write", "probe",
 ))
@@ -262,7 +263,7 @@ ROOTS = OTA_COMMON | {
     "coffee_owner_claim_mask", "coffee_reservation_preclaim", "coffee_reservation_release",
     "coffee_reservation_transfer_to_lifecycle", "coffee_validate_egress_bytes",
     "coffee_port_wakeup", "coffee_scale_live_disconnect",
-    "coffee_scale_live_invalidate", "coffee_scale_processor_new_generation",
+    "coffee_scale_live_invalidate", "coffee_scale_task",
     "coffee_brew_gesture_observe", "coffee_brew_startup_prime_safe",
     "coffee_brew_steam_input_safe", "coffee_brew_steam_pump_exit_suppressed",
     "coffee_pump_task", "coffee_port_open", "coffee_port_close", "coffee_port_ready",
@@ -271,8 +272,6 @@ ROOTS = OTA_COMMON | {
     "coffee_scale_handoff_init", "coffee_scale_handoff_push", "coffee_scale_handoff_take",
     "coffee_scale_live_init", "coffee_scale_live_connect", "coffee_scale_live_publish",
     "coffee_scale_live_snapshot", "coffee_scale_parse_advertisement",
-    "coffee_scale_processor_init", "coffee_scale_processor_process_one",
-    "coffee_scale_processor_snapshot", "coffee_scale_record_event_from_frame",
 }
 # All accepted instructions other than control flow, stores and ENTRY either
 # write their first operand or leave integer registers unchanged.

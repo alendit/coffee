@@ -3,6 +3,7 @@ use core::mem::MaybeUninit;
 
 mod gatt;
 mod lifecycle;
+mod manager;
 mod probe;
 mod timer;
 
@@ -24,15 +25,16 @@ pub struct Decoded {
     raw_byte_18: u8,
 }
 
-#[derive(Default, Clone, Copy)]
-#[repr(C)]
-pub struct RawFrame {
-    bytes: [u8; FRAME_BYTES],
-    length: u8,
-    address_type: u8,
-    address: [u8; 6],
-    received_us: u64,
-    generation: u32,
+use crate::recorder::constants::{
+    SCALE_QUALITY, SCALE_QUALITY_MALFORMED, SCALE_QUALITY_STALE_GENERATION, SCALE_REASON_MALFORMED,
+    SCALE_REASON_STALE_GENERATION, SCALE_SAMPLE,
+};
+pub use crate::snapshots::RawFrame;
+
+impl Default for RawFrame {
+    fn default() -> Self {
+        Self::EMPTY
+    }
 }
 
 #[derive(Default, Clone, Copy)]
@@ -76,8 +78,8 @@ pub struct Handoff {
     unreported_lost_last_us: u64,
 }
 
-#[derive(Default, Clone, Copy)]
-#[repr(C)]
+#[derive(Default)]
+#[cfg_attr(not(target_arch = "xtensa"), repr(C))]
 pub struct Processor {
     generation: u32,
     invalid_frames: u32,
@@ -257,7 +259,19 @@ impl Processor {
         self.latest.lost_frames = lost;
         result
     }
+
+    fn new_generation(&mut self) -> u32 {
+        self.generation = self.generation.wrapping_add(1).max(1);
+        self.weight_history_count = 0;
+        self.weight_history_next = 0;
+        self.latest.valid = false;
+        self.latest.generation = self.generation;
+        self.latest.sequence = 0;
+        self.generation
+    }
 }
+
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_scale_processor_init(p: Option<&mut MaybeUninit<Processor>>) {
     if let Some(p) = p {
@@ -265,20 +279,13 @@ pub extern "C" fn coffee_scale_processor_init(p: Option<&mut MaybeUninit<Process
     }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_scale_processor_new_generation(p: Option<&mut Processor>) -> u32 {
-    let Some(p) = p else {
-        return 0;
-    };
-    p.generation = p.generation.wrapping_add(1).max(1);
-    p.weight_history_count = 0;
-    p.weight_history_next = 0;
-    p.latest.valid = false;
-    p.latest.generation = p.generation;
-    p.latest.sequence = 0;
-    p.generation
+    p.map_or(0, Processor::new_generation)
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_scale_processor_process_one(
     processor: Option<&mut Processor>,
@@ -316,6 +323,7 @@ pub unsafe extern "C" fn coffee_scale_processor_process(
     }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_scale_processor_snapshot(
     p: Option<&Processor>,
@@ -326,6 +334,7 @@ pub extern "C" fn coffee_scale_processor_snapshot(
     }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_scale_record_event_from_frame(
     frame: Option<&RawFrame>,
@@ -336,24 +345,32 @@ pub extern "C" fn coffee_scale_record_event_from_frame(
     let (Some(frame), Some(event)) = (frame, event) else {
         return false;
     };
+    if let Some(value) = record(frame, result, sample) {
+        event.write(value);
+        return true;
+    }
+    false
+}
+
+fn record(frame: &RawFrame, result: i32, sample: Option<&Snapshot>) -> Option<Event> {
     if frame.received_us == 0
         || (result == VALID
             && !sample.is_some_and(|s| {
                 s.valid && s.received_us == frame.received_us && s.generation == frame.generation
             }))
     {
-        return false;
+        return None;
     }
-    let out = event.write(Event {
+    let mut out = Event {
         received_us: frame.received_us,
         address_type: frame.address_type,
         address: frame.address,
         generation: frame.generation,
         scale_sequence: sample.map_or(0, |s| s.sequence),
         ..Event::default()
-    });
+    };
     if let (VALID, Some(s)) = (result, sample) {
-        out.kind = 1;
+        out.kind = SCALE_SAMPLE;
         out.weight_cg = s.decoded.weight_cg;
         out.filtered_weight_cg = s.filtered_weight_cg;
         out.reported_flow_cg_s = s.decoded.flow_cg_s;
@@ -363,21 +380,21 @@ pub extern "C" fn coffee_scale_record_event_from_frame(
         out.smoothing = s.decoded.smoothing;
         out.raw_byte_18 = s.decoded.raw_byte_18;
     } else {
-        out.kind = 2;
+        out.kind = SCALE_QUALITY;
         out.count = 1;
         match result {
             STALE => {
-                out.reason = 2;
-                out.quality_flags = 2;
+                out.reason = SCALE_REASON_STALE_GENERATION;
+                out.quality_flags = SCALE_QUALITY_STALE_GENERATION;
             }
             INVALID => {
-                out.reason = 1;
-                out.quality_flags = 1;
+                out.reason = SCALE_REASON_MALFORMED;
+                out.quality_flags = SCALE_QUALITY_MALFORMED;
             }
-            _ => return false,
+            _ => return None,
         }
     }
-    true
+    Some(out)
 }
 
 #[unsafe(no_mangle)]

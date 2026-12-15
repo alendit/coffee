@@ -183,7 +183,7 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     workers = _created_tasks(assembly("idf_create_worker"), create_caps)
     owner = _created_tasks(assembly("coffee_machine_boot"), create_caps)
     manager_table = _created_tasks(assembly("coffee_ble_start"), create_caps)
-    special = {"manager_task": manager_table, "coffee_brew_task": brew, "coffee_uart_worker_task": workers,
+    special = {"coffee_scale_task": manager_table, "coffee_brew_task": brew, "coffee_uart_worker_task": workers,
                "coffee_uart_supervisor_task": owner}
     linked_tasks = {}
     for task, (size, priority) in check_platform_stack.APPLICATION_TASKS.items():
@@ -236,21 +236,30 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
 
     # BLE manager and telemetry call the same timer owner on different stacks.
     manager = budget(read_native_source("coffee_ble.c"), r"#define COFFEE_BLE_MANAGER_STACK_BYTES (\d+)")
-    task = "manager_task"
-    gatt = max(path(task, "coffee_scale_gatt_" + operation) for operation in (
+    task = "scale_service"
+    driver = symbol("scale_driver")
+    _verify_callbacks(objdump, elf, driver, [symbol(task)[0]])
+    if manager_table[symbol("coffee_scale_task")[0]][1] != driver[0]:
+        raise ValueError("unexpected scale task argument")
+    prefix = platform.retained["coffee_scale_task"]
+
+    def radio_path(*steps):
+        return prefix + path(task, *steps)
+
+    gatt = max(radio_path("coffee_scale_gatt_" + operation) for operation in (
         "setup_begin_peer_mtu", "setup_begin_wait_peer_mtu", "setup_mtu_result",
         "setup_peer_mtu_result", "service_event", "characteristic_event", "descriptor_event"))
     if check_rust_stack.DIAGNOSTICS.intersection(rust):
         if not check_rust_stack.DIAGNOSTICS.issubset(rust):
             raise RuntimeError("incomplete Bluetooth diagnostic entry set")
-        probe = max(path(task, "coffee_scale_gatt_command_probe_" + operation)
+        probe = max(radio_path("coffee_scale_gatt_command_probe_" + operation)
                     for operation in ("begin", "descriptor_event", "subscription_result"))
         check("BLE command probe before callbacks", probe, manager)
         # Discovery and the optional command probe use the same GATT table.
         gatt = max(gatt, probe)
         check("BLE probe transitions", max(
-            path(task, "diagnostic_probe_event_matches", "coffee_scale_diag_probe_matches"),
-            *(path(task, "coffee_scale_diag_probe_" + operation)
+            radio_path("diagnostic_probe_event_matches", "coffee_scale_diag_probe_matches"),
+            *(radio_path("coffee_scale_diag_probe_" + operation)
               for operation in ("start", "finish", "reject", "disconnect"))), manager)
     check("BLE discovery before callbacks", gatt, manager)
     callbacks = check_platform_stack.ble.GATT
@@ -259,14 +268,15 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     _verify_callbacks(objdump, elf, symbol("gatt_ops"), [0] + [symbol(fn)[0] for fn in callbacks])
     for callback in callbacks:
         platform.charge(callback, symbol(callback)[0], gatt, manager, paths)
-    check("BLE parsing and live sample", max(path(task, "coffee_scale_" + operation)
-        for operation in ("parse_advertisement", "processor_process_one", "live_publish",
-                          "record_event_from_frame", "tare_verify_candidate")), manager)
+    check("BLE parsing and live sample", max(
+        rust["coffee_scale_task"],
+        *(radio_path("coffee_scale_" + operation)
+          for operation in ("parse_advertisement", "live_publish", "tare_verify_candidate"))), manager)
     timer = "advance_brew_timer"
     queue = "process_brew_timer_events_locked"
-    check("BLE timer transitions", path(task, timer, queue, "coffee_timer_drain"), manager)
-    check("BLE timer writes", max(path(task, timer, "coffee_timer_prepare"),
-        path(task, timer, "coffee_timer_receipt")), manager)
+    check("BLE timer transitions", radio_path(timer, queue, "coffee_timer_drain"), manager)
+    check("BLE timer writes", max(radio_path(timer, "coffee_timer_prepare"),
+        radio_path(timer, "coffee_timer_receipt")), manager)
     check("Storage queue and retry schedule", rust["coffee_storage_task"], storage)
     panel = "coffee_panel_service"
     display = "coffee_display_task"

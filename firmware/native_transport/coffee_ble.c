@@ -20,6 +20,7 @@
 #include "py/runtime.h"
 
 #include "bookoo_scale.h"
+#include "scale_manager.h"
 #include "bookoo_scale_timer.h"
 #include "bookoo_scale_gatt.h"
 #include "bookoo_scale_lifecycle.h"
@@ -47,8 +48,8 @@
 #error "Coffee Bookoo owner requires checked task and queue creation"
 #endif
 
-#define COFFEE_BLE_CALLBACK_QUEUE_DEPTH 16U
-#define COFFEE_BLE_REQUEST_QUEUE_DEPTH 4U
+#define COFFEE_BLE_CALLBACK_QUEUE_DEPTH COFFEE_RADIO_CALLBACKS
+#define COFFEE_BLE_REQUEST_QUEUE_DEPTH COFFEE_RADIO_REQUESTS
 #define COFFEE_BLE_MANAGER_STACK_BYTES 4096U
 #define COFFEE_BLE_MANAGER_TASK_NAME "coffee_ble"
 #define COFFEE_BLE_MANAGER_PRIORITY (configMAX_PRIORITIES - 5U)
@@ -203,7 +204,6 @@ static bool initialized;
 static coffee_scale_lifecycle_t lifecycle;
 static coffee_scale_gatt_t gatt;
 static coffee_scale_handoff_t handoff;
-static coffee_scale_processor_t processor;
 static coffee_scale_live_t live;
 static coffee_bookoo_timer_event_queue_t brew_timer_events;
 static coffee_bookoo_timer_owner_t brew_timer_owner;
@@ -219,10 +219,8 @@ static TaskHandle_t host_task_handle;
 static bool critical_callback_lost;
 static uint32_t callback_event_drops;
 static uint32_t critical_callback_event_drops;
-static uint32_t last_critical_callback_event_drops;
 static uint64_t critical_callback_loss_first_us;
 static uint64_t critical_callback_loss_last_us;
-static uint32_t last_handoff_lost_frames;
 static uint32_t advertisement_drops;
 static uint32_t scan_generation;
 static int32_t last_runtime_error;
@@ -333,7 +331,6 @@ static bool startup_timer_created;
 static uint64_t startup_started_us;
 static uint64_t stage_started_us;
 
-static void manager_task(void *argument);
 static int gap_event(struct ble_gap_event *event, void *argument);
 static void startup_deadline_callback(void *argument);
 static int gatt_exchange_mtu(void *context, uint16_t connection,

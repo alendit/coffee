@@ -480,18 +480,6 @@ int main(void) {{
         self.assertLess(match, confirmation)
         self.assertLess(confirmation, enqueue)
 
-    def test_owner_timer_tracks_att_trace_deadline_for_idle_events(self):
-        source = read_native_source((ROOT / "firmware/native_transport/coffee_ble.c"))
-
-        wait_start = source.index("static TickType_t next_wait_ticks(uint64_t now_us) {")
-        wait_end = source.index("static void process_timers(void) {", wait_start)
-        wait = source[wait_start:wait_end]
-        self.assertIn("coffee_scale_att_trace_next_deadline", wait)
-        timer_end = source.index("static void manager_task(void *argument) {",
-                                 wait_end)
-        timer = source[wait_end:timer_end]
-        self.assertIn("coffee_scale_att_trace_expire(&att_trace, now_us)", timer)
-
     def test_one_shot_probes_are_diagnostic_only_and_report_terminal_state(self):
         source = read_native_source((ROOT / "firmware/native_transport/coffee_ble.c"))
         probe = source.index("static mp_obj_t coffee_ble_probe(")

@@ -28,7 +28,8 @@ static bool queue_tare_locked(owner_request_t *request, uint64_t at_us) {
     return true;
 }
 
-static void execute_request(const owner_request_t *request) {
+static void execute_request(const owner_request_t *request,
+                            coffee_radio_turn_t *turn) {
     uint64_t request_now_us = (uint64_t)esp_timer_get_time();
     portENTER_CRITICAL(&owner_mux);
     bool unavailable = lifecycle.state == COFFEE_SCALE_FAILED;
@@ -157,7 +158,7 @@ static void execute_request(const owner_request_t *request) {
             portENTER_CRITICAL(&owner_mux);
             reconnect_deadline_valid = false;
             portEXIT_CRITICAL(&owner_mux);
-            begin_connect(&target);
+            request_connection(turn, &target);
         }
         return;
     }
@@ -274,53 +275,6 @@ static bool request_conflicts_with_brew_timer_write(
     return pending;
 }
 
-static TickType_t next_wait_ticks(uint64_t now_us) {
-    uint64_t deadline = 0;
-    bool valid = false;
-    portENTER_CRITICAL(&owner_mux);
-    if (reconnect_deadline_valid) {
-        deadline = reconnect_deadline_us;
-        valid = true;
-    }
-    if (tare_state == TARE_TRANSPORT_COMPLETE && tare_completed_us != 0) {
-        uint64_t tare_deadline = tare_completed_us +
-            COFFEE_BLE_TARE_VERIFY_MS * 1000ULL;
-        if (!valid || tare_deadline < deadline) {
-            deadline = tare_deadline;
-            valid = true;
-        }
-    }
-    const uint64_t brew_timer_deadline =
-        coffee_bookoo_timer_deadline_us(&brew_timer_owner);
-    if (brew_timer_deadline != 0 &&
-        (!valid || brew_timer_deadline < deadline)) {
-        deadline = brew_timer_deadline;
-        valid = true;
-    }
-#ifdef COFFEE_BLE_ATT_RX_DIAG
-    uint64_t trace_deadline = 0;
-    if (coffee_scale_att_trace_next_deadline(&att_trace, &trace_deadline) &&
-        (!valid || trace_deadline < deadline)) {
-        deadline = trace_deadline;
-        valid = true;
-    }
-#endif
-    portEXIT_CRITICAL(&owner_mux);
-    if ((gatt.setup_phase == COFFEE_SCALE_GATT_SETUP_MTU_PENDING ||
-         gatt.setup_phase == COFFEE_SCALE_GATT_SETUP_MTU_PEER_PENDING) &&
-        gatt.setup_deadline_us != 0 &&
-        (!valid || gatt.setup_deadline_us < deadline)) {
-        deadline = gatt.setup_deadline_us;
-        valid = true;
-    }
-    if (!valid) return portMAX_DELAY;
-    if (deadline <= now_us) return 0;
-    uint64_t milliseconds = (deadline - now_us + 999ULL) / 1000ULL;
-    if (milliseconds > (uint64_t)portMAX_DELAY) return portMAX_DELAY;
-    TickType_t ticks = pdMS_TO_TICKS((uint32_t)milliseconds);
-    return ticks == 0 ? 1 : ticks;
-}
-
 static void coffee_ble_publish_scale_snapshot_for_owner(
         const coffee_scale_snapshot_t *processed,
         coffee_scale_snapshot_t *snapshot) {
@@ -352,8 +306,7 @@ static void coffee_ble_publish_scale_snapshot_for_owner(
     if (changed) coffee_data_plane_control_owner_wake_for_scale();
 }
 
-static void process_timers(void) {
-    uint64_t now_us = (uint64_t)esp_timer_get_time();
+static void process_timers(uint64_t now_us) {
     if (coffee_scale_gatt_setup_expire(&gatt, now_us, ESP_ERR_TIMEOUT)) {
         begin_reconnect(gatt.setup_error);
     }
@@ -373,177 +326,175 @@ static void process_timers(void) {
     }
     portEXIT_CRITICAL(&owner_mux);
     if (retry) begin_scan(false);
+}
 
-    coffee_scale_raw_frame_t batch[COFFEE_SCALE_HANDOFF_CAPACITY];
-    uint32_t lost_frames = 0;
-    uint64_t handoff_loss_first_us = 0;
-    uint64_t handoff_loss_last_us = 0;
+// Select the deadlines under their respective locks. The manager decides
+// when to sleep and never uses zero to stand for an absent deadline.
+static void sample_deadlines(coffee_radio_turn_t *turn) {
+    turn->now_us = (uint64_t)esp_timer_get_time();
+    uint64_t *at = turn->deadlines;
+    portENTER_CRITICAL(&owner_mux);
+    at[0] = reconnect_deadline_valid ? reconnect_deadline_us : UINT64_MAX;
+    at[1] = (tare_state == TARE_TRANSPORT_COMPLETE && tare_completed_us != 0) ?
+        tare_completed_us + COFFEE_BLE_TARE_VERIFY_MS * 1000ULL : UINT64_MAX;
+    uint64_t timer = coffee_bookoo_timer_deadline_us(&brew_timer_owner);
+    at[2] = timer == 0 ? UINT64_MAX : timer;
+    at[3] = UINT64_MAX;
+#ifdef COFFEE_BLE_ATT_RX_DIAG
+    uint64_t trace = 0;
+    if (coffee_scale_att_trace_next_deadline(&att_trace, &trace)) at[3] = trace;
+#endif
+    portEXIT_CRITICAL(&owner_mux);
+    bool pending = gatt.setup_phase == COFFEE_SCALE_GATT_SETUP_MTU_PENDING ||
+        gatt.setup_phase == COFFEE_SCALE_GATT_SETUP_MTU_PEER_PENDING;
+    at[4] = pending && gatt.setup_deadline_us ? gatt.setup_deadline_us : UINT64_MAX;
+}
+
+static int detach_samples(coffee_radio_turn_t *turn, coffee_scale_raw_frame_t *batch) {
     portENTER_CRITICAL(&pipeline_mux);
     size_t count = coffee_scale_handoff_take(&handoff, batch,
-        COFFEE_SCALE_HANDOFF_CAPACITY, &lost_frames,
-        &handoff_loss_first_us, &handoff_loss_last_us);
+        COFFEE_SCALE_HANDOFF_CAPACITY, &turn->lost,
+        &turn->handoff_first, &turn->handoff_last);
     portEXIT_CRITICAL(&pipeline_mux);
 
-    /* Decode/filter and per-notification handoff run after the short lock.
-     * The shared processor still publishes one coherent latest snapshot. */
-    if (lost_frames != last_handoff_lost_frames) {
-        uint32_t lost_delta = lost_frames - last_handoff_lost_frames;
-        last_handoff_lost_frames = lost_frames;
-        uint32_t generation = 0;
-        uint8_t address_type = 0;
-        uint8_t address[6] = { 0 };
-        portENTER_CRITICAL(&owner_mux);
-        generation = live.generation;
-        if (connected_device_set) {
-            address_type = connected_device.type;
-            memcpy(address, connected_device.val, sizeof(address));
-        }
-        portEXIT_CRITICAL(&owner_mux);
-        submit_scale_loss(COFFEE_SHOT_SCALE_REASON_HANDOFF_LOSS,
-            handoff_loss_first_us, handoff_loss_last_us, generation,
-            processor.latest.sequence, address_type, address, lost_delta);
-    }
-    uint32_t callback_drops = 0;
-    uint32_t generation = 0;
-    uint64_t callback_loss_first_us = 0;
-    uint64_t callback_loss_last_us = 0;
-    uint8_t address_type = 0;
-    uint8_t address[6] = { 0 };
     portENTER_CRITICAL(&owner_mux);
-    callback_drops = critical_callback_event_drops;
-    if (callback_drops != last_critical_callback_event_drops) {
-        callback_loss_first_us = critical_callback_loss_first_us;
-        callback_loss_last_us = critical_callback_loss_last_us;
+    if (turn->dropped != critical_callback_event_drops) {
+        turn->dropped = critical_callback_event_drops;
+        turn->callback_first = critical_callback_loss_first_us;
+        turn->callback_last = critical_callback_loss_last_us;
         critical_callback_loss_first_us = 0;
         critical_callback_loss_last_us = 0;
     }
-    generation = live.generation;
-    if (connected_device_set) {
-        address_type = connected_device.type;
-        memcpy(address, connected_device.val, sizeof(address));
-    }
+    turn->generation = live.generation;
+    turn->address_type = connected_device_set ? connected_device.type : 0;
+    if (connected_device_set)
+        memcpy(turn->address, connected_device.val, sizeof(turn->address));
+    else
+        memset(turn->address, 0, sizeof(turn->address));
     portEXIT_CRITICAL(&owner_mux);
-    if (callback_drops != last_critical_callback_event_drops) {
-        uint32_t dropped = callback_drops - last_critical_callback_event_drops;
-        last_critical_callback_event_drops = callback_drops;
-        submit_scale_loss(COFFEE_SHOT_SCALE_REASON_CALLBACK_LOSS,
-            callback_loss_first_us, callback_loss_last_us, generation,
-            processor.latest.sequence, address_type, address, dropped);
-    }
-    for (size_t index = 0; index < count; ++index) {
-        coffee_scale_snapshot_t frame_snapshot = { 0 };
-        coffee_scale_process_result_t result =
-            coffee_scale_processor_process_one(&processor, &batch[index],
-                lost_frames, &frame_snapshot);
-        submit_scale_frame(&batch[index], result, &frame_snapshot);
-    }
-    processor.latest.lost_frames = lost_frames;
-    coffee_scale_snapshot_t processed;
-    coffee_scale_processor_snapshot(&processor, &processed);
-    coffee_scale_snapshot_t snapshot;
-    coffee_ble_publish_scale_snapshot_for_owner(&processed, &snapshot);
-    update_tare_from_snapshot(&snapshot, now_us);
+    return (int)count;
 }
 
-static void manager_task(void *argument) {
-    (void)argument;
-    uint64_t manager_started_us = (uint64_t)esp_timer_get_time();
-    portENTER_CRITICAL(&owner_mux);
-    manager_task_handle = xTaskGetCurrentTaskHandle();
-    bool begin = coffee_scale_lifecycle_begin_activation(&lifecycle);
-    if (begin) stage_started_us = manager_started_us;
-    portEXIT_CRITICAL(&owner_mux);
-    if (!begin) {
-        lifecycle_fail(COFFEE_SCALE_STAGE_MANAGER_TASK, ESP_ERR_INVALID_STATE);
-        hold_unavailable_until_reboot();
-        return;
+static int scale_service(uint8_t command, coffee_radio_turn_t *turn,
+                         coffee_scale_raw_frame_t *batch,
+                         const coffee_shot_scale_event_t *event,
+                         const coffee_scale_snapshot_t *sample) {
+    switch (command) {
+    case COFFEE_RADIO_BEGIN: {
+        uint64_t started = (uint64_t)esp_timer_get_time();
+        portENTER_CRITICAL(&owner_mux);
+        manager_task_handle = xTaskGetCurrentTaskHandle();
+        bool begin = coffee_scale_lifecycle_begin_activation(&lifecycle);
+        if (begin) stage_started_us = started;
+        portEXIT_CRITICAL(&owner_mux);
+        if (!begin)
+            lifecycle_fail(COFFEE_SCALE_STAGE_MANAGER_TASK, ESP_ERR_INVALID_STATE);
+        return begin;
     }
-
-    int result = start_nimble();
-    expire_startup_at_deadline();
-    uint64_t init_result_us = (uint64_t)esp_timer_get_time();
-    portENTER_CRITICAL(&owner_mux);
-    bool init_ok = coffee_scale_lifecycle_nimble_init_result(&lifecycle, result);
-    if (init_ok) stage_started_us = init_result_us;
-    portEXIT_CRITICAL(&owner_mux);
-    if (!init_ok) {
-        lifecycle_fail(COFFEE_SCALE_STAGE_NIMBLE_INIT, result);
-        hold_unavailable_until_reboot();
-        return;
+    case COFFEE_RADIO_INIT: return start_nimble();
+    case COFFEE_RADIO_FENCE: expire_startup_at_deadline(); break;
+    case COFFEE_RADIO_INIT_RESULT: {
+        uint64_t now = (uint64_t)esp_timer_get_time();
+        portENTER_CRITICAL(&owner_mux);
+        bool ok = coffee_scale_lifecycle_nimble_init_result(&lifecycle, turn->result);
+        if (ok) stage_started_us = now;
+        portEXIT_CRITICAL(&owner_mux);
+        if (!ok) lifecycle_fail(COFFEE_SCALE_STAGE_NIMBLE_INIT, turn->result);
+        return ok;
     }
-    expire_startup_at_deadline();
-    portENTER_CRITICAL(&owner_mux);
-    bool may_start_host = lifecycle.state == COFFEE_SCALE_STARTING &&
-        lifecycle.stage == COFFEE_SCALE_STAGE_HOST_TASK;
-    portEXIT_CRITICAL(&owner_mux);
-    if (!may_start_host) {
-        hold_unavailable_until_reboot();
-        return;
+    case COFFEE_RADIO_HOST_ALLOWED: {
+        portENTER_CRITICAL(&owner_mux);
+        bool ready = lifecycle.state == COFFEE_SCALE_STARTING &&
+            lifecycle.stage == COFFEE_SCALE_STAGE_HOST_TASK;
+        portEXIT_CRITICAL(&owner_mux);
+        return ready;
     }
-    ble_hs_cfg.sync_cb = sync_callback;
-    ble_hs_cfg.reset_cb = reset_callback;
-    result = start_nimble_host_task();
-    expire_startup_at_deadline();
-    uint64_t task_result_us = (uint64_t)esp_timer_get_time();
-    portENTER_CRITICAL(&owner_mux);
-    bool task_ok = coffee_scale_lifecycle_host_task_result(&lifecycle, result);
-    if (task_ok) stage_started_us = task_result_us;
-    portEXIT_CRITICAL(&owner_mux);
-    if (!task_ok) {
-        lifecycle_fail(COFFEE_SCALE_STAGE_HOST_TASK, result);
-        hold_unavailable_until_reboot();
-        return;
+    case COFFEE_RADIO_HOST_START:
+        ble_hs_cfg.sync_cb = sync_callback;
+        ble_hs_cfg.reset_cb = reset_callback;
+        return start_nimble_host_task();
+    case COFFEE_RADIO_HOST_RESULT: {
+        uint64_t now = (uint64_t)esp_timer_get_time();
+        portENTER_CRITICAL(&owner_mux);
+        bool ok = coffee_scale_lifecycle_host_task_result(&lifecycle, turn->result);
+        if (ok) stage_started_us = now;
+        portEXIT_CRITICAL(&owner_mux);
+        if (!ok) lifecycle_fail(COFFEE_SCALE_STAGE_HOST_TASK, turn->result);
+        return ok;
     }
-
-    for (;;) {
-        uint64_t now_us = (uint64_t)esp_timer_get_time();
-        TickType_t wait = next_wait_ticks(now_us);
+    case COFFEE_RADIO_PARK: hold_unavailable_until_reboot(); break;
+    case COFFEE_RADIO_DEADLINES: sample_deadlines(turn); break;
+    case COFFEE_RADIO_WAIT: {
+        TickType_t wait = turn->wait_ms == UINT32_MAX ?
+            portMAX_DELAY : pdMS_TO_TICKS(turn->wait_ms);
+        if (!wait && turn->wait_ms) wait = 1;
         (void)ulTaskNotifyTake(pdTRUE, wait);
         portENTER_CRITICAL(&owner_mux);
-        bool callback_lost = critical_callback_lost;
+        bool lost = critical_callback_lost;
         critical_callback_lost = false;
         portEXIT_CRITICAL(&owner_mux);
-        if (callback_lost) {
-#ifdef COFFEE_BLE_ATT_RX_DIAG
-            portENTER_CRITICAL(&owner_mux);
-            (void)coffee_scale_diag_probe_disconnect(&diagnostic_probe,
-                diagnostic_probe.connection, diagnostic_probe.generation,
-                ESP_ERR_NO_MEM);
-            portEXIT_CRITICAL(&owner_mux);
-#endif
-            portENTER_CRITICAL(&owner_mux);
-            coffee_bookoo_timer_connection_lost(&brew_timer_owner,
-                live.generation, ESP_ERR_NO_MEM);
-            portEXIT_CRITICAL(&owner_mux);
-            mark_tare_unknown(ESP_ERR_NO_MEM);
-            lifecycle_fail(COFFEE_SCALE_STAGE_NOTIFY, ESP_ERR_NO_MEM);
-            continue;
-        }
-        process_brew_timer_events();
-        advance_brew_timer();
-        owner_request_t request;
-        while (request_queue != NULL &&
-               xQueuePeek(request_queue, &request, 0) == pdTRUE) {
-            if (request_conflicts_with_brew_timer_write(&request)) break;
-            if (xQueueReceive(request_queue, &request, 0) != pdTRUE) continue;
-            execute_request(&request);
-        }
-        process_brew_timer_events();
-        callback_event_t event;
-        while (callback_queue != NULL &&
-               xQueueReceive(callback_queue, &event, 0) == pdTRUE) {
-            process_event(&event);
-        }
-        process_brew_timer_events();
-        process_timers();
-        advance_brew_timer();
-        portENTER_CRITICAL(&owner_mux);
-        const bool timer_write_pending =
-            coffee_bookoo_timer_write_pending(&brew_timer_owner);
-        portEXIT_CRITICAL(&owner_mux);
-        if (request_queue != NULL &&
-            uxQueueMessagesWaiting(request_queue) != 0 &&
-            !timer_write_pending)
-            wake_manager();
+        return lost;
     }
+    case COFFEE_RADIO_OVERRUN:
+        portENTER_CRITICAL(&owner_mux);
+#ifdef COFFEE_BLE_ATT_RX_DIAG
+        (void)coffee_scale_diag_probe_disconnect(&diagnostic_probe,
+            diagnostic_probe.connection, diagnostic_probe.generation,
+            ESP_ERR_NO_MEM);
+#endif
+        coffee_bookoo_timer_connection_lost(&brew_timer_owner,
+            live.generation, ESP_ERR_NO_MEM);
+        portEXIT_CRITICAL(&owner_mux);
+        mark_tare_unknown(ESP_ERR_NO_MEM);
+        lifecycle_fail(COFFEE_SCALE_STAGE_NOTIFY, ESP_ERR_NO_MEM);
+        break;
+    case COFFEE_RADIO_TIMER_EVENTS: process_brew_timer_events(); break;
+    case COFFEE_RADIO_TIMER_WRITE: advance_brew_timer(); break;
+    case COFFEE_RADIO_REQUEST: {
+        owner_request_t request;
+        if (!request_queue || xQueuePeek(request_queue, &request, 0) != pdTRUE ||
+            request_conflicts_with_brew_timer_write(&request) ||
+            xQueueReceive(request_queue, &request, 0) != pdTRUE) return 0;
+        execute_request(&request, turn);
+        return 1;
+    }
+    case COFFEE_RADIO_CALLBACK: {
+        callback_event_t callback;
+        if (!callback_queue || xQueueReceive(callback_queue, &callback, 0) != pdTRUE)
+            return 0;
+        process_event(&callback, turn);
+        return 1;
+    }
+    case COFFEE_RADIO_CONNECT: {
+        ble_addr_t peer = { .type = turn->address_type };
+        memcpy(peer.val, turn->address, sizeof(peer.val));
+        begin_connect(&peer, turn->generation);
+        break;
+    }
+    case COFFEE_RADIO_TIMEOUTS:
+        turn->now_us = (uint64_t)esp_timer_get_time();
+        process_timers(turn->now_us);
+        break;
+    case COFFEE_RADIO_DETACH: return detach_samples(turn, batch);
+    case COFFEE_RADIO_RECORD: return coffee_data_plane_scale_event(event);
+    case COFFEE_RADIO_PUBLISH: {
+        coffee_scale_snapshot_t published;
+        coffee_ble_publish_scale_snapshot_for_owner(sample, &published);
+        update_tare_from_snapshot(&published, turn->now_us);
+        break;
+    }
+    case COFFEE_RADIO_REARM: {
+        portENTER_CRITICAL(&owner_mux);
+        bool pending = coffee_bookoo_timer_write_pending(&brew_timer_owner);
+        portEXIT_CRITICAL(&owner_mux);
+        if ((callback_queue && uxQueueMessagesWaiting(callback_queue)) ||
+            (request_queue && !pending && uxQueueMessagesWaiting(request_queue)))
+            wake_manager();
+        break;
+    }
+    default: return -1;
+    }
+    return 0;
 }
+
+static const coffee_radio_driver_t scale_driver = { scale_service };

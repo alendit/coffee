@@ -148,8 +148,8 @@ typedef struct {
     uint64_t unreported_lost_last_us;
 } coffee_scale_handoff_t;
 
-/* Single-consumer state. Only the native manager task calls processor APIs;
- * it publishes the returned snapshot under the owner's short state lock. */
+#ifndef ESP_PLATFORM
+/* Differential host fixture only. On the controller Rust owns this state. */
 typedef struct {
     uint32_t generation;
     uint32_t invalid_frames;
@@ -166,7 +166,6 @@ typedef enum {
     COFFEE_SCALE_PROCESS_STALE_GENERATION = 2,
 } coffee_scale_process_result_t;
 
-#ifndef ESP_PLATFORM
 bool coffee_scale_decode_frame(const uint8_t *bytes, size_t length,
                                coffee_scale_decoded_t *decoded);
 #endif
@@ -182,14 +181,13 @@ size_t coffee_scale_handoff_take(coffee_scale_handoff_t *handoff,
                                  uint32_t *lost_frames,
                                  uint64_t *lost_first_us,
                                  uint64_t *lost_last_us);
+#ifndef ESP_PLATFORM
 void coffee_scale_processor_init(coffee_scale_processor_t *processor);
 uint32_t coffee_scale_processor_new_generation(
     coffee_scale_processor_t *processor);
-#ifndef ESP_PLATFORM
 void coffee_scale_processor_process(coffee_scale_processor_t *processor,
                                    const coffee_scale_raw_frame_t *frames,
                                    size_t count, uint32_t lost_frames);
-#endif
 coffee_scale_process_result_t coffee_scale_processor_process_one(
     coffee_scale_processor_t *processor,
     const coffee_scale_raw_frame_t *frame,
@@ -202,6 +200,7 @@ bool coffee_scale_record_event_from_frame(
     coffee_shot_scale_event_t *event);
 void coffee_scale_processor_snapshot(const coffee_scale_processor_t *processor,
                                      coffee_scale_snapshot_t *snapshot);
+#endif
 void coffee_scale_live_init(coffee_scale_live_t *live);
 void coffee_scale_live_connect(coffee_scale_live_t *live, uint32_t generation);
 void coffee_scale_live_invalidate(coffee_scale_live_t *live);
