@@ -64,7 +64,7 @@ MAX_INTERNAL_BYTES = 880
 # from their entry point with every native import expanded.
 TASK_STACK = {"coffee_brew_task": 4096, "coffee_telemetry_task": 4096,
               "coffee_uart_worker_task": 5120, "coffee_uart_supervisor_task": 4096,
-              "coffee_pump_task": 3072}
+              "coffee_pump_task": 3584}
 UART_TX = {"coffee_uart_" + name for name in (
     "lock_target_port", "unlock_target_port", "write_fifo_some",
     "abort_tx_on_fault", "pause_one_tick", "finish_target_write",

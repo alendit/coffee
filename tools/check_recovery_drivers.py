@@ -1,4 +1,4 @@
-"""Verify the recovery SPI and SHA DMA methods on the ESP32-S3."""
+"""Verify SPI flash, cache and SHA DMA operations on the ESP32-S3."""
 import re
 
 # Abstract identities of initialized SDK objects. These cannot collide
@@ -87,6 +87,8 @@ def flash_spill(name, slot, value):
     # The in/out chip argument can be replaced only by the default
     # chip. The generic HAL's host spill is separate from command data.
     return ((FLASH_SLOTS.get(name) == slot and value == frozenset([CHIP])) or
+            (name == "spi_flash_hal_program_page" and slot == 16
+             and value == frozenset([HOST])) or
             (name == "spi_flash_hal_common_command" and slot == 20
              and value == frozenset([HOST])))
 
@@ -107,7 +109,21 @@ def flash_frame(code):
         args[1] = "a1"
 
 
-def bind_flash(owner, rules):
+def bind_cache(owner):
+    # Both images retain the pinned cache and delay tables and leave
+    # rom_cache_op_cb unset. Check both of the indirect operation arguments
+    # at every entry to Cache_Op_Addr.
+    owner.tables[0x3fceffc8, 0] = owner.tables[0x3fceffc8, 4] = {0}
+    owner.inputs[0x4004e5f0] = {"a7": frozenset([0, 0x4004e4c0]), "stack_arg0": True}
+    for slot, expected, length in ((0x3fcefffc, 0x3ff1a810, 4), (0x3fceffc4, 0x3ff1e2b4, 88)):
+        if owner._word(owner.rom, slot) != expected:
+            raise ValueError("unrecognized ROM operations table")
+        owner.tables[slot, 0] = {expected}
+        for offset, target in enumerate(owner.words(owner.rom, expected, length)):
+            owner.tables[expected, offset * 4] = {target}
+
+
+def bind_flash(owner, rules, *, main=False):
     def locate(name, size=None):
         items = [a for a, (s, n) in owner.symbols.items()
                  if n == name and (size is None or s == size)]
@@ -140,14 +156,39 @@ def bind_flash(owner, rules):
         raise ValueError("unrecognized default SPI host")
     host = locate("esp_flash_default_host", 88)
     ops = locate("esp_flash_spi1_default_os_functions", 40)
-    setup("esp_flash_init_default_chip",
-          "mov a11,a1|l32r a10,bus|l32r a8,setup|callx8 a8",
-          {bus: "bus", locate("memspi_host_init_pointers"): "setup"})
-    setup("memspi_host_init_pointers",
-          "l32i a8,a11,32|bnez a8|l32r a8,host|s32i a8,a10,0", {host: "host"})
-    setup("esp_flash_app_init", "l32r a10,chip|call8 enable",
-          {chip: "chip", locate("esp_flash_app_enable_os_functions"): "enable"})
-    setup("esp_flash_app_enable_os_functions", "l32r a8,os|s32i a8,a2,8", {ops: "os"})
+    if main:
+        # The main IDF build selects between GPSPI and SPI1 via MOVEQZ.
+        # The boot configuration is zero initialized (host_id == SPI1).
+        cfg = "esp_flash_init_default_chip"
+        setup(cfg, "mov a9,a1|l32i a7,a8,0|movi a10,0|movi a8,15|"
+              "loop a8|s32i a10,a9,0|addi a9,a9,4", {})
+        setup(cfg, "l32r a10,bus|mov a11,a1|s32i a8,a1,52|l32r a8,setup|callx8 a8",
+              {bus: "bus", locate("memspi_host_init_pointers"): "setup"})
+        init = "memspi_host_init_pointers"
+        setup(init, "l32i a9,a3,32|mov a10,a2|mov a11,a3|bnez a8", {})
+        # Branch target follows literal padding that objdump otherwise
+        # consumes as the middle of an instruction.
+        address = locate(init)
+        body = owner.read(owner.elf, address, address + 80)
+        if not re.search(r"bnez(?:\.n)?\s+a8, " + f"{address+80:x}" + r" ", body):
+            raise ValueError("unverified SPI host selector")
+        choice = rules._instructions(owner, init, {host: "host"}, offset=80)
+        if choice[:4] != ["l32r a8,?", "l32r a12,host", "moveqz a8,a12,a9", "s32i a8,a10,0"]:
+            raise ValueError("unverified default flash host")
+        setup("esp_flash_app_init", "l32r a10,chip|l32r a8,enable|callx8 a8",
+              {chip: "chip", locate("esp_flash_app_enable_os_functions"): "enable"})
+        setup("esp_flash_app_enable_os_functions",
+              "l32r a10,os|s32i a9,a8,4|s32i a9,a8,8|s32i a9,a8,12|s32i a9,a8,16|s32i a10,a2,8",
+              {ops: "os"})
+    else:
+        setup("esp_flash_init_default_chip",
+              "mov a11,a1|l32r a10,bus|l32r a8,setup|callx8 a8",
+              {bus: "bus", locate("memspi_host_init_pointers"): "setup"})
+        setup("memspi_host_init_pointers",
+              "l32i a8,a11,32|bnez a8|l32r a8,host|s32i a8,a10,0", {host: "host"})
+        setup("esp_flash_app_init", "l32r a10,chip|call8 enable",
+              {chip: "chip", locate("esp_flash_app_enable_os_functions"): "enable"})
+        setup("esp_flash_app_enable_os_functions", "l32r a8,os|s32i a8,a2,8", {ops: "os"})
     owner.tables[locate("esp_flash_default_chip", 4), 0] = {CHIP}
     owner.tables[CHIP, 0] = {HOST}
     owner.tables[CHIP, 4] = {CHIP_OPS}

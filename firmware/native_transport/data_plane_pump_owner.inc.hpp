@@ -1,4 +1,4 @@
-constexpr int kPumpStrengthTaskStackBytes = 3072;
+constexpr int kPumpStrengthTaskStackBytes = 3584;
 constexpr int kPumpDimmerRxBufferBytes = static_cast<int>(
     COFFEE_PUMP_STRENGTH_RX_BUFFER_SIZE(UART_HW_FIFO_LEN(UART_NUM_2)));
 static_assert(kPumpDimmerRxBufferBytes > UART_HW_FIFO_LEN(UART_NUM_2),

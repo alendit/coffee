@@ -9,10 +9,12 @@ import subprocess
 
 if __package__:
     from . import check_touch_stack as touch, check_port_yield
+    from . import check_recovery_nvs as nvs, check_recovery_drivers as drivers
     from . import check_rust_stack as xt, check_nimble_stack as ble
     from .check_storage_startup_stack import _parse_symbols
 else:
     import check_touch_stack as touch, check_port_yield
+    import check_recovery_nvs as nvs, check_recovery_drivers as drivers
     import check_rust_stack as xt, check_nimble_stack as ble
     from check_storage_startup_stack import _parse_symbols
 
@@ -23,7 +25,7 @@ APPLICATION_TASKS = {
     "coffee_uart_worker_task": (5120, 20), "coffee_uart_supervisor_task": (4096, 20),
     "coffee_brew_task": (4096, 19), "coffee_telemetry_task": (4096, 5),
     "coffee_storage_task": (8192, 1), "coffee_touch_task": (3072, 2),
-    "coffee_display_task": (4096, 2), "coffee_pump_task": (3072, 2),
+    "coffee_display_task": (4096, 2), "coffee_pump_task": (3584, 2),
 }
 # Every slot is checked against the immutable FreeRTOS argument. Follow
 # both ADC operations and all three legal consumers of a release token.
@@ -269,6 +271,8 @@ class Frame:
         self.returns = False
 
     def initial(self):
+        if self.name == "Cache_Op_Addr":
+            return {48: frozenset([0x4004e514, 0x4004e5a4])}
         if self.name == touch.TOUCH_UPDATE:
             return {"a2": frozenset([touch.POLL])}
         if self.name == touch.PANEL_READ:
@@ -277,7 +281,7 @@ class Frame:
             return {"a2": frozenset([ble.POOL])}
         if self.name in RING_USERS:
             return {"a2": frozenset([RING_HANDLE])}
-        return {}
+        return drivers.flash_initial(self.name) or nvs.initial(self.name)
 
     def incoming_argument(self, frame, op, args):
         spill = ble.LENGTH_SPILLS.get(self.name)
@@ -315,10 +319,20 @@ class Frame:
         # The parameter is spilled for the final xQueueGenericSend, where
         # its address is the read-only queue payload. Never treat another
         # address-taken slot as a private code pointer.
+        if self.name == nvs.LOAD and slot == 64 and value == frozenset([nvs.PARTITION]):
+            return True
+        if drivers.flash_spill(self.name, slot, value):
+            return True
         return (self.name == "prvSendAcquireGeneric" and slot == 16
                 and value == frozenset([RING_HANDLE]))
 
     def check_arguments(self, targets, facts, pc):
+        nvs.outputs(self.tables, targets, facts)
+        if 0x4004e5f0 in targets:
+            if (facts.get(0), facts.get("a15")) not in (
+                    (frozenset([0x4004e514]), frozenset([0x4004e4c0])),
+                    (frozenset([0x4004e5a4]), frozenset([0]))):
+                raise ValueError(f"unverified cache operation at {pc:#x}")
         # CALL8 rotates a10..a15 into a2..a7. Require every incoming edge
         # (including all alternatives at joins) to supply the pinned argument.
         for target in targets:
@@ -350,9 +364,19 @@ class Frame:
         return None
 
     def compute(self, op, args, facts):
+        if self.name == "Cache_WriteBack_Addr" and op == "movi.n" and args == ["a15", "0"]:
+            return frozenset([0])
+        if self.name == "tlsf_walk_pool" and op == "movnez" and args == ["a7", "a3", "a3"]:
+            value = facts.get("a3")
+            if isinstance(value, frozenset) and value and 0 not in value:
+                return value
         return None
 
     def return_value(self, targets):
+        if targets == self.tables.get(("new_handler", 0)):
+            return frozenset([0])
+        if targets == self.tables.get((nvs.STORAGE_LOOKUP, 0)):
+            return frozenset([nvs.STORAGE])
         return None
 
     def indexed(self, base):
@@ -376,6 +400,8 @@ class Frame:
         return op == "callx8" and at_end
 
     def check(self, code):
+        if self.name == "spiflash_start_core":
+            drivers.flash_frame(code)
         if self.name == RING_CONSTRUCTOR and any(
                 op in xt.WRITES and args[0] == "a4" for _, op, args in code.values()):
             raise ValueError("ring output address changed during construction")
@@ -448,9 +474,9 @@ class Platform:
             raise ValueError(f"incomplete table at {address:#x}")
         return words
 
-    def _body(self, name):
+    def _body(self, name, *, offset=0):
         start, size = self.by_name[name]
-        return [(m[3], m[4]) for line in self.read(self.elf, start, start + size).splitlines()
+        return [(m[3], m[4]) for line in self.read(self.elf, start + offset, start + size).splitlines()
                 if (m := xt.INSTRUCTION.match(line))]
 
     def bind_tables(self):
@@ -478,6 +504,10 @@ class Platform:
             [self.objdump.with_name("xtensa-esp32s3-elf-nm"), "-SC", self.elf], text=True)
         self.listing = listing
         ble.bind(self, listing)
+        if "coffee_pump_task" in self.by_name:
+            drivers.bind_cache(self)
+            drivers.bind_flash(self, ble, main=True)
+            nvs.bind(self, ble, main=True)
         if "coffee_touch_service" in self.by_name:
             touch.bind(self)
         self.port_yield = check_port_yield.validate(self, listing)
@@ -612,6 +642,8 @@ class Platform:
             return
         rom = 0x40000000 <= address < 0x40070000
         pc = self.rom_body(address) if rom else address
+        if pc == 0x4004e5f0 and pc != address:
+            raise ValueError("unverified veneer to Cache_Op_Addr")
         elf = self.rom if rom else self.elf
         table = self.rom_symbols if rom else self.symbols
         if pc not in table:

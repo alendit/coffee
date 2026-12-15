@@ -41,10 +41,10 @@ SLOTS = {
 POOL = -2  # Abstract, initialized NimBLE memory pool.
 
 
-def _instructions(platform, name, literals):
+def _instructions(platform, name, literals, *, offset=0):
     """Normalize compressed variants and relocate named literals by address."""
     result = []
-    for op, args in platform._body(name):
+    for op, args in platform._body(name, offset=offset):
         op = op.removesuffix(".n")
         if op == "l32r":
             m = re.search(r"\(([0-9a-f]+)(?: |\))", args)
@@ -52,7 +52,7 @@ def _instructions(platform, name, literals):
             args = args.split(",")[0] + "," + value
         elif op == "call8":
             args = literals.get(int(args.split()[0], 16), "?")
-        elif op.startswith("b"):
+        elif op.startswith("b") or op == "loop":
             args = args.rsplit(",", 1)[0]
         result.append((op + " " + args.replace(" ", "")).strip())
     return result

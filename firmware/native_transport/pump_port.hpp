@@ -5,9 +5,9 @@
 struct coffee_port_driver_t {
     void *(*create)(void *);
     void *(*attach)(void *, bool adc);
-    bool (*remove)(void *);
-    bool (*destroy)(void *);
-    bool (*reset_pins)(void *);
+    int32_t (*remove)(void *);
+    int32_t (*destroy)(void *);
+    int32_t (*reset_pins)(void *);
     int32_t (*read)(void *, uint8_t reg, uint8_t *value);
     int32_t (*write)(void *, uint8_t reg, uint8_t value);
     int32_t (*probe)(void *, uint16_t address);

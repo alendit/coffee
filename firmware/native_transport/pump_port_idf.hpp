@@ -7,7 +7,7 @@
 
 // These calls are synchronous (no transaction queue and no application ISR).
 // The IDF owns its internal interrupt and synchronization machinery.
-extern "C" inline void * coffee_bus_create(void *) {
+extern "C" inline void *coffee_bus_create(void *) {
     i2c_master_bus_config_t config = {};
     config.i2c_port = I2C_NUM_0;
     config.sda_io_num = static_cast<gpio_num_t>(COFFEE_PUMP_STRENGTH_I2C_SDA_GPIO);
@@ -20,7 +20,7 @@ extern "C" inline void * coffee_bus_create(void *) {
     return i2c_new_master_bus(&config, &bus) == ESP_OK ? bus : nullptr;
 }
 
-extern "C" inline void * coffee_bus_attach(void *bus, bool adc) {
+extern "C" inline void *coffee_bus_attach(void *bus, bool adc) {
     i2c_device_config_t config = {};
     config.dev_addr_length = I2C_ADDR_BIT_LEN_7;
     config.device_address = adc ? COFFEE_PRESSURE_ADC_ADDRESS : COFFEE_PUMP_I2C_ADDRESS;
@@ -30,16 +30,17 @@ extern "C" inline void * coffee_bus_attach(void *bus, bool adc) {
         &config, &device) == ESP_OK ? device : nullptr;
 }
 
-extern "C" inline bool coffee_bus_remove(void *device) {
-    return i2c_master_bus_rm_device(static_cast<i2c_master_dev_handle_t>(device)) == ESP_OK;
+extern "C" inline int32_t coffee_bus_remove(void *device) {
+    return i2c_master_bus_rm_device(static_cast<i2c_master_dev_handle_t>(device));
 }
 
-extern "C" inline bool coffee_bus_destroy(void *bus) {
-    return i2c_del_master_bus(static_cast<i2c_master_bus_handle_t>(bus)) == ESP_OK;
+extern "C" inline int32_t coffee_bus_destroy(void *bus) {
+    return i2c_del_master_bus(static_cast<i2c_master_bus_handle_t>(bus));
 }
 
-extern "C" inline bool coffee_bus_reset_pins(void *) {
-    return gpio_reset_pin(GPIO_NUM_1) == ESP_OK && gpio_reset_pin(GPIO_NUM_2) == ESP_OK;
+extern "C" inline int32_t coffee_bus_reset_pins(void *) {
+    const esp_err_t tx = gpio_reset_pin(GPIO_NUM_1);
+    return tx == ESP_OK ? gpio_reset_pin(GPIO_NUM_2) : tx;
 }
 
 extern "C" inline int32_t coffee_bus_read(void *device, uint8_t reg, uint8_t *value) {

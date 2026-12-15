@@ -48,60 +48,35 @@ class RecoveryFrame(native.Frame):
         return sd.indexed(self.name, base, self.tables)
 
     def check_arguments(self, targets, facts, pc):
-        nvs.outputs(self.tables, targets, facts)
         if (targets & self.tables[drivers.SEARCH, -1]
                 and pc not in self.tables[drivers.SEARCH, -2]):
             raise ValueError(f"unverified GDMA configuration at {pc:#x}")
         for target in targets & self.USB_CALLS.keys():
             if pc not in self.USB_CALLS[target]:
                 raise ValueError(f"unverified ROM output channel at {pc:#x}")
-        if 0x4004e5f0 in targets:
-            if (facts.get(0), facts.get("a15")) not in (
-                    (frozenset([0x4004e514]), frozenset([0x4004e4c0])),
-                    (frozenset([0x4004e5a4]), frozenset([0]))):
-                raise ValueError(f"unverified cache operation at {pc:#x}")
         super().check_arguments(targets, facts, pc)
 
     def initial(self):
-        if self.name == "Cache_Op_Addr":
-            # The seventh argument lives at the base of the caller's frame.
-            return {48: frozenset([0x4004e514, 0x4004e5a4])}
-        return (sd.initial(self.name) or nvs.initial(self.name)
-                or drivers.dma_initial(self.name) or drivers.flash_initial(self.name)
-                or super().initial())
-
-    def check(self, code):
-        super().check(code)
-        if self.name == "spiflash_start_core":
-            drivers.flash_frame(code)
+        return sd.initial(self.name) or drivers.dma_initial(self.name) or super().initial()
 
     def return_value(self, targets):
         if targets == self.tables["_getenv_r", 0]:
             return frozenset([0])
         if any(targets == self.tables[name, 0] for name in sd.GET_VFS):
             return frozenset([sd.VFS])
-        if targets == self.tables["new_handler", 0]:
-            return frozenset([0])
-        if targets == self.tables[nvs.STORAGE_LOOKUP, 0]:
-            return frozenset([nvs.STORAGE])
         if self.name == "spi_bus_initialize" and targets == self.tables["calloc", 0]:
             return "heap_or_null"
-        return None
+        return super().return_value(targets)
 
     def private_spill(self, slot, value):
-        if self.name == nvs.LOAD and slot == 64 and value == frozenset([nvs.PARTITION]):
-            return True
         # ROM ETS formatter spills its putc callback separately from
         # the 32-byte integer conversion buffer starting at offset 0.
         if self.name == "ets_vprintf" and slot == 52 and value == frozenset([0x40043cc4]):
             return True
-        return (drivers.flash_spill(self.name, slot, value)
-                or super().private_spill(slot, value))
+        return super().private_spill(slot, value)
 
     def compute(self, op, args, facts):
-        if self.name == "Cache_WriteBack_Addr" and op == "movi.n" and args == ["a15", "0"]:
-            return frozenset([0])
-        return sd.compute(self.name, op, args, facts)
+        return sd.compute(self.name, op, args, facts) or super().compute(op, args, facts)
 
     def fixed_branch(self, pc, op, args, facts):
         # OTG (3) is unreachable. Include both USB and UART in flush.
@@ -131,20 +106,10 @@ class Recovery(native.Platform):
              0x400006c0: "select"}),
             "call8 install|movi a10,4|l32r a8,select|callx8 a8", "recovery console")
         self.tables[0x3fcef754, 0] = {0x40043ce8}
-        for slot in (0x3fcef750, 0x3fcef74c, 0x3fcef748, 0x3fceffc8):
+        for slot in (0x3fcef750, 0x3fcef74c, 0x3fcef748):
             self.tables[slot, 0] = {0}
-        self.tables[0x3fceffc8, 4] = {0}
         self.inputs[0x40043d8c] = {"a2": frozenset([0x40043cc4])}
-        self.inputs[0x4004e5f0] = {"a7": frozenset([0, 0x4004e4c0]), "stack_arg0": True}
-        # The boot ROM's delay and cache dispatch tables are read-only.
-        # IDF leaves these two pointers at their ROM defaults.
-        for slot, expected, length in ((0x3fcefffc, 0x3ff1a810, 4),
-                                       (0x3fceffc4, 0x3ff1e2b4, 88)):
-            if self._word(self.rom, slot) != expected:
-                raise ValueError("unrecognized ROM operations table")
-            self.tables[slot, 0] = {expected}
-            for offset in range(0, length, 4):
-                self.tables[expected, offset] = {self._word(self.rom, expected + offset)}
+        drivers.bind_cache(self)
 
     def bind_log(self):
         # The logger keeps the original installation for the entire boot.

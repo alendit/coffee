@@ -421,6 +421,20 @@ function(coffee_driver_logging component source level)
         APPEND PROPERTY COMPILE_DEFINITIONS "LOG_LOCAL_LEVEL=${level}")
 endfunction()
 coffee_driver_logging(esp_driver_i2c i2c_master.c 0)
+coffee_driver_logging(esp_driver_i2c i2c_common.c 0)
+coffee_driver_logging(esp_driver_gpio src/rtc_io.c 0)
+idf_component_get_property(coffee_i2c_dir esp_driver_i2c COMPONENT_DIR)
+set_property(SOURCE "${coffee_i2c_dir}/i2c_common.c" TARGET_DIRECTORY ${COFFEE_I2C_COMPONENT_LIB}
+    APPEND PROPERTY COMPILE_OPTIONS "-include" "${CMAKE_CURRENT_LIST_DIR}/i2c_lock_name.h")
+
+# NVS may check flash protection and load the partition list while
+# persisting the selected dimmer interface. Retain the error returns and
+# keep the MicroPython-configurable logger off the pump task's stack.
+coffee_driver_logging(spi_flash spi_flash_chip_generic.c 0)
+coffee_driver_logging(spi_flash spi_flash_chip_winbond.c 0)
+coffee_driver_logging(spi_flash flash_mmap.c 0)
+coffee_driver_logging(esp_mm esp_mmu_map.c 0)
+coffee_driver_logging(esp_partition partition.c 0)
 coffee_driver_logging(esp_driver_uart src/uart.c 0)
 # uart_driver_install and teardown enter these same error paths before
 # returning a status to the supervisor. Keep the unbounded logger off
