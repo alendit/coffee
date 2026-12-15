@@ -52,6 +52,9 @@ MATH_HELPERS = {"expf", "__ieee754_expf", "finitef", "__math_oflowf", "__math_uf
                 "llround", "lrint", "powf", "__ieee754_powf", "fabsf", "scalbnf",
                 "logf", "__ieee754_logf", "hypotf", "__ieee754_hypotf", "nanf"}
 PRESSURE = "coffee_pressure_acquisition_step"
+# Internal stack contract at every linked Rust entry, even when no task
+# caller is selected below. External callbacks need a separate allowance.
+MAX_INTERNAL_BYTES = 880
 # Only these single-purpose C ABI thunks may dispatch an argument as code.
 # Every one must call precisely the pointer received in a2. The call graph
 # ends at the external callback, whose separate budget includes all reentry.
@@ -100,7 +103,6 @@ ROOTS = {
     "coffee_pump_flow_model_flow_at",
     "coffee_pump_flow_model_max_flow",
     "coffee_pump_flow_model_predict",
-    "coffee_pump_flow_model_pressure_drive",
     "coffee_pump_flow_model_target_drive",
     "coffee_pump_flow_model_valid",
     "coffee_pump_flow_model_zero_flow_drive",
@@ -214,7 +216,7 @@ add add.n add.s addi addi.n addmi addx2 addx4 addx8 and extui float.s l16ui l16s
 l32i l32i.n l32r l8ui lsi max maxu min minu mov.n mov.s movi movi.n
 mul.s mull mulsh muluh neg ole.s olt.s or rfr sext sll slli src srl srai srli sub sub.s
 trunc.s utrunc.s ufloat.s ule.s ult.s un.s wfr xor rsil rsr.prid moveqz neg.s saltu
-madd.s msub.s sra movltz oeq.s nsau movnez movf movt
+madd.s msub.s sra movltz oeq.s ueq.s abs.s nsau movnez movf movt
 addexp.s addexpm.s const.s divn.s maddn.s mksadj.s nexp01.s sqrt0.s
 div0.s mkdadj.s rsr.ps movgez abs quou remu
 """.split())
@@ -430,6 +432,21 @@ def peaks(graph, frames, leaves):
     return depths
 
 
+def callback_depths(graph, frames, depths, dispatch):
+    """Maximum bytes still live when entering an external callback.
+
+    The internal peak might instead be in a sibling returning before
+    dispatch. Positive fixed frames make peak order a topological order.
+    Absence from the result means the entry has no external calls.
+    """
+    retained = {}
+    for node in sorted(graph, key=depths.__getitem__):
+        below = [retained[t] for t in graph[node] if t in retained]
+        if below or node in dispatch:
+            retained[node] = frames[node] + max(below, default=0)
+    return retained
+
+
 def _verify_rom(objdump, rom):
     """Verify veneer, fixed frame and the entire reachable leaf body."""
     if hashlib.sha256(rom.read_bytes()).hexdigest() != ROM_SHA256:
@@ -529,7 +546,9 @@ def check(objdump, elf, symbols, frame_sets, evidence=None):
                 functions[target] = math[target]
                 pending.append(target)
     depths = peaks(graph, frames, {a: item[2] for a, item in ROM_LEAVES.items()})
-    results = {}
+    dispatch = {a for a, (_, name) in functions.items() if name == PRESSURE or name in CALLBACKS}
+    retained = callback_depths(graph, frames, depths, dispatch)
+    results, external = {}, {}
     for address, (_, name) in sorted(functions.items()):
         targets = [functions[t][1] if t in functions else ROM_LEAVES[t][0]
                    for t in sorted(graph[address])]
@@ -539,7 +558,16 @@ def check(objdump, elf, symbols, frame_sets, evidence=None):
               ", ".join(targets))
         if name in roots:
             results[name] = depths[address]
+            if address in retained:
+                external[name] = retained[address]
+            if depths[address] > MAX_INTERNAL_BYTES:
+                raise ValueError(f"{name} requires {depths[address]} B internally, "
+                                 f"above the {MAX_INTERNAL_BYTES} B Rust entry budget")
     print(f"Verified {len(results)} Rust entry points, {len(graph)} linked functions")
+    print(f"Closed call graphs: {len(results) - len(external)}. "
+          f"Entries requiring an external callback bound: {len(external)}.")
+    for name, count in sorted(external.items()):
+        print(f"{name}: up to {count} B retained across external dispatch")
     if evidence is not None:
         evidence.update({
             "rom_sha256": ROM_SHA256,
@@ -547,6 +575,8 @@ def check(objdump, elf, symbols, frame_sets, evidence=None):
             if archive else None,
             "entry_peaks_bytes": results,
             "max_internal_bytes": max(results.values()),
+            "internal_budget_bytes": MAX_INTERNAL_BYTES,
+            "retained_at_callback_bytes": external,
             "rom_leaf_bytes": {hex(a): item[2] for a, item in ROM_LEAVES.items()},
             "functions": {hex(a): {
                 "name": name, "frame_bytes": frames[a], "peak_bytes": depths[a],

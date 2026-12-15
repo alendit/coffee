@@ -161,11 +161,15 @@ class FirmwareStackTests(unittest.TestCase):
             calls(assembly, address, size, 32, name)
 
     def test_static_depth_uses_the_deepest_nested_path(self):
-        from tools.check_rust_stack import peaks
+        from tools.check_rust_stack import callback_depths, peaks
         # At runtime these siblings return to the same frame between calls.
-        depths = peaks({1: {2, 3}, 2: {4}, 3: {4, 5}},
-                       {1: 64, 2: 96, 3: 32}, {4: 16, 5: 32})
+        graph = {1: {2, 3}, 2: {4}, 3: {4, 5}}
+        frames = {1: 64, 2: 96, 3: 32}
+        depths = peaks(graph, frames, {4: 16, 5: 32})
         self.assertEqual(depths[1], 176)
+        # Like the pressure reader, 3 calls both internal helpers and
+        # an external driver. Neither helper remains live at dispatch.
+        self.assertEqual(callback_depths(graph, frames, depths, {3}), {1: 96, 3: 32})
 
     def test_conditional_rom_loop_cannot_hide_unknown_target_on_zero_iterations(self):
         # A nonempty copy loop sets a4. A zero length skips the loop

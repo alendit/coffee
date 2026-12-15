@@ -378,7 +378,7 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
     model = {
         "flow_predict": "predict", "flow_target_drive": "target_drive",
         "flow_at": "flow_at", "flow_max": "max_flow", "flow_valid": "valid",
-        "pressure_drive": "pressure_drive", "estimated_opv": "estimated_opv_mbar",
+        "estimated_opv": "estimated_opv_mbar",
         "effective_pressure_limit": "effective_pressure_limit_mbar",
         "zero_flow_drive": "zero_flow_drive",
     }
