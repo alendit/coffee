@@ -94,10 +94,10 @@ class FirmwareStackTests(unittest.TestCase):
         self.assertFalse(receipt.exists())
         self.assertTrue((output / "check_telemetry_stack.log").read_text())
 
-    def assemble(self, source):
+    def assemble(self, source, *linker_flags):
         from tools.check_storage_startup_stack import _parse_symbols
         prefix = str(self.objcopy).removesuffix("objcopy")
-        subprocess.run([prefix+"gcc", "-nostdlib", "-Wl,-e,main", "-x",
+        subprocess.run([prefix+"gcc", "-nostdlib", "-Wl,-e,main", *linker_flags, "-x",
                         "assembler", "-", "-o", self.original], check=True,
                        input=source, text=True)
         symbols = _parse_symbols(subprocess.check_output(
@@ -107,6 +107,56 @@ class FirmwareStackTests(unittest.TestCase):
             [prefix+"objdump", "-d", "--start-address=%#x" % address,
              self.original], text=True)
         return assembly, address, size, name
+
+    def test_literal_call_after_unreachable_alignment_bytes(self):
+        from tools.check_storage_startup_stack import _parse_symbols
+        from tools.check_telemetry_stack import (
+            _disassemble_blocks, _require_direct_or_adjacent_literal_call)
+        # Reproduce the timer handoff in the diagnostic build. A linear
+        # sweep consumes the first byte of l32r with the two padding bytes.
+        source = """
+                .text
+                .literal .Lpool, handler
+                .global main
+                .type main, @function
+                .align 4
+                main:
+                .begin no-transform
+                    entry a1, 32
+                    _bnez a2, .Ltake
+                    j .Ldone
+                    .byte 0, 0
+                .Ltake:
+                    l32r a8, .Lpool
+                    callx8 a8
+                .Ldone:
+                    retw.n
+                .end no-transform
+                .size main, . - main
+                .align 4
+                .global handler
+                .type handler, @function
+                handler:
+                    entry a1, 32
+                    retw.n
+                .size handler, . - handler
+        """
+        for replacement in ("callx8 a8", "callx8 a9", "nop.n\ncallx8 a8"):
+            with self.subTest(replacement=replacement):
+                _, *caller = self.assemble(source.replace("callx8 a8", replacement),
+                                           "-Wl,-Ttext=0x42000000")
+                self.copy("--remove-section=.xt.prop", self.original, self.analysis)
+                prefix = str(self.objcopy).removesuffix("objcopy")
+                symbols = _parse_symbols(subprocess.check_output(
+                    [prefix+"nm", "-S", self.analysis], text=True))
+                handler = next(s for s in symbols if s[2] == "handler")
+                code = _disassemble_blocks(prefix+"objdump", self.analysis, caller)
+                if replacement == "callx8 a8":
+                    self.assertEqual(_require_direct_or_adjacent_literal_call(
+                        [], code, caller, handler), 1)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "call edge missing"):
+                        _require_direct_or_adjacent_literal_call([], code, caller, handler)
 
     def test_stack_checker_rejects_recursion_indirection_and_stack_adjustment(self):
         from tools.check_rust_stack import calls, peaks

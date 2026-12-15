@@ -20,6 +20,7 @@ if __package__:
         _direct_edges,
         _indirect_call_targets,
         _local_branch_targets,
+        _parse_direct_edges,
         _parse_frames,
         _parse_symbols,
         _reachable_direct_edges,
@@ -35,6 +36,7 @@ else:
         _direct_edges,
         _indirect_call_targets,
         _local_branch_targets,
+        _parse_direct_edges,
         _parse_frames,
         _parse_symbols,
         _reachable_direct_edges,
@@ -121,7 +123,7 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
 
     def assembly(name):
         if name not in code:
-            code[name] = _disassemble(objdump, elf, symbol(name))
+            code[name] = _disassemble_blocks(objdump, elf, symbol(name))
         return code[name]
 
     def frame(name):
@@ -133,8 +135,9 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
         for caller, callee in zip(names, names[1:]):
             if (caller, callee) in verified:
                 continue
+            listing = assembly(caller)
             _require_direct_or_adjacent_literal_call(
-                _direct_edges(objdump, elf, symbol(caller)), assembly(caller),
+                _parse_direct_edges(listing), listing,
                 symbol(caller), symbol(callee))
             verified.add((caller, callee))
         return sum(frame(name) for name in names[:-1]) + rust[names[-1]]
@@ -892,14 +895,18 @@ def _adjacent_literal_call_count(disassembly, callee):
             instructions.append((int(match.group(1), 16), match.group(2),
                                  match.group(3)))
     matches = 0
-    for index, (_address, mnemonic, operands) in enumerate(instructions[:-1]):
+    for index, (address, mnemonic, operands) in enumerate(instructions[:-1]):
         if mnemonic != "l32r":
             continue
         literal = literal_re.match(operands)
         if literal is None or int(literal.group(2), 16) != callee[0] or \
                 not _symbol_target_matches(literal.group(3), callee):
             continue
-        next_mnemonic, next_operands = instructions[index + 1][1:]
+        # A restarted decode can leave a gap between consecutive listing
+        # lines. The three-byte l32r must end exactly at the call.
+        next_address, next_mnemonic, next_operands = instructions[index + 1]
+        if next_address != address + 3:
+            continue
         call = re.match(r"^\s*(a\d+)\b", next_operands)
         if next_mnemonic == "callx8" and call is not None and \
                 call.group(1) == literal.group(1):
@@ -1467,12 +1474,12 @@ def _disassemble(objdump, elf, symbol):
                  "--stop-address=0x%x" % (address + size), str(elf)])
 
 
-def _disassemble_shot_start(objdump, elf, symbol):
+def _disassemble_blocks(objdump, elf, symbol):
     """Restart at branch destinations swallowed by Xtensa alignment padding.
 
-    A linear decode of the 20261213093525 ELF consumes the first byte of
-    the factory block as part of a dead instruction after the early return.
-    Keep the real entry and all branch checks in the callback witness.
+    A linear decode can consume the first byte of a live block as part
+    of a dead instruction after a return or jump. This happens in the
+    shot factory and the BLE timer queue handoff on different builds.
     """
     start, size, name = symbol
     end = start + size
@@ -1488,7 +1495,7 @@ def _disassemble_shot_start(objdump, elf, symbol):
         prefix = [line for pc, length, line in lines if pc + length <= target]
         code = "\n".join(prefix) + "\n" + _disassemble(
             objdump, elf, (target, end - target, name))
-    raise RuntimeError("could not resolve shot-start branch boundaries")
+    raise RuntimeError(f"could not resolve branch boundaries in {name}")
 
 
 def _check_gap_elf(elf, toolchain_dir, fixed_reserve, irq_admission):
@@ -1630,7 +1637,7 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission, evidence_path=N
     make_start_source, make_start_line = _source_marker_location(
         recorder_units, "bool CoffeeShotRecorder::start_shot(",
         "make_start_(start_context_, at_us, &start)")
-    start_shot_disassembly = _disassemble_shot_start(
+    start_shot_disassembly = _disassemble_blocks(
         objdump, elf, selected["start_shot"])
     callx_sites = _callx8_instructions(start_shot_disassembly)
     if not callx_sites:

@@ -330,6 +330,8 @@ class TelemetryStackPathTests(unittest.TestCase):
     1003: 0008e0 callx8 a8
 """
         self.assertEqual(_adjacent_literal_call_count(literal_call, callee), 1)
+        self.assertEqual(_adjacent_literal_call_count(
+            literal_call.replace("1003:", "1005:"), callee), 0)
         self.assertEqual(_require_direct_or_adjacent_literal_call(
             [], literal_call, caller, callee), 1)
 
