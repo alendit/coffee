@@ -9,7 +9,6 @@
 namespace {
 
 constexpr uint64_t kMaximumSqliteTime = static_cast<uint64_t>(INT64_MAX);
-constexpr uint8_t kLccToGicar = COFFEE_DIR_LCC_TO_GICAR;
 constexpr uint16_t kScalePolicyRevision = 1;
 constexpr uint8_t kScaleBaselineMinimumReadings = 5;
 constexpr uint64_t kScaleBaselineMinimumSpanUs = 500000ULL;

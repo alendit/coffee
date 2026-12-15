@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from tools.rust_host import rust_link_args
 from types import SimpleNamespace
 from tools.native_source import (
     extract_cpp_struct, extract_function as _extract_function, read_native_source,
@@ -662,7 +663,7 @@ int main(void) {
                 "-I", str(ROOT / "firmware/native_transport"),
                 str(harness_path),
                 str(ROOT / "firmware/native_transport/shot_recorder.cpp"),
-                "-o", str(executable),
+                *rust_link_args(), "-o", str(executable),
             ], cwd=ROOT, text=True, capture_output=True, timeout=30)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             process = subprocess.Popen([str(executable)], cwd=ROOT,

@@ -210,9 +210,7 @@ private:
     RecentSpan *find_recent(uint64_t at_us);
     void route_late_quality(uint64_t at_us, uint32_t quality_flags);
     void report_all_heat_unknown(uint64_t at_us, uint32_t quality_flags);
-    bool parse_output_frame(const uint8_t *frame, uint64_t at_us);
-    void feed_output_bytes(const uint8_t *bytes, size_t length,
-                           uint64_t chunk_at_us);
+    void record_heater(bool heater_on, uint64_t at_us);
 
     // The telemetry stack analyzer identifies these callbacks by ABI offset.
     coffee_shot_emit_fn emit_;
@@ -275,9 +273,10 @@ private:
     coffee_shot_review_stats_t review_stats_;
     coffee_shot_completed_summary_t completed_summary_;
     uint32_t completed_sequence_;
-    uint8_t output_bytes_[2U * COFFEE_BUILTIN_FRAME_LCC_COMMAND_LENGTH];
-    uint64_t output_times_[2U * COFFEE_BUILTIN_FRAME_LCC_COMMAND_LENGTH];
-    uint8_t output_length_;
+    // The Rust decoder retains at most one incomplete frame. Each byte
+    // consumed can complete at most one observation (including a loss).
+    uint8_t output_parser_[COFFEE_BUILTIN_FRAME_LCC_COMMAND_LENGTH + 1U];
+    uint8_t heat_observations_[COFFEE_TRANSPORT_CHUNK_BYTES];
     // Recorder is telemetry-owned (in PSRAM in production). The queue copies
     // each event before the emitter returns, so thermal sends reuse this slot.
     coffee_shot_event_t thermal_event_scratch_;

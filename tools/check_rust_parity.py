@@ -50,6 +50,30 @@ def replay(damaged=False):
     return stream
 
 
+def compare_recording(work, flags, archive):
+    baseline = work / "recorder"
+    baseline.mkdir()
+    source = upstream("shot_recorder.cpp")
+    (baseline / "shot_recorder.cpp").write_text(source)
+    for name in ["shot_recorder.h", *re.findall(r'#include "(.*?\.inc\.hpp)"', source)]:
+        (baseline / name).write_text(upstream(name))
+
+    def observe(directory, libraries):
+        binary = work / "recording"
+        subprocess.run(["c++", "-std=c++11", "-I", directory, *flags,
+                        ROOT / "tools/native_transport/compare_recording.cpp",
+                        directory / "shot_recorder.cpp", *libraries, "-o", binary], check=True)
+        return subprocess.check_output([binary]).splitlines()
+
+    expected = observe(baseline, [])
+    actual = observe(ROOT / "firmware/native_transport", [archive])
+    if not expected or actual != expected:
+        first = next((i for i, pair in enumerate(zip(expected, actual))
+                      if pair[0] != pair[1]), min(len(expected), len(actual)))
+        raise RuntimeError(f"recorder event {first}: {expected[first:first+1]} vs {actual[first:first+1]}")
+    print(f"PASS recording: {len(actual)} events from 2048 shots with split, damaged and missing traffic")
+
+
 def compare_thermal(work, flags, archive):
     # Compile the live physics directly from the original brew owner.
     # Its C-only globals are used for admission, outside the integration step.
@@ -158,6 +182,7 @@ def run():
                         ROOT / "firmware/native_transport/ota_transaction.c", work / "ota_transaction.o",
                         archive, "-lm", "-o", binary], check=True)
         subprocess.run([binary], check=True)
+        compare_recording(work, flags, archive)
         compare_thermal(work, flags, archive)
         compare_input(work, flags, archive)
         if idf := os.environ.get("COFFEE_IDF_SOURCE"):

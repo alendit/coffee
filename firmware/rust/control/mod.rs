@@ -175,6 +175,17 @@ mod sessions;
 
 const LCC: usize = 0;
 const GICAR: usize = 1;
+
+pub(crate) const COMMAND_BYTES: usize = protocol::FRAMES[LCC].0.length as usize;
+pub(crate) const COMMAND_HEADER: u8 = protocol::FRAMES[LCC].0.header;
+
+pub(crate) fn heater_request(frame: &[u8; COMMAND_BYTES]) -> Option<bool> {
+    let (offset, mask) = protocol::HEATER;
+    protocol::FRAMES[LCC]
+        .0
+        .accepts(frame)
+        .then(|| frame[offset] & mask != 0)
+}
 const PATH: u8 = 0x30;
 const OK: u32 = 0;
 const INVALID: u32 = 1;

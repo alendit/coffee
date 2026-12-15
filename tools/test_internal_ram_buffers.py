@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from tools.rust_host import rust_link_args
 from tools.native_source import read_native_source
 
 
@@ -40,7 +41,8 @@ def compile_and_run(test, name, source, extra_sources=()):
         built = subprocess.run([
             compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror",
             "-I", str(NATIVE), str(caller),
-            *(str(path) for path in extra_sources), "-o", str(binary),
+            *(str(path) for path in extra_sources),
+            *(rust_link_args() if extra_sources else ()), "-o", str(binary),
         ], cwd=ROOT, text=True, capture_output=True, check=False, timeout=120)
         test.assertEqual(built.returncode, 0, built.stdout + built.stderr)
         completed = subprocess.run([str(binary)], cwd=ROOT, text=True,

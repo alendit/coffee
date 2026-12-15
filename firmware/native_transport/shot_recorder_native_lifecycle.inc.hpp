@@ -25,8 +25,7 @@ CoffeeShotRecorder::CoffeeShotRecorder(BrewCupMetrics &cup)
       pending_scale_drop_first_us_(0), pending_scale_drop_last_us_(0),
       last_machine_event_us_(0),
       current_persistence_frozen_(0),
-      completed_sequence_(0),
-      output_length_(0) {
+      completed_sequence_(0) {
     memset(&thermal_start_, 0, sizeof(thermal_start_));
     memset(thermal_pre_context_, 0, sizeof(thermal_pre_context_));
     memset(thermal_closes_, 0, sizeof(thermal_closes_));
@@ -36,8 +35,7 @@ CoffeeShotRecorder::CoffeeShotRecorder(BrewCupMetrics &cup)
     memset(recent_, 0, sizeof(recent_));
     memset(pending_scale_, 0, sizeof(pending_scale_));
     memset(pending_pressure_, 0, sizeof(pending_pressure_));
-    memset(output_bytes_, 0, sizeof(output_bytes_));
-    memset(output_times_, 0, sizeof(output_times_));
+    reset_output_parser();
 }
 
 void CoffeeShotRecorder::configure(coffee_shot_emit_fn emit,

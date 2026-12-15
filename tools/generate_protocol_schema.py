@@ -462,7 +462,7 @@ def _render_native(frames, signals):
     return "\n".join(out)
 
 
-def _render_rust(frames):
+def _render_rust(frames, signals):
     # The control owner indexes these two built-ins by wire direction.
     priority = {"lcc_command": 0, "gicar_reply": 1}
     frames = sorted(frames, key=lambda row: priority.get(row[0], 2))
@@ -476,13 +476,17 @@ def _render_rust(frames):
                       f"        checksum_offset: {offset}, checksum_mask: {mask}, hold_us: {hold},",
                       f"        editable_mask: super::padded({list(editable)}),",
                       f"    }}, &{list(valid)}),"])
-    return "\n".join([*lines, "];", ""])
+    lines.append("];")
+    for name, frame, _, offset, mask, *_ in signals:
+        if name == "heater_request" and frame == "lcc_command":
+            lines.append(f"pub const HEATER: (usize, u8) = ({offset}, {mask});")
+    return "\n".join([*lines, ""])
 
 
 def render_outputs(schema):
     frames, signals = normalize_schema(schema)
     return {"python": _render_python(frames, signals),
-            "native": _render_native(frames, signals), "rust": _render_rust(frames)}
+            "native": _render_native(frames, signals), "rust": _render_rust(frames, signals)}
 
 
 def _write_or_check(outputs, paths, check):

@@ -2,6 +2,8 @@
 //! oldest entry instead, so a late reader sees the gap and current state.
 use core::mem::MaybeUninit;
 
+mod recording;
+
 const CAPACITY: u8 = 32;
 const BATCH: u8 = 16;
 

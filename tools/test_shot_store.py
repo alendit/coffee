@@ -626,7 +626,7 @@ int main() {
                 "-I", str(NATIVE),
                 str(ROOT / "tools" / "native_transport" /
                     "test_shot_recorder.cpp"),
-                str(NATIVE / "shot_recorder.cpp"), "-o", str(executable),
+                str(NATIVE / "shot_recorder.cpp"), *rust_link_args(), "-o", str(executable),
             ]
             built = subprocess.run(command, cwd=ROOT, text=True,
                                    capture_output=True, timeout=120)

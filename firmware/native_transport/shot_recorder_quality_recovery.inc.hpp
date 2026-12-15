@@ -74,9 +74,7 @@ void CoffeeShotRecorder::reset_interval(uint64_t next_start_us) {
 }
 
 void CoffeeShotRecorder::reset_output_parser() {
-    output_length_ = 0;
-    memset(output_bytes_, 0, sizeof(output_bytes_));
-    memset(output_times_, 0, sizeof(output_times_));
+    memset(output_parser_, 0, sizeof(output_parser_));
 }
 
 bool CoffeeShotRecorder::insert_pending(

@@ -118,6 +118,7 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
             functions[name] = _select_symbol(symbols, name, lambda n: (
                 n == name or n.startswith(name + "$constprop$") or n.startswith(name + "$isra$")
                 or n.startswith("(anonymous namespace)::" + name + "(")
+                or (name == "capture_output" and n.startswith("CoffeeShotRecorder::capture_output("))
                 or (name == "encode_record" and n.startswith("_ZN12_GLOBAL__N_113encode_recordE"))))
         return functions[name]
 
@@ -264,6 +265,9 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
         path("display_task", "coffee_display_applied")),
         _configured_task_stack_bytes(source, "display_task") - reserve)
     telemetry = rust["coffee_telemetry_task"]
+    check("Telemetry heater observation", telemetry +
+          path("telemetry_task", "capture_output", "coffee_record_heat"),
+          _configured_task_stack_bytes(source) - reserve)
     live = ("telemetry_task", "publish_shot_live_status")
     check("Telemetry timer phase and queue", telemetry + max(
         path(*live, "coffee_bookoo_timer_phase_observe"),

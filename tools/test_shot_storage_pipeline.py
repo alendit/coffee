@@ -208,7 +208,7 @@ int main() {
             built = subprocess.run([
                 compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
                 "-I", str(NATIVE), "-I", str(ROOT / "tools/native_transport"), str(source_file),
-                str(NATIVE / "shot_recorder.cpp"), "-o", str(executable),
+                str(NATIVE / "shot_recorder.cpp"), *rust_link_args(), "-o", str(executable),
             ], cwd=ROOT, text=True, capture_output=True, timeout=120)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             completed = subprocess.run([str(executable)], cwd=ROOT,
@@ -1599,7 +1599,7 @@ int main() {
                 "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
                 "-I", str(NATIVE), "-I", str(ROOT / "tools/native_transport"), str(source_file),
                 str(NATIVE / "shot_recorder.cpp"),
-                "-o", str(executable),
+                *rust_link_args(), "-o", str(executable),
             ], cwd=ROOT, text=True, capture_output=True, timeout=120)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             completed = subprocess.run([str(executable)], cwd=ROOT,
