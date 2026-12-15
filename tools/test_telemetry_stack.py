@@ -36,6 +36,21 @@ class TelemetryStackPathTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify(callee, "ordinary", 7, 48, 0x420e5028)
 
+    def test_trace_packet_length_requires_its_own_caller_slot(self):
+        context = Frame("caller", set(), {}, {0x420af5b4: {"stack_arg8": True}})
+        caller = """420af0c6: 00c136 entry a1, 96
+420af0c9: 2139 s32i.n a3, a1, 8
+420af0cb: 004ea5 call8 420af5b4 <coffee_scale_att_trace_reserve_packet>
+420af0ce: f01d retw.n"""
+        def verify(body):
+            return calls(body, 0x420af0c6, 10, 96, "caller", platform=context)
+
+        self.assertEqual(verify(caller), {0x420af5b4})
+        with self.assertRaises(ValueError):
+            verify(caller.replace("a1, 8", "a1, 0"))
+        with self.assertRaises(ValueError):
+            verify(caller.replace("s32i.n", "s16i"))
+
     def test_main_phase_math_literal_accepts_template_pool_label(self):
         # The crashing release's hypotf call loads from a pool labelled with a
         # C++ template name. The target must still be consumed by the same reg.

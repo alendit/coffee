@@ -402,7 +402,10 @@ def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=
     states = {first: {"a3": "io"} if name == PRESSURE else {}}
     if platform:
         states[first].update(platform.initial())
-        states[first].update(platform.inputs.get(start, {}))
+        # Incoming stack words live in the caller's frame. Only register
+        # arguments describe initial values inside this function.
+        states[first].update((k, v) for k, v in platform.inputs.get(start, {}).items()
+                             if not k.startswith("stack_arg"))
     if name in CALLBACKS:
         states[first]["a2"] = "callback"
     callees = set()

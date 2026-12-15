@@ -10,6 +10,13 @@ import re
 GATT = ("gatt_exchange_mtu", "gatt_discover_service", "gatt_discover_characteristics",
         "gatt_discover_descriptors", "gatt_write_cccd")
 
+# In these two callees GCC writes the length back to its incoming
+# argument slot. Pin the frame, register and byte offset in the caller.
+LENGTH_SPILLS = {
+    "ble_att_clt_tx_find_type_value": (48, "a9", 0),
+    "coffee_scale_att_trace_reserve_packet": (64, "a8", 8),
+}
+
 # The controller library is distributed without CFI. Require its linked
 # extent and ENTRY allocation as well as a complete walk of every path.
 CONTROLLER = {
@@ -147,7 +154,6 @@ def bind(platform, listing):
     allocator = platform.by_name["ble_hs_hci_frag_alloc"][0]
     split = platform.by_name["mem_split_frag"][0]
     platform.inputs[split] = {"a4": frozenset([allocator])}
-    # ATT has seven arguments. The compiler spills value_len back to
-    # the caller's slot after checking it, before ble_att_cmd_get.
-    find = platform.by_name["ble_att_clt_tx_find_type_value"][0]
-    platform.inputs[find] = {"stack_arg0": True}
+    for name, (_, _, slot) in LENGTH_SPILLS.items():
+        if name in platform.by_name:
+            platform.inputs[platform.by_name[name][0]] = {f"stack_arg{slot}": True}

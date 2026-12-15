@@ -239,14 +239,17 @@ class Frame:
         return {}
 
     def incoming_argument(self, frame, op, args):
-        # Only this specific spill is valid beyond the allocated frame.
-        # check_arguments requires the seventh argument at every call.
-        return (self.name == "ble_att_clt_tx_find_type_value" and
-                frame == 48 and op in ("s32i", "s32i.n") and args == ["a9", "a1", "48"])
+        spill = ble.LENGTH_SPILLS.get(self.name)
+        if spill is None or op not in ("s32i", "s32i.n"):
+            return False
+        size, register, slot = spill
+        return frame == size and args == [register, "a1", str(frame + slot)]
 
     def on_store(self, op, args, facts):
-        if args[1] == "a1" and int(args[2], 0) < 4:
-            facts["stack_arg0"] = op in ("s32i", "s32i.n") and args[2] == "0"
+        if args[1] == "a1":
+            slot = int(args[2], 0) & ~3
+            if slot in (0, 8):
+                facts[f"stack_arg{slot}"] = op in ("s32i", "s32i.n")
 
         if self.name != RING_CONSTRUCTOR:
             return
@@ -279,15 +282,17 @@ class Frame:
         # (including all alternatives at joins) to supply the pinned argument.
         for target in targets:
             for reg, expected in self.inputs.get(target, {}).items():
-                outgoing = "stack_arg0" if reg == "stack_arg0" else f"a{int(reg[1:]) + 8}"
+                outgoing = reg if reg.startswith("stack_arg") else f"a{int(reg[1:]) + 8}"
                 if facts.get(outgoing) != expected:
                     raise ValueError(f"unverified {outgoing} at {pc:#x} -> {target:#x}")
 
         # A later call needs its own argument store. Discard value
         # facts only across callees allowed to write this slot.
-        facts.pop("stack_arg0", None)
-        if any("stack_arg0" in self.inputs.get(target, {}) for target in targets):
-            facts.pop(0, None)
+        for slot in (0, 8):
+            arg = f"stack_arg{slot}"
+            facts.pop(arg, None)
+            if any(arg in self.inputs.get(target, {}) for target in targets):
+                facts.pop(slot, None)
 
     def load(self, bases, offset):
         result = set()
