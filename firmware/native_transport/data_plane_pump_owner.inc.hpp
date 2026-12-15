@@ -422,20 +422,15 @@ struct PumpDimmerIo {
         return result == ESP_OK;
     }
 
-    bool pressure_start_conversion() {
-        if (!i2c_ready || i2c_bus == nullptr || pressure_device == nullptr)
-            return false;
+    coffee_pressure_io_result_t pressure_start_conversion() {
         const uint8_t configuration = 0x9cU; // one shot, 15 SPS, PGA x1
         return i2c_master_transmit(pressure_device, &configuration, 1,
-            kPressureI2cResponseTimeoutMs) == ESP_OK;
+            kPressureI2cResponseTimeoutMs);
     }
 
     coffee_pressure_io_result_t pressure_read_conversion(uint8_t output[3]) {
-        if (!i2c_ready || i2c_bus == nullptr || pressure_device == nullptr ||
-            output == nullptr) return COFFEE_PRESSURE_IO_ERROR;
         return i2c_master_receive(pressure_device, output, 3,
-            kPressureI2cResponseTimeoutMs) == ESP_OK ?
-                COFFEE_PRESSURE_IO_OK : COFFEE_PRESSURE_IO_ERROR;
+            kPressureI2cResponseTimeoutMs);
     }
 
     bool read_level(uint8_t *level) {
@@ -836,16 +831,13 @@ TickType_t pump_strength_deadline_wait_ticks(uint64_t deadline_us) {
     return ticks == 0 ? 1 : ticks;
 }
 
-bool pump_pressure_start_conversion(void *context) {
-    PumpDimmerIo *io = static_cast<PumpDimmerIo *>(context);
-    return io != nullptr && io->pressure_start_conversion();
+coffee_pressure_io_result_t pump_pressure_start_conversion(void *context) {
+    return static_cast<PumpDimmerIo *>(context)->pressure_start_conversion();
 }
 
 coffee_pressure_io_result_t pump_pressure_read_conversion(
     void *context, uint8_t output[3]) {
-    PumpDimmerIo *io = static_cast<PumpDimmerIo *>(context);
-    return io == nullptr ? COFFEE_PRESSURE_IO_ERROR :
-        io->pressure_read_conversion(output);
+    return static_cast<PumpDimmerIo *>(context)->pressure_read_conversion(output);
 }
 
 void pump_strength_pressure_step(PumpDimmerIo &io,
@@ -856,8 +848,10 @@ void pump_strength_pressure_step(PumpDimmerIo &io,
     coffee_pressure_event_t event = {};
     coffee_pressure_status_t status = {};
     const bool bus_available = io.i2c_ready && io.i2c_bus != nullptr;
+    // The optional ADC can fail to attach while the dimmer bus is usable.
+    const bool adc_available = bus_available && io.pressure_device != nullptr;
     const bool emitted = coffee_pressure_acquisition_step(acquisition,
-        &pressure_io, bus_available, now_us(), &event, &status);
+        adc_available ? &pressure_io : nullptr, bus_available, now_us(), &event, &status);
     portENTER_CRITICAL(&s_lock);
     s_pressure_status = status;
     portEXIT_CRITICAL(&s_lock);

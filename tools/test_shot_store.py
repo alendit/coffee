@@ -72,6 +72,7 @@ typedef bool (*check_alignment_fn)(int, const void *, size_t);
 typedef struct {
     int slot;
     check_alignment_fn check_buffer_alignment;
+    void *dma_aligned_buffer;
 } sdmmc_host_t;
 
 typedef struct {
@@ -114,10 +115,15 @@ static TickType_t s_delays[8];
 static unsigned s_delay_calls;
 static bool s_external;
 static unsigned s_dma_allocations;
-static void *heap_caps_malloc(size_t bytes, unsigned caps) {
-    (void)bytes; (void)caps;
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
+static size_t get_chunk_size(const sdmmc_card_t *card) {
+    (void)card;
+    return 1;
+}
+static esp_err_t allocate_dma_buf(size_t *size, size_t block, void **buf) {
+    (void)size; (void)block; (void)buf;
     ++s_dma_allocations;
-    return NULL; // Reproduce the missing 512-byte DMA allocation under OTA.
+    return ESP_ERR_NO_MEM;
 }
 static size_t heap_caps_get_allocated_size(const void *buffer) {
     (void)buffer;
@@ -350,7 +356,8 @@ class ShotStoreTests(unittest.TestCase):
                 "/private/tmp/coffee-bookoo-native-build-20261021/esp-idf")))
         if not idf.is_dir():
             self.skipTest("pinned ESP-IDF source is not available for retry patch test")
-        expected_revision = "735507283d5b2f9fb363a1901172dbd9e847945d"
+        expected_revision = json.loads(
+            (ROOT / "firmware/runtime.json").read_text())["build_revisions"]["esp_idf"]
         revision = subprocess.run(["git", "-C", str(idf), "rev-parse", "HEAD"],
             check=True, capture_output=True, text=True).stdout.strip()
         self.assertEqual(revision, expected_revision)
@@ -866,6 +873,15 @@ bool coffee_data_plane_history_revision_witness() {
                 if line.startswith("COLUMNS_SAMPLE_PAGE_JSON:")))
             self.assertEqual(columns_sample["items"], [[
                 0, 1000000, 1540000, 5, 93.25, 0, 5, 50, 4, None, 0]])
+            from firmware.connection_core import SHOT_RECORDING_PRESSURE_COLUMNS
+            pressure = json.loads(next(line.split(":", 1)[1]
+                for line in result.stdout.splitlines()
+                if line.startswith("COLUMNS_PRESSURE_PAGE_JSON:")))
+            kind, *values = pressure["items"][0]
+            self.assertEqual(kind, "quality")
+            fault = dict(zip(SHOT_RECORDING_PRESSURE_COLUMNS[kind], values, strict=True))
+            self.assertEqual((fault["reason"], fault["i2c_operation"], fault["i2c_error_code"]),
+                             ("i2c_error", "start_conversion", -1))
             columns_scale = json.loads(next(line.split(":", 1)[1]
                 for line in result.stdout.splitlines()
                 if line.startswith("COLUMNS_SCALE_PAGE_JSON:")))

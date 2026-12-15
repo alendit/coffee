@@ -23,9 +23,11 @@ warning. The browser download and the file passed to the intercepted share
 request matched byte for byte for the same view. No file was sent.
 
 The CoreS3 images are host renders using the display code, RGB565 palette
-and bitmap fonts. The temperature screens use build `20261213133512`,
-Standby uses `20261213114805` and the shot views use `20261213140419`.
-The top right shows the corresponding version and simulated connections.
+and bitmap fonts. The live ramp, timed extraction and Flow hold previews
+pair the updated footer with the renderer from `20261214114127`. The
+other shot views use `20261213140419`, the temperature screens use
+`20261213133512` and Standby uses `20261213114805`.
+The top right shows the renderer version and simulated connections.
 The host approximates the display's antialiasing.
 [History](mcu-history.png), [stage inspection](mcu-selected.png) and
 [details](mcu-details.png) use the recording.

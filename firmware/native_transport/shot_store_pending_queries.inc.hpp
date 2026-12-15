@@ -77,8 +77,8 @@ int prepare_staging_statements(coffee_shot_store_t *store,
         "received_monotonic_us,kind,reason,sensor_generation,sensor_sequence,"
         "adc_code,sensor_voltage_uv,raw_pressure_millibar,"
         "filtered_pressure_millibar,pressure_valid,calibration_version,"
-        "quality_flags,count,loss_first_monotonic_us,loss_last_monotonic_us)"
-        " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "quality_flags,count,loss_first_monotonic_us,loss_last_monotonic_us,"
+        "i2c_operation,i2c_error_code) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         &state->pressure_insert, "prepare staged pressure event");
     if (rc == SQLITE_OK) rc = prepare(store,
         "INSERT INTO main.shots(id,recipe_id,recipe_revision,runtime_id,"
@@ -120,13 +120,15 @@ int prepare_staging_statements(coffee_shot_store_t *store,
         "received_monotonic_us,kind,reason,sensor_generation,sensor_sequence,"
         "adc_code,sensor_voltage_uv,raw_pressure_millibar,"
         "filtered_pressure_millibar,pressure_valid,calibration_version,"
-        "quality_flags,count,loss_first_monotonic_us,loss_last_monotonic_us) "
+        "quality_flags,count,loss_first_monotonic_us,loss_last_monotonic_us,"
+        "i2c_operation,i2c_error_code) "
         "SELECT p.shot_id,p.event_sequence,MAX(p.received_monotonic_us),"
         "p.kind,p.reason,p.sensor_generation,p.sensor_sequence,p.adc_code,"
         "p.sensor_voltage_uv,ROUND(AVG(p.raw_pressure_millibar)),"
         "ROUND(AVG(p.filtered_pressure_millibar)),p.pressure_valid,"
         "p.calibration_version,p.quality_flags,p.count,"
-        "p.loss_first_monotonic_us,p.loss_last_monotonic_us "
+        "p.loss_first_monotonic_us,p.loss_last_monotonic_us,"
+        "p.i2c_operation,p.i2c_error_code "
         "FROM temp.coffee_pending_pressure_events p "
         "LEFT JOIN temp.coffee_pending_samples m ON m.shot_id=p.shot_id "
         "AND p.kind=1 AND p.pressure_valid=1 AND p.quality_flags=0 "

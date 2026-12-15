@@ -460,7 +460,7 @@ class NVSConfigStorage:
             return "unavailable"
         code = exc.args[0] if exc.args else None
         message = str(exc)
-        # build-firmware.sh pins ESP-IDF 5.5.4 and MicroPython 1.27.0. The
+        # build-firmware.sh pins ESP-IDF 5.5.5 and MicroPython 1.27.0. The
         # pinned NVS port passes ESP-IDF errors to check_esp_err_; that helper
         # raises OSError with the negative esp_err_t unless specially mapped.
         if code in (-0x1102, 0x1102) or \

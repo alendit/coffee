@@ -14,15 +14,15 @@
 struct FakeAdc {
     unsigned starts = 0;
     unsigned reads = 0;
-    bool start_ok = true;
+    coffee_pressure_io_result_t start_result = COFFEE_PRESSURE_IO_OK;
     coffee_pressure_io_result_t read_result = COFFEE_PRESSURE_IO_OK;
     uint8_t bytes[3] = {0, 0, 0x1c};
 };
 
-static bool fake_start(void *context) {
+static coffee_pressure_io_result_t fake_start(void *context) {
     FakeAdc *adc = static_cast<FakeAdc *>(context);
     ++adc->starts;
-    return adc->start_ok;
+    return adc->start_result;
 }
 
 static coffee_pressure_io_result_t fake_read(void *context, uint8_t output[3]) {
@@ -193,7 +193,7 @@ static bool test_bus_suspend_fault_and_resume_never_reuse_stale_pressure() {
     CHECK(state.generation == 2 && state.conversion_pending && adc.starts == 2);
     CHECK(!status.sample_valid);
 
-    adc.read_result = COFFEE_PRESSURE_IO_ERROR;
+    adc.read_result = 0x107;
     CHECK(coffee_pressure_acquisition_step(&state, &io, true,
         50000 + COFFEE_PRESSURE_SAMPLE_PERIOD_US, &event, &status));
     CHECK(event.kind == COFFEE_PRESSURE_EVENT_QUALITY);
@@ -209,6 +209,49 @@ static bool test_bus_suspend_fault_and_resume_never_reuse_stale_pressure() {
     CHECK(!coffee_pressure_acquisition_step(&state, &io, true,
         50000 + 4 * COFFEE_PRESSURE_SAMPLE_PERIOD_US, &event, &status));
     CHECK(state.consecutive_errors == 2 && status.state == COFFEE_PRESSURE_STATE_FAULT);
+    CHECK(status.i2c.read_errors == 2 && status.i2c.start_errors == 0);
+    return true;
+}
+
+static bool test_i2c_errors_preserve_operation_and_signed_code_across_recovery() {
+    coffee_pressure_acquisition_t state = {};
+    coffee_pressure_acquisition_init(&state);
+    FakeAdc adc;
+    coffee_pressure_io_t io = fake_io(&adc);
+    coffee_pressure_event_t event = {};
+    coffee_pressure_status_t status = {};
+    const uint64_t period = COFFEE_PRESSURE_SAMPLE_PERIOD_US;
+    CHECK(sample_at(&state, &adc, 1, 4000, &event, &status));
+    CHECK(status.i2c.last_operation == COFFEE_PRESSURE_I2C_NONE);
+
+    adc.start_result = -1;
+    CHECK(coffee_pressure_acquisition_step(&state, &io, true,
+        1 + period, &event, &status));
+    CHECK(event.reason == COFFEE_PRESSURE_REASON_I2C_ERROR &&
+          event.i2c_operation == COFFEE_PRESSURE_I2C_START &&
+          event.i2c_error_code == -1 && !event.has_sample);
+    CHECK(!status.sample_valid && !state.conversion_pending && adc.reads == 1);
+    CHECK(status.i2c.start_errors == 1 && status.i2c.last_error_us == 1 + period);
+    CHECK(!coffee_pressure_acquisition_step(&state, &io, true,
+        2 * period, &event, &status) && adc.starts == 2);
+
+    // The next conversion starts, but its read fails in the same outage.
+    adc.start_result = COFFEE_PRESSURE_IO_OK;
+    adc.read_result = 0x107;
+    CHECK(start_at(&state, &adc, 1 + 2 * period, &event, &status));
+    CHECK(coffee_pressure_acquisition_step(&state, &io, true,
+        1 + 3 * period, &event, &status));
+    CHECK(event.reason == COFFEE_PRESSURE_REASON_I2C_ERROR &&
+          event.i2c_operation == COFFEE_PRESSURE_I2C_READ &&
+          event.i2c_error_code == 0x107 && !status.sample_fresh);
+
+    adc.read_result = COFFEE_PRESSURE_IO_OK;
+    CHECK(sample_at(&state, &adc, 1 + 4 * period, 7000, &event, &status));
+    CHECK(event.i2c_operation == COFFEE_PRESSURE_I2C_NONE && event.i2c_error_code == 0);
+    CHECK(status.sample_fresh && status.quality_flags == 0 && status.consecutive_errors == 0);
+    CHECK(status.i2c.start_errors == 1 && status.i2c.read_errors == 1 &&
+          status.i2c.last_operation == COFFEE_PRESSURE_I2C_READ &&
+          status.i2c.last_error_code == 0x107 && status.i2c.last_error_us == 1 + 3 * period);
     return true;
 }
 
@@ -280,6 +323,8 @@ static bool test_late_ready_conversion_times_out_and_recovers_fresh() {
     CHECK(event.kind == COFFEE_PRESSURE_EVENT_QUALITY &&
           event.reason == COFFEE_PRESSURE_REASON_CONVERSION_TIMEOUT &&
           event.sequence == 2);
+    CHECK(event.i2c_operation == COFFEE_PRESSURE_I2C_NONE &&
+          status.i2c.start_errors == 0 && status.i2c.read_errors == 0);
     CHECK(adc.reads == 1 && !state.sample_valid &&
           !state.has_filtered_pressure && state.filter_count == 0);
     CHECK(!status.sample_valid && !status.sample_fresh &&
@@ -326,6 +371,7 @@ int main() {
     if (!test_v11_conversion_preserves_signed_raw_values() ||
         !test_one_shot_waits_for_fresh_drdy_without_blocking() ||
         !test_bus_suspend_fault_and_resume_never_reuse_stale_pressure() ||
+        !test_i2c_errors_preserve_operation_and_signed_code_across_recovery() ||
         !test_out_of_range_samples_keep_evidence_and_break_validity() ||
         !test_three_sample_median_filters_but_retains_raw_values() ||
         !test_late_ready_conversion_times_out_and_recovers_fresh()) return 1;

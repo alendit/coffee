@@ -2,7 +2,7 @@
 PROTOCOL_SCHEMA_VERSION = 1
 
 BUILTIN_FRAME_ROWS = (
-    ('lcc_command', 'lcc_to_gicar', 5, 128, 0, 3, 4, 127, 5000, (0, 127, 127, 127, 0), (255, 127, 127, 127, 127), 'confirmed', 'docs/protocol-mapping.md#framing'),
+    ('lcc_command', 'lcc_to_gicar', 5, 128, 0, 3, 4, 127, 10000, (0, 127, 127, 127, 0), (255, 127, 127, 127, 127), 'confirmed', 'docs/protocol-mapping.md#framing'),
     ('gicar_reply', 'gicar_to_lcc', 18, 129, 0, 16, 17, 127, 25000, (0, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 0), (255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 127), 'confirmed', 'docs/protocol-mapping.md#framing'),
 )
 

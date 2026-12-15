@@ -101,7 +101,7 @@ extern bool coffee_data_plane_job(uint32_t job_id, coffee_data_job_t *job);
 #define COFFEE_PORT_REVISION "esp32"
 #define COFFEE_FIRMWARE_REVISION \
     COFFEE_PORT_REVISION "+mpy-78ff170de9e32c79db6e64d3e33d2bd60002bdcd" \
-    "+idf-735507283d5b2f9fb363a1901172dbd9e847945d"
+    "+idf-b774170ff46c393eeb5e495ea37936038d3f4f4f"
 #define COFFEE_CAPTURE_SCHEMA_REVISION 3
 #define COFFEE_PROFILE_TASK_CAPACITY 64
 #define COFFEE_PROFILE_ROLE_BREW_STORAGE 1

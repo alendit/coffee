@@ -11,7 +11,7 @@ import tempfile
 from tools.rust_host import rust_library
 
 ROOT = Path(__file__).resolve().parents[1]
-UPSTREAM = "b4539a251239d9a407f93e873c6323e12424cd68"
+UPSTREAM = "b992e86366c965ee872e5d42815d8cfc11236341"
 SOURCES = ("brew_pid.c", "brew_output_stop_decision.cpp", "pressure_sensor.c",
            "bookoo_scale.c", "bookoo_scale_timer.c", "bookoo_scale_lifecycle.c",
            "temperature_learning.c", "transport_core.c", "control_core.c")

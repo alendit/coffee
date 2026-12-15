@@ -42,6 +42,21 @@ typedef enum {
     COFFEE_PRESSURE_REASON_RECORDER_OVERFLOW = 6,
 } coffee_pressure_reason_t;
 
+// Stored on I2C quality events. Older recordings have no operation or code.
+typedef enum {
+    COFFEE_PRESSURE_I2C_NONE = 0,
+    COFFEE_PRESSURE_I2C_START = 1,
+    COFFEE_PRESSURE_I2C_READ = 2,
+} coffee_pressure_i2c_operation_t;
+
+static inline const char *coffee_pressure_i2c_operation_name(uint8_t operation) {
+    switch (operation) {
+        case COFFEE_PRESSURE_I2C_START: return "start_conversion";
+        case COFFEE_PRESSURE_I2C_READ: return "read_conversion";
+        default: return NULL;
+    }
+}
+
 enum {
     COFFEE_PRESSURE_QUALITY_OUT_OF_RANGE = 1U << 0,
     COFFEE_PRESSURE_QUALITY_I2C_ERROR = 1U << 1,
@@ -60,6 +75,7 @@ typedef struct {
     uint32_t generation;
     uint32_t quality_flags;
     uint32_t count;
+    int32_t i2c_error_code;
     uint64_t received_us;
     uint64_t loss_first_us;
     uint64_t loss_last_us;
@@ -69,8 +85,17 @@ typedef struct {
     int32_t raw_pressure_millibar;
     int32_t filtered_pressure_millibar;
     uint8_t has_filtered_pressure;
-    uint8_t reserved[3];
+    uint8_t i2c_operation;
+    uint8_t reserved[2];
 } coffee_pressure_event_t;
+
+typedef struct {
+    uint64_t last_error_us;
+    uint32_t start_errors;
+    uint32_t read_errors;
+    int32_t last_error_code;
+    uint8_t last_operation;
+} coffee_pressure_i2c_diagnostics_t;
 
 typedef struct {
     uint8_t state;
@@ -96,14 +121,15 @@ typedef struct {
     uint32_t consecutive_errors;
     uint8_t last_reason;
     uint8_t reserved2[3];
+    coffee_pressure_i2c_diagnostics_t i2c;
 } coffee_pressure_status_t;
 
-typedef enum {
-    COFFEE_PRESSURE_IO_OK = 0,
-    COFFEE_PRESSURE_IO_ERROR = 1,
-} coffee_pressure_io_result_t;
+// Preserve the driver's signed esp_err_t without depending on ESP-IDF here.
+typedef int32_t coffee_pressure_io_result_t;
+enum { COFFEE_PRESSURE_IO_OK = 0 };
 
-typedef bool (*coffee_pressure_start_conversion_fn)(void *context);
+typedef coffee_pressure_io_result_t (*coffee_pressure_start_conversion_fn)(
+    void *context);
 typedef coffee_pressure_io_result_t (*coffee_pressure_read_conversion_fn)(
     void *context, uint8_t output[3]);
 
@@ -143,6 +169,7 @@ typedef struct {
     uint8_t has_sample;
     uint8_t has_filtered_pressure;
     uint8_t reserved2;
+    coffee_pressure_i2c_diagnostics_t i2c;
 } coffee_pressure_acquisition_t;
 
 #ifdef __cplusplus

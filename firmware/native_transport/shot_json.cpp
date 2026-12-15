@@ -634,6 +634,16 @@ const char *pressure_reason(uint8_t reason) {
     }
 }
 
+void pressure_i2c_fields(Writer *writer, const coffee_pressure_event_t &event,
+                         bool columns) {
+    const char *operation = coffee_pressure_i2c_operation_name(event.i2c_operation);
+    writer->raw(columns ? "," : ",\"i2c_operation\":");
+    writer->string(operation);
+    writer->raw(columns ? "," : ",\"i2c_error_code\":");
+    if (operation) writer->signed_number(event.i2c_error_code);
+    else writer->raw("null");
+}
+
 void pressure_event_items(Writer *writer,
                          const coffee_shot_pressure_page_t *page,
                          uint16_t count) {
@@ -684,6 +694,8 @@ void pressure_event_items(Writer *writer,
             writer->string("out_of_range");
         else
             writer->raw("null");
+        if (event.kind == COFFEE_PRESSURE_EVENT_QUALITY)
+            pressure_i2c_fields(writer, event, false);
         writer->raw(",\"count\":");
         writer->unsigned_number(event.count);
         writer->raw(",\"loss_first_received_us\":");
@@ -737,6 +749,7 @@ void pressure_event_columns_items(Writer *writer,
                 writer->unsigned_number(event.loss_last_us);
             else writer->raw("null");
             writer->character(','); writer->unsigned_number(event.calibration_version);
+            pressure_i2c_fields(writer, event, true);
         }
         writer->character(']');
     }

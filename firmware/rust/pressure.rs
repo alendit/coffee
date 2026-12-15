@@ -20,12 +20,15 @@ const TIMEOUT: u8 = 2;
 const BUS_SUSPENDED: u8 = 3;
 const BUS_RESUMED: u8 = 4;
 const OUT_OF_RANGE: u32 = 1;
+const I2C_FLAG: u32 = 2;
 const BUS_FLAG: u32 = 8;
+const I2C_START: u8 = 1;
+const I2C_READ: u8 = 2;
 
 #[repr(C)]
 pub struct Io {
     context: *mut c_void,
-    start: Option<unsafe extern "C" fn(*mut c_void) -> bool>,
+    start: Option<unsafe extern "C" fn(*mut c_void) -> i32>,
     read: Option<unsafe extern "C" fn(*mut c_void, *mut u8) -> i32>,
 }
 
@@ -84,6 +87,7 @@ pub struct Event {
     generation: u32,
     quality_flags: u32,
     count: u32,
+    i2c_error_code: i32,
     received_us: u64,
     loss_first_us: u64,
     loss_last_us: u64,
@@ -93,7 +97,18 @@ pub struct Event {
     raw_pressure_millibar: i32,
     filtered_pressure_millibar: i32,
     has_filtered_pressure: u8,
-    reserved: [u8; 3],
+    i2c_operation: u8,
+    reserved: [u8; 2],
+}
+
+#[derive(Default, Clone, Copy)]
+#[repr(C)]
+struct I2cDiagnostics {
+    last_error_us: u64,
+    start_errors: u32,
+    read_errors: u32,
+    last_error_code: i32,
+    last_operation: u8,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -122,6 +137,7 @@ pub struct Status {
     consecutive_errors: u32,
     last_reason: u8,
     reserved2: [u8; 3],
+    i2c: I2cDiagnostics,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -156,7 +172,18 @@ pub struct Acquisition {
     has_sample: u8,
     has_filtered_pressure: u8,
     reserved2: u8,
+    i2c: I2cDiagnostics,
 }
+
+const _: () = {
+    use core::mem::offset_of;
+    assert!(size_of::<Event>() == 72);
+    assert!(offset_of!(Event, i2c_error_code) == 20);
+    assert!(offset_of!(Event, i2c_operation) == 65);
+    assert!(size_of::<I2cDiagnostics>() == 24);
+    assert!(offset_of!(Status, i2c) == 72);
+    assert!(offset_of!(Acquisition, i2c) == 112);
+};
 
 impl Status {
     fn age(&mut self, now: u64) {
@@ -199,6 +226,7 @@ impl Acquisition {
         out.filtered_pressure_millibar = self.filtered_pressure_millibar;
         out.consecutive_errors = self.consecutive_errors;
         out.last_reason = self.last_reason;
+        out.i2c = self.i2c;
         out.age(now);
         out.state = if self.bus_available == 0 {
             out.offline()
@@ -246,13 +274,41 @@ impl Acquisition {
     fn fail(&mut self, reason: u8, now: u64, out: &mut Event) -> bool {
         self.conversion_pending = 0;
         self.next_start_us = now.wrapping_add(PERIOD_US);
-        let flags = if reason == I2C_ERROR { 2 } else { 4 };
+        let flags = if reason == I2C_ERROR { I2C_FLAG } else { 4 };
         self.invalidate(reason, flags, now, true);
         self.consecutive_errors = self.consecutive_errors.saturating_add(1);
         if self.consecutive_errors != 1 {
             return false;
         }
         self.quality(reason, flags, now, out);
+        true
+    }
+
+    fn fail_i2c(&mut self, operation: u8, result: Option<i32>, now: u64, out: &mut Event) -> bool {
+        let changed = self.quality_flags != I2C_FLAG
+            || self.i2c.last_operation != operation
+            || Some(self.i2c.last_error_code) != result;
+        let first = self.fail(I2C_ERROR, now, out);
+        // A missing callback makes the sample unavailable without a driver error.
+        let Some(code) = result else { return first };
+        let errors = if operation == I2C_START {
+            &mut self.i2c.start_errors
+        } else {
+            &mut self.i2c.read_errors
+        };
+        *errors = errors.saturating_add(1);
+        self.i2c.last_operation = operation;
+        self.i2c.last_error_code = code;
+        self.i2c.last_error_us = now;
+        // Count all retries, but only publish a change during an outage.
+        if !first {
+            if !changed {
+                return false;
+            }
+            self.quality(I2C_ERROR, I2C_FLAG, now, out);
+        }
+        out.i2c_operation = operation;
+        out.i2c_error_code = code;
         true
     }
 
@@ -339,12 +395,12 @@ impl Acquisition {
             }
             let mut bytes = [0; 3];
             // The synchronous callback writes at most three bytes before returning.
-            let ok = io.is_some_and(|io| {
+            let result = io.and_then(|io| {
                 io.read
-                    .is_some_and(|read| unsafe { read(io.context, bytes.as_mut_ptr()) == 0 })
+                    .map(|read| unsafe { read(io.context, bytes.as_mut_ptr()) })
             });
-            if !ok {
-                return self.fail(I2C_ERROR, now, event);
+            if result != Some(0) {
+                return self.fail_i2c(I2C_READ, result, now, event);
             }
             self.connected = 1;
             let Some(reading) = decode(bytes) else {
@@ -362,11 +418,10 @@ impl Acquisition {
         self.sequence = self.next_sequence.max(1);
         self.next_sequence = self.sequence.wrapping_add(1).max(1);
         // Only the owning task may drive the bus with this context.
-        let started =
-            io.is_some_and(|io| io.start.is_some_and(|start| unsafe { start(io.context) }));
-        if !started {
+        let result = io.and_then(|io| io.start.map(|start| unsafe { start(io.context) }));
+        if result != Some(0) {
             self.connected = 0;
-            return self.fail(I2C_ERROR, now, event);
+            return self.fail_i2c(I2C_START, result, now, event);
         }
         self.conversion_pending = 1;
         self.conversion_started_us = now;

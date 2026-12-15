@@ -21,6 +21,9 @@
 REFERENCE(coffee_brew_pid_step);
 REFERENCE(coffee_brew_output_stop_calculate);
 REFERENCE(coffee_pressure_decode_conversion);
+REFERENCE(coffee_pressure_acquisition_init);
+REFERENCE(coffee_pressure_acquisition_step);
+REFERENCE(coffee_pressure_acquisition_next_wakeup_us);
 REFERENCE(coffee_scale_decode_frame);
 REFERENCE(coffee_scale_parse_advertisement);
 REFERENCE(coffee_scale_lifecycle_transition);
@@ -159,6 +162,52 @@ static void pressure(void) {
         assert(!coffee_pressure_decode_conversion(input, &code, &uv, &pressure, &ok));
     }
     puts("PASS 65,536 ready and 65,536 busy ADC conversions");
+}
+
+static int32_t start_adc(void *ctx) {
+    return *(const int32_t *)ctx;
+}
+
+static int32_t read_adc(void *ctx, uint8_t bytes[3]) {
+    bytes[0] = 0x0f;
+    bytes[1] = 0xa0;
+    bytes[2] = 0x1c;
+    return *(const int32_t *)ctx;
+}
+
+static void pressure_faults(void) {
+    coffee_pressure_acquisition_t a, b;
+    upstream_coffee_pressure_acquisition_init(&a);
+    coffee_pressure_acquisition_init(&b);
+    // Alternate repeated and changing failures with recovery, missing
+    // callbacks and bus suspensions. A timeout is distinct from a driver code.
+    const int32_t results[] = {-1, -1, 0x107, 0, -1, 0, 0x107, 0, 0, INT32_MIN, 0, 0};
+    uint64_t now = 1;
+    unsigned events = 0, samples = 0;
+    for (unsigned i = 0; i < 100000; ++i) {
+        int32_t code = results[i % (sizeof results / sizeof *results)];
+        coffee_pressure_io_t io = {&code, i % 23 ? start_adc : NULL, i % 29 ? read_adc : NULL};
+        const bool bus = i % 37 != 0;
+        coffee_pressure_event_t x, y;
+        coffee_pressure_status_t s, t;
+        bool emitted = upstream_coffee_pressure_acquisition_step(&a, &io, bus, now, &x, &s);
+        assert(coffee_pressure_acquisition_step(&b, &io, bus, now, &y, &t) == emitted);
+        assert(x.kind == y.kind && x.reason == y.reason && x.sequence == y.sequence);
+        assert(x.i2c_operation == y.i2c_operation && x.i2c_error_code == y.i2c_error_code);
+        assert(s.state == t.state && s.consecutive_errors == t.consecutive_errors);
+        assert(s.quality_flags == t.quality_flags && s.sample_fresh == t.sample_fresh);
+        assert(s.i2c.start_errors == t.i2c.start_errors && s.i2c.read_errors == t.i2c.read_errors);
+        assert(s.i2c.last_operation == t.i2c.last_operation &&
+               s.i2c.last_error_code == t.i2c.last_error_code &&
+               s.i2c.last_error_us == t.i2c.last_error_us);
+        assert(upstream_coffee_pressure_acquisition_next_wakeup_us(&a) ==
+               coffee_pressure_acquisition_next_wakeup_us(&b));
+        events += emitted;
+        samples += x.kind == COFFEE_PRESSURE_EVENT_SAMPLE;
+        now += i % 31 ? COFFEE_PRESSURE_SAMPLE_PERIOD_US : COFFEE_PRESSURE_CONVERSION_TIMEOUT_US;
+    }
+    assert(a.i2c.start_errors && a.i2c.read_errors && samples && events > samples);
+    printf("PASS 100,000 pressure acquisition steps (%u events, %u samples)\n", events, samples);
 }
 
 static void scale(void) {
@@ -450,6 +499,7 @@ int main(void) {
     control();
     brew();
     pressure();
+    pressure_faults();
     scale();
     capture();
     scale_ownership();

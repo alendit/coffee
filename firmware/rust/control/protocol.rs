@@ -7,7 +7,7 @@ pub const FRAMES: &[(Descriptor, &[u8])] = &[
     (Descriptor {
         length: 5, header: 128,
         checksum_start: 0, checksum_end: 3,
-        checksum_offset: 4, checksum_mask: 127, hold_us: 5000,
+        checksum_offset: 4, checksum_mask: 127, hold_us: 10000,
         editable_mask: super::padded([0, 127, 127, 127, 0]),
     }, &[255, 127, 127, 127, 127]),
     // gicar_reply

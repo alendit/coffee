@@ -880,6 +880,7 @@ static constexpr esp_err_t ESP_ERR_INVALID_ARG = 0x102;
 static constexpr esp_err_t ESP_ERR_INVALID_STATE = 0x103;
 static constexpr esp_err_t ESP_ERR_TIMEOUT = 0x107;
 static constexpr int kPressureI2cResponseTimeoutMs = 10;
+static FakeI2cDevice adc_device;
 static uint64_t fake_now = 123;
 static uint8_t discarded_bytes[256] = {};
 static uint8_t authoritative_bytes[256] = {};
@@ -912,6 +913,11 @@ esp_err_t i2c_master_probe(i2c_master_bus_handle_t bus, uint16_t address,
 }
 esp_err_t i2c_master_transmit(i2c_master_dev_handle_t device,
     const uint8_t *write_buffer, size_t write_size, int timeout_ms) {
+    if (device == &adc_device) {
+        assert(write_size == 1 && write_buffer[0] == 0x9c &&
+               timeout_ms == kPressureI2cResponseTimeoutMs);
+        return ESP_ERR_TIMEOUT;
+    }
     assert(device == &expected_device && write_size == 2 && timeout_ms == 200);
     ++write_count;
     written_register = write_buffer[0];
@@ -922,16 +928,16 @@ esp_err_t i2c_master_transmit(i2c_master_dev_handle_t device,
 }
 esp_err_t i2c_master_receive(i2c_master_dev_handle_t device,
     uint8_t *read_buffer, size_t read_size, int timeout_ms) {
-    assert(device == nullptr && read_buffer != nullptr && read_size == 3 &&
+    assert(device == &adc_device && read_buffer != nullptr && read_size == 3 &&
            timeout_ms == kPressureI2cResponseTimeoutMs);
-    return ESP_OK;
+    return -1;
 }
 
 struct PumpDimmerIo {
     bool i2c_ready = true;
     i2c_master_bus_handle_t i2c_bus = &expected_bus;
     i2c_master_dev_handle_t i2c_device = &expected_device;
-    i2c_master_dev_handle_t pressure_device = nullptr;
+    i2c_master_dev_handle_t pressure_device = &adc_device;
     coffee_pump_link_status_t *link = nullptr;
     bool mode_switch_attempt_active = false;
     bool mode_switch_command_sent = false;
@@ -955,6 +961,9 @@ int main() {
     link.dimmer_version = COFFEE_PUMP_I2C_VERSION;
     io.link = &link;
 
+    uint8_t bytes[3] = {};
+    assert(io.pressure_start_conversion() == ESP_ERR_TIMEOUT);
+    assert(io.pressure_read_conversion(bytes) == -1);
     discarded_bytes[COFFEE_PUMP_I2C_REGISTER_STATUS] = 0xfc;
     authoritative_bytes[COFFEE_PUMP_I2C_REGISTER_STATUS] = 0;
     discarded_bytes[COFFEE_PUMP_I2C_REGISTER_ERROR] = 0xfe;
@@ -1285,6 +1294,7 @@ struct PumpDimmerIo {
     bool uart_protocol_error = false;
     bool i2c_ready = false;
     void *i2c_bus = nullptr;
+    void *pressure_device = nullptr;
     uint8_t configured_mode = COFFEE_PUMP_INTERFACE_I2C;
     uint32_t mode_transition_prime_generation = 0;
     coffee_pump_link_status_t *link = nullptr;
@@ -1294,14 +1304,14 @@ struct PumpDimmerIo {
         if (last_command_tx_us == 0) return true;
         return fake_now_us >= last_command_tx_us + 100000U;
     }
-    bool pressure_start_conversion() {
+    coffee_pressure_io_result_t pressure_start_conversion() {
         ++pressure_start_count;
         assert(sent_targets.size() == 2U &&
                sent_targets.back() == 61U);
-        return true;
+        return COFFEE_PRESSURE_IO_OK;
     }
     coffee_pressure_io_result_t pressure_read_conversion(uint8_t output[3]) {
-        if (output == nullptr) return COFFEE_PRESSURE_IO_ERROR;
+        if (output == nullptr) return -1;
         output[0] = 0x17;
         output[1] = 0x70;
         output[2] = 0;
@@ -1327,6 +1337,7 @@ bool pump_strength_boot_probe(PumpDimmerIo &io,
                               coffee_pump_link_status_t *link) {
     io.i2c_ready = true;
     io.i2c_bus = &io;
+    io.pressure_device = &io;
     io.configured_mode = COFFEE_PUMP_INTERFACE_I2C;
     link->interface_mode = COFFEE_PUMP_INTERFACE_I2C;
     link->interface_connected = 1;

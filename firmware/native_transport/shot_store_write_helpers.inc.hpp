@@ -349,6 +349,10 @@ int insert_pressure_event(coffee_shot_store_t *store,
         sqlite3_bind_null(statement, 16);
         sqlite3_bind_null(statement, 17);
     }
+    if (pressure.i2c_operation != COFFEE_PRESSURE_I2C_NONE) {
+        sqlite3_bind_int(statement, 18, pressure.i2c_operation);
+        sqlite3_bind_int(statement, 19, pressure.i2c_error_code);
+    }
     rc = step_cached_insert(statement, kTestInsertPressure);
     return finish_cached_statement(store, statement, rc,
                                    "write staged pressure event");

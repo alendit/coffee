@@ -65,7 +65,7 @@ checkout_component() {
 }
 
 if [ "$reuse" = 0 ]; then
-    git clone --depth 1 --branch v5.5.4 --recursive --shallow-submodules --jobs 6 \
+    git clone --depth 1 --branch v5.5.5 --recursive --shallow-submodules --jobs 6 \
         https://github.com/espressif/esp-idf.git "$IDF_PATH"
     git clone --depth 1 --branch v1.27.0 https://github.com/micropython/micropython.git "$mp"
     git -C "$mp" submodule update --init --depth 1 lib/berkeley-db-1.xx lib/tinyusb lib/micropython-lib
@@ -80,7 +80,7 @@ for pair in "esp_idf:$IDF_PATH" "micropython:$mp" "M5Unified:$m5" "M5GFX:$gfx"; 
 done
 
 idf_patches=(
-    coffee-sdmmc-single-sector-crc-retry esp32s3-uart2-clock-state
+    coffee-sdmmc-single-sector-crc-retry
     spi-dma-setup-cleanup coffee-panic-rtc coffee-panic-register-extension
     coffee-panic-abort-context coffee-panic-callers freertos-cpu-profile
     coffee-queue-copy-diagnostic idf-fatfs-symbol-namespace

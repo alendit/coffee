@@ -500,7 +500,7 @@ static mp_obj_t coffee_uart_pressure_status(void) {
         "stale" : pressure.state == COFFEE_PRESSURE_STATE_FAULT ?
         "fault" : pressure.state == COFFEE_PRESSURE_STATE_SUSPENDED ?
         "suspended" : "unavailable";
-    mp_obj_t result = mp_obj_new_dict(23);
+    mp_obj_t result = mp_obj_new_dict(28);
     dict_store(result, MP_QSTR_state, mp_obj_new_str(state, strlen(state)));
     dict_store(result, MP_QSTR_bus_available,
         mp_obj_new_bool(pressure.bus_available != 0));
@@ -550,6 +550,16 @@ static mp_obj_t coffee_uart_pressure_status(void) {
             mp_const_none);
     dict_store(result, MP_QSTR_quality_flags,
         mp_obj_new_int_from_uint(pressure.quality_flags));
+    const coffee_pressure_i2c_diagnostics_t *i2c = &pressure.i2c;
+    const char *operation = coffee_pressure_i2c_operation_name(i2c->last_operation);
+    dict_store(result, MP_QSTR_i2c_start_errors, mp_obj_new_int_from_uint(i2c->start_errors));
+    dict_store(result, MP_QSTR_i2c_read_errors, mp_obj_new_int_from_uint(i2c->read_errors));
+    dict_store(result, MP_QSTR_last_i2c_operation,
+        operation ? mp_obj_new_str(operation, strlen(operation)) : mp_const_none);
+    dict_store(result, MP_QSTR_last_i2c_error_code,
+        operation ? mp_obj_new_int(i2c->last_error_code) : mp_const_none);
+    dict_store(result, MP_QSTR_last_i2c_error_us,
+        operation ? mp_obj_new_int_from_ull(i2c->last_error_us) : mp_const_none);
     dict_store(result, MP_QSTR_calibration_version,
         mp_obj_new_int_from_uint(pressure.calibration_version));
     dict_store(result, MP_QSTR_calibration_state,

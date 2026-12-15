@@ -1809,6 +1809,8 @@ int main() {
     pressure_gap.start = start_one.start;
     pressure_gap.pressure.kind = COFFEE_PRESSURE_EVENT_QUALITY;
     pressure_gap.pressure.reason = COFFEE_PRESSURE_REASON_I2C_ERROR;
+    pressure_gap.pressure.i2c_operation = COFFEE_PRESSURE_I2C_START;
+    pressure_gap.pressure.i2c_error_code = -1;
     pressure_gap.pressure.sequence = 2;
     pressure_gap.pressure.generation = 1;
     pressure_gap.pressure.received_us = pressure_gap.event_at_us;
@@ -1900,7 +1902,12 @@ int main() {
     CHECK(coffee_shot_json_pressure_event_page_bounded(&pressure_page, 1,
         pressure_json, sizeof(pressure_json), &pressure_next, &pressure_eof) != 0 &&
         pressure_next == 2 && pressure_eof == 0 &&
-        strstr(pressure_json, "\"reason\":\"i2c_error\"") != nullptr);
+        strstr(pressure_json, "\"reason\":\"i2c_error\"") != nullptr &&
+        strstr(pressure_json, "\"i2c_operation\":\"start_conversion\"") != nullptr &&
+        strstr(pressure_json, "\"i2c_error_code\":-1") != nullptr);
+    CHECK(coffee_shot_json_pressure_event_page_columns_bounded(&pressure_page, 1,
+        pressure_json, sizeof(pressure_json), &pressure_next, &pressure_eof) != 0);
+    printf("COLUMNS_PRESSURE_PAGE_JSON:%s\n", pressure_json);
     CHECK(coffee_shot_store_pressure_event_page(&store, "shot-one", 2, 1,
         &pressure_page) == SQLITE_OK && pressure_page.count == 1 &&
         pressure_page.next_offset == 3 && pressure_page.eof &&
@@ -2453,6 +2460,22 @@ int main() {
         &active_samples) == SQLITE_NOTFOUND);
     CHECK(coffee_shot_store_shot_detail(&store, "shot-write", &record) ==
         SQLITE_NOTFOUND);
+
+    // Reopen an existing v24 recording without diagnostics. Its original
+    // fault stays visible, with no driver operation or error invented.
+    CHECK(sqlite3_exec(static_cast<sqlite3 *>(store.connection),
+        "ALTER TABLE shot_pressure_events DROP COLUMN i2c_operation;"
+        "ALTER TABLE shot_pressure_events DROP COLUMN i2c_error_code;",
+        nullptr, nullptr, nullptr) == SQLITE_OK);
+    coffee_shot_store_close(&store);
+    CHECK(coffee_shot_store_open(&store, path) == SQLITE_OK);
+    CHECK(coffee_shot_store_pressure_event_page(&store, "shot-one", 1, 1,
+        &pressure_page) == SQLITE_OK && pressure_page.count == 1 &&
+        pressure_page.events[0].event.reason == COFFEE_PRESSURE_REASON_I2C_ERROR);
+    CHECK(coffee_shot_json_pressure_event_page_bounded(&pressure_page, 1,
+        pressure_json, sizeof(pressure_json), &pressure_next, &pressure_eof) != 0 &&
+        strstr(pressure_json, "\"i2c_operation\":null") != nullptr &&
+        strstr(pressure_json, "\"i2c_error_code\":null") != nullptr);
 
     coffee_shot_store_close(&store);
     unsigned char original_header[100] = {};

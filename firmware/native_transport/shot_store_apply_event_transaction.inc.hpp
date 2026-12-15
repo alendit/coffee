@@ -28,11 +28,15 @@ static bool valid_pressure_event(const coffee_shot_event_t *event) {
          pressure.reason > COFFEE_PRESSURE_REASON_RECORDER_OVERFLOW ||
          pressure.count == 0 || pressure.has_sample ||
          pressure.pressure_valid || pressure.has_filtered_pressure);
+    const bool invalid_i2c = pressure.i2c_operation == COFFEE_PRESSURE_I2C_NONE ?
+        pressure.i2c_error_code != 0 :
+        pressure.reason != COFFEE_PRESSURE_REASON_I2C_ERROR ||
+        pressure.i2c_operation > COFFEE_PRESSURE_I2C_READ || pressure.i2c_error_code == 0;
     return !((pressure.kind != COFFEE_PRESSURE_EVENT_SAMPLE &&
          pressure.kind != COFFEE_PRESSURE_EVENT_QUALITY) ||
         pressure.received_us != event->event_at_us ||
         pressure.received_us == 0 || pressure.received_us > INT64_MAX ||
-        invalid_sample || invalid_quality || invalid_loss_range);
+        invalid_sample || invalid_quality || invalid_loss_range || invalid_i2c);
 }
 
 static bool valid_scale_event(const coffee_shot_event_t *event) {

@@ -1,5 +1,6 @@
 """Fault-inject the pinned SPI DMA setup cleanup through production C functions."""
 
+import json
 import os
 from pathlib import Path
 import re
@@ -13,7 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 PATCH = ROOT / "firmware" / "native_transport" / "spi-dma-setup-cleanup.patch"
 DEFAULT_IDF = Path(
     "/private/tmp/coffee-display-lifecycle-dependencies-20261018/esp-idf")
-PINNED_IDF_REVISION = "735507283d5b2f9fb363a1901172dbd9e847945d"
+PINNED_IDF_REVISION = json.loads(
+    (ROOT / "firmware/runtime.json").read_text())["build_revisions"]["esp_idf"]
 SPI_SOURCE = Path("components/esp_driver_spi/src/gpspi/spi_master.c")
 
 

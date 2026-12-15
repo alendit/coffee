@@ -8,7 +8,7 @@ installation requires a separate private personalization step.
 ## CoreS3 build
 
 The [Coffee CoreS3 board](../firmware/upstream/) uses the upstream MicroPython
-1.27.0 ESP32 port on ESP-IDF 5.5.4. The build downloads both directly and
+1.27.0 ESP32 port on ESP-IDF 5.5.5. The build downloads both directly and
 checks the revisions of MicroPython, ESP-IDF, M5Unified and M5GFX against
 [the runtime pins](../firmware/runtime.json). The ESP32 port supplies the
 component lockfile for TinyUSB and mDNS. The native board code handles power
@@ -40,11 +40,13 @@ Rust source for esp-rs/rust-build v1.100.0.0. The board links the
 Run `cargo test --locked` for the standalone Rust tests. For deterministic
 host comparisons against the original controller, run
 `python -m tools.check_rust_parity` from the repository root with Git history
-including `b4539a251239d9a407f93e873c6323e12424cd68`. This compiles the original
+including `b992e86366c965ee872e5d42815d8cfc11236341`. This compiles the original
 implementation from that commit in a temporary directory, links it with the
 Rust code, and compares PID state, stop predictions, ADC conversions, scale
 frames and advertisements, scale timer and connection state, thermal calibration
 and live forecasts, capture JSONL, control packets and request receipts.
+Pressure acquisition tests compare signed I²C results, per-operation error
+counts, event coalescing and recovery after missing or failed transactions.
 It exercises steam and preheat control, input safety and gestures, changes
 each bit of a full recipe separately, and compares preinfusion sequences,
 stage exits, pressure forecasts and drive decisions. The pump comparison

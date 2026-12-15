@@ -585,7 +585,7 @@ complete uploads without resetting. The observed 32.9–36.3 KiB/s is constraine
 by a lossy -83 dBm link; receive-only tests were equally slow. It does not yet
 prove a speed improvement. See the networking document for measurements and
 the stronger-link follow-up. Espressif's
-[ESP32-S3 throughput measurements](https://docs.espressif.com/projects/esp-idf/en/v5.5.4/esp32s3/api-guides/wifi.html#esp32-s3-wi-fi-throughput)
+[ESP32-S3 throughput measurements](https://docs.espressif.com/projects/esp-idf/en/v5.5.5/esp32s3/api-guides/wifi.html#esp32-s3-wi-fi-throughput)
 include 20 Mbit/s TCP receive in its lab, but exclude this application's SD
 durability and verification work and are not an OTA performance guarantee.
 Compact evidence is in `evidence/OTA/20261016-upload-speed/summary.json`.
