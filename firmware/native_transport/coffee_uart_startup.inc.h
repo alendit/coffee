@@ -103,7 +103,7 @@ void coffee_machine_boot(void) {
     if (coffee_reservation_preclaim(&coffee_uart.reservation,
                                     idf_claim_reservation, NULL) != COFFEE_OK) return;
     if (xTaskCreatePinnedToCoreWithCaps(
-            native_supervisor, "coffee_uart_owner", COFFEE_SUPERVISOR_STACK_BYTES,
+            coffee_uart_supervisor_task, "coffee_uart_owner", COFFEE_SUPERVISOR_STACK_BYTES,
             NULL, ESP_TASKD_EVENT_PRIO, &coffee_uart.supervisor, tskNO_AFFINITY,
             MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
         coffee_uart.supervisor = NULL;

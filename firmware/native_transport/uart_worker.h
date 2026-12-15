@@ -31,6 +31,35 @@ typedef struct {
 #ifdef __cplusplus
 extern "C" {
 #endif
+// The supervisor alone calls the synchronous driver. Only PUBLISH may
+// borrow a view. No adapter can mutate the live lifecycle or retain a view.
+#define COFFEE_PAIR_RESET 1U
+#define COFFEE_PAIR_RESERVE 2U
+#define COFFEE_PAIR_INSTALL_PORT 3U
+#define COFFEE_PAIR_CREATE_WORKER 4U
+#define COFFEE_PAIR_STOP_WORKERS 5U
+#define COFFEE_PAIR_JOIN_WORKER 6U
+#define COFFEE_PAIR_DRAIN_PORT 7U
+#define COFFEE_PAIR_DELETE_PORT 8U
+#define COFFEE_PAIR_RELEASE 9U
+#define COFFEE_PAIR_PUBLISH 10U
+#define COFFEE_PAIR_COMMIT 11U
+#define COFFEE_PAIR_WAIT_OWNER 12U
+#define COFFEE_PAIR_FAULT_CODE 13U
+#define COFFEE_PAIR_RETRY_CLEANUP 14U
+#define COFFEE_PAIR_ENDED 15U
+#define COFFEE_PAIR_WAIT_RETRY 16U
+
+#ifdef ESP_PLATFORM
+void coffee_uart_supervisor_task(void *arg);
+int coffee_uart_supervisor_io(uint8_t operation, unsigned port,
+                               uint32_t timeout_ms, const coffee_lifecycle_t *view);
+#else
+typedef int (*coffee_uart_supervisor_fn)(uint8_t, unsigned, uint32_t,
+                                         const coffee_lifecycle_t *);
+void coffee_test_uart_supervisor(coffee_uart_supervisor_fn service);
+#endif
+
 #ifdef ESP_PLATFORM
 void coffee_uart_worker_task(void *direction);
 bool coffee_uart_lock_target_port(void *context, uint32_t wait_steps);

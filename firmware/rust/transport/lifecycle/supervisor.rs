@@ -1,0 +1,136 @@
+//! Run both UARTs as a unit. The sole mutable lifecycle lives here, even
+//! during a failed join or rollback. Consumers only receive a published view.
+use super::*;
+
+struct Board {
+    #[cfg(not(target_arch = "xtensa"))]
+    service: extern "C" fn(u8, u32, u32, Option<&Lifecycle>) -> i32,
+}
+#[cfg(target_arch = "xtensa")]
+unsafe extern "C" {
+    fn coffee_uart_supervisor_io(
+        op: u8,
+        port: u32,
+        timeout_ms: u32,
+        view: Option<&Lifecycle>,
+    ) -> i32;
+}
+
+impl Board {
+    fn io(&self, op: u8, port: u32, ms: u32, view: Option<&Lifecycle>) -> i32 {
+        #[cfg(not(target_arch = "xtensa"))]
+        {
+            (self.service)(op, port, ms, view)
+        }
+        #[cfg(target_arch = "xtensa")]
+        // This is the single supervisor. The adapter only borrows a
+        // snapshot while copying it into the publication slot.
+        unsafe {
+            coffee_uart_supervisor_io(op, port, ms, view)
+        }
+    }
+    fn publish(&self, view: &Lifecycle) {
+        self.io(PUBLISH, 0, 0, Some(view));
+    }
+    fn perform(&self, op: u8) -> i32 {
+        self.command(op, 0, 0)
+    }
+}
+
+impl Driver for Board {
+    fn command(&self, op: u8, port: u32, ms: u32) -> i32 {
+        self.io(op, port, ms, None)
+    }
+}
+
+struct Supervisor {
+    board: Board,
+    state: Lifecycle,
+}
+
+impl Supervisor {
+    fn latch_pending(&mut self) {
+        let fault = self.board.perform(FAULT_CODE);
+        if fault != OK && !self.state.fault_latched {
+            self.state.fault(fault);
+        }
+    }
+
+    fn settle(&mut self) {
+        self.state.state = if self.state.fault_latched {
+            FAULT
+        } else {
+            STOPPING
+        };
+        self.board.publish(&self.state);
+        loop {
+            self.latch_pending();
+            let result = self.state.stop(&self.board, WORKER_MS, DRAIN_MS);
+            self.latch_pending();
+            if matches!(result, WORKER_STOP | DRIVER_DELETE) && !self.state.fault_latched {
+                self.state.fault(result);
+            }
+            self.board.publish(&self.state);
+            if !self.state.held() {
+                self.board.perform(ENDED);
+                break;
+            }
+            self.board.command(RETRY_CLEANUP, 0, 100);
+        }
+    }
+
+    fn run(&mut self) {
+        self.board.perform(RESET);
+        self.board.publish(&self.state.starting_view());
+        let result = self.state.start(&self.board);
+        self.board.publish(&self.state);
+        if result == OK {
+            self.board.perform(COMMIT);
+            let fault_event = self.board.perform(WAIT_OWNER);
+            let fault = self.board.perform(FAULT_CODE);
+            if fault != OK || fault_event != 0 {
+                self.state.fault(if fault == OK { TX_IO } else { fault });
+                self.board.publish(&self.state);
+            }
+            self.board.perform(STOP_WORKERS);
+            self.settle();
+        } else if self.state.held() {
+            self.state
+                .fault(if (BUSY..=INVALID_WRITE).contains(&result) {
+                    result
+                } else {
+                    DRIVER_DELETE
+                });
+            self.board.publish(&self.state);
+            self.settle();
+        }
+        self.board.publish(&self.state);
+    }
+
+    fn supervise(board: Board) {
+        let mut owner = Self {
+            board,
+            state: Lifecycle::new(),
+        };
+        loop {
+            owner.run();
+            if owner.board.command(WAIT_RETRY, 0, 5000) == 0 {
+                break;
+            }
+        }
+    }
+}
+
+#[cfg(target_arch = "xtensa")]
+#[unsafe(no_mangle)]
+pub extern "C" fn coffee_uart_supervisor_task(_: Context) {
+    Supervisor::supervise(Board {});
+}
+
+#[cfg(not(target_arch = "xtensa"))]
+#[unsafe(no_mangle)]
+pub extern "C" fn coffee_test_uart_supervisor(
+    service: extern "C" fn(u8, u32, u32, Option<&Lifecycle>) -> i32,
+) {
+    Supervisor::supervise(Board { service });
+}

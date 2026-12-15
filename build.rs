@@ -152,6 +152,7 @@ fn main() {
     for (prefix, filename) in [
         ("COFFEE_RECOVERY_", "recovery_commands.rs"),
         ("COFFEE_RECORD_", "recorder_commands.rs"),
+        ("COFFEE_PAIR_", "pair_commands.rs"),
         ("COFFEE_WORKER_IO_", "worker_commands.rs"),
         ("COFFEE_SQL_", "storage_commands.rs"),
     ] {

@@ -105,32 +105,12 @@ static void control_revoke_all(const char *reason, const char *source) {
     xSemaphoreGive(coffee_uart.control_lock);
 }
 
-static void publish_lifecycle(void) {
-    state_lock();
-    coffee_uart.published_lifecycle = coffee_uart.lifecycle;
-    state_unlock();
-}
-
-static void publish_lifecycle_view(void *context,
-                                  const coffee_lifecycle_t *snapshot) {
-    (void)context;
-    state_lock();
-    coffee_uart.published_lifecycle = *snapshot;
-    state_unlock();
-}
-
 static coffee_lifecycle_t lifecycle_snapshot(void) {
     coffee_lifecycle_t snapshot;
     state_lock();
     snapshot = coffee_uart.published_lifecycle;
     state_unlock();
     return snapshot;
-}
-
-static bool lifecycle_resources_remain(void) {
-    const coffee_lifecycle_t *lifecycle = &coffee_uart.lifecycle;
-    return lifecycle->reserved || lifecycle->installed_mask != 0 ||
-        lifecycle->worker_mask != 0;
 }
 
 static bool stop_or_fault_requested(void) {
@@ -295,11 +275,6 @@ static int idf_reserve(void *context) {
 }
 
 #include "coffee_uart_lease.inc.h"
-
-static void idf_request_stop(void *context) {
-    (void)context;
-    request_workers_stop();
-}
 
 static int idf_drain_tx(void *context, unsigned port, uint32_t timeout_ms) {
     (void)context;

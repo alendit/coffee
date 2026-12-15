@@ -181,7 +181,9 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     brew = _created_tasks(assembly("coffee_brew_runtime_start"), create)
     create_caps = symbol("xTaskCreatePinnedToCoreWithCaps")[0]
     workers = _created_tasks(assembly("idf_create_worker"), create_caps)
-    special = {"coffee_brew_task": brew, "coffee_uart_worker_task": workers}
+    owner = _created_tasks(assembly("coffee_machine_boot"), create_caps)
+    special = {"coffee_brew_task": brew, "coffee_uart_worker_task": workers,
+               "coffee_uart_supervisor_task": owner}
     linked_tasks = {}
     for task, (size, priority) in check_platform_stack.APPLICATION_TASKS.items():
         address = symbol(task)[0]
@@ -215,23 +217,9 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
 
     task = "coffee_uart_worker_task"
     platform.charge(task, symbol(task)[0], 0, worker, paths)
-    check("UART control initialization",
-          path("native_supervisor", "coffee_control_core_init"), supervisor)
-    lifecycle = max(path("native_supervisor", "coffee_lifecycle_start_with_snapshot"),
-                    path("native_supervisor", "supervisor_cleanup", "coffee_lifecycle_stop"))
-    check("UART lifecycle before callbacks", lifecycle, supervisor)
-    table = symbol("coffee_idf_ops")
-    for caller in ("native_supervisor", "supervisor_cleanup"):
-        if f"({table[0]:x} <coffee_idf_ops>)" not in assembly(caller):
-            raise RuntimeError(f"unverified UART lifecycle table in {caller}")
-    _verify_callbacks(objdump, elf, table,
-                      [symbol(n)[0] for n in check_platform_stack.SUPERVISOR_TABLE])
-    publish = "publish_lifecycle_view"
-    if f"({symbol(publish)[0]:x} <{publish}>)" not in assembly("native_supervisor"):
-        raise RuntimeError("unverified UART lifecycle publisher")
-    for name in sorted(check_platform_stack.SUPERVISOR):
-        platform.charge(name, symbol(name)[0], lifecycle, supervisor, paths)
-    storage -= constant(source, r"constexpr uint32_t kStorageTaskStackReserveBytes = (\d+);")
+    task = "coffee_uart_supervisor_task"
+    platform.charge(task, symbol(task)[0], 0, supervisor, paths)
+
     table = _select_symbol(symbols, "storage driver", lambda n: n.endswith("::storage_driver"))
     _verify_callbacks(objdump, elf, table, [symbol("storage_dispatch")[0], 0])
     if application[symbol("coffee_storage_task")[0]][1] != table[0]:
@@ -299,10 +287,7 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     check("Display shot observation and graph", prefix + max(
         path(panel, "display_refresh_model", leaf)
         for leaf in ("coffee_display_shot_observation", "coffee_display_update")), budget_display)
-    limits = {name: supervisor - lifecycle for name in check_platform_stack.SUPERVISOR_TABLE
-              if name not in check_platform_stack.SUPERVISOR}
-    limits["each_gatt_callback"] = manager - gatt
-    return limits
+    return {"each_gatt_callback": manager - gatt}
 
 
 def _boot_stack_bytes(assembly, app, frame, task, create):

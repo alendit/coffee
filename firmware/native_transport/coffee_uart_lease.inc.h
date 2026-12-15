@@ -1,3 +1,6 @@
+#ifdef ESP_PLATFORM
+__attribute__((noinline, noclone))
+#endif
 static int idf_create_worker(void *context, unsigned direction) {
     (void)context;
     if (direction >= COFFEE_TRANSPORT_PORTS ||

@@ -303,7 +303,6 @@ void coffee_reservation_release(coffee_reservation_t *reservation,
 int coffee_lifecycle_start(coffee_lifecycle_t *lifecycle,
                            const coffee_lifecycle_ops_t *ops, void *context,
                            const void *port_configs[COFFEE_TRANSPORT_PORTS]);
-#endif
 int coffee_lifecycle_start_with_snapshot(
     coffee_lifecycle_t *lifecycle, const coffee_lifecycle_ops_t *ops,
     void *context, const void *port_configs[COFFEE_TRANSPORT_PORTS],
@@ -314,6 +313,7 @@ int coffee_lifecycle_stop(coffee_lifecycle_t *lifecycle,
                           uint32_t tx_drain_timeout_ms);
 void coffee_lifecycle_fault(coffee_lifecycle_t *lifecycle,
                             coffee_error_t error);
+#endif
 
 #ifdef __cplusplus
 }

@@ -62,13 +62,13 @@ MAX_INTERNAL_BYTES = 880
 # In addition to the internal cap, check these workers a second time
 # from their entry point with every native import expanded.
 TASK_STACK = {"coffee_brew_task": 4096, "coffee_telemetry_task": 4096,
-              "coffee_uart_worker_task": 5120}
+              "coffee_uart_worker_task": 5120, "coffee_uart_supervisor_task": 4096}
 UART_TX = {"coffee_uart_" + name for name in (
     "lock_target_port", "unlock_target_port", "write_fifo_some",
     "abort_tx_on_fault", "pause_one_tick", "finish_target_write",
 )}
 DIRECT_IMPORTS = {
-    *UART_TX, "coffee_uart_worker_io",
+    *UART_TX, "coffee_uart_worker_io", "coffee_uart_supervisor_io",
     "telemetry_service", "recorder_emit_event", "recorder_make_start",
     "coffee_ble_output_stop_snapshot",
     "coffee_brew_calculate",
@@ -120,8 +120,6 @@ DIRECT_IMPORTS = {
 # ends at the external callback, whose separate budget includes all reentry.
 CALLBACKS = {"coffee::transport::" + name for name in (
     "notify", "check",
-    "lifecycle::reserve", "lifecycle::install", "lifecycle::port_op",
-    "lifecycle::timed", "lifecycle::publish",
 )}
 CALLBACKS.add("coffee::display::worker::invoke")
 CALLBACKS.add("coffee::storage::invoke")
@@ -259,8 +257,7 @@ ROOTS = OTA_COMMON | {
     "coffee_capture_from_control", "coffee_capture_record_jsonl", "coffee_capture_ring_pop", "coffee_capture_ring_push",
     "coffee_forward_serialized_chunk", "coffee_uart_worker_task",
     "coffee_generated_admission_dequeued", "coffee_generated_admission_reserve",
-    "coffee_generated_admission_submission_complete", "coffee_lifecycle_fault",
-    "coffee_lifecycle_start_with_snapshot", "coffee_lifecycle_stop",
+    "coffee_generated_admission_submission_complete", "coffee_uart_supervisor_task",
     "coffee_machine_event_ring_push", "coffee_machine_event_ring_read",
     "coffee_owner_claim_mask", "coffee_reservation_preclaim", "coffee_reservation_release",
     "coffee_reservation_transfer_to_lifecycle", "coffee_validate_egress_bytes",

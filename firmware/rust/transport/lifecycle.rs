@@ -1,9 +1,6 @@
 //! The supervisor is the sole writer. Workers receive snapshots. Partial
 //! installs must be torn down and failed joins retain ownership for retry.
 use super::{Check, Context, Notify, check, notify};
-use core::ffi::c_void;
-#[cfg(not(target_arch = "xtensa"))]
-use core::mem::MaybeUninit;
 
 const STOPPED: u32 = 0;
 const STARTING: u32 = 1;
@@ -34,54 +31,44 @@ pub struct Lifecycle {
     error: i32,
 }
 
-type Config = *const c_void;
-callback!(reserve, Reserve, () -> i32);
-callback!(install, Install, (port: u32, config: Config) -> i32);
-callback!(port_op, PortOp, (port: u32) -> i32);
-callback!(timed, Timed, (port: u32, timeout: u32) -> i32);
-callback!(publish, Publish, (view: *const Lifecycle) -> ());
+const WORKER_MS: u32 = 2500;
+const DRAIN_MS: u32 = 500;
+const TX_IO: i32 = 7;
+const INVALID_WRITE: i32 = 10;
+include!(concat!(env!("OUT_DIR"), "/pair_commands.rs"));
 
-#[repr(C)]
-pub struct Operations {
-    reserve: Option<Reserve>,
-    install: Option<Install>,
-    create: Option<PortOp>,
-    stop: Option<Notify>,
-    join: Option<Timed>,
-    drain: Option<Timed>,
-    delete: Option<PortOp>,
-    release: Option<Notify>,
-}
+#[cfg(not(target_arch = "xtensa"))]
+mod host;
+mod supervisor;
 
-struct Driver {
-    ctx: Context,
-    reserve: Reserve,
-    install: Install,
-    create: PortOp,
-    stop: Notify,
-    join: Timed,
-    drain: Timed,
-    delete: PortOp,
-    release: Notify,
-}
-
-impl Operations {
-    fn driver(&self, ctx: Context) -> Option<Driver> {
-        Some(Driver {
-            ctx,
-            reserve: self.reserve?,
-            install: self.install?,
-            create: self.create?,
-            stop: self.stop?,
-            join: self.join?,
-            drain: self.drain?,
-            delete: self.delete?,
-            release: self.release?,
-        })
-    }
+trait Driver {
+    fn command(&self, operation: u8, port: u32, timeout_ms: u32) -> i32;
 }
 
 impl Lifecycle {
+    fn new() -> Self {
+        Self {
+            drained: true,
+            ..Self::default()
+        }
+    }
+
+    fn starting_view(&self) -> Self {
+        let mut view = *self;
+        if self.admissible() {
+            view.state = STARTING;
+        }
+        view
+    }
+
+    fn stop(&mut self, driver: &impl Driver, worker_ms: u32, drain_ms: u32) -> i32 {
+        if !self.held() {
+            return OK;
+        }
+        self.state = STOPPING;
+        self.cleanup(driver, worker_ms, drain_ms, OK)
+    }
+
     fn held(&self) -> bool {
         self.reserved || self.installed != 0 || self.workers != 0
     }
@@ -96,15 +83,15 @@ impl Lifecycle {
         error
     }
 
-    fn cleanup(&mut self, d: &Driver, worker_ms: u32, drain_ms: u32, original: i32) -> i32 {
+    fn cleanup(&mut self, d: &impl Driver, worker_ms: u32, drain_ms: u32, original: i32) -> i32 {
         if self.workers != 0 {
-            notify(d.stop, d.ctx);
+            d.command(STOP_WORKERS, 0, 0);
             for port in 0..2 {
                 let bit = 1 << port;
                 if self.workers & bit == 0 {
                     continue;
                 }
-                if timed(d.join, d.ctx, port, worker_ms) != OK {
+                if d.command(JOIN_WORKER, port, worker_ms) != OK {
                     return self.fault(WORKER_STOP);
                 }
                 self.workers &= !bit;
@@ -115,20 +102,20 @@ impl Lifecycle {
             if self.installed & bit == 0 {
                 continue;
             }
-            if timed(d.drain, d.ctx, port, drain_ms) != OK {
+            if d.command(DRAIN_PORT, port, drain_ms) != OK {
                 self.drained = false;
                 self.wire_unknown = true;
                 if self.error == OK {
                     self.error = TX_DRAIN;
                 }
             }
-            if port_op(d.delete, d.ctx, port) != OK {
+            if d.command(DELETE_PORT, port, 0) != OK {
                 return self.fault(DRIVER_DELETE);
             }
             self.installed &= !bit;
         }
         if self.reserved {
-            notify(d.release, d.ctx);
+            d.command(RELEASE, 0, 0);
             self.reserved = false;
         }
         self.state = if self.fault_latched { FAULT } else { STOPPED };
@@ -141,7 +128,7 @@ impl Lifecycle {
         }
     }
 
-    fn start(&mut self, d: &Driver, configs: &[Config; 2]) -> i32 {
+    fn start(&mut self, d: &impl Driver) -> i32 {
         if !self.admissible() {
             return BUSY;
         }
@@ -150,108 +137,32 @@ impl Lifecycle {
             drained: true,
             ..Self::default()
         };
-        if reserve(d.reserve, d.ctx) != OK {
+        if d.command(RESERVE, 0, 0) != OK {
             self.state = STOPPED;
             self.error = BUSY;
             return BUSY;
         }
         self.reserved = true;
-        for (port, &cfg) in configs.iter().enumerate() {
-            let result = install(d.install, d.ctx, port as u32, cfg);
+        for port in 0..2 {
+            let result = d.command(INSTALL_PORT, port, 0);
             if matches!(result, OK | INSTALL_PARTIAL) {
                 self.installed |= 1 << port;
             }
             if result != OK {
                 self.error = INSTALL;
-                return self.cleanup(d, 2500, 500, INSTALL);
+                return self.cleanup(d, WORKER_MS, DRAIN_MS, INSTALL);
             }
         }
         for port in 0..2 {
-            if port_op(d.create, d.ctx, port) != OK {
+            if d.command(CREATE_WORKER, port, 0) != OK {
                 self.error = WORKER_CREATE;
-                return self.cleanup(d, 2500, 500, WORKER_CREATE);
+                return self.cleanup(d, WORKER_MS, DRAIN_MS, WORKER_CREATE);
             }
             self.workers |= 1 << port;
         }
         self.state = RUNNING;
         OK
     }
-}
-
-#[cfg(not(target_arch = "xtensa"))]
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_lifecycle_init(state: Option<&mut MaybeUninit<Lifecycle>>) {
-    if let Some(state) = state {
-        state.write(Lifecycle {
-            drained: true,
-            ..Lifecycle::default()
-        });
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_lifecycle_fault(state: Option<&mut Lifecycle>, error: i32) {
-    if let Some(s) = state {
-        s.fault(error);
-    }
-}
-
-#[inline(never)]
-#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
-pub extern "C" fn coffee_lifecycle_start(
-    state: Option<&mut Lifecycle>,
-    ops: Option<&Operations>,
-    ctx: Context,
-    configs: Option<&[Config; 2]>,
-) -> i32 {
-    match (state, ops.and_then(|o| o.driver(ctx)), configs) {
-        (Some(state), Some(driver), Some(configs)) => state.start(&driver, configs),
-        _ => BUSY,
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_lifecycle_start_with_snapshot(
-    state: Option<&mut Lifecycle>,
-    ops: Option<&Operations>,
-    ctx: Context,
-    configs: Option<&[Config; 2]>,
-    send: Option<Publish>,
-    receiver: Context,
-) -> i32 {
-    let Some(state) = state else {
-        return BUSY;
-    };
-    if let Some(send) = send {
-        let mut view = *state;
-        if state.admissible() {
-            view.state = STARTING;
-        }
-        publish(send, receiver, &view);
-    }
-    let result = coffee_lifecycle_start(Some(state), ops, ctx, configs);
-    if let Some(send) = send {
-        publish(send, receiver, state);
-    }
-    result
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_lifecycle_stop(
-    state: Option<&mut Lifecycle>,
-    ops: Option<&Operations>,
-    ctx: Context,
-    worker_ms: u32,
-    drain_ms: u32,
-) -> i32 {
-    let (Some(s), Some(d)) = (state, ops.and_then(|o| o.driver(ctx))) else {
-        return BUSY;
-    };
-    if !s.held() {
-        return OK;
-    }
-    s.state = STOPPING;
-    s.cleanup(&d, worker_ms, drain_ms, OK)
 }
 
 #[repr(C)]

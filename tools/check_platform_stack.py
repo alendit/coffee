@@ -16,11 +16,8 @@ else:
 
 
 BOOT = ("idf_claim_reservation", "idf_release_reservation")
-SUPERVISOR_TABLE = ("idf_reserve", "idf_install", "idf_create_worker", "idf_request_stop",
-                    "idf_join_worker", "idf_drain_tx", "idf_delete_driver", "idf_release")
-SUPERVISOR = {*SUPERVISOR_TABLE, "publish_lifecycle_view"}
 APPLICATION_TASKS = {
-    "coffee_uart_worker_task": (5120, 20),
+    "coffee_uart_worker_task": (5120, 20), "coffee_uart_supervisor_task": (4096, 20),
     "coffee_brew_task": (4096, 19), "coffee_telemetry_task": (4096, 5),
     "coffee_storage_task": (8192, 1), "touch_task": (3072, 2),
     "coffee_display_task": (4096, 2), "coffee_pump_task": (3072, 2),
@@ -29,7 +26,7 @@ PRESSURE_IO = {
     "(anonymous namespace)::pump_pressure_start_conversion(void*)": "i2c_master_transmit",
     "(anonymous namespace)::pump_pressure_read_conversion(void*, unsigned char*)": "i2c_master_receive",
 }
-DRIVERS = {*BOOT, *SUPERVISOR, *xt.TASK_STACK, *PRESSURE_IO}
+DRIVERS = {*BOOT, *xt.TASK_STACK, *PRESSURE_IO}
 
 
 def verify(rust):
@@ -105,14 +102,13 @@ def verify(rust):
 
     if reachable(r["address"] for r in roots.values()) != graph.keys():
         raise ValueError("unreachable platform function")
-    install = reachable([roots["idf_install"]["address"]])
-    if RING_CONSTRUCTOR not in {graph[pc]["name"] for pc in install}:
-        raise ValueError("unverified UART ring buffer setup")
-    release = reachable([roots["idf_delete_driver"]["address"]])
-    ring_methods = {name for offset, methods in RING_METHODS.items()
-                    if offset != 28 for name in methods}
-    if missing := ring_methods - {graph[pc]["name"] for pc in release}:
-        raise ValueError(f"unverified ring buffer handlers: {sorted(missing)}")
+    supervisor = reachable([roots["coffee_uart_supervisor_task"]["address"]])
+    required = {RING_CONSTRUCTOR, "coffee_uart_supervisor_io", "uart_driver_install",
+                "uart_driver_delete", "xTaskCreatePinnedToCoreWithCaps"}
+    required.update(name for offset, methods in RING_METHODS.items()
+                    if offset != 28 for name in methods)
+    if missing := required - {graph[pc]["name"] for pc in supervisor}:
+        raise ValueError(f"unverified UART supervisor operations: {sorted(missing)}")
     worker = reachable([roots["coffee_uart_worker_task"]["address"]])
     destinations = {target for pc in worker for target in graph[pc]["callees"]}
     required = {*xt.UART_TX, "uart_read_bytes", "coffee_uart_worker_io",

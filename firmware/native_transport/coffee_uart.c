@@ -87,10 +87,7 @@ extern bool coffee_data_plane_job(uint32_t job_id, coffee_data_job_t *job);
 #define COFFEE_RX_TIMEOUT_SYMBOLS 1
 #define COFFEE_WORKER_STACK_BYTES 5120
 #define COFFEE_SUPERVISOR_STACK_BYTES 4096
-#define COFFEE_WORKER_TIMEOUT_MS 2500
-#define COFFEE_TX_DRAIN_TIMEOUT_MS 500
 #define COFFEE_OWNER_API_TIMEOUT_MS 8000
-#define COFFEE_OWNER_RETRY_DELAY_MS 100
 #define COFFEE_COMMAND_QUEUE_DEPTH 8
 #define COFFEE_WORKER_QUEUE_SET_DEPTH \
     (COFFEE_UART_EVENT_QUEUE + COFFEE_COMMAND_QUEUE_DEPTH)
@@ -155,7 +152,6 @@ typedef struct {
 } coffee_command_receipt_t;
 
 typedef struct {
-    coffee_lifecycle_t lifecycle;
     coffee_lifecycle_t published_lifecycle;
     coffee_reservation_t reservation;
     coffee_uart_config_t ports[COFFEE_TRANSPORT_PORTS];
@@ -218,10 +214,6 @@ typedef struct {
 } coffee_uart_state_t;
 
 static coffee_uart_state_t coffee_uart = {
-    .lifecycle = {
-        .state = COFFEE_STATE_STOPPED,
-        .tx_drain_complete = true,
-    },
     .published_lifecycle = {
         .state = COFFEE_STATE_STOPPED,
         .tx_drain_complete = true,
@@ -308,18 +300,10 @@ static void binding_return_to_vm(void) {
 
 #include "coffee_uart_lifecycle.inc.h"
 
-static const coffee_lifecycle_ops_t coffee_idf_ops = {
-    .reserve_both = idf_reserve,
-    .install_port = idf_install,
-    .create_worker = idf_create_worker,
-    .request_stop = idf_request_stop,
-    .join_worker = idf_join_worker,
-    .drain_tx = idf_drain_tx,
-    .delete_driver = idf_delete_driver,
-    .release_both = idf_release,
-};
-
+#pragma GCC push_options
+#pragma GCC optimize ("no-jump-tables")
 #include "coffee_uart_supervisor.inc.h"
+#pragma GCC pop_options
 
 static bool flow_debug_capture_enabled;
 static bool flow_debug_capture_settings_loaded;
