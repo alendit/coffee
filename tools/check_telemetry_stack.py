@@ -486,7 +486,7 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
     require("pump_decision", "learner_reset")
     require("pump_decision", "learner_promote")
     require("pump_decision", "flow_target_drive")
-    require("flow_observe", "settings_valid")
+    require("pump_decision", "settings_valid")
     require("pump_decision", "flow_observer")
     require("pump_decision", "pressure_forecast")
     require("pump_decision", "pressure_shadow")
@@ -509,6 +509,7 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
         require(profile_caller, "profile_" + name)
     if selected["profile_target"]:
         require("profile_target", "profile_value")
+    require("profile_target" if selected["profile_target"] else profile_caller, "flow_predict")
     require("flow_observe", "expf")
     for name in ("powf", "expf", "logf", "hypotf"):
         require(name, "__ieee754_" + name)
@@ -540,7 +541,7 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
     # symbols with no linked unwind data, as on the legacy flow path.
     profile_value = frames["profile_value"]
     curve = frames["curve"] + max(frames["fmaxf"], frames["fminf"])
-    profile_target = frames["profile_target"] + max(profile_value, curve)
+    profile_target = frames["profile_target"] + max(profile_value, curve, prediction)
     learning_owner = owner + frames["flow_observer"]
     # All history scans, delayed observations and QR operations (including
     # their libm descendants) are in the linked Rust graph.
