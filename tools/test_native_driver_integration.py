@@ -2170,7 +2170,7 @@ int main(void) {
                 c_compiler, "-std=c99", "-Wall", "-Wextra", "-Werror",
                 "-I", str(ROOT / "firmware/native_transport"),
                 str(harness_path),
-                str(ROOT / "firmware/native_transport/control_core.c"),
+                str(ROOT / "firmware/native_transport/control_core.c"), rust_library(),
                 "-o", str(executable)], cwd=ROOT, text=True,
                 capture_output=True, timeout=120)
             self.assertEqual(built.returncode, 0,

@@ -3,6 +3,7 @@
 #include "bookoo_scale.h"
 #include "brew_output_stop_decision.h"
 #include "brew_pid.h"
+#include "control_core.h"
 #include "pressure_sensor.h"
 #include "transport_core.h"
 
@@ -18,6 +19,10 @@ REFERENCE(coffee_brew_output_stop_calculate);
 REFERENCE(coffee_pressure_decode_conversion);
 REFERENCE(coffee_scale_decode_frame);
 REFERENCE(coffee_scale_parse_advertisement);
+REFERENCE(coffee_control_decode_plan);
+REFERENCE(coffee_control_decode_service_request);
+REFERENCE(coffee_control_request_ledger_reset);
+REFERENCE(coffee_control_request_begin);
 REFERENCE(coffee_capture_record_jsonl);
 
 static uint32_t seed = 596425;
@@ -163,7 +168,76 @@ static void capture(void) {
     puts("PASS 100,000 JSONL records with 500,000 capacity and canary checks");
 }
 
+/* Exercise versioned wire inputs through the two independent decoders.
+ * Corrupt every bit and try every truncation, including the complete input. */
+static void check_packet(const uint8_t *packet, size_t length, bool service) {
+    uint8_t copy[128];
+    assert(length <= sizeof copy);
+    for (size_t i = 0; i <= 9 * length; ++i) {
+        memcpy(copy, packet, length);
+        size_t n = i <= length ? i : length;
+        if (i > length) {
+            size_t bit = i - length - 1;
+            copy[bit / 8] ^= (uint8_t)(1U << (bit % 8));
+        }
+        bool accepted;
+        if (service) {
+            coffee_control_service_request_t a, b;
+            accepted = upstream_coffee_control_decode_service_request(copy, n, &a);
+            assert(accepted == coffee_control_decode_service_request(copy, n, &b));
+            assert(!accepted || !memcmp(&a, &b, sizeof a));
+        } else {
+            coffee_control_plan_t a, b;
+            accepted = upstream_coffee_control_decode_plan(copy, n, &a);
+            assert(accepted == coffee_control_decode_plan(copy, n, &b));
+            assert(!accepted || !memcmp(&a, &b, sizeof a));
+        }
+        if (i == length) assert(accepted);
+    }
+}
+
+static void control(void) {
+    const uint8_t plan[] = {
+        'C','C','P','1', 1,
+        5,0x80,0,3,4,0x7f,0x88,0x13,0,0, 0,127,127,127,0, 2,
+        1,0,0,0, 1,1, 0,0,8,0,0, 0,0,8,0,0, 0,0,8,0,0, 0,0,0,0,0,
+        2,0,0,0, 2,0, 0,0,0,0,0, 0,0,0,0,0, 0x80,1,2,3,6, 0
+    };
+    const uint8_t claim[] = {
+        'C','S','G','1', 1, 42,0,0,0, 100,0,0,0, 1,
+        5,0x80,0,3,4,0x7f,0x88,0x13,0,0, 0,127,127,127,0, 0,0,8,0,0, 0
+    };
+    const uint8_t program[] = {
+        'C','S','G','1', 2, 42,0,0,0, 0, 2,0,0,0, 4,1,
+        5,0x80,0,3,4,0x7f,0x88,0x13,0,0, 0,127,127,127,0,
+        2,0,0,0, 0,0,8,0,0, 2,0,0,0, 4,0,0,0, 4,'s','h','o','t'
+    };
+    check_packet(plan, sizeof plan, false);
+    check_packet(claim, sizeof claim, true);
+    check_packet(program, sizeof program, true);
+
+    coffee_control_request_ledger_t left, right;
+    assert(upstream_coffee_control_request_ledger_reset(&left, "session"));
+    assert(coffee_control_request_ledger_reset(&right, "session"));
+    for (uint32_t i = 1; i <= 100000; ++i) {
+        const char *session = i % 23 == 0 ? "stale" : "session";
+        uint32_t id = i % 3 == 0 ? i : i - (next_word() % 80) % i;
+        uint8_t fingerprint[32] = {(uint8_t)id, i % 11 == 0};
+        coffee_control_request_receipt_t *a, *b;
+        int result = upstream_coffee_control_request_begin(&left, session, 2, id, fingerprint, &a);
+        assert(result == coffee_control_request_begin(&right, session, 2, id, fingerprint, &b));
+        assert((a == NULL) == (b == NULL));
+        if (a) {
+            assert(a - left.receipts == b - right.receipts);
+            a->bytes_enqueued = b->bytes_enqueued = (uint16_t)i;
+        }
+        assert(!memcmp(&left, &right, sizeof left));
+    }
+    puts("PASS control packet bit flips, truncations and 100,000 request ledger transitions");
+}
+
 int main(void) {
+    control();
     brew();
     pressure();
     scale();

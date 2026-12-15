@@ -9,7 +9,13 @@ from tools.rust_host import rust_library
 ROOT = Path(__file__).resolve().parents[1]
 UPSTREAM = "b4539a251239d9a407f93e873c6323e12424cd68"
 SOURCES = ("brew_pid.c", "brew_output_stop_decision.cpp", "pressure_sensor.c",
-           "bookoo_scale.c", "transport_core.c")
+           "bookoo_scale.c", "transport_core.c", "control_core.c")
+
+
+def upstream(name):
+    return subprocess.check_output(
+        ["git", "show", f"{UPSTREAM}:firmware/native_transport/{name}"],
+        cwd=ROOT, text=True)
 
 
 def run():
@@ -19,9 +25,8 @@ def run():
         flags = ["-O2", "-ffp-contract=off", "-I", ROOT / "firmware/native_transport"]
         objects = []
         for source in SOURCES:
-            original = subprocess.check_output(
-                ["git", "show", f"{UPSTREAM}:firmware/native_transport/{source}"],
-                cwd=ROOT, text=True)
+            original = re.sub(r'^#include "(control_core_\w+\.inc\.h)"$',
+                              lambda m: upstream(m[1]), upstream(source), flags=re.MULTILINE)
             # Compile both implementations against the same ABI. Give only
             # the upstream objects a private prefix, including internal calls.
             names = sorted(set(re.findall(r"\b(coffee_\w+)\s*\(", original)))

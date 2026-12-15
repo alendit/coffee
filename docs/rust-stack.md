@@ -72,6 +72,7 @@ by branch within the same frame.
 | --- | --- | --- | ---: |
 | memset | 0x400011e8 | 0x400570c8 | 16 B |
 | memcpy | 0x400011f4 | 0x40056f44 | 16 B |
+| memcmp | 0x4000120c | 0x40056eb0 | 32 B |
 | __divsf3 | 0x40002274 | 0x40056124 | 16 B |
 | __udivdi3 | 0x40002544 | 0x400568fc | 32 B |
 

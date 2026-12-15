@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from tools.rust_host import rust_library
 
 from tools.stage_sqlite import stage
 from tools.native_source import extract_function, read_native_source
@@ -5894,7 +5895,7 @@ int main() {
                 str(NATIVE / "shot_json.cpp"),
                 str(NATIVE / "brew_pump_decision.cpp"),
                 str(NATIVE / "coffee_sqlite_vfs.cpp"), str(sqlite_object),
-                str(temperature_object), str(control_core_object), str(timer_object),
+                str(temperature_object), str(control_core_object), str(timer_object), rust_library(),
                 "-o", str(executable),
             ]
             built = subprocess.run(command, cwd=ROOT, text=True,

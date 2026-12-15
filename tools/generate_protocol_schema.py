@@ -462,10 +462,24 @@ def _render_native(frames, signals):
     return "\n".join(out)
 
 
+def _render_rust(frames):
+    lines = ["// Generated from protocol_schema.json. Run tools/generate_protocol_schema.py --write.",
+             "use super::Descriptor;", "", "#[rustfmt::skip]",
+             "pub const FRAMES: &[(Descriptor, &[u8])] = &["]
+    for name, _, length, header, start, end, offset, mask, hold, editable, valid, *_ in frames:
+        lines.extend([f"    // {name}", "    (Descriptor {",
+                      f"        length: {length}, header: {header},",
+                      f"        checksum_start: {start}, checksum_end: {end},",
+                      f"        checksum_offset: {offset}, checksum_mask: {mask}, hold_us: {hold},",
+                      f"        editable_mask: super::padded({list(editable)}),",
+                      f"    }}, &{list(valid)}),"])
+    return "\n".join([*lines, "];", ""])
+
+
 def render_outputs(schema):
     frames, signals = normalize_schema(schema)
     return {"python": _render_python(frames, signals),
-            "native": _render_native(frames, signals)}
+            "native": _render_native(frames, signals), "rust": _render_rust(frames)}
 
 
 def _write_or_check(outputs, paths, check):
@@ -490,11 +504,12 @@ def main(argv=None):
     parser.add_argument("--schema", type=Path, default=DEFAULT_SCHEMA)
     parser.add_argument("--python-output", type=Path, default=DEFAULT_PYTHON)
     parser.add_argument("--native-output", type=Path, default=DEFAULT_NATIVE)
+    parser.add_argument("--rust-output", type=Path, default=ROOT / "firmware/rust/control/protocol.rs")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true",
-                      help="fail if either checked-in view is stale")
+                      help="fail if a checked-in view is stale")
     mode.add_argument("--write", action="store_true",
-                      help="update both generated views")
+                      help="update all generated views")
     args = parser.parse_args(argv)
     try:
         schema = json.loads(args.schema.read_text(encoding="utf-8"))
@@ -503,7 +518,7 @@ def main(argv=None):
         print("cannot generate built-in protocol views: %s" % exc,
               file=sys.stderr)
         return 2
-    paths = {"python": args.python_output, "native": args.native_output}
+    paths = {"python": args.python_output, "native": args.native_output, "rust": args.rust_output}
     if not _write_or_check(outputs, paths, args.check):
         return 1
     if not args.check:

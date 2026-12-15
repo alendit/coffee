@@ -19,6 +19,7 @@ ROM_LEAVES = {
     # veneer      implementation  entry bytes
     0x400011E8: ("memset",   0x400570C8, 16),
     0x400011F4: ("memcpy",   0x40056F44, 16),
+    0x4000120C: ("memcmp", 0x40056EB0, 32),
     0x40002274: ("__divsf3", 0x40056124, 16),
     0x40002544: ("__udivdi3", 0x400568FC, 32),
 }
@@ -32,6 +33,10 @@ UART_CALLBACKS = {"coffee::transport::" + name for name in (
     "lifecycle::timed", "lifecycle::publish",
 )}
 ROOTS = {
+    "coffee_control_validate_plan", "coffee_control_validate_descriptor",
+    "coffee_control_validate_frame", "coffee_control_decode_service_request",
+    "coffee_control_decode_plan", "coffee_control_request_begin",
+    "coffee_control_request_find", "coffee_control_request_ledger_reset",
     "coffee_capture_record_jsonl", "coffee_capture_ring_pop", "coffee_capture_ring_push",
     "coffee_forward_chunk", "coffee_forward_serialized_chunk",
     "coffee_generated_admission_dequeued", "coffee_generated_admission_reserve",

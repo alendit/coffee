@@ -1607,13 +1607,7 @@ static int mbedtls_sha256_finish(mbedtls_sha256_context *ctx,
 }
 static void mbedtls_sha256_free(mbedtls_sha256_context *) {}
 
-static bool identity_valid(const char *value, size_t capacity) {
-    return value != nullptr && value[0] != '\0' && std::strlen(value) < capacity;
-}
-static bool identity_equal(const char *left, const char *right) {
-    return left != nullptr && right != nullptr && std::strcmp(left, right) == 0;
-}
-#include "control_core_request_ledger.inc.h"
+
 
 ''' + enum + r'''
 struct {
@@ -1699,7 +1693,7 @@ int main() {
             caller.write_text(witness, encoding="utf-8")
             built = subprocess.run([
                 compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
-                "-I", str(CORE_DIR), str(caller), "-o", str(binary)],
+                "-I", str(CORE_DIR), str(caller), rust_library(), "-o", str(binary)],
                 text=True, capture_output=True, check=False)
             self.assertEqual(built.returncode, 0, built.stderr)
             completed = subprocess.run([str(binary)], text=True,
@@ -6960,7 +6954,7 @@ int main() {
                 "-o", str(core_object)], text=True, capture_output=True)
             self.assertEqual(built.returncode, 0, built.stderr)
             built = subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra",
-                "-Werror", "-Wno-missing-field-initializers", "-I", str(CORE_DIR), str(path), str(core_object),
+                "-Werror", "-Wno-missing-field-initializers", "-I", str(CORE_DIR), str(path), str(core_object), rust_library(),
                 "-o", str(binary)], text=True, capture_output=True)
             self.assertEqual(built.returncode, 0, built.stderr)
             completed = subprocess.run([str(binary)], text=True, capture_output=True)
@@ -8890,7 +8884,7 @@ int main() {
             control_command = [compiler, "-std=c99", "-Wall", "-Wextra", "-Werror",
                                "-I", str(CORE_DIR),
                                str(ROOT / "tools/native_transport/test_control_core.c"),
-                               str(CORE_DIR / "control_core.c"), "-o", str(control_binary)]
+                               str(CORE_DIR / "control_core.c"), rust_library(), "-o", str(control_binary)]
             control_built = subprocess.run(control_command, text=True,
                                            capture_output=True, check=False)
             self.assertEqual(control_built.returncode, 0, control_built.stderr)

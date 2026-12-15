@@ -43,7 +43,8 @@ host comparisons against the original controller, run
 including `b4539a251239d9a407f93e873c6323e12424cd68`. This compiles the original
 implementation from that commit in a temporary directory, links it with the
 Rust code, and compares PID state, stop predictions, ADC conversions, scale
-frames, advertisements and capture JSONL. It does not change the checkout
+frames, advertisements, capture JSONL, control packets and request receipts.
+It does not change the checkout
 or use the board. The [stack proof](rust-stack.md) uses the linked firmware
 and is separate from these host comparisons.
 

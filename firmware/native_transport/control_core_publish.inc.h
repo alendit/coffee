@@ -79,7 +79,7 @@ coffee_control_result_t coffee_control_publish(
     const coffee_control_plan_t *plan, uint32_t expected_generation,
     uint64_t now_us, uint32_t *generation_out) {
     if (core == NULL || plan == NULL || session_id == NULL ||
-        !plan_validate(plan)) {
+        !coffee_control_validate_plan(plan)) {
         return COFFEE_CONTROL_ERR_INVALID;
     }
     if (!identity_equal(session_id, core->session.session_id)) {

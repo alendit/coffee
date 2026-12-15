@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from tools.rust_host import rust_library
 from tools.native_source import read_native_source
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,7 +37,7 @@ def build_witness(directory, source):
         shutil.which("cc"), "-std=c11", "-Wall", "-Wextra", "-Werror",
         "-I", str(NATIVE), "-I", str(directory),
         str(ROOT / "tools/native_transport/test_brew_renewal.c"),
-        str(NATIVE / "control_core.c"), "-o", str(binary),
+        str(NATIVE / "control_core.c"), rust_library(), "-o", str(binary),
     ], check=True, capture_output=True, text=True)
     return binary
 

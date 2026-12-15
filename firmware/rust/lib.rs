@@ -8,6 +8,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 mod brew;
+mod control;
 
 #[cfg(not(test))]
 #[panic_handler]

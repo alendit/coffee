@@ -422,6 +422,10 @@ typedef struct {
     coffee_control_observation_t records[COFFEE_CONTROL_POLL_MAX];
 } coffee_control_poll_t;
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 void coffee_control_core_init(coffee_control_core_t *core);
 coffee_control_result_t coffee_control_open(
     coffee_control_core_t *core, const char *session_id,
@@ -507,6 +511,7 @@ bool coffee_control_validate_descriptor(
 bool coffee_control_validate_frame(
     const coffee_control_descriptor_t *descriptor,
     const uint8_t *frame, size_t length);
+bool coffee_control_validate_plan(const coffee_control_plan_t *plan);
 bool coffee_control_decode_plan(const uint8_t *bytes, size_t length,
                                 coffee_control_plan_t *plan);
 bool coffee_control_decode_service_request(
@@ -551,5 +556,9 @@ coffee_control_request_result_t coffee_control_request_begin(
 coffee_control_request_receipt_t *coffee_control_request_find(
     coffee_control_request_ledger_t *ledger, const char *session_id,
     uint32_t request_id);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif
