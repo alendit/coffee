@@ -8,6 +8,7 @@ the exact linked firmware ELF and matching Xtensa toolchain after the source and
 build stamp are committed.
 """
 import argparse
+import json
 import re
 import sys
 from pathlib import Path
@@ -113,7 +114,7 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve):
     def symbol(name):
         if name not in functions:
             functions[name] = _select_symbol(symbols, name, lambda n: (
-                n == name or n.startswith(name + "$")
+                n == name or n.startswith(name + "$constprop$") or n.startswith(name + "$isra$")
                 or n.startswith("(anonymous namespace)::" + name + "(")
                 or (name == "encode_record" and n.startswith("_ZN12_GLOBAL__N_113encode_recordE"))))
         return functions[name]
@@ -126,11 +127,16 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve):
     def frame(name):
         return _compiled_frame(frame_sets, symbol(name), name)
 
+    verified = set()
+
     def path(*names):
         for caller, callee in zip(names, names[1:]):
+            if (caller, callee) in verified:
+                continue
             _require_direct_or_adjacent_literal_call(
                 _direct_edges(objdump, elf, symbol(caller)), assembly(caller),
                 symbol(caller), symbol(callee))
+            verified.add((caller, callee))
         return sum(frame(name) for name in names[:-1]) + rust[names[-1]]
 
     def check(label, depth, available):
@@ -141,9 +147,32 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve):
     forward = "coffee_forward_serialized_chunk"
     control = "forward_control_frame"
     target = "forward_target_chunk"
+    selected = "process_selected_worker_member"
+    service = ("service_control_direction", "service_control_direction$part$0")
+    event = "forward_control_service_event"
+    read = "forward_read_chunk"
+    # A queue wakeup may flush a pending partial frame. Charge every
+    # intervening service frame, including the compiler-split function.
+    prefixes = [("native_worker", *service), ("native_worker", selected, *service),
+                ("native_worker", "worker_finish")]
+    service_tx = max(path(*prefix, *suffix) for prefix in prefixes
+                     for suffix in ((event, control, forward), (read, target, forward)))
     tx = max(path("native_worker", control, forward),
-             path("native_worker", "forward_read_chunk", target, forward),
-             path("native_worker", "process_selected_worker_member", target, forward))
+             path("native_worker", read, target, forward),
+             path("native_worker", selected, target, forward), service_tx)
+    authorize = "coffee_control_authorize_event"
+    steam = "coffee_control_steam_water_mode_update"
+    complete = ("complete_control_event", "coffee_control_complete_event")
+    check("UART control feed and injection", max(
+        path("native_worker", *suffix) for suffix in (
+            ("coffee_control_feed_byte",), (authorize,), (steam,),
+            ("steam_water_prepare_event", steam), complete,
+            ("coffee_control_take_injection",), ("coffee_control_finish_injection",))), worker)
+    check("UART control service and completion", max(
+        path(*prefix, *suffix) for prefix in prefixes for suffix in (
+            ("coffee_control_service_direction",), (event, authorize), (event, *complete))), worker)
+    check("UART control initialization",
+          path("native_supervisor", "coffee_control_core_init"), supervisor)
     check("UART forwarding before callbacks", tx, worker)
     # Use the deepest Rust path for every callback, including those which
     # actually run one frame higher. The rest of each C subtree must fit.
@@ -153,6 +182,9 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve):
         if not all(f"({address:x} <{callback}>)" in assembly(fn) for fn in (control, target)):
             raise RuntimeError(f"missing UART callback {callback}")
         check("UART through " + callback, tx + frame(callback), worker)
+    check("UART TX reauthorization", tx + max(
+        path("lock_target_port", authorize),
+        path("lock_target_port", "steam_water_prepare_event", steam)), worker)
     capture = max(path("finish_target_write", record, "coffee_capture_ring_push")
                   for record in ("record_capture", "record_control_capture"))
     check("UART forwarding through capture push", tx + capture, worker)
@@ -164,6 +196,7 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve):
     print(f"Required external bound for each supervisor callback: <= {supervisor - lifecycle} B")
     check("Storage capture JSONL", path("storage_task", "storage_task_loop",
           "storage_task_capture_batch", "encode_record", "coffee_capture_record_jsonl"), storage)
+    return {"each_transmit_callback": worker - tx, "each_supervisor_callback": supervisor - lifecycle}
 
 
 def _pressure_stack(objdump, elf, symbols, frame_sets, source, rust, reserve):
@@ -196,6 +229,7 @@ def _pressure_stack(objdump, elf, symbols, frame_sets, source, rust, reserve):
         raise RuntimeError("pressure calculation exceeds the pump task stack")
     print(f"Pump pressure path before external I/O: {internal} B of {budget} B")
     caller = _disassemble(objdump, elf, wrapper)
+    limits = {}
     for operation, driver in (("start", "i2c_master_transmit"), ("read", "i2c_master_receive")):
         callback = symbol(f"pump_pressure_{operation}_conversion")
         if f"({callback[0]:x} <{callback[2]}>)" not in caller:
@@ -208,6 +242,8 @@ def _pressure_stack(objdump, elf, symbols, frame_sets, source, rust, reserve):
         if remaining < frame(callee):
             raise RuntimeError(f"insufficient stack to enter {driver}")
         print(f"Required external bound for {driver} and all descendants: <= {remaining} B")
+        limits[driver] = remaining
+    return limits
 
 
 def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
@@ -1400,7 +1436,7 @@ def _check_gap_elf(elf, toolchain_dir, fixed_reserve, irq_admission):
     return int(failed)
 
 
-def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission):
+def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission, evidence_path=None):
     nm = toolchain_dir / "xtensa-esp32s3-elf-nm"
     objdump = toolchain_dir / "xtensa-esp32s3-elf-objdump"
     readelf = toolchain_dir / "xtensa-esp32s3-elf-readelf"
@@ -1502,11 +1538,13 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission):
     main_frames = _main_phase_frames(
         objdump, elf, symbols, frame_sets, selected["telemetry_task"])
     depths.update(_main_phase_depths(main_frames))
-    rust = check_rust_stack.check(objdump, elf, symbols, frame_sets)
-    _transport_stack(objdump, elf, symbols, frame_sets, data_plane_source, rust,
-                     fixed_reserve + irq_admission)
-    _pressure_stack(objdump, elf, symbols, frame_sets, read_data_plane_source("pump"),
-                    rust, fixed_reserve + irq_admission)
+    evidence = {"port_reserve_bytes": fixed_reserve, "irq_reserve_bytes": irq_admission}
+    rust = check_rust_stack.check(objdump, elf, symbols, frame_sets, evidence)
+    limits = _transport_stack(objdump, elf, symbols, frame_sets, data_plane_source, rust,
+                              fixed_reserve + irq_admission)
+    limits.update(_pressure_stack(objdump, elf, symbols, frame_sets,
+                                  read_data_plane_source("pump"), rust, fixed_reserve + irq_admission))
+    evidence["required_external_subtree_limits_bytes"] = limits
     brew_frames, brew_depths, brew_budget = _brew_owner_stack(
         objdump, elf, symbols, frame_sets, rust, fixed_reserve, irq_admission)
     source_failures = _source_failures(
@@ -1581,6 +1619,8 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission):
         for failure in failures:
             print("FAIL: %s" % failure)
         return 1
+    if evidence_path is not None:
+        evidence_path.write_text(json.dumps(evidence, sort_keys=True))
     print("PASS: selected telemetry, display and brew owner paths fit with both reserves")
     return 0
 
@@ -1592,6 +1632,8 @@ def main(argv=None):
                         help="directory containing xtensa-esp32s3-elf-nm/objdump/readelf")
     parser.add_argument("--stale-shot", action="store_true",
                         help="check the stale-shot pressure flush path")
+    parser.add_argument("--rust-evidence", type=Path,
+                        help="record linked Rust graph and external budget assumptions")
     parser.add_argument("--fixed-reserve-bytes", type=int,
                         default=FIXED_PORT_RESERVE_BYTES,
                         help="conservative port reserve (default: 336 B for pinned ESP32-S3 port)")
@@ -1604,9 +1646,13 @@ def main(argv=None):
     if args.irq_admission_bytes < MINIMUM_IRQ_ADMISSION_BYTES:
         parser.error("IRQ admission must be at least %d B" % MINIMUM_IRQ_ADMISSION_BYTES)
     try:
-        check = _check_gap_elf if args.stale_shot else _check_elf
-        return check(args.elf, args.toolchain_dir,
-                     args.fixed_reserve_bytes, args.irq_admission_bytes)
+        if args.stale_shot:
+            if args.rust_evidence:
+                parser.error("--rust-evidence requires the full telemetry gate")
+            return _check_gap_elf(args.elf, args.toolchain_dir,
+                                  args.fixed_reserve_bytes, args.irq_admission_bytes)
+        return _check_elf(args.elf, args.toolchain_dir, args.fixed_reserve_bytes,
+                          args.irq_admission_bytes, args.rust_evidence)
     except (OSError, RuntimeError, ValueError) as exc:
         print("ERROR: %s" % exc, file=sys.stderr)
         return 2

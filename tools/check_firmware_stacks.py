@@ -104,21 +104,25 @@ def check(elf, toolchain, output):
         subprocess.run([str(toolchain / "xtensa-esp32s3-elf-objcopy"),
                         "--remove-section=.xt.prop", str(elf), str(analysis)], check=True)
         protected = verify_analysis_copy(elf, analysis)
+        evidence = Path(directory) / "rust.json"
         for gate in ("check_telemetry_stack", "check_storage_startup_stack"):
             log = output / (gate + ".log")
+            options = ["--rust-evidence", str(evidence)] if gate == "check_telemetry_stack" else []
             with log.open("w") as stream:
                 completed = subprocess.run(
                     [sys.executable, str(ROOT / "tools" / (gate + ".py")),
-                     str(analysis), "--toolchain-dir", str(toolchain)],
+                     str(analysis), "--toolchain-dir", str(toolchain), *options],
                     stdout=stream, stderr=subprocess.STDOUT)
             if completed.returncode:
                 raise RuntimeError("%s failed; see %s" % (gate, log))
         brew_frame = check_brew_cycle_frame(analysis, toolchain)
+        rust = json.loads(evidence.read_text())
         (output / "check_brew_cycle_frame.log").write_text(
             "PASS: brew cycle frame %d B; budget 1024 B\n" % brew_frame)
         if hashlib.sha256(elf.read_bytes()).hexdigest() != original_hash:
             raise ValueError("original firmware ELF changed during stack checks")
     receipt.write_text(json.dumps({"result": "PASS", "elf_sha256": original_hash,
+                                   "rust": rust,
                                    "protected_sections": protected}, indent=2) + "\n")
     print("PASS: telemetry/storage stack gates and brew cycle frame; evidence: %s" % output)
 

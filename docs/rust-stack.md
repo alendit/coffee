@@ -11,7 +11,10 @@ Run the [firmware build](firmware-build.md). The build fails if the set of
 linked Coffee Rust exports differs from the checked set. The normal
 `artifact/stack-checks/check_telemetry_stack.log` records each function's
 frame, peak and callees, and the task path arithmetic. `result.json` binds
-the checks to the SHA-256 of the original main ELF. To repeat with the
+the checks to the SHA-256 of the original main ELF. The `rust` object records
+the graph by instruction address, frame and internal peak sizes, ROM leaves,
+the archive hash when supplied, and the required external subtree limits.
+These limits are assumptions for the listed paths. To repeat with the
 original build workspace and its source checkout, set `work` to the absolute
 workspace path and run the following in Bash.
 
@@ -38,8 +41,10 @@ the compiler, ROM, linked objects or flags requires repeating the check.
    decoding and a fixed stack pointer until a windowed return.
 2. Starting immediately after `entry`, follow both sides of each conditional
    branch, including back edges. A branch into the prologue would repeat the
-   allocation and is rejected. Register facts at a join survive only when all
-   incoming paths agree. A `call8` or `callx8` invalidates the outgoing register
+   allocation and is rejected. For a register loaded with literal addresses
+   on all incoming paths, take the union of possible destinations. If even
+   one path has an unknown value the destination is unknown. Other facts
+   survive only when all paths agree. A `call8` or `callx8` invalidates the outgoing register
    window. Unknown instructions, unresolved call targets and escaping jumps
    fail the check. The checker tracks word spills in the private part of a
    frame. It excludes the 16-byte register save area and slots at or beyond
@@ -72,6 +77,7 @@ by branch within the same frame.
 | --- | --- | --- | ---: |
 | memset | 0x400011e8 | 0x400570c8 | 16 B |
 | memcpy | 0x400011f4 | 0x40056f44 | 16 B |
+| memmove | 0x40001200 | 0x4005703c | 32 B |
 | memcmp | 0x4000120c | 0x40056eb0 | 32 B |
 | __divsf3 | 0x40002274 | 0x40056124 | 16 B |
 | __udivdi3 | 0x40002544 | 0x400568fc | 32 B |
@@ -79,7 +85,7 @@ by branch within the same frame.
 
 ## Scope of the evidence
 
-In build `20261215110156` the PID step used 96 bytes plus a 16-byte
+In main image `20261215113804` the PID step used 96 bytes plus a 16-byte
 division helper. Including the 48-byte task and 320-byte cycle gives
 480 bytes against 3,552 available. The output-stop prediction uses
 592 bytes through the cycle and 608 through command processing. Those
@@ -94,22 +100,25 @@ These are **requirements on ESP-IDF**, not measured bounds on its drivers.
 The callbacks must not reenter acquisition. The checker verifies the driver
 entry frames fit and reports the remaining proof obligations explicitly.
 
-In main image `20261215111414` the gate covers 42 linked Rust entry points
-and 68 functions including the two iterator helpers pulled in from core.
-The largest internal peak is 368 bytes, in the JSONL encoder. Thus 368
+The gate covers 81 linked Rust entry points and 136 functions including
+the iterator helpers pulled in from core. The largest internal peak is
+880 bytes in the cleaning handoff. Thus 880
 available bytes at the Rust boundary suffice for the Rust frames and
 listed ROM helpers, conditional on the assumptions above. This number
 excludes the stack used by external callbacks and the task reserves.
 
 | Checked path | Upper bound | Available after reserves |
 | --- | ---: | ---: |
-| UART worker, deepest of immediate control, raw read and selected command forwarding, before callbacks | 2,576 B | 4,576 B |
-| Same paths through finish, capture and ring push | 3,376 B | 4,576 B |
+| UART worker, control byte processing and injection | 1,888 B | 4,576 B |
+| UART worker, control service and completion | 2,400 B | 4,576 B |
+| UART worker, forwarding including queued service and final flush before callbacks | 3,136 B | 4,576 B |
+| Same paths through transmit reauthorization | 3,632 B | 4,576 B |
+| Same paths through finish, capture and ring push | 3,936 B | 4,576 B |
 | UART supervisor, startup and cleanup before callbacks | 320 B | 3,552 B |
 | Storage task through batch capture and JSONL encoding | 1,200 B | 7,648 B |
 
 For those paths a complete synchronous transmit callback, including any
-nested calls back into Rust, must fit in 2,000 bytes. A supervisor callback
+nested calls back into Rust, must fit in 1,440 bytes. A supervisor callback
 must fit in 3,232 bytes. The capture row covers one such nested path.
 Other driver calls, telemetry branches, and alternative callers require
 their own bounds. The table deliberately charges each transmit callback

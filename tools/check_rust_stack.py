@@ -19,6 +19,7 @@ ROM_LEAVES = {
     # veneer      implementation  entry bytes
     0x400011E8: ("memset",   0x400570C8, 16),
     0x400011F4: ("memcpy",   0x40056F44, 16),
+    0x40001200: ("memmove",  0x4005703C, 32),
     0x4000120C: ("memcmp", 0x40056EB0, 32),
     0x40002274: ("__divsf3", 0x40056124, 16),
     0x40002544: ("__udivdi3", 0x400568FC, 32),
@@ -159,7 +160,16 @@ def calls(disassembly, start, size, frame, name):
             raise ValueError(f"branch outside body or into ENTRY at {pc:#x}")
         if pc in states:
             previous = states[pc]
-            facts = {k: v for k, v in previous.items() if facts.get(k) == v}
+            # A single callx8 can implement several branches. Keep the
+            # union of known addresses only if every path provided one.
+            merged = {}
+            for k in previous.keys() & facts.keys():
+                old, new = previous[k], facts[k]
+                if old == new:
+                    merged[k] = old
+                elif isinstance(old, frozenset) and isinstance(new, frozenset):
+                    merged[k] = old | new
+            facts = merged
             if facts == previous:
                 return
         states[pc] = facts.copy()
@@ -177,9 +187,9 @@ def calls(disassembly, start, size, frame, name):
             if op == "j":
                 continue
         elif op in ("call8", "callx8"):
-            target = int(dest.split()[0], 16) if op == "call8" else facts.get(dest)
-            if isinstance(target, int):
-                callees.add(target)
+            target = frozenset([int(dest.split()[0], 16)]) if op == "call8" else facts.get(dest)
+            if isinstance(target, frozenset):
+                callees.update(target)
             elif name == PRESSURE and target in ("read", "start"):
                 callbacks.add(target)
             elif name in UART_CALLBACKS and target == "uart":
@@ -197,7 +207,7 @@ def calls(disassembly, start, size, frame, name):
             if op == "l32r":
                 literal = re.search(r"\(([0-9a-f]+)(?: |\))", args[1])
                 if literal:
-                    facts[dest] = int(literal[1], 16)
+                    facts[dest] = frozenset([int(literal[1], 16)])
             elif op == "mov.n" and source is not None:
                 facts[dest] = source
             elif op in ("l32i", "l32i.n"):
@@ -240,7 +250,7 @@ def peaks(graph, frames, leaves):
     return depths
 
 
-def check(objdump, elf, symbols, frame_sets):
+def check(objdump, elf, symbols, frame_sets, evidence=None):
     directory = os.environ.get("ESP_ROM_ELF_DIR")
     if not directory:
         raise ValueError("source the pinned ESP-IDF environment for ESP_ROM_ELF_DIR")
@@ -298,4 +308,18 @@ def check(objdump, elf, symbols, frame_sets):
         if name in ROOTS:
             results[name] = depths[address]
     print(f"Verified {len(results)} Rust entry points, {len(graph)} linked functions")
+    if evidence is not None:
+        evidence.update({
+            "rom_sha256": ROM_SHA256,
+            "archive_sha256": hashlib.sha256(Path(archive).read_bytes()).hexdigest()
+            if archive else None,
+            "entry_peaks_bytes": results,
+            "max_internal_bytes": max(results.values()),
+            "rom_leaf_bytes": {hex(a): item[2] for a, item in ROM_LEAVES.items()},
+            "functions": {hex(a): {
+                "name": name, "frame_bytes": frames[a], "peak_bytes": depths[a],
+                "callees": [hex(t) for t in sorted(graph[a])],
+                "excludes_external_callback": name in UART_CALLBACKS or name == PRESSURE,
+            } for a, (_, name) in sorted(functions.items())},
+        })
     return results

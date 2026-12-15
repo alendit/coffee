@@ -99,6 +99,48 @@ class FirmwareStackTests(unittest.TestCase):
                     edges = calls(assembly, address, size, 32, name)
                     peaks({address: edges}, {address: 32}, {})
 
+    def test_shared_call_must_account_for_every_incoming_target(self):
+        # Xtensa Rust shares one callx8 among the service request handlers.
+        # An unknown alternative must fail even if another branch is known.
+        from tools.check_rust_stack import calls
+        from tools.check_storage_startup_stack import _parse_symbols
+        prefix = str(self.objcopy).removesuffix("objcopy")
+        for alternate in ("l32r a8, .Lsecond", "mov.n a8, a3"):
+            source = f"""
+                .text
+                .literal .Lfirst, 0x400011f4
+                .literal .Lsecond, 0x400011e8
+                .global main
+                .type main, @function
+                .align 4
+                main:
+                    entry a1, 32
+                    _beqz a2, .Lelse
+                    l32r a8, .Lfirst
+                    j .Lcall
+                .Lelse:
+                    {alternate}
+                .Lcall:
+                    callx8 a8
+                    retw.n
+                .size main, . - main
+            """
+            subprocess.run([prefix+"gcc", "-nostdlib", "-Wl,-e,main", "-x",
+                            "assembler", "-", "-o", self.original], check=True,
+                           input=source, text=True)
+            symbols = _parse_symbols(subprocess.check_output(
+                [prefix+"nm", "-S", self.original], text=True))
+            address, size, name = next(s for s in symbols if s[2] == "main")
+            assembly = subprocess.check_output(
+                [prefix+"objdump", "-d", "--start-address=%#x" % address,
+                 self.original], text=True)
+            if alternate.startswith("l32r"):
+                self.assertEqual(calls(assembly, address, size, 32, name),
+                                 {0x400011f4, 0x400011e8})
+            else:
+                with self.assertRaisesRegex(ValueError, "unresolved call"):
+                    calls(assembly, address, size, 32, name)
+
     def test_static_depth_uses_the_deepest_nested_path(self):
         from tools.check_rust_stack import peaks
         # At runtime these siblings return to the same frame between calls.
