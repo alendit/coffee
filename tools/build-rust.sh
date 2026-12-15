@@ -38,6 +38,8 @@ if ! "$RUSTC" -vV | grep -Fx "commit-hash: $revision" >/dev/null; then
     echo "Expected esp-rs/rust-build v$version under $prefix" >&2
     exit 2
 fi
+# Keep branch destinations explicit for the linked stack analysis.
+export RUSTFLAGS="-C jump-tables=no"
 target=xtensa-esp32s3-none-elf
 "$prefix/bin/cargo" build --manifest-path "$project/Cargo.toml" --locked --release \
     -Z build-std=core --target "$target" --target-dir "$workspace/rust"
