@@ -246,7 +246,7 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
                  "gatt_discover_descriptors", "gatt_write_cccd")
     if f"({symbol('gatt_ops')[0]:x} <gatt_ops>)" not in assembly(task):
         raise RuntimeError("BLE manager does not reference the checked GATT table")
-    _verify_gatt_callbacks(objdump, elf, symbol("gatt_ops"), [symbol(fn) for fn in callbacks])
+    _verify_callbacks(objdump, elf, symbol("gatt_ops"), [0] + [symbol(fn)[0] for fn in callbacks])
     check("BLE discovery through adapter entry", gatt + max(map(frame, callbacks)), manager)
     print(f"Required external bound for each complete GATT callback: <= {manager - gatt} B")
     check("BLE parsing and live sample", max(path(task, "coffee_scale_" + operation)
@@ -302,8 +302,9 @@ def _boot_stack_bytes(assembly, app, frame, task, create):
     return sizes[0]
 
 
-def _verify_gatt_callbacks(objdump, elf, table, callbacks):
-    # GATT uses a constant table of six little-endian 32-bit pointers.
+def _verify_callbacks(objdump, elf, table, expected):
+    # Check the ordered little-endian words of the linked adapter, including
+    # every callback assumed by a selected path. None skips unselected slots.
     address, size, _ = table
     dump = _run([str(objdump), "-s", "--start-address=%#x" % address,
                  "--stop-address=%#x" % (address + size), str(elf)])
@@ -313,13 +314,14 @@ def _verify_gatt_callbacks(objdump, elf, table, callbacks):
         if not columns or not re.fullmatch(r"[a-f0-9]{8}", columns[0]):
             continue
         if int(columns[0], 16) != address + 4 * len(words):
-            raise RuntimeError("discontinuous GATT operations table")
+            raise RuntimeError(f"discontinuous operations table {table[2]}")
         for value in columns[1:5]:
             if not re.fullmatch(r"[a-f0-9]{8}", value):
                 break
             words.append(int.from_bytes(bytes.fromhex(value), "little"))
-    if size != 24 or words != [0, *(callback[0] for callback in callbacks)]:
-        raise RuntimeError("unexpected BLE dispatch table")
+    if (size != 4 * len(expected) or len(words) != len(expected) or
+            any(a is not None and a != b for a, b in zip(expected, words))):
+        raise RuntimeError(f"unexpected {table[2]} dispatch table {words} vs {expected}")
 
 
 def _pressure_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, paths):
@@ -347,6 +349,8 @@ def _pressure_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, pa
 
     # The Rust FreeRTOS entry holds the port and acquisition state across
     # the entire worker callback. Charge even its non-overlapping branches.
+    table = _select_symbol(symbols, "pump driver", lambda n: n.endswith("::s_port_driver"))
+    _verify_callbacks(objdump, elf, table, [task[0]] + [None] * 9)
     prefix = rust["coffee_pump_task"] + frame(task)
     require(task, wrapper)
     require(wrapper, sample)
@@ -401,7 +405,10 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
     pump_decision = select("compiled brew pump calculation",
         lambda name: name.startswith("coffee_brew_pump_decision_calculate("))
     selected = {
-        "task_main": select("brew task_main", lambda name: name == "task_main"),
+        "task_main": select("brew task", lambda name: name == "coffee_brew_task"),
+        "transaction": select("brew transaction", lambda name: name == "coffee_brew_decide"),
+        "calculate": select("pump calculation adapter", lambda n: n.startswith("brew_calculate(")),
+        "observe": select("observation adapter", lambda n: n.startswith("brew_observe_locked(")),
         "cycle": select("brew cycle", lambda name: name == "cycle"),
         "pump_wrapper": select("brew pump decision wrapper",
             lambda name: name == "coffee_data_plane_brew_pump_decision_step"),
@@ -534,8 +541,16 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
             compiled_edges[caller], _disassemble(objdump, elf, selected[caller]),
             selected[caller], selected[callee])
 
-    require("task_main", "cycle")
-    require("task_main", "service_command")
+    driver = select("brew task driver", lambda n: n == "s_brew_driver")
+    _verify_callbacks(objdump, elf, driver, [
+        select(name, lambda n: n == name)[0] for name in (
+            "brew_take", "brew_begin", "brew_ready", "service_command", "cycle",
+            "brew_finish", "brew_wait")])
+    ops = select("brew operations", lambda n: n == "coffee_data_plane_brew_pump_decision_step::ops")
+    _verify_callbacks(objdump, elf, ops, [
+        select(name, lambda n: n.startswith(name + "("))[0] for name in (
+            "brew_enter", "brew_leave", "brew_prepare_locked", "brew_calculate",
+            "brew_observe_locked", "brew_publish_locked")])
     require("service_command", "stop_calculate")
     require("cycle", "cleaning")
     require("cleaning", "control_cleaning")
@@ -551,8 +566,9 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
     require("cycle", "reset_demand")
     require("reset_demand", "pid_reset")
     require("cycle", "pump_wrapper")
-    require("pump_wrapper", "pump_decision")
-    require("pump_wrapper", "observation_match")
+    require("pump_wrapper", "transaction")
+    require("calculate", "pump_decision")
+    require("observe", "observation_match")
     stop_caller = "stop_step" if selected["stop_step"] else "cycle"
     require("cycle", "stop_step")
     require(stop_caller, "stop_calculate")
@@ -608,12 +624,16 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
     frames = {name: (0 if symbol is None else
                     _compiled_frame(frame_sets, symbol, name))
               for name, symbol in selected.items()}
+    # Charge the entire linked Rust prefix, including the dispatch thunk.
+    # After the transaction returns only the task prefix remains live.
+    frames["task_main"] = rust["coffee_brew_task"]
+    frames["transaction"] = rust["coffee_brew_decide"]
     task_bytes = _configured_brew_task_stack_bytes()
     budget = task_bytes - fixed_reserve - irq_admission
     if budget <= 0:
         raise RuntimeError("brew task reserves consume the configured stack")
     owner = sum(frames[name] for name in
-                ("task_main", "cycle", "pump_wrapper", "pump_decision"))
+                ("task_main", "cycle", "pump_wrapper", "transaction", "calculate", "pump_decision"))
     phase = sum(frames[name] for name in
                 ("task_main", "cycle", "pump_wrapper", "phase_update"))
     notify = sum(frames[name] for name in
@@ -641,7 +661,7 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
         frames["queue_send"], frames["queue_take"])
     paths = {
         "flow_observation_check": frames["task_main"] + frames["cycle"] +
-            frames["pump_wrapper"] + frames["observation_match"],
+            frames["pump_wrapper"] + frames["transaction"] + frames["observe"] + frames["observation_match"],
         "flow_handoff_observation": owner + max(
             frames["flow_handoff"] + controller_peaks["handoff_observe"],
             frames["flow_observer"] + controller_peaks["controller_learning_prediction_allowed"],

@@ -4,6 +4,9 @@
 #include "data_plane.h"
 #include "pump_strength_state.hpp"
 #include "brew_profile.hpp"
+#include "brew_owner.h"
+
+static_assert(sizeof(coffee_brew_fence_t::shot_id) == COFFEE_SHOT_ID_BYTES, "brew shot identity size");
 
 struct BrewPumpDecisionResult {
     coffee_brew_pump_decision_status_t status = {};
@@ -58,11 +61,6 @@ struct PendingFlowFit {
 struct BrewPumpDecisionScratch {
     BrewPumpDecisionResult result = {};
     PendingFlowFit pending;
-    struct {
-        uint32_t generation, flow_revision, desired_generation;
-        uint8_t active_override, shot_active;
-        char shot_id[COFFEE_SHOT_ID_BYTES];
-    } command = {};
     coffee_shot_live_summary_t unrecorded_shot = {};
     coffee_brew_pump_measurements_t unrecorded_measurements = {};
     coffee_pump_strength_state_t candidate = {};
@@ -84,12 +82,10 @@ struct BrewPumpDecisionScratch {
     int8_t flow_debug_slot_index = -1;
     char flow_learning_shot_id[COFFEE_SHOT_ID_BYTES] = {};
 
-    void prepare(const coffee_pump_strength_state_t &pump, uint32_t generation,
+    void prepare(const coffee_pump_strength_state_t &pump,
                  const coffee_pump_flow_model_t &model, uint32_t model_revision,
                  const coffee_pump_flow_learning_state_t &prior);
-    void retain_completion();
-    bool command_current(const coffee_pump_strength_state_t &pump,
-                         uint32_t generation, uint32_t model_revision);
+    void retain_completion(const char *original_shot_id);
     bool apply_to(coffee_pump_strength_state_t &pump) const;
 };
 

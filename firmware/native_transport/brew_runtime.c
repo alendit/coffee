@@ -2,6 +2,7 @@
 #include "brew_runtime.h"
 
 #include "brew_command_slot.h"
+#include "brew_owner.h"
 #include "brew_safety.h"
 #include "data_plane.h"
 #include "machine_event_subscription.h"
@@ -218,7 +219,7 @@ typedef struct {
 #include "brew_runtime_steam_control.inc.h"
 #include "brew_runtime_preheat_control.inc.h"
 
-static void cycle(void) __attribute__((noinline));
+static void cycle(void *scratch) __attribute__((noinline));
 #include "brew_runtime_cycle.inc.h"
 
 #include "brew_runtime_api.inc.h"

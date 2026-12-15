@@ -1867,7 +1867,7 @@ int main() {
             extract(source, "void publish_shot_live_status(",
                     "\nconstexpr int kPumpStrengthTaskStackBytes"),
             extract(source,
-                    'extern "C" bool coffee_data_plane_brew_pump_decision_step(',
+                    'struct BrewDecisionContext {',
                     'extern "C" bool coffee_data_plane_brew_runtime_snapshot('),
             extract(source,
                     'extern "C" bool coffee_data_plane_brew_runtime_snapshot(',
@@ -2423,7 +2423,7 @@ static void publish_and_brew_step(TelemetryState *state) {
     assert(snapshot.machine_powered_at_us == s_machine_powered_at_us);
     snapshot.input.now_us = g_now_us;
     coffee_brew_pump_decision_status_t decision = {};
-    (void)coffee_data_plane_brew_pump_decision_step(&snapshot, &decision);
+    (void)coffee_data_plane_brew_pump_decision_step(s_brew_pump_decision, &snapshot, &decision);
     publish_shot_live_status(state);
 }
 
@@ -2492,7 +2492,7 @@ static bool stale_brew_owner_observation_fence_case() {
     s_test_bump_measurement_on_exit = true;
     coffee_brew_pump_decision_status_t decision = {};
     const bool stale_accepted =
-        coffee_data_plane_brew_pump_decision_step(&snapshot, &decision);
+        coffee_data_plane_brew_pump_decision_step(s_brew_pump_decision, &snapshot, &decision);
     s_test_bump_measurement_on_exit = false;
     s_test_brew_snapshot = nullptr;
     if (stale_accepted || s_pump_strength.shot_active ||
@@ -2508,7 +2508,7 @@ static bool stale_brew_owner_observation_fence_case() {
     s_test_stale_measurement_exit = s_test_critical_exits + 1U;
     s_test_edit_recipe_on_exit = true;
     const bool current_accepted =
-        coffee_data_plane_brew_pump_decision_step(&snapshot, &decision);
+        coffee_data_plane_brew_pump_decision_step(s_brew_pump_decision, &snapshot, &decision);
     if (!current_accepted || !s_pump_strength.shot_active ||
         s_pump_strength.idle_generation != previous_idle + 2U ||
         strcmp(s_pump_strength.selected_recipe_id, "next") != 0 ||
@@ -2520,7 +2520,7 @@ static bool stale_brew_owner_observation_fence_case() {
     s_test_stale_measurement_exit = s_test_critical_exits + 1U;
     s_test_publish_manual_stop_on_exit = true;
     const bool stale_drive_committed =
-        coffee_data_plane_brew_pump_decision_step(&snapshot, &decision);
+        coffee_data_plane_brew_pump_decision_step(s_brew_pump_decision, &snapshot, &decision);
     s_test_publish_manual_stop_on_exit = false;
     s_test_brew_snapshot = nullptr;
     if (stale_drive_committed ||
@@ -2533,7 +2533,7 @@ static bool stale_brew_owner_observation_fence_case() {
     snapshot.input = stopped.input;
     snapshot.pump_measurements = stopped.pump_measurements;
     publish_test_observation(snapshot);
-    if (!coffee_data_plane_brew_pump_decision_step(&snapshot, &decision) ||
+    if (!coffee_data_plane_brew_pump_decision_step(s_brew_pump_decision, &snapshot, &decision) ||
         s_pump_strength.desired_percent != drive_before_manual_stop) return false;
 
     // A stop suppresses flow, but a preinfusion update can still be outstanding.
@@ -2545,7 +2545,7 @@ static bool stale_brew_owner_observation_fence_case() {
     s_test_brew_snapshot = &snapshot;
     s_test_stale_measurement_exit = s_test_critical_exits + 1U;
     s_test_bump_measurement_on_exit = true;
-    const bool stale_phase = coffee_data_plane_brew_pump_decision_step(&snapshot, &decision);
+    const bool stale_phase = coffee_data_plane_brew_pump_decision_step(s_brew_pump_decision, &snapshot, &decision);
     s_test_bump_measurement_on_exit = false;
     s_test_brew_snapshot = nullptr;
     return !stale_phase && s_brew_pump_decision->result.preinfusion_changed &&
@@ -2623,7 +2623,7 @@ static bool pressure_limiting_preserves_observations_and_output_priority() {
 
     coffee_brew_pump_decision_status_t status = {};
     const bool accepted =
-        coffee_data_plane_brew_pump_decision_step(&snapshot, &status);
+        coffee_data_plane_brew_pump_decision_step(s_brew_pump_decision, &snapshot, &status);
     if (!(accepted && s_pump_strength.shot_active &&
         s_pump_strength.flow.pressure_limited &&
         s_pump_strength.flow.ramp_complete && status.flow_ramp_complete &&
@@ -2649,7 +2649,7 @@ static bool pressure_limiting_preserves_observations_and_output_priority() {
         s_brew_input = snapshot.input;
         s_status.shot_live = snapshot.shot_live;
         publish_test_observation(snapshot);
-        return coffee_data_plane_brew_pump_decision_step(&snapshot, &status);
+        return coffee_data_plane_brew_pump_decision_step(s_brew_pump_decision, &snapshot, &status);
     };
     // Establish sustained flow and all delay candidates before limiting again.
     for (unsigned i = 0; i < 60; ++i) assert(step(8300));
@@ -3122,7 +3122,7 @@ static bool live_summary_publication_case(bool flow_enabled_first,
         close_race == LearningCloseRace::MANUAL_OVERRIDE;
     coffee_brew_pump_decision_status_t completion_status = {};
     const bool first_completion_accepted =
-        coffee_data_plane_brew_pump_decision_step(
+        coffee_data_plane_brew_pump_decision_step(s_brew_pump_decision,
         &completion_snapshot, &completion_status);
     s_test_bump_measurement_on_exit = false;
     s_test_publish_machine_stop_on_exit = false;
@@ -3153,7 +3153,7 @@ static bool live_summary_publication_case(bool flow_enabled_first,
             !completion_snapshot.pump_measurements.machine_stop_observed)
             return false;
         completion_snapshot.input.now_us = g_now_us;
-        completion_accepted = coffee_data_plane_brew_pump_decision_step(
+        completion_accepted = coffee_data_plane_brew_pump_decision_step(s_brew_pump_decision,
             &completion_snapshot, &completion_status);
     } else if (auto_stop_wait_case) {
         if (first_completion_accepted ||
@@ -3168,7 +3168,7 @@ static bool live_summary_publication_case(bool flow_enabled_first,
                 completion_snapshot.pump_measurements.auto_stop_complete)
                 return false;
             completion_snapshot.input.now_us = g_now_us;
-            const bool wait_step = coffee_data_plane_brew_pump_decision_step(
+            const bool wait_step = coffee_data_plane_brew_pump_decision_step(s_brew_pump_decision,
                 &completion_snapshot, &completion_status);
             coffee_pump_flow_shot_fit_t waiting_fit = {};
             const bool found_while_waiting = coffee_data_plane_pump_flow_shot_fit(
@@ -3201,7 +3201,7 @@ static bool live_summary_publication_case(bool flow_enabled_first,
             if (!coffee_data_plane_brew_runtime_snapshot(&completion_snapshot))
                 return false;
             completion_snapshot.input.now_us = g_now_us;
-            const bool revision_wait = coffee_data_plane_brew_pump_decision_step(
+            const bool revision_wait = coffee_data_plane_brew_pump_decision_step(s_brew_pump_decision,
                 &completion_snapshot, &completion_status);
             coffee_pump_flow_shot_fit_t stale_fit = {};
             coffee_pump_strength_status_t revision_status = {};
@@ -3220,7 +3220,7 @@ static bool live_summary_publication_case(bool flow_enabled_first,
         completion_snapshot.pump_measurements.auto_stop_complete = 1U;
         s_brew_pump_measurements = completion_snapshot.pump_measurements;
         publish_test_observation(completion_snapshot);
-        completion_accepted = coffee_data_plane_brew_pump_decision_step(
+        completion_accepted = coffee_data_plane_brew_pump_decision_step(s_brew_pump_decision,
             &completion_snapshot, &completion_status);
     } else {
         if (close_race != LearningCloseRace::MANUAL_OVERRIDE ||
@@ -3243,7 +3243,7 @@ static bool live_summary_publication_case(bool flow_enabled_first,
             !s_pump_strength.shot_active ||
             !s_pump_strength.active_override) return false;
         completion_snapshot.input.now_us = g_now_us;
-        completion_accepted = coffee_data_plane_brew_pump_decision_step(
+        completion_accepted = coffee_data_plane_brew_pump_decision_step(s_brew_pump_decision,
             &completion_snapshot, &completion_status);
     }
     coffee_pump_flow_shot_fit_t completed_fit = {};
@@ -5787,7 +5787,7 @@ int main() {
         coffee_brew_runtime_snapshot_t decision_snapshot = {};
         decision_snapshot.input.now_us = g_now_us;
         coffee_brew_pump_decision_status_t decision_status = {};
-        (void)coffee_data_plane_brew_pump_decision_step(
+        (void)coffee_data_plane_brew_pump_decision_step(s_brew_pump_decision,
             &decision_snapshot, &decision_status);
         assert(terminal_debug_observations == 17);
     }

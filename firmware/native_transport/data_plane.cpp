@@ -584,7 +584,7 @@ constexpr uint8_t kStorageWorkDidOperation = 2U;
 
 #include "data_plane_telemetry_worker.inc.hpp"
 
-BrewPumpDecisionScratch *s_brew_pump_decision = nullptr;
+BrewPumpDecisionScratch *s_brew_startup_scratch = nullptr;
 #include "data_plane_startup.inc.hpp"
 
 #include "data_plane_display_owner.inc.hpp"
@@ -598,6 +598,14 @@ extern "C" void coffee_board_begin(void) {
     M5.begin(config);
     M5.Power.setExtOutput(config.output_power);
     M5.Display.setRotation(1);
+}
+
+// Single startup handoff, before the first brew cycle. There is no shared
+// scratch pointer to recover from a later command or interpreter restart.
+extern "C" void *coffee_data_plane_take_brew_scratch(void) {
+    auto *scratch = s_brew_startup_scratch;
+    s_brew_startup_scratch = nullptr;
+    return scratch;
 }
 
 extern "C" bool coffee_data_plane_start(void) {
@@ -791,7 +799,7 @@ extern "C" bool coffee_data_plane_start(void) {
                     tskIDLE_PRIORITY + 5, &s_telemetry_task) != pdPASS)
         return task_failed("telemetry task", before);
     startup.telemetry = nullptr;
-    s_brew_pump_decision = startup.brew;
+    s_brew_startup_scratch = startup.brew;
     startup.brew = nullptr;
     coffee_startup_diagnostics_checkpoint(
         "telemetry_task_created", "main", "ok", nullptr);
@@ -820,10 +828,10 @@ extern "C" bool coffee_data_plane_start(void) {
         "display_task_created", "main", "ok", nullptr);
     if (s_pump_strength_task == nullptr) {
         TaskHandle_t pump_task = nullptr;
-        static coffee_port_driver_t driver = pump_port_driver(pump_strength_task);
+        static coffee_port_driver_t s_port_driver = pump_port_driver(pump_strength_task);
         const BaseType_t pump_created = xTaskCreate(
             coffee_pump_task, "coffee_pump_strength",
-            kPumpStrengthTaskStackBytes, &driver, tskIDLE_PRIORITY + 2,
+            kPumpStrengthTaskStackBytes, &s_port_driver, tskIDLE_PRIORITY + 2,
             &pump_task);
         bool pump_work_pending = false;
         portENTER_CRITICAL(&s_lock);

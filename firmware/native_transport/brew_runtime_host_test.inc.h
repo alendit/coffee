@@ -80,7 +80,7 @@ void coffee_brew_runtime_host_test_init(void) {
 }
 
 void coffee_brew_runtime_host_test_task_once(void) {
-    task_main(NULL);
+    coffee_brew_task(&s_brew_driver);
 }
 
 void coffee_brew_runtime_host_test_reset_slot_checks(void) {

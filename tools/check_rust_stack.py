@@ -66,6 +66,9 @@ CALLBACKS = {"coffee::transport::" + name for name in (
 CALLBACKS.update("coffee::pump::port::" + name for name in (
     "worker", "create", "attach", "release", "read", "write", "probe",
 ))
+CALLBACKS.update("coffee::brew::owner::" + name for name in (
+    "take", "begin", "check", "action", "finish", "prepare", "calculate", "observe",
+))
 CALLBACKS.add("coffee::scale::lifecycle::start")
 CALLBACKS.update("coffee::scale::gatt::" + name for name in (
     "request", "characteristics", "descriptors", "subscribe",
@@ -80,6 +83,7 @@ DIAGNOSTICS = {
     "coffee_scale_gatt_command_probe_subscription_result",
 }
 ROOTS = {
+    "coffee_brew_task", "coffee_brew_decide",
     "coffee_machine_profile_decode",
     "coffee_preinfusion_begin", "coffee_preinfusion_fail", "coffee_preinfusion_init",
     "coffee_preinfusion_observe", "coffee_preinfusion_stop_request_failed",

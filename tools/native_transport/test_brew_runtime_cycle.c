@@ -222,9 +222,13 @@ bool coffee_ble_output_stop_snapshot(coffee_ble_output_stop_snapshot_t *snapshot
     return true;
 }
 
-bool coffee_data_plane_brew_pump_decision_step(
+static int s_pump_context;
+void *coffee_data_plane_take_brew_scratch(void) { return &s_pump_context; }
+
+bool coffee_data_plane_brew_pump_decision_step(void *scratch,
     const coffee_brew_runtime_snapshot_t *snapshot,
     coffee_brew_pump_decision_status_t *status) {
+    assert(scratch == &s_pump_context);
     if (snapshot->pump_recipe.profile_kind != COFFEE_RECIPE_STAGES ||
         (snapshot->shot_live.phase != COFFEE_SHOT_LIVE_MACHINE &&
          snapshot->native_request.execution_start_us == 0)) return false;

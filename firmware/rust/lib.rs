@@ -7,7 +7,6 @@
 #![cfg_attr(not(test), no_std)]
 #![deny(unsafe_op_in_unsafe_fn)]
 
-mod brew;
 mod control;
 
 #[cfg(not(test))]
@@ -34,6 +33,7 @@ macro_rules! callback {
     };
 }
 
+mod brew;
 mod pressure;
 mod pump;
 mod scale;

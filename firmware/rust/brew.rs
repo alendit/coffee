@@ -2,6 +2,7 @@
 use core::mem::MaybeUninit;
 
 mod input;
+mod owner;
 mod preinfusion;
 mod profile;
 mod steam;

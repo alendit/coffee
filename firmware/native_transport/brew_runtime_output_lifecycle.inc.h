@@ -430,8 +430,9 @@ static int execute_command(const coffee_brew_command_t *command) {
 }
 
 /* Management locals must not enlarge the recurring task/cycle frame either. */
-static void service_command(void) __attribute__((noinline));
-static void service_command(void) {
+static void service_command(void *scratch) __attribute__((noinline));
+static void service_command(void *scratch) {
+    (void)scratch;
     if (!BREW_SLOT_TAKE()) return;
     coffee_brew_command_t command = s_command;
     int result = execute_command(&command);

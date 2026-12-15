@@ -1,4 +1,4 @@
-static void cycle(void) {
+static void cycle(void *scratch) {
     if (!maintain_armed_session()) return;
     (void)retry_recorder_terminal();
     /* Single-task scratch; the reader clears and refreshes it on every read. */
@@ -61,7 +61,7 @@ static void cycle(void) {
     bool staged = temperature_snapshot.pump_recipe.profile_kind == COFFEE_RECIPE_STAGES;
     if (!changing_mode && staged && output_stop_step()) return;
     coffee_brew_pump_decision_status_t pump_decision = {0};
-    if (!changing_mode && coffee_data_plane_brew_pump_decision_step(
+    if (!changing_mode && coffee_data_plane_brew_pump_decision_step(scratch,
             &temperature_snapshot, &pump_decision)) {
         temperature_snapshot.pump_decision = pump_decision;
         temperature_snapshot.shot_live.preinfusion =

@@ -1,10 +1,23 @@
-static void task_iteration(void) {
-    uint64_t cycle_start_us = (uint64_t)esp_timer_get_time();
+_Static_assert(sizeof(TickType_t) == sizeof(uint32_t), "brew clock width");
+
+static void *brew_take(void *wake) {
+    *(TickType_t *)wake = xTaskGetTickCount();
+    return coffee_data_plane_take_brew_scratch();
+}
+
+static uint64_t brew_begin(void *scratch) {
+    (void)scratch;
     s_iteration_bridge_us = 0;
-    if (BREW_SLOT_READY()) service_command();
-    /* Management work must not consume a control deadline: even one skipped
-     * cycle can let the retained 500 ms claims expire between renewals. */
-    cycle();
+    return (uint64_t)esp_timer_get_time();
+}
+
+static bool brew_ready(void *scratch) {
+    (void)scratch;
+    return BREW_SLOT_READY();
+}
+
+static void brew_finish(void *scratch, uint64_t cycle_start_us) {
+    (void)scratch;
     uint64_t cycle_end_us = (uint64_t)esp_timer_get_time();
     uint64_t cycle_duration_us = cycle_end_us >= cycle_start_us ?
         cycle_end_us - cycle_start_us : 0;
@@ -18,17 +31,18 @@ static void task_iteration(void) {
     status_write_end();
 }
 
-static void task_main(void *argument) {
-    (void)argument;
-    TickType_t wake = xTaskGetTickCount();
-    for (;;) {
-        task_iteration();
-        vTaskDelayUntil(&wake, pdMS_TO_TICKS(BREW_TASK_PERIOD_MS));
+static bool brew_wait(void *wake) {
+    vTaskDelayUntil((TickType_t *)wake, pdMS_TO_TICKS(BREW_TASK_PERIOD_MS));
 #ifdef COFFEE_BREW_RUNTIME_HOST_TEST
-        return;
+    return false;
+#else
+    return true;
 #endif
-    }
 }
+
+static coffee_brew_task_driver_t s_brew_driver = {
+    brew_take, brew_begin, brew_ready, service_command, cycle, brew_finish, brew_wait,
+};
 
 bool coffee_brew_runtime_start(void) {
     if (s_started) return s_task != NULL;
@@ -78,8 +92,8 @@ bool coffee_brew_runtime_start(void) {
     coffee_text_copy(s_status.reason, sizeof(s_status.reason),
         "awaiting_configuration");
     s_status.phase = BREW_PHASE_STOCK;
-    BaseType_t created = xTaskCreatePinnedToCore(task_main, "coffee_brew",
-        BREW_TASK_STACK_BYTES, NULL, ESP_TASKD_EVENT_PRIO - 1, &s_task,
+    BaseType_t created = xTaskCreatePinnedToCore(coffee_brew_task, "coffee_brew",
+        BREW_TASK_STACK_BYTES, &s_brew_driver, ESP_TASKD_EVENT_PRIO - 1, &s_task,
         tskNO_AFFINITY);
     if (created != pdPASS) {
         s_task = NULL;

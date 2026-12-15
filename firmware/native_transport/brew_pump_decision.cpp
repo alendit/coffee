@@ -143,15 +143,8 @@ static void calculate_staged_shot(BrewPumpDecisionScratch *state,
 }
 
 void BrewPumpDecisionScratch::prepare(const coffee_pump_strength_state_t &pump,
-        uint32_t generation, const coffee_pump_flow_model_t &model,
+        const coffee_pump_flow_model_t &model,
         uint32_t model_revision, const coffee_pump_flow_learning_state_t &prior) {
-    command.generation = generation;
-    command.flow_revision = pump.flow_revision;
-    command.desired_generation = pump.desired_generation;
-    command.active_override = pump.active_override;
-    command.shot_active = pump.shot_active;
-    memcpy(command.shot_id, pump.shot_id, sizeof(command.shot_id));
-
     if (pending.active() && (pending.revision != pump.flow_revision ||
                              pending.model_revision != model_revision)) pending = {};
     if (pending.owns(pump)) {
@@ -173,7 +166,7 @@ void BrewPumpDecisionScratch::prepare(const coffee_pump_strength_state_t &pump,
     }
 }
 
-void BrewPumpDecisionScratch::retain_completion() {
+void BrewPumpDecisionScratch::retain_completion(const char *original_shot_id) {
     if (result.completed_shot_id[0]) {
         if (pending.revision != result.completed_revision ||
             pending.model_revision != flow_model_revision_seen ||
@@ -189,20 +182,9 @@ void BrewPumpDecisionScratch::retain_completion() {
     // A rejected close discarded the candidate's settings. Reapply the prior
     // only when a later calculation closes that same shot.
     if (result.shot_ended && !result.learning_promoted && pending.promoted &&
-        strcmp(pending.shot_id, command.shot_id) == 0)
+        strncmp(pending.shot_id, original_shot_id, COFFEE_SHOT_ID_BYTES) == 0)
         pending.promoted = coffee_pump_strength_flow_learning_promote(
             &candidate, pending.shot_id, pending.revision, pending.revision, &learning_prior);
-}
-
-bool BrewPumpDecisionScratch::command_current(const coffee_pump_strength_state_t &pump,
-        uint32_t generation, uint32_t model_revision) {
-    // An override received during calculation disqualifies even a retried fit.
-    if (pump.active_override && pending.owns(pump)) pending.disqualify();
-    return command.generation == generation && command.flow_revision == pump.flow_revision &&
-        flow_model_revision_seen == model_revision &&
-        command.desired_generation == pump.desired_generation &&
-        command.active_override == pump.active_override && command.shot_active == pump.shot_active &&
-        strcmp(command.shot_id, pump.shot_id) == 0;
 }
 
 // Worker acknowledgements and edits to the next recipe can arrive while
