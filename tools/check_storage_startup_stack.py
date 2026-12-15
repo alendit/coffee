@@ -20,9 +20,11 @@ import sys
 from pathlib import Path
 
 if __package__:
+    from . import check_rust_stack as rust_stack
     from .data_plane_source import read_data_plane_source, read_data_plane_units
     from .native_source import read_native_source, read_native_units
 else:
+    import check_rust_stack as rust_stack
     from data_plane_source import read_data_plane_source, read_data_plane_units
     from native_source import read_native_source, read_native_units
 
@@ -1384,6 +1386,16 @@ def _check_elf(elf, toolchain_dir):
     source_callers = _source_callers()
     caller_edges = {}
     for caller, callee in CALL_EDGES:
+        if caller in ("journal_select", "ota_record_valid"):
+            # The Rust ABI may schedule argument moves between loading a
+            # callee and CALLX8. Resolve the register on all incoming edges.
+            address, size, name = symbols[caller]
+            body = _run([str(objdump), "-d", "--start-address=%#x" % address,
+                         "--stop-address=%#x" % (address + size), str(elf)])
+            targets = rust_stack.calls(body, address, size, frame_sizes[caller], name)
+            if symbols[callee][0] not in targets:
+                raise RuntimeError(f"compiled Rust call missing: {caller} -> {callee}")
+            continue
         if caller not in caller_edges:
             caller_edges[caller] = _compiled_call_edges(
                 objdump, elf, symbols[caller])
@@ -1646,11 +1658,7 @@ def _check_elf(elf, toolchain_dir):
     # No Rust frame survives an I/O command. Charge the full internal cap
     # in addition to the out-of-line adapter and existing I/O allowance.
     if any(name == "coffee_ota_advance" for _, _, name in all_symbols):
-        if __package__:
-            from .check_rust_stack import MAX_INTERNAL_BYTES
-        else:
-            from check_rust_stack import MAX_INTERNAL_BYTES
-        confirm_main_frame += MAX_INTERNAL_BYTES
+        confirm_main_frame += rust_stack.MAX_INTERNAL_BYTES
         for helper in ("ota_run_plan", "fail"):
             confirm_main_frame += max((
                 _compiled_frame(frame_sets, sym, helper) for sym in all_symbols
@@ -1663,6 +1671,10 @@ def _check_elf(elf, toolchain_dir):
     journal_decode_depth = _journal_decode_depth(
         frame_sizes["journal_read"], frame_sizes["journal_select"],
         frame_sizes["ota_record_valid"], frame_sizes["ota_record_crc32"])
+    # Either the C reader calls validation or selection owns the entire
+    # decode. Charge nested Rust helpers and ROM leaves on both routes.
+    journal_decode_depth = max(journal_decode_depth,
+                               frame_sizes["journal_read"] + rust_stack.MAX_INTERNAL_BYTES)
     journal_depth = _journal_guarded_depth((
         steady_outer_depth, router_frame, confirm_handler_frame,
         confirm_core_frame, frame_sizes["load_ota_record"],
