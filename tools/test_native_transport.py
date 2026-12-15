@@ -703,28 +703,6 @@ int main() {
             self.assertEqual(completed.returncode, 0,
                              completed.stdout + completed.stderr)
 
-    def test_dimmer_timeout_latch_survives_flow_status_projection(self):
-        state = (ROOT / "firmware/native_transport/pump_strength_state.hpp").read_text(
-            encoding="utf-8")
-        for name in ("coffee_pump_strength_begin_shot",
-                     "coffee_pump_strength_end_shot",
-                     "coffee_pump_strength_flow_observe"):
-            start = state.index("static inline bool " + name + "(")
-            next_function = state.find("\nstatic inline ", start + 1)
-            body = state[start: next_function if next_function >= 0 else len(state)]
-            self.assertIn("if (!state->set_ack_uncertain)", body)
-
-        flow_start = state.index(
-            "static inline bool coffee_pump_strength_flow_observe(")
-        flow_end = state.index("\nstatic inline ", flow_start + 1)
-        flow = state[flow_start:flow_end]
-        error_guard = "if (!state->set_ack_uncertain)"
-        self.assertIn(error_guard, flow)
-        self.assertLess(flow.index(error_guard),
-                        flow.index("state->readiness ="))
-        self.assertLess(flow.index(error_guard),
-                        flow.index("coffee_pump_strength_set_error(state, nullptr)"))
-
     def test_control_open_service_role_is_optional_and_explicit(self):
         uart = read_native_source((CORE_DIR / "coffee_uart.c"))
         start = uart.index("static mp_obj_t coffee_uart_control_open(")

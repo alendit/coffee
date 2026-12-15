@@ -22,13 +22,13 @@ include!(concat!(env!("OUT_DIR"), "/dimmer_commands.rs"));
 type Error = &'static [u8];
 type Result<T> = core::result::Result<T, Error>;
 const NONE: u8 = 0;
-const I2C: u8 = 1;
-const UART: u8 = 2;
+pub(super) const I2C: u8 = 1;
+pub(super) const UART: u8 = 2;
 const RETRY_US: u64 = 10_000_000;
 const PREEMPTED: Error = b"interface_change_preempted";
-const SET_NO_ACK: Error = b"set_no_ack";
+pub(super) const SET_NO_ACK: Error = b"set_no_ack";
 
-fn copy(dst: &mut [u8], src: &[u8]) {
+pub(super) fn copy(dst: &mut [u8], src: &[u8]) {
     for (out, byte) in dst.iter_mut().zip(src.iter().chain(core::iter::once(&0))) {
         *out = *byte;
         if *byte == 0 {

@@ -165,59 +165,10 @@ extern "C" int32_t pump_exchange(uint8_t op, coffee_pump_turn_t *turn) {
     }
 
     portENTER_CRITICAL(&s_lock);
-    auto &state = s_pump_strength;
-    int32_t result = 0;
-    switch (op) {
-    case COFFEE_DIMMER_TARGET: {
-        if (state.set_ack_uncertain) state.recovery_pending = 1;
-        turn->uncertain = state.set_ack_uncertain;
-        turn->calibrated = state.startup_calibration_valid;
-        bool active = false;
-        result = coffee_pump_strength_target_snapshot(&state, &turn->receipt.percent,
-            &active, turn->shot_id);
-        turn->active = active;
-        turn->receipt.desired_generation = state.desired_generation;
-        break;
-    }
-    case COFFEE_DIMMER_TAKE:
-        result = coffee_pump_strength_interface_take(&state, &turn->mode);
-        break;
-    case COFFEE_DIMMER_CURRENT:
-        result = coffee_pump_strength_interface_current(&state) &&
-            s_brew_observations.shot_idle_locked(s_status);
-        break;
-    case COFFEE_DIMMER_ISSUE:
-        result = s_brew_observations.shot_idle_locked(s_status) &&
-            coffee_pump_strength_interface_begin_switch(&state);
-        break;
-    case COFFEE_DIMMER_COMMITTED:
-        result = state.interface_request_active && state.interface_switch_issued &&
-            !state.interface_request_cancelled && !state.shot_active &&
-            s_brew_observations.shot_idle_locked(s_status);
-        break;
-    case COFFEE_DIMMER_FINISH:
-        coffee_pump_strength_interface_finish(&state);
-        state.frequency_valid = state.frequency_hz = state.calibration_ready = 0;
-        state.startup_calibration_state = turn->state ?
-            COFFEE_PUMP_STARTUP_CALIBRATION_WAITING : COFFEE_PUMP_STARTUP_CALIBRATION_RETRY_WAIT;
-        state.startup_calibration_valid = 0;
-        state.startup_calibration_frequency_valid = state.startup_calibration_frequency_hz = 0;
-        state.startup_calibration_get_valid = state.startup_calibration_get_percent = 0;
-        coffee_pump_strength_set_error(&state, turn->state ? nullptr : turn->error);
-        state.readiness = state.worker_available ?
-            COFFEE_PUMP_STRENGTH_WAITING : COFFEE_PUMP_STRENGTH_UNAVAILABLE;
-        break;
-    case COFFEE_DIMMER_CANCELLED: coffee_pump_strength_set_error(&state, turn->error); break;
-    case COFFEE_DIMMER_AVAILABLE:
-        coffee_pump_strength_worker_available(&state, turn->state != 0, turn->error);
-        break;
-    case COFFEE_DIMMER_ACK: coffee_pump_strength_record_set_ack(&state, turn->receipt.percent); break;
-    case COFFEE_DIMMER_FAILED: coffee_pump_strength_failure(&state, "set_no_ack"); break;
-    case COFFEE_DIMMER_STARTUP:
-        coffee_pump_strength_startup_calibration_update(&state, turn->state,
-            turn->frequency_valid, turn->frequency, turn->level_valid, turn->level, turn->error);
-        break;
-    }
+    const bool uses_idle = op == COFFEE_DIMMER_CURRENT || op == COFFEE_DIMMER_ISSUE ||
+                           op == COFFEE_DIMMER_COMMITTED;
+    const int32_t result = coffee_pump_receipt(&s_pump_strength, op, turn,
+        uses_idle && s_brew_observations.shot_idle_locked(s_status));
     portEXIT_CRITICAL(&s_lock);
     return result;
 }

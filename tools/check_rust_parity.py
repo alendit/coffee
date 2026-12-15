@@ -238,6 +238,26 @@ def build_dimmer(binary, root, archive, reference=False):
                    check=True)
 
 
+def compare_pump(base, archive):
+    outputs = []
+    for label, root in (("original", base), ("rust", ROOT)):
+        binary = base / ("decisions-" + label)
+        native = root / "firmware/native_transport"
+        args = ["-DREFERENCE"] if root == base else [archive]
+        subprocess.run(["c++", "-std=c++17", "-Wall", "-Wextra", "-Werror",
+                        "-O2", "-ffp-contract=off", "-I", native,
+                        ROOT / "tools/native_transport/compare_pump_transaction.cpp",
+                        native / "brew_pump_decision.cpp", *args, "-lm", "-o", binary],
+                       check=True)
+        outputs.append(subprocess.check_output([binary], timeout=30).splitlines())
+    for count, (old, new) in enumerate(zip(*outputs, strict=True), 1):
+        if old != new:
+            raise RuntimeError(f"pump decision {count} differs: {old!r} != {new!r}")
+    if not outputs[0]:
+        raise RuntimeError("empty decision comparison")
+    print(f"PASS {len(outputs[0])} pump transactions including staged and Victoria shots", flush=True)
+
+
 def compare_dimmer(base, archive):
     outputs = []
     for label, root in (("original", base), ("rust", ROOT)):
@@ -347,6 +367,7 @@ def run():
         base = reference_tree(work)
         compare_brew_turns(base)
         compare_dimmer(base, archive)
+        compare_pump(base, archive)
         compare_admission(work, base, archive)
         compare_calendar(work, flags, archive)
         compare_display(work, flags, archive)

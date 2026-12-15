@@ -11,7 +11,7 @@ mod owner;
 
 #[cfg(any(target_arch = "xtensa", feature = "brew-host", feature = "pump-host"))]
 struct Scratch(core::ptr::NonNull<core::ffi::c_void>);
-mod preinfusion;
+pub(crate) mod preinfusion;
 mod profile;
 #[cfg(any(target_arch = "xtensa", feature = "brew-host"))]
 mod runtime;

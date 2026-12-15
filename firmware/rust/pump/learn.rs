@@ -22,9 +22,9 @@ pub struct Learning {
     independent: u32,
     observations: u32,
     shots: u32,
-    delay: u16,
-    exponent: f32,
-    coefficient: f32,
+    pub(super) delay: u16,
+    pub(super) exponent: f32,
+    pub(super) coefficient: f32,
     nn: f32,
     nk: f32,
     kk: f32,
@@ -86,7 +86,7 @@ const _: () = {
 };
 
 impl Learning {
-    fn valid(&self) -> bool {
+    pub(super) fn valid(&self) -> bool {
         if self.valid != 1
             || !(0.1..=10.0).contains(&self.exponent)
             || !(0.0..=2.0).contains(&self.coefficient)

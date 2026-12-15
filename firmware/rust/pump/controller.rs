@@ -12,8 +12,9 @@ const QUALIFY: u64 = 1_000_000;
 
 // Pairs of public state and reason codes in pump_strength_status.h.
 type Status = (u8, u8);
-const DISABLED: Status = (0, 1);
-const WAIT_SHOT: Status = (1, 2);
+pub(super) const DISABLED: Status = (0, 1);
+pub(super) const NEXT_SHOT: Status = (11, 13);
+pub(super) const WAIT_SHOT: Status = (1, 2);
 const WAIT_ONSET: Status = (2, 3);
 const WAIT_FLOW: Status = (4, 5);
 const TRACKING: Status = (5, 0);
@@ -33,7 +34,7 @@ pub struct Detector {
 
 #[repr(C)]
 pub struct Controller {
-    enabled: u8,
+    pub(super) enabled: u8,
     target_valid: u8,
     observed_valid: u8,
     seen: u8,
@@ -41,7 +42,7 @@ pub struct Controller {
     invalidated: u8,
     at_limit: u8,
     inhibited: u8,
-    limited: u8,
+    pub(super) limited: u8,
     ceiling: u8,
     released: u8,
     ramp: u8,
@@ -68,7 +69,7 @@ pub struct Controller {
     seconds: f32,
     target: f32,
     base: f32,
-    output: f32,
+    pub(super) output: f32,
     observed: f32,
     predicted: f32,
     drive: f32,
@@ -141,7 +142,7 @@ pub extern "C" fn coffee_pump_flow_handoff_observe(
 }
 
 impl Settings {
-    fn defaults(out: &mut MaybeUninit<Self>) -> &mut Self {
+    pub(super) fn defaults(out: &mut MaybeUninit<Self>) -> &mut Self {
         // Zero the C padding too, as in the wire-facing initializer.
         let s = unsafe {
             out.as_mut_ptr().write_bytes(0, 1);
@@ -176,21 +177,28 @@ pub extern "C" fn coffee_pump_flow_settings_equal(
 }
 
 impl Controller {
-    fn status(&mut self, (state, reason): Status) {
+    pub(super) fn status(&mut self, (state, reason): Status) {
         self.state = state;
         self.reason = reason;
     }
-    fn init(out: &mut MaybeUninit<Self>) -> &mut Self {
-        // Controller and all subobjects are numeric C fields.
-        let f = unsafe {
-            out.as_mut_ptr().write_bytes(0, 1);
-            out.assume_init_mut()
-        };
-        f.ceiling = u8::MAX;
-        f.settings = *Settings::defaults(&mut MaybeUninit::uninit());
-        f.status(DISABLED);
-        f
+    pub(super) fn initialize(&mut self) {
+        // The entire controller is numeric. Zero inactive fields and padding.
+        unsafe { core::ptr::write_bytes(self, 0, 1) };
+        self.ceiling = u8::MAX;
+        self.settings = *Settings::defaults(&mut MaybeUninit::uninit());
+        self.status(DISABLED);
     }
+
+    #[cfg(not(target_arch = "xtensa"))]
+    fn init(out: &mut MaybeUninit<Self>) -> &mut Self {
+        unsafe {
+            out.as_mut_ptr().write_bytes(0, 1);
+            let f = out.assume_init_mut();
+            f.initialize();
+            f
+        }
+    }
+
     fn reset(&mut self) {
         self.ramp = 0;
         self.handoff = 0;
@@ -238,6 +246,54 @@ impl Controller {
     }
 }
 
+impl Controller {
+    pub(super) fn begin(
+        &mut self,
+        settings: Option<&Settings>,
+        grams: f32,
+        seconds: f32,
+        base: u8,
+    ) {
+        self.initialize();
+        let Some(s) = settings.filter(|s| s.valid()) else {
+            self.status(INVALID);
+            return;
+        };
+        self.settings = *s;
+        self.enabled = s.enabled;
+        self.delay = s.delay;
+        self.grams = grams;
+        self.seconds = seconds;
+        self.base = f32::from(base);
+        self.output = self.base;
+        if grams.is_finite() && seconds.is_finite() && grams > 0.0 && seconds > 0.0 {
+            self.target = grams / seconds;
+            self.target_valid = (self.target.is_finite() && self.target > 0.0) as u8;
+        }
+        if self.enabled != 0 {
+            self.status(if self.target_valid != 0 {
+                WAIT_ONSET
+            } else {
+                INVALID
+            });
+        }
+    }
+    pub(super) fn disable(&mut self) {
+        self.enabled = 0;
+        self.interrupt(DISABLED);
+    }
+    pub(super) fn manual(&mut self, current: u8) {
+        self.output = f32::from(current);
+        self.interrupt(MANUAL);
+    }
+    pub(super) fn handback(&mut self, current: u8, at: u64) {
+        self.output = f32::from(current);
+        self.controlled = at;
+        self.interrupt(WAIT_FLOW);
+    }
+}
+
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_pump_flow_controller_init(out: Option<&mut MaybeUninit<Controller>>) {
     if let Some(out) = out {
@@ -245,6 +301,7 @@ pub extern "C" fn coffee_pump_flow_controller_init(out: Option<&mut MaybeUninit<
     }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_pump_flow_controller_begin_shot(
     out: Option<&mut MaybeUninit<Controller>>,
@@ -255,47 +312,27 @@ pub extern "C" fn coffee_pump_flow_controller_begin_shot(
 ) {
     let Some(out) = out else { return };
     let f = Controller::init(out);
-    let Some(s) = settings.filter(|s| s.valid()) else {
-        f.status(INVALID);
-        return;
-    };
-    f.settings = *s;
-    f.enabled = s.enabled;
-    f.delay = s.delay;
-    f.grams = grams;
-    f.seconds = seconds;
-    f.base = f32::from(base);
-    f.output = f.base;
-    if grams.is_finite() && seconds.is_finite() && grams > 0.0 && seconds > 0.0 {
-        f.target = grams / seconds;
-        f.target_valid = (f.target.is_finite() && f.target > 0.0) as u8;
-    }
-    if f.enabled != 0 {
-        f.status(if f.target_valid != 0 {
-            WAIT_ONSET
-        } else {
-            INVALID
-        });
-    }
+    f.begin(settings, grams, seconds, base);
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_pump_flow_controller_disable(flow: Option<&mut Controller>) {
     if let Some(f) = flow {
-        f.enabled = 0;
-        f.interrupt(DISABLED);
+        f.disable();
     }
 }
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_pump_flow_controller_suspend_manual(
     flow: Option<&mut Controller>,
     current: u8,
 ) {
     if let Some(f) = flow {
-        f.output = f32::from(current);
-        f.interrupt(MANUAL);
+        f.manual(current);
     }
 }
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_pump_flow_controller_handback(
     flow: Option<&mut Controller>,
@@ -303,9 +340,7 @@ pub extern "C" fn coffee_pump_flow_controller_handback(
     at: u64,
 ) {
     if let Some(f) = flow {
-        f.output = f32::from(current);
-        f.controlled = at;
-        f.interrupt(WAIT_FLOW);
+        f.handback(current, at);
     }
 }
 #[unsafe(no_mangle)]

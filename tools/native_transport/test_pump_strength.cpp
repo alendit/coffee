@@ -1439,13 +1439,6 @@ int main() {
     CHECK(coffee_pump_strength_target_snapshot(&state, &reset_target,
         &reset_active, reset_shot_id));
     CHECK(reset_target == 100 && !reset_active && state.idle_apply_pending);
-    coffee_pump_strength_failure(&state, "no_ack");
-    CHECK(state.readiness == COFFEE_PUMP_STRENGTH_ERROR &&
-          state.desired_percent == 100 &&
-          strcmp(state.error, "no_ack") == 0);
-    CHECK(coffee_pump_strength_target_snapshot(&state, &reset_target,
-        &reset_active, reset_shot_id) &&
-        reset_target == 100 && !reset_active);
     coffee_pump_strength_state_t deferred_startup_state = {};
     coffee_pump_strength_init(&deferred_startup_state);
     CHECK(coffee_pump_strength_select_recipe(&deferred_startup_state,

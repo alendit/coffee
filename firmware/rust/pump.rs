@@ -4,6 +4,7 @@
 mod controller;
 mod learn;
 mod port;
+mod state;
 
 #[derive(Copy, Clone, PartialEq)]
 #[repr(C)]

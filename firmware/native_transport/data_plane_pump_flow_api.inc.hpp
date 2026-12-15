@@ -339,14 +339,8 @@ extern "C" void coffee_data_plane_release_pump_control(void) {
     s_recipes.request.valid = 0;
     s_pump_auto_stop_handoff = {};
     coffee_pump_strength_next_generation(&s_brew_pump_command_generation);
-    const uint32_t previous = s_pump_strength.desired_generation;
-    (void)coffee_pump_strength_brew_flush_set(&s_pump_strength, false);
-    if (s_pump_strength.shot_active) {
-        (void)coffee_pump_strength_end_shot(&s_pump_strength, s_pump_strength.shot_id);
-    } else if (s_pump_strength.idle_request_valid) {
-        coffee_pump_strength_reset_idle(&s_pump_strength);
-    }
-    const bool notify = previous != s_pump_strength.desired_generation;
+    const coffee_drive_request_t request = {};
+    const bool notify = coffee_pump_apply(&s_pump_strength, COFFEE_DRIVE_RELEASE, &request);
     portEXIT_CRITICAL(&s_lock);
     if (notify) pump_strength_notify_worker();
 }

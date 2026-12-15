@@ -8,6 +8,7 @@ const HEADERS: &[&str] = &[
     "scale_manager",
     "pump_strength_status",
     "pump_worker",
+    "pump_commands",
     "pump_flow_debug",
     "touch_event_ring",
     "pressure_sensor",
@@ -52,6 +53,7 @@ const RECORDS: &[(&str, &str)] = &[
     ("radio_turn", "RadioTurn"),
     ("pump_flow_debug_command", "PumpReceipt"),
     ("pump_turn", "PumpTurn"),
+    ("drive_request", "DriveRequest"),
     ("pump_power", "PumpPower"),
     ("pump_link_status", "Link"),
     ("shot_scale_event", "ScaleEvent"),
@@ -172,6 +174,7 @@ fn main() {
         ("COFFEE_RECORD_", "recorder_commands.rs"),
         ("COFFEE_TOUCH_IO_", "touch_commands.rs"),
         ("COFFEE_RADIO_", "radio_commands.rs"),
+        ("COFFEE_DRIVE_", "drive_commands.rs"),
         ("COFFEE_DIMMER_", "dimmer_commands.rs"),
         ("COFFEE_PAIR_", "pair_commands.rs"),
         ("COFFEE_WORKER_IO_", "worker_commands.rs"),
@@ -185,7 +188,12 @@ fn main() {
                 } else {
                     "u8"
                 };
-                writeln!(commands, "const {key}: {ty} = {value};").unwrap();
+                let access = if matches!(prefix, "COFFEE_DRIVE_" | "COFFEE_DIMMER_") {
+                    "pub(super) "
+                } else {
+                    ""
+                };
+                writeln!(commands, "{access}const {key}: {ty} = {value};").unwrap();
             }
         }
         if prefix == "COFFEE_SQL_" {
