@@ -107,6 +107,8 @@ def verify_rust_bounds(rust, *, recovery=False):
     if set(graph).intersection(leaves) or rust["internal_budget_bytes"] != spec.MAX_INTERNAL_BYTES:
         raise ValueError("unexpected firmware or stack budget")
     entries, retained = {}, {}
+    required = spec.RECOVERY_ROOTS if recovery else spec.ROOTS
+    allowed = required if recovery else required | spec.DIAGNOSTICS
     # Use the *recorded* peaks to order the proof. A higher or equal child
     # (or a missing node) cannot have a checked value when the parent runs.
     checked = dict(leaves)
@@ -129,13 +131,12 @@ def verify_rust_bounds(rust, *, recovery=False):
         below = max((retained.get(c, 0) for c in children), default=0)
         if dispatch or below:
             retained[addr] = frame + below
-        if name in spec.ROOTS or name in spec.DIAGNOSTICS:
+        if name in allowed:
             if name in entries:
                 raise ValueError(f"duplicate entry {name}")
             entries[name] = peak
     external = {graph[a]["name"]: size for a, size in retained.items()
                 if graph[a]["name"] in entries}
-    required = spec.RECOVERY_ROOTS if recovery else spec.ROOTS
     if (not required.issubset(entries) or entries != rust["entry_peaks_bytes"]
             or external != rust["retained_at_callback_bytes"]
             or max(entries.values()) != rust["max_internal_bytes"]
@@ -144,7 +145,7 @@ def verify_rust_bounds(rust, *, recovery=False):
     if recovery:
         if set(entries) != required or external:
             raise ValueError("unexpected recovery entry or external callback")
-        print(f"Recovery planner internal peak {max(entries.values())} B. No callbacks.")
+        print(f"Recovery Rust internal peak {max(entries.values())} B. No callbacks.")
         return
     paths = rust["selected_task_paths"]
     if (not paths or rust["port_reserve_bytes"] < task.FIXED_PORT_RESERVE_BYTES
