@@ -38,16 +38,84 @@ BREW_RUNTIME = ROOT / "firmware/native_transport/brew_runtime.c"
 
 # Conservative bounds for the pinned ESP32-S3 port: the 316 B coprocessor
 # save area rounds to 320 B at 16 B alignment, with up to 16 B top alignment
-# loss. Keep at least 208 B for ordinary IRQ admission and context spill.
+# loss. The downward-growing FreeRTOS stack checks its lowest four words
+# against 0xa5a5a5a5. Leave them untouched even after IRQ admission.
 COPROCESSOR_SAVE_AREA_BYTES = 316
 STACK_ALIGNMENT_BYTES = 16
 IRQ_STACK_BYTES = 192
 IRQ_CONTEXT_SPILL_BYTES = 16
+CANARY_BYTES = 4 * 4
 FIXED_PORT_RESERVE_BYTES = (
     ((COPROCESSOR_SAVE_AREA_BYTES + STACK_ALIGNMENT_BYTES - 1) //
-     STACK_ALIGNMENT_BYTES) * STACK_ALIGNMENT_BYTES + STACK_ALIGNMENT_BYTES
+     STACK_ALIGNMENT_BYTES) * STACK_ALIGNMENT_BYTES + STACK_ALIGNMENT_BYTES + CANARY_BYTES
 )
 MINIMUM_IRQ_ADMISSION_BYTES = IRQ_STACK_BYTES + IRQ_CONTEXT_SPILL_BYTES
+
+
+def verify_port_layout(objdump, elf, symbols, *, recovery=False):
+    """Match the pinned stack layout to initialization in this ELF."""
+    nm = Path(objdump).with_name("xtensa-esp32s3-elf-nm")
+    listing = _run([str(nm), "-n", str(elf)])
+    tls = re.findall(r"^([0-9a-f]+) A _thread_local_(?:data|bss)_(?:start|end)$", listing, re.M)
+    if len(tls) != 4 or len(set(tls)) != 1:
+        raise ValueError("unaccounted task-local storage in the ELF")
+    init = _select_symbol(symbols, "port initialization", lambda n: n == "pxPortInitialiseStack")
+    code = _disassemble(objdump, elf, init)
+    constants = {int(m[1], 0) & 0xffffffff for m in
+                 re.finditer(r"\bmovi\s+a\d+,\s*(-?(?:0x[0-9a-f]+|[0-9]+))", code)}
+    if not {(-COPROCESSOR_SAVE_AREA_BYTES) & 0xffffffff,
+            (-IRQ_STACK_BYTES) & 0xffffffff, IRQ_STACK_BYTES} <= constants:
+        raise ValueError("unverified coprocessor or exception frame size")
+    wrapper = "<vPortTaskWrapper>" in code
+    if wrapper != recovery or (not wrapper and not re.search(r"\bs32i(?:\.n)?\s+a3, a\d+, 4\b", code)):
+        raise ValueError("changed FreeRTOS task entry wrapper")
+    print(f"Verified empty task TLS, {COPROCESSOR_SAVE_AREA_BYTES} B coprocessor "
+          f"area, {IRQ_STACK_BYTES} B exception frame, {CANARY_BYTES} B canary reserve")
+
+
+def _created_tasks(assembly, create):
+    """Read task arguments assembled in the basic block ending at CALL8.
+
+    Forget all registers at any split, join or discontinuity, including
+    alignment gaps. Do not infer a value from a different predecessor.
+    """
+    lines = [m for line in assembly.splitlines() if (m := check_rust_stack.INSTRUCTION.match(line))]
+    boundaries = {int(m[4].partition("<")[0].split(",")[-1].strip(), 16) for m in lines
+                  if m[3] in check_rust_stack.BRANCHES or m[3] == "j"}
+    found = {}
+    pending = {}
+    end = 0
+    for m in lines:
+        pc, op = int(m[1], 16), m[3]
+        if pc in boundaries or pc != end:
+            pending.clear()
+        end = pc + len(m[2]) // 2
+        args = [v.strip() for v in m[4].split(",")]
+        dst = args[0]
+        if op in ("call8", "callx8"):
+            target = int(dst.split()[0], 16) if op == "call8" else pending.get(dst)
+            if target == create:
+                entry = pending.get("a10")
+                if not entry or entry in found or not pending.get("a12"):
+                    raise ValueError(f"unverified task arguments at {pc:#x}")
+                found[entry] = (pending["a12"], pending.get("a13"), pending.get("a14"))
+            pending.clear()
+        elif op == "l32r":
+            literal = re.search(r"\(([0-9a-f]+)(?: |\))", args[1])
+            pending[dst] = int(literal[1], 16) if literal else None
+        elif op in ("movi", "movi.n"):
+            pending[dst] = int(args[1], 0)
+        elif op == "slli" and pending.get(args[1]) is not None:
+            pending[dst] = (pending[args[1]] << int(args[2], 0)) & 0xffffffff
+        elif op == "mov.n" or (op == "or" and args[1] == args[2]):
+            pending[dst] = pending.get(args[1])
+        elif op in check_rust_stack.WRITES:
+            pending.pop(dst, None)
+        elif op not in check_rust_stack.STORES | {"nop", "nop.n", "memw"}:
+            pending.clear()
+    return found
+
+
 
 def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, paths, platform):
     """Bound the UART paths through synchronous forwarding and diagnostic capture."""
@@ -100,6 +168,23 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
             raise RuntimeError(f"{label} needs {depth} B, only {available} B available")
         paths[label] = {"depth_bytes": depth, "available_bytes": available}
         print(f"{label}: {depth} B of {available} B")
+
+    # Verify the actual CALL8 entry, byte count and priority. The FreeRTOS
+    # tasks are created by these two functions, before returning to the VM.
+    create = symbol("xTaskCreatePinnedToCore")[0]
+    application = _created_tasks(assembly("coffee_data_plane_start"), create)
+    brew = _created_tasks(assembly("coffee_brew_runtime_start"), create)
+    linked_tasks = {}
+    for task, (size, priority) in check_platform_stack.APPLICATION_TASKS.items():
+        address = symbol(task)[0]
+        table = brew if task == "coffee_brew_task" else application
+        actual = table.get(address)
+        if not actual or (actual[0], actual[2]) != (size, priority):
+            raise ValueError(f"unverified {task} creation: {actual}")
+        linked_tasks[task] = {"address": hex(address), "bytes": size, "priority": priority}
+    if len(application) != len(linked_tasks) - 1 or len(brew) != 1:
+        raise ValueError("unexpected worker task creation")
+    platform.tasks = linked_tasks
 
     # Cold boot enters before the VM starts, on the newly created mp_task.
     # This path does not include unrelated LittleFS reads or hashing.
@@ -570,6 +655,7 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission, evidence_path=N
     symbols = _parse_symbols(_run([str(nm), "-C", "-S", str(elf)]))
     frame_sets = _parse_frames(
         _run([str(readelf), "--debug-dump=frames", str(elf)]))
+    verify_port_layout(objdump, elf, symbols)
     evidence = {"port_reserve_bytes": fixed_reserve, "irq_reserve_bytes": irq_admission}
     rust = check_rust_stack.check(objdump, elf, symbols, frame_sets, evidence)
     paths = evidence["selected_task_paths"] = {}
@@ -615,7 +701,7 @@ def main(argv=None):
                         help="record linked Rust graph and external budget assumptions")
     parser.add_argument("--fixed-reserve-bytes", type=int,
                         default=FIXED_PORT_RESERVE_BYTES,
-                        help="conservative port reserve (default: 336 B for pinned ESP32-S3 port)")
+                        help="conservative port reserve (default: 352 B for pinned ESP32-S3 port)")
     parser.add_argument("--irq-admission-bytes", type=int,
                         default=MINIMUM_IRQ_ADMISSION_BYTES,
                         help="minimum IRQ/context-spill allowance (default: 208 B)")

@@ -113,6 +113,7 @@ def available(prefix):
 
 
 def check(objdump, elf, symbols, frames, rust):
+    tasks.verify_port_layout(objdump, elf, symbols, recovery=True)
     owner = Recovery(objdump, elf, symbols, frames, rust)
     prefix = owner.prefix()
     sdk = {a: name for a, _, name in symbols if name in SDK}

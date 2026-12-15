@@ -50,7 +50,7 @@ class FirmwareReceiptTests(unittest.TestCase):
             path = Path(output) / "changed.json"
             for change in ("image", "cycle", "peak", "callback", "overflow",
                            "driver", "prefix", "allocation", "import", "task_budget",
-                           "telemetry", "detached_recorder"):
+                           "telemetry", "detached_recorder", "creation"):
                 with self.subTest(change=change):
                     report = json.loads(receipt.read_text())
                     rust = report["rust"]
@@ -69,6 +69,8 @@ class FirmwareReceiptTests(unittest.TestCase):
                         caller["platform_callees"].popitem()
                     elif change == "task_budget":
                         rust["selected_task_paths"]["Platform coffee_brew_task"]["available_bytes"] += 16
+                    elif change == "creation":
+                        rust["platform"]["task_creations"]["coffee_telemetry_task"]["bytes"] -= 16
                     elif change == "telemetry":
                         rust["platform"]["roots"]["coffee_telemetry_task"]["prefix_bytes"] = 16
                     elif change == "detached_recorder":

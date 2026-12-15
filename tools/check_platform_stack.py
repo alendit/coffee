@@ -22,6 +22,11 @@ SUPERVISOR_TABLE = ("idf_reserve", "idf_install", "idf_create_worker", "idf_requ
                     "idf_join_worker", "idf_drain_tx", "idf_delete_driver", "idf_release")
 SUPERVISOR = {"idf_reserve", "idf_request_stop", "idf_drain_tx", "idf_release",
               "publish_lifecycle_view"}
+APPLICATION_TASKS = {
+    "coffee_brew_task": (4096, 19), "coffee_telemetry_task": (4096, 5),
+    "storage_task": (8192, 1), "touch_task": (3072, 2),
+    "display_task": (4096, 2), "coffee_pump_task": (3072, 2),
+}
 PRESSURE_IO = {
     "(anonymous namespace)::pump_pressure_start_conversion(void*)": "i2c_master_transmit",
     "(anonymous namespace)::pump_pressure_read_conversion(void*, unsigned char*)": "i2c_master_receive",
@@ -33,6 +38,9 @@ def verify(rust):
     """Reconstruct driver peaks from the linked receipt and closed Rust roots."""
     data = rust["platform"]
     roots, graph = data["roots"], data["functions"]
+    tasks = data["task_creations"]
+    if {t: (v["bytes"], v["priority"]) for t, v in tasks.items()} != APPLICATION_TASKS:
+        raise ValueError("unexpected linked application task allocation")
     known = dict(rust["rom_leaf_bytes"])
     known.update({hex(body): frame for _, body, frame in xt.ROM_LEAVES.values()})
     for addr, node in rust["functions"].items():
@@ -72,6 +80,7 @@ def verify(rust):
         if name in xt.TASK_STACK:
             available = xt.TASK_STACK[name] - rust["port_reserve_bytes"] - rust["irq_reserve_bytes"]
             if (not path or prefix != 0 or path["available_bytes"] != available
+                    or tasks[name]["address"] != addr or tasks[name]["bytes"] != xt.TASK_STACK[name]
                     or rust["functions"].get(addr, {}).get("name") != name):
                 raise ValueError(f"incorrect full task budget for {name}")
         elif prefix <= 0:
@@ -249,6 +258,7 @@ class Platform:
         self.dynamic = {}
         self.edges = {}
         self.roots = {}
+        self.tasks = {}
         self.retained = rust["retained_at_callback_bytes"]
         self.rust = {int(key, 16): node for key, node in rust["functions"].items()}
 
@@ -476,6 +486,7 @@ class Platform:
     def evidence(self):
         return {
             "roots": self.roots,
+            "task_creations": self.tasks,
             "functions": {hex(a): {
                 "name": self.names[a], "frame_bytes": size,
                 "dynamic_bytes": self.dynamic.get(a, 0),
