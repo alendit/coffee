@@ -22,28 +22,30 @@ impl RecentSpan {
     }
 }
 
-fn clipped(event: &PressureEvent, start: u64, end: u64) -> Option<PressureEvent> {
-    let first = if event.loss_first_us != 0 {
-        event.loss_first_us
-    } else {
-        event.received_us
-    };
-    let last = event.loss_last_us.max(first).min(end);
-    let first = first.max(start);
-    if first > last {
-        return None;
+// Intersect a single detached loss record with each shot. Retain the
+// source range across iterations and reuse the payload for each delivery.
+struct Loss {
+    first: u64,
+    last: u64,
+}
+
+impl Loss {
+    fn clip(&self, out: &mut PressureEvent, start: u64, end: u64) -> bool {
+        let first = self.first.max(start);
+        let last = self.last.min(end);
+        if first > last {
+            return false;
+        }
+        out.received_us = first;
+        out.loss_first_us = first;
+        out.loss_last_us = last;
+        out.count = out.count.max(1);
+        true
     }
-    Some(PressureEvent {
-        received_us: first,
-        loss_first_us: first,
-        loss_last_us: last,
-        count: event.count.max(1),
-        ..*event
-    })
 }
 
 impl Recorder {
-    pub(super) fn route_pressure_event(&mut self, event: &PressureEvent) {
+    pub(super) fn route_pressure_event(&mut self, event: &mut PressureEvent) {
         let start = self.cup.current_start.start_monotonic_us;
         let watermark = self.last_machine_event_us;
         if event.kind == PRESSURE_EVENT_SAMPLE {
@@ -67,21 +69,28 @@ impl Recorder {
             }
             return;
         }
-        if self.cup.active != 0 {
-            if let Some(loss) = clipped(event, start, self.latest_cycle_us) {
-                self.writer.pressure(&self.cup, None, &loss);
-            }
+        let first = if event.loss_first_us != 0 {
+            event.loss_first_us
+        } else {
+            event.received_us
+        };
+        let loss = Loss {
+            first,
+            last: event.loss_last_us.max(first),
+        };
+        if self.cup.active != 0 && loss.clip(event, start, self.latest_cycle_us) {
+            self.writer.pressure(&self.cup, None, event);
         }
         for span in &mut self.recent {
             if span.valid == 0 || span.machine_end_us == 0 {
                 continue;
             }
-            if let Some(loss) = clipped(
+            if loss.clip(
                 event,
                 span.start.start_monotonic_us,
                 span.pressure_end(watermark),
             ) {
-                self.writer.pressure(&self.cup, Some(span), &loss);
+                self.writer.pressure(&self.cup, Some(span), event);
             }
         }
     }

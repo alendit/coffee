@@ -136,6 +136,8 @@ const _: () = {
     assert!(size_of::<Message>() == 32 + 12 * size_of::<usize>());
 };
 
+// Keep the detached samples in their respective handlers. Inlining their
+// scratch here also charges it on the nested gap and terminal paths.
 #[unsafe(no_mangle)]
 extern "C" fn coffee_recorder_step(owner: &mut Recorder, m: &mut Message) -> u64 {
     let at = m.at;

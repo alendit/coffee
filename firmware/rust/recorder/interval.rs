@@ -32,6 +32,7 @@ impl Recorder {
             self.finish_shot(at, INTERRUPTED, THERMAL_CLOSE_NONE, &[]);
         }
     }
+    #[inline(never)]
     pub(super) fn capture_output(&mut self, record: &Record) {
         let mut values = [0; 64];
         let count = self.parser.observe(record, &mut values);

@@ -97,6 +97,7 @@ impl Recorder {
         self.pending.insert(observation, |v| v.at_us)
     }
 
+    #[inline(never)]
     pub(super) fn scale_event(&mut self, event: &ScaleEvent) {
         if event.received_us == 0
             || event.received_us > i64::MAX as u64
@@ -176,6 +177,7 @@ impl Recorder {
         }
     }
 
+    #[inline(never)]
     pub(super) fn pressure_event(&mut self, event: &PressureEvent) {
         if event.received_us == 0
             || event.received_us > i64::MAX as u64
@@ -199,7 +201,7 @@ impl Recorder {
             } else {
                 event.received_us
             };
-            self.route_pressure_event(&PressureEvent {
+            self.route_pressure_event(&mut PressureEvent {
                 kind: PRESSURE_EVENT_QUALITY,
                 reason: PRESSURE_REASON_RECORDER_OVERFLOW,
                 quality_flags: PRESSURE_QUALITY_RECORDER_OVERFLOW,
@@ -224,7 +226,7 @@ impl Recorder {
         }
         let mut n = 0;
         while n < self.pending_pressure.count {
-            let Some(event) = self.pending_pressure.items.get(usize::from(n)).copied() else {
+            let Some(mut event) = self.pending_pressure.items.get(usize::from(n)).copied() else {
                 return;
             };
             if event.received_us > watermark_us
@@ -235,7 +237,7 @@ impl Recorder {
             {
                 break;
             }
-            self.route_pressure_event(&event);
+            self.route_pressure_event(&mut event);
             n += 1;
         }
         self.pending_pressure.remove_prefix(n);

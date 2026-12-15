@@ -45,6 +45,7 @@ impl Recorder {
             }
         }
     }
+    #[inline(never)]
     pub(super) fn thermal_observation(&mut self, observation: &ThermalObservation) {
         if observation.at_us == 0 || observation.at_us > i64::MAX as u64 {
             return;
