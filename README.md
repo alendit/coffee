@@ -79,14 +79,17 @@ connection and optional workspace access.
 
 ## Build and test
 
-The [Rust controller library](firmware/rust/) runs on the CoreS3. It handles
-UART forwarding and capture, control sessions and frame editing, heater
-scheduling, PID and weight-based stopping, thermal calibration, pressure
-samples, pump calibration, pressure limiting, flow tracking and learning,
-Bluetooth scale discovery and the shot timer.
-It uses the board's existing FreeRTOS tasks, C/C++ device adapters and
-MicroPython workspace. See the [stack analysis](docs/rust-stack.md) for
-the compiled bounds and their assumptions.
+The [Rust controller library](firmware/rust/) runs on the CoreS3. It validates
+the hardware profile at boot, forwards and records UART traffic, manages
+control sessions and checks input safety. It runs recipe stages, preinfusion,
+pressure and flow control, pump calibration and learning, Bluetooth scale
+discovery, the shot timer and weight-based stopping. It also schedules heater
+output and runs thermal prediction and PID for brewing, preheating and steam.
+
+The board retains its FreeRTOS tasks, C/C++ hardware and storage code,
+MicroPython workspace and browser UI. The [stack analysis](docs/rust-stack.md)
+gives the compiled bounds, external callback requirements and verification
+commands.
 
 Build the pinned CoreS3 firmware from a clean Git checkout with Python 3.12,
 Node.js, Rust 1.85+ with Cargo, and the [host build tools](docs/firmware-build.md). The build stamps
@@ -98,7 +101,7 @@ python3.12 -m venv .venv
 npm ci --prefix tools/browser-minifier
 bash tools/build-firmware.sh "$HOME/coffee-cores3-build"
 bash tools/check-host-tests.sh "$HOME/coffee-cores3-build"
-.venv/bin/python -m tools.check_rust_parity
+COFFEE_IDF_SOURCE="$HOME/coffee-cores3-build/esp-idf" .venv/bin/python -m tools.check_rust_parity
 ```
 
 GitHub Actions runs the firmware build and the complete host suite for pull

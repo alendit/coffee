@@ -48,7 +48,7 @@ not measurements of electrical power.
 
 ## Staged pressure control
 
-The [pressure tracker](../firmware/native_transport/brew_pressure_tracker.hpp)
+The [pressure tracker](../firmware/rust/brew/profile/stages/tracking.rs)
 starts a low-pressure fill at the first calibration point with measurable flow.
 It holds that request until pressure reaches a quarter of the target or 0.5 bar,
 whichever comes first. The recipe's exits remain active throughout filling.
@@ -79,7 +79,7 @@ The transport's 100 ms command gap does not increase the
 chosen adjustment rate. These are configured periods; device scheduling can
 delay observations and commands.
 
-The [handoff detector](../firmware/native_transport/pump_flow_controller.hpp)
+The [handoff detector](../firmware/rust/pump/controller.rs)
 latches when fresh pressure reaches the configured threshold or fresh cup flow
 reaches a positive cup target. The regular automatic controller uses this to
 begin adjusting drive. A staged recipe continues to command its own drive.

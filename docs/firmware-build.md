@@ -43,14 +43,22 @@ host comparisons against the original controller, run
 including `b4539a251239d9a407f93e873c6323e12424cd68`. This compiles the original
 implementation from that commit in a temporary directory, links it with the
 Rust code, and compares PID state, stop predictions, ADC conversions, scale
-frames and advertisements, scale timer and connection state, thermal calibration,
-capture JSONL, control packets and request receipts. The pump comparison covers
-calibration curves, pressure limits and release, manual override, delayed
-observations and the packed triangular fit after each update.
-It compares events and controller state after each input byte for a recorded
-shot and a damaged replay, both with a plan and with a timed service command.
-This host-only check runs in CI. The [stack proof](rust-stack.md) uses the linked firmware
-and is separate from these host comparisons.
+frames and advertisements, scale timer and connection state, thermal calibration
+and live forecasts, capture JSONL, control packets and request receipts.
+It exercises steam and preheat control, input safety and gestures, changes
+each bit of a full recipe separately, and compares preinfusion sequences,
+stage exits, pressure forecasts and drive decisions. The pump comparison
+covers calibration curves, pressure limits and release, manual override,
+delayed observations and the packed triangular fit after each update.
+The replay compares events and controller state after each input byte for a
+recorded shot and a damaged capture, both with a plan and with a timed
+service command.
+
+Set `COFFEE_IDF_SOURCE` to the build workspace's `esp-idf` directory to
+also compare cold-boot hardware profiles against the pinned cJSON parser.
+CI checks every single-byte replacement and every truncated prefix of
+the shipped profile. The [stack proof](rust-stack.md) uses the linked
+firmware and is separate from these host comparisons.
 
 On macOS use a workspace outside the symlinked `/tmp` directory, for example
 `"$HOME/coffee-cores3-build"`, so ESP-IDF and CMake resolve the same paths.
@@ -84,8 +92,8 @@ COFFEE_BUILD_OUTPUT=/tmp/coffee-release-2 \
 
 Recovery CMake caches are separated by checkout path, so a different source
 worktree can reuse that toolchain without manually clearing a stale cache.
-Before stamping, the script runs host checks for the linked brew PID, the C flow
-settings admission boundary and SQLite shot storage.
+Before stamping, the script runs host checks for the linked brew PID, flow
+settings admission through the C interface and SQLite shot storage.
 
 The build runs the [Rust call graph](rust-stack.md), telemetry and storage stack gates before building
 recovery and packaging. It removes Xtensa property metadata only from a temporary

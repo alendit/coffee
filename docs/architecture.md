@@ -154,8 +154,9 @@ The concrete boundaries are [coffee_uart.c](../firmware/native_transport/coffee_
 [control/mod.rs](../firmware/rust/control/mod.rs).
 
 On cold boot the board starts once. The [native profile reader](../firmware/native_transport/machine_profile.c)
-temporarily mounts the configuration partition read-only and validates
-`hardware.json` before reserving either machine UART. The forwarding
+temporarily mounts the configuration partition read-only. The
+[Rust reader](../firmware/rust/transport/profile.rs) validates `hardware.json`
+before the boot task can reserve either machine UART. The forwarding
 supervisor owns retries. Missing or invalid configuration leaves the ports
 inactive. Changing the hardware profile requires a full reboot.
 
@@ -183,12 +184,14 @@ Pump strength has one native DimmerLink hardware owner in
 [data_plane.cpp](../firmware/native_transport/data_plane.cpp) (`pump_strength_task`), with state,
 flow calculation and SET/ACK transactions factored into
 [pump_strength_state.hpp](../firmware/native_transport/pump_strength_state.hpp),
-[pump_flow_controller.hpp](../firmware/native_transport/pump_flow_controller.hpp),
-[pump_flow_model.hpp](../firmware/native_transport/pump_flow_model.hpp)
+[Rust flow control](../firmware/rust/pump/controller.rs),
+[pump calibration](../firmware/rust/pump.rs)
 and [pump_strength_transaction.hpp](../firmware/native_transport/pump_strength_transaction.hpp).
 Every 200 ms the brew task passes one observation snapshot and its reusable
 PSRAM scratch to the [pump calculation](../firmware/native_transport/brew_pump_decision.cpp).
-The calculation runs outside the data-plane lock. The commit checks the pump
+The [Rust stage interpreter](../firmware/rust/brew/profile/stages.rs)
+checks global exits before stage exits. The calculation runs outside
+the data-plane lock. The commit checks the pump
 command generation, desired generation, override, shot identity and settings
 revisions under the lock. A live drive decision also checks its sensor inputs.
 Closing a shot checks the shot lifecycle, brew inputs and stop handoff.
