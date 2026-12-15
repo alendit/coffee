@@ -121,7 +121,10 @@ def run():
         validators = status[start:status.index("typedef struct", start)]
         original = (validators + upstream("pump_flow_model.hpp")
                     + upstream("pump_flow_controller.hpp"))
-        for name in set(re.findall(r"^static .*? (coffee_pump_flow_\w+)\(", original, re.M)):
+        recipe = upstream("recipe_profile.h")
+        original += recipe[recipe.index("static inline"):recipe.rindex("#endif")]
+        original += upstream("preinfusion_controller.hpp")
+        for name in set(re.findall(r"^static .*? (coffee_\w+)\(", original, re.M)):
             original = re.sub(r"\b" + name + r"\b", "upstream_" + name, original)
         (work / "upstream_pump_flow_model.hpp").write_text(original)
         subprocess.run(["c++", "-std=c++11", *flags, "-I", work,

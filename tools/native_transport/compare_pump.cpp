@@ -1,12 +1,14 @@
 // Compiled by tools.check_rust_parity against both the linked Rust library
 // and the original header selected from Git.
 #include "pump_flow_controller.hpp"
+#include "preinfusion_controller.hpp"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
 
 #undef COFFEE_PUMP_FLOW_MODEL_HPP
 #undef COFFEE_PUMP_FLOW_CONTROLLER_HPP
+#undef COFFEE_PREINFUSION_CONTROLLER_HPP
 namespace original {
 #include "upstream_pump_flow_model.hpp"
 }
@@ -153,7 +155,76 @@ static void compare_controller() {
            guards, releases, tracking);
 }
 
+static void compare_admission() {
+    // All single-bit mutations of a full 16-stage plan, including the
+    // duration mask and unused rule slots, against the wire validator.
+    coffee_profile_program_t program = {};
+    program.version = COFFEE_RECIPE_PROFILE_VERSION;
+    program.stage_count = COFFEE_RECIPE_PROFILE_STAGES;
+    program.finish_count = 1;
+    program.finish[0] = {COFFEE_PROFILE_CUP_WEIGHT, 0, COFFEE_PROFILE_FINISH, 0, 36};
+    for (unsigned i = 0; i < program.stage_count; ++i) {
+        auto &s = program.stages[i];
+        s.pump = i % 5;
+        s.end = s.pump == 0 ? 0 : 7;
+        s.axis = COFFEE_PROFILE_STAGE_TIME;
+        s.span = 3;
+        s.temperature_c = 93;
+        s.exit_count = 1;
+        s.exits[0] = {COFFEE_PROFILE_STAGE_TIME, 0, COFFEE_PROFILE_ADVANCE, 0, 3};
+        if (s.pump == COFFEE_PROFILE_PUMP_TIME) program.count_time_from[i] = (1U << i) - 1;
+    }
+    assert(coffee_profile_program_valid(&program));
+    unsigned rejected = 0;
+    for (size_t i = 0; i < sizeof program * 8; ++i) {
+        auto &byte = reinterpret_cast<unsigned char *>(&program)[i / 8];
+        byte ^= 1U << (i % 8);
+        bool valid = coffee_profile_program_valid(&program);
+        assert(valid == original::upstream_coffee_profile_program_valid(&program));
+        if (valid) same(coffee_profile_yield_target(&program),
+                        original::upstream_coffee_profile_yield_target(&program));
+        rejected += !valid;
+        byte ^= 1U << (i % 8);
+    }
+    assert(rejected);
+    printf("PASS %zu recipe bit flips including %u rejected programs\n", sizeof program * 8, rejected);
+
+    original::coffee_preinfusion_controller_t a = {};
+    coffee_preinfusion_controller_t b = {};
+    static_assert(sizeof a == sizeof b, "preinfusion ABI");
+    for (unsigned i = 0; i < 1000; ++i) {
+        // Include timeout, pressure precisely at the deadline, optional
+        // pressurized hold, early termination and overflowing clocks.
+        uint64_t now = i % 29 == 0 ? UINT64_MAX - 1000 :
+            i % 19 == 0 ? UINT64_MAX - 30000001 : 1234567;
+        float hold = i % 3 == 0 ? 0.0f : 2.45f;
+        float bloom = i % 23 == 0 ? NAN : 4.5f;
+#define BEGIN_ARGS true, 26, 3000, bloom, now, hold
+        bool ok = coffee_preinfusion_begin(&b, BEGIN_ARGS);
+        assert(ok == original::upstream_coffee_preinfusion_begin(&a, BEGIN_ARGS));
+#undef BEGIN_ARGS
+        assert(!memcmp(&a, &b, sizeof a));
+        if (!ok) continue;
+        for (unsigned step = 0; step < 100; ++step) {
+            uint64_t t = now + step * 500000ULL;
+            if (t < now) break;
+            int pressure = step >= i % 72 ? 3000 : 2999;
+#define OBSERVE_ARGS step != i % 80, t, i % 11 != 0, i % 17 != 0, pressure, bloom, hold
+            assert(original::upstream_coffee_preinfusion_observe(&a, OBSERVE_ARGS) ==
+                   coffee_preinfusion_observe(&b, OBSERVE_ARGS));
+#undef OBSERVE_ARGS
+            if (step == 50) {
+                original::upstream_coffee_preinfusion_stop_request_failed(&a);
+                coffee_preinfusion_stop_request_failed(&b);
+            }
+            assert(!memcmp(&a, &b, sizeof a));
+        }
+    }
+    puts("PASS 1,000 preinfusion sequences with timeout and clock boundaries");
+}
+
 int main() {
+    compare_admission();
     compare_controller();
     compare_learning();
     for (unsigned i = 0; i < 100000; ++i) {

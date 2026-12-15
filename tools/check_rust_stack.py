@@ -30,6 +30,7 @@ ROM_LEAVES = {
     0x400022A4: ("__extendsfdf2", 0x40054E78, 16),
     0x400022C8: ("__fixdfdi", 0x40054D08, 16),
     0x400022D4: ("__fixdfsi", 0x40054CBC, 16),
+    0x40002304: ("__fixunssfdi", 0x40054728, 16),
     0x40002334: ("__floatsidf", 0x40056260, 16),
     0x40002358: ("__floatundisf", 0x400561CC, 16),
     0x40002364: ("__floatunsidf", 0x40056254, 16),
@@ -73,6 +74,9 @@ DIAGNOSTICS = {
     "coffee_scale_gatt_command_probe_subscription_result",
 }
 ROOTS = {
+    "coffee_preinfusion_begin", "coffee_preinfusion_fail", "coffee_preinfusion_init",
+    "coffee_preinfusion_observe", "coffee_preinfusion_stop_request_failed",
+    "coffee_profile_program_valid", "coffee_profile_yield_target",
     "coffee_pump_flow_controller_begin_shot",
     "coffee_pump_flow_controller_disable",
     "coffee_pump_flow_controller_handback",

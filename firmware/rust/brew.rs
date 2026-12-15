@@ -2,6 +2,8 @@
 use core::mem::MaybeUninit;
 
 mod input;
+mod preinfusion;
+mod profile;
 mod steam;
 
 #[repr(C)]

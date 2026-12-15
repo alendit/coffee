@@ -403,11 +403,13 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
     for key in learner + controller:
         name = "coffee_pump_flow_" + key
         selected[key] = select(name, lambda candidate, name=name: candidate == name)
+    preinfusion = ("preinfusion_init", "preinfusion_begin", "preinfusion_fail",
+                   "preinfusion_observe")
     thermal = ("thermal_update", "thermal_coast", "thermal_project", "thermal_feedforward")
     brew_inputs = ("brew_input_safety", "brew_input_safety_name", "brew_path_active",
                    "brew_rx_fresh", "brew_steam_input_safe", "brew_telemetry_gap_changed",
                    "brew_timer_is_idle")
-    for key in thermal + brew_inputs + ("steam_pid_step_filtered", "steam_pid_config_valid"):
+    for key in thermal + brew_inputs + preinfusion + ("steam_pid_step_filtered", "steam_pid_config_valid"):
         name = "coffee_" + key
         selected[key] = select(name, lambda candidate, name=name: candidate == name)
     selected["preheat"] = select_inline("preheat PID wrapper",
@@ -523,6 +525,8 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
     require("pump_notify", "critical_exit")
     require("pump_decision", "learner_reset")
     require("pump_decision", "learner_promote")
+    for key in preinfusion:
+        require("pump_decision", key)
     require("pump_decision", "promote")
     require("promote" if selected["promote"] else "pump_decision", "learning_state_valid")
     require("pump_decision", "flow_target_drive")
@@ -604,6 +608,7 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
             *(controller_peaks[key] for key in controller if key != "controller_observe")),
         "flow_learning_promotion": owner + frames["promote"] + learning_peaks["learning_state_valid"],
         "flow_history_reset": learning_owner + learning_reset,
+        "preinfusion": owner + max(rust[selected[key][2]] for key in preinfusion),
         "profile_pressure_forecast": owner + frames["pressure_forecast"] + curve,
         "profile_pressure_shadow": owner + frames["pressure_shadow"] + model_peak,
         "flow_pressure_inversion": owner + max(
