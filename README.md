@@ -82,7 +82,8 @@ connection and optional workspace access.
 The [Rust controller library](firmware/rust/) runs on the CoreS3. It handles
 UART forwarding and capture, control sessions and frame editing, heater
 scheduling, PID and weight-based stopping, thermal calibration, pressure
-samples, Bluetooth scale discovery and the shot timer.
+samples, pump calibration, pressure limiting, flow tracking and learning,
+Bluetooth scale discovery and the shot timer.
 It uses the board's existing FreeRTOS tasks, C/C++ device adapters and
 MicroPython workspace. See the [stack analysis](docs/rust-stack.md) for
 the compiled bounds and their assumptions.
@@ -95,8 +96,9 @@ and tags its source commit before compiling both images.
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r tools/requirements.txt
 npm ci --prefix tools/browser-minifier
-bash tools/build-firmware.sh /tmp/coffee-cores3-build
-bash tools/check-host-tests.sh /tmp/coffee-cores3-build
+bash tools/build-firmware.sh "$HOME/coffee-cores3-build"
+bash tools/check-host-tests.sh "$HOME/coffee-cores3-build"
+.venv/bin/python -m tools.check_rust_parity
 ```
 
 GitHub Actions runs the firmware build and the complete host suite for pull

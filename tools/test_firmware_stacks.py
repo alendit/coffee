@@ -167,6 +167,29 @@ class FirmwareStackTests(unittest.TestCase):
                        {1: 64, 2: 96, 3: 32}, {4: 16, 5: 32})
         self.assertEqual(depths[1], 176)
 
+    def test_conditional_rom_loop_cannot_hide_unknown_target_on_zero_iterations(self):
+        # A nonempty copy loop sets a4. A zero length skips the loop
+        # completely and would dispatch the caller-provided value.
+        from tools.check_rust_stack import calls
+        assembly, address, size, name = self.assemble("""
+            .text
+            .literal .Ltarget, 0x400011f4
+            .global main
+            .type main, @function
+            .align 4
+            main:
+                entry a1, 32
+                loopnez a2, .Lend
+                l32r a4, .Ltarget
+                nop.n
+            .Lend:
+                callx8 a4
+                retw.n
+            .size main, . - main
+        """)
+        with self.assertRaisesRegex(ValueError, "unresolved call"):
+            calls(assembly, address, size, 32, name)
+
 
 if __name__ == "__main__":
     unittest.main()

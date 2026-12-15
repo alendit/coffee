@@ -95,7 +95,7 @@ def _main_phase_frame_failures(frames):
             if frames[name] > budget]
 
 
-def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve):
+def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, paths):
     """Bound the UART paths through synchronous forwarding and diagnostic capture."""
     uart = read_native_source("coffee_uart.c")
 
@@ -142,6 +142,7 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve):
     def check(label, depth, available):
         if depth > available:
             raise RuntimeError(f"{label} needs {depth} B, only {available} B available")
+        paths[label] = {"depth_bytes": depth, "available_bytes": available}
         print(f"{label}: {depth} B of {available} B")
 
     forward = "coffee_forward_serialized_chunk"
@@ -255,7 +256,7 @@ def _verify_gatt_callbacks(objdump, elf, table, callbacks):
         raise RuntimeError("unexpected BLE dispatch table")
 
 
-def _pressure_stack(objdump, elf, symbols, frame_sets, source, rust, reserve):
+def _pressure_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, paths):
     """Report the exact precondition at each of the two I2C driver boundaries."""
     sizes = re.findall(r"constexpr int kPumpStrengthTaskStackBytes = (\d+);", source)
     if len(sizes) != 1:
@@ -283,6 +284,7 @@ def _pressure_stack(objdump, elf, symbols, frame_sets, source, rust, reserve):
     internal = base + rust[check_rust_stack.PRESSURE]
     if internal > budget:
         raise RuntimeError("pressure calculation exceeds the pump task stack")
+    paths["Pump pressure before external I/O"] = {"depth_bytes": internal, "available_bytes": budget}
     print(f"Pump pressure path before external I/O: {internal} B of {budget} B")
     caller = _disassemble(objdump, elf, wrapper)
     limits = {}
@@ -325,6 +327,10 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
         "pump_decision": pump_decision,
         "flow_observer": select_inline("shared flow observer",
             lambda name: name.startswith("brew_observe_flow(")),
+        "flow_handoff": select_inline("flow handoff",
+            lambda name: name.startswith("brew_flow_handoff(")),
+        "promote": select_inline("flow promotion",
+            lambda name: name.startswith("coffee_pump_strength_flow_learning_promote(")),
         "pressure_forecast": select_inline("pressure forecast",
             lambda name: name.startswith("brew_pressure_forecast(")),
         "pressure_shadow": select_inline("pressure forecast diagnostics",
@@ -376,7 +382,8 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
     learner = ("settings_valid", "learning_state_valid", "learning_state_default",
                "learner_reset", "learner_record_prediction", "learner_promote",
                "error_observe", "learner_update")
-    controller = ("controller_observe", "controller_begin_shot",
+    controller = ("controller_observe", "controller_begin_shot", "controller_init",
+                  "controller_suspend_manual",
                   "controller_learning_flow_observe", "controller_learning_prediction_allowed",
                   "handoff_observe", "reset_qualification", "observe_scale")
     for key in learner + controller:
@@ -486,9 +493,14 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
     require("pump_notify", "critical_exit")
     require("pump_decision", "learner_reset")
     require("pump_decision", "learner_promote")
+    require("pump_decision", "promote")
+    require("promote" if selected["promote"] else "pump_decision", "learning_state_valid")
     require("pump_decision", "flow_target_drive")
-    require("pump_decision", "controller_begin_shot")
-    require("pump_decision", "controller_learning_flow_observe")
+    for key in ("controller_begin_shot", "controller_init", "controller_suspend_manual",
+                "controller_learning_flow_observe", "observe_scale", "reset_qualification"):
+        require("pump_decision", key)
+    require("pump_decision", "flow_handoff")
+    require("flow_handoff" if selected["flow_handoff"] else "pump_decision", "handoff_observe")
     require("pump_decision", "flow_observer")
     require("pump_decision", "pressure_forecast")
     require("pump_decision", "pressure_shadow")
@@ -556,7 +568,11 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
     paths = {
         "flow_observation_check": frames["task_main"] + frames["cycle"] +
             frames["pump_wrapper"] + frames["observation_match"],
-        "flow_handoff_observation": learning_owner + max(controller_peaks.values()),
+        "flow_handoff_observation": owner + max(
+            frames["flow_handoff"] + controller_peaks["handoff_observe"],
+            frames["flow_observer"] + controller_peaks["controller_learning_prediction_allowed"],
+            *(controller_peaks[key] for key in controller if key != "controller_observe")),
+        "flow_learning_promotion": owner + frames["promote"] + learning_peaks["learning_state_valid"],
         "flow_history_reset": learning_owner + learning_reset,
         "profile_pressure_forecast": owner + frames["pressure_forecast"] + curve,
         "profile_pressure_shadow": owner + frames["pressure_shadow"] + model_peak,
@@ -1565,10 +1581,12 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission, evidence_path=N
     depths.update(_main_phase_depths(main_frames))
     evidence = {"port_reserve_bytes": fixed_reserve, "irq_reserve_bytes": irq_admission}
     rust = check_rust_stack.check(objdump, elf, symbols, frame_sets, evidence)
+    paths = evidence["selected_task_paths"] = {}
     limits = _transport_stack(objdump, elf, symbols, frame_sets, data_plane_source, rust,
-                              fixed_reserve + irq_admission)
+                              fixed_reserve + irq_admission, paths)
     limits.update(_pressure_stack(objdump, elf, symbols, frame_sets,
-                                  read_data_plane_source("pump"), rust, fixed_reserve + irq_admission))
+                                  read_data_plane_source("pump"), rust, fixed_reserve + irq_admission,
+                                  paths))
     evidence["required_external_subtree_limits_bytes"] = limits
     brew_frames, brew_depths, brew_budget = _brew_owner_stack(
         objdump, elf, symbols, frame_sets, rust, fixed_reserve, irq_admission)
@@ -1624,6 +1642,7 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission, evidence_path=N
         "%s=%d" % (name, brew_frames[name]) for name in (
             "task_main", "cycle", "pump_wrapper", "pump_decision")))
     for name, depth in brew_depths.items():
+        paths["Brew " + name] = {"depth_bytes": depth, "available_bytes": brew_budget}
         print("brew %s path: %d B; reserve remaining: %d B" %
               (name, depth, brew_budget - depth))
 

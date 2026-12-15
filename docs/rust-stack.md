@@ -14,6 +14,8 @@ frame, peak and callees, and the task path arithmetic. `result.json` binds
 the checks to the SHA-256 of the original main ELF. The `rust` object records
 the graph by instruction address, frame and internal peak sizes, ROM leaves,
 the archive hash when supplied, and the required external subtree limits.
+`selected_task_paths` gives the depth and budget after reserves for each
+checked Rust caller path. No unlisted caller inherits these bounds.
 These limits are assumptions for the listed paths. To repeat with the
 original build workspace and its source checkout, set `work` to the absolute
 workspace path and run the following in Bash.
@@ -41,6 +43,8 @@ the compiler, ROM, linked objects or flags requires repeating the check.
    decoding and a fixed stack pointer until a windowed return. For newlib
    math functions that contain alignment gaps, decoding restarts at each
    reachable block after a gap. Overlapping instructions fail the check.
+   The assembly implementation of `__ieee754_sqrtf` lacks unwind metadata.
+   It must decode as a 98-byte leaf with a single 16-byte entry.
    At the end of a hardware loop both repetition and fallthrough are
    possible. The checker invalidates any target not preserved on repetition.
 2. Starting immediately after `entry`, follow both sides of each conditional
@@ -74,8 +78,10 @@ The ROM summary is specific to the SHA-256 checked against the installed
 ESP32-S3 rev0 ROM ELF. Each veneer loads an address and jumps without another
 frame. The gate checks every veneer destination and entry size in
 [`ROM_LEAVES`](../tools/check_rust_stack.py), including the arithmetic
-and conversion helpers. The absence of further calls in those bodies is
-a manual audit of that hash. For example, to inspect the division routine,
+and conversion helpers. Starting at the body, the gate follows all reachable
+branches including auxiliary blocks before the entry. It rejects nested
+calls, additional frames, stack pointer changes and jumps outside the
+checked window. To inspect the division routine,
 run `xtensa-esp32s3-elf-objdump -d --start-address=0x40056124 --stop-address=0x4005617d "$ESP_ROM_ELF_DIR/esp32s3_rev0_rom.elf"`.
 For memcpy also inspect the unaligned helper starting at 0x40056f05, reached
 by branch within the same frame.
@@ -92,22 +98,22 @@ by branch within the same frame.
 
 ## Scope of the evidence
 
-In main image `20261215115840` the PID step used 96 bytes plus a 16-byte
+In main image `20261215121849` the PID step used 96 bytes plus a 16-byte
 division helper. Including the 48-byte task and 320-byte cycle gives
 480 bytes against 3,552 available. The output-stop prediction uses
 592 bytes through the cycle and 608 through command processing. Those
-are bounds for the specified paths, not all branches through the task.
+are bounds for the specified paths. Other branches need separate checks.
 
 The pressure acquisition entry uses 224 bytes. Its internal peak is
 288 bytes including nested helpers. During synchronous I/O the caller
 retains 592 + 208 + 224 bytes and the start or read adapter adds 48 or 32
 bytes. With a 3,072-byte pump task and the same reserves, the entire
 transmit subtree must fit in 1,456 bytes and the receive subtree in 1,472.
-These are **requirements on ESP-IDF**, not measured bounds on its drivers.
+These are **requirements on ESP-IDF**. The driver subtrees remain unproven.
 The callbacks must not reenter acquisition. The checker verifies the driver
 entry frames fit and reports the remaining proof obligations explicitly.
 
-The gate covers 134 linked Rust entry points and 214 functions including
+The gate covers 164 linked Rust entry points and 268 functions including
 the iterator helpers pulled in from core and reachable newlib math helpers.
 The largest internal peak is
 880 bytes in the cleaning handoff. Thus 880
@@ -126,6 +132,9 @@ excludes the stack used by external callbacks and the task reserves.
 | Storage task through batch capture and JSONL encoding | 1,200 B | 7,648 B |
 | Storage through thermal fit, including libm error handling | 688 B | 7,648 B |
 | Brew task through cleaning handoff | 1,360 B | 3,552 B |
+| Brew task through pump tracking and pressure limit | 2,000 B | 3,552 B |
+| Brew task through the 21-delay QR update | 1,920 B | 3,552 B |
+| Brew task through a timed stage transition | 1,536 B | 3,552 B |
 | BLE manager through discovery before GATT callbacks | 992 B | 3,552 B |
 | BLE manager through sample processing | 960 B | 3,552 B |
 | BLE manager through timer transitions | 1,152 B | 3,552 B |

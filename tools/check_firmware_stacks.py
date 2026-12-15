@@ -124,6 +124,10 @@ def check(elf, toolchain, output):
     receipt.write_text(json.dumps({"result": "PASS", "elf_sha256": original_hash,
                                    "rust": rust,
                                    "protected_sections": protected}, indent=2) + "\n")
+    print("Rust graph covers %d linked entries and %d functions. Maximum internal stack is %d B."
+          % (len(rust["entry_peaks_bytes"]), len(rust["functions"]), rust["max_internal_bytes"]))
+    print("Selected task paths depend on external subtree limits (bytes)",
+          rust["required_external_subtree_limits_bytes"])
     print("PASS: telemetry/storage stack gates and brew cycle frame; evidence: %s" % output)
 
 

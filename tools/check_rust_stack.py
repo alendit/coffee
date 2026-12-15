@@ -199,26 +199,27 @@ WRITES = set("""
 add add.n add.s addi addi.n addmi addx2 addx4 addx8 and extui float.s l16ui l16si
 l32i l32i.n l32r l8ui lsi max maxu min minu mov.n mov.s movi movi.n
 mul.s mull mulsh muluh neg ole.s olt.s or rfr sext sll slli src srl srai srli sub sub.s
-trunc.s ufloat.s ule.s ult.s un.s wfr xor rsil rsr.prid moveqz neg.s saltu
+trunc.s utrunc.s ufloat.s ule.s ult.s un.s wfr xor rsil rsr.prid moveqz neg.s saltu
 madd.s msub.s sra movltz oeq.s nsau movnez movf movt
 addexp.s addexpm.s const.s divn.s maddn.s mksadj.s nexp01.s sqrt0.s
+div0.s mkdadj.s rsr.ps movgez abs quou remu
 """.split())
 STORES = {"s8i", "s16i", "s32i", "s32i.n", "ssi"}
 BRANCHES = set("""
 beq beqi beqz beqz.n bf bge bgei bgeu bgeui bgez blt blti bltu bltui bltz
-bne bnei bnez bnez.n bt bbci bbsi bnall bany
+bne bnei bnez bnez.n bt bbci bbsi bnall bany ball bnone loopnez
 """.split())
 INSTRUCTION = re.compile(r"^\s*([0-9a-f]+):\s+([0-9a-f]{4,6})\s+(\S+)\s*(.*)$")
 
 
-def decode(disassembly, start, size, frame, *, disassemble_at=None):
+def decode(disassembly, start, size, frame, *, disassemble_at=None, before=0):
     code = {}
     pending = [start]
     while pending:
         pc = pending.pop()
         if pc in code:
             continue
-        if not start <= pc < start + size:
+        if not start - before <= pc < start + size:
             raise ValueError(f"branch outside body at {pc:#x}")
         # Newlib inserts padding after unconditional transfers. A linear
         # sweep can decode it together with part of the next instruction.
@@ -248,7 +249,7 @@ def decode(disassembly, start, size, frame, *, disassemble_at=None):
     if start not in code:
         raise ValueError(f"missing entry at {start:#x}")
     if disassemble_at:
-        end = start
+        end = start - before
         for pc in sorted(code):
             if pc < end:
                 raise ValueError(f"overlapping instructions at {pc:#x}")
@@ -292,13 +293,14 @@ def _private_slots(code, frame):
     return limit
 
 
-def calls(disassembly, start, size, frame, name, *, disassemble_at=None):
+def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=0):
     """Prove fixed SP and resolve every reachable call. Keep only must-facts."""
-    code = decode(disassembly, start, size, frame, disassemble_at=disassemble_at)
+    code = decode(disassembly, start, size, frame, disassemble_at=disassemble_at,
+                  before=before)
     private = _private_slots(code, frame)
     loops = {}
     for pc, (begin, op, args) in code.items():
-        if op == "loop":
+        if op in ("loop", "loopnez"):
             end = int(args[-1].split()[0], 16)
             if begin >= end or end not in code or end in loops:
                 raise ValueError(f"invalid hardware loop at {pc:#x}")
@@ -388,7 +390,8 @@ def calls(disassembly, start, size, frame, name, *, disassemble_at=None):
                 facts.pop(slot, None)
                 if op in ("s32i", "s32i.n") and dest in facts and slot + 4 <= private:
                     facts[slot] = facts[dest]
-        elif op not in ("nop", "nop.n", "ssl", "ssr", "ssai", "loop", "memw"):
+        elif op not in ("nop", "nop.n", "ssl", "ssr", "ssai", "ssa8l",
+                        "loop", "memw", "rsync", "wsr.ps"):
             raise ValueError(f"unsupported instruction {op} at {pc:#x}")
         join(following, facts)
     if name == PRESSURE and callbacks != {"start", "read"}:
@@ -414,26 +417,31 @@ def peaks(graph, frames, leaves):
 
 
 def _verify_rom(objdump, rom):
-    """Check all manual leaf summaries against the audited, immutable image."""
+    """Verify veneer, fixed frame and the entire reachable leaf body."""
     if hashlib.sha256(rom.read_bytes()).hexdigest() != ROM_SHA256:
         raise ValueError("unrecognized ESP32-S3 ROM image")
 
     def read(address, size):
-        dump = subprocess.check_output([
+        return subprocess.check_output([
             str(objdump), "-d", "--start-address=%#x" % address,
             "--stop-address=%#x" % (address + size), str(rom)], text=True)
-        return [(int(m[1], 16), m[3], m[4]) for line in dump.splitlines()
-                if (m := INSTRUCTION.match(line))]
 
     for veneer, (name, body, frame) in ROM_LEAVES.items():
-        jump = read(veneer, 6)
+        jump = [(int(m[1], 16), m[3], m[4]) for line in read(veneer, 6).splitlines()
+                if (m := INSTRUCTION.match(line))]
         if (len(jump) != 2 or jump[0][:2] != (veneer, "l32r")
                 or not jump[0][2].startswith("a9, ") or f"({body:x} " not in jump[0][2]
                 or jump[1] != (veneer + 3, "jx", "a9")):
             raise ValueError(f"unrecognized ROM veneer for {name}")
-        if read(body, 3) != [(body, "entry", f"a1, {frame}")]:
-            raise ValueError(f"unrecognized ROM frame for {name}")
+        # ROM assembly shares tails and uses auxiliary blocks before the
+        # symbol (e.g. unaligned memcpy). Permit a bounded decode window on
+        # either side. Escaping it, allocating again or calling is an error.
+        def block(pc):
+            return read(pc, body + 1024 - pc)
 
+        if calls(block(body), body, 1024, frame, name,
+                 disassemble_at=block, before=1024):
+            raise ValueError(f"non-leaf ROM function {name}")
 
 
 def check(objdump, elf, symbols, frame_sets, evidence=None):

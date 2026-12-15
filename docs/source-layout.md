@@ -22,6 +22,11 @@ and accepts a snapshot and scratch storage from its caller.
 | Recipe selection, brew admission, recorded revision and stage transitions | `shot_recipes.hpp`, `shot_progress.hpp`, `data_plane_brew_*` |
 | Brew input publication, coherent reads and stop-run lifecycle | `brew_observations.hpp` |
 | Pump decision calculation and conditional commit | `brew_pump_decision.cpp`, `data_plane_brew_api.inc.hpp` |
+| Pump calibration, limiting, scale handoff and per-shot learning | [Rust pump model](../firmware/rust/pump.rs), [controller](../firmware/rust/pump/controller.rs), [learner](../firmware/rust/pump/learn.rs) |
+| Pressure conversion, acquisition and filtering | [Rust pressure driver](../firmware/rust/pressure.rs) |
+| UART capture, forwarding and lifecycle | [Rust transport](../firmware/rust/transport/mod.rs) |
+| Scale protocol, connection state and timer | [Rust scale](../firmware/rust/scale.rs), [state machines](../firmware/rust/scale/) |
+| PID, output-stop prediction and thermal fit | [Rust brew functions](../firmware/rust/brew.rs), [thermal fit](../firmware/rust/thermal.rs) |
 | UART forwarding, native control operations and MicroPython bindings | `coffee_uart.c`, `coffee_uart_control_native.inc.h`, `coffee_uart_control_binding.inc.h` |
 | BLE connection, GATT, scale events and bindings | `coffee_ble.c`, `coffee_ble_*.inc.h` |
 | SQLite schema, transactions, admission and queries | `shot_store.cpp`, `shot_store_*.inc.hpp` |

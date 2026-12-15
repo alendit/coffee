@@ -44,7 +44,9 @@ including `b4539a251239d9a407f93e873c6323e12424cd68`. This compiles the original
 implementation from that commit in a temporary directory, links it with the
 Rust code, and compares PID state, stop predictions, ADC conversions, scale
 frames and advertisements, scale timer and connection state, thermal calibration,
-capture JSONL, control packets and request receipts.
+capture JSONL, control packets and request receipts. The pump comparison covers
+calibration curves, pressure limits and release, manual override, delayed
+observations and the packed triangular fit after each update.
 It compares events and controller state after each input byte for a recorded
 shot and a damaged replay, both with a plan and with a timed service command.
 This host-only check runs in CI. The [stack proof](rust-stack.md) uses the linked firmware
