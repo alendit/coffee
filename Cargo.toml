@@ -6,6 +6,12 @@ edition = "2024"
 rust-version = "1.85"
 publish = false
 
+[features]
+# Link the brew task to the simulated clock, sensors and UART on the host.
+brew-host = []
+# Exercise the real pump transaction in the storage and data-plane harness.
+pump-host = []
+
 [lib]
 path = "firmware/rust/lib.rs"
 crate-type = ["staticlib"]

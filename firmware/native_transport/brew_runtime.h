@@ -5,7 +5,9 @@
 #include <stdint.h>
 
 #include "brew_pid.h"
+#ifndef ESP_PLATFORM
 #include "steam_temperature_pid.h"
+#endif
 #include "temperature_learning.h"
 
 #define COFFEE_BREW_SESSION_BYTES 64U

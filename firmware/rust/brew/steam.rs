@@ -1,14 +1,32 @@
 //! Steam and preheat share a filtered derivative, while their sampling
 //! owners choose the time constant. Their integral only stores heat.
 use super::Pid;
+#[cfg(not(target_arch = "xtensa"))]
 use core::mem::MaybeUninit;
 
-#[repr(C)]
+#[derive(Default, Clone, Copy)]
+#[cfg_attr(not(target_arch = "xtensa"), repr(C))]
 pub struct Gains {
-    target: f32,
-    kp: f32,
-    ki: f32,
-    kd: f32,
+    pub(super) target: f32,
+    pub(super) kp: f32,
+    pub(super) ki: f32,
+    pub(super) kd: f32,
+}
+
+#[cfg(any(target_arch = "xtensa", feature = "brew-host"))]
+impl Gains {
+    pub(super) const STEAM: Self = Self {
+        target: 140.0,
+        kp: 0.2,
+        ki: 0.07,
+        kd: 12.0,
+    };
+    pub(super) const PREHEAT: Self = Self {
+        target: 0.0,
+        kp: 0.022,
+        ki: 0.000075,
+        kd: 0.0,
+    };
 }
 
 const _: () = {
@@ -16,16 +34,20 @@ const _: () = {
     assert!(size_of::<Pid>() == 24);
 };
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_steam_pid_config_valid(config: Option<&Gains>) -> bool {
-    config.is_some_and(|c| {
-        (0.0..=150.0).contains(&c.target)
-            && (0.0..=5.0).contains(&c.kp)
-            && (0.0..=2.0).contains(&c.ki)
-            && (0.0..=120.0).contains(&c.kd)
-    })
+    config.is_some_and(valid)
 }
 
+pub(super) fn valid(c: &Gains) -> bool {
+    (0.0..=150.0).contains(&c.target)
+        && (0.0..=5.0).contains(&c.kp)
+        && (0.0..=2.0).contains(&c.ki)
+        && (0.0..=120.0).contains(&c.kd)
+}
+
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_steam_pid_step_filtered(
     state: Option<&mut Pid>,
@@ -38,6 +60,22 @@ pub extern "C" fn coffee_steam_pid_step_filtered(
     let (Some(s), Some(c), Some(out)) = (state, config, out) else {
         return -1;
     };
+    let mut value = 0.0;
+    let code = step_filtered(s, c, at, temperature, filter, &mut value);
+    if code == 0 {
+        out.write(value);
+    }
+    code
+}
+
+pub(super) fn step_filtered(
+    s: &mut Pid,
+    c: &Gains,
+    at: u64,
+    temperature: f32,
+    filter: f32,
+    out: &mut f32,
+) -> i32 {
     if at == 0 || !temperature.is_finite() {
         return -1;
     }
@@ -77,10 +115,10 @@ pub extern "C" fn coffee_steam_pid_step_filtered(
     s.previous_rx_us = at;
     s.previous_temperature_c = temperature;
     // Both signs of zero mean a positive zero duty on the wire.
-    out.write(if total == 0.0 {
+    *out = if total == 0.0 {
         0.0
     } else {
         total.clamp(0.0, 1.0)
-    });
+    };
     0
 }

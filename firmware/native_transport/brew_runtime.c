@@ -3,11 +3,8 @@
 
 #include "brew_command_slot.h"
 #include "brew_owner.h"
-#include "brew_safety.h"
 #include "data_plane.h"
 #include "machine_event_subscription.h"
-#include "coffee_ble.h"
-#include "brew_output_stop_decision.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -27,27 +24,12 @@
 
 #define BREW_TASK_STACK_BYTES 4096U
 #define BREW_TASK_PERIOD_MS 200U
-#define BREW_CONTROL_MAX_GAP_US 500000ULL
-#define BREW_LEASE_MS 500U
-#define BREW_RENEW_MS 200U
-#define BREW_SESSION_RENEW_MS 20000U
-#define BREW_WINDOW_US 1000000ULL
-#define BREW_PATH_RENEW_US 200000ULL
-#define EM_XTENSA 94U
-#include "brew_thermal.h"
 
-typedef enum {
-    BREW_PHASE_STOCK = 0,
-    BREW_PHASE_DISARMED = 1,
-    BREW_PHASE_WAIT_IDLE = 2,
-    BREW_PHASE_WAIT_START = 3,
-    BREW_PHASE_WAIT_PATH = 4,
-    BREW_PHASE_CLAIM_PENDING = 5,
-    BREW_PHASE_CONTROLLING = 6,
-    BREW_PHASE_BLOCKED = 7,
-    BREW_PHASE_ERROR = 8,
-} brew_phase_t;
+enum { BREW_PHASE_STOCK = 0, BREW_PHASE_ERROR = 8 };
+_Static_assert(sizeof(TickType_t) == sizeof(uint32_t), "brew clock width");
 
+// Only the RTOS mailbox, cancellation fence and published copies live
+// here. Control never lends its live PID, model or shot state to readers.
 static const char *TAG = "coffee_brew";
 static TaskHandle_t s_task = NULL;
 static SemaphoreHandle_t s_management_mutex = NULL;
@@ -58,125 +40,17 @@ static portMUX_TYPE s_identity_mux = portMUX_INITIALIZER_UNLOCKED;
 /* Rare cancellation metadata shares the existing identity fence. It is kept
  * separate from the runtime task's single-writer status snapshot. */
 static coffee_brew_revocation_t s_last_revocation;
-static coffee_brew_last_stop_t s_last_stop;
+
+static uint8_t s_started;
+static uint32_t s_next_command_id;
+static uint32_t s_completed_id;
+static int32_t s_completed_result;
+static uint32_t s_arm_epoch;
 static char s_arm_session[COFFEE_BREW_SESSION_BYTES];
 static coffee_brew_status_t s_status;
-static volatile uint32_t s_status_sequence;
-static coffee_brew_pid_state_t s_pid;
-static coffee_brew_pid_config_t s_config;
-static coffee_steam_pid_config_t s_steam_config = {
-    140.0f, 0.2f, 0.07f, 12.0f
-};
-static coffee_steam_pid_state_t s_steam_pid = {};
-static coffee_steam_pid_config_t s_preheat_config = {
-    0.0f, 0.022f, 0.000075f, 0.0f
-};
-static coffee_steam_pid_state_t s_preheat_pid = {};
-typedef enum {
-    PREHEAT_WARMUP_UNDECIDED = 0,
-    PREHEAT_WARMUP_HEATING = 1,
-    PREHEAT_WARMUP_COASTING = 2,
-    PREHEAT_WARMUP_HOLD = 3,
-} preheat_warmup_stage_t;
-static preheat_warmup_stage_t s_preheat_warmup_stage;
-static uint64_t s_preheat_maintenance_until_us;
-static uint64_t s_preheat_power_epoch_us;
-static uint8_t s_preheat_power_epoch_seen;
-static uint8_t s_preheat_cold_sample_pending;
-static uint8_t s_preheat_cold_epoch_eligible;
-static uint8_t s_armed;
-static uint8_t s_brew_enabled;
-static uint8_t s_steam_enabled;
-static uint8_t s_preheat_enabled;
-static uint8_t s_claimed;
-static uint8_t s_button_intercept_claimed;
-static uint8_t s_output_claimed;
-static uint8_t s_path_on;
-static uint8_t s_cleaning_handoff_done;
-static uint8_t s_idle_ready;
-static uint64_t s_reset_after_us;
-static uint8_t s_shot_active;
-static const char *s_pending_shot_stop_reason;
-static brew_phase_t s_pending_shot_stop_phase;
-static uint8_t s_recorder_started;
-static uint8_t s_recorder_terminal_pending;
-static uint8_t s_recorder_terminal_kind;
-static uint8_t s_recorder_terminal_status;
-static uint8_t s_recorder_terminal_close_reason;
-static char s_recorder_terminal_reason[COFFEE_SHOT_STOP_REASON_BYTES];
-static uint64_t s_recorder_terminal_at_us;
-static uint8_t s_flush_active;
-static uint32_t s_arm_epoch;
-static uint64_t s_request_us;
-static uint64_t s_shot_start_us;
-static uint64_t s_first_pump_on_us;
-static uint64_t s_window_start_us;
-static uint64_t s_last_renew_us;
-static uint64_t s_last_button_renew_us;
-static uint64_t s_last_output_renew_us;
-static uint64_t s_last_session_renew_us;
-static uint64_t s_last_control_sample_rx_us;
-static uint32_t s_gap_generation;
-static uint64_t s_last_brew_rise_us;
-static uint64_t s_last_resolved_brew_press_us;
-static uint32_t s_machine_event_cursor;
-static bool s_machine_event_cursor_valid;
-static uint32_t s_machine_event_lost_seen;
-static bool s_machine_event_lost_seen_valid;
 static coffee_machine_event_batch_t *s_machine_event_batch;
 static coffee_machine_subscription_baseline_t s_machine_event_baseline;
-static uint32_t s_next_command_id;
-static uint64_t s_previous_step_end_us;
-static uint64_t s_interval_total_us;
-static uint32_t s_interval_count;
-static uint32_t s_last_heater_on_us;
-static bool s_have_heater_program;
-static float s_last_pid_demand;
-/* Per-shot settings admitted by the settings/learning owner. Shot lifecycle
- * and stop execution remain in this runtime; there is no second controller. */
-static struct {
-    int32_t runout_cg, learned_correction_cg, target_cg;
-    uint32_t delay_ms, run_generation, lifecycle_epoch;
-    bool threshold_reached;
-    coffee_ble_output_stop_snapshot_t scale;
-} s_output_stop;
-_Static_assert(sizeof(thermal_model_state_t) == 5320 &&
-               offsetof(thermal_model_state_t, history_next_us) == 5128 &&
-               offsetof(thermal_model_state_t, heater_delay_us) == 5192 &&
-               offsetof(thermal_model_state_t, heater_lag) == 5212 &&
-               offsetof(thermal_model_state_t, request_recipe_id) == 5276 &&
-               offsetof(thermal_model_state_t, initialized) == 5309,
-               "Rust live thermal state layout");
-_Static_assert(sizeof(thermal_history_slot_t) == 16U,
-               "thermal history slots must remain compact");
-_Static_assert(sizeof(thermal_model_state_t) <= 6000U,
-               "thermal model history must remain a fixed small buffer");
 
-static thermal_model_state_t s_thermal_model;
-static uint8_t s_bloom_active;
-static uint8_t s_started;
-static uint64_t s_iteration_bridge_us;
-#ifdef COFFEE_BREW_RUNTIME_HOST_TEST
-static uint32_t s_thermal_projection_calculations;
-#endif
-
-static void status_write_begin(void);
-static void status_write_end(void);
-
-static void preheat_warmup_consume(void) {
-    if (s_preheat_warmup_stage == PREHEAT_WARMUP_HEATING ||
-        s_preheat_warmup_stage == PREHEAT_WARMUP_COASTING)
-        s_preheat_warmup_stage = PREHEAT_WARMUP_HOLD;
-}
-
-static void preheat_warmup_cancel_epoch(void) {
-    s_preheat_warmup_stage = PREHEAT_WARMUP_HOLD;
-    s_preheat_cold_sample_pending = 0U;
-    s_preheat_cold_epoch_eligible = 0U;
-}
-
-/* Event-only interlocks are momentary mode buttons. The native timer owns shot
- * completion, and the current brew input owns effective pump/valve state. */
 static const coffee_machine_subscription_filter_t s_brew_machine_event_filter = {
     .direction_mask = 0xffU,
     .signal_mask =
@@ -202,29 +76,62 @@ static uint32_t s_host_slot_take_checks;
 #define BREW_SLOT_TAKE() coffee_brew_command_slot_take(&s_command_state)
 #endif
 
-#include "brew_runtime_thermal_model.inc.h"
 
-typedef struct {
-    const char *reason;
-    bool gap;
-    uint64_t brew_rise_us;
-} brew_event_observer_t;
+void *coffee_brew_take(TickType_t *wake) {
+    *wake = xTaskGetTickCount();
+    return coffee_data_plane_take_brew_scratch();
+}
+
+uint64_t coffee_brew_tick(void) {
+    return (uint64_t)esp_timer_get_time();
+}
+
+bool coffee_brew_wait(TickType_t *wake) {
+    vTaskDelayUntil(wake, pdMS_TO_TICKS(BREW_TASK_PERIOD_MS));
+#ifdef COFFEE_BREW_RUNTIME_HOST_TEST
+    return false;
+#else
+    return true;
+#endif
+}
+
+const coffee_brew_command_t *coffee_brew_take_command(void) {
+    return BREW_SLOT_READY() && BREW_SLOT_TAKE() ? &s_command : NULL;
+}
+
+void coffee_brew_publish(const coffee_brew_status_t *status, bool complete) {
+    // The entire copy is fenced. Reading and writing a non-atomic status
+    // concurrently and checking a sequence afterwards would be a data race.
+    portENTER_CRITICAL(&s_identity_mux);
+    s_status = *status;
+    portEXIT_CRITICAL(&s_identity_mux);
+    if (complete) {
+        s_completed_id = status->command_id;
+        s_completed_result = status->command_result;
+        coffee_brew_command_slot_complete(&s_command_state);
+    }
+}
+
+bool coffee_brew_identity_arm(const coffee_brew_command_t *command) {
+    portENTER_CRITICAL(&s_identity_mux);
+    bool current = command->epoch == coffee_brew_runtime_epoch();
+    if (current) {
+        memcpy(s_arm_session, command->session_id, sizeof(s_arm_session));
+        s_arm_epoch = command->epoch;
+    }
+    portEXIT_CRITICAL(&s_identity_mux);
+    return current;
+}
+
+void coffee_brew_identity_disarm(void) {
+    portENTER_CRITICAL(&s_identity_mux);
+    s_arm_session[0] = 0;
+    portEXIT_CRITICAL(&s_identity_mux);
+}
 
 #include "brew_runtime_machine_events.inc.h"
-
-/* Called only by the brew owner task. Bridge time includes native claim,
- * renew, program, release, and their existing settle/lock waits. */
-#include "brew_runtime_output_lifecycle.inc.h"
-
-#include "brew_runtime_steam_control.inc.h"
-#include "brew_runtime_preheat_control.inc.h"
-
-static void cycle(void *scratch) __attribute__((noinline));
-#include "brew_runtime_cycle.inc.h"
-
 #include "brew_runtime_api.inc.h"
-
 #ifdef COFFEE_BREW_RUNTIME_HOST_TEST
+#include "brew_thermal.h"
 #include "brew_runtime_host_test.inc.h"
-
 #endif

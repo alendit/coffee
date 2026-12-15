@@ -831,9 +831,11 @@ bool coffee_data_plane_brew_input(coffee_brew_input_t *input);
 bool coffee_data_plane_brew_runtime_snapshot(
     coffee_brew_runtime_snapshot_t *snapshot);
 void coffee_data_plane_brew_request_snapshot(coffee_brew_request_snapshot_t *request);
+#ifndef ESP_PLATFORM
 bool coffee_data_plane_brew_pump_decision_step(void *scratch,
     const coffee_brew_runtime_snapshot_t *snapshot,
     coffee_brew_pump_decision_status_t *status);
+#endif
 bool coffee_data_plane_brew_lifecycle(uint8_t kind, uint64_t at_us,
                                       uint8_t terminal_status,
                                       uint8_t thermal_close_reason,

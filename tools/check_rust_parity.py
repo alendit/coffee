@@ -150,6 +150,62 @@ done:
                    input=b"".join(str(len(s)).encode() + b":" + s for s in cases))
 
 
+def compare_brew_turns(work):
+    """Trace the old and new task at the same point after every turn."""
+    from tools.test_brew_native import build_runtime_witness
+
+    base = work / "reference"
+    base.mkdir()
+    with subprocess.Popen(["git", "archive", UPSTREAM, "firmware/native_transport",
+                           "tools/native_transport"], cwd=ROOT, stdout=subprocess.PIPE) as archive:
+        subprocess.run(["tar", "-xf", "-", "-C", base], stdin=archive.stdout, check=True)
+        if archive.wait():
+            raise RuntimeError("could not load upstream brew harness")
+
+    tests = ROOT / "tools/native_transport"
+    header = tests / "trace_brew.h"
+    def trace(src, name):
+        binary = base / name
+        output = base / f"{name}.trace"
+        harness = base / "trace.c"
+        fixtures = src / "tools/native_transport"
+        harness.write_text(f'#include "{header}"\n'
+                           f'#include "{fixtures}/test_brew_runtime_cycle.c"\n')
+        if src == ROOT:
+            build_runtime_witness(binary, harness)
+        else:
+            native = base / "firmware/native_transport"
+            objects = []
+            for unit in ("brew_runtime.c", "brew_pid.c", "temperature_learning.c",
+                         "transport_core.c", "control_core.c", "brew_output_stop_decision.cpp",
+                         harness):
+                path = native / unit
+                obj = base / (path.name + ".o")
+                hooks = (["-Dcoffee_brew_pid_step=test_pid_step",
+                          "-Dcoffee_brew_pid_reset=test_pid_reset"] if unit == "brew_runtime.c" else [])
+                args = ["cc", "-std=c11"] if path.suffix == ".c" else ["c++", "-std=c++11"]
+                subprocess.run([*args, "-ffp-contract=off", "-O2",
+                                "-DCOFFEE_BREW_RUNTIME_HOST_TEST=1", *hooks,
+                                "-I", native, "-I", fixtures, "-c", path, "-o", obj], check=True)
+                objects.append(obj)
+            subprocess.run(["c++", *objects, "-lm", "-o", binary], check=True)
+        subprocess.run([binary], env=dict(os.environ, COFFEE_BREW_TRACE=str(output)),
+                       stdout=subprocess.DEVNULL, check=True)
+        return output
+
+    reference = trace(base, "before")
+    candidate = trace(ROOT, "after")
+    count = 0
+    with reference.open("rb") as old, candidate.open("rb") as new:
+        for count, (expected, actual) in enumerate(zip(old, new, strict=True), 1):
+            if actual != expected:
+                raise RuntimeError(f"brew status differs at turn {count}: "
+                                   f"{expected!r} != {actual!r}")
+    if not count:
+        raise RuntimeError("empty brew lifecycle comparison")
+    print(f"PASS brew runtime, {count} complete task snapshots", flush=True)
+
+
 def run():
     archive = rust_library()
     with tempfile.TemporaryDirectory(prefix="coffee-parity-") as tmp:
@@ -182,6 +238,7 @@ def run():
                         ROOT / "firmware/native_transport/ota_transaction.c", work / "ota_transaction.o",
                         archive, "-lm", "-o", binary], check=True)
         subprocess.run([binary], check=True)
+        compare_brew_turns(work)
         compare_recording(work, flags, archive)
         compare_thermal(work, flags, archive)
         compare_input(work, flags, archive)

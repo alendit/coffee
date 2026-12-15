@@ -1867,7 +1867,7 @@ int main() {
             extract(source, "void publish_shot_live_status(",
                     "\nconstexpr int kPumpStrengthTaskStackBytes"),
             extract(source,
-                    'struct BrewDecisionContext {',
+                    'extern "C" void coffee_brew_enter(',
                     'extern "C" bool coffee_data_plane_brew_runtime_snapshot('),
             extract(source,
                     'extern "C" bool coffee_data_plane_brew_runtime_snapshot(',
@@ -5868,7 +5868,7 @@ int main() {
                 str(NATIVE / "shot_json.cpp"),
                 str(NATIVE / "brew_pump_decision.cpp"),
                 str(NATIVE / "coffee_sqlite_vfs.cpp"), str(sqlite_object),
-                *rust_link_args(),
+                *rust_link_args(feature="pump-host"),
                 "-o", str(executable),
             ]
             built = subprocess.run(command, cwd=ROOT, text=True,

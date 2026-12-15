@@ -1,7 +1,7 @@
 //! Replay delayed heater and water inputs into a two-parameter thermal fit.
 //! The storage owner supplies the history buffer. Preserve the sample order
 //! and the C model's f32 dynamics followed by f64 least-squares accumulation.
-mod live;
+pub(crate) mod live;
 
 use core::{
     ffi::{c_char, c_long},

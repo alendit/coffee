@@ -27,17 +27,14 @@ def build_runtime_witness(executable, harness=None, shared=False):
         objects = []
         for index, source in enumerate(sources):
             output = Path(object_dir) / ("c-%02d.o" % index)
-            hooks = (["-Dcoffee_brew_pid_step=test_pid_step",
-                      "-Dcoffee_brew_pid_reset=test_pid_reset"]
-                     if source.name == "brew_runtime.c" else [])
-            subprocess.run([compiler, "-std=c11", "-O2", "-Wall", "-Wextra",
-                "-Werror", "-DCOFFEE_BREW_RUNTIME_HOST_TEST=1", *hooks,
+            subprocess.run([compiler, "-std=c11", "-O2", "-ffp-contract=off", "-Wall", "-Wextra",
+                "-Werror", "-DCOFFEE_BREW_RUNTIME_HOST_TEST=1",
                 "-fPIC", *include_flags, "-c", str(source), "-o", str(output)],
-                check=True, cwd=ROOT, capture_output=True, text=True)
+                check=True, cwd=ROOT)
             objects.append(str(output))
         subprocess.run([cxx, *(["-shared"] if shared else []),
-            *objects, *rust_link_args(), "-o", str(executable)],
-            check=True, cwd=ROOT, capture_output=True, text=True)
+            *objects, *rust_link_args(feature="brew-host"), "-o", str(executable)],
+            check=True, cwd=ROOT)
 
 
 class NativeBrewTests(unittest.TestCase):

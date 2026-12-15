@@ -102,15 +102,8 @@ extern "C" bool coffee_data_plane_brew_lifecycle(
     return true;
 }
 
-struct BrewDecisionContext {
-    BrewPumpDecisionScratch *owner;
-    const coffee_brew_runtime_snapshot_t *snapshot;
-    bool notify_worker;
-    bool flow_learning_completed;
-};
-
-static void brew_enter(void *) { portENTER_CRITICAL(&s_lock); }
-static void brew_leave(void *) { portEXIT_CRITICAL(&s_lock); }
+extern "C" void coffee_brew_enter(void) { portENTER_CRITICAL(&s_lock); }
+extern "C" void coffee_brew_leave(void) { portEXIT_CRITICAL(&s_lock); }
 
 static void brew_fence_locked(coffee_brew_fence_t *out) {
     out->generation = s_brew_pump_command_generation;
@@ -122,10 +115,9 @@ static void brew_fence_locked(coffee_brew_fence_t *out) {
     memcpy(out->shot_id, s_pump_strength.shot_id, sizeof(out->shot_id));
 }
 
-static void brew_prepare_locked(void *context, coffee_brew_fence_t *out) {
-    auto &ctx = *static_cast<BrewDecisionContext *>(context);
-    auto *owner = ctx.owner;
-    const auto *snapshot = ctx.snapshot;
+extern "C" void coffee_brew_prepare_locked(void *scratch,
+        const coffee_brew_runtime_snapshot_t *snapshot, coffee_brew_fence_t *out) {
+    auto *owner = static_cast<BrewPumpDecisionScratch *>(scratch);
     const bool executing = snapshot->native_request.valid &&
         snapshot->native_request.execution_start_us != 0U;
     if ((executing || snapshot->shot_live.phase == COFFEE_SHOT_LIVE_MACHINE) &&
@@ -147,10 +139,9 @@ static void brew_prepare_locked(void *context, coffee_brew_fence_t *out) {
     out->requested_us = snapshot->native_request.requested_us;
 }
 
-static bool brew_calculate(void *context, const char *original_shot_id) {
-    auto &ctx = *static_cast<BrewDecisionContext *>(context);
-    auto *owner = ctx.owner;
-    const auto *snapshot = ctx.snapshot;
+extern "C" bool coffee_brew_calculate(void *scratch,
+        const coffee_brew_runtime_snapshot_t *snapshot, const char *original_shot_id) {
+    auto *owner = static_cast<BrewPumpDecisionScratch *>(scratch);
     const bool debug_shot_ended = owner->flow_learning_shot_id[0] != '\0' &&
         (snapshot->shot_live.phase != COFFEE_SHOT_LIVE_MACHINE ||
          strcmp(owner->flow_learning_shot_id,
@@ -175,27 +166,27 @@ static bool brew_calculate(void *context, const char *original_shot_id) {
     return result.changes_pump();
 }
 
-static bool brew_observe_locked(void *context, coffee_brew_fence_t *out) {
-    auto &ctx = *static_cast<BrewDecisionContext *>(context);
-    auto &pending = ctx.owner->pending;
+extern "C" bool coffee_brew_observe_locked(void *scratch,
+        const coffee_brew_runtime_snapshot_t *snapshot, coffee_brew_fence_t *out) {
+    auto *owner = static_cast<BrewPumpDecisionScratch *>(scratch);
+    auto &pending = owner->pending;
     // Keep an intervening manual override attached to a retried fit.
     if (s_pump_strength.active_override && pending.owns(s_pump_strength))
         pending.disqualify();
     brew_fence_locked(out);
     out->request_valid = s_recipes.request.valid;
     out->requested_us = s_recipes.request.requested_us;
-    const auto *snapshot = ctx.snapshot;
-    return ctx.owner->result.close_only() ?
+    return owner->result.close_only() ?
         s_brew_observations.matches_current_shot_close_locked(s_status, snapshot) :
         s_brew_observations.matches_current_locked(s_status, snapshot);
 }
 
-static void brew_publish_locked(void *context) {
-    auto &ctx = *static_cast<BrewDecisionContext *>(context);
-    auto *owner = ctx.owner;
+extern "C" void coffee_brew_publish_locked(void *scratch, bool *notify_worker,
+        bool *learning_completed) {
+    auto *owner = static_cast<BrewPumpDecisionScratch *>(scratch);
     auto &result = owner->result;
     if (result.changes_pump()) {
-        ctx.notify_worker = owner->apply_to(s_pump_strength);
+        *notify_worker = owner->apply_to(s_pump_strength);
         const auto &profile = owner->profile_candidate;
         s_progress.publish(result.status, profile.shot_start_us, profile.stage_start_us);
     }
@@ -211,7 +202,7 @@ static void brew_publish_locked(void *context) {
             memset(&s_pump_flow_completed_fit, 0, sizeof(s_pump_flow_completed_fit));
         else s_pump_flow_completed_fit = owner->completed_fit_scratch;
         s_control_owner_wake_reasons |= COFFEE_CONTROL_OWNER_WAKE_FLOW_LEARNING;
-        ctx.flow_learning_completed = true;
+        *learning_completed = true;
         pending = {};
     }
     if (result.cancel_auto_stop_owner_id != 0U &&
@@ -221,21 +212,14 @@ static void brew_publish_locked(void *context) {
         s_pump_auto_stop_handoff = {};
 }
 
-extern "C" bool coffee_data_plane_brew_pump_decision_step(void *scratch,
-    const coffee_brew_runtime_snapshot_t *snapshot,
-    coffee_brew_pump_decision_status_t *status) {
-    if (scratch == nullptr || snapshot == nullptr || status == nullptr) return false;
-    static const coffee_brew_transaction_t ops = {
-        brew_enter, brew_leave,
-        brew_prepare_locked, brew_calculate, brew_observe_locked, brew_publish_locked,
-    };
+extern "C" void coffee_brew_finish_decision(void *scratch,
+        const coffee_brew_runtime_snapshot_t *snapshot,
+        coffee_brew_pump_decision_status_t *status, bool notify_worker,
+        bool learning_completed) {
     auto *owner = static_cast<BrewPumpDecisionScratch *>(scratch);
-    BrewDecisionContext ctx{owner, snapshot, false, false};
-    if (!coffee_brew_decide(&ctx, &ops)) return false;
     auto &result = owner->result;
-    bool notify_worker = ctx.notify_worker;
     const bool committed = result.changes_pump();
-    if (ctx.flow_learning_completed) coffee_data_plane_control_owner_wake();
+    if (learning_completed) coffee_data_plane_control_owner_wake();
     if (committed && result.status.profile_active) {
         owner->profile_candidate.pump_off = result.status.profile_pump == COFFEE_PROFILE_PUMP_OFF ||
             owner->candidate.desired_percent == 0U;
@@ -296,7 +280,6 @@ extern "C" bool coffee_data_plane_brew_pump_decision_step(void *scratch,
             &result.debug, owner->candidate.shot_id);
     if (notify_worker) pump_strength_notify_worker();
     *status = result.status;
-    return true;
 }
 
 extern "C" void coffee_data_plane_brew_request_snapshot(

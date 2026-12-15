@@ -1,10 +1,20 @@
 //! Heater PID and output-stop prediction. See brew_pid.h and brew_output_stop_decision.h.
+#[cfg(not(target_arch = "xtensa"))]
 use core::mem::MaybeUninit;
 
+#[cfg(all(target_arch = "xtensa", feature = "brew-host"))]
+compile_error!("the simulated brew platform is only available to host witnesses");
+
 mod input;
+#[cfg(any(target_arch = "xtensa", feature = "pump-host"))]
 mod owner;
+
+#[cfg(any(target_arch = "xtensa", feature = "brew-host", feature = "pump-host"))]
+struct Scratch(core::ptr::NonNull<core::ffi::c_void>);
 mod preinfusion;
 mod profile;
+#[cfg(any(target_arch = "xtensa", feature = "brew-host"))]
+mod runtime;
 mod steam;
 
 // The board and the production host witnesses use the same fixed-size
@@ -16,7 +26,7 @@ mod snapshots {
 use snapshots::Config;
 
 #[derive(Default)]
-#[repr(C)]
+#[cfg_attr(not(target_arch = "xtensa"), repr(C))]
 pub struct Input {
     sample_rx_us: u64,
     sensor_temperature_c: f32,
@@ -28,7 +38,8 @@ pub struct Input {
     previous_applied_valid: u8,
 }
 
-#[repr(C)]
+#[derive(Default)]
+#[cfg_attr(not(target_arch = "xtensa"), repr(C))]
 pub struct Output {
     pid_demand: f32,
     feedforward_demand: f32,
@@ -37,7 +48,7 @@ pub struct Output {
 }
 
 #[derive(Default)]
-#[repr(C)]
+#[cfg_attr(not(target_arch = "xtensa"), repr(C))]
 pub struct Pid {
     previous_rx_us: u64,
     previous_temperature_c: f32,
@@ -47,6 +58,15 @@ pub struct Pid {
 }
 
 impl Pid {
+    #[cfg(any(target_arch = "xtensa", feature = "brew-host"))]
+    const EMPTY: Self = Self {
+        previous_rx_us: 0,
+        previous_temperature_c: 0.0,
+        integral: 0.0,
+        filtered_derivative: 0.0,
+        initialized: 0,
+    };
+
     fn step(&mut self, config: &Config, input: &Input) -> Result<Output, i32> {
         let ff = input.external_feedforward_demand;
         let actual = input.previous_applied_duty;
@@ -119,6 +139,7 @@ impl Pid {
     }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_brew_pid_reset(pid: Option<&mut MaybeUninit<Pid>>) {
     if let Some(pid) = pid {
@@ -126,6 +147,7 @@ pub extern "C" fn coffee_brew_pid_reset(pid: Option<&mut MaybeUninit<Pid>>) {
     }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_brew_pid_step(
     pid: Option<&mut Pid>,
@@ -146,7 +168,7 @@ pub extern "C" fn coffee_brew_pid_step(
 }
 
 #[derive(Default)]
-#[repr(C)]
+#[cfg_attr(not(target_arch = "xtensa"), repr(C))]
 pub struct Decision {
     target_valid: u8,
     output_valid: u8,
@@ -159,6 +181,7 @@ pub struct Decision {
     correction_mcg: i64,
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_brew_output_stop_calculate(
     target_valid: bool,
@@ -173,7 +196,33 @@ pub extern "C" fn coffee_brew_output_stop_calculate(
     decision: Option<&mut MaybeUninit<Decision>>,
 ) {
     let Some(out) = decision else { return };
-    let out = out.write(Decision::default());
+    decide_output_stop(
+        target_valid,
+        target_output_g,
+        has_delta,
+        output_cg,
+        flow_cg_s,
+        consumed_sample_matches,
+        runout_cg,
+        delay_ms,
+        learned_correction_cg,
+        out.write(Decision::default()),
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn decide_output_stop(
+    target_valid: bool,
+    target_output_g: f32,
+    has_delta: bool,
+    output_cg: i32,
+    flow_cg_s: i32,
+    consumed_sample_matches: bool,
+    runout_cg: i32,
+    delay_ms: u32,
+    learned_correction_cg: i32,
+    out: &mut Decision,
+) {
     let scaled = target_output_g * 100.0;
     if !target_valid
         || !target_output_g.is_finite()

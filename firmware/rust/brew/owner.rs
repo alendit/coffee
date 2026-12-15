@@ -1,47 +1,10 @@
-//! Single consumer of the command slot and pump scratch. The platform owns
-//! the RTOS clock, queue, and I/O. Service at most one command before a
-//! mandatory control pass, including when a management operation failed.
-use crate::Context;
-use core::{ffi::c_char, ptr::NonNull};
-
-callback!(take, Take, () -> Context);
-callback!(begin, Begin, () -> u64);
-callback!(check, Check, () -> bool);
-callback!(action, Action, () -> ());
-callback!(finish, Finish, (start: u64) -> ());
-callback!(prepare, Prepare, (out: *mut Fence) -> ());
-callback!(calculate, Calculate, (shot_id: *const c_char) -> bool);
-callback!(observe, Observe, (out: *mut Fence) -> bool);
-
-#[repr(C)]
-pub struct TaskDriver {
-    take: Take,
-    begin: Begin,
-    ready: Check,
-    service: Action,
-    cycle: Action,
-    finish: Finish,
-    wait: Check,
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_brew_task(driver: &TaskDriver) {
-    let mut wake = 0u32;
-    let Some(scratch) = NonNull::new(take(driver.take, (&raw mut wake).cast())) else {
-        return;
-    };
-    loop {
-        let start = begin(driver.begin, scratch.as_ptr());
-        if check(driver.ready, scratch.as_ptr()) {
-            action(driver.service, scratch.as_ptr());
-        }
-        action(driver.cycle, scratch.as_ptr());
-        finish(driver.finish, scratch.as_ptr(), start);
-        if !check(driver.wait, (&raw mut wake).cast()) {
-            break;
-        }
-    }
-}
+//! The pump candidate cannot be committed until its observations and
+//! every authority fence have been checked again under the same lock.
+use super::{
+    Scratch,
+    snapshots::{PumpDecision, Snapshot},
+};
+use core::ffi::{c_char, c_void};
 
 // One bounded snapshot, including the shot's terminated identity. Bytes
 // following the terminator are unspecified in the native pump state.
@@ -95,41 +58,52 @@ impl Fence {
     }
 }
 
-#[repr(C)]
-pub struct Transaction {
-    enter: Action,
-    leave: Action,
-    prepare: Prepare,
-    calculate: Calculate,
-    observe: Observe,
-    publish: Action,
+// These calls are synchronous. Each one receives the same exclusive
+// startup allocation. The driver cannot retain a snapshot or a fence.
+unsafe extern "C" {
+    fn coffee_brew_enter();
+    fn coffee_brew_leave();
+    fn coffee_brew_prepare_locked(owner: *mut c_void, input: &Snapshot, fence: &mut Fence);
+    fn coffee_brew_calculate(owner: *mut c_void, input: &Snapshot, shot: &[c_char; 33]) -> bool;
+    fn coffee_brew_observe_locked(owner: *mut c_void, input: &Snapshot, fence: &mut Fence) -> bool;
+    fn coffee_brew_publish_locked(owner: *mut c_void, notify: &mut bool, completed: &mut bool);
+    fn coffee_brew_finish_decision(
+        owner: *mut c_void,
+        input: &Snapshot,
+        result: &mut PumpDecision,
+        notify: bool,
+        completed: bool,
+    );
 }
 
-struct Owner<'a> {
-    context: Context,
-    ops: &'a Transaction,
-}
-struct Locked<'a, 'b>(&'a mut Owner<'b>);
+struct Locked<'a>(&'a mut Scratch);
 struct Prepared(Fence);
 struct Calculated {
     original: Fence,
     changes_pump: bool,
 }
 
-impl Drop for Locked<'_, '_> {
+#[derive(Default)]
+struct Commit {
+    notify: bool,
+    completed: bool,
+}
+
+impl Drop for Locked<'_> {
     fn drop(&mut self) {
-        action(self.0.ops.leave, self.0.context);
+        unsafe { coffee_brew_leave() };
     }
 }
 
-impl<'ops> Owner<'ops> {
-    fn lock(&mut self) -> Locked<'_, 'ops> {
-        action(self.ops.enter, self.context);
+impl Scratch {
+    fn lock(&mut self) -> Locked<'_> {
+        unsafe { coffee_brew_enter() };
         Locked(self)
     }
 
-    fn calculate(&mut self, Prepared(original): Prepared) -> Calculated {
-        let changes_pump = calculate(self.ops.calculate, self.context, original.shot_id.as_ptr());
+    fn calculate(&mut self, input: &Snapshot, Prepared(original): Prepared) -> Calculated {
+        let changes_pump =
+            unsafe { coffee_brew_calculate(self.0.as_ptr(), input, &original.shot_id) };
         Calculated {
             original,
             changes_pump,
@@ -137,31 +111,60 @@ impl<'ops> Owner<'ops> {
     }
 }
 
-impl Locked<'_, '_> {
-    fn prepare(&mut self) -> Prepared {
+impl Locked<'_> {
+    fn prepare(&mut self, input: &Snapshot) -> Prepared {
         let mut original = Fence::EMPTY;
-        prepare(self.0.ops.prepare, self.0.context, &mut original);
+        unsafe { coffee_brew_prepare_locked(self.0.0.as_ptr(), input, &mut original) };
         Prepared(original)
     }
 
-    fn commit(&mut self, candidate: Calculated) -> bool {
+    fn commit(&mut self, input: &Snapshot, candidate: Calculated) -> Option<Commit> {
         let mut live = Fence::EMPTY;
-        let observed = observe(self.0.ops.observe, self.0.context, &mut live);
+        let mut result = Commit::default();
+        let owner = self.0.0.as_ptr();
+        let observed = unsafe { coffee_brew_observe_locked(owner, input, &mut live) };
         if observed && candidate.original.current(&live) {
-            action(self.0.ops.publish, self.0.context);
-            true
-        } else {
-            // A read-only completion may still report status, but never
-            // publish a stale candidate or promote the retained fit.
-            !candidate.changes_pump
+            unsafe { coffee_brew_publish_locked(owner, &mut result.notify, &mut result.completed) };
+        } else if candidate.changes_pump {
+            return None;
         }
+        // A stale read-only completion may report status. It cannot
+        // publish the candidate or promote the retained fit.
+        Some(result)
     }
 }
 
+#[inline(never)]
+pub(super) fn step(owner: &mut Scratch, input: &Snapshot, out: &mut PumpDecision) -> bool {
+    let prepared = owner.lock().prepare(input);
+    let candidate = owner.calculate(input, prepared);
+    let Some(commit) = owner.lock().commit(input, candidate) else {
+        return false;
+    };
+    // Notifications, UART and history calls all run outside the fence.
+    unsafe {
+        coffee_brew_finish_decision(
+            owner.0.as_ptr(),
+            input,
+            out,
+            commit.notify,
+            commit.completed,
+        )
+    };
+    true
+}
+
+// The host integration harness drives individual decisions between turns.
+#[cfg(all(feature = "pump-host", not(target_arch = "xtensa")))]
 #[unsafe(no_mangle)]
-pub extern "C" fn coffee_brew_decide(context: Context, ops: &Transaction) -> bool {
-    let mut owner = Owner { context, ops };
-    let prepared = owner.lock().prepare();
-    let candidate = owner.calculate(prepared);
-    owner.lock().commit(candidate)
+pub unsafe extern "C" fn coffee_data_plane_brew_pump_decision_step(
+    scratch: *mut c_void,
+    input: Option<&Snapshot>,
+    out: Option<&mut PumpDecision>,
+) -> bool {
+    let (Some(token), Some(input), Some(out)) = (core::ptr::NonNull::new(scratch), input, out)
+    else {
+        return false;
+    };
+    step(&mut Scratch(token), input, out)
 }

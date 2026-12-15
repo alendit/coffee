@@ -13,6 +13,8 @@ typedef struct {
     float flow_ml_s;
 } coffee_brew_pid_config_t;
 
+#ifndef ESP_PLATFORM
+
 typedef struct {
     uint64_t sample_rx_us;
     float sensor_temperature_c;
@@ -52,4 +54,5 @@ int coffee_brew_pid_step(coffee_brew_pid_state_t *pid,
 }
 #endif
 
+#endif
 #endif
