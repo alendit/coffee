@@ -86,8 +86,11 @@ pressure and flow control, pump calibration and learning, Bluetooth scale
 discovery, the shot timer and weight-based stopping. It also schedules heater
 output and runs thermal prediction and PID for brewing, preheating and steam.
 
-The board retains its FreeRTOS tasks, C/C++ hardware and storage code,
-MicroPython workspace and browser UI. The [stack analysis](docs/rust-stack.md)
+Rust runs the brew, pump and telemetry task entries and plans storage,
+display and OTA work. The [runtime ownership guide](docs/rust-ownership.md)
+maps the remaining C/C++ responsibilities, including the device drivers,
+SQLite, panel rendering and MicroPython bindings. The controller and browser
+workspaces retain their public interfaces. The [stack analysis](docs/rust-stack.md)
 gives the compiled bounds, external callback requirements and verification
 commands.
 

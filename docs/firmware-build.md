@@ -54,7 +54,10 @@ covers calibration curves, pressure limits and release, manual override,
 delayed observations and the packed triangular fit after each update.
 The replay compares events and controller state after each input byte for a
 recorded shot and a damaged capture, both with a plan and with a timed
-service command.
+service command. It also compares the storage events from 2,048 simulated
+shots with damaged, missing and split commands. The OTA comparison checks
+6,480 sequences, including interrupted writes and recovery decisions.
+See [runtime ownership](rust-ownership.md) for the application boundaries.
 
 Set `COFFEE_IDF_SOURCE` to the build workspace's `esp-idf` directory to
 also compare cold-boot hardware profiles against the pinned cJSON parser.
@@ -97,11 +100,13 @@ worktree can reuse that toolchain without manually clearing a stale cache.
 Before stamping, the script runs host checks for the linked brew PID, flow
 settings admission through the C interface and SQLite shot storage.
 
-The build runs the [Rust call graph](rust-stack.md), telemetry and storage stack gates before building
-recovery and packaging. It removes Xtensa property metadata only from a temporary
-analysis ELF and verifies that every allocated section and `.debug_frame` retain
-their addresses, flags, sizes and bytes. A failed gate stops the build; passing
-logs and the ELF hash receipt are copied into `artifact/stack-checks/`.
+The build checks the [Rust call graph](rust-stack.md), telemetry and storage
+paths in the main image. It links the same Rust archive into recovery and
+checks the planner in the recovery ELF before packaging. Each check removes
+Xtensa property metadata only from a temporary analysis ELF and verifies that
+every allocated section and `.debug_frame` retain their addresses, flags,
+sizes and bytes. A failed gate stops the build. The stack reports are
+`artifact/stack-checks/result.json` and `artifact/stack-checks/recovery/result.json`.
 To repeat these checks on an existing image, source the pinned ESP-IDF export script first.
 
 ```sh
