@@ -39,17 +39,18 @@ int main(void) {
         if (!first) continue;
         assert(accepted == 1);
         for (size_t i = 0; i < size; ++i) {
-            for (unsigned bit = 1; bit < 256; bit *= 2) {
-                bytes[i] ^= bit;
+            // XOR by each non-zero byte covers every possible replacement.
+            for (unsigned mask = 1; mask < 256; ++mask) {
+                bytes[i] ^= mask;
                 compare(bytes, size);
-                bytes[i] ^= bit;
+                bytes[i] ^= mask;
             }
         }
         // original_decode writes a terminator. Test the prefixes backwards.
         while (size) compare(bytes, --size);
     }
     assert(feof(stdin) && accepted > 1 && count > accepted);
-    printf("PASS %u boot profiles including bit flips and truncations (%u accepted)\n",
+    printf("PASS %u boot profiles including all byte substitutions and truncations (%u accepted)\n",
            count, accepted);
     return 0;
 }
