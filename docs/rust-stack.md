@@ -38,7 +38,11 @@ the compiler, ROM, linked objects or flags requires repeating the check.
    disassembly copy preserves allocated bytes, addresses and unwind data.
    [The Rust checker](../tools/check_rust_stack.py) compares each function's
    Xtensa `entry a1, N` with its compiled unwind frame. It requires contiguous
-   decoding and a fixed stack pointer until a windowed return.
+   decoding and a fixed stack pointer until a windowed return. For newlib
+   math functions that contain alignment gaps, decoding restarts at each
+   reachable block after a gap. Overlapping instructions fail the check.
+   At the end of a hardware loop both repetition and fallthrough are
+   possible. The checker invalidates any target not preserved on repetition.
 2. Starting immediately after `entry`, follow both sides of each conditional
    branch, including back edges. A branch into the prologue would repeat the
    allocation and is rejected. For a register loaded with literal addresses
@@ -68,7 +72,10 @@ the compiler, ROM, linked objects or flags requires repeating the check.
 
 The ROM summary is specific to the SHA-256 checked against the installed
 ESP32-S3 rev0 ROM ELF. Each veneer loads an address and jumps without another
-frame. The following leaf frames were checked in that image. To inspect one,
+frame. The gate checks every veneer destination and entry size in
+[`ROM_LEAVES`](../tools/check_rust_stack.py), including the arithmetic
+and conversion helpers. The absence of further calls in those bodies is
+a manual audit of that hash. For example, to inspect the division routine,
 run `xtensa-esp32s3-elf-objdump -d --start-address=0x40056124 --stop-address=0x4005617d "$ESP_ROM_ELF_DIR/esp32s3_rev0_rom.elf"`.
 For memcpy also inspect the unaligned helper starting at 0x40056f05, reached
 by branch within the same frame.
@@ -85,7 +92,7 @@ by branch within the same frame.
 
 ## Scope of the evidence
 
-In main image `20261215115047` the PID step used 96 bytes plus a 16-byte
+In main image `20261215115840` the PID step used 96 bytes plus a 16-byte
 division helper. Including the 48-byte task and 320-byte cycle gives
 480 bytes against 3,552 available. The output-stop prediction uses
 592 bytes through the cycle and 608 through command processing. Those
@@ -100,8 +107,9 @@ These are **requirements on ESP-IDF**, not measured bounds on its drivers.
 The callbacks must not reenter acquisition. The checker verifies the driver
 entry frames fit and reports the remaining proof obligations explicitly.
 
-The gate covers 130 linked Rust entry points and 195 functions including
-the iterator helpers pulled in from core. The largest internal peak is
+The gate covers 134 linked Rust entry points and 214 functions including
+the iterator helpers pulled in from core and reachable newlib math helpers.
+The largest internal peak is
 880 bytes in the cleaning handoff. Thus 880
 available bytes at the Rust boundary suffice for the Rust frames and
 listed ROM helpers, conditional on the assumptions above. This number
@@ -116,6 +124,8 @@ excludes the stack used by external callbacks and the task reserves.
 | Same paths through finish, capture and ring push | 3,936 B | 4,576 B |
 | UART supervisor, startup and cleanup before callbacks | 320 B | 3,552 B |
 | Storage task through batch capture and JSONL encoding | 1,200 B | 7,648 B |
+| Storage through thermal fit, including libm error handling | 688 B | 7,648 B |
+| Brew task through cleaning handoff | 1,360 B | 3,552 B |
 | BLE manager through discovery before GATT callbacks | 992 B | 3,552 B |
 | BLE manager through sample processing | 960 B | 3,552 B |
 | BLE manager through timer transitions | 1,152 B | 3,552 B |

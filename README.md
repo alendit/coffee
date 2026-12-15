@@ -81,7 +81,8 @@ connection and optional workspace access.
 
 The [Rust controller library](firmware/rust/) runs on the CoreS3. It handles
 UART forwarding and capture, control sessions and frame editing, heater
-scheduling, PID and weight-based stopping, pressure samples and scale data.
+scheduling, PID and weight-based stopping, thermal calibration, pressure
+samples, Bluetooth scale discovery and the shot timer.
 It uses the board's existing FreeRTOS tasks, C/C++ device adapters and
 MicroPython workspace. See the [stack analysis](docs/rust-stack.md) for
 the compiled bounds and their assumptions.

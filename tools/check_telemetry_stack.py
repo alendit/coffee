@@ -196,6 +196,12 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve):
     print(f"Required external bound for each supervisor callback: <= {supervisor - lifecycle} B")
     check("Storage capture JSONL", path("storage_task", "storage_task_loop",
           "storage_task_capture_batch", "encode_record", "coffee_capture_record_jsonl"), storage)
+    fit = ("storage_task", "storage_task_loop", "storage_task_shot_batch", "temperature_fit_after_close")
+    check("Storage thermal calibration", max(
+        path(*fit, "coffee_temperature_model_fit_reset"),
+        path(*fit, "temperature_fit_page", "coffee_temperature_model_fit_observe"),
+        path(*fit, "coffee_temperature_model_fit_finish")), storage)
+
     # BLE manager and telemetry call the same timer owner on different stacks.
     manager = budget(read_native_source("coffee_ble.c"), r"#define COFFEE_BLE_MANAGER_STACK_BYTES (\d+)")
     task = "manager_task"
@@ -417,6 +423,8 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
             selected[name] = matches[0]
 
     stop_functions = {
+        "cleaning": "coffee_uart_brew_cleaning_handoff",
+        "control_cleaning": "coffee_control_service_cleaning_handoff",
         "pid_step": "coffee_brew_pid_step", "pid_reset": "coffee_brew_pid_reset",
         "service_command": "service_command", "reset_demand": "reset_brew_demand",
         "stop_step": "output_stop_step", "weight_stop": "weight_stop",
@@ -465,6 +473,8 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
     require("task_main", "cycle")
     require("task_main", "service_command")
     require("service_command", "stop_calculate")
+    require("cycle", "cleaning")
+    require("cleaning", "control_cleaning")
     require("cycle", "pid_step")
     require("cycle", "pid_reset")
     require("cycle", "reset_demand")
@@ -636,6 +646,8 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
                frames["critical_entry"] + frames["critical_compare"],
                frames["critical_exit"])
     paths.update({
+        "cleaning_handoff": frames["task_main"] + frames["cycle"] + frames["cleaning"] +
+            rust["coffee_control_service_cleaning_handoff"],
         "pid_step": frames["task_main"] + frames["cycle"] + rust["coffee_brew_pid_step"],
         "pid_reset": frames["task_main"] + frames["cycle"] + frames["reset_demand"] +
             rust["coffee_brew_pid_reset"],

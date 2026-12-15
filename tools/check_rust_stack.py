@@ -381,13 +381,35 @@ def peaks(graph, frames, leaves):
     return depths
 
 
+def _verify_rom(objdump, rom):
+    """Check all manual leaf summaries against the audited, immutable image."""
+    if hashlib.sha256(rom.read_bytes()).hexdigest() != ROM_SHA256:
+        raise ValueError("unrecognized ESP32-S3 ROM image")
+
+    def read(address, size):
+        dump = subprocess.check_output([
+            str(objdump), "-d", "--start-address=%#x" % address,
+            "--stop-address=%#x" % (address + size), str(rom)], text=True)
+        return [(int(m[1], 16), m[3], m[4]) for line in dump.splitlines()
+                if (m := INSTRUCTION.match(line))]
+
+    for veneer, (name, body, frame) in ROM_LEAVES.items():
+        jump = read(veneer, 6)
+        if (len(jump) != 2 or jump[0][:2] != (veneer, "l32r")
+                or not jump[0][2].startswith("a9, ") or f"({body:x} " not in jump[0][2]
+                or jump[1] != (veneer + 3, "jx", "a9")):
+            raise ValueError(f"unrecognized ROM veneer for {name}")
+        if read(body, 3) != [(body, "entry", f"a1, {frame}")]:
+            raise ValueError(f"unrecognized ROM frame for {name}")
+
+
+
 def check(objdump, elf, symbols, frame_sets, evidence=None):
     directory = os.environ.get("ESP_ROM_ELF_DIR")
     if not directory:
         raise ValueError("source the pinned ESP-IDF environment for ESP_ROM_ELF_DIR")
     rom = Path(directory) / "esp32s3_rev0_rom.elf"
-    if hashlib.sha256(rom.read_bytes()).hexdigest() != ROM_SHA256:
-        raise ValueError("unrecognized ESP32-S3 ROM image")
+    _verify_rom(objdump, rom)
     print("Rust ROM SHA-256:", ROM_SHA256)
     roots = ROOTS | DIAGNOSTICS.intersection(name for _, _, name in symbols)
     # During firmware builds also catch any newly linked FFI export. A

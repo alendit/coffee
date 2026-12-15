@@ -62,9 +62,22 @@ class FirmwareStackTests(unittest.TestCase):
         self.assertFalse(receipt.exists())
         self.assertTrue((output / "check_telemetry_stack.log").read_text())
 
+    def assemble(self, source):
+        from tools.check_storage_startup_stack import _parse_symbols
+        prefix = str(self.objcopy).removesuffix("objcopy")
+        subprocess.run([prefix+"gcc", "-nostdlib", "-Wl,-e,main", "-x",
+                        "assembler", "-", "-o", self.original], check=True,
+                       input=source, text=True)
+        symbols = _parse_symbols(subprocess.check_output(
+            [prefix+"nm", "-S", self.original], text=True))
+        address, size, name = next(s for s in symbols if s[2] == "main")
+        assembly = subprocess.check_output(
+            [prefix+"objdump", "-d", "--start-address=%#x" % address,
+             self.original], text=True)
+        return assembly, address, size, name
+
     def test_stack_checker_rejects_recursion_indirection_and_stack_adjustment(self):
         from tools.check_rust_stack import calls, peaks
-        from tools.check_storage_startup_stack import _parse_symbols
         # Assemble actual windowed ABI instructions. These stand-alone ELFs
         # are negative controls for the checker, never executable firmware.
         for instruction, error in [
@@ -86,15 +99,7 @@ class FirmwareStackTests(unittest.TestCase):
                     retw.n
                 .size main, . - main
                 """
-                prefix = str(self.objcopy).removesuffix("objcopy")
-                subprocess.run([prefix+"gcc", "-nostdlib", "-Wl,-e,main", "-x",
-                                "assembler", "-", "-o", self.original], check=True,
-                               input=source, text=True)
-                symbols = _parse_symbols(subprocess.check_output(
-                    [prefix+"nm", "-S", self.original], text=True))
-                address, size, name = next(s for s in symbols if s[2] == "main")
-                assembly = subprocess.check_output(
-                    [prefix+"objdump", "-d", self.original], text=True)
+                assembly, address, size, name = self.assemble(source)
                 with self.assertRaisesRegex(ValueError, error):
                     edges = calls(assembly, address, size, 32, name)
                     peaks({address: edges}, {address: 32}, {})
@@ -103,8 +108,6 @@ class FirmwareStackTests(unittest.TestCase):
         # Xtensa Rust shares one callx8 among the service request handlers.
         # An unknown alternative must fail even if another branch is known.
         from tools.check_rust_stack import calls
-        from tools.check_storage_startup_stack import _parse_symbols
-        prefix = str(self.objcopy).removesuffix("objcopy")
         for alternate in ("l32r a8, .Lsecond", "mov.n a8, a3"):
             source = f"""
                 .text
@@ -125,21 +128,37 @@ class FirmwareStackTests(unittest.TestCase):
                     retw.n
                 .size main, . - main
             """
-            subprocess.run([prefix+"gcc", "-nostdlib", "-Wl,-e,main", "-x",
-                            "assembler", "-", "-o", self.original], check=True,
-                           input=source, text=True)
-            symbols = _parse_symbols(subprocess.check_output(
-                [prefix+"nm", "-S", self.original], text=True))
-            address, size, name = next(s for s in symbols if s[2] == "main")
-            assembly = subprocess.check_output(
-                [prefix+"objdump", "-d", "--start-address=%#x" % address,
-                 self.original], text=True)
+            assembly, address, size, name = self.assemble(source)
             if alternate.startswith("l32r"):
                 self.assertEqual(calls(assembly, address, size, 32, name),
                                  {0x400011f4, 0x400011e8})
             else:
                 with self.assertRaisesRegex(ValueError, "unresolved call"):
                     calls(assembly, address, size, 32, name)
+
+    def test_hardware_loop_with_clobbered_second_call_target_fails(self):
+        # The first call is known. A second trip around the hardware loop
+        # would instead dispatch a3, which is not an allowed callback.
+        from tools.check_rust_stack import calls
+        source = """
+            .text
+            .literal .Ltarget, 0x400011f4
+            .global main
+            .type main, @function
+            .align 4
+            main:
+                entry a1, 32
+                l32r a8, .Ltarget
+                loop a2, .Lend
+                callx8 a8
+                mov.n a8, a3
+            .Lend:
+                retw.n
+            .size main, . - main
+        """
+        assembly, address, size, name = self.assemble(source)
+        with self.assertRaisesRegex(ValueError, "unresolved call"):
+            calls(assembly, address, size, 32, name)
 
     def test_static_depth_uses_the_deepest_nested_path(self):
         from tools.check_rust_stack import peaks
