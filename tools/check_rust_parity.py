@@ -124,6 +124,10 @@ def run():
         recipe = upstream("recipe_profile.h")
         original += recipe[recipe.index("static inline"):recipe.rindex("#endif")]
         original += upstream("preinfusion_controller.hpp")
+        for header in ("brew_time_priority.hpp", "brew_profile.hpp", "brew_pressure_tracker.hpp"):
+            original += upstream(header)
+        pump = upstream("brew_pump_decision.cpp")
+        original += pump[pump.index("static float staged_drive"):pump.index("static void calculate_staged_shot")]
         for name in set(re.findall(r"^static .*? (coffee_\w+)\(", original, re.M)):
             original = re.sub(r"\b" + name + r"\b", "upstream_" + name, original)
         (work / "upstream_pump_flow_model.hpp").write_text(original)

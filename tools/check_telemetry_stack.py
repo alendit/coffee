@@ -345,16 +345,8 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
             lambda name: name.startswith("brew_flow_handoff(")),
         "promote": select_inline("flow promotion",
             lambda name: name.startswith("coffee_pump_strength_flow_learning_promote(")),
-        "pressure_forecast": select_inline("pressure forecast",
-            lambda name: name.startswith("brew_pressure_forecast(")),
         "pressure_shadow": select_inline("pressure forecast diagnostics",
             lambda name: name.startswith("brew_pressure_shadow(")),
-        "bloom_drive": select_inline("pressurized bloom drive",
-            lambda name: name.startswith("brew_bloom_drive(")),
-        "curve": select_inline("profile curve",
-            lambda name: name.startswith("brew_profile_curve(")),
-        "pressure_tracking_drive": select_inline("pressure tracking helper",
-            lambda name: name.startswith("pressure_tracking_drive(")),
         "observation_match": select_inline("brew observation check",
             lambda name: name.startswith("BrewObservationOwner::matches_current_locked(")),
         "flow_observe": select_inline("compiled flow observation",
@@ -409,15 +401,13 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
     brew_inputs = ("brew_input_safety", "brew_input_safety_name", "brew_path_active",
                    "brew_rx_fresh", "brew_steam_input_safe", "brew_telemetry_gap_changed",
                    "brew_timer_is_idle")
-    for key in thermal + brew_inputs + preinfusion + ("steam_pid_step_filtered", "steam_pid_config_valid"):
+    profile = ("profile_step", "profile_value", "profile_drive", "profile_forecast",
+               "profile_shadow_drive", "profile_bloom_drive")
+    for key in thermal + brew_inputs + preinfusion + profile + ("steam_pid_step_filtered", "steam_pid_config_valid"):
         name = "coffee_" + key
         selected[key] = select(name, lambda candidate, name=name: candidate == name)
     selected["preheat"] = select_inline("preheat PID wrapper",
         lambda n: n == "preheat_pid_step" or n.startswith("preheat_pid_step$constprop$"))
-    for name in ("step", "enter", "value", "target"):
-        prefix = "brew_profile_" + name + "("
-        selected["profile_" + name] = select_inline(prefix[:-1],
-            lambda candidate, prefix=prefix: candidate.startswith(prefix))
     for name in ("powf", "expf", "logf", "hypotf"):
         selected[name] = select(name, lambda candidate, expected=name:
                                 candidate == expected)
@@ -495,9 +485,6 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
     require("reset_demand", "pid_reset")
     require("cycle", "pump_wrapper")
     require("pump_wrapper", "pump_decision")
-    require("pump_decision", "pressure_tracking_drive")
-    require("pressure_tracking_drive" if selected["pressure_tracking_drive"]
-            else "pump_decision", "pressure_drive")
     require("pump_wrapper", "observation_match")
     stop_caller = "stop_step" if selected["stop_step"] else "cycle"
     require("cycle", "stop_step")
@@ -529,16 +516,17 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
         require("pump_decision", key)
     require("pump_decision", "promote")
     require("promote" if selected["promote"] else "pump_decision", "learning_state_valid")
-    require("pump_decision", "flow_target_drive")
     for key in ("controller_begin_shot", "controller_init", "controller_suspend_manual",
                 "controller_learning_flow_observe", "observe_scale", "reset_qualification"):
         require("pump_decision", key)
     require("pump_decision", "flow_handoff")
     require("flow_handoff" if selected["flow_handoff"] else "pump_decision", "handoff_observe")
     require("pump_decision", "flow_observer")
-    require("pump_decision", "pressure_forecast")
     require("pump_decision", "pressure_shadow")
-    require("pump_decision", "bloom_drive")
+    for key in profile:
+        caller = ("pressure_shadow" if key == "profile_shadow_drive" and selected["pressure_shadow"]
+                  else "pump_decision")
+        require(caller, key)
     observer = "flow_observer" if selected["flow_observer"] else "pump_decision"
     for callee in ("controller_learning_prediction_allowed", "learner_record_prediction", "learner_update", "error_observe",
                    "flow_at", "flow_max", "flow_valid", "estimated_opv"):
@@ -547,15 +535,6 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
     require("pump_decision", "flow_predict")
     require("flow_observe" if selected["flow_observe"] else "pump_decision",
             "controller_observe")
-    # The stage interpreter can be inlined into the pump calculation. When
-    # the compiler retains its own frame, verify and charge that extra level.
-    profile_caller = "profile_step" if selected["profile_step"] else "pump_decision"
-    require("pump_decision", "profile_step")
-    for name in ("enter", "value", "target"):
-        require(profile_caller, "profile_" + name)
-    if selected["profile_target"]:
-        require("profile_target", "profile_value")
-    require("profile_target" if selected["profile_target"] else profile_caller, "flow_predict")
     for name in ("powf", "expf", "logf", "hypotf"):
         require(name, "__ieee754_" + name)
 
@@ -584,18 +563,12 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
     controller_peaks = {key: rust[selected[key][2]] for key in controller}
     pressure_guard = frames["flow_observe"] + max(
         controller_peaks["controller_observe"], frames["fminf"])
-    # Division and integer-to-float helpers are absolute ESP32-S3 ROM
-    # symbols with no linked unwind data, as on the legacy flow path.
-    profile_value = frames["profile_value"]
-    curve = frames["curve"] + max(frames["fmaxf"], frames["fminf"])
-    profile_target = frames["profile_target"] + max(profile_value, curve, prediction)
+    profile_peaks = {key: rust[selected[key][2]] for key in profile}
     learning_owner = owner + frames["flow_observer"]
     # All history scans, delayed observations and QR operations (including
     # their libm descendants) are in the linked Rust graph.
     learning_reset = max(learning_peaks[key] for key in learner
                          if key not in ("error_observe", "learner_update"))
-    pressure_tracking_depth = frames["pressure_tracking_drive"] + max(
-        model_peak, frames["fminf"], frames["fmaxf"])
     phase_descendants = max(
         frames.get("control_sync_owned_mask_locked", 0),
         frames["queue_send"], frames["queue_take"])
@@ -609,16 +582,17 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
         "flow_learning_promotion": owner + frames["promote"] + learning_peaks["learning_state_valid"],
         "flow_history_reset": learning_owner + learning_reset,
         "preinfusion": owner + max(rust[selected[key][2]] for key in preinfusion),
-        "profile_pressure_forecast": owner + frames["pressure_forecast"] + curve,
-        "profile_pressure_shadow": owner + frames["pressure_shadow"] + model_peak,
+        "profile_pressure_forecast": owner + profile_peaks["profile_forecast"],
+        "profile_pressure_shadow": owner + frames["pressure_shadow"] +
+            profile_peaks["profile_shadow_drive"],
         "flow_pressure_inversion": owner + max(
             frames["powf"] + frames["__ieee754_powf"], inversion, pressure_guard),
         "flow_pressure_prediction": owner + max(
             frames["expf"] + frames["__ieee754_expf"], prediction, pressure_guard),
         "profile_actuation": owner + max(inversion, prediction, pressure_guard,
-            pressure_tracking_depth, frames["bloom_drive"], frames["lroundf"]),
-        "profile_transition": owner + frames["profile_step"] +
-            max(frames["profile_enter"], profile_value, profile_target),
+            profile_peaks["profile_drive"], profile_peaks["profile_bloom_drive"], frames["lroundf"]),
+        "profile_transition": owner + max(profile_peaks["profile_step"],
+                                           profile_peaks["profile_value"]),
         "profile_trace": frames["task_main"] + frames["cycle"] +
             frames["pump_wrapper"] + frames["queue_send"] +
             frames["critical_entry"] + frames["critical_compare"],

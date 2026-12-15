@@ -76,6 +76,8 @@ DIAGNOSTICS = {
 ROOTS = {
     "coffee_preinfusion_begin", "coffee_preinfusion_fail", "coffee_preinfusion_init",
     "coffee_preinfusion_observe", "coffee_preinfusion_stop_request_failed",
+    "coffee_profile_step", "coffee_profile_value", "coffee_profile_forecast",
+    "coffee_profile_drive", "coffee_profile_bloom_drive", "coffee_profile_shadow_drive",
     "coffee_profile_program_valid", "coffee_profile_yield_target",
     "coffee_pump_flow_controller_begin_shot",
     "coffee_pump_flow_controller_disable",

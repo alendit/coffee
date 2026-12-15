@@ -2,6 +2,8 @@
 // and the original header selected from Git.
 #include "pump_flow_controller.hpp"
 #include "preinfusion_controller.hpp"
+#include "brew_pump_decision.hpp"
+#include "brew_pressure_tracker.hpp"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -9,6 +11,9 @@
 #undef COFFEE_PUMP_FLOW_MODEL_HPP
 #undef COFFEE_PUMP_FLOW_CONTROLLER_HPP
 #undef COFFEE_PREINFUSION_CONTROLLER_HPP
+#undef COFFEE_BREW_PROFILE_HPP
+#undef COFFEE_BREW_TIME_PRIORITY_HPP
+#undef COFFEE_BREW_PRESSURE_TRACKER_HPP
 namespace original {
 #include "upstream_pump_flow_model.hpp"
 }
@@ -223,6 +228,98 @@ static void compare_admission() {
     puts("PASS 1,000 preinfusion sequences with timeout and clock boundaries");
 }
 
+static void compare_stages() {
+    uint32_t transitions = 0, forecasts = 0;
+    for (unsigned trial = 0; trial < 250; ++trial) {
+        coffee_profile_program_t p = {};
+        p.version = COFFEE_RECIPE_PROFILE_VERSION;
+        p.stage_count = 8;
+        p.finish_count = 2;
+        p.finish[0] = {COFFEE_PROFILE_CUP_WEIGHT, 0, COFFEE_PROFILE_FINISH, 0, 36};
+        p.finish[1] = {COFFEE_PROFILE_SHOT_TIME, 0, COFFEE_PROFILE_ABORT, 0, trial % 7 ? 45.f : 17.f};
+        const unsigned pumps[] = {3, 3, 2, 1, 0, 4, 3, 4};
+        for (unsigned j = 0; j < p.stage_count; ++j) {
+            auto &s = p.stages[j];
+            s.pump = pumps[j];
+            s.axis = COFFEE_PROFILE_STAGE_TIME;
+            s.end = s.pump == 0 ? 0 : s.pump == 4 ? 47 : 6;
+            s.span = 3;
+            if (s.pump == 3) {
+                s.curve = 1 + (trial + j) % 3;
+                s.start_source = j == 1 ? COFFEE_PROFILE_START_PREVIOUS_COMMAND : COFFEE_PROFILE_START_ACTUAL;
+                s.limit_enabled = trial % 2;
+                s.limit = 3;
+            }
+            if (s.pump == 4) p.count_time_from[j] = trial % 3 ? 0 : 7;
+            s.exit_count = 1;
+            s.exits[0] = {COFFEE_PROFILE_STAGE_TIME, 0, COFFEE_PROFILE_ADVANCE, 0, 4};
+        }
+        assert(coffee_profile_program_valid(&p));
+        coffee_pump_flow_model_t m = {};
+        m.flow_valid = m.pressure_valid = trial % 37 != 0;
+        for (unsigned j = 0; j < 10; ++j) {
+            m.flow_cg_s[j] = j < 2 ? 0 : 100 * j;
+            m.pressure_mbar[j] = 1000 * (j + 1);
+        }
+        coffee_pump_strength_state_t pump = {};
+        auto &settings = pump.flow.settings;
+        coffee_pump_flow_settings_default(&settings);
+        pump.desired_percent = 64;
+        original::BrewProfileState a = {};
+        BrewProfileState b = {};
+        static_assert(sizeof a == sizeof b, "profile ABI");
+        for (unsigned i = 0; i < 400; ++i) {
+            uint64_t now = 1000000 + i * 100000;
+            coffee_brew_pump_measurements_t measure = {};
+            measure.pressure_received_us = i % 23 ? now : now - 100000;
+            measure.filtered_pressure_mbar = i ? word() % 10000 : 0;
+            float pressure = i % 53 ? (float)measure.filtered_pressure_mbar : NAN;
+            original::BrewProfileObservation o = {now, measure.pressure_received_us,
+                pressure / 1000.f, i % 19 ? 2.4f : NAN, 1.3f,
+                i % 29 ? i * .15f : NAN, i % 31 ? (float)pump.desired_percent : NAN};
+            BrewProfileObservation input;
+            static_assert(sizeof input == sizeof o, "stage inputs");
+            memcpy(&input, &o, sizeof o);
+            auto predict = [&](float drive) {
+                return original::upstream_coffee_pump_flow_model_predict(&m, drive, pressure,
+                    settings.drive_exponent, settings.pressure_coefficient_per_bar);
+            };
+            const auto prior = original::brew_profile_step(p, a, o, 1000000, predict);
+            BrewProfileDecision d = {};
+            coffee_profile_step(p, b, input, 1000000, m, pressure, settings.drive_exponent,
+                                settings.pressure_coefficient_per_bar, &d);
+            same(prior.target, d.target);
+            same(prior.exit_target, d.exit_target);
+            assert(prior.stage == d.stage && prior.had_exit == d.had_exit &&
+                   prior.exit_stage == d.exit_stage && prior.exit_rule == d.exit_rule &&
+                   prior.exit_action == d.exit_action && prior.global_exit == d.global_exit);
+            transitions += d.had_exit;
+            assert(!memcmp(&a, &b, sizeof a));
+            if (b.terminal) continue;
+            const auto &s = p.stages[b.stage];
+            auto f = original::brew_pressure_forecast(a, s, o, measure.pressure_received_us);
+            BrewPressureForecast g;
+            coffee_profile_forecast(b, s, input, measure.pressure_received_us, &g);
+            same(f.slope, g.slope);
+            same(f.pressure, g.pressure);
+            same(f.target, g.target);
+            same(f.base, g.base);
+            assert(f.ramp == g.ramp);
+            forecasts += isfinite(g.pressure);
+            float previous = original::staged_drive(s, a, o, measure, pump, m, prior.target, f);
+            float current = coffee_profile_drive(s, b, input, measure.pressure_received_us,
+                pressure, pump.desired_percent, m, settings.drive_exponent,
+                settings.pressure_coefficient_per_bar, d.target, g);
+            same(previous, current);
+            assert(!memcmp(&a, &b, sizeof a));
+            pump.desired_percent = (uint8_t)lroundf(current);
+        }
+    }
+    assert(transitions && forecasts);
+    printf("PASS 100,000 stage observations, %u exits and %u pressure forecasts\n",
+           transitions, forecasts);
+}
+
 int main() {
     compare_admission();
     compare_controller();
@@ -265,4 +362,5 @@ int main() {
 #undef COMPARE
     }
     puts("PASS 100,000 calibration curves and 1,000,000 pump model comparisons");
+    compare_stages();
 }

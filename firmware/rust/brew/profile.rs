@@ -1,5 +1,7 @@
 //! Admission of the fixed-size v2 recipe program. Only active stages
 //! and rules are decoded. Time masks may refer only to completed stages.
+mod stages;
+
 const OFF: u32 = 0;
 const DRIVE: u32 = 1;
 const FLOW: u32 = 2;

@@ -47,7 +47,7 @@ unsafe extern "C" {
 
 #[repr(C)]
 pub struct Model {
-    flow_valid: u8,
+    pub(crate) flow_valid: u8,
     pressure_valid: u8,
     flow: [u16; 10],
     pressure: [u16; 10],

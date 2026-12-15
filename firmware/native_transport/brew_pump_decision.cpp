@@ -5,43 +5,6 @@
 #include <math.h>
 #include <string.h>
 
-static float staged_drive(const coffee_profile_stage_t &stage,
-        BrewProfileState &profile, const BrewProfileObservation &input,
-        const coffee_brew_pump_measurements_t &measure,
-        const coffee_pump_strength_state_t &pump,
-        const coffee_pump_flow_model_t &model, float target,
-        const BrewPressureForecast &forecast) {
-    if (stage.pump == COFFEE_PROFILE_PUMP_OFF) return 0.0f;
-    if (!isfinite(target)) return pump.desired_percent;
-    if (stage.pump == COFFEE_PROFILE_PUMP_DRIVE) return target;
-    if (stage.pump == COFFEE_PROFILE_PUMP_TIME && target == 0.0f) return 0.0f;
-    if (!isfinite(input.pressure_bar)) {
-        profile.last_pressure_us = 0;
-        return pump.desired_percent;
-    }
-    const float pressure_mbar = (float)measure.filtered_pressure_mbar;
-    const auto &settings = pump.flow.settings;
-    if (stage.pump == COFFEE_PROFILE_PUMP_WATER_FLOW ||
-        stage.pump == COFFEE_PROFILE_PUMP_TIME) {
-        if (target == 0.0f) return 0.0f;
-        const float drive = coffee_pump_flow_model_target_drive(&model, target,
-            pressure_mbar, settings.drive_exponent, settings.pressure_coefficient_per_bar);
-        return isfinite(drive) ? drive : pump.desired_percent;
-    }
-
-    float drive = pressure_tracking_drive(profile, model, forecast, target,
-        input.pressure_bar, measure.pressure_received_us,
-        isfinite(input.drive_percent) ? input.drive_percent : pump.desired_percent);
-    if (stage.limit_enabled) {
-        const float ceiling = coffee_pump_flow_model_target_drive(&model, stage.limit,
-            pressure_mbar, settings.drive_exponent, settings.pressure_coefficient_per_bar);
-        if (!isfinite(ceiling)) return pump.desired_percent;
-        drive = fminf(drive, ceiling);
-    }
-    profile.pressure_drive = coffee_pump_flow_clamp(drive, 0.0f, 100.0f);
-    return profile.pressure_drive;
-}
-
 static void calculate_staged_shot(BrewPumpDecisionScratch *state,
         const coffee_brew_pump_measurements_t &measure, const coffee_shot_live_summary_t &shot,
         BrewPumpDecisionResult *result,
@@ -55,10 +18,6 @@ static void calculate_staged_shot(BrewPumpDecisionScratch *state,
     const auto &settings = pump.flow.settings;
     const float drive = pump.acknowledged_valid ? pump.acknowledged_percent : NAN;
     const float pressure_mbar = pressure_is_fresh ? (float)measure.filtered_pressure_mbar : NAN;
-    const auto flow_at_drive = [&](float percent) {
-        return coffee_pump_flow_model_predict(&model, percent, pressure_mbar,
-            settings.drive_exponent, settings.pressure_coefficient_per_bar);
-    };
     BrewProfileObservation observation = {};
     observation.now_us = now_us;
     observation.water_sample_us = pressure_is_fresh &&
@@ -66,15 +25,18 @@ static void calculate_staged_shot(BrewPumpDecisionScratch *state,
     observation.pressure_bar = pressure_mbar / 1000.0f;
     observation.water_ml_s = observation.water_sample_us == 0 ? NAN :
         profile.pump_off || drive == 0.0f ? 0.0f : !isfinite(drive) ? NAN :
-        flow_at_drive(drive);
+        coffee_pump_flow_model_predict(&model, drive, pressure_mbar,
+            settings.drive_exponent, settings.pressure_coefficient_per_bar);
     observation.cup_flow_g_s = scale_fresh && measure.scale_flow_valid ?
         measure.reported_flow_cg_s / 100.0f : NAN;
     observation.cup_weight_g = scale_fresh && shot.scale_eligible && shot.has_last_weight_delta ?
         shot.last_weight_delta_cg / 100.0f : NAN;
     observation.drive_percent = drive;
 
-    const BrewProfileDecision decision = brew_profile_step(
-        state->profile_program, profile, observation, shot.start_monotonic_us, flow_at_drive);
+    BrewProfileDecision decision = {};
+    coffee_profile_step(state->profile_program, profile, observation, shot.start_monotonic_us,
+        model, pressure_mbar, settings.drive_exponent, settings.pressure_coefficient_per_bar,
+        &decision);
     const auto &stage = state->profile_program.stages[decision.stage];
     auto &status = result->status;
     result->flow_candidate_valid = 1;
@@ -89,7 +51,7 @@ static void calculate_staged_shot(BrewPumpDecisionScratch *state,
     status.profile_inlet_ml_s = observation.water_ml_s;
     if (stage.pump != COFFEE_PROFILE_PUMP_TIME && stage.curve != COFFEE_PROFILE_CURVE_HOLD &&
         stage.span > 0) {
-        status.profile_fraction = brew_profile_value(profile, observation, stage.axis) / stage.span;
+        status.profile_fraction = coffee_profile_value(profile, observation, stage.axis) / stage.span;
     } else if (stage.exit_count == 1 && stage.exits[0].action == COFFEE_PROFILE_ADVANCE &&
                stage.exits[0].comparator == 0) {
         const auto &exit = stage.exits[0];
@@ -128,11 +90,14 @@ static void calculate_staged_shot(BrewPumpDecisionScratch *state,
             pump.flow.settings.max_pressure_mbar = requested_limit;
     }
     const uint8_t previous = pump.desired_percent;
-    const auto forecast = brew_pressure_forecast(profile, stage, observation,
-        measure.pressure_received_us);
-    if (!pump.active_override) pump.desired_percent = (uint8_t)lroundf(
-        coffee_pump_flow_clamp(staged_drive(stage, profile, observation, measure, pump,
-                                           model, decision.target, forecast), 0.0f, 100.0f));
+    BrewPressureForecast forecast;
+    coffee_profile_forecast(profile, stage, observation, measure.pressure_received_us, &forecast);
+    if (!pump.active_override) {
+        const float requested = coffee_profile_drive(stage, profile, observation,
+            measure.pressure_received_us, pressure_mbar, pump.desired_percent, model,
+            settings.drive_exponent, settings.pressure_coefficient_per_bar, decision.target, forecast);
+        pump.desired_percent = (uint8_t)lroundf(coffee_pump_flow_clamp(requested, 0.0f, 100.0f));
+    }
     pump.flow.base_percent = pump.desired_percent;
     // The stage supplies a new request even during backoff. The guard must
     // start and release from that request, never the idle recipe percentage.
@@ -141,7 +106,7 @@ static void calculate_staged_shot(BrewPumpDecisionScratch *state,
     const bool guard_enabled = stage.pump != COFFEE_PROFILE_PUMP_OFF;
     const bool steady = guard_enabled && pump.desired_percent > 0 &&
         (stage.curve == COFFEE_PROFILE_CURVE_HOLD ||
-         brew_profile_value(profile, observation, stage.axis) >= stage.span);
+         coffee_profile_value(profile, observation, stage.axis) >= stage.span);
     const auto samples = brew_stage_samples(state, measure, shot, stage, steady,
         decision.target, pressure_is_fresh, now_us);
     const uint32_t before_guard = pump.desired_generation;
@@ -498,7 +463,7 @@ void __attribute__((noinline)) coffee_brew_pump_decision_calculate(
                     measure.pressure_received_us != 0U) {
                     const float target =
                         (float)pump.preinfusion.target_pressure_mbar / 1000.0f;
-                    const float drive = brew_bloom_drive(
+                    const float drive = coffee_profile_bloom_drive(
                         pump.preinfusion.pressure_drive_percent,
                         pump.preinfusion.pressure_drive_at_us,
                         target - (float)measure.filtered_pressure_mbar / 1000.0f,
