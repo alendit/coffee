@@ -272,11 +272,10 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
         rust["coffee_scale_task"],
         *(radio_path("coffee_scale_" + operation)
           for operation in ("parse_advertisement", "live_publish", "tare_verify_candidate"))), manager)
-    timer = "advance_brew_timer"
     queue = "process_brew_timer_events_locked"
-    check("BLE timer transitions", radio_path(timer, queue, "coffee_timer_drain"), manager)
-    check("BLE timer writes", max(radio_path(timer, "coffee_timer_prepare"),
-        radio_path(timer, "coffee_timer_receipt")), manager)
+    check("BLE timer transitions", radio_path(queue, "coffee_timer_drain"), manager)
+    check("BLE timer writes", max(radio_path("coffee_timer_prepare"),
+        radio_path("coffee_timer_receipt")), manager)
     check("Storage queue and retry schedule", rust["coffee_storage_task"], storage)
     panel = "coffee_panel_service"
     display = "coffee_display_task"
