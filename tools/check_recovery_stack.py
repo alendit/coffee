@@ -9,11 +9,11 @@ import re
 import subprocess
 
 if __package__:
-    from . import check_recovery_nvs as nvs
+    from . import check_recovery_nvs as nvs, check_recovery_sd as sd
     from . import check_platform_stack as native, check_rust_stack as xt
     from . import check_telemetry_stack as tasks, check_recovery_drivers as drivers
 else:
-    import check_recovery_nvs as nvs
+    import check_recovery_nvs as nvs, check_recovery_sd as sd
     import check_platform_stack as native
     import check_rust_stack as xt
     import check_telemetry_stack as tasks, check_recovery_drivers as drivers
@@ -22,10 +22,7 @@ else:
 MAIN_BYTES = 8704  # CONFIG_ESP_MAIN_TASK_STACK_SIZE + pinned IDF extra
 RESERVE = 2048  # retain the recovery diagnostic threshold
 DRIVER_ALLOWANCE = 3072
-SDK = set("""
-fclose fopen fread fgetc fsync fflush fwrite mkdir stat
-esp_vfs_fat_sdspi_mount
-""".split())
+SDK = {"snprintf"}
 
 
 def check_log_formats(image):
@@ -50,7 +47,7 @@ class RecoveryFrame(native.Frame):
     def indexed(self, base):
         if self.name == "esp_restart" and base == self.tables["handlers", 0]:
             return base  # all five slots share the same target set
-        return None
+        return sd.indexed(self.name, base, self.tables)
 
     def check_arguments(self, targets, facts, pc):
         nvs.outputs(self.tables, targets, facts)
@@ -61,16 +58,18 @@ class RecoveryFrame(native.Frame):
             if pc not in self.USB_CALLS[target]:
                 raise ValueError(f"unverified ROM output channel at {pc:#x}")
         if 0x4004e5f0 in targets:
-            if (facts.get(0) != frozenset([0x4004e514]) or
-                    facts.get("a15") != frozenset([0x4004e4c0])):
+            if (facts.get(0), facts.get("a15")) not in (
+                    (frozenset([0x4004e514]), frozenset([0x4004e4c0])),
+                    (frozenset([0x4004e5a4]), frozenset([0]))):
                 raise ValueError(f"unverified cache operation at {pc:#x}")
         super().check_arguments(targets, facts, pc)
 
     def initial(self):
         if self.name == "Cache_Op_Addr":
             # The seventh argument lives at the base of the caller's frame.
-            return {48: frozenset([0x4004e514])}
-        return (nvs.initial(self.name) or drivers.dma_initial(self.name) or drivers.flash_initial(self.name)
+            return {48: frozenset([0x4004e514, 0x4004e5a4])}
+        return (sd.initial(self.name) or nvs.initial(self.name)
+                or drivers.dma_initial(self.name) or drivers.flash_initial(self.name)
                 or super().initial())
 
     def check(self, code):
@@ -79,6 +78,10 @@ class RecoveryFrame(native.Frame):
             drivers.flash_frame(code)
 
     def return_value(self, targets):
+        if targets == self.tables["_getenv_r", 0]:
+            return frozenset([0])
+        if any(targets == self.tables[name, 0] for name in sd.GET_VFS):
+            return frozenset([sd.VFS])
         if targets == self.tables["new_handler", 0]:
             return frozenset([0])
         if targets == self.tables[nvs.STORAGE_LOOKUP, 0]:
@@ -97,13 +100,18 @@ class RecoveryFrame(native.Frame):
         return (drivers.flash_spill(self.name, slot, value)
                 or super().private_spill(slot, value))
 
-    def fixed_branch(self, pc):
+    def compute(self, op, args, facts):
+        if self.name == "Cache_WriteBack_Addr" and op == "movi.n" and args == ["a15", "0"]:
+            return frozenset([0])
+        return sd.compute(self.name, op, args, facts)
+
+    def fixed_branch(self, pc, op, args, facts):
         # OTG (3) is unreachable. Include both USB and UART in flush.
         if pc in (0x40048809, 0x40048bfa):
             return True
         if pc == 0x40048815:
             return False
-        return None
+        return sd.branch(self.name, op, args, facts)
 
 
 class Recovery(native.Platform):
@@ -129,7 +137,7 @@ class Recovery(native.Platform):
             self.tables[slot, 0] = {0}
         self.tables[0x3fceffc8, 4] = {0}
         self.inputs[0x40043d8c] = {"a2": frozenset([0x40043cc4])}
-        self.inputs[0x4004e5f0] = {"a7": frozenset([0x4004e4c0]), "stack_arg0": True}
+        self.inputs[0x4004e5f0] = {"a7": frozenset([0, 0x4004e4c0]), "stack_arg0": True}
         # The boot ROM's delay and cache dispatch tables are read-only.
         # IDF leaves these two pointers at their ROM defaults.
         for slot, expected, length in ((0x3fcefffc, 0x3ff1a810, 4),
@@ -188,7 +196,8 @@ class Recovery(native.Platform):
                              {0x3fceffd4: "slot", table: "table"}),
                 "l32r a8,slot|l32r a9,table|s32i a9,a8,0", "newlib syscall table")
         self.tables[0x3fceffd4, 0] = {table}
-        self.tables[table, 20] = {abort}
+        for offset in (0, 4, 8, 12, 16, 20):
+            self.tables[table, offset] = {self._word(self.elf, table + offset)}
 
     def bind_tables(self):
         def location(prefix):
@@ -235,6 +244,7 @@ class Recovery(native.Platform):
         drivers.bind_dma(self, native.ble)
         drivers.bind_flash(self, native.ble)
         nvs.bind(self, native.ble)
+        sd.bind(self, native.ble)
         self.noreturn.update(location(name)[0] for name in
                              ("__wrap___cxa_allocate_exception", "__wrap___cxa_throw"))
         self.bind_log()

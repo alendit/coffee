@@ -273,7 +273,7 @@ mul.s mul16s mull mulsh muluh neg ole.s olt.s or rfr sext sll slli src srl srai 
 trunc.s utrunc.s ufloat.s ule.s ult.s un.s wfr xor rsil rsr.prid moveqz neg.s saltu
 madd.s msub.s sra movltz oeq.s ueq.s abs.s nsau movnez movf movt movf.s movt.s salt
 addexp.s addexpm.s const.s divn.s maddn.s mksadj.s nexp01.s sqrt0.s
-div0.s mkdadj.s rsr.ps rer movgez abs quos quou remu subx2 subx4 subx8
+div0.s mkdadj.s rsr.ps rer movgez abs quos quou remu rems subx2 subx4 subx8
 """.split())
 STORES = {"s8i", "s16i", "s32i", "s32i.n", "ssi"}
 BRANCHES = set("""
@@ -437,7 +437,7 @@ def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=
         if op in BRANCHES or op == "j":
             # Only prune a successor for facts proved at every predecessor.
             # Re-visiting a join with weaker facts explores both successors.
-            if platform and (taken := platform.fixed_branch(pc)) is not None:
+            if platform and (taken := platform.fixed_branch(pc, op, args, facts)) is not None:
                 join(int(args[-1].split()[0], 16) if taken else following, facts)
                 continue
             nonnull = None
@@ -447,6 +447,15 @@ def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=
                     nonnull = True
                 elif value == frozenset({0}):
                     nonnull = False
+                elif isinstance(value, frozenset) and 0 in value:
+                    # Preserve the non-null subset on the call arm of
+                    # an optional callback, including merged callers.
+                    dest_pc = int(args[-1].split()[0], 16)
+                    positive, zero = ((dest_pc, following) if op.startswith("bnez")
+                                      else (following, dest_pc))
+                    join(positive, {**facts, dest: value - {0}})
+                    join(zero, {**facts, dest: frozenset([0])})
+                    continue
                 elif isinstance(value, frozenset) and value and all(
                         0x40000000 <= v < 0x44000000 for v in value):
                     nonnull = True
@@ -482,8 +491,11 @@ def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=
                 raise ValueError(f"unexpected SP or return register write at {pc:#x}")
             source = facts.get(args[1]) if len(args) > 1 else None
             indexed_base = facts.get(args[2]) if op == "addx4" else None
+            result = platform.compute(op, args, facts) if platform else None
             facts.pop(dest, None)
-            if op == "l32r":
+            if result is not None:
+                facts[dest] = result
+            elif op == "l32r":
                 literal = re.search(r"\(([0-9a-f]+)(?: |\))", args[1])
                 if literal:
                     facts[dest] = frozenset([int(literal[1], 16)])

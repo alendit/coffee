@@ -305,6 +305,9 @@ class Frame:
                 outgoing = reg if reg.startswith("stack_arg") else f"a{int(reg[1:]) + 8}"
                 if expected == "nonnull" and facts.get(outgoing) == "stack":
                     continue
+                if (isinstance(expected, frozenset) and isinstance(facts.get(outgoing), frozenset)
+                        and facts[outgoing] and facts[outgoing] <= expected):
+                    continue
                 if facts.get(outgoing) != expected:
                     raise ValueError(f"unverified {outgoing} at {pc:#x} -> {target:#x}")
 
@@ -322,7 +325,10 @@ class Frame:
             return frozenset([0])  # CoreS3 Touch::_cfg.bus_shared
         return None
 
-    def fixed_branch(self, pc):
+    def fixed_branch(self, pc, op, args, facts):
+        return None
+
+    def compute(self, op, args, facts):
         return None
 
     def return_value(self, targets):
@@ -634,10 +640,14 @@ class Platform:
             if (frame != 16 or targets or not info.returns or
                     size != (24 if name == "xt_ints_on" else 27)):
                 raise ValueError(f"unexpected interrupt mask leaf {name}")
+        if name == "cache_writeback_items_freeze":
+            if frame != 32 or size != 86 or targets or not info.returns:
+                raise ValueError("unexpected cache writeback assembly")
         if (not rom and not info.dynamic_bytes and self.frames.get(pc) != {frame}
                 and not (pc not in self.frames and ble.CONTROLLER.get(name) == (size, frame))
                 and not (pc not in self.frames and name in {
-                    "_frxt_setup_switch", "xt_ints_on", "xt_ints_off", "ram_get_i2c_hostid",
+                    "_frxt_setup_switch", "xt_ints_on", "xt_ints_off", "cache_writeback_items_freeze",
+                    "ram_get_i2c_hostid",
                     "ram_chip_i2c_readReg", "ram_chip_i2c_writeReg"})):
             raise ValueError(f"missing or inconsistent unwind frame for {name}")
         self.sizes[address] = frame + info.dynamic_bytes
