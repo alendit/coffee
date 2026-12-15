@@ -408,7 +408,7 @@ void touch_event_store(const coffee_touch_event_t *event) {
 }
 
 void touch_task(void *) {
-    coffee_startup_diagnostics_checkpoint(
+    coffee_startup_diagnostics_worker(
         "touch_task_enter", "touch", "enter", nullptr);
     TickType_t last_update_at = xTaskGetTickCount();
     bool first_sample = true;
@@ -438,7 +438,7 @@ void touch_task(void *) {
         M5.update();
         if (first_sample) {
             first_sample = false;
-            coffee_startup_diagnostics_checkpoint(
+            coffee_startup_diagnostics_worker(
                 "touch_first_sample_returned", "touch", "ok", nullptr);
         }
         const bool center_button = M5.BtnB.wasPressed();
@@ -592,7 +592,7 @@ struct DisplayTaskState {
 };
 
 static __attribute__((noinline)) DisplayTaskState *display_open() {
-    coffee_startup_diagnostics_checkpoint(
+    coffee_startup_diagnostics_worker(
         "display_task_enter", "display", "enter", nullptr);
     uint8_t initial_rotation = COFFEE_DISPLAY_DEFAULT_ROTATION;
     portENTER_CRITICAL(&s_lock);
@@ -611,7 +611,7 @@ static __attribute__((noinline)) DisplayTaskState *display_open() {
         display_rotation_state_publish_locked();
         s_display_rotation_initialized = true;
         portEXIT_CRITICAL(&s_lock);
-        coffee_startup_diagnostics_checkpoint(
+        coffee_startup_diagnostics_worker(
             "display_rotation_init_failed", "display", "degraded",
             "rotation dimensions did not match CoreS3 panel");
         vTaskDelete(nullptr);
@@ -627,7 +627,7 @@ static __attribute__((noinline)) DisplayTaskState *display_open() {
     void *storage = heap_caps_calloc(1, sizeof(DisplayTaskState),
                                      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (storage == nullptr) {
-        coffee_startup_diagnostics_checkpoint("display_model_create_failed", "display",
+        coffee_startup_diagnostics_worker("display_model_create_failed", "display",
             "degraded", "display state allocation failed");
         vTaskDelete(nullptr);
         return nullptr;
@@ -641,7 +641,7 @@ static __attribute__((noinline)) DisplayTaskState *display_open() {
     if (canvas.createSprite(M5.Display.width(), M5.Display.height()) == nullptr) {
         task->~DisplayTaskState();
         free(storage);
-        coffee_startup_diagnostics_checkpoint(
+        coffee_startup_diagnostics_worker(
             "display_canvas_create_failed", "display", "degraded",
             "display sprite allocation failed");
         portENTER_CRITICAL(&s_lock);
@@ -651,7 +651,7 @@ static __attribute__((noinline)) DisplayTaskState *display_open() {
         vTaskDelete(nullptr);
         return nullptr;
     }
-    coffee_startup_diagnostics_checkpoint(
+    coffee_startup_diagnostics_worker(
         "display_canvas_ready", "display", "ok", nullptr);
     auto speaker_config = M5.Speaker.config();
     speaker_config.sample_rate = coffee_shot_sounds::kOutputSampleRate;
@@ -662,7 +662,7 @@ static __attribute__((noinline)) DisplayTaskState *display_open() {
     auto &applied_sound_volume = task->volume;
     coffee_data_plane_sound_settings_get(&applied_sound_volume, nullptr);
     if (speaker_ready) M5.Speaker.setVolume(applied_sound_volume);
-    coffee_startup_diagnostics_checkpoint("shot_sound_ready", "display",
+    coffee_startup_diagnostics_worker("shot_sound_ready", "display",
         speaker_ready ? "ok" : "degraded",
         speaker_ready ? "speaker initialization deferred until first cue" :
                         "speaker unavailable");

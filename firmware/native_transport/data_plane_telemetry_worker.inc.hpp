@@ -2,6 +2,8 @@ extern "C" void telemetry_service(TelemetryTurn &turn) {
     auto &telemetry = *static_cast<TelemetryState *>(turn.context);
     switch (turn.phase) {
     case TelemetryPhase::Initialize:
+        coffee_startup_diagnostics_worker(
+            "telemetry_task_enter", "telemetry", "enter", nullptr);
         xSemaphoreGive(s_telemetry_startup);
         telemetry.temperature_c = NAN;
         telemetry.sensor_c = NAN;
@@ -9,6 +11,8 @@ extern "C" void telemetry_service(TelemetryTurn &turn) {
         for (size_t i = 0; i < COFFEE_GRAPH_POINTS; ++i) {
             telemetry.graph[i] = kNoGraphPoint;
         }
+        coffee_startup_diagnostics_worker(
+            "telemetry_worker_ready", "telemetry", "ok", nullptr);
         xSemaphoreGive(s_telemetry_startup);
         break;
     case TelemetryPhase::Snapshot:

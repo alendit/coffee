@@ -784,14 +784,12 @@ extern "C" bool coffee_data_plane_start(void) {
         return task_failed("telemetry task", before);
     }
     startup.telemetry = nullptr;
-    // The higher priority worker only signals. Neither its initialization
-    // nor its first queue receive waits for diagnostic storage.
-    if (xSemaphoreTake(s_telemetry_startup, portMAX_DELAY) == pdTRUE)
-        coffee_startup_diagnostics_checkpoint(
-            "telemetry_task_enter", "telemetry", "enter", nullptr);
-    if (xSemaphoreTake(s_telemetry_startup, portMAX_DELAY) == pdTRUE)
-        coffee_startup_diagnostics_checkpoint(
-            "telemetry_worker_ready", "telemetry", "ok", nullptr);
+    // The worker captures its own watermarks. The boot writer performs
+    // both NVS updates without blocking the worker's first queue receive.
+    for (unsigned i = 0; i < 2; ++i) {
+        if (xSemaphoreTake(s_telemetry_startup, portMAX_DELAY) == pdTRUE)
+            coffee_startup_diagnostics_flush();
+    }
     s_brew_startup_scratch = startup.brew;
     startup.brew = nullptr;
     coffee_startup_diagnostics_checkpoint(

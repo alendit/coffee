@@ -348,7 +348,7 @@ struct StopLoop {};
 #define MALLOC_CAP_SPIRAM 1
 #define MALLOC_CAP_8BIT 2
 static esp_err_t esp_wifi_sta_get_ap_info(wifi_ap_record_t *) { return ESP_FAIL; }
-static void coffee_startup_diagnostics_checkpoint(
+static void coffee_startup_diagnostics_worker(
     const char *, const char *, const char *, const char *) {}
 static coffee_brew_status_t s_brew_status = {};
 extern "C" void coffee_brew_runtime_status(coffee_brew_status_t *status) {

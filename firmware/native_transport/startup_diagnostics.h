@@ -17,6 +17,12 @@ void coffee_startup_diagnostics_checkpoint(const char *stage,
                                            const char *task,
                                            const char *stage_status,
                                            const char *error);
+// Single-use boot stages only. All arguments must refer to string
+// literals. Capture the caller's stack margin now, persist at the next
+// checkpoint on the startup writer. Never keep a worker task handle.
+void coffee_startup_diagnostics_worker(const char *stage, const char *task,
+                                       const char *stage_status, const char *error);
+void coffee_startup_diagnostics_flush(void);
 void coffee_startup_diagnostics_started(void);
 void coffee_startup_diagnostics_fail(const char *stage, const char *task,
                                      const char *error);
