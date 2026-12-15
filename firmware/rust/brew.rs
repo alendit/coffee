@@ -7,15 +7,13 @@ mod preinfusion;
 mod profile;
 mod steam;
 
-#[repr(C)]
-pub struct Config {
-    target_temperature_c: f32,
-    kp: f32,
-    ki: f32,
-    kd: f32,
-    e_c: f32,
-    flow_ml_s: f32,
+// The board and the production host witnesses use the same fixed-size
+// command and snapshot declarations. No mutable owner state crosses here.
+#[allow(dead_code)]
+mod snapshots {
+    include!(concat!(env!("OUT_DIR"), "/snapshots.rs"));
 }
+use snapshots::Config;
 
 #[derive(Default)]
 #[repr(C)]

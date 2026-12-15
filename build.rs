@@ -1,0 +1,122 @@
+//! Use the same plain command and snapshot declarations on both sides of
+//! the board boundary. Only fixed-width values, nested records and constant
+//! arrays are supported. Pointers, bitfields and conditional layouts fail.
+use std::{collections::BTreeMap, env, fmt::Write, fs, path::PathBuf};
+
+const HEADERS: &[&str] = &[
+    "brew_runtime",
+    "brew_pid",
+    "coffee_ble",
+    "data_plane",
+    "shot_store",
+    "temperature_learning",
+];
+
+const RECORDS: &[(&str, &str)] = &[
+    ("brew_command", "Command"),
+    ("brew_pid_config", "Config"),
+    ("brew_status", "Status"),
+    ("brew_last_stop", "LastStop"),
+    ("brew_loading", "Loading"),
+    ("brew_input", "Signals"),
+    ("brew_runtime_snapshot", "Snapshot"),
+    ("brew_request_snapshot", "Request"),
+    ("brew_pump_measurements", "Measurements"),
+    ("brew_pump_recipe", "PumpRecipe"),
+    ("brew_pump_decision_status", "PumpDecision"),
+    ("temperature_learning_runtime_status", "Learning"),
+    ("shot_live_summary", "Live"),
+    ("shot_preinfusion", "Preinfusion"),
+    ("shot_review_stats", "Review"),
+    ("shot_completed_summary", "Completed"),
+    ("stop_input_snapshot", "StopInput"),
+    ("ble_output_stop_snapshot", "Scale"),
+];
+
+fn field_type(c: &str) -> &str {
+    match c {
+        "char" | "uint8_t" => "u8",
+        "uint16_t" => "u16",
+        "uint32_t" => "u32",
+        "uint64_t" => "u64",
+        "int32_t" => "i32",
+        "int64_t" => "i64",
+        "float" => "f32",
+        "double" => "f64",
+        "coffee_temperature_learning_control_state_t" => "Learning",
+        _ => {
+            RECORDS
+                .iter()
+                .find(|(kind, _)| c == format!("coffee_{kind}_t"))
+                .unwrap_or_else(|| panic!("unsupported wire type {c}"))
+                .1
+        }
+    }
+}
+
+fn main() {
+    let mut source = String::new();
+    for header in HEADERS {
+        let path = format!("firmware/native_transport/{header}.h");
+        println!("cargo:rerun-if-changed={path}");
+        let text = fs::read_to_string(path).unwrap();
+        let mut rest = text.as_str();
+        while let Some((before, comment)) = rest.split_once("/*") {
+            source.push_str(before);
+            rest = comment.split_once("*/").unwrap().1;
+        }
+        source.push_str(rest);
+        source.push('\n');
+    }
+    let mut sizes = BTreeMap::new();
+    for line in source.lines() {
+        let words: Vec<_> = line.split_whitespace().collect();
+        if let ["#define", name, value] = words.as_slice() {
+            if let Ok(n) = value.trim_end_matches('U').parse::<usize>() {
+                sizes.insert(*name, n);
+            }
+        }
+    }
+    let mut out = String::new();
+    for (name, rust) in RECORDS {
+        let end = format!("}} coffee_{name}_t;");
+        let (prefix, _) = source
+            .split_once(&end)
+            .unwrap_or_else(|| panic!("missing {name}"));
+        let (_, fields) = prefix.rsplit_once("typedef struct {").unwrap();
+        writeln!(
+            out,
+            "#[derive(Clone, Copy)] #[repr(C)] pub struct {rust} {{"
+        )
+        .unwrap();
+        for field in fields.trim().strip_suffix(';').unwrap().split(';') {
+            let (ty, names) = field.trim().split_once(char::is_whitespace).unwrap();
+            let ty = field_type(ty);
+            for name in names.split(',').map(str::trim) {
+                let (name, ty) = if let Some((name, size)) = name.split_once('[') {
+                    let size = size.strip_suffix(']').unwrap();
+                    let n = size.parse::<usize>().unwrap_or_else(|_| sizes[size]);
+                    assert!(n > 0);
+                    (name, format!("[{ty}; {n}]"))
+                } else {
+                    (name, ty.to_owned())
+                };
+                assert!(name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
+                writeln!(out, "pub {name}: {ty},").unwrap();
+            }
+        }
+        writeln!(out, "}}").unwrap();
+        // All generated members are numbers or arrays of the same. In
+        // particular no references, enum tags, bools or niches are allowed.
+        writeln!(
+            out,
+            "impl {rust} {{ pub const EMPTY: Self = unsafe {{ core::mem::zeroed() }}; }}"
+        )
+        .unwrap();
+    }
+    fs::write(
+        PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("snapshots.rs"),
+        out,
+    )
+    .unwrap();
+}

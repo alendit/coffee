@@ -12,57 +12,14 @@ const TAP: u8 = 2;
 const FLUSH: u8 = 3;
 const NONE: u8 = 0;
 
-#[repr(C)]
-pub struct Signals {
-    now: u64,
-    gicar_at: u64,
-    lcc_at: u64,
-    sensor_at: u64,
-    brew_at: u64,
-    rise: u64,
-    gesture_at: u64,
-    steam_at: u64,
-    water_at: u64,
-    pump_at: u64,
-    valve_at: u64,
-    temperature: f32,
-    gap: u32,
-    event: u32,
-    lost: u32,
-    mode_known: u8,
-    steam: u8,
-    gicar: u8,
-    brew_button: u8,
-    steam_button: u8,
-    water_button: u8,
-    lcc: u8,
-    original_known: u8,
-    original_pump: u8,
-    original_valve: u8,
-    pump: u8,
-    valve: u8,
-    heater_valid: u8,
-    flow_valid: u8,
-    model_valid: u8,
-    gesture: u8,
-    original_at: u64,
-    timer: u8,
-    timer_known: u8,
-    cleaning_id: [u8; 33],
-    heater_at: u64,
-    flow_at: u64,
-    model_at: u64,
-    output: i32,
-    model: i32,
-    heater: u16,
-}
+use super::snapshots::Signals;
 
 const _: () = {
     assert!(size_of::<Signals>() == 208);
-    assert!(offset_of!(Signals, temperature) == 88);
-    assert!(offset_of!(Signals, mode_known) == 104);
-    assert!(offset_of!(Signals, original_at) == 120);
-    assert!(offset_of!(Signals, heater_at) == 168);
+    assert!(offset_of!(Signals, sensor_temperature_c) == 88);
+    assert!(offset_of!(Signals, steam_mode_known) == 104);
+    assert!(offset_of!(Signals, original_lcc_rx_us) == 120);
+    assert!(offset_of!(Signals, heater_actual_rx_us) == 168);
 };
 
 #[repr(u32)]
@@ -85,7 +42,7 @@ fn fresh(now: u64, at: u64) -> bool {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_brew_rx_fresh(input: Option<&Signals>, at: u64) -> bool {
-    input.is_some_and(|s| fresh(s.now, at))
+    input.is_some_and(|s| fresh(s.now_us, at))
 }
 
 #[unsafe(no_mangle)]
@@ -95,42 +52,42 @@ pub extern "C" fn coffee_brew_timer_is_idle(timer: u8) -> bool {
 
 impl Signals {
     fn link(&self) -> Reason {
-        if self.now == 0 {
+        if self.now_us == 0 {
             return Reason::Clock;
         }
-        if self.gicar == 0 || !fresh(self.now, self.gicar_at) {
+        if self.gicar_known == 0 || !fresh(self.now_us, self.last_gicar_rx_us) {
             return Reason::Gicar;
         }
-        if self.lcc == 0
-            || !fresh(self.now, self.lcc_at)
-            || !fresh(self.now, self.pump_at)
-            || !fresh(self.now, self.valve_at)
+        if self.lcc_known == 0
+            || !fresh(self.now_us, self.last_lcc_rx_us)
+            || !fresh(self.now_us, self.pump_rx_us)
+            || !fresh(self.now_us, self.valve_rx_us)
         {
             return Reason::Lcc;
         }
-        if self.mode_known == 0 {
+        if self.steam_mode_known == 0 {
             return Reason::Mode;
         }
         Reason::Safe
     }
     fn sensor(&self) -> bool {
-        fresh(self.now, self.sensor_at) && self.temperature.is_finite()
+        fresh(self.now_us, self.sensor_rx_us) && self.sensor_temperature_c.is_finite()
     }
     fn safety(&self) -> Reason {
         let link = self.link();
         if !matches!(link, Reason::Safe) {
             return link;
         }
-        if self.steam != 0 {
+        if self.steam_mode != 0 {
             return Reason::Steam;
         }
-        if self.timer == CLEANING {
+        if self.timer_state == CLEANING {
             return Reason::Cleaning;
         }
         if self.steam_button != 0 {
             return Reason::SteamButton;
         }
-        if self.water_button != 0 {
+        if self.hot_water_button != 0 {
             return Reason::HotWater;
         }
         if !self.sensor() {
@@ -167,16 +124,19 @@ pub extern "C" fn coffee_brew_steam_input_safe(input: Option<&Signals>) -> bool 
     input.is_some_and(|s| {
         matches!(s.link(), Reason::Safe)
             && s.sensor()
-            && s.steam != 0
+            && s.steam_mode != 0
             && s.timer_known != 0
-            && coffee_brew_timer_is_idle(s.timer)
+            && coffee_brew_timer_is_idle(s.timer_state)
     })
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_brew_steam_pump_exit_suppressed(input: Option<&Signals>, at: u64) -> bool {
     input.is_some_and(|s| {
-        s.mode_known != 0 && s.steam != 0 && s.water_button != 0 && fresh(at, s.water_at)
+        s.steam_mode_known != 0
+            && s.steam_mode != 0
+            && s.hot_water_button != 0
+            && fresh(at, s.hot_water_button_rx_us)
     })
 }
 
@@ -195,23 +155,23 @@ pub extern "C" fn coffee_brew_startup_prime_safe(
         && !idle
         && !manual
         && !reset
-        && s.gicar != 0
-        && s.lcc != 0
-        && s.original_known != 0
-        && s.mode_known != 0
-        && s.steam == 0
+        && s.gicar_known != 0
+        && s.lcc_known != 0
+        && s.original_lcc_known != 0
+        && s.steam_mode_known != 0
+        && s.steam_mode == 0
         && s.brew_button == 0
         && s.steam_button == 0
-        && s.water_button == 0
+        && s.hot_water_button == 0
         && s.original_pump == 0
         && s.original_valve == 0
-        && !matches!(s.timer, SHOT | CLEANING)
-        && fresh(now, s.gicar_at)
-        && fresh(now, s.lcc_at)
-        && fresh(now, s.original_at)
-        && fresh(now, s.brew_at)
-        && fresh(now, s.steam_at)
-        && fresh(now, s.water_at)
+        && !matches!(s.timer_state, SHOT | CLEANING)
+        && fresh(now, s.last_gicar_rx_us)
+        && fresh(now, s.last_lcc_rx_us)
+        && fresh(now, s.original_lcc_rx_us)
+        && fresh(now, s.brew_button_rx_us)
+        && fresh(now, s.steam_button_rx_us)
+        && fresh(now, s.hot_water_button_rx_us)
 }
 
 #[unsafe(no_mangle)]
@@ -219,9 +179,9 @@ pub extern "C" fn coffee_brew_path_active(input: Option<&Signals>, start: u64) -
     input.is_some_and(|s| {
         s.pump != 0
             && s.valve != 0
-            && s.lcc_at >= start
-            && s.pump_at >= start
-            && s.valve_at >= start
+            && s.last_lcc_rx_us >= start
+            && s.pump_rx_us >= start
+            && s.valve_rx_us >= start
     })
 }
 
@@ -229,16 +189,16 @@ pub extern "C" fn coffee_brew_path_active(input: Option<&Signals>, start: u64) -
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_brew_original_path_active(input: Option<&Signals>, start: u64) -> bool {
     input.is_some_and(|s| {
-        s.original_known != 0
+        s.original_lcc_known != 0
             && s.original_pump != 0
             && s.original_valve != 0
-            && s.original_at >= start
+            && s.original_lcc_rx_us >= start
     })
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_brew_telemetry_gap_changed(input: Option<&Signals>, gap: u32) -> bool {
-    input.is_some_and(|s| s.gap != gap)
+    input.is_some_and(|s| s.telemetry_gap_generation != gap)
 }
 
 #[unsafe(no_mangle)]
@@ -250,20 +210,20 @@ pub extern "C" fn coffee_brew_gesture_observe(
     at: u64,
 ) {
     if !eligible || rise {
-        s.gesture = if eligible { PENDING } else { NONE };
-        s.gesture_at = 0;
-    } else if s.gesture == FLUSH && !pressed {
-        s.gesture = NONE;
-        s.gesture_at = 0;
-    } else if s.gesture == PENDING && at > s.rise {
-        let duration = at - s.rise;
+        s.brew_gesture = if eligible { PENDING } else { NONE };
+        s.brew_gesture_rx_us = 0;
+    } else if s.brew_gesture == FLUSH && !pressed {
+        s.brew_gesture = NONE;
+        s.brew_gesture_rx_us = 0;
+    } else if s.brew_gesture == PENDING && at > s.brew_rise_rx_us {
+        let duration = at - s.brew_rise_rx_us;
         if pressed && duration >= GESTURE_WINDOW {
-            s.gesture = FLUSH;
-            s.gesture_at = at;
+            s.brew_gesture = FLUSH;
+            s.brew_gesture_rx_us = at;
         } else if !pressed {
             let tap = duration <= GESTURE_WINDOW;
-            s.gesture = if tap { TAP } else { NONE };
-            s.gesture_at = if tap { at } else { 0 };
+            s.brew_gesture = if tap { TAP } else { NONE };
+            s.brew_gesture_rx_us = if tap { at } else { 0 };
         }
     }
 }
