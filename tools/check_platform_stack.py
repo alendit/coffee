@@ -208,9 +208,11 @@ def _address_buffers(code):
                             known[dst] = ("sp", depth + incoming[args[2]])
                     elif op == "movsp":
                         offset = incoming.get(args[1])
-                        if args[0] != "a1" or offset != ("sp", depth + 16):
+                        # The address-free command has zero aligned length.
+                        # Preserve both alternatives through the second MOVSP.
+                        if args[0] != "a1" or offset not in (("sp", depth), ("sp", depth + 16)):
                             raise ValueError(f"unbounded address allocation at {pc:#x}")
-                        depth += 16
+                        depth = offset[1]
                         high = max(high, depth)
                     elif op not in xt.STORES | xt.BRANCHES | {"j", "memw", "nop", "nop.n"}:
                         raise ValueError(f"unexpected {op} before address allocation")
@@ -288,7 +290,7 @@ class Frame:
                     raise ValueError(f"uninitialized ring method at offset {offset}")
         self.returns = True
 
-    def ring_spill(self, slot, value):
+    def private_spill(self, slot, value):
         # The parameter is spilled for the final xQueueGenericSend, where
         # its address is the read-only queue payload. Never treat another
         # address-taken slot as a private code pointer.
@@ -316,6 +318,9 @@ class Frame:
         if (self.name == touch.PANEL_READ and base == frozenset([touch.SENSOR])
                 and offset == 16 and (touch.SENSOR, 0) in self.tables):
             return frozenset([0])  # CoreS3 Touch::_cfg.bus_shared
+        return None
+
+    def fixed_branch(self, pc):
         return None
 
     def load(self, bases, offset):
@@ -347,6 +352,8 @@ class Frame:
 
 class Platform:
     """Derive closed native graphs. No unknown indirect edges or cut points."""
+
+    frame_type = Frame
 
     def __init__(self, objdump, elf, symbols, frames, rust):
         self.objdump = Path(objdump)
@@ -405,7 +412,7 @@ class Platform:
         # Require the supplied function address at *each* call in our
         # graph, including the direct-execution arm of the IPC wrapper.
         if callback := self.by_name.get("intr_free_for_other_cpu"):
-            for name in ("esp_ipc_call_blocking", "esp_ipc_call_and_wait$part$0"):
+            for name in ("esp_ipc_call_blocking", "esp_ipc_call_and_wait$part$0", "esp_ipc_call_and_wait"):
                 if fn := self.by_name.get(name):
                     self.inputs[fn[0]] = {"a3": frozenset([callback[0]])}
         # The only reachable heap caller passes the address of its local
@@ -421,7 +428,7 @@ class Platform:
         ble.bind(self, listing)
         if "coffee_touch_service" in self.by_name:
             touch.bind(self)
-            self.port_yield = check_port_yield.validate(self, listing)
+        self.port_yield = check_port_yield.validate(self, listing)
         hook = re.findall(r"^([0-9a-f]+) 00000004 b alloc_failed_callback$", listing, re.M)
         if len(hook) == 1 and "heap_caps_register_failed_alloc_callback" not in listing:
             self.tables[int(hook[0], 16), 0] = {0}
@@ -582,7 +589,7 @@ class Platform:
         if not entry or entry[3] != "entry":
             raise ValueError(f"missing entry for {name}")
         frame = int(entry[4].split(",")[1], 0)
-        info = Frame(name, self.noreturn, self.tables, self.inputs)
+        info = self.frame_type(name, self.noreturn, self.tables, self.inputs)
         try:
             targets = xt.calls(body, pc, size, frame, name,
                                disassemble_at=block, platform=info)

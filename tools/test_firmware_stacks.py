@@ -22,7 +22,8 @@ class FirmwareReceiptTests(unittest.TestCase):
         verify_receipt(elf, receipt, recovery=True)
         with tempfile.TemporaryDirectory() as tmp:
             changed = Path(tmp) / "changed.json"
-            for change in ("sdk", "reserve", "cycle", "peak", "disconnected"):
+            for change in ("sdk", "reserve", "cycle", "peak", "allocation", "console",
+                           "disconnected"):
                 with self.subTest(change=change):
                     report = json.loads(receipt.read_text())
                     data = report["rust"]["recovery"]
@@ -35,6 +36,15 @@ class FirmwareReceiptTests(unittest.TestCase):
                         start["callees"].append(data["entry"])
                     elif change == "peak":
                         start["peak_bytes"] -= 16
+                    elif change == "allocation":
+                        node = next(n for n in data["functions"].values() if n["dynamic_bytes"])
+                        node["dynamic_bytes"] = 0
+                    elif change == "console":
+                        # The ROM UART dispatcher must stay reachable from
+                        # the formatter even when it is off the deepest path.
+                        for node in data["functions"].values():
+                            if "0x40043ce8" in node["callees"]:
+                                node["callees"].remove("0x40043ce8")
                     else:
                         data["functions"]["0x1"] = dict(start)
                     changed.write_text(json.dumps(report))
@@ -269,7 +279,7 @@ class FirmwareStackTests(unittest.TestCase):
         from tools.check_platform_stack import Frame
         # A change in one branch can grow both buffers even though
         # ENTRY and the complete nominal call graph remain identical.
-        for alternate in ("movi.n a5, 2", "movi.n a5, 17", "mov.n a5, a4"):
+        for alternate in ("movi.n a5, 0", "movi.n a5, 2", "movi.n a5, 17", "mov.n a5, a4"):
             source = f"""
                 .text
                 .global main
@@ -293,7 +303,7 @@ class FirmwareStackTests(unittest.TestCase):
             """
             assembly, address, size, name = self.assemble(source)
             info = Frame("s_i2c_start_end_command", set(), {})
-            if alternate.endswith(", 2"):
+            if alternate.endswith((", 0", ", 2")):
                 calls(assembly, address, size, 96, name, platform=info)
                 self.assertEqual(info.dynamic_bytes, 32)
             else:

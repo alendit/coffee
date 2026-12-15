@@ -19,22 +19,88 @@ MAIN_BYTES = 8704  # CONFIG_ESP_MAIN_TASK_STACK_SIZE + pinned IDF extra
 RESERVE = 2048  # retain the recovery diagnostic threshold
 DRIVER_ALLOWANCE = 3072
 SDK = set("""
-esp_ota_get_running_partition esp_ota_mark_app_valid_cancel_rollback
-esp_ota_get_state_partition esp_ota_set_boot_partition esp_partition_read
-mbedtls_sha256_update
-mbedtls_sha256_finish esp_log esp_log_timestamp nvs_commit
-nvs_set_blob nvs_set_i32 nvs_set_u32 esp_ota_write esp_ota_abort esp_ota_end
-esp_ota_begin fclose fopen fread usb_serial_jtag_vfs_use_driver
-usb_serial_jtag_driver_install i2c_new_master_bus i2c_master_bus_add_device
-i2c_master_transmit i2c_master_transmit_receive gpio_set_level
-gpio_config esp_vfs_fat_sdspi_mount spi_bus_initialize esp_partition_write
-esp_partition_erase_range stat esp_image_verify usb_serial_jtag_wait_tx_done
-esp_restart mkdir esp_partition_find_first nvs_flash_init nvs_open ferror
-fgetc fsync fflush fileno fwrite nvs_get_blob nvs_close nvs_set_u64
+mbedtls_sha256_update mbedtls_sha256_finish esp_log
+nvs_commit nvs_set_blob nvs_set_i32 nvs_set_u32 nvs_get_blob nvs_close nvs_set_u64
+fclose fopen fread fgetc fsync fflush fwrite mkdir stat
+esp_vfs_fat_sdspi_mount spi_bus_initialize esp_restart nvs_flash_init nvs_open
+esp_flash_read esp_flash_read_encrypted esp_flash_write esp_flash_write_encrypted
+esp_flash_erase_region
 """.split())
 
 
+class RecoveryFrame(native.Frame):
+    # In the SHA-locked ROM, uart_tx_one_char selects either the literal
+    # USB Serial/JTAG port (4) or the result of ets_get_printf_channel.
+    # These are the only callers allowed to rely on that channel. Reject
+    # other entries, even if reached through a different ROM veneer.
+    USB_CALLS = {0x40048804: {0x40048c4b, 0x40048c69}, 0x40048bf4: {0x40048c56}}
+
+    def check_arguments(self, targets, facts, pc):
+        for target in targets & self.USB_CALLS.keys():
+            if pc not in self.USB_CALLS[target]:
+                raise ValueError(f"unverified ROM output channel at {pc:#x}")
+        if 0x4004e5f0 in targets:
+            if (facts.get(0) != frozenset([0x4004e514]) or
+                    facts.get("a15") != frozenset([0x4004e4c0])):
+                raise ValueError(f"unverified cache operation at {pc:#x}")
+        super().check_arguments(targets, facts, pc)
+
+    def initial(self):
+        if self.name == "Cache_Op_Addr":
+            # The seventh argument lives at the base of the caller's frame.
+            return {48: frozenset([0x4004e514])}
+        return super().initial()
+
+    def private_spill(self, slot, value):
+        # ROM ETS formatter spills its putc callback separately from
+        # the 32-byte integer conversion buffer starting at offset 0.
+        if self.name == "ets_vprintf" and slot == 52 and value == frozenset([0x40043cc4]):
+            return True
+        return super().private_spill(slot, value)
+
+    def fixed_branch(self, pc):
+        # Skip the OTG (3) and UART (0..2) paths in the two ROM helpers.
+        if pc in (0x40048809, 0x40048bfa):
+            return True
+        if pc in (0x40048815, 0x40048c04):
+            return False
+        return None
+
+
 class Recovery(native.Platform):
+    frame_type = RecoveryFrame
+
+    def rom_body(self, address):
+        pc = super().rom_body(address)
+        if pc != address and pc in (*RecoveryFrame.USB_CALLS, 0x40043d8c, 0x4004e5f0):
+            raise ValueError("unverified entry to ROM formatter")
+        return pc
+
+    def bind_rom(self):
+        # Recovery uses the USB console. CPU1 installs the ROM UART
+        # formatter and selects port 4. The second channel and ROM lock
+        # hooks retain reset values. No runtime replacement is supported.
+        native.ble._require(native.ble._instructions(
+            self, "call_start_cpu1",
+            {self.by_name["esp_rom_install_uart_printf"][0]: "install",
+             0x400006c0: "select"}),
+            "call8 install|movi a10,4|l32r a8,select|callx8 a8", "recovery console")
+        self.tables[0x3fcef754, 0] = {0x40043ce8}
+        for slot in (0x3fcef750, 0x3fcef74c, 0x3fcef748, 0x3fceffc8):
+            self.tables[slot, 0] = {0}
+        self.tables[0x3fceffc8, 4] = {0}
+        self.inputs[0x40043d8c] = {"a2": frozenset([0x40043cc4])}
+        self.inputs[0x4004e5f0] = {"a7": frozenset([0x4004e4c0]), "stack_arg0": True}
+        # The boot ROM's delay and cache dispatch tables are read-only.
+        # IDF leaves these two pointers at their ROM defaults.
+        for slot, expected, length in ((0x3fcefffc, 0x3ff1a810, 4),
+                                       (0x3fceffc4, 0x3ff1e2b4, 88)):
+            if self._word(self.rom, slot) != expected:
+                raise ValueError("unrecognized ROM operations table")
+            self.tables[slot, 0] = {expected}
+            for offset in range(0, length, 4):
+                self.tables[expected, offset] = {self._word(self.rom, expected + offset)}
+
     def bind_tables(self):
         def location(prefix):
             candidates = [(a, size) for a, (size, name) in self.symbols.items()
@@ -74,8 +140,19 @@ class Recovery(native.Platform):
         bind("coffee_ota_find_release_id", "a2", location("read_partition_chunk")[0])
         self.noreturn.update(location(name)[0] for name in (
             "esp_restart", "recovery_error", "transaction_error", "run_usb_poc_recovery"))
-        self._phy()
-        self._timer()
+        self.required_dispatches = set(self.inputs)
+        super().bind_tables()
+        self.bind_rom()
+        # SPI also passes a field of an allocated bus object. Follow both
+        # the NULL error and the success path in this build.
+        self.inputs.pop(location("esp_cache_get_alignment")[0], None)
+        # Mbed TLS stores the zeroizer target in a volatile pointer in flash.
+        slot, size = location("memset_func")
+        memset = self._word(self.elf, slot)
+        if not (0x3c000000 <= slot < 0x3e000000 and size == 4
+                and xt.ROM_LEAVES.get(memset, (None,))[0] == "memset"):
+            raise ValueError("unexpected recovery zeroizer")
+        self.tables[slot, 0] = {memset}
 
     def prefix(self):
         # The IDF creates the task with a byte count in a12. Verify the
@@ -120,7 +197,7 @@ def check(objdump, elf, symbols, frames, rust):
     owner.leaves.update({a: DRIVER_ALLOWANCE for a in sdk})
     root = owner.by_name["app_main"][0]
     depth = owner.bound(root)
-    if not owner.inputs.keys() <= owner.edges.keys():
+    if not owner.required_dispatches <= owner.edges.keys():
         raise ValueError("missing indirect recovery path")
     used = set().union(*owner.edges.values())
     linked = {hex(a) for a in used}
@@ -162,8 +239,9 @@ def verify(rust):
     graph = data["functions"]
     for a, node in sorted(graph.items(), key=lambda item: item[1]["peak_bytes"]):
         frame = node["frame_bytes"]
-        if (a in known or type(frame) is not int or frame < 16 or frame % 16
-                or node["dynamic_bytes"] or any(c not in known for c in node["callees"])):
+        extra = 32 if node["name"] == "s_i2c_start_end_command" else 0
+        if (a in known or type(frame) is not int or frame < 16 + extra or frame % 16
+                or node["dynamic_bytes"] != extra or any(c not in known for c in node["callees"])):
             raise ValueError(f"unresolved recovery frame {a}")
         known[a] = frame + max((known[x] for x in node["callees"]), default=0)
         if known[a] != node["peak_bytes"]:

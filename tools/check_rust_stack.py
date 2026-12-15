@@ -21,6 +21,7 @@ ROM_LEAVES = {
     0x400011F4: ("memcpy",   0x40056F44, 16),
     0x40001200: ("memmove",  0x4005703C, 32),
     0x4000120C: ("memcmp", 0x40056EB0, 32),
+    0x40001224: ("strncpy", 0x400557AC, 16),
     0x40001C38: ("_xtos_set_intlevel", 0x400559CC, 16),
     0x40002184: ("__adddf3", 0x400547C4, 16),
     0x400021B4: ("__ashldi3", 0x400560D8, 16),
@@ -272,7 +273,7 @@ mul.s mul16s mull mulsh muluh neg ole.s olt.s or rfr sext sll slli src srl srai 
 trunc.s utrunc.s ufloat.s ule.s ult.s un.s wfr xor rsil rsr.prid moveqz neg.s saltu
 madd.s msub.s sra movltz oeq.s ueq.s abs.s nsau movnez movf movt movf.s movt.s salt
 addexp.s addexpm.s const.s divn.s maddn.s mksadj.s nexp01.s sqrt0.s
-div0.s mkdadj.s rsr.ps movgez abs quos quou remu subx2 subx4 subx8
+div0.s mkdadj.s rsr.ps rer movgez abs quos quou remu subx2 subx4 subx8
 """.split())
 STORES = {"s8i", "s16i", "s32i", "s32i.n", "ssi"}
 BRANCHES = set("""
@@ -436,6 +437,9 @@ def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=
         if op in BRANCHES or op == "j":
             # Only prune a successor for facts proved at every predecessor.
             # Re-visiting a join with weaker facts explores both successors.
+            if platform and (taken := platform.fixed_branch(pc)) is not None:
+                join(int(args[-1].split()[0], 16) if taken else following, facts)
+                continue
             nonnull = None
             if platform and op in ("beqz", "beqz.n", "bnez", "bnez.n"):
                 if facts.get(dest) == "stack":
@@ -503,7 +507,7 @@ def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=
                 slot = int(args[2], 0) & ~3
                 facts.pop(slot, None)
                 if (op in ("s32i", "s32i.n") and dest in facts and
-                        (slot + 4 <= private or platform and platform.ring_spill(slot, facts[dest]))):
+                        (slot + 4 <= private or platform and platform.private_spill(slot, facts[dest]))):
                     facts[slot] = facts[dest]
         elif platform and op == "ill" and platform.terminal(op, args, False):
             continue
