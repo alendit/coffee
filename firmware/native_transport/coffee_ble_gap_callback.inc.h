@@ -149,7 +149,6 @@ static int gap_event(struct ble_gap_event *event, void *argument) {
             uint8_t address[6] = { 0 };
             size_t length = event->notify_rx.om == NULL ? 0 :
                 OS_MBUF_PKTLEN(event->notify_rx.om);
-            coffee_scale_gatt_t notification_route = { 0 };
             coffee_scale_gatt_notify_route_t route;
             bool accept = false;
             notify_reason_t reason = NOTIFY_REASON_NONE;
@@ -159,14 +158,10 @@ static int gap_event(struct ble_gap_event *event, void *argument) {
             last_notify_attr_handle = event->notify_rx.attr_handle;
             last_notify_length = length > UINT16_MAX ? UINT16_MAX :
                 (uint16_t)length;
-            notification_route.phase =
-                lifecycle.state == COFFEE_SCALE_READY && live.connected &&
-                !disconnect_pending && generation == live.generation ?
-                    COFFEE_SCALE_GATT_READY :
-                                      COFFEE_SCALE_GATT_IDLE;
-            notification_route.connection = connection_handle;
-            notification_route.notify_value = notify_callback_handle;
-            route = coffee_scale_gatt_notification_route(&notification_route,
+            bool ready = lifecycle.state == COFFEE_SCALE_READY && live.connected &&
+                !disconnect_pending && generation == live.generation;
+            route = coffee_scale_notification_route(ready, connection_handle,
+                notify_callback_handle,
                 event->notify_rx.conn_handle, event->notify_rx.attr_handle,
                 event->notify_rx.om != NULL);
             switch (route) {

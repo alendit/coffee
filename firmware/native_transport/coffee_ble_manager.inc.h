@@ -43,7 +43,7 @@ static void execute_request(const owner_request_t *request,
             portEXIT_CRITICAL(&owner_mux);
             return;
         }
-        execute_diagnostic_probe(request);
+        execute_diagnostic_probe(request, turn);
         return;
     }
 #endif
@@ -307,9 +307,6 @@ static void coffee_ble_publish_scale_snapshot_for_owner(
 }
 
 static void process_timers(uint64_t now_us) {
-    if (coffee_scale_gatt_setup_expire(&gatt, now_us, ESP_ERR_TIMEOUT)) {
-        begin_reconnect(gatt.setup_error);
-    }
     portENTER_CRITICAL(&owner_mux);
     const bool brew_timer_timeout =
         coffee_bookoo_timer_expire(&brew_timer_owner, now_us);
@@ -345,9 +342,6 @@ static void sample_deadlines(coffee_radio_turn_t *turn) {
     if (coffee_scale_att_trace_next_deadline(&att_trace, &trace)) at[3] = trace;
 #endif
     portEXIT_CRITICAL(&owner_mux);
-    bool pending = gatt.setup_phase == COFFEE_SCALE_GATT_SETUP_MTU_PENDING ||
-        gatt.setup_phase == COFFEE_SCALE_GATT_SETUP_MTU_PEER_PENDING;
-    at[4] = pending && gatt.setup_deadline_us ? gatt.setup_deadline_us : UINT64_MAX;
 }
 
 static int detach_samples(coffee_radio_turn_t *turn, coffee_scale_raw_frame_t *batch) {
@@ -381,6 +375,15 @@ static int scale_service(uint8_t command, coffee_radio_turn_t *turn,
                          const coffee_scale_snapshot_t *sample) {
     switch (command) {
     case COFFEE_RADIO_BEGIN: {
+        turn->config = (coffee_radio_config_t){
+            .timeout_us = COFFEE_BLE_MTU_SETUP_TIMEOUT_US,
+            .timeout = ESP_ERR_TIMEOUT, .invalid = BLE_HS_EINVAL,
+            .already = BLE_HS_EALREADY, .done = BLE_HS_EDONE,
+            .cid = BLE_L2CAP_CID_ATT, .notify_flag = BLE_GATT_CHR_F_NOTIFY,
+            .write_flag = BLE_GATT_CHR_F_WRITE, .service = BOOKOO_SERVICE_UUID.value,
+            .notify = BOOKOO_NOTIFY_UUID.value, .command = BOOKOO_COMMAND_UUID.value,
+            .cccd = BOOKOO_CCCD_UUID.value,
+        };
         uint64_t started = (uint64_t)esp_timer_get_time();
         portENTER_CRITICAL(&owner_mux);
         manager_task_handle = xTaskGetCurrentTaskHandle();
@@ -471,8 +474,16 @@ static int scale_service(uint8_t command, coffee_radio_turn_t *turn,
         begin_connect(&peer, turn->generation);
         break;
     }
-    case COFFEE_RADIO_TIMEOUTS:
+    case COFFEE_RADIO_CLOCK:
         turn->now_us = (uint64_t)esp_timer_get_time();
+        break;
+    case COFFEE_RADIO_RETRY: begin_reconnect(turn->result); break;
+    case COFFEE_RADIO_HANDLES: publish_link_handles(&turn->handles); break;
+    case COFFEE_RADIO_READY: publish_stream_ready(&turn->link); break;
+#ifdef COFFEE_BLE_ATT_RX_DIAG
+    case COFFEE_RADIO_PROBE_RESULT: publish_probe_result(turn); break;
+#endif
+    case COFFEE_RADIO_TIMEOUTS:
         process_timers(turn->now_us);
         break;
     case COFFEE_RADIO_DETACH: return detach_samples(turn, batch);
@@ -497,4 +508,13 @@ static int scale_service(uint8_t command, coffee_radio_turn_t *turn,
     return 0;
 }
 
-static const coffee_radio_driver_t scale_driver = { scale_service };
+static const coffee_radio_driver_t scale_driver = {
+    .service = scale_service,
+    .gatt = {
+        .exchange_mtu = gatt_exchange_mtu,
+        .discover_service = gatt_discover_service,
+        .discover_characteristics = gatt_discover_characteristics,
+        .discover_descriptors = gatt_discover_descriptors,
+        .write_cccd = gatt_write_cccd,
+    },
+};

@@ -258,7 +258,6 @@ static void begin_reconnect_with_policy(int error, bool schedule_retry) {
         pending_connection_generation = 0;
         reset_gatt_link_status_locked();
         termination_pending = false;
-        reset_bookoo_gatt();
         if (schedule_retry) {
             schedule_reconnect_retry_locked(now_us);
         } else {

@@ -46,7 +46,7 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
             turn->deadlines[0] = 300000;
             turn->deadlines[3] = 102001; /* idle diagnostic trace */
             turn->deadlines[4] = 105000;
-        } else if (wakes == 1) turn->deadlines[4] = 99999;
+        } else if (wakes == 1) turn->deadlines[1] = 99999;
         else if (wakes == 2) turn->deadlines[2] = 100001;
         return 0;
     case COFFEE_RADIO_WAIT: {
@@ -75,6 +75,7 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
         ++connections;
         assert(turn->generation == connections);
         return 0;
+    case COFFEE_RADIO_CLOCK: return 0;
     case COFFEE_RADIO_TIMEOUTS:
         assert(timers == 3 + 3 * rearms);
         return 0;
@@ -137,7 +138,7 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
 }
 
 int main(void) {
-    coffee_radio_driver_t driver = { service };
+    coffee_radio_driver_t driver = { .service = service };
     for (expire = 1; expire <= 4; ++expire) {
         parked = started = fences = 0;
         coffee_scale_lifecycle_init(&lifecycle);

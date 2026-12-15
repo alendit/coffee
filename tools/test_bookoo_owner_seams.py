@@ -155,16 +155,6 @@ class NativeOwnerSeamTests(unittest.TestCase):
         self.assertIn("if (!current_attempt) return;", connection)
         self.assertIn("event->connection_generation", connection)
         self.assertIn("COFFEE_SCALE_STAGE_MTU_EXCHANGE", connection)
-        self.assertIn("begin_connection_mtu_setup", connection)
-        self.assertNotIn("start_service_discovery", NATIVE)
-
-        event = function_body(NATIVE, "static void process_setup_mtu_event(")
-        self.assertIn("coffee_scale_gatt_setup_mtu_result", event)
-        self.assertIn("COFFEE_SCALE_GATT_SETUP_RESULT_STALE", event)
-        self.assertIn("begin_reconnect(gatt.setup_error)", event)
-        self.assertIn("EVENT_SETUP_MTU_COMPLETE", function_body(
-            NATIVE, "static void process_event("))
-
         current = function_body(NATIVE,
             "static bool callback_connection_is_current(")
         self.assertIn("event->connection_generation == live.generation", current)
@@ -184,11 +174,6 @@ class NativeOwnerSeamTests(unittest.TestCase):
                           function_body(NATIVE, signature))
         disconnect = function_body(NATIVE, "static void process_disconnect(")
         self.assertIn("event->connection_generation == live.generation", disconnect)
-        wait = function_body(NATIVE, "static void sample_deadlines(")
-        self.assertIn("gatt.setup_deadline_us", wait)
-        self.assertIn("COFFEE_SCALE_GATT_SETUP_MTU_PEER_PENDING", wait)
-        timers = function_body(NATIVE, "static void process_timers(")
-        self.assertIn("coffee_scale_gatt_setup_expire", timers)
         self.assertIn('COFFEE_SCALE_STAGE_MTU_EXCHANGE: name = "mtu_exchange"',
                       function_body(NATIVE, "static mp_obj_t stage_name("))
 
@@ -268,21 +253,6 @@ class NativeOwnerSeamTests(unittest.TestCase):
         self.assertLess(live_connect, first_unlock)
         self.assertLess(handle_bind, first_unlock)
 
-        begin = function_body(NATIVE,
-            "static int begin_connection_mtu_setup(")
-        self.assertIn("peer_mtu_evidence_snapshot", begin)
-        self.assertIn("coffee_scale_gatt_setup_begin_peer_mtu", begin)
-        self.assertIn("coffee_scale_gatt_setup_begin_wait_peer_mtu", begin)
-
-        peer_event = function_body(NATIVE,
-            "static void process_peer_mtu_event(")
-        self.assertIn("callback_connection_is_current", peer_event)
-        self.assertIn("evidence.mtu != event->negotiated_mtu", peer_event)
-        self.assertIn("coffee_scale_gatt_setup_peer_mtu_result", peer_event)
-        process = function_body(NATIVE, "static void process_event(")
-        self.assertIn("case EVENT_PEER_MTU_COMPLETE:", process)
-        self.assertIn("process_peer_mtu_event(event)", process)
-
     def test_link_diagnostics_preserve_gap_request_acceptance(self):
         gap = function_body(NATIVE,
             "static int gap_event(struct ble_gap_event *event, void *argument) {")
@@ -327,7 +297,6 @@ class NativeOwnerSeamTests(unittest.TestCase):
         self.assertIn("ble_gattc_disc_all_chrs", NATIVE)
         self.assertIn("ble_gattc_disc_all_dscs", NATIVE)
         self.assertIn("BOOKOO_CCCD_UUID", NATIVE)
-        self.assertIn("coffee_scale_gatt_descriptor_event", NATIVE)
         self.assertIn("COFFEE_SCALE_RECONNECTING", NATIVE)
         self.assertIn("coffee_scale_tare_request_allowed", NATIVE)
         self.assertIn("coffee_scale_tare_verify_candidate", NATIVE)
@@ -350,11 +319,17 @@ class NativeOwnerSeamTests(unittest.TestCase):
             self.assertIn("Usage:", log_path.read_text(encoding="utf-8"))
 
     def test_scale_owner_startup_deadlines_fairness_and_loss(self):
+        self.run_scale_owner("test_scale_manager.c")
+
+    def test_scale_owner_negotiation_subscription_and_diagnostics(self):
+        self.run_scale_owner("test_scale_link.c")
+
+    def run_scale_owner(self, witness):
         with tempfile.TemporaryDirectory() as work:
             exe = Path(work) / "scale-manager"
             subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
                             "-I", ROOT / "firmware/native_transport",
-                            ROOT / "tools/native_transport/test_scale_manager.c",
+                            ROOT / "tools/native_transport" / witness,
                             *rust_link_args(), "-o", exe], check=True)
             subprocess.run([exe], check=True, timeout=10)
 
@@ -451,13 +426,6 @@ class NativeOwnerSeamTests(unittest.TestCase):
         self.assertIn("if (schedule_retry)", reconnect)
         self.assertIn("begin_reconnect(event->status)",
                       function_body(NATIVE, "static void process_connection("))
-        for signature in (
-            "static void process_service_event(",
-            "static void process_characteristic_event(",
-            "static void process_descriptor_event(",
-            "static void process_write_event(",
-        ):
-            self.assertIn("begin_reconnect(", function_body(NATIVE, signature))
         disconnect = function_body(NATIVE, "static void process_disconnect(")
         self.assertIn("!select_pending && !manual_scan", disconnect)
 

@@ -28,7 +28,7 @@ pub struct Evidence {
     observed: u64,
 }
 
-#[repr(C)]
+#[cfg_attr(not(target_arch = "xtensa"), repr(C))]
 #[derive(Default)]
 struct Handles {
     service_start: u16,
@@ -45,7 +45,8 @@ struct Handles {
     probe_id: u32,
 }
 
-#[repr(C)]
+#[cfg_attr(not(target_arch = "xtensa"), repr(C))]
+#[derive(Default)]
 pub struct Gatt {
     phase: u32,
     setup: u32,
@@ -74,10 +75,87 @@ const PEER_PENDING: u32 = 2;
 const STARTED: u32 = 4;
 const SETUP_FAILED: u32 = 5;
 
-const STALE: u32 = 0;
+pub(super) const STALE: u32 = 0;
 const DISCOVERING: u32 = 1;
-const ERROR: u32 = 2;
+pub(super) const ERROR: u32 = 2;
 
+use crate::snapshots::{RadioConfig, RadioHandles};
+
+impl Evidence {
+    pub(super) fn att(conn: u16, generation: u32, cid: u16, mtu: u16, observed: u64) -> Self {
+        Self {
+            valid: true,
+            conn,
+            generation,
+            cid,
+            mtu,
+            observed,
+        }
+    }
+}
+
+impl Gatt {
+    pub(super) fn new(config: &RadioConfig) -> Self {
+        Self {
+            service_uuid: config.service,
+            notify_uuid: config.notify,
+            command_uuid: config.command,
+            cccd_uuid: config.cccd,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn publish(&self, out: &mut RadioHandles) {
+        let h = &self.handles;
+        *out = RadioHandles {
+            service_start: h.service_start,
+            service_end: h.service_end,
+            notify: h.notify,
+            notify_definition: h.notify_def,
+            notify_end: h.notify_end,
+            command: h.command,
+            cccd: self.cccd,
+            command_cccd: h.command_cccd,
+            mtu: self.mtu,
+        };
+    }
+
+    pub(super) fn error(&self) -> i32 {
+        self.error
+    }
+
+    pub(super) fn deadline(&self) -> u64 {
+        if matches!(self.setup, MTU_PENDING | PEER_PENDING) && self.deadline != 0 {
+            self.deadline
+        } else {
+            u64::MAX
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn coffee_scale_notification_route(
+    ready: bool,
+    connection: u16,
+    notify: u16,
+    incoming: u16,
+    attribute: u16,
+    has_mbuf: bool,
+) -> u32 {
+    if !ready {
+        1
+    } else if connection != incoming {
+        2
+    } else if notify != attribute {
+        3
+    } else if !has_mbuf {
+        4
+    } else {
+        0
+    }
+}
+
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_scale_gatt_init(
     out: Option<&mut MaybeUninit<Gatt>>,
@@ -87,15 +165,13 @@ pub extern "C" fn coffee_scale_gatt_init(
     cccd: u16,
 ) {
     let Some(out) = out else { return };
-    // All-zero is the idle state, with no pending request and no handles.
-    let g = unsafe {
-        out.as_mut_ptr().write_bytes(0, 1);
-        out.assume_init_mut()
-    };
-    g.service_uuid = service;
-    g.notify_uuid = notify;
-    g.command_uuid = command;
-    g.cccd_uuid = cccd;
+    out.write(Gatt {
+        service_uuid: service,
+        notify_uuid: notify,
+        command_uuid: command,
+        cccd_uuid: cccd,
+        ..Gatt::default()
+    });
 }
 
 #[unsafe(no_mangle)]
@@ -279,7 +355,7 @@ pub extern "C" fn coffee_scale_gatt_setup_begin(
     exchange(g, conn, generation, now, timeout, None, ops)
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_scale_gatt_setup_begin_wait_peer_mtu(
     g: Option<&mut Gatt>,
     conn: u16,
@@ -292,7 +368,7 @@ pub extern "C" fn coffee_scale_gatt_setup_begin_wait_peer_mtu(
     exchange(g, conn, generation, now, timeout, Some(already), ops)
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_scale_gatt_setup_mtu_result(
     g: Option<&mut Gatt>,
     conn: u16,
@@ -320,7 +396,7 @@ pub extern "C" fn coffee_scale_gatt_setup_mtu_result(
     )
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_scale_gatt_setup_peer_mtu_result(
     g: Option<&mut Gatt>,
     conn: u16,
@@ -352,7 +428,7 @@ pub extern "C" fn coffee_scale_gatt_setup_peer_mtu_result(
     )
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_scale_gatt_setup_begin_peer_mtu(
     g: Option<&mut Gatt>,
     conn: u16,
@@ -394,7 +470,7 @@ pub extern "C" fn coffee_scale_gatt_setup_begin_peer_mtu(
     }
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_scale_gatt_setup_expire(
     g: Option<&mut Gatt>,
     now: u64,
@@ -408,7 +484,7 @@ pub extern "C" fn coffee_scale_gatt_setup_expire(
     true
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_scale_gatt_service_event(
     g: Option<&mut Gatt>,
     status: i32,
@@ -456,7 +532,7 @@ fn narrow_range(start: u16, end: &mut u16, next: u16) {
     }
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_scale_gatt_characteristic_event(
     g: Option<&mut Gatt>,
     status: i32,
@@ -519,7 +595,7 @@ pub extern "C" fn coffee_scale_gatt_characteristic_event(
     g.submitted(result)
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_scale_gatt_descriptor_event(
     g: Option<&mut Gatt>,
     status: i32,
@@ -553,7 +629,7 @@ pub extern "C" fn coffee_scale_gatt_descriptor_event(
     g.submitted(subscribe(f, o.ctx, g.conn, g.generation, g.cccd, 0))
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_scale_gatt_subscription_result(g: Option<&mut Gatt>, status: i32) -> bool {
     let Some(g) = g else { return false };
     if g.phase != SUBSCRIBING {
@@ -563,6 +639,7 @@ pub extern "C" fn coffee_scale_gatt_subscription_result(g: Option<&mut Gatt>, st
     status == 0
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_scale_gatt_notification_route(
     g: Option<&Gatt>,
@@ -570,14 +647,17 @@ pub extern "C" fn coffee_scale_gatt_notification_route(
     attribute: u16,
     has_mbuf: bool,
 ) -> u32 {
-    match g {
-        None => 1,
-        Some(g) if g.phase != READY => 1,
-        Some(g) if g.conn != conn => 2,
-        Some(g) if g.handles.notify != attribute => 3,
-        _ if !has_mbuf => 4,
-        _ => 0,
-    }
+    let Some(g) = g else {
+        return 1;
+    };
+    coffee_scale_notification_route(
+        g.phase == READY,
+        g.conn,
+        g.handles.notify,
+        conn,
+        attribute,
+        has_mbuf,
+    )
 }
 
 #[cfg(not(target_arch = "xtensa"))]
@@ -595,7 +675,7 @@ const PROBE_SUBSCRIBING: u32 = 2;
 const PROBE_COMPLETE: u32 = 3;
 const PROBE_FAILED: u32 = 4;
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_scale_gatt_command_probe_begin(
     g: Option<&mut Gatt>,
     id: u32,
@@ -625,7 +705,7 @@ pub extern "C" fn coffee_scale_gatt_command_probe_begin(
     result
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_scale_gatt_command_probe_descriptor_event(
     g: Option<&mut Gatt>,
     status: i32,
@@ -669,7 +749,7 @@ pub extern "C" fn coffee_scale_gatt_command_probe_descriptor_event(
     result
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_scale_gatt_command_probe_subscription_result(
     g: Option<&mut Gatt>,
     id: u32,
@@ -688,6 +768,7 @@ pub extern "C" fn coffee_scale_gatt_command_probe_subscription_result(
     status == 0
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 const _: () = {
     assert!(size_of::<Gatt>() == 72);
     assert!(core::mem::offset_of!(Gatt, handles) == 32);

@@ -1,5 +1,6 @@
 #pragma once
 #include "bookoo_scale.h"
+#include "bookoo_scale_gatt.h"
 
 // The manager only lends buffers for the duration of a call. Radio callbacks
 // and UI requests are copied into separate, bounded FreeRTOS queues.
@@ -27,7 +28,75 @@
 #define COFFEE_RADIO_PUBLISH 20U
 #define COFFEE_RADIO_REARM 21U
 
+#define COFFEE_RADIO_RETRY 22U
+#define COFFEE_RADIO_HANDLES 23U
+#define COFFEE_RADIO_READY 24U
+#define COFFEE_RADIO_PROBE_RESULT 25U
+#define COFFEE_RADIO_CLOCK 26U
+
+// A detached callback has already passed the live connection fence.
+// Never expose or borrow the manager's GATT state to report diagnostics.
+#define COFFEE_RADIO_LINK_BEGIN 1U
+#define COFFEE_RADIO_LINK_MTU 2U
+#define COFFEE_RADIO_LINK_PEER 3U
+#define COFFEE_RADIO_LINK_SERVICE 4U
+#define COFFEE_RADIO_LINK_CHARACTERISTIC 5U
+#define COFFEE_RADIO_LINK_DESCRIPTOR 6U
+#define COFFEE_RADIO_LINK_SUBSCRIBE 7U
+#define COFFEE_RADIO_LINK_DISCONNECT 8U
+#define COFFEE_RADIO_PROBE_BEGIN 9U
+#define COFFEE_RADIO_PROBE_DESCRIPTOR 10U
+#define COFFEE_RADIO_PROBE_SUBSCRIBE 11U
+
 typedef struct {
+    uint64_t timeout_us;
+    int32_t timeout;
+    int32_t invalid;
+    int32_t already;
+    int32_t done;
+    uint16_t cid;
+    uint16_t notify_flag;
+    uint16_t write_flag;
+    uint16_t service;
+    uint16_t notify;
+    uint16_t command;
+    uint16_t cccd;
+} coffee_radio_config_t;
+
+typedef struct {
+    uint64_t received_us;
+    uint64_t observed_us;
+    uint32_t generation;
+    uint32_t request_id;
+    int32_t status;
+    uint16_t connection;
+    uint16_t mtu;
+    uint16_t uuid;
+    uint16_t start;
+    uint16_t end;
+    uint16_t definition;
+    uint16_t value;
+    uint16_t source;
+    uint16_t properties;
+    uint8_t kind;
+} coffee_radio_link_t;
+
+typedef struct {
+    uint16_t service_start;
+    uint16_t service_end;
+    uint16_t notify;
+    uint16_t notify_definition;
+    uint16_t notify_end;
+    uint16_t command;
+    uint16_t cccd;
+    uint16_t command_cccd;
+    uint16_t mtu;
+} coffee_radio_handles_t;
+
+typedef struct {
+    coffee_radio_config_t config;
+    coffee_radio_link_t link;
+    coffee_radio_handles_t handles;
     uint64_t now_us;
     uint64_t deadlines[5];
     uint64_t handoff_first;
@@ -53,6 +122,7 @@ typedef struct {
                    coffee_scale_raw_frame_t *batch,
                    const coffee_shot_scale_event_t *event,
                    const coffee_scale_snapshot_t *sample);
+    coffee_scale_gatt_ops_t gatt;
 } coffee_radio_driver_t;
 void coffee_scale_task(void *driver);
 #ifdef __cplusplus

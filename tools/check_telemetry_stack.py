@@ -238,7 +238,8 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     manager = budget(read_native_source("coffee_ble.c"), r"#define COFFEE_BLE_MANAGER_STACK_BYTES (\d+)")
     task = "scale_service"
     driver = symbol("scale_driver")
-    _verify_callbacks(objdump, elf, driver, [symbol(task)[0]])
+    callbacks = check_platform_stack.ble.GATT
+    _verify_callbacks(objdump, elf, driver, [symbol(task)[0], 0] + [symbol(fn)[0] for fn in callbacks])
     if manager_table[symbol("coffee_scale_task")[0]][1] != driver[0]:
         raise ValueError("unexpected scale task argument")
     prefix = platform.retained["coffee_scale_task"]
@@ -246,28 +247,18 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     def radio_path(*steps):
         return prefix + path(task, *steps)
 
-    gatt = max(radio_path("coffee_scale_gatt_" + operation) for operation in (
-        "setup_begin_peer_mtu", "setup_begin_wait_peer_mtu", "setup_mtu_result",
-        "setup_peer_mtu_result", "service_event", "characteristic_event", "descriptor_event"))
     if check_rust_stack.DIAGNOSTICS.intersection(rust):
         if not check_rust_stack.DIAGNOSTICS.issubset(rust):
             raise RuntimeError("incomplete Bluetooth diagnostic entry set")
-        probe = max(radio_path("coffee_scale_gatt_command_probe_" + operation)
-                    for operation in ("begin", "descriptor_event", "subscription_result"))
-        check("BLE command probe before callbacks", probe, manager)
-        # Discovery and the optional command probe use the same GATT table.
-        gatt = max(gatt, probe)
         check("BLE probe transitions", max(
             radio_path("diagnostic_probe_event_matches", "coffee_scale_diag_probe_matches"),
             *(radio_path("coffee_scale_diag_probe_" + operation)
               for operation in ("start", "finish", "reject", "disconnect"))), manager)
-    check("BLE discovery before callbacks", gatt, manager)
-    callbacks = check_platform_stack.ble.GATT
-    if f"({symbol('gatt_ops')[0]:x} <gatt_ops>)" not in assembly(task):
-        raise RuntimeError("BLE manager does not reference the checked GATT table")
-    _verify_callbacks(objdump, elf, symbol("gatt_ops"), [0] + [symbol(fn)[0] for fn in callbacks])
+    # Discovery now calls the radio driver directly from the Rust task.
+    # Include the largest retained Rust chain at *any* of its dispatches.
+    check("BLE discovery before callbacks", prefix, manager)
     for callback in callbacks:
-        platform.charge(callback, symbol(callback)[0], gatt, manager, paths)
+        platform.charge(callback, symbol(callback)[0], prefix, manager, paths)
     check("BLE parsing and live sample", max(
         rust["coffee_scale_task"],
         *(radio_path("coffee_scale_" + operation)

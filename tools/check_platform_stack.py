@@ -85,7 +85,8 @@ def verify(rust):
             depth = rust["selected_task_paths"]["BLE discovery before callbacks"]["depth_bytes"]
             allocation = tasks["coffee_scale_task"]["bytes"]
             available = allocation - rust["port_reserve_bytes"] - rust["irq_reserve_bytes"]
-            if prefix != depth or path["available_bytes"] != available:
+            if (prefix != depth or prefix != rust["retained_at_callback_bytes"]["coffee_scale_task"]
+                    or path["available_bytes"] != available):
                 raise ValueError(f"unverified GATT dispatch depth for {name}")
         if name in PRESSURE_IO:
             callees = graph[addr]["callees"]

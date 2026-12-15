@@ -202,7 +202,6 @@ static portMUX_TYPE owner_mux = portMUX_INITIALIZER_UNLOCKED;
 static portMUX_TYPE pipeline_mux = portMUX_INITIALIZER_UNLOCKED;
 static bool initialized;
 static coffee_scale_lifecycle_t lifecycle;
-static coffee_scale_gatt_t gatt;
 static coffee_scale_handoff_t handoff;
 static coffee_scale_live_t live;
 static coffee_bookoo_timer_event_queue_t brew_timer_events;
@@ -333,35 +332,6 @@ static uint64_t stage_started_us;
 
 static int gap_event(struct ble_gap_event *event, void *argument);
 static void startup_deadline_callback(void *argument);
-static int gatt_exchange_mtu(void *context, uint16_t connection,
-                             uint32_t connection_generation);
-static int gatt_discover_service(void *context, uint16_t connection,
-                                 uint32_t connection_generation);
-static int gatt_discover_characteristics(void *context, uint16_t connection,
-                                         uint32_t connection_generation,
-                                         uint16_t start, uint16_t end);
-static int gatt_discover_descriptors(void *context, uint16_t connection,
-                                    uint32_t connection_generation,
-                                    uint16_t start, uint16_t end,
-                                    uint32_t request_id);
-static int gatt_write_cccd(void *context, uint16_t connection,
-                           uint32_t connection_generation,
-                           uint16_t descriptor, uint32_t request_id);
-static const coffee_scale_gatt_ops_t gatt_ops = {
-    .exchange_mtu = gatt_exchange_mtu,
-    .discover_service = gatt_discover_service,
-    .discover_characteristics = gatt_discover_characteristics,
-    .discover_descriptors = gatt_discover_descriptors,
-    .write_cccd = gatt_write_cccd,
-};
-
-/* Caller holds owner_mux; keep the last link's discovered handles out of the
- * next connection's status snapshot. */
-static void reset_bookoo_gatt(void) {
-    coffee_scale_gatt_init(&gatt, BOOKOO_SERVICE_UUID.value, BOOKOO_NOTIFY_UUID.value,
-                           BOOKOO_COMMAND_UUID.value, BOOKOO_CCCD_UUID.value);
-}
-
 #include "coffee_ble_event_setup.inc.h"
 
 #include "coffee_ble_scale_ingress.inc.h"
@@ -379,7 +349,8 @@ static void reset_bookoo_gatt(void) {
 #include "coffee_ble_event_processor.inc.h"
 
 #ifdef COFFEE_BLE_ATT_RX_DIAG
-static void execute_diagnostic_probe(const owner_request_t *request) {
+static void execute_diagnostic_probe(const owner_request_t *request,
+                                     coffee_radio_turn_t *turn) {
     uint16_t connection = 0;
     uint32_t generation = 0;
     bool ready = false;
@@ -404,21 +375,20 @@ static void execute_diagnostic_probe(const owner_request_t *request) {
     portEXIT_CRITICAL(&owner_mux);
     if (!ready) return;
 
-    int result;
-    if (request->probe_kind == COFFEE_SCALE_DIAG_PROBE_MTU) {
-        result = ble_gattc_exchange_mtu(connection, diagnostic_mtu_callback,
-            (void *)(uintptr_t)request->probe_id);
-    } else {
-        result = coffee_scale_gatt_command_probe_begin(&gatt,
-            request->probe_id, &gatt_ops);
+    if (request->probe_kind == COFFEE_SCALE_DIAG_PROBE_COMMAND_NOTIFICATIONS) {
+        turn->link = (coffee_radio_link_t){
+            .kind = COFFEE_RADIO_PROBE_BEGIN,
+            .generation = generation, .connection = connection,
+            .request_id = request->probe_id,
+        };
+        return;
     }
+    int result = ble_gattc_exchange_mtu(connection, diagnostic_mtu_callback,
+        (void *)(uintptr_t)request->probe_id);
     if (result != 0) {
         portENTER_CRITICAL(&owner_mux);
         (void)coffee_scale_diag_probe_finish(&diagnostic_probe,
-            request->probe_id, connection, generation, result,
-            request->probe_kind ==
-                COFFEE_SCALE_DIAG_PROBE_COMMAND_NOTIFICATIONS ?
-                gatt.command_cccd : 0);
+            request->probe_id, connection, generation, result, 0);
         portEXIT_CRITICAL(&owner_mux);
     }
 }

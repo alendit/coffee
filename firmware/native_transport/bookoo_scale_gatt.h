@@ -103,6 +103,12 @@ typedef enum {
     COFFEE_SCALE_GATT_NOTIFY_NO_MBUF,
 } coffee_scale_gatt_notify_route_t;
 
+coffee_scale_gatt_notify_route_t coffee_scale_notification_route(
+    bool ready, uint16_t connection, uint16_t notify, uint16_t incoming,
+    uint16_t attribute, bool has_mbuf);
+
+#ifndef ESP_PLATFORM
+/* Host ABI for independent tests of the discovery transitions. */
 typedef struct {
     coffee_scale_gatt_phase_t phase;
     coffee_scale_gatt_setup_phase_t setup_phase;
@@ -133,6 +139,7 @@ typedef struct {
 void coffee_scale_gatt_init(coffee_scale_gatt_t *gatt,
                             uint16_t service_uuid, uint16_t notify_uuid,
                             uint16_t command_uuid, uint16_t cccd_uuid);
+#endif
 void coffee_scale_gatt_mtu_evidence_reset(
     coffee_scale_gatt_mtu_evidence_t *evidence);
 bool coffee_scale_gatt_mtu_evidence_record(
@@ -149,7 +156,6 @@ int coffee_scale_gatt_setup_begin(coffee_scale_gatt_t *gatt,
                                   uint32_t connection_generation,
                                   uint64_t now_us, uint64_t timeout_us,
                                   const coffee_scale_gatt_ops_t *ops);
-#endif
 int coffee_scale_gatt_setup_begin_wait_peer_mtu(
     coffee_scale_gatt_t *gatt, uint16_t connection,
     uint32_t connection_generation, uint64_t now_us, uint64_t timeout_us,
@@ -200,7 +206,6 @@ bool coffee_scale_gatt_subscription_result(coffee_scale_gatt_t *gatt,
 coffee_scale_gatt_notify_route_t coffee_scale_gatt_notification_route(
     const coffee_scale_gatt_t *gatt, uint16_t connection,
     uint16_t attribute, bool has_mbuf);
-#ifndef ESP_PLATFORM
 bool coffee_scale_gatt_notification_matches(const coffee_scale_gatt_t *gatt,
                                             uint16_t connection,
                                             uint16_t attribute);

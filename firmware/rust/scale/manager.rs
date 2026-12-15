@@ -1,5 +1,7 @@
 //! The manager is the only consumer of both radio queues and the raw
 //! notification ring. No mutex is held while decoding or recording.
+mod link;
+use super::gatt::{Gatt, Ops};
 use super::{CAPACITY, Event, Processor, RawFrame, Snapshot, record};
 use crate::recorder::constants::{
     SCALE_QUALITY, SCALE_QUALITY_CALLBACK_LOSS, SCALE_QUALITY_HANDOFF_LOSS,
@@ -20,6 +22,7 @@ type Service =
 #[repr(C)]
 pub struct Driver {
     service: Service,
+    gatt: Ops,
 }
 
 // One immutable function pointer, checked at task creation. No context
@@ -40,6 +43,7 @@ struct Manager<'a> {
     driver: &'a Driver,
     turn: RadioTurn,
     processor: Processor,
+    gatt: Gatt,
 }
 
 fn wait_ms(now: u64, deadlines: &[u64; 5]) -> u32 {
@@ -78,10 +82,12 @@ impl Manager<'_> {
         // source one queue capacity per wake, then re-arm if still busy.
         for _ in 0..limit {
             self.turn.dial = 0;
+            self.turn.link.kind = 0;
             self.turn.sequence = self.processor.latest.sequence;
             if self.io(operation) == 0 {
                 break;
             }
+            self.link();
             if self.turn.dial != 0 {
                 self.turn.generation = self.processor.new_generation();
                 self.io(CONNECT);
@@ -171,6 +177,7 @@ impl Manager<'_> {
         }
         loop {
             self.io(DEADLINES);
+            self.turn.deadlines[4] = self.gatt.deadline();
             self.turn.wait_ms = wait_ms(self.turn.now_us, &self.turn.deadlines);
             let wake = self.io(WAIT);
             if wake < 0 {
@@ -186,7 +193,7 @@ impl Manager<'_> {
             self.io(TIMER_EVENTS);
             self.drain(CALLBACK, CALLBACKS);
             self.io(TIMER_EVENTS);
-            self.io(TIMEOUTS);
+            self.expire();
             self.take_samples(batch);
             self.io(TIMER_WRITE);
             self.io(REARM);
@@ -212,6 +219,7 @@ pub extern "C" fn coffee_scale_task(driver: &Driver) {
         driver,
         turn: RadioTurn::EMPTY,
         processor: Processor::default(),
+        gatt: Gatt::default(),
     };
     // SAFETY: this task exclusively acquired the batch above.
     manager.run(unsafe { &mut *BATCH.0.get() });

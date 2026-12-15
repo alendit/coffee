@@ -171,7 +171,6 @@ static void ensure_initialized(void) {
     portENTER_CRITICAL(&owner_mux);
     if (!initialized) {
         coffee_scale_lifecycle_init(&lifecycle);
-        reset_bookoo_gatt();
         coffee_scale_handoff_init(&handoff);
         coffee_scale_live_init(&live);
 #ifdef COFFEE_BLE_ATT_RX_DIAG

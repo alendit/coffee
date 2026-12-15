@@ -319,8 +319,8 @@ int main(void) {{
         self.assertNotIn("ble_gattc_write", readback)
         self.assertNotIn("BOOKOO_PLAIN_TARE", readback)
 
-        subscription = source.index("if (event->subkind == WRITE_SUBSCRIBE)")
-        next_write = source.index("if (event->subkind == WRITE_TARE)", subscription)
+        subscription = source.index("static void publish_stream_ready(")
+        next_write = source.index("static void process_write_event(", subscription)
         branch = source[subscription:next_write]
         self.assertLess(branch.index("submit_scale_quality"),
                         branch.index("start_cccd_readback"))
@@ -492,9 +492,6 @@ int main(void) {{
         self.assertIn("coffee_scale_diag_probe_disconnect", source)
         self.assertIn("ble_gattc_exchange_mtu(connection", source)
         self.assertIn("MP_QSTR_att_mtu", source)
-        self.assertIn("diagnostic_att_mtu = gatt.negotiated_mtu", source)
-        self.assertNotIn("diagnostic_att_mtu = 23", source)
-        self.assertNotIn("diagnostic_att_mtu = event->probe_value", source)
         self.assertIn("MP_QSTR_diagnostic_probe", source)
         self.assertIn("MP_QSTR_probe), MP_ROM_PTR(&coffee_ble_probe_obj)",
                       source)
