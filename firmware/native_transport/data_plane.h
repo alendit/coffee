@@ -239,32 +239,14 @@ typedef struct {
 } coffee_brew_input_t;
 
 /* Observe the original Brew level after the cleaning chord has been resolved. */
-static inline void coffee_brew_gesture_observe(coffee_brew_input_t *input,
-    bool pressed, bool rise, bool eligible, uint64_t at_us) {
-    if (!eligible || rise) {
-        input->brew_gesture = eligible ? COFFEE_BREW_GESTURE_PENDING :
-            COFFEE_BREW_GESTURE_NONE;
-        input->brew_gesture_rx_us = 0;
-        return;
-    }
-    if (input->brew_gesture == COFFEE_BREW_GESTURE_FLUSH && !pressed) {
-        input->brew_gesture = COFFEE_BREW_GESTURE_NONE;
-        input->brew_gesture_rx_us = 0;
-        return;
-    }
-    if (input->brew_gesture != COFFEE_BREW_GESTURE_PENDING ||
-        at_us <= input->brew_rise_rx_us) return;
-    const uint64_t held_us = at_us - input->brew_rise_rx_us;
-    if (pressed && held_us >= COFFEE_BREW_GESTURE_WINDOW_US) {
-        input->brew_gesture = COFFEE_BREW_GESTURE_FLUSH;
-        input->brew_gesture_rx_us = at_us;
-    } else if (!pressed) {
-        const bool tap = held_us <= COFFEE_BREW_GESTURE_WINDOW_US;
-        input->brew_gesture = tap ? COFFEE_BREW_GESTURE_TAP :
-            COFFEE_BREW_GESTURE_NONE;
-        input->brew_gesture_rx_us = tap ? at_us : 0;
-    }
+#ifdef __cplusplus
+extern "C" {
+#endif
+void coffee_brew_gesture_observe(coffee_brew_input_t *input,
+    bool pressed, bool rise, bool eligible, uint64_t at_us);
+#ifdef __cplusplus
 }
+#endif
 
 typedef struct {
     uint64_t occurred_monotonic_us;

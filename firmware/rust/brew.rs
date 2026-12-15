@@ -1,6 +1,9 @@
 //! Heater PID and output-stop prediction. See brew_pid.h and brew_output_stop_decision.h.
 use core::mem::MaybeUninit;
 
+mod input;
+mod steam;
+
 #[repr(C)]
 pub struct Config {
     target_temperature_c: f32,

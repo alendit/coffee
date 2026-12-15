@@ -4062,7 +4062,7 @@ int main() {
             built = subprocess.run([compiler, "-std=c++11", "-Wall", "-Wextra",
                                     "-Werror", "-I", str(CORE_DIR), str(path),
                                     str(CORE_DIR / "shot_recorder.cpp"),
-                                    "-o", str(binary)], text=True, capture_output=True)
+                                    *rust_link_args(), "-o", str(binary)], text=True, capture_output=True)
             self.assertEqual(built.returncode, 0, built.stderr)
             completed = subprocess.run([str(binary)], capture_output=True)
             self.assertEqual(completed.returncode, 0, completed.stderr)
@@ -8063,7 +8063,7 @@ int main() {
             built = subprocess.run([compiler, "-std=c++11", "-Wall", "-Wextra",
                                     "-Werror", "-I", str(CORE_DIR), str(path),
                                     str(CORE_DIR / "shot_recorder.cpp"),
-                                    "-o", str(binary)], text=True, capture_output=True)
+                                    *rust_link_args(), "-o", str(binary)], text=True, capture_output=True)
             self.assertEqual(built.returncode, 0, built.stderr)
             completed = subprocess.run([str(binary)], capture_output=True)
             self.assertEqual(completed.returncode, 0, completed.stderr)
@@ -8686,7 +8686,7 @@ int main() {
             built = subprocess.run([compiler, "-std=c++11", "-Wall", "-Wextra",
                                     "-Werror", "-I", str(CORE_DIR), str(path),
                                     str(CORE_DIR / "shot_recorder.cpp"),
-                                    "-o", str(binary)], text=True, capture_output=True)
+                                    *rust_link_args(), "-o", str(binary)], text=True, capture_output=True)
             self.assertEqual(built.returncode, 0, built.stderr)
             completed = subprocess.run([str(binary)], capture_output=True)
             self.assertEqual(completed.returncode, 0, completed.stderr)

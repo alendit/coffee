@@ -390,9 +390,14 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
         name = "coffee_pump_flow_" + key
         selected[key] = select(name, lambda candidate, name=name: candidate == name)
     thermal = ("thermal_update", "thermal_coast", "thermal_project", "thermal_feedforward")
-    for key in thermal:
+    brew_inputs = ("brew_input_safety", "brew_input_safety_name", "brew_path_active",
+                   "brew_rx_fresh", "brew_steam_input_safe", "brew_telemetry_gap_changed",
+                   "brew_timer_is_idle")
+    for key in thermal + brew_inputs + ("steam_pid_step_filtered", "steam_pid_config_valid"):
         name = "coffee_" + key
         selected[key] = select(name, lambda candidate, name=name: candidate == name)
+    selected["preheat"] = select_inline("preheat PID wrapper",
+        lambda n: n == "preheat_pid_step" or n.startswith("preheat_pid_step$constprop$"))
     for name in ("step", "enter", "value", "target"):
         prefix = "brew_profile_" + name + "("
         selected["profile_" + name] = select_inline(prefix[:-1],
@@ -463,8 +468,13 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
     require("cleaning", "control_cleaning")
     require("cycle", "pid_step")
     require("cycle", "pid_reset")
-    for key in thermal:
+    for key in thermal + brew_inputs:
         require("cycle", key)
+    require("cycle", "steam_pid_step_filtered")
+    require("cycle", "preheat")
+    if selected["preheat"]:
+        require("preheat", "steam_pid_step_filtered")
+    require("service_command", "steam_pid_config_valid")
     require("cycle", "reset_demand")
     require("reset_demand", "pid_reset")
     require("cycle", "pump_wrapper")
@@ -650,8 +660,14 @@ def _brew_owner_stack(objdump, elf, symbols, frame_sets, rust, fixed_reserve,
                 frames["stop_path_release"] + rust["coffee_control_service_release"],
                 frames["stop_heater_release"] + rust["coffee_control_service_release"]),
     })
+    cycle = frames["task_main"] + frames["cycle"]
     for key in thermal:
-        paths[key] = frames["task_main"] + frames["cycle"] + rust[selected[key][2]]
+        paths[key] = cycle + rust[selected[key][2]]
+    paths["input_safety"] = cycle + max(rust[selected[key][2]] for key in brew_inputs)
+    paths["steam_pid"] = cycle + rust["coffee_steam_pid_step_filtered"]
+    paths["preheat_pid"] = paths["steam_pid"] + frames["preheat"]
+    paths["steam_pid_admission"] = (frames["task_main"] + frames["service_command"]
+                                    + rust["coffee_steam_pid_config_valid"])
     return frames, paths, budget
 
 

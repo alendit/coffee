@@ -72,6 +72,23 @@ def compare_thermal(work, flags, archive):
     subprocess.run([binary], check=True)
 
 
+def compare_input(work, flags, archive):
+    safety = upstream("brew_safety.h")
+    steam = upstream("steam_temperature_pid.h")
+    data = upstream("data_plane.h")
+    gesture = data.index("static inline void coffee_brew_gesture_observe")
+    original = (safety[safety.index("static inline"):safety.rindex("#endif")]
+                + steam[steam.index("static inline"):steam.rindex("#endif")]
+                + data[gesture:data.index("\n}", gesture) + 2])
+    (work / "upstream_input.h").write_text(
+        re.sub(r"\b(coffee_\w+)\(", r"upstream_\1(", original))
+    binary = work / "input"
+    subprocess.run(["cc", "-std=c11", *flags, "-I", work,
+                    ROOT / "tools/native_transport/compare_input.c",
+                    archive, "-lm", "-o", binary], check=True)
+    subprocess.run([binary], check=True)
+
+
 def run():
     archive = rust_library()
     with tempfile.TemporaryDirectory(prefix="coffee-parity-") as tmp:
@@ -96,6 +113,7 @@ def run():
                         *objects, archive, "-lm", "-o", binary], check=True)
         subprocess.run([binary], check=True, input=replay() * 2 + replay(damaged=True) * 2)
         compare_thermal(work, flags, archive)
+        compare_input(work, flags, archive)
         # C++ argument-dependent lookup would otherwise also see the new
         # global functions while compiling the original inline definitions.
         status = upstream("pump_strength_status.h")

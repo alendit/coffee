@@ -39,10 +39,17 @@ typedef struct {
     uint8_t initialized;
 } coffee_brew_pid_state_t;
 
+#ifdef __cplusplus
+extern "C" {
+#endif
 void coffee_brew_pid_reset(coffee_brew_pid_state_t *pid);
 int coffee_brew_pid_step(coffee_brew_pid_state_t *pid,
     const coffee_brew_pid_config_t *config,
     const coffee_brew_pid_input_t *input,
     coffee_brew_pid_output_t *output);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

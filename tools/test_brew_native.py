@@ -250,7 +250,7 @@ int main() {
             subprocess.run([compiler, "-std=c11", "-O2", "-Wall", "-Wextra",
                             "-Werror", "-I", str(NATIVE),
                             str(ROOT / "tools/native_transport/test_brew_safety.c"),
-                            "-lm", "-o", str(executable)], check=True,
+                            *rust_link_args(), "-o", str(executable)], check=True,
                            cwd=ROOT, capture_output=True, text=True)
             result = subprocess.run([str(executable)], check=True,
                                     capture_output=True, text=True)
@@ -263,7 +263,7 @@ int main() {
             subprocess.run([compiler, "-std=c11", "-O2", "-Wall", "-Wextra",
                 "-Werror", "-I", str(NATIVE),
                 str(ROOT / "tools/native_transport/test_steam_temperature_pid.c"),
-                "-lm", "-o", str(executable)], check=True, cwd=ROOT,
+                *rust_link_args(), "-o", str(executable)], check=True, cwd=ROOT,
                 capture_output=True, text=True)
             result = subprocess.run([str(executable)], check=True,
                                     capture_output=True, text=True)
