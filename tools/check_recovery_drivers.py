@@ -62,3 +62,109 @@ def bind_dma(owner, rules):
             raise ValueError("incorrect DMA HAL method")
         owner.tables[HAL, int(write[1])] = {address(literal[1])}
 
+
+
+# Recovery accesses only the default internal partition chip. The chip
+# driver varies with the hardware. Include every registered probe outcome.
+CHIP, HOST, CHIP_OPS, HOST_OPS, OS_OPS = -23, -24, -25, -26, -27
+FLASH_SLOTS = {
+    "esp_flash_read": 16, "esp_flash_read_encrypted": 16,
+    "esp_flash_write": 32, "esp_flash_write_encrypted": 64,
+    "esp_flash_erase_region": 16, "spiflash_start_core": 16,
+}
+
+
+def flash_initial(name):
+    if (name in FLASH_SLOTS or name.startswith(("spi_flash_chip_", "spi_flash_command_"))
+            or name in ("spiflash_start_default", "spiflash_end_default", "flash_end_flush_cache")):
+        return {"a2": frozenset([CHIP])}
+    if name.startswith(("memspi_host_", "spi_flash_hal_")):
+        return {"a2": frozenset([HOST])}
+    return {}
+
+
+def flash_spill(name, slot, value):
+    # The in/out chip argument can be replaced only by the default
+    # chip. The generic HAL's host spill is separate from command data.
+    return ((FLASH_SLOTS.get(name) == slot and value == frozenset([CHIP])) or
+            (name == "spi_flash_hal_common_command" and slot == 20
+             and value == frozenset([HOST])))
+
+
+def flash_frame(code):
+    # IDF builds spiflash_start_core without optimization. Verify that
+    # a7 aliases SP throughout before treating the stores as SP-relative.
+    entry, copy = sorted(code)[:2]
+    if (code[entry] != (copy, "entry", ["a1", "64"]) or
+            code[copy][1:] != ("mov.n", ["a7", "a1"])):
+        raise ValueError("unverified flash frame pointer")
+    for pc, (_, op, args) in code.items():
+        if pc == copy or "a7" not in args:
+            continue
+        if (op not in ("l32i", "l32i.n", "s32i", "s32i.n") or args[1] != "a7"
+                or args[0] == "a7" or int(args[2], 0) not in (0, 16, 20)):
+            raise ValueError("invalid flash frame access")
+        args[1] = "a1"
+
+
+def bind_flash(owner, rules):
+    def locate(name, size=None):
+        items = [a for a, (s, n) in owner.symbols.items()
+                 if n == name and (size is None or s == size)]
+        if len(items) != 1:
+            raise ValueError(f"unverified {name} data")
+        return items[0]
+
+    def words(addr, size):
+        return owner.words(owner.elf, addr, size)
+
+    def bind(base, addr, size):
+        for i, method in enumerate(words(addr, size)):
+            owner.tables.setdefault((base, i * 4), set()).add(method)
+
+    def pointer(name, expected):
+        slot = locate(name, 4)
+        if words(slot, 4) != [expected]:
+            raise ValueError(f"unexpected flash table at {name}")
+        owner.tables[slot, 0] = {expected}
+
+    def setup(fn, pattern, refs):
+        rules._require(rules._instructions(owner, fn, refs), pattern, fn)
+
+    api = locate("esp_flash_api_funcs_patched", 16)
+    pointer("esp_flash_api_funcs_patched_ptr", api)
+    bind(api, api, 16)
+    chip = locate("default_chip", 36)
+    bus = locate("esp_flash_default_host", 48)
+    if words(chip, 4) != [bus]:
+        raise ValueError("unrecognized default SPI host")
+    host = locate("esp_flash_default_host", 88)
+    ops = locate("esp_flash_spi1_default_os_functions", 40)
+    setup("esp_flash_init_default_chip",
+          "mov a11,a1|l32r a10,bus|l32r a8,setup|callx8 a8",
+          {bus: "bus", locate("memspi_host_init_pointers"): "setup"})
+    setup("memspi_host_init_pointers",
+          "l32i a8,a11,32|bnez a8|l32r a8,host|s32i a8,a10,0", {host: "host"})
+    setup("esp_flash_app_init", "l32r a10,chip|call8 enable",
+          {chip: "chip", locate("esp_flash_app_enable_os_functions"): "enable"})
+    setup("esp_flash_app_enable_os_functions", "l32r a8,os|s32i a8,a2,8", {ops: "os"})
+    owner.tables[locate("esp_flash_default_chip", 4), 0] = {CHIP}
+    owner.tables[CHIP, 0] = {HOST}
+    owner.tables[CHIP, 4] = {CHIP_OPS}
+    owner.tables[CHIP, 8] = {OS_OPS}
+    owner.tables[HOST, 0] = {HOST_OPS}
+    bind(HOST_OPS, host, 88)
+    bind(OS_OPS, ops, 40)
+    crypto = locate("esp_flash_encryption_default", 24)
+    bind(crypto, crypto, 24)
+    registered = locate("default_registered_chips", 36)
+    pointer("esp_flash_registered_chips", registered)
+    chips = words(registered, 36)
+    known = {a for a, (size, name) in owner.symbols.items()
+             if size == 124 and name.startswith("esp_flash_chip_")}
+    if chips[-1] or len(known) != 8 or set(chips[:-1]) != known:
+        raise ValueError("unverified flash chip registry")
+    for addr in known:
+        bind(CHIP_OPS, addr, 124)
+    owner.inputs[locate("tlsf_walk_pool")] = {
+        "a3": frozenset([locate("multi_heap_get_info_tlsf")])}

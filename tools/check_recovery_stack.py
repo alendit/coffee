@@ -23,8 +23,6 @@ SDK = set("""
 nvs_commit nvs_set_blob nvs_set_i32 nvs_set_u32 nvs_get_blob nvs_close nvs_set_u64
 fclose fopen fread fgetc fsync fflush fwrite mkdir stat
 esp_vfs_fat_sdspi_mount esp_restart nvs_flash_init nvs_open
-esp_flash_read esp_flash_read_encrypted esp_flash_write esp_flash_write_encrypted
-esp_flash_erase_region
 """.split())
 
 
@@ -62,7 +60,13 @@ class RecoveryFrame(native.Frame):
         if self.name == "Cache_Op_Addr":
             # The seventh argument lives at the base of the caller's frame.
             return {48: frozenset([0x4004e514])}
-        return drivers.dma_initial(self.name) or super().initial()
+        return (drivers.dma_initial(self.name) or drivers.flash_initial(self.name)
+                or super().initial())
+
+    def check(self, code):
+        super().check(code)
+        if self.name == "spiflash_start_core":
+            drivers.flash_frame(code)
 
     def return_value(self, targets):
         if self.name == "spi_bus_initialize" and targets == self.tables["calloc", 0]:
@@ -74,7 +78,8 @@ class RecoveryFrame(native.Frame):
         # the 32-byte integer conversion buffer starting at offset 0.
         if self.name == "ets_vprintf" and slot == 52 and value == frozenset([0x40043cc4]):
             return True
-        return super().private_spill(slot, value)
+        return (drivers.flash_spill(self.name, slot, value)
+                or super().private_spill(slot, value))
 
     def fixed_branch(self, pc):
         # Skip the OTG (3) and UART (0..2) paths in the two ROM helpers.
@@ -178,6 +183,7 @@ class Recovery(native.Platform):
         super().bind_tables()
         self.bind_rom()
         drivers.bind_dma(self, native.ble)
+        drivers.bind_flash(self, native.ble)
         self.bind_log()
         # SPI passes fields of an allocated bus object. Check every
         # alignment call before excluding the NULL logging path.

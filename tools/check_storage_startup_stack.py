@@ -808,7 +808,9 @@ def _journal_decode_depth(reader_frame, selector_frame, validator_frame,
 
 def _parse_frames(output):
     fde_re = re.compile(r"\bFDE\b.*\bpc=([0-9a-fA-F]+)\.\.")
-    frame_re = re.compile(r"DW_CFA_def_cfa_offset:\s*(\d+)")
+    # IDF's unoptimized flash acquisition saves SP in a7 immediately
+    # after ENTRY. The linked graph checks that alias before using it.
+    frame_re = re.compile(r"DW_CFA_def_cfa(?:_offset:\s*|: r7 ofs )(\d+)")
     frames = {}
     current = None
     for line in output.splitlines():

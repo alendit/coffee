@@ -394,13 +394,29 @@ class Platform:
         self.rust = {int(key, 16): node for key, node in rust["functions"].items()}
 
     def _word(self, elf, address):
+        return self.words(elf, address, 4)[0]
+
+    def words(self, elf, address, size):
+        if size <= 0 or size % 4:
+            raise ValueError(f"invalid table at {address:#x}")
         out = subprocess.check_output([
             self.objdump, "-s", "--start-address=%#x" % address,
-            "--stop-address=%#x" % (address + 4), elf], text=True)
-        words = re.findall(rf"^\s*{address:x} ([0-9a-f]{{8}})\b", out, re.MULTILINE)
-        if len(words) != 1:
-            raise ValueError(f"unresolved table word {address:#x}")
-        return int.from_bytes(bytes.fromhex(words[0]), "little")
+            "--stop-address=%#x" % (address + size), elf], text=True)
+        words = []
+        for line in out.splitlines():
+            fields = line.split()
+            if not fields or not re.fullmatch(r"[a-f0-9]{8}", fields[0]):
+                continue
+            if int(fields[0], 16) != address + 4 * len(words):
+                raise ValueError(f"non-contiguous table at {address:#x}")
+            count = min(4, size // 4 - len(words))
+            for value in fields[1:count + 1]:
+                if not re.fullmatch(r"[a-f0-9]{8}", value):
+                    raise ValueError(f"unresolved table word at {address:#x}")
+                words.append(int.from_bytes(bytes.fromhex(value), "little"))
+        if len(words) * 4 != size:
+            raise ValueError(f"incomplete table at {address:#x}")
+        return words
 
     def _body(self, name):
         start, size = self.by_name[name]
