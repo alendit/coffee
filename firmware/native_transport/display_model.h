@@ -170,6 +170,13 @@ typedef struct {
 } coffee_display_observation_t;
 
 typedef struct {
+    uint64_t signature;
+    uint32_t next;
+    coffee_display_ui_command_t command;
+    uint8_t field, format_pending;
+} coffee_display_cursor_t;
+
+typedef struct {
     uint64_t start_us, end_us;
     bool complete;
 } coffee_display_window_t;

@@ -782,7 +782,7 @@ extern "C" void *coffee_panel_service(void *workspace,
     case Operation::Acquire:
         turn->acquired = display_ui_snapshot(layout);
         if (turn->acquired) {
-            turn->signature = display_frame_signature(
+            turn->signature = display_render_pass(nullptr,
                 layout.commands, layout.count, &layout.graph, *render_state);
             turn->generation = layout.generation;
         }
@@ -802,7 +802,7 @@ extern "C" void *coffee_panel_service(void *workspace,
     case Operation::Layout: {
         const auto timing = display_timing_snapshot();
         input.stale = display_ui_stale_at(timing.ui_available, timing.ui_publish_us, timing.now_us);
-        display_retained_apply(canvas, layout.commands, layout.count, &layout.graph, *render_state);
+        display_render_pass(&canvas, layout.commands, layout.count, &layout.graph, *render_state);
         if (input.stale) canvas.drawCircle(canvas.width() - 90, 23, 3, kDisplayAmber);
         break;
     }

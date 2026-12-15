@@ -315,6 +315,8 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     check("Display power and presentation", rust[display], budget_display)
     check("Display shot-start UTC", prefix +
           path(panel, "display_refresh_model", "coffee_display_utc"), budget_display)
+    check("Display layout interpreter", prefix +
+          path(panel, "display_render_pass", "coffee_display_next"), budget_display)
     check("Display shot observation and graph", prefix + max(
         path(panel, "display_refresh_model", leaf)
         for leaf in ("coffee_display_shot_observation", "coffee_display_update")), budget_display)

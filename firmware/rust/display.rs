@@ -3,6 +3,8 @@ mod admit;
 mod calendar;
 mod graph;
 mod model;
+mod render;
+mod signature;
 mod worker;
 #[allow(dead_code)]
 mod field {

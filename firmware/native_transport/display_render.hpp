@@ -23,78 +23,6 @@ struct DisplayRenderState {
     uint64_t pressure_quality_us;
 };
 
-uint64_t display_hash(uint64_t hash, const void *data, size_t size) {
-    const auto *bytes = static_cast<const uint8_t *>(data);
-    for (size_t i = 0; i < size; ++i) hash = (hash ^ bytes[i]) * 1099511628211ULL;
-    return hash;
-}
-
-uint64_t display_frame_signature(const coffee_display_ui_command_t *commands,
-    size_t count, const coffee_display_ui_graph_t *graph, const DisplayRenderState &state) {
-    uint64_t hash = 1469598103934665603ULL;
-    for (size_t i = 0; i < count; ++i) {
-        auto command = commands[i];
-        if (command.opcode == COFFEE_DISPLAY_UI_WHEN) {
-            if (display_binding_true(state.frame, command.binding) != (command.args[1] != 0))
-                i = command.args[0];
-            continue;
-        }
-        if (command.opcode == COFFEE_DISPLAY_UI_END_WHEN) continue;
-        if (command.opcode == COFFEE_DISPLAY_UI_PLAN) {
-            if (state.frame.view == COFFEE_DISPLAY_PLAN) {
-                hash = display_hash(hash, &command, sizeof(command));
-                hash = display_hash(hash, &state.frame.plan,
-                                    sizeof(state.frame.plan));
-                hash = display_hash(hash, state.frame.recipe_name, sizeof(state.frame.recipe_name));
-                hash = display_hash(hash, &state.frame.value[COFFEE_DISPLAY_FIELD_dose],
-                                    4 * sizeof(double));
-            }
-            continue;
-        }
-        if (command.opcode == COFFEE_DISPLAY_UI_STATISTICS) {
-            if (state.frame.view == COFFEE_DISPLAY_STATISTICS ||
-                (state.frame.view == COFFEE_DISPLAY_STANDBY && state.frame.statistics.loaded)) {
-                hash = display_hash(hash, &command, sizeof(command));
-                hash = display_hash(hash, &state.frame.statistics,
-                                    sizeof(state.frame.statistics));
-            }
-            continue;
-        }
-        display_resolve_command(command, state.frame);
-        hash = display_hash(hash, &command, sizeof(command));
-        if (command.opcode == COFFEE_DISPLAY_UI_READY_GRAPH || command.opcode == COFFEE_DISPLAY_UI_TEMPERATURE_GRAPH) {
-            // Both traces and their timestamps advance together in graph_add.
-            hash = display_hash(hash, &state.machine.graph_head_us, sizeof(state.machine.graph_head_us));
-            hash = display_hash(hash, &state.frame.value[COFFEE_DISPLAY_FIELD_display_target], sizeof(double));
-            hash = display_hash(hash, &state.frame.graph_mask, 1);
-            if (command.opcode == COFFEE_DISPLAY_UI_TEMPERATURE_GRAPH) {
-                hash = display_hash(hash, state.model.windows, state.model.window_count * sizeof(state.model.windows[0]));
-            }
-        } else if (command.opcode == COFFEE_DISPLAY_UI_LIVE_GRAPH) {
-            hash = display_hash(hash, &state.frame.graph, sizeof(state.frame.graph));
-            hash = display_hash(hash, &state.frame.value[COFFEE_DISPLAY_FIELD_recipe_temperature], sizeof(double));
-            hash = display_hash(hash, &state.frame.span_ms, 5 * sizeof(uint32_t));
-            hash = display_hash(hash, &state.frame.value[COFFEE_DISPLAY_FIELD_preheat_time], 4 * sizeof(double));
-            hash = display_hash(hash, &state.frame.graph_mask, 1);
-            hash = display_hash(hash, &state.frame.view, sizeof(state.frame.view));
-            hash = display_hash(hash, &state.frame.value[COFFEE_DISPLAY_FIELD_profile_pump], sizeof(double));
-            hash = display_hash(hash, &state.frame.stage_count, sizeof(state.frame.stage_count));
-            hash = display_hash(hash, &state.frame.inspected_stage_plus_one, sizeof(state.frame.inspected_stage_plus_one));
-            if (state.frame.view == COFFEE_DISPLAY_BREW) {
-                hash = display_hash(hash, &state.frame.goal, sizeof(state.frame.goal));
-                hash = display_hash(hash, &state.frame.value[COFFEE_DISPLAY_FIELD_shot_loading], sizeof(double));
-                hash = display_hash(hash, &state.frame.value[COFFEE_DISPLAY_FIELD_stage_fraction], sizeof(double));
-            }
-            if (state.frame.stage_count) {
-                hash = display_hash(hash, state.frame.stage_start_ms, state.frame.stage_entries * sizeof(uint32_t));
-                hash = display_hash(hash, &state.frame.stage_end_ms, sizeof(uint32_t));
-            }
-        } else if (command.opcode == COFFEE_DISPLAY_UI_TASK_GRAPH && graph != nullptr)
-            hash = display_hash(hash, graph, sizeof(*graph));
-    }
-    return hash;
-}
-
 __attribute__((noinline))
 void display_refresh_model(DisplayRenderState &state) {
     auto &model = state.model;
@@ -620,29 +548,6 @@ void display_extraction_windows(M5Canvas &canvas, const DisplayRenderState &stat
     }
 }
 
-static bool display_panel_binding(const coffee_display_frame_t &frame, unsigned field) {
-    const bool shot = display_binding_true(frame, COFFEE_DISPLAY_FIELD_shot_page);
-    switch (field) {
-        case COFFEE_DISPLAY_FIELD_firmware:
-        case COFFEE_DISPLAY_FIELD_thermal_reading:
-        case COFFEE_DISPLAY_FIELD_thermal_warning:
-            return true;
-        case COFFEE_DISPLAY_FIELD_recipe_name:
-            return shot || display_binding_true(frame, COFFEE_DISPLAY_FIELD_ready_page);
-        case COFFEE_DISPLAY_FIELD_recipe_footer:
-            return display_binding_true(frame, COFFEE_DISPLAY_FIELD_ready_page);
-        case COFFEE_DISPLAY_FIELD_stage_caption:
-        case COFFEE_DISPLAY_FIELD_shot_target:
-        case COFFEE_DISPLAY_FIELD_shot_warning:
-        case COFFEE_DISPLAY_FIELD_timestamp:
-        case COFFEE_DISPLAY_FIELD_objective_reading:
-        case COFFEE_DISPLAY_FIELD_yield_g:
-        case COFFEE_DISPLAY_FIELD_review_stop:
-            return shot;
-        default: return false;
-    }
-}
-
 // Four pixels per digit, one nibble per row. The full stamped version
 // occupies the same 74 pixels as the five status icons.
 static void display_version(M5Canvas &canvas, const char *text, int right, int y) {
@@ -770,61 +675,95 @@ static void display_panel_text(M5Canvas &canvas, unsigned field, coffee_display_
     else canvas.drawString(fitted, command.args[0], command.args[1]);
 }
 
-void display_retained_apply(M5Canvas &canvas, const coffee_display_ui_command_t *commands,
-    size_t count, const coffee_display_ui_graph_t *graph,
-    DisplayRenderState &state) {
-    const auto &frame = state.frame;
+enum class DisplayAction : uint8_t {
+    Done, Format, Primitive, PanelText, Plan, Statistics, Summary, LiveGraph,
+    Chart, ChartWithWindows,
+};
+
+struct DisplayPass {
+    uint64_t head_us;
+    const coffee_display_frame_t *frame;
+    const coffee_display_model_t *model;
+    const coffee_display_ui_graph_t *graph;
+    const coffee_display_plan_t *plan;
+    const coffee_display_statistics_t *statistics;
+    const coffee_display_goal_t *goal;
+    const coffee_display_ui_command_t *commands;
+    size_t count;
+    bool paint, thermal_warning;
+};
+extern "C" DisplayAction coffee_display_next(const DisplayPass *, coffee_display_cursor_t *);
+
+static void display_chart(M5Canvas &canvas, DisplayRenderState &state, bool windows) {
     const auto &machine = state.machine;
-    for (size_t i = 0; i < count; ++i) {
-        auto command = commands[i];
-        if (command.opcode == COFFEE_DISPLAY_UI_WHEN) {
-            if (display_binding_true(frame, command.binding) != (command.args[1] != 0))
-                i = command.args[0];
+    const auto &frame = state.frame;
+    const bool temperature = frame.graph_mask & 1, heat = frame.graph_mask & 2;
+    const auto chart = coffee_thermal_chart(canvas.width(), canvas.height(),
+        temperature, heat, display_chart_emit, &canvas);
+    if (windows) display_extraction_windows(canvas, state, chart, false);
+    const unsigned count = machine.graph_count < COFFEE_GRAPH_POINTS ?
+        machine.graph_count : COFFEE_GRAPH_POINTS;
+    for (unsigned j = 0; j < count; ++j) {
+        state.temperatures[j] = temperature && machine.graph_tenths[j] != kNoGraphPoint ?
+            machine.graph_tenths[j] / 10.0 : NAN;
+        state.heaters[j] = heat && machine.heater_graph_percent[j] != kNoGraphPoint ?
+            machine.heater_graph_percent[j] : NAN;
+    }
+    coffee_temperature_graph_emit(&chart, state.temperatures, count, state.heaters,
+        count, temperature ? frame.value[COFFEE_DISPLAY_FIELD_display_target] : NAN,
+        machine.graph_timestamps_us);
+    if (windows) display_extraction_windows(canvas, state, chart, true);
+}
+
+static __attribute__((noinline)) uint64_t display_render_pass(M5Canvas *canvas,
+    const coffee_display_ui_command_t *commands, size_t count,
+    const coffee_display_ui_graph_t *graph, DisplayRenderState &state) {
+    const auto &frame = state.frame;
+    const DisplayPass pass = {
+        state.machine.graph_head_us, &frame, &state.model, graph,
+        frame.view == COFFEE_DISPLAY_PLAN ? &frame.plan : nullptr,
+        frame.view == COFFEE_DISPLAY_STATISTICS ||
+            (frame.view == COFFEE_DISPLAY_STANDBY && frame.statistics.loaded) ?
+                &frame.statistics : nullptr,
+        frame.view == COFFEE_DISPLAY_BREW ? &frame.goal : nullptr,
+        commands, count, canvas != nullptr, display_thermal_warning(frame)[0] != 0,
+    };
+    coffee_display_cursor_t cursor = {};
+    for (;;) {
+        const auto action = coffee_display_next(&pass, &cursor);
+        if (action == DisplayAction::Done) return cursor.signature;
+        if (action == DisplayAction::Format) {
+            display_resolve_command(cursor.command, frame);
             continue;
         }
-        if (command.opcode == COFFEE_DISPLAY_UI_END_WHEN) continue;
-        if (command.opcode == COFFEE_DISPLAY_UI_PLAN) {
-            if (frame.view == COFFEE_DISPLAY_PLAN) display_plan(canvas, frame);
-            continue;
+        if (!canvas) return 0;
+        switch (action) {
+            case DisplayAction::Plan: display_plan(*canvas, frame); break;
+            case DisplayAction::Statistics: display_statistics(*canvas, frame); break;
+            case DisplayAction::Summary: display_statistics_summary(*canvas, frame); break;
+            case DisplayAction::LiveGraph: display_live_graph(*canvas, frame); break;
+            case DisplayAction::Chart:
+            case DisplayAction::ChartWithWindows:
+                display_chart(*canvas, state, action == DisplayAction::ChartWithWindows);
+                break;
+            case DisplayAction::PanelText:
+                display_panel_text(*canvas, cursor.field, cursor.command, frame);
+                break;
+            case DisplayAction::Primitive:
+                display_ui_apply(*canvas, cursor.command, graph);
+                break;
+            default: return 0;
         }
-        if (command.opcode == COFFEE_DISPLAY_UI_STATISTICS) {
-            if (frame.view == COFFEE_DISPLAY_STATISTICS)
-                display_statistics(canvas, frame);
-            else if (frame.view == COFFEE_DISPLAY_STANDBY && frame.statistics.loaded)
-                display_statistics_summary(canvas, frame);
-            continue;
-        }
-        if (command.opcode == COFFEE_DISPLAY_UI_LIVE_GRAPH) {
-            display_live_graph(canvas, frame);
-            continue;
-        }
-        if (command.opcode == COFFEE_DISPLAY_UI_READY_GRAPH || command.opcode == COFFEE_DISPLAY_UI_TEMPERATURE_GRAPH) {
-            const bool temperature = frame.graph_mask & 1, heat = frame.graph_mask & 2;
-            const auto chart = coffee_thermal_chart(canvas.width(), canvas.height(),
-                temperature, heat, display_chart_emit, &canvas);
-            const bool windows = command.opcode == COFFEE_DISPLAY_UI_TEMPERATURE_GRAPH && temperature;
-            if (windows)
-                display_extraction_windows(canvas, state, chart, false);
-            for (unsigned j = 0; j < machine.graph_count; ++j) {
-                state.temperatures[j] = temperature && machine.graph_tenths[j] != kNoGraphPoint ?
-                    machine.graph_tenths[j] / 10.0 : NAN;
-                state.heaters[j] = heat && machine.heater_graph_percent[j] != kNoGraphPoint ?
-                    machine.heater_graph_percent[j] : NAN;
-            }
-            coffee_temperature_graph_emit(&chart, state.temperatures, machine.graph_count, state.heaters,
-                machine.graph_count, temperature ? frame.value[COFFEE_DISPLAY_FIELD_display_target] : NAN,
-                machine.graph_timestamps_us);
-            if (windows)
-                display_extraction_windows(canvas, state, chart, true);
-            continue;
-        }
-        const unsigned field = command.binding;
-        display_resolve_command(command, frame);
-        if ((command.opcode == COFFEE_DISPLAY_UI_TEXT || command.opcode == COFFEE_DISPLAY_UI_TEXT_RIGHT) &&
-            display_panel_binding(frame, field)) {
-            display_panel_text(canvas, field, command, frame);
-            continue;
-        }
-        display_ui_apply(canvas, command, graph);
     }
 }
+
+#ifndef ESP_PLATFORM
+uint64_t display_frame_signature(const coffee_display_ui_command_t *commands, size_t count,
+    const coffee_display_ui_graph_t *graph, DisplayRenderState &state) {
+    return display_render_pass(nullptr, commands, count, graph, state);
+}
+void display_retained_apply(M5Canvas &canvas, const coffee_display_ui_command_t *commands,
+    size_t count, const coffee_display_ui_graph_t *graph, DisplayRenderState &state) {
+    display_render_pass(&canvas, commands, count, graph, state);
+}
+#endif

@@ -51,6 +51,7 @@ const RECORDS: &[(&str, &str)] = &[
     ("shot_recipe", "Recipe"),
     ("display_ui_graph", "Graph"),
     ("display_ui_command", "UiCommand"),
+    ("display_cursor", "Cursor"),
     ("display_statistics", "Statistics"),
     ("display_plan", "PlanPage"),
     ("display_goal", "Goal"),
