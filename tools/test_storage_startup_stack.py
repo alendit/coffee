@@ -246,8 +246,8 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
     def test_source_preflight_rejects_an_unprotected_storage_helper(self):
         source = read_native_source("data_plane.cpp")
         broken_source = source.replace(
-            "__attribute__((noinline))\nuint8_t storage_task_capture_batch(",
-            "uint8_t storage_task_capture_batch(", 1)
+            "__attribute__((noinline))\nbool storage_capture(",
+            "bool storage_capture(", 1)
         self.assertNotEqual(source, broken_source)
 
         with self.assertRaisesRegex(
@@ -259,7 +259,7 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
         source = read_native_source("data_plane.cpp")
         _check_source_invariants(source, read_native_source(SHOT_STORE))
         for edge in (
-                ("storage_task_loop", "storage_task_resource_history_batch"),
+                ("storage_service", "storage_task_resource_history_batch"),
                 ("storage_task_resource_history_batch",
                  "coffee_resource_history_append"),
                 ("coffee_resource_history_append", "resource_recover_partial_tail"),
@@ -293,15 +293,15 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
                                     "resource-history storage batch"):
             _check_source_invariants(broken, read_native_source(SHOT_STORE))
 
-    def test_source_preflight_rejects_scratch_added_to_storage_task_loop(self):
+    def test_source_preflight_rejects_scratch_added_to_storage_service(self):
         source = read_native_source("data_plane.cpp")
-        loop = source.index("void storage_task_loop(")
-        start = source.index("for (;;) {", loop)
+        loop = source.index("void storage_service(")
+        start = source.index("switch (turn.op) {", loop)
         broken_source = source[:start] + "coffee_capture_record_t record = {};\n" + source[start:]
         self.assertNotEqual(source, broken_source)
 
         with self.assertRaisesRegex(
-                RuntimeError, "large storage scratch remains in storage_task_loop"):
+                RuntimeError, "large storage scratch remains in storage_service"):
             _check_source_invariants(
                 broken_source, read_native_source(SHOT_STORE))
 
@@ -463,10 +463,10 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
                  SHOT_LOSS_PATHS + (STAGING_PREPARE_PATH,))
         frames = {name: 1 for path in paths for name in path}
         frames.update({
-            "storage_task_shot_batch": 1,
-            "storage_task_shot_event_batch": 2,
+            "storage_shot_service": 1,
+            "storage_shot_event": 2,
             "process_shot_store_event": 3,
-            "storage_task_shot_loss_batch": 2,
+            "storage_shot_loss": 2,
             "process_shot_loss_latch": 3,
             "process_shot_loss_snapshot": 4,
             "coffee_shot_store_apply_event": 5,
@@ -570,7 +570,7 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
             "static void __attribute__((noinline)) temperature_fit_after_close(",
             source)
         required_edges = (
-            ("storage_task_shot_batch", "temperature_fit_after_close"),
+            ("storage_shot_service", "temperature_fit_after_close"),
             ("temperature_fit_after_close",
              "temperature_fit_page"),
             ("temperature_fit_page",
@@ -595,8 +595,8 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
         frames = {name: 0 for path in SHOT_EVENT_SQL_PATHS +
                   SHOT_THERMAL_FIT_PATHS for name in path}
         frames.update({
-            "storage_task_shot_batch": 32,
-            "storage_task_shot_event_batch": 32,
+            "storage_shot_service": 32,
+            "storage_shot_event": 32,
             "process_shot_store_event": 64,
             "temperature_fit_after_close": 100,
             "temperature_fit_page": 30,
@@ -785,18 +785,6 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
         self.assertEqual(selected[:2], (0x4201f3bc, 0xd2))
         self.assertIn("process_shot_store_event", selected[2])
 
-    def test_shot_batch_frames_survive_mount_specialization(self):
-        # All three owners in the linked CoreS3 image lost their demangled
-        # signatures when the outer batch started checking the mount.
-        symbols = _parse_symbols(
-            "42038084 0000007e t _ZN12_GLOBAL__N_129storage_task_shot_event_batchER11ShotStoragebRb$constprop$0\n"
-            "42037934 00000028 t _ZN12_GLOBAL__N_128storage_task_shot_loss_batchER11ShotStorageb$constprop$0\n"
-            "42038ab4 00000058 t _ZN12_GLOBAL__N_129storage_task_shot_query_batchER11ShotStorageb$constprop$0\n")
-        for owner, address in (("event", 0x42038084), ("loss", 0x42037934),
-                               ("query", 0x42038ab4)):
-            self.assertEqual(_select_symbol(
-                symbols, "storage_task_shot_%s_batch" % owner)[0], address)
-
     def test_resource_file_size_constprop_and_demangled_symbols_are_selected(self):
         emitted = (
             "42038328 0000005c t "
@@ -813,12 +801,12 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
     def test_primary_frame_extraction_preserves_helper_path_frame(self):
         frames = {0x4201ed64: {352}}
         selected_symbol = (0x4201ed64, 0x1da,
-                           "(anonymous namespace)::storage_task_capture_batch(bool)")
+                           "(anonymous namespace)::storage_capture(StorageFiles&, bool)")
         self.assertEqual(
             _extract_compiled_frame(frames, selected_symbol[0], "selected"),
             352)
         self.assertEqual(_compiled_frame(
-            frames, selected_symbol, "storage_task_capture_batch"), 352)
+            frames, selected_symbol, "storage_capture"), 352)
         self.assertEqual(frames[0x4201ed64], {352})
 
     def test_pre_split_confirmation_frames_fail_read_path_reserve(self):

@@ -123,11 +123,14 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     """Bound the UART paths through synchronous forwarding and diagnostic capture."""
     uart = read_native_source("coffee_uart.c")
 
-    def budget(text, pattern):
+    def constant(text, pattern):
         values = re.findall(pattern, text)
         if len(values) != 1:
             raise RuntimeError(f"unknown task reservation for {pattern}")
-        return int(values[0]) - reserve
+        return int(values[0])
+
+    def budget(text, pattern):
+        return constant(text, pattern) - reserve
 
     worker = budget(uart, r"#define COFFEE_WORKER_STACK_BYTES (\d+)")
     supervisor = budget(uart, r"#define COFFEE_SUPERVISOR_STACK_BYTES (\d+)")
@@ -259,10 +262,16 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
         raise RuntimeError("unverified UART lifecycle publisher")
     for name in sorted(check_platform_stack.SUPERVISOR):
         platform.charge(name, symbol(name)[0], lifecycle, supervisor, paths)
-    check("Storage capture JSONL", path("storage_task", "storage_task_loop",
-          "storage_task_capture_batch", "encode_record", "coffee_capture_record_jsonl"), storage)
-    fit = ("storage_task", "storage_task_loop", "storage_task_shot_batch", "temperature_fit_after_close")
-    check("Storage thermal calibration", max(
+    storage -= constant(source, r"constexpr uint32_t kStorageTaskStackReserveBytes = (\d+);")
+    table = _select_symbol(symbols, "storage driver", lambda n: n.endswith("::storage_driver"))
+    _verify_callbacks(objdump, elf, table, [symbol("storage_dispatch")[0], 0])
+    if application[symbol("coffee_storage_task")[0]][1] != table[0]:
+        raise ValueError("unexpected storage task argument")
+    prefix = platform.retained["coffee_storage_task"]
+    check("Storage capture JSONL", prefix + path("storage_dispatch", "storage_service",
+          "storage_capture", "encode_record", "coffee_capture_record_jsonl"), storage)
+    fit = ("storage_dispatch", "storage_service", "storage_shot_service", "temperature_fit_after_close")
+    check("Storage thermal calibration", prefix + max(
         path(*fit, "coffee_temperature_model_fit_reset"),
         path(*fit, "temperature_fit_page", "coffee_temperature_model_fit_observe"),
         path(*fit, "coffee_temperature_model_fit_finish")), storage)
@@ -301,8 +310,7 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     check("BLE timer transitions", path(task, timer, queue, "coffee_timer_drain"), manager)
     check("BLE timer writes", max(path(task, timer, "coffee_timer_prepare"),
         path(task, timer, "coffee_timer_receipt")), manager)
-    check("Storage queue and retry schedule", path("storage_task", "storage_task_loop",
-          "coffee_storage_next"), storage)
+    check("Storage queue and retry schedule", rust["coffee_storage_task"], storage)
     panel = "coffee_panel_service"
     display = "coffee_display_task"
     budget_display = _configured_task_stack_bytes(source, "coffee_display_timing::" + display) - reserve

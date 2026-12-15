@@ -31,7 +31,7 @@ class TelemetryStackPathTests(unittest.TestCase):
             return source[start:source.index(");", task_at)]
 
         self.assertIn("tskIDLE_PRIORITY + 1, &s_storage_task",
-                      task_call("storage_task", "coffee_storage"))
+                      task_call("coffee_storage_task", "coffee_storage"))
         self.assertIn("tskIDLE_PRIORITY + 5, &s_telemetry_task",
                       task_call("coffee_telemetry_task", "coffee_telemetry"))
         self.assertIn("tskIDLE_PRIORITY + 2, &s_touch_task",

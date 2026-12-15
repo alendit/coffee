@@ -161,7 +161,7 @@ class StartupDiagnosticsNativeTests(unittest.TestCase):
         fallback_call = startup.index("load_target_from_nvs();")
         self.assertLess(fallback_call, startup.index("startup_queues_enter"))
         self.assertLess(fallback_call,
-                        startup.index("xTaskCreate(storage_task,"))
+                        startup.index("xTaskCreate(coffee_storage_task,"))
 
     def test_sdk_has_early_startup_and_compile_diagnostics_installed(self):
         checkout = os.environ.get("MICROPYTHON_SOURCE")

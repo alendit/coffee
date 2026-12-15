@@ -46,6 +46,7 @@ mod ota;
 mod pressure;
 mod pump;
 mod scale;
+mod storage;
 mod thermal;
 mod workers;
 

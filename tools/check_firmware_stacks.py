@@ -2,6 +2,7 @@
 """Run the release stack gates, preserving the original firmware ELF."""
 
 import argparse
+from contextlib import redirect_stdout
 import hashlib
 import json
 from pathlib import Path
@@ -155,6 +156,11 @@ def verify_rust_bounds(rust, *, recovery=False):
         if not 0 < values["depth_bytes"] <= values["available_bytes"]:
             raise ValueError(f"invalid task budget for {path}")
     check_platform_stack.verify(rust)
+    if __package__:
+        from .check_storage_startup_stack import verify_storage
+    else:
+        from check_storage_startup_stack import verify_storage
+    verify_storage(rust)
     limits = rust["required_external_subtree_limits_bytes"]
     pending = set(check_platform_stack.SUPERVISOR_TABLE) - check_platform_stack.SUPERVISOR
     if set(limits) != pending | {"each_gatt_callback"} or min(limits.values()) <= 0:
@@ -222,18 +228,25 @@ def check(elf, toolchain, output, *, recovery=False):
             rust = check_recovery(analysis, toolchain)
         else:
             evidence = Path(directory) / "rust.json"
-            for gate in ("check_telemetry_stack", "check_storage_startup_stack"):
-                log = output / (gate + ".log")
-                options = ["--rust-evidence", str(evidence)] if gate == "check_telemetry_stack" else []
-                with log.open("w") as stream:
-                    completed = subprocess.run(
-                        [sys.executable, str(ROOT / "tools" / (gate + ".py")),
-                         str(analysis), "--toolchain-dir", str(toolchain), *options],
-                        stdout=stream, stderr=subprocess.STDOUT)
-                if completed.returncode:
-                    raise RuntimeError("%s failed; see %s" % (gate, log))
-            brew_frame = check_brew_cycle_frame(analysis, toolchain)
+            log = output / "check_telemetry_stack.log"
+            with log.open("w") as stream:
+                completed = subprocess.run(
+                    [sys.executable, str(ROOT / "tools/check_telemetry_stack.py"),
+                     str(analysis), "--toolchain-dir", str(toolchain),
+                     "--rust-evidence", str(evidence)],
+                    stdout=stream, stderr=subprocess.STDOUT)
+            if completed.returncode:
+                raise RuntimeError(f"check_telemetry_stack failed; see {log}")
             rust = json.loads(evidence.read_text())
+            if __package__:
+                from . import check_storage_startup_stack as storage
+            else:
+                import check_storage_startup_stack as storage
+            log = output / "check_storage_startup_stack.log"
+            with log.open("w") as stream, redirect_stdout(stream):
+                if storage._check_elf(analysis, toolchain, rust):
+                    raise RuntimeError(f"check_storage_startup_stack failed; see {log}")
+            brew_frame = check_brew_cycle_frame(analysis, toolchain)
             verify_rust_bounds(rust)
             (output / "check_brew_cycle_frame.log").write_text(
                 "PASS: brew cycle frame %d B; budget 1024 B\n" % brew_frame)

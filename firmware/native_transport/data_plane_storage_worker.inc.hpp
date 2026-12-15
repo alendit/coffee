@@ -1,50 +1,38 @@
 __attribute__((noinline))
-uint8_t storage_task_capture_batch(StorageFiles &files, bool mounted) {
+bool storage_capture(StorageFiles &files, bool mounted) {
     coffee_capture_record_t record = {};
-    bool had_record = false;
-    bool did_storage_operation = false;
-    for (unsigned i = 0; i < 4; ++i) {
-        if (!coffee_uart_storage_pop(&record)) break;
-        had_record = true;
-        if (mounted) {
-            storage_set_operation("capture-write");
-            write_record(record, files);
-            did_storage_operation = true;
-        }
+    if (!coffee_uart_storage_pop(&record)) return false;
+    if (mounted) {
+        storage_set_operation("capture-write");
+        write_record(record, files);
     }
-    return (had_record ? kStorageWorkHadRecord : 0U) |
-           (did_storage_operation ? kStorageWorkDidOperation : 0U);
+    return true;
 }
 
 // Keep serialized event, loss and query scratch in separate stack frames.
 __attribute__((noinline))
-uint8_t storage_task_shot_event_batch(ShotStorage &storage, bool mounted,
-                                      bool &waiting_close) {
-    uint8_t result = 0;
-    for (unsigned i = 0; i < 4 && mounted && storage.db.ready; ++i) {
-        coffee_shot_event_t event = {};
-        if (s_shot_event_queue == nullptr) break;
-        // The worker is the sole consumer. Leave a second close in FIFO
-        // order until the prior fit releases its slot.
-        if (storage.fit_pending) {
-            if (xQueuePeek(s_shot_event_queue, &event, 0) != pdTRUE) break;
-            if (event.type == COFFEE_SHOT_EVENT_THERMAL &&
-                event.thermal.phase == COFFEE_SHOT_THERMAL_CLOSE) {
-                waiting_close = true;
-                break;
-            }
+bool storage_shot_event(ShotStorage &storage, bool &waiting_close) {
+    coffee_shot_event_t event = {};
+    if (!s_shot_event_queue) return false;
+    // The worker is the sole consumer. Leave a second close in FIFO
+    // order until the prior fit releases its slot.
+    if (storage.fit_pending) {
+        if (xQueuePeek(s_shot_event_queue, &event, 0) != pdTRUE) return false;
+        if (event.type == COFFEE_SHOT_EVENT_THERMAL &&
+            event.thermal.phase == COFFEE_SHOT_THERMAL_CLOSE) {
+            waiting_close = true;
+            return false;
         }
-        if (xQueueReceive(s_shot_event_queue, &event, 0) != pdTRUE) break;
-        result |= kStorageWorkHadRecord | kStorageWorkDidOperation;
-        storage_set_operation("shot-record");
-        process_shot_store_event(storage, event);
     }
-    return result;
+    if (xQueueReceive(s_shot_event_queue, &event, 0) != pdTRUE) return false;
+    storage_set_operation("shot-record");
+    process_shot_store_event(storage, event);
+    return true;
 }
 
 __attribute__((noinline))
-bool storage_task_shot_loss_batch(ShotStorage &storage, bool mounted) {
-    if (mounted && storage.db.ready && process_shot_loss_latch(storage)) {
+bool storage_shot_loss(ShotStorage &storage) {
+    if (process_shot_loss_latch(storage)) {
         storage_set_operation("shot-loss-recovery");
         return true;
     }
@@ -52,8 +40,8 @@ bool storage_task_shot_loss_batch(ShotStorage &storage, bool mounted) {
 }
 
 __attribute__((noinline))
-bool storage_task_shot_query_batch(ShotStorage &storage, bool mounted) {
-    if (!mounted || !storage.db.ready || s_shot_job_queue == nullptr) {
+bool storage_shot_query(ShotStorage &storage) {
+    if (s_shot_job_queue == nullptr) {
         return false;
     }
     coffee_shot_request_t shot_request = {};
@@ -68,27 +56,28 @@ bool storage_task_shot_query_batch(ShotStorage &storage, bool mounted) {
 }
 
 __attribute__((noinline))
-uint8_t storage_task_shot_batch(ShotStorage &storage, bool mounted) {
-    if (!mounted || !storage.db.ready) return 0;
-    bool waiting_close = false;
-    uint8_t result = storage_task_shot_event_batch(storage, mounted, waiting_close);
-    if (storage_task_shot_loss_batch(storage, mounted)) {
-        result |= kStorageWorkDidOperation;
+void storage_shot_service(ShotStorage &storage, StorageTurn &turn) {
+    using Work = StorageOperation;
+    switch (turn.op) {
+        case Work::Event:
+            turn.done = storage_shot_event(storage, turn.waiting_close);
+            break;
+        case Work::Loss:
+            turn.done = storage_shot_loss(storage);
+            turn.queued = s_shot_event_queue && uxQueueMessagesWaiting(s_shot_event_queue);
+            turn.fit = storage.fit_pending;
+            break;
+        case Work::Fit:
+            storage_set_operation("thermal-fit");
+            temperature_fit_after_close(storage);
+            turn.done = true;
+            break;
+        case Work::Query:
+            turn.done = storage_shot_query(storage);
+            break;
+        default: break;
     }
-    // Keep draining incoming observations before starting a read. Fit
-    // scratch shares the query slot, so a page always ends this turn.
-    if (!waiting_close && s_shot_event_queue &&
-        uxQueueMessagesWaiting(s_shot_event_queue))
-        return result;
-    if (storage.db.ready && storage.fit_pending) {
-        storage_set_operation("thermal-fit");
-        temperature_fit_after_close(storage);
-        return result | kStorageWorkHadRecord | kStorageWorkDidOperation;
-    }
-    if (storage_task_shot_query_batch(storage, mounted)) {
-        result |= kStorageWorkHadRecord | kStorageWorkDidOperation;
-    }
-    return result;
+    turn.ready = storage.db.ready;
 }
 
 __attribute__((noinline))
@@ -171,31 +160,28 @@ static bool storage_optional_work_deferred(void) {
         shot_event_queue_depth != 0U;
 }
 
-// Keep steady-state queue scratch out of the loop and its OTA confirmation path.
+// Keep steady-state queue scratch off the OTA and startup call paths.
 __attribute__((noinline))
-void storage_task_loop(ShotStorage &storage, bool initially_mounted) {
-    StorageOwner owner;
-    StorageReceipt reply = {};
-    reply.mounted = initially_mounted;
-    reply.clock = now_us();
-    for (;;) {
-        const StorageCommand command = coffee_storage_next(&owner, &reply);
-        const bool mounted = command.mounted;
-        reply.work = 0;
-        switch (command.work) {
-        case StorageWork::Capture:
-            if (!mounted || !storage_optional_work_deferred())
-                reply.work = storage_task_capture_batch(storage.files, mounted);
+void storage_service(ShotStorage &storage, StorageTurn &turn) {
+    const bool mounted = turn.mounted;
+    using Work = StorageOperation;
+    switch (turn.op) {
+        case Work::Deferred:
+            turn.done = storage_optional_work_deferred();
             break;
-        case StorageWork::Shots:
-            reply.work = storage_task_shot_batch(storage, mounted);
+        case Work::Capture:
+            turn.done = storage_capture(storage.files, mounted);
             break;
-        case StorageWork::Debug: {
+        case Work::Event:
+        case Work::Loss:
+        case Work::Fit:
+        case Work::Query:
+            storage_shot_service(storage, turn);
+            break;
+        case Work::Debug: {
             coffee_pump_flow_debug_slot_t *flow_debug_slots =
                 __atomic_load_n(&s_pump_flow_debug_slots, __ATOMIC_ACQUIRE);
-            if (mounted && !storage_optional_work_deferred() &&
-                storage.db.ready &&
-                flow_debug_slots != nullptr) {
+            if (flow_debug_slots != nullptr) {
                 const int8_t ready_slot =
                     flow_debug_storage_ready_slot(flow_debug_slots);
                 if (ready_slot >= 0) {
@@ -214,75 +200,72 @@ void storage_task_loop(ShotStorage &storage, bool initially_mounted) {
                                              "flow debug store failed");
                         }
                         portEXIT_CRITICAL(&s_lock);
-                        reply.work = kStorageWorkDidOperation;
+                        turn.done = true;
                     }
                 }
             }
             break;
         }
-        case StorageWork::Log:
-            if ((!mounted || !storage_optional_work_deferred()) &&
-                storage_task_log_batch(mounted)) reply.work = kStorageWorkDidOperation;
+        case Work::Log:
+            turn.done = storage_task_log_batch(mounted);
             break;
-        case StorageWork::History:
-            if ((!mounted || !storage_optional_work_deferred()) &&
-                storage_task_resource_history_batch(mounted)) reply.work = kStorageWorkDidOperation;
+        case Work::History:
+            turn.done = storage_task_resource_history_batch(mounted);
             break;
-        case StorageWork::Ota:
+        case Work::Ota:
             if (s_ota_queue != nullptr &&
                 xQueueReceive(s_ota_queue, &storage.files.ota, 0) == pdTRUE) {
                 process_ota_command(storage.files.ota, mounted, storage.files);
-                reply.work = kStorageWorkDidOperation;
+                turn.done = true;
             }
-            reply.clock = now_us();
+            turn.now = now_us();
             break;
-        case StorageWork::Flush:
-            if (!storage_optional_work_deferred()) {
-                storage_set_operation("log-flush");
-                flush_log();
-                reply.work = kStorageWorkDidOperation;
-            }
+        case Work::Flush:
+            storage_set_operation("log-flush");
+            flush_log();
             break;
-        case StorageWork::Mount:
+        case Work::Mount:
             storage_set_operation("storage-mount");
-            reply.mounted = initialize_storage(storage, false);
+            turn.mounted = initialize_storage(storage, false);
             storage_sample_stack();
-            storage_set_operation(reply.mounted ? "idle" : "storage-degraded");
-            reply.clock = now_us();
+            storage_set_operation(turn.mounted ? "idle" : "storage-degraded");
+            turn.now = now_us();
             break;
-        case StorageWork::Database:
+        case Work::Database:
             storage_set_operation("shot-database-open");
             initialize_shot_store(storage, false);
             break;
-        case StorageWork::Finish:
-            if (command.sample) {
-                storage_sample_stack();
-                storage_set_operation("idle");
-            }
-            if (command.sleep) vTaskDelay(pdMS_TO_TICKS(10));
+        case Work::Sample:
+            storage_sample_stack();
+            storage_set_operation("idle");
             break;
-        case StorageWork::Start:
-            return; // initialization is internal to the owner
-        }
-        if (command.work == StorageWork::Ota || command.work == StorageWork::Mount ||
-            command.work == StorageWork::Flush) {
-            reply.database_ready = storage.db.ready;
-            reply.database_retry = storage.retry_at_us;
-        }
+        case Work::Wait:
+            vTaskDelay(pdMS_TO_TICKS(10));
+            break;
+        case Work::Initial: break;
     }
 }
 
-void storage_task(void *context) {
+// FreeRTOS hands the workspace to Rust. The startup path returns before
+// any steady-state operation, including the first queue receive.
+bool storage_dispatch(void *context, StorageTurn *turn) {
     auto &storage = *static_cast<ShotStorage *>(context);
-    coffee_startup_diagnostics_checkpoint(
-        "storage_task_enter", "storage", "enter", nullptr);
-    storage_set_operation("storage-mount");
-    bool mounted = initialize_storage(storage, true);
-    storage_sample_stack();
-    coffee_startup_diagnostics_checkpoint(
-        "storage_initialization_returned", "storage",
-        mounted ? "ok" : "degraded",
-        mounted ? nullptr : "storage initialization failed");
-    storage_set_operation(mounted ? "idle" : "storage-degraded");
-    storage_task_loop(storage, mounted);
+    if (turn->op == StorageOperation::Initial) {
+        coffee_startup_diagnostics_checkpoint(
+            "storage_task_enter", "storage", "enter", nullptr);
+        storage_set_operation("storage-mount");
+        turn->mounted = initialize_storage(storage, true);
+        storage_sample_stack();
+        coffee_startup_diagnostics_checkpoint(
+            "storage_initialization_returned", "storage",
+            turn->mounted ? "ok" : "degraded",
+            turn->mounted ? nullptr : "storage initialization failed");
+        storage_set_operation(turn->mounted ? "idle" : "storage-degraded");
+        turn->now = now_us();
+    } else {
+        storage_service(storage, *turn);
+    }
+    turn->ready = storage.db.ready;
+    turn->database_retry = storage.retry_at_us;
+    return true;
 }

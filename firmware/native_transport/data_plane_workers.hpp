@@ -21,25 +21,23 @@ struct TelemetryTurn {
 };
 extern "C" void coffee_telemetry_task(void *driver);
 
-// Only the storage task owns this state. SQLite, FAT and queue payloads
-// remain in the adapter and never cross the scheduling boundary.
-class StorageOwner {
-    [[maybe_unused]] uint64_t storage[4] = {};
-public:
-    StorageOwner() = default;
-    StorageOwner(const StorageOwner &) = delete;
-    StorageOwner &operator=(const StorageOwner &) = delete;
+// The driver hands off a single-use allocation. Each operation borrows
+// the workspace synchronously and returns an updated database receipt.
+enum class StorageOperation : uint8_t {
+    Initial, Deferred, Capture, Event, Loss, Fit, Query, Debug,
+    Log, History, Ota, Flush, Mount, Database, Sample, Wait,
 };
-enum class StorageWork : uint8_t {
-    Start, Capture, Shots, Debug, Log, History, Ota, Flush, Mount, Database, Finish
+struct StorageTurn {
+    uint64_t now, database_retry;
+    StorageOperation op;
+    bool mounted, ready, fit, waiting_close, queued, done;
 };
-struct StorageReceipt {
-    uint64_t clock, database_retry;
-    uint8_t work;
-    bool mounted, database_ready;
+using StorageService = bool (*)(void *, StorageTurn *);
+struct StorageDriver {
+    StorageService service;
+    void *context;
 };
-struct StorageCommand {
-    StorageWork work;
-    bool mounted, sample, sleep;
-};
-extern "C" StorageCommand coffee_storage_next(StorageOwner *, const StorageReceipt *);
+extern "C" void coffee_storage_task(void *driver);
+#ifndef ESP_PLATFORM
+extern "C" bool coffee_storage_test_drain(StorageService, void *, bool, bool);
+#endif

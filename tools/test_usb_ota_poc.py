@@ -508,7 +508,7 @@ class UsbOtaPocTests(unittest.TestCase):
         self.assertIn("def usb_ota_poc_status(self):", transport)
         router = native[
             native.index("void process_ota_command(const OtaCommand &command,"):
-            native.index("constexpr uint8_t kStorageWorkHadRecord")]
+            native.index("bool storage_capture(")]
         self.assertLess(router.index("legacy OTA is disabled"),
                         router.index("process_ota_nonconfirm_command"))
 

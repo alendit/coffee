@@ -53,8 +53,8 @@ THERMAL_FIT_SELECT_PATH = (
 )
 
 FUNCTION_MATCHERS = {
-    "storage_task": lambda name: name.endswith("storage_task(void*)"),
-    "storage_task_loop": lambda name: "storage_task_loop" in name,
+    "storage_dispatch": lambda name: name.endswith("storage_dispatch(void*, StorageTurn*)"),
+    "storage_service": lambda name: "storage_service" in name,
     "initialize_storage": lambda name: "initialize_storage(" in name,
     "initialize_storage_part": lambda name: _is_initialize_storage_part_symbol(name),
     "load_usb_ota_poc_state_and_diagnostics": lambda name:
@@ -111,13 +111,12 @@ FUNCTION_MATCHERS = {
     "process_shot_request": lambda name: "process_shot_request(" in name,
     "read_selection": lambda name: name == "ShotStorage::read_selection()",
     "coffee_shot_store_selected_recipe": lambda name: name == "coffee_shot_store_selected_recipe",
-    "storage_task_capture_batch": lambda name: "storage_task_capture_batch(" in name,
-    "storage_task_shot_batch": lambda name: "storage_task_shot_batch(" in name,
-    # The caller's mount check lets GCC specialize all three helpers.
+    "storage_capture": lambda name: "storage_capture(" in name,
+    "storage_shot_service": lambda name: "storage_shot_service(" in name,
     # Xtensa nm leaves those $constprop clones mangled.
-    "storage_task_shot_event_batch": lambda name: "storage_task_shot_event_batch" in name,
-    "storage_task_shot_loss_batch": lambda name: "storage_task_shot_loss_batch" in name,
-    "storage_task_shot_query_batch": lambda name: "storage_task_shot_query_batch" in name,
+    "storage_shot_event": lambda name: "storage_shot_event" in name,
+    "storage_shot_loss": lambda name: "storage_shot_loss" in name,
+    "storage_shot_query": lambda name: "storage_shot_query" in name,
     "storage_task_log_batch": lambda name: name.endswith(
         "storage_task_log_batch(bool)"),
     "storage_task_resource_history_batch": lambda name:
@@ -249,8 +248,8 @@ FUNCTION_MATCHERS = {
 # Local frame caps complement the explicit owner paths below; they do not
 # replace a live minimum-free measurement of nested interpreter/IDF calls.
 COMPILED_FRAME_BUDGETS = {
-    "storage_task": 128,
-    "storage_task_loop": 256,
+    "storage_dispatch": 128,
+    "storage_service": 256,
     "initialize_storage": 384,
     "load_usb_ota_poc_state_and_diagnostics": 512,
     "initialize_shot_store": 512,
@@ -275,11 +274,11 @@ COMPILED_FRAME_BUDGETS = {
     "mbedtls_sha256_finish": 256,
     "stdio_fwrite": 256,
     "stdio_fclose": 256,
-    "storage_task_capture_batch": 512,
-    "storage_task_shot_batch": 256,
-    "storage_task_shot_event_batch": 1536,
-    "storage_task_shot_loss_batch": 1536,
-    "storage_task_shot_query_batch": 1536,
+    "storage_capture": 512,
+    "storage_shot_service": 256,
+    "storage_shot_event": 1536,
+    "storage_shot_loss": 1536,
+    "storage_shot_query": 1536,
     "storage_task_log_batch": 512,
     "storage_task_resource_history_batch": 256,
     "coffee_resource_history_append": 512,
@@ -382,17 +381,17 @@ OPTIONAL_FUNCTION_SYMBOLS = {
 }
 
 CALL_EDGES = (
-    ("storage_task", "initialize_storage"),
-    ("storage_task", "storage_task_loop"),
-    ("storage_task_loop", "initialize_storage"),
-    ("storage_task_loop", "initialize_shot_store"),
-    ("storage_task_loop", "storage_task_capture_batch"),
-    ("storage_task_loop", "storage_task_shot_batch"),
-    ("storage_task_loop", "storage_task_log_batch"),
-    ("storage_task_loop", "storage_task_resource_history_batch"),
+    ("storage_dispatch", "initialize_storage"),
+    ("storage_dispatch", "storage_service"),
+    ("storage_service", "initialize_storage"),
+    ("storage_service", "initialize_shot_store"),
+    ("storage_service", "storage_capture"),
+    ("storage_service", "storage_shot_service"),
+    ("storage_service", "storage_task_log_batch"),
+    ("storage_service", "storage_task_resource_history_batch"),
     ("initialize_storage", "status_error"),
     ("load_ota_record_wrapper", "load_ota_record"),
-    ("storage_task_capture_batch", "refresh_catalog"),
+    ("storage_capture", "refresh_catalog"),
     ("storage_task_log_batch", "refresh_catalog"),
     ("storage_task_resource_history_batch", "coffee_resource_history_append"),
     ("storage_task_resource_history_batch", "refresh_catalog"),
@@ -402,13 +401,13 @@ CALL_EDGES = (
     ("coffee_resource_history_append", "resource_sync_and_close"),
     ("resource_recover_partial_tail", "resource_sync_and_close"),
     ("resource_rotate_current", "resource_file_size"),
-    ("storage_task_shot_batch", "storage_task_shot_event_batch"),
-    ("storage_task_shot_batch", "storage_task_shot_loss_batch"),
-    ("storage_task_shot_batch", "storage_task_shot_query_batch"),
-    ("storage_task_shot_event_batch", "process_shot_store_event"),
+    ("storage_shot_service", "storage_shot_event"),
+    ("storage_shot_service", "storage_shot_loss"),
+    ("storage_shot_service", "storage_shot_query"),
+    ("storage_shot_event", "process_shot_store_event"),
     ("process_shot_store_event", "coffee_shot_store_apply_event"),
     ("process_shot_store_event", "process_shot_loss_snapshot"),
-    ("storage_task_shot_batch", "temperature_fit_after_close"),
+    ("storage_shot_service", "temperature_fit_after_close"),
     ("temperature_fit_after_close", "temperature_fit_page"),
     ("temperature_fit_after_close", "coffee_shot_store_temperature_learning_load"),
     ("temperature_fit_after_close", "coffee_shot_store_shot_detail"),
@@ -444,10 +443,10 @@ CALL_EDGES = (
     ("rollback_transaction", "sqlite3_exec"),
     ("admission_clear_current", "admission_add_tombstone"),
     ("process_shot_store_event", "set_shot_store_health"),
-    ("storage_task_shot_loss_batch", "process_shot_loss_latch"),
+    ("storage_shot_loss", "process_shot_loss_latch"),
     ("coffee_shot_store_apply_loss", "admission_clear_current"),
     ("coffee_shot_store_apply_loss", "admission_add_tombstone"),
-    ("storage_task_shot_query_batch", "process_shot_request"),
+    ("storage_shot_query", "process_shot_request"),
     ("process_shot_request", "coffee_shot_store_recipe_create"),
     ("process_shot_request", "coffee_shot_store_recipe_revise"),
     ("process_shot_request", "coffee_shot_store_recipe_archive"),
@@ -574,34 +573,34 @@ SHOT_LOSS_PATHS = (
 OTA_JOURNAL_LOAD_INDIRECT_TARGETS = ("coffee_ota_journal_load_detailed",)
 
 STARTUP_PATH = (
-    "storage_task", "initialize_storage", "initialize_shot_store",
+    "storage_dispatch", "initialize_storage", "initialize_shot_store",
     "coffee_shot_store_open", "exec_sql", "sqlite3_exec",
     "sqlite3_prepare_v2", "sqlite3LockAndPrepare", "sqlite3Prepare",
     "sqlite3RunParser", "sqlite3Parser", "sqlite3Pragma",
 )
 
 STAGING_PREPARE_PATH = (
-    "storage_task", "initialize_storage", "initialize_shot_store",
+    "storage_dispatch", "initialize_storage", "initialize_shot_store",
     "coffee_shot_store_open", "prepare_staging_statements",
     "shot_store_prepare", "sqlite3_prepare_v2", "sqlite3LockAndPrepare",
     "sqlite3Prepare", "sqlite3RunParser", "sqlite3Parser",
 )
 STAGING_PREPARE_INLINE_PATH = (
-    "storage_task", "initialize_storage", "initialize_shot_store",
+    "storage_dispatch", "initialize_storage", "initialize_shot_store",
     "coffee_shot_store_open", "shot_store_prepare", "sqlite3_prepare_v2",
     "sqlite3LockAndPrepare", "sqlite3Prepare", "sqlite3RunParser",
     "sqlite3Parser",
 )
 
 RETRY_MOUNT_PATH = (
-    "storage_task", "storage_task_loop", "initialize_storage",
+    "storage_dispatch", "storage_service", "initialize_storage",
     "initialize_shot_store", "coffee_shot_store_open", "exec_sql",
     "sqlite3_exec", "sqlite3_prepare_v2", "sqlite3LockAndPrepare",
     "sqlite3Prepare", "sqlite3RunParser", "sqlite3Parser", "sqlite3Pragma",
 )
 
 RETRY_STORE_PATH = (
-    "storage_task", "storage_task_loop", "initialize_shot_store",
+    "storage_dispatch", "storage_service", "initialize_shot_store",
     "coffee_shot_store_open", "exec_sql", "sqlite3_exec",
     "sqlite3_prepare_v2", "sqlite3LockAndPrepare", "sqlite3Prepare",
     "sqlite3RunParser", "sqlite3Parser", "sqlite3Pragma",
@@ -875,8 +874,8 @@ def _source_function_call_locations(source_units, signature, callee):
 def _source_callers():
     """Map compiled callers to the actual source units that own their calls."""
     return {
-        "storage_task_loop": (
-            ("data_plane_storage_worker.inc.hpp", "void storage_task_loop("),),
+        "storage_service": (
+            ("data_plane_storage_worker.inc.hpp", "void storage_service("),),
         "process_ota_command": (
             ("data_plane_ota_processing.inc.hpp",
              "void process_usb_ota_poc_http_stream("),),
@@ -1112,21 +1111,21 @@ def _recipe_revision_store_frame(frames):
 
 def _shot_event_owner_depth(frame_sizes, steady_outer_depth):
     common = sum(frame_sizes[name] for name in (
-        "storage_task_shot_batch", "storage_task_shot_event_batch",
+        "storage_shot_service", "storage_shot_event",
         "process_shot_store_event"))
     event_path = _max_compiled_path_depth(frame_sizes, SHOT_EVENT_SQL_PATHS)
     close_fit_path = _max_compiled_path_depth(
         frame_sizes, SHOT_THERMAL_FIT_PATHS)
     return steady_outer_depth + max(common + event_path,
-        frame_sizes["storage_task_shot_batch"] + close_fit_path)
+        frame_sizes["storage_shot_service"] + close_fit_path)
 
 
 def _shot_loss_owner_depth(frame_sizes, steady_outer_depth):
     event_common = sum(frame_sizes[name] for name in (
-        "storage_task_shot_batch", "storage_task_shot_event_batch",
+        "storage_shot_service", "storage_shot_event",
         "process_shot_store_event"))
     latch_common = sum(frame_sizes[name] for name in (
-        "storage_task_shot_batch", "storage_task_shot_loss_batch",
+        "storage_shot_service", "storage_shot_loss",
         "process_shot_loss_latch"))
     return max(event_common, latch_common) + \
         _max_compiled_path_depth(frame_sizes, SHOT_LOSS_PATHS) + steady_outer_depth
@@ -1164,15 +1163,15 @@ def _check_source_invariants(source, shot_store_source,
             "cached TEMP statements must be prepared after their schema and before readiness")
     helper_patterns = (
         r"__attribute__\s*\(\(\s*noinline\s*\)\)\s*"
-        r"uint8_t\s+storage_task_capture_batch\s*\(",
+        r"bool\s+storage_capture\s*\(",
         r"__attribute__\s*\(\(\s*noinline\s*\)\)\s*"
-        r"uint8_t\s+storage_task_shot_batch\s*\(",
+        r"void\s+storage_shot_service\s*\(",
         r"__attribute__\s*\(\(\s*noinline\s*\)\)\s*"
-        r"uint8_t\s+storage_task_shot_event_batch\s*\(",
+        r"bool\s+storage_shot_event\s*\(",
         r"__attribute__\s*\(\(\s*noinline\s*\)\)\s*"
-        r"bool\s+storage_task_shot_loss_batch\s*\(",
+        r"bool\s+storage_shot_loss\s*\(",
         r"__attribute__\s*\(\(\s*noinline\s*\)\)\s*"
-        r"bool\s+storage_task_shot_query_batch\s*\(",
+        r"bool\s+storage_shot_query\s*\(",
         r"__attribute__\s*\(\(\s*noinline\s*\)\)\s*"
         r"bool\s+process_shot_store_event\s*\(",
         r"__attribute__\s*\(\(\s*noinline\s*\)\)\s*"
@@ -1203,7 +1202,7 @@ def _check_source_invariants(source, shot_store_source,
     if not all(re.search(pattern, resource_source)
                for pattern in resource_noinline_patterns):
         raise RuntimeError("resource file I/O helpers must retain checked stack frames")
-    shot_batch_start = source.index("uint8_t storage_task_shot_batch(")
+    shot_batch_start = source.index("void storage_shot_service(")
     shot_batch_end = source.index("\nbool storage_task_log_batch(", shot_batch_start)
     shot_batch_source = source[shot_batch_start:shot_batch_end]
     if "coffee_shot_event_t" in shot_batch_source or \
@@ -1211,17 +1210,11 @@ def _check_source_invariants(source, shot_store_source,
         raise RuntimeError("shot event and query scratch must stay in separate helpers")
     # The compiled query frame budget guards stack use. The worker startup
     # witness checks the PSRAM allocation shared by queries and close fitting.
-    loop_start = source.index("void storage_task_loop(")
-    loop_end = source.index("\nvoid storage_task(", loop_start)
+    loop_start = source.index("void storage_service(")
+    loop_end = source.index("\nbool storage_dispatch(", loop_start)
     loop_source = source[loop_start:loop_end]
-    queue_order = ("storage_task_capture_batch(storage.files, mounted)",
-                   "storage_task_shot_batch(storage, mounted)",
-                   "storage_task_log_batch(mounted)",
-                   "storage_task_resource_history_batch(mounted)",
-                   "xQueueReceive(s_ota_queue, &storage.files.ota, 0)")
-    queue_positions = [loop_source.index(call) for call in queue_order]
-    if queue_positions != sorted(queue_positions):
-        raise RuntimeError("storage queue/OTA serial processing order changed")
+    # The task schedule is exercised against the production Rust entry.
+    # This gate verifies the compiled service edges and their separate frames.
     resource_batch_source = _source_function_body(
         source, "bool storage_task_resource_history_batch(bool mounted)")
     if "coffee_resource_history_append(kLogDirectory, buffer->line" \
@@ -1231,7 +1224,7 @@ def _check_source_invariants(source, shot_store_source,
     for scratch_type in ("coffee_capture_record_t record", "coffee_shot_event_t event",
                          "coffee_shot_request_t shot_request", "LogRequest request"):
         if scratch_type in loop_source:
-            raise RuntimeError("large storage scratch remains in storage_task_loop: %s" %
+            raise RuntimeError("large storage scratch remains in storage_service: %s" %
                                scratch_type)
 
     poc_router_source = _source_function_body(source, "void process_ota_command(")
@@ -1322,7 +1315,31 @@ def _check_source_invariants(source, shot_store_source,
     return task_bytes, reserve_bytes
 
 
-def _check_elf(elf, toolchain_dir):
+def verify_storage(rust):
+    data = rust["storage"]
+    reserve = data["reserve_bytes"]
+    owner = rust["retained_at_callback_bytes"]["coffee_storage_task"]
+    allocation = rust["platform"]["task_creations"]["coffee_storage_task"]["bytes"]
+    safe = allocation - reserve - rust["port_reserve_bytes"] - rust["irq_reserve_bytes"]
+    if (owner != data["owner_bytes"] or reserve != 2048
+            or data["io_allowance_bytes"] != OTA_FILE_IO_STACK_ALLOWANCE_BYTES):
+        raise ValueError("unexpected storage reserves or callback prefix")
+    depths = data["native_depths"]
+    if set(depths) != {
+        "initial mount", "staging", "mount retry", "database retry", "catalog",
+        "resource history", "shot event", "shot loss", "shot query",
+        "confirmation", "journal", "OTA files", "USB operations", "NVS setup",
+    }:
+        raise ValueError("missing selected storage paths")
+    for name, native in depths.items():
+        depth = owner + native
+        if (type(native) is not int or native < 16 or native % 16 or depth > safe
+                or rust["selected_task_paths"].get("Storage " + name) != {
+                    "depth_bytes": depth, "available_bytes": safe}):
+            raise ValueError(f"inconsistent storage budget for {name}")
+
+
+def _check_elf(elf, toolchain_dir, rust=None):
     if __package__:
         from . import check_telemetry_stack as tasks
     else:
@@ -1435,8 +1452,8 @@ def _check_elf(elf, toolchain_dir):
                                (caller, callee))
 
     storage_helper_matchers = (
-        ("capture", lambda name: "storage_task_capture_batch" in name),
-        ("shot", lambda name: "storage_task_shot_batch" in name),
+        ("capture", lambda name: "storage_capture" in name),
+        ("shot", lambda name: "storage_shot_service" in name),
         ("log", lambda name: "storage_task_log_batch" in name),
         ("resource", lambda name:
             "storage_task_resource_history_batch" in name),
@@ -1449,7 +1466,7 @@ def _check_elf(elf, toolchain_dir):
         raise RuntimeError("compiled storage scratch helper split is incomplete")
     compiled_storage_helper_frames = None
     if all(symbol is not None for symbol in storage_helpers):
-        loop_edges = caller_edges["storage_task_loop"]
+        loop_edges = caller_edges["storage_service"]
         for (label, matcher), helper in zip(storage_helper_matchers,
                                             storage_helpers):
             if not any(matcher(target) for _kind, target in loop_edges):
@@ -1476,9 +1493,9 @@ def _check_elf(elf, toolchain_dir):
         objdump, elf, symbols["write_usb_ota_poc_block"])
     if not {"fwrite", "mbedtls_sha256_update"}.issubset(poc_writer_targets):
         raise RuntimeError("compiled POC shared writer no longer writes and hashes blocks")
-    loop_edges = _compiled_call_edges(objdump, elf, symbols["storage_task_loop"])
+    loop_edges = _compiled_call_edges(objdump, elf, symbols["storage_service"])
     if not any("process_ota_command" in target for _kind, target in loop_edges):
-        raise RuntimeError("compiled direct call edge missing: storage_task_loop -> process_ota_command")
+        raise RuntimeError("compiled direct call edge missing: storage_service -> process_ota_command")
     router_frame = _compiled_frame(frame_sets, router, "process_ota_command")
     confirm_handler_frame = 0
     confirm_core_frame = 0
@@ -1605,6 +1622,19 @@ def _check_elf(elf, toolchain_dir):
     retry_mount_path = _initializer_path(RETRY_MOUNT_PATH,
                                          initializer_part_present)
 
+    # Callers in the combined gate pass the freshly decoded graph in
+    # memory. Running this tool independently requires the same evidence.
+    if rust is None:
+        rust = {}
+        rust_stack.check(objdump, elf, all_symbols, frame_sets, rust)
+        tasks.verify_port_layout(objdump, elf, all_symbols)
+    owner = rust["retained_at_callback_bytes"]["coffee_storage_task"]
+    table = tasks._select_symbol(all_symbols, "storage driver",
+                                 lambda name: name.endswith("::storage_driver"))
+    tasks._verify_callbacks(objdump, elf, table, [symbols["storage_dispatch"][0], 0])
+    # Charge all retained Rust frames on every return through this driver.
+    frame_sizes["storage_dispatch"] += owner
+
     def selected_path_depth(path):
         return sum(initializer_part_frame if key == "initialize_storage_part" else
                    frame_sizes[key] for key in path)
@@ -1617,27 +1647,27 @@ def _check_elf(elf, toolchain_dir):
     retry_store_depth = sum(frame_sizes[key] for key in RETRY_STORE_PATH)
     port = tasks.FIXED_PORT_RESERVE_BYTES + tasks.MINIMUM_IRQ_ADMISSION_BYTES
     safe_depth = task_bytes - reserve_bytes - port
-    task_loop_edges = _compiled_call_edges(objdump, elf, symbols["storage_task"])
+    task_loop_edges = _compiled_call_edges(objdump, elf, symbols["storage_dispatch"])
     task_loop_kind = next(
         kind for kind, target in task_loop_edges
-        if FUNCTION_MATCHERS["storage_task_loop"](target))
-    steady_outer_depth = frame_sizes["storage_task_loop"]
+        if FUNCTION_MATCHERS["storage_service"](target))
+    steady_outer_depth = frame_sizes["storage_service"]
     if task_loop_kind not in ("j", "j.l"):
-        steady_outer_depth += frame_sizes["storage_task"]
+        steady_outer_depth += frame_sizes["storage_dispatch"]
     poc_nvs_initialization_depths = _usb_ota_poc_nvs_initialization_depths(
-        frame_sizes["storage_task"], steady_outer_depth, frame_sizes,
+        frame_sizes["storage_dispatch"], steady_outer_depth, frame_sizes,
         initializer_part_frame)
 
     initializer_frame_depth = frame_sizes["initialize_storage"] + \
         initializer_part_frame
 
     catalog_owner_depths = (
-        ("startup", frame_sizes["storage_task"] +
+        ("startup", frame_sizes["storage_dispatch"] +
          initializer_frame_depth + frame_sizes["refresh_catalog"]),
         ("mount retry", steady_outer_depth +
          initializer_frame_depth + frame_sizes["refresh_catalog"]),
         ("capture rollover", steady_outer_depth +
-         frame_sizes["storage_task_capture_batch"] + frame_sizes["refresh_catalog"]),
+         frame_sizes["storage_capture"] + frame_sizes["refresh_catalog"]),
         ("log request", steady_outer_depth +
          frame_sizes["storage_task_log_batch"] + frame_sizes["refresh_catalog"]),
     )
@@ -1650,7 +1680,7 @@ def _check_elf(elf, toolchain_dir):
         frame_sizes, steady_outer_depth)
     shot_query_store_frame = _shot_query_store_frame(frame_sizes)
     shot_query_root = sum(frame_sizes[key] for key in (
-        "storage_task_shot_batch", "storage_task_shot_query_batch",
+        "storage_shot_service", "storage_shot_query",
         "process_shot_request")) + steady_outer_depth
     recipe_sql_frame = max(frame_sizes["sqlite3_step"], sum(
         frame_sizes[key] for key in SHOT_STORE_SQL_PREPARE_PATH))
@@ -1658,7 +1688,7 @@ def _check_elf(elf, toolchain_dir):
         shot_query_store_frame + frame_sizes["sqlite3_step"],
         _recipe_revision_store_frame(frame_sizes) + recipe_sql_frame)
     shot_query_error_depth = sum(frame_sizes[key] for key in (
-        "storage_task_shot_batch", "storage_task_shot_query_batch",
+        "storage_shot_service", "storage_shot_query",
         "process_shot_request", "set_job")) + steady_outer_depth
     shot_owner_depth = _shot_owner_depth(
         frame_sizes, steady_outer_depth, shot_query_owner_depth,
@@ -1749,6 +1779,28 @@ def _check_elf(elf, toolchain_dir):
                       *poc_nvs_initialization_depths.values(),
                       *poc_storage_depths.values())
     all_guarded_depth = max(known_depth, catalog_owner_depth, shot_owner_depth)
+    depths = {
+        "initial mount": startup_depth, "staging": staging_prepare_depth,
+        "mount retry": retry_mount_depth, "database retry": retry_store_depth,
+        "catalog": catalog_owner_depth, "resource history": resource_history_owner_depth,
+        "shot event": shot_event_owner_depth, "shot loss": shot_loss_owner_depth,
+        "shot query": max(shot_query_owner_depth, shot_query_error_depth),
+        "confirmation": confirmation_path_depth, "journal": journal_depth,
+        "OTA files": max(ota_file_depths.values()),
+        "USB operations": max(poc_storage_depths.values()),
+        "NVS setup": max(poc_nvs_initialization_depths.values()),
+    }
+    if max(depths.values()) != all_guarded_depth:
+        raise RuntimeError("missing storage owner path")
+    rust["storage"] = {
+        "owner_bytes": owner, "reserve_bytes": reserve_bytes,
+        "io_allowance_bytes": OTA_FILE_IO_STACK_ALLOWANCE_BYTES,
+        "native_depths": {name: depth - owner for name, depth in depths.items()},
+    }
+    paths = rust.setdefault("selected_task_paths", {})
+    for name, depth in depths.items():
+        paths["Storage " + name] = {"depth_bytes": depth, "available_bytes": safe_depth}
+    print("Rust storage task retains %d B across driver calls" % owner)
     print("Compiled storage-task startup and OTA path checks for %s" % elf)
     for key in startup_path:
         if key == "initialize_storage_part":
@@ -1792,7 +1844,7 @@ def _check_elf(elf, toolchain_dir):
     print("  worst checked path depth: %d B" % all_guarded_depth)
     print("  selected compiled frame budgets: bindings=%d B, shot helpers=%d B, catalog=%d B" %
           (COMPILED_FRAME_BUDGETS["coffee_uart_control_poll"],
-           COMPILED_FRAME_BUDGETS["storage_task_shot_event_batch"],
+           COMPILED_FRAME_BUDGETS["storage_shot_event"],
            COMPILED_FRAME_BUDGETS["refresh_catalog"]))
     print("  brew status/command/boxing frames: %d/%d/%d B" %
           (frame_sizes["coffee_uart_brew_status"],
@@ -1801,7 +1853,7 @@ def _check_elf(elf, toolchain_dir):
         print("  returned-before-OTA queue helper frames: capture=%d shot=%d log=%d resource=%d B" %
               compiled_storage_helper_frames)
     else:
-        print("  legacy ELF retains queue scratch in storage_task_loop")
+        print("  legacy ELF retains queue scratch in storage_service")
     if split_confirmation_route:
         print("  non-confirm dispatcher frame: %d B (excluded from confirmation path)" %
               nonconfirm_frame)

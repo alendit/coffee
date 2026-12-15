@@ -4595,14 +4595,14 @@ int main() {
         dispatch_prefix = source[max(0, dispatch_start - 200):dispatch_start]
         dispatch_end = source.index("\n// Keep the router thin", dispatch_start)
         dispatch_code = source[dispatch_start:dispatch_end]
-        capture_batch_start = source.index("uint8_t storage_task_capture_batch(")
+        capture_batch_start = source.index("bool storage_capture(")
         capture_batch_end = source.index(
-            "\n__attribute__((noinline))\nuint8_t storage_task_shot_batch(",
+            "\n__attribute__((noinline))\nvoid storage_shot_service(",
             capture_batch_start)
         capture_batch = source[capture_batch_start:capture_batch_end]
-        loop_start = source.index("void storage_task_loop(")
+        loop_start = source.index("void storage_service(")
         loop_prefix = source[max(0, loop_start - 160):loop_start]
-        loop_end = source.index("\nvoid storage_task(", loop_start)
+        loop_end = source.index("\nbool storage_dispatch(", loop_start)
         loop_code = source[loop_start:loop_end]
         self.assertIn("constexpr size_t kCaptureJsonLineBufferBytes = 1536;",
                       source)
@@ -4632,11 +4632,10 @@ int main() {
         self.assertIn("__attribute__((noinline))", loop_prefix)
         self.assertIn("coffee_capture_record_t record = {};", capture_batch)
         self.assertIn("write_record(record, files);", capture_batch)
-        self.assertIn("storage_task_capture_batch(storage.files, mounted)", loop_code)
+        self.assertIn("storage_capture(storage.files, mounted)", loop_code)
         self.assertIn("process_ota_command(storage.files.ota, mounted, storage.files);",
                       loop_code)
-        self.assertLess(loop_code.index("storage_task_capture_batch(storage.files, mounted)"),
-                        loop_code.index("process_ota_command(storage.files.ota, mounted, storage.files);"))
+
 
     def test_python_bindings_use_per_call_scratch_with_exception_cleanup(self):
         source = read_native_source((CORE_DIR / "coffee_uart.c"))
@@ -4695,8 +4694,8 @@ int main() {
         backup_copy_start = source.index("bool copy_active_main_to_backup(")
         backup_copy_end = source.index("\nvoid make_ota_path", backup_copy_start)
         backup_copy_code = source[backup_copy_start:backup_copy_end]
-        loop_start = source.index("void storage_task_loop(")
-        loop_end = source.index("\nvoid storage_task(", loop_start)
+        loop_start = source.index("void storage_service(")
+        loop_end = source.index("\nbool storage_dispatch(", loop_start)
         loop_code = source[loop_start:loop_end]
         self.assertIn("constexpr uint32_t kStorageTaskStackBytes = 8192;", source)
         self.assertIn("constexpr uint32_t kStorageTaskStackReserveBytes = 2048;", source)

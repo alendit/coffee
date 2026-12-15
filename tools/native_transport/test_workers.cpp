@@ -2,51 +2,119 @@
 #include <cassert>
 #include <cstdlib>
 
+using Work = StorageOperation;
+struct Disk {
+    uint64_t now;
+    unsigned turn, attempts, queries, reads, fits;
+    bool opened, fit, blocked;
+    bool sampled, waited;
+    uint64_t retry;
+};
+
+static bool perform(void *opaque, StorageTurn *result) {
+    auto &disk = *static_cast<Disk *>(opaque);
+    auto &r = *result;
+    switch (r.op) {
+        case Work::Initial:
+            assert(!disk.attempts && !disk.turn);
+            ++disk.attempts;
+            r.mounted = false;
+            r.now = 0;
+            break;
+        case Work::Deferred:
+            r.done = disk.turn == 4;
+            break;
+        case Work::Capture:
+            if (disk.turn == 2) {
+                r.done = true;
+                assert(++disk.reads <= 4);
+            }
+            break;
+        case Work::Ota: {
+            const uint64_t times[] = {4999999,5000000,10000000,10001000,10001999,
+                                      10002000,11001999,11002000,11002001};
+            r.now = disk.now = times[disk.turn];
+            break;
+        }
+        case Work::Mount:
+            assert(disk.turn == 1 || disk.turn == 3);
+            r.mounted = ++disk.attempts == 3;
+            r.now += 1000;
+            disk.retry = 10002000;
+            break;
+        case Work::Flush:
+            assert(disk.turn == 5 || disk.turn == 7);
+            break;
+        case Work::Database:
+            assert(disk.turn == 5);
+            disk.opened = true;
+            break;
+        case Work::Event:
+            assert(disk.opened);
+            if (disk.turn == 6) {
+                // A second close must wait for the pending thermal fit.
+                if (disk.fit) {
+                    r.waiting_close = true;
+                    disk.blocked = true;
+                } else {
+                    disk.fit = true;
+                    r.done = true;
+                }
+            }
+            break;
+        case Work::Loss:
+            r.fit = disk.fit;
+            r.queued = disk.blocked;
+            break;
+        case Work::Fit:
+            assert(disk.blocked && disk.turn == 6);
+            ++disk.fits;
+            disk.fit = disk.blocked = false;
+            r.done = true;
+            break;
+        case Work::Query:
+            assert(disk.turn >= 7 && disk.fits == 1);
+            ++disk.queries;
+            break;
+        case Work::Sample:
+            assert(!disk.sampled);
+            disk.sampled = true;
+            break;
+        case Work::Wait:
+            assert(!disk.waited);
+            disk.waited = true;
+            break;
+        case Work::Debug:
+            assert(disk.opened && disk.turn >= 6);
+            break;
+        case Work::Log:
+            assert(disk.turn != 4);
+            break;
+        case Work::History: break;
+    }
+    const bool sleep = disk.turn != 2 && disk.turn != 6;
+    if (r.op == Work::Wait || (r.op == Work::Sample && !sleep) ||
+        (r.op == Work::Ota && disk.turn == 2)) {
+        assert(disk.waited == sleep);
+        assert(disk.sampled == (disk.turn == 1 || disk.turn == 3 ||
+            disk.turn == 5 || disk.turn == 6 || disk.turn == 7));
+        disk.sampled = disk.waited = false;
+        if (++disk.turn == 9) return false;
+    }
+    r.database_retry = disk.retry;
+    r.ready = disk.opened;
+    return true;
+}
+
 static void storage_schedule() {
-    using Work = StorageWork;
-    StorageOwner owner;
-    StorageReceipt result = {};
-    auto next = [&](Work expected, uint8_t previous = 0) {
-        result.work = previous;
-        const auto cmd = coffee_storage_next(&owner, &result);
-        assert(cmd.work == expected);
-        return cmd;
-    };
-    auto batch = [&](uint64_t time, bool mounted, bool record = false) {
-        assert(next(Work::Capture).mounted == mounted);
-        next(Work::Shots, record ? 1 : 0);
-        if (mounted) next(Work::Debug);
-        next(Work::Log);
-        next(Work::History);
-        next(Work::Ota);
-        result.clock = time;
-    };
-    batch(4999999, false);
-    assert(next(Work::Finish).sleep);
-    batch(5000000, false);
-    next(Work::Mount);
-    result.clock += 1000;  // failed mount, elapsed I/O counts towards next retry
-    assert(next(Work::Finish).sample);
-    batch(10000000, false, true);
-    assert(!next(Work::Finish).sleep);
-    batch(10001000, false);
-    next(Work::Mount);
-    result.mounted = true;
-    result.database_retry = 10002000;
-    assert(next(Work::Finish).mounted);
-    batch(10001999, true);
-    next(Work::Flush);
-    assert(!next(Work::Finish).sample);  // deferred, retry immediately
-    batch(10002000, true);
-    next(Work::Flush);
-    next(Work::Database, 2);
-    result.database_ready = true;
-    assert(next(Work::Finish).sample);
-    batch(11001999, true);
-    assert(next(Work::Finish).sleep);
-    batch(11002000, true);
-    next(Work::Flush);
-    assert(next(Work::Finish, 2).sample);
+    Disk disk = {};
+    StorageDriver driver = {perform, &disk};
+    coffee_storage_task(&driver);
+    assert(!driver.context && disk.turn == 9 && disk.attempts == 3);
+    assert(disk.reads == 4 && disk.fits == 1 && disk.queries == 2);
+    // A second entry cannot claim the original workspace.
+    coffee_storage_task(&driver);
+    assert(disk.turn == 9);
 }
 
 static unsigned cycle, step;

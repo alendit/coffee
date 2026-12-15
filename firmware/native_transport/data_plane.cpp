@@ -539,9 +539,6 @@ uint64_t now_us() {
 
 #include "data_plane_ota_processing.inc.hpp"
 
-constexpr uint8_t kStorageWorkHadRecord = 1U;
-constexpr uint8_t kStorageWorkDidOperation = 2U;
-
 // Keep capture-record scratch out of the storage loop frame that dispatches OTA.
 #include "data_plane_storage_worker.inc.hpp"
 
@@ -763,13 +760,17 @@ extern "C" bool coffee_data_plane_start(void) {
     coffee_startup_diagnostics_checkpoint(
         "storage_task_create_enter", "main", "enter", nullptr);
     auto before = internal_heap_sample();
-    if (xTaskCreate(storage_task, "coffee_storage", kStorageTaskStackBytes, startup.shots,
+    static StorageDriver storage_driver = {storage_dispatch, nullptr};
+    storage_driver.context = startup.shots;
+    if (xTaskCreate(coffee_storage_task, "coffee_storage", kStorageTaskStackBytes, &storage_driver,
                     tskIDLE_PRIORITY + 1, &s_storage_task) != pdPASS) {
+        storage_driver.context = nullptr;
         delete_resource_history_queues();
         s_shot_event_queue = s_shot_job_queue = nullptr;
         s_log_queue = s_ota_queue = nullptr;
         return task_failed("storage task", before);
     }
+    startup.shots = nullptr;
     startup.storage_running = true;
     // BLE may already be sending. Publish only once rollback cannot free the queue.
     __atomic_store_n(&s_telemetry_queue, startup.captures.handle, __ATOMIC_RELEASE);

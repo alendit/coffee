@@ -1823,8 +1823,6 @@ int main() {
             extract(source, "constexpr uint64_t kCleaningChordWindowUs =", "\n"),
             extract(source, "void set_job(", "uint32_t new_job("),
             extract(source, "constexpr size_t kShotJobJsonBytes =", "\n"),
-            extract(source, "constexpr uint8_t kStorageWorkHadRecord =", "\n"),
-            extract(source, "constexpr uint8_t kStorageWorkDidOperation =", "\n"),
             extract(source, "uint32_t latch_shot_loss(",
                     "bool recorder_emit_event("),
             extract(source, "bool recorder_emit_event(",
@@ -1893,10 +1891,11 @@ int main() {
                     '\nextern "C" bool coffee_data_plane_pump_interface_select('),
             extract(source, "__attribute__((noinline))\nvoid process_shot_request(",
                     "\nvoid complete_log_request("),
-            extract(source, "uint8_t storage_task_shot_event_batch(",
+            extract(source, "bool storage_shot_event(",
                     "__attribute__((noinline))\nbool storage_task_log_batch("),
         ))
         harness = r'''
+#include "data_plane_workers.hpp"
 #include "data_plane.h"
 #include "brew_observations.hpp"
 #include "data_job_slot.h"
@@ -2276,6 +2275,13 @@ static void set_temperature_learning_error(const char *) {}
 ''' + production_helpers + r'''
 #undef coffee_shot_store_apply_loss
 
+static bool drain_shots(ShotStorage &owner, bool mounted) {
+    return coffee_storage_test_drain([](void *ctx, StorageTurn *turn) {
+        storage_shot_service(*static_cast<ShotStorage *>(ctx), *turn);
+        return true;
+    }, &owner, mounted, owner.db.ready);
+}
+
 static bool shot_query_owner_notification_case() {
     s_shot_event_queue = nullptr;
     storage.fit_pending = false;
@@ -2300,7 +2306,7 @@ static bool shot_query_owner_notification_case() {
     request.job_id = 201;
     request.limit = 8;
     s_shot_job_queue = &request;
-    assert(!storage_task_shot_batch(storage, false) && s_shot_job_queue);
+    assert(!drain_shots(storage, false) && s_shot_job_queue);
     // A read used to start after four writes even with a backlog.
     FakeQueue incoming = {};
     incoming.capacity = 8;
@@ -2313,9 +2319,9 @@ static bool shot_query_owner_notification_case() {
         assert(xQueueSend(&incoming, &cancel, 0));
     }
     s_shot_event_queue = &incoming;
-    assert(storage_task_shot_batch(storage, true) & kStorageWorkDidOperation);
+    assert(drain_shots(storage, true));
     assert(incoming.count == 1 && s_shot_job_queue && !s_query_ui_wake_calls);
-    assert(storage_task_shot_batch(storage, true) & kStorageWorkDidOperation);
+    assert(drain_shots(storage, true));
     assert(!incoming.count);
     s_shot_event_queue = nullptr;
     assert(!s_shot_job_queue);
