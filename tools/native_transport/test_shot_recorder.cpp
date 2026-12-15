@@ -604,7 +604,7 @@ static bool test_scale_overflow_range_marks_both_shots() {
         sample.scale_sequence = 100 + i;
         recorder.scale_event(sample);
     }
-    CHECK(recorder.pending_scale_dropped() == 4);
+    CHECK(recorder.backlog().scale_dropped == 4);
     recorder.qualified_cycle(1600, 90.0f, 0.0f, false);
     recorder.qualified_cycle(1810, 90.0f, 0.0f, true);
     recorder.qualified_cycle(1920, 90.0f, 0.0f, true);

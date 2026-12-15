@@ -633,11 +633,6 @@ int xQueueSend(QueueHandle_t queue, coffee_shot_event_t *event, int) {
 }
 uint32_t uxQueueMessagesWaiting(QueueHandle_t) { return queued_events; }
 uint32_t uxQueueSpacesAvailable(QueueHandle_t) { return 16U - queued_events; }
-int64_t coffee_shot_start_utc_for_capture(int64_t wall_utc_us,
-    uint64_t monotonic_at_wall_us, uint64_t event_at_us) {
-    return wall_utc_us - static_cast<int64_t>(monotonic_at_wall_us) +
-        static_cast<int64_t>(event_at_us);
-}
 static void fill_boundary(char *destination, size_t capacity, char value) {
     assert(capacity > 0);
     memset(destination, value, capacity - 1);

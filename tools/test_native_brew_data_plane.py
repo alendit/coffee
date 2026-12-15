@@ -26,8 +26,8 @@ class NativeBrewDataPlaneTests(unittest.TestCase):
         source = read_native_source("data_plane.cpp")
         function = _extract_function(
             source, 'extern "C" bool coffee_data_plane_brew_lifecycle(')
-        consumer = _extract_function(
-            source, "void process_brew_lifecycle_input(", last=True)
+        consumer = _extract_function(source, "static void apply_brew_terminal(") + "\n" + \
+            _extract_function(source, "void process_brew_lifecycle_input(", last=True)
         publish_timer = _extract_function(
             source, "void telemetry_publish_shot_timer(")
         machine_stop = _extract_function(

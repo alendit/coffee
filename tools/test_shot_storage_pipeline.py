@@ -1014,10 +1014,10 @@ int main() {
     pressure_loss.loss_last_us = 1003000000;
     pressure_loss.count = 2;
     stale.shot_recorder.pressure_event(pressure_loss);
-    assert(stale.shot_recorder.pending_pressure_depth() == 1);
+    assert(stale.shot_recorder.backlog().pressure_depth == 1);
     publish_telemetry(&stale, 1007000001);
     assert(!stale.shot_recorder.active() && stale.stale_gap_active);
-    assert(stale.shot_recorder.pending_pressure_depth() == 0);
+    assert(stale.shot_recorder.backlog().pressure_depth == 0);
     assert(stale_events.count == 4);
     assert(stale_events.items[2].type == COFFEE_SHOT_EVENT_PRESSURE);
     assert(stale_events.items[2].pressure.count == 2);
@@ -1057,8 +1057,7 @@ int main() {
                          'extern "C" void coffee_data_plane_set_identity(')
         submit += extract(source, 'extern "C" bool coffee_data_plane_scale_event(',
                           'extern "C" bool coffee_data_plane_pressure_status(')
-        dispatch = extract(source, "void process_telemetry_input(",
-                           "void process_brew_lifecycle_input(")
+        dispatch = extract_function(source, "void process_telemetry_input(")
         loss = extract(source, "template<class Event>\nbool telemetry_take_loss(",
                        "void telemetry_advance_scale_watermark_if_drained(")
         watermark = extract(source,
@@ -1438,8 +1437,8 @@ int main() {
         g_now_us = idle_sample.received_us;
         telemetry_advance_scale_watermark_if_drained(&idle);
     }
-    assert(idle.shot_recorder.pending_scale_depth() == 0 &&
-           idle.shot_recorder.pending_scale_dropped() == 0 &&
+    assert(idle.shot_recorder.backlog().scale_depth == 0 &&
+           idle.shot_recorder.backlog().scale_dropped == 0 &&
            s_scale_input.dropped_locked() == 0);
     idle_event.reason = COFFEE_SHOT_SCALE_REASON_DISCONNECT;
     idle_event.received_us = 7500;
@@ -1495,7 +1494,7 @@ int main() {
            emitted[2].type == COFFEE_SHOT_EVENT_SCALE &&
            emitted[2].scale.address[0] == device_b[0] &&
            emitted[2].scale.received_us == 8200 &&
-           idle.shot_recorder.pending_scale_dropped() == 0);
+           idle.shot_recorder.backlog().scale_dropped == 0);
 
     // Cleaning can start while the previous shot still accepts scale data.
     // Report losses for that tail, then discard losses once it has closed.
@@ -1514,7 +1513,7 @@ int main() {
     after_idle.received_us = 11000100;
     assert(!coffee_data_plane_scale_event(&after_idle));
     telemetry_apply_scale_drops(&idle);
-    assert(idle.shot_recorder.pending_scale_depth() == 0);
+    assert(idle.shot_recorder.backlog().scale_depth == 0);
 
     emitted_count = 0;
     s_scale_input = {};
@@ -2053,7 +2052,6 @@ static void test_port_exit_critical(void) {
             100U, s_test_override_shot_id, 0U);
     }
 }
-uint32_t s_brew_pump_command_generation = 1U;
 struct BrewPumpDecisionScratch;
 PumpAutoStopHandoff s_pump_auto_stop_handoff = {};
 uint64_t s_machine_powered_at_us = 0;
@@ -2202,51 +2200,7 @@ static int test_apply_loss(coffee_shot_store_t *, const coffee_shot_loss_t *);
 static inline void machine_event_push_frame(const uint8_t *, uint8_t, uint64_t,
                                              const coffee_capture_record_t *) {}
 
-struct TelemetryState {
-    const coffee_capture_record_t *capture_record;
-    CoffeeShotRecorder shot_recorder{};
-    coffee_brew_input_t brew_input;
-    coffee_cleaning_state_t cleaning;
-    uint8_t gicar_buffer[36];
-    uint64_t gicar_times[36];
-    size_t gicar_length;
-    GicarEgressParser gicar_egress;
-    uint32_t gicar_bytes;
-    uint32_t lcc_bytes;
-    size_t lcc_length;
-    uint64_t last_frame_us;
-    uint64_t powered_at_us;
-    uint64_t shot_started_us;
-    uint32_t last_shot_ms;
-    uint64_t native_shot_start_us;
-    char native_shot_id[COFFEE_SHOT_ID_BYTES];
-    uint64_t native_shot_stop_us;
-    uint64_t steam_rearm_after_us;
-    uint32_t stop_input_run_generation;
-    uint32_t stop_input_lifecycle_epoch;
-    coffee_bookoo_timer_phase_observer_t bookoo_timer_phase;
-    int brew_active = -1;
-    int brew_input_active = -1;
-    uint64_t shot_recorder_last_us;
-    float shot_display_temperature_c = NAN;
-    float shot_display_offset_c = NAN;
-    bool gicar_egress_gap_active;
-    float sensor_c;
-    bool powered;
-    bool steam_mode;
-    bool steam_mode_known;
-    uint64_t steam_mode_on_us;
-    bool steam_button_armed;
-    bool native_shot_timer_owned;
-    bool suppress_egress_brew_edges;
-    bool lcc_pump_edge_armed;
-    uint8_t steam_mode_source;
-    bool stale_gap_active;
-    bool stop_input_run_active;
-    uint32_t stop_input_capture_sequence_cutoff;
-    uint64_t stop_input_admission_us;
-    uint32_t sequence;
-};
+#include "data_plane_telemetry_state.inc.hpp"
 static uint32_t terminal_debug_observations;
 static void flow_debug_capture_finish(BrewPumpDecisionScratch *, const char *,
     uint32_t, uint32_t, uint64_t, uint64_t,

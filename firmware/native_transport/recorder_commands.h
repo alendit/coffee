@@ -1,4 +1,5 @@
 #pragma once
+#include <stdint.h>
 
 #define COFFEE_RECORD_STORAGE_BYTES 23064U
 #define COFFEE_RECORD_REQUEST 1U
@@ -21,7 +22,6 @@
 #define COFFEE_RECORD_PREINFUSION 18U
 #define COFFEE_RECORD_CAPTURE 19U
 #define COFFEE_RECORD_LIVE 20U
-#define COFFEE_RECORD_STOP_SAMPLE 21U
 #define COFFEE_RECORD_DISCARD 22U
 #define COFFEE_RECORD_OWNS 23U
 #define COFFEE_RECORD_ACTIVE_NOW 24U
@@ -31,9 +31,12 @@
 #define COFFEE_RECORD_ONSET 28U
 #define COFFEE_RECORD_PARTIAL 29U
 #define COFFEE_RECORD_LAST 30U
-#define COFFEE_RECORD_SCALE_DROPPED 31U
-#define COFFEE_RECORD_SCALE_HIGH 32U
-#define COFFEE_RECORD_SCALE_DEPTH 33U
-#define COFFEE_RECORD_PRESSURE_DROPPED 34U
-#define COFFEE_RECORD_PRESSURE_HIGH 35U
-#define COFFEE_RECORD_PRESSURE_DEPTH 36U
+
+typedef struct {
+    uint32_t scale_depth;
+    uint32_t scale_high_water;
+    uint32_t scale_dropped;
+    uint32_t pressure_depth;
+    uint32_t pressure_high_water;
+    uint32_t pressure_dropped;
+} coffee_shot_backlog_t;

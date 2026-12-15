@@ -1,4 +1,59 @@
-
+// Queued and deferred stops converge here. A stop cannot dispatch a new
+// request or try to drain the deferred slot a second time.
+static void apply_brew_terminal(TelemetryState *state,
+                                const TelemetryBrewLifecycleInput &lifecycle) {
+    if (!lifecycle.at_us ||
+        (lifecycle.kind != COFFEE_BREW_LIFECYCLE_STOP &&
+         lifecycle.kind != COFFEE_BREW_LIFECYCLE_WEIGHT_STOP)) return;
+    const bool matched = lifecycle.provisional_shot_id[0] != '\0' &&
+        strcmp(state->native_shot_id, lifecycle.provisional_shot_id) == 0;
+    const bool native_timer_owned = state->native_shot_timer_owned;
+    const uint64_t native_start_us = state->native_shot_start_us;
+    const uint8_t status =
+        lifecycle.terminal_status == COFFEE_SHOT_COMPLETE ||
+        lifecycle.terminal_status == COFFEE_SHOT_INTERRUPTED ?
+            lifecycle.terminal_status : COFFEE_SHOT_INTERRUPTED;
+    if (lifecycle.kind == COFFEE_BREW_LIFECYCLE_WEIGHT_STOP) {
+        char shot_id[COFFEE_SHOT_ID_BYTES] = {};
+        portENTER_CRITICAL(&s_lock);
+        const bool active = s_progress.decision.profile_active;
+        auto trace = s_progress.trace(COFFEE_PROFILE_TRACE_PREDICTIVE_YIELD);
+        memcpy(shot_id, s_pump_strength.shot_id, sizeof(shot_id));
+        portEXIT_CRITICAL(&s_lock);
+        if (active) {
+            trace.action = COFFEE_PROFILE_FINISH;
+            state->shot_recorder.profile_transition(shot_id, lifecycle.at_us, trace);
+        }
+    }
+    if (matched && (!native_timer_owned || lifecycle.at_us >= native_start_us)) {
+        state->shot_recorder.native_stop(lifecycle.at_us, status,
+            lifecycle.thermal_close_reason, lifecycle.stop_reason);
+        state->native_shot_id[0] = '\0';
+    }
+    if (matched && native_timer_owned && lifecycle.at_us >= native_start_us) {
+        state->last_shot_ms = static_cast<uint32_t>(
+            (lifecycle.at_us - native_start_us) / 1000ULL);
+        state->shot_started_us = 0;
+        state->native_shot_stop_us = lifecycle.at_us;
+        state->native_shot_timer_owned = false;
+        state->brew_active = 0;
+        state->brew_input.timer_state = COFFEE_MACHINE_TIMER_LAST_SHOT;
+        state->brew_input.timer_known = 1;
+    }
+    portENTER_CRITICAL(&s_lock);
+    if (s_recipes.request.requested_us <= lifecycle.at_us &&
+        strcmp(s_recipes.request.shot_id, lifecycle.provisional_shot_id) == 0) {
+        s_recipes.request.valid = 0;
+        s_recipes.recording_pending = false;
+    }
+    if (s_pending_brew_terminal_state == kPendingBrewTerminalQueued &&
+        s_pending_brew_terminal.same_terminal(lifecycle)) {
+        memset(&s_pending_brew_terminal, 0,
+               sizeof(s_pending_brew_terminal));
+        s_pending_brew_terminal_state = kPendingBrewTerminalEmpty;
+    }
+    portEXIT_CRITICAL(&s_lock);
+}
 
 void process_brew_lifecycle_input(
     TelemetryState *state, const TelemetryBrewLifecycleInput &lifecycle) {
@@ -62,52 +117,7 @@ void process_brew_lifecycle_input(
             lifecycle.at_us, lifecycle.pump_on);
     } else if (lifecycle.kind == COFFEE_BREW_LIFECYCLE_STOP ||
                lifecycle.kind == COFFEE_BREW_LIFECYCLE_WEIGHT_STOP) {
-        const bool native_timer_owned = state->native_shot_timer_owned;
-        const uint64_t native_start_us = state->native_shot_start_us;
-        const uint8_t status =
-            lifecycle.terminal_status == COFFEE_SHOT_COMPLETE ||
-            lifecycle.terminal_status == COFFEE_SHOT_INTERRUPTED ?
-                lifecycle.terminal_status : COFFEE_SHOT_INTERRUPTED;
-        if (lifecycle.kind == COFFEE_BREW_LIFECYCLE_WEIGHT_STOP) {
-            char shot_id[COFFEE_SHOT_ID_BYTES] = {};
-            portENTER_CRITICAL(&s_lock);
-            const bool active = s_progress.decision.profile_active;
-            auto trace = s_progress.trace(COFFEE_PROFILE_TRACE_PREDICTIVE_YIELD);
-            memcpy(shot_id, s_pump_strength.shot_id, sizeof(shot_id));
-            portEXIT_CRITICAL(&s_lock);
-            if (active) {
-                trace.action = COFFEE_PROFILE_FINISH;
-                state->shot_recorder.profile_transition(shot_id, lifecycle.at_us, trace);
-            }
-        }
-        if (matched && (!native_timer_owned || lifecycle.at_us >= native_start_us)) {
-            state->shot_recorder.native_stop(lifecycle.at_us, status,
-                lifecycle.thermal_close_reason, lifecycle.stop_reason);
-            state->native_shot_id[0] = '\0';
-        }
-        if (matched && native_timer_owned && lifecycle.at_us >= native_start_us) {
-            state->last_shot_ms = static_cast<uint32_t>(
-                (lifecycle.at_us - native_start_us) / 1000ULL);
-            state->shot_started_us = 0;
-            state->native_shot_stop_us = lifecycle.at_us;
-            state->native_shot_timer_owned = false;
-            state->brew_active = 0;
-            state->brew_input.timer_state = COFFEE_MACHINE_TIMER_LAST_SHOT;
-            state->brew_input.timer_known = 1;
-        }
-        portENTER_CRITICAL(&s_lock);
-        if (s_recipes.request.requested_us <= lifecycle.at_us &&
-            strcmp(s_recipes.request.shot_id, lifecycle.provisional_shot_id) == 0) {
-            s_recipes.request.valid = 0;
-            s_recipes.recording_pending = false;
-        }
-        if (s_pending_brew_terminal_state == kPendingBrewTerminalQueued &&
-            s_pending_brew_terminal.same_terminal(lifecycle)) {
-            memset(&s_pending_brew_terminal, 0,
-                   sizeof(s_pending_brew_terminal));
-            s_pending_brew_terminal_state = kPendingBrewTerminalEmpty;
-        }
-        portEXIT_CRITICAL(&s_lock);
+        apply_brew_terminal(state, lifecycle);
     } else if (lifecycle.kind == COFFEE_BREW_LIFECYCLE_CANCEL) {
         if (matched && !state->native_shot_timer_owned) {
             state->shot_recorder.native_cancel(lifecycle.at_us);
@@ -140,7 +150,7 @@ bool telemetry_finish_pending_brew_terminal(TelemetryState *state) {
     // The single pending terminal is handled by this existing telemetry
     // owner as soon as START has reached the recorder. Do not wait for a busy
     // sensor/capture queue to become empty.
-    process_brew_lifecycle_input(state, terminal);
+    apply_brew_terminal(state, terminal);
 
     portENTER_CRITICAL(&s_lock);
     if (s_pending_brew_terminal_state == kPendingBrewTerminalDeferred &&

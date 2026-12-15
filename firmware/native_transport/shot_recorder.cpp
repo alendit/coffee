@@ -17,8 +17,9 @@ struct Message {
     coffee_shot_live_summary_t *live;
     coffee_shot_stop_scale_sample_t *stop;
     char *discarded;
+    coffee_shot_backlog_t *backlog;
 };
-static_assert(sizeof(Message) == (sizeof(void*) == 4 ? 80 : 120), "recorder message");
+static_assert(sizeof(Message) == (sizeof(void*) == 4 ? 80 : 128), "recorder message");
 extern "C" uint64_t coffee_recorder_step(void *, Message *);
 }
 
@@ -198,18 +199,19 @@ bool CoffeeShotRecorder::discard_current(uint64_t at, uint64_t expected, char *d
     return true;
 }
 
-void CoffeeShotRecorder::live_summary(coffee_shot_live_summary_t *live) const {
+void CoffeeShotRecorder::live_summary(coffee_shot_live_summary_t *live,
+                                      coffee_shot_stop_scale_sample_t *stop,
+                                      coffee_shot_backlog_t *backlog) const {
     Message m = {};
     m.action = COFFEE_RECORD_LIVE;
     m.live = live;
+    m.stop = stop;
+    m.backlog = backlog;
     (void)coffee_recorder_step(owner_, &m);
 }
 
 void CoffeeShotRecorder::stop_input_scale_sample(coffee_shot_stop_scale_sample_t *stop) const {
-    Message m = {};
-    m.action = COFFEE_RECORD_STOP_SAMPLE;
-    m.stop = stop;
-    (void)coffee_recorder_step(owner_, &m);
+    live_summary(nullptr, stop);
 }
 
 bool CoffeeShotRecorder::thermal_cup_onset(uint64_t *at) const {
@@ -260,41 +262,5 @@ uint8_t CoffeeShotRecorder::partial_cycles() const {
 uint64_t CoffeeShotRecorder::last_closed_interval_us() const {
     Message m = {};
     m.action = COFFEE_RECORD_LAST;
-    return coffee_recorder_step(owner_, &m);
-}
-
-uint32_t CoffeeShotRecorder::pending_scale_depth() const {
-    Message m = {};
-    m.action = COFFEE_RECORD_SCALE_DEPTH;
-    return coffee_recorder_step(owner_, &m);
-}
-
-uint32_t CoffeeShotRecorder::pending_scale_high_water() const {
-    Message m = {};
-    m.action = COFFEE_RECORD_SCALE_HIGH;
-    return coffee_recorder_step(owner_, &m);
-}
-
-uint32_t CoffeeShotRecorder::pending_scale_dropped() const {
-    Message m = {};
-    m.action = COFFEE_RECORD_SCALE_DROPPED;
-    return coffee_recorder_step(owner_, &m);
-}
-
-uint32_t CoffeeShotRecorder::pending_pressure_depth() const {
-    Message m = {};
-    m.action = COFFEE_RECORD_PRESSURE_DEPTH;
-    return coffee_recorder_step(owner_, &m);
-}
-
-uint32_t CoffeeShotRecorder::pending_pressure_high_water() const {
-    Message m = {};
-    m.action = COFFEE_RECORD_PRESSURE_HIGH;
-    return coffee_recorder_step(owner_, &m);
-}
-
-uint32_t CoffeeShotRecorder::pending_pressure_dropped() const {
-    Message m = {};
-    m.action = COFFEE_RECORD_PRESSURE_DROPPED;
     return coffee_recorder_step(owner_, &m);
 }

@@ -109,6 +109,7 @@ struct Message<'a> {
     live: Option<&'a mut MaybeUninit<Live>>,
     stop: Option<&'a mut MaybeUninit<StopSample>>,
     discarded: Option<&'a mut MaybeUninit<[u8; 33]>>,
+    backlog: Option<&'a mut MaybeUninit<Backlog>>,
 }
 
 impl Message<'_> {
@@ -132,10 +133,7 @@ impl Message<'_> {
 const _: () = {
     assert!(align_of::<Recorder>() <= 8);
     assert!(size_of::<Recorder>() <= STORAGE_BYTES);
-    assert!(
-        size_of::<Message>()
-            == 32 + 11 * size_of::<usize>() + if size_of::<usize>() == 4 { 4 } else { 0 }
-    );
+    assert!(size_of::<Message>() == 32 + 12 * size_of::<usize>());
 };
 
 #[unsafe(no_mangle)]
@@ -189,8 +187,16 @@ extern "C" fn coffee_recorder_step(owner: &mut Recorder, m: &mut Message) -> u64
             if let Some(value) = &mut m.live {
                 owner.live_summary(value.write(Live::EMPTY));
             }
-        }
-        STOP_SAMPLE => {
+            if let Some(value) = &mut m.backlog {
+                value.write(Backlog {
+                    scale_depth: owner.pending_scale.count.into(),
+                    scale_dropped: owner.pending_scale_dropped,
+                    scale_high_water: owner.pending_scale_high_water,
+                    pressure_depth: owner.pending_pressure.count.into(),
+                    pressure_dropped: owner.pending_pressure_dropped,
+                    pressure_high_water: owner.pending_pressure_high_water,
+                });
+            }
             if let Some(value) = &mut m.stop {
                 owner
                     .cup
@@ -217,12 +223,6 @@ extern "C" fn coffee_recorder_step(owner: &mut Recorder, m: &mut Message) -> u64
         ONSET => return owner.thermal_cup_onset(),
         PARTIAL => return owner.cycle_count.into(),
         LAST => return owner.last_closed_end_us,
-        SCALE_DROPPED => return owner.pending_scale_dropped.into(),
-        SCALE_HIGH => return owner.pending_scale_high_water.into(),
-        SCALE_DEPTH => return owner.pending_scale.count.into(),
-        PRESSURE_DROPPED => return owner.pending_pressure_dropped.into(),
-        PRESSURE_HIGH => return owner.pending_pressure_high_water.into(),
-        PRESSURE_DEPTH => return owner.pending_pressure.count.into(),
         _ => {}
     }
     0

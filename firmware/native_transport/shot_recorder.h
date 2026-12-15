@@ -64,7 +64,9 @@ public:
     void preinfusion_update(const coffee_shot_preinfusion_t &value);
     void capture_output(const coffee_capture_record_t &value);
     bool discard_current(uint64_t at, uint64_t expected, char *dest, size_t capacity);
-    void live_summary(coffee_shot_live_summary_t *live) const;
+    void live_summary(coffee_shot_live_summary_t *live,
+                      coffee_shot_stop_scale_sample_t *sample = nullptr,
+                      coffee_shot_backlog_t *backlog = nullptr) const;
     void stop_input_scale_sample(coffee_shot_stop_scale_sample_t *stop) const;
     bool thermal_cup_onset(uint64_t *at) const;
     bool owns_native_lifecycle(const char *id) const;
@@ -74,12 +76,12 @@ public:
     bool thermal_recovery_active() const;
     uint8_t partial_cycles() const;
     uint64_t last_closed_interval_us() const;
-    uint32_t pending_scale_depth() const;
-    uint32_t pending_scale_high_water() const;
-    uint32_t pending_scale_dropped() const;
-    uint32_t pending_pressure_depth() const;
-    uint32_t pending_pressure_high_water() const;
-    uint32_t pending_pressure_dropped() const;
+#ifndef ESP_PLATFORM
+    coffee_shot_backlog_t backlog() const {
+        coffee_shot_backlog_t result = {};
+        live_summary(nullptr, nullptr, &result);
+        return result;
+    }
+#endif
 };
-
 #endif

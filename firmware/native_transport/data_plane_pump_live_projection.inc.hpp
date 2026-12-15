@@ -1,24 +1,20 @@
-
-
-// Keep these live-output snapshots out of telemetry_task's frame. Shot
-// admission runs earlier in that task through publish_telemetry, so inlining
-// this sequential follow-up would enlarge the connected-scale start path.
+// Keep the detached telemetry publication separate from admission.
 __attribute__((noinline))
 void publish_shot_live_status(TelemetryState *state) {
     if (state == nullptr) return;
-    coffee_shot_live_summary_t shot_live = {};
-    state->shot_recorder.live_summary(&shot_live);
+    auto &shot_live = state->live;
+    coffee_shot_stop_scale_sample_t scale_sample = {};
+    coffee_shot_backlog_t backlog = {};
+    state->shot_recorder.live_summary(&shot_live, &scale_sample, &backlog);
     if (state->cleaning.active &&
         state->cleaning.preserve_previous_tail &&
         shot_live.phase != COFFEE_SHOT_LIVE_TAIL)
         state->cleaning.preserve_previous_tail = 0;
 
-    coffee_shot_stop_scale_sample_t scale_sample = {};
-    state->shot_recorder.stop_input_scale_sample(&scale_sample);
     const uint64_t captured_us = now_us();
     const bool machine_stop_observed =
         telemetry_machine_stop_observed(state, &shot_live);
-    coffee_pressure_status_t pressure = {};
+    auto &pressure = state->flow_pressure_candidate;
     coffee_shot_preinfusion_t recorded = {};
     char pump_shot_id[COFFEE_SHOT_ID_BYTES] = {};
     bool pump_shot_active = false;
@@ -88,7 +84,8 @@ void publish_shot_live_status(TelemetryState *state) {
         state->shot_recorder.live_summary(&shot_live);
     }
 
-    coffee_stop_input_snapshot_t prepared = {};
+    auto &prepared = state->stop;
+    prepared = {};
     const bool prepared_ok = state->stop_input_run_active &&
         coffee_stop_input_build_snapshot(
             &prepared, state->stop_input_run_generation,
@@ -104,19 +101,6 @@ void publish_shot_live_status(TelemetryState *state) {
             prepared.shot_reported_flow_cg_s = scale_sample.reported_flow_cg_s;
     }
 
-    const uint32_t scale_pending_depth =
-        state->shot_recorder.pending_scale_depth();
-    const uint32_t scale_pending_high_water =
-        state->shot_recorder.pending_scale_high_water();
-    const uint32_t scale_pending_dropped =
-        state->shot_recorder.pending_scale_dropped();
-    const uint32_t pressure_pending_depth =
-        state->shot_recorder.pending_pressure_depth();
-    const uint32_t pressure_pending_high_water =
-        state->shot_recorder.pending_pressure_high_water();
-    const uint32_t pressure_pending_dropped =
-        state->shot_recorder.pending_pressure_dropped();
-
     portENTER_CRITICAL(&s_lock);
     BrewObservationPublicationChanges changes =
         s_brew_observations.publish_live_state_locked(s_status,
@@ -124,13 +108,13 @@ void publish_shot_live_status(TelemetryState *state) {
             shot_live, captured_us, pressure, scale_sample,
             machine_stop_observed, auto_stop, auto_stop_complete);
     s_status.scale_pending_capacity = COFFEE_SHOT_PENDING_SCALE_EVENTS;
-    s_status.scale_pending_depth = scale_pending_depth;
-    s_status.scale_pending_high_water = scale_pending_high_water;
-    s_status.scale_pending_dropped = scale_pending_dropped;
+    s_status.scale_pending_depth = backlog.scale_depth;
+    s_status.scale_pending_high_water = backlog.scale_high_water;
+    s_status.scale_pending_dropped = backlog.scale_dropped;
     s_status.pressure_pending_capacity = COFFEE_SHOT_PENDING_PRESSURE_EVENTS;
-    s_status.pressure_pending_depth = pressure_pending_depth;
-    s_status.pressure_pending_high_water = pressure_pending_high_water;
-    s_status.pressure_pending_dropped = pressure_pending_dropped;
+    s_status.pressure_pending_depth = backlog.pressure_depth;
+    s_status.pressure_pending_high_water = backlog.pressure_high_water;
+    s_status.pressure_pending_dropped = backlog.pressure_dropped;
     if (prepared_ok) {
         s_brew_observations.publish_stop_input_locked(&prepared,
             state->stop_input_run_generation,
