@@ -11,7 +11,6 @@ if __package__:
     from .check_storage_startup_stack import (
         _compiled_frame,
         _direct_edges,
-        _local_branch_targets,
         _parse_direct_edges,
         _parse_frames,
         _parse_symbols,
@@ -25,7 +24,6 @@ else:
     from check_storage_startup_stack import (
         _compiled_frame,
         _direct_edges,
-        _local_branch_targets,
         _parse_direct_edges,
         _parse_frames,
         _parse_symbols,
@@ -549,29 +547,9 @@ def _disassemble_blocks(objdump, elf, symbol):
     of a dead instruction after a return or jump. This happens in the
     shot factory and the BLE timer queue handoff on different builds.
     """
-    start, size, name = symbol
-    end = start + size
     code = _disassemble(objdump, elf, symbol)
-    cases = _switch_entries(objdump, elf, symbol, code)
-    if cases:
-        return _case_blocks(objdump, elf, symbol, code, cases)
-    instruction = re.compile(r"^\s*([0-9a-fA-F]+):\s+([0-9a-fA-F]+)\s+")
-    for _ in range(512):
-        lines = [(int(m[1], 16), len(m[2]) // 2, line)
-                 for line in code.splitlines() if (m := instruction.match(line))]
-        missing = _local_branch_targets(code, start, end) - {pc for pc, _, _ in lines}
-        if not missing:
-            return code
-        # A spurious instruction decoded in alignment padding can
-        # itself invent a backwards edge. Prioritize a destination
-        # immediately following padding after a jump or return.
-        after_jump = {pc + length + 1 for pc, length, line in lines
-                      if re.search(r"\s(?:j|j\.l|retw|retw\.n)\s", line + " ")}
-        target = min(missing & after_jump or missing)
-        prefix = [line for pc, length, line in lines if pc + length <= target]
-        code = "\n".join(prefix) + "\n" + _disassemble(
-            objdump, elf, (target, end - target, name))
-    raise RuntimeError(f"could not resolve branch boundaries in {name} at {target:#x}")
+    return _case_blocks(objdump, elf, symbol, code,
+                        _switch_entries(objdump, elf, symbol, code))
 
 
 def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission, evidence_path=None):
