@@ -175,19 +175,22 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
         print(f"{label}: {depth} B of {available} B")
 
     # Verify the actual CALL8 entry, byte count and priority. The FreeRTOS
-    # tasks are created by these two functions, before returning to the VM.
+    # owner tasks are created either at startup or by the UART supervisor.
     create = symbol("xTaskCreatePinnedToCore")[0]
     application = _created_tasks(assembly("coffee_data_plane_start"), create)
     brew = _created_tasks(assembly("coffee_brew_runtime_start"), create)
+    create_caps = symbol("xTaskCreatePinnedToCoreWithCaps")[0]
+    workers = _created_tasks(assembly("idf_create_worker"), create_caps)
+    special = {"coffee_brew_task": brew, "coffee_uart_worker_task": workers}
     linked_tasks = {}
     for task, (size, priority) in check_platform_stack.APPLICATION_TASKS.items():
         address = symbol(task)[0]
-        table = brew if task == "coffee_brew_task" else application
+        table = special.get(task, application)
         actual = table.get(address)
         if not actual or (actual[0], actual[2]) != (size, priority):
             raise ValueError(f"unverified {task} creation: {actual}")
         linked_tasks[task] = {"address": hex(address), "bytes": size, "priority": priority}
-    if len(application) != len(linked_tasks) - 1 or len(brew) != 1:
+    if len(application) + sum(map(len, special.values())) != len(linked_tasks):
         raise ValueError("unexpected worker task creation")
     platform.tasks = linked_tasks
 
@@ -210,44 +213,10 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     check("Cold boot UART release before driver", release + frame("idf_release_reservation"),
           boot_budget)
 
-    forward = "coffee_forward_serialized_chunk"
-    control = "forward_control_frame"
-    target = "forward_target_chunk"
-    selected = "process_selected_worker_member"
-    service = ("service_control_direction", "service_control_direction$part$0")
-    event = "forward_control_service_event"
-    read = "forward_read_chunk"
-    # A queue wakeup may flush a pending partial frame. Charge every
-    # intervening service frame, including the compiler-split function.
-    prefixes = [("native_worker", *service), ("native_worker", selected, *service),
-                ("native_worker", "worker_finish")]
-    service_tx = max(path(*prefix, *suffix) for prefix in prefixes
-                     for suffix in ((event, control, forward), (read, target, forward)))
-    tx = max(path("native_worker", control, forward),
-             path("native_worker", read, target, forward),
-             path("native_worker", selected, target, forward), service_tx)
-    authorize = "coffee_control_authorize_event"
-    steam = "coffee_control_steam_water_mode_update"
-    complete = ("complete_control_event", "coffee_control_complete_event")
-    check("UART control feed and injection", max(
-        path("native_worker", *suffix) for suffix in (
-            ("coffee_control_feed_byte",), (authorize,), (steam,),
-            ("steam_water_prepare_event", steam), complete,
-            ("coffee_control_take_injection",), ("coffee_control_finish_injection",))), worker)
-    check("UART control service and completion", max(
-        path(*prefix, *suffix) for prefix in prefixes for suffix in (
-            ("coffee_control_service_direction",), (event, authorize), (event, *complete))), worker)
+    task = "coffee_uart_worker_task"
+    platform.charge(task, symbol(task)[0], 0, worker, paths)
     check("UART control initialization",
           path("native_supervisor", "coffee_control_core_init"), supervisor)
-    check("UART forwarding before callbacks", tx, worker)
-    # Even though some callbacks run one frame higher, charge each
-    # complete native subtree at the deepest compiled forwarding prefix.
-    for callback in check_platform_stack.TX:
-        address = symbol(callback)[0]
-        if not all(f"({address:x} <{callback}>)" in assembly(fn) for fn in (control, target)):
-            raise RuntimeError(f"missing UART callback {callback}")
-        platform.charge(callback, address, tx, worker, paths)
-
     lifecycle = max(path("native_supervisor", "coffee_lifecycle_start_with_snapshot"),
                     path("native_supervisor", "supervisor_cleanup", "coffee_lifecycle_stop"))
     check("UART lifecycle before callbacks", lifecycle, supervisor)

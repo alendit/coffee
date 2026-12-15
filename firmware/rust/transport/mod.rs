@@ -3,6 +3,7 @@ use core::mem::MaybeUninit;
 
 pub(crate) mod capture;
 mod profile;
+mod worker;
 
 #[repr(C)]
 #[derive(Default)]

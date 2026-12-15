@@ -294,62 +294,11 @@ static int idf_reserve(void *context) {
         &coffee_uart.reservation) ? 0 : -1;
 }
 
-static void native_worker(void *arg);
-
-static int idf_create_worker(void *context, unsigned direction) {
-    (void)context;
-    if (direction >= COFFEE_TRANSPORT_PORTS ||
-        coffee_uart.events[direction] == NULL ||
-        coffee_uart.command_queues[direction] == NULL ||
-        coffee_uart.worker_queue_sets[direction] == NULL ||
-        !coffee_uart.event_queue_in_set[direction] ||
-        !coffee_uart.command_queue_in_set[direction]) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    coffee_uart.worker_args[direction].direction = (uint8_t)direction;
-    coffee_uart.worker_done[direction] = xSemaphoreCreateBinary();
-    if (coffee_uart.worker_done[direction] == NULL) {
-        return ESP_ERR_NO_MEM;
-    }
-    BaseType_t result = xTaskCreatePinnedToCoreWithCaps(
-        native_worker, "coffee_uart", COFFEE_WORKER_STACK_BYTES,
-        &coffee_uart.worker_args[direction], ESP_TASKD_EVENT_PRIO,
-        &coffee_uart.workers[direction], tskNO_AFFINITY,
-        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (result != pdPASS) {
-        vSemaphoreDelete(coffee_uart.worker_done[direction]);
-        coffee_uart.worker_done[direction] = NULL;
-        coffee_uart.workers[direction] = NULL;
-        return ESP_ERR_NO_MEM;
-    }
-    return 0;
-}
+#include "coffee_uart_lease.inc.h"
 
 static void idf_request_stop(void *context) {
     (void)context;
     request_workers_stop();
-}
-
-static int idf_join_worker(void *context, unsigned direction,
-                           uint32_t timeout_ms) {
-    (void)context;
-    if (direction >= COFFEE_TRANSPORT_PORTS) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    SemaphoreHandle_t done = coffee_uart.worker_done[direction];
-    if (done == NULL) {
-        return coffee_uart.workers[direction] == NULL ? 0 : ESP_ERR_INVALID_STATE;
-    }
-    if (xSemaphoreTake(done, pdMS_TO_TICKS(timeout_ms)) != pdTRUE) {
-        return ESP_ERR_TIMEOUT;
-    }
-    vTaskDeleteWithCaps(coffee_uart.workers[direction]);
-    state_lock();
-    coffee_uart.workers[direction] = NULL;
-    state_unlock();
-    vSemaphoreDelete(done);
-    coffee_uart.worker_done[direction] = NULL;
-    return 0;
 }
 
 static int idf_drain_tx(void *context, unsigned port, uint32_t timeout_ms) {

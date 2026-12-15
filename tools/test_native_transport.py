@@ -2395,6 +2395,15 @@ int main() {
                                        timeout=5)
             self.assertEqual(completed.returncode, 0, completed.stderr)
 
+    def test_worker_join_timeout_and_next_session(self):
+        with tempfile.TemporaryDirectory() as work:
+            exe = Path(work) / "leases"
+            subprocess.run(["c++", "-std=c++11", "-Wall", "-Wextra", "-Werror",
+                            "-I", str(CORE_DIR),
+                            str(ROOT / "tools/native_transport/test_uart_leases.cpp"),
+                            *rust_link_args(), "-o", str(exe)], check=True)
+            subprocess.run([str(exe)], check=True, timeout=5)
+
     def test_directional_worker_selects_commands_without_rx_and_keeps_fifo_full_duplex(self):
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
@@ -2404,14 +2413,9 @@ int main() {
         member_end = source.index("\nstatic bool service_control_direction(",
                                   member_start)
         member = source[member_start:member_end]
-        worker_start = source.index("static void native_worker(void *arg) {")
-        worker_end = source.index("\nstatic void reset_run_counters(void) {",
-                                  worker_start)
+        worker_start = source.index("int coffee_uart_worker_io(")
+        worker_end = source.index("\n}", worker_start) + 2
         worker = source[worker_start:worker_end]
-        worker = worker.replace(
-            "coffee_worker_arg_t *worker = arg;",
-            "coffee_worker_arg_t *worker = "
-            "static_cast<coffee_worker_arg_t *>(arg);")
         receipt_start = source.index("static void command_receipt_update(")
         receipt_end = source.index(
             "\nstatic void generated_command_remove_pending_locked(",
@@ -2431,7 +2435,7 @@ int main() {
                                   cancel_start)
         cancel_worker = source[cancel_start:cancel_end]
         witness = r'''
-#include "transport_core.h"
+#include "uart_worker.h"
 #include <algorithm>
 #include <atomic>
 #include <cassert>
@@ -2623,14 +2627,11 @@ static bool service_control_direction(unsigned direction) {
 }
 static void state_lock(void) { state_mutex.lock(); }
 static void state_unlock(void) { state_mutex.unlock(); }
-void coffee_generated_admission_dequeued(
-    coffee_generated_admission_t *admission, coffee_direction_t direction) {
-    if (admission == nullptr || direction > COFFEE_DIR_GICAR_TO_LCC) return;
-    if (admission->pending_total != 0 &&
-        admission->pending_by_direction[direction] != 0) {
-        --admission->pending_total;
-        --admission->pending_by_direction[direction];
-    }
+static thread_local bool available;
+static bool worker_take_lease(unsigned) {
+    bool take = available;
+    available = false;
+    return take;
 }
 static void vTaskDelay(TickType_t ticks) {
     std::this_thread::sleep_for(std::chrono::milliseconds(ticks));
@@ -2696,6 +2697,10 @@ static bool coffee_uart_startup_prime_generated_command_allowed(
 }
 ''' + "\n" + complete_generated + "\n" + cancel_worker + "\n" + member + "\n" + worker + r'''
 
+static void native_worker(coffee_worker_arg_t *worker) {
+    available = true;
+    coffee_test_uart_worker(worker->direction, coffee_uart_worker_io);
+}
 static coffee_generated_command_t command(unsigned direction, uint32_t id) {
     coffee_generated_command_t value = {};
     value.run_generation = coffee_uart.run_generation;
@@ -2889,7 +2894,8 @@ int main(void) {
             caller.write_text(witness, encoding="utf-8")
             built = subprocess.run([
                 compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
-                "-pthread", "-I", str(CORE_DIR), str(caller), "-o", str(binary)],
+                "-pthread", "-I", str(CORE_DIR), str(caller),
+                *rust_link_args(), "-o", str(binary)],
                 text=True, capture_output=True, check=False)
             self.assertEqual(built.returncode, 0, built.stderr)
             completed = subprocess.run([str(binary)], text=True,
@@ -2923,10 +2929,6 @@ int main(void) {
         mask_start = source.index("#if SOC_UART_SUPPORT_WAKEUP_INT")
         mask_end = source.index("\n\n", mask_start)
         uart_masks = source[mask_start:mask_end]
-        worker_start = source.index("static void native_worker(void *arg) {")
-        worker_end = source.index("\nstatic void reset_run_counters(void) {",
-                                  worker_start)
-        worker = source[worker_start:worker_end]
         claim_start = source.index("static bool generated_commands_settled_locked(")
         claim_end = source.index("\nstatic bool control_commands_settled(",
                                  claim_start)
@@ -2968,7 +2970,6 @@ int main(void) {
                 "UART_INTR_FRAM_ERR", "UART_INTR_PARITY_ERR",
                 "UART_INTR_CMD_CHAR_DET", "UART_INTR_WAKEUP"):
             self.assertIn(interrupt, uart_masks)
-        self.assertIn("xQueueSelectFromSet(", worker)
         self.assertIn("generated_admission.pending_by_direction", claim)
         self.assertIn("control_inflight_mask", claim)
         self.assertIn("queue_to_tx_fifo_us", source)
@@ -4828,22 +4829,19 @@ int main() {
         frame_start = source.index("static coffee_forward_result_t forward_control_frame(")
         frame_end = source.index("\nstatic bool forward_read_chunk(", frame_start)
         frame = source[frame_start:frame_end]
-        lock_start = source.index("static bool lock_target_port(")
-        lock_end = source.index("\nstatic void unlock_target_port(", lock_start)
+        lock_start = source.index("bool coffee_uart_lock_target_port(")
+        lock_end = source.index("\nvoid coffee_uart_unlock_target_port(", lock_start)
         lock = source[lock_start:lock_end]
-        finish_start = source.index("static void finish_target_write(")
+        finish_start = source.index("void coffee_uart_finish_target_write(")
         finish_end = source.index("\nstatic coffee_forward_result_t forward_target_chunk(",
                                   finish_start)
         finish = source[finish_start:finish_end]
         sample_start = source.index("static void sample_worker_stack(")
-        sample_end = source.index("\nstatic void native_worker(", sample_start)
+        sample_end = source.index("\nstatic bool worker_take_lease(", sample_start)
         sample = source[sample_start:sample_end]
         status_start = source.index("static mp_obj_t coffee_uart_status_dict(")
         status_end = source.index("\nstatic mp_obj_t coffee_uart_status(", status_start)
         status = source[status_start:status_end]
-        worker_start = source.index("static void native_worker(void *arg) {")
-        worker_end = source.index("\nstatic void reset_run_counters(void) {", worker_start)
-        worker = source[worker_start:worker_end]
         reset_start = source.index("static void reset_run_counters(")
         reset_end = source.index("\nstatic bool ensure_supervisor_primitives(", reset_start)
         reset = source[reset_start:reset_end]
@@ -4864,7 +4862,6 @@ int main() {
         self.assertIn("uxTaskGetStackHighWaterMark(NULL)", sample)
         self.assertNotIn("mark_worker_fault", sample)
         self.assertIn("worker_stack_min_free_bytes[i] = UINT32_MAX", reset)
-        self.assertIn("sample_worker_stack(direction);", worker)
         self.assertIn("MP_QSTR_worker_stack_min_free_bytes", status)
 
     def test_native_ui_primitive_validation_enforces_complete_bounded_frames(self):

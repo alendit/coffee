@@ -279,10 +279,14 @@ coffee_forward_result_t coffee_forward_chunk(
 coffee_forward_result_t coffee_forward_serialized_chunk(
     coffee_direction_t direction, const uint8_t *bytes, size_t length,
     uint32_t lock_wait_steps,
-    uint32_t tx_wait_steps, coffee_tx_lock_fn lock,
+    uint32_t tx_wait_steps,
+#ifndef ESP_PLATFORM
+    coffee_tx_lock_fn lock,
     coffee_tx_unlock_fn unlock, coffee_tx_write_some_fn write_some,
     coffee_tx_abort_fn should_abort, coffee_tx_pause_fn pause,
-    coffee_tx_finish_fn finish, void *context, size_t *enqueued);
+    coffee_tx_finish_fn finish,
+#endif
+    void *context, size_t *enqueued);
 
 #ifndef ESP_PLATFORM
 void coffee_lifecycle_init(coffee_lifecycle_t *lifecycle);

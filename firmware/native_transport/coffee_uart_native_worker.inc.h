@@ -1,4 +1,4 @@
-static int write_fifo_some(void *context, const uint8_t *bytes,
+int coffee_uart_write_fifo_some(void *context, const uint8_t *bytes,
                            size_t length) {
     coffee_tx_context_t *tx = context;
     int result = uart_tx_chars((uart_port_t)tx->tx_port,
@@ -9,7 +9,7 @@ static int write_fifo_some(void *context, const uint8_t *bytes,
     return result;
 }
 
-static bool abort_tx_on_fault(void *context) {
+bool coffee_uart_abort_tx_on_fault(void *context) {
     coffee_tx_context_t *tx = context;
     state_lock();
     bool abort = coffee_uart.async_fault != 0;
@@ -31,7 +31,7 @@ static bool generated_command_running(void) {
     return running;
 }
 
-static bool lock_target_port(void *context, uint32_t wait_steps) {
+bool coffee_uart_lock_target_port(void *context, uint32_t wait_steps) {
     coffee_tx_context_t *tx = context;
     uint64_t lock_started_us = (uint64_t)esp_timer_get_time();
     if (tx->lock == NULL) {
@@ -85,12 +85,12 @@ static bool lock_target_port(void *context, uint32_t wait_steps) {
     return true;
 }
 
-static void unlock_target_port(void *context) {
+void coffee_uart_unlock_target_port(void *context) {
     coffee_tx_context_t *tx = context;
     xSemaphoreGive(tx->lock);
 }
 
-static void pause_one_tick(void *context) {
+void coffee_uart_pause_one_tick(void *context) {
     (void)context;
     vTaskDelay(1);
 }
@@ -144,7 +144,7 @@ static coffee_capture_flags_t capture_flag_for_result(
     }
 }
 
-static void finish_target_write(void *context,
+void coffee_uart_finish_target_write(void *context,
                                 coffee_forward_result_t result,
                                 size_t enqueued) {
     coffee_tx_context_t *tx = context;
@@ -205,9 +205,7 @@ static coffee_forward_result_t forward_target_chunk(
         coffee_uart.ports[target_port].baudrate, length);
     coffee_forward_result_t result = coffee_forward_serialized_chunk(
         (coffee_direction_t)direction, bytes, length, wait_steps, wait_steps,
-        lock_target_port, unlock_target_port, write_fifo_some,
-        abort_tx_on_fault, pause_one_tick, finish_target_write, &tx,
-        &enqueued);
+        &tx, &enqueued);
 
     if (result == COFFEE_FORWARD_LOCK_TIMEOUT) {
         if (tx.control_owned_rejection) {
@@ -296,9 +294,7 @@ static coffee_forward_result_t forward_control_frame(
     coffee_forward_result_t result = coffee_forward_serialized_chunk(
         (coffee_direction_t)direction, event->output,
         event->output_length,
-        wait_steps, wait_steps, lock_target_port, unlock_target_port,
-        write_fifo_some, abort_tx_on_fault, pause_one_tick,
-        finish_target_write, &tx, &enqueued);
+        wait_steps, wait_steps, &tx, &enqueued);
     if (result == COFFEE_FORWARD_LOCK_TIMEOUT && tx.stopped_before_write) {
         result = COFFEE_FORWARD_CANCELLED;
     }
@@ -780,8 +776,6 @@ static void worker_finish(unsigned direction) {
     if (done != NULL) {
         xSemaphoreGive(done);
     }
-    // The supervisor releases the PSRAM stack after consuming the completion.
-    vTaskSuspend(NULL);
 }
 
 static bool wait_for_start(unsigned direction) {
@@ -820,95 +814,80 @@ static void sample_worker_stack(unsigned direction) {
     state_unlock();
 }
 
-static void native_worker(void *arg) {
-    coffee_worker_arg_t *worker = arg;
-    unsigned direction = worker->direction;
-    unsigned source_port = direction;
-    QueueHandle_t events = coffee_uart.events[source_port];
-    QueueHandle_t commands = coffee_uart.command_queues[direction];
-    QueueSetHandle_t queue_set = coffee_uart.worker_queue_sets[direction];
-    if (!wait_for_start(direction)) {
-        worker_finish(direction);
-        return;
-    }
-    sample_worker_stack(direction);
+static bool worker_take_lease(unsigned direction) {
+    // The two semaphores and worker task are boot-lifetime objects. All
+    // session queues are initialized before the supervisor grants a lease.
+    while (xSemaphoreTake(coffee_uart.worker_start[direction], portMAX_DELAY)
+           != pdTRUE) {}
+    return true;
+}
 
-    uint8_t buffer[COFFEE_TRANSPORT_CHUNK_BYTES];
-    while (!stop_or_fault_requested()) {
+// The only entry from the receive task. Queue handles stay in their IDF
+// adapter and may be used only between a start grant and completion.
+int coffee_uart_worker_io(unsigned direction, uint8_t operation,
+                          coffee_uart_transfer_t *transfer) {
+    switch (operation) {
+    case COFFEE_WORKER_IO_TAKE:
+        return worker_take_lease(direction);
+    case COFFEE_WORKER_IO_START:
+        return wait_for_start(direction);
+    case COFFEE_WORKER_IO_STOP:
+        return stop_or_fault_requested();
+    case COFFEE_WORKER_IO_SAMPLE:
+        sample_worker_stack(direction);
+        return 1;
+    case COFFEE_WORKER_IO_WAIT: {
         QueueSetMemberHandle_t selected = xQueueSelectFromSet(
-            queue_set, pdMS_TO_TICKS(20));
-        if (selected == NULL) {
-            if (!service_control_direction(direction)) break;
-            sample_worker_stack(direction);
-            continue;
-        }
-        if (selected == (QueueSetMemberHandle_t)commands) {
-            if (!process_selected_worker_member(direction, selected)) {
-                mark_worker_fault(COFFEE_ERR_TX_IO);
-                break;
-            }
-            if (!service_control_direction(direction)) break;
-            sample_worker_stack(direction);
-            continue;
-        }
-        if (selected != (QueueSetMemberHandle_t)events) {
-            mark_worker_fault(COFFEE_ERR_TX_IO);
-            break;
-        }
+            coffee_uart.worker_queue_sets[direction], pdMS_TO_TICKS(20));
+        if (selected == NULL) return COFFEE_WORKER_IO_IDLE;
+        if (selected == (QueueSetMemberHandle_t)coffee_uart.command_queues[direction])
+            return process_selected_worker_member(direction, selected) ?
+                COFFEE_WORKER_IO_COMMAND : COFFEE_WORKER_IO_BAD_MEMBER;
+        QueueHandle_t events = coffee_uart.events[direction];
         uart_event_t event;
-        if (xQueueReceive(events, &event, 0) != pdTRUE) {
-            mark_worker_fault(COFFEE_ERR_TX_IO);
-            break;
-        }
+        if (selected != (QueueSetMemberHandle_t)events ||
+            xQueueReceive(events, &event, 0) != pdTRUE)
+            return COFFEE_WORKER_IO_BAD_MEMBER;
         if (event.type == UART_FIFO_OVF || event.type == UART_BUFFER_FULL ||
             event.type == UART_FRAME_ERR || event.type == UART_PARITY_ERR) {
             report_rx_error(direction, (uint8_t)event.type);
-            break;
+            return COFFEE_WORKER_IO_RX_ERROR;
         }
-        if (event.type != UART_DATA) {
-            sample_worker_stack(direction);
-            continue;
-        }
-
-        for (;;) {
-            if (stop_or_fault_requested()) {
-                break;
-            }
-            int count = uart_read_bytes((uart_port_t)source_port, buffer,
-                                        sizeof(buffer), 0);
-            if (count < 0) {
-                report_rx_error(direction, 0xff);
-                break;
-            }
-            if (count == 0) {
-                break;
-            }
-            uint64_t rx_read_us = (uint64_t)esp_timer_get_time();
-            state_lock();
-            bool controlled =
-                ((coffee_uart.control_owned_mask |
-                  coffee_uart.startup_prime_monitor_mask) &
-                 (1U << direction)) != 0;
-            state_unlock();
-            controlled = steam_mode_interception_required() || controlled;
-            bool forwarded = controlled ?
-                forward_control_input(direction, buffer, (size_t)count,
-                                      rx_read_us) :
-                forward_read_chunk(direction, buffer, (size_t)count,
-                                   rx_read_us);
-            if (!forwarded) {
-                break;
-            }
-            QueueSetMemberHandle_t ready = xQueueSelectFromSet(queue_set, 0);
-            if (ready != NULL &&
-                !process_selected_worker_member(direction, ready)) {
-                mark_worker_fault(COFFEE_ERR_TX_IO);
-                break;
-            }
-        }
-        if (!service_control_direction(direction)) break;
-        sample_worker_stack(direction);
+        return event.type == UART_DATA ? COFFEE_WORKER_IO_DATA : COFFEE_WORKER_IO_OTHER;
     }
-    sample_worker_stack(direction);
-    worker_finish(direction);
+    case COFFEE_WORKER_IO_READ: {
+        const int count = uart_read_bytes((uart_port_t)direction,
+            transfer->bytes, sizeof(transfer->bytes), 0);
+        if (count > 0) transfer->rx_us = (uint64_t)esp_timer_get_time();
+        return count;
+    }
+    case COFFEE_WORKER_IO_FORWARD: {
+        state_lock();
+        bool controlled =
+            ((coffee_uart.control_owned_mask | coffee_uart.startup_prime_monitor_mask) &
+             (1U << direction)) != 0;
+        state_unlock();
+        if (steam_mode_interception_required() || controlled)
+            return forward_control_input(direction, transfer->bytes,
+                transfer->length, transfer->rx_us);
+        return forward_read_chunk(direction, transfer->bytes,
+            transfer->length, transfer->rx_us);
+    }
+    case COFFEE_WORKER_IO_POLL: {
+        QueueSetMemberHandle_t ready = xQueueSelectFromSet(
+            coffee_uart.worker_queue_sets[direction], 0);
+        return ready == NULL || process_selected_worker_member(direction, ready);
+    }
+    case COFFEE_WORKER_IO_SERVICE:
+        return service_control_direction(direction);
+    case COFFEE_WORKER_IO_FINISH:
+        worker_finish(direction);
+        return 1;
+    case COFFEE_WORKER_IO_READ_ERROR:
+        report_rx_error(direction, 0xff);
+        return 1;
+    default:
+        mark_worker_fault(COFFEE_ERR_TX_IO);
+        return 0;
+    }
 }

@@ -61,8 +61,14 @@ PRESSURE = "coffee_pressure_acquisition_step"
 MAX_INTERNAL_BYTES = 880
 # In addition to the internal cap, check these workers a second time
 # from their entry point with every native import expanded.
-TASK_STACK = {"coffee_brew_task": 4096, "coffee_telemetry_task": 4096}
+TASK_STACK = {"coffee_brew_task": 4096, "coffee_telemetry_task": 4096,
+              "coffee_uart_worker_task": 5120}
+UART_TX = {"coffee_uart_" + name for name in (
+    "lock_target_port", "unlock_target_port", "write_fifo_some",
+    "abort_tx_on_fault", "pause_one_tick", "finish_target_write",
+)}
 DIRECT_IMPORTS = {
+    *UART_TX, "coffee_uart_worker_io",
     "telemetry_service", "recorder_emit_event", "recorder_make_start",
     "coffee_ble_output_stop_snapshot",
     "coffee_brew_calculate",
@@ -113,7 +119,7 @@ DIRECT_IMPORTS = {
 # Every one must call precisely the pointer received in a2. The call graph
 # ends at the external callback, whose separate budget includes all reentry.
 CALLBACKS = {"coffee::transport::" + name for name in (
-    "notify", "check", "forward::write", "forward::lock", "forward::finish",
+    "notify", "check",
     "lifecycle::reserve", "lifecycle::install", "lifecycle::port_op",
     "lifecycle::timed", "lifecycle::publish",
 )}
@@ -251,7 +257,7 @@ ROOTS = OTA_COMMON | {
     "coffee_control_startup_prime_start", "coffee_control_steam_water_mode_update",
     "coffee_control_take_injection", "coffee_control_validate_descriptor",
     "coffee_capture_from_control", "coffee_capture_record_jsonl", "coffee_capture_ring_pop", "coffee_capture_ring_push",
-    "coffee_forward_serialized_chunk",
+    "coffee_forward_serialized_chunk", "coffee_uart_worker_task",
     "coffee_generated_admission_dequeued", "coffee_generated_admission_reserve",
     "coffee_generated_admission_submission_complete", "coffee_lifecycle_fault",
     "coffee_lifecycle_start_with_snapshot", "coffee_lifecycle_stop",

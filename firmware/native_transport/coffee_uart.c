@@ -28,6 +28,7 @@
 #include "soc/soc_caps.h"
 
 #include "transport_core.h"
+#include "uart_worker.h"
 #include "machine_profile.h"
 #include "control_core.h"
 #include "data_plane.h"
@@ -133,11 +134,6 @@ extern bool coffee_machine_uart_reserve_native(uint32_t mask);
 extern void coffee_machine_uart_release_native(uint32_t mask);
 
 typedef struct {
-    uint8_t direction;
-    uint8_t reserved[3];
-} coffee_worker_arg_t;
-
-typedef struct {
     uint32_t id;
     uint32_t run_generation;
     uint64_t queued_at_us;
@@ -178,7 +174,8 @@ typedef struct {
     TaskHandle_t workers[COFFEE_TRANSPORT_PORTS];
     TaskHandle_t supervisor;
     EventGroupHandle_t control_events;
-    coffee_worker_arg_t worker_args[COFFEE_TRANSPORT_PORTS];
+    TaskHandle_t parked_workers[COFFEE_TRANSPORT_PORTS];
+    SemaphoreHandle_t worker_start[COFFEE_TRANSPORT_PORTS];
     // The capture history is consumed by the storage task independently of
     // UART start/stop, so retain this PSRAM ring for the module lifetime.
     coffee_capture_ring_t *storage_records;
@@ -353,7 +350,10 @@ typedef struct {
     coffee_control_event_t *control_event;
 } coffee_tx_context_t;
 
+#pragma GCC push_options
+#pragma GCC optimize ("no-jump-tables")
 #include "coffee_uart_native_worker.inc.h"
+#pragma GCC pop_options
 
 #include "coffee_uart_startup.inc.h"
 static MP_DEFINE_CONST_FUN_OBJ_2(coffee_uart_start_obj, coffee_uart_start);

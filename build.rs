@@ -16,6 +16,8 @@ const HEADERS: &[&str] = &[
     "recovery_commands",
     "recorder_commands",
     "storage_commands",
+    "transport_core",
+    "uart_worker",
     "display_ui_contract",
     "display_model",
 ];
@@ -40,6 +42,7 @@ const RECORDS: &[(&str, &str)] = &[
     ("shot_start", "Start"),
     ("shot_event", "ShotEvent"),
     ("shot_loss", "ShotLoss"),
+    ("uart_transfer", "UartTransfer"),
     ("staged_shot", "StagedShot"),
     ("sql_receipt", "SqlReceipt"),
     ("shot_scale_metrics", "Metrics"),
@@ -149,6 +152,7 @@ fn main() {
     for (prefix, filename) in [
         ("COFFEE_RECOVERY_", "recovery_commands.rs"),
         ("COFFEE_RECORD_", "recorder_commands.rs"),
+        ("COFFEE_WORKER_IO_", "worker_commands.rs"),
         ("COFFEE_SQL_", "storage_commands.rs"),
     ] {
         let mut commands = String::new();
