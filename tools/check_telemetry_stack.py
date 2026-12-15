@@ -232,6 +232,10 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
         path(*live, "coffee_bookoo_timer_phase_observe"),
         path(*live, "coffee_ble_brew_timer_event", "coffee_bookoo_timer_event_queue_push")),
         _configured_task_stack_bytes(source) - reserve)
+    check("Telemetry input checks", max(
+        path("telemetry_task", "coffee_brew_" + name) for name in
+        ("gesture_observe", "startup_prime_safe", "steam_pump_exit_suppressed")),
+        _configured_task_stack_bytes(source) - reserve)
     return {"each_transmit_callback": worker - tx, "each_supervisor_callback": supervisor - lifecycle,
             "each_gatt_callback": manager - gatt}
 
@@ -280,6 +284,16 @@ def _pressure_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, pa
 
     require(task, wrapper)
     require(wrapper, acquire)
+    prime = symbol("coffee_brew_startup_prime_safe")
+    for name in ("pump_strength_startup_gate_ready", "pump_strength_interface_change_safe"):
+        gate = symbol(name)
+        require(task, gate)
+        require(gate, prime)
+        depth = frame(task) + frame(gate) + rust[prime[2]]
+        if depth > budget:
+            raise RuntimeError(f"{name} exceeds the pump task stack")
+        paths["Pump " + name] = {"depth_bytes": depth, "available_bytes": budget}
+        print(f"Pump through {name}: {depth} B of {budget} B")
     base = frame(task) + frame(wrapper)
     internal = base + rust[check_rust_stack.PRESSURE]
     if internal > budget:
