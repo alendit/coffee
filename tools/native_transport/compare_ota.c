@@ -34,8 +34,62 @@ static bool verify(void *c, coffee_ota_image_t i, const coffee_ota_record_t *r) 
 static bool select_slot(void *c) { return step(c, 40, NULL); }
 static bool mark(void *c) { return step(c, 50, NULL); }
 
+extern __typeof__(coffee_ota_record_seal) upstream_coffee_ota_record_seal;
+extern __typeof__(coffee_ota_record_valid) upstream_coffee_ota_record_valid;
+extern __typeof__(coffee_ota_record_select) upstream_coffee_ota_record_select;
+extern __typeof__(coffee_ota_record_init) upstream_coffee_ota_record_init;
+extern __typeof__(coffee_ota_record_set_backup) upstream_coffee_ota_record_set_backup;
+
+// A future firmware reads these same 357 bytes after an interrupted write.
+// Use independent seals before comparing recovery decisions.
+static void journal_parity(const coffee_ota_ops_t *ops) {
+    char id[65];
+    memset(id, '7', 64);
+    id[64] = 0;
+    coffee_ota_record_t a, b;
+    assert(upstream_coffee_ota_record_init(&a, id, id, id, 1000000, id));
+    assert(coffee_ota_record_init(&b, id, id, id, 1000000, id));
+    assert(memcmp(&a, &b, sizeof(a)) == 0);
+    for (int fail = 2; fail >= 0; --fail) {
+        Trace old = {.fail=fail}, now = {.fail=fail};
+        coffee_ota_record_t x=a, y=b;
+        x.generation=y.generation=UINT32_MAX;
+        upstream_coffee_ota_record_seal(&x);
+        coffee_ota_record_seal(&y);
+        bool actual = coffee_ota_record_set_backup(&y, 5000, id, ops, &now);
+        assert(actual == upstream_coffee_ota_record_set_backup(&x, 5000, id, ops, &old));
+        assert(memcmp(&x, &y, sizeof(x)) == 0 && memcmp(&old, &now, sizeof(old)) == 0);
+        if (!fail) a = x;
+    }
+    for (size_t byte=0; byte<sizeof(a); ++byte) {
+        for (unsigned bit=0; bit<8; ++bit) {
+            coffee_ota_record_t damaged=a;
+            ((uint8_t *)&damaged)[byte] ^= 1U << bit;
+            assert(!upstream_coffee_ota_record_valid(&damaged));
+            assert(!coffee_ota_record_valid(&damaged));
+        }
+    }
+    const uint32_t generations[] = {0, 1, 2, INT32_MAX, (1U<<31), UINT32_MAX-1, UINT32_MAX};
+    for (unsigned i=0; i<sizeof(generations)/sizeof(*generations); ++i) {
+        for (unsigned j=0; j<sizeof(generations)/sizeof(*generations); ++j) {
+            a.generation = generations[i];
+            b.generation = generations[j];
+            upstream_coffee_ota_record_seal(&a);
+            coffee_ota_record_seal(&b);
+            unsigned origin = 2, chosen = 2;
+            coffee_ota_record_t before={0}, after={0};
+            bool valid = upstream_coffee_ota_record_select(&a, &b, &before, &origin);
+            assert(coffee_ota_record_select(&a, &b, &after, &chosen) == valid);
+            assert(origin==chosen && memcmp(&before,&after,sizeof(before))==0);
+        }
+    }
+    printf("PASS OTA journal, %zu damaged bits, 49 generation pairs and 3 backup traces\n",
+           sizeof(a)*8);
+}
+
 int main(void) {
     const coffee_ota_ops_t ops = {persist, check, write_slot, verify, select_slot, mark};
+    journal_parity(&ops);
     unsigned trials = 0;
     for (unsigned phase = 1; phase <= COFFEE_OTA_PHASE_ROLLBACK_CONFIRMING; ++phase)
     for (int slot = 0; slot <= COFFEE_OTA_SLOT_ABORTED; ++slot)
@@ -54,9 +108,11 @@ int main(void) {
         a.backup_bytes = phase == COFFEE_OTA_PHASE_STAGED ? 0 : 99998;
         a.phase = phase;
         a.generation = fail % 2 ? 11 : UINT32_MAX;
-        coffee_ota_record_seal(&a);
-        assert(coffee_ota_record_valid(&a));
         coffee_ota_record_t b = a;
+        upstream_coffee_ota_record_seal(&a);
+        coffee_ota_record_seal(&b);
+        assert(memcmp(&a, &b, sizeof(a)) == 0);
+        assert(coffee_ota_record_valid(&b));
         const char *release = match == 4 ? NULL : running;
         Trace old = {.fail = fail}, current = {.fail = fail};
         coffee_ota_error_t x = COFFEE_OTA_ERROR_CALLBACK, y = x;

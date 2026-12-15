@@ -1,0 +1,268 @@
+//! SD journal version 1. The CRC covers the wire bytes, including reserved
+//! bytes. There is no implicit alignment or host-endian integer on disk.
+use super::{
+    BACKUP_VERIFIED, MAIN_CONFIRMING, MAIN_SELECTED, RESTORE_SELECTED, ROLLBACK_CONFIRMING, STAGED,
+};
+use core::mem::{MaybeUninit, offset_of};
+
+const MAGIC: [u8; 8] = *b"COFOTA1\0";
+const VERSION: [u8; 2] = 1u16.to_le_bytes();
+const MAX_IMAGE: u32 = 0xe00000;
+type Id = [u8; 65];
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Record {
+    magic: [u8; 8],
+    version: [u8; 2],
+    length: [u8; 2],
+    generation: [u8; 4],
+    pub(super) phase: u8,
+    reserved: [u8; 3],
+    candidate_bytes: [u8; 4],
+    backup_bytes: [u8; 4],
+    transaction: Id,
+    pub(super) previous: Id,
+    pub(super) candidate: Id,
+    candidate_digest: Id,
+    backup_digest: Id,
+    crc: [u8; 4],
+}
+
+const LENGTH: [u8; 2] = (size_of::<Record>() as u16).to_le_bytes();
+const _: () = {
+    assert!(align_of::<Record>() == 1);
+    assert!(size_of::<Record>() == 357);
+    assert!(offset_of!(Record, crc) == 353);
+};
+
+fn hex(byte: u8) -> bool {
+    byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
+}
+
+fn valid_id(id: &Id) -> bool {
+    id[64] == 0 && id[..64].iter().copied().all(hex)
+}
+
+// An ID supplied by the platform can be a short C string. Inspect only
+// through the first terminator. All 65 bytes must be present on success.
+pub(super) unsafe fn read_id<'a>(src: *const u8) -> Option<&'a Id> {
+    if src.is_null() {
+        return None;
+    }
+    for i in 0..64 {
+        if !hex(unsafe { *src.add(i) }) {
+            return None;
+        }
+    }
+    if unsafe { *src.add(64) } != 0 {
+        return None;
+    }
+    Some(unsafe { &*src.cast::<Id>() })
+}
+
+impl Record {
+    fn bytes(&self) -> &[u8; 357] {
+        // Every field contains initialized bytes, and the layout has no padding.
+        unsafe { &*core::ptr::from_ref(self).cast() }
+    }
+
+    fn generation(&self) -> u32 {
+        u32::from_le_bytes(self.generation)
+    }
+
+    fn seal(&mut self) {
+        self.magic = MAGIC;
+        self.version = VERSION;
+        self.length = LENGTH;
+        self.reserved = [0; 3];
+        self.crc = coffee_ota_record_crc32(Some(self)).to_le_bytes();
+    }
+
+    fn advance_to(&mut self, phase: u8) {
+        self.generation = self.generation().wrapping_add(1).max(1).to_le_bytes();
+        self.phase = phase;
+        self.seal();
+    }
+
+    pub(super) fn successor(&self, phase: u8, next: &mut Self) {
+        *next = *self;
+        next.advance_to(phase);
+    }
+}
+
+#[inline(never)]
+#[unsafe(no_mangle)]
+pub extern "C" fn coffee_ota_record_crc32(record: Option<&Record>) -> u32 {
+    let Some(record) = record else {
+        return 0;
+    };
+    let mut crc = u32::MAX;
+    for &byte in &record.bytes()[..offset_of!(Record, crc)] {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ (0xedb88320 & (0u32.wrapping_sub(crc & 1)));
+        }
+    }
+    !crc
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn coffee_ota_record_seal(record: Option<&mut Record>) {
+    if let Some(record) = record {
+        record.seal();
+    }
+}
+
+#[inline(never)]
+#[unsafe(no_mangle)]
+pub extern "C" fn coffee_ota_record_valid(record: Option<&Record>) -> bool {
+    let Some(r) = record else {
+        return false;
+    };
+    if r.magic != MAGIC
+        || r.version != VERSION
+        || r.length != LENGTH
+        || r.generation() == 0
+        || !(STAGED..=ROLLBACK_CONFIRMING).contains(&r.phase)
+        || !valid_id(&r.transaction)
+        || !valid_id(&r.previous)
+        || !valid_id(&r.candidate)
+        || !valid_id(&r.candidate_digest)
+        || !(1..=MAX_IMAGE).contains(&u32::from_le_bytes(r.candidate_bytes))
+        || coffee_ota_record_crc32(Some(r)).to_le_bytes() != r.crc
+    {
+        return false;
+    }
+    let bytes = u32::from_le_bytes(r.backup_bytes);
+    if r.phase == STAGED {
+        bytes == 0 && r.backup_digest[0] == 0
+    } else {
+        (1..=MAX_IMAGE).contains(&bytes) && valid_id(&r.backup_digest)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn coffee_ota_classify_state_lookup(result: i32, success: i32, missing: i32) -> i32 {
+    if result == success {
+        1
+    } else if result == missing {
+        0
+    } else {
+        -1
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn coffee_ota_untracked_boot_decision(
+    present: bool,
+    record: Option<&Record>,
+) -> i32 {
+    match (present, record) {
+        (false, None) => 0,
+        (true, Some(r))
+            if coffee_ota_record_valid(Some(r))
+                && !matches!(
+                    r.phase,
+                    MAIN_SELECTED | RESTORE_SELECTED | MAIN_CONFIRMING | ROLLBACK_CONFIRMING
+                ) =>
+        {
+            0
+        }
+        _ => -1,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn coffee_ota_record_select(
+    first: *const Record,
+    second: *const Record,
+    selected: *mut Record,
+    slot: Option<&mut MaybeUninit<u32>>,
+) -> bool {
+    let a = unsafe { first.as_ref() }.filter(|r| coffee_ota_record_valid(Some(r)));
+    let b = unsafe { second.as_ref() }.filter(|r| coffee_ota_record_valid(Some(r)));
+    let choose_second = match (a, b) {
+        (None, None) => return false,
+        (None, _) => true,
+        (_, None) => false,
+        (Some(a), Some(b)) if a.generation() == b.generation() => {
+            if a.bytes() != b.bytes() {
+                return false;
+            }
+            false
+        }
+        // Serial number arithmetic, including wrap through generation one.
+        (Some(a), Some(b)) => (b.generation().wrapping_sub(a.generation()) as i32) > 0,
+    };
+    if !selected.is_null() {
+        let source = if choose_second { second } else { first };
+        // The output may be one of the slots.
+        unsafe { core::ptr::copy(source, selected, 1) };
+    }
+    if let Some(slot) = slot {
+        slot.write(choose_second.into());
+    }
+    true
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn coffee_ota_record_init(
+    out: Option<&mut MaybeUninit<Record>>,
+    transaction: *const u8,
+    previous: *const u8,
+    candidate: *const u8,
+    bytes: u32,
+    digest: *const u8,
+) -> bool {
+    let Some(out) = out else {
+        return false;
+    };
+    if !(1..=MAX_IMAGE).contains(&bytes) {
+        return false;
+    }
+    let (Some(transaction), Some(previous), Some(candidate), Some(digest)) = (unsafe {
+        (
+            read_id(transaction),
+            read_id(previous),
+            read_id(candidate),
+            read_id(digest),
+        )
+    }) else {
+        return false;
+    };
+    // All-zero is a valid bit pattern for every field.
+    let r = out.write(unsafe { core::mem::zeroed() });
+    r.generation = 1u32.to_le_bytes();
+    r.phase = STAGED;
+    r.candidate_bytes = bytes.to_le_bytes();
+    r.transaction = *transaction;
+    r.previous = *previous;
+    r.candidate = *candidate;
+    r.candidate_digest = *digest;
+    r.seal();
+    coffee_ota_record_valid(Some(r))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn coffee_ota_prepare_backup(
+    record: Option<&Record>,
+    bytes: u32,
+    digest: *const u8,
+    out: &mut MaybeUninit<Record>,
+) -> bool {
+    let Some(r) = record else {
+        return false;
+    };
+    if r.phase != STAGED || !coffee_ota_record_valid(Some(r)) || !(1..=MAX_IMAGE).contains(&bytes) {
+        return false;
+    }
+    let Some(digest) = (unsafe { read_id(digest) }) else {
+        return false;
+    };
+    let next = out.write(*r);
+    next.backup_bytes = bytes.to_le_bytes();
+    next.backup_digest = *digest;
+    next.advance_to(BACKUP_VERIFIED);
+    coffee_ota_record_valid(Some(next))
+}

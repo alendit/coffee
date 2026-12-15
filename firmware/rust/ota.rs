@@ -1,8 +1,11 @@
-//! The main and recovery images share one bounded transaction planner.
-//! Validate the on-disk record before entry. The platform executes the
-//! commands in order, stopping at the first failure. A power cut restarts
-//! planning from the last durable phase, never from a saved plan.
+//! The main and recovery images share an eight-operation transaction.
+//! The caller can only perform the current bounded command. Its receipt
+//! determines whether a prepared journal generation can become current.
+//! A reset always resumes from the last durable record.
+mod record;
+
 use core::mem::MaybeUninit;
+use record::{Record, coffee_ota_record_valid};
 
 // Journal values are part of the installed wire format (ota_transaction.h).
 const STAGED: u8 = 1;
@@ -51,6 +54,7 @@ enum Step {
 }
 
 #[repr(i8)]
+#[derive(Clone, Copy)]
 enum Outcome {
     BadRelease = -9,
     BadJournal = -8,
@@ -177,18 +181,122 @@ fn recover(phase: u8, slot: i32, candidate: bool, previous: bool) -> Plan {
     }
 }
 
+// An executor is initialized and consumed by the same synchronous adapter.
+// Only the Rust owner sees this state. An operation is outstanding between
+// turns, so an unsuccessful write never advances the durable generation.
+#[repr(C)]
+pub struct Transaction {
+    plan: Plan,
+    cursor: u8,
+}
+
+const _: () = {
+    assert!(size_of::<Transaction>() == 10);
+    assert!(align_of::<Transaction>() == 1);
+};
+
+const PERSIST: i32 = 21;
+
+impl Step {
+    fn failure(self) -> i32 {
+        match self {
+            Self::CheckCandidate => -3,
+            Self::CheckBackup => -4,
+            Self::WriteCandidate | Self::WriteBackup => -5,
+            Self::VerifyCandidate | Self::VerifyBackup => -6,
+            Self::SelectSlot | Self::MarkValid => -7,
+            _ => -8,
+        }
+    }
+
+    fn journal(self) -> bool {
+        matches!(
+            self,
+            Self::Copying
+                | Self::Verified
+                | Self::Selected
+                | Self::Confirmed
+                | Self::Restoring
+                | Self::Restored
+                | Self::SelectRestore
+                | Self::RollbackConfirmed
+                | Self::Confirming
+                | Self::RollbackConfirming
+        )
+    }
+}
+
 #[unsafe(no_mangle)]
-pub extern "C" fn coffee_ota_plan(
-    phase: u8,
+pub unsafe extern "C" fn coffee_ota_begin(
+    dest: &mut MaybeUninit<Transaction>,
+    current: Option<&Record>,
     slot: i32,
-    candidate: bool,
-    previous: bool,
+    release: *const u8,
     confirming: bool,
-    out: &mut MaybeUninit<Plan>,
-) {
-    out.write(if confirming {
-        confirm(phase, candidate, previous)
+) -> bool {
+    let Some(current) = current.filter(|r| coffee_ota_record_valid(Some(r))) else {
+        return false;
+    };
+    let id = unsafe { record::read_id(release) };
+    if confirming && id.is_none() {
+        return false;
+    }
+    let candidate = id == Some(&current.candidate);
+    let previous = id == Some(&current.previous);
+    let plan = if confirming {
+        confirm(current.phase, candidate, previous)
     } else {
-        recover(phase, slot, candidate, previous)
-    });
+        recover(current.phase, slot, candidate, previous)
+    };
+    dest.write(Transaction { plan, cursor: 0 });
+    true
+}
+
+impl Transaction {
+    fn step(&self, index: u8) -> Step {
+        self.plan
+            .steps
+            .get(index as usize)
+            .copied()
+            .unwrap_or(Step::End)
+    }
+
+    fn advance(&mut self, current: &mut Record, staged: &mut Record, success: bool) -> i32 {
+        if self.cursor != 0 {
+            let previous = self.step(self.cursor - 1);
+            if !success {
+                return previous.failure();
+            }
+            if previous.journal() {
+                *current = *staged;
+            }
+        }
+        let step = self.step(self.cursor);
+        if matches!(step, Step::End) {
+            return self.plan.outcome as i32;
+        }
+        self.cursor += 1;
+        if step.journal() {
+            if !coffee_ota_record_valid(Some(current)) {
+                return -8;
+            }
+            current.successor(step as u8, staged);
+            if !coffee_ota_record_valid(Some(staged)) {
+                return -8;
+            }
+            PERSIST
+        } else {
+            step as i32
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn coffee_ota_advance(
+    transaction: &mut Transaction,
+    current: &mut Record,
+    staged: &mut Record,
+    success: bool,
+) -> i32 {
+    transaction.advance(current, staged, success)
 }
