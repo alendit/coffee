@@ -37,6 +37,16 @@ digests before installation. To use an existing installation, set
 Rust source for esp-rs/rust-build v1.100.0.0. The board links the
 [no_std library](../firmware/rust/lib.rs) through the existing C headers.
 
+Run `cargo test --locked` for the standalone Rust tests. For deterministic
+host comparisons against the original controller, run
+`python -m tools.check_rust_parity` from the repository root with Git history
+including `b4539a251239d9a407f93e873c6323e12424cd68`. This compiles the original
+implementation from that commit in a temporary directory, links it with the
+Rust code, and compares PID state, stop predictions, ADC conversions, scale
+frames, advertisements and capture JSONL. It does not change the checkout
+or use the board. The [stack proof](rust-stack.md) uses the linked firmware
+and is separate from these host comparisons.
+
 On macOS use a workspace outside the symlinked `/tmp` directory, for example
 `"$HOME/coffee-cores3-build"`, so ESP-IDF and CMake resolve the same paths.
 

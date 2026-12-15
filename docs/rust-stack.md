@@ -92,7 +92,7 @@ These are **requirements on ESP-IDF**, not measured bounds on its drivers.
 The callbacks must not reenter acquisition. The checker verifies the driver
 entry frames fit and reports the remaining proof obligations explicitly.
 
-In main image \`20261215111414\` the gate covers 42 linked Rust entry points
+In main image `20261215111414` the gate covers 42 linked Rust entry points
 and 68 functions including the two iterator helpers pulled in from core.
 The largest internal peak is 368 bytes, in the JSONL encoder. Thus 368
 available bytes at the Rust boundary suffice for the Rust frames and
