@@ -407,8 +407,8 @@ size_t encode_record(const coffee_capture_record_t &record, char *line, size_t c
                                        line, capacity);
 }
 
-void write_record(const coffee_capture_record_t &record) {
-    char *line = reinterpret_cast<char *>(s_storage_io_buffer);
+void write_record(const coffee_capture_record_t &record, StorageFiles &files) {
+    char *line = reinterpret_cast<char *>(files.bytes);
     size_t length = encode_record(record, line, kCaptureJsonLineBufferBytes);
     if (length == 0 || !ensure_log_space(length)) {
         status_error("capture log limit or encoder error");

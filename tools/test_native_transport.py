@@ -4604,12 +4604,11 @@ int main() {
         loop_prefix = source[max(0, loop_start - 160):loop_start]
         loop_end = source.index("\nvoid storage_task(", loop_start)
         loop_code = source[loop_start:loop_end]
-        self.assertIn("constexpr size_t kStorageIoBufferBytes = 2048;", source)
         self.assertIn("constexpr size_t kCaptureJsonLineBufferBytes = 1536;",
                       source)
         self.assertIn("static_assert(kCaptureJsonLineBufferBytes <= kStorageIoBufferBytes",
                       source)
-        self.assertIn("char *line = reinterpret_cast<char *>(s_storage_io_buffer);",
+        self.assertIn("char *line = reinterpret_cast<char *>(files.bytes);",
                       write_code)
         self.assertIn(
             "encode_record(record, line, kCaptureJsonLineBufferBytes)",
@@ -4627,17 +4626,17 @@ int main() {
         self.assertIn("mbedtls_sha256_update(&hash, buffer, length)",
                       backup_copy_code)
         self.assertNotIn("hash_file(", backup_copy_code)
-        self.assertIn("backup_running_main(command, &record, error)",
+        self.assertIn("backup_running_main(command, scratch)",
                       dispatch_code)
         self.assertIn("__attribute__((noinline))", dispatch_prefix)
         self.assertIn("__attribute__((noinline))", loop_prefix)
         self.assertIn("coffee_capture_record_t record = {};", capture_batch)
-        self.assertIn("write_record(record);", capture_batch)
-        self.assertIn("storage_task_capture_batch(mounted)", loop_code)
-        self.assertIn("process_ota_command(s_storage_ota_command, mounted);",
+        self.assertIn("write_record(record, files);", capture_batch)
+        self.assertIn("storage_task_capture_batch(storage.files, mounted)", loop_code)
+        self.assertIn("process_ota_command(storage.files.ota, mounted, storage.files);",
                       loop_code)
-        self.assertLess(loop_code.index("storage_task_capture_batch(mounted)"),
-                        loop_code.index("process_ota_command(s_storage_ota_command, mounted);"))
+        self.assertLess(loop_code.index("storage_task_capture_batch(storage.files, mounted)"),
+                        loop_code.index("process_ota_command(storage.files.ota, mounted, storage.files);"))
 
     def test_python_bindings_use_per_call_scratch_with_exception_cleanup(self):
         source = read_native_source((CORE_DIR / "coffee_uart.c"))
@@ -4701,8 +4700,6 @@ int main() {
         loop_code = source[loop_start:loop_end]
         self.assertIn("constexpr uint32_t kStorageTaskStackBytes = 8192;", source)
         self.assertIn("constexpr uint32_t kStorageTaskStackReserveBytes = 2048;", source)
-        self.assertIn("OtaCommand s_storage_ota_command = {};", source)
-        self.assertIn("uint8_t s_storage_io_buffer[kStorageIoBufferBytes] = {};", source)
         self.assertIn("heap_caps_malloc(", hash_code)
         self.assertIn("heap_caps_free(buffer)", hash_code)
         self.assertNotIn("uint8_t buffer[2048]", hash_code)
@@ -4712,7 +4709,7 @@ int main() {
         self.assertIn("mbedtls_sha256_update(&hash, buffer, length)",
                       backup_copy_code)
         self.assertNotIn("uint8_t buffer[2048]", backup_copy_code)
-        self.assertIn("xQueueReceive(s_ota_queue, &s_storage_ota_command, 0)",
+        self.assertIn("xQueueReceive(s_ota_queue, &storage.files.ota, 0)",
                       loop_code)
         self.assertNotIn("OtaCommand ota_command", loop_code)
         self.assertIn("vTaskDelay(1);", hash_code)
@@ -4748,10 +4745,10 @@ int main() {
         self.assertIn('storage_set_operation("ota-confirm", false);', confirm)
         self.assertNotIn("confirm_running_image", nonconfirm)
         self.assertIn("process_ota_stream(command, mounted);", nonconfirm)
-        self.assertIn("process_ota_candidate_restore(command, mounted);", nonconfirm)
-        self.assertIn("backup_running_main(command, &record, error)", nonconfirm)
+        self.assertIn("process_ota_candidate_restore(command, mounted, files);", nonconfirm)
+        self.assertIn("backup_running_main(command, scratch)", nonconfirm)
         self.assertIn("process_ota_confirm_command(command);", router)
-        self.assertIn("process_ota_nonconfirm_command(command, mounted);", router)
+        self.assertIn("process_ota_nonconfirm_command(command, mounted, files);", router)
         self.assertNotIn("backup_running_main", router)
         self.assertNotIn("process_ota_stream", router)
 
@@ -4779,7 +4776,7 @@ int main() {
 
         self.assertIn("coffee_data_plane_ota_candidate_restore", header)
         self.assertIn("kOtaCommandCandidateRestore", restore_api)
-        self.assertIn("process_ota_candidate_restore(command, mounted)", dispatch)
+        self.assertIn("process_ota_candidate_restore(command, mounted, files)", dispatch)
         self.assertIn("stat(candidate_path", restore)
         self.assertIn("stat(partial_path", restore)
         self.assertIn('"partial_after_reset"', restore)

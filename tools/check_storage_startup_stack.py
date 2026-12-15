@@ -111,8 +111,7 @@ FUNCTION_MATCHERS = {
     "process_shot_request": lambda name: "process_shot_request(" in name,
     "read_selection": lambda name: name == "ShotStorage::read_selection()",
     "coffee_shot_store_selected_recipe": lambda name: name == "coffee_shot_store_selected_recipe",
-    "storage_task_capture_batch": lambda name: name.endswith(
-        "storage_task_capture_batch(bool)"),
+    "storage_task_capture_batch": lambda name: "storage_task_capture_batch(" in name,
     "storage_task_shot_batch": lambda name: "storage_task_shot_batch(" in name,
     # The caller's mount check lets GCC specialize all three helpers.
     # Xtensa nm leaves those $constprop clones mangled.
@@ -1215,11 +1214,11 @@ def _check_source_invariants(source, shot_store_source,
     loop_start = source.index("void storage_task_loop(")
     loop_end = source.index("\nvoid storage_task(", loop_start)
     loop_source = source[loop_start:loop_end]
-    queue_order = ("storage_task_capture_batch(mounted)",
+    queue_order = ("storage_task_capture_batch(storage.files, mounted)",
                    "storage_task_shot_batch(storage, mounted)",
                    "storage_task_log_batch(mounted)",
                    "storage_task_resource_history_batch(mounted)",
-                   "xQueueReceive(s_ota_queue, &s_storage_ota_command, 0)")
+                   "xQueueReceive(s_ota_queue, &storage.files.ota, 0)")
     queue_positions = [loop_source.index(call) for call in queue_order]
     if queue_positions != sorted(queue_positions):
         raise RuntimeError("storage queue/OTA serial processing order changed")
@@ -1317,8 +1316,8 @@ def _check_source_invariants(source, shot_store_source,
 
     nonconfirm_source = _source_function_body(
         source, "void process_ota_nonconfirm_command(")
-    if "process_ota_candidate_restore(command, mounted)" not in nonconfirm_source or \
-            "backup_running_main(command, &record, error)" not in nonconfirm_source:
+    if "process_ota_candidate_restore(command, mounted, files)" not in nonconfirm_source or \
+            "backup_running_main(command, scratch)" not in nonconfirm_source:
         raise RuntimeError("OTA router no longer dispatches restore and activation owners")
     return task_bytes, reserve_bytes
 
@@ -1605,7 +1604,12 @@ def _check_elf(elf, toolchain_dir):
     staging_prepare_depth = _max_compiled_path_depth(frame_sizes, (staging_path,))
     retry_mount_depth = selected_path_depth(retry_mount_path)
     retry_store_depth = sum(frame_sizes[key] for key in RETRY_STORE_PATH)
-    safe_depth = task_bytes - reserve_bytes
+    if __package__:
+        from . import check_telemetry_stack as tasks
+    else:
+        import check_telemetry_stack as tasks
+    port = tasks.FIXED_PORT_RESERVE_BYTES + tasks.MINIMUM_IRQ_ADMISSION_BYTES
+    safe_depth = task_bytes - reserve_bytes - port
     task_loop_edges = _compiled_call_edges(objdump, elf, symbols["storage_task"])
     task_loop_kind = next(
         kind for kind, target in task_loop_edges
@@ -1762,7 +1766,7 @@ def _check_elf(elf, toolchain_dir):
           retry_store_depth)
     print("  worst guarded startup/OTA depth: %d B" % known_depth)
     print("  configured stack:   %d B" % task_bytes)
-    print("  required reserve:   %d B" % reserve_bytes)
+    print("  required reserve:   %d B plus %d B for the port and interrupts" % (reserve_bytes, port))
     print("  safe depth limit:   %d B" % safe_depth)
     print("  steady loop outer frames: %d B (tail transfer=%s; deeper calls excluded)" %
           (steady_outer_depth, task_loop_kind in ("j", "j.l")))
@@ -1860,7 +1864,7 @@ def _check_elf(elf, toolchain_dir):
                   (name, frame, budget))
         return 1
     print("PASS: guarded paths retain at least %d B" %
-          (task_bytes - all_guarded_depth))
+          (task_bytes - port - all_guarded_depth))
     return 0
 
 

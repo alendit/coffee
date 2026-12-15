@@ -1,5 +1,5 @@
 __attribute__((noinline))
-uint8_t storage_task_capture_batch(bool mounted) {
+uint8_t storage_task_capture_batch(StorageFiles &files, bool mounted) {
     coffee_capture_record_t record = {};
     bool had_record = false;
     bool did_storage_operation = false;
@@ -8,7 +8,7 @@ uint8_t storage_task_capture_batch(bool mounted) {
         had_record = true;
         if (mounted) {
             storage_set_operation("capture-write");
-            write_record(record);
+            write_record(record, files);
             did_storage_operation = true;
         }
     }
@@ -185,7 +185,7 @@ void storage_task_loop(ShotStorage &storage, bool initially_mounted) {
         switch (command.work) {
         case StorageWork::Capture:
             if (!mounted || !storage_optional_work_deferred())
-                reply.work = storage_task_capture_batch(mounted);
+                reply.work = storage_task_capture_batch(storage.files, mounted);
             break;
         case StorageWork::Shots:
             reply.work = storage_task_shot_batch(storage, mounted);
@@ -230,8 +230,8 @@ void storage_task_loop(ShotStorage &storage, bool initially_mounted) {
             break;
         case StorageWork::Ota:
             if (s_ota_queue != nullptr &&
-                xQueueReceive(s_ota_queue, &s_storage_ota_command, 0) == pdTRUE) {
-                process_ota_command(s_storage_ota_command, mounted);
+                xQueueReceive(s_ota_queue, &storage.files.ota, 0) == pdTRUE) {
+                process_ota_command(storage.files.ota, mounted, storage.files);
                 reply.work = kStorageWorkDidOperation;
             }
             reply.clock = now_us();

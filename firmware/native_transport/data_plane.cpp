@@ -134,7 +134,6 @@ constexpr size_t kOtaQueueDepth = 2;
 // linked Xtensa frame budget in tools/check_storage_startup_stack.py.
 constexpr uint32_t kStorageTaskStackBytes = 8192;
 constexpr uint32_t kStorageTaskStackReserveBytes = 2048;
-constexpr size_t kStorageIoBufferBytes = 2048;
 constexpr size_t kCaptureJsonLineBufferBytes = 1536;
 static_assert(kCaptureJsonLineBufferBytes <= kStorageIoBufferBytes,
               "capture JSONL line must fit the storage owner scratch");
@@ -164,27 +163,6 @@ constexpr uint8_t kOtaCommandPocReceiveFinish = 12;
 constexpr uint8_t kOtaCommandPocReceiveAbort = 13;
 constexpr uint8_t kOtaCommandPocReceiveHttpStream = 14;
 constexpr char kStorageLogTag[] = "coffee_storage";
-
-struct OtaCommand {
-    uint32_t job_id;
-    uint32_t size_bytes;
-    uint32_t offset;
-    uint32_t length;
-    int socket_fd;
-    uint16_t prefix_length;
-    uint8_t kind;
-    uint8_t poc_target_slot;
-    bool machine_off;
-    bool poc_http;
-    uint32_t expected_generation;
-    char transaction_id[COFFEE_OTA_ID_BYTES];
-    char sha256[COFFEE_OTA_ID_BYTES];
-    char release_id[COFFEE_OTA_ID_BYTES];
-    uint8_t *poc_buffer;
-    uint32_t poc_lease;
-    bool fail_candidate_boot;
-};
-static_assert(sizeof(OtaCommand) <= 256, "OTA queue descriptors must stay off large stack frames");
 
 struct LogRequest {
     uint32_t job_id;
@@ -298,15 +276,10 @@ ResourceHistoryBuffer *s_resource_buffers[2] = {};
 QueueHandle_t s_ota_queue = nullptr;
 TaskHandle_t s_storage_task = nullptr;
 TaskHandle_t s_pump_strength_task = nullptr;
-// Only storage_task receives or uses these; hash and backup operations are serial.
-OtaCommand s_storage_ota_command = {};
 // Reserved under s_lock by the submitting caller, then owned by storage_task
 // until synchronization completes. Queue entries carry only small descriptors.
 uint8_t s_ota_batch_buffer[512] = {};
 bool s_ota_batch_in_use = false;
-// The storage task serializes capture JSONL writes and OTA backup reads through
-// this scratch, avoiding a 1536-byte automatic buffer in its startup frame.
-uint8_t s_storage_io_buffer[kStorageIoBufferBytes] = {};
 TaskHandle_t s_telemetry_task = nullptr;
 // Startup persists both telemetry milestones from the creating task.
 // No flash, NVS, or formatting runs on the telemetry task's stack.

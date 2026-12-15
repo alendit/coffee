@@ -210,7 +210,7 @@ int main() {
 
     def test_startup_rolls_back_each_failed_reservation_and_can_retry(self):
         source = read_native_source("data_plane.cpp")
-        types = source[source.index("struct OtaCommand {"):
+        types = source[source.index("struct LogRequest {"):
                        source.index("QueueHandle_t s_telemetry_queue")]
         constants = "\n".join(line for line in source.splitlines()
                               if line.startswith("constexpr size_t k") and

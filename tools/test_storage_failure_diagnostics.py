@@ -94,7 +94,6 @@ static bool s_write_fails = true;
 static uint64_t s_last_catalog_at_us = 0;
 static uint32_t s_capture_file_count = 1;
 static const size_t kCaptureJsonLineBufferBytes = 1536;
-static char s_storage_io_buffer[2048] = {};
 static FILE *s_log_file = reinterpret_cast<FILE *>(1);
 static uint64_t s_active_file_bytes = 0;
 static uint64_t s_total_log_bytes = 0;
@@ -150,7 +149,7 @@ int main() {
              "/sd/coffee-logs/capture-20261026.jsonl");
     s_shot_event_queue = &s_queue;
     coffee_capture_record_t record = {};
-    write_record(record);
+    write_record(record, storage.files);
     coffee_storage_failure_diagnostics_t snapshot_copy = {};
     assert(coffee_data_plane_storage_failure_diagnostics(&snapshot_copy));
     const coffee_capture_storage_failure_t first_capture =
@@ -171,13 +170,13 @@ int main() {
 
     s_write_errno = EIO;
     s_write_count = 3;
-    write_record(record);
+    write_record(record, storage.files);
     assert(s_first_capture_failure.error_number == ENOSPC);
     assert(s_first_capture_failure.bytes_written == 7);
     assert(s_sd_info_calls == 1);
     s_write_fails = false;
     s_stream_error = false;
-    write_record(record);
+    write_record(record, storage.files);
     assert(s_total_log_bytes == 12 && s_active_file_bytes == 12);
     assert(s_status.last_write_us == 100);
     assert(s_first_capture_failure.error_number == ENOSPC);

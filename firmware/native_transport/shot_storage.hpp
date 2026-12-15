@@ -1,11 +1,57 @@
 #pragma once
 
 #include "data_plane.h"
+#include "ota_transaction.h"
+#include <new>
+
+struct OtaCommand {
+    uint32_t job_id;
+    uint32_t size_bytes;
+    uint32_t offset;
+    uint32_t length;
+    int socket_fd;
+    uint16_t prefix_length;
+    uint8_t kind;
+    uint8_t poc_target_slot;
+    bool machine_off;
+    bool poc_http;
+    uint32_t expected_generation;
+    char transaction_id[COFFEE_OTA_ID_BYTES];
+    char sha256[COFFEE_OTA_ID_BYTES];
+    char release_id[COFFEE_OTA_ID_BYTES];
+    uint8_t *poc_buffer;
+    uint32_t poc_lease;
+    bool fail_candidate_boot;
+};
+static_assert(sizeof(OtaCommand) <= 256, "OTA queue descriptors must stay off large stack frames");
+
+// Activation, candidate scanning and capture JSONL writes are serialized.
+// A temperature fit can span several turns, so it cannot share this workspace.
+constexpr size_t kStorageIoBufferBytes = 2048;
+
+struct ActivationScratch {
+    coffee_ota_record_t record;
+    char transaction_id[65], candidate_sha[65], candidate_release[65];
+    char candidate_path[160], backup_path[160], backup_temp[168];
+    char candidate_digest[65], backup_digest[65], error[64];
+};
+static_assert(sizeof(ActivationScratch) <= kStorageIoBufferBytes, "activation workspace");
+
+struct StorageFiles {
+    OtaCommand ota;
+    alignas(ActivationScratch) uint8_t bytes[kStorageIoBufferBytes];
+
+    StorageFiles() = default;
+    StorageFiles(const StorageFiles &) = delete;
+    StorageFiles &operator=(const StorageFiles &) = delete;
+};
+
 
 // Passed once to the storage task. Queries, recipe loads and close fitting
 // run serially and reuse the same PSRAM slot. JSON is a separate allocation
 // so neither allocation needs a contiguous block large enough for both.
 struct ShotStorage {
+    StorageFiles files;
     coffee_shot_store_t db;
     uint64_t retry_at_us;
     char *json;

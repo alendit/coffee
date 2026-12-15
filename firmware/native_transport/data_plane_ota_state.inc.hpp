@@ -188,13 +188,13 @@ size_t read_ota_image_file(void *context, uint8_t *destination,
 }
 
 bool ota_file_release_id(const char *path, uint32_t image_bytes,
-                         char release_id[65]) {
+                         char release_id[65], StorageFiles &files) {
     FILE *file = fopen(path, "rb");
     if (file == nullptr) return false;
     OtaImageFileReader reader = {file, 0, kStorageYieldIntervalBytes};
     bool found = coffee_ota_find_release_id(read_ota_image_file, &reader,
                                             image_bytes, release_id,
-                                            s_storage_io_buffer, sizeof(s_storage_io_buffer));
+                                            files.bytes, sizeof(files.bytes));
     fclose(file);
     return found;
 }

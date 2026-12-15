@@ -24,7 +24,8 @@ class OtaBatchTests(unittest.TestCase):
         hash_start = source.index("bool hash_file(")
         hash_file = source[hash_start:
                            source.index("\nvoid ota_upload_integrity_reset", hash_start)]
-        command = extract_cpp_struct(source, "struct OtaCommand {")
+        command = extract_cpp_struct((ROOT / "firmware/native_transport/shot_storage.hpp").read_text(),
+                                     "struct OtaCommand {")
         integrity_start = source.index("void ota_upload_integrity_reset()")
         integrity = source[integrity_start:
                            source.index("\nstruct OtaImageFileReader", integrity_start)]

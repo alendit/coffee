@@ -1067,7 +1067,7 @@ int main(void) {
     def test_activation_context_is_copied_before_backup_verification(self):
         source = read_native_source("data_plane.cpp")
         activate_start = source.index("if (command.kind == kOtaCommandActivate) {")
-        backup_call = source.index("backup_running_main(command, &record, error)",
+        backup_call = source.index("backup_running_main(command, scratch)",
                                    activate_start)
         context_call = source.index("coffee_panic_record_set_candidate(",
                                     activate_start)

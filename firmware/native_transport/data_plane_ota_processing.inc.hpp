@@ -105,10 +105,12 @@ bool ota_backup_matches_candidate(const char *transaction_id,
     return verify_ota_file(nullptr, COFFEE_OTA_IMAGE_BACKUP, &s_ota_record);
 }
 
-bool backup_running_main(const OtaCommand &command,
-                         coffee_ota_record_t *record,
-                         char error[64]) {
-    char transaction_id[65], candidate_sha[65], candidate_release[65];
+bool backup_running_main(const OtaCommand &command, ActivationScratch &scratch) {
+    auto *record = &scratch.record;
+    auto &error = scratch.error;
+    auto &transaction_id = scratch.transaction_id;
+    auto &candidate_sha = scratch.candidate_sha;
+    auto &candidate_release = scratch.candidate_release;
     uint32_t candidate_bytes = 0;
     portENTER_CRITICAL(&s_lock);
     coffee_text_copy(transaction_id, sizeof(transaction_id),
@@ -141,7 +143,9 @@ bool backup_running_main(const OtaCommand &command,
         return false;
     }
 
-    char candidate_path[160], backup_path[160], backup_temp[168];
+    auto &candidate_path = scratch.candidate_path;
+    auto &backup_path = scratch.backup_path;
+    auto &backup_temp = scratch.backup_temp;
     make_ota_path(candidate_path, sizeof(candidate_path),
                   transaction_id, "candidate");
     make_ota_path(backup_path, sizeof(backup_path),
@@ -151,7 +155,7 @@ bool backup_running_main(const OtaCommand &command,
         coffee_text_append(&output_text, backup_path);
         coffee_text_append(&output_text, ".tmp");
     }
-    char candidate_digest[65];
+    auto &candidate_digest = scratch.candidate_digest;
     storage_set_operation("ota-verify-candidate", true);
     if (!hash_file(candidate_path, candidate_bytes, candidate_digest) ||
         strcmp(candidate_digest, candidate_sha) != 0) {
@@ -228,7 +232,7 @@ bool backup_running_main(const OtaCommand &command,
             open_current_log();
             return false;
         }
-        char backup_digest[65] = {};
+        auto &backup_digest = scratch.backup_digest;
         bool copied = copy_active_main_to_backup(
             running, metadata.image_len, idle_since, backup, backup_digest,
             error);
@@ -1174,7 +1178,8 @@ void candidate_restore_failed(uint32_t job_id, const char *outcome) {
     set_job(job_id, 3, outcome);
 }
 
-void process_ota_candidate_restore(const OtaCommand &command, bool mounted) {
+void process_ota_candidate_restore(const OtaCommand &command, bool mounted,
+        StorageFiles &files) {
     storage_set_operation("ota-candidate-restore", true);
     if (!mounted) {
         candidate_restore_failed(command.job_id, "storage_unavailable");
@@ -1220,7 +1225,7 @@ void process_ota_candidate_restore(const OtaCommand &command, bool mounted) {
         return;
     }
     if (!ota_file_release_id(candidate_path, command.size_bytes,
-                             actual_release_id)) {
+                             actual_release_id, files)) {
         candidate_restore_failed(command.job_id, "candidate_release_unavailable");
         return;
     }
@@ -1259,13 +1264,14 @@ void process_ota_confirm_command(const OtaCommand &command) {
 }
 
 __attribute__((noinline))
-void process_ota_nonconfirm_command(const OtaCommand &command, bool mounted) {
+void process_ota_nonconfirm_command(const OtaCommand &command, bool mounted,
+        StorageFiles &files) {
     if (command.kind == kOtaCommandStream) {
         process_ota_stream(command, mounted);
         return;
     }
     if (command.kind == kOtaCommandCandidateRestore) {
-        process_ota_candidate_restore(command, mounted);
+        process_ota_candidate_restore(command, mounted, files);
         return;
     }
     if (!mounted) {
@@ -1344,9 +1350,9 @@ void process_ota_nonconfirm_command(const OtaCommand &command, bool mounted) {
         coffee_panic_record_set_candidate(command.transaction_id,
                                           command.release_id);
         storage_set_operation("ota-activate", false);
-        coffee_ota_record_t record = {};
-        char error[64] = {};
-        if (!backup_running_main(command, &record, error)) {
+        auto &scratch = *new (files.bytes) ActivationScratch{};
+        if (!backup_running_main(command, scratch)) {
+            const auto &error = scratch.error;
             set_ota_state(kOtaStaged,
                           error[0] == '\0' ? "activation preparation failed" : error);
             set_job(command.job_id, 3,
@@ -1363,10 +1369,11 @@ void process_ota_nonconfirm_command(const OtaCommand &command, bool mounted) {
     ota_job_failed(command.job_id, "unknown native OTA operation");
 }
 
-// Keep the router thin so the 1.6 KiB non-confirm dispatcher frame is absent
+// Keep the router thin so the staging dispatcher frame is absent
 // while checking the journal and updating boot validity.
 __attribute__((noinline))
-void process_ota_command(const OtaCommand &command, bool mounted) {
+void process_ota_command(const OtaCommand &command, bool mounted,
+        StorageFiles &files) {
     if (command.kind == kOtaCommandPocReceiveBegin) {
         process_usb_ota_poc_receive_begin(command, mounted);
         return;
@@ -1405,5 +1412,5 @@ void process_ota_command(const OtaCommand &command, bool mounted) {
                        "legacy OTA is disabled by USB OTA POC authority");
         return;
     }
-    process_ota_nonconfirm_command(command, mounted);
+    process_ota_nonconfirm_command(command, mounted, files);
 }
