@@ -21,6 +21,7 @@ struct Slot {
     water: u16,
     heater_valid: u8,
     water_valid: u8,
+    #[cfg(not(target_arch = "xtensa"))]
     reserved: [u8; 2],
 }
 
@@ -60,6 +61,7 @@ pub struct Model {
     pub(crate) sensitivity: f32,
     pub(crate) recipe: [u8; 33],
     pub(crate) initialized: u8,
+    #[cfg(not(target_arch = "xtensa"))]
     pub(crate) complete: u8,
     pub(crate) active: u8,
     pub(crate) loading: u8,

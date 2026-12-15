@@ -800,6 +800,7 @@ impl Runtime {
             previous_total_demand: self.thermal_model.previous_demand,
             previous_applied_duty: self.applied_duty(),
             previous_applied_valid: self.have_heater_program.into(),
+            #[cfg(not(target_arch = "xtensa"))]
             extraction_active: path_active.into(),
         };
         let mut output = Output::default();

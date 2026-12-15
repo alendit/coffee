@@ -34,6 +34,7 @@ pub struct Input {
     idle_duty: f32,
     previous_total_demand: f32,
     previous_applied_duty: f32,
+    #[cfg(not(target_arch = "xtensa"))]
     extraction_active: u8,
     previous_applied_valid: u8,
 }
