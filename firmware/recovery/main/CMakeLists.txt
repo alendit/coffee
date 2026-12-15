@@ -18,5 +18,13 @@ idf_component_register(
 # Keep dispatch branches explicit for the linked stack verifier.
 target_compile_options(${COMPONENT_LIB} PRIVATE -fno-jump-tables -fno-tree-switch-conversion)
 
+# Route just the recovery logger to the pinned integer/string formatter
+# on the same ROM USB Serial/JTAG console. This avoids re-entering the
+# VFS and stdio from driver failures.
+idf_component_get_property(log_lib log COMPONENT_LIB)
+idf_component_get_property(log_dir log COMPONENT_DIR)
+set_property(SOURCE "${log_dir}/src/os/log_write.c" TARGET_DIRECTORY ${log_lib}
+    APPEND PROPERTY COMPILE_DEFINITIONS "vprintf=esp_rom_vprintf")
+
 # Use the same OTA implementation as the stamped main image.
 target_link_libraries(${COMPONENT_LIB} PRIVATE "${COFFEE_RUST_ARCHIVE}")
