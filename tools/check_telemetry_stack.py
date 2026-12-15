@@ -268,6 +268,15 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     check("BLE timer writes", max(radio_path("coffee_timer_prepare"),
         radio_path("coffee_timer_receipt")), manager)
     check("Storage queue and retry schedule", rust["coffee_storage_task"], storage)
+    touch = "coffee_touch_task"
+    touch_service = "coffee_touch_service"
+    table = _select_symbol(symbols, "touch driver", lambda n: n.endswith("::touch_driver"))
+    _verify_callbacks(objdump, elf, table, [symbol(touch_service)[0]])
+    if application[symbol(touch)[0]][1] != table[0]:
+        raise ValueError("unexpected touch task argument")
+    check("Touch input and history", max(rust[touch],
+          platform.retained[touch] + path(touch_service, "coffee_touch_history")),
+          linked_tasks[touch]["bytes"] - reserve)
     panel = "coffee_panel_service"
     display = "coffee_display_task"
     budget_display = _configured_task_stack_bytes(source, "coffee_display_timing::" + display) - reserve

@@ -76,7 +76,7 @@ class TelemetryStackPathTests(unittest.TestCase):
         self.assertIn("tskIDLE_PRIORITY + 5, &s_telemetry_task",
                       task_call("coffee_telemetry_task", "coffee_telemetry"))
         self.assertIn("tskIDLE_PRIORITY + 2, &s_touch_task",
-                      task_call("touch_task", "coffee_touch"))
+                      task_call("coffee_touch_task", "coffee_touch"))
         self.assertIn("tskIDLE_PRIORITY + 2, &s_display_task",
                       task_call("coffee_display_task", "coffee_display"))
         self.assertIn("tskIDLE_PRIORITY + 2,\n            &pump_task",

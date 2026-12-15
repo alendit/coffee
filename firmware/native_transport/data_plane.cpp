@@ -296,7 +296,7 @@ coffee_display_geometry_t s_display_geometry = {
 coffee_display_rotation::State s_display_rotation_state;
 bool s_display_rotation_initialized = false;
 bool s_display_ui_wake_pending = false;
-bool s_display_button_wake_pending = false;
+uint32_t s_display_button_wake_pending = 0;
 uint64_t s_display_ui_wake_deadline_us = 0;
 SemaphoreHandle_t s_display_capture_mutex = nullptr;
 SemaphoreHandle_t s_display_ui_mutex = nullptr;
@@ -735,7 +735,7 @@ extern "C" bool coffee_data_plane_start(void) {
     s_status.shot_loss_generation = 0;
     s_display_task_ready = false;
     s_touch_task_ready = false;
-    s_display_button_wake_pending = false;
+    __atomic_store_n(&s_display_button_wake_pending, 0, __ATOMIC_RELEASE);
     s_display_ui_wake_pending = false;
     s_display_ui_wake_deadline_us = 0;
     coffee_touch_event_ring_init(&s_touch_event_ring);
@@ -798,7 +798,8 @@ extern "C" bool coffee_data_plane_start(void) {
     coffee_startup_diagnostics_checkpoint(
         "touch_task_create_enter", "main", "enter", nullptr);
     const bool touch_ready = xTaskCreate(
-        touch_task, "coffee_touch", 3072, nullptr,
+        coffee_touch_task, "coffee_touch", 3072,
+        const_cast<coffee_touch_driver_t *>(&touch_driver),
         tskIDLE_PRIORITY + 2, &s_touch_task) == pdPASS;
     portENTER_CRITICAL(&s_lock);
     s_touch_task_ready = touch_ready;

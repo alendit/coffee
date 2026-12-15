@@ -238,11 +238,8 @@ void display_ota_overlay(M5Canvas &canvas,
 }
 
 bool take_display_button_wake() {
-    portENTER_CRITICAL(&s_lock);
-    const bool pressed = s_display_button_wake_pending;
-    s_display_button_wake_pending = false;
-    portEXIT_CRITICAL(&s_lock);
-    return pressed;
+    return __atomic_exchange_n(&s_display_button_wake_pending, 0,
+                               __ATOMIC_ACQ_REL) != 0;
 }
 
 void display_rotation_state_publish_locked();
@@ -407,78 +404,66 @@ void touch_event_store(const coffee_touch_event_t *event) {
     if (did_commit) coffee_data_plane_control_owner_wake_ui();
 }
 
-void touch_task(void *) {
-    coffee_startup_diagnostics_worker(
-        "touch_task_enter", "touch", "enter", nullptr);
-    TickType_t last_update_at = xTaskGetTickCount();
-    bool first_sample = true;
-    bool suppress_wake_touch_until_release = false;
-    bool contact_present = false;
-    for (;;) {
-        vTaskDelayUntil(&last_update_at, pdMS_TO_TICKS(20));
-        bool pause_for_rotation = false;
+extern "C" int coffee_touch_service(uint8_t command, coffee_touch_turn_t *turn) {
+    switch (command) {
+    case COFFEE_TOUCH_IO_OPEN:
+        coffee_startup_diagnostics_worker("touch_task_enter", "touch", "enter", nullptr);
+        turn->tick = xTaskGetTickCount();
+        break;
+    case COFFEE_TOUCH_IO_WAIT:
+    case COFFEE_TOUCH_IO_PAUSE: {
+        if (command == COFFEE_TOUCH_IO_WAIT) {
+            TickType_t last = turn->tick;
+            vTaskDelayUntil(&last, pdMS_TO_TICKS(20));
+            turn->tick = last;
+        }
         portENTER_CRITICAL(&s_lock);
-        pause_for_rotation = coffee_display_rotation::poll_touch_pause(
+        const bool paused = coffee_display_rotation::poll_touch_pause(
             &s_display_rotation_state);
+        const bool initialized = s_display_rotation_initialized;
         portEXIT_CRITICAL(&s_lock);
-        if (pause_for_rotation) {
-            if (contact_present) suppress_wake_touch_until_release = true;
-            while (true) {
-                portENTER_CRITICAL(&s_lock);
-                const bool still_paused =
-                    coffee_display_rotation::poll_touch_pause(
-                        &s_display_rotation_state);
-                portEXIT_CRITICAL(&s_lock);
-                if (!still_paused) break;
-                (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(20));
-            }
-            continue;
-        }
-        if (!s_display_rotation_initialized) continue;
-        M5.update();
-        if (first_sample) {
-            first_sample = false;
-            coffee_startup_diagnostics_worker(
-                "touch_first_sample_returned", "touch", "ok", nullptr);
-        }
-        const bool center_button = M5.BtnB.wasPressed();
-        const bool display_awake = __atomic_load_n(
-            &s_display_touch_awake, __ATOMIC_ACQUIRE) != 0;
-        const auto touch_count = M5.Touch.getCount();
-        const auto detail = M5.Touch.getDetail(0);
-        contact_present = touch_count != 0;
-        const bool was_pressed = contact_present && detail.wasPressed();
-        const bool touch_wake = !display_awake && was_pressed;
-        if (center_button || touch_wake) {
-            portENTER_CRITICAL(&s_lock);
-            s_display_button_wake_pending = true;
-            portEXIT_CRITICAL(&s_lock);
-        }
-        if (coffee_touch_wake_suppresses_event(
-                display_awake, was_pressed, touch_count,
-                &suppress_wake_touch_until_release)) {
-            continue;
-        }
-        if (touch_count > 1 ||
-            (contact_present && (detail.isPressed() || detail.wasReleased()))) {
-            coffee_touch_event_t event = {};
-            event.at_us = now_us();
-            // M5GFX already rotates these coordinates, including points off
-            // the LCD. BtnB on CoreS3 is synthesized from the same touch.
-            event.x = detail.x;
-            event.y = detail.y;
-            event.distance_x = detail.distanceX();
-            event.distance_y = detail.distanceY();
-            event.touch_count = touch_count;
-            event.pressed = contact_present && detail.isPressed();
-            event.was_pressed = was_pressed;
-            event.was_released = contact_present && detail.wasReleased();
-            event.was_clicked = contact_present && detail.wasClicked();
-            event.center_button = center_button;
-            touch_event_store(&event);
-        }
+        if (command == COFFEE_TOUCH_IO_WAIT)
+            return paused ? COFFEE_TOUCH_IO_PAUSED : (initialized ? 1 : 0);
+        if (paused) (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(20));
+        return paused;
     }
+    case COFFEE_TOUCH_IO_SAMPLE: {
+        M5.update();
+        auto &event = turn->event;
+        event.center_button = M5.BtnB.wasPressed();
+        turn->awake = __atomic_load_n(&s_display_touch_awake, __ATOMIC_ACQUIRE) != 0;
+        event.touch_count = M5.Touch.getCount();
+        if (!event.touch_count) break;
+        // M5GFX already rotates these coordinates, including points off
+        // the LCD. BtnB on CoreS3 is synthesized from the same touch.
+        const auto detail = M5.Touch.getDetail(0);
+        event.x = detail.x;
+        event.y = detail.y;
+        event.distance_x = detail.distanceX();
+        event.distance_y = detail.distanceY();
+        event.pressed = detail.isPressed();
+        event.was_pressed = detail.wasPressed();
+        event.was_released = detail.wasReleased();
+        event.was_clicked = detail.wasClicked();
+        break;
+    }
+    case COFFEE_TOUCH_IO_FIRST:
+        coffee_startup_diagnostics_worker(
+            "touch_first_sample_returned", "touch", "ok", nullptr);
+        break;
+    case COFFEE_TOUCH_IO_WAKE:
+        __atomic_store_n(&s_display_button_wake_pending, 1, __ATOMIC_RELEASE);
+        break;
+    case COFFEE_TOUCH_IO_COMMIT:
+        turn->event.at_us = now_us();
+        touch_event_store(&turn->event);
+        break;
+    default: return -1;
+    }
+    return 0;
 }
+
+const coffee_touch_driver_t touch_driver = {coffee_touch_service};
 
 void display_sound_service(coffee_shot_sounds::Observer &observer,
                            coffee_shot_sounds::ModeObserver &mode_observer,

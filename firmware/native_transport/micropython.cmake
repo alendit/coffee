@@ -430,6 +430,9 @@ coffee_driver_logging(esp_hw_support intr_alloc.c 0)
 coffee_driver_logging(esp_hw_support port/esp32s3/esp_clk_tree.c 0)
 coffee_driver_logging(hal esp32s3/clk_tree_hal.c 0)
 coffee_driver_logging(esp_hw_support port/esp32s3/rtc_clk.c 1)
+# The CoreS3 touch bus timeout already returns an error. Do not enter
+# the general log formatter on the touch stack.
+coffee_driver_logging(m5gfx src/lgfx/v1/platforms/esp32/common.cpp 1)
 
 # Only these synchronous NimBLE paths enter the scale manager on a
 # discovery failure. The manager still receives the ATT error/status.

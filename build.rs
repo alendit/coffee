@@ -6,6 +6,7 @@ use std::{collections::BTreeMap, env, fmt::Write, fs, path::PathBuf};
 const HEADERS: &[&str] = &[
     "bookoo_scale",
     "scale_manager",
+    "touch_event_ring",
     "pressure_sensor",
     "recipe_profile",
     "brew_runtime",
@@ -41,6 +42,10 @@ const RECORDS: &[(&str, &str)] = &[
     ("radio_config", "RadioConfig"),
     ("radio_link", "RadioLink"),
     ("radio_handles", "RadioHandles"),
+    ("touch_turn", "TouchTurn"),
+    ("touch_event", "TouchEvent"),
+    ("touch_event_ring", "TouchRing"),
+    ("touch_event_batch", "TouchBatch"),
     ("radio_turn", "RadioTurn"),
     ("shot_scale_event", "ScaleEvent"),
     ("shot_stop_scale_sample", "StopSample"),
@@ -158,6 +163,7 @@ fn main() {
     for (prefix, filename) in [
         ("COFFEE_RECOVERY_", "recovery_commands.rs"),
         ("COFFEE_RECORD_", "recorder_commands.rs"),
+        ("COFFEE_TOUCH_IO_", "touch_commands.rs"),
         ("COFFEE_RADIO_", "radio_commands.rs"),
         ("COFFEE_PAIR_", "pair_commands.rs"),
         ("COFFEE_WORKER_IO_", "worker_commands.rs"),

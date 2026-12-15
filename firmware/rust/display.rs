@@ -5,6 +5,7 @@ mod graph;
 mod model;
 mod render;
 mod signature;
+mod touch;
 mod worker;
 #[allow(dead_code)]
 mod field {

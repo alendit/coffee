@@ -122,6 +122,7 @@ CALLBACKS = {"coffee::transport::" + name for name in (
     "notify", "check",
 )}
 CALLBACKS.add("coffee::display::worker::invoke")
+CALLBACKS.add("coffee::display::touch::invoke")
 CALLBACKS.add("coffee::storage::invoke")
 CALLBACKS.add("coffee::scale::manager::invoke")
 CALLBACKS.update("coffee::pump::port::" + name for name in (
@@ -153,6 +154,7 @@ ROOTS = OTA_COMMON | {
     "coffee_admission_step", "coffee_shot_event_has_minimum_duration",
     "coffee_shot_start_utc_for_capture",
     "coffee_display_link", "coffee_display_validate", "coffee_display_next",
+    "coffee_touch_task", "coffee_touch_history",
     "coffee_display_task", "coffee_display_utc", "coffee_display_update", "coffee_display_shot_observation",
     "coffee_brew_task",
     "coffee_machine_profile_decode",
@@ -266,7 +268,7 @@ ROOTS = OTA_COMMON | {
 WRITES = set("""
 add add.n add.s addi addi.n addmi addx2 addx4 addx8 and extui float.s l16ui l16si
 l32i l32i.n l32r l8ui lsi max maxu min minu mov.n mov.s movi movi.n
-mul.s mull mulsh muluh neg ole.s olt.s or rfr sext sll slli src srl srai srli sub sub.s
+mul.s mul16s mull mulsh muluh neg ole.s olt.s or rfr sext sll slli src srl srai srli sub sub.s
 trunc.s utrunc.s ufloat.s ule.s ult.s un.s wfr xor rsil rsr.prid moveqz neg.s saltu
 madd.s msub.s sra movltz oeq.s ueq.s abs.s nsau movnez movf movt movf.s movt.s salt
 addexp.s addexpm.s const.s divn.s maddn.s mksadj.s nexp01.s sqrt0.s

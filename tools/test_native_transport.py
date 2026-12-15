@@ -3587,7 +3587,7 @@ int main() {
         event_producer = data_plane[event_start:event_end]
         touch_start = data_plane.index(
             "void touch_event_store(const coffee_touch_event_t *event)")
-        touch_end = data_plane.index("\nvoid touch_task(", touch_start)
+        touch_end = data_plane.index('\nextern "C" int coffee_touch_service(', touch_start)
         touch_producer = data_plane[touch_start:touch_end]
         health_start = data_plane.index("void set_shot_store_health(")
         health_end = data_plane.index(
@@ -8938,7 +8938,7 @@ int main() {
             touch_source = ROOT / "tools/native_transport/test_touch_event_ring.c"
             touch_command = [compiler, "-std=c99", "-Wall", "-Wextra", "-Werror",
                              "-I", str(CORE_DIR), str(touch_source),
-                             "-o", str(touch_binary)]
+                             *rust_link_args(), "-o", str(touch_binary)]
             touch_built = subprocess.run(touch_command, text=True,
                                          capture_output=True, check=False)
             self.assertEqual(touch_built.returncode, 0, touch_built.stderr)
