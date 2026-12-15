@@ -21,7 +21,6 @@ set_source_files_properties(
     ${CMAKE_CURRENT_LIST_DIR}/control_core.c
     ${CMAKE_CURRENT_LIST_DIR}/data_plane.cpp
     ${CMAKE_CURRENT_LIST_DIR}/brew_pump_decision.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/pressure_sensor.c
     ${CMAKE_CURRENT_LIST_DIR}/startup_diagnostics.cpp
     ${CMAKE_CURRENT_LIST_DIR}/shot_recorder.cpp
     ${CMAKE_CURRENT_LIST_DIR}/shot_store.cpp
@@ -56,7 +55,6 @@ target_sources(usermod_coffee_uart INTERFACE
     ${CMAKE_CURRENT_LIST_DIR}/control_core.c
     ${CMAKE_CURRENT_LIST_DIR}/data_plane.cpp
     ${CMAKE_CURRENT_LIST_DIR}/brew_pump_decision.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/pressure_sensor.c
     ${CMAKE_CURRENT_LIST_DIR}/startup_diagnostics.cpp
     ${CMAKE_CURRENT_LIST_DIR}/shot_recorder.cpp
     ${CMAKE_CURRENT_LIST_DIR}/shot_store.cpp
@@ -97,7 +95,6 @@ target_include_directories(usermod_coffee_uart INTERFACE
 add_library(usermod_coffee_ble INTERFACE)
 set_source_files_properties(
     ${CMAKE_CURRENT_LIST_DIR}/coffee_ble.c
-    ${CMAKE_CURRENT_LIST_DIR}/bookoo_scale.c
     ${CMAKE_CURRENT_LIST_DIR}/bookoo_scale_timer.c
     ${CMAKE_CURRENT_LIST_DIR}/bookoo_scale_gatt.c
     ${CMAKE_CURRENT_LIST_DIR}/bookoo_scale_lifecycle.c
@@ -105,7 +102,6 @@ set_source_files_properties(
 )
 target_sources(usermod_coffee_ble INTERFACE
     ${CMAKE_CURRENT_LIST_DIR}/coffee_ble.c
-    ${CMAKE_CURRENT_LIST_DIR}/bookoo_scale.c
     ${CMAKE_CURRENT_LIST_DIR}/bookoo_scale_timer.c
     ${CMAKE_CURRENT_LIST_DIR}/bookoo_scale_gatt.c
     ${CMAKE_CURRENT_LIST_DIR}/bookoo_scale_lifecycle.c

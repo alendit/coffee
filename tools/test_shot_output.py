@@ -1,4 +1,5 @@
 import unittest
+from tools.rust_host import rust_library
 import ctypes
 import json
 from pathlib import Path
@@ -450,27 +451,16 @@ class NativeOutputCompositionTests(unittest.TestCase):
         native = root / "firmware" / "native_transport"
         compiler = shutil.which("c++") or shutil.which("clang++") or \
             shutil.which("g++")
-        c_compiler = shutil.which("cc") or shutil.which("clang") or \
-            shutil.which("gcc")
         self.assertIsNotNone(compiler, "a C++ host compiler is required")
-        self.assertIsNotNone(c_compiler, "a C host compiler is required")
         with tempfile.TemporaryDirectory(prefix="coffee-shot-output-") as work:
             work = Path(work)
-            scale_object = work / "bookoo_scale.o"
             executable = work / "test-shot-output-composition"
-            built_scale = subprocess.run([
-                c_compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
-                "-I", str(native), "-c", str(native / "bookoo_scale.c"),
-                "-o", str(scale_object),
-            ], cwd=root, text=True, capture_output=True, timeout=120)
-            self.assertEqual(built_scale.returncode, 0,
-                             built_scale.stdout + built_scale.stderr)
             built = subprocess.run([
                 compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
                 "-I", str(native),
                 str(root / "tools" / "native_transport" /
                     "test_shot_output_composition.cpp"),
-                str(native / "shot_recorder.cpp"), str(scale_object),
+                str(native / "shot_recorder.cpp"), rust_library(),
                 "-o", str(executable),
             ], cwd=root, text=True, capture_output=True, timeout=120)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)

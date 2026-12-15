@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from tools.rust_host import rust_library
 from tools.native_source import read_native_source
 
 from tools.stage_sqlite import stage
@@ -640,9 +641,7 @@ int main() {
                                          dir="/tmp") as work:
             work = Path(work)
             sqlite_object = work / "sqlite3.o"
-            scale_object = work / "bookoo_scale.o"
             temperature_object = work / "temperature_learning.o"
-            pressure_object = work / "pressure_sensor.o"
             executable = work / "test-shot-e2e"
             definitions = [
                 "-DSQLITE_OS_OTHER=1", "-DSQLITE_THREADSAFE=0",
@@ -658,13 +657,6 @@ int main() {
                 str(sqlite_dir / "sqlite3.c"), "-o", str(sqlite_object),
             ], cwd=ROOT, text=True, capture_output=True, timeout=120)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
-            scale_built = subprocess.run([
-                c_compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
-                "-I", str(NATIVE), "-c", str(NATIVE / "bookoo_scale.c"),
-                "-o", str(scale_object),
-            ], cwd=ROOT, text=True, capture_output=True, timeout=120)
-            self.assertEqual(scale_built.returncode, 0,
-                             scale_built.stdout + scale_built.stderr)
             temperature_built = subprocess.run([
                 c_compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
                 "-I", str(NATIVE), "-c",
@@ -673,13 +665,6 @@ int main() {
             ], cwd=ROOT, text=True, capture_output=True, timeout=120)
             self.assertEqual(temperature_built.returncode, 0,
                              temperature_built.stdout + temperature_built.stderr)
-            pressure_built = subprocess.run([
-                c_compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
-                "-I", str(NATIVE), "-c", str(NATIVE / "pressure_sensor.c"),
-                "-o", str(pressure_object),
-            ], cwd=ROOT, text=True, capture_output=True, timeout=120)
-            self.assertEqual(pressure_built.returncode, 0,
-                             pressure_built.stdout + pressure_built.stderr)
             data_plane_source = read_native_source("data_plane.cpp")
             history_close_start = data_plane_source.index(
                 "bool shot_store_event_closes_history(")
@@ -790,8 +775,8 @@ bool coffee_data_plane_history_revision_witness() {
                 str(NATIVE / "shot_recorder.cpp"),
                 str(NATIVE / "shot_store.cpp"),
                 str(NATIVE / "shot_json.cpp"),
-                str(NATIVE / "coffee_sqlite_vfs.cpp"), str(scale_object),
-                str(temperature_object), str(pressure_object),
+                str(NATIVE / "coffee_sqlite_vfs.cpp"),
+                str(temperature_object), rust_library(),
                 str(sqlite_object),
                 "-o", str(executable),
             ]

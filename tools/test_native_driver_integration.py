@@ -10,6 +10,7 @@ import threading
 import tempfile
 import time
 import unittest
+from tools.rust_host import rust_library
 from tools.native_source import read_native_source
 from unittest import mock
 
@@ -823,22 +824,11 @@ int main() {
         with tempfile.TemporaryDirectory(prefix="coffee-recorder-start-factory-") as directory:
             source = Path(directory) / "recorder_make_start.cpp"
             binary = Path(directory) / "recorder_make_start"
-            pressure_object = Path(directory) / "pressure_sensor.o"
-            c_compiler = shutil.which("cc") or shutil.which("clang") or \
-                shutil.which("gcc")
-            self.assertIsNotNone(c_compiler)
-            built_pressure = subprocess.run([
-                c_compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
-                "-I", str(ROOT / "firmware/native_transport"), "-c",
-                str(ROOT / "firmware/native_transport/pressure_sensor.c"),
-                "-o", str(pressure_object)], text=True, capture_output=True)
-            self.assertEqual(built_pressure.returncode, 0,
-                             built_pressure.stdout + built_pressure.stderr)
             source.write_text(witness, encoding="utf-8")
             built = subprocess.run([
                 compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
                 "-I", str(ROOT / "firmware/native_transport"),
-                str(source), str(pressure_object), "-o", str(binary)],
+                str(source), rust_library(), "-o", str(binary)],
                 text=True, capture_output=True)
             self.assertEqual(built.returncode, 0,
                              built.stdout + built.stderr)
@@ -2681,18 +2671,10 @@ int main() {
 '''
         with tempfile.TemporaryDirectory(prefix="coffee-stop-scale-chain-") as directory:
             work = Path(directory)
-            scale_object = work / "bookoo_scale.o"
             timer_object = work / "bookoo_scale_timer.o"
-            pressure_object = work / "pressure_sensor.o"
             witness_path = work / "stop_scale_chain.cpp"
             binary = work / "stop_scale_chain"
             witness_path.write_text(witness)
-            built_scale = subprocess.run([
-                c_compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
-                "-I", str(native), "-c", str(native / "bookoo_scale.c"),
-                "-o", str(scale_object)], text=True, capture_output=True)
-            self.assertEqual(built_scale.returncode, 0,
-                             built_scale.stdout + built_scale.stderr)
             built_timer = subprocess.run([
                 c_compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
                 "-I", str(native), "-c",
@@ -2700,19 +2682,12 @@ int main() {
                 text=True, capture_output=True)
             self.assertEqual(built_timer.returncode, 0,
                              built_timer.stdout + built_timer.stderr)
-            built_pressure = subprocess.run([
-                c_compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
-                "-I", str(native), "-c",
-                str(native / "pressure_sensor.c"), "-o", str(pressure_object)],
-                text=True, capture_output=True)
-            self.assertEqual(built_pressure.returncode, 0,
-                             built_pressure.stdout + built_pressure.stderr)
             built = subprocess.run([
                 compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
                 "-I", str(native), str(witness_path),
-                str(native / "shot_recorder.cpp"), str(scale_object),
+                str(native / "shot_recorder.cpp"),
                 str(timer_object),
-                str(pressure_object),
+                rust_library(),
                 "-o", str(binary)], text=True, capture_output=True)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             completed = subprocess.run([str(binary)], text=True,

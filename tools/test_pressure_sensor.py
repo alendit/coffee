@@ -8,11 +8,11 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from tools.rust_host import rust_library
 from tools.native_source import read_native_source
 
 
 NATIVE = ROOT / "firmware" / "native_transport"
-SOURCE = NATIVE / "pressure_sensor.c"
 TEST = ROOT / "tools" / "native_transport" / "test_pressure_sensor.cpp"
 DATA_PLANE = NATIVE / "data_plane.cpp"
 
@@ -54,16 +54,10 @@ def main():
     verify_shared_porta_owner()
     with tempfile.TemporaryDirectory(prefix="coffee-pressure-test-") as directory:
         executable = Path(directory) / "test_pressure_sensor"
-        c_compiler = os.environ.get("CC", "cc")
         cxx_compiler = os.environ.get("CXX", "c++")
-        object_file = Path(directory) / "pressure_sensor.o"
-        subprocess.run([
-            c_compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
-            "-I", str(NATIVE), "-c", str(SOURCE), "-o", str(object_file),
-        ], check=True)
         subprocess.run([
             cxx_compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror",
-            "-I", str(NATIVE), str(TEST), str(object_file), "-o", str(executable),
+            "-I", str(NATIVE), str(TEST), rust_library(), "-o", str(executable),
         ], check=True)
         subprocess.run([str(executable)], check=True)
 

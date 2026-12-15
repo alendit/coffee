@@ -310,7 +310,7 @@ class NativeOwnerSeamTests(unittest.TestCase):
         self.assertIn("ble_gap_conn_find(handle, &desc)", actual)
 
     def test_native_module_is_staged_and_links_the_existing_idf_bt_owner(self):
-        for source in ("coffee_ble.c", "bookoo_scale.c",
+        for source in ("coffee_ble.c",
                        "bookoo_scale_gatt.c", "bookoo_scale_lifecycle.c"):
             self.assertIn(source, CORE_CMAKE)
         self.assertIn("idf_component_get_property(COFFEE_BT_COMPONENT_LIB bt COMPONENT_LIB)",

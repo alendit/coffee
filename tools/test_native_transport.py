@@ -1249,10 +1249,6 @@ int main() {
 #include "pump_flow_debug.h"
 #include "pressure_sensor.h"
 
-extern "C" {
-#include "pressure_sensor.c"
-}
-
 using TickType_t = uint32_t;
 static constexpr TickType_t portMAX_DELAY = UINT32_MAX;
 static constexpr int pdTRUE = 1;
@@ -1502,7 +1498,7 @@ int main() {
 ''', encoding="utf-8")
             built = subprocess.run([
                 compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror",
-                "-I", str(CORE_DIR), str(witness_path), "-o", str(binary),
+                "-I", str(CORE_DIR), str(witness_path), rust_library(), "-o", str(binary),
             ], text=True, capture_output=True, check=False, timeout=120)
             self.assertEqual(built.returncode, 0,
                              built.stdout + built.stderr)
@@ -3799,7 +3795,7 @@ int main() {
             built = subprocess.run([compiler, "-std=c++11", "-Wall", "-Wextra",
                 "-Werror", "-pthread", "-I", str(CORE_DIR), "-x", "c++",
                 str(path), str(CORE_DIR / "transport_core.c"),
-                str(CORE_DIR / "bookoo_scale.c"), "-o", str(binary)],
+                "-x", "none", rust_library(), "-o", str(binary)],
                 text=True, capture_output=True, check=False)
             self.assertEqual(built.returncode, 0, built.stderr)
             completed = subprocess.run([str(binary)], text=True,
@@ -8195,8 +8191,6 @@ bool coffee_ble_brew_timer_event(const coffee_bookoo_timer_event_t *event) {
     last_brew_timer_event = *event;
     return true;
 }
-extern "C" void coffee_pressure_status_refresh(
-        coffee_pressure_status_t *, uint64_t) {}
 extern "C" bool coffee_uart_preinfusion_update(const char *, uint32_t,
         bool, bool) { return true; }
 extern "C" bool coffee_uart_preinfusion_stop_request(const char *, uint32_t) {
