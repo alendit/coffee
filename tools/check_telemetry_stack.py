@@ -226,6 +226,18 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     gatt = max(path(task, "coffee_scale_gatt_" + operation) for operation in (
         "setup_begin_peer_mtu", "setup_begin_wait_peer_mtu", "setup_mtu_result",
         "setup_peer_mtu_result", "service_event", "characteristic_event", "descriptor_event"))
+    if check_rust_stack.DIAGNOSTICS.intersection(rust):
+        if not check_rust_stack.DIAGNOSTICS.issubset(rust):
+            raise RuntimeError("incomplete Bluetooth diagnostic entry set")
+        probe = max(path(task, "coffee_scale_gatt_command_probe_" + operation)
+                    for operation in ("begin", "descriptor_event", "subscription_result"))
+        check("BLE command probe before callbacks", probe, manager)
+        # Discovery and the optional command probe use the same GATT table.
+        gatt = max(gatt, probe)
+        check("BLE probe transitions", max(
+            path(task, "diagnostic_probe_event_matches", "coffee_scale_diag_probe_matches"),
+            *(path(task, "coffee_scale_diag_probe_" + operation)
+              for operation in ("start", "finish", "reject", "disconnect"))), manager)
     check("BLE discovery before callbacks", gatt, manager)
     callbacks = ("gatt_exchange_mtu", "gatt_discover_service", "gatt_discover_characteristics",
                  "gatt_discover_descriptors", "gatt_write_cccd")
