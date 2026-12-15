@@ -68,19 +68,15 @@ def verify_analysis_copy(original, analysis):
 
 
 def check_brew_cycle_frame(elf, toolchain):
-    """Prevent bulk snapshots returning to the recurring brew frame.
-
-    This is a frame regression gate, not a bound on the dynamically loaded
-    algorithm or every call path of the brew task. The previous local copies
-    occupied a 1856 B frame on its 4096 B stack.
-    """
+    """Keep the per-cycle frame gate in addition to the complete worker bound."""
     if __package__:
         from .check_storage_startup_stack import _compiled_frame, _parse_frames, _parse_symbols, _run
     else:
         from check_storage_startup_stack import _compiled_frame, _parse_frames, _parse_symbols, _run
     symbols = _parse_symbols(_run([
         str(toolchain / "xtensa-esp32s3-elf-nm"), "-C", "-S", str(elf)]))
-    matches = [symbol for symbol in symbols if symbol[2] == "cycle"]
+    matches = [symbol for symbol in symbols if "coffee::brew::runtime::" in symbol[2]
+               and symbol[2].endswith("::cycle")]
     if len(matches) != 1:
         raise RuntimeError("expected one compiled brew cycle, got %d" % len(matches))
     frames = _parse_frames(_run([
@@ -124,7 +120,10 @@ def verify_rust_bounds(rust, *, recovery=False):
         if node["peak_bytes"] != peak:
             raise ValueError(f"incorrect internal peak for {name}")
         checked[addr] = peak
-        dispatch = name == spec.PRESSURE or name in spec.CALLBACKS
+        native = node["platform_callees"]
+        if recovery and native or set(native.values()) - spec.DIRECT_IMPORTS:
+            raise ValueError(f"unapproved platform import in {name}")
+        dispatch = name == spec.PRESSURE or name in spec.CALLBACKS or bool(native)
         if node["excludes_external_callback"] is not dispatch:
             raise ValueError(f"incorrect callback classification for {name}")
         below = max((retained.get(c, 0) for c in children), default=0)
@@ -140,7 +139,7 @@ def verify_rust_bounds(rust, *, recovery=False):
     if (not required.issubset(entries) or entries != rust["entry_peaks_bytes"]
             or external != rust["retained_at_callback_bytes"]
             or max(entries.values()) != rust["max_internal_bytes"]
-            or max(entries.values()) > spec.MAX_INTERNAL_BYTES):
+            or any(v > spec.entry_budget(k) for k, v in entries.items())):
         raise ValueError("inconsistent Rust entry bounds")
     if recovery:
         if set(entries) != required or external:

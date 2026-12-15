@@ -21,7 +21,7 @@ class FirmwareReceiptTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as output:
             path = Path(output) / "changed.json"
             for change in ("image", "cycle", "peak", "callback", "overflow",
-                           "driver", "prefix", "allocation"):
+                           "driver", "prefix", "allocation", "import", "task_budget"):
                 with self.subTest(change=change):
                     report = json.loads(receipt.read_text())
                     rust = report["rust"]
@@ -34,6 +34,12 @@ class FirmwareReceiptTests(unittest.TestCase):
                         node["peak_bytes"] += 16
                     elif change == "callback":
                         rust["retained_at_callback_bytes"].popitem()
+                    elif change == "import":
+                        caller = next(node for node in rust["functions"].values()
+                                      if node["platform_callees"])
+                        caller["platform_callees"].popitem()
+                    elif change == "task_budget":
+                        rust["selected_task_paths"]["Platform coffee_brew_task"]["available_bytes"] += 16
                     elif change == "driver":
                         rust["platform"]["roots"].popitem()
                     elif change == "prefix":

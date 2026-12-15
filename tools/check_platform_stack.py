@@ -17,7 +17,7 @@ else:
 
 TX = ("lock_target_port", "unlock_target_port", "write_fifo_some",
       "abort_tx_on_fault", "pause_one_tick", "finish_target_write")
-DRIVERS = {*TX, "i2c_master_transmit", "i2c_master_receive"}
+DRIVERS = {*TX, *xt.TASK_STACK, "i2c_master_transmit", "i2c_master_receive"}
 
 
 def verify(rust):
@@ -32,6 +32,20 @@ def verify(rust):
             known[addr] = node["peak_bytes"]
     if set(roots) != DRIVERS or set(graph).intersection(known):
         raise ValueError("unexpected driver evidence")
+    # Every Rust-to-native edge must survive the join. A closed Rust root
+    # already has its separately verified bound. For open nodes, compare
+    # exact frames and all successors across the two views of the ELF.
+    for addr, rust_node in rust["functions"].items():
+        imports = rust_node["platform_callees"]
+        for target, name in imports.items():
+            if graph.get(target, {}).get("name") != name or target in rust["functions"]:
+                raise ValueError(f"missing platform call to {name}")
+        if addr in graph or imports:
+            node = graph.get(addr, {})
+            if (node.get("name") != rust_node["name"]
+                    or node["frame_bytes"] != rust_node["frame_bytes"]
+                    or set(node["callees"]) != set(rust_node["callees"]) | imports.keys()):
+                raise ValueError(f"inconsistent shared graph at {addr}")
     for addr, node in sorted(graph.items(), key=lambda item: item[1]["peak_bytes"]):
         frame = node["frame_bytes"]
         extra = 32 if node["name"] == "s_i2c_start_end_command" else 0
@@ -45,9 +59,16 @@ def verify(rust):
     for name, root in roots.items():
         addr = root["address"]
         path = rust["selected_task_paths"].get("Platform " + name)
+        prefix = root["prefix_bytes"]
+        if name in xt.TASK_STACK:
+            available = xt.TASK_STACK[name] - rust["port_reserve_bytes"] - rust["irq_reserve_bytes"]
+            if (not path or prefix != 0 or path["available_bytes"] != available
+                    or rust["functions"].get(addr, {}).get("name") != name):
+                raise ValueError(f"incorrect full task budget for {name}")
+        elif prefix <= 0:
+            raise ValueError(f"missing driver prefix for {name}")
         if (addr not in graph or graph[addr]["name"] != name or not path
-                or root["prefix_bytes"] <= 0
-                or path["depth_bytes"] != root["prefix_bytes"] + known[addr]):
+                or path["depth_bytes"] != prefix + known[addr]):
             raise ValueError(f"incorrect driver budget at {name}")
     print(f"Verified {len(roots)} platform subtrees across {len(graph)} functions.")
 
@@ -186,6 +207,7 @@ class Platform:
         self.edges = {}
         self.roots = {}
         self.retained = rust["retained_at_callback_bytes"]
+        self.rust = {int(key, 16): node for key, node in rust["functions"].items()}
 
     def _word(self, elf, address):
         out = subprocess.check_output([
@@ -288,6 +310,16 @@ class Platform:
         raise ValueError(f"unknown ROM veneer at {address:#x}")
 
     def visit(self, address):
+        if address in self.rust:
+            node = self.rust[address]
+            name = node["name"]
+            if name in xt.CALLBACKS or name == xt.PRESSURE:
+                raise ValueError(f"unresolved callback in {name}")
+            self.names[address] = name
+            self.sizes[address] = node["frame_bytes"]
+            self.edges[address] = {int(x, 16) for x in
+                                   (*node["callees"], *node["platform_callees"])}
+            return
         rom = 0x40000000 <= address < 0x40070000
         pc = self.rom_body(address) if rom else address
         elf = self.rom if rom else self.elf

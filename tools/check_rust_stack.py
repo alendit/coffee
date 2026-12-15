@@ -55,6 +55,59 @@ PRESSURE = "coffee_pressure_acquisition_step"
 # Internal stack contract at every linked Rust entry, even when no task
 # caller is selected below. External callbacks need a separate allowance.
 MAX_INTERNAL_BYTES = 880
+# These entries are complete workers. Their budget includes the whole
+# task loop and is checked again with every native import expanded.
+TASK_STACK = {"coffee_brew_task": 4096}
+DIRECT_IMPORTS = {
+    "coffee_ble_output_stop_snapshot",
+    "coffee_brew_calculate",
+    "coffee_brew_enter",
+    "coffee_brew_finish_decision",
+    "coffee_brew_identity_arm",
+    "coffee_brew_identity_disarm",
+    "coffee_brew_leave",
+    "coffee_brew_observe_locked",
+    "coffee_brew_prepare_locked",
+    "coffee_brew_publish",
+    "coffee_brew_publish_locked",
+    "coffee_brew_read_events",
+    "coffee_brew_reset_baseline",
+    "coffee_brew_runtime_epoch",
+    "coffee_brew_take",
+    "coffee_brew_take_command",
+    "coffee_brew_tick",
+    "coffee_brew_wait",
+    "coffee_data_plane_brew_flush_override",
+    "coffee_data_plane_brew_input",
+    "coffee_data_plane_brew_lifecycle",
+    "coffee_data_plane_brew_request_snapshot",
+    "coffee_data_plane_brew_runtime_snapshot",
+    "coffee_data_plane_control_owner_wake",
+    "coffee_data_plane_pump_strength_auto_stop_admit",
+    "coffee_data_plane_pump_strength_auto_stop_cancel",
+    "coffee_data_plane_stop_input_snapshot",
+    "coffee_uart_brew_button_claim",
+    "coffee_uart_brew_button_release",
+    "coffee_uart_brew_button_renew",
+    "coffee_uart_brew_button_suppress",
+    "coffee_uart_brew_claim",
+    "coffee_uart_brew_cleaning_handoff",
+    "coffee_uart_brew_output_claim",
+    "coffee_uart_brew_output_program",
+    "coffee_uart_brew_output_release",
+    "coffee_uart_brew_output_renew",
+    "coffee_uart_brew_program",
+    "coffee_uart_brew_release",
+    "coffee_uart_brew_renew",
+    "coffee_uart_brew_session_renew",
+    "coffee_uart_brew_session_valid",
+}
+
+
+def entry_budget(name):
+    return TASK_STACK.get(name, MAX_INTERNAL_BYTES)
+
+
 # Only these single-purpose C ABI thunks may dispatch an argument as code.
 # Every one must call precisely the pointer received in a2. The call graph
 # ends at the external callback, whose separate budget includes all reentry.
@@ -65,9 +118,6 @@ CALLBACKS = {"coffee::transport::" + name for name in (
 )}
 CALLBACKS.update("coffee::pump::port::" + name for name in (
     "worker", "create", "attach", "release", "read", "write", "probe",
-))
-CALLBACKS.update("coffee::brew::owner::" + name for name in (
-    "take", "begin", "check", "action", "finish", "prepare", "calculate", "observe",
 ))
 CALLBACKS.add("coffee::workers::dispatch")
 CALLBACKS.update("coffee::scale::gatt::" + name for name in (
@@ -86,7 +136,7 @@ RECOVERY_ROOTS = {"coffee_ota_plan"}
 ROOTS = RECOVERY_ROOTS | {
     "coffee_telemetry_task", "coffee_storage_next", "coffee_record_heat",
     "coffee_display_plan", "coffee_display_applied",
-    "coffee_brew_task", "coffee_brew_decide",
+    "coffee_brew_task",
     "coffee_machine_profile_decode",
     "coffee_preinfusion_begin", "coffee_preinfusion_fail", "coffee_preinfusion_init",
     "coffee_preinfusion_observe", "coffee_preinfusion_stop_request_failed",
@@ -122,8 +172,6 @@ ROOTS = RECOVERY_ROOTS | {
     "coffee_pump_flow_settings_valid",
     "coffee_temperature_model_fit_reset", "coffee_temperature_model_fit_observe",
     "coffee_temperature_model_fit_finish", "coffee_thermal_fit_reason_name",
-    "coffee_thermal_update", "coffee_thermal_project",
-    "coffee_thermal_coast", "coffee_thermal_feedforward",
     "coffee_timer_admit", "coffee_timer_drain", "coffee_timer_prepare",
     "coffee_timer_receipt", "coffee_timer_snapshot",
     "coffee_bookoo_timer_command_name",
@@ -197,13 +245,8 @@ ROOTS = RECOVERY_ROOTS | {
     "coffee_reservation_transfer_to_lifecycle", "coffee_validate_egress_bytes",
     "coffee_port_wakeup", "coffee_scale_live_disconnect",
     "coffee_scale_live_invalidate", "coffee_scale_processor_new_generation",
-    "coffee_brew_pid_step", "coffee_brew_pid_reset", "coffee_brew_output_stop_calculate",
-    "coffee_steam_pid_config_valid", "coffee_steam_pid_step_filtered",
-    "coffee_brew_gesture_observe", "coffee_brew_input_safety",
-    "coffee_brew_input_safety_name", "coffee_brew_path_active", "coffee_brew_rx_fresh",
-    "coffee_brew_startup_prime_safe", "coffee_brew_steam_input_safe",
-    "coffee_brew_steam_pump_exit_suppressed", "coffee_brew_telemetry_gap_changed",
-    "coffee_brew_timer_is_idle",
+    "coffee_brew_gesture_observe", "coffee_brew_startup_prime_safe",
+    "coffee_brew_steam_input_safe", "coffee_brew_steam_pump_exit_suppressed",
     "coffee_pump_task", "coffee_port_open", "coffee_port_close", "coffee_port_ready",
     "coffee_port_read", "coffee_port_write", "coffee_port_probe", "coffee_port_sample",
     PRESSURE, "coffee_pressure_status_refresh",
@@ -222,7 +265,7 @@ mul.s mull mulsh muluh neg ole.s olt.s or rfr sext sll slli src srl srai srli su
 trunc.s utrunc.s ufloat.s ule.s ult.s un.s wfr xor rsil rsr.prid moveqz neg.s saltu
 madd.s msub.s sra movltz oeq.s ueq.s abs.s nsau movnez movf movt
 addexp.s addexpm.s const.s divn.s maddn.s mksadj.s nexp01.s sqrt0.s
-div0.s mkdadj.s rsr.ps movgez abs quou remu subx2 subx4 subx8
+div0.s mkdadj.s rsr.ps movgez abs quos quou remu subx2 subx4 subx8
 """.split())
 STORES = {"s8i", "s16i", "s32i", "s32i.n", "ssi"}
 BRANCHES = set("""
@@ -557,6 +600,8 @@ def check(objdump, elf, symbols, frame_sets, evidence=None, *, recovery=False):
             raise ValueError("unrecognized newlib sqrtf symbol")
         sqrtf = int(matches[0], 16)
         math[sqrtf] = (98, "__ieee754_sqrtf")
+    imports = {a: name for a, _, name in symbols if name in DIRECT_IMPORTS}
+    native = {}
     frames, graph = {}, {}
     pending = deque(functions)
     while pending:
@@ -574,7 +619,9 @@ def check(objdump, elf, symbols, frame_sets, evidence=None, *, recovery=False):
                 "--stop-address=%#x" % (address+size), str(elf)], text=True)
 
         graph[address] = calls(disassemble(address), address, size, frames[address], name,
-                               disassemble_at=disassemble if name in MATH_HELPERS else None)
+                               disassemble_at=disassemble)
+        native[address] = graph[address].intersection(imports)
+        graph[address] -= native[address]
         if address == sqrtf and (frames[address] != 16 or graph[address]):
             raise ValueError("expected a leaf assembly sqrtf with a 16-byte frame")
         for target in graph[address]:
@@ -582,12 +629,14 @@ def check(objdump, elf, symbols, frame_sets, evidence=None, *, recovery=False):
                 functions[target] = math[target]
                 pending.append(target)
     depths = peaks(graph, frames, {a: item[2] for a, item in ROM_LEAVES.items()})
-    dispatch = {a for a, (_, name) in functions.items() if name == PRESSURE or name in CALLBACKS}
+    dispatch = {a for a, (_, name) in functions.items()
+                if name == PRESSURE or name in CALLBACKS or native[a]}
     retained = callback_depths(graph, frames, depths, dispatch)
     results, external = {}, {}
     for address, (_, name) in sorted(functions.items()):
         targets = [functions[t][1] if t in functions else ROM_LEAVES[t][0]
                    for t in sorted(graph[address])]
+        targets.extend(imports[t] for t in sorted(native[address]))
         if name == PRESSURE or name in CALLBACKS:
             targets.append("external I/O excluded")
         print(f"Rust {name}: frame={frames[address]} peak={depths[address]} B",
@@ -596,9 +645,9 @@ def check(objdump, elf, symbols, frame_sets, evidence=None, *, recovery=False):
             results[name] = depths[address]
             if address in retained:
                 external[name] = retained[address]
-            if depths[address] > MAX_INTERNAL_BYTES:
+            if depths[address] > entry_budget(name):
                 raise ValueError(f"{name} requires {depths[address]} B internally, "
-                                 f"above the {MAX_INTERNAL_BYTES} B Rust entry budget")
+                                 f"above the {entry_budget(name)} B Rust entry budget")
     print(f"Verified {len(results)} Rust entry points, {len(graph)} linked functions")
     print(f"Closed call graphs: {len(results) - len(external)}. "
           f"Entries requiring an external callback bound: {len(external)}.")
@@ -617,7 +666,8 @@ def check(objdump, elf, symbols, frame_sets, evidence=None, *, recovery=False):
             "functions": {hex(a): {
                 "name": name, "frame_bytes": frames[a], "peak_bytes": depths[a],
                 "callees": [hex(t) for t in sorted(graph[a])],
-                "excludes_external_callback": name in CALLBACKS or name == PRESSURE,
+                "platform_callees": {hex(t): imports[t] for t in sorted(native[a])},
+                "excludes_external_callback": a in dispatch,
             } for a, (_, name) in sorted(functions.items())},
         })
     return results
