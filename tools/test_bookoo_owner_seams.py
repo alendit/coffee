@@ -44,11 +44,7 @@ class NativeOwnerSeamTests(unittest.TestCase):
                       "UART_STOP_BITS_1",
                       "COFFEE_PUMP_STRENGTH_UART_TX_GPIO",
                       "COFFEE_PUMP_STRENGTH_UART_RX_GPIO",
-                      "COFFEE_PUMP_STRENGTH_I2C_SDA_GPIO",
-                      "COFFEE_PUMP_STRENGTH_I2C_SCL_GPIO",
                       "pump_strength_boot_probe(io, &link)",
-                      "i2c_new_master_bus(&bus_config, &i2c_bus)",
-                      "i2c_master_bus_add_device(i2c_bus, &pressure_config",
                       "kPumpUartCommandGapUs",
                       "wait_command_gap()",
                       "coffee_pump_strength_startup_calibration_attempt",
@@ -68,11 +64,9 @@ class NativeOwnerSeamTests(unittest.TestCase):
             self.assertNotIn(token, owner)
         self.assertIn("bool uart_switch_to_i2c()", owner)
         self.assertIn("if (!interface_switch_committed()) return false;", owner)
-        self.assertEqual(DATA_PLANE.count("i2c_new_master_bus("), 1)
         self.assertIn("if (uart_installed && !end_uart()) return false;", owner)
-        self.assertIn("if ((i2c_ready || i2c_bus != nullptr || i2c_device != nullptr) &&", owner)
         self.assertIn("if (uart_ready) return true;", owner)
-        self.assertIn("pump_strength_wait_for_work(io, &pressure", owner)
+        self.assertIn("pump_strength_wait_for_work(io,", owner)
         self.assertIn("(void)ulTaskNotifyTake(pdTRUE, timeout);", owner)
         self.assertIn("coffee_uart_startup_prime_cancel", DATA_PLANE)
         self.assertIn("coffee_data_plane_pump_strength_startup_notify", COFFEE_UART)

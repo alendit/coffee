@@ -63,6 +63,9 @@ CALLBACKS = {"coffee::transport::" + name for name in (
     "lifecycle::reserve", "lifecycle::install", "lifecycle::port_op",
     "lifecycle::timed", "lifecycle::publish",
 )}
+CALLBACKS.update("coffee::pump::port::" + name for name in (
+    "worker", "create", "attach", "release", "read", "write", "probe",
+))
 CALLBACKS.add("coffee::scale::lifecycle::start")
 CALLBACKS.update("coffee::scale::gatt::" + name for name in (
     "request", "characteristics", "descriptors", "subscribe",
@@ -199,7 +202,7 @@ ROOTS = {
     "coffee_owner_claim_mask", "coffee_reservation_preclaim", "coffee_reservation_release",
     "coffee_reservation_transfer_to_lifecycle", "coffee_validate_egress_bytes",
     "coffee_validate_uart_pair",
-    "coffee_pressure_acquisition_next_wakeup_us", "coffee_scale_live_disconnect",
+    "coffee_port_wakeup", "coffee_scale_live_disconnect",
     "coffee_scale_live_invalidate", "coffee_scale_processor_new_generation",
     "coffee_brew_pid_step", "coffee_brew_pid_reset", "coffee_brew_output_stop_calculate",
     "coffee_steam_pid_config_valid", "coffee_steam_pid_step_filtered",
@@ -208,7 +211,9 @@ ROOTS = {
     "coffee_brew_startup_prime_safe", "coffee_brew_steam_input_safe",
     "coffee_brew_steam_pump_exit_suppressed", "coffee_brew_telemetry_gap_changed",
     "coffee_brew_timer_is_idle",
-    "coffee_pressure_acquisition_init", PRESSURE, "coffee_pressure_status_refresh",
+    "coffee_pump_task", "coffee_port_open", "coffee_port_close", "coffee_port_ready",
+    "coffee_port_read", "coffee_port_write", "coffee_port_probe", "coffee_port_sample",
+    PRESSURE, "coffee_pressure_status_refresh",
     "coffee_scale_handoff_init", "coffee_scale_handoff_push", "coffee_scale_handoff_take",
     "coffee_scale_live_init", "coffee_scale_live_connect", "coffee_scale_live_publish",
     "coffee_scale_live_snapshot", "coffee_scale_parse_advertisement",

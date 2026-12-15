@@ -27,9 +27,9 @@ const I2C_READ: u8 = 2;
 
 #[repr(C)]
 pub struct Io {
-    context: *mut c_void,
-    start: Option<unsafe extern "C" fn(*mut c_void) -> i32>,
-    read: Option<unsafe extern "C" fn(*mut c_void, *mut u8) -> i32>,
+    pub(crate) context: *mut c_void,
+    pub(crate) start: Option<unsafe extern "C" fn(*mut c_void) -> i32>,
+    pub(crate) read: Option<unsafe extern "C" fn(*mut c_void, *mut u8) -> i32>,
 }
 
 struct Reading {
@@ -140,8 +140,8 @@ pub struct Status {
     i2c: I2cDiagnostics,
 }
 
-#[derive(Default, Clone, Copy)]
-#[repr(C)]
+#[derive(Default)]
+#[cfg_attr(not(target_arch = "xtensa"), repr(C))]
 pub struct Acquisition {
     bus_available: u8,
     conversion_pending: u8,
@@ -154,6 +154,7 @@ pub struct Acquisition {
     last_reason: u8,
     filter_count: u8,
     filter_next: u8,
+    #[cfg(not(target_arch = "xtensa"))]
     reserved: u8,
     conversion_started_us: u64,
     conversion_ready_us: u64,
@@ -171,6 +172,7 @@ pub struct Acquisition {
     sample_valid: u8,
     has_sample: u8,
     has_filtered_pressure: u8,
+    #[cfg(not(target_arch = "xtensa"))]
     reserved2: u8,
     i2c: I2cDiagnostics,
 }
@@ -182,6 +184,7 @@ const _: () = {
     assert!(offset_of!(Event, i2c_operation) == 65);
     assert!(size_of::<I2cDiagnostics>() == 24);
     assert!(offset_of!(Status, i2c) == 72);
+    #[cfg(not(target_arch = "xtensa"))]
     assert!(offset_of!(Acquisition, i2c) == 112);
 };
 
@@ -436,30 +439,52 @@ impl Acquisition {
     }
 }
 
+impl Acquisition {
+    pub(crate) fn new() -> Self {
+        Self {
+            next_sequence: 1,
+            ..Self::default()
+        }
+    }
+
+    // A close and reopen can both happen between samples. In that case the
+    // normal suspended step never ran. Discard its conversion and force the
+    // same generation change and filter reset on the next sample.
+    pub(crate) fn attached(&mut self) {
+        if self.bus_available != 0 {
+            self.bus_available = 0;
+            self.conversion_pending = 0;
+            self.last_reason = BUS_SUSPENDED;
+        }
+    }
+
+    pub(crate) fn wakeup(&self) -> u64 {
+        if self.bus_available == 0 {
+            0
+        } else if self.conversion_pending != 0 {
+            self.conversion_ready_us
+        } else {
+            self.next_start_us
+        }
+    }
+}
+
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_pressure_acquisition_init(state: Option<&mut MaybeUninit<Acquisition>>) {
     if let Some(state) = state {
-        state.write(Acquisition {
-            next_sequence: 1,
-            ..Acquisition::default()
-        });
+        state.write(Acquisition::new());
     }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_pressure_acquisition_next_wakeup_us(state: Option<&Acquisition>) -> u64 {
-    match state {
-        Some(s) if s.bus_available != 0 => {
-            if s.conversion_pending != 0 {
-                s.conversion_ready_us
-            } else {
-                s.next_start_us
-            }
-        }
-        _ => 0,
-    }
+    state.map_or(0, Acquisition::wakeup)
 }
 
+// Keep the two synchronous dispatch sites separately visible to the ELF verifier.
+#[inline(never)]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_pressure_acquisition_step(
     state: Option<&mut Acquisition>,

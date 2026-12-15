@@ -107,11 +107,13 @@ struct PumpDimmerIo {
     bool uart_installed = false;
     bool uart_ready = false;
     bool uart_protocol_error = false;
-    bool i2c_ready = false;
     uint8_t configured_mode = COFFEE_PUMP_INTERFACE_UNKNOWN;
-    i2c_master_bus_handle_t i2c_bus = nullptr;
-    i2c_master_dev_handle_t i2c_device = nullptr;
-    i2c_master_dev_handle_t pressure_device = nullptr;
+    coffee_port_t *const port;
+
+    explicit PumpDimmerIo(void *context) : port(static_cast<coffee_port_t *>(context)) {}
+    PumpDimmerIo(const PumpDimmerIo &) = delete;
+    PumpDimmerIo &operator=(const PumpDimmerIo &) = delete;
+
     coffee_pump_link_status_t *link = nullptr;
     uint32_t mode_transition_prime_generation = 0;
     bool mode_switch_attempt_active = false;
@@ -138,8 +140,7 @@ struct PumpDimmerIo {
     bool begin_uart() {
         if (uart_ready) return true;
         if (uart_installed) return false;
-        if ((i2c_ready || i2c_bus != nullptr || i2c_device != nullptr) &&
-            !end_i2c()) return false;
+        if (!end_i2c()) return false;
         uart_config_t config = {};
         config.baud_rate = COFFEE_PUMP_STRENGTH_UART_BAUD;
         config.data_bits = UART_DATA_8_BITS;
@@ -187,67 +188,16 @@ struct PumpDimmerIo {
     }
 
     bool begin_i2c() {
-        if (i2c_ready) return true;
-        if (i2c_bus != nullptr || i2c_device != nullptr) return false;
         if (uart_installed && !end_uart()) return false;
-        i2c_master_bus_config_t bus_config = {};
-        bus_config.i2c_port = I2C_NUM_0;
-        bus_config.sda_io_num = static_cast<gpio_num_t>(
-            COFFEE_PUMP_STRENGTH_I2C_SDA_GPIO);
-        bus_config.scl_io_num = static_cast<gpio_num_t>(
-            COFFEE_PUMP_STRENGTH_I2C_SCL_GPIO);
-        bus_config.clk_source = I2C_CLK_SRC_DEFAULT;
-        bus_config.glitch_ignore_cnt = 7;
-        bus_config.intr_priority = 1;
-        bus_config.flags.enable_internal_pullup = false;
-        if (i2c_new_master_bus(&bus_config, &i2c_bus) != ESP_OK) {
-            i2c_bus = nullptr;
-            return false;
-        }
-        i2c_device_config_t device_config = {};
-        device_config.dev_addr_length = I2C_ADDR_BIT_LEN_7;
-        device_config.device_address = COFFEE_PUMP_I2C_ADDRESS;
-        device_config.scl_speed_hz = 100000U;
-        if (i2c_master_bus_add_device(i2c_bus, &device_config,
-                                      &i2c_device) != ESP_OK) {
-            i2c_device = nullptr;
-            (void)i2c_del_master_bus(i2c_bus);
-            i2c_bus = nullptr;
-            return false;
-        }
-        i2c_device_config_t pressure_config = {};
-        pressure_config.dev_addr_length = I2C_ADDR_BIT_LEN_7;
-        pressure_config.device_address = COFFEE_PRESSURE_ADC_ADDRESS;
-        pressure_config.scl_speed_hz = kPumpPowerI2cFrequencyHz;
-        if (i2c_master_bus_add_device(i2c_bus, &pressure_config,
-                                      &pressure_device) != ESP_OK) {
-            // Pressure is optional to pump-interface startup. The acquisition
-            // owner reports the fault without taking down DimmerLink.
-            pressure_device = nullptr;
-        }
-        i2c_ready = true;
+        if (!coffee_port_open(port)) return false;
         configured_mode = COFFEE_PUMP_INTERFACE_I2C;
         return true;
     }
 
     bool end_i2c() {
-        if (pressure_device != nullptr) {
-            if (i2c_master_bus_rm_device(pressure_device) != ESP_OK) return false;
-            pressure_device = nullptr;
-        }
-        if (i2c_device != nullptr) {
-            if (i2c_master_bus_rm_device(i2c_device) != ESP_OK) return false;
-            i2c_device = nullptr;
-        }
-        if (i2c_bus != nullptr) {
-            if (i2c_del_master_bus(i2c_bus) != ESP_OK) return false;
-            i2c_bus = nullptr;
-        }
-        i2c_ready = false;
         if (configured_mode == COFFEE_PUMP_INTERFACE_I2C)
             configured_mode = COFFEE_PUMP_INTERFACE_UNKNOWN;
-        return gpio_reset_pin(GPIO_NUM_1) == ESP_OK &&
-               gpio_reset_pin(GPIO_NUM_2) == ESP_OK;
+        return coffee_port_close(port);
     }
 
     bool begin_mode(uint8_t mode) {
@@ -256,7 +206,7 @@ struct PumpDimmerIo {
         return false;
     }
 
-    bool transport_ready() const { return uart_ready || i2c_ready; }
+    bool transport_ready() const { return uart_ready || coffee_port_ready(port); }
 
     bool interface_change_current() {
         if (mode_transition_prime_generation == 0 ||
@@ -371,15 +321,14 @@ struct PumpDimmerIo {
     int32_t i2c_read_register_result(uint8_t reg, uint8_t *value) {
         if (value == nullptr)
             return static_cast<int32_t>(ESP_ERR_INVALID_ARG);
-        if (!i2c_ready || i2c_device == nullptr)
+        if (!coffee_port_ready(port))
             return static_cast<int32_t>(ESP_ERR_INVALID_STATE);
         if (reg == COFFEE_PUMP_I2C_REGISTER_STATUS && link != nullptr) {
             link->i2c_status_discarded_valid = 0;
             link->i2c_status_authoritative_valid = 0;
         }
         uint8_t discarded = 0;
-        const esp_err_t discarded_result = i2c_master_transmit_receive(
-            i2c_device, &reg, 1, &discarded, 1, 200);
+        const esp_err_t discarded_result = coffee_port_read(port, reg, &discarded);
         last_command_tx_us = now_us();
         if (discarded_result != ESP_OK)
             return static_cast<int32_t>(discarded_result);
@@ -387,8 +336,7 @@ struct PumpDimmerIo {
             link->i2c_status_discarded_valid = 1;
             link->i2c_status_discarded = discarded;
         }
-        const esp_err_t result = i2c_master_transmit_receive(
-            i2c_device, &reg, 1, value, 1, 200);
+        const esp_err_t result = coffee_port_read(port, reg, value);
         last_command_tx_us = now_us();
         if (result == ESP_OK &&
             reg == COFFEE_PUMP_I2C_REGISTER_STATUS && link != nullptr) {
@@ -403,34 +351,21 @@ struct PumpDimmerIo {
     }
 
     int32_t i2c_probe_address_result(uint16_t address) {
-        if (!i2c_ready || i2c_bus == nullptr)
+        if (!coffee_port_ready(port))
             return static_cast<int32_t>(ESP_ERR_INVALID_STATE);
-        const esp_err_t result = i2c_master_probe(i2c_bus, address, 200);
+        const esp_err_t result = coffee_port_probe(port, address);
         last_command_tx_us = now_us();
         return static_cast<int32_t>(result);
     }
 
     bool i2c_write_register(uint8_t reg, uint8_t value) {
-        if (!i2c_ready || i2c_device == nullptr) return false;
+        if (!coffee_port_ready(port)) return false;
         if (mode_switch_attempt_active && !interface_switch_committed())
             return false;
-        const uint8_t bytes[2] = {reg, value};
         if (mode_switch_attempt_active) mode_switch_command_sent = true;
-        const esp_err_t result = i2c_master_transmit(
-            i2c_device, bytes, sizeof(bytes), 200);
+        const esp_err_t result = coffee_port_write(port, reg, value);
         last_command_tx_us = now_us();
         return result == ESP_OK;
-    }
-
-    coffee_pressure_io_result_t pressure_start_conversion() {
-        const uint8_t configuration = 0x9cU; // one shot, 15 SPS, PGA x1
-        return i2c_master_transmit(pressure_device, &configuration, 1,
-            kPressureI2cResponseTimeoutMs);
-    }
-
-    coffee_pressure_io_result_t pressure_read_conversion(uint8_t output[3]) {
-        return i2c_master_receive(pressure_device, output, 3,
-            kPressureI2cResponseTimeoutMs);
     }
 
     bool read_level(uint8_t *level) {
@@ -832,52 +767,41 @@ TickType_t pump_strength_deadline_wait_ticks(uint64_t deadline_us) {
 }
 
 coffee_pressure_io_result_t pump_pressure_start_conversion(void *context) {
-    return static_cast<PumpDimmerIo *>(context)->pressure_start_conversion();
+    const uint8_t configuration = 0x9cU; // one shot, 15 SPS, PGA x1
+    return i2c_master_transmit(static_cast<i2c_master_dev_handle_t>(context),
+        &configuration, 1, kPressureI2cResponseTimeoutMs);
 }
 
 coffee_pressure_io_result_t pump_pressure_read_conversion(
     void *context, uint8_t output[3]) {
-    return static_cast<PumpDimmerIo *>(context)->pressure_read_conversion(output);
+    return i2c_master_receive(static_cast<i2c_master_dev_handle_t>(context),
+        output, 3, kPressureI2cResponseTimeoutMs);
 }
 
-void pump_strength_pressure_step(PumpDimmerIo &io,
-                                coffee_pressure_acquisition_t *acquisition) {
-    if (acquisition == nullptr) return;
-    const coffee_pressure_io_t pressure_io = {
-        &io, pump_pressure_start_conversion, pump_pressure_read_conversion};
+void pump_strength_pressure_step(PumpDimmerIo &io) {
     coffee_pressure_event_t event = {};
     coffee_pressure_status_t status = {};
-    const bool bus_available = io.i2c_ready && io.i2c_bus != nullptr;
-    // The optional ADC can fail to attach while the dimmer bus is usable.
-    const bool adc_available = bus_available && io.pressure_device != nullptr;
-    const bool emitted = coffee_pressure_acquisition_step(acquisition,
-        adc_available ? &pressure_io : nullptr, bus_available, now_us(), &event, &status);
+    const bool emitted = coffee_port_sample(io.port, pump_pressure_start_conversion,
+        pump_pressure_read_conversion, now_us(), &event, &status);
     portENTER_CRITICAL(&s_lock);
     s_pressure_status = status;
     portEXIT_CRITICAL(&s_lock);
     if (emitted) (void)coffee_data_plane_pressure_event(&event);
 }
 
-void pump_strength_wait_for_work(PumpDimmerIo &io,
-    const coffee_pressure_acquisition_t *pressure, TickType_t requested) {
+void pump_strength_wait_for_work(PumpDimmerIo &io, TickType_t requested) {
     TickType_t timeout = requested;
-    if (io.i2c_ready && pressure != nullptr) {
-        const uint64_t deadline =
-            coffee_pressure_acquisition_next_wakeup_us(pressure);
-        if (deadline != 0) {
-            const TickType_t pressure_wait =
-                pump_strength_deadline_wait_ticks(deadline);
-            if (timeout == portMAX_DELAY || pressure_wait < timeout)
-                timeout = pressure_wait;
-        }
+    const uint64_t deadline = coffee_port_wakeup(io.port);
+    if (deadline != 0) {
+        const TickType_t pressure_wait = pump_strength_deadline_wait_ticks(deadline);
+        if (timeout == portMAX_DELAY || pressure_wait < timeout)
+            timeout = pressure_wait;
     }
     (void)ulTaskNotifyTake(pdTRUE, timeout);
 }
 
-void pump_strength_task(void *) {
-    PumpDimmerIo io;
-    coffee_pressure_acquisition_t pressure = {};
-    coffee_pressure_acquisition_init(&pressure);
+void pump_strength_task(void *context) {
+    PumpDimmerIo io(context);
     coffee_pump_link_status_t link = {};
     io.link = &link;
     pump_power_diagnostics_sample(&link);
@@ -892,13 +816,13 @@ void pump_strength_task(void *) {
         if (!io.transport_ready()) {
             (void)pump_strength_boot_probe(io, &link);
             if (!io.transport_ready()) {
-                pump_strength_pressure_step(io, &pressure);
+                pump_strength_pressure_step(io);
                 portENTER_CRITICAL(&s_lock);
                 coffee_pump_strength_worker_available(&s_pump_strength,
                     false, "interface_init");
                 portEXIT_CRITICAL(&s_lock);
                 pump_link_publish(link);
-                pump_strength_wait_for_work(io, &pressure,
+                pump_strength_wait_for_work(io,
                     pdMS_TO_TICKS(kPumpStartupPrimeRetryUs / 1000U));
                 continue;
             }
@@ -1005,13 +929,13 @@ void pump_strength_task(void *) {
         const uint64_t retry_wait_us =
             coffee_pump_strength_retry_wait_remaining_us(
                 &set_ack_retry, now_us());
-        if (!io.i2c_ready || !has_target)
-            pump_strength_pressure_step(io, &pressure);
+        if (!coffee_port_ready(io.port) || !has_target)
+            pump_strength_pressure_step(io);
         if (set_ack_uncertain && recovery_pending && retry_wait_us != 0) {
             const TickType_t retry_wait = pump_strength_deadline_wait_ticks(
                 set_ack_retry.next_retry_at_us);
             if (!has_target)
-                pump_strength_wait_for_work(io, &pressure, retry_wait);
+                pump_strength_wait_for_work(io, retry_wait);
             else
                 (void)ulTaskNotifyTake(pdTRUE, retry_wait);
             continue;
@@ -1025,14 +949,14 @@ void pump_strength_task(void *) {
             const TickType_t interface_wait =
                 pdMS_TO_TICKS(kPumpStartupPrimeRetryUs / 1000U);
             if (!has_target)
-                pump_strength_wait_for_work(io, &pressure, interface_wait);
+                pump_strength_wait_for_work(io, interface_wait);
             else
                 (void)ulTaskNotifyTake(pdTRUE, interface_wait);
             continue;
         }
         if (!has_target) {
             if (startup_calibrated) {
-                pump_strength_wait_for_work(io, &pressure, portMAX_DELAY);
+                pump_strength_wait_for_work(io, portMAX_DELAY);
                 continue;
             }
 
@@ -1047,7 +971,7 @@ void pump_strength_task(void *) {
                         startup_retry_at_us, startup_now_us) ?
                     pump_strength_deadline_wait_ticks(startup_retry_at_us) :
                     portMAX_DELAY;
-                pump_strength_wait_for_work(io, &pressure, timeout);
+                pump_strength_wait_for_work(io, timeout);
                 continue;
             }
             if (startup_retry_at_us > startup_now_us) {
@@ -1056,7 +980,7 @@ void pump_strength_task(void *) {
                     false, 0, false, 0,
                     last_startup_attempt_error[0] == '\0' ?
                         "retry_interval" : last_startup_attempt_error);
-                pump_strength_wait_for_work(io, &pressure,
+                pump_strength_wait_for_work(io,
                     pump_strength_deadline_wait_ticks(startup_retry_at_us));
                 continue;
             }
@@ -1067,7 +991,7 @@ void pump_strength_task(void *) {
                 pump_strength_startup_publish(
                     COFFEE_PUMP_STARTUP_CALIBRATION_DEFERRED,
                     false, 0, false, 0, "control_owner_busy");
-                pump_strength_wait_for_work(io, &pressure, portMAX_DELAY);
+                pump_strength_wait_for_work(io, portMAX_DELAY);
                 continue;
             }
 

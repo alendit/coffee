@@ -489,7 +489,7 @@ class NativeCoreTests(unittest.TestCase):
     def test_startup_prime_admission_and_retry_wakeup_use_the_native_owner(self):
         uart = read_native_source((CORE_DIR / "coffee_uart.c"))
         data_plane = read_native_source("data_plane.cpp")
-        task_start = data_plane.index("void pump_strength_task(void *) {")
+        task_start = data_plane.index("void pump_strength_task(void *context) {")
         task_end = data_plane.index("\nvoid telemetry_task(void *context)", task_start)
         task = data_plane[task_start:task_end]
         mode_claim = task.index("coffee_uart_startup_prime_claim(")
@@ -526,7 +526,7 @@ class NativeCoreTests(unittest.TestCase):
                       "                set_ack_retry.next_retry_at_us)", task)
         retry_wait_block = task[retry_wait:task.index("\n        (void)target", retry_wait)]
         self.assertIn("if (!has_target)", retry_wait_block)
-        self.assertIn("pump_strength_wait_for_work(io, &pressure, retry_wait);",
+        self.assertIn("pump_strength_wait_for_work(io, retry_wait);",
                       retry_wait_block)
         self.assertIn("(void)ulTaskNotifyTake(pdTRUE, retry_wait);",
                       retry_wait_block)
@@ -765,20 +765,12 @@ int main() {
         witness = r'''
 #include <cassert>
 #include <cstddef>
+#include <initializer_list>
 #include <cstdint>
 #include "pump_strength_transport.hpp"
 
 using std::size_t;
-using esp_err_t = int32_t;
-struct FakeI2cBus {};
-struct FakeI2cDevice {};
-using i2c_master_bus_handle_t = FakeI2cBus *;
-using i2c_master_dev_handle_t = FakeI2cDevice *;
-static FakeI2cBus expected_bus;
-static FakeI2cDevice expected_device;
-static constexpr esp_err_t ESP_OK = 0;
-static constexpr esp_err_t ESP_ERR_INVALID_ARG = 0x102;
-static constexpr esp_err_t ESP_ERR_INVALID_STATE = 0x103;
+#include "pump_port_idf.hpp"
 static uint64_t fake_now = 123;
 static esp_err_t transfer_result = 0x107;
 static esp_err_t address_probe_result = 0x105;
@@ -802,10 +794,13 @@ esp_err_t i2c_master_probe(i2c_master_bus_handle_t bus, uint16_t address,
     return address_probe_result;
 }
 
+esp_err_t i2c_master_transmit(FakeI2cDevice *, const uint8_t *, size_t, int) {
+    assert(false);
+    return -1;
+}
+
 struct PumpDimmerIo {
-    bool i2c_ready = false;
-    i2c_master_bus_handle_t i2c_bus = nullptr;
-    i2c_master_dev_handle_t i2c_device = nullptr;
+    coffee_port_t *port;
     coffee_pump_link_status_t *link = nullptr;
     uint64_t last_command_tx_us = 0;
 '''
@@ -813,11 +808,10 @@ struct PumpDimmerIo {
         witness += r'''
 };
 
-int main() {
-    PumpDimmerIo io;
-    io.i2c_ready = true;
-    io.i2c_bus = &expected_bus;
-    io.i2c_device = &expected_device;
+void exercise(void *context) {
+    auto *port = static_cast<coffee_port_t *>(context);
+    PumpDimmerIo io{port};
+    assert(coffee_port_open(port));
     uint8_t version = 0;
     assert(io.i2c_read_register_result(0x03, &version) == 0x107);
     assert(transfer_calls == 1 && io.last_command_tx_us == fake_now);
@@ -826,12 +820,63 @@ int main() {
     transfer_result = ESP_OK;
     assert(io.i2c_read_register(0x03, &version));
     assert(version == 1 && transfer_calls == 3);
-    io.i2c_ready = false;
+    // A reopen before the next pressure sample invalidates the first
+    // conversion even if the driver reuses the same device address.
+    static unsigned starts;
+    const auto start = [](void *adc) -> int32_t {
+        assert(adc == &adc_device && adc_device.live);
+        ++starts;
+        return 0;
+    };
+    const auto no_read = [](void *, uint8_t *) -> int32_t { assert(false); return -1; };
+    coffee_pressure_status_t status{};
+    coffee_pressure_event_t event{};
+    coffee_port_sample(port, start, no_read, 1, &event, &status);
+    const auto deadline = coffee_port_wakeup(port);
+    assert(starts == 1 && deadline > 1);
+    assert(coffee_port_close(port) && coffee_port_open(port));
+    coffee_port_sample(port, start, no_read, deadline, &event, &status);
+    assert(starts == 2 && coffee_port_wakeup(port) > deadline);
+
+    // A failed teardown must immediately revoke all transfers and retry
+    // only the remaining handles. The fake SDK rejects duplicate removals.
+    for (auto *failure : {&adc_device.fail_remove, &expected_device.fail_remove,
+                          &fail_delete, &fail_reset}) {
+        *failure = true;
+        assert(!coffee_port_close(port) && !coffee_port_ready(port));
+        assert(coffee_port_write(port, 0, 0) == ESP_ERR_INVALID_STATE);
+        assert(coffee_port_read(port, 3, &version) == ESP_ERR_INVALID_STATE);
+        const auto before = creates;
+        assert(!coffee_port_open(port) && creates == before);
+        *failure = false;
+        assert(coffee_port_open(port) && creates == before + 1);
+    }
+    assert(coffee_port_close(port));
+    fail_create = true;
+    assert(!coffee_port_open(port));
+    fail_create = false;
+    expected_device.fail_attach = fail_delete = true;
+    assert(!coffee_port_open(port) && expected_bus.live);
+    expected_device.fail_attach = false;
+    assert(!coffee_port_open(port) && expected_bus.live);
+    fail_delete = false;
+    adc_device.fail_attach = true;
+    assert(coffee_port_open(port) && !adc_device.live && expected_device.live);
+    coffee_port_sample(port, [](void *) -> int32_t { assert(false); return -1; }, no_read,
+        1000000, &event, &status);
+    assert(status.consecutive_errors > 0);
+    assert(coffee_port_close(port) && coffee_port_close(port));
     assert(io.i2c_read_register_result(0x03, &version) ==
            ESP_ERR_INVALID_STATE);
     assert(io.i2c_probe_address_result(0x50) == ESP_ERR_INVALID_STATE);
     assert(transfer_calls == 3 && address_probe_calls == 1);
     assert(io.i2c_read_register_result(0x03, nullptr) == ESP_ERR_INVALID_ARG);
+}
+
+int main() {
+    static auto driver = pump_port_driver(exercise);
+    coffee_pump_task(&driver);
+    assert(!expected_bus.live);
     return 0;
 }
 '''
@@ -841,7 +886,8 @@ int main() {
             witness_path.write_text(witness, encoding="utf-8")
             built = subprocess.run([
                 compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror",
-                "-I", str(CORE_DIR), str(witness_path), "-o", str(binary),
+                "-I", str(CORE_DIR), "-I", str(ROOT / "tools/native_transport/port"),
+                str(witness_path), *rust_link_args(), "-o", str(binary),
             ], text=True, capture_output=True, check=False, timeout=120)
             self.assertEqual(built.returncode, 0,
                              built.stdout + built.stderr)
@@ -863,24 +909,14 @@ int main() {
         witness = r'''
 #include <cassert>
 #include <cstddef>
+#include <initializer_list>
 #include <cstdint>
 #include <cstring>
 #include "pump_strength_transport.hpp"
 
 using std::size_t;
-using esp_err_t = int32_t;
-struct FakeI2cBus {};
-struct FakeI2cDevice {};
-using i2c_master_bus_handle_t = FakeI2cBus *;
-using i2c_master_dev_handle_t = FakeI2cDevice *;
-static FakeI2cBus expected_bus;
-static FakeI2cDevice expected_device;
-static constexpr esp_err_t ESP_OK = 0;
-static constexpr esp_err_t ESP_ERR_INVALID_ARG = 0x102;
-static constexpr esp_err_t ESP_ERR_INVALID_STATE = 0x103;
-static constexpr esp_err_t ESP_ERR_TIMEOUT = 0x107;
+#include "pump_port_idf.hpp"
 static constexpr int kPressureI2cResponseTimeoutMs = 10;
-static FakeI2cDevice adc_device;
 static uint64_t fake_now = 123;
 static uint8_t discarded_bytes[256] = {};
 static uint8_t authoritative_bytes[256] = {};
@@ -934,10 +970,7 @@ esp_err_t i2c_master_receive(i2c_master_dev_handle_t device,
 }
 
 struct PumpDimmerIo {
-    bool i2c_ready = true;
-    i2c_master_bus_handle_t i2c_bus = &expected_bus;
-    i2c_master_dev_handle_t i2c_device = &expected_device;
-    i2c_master_dev_handle_t pressure_device = &adc_device;
+    coffee_port_t *port;
     coffee_pump_link_status_t *link = nullptr;
     bool mode_switch_attempt_active = false;
     bool mode_switch_command_sent = false;
@@ -948,12 +981,18 @@ struct PumpDimmerIo {
         witness += r'''
 };
 
+'''
+        witness += data_plane[data_plane.index("coffee_pressure_io_result_t pump_pressure_start_conversion("):
+                              data_plane.index("void pump_strength_pressure_step(")]
+        witness += r'''
 static void reset_reads() {
     memset(read_count, 0, sizeof(read_count));
 }
 
-int main() {
-    PumpDimmerIo io;
+void exercise(void *context) {
+    auto *port = static_cast<coffee_port_t *>(context);
+    PumpDimmerIo io{port};
+    assert(coffee_port_open(port));
     coffee_pump_link_status_t link = {};
     link.interface_mode = COFFEE_PUMP_INTERFACE_I2C;
     link.interface_connected = 1;
@@ -962,8 +1001,8 @@ int main() {
     io.link = &link;
 
     uint8_t bytes[3] = {};
-    assert(io.pressure_start_conversion() == ESP_ERR_TIMEOUT);
-    assert(io.pressure_read_conversion(bytes) == -1);
+    assert(pump_pressure_start_conversion(&adc_device) == ESP_ERR_TIMEOUT);
+    assert(pump_pressure_read_conversion(&adc_device, bytes) == -1);
     discarded_bytes[COFFEE_PUMP_I2C_REGISTER_STATUS] = 0xfc;
     authoritative_bytes[COFFEE_PUMP_I2C_REGISTER_STATUS] = 0;
     discarded_bytes[COFFEE_PUMP_I2C_REGISTER_ERROR] = 0xfe;
@@ -1014,6 +1053,12 @@ int main() {
            !link.i2c_status_authoritative_valid &&
            !link.dimmer_status_valid &&
            link.i2c_status_rejected_valid && link.i2c_status_rejected == 0x80);
+}
+
+int main() {
+    static auto driver = pump_port_driver(exercise);
+    coffee_pump_task(&driver);
+    assert(!expected_bus.live);
     return 0;
 }
 '''
@@ -1023,7 +1068,8 @@ int main() {
             witness_path.write_text(witness, encoding="utf-8")
             built = subprocess.run([
                 compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror",
-                "-I", str(CORE_DIR), str(witness_path), "-o", str(binary),
+                "-I", str(CORE_DIR), "-I", str(ROOT / "tools/native_transport/port"),
+                str(witness_path), *rust_link_args(), "-o", str(binary),
             ], text=True, capture_output=True, check=False, timeout=120)
             self.assertEqual(built.returncode, 0,
                              built.stdout + built.stderr)
@@ -1233,7 +1279,7 @@ int main() {
         data_source = read_native_source("data_plane.cpp")
         deadline_start = data_source.index(
             "TickType_t pump_strength_deadline_wait_ticks(uint64_t deadline_us) {")
-        task_start = data_source.index("void pump_strength_task(void *) {")
+        task_start = data_source.index("void pump_strength_task(void *context) {")
         deadline_wait = data_source[deadline_start:task_start]
         task_end = data_source.index("\nvoid telemetry_task(void *context)", task_start)
         worker = data_source[task_start:task_end]
@@ -1256,7 +1302,8 @@ int main() {
 #include "pump_strength_interface.hpp"
 #include "pump_strength_transport.hpp"
 #include "pump_flow_debug.h"
-#include "pressure_sensor.h"
+#include "pump_port_idf.hpp"
+constexpr int kPressureI2cResponseTimeoutMs = 10;
 
 using TickType_t = uint32_t;
 static constexpr TickType_t portMAX_DELAY = UINT32_MAX;
@@ -1292,9 +1339,8 @@ struct PumpDimmerIo {
     bool uart_installed = false;
     bool uart_ready = false;
     bool uart_protocol_error = false;
-    bool i2c_ready = false;
-    void *i2c_bus = nullptr;
-    void *pressure_device = nullptr;
+    coffee_port_t *port;
+    explicit PumpDimmerIo(void *context) : port(static_cast<coffee_port_t *>(context)) {}
     uint8_t configured_mode = COFFEE_PUMP_INTERFACE_I2C;
     uint32_t mode_transition_prime_generation = 0;
     coffee_pump_link_status_t *link = nullptr;
@@ -1304,13 +1350,21 @@ struct PumpDimmerIo {
         if (last_command_tx_us == 0) return true;
         return fake_now_us >= last_command_tx_us + 100000U;
     }
-    coffee_pressure_io_result_t pressure_start_conversion() {
+    bool transport_ready() const { return uart_ready || coffee_port_ready(port); }
+};
+
+esp_err_t i2c_master_probe(FakeI2cBus *, uint16_t, int) { assert(false); return -1; }
+esp_err_t i2c_master_transmit_receive(FakeI2cDevice *, const uint8_t *, size_t,
+    uint8_t *, size_t, int) { assert(false); return -1; }
+esp_err_t i2c_master_transmit(FakeI2cDevice *device, const uint8_t *bytes, size_t count, int) {
+        assert(device == &adc_device && device->live && count == 1 && bytes[0] == 0x9c);
         ++pressure_start_count;
         assert(sent_targets.size() == 2U &&
                sent_targets.back() == 61U);
         return COFFEE_PRESSURE_IO_OK;
     }
-    coffee_pressure_io_result_t pressure_read_conversion(uint8_t output[3]) {
+esp_err_t i2c_master_receive(FakeI2cDevice *device, uint8_t *output, size_t count, int) {
+        assert(device == &adc_device && device->live && count == 3);
         if (output == nullptr) return -1;
         output[0] = 0x17;
         output[1] = 0x70;
@@ -1318,8 +1372,6 @@ struct PumpDimmerIo {
         ++pressure_read_count;
         return COFFEE_PRESSURE_IO_OK;
     }
-    bool transport_ready() const { return uart_ready || i2c_ready; }
-};
 
 bool coffee_data_plane_pressure_event(const coffee_pressure_event_t *event) {
     if (event != nullptr) {
@@ -1335,9 +1387,7 @@ void pump_interface_load_selection(coffee_pump_link_status_t *link) {
 
 bool pump_strength_boot_probe(PumpDimmerIo &io,
                               coffee_pump_link_status_t *link) {
-    io.i2c_ready = true;
-    io.i2c_bus = &io;
-    io.pressure_device = &io;
+    assert(coffee_port_open(io.port));
     io.configured_mode = COFFEE_PUMP_INTERFACE_I2C;
     link->interface_mode = COFFEE_PUMP_INTERFACE_I2C;
     link->interface_connected = 1;
@@ -1472,10 +1522,14 @@ int main() {
         COFFEE_PUMP_STARTUP_CALIBRATION_READY, true, 49, true, 0, nullptr);
     s_pump_strength.idle_apply_pending = 1;
 
-    try {
-        pump_strength_task(nullptr);
-    } catch (const IdleWorkerWait &) {
-    }
+    static auto driver = pump_port_driver([](void *port) {
+        try {
+            pump_strength_task(port);
+        } catch (const IdleWorkerWait &) {
+        }
+    });
+    coffee_pump_task(&driver);
+    assert(!expected_bus.live);
 
     assert(idle_wait_seen);
     assert(early_notification_count == 4U);
@@ -1509,7 +1563,8 @@ int main() {
 ''', encoding="utf-8")
             built = subprocess.run([
                 compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror",
-                "-I", str(CORE_DIR), str(witness_path), *rust_link_args(), "-o", str(binary),
+                "-I", str(CORE_DIR), "-I", str(ROOT / "tools/native_transport/port"),
+                str(witness_path), *rust_link_args(), "-o", str(binary),
             ], text=True, capture_output=True, check=False, timeout=120)
             self.assertEqual(built.returncode, 0,
                              built.stdout + built.stderr)

@@ -126,7 +126,7 @@ class TelemetryStackPathTests(unittest.TestCase):
         self.assertIn("tskIDLE_PRIORITY + 2, &s_display_task",
                       task_call("display_task", "coffee_display"))
         self.assertIn("tskIDLE_PRIORITY + 2,\n            &pump_task",
-                      task_call("pump_strength_task", "coffee_pump_strength"))
+                      task_call("coffee_pump_task", "coffee_pump_strength"))
 
     def test_sequential_scale_snapshot_does_not_stack_with_delivery(self):
         frames = {

@@ -3,6 +3,7 @@
 //! the achievable maximum instead uses the entire drive range.
 mod controller;
 mod learn;
+mod port;
 
 #[derive(Copy, Clone, PartialEq)]
 #[repr(C)]

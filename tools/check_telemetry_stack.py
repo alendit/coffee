@@ -333,8 +333,9 @@ def _pressure_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, pa
         return _select_symbol(symbols, name, lambda n: n == name or
                               n.startswith("(anonymous namespace)::" + name + "("))
 
-    task, wrapper, acquire = map(symbol, (
-        "pump_strength_task", "pump_strength_pressure_step", check_rust_stack.PRESSURE))
+    task, wrapper, sample, acquire = map(symbol, (
+        "pump_strength_task", "pump_strength_pressure_step", "coffee_port_sample",
+        check_rust_stack.PRESSURE))
 
     def require(caller, callee):
         _require_direct_or_adjacent_literal_call(
@@ -344,20 +345,24 @@ def _pressure_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, pa
     def frame(sym):
         return _compiled_frame(frame_sets, sym, sym[2])
 
+    # The Rust FreeRTOS entry holds the port and acquisition state across
+    # the entire worker callback. Charge even its non-overlapping branches.
+    prefix = rust["coffee_pump_task"] + frame(task)
     require(task, wrapper)
-    require(wrapper, acquire)
+    require(wrapper, sample)
+    require(sample, acquire)
     prime = symbol("coffee_brew_startup_prime_safe")
     for name in ("pump_strength_startup_gate_ready", "pump_strength_interface_change_safe"):
         gate = symbol(name)
         require(task, gate)
         require(gate, prime)
-        depth = frame(task) + frame(gate) + rust[prime[2]]
+        depth = prefix + frame(gate) + rust[prime[2]]
         if depth > budget:
             raise RuntimeError(f"{name} exceeds the pump task stack")
         paths["Pump " + name] = {"depth_bytes": depth, "available_bytes": budget}
         print(f"Pump through {name}: {depth} B of {budget} B")
-    base = frame(task) + frame(wrapper)
-    internal = base + rust[check_rust_stack.PRESSURE]
+    base = prefix + frame(wrapper)
+    internal = base + rust[sample[2]]
     if internal > budget:
         raise RuntimeError("pressure calculation exceeds the pump task stack")
     paths["Pump pressure before external I/O"] = {"depth_bytes": internal, "available_bytes": budget}
@@ -372,7 +377,7 @@ def _pressure_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, pa
         require(callback, callee)
         # The state machine calls I/O directly. Its internal helpers do not
         # stay on the stack while the synchronous callback runs.
-        remaining = budget - base - frame(acquire) - frame(callback)
+        remaining = budget - base - frame(sample) - frame(acquire) - frame(callback)
         if remaining < frame(callee):
             raise RuntimeError(f"insufficient stack to enter {driver}")
         print(f"Required external bound for {driver} and all descendants: <= {remaining} B")
