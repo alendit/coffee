@@ -43,11 +43,6 @@ set_source_files_properties(
     PROPERTIES COMPILE_OPTIONS "-Os"
 )
 
-# Keep each machine owner branch explicit in the linked image. An
-# unbounded JX cannot be admitted by the task stack checker.
-set_property(SOURCE ${CMAKE_CURRENT_LIST_DIR}/data_plane.cpp APPEND
-    PROPERTY COMPILE_OPTIONS -fno-jump-tables)
-
 target_sources(usermod_coffee_uart INTERFACE
     ${CMAKE_CURRENT_LIST_DIR}/coffee_uart.c
     ${CMAKE_CURRENT_LIST_DIR}/machine_profile.c

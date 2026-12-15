@@ -7068,7 +7068,9 @@ int main() {
         profile_code = source[profile_start:profile_end]
         parse_start = source.index("bool parse_gicar(")
         parse_end = source.index("\nvoid process_telemetry_record", parse_start)
-        parse_code = source[parse_start:parse_end]
+        parse_code = """static void machine_event_push_frame(
+    const uint8_t *, uint8_t, uint64_t, const coffee_capture_record_t *);
+""" + source[parse_start:parse_end]
         process_start = source.index("void process_telemetry_record(", parse_end)
         process_end = source.index("\nvoid process_telemetry_input", process_start)
         process_code = source[process_start:process_end]
@@ -7265,7 +7267,7 @@ static bool make_cleaning_test_start(void *, uint64_t at,
 static uint64_t observed_frame_start_us = 0;
 static uint64_t observed_final_chunk_us = 0;
 static uint8_t observed_frame_length = 0;
-static void observe_frame_time(const uint8_t *, uint8_t length, uint64_t start,
+static void machine_event_push_frame(const uint8_t *, uint8_t length, uint64_t start,
                                const coffee_capture_record_t *record) {
     observed_frame_start_us = start;
     observed_final_chunk_us = record->rx_read_us;
@@ -7352,7 +7354,6 @@ int main() {
 
     // Fragmented raw frames retain the first and final chunk timestamps.
     TelemetryState fragmented = {};
-    fragmented.machine_event_callback = observe_frame_time;
     auto fragmented_frame = gicar_frame(0);
     coffee_capture_record_t first_chunk = {};
     first_chunk.rx_read_us = 100;
@@ -7366,7 +7367,6 @@ int main() {
     assert(observed_frame_start_us == 100);
     assert(observed_final_chunk_us == 250);
     TelemetryState fragmented_lcc = {};
-    fragmented_lcc.machine_event_callback = observe_frame_time;
     auto fragmented_command = lcc_frame(0x08);
     coffee_capture_record_t lcc_first_chunk = {};
     lcc_first_chunk.rx_read_us = 300;

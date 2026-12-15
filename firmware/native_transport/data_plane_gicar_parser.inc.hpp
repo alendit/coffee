@@ -6,9 +6,8 @@ bool parse_gicar(TelemetryState *state, const uint8_t *frame, uint64_t at) {
             COFFEE_BUILTIN_FRAME_GICAR_REPLY_LENGTH)) {
         return false;
     }
-    if (state->machine_event_callback != nullptr &&
-        state->capture_record != nullptr) {
-        state->machine_event_callback(
+    if (state->capture_record != nullptr) {
+        machine_event_push_frame(
             frame, COFFEE_BUILTIN_FRAME_GICAR_REPLY_LENGTH,
             state->gicar_times[0], state->capture_record);
     }

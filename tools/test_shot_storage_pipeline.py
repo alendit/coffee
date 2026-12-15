@@ -310,10 +310,11 @@ static bool begin_stale_gap(struct TelemetryState *, uint64_t);
 static void reset_machine_activity_after_gap(struct TelemetryState *);
 static uint64_t now_us();
 
+static inline void machine_event_push_frame(const uint8_t *, uint8_t, uint64_t,
+                                             const coffee_capture_record_t *) {}
+
 struct TelemetryState {
     const coffee_capture_record_t *capture_record;
-    void (*machine_event_callback)(const uint8_t *, uint8_t, uint64_t,
-                                   const coffee_capture_record_t *);
     CoffeeShotRecorder shot_recorder{};
     coffee_brew_input_t brew_input;
     coffee_cleaning_state_t cleaning;
@@ -2198,10 +2199,11 @@ static bool s_inject_secondary_loss = false;
 static int test_apply_loss(coffee_shot_store_t *, const coffee_shot_loss_t *);
 #define coffee_shot_store_apply_loss test_apply_loss
 
+static inline void machine_event_push_frame(const uint8_t *, uint8_t, uint64_t,
+                                             const coffee_capture_record_t *) {}
+
 struct TelemetryState {
     const coffee_capture_record_t *capture_record;
-    void (*machine_event_callback)(const uint8_t *, uint8_t, uint64_t,
-                                   const coffee_capture_record_t *);
     CoffeeShotRecorder shot_recorder{};
     coffee_brew_input_t brew_input;
     coffee_cleaning_state_t cleaning;

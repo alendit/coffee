@@ -93,6 +93,13 @@ extern "C" bool coffee_uart_preinfusion_update(const char *shot_id,
 extern "C" const char coffee_release_payload_id[];
 extern "C" const char coffee_firmware_version[];
 
+// ESP-IDF and the final MicroPython executable compile this unit in
+// different CMake directories. Keep indirect jump tables out of both
+// copies so the linked task graph can follow every switch arm.
+#if defined(ESP_PLATFORM) && defined(__GNUC__) && !defined(__clang__)
+#pragma GCC optimize ("no-jump-tables")
+#endif
+
 static bool display_ui_snapshot(DisplayLayout &out);
 
 namespace {

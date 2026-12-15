@@ -2,12 +2,6 @@
 
 struct TelemetryState {
     const coffee_capture_record_t *capture_record = nullptr;
-#ifdef ESP_PLATFORM
-    static constexpr auto machine_event_callback = machine_event_push_frame;
-#else
-    void (*machine_event_callback)(const uint8_t *, uint8_t, uint64_t,
-                                   const coffee_capture_record_t *) = nullptr;
-#endif
     CoffeeShotRecorder shot_recorder{};
     coffee_brew_status_t thermal_brew_status = {};
     coffee_pump_flow_controller_t thermal_flow = {};

@@ -45,9 +45,8 @@ bool parse_lcc(TelemetryState *state, const uint8_t *frame, size_t length,
     if (state->shot_started_us && !state->native_shot_timer_owned)
         observe_stock_idle(state, frame, at);
 
-    if (state->machine_event_callback != nullptr &&
-        state->capture_record != nullptr) {
-        state->machine_event_callback(
+    if (state->capture_record != nullptr) {
+        machine_event_push_frame(
             frame, COFFEE_BUILTIN_FRAME_LCC_COMMAND_LENGTH,
             state->lcc_times[0], state->capture_record);
     }
