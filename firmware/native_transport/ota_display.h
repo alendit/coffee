@@ -136,27 +136,6 @@ inline const char *phase_label(Phase phase) {
     }
 }
 
-struct FramePlan {
-    bool force_render;
-    bool keep_awake;
-    bool acquire_ui;
-    bool draw_overlay;
-    bool clear_previous_overlay;
-};
-
-inline FramePlan make_frame_plan(const View &view, bool overlay_was_visible,
-                                 bool restoration_pending) {
-    const bool restoring = !view.visible &&
-        (overlay_was_visible || restoration_pending);
-    return {
-        view.visible || restoring,
-        view.visible,
-        !view.visible,
-        view.visible,
-        restoring,
-    };
-}
-
 inline bool handoff_ack_matches(const char *presented_transaction_id,
                                 const char *waiting_transaction_id) {
     return presented_transaction_id != nullptr &&

@@ -6834,16 +6834,25 @@ int main() {
     assert(!display_ui_stale_at(true, 100, 1000101));
     assert(!display_ui_stale_at(true, 200, 100));
     using namespace coffee_display_timing;
-    Snapshot timing = {30000100, 100, 100, 1, true, kDefaultSleepSettings};
-    assert(power_reason(timing, 0, false, false, 30000) == PowerReason::Uart);
-    ++timing.now_us;
-    assert(power_reason(timing, 0, false, false, 30000) == PowerReason::Idle);
-    assert(power_reason(timing, timing.now_us + 1, false, false, 30000) == PowerReason::Manual);
-    assert(power_reason(timing, timing.now_us, false, false, 30000) == PowerReason::Idle);
-    assert(power_reason(timing, 0, true, false, 30000) == PowerReason::Ota);
-    assert(power_reason(timing, 0, false, true, 30000) == PowerReason::Restoring);
-    timing.uart_activity_us = 0;
-    assert(power_reason(timing, 0, false, false, 30000) == PowerReason::Idle);
+    DisplayOwner display;
+    Input input = {30000100, 100, 0, 1, 30000, false, false, true, false};
+    assert(coffee_display_plan(&display, &input).reason == PowerReason::Uart);
+    ++input.now;
+    assert(coffee_display_plan(&display, &input).reason == PowerReason::Idle);
+    input.requested_until = input.now + 1;
+    auto requested = coffee_display_plan(&display, &input);
+    assert(requested.reason == PowerReason::Manual && requested.manual);
+    ++input.now;
+    auto expired = coffee_display_plan(&display, &input);
+    assert(expired.reason == PowerReason::Idle && !expired.manual);
+    input.uart = 0;
+    input.button = true;
+    assert(coffee_display_plan(&display, &input).manual);
+    input.button = false;
+    input.now += 29999999;
+    assert(coffee_display_plan(&display, &input).reason == PowerReason::Manual);
+    ++input.now;
+    assert(coffee_display_plan(&display, &input).reason == PowerReason::Idle);
     ScheduleClock clock;
     const time_t midnight = 1765756800; // 2025-12-15 00:00 UTC.
     assert(!clock.allows_sleep(kDefaultSleepSettings, 0));
@@ -6867,7 +6876,7 @@ int main() {
             binary = Path(directory) / "stale"
             path.write_text(witness)
             built = subprocess.run([compiler, "-std=c++11", "-Wall", "-Wextra",
-                                    "-Werror", "-I", str(CORE_DIR), str(path), "-o", str(binary)],
+                                    "-Werror", "-I", str(CORE_DIR), str(path), *rust_link_args(), "-o", str(binary)],
                                    text=True, capture_output=True)
             self.assertEqual(built.returncode, 0, built.stderr)
             completed = subprocess.run([str(binary)], capture_output=True)
@@ -9029,7 +9038,7 @@ int main() {
             binary = Path(directory) / "test-ota-display"
             command = [compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
                        "-I", str(CORE_DIR),
-                       str(ROOT / "tools/native_transport/test_ota_display.cpp"),
+                       str(ROOT / "tools/native_transport/test_ota_display.cpp"), *rust_link_args(),
                        "-o", str(binary)]
             built = subprocess.run(command, text=True, capture_output=True,
                                    check=False)

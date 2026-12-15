@@ -259,6 +259,10 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
         path(task, timer, "coffee_timer_receipt")), manager)
     check("Storage queue and retry schedule", path("storage_task", "storage_task_loop",
           "coffee_storage_next"), storage)
+    check("Display power and presentation", max(
+        path("display_task", "coffee_display_plan"),
+        path("display_task", "coffee_display_applied")),
+        _configured_task_stack_bytes(source, "display_task") - reserve)
     telemetry = rust["coffee_telemetry_task"]
     live = ("telemetry_task", "publish_shot_live_status")
     check("Telemetry timer phase and queue", telemetry + max(

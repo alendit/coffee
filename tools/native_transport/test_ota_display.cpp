@@ -1,4 +1,5 @@
 #include "ota_display.h"
+#include "display_timing.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -71,15 +72,28 @@ int main() {
     CHECK(!confirmed.visible);
     CHECK(!make_view(kIdle, 0, nullptr, 0, 0).visible);
 
-    FramePlan active = make_frame_plan(receiving, false, false);
-    CHECK(active.force_render && active.keep_awake && !active.acquire_ui &&
-          active.draw_overlay && !active.clear_previous_overlay);
-    FramePlan restore = make_frame_plan(confirmed, true, false);
-    CHECK(restore.force_render && !restore.keep_awake && restore.acquire_ui &&
-          !restore.draw_overlay && restore.clear_previous_overlay);
-    FramePlan retry = make_frame_plan(confirmed, false, true);
-    CHECK(retry.force_render && !retry.keep_awake && retry.acquire_ui &&
-          !retry.draw_overlay && retry.clear_previous_overlay);
+    using namespace coffee_display_timing;
+    DisplayOwner display;
+    Input input = {100, 0, 0, 7, 30000, false, receiving.visible, true, false};
+    Plan active = coffee_display_plan(&display, &input);
+    CHECK(active.reason == PowerReason::Ota && active.draw == Draw::Overlay);
+    coffee_display_applied(&display, Event::Overlay, 0, false);
+    input.overlay = confirmed.visible;
+    // Busy UI mailbox on the first attempt. Restoration must stay pending.
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        Plan restore = coffee_display_plan(&display, &input);
+        CHECK(restore.reason == PowerReason::Restoring && restore.draw == Draw::Redraw);
+    }
+    coffee_display_applied(&display, Event::Layout, input.generation, false);
+    Plan restored = coffee_display_plan(&display, &input);
+    CHECK(restored.reason == PowerReason::Idle && restored.draw == Draw::IfChanged);
+    ++input.generation;
+    CHECK(coffee_display_plan(&display, &input).draw == Draw::CompareSignature);
+    input.stale = true;
+    CHECK(coffee_display_plan(&display, &input).draw == Draw::Redraw);
+    input.stale = false;
+    coffee_display_applied(&display, Event::Rotated, 0, false);
+    CHECK(coffee_display_plan(&display, &input).draw == Draw::Redraw);
 
     static const char transaction[] =
         "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";

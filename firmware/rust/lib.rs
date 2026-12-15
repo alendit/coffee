@@ -34,6 +34,7 @@ macro_rules! callback {
 }
 
 mod brew;
+mod display;
 mod ota;
 mod pressure;
 mod pump;

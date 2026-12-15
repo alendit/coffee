@@ -668,13 +668,11 @@ void display_task(void *) {
         xSemaphoreGive(s_display_capture_mutex);
     }
     TickType_t last_frame_at = xTaskGetTickCount();
-    uint32_t last_generation = UINT32_MAX;
-    uint64_t manual_awake_until_us = 0;
+    using coffee_display_timing::Draw;
+    using coffee_display_timing::Event;
+    coffee_display_timing::DisplayOwner display;
     coffee_display_timing::ScheduleClock schedule_clock;
     bool display_awake = true;
-    bool last_ui_stale = true;
-    bool ota_overlay_was_visible = false;
-    bool ota_restore_pending = false;
     uint64_t previous_cycle_us = 0, previous_present_us = 0;
     portENTER_CRITICAL(&s_lock);
     s_status.display_awake = 1;
@@ -698,8 +696,7 @@ void display_task(void *) {
                               speaker_active,
                               speaker_idle_since_us);
         if (display_rotation_apply_pending(canvas)) {
-            last_generation = UINT32_MAX;
-            last_ui_stale = true;
+            coffee_display_applied(&display, Event::Rotated, 0, false);
             coffee_data_plane_control_owner_wake_ui();
             continue;
         }
@@ -709,22 +706,6 @@ void display_task(void *) {
         uint64_t requested_wake_deadline_us = 0;
         const bool wake_pending = display_ui_wake_take(&requested_wake_deadline_us);
         const coffee_display_timing::Snapshot timing = display_timing_snapshot();
-        const bool requested_wake = wake_pending &&
-            requested_wake_deadline_us > timing.now_us;
-        const bool manual_wake = button_wake || requested_wake;
-        if (button_wake) {
-            manual_awake_until_us = timing.now_us +
-                static_cast<uint64_t>(kDisplayIdleMs) * 1000ULL;
-        }
-        if (requested_wake &&
-            requested_wake_deadline_us > manual_awake_until_us) {
-            manual_awake_until_us = requested_wake_deadline_us;
-        }
-        if (manual_wake) {
-            portENTER_CRITICAL(&s_lock);
-            ++s_status.display_manual_wakes;
-            portEXIT_CRITICAL(&s_lock);
-        }
         auto &ota_status = task->ota;
         memset(&ota_status, 0, sizeof(ota_status));
         const bool ota_status_available =
@@ -736,15 +717,16 @@ void display_task(void *) {
                 ota_status_available ? ota_status.error : nullptr,
                 ota_status_available ? ota_status.received_bytes : 0,
                 ota_status_available ? ota_status.size_bytes : 0);
-        const coffee_ota_display::FramePlan frame_plan =
-            coffee_ota_display::make_frame_plan(
-                ota_view, ota_overlay_was_visible, ota_restore_pending);
         bool ui_stale = display_ui_stale_at(
             timing.ui_available, timing.ui_publish_us, timing.now_us);
-        bool ui_stale_changed = ui_stale != last_ui_stale;
-        auto power_reason = coffee_display_timing::power_reason(
-            timing, manual_awake_until_us, frame_plan.keep_awake,
-            frame_plan.clear_previous_overlay, kDisplayIdleMs);
+        const coffee_display_timing::Input input = {
+            timing.now_us, timing.uart_activity_us,
+            wake_pending ? requested_wake_deadline_us : 0,
+            timing.ui_generation, kDisplayIdleMs,
+            button_wake, ota_view.visible, display_awake, ui_stale,
+        };
+        const auto plan = coffee_display_plan(&display, &input);
+        auto power_reason = plan.reason;
         if (power_reason == coffee_display_timing::PowerReason::Idle &&
             !schedule_clock.allows_sleep(timing.sleep_settings,
                 timing.sleep_settings.enabled && timing.sleep_settings.scheduled ?
@@ -752,6 +734,7 @@ void display_task(void *) {
             power_reason = coffee_display_timing::PowerReason::KeptAwake;
         }
         portENTER_CRITICAL(&s_lock);
+        if (plan.manual) ++s_status.display_manual_wakes;
         coffee_text_copy(s_status.display_power_reason,
             sizeof(s_status.display_power_reason), coffee_display_timing::reason_name(power_reason));
         portEXIT_CRITICAL(&s_lock);
@@ -778,12 +761,10 @@ void display_task(void *) {
             continue;
         }
         bool waking = !display_awake;
-        const bool data_changed =
-            (memcmp(&render_state->frame, &render_state->previous_frame,
-                    sizeof(render_state->frame)) != 0 ||
-             render_state->machine.graph_sequence != render_state->graph_sequence);
-        if (!frame_plan.force_render && !data_changed && timing.ui_generation == last_generation &&
-            !waking && !manual_wake && !ui_stale_changed) {
+        if (plan.draw == Draw::IfChanged &&
+            memcmp(&render_state->frame, &render_state->previous_frame,
+                   sizeof(render_state->frame)) == 0 &&
+            render_state->machine.graph_sequence == render_state->graph_sequence) {
             portENTER_CRITICAL(&s_lock);
             ++s_status.display_skipped;
             portEXIT_CRITICAL(&s_lock);
@@ -791,20 +772,20 @@ void display_task(void *) {
             continue;
         }
         auto &layout = render_state->layout;
-        const bool ui_acquired = frame_plan.acquire_ui && display_ui_snapshot(layout);
-        if (!ui_acquired && !frame_plan.draw_overlay) {
+        const bool overlay = plan.draw == Draw::Overlay;
+        const bool ui_acquired = !overlay && display_ui_snapshot(layout);
+        if (!ui_acquired && !overlay) {
             // Keep the last complete frame during a busy mailbox, including
             // OTA restoration. Never replace it with an intermediate blank.
-            ota_restore_pending = frame_plan.clear_previous_overlay;
             display_capture_service(canvas, display_awake);
             continue;
         }
         if (ui_acquired) {
             const uint64_t signature = display_frame_signature(
                 layout.commands, layout.count, &layout.graph, *render_state);
-            if (!frame_plan.force_render && !waking && !manual_wake && !ui_stale_changed &&
+            if (plan.draw != Draw::Redraw &&
                 render_state->signature == signature) {
-                last_generation = layout.generation;
+                coffee_display_applied(&display, Event::Layout, layout.generation, ui_stale);
                 render_state->previous_frame = render_state->frame;
                 render_state->graph_sequence = render_state->machine.graph_sequence;
                 portENTER_CRITICAL(&s_lock);
@@ -815,7 +796,7 @@ void display_task(void *) {
             }
             render_state->signature = signature;
         }
-        if (frame_plan.draw_overlay) {
+        if (overlay) {
             display_ota_overlay(canvas, ota_status, ota_view);
         } else if (ui_acquired) {
             // Layouts do not expire; sensor freshness belongs to native fields.
@@ -830,8 +811,6 @@ void display_task(void *) {
             }
         }
         if (ui_acquired) {
-            last_generation = layout.generation;
-            last_ui_stale = ui_stale;
             render_state->previous_frame = render_state->frame;
             render_state->graph_sequence = render_state->machine.graph_sequence;
         }
@@ -853,9 +832,8 @@ void display_task(void *) {
         M5.Display.endWrite();
         M5.Display.waitDisplay();
         uint64_t finished = now_us();
-        ota_overlay_was_visible = frame_plan.draw_overlay;
-        ota_restore_pending = frame_plan.clear_previous_overlay &&
-                              !ui_acquired;
+        coffee_display_applied(&display, overlay ? Event::Overlay : Event::Layout,
+                               overlay ? 0 : layout.generation, ui_stale);
         if (ota_view.phase == coffee_ota_display::Phase::Installing) {
             record_ota_rebooting_frame(ota_status.transaction_id);
         }

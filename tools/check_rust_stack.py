@@ -86,6 +86,7 @@ DIAGNOSTICS = {
 RECOVERY_ROOTS = {"coffee_ota_plan"}
 ROOTS = RECOVERY_ROOTS | {
     "coffee_telemetry_task", "coffee_storage_next",
+    "coffee_display_plan", "coffee_display_applied",
     "coffee_brew_task", "coffee_brew_decide",
     "coffee_machine_profile_decode",
     "coffee_preinfusion_begin", "coffee_preinfusion_fail", "coffee_preinfusion_init",

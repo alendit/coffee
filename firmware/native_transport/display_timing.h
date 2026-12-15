@@ -69,20 +69,28 @@ inline bool ui_stale(bool available, uint64_t, uint64_t) {
 
 enum class PowerReason : uint8_t { Idle, Uart, Manual, Ota, Restoring, KeptAwake };
 
-inline PowerReason power_reason(const Snapshot &snapshot,
-                                 uint64_t manual_awake_until_us,
-                                 bool ota_visible, bool restoring,
-                                 uint32_t idle_ms) {
-    if (ota_visible) return PowerReason::Ota;
-    if (restoring) return PowerReason::Restoring;
-    if (snapshot.now_us < manual_awake_until_us) return PowerReason::Manual;
-    if (snapshot.uart_activity_us != 0 &&
-        age_us(snapshot.uart_activity_us, snapshot.now_us) <=
-            static_cast<uint64_t>(idle_ms) * 1000ULL) {
-        return PowerReason::Uart;
-    }
-    return PowerReason::Idle;
-}
+class DisplayOwner {
+    [[maybe_unused]] alignas(8) uint64_t storage[2] = {};
+public:
+    DisplayOwner() = default;
+    DisplayOwner(const DisplayOwner &) = delete;
+    DisplayOwner &operator=(const DisplayOwner &) = delete;
+};
+
+struct Input {
+    uint64_t now, uart, requested_until;
+    uint32_t generation, idle_ms;
+    bool button, overlay, awake, stale;
+};
+enum class Draw : uint8_t { IfChanged, CompareSignature, Redraw, Overlay };
+struct Plan {
+    PowerReason reason;
+    Draw draw;
+    bool manual;
+};
+enum class Event : uint8_t { Layout, Overlay, Rotated };
+extern "C" Plan coffee_display_plan(DisplayOwner *, const Input *);
+extern "C" void coffee_display_applied(DisplayOwner *, Event, uint32_t generation, bool stale);
 
 inline const char *reason_name(PowerReason reason) {
     switch (reason) {

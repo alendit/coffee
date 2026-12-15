@@ -1,0 +1,118 @@
+//! Display-task policy. A busy mailbox never advances the presented frame.
+//! The caller owns the panel, calendar clock, canvas and retained layout.
+
+pub struct Display {
+    awake_until: u64,
+    generation: u32,
+    stale: bool,
+    has_layout: bool,
+    overlay: bool,
+}
+
+const _: () = assert!(size_of::<Display>() <= 16 && align_of::<Display>() <= 8);
+
+#[repr(C)]
+pub struct Input {
+    now: u64,
+    uart: u64,
+    requested_until: u64,
+    generation: u32,
+    idle_ms: u32,
+    button: bool,
+    overlay: bool,
+    awake: bool,
+    stale: bool,
+}
+
+#[repr(u8)]
+pub enum Reason {
+    Idle,
+    Uart,
+    Manual,
+    Ota,
+    Restoring,
+}
+
+#[repr(u8)]
+pub enum Draw {
+    IfChanged,
+    CompareSignature,
+    Redraw,
+    Overlay,
+}
+
+#[repr(C)]
+pub struct Plan {
+    reason: Reason,
+    draw: Draw,
+    manual: bool,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn coffee_display_plan(state: &mut Display, snapshot: &Input) -> Plan {
+    let idle = u64::from(snapshot.idle_ms) * 1000;
+    if snapshot.button {
+        state.awake_until = snapshot.now.saturating_add(idle);
+    }
+    let requested = snapshot.requested_until > snapshot.now;
+    if requested {
+        state.awake_until = state.awake_until.max(snapshot.requested_until);
+    }
+    let manual = requested || snapshot.button;
+    let reason = if snapshot.overlay {
+        Reason::Ota
+    } else if state.overlay {
+        Reason::Restoring
+    } else if snapshot.now < state.awake_until {
+        Reason::Manual
+    } else if snapshot.uart != 0 && snapshot.now.saturating_sub(snapshot.uart) <= idle {
+        Reason::Uart
+    } else {
+        Reason::Idle
+    };
+
+    let draw = if snapshot.overlay {
+        Draw::Overlay
+    } else if state.overlay
+        || !state.has_layout
+        || !snapshot.awake
+        || manual
+        || snapshot.stale != state.stale
+    {
+        Draw::Redraw
+    } else if state.generation != snapshot.generation {
+        Draw::CompareSignature
+    } else {
+        Draw::IfChanged
+    };
+    Plan {
+        reason,
+        draw,
+        manual,
+    }
+}
+
+// Accept only recognized panel acknowledgements at the device boundary.
+const LAYOUT: u8 = 0;
+const OVERLAY: u8 = 1;
+const ROTATED: u8 = 2;
+
+#[unsafe(no_mangle)]
+pub extern "C" fn coffee_display_applied(
+    state: &mut Display,
+    event: u8,
+    generation: u32,
+    stale: bool,
+) {
+    match event {
+        LAYOUT => {
+            state.generation = generation;
+            state.has_layout = true;
+            state.stale = stale;
+            state.overlay = false;
+        }
+        OVERLAY => state.overlay = true,
+        ROTATED => state.has_layout = false,
+        _ => (),
+    }
+}
