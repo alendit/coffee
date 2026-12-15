@@ -396,6 +396,7 @@ def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=
     pending = deque([first])
     states = {first: {"a3": "io"} if name == PRESSURE else {}}
     if platform:
+        states[first].update(platform.initial())
         states[first].update(platform.inputs.get(start, {}))
     if name in CALLBACKS:
         states[first]["a2"] = "callback"
@@ -433,7 +434,7 @@ def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=
         dest = args[0]
         if op in ("retw.n", "retw"):
             if platform:
-                platform.returns = True
+                platform.on_return(facts)
             continue
         if op in BRANCHES or op == "j":
             # Only prune a successor for facts proved at every predecessor.
@@ -493,13 +494,16 @@ def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=
                     if addresses := platform.load(source, offset):
                         facts[dest] = addresses
         elif op in STORES:
+            if platform:
+                platform.on_store(op, args, facts)
             # Register spills use private ABI slots, separate from borrowed
             # buffers and the rotating window save area. A partial overwrite
             # destroys any previous address fact for the whole word.
             if args[1] == "a1":
                 slot = int(args[2], 0) & ~3
                 facts.pop(slot, None)
-                if op in ("s32i", "s32i.n") and dest in facts and slot + 4 <= private:
+                if (op in ("s32i", "s32i.n") and dest in facts and
+                        (slot + 4 <= private or platform and platform.ring_spill(slot, facts[dest]))):
                     facts[slot] = facts[dest]
         elif platform and op == "ill" and platform.terminal(op, args, False):
             continue

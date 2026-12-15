@@ -422,6 +422,13 @@ function(coffee_driver_logging component source level)
 endfunction()
 coffee_driver_logging(esp_driver_i2c i2c_master.c 0)
 coffee_driver_logging(esp_driver_uart src/uart.c 0)
+# uart_driver_install and teardown enter these same error paths before
+# returning a status to the supervisor. Keep the unbounded logger off
+# its stack even for a failed pin, clock or interrupt reservation.
+coffee_driver_logging(esp_driver_gpio src/gpio.c 0)
+coffee_driver_logging(esp_hw_support intr_alloc.c 0)
+coffee_driver_logging(esp_hw_support port/esp32s3/esp_clk_tree.c 0)
+coffee_driver_logging(hal esp32s3/clk_tree_hal.c 0)
 coffee_driver_logging(esp_hw_support port/esp32s3/rtc_clk.c 1)
 
 # coffee_usb.c includes MicroPython's shared TinyUSB CDC interface. The usermod

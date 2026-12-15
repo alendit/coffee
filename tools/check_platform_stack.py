@@ -21,7 +21,7 @@ BOOT = ("idf_claim_reservation", "idf_release_reservation")
 SUPERVISOR_TABLE = ("idf_reserve", "idf_install", "idf_create_worker", "idf_request_stop",
                     "idf_join_worker", "idf_drain_tx", "idf_delete_driver", "idf_release")
 SUPERVISOR = {"idf_reserve", "idf_request_stop", "idf_drain_tx", "idf_release",
-              "publish_lifecycle_view", "idf_create_worker"}
+              "publish_lifecycle_view", "idf_create_worker", "idf_install", "idf_delete_driver"}
 APPLICATION_TASKS = {
     "coffee_brew_task": (4096, 19), "coffee_telemetry_task": (4096, 5),
     "coffee_storage_task": (8192, 1), "touch_task": (3072, 2),
@@ -107,6 +107,14 @@ def verify(rust):
 
     if reachable(r["address"] for r in roots.values()) != graph.keys():
         raise ValueError("unreachable platform function")
+    install = reachable([roots["idf_install"]["address"]])
+    if RING_CONSTRUCTOR not in {graph[pc]["name"] for pc in install}:
+        raise ValueError("unverified UART ring buffer setup")
+    release = reachable([roots["idf_delete_driver"]["address"]])
+    ring_methods = {name for offset, methods in RING_METHODS.items()
+                    if offset != 28 for name in methods}
+    if missing := ring_methods - {graph[pc]["name"] for pc in release}:
+        raise ValueError(f"unverified ring buffer handlers: {sorted(missing)}")
     telemetry = reachable([roots["coffee_telemetry_task"]["address"]])
     required = {"coffee_recorder_step", "recorder_make_start", "recorder_emit_event",
                 "xQueueGenericSend", "xQueueReceive"}
@@ -185,6 +193,21 @@ def _address_buffers(code):
     return high
 
 
+# IDF ringbuf.c constructs a private, immutable set of methods. Check
+# every constructor return, then charge *all* variants, even though UART
+# uses a byte buffer for RX. A valid SDK handle is an ABI precondition.
+RING_METHODS = {
+    12: ("prvCheckItemFitsDefault", "prvCheckItemFitsByteBuffer"),
+    16: ("prvCopyItemNoSplit", "prvCopyItemAllowSplit", "prvCopyItemByteBuf"),
+    20: ("prvGetItemDefault", "prvGetItemByteBuf"),
+    24: ("prvReturnItemDefault", "prvReturnItemByteBuf"),
+    28: ("prvGetCurMaxSizeNoSplit", "prvGetCurMaxSizeAllowSplit", "prvGetCurMaxSizeByteBuf"),
+}
+RING_HANDLE = -1  # An abstract data pointer outside the Xtensa address space.
+RING_CONSTRUCTOR = "prvInitializeNewRingbuffer"
+RING_USERS = {"prvSendAcquireGeneric", "prvReceiveGeneric", "vRingbufferReturnItem"}
+
+
 class Frame:
     def __init__(self, name, noreturn, tables, inputs=None):
         self.inputs = inputs or {}
@@ -193,6 +216,38 @@ class Frame:
         self.noreturn = noreturn
         self.dynamic_bytes = 0
         self.returns = False
+
+    def initial(self):
+        if self.name in RING_USERS:
+            return {"a2": frozenset([RING_HANDLE])}
+        return {}
+
+    def on_store(self, op, args, facts):
+        if self.name != RING_CONSTRUCTOR:
+            return
+        src, base, immediate = args
+        if base != "a4" or op not in ("s32i", "s32i.n"):
+            raise ValueError("unexpected store during ring initialization")
+        offset = int(immediate, 0)
+        if offset in RING_METHODS:
+            value = facts.get(src)
+            if not isinstance(value, frozenset) or not value <= self.tables[RING_HANDLE, offset]:
+                raise ValueError(f"unverified ring method at offset {offset}")
+            facts[("method", offset)] = value
+
+    def on_return(self, facts):
+        if self.name == RING_CONSTRUCTOR:
+            for offset in RING_METHODS:
+                if ("method", offset) not in facts:
+                    raise ValueError(f"uninitialized ring method at offset {offset}")
+        self.returns = True
+
+    def ring_spill(self, slot, value):
+        # The parameter is spilled for the final xQueueGenericSend, where
+        # its address is the read-only queue payload. Never treat another
+        # address-taken slot as a private code pointer.
+        return (self.name == "prvSendAcquireGeneric" and slot == 16
+                and value == frozenset([RING_HANDLE]))
 
     def check_arguments(self, targets, facts, pc):
         # CALL8 rotates a10..a15 into a2..a7. Require every incoming edge
@@ -221,6 +276,9 @@ class Frame:
         return op == "callx8" and at_end
 
     def check(self, code):
+        if self.name == RING_CONSTRUCTOR and any(
+                op in xt.WRITES and args[0] == "a4" for _, op, args in code.values()):
+            raise ValueError("ring output address changed during construction")
         if any(op == "movsp" for _, op, _ in code.values()):
             if self.name != "s_i2c_start_end_command":
                 raise ValueError("unexpected dynamic stack adjustment")
@@ -277,6 +335,9 @@ class Platform:
                 if (m := xt.INSTRUCTION.match(line))]
 
     def bind_tables(self):
+        if RING_CONSTRUCTOR in self.by_name:
+            for offset, names in RING_METHODS.items():
+                self.tables[RING_HANDLE, offset] = {self.by_name[name][0] for name in names}
         self._phy()
         self._timer()
         # The interrupt allocator can free on the opposite core via IPC.

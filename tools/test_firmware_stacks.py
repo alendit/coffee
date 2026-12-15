@@ -50,7 +50,7 @@ class FirmwareReceiptTests(unittest.TestCase):
             path = Path(output) / "changed.json"
             for change in ("image", "cycle", "peak", "callback", "overflow",
                            "driver", "prefix", "allocation", "import", "task_budget",
-                           "telemetry", "detached_recorder", "creation",
+                           "telemetry", "detached_recorder", "ring_method", "creation",
                            "storage_owner", "storage_reserve", "storage_journal"):
                 with self.subTest(change=change):
                     report = json.loads(receipt.read_text())
@@ -87,6 +87,13 @@ class FirmwareReceiptTests(unittest.TestCase):
                         for caller in graph.values():
                             if recorder in caller["callees"]:
                                 caller["callees"].remove(recorder)
+                    elif change == "ring_method":
+                        graph = rust["platform"]["functions"]
+                        method = next(a for a, n in graph.items()
+                                      if n["name"] == "prvGetItemByteBuf")
+                        for caller in graph.values():
+                            if method in caller["callees"]:
+                                caller["callees"].remove(method)
                     elif change == "driver":
                         rust["platform"]["roots"].popitem()
                     elif change == "prefix":
