@@ -3,7 +3,7 @@
 
 #include "builtin_protocol.h"
 #include "brew_runtime.h"
-#include "control_core.h"
+#include "control_probe.h"
 
 #define CHECK(condition) do { \
     if (!(condition)) { \
@@ -344,7 +344,7 @@ static int test_unknown_passthrough_and_malformed_suffix_rescan(void) {
     CHECK(log.events[2].length == 1 && log.events[2].output[0] == 0x80);
     CHECK(log.events[3].length == 5);
     CHECK(memcmp(log.events[3].output, frame, 5) == 0);
-    CHECK(core.framers[COFFEE_DIR_LCC_TO_GICAR].malformed == 1);
+    CHECK(coffee_control_inspect(&core).malformed == 1);
     return 0;
 }
 
@@ -465,7 +465,7 @@ static int test_midframe_one_shot_reservation_updates_active_generation(void) {
     CHECK(!feed_part(&core, COFFEE_DIR_LCC_TO_GICAR, frame, 2, 5, &log));
     CHECK(log.count == 1 && log.events[0].generation == 1 &&
           log.events[0].rule_id == 44);
-    CHECK(core.banks[core.active_bank].plan.rules[0][0].applied_count == 1);
+    CHECK(coffee_control_inspect(&core).applied_count == 1);
 
     log.count = 0;
     CHECK(!feed_part(&core, COFFEE_DIR_LCC_TO_GICAR, frame, 0, 5, &log));
@@ -504,11 +504,11 @@ static int test_service_claims_compose_sequence_and_expire_independently(void) {
     memcpy(malformed, frame, sizeof(malformed));
     malformed[4] ^= 0x01U;
     CHECK(!feed_part(&core, COFFEE_DIR_LCC_TO_GICAR, malformed, 0, 5, &log));
-    CHECK(core.validated_frames[COFFEE_DIR_LCC_TO_GICAR] == 0);
+    CHECK(coffee_control_inspect(&core).validated == 0);
     log.count = 0;
     CHECK(!feed_part(&core, COFFEE_DIR_LCC_TO_GICAR, frame, 0, 5, &log));
     CHECK(log.count >= 1 && log.events[log.count - 1].service_action &&
-          core.pending_service[COFFEE_DIR_LCC_TO_GICAR].count == 1);
+          coffee_control_inspect(&core).pending_count == 1);
     coffee_control_event_t *first = &log.events[log.count - 1];
     CHECK((first->original[2] & 0x03U) == 0);
     CHECK(first->frame_ready_us >= first->rx_us);
@@ -553,7 +553,7 @@ static int test_service_claims_compose_sequence_and_expire_independently(void) {
 
     /* Expiry between frame validation and TX removes only the stale PID bits. */
     uint64_t heater_expires_us =
-        core.owners[1].lease_expires_us;
+        coffee_control_inspect(&core).owner_expiry[1];
     log.clock_us = heater_expires_us - 500U;
     log.count = 0;
     CHECK(!feed_part(&core, COFFEE_DIR_LCC_TO_GICAR, frame, 0, 5, &log));
@@ -628,7 +628,7 @@ static int test_service_snapshot_is_pinned_at_frame_start(void) {
     frame[2] &= (uint8_t)~0x01U;
     fix_checksum(&descriptor, frame);
     event_log_t log = {.clock_us = 1200};
-    uint32_t pinned_generation = core.service_generation;
+    uint32_t pinned_generation = coffee_control_inspect(&core).service_generation;
     CHECK(!feed_part(&core, COFFEE_DIR_LCC_TO_GICAR, frame, 0, 2, &log));
 
     /* A replacement accepted mid-frame starts at the next unstarted frame. */
@@ -641,7 +641,7 @@ static int test_service_snapshot_is_pinned_at_frame_start(void) {
     CHECK(!feed_part(&core, COFFEE_DIR_LCC_TO_GICAR, frame, 2, 5, &log));
     CHECK(log.count == 1 && (log.events[0].output[2] & 0x01U) == 0x01U &&
           log.events[0].generation == pinned_generation);
-    CHECK(core.validated_frames[COFFEE_DIR_LCC_TO_GICAR] == 1);
+    CHECK(coffee_control_inspect(&core).validated == 1);
     log.count = 0;
     CHECK(!feed_part(&core, COFFEE_DIR_LCC_TO_GICAR, frame, 0, 5, &log));
     CHECK(log.count >= 1 &&
@@ -659,7 +659,7 @@ static int test_service_snapshot_is_pinned_at_frame_start(void) {
     malformed[4] ^= 1;
     log.count = 0;
     CHECK(!feed_part(&core, COFFEE_DIR_LCC_TO_GICAR, malformed, 0, 5, &log));
-    CHECK(core.validated_frames[COFFEE_DIR_LCC_TO_GICAR] == 2);
+    CHECK(coffee_control_inspect(&core).validated == 2);
     log.count = 0;
     CHECK(!feed_part(&core, COFFEE_DIR_LCC_TO_GICAR, frame, 0, 5, &log));
     CHECK(log.count >= 1 &&
@@ -683,7 +683,7 @@ static int test_window_program_tracks_elapsed_time_and_candidate_snapshots(void)
     CHECK(coffee_control_service_program_window(&core, "session-a", 82,
         COFFEE_DIR_LCC_TO_GICAR, origin_us, period_us, 200000U, 2, 0x08,
         1100) == COFFEE_CONTROL_OK);
-    uint32_t admitted_generation = core.service_generation;
+    uint32_t admitted_generation = coffee_control_inspect(&core).service_generation;
     CHECK(coffee_control_service_program_window(&core, "session-a", 82,
         COFFEE_DIR_LCC_TO_GICAR, origin_us, 0, 0, 2, 0x08, 1100) ==
         COFFEE_CONTROL_ERR_INVALID);
@@ -696,7 +696,7 @@ static int test_window_program_tracks_elapsed_time_and_candidate_snapshots(void)
     CHECK(coffee_control_service_program_window(&core, "session-a", 82,
         COFFEE_DIR_LCC_TO_GICAR, origin_us, period_us, 1U, 2, 0x01,
         1100) == COFFEE_CONTROL_ERR_INVALID);
-    CHECK(core.service_generation == admitted_generation);
+    CHECK(coffee_control_inspect(&core).service_generation == admitted_generation);
 
     coffee_control_descriptor_t descriptor = lcc_descriptor();
     uint8_t frame[5];
@@ -863,11 +863,11 @@ static int test_window_owner_and_session_expiry_clear_held_duty(void) {
         1100U) == COFFEE_CONTROL_OK);
     event_log_t owner_log = {0};
     CHECK(!expect_lcc_window(&owner_core, frame, 2000U, true, &owner_log));
-    uint64_t owner_expiry = owner_core.owners[0].lease_expires_us;
+    uint64_t owner_expiry = coffee_control_inspect(&owner_core).owner_expiry[0];
     CHECK(owner_expiry == 11000U);
     CHECK(!expect_lcc_unprogrammed(&owner_core, frame, owner_expiry,
                                    &owner_log));
-    CHECK(!owner_core.owners[0].active);
+    CHECK(!coffee_control_inspect(&owner_core).owner_expiry[0]);
     CHECK(claim_lcc_byte(&owner_core, 83, 2, 0x08, owner_log.clock_us,
         60000) == COFFEE_CONTROL_OK);
     CHECK(!expect_lcc_unprogrammed(&owner_core, frame,
@@ -888,9 +888,9 @@ static int test_window_owner_and_session_expiry_clear_held_duty(void) {
     CHECK(!expect_lcc_window(&session_core, frame, 2000U, true, &session_log));
     CHECK(!expect_lcc_unprogrammed(&session_core, frame, 11000U,
                                    &session_log));
-    CHECK(!session_core.session.active && session_core.session.expired);
+    CHECK(!coffee_control_inspect(&session_core).session_active && coffee_control_inspect(&session_core).expired);
     for (unsigned i = 0; i < COFFEE_CONTROL_MAX_OWNERS; i++)
-        CHECK(!session_core.owners[i].active);
+        CHECK(!coffee_control_inspect(&session_core).owner_expiry[i]);
 
     CHECK(coffee_control_open(&session_core, "session-b", "runtime-a",
         "profile-a", 7, session_log.clock_us, 60000) == COFFEE_CONTROL_OK);
@@ -957,7 +957,7 @@ static int test_reauthorization_preserves_live_contributions(void) {
     CHECK(coffee_control_authorize_event(&core, &log.events[0], 3200));
     CHECK((log.events[0].output[2] & 0x0bU) == 0x03U);
     coffee_control_complete_event(&core, &log.events[0]);
-    CHECK(!core.pending_service[COFFEE_DIR_LCC_TO_GICAR].valid);
+    CHECK(!coffee_control_inspect(&core).pending_valid);
 
     coffee_control_core_t expiring_core;
     coffee_control_core_init(&expiring_core);
@@ -984,7 +984,7 @@ static int test_reauthorization_preserves_live_contributions(void) {
         11001));
     CHECK((log.events[0].output[2] & 0x0bU) == 0x03U);
     coffee_control_complete_event(&expiring_core, &log.events[0]);
-    CHECK(!expiring_core.pending_service[COFFEE_DIR_LCC_TO_GICAR].valid);
+    CHECK(!coffee_control_inspect(&expiring_core).pending_valid);
     return 0;
 }
 
@@ -1315,7 +1315,7 @@ static int test_hold_lease_and_authorization_expiry(void) {
         1100U + 10000U, &event));
     CHECK(event.length == 3 && event.output_length == 3 &&
           memcmp(event.original, frame, 3) == 0);
-    CHECK(core.framers[0].hold_expired == 1);
+    CHECK(coffee_control_inspect(&core).hold_expired == 1);
 
     log.clock_us = 11200U;
     CHECK(!feed_part(&core, COFFEE_DIR_LCC_TO_GICAR, frame, 0, 5, &log));
@@ -1345,7 +1345,7 @@ static int test_reopen_waits_for_retained_candidate_flush(void) {
     CHECK(coffee_control_close(&core, "session-a") == COFFEE_CONTROL_OK);
     CHECK(coffee_control_open(&core, "session-b", "runtime-a", "profile-a",
         7, 2000, 1000) == COFFEE_CONTROL_ERR_BUSY);
-    CHECK(core.framers[0].candidate.count == 2);
+    CHECK(coffee_control_inspect(&core).buffered == 2);
     coffee_control_event_t pending = {0};
     CHECK(coffee_control_service_direction(&core, COFFEE_DIR_LCC_TO_GICAR,
         2100, &pending));
@@ -1366,7 +1366,7 @@ static int test_reopen_waits_for_retained_candidate_flush(void) {
         COFFEE_DIR_LCC_TO_GICAR, 12000, &expired_prefix));
     CHECK(expired_prefix.length == 2 &&
           memcmp(expired_prefix.output, frame, 2) == 0);
-    CHECK(!expired_core.session.active && expired_core.session.expired);
+    CHECK(!coffee_control_inspect(&expired_core).session_active && coffee_control_inspect(&expired_core).expired);
     CHECK(coffee_control_open(&expired_core, "session-d", "runtime-a",
         "profile-a", 7, 12001, 1000) == COFFEE_CONTROL_OK);
 
@@ -1382,7 +1382,7 @@ static int test_reopen_waits_for_retained_candidate_flush(void) {
     coffee_control_event_t started = {0};
     CHECK(coffee_control_take_injection(&injection_core,
         COFFEE_DIR_LCC_TO_GICAR, 1, 1200, &started));
-    CHECK(injection_core.injections[0].state == 2);
+    CHECK(coffee_control_inspect(&injection_core).injection_state == 2);
     CHECK(coffee_control_close(&injection_core, "session-e") ==
           COFFEE_CONTROL_OK);
     CHECK(coffee_control_open(&injection_core, "session-f", "runtime-a",
@@ -1407,16 +1407,16 @@ static int test_one_shot_consumption_survives_updates(void) {
     frame[4] = (uint8_t)((frame[0] + frame[1] + frame[2] + frame[3]) & 0x7f);
     event_log_t log = {.clock_us = 1100};
     CHECK(!feed_part(&core, COFFEE_DIR_LCC_TO_GICAR, frame, 0, 5, &log));
-    CHECK(core.banks[core.active_bank].plan.rules[0][0].applied_count == 1);
+    CHECK(coffee_control_inspect(&core).applied_count == 1);
     coffee_control_plan_t same = plan;
     CHECK(coffee_control_publish(&core, "session-a", &same, 1, 2000, NULL) ==
           COFFEE_CONTROL_OK);
-    CHECK(core.banks[core.active_bank].plan.rules[0][0].applied_count == 1);
+    CHECK(coffee_control_inspect(&core).applied_count == 1);
     coffee_control_plan_t changed = same;
     changed.rules[0][0].edit_value[2] = 0x08;
     CHECK(coffee_control_publish(&core, "session-a", &changed, 2, 3000, NULL) ==
           COFFEE_CONTROL_OK);
-    CHECK(core.banks[core.active_bank].plan.rules[0][0].applied_count == 1);
+    CHECK(coffee_control_inspect(&core).applied_count == 1);
     coffee_control_plan_t empty = one_direction_plan(
         &descriptor, COFFEE_DIR_LCC_TO_GICAR);
     CHECK(coffee_control_publish(&core, "session-a", &empty, 3, 4000, NULL) ==
@@ -1424,7 +1424,7 @@ static int test_one_shot_consumption_survives_updates(void) {
     coffee_control_plan_t readded = changed;
     CHECK(coffee_control_publish(&core, "session-a", &readded, 4, 5000, NULL) ==
           COFFEE_CONTROL_OK);
-    CHECK(core.banks[core.active_bank].plan.rules[0][0].applied_count == 1);
+    CHECK(coffee_control_inspect(&core).applied_count == 1);
     log.count = 0;
     log.clock_us += 100;
     CHECK(!feed_part(&core, COFFEE_DIR_LCC_TO_GICAR, frame, 0, 5, &log));
@@ -1458,7 +1458,7 @@ static int test_limited_rule_id_history_is_bounded_atomically(void) {
         CHECK(coffee_control_publish(&core, "session-a", &plan, id, 1000 + id,
                                      NULL) == COFFEE_CONTROL_OK);
     }
-    CHECK(core.consumed_id_count == COFFEE_CONTROL_RULE_ID_HISTORY);
+    CHECK(coffee_control_inspect(&core).consumed_id_count == COFFEE_CONTROL_RULE_ID_HISTORY);
     plan = one_direction_plan(&descriptor, COFFEE_DIR_LCC_TO_GICAR);
     add_heater_patch(&plan, COFFEE_CONTROL_RULE_ID_HISTORY + 1U, 0, 1);
     CHECK(coffee_control_publish(&core, "session-a", &plan,
@@ -1467,10 +1467,10 @@ static int test_limited_rule_id_history_is_bounded_atomically(void) {
         COFFEE_CONTROL_ERR_CAPACITY);
     CHECK(coffee_control_generation(&core) ==
           COFFEE_CONTROL_RULE_ID_HISTORY + 1U);
-    CHECK(core.banks[core.active_bank].plan.rules[0][0].id ==
+    CHECK(coffee_control_inspect(&core).rule_id ==
           COFFEE_CONTROL_RULE_ID_HISTORY);
-    CHECK(core.consumed_id_count == COFFEE_CONTROL_RULE_ID_HISTORY &&
-          core.consumed_ids[COFFEE_CONTROL_RULE_ID_HISTORY - 1].rule_id ==
+    CHECK(coffee_control_inspect(&core).consumed_id_count == COFFEE_CONTROL_RULE_ID_HISTORY &&
+          coffee_control_inspect(&core).last_rule ==
               COFFEE_CONTROL_RULE_ID_HISTORY);
     return 0;
 }
@@ -1488,7 +1488,7 @@ static int test_injection_boundary_deadline_and_partial_receipt(void) {
     coffee_control_event_t event = {0};
     CHECK(!coffee_control_take_injection(&core, COFFEE_DIR_LCC_TO_GICAR,
                                          0, 5000, &event));
-    CHECK(core.injections[0].pending);
+    CHECK(coffee_control_inspect(&core).injection_pending);
 
     event_log_t log = {.clock_us = 6000};
     CHECK(!feed_part(&core, COFFEE_DIR_LCC_TO_GICAR, frame, 0, 5, &log));
@@ -1500,18 +1500,18 @@ static int test_injection_boundary_deadline_and_partial_receipt(void) {
     CHECK(memcmp(event.output, frame, 5) == 0);
     coffee_control_finish_injection(&core, COFFEE_DIR_LCC_TO_GICAR, 1,
                                      2, false, false);
-    CHECK(core.injections[0].state == 4 && core.injections[0].enqueued == 2);
+    CHECK(coffee_control_inspect(&core).injection_state == 4 && coffee_control_inspect(&core).enqueued == 2);
 
     CHECK(coffee_control_inject(&core, "session-a", COFFEE_DIR_LCC_TO_GICAR,
         frame, sizeof(frame), 2, 8000, 10) == COFFEE_CONTROL_OK);
     CHECK(!coffee_control_service_direction(&core, COFFEE_DIR_LCC_TO_GICAR,
                                             19000, &event));
-    CHECK(!core.injections[0].pending && core.injections[0].error == 3);
+    CHECK(!coffee_control_inspect(&core).injection_pending && coffee_control_inspect(&core).injection_error == 3);
 
     CHECK(coffee_control_inject(&core, "session-a", COFFEE_DIR_LCC_TO_GICAR,
         frame, sizeof(frame), 3, 20000, 10) == COFFEE_CONTROL_OK);
     CHECK(coffee_control_close(&core, "session-a") == COFFEE_CONTROL_OK);
-    CHECK(!core.injections[0].pending && core.injections[0].error == 2);
+    CHECK(!coffee_control_inspect(&core).injection_pending && coffee_control_inspect(&core).injection_error == 2);
     CHECK(!coffee_control_direction_enabled(&core, COFFEE_DIR_LCC_TO_GICAR));
     return 0;
 }
@@ -1529,8 +1529,8 @@ static int test_observation_overflow_is_counted_and_poll_is_bounded(void) {
         CHECK(!feed_part(&core, COFFEE_DIR_LCC_TO_GICAR, frame, 0, 5, &log));
     }
     CHECK(log.count == COFFEE_CONTROL_OBSERVATION_CAPACITY + 1);
-    CHECK(core.observation_count == COFFEE_CONTROL_OBSERVATION_CAPACITY);
-    CHECK(core.observation_lost == 1);
+    CHECK(coffee_control_inspect(&core).observation_count == COFFEE_CONTROL_OBSERVATION_CAPACITY);
+    CHECK(coffee_control_inspect(&core).observation_lost == 1);
     coffee_control_poll_t poll = {0};
     CHECK(coffee_control_poll(&core, COFFEE_CONTROL_POLL_MAX, &poll) ==
           COFFEE_CONTROL_OK);
@@ -1621,8 +1621,8 @@ static int test_startup_prime_lifecycle_and_safe_off_fence(void) {
               log.events[0].output, log.events[0].output_length));
     log.events[0].tx_succeeded = true;
     coffee_control_complete_event(&core, &log.events[0]);
-    CHECK(core.startup_prime.last_forwarded_valid &&
-          core.startup_prime.last_forwarded[2] == log.events[0].output[2]);
+    CHECK(coffee_control_inspect(&core).forwarded &&
+          coffee_control_inspect(&core).last_path == log.events[0].output[2]);
 
     CHECK(coffee_control_service_direction(&core,
         COFFEE_DIR_LCC_TO_GICAR,
@@ -1637,8 +1637,8 @@ static int test_startup_prime_lifecycle_and_safe_off_fence(void) {
               log.events[0].output, log.events[0].output_length));
     log.events[0].tx_succeeded = true;
     coffee_control_complete_event(&core, &log.events[0]);
-    CHECK(!core.startup_prime.safe_off_pending &&
-          !core.startup_prime.last_forwarded_valid);
+    CHECK(!coffee_control_inspect(&core).off_pending &&
+          !coffee_control_inspect(&core).forwarded);
     CHECK(!coffee_control_service_direction(&core,
         COFFEE_DIR_LCC_TO_GICAR,
         1103U + COFFEE_CONTROL_STARTUP_PRIME_MAX_ON_US, &log.events[0]));
@@ -1653,7 +1653,7 @@ static int test_startup_prime_lifecycle_and_safe_off_fence(void) {
     coffee_control_complete_event(&core, &log.events[0]);
     CHECK(coffee_control_startup_prime_release(&core, generation, 3000,
         true));
-    CHECK(core.startup_prime.safe_off_pending &&
+    CHECK(coffee_control_inspect(&core).off_pending &&
           coffee_control_startup_prime_generated_command_allowed(
               &core, COFFEE_DIR_LCC_TO_GICAR, 3100) &&
           !coffee_control_startup_prime_generated_command_allowed(
@@ -1666,8 +1666,8 @@ static int test_startup_prime_lifecycle_and_safe_off_fence(void) {
     fix_checksum(&lcc, external);
     CHECK(!feed_lcc_at(&core, external, 4000, &log));
     CHECK(log.count == 1 &&
-          !core.startup_prime.active &&
-          core.startup_prime.safe_off_pending &&
+          !coffee_control_inspect(&core).prime_active &&
+          coffee_control_inspect(&core).off_pending &&
           memcmp(log.events[0].output, external, sizeof(external)) == 0 &&
           builtin_signal_is_set(log.events[0].output,
               COFFEE_BUILTIN_SIGNAL_BREW_PATH_PUMP) &&
@@ -1675,7 +1675,7 @@ static int test_startup_prime_lifecycle_and_safe_off_fence(void) {
               COFFEE_BUILTIN_SIGNAL_BREW_PATH_VALVE));
     log.events[0].tx_succeeded = true;
     coffee_control_complete_event(&core, &log.events[0]);
-    CHECK(!core.startup_prime.safe_off_pending);
+    CHECK(!coffee_control_inspect(&core).off_pending);
 
     coffee_control_core_init(&core);
     CHECK(coffee_control_startup_prime_claim(&core, 1000, 1000000,
@@ -1684,9 +1684,9 @@ static int test_startup_prime_lifecycle_and_safe_off_fence(void) {
         COFFEE_CONTROL_STARTUP_PRIME_MAX_ON_US) == COFFEE_CONTROL_OK);
     CHECK(coffee_control_open(&core, "session-a", "runtime-a", "profile-a",
         7, 2000, 1000) == COFFEE_CONTROL_OK);
-    CHECK(!core.startup_prime.active &&
-          !core.startup_prime.safe_off_pending &&
-          core.session.active);
+    CHECK(!coffee_control_inspect(&core).prime_active &&
+          !coffee_control_inspect(&core).off_pending &&
+          coffee_control_inspect(&core).session_active);
 
     coffee_control_core_init(&core);
     coffee_control_descriptor_t manual_lcc = lcc_descriptor();
@@ -1707,10 +1707,10 @@ static int test_startup_prime_lifecycle_and_safe_off_fence(void) {
     log.events[0].tx_succeeded = true;
     coffee_control_complete_event(&core, &log.events[0]);
     CHECK(coffee_control_startup_prime_release(&core, generation, 3000,
-        true) && core.startup_prime.safe_off_pending);
+        true) && coffee_control_inspect(&core).off_pending);
     CHECK(coffee_control_open(&core, "session-a", "runtime-a", "profile-a",
         7, 4000, 1000) == COFFEE_CONTROL_OK);
-    CHECK(core.startup_prime.safe_off_pending && core.session.active &&
+    CHECK(coffee_control_inspect(&core).off_pending && coffee_control_inspect(&core).session_active &&
           !coffee_control_startup_prime_generated_command_allowed(
               &core, COFFEE_DIR_LCC_TO_GICAR, 4100));
     CHECK(coffee_control_service_direction(&core,
@@ -1720,7 +1720,7 @@ static int test_startup_prime_lifecycle_and_safe_off_fence(void) {
           log.events[0].output[2] == idle[2]);
     log.events[0].tx_succeeded = true;
     coffee_control_complete_event(&core, &log.events[0]);
-    CHECK(!core.startup_prime.safe_off_pending &&
+    CHECK(!coffee_control_inspect(&core).off_pending &&
           !coffee_control_service_direction(&core,
               COFFEE_DIR_LCC_TO_GICAR, 4101, &log.events[0]));
 
@@ -1734,7 +1734,7 @@ static int test_startup_prime_lifecycle_and_safe_off_fence(void) {
     log.events[0].tx_succeeded = true;
     coffee_control_complete_event(&core, &log.events[0]);
     CHECK(coffee_control_startup_prime_release(&core, generation, 3000,
-        true) && core.startup_prime.safe_off_pending);
+        true) && coffee_control_inspect(&core).off_pending);
     CHECK(coffee_control_open(&core, "session-a", "runtime-a", "profile-a",
         7, 4000, 1000) == COFFEE_CONTROL_OK);
     memcpy(external, idle, sizeof(external));
@@ -1744,10 +1744,10 @@ static int test_startup_prime_lifecycle_and_safe_off_fence(void) {
     CHECK(!feed_lcc_at(&core, external, 4200, &log));
     CHECK(log.count == 1 &&
           memcmp(log.events[0].output, external, sizeof(external)) == 0 &&
-          core.startup_prime.safe_off_pending);
+          coffee_control_inspect(&core).off_pending);
     log.events[0].tx_succeeded = true;
     coffee_control_complete_event(&core, &log.events[0]);
-    CHECK(!core.startup_prime.safe_off_pending &&
+    CHECK(!coffee_control_inspect(&core).off_pending &&
           !coffee_control_service_direction(&core,
               COFFEE_DIR_LCC_TO_GICAR, 4300, &log.events[0]));
 
@@ -1770,7 +1770,7 @@ static int test_startup_prime_lifecycle_and_safe_off_fence(void) {
     log.count = 0;
     CHECK(!feed_part(&core, COFFEE_DIR_GICAR_TO_LCC, gicar, 0,
                      sizeof(gicar), &log));
-    CHECK(!core.startup_prime.active && core.startup_prime.safe_off_pending &&
+    CHECK(!coffee_control_inspect(&core).prime_active && coffee_control_inspect(&core).off_pending &&
           log.count == 1);
     return 0;
 }
@@ -1781,7 +1781,7 @@ static int test_startup_prime_claim_only_is_preempted_by_live_shot(void) {
     uint32_t generation = 0;
     CHECK(coffee_control_startup_prime_claim(&core, 1000, 1000000,
         &generation) == COFFEE_CONTROL_OK);
-    CHECK(generation != 0 && !core.startup_prime.programmed &&
+    CHECK(generation != 0 && !coffee_control_inspect(&core).prime_programmed &&
           coffee_control_startup_prime_current(&core, generation, 1100));
 
     uint8_t shot[5];
@@ -1795,8 +1795,8 @@ static int test_startup_prime_claim_only_is_preempted_by_live_shot(void) {
     CHECK(log.count == 1 &&
           memcmp(log.events[0].output, shot, sizeof(shot)) == 0 &&
           !log.events[0].startup_prime && !log.events[0].dropped &&
-          !core.startup_prime.active &&
-          !core.startup_prime.safe_off_pending &&
+          !coffee_control_inspect(&core).prime_active &&
+          !coffee_control_inspect(&core).off_pending &&
           !coffee_control_startup_prime_current(&core, generation, 1300));
     return 0;
 }
@@ -1807,8 +1807,8 @@ static int test_startup_prime_service_role_and_owner_masks(void) {
     coffee_control_core_init(&core);
     CHECK(coffee_control_open_with_role(&core, service_id, "runtime-a",
         "profile-a", 7, 1000, 60000, true) == COFFEE_CONTROL_OK);
-    CHECK(core.session.active && core.session.service_session &&
-          !core.service_mode);
+    CHECK(coffee_control_inspect(&core).session_active && coffee_control_inspect(&core).service_session &&
+          !coffee_control_inspect(&core).service_mode);
 
     coffee_control_descriptor_t lcc = lcc_descriptor();
     coffee_control_plan_t raw_plan = one_direction_plan(
@@ -1838,7 +1838,7 @@ static int test_startup_prime_service_role_and_owner_masks(void) {
     CHECK(claim_builtin_signal(&core, service_id, 2,
         COFFEE_BUILTIN_SIGNAL_TOP_BREW_LED, 1600, 10000) ==
         COFFEE_CONTROL_OK);
-    CHECK(core.service_mode &&
+    CHECK(coffee_control_inspect(&core).service_mode &&
           coffee_control_startup_prime_current(&core, generation, 1600));
     CHECK(program_builtin_signal(&core, service_id, 1,
         COFFEE_BUILTIN_SIGNAL_HEATER_REQUEST, true, 1700) ==
@@ -1871,8 +1871,8 @@ static int test_startup_prime_service_role_and_owner_masks(void) {
     CHECK(claim_builtin_signal(&core, service_id, 3,
         COFFEE_BUILTIN_SIGNAL_BREW_PATH_PUMP, 2200, 10000) ==
         COFFEE_CONTROL_OK);
-    CHECK(!core.startup_prime.active &&
-          core.startup_prime.safe_off_pending);
+    CHECK(!coffee_control_inspect(&core).prime_active &&
+          coffee_control_inspect(&core).off_pending);
     CHECK(claim_builtin_signal(&core, service_id, 4,
         COFFEE_BUILTIN_SIGNAL_BREW_PATH_VALVE, 2300, 10000) ==
         COFFEE_CONTROL_OK);
@@ -1890,7 +1890,7 @@ static int test_startup_prime_service_role_and_owner_masks(void) {
               COFFEE_BUILTIN_SIGNAL_BREW_PATH_VALVE));
     log.events[0].tx_succeeded = true;
     coffee_control_complete_event(&core, &log.events[0]);
-    CHECK(!core.startup_prime.safe_off_pending);
+    CHECK(!coffee_control_inspect(&core).off_pending);
 
     const coffee_builtin_signal_id_t conflicting_signals[] = {
         COFFEE_BUILTIN_SIGNAL_BREW_PATH_PUMP,
@@ -2069,7 +2069,7 @@ static int test_preinfusion_composes_plan_and_stop_edits(void) {
           log.count == 1);
     CHECK(coffee_control_authorize_event(&core, &log.events[0], 13001000U));
     CHECK((log.events[0].output[2] & 0x30U) == 0 &&
-          !core.preinfusion.active &&
+          !coffee_control_inspect(&core).preinfusion_active &&
           coffee_control_validate_frame(&lcc, log.events[0].output, 5));
     return 0;
 }
@@ -2194,7 +2194,7 @@ static int test_preinfusion_reauthorization_rebuilds_owned_bits(void) {
         true, false, 1600U) == COFFEE_CONTROL_OK);
     CHECK(coffee_control_authorize_event(&core, &log.events[0], 1700U));
     CHECK((log.events[0].output[2] & 0x38U) == 0x38U &&
-          core.preinfusion.active && core.preinfusion.generation == 32);
+          coffee_control_inspect(&core).preinfusion_active && coffee_control_inspect(&core).preinfusion_generation == 32);
 
     CHECK(coffee_control_preinfusion_stop_request(&core, "reauth-b", 32,
         1800U) == COFFEE_CONTROL_OK);
@@ -2216,8 +2216,8 @@ static int test_preinfusion_reauthorization_rebuilds_owned_bits(void) {
     make_idle_lcc(stopped_lcc, false);
     CHECK(feed_lcc_at(&core, stopped_lcc, 2100U, &log) == 0 &&
           log.count == 1 && coffee_control_authorize_event(&core,
-              &log.events[0], 2200U) && !core.preinfusion.active &&
-          !core.preinfusion.stop_pending);
+              &log.events[0], 2200U) && !coffee_control_inspect(&core).preinfusion_active &&
+          !coffee_control_inspect(&core).stop_pending);
     coffee_control_event_t old_off_frame = log.events[0];
     CHECK(coffee_control_authorize_event(&core, &stop_pulse, 2300U));
     CHECK((stop_pulse.output[1] & 0x08U) == 0 &&
@@ -2225,13 +2225,13 @@ static int test_preinfusion_reauthorization_rebuilds_owned_bits(void) {
 
     CHECK(coffee_control_preinfusion_update(&core, "reauth-c", 33, 0U,
         true, true, 2400U) == COFFEE_CONTROL_OK);
-    CHECK(core.preinfusion.active && core.preinfusion.generation == 33);
+    CHECK(coffee_control_inspect(&core).preinfusion_active && coffee_control_inspect(&core).preinfusion_generation == 33);
     CHECK(coffee_control_authorize_event(&core, &old_off_frame, 2450U));
     CHECK((old_off_frame.output[2] & 0x30U) == 0 &&
-          core.preinfusion.active && core.preinfusion.generation == 33);
+          coffee_control_inspect(&core).preinfusion_active && coffee_control_inspect(&core).preinfusion_generation == 33);
     CHECK(coffee_control_authorize_event(&core, &stop_pulse, 2500U));
     CHECK((stop_pulse.output[1] & 0x08U) == 0);
-    CHECK(core.preinfusion.active && core.preinfusion.generation == 33);
+    CHECK(coffee_control_inspect(&core).preinfusion_active && coffee_control_inspect(&core).preinfusion_generation == 33);
     return 0;
 }
 

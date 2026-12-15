@@ -15,9 +15,9 @@ bool coffee_uart_brew_session_valid(const char *session_id) {
         xSemaphoreTake(coffee_uart.control_lock, portMAX_DELAY) != pdTRUE)
         return false;
     uint64_t now = (uint64_t)esp_timer_get_time();
+    const coffee_control_authority_t auth = coffee_control_authority(&COFFEE_CONTROL_CORE);
     bool valid = control_session_matches_locked(session_id) &&
-        COFFEE_CONTROL_CORE.session.active &&
-        now < COFFEE_CONTROL_CORE.session.lease_expires_us;
+        auth.session_active && now < auth.lease_expires_us;
     xSemaphoreGive(coffee_uart.control_lock);
     return valid;
 }
@@ -376,17 +376,7 @@ bool coffee_uart_brew_claim(const char *session_id, uint32_t owner_id,
 
 static uint8_t brew_owner_mask_locked(const char *session_id, uint32_t owner_id) {
     if (!control_session_matches_locked(session_id)) return 0;
-    for (unsigned i = 0; i < COFFEE_CONTROL_MAX_OWNERS; ++i) {
-        const coffee_control_owner_t *owner = &COFFEE_CONTROL_CORE.owners[i];
-        if (!owner->active || owner->owner_id != owner_id) continue;
-        uint8_t mask = 0;
-        for (unsigned direction = 0; direction < COFFEE_TRANSPORT_PORTS;
-             ++direction) {
-            if (owner->enabled[direction]) mask |= (uint8_t)(1U << direction);
-        }
-        return mask;
-    }
-    return 0;
+    return coffee_control_owner_mask(&COFFEE_CONTROL_CORE, owner_id);
 }
 
 bool coffee_uart_brew_program(const char *session_id, uint32_t owner_id,
@@ -476,9 +466,8 @@ bool coffee_uart_startup_prime_release(uint32_t generation,
     if (generation == 0 || coffee_uart.control_lock == NULL ||
         xSemaphoreTake(coffee_uart.control_lock, portMAX_DELAY) != pdTRUE)
         return false;
-    const bool owned = COFFEE_CONTROL_CORE.startup_prime.generation == generation &&
-        (COFFEE_CONTROL_CORE.startup_prime.active ||
-         COFFEE_CONTROL_CORE.startup_prime.safe_off_pending);
+    const coffee_control_authority_t auth = coffee_control_authority(&COFFEE_CONTROL_CORE);
+    const bool owned = auth.prime_generation == generation && auth.prime_held;
     if (owned) {
         (void)coffee_control_startup_prime_release(&COFFEE_CONTROL_CORE,
             generation, (uint64_t)esp_timer_get_time(), queue_safe_off);
@@ -492,8 +481,7 @@ void coffee_uart_startup_prime_preempt(void) {
     if (coffee_uart.control_lock == NULL ||
         xSemaphoreTake(coffee_uart.control_lock, portMAX_DELAY) != pdTRUE)
         return;
-    const bool was_active = COFFEE_CONTROL_CORE.startup_prime.active ||
-        COFFEE_CONTROL_CORE.startup_prime.safe_off_pending;
+    const bool was_active = coffee_control_authority(&COFFEE_CONTROL_CORE).prime_held;
     coffee_control_startup_prime_preempt(&COFFEE_CONTROL_CORE);
     control_sync_owned_mask_locked();
     xSemaphoreGive(coffee_uart.control_lock);
@@ -504,13 +492,8 @@ void coffee_uart_startup_prime_cancel(void) {
     if (coffee_uart.control_lock == NULL ||
         xSemaphoreTake(coffee_uart.control_lock, portMAX_DELAY) != pdTRUE)
         return;
-    const bool was_active = COFFEE_CONTROL_CORE.startup_prime.active ||
-        COFFEE_CONTROL_CORE.startup_prime.safe_off_pending;
-    if (COFFEE_CONTROL_CORE.startup_prime.active) {
-        (void)coffee_control_startup_prime_release(&COFFEE_CONTROL_CORE,
-            COFFEE_CONTROL_CORE.startup_prime.generation,
-            (uint64_t)esp_timer_get_time(), true);
-    }
+    const bool was_active = coffee_control_authority(&COFFEE_CONTROL_CORE).prime_held;
+    coffee_control_startup_prime_preempt(&COFFEE_CONTROL_CORE);
     control_sync_owned_mask_locked();
     xSemaphoreGive(coffee_uart.control_lock);
     if (was_active) coffee_data_plane_pump_strength_startup_notify();

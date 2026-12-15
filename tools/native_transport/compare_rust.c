@@ -1,11 +1,11 @@
 /* Compile with python -m tools.check_rust_parity. Both implementations see
- * identical data and C headers, including the layout of caller-owned state. */
+ * identical input. Compare observable state independently of the private layouts. */
 #include "bookoo_scale.h"
 #include "bookoo_scale_lifecycle.h"
 #include "bookoo_scale_timer.h"
 #include "brew_output_stop_decision.h"
 #include "brew_pid.h"
-#include "control_core.h"
+#include "control_probe.h"
 #include "builtin_protocol.h"
 #include "pressure_sensor.h"
 #include "transport_core.h"
@@ -461,10 +461,11 @@ static void replay(bool service) {
         assert(value >= 0);
         ++bytes;
         if (service && bytes == 2049) {
-            /* The actual auto-stop caller passes an ID inside the owner. */
-            assert(upstream_coffee_control_service_cancel(&a, a.session.session_id,
+            char session[COFFEE_CONTROL_SESSION_ID_BYTES];
+            assert(coffee_control_active_session(&b, session) && !strcmp(session, id));
+            assert(upstream_coffee_control_service_cancel(&a, id,
                                                         11, now) == COFFEE_CONTROL_OK);
-            assert(coffee_control_service_cancel(&b, b.session.session_id,
+            assert(coffee_control_service_cancel(&b, session,
                                                11, now) == COFFEE_CONTROL_OK);
         }
         bool left, right;
@@ -484,7 +485,9 @@ static void replay(bool service) {
             upstream_coffee_control_complete_event(&a, &x);
             coffee_control_complete_event(&b, &y);
         } while (!left);
-        assert(!memcmp(&a, &b, sizeof a));
+        const control_probe_t original = upstream_control_inspect(&a);
+        const control_probe_t port = coffee_control_inspect(&b);
+        assert(!memcmp(&original, &port, sizeof port));
     }
     assert(events && bytes > 2049);
     printf("PASS %s replay, %u bytes and %u events\n", service ? "service" : "plan", bytes, events);

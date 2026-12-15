@@ -84,18 +84,6 @@ typedef struct {
     uint32_t generation;
 } coffee_control_plan_t;
 
-typedef struct {
-    coffee_control_plan_t plan;
-    uint16_t references;
-} coffee_control_plan_bank_t;
-
-typedef struct {
-    bool used;
-    uint8_t direction;
-    uint8_t applied_count;
-    uint32_t rule_id;
-} coffee_control_consumed_id_t;
-
 typedef enum {
     COFFEE_CONTROL_REQUEST_NEW = 0,
     COFFEE_CONTROL_REQUEST_DUPLICATE = 1,
@@ -140,53 +128,6 @@ typedef struct {
 } coffee_control_observation_t;
 
 typedef struct {
-    uint32_t owner_id;
-    uint32_t owner_token;
-    uint32_t cancel_generation;
-    uint32_t program_generation;
-    uint8_t startup_prime;
-    uint32_t startup_prime_generation;
-    uint8_t masks[COFFEE_CONTROL_MAX_FRAME_BYTES];
-    uint8_t values[COFFEE_CONTROL_MAX_FRAME_BYTES];
-} coffee_control_contribution_t;
-
-typedef struct {
-    bool valid;
-    uint32_t frame_id;
-    uint8_t count;
-    uint8_t startup_prime;
-    uint32_t startup_prime_generation;
-    uint8_t startup_prime_on;
-    coffee_control_contribution_t contributions[COFFEE_CONTROL_MAX_OWNERS];
-} coffee_control_pending_service_t;
-
-/* Internal, bounded steam-water owner. It reserves only the physical water
- * button and the LCC pump/valve bits while fresh steam mode is active. */
-typedef struct {
-    bool active;
-    bool water_held;
-    uint32_t generation;
-    uint64_t lease_expires_us;
-    uint64_t water_rx_us;
-    coffee_control_descriptor_t descriptors[COFFEE_TRANSPORT_PORTS];
-    uint8_t masks[COFFEE_TRANSPORT_PORTS][COFFEE_CONTROL_MAX_FRAME_BYTES];
-} coffee_control_steam_water_t;
-
-typedef struct {
-    bool active;
-    bool pump_enabled;
-    bool stop_pending;
-    bool stop_attempted;
-    bool stop_latched;
-    bool original_path_seen;
-    uint32_t generation;
-    uint32_t path_owner_id;
-    char shot_id[COFFEE_CONTROL_AUTO_STOP_SHOT_ID_BYTES];
-    bool enabled[COFFEE_TRANSPORT_PORTS];
-    coffee_control_descriptor_t descriptors[COFFEE_TRANSPORT_PORTS];
-} coffee_control_preinfusion_t;
-
-typedef struct {
     bool ready;
     bool control_action;
     bool dropped;
@@ -225,87 +166,9 @@ typedef struct {
 } coffee_control_event_t;
 
 typedef struct {
-    bool pending;
-    uint32_t request_id;
-    uint32_t boundary_frame_id;
-    uint64_t deadline_us;
-    uint8_t state;
-    uint8_t error;
-    uint8_t length;
-    uint16_t enqueued;
-    uint8_t bytes[COFFEE_CONTROL_MAX_FRAME_BYTES];
-} coffee_control_injection_t;
-
-typedef struct {
-    uint8_t bytes[COFFEE_CONTROL_MAX_FRAME_BYTES];
-    uint8_t times_index[COFFEE_CONTROL_MAX_FRAME_BYTES];
-    uint64_t times[COFFEE_CONTROL_MAX_FRAME_BYTES];
-    uint8_t count;
-    uint8_t plan_bank;
-    uint32_t sequence;
-    uint32_t service_generation;
-    bool pinned;
-    bool uses_plan;
-    bool uses_steam_water;
-    bool uses_preinfusion;
-    uint32_t steam_water_generation;
-    uint32_t preinfusion_generation;
-    uint64_t deadline_us;
-    coffee_control_descriptor_t descriptor;
-} coffee_control_candidate_t;
-
-typedef struct {
     uint32_t duration_frames;
     uint8_t values[COFFEE_CONTROL_MAX_FRAME_BYTES];
 } coffee_control_program_step_t;
-
-typedef enum {
-    COFFEE_CONTROL_PROGRAM_SEQUENCE = 0,
-    COFFEE_CONTROL_PROGRAM_WINDOW = 1,
-} coffee_control_program_kind_t;
-
-typedef struct {
-    uint8_t step_count;
-    uint8_t step_index;
-    uint32_t frames_remaining;
-    coffee_control_program_step_t steps[COFFEE_CONTROL_MAX_PROGRAM_STEPS];
-} coffee_control_sequence_t;
-
-typedef struct {
-    uint64_t origin_us;
-    uint32_t period_us;
-    uint32_t on_us;
-    uint8_t value_offset;
-    uint8_t on_value;
-} coffee_control_window_t;
-
-typedef union {
-    coffee_control_sequence_t sequence;
-    coffee_control_window_t window;
-} coffee_control_program_data_t;
-
-typedef struct {
-    bool active;
-    bool repeat;
-    bool hold;
-    uint8_t kind;
-    uint32_t generation;
-    uint32_t first_candidate_sequence;
-    uint32_t frames_to_skip;
-    coffee_control_program_data_t data;
-} coffee_control_program_t;
-
-typedef struct {
-    bool active;
-    uint32_t owner_id;
-    uint32_t token;
-    uint32_t cancel_generation[COFFEE_TRANSPORT_PORTS];
-    uint64_t lease_expires_us;
-    bool enabled[COFFEE_TRANSPORT_PORTS];
-    coffee_control_descriptor_t descriptors[COFFEE_TRANSPORT_PORTS];
-    uint8_t masks[COFFEE_TRANSPORT_PORTS][COFFEE_CONTROL_MAX_FRAME_BYTES];
-    coffee_control_program_t programs[COFFEE_TRANSPORT_PORTS];
-} coffee_control_owner_t;
 
 typedef enum {
     COFFEE_CONTROL_SERVICE_CLAIM = 1,
@@ -335,92 +198,55 @@ typedef struct {
 } coffee_control_service_request_t;
 
 typedef struct {
-    uint8_t bytes[COFFEE_CONTROL_MAX_FRAME_BYTES];
-    uint64_t times[COFFEE_CONTROL_MAX_FRAME_BYTES];
     uint8_t count;
-    uint8_t index;
-    bool uses_plan;
-} coffee_control_rescan_t;
+    uint32_t lost;
+    coffee_control_observation_t records[COFFEE_CONTROL_POLL_MAX];
+} coffee_control_poll_t;
+
+// The device allocates this owner once, in external RAM. Rust alone defines
+// the layout. Never copy a live owner or let a handle escape control_lock.
+typedef struct coffee_control_core coffee_control_core_t;
+#ifndef ESP_PLATFORM
+// Standalone host fixtures reserve the original RAM budget without an allocator.
+struct coffee_control_core { uint64_t storage[33176 / sizeof(uint64_t)]; };
+#endif
 
 typedef struct {
-    coffee_control_candidate_t candidate;
-    coffee_control_rescan_t rescan;
+    uint64_t lease_expires_us;
+    uint32_t service_generation;
+    uint32_t prime_generation;
+    uint32_t water_generation;
+    bool session_active;
+    bool prime_active;
+    bool prime_held;
+} coffee_control_authority_t;
+
+typedef struct {
+    uint8_t enabled;
+    uint32_t adopted_generation;
     uint32_t malformed;
     uint32_t hold_expired;
     uint32_t matches;
     uint32_t edits;
     uint32_t drops;
-} coffee_control_framer_t;
+    uint64_t expiry_service_delay_us;
+    bool injection_pending;
+    uint8_t injection_state;
+    uint32_t injection_request_id;
+    uint64_t injection_deadline_us;
+} coffee_uart_control_direction_status_t;
 
 typedef struct {
     bool active;
     bool expired;
-    bool service_session;
     uint32_t run_generation;
-    uint64_t lease_expires_us;
-    uint64_t expiry_service_delay_us;
-    char session_id[COFFEE_CONTROL_SESSION_ID_BYTES];
-    char runtime_id[COFFEE_CONTROL_RUNTIME_ID_BYTES];
-    char profile_revision[COFFEE_CONTROL_PROFILE_REVISION_BYTES];
-} coffee_control_session_t;
-
-typedef struct {
-    bool active;
-    bool programmed;
-    bool last_forwarded_valid;
-    bool safe_off_pending;
     uint32_t generation;
-    uint32_t safe_off_generation;
-    uint32_t safe_off_after_frame_id;
-    uint32_t first_candidate_sequence;
-    uint64_t setup_deadline_us;
-    uint64_t pulse_started_us;
-    uint64_t lease_expires_us;
-    coffee_control_descriptor_t descriptor;
-    coffee_control_descriptor_t gicar_descriptor;
-    uint8_t last_forwarded_length;
-    uint8_t last_forwarded[COFFEE_CONTROL_MAX_FRAME_BYTES];
-    uint8_t safe_off_frame[COFFEE_CONTROL_MAX_FRAME_BYTES];
-} coffee_control_startup_prime_t;
-
-typedef struct {
-    coffee_control_plan_bank_t banks[2];
-    coffee_control_consumed_id_t consumed_ids[COFFEE_CONTROL_RULE_ID_HISTORY];
-    uint8_t consumed_id_count;
-    uint8_t active_bank;
-    coffee_control_session_t session;
-    coffee_control_startup_prime_t startup_prime;
-    coffee_control_preinfusion_t preinfusion;
-    coffee_control_owner_t owners[COFFEE_CONTROL_MAX_OWNERS];
-    coffee_control_pending_service_t pending_service[COFFEE_TRANSPORT_PORTS];
-    coffee_control_descriptor_t service_descriptors[COFFEE_TRANSPORT_PORTS];
-    bool service_descriptor_set[COFFEE_TRANSPORT_PORTS];
-    uint32_t validated_frames[COFFEE_TRANSPORT_PORTS];
-    uint32_t candidate_sequence[COFFEE_TRANSPORT_PORTS];
-    uint32_t service_generation;
-    uint32_t next_owner_token;
-    bool service_mode;
-    coffee_control_steam_water_t steam_water;
-    coffee_control_descriptor_t session_descriptors[COFFEE_TRANSPORT_PORTS];
-    bool session_descriptor_set[COFFEE_TRANSPORT_PORTS];
-    coffee_control_framer_t framers[COFFEE_TRANSPORT_PORTS];
-    coffee_control_injection_t injections[COFFEE_TRANSPORT_PORTS];
-    uint32_t adopted_generation[COFFEE_TRANSPORT_PORTS];
-    uint64_t expiry_service_delay_us[COFFEE_TRANSPORT_PORTS];
-    coffee_control_observation_t observations[COFFEE_CONTROL_OBSERVATION_CAPACITY];
-    uint8_t observation_head;
-    uint8_t observation_count;
-    uint32_t observation_sequence;
     uint32_t observation_lost;
-    uint32_t frame_sequence;
-    uint32_t executor_faults;
-} coffee_control_core_t;
-
-typedef struct {
-    uint8_t count;
-    uint32_t lost;
-    coffee_control_observation_t records[COFFEE_CONTROL_POLL_MAX];
-} coffee_control_poll_t;
+    uint64_t lease_expires_us;
+    uint64_t now_us;
+    uint64_t lease_expiry_service_delay_us;
+    coffee_uart_control_direction_status_t directions[COFFEE_TRANSPORT_PORTS];
+} coffee_uart_control_status_t;
 
 // These are caller-owned, fixed-size allocations shared with Rust.
 #if defined(__cplusplus) || __STDC_VERSION__ >= 201112L
@@ -429,7 +255,8 @@ typedef struct {
 #else
 #define COFFEE_CONTROL_SIZE(t, n) _Static_assert(sizeof(t) == n, #t)
 #endif
-COFFEE_CONTROL_SIZE(coffee_control_core_t, 33176);
+COFFEE_CONTROL_SIZE(coffee_uart_control_status_t, 152);
+COFFEE_CONTROL_SIZE(coffee_control_authority_t, 24);
 COFFEE_CONTROL_SIZE(coffee_control_plan_t, 5540);
 COFFEE_CONTROL_SIZE(coffee_control_service_request_t, 896);
 COFFEE_CONTROL_SIZE(coffee_control_request_ledger_t, 1096);
@@ -442,6 +269,20 @@ COFFEE_CONTROL_SIZE(coffee_control_poll_t, 1544);
 extern "C" {
 #endif
 
+extern const size_t coffee_control_core_bytes;
+coffee_control_authority_t coffee_control_authority(const coffee_control_core_t *core);
+uint8_t coffee_control_owner_mask(const coffee_control_core_t *core, uint32_t owner);
+bool coffee_control_session_matches(const coffee_control_core_t *core, const char *id);
+bool coffee_control_active_session(const coffee_control_core_t *core,
+    char out[COFFEE_CONTROL_SESSION_ID_BYTES]);
+void coffee_control_revoke_runtime(coffee_control_core_t *core, const char *id);
+bool coffee_control_detach(coffee_control_core_t *core, coffee_control_request_ledger_t *ledger);
+void coffee_control_sync_receipt(const coffee_control_core_t *core,
+    coffee_control_request_ledger_t *ledger, unsigned direction);
+void coffee_control_snapshot(const coffee_control_core_t *core,
+    uint64_t now_us, coffee_uart_control_status_t *out);
+bool coffee_control_auto_stop_valid(const coffee_control_core_t *core,
+    const coffee_control_service_request_t *request, uint8_t offset, uint8_t mask);
 void coffee_control_core_init(coffee_control_core_t *core);
 coffee_control_result_t coffee_control_open(
     coffee_control_core_t *core, const char *session_id,

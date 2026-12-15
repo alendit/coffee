@@ -27,7 +27,7 @@ static command_result_t enqueue_command_native(coffee_direction_t direction,
         if (coffee_uart.control_lock != NULL &&
             xSemaphoreTake(coffee_uart.control_lock,
                            portMAX_DELAY) == pdTRUE) {
-            startup_prime_active = COFFEE_CONTROL_CORE.startup_prime.active;
+            startup_prime_active = coffee_control_authority(&COFFEE_CONTROL_CORE).prime_active;
             xSemaphoreGive(coffee_uart.control_lock);
         }
         if (startup_prime_active) {

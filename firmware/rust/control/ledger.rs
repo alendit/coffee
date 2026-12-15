@@ -10,7 +10,7 @@ const TOO_OLD: i32 = -2;
 const SESSION: i32 = -3;
 
 impl RequestLedger {
-    unsafe fn matches(&self, id: *const u8) -> bool {
+    pub(super) unsafe fn matches(&self, id: *const u8) -> bool {
         if id.is_null() {
             return false;
         }
@@ -25,7 +25,7 @@ impl RequestLedger {
         false
     }
 
-    fn find(&mut self, request_id: u32) -> Option<&mut RequestReceipt> {
+    pub(super) fn find(&mut self, request_id: u32) -> Option<&mut RequestReceipt> {
         self.receipts
             .iter_mut()
             .find(|r| r.valid && r.request_id == request_id)

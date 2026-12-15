@@ -59,7 +59,7 @@ static bool ensure_control_core_storage(void) {
     if (coffee_uart.control_core != NULL) return true;
     // Core owns only bounded data arrays, not synchronization primitives.
     coffee_control_core_t *storage = (coffee_control_core_t *)heap_caps_calloc(
-        1, sizeof(coffee_control_core_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        1, coffee_control_core_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (storage == NULL) return false;
     coffee_uart.control_core = storage;
     return true;

@@ -1860,10 +1860,10 @@ static void test_native_preinfusion_bloom_resume_manual_and_fault_stop_compose(v
     assert(coffee_control_startup_prime_start(&s_control_core,
         prime_generation, (uint64_t)s_now_us, 100000U) == COFFEE_CONTROL_OK);
     coffee_brew_runtime_host_test_task_once();
-    assert(s_control_core.startup_prime.active && !s_native_output_owner_claimed);
+    assert(coffee_control_authority(&s_control_core).prime_active && !s_native_output_owner_claimed);
     (void)coffee_control_startup_prime_release(&s_control_core,
         prime_generation, (uint64_t)s_now_us, false);
-    assert(!s_control_core.startup_prime.active);
+    assert(!coffee_control_authority(&s_control_core).prime_active);
     submit_native_brew_request_with_path_renewal();
     s_now_us += 100000;
     refresh_fresh_sample((uint64_t)s_now_us);

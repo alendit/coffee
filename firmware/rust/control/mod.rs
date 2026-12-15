@@ -3,7 +3,10 @@
 mod layout;
 use layout::*;
 mod ledger;
+#[cfg(not(target_arch = "xtensa"))]
+mod probe;
 mod protocol;
+mod runtime;
 mod wire;
 use core::mem::MaybeUninit;
 

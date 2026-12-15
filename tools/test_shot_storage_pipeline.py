@@ -207,7 +207,7 @@ int main() {
             source_file.write_text(witness, encoding="utf-8")
             built = subprocess.run([
                 compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
-                "-I", str(NATIVE), str(source_file),
+                "-I", str(NATIVE), "-I", str(ROOT / "tools/native_transport"), str(source_file),
                 str(NATIVE / "shot_recorder.cpp"), "-o", str(executable),
             ], cwd=ROOT, text=True, capture_output=True, timeout=120)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
@@ -1037,7 +1037,7 @@ int main() {
             source_file.write_text(harness, encoding="utf-8")
             built = subprocess.run([
                 compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
-                "-I", str(NATIVE), str(source_file),
+                "-I", str(NATIVE), "-I", str(ROOT / "tools/native_transport"), str(source_file),
                 str(NATIVE / "shot_recorder.cpp"), *rust_link_args(), "-o", str(executable),
             ], cwd=ROOT, text=True, capture_output=True, timeout=120)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
@@ -1597,7 +1597,7 @@ int main() {
             built = subprocess.run([
                 compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
                 "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
-                "-I", str(NATIVE), str(source_file),
+                "-I", str(NATIVE), "-I", str(ROOT / "tools/native_transport"), str(source_file),
                 str(NATIVE / "shot_recorder.cpp"),
                 "-o", str(executable),
             ], cwd=ROOT, text=True, capture_output=True, timeout=120)
@@ -1915,7 +1915,7 @@ int main() {
 #include "brew_runtime.h"
 #include "brew_safety.h"
 extern "C" {
-#include "control_core.h"
+#include "control_probe.h"
 }
 #include "shot_json.h"
 #include <sqlite3.h>
@@ -4088,7 +4088,7 @@ static bool native_preinfusion_flow_case() {
     assert(!state.brew_input.original_pump && !state.brew_input.original_valve);
     assert(coffee_control_preinfusion_stop_request(&s_control_core,
         live.shot_id, s_pump_strength.preinfusion.generation,
-        11000001) == COFFEE_CONTROL_OK && !s_control_core.preinfusion.stop_pending);
+        11000001) == COFFEE_CONTROL_OK && !coffee_control_inspect(&s_control_core).stop_pending);
     g_now_us = 11100000;
     state.shot_recorder.native_stop(g_now_us, COFFEE_SHOT_COMPLETE,
         COFFEE_SHOT_THERMAL_CLOSE_NONE);
@@ -4172,7 +4172,7 @@ static bool preinfusion_dataplane_control_composition_case(
     fprintf(stderr, "preinf-step 1 boundary=%u phase=%u desired=%u active=%u ctrl=%u/%u pressure=%d/%u\n",
         static_cast<unsigned>(boundary), s_pump_strength.preinfusion.phase,
         s_pump_strength.desired_percent, s_pump_strength.shot_active,
-        s_control_core.preinfusion.active, s_control_core.preinfusion.pump_enabled,
+        coffee_control_inspect(&s_control_core).preinfusion_active, coffee_control_inspect(&s_control_core).pump_enabled,
         s_pressure_status.filtered_pressure_millibar,
         s_pressure_status.sample_fresh);
     if (!s_pump_strength.shot_active ||
@@ -4183,7 +4183,7 @@ static bool preinfusion_dataplane_control_composition_case(
             !s_pump_strength.flow.pressure_limited) ||
         (guard_only && (s_pump_strength.desired_percent >= 26 ||
             !s_pump_strength.flow.pressure_limited)) ||
-        !s_control_core.preinfusion.active) return false;
+        !coffee_control_inspect(&s_control_core).preinfusion_active) return false;
 
     state.brew_input.timer_state = COFFEE_MACHINE_TIMER_SHOT;
     state.brew_input.timer_known = 1;
@@ -4195,10 +4195,10 @@ static bool preinfusion_dataplane_control_composition_case(
     if (!forward_preinfusion_frame(COFFEE_DIR_LCC_TO_GICAR, initial_idle_lcc,
             sizeof(initial_idle_lcc), 1405000U, &initial_idle) ||
         (initial_idle.output[2] & 0x30U) != 0 ||
-        !s_control_core.preinfusion.active) {
+        !coffee_control_inspect(&s_control_core).preinfusion_active) {
         fprintf(stderr, "initial idle output=%u active=%u seen=%u\n",
-                initial_idle.output[2], s_control_core.preinfusion.active,
-                s_control_core.preinfusion.original_path_seen);
+                initial_idle.output[2], coffee_control_inspect(&s_control_core).preinfusion_active,
+                coffee_control_inspect(&s_control_core).path_seen);
         return false;
     }
     if (!process_lcc_control_record(&state, true, true, true, true,
@@ -4208,8 +4208,8 @@ static bool preinfusion_dataplane_control_composition_case(
     publish_and_brew_step(&state);
     fprintf(stderr, "preinf-step 2 phase=%u desired=%u active=%u ctrl=%u/%u pressure=%d/%u\n",
         s_pump_strength.preinfusion.phase, s_pump_strength.desired_percent,
-        s_pump_strength.shot_active, s_control_core.preinfusion.active,
-        s_control_core.preinfusion.pump_enabled,
+        s_pump_strength.shot_active, coffee_control_inspect(&s_control_core).preinfusion_active,
+        coffee_control_inspect(&s_control_core).pump_enabled,
         s_pressure_status.filtered_pressure_millibar,
         s_pressure_status.sample_fresh);
     if (s_pump_strength.preinfusion.phase !=
@@ -4230,14 +4230,14 @@ static bool preinfusion_dataplane_control_composition_case(
     fprintf(stderr, "preinf-step 3 phase=%u desired=%u wakes=%u/%u ctrl=%u/%u pressure=%d/%u rx=%llu\n",
         s_pump_strength.preinfusion.phase, s_pump_strength.desired_percent,
         s_pump_worker_wakes, wakes_before_bloom,
-        s_control_core.preinfusion.active, s_control_core.preinfusion.pump_enabled,
+        coffee_control_inspect(&s_control_core).preinfusion_active, coffee_control_inspect(&s_control_core).pump_enabled,
         s_pressure_status.filtered_pressure_millibar,
         s_pressure_status.sample_fresh,
         (unsigned long long)s_pressure_status.received_us);
     if (!state.shot_recorder.active() ||
         s_pump_strength.preinfusion.phase != COFFEE_PREINFUSION_BLOOM ||
         s_pump_strength.desired_percent != 0 ||
-        s_control_core.preinfusion.pump_enabled ||
+        coffee_control_inspect(&s_control_core).pump_enabled ||
         s_pump_worker_wakes != wakes_before_bloom + 1U) return false;
     uint8_t active_lcc[5];
     make_active_brew_frame(active_lcc);
@@ -4275,7 +4275,7 @@ static bool preinfusion_dataplane_control_composition_case(
         if (!forward_preinfusion_frame(COFFEE_DIR_LCC_TO_GICAR, stopped_lcc,
                 sizeof(stopped_lcc), 2100000U, &framed) ||
             (framed.output[2] & 0x30U) != 0 ||
-            s_control_core.preinfusion.active) return false;
+            coffee_control_inspect(&s_control_core).preinfusion_active) return false;
     }
     // Regression: old UART observations used to silently pause an active
     // bloom at its deadline. Both cases must resume through the real owner.
@@ -4293,8 +4293,8 @@ static bool preinfusion_dataplane_control_composition_case(
     fprintf(stderr, "preinf-step 4 boundary=%u phase=%u desired=%u wakes=%u/%u ctrl=%u/%u live=%u normal=%u onset=%u\n",
         static_cast<unsigned>(boundary), s_pump_strength.preinfusion.phase,
         s_pump_strength.desired_percent, s_pump_worker_wakes,
-        wakes_before_brewing, s_control_core.preinfusion.active,
-        s_control_core.preinfusion.pump_enabled, live.phase,
+        wakes_before_brewing, coffee_control_inspect(&s_control_core).preinfusion_active,
+        coffee_control_inspect(&s_control_core).pump_enabled, live.phase,
         live.preinfusion.normal_brew_start_us != 0U, live.has_cup_onset);
     state.shot_recorder.live_summary(&live);
     fprintf(stderr, "preinf-step 4a phase=%u normal=%llu onset=%u active=%u target=%u\n",
@@ -4303,7 +4303,7 @@ static bool preinfusion_dataplane_control_composition_case(
         live.has_cup_onset, state.shot_recorder.active(),
         s_pump_strength.desired_percent);
     if (boundary >= ORIGINAL_STOP) {
-        if (s_control_core.preinfusion.pump_enabled ||
+        if (coffee_control_inspect(&s_control_core).pump_enabled ||
             live.preinfusion.has_normal_brew_start_us ||
             s_pump_worker_wakes > wakes_before_brewing + 1U)
             return false;
@@ -4313,7 +4313,7 @@ static bool preinfusion_dataplane_control_composition_case(
     if (!state.shot_recorder.active() ||
         s_pump_strength.preinfusion.phase != COFFEE_PREINFUSION_BREWING ||
         s_pump_strength.desired_percent != 75 ||
-        !s_control_core.preinfusion.pump_enabled ||
+        !coffee_control_inspect(&s_control_core).pump_enabled ||
         s_pump_worker_wakes != wakes_before_brewing + 1U ||
         live.has_cup_onset || live.preinfusion.normal_brew_start_us != 2100000U)
         return false;
@@ -4420,7 +4420,7 @@ static bool preinfusion_dataplane_control_composition_case(
     g_now_us = 4150000U; s_control_now_us = g_now_us;
     publish_and_brew_step(&failure_state);
     if (s_preinfusion_stop_calls != 0 ||
-        !s_control_core.preinfusion.active) return false;
+        !coffee_control_inspect(&s_control_core).preinfusion_active) return false;
     coffee_shot_live_summary_t admission_failure_live = {};
     failure_state.shot_recorder.live_summary(&admission_failure_live);
     if (admission_failure_live.preinfusion.failure_reason !=
@@ -5862,7 +5862,7 @@ int main() {
                 "-D_DARWIN_C_SOURCE=1", "-DCOFFEE_SQLITE_VFS_TESTING=1",
                 "-fsanitize=address", "-fno-omit-frame-pointer", "-g",
                 "-Wall", "-Wextra", "-Werror", "-I", str(sqlite_dir),
-                "-I", str(NATIVE), str(source_file),
+                "-I", str(NATIVE), "-I", str(ROOT / "tools/native_transport"), str(source_file),
                 str(NATIVE / "shot_recorder.cpp"),
                 str(NATIVE / "shot_store.cpp"),
                 str(NATIVE / "shot_json.cpp"),

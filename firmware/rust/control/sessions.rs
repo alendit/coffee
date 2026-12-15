@@ -249,15 +249,21 @@ pub unsafe extern "C" fn coffee_control_close(core: Option<&mut Core>, id: *cons
     if !c.session.active || !unsafe { c.matches(id) } {
         return SESSION;
     }
-    c.revoke(false);
-    for cmd in &mut c.injections {
-        if cmd.pending {
-            cmd.pending = false;
-            cmd.state = 4;
-            cmd.error = 2;
+    c.close();
+    OK
+}
+
+impl Core {
+    pub(super) fn close(&mut self) {
+        self.revoke(false);
+        for cmd in &mut self.injections {
+            if cmd.pending {
+                cmd.pending = false;
+                cmd.state = 4;
+                cmd.error = 2;
+            }
         }
     }
-    OK
 }
 
 #[unsafe(no_mangle)]

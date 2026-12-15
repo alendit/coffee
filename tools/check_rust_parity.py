@@ -131,6 +131,8 @@ def run():
     with tempfile.TemporaryDirectory(prefix="coffee-parity-") as tmp:
         work = Path(tmp)
         flags = ["-O2", "-ffp-contract=off", "-I", ROOT / "firmware/native_transport"]
+        # Only the reference object sees the original, private control layout.
+        (work / "control_core.h").write_text(upstream("control_core.h"))
         objects = []
         for source in SOURCES:
             original = re.sub(r'^#include "(control_core_\w+\.inc\.h)"$',
@@ -141,9 +143,12 @@ def run():
             path = work / source
             path.write_text("".join(f"#define {n} upstream_{n}\n" for n in names)
                             + original, encoding="utf-8")
+            if source == "control_core.c":
+                with path.open("a") as out:
+                    out.write('\n#include "upstream_control_probe.inc"\n')
             obj = path.with_suffix(".o")
             compiler = ["cc", "-std=c11"] if path.suffix == ".c" else ["c++", "-std=c++11"]
-            subprocess.run([*compiler, *flags, "-c", path, "-o", obj], check=True)
+            subprocess.run([*compiler, *flags, "-I", ROOT / "tools/native_transport", "-c", path, "-o", obj], check=True)
             objects.append(obj)
         binary = work / "compare"
         subprocess.run(["cc", "-std=c11", *flags, ROOT / "tools/native_transport/compare_rust.c",

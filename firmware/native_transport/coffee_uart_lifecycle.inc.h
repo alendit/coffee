@@ -91,28 +91,12 @@ static void control_revoke_all(const char *reason, const char *source) {
     if (coffee_uart.control_lock == NULL) return;
     char session_id[COFFEE_CONTROL_SESSION_ID_BYTES] = {0};
     if (xSemaphoreTake(coffee_uart.control_lock, portMAX_DELAY) != pdTRUE) return;
-    if (COFFEE_CONTROL_CORE.session.active)
-        memcpy(session_id, COFFEE_CONTROL_CORE.session.session_id,
-               sizeof(session_id));
+    (void)coffee_control_active_session(&COFFEE_CONTROL_CORE, session_id);
     xSemaphoreGive(coffee_uart.control_lock);
     if (session_id[0] != '\0')
         coffee_brew_runtime_revoke(session_id, reason, source);
     if (xSemaphoreTake(coffee_uart.control_lock, portMAX_DELAY) != pdTRUE) return;
-    if (COFFEE_CONTROL_CORE.startup_prime.active &&
-        !COFFEE_CONTROL_CORE.session.active) {
-        (void)coffee_control_startup_prime_release(&COFFEE_CONTROL_CORE,
-            COFFEE_CONTROL_CORE.startup_prime.generation,
-            (uint64_t)esp_timer_get_time(), true);
-    } else if (COFFEE_CONTROL_CORE.session.active) {
-        coffee_control_startup_prime_preempt(&COFFEE_CONTROL_CORE);
-    }
-    if (session_id[0] != '\0' &&
-        control_session_matches_locked(session_id)) {
-        coffee_control_close(&COFFEE_CONTROL_CORE, session_id);
-    }
-    // Preinfusion can pin either direction even after its session closes.
-    // Discard its edits and pending stop, preserving the in-progress framers.
-    memset(&COFFEE_CONTROL_CORE.preinfusion, 0, sizeof(COFFEE_CONTROL_CORE.preinfusion));
+    coffee_control_revoke_runtime(&COFFEE_CONTROL_CORE, session_id);
     control_sync_owned_mask_locked();
     for (unsigned direction = 0; direction < COFFEE_TRANSPORT_PORTS;
          direction++) {

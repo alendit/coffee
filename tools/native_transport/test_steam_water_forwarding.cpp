@@ -1,7 +1,7 @@
 // Exercise the production UART admission/forwarding adapter and ControlCore,
 // with only RTOS synchronization and byte transmission replaced by host fakes.
 extern "C" {
-#include "control_core.h"
+#include "control_probe.h"
 }
 #include "data_plane.h"
 #include "brew_observations.hpp"
@@ -141,7 +141,7 @@ int main() {
     send(COFFEE_DIR_GICAR_TO_LCC,true);
     s_now+=600000;
     assert(!steam_mode_interception_required());
-    assert(!s_core.steam_water.active && s_pump_strength.desired_percent==100);
+    assert(!coffee_control_inspect(&s_core).water_active && s_pump_strength.desired_percent==100);
     fresh();
     send(COFFEE_DIR_GICAR_TO_LCC,true);
     send(COFFEE_DIR_LCC_TO_GICAR);
@@ -149,7 +149,7 @@ int main() {
     // A worker failure invalidates both output and button interception.
     s_pump_strength.worker_available=0;
     send(COFFEE_DIR_LCC_TO_GICAR);
-    assert((s_sent[2]&0x30)==0 && !s_core.steam_water.active);
+    assert((s_sent[2]&0x30)==0 && !coffee_control_inspect(&s_core).water_active);
     s_pump_strength.worker_available=1;
     s_brew_input.steam_mode=0;
     coffee_pump_strength_update_steam_mode(&s_pump_strength, false);
@@ -161,14 +161,17 @@ int main() {
     assert(coffee_pump_strength_update_steam_mode(&s_pump_strength, true));
     s_pump_strength.active_override=1;
     send(COFFEE_DIR_GICAR_TO_LCC,true);
-    assert((s_sent[1]&0x20)!=0 && !s_core.steam_water.active);
+    assert((s_sent[1]&0x20)!=0 && !coffee_control_inspect(&s_core).water_active);
     s_pump_strength.active_override=0;
     send(COFFEE_DIR_GICAR_TO_LCC,true);
     // Field reservations also reject a late conflicting native service owner.
     assert(coffee_control_open_with_role(&s_core,"host","runtime","profile",
         1,s_now,5000,true)==COFFEE_CONTROL_OK);
     bool enabled[2]={true,false};
-    coffee_control_descriptor_t descriptors[2]={s_core.steam_water.descriptors[0],{}};
+    const auto *f = coffee_builtin_frame_descriptor(COFFEE_BUILTIN_FRAME_LCC_COMMAND);
+    coffee_control_descriptor_t descriptors[2] = {{f->length, f->header, f->checksum_start,
+        f->checksum_end, f->checksum_offset, f->checksum_mask, f->hold_us, {}}, {}};
+    memcpy(descriptors[0].editable_mask, f->editable_mask, f->length);
     uint8_t masks[2][COFFEE_CONTROL_MAX_FRAME_BYTES]={}; masks[0][2]=0x10;
     assert(coffee_control_service_claim(&s_core,"host",123,enabled,descriptors,
         masks,s_now,500)==COFFEE_CONTROL_ERR_CONFLICT);
@@ -189,7 +192,7 @@ int main() {
     coffee_pump_strength_update_steam_mode(&s_pump_strength, false);
     s_brew_observations.publish_telemetry_input_locked(s_brew_input);
     send(COFFEE_DIR_LCC_TO_GICAR);
-    assert((s_sent[2]&0x30)==0 && !s_core.steam_water.active);
+    assert((s_sent[2]&0x30)==0 && !coffee_control_inspect(&s_core).water_active);
     assert(s_pump_strength.desired_percent==100);
     std::puts("PASS production steam water framing, UART routing and cleanup");
 }

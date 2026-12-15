@@ -107,6 +107,9 @@ int main(void) {
     d->hold_us = frame->hold_us;
     memcpy(d->editable_mask, frame->editable_mask, frame->length);
     assert(coffee_control_publish(&core, "old", &plan, 0, 1000, NULL) == COFFEE_CONTROL_OK);
+    // A detach racing with a replacement session must not erase its ID.
+    assert(!coffee_control_detach(&core, &coffee_uart.control_ledger));
+    assert(control_session_matches_locked("old"));
     // A queued preinfusion stop would otherwise edit a future Gicar frame
     // independently of the already closed session.
     assert(coffee_control_preinfusion_stop_request(&core, "shot", 3, 1000)
@@ -122,7 +125,7 @@ int main(void) {
         if (i == 2) {
             assert(!total && coffee_machine_detach());
             assert(!run && revokes == 1 && resets == 1 && releases == 1);
-            assert(!core.session.active && !control_session_matches_locked("old"));
+            assert(!coffee_control_authority(&core).session_active && !control_session_matches_locked("old"));
             assert(!coffee_control_direction_enabled(&core, COFFEE_DIR_GICAR_TO_LCC));
             assert(coffee_uart.control_owned_mask == 1); // Partial LCC frame only.
             assert(!coffee_uart.command_receipts[0].id);

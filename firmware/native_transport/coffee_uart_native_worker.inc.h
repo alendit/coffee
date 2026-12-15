@@ -264,7 +264,7 @@ static void steam_water_prepare_event(const coffee_control_event_t *event) {
     if (event == NULL || event->steam_water_generation == 0) return;
     if (coffee_data_plane_steam_water_ready()) return;
     if (xSemaphoreTake(coffee_uart.control_lock, portMAX_DELAY) == pdTRUE) {
-        if (COFFEE_CONTROL_CORE.steam_water.generation ==
+        if (coffee_control_authority(&COFFEE_CONTROL_CORE).water_generation ==
                 event->steam_water_generation) {
             (void)coffee_control_steam_water_mode_update(
                 &COFFEE_CONTROL_CORE, false,

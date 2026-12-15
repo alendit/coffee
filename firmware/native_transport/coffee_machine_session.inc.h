@@ -60,8 +60,10 @@ static bool coffee_machine_detach(void) {
     // Keep partially received stock frames intact. The closed session has no
     // authority, and an in-flight injection must finish before a new open.
     xSemaphoreTake(coffee_uart.control_lock, portMAX_DELAY);
-    COFFEE_CONTROL_CORE.session.session_id[0] = '\0';
-    memset(&coffee_uart.control_ledger, 0, sizeof(coffee_uart.control_ledger));
+    if (!coffee_control_detach(&COFFEE_CONTROL_CORE, &coffee_uart.control_ledger)) {
+        xSemaphoreGive(coffee_uart.control_lock);
+        return false;
+    }
     control_sync_owned_mask_locked();
     xSemaphoreGive(coffee_uart.control_lock);
     state_lock();

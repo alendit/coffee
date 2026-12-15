@@ -1,10 +1,7 @@
 //! Signal ownership, scheduled steps and elapsed-time duty windows.
 use super::{owners::overlaps, *};
 
-const WINDOW: u8 = 1;
-
-// A cancellation may pass core->session.session_id itself. End the shared
-// borrow of both arguments before obtaining exclusive access to the owner.
+// End both shared borrows before obtaining exclusive access to the owner.
 unsafe fn access<'a>(
     core: *mut Core,
     id: *const u8,
@@ -209,20 +206,25 @@ pub unsafe extern "C" fn coffee_control_service_program(
         }
     }
     let p = &mut o.programs[d];
-    p.clear();
-    p.active = true;
-    p.repeat = repeat;
-    p.hold = hold;
     c.service_generation += 1;
     p.generation = c.service_generation;
     p.first_candidate_sequence = c.candidate_sequence[d] + 1;
     p.frames_to_skip = after;
-    // Kind zero selects the zero-initialized sequence side of the C union.
-    let seq = unsafe { &mut p.data.sequence };
-    seq.step_count = count;
-    seq.frames_remaining = first.duration_frames;
-    for (dst, src) in seq.steps.iter_mut().zip(steps) {
-        *dst = *src;
+    p.data = ProgramData::Sequence(Sequence {
+        repeat,
+        hold,
+        step_count: count,
+        step_index: 0,
+        frames_remaining: first.duration_frames,
+        steps: [ProgramStep {
+            duration_frames: 0,
+            values: [0; 64],
+        }; 8],
+    });
+    if let ProgramData::Sequence(seq) = &mut p.data {
+        for (dst, src) in seq.steps.iter_mut().zip(steps) {
+            *dst = *src;
+        }
     }
     OK
 }
@@ -265,19 +267,17 @@ pub unsafe extern "C" fn coffee_control_service_program_window(
         return CAPACITY;
     }
     let p = &mut o.programs[d];
-    p.clear();
-    p.active = true;
-    p.hold = true;
-    p.kind = WINDOW;
+    p.frames_to_skip = 0;
     c.service_generation += 1;
     p.generation = c.service_generation;
     p.first_candidate_sequence = c.candidate_sequence[d] + 1;
-    let w = unsafe { &mut p.data.window };
-    w.origin_us = origin_us;
-    w.period_us = period_us;
-    w.on_us = on_us;
-    w.value_offset = value_offset;
-    w.on_value = on_value;
+    p.data = ProgramData::Window(Window {
+        origin_us,
+        period_us,
+        on_us,
+        value_offset,
+        on_value,
+    });
     OK
 }
 

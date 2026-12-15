@@ -1646,6 +1646,11 @@ static int64_t esp_timer_get_time(void) { return 9000; }
 ''' + session_match + encode + fingerprint + receipt_begin + receipt_find + injection_receipt + inject + receipt + r'''
 int main() {
     coffee_control_core_t core = {};
+    auto pending = [&]() {
+        coffee_uart_control_status_t status = {};
+        coffee_control_snapshot(&core, 9001, &status);
+        return status.directions[0].injection_pending;
+    };
     coffee_uart.control_lock = &core;
     coffee_uart.control_core = &core;
     assert(coffee_control_open(&core,"native-session","runtime","profile",1,100,1000)==COFFEE_CONTROL_OK);
@@ -1672,17 +1677,17 @@ int main() {
     assert(coffee_uart_control_inject_native("native-session",
         COFFEE_DIR_LCC_TO_GICAR, frame, sizeof(frame), 7, 250, &snapshot) ==
         COFFEE_UART_CONTROL_NATIVE_OK);
-    assert(snapshot.state == 3 && snapshot.duplicate && !core.injections[0].pending);
+    assert(snapshot.state == 3 && snapshot.duplicate && !pending());
 
     const uint8_t changed[] = {0x10, 0x20, 0x31};
     assert(coffee_uart_control_inject_native("native-session",
         COFFEE_DIR_LCC_TO_GICAR, changed, sizeof(changed), 7, 250, &snapshot) ==
         COFFEE_UART_CONTROL_NATIVE_REQUEST);
-    assert(!core.injections[0].pending && !control_lock_held);
+    assert(!pending() && !control_lock_held);
     assert(coffee_uart_control_inject_native("native-session",
         COFFEE_DIR_LCC_TO_GICAR, frame, sizeof(frame), 6, 250, &snapshot) ==
         COFFEE_UART_CONTROL_NATIVE_REQUEST);
-    assert(!core.injections[0].pending && !control_lock_held);
+    assert(!pending() && !control_lock_held);
 
     assert(coffee_uart_control_receipt_native("native-session", 7, &snapshot) ==
         COFFEE_UART_CONTROL_NATIVE_OK);
@@ -6960,7 +6965,7 @@ int main() {
             binary = Path(directory) / "steam_forwarding"
             path.write_text(witness, encoding="utf-8")
             built = subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra",
-                "-Werror", "-Wno-missing-field-initializers", "-I", str(CORE_DIR), str(path), *rust_link_args(),
+                "-Werror", "-Wno-missing-field-initializers", "-I", str(CORE_DIR), "-I", str(template.parent), str(path), *rust_link_args(),
                 "-o", str(binary)], text=True, capture_output=True)
             self.assertEqual(built.returncode, 0, built.stderr)
             completed = subprocess.run([str(binary)], text=True, capture_output=True)

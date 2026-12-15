@@ -3,43 +3,46 @@
 use super::*;
 
 impl Program {
+    fn active(&self) -> bool {
+        !matches!(self.data, ProgramData::Idle)
+    }
+
     fn advance(&mut self) {
-        if !self.active || self.hold || self.kind != 0 {
+        let ProgramData::Sequence(s) = &mut self.data else {
+            return;
+        };
+        if s.hold {
             return;
         }
-        // Sequence programs are initialized by service_program.
-        let s = unsafe { &mut self.data.sequence };
         if s.frames_remaining > 1 {
             s.frames_remaining -= 1;
             return;
         }
         if s.step_index.saturating_add(1) < s.step_count {
             s.step_index += 1;
-        } else if self.repeat {
+        } else if s.repeat {
             s.step_index = 0;
         } else {
-            self.active = false;
+            self.data = ProgramData::Idle;
             return;
         }
         if let Some(step) = s.steps.get(s.step_index as usize) {
             s.frames_remaining = step.duration_frames;
         } else {
-            self.active = false;
+            self.data = ProgramData::Idle;
         }
     }
 
     fn values(&self, now: u64, out: &mut [u8; 64]) -> bool {
-        // Only the program kind selected by the owner is active in the union.
-        match self.kind {
-            0 => {
-                let s = unsafe { &self.data.sequence };
+        match &self.data {
+            ProgramData::Idle => return false,
+            ProgramData::Sequence(s) => {
                 let Some(step) = s.steps.get(s.step_index as usize) else {
                     return false;
                 };
                 *out = step.values;
             }
-            1 => {
-                let w = unsafe { &self.data.window };
+            ProgramData::Window(w) => {
                 if w.period_us == 0 {
                     return false;
                 }
@@ -54,7 +57,6 @@ impl Program {
                     *b = w.on_value;
                 }
             }
-            _ => return false,
         }
         true
     }
@@ -90,7 +92,7 @@ impl Core {
             if !o.active
                 || !o.enabled[d]
                 || !o.descriptors[d].same(&candidate.descriptor)
-                || !program.active
+                || !program.active()
                 || candidate.sequence < program.first_candidate_sequence
                 || program.frames_to_skip != 0
             {
@@ -211,7 +213,7 @@ impl Core {
             let p = &mut o.programs[d];
             if o.active
                 && o.enabled[d]
-                && p.active
+                && p.active()
                 && self.framers[d].candidate.sequence >= p.first_candidate_sequence
             {
                 p.frames_to_skip = p.frames_to_skip.saturating_sub(1);

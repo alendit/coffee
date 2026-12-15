@@ -36,13 +36,11 @@ pub struct Plan {
     pub generation: u32,
 }
 
-#[repr(C)]
 pub struct PlanBank {
     pub plan: Plan,
     pub references: u16,
 }
 
-#[repr(C)]
 #[derive(Clone, Copy)]
 pub struct ConsumedId {
     pub used: bool,
@@ -91,20 +89,16 @@ pub struct Observation {
     pub original: [u8; 64],
 }
 
-#[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Contribution {
     pub owner_id: u32,
     pub owner_token: u32,
     pub cancel_generation: u32,
     pub program_generation: u32,
-    pub startup_prime: u8,
-    pub startup_prime_generation: u32,
     pub masks: [u8; 64],
     pub values: [u8; 64],
 }
 
-#[repr(C)]
 pub struct PendingService {
     pub valid: bool,
     pub frame_id: u32,
@@ -115,7 +109,6 @@ pub struct PendingService {
     pub contributions: [Contribution; 8],
 }
 
-#[repr(C)]
 pub struct SteamWater {
     pub active: bool,
     pub water_held: bool,
@@ -126,7 +119,6 @@ pub struct SteamWater {
     pub masks: [[u8; 64]; 2],
 }
 
-#[repr(C)]
 pub struct Preinfusion {
     pub active: bool,
     pub pump_enabled: bool,
@@ -180,7 +172,6 @@ pub struct Event {
     pub session_id: [u8; 64],
 }
 
-#[repr(C)]
 pub struct Injection {
     pub pending: bool,
     pub request_id: u32,
@@ -193,10 +184,8 @@ pub struct Injection {
     pub bytes: [u8; 64],
 }
 
-#[repr(C)]
 pub struct Candidate {
     pub bytes: [u8; 64],
-    pub times_index: [u8; 64],
     pub times: [u64; 64],
     pub count: u8,
     pub plan_bank: u8,
@@ -219,16 +208,16 @@ pub struct ProgramStep {
     pub values: [u8; 64],
 }
 
-#[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Sequence {
+    pub repeat: bool,
+    pub hold: bool,
     pub step_count: u8,
     pub step_index: u8,
     pub frames_remaining: u32,
     pub steps: [ProgramStep; 8],
 }
 
-#[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Window {
     pub origin_us: u64,
@@ -238,27 +227,23 @@ pub struct Window {
     pub on_value: u8,
 }
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub union ProgramData {
-    pub sequence: Sequence,
-    pub window: Window,
+// Every owner has preallocated step storage. Boxing would allocate in the
+// control path. Tag zero represents an idle output.
+#[repr(u8)]
+#[allow(clippy::large_enum_variant)]
+pub enum ProgramData {
+    Idle = 0,
+    Sequence(Sequence),
+    Window(Window),
 }
 
-#[repr(C)]
-#[derive(Clone, Copy)]
 pub struct Program {
-    pub active: bool,
-    pub repeat: bool,
-    pub hold: bool,
-    pub kind: u8,
     pub generation: u32,
     pub first_candidate_sequence: u32,
     pub frames_to_skip: u32,
     pub data: ProgramData,
 }
 
-#[repr(C)]
 pub struct Owner {
     pub active: bool,
     pub owner_id: u32,
@@ -291,7 +276,6 @@ pub struct ServiceRequest {
     pub auto_stop_shot_id: [u8; 33],
 }
 
-#[repr(C)]
 pub struct Rescan {
     pub bytes: [u8; 64],
     pub times: [u64; 64],
@@ -300,7 +284,6 @@ pub struct Rescan {
     pub uses_plan: bool,
 }
 
-#[repr(C)]
 pub struct Framer {
     pub candidate: Candidate,
     pub rescan: Rescan,
@@ -311,7 +294,6 @@ pub struct Framer {
     pub drops: u32,
 }
 
-#[repr(C)]
 pub struct Session {
     pub active: bool,
     pub expired: bool,
@@ -324,7 +306,6 @@ pub struct Session {
     pub profile_revision: [u8; 65],
 }
 
-#[repr(C)]
 pub struct StartupPrime {
     pub active: bool,
     pub programmed: bool,
@@ -344,7 +325,6 @@ pub struct StartupPrime {
     pub safe_off_frame: [u8; 64],
 }
 
-#[repr(C)]
 pub struct Core {
     pub banks: [PlanBank; 2],
     pub consumed_ids: [ConsumedId; 64],
@@ -393,14 +373,16 @@ const _: () = {
     assert!(size_of::<Plan>() == 5540);
     assert!(size_of::<ProgramStep>() == 68);
     assert!(size_of::<ServiceRequest>() == 896);
-    assert!(size_of::<Owner>() == 1456);
     assert!(size_of::<Event>() == 432);
     assert!(size_of::<Poll>() == 1544);
-    assert!(size_of::<Core>() == 33176);
+    // Keep the original external-RAM budget. Only the host test fixture
+    // needs a fixed upper bound, the device allocates the exact Rust size.
+    assert!(size_of::<Core>() <= 33176);
+    assert!(align_of::<Core>() <= align_of::<u64>());
 };
 
-// Only C records made up of integers, booleans, and their arrays/unions
-// admit an all-zero representation. Initialize the caller's storage in place.
+// These types contain only integers, booleans, arrays and the zero-tag
+// Idle variant. Clear in place, never materialize a Core on a task stack.
 pub trait Reset: Sized {
     fn clear(&mut self);
 }
@@ -414,6 +396,7 @@ macro_rules! reset {
     )+};
 }
 reset!(
+    RequestLedger,
     Core,
     Session,
     Injection,
