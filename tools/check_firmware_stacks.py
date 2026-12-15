@@ -172,6 +172,12 @@ def verify_receipt(elf, receipt, *, recovery=False):
             report["elf_sha256"] != hashlib.sha256(elf.read_bytes()).hexdigest()):
         raise ValueError("receipt does not record a pass for this firmware ELF")
     verify_rust_bounds(report["rust"], recovery=recovery)
+    if recovery:
+        if __package__:
+            from . import check_recovery_stack
+        else:
+            import check_recovery_stack
+        check_recovery_stack.verify(report["rust"])
     print("PASS: ELF identity and recorded Rust stack arithmetic. "
           "Rerun the full gate to verify the disassembly.")
 
@@ -190,6 +196,12 @@ def check_recovery(elf, toolchain):
     check_rust_stack.check(toolchain / "xtensa-esp32s3-elf-objdump", elf,
                            symbols, frames, rust, recovery=True)
     verify_rust_bounds(rust, recovery=True)
+    if __package__:
+        from . import check_recovery_stack
+    else:
+        import check_recovery_stack
+    check_recovery_stack.check(toolchain / "xtensa-esp32s3-elf-objdump", elf,
+                               symbols, frames, rust)
     return rust
 
 
@@ -230,7 +242,7 @@ def check(elf, toolchain, output, *, recovery=False):
     receipt.write_text(json.dumps({"result": "PASS", "elf_sha256": original_hash,
                                    "rust": rust,
                                    "protected_sections": protected}, indent=2) + "\n")
-    print("PASS: %s stack evidence in %s" % ("recovery planner" if recovery else "main firmware", output))
+    print("PASS: %s stack evidence in %s" % ("recovery firmware" if recovery else "main firmware", output))
 
 
 def main(argv=None):

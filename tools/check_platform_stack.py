@@ -150,12 +150,22 @@ def _address_buffers(code):
 
 
 class Frame:
-    def __init__(self, name, noreturn, tables):
+    def __init__(self, name, noreturn, tables, inputs=None):
+        self.inputs = inputs or {}
         self.tables = tables
         self.name = name
         self.noreturn = noreturn
         self.dynamic_bytes = 0
         self.returns = False
+
+    def check_arguments(self, targets, facts, pc):
+        # CALL8 rotates a10..a15 into a2..a7. Require every incoming edge
+        # (including all alternatives at joins) to supply the pinned argument.
+        for target in targets:
+            for reg, expected in self.inputs.get(target, {}).items():
+                outgoing = f"a{int(reg[1:]) + 8}"
+                if facts.get(outgoing) != expected:
+                    raise ValueError(f"unverified {outgoing} at {pc:#x} -> {target:#x}")
 
     def load(self, bases, offset):
         result = set()
@@ -205,8 +215,8 @@ class Platform:
         self.tables = {}
         self.by_name = {n: (a, s) for a, s, n in symbols}
         self.leaves.update({body: size for _, body, size in xt.ROM_LEAVES.values()})
-        self._phy()
-        self._timer()
+        self.inputs = {}
+        self.bind_tables()
         self.names = {}
         self.sizes = {}
         self.dynamic = {}
@@ -228,6 +238,10 @@ class Platform:
         start, size = self.by_name[name]
         return [(m[3], m[4]) for line in self.read(self.elf, start, start + size).splitlines()
                 if (m := xt.INSTRUCTION.match(line))]
+
+    def bind_tables(self):
+        self._phy()
+        self._timer()
 
     def _phy(self):
         # The ROM dispatch table is patched by the pinned PHY library on
@@ -277,23 +291,33 @@ class Platform:
         init = self._body("esp_timer_impl_early_init")
         setter = self._body("systimer_hal_set_tick_rate_ops")
         sites = [i for i, (op, args) in enumerate(init)
-                 if op == "l32r" and f"({hal:x} " in args]
-        if len(sites) != 1 or sites[0] == 0:
+                 if op == "l32r" and "<systimer_hal_init>" in args]
+        if len(sites) != 1 or sites[0] < 7 or sites[0] + 5 >= len(init):
             raise ValueError("unknown timer setup")
-        i = sites[0] - 1
+        i = sites[0] - 7
         table = re.match(r"a8, .*\(([0-9a-f]+) ", init[i][1])
+        # Recovery schedules the two stack stores before the HAL literal.
+        # Both schedules pass precisely the same two table words and object.
+        load = [("l32i.n", "a9, a8, 0"), ("l32i.n", "a8, a8, 4")]
+        save = [("s32i.n", "a9, a1, 0"), ("s32i.n", "a8, a1, 4")]
+        move = [("mov.n", "a10, a7")]
+        setup = init[i + 1:i + 7]
+        hal_load = [inst for inst in setup if inst[0] == "l32r"
+                    and inst[1].startswith("a7, ") and f"({hal:x} " in inst[1]]
         if (not table or self._word(self.elf, int(table[1], 16)) != ticks
-                or init[i][0] != "l32r" or not init[i + 1][1].startswith("a7, ")
-                or init[i + 2:i + 7] != [
-                    ("l32i.n", "a9, a8, 0"), ("l32i.n", "a8, a8, 4"),
-                    ("mov.n", "a10, a7"), ("s32i.n", "a9, a1, 0"), ("s32i.n", "a8, a1, 4")]
+                or init[i][0] != "l32r" or len(hal_load) != 1
+                or setup not in (hal_load + load + move + save, load + save + hal_load + move)
                 or init[i + 8:i + 11] != [("callx8", "a8"), ("mov.n", "a11, a1"),
                                           ("mov.n", "a10, a7")]
-                or "<systimer_hal_init>" not in init[i + 7][1]
+                or not init[i + 7][1].startswith("a8, ")
+                or init[i + 11][0] != "l32r" or not init[i + 11][1].startswith("a8, ")
                 or "<systimer_hal_set_tick_rate_ops>" not in init[i + 11][1]
                 or init[i + 12] != ("callx8", "a8")
-                or setter[1:5] != [("l32i.n", "a9, a3, 0"), ("l32i.n", "a8, a3, 4"),
-                                   ("s32i.n", "a9, a2, 4"), ("s32i.n", "a8, a2, 8")]):
+                or setter[1:5] not in (
+                    [("l32i.n", "a9, a3, 0"), ("l32i.n", "a8, a3, 4"),
+                     ("s32i.n", "a9, a2, 4"), ("s32i.n", "a8, a2, 8")],
+                    [("l32i.n", "a8, a3, 0"), ("s32i.n", "a8, a2, 4"),
+                     ("l32i.n", "a8, a3, 4"), ("s32i.n", "a8, a2, 8")])):
             raise ValueError("unknown timer conversion table")
         self.tables[hal, 4] = {ticks}
 
@@ -358,7 +382,7 @@ class Platform:
         if not entry or entry[3] != "entry":
             raise ValueError(f"missing entry for {name}")
         frame = int(entry[4].split(",")[1], 0)
-        info = Frame(name, self.noreturn, self.tables)
+        info = Frame(name, self.noreturn, self.tables, self.inputs)
         try:
             targets = xt.calls(body, pc, size, frame, name,
                                disassemble_at=block, platform=info)

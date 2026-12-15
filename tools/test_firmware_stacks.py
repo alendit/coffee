@@ -13,6 +13,34 @@ from tools.check_firmware_stacks import check, verify_analysis_copy, verify_rece
 
 @unittest.skipUnless(os.getenv("COFFEE_BUILD_WORKSPACE"), "requires a firmware build")
 class FirmwareReceiptTests(unittest.TestCase):
+    def test_recovery_graph_rejects_missing_sdk_and_tampered_task_bounds(self):
+        if not os.getenv("COFFEE_BUILD_OUTPUT"):
+            self.skipTest("requires a matching recovery bundle")
+        output = Path(os.environ["COFFEE_BUILD_OUTPUT"])
+        elf = output / "recovery.elf"
+        receipt = output / "stack-checks/recovery/result.json"
+        verify_receipt(elf, receipt, recovery=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            changed = Path(tmp) / "changed.json"
+            for change in ("sdk", "reserve", "cycle", "peak", "disconnected"):
+                with self.subTest(change=change):
+                    report = json.loads(receipt.read_text())
+                    data = report["rust"]["recovery"]
+                    start = data["functions"][data["entry"]]
+                    if change == "sdk":
+                        data["external"].popitem()
+                    elif change == "reserve":
+                        data["available_bytes"] += 16
+                    elif change == "cycle":
+                        start["callees"].append(data["entry"])
+                    elif change == "peak":
+                        start["peak_bytes"] -= 16
+                    else:
+                        data["functions"]["0x1"] = dict(start)
+                    changed.write_text(json.dumps(report))
+                    with self.assertRaises(ValueError):
+                        verify_receipt(elf, changed, recovery=True)
+
     def test_receipt_is_bound_to_the_image_and_requires_consistent_bounds(self):
         work = Path(os.environ["COFFEE_BUILD_WORKSPACE"])
         elf = Path(os.environ["COFFEE_DIAG_BUILD_PATH"]) / "micropython.elf"

@@ -386,6 +386,8 @@ def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=
     first = code[start][0]
     pending = deque([first])
     states = {first: {"a3": "io"} if name == PRESSURE else {}}
+    if platform:
+        states[first].update(platform.inputs.get(start, {}))
     if name in CALLBACKS:
         states[first]["a2"] = "callback"
     callees = set()
@@ -431,6 +433,8 @@ def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=
         elif op in ("call8", "callx8"):
             target = frozenset([int(dest.split()[0], 16)]) if op == "call8" else facts.get(dest)
             if isinstance(target, frozenset):
+                if platform:
+                    platform.check_arguments(target, facts, pc)
                 callees.update(target)
             elif name == PRESSURE and target in ("read", "start"):
                 callbacks.add(target)
