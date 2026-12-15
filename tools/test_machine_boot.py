@@ -20,7 +20,8 @@ class MachineBootTests(unittest.TestCase):
         source = read_native_source("coffee_uart.c")
         # Compile the actual owner state and transitions with a synchronous
         # scheduler. The same control core frames bytes on both sides of reset.
-        types = source[source.index("typedef struct {\n    uint8_t direction;\n    uint8_t reserved[3];"):
+        command = source.index("} coffee_generated_command_t;")
+        types = source[source.rindex("typedef struct {", 0, command):
                        source.index("static coffee_uart_state_t coffee_uart =")]
         functions = (
             "static bool control_session_matches_locked(const char *session_id) {",
