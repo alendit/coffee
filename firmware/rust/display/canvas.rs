@@ -15,6 +15,7 @@ mod shot;
 mod stages;
 mod task;
 mod thermal;
+pub(super) mod update;
 
 mod palette {
     #![allow(dead_code)]
@@ -36,6 +37,8 @@ enum Op {
     Face,
     Pixel,
     Smooth,
+    Clear,
+    Outline,
 }
 
 #[derive(Clone, Copy)]
@@ -63,7 +66,7 @@ struct Preview {
 pub struct Canvas<'a> {
     context: Context,
     #[cfg(not(target_arch = "xtensa"))]
-    emit: Option<extern "C" fn(Context, &Mark) -> i32>,
+    emit: Option<extern "C" fn(Context, &Mark, *const u8) -> i32>,
     preview: Option<&'a mut Preview>,
     width: u16,
     height: u16,
@@ -71,12 +74,16 @@ pub struct Canvas<'a> {
 
 #[cfg(target_arch = "xtensa")]
 unsafe extern "C" {
-    fn coffee_canvas_draw(context: Context, mark: &Mark) -> i32;
+    fn coffee_canvas_draw(context: Context, mark: &Mark, caption: *const u8) -> i32;
 }
 
 impl Canvas<'_> {
-    #[inline(never)]
     fn send(&mut self, mark: &Mark) -> i32 {
+        self.send_with(mark, None)
+    }
+
+    #[inline(never)]
+    fn send_with(&mut self, mark: &Mark, caption: Option<&[u8; 80]>) -> i32 {
         if let Some(batch) = self.preview.as_mut() {
             if mark.op == Op::Measure {
                 return mark.text.iter().take_while(|&&c| c != 0).count() as i32 * 8;
@@ -90,15 +97,17 @@ impl Canvas<'_> {
             batch.total += 1;
             return 0;
         }
+        let caption = caption.map_or(core::ptr::null(), |line| line.as_ptr());
         #[cfg(not(target_arch = "xtensa"))]
         {
-            self.emit.map_or(0, |emit| emit(self.context, mark))
+            self.emit
+                .map_or(0, |emit| emit(self.context, mark, caption))
         }
         #[cfg(target_arch = "xtensa")]
         // SAFETY: the display owns the canvas for this call. The fixed
         // M5 adapter consumes the mark immediately and retains no pointer.
         unsafe {
-            coffee_canvas_draw(self.context, mark)
+            coffee_canvas_draw(self.context, mark, caption)
         }
     }
 

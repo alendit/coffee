@@ -9,6 +9,7 @@ enum {
     COFFEE_CHART_LINE, COFFEE_CHART_DOT, COFFEE_CHART_FONT, COFFEE_CHART_COLOR,
     COFFEE_CHART_TEXT, COFFEE_CHART_TEXT_RIGHT, COFFEE_CHART_MEASURE, COFFEE_CHART_RECT,
     COFFEE_CHART_FACE, COFFEE_CHART_PIXEL, COFFEE_CHART_SMOOTH,
+    COFFEE_CHART_CLEAR, COFFEE_CHART_OUTLINE,
 };
 
 // The panel borrows one mark at a time. Previews ask for copied batches so
@@ -29,7 +30,7 @@ typedef struct {
 typedef struct {
     void *context;
 #ifndef ESP_PLATFORM
-    int (*emit)(void *, const coffee_chart_mark_t *);
+    int (*emit)(void *, const coffee_chart_mark_t *, const char *);
 #endif
     coffee_chart_preview_t *preview;
     uint16_t width, height;

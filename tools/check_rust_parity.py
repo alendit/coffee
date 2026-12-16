@@ -68,6 +68,11 @@ def compare_display(work, flags, archive):
     subprocess.run([binary], check=True)
     original = work / "original"
     original.mkdir(exist_ok=True)
+    owner = upstream("data_plane_display_owner.inc.hpp")
+    (original / "update.hpp").write_text(
+        owner[owner.index("template <typename Canvas>\nvoid display_ota_draw_text("):
+              owner.index("bool take_display_button_wake(")])
+    (original / "ota_display.h").write_text(upstream("ota_display.h"))
     helpers = upstream("data_plane_display_helpers.inc.hpp")
     (original / "plot.hpp").write_text(
         helpers[helpers.index("constexpr uint8_t kTaskGraphTemperature"):helpers.index("bool display_ui_command_valid(")])

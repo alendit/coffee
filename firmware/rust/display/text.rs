@@ -129,9 +129,9 @@ pub(super) struct Text<'a> {
     pub buffer: Buffer,
 }
 
-#[derive(Default)]
-pub(super) struct Buffer {
-    pub bytes: UiPayload,
+pub(super) type Buffer = FixedText<{ size_of::<UiPayload>() }>;
+pub(super) struct FixedText<const N: usize> {
+    pub bytes: [u8; N],
     pub len: usize,
 }
 
@@ -162,14 +162,23 @@ impl<'a> Text<'a> {
     }
 }
 
-impl Buffer {
+impl<const N: usize> Default for FixedText<N> {
+    fn default() -> Self {
+        Self {
+            bytes: [0; N],
+            len: 0,
+        }
+    }
+}
+
+impl<const N: usize> FixedText<N> {
     pub fn clear(&mut self) {
         self.bytes.fill(0);
         self.len = 0;
     }
 
     pub fn full(&self) -> bool {
-        self.len >= self.bytes.len() - 1
+        self.len >= self.bytes.len().saturating_sub(1)
     }
 
     pub fn push(&mut self, c: u8) {

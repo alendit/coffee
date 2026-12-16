@@ -3,6 +3,9 @@
 #include <assert.h>
 #include <limits.h>
 #include <vector>
+#include <string>
+#include <tuple>
+#include "ota_transaction.h"
 #include "display_bindings.hpp"
 #include "ready_graph.h"
 
@@ -94,7 +97,8 @@ static int before(void *c, unsigned kind, int x, int y, int x2, int y2, uint16_t
     return static_cast<Capture *>(c)->push(kind, x, y, x2, y2, ink, s);
 }
 
-static int after(void *c, const Mark *m) {
+static int after(void *c, const Mark *m, const char *caption) {
+    assert(!caption);
     return before(c, m->op, m->x, m->y, m->x2, m->y2, m->color, m->text);
 }
 
@@ -207,6 +211,77 @@ static size_t pages() {
         marks += compare(i, a, b);
     }
     return marks;
+}
+
+// Compare every measurement as well as the visible marks. During boot
+// confirmation the same upload state displays different journal phases.
+namespace overlay {
+using Event = std::tuple<unsigned, int, int, int, int, uint16_t, std::string>;
+namespace fonts {
+static const int DejaVu9 = 9, DejaVu12 = 12, DejaVu18 = 18;
+}
+struct M5Canvas {
+    int w, unit;
+    std::vector<Event> calls;
+    int width() const { return w; }
+    void fillSprite(uint16_t c) { calls.emplace_back(COFFEE_CHART_CLEAR,0,0,0,0,c,""); }
+    void setTextWrap(bool enabled) { assert(!enabled); }
+    void setFont(const int *face) {
+        calls.emplace_back(COFFEE_CHART_FACE,*face,0,0,0,0,"");
+    }
+    void setTextColor(uint16_t fg, uint16_t bg) {
+        assert(bg == kDisplayBackground);
+        calls.emplace_back(COFFEE_CHART_COLOR,0,0,0,0,fg,"");
+    }
+    int textWidth(const char *text) {
+        calls.emplace_back(COFFEE_CHART_MEASURE,0,0,0,0,0,text);
+        return unit * strlen(text);
+    }
+    void drawString(const char *text, int x, int y) {
+        calls.emplace_back(COFFEE_CHART_TEXT,x,y,0,0,0,text);
+    }
+    void drawRect(int x, int y, int dx, int dy, uint16_t c) {
+        calls.emplace_back(COFFEE_CHART_OUTLINE,x,y,dx,dy,c,"");
+    }
+    void fillRect(int x, int y, int dx, int dy, uint16_t c) {
+        calls.emplace_back(COFFEE_CHART_RECT,x,y,dx,dy,c,"");
+    }
+};
+#include "original/ota_display.h"
+#include "original/update.hpp"
+extern "C" void coffee_test_overlay(coffee_canvas_t *, const coffee_ota_upload_status_t *);
+static int emit(void *ctx, const Mark *m, const char *caption) {
+    auto &canvas = *static_cast<M5Canvas *>(ctx);
+    const char *text = caption ? caption : m->text;
+    if (m->op == COFFEE_CHART_MEASURE) return canvas.textWidth(text);
+    canvas.calls.emplace_back(m->op,m->x,m->y,m->x2,m->y2,m->color,text);
+    return 0;
+}
+static size_t compare() {
+    size_t count = 0;
+    for (unsigned i = 0; i < 10 * 13 * 2 * 2 * 5; ++i) {
+        M5Canvas a = {i % 2 ? 240 : 320, 3 + int(pick(13)), {}}, b = a;
+        coffee_canvas_t surface = {&b, emit, nullptr, uint16_t(a.width()), uint16_t(560 - a.width())};
+        coffee_ota_upload_status_t s = {};
+        s.state = (i / 4) % 10;
+        s.journal_phase = (i / 40) % 13;
+        s.size_bytes = (i / 520) ? pick(UINT32_MAX) : 0;
+        s.received_bytes = pick(UINT32_MAX);
+        if (i & 2) {
+            for (size_t j = 0; j < sizeof(s.error)-1; ++j)
+                s.error[j] = pick(11) ? 'a' + pick(26) : (pick(4) ? ' ' : '\n');
+        }
+        auto view = coffee_ota_display::make_view(s.state,s.journal_phase,s.error,s.received_bytes,s.size_bytes);
+        if (view.visible) display_ota_overlay(a,s,view);
+        coffee_test_overlay(&surface,&s);
+        if (a.calls != b.calls) {
+            fprintf(stderr, "overlay %u, %zu vs %zu calls\n", i, a.calls.size(), b.calls.size());
+            assert(false);
+        }
+        count += a.calls.size();
+    }
+    return count;
+}
 }
 
 static size_t tasks() {
@@ -332,5 +407,6 @@ int main() {
     }
     printf("PASS panel pages, %zu primitive calls across 2048 layouts\n", pages());
     printf("PASS task graphs, %zu primitive calls across 2048 plots\n", tasks());
+    printf("PASS firmware overlay, %zu calls across 2600 views\n", overlay::compare());
     printf("PASS display charts, %zu primitive calls across 4096 plots\n", marks);
 }

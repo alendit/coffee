@@ -102,141 +102,6 @@ bool display_ui_wake_take(uint64_t *deadline_us) {
     return pending;
 }
 
-template <typename Canvas>
-void display_ota_draw_text(Canvas &canvas, const char *text, int x, int y,
-                           int max_width, int line_height,
-                           uint8_t max_lines) {
-    if (text == nullptr) return;
-    char line[80];
-    const char *cursor = text;
-    for (uint8_t row = 0; row < max_lines && *cursor != '\0'; ++row) {
-        while (*cursor == ' ') ++cursor;
-        if (*cursor == '\0') break;
-        size_t length = 0;
-        size_t last_space = 0;
-        size_t consumed = 0;
-        while (cursor[length] != '\0' && length + 1 < sizeof(line)) {
-            if (cursor[length] == '\n') {
-                line[length] = '\0';
-                consumed = length + 1;
-                break;
-            }
-            line[length] = cursor[length];
-            line[length + 1] = '\0';
-            if (canvas.textWidth(line) > max_width) {
-                if (last_space != 0) {
-                    line[last_space] = '\0';
-                    consumed = last_space + 1;
-                } else if (length != 0) {
-                    line[length] = '\0';
-                    consumed = length;
-                } else {
-                    line[1] = '\0';
-                    consumed = 1;
-                }
-                break;
-            }
-            if (cursor[length] == ' ') last_space = length;
-            ++length;
-        }
-        if (consumed == 0) {
-            line[length] = '\0';
-            consumed = length;
-        }
-        if (consumed == 0) break;
-        canvas.drawString(line, x, y + row * line_height);
-        cursor += consumed;
-    }
-}
-
-void display_ota_overlay(M5Canvas &canvas,
-                         const coffee_ota_upload_status_t &status,
-                         const coffee_ota_display::View &view) {
-    canvas.fillSprite(kDisplayBackground);
-    canvas.setTextWrap(false);
-    canvas.setTextColor(kDisplayText, kDisplayBackground);
-    canvas.setFont(&fonts::DejaVu18);
-    canvas.drawString("Firmware update", 12, 24);
-
-    const bool failed = view.phase == coffee_ota_display::Phase::Failed;
-    canvas.setTextColor(failed ? kDisplayError : kDisplayAccent,
-                        kDisplayBackground);
-    canvas.setFont(&fonts::DejaVu12);
-    display_ota_draw_text(canvas,
-        coffee_ota_display::phase_label(view.phase), 12, 70,
-        canvas.width() - 24, 14, 2);
-
-    canvas.setFont(&fonts::DejaVu9);
-    canvas.setTextColor(kDisplayMuted, kDisplayBackground);
-    const char *detail = nullptr;
-    if (view.phase == coffee_ota_display::Phase::Installing) {
-        display_ota_draw_text(canvas,
-            "Checking and flashing; device will restart", 12, 102,
-            canvas.width() - 24, 12, 2);
-    } else if (view.phase == coffee_ota_display::Phase::Confirming) {
-        display_ota_draw_text(canvas,
-            "Waiting for a healthy boot confirmation", 12, 102,
-            canvas.width() - 24, 12, 2);
-    } else if (view.phase == coffee_ota_display::Phase::ConfirmingRestore) {
-        display_ota_draw_text(canvas, "Checking the restored firmware", 12,
-            102, canvas.width() - 24, 12, 2);
-    }
-
-    if (view.has_progress) {
-        const int32_t bar_x = 12;
-        const int32_t bar_y = 164;
-        const int32_t bar_width = canvas.width() - 24;
-        const int32_t bar_height = 16;
-        canvas.drawRect(bar_x, bar_y, bar_width, bar_height, kDisplayLine);
-        const int32_t inner_width = bar_width > 4 ? bar_width - 4 : 0;
-        const int32_t filled_width = static_cast<int32_t>(
-            (static_cast<int64_t>(inner_width) * view.estimated_percent) / 100);
-        if (filled_width > 0) {
-            canvas.fillRect(bar_x + 2, bar_y + 2, filled_width,
-                            bar_height - 4, kDisplayAccent);
-        }
-        char progress[48];
-        {
-            coffee_text_t output_text = coffee_text_begin(progress, sizeof(progress));
-            coffee_text_append(&output_text, "Overall progress ~");
-            coffee_text_unsigned(&output_text, static_cast<unsigned>(view.estimated_percent), 10, 0, 0);
-            coffee_text_append(&output_text, "%");
-        }
-        canvas.setTextColor(kDisplayText, kDisplayBackground);
-        canvas.drawString(progress, 12, 188);
-    }
-
-    char detail_buffer[80];
-    if (view.has_transfer_progress) {
-        {
-            coffee_text_t output_text = coffee_text_begin(detail_buffer, sizeof(detail_buffer));
-            coffee_text_append(&output_text, "Received ");
-            coffee_text_unsigned(&output_text, static_cast<unsigned long>(status.received_bytes / 1024U), 10, 0, 0);
-            coffee_text_append(&output_text, " / ");
-            coffee_text_unsigned(&output_text, static_cast<unsigned long>(status.size_bytes / 1024U), 10, 0, 0);
-            coffee_text_append(&output_text, " KiB (");
-            coffee_text_unsigned(&output_text, static_cast<unsigned>(view.transfer_percent), 10, 0, 0);
-            coffee_text_append(&output_text, "%");
-            coffee_text_append(&output_text, ")");
-        }
-        detail = detail_buffer;
-    } else if (failed && status.error[0] != '\0') {
-        {
-            coffee_text_t output_text = coffee_text_begin(detail_buffer, sizeof(detail_buffer));
-            coffee_text_append(&output_text, "Error: ");
-            coffee_text_append_n(&output_text, status.error, 63);
-        }
-        detail = detail_buffer;
-        canvas.setTextColor(kDisplayError, kDisplayBackground);
-    } else {
-        canvas.setTextColor(kDisplayText, kDisplayBackground);
-    }
-    if (detail != nullptr) {
-        display_ota_draw_text(canvas, detail, 12, 216,
-                              canvas.width() - 24, 12, 4);
-    }
-}
-
 bool take_display_button_wake() {
     return __atomic_exchange_n(&s_display_button_wake_pending, 0,
                                __ATOMIC_ACQ_REL) != 0;
@@ -509,8 +374,10 @@ static void display_speaker_apply(coffee_display_timing::Audio &a) {
 // borrows the canvas, speakers and detached layout for one operation.
 struct DisplayTaskState {
     DisplayRenderState render;
-    coffee_ota_upload_status_t ota;
-    coffee_ota_display::View view;
+    struct {
+        coffee_ota_upload_status_t status;
+        coffee_canvas_t surface;
+    } update;
     M5Canvas canvas{&M5.Display};
     TickType_t last_frame = 0;
     uint64_t cycle_started = 0, render_done = 0, finished = 0;
@@ -658,26 +525,21 @@ extern "C" void *coffee_panel_service(void *workspace,
         uint64_t requested_wake_deadline_us = 0;
         const bool wake_pending = display_ui_wake_take(&requested_wake_deadline_us);
         const coffee_display_timing::Snapshot timing = display_timing_snapshot();
-        auto &ota_status = task->ota;
-        memset(&ota_status, 0, sizeof(ota_status));
-        const bool ota_status_available =
-            coffee_data_plane_ota_status(nullptr, &ota_status);
-        task->view =
-            coffee_ota_display::make_view(
-                ota_status_available ? ota_status.state : kOtaIdle,
-                ota_status_available ? ota_status.journal_phase : 0,
-                ota_status_available ? ota_status.error : nullptr,
-                ota_status_available ? ota_status.received_bytes : 0,
-                ota_status_available ? ota_status.size_bytes : 0);
+        turn->update = nullptr;
+        auto &update = task->update;
+        memset(&update.status, 0, sizeof(update.status));
+        if (coffee_data_plane_ota_status(nullptr, &update.status)) {
+            update.surface = display_surface(canvas);
+            turn->update = &update;
+        }
         bool ui_stale = display_ui_stale_at(
             timing.ui_available, timing.ui_publish_us, timing.now_us);
         turn->sleep = timing.sleep_settings;
-        turn->installing = task->view.phase == coffee_ota_display::Phase::Installing;
         input = {
             timing.now_us, timing.uart_activity_us,
             wake_pending ? requested_wake_deadline_us : 0,
             timing.ui_generation, kDisplayIdleMs,
-            button_wake, task->view.visible, input.awake, ui_stale,
+            button_wake, false, input.awake, ui_stale,
         };
         break;
     }
@@ -732,9 +594,6 @@ extern "C" void *coffee_panel_service(void *workspace,
         ++s_status.display_skipped;
         portEXIT_CRITICAL(&s_lock);
         break;
-    case Operation::Overlay:
-        display_ota_overlay(canvas, task->ota, task->view);
-        break;
     case Operation::Layout: {
         const auto timing = display_timing_snapshot();
         input.stale = display_ui_stale_at(timing.ui_available, timing.ui_publish_us, timing.now_us);
@@ -762,7 +621,7 @@ extern "C" void *coffee_panel_service(void *workspace,
         task->finished = now_us();
         break;
     case Operation::Installed:
-        record_ota_rebooting_frame(task->ota.transaction_id);
+        record_ota_rebooting_frame(task->update.status.transaction_id);
         break;
     case Operation::Record: {
         const uint64_t finished = task->finished;

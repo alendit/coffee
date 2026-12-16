@@ -272,18 +272,8 @@ int main() {
         task_end = source.index("\nconst char *load_target_from_nvs", task_start)
         task_code = source[task_start:task_end]
         wake_helper_start = source.index("bool display_ui_wake_take(")
-        wake_helper_end = source.index(
-            "\ntemplate <typename Canvas>\nvoid display_ota_draw_text(",
-            wake_helper_start)
-        wake_helper_code = source[wake_helper_start:wake_helper_end]
-        ota_helper_start = source.index(
-            "template <typename Canvas>\nvoid display_ota_draw_text(",
-            wake_helper_end)
-        ota_helper_end = source.index("\nbool take_display_button_wake(",
-                                     ota_helper_start)
-        ota_helper_code = source[ota_helper_start:ota_helper_end]
-        button_helper_start = source.index("bool take_display_button_wake(",
-                                           ota_helper_end)
+        button_helper_start = source.index("bool take_display_button_wake()", wake_helper_start)
+        wake_helper_code = source[wake_helper_start:button_helper_start]
         button_helper_end = source.index("\nvoid display_geometry_publish(",
                                          button_helper_start)
         button_helper_code = source[button_helper_start:button_helper_end]
@@ -472,7 +462,6 @@ namespace fonts {
 TestFont Font0={0}, DejaVu9={1}, DejaVu12={2}, DejaVu18={3}, DejaVu40={4};
 TestFont DejaVu24={24}, DejaVu56={56};
 }
-constexpr uint8_t kOtaIdle = coffee_ota_display::kIdle;
 
 bool display_capture_take(TickType_t timeout = 0) {
     (void)timeout;
@@ -820,7 +809,7 @@ void record_ota_rebooting_frame(const char *transaction_id) {
     snprintf(g_rebooting_ack, sizeof(g_rebooting_ack), "%s", transaction_id);
 }
 ''' + stale_code + "\n" + capture_code + "\n" + wake_helper_code + r'''
-''' + ota_helper_code + "\n" + button_helper_code + "\n" + \
+''' + button_helper_code + "\n" + \
 geometry_helper_code + r'''
 bool display_rotation_apply_pending(M5Canvas &) { return false; }
 ''' + apply_code + "\n" +

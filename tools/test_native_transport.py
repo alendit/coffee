@@ -5254,6 +5254,8 @@ public:
     int width() const { return canvas_width; }
     int height() const { return canvas_height; }
     void fillScreen(uint16_t) {}
+    void fillSprite(uint16_t) {}
+    void drawRect(int, int, int, int, uint16_t) {}
     void setTextWrap(bool) {}
     void setTextSize(float) {}
     void drawLine(int x1, int y1, int x2, int y2, uint16_t color) {
@@ -5783,9 +5785,9 @@ int main() {
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
         source = read_native_source("data_plane.cpp")
-        start = source.index("template <typename Canvas>\nvoid display_ota_draw_text(")
-        end = source.index("\nbool take_display_button_wake(", start)
-        overlay = source[start:end]
+        start = source.index("static void display_set_font(")
+        end = source.index("\nvoid display_ui_apply(", start)
+        fonts = source[start:end]
         witness = r'''
 #include "data_plane.h"
 #include "ota_display.h"
@@ -5796,14 +5798,9 @@ int main() {
 #include <vector>
 struct TestFont { int value; };
 namespace fonts {
-TestFont DejaVu9={9}, DejaVu12={12}, DejaVu18={18};
+TestFont Font0={0}, DejaVu9={9}, DejaVu12={12}, DejaVu18={18}, DejaVu24={24};
+TestFont DejaVu40={40}, DejaVu56={56};
 }
-constexpr uint16_t kDisplayBackground = 1;
-constexpr uint16_t kDisplayText = 2;
-constexpr uint16_t kDisplayMuted = 3;
-constexpr uint16_t kDisplayLine = 4;
-constexpr uint16_t kDisplayAccent = 5;
-constexpr uint16_t kDisplayError = 6;
 struct Call { int kind, x, y, width, height; char text[96]; };
 class M5Canvas {
 public:
@@ -5815,6 +5812,11 @@ public:
     int height() const { return panel_height; }
     int textWidth(const char *text) const { return std::strlen(text) * 8; }
     void fillSprite(uint16_t) {}
+    void drawPixel(int,int,uint16_t) {}
+    void drawSmoothLine(int,int,int,int,uint16_t) {}
+    void drawLine(int,int,int,int,uint16_t) {}
+    void fillCircle(int,int,int,uint16_t) {}
+    void drawRightString(const char *,int,int) {}
     void setTextWrap(bool value) { wraps = value; }
     void setTextColor(uint16_t, uint16_t) {}
     void setFont(const TestFont *) {}
@@ -5830,18 +5832,19 @@ public:
         calls.push_back({3, x, y, width, height, {0}});
     }
 };
-''' + overlay + r'''
+''' + fonts + r'''
+#include "display_canvas.hpp"
+extern "C" void coffee_test_overlay(coffee_canvas_t *, const coffee_ota_upload_status_t *);
 int main() {
     const int panel_width = (int)COFFEE_DISPLAY_PORTRAIT_WIDTH;
     const int panel_height = (int)COFFEE_DISPLAY_PORTRAIT_HEIGHT;
     coffee_ota_upload_status_t status = {};
     status.received_bytes = 512U * 1024U;
     status.size_bytes = 1024U * 1024U;
-    coffee_ota_display::View view = coffee_ota_display::make_view(
-        coffee_ota_display::kRebooting, 0, nullptr,
-        status.received_bytes, status.size_bytes);
+    status.state = coffee_ota_display::kRebooting;
     M5Canvas canvas;
-    display_ota_overlay(canvas, status, view);
+    auto surface = display_surface(canvas);
+    coffee_test_overlay(&surface, &status);
     assert(!canvas.wraps);
     bool saw_body_first = false;
     bool saw_body_second = false;
@@ -5868,10 +5871,10 @@ int main() {
 
     std::snprintf(status.error, sizeof(status.error),
         "verification_failed_after_hash_check_and_boot_slot_restore");
-    view = coffee_ota_display::make_view(coffee_ota_display::kFailed, 0,
-        status.error, 0, 0);
+    status.state = coffee_ota_display::kFailed;
     M5Canvas failed_canvas;
-    display_ota_overlay(failed_canvas, status, view);
+    surface = display_surface(failed_canvas);
+    coffee_test_overlay(&surface, &status);
     size_t error_lines = 0;
     for (const Call &call : failed_canvas.calls) {
         if (call.kind == 1 && call.y >= 216) {
@@ -5889,7 +5892,7 @@ int main() {
             binary = Path(directory) / "ota_overlay"
             path.write_text(witness, encoding="utf-8")
             built = subprocess.run([compiler, "-std=c++11", "-Wall", "-Wextra",
-                "-Werror", "-I", str(CORE_DIR), str(path), "-o", str(binary)],
+                "-Werror", "-I", str(CORE_DIR), str(path), *rust_link_args(), "-o", str(binary)],
                 text=True, capture_output=True)
             self.assertEqual(built.returncode, 0, built.stderr)
             completed = subprocess.run([str(binary)], capture_output=True,
@@ -8632,7 +8635,7 @@ class NativeTransportProfileTests(unittest.TestCase):
         self.assertIsNotNone(compiler)
         source = read_native_source("data_plane.cpp")
         take_start = source.index("bool display_ui_wake_take(")
-        take_end = source.index("\nvoid display_ota_overlay(", take_start)
+        take_end = source.index("\nbool take_display_button_wake(", take_start)
         take = source[take_start:take_end]
         request_start = source.index(
             'extern "C" bool coffee_data_plane_display_ui_wake(')

@@ -59,7 +59,7 @@ struct Input {
 };
 enum class Operation : uint8_t {
     Open, Refresh, Speaker, Rotate, Clock, Power, Compare, Acquire, Remember, Skip,
-    Overlay, Layout, Present, Installed, Record, Capture
+    Layout, Present, Installed, Record, Capture
 };
 struct Audio {
     uint64_t now, received, admission, extraction;
@@ -78,8 +78,9 @@ struct Exchange {
     SleepSettings sleep;
     Operation operation;
     PowerReason reason;
-    bool manual, rotated, unchanged, acquired, installing;
+    bool manual, rotated, unchanged, acquired;
     Audio audio;
+    void *update;
 };
 static_assert(sizeof(Exchange) == 136 && offsetof(Exchange, operation) == 66, "panel exchange");
 struct Driver {

@@ -84,6 +84,7 @@ const RECORDS: &[(&str, &str)] = &[
     ("stop_input_snapshot", "StopInput"),
     ("ble_output_stop_snapshot", "Scale"),
     ("shot_recipe", "Recipe"),
+    ("ota_upload_status", "UploadStatus"),
     ("display_ui_graph", "Graph"),
     ("display_ui_command", "UiCommand"),
     ("display_cursor", "Cursor"),

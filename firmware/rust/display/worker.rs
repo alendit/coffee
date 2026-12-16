@@ -19,7 +19,6 @@ enum Operation {
     Acquire,
     Remember,
     Skip,
-    Overlay,
     Layout,
     Present,
     Installed,
@@ -41,8 +40,8 @@ struct Exchange {
     rotated: bool,
     unchanged: bool,
     acquired: bool,
-    installing: bool,
     audio: sound::Audio,
+    update: *mut canvas::update::Update<'static>,
 }
 
 const _: () =
@@ -75,6 +74,14 @@ impl Panel {
         })
     }
 
+    // The port lends this task-private PSRAM slot until the next
+    // refresh. End the borrow before every driver operation.
+    fn update(&mut self) -> Option<&mut canvas::update::Update<'static>> {
+        // SAFETY: null denotes no OTA snapshot. Otherwise this slot belongs
+        // to the display workspace and contains a detached status and canvas.
+        unsafe { self.turn.update.as_mut() }
+    }
+
     fn perform(&mut self, operation: Operation) -> Option<()> {
         self.turn.operation = operation;
         let ptr = self.workspace.as_ptr();
@@ -102,6 +109,8 @@ impl Owner {
             coffee_display_applied(&mut self.display, ROTATED, 0, false);
             return Some(());
         }
+        let overlay = panel.update().and_then(|u| u.view());
+        panel.turn.input.overlay = overlay.is_some();
         let plan = coffee_display_plan(&mut self.display, &panel.turn.input);
         panel.turn.manual = plan.manual;
         panel.turn.reason = plan.reason;
@@ -129,10 +138,10 @@ impl Owner {
         let presented;
         if plan.draw == Draw::Overlay {
             presented = true;
-            panel.perform(Overlay)?;
+            let installing = panel.update()?.paint(overlay?);
             panel.perform(Present)?;
             coffee_display_applied(&mut self.display, OVERLAY, 0, false);
-            if panel.turn.installing {
+            if installing {
                 panel.perform(Installed)?;
             }
         } else {

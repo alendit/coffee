@@ -2,11 +2,12 @@
 #define COFFEE_DISPLAY_CANVAS_HPP
 #include "display_chart.h"
 
-extern "C" int coffee_canvas_draw(void *opaque, const coffee_chart_mark_t *mark) {
+extern "C" int coffee_canvas_draw(void *opaque, const coffee_chart_mark_t *mark,
+                                    const char *caption) {
     const auto &m = *mark;
     const int x = m.x, y = m.y, x2 = m.x2, y2 = m.y2;
     const uint16_t color = m.color;
-    const char *text = m.text;
+    const char *text = caption ? caption : m.text;
     auto &canvas = *static_cast<M5Canvas *>(opaque);
     switch (m.op) {
         case COFFEE_CHART_FACE:
@@ -16,6 +17,11 @@ extern "C" int coffee_canvas_draw(void *opaque, const coffee_chart_mark_t *mark)
                 x == 18 ? COFFEE_DISPLAY_UI_FONT_DEJAVU18 :
                 x == 24 ? COFFEE_DISPLAY_UI_FONT_DEJAVU24 : COFFEE_DISPLAY_UI_FONT_DEJAVU40);
             break;
+        case COFFEE_CHART_CLEAR:
+            canvas.fillSprite(color);
+            canvas.setTextWrap(false);
+            break;
+        case COFFEE_CHART_OUTLINE: canvas.drawRect(x, y, x2, y2, color); break;
         case COFFEE_CHART_PIXEL: canvas.drawPixel(x, y, color); break;
         case COFFEE_CHART_SMOOTH: canvas.drawSmoothLine(x, y, x2, y2, color); break;
         case COFFEE_CHART_RECT: canvas.fillRect(x, y, x2, y2, color); break;
