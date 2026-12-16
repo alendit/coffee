@@ -270,6 +270,14 @@ RING_USERS = {"prvSendAcquireGeneric", "prvReceiveGeneric", "vRingbufferReturnIt
               "xRingbufferGetCurFreeSize"}
 
 
+# Packed PHY switch tables. The ROM constants live in DROM, the linked
+# libphy constants are copied to DRAM and remain read-only by contract.
+PHY_SWITCHES = {
+    "rom_pbus_rd_addr": 6, "rom_pbus_rd_shift": 5, "rom_get_rate_fcc_index": 9,
+    "set_pbus_mem": 10, "freq_i2c_write_set": 9, "freq_get_i2c_data": 10,
+}
+
+
 class Frame:
     def __init__(self, name, noreturn, tables, inputs=None):
         self.inputs = inputs or {}
@@ -278,6 +286,44 @@ class Frame:
         self.noreturn = noreturn
         self.dynamic_bytes = 0
         self.returns = False
+        self.count = PHY_SWITCHES.get(name)
+        self.switch = None
+        self.read_words = None
+
+    def decode_switch(self, code, pc):
+        # Decode *every* table target first. The ordinary CFG checks
+        # reject overlaps, truncated instructions and out-of-body edges.
+        # The second pass below must separately prove the actual value
+        # consumed by JX on every path, including backward branches.
+        if not self.count or self.switch or not self.read_words:
+            raise ValueError(f"unverified indirect jump at {pc:#x}")
+        _, op, args = code.get(pc - 8, (None, None, None))
+        literal = op == "l32r" and re.search(r"\(([0-9a-f]+)(?: |\))", args[1])
+        if not literal:
+            raise ValueError(f"missing table literal at {pc:#x}")
+        table = int(literal[1], 16)
+        lo, hi = ((0x3FF00000, 0x3FF80000) if self.name.startswith("rom_")
+                  else (0x3FC88000, 0x3FD00000))
+        if table % 4 or not lo <= table <= hi - 4 * self.count:
+            raise ValueError(f"invalid switch table at {table:#x}")
+        targets = self.read_words(table, self.count * 4)
+        if len(targets) != self.count:
+            raise ValueError("truncated jump table")
+        self.switch = pc, table, frozenset(targets)
+        return self.switch[2]
+
+    def guarded_index(self, op, args, facts):
+        if self.switch:
+            if op == "bgeui" and int(args[1], 0) == self.count:
+                return args[0]
+            if op in ("bltu", "bgeu") and facts.get(args[0]) == "switch_max":
+                return args[1]
+        return None
+
+    def switch_targets(self, pc, value):
+        if not self.switch or self.switch[0] != pc or value != "switch_target":
+            raise ValueError(f"unverified jump table index or target at {pc:#x}")
+        return self.switch[2]
 
     def initial(self):
         if self.name == "Cache_Op_Addr":
@@ -373,6 +419,15 @@ class Frame:
         return None
 
     def compute(self, op, args, facts):
+        if self.switch:
+            if op in ("movi", "movi.n") and int(args[1], 0) == self.count - 1:
+                return "switch_max"
+            if (op == "addx4" and facts.get(args[1]) == "bounded_index"
+                    and facts.get(args[2]) == frozenset([self.switch[1]])):
+                return "switch_slot"
+            if (op in ("l32i", "l32i.n") and facts.get(args[1]) == "switch_slot"
+                    and int(args[2], 0) == 0):
+                return "switch_target"
         if self.name == "Cache_WriteBack_Addr" and op == "movi.n" and args == ["a15", "0"]:
             return frozenset([0])
         if self.name == "tlsf_walk_pool" and op == "movnez" and args == ["a7", "a3", "a3"]:
@@ -537,8 +592,8 @@ class Platform:
         if table != 0x3FCEF3D8:
             raise ValueError("unexpected PHY table")
         self.tables[slot, 0] = {table}
-        for offset in range(0, 0x294, 4):
-            self.tables[table, offset] = set()
+        for i, value in enumerate(self.words(self.rom, table, 0x294)):
+            self.tables[table, i * 4] = {value}
         if "phy_get_romfunc_addr" in self.by_name:
             init = self._body("phy_get_romfunc_addr")
             g_phy = self.by_name["g_phyFuns"][0]
@@ -560,14 +615,6 @@ class Platform:
             if (i != len(init) - 4 or [op for op, _ in init[i:]] !=
                     ["l32r", "l32r", "callx8", "retw.n"]):
                 raise ValueError("unexpected PHY setup tail")
-        offsets = (0x154, 0x15c, 0x160, 0x164, 0x168, 0x16c, 0x188, 0x18c, 0x190)
-        for offset in offsets:
-            self.tables[table, offset].add(self._word(self.rom, table + offset))
-        # Never reason from a patch alone if the original table slot
-        # has not also been checked.
-        for key in list(self.tables):
-            if key[0] == table and key[1] not in offsets:
-                del self.tables[key]
 
     def _timer(self):
         if "esp_timer_impl_early_init" not in self.by_name:
@@ -684,6 +731,7 @@ class Platform:
             raise ValueError(f"missing entry for {name}")
         frame = int(entry[4].split(",")[1], 0)
         info = self.frame_type(name, self.noreturn, self.tables, self.inputs)
+        info.read_words = lambda base, length: self.words(elf, base, length)
         try:
             targets = xt.calls(body, pc, size, frame, name,
                                disassemble_at=block, platform=info)

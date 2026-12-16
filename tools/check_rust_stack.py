@@ -249,7 +249,7 @@ ROOTS = OTA_COMMON | {
 WRITES = set("""
 add add.n add.s addi addi.n addmi addx2 addx4 addx8 and extui float.s l16ui l16si
 l32i l32i.n l32r l8ui lsi max maxu min minu mov.n mov.s movi movi.n
-mul.s mul16s mull mulsh muluh neg ole.s olt.s or rfr sext sll slli src srl srai srli sub sub.s
+mul.s mul16s mul16u mull mulsh muluh neg ole.s olt.s or rfr sext sll slli src srl srai srli sub sub.s
 trunc.s utrunc.s ufloat.s ule.s ult.s un.s wfr xor rsil rsr.prid moveqz neg.s saltu
 madd.s msub.s sra movltz oeq.s ueq.s abs.s nsau movnez movf movt movf.s movt.s salt
 addexp.s addexpm.s const.s divn.s maddn.s mksadj.s nexp01.s sqrt0.s
@@ -292,6 +292,9 @@ def decode(disassembly, start, size, frame, *, disassemble_at=None, before=0,
             pc = following
             if disassemble_at:
                 if platform and platform.terminal(op, operands, pc == start + size):
+                    break
+                if op == "jx" and platform:
+                    pending.extend(platform.decode_switch(code, int(address, 16)))
                     break
                 if op in BRANCHES or op == "j":
                     pending.append(int(operands[-1].split()[0], 16))
@@ -357,7 +360,9 @@ def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=
     private = _private_slots(code, frame, platform)
     if platform:
         platform.check(code)
-        if platform.dynamic_bytes:
+        if platform.dynamic_bytes or platform.switch:
+            # A table destination can also enter a spill calculation
+            # between the MOVI and ADD checked by _private_slots.
             private = 0
     loops = {}
     for pc, (begin, op, args) in code.items():
@@ -414,11 +419,21 @@ def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=
             if platform:
                 platform.on_return(facts)
             continue
+        if op == "jx" and platform:
+            for case in platform.switch_targets(pc, facts.get(dest)):
+                join(case, facts)
+            continue
         if op in BRANCHES or op == "j":
             # Only prune a successor for facts proved at every predecessor.
             # Re-visiting a join with weaker facts explores both successors.
             if platform and (taken := platform.fixed_branch(pc, op, args, facts)) is not None:
                 join(int(args[-1].split()[0], 16) if taken else following, facts)
+                continue
+            if platform and (index := platform.guarded_index(op, args, facts)):
+                target = int(args[-1].split()[0], 16)
+                inside, outside = (target, following) if op == "bgeu" else (following, target)
+                join(inside, {**facts, index: "bounded_index"})
+                join(outside, facts)
                 continue
             nonnull = None
             if platform and op in ("beqz", "beqz.n", "bnez", "bnez.n"):

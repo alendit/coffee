@@ -265,6 +265,60 @@ class FirmwareStackTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "call edge missing"):
                         _require_direct_or_adjacent_literal_call([], code, caller, handler)
 
+    def test_phy_jump_table_requires_a_guard_on_every_path_and_visits_last_case(self):
+        from tools.check_platform_stack import Frame, Platform
+        from tools.check_rust_stack import calls
+        # Like set_pbus_mem, the linked table is in initialized RAM.
+        # The only nested call is in the last of ten entries.
+        source = """
+            .section .rodata
+            .align 4
+            cases:
+                .word 2f,2f,2f,2f,2f,2f,2f,2f,2f,3f
+            .text
+            .literal .Lpool, cases
+            .global main
+            .type main, @function
+            .align 4
+            main:
+            .begin no-transform
+                entry a1, 32
+                beqz a5, 2f
+                movi.n a3, 9
+                bltu a3, a2, 2f
+            1:  l32r a3, .Lpool
+                addx4 a2, a2, a3
+                l32i.n a2, a2, 0
+                jx a2
+            2:  retw.n
+            3:  call8 handler
+                retw.n
+            .end no-transform
+            .size main, . - main
+            .align 4
+            handler:
+                entry a1, 32
+                retw.n
+        """
+        def verify(text):
+            _, start, size, _ = self.assemble(text, "-Wl,-Ttext=0x42000000",
+                                            "-Wl,--section-start=.rodata=0x3fca9000")
+            self.copy("--remove-section=.xt.prop", self.original, self.analysis)
+            reader = Platform.__new__(Platform)
+            reader.objdump = self.objcopy.with_name("xtensa-esp32s3-elf-objdump")
+            info = Frame("set_pbus_mem", set(), {})
+            info.read_words = lambda a, n: reader.words(self.analysis, a, n)
+            block = lambda pc: reader.read(self.analysis, pc, start + size)
+            return calls(block(start), start, size, 32, info.name,
+                         disassemble_at=block, platform=info)
+
+        self.assertEqual(len(verify(source)), 1)
+        for before, after in (("a5, 2f", "a5, 1f"), ("a3, 9", "a3, 10"),
+                              ("bltu", "blt"), ("a2, a2, 0", "a2, a2, 4"),
+                              ("jx a2", "jx a4"), ("2f,3f", "2f,handler")):
+            with self.subTest(change=after), self.assertRaises(ValueError):
+                verify(source.replace(before, after))
+
     def test_stack_checker_rejects_recursion_indirection_and_stack_adjustment(self):
         from tools.check_rust_stack import calls, peaks
         # Assemble actual windowed ABI instructions. These stand-alone ELFs
