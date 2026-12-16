@@ -73,7 +73,7 @@ impl Frame {
         }
     }
 
-    fn pump_mode(&self) -> u32 {
+    pub(super) fn pump_mode(&self) -> u32 {
         let pump = self.value[f::PROFILE_PUMP];
         if pump.is_finite() {
             pump as i32 as u32
@@ -82,7 +82,7 @@ impl Frame {
         }
     }
 
-    fn weight_target(&self) -> bool {
+    pub(super) fn weight_target(&self) -> bool {
         self.pump_mode() == TIME
             || (self.view == BREW
                 && self.stage_count == 0

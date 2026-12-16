@@ -25,6 +25,7 @@ const HEADERS: &[&str] = &[
     "transport_core",
     "uart_worker",
     "display_ui_contract",
+    "display_palette",
     "display_model",
 ];
 
@@ -121,6 +122,53 @@ fn field_type(c: &str) -> &str {
     }
 }
 
+fn palette(source: &str) -> String {
+    let mut colors = String::new();
+    for line in source.lines() {
+        if let Some(definition) = line.trim().strip_prefix("static const uint16_t kDisplay") {
+            let (name, value) = definition.split_once(" = ").unwrap();
+            let rgb = u16::from_str_radix(value.trim_end_matches(';').trim_start_matches("0x"), 16)
+                .unwrap();
+            writeln!(
+                colors,
+                "pub const {}: u16 = {rgb};",
+                name.to_ascii_uppercase()
+            )
+            .unwrap();
+        }
+    }
+    let rows = source
+        .split_once("kDisplayStages[] = {")
+        .unwrap()
+        .1
+        .split_once("};")
+        .unwrap()
+        .0;
+    let stages: Vec<[u16; 4]> = rows
+        .lines()
+        .filter(|row| !row.trim().is_empty())
+        .map(|row| {
+            row.trim()
+                .strip_prefix('{')
+                .unwrap()
+                .strip_suffix("},")
+                .unwrap()
+                .split(',')
+                .map(|s| u16::from_str_radix(s.trim().trim_start_matches("0x"), 16).unwrap())
+                .collect::<Vec<_>>()
+                .try_into()
+                .unwrap()
+        })
+        .collect();
+    writeln!(
+        colors,
+        "pub const STAGES: [[u16;4]; {}] = {stages:?};",
+        stages.len()
+    )
+    .unwrap();
+    colors
+}
+
 fn main() {
     let mut source = String::new();
     for header in HEADERS {
@@ -150,6 +198,7 @@ fn main() {
         }
     }
     let output = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    fs::write(output.join("palette.rs"), palette(&source)).unwrap();
     // The binding names are also used by the MicroPython layout parser.
     let fields = source
         .split_once("#define COFFEE_DISPLAY_FIELDS(X)")

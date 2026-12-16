@@ -1,5 +1,4 @@
 /* Included by the single native display owner, after its drawing helpers. */
-#include "display_shot_plot.hpp"
 #include "display_stage_targets.hpp"
 
 struct DisplayRenderState {
@@ -352,10 +351,14 @@ void display_refresh_model(DisplayRenderState &state) {
         coffee_data_plane_control_owner_wake_ui();
 }
 
-int display_chart_emit(void *opaque, unsigned kind, int x, int y, int x2,
-                        int y2, uint16_t color, const char *text) {
+extern "C" int coffee_canvas_draw(void *opaque, const coffee_chart_mark_t *mark) {
+    const auto &m = *mark;
+    const int x = m.x, y = m.y, x2 = m.x2, y2 = m.y2;
+    const uint16_t color = m.color;
+    const char *text = m.text;
     auto &canvas = *static_cast<M5Canvas *>(opaque);
-    switch (kind) {
+    switch (m.op) {
+        case COFFEE_CHART_RECT: canvas.fillRect(x, y, x2, y2, color); break;
         case COFFEE_CHART_MEASURE: return canvas.textWidth(text);
         case COFFEE_CHART_LINE: canvas.drawLine(x, y, x2, y2, color); break;
         case COFFEE_CHART_DOT: canvas.fillCircle(x, y, x2, color); break;
@@ -365,6 +368,20 @@ int display_chart_emit(void *opaque, unsigned kind, int x, int y, int x2,
         case COFFEE_CHART_TEXT_RIGHT: canvas.drawRightString(text, x, y); break;
     }
     return 0;
+}
+
+static coffee_canvas_t display_surface(M5Canvas &canvas) {
+    return {&canvas,
+#ifndef ESP_PLATFORM
+            coffee_canvas_draw,
+#endif
+            nullptr, static_cast<uint16_t>(canvas.width()), static_cast<uint16_t>(canvas.height())};
+}
+
+void display_live_graph(M5Canvas &canvas, const coffee_display_frame_t &frame) {
+    auto output = display_surface(canvas);
+    coffee_display_chart(&output, &frame,
+        frame.view == COFFEE_DISPLAY_BREW ? &frame.goal : nullptr, nullptr);
 }
 
 static void fit_plan_text(M5Canvas &canvas, const char *source,
@@ -519,35 +536,6 @@ void display_statistics(M5Canvas &canvas,
     canvas.drawString("v Swipe down to return", 8, canvas.height() - 13);
 }
 
-void display_live_graph(M5Canvas &canvas, const coffee_display_frame_t &frame) {
-    canvas.setFont(&fonts::DejaVu12);
-    canvas.setTextColor(kDisplayMuted, kDisplayBackground);
-    display_shot_plot(canvas, frame, display_chart_emit);
-}
-
-void display_extraction_windows(M5Canvas &canvas, const DisplayRenderState &state,
-                                const coffee_chart_t &chart, bool edges) {
-    const int top = chart.layout.top, height = chart.layout.height;
-    const uint64_t now = state.machine.graph_head_us;
-    if (!now) return;
-    for (unsigned i = 0; i < state.model.window_count; ++i) {
-        const auto &window = state.model.windows[i];
-        const uint64_t end = window.end_us && window.end_us < now ? window.end_us : now;
-        if (window.start_us > now || now - end > 60000000ULL) continue;
-        const int x1 = coffee_chart_x(&chart, coffee_thermal_ms(now - window.start_us));
-        const int x2 = coffee_chart_x(&chart, coffee_thermal_ms(now - end));
-        if (!edges) {
-            if (x2 > x1) canvas.fillRect(x1, top, x2 - x1, height, kDisplayStageAlternate);
-        } else {
-            const uint16_t color = kDisplayWeight;
-            if (now - window.start_us <= 60000000ULL)
-                canvas.drawLine(x1, top, x1, top + height, color);
-            if (window.end_us && window.end_us <= now && window.complete)
-                canvas.drawLine(x2, top, x2, top + height, color);
-        }
-    }
-}
-
 // Four pixels per digit, one nibble per row. The full stamped version
 // occupies the same 74 pixels as the five status icons.
 static void display_version(M5Canvas &canvas, const char *text, int right, int y) {
@@ -680,9 +668,7 @@ static void display_chart(M5Canvas &canvas, DisplayRenderState &state, bool wind
     const auto &machine = state.machine;
     const auto &frame = state.frame;
     const bool temperature = frame.graph_mask & 1, heat = frame.graph_mask & 2;
-    const auto chart = coffee_thermal_chart(canvas.width(), canvas.height(),
-        temperature, heat, display_chart_emit, &canvas);
-    if (windows) display_extraction_windows(canvas, state, chart, false);
+    auto output = display_surface(canvas);
     const unsigned count = machine.graph_count < COFFEE_GRAPH_POINTS ?
         machine.graph_count : COFFEE_GRAPH_POINTS;
     for (unsigned j = 0; j < count; ++j) {
@@ -691,10 +677,12 @@ static void display_chart(M5Canvas &canvas, DisplayRenderState &state, bool wind
         state.heaters[j] = heat && machine.heater_graph_percent[j] != kNoGraphPoint ?
             machine.heater_graph_percent[j] : NAN;
     }
-    coffee_temperature_graph_emit(&chart, state.temperatures, count, state.heaters,
-        count, temperature ? frame.value[COFFEE_DISPLAY_FIELD_display_target] : NAN,
-        machine.graph_timestamps_us);
-    if (windows) display_extraction_windows(canvas, state, chart, true);
+    const coffee_chart_readings_t data = {
+        temperature ? frame.value[COFFEE_DISPLAY_FIELD_display_target] : NAN,
+        machine.graph_head_us, state.temperatures, state.heaters, machine.graph_timestamps_us,
+        windows ? &state.model : nullptr, static_cast<uint16_t>(count),
+        static_cast<uint16_t>(count), temperature, heat};
+    coffee_display_chart(&output, nullptr, nullptr, &data);
 }
 
 static __attribute__((noinline)) uint64_t display_render_pass(M5Canvas *canvas,

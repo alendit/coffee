@@ -151,11 +151,10 @@ static double coffee_ready_number(mp_obj_t value) {
     return mp_obj_get_float(value);
 }
 
-static int coffee_ready_command(void *context, unsigned kind,
-                                  int x, int y, int x2, int y2,
-                                  uint16_t color, const char *text) {
-    if (kind == COFFEE_CHART_MEASURE) return (int)strlen(text) * 8;
-    mp_obj_t *commands = context;
+static void coffee_ready_command(mp_obj_t *commands, const coffee_chart_mark_t *mark) {
+    const int kind = mark->op, x = mark->x, y = mark->y, x2 = mark->x2, y2 = mark->y2;
+    const uint16_t color = mark->color;
+    const char *text = mark->text;
     mp_obj_t items[6];
     size_t length = 0;
     if (kind == COFFEE_CHART_FONT) {
@@ -185,7 +184,6 @@ static int coffee_ready_command(void *context, unsigned kind,
         items[length - 1] = mp_obj_new_int(color);
     }
     mp_obj_list_append(*commands, mp_obj_new_list(length, items));
-    return 0;
 }
 
 static mp_obj_t coffee_uart_display_ready_graph(size_t n_args, const mp_obj_t *args) {
@@ -207,8 +205,20 @@ static mp_obj_t coffee_uart_display_ready_graph(size_t n_args, const mp_obj_t *a
         !((width == 320 && height == 240) || (width == 240 && height == 320)))
         mp_raise_ValueError(MP_ERROR_TEXT("unsupported ready graph geometry"));
     mp_obj_t commands = mp_obj_new_list(0, NULL);
-    coffee_ready_graph_emit(temperatures, counts[0], heaters, counts[1],
-        coffee_ready_number(args[2]), width, height, coffee_ready_command, &commands);
+    const double target = coffee_ready_number(args[2]);
+    const coffee_chart_readings_t data = {
+        target, 0, temperatures, heaters, NULL, NULL, (uint16_t)counts[0],
+        (uint16_t)counts[1], counts[0] || isfinite(target), counts[1] != 0};
+    coffee_chart_preview_t *batch = m_new(coffee_chart_preview_t, 1);
+    batch->offset = 0;
+    do {
+        coffee_graph_preview_batch(batch, width, height, &data);
+        for (size_t j = 0; j < COFFEE_PREVIEW_BATCH && batch->offset < batch->total; ++j) {
+            coffee_ready_command(&commands, &batch->commands[j]);
+            ++batch->offset;
+        }
+    } while (batch->offset < batch->total);
+    m_del(coffee_chart_preview_t, batch, 1);
     return commands;
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(coffee_uart_display_ready_graph_obj,

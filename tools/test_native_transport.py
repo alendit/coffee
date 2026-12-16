@@ -5198,14 +5198,11 @@ int main() {
         end = source.index("\ncoffee_log_file_t s_files", start)
         apply_code = source[start:end]
         render = (CORE_DIR / "display_render.hpp").read_text(encoding="utf-8")
-        start = render.index("int display_chart_emit(")
-        chart_emit = render[start:render.index("\nstatic void fit_plan_text(", start)]
-        start = render.index("void display_live_graph(")
-        live_graph = chart_emit + render[start:render.index("\nvoid display_extraction_windows(", start)]
+        start = render.index('extern "C" int coffee_canvas_draw(')
+        live_graph = render[start:render.index("\nstatic void fit_plan_text(", start)]
         witness = r'''
 #include "data_plane.h"
 #include "display_model.h"
-#include "display_shot_plot.hpp"
 #include "ready_graph.h"
 #include <algorithm>
 #include <cassert>
@@ -5374,8 +5371,10 @@ int main() {
             temperatures[i] = 92 + i % 7;
             live_frame.graph.pressure_trace[i] = 10 * (2 + i % 7);
         }
-        coffee_ready_graph_emit(temperatures, 60, nullptr, 0, 95, width, height,
-                                display_chart_emit, &ready);
+        auto output = display_surface(ready);
+        const coffee_chart_readings_t data = {
+            95, 0, temperatures, nullptr, nullptr, nullptr, 60, 0, true, false};
+        coffee_display_chart(&output, nullptr, nullptr, &data);
         display_live_graph(brewing, live_frame);
         for (uint16_t color : {kDisplayGrid, kDisplayBlue}) {
             assert(has_color(ready, color) && has_color(brewing, color));
@@ -5756,7 +5755,7 @@ int main() {
             path.write_text(witness)
             built = subprocess.run([compiler, "-std=c++11", "-Wall", "-Wextra",
                                     "-Werror", "-I", str(CORE_DIR), str(path),
-                                    "-o", str(binary)], text=True, capture_output=True)
+                                    *rust_link_args(), "-o", str(binary)], text=True, capture_output=True)
             self.assertEqual(built.returncode, 0, built.stderr)
             completed = subprocess.run([str(binary)], capture_output=True)
             self.assertEqual(completed.returncode, 0, completed.stderr)

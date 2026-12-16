@@ -63,6 +63,14 @@ def compare_display(work, flags, archive):
                     ROOT / "tools/native_transport/compare_labels.cpp",
                     archive, "-lm", "-o", binary], check=True)
     subprocess.run([binary], check=True)
+    original = work / "original"
+    original.mkdir(exist_ok=True)
+    for name in ("ready_graph.h", "display_chart.h", "display_shot_plot.hpp"):
+        (original / name).write_text(upstream(name))
+    subprocess.run(["c++", "-std=c++11", "-I", work, *flags,
+                    ROOT / "tools/native_transport/compare_charts.cpp",
+                    archive, "-lm", "-o", binary], check=True)
+    subprocess.run([binary], check=True)
 
 
 def compare_calendar(work, flags, archive):
