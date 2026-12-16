@@ -546,9 +546,10 @@ def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=
             facts.pop(dest, None)
         elif platform and op in ("wsr.intclear", "wsr.intenable"):
             pass
-        elif (platform and op == "break" and name == "heap_caps_free"
-              and args == ["1", "15"]):
-            # Invalid-heap trap. Include the continuation as well, even
+        elif (platform and op == "break" and args == ["1", "15"] and name in {
+                "heap_caps_free", "heap_caps_realloc_base", "heap_caps_get_allocated_size",
+                "spi_hal_init", "esp_sha_dma"}):
+            # IDF invalid-input trap. Include the continuation as well, even
             # when a debugger resumes execution after the breakpoint.
             pass
         elif platform and op in ("movsp", "ssa8b"):

@@ -454,6 +454,24 @@ coffee_driver_logging(m5gfx src/lgfx/v1/platforms/esp32/common.cpp 1)
 # Keep the DMA failure flag and drop/retry behavior, without invoking
 # the global formatter from the LCD driver's low-memory path.
 coffee_driver_logging(m5gfx src/lgfx/v1/panel/Panel_Device.cpp 1)
+# Follow storage operations through FAT, card commands and the SPI bus.
+# A partial write or failed sector still returns its error to the owner.
+# Keep the replaceable formatter and CRC hex dump off that call stack.
+foreach(unit vfs/vfs_fat vfs/vfs_fat_sdmmc diskio/diskio_sdmmc)
+    coffee_driver_logging(fatfs ${unit}.c 0)
+endforeach()
+foreach(unit cmd common io mmc sd)
+    coffee_driver_logging(sdmmc sdmmc_${unit}.c 0)
+endforeach()
+foreach(unit host transaction)
+    coffee_driver_logging(esp_driver_sdspi src/sdspi_${unit}.c 0)
+endforeach()
+foreach(unit common master)
+    coffee_driver_logging(esp_driver_spi src/gpspi/spi_${unit}.c 0)
+endforeach()
+coffee_driver_logging(esp_hw_support spi_bus_lock.c 0)
+coffee_driver_logging(esp_hw_support spi_share_hw_ctrl.c 0)
+coffee_driver_logging(esp_mm esp_cache_msync.c 0)
 include("${CMAKE_CURRENT_LIST_DIR}/fat_path.cmake")
 
 # Keep synchronous scan, connection and ATT failures on a bounded stack.
