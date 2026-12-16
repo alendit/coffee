@@ -167,7 +167,7 @@ def verify(rust):
                 "coffee_display_shot_observation", "coffee_display_update", "coffee_display_paint",
                 "coffee_canvas_draw", "spi_bus_lock_acquire_end", "spi_bus_lock_acquire_start",
                 "m5::Speaker_Class::begin()", "m5::Speaker_Class::end()", panel.AMP,
-                "i2s_new_channel", "gdma_new_ahb_channel"}
+                "i2s_new_channel", "gdma_new_channel"}
     if missing := required - linked:
         raise ValueError(f"missing display paths to {sorted(missing)}")
     for method in (panel.FILL, panel.ALPHA, panel.PLAY, panel.GFX + "Panel_LCD::writeImage("):

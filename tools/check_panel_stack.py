@@ -49,6 +49,10 @@ def bind_board(p, rules, touch):
     names = {a: n for n, (a, _) in p.by_name.items()}
     names.update({0x400011f4: "memcpy", 0x400011e8: "memset"})
     t = p.tables
+    # IDF exposes the same AHB constructor under both names. The I2S
+    # driver calls the generic name and the DMA verifier binds the AHB one.
+    if p.by_name["gdma_new_channel"] != p.by_name["gdma_new_ahb_channel"]:
+        raise ValueError("unverified I2S DMA channel constructor")
     # CoreS3 attaches a Bus_SPI and its own light controller to the LCD.
     device = GFX + "Panel_Device::"
     lcd = GFX + "Panel_LCD::"
