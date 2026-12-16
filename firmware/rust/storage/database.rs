@@ -15,6 +15,19 @@ const DRAINING: u8 = 3;
 const CLOSING: u8 = 4;
 const STOPPED: u8 = 5;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+enum Transaction {
+    Idle = 0,
+    Readings,
+    Write,
+}
+
+const fn fatal(rc: i32) -> bool {
+    // Primary error in the low byte, even with extended codes enabled.
+    matches!(rc & 255, 10 | 11 | 13 | 26)
+}
+
 #[repr(C)]
 struct Slot {
     statement: Handle,
@@ -29,7 +42,7 @@ pub(super) struct Session {
     slots: [Slot; COUNT],
     phase: u8,
     applying: u8,
-    batch: u8,
+    transaction: Transaction,
     cursor: u8,
 }
 
@@ -126,28 +139,93 @@ impl Session {
         }
     }
 
-    pub(super) fn event(&mut self, op: u8, code: i32, rollback: i32) -> bool {
-        // Extended SQLite codes retain their primary result in the low byte.
-        const fn fatal(rc: i32) -> bool {
-            matches!(rc & 255, 10 | 11 | 13 | 26)
+    // A durable write starts only after the open readings batch commits.
+    // Preserve the first failure across cleanup, including an error from
+    // COMMIT itself. Rollback failure always revokes the connection.
+    pub(super) fn transaction(
+        &mut self,
+        request: u8,
+        previous: u8,
+        code: &mut i32,
+        receipt: i32,
+        autocommit: bool,
+    ) -> u8 {
+        use Transaction::*;
+        const MISUSE: i32 = 21;
+        if self.phase != CONNECTED {
+            if *code == 0 && request != FLUSH {
+                *code = MISUSE;
+            }
+            return DONE;
         }
+        let active = self.transaction;
+        match previous {
+            REQUEST => match (request, active) {
+                (BATCH, Idle) => OPEN_BATCH,
+                (BATCH, Readings) | (FLUSH, Idle) => DONE,
+                (BEGIN | FLUSH, Readings) => COMMIT_BATCH,
+                (BEGIN, Idle) => OPEN_WRITE,
+                (COMMIT, Write) => COMMIT_WRITE,
+                (ABORT_FINAL, Write) if autocommit => {
+                    // SQLite has already undone this statement's transaction.
+                    self.transaction = Idle;
+                    if fatal(*code) { INVALIDATE } else { DONE }
+                }
+                (ABORT_BATCH, Readings) | (ABORT_FINAL, Write) | (ABORT, Write | Readings) => UNDO,
+                (ABORT_BATCH, _) => DONE,
+                _ => {
+                    *code = MISUSE;
+                    INVALIDATE
+                }
+            },
+            OPEN_BATCH | OPEN_WRITE => {
+                *code = receipt;
+                if receipt == 0 {
+                    self.transaction = if previous == OPEN_BATCH {
+                        Readings
+                    } else {
+                        Write
+                    };
+                }
+                if fatal(receipt) { INVALIDATE } else { DONE }
+            }
+            COMMIT_BATCH | COMMIT_WRITE => {
+                *code = receipt;
+                if receipt != 0 {
+                    return UNDO;
+                }
+                self.transaction = Idle;
+                if previous == COMMIT_BATCH && request == BEGIN {
+                    OPEN_WRITE
+                } else {
+                    DONE
+                }
+            }
+            UNDO => {
+                self.transaction = Idle;
+                if receipt != 0 || fatal(*code) {
+                    INVALIDATE
+                } else {
+                    DONE
+                }
+            }
+            _ => {
+                *code = MISUSE;
+                INVALIDATE
+            }
+        }
+    }
+
+    pub(super) fn event(&mut self, op: u8, code: i32) -> bool {
         match op {
             ADMIT if self.phase == CONNECTED && self.scratch.is_some() && self.applying == 0 => {
                 self.applying = 1
             }
             RETURN => self.applying = 0,
-            PENDING => return self.phase == CONNECTED && self.batch != 0,
-            BATCH if self.phase == CONNECTED && code == 0 => self.batch = 1,
-            FLUSH if self.phase == CONNECTED && self.batch != 0 => self.batch = 0,
-            COMMITTED => return code != 0 && self.phase == CONNECTED,
-            ROLLBACK_RESULT => {
-                self.batch = 0;
-                return rollback != 0 || fatal(code);
-            }
             FAILED => return fatal(code),
             CLOSE | INVALIDATE if self.phase == CONNECTED || self.phase == STARTING => {
                 self.phase = DRAINING;
-                self.batch = 0;
+                self.transaction = Transaction::Idle;
             }
             RETRY => return self.phase == CLOSING && self.applying == 0,
             CLOSED if self.phase == CLOSING && code == 0 => self.connection = None,

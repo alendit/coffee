@@ -1,13 +1,13 @@
 int mark_active_interrupted(coffee_shot_store_t *store) {
-    int rc = begin_transaction(store);
+    int rc = run_transaction(store, COFFEE_DB_BEGIN);
     if (rc != SQLITE_OK) return rc;
     rc = exec_sql(store,
         "UPDATE shots SET status=4,end_monotonic_us=NULL,"
         "quality_flags=quality_flags|64 WHERE status=1;"
         "UPDATE shots SET scale_tail_reason=7 WHERE scale_tail_reason=2",
         "mark prior active shots interrupted");
-    if (rc != SQLITE_OK) return rollback_transaction(store, rc, "recover shots");
-    return commit_transaction(store);
+    if (rc != SQLITE_OK) return run_transaction(store, COFFEE_DB_ABORT, rc);
+    return run_transaction(store, COFFEE_DB_COMMIT);
 }
 
 void bind_recipe_fields(const Statement &statement,

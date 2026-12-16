@@ -1,12 +1,3 @@
-int begin_pending_transaction(coffee_shot_store_t *store,
-                              ShotAdmissionState *state) {
-    if (state == nullptr) return SQLITE_MISUSE;
-    if (coffee_db_event(store->session, COFFEE_DB_PENDING)) return SQLITE_OK;
-    const int rc = exec_sql(store, "BEGIN", "begin TEMP shot readings");
-    coffee_db_event(store->session, COFFEE_DB_BATCH, rc);
-    return rc;
-}
-
 int admission_validate_start(coffee_shot_store_t *store,
                              const coffee_shot_start_t *start) {
     coffee_shot_recipe_t recipe = {};
@@ -33,7 +24,7 @@ int admission_validate_start(coffee_shot_store_t *store,
 __attribute__((noinline))
 int admission_clear_current(coffee_shot_store_t *store,
                             const ShotAdmissionState *state) {
-    int rc = flush_admission_transaction(store);
+    int rc = run_transaction(store, COFFEE_DB_FLUSH);
     if (rc == SQLITE_OK && db(store) != nullptr)
         rc = clear_pending_rows(store, state->row.start.id);
     return rc;
@@ -45,14 +36,14 @@ __attribute__((noinline))
 int read_late_pressure_owner(coffee_shot_store_t *store,
                              const coffee_shot_event_t *event,
                              coffee_sql_receipt_t &reply) {
-    int rc = begin_transaction(store);
+    int rc = run_transaction(store, COFFEE_DB_BEGIN);
     if (rc != SQLITE_OK) return rc;
     bool contiguous = false, has_end = false;
     rc = read_shot_sequence(store, event->start.id, &reply.previous_sequence,
         &reply.status, &contiguous, &has_end, &reply.start_us, &reply.end_us,
         &reply.tail_reason, &reply.tail_end_us);
     if (rc != SQLITE_OK)
-        return rollback_transaction(store, rc, "read late pressure shot");
+        return run_transaction(store, COFFEE_DB_ABORT, rc);
     reply.has_end = has_end;
     reply.contiguous = contiguous;
     return SQLITE_OK;
@@ -75,8 +66,8 @@ int apply_late_pressure_event(coffee_shot_store_t *store,
         rc = update_durable_pressure_event_sequence(store, event, reply.contiguous);
     if (rc == SQLITE_OK) rc = clear_pending_rows(store, event->start.id);
     if (rc != SQLITE_OK)
-        return rollback_transaction(store, rc, "store late pressure event");
-    return commit_transaction(store);
+        return run_transaction(store, COFFEE_DB_ABORT, rc);
+    return run_transaction(store, COFFEE_DB_COMMIT);
 }
 
 __attribute__((noinline))
@@ -84,13 +75,13 @@ int admission_finalize(coffee_shot_store_t *store,
                        ShotAdmissionState *state,
                        coffee_sql_receipt_t &reply) {
     const char *shot_id = state->row.start.id;
-    int rc = flush_admission_transaction(store);
+    int rc = run_transaction(store, COFFEE_DB_FLUSH);
     if (rc != SQLITE_OK) {
         reply.cleared = 1;
         return rc;
     }
     rc = admission_validate_start(store, &state->row.start);
-    if (rc == SQLITE_OK) rc = begin_transaction(store);
+    if (rc == SQLITE_OK) rc = run_transaction(store, COFFEE_DB_BEGIN);
     if (rc != SQLITE_OK) {
         reply.cleared = admission_clear_current(store, state) == SQLITE_OK;
         return rc;
@@ -113,13 +104,11 @@ int admission_finalize(coffee_shot_store_t *store,
         rc = execute_cached_for_shot_cadence(store, state->scale_aggregate,
             shot_id, tail_cadence, "aggregate scale history");
     if (rc != SQLITE_OK) {
-        if (store->ready && db(store) != nullptr &&
-            !sqlite3_get_autocommit(db(store)))
-            (void)rollback_transaction(store, rc, "finalize staged shot");
+        (void)run_transaction(store, COFFEE_DB_ABORT_FINAL, rc);
         reply.cleared = admission_clear_current(store, state) == SQLITE_OK;
         return rc;
     }
-    rc = commit_transaction(store);
+    rc = run_transaction(store, COFFEE_DB_COMMIT);
     if (rc != SQLITE_OK) {
         reply.cleared = admission_clear_current(store, state) == SQLITE_OK;
         return rc;
@@ -138,12 +127,11 @@ int apply_thermal_event(coffee_shot_store_t *store,
                         ShotAdmissionState *state,
                         const coffee_shot_event_t *event, bool pending) {
     if (pending) {
-        int rc = begin_pending_transaction(store, state);
+        int rc = run_transaction(store, COFFEE_DB_BATCH);
         if (rc != SQLITE_OK) return rc;
         rc = insert_thermal_sample(store, event, true);
         if (rc != SQLITE_OK)
-            return rollback_transaction(store, rc,
-                                        "stage thermal context");
+            return run_transaction(store, COFFEE_DB_ABORT, rc);
         return SQLITE_OK;
     }
 
@@ -166,11 +154,10 @@ int apply_thermal_event(coffee_shot_store_t *store,
                                  "read thermal shot owner");
     if (rc != SQLITE_OK || !durable) return rc;
 
-    rc = begin_transaction(store);
+    rc = run_transaction(store, COFFEE_DB_BEGIN);
     if (rc != SQLITE_OK) return rc;
     rc = insert_thermal_sample(store, event, false);
     if (rc != SQLITE_OK)
-        return rollback_transaction(store, rc,
-                                    "append optional thermal context");
-    return commit_transaction(store);
+        return run_transaction(store, COFFEE_DB_ABORT, rc);
+    return run_transaction(store, COFFEE_DB_COMMIT);
 }

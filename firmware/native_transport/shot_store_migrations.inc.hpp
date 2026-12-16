@@ -1,17 +1,17 @@
 int migrate_schema_1_to_2(coffee_shot_store_t *store) {
-    int rc = begin_transaction(store);
+    int rc = run_transaction(store, COFFEE_DB_BEGIN);
     if (rc != SQLITE_OK) return rc;
     rc = exec_sql(store,
         "ALTER TABLE shot_samples ADD COLUMN temperature_display_offset_c REAL;"
         "PRAGMA user_version=2;",
         "migrate shot display-offset provenance");
     if (rc != SQLITE_OK)
-        return rollback_transaction(store, rc, "migrate shot provenance");
-    return commit_transaction(store);
+        return run_transaction(store, COFFEE_DB_ABORT, rc);
+    return run_transaction(store, COFFEE_DB_COMMIT);
 }
 
 int migrate_schema_2_to_3(coffee_shot_store_t *store) {
-    int rc = begin_transaction(store);
+    int rc = run_transaction(store, COFFEE_DB_BEGIN);
     if (rc != SQLITE_OK) return rc;
     rc = exec_sql(store,
         "ALTER TABLE shots ADD COLUMN scale_quality_flags INTEGER NOT NULL DEFAULT 0;"
@@ -28,12 +28,12 @@ int migrate_schema_2_to_3(coffee_shot_store_t *store) {
     if (rc == SQLITE_OK) rc = create_scale_events_table_v3(store);
     if (rc == SQLITE_OK)
         rc = exec_sql(store, "PRAGMA user_version=3;", "mark scale schema version");
-    if (rc != SQLITE_OK) return rollback_transaction(store, rc, "migrate scale schema");
-    return commit_transaction(store);
+    if (rc != SQLITE_OK) return run_transaction(store, COFFEE_DB_ABORT, rc);
+    return run_transaction(store, COFFEE_DB_COMMIT);
 }
 
 int migrate_schema_3_to_4(coffee_shot_store_t *store) {
-    int rc = begin_transaction(store);
+    int rc = run_transaction(store, COFFEE_DB_BEGIN);
     if (rc != SQLITE_OK) return rc;
     rc = exec_sql(store,
         "DROP INDEX shot_scale_events_by_time;"
@@ -58,12 +58,12 @@ int migrate_schema_3_to_4(coffee_shot_store_t *store) {
             "migrate scale event rows to schema v4");
     }
     if (rc != SQLITE_OK)
-        return rollback_transaction(store, rc, "migrate scale event schema v4");
-    return commit_transaction(store);
+        return run_transaction(store, COFFEE_DB_ABORT, rc);
+    return run_transaction(store, COFFEE_DB_COMMIT);
 }
 
 int migrate_schema_4_to_5(coffee_shot_store_t *store) {
-    int rc = begin_transaction(store);
+    int rc = run_transaction(store, COFFEE_DB_BEGIN);
     if (rc != SQLITE_OK) return rc;
     rc = exec_sql(store,
         "ALTER TABLE shots ADD COLUMN scale_tail_reason INTEGER CHECK("
@@ -91,24 +91,24 @@ int migrate_schema_4_to_5(coffee_shot_store_t *store) {
             "migrate scale tail and discontinuity rows to schema v5");
     }
     if (rc != SQLITE_OK)
-        return rollback_transaction(store, rc, "migrate scale tail schema v5");
-    return commit_transaction(store);
+        return run_transaction(store, COFFEE_DB_ABORT, rc);
+    return run_transaction(store, COFFEE_DB_COMMIT);
 }
 
 int migrate_schema_5_to_6(coffee_shot_store_t *store) {
-    int rc = begin_transaction(store);
+    int rc = run_transaction(store, COFFEE_DB_BEGIN);
     if (rc != SQLITE_OK) return rc;
     rc = exec_sql(store,
         "ALTER TABLE recipe_revisions ADD COLUMN target_temperature_c REAL;"
         "PRAGMA user_version=6;",
         "migrate recipe target temperature schema v6");
     if (rc != SQLITE_OK)
-        return rollback_transaction(store, rc, "migrate recipe temperature schema v6");
-    return commit_transaction(store);
+        return run_transaction(store, COFFEE_DB_ABORT, rc);
+    return run_transaction(store, COFFEE_DB_COMMIT);
 }
 
 int migrate_schema_6_to_7(coffee_shot_store_t *store) {
-    int rc = begin_transaction(store);
+    int rc = run_transaction(store, COFFEE_DB_BEGIN);
     if (rc != SQLITE_OK) return rc;
     rc = exec_sql(store,
         "CREATE TABLE IF NOT EXISTS stop_learning_state("
@@ -121,12 +121,12 @@ int migrate_schema_6_to_7(coffee_shot_store_t *store) {
         "PRAGMA user_version=7;",
         "create bounded stop learning state schema v7");
     if (rc != SQLITE_OK)
-        return rollback_transaction(store, rc, "migrate stop learning schema v7");
-    return commit_transaction(store);
+        return run_transaction(store, COFFEE_DB_ABORT, rc);
+    return run_transaction(store, COFFEE_DB_COMMIT);
 }
 
 int migrate_schema_7_to_8(coffee_shot_store_t *store) {
-    int rc = begin_transaction(store);
+    int rc = run_transaction(store, COFFEE_DB_BEGIN);
     if (rc != SQLITE_OK) return rc;
     rc = exec_sql(store,
         "CREATE TABLE IF NOT EXISTS temperature_learning_state("
@@ -147,13 +147,12 @@ int migrate_schema_7_to_8(coffee_shot_store_t *store) {
         "PRAGMA user_version=8;",
         "create bounded temperature learning state schema v8");
     if (rc != SQLITE_OK)
-        return rollback_transaction(store, rc,
-                                    "migrate temperature learning schema v8");
-    return commit_transaction(store);
+        return run_transaction(store, COFFEE_DB_ABORT, rc);
+    return run_transaction(store, COFFEE_DB_COMMIT);
 }
 
 int migrate_schema_8_to_9(coffee_shot_store_t *store) {
-    int rc = begin_transaction(store);
+    int rc = run_transaction(store, COFFEE_DB_BEGIN);
     if (rc != SQLITE_OK) return rc;
     rc = exec_sql(store,
         "ALTER TABLE recipe_revisions ADD COLUMN pump_strength_percent "
@@ -161,13 +160,12 @@ int migrate_schema_8_to_9(coffee_shot_store_t *store) {
         "PRAGMA user_version=9;",
         "migrate recipe pump strength schema v9");
     if (rc != SQLITE_OK)
-        return rollback_transaction(store, rc,
-                                    "migrate recipe pump strength schema v9");
-    return commit_transaction(store);
+        return run_transaction(store, COFFEE_DB_ABORT, rc);
+    return run_transaction(store, COFFEE_DB_COMMIT);
 }
 
 int migrate_schema_9_to_10(coffee_shot_store_t *store) {
-    int rc = begin_transaction(store);
+    int rc = run_transaction(store, COFFEE_DB_BEGIN);
     if (rc != SQLITE_OK) return rc;
     rc = exec_sql(store,
         "ALTER TABLE shot_samples ADD COLUMN pump_strength_percent INTEGER "
@@ -176,26 +174,24 @@ int migrate_schema_9_to_10(coffee_shot_store_t *store) {
         "PRAGMA user_version=10;",
         "migrate requested pump strength per shot sample schema v10");
     if (rc != SQLITE_OK)
-        return rollback_transaction(store, rc,
-                                    "migrate shot sample pump strength schema v10");
-    return commit_transaction(store);
+        return run_transaction(store, COFFEE_DB_ABORT, rc);
+    return run_transaction(store, COFFEE_DB_COMMIT);
 }
 
 int migrate_schema_10_to_11(coffee_shot_store_t *store) {
-    int rc = begin_transaction(store);
+    int rc = run_transaction(store, COFFEE_DB_BEGIN);
     if (rc != SQLITE_OK) return rc;
     rc = create_pressure_events_table(store);
     if (rc == SQLITE_OK)
         rc = exec_sql(store, "PRAGMA user_version=11;",
                       "mark pressure recording schema version");
     if (rc != SQLITE_OK)
-        return rollback_transaction(store, rc,
-                                    "migrate pressure recording schema v11");
-    return commit_transaction(store);
+        return run_transaction(store, COFFEE_DB_ABORT, rc);
+    return run_transaction(store, COFFEE_DB_COMMIT);
 }
 
 int migrate_schema_11_to_12(coffee_shot_store_t *store) {
-    int rc = begin_transaction(store);
+    int rc = run_transaction(store, COFFEE_DB_BEGIN);
     if (rc != SQLITE_OK) return rc;
     rc = exec_sql(store,
         "ALTER TABLE recipe_revisions ADD COLUMN preinfusion_enabled "
@@ -216,13 +212,12 @@ int migrate_schema_11_to_12(coffee_shot_store_t *store) {
         "PRAGMA user_version=12;",
         "migrate recipe preinfusion and shot phase schema v12");
     if (rc != SQLITE_OK)
-        return rollback_transaction(store, rc,
-                                    "migrate preinfusion schema v12");
-    return commit_transaction(store);
+        return run_transaction(store, COFFEE_DB_ABORT, rc);
+    return run_transaction(store, COFFEE_DB_COMMIT);
 }
 
 int migrate_schema_12_to_13(coffee_shot_store_t *store) {
-    int rc = begin_transaction(store);
+    int rc = run_transaction(store, COFFEE_DB_BEGIN);
     if (rc != SQLITE_OK) return rc;
     rc = exec_sql(store,
         "CREATE TABLE shot_flow_debug_events("
@@ -239,13 +234,12 @@ int migrate_schema_12_to_13(coffee_shot_store_t *store) {
         "PRAGMA user_version=13;",
         "migrate shot flow debug schema v13");
     if (rc != SQLITE_OK)
-        return rollback_transaction(store, rc,
-                                    "migrate shot flow debug schema v13");
-    return commit_transaction(store);
+        return run_transaction(store, COFFEE_DB_ABORT, rc);
+    return run_transaction(store, COFFEE_DB_COMMIT);
 }
 
 int migrate_schema_13_to_14(coffee_shot_store_t *store) {
-    int rc = begin_transaction(store);
+    int rc = run_transaction(store, COFFEE_DB_BEGIN);
     if (rc != SQLITE_OK) return rc;
     rc = exec_sql(store,
         "ALTER TABLE shots ADD COLUMN requested_monotonic_us INTEGER "
@@ -255,13 +249,12 @@ int migrate_schema_13_to_14(coffee_shot_store_t *store) {
         "PRAGMA user_version=14;",
         "migrate native brew lifecycle timestamps v14");
     if (rc != SQLITE_OK)
-        return rollback_transaction(store, rc,
-                                    "migrate native brew lifecycle timestamps");
-    return commit_transaction(store);
+        return run_transaction(store, COFFEE_DB_ABORT, rc);
+    return run_transaction(store, COFFEE_DB_COMMIT);
 }
 
 int migrate_schema_14_to_15(coffee_shot_store_t *store) {
-    int rc = begin_transaction(store);
+    int rc = run_transaction(store, COFFEE_DB_BEGIN);
     if (rc != SQLITE_OK) return rc;
     rc = exec_sql(store,
         "CREATE TABLE shot_thermal_samples("
@@ -297,13 +290,12 @@ int migrate_schema_14_to_15(coffee_shot_store_t *store) {
         "PRAGMA user_version=15;",
         "migrate thermal trace schema v15");
     if (rc != SQLITE_OK)
-        return rollback_transaction(store, rc,
-                                    "migrate thermal trace schema v15");
-    return commit_transaction(store);
+        return run_transaction(store, COFFEE_DB_ABORT, rc);
+    return run_transaction(store, COFFEE_DB_COMMIT);
 }
 
 int migrate_schema_15_to_16(coffee_shot_store_t *store) {
-    int rc = begin_transaction(store);
+    int rc = run_transaction(store, COFFEE_DB_BEGIN);
     if (rc != SQLITE_OK) return rc;
     rc = exec_sql(store,
         "DROP INDEX shot_thermal_samples_by_time;"
@@ -343,13 +335,12 @@ int migrate_schema_15_to_16(coffee_shot_store_t *store) {
         "PRAGMA user_version=16;",
         "migrate thermal pre-start staging schema v16");
     if (rc != SQLITE_OK)
-        return rollback_transaction(store, rc,
-                                    "migrate thermal pre-start staging schema");
-    return commit_transaction(store);
+        return run_transaction(store, COFFEE_DB_ABORT, rc);
+    return run_transaction(store, COFFEE_DB_COMMIT);
 }
 
 int migrate_schema_16_to_17(coffee_shot_store_t *store) {
-    int rc = begin_transaction(store);
+    int rc = run_transaction(store, COFFEE_DB_BEGIN);
     if (rc != SQLITE_OK) return rc;
     rc = exec_sql(store,
         "ALTER TABLE temperature_learning_state ADD COLUMN "
@@ -377,13 +368,12 @@ int migrate_schema_16_to_17(coffee_shot_store_t *store) {
         "PRAGMA user_version=17;",
         "migrate learned thermal response model schema v17");
     if (rc != SQLITE_OK)
-        return rollback_transaction(store, rc,
-                                    "migrate learned thermal response model");
-    return commit_transaction(store);
+        return run_transaction(store, COFFEE_DB_ABORT, rc);
+    return run_transaction(store, COFFEE_DB_COMMIT);
 }
 
 int migrate_schema_17_to_18(coffee_shot_store_t *store) {
-    int rc = begin_transaction(store);
+    int rc = run_transaction(store, COFFEE_DB_BEGIN);
     if (rc != SQLITE_OK) return rc;
     rc = exec_sql(store,
         "CREATE TABLE temperature_learning_state_v18("
@@ -418,13 +408,12 @@ int migrate_schema_17_to_18(coffee_shot_store_t *store) {
         "PRAGMA user_version=18;",
         "migrate thermal fit model bounds schema v18");
     if (rc != SQLITE_OK)
-        return rollback_transaction(store, rc,
-                                    "migrate thermal fit model bounds");
-    return commit_transaction(store);
+        return run_transaction(store, COFFEE_DB_ABORT, rc);
+    return run_transaction(store, COFFEE_DB_COMMIT);
 }
 
 int migrate_schema_18_to_19(coffee_shot_store_t *store) {
-    int rc = begin_transaction(store);
+    int rc = run_transaction(store, COFFEE_DB_BEGIN);
     if (rc != SQLITE_OK) return rc;
     rc = exec_sql(store,
         "ALTER TABLE recipe_revisions ADD COLUMN profile_kind INTEGER NOT NULL DEFAULT 0 CHECK(profile_kind BETWEEN 0 AND 2);"
@@ -442,24 +431,23 @@ int migrate_schema_18_to_19(coffee_shot_store_t *store) {
         "ALTER TABLE shots ADD COLUMN stage_trace BLOB;"
         "PRAGMA user_version=19;",
         "add staged recipe revisions");
-    if (rc != SQLITE_OK) return rollback_transaction(store, rc, "add staged recipe revisions");
-    return commit_transaction(store);
+    if (rc != SQLITE_OK) return run_transaction(store, COFFEE_DB_ABORT, rc);
+    return run_transaction(store, COFFEE_DB_COMMIT);
 }
 
 int migrate_schema_19_to_20(coffee_shot_store_t *store) {
-    int rc = begin_transaction(store);
+    int rc = run_transaction(store, COFFEE_DB_BEGIN);
     if (rc != SQLITE_OK) return rc;
     rc = exec_sql(store,
         "CREATE INDEX shots_by_utc_id ON shots(start_utc_us DESC,id DESC);"
         "PRAGMA user_version=20;",
         "index shots by UTC start for statistics pages");
     if (rc != SQLITE_OK)
-        return rollback_transaction(store, rc,
-                                    "index shots by UTC start");
-    return commit_transaction(store);
+        return run_transaction(store, COFFEE_DB_ABORT, rc);
+    return run_transaction(store, COFFEE_DB_COMMIT);
 }
 int migrate_schema_20_to_21(coffee_shot_store_t *store) {
-    int rc = begin_transaction(store);
+    int rc = run_transaction(store, COFFEE_DB_BEGIN);
     if (rc != SQLITE_OK) return rc;
     rc = exec_sql(store,
         "CREATE TABLE shot_reviews("
@@ -467,23 +455,23 @@ int migrate_schema_20_to_21(coffee_shot_store_t *store) {
         "revision INTEGER NOT NULL,overall INTEGER NOT NULL,sweetness INTEGER NOT NULL,"
         "smoothness INTEGER NOT NULL,acidity INTEGER NOT NULL,notes TEXT NOT NULL);"
         "PRAGMA user_version=21;", "create shot reviews");
-    if (rc != SQLITE_OK) return rollback_transaction(store, rc, "create shot reviews");
-    return commit_transaction(store);
+    if (rc != SQLITE_OK) return run_transaction(store, COFFEE_DB_ABORT, rc);
+    return run_transaction(store, COFFEE_DB_COMMIT);
 }
 
 int migrate_schema_21_to_22(coffee_shot_store_t *store) {
-    int rc = begin_transaction(store);
+    int rc = run_transaction(store, COFFEE_DB_BEGIN);
     if (rc != SQLITE_OK) return rc;
     rc = exec_sql(store,
         "ALTER TABLE shot_reviews ADD COLUMN modifier TEXT "
         "CHECK(modifier IN ('cappuccino','americano','milk','sugar'));"
         "PRAGMA user_version=22;", "add shot review modifier");
-    if (rc != SQLITE_OK) return rollback_transaction(store, rc, "add shot review modifier");
-    return commit_transaction(store);
+    if (rc != SQLITE_OK) return run_transaction(store, COFFEE_DB_ABORT, rc);
+    return run_transaction(store, COFFEE_DB_COMMIT);
 }
 
 int migrate_schema_22_to_23(coffee_shot_store_t *store) {
-    int rc = begin_transaction(store);
+    int rc = run_transaction(store, COFFEE_DB_BEGIN);
     if (rc != SQLITE_OK) return rc;
     rc = exec_sql(store,
         "ALTER TABLE recipe_revisions ADD COLUMN pressurized_bloom_duration_s "
@@ -491,20 +479,19 @@ int migrate_schema_22_to_23(coffee_shot_store_t *store) {
         "AND pressurized_bloom_duration_s<=30);"
         "PRAGMA user_version=23;", "add pressurized bloom recipe duration");
     if (rc != SQLITE_OK)
-        return rollback_transaction(store, rc,
-                                    "add pressurized bloom recipe duration");
-    return commit_transaction(store);
+        return run_transaction(store, COFFEE_DB_ABORT, rc);
+    return run_transaction(store, COFFEE_DB_COMMIT);
 }
 
 int migrate_schema_23_to_24(coffee_shot_store_t *store) {
-    int rc = begin_transaction(store);
+    int rc = run_transaction(store, COFFEE_DB_BEGIN);
     if (rc != SQLITE_OK) return rc;
     rc = exec_sql(store,
         "ALTER TABLE shots ADD COLUMN stop_reason TEXT;"
         "PRAGMA user_version=24;", "add native shot stop reason");
     if (rc != SQLITE_OK)
-        return rollback_transaction(store, rc, "add native shot stop reason");
-    return commit_transaction(store);
+        return run_transaction(store, COFFEE_DB_ABORT, rc);
+    return run_transaction(store, COFFEE_DB_COMMIT);
 }
 
 // Both columns are optional and v24 writers name their insert columns. Keep
@@ -514,13 +501,13 @@ int ensure_pressure_i2c_columns(coffee_shot_store_t *store) {
         "shot_pressure_events", "i2c_operation", nullptr, nullptr,
         nullptr, nullptr, nullptr);
     if (rc != SQLITE_ERROR) return rc;
-    rc = begin_transaction(store);
+    rc = run_transaction(store, COFFEE_DB_BEGIN);
     if (rc != SQLITE_OK) return rc;
     rc = exec_sql(store,
         "ALTER TABLE shot_pressure_events ADD COLUMN i2c_operation INTEGER;"
         "ALTER TABLE shot_pressure_events ADD COLUMN i2c_error_code INTEGER;",
         "add pressure I2C diagnostics");
     if (rc != SQLITE_OK)
-        return rollback_transaction(store, rc, "add pressure I2C diagnostics");
-    return commit_transaction(store);
+        return run_transaction(store, COFFEE_DB_ABORT, rc);
+    return run_transaction(store, COFFEE_DB_COMMIT);
 }

@@ -97,15 +97,14 @@ extern "C" int coffee_shot_store_stop_learning_apply(
         !valid_entity_id(update->shot_id) || update->target_cg <= 0 ||
         update->final_yield_cg < 0) return SQLITE_RANGE;
 
-    int rc = begin_transaction(store);
+    int rc = run_transaction(store, COFFEE_DB_BEGIN);
     if (rc != SQLITE_OK) return rc;
     coffee_stop_learning_state_t current = {};
     rc = load_stop_learning_row(store, &current);
-    if (rc != SQLITE_OK) return rollback_transaction(
-        store, rc, "read stop learning state for update");
+    if (rc != SQLITE_OK) return run_transaction(store, COFFEE_DB_ABORT, rc);
     if (current.available &&
         strcmp(current.last_trained_shot_id, update->shot_id) == 0) {
-        rc = commit_transaction(store);
+        rc = run_transaction(store, COFFEE_DB_COMMIT);
         if (rc == SQLITE_OK) *state = current;
         return rc;
     }
@@ -126,16 +125,14 @@ extern "C" int coffee_shot_store_stop_learning_apply(
     next.available = 1;
     next.schema_version = 1;
     next.revision = current.revision == 0 ? 1 : current.revision + 1;
-    if (next.revision == 0) return rollback_transaction(
-        store, SQLITE_FULL, "stop learning revision exhausted");
+    if (next.revision == 0) return run_transaction(store, COFFEE_DB_ABORT, SQLITE_FULL);
     next.correction_cg = correction_cg;
     coffee_text_copy(next.profile_key, sizeof(next.profile_key), update->profile_key);
     coffee_text_copy(next.last_trained_shot_id, sizeof(next.last_trained_shot_id),
         update->shot_id);
     rc = write_stop_learning_row(store, &next);
-    if (rc != SQLITE_OK) return rollback_transaction(
-        store, rc, "write stop learning state");
-    rc = commit_transaction(store);
+    if (rc != SQLITE_OK) return run_transaction(store, COFFEE_DB_ABORT, rc);
+    rc = run_transaction(store, COFFEE_DB_COMMIT);
     if (rc == SQLITE_OK) *state = next;
     return rc;
 }
@@ -145,27 +142,24 @@ extern "C" int coffee_shot_store_stop_learning_reset(
     coffee_stop_learning_state_t *state) {
     if (store == nullptr || !store->ready || state == nullptr ||
         !valid_stop_learning_profile_key(profile_key, true)) return SQLITE_RANGE;
-    int rc = begin_transaction(store);
+    int rc = run_transaction(store, COFFEE_DB_BEGIN);
     if (rc != SQLITE_OK) return rc;
     coffee_stop_learning_state_t current = {};
     rc = load_stop_learning_row(store, &current);
-    if (rc != SQLITE_OK) return rollback_transaction(
-        store, rc, "read stop learning state for reset");
+    if (rc != SQLITE_OK) return run_transaction(store, COFFEE_DB_ABORT, rc);
     coffee_stop_learning_state_t next = {};
     next.available = 1;
     next.schema_version = 1;
     next.revision = current.revision == 0 ? 1 : current.revision + 1;
-    if (next.revision == 0) return rollback_transaction(
-        store, SQLITE_FULL, "stop learning revision exhausted");
+    if (next.revision == 0) return run_transaction(store, COFFEE_DB_ABORT, SQLITE_FULL);
     if (current.available)
         coffee_text_copy(next.last_trained_shot_id, sizeof(next.last_trained_shot_id),
             current.last_trained_shot_id);
     coffee_text_copy(next.profile_key, sizeof(next.profile_key), profile_key);
     next.correction_cg = 0;
     rc = write_stop_learning_row(store, &next);
-    if (rc != SQLITE_OK) return rollback_transaction(
-        store, rc, "write reset stop learning state");
-    rc = commit_transaction(store);
+    if (rc != SQLITE_OK) return run_transaction(store, COFFEE_DB_ABORT, rc);
+    rc = run_transaction(store, COFFEE_DB_COMMIT);
     if (rc == SQLITE_OK) *state = next;
     return rc;
 }

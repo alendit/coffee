@@ -147,7 +147,6 @@ FUNCTION_MATCHERS = {
     "coffee_admission_step": lambda name: name == "coffee_admission_step",
     "apply_thermal_event": lambda name: "apply_thermal_event(" in name,
     "read_late_pressure_owner": lambda name: "read_late_pressure_owner(" in name,
-    "flush_admission_transaction": lambda name: "flush_admission_transaction(" in name,
     "stage_heat_correction": lambda name: "stage_heat_correction(" in name,
     "insert_completed_shot": lambda name:
         "insert_completed_shot(" in name and "::{lambda" not in name,
@@ -185,12 +184,9 @@ FUNCTION_MATCHERS = {
     "ota_record_crc32": lambda name: name == "coffee_ota_record_crc32",
     "coffee_shot_store_apply_event": lambda name: name == "coffee_shot_store_apply_event",
     "admission_validate_start": lambda name: "admission_validate_start" in name,
-    "begin_transaction": lambda name:
-        name.startswith("(anonymous namespace)::begin_transaction("),
-    "commit_transaction": lambda name:
-        name.startswith("(anonymous namespace)::commit_transaction("),
-    "rollback_transaction": lambda name:
-        "_ZN12_GLOBAL__N_120rollback_transaction" in name,
+    "run_transaction": lambda name: "run_transaction(" in name or
+        "_ZN12_GLOBAL__N_115run_transaction" in name,
+    "coffee_db_transaction": lambda name: name == "coffee_db_transaction",
     "admission_clear_current": lambda name:
         "admission_clear_current(" in name,
     "coffee_shot_store_apply_loss": lambda name: name == "coffee_shot_store_apply_loss",
@@ -301,14 +297,11 @@ COMPILED_FRAME_BUDGETS = {
     "coffee_shot_store_apply_event": 1024,
     "admission_finalize": 512,
     "apply_late_pressure_event": 512,
-    "begin_transaction": 256,
-    "commit_transaction": 256,
-    "rollback_transaction": 256,
+    "run_transaction": 128,
     "admission_clear_current": 128,
     "run_admission": 512,
     "read_late_pressure_owner": 192,
     "apply_thermal_event": 256,
-    "flush_admission_transaction": 256,
     "shot_store_prepare": 128,
     "clear_pending_rows": 128,
     "coffee_shot_store_apply_loss": 1024,
@@ -427,25 +420,22 @@ CALL_EDGES = (
     ("run_admission", "apply_late_pressure_event"),
     ("run_admission", "apply_thermal_event"),
     ("run_admission", "admission_clear_current"),
-    ("run_admission", "rollback_transaction"),
-    ("admission_finalize", "begin_transaction"),
+    ("run_admission", "run_transaction"),
+    ("admission_finalize", "run_transaction"),
     ("admission_finalize", "clear_pending_rows"),
-    ("admission_finalize", "commit_transaction"),
-    ("read_late_pressure_owner", "begin_transaction"),
+    ("read_late_pressure_owner", "run_transaction"),
     ("read_late_pressure_owner", "read_shot_sequence"),
     ("apply_late_pressure_event", "insert_pressure_event"),
-    ("apply_late_pressure_event", "commit_transaction"),
+    ("apply_late_pressure_event", "run_transaction"),
     ("read_recipe_by_revision", "shot_store_prepare"),
     ("shot_store_prepare", "sqlite3_prepare_v2"),
     ("read_recipe_by_revision", "sqlite3_step"),
     ("read_shot_sequence", "sqlite3_step"),
-    ("begin_transaction", "exec_sql"),
-    ("commit_transaction", "sqlite3_exec"),
-    ("commit_transaction", "rollback_transaction"),
-    ("rollback_transaction", "sqlite3_exec"),
-    ("admission_clear_current", "flush_admission_transaction"),
+    ("run_transaction", "coffee_db_transaction"),
+    ("run_transaction", "sqlite3_exec"),
+    ("admission_clear_current", "run_transaction"),
     ("admission_clear_current", "clear_pending_rows"),
-    ("flush_admission_transaction", "sqlite3_exec"),
+    ("apply_thermal_event", "run_transaction"),
     ("process_shot_store_event", "set_shot_store_health"),
     ("storage_shot_loss", "process_shot_loss_latch"),
     ("storage_shot_query", "process_shot_request"),
@@ -513,12 +503,13 @@ SHOT_STORE_SQL_PREPARE_PATH = (
 # compiler too. Count them separately from admission, which has returned.
 SQL_EXECUTE = ("sqlite3_exec",) + SHOT_STORE_SQL_PREPARE_PATH[1:]
 CLEAR_ADMISSION = (
-    ("admission_clear_current", "flush_admission_transaction") + SQL_EXECUTE,
+    ("admission_clear_current", "run_transaction") + SQL_EXECUTE,
     ("admission_clear_current", "clear_pending_rows", "execute_cached_for_shot", "sqlite3_step"),
 )
 SHOT_EVENT_SQL_PATHS = tuple(
     ("coffee_shot_store_apply_event", "run_admission") + path for path in (
         ("coffee_admission_step",),
+        ("run_transaction",) + SQL_EXECUTE,
         ("insert_sample", "sqlite3_step"),
         ("stage_heat_correction", "sqlite3_step"),
         ("insert_scale_event", "sqlite3_step"),
@@ -531,15 +522,14 @@ SHOT_EVENT_SQL_PATHS = tuple(
             SHOT_STORE_SQL_PREPARE_PATH,
         ("admission_finalize", "execute_cached_for_shot", "sqlite3_step"),
         ("admission_finalize", "execute_cached_for_shot_cadence", "sqlite3_step"),
-        ("admission_finalize", "begin_transaction", "exec_sql") + SQL_EXECUTE,
-        ("admission_finalize", "commit_transaction", "rollback_transaction") + SQL_EXECUTE,
+        ("admission_finalize", "run_transaction") + SQL_EXECUTE,
         *(("admission_finalize",) + path for path in CLEAR_ADMISSION),
         ("read_late_pressure_owner", "read_shot_sequence", "sqlite3_step"),
-        ("read_late_pressure_owner", "begin_transaction", "exec_sql") + SQL_EXECUTE,
+        ("read_late_pressure_owner", "run_transaction") + SQL_EXECUTE,
         ("apply_late_pressure_event", "insert_pressure_event", "sqlite3_step"),
         ("apply_late_pressure_event", "update_durable_pressure_event_sequence", "sqlite3_step"),
-        ("apply_late_pressure_event", "commit_transaction", "rollback_transaction") + SQL_EXECUTE,
-        ("apply_thermal_event", "commit_transaction", "rollback_transaction") + SQL_EXECUTE,
+        ("apply_late_pressure_event", "run_transaction") + SQL_EXECUTE,
+        ("apply_thermal_event", "run_transaction") + SQL_EXECUTE,
     )
 )
 

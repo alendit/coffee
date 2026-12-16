@@ -10,8 +10,19 @@ extern "C" fn coffee_db_resource(s: &mut Session, op: u8) -> Handle {
     s.resource(op)
 }
 #[unsafe(no_mangle)]
-extern "C" fn coffee_db_event(s: &mut Session, op: u8, code: i32, rollback: i32) -> bool {
-    s.event(op, code, rollback)
+extern "C" fn coffee_db_event(s: &mut Session, op: u8, code: i32) -> bool {
+    s.event(op, code)
+}
+#[unsafe(no_mangle)]
+extern "C" fn coffee_db_transaction(
+    s: &mut Session,
+    request: u8,
+    previous: u8,
+    code: &mut i32,
+    receipt: i32,
+    autocommit: bool,
+) -> u8 {
+    s.transaction(request, previous, code, receipt, autocommit)
 }
 #[unsafe(no_mangle)]
 extern "C" fn coffee_db_register(s: &mut Session, statement: Handle) -> u32 {

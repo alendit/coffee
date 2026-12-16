@@ -188,7 +188,7 @@ int delete_orphan_thermal_rows(coffee_shot_store_t *store,
                                  "read provisional thermal context");
     if (rc != SQLITE_OK || !has_rows) return rc;
     const Statement &statement = admission(store)->thermal_orphan_delete;
-    rc = begin_transaction(store);
+    rc = run_transaction(store, COFFEE_DB_BEGIN);
     if (rc != SQLITE_OK) return rc;
     rc = reset_cached_statement(store, statement,
                                 "reset provisional thermal deletion");
@@ -201,9 +201,8 @@ int delete_orphan_thermal_rows(coffee_shot_store_t *store,
                                      "delete provisional thermal context");
     }
     if (rc != SQLITE_OK)
-        return rollback_transaction(store, rc,
-                                    "delete provisional thermal context");
-    return commit_transaction(store);
+        return run_transaction(store, COFFEE_DB_ABORT, rc);
+    return run_transaction(store, COFFEE_DB_COMMIT);
 }
 
 int insert_scale_event(coffee_shot_store_t *store,

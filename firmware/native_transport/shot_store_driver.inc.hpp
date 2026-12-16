@@ -3,7 +3,8 @@
 extern "C" {
 bool coffee_db_attach(uintptr_t *, uint8_t, void *);
 void *coffee_db_resource(uintptr_t *, uint8_t);
-bool coffee_db_event(uintptr_t *, uint8_t, int = 0, int = 0);
+bool coffee_db_event(uintptr_t *, uint8_t, int = 0);
+uint8_t coffee_db_transaction(uintptr_t *, uint8_t, uint8_t, int *, int, bool);
 uint32_t coffee_db_register(uintptr_t *, sqlite3_stmt *);
 sqlite3_stmt *coffee_db_borrow(const uintptr_t *, uint32_t);
 sqlite3_stmt *coffee_db_retire(uintptr_t *, uint32_t);

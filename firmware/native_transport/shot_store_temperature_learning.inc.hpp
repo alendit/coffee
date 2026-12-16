@@ -182,18 +182,16 @@ extern "C" int coffee_shot_store_temperature_learning_reset(
     if (store == nullptr || !store->ready || state == nullptr ||
         !valid_temperature_learning_profile_key(profile_key, true))
         return SQLITE_RANGE;
-    int rc = begin_transaction(store);
+    int rc = run_transaction(store, COFFEE_DB_BEGIN);
     if (rc != SQLITE_OK) return rc;
     coffee_temperature_learning_state_t current = {};
     rc = load_temperature_learning_row(store, &current);
-    if (rc != SQLITE_OK) return rollback_transaction(
-        store, rc, "read temperature learning state for reset");
+    if (rc != SQLITE_OK) return run_transaction(store, COFFEE_DB_ABORT, rc);
     coffee_temperature_learning_state_t next = {};
     next.available = 1;
     next.schema_version = 1;
     next.revision = current.revision == 0 ? 1 : current.revision + 1U;
-    if (next.revision == 0) return rollback_transaction(
-        store, SQLITE_FULL, "temperature learning revision exhausted");
+    if (next.revision == 0) return run_transaction(store, COFFEE_DB_ABORT, SQLITE_FULL);
     next.multiplier_ppm = 1000000U;
     next.thermal_model_available = 0;
     next.heater_gain_micro_c_s = COFFEE_THERMAL_MODEL_SEED_GAIN_MICRO_C_S;
@@ -211,9 +209,8 @@ extern "C" int coffee_shot_store_temperature_learning_reset(
             current.last_trained_shot_id);
     coffee_text_copy(next.profile_key, sizeof(next.profile_key), profile_key);
     rc = write_temperature_learning_row(store, &next);
-    if (rc != SQLITE_OK) return rollback_transaction(
-        store, rc, "write reset temperature learning state");
-    rc = commit_transaction(store);
+    if (rc != SQLITE_OK) return run_transaction(store, COFFEE_DB_ABORT, rc);
+    rc = run_transaction(store, COFFEE_DB_COMMIT);
     if (rc == SQLITE_OK) *state = next;
     return rc;
 }
@@ -232,22 +229,20 @@ extern "C" int coffee_shot_store_temperature_model_fit_apply(
     if (promotes_gain && (fit->heater_gain_micro_c_s == 0U ||
         fit->heater_delay_ms > 30000U || fit->sample_count <= 2U))
         return SQLITE_RANGE;
-    int rc = begin_transaction(store);
+    int rc = run_transaction(store, COFFEE_DB_BEGIN);
     if (rc != SQLITE_OK) return rc;
     coffee_temperature_learning_state_t next = {};
     rc = load_temperature_learning_row(store, &next);
-    if (rc != SQLITE_OK) return rollback_transaction(
-        store, rc, "read thermal model state for fit");
+    if (rc != SQLITE_OK) return run_transaction(store, COFFEE_DB_ABORT, rc);
     if (next.thermal_fit_shot_id[0] != '\0' &&
         strcmp(next.thermal_fit_shot_id, fit->shot_id) == 0) {
-        rc = commit_transaction(store);
+        rc = run_transaction(store, COFFEE_DB_COMMIT);
         if (rc == SQLITE_OK) *state = next;
         return rc;
     }
     next.schema_version = 1;
     next.revision = next.revision == 0 ? 1U : next.revision + 1U;
-    if (next.revision == 0) return rollback_transaction(
-        store, SQLITE_FULL, "thermal model revision exhausted");
+    if (next.revision == 0) return run_transaction(store, COFFEE_DB_ABORT, SQLITE_FULL);
     next.thermal_fit_reason = fit->reason;
     next.thermal_fit_support_count = fit->support_count;
     next.thermal_fit_sample_count = fit->sample_count;
@@ -272,9 +267,8 @@ extern "C" int coffee_shot_store_temperature_model_fit_apply(
     }
     rc = write_temperature_learning_row(store, &next);
     if (rc != SQLITE_OK)
-        return rollback_transaction(store, rc,
-                                    "write thermal response fit state");
-    rc = commit_transaction(store);
+        return run_transaction(store, COFFEE_DB_ABORT, rc);
+    rc = run_transaction(store, COFFEE_DB_COMMIT);
     if (rc == SQLITE_OK) *state = next;
     return rc;
 }

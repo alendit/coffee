@@ -22,8 +22,7 @@ static int run_admission(coffee_shot_store_t *store,
         case COFFEE_SQL_DONE:
             return reply.code;
         case COFFEE_SQL_ROLLBACK:
-            if (coffee_db_event(store->session, COFFEE_DB_PENDING))
-                (void)rollback_transaction(store, reply.code, "stage shot reading");
+            (void)run_transaction(store, COFFEE_DB_ABORT_BATCH, reply.code);
             // Fall through.
         case COFFEE_SQL_CLEAR:
             reply.code = admission_clear_current(store, state);
@@ -32,13 +31,13 @@ static int run_admission(coffee_shot_store_t *store,
         case COFFEE_SQL_PURGE_IDLE:
             reply.code = clear_pending_rows(store, event->start.id);
             if (reply.code == SQLITE_OK && op == COFFEE_SQL_PURGE_IDLE)
-                reply.code = flush_admission_transaction(store);
+                reply.code = run_transaction(store, COFFEE_DB_FLUSH);
             break;
         case COFFEE_SQL_DELETE_ORPHANS:
             reply.code = delete_orphan_thermal_rows(store, event->start.id);
             break;
         case COFFEE_SQL_BEGIN:
-            reply.code = begin_pending_transaction(store, state);
+            reply.code = run_transaction(store, COFFEE_DB_BATCH);
             break;
         case COFFEE_SQL_SAMPLE:
             reply.code = insert_sample(store, event);
@@ -66,7 +65,7 @@ static int run_admission(coffee_shot_store_t *store,
             reply.code = read_late_pressure_owner(store, event, reply);
             break;
         case COFFEE_SQL_LATE_ABORT:
-            reply.code = rollback_transaction(store, SQLITE_CONSTRAINT, "late pressure event");
+            reply.code = run_transaction(store, COFFEE_DB_ABORT, SQLITE_CONSTRAINT);
             break;
         case COFFEE_SQL_LATE_WRITE:
             reply.code = apply_late_pressure_event(store, event, reply);
@@ -133,7 +132,7 @@ extern "C" int coffee_shot_store_flow_debug_write(
     (void)contiguous;
     (void)shot_start_us;
 
-    rc = begin_transaction(store);
+    rc = run_transaction(store, COFFEE_DB_BEGIN);
     if (rc != SQLITE_OK) return rc;
     Statement statement;
     rc = prepare(store,
@@ -141,7 +140,7 @@ extern "C" int coffee_shot_store_flow_debug_write(
         "event_at_us,kind,format_version,payload) VALUES(?,?,?,?,?,?)",
         &statement, "prepare flow debug batch insert");
     if (rc != SQLITE_OK)
-        return rollback_transaction(store, rc, "prepare flow debug batch");
+        return run_transaction(store, COFFEE_DB_ABORT, rc);
 
     coffee_pump_flow_debug_snapshot_wire_t start =
         flow_debug_snapshot_wire(&slot->start_snapshot, 0U, 0U);
@@ -190,8 +189,8 @@ extern "C" int coffee_shot_store_flow_debug_write(
     const int finalize_rc = statement.finalize();
     if (rc == SQLITE_OK && finalize_rc != SQLITE_OK) rc = finalize_rc;
     if (rc != SQLITE_OK)
-        return rollback_transaction(store, rc, "write flow debug batch");
-    return commit_transaction(store);
+        return run_transaction(store, COFFEE_DB_ABORT, rc);
+    return run_transaction(store, COFFEE_DB_COMMIT);
 }
 
 extern "C" int coffee_shot_store_flow_debug_page(

@@ -123,32 +123,32 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
         self.assertTrue(apply_event)
         self.assertTrue(all(name == "shot_store_event_api.inc.hpp"
                             for name, _line in apply_event))
-        commit_calls = _source_call_locations_for_edge(
-            source_units, "run_admission", "commit_transaction")
-        self.assertTrue(commit_calls)
-        self.assertTrue(all(name == "shot_store_admission_events.inc.hpp"
-                            for name, _line in commit_calls))
+        transaction_calls = _source_call_locations_for_edge(
+            source_units, "run_admission", "run_transaction")
+        self.assertTrue(transaction_calls)
+        self.assertEqual({name for name, _line in transaction_calls},
+                         {"shot_store_admission_events.inc.hpp", "shot_store_event_api.inc.hpp"})
 
-    def test_apply_event_commit_edge_uses_source_debug_lines(self):
+    def test_apply_event_transaction_edge_uses_source_debug_lines(self):
         admission_unit = "shot_store_admission_events.inc.hpp"
         source_units = dict(read_native_units(SHOT_STORE))
         source = source_units[admission_unit]
         lines = _source_function_call_lines(source,
             "int admission_finalize(",
-            "commit_transaction")
+            "run_transaction")
         self.assertTrue(lines)
         debug_lines = "\n".join(
             "%s %d 0x%x 0 stmt" %
             (admission_unit, line, 0x2000 + index * 4)
             for index, line in enumerate(lines))
         symbol = (0x2000, 0x100, "coffee_shot_store_apply_event")
-        edge = ("call8", "(anonymous namespace)::commit_transaction(coffee_shot_store_t*)")
+        edge = ("call8", "(anonymous namespace)::run_transaction(coffee_shot_store_t*, unsigned char, int)")
         with mock.patch("tools.check_storage_startup_stack._direct_edges",
                         return_value=(edge,)):
             edges = _source_line_direct_edges(None, None, symbol,
                 debug_lines, admission_unit, lines)
         _require_direct_call_edge("coffee_shot_store_apply_event",
-                                  "commit_transaction", edges)
+                                  "run_transaction", edges)
         with mock.patch("tools.check_storage_startup_stack._direct_edges",
                         return_value=()):
             missing = _source_line_direct_edges(None, None, symbol,
@@ -156,7 +156,7 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,
                 "compiled direct call edge missing: coffee_shot_store_apply_event -> "):
             _require_direct_call_edge("coffee_shot_store_apply_event",
-                                      "commit_transaction", missing)
+                                      "run_transaction", missing)
         wrong_file = "\n".join(
             "shot_store.cpp %d 0x%x 0 stmt" % (line, 0x2000 + index * 4)
             for index, line in enumerate(lines))
@@ -168,7 +168,7 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,
                 "compiled direct call edge missing: coffee_shot_store_apply_event -> "):
             _require_direct_call_edge("coffee_shot_store_apply_event",
-                                      "commit_transaction", wrong_mapping)
+                                      "run_transaction", wrong_mapping)
 
     def test_true_missing_switch_call_still_fails(self):
         units = read_data_plane_units("storage", "ota")

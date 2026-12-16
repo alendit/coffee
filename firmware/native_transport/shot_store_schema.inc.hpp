@@ -356,13 +356,13 @@ int migrate_new_database(coffee_shot_store_t *store) {
         " VALUES(1,'unspecified',1);"
         "PRAGMA application_id=1129270854;"
         "PRAGMA user_version=6;";
-    int rc = begin_transaction(store);
+    int rc = run_transaction(store, COFFEE_DB_BEGIN);
     if (rc != SQLITE_OK) return rc;
     rc = exec_sql(store, schema, "create database schema");
-    if (rc != SQLITE_OK) return rollback_transaction(store, rc, "migration");
+    if (rc != SQLITE_OK) return run_transaction(store, COFFEE_DB_ABORT, rc);
     rc = create_scale_events_table(store);
-    if (rc != SQLITE_OK) return rollback_transaction(store, rc, "migration");
-    rc = commit_transaction(store);
+    if (rc != SQLITE_OK) return run_transaction(store, COFFEE_DB_ABORT, rc);
+    rc = run_transaction(store, COFFEE_DB_COMMIT);
     return rc;
 }
 

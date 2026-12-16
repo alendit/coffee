@@ -233,7 +233,7 @@ extern "C" int coffee_shot_store_open(coffee_shot_store_t *store,
 
 extern "C" void coffee_shot_store_close(coffee_shot_store_t *store) {
     if (!current(store)) return;
-    if (db(store) != nullptr) (void)flush_admission_transaction(store);
+    if (db(store) != nullptr) (void)run_transaction(store, COFFEE_DB_FLUSH);
     drain_store(store, COFFEE_DB_CLOSE);
 }
 

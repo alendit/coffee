@@ -70,50 +70,51 @@ int fail_sql(coffee_shot_store_t *store, const char *operation, int rc) {
     return rc;
 }
 
-int rollback_transaction(coffee_shot_store_t *, int, const char *);
-
-int flush_admission_transaction(coffee_shot_store_t *store) {
-    if (!current(store) || !coffee_db_event(store->session, COFFEE_DB_FLUSH)) return SQLITE_OK;
-    char *detail = nullptr;
-    int rc = sqlite3_exec(db(store), "COMMIT", nullptr, nullptr, &detail);
-    if (!coffee_db_event(store->session, COFFEE_DB_COMMITTED, rc)) {
-        sqlite3_free(detail);
-        return SQLITE_OK;
+// Only SQLite operations run here. The session picks the command, decides
+// when to roll back and revokes an unusable connection. sqlite3_errmsg is
+// copied immediately, without requesting an allocated sqlite3_exec message.
+__attribute__((noinline))
+int run_transaction(coffee_shot_store_t *store, uint8_t request, int code = SQLITE_OK) {
+    if (!current(store)) {
+        if (request == COFFEE_DB_FLUSH || code != SQLITE_OK) return code;
+        return SQLITE_MISUSE;
     }
-    char message[COFFEE_SHOT_ERROR_BYTES] = {};
-    {
-        coffee_text_t output_text = coffee_text_begin(message, sizeof(message));
-        coffee_text_append(&output_text, "commit TEMP readings: ");
-        coffee_text_append(&output_text, detail == nullptr ? sqlite3_errmsg(db(store)) : detail);
-        coffee_text_append(&output_text, " (");
-        coffee_text_signed(&output_text, rc);
-        coffee_text_append(&output_text, ")");
+    auto *connection = db(store);
+    const bool autocommit = request == COFFEE_DB_ABORT_FINAL && connection &&
+                            sqlite3_get_autocommit(connection);
+    uint8_t op = COFFEE_DB_REQUEST;
+    int receipt = SQLITE_OK;
+    for (;;) {
+        op = coffee_db_transaction(store->session, request, op, &code, receipt, autocommit);
+        const char *sql = nullptr;
+        const char *operation = nullptr;
+        if (op == COFFEE_DB_OPEN_BATCH) {
+            sql = "BEGIN";
+            operation = "begin TEMP shot readings";
+        } else if (op == COFFEE_DB_OPEN_WRITE) {
+            sql = "BEGIN IMMEDIATE";
+            operation = "begin transaction";
+        } else if (op == COFFEE_DB_COMMIT_BATCH || op == COFFEE_DB_COMMIT_WRITE) {
+            sql = "COMMIT";
+            operation = op == COFFEE_DB_COMMIT_BATCH ? "commit TEMP readings" : "commit";
+        } else if (op == COFFEE_DB_UNDO) {
+            sql = "ROLLBACK";
+        } else if (op == COFFEE_DB_DONE) {
+            return code;
+        } else {
+            if (!store->error[0]) copy_error(store, "transaction failed; SQLite connection closed");
+            invalidate_store(store);
+            return op == COFFEE_DB_INVALIDATE ? code : SQLITE_MISUSE;
+        }
+        receipt = sqlite3_exec(connection, sql, nullptr, nullptr, nullptr);
+        if (receipt != SQLITE_OK && operation)
+            copy_db_error(store, operation, connection, receipt);
     }
-    sqlite3_free(detail);
-    copy_error(store, message);
-    return rollback_transaction(store, rc, "commit TEMP readings");
 }
 
-int exec_sql(coffee_shot_store_t *store, const char *sql,
-             const char *operation) {
-    char *detail = nullptr;
-    int rc = sqlite3_exec(db(store), sql, nullptr, nullptr, &detail);
-    if (rc != SQLITE_OK) {
-        char message[COFFEE_SHOT_ERROR_BYTES] = {};
-        {
-            coffee_text_t output_text = coffee_text_begin(message, sizeof(message));
-            coffee_text_append(&output_text, operation);
-            coffee_text_append(&output_text, ": ");
-            coffee_text_append(&output_text, detail == nullptr ? sqlite3_errmsg(db(store)) : detail);
-            coffee_text_append(&output_text, " (");
-            coffee_text_signed(&output_text, rc);
-            coffee_text_append(&output_text, ")");
-        }
-        sqlite3_free(detail);
-        copy_error(store, message);
-        if (coffee_db_event(store->session, COFFEE_DB_FAILED, rc)) invalidate_store(store);
-    }
-    return rc;
+int exec_sql(coffee_shot_store_t *store, const char *sql, const char *operation) {
+    int rc = sqlite3_exec(db(store), sql, nullptr, nullptr, nullptr);
+    return rc == SQLITE_OK ? rc : fail_sql(store, operation, rc);
 }
 
 int prepare(coffee_shot_store_t *store, const char *sql,
@@ -183,53 +184,3 @@ int step_cached_insert(const Statement &statement, unsigned kind) {
 #else
 #define step_cached_insert(statement, kind) statement.step()
 #endif
-
-int begin_transaction(coffee_shot_store_t *store) {
-    if (!current(store)) return SQLITE_MISUSE;
-    if (coffee_db_event(store->session, COFFEE_DB_PENDING)) {
-        const int flush_rc = flush_admission_transaction(store);
-        if (flush_rc != SQLITE_OK) return flush_rc;
-    }
-    return exec_sql(store, "BEGIN IMMEDIATE", "begin transaction");
-}
-
-int rollback_transaction(coffee_shot_store_t *store, int original_rc,
-                          const char *operation) {
-    if (!current(store)) return original_rc;
-    char original_error[COFFEE_SHOT_ERROR_BYTES] = {};
-    coffee_text_copy(original_error, sizeof(original_error), store->error);
-    sqlite3 *connection = db(store);
-    int rollback_rc = connection == nullptr ? SQLITE_MISUSE :
-        sqlite3_exec(connection, "ROLLBACK", nullptr, nullptr, nullptr);
-    if (coffee_db_event(store->session, COFFEE_DB_ROLLBACK_RESULT, original_rc, rollback_rc)) {
-        copy_error(store, original_error[0] == '\0' ?
-                   "transaction failed; SQLite connection closed" :
-                   original_error);
-        invalidate_store(store);
-    } else {
-        copy_error(store, original_error);
-    }
-    (void)operation;
-    return original_rc;
-}
-
-int commit_transaction(coffee_shot_store_t *store) {
-    char *detail = nullptr;
-    int rc = sqlite3_exec(db(store), "COMMIT", nullptr, nullptr, &detail);
-    if (!coffee_db_event(store->session, COFFEE_DB_COMMITTED, rc)) {
-        sqlite3_free(detail);
-        return SQLITE_OK;
-    }
-    char message[COFFEE_SHOT_ERROR_BYTES] = {};
-    {
-        coffee_text_t output_text = coffee_text_begin(message, sizeof(message));
-        coffee_text_append(&output_text, "commit: ");
-        coffee_text_append(&output_text, detail == nullptr ? sqlite3_errmsg(db(store)) : detail);
-        coffee_text_append(&output_text, " (");
-        coffee_text_signed(&output_text, rc);
-        coffee_text_append(&output_text, ")");
-    }
-    sqlite3_free(detail);
-    copy_error(store, message);
-    return rollback_transaction(store, rc, "commit");
-}

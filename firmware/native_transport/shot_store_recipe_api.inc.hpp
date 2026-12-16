@@ -7,21 +7,21 @@ extern "C" int coffee_shot_store_recipe_create(
         input->expected_revision != 0 || result == nullptr) return SQLITE_MISUSE;
     input = &normalized;
     store->error[0] = '\0';
-    int rc = begin_transaction(store);
+    int rc = run_transaction(store, COFFEE_DB_BEGIN);
     if (rc != SQLITE_OK) return rc;
     Statement statement;
     rc = prepare(store,
         "INSERT INTO recipes(id,current_revision,archived,is_unspecified)"
         " VALUES(?,1,0,0)", &statement, "prepare recipe creation");
-    if (rc != SQLITE_OK) return rollback_transaction(store, rc, "create recipe");
+    if (rc != SQLITE_OK) return run_transaction(store, COFFEE_DB_ABORT, rc);
     bind_text(statement, 1, input->id);
     rc = statement.step();
     if (rc == SQLITE_DONE) rc = SQLITE_OK;
     rc = finish_statement(store, statement, rc, "create recipe");
-    if (rc != SQLITE_OK) return rollback_transaction(store, rc, "create recipe");
+    if (rc != SQLITE_OK) return run_transaction(store, COFFEE_DB_ABORT, rc);
     rc = insert_revision(store, input, 1);
-    if (rc != SQLITE_OK) return rollback_transaction(store, rc, "create recipe");
-    rc = commit_transaction(store);
+    if (rc != SQLITE_OK) return run_transaction(store, COFFEE_DB_ABORT, rc);
+    rc = run_transaction(store, COFFEE_DB_COMMIT);
     if (rc != SQLITE_OK) return rc;
     return recipe_update_result(store, input->id, 1, result);
 }
@@ -35,28 +35,28 @@ extern "C" int coffee_shot_store_recipe_revise(
         input->expected_revision == 0 || result == nullptr) return SQLITE_MISUSE;
     input = &normalized;
     store->error[0] = '\0';
-    int rc = begin_transaction(store);
+    int rc = run_transaction(store, COFFEE_DB_BEGIN);
     if (rc != SQLITE_OK) return rc;
     uint32_t current = 0;
     bool archived = false;
     rc = read_current_revision(store, input->id, &current, &archived);
     if (rc != SQLITE_OK) {
         if (rc == SQLITE_NOTFOUND) copy_error(store, "recipe does not exist");
-        return rollback_transaction(store, rc, "revise recipe");
+        return run_transaction(store, COFFEE_DB_ABORT, rc);
     }
     if (archived || current != input->expected_revision) {
         copy_error(store, archived ? "archived recipes cannot be revised" :
                    "recipe revision conflict");
-        return rollback_transaction(store, SQLITE_CONSTRAINT, "revise recipe");
+        return run_transaction(store, COFFEE_DB_ABORT, SQLITE_CONSTRAINT);
     }
     const uint32_t next = current + 1;
     rc = insert_revision(store, input, next);
-    if (rc != SQLITE_OK) return rollback_transaction(store, rc, "revise recipe");
+    if (rc != SQLITE_OK) return run_transaction(store, COFFEE_DB_ABORT, rc);
     Statement statement;
     rc = prepare(store,
         "UPDATE recipes SET current_revision=? WHERE id=? AND current_revision=? AND archived=0",
         &statement, "prepare recipe revision update");
-    if (rc != SQLITE_OK) return rollback_transaction(store, rc, "revise recipe");
+    if (rc != SQLITE_OK) return run_transaction(store, COFFEE_DB_ABORT, rc);
     statement.bind_int64(1, next);
     bind_text(statement, 2, input->id);
     statement.bind_int64(3, current);
@@ -65,8 +65,8 @@ extern "C" int coffee_shot_store_recipe_revise(
         rc = sqlite3_changes(db(store)) == 1 ? SQLITE_OK : SQLITE_CONSTRAINT;
     }
     rc = finish_statement(store, statement, rc, "update recipe revision");
-    if (rc != SQLITE_OK) return rollback_transaction(store, rc, "revise recipe");
-    rc = commit_transaction(store);
+    if (rc != SQLITE_OK) return run_transaction(store, COFFEE_DB_ABORT, rc);
+    rc = run_transaction(store, COFFEE_DB_COMMIT);
     if (rc != SQLITE_OK) return rc;
     return recipe_update_result(store, input->id, next, result);
 }
@@ -77,42 +77,42 @@ extern "C" int coffee_shot_store_recipe_archive(
         expected_revision == 0 || strcmp(id, kUnspecifiedId) == 0)
         return SQLITE_MISUSE;
     store->error[0] = '\0';
-    int rc = begin_transaction(store);
+    int rc = run_transaction(store, COFFEE_DB_BEGIN);
     if (rc != SQLITE_OK) return rc;
     uint32_t current = 0;
     bool archived = false;
     rc = read_current_revision(store, id, &current, &archived);
     if (rc != SQLITE_OK) {
         if (rc == SQLITE_NOTFOUND) copy_error(store, "recipe does not exist");
-        return rollback_transaction(store, rc, "archive recipe");
+        return run_transaction(store, COFFEE_DB_ABORT, rc);
     }
     if (current != expected_revision) {
         copy_error(store, "recipe revision conflict");
-        return rollback_transaction(store, SQLITE_CONSTRAINT, "archive recipe");
+        return run_transaction(store, COFFEE_DB_ABORT, SQLITE_CONSTRAINT);
     }
-    if (archived) return commit_transaction(store);
+    if (archived) return run_transaction(store, COFFEE_DB_COMMIT);
     Statement statement;
     rc = prepare(store,
         "UPDATE recipes SET archived=1 WHERE id=? AND current_revision=?",
         &statement, "prepare recipe archive");
-    if (rc != SQLITE_OK) return rollback_transaction(store, rc, "archive recipe");
+    if (rc != SQLITE_OK) return run_transaction(store, COFFEE_DB_ABORT, rc);
     bind_text(statement, 1, id);
     statement.bind_int64(2, current);
     rc = statement.step();
     if (rc == SQLITE_DONE) rc = SQLITE_OK;
     rc = finish_statement(store, statement, rc, "archive recipe");
-    if (rc != SQLITE_OK) return rollback_transaction(store, rc, "archive recipe");
+    if (rc != SQLITE_OK) return run_transaction(store, COFFEE_DB_ABORT, rc);
     rc = prepare(store,
         "UPDATE selected_recipe SET recipe_id='unspecified',revision=1 "
         "WHERE singleton=1 AND recipe_id=?",
         &statement, "prepare archived recipe selection reset");
-    if (rc != SQLITE_OK) return rollback_transaction(store, rc, "archive recipe");
+    if (rc != SQLITE_OK) return run_transaction(store, COFFEE_DB_ABORT, rc);
     bind_text(statement, 1, id);
     rc = statement.step();
     if (rc == SQLITE_DONE) rc = SQLITE_OK;
     rc = finish_statement(store, statement, rc, "reset archived selection");
-    if (rc != SQLITE_OK) return rollback_transaction(store, rc, "archive recipe");
-    return commit_transaction(store);
+    if (rc != SQLITE_OK) return run_transaction(store, COFFEE_DB_ABORT, rc);
+    return run_transaction(store, COFFEE_DB_COMMIT);
 }
 
 extern "C" int coffee_shot_store_recipe_select(
@@ -142,21 +142,21 @@ extern "C" int coffee_shot_store_recipe_select_program(
         rc = coffee_shot_store_recipe_program(store, &selected, program);
         if (rc != SQLITE_OK) return rc;
     }
-    rc = begin_transaction(store);
+    rc = run_transaction(store, COFFEE_DB_BEGIN);
     if (rc != SQLITE_OK) return rc;
     Statement statement;
     rc = prepare(store,
         "UPDATE selected_recipe SET recipe_id=?,revision=? WHERE singleton=1",
         &statement, "prepare recipe selection");
-    if (rc != SQLITE_OK) return rollback_transaction(store, rc, "select recipe");
+    if (rc != SQLITE_OK) return run_transaction(store, COFFEE_DB_ABORT, rc);
     bind_text(statement, 1, id);
     statement.bind_int64(2, revision);
     rc = statement.step();
     if (rc == SQLITE_DONE && sqlite3_changes(db(store)) != 1) rc = SQLITE_NOTFOUND;
     else if (rc == SQLITE_DONE) rc = SQLITE_OK;
     rc = finish_statement(store, statement, rc, "select recipe");
-    if (rc != SQLITE_OK) return rollback_transaction(store, rc, "select recipe");
-    rc = commit_transaction(store);
+    if (rc != SQLITE_OK) return run_transaction(store, COFFEE_DB_ABORT, rc);
+    rc = run_transaction(store, COFFEE_DB_COMMIT);
     if (rc == SQLITE_OK) *result = selected;
     return rc;
 }
