@@ -36,11 +36,24 @@ class BleStartupQueueTests(unittest.TestCase):
         memory_type = re.search(
             r"typedef struct \{[^}]*\}\s*nimble_init_memory_t;", source_text).group()
         production = extract_function(source_text, "static int start_nimble(")
+        guard = extract_function(source_text, "bool IRAM_ATTR coffee_radio_starting_here(")
         harness = r'''
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
 #include <assert.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+#define IRAM_ATTR
+typedef void *TaskHandle_t;
+static int owner, other;
+static TaskHandle_t radio_starting, active = &owner;
+static bool isr;
+static TaskHandle_t xTaskGetCurrentTaskHandle(void) { return active; }
+static bool xPortInIsrContext(void) { return isr; }
+''' + guard + r'''
+#include "wifi_coex_log.h"
 #define MALLOC_CAP_INTERNAL 1
 #define MALLOC_CAP_DMA 2
 #define MALLOC_CAP_8BIT 4
@@ -60,6 +73,15 @@ static uint32_t heap_caps_get_largest_free_block(uint32_t caps) {
 }
 static int nimble_port_init(void) {
     assert(nimble_init_memory.attempted && !nimble_init_memory.complete);
+    coffee_wifi_log(1, "wifi", "fault %d", 3);
+    assert(logged == 0);
+    active = &other;
+    coffee_wifi_log(1, "wifi", "fault %d", 3);
+    active = &owner;
+    isr = true;
+    coffee_wifi_log(1, "wifi", "fault %d", 3);
+    isr = false;
+    assert(logged == 2);
     calls++; available -= 12345; largest = 8192; return 123;
 }
 ''' + production + r'''
@@ -73,6 +95,8 @@ int main(void) {
     assert(start_nimble() == ESP_ERR_NO_MEM && calls == 0);
     available = 40 * 1024; largest = 16 * 1024;
     assert(start_nimble() == 123 && calls == 1);
+    coffee_wifi_log(1, "wifi", "fault %d", 3);
+    assert(logged == 3);
     assert(nimble_init_memory.attempted && nimble_init_memory.complete);
     assert(nimble_init_memory.before_free == 40 * 1024);
     assert(nimble_init_memory.before_largest == 16 * 1024);
@@ -86,7 +110,21 @@ int main(void) {
             source = Path(directory) / "controller_start.c"
             executable = Path(directory) / "controller_start"
             source.write_text(harness)
+            (source.parent / "esp_attr.h").write_text("")
+            (source.parent / "esp_log.h").write_text(r'''
+typedef int esp_log_level_t;
+static int logged;
+static void esp_log_writev(int level, const char *tag, const char *fmt, va_list ap) {
+    char buffer[32];
+    assert(level == 1 && strcmp(tag, "wifi") == 0);
+    assert(vsnprintf(buffer, sizeof(buffer), fmt, ap) == 7);
+    assert(strcmp(buffer, "fault 3") == 0);
+    ++logged;
+}
+''')
             subprocess.run([compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+                            "-I", str(source.parent),
+                            "-I", str(BLE_SOURCE.parent),
                             str(source), "-o", str(executable)], check=True)
             subprocess.run([str(executable)], check=True)
 

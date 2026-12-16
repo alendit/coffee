@@ -516,6 +516,17 @@ endfunction()
 coffee_phy_log(phy_init)
 coffee_phy_log(lib_printf)
 
+idf_component_get_property(coffee_wifi_lib esp_wifi COMPONENT_LIB)
+idf_component_get_property(coffee_wifi_dir esp_wifi COMPONENT_DIR)
+set(coffee_wifi_adapter "${coffee_wifi_dir}/esp32s3/esp_adapter.c")
+file(READ "${coffee_wifi_adapter}" coffee_wifi_text)
+string(REGEX MATCHALL "esp_log_writev?" coffee_wifi_logs "${coffee_wifi_text}")
+if(NOT coffee_wifi_logs STREQUAL "esp_log_write;esp_log_writev")
+    message(FATAL_ERROR "Unexpected Wi-Fi driver logging callbacks")
+endif()
+set_property(SOURCE "${coffee_wifi_adapter}" TARGET_DIRECTORY ${coffee_wifi_lib}
+    APPEND PROPERTY COMPILE_OPTIONS "-include" "${CMAKE_CURRENT_LIST_DIR}/wifi_coex_log.h")
+
 # coffee_usb.c includes MicroPython's shared TinyUSB CDC interface. The usermod
 # sources are also compiled through M5Unified, so propagate the component's
 # public TinyUSB headers to both consumers.

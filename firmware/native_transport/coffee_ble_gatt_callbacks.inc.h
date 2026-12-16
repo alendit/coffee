@@ -264,6 +264,16 @@ static void start_cccd_readback(uint16_t connection, uint16_t descriptor) {
 }
 #endif
 
+// Wi-Fi can synchronously log a failed coexistence request on this task
+// even though it runs the successful request on its own worker. Do not
+// install a process-wide log hook or silence a concurrent Wi-Fi task.
+static TaskHandle_t radio_starting;
+
+bool IRAM_ATTR coffee_radio_starting_here(void) {
+    TaskHandle_t task = __atomic_load_n(&radio_starting, __ATOMIC_ACQUIRE);
+    return task && !xPortInIsrContext() && task == xTaskGetCurrentTaskHandle();
+}
+
 static int start_nimble(void) {
     // The S3 controller's ROM asserts after an internal DMA allocation fails,
     // before nimble_port_init can return an error. The measured startup uses
@@ -286,7 +296,9 @@ static int start_nimble(void) {
     portENTER_CRITICAL(&owner_mux);
     nimble_init_memory = measured;
     portEXIT_CRITICAL(&owner_mux);
+    __atomic_store_n(&radio_starting, xTaskGetCurrentTaskHandle(), __ATOMIC_RELEASE);
     measured.result = (int)nimble_port_init();
+    __atomic_store_n(&radio_starting, NULL, __ATOMIC_RELEASE);
     measured.after_free = heap_caps_get_free_size(caps);
     measured.after_largest = heap_caps_get_largest_free_block(caps);
     measured.complete = true;
