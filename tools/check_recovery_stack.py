@@ -191,7 +191,6 @@ class Recovery(native.Platform):
         ota = table("s_ops", "persist_record", "verify_file", "copy_file_to_main",
                     "verify_main", "select_main", "mark_running_valid")
         bind("coffee_ota_recovery_step", "a5", ota)
-        bind("ota_run_plan", "a6", ota)
         usb = table("usb_recovery_ops", "usb_poc_persist",
                     "usb_poc_write_main_from_slot", "usb_poc_select_main")
         bind("coffee_usb_ota_poc_recovery_step", "a3", usb)

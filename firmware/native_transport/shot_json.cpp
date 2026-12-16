@@ -766,11 +766,12 @@ void recipe_items(Writer *writer, const coffee_shot_recipe_page_t *page,
 // Most pages fit on the first attempt. On overflow, jump straight to
 // the last complete prefix instead of encoding N, N-1, ... rows. Allow
 // one extra row on the first retry in case next_offset loses a digit.
-template <typename Page>
+// Every public page has exactly one serializer. Keep that relationship
+// static, including on the retry path for a short response buffer.
+template <typename Page, void (*items)(Writer *, const Page *, uint16_t)>
 size_t bounded_page(const Page *page, uint32_t offset, char *output,
                     size_t capacity, uint32_t *next_offset, uint8_t *eof,
-                    uint16_t total, bool final_page,
-                    void (*items)(Writer *, const Page *, uint16_t)) {
+                    uint16_t total, bool final_page) {
     if (!output || !next_offset || !eof || offset > UINT32_MAX - total) return 0;
     uint16_t count = total;
     while (true) {
@@ -816,8 +817,8 @@ size_t coffee_shot_json_recipe_page_bounded(
     const coffee_shot_recipe_page_t *page, uint32_t offset, char *output,
     size_t capacity, uint32_t *next_offset, uint8_t *eof) {
     if (!page) return 0;
-    return bounded_page(page, offset, output, capacity, next_offset, eof,
-                        page->count, page->eof, recipe_items);
+    return bounded_page<coffee_shot_recipe_page_t, recipe_items>(
+        page, offset, output, capacity, next_offset, eof, page->count, page->eof);
 }
 
 size_t coffee_shot_json_shot_page(const coffee_shot_page_t *page,
@@ -923,55 +924,54 @@ size_t coffee_shot_json_sample_page_bounded(
     const coffee_shot_sample_page_t *page, uint32_t offset, char *output,
     size_t capacity, uint32_t *next_offset, uint8_t *eof) {
     if (!page) return 0;
-    return bounded_page(page, offset, output, capacity, next_offset, eof,
-                        page->count, page->eof, sample_page_items);
+    return bounded_page<coffee_shot_sample_page_t, sample_page_items>(
+        page, offset, output, capacity, next_offset, eof, page->count, page->eof);
 }
 
 size_t coffee_shot_json_sample_page_columns_bounded(
     const coffee_shot_sample_page_t *page, uint32_t offset, char *output,
     size_t capacity, uint32_t *next_offset, uint8_t *eof) {
     if (!page) return 0;
-    return bounded_page(page, offset, output, capacity, next_offset, eof,
-                        page->count, page->eof, sample_page_columns_items);
+    return bounded_page<coffee_shot_sample_page_t, sample_page_columns_items>(
+        page, offset, output, capacity, next_offset, eof, page->count, page->eof);
 }
 
 size_t coffee_shot_json_thermal_page_columns_bounded(
     const coffee_shot_sample_page_t *page, uint32_t offset, char *output,
     size_t capacity, uint32_t *next_offset, uint8_t *eof) {
     if (!page) return 0;
-    return bounded_page(page, offset, output, capacity, next_offset, eof,
-                        page->thermal_count, page->thermal_eof,
-                        thermal_sample_page_columns_items);
+    return bounded_page<coffee_shot_sample_page_t, thermal_sample_page_columns_items>(
+        page, offset, output, capacity, next_offset, eof, page->thermal_count, page->thermal_eof);
 }
 
 size_t coffee_shot_json_scale_event_page_bounded(
     const coffee_shot_scale_page_t *page, uint32_t offset, char *output,
     size_t capacity, uint32_t *next_offset, uint8_t *eof) {
     if (!page) return 0;
-    return bounded_page(page, offset, output, capacity, next_offset, eof,
-                        page->count, page->eof, scale_event_items);
+    return bounded_page<coffee_shot_scale_page_t, scale_event_items>(
+        page, offset, output, capacity, next_offset, eof, page->count, page->eof);
 }
 
 size_t coffee_shot_json_scale_event_page_columns_bounded(
     const coffee_shot_scale_page_t *page, uint32_t offset, char *output,
     size_t capacity, uint32_t *next_offset, uint8_t *eof) {
     if (!page) return 0;
-    return bounded_page(page, offset, output, capacity, next_offset, eof,
-                        page->count, page->eof, scale_event_columns_items);
+    return bounded_page<coffee_shot_scale_page_t, scale_event_columns_items>(
+        page, offset, output, capacity, next_offset, eof, page->count, page->eof);
 }
 
 size_t coffee_shot_json_pressure_event_page_bounded(
     const coffee_shot_pressure_page_t *page, uint32_t offset, char *output,
     size_t capacity, uint32_t *next_offset, uint8_t *eof) {
     if (!page) return 0;
-    return bounded_page(page, offset, output, capacity, next_offset, eof,
-                        page->count, page->eof, pressure_event_items);
+    return bounded_page<coffee_shot_pressure_page_t, pressure_event_items>(
+        page, offset, output, capacity, next_offset, eof, page->count, page->eof);
 }
 
 size_t coffee_shot_json_pressure_event_page_columns_bounded(
     const coffee_shot_pressure_page_t *page, uint32_t offset, char *output,
     size_t capacity, uint32_t *next_offset, uint8_t *eof) {
     if (!page) return 0;
-    return bounded_page(page, offset, output, capacity, next_offset, eof,
-                        page->count, page->eof, pressure_event_columns_items);
+    return bounded_page<coffee_shot_pressure_page_t, pressure_event_columns_items>(
+        page, offset, output, capacity, next_offset, eof, page->count, page->eof);
 }

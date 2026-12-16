@@ -37,7 +37,10 @@ static coffee_ota_result_t fail(coffee_ota_error_t *out, coffee_ota_error_t erro
     return COFFEE_OTA_RESULT_ERROR;
 }
 
-static coffee_ota_result_t ota_run_plan(coffee_ota_record_t *record,
+// Each image exposes only its own effects. Specialize at the two
+// entry points so an absent callback never enters the linked dispatch.
+static inline __attribute__((always_inline))
+coffee_ota_result_t ota_run_plan(coffee_ota_record_t *record,
         coffee_ota_slot_state_t slot, const char *release, bool confirming,
         const coffee_ota_ops_t *ops, void *context, coffee_ota_error_t *error) {
     transaction_t owner;
@@ -53,8 +56,16 @@ static coffee_ota_result_t ota_run_plan(coffee_ota_record_t *record,
             if (error != NULL) *error = COFFEE_OTA_ERROR_NONE;
             return (coffee_ota_result_t)op;
         }
-        if (i == 8 || (op != PERSIST && (op == MARK_VALID) != confirming))
-            return fail(error, COFFEE_OTA_ERROR_CALLBACK);
+        if (i == 8) return fail(error, COFFEE_OTA_ERROR_CALLBACK);
+        if (op == PERSIST) {
+            success = ops->persist(context, &staged);
+            continue;
+        }
+        if (confirming) {
+            if (op != MARK_VALID) return fail(error, COFFEE_OTA_ERROR_CALLBACK);
+            success = ops->mark_running_valid(context);
+            continue;
+        }
         switch (op) {
         case CHECK_CANDIDATE:
         case CHECK_BACKUP:
@@ -73,12 +84,6 @@ static coffee_ota_result_t ota_run_plan(coffee_ota_record_t *record,
             break;
         case SELECT_SLOT:
             success = ops->select_main(context);
-            break;
-        case MARK_VALID:
-            success = ops->mark_running_valid(context);
-            break;
-        case PERSIST:
-            success = ops->persist(context, &staged);
             break;
         default:
             return fail(error, COFFEE_OTA_ERROR_CALLBACK);
