@@ -56,16 +56,15 @@ pub struct Driver {
     service: Service,
 }
 
-struct Panel {
+struct Panel<'a> {
     workspace: NonNull<core::ffi::c_void>,
     service: Service,
-    turn: Exchange,
+    turn: &'a mut Exchange,
 }
 
-impl Panel {
-    fn open(service: Service) -> Option<Self> {
-        let mut turn = Exchange::default();
-        let workspace = NonNull::new(invoke(service, core::ptr::null_mut(), &mut turn))?;
+impl<'a> Panel<'a> {
+    fn open(service: Service, turn: &'a mut Exchange) -> Option<Self> {
+        let workspace = NonNull::new(invoke(service, core::ptr::null_mut(), turn))?;
         turn.input.awake = true;
         Some(Self {
             workspace,
@@ -85,7 +84,7 @@ impl Panel {
     fn perform(&mut self, operation: Operation) -> Option<()> {
         self.turn.operation = operation;
         let ptr = self.workspace.as_ptr();
-        (invoke(self.service, ptr, &mut self.turn) == ptr).then_some(())
+        (invoke(self.service, ptr, self.turn) == ptr).then_some(())
     }
 }
 
@@ -98,7 +97,7 @@ struct Owner {
 }
 
 impl Owner {
-    fn cycle(&mut self, panel: &mut Panel) -> Option<()> {
+    fn cycle(&mut self, panel: &mut Panel<'_>) -> Option<()> {
         use Operation::*;
         panel.perform(Refresh)?;
         if self.speaker.plan(&mut panel.turn.audio) {
@@ -174,7 +173,8 @@ impl Owner {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_display_task(driver: &Driver) {
-    if let Some(mut panel) = Panel::open(driver.service) {
+    let mut turn = Exchange::default();
+    if let Some(mut panel) = Panel::open(driver.service, &mut turn) {
         let mut owner = Owner::default();
         while owner.cycle(&mut panel).is_some() {}
     }
