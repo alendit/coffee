@@ -16,8 +16,8 @@ static mp_obj_t coffee_uart_data_start(size_t n_args, const mp_obj_t *args) {
         mp_raise_TypeError(MP_ERROR_TEXT(
             "data_start expects runtime id and profile revision"));
     }
-    char runtime_id[65];
-    char profile_revision[65];
+    char runtime_id[65] = {0};
+    char profile_revision[65] = {0};
     copy_text_arg(runtime_id, sizeof(runtime_id), args[0], false);
     copy_text_arg(profile_revision, sizeof(profile_revision), args[1], true);
     const machine_attach_result_t result = coffee_machine_attach(runtime_id, profile_revision);

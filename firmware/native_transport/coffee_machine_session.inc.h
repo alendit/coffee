@@ -7,69 +7,54 @@ typedef enum {
     MACHINE_START_FAILED,
 } machine_attach_result_t;
 
-static machine_attach_result_t coffee_machine_attach(const char *runtime_id,
-                                                      const char *profile_revision) {
-    if (!coffee_uart.supervisor) return MACHINE_BOOT_FAILED;
-    if (!runtime_id[0] ||
-        strcmp(profile_revision, coffee_uart.profile_revision) != 0 ||
-        (coffee_uart.runtime_id[0] && strcmp(runtime_id, coffee_uart.runtime_id) != 0))
-        return MACHINE_PROFILE_MISMATCH;
-    if (coffee_uart.runtime_id[0]) return MACHINE_ATTACHED;
+// Rust decides admission, rollback and revocation. These operations
+// exchange bounded copies and hold a lock only over the local projection.
+typedef struct { char id[65], profile[65]; } coffee_client_snapshot_t;
+extern machine_attach_result_t coffee_machine_attach(const char id[65], const char profile[65]);
+extern bool coffee_machine_detach(void);
 
-    flow_debug_capture_settings_load();
-    coffee_data_plane_set_identity(runtime_id, profile_revision,
-                                   COFFEE_FIRMWARE_REVISION, COFFEE_TRANSPORT_REVISION);
+bool coffee_client_booted(void) { return coffee_uart.supervisor != NULL; }
+
+void coffee_client_snapshot(coffee_client_snapshot_t *out) {
     state_lock();
-    memcpy(coffee_uart.runtime_id, runtime_id, strlen(runtime_id) + 1U);
-    const uint32_t generation = coffee_uart.run_generation;
-    const bool running = coffee_uart.start_committed;
+    memcpy(out->id, coffee_uart.runtime_id, sizeof(out->id));
+    memcpy(out->profile, coffee_uart.profile_revision, sizeof(out->profile));
     state_unlock();
-    if (running) {
-        // Establish a fresh observation boundary even when the UART run
-        // continues across a soft reboot.
-        start_stop_input_run(generation);
-    }
-    if (!coffee_data_plane_start()) {
-        state_lock();
-        coffee_uart.runtime_id[0] = '\0';
-        state_unlock();
-        coffee_uart_soft_reset_revoke_stop_input();
-        coffee_data_plane_set_identity("", profile_revision,
-                                       COFFEE_FIRMWARE_REVISION, COFFEE_TRANSPORT_REVISION);
-        return MACHINE_START_FAILED;
-    }
-    (void)coffee_brew_runtime_start();
-    return MACHINE_ATTACHED;
 }
 
-static bool coffee_machine_detach(void) {
-    if (!coffee_uart.supervisor) return true;
+void coffee_client_load_capture(void) { flow_debug_capture_settings_load(); }
+void coffee_client_identity(const char id[65]) {
+    coffee_data_plane_set_identity(id, coffee_uart.profile_revision,
+                                   COFFEE_FIRMWARE_REVISION, COFFEE_TRANSPORT_REVISION);
+}
+bool coffee_client_install(const char id[65], uint32_t *generation) {
     state_lock();
-    coffee_uart.runtime_id[0] = '\0';
+    memcpy(coffee_uart.runtime_id, id, sizeof(coffee_uart.runtime_id));
+    *generation = coffee_uart.run_generation;
+    const bool running = coffee_uart.start_committed;
     state_unlock();
-    coffee_uart_soft_reset_revoke_stop_input();
+    return running;
+}
+void coffee_client_begin_run(uint32_t generation) { start_stop_input_run(generation); }
+void coffee_client_invalidate(void) { coffee_uart_soft_reset_revoke_stop_input(); }
+void coffee_client_revoke(void) {
     control_revoke_all("runtime_soft_reset", "coffee_uart.native_soft_reset_cleanup");
+}
+_Static_assert(COFFEE_BREW_RESULT_OK == 0 && COFFEE_BREW_RESULT_UNAVAILABLE == 3, "brew reset receipt");
+uint32_t coffee_client_reset(void) {
     const coffee_brew_command_t reset = {.kind = COFFEE_BREW_CMD_RESET};
-    coffee_brew_command_result_t result = coffee_brew_runtime_command(
-        &reset, COFFEE_BREW_COMMAND_WAIT_MS, NULL);
-    if (result != COFFEE_BREW_RESULT_OK && result != COFFEE_BREW_RESULT_UNAVAILABLE)
-        return false;
-    coffee_data_plane_release_pump_control();
-    if (!control_commands_settled(COFFEE_PORT_MASK)) return false;
-
-    // Keep partially received stock frames intact. The closed session has no
-    // authority, and an in-flight injection must finish before a new open.
+    return coffee_brew_runtime_command(&reset, COFFEE_BREW_COMMAND_WAIT_MS, NULL);
+}
+bool coffee_client_settled(void) { return control_commands_settled(COFFEE_PORT_MASK); }
+bool coffee_client_drop_control(void) {
     xSemaphoreTake(coffee_uart.control_lock, portMAX_DELAY);
-    if (!coffee_control_detach(&COFFEE_CONTROL_CORE, &coffee_uart.control_ledger)) {
-        xSemaphoreGive(coffee_uart.control_lock);
-        return false;
-    }
-    control_sync_owned_mask_locked();
+    const bool detached = coffee_control_detach(&COFFEE_CONTROL_CORE, &coffee_uart.control_ledger);
+    if (detached) control_sync_owned_mask_locked();
     xSemaphoreGive(coffee_uart.control_lock);
+    return detached;
+}
+void coffee_client_clear_receipts(void) {
     state_lock();
     memset(coffee_uart.command_receipts, 0, sizeof(coffee_uart.command_receipts));
     state_unlock();
-    coffee_data_plane_set_identity("", coffee_uart.profile_revision,
-                                   COFFEE_FIRMWARE_REVISION, COFFEE_TRANSPORT_REVISION);
-    return true;
 }

@@ -14,6 +14,10 @@ mod snapshots {
     include!(concat!(env!("OUT_DIR"), "/snapshots.rs"));
 }
 
+#[cfg(any(target_arch = "xtensa", feature = "client-host"))]
+mod client;
+#[cfg(any(target_arch = "xtensa", feature = "client-host"))]
+mod client_adapter;
 mod control;
 
 #[cfg(not(test))]

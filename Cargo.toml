@@ -11,6 +11,8 @@ publish = false
 brew-host = []
 # Exercise the real pump transaction in the storage and data-plane harness.
 pump-host = []
+# Link the machine lifecycle against the host platform adapter.
+client-host = []
 
 [lib]
 path = "firmware/rust/lib.rs"

@@ -15,38 +15,45 @@ ROOT = Path(__file__).resolve().parents[1]
 NATIVE = ROOT / "firmware/native_transport"
 
 
+def session_object(path, *, replay=False):
+    source = read_native_source("coffee_uart.c")
+    # Compile the actual owner state and transitions with a synchronous
+    # scheduler. The same control core frames bytes on both sides of reset.
+    command = source.index("} coffee_generated_command_t;")
+    types = source[source.rindex("typedef struct {", 0, command):
+                   source.index("static coffee_uart_state_t coffee_uart =")]
+    functions = (
+        "static bool control_session_matches_locked(const char *session_id) {",
+        "static void control_sync_owned_mask_locked(void) {",
+        "static void control_sync_owned_mask(void) {",
+        "static void control_revoke_all(",
+        "static void start_stop_input_run(",
+        "static void coffee_uart_soft_reset_revoke_stop_input(",
+        "static bool generated_command_running(",
+        "static bool generated_commands_settled_locked(",
+        "static bool control_commands_settled(uint8_t mask) {",
+        "static bool coffee_uart_startup_prime_generated_command_allowed(",
+        "void coffee_uart_startup_prime_preempt(void) {",
+    )
+    (path / "state.h").write_text(types)
+    (path / "owner.h").write_text("\n".join(
+            extract_function(source, signature) for signature in functions))
+    output = path / "session.o"
+    subprocess.run([
+        "cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", path, "-I", NATIVE,
+        *(["-DCOFFEE_SHOT_REPLAY"] if replay else []),
+        "-c", ROOT / "tools/native_transport/test_machine_session.c",
+        "-o", output], check=True)
+    return output
+
+
 class MachineBootTests(unittest.TestCase):
     def test_vm_restart_during_frame(self):
-        source = read_native_source("coffee_uart.c")
-        # Compile the actual owner state and transitions with a synchronous
-        # scheduler. The same control core frames bytes on both sides of reset.
-        command = source.index("} coffee_generated_command_t;")
-        types = source[source.rindex("typedef struct {", 0, command):
-                       source.index("static coffee_uart_state_t coffee_uart =")]
-        functions = (
-            "static bool control_session_matches_locked(const char *session_id) {",
-            "static void control_sync_owned_mask_locked(void) {",
-            "static void control_sync_owned_mask(void) {",
-            "static void control_revoke_all(",
-            "static void start_stop_input_run(",
-            "static void coffee_uart_soft_reset_revoke_stop_input(",
-            "static bool generated_command_running(",
-            "static bool generated_commands_settled_locked(",
-            "static bool control_commands_settled(uint8_t mask) {",
-            "static bool coffee_uart_startup_prime_generated_command_allowed(",
-            "void coffee_uart_startup_prime_preempt(void) {",
-        )
         with tempfile.TemporaryDirectory() as work:
             path = Path(work)
-            (path / "state.h").write_text(types)
-            (path / "owner.h").write_text("\n".join(
-                extract_function(source, signature) for signature in functions))
             executable = path / "session"
-            subprocess.run([
-                "cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", path, "-I", NATIVE,
-                ROOT / "tools/native_transport/test_machine_session.c",
-                *rust_link_args(),
-                "-o", executable], check=True)
+            subprocess.run(["cc", session_object(path), *rust_link_args(feature="client-host"),
+                            "-o", executable], check=True)
             subprocess.run([executable], check=True, timeout=5)
 
     @unittest.skipUnless(os.getenv("COFFEE_DIAG_BUILD_PATH"), "requires a firmware build")

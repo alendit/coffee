@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import unittest
 from tools.rust_host import rust_link_args
+from tools.test_machine_boot import session_object
 
 from tools.stage_sqlite import stage
 from tools.native_source import extract_function, read_native_source
@@ -1851,6 +1852,7 @@ extern "C" {
 #include "control_probe.h"
 }
 #include "shot_json.h"
+#include "coffee_sqlite_vfs.h"
 #include <sqlite3.h>
 #include <assert.h>
 #include <math.h>
@@ -4408,7 +4410,77 @@ static bool parse_gicar_cycle_at(TelemetryState *state, bool pressed,
     return parse_gicar_cycle(state, pressed, at_us);
 }
 
-static bool idle_manual_handoff_case() {
+extern "C" int replay_client_handoff(void);
+
+static bool replay_client_during_shot(TelemetryState &telemetry, FakeQueue &queue,
+        const char *id) {
+    char dir[] = "/tmp/coffee-client-XXXXXX";
+    assert(mkdtemp(dir));
+    char path[128];
+    snprintf(path, sizeof(path), "%s/shot.db", dir);
+    auto &db = storage.db;
+    assert(coffee_shot_store_open(&db, path) == SQLITE_OK);
+    coffee_shot_recipe_input_t edit = {};
+    strcpy(edit.id, "espresso");
+    strcpy(edit.name, "Espresso");
+    strcpy(edit.coffee_kind, "espresso");
+    strcpy(edit.coffee_beans, "House");
+    edit.coffee_weight_g = 18;
+    edit.grind_number = 9;
+    edit.grind_letter = 'E';
+    edit.pump_strength_percent = 75;
+    edit.target_output_g = 40;
+    edit.target_time_s = 30;
+    coffee_shot_recipe_t saved = {};
+    assert(coffee_shot_store_recipe_create(&db, &edit, &saved) == SQLITE_OK);
+    assert(queue.count && queue.events[0].start.recipe_revision == saved.revision);
+    assert(persist_queue(&queue));
+    edit.expected_revision = saved.revision;
+    edit.pump_strength_percent = 65;
+    assert(coffee_shot_store_recipe_revise(&db, &edit, &saved) == SQLITE_OK);
+    assert(coffee_shot_store_recipe_select(&db, edit.id, saved.revision, &saved) == SQLITE_OK);
+    coffee_profile_program_t program = {};
+    publish_selected_recipe(saved, program);
+    assert(s_recipes.live().recipe.revision == 1 && s_recipes.selected().recipe.revision == 2);
+    assert(coffee_data_plane_pump_strength_override(56, id, 0));
+    const auto generation = s_pump.state.desired_generation;
+    coffee_pump_turn_t late = {};
+    late.receipt.percent = 43;
+    assert(coffee_drive_receipt(&s_pump, COFFEE_DIMMER_ACK, &late));
+    assert(s_pump.state.desired_percent == 56 && s_pump.state.acknowledged_percent == 43 &&
+        s_pump.state.desired_generation == generation && s_pump.state.shot_recipe_percent == 75);
+
+    // Revoke and replace the client between the second and third bytes.
+    // The control core checks that the original frame emerges unmodified.
+    assert(replay_client_handoff() == 0);
+    assert(!s_pump.state.active_override && !s_pump.state.shot_active &&
+        telemetry.shot_recorder.active() && s_recipes.live().recipe.revision == 1);
+    for (uint64_t at = 7000000; at < 12000000; at += 1000000)
+        assert(parse_gicar_cycle_at(&telemetry, false, at));
+    assert(parse_gicar_cycle_at(&telemetry, true, 12000000));
+    assert(persist_queue(&queue));
+    coffee_shot_record_t shot = {};
+    assert(coffee_shot_store_shot_detail(&db, id, &shot) == SQLITE_OK);
+    assert(shot.recipe.revision == 1 && shot.recipe.pump_strength_percent == 75);
+
+    // A failed subsequent transaction must preserve both the completed
+    // shot and the previously selected revision across a real reopen.
+    edit.expected_revision = saved.revision;
+    edit.pump_strength_percent = 77;
+    coffee_sqlite_vfs_fail_next(COFFEE_SQLITE_VFS_FAIL_SYNC);
+    assert((coffee_shot_store_recipe_revise(&db, &edit, &saved) & 255) == SQLITE_IOERR);
+    assert(!db.ready && coffee_sqlite_vfs_test_failures_consumed() == 1);
+    assert(coffee_shot_store_open(&db, path) == SQLITE_OK);
+    assert(coffee_shot_store_selected_recipe(&db, &saved) == SQLITE_OK &&
+        saved.revision == 2 && saved.pump_strength_percent == 65);
+    assert(coffee_shot_store_shot_detail(&db, id, &shot) == SQLITE_OK && shot.recipe.revision == 1);
+    coffee_shot_store_close(&db);
+    unlink(path);
+    rmdir(dir);
+    return true;
+}
+
+static bool idle_manual_handoff_case(bool replay = false) {
     reset_brew_decision_scratch();
     fprintf(stderr, "idle-step 0\n");
     FakeQueue queue = {};
@@ -4482,6 +4554,7 @@ static bool idle_manual_handoff_case() {
         !parse_gicar_cycle_at(&telemetry, false, 5000000) ||
         !parse_gicar_cycle_at(&telemetry, false, 6000000) ||
         pump_sample_percent(queue, first_shot_id, 0) != 43) return false;
+    if (replay) return replay_client_during_shot(telemetry, queue, first_shot_id);
     fprintf(stderr, "idle-step 2\n");
 
     if (!coffee_data_plane_pump_strength_override(56, first_shot_id, 0) ||
@@ -5707,6 +5780,7 @@ int main() {
     }
     assert(native_preinfusion_flow_case());
     assert(flow_debug_storage_roundtrip_case());
+    assert(idle_manual_handoff_case(true));
     assert(idle_manual_handoff_case());
     assert(live_summary_publication_case(false,
         LearningCloseRace::PRESSURE_REPUBLISH));
@@ -5784,7 +5858,8 @@ int main() {
                 str(NATIVE / "shot_json.cpp"),
                 str(NATIVE / "brew_pump_decision.cpp"),
                 str(NATIVE / "coffee_sqlite_vfs.cpp"), str(sqlite_object),
-                *rust_link_args(feature="pump-host"),
+                session_object(work, replay=True),
+                *rust_link_args(feature="pump-host,client-host"),
                 "-o", str(executable),
             ]
             built = subprocess.run(command, cwd=ROOT, text=True,
