@@ -32,12 +32,20 @@ impl RecipeSlot {
     }
 
     fn unspecified(&mut self) {
-        self.recipe = Recipe::EMPTY;
-        self.recipe.id[..11].copy_from_slice(b"unspecified");
-        self.recipe.name[..11].copy_from_slice(b"Unspecified");
-        self.recipe.revision = 1;
-        self.recipe.pump_strength_percent = DEFAULT_PERCENT;
-        self.recipe.is_unspecified = 1;
+        const UNSPECIFIED: Recipe = {
+            let mut value = Recipe::EMPTY;
+            let mut i = 0;
+            while i < b"unspecified".len() {
+                value.id[i] = b"unspecified"[i];
+                value.name[i] = b"Unspecified"[i];
+                i += 1;
+            }
+            value.revision = 1;
+            value.pump_strength_percent = DEFAULT_PERCENT;
+            value.is_unspecified = 1;
+            value
+        };
+        self.recipe = UNSPECIFIED;
         self.program.version = 0;
         self.yield_g = 0.0;
     }

@@ -673,7 +673,7 @@ def check(objdump, elf, symbols, frame_sets, evidence=None, *, recovery=False):
                         and " as core::" in name and not old_name.startswith("<coffee::")
                         and not name.startswith("<coffee::")):
                     continue
-                raise ValueError("ambiguous Rust symbol at %#x" % address)
+                raise ValueError(f"ambiguous Rust symbol at {address:#x}: {old_name}, {name}")
             functions[address] = (size, name)
     missing = roots - {name for _, name in functions.values()}
     if missing:
