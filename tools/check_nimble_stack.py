@@ -6,6 +6,11 @@ slot offset. All firmware, ROM and controller targets must still decode.
 """
 import re
 
+if __package__:
+    from . import check_radio_stack as radio
+else:
+    import check_radio_stack as radio
+
 
 GATT = ("gatt_exchange_mtu", "gatt_discover_service", "gatt_discover_characteristics",
         "gatt_discover_descriptors", "gatt_write_cccd")
@@ -32,12 +37,13 @@ CONTROLLER = {
 
 # The named ROM globals are addresses, not symbols with unwind data.
 SLOTS = {
-    "r_plf_funcs_ro": (0x3FCEFF5C, 0x118, (8, 40, 56, 208, 248, 260)),
-    "osi_funcs_ro": (0x3FCEFF60, 252, (52, 56, 84, 116, 124)),
-    "r_modules_funcs_ro": (0x3FCEFF64, 0x3D0, (632,)),
-    "r_ip_funcs_ro": (0x3FCEFF68, 0x9E4, (88,)),
-    "npl_funcs_ro": (None, 176, (0, 4, 20, 24, 40, 68, 72, 84, 100, 104, 108,
-                                    132, 136, 144, 160, 164, 168)),
+    "r_plf_funcs_ro": (0x3FCEFF5C, 0x118, (8, 36, 40, 56, 64, 68, 208, 232, 240, 244, 248, 260)),
+    "osi_funcs_ro": (0x3FCEFF60, 252, (12, 20, 24, 36, 40, 52, 56, 76, 80, 84,
+                                     100, 104, 116, 120, 124, 232)),
+    "r_modules_funcs_ro": (0x3FCEFF64, 0x3D0, (496, 508, 524, 632)),
+    "r_ip_funcs_ro": (0x3FCEFF68, 0x9E4, (64, 68, 88, 224, 228, 576, 580, 1228, 1232, 1340)),
+    "npl_funcs_ro": (None, 176, (0, 4, 8, 20, 24, 36, 40, 60, 68, 72, 76, 84, 96,
+                                100, 104, 108, 132, 136, 144, 160, 164, 168)),
 }
 POOL = -2  # Abstract, initialized NimBLE memory pool.
 
@@ -131,8 +137,8 @@ def bind(platform, listing):
         literals[int(a, 16)] = name
     literals[0x400011F4] = "memcpy"
 
-    def body(name):
-        return _instructions(platform, name, literals)
+    def body(name, offset=0):
+        return _instructions(platform, name, literals, offset=offset)
 
     _require(body("npl_freertos_funcs_init"),
              "movi a11,176|movi a10,1|l32r a8,nimble_mem_calloc|callx8 a8|"
@@ -141,6 +147,7 @@ def bind(platform, listing):
     _pools(platform, listing, body)
     _console(platform, body)
     _controller(body)
+    radio.bind(platform, listing, body, _require)
     for name, (slot, size, offsets) in SLOTS.items():
         table, actual = platform.by_name[name]
         if slot is None:
@@ -148,11 +155,13 @@ def bind(platform, listing):
         if actual != size:
             raise ValueError(f"unexpected {name} size")
         platform.tables[slot, 0] = {table}
+        words = platform.words(platform.elf, table, size)
         for offset in offsets:
-            value = platform._word(platform.elf, table + offset)
-            if value == 0:
+            value = words[offset // 4]
+            if value in (0, 0x40000000):
                 raise ValueError(f"missing {name} entry at {offset}")
-            platform.tables[table, offset] = {value}
+            page = offset & ~255 if offset >= 1024 else 0
+            platform.tables[table + page, offset - page] = {value}
     allocator = platform.by_name["ble_hs_hci_frag_alloc"][0]
     split = platform.by_name["mem_split_frag"][0]
     platform.inputs[split] = {"a4": frozenset([allocator])}

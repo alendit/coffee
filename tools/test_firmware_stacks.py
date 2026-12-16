@@ -75,7 +75,8 @@ class FirmwareReceiptTests(unittest.TestCase):
             for change in ("image", "cycle", "peak", "callback", "overflow",
                            "driver", "prefix", "allocation", "import", "task_budget",
                            "telemetry", "detached_recorder", "ring_method", "creation",
-                           "gatt_prefix", "controller", "yield", "touch_device", "storage_owner", "storage_reserve",
+                           "gatt", "radio_start", "coexistence", "cleanup", "controller", "yield",
+                           "touch_device", "storage_owner", "storage_reserve",
                            "storage_journal", "adc", "bus_teardown", "brew_cap", "radio"):
                 with self.subTest(change=change):
                     report = json.loads(receipt.read_text())
@@ -114,14 +115,17 @@ class FirmwareReceiptTests(unittest.TestCase):
                         for caller in graph.values():
                             if recorder in caller["callees"]:
                                 caller["callees"].remove(recorder)
-                    elif change == "gatt_prefix":
-                        rust["platform"]["roots"]["gatt_exchange_mtu"]["prefix_bytes"] -= 16
-                    elif change in ("ring_method", "controller", "yield", "touch_device", "adc", "bus_teardown", "radio"):
+                    elif change in ("ring_method", "controller", "yield", "touch_device", "adc",
+                                    "bus_teardown", "radio", "gatt", "radio_start", "coexistence", "cleanup"):
                         from tools.check_touch_stack import TOUCH_READ
                         graph = rust["platform"]["functions"]
                         name = {
                             "ring_method": "prvGetItemByteBuf",
                             "controller": "API_vhci_host_send_packet",
+                            "gatt": "gatt_exchange_mtu",
+                            "radio_start": "nimble_port_init",
+                            "coexistence": "coffee_wifi_logv",
+                            "cleanup": "_xt_coproc_release",
                             "radio": "ble_hs_hci_cmd_tx",
                             "yield": "vTaskSwitchContext",
                             "touch_device": TOUCH_READ,

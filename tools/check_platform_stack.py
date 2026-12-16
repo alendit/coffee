@@ -46,7 +46,16 @@ PUMP_CALLBACKS = {
     )
 }
 PUMP_CALLBACKS[xt.PRESSURE] = set(PUMP_TABLE[9:11])
-DRIVERS = {"coffee_touch_service", "scale_service", *ble.GATT, *BOOT, *xt.TASK_STACK}
+RADIO_CALLBACKS = {
+    "coffee::scale::manager::invoke": {"scale_startup", "scale_service"},
+    "coffee::scale::gatt::request": set(ble.GATT[:2]),
+    "coffee::scale::gatt::characteristics": {ble.GATT[2]},
+    "coffee::scale::gatt::descriptors": {ble.GATT[3]},
+    "coffee::scale::gatt::subscribe": {ble.GATT[4]},
+}
+DISPATCH = {**PUMP_CALLBACKS, **RADIO_CALLBACKS,
+            "coffee::display::touch::invoke": {"coffee_touch_service"}}
+DRIVERS = {*BOOT, *xt.TASK_STACK}
 
 
 def verify(rust):
@@ -74,12 +83,12 @@ def verify(rust):
         for target, name in imports.items():
             if graph.get(target, {}).get("name") != name or target in rust["functions"]:
                 raise ValueError(f"missing platform call to {name}")
-        dispatch = PUMP_CALLBACKS.get(rust_node["name"], set())
+        dispatch = DISPATCH.get(rust_node["name"], set())
         if addr in graph or imports or dispatch:
             node = graph.get(addr, {})
             dynamic = {pc for pc in node.get("callees", []) if graph.get(pc, {}).get("name") in dispatch}
             if {graph[pc]["name"] for pc in dynamic} != dispatch:
-                raise ValueError(f"incomplete pump dispatch at {addr}")
+                raise ValueError(f"incomplete driver dispatch at {addr}")
             if (node.get("name") != rust_node["name"]
                     or node["frame_bytes"] != rust_node["frame_bytes"]
                     or set(node["callees"]) != set(rust_node["callees"]) | imports.keys() | dynamic):
@@ -107,31 +116,18 @@ def verify(rust):
                 raise ValueError(f"incorrect full task budget for {name}")
         elif prefix <= 0:
             raise ValueError(f"missing driver prefix for {name}")
-        if name in ("scale_service", *ble.GATT):
-            depth = rust["selected_task_paths"]["BLE discovery before callbacks"]["depth_bytes"]
-            allocation = tasks["coffee_scale_task"]["bytes"]
-            available = allocation - rust["port_reserve_bytes"] - rust["irq_reserve_bytes"]
-            if (prefix != depth or prefix != rust["retained_at_callback_bytes"]["coffee_scale_task"]
-                    or path["available_bytes"] != available):
-                raise ValueError(f"unverified Bluetooth dispatch depth for {name}")
-        if name == "coffee_touch_service":
-            allocation = tasks["coffee_touch_task"]["bytes"]
-            available = allocation - rust["port_reserve_bytes"] - rust["irq_reserve_bytes"]
-            if (prefix != rust["retained_at_callback_bytes"]["coffee_touch_task"]
-                    or path["available_bytes"] != available):
-                raise ValueError("unverified touch worker dispatch")
         if (addr not in graph or graph[addr]["name"] != name or not path
                 or path["depth_bytes"] != prefix + known[addr]):
             raise ValueError(f"incorrect driver budget at {name}")
     # A missing edge on a non-maximal branch can leave all peaks intact.
     # Reject orphaned nodes and require the complete recorder transaction
     # on the telemetry stack, including its queue and late-sample paths.
-    def reachable(starts):
+    def reachable(starts, stop=None):
         reached = set()
         pending = list(starts)
         while pending:
             pc = pending.pop()
-            if pc in graph and pc not in reached:
+            if pc in graph and pc not in reached and graph[pc]["name"] != stop:
                 reached.add(pc)
                 pending.extend(graph[pc]["callees"])
         return reached
@@ -143,23 +139,34 @@ def verify(rust):
                 "i2c_master_receive", "i2c_del_master_bus", "uart_driver_delete", "nvs_commit"}
     if missing := required - {graph[pc]["name"] for pc in pump}:
         raise ValueError(f"missing pump owner calls to {sorted(missing)}")
-    inputs = reachable([roots["coffee_touch_service"]["address"]])
-    required = {touch.TOUCH_UPDATE, touch.PANEL_READ, touch.TOUCH_READ,
+    inputs = reachable([roots["coffee_touch_task"]["address"]])
+    required = {"coffee_touch_service", touch.TOUCH_UPDATE, touch.PANEL_READ, touch.TOUCH_READ,
                 "vPortYield", "vTaskSwitchContext", "coffee_startup_diagnostics_worker"}
     if missing := required - {graph[pc]["name"] for pc in inputs}:
         raise ValueError(f"missing touch paths to {sorted(missing)}")
-    manager = reachable([roots["scale_service"]["address"]])
-    required = {"ble_gap_disc", "ble_gap_connect", "ble_gap_terminate",
+    manager = reachable([roots["coffee_scale_task"]["address"]])
+    required = {*RADIO_CALLBACKS, "scale_service", "scale_startup", "ble_gap_disc", "ble_gap_connect", "ble_gap_terminate",
                 "ble_gattc_write_flat", "ble_hs_hci_cmd_tx", "npl_freertos_sem_pend",
                 "xQueueReceive", "coffee_data_plane_scale_event"}
     if missing := required - {graph[pc]["name"] for pc in manager}:
         raise ValueError(f"missing scale manager paths to {sorted(missing)}")
-    bluetooth = reachable(roots[name]["address"] for name in ble.GATT)
-    required = {"ble_hs_hci_acl_tx_now", "ble_gattc_exchange_mtu", "ble_att_tx",
-                "ble_transport_acl_put", "npl_freertos_mutex_pend", "ets_printf",
-                *ble.CONTROLLER}
-    if missing := required - {graph[pc]["name"] for pc in bluetooth}:
+    required = {*ble.GATT, *ble.CONTROLLER, "ble_hs_hci_acl_tx_now", "ble_gattc_exchange_mtu",
+                "ble_att_tx", "ble_transport_acl_put", "npl_freertos_mutex_pend", "ets_printf",
+                "nimble_port_init", "ble_hs_init", "esp_bt_controller_init", "esp_bt_controller_enable",
+                "esp_phy_load_cal_and_init", "btdm_controller_deinit_internal",
+                "vPortTCBPreDeleteHook", "_xt_coproc_release", "_reclaim_reent", "esp_cleanup_r",
+                "esp_wifi_internal_on_coex_start", "ieee80211_ioctl", "coffee_radio_starting_here",
+                "coffee_wifi_logv", "coffee_wifi_log", *PHY_SWITCHES}
+    if missing := required - {graph[pc]["name"] for pc in manager}:
         raise ValueError(f"missing Bluetooth paths to {sorted(missing)}")
+    # These functions use facts specific to the manager while it is in
+    # NimBLE initialization. No other entry may depend on those facts.
+    normal = reachable((r["address"] for r in roots.values()), "nimble_port_init")
+    sensitive = {"vPortTCBPreDeleteHook", "_reclaim_reent", "esp_cleanup_r", "ieee80211_ioctl",
+                 "coffee_radio_starting_here", "coffee_wifi_log", "coffee_wifi_logv",
+                 "esp_bt_controller_init", "r_lld_env_init", "r_lld_env_deinit"}
+    if unexpected := sensitive & {graph[pc]["name"] for pc in normal}:
+        raise ValueError(f"unexpected radio context for {sorted(unexpected)}")
     supervisor = reachable([roots["coffee_uart_supervisor_task"]["address"]])
     required = {RING_CONSTRUCTOR, "coffee_uart_supervisor_io", "uart_driver_install",
                 "uart_driver_delete", "xTaskCreatePinnedToCoreWithCaps"}
@@ -336,7 +343,8 @@ class Frame:
             return {"a2": frozenset([ble.POOL])}
         if self.name in RING_USERS:
             return {"a2": frozenset([RING_HANDLE])}
-        return drivers.flash_initial(self.name) or nvs.initial(self.name)
+        radio = ble.radio.initial(self.name) if ("options", 0) in self.tables else {}
+        return drivers.flash_initial(self.name) or nvs.initial(self.name) or radio
 
     def incoming_argument(self, frame, op, args):
         spill = ble.LENGTH_SPILLS.get(self.name)
@@ -346,6 +354,8 @@ class Frame:
         return frame == size and args == [register, "a1", str(frame + slot)]
 
     def on_store(self, op, args, facts):
+        if self.name in ("scale_startup", "ieee80211_ioctl"):
+            ble.radio.store(self, op, args, facts)
         if args[1] == "a1":
             slot = int(args[2], 0) & ~3
             if slot in (0, 8):
@@ -364,6 +374,8 @@ class Frame:
             facts[("method", offset)] = value
 
     def on_return(self, facts):
+        if self.name == "coffee_radio_starting_here" and facts.get("a2") != "true":
+            raise ValueError("unverified radio task identity")
         if self.name == RING_CONSTRUCTOR:
             for offset in RING_METHODS:
                 if ("method", offset) not in facts:
@@ -376,12 +388,15 @@ class Frame:
         # address-taken slot as a private code pointer.
         if self.name == nvs.LOAD and slot == 64 and value == frozenset([nvs.PARTITION]):
             return True
-        if drivers.flash_spill(self.name, slot, value):
+        if drivers.flash_spill(self.name, slot, value) or ble.radio.private_spill(self, slot, value):
             return True
         return (self.name == "prvSendAcquireGeneric" and slot == 16
                 and value == frozenset([RING_HANDLE]))
 
     def check_arguments(self, targets, facts, pc):
+        if targets & self.tables.get(("radio", "nimble_port_init"), set()):
+            if self.name != "scale_startup" or not facts.get("radio_active"):
+                raise ValueError(f"unverified radio startup marker at {pc:#x}")
         nvs.outputs(self.tables, targets, facts)
         if 0x4004e5f0 in targets:
             if (facts.get(0), facts.get("a15")) not in (
@@ -410,15 +425,22 @@ class Frame:
                 facts.pop(slot, None)
 
     def load_byte(self, base, offset):
+        if ("options", 0) in self.tables and (
+                (base == frozenset([ble.radio.PRIV]) and offset in (9, 12))
+                or (base == "controller_options" and offset == 25)):
+            return frozenset([0])
         if (self.name == touch.PANEL_READ and base == frozenset([touch.SENSOR])
                 and offset == 16 and (touch.SENSOR, 0) in self.tables):
             return frozenset([0])  # CoreS3 Touch::_cfg.bus_shared
         return None
 
     def fixed_branch(self, pc, op, args, facts):
-        return None
+        return ble.radio.branch(self, op, args, facts)
 
     def compute(self, op, args, facts):
+        if ("options", 0) in self.tables:
+            if (value := ble.radio.compute(self, op, args, facts)) is not None:
+                return value
         if self.switch:
             if op in ("movi", "movi.n") and int(args[1], 0) == self.count - 1:
                 return "switch_max"
@@ -441,7 +463,7 @@ class Frame:
             return frozenset([0])
         if targets == self.tables.get((nvs.STORAGE_LOOKUP, 0)):
             return frozenset([nvs.STORAGE])
-        return None
+        return ble.radio.result(self, targets)
 
     def indexed(self, base):
         return None
@@ -688,13 +710,13 @@ class Platform:
         if address in self.rust:
             node = self.rust[address]
             name = node["name"]
-            if name in xt.CALLBACKS and name not in PUMP_CALLBACKS:
+            if name in xt.CALLBACKS and name not in DISPATCH:
                 raise ValueError(f"unresolved callback in {name}")
             self.names[address] = name
             self.sizes[address] = node["frame_bytes"]
             self.edges[address] = {int(x, 16) for x in
                                    (*node["callees"], *node["platform_callees"])}
-            self.edges[address].update(self.by_name[t][0] for t in PUMP_CALLBACKS.get(name, ()))
+            self.edges[address].update(self.by_name[t][0] for t in DISPATCH.get(name, ()))
             return
         rom = 0x40000000 <= address < 0x40070000
         pc = self.rom_body(address) if rom else address
@@ -756,6 +778,7 @@ class Platform:
                 raise ValueError("unexpected cache writeback assembly")
         if (not rom and not info.dynamic_bytes and self.frames.get(pc) != {frame}
                 and not (pc not in self.frames and ble.CONTROLLER.get(name) == (size, frame))
+                and not (pc not in self.frames and ble.radio.RADIO_FRAMES.get(name) == (size, frame))
                 and not (pc not in self.frames and name in {
                     "_frxt_setup_switch", "xt_ints_on", "xt_ints_off", "cache_writeback_items_freeze",
                     "ram_get_i2c_hostid",

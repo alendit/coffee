@@ -234,10 +234,8 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
         path(*fit, "temperature_fit_page", "coffee_temperature_model_fit_observe"),
         path(*fit, "coffee_temperature_model_fit_finish")), storage)
 
-    # Charge all recurring scale operations, including timer writes, radio
-    # errors, queue drain, status, and ATT diagnostics. Startup has its own
-    # slot so controller initialization cannot enter a recurring turn.
-    manager = linked_tasks["coffee_scale_task"]["bytes"] - reserve
+    # Match the complete driver to the argument of the Rust task.
+    # The joint walk below follows startup, recurring and all GATT calls.
     driver = symbol("scale_driver")
     callbacks = check_platform_stack.ble.GATT
     _verify_callbacks(objdump, elf, driver, [
@@ -249,11 +247,6 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     diagnostics = check_rust_stack.DIAGNOSTICS.intersection(rust)
     if diagnostics and diagnostics != check_rust_stack.DIAGNOSTICS:
         raise RuntimeError("incomplete Bluetooth diagnostic entry set")
-    prefix = platform.retained["coffee_scale_task"]
-    check("BLE discovery before callbacks", prefix, manager)
-    check("BLE manager", rust["coffee_scale_task"], manager)
-    for callback in ("scale_service", *callbacks):
-        platform.charge(callback, symbol(callback)[0], prefix, manager, paths)
     check("Storage queue and retry schedule", rust["coffee_storage_task"], storage)
     touch = "coffee_touch_task"
     touch_service = "coffee_touch_service"
@@ -261,10 +254,6 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     _verify_callbacks(objdump, elf, table, [symbol(touch_service)[0]])
     if application[symbol(touch)[0]][1] != table[0]:
         raise ValueError("unexpected touch task argument")
-    available = linked_tasks[touch]["bytes"] - reserve
-    check("Touch sampling and gestures", rust[touch], available)
-    platform.charge(touch_service, symbol(touch_service)[0],
-                    platform.retained[touch], available, paths)
     panel = "coffee_panel_service"
     display = "coffee_display_task"
     budget_display = _configured_task_stack_bytes(source, "coffee_display_timing::" + display) - reserve
@@ -559,6 +548,8 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission, evidence_path=N
     limits = _transport_stack(objdump, elf, symbols, frame_sets, data_plane_source, rust,
                               fixed_reserve + irq_admission, paths, platform)
     for task, allocation in (("coffee_brew_task", _configured_brew_task_stack_bytes()),
+                             ("coffee_scale_task", platform.tasks["coffee_scale_task"]["bytes"]),
+                             ("coffee_touch_task", platform.tasks["coffee_touch_task"]["bytes"]),
                              ("coffee_pump_task", platform.tasks["coffee_pump_task"]["bytes"]),
                              ("coffee_telemetry_task", task_bytes)):
         if allocation != check_rust_stack.TASK_STACK[task]:
