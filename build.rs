@@ -17,6 +17,7 @@ const HEADERS: &[&str] = &[
     "brew_pid",
     "coffee_ble",
     "data_plane",
+    "recipe_book",
     "telemetry_meter",
     "builtin_protocol",
     "telemetry_frames",
@@ -90,6 +91,9 @@ const RECORDS: &[(&str, &str)] = &[
     ("stop_input_snapshot", "StopInput"),
     ("ble_output_stop_snapshot", "Scale"),
     ("shot_recipe", "Recipe"),
+    ("recipe_slot", "RecipeSlot"),
+    ("recipe_status", "RecipeStatus"),
+    ("recipe_progress", "Progress"),
     ("ota_upload_status", "UploadStatus"),
     ("display_ui_graph", "Graph"),
     ("display_ui_command", "UiCommand"),
@@ -115,6 +119,7 @@ fn field_type(c: &str) -> &str {
         "int64_t" => "i64",
         "float" => "f32",
         "double" => "f64",
+        "coffee_profile_program_t" => "crate::brew::profile::Program",
         "coffee_pump_flow_settings_t" => "crate::pump::Settings",
         "coffee_pump_flow_learning_state_t" => "crate::pump::learn::Learning",
         "coffee_display_ui_payload_t" => "UiPayload",
@@ -248,6 +253,7 @@ fn main() {
         ("COFFEE_PAIR_", "pair_commands.rs"),
         ("COFFEE_WORKER_IO_", "worker_commands.rs"),
         ("COFFEE_SQL_", "storage_commands.rs"),
+        ("COFFEE_BOOK_", "recipe_commands.rs"),
     ] {
         let mut commands = String::new();
         for (name, value) in &sizes {
@@ -277,6 +283,35 @@ fn main() {
                     writeln!(commands, "#[cfg(not(target_arch=\"xtensa\"))]").unwrap();
                 }
                 writeln!(commands, "{access}const {key}: {ty} = {value};").unwrap();
+            }
+        }
+        if prefix == "COFFEE_BOOK_" {
+            writeln!(
+                commands,
+                "const ID_BYTES: usize = {};",
+                sizes["COFFEE_SHOT_ID_BYTES"]
+            )
+            .unwrap();
+            writeln!(
+                commands,
+                "const DEFAULT_PERCENT: u8 = {};",
+                sizes["COFFEE_PUMP_STRENGTH_DEFAULT_PERCENT"]
+            )
+            .unwrap();
+            assert!(source.contains("COFFEE_RECIPE_VICTORIA,\n    COFFEE_RECIPE_STAGES,"));
+            writeln!(commands, "const STAGES: u8 = 1;").unwrap();
+            let kinds = source
+                .split_once("} coffee_brew_lifecycle_kind_t;")
+                .unwrap()
+                .0
+                .rsplit_once("typedef enum {")
+                .unwrap()
+                .1;
+            for entry in kinds.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                let (key, value) = entry.split_once('=').unwrap();
+                let name = key.trim().strip_prefix("COFFEE_BREW_LIFECYCLE_").unwrap();
+                let code = value.trim().parse::<u8>().unwrap();
+                writeln!(commands, "const {name}: u8 = {code};").unwrap();
             }
         }
         if prefix == "COFFEE_RX_" {

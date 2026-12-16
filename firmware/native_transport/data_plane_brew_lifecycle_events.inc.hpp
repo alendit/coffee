@@ -16,8 +16,8 @@ static void apply_brew_terminal(TelemetryState *state,
     if (lifecycle.kind == COFFEE_BREW_LIFECYCLE_WEIGHT_STOP) {
         char shot_id[COFFEE_SHOT_ID_BYTES] = {};
         portENTER_CRITICAL(&s_lock);
-        const bool active = s_progress.decision.profile_active;
-        auto trace = s_progress.trace(COFFEE_PROFILE_TRACE_PREDICTIVE_YIELD);
+        const bool active = s_recipes.status().progress.decision.profile_active;
+        auto trace = s_recipes.trace(COFFEE_PROFILE_TRACE_PREDICTIVE_YIELD);
         coffee_pump_view(&s_pump_strength, nullptr, shot_id);
         portEXIT_CRITICAL(&s_lock);
         if (active) {
@@ -41,11 +41,7 @@ static void apply_brew_terminal(TelemetryState *state,
         state->brew_input.timer_known = 1;
     }
     portENTER_CRITICAL(&s_lock);
-    if (s_recipes.request.requested_us <= lifecycle.at_us &&
-        strcmp(s_recipes.request.shot_id, lifecycle.provisional_shot_id) == 0) {
-        s_recipes.request.valid = 0;
-        s_recipes.recording_pending = false;
-    }
+    coffee_recipes_ack(&s_recipes, lifecycle.kind, lifecycle.at_us, lifecycle.provisional_shot_id, true);
     if (s_pending_brew_terminal_state == kPendingBrewTerminalQueued &&
         s_pending_brew_terminal.same_terminal(lifecycle)) {
         memset(&s_pending_brew_terminal, 0,
@@ -64,17 +60,17 @@ void process_brew_lifecycle_input(
         (void)telemetry_finish_pending_brew_terminal(state);
         coffee_shot_start_t provisional = {};
         portENTER_CRITICAL(&s_lock);
-        if (s_recipes.recording_pending && s_recipes.request.requested_us == lifecycle.at_us &&
-            s_recipes.request.shot_id[0] != '\0' &&
-            strcmp(s_recipes.request.shot_id, lifecycle.provisional_shot_id) == 0) {
+        if (s_recipes.status().recording_pending && s_recipes.status().request.requested_us == lifecycle.at_us &&
+            s_recipes.status().request.shot_id[0] != '\0' &&
+            strcmp(s_recipes.status().request.shot_id, lifecycle.provisional_shot_id) == 0) {
             coffee_text_copy(provisional.id, sizeof(provisional.id),
-                s_recipes.request.shot_id);
+                s_recipes.status().request.shot_id);
             coffee_text_copy(provisional.recipe_id,
                 sizeof(provisional.recipe_id),
-                s_recipes.requested.recipe.id);
-            provisional.recipe_revision = s_recipes.requested.recipe.revision;
+                s_recipes.requested().recipe.id);
+            provisional.recipe_revision = s_recipes.requested().recipe.revision;
             provisional.preinfusion_enabled =
-                s_recipes.requested.recipe.preinfusion_enabled;
+                s_recipes.requested().recipe.preinfusion_enabled;
             coffee_text_copy(provisional.runtime_id,
                 sizeof(provisional.runtime_id), s_runtime_id);
             coffee_text_copy(provisional.firmware_revision,
@@ -96,8 +92,8 @@ void process_brew_lifecycle_input(
         if (matched) state->shot_recorder.native_admission(lifecycle.at_us);
     } else if (lifecycle.kind == COFFEE_BREW_LIFECYCLE_START) {
         portENTER_CRITICAL(&s_lock);
-        const bool current = s_recipes.request.execution_start_us == lifecycle.at_us &&
-            strcmp(s_recipes.request.shot_id, lifecycle.provisional_shot_id) == 0;
+        const bool current = s_recipes.status().request.execution_start_us == lifecycle.at_us &&
+            strcmp(s_recipes.status().request.shot_id, lifecycle.provisional_shot_id) == 0;
         portEXIT_CRITICAL(&s_lock);
         if (!matched || !current || state->native_shot_start_us == lifecycle.at_us) return;
         state->shot_started_us = lifecycle.at_us;
@@ -124,10 +120,7 @@ void process_brew_lifecycle_input(
             state->native_shot_id[0] = '\0';
         }
         portENTER_CRITICAL(&s_lock);
-        if (s_recipes.request.requested_us <= lifecycle.at_us &&
-            strcmp(s_recipes.request.shot_id, lifecycle.provisional_shot_id) == 0) {
-            s_recipes.cancel();
-        }
+        coffee_recipes_ack(&s_recipes, lifecycle.kind, lifecycle.at_us, lifecycle.provisional_shot_id, true);
         portEXIT_CRITICAL(&s_lock);
     }
 }
@@ -141,8 +134,8 @@ bool telemetry_finish_pending_brew_terminal(TelemetryState *state) {
         return false;
     }
     terminal = s_pending_brew_terminal;
-    const bool start_pending = !state->native_shot_timer_owned && s_recipes.recording_pending &&
-        s_recipes.request.requested_us <= terminal.at_us;
+    const bool start_pending = !state->native_shot_timer_owned && s_recipes.status().recording_pending &&
+        s_recipes.status().request.requested_us <= terminal.at_us;
     portEXIT_CRITICAL(&s_lock);
     if (start_pending && s_telemetry_queue != nullptr &&
         uxQueueMessagesWaiting(s_telemetry_queue) != 0U) return false;
@@ -166,15 +159,14 @@ void telemetry_recover_brew_recording(TelemetryState *state) {
     TelemetryBrewLifecycleInput event = {};
     uint64_t request_us, admission_us, start_us;
     portENTER_CRITICAL(&s_lock);
-    if (!s_recipes.request.valid || !s_recipes.request.recording_update_pending) {
+    if (!coffee_recipes_update(&s_recipes, COFFEE_BOOK_RECOVER)) {
         portEXIT_CRITICAL(&s_lock);
         return;
     }
-    s_recipes.request.recording_update_pending = 0;
-    request_us = s_recipes.request.requested_us;
-    admission_us = s_recipes.request.admission_us;
-    start_us = s_recipes.request.execution_start_us;
-    memcpy(event.provisional_shot_id, s_recipes.request.shot_id, sizeof(event.provisional_shot_id));
+    request_us = s_recipes.status().request.requested_us;
+    admission_us = s_recipes.status().request.admission_us;
+    start_us = s_recipes.status().request.execution_start_us;
+    memcpy(event.provisional_shot_id, s_recipes.status().request.shot_id, sizeof(event.provisional_shot_id));
     portEXIT_CRITICAL(&s_lock);
     if (state->native_shot_timer_owned &&
         strcmp(state->native_shot_id, event.provisional_shot_id) == 0) return;

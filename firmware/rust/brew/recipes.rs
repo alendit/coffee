@@ -1,0 +1,301 @@
+//! The editable selection, request and live recording have separate lifetimes.
+//! All transitions run under the existing data-plane lock. No driver is called here.
+#![forbid(unsafe_code)]
+
+use crate::brew::profile::Program;
+use crate::recorder::same_id;
+use crate::snapshots::{PumpDecision, TraceEntry};
+use crate::snapshots::{Recipe, RecipeSlot, RecipeStatus, Request, Snapshot, Start};
+
+include!(concat!(env!("OUT_DIR"), "/recipe_commands.rs"));
+pub(super) type Id = [u8; ID_BYTES];
+
+#[repr(C)]
+pub(super) struct Recipes {
+    selected: RecipeSlot,
+    requested: RecipeSlot,
+    live: RecipeSlot,
+    status: RecipeStatus,
+}
+
+const _: () = assert!(size_of::<Recipes>() <= STORAGE_BYTES && align_of::<Recipes>() <= 8);
+
+impl RecipeSlot {
+    fn set(&mut self, recipe: &Recipe, program: &Program, target: f32) {
+        self.recipe = *recipe;
+        if program.version == 0 {
+            self.program.version = 0;
+        } else {
+            self.program = *program;
+        }
+        self.yield_g = target;
+    }
+
+    fn unspecified(&mut self) {
+        self.recipe = Recipe::EMPTY;
+        self.recipe.id[..11].copy_from_slice(b"unspecified");
+        self.recipe.name[..11].copy_from_slice(b"Unspecified");
+        self.recipe.revision = 1;
+        self.recipe.pump_strength_percent = DEFAULT_PERCENT;
+        self.recipe.is_unspecified = 1;
+        self.program.version = 0;
+        self.yield_g = 0.0;
+    }
+}
+
+macro_rules! copy_targets {
+    ($from:ident, $to:ident) => {
+        $to.profile_kind = $from.profile_kind;
+        $to.preinfusion_enabled = $from.preinfusion_enabled;
+        $to.preinfusion_start_percent = $from.preinfusion_start_percent;
+        $to.pump_strength_percent = $from.pump_strength_percent;
+        $to.preinfusion_target_pressure_mbar = $from.preinfusion_target_pressure_mbar;
+        $to.target_time_s = $from.target_time_s;
+        $to.target_output_g = $from.target_output_g;
+        $to.bloom_duration_s = $from.bloom_duration_s;
+        $to.pressurized_bloom_duration_s = $from.pressurized_bloom_duration_s;
+    };
+}
+
+impl Recipes {
+    pub(super) fn select(&mut self, value: &Recipe, program: &Program, target: f32) {
+        self.selected.set(value, program, target);
+    }
+
+    pub(super) fn slot(&self, which: u8) -> &RecipeSlot {
+        match which {
+            1 => &self.requested,
+            2 => &self.live,
+            _ => &self.selected,
+        }
+    }
+
+    #[cfg(not(target_arch = "xtensa"))]
+    pub(super) fn seed_slot(&mut self, which: u8) -> &mut RecipeSlot {
+        match which {
+            1 => &mut self.requested,
+            2 => &mut self.live,
+            _ => &mut self.selected,
+        }
+    }
+
+    #[cfg(not(target_arch = "xtensa"))]
+    pub(super) fn seed_status(&mut self) -> &mut RecipeStatus {
+        &mut self.status
+    }
+
+    pub(super) fn status(&self) -> &RecipeStatus {
+        &self.status
+    }
+
+    fn begin(&mut self, at: u64, id: &Id) -> bool {
+        let request = &mut self.status.request;
+        if request.valid != 0 {
+            return false;
+        }
+        let s = &self.selected;
+        self.requested.set(&s.recipe, &s.program, s.yield_g);
+        let recipe = &self.requested.recipe;
+        *request = Request::EMPTY;
+        request.valid = 1;
+        request.requested_us = at;
+        request.target_temperature_c = recipe.target_temperature_c;
+        if self.requested.program.version != 0 {
+            request.profile_entry_temperature_c = self.requested.program.stages[0].temperature;
+        }
+        if recipe.target_output_g.is_finite()
+            && recipe.target_time_s.is_finite()
+            && recipe.target_time_s > 0.0
+        {
+            request.target_flow_g_s = recipe.target_output_g / recipe.target_time_s;
+        }
+        copy_targets!(recipe, request);
+        request.recipe_revision = recipe.revision;
+        request.recipe_id = recipe.id;
+        request.shot_id = *id;
+        self.status.recording_pending = 1;
+        true
+    }
+
+    pub(super) fn produce(&mut self, kind: u8, at: u64, id: &mut Id) -> bool {
+        let r = &mut self.status.request;
+        match kind {
+            REQUEST => return self.begin(at, id),
+            ADMISSION | START => {
+                if r.valid == 0 || at < r.requested_us {
+                    return false;
+                }
+                if kind == ADMISSION {
+                    r.admission_us = at;
+                } else {
+                    r.execution_start_us = at;
+                }
+            }
+            STOP | WEIGHT_STOP => {
+                if at < r.requested_us {
+                    return true;
+                }
+                // Execution can end before telemetry consumes the queued start.
+                r.valid = 0;
+            }
+            CANCEL | NORMAL_START | PUMP_ON => {}
+            _ => return false,
+        }
+        *id = r.shot_id;
+        true
+    }
+
+    pub(super) fn acknowledge(&mut self, kind: u8, at: u64, id: &Id, queued: bool) {
+        let r = &mut self.status.request;
+        if at < r.requested_us || !same_id(&r.shot_id, id) {
+            return;
+        }
+        match kind {
+            CANCEL => {
+                *r = Request::EMPTY;
+                self.status.recording_pending = 0;
+            }
+            STOP | WEIGHT_STOP => {
+                r.valid = 0;
+                self.status.recording_pending = 0;
+            }
+            REQUEST | ADMISSION | START if !queued && r.valid != 0 => {
+                r.recording_update_pending = 1
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn update(&mut self, op: u8) -> bool {
+        match op {
+            INITIAL => self.selected.unspecified(),
+            FINISH => self.status.request.valid = 0,
+            CLEAR_LIVE => {
+                if self.status.live_valid != 0 {
+                    self.status.live_valid = 0;
+                    self.live.recipe = Recipe::EMPTY;
+                }
+            }
+            RECORDED => self.status.recording_pending = 0,
+            RECOVER => {
+                let r = &mut self.status.request;
+                if r.valid == 0 || r.recording_update_pending == 0 {
+                    return false;
+                }
+                r.recording_update_pending = 0;
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    pub(super) fn record(&mut self, start: &mut Start, at: u64) {
+        let pending = self.status.recording_pending != 0;
+        let r = &self.status.request;
+        start.requested_monotonic_us = if pending { r.requested_us } else { at };
+        if pending && r.shot_id[0] != 0 {
+            start.id = r.shot_id;
+        }
+        let pinned = &self.requested;
+        if pending && pinned.recipe.id[0] != 0 {
+            self.live
+                .set(&pinned.recipe, &pinned.program, pinned.yield_g);
+        } else if !pending
+            && self.selected.recipe.id[0] != 0
+            && self.selected.recipe.profile_kind != STAGES
+        {
+            self.live.recipe = self.selected.recipe;
+            self.live.program.version = 0;
+            self.live.yield_g = 0.0;
+        } else {
+            self.live.unspecified();
+        }
+        self.status.live_valid = 1;
+        start.recipe_id = self.live.recipe.id;
+        start.recipe_id[ID_BYTES - 1] = 0;
+        start.recipe_revision = self.live.recipe.revision;
+        start.preinfusion_enabled = self.live.recipe.preinfusion_enabled;
+    }
+
+    pub(super) fn program(
+        &self,
+        input: &Snapshot,
+        executing: bool,
+        live_id: &Id,
+        out: &mut Program,
+    ) {
+        if executing && same_id(&self.status.request.shot_id, &input.native_request.shot_id) {
+            *out = self.requested.program;
+        } else if self.status.live_valid != 0
+            && self.live.program.version != 0
+            && same_id(&input.shot_live.shot_id, live_id)
+        {
+            *out = self.live.program;
+        } else {
+            out.version = 0;
+        }
+    }
+
+    pub(super) fn publish(&mut self, decision: &PumpDecision, start: u64, stage: u64) {
+        let p = &mut self.status.progress;
+        p.decision = *decision;
+        if decision.profile_active == 0 {
+            return;
+        }
+        if p.shot_start_us != start {
+            p.shot_start_us = start;
+            p.entries = 1;
+            p.stage_start_ms[0] = 0;
+        }
+        if decision.profile_stage == p.entries {
+            if let Some(slot) = p.stage_start_ms.get_mut(usize::from(p.entries)) {
+                *slot = (stage.wrapping_sub(start) / 1000) as u32;
+                p.entries += 1;
+            }
+        }
+    }
+
+    pub(super) fn stopped(&mut self, start: u64, reason: &[u8; 64]) {
+        self.status.progress.stopped_shot_us = start;
+        self.status.progress.stop_reason = *reason;
+    }
+
+    pub(super) fn trace(&self, reason: u8) -> TraceEntry {
+        let d = &self.status.progress.decision;
+        TraceEntry {
+            stage: d.profile_stage,
+            pump: d.profile_pump,
+            target: d.profile_target,
+            water_ml: d.profile_water_ml,
+            reason,
+            ..TraceEntry::EMPTY
+        }
+    }
+
+    pub(super) fn project(&self, out: &mut Snapshot) {
+        out.selected_recipe_valid = u8::from(self.selected.recipe.id[0] != 0);
+        out.selected_recipe_target_temperature_c = self.selected.recipe.target_temperature_c;
+        let r = &self.status.request;
+        out.native_request = *r;
+        let pump = &mut out.pump_recipe;
+        if r.valid != 0 {
+            copy_targets!(r, pump);
+            pump.recipe_revision = r.recipe_revision;
+            pump.recipe_id = r.recipe_id;
+            pump.shot_id = r.shot_id;
+        } else if self.status.live_valid != 0 {
+            let recipe = &self.live.recipe;
+            copy_targets!(recipe, pump);
+            pump.recipe_revision = recipe.revision;
+            pump.recipe_id = recipe.id;
+            pump.shot_id = out.shot_live.shot_id;
+        } else {
+            return;
+        }
+        pump.valid = 1;
+        out.preinfusion_enabled = pump.preinfusion_enabled;
+        if pump.profile_kind == STAGES {
+            out.pump_decision = self.status.progress.decision;
+        }
+    }
+}

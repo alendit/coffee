@@ -46,24 +46,25 @@ void display_refresh_model(DisplayRenderState &state) {
     coffee_data_plane_pressure_status(&pressure);
     coffee_ble_output_stop_snapshot(&scale);
     portENTER_CRITICAL(&s_lock);
-    recipe = s_recipes.recording_pending ? s_recipes.requested.recipe :
-        input.shot_live.phase == COFFEE_SHOT_LIVE_MACHINE ? s_recipes.live.recipe : s_recipes.selected.recipe;
+    recipe = s_recipes.status().recording_pending ? s_recipes.requested().recipe :
+        input.shot_live.phase == COFFEE_SHOT_LIVE_MACHINE ? s_recipes.live().recipe : s_recipes.selected().recipe;
     context = s_display_context;
-    if (model.machine_start_us && model.machine_start_us == s_progress.stopped_shot_us)
-        memcpy(stop_reason, s_progress.stop_reason, sizeof(stop_reason));
-    stage_shot_start = s_progress.shot_start_us;
-    stage_entries = s_progress.entries;
+    const auto &progress = s_recipes.status().progress;
+    if (model.machine_start_us && model.machine_start_us == progress.stopped_shot_us)
+        memcpy(stop_reason, progress.stop_reason, sizeof(stop_reason));
+    stage_shot_start = progress.shot_start_us;
+    stage_entries = progress.entries;
     if (stage_entries)
-        memcpy(model.frame.stage_start_ms, s_progress.stage_start_ms, stage_entries * sizeof(uint32_t));
+        memcpy(model.frame.stage_start_ms, progress.stage_start_ms, stage_entries * sizeof(uint32_t));
     // The executing program is immutable. Copy one stage per transition,
     // never the editable selection or a full program on the display stack.
     if (stage_shot_start && stage_entries &&
         (state.stage_shot_us != stage_shot_start || state.stage_number != stage_entries) &&
-        (s_recipes.recording_pending ?
-            s_recipes.request.execution_start_us == stage_shot_start :
+        (s_recipes.status().recording_pending ?
+            s_recipes.status().request.execution_start_us == stage_shot_start :
             s_status.shot_live.start_monotonic_us == stage_shot_start)) {
-        const auto &program = s_recipes.recording_pending ?
-            s_recipes.requested.program : s_recipes.live.program;
+        const auto &program = s_recipes.status().recording_pending ?
+            s_recipes.requested().program : s_recipes.live().program;
         if (program.version && stage_entries <= program.stage_count) {
             state.stage = program.stages[stage_entries - 1];
             state.counted = program.count_time_from[stage_entries - 1];

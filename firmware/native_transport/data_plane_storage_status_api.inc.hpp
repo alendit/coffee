@@ -9,11 +9,11 @@ extern "C" bool coffee_data_plane_status(coffee_data_plane_status_t *status) {
         uxQueueMessagesWaiting(s_resource_ready_queue);
     portENTER_CRITICAL(&s_lock);
     *status = s_status;
-    status->native_request_valid = s_recipes.request.valid;
+    status->native_request_valid = s_recipes.status().request.valid;
     status->native_request_requested_monotonic_us =
-        s_recipes.request.requested_us;
+        s_recipes.status().request.requested_us;
     memcpy(status->native_request_shot_id,
-        s_recipes.request.shot_id,
+        s_recipes.status().request.shot_id,
         sizeof(status->native_request_shot_id));
     status->storage_queue_depth = storage_depth;
     status->storage_queue_high_water = storage_high_water;

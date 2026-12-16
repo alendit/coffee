@@ -72,6 +72,7 @@ extern "C" void coffee_uart_startup_prime_cancel() {}
 coffee_machine_snapshot_t s_snapshot = {};
 coffee_machine_event_ring_t *s_machine_event_ring = nullptr;
 uint32_t s_display_generation = 0;
+#define COFFEE_RECIPE_FIXTURE 1
 #include "shot_recipes.hpp"
 ShotRecipes s_recipes;
 #define portENTER_CRITICAL(lock) ((void)(lock))
@@ -3574,6 +3575,7 @@ static int s_spi_attempts;
 static sdmmc_card_t s_card;
 static sdmmc_card_t *s_sd_card;
 coffee_data_plane_status_t s_status = {};
+#define COFFEE_RECIPE_FIXTURE 1
 #include "shot_recipes.hpp"
 ShotRecipes s_recipes;
 QueueHandle_t s_shot_event_queue = nullptr;
@@ -3672,7 +3674,7 @@ int main() {
             path.write_text(witness, encoding="utf-8")
             built = subprocess.run([compiler, "-std=c++11", "-Wall", "-Wextra",
                 "-Wno-missing-field-initializers", "-Werror", "-I",
-                str(CORE_DIR), str(path), "-o", str(executable)], cwd=ROOT,
+                str(CORE_DIR), str(path), *rust_link_args(), "-o", str(executable)], cwd=ROOT,
                 capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             completed = subprocess.run([str(executable)], cwd=ROOT,
@@ -7315,6 +7317,7 @@ int s_lock = 0;
 coffee_data_plane_status_t s_status = {};
 BrewObservationOwner s_brew_observations = {};
 coffee_pressure_status_t s_pressure_status = {};
+#define COFFEE_RECIPE_FIXTURE 1
 #include "shot_recipes.hpp"
 ShotRecipes s_recipes;
 coffee_pump_strength_state_t s_pump_strength = {};
@@ -7368,7 +7371,7 @@ void fake_enter(int *) {
     if (hook_mode == 1) {
         precommit_copy_ok = s_brew_observations.copy_stop_input_locked(
             17, &precommit_snapshot);
-        s_recipes.selected.recipe.target_output_g = 55.0f;
+        s_recipes.seed_selected().recipe.target_output_g = 55.0f;
     } else if (hook_mode == 2) {
         hook_mode = 0;
         request_workers_stop();
@@ -7434,8 +7437,8 @@ static void feed_scale(CoffeeShotRecorder *recorder, uint8_t kind,
 int main() {
     native_gap_cases();
     s_brew_observations = {};
-    s_recipes.request = {};
-    s_recipes.requested.yield_g = 0;
+    s_recipes.seed_status().request = {};
+    s_recipes.seed_requested().yield_g = 0;
     brew_timer_event_count = 0;
     static_assert(sizeof(coffee_stop_input_snapshot_t) == 632,
                   "stop observation matches the current host ABI layout");
@@ -7480,10 +7483,10 @@ int main() {
     state.brew_input.last_gicar_rx_us = 1100000;
     state.brew_input.last_lcc_rx_us = 1100000;
     state.brew_input.telemetry_gap_generation = 9;
-    snprintf(s_recipes.live.recipe.id, sizeof(s_recipes.live.recipe.id), "pinoro");
-    s_recipes.live.recipe.target_output_g = 40.0f;
-    s_recipes.live.recipe.revision = 1;
-    s_recipes.live_valid = true;
+    snprintf(s_recipes.seed_live().recipe.id, sizeof(s_recipes.seed_live().recipe.id), "pinoro");
+    s_recipes.seed_live().recipe.target_output_g = 40.0f;
+    s_recipes.seed_live().recipe.revision = 1;
+    s_recipes.seed_status().live_valid = true;
 
     state.cleaning.brew_rise_us = 1100000;
     fake_now_us = 1250000;

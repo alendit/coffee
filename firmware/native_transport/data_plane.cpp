@@ -13,7 +13,6 @@
 #include "shot_recorder.h"
 #include "sensor_ingress.hpp"
 #include "shot_recipes.hpp"
-#include "shot_progress.hpp"
 #include "shot_storage.hpp"
 #include "shot_sounds.h"
 #include "shot_json.h"
@@ -238,7 +237,6 @@ char s_temperature_learning_error[COFFEE_SHOT_ERROR_BYTES] = {};
 uint32_t s_temperature_learning_reset_epoch = 1;
 char s_stop_learning_error[COFFEE_SHOT_ERROR_BYTES] = {};
 ShotRecipes s_recipes;
-ShotProgress s_progress;
 TelemetryBrewLifecycleInput s_pending_brew_terminal = {};
 uint8_t s_pending_brew_terminal_state = kPendingBrewTerminalEmpty;
 coffee_pump_strength_state_t s_pump_strength = {};
@@ -619,10 +617,10 @@ extern "C" bool coffee_data_plane_start(void) {
     s_snapshot.steam_mode = false;
     s_snapshot.steam_mode_known = true;
     s_snapshot.steam_mode_source = COFFEE_STEAM_MODE_SOURCE_ASSUMED_BREW;
-    s_recipes.selected.unspecified();
+    coffee_recipes_update(&s_recipes, COFFEE_BOOK_INITIAL);
     (void)coffee_pump_strength_select_recipe(&s_pump_strength,
-        s_recipes.selected.recipe.id, s_recipes.selected.recipe.revision,
-        s_recipes.selected.recipe.pump_strength_percent);
+        s_recipes.selected().recipe.id, s_recipes.selected().recipe.revision,
+        s_recipes.selected().recipe.pump_strength_percent);
     s_status.shot_store_state = 0;
     coffee_text_copy(s_status.shot_store_error, sizeof(s_status.shot_store_error),
         "starting");

@@ -20,6 +20,7 @@ pub(crate) const ADVANCE: u32 = 1;
 const FINISH: u32 = 2;
 const ABORT: u32 = 3;
 
+#[derive(Clone, Copy)]
 #[repr(C)]
 pub struct Exit {
     pub(crate) axis: u32,
@@ -29,6 +30,7 @@ pub struct Exit {
     pub(crate) value: f32,
 }
 
+#[derive(Clone, Copy)]
 #[repr(C)]
 pub struct Stage {
     pub(crate) pump: u32,
@@ -45,6 +47,7 @@ pub struct Stage {
     pub(crate) exits: [Exit; 6],
 }
 
+#[derive(Clone, Copy)]
 #[repr(C)]
 pub struct Program {
     pub(crate) version: u32,

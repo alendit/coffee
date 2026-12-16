@@ -151,7 +151,7 @@ static bool storage_optional_work_deferred(void) {
     bool native_request_active = false;
     bool pump_shot_active = false;
     portENTER_CRITICAL(&s_lock);
-    native_request_active = s_recipes.request.valid != 0U;
+    native_request_active = s_recipes.status().request.valid != 0U;
     pump_shot_active = pump_view(s_pump_strength).shot_active != 0U;
     portEXIT_CRITICAL(&s_lock);
     const uint32_t shot_event_queue_depth = s_shot_event_queue == nullptr ? 0U :

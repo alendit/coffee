@@ -24,7 +24,7 @@ extern "C" bool coffee_data_plane_selected_recipe(
     coffee_shot_recipe_t *recipe) {
     if (recipe == nullptr) return false;
     portENTER_CRITICAL(&s_lock);
-    *recipe = s_recipes.selected.recipe;
+    *recipe = s_recipes.selected().recipe;
     portEXIT_CRITICAL(&s_lock);
     return recipe->id[0] != '\0';
 }
@@ -255,7 +255,7 @@ extern "C" bool coffee_data_plane_steam_water_ready(void) {
 // handoffs without erasing the recorder's observation of the physical shot.
 extern "C" void coffee_data_plane_release_pump_control(void) {
     portENTER_CRITICAL(&s_lock);
-    s_recipes.request.valid = 0;
+    coffee_recipes_update(&s_recipes, COFFEE_BOOK_FINISH);
     s_pump_auto_stop_handoff = {};
     coffee_pump_strength_next_generation(&s_brew_pump_command_generation);
     const coffee_drive_request_t request = {};
@@ -285,9 +285,9 @@ extern "C" bool coffee_data_plane_live_recipe(
     coffee_shot_recipe_t *recipe) {
     if (recipe == nullptr) return false;
     portENTER_CRITICAL(&s_lock);
-    const bool available = s_recipes.live_valid &&
+    const bool available = s_recipes.status().live_valid &&
         !s_brew_observations.shot_idle_locked(s_status);
-    if (available) *recipe = s_recipes.live.recipe;
+    if (available) *recipe = s_recipes.live().recipe;
     portEXIT_CRITICAL(&s_lock);
     return available;
 }

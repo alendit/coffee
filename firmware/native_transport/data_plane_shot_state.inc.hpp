@@ -4,7 +4,7 @@ void publish_selected_recipe(const coffee_shot_recipe_t &recipe,
                              const coffee_profile_program_t &program) {
     const float profile_yield = coffee_profile_yield_target(&program);
     portENTER_CRITICAL(&s_lock);
-    s_recipes.selected.set(recipe, program, profile_yield);
+    coffee_recipes_select(&s_recipes, &recipe, &program, profile_yield);
     (void)coffee_pump_strength_select_recipe(&s_pump_strength, recipe.id,
         recipe.revision, recipe.preinfusion_enabled ?
             recipe.preinfusion_start_percent : recipe.pump_strength_percent);
@@ -209,8 +209,7 @@ extern "C" bool recorder_emit_event(void *, coffee_shot_event_t *event,
     bool loss_pending = s_shot_loss_pending;
     uint32_t pending_generation = s_shot_loss.generation;
     if (event->type == COFFEE_SHOT_EVENT_TERMINAL) {
-        s_progress.stopped_shot_us = event->start.start_monotonic_us;
-        memcpy(s_progress.stop_reason, event->stop_reason, sizeof(s_progress.stop_reason));
+        coffee_recipes_stopped(&s_recipes, event->start.start_monotonic_us, event->stop_reason);
     }
     if (event->type == COFFEE_SHOT_EVENT_SAMPLE) {
         event->pump_strength_percent_valid = 0;
@@ -283,8 +282,8 @@ extern "C" bool recorder_make_start(void *, uint64_t at_us,
     }
     start->id[32] = '\0';
     portENTER_CRITICAL(&s_lock);
-    if (!s_recipes.recording_pending) s_pump_auto_stop_handoff = {};
-    s_recipes.start_recording(*start, at_us);
+    if (!s_recipes.status().recording_pending) s_pump_auto_stop_handoff = {};
+    coffee_recipes_record(&s_recipes, start, at_us);
     // Keep the nested telemetry callback off the formatter stack.
     memcpy(start->runtime_id, s_runtime_id,
            strnlen(s_runtime_id, sizeof(start->runtime_id) - 1));
@@ -294,7 +293,7 @@ extern "C" bool recorder_make_start(void *, uint64_t at_us,
            strnlen(s_profile_revision, sizeof(start->profile_revision) - 1));
     const bool ready = start->runtime_id[0] && start->firmware_revision[0] &&
         start->profile_revision[0];
-    if (ready) s_recipes.recording_pending = false;
+    if (ready) coffee_recipes_update(&s_recipes, COFFEE_BOOK_RECORDED);
     portEXIT_CRITICAL(&s_lock);
     start->start_monotonic_us = at_us;
     start->metric_definition_revision = 1;

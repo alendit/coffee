@@ -8,6 +8,8 @@ compile_error!("the simulated brew platform is only available to host witnesses"
 mod input;
 #[cfg(any(target_arch = "xtensa", feature = "pump-host"))]
 mod owner;
+mod recipe_adapter;
+mod recipes;
 
 #[cfg(any(target_arch = "xtensa", feature = "brew-host", feature = "pump-host"))]
 struct Scratch {

@@ -65,12 +65,12 @@ static void native_gap_cases() {
             state.brew_input.gicar_known = state.brew_input.lcc_known = 1;
             state.brew_input.last_gicar_rx_us = state.brew_input.last_lcc_rx_us = gap;
             state.brew_input.brew_button_rx_us = gap;
-            s_recipes.request.valid = 1;
-            s_recipes.request.execution_start_us = start;
-            s_recipes.request.profile_kind = COFFEE_RECIPE_STAGES;
-            strcpy(s_recipes.request.shot_id, pinned.id);
-            s_recipes.requested.yield_g = 36;
-            s_recipes.live_valid = false;
+            s_recipes.seed_status().request.valid = 1;
+            s_recipes.seed_status().request.execution_start_us = start;
+            s_recipes.seed_status().request.profile_kind = COFFEE_RECIPE_STAGES;
+            strcpy(s_recipes.seed_status().request.shot_id, pinned.id);
+            s_recipes.seed_requested().yield_g = 36;
+            s_recipes.seed_status().live_valid = false;
             for (uint64_t at = start + 100000; at < gap; at += 100000)
                 sample(at, weight * (at - start) / elapsed);
             sample(gap, weight);
@@ -119,7 +119,7 @@ static void native_gap_cases() {
             assert(s_brew_observations.copy_stop_input_locked(19, &stop));
             assert(stop.shot_live.scale_flow_epoch == epoch &&
                    stop.shot_live.last_weight_delta_cg == 3550 && predict());
-            strcpy(s_recipes.request.shot_id, "other");
+            strcpy(s_recipes.seed_status().request.shot_id, "other");
             publish_shot_live_status(&state);
             assert(s_brew_observations.copy_stop_input_locked(19, &stop) && !stop.target_valid);
             recorder.native_stop(fake_now_us, COFFEE_SHOT_COMPLETE);

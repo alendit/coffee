@@ -49,22 +49,22 @@ void publish_shot_live_status(TelemetryState *state) {
             !state->brew_input.original_valve;
     }
     if (state->native_shot_timer_owned) {
-        const auto &request = s_recipes.request;
+        const auto &request = s_recipes.status().request;
         if (request.valid && request.execution_start_us == shot_live.start_monotonic_us &&
             strcmp(request.shot_id, shot_live.shot_id) == 0) {
             const bool stages = request.profile_kind == COFFEE_RECIPE_STAGES;
-            target_output_g = stages ? s_recipes.requested.yield_g : request.target_output_g;
+            target_output_g = stages ? s_recipes.requested().yield_g : request.target_output_g;
             target_valid = isfinite(target_output_g) && target_output_g > 0.0f;
             profile_yield_requested = stages && target_valid;
         }
-    } else if (s_recipes.live_valid && shot_live.phase != COFFEE_SHOT_LIVE_IDLE) {
-        target_output_g = s_recipes.live.recipe.profile_kind == COFFEE_RECIPE_STAGES ?
-            s_recipes.live.yield_g : s_recipes.live.recipe.target_output_g;
-        target_valid = !s_recipes.live.recipe.is_unspecified &&
+    } else if (s_recipes.status().live_valid && shot_live.phase != COFFEE_SHOT_LIVE_IDLE) {
+        target_output_g = s_recipes.live().recipe.profile_kind == COFFEE_RECIPE_STAGES ?
+            s_recipes.live().yield_g : s_recipes.live().recipe.target_output_g;
+        target_valid = !s_recipes.live().recipe.is_unspecified &&
             isfinite(target_output_g) && target_output_g > 0.0f;
-        profile_yield_requested = s_recipes.live.yield_g > 0.0f;
+        profile_yield_requested = s_recipes.live().yield_g > 0.0f;
     } else {
-        profile_yield_requested = s_recipes.selected.yield_g > 0.0f;
+        profile_yield_requested = s_recipes.selected().yield_g > 0.0f;
     }
     portEXIT_CRITICAL(&s_lock);
 
@@ -121,10 +121,7 @@ void publish_shot_live_status(TelemetryState *state) {
     }
     if (state->brew_input.timer_state == COFFEE_MACHINE_TIMER_CLEANING ||
         (!pump_shot_active && shot_live.phase != COFFEE_SHOT_LIVE_MACHINE)) {
-        if (s_recipes.live_valid) {
-            s_recipes.live_valid = false;
-            memset(&s_recipes.live.recipe, 0, sizeof(s_recipes.live.recipe));
-        }
+        coffee_recipes_update(&s_recipes, COFFEE_BOOK_CLEAR_LIVE);
     }
     portEXIT_CRITICAL(&s_lock);
     if (changes.observation_changed ||
