@@ -434,6 +434,12 @@ coffee_driver_logging(spi_flash flash_mmap.c 0)
 coffee_driver_logging(esp_mm esp_mmu_map.c 0)
 coffee_driver_logging(esp_partition partition.c 0)
 coffee_driver_logging(esp_driver_uart src/uart.c 0)
+# M5 speaker startup and cleanup enter both I2S and GDMA on the display
+# stack. Keep the error results and skip synchronous vprintf here too.
+coffee_driver_logging(esp_driver_i2s i2s_common.c 0)
+coffee_driver_logging(esp_driver_i2s i2s_std.c 0)
+coffee_driver_logging(esp_driver_i2s i2s_platform.c 0)
+coffee_driver_logging(esp_hw_support dma/gdma.c 0)
 # uart_driver_install and teardown enter these same error paths before
 # returning a status to the supervisor. Keep the unbounded logger off
 # its stack even for a failed pin, clock or interrupt reservation.

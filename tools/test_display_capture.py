@@ -339,6 +339,11 @@ struct StopLoop {};
 #define MALLOC_CAP_SPIRAM 1
 #define MALLOC_CAP_8BIT 2
 static esp_err_t esp_wifi_sta_get_ap_info(wifi_ap_record_t *) { return ESP_FAIL; }
+#define IRAM_ATTR
+using TaskHandle_t = void *;
+static bool xPortInIsrContext() { return false; }
+static TaskHandle_t xTaskGetCurrentTaskHandle() { return nullptr; }
+#include "display_wifi.h"
 static void coffee_startup_diagnostics_worker(
     const char *, const char *, const char *, const char *) {}
 static coffee_brew_status_t s_brew_status = {};

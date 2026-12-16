@@ -21,6 +21,7 @@ struct DisplayRenderState {
     uint64_t graph_sequence;
     uint32_t pressure_generation, scale_epoch;
     uint64_t pressure_quality_us;
+    wifi_ap_record_t network;
 };
 
 __attribute__((noinline))
@@ -274,8 +275,7 @@ void display_refresh_model(DisplayRenderState &state) {
     VALUE(common_temperature_accent) = VALUE(ready) || VALUE(brew) || VALUE(steam);
     VALUE(display_target) = VALUE(steam) ? machine.steam_target_temperature_c :
         VALUE(review_page) ? VALUE(recipe_temperature) : VALUE(target);
-    wifi_ap_record_t wifi = {};
-    VALUE(wifi) = esp_wifi_sta_get_ap_info(&wifi) == ESP_OK;
+    VALUE(wifi) = coffee_display_wifi(&state.network);
     VALUE(bluetooth) = scale.connected;
     VALUE(bluetooth_enabled) = scale.selected;
     VALUE(lcc) = input.input.last_lcc_rx_us && now - input.input.last_lcc_rx_us <= 1000000;

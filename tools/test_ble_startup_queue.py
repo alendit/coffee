@@ -53,7 +53,24 @@ static bool isr;
 static TaskHandle_t xTaskGetCurrentTaskHandle(void) { return active; }
 static bool xPortInIsrContext(void) { return isr; }
 ''' + guard + r'''
+typedef struct { int filled; } wifi_ap_record_t;
+#define ESP_OK 0
+static int esp_wifi_sta_get_ap_info(wifi_ap_record_t *);
+#include "display_wifi.h"
 #include "wifi_coex_log.h"
+static int esp_wifi_sta_get_ap_info(wifi_ap_record_t *record) {
+    const int before = logged;
+    coffee_wifi_log(1, "wifi", "fault %d", 3);
+    assert(logged == before);
+    isr = true;
+    coffee_wifi_log(1, "wifi", "fault %d", 3);
+    isr = false;
+    active = &owner;
+    coffee_wifi_log(1, "wifi", "fault %d", 3);
+    active = &other;
+    assert(logged == before + 2);
+    return record->filled ? ESP_OK : -1;
+}
 #define MALLOC_CAP_INTERNAL 1
 #define MALLOC_CAP_DMA 2
 #define MALLOC_CAP_8BIT 4
@@ -97,6 +114,15 @@ int main(void) {
     assert(start_nimble() == 123 && calls == 1);
     coffee_wifi_log(1, "wifi", "fault %d", 3);
     assert(logged == 3);
+    active = &other;
+    wifi_ap_record_t record = {0};
+    assert(!coffee_display_wifi(&record));
+    assert(!coffee_display_querying_here());
+    record.filled = 1;
+    assert(coffee_display_wifi(&record));
+    assert(!coffee_display_querying_here());
+    coffee_wifi_log(1, "wifi", "fault %d", 3);
+    assert(logged == 8);
     assert(nimble_init_memory.attempted && nimble_init_memory.complete);
     assert(nimble_init_memory.before_free == 40 * 1024);
     assert(nimble_init_memory.before_largest == 16 * 1024);

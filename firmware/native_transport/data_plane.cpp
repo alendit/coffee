@@ -79,6 +79,7 @@
 #include "display_rotation_state.hpp"
 #include "coffee_panic_record.h"
 #include "coffee_ota_bootwatch.h"
+#include "display_wifi.h"
 
 extern "C" bool coffee_uart_storage_pop(coffee_capture_record_t *record);
 extern "C" void coffee_uart_storage_queue_snapshot(uint32_t *depth,
