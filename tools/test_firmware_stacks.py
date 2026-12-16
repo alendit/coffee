@@ -13,6 +13,25 @@ from tools.check_firmware_stacks import check, verify_analysis_copy, verify_rece
 
 @unittest.skipUnless(os.getenv("COFFEE_BUILD_WORKSPACE"), "requires a firmware build")
 class FirmwareReceiptTests(unittest.TestCase):
+    def test_receipt_rejects_consistently_understated_client_entry(self):
+        # A closed VM entry has no incoming task edge. Its recorded frame,
+        # peak and root can agree even while understating the linked code.
+        work = Path(os.environ["COFFEE_BUILD_WORKSPACE"])
+        elf = Path(os.environ["COFFEE_DIAG_BUILD_PATH"]) / "micropython.elf"
+        report = json.loads((work / "stack-checks/result.json").read_text())
+        rust = report["rust"]
+        name = "coffee_client_next"
+        node = next(n for n in rust["functions"].values() if n["name"] == name)
+        delta = -16 if node["frame_bytes"] >= 32 else 16
+        node["frame_bytes"] += delta
+        node["peak_bytes"] += delta
+        rust["entry_peaks_bytes"][name] += delta
+        with tempfile.TemporaryDirectory() as output:
+            changed = Path(output) / "changed.json"
+            changed.write_text(json.dumps(report))
+            with self.assertRaisesRegex(ValueError, "linked ENTRY frame mismatch"):
+                verify_receipt(elf, changed)
+
     def test_recovery_graph_rejects_sdk_allowances_and_tampered_task_bounds(self):
         if not os.getenv("COFFEE_BUILD_OUTPUT"):
             self.skipTest("requires a matching recovery bundle")

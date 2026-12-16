@@ -15,9 +15,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def elf_sections(path):
-    """Read the pinned target's ELF32 section identity without extra packages."""
-    raw = Path(path).read_bytes()
+def _elf_headers(raw):
     if len(raw) < 52 or raw[:7] != b"\x7fELF\x01\x01\x01":
         raise ValueError("stack analysis requires ELF32 little-endian")
     offset = struct.unpack_from("<I", raw, 32)[0]
@@ -27,13 +25,21 @@ def elf_sections(path):
     sections = [struct.unpack_from("<10I", raw, offset + size * index)
                 for index in range(count)]
 
-    def contents(section):
-        start, length = section[4:6]
-        if start + length > len(raw):
-            raise ValueError("truncated ELF section")
-        return raw[start:start + length]
+    return sections, sections[names_index]
 
-    names = contents(sections[names_index])
+
+def _contents(raw, section):
+    start, length = section[4:6]
+    if start + length > len(raw):
+        raise ValueError("truncated ELF section")
+    return raw[start:start + length]
+
+
+def elf_sections(path):
+    """Read the pinned target's ELF32 section identity without extra packages."""
+    raw = Path(path).read_bytes()
+    sections, names_section = _elf_headers(raw)
+    names = _contents(raw, names_section)
     result = {}
     for section in sections:
         name_offset = section[0]
@@ -44,7 +50,7 @@ def elf_sections(path):
         if name in result:
             raise ValueError("duplicate ELF section name: " + name)
         # SHT_NOBITS occupies runtime memory but has no file payload.
-        payload = b"" if section[1] == 8 else contents(section)
+        payload = b"" if section[1] == 8 else _contents(raw, section)
         result[name] = {"type": section[1], "flags": section[2],
                         "address": section[3], "size": section[5],
                         "sha256": hashlib.sha256(payload).hexdigest()}
@@ -136,6 +142,16 @@ def verify_rust_bounds(rust, *, recovery=False):
             if name in entries:
                 raise ValueError(f"duplicate entry {name}")
             entries[name] = peak
+    pending = [a for a, n in graph.items() if n["name"] in entries]
+    reached = set()
+    while pending:
+        addr = pending.pop()
+        if addr in reached or addr not in graph:
+            continue
+        reached.add(addr)
+        pending.extend(graph[addr]["callees"])
+    if reached != graph.keys():
+        raise ValueError("detached Rust stack evidence")
     external = {graph[a]["name"]: size for a, size in retained.items()
                 if graph[a]["name"] in entries}
     if (not required.issubset(entries) or entries != rust["entry_peaks_bytes"]
@@ -172,10 +188,70 @@ def verify_rust_bounds(rust, *, recovery=False):
     print("Required external subtree limits (bytes)", limits)
 
 
+def verify_linked_frames(raw, rust, recovery):
+    """Independently read windowed ENTRY instructions and public symbol addresses.
+
+    This pass uses the unmodified ELF. ROM veneers and their bodies live in
+    the separate pinned ROM, whose disassembly is checked by the full gate.
+    """
+    if __package__:
+        from . import check_rust_stack as spec
+    else:
+        import check_rust_stack as spec
+
+    sections, _ = _elf_headers(raw)
+    text = [(s[3], _contents(raw, s)) for s in sections if s[1] == 1 and s[2] & 6 == 6]
+    symbols, = [s for s in sections if s[1] == 2]  # SHT_SYMTAB
+    if (symbols[9] != 16 or symbols[6] >= len(sections) or symbols[5] % 16
+            or sections[symbols[6]][1] != 3):
+        raise ValueError("invalid ELF32 symbol table")
+    names = _contents(raw, sections[symbols[6]])
+    linked = {}
+    for off, pc, _, info, _, index in struct.iter_unpack("<IIIBBH", _contents(raw, symbols)):
+        if index >= len(sections) or sections[index][2] & 6 != 6 or info & 15 != 2:
+            continue
+        end = names.find(b"\0", off)
+        if end < 0:
+            raise ValueError("invalid ELF32 function name")
+        name = names[off:end].decode("utf-8")
+        linked.setdefault(name, set()).add(pc)
+
+    expected = spec.RECOVERY_ROOTS if recovery else spec.ROOTS | (linked.keys() & spec.DIAGNOSTICS)
+    if expected != rust["entry_peaks_bytes"].keys():
+        raise ValueError("Rust entries do not match the linked image")
+    platform = rust["recovery" if recovery else "platform"]
+    boundaries = platform.get("storage_boundaries", {})
+    prefix = {}
+    if recovery:
+        for name, size in platform["prefix"].items():
+            if len(linked.get(name, ())) != 1:
+                raise ValueError(f"unverified recovery caller {name}")
+            prefix[hex(next(iter(linked[name])))] = {"frame_bytes": size, "name": name}
+    for group in (rust["functions"], platform["functions"], boundaries, prefix):
+        for addr, node in group.items():
+            pc = int(addr, 16)
+            name = node["name"]
+            if name in expected or name == "app_main" or group is boundaries:
+                if linked.get(name) != {pc}:
+                    raise ValueError(f"unverified ELF symbol address for {name}")
+            if group is platform["functions"] and 0x40000000 <= pc < 0x40080000:
+                continue
+            words = [body[pc-base:pc-base+3] for base, body in text
+                     if 0 <= pc-base <= len(body)-3]
+            if len(words) != 1:
+                raise ValueError(f"unmapped or ambiguous executable address for {name}")
+            # ENTRY a1, imm12 * 8. Dynamic allocations are checked separately.
+            instruction = int.from_bytes(words[0], "little")
+            extra = node["dynamic_bytes"] if group is platform["functions"] else 0
+            if (instruction & 0xFFF != 0x136 or
+                    (instruction >> 12) * 8 + extra != node["frame_bytes"]):
+                raise ValueError(f"linked ENTRY frame mismatch at {name}")
+
+
 def verify_receipt(elf, receipt, *, recovery=False):
     report = json.loads(receipt.read_text())
-    if (report["result"] != "PASS" or
-            report["elf_sha256"] != hashlib.sha256(elf.read_bytes()).hexdigest()):
+    raw = elf.read_bytes()
+    if report["result"] != "PASS" or report["elf_sha256"] != hashlib.sha256(raw).hexdigest():
         raise ValueError("receipt does not record a pass for this firmware ELF")
     verify_rust_bounds(report["rust"], recovery=recovery)
     if recovery:
@@ -184,7 +260,8 @@ def verify_receipt(elf, receipt, *, recovery=False):
         else:
             import check_recovery_stack
         check_recovery_stack.verify(report["rust"])
-    print("PASS: ELF identity and recorded Rust stack arithmetic. "
+    verify_linked_frames(raw, report["rust"], recovery)
+    print("PASS: ELF identity, linked ENTRY frames and recorded stack arithmetic. "
           "Rerun the full gate to verify the disassembly.")
 
 
@@ -250,8 +327,10 @@ def check(elf, toolchain, output, *, recovery=False):
             verify_rust_bounds(rust)
             (output / "check_brew_cycle_frame.log").write_text(
                 "PASS: brew cycle frame %d B; budget 1024 B\n" % brew_frame)
-        if hashlib.sha256(elf.read_bytes()).hexdigest() != original_hash:
+        raw = elf.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != original_hash:
             raise ValueError("original firmware ELF changed during stack checks")
+        verify_linked_frames(raw, rust, recovery)
     receipt.write_text(json.dumps({"result": "PASS", "elf_sha256": original_hash,
                                    "rust": rust,
                                    "protected_sections": protected}, indent=2) + "\n")
@@ -265,7 +344,7 @@ def main(argv=None):
     parser.add_argument("--recovery", action="store_true", help="check the recovery image Rust planner")
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--verify-receipt", type=Path, metavar="RESULT_JSON",
-                        help="check the ELF hash and graph arithmetic without Xtensa tools")
+                        help="check ELF identity, linked frames and graph arithmetic without Xtensa tools")
     args = parser.parse_args(argv)
     try:
         if args.verify_receipt:
