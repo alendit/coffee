@@ -4524,10 +4524,6 @@ public:
         call=11;x=a;y=b;r=c;ry=d;start=e;end=f;color=g;
     }
 };
-void display_ui_draw_task_graph(M5Canvas &,
-    const coffee_display_ui_command_t &, const coffee_display_ui_graph_t &) {}
-void display_ui_apply(M5Canvas &, const coffee_display_ui_command_t &,
-                      const coffee_display_ui_graph_t * = nullptr);
 ''' + apply_code + r'''
 int main() {
     M5Canvas canvas;
@@ -5191,15 +5187,29 @@ int main() {
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
         source = read_native_source("data_plane.cpp")
-        start = source.index("constexpr uint8_t kTaskGraphTemperature")
-        end = source.index("\ncoffee_display_timing::Snapshot display_timing_snapshot(", start)
-        graph_renderer = source[start:end]
         start = source.index("static void display_set_font(")
         end = source.index("\ncoffee_log_file_t s_files", start)
         apply_code = source[start:end]
         live_graph = r'''
 #include "display_canvas.hpp"
 #include "display_bindings.hpp"
+static void draw_task(M5Canvas &canvas, const coffee_display_ui_command_t &command,
+                      const coffee_display_ui_graph_t *graph) {
+    auto output = display_surface(canvas);
+    DisplayPass pass = {};
+    static const coffee_display_frame_t frame = {};
+    static const coffee_display_model_t model = {};
+    pass.frame = &frame;
+    pass.model = &model;
+    pass.graph = graph;
+    pass.commands = &command;
+    pass.count = 1;
+    pass.paint = true;
+    coffee_display_cursor_t cursor = {};
+    DisplayCoefficient words = {};
+    assert(coffee_display_next(&pass, &cursor, &words) == DisplayAction::Paint);
+    coffee_display_paint(&output, &pass, &cursor, nullptr);
+}
 static void display_live_graph(M5Canvas &canvas, const coffee_display_frame_t &frame) {
     auto output = display_surface(canvas);
     DisplayPass pass = {};
@@ -5282,7 +5292,7 @@ private:
     int canvas_width;
     int canvas_height;
 };
-''' + graph_renderer + "\n" + apply_code + "\n" + live_graph + r'''
+''' + apply_code + "\n" + live_graph + r'''
 static void set_u32(coffee_display_ui_command_t *command,
                     size_t low_index, uint32_t value) {
     int16_t *args = low_index < 6 ? command->args :
@@ -5361,9 +5371,9 @@ int main() {
         graph.pressure_trace[i] = 60;
     }
     const uint8_t bits[] = {1, 2, 4, 8, 16};
-    const uint16_t colors[] = {kTaskGraphTemperatureColor,
-        kTaskGraphHeatColor, kTaskGraphPumpColor, kTaskGraphFlowColor,
-        kTaskGraphPressureColor};
+    const uint16_t colors[] = {kDisplayAccent,
+        kDisplayAmber, kDisplayPump, kDisplayWeight,
+        kDisplayBlue};
     // The shot strip and both review lanes use observed time. A hard-coded
     // nominal graph span used to disagree with the history touch positions.
     for (bool landscape : {false, true}) {
@@ -5536,7 +5546,7 @@ int main() {
     for (uint8_t mask = 0; mask <= 31; ++mask) {
         command.args[0] = mask;
         M5Canvas canvas;
-        display_ui_apply(canvas, command, &graph);
+        draw_task(canvas, command, &graph);
         assert_canvas_bounds(canvas);
         for (size_t series = 0; series < 5; ++series)
             assert(has_color(canvas, colors[series]) ==
@@ -5552,34 +5562,34 @@ int main() {
     graph.pressure_trace[4] = 150;
     command.args[0] = 16;
     M5Canvas pressure_canvas;
-    display_ui_apply(pressure_canvas, command, &graph);
-    assert(has_line(pressure_canvas, kTaskGraphPressureColor,
+    draw_task(pressure_canvas, command, &graph);
+    assert(has_line(pressure_canvas, kDisplayBlue,
                     40, 183, 43, 168));
-    assert(!has_line(pressure_canvas, kTaskGraphPressureColor,
+    assert(!has_line(pressure_canvas, kDisplayBlue,
                      43, 168, 47, 168));
-    assert(has_dot(pressure_canvas, kTaskGraphPressureColor, 47, 168));
+    assert(has_dot(pressure_canvas, kDisplayBlue, 47, 168));
     assert(graph.pressure_trace[4] == 150);
     bool pressure_axis_top = false, pressure_axis_bottom = false;
     bool temperature_axis_top = false;
     for (const DrawCall &call : pressure_canvas.calls) {
         if (call.kind == 3 && call.x1 == 4 && call.y1 == 165 &&
             call.font == 0 &&
-            call.color == kTaskGraphTemperatureColor)
+            call.color == kDisplayAccent)
             temperature_axis_top = true;
         if (call.kind == 3 && call.x1 == 4 && call.y1 == 177 &&
             call.font == 0 && call.x1 + 6 * static_cast<int>(std::strlen(call.text)) <= 40 &&
-            call.color == kTaskGraphPressureAxisColor &&
+            call.color == kDisplayBlue &&
             std::strcmp(call.text, "12bar") == 0) pressure_axis_top = true;
         if (call.kind == 3 && call.x1 == 4 && call.y1 == 263 &&
-            call.font == 0 && call.color == kTaskGraphPressureAxisColor &&
+            call.font == 0 && call.color == kDisplayBlue &&
             std::strcmp(call.text, "0bar") == 0) pressure_axis_bottom = true;
     }
     assert(temperature_axis_top && pressure_axis_top && pressure_axis_bottom);
 
     command.args[0] = 0;
     M5Canvas landscape_without_pressure(320, 240);
-    display_ui_apply(landscape_without_pressure, command, &graph);
-    assert(has_line(landscape_without_pressure, kTaskGraphLineColor,
+    draw_task(landscape_without_pressure, command, &graph);
+    assert(has_line(landscape_without_pressure, kDisplayGrid,
                     48, 158, 272, 158));
     bool pressure_label_without_axis = false, flow_label_without_axis = false;
     for (const DrawCall &call : landscape_without_pressure.calls) {
@@ -5591,8 +5601,8 @@ int main() {
     assert(!pressure_label_without_axis && !flow_label_without_axis);
     command.args[0] = 16;
     M5Canvas landscape_with_pressure(320, 240);
-    display_ui_apply(landscape_with_pressure, command, &graph);
-    assert(has_line(landscape_with_pressure, kTaskGraphLineColor,
+    draw_task(landscape_with_pressure, command, &graph);
+    assert(has_line(landscape_with_pressure, kDisplayGrid,
                     48, 158, 272, 158));
     assert_canvas_bounds(landscape_with_pressure);
 
@@ -5600,22 +5610,18 @@ int main() {
     set_u32(&command, 6, 10000);
     set_u32(&command, 8, 20000);
     command.payload.graph_args[4] = 1;
-    assert(display_ui_graph_u32_arg(command, 6) == 10000U &&
-           display_ui_graph_u32_arg(command, 8) == 20000U &&
-           command.payload.graph_args[4] == 1);
-    assert(display_ui_graph_u32_arg(command, 2) == 40000U);
     coffee_display_graph_layout_t portrait_layout = {};
     assert(coffee_display_graph_layout_for_canvas(240, 320, true,
                                                   &portrait_layout));
     M5Canvas portrait_bloom(240, 320);
-    display_ui_apply(portrait_bloom, command, &graph);
+    draw_task(portrait_bloom, command, &graph);
     const int portrait_bloom_left = portrait_layout.left +
         static_cast<int>((static_cast<uint64_t>(portrait_layout.width) *
             10000U + 20000U) / 40000U);
     const int portrait_bloom_right = portrait_layout.left +
         static_cast<int>((static_cast<uint64_t>(portrait_layout.width) *
             20000U + 20000U) / 40000U);
-    assert(has_fill(portrait_bloom, kTaskGraphBloomColor,
+    assert(has_fill(portrait_bloom, kDisplayStageSelected,
         portrait_bloom_left, portrait_layout.top, portrait_bloom_right,
         portrait_layout.top + portrait_layout.height));
     assert_canvas_bounds(portrait_bloom);
@@ -5623,21 +5629,21 @@ int main() {
     assert(coffee_display_graph_layout_for_canvas(320, 240, true,
                                                   &landscape_layout));
     M5Canvas landscape_bloom(320, 240);
-    display_ui_apply(landscape_bloom, command, &graph);
+    draw_task(landscape_bloom, command, &graph);
     const int landscape_bloom_left = landscape_layout.left +
         static_cast<int>((static_cast<uint64_t>(landscape_layout.width) *
             10000U + 20000U) / 40000U);
     const int landscape_bloom_right = landscape_layout.left +
         static_cast<int>((static_cast<uint64_t>(landscape_layout.width) *
             20000U + 20000U) / 40000U);
-    assert(has_fill(landscape_bloom, kTaskGraphBloomColor,
+    assert(has_fill(landscape_bloom, kDisplayStageSelected,
         landscape_bloom_left, landscape_layout.top, landscape_bloom_right,
         landscape_layout.top + landscape_layout.height));
     assert_canvas_bounds(landscape_bloom);
     command.payload.graph_args[4] = 0;
     M5Canvas no_bloom(320, 240);
-    display_ui_apply(no_bloom, command, &graph);
-    assert(!has_color(no_bloom, kTaskGraphBloomColor));
+    draw_task(no_bloom, command, &graph);
+    assert(!has_color(no_bloom, kDisplayStageSelected));
 
     // Pump 0/50/100 map to the shared 0..100 percent axis.
     set_missing(&graph);
@@ -5647,10 +5653,10 @@ int main() {
     graph.pump_trace[75] = 100;
     command.args[0] = 4;
     M5Canvas pump_canvas;
-    display_ui_apply(pump_canvas, command, &graph);
-    assert(has_dot(pump_canvas, kTaskGraphPumpColor, 40, 256));
-    assert(has_line(pump_canvas, kTaskGraphPumpColor, 40, 256, 113, 212));
-    assert(has_line(pump_canvas, kTaskGraphPumpColor, 113, 212, 188, 168));
+    draw_task(pump_canvas, command, &graph);
+    assert(has_dot(pump_canvas, kDisplayPump, 40, 256));
+    assert(has_line(pump_canvas, kDisplayPump, 40, 256, 113, 212));
+    assert(has_line(pump_canvas, kDisplayPump, 113, 212, 188, 168));
     assert_canvas_bounds(pump_canvas);
 
     // Unobserved bridges stay connected; explicit gaps reset the segment.
@@ -5663,12 +5669,12 @@ int main() {
     for (uint8_t &value : graph.pump_trace) value = 254;
     command.args[0] = 2;
     M5Canvas heat_canvas;
-    display_ui_apply(heat_canvas, command, &graph);
-    assert(has_line(heat_canvas, kTaskGraphHeatColor, 40, 256, 43, 168));
-    assert(!has_line(heat_canvas, kTaskGraphHeatColor, 43, 168, 45, 168));
+    draw_task(heat_canvas, command, &graph);
+    assert(has_line(heat_canvas, kDisplayAmber, 40, 256, 43, 168));
+    assert(!has_line(heat_canvas, kDisplayAmber, 43, 168, 45, 168));
     bool later_heat_dot = false;
     for (const DrawCall &call : heat_canvas.calls)
-        if (call.kind == 2 && call.color == kTaskGraphHeatColor &&
+        if (call.kind == 2 && call.color == kDisplayAmber &&
             call.x1 == 51 && call.y1 == 212) later_heat_dot = true;
     assert(later_heat_dot);
 
@@ -5681,10 +5687,10 @@ int main() {
     graph.pump_trace[6] = 50;
     command.args[0] = 4;
     M5Canvas pump_gap_canvas;
-    display_ui_apply(pump_gap_canvas, command, &graph);
-    assert(has_line(pump_gap_canvas, kTaskGraphPumpColor, 40, 256, 43, 168));
-    assert(!has_line(pump_gap_canvas, kTaskGraphPumpColor, 43, 168, 45, 256));
-    assert(has_dot(pump_gap_canvas, kTaskGraphPumpColor, 51, 212));
+    draw_task(pump_gap_canvas, command, &graph);
+    assert(has_line(pump_gap_canvas, kDisplayPump, 40, 256, 43, 168));
+    assert(!has_line(pump_gap_canvas, kDisplayPump, 43, 168, 45, 256));
+    assert(has_dot(pump_gap_canvas, kDisplayPump, 51, 212));
 
     set_missing(&graph);
     graph.trace[0] = 132; graph.trace[1] = 3; // 90.0 C
@@ -5695,12 +5701,12 @@ int main() {
     command.args[0] = 1;
     command.args[1] = -32768;
     M5Canvas temperature_gap_canvas;
-    display_ui_apply(temperature_gap_canvas, command, &graph);
-    assert(has_line(temperature_gap_canvas, kTaskGraphTemperatureColor,
+    draw_task(temperature_gap_canvas, command, &graph);
+    assert(has_line(temperature_gap_canvas, kDisplayAccent,
                     40, 234, 43, 212));
-    assert(!has_line(temperature_gap_canvas, kTaskGraphTemperatureColor,
+    assert(!has_line(temperature_gap_canvas, kDisplayAccent,
                      43, 212, 45, 190));
-    assert(has_dot(temperature_gap_canvas, kTaskGraphTemperatureColor,
+    assert(has_dot(temperature_gap_canvas, kDisplayAccent,
                    47, 190));
 
     // Flow fills interior gaps and edge-holds only through the observed span.
@@ -5713,49 +5719,49 @@ int main() {
     set_u32(&command, 4, 12345);
     command.args[0] = 8;
     M5Canvas flow_canvas;
-    display_ui_apply(flow_canvas, command, &graph);
+    draw_task(flow_canvas, command, &graph);
     int flow_lines = 0;
     int flow_rightmost = 0;
     bool flow_slopes = false;
     for (const DrawCall &call : flow_canvas.calls) {
-        if (call.kind == 1 && call.color == kTaskGraphFlowColor) {
+        if (call.kind == 1 && call.color == kDisplayWeight) {
             ++flow_lines;
             flow_rightmost = std::max(flow_rightmost, call.x2);
             if (call.y1 != call.y2) flow_slopes = true;
-        } else if (call.kind == 2 && call.color == kTaskGraphFlowColor) {
+        } else if (call.kind == 2 && call.color == kDisplayWeight) {
             flow_rightmost = std::max(flow_rightmost, call.x1);
         }
     }
     assert(flow_lines > 10 && flow_slopes);
     assert(flow_rightmost == 86); // Exact 12.345 / 40 second plot endpoint.
-    assert(has_line(flow_canvas, kTaskGraphFlowColor, 85, 168, 86, 168));
+    assert(has_line(flow_canvas, kDisplayWeight, 85, 168, 86, 168));
 
     for (size_t i = 0; i < COFFEE_DISPLAY_UI_GRAPH_BINS; ++i)
         graph.trace[i * 4 + 3] = 254;
     graph.trace[10 * 4 + 3] = 125;
     M5Canvas held_flow_canvas;
-    display_ui_apply(held_flow_canvas, command, &graph);
-    assert(has_dot(held_flow_canvas, kTaskGraphFlowColor, 40, 212));
-    assert(has_line(held_flow_canvas, kTaskGraphFlowColor, 85, 212, 86, 212));
+    draw_task(held_flow_canvas, command, &graph);
+    assert(has_dot(held_flow_canvas, kDisplayWeight, 40, 212));
+    assert(has_line(held_flow_canvas, kDisplayWeight, 85, 212, 86, 212));
 
     // Samples beyond the observed endpoint do not count as available data.
     for (size_t i = 0; i < COFFEE_DISPLAY_UI_GRAPH_BINS; ++i)
         graph.trace[i * 4 + 3] = 254;
     graph.trace[37 * 4 + 3] = 250;
     M5Canvas future_only_canvas;
-    display_ui_apply(future_only_canvas, command, &graph);
-    assert(!has_color(future_only_canvas, kTaskGraphFlowColor));
+    draw_task(future_only_canvas, command, &graph);
+    assert(!has_color(future_only_canvas, kDisplayWeight));
 
     // A longer observed duration is clamped to the configured chart span.
     graph.trace[3] = 0;
     graph.trace[75 * 4 + 3] = 250;
     set_u32(&command, 4, 50000);
     M5Canvas clamped_canvas;
-    display_ui_apply(clamped_canvas, command, &graph);
+    draw_task(clamped_canvas, command, &graph);
     flow_rightmost = 0;
     for (const DrawCall &call : clamped_canvas.calls)
         if ((call.kind == 1 || call.kind == 2) &&
-            call.color == kTaskGraphFlowColor)
+            call.color == kDisplayWeight)
             flow_rightmost = std::max(flow_rightmost,
                 call.kind == 1 ? call.x2 : call.x1);
     assert(flow_rightmost == 188);

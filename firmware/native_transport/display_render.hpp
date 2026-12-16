@@ -404,7 +404,7 @@ static __attribute__((noinline)) uint64_t display_render_pass(M5Canvas *canvas,
                 display_chart(*canvas, state, action == DisplayAction::ChartWithWindows);
                 break;
             case DisplayAction::Primitive:
-                display_ui_apply(*canvas, cursor.command, graph);
+                display_ui_apply(*canvas, cursor.command);
                 break;
             default: return 0;
         }

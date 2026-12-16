@@ -45,6 +45,9 @@ struct Capture {
         calls.push_back(mark);
         return kind == COFFEE_CHART_MEASURE ? int(strlen(text)) * unit : 0;
     }
+    void fillCircle(int x, int y, int radius, uint16_t color) {
+        push(COFFEE_CHART_DOT, x, y, radius, 0, color, nullptr);
+    }
     void fillRect(int x, int y, int dx, int dy, uint16_t color) {
         push(COFFEE_CHART_RECT, x, y, dx, dy, color, nullptr);
     }
@@ -84,6 +87,7 @@ static const int Font0 = 0, DejaVu9 = 9, DejaVu12 = 12, DejaVu18 = 18, DejaVu24 
 #undef COFFEE_DISPLAY_BINDINGS_HPP
 #include "original_bindings.hpp"
 #include "original/pages.hpp"
+#include "original/plot.hpp"
 }
 
 static int before(void *c, unsigned kind, int x, int y, int x2, int y2, uint16_t ink, const char *s) {
@@ -205,6 +209,54 @@ static size_t pages() {
     return marks;
 }
 
+static size_t tasks() {
+    size_t marks = 0;
+    for (unsigned i = 0; i < 2048; ++i) {
+        Capture a = {i % 2 ? 240 : 320, 6, {}}, b = a;
+        coffee_canvas_t surface = {&b, after, nullptr, uint16_t(a.width()), uint16_t(a.height())};
+        coffee_display_ui_graph_t graph = {};
+        for (size_t j = 0; j < COFFEE_DISPLAY_UI_GRAPH_BINS; ++j) {
+            uint16_t temp = pick(4) ? pick(1501) : 65535 - pick(2);
+            graph.trace[j*4] = temp;
+            graph.trace[j*4+1] = temp >> 8;
+            graph.trace[j*4+2] = pick(3) ? pick(101) : 254 + pick(2);
+            graph.trace[j*4+3] = pick(6) ? 254 + pick(2) : pick(251);
+            graph.pressure_trace[j] = pick(3) ? pick(161) : 254 + pick(2);
+            graph.pump_trace[j] = pick(3) ? pick(101) : 254 + pick(2);
+        }
+        coffee_display_ui_command_t command = {};
+        command.opcode = COFFEE_DISPLAY_UI_TASK_GRAPH;
+        command.args[0] = (i / 2) % 32;
+        command.args[1] = pick(2) ? pick(1501) : INT16_MIN;
+        uint32_t span = i % 23 ? pick(450000) + 100 : UINT32_MAX;
+        uint32_t observed = pick(10) ? pick(500000) : 0;
+        uint32_t bloom[] = {pick(25000), 25000 + pick(45000)};
+        uint32_t pump = pick(75000);
+        memcpy(command.args + 2, &span, 4);
+        memcpy(command.args + 4, &observed, 4);
+        memcpy(command.payload.graph_args, bloom, 8);
+        command.payload.graph_args[4] = pick(2);
+        memcpy(command.payload.graph_args + 5, &pump, 4);
+        command.payload.graph_args[7] = pick(2);
+        original::display_ui_draw_task_graph(a, command, graph);
+        static const coffee_display_frame_t frame = {};
+        static const coffee_display_model_t model = {};
+        DisplayPass pass = {};
+        pass.frame = &frame;
+        pass.model = &model;
+        pass.commands = &command;
+        pass.count = 1;
+        pass.paint = true;
+        pass.graph = &graph;
+        coffee_display_cursor_t cursor = {};
+        DisplayCoefficient words = {};
+        assert(coffee_display_next(&pass, &cursor, &words) == DisplayAction::Paint);
+        coffee_display_paint(&surface, &pass, &cursor, nullptr);
+        marks += compare(i, a, b);
+    }
+    return marks;
+}
+
 int main() {
     size_t marks = 0;
     for (unsigned i = 0; i < 2048; ++i) {
@@ -279,5 +331,6 @@ int main() {
         marks += compare(i, a, b);
     }
     printf("PASS panel pages, %zu primitive calls across 2048 layouts\n", pages());
+    printf("PASS task graphs, %zu primitive calls across 2048 plots\n", tasks());
     printf("PASS display charts, %zu primitive calls across 4096 plots\n", marks);
 }

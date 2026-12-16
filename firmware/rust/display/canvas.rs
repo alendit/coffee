@@ -13,6 +13,7 @@ mod pages;
 mod panel;
 mod shot;
 mod stages;
+mod task;
 mod thermal;
 
 mod palette {
@@ -214,6 +215,11 @@ pub unsafe extern "C" fn coffee_display_paint(
     }
     if let (Some(pass), Some(cursor)) = (pass, cursor) {
         match cursor.command.opcode {
+            op::TASK_GRAPH => {
+                if let Some(graph) = pass.graph {
+                    canvas.task_plot(&cursor.command, graph);
+                }
+            }
             op::LIVE_GRAPH => canvas.shot(pass.frame, pass.goal),
             op::PLAN => {
                 if let Some(page) = pass.plan {

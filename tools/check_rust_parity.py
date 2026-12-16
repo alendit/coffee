@@ -68,6 +68,9 @@ def compare_display(work, flags, archive):
     subprocess.run([binary], check=True)
     original = work / "original"
     original.mkdir(exist_ok=True)
+    helpers = upstream("data_plane_display_helpers.inc.hpp")
+    (original / "plot.hpp").write_text(
+        helpers[helpers.index("constexpr uint8_t kTaskGraphTemperature"):helpers.index("bool display_ui_command_valid(")])
     render = upstream("display_render.hpp")
     (original / "pages.hpp").write_text(
         render[render.index("static void fit_plan_text("):render.index("void display_live_graph(")]

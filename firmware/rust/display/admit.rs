@@ -10,17 +10,35 @@ use op::*;
 const _: () =
     assert!(size_of::<UiCommand>() == 46 && core::mem::offset_of!(UiCommand, payload) == 22);
 
+pub(super) struct TaskPlot {
+    pub span: u32,
+    pub observed: u32,
+    pub bloom: Option<(u32, u32)>,
+    pub pump: Option<u32>,
+}
+
 impl UiCommand {
-    fn graph_valid(&self) -> bool {
-        let p = self.payload;
-        let target = u32::from(self.args[2] as u16) | (u32::from(self.args[3] as u16) << 16);
+    pub(super) fn task_plot(&self) -> TaskPlot {
+        let p = &self.payload;
+        let pair = |lo: i16, hi: i16| u32::from(lo as u16) | (u32::from(hi as u16) << 16);
         let start = u32::from_le_bytes([p[0], p[1], p[2], p[3]]);
         let end = u32::from_le_bytes([p[4], p[5], p[6], p[7]]);
-        let bloom = i16::from_le_bytes([p[8], p[9]]);
+        let marker = u32::from_le_bytes([p[10], p[11], p[12], p[13]]);
+        TaskPlot {
+            span: pair(self.args[2], self.args[3]),
+            observed: pair(self.args[4], self.args[5]),
+            bloom: (p[8] != 0 || p[9] != 0).then_some((start, end)),
+            pump: (p[14] != 0 || p[15] != 0).then_some(marker),
+        }
+    }
+
+    fn graph_valid(&self) -> bool {
+        let plot = self.task_plot();
+        let bloom = i16::from_le_bytes([self.payload[8], self.payload[9]]);
         (0..=31).contains(&self.args[0])
             && (self.args[1] == i16::MIN || (0..=1500).contains(&self.args[1]))
-            && (bloom == 0 || (bloom == 1 && end > start))
-            && target >= 100
+            && (bloom == 0 || (bloom == 1 && plot.bloom.is_some_and(|(start, end)| end > start)))
+            && plot.span >= 100
     }
 
     fn template_valid(&self) -> bool {
