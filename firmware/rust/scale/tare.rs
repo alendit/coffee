@@ -1,0 +1,170 @@
+//! A tare is verified only after a newer zero-weight sample from the
+//! connection that completed the write. The manager and UI serialize queue
+//! admission with the same short lock that protects the other radio commands.
+use crate::snapshots::{TareInput as Input, TareView as View};
+use core::mem::MaybeUninit;
+
+include!(concat!(env!("OUT_DIR"), "/tare_commands.rs"));
+const VERIFY_US: u64 = 2_500_000;
+
+#[derive(Clone, Copy, PartialEq)]
+#[repr(u8)]
+enum Phase {
+    Idle,
+    Queued,
+    Submitted,
+    Delivered,
+    Verified,
+    Unknown,
+}
+
+// The zeroed publication slot starts idle. Only Rust writes this object.
+// The C boundary sees a detached View, never a borrow of these fields.
+#[repr(C)]
+pub(super) struct Tare {
+    started: u64,
+    completed: u64,
+    id: u32,
+    acknowledged: u32,
+    result: i32,
+    generation: u32,
+    sequence: u32,
+    address: [u8; 6],
+    address_type: u8,
+    phase: Phase,
+}
+
+const _: () = {
+    assert!(size_of::<Tare>() == 48);
+    assert!(Phase::Idle as u8 == 0);
+};
+
+impl Tare {
+    fn busy(&self) -> bool {
+        matches!(self.phase, Phase::Queued | Phase::Submitted)
+    }
+
+    fn pending(&self) -> bool {
+        self.busy() || self.phase == Phase::Delivered
+    }
+
+    fn deadline(&self) -> u64 {
+        if self.phase == Phase::Delivered && self.completed != 0 {
+            self.completed.saturating_add(VERIFY_US)
+        } else {
+            u64::MAX
+        }
+    }
+
+    fn view(&self) -> View {
+        View {
+            started_us: self.started,
+            completed_us: self.completed,
+            deadline_us: self.deadline(),
+            id: self.id,
+            acknowledged: self.acknowledged,
+            generation: self.generation,
+            sequence: self.sequence,
+            result: self.result,
+            state: self.phase as u8,
+            payload: [0x03, 0x0a, 0x01, 0x00, 0x00, 0x08],
+            pending: self.pending() as u8,
+            address_type: self.address_type,
+            address: self.address,
+        }
+    }
+
+    fn plan(&self, input: &Input) -> Option<Self> {
+        if self.pending() || (input.automatic == 0 && input.ticket != self.id) {
+            return None;
+        }
+        Some(Self {
+            id: self.id.wrapping_add(1).max(1),
+            acknowledged: self.id,
+            phase: Phase::Queued,
+            started: input.now_us,
+            completed: 0,
+            result: 0,
+            generation: input.generation,
+            sequence: input.sequence,
+            address_type: input.address_type,
+            address: input.address,
+        })
+    }
+
+    fn advance(&mut self, op: u8, input: &Input) -> bool {
+        match op {
+            SUBMIT if self.phase == Phase::Queued && input.ticket == self.id => {
+                self.phase = Phase::Submitted;
+                self.started = input.now_us;
+            }
+            RECEIPT if self.phase == Phase::Submitted => {
+                self.result = input.result;
+                if input.result == 0 {
+                    self.phase = Phase::Delivered;
+                    self.completed = input.received_us;
+                    self.generation = input.generation;
+                    self.sequence = input.sequence;
+                } else {
+                    self.phase = Phase::Unknown;
+                }
+            }
+            OBSERVE if self.phase == Phase::Delivered => {
+                if input.valid != 0
+                    && input.generation == self.generation
+                    && input.sequence > self.sequence
+                    && input.received_us > self.completed
+                    && input.weight == 0
+                {
+                    self.phase = Phase::Verified;
+                } else if self.completed != 0 && input.now_us >= self.deadline() {
+                    self.phase = Phase::Unknown;
+                    self.result = input.result;
+                } else {
+                    return false;
+                }
+            }
+            LOST if self.pending() => {
+                self.phase = Phase::Unknown;
+                self.result = input.result;
+            }
+            _ => return false,
+        }
+        true
+    }
+}
+
+#[unsafe(no_mangle)]
+pub(super) extern "C" fn coffee_tare_step(
+    state: &mut Tare,
+    op: u8,
+    input: Option<&Input>,
+    out: Option<&mut MaybeUninit<View>>,
+) -> bool {
+    if op == BUSY {
+        return state.busy();
+    }
+    let accepted = match (op, input) {
+        (READ, _) => true,
+        (PLAN | ENQUEUED, Some(input)) => {
+            if let Some(candidate) = state.plan(input) {
+                if op == PLAN {
+                    if let Some(out) = out {
+                        out.write(candidate.view());
+                    }
+                    return true;
+                }
+                *state = candidate;
+                true
+            } else {
+                false
+            }
+        }
+        (_, Some(input)) => state.advance(op, input),
+        _ => false,
+    };
+    if let Some(out) = out {
+        out.write(state.view());
+    }
+    accepted
+}

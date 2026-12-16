@@ -96,15 +96,5 @@ uint32_t coffee_scale_lifecycle_reconnect_delay_ms(
 #endif
 uint64_t coffee_scale_lifecycle_schedule_reconnect_retry_us(
     coffee_scale_lifecycle_t *lifecycle, uint64_t now_us);
-bool coffee_scale_tare_request_allowed(coffee_scale_tare_state_t state,
-                                       uint32_t request_id,
-                                       uint32_t acknowledge_id);
-bool coffee_scale_tare_verify_candidate(
-    coffee_scale_tare_state_t state, uint32_t sample_generation,
-    uint32_t sample_sequence, uint64_t sample_received_us,
-    int32_t sample_weight_cg, uint32_t tare_generation,
-    uint32_t tare_sequence_at_transport, uint64_t tare_transport_us);
-bool coffee_scale_tare_disposition_unknown_on_disconnect(
-    coffee_scale_tare_state_t state);
 
 #endif

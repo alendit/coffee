@@ -138,8 +138,7 @@ static mp_obj_t coffee_ble_probe(mp_obj_t kind_obj) {
     portENTER_CRITICAL(&owner_mux);
     if (lifecycle.state != COFFEE_SCALE_READY || !live.connected ||
         disconnect_pending || scan_request_pending || selection_request_pending ||
-        termination_pending || tare_state == TARE_QUEUED ||
-        tare_state == TARE_SUBMITTED ||
+        termination_pending || tare_busy_locked() ||
         (cccd_readback_started && !cccd_readback_result_seen) ||
         request_queue == NULL) {
         portEXIT_CRITICAL(&owner_mux);
@@ -181,10 +180,7 @@ static mp_obj_t coffee_ble_tare_with_ack(mp_obj_t acknowledge_obj) {
     owner_request_t request = { .kind = REQUEST_TARE,
         .acknowledge_tare_id = (uint32_t)acknowledge };
     uint64_t request_started_us = (uint64_t)esp_timer_get_time();
-    uint8_t request_address_type = 0;
-    uint8_t request_address[6] = { 0 };
-    uint32_t request_generation = 0;
-    uint32_t request_sequence = 0;
+    coffee_tare_view_t view;
     portENTER_CRITICAL(&owner_mux);
     if (lifecycle.state != COFFEE_SCALE_READY || !live.connected ||
         command_value_handle == 0) {
@@ -196,12 +192,11 @@ static mp_obj_t coffee_ble_tare_with_ack(mp_obj_t acknowledge_obj) {
         mp_raise_msg(&mp_type_RuntimeError,
             MP_ERROR_TEXT("diagnostic GATT operation is still pending"));
     }
-    if (!coffee_scale_tare_request_allowed(tare_state, tare_id,
-            request.acknowledge_tare_id)) {
-        bool pending = tare_state == TARE_QUEUED || tare_state == TARE_SUBMITTED ||
-            tare_state == TARE_TRANSPORT_COMPLETE;
-        bool no_prior = tare_id == 0 && request.acknowledge_tare_id != 0;
-        portEXIT_CRITICAL(&owner_mux);
+    int result = queue_tare_locked(&request, request_started_us, &view);
+    portEXIT_CRITICAL(&owner_mux);
+    if (result == TARE_REFUSED) {
+        bool pending = view.pending;
+        bool no_prior = view.id == 0 && request.acknowledge_tare_id != 0;
         if (pending) {
             mp_raise_msg(&mp_type_RuntimeError,
                 MP_ERROR_TEXT("previous tare is still pending"));
@@ -212,19 +207,10 @@ static mp_obj_t coffee_ble_tare_with_ack(mp_obj_t acknowledge_obj) {
         mp_raise_msg(&mp_type_RuntimeError,
             MP_ERROR_TEXT("read the previous tare disposition before requesting another"));
     }
-    if (!queue_tare_locked(&request, request_started_us)) {
-        portEXIT_CRITICAL(&owner_mux);
+    if (result == TARE_FULL)
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("scale request queue is full"));
-    }
-    request_address_type = tare_address_type;
-    memcpy(request_address, tare_address, sizeof(request_address));
-    request_generation = tare_generation;
-    request_sequence = tare_sequence_at_transport;
-    portEXIT_CRITICAL(&owner_mux);
-    submit_scale_quality(COFFEE_SHOT_SCALE_REASON_TARE_REQUEST,
-        request_started_us, request_generation, request_sequence,
-        request_address_type, request_address, 1, request.tare_id,
-        (int32_t)request.acknowledge_tare_id);
+    tare_quality(&view, COFFEE_SHOT_SCALE_REASON_TARE_REQUEST, request_started_us,
+        (int32_t)view.acknowledged);
     wake_manager();
     return mp_obj_new_int_from_uint(request.tare_id);
 }

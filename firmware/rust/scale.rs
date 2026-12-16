@@ -5,6 +5,7 @@ mod gatt;
 mod lifecycle;
 mod manager;
 mod probe;
+mod tare;
 mod timer;
 
 const FRAME_BYTES: usize = 20;

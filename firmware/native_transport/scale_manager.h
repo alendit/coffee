@@ -34,6 +34,33 @@
 #define COFFEE_RADIO_PROBE_RESULT 25U
 #define COFFEE_RADIO_CLOCK 26U
 
+// The request queue and its receipt share owner_mux. Planning a request
+// cannot change the prior disposition if the queue rejects the send.
+#define COFFEE_TARE_CMD_READ 1U
+#define COFFEE_TARE_CMD_PLAN 2U
+#define COFFEE_TARE_CMD_ENQUEUED 3U
+#define COFFEE_TARE_CMD_SUBMIT 4U
+#define COFFEE_TARE_CMD_RECEIPT 5U
+#define COFFEE_TARE_CMD_OBSERVE 6U
+#define COFFEE_TARE_CMD_LOST 7U
+#define COFFEE_TARE_CMD_BUSY 8U
+
+typedef struct {
+    uint64_t now_us, received_us;
+    uint32_t ticket, generation, sequence;
+    int32_t result, weight;
+    uint8_t valid, automatic, address_type, address[6];
+} coffee_tare_input_t;
+
+typedef struct {
+    uint64_t started_us, completed_us, deadline_us;
+    uint32_t id, acknowledged, generation, sequence;
+    int32_t result;
+    uint8_t state, pending, address_type, address[6], payload[6];
+} coffee_tare_view_t;
+
+typedef struct { uint64_t opaque[6]; } coffee_tare_t;
+
 // A detached callback has already passed the live connection fence.
 // Never expose or borrow the manager's GATT state to report diagnostics.
 #define COFFEE_RADIO_LINK_BEGIN 1U
@@ -126,6 +153,7 @@ typedef struct {
     coffee_scale_gatt_ops_t gatt;
 } coffee_radio_driver_t;
 void coffee_scale_task(void *driver);
+bool coffee_tare_step(coffee_tare_t *, uint8_t, const coffee_tare_input_t *, coffee_tare_view_t *);
 #ifdef __cplusplus
 }
 #endif

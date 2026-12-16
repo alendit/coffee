@@ -1,27 +1,3 @@
-static void mark_tare_unknown(int status) {
-    bool changed = false;
-    uint32_t request_id = 0;
-    uint32_t generation = 0;
-    uint32_t sequence = 0;
-    uint8_t address_type = 0;
-    uint8_t address[6] = { 0 };
-    portENTER_CRITICAL(&owner_mux);
-    if (coffee_scale_tare_disposition_unknown_on_disconnect(tare_state)) {
-        tare_state = TARE_UNKNOWN;
-        tare_transport_status = status;
-        changed = true;
-        request_id = tare_id;
-        generation = tare_generation;
-        sequence = tare_sequence_at_transport;
-        address_type = tare_address_type;
-        memcpy(address, tare_address, sizeof(address));
-    }
-    portEXIT_CRITICAL(&owner_mux);
-    if (changed) submit_scale_quality(COFFEE_SHOT_SCALE_REASON_TARE_UNKNOWN,
-        (uint64_t)esp_timer_get_time(), generation, sequence, address_type,
-        address, 1, request_id, status);
-}
-
 static bool callback_connection_is_current(const callback_event_t *event) {
     bool current;
     portENTER_CRITICAL(&owner_mux);
@@ -133,52 +109,6 @@ static void publish_probe_result(const coffee_radio_turn_t *turn) {
 }
 #endif
 
-static void update_tare_from_snapshot(const coffee_scale_snapshot_t *snapshot,
-                                      uint64_t now_us) {
-    bool verified = false;
-    bool unknown = false;
-    uint32_t request_id = 0;
-    uint32_t generation = snapshot->generation;
-    uint32_t sequence = snapshot->sequence;
-    uint8_t address_type = 0;
-    uint8_t address[6] = { 0 };
-    if (snapshot->valid) {
-        portENTER_CRITICAL(&owner_mux);
-        if (coffee_scale_tare_verify_candidate(tare_state,
-                snapshot->generation, snapshot->sequence, snapshot->received_us,
-                snapshot->decoded.weight_cg, tare_generation,
-                tare_sequence_at_transport, tare_completed_us)) {
-            tare_state = TARE_VERIFIED;
-            verified = true;
-            request_id = tare_id;
-            generation = tare_generation;
-            sequence = tare_sequence_at_transport;
-            address_type = tare_address_type;
-            memcpy(address, tare_address, sizeof(address));
-        }
-        portEXIT_CRITICAL(&owner_mux);
-    }
-    portENTER_CRITICAL(&owner_mux);
-    if (tare_state == TARE_TRANSPORT_COMPLETE && tare_completed_us != 0 &&
-        now_us - tare_completed_us >= COFFEE_BLE_TARE_VERIFY_MS * 1000ULL) {
-        tare_state = TARE_UNKNOWN;
-        tare_transport_status = BLE_HS_ETIMEOUT;
-        unknown = true;
-        request_id = tare_id;
-        generation = tare_generation;
-        sequence = tare_sequence_at_transport;
-        address_type = tare_address_type;
-        memcpy(address, tare_address, sizeof(address));
-    }
-    portEXIT_CRITICAL(&owner_mux);
-    if (verified) submit_scale_quality(COFFEE_SHOT_SCALE_REASON_TARE_VERIFIED,
-        snapshot->received_us, generation, sequence, address_type, address,
-        1, request_id, 0);
-    if (unknown) submit_scale_quality(COFFEE_SHOT_SCALE_REASON_TARE_UNKNOWN,
-        now_us, generation, sequence, address_type, address, 1, request_id,
-        BLE_HS_ETIMEOUT);
-}
-
 static void publish_stream_ready(const coffee_radio_link_t *link) {
     if (lifecycle_transition(COFFEE_SCALE_READY,
                              COFFEE_SCALE_STAGE_SUBSCRIBE)) {
@@ -236,45 +166,8 @@ static void process_write_event(const callback_event_t *event,
         portEXIT_CRITICAL(&owner_mux);
         return;
     }
-    if (event->subkind == WRITE_TARE) {
-        bool completed = false;
-        bool unknown = false;
-        uint32_t request_id = 0;
-        uint32_t generation = 0;
-        uint32_t sequence = 0;
-        uint8_t address_type = 0;
-        uint8_t address[6] = { 0 };
-        portENTER_CRITICAL(&owner_mux);
-        if (tare_state == TARE_SUBMITTED) {
-            request_id = tare_id;
-            generation = tare_generation;
-            sequence = tare_sequence_at_transport;
-            address_type = tare_address_type;
-            memcpy(address, tare_address, sizeof(address));
-            if (event->status == 0) {
-                tare_state = TARE_TRANSPORT_COMPLETE;
-                tare_completed_us = event->received_us;
-                tare_transport_status = 0;
-                tare_sequence_at_transport = live.sample.sequence;
-                tare_generation = live.sample.generation;
-                sequence = tare_sequence_at_transport;
-                generation = tare_generation;
-                completed = true;
-            } else {
-                tare_state = TARE_UNKNOWN;
-                tare_transport_status = event->status;
-                unknown = true;
-            }
-        }
-        portEXIT_CRITICAL(&owner_mux);
-        if (completed) submit_scale_quality(
-            COFFEE_SHOT_SCALE_REASON_TARE_TRANSPORT_COMPLETE,
-            event->received_us, generation, sequence, address_type, address,
-            1, request_id, 0);
-        if (unknown) submit_scale_quality(COFFEE_SHOT_SCALE_REASON_TARE_UNKNOWN,
-            event->received_us, generation, sequence, address_type, address,
-            1, request_id, event->status);
-    }
+    if (event->subkind == WRITE_TARE)
+        tare_write_receipt(event->received_us, event->status);
 }
 
 static void process_scan_complete(const callback_event_t *event,

@@ -79,12 +79,8 @@ static mp_obj_t status_object(void) {
     ble_addr_t selected_address;
     bool is_connected;
     uint8_t retry_count;
-    tare_state_t tare;
-    uint32_t current_tare_id;
-    uint32_t visible_tare_id;
+    coffee_tare_view_t tare;
     uint32_t current_connection_generation;
-    int32_t tare_status;
-    uint64_t tare_started, tare_completed;
     coffee_bookoo_timer_status_t brew_timer_status;
     uint32_t brew_timer_event_drops;
     uint64_t gatt_ready_at_us_copy;
@@ -155,12 +151,7 @@ static mp_obj_t status_object(void) {
     is_connected = live.connected && !disconnect_pending;
     current_connection_generation = live.generation;
     retry_count = lifecycle.reconnect_attempts;
-    tare = tare_state;
-    current_tare_id = tare_id;
-    visible_tare_id = tare_acknowledged_id;
-    tare_status = tare_transport_status;
-    tare_started = tare_started_us;
-    tare_completed = tare_completed_us;
+    coffee_tare_step(&tare_owner, COFFEE_TARE_CMD_READ, NULL, &tare);
     brew_timer_event_drops = coffee_timer_snapshot(&brew_timer_owner,
         &brew_timer_events, &brew_timer_status);
     gatt_ready_at_us_copy = gatt_ready_at_us;
@@ -386,16 +377,16 @@ static mp_obj_t status_object(void) {
     put(result, MP_QSTR_callback_event_drops, mp_obj_new_int_from_uint(event_drops));
     put(result, MP_QSTR_advertisement_drops, mp_obj_new_int_from_uint(adv_drops));
     mp_obj_t tare_object = mp_obj_new_dict(0);
-    put(tare_object, MP_QSTR_request_id, mp_obj_new_int_from_uint(current_tare_id));
-    put(tare_object, MP_QSTR_state, mp_obj_new_str(tare_state_string(tare),
-                                            strlen(tare_state_string(tare))));
+    put(tare_object, MP_QSTR_request_id, mp_obj_new_int_from_uint(tare.id));
+    put(tare_object, MP_QSTR_state, mp_obj_new_str(tare_state_string((tare_state_t)tare.state),
+                                            strlen(tare_state_string((tare_state_t)tare.state))));
     put(tare_object, MP_QSTR_acknowledged_request_id,
-        mp_obj_new_int_from_uint(visible_tare_id));
-    put(tare_object, MP_QSTR_transport_status, mp_obj_new_int(tare_status));
-    put(tare_object, MP_QSTR_started_us, tare_started == 0 ? mp_const_none :
-        mp_obj_new_int_from_ull(tare_started));
-    put(tare_object, MP_QSTR_completed_us, tare_completed == 0 ? mp_const_none :
-        mp_obj_new_int_from_ull(tare_completed));
+        mp_obj_new_int_from_uint(tare.acknowledged));
+    put(tare_object, MP_QSTR_transport_status, mp_obj_new_int(tare.result));
+    put(tare_object, MP_QSTR_started_us, tare.started_us == 0 ? mp_const_none :
+        mp_obj_new_int_from_ull(tare.started_us));
+    put(tare_object, MP_QSTR_completed_us, tare.completed_us == 0 ? mp_const_none :
+        mp_obj_new_int_from_ull(tare.completed_us));
     put(result, MP_QSTR_tare, tare_object);
     mp_obj_t brew_timer = mp_obj_new_dict(0);
     const char *brew_timer_state = coffee_bookoo_timer_state_name(

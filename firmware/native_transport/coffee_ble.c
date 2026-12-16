@@ -57,7 +57,6 @@
 #define COFFEE_BLE_SCAN_MS 8000
 #define COFFEE_BLE_RECONNECT_SCAN_MS 2000
 #define COFFEE_BLE_CONNECT_MS 10000
-#define COFFEE_BLE_TARE_VERIFY_MS 2500U
 #define COFFEE_BLE_SAMPLE_FRESH_MS 1000U
 #define COFFEE_BLE_MAX_CANDIDATES 8U
 #define COFFEE_BLE_NAME_BYTES 24U
@@ -196,7 +195,6 @@ static const ble_uuid16_t BOOKOO_SERVICE_UUID = BLE_UUID16_INIT(0x0FFE);
 static const ble_uuid16_t BOOKOO_NOTIFY_UUID = BLE_UUID16_INIT(0xFF11);
 static const ble_uuid16_t BOOKOO_COMMAND_UUID = BLE_UUID16_INIT(0xFF12);
 static const ble_uuid16_t BOOKOO_CCCD_UUID = BLE_UUID16_INIT(0x2902);
-static const uint8_t BOOKOO_PLAIN_TARE[] = {0x03, 0x0A, 0x01, 0x00, 0x00, 0x08};
 
 static portMUX_TYPE owner_mux = portMUX_INITIALIZER_UNLOCKED;
 static portMUX_TYPE pipeline_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -305,16 +303,6 @@ static bool pending_manual_scan;
 static bool pending_selection;
 static bool selection_request_pending;
 static ble_addr_t pending_device;
-static tare_state_t tare_state;
-static uint32_t tare_id;
-static uint32_t tare_acknowledged_id;
-static int32_t tare_transport_status;
-static uint64_t tare_started_us;
-static uint64_t tare_completed_us;
-static uint32_t tare_generation;
-static uint32_t tare_sequence_at_transport;
-static uint8_t tare_address_type;
-static uint8_t tare_address[6];
 static uint32_t start_internal_free;
 static uint32_t start_internal_largest;
 static uint32_t start_psram_free;
@@ -346,6 +334,7 @@ static void startup_deadline_callback(void *argument);
 
 #include "coffee_ble_gatt_setup.inc.h"
 
+#include "coffee_ble_tare.inc.h"
 #include "coffee_ble_event_processor.inc.h"
 
 #ifdef COFFEE_BLE_ATT_RX_DIAG
@@ -360,7 +349,7 @@ static void execute_diagnostic_probe(const owner_request_t *request,
         diagnostic_probe.kind == request->probe_kind &&
         lifecycle.state == COFFEE_SCALE_READY && live.connected &&
         !disconnect_pending &&
-        tare_state != TARE_QUEUED && tare_state != TARE_SUBMITTED &&
+        !tare_busy_locked() &&
         (!cccd_readback_started || cccd_readback_result_seen) &&
         diagnostic_probe.connection == connection_handle &&
         diagnostic_probe.generation == live.generation &&

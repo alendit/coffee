@@ -1,4 +1,4 @@
-//! Startup, reconnect backoff, and verification of a tare after write completion.
+//! Startup, reconnect backoff and connection state.
 #[cfg(not(target_arch = "xtensa"))]
 use crate::Context;
 use core::mem::MaybeUninit;
@@ -243,42 +243,6 @@ pub extern "C" fn coffee_scale_lifecycle_schedule_reconnect_retry_us(
     }
     let delay = coffee_scale_lifecycle_reconnect_delay_ms(owner.as_deref());
     now.wrapping_add(u64::from(delay) * 1000)
-}
-
-const TRANSPORT_COMPLETE: u32 = 3;
-const VERIFIED: u32 = 4;
-const UNKNOWN: u32 = 5;
-
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_scale_tare_request_allowed(state: u32, id: u32, ack: u32) -> bool {
-    match state {
-        0 => id == 0 && ack == 0,
-        VERIFIED | UNKNOWN => id != 0 && id == ack,
-        _ => false,
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_scale_tare_verify_candidate(
-    state: u32,
-    generation: u32,
-    seq: u32,
-    received: u64,
-    weight: i32,
-    tare_generation: u32,
-    tare_seq: u32,
-    completed: u64,
-) -> bool {
-    state == TRANSPORT_COMPLETE
-        && generation == tare_generation
-        && seq > tare_seq
-        && received > completed
-        && weight == 0
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_scale_tare_disposition_unknown_on_disconnect(state: u32) -> bool {
-    matches!(state, 1..=TRANSPORT_COMPLETE)
 }
 
 const _: () = assert!(size_of::<Lifecycle>() == 16);

@@ -8,26 +8,6 @@ static bool tare_diagnostic_busy_locked(void) {
 #endif
 }
 
-static bool queue_tare_locked(owner_request_t *request, uint64_t at_us) {
-    request->tare_id = tare_id + 1;
-    if (request->tare_id == 0) request->tare_id = 1;
-    if (request_queue == NULL || xQueueSend(request_queue, request, 0) != pdTRUE)
-        return false;
-    tare_id = request->tare_id;
-    tare_state = TARE_QUEUED;
-    tare_transport_status = 0;
-    tare_started_us = at_us;
-    tare_completed_us = 0;
-    tare_acknowledged_id = request->acknowledge_tare_id;
-    tare_generation = live.generation;
-    tare_sequence_at_transport = live.sample.sequence;
-    const ble_addr_t *device = connected_device_set ?
-        &connected_device : &remembered_device;
-    tare_address_type = device->type;
-    memcpy(tare_address, device->val, sizeof(tare_address));
-    return true;
-}
-
 static void execute_request(const owner_request_t *request,
                             coffee_radio_turn_t *turn) {
     uint64_t request_now_us = (uint64_t)esp_timer_get_time();
@@ -162,42 +142,7 @@ static void execute_request(const owner_request_t *request,
         }
         return;
     }
-    if (request->kind == REQUEST_TARE) {
-        portENTER_CRITICAL(&owner_mux);
-        uint16_t handle = command_value_handle;
-        uint16_t connection = connection_handle;
-        uint32_t generation = tare_generation;
-        uint32_t connection_generation = live.generation;
-        uint32_t sequence = tare_sequence_at_transport;
-        uint8_t address_type = tare_address_type;
-        uint8_t address[6];
-        memcpy(address, tare_address, sizeof(address));
-        bool ready = lifecycle.state == COFFEE_SCALE_READY && live.connected &&
-            tare_state == TARE_QUEUED && request->tare_id == tare_id;
-        if (ready) {
-            tare_state = TARE_SUBMITTED;
-            tare_started_us = request_now_us;
-            tare_completed_us = 0;
-        }
-        portEXIT_CRITICAL(&owner_mux);
-        if (!ready || handle == 0) {
-            mark_tare_unknown(ESP_ERR_INVALID_STATE);
-            return;
-        }
-        if (request->shot_start_tare)
-            submit_scale_quality(COFFEE_SHOT_SCALE_REASON_TARE_REQUEST,
-                request_now_us, generation, sequence, address_type, address,
-                1, request->tare_id, (int32_t)request->acknowledge_tare_id);
-        submit_scale_quality(COFFEE_SHOT_SCALE_REASON_TARE_SUBMITTED,
-            request_now_us, generation, sequence, address_type, address, 1,
-            request->tare_id, request->shot_start_tare ?
-                COFFEE_SHOT_SCALE_TARE_AT_SHOT_START : 0);
-        int result = ble_gattc_write_flat(connection, handle,
-            BOOKOO_PLAIN_TARE, sizeof(BOOKOO_PLAIN_TARE),
-            tare_write_complete_callback,
-            (void *)(uintptr_t)connection_generation);
-        if (result != 0) mark_tare_unknown(result);
-    }
+    if (request->kind == REQUEST_TARE) submit_tare(request, request_now_us);
 }
 
 static coffee_timer_link_t timer_link_locked(void) {
@@ -217,11 +162,10 @@ static void process_brew_timer_events_locked(uint64_t now_us) {
     const coffee_timer_link_t link = timer_link_locked();
     while (coffee_timer_drain(&brew_timer_owner, &brew_timer_events, &link,
             now_us, COFFEE_BLE_MTU_SETUP_TIMEOUT_US)) {
-        if (!tare_diagnostic_busy_locked() &&
-            coffee_scale_tare_request_allowed(tare_state, tare_id, tare_id)) {
-            owner_request_t request = { .kind = REQUEST_TARE,
-                .acknowledge_tare_id = tare_id, .shot_start_tare = true };
-            (void)queue_tare_locked(&request, now_us);
+        if (!tare_diagnostic_busy_locked()) {
+            owner_request_t request = { .kind = REQUEST_TARE, .shot_start_tare = true };
+            coffee_tare_view_t view;
+            (void)queue_tare_locked(&request, now_us, &view);
         }
     }
 }
@@ -240,8 +184,7 @@ static void advance_brew_timer(void) {
     /* An end already published by telemetry cancels an unsent start. */
     process_brew_timer_events_locked(now_us);
     const coffee_timer_link_t link = timer_link_locked();
-    const bool busy = tare_state == TARE_QUEUED || tare_state == TARE_SUBMITTED ||
-        tare_diagnostic_busy_locked();
+    const bool busy = tare_busy_locked() || tare_diagnostic_busy_locked();
     const uint8_t command = coffee_timer_prepare(&brew_timer_owner, &link, busy,
         now_us, COFFEE_BLE_MTU_SETUP_TIMEOUT_US, ESP_ERR_INVALID_STATE, payload);
     const uint16_t connection = connection_handle;
@@ -332,8 +275,9 @@ static void sample_deadlines(coffee_radio_turn_t *turn) {
     uint64_t *at = turn->deadlines;
     portENTER_CRITICAL(&owner_mux);
     at[0] = reconnect_deadline_valid ? reconnect_deadline_us : UINT64_MAX;
-    at[1] = (tare_state == TARE_TRANSPORT_COMPLETE && tare_completed_us != 0) ?
-        tare_completed_us + COFFEE_BLE_TARE_VERIFY_MS * 1000ULL : UINT64_MAX;
+    coffee_tare_view_t tare;
+    coffee_tare_step(&tare_owner, COFFEE_TARE_CMD_READ, NULL, &tare);
+    at[1] = tare.deadline_us;
     uint64_t timer = coffee_bookoo_timer_deadline_us(&brew_timer_owner);
     at[2] = timer == 0 ? UINT64_MAX : timer;
     at[3] = UINT64_MAX;

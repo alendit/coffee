@@ -43,6 +43,8 @@ const RECORDS: &[(&str, &str)] = &[
     ("temperature_learning_runtime_status", "Learning"),
     ("pressure_event", "PressureEvent"),
     ("scale_raw_frame", "RawFrame"),
+    ("tare_input", "TareInput"),
+    ("tare_view", "TareView"),
     ("radio_config", "RadioConfig"),
     ("radio_link", "RadioLink"),
     ("radio_handles", "RadioHandles"),
@@ -181,6 +183,7 @@ fn main() {
         ("COFFEE_RECORD_", "recorder_commands.rs"),
         ("COFFEE_TOUCH_IO_", "touch_commands.rs"),
         ("COFFEE_RADIO_", "radio_commands.rs"),
+        ("COFFEE_TARE_CMD_", "tare_commands.rs"),
         ("COFFEE_DRIVE_", "drive_commands.rs"),
         ("COFFEE_DIMMER_", "dimmer_commands.rs"),
         ("COFFEE_PAIR_", "pair_commands.rs"),
@@ -203,7 +206,12 @@ fn main() {
                 if prefix == "COFFEE_DRIVE_"
                     && matches!(
                         key,
-                        "PREEMPT" | "BEGIN" | "END" | "BLOOM" | "SET_BLOOM_DRIVE"
+                        "PREEMPT"
+                            | "BEGIN"
+                            | "END"
+                            | "BLOOM"
+                            | "SET_BLOOM_DRIVE"
+                            | "CHANGE_INTERFACE"
                     )
                 {
                     writeln!(commands, "#[cfg(not(target_arch=\"xtensa\"))]").unwrap();

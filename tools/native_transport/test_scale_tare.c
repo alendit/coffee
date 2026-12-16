@@ -1,0 +1,133 @@
+// Exercise the actual ring admission, hardware write, transport acknowledgment
+// and observation adapters. Only the queue, radio, clock and event sink are local.
+#include "scale_manager.h"
+#include "bookoo_scale_lifecycle.h"
+#include <assert.h>
+#include <string.h>
+
+typedef struct { uint8_t type, val[6]; } ble_addr_t;
+typedef struct { bool shot_start_tare; uint32_t tare_id, acknowledge_tare_id; } owner_request_t;
+static coffee_scale_live_t live;
+static coffee_scale_lifecycle_t lifecycle;
+static ble_addr_t connected_device = {1, {1,2,3,4,5,6}}, remembered_device;
+static bool connected_device_set = true, locked, full;
+static owner_request_t queued, *request_queue = &queued;
+static uint16_t command_value_handle = 9, connection_handle = 7;
+static int write_result;
+static uint8_t reasons[40];
+static unsigned count;
+#define portENTER_CRITICAL(mux) do { assert(!locked); locked = true; } while (0)
+#define portEXIT_CRITICAL(mux) do { assert(locked); locked = false; } while (0)
+enum { pdTRUE = 1, ESP_ERR_INVALID_STATE = 80, BLE_HS_ETIMEOUT = 81,
+       TARE_VERIFIED = COFFEE_SCALE_TARE_VERIFIED,
+       TARE_TRANSPORT_COMPLETE = COFFEE_SCALE_TARE_TRANSPORT_COMPLETE };
+static int xQueueSend(owner_request_t *out, const owner_request_t *in, int wait) {
+    assert(locked && !wait);
+    if (full) return 0;
+    *out = *in;
+    return pdTRUE;
+}
+static uint64_t esp_timer_get_time(void) { return 6000; }
+static void submit_scale_quality(uint8_t reason, uint64_t at, uint32_t generation,
+        uint32_t sequence, uint8_t type, const uint8_t *address, uint32_t n,
+        uint32_t ticket, int32_t result) {
+    assert(!locked && generation == 3 && sequence >= 10 && type == 1 && n == 1 && at);
+    assert(ticket && count < sizeof(reasons) && !memcmp(address, connected_device.val, 6));
+    if (reason == COFFEE_SHOT_SCALE_REASON_TARE_UNKNOWN) assert(result);
+    reasons[count++] = reason;
+}
+static void tare_write_complete_callback(void) {}
+static int ble_gattc_write_flat(uint16_t connection, uint16_t handle,
+        const uint8_t *data, size_t length, void (*callback)(void), void *generation) {
+    const uint8_t plain[] = {3,10,1,0,0,8};
+    assert(!locked && count && reasons[count-1] == COFFEE_SHOT_SCALE_REASON_TARE_SUBMITTED);
+    assert(handle == 9 && connection == 7 && (uintptr_t)generation == 3);
+    assert(callback == tare_write_complete_callback);
+    assert(length == sizeof(plain) && !memcmp(data, plain, length));
+    return write_result;
+}
+
+#include "coffee_ble_tare.inc.h"
+
+static coffee_tare_view_t read_tare(void) {
+    coffee_tare_view_t out;
+    portENTER_CRITICAL(&owner_mux);
+    assert(coffee_tare_step(&tare_owner, COFFEE_TARE_CMD_READ, NULL, &out));
+    assert(tare_busy_locked() == (out.state == COFFEE_SCALE_TARE_QUEUED ||
+                                  out.state == COFFEE_SCALE_TARE_SUBMITTED));
+    portEXIT_CRITICAL(&owner_mux);
+    return out;
+}
+
+static int admit(uint32_t acknowledge, bool automatic) {
+    owner_request_t command = { .acknowledge_tare_id = acknowledge, .shot_start_tare = automatic };
+    coffee_tare_view_t out;
+    portENTER_CRITICAL(&owner_mux);
+    int status = queue_tare_locked(&command, 1000, &out);
+    portEXIT_CRITICAL(&owner_mux);
+    return status;
+}
+
+int main(void) {
+    lifecycle.state = COFFEE_SCALE_READY;
+    live.connected = true;
+    live.generation = live.sample.generation = 3;
+    live.sample.sequence = 10;
+    assert(admit(1, false) == TARE_REFUSED);
+    full = true;
+    assert(admit(0, false) == TARE_FULL && read_tare().id == 0);
+    full = false;
+    assert(admit(0, true) == TARE_ACCEPTED && queued.tare_id == 1);
+    assert(admit(1, true) == TARE_REFUSED);
+    submit_tare(&queued, 1001);
+    assert(count == 2 && reasons[0] == COFFEE_SHOT_SCALE_REASON_TARE_REQUEST);
+    coffee_scale_snapshot_t sample = { .valid = true, .generation = 3,
+        .sequence = 12, .received_us = 2001 };
+    update_tare_from_snapshot(&sample, 2001);
+    assert(count == 2 && read_tare().state == COFFEE_SCALE_TARE_SUBMITTED);
+    live.sample.sequence = 11;
+    tare_write_receipt(2000, 0);
+    assert(read_tare().deadline_us == 2502000 && read_tare().sequence == 11);
+    assert(count == 3 && reasons[2] == COFFEE_SHOT_SCALE_REASON_TARE_TRANSPORT_COMPLETE);
+    assert(admit(1, false) == TARE_REFUSED);
+    for (unsigned i = 0; i < 5; ++i) {
+        coffee_scale_snapshot_t stale = sample;
+        if (i == 0) stale.valid = false;
+        if (i == 1) stale.generation++;
+        if (i == 2) stale.sequence--;
+        if (i == 3) stale.received_us--;
+        if (i == 4) stale.decoded.weight_cg = 1;
+        update_tare_from_snapshot(&stale, 2001);
+        assert(count == 3 && read_tare().pending);
+    }
+    update_tare_from_snapshot(&sample, 2001);
+    mark_tare_unknown(44);
+    assert(count == 4 && reasons[3] == COFFEE_SHOT_SCALE_REASON_TARE_VERIFIED);
+    assert(!read_tare().pending && read_tare().deadline_us == UINT64_MAX);
+    assert(admit(0, false) == TARE_REFUSED);
+    full = true;
+    assert(admit(1, false) == TARE_FULL && read_tare().state == COFFEE_SCALE_TARE_VERIFIED);
+    full = false;
+    assert(admit(1, false) == TARE_ACCEPTED && queued.acknowledge_tare_id == 1);
+    submit_tare(&queued, 1001);
+    tare_write_receipt(2000, 0);
+    sample.valid = false;
+    update_tare_from_snapshot(&sample, 2501999);
+    assert(read_tare().pending);
+    update_tare_from_snapshot(&sample, 2502000);
+    assert(!read_tare().pending && read_tare().result == BLE_HS_ETIMEOUT);
+    for (unsigned stage = 0; stage < 5; ++stage) {
+        uint32_t ticket = read_tare().id;
+        assert(admit(0, true) == TARE_ACCEPTED && queued.acknowledge_tare_id == ticket);
+        write_result = stage == 3 ? 77 : 0;
+        if (stage) submit_tare(&queued, 1001);
+        if (stage == 2 || stage == 4) tare_write_receipt(2000, stage == 4 ? 77 : 0);
+        mark_tare_unknown(66);
+        unsigned end = count;
+        mark_tare_unknown(90);
+        tare_write_receipt(2001, 0);
+        assert(count == end && reasons[count-1] == COFFEE_SHOT_SCALE_REASON_TARE_UNKNOWN);
+        assert(read_tare().result == (stage >= 3 ? 77 : 66));
+        assert(admit(ticket, false) == TARE_REFUSED);
+    }
+}

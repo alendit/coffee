@@ -1109,41 +1109,6 @@ static void test_diagnostic_probe_one_shot_and_late_callback_fence(void) {
     assert(probe.state == COFFEE_SCALE_DIAG_STATE_COMPLETE);
 }
 
-static void test_tare_completion_unknown_and_explicit_acknowledgement(void) {
-    assert(coffee_scale_tare_request_allowed(COFFEE_SCALE_TARE_NONE, 0, 0));
-    assert(!coffee_scale_tare_request_allowed(COFFEE_SCALE_TARE_NONE, 0, 1));
-    assert(!coffee_scale_tare_request_allowed(COFFEE_SCALE_TARE_QUEUED, 4, 0));
-    assert(!coffee_scale_tare_request_allowed(COFFEE_SCALE_TARE_SUBMITTED, 4, 0));
-    assert(!coffee_scale_tare_request_allowed(
-        COFFEE_SCALE_TARE_TRANSPORT_COMPLETE, 4, 0));
-    assert(!coffee_scale_tare_request_allowed(COFFEE_SCALE_TARE_UNKNOWN, 4, 0));
-    assert(coffee_scale_tare_request_allowed(COFFEE_SCALE_TARE_UNKNOWN, 4, 4));
-    assert(coffee_scale_tare_request_allowed(COFFEE_SCALE_TARE_VERIFIED, 4, 4));
-    assert(!coffee_scale_tare_disposition_unknown_on_disconnect(
-        COFFEE_SCALE_TARE_NONE));
-    assert(coffee_scale_tare_disposition_unknown_on_disconnect(
-        COFFEE_SCALE_TARE_QUEUED));
-    assert(coffee_scale_tare_disposition_unknown_on_disconnect(
-        COFFEE_SCALE_TARE_SUBMITTED));
-    assert(coffee_scale_tare_disposition_unknown_on_disconnect(
-        COFFEE_SCALE_TARE_TRANSPORT_COMPLETE));
-    assert(!coffee_scale_tare_disposition_unknown_on_disconnect(
-        COFFEE_SCALE_TARE_VERIFIED));
-
-    assert(coffee_scale_tare_verify_candidate(
-        COFFEE_SCALE_TARE_TRANSPORT_COMPLETE, 3, 11, 2001, 0, 3, 10, 2000));
-    assert(!coffee_scale_tare_verify_candidate(
-        COFFEE_SCALE_TARE_TRANSPORT_COMPLETE, 4, 11, 2001, 0, 3, 10, 2000));
-    assert(!coffee_scale_tare_verify_candidate(
-        COFFEE_SCALE_TARE_TRANSPORT_COMPLETE, 3, 10, 2001, 0, 3, 10, 2000));
-    assert(!coffee_scale_tare_verify_candidate(
-        COFFEE_SCALE_TARE_TRANSPORT_COMPLETE, 3, 11, 2000, 0, 3, 10, 2000));
-    assert(!coffee_scale_tare_verify_candidate(
-        COFFEE_SCALE_TARE_TRANSPORT_COMPLETE, 3, 11, 2001, 1, 3, 10, 2000));
-    assert(!coffee_scale_tare_verify_candidate(
-        COFFEE_SCALE_TARE_SUBMITTED, 3, 11, 2001, 0, 3, 10, 2000));
-}
-
 static void test_link_diagnostic_ring_wrap_reset_and_termination_fence(void) {
     coffee_scale_link_diag_t diag;
     coffee_scale_link_diag_snapshot_t snapshot;
@@ -1285,7 +1250,6 @@ int main(int argc, char **argv) {
     test_gatt_mac_definition_value_and_cccd_route();
     test_command_notification_probe_uses_discovered_cccd();
     test_diagnostic_probe_one_shot_and_late_callback_fence();
-    test_tare_completion_unknown_and_explicit_acknowledgement();
     test_link_diagnostic_ring_wrap_reset_and_termination_fence();
     printf("Bookoo production codec, handoff, MTU setup, discovery, lifecycle, tare, and diagnostics tests passed (link diag state=%zu bytes, snapshot=%zu bytes, event=%zu bytes)\n",
            sizeof(coffee_scale_link_diag_t),

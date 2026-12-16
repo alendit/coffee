@@ -255,11 +255,9 @@ class NativeOwnerSeamTests(unittest.TestCase):
         self.assertIn("ble_gattc_disc_all_dscs", NATIVE)
         self.assertIn("BOOKOO_CCCD_UUID", NATIVE)
         self.assertIn("COFFEE_SCALE_RECONNECTING", NATIVE)
-        self.assertIn("coffee_scale_tare_request_allowed", NATIVE)
-        self.assertIn("coffee_scale_tare_verify_candidate", NATIVE)
-        self.assertIn("coffee_scale_tare_disposition_unknown_on_disconnect", NATIVE)
-        self.assertIn("BOOKOO_PLAIN_TARE[] = {0x03, 0x0A, 0x01, 0x00, 0x00, 0x08}",
-                      NATIVE)
+
+    def test_tare_queue_write_and_receipts(self):
+        self.run_scale_owner("test_scale_tare.c")
 
     def test_clean_build_entrypoint_reports_precondition_failure_without_child_work(self):
         with tempfile.TemporaryDirectory(prefix="coffee-build-precondition-") as temp:
@@ -290,14 +288,6 @@ class NativeOwnerSeamTests(unittest.TestCase):
                             *rust_link_args(), "-o", exe], check=True)
             subprocess.run([exe], check=True, timeout=10)
 
-    def test_tare_submission_is_recorded_before_plain_write(self):
-        body = function_body(NATIVE, "static void execute_request(")
-        submission = body.index(
-            "submit_scale_quality(COFFEE_SHOT_SCALE_REASON_TARE_SUBMITTED")
-        write = body.index("ble_gattc_write_flat(connection, handle,")
-        self.assertLess(submission, write)
-        self.assertIn("request->tare_id", body[submission:write])
-
     def test_brew_timer_phase_reaches_connection_bound_ble_write_owner(self):
         publisher = function_body(DATA_PLANE,
             "void publish_shot_live_status(")
@@ -327,8 +317,6 @@ class NativeOwnerSeamTests(unittest.TestCase):
         advance = function_body(NATIVE, "static void advance_brew_timer(")
         self.assertIn("ble_gattc_write_flat", advance)
         self.assertIn("COFFEE_BLE_MTU_SETUP_TIMEOUT_US", advance)
-        self.assertIn("tare_state == TARE_QUEUED", advance)
-        self.assertIn("tare_state == TARE_SUBMITTED", advance)
         self.assertIn("tare_diagnostic_busy_locked()", advance)
 
         callback = function_body(NATIVE, "static void process_write_event(")
