@@ -33,10 +33,11 @@ static void __attribute__((unused)) flow_debug_snapshot_fill(
     coffee_pump_flow_debug_snapshot_t *, const char *, uint32_t, uint32_t,
     uint64_t, uint64_t, const coffee_pump_flow_settings_t *,
     const coffee_pump_flow_model_t *, const coffee_pump_flow_learning_state_t *);
-static void __attribute__((unused)) flow_debug_capture_begin(BrewPumpDecisionScratch *,
-    const coffee_pump_strength_state_t *, const coffee_pump_flow_model_t *,
-    const coffee_pump_flow_learning_state_t *, uint32_t, uint64_t, uint64_t);
-static void __attribute__((unused)) flow_debug_capture_finish(BrewPumpDecisionScratch *, const char *,
+static void __attribute__((unused)) flow_debug_capture_begin(int8_t *, const char *,
+    uint32_t, uint32_t, uint64_t, uint64_t,
+    const coffee_pump_flow_settings_t *, const coffee_pump_flow_model_t *,
+    const coffee_pump_flow_learning_state_t *);
+static void __attribute__((unused)) flow_debug_capture_finish(int8_t *, const char *,
     uint32_t, uint32_t, uint64_t, uint64_t,
     const coffee_pump_flow_settings_t *, const coffee_pump_flow_model_t *,
     const coffee_pump_flow_learning_state_t *);

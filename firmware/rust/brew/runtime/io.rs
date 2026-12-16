@@ -135,7 +135,7 @@ pub(super) fn brew_pump_decision_step(
 ) -> bool {
     #[cfg(not(any(target_arch = "xtensa", feature = "pump-host")))]
     unsafe {
-        coffee_data_plane_brew_pump_decision_step(scratch.0.as_ptr(), input, out)
+        coffee_data_plane_brew_pump_decision_step(scratch.0.as_ptr().cast(), input, out)
     }
     #[cfg(any(target_arch = "xtensa", feature = "pump-host"))]
     super::super::owner::step(scratch, input, out)
@@ -230,7 +230,9 @@ pub extern "C" fn coffee_brew_task(_: *mut c_void) {
     let Some(token) = NonNull::new(unsafe { coffee_brew_take(&mut wake) }) else {
         return;
     };
-    let mut scratch = Scratch(token);
+    let mut scratch = Scratch(token.cast());
+    #[cfg(target_arch = "xtensa")]
+    unsafe { scratch.0.as_mut() }.initialize();
     #[cfg(target_arch = "xtensa")]
     task.runtime.initialize("awaiting_configuration");
     loop {

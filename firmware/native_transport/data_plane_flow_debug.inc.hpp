@@ -28,15 +28,13 @@ static void flow_debug_snapshot_fill(
     if (posterior != nullptr && posterior->valid) snapshot->flags |= 2U;
 }
 
-static void flow_debug_capture_begin(BrewPumpDecisionScratch *state,
-    const coffee_pump_strength_state_t *pump,
-    const coffee_pump_flow_model_t *model,
-    const coffee_pump_flow_learning_state_t *posterior,
-    uint32_t model_revision, uint64_t shot_start_us, uint64_t now) {
+static void flow_debug_capture_begin(int8_t *index_out, const char *shot_id,
+    uint32_t revision, uint32_t model_revision, uint64_t shot_start_us, uint64_t now,
+    const coffee_pump_flow_settings_t *settings, const coffee_pump_flow_model_t *model,
+    const coffee_pump_flow_learning_state_t *posterior) {
     coffee_pump_flow_debug_slot_t *slots =
         __atomic_load_n(&s_pump_flow_debug_slots, __ATOMIC_ACQUIRE);
-    if (state == nullptr || pump == nullptr ||
-        !__atomic_load_n(&s_pump_flow_debug_enabled, __ATOMIC_ACQUIRE) ||
+    if (!__atomic_load_n(&s_pump_flow_debug_enabled, __ATOMIC_ACQUIRE) ||
         slots == nullptr) return;
     portENTER_CRITICAL(&s_lock);
     slots = __atomic_load_n(&s_pump_flow_debug_slots, __ATOMIC_ACQUIRE);
@@ -56,7 +54,7 @@ static void flow_debug_capture_begin(BrewPumpDecisionScratch *state,
     if (selected < 0) {
         if (s_pump_flow_debug_dropped_shots != UINT32_MAX)
             ++s_pump_flow_debug_dropped_shots;
-        state->flow_debug_slot_index = -1;
+        *index_out = -1;
         portEXIT_CRITICAL(&s_lock);
         return;
     }
@@ -70,23 +68,22 @@ static void flow_debug_capture_begin(BrewPumpDecisionScratch *state,
     slot.pending_commands = 0U;
     slot.dropped_decisions = 0U;
     slot.dropped_commands = 0U;
-    flow_debug_snapshot_fill(&slot.start_snapshot, pump->shot_id,
-        pump->flow_shot_revision, model_revision, shot_start_us, now,
-        &pump->flow.settings, model, posterior);
+    flow_debug_snapshot_fill(&slot.start_snapshot, shot_id,
+        revision, model_revision, shot_start_us, now,
+        settings, model, posterior);
     slot.state = COFFEE_PUMP_FLOW_DEBUG_SLOT_ACTIVE;
-    state->flow_debug_slot_index = selected;
+    *index_out = selected;
     portEXIT_CRITICAL(&s_lock);
 }
 
-static void flow_debug_capture_finish(BrewPumpDecisionScratch *state,
+static void flow_debug_capture_finish(int8_t *index_out,
     const char *ended_shot_id, uint32_t flow_revision,
     uint32_t model_revision, uint64_t shot_start_us, uint64_t now,
     const coffee_pump_flow_settings_t *settings,
     const coffee_pump_flow_model_t *model,
     const coffee_pump_flow_learning_state_t *posterior) {
-    if (state == nullptr) return;
-    const int8_t selected = state->flow_debug_slot_index;
-    state->flow_debug_slot_index = -1;
+    const int8_t selected = *index_out;
+    *index_out = -1;
     coffee_pump_flow_debug_slot_t *slots =
         __atomic_load_n(&s_pump_flow_debug_slots, __ATOMIC_ACQUIRE);
     if (selected < 0 || selected >= static_cast<int8_t>(

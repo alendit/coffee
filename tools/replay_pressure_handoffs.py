@@ -157,7 +157,7 @@ def replay(data, ref):
                 # Old controller revisions predate the Rust crate. When a
                 # manifest exists, compile the library at the replay revision.
                 manifests = subprocess.check_output(
-                    ["git", "ls-tree", "--name-only", revision, "Cargo.toml", "Cargo.lock"],
+                    ["git", "ls-tree", "--name-only", revision, "Cargo.toml", "Cargo.lock", "build.rs"],
                     cwd=ROOT, text=True).splitlines()
                 subprocess.run(["git", "archive", revision, "firmware", *manifests], cwd=ROOT,
                                stdout=stream, check=True)

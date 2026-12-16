@@ -12,6 +12,7 @@ use crate::{
 };
 use core::mem::MaybeUninit;
 
+pub(crate) mod decision;
 mod receipts;
 mod shot;
 
@@ -28,8 +29,9 @@ const RETRY: u8 = 5;
 
 type Id = [u8; 33];
 
+#[derive(Clone, Copy)]
 #[repr(C)]
-pub(super) struct State {
+pub(crate) struct State {
     idle_generation: u32,
     desired_generation: u32,
     selected_recipe_revision: u32,
@@ -328,7 +330,9 @@ pub(super) extern "C" fn coffee_pump_apply(
             previous != s.desired_generation
         }
         op::RESET => s.reset(r),
+        #[cfg(not(target_arch = "xtensa"))]
         op::BEGIN => s.begin(r),
+        #[cfg(not(target_arch = "xtensa"))]
         op::END => s.end(&r.shot_id, r.percent),
         op::CONFIGURE => settings.is_some_and(|v| s.configure(v, r.revision)),
         op::PROMOTE => {
@@ -337,11 +341,14 @@ pub(super) extern "C" fn coffee_pump_apply(
         op::FLUSH => s.flush(r.active != 0),
         op::STEAM => s.steam(r.active != 0),
         op::CHANGE_INTERFACE => s.request(r.start_percent, r.revision),
+        #[cfg(not(target_arch = "xtensa"))]
         op::PREEMPT => {
             s.preempt();
             true
         }
+        #[cfg(not(target_arch = "xtensa"))]
         op::BLOOM => s.bloom(r),
+        #[cfg(not(target_arch = "xtensa"))]
         op::SET_BLOOM_DRIVE => s.bloom_drive(r.percent),
         _ => false,
     }

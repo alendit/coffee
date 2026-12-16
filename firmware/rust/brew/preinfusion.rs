@@ -16,21 +16,21 @@ const TIMEOUT: u8 = 2;
 pub struct Controller {
     pub(crate) enabled: u8,
     pub(crate) phase: u8,
-    reason: u8,
-    stop_failed: u8,
+    pub(crate) reason: u8,
+    pub(crate) stop_failed: u8,
     stop_issued: u8,
     percent: u8,
-    pressure: u16,
+    pub(crate) pressure: u16,
     pub(crate) generation: u32,
     deadline: u64,
     pressurized_until: u64,
     bloom_until: u64,
-    bloom_start: u64,
-    bloom_end: u64,
-    brew_start: u64,
-    drive_at: u64,
-    drive: f32,
-    zero_flow: u8,
+    pub(crate) bloom_start: u64,
+    pub(crate) bloom_end: u64,
+    pub(crate) brew_start: u64,
+    pub(crate) drive_at: u64,
+    pub(crate) drive: f32,
+    pub(crate) zero_flow: u8,
 }
 const _: () = {
     assert!(size_of::<Controller>() == 80);
@@ -46,7 +46,7 @@ impl Controller {
         }
     }
 
-    fn fail(&mut self, reason: u8) -> bool {
+    pub(crate) fn fail(&mut self, reason: u8) -> bool {
         if self.enabled == 0 || matches!(self.phase, FAILED | BREW) || !(1..=4).contains(&reason) {
             return false;
         }
@@ -133,6 +133,7 @@ pub extern "C" fn coffee_preinfusion_begin(
     .is_some()
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_preinfusion_fail(controller: Option<&mut Controller>, reason: u8) -> bool {
     controller.is_some_and(|c| c.fail(reason))
@@ -150,7 +151,7 @@ fn until(now: u64, duration: f32) -> Option<u64> {
     now.checked_add(u64::from((duration * 1_000_000.0 + 0.5) as u32))
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_preinfusion_observe(
     controller: Option<&mut Controller>,
     active: bool,

@@ -102,185 +102,92 @@ extern "C" bool coffee_data_plane_brew_lifecycle(
     return true;
 }
 
-extern "C" void coffee_brew_enter(void) { portENTER_CRITICAL(&s_lock); }
+extern "C" void coffee_brew_enter(coffee_brew_access_t *access) {
+    portENTER_CRITICAL(&s_lock);
+    access->pump = &s_pump_strength;
+    access->model = &s_pump_flow_model;
+    access->prior = &s_pump_flow_learning_state;
+    access->generation = s_brew_pump_command_generation;
+    access->model_revision = s_pump_flow_model_revision;
+    access->request_valid = s_recipes.request.valid;
+    access->requested_us = s_recipes.request.requested_us;
+}
+
 extern "C" void coffee_brew_leave(void) { portEXIT_CRITICAL(&s_lock); }
 
-static void brew_fence_locked(coffee_brew_fence_t *out) {
-    out->generation = s_brew_pump_command_generation;
-    out->flow_revision = s_pump_strength.flow_revision;
-    out->model_revision = s_pump_flow_model_revision;
-    out->desired_generation = s_pump_strength.desired_generation;
-    out->active_override = s_pump_strength.active_override;
-    out->shot_active = s_pump_strength.shot_active;
-    memcpy(out->shot_id, s_pump_strength.shot_id, sizeof(out->shot_id));
+extern "C" void coffee_brew_prepare_locked(
+        const coffee_brew_runtime_snapshot_t *snapshot, bool executing,
+        coffee_profile_program_t *program) {
+    if (executing) s_pump_auto_stop_handoff = {};
+    if (executing && strcmp(s_recipes.request.shot_id, snapshot->native_request.shot_id) == 0)
+        *program = s_recipes.requested.program;
+    else if (s_recipes.live.program.version != 0 && s_recipes.live_valid &&
+        strcmp(snapshot->shot_live.shot_id, s_status.shot_live.shot_id) == 0)
+        *program = s_recipes.live.program;
+    else program->version = 0;
 }
 
-extern "C" void coffee_brew_prepare_locked(void *scratch,
-        const coffee_brew_runtime_snapshot_t *snapshot, coffee_brew_fence_t *out) {
-    auto *owner = static_cast<BrewPumpDecisionScratch *>(scratch);
-    const bool executing = snapshot->native_request.valid &&
-        snapshot->native_request.execution_start_us != 0U;
-    if ((executing || snapshot->shot_live.phase == COFFEE_SHOT_LIVE_MACHINE) &&
-        (!s_pump_strength.shot_active || (executing &&
-         strcmp(s_pump_strength.shot_id, snapshot->native_request.shot_id) != 0))) {
-        coffee_pump_strength_interface_preempt_for_shot(&s_pump_strength);
-        if (executing) s_pump_auto_stop_handoff = {};
-        if (executing && strcmp(s_recipes.request.shot_id, snapshot->native_request.shot_id) == 0)
-            owner->profile_program = s_recipes.requested.program;
-        else if (s_recipes.live.program.version != 0 && s_recipes.live_valid &&
-            strcmp(snapshot->shot_live.shot_id, s_status.shot_live.shot_id) == 0)
-            owner->profile_program = s_recipes.live.program;
-        else owner->profile_program.version = 0;
-    }
-    owner->prepare(s_pump_strength,
-                   s_pump_flow_model, s_pump_flow_model_revision, s_pump_flow_learning_state);
-    brew_fence_locked(out);
-    out->request_valid = snapshot->native_request.valid;
-    out->requested_us = snapshot->native_request.requested_us;
-}
-
-extern "C" bool coffee_brew_calculate(void *scratch,
-        const coffee_brew_runtime_snapshot_t *snapshot, const char *original_shot_id) {
-    auto *owner = static_cast<BrewPumpDecisionScratch *>(scratch);
-    const bool debug_shot_ended = owner->flow_learning_shot_id[0] != '\0' &&
-        (snapshot->shot_live.phase != COFFEE_SHOT_LIVE_MACHINE ||
-         strcmp(owner->flow_learning_shot_id,
-                snapshot->shot_live.shot_id) != 0) &&
-        (!snapshot->pump_measurements.auto_stop_pending ||
-         snapshot->pump_measurements.auto_stop_complete);
-    if (debug_shot_ended)
-        flow_debug_capture_finish(owner, owner->flow_learning_shot_id,
-            owner->candidate.flow_revision, owner->flow_model_revision_seen,
-            owner->flow_learning_shot_start_us,
-            snapshot->input.now_us, &owner->candidate.flow_settings,
-            &owner->flow_model, &owner->flow_learner.candidate);
-
-    coffee_brew_pump_decision_calculate(owner, snapshot);
-    owner->retain_completion(original_shot_id);
-    auto &result = owner->result;
-    if (result.shot_started && owner->flow_debug_slot_index < 0)
-        flow_debug_capture_begin(owner, &owner->candidate,
-            &owner->flow_model, &owner->learning_prior,
-            owner->flow_model_revision_seen,
-            owner->flow_learning_shot_start_us, snapshot->input.now_us);
-    return result.changes_pump();
-}
-
-extern "C" bool coffee_brew_observe_locked(void *scratch,
-        const coffee_brew_runtime_snapshot_t *snapshot, coffee_brew_fence_t *out) {
-    auto *owner = static_cast<BrewPumpDecisionScratch *>(scratch);
-    auto &pending = owner->pending;
-    // Keep an intervening manual override attached to a retried fit.
-    if (s_pump_strength.active_override && pending.owns(s_pump_strength))
-        pending.disqualify();
-    brew_fence_locked(out);
-    out->request_valid = s_recipes.request.valid;
-    out->requested_us = s_recipes.request.requested_us;
-    return owner->result.close_only() ?
+extern "C" bool coffee_brew_observe_locked(
+        const coffee_brew_runtime_snapshot_t *snapshot, bool closing) {
+    return closing ?
         s_brew_observations.matches_current_shot_close_locked(s_status, snapshot) :
         s_brew_observations.matches_current_locked(s_status, snapshot);
 }
 
-extern "C" void coffee_brew_publish_locked(void *scratch, bool *notify_worker,
-        bool *learning_completed) {
-    auto *owner = static_cast<BrewPumpDecisionScratch *>(scratch);
-    auto &result = owner->result;
-    if (result.changes_pump()) {
-        *notify_worker = owner->apply_to(s_pump_strength);
-        const auto &profile = owner->profile_candidate;
-        s_progress.publish(result.status, profile.shot_start_us, profile.stage_start_us);
-    }
-    auto &pending = owner->pending;
-    if (pending.active() && !pending.owns(s_pump_strength) &&
-        pending.revision == s_pump_strength.flow_revision &&
-        pending.model_revision == s_pump_flow_model_revision) {
-        if (pending.promoted) s_pump_flow_learning_state = owner->learning_prior;
-        memcpy(s_pump_flow_learning_completed_shot_id, pending.shot_id,
-               sizeof(s_pump_flow_learning_completed_shot_id));
-        s_pump_flow_learning_completed_revision = pending.revision;
-        if (pending.manual_override)
-            memset(&s_pump_flow_completed_fit, 0, sizeof(s_pump_flow_completed_fit));
-        else s_pump_flow_completed_fit = owner->completed_fit_scratch;
-        s_control_owner_wake_reasons |= COFFEE_CONTROL_OWNER_WAKE_FLOW_LEARNING;
-        *learning_completed = true;
-        pending = {};
-    }
-    if (result.cancel_auto_stop_owner_id != 0U &&
-        s_pump_auto_stop_handoff.pending &&
-        s_pump_auto_stop_handoff.owner_id ==
-            result.cancel_auto_stop_owner_id)
+extern "C" void coffee_brew_publish_locked(
+        const coffee_brew_pump_decision_status_t *status, uint64_t shot_start,
+        uint64_t stage_start, uint32_t cancel_owner) {
+    if (status) s_progress.publish(*status, shot_start, stage_start);
+    if (cancel_owner && s_pump_auto_stop_handoff.pending &&
+        s_pump_auto_stop_handoff.owner_id == cancel_owner)
         s_pump_auto_stop_handoff = {};
 }
 
-extern "C" void coffee_brew_finish_decision(void *scratch,
-        const coffee_brew_runtime_snapshot_t *snapshot,
-        coffee_brew_pump_decision_status_t *status, bool notify_worker,
-        bool learning_completed) {
-    auto *owner = static_cast<BrewPumpDecisionScratch *>(scratch);
-    auto &result = owner->result;
-    const bool committed = result.changes_pump();
-    if (learning_completed) coffee_data_plane_control_owner_wake();
-    if (committed && result.status.profile_active) {
-        owner->profile_candidate.pump_off = result.status.profile_pump == COFFEE_PROFILE_PUMP_OFF ||
-            owner->candidate.desired_percent == 0U;
-        owner->profile = owner->profile_candidate;
-        if (result.profile_trace.reason != 0U && s_telemetry_queue != nullptr) {
-            TelemetryInput input = {};
-            input.kind = TELEMETRY_INPUT_BREW_PROFILE;
-            input.value.brew_profile.at_us = snapshot->input.now_us;
-            memcpy(input.value.brew_profile.shot_id, owner->candidate.shot_id,
-                   sizeof(input.value.brew_profile.shot_id));
-            input.value.brew_profile.entry = result.profile_trace;
-            (void)xQueueSend(s_telemetry_queue, &input, 0);
-        }
-    } else if (committed && result.shot_ended && owner->profile.shot_start_us != 0) {
-        owner->profile = {};
-    }
-    if (result.preinfusion_owner_clear)
-        (void)coffee_uart_preinfusion_update(
-            result.preinfusion_owner_clear_shot_id,
-            result.preinfusion_owner_clear_generation, false, false);
-    else if (result.preinfusion_changed && owner->candidate.shot_active &&
-             owner->candidate.preinfusion.enabled) {
-        const bool owner_ready = coffee_uart_preinfusion_update(
-            owner->candidate.shot_id,
-            owner->candidate.preinfusion.generation, true,
-            result.preinfusion_owner_pump_enabled != 0U);
-        if (!owner_ready && result.preinfusion_owner_pump_enabled) {
-            (void)coffee_preinfusion_fail(
-                &owner->candidate.preinfusion,
-                COFFEE_PREINFUSION_FAILURE_CONTROL_CONFLICT);
-            owner->candidate.desired_percent = 0U;
-            owner->candidate.desired_valid = 1U;
-            coffee_pump_strength_next_generation(
-                &owner->candidate.desired_generation);
-            portENTER_CRITICAL(&s_lock);
-            if (s_pump_strength.shot_active &&
-                strcmp(s_pump_strength.shot_id,
-                       owner->candidate.shot_id) == 0) {
-                s_pump_strength.preinfusion =
-                    owner->candidate.preinfusion;
-                s_pump_strength.desired_percent = 0U;
-                s_pump_strength.desired_generation =
-                    owner->candidate.desired_generation;
-            }
-            portEXIT_CRITICAL(&s_lock);
-            notify_worker = true;
-            result.status.preinfusion.failure_reason =
-                COFFEE_PREINFUSION_FAILURE_CONTROL_CONFLICT;
-            result.status.preinfusion.stop_request_failed =
-                owner->candidate.preinfusion.stop_request_failed;
-        }
-    }
-    if (result.cancel_auto_stop_owner_id != 0U)
-        (void)coffee_uart_control_auto_stop_cancel(
-            result.cancel_auto_stop_owner_id);
-    if (result.debug_valid)
-        flow_debug_capture_decision(owner->flow_debug_slot_index,
-            &result.debug, owner->candidate.shot_id);
-    if (notify_worker) pump_strength_notify_worker();
-    *status = result.status;
+extern "C" void coffee_brew_fit_locked(const char *id, uint32_t revision,
+        const coffee_pump_flow_shot_fit_t *fit,
+        const coffee_pump_flow_learning_state_t *promoted) {
+    if (promoted) s_pump_flow_learning_state = *promoted;
+    memcpy(s_pump_flow_learning_completed_shot_id, id,
+           sizeof(s_pump_flow_learning_completed_shot_id));
+    s_pump_flow_learning_completed_revision = revision;
+    if (fit) s_pump_flow_completed_fit = *fit;
+    else memset(&s_pump_flow_completed_fit, 0, sizeof(s_pump_flow_completed_fit));
+    s_control_owner_wake_reasons |= COFFEE_CONTROL_OWNER_WAKE_FLOW_LEARNING;
 }
+
+extern "C" void coffee_brew_trace(uint64_t at, const char *shot_id,
+                                  const coffee_profile_trace_entry_t *entry) {
+    auto queue = __atomic_load_n(&s_telemetry_queue, __ATOMIC_ACQUIRE);
+    if (!queue) return;
+    TelemetryInput input = {};
+    input.kind = TELEMETRY_INPUT_BREW_PROFILE;
+    input.value.brew_profile.at_us = at;
+    memcpy(input.value.brew_profile.shot_id, shot_id, sizeof(input.value.brew_profile.shot_id));
+    input.value.brew_profile.entry = *entry;
+    (void)xQueueSend(queue, &input, 0);
+}
+
+extern "C" void coffee_brew_capture(int8_t *slot, bool begin,
+        const char *shot_id, uint32_t revision, uint32_t model_revision,
+        uint64_t start, uint64_t now, const coffee_pump_flow_settings_t *settings,
+        const coffee_pump_flow_model_t *model,
+        const coffee_pump_flow_learning_state_t *posterior) {
+    if (begin)
+        flow_debug_capture_begin(slot, shot_id, revision, model_revision,
+            start, now, settings, model, posterior);
+    else
+        flow_debug_capture_finish(slot, shot_id, revision, model_revision,
+            start, now, settings, model, posterior);
+}
+
+extern "C" void coffee_brew_finish_decision(uint32_t cancel_owner,
+        int8_t slot, const coffee_pump_flow_debug_decision_t *debug,
+        const char *shot_id, bool notify) {
+    if (cancel_owner) (void)coffee_uart_control_auto_stop_cancel(cancel_owner);
+    if (debug) flow_debug_capture_decision(slot, debug, shot_id);
+    if (notify) pump_strength_notify_worker();
+}
+
 
 extern "C" void coffee_data_plane_brew_request_snapshot(
     coffee_brew_request_snapshot_t *request) {

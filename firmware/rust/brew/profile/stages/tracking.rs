@@ -8,6 +8,7 @@ use crate::pump::{
     coffee_pump_flow_model_pressure_drive, coffee_pump_flow_model_target_drive,
     coffee_pump_flow_model_zero_flow_drive,
 };
+#[cfg(not(target_arch = "xtensa"))]
 use core::mem::MaybeUninit;
 
 const GAP: u64 = 300_000;
@@ -17,15 +18,15 @@ const GAIN: f32 = 0.621500;
 #[repr(C)]
 pub struct Forecast {
     slope: f32,
-    pressure: f32,
-    target: f32,
+    pub(crate) pressure: f32,
+    pub(crate) target: f32,
     base: f32,
-    ramp: u8,
+    pub(crate) ramp: u8,
 }
 
 const _: () = assert!(size_of::<Forecast>() == 20);
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_profile_bloom_drive(
     drive: &mut f32,
     last: &mut u64,
@@ -56,6 +57,7 @@ fn bound(value: f32, low: f32, high: f32) -> f32 {
     }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_profile_forecast(
     s: &State,
@@ -64,13 +66,23 @@ pub extern "C" fn coffee_profile_forecast(
     at: u64,
     out: &mut MaybeUninit<Forecast>,
 ) {
-    let f = out.write(Forecast {
-        slope: f32::NAN,
-        pressure: f32::NAN,
-        target: f32::NAN,
-        base: f32::NAN,
-        ramp: 0,
-    });
+    let f = out.write(Forecast::default());
+    forecast(s, stage, o, at, f);
+}
+
+impl Default for Forecast {
+    fn default() -> Self {
+        Self {
+            slope: f32::NAN,
+            pressure: f32::NAN,
+            target: f32::NAN,
+            base: f32::NAN,
+            ramp: 0,
+        }
+    }
+}
+
+pub(crate) fn forecast(s: &State, stage: &Stage, o: &Observation, at: u64, f: &mut Forecast) {
     if stage.pump != PRESSURE || !o.pressure.is_finite() {
         return;
     }
@@ -160,7 +172,7 @@ impl State {
     }
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_profile_drive(
     stage: &Stage,
     s: &mut State,
@@ -218,7 +230,7 @@ pub extern "C" fn coffee_profile_drive(
     s.drive
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_profile_shadow_drive(
     stage: &Stage,
     model: &Model,

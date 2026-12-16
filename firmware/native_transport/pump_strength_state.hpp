@@ -142,12 +142,14 @@ static inline bool coffee_pump_strength_interface_request(
     return state && coffee_pump_apply(state, COFFEE_DRIVE_CHANGE_INTERFACE, &r);
 }
 
+#ifndef ESP_PLATFORM
 static inline void coffee_pump_strength_interface_preempt_for_shot(
     coffee_pump_strength_state_t *state) {
     coffee_drive_request_t r = {};
     if (state) coffee_pump_apply(state, COFFEE_DRIVE_PREEMPT, &r);
 }
 
+#endif
 static inline bool coffee_pump_strength_brew_flush_set(
     coffee_pump_strength_state_t *state, bool active) {
     coffee_drive_request_t r = {};
@@ -172,6 +174,7 @@ static inline bool coffee_pump_strength_select_recipe(
     return state && coffee_pump_apply(state, COFFEE_DRIVE_SELECT, &r);
 }
 
+#ifndef ESP_PLATFORM
 static inline bool coffee_pump_strength_begin_shot(
     coffee_pump_strength_state_t *state, const char *shot_id,
     const char *recipe_id, uint32_t recipe_revision, uint32_t recipe_percent,
@@ -219,6 +222,8 @@ static inline bool coffee_pump_strength_preinfusion_set_drive(
     return state && coffee_pump_apply(state, COFFEE_DRIVE_SET_BLOOM_DRIVE, &r);
 }
 
+#endif
+
 static inline bool coffee_pump_strength_override(
     coffee_pump_strength_state_t *state, uint32_t percent,
     const char *expected_shot_id, uint32_t expected_idle_generation) {
@@ -239,6 +244,7 @@ static inline bool coffee_pump_strength_reset(
     return state && coffee_pump_apply(state, COFFEE_DRIVE_RESET, &r);
 }
 
+#ifndef ESP_PLATFORM
 static inline bool coffee_pump_strength_end_shot(
     coffee_pump_strength_state_t *state, const char *expected_shot_id,
     uint32_t end_percent = COFFEE_PUMP_STRENGTH_DEFAULT_PERCENT) {
@@ -247,6 +253,8 @@ static inline bool coffee_pump_strength_end_shot(
     r.percent = end_percent;
     return state && coffee_pump_apply(state, COFFEE_DRIVE_END, &r);
 }
+
+#endif
 
 static inline bool coffee_pump_strength_flow_configure_settings(
     coffee_pump_strength_state_t *state,
@@ -291,6 +299,7 @@ static inline void coffee_pump_strength_set_error(
     coffee_pump_receipt(state, COFFEE_DIMMER_CANCELLED, &t);
 }
 
+#ifndef ESP_PLATFORM
 static inline bool coffee_pump_strength_flow_observe(
     coffee_pump_strength_state_t *state, bool onset_valid,
     uint64_t onset_us, uint32_t current_scale_epoch,
@@ -345,7 +354,6 @@ static inline bool coffee_pump_strength_flow_observe(
     return true;
 }
 
-#ifndef ESP_PLATFORM
 extern "C" bool coffee_pump_inspect_target(const coffee_pump_strength_state_t *,
                                            coffee_pump_turn_t *);
 static inline bool coffee_pump_strength_target_snapshot(

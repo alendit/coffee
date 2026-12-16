@@ -7,29 +7,30 @@ use super::{
 use crate::pump::{Model, coffee_pump_flow_model_predict};
 use core::mem::{MaybeUninit, offset_of};
 
-mod tracking;
-const SHOT_TIME: u32 = 2;
+pub(crate) mod tracking;
+pub(crate) const SHOT_TIME: u32 = 2;
 const MAX_AGE: u64 = 500_000;
 
 #[derive(Clone, Copy)]
 #[repr(C)]
 pub struct Observation {
-    now: u64,
-    sampled: u64,
-    pressure: f32,
-    water: f32,
-    flow: f32,
-    weight: f32,
-    drive: f32,
+    pub(crate) now: u64,
+    pub(crate) sampled: u64,
+    pub(crate) pressure: f32,
+    pub(crate) water: f32,
+    pub(crate) flow: f32,
+    pub(crate) weight: f32,
+    pub(crate) drive: f32,
 }
 
+#[derive(Clone, Copy, Default)]
 #[repr(C)]
 pub struct State {
-    shot: u64,
-    start: u64,
+    pub(crate) shot: u64,
+    pub(crate) start: u64,
     sampled: u64,
-    scale_at: u64,
-    water: f32,
+    pub(crate) scale_at: u64,
+    pub(crate) water: f32,
     last_flow: f32,
     entry: [f32; 16],
     duration: [u64; 16],
@@ -39,27 +40,27 @@ pub struct State {
     filling: u8,
     anchor: f32,
     target: f32,
-    drive: f32,
+    pub(crate) drive: f32,
     pressure: f32,
     pressure_at: u64,
-    generation: u32,
-    stage: u8,
-    terminal: u8,
-    off: u8,
-    unavailable: u8,
+    pub(crate) generation: u32,
+    pub(crate) stage: u8,
+    pub(crate) terminal: u8,
+    pub(crate) off: u8,
+    pub(crate) unavailable: u8,
 }
 
 #[derive(Default)]
 #[repr(C)]
 pub struct Decision {
-    target: f32,
-    prior: f32,
-    stage: u8,
-    exited: u8,
-    from: u8,
-    rule: u8,
-    action: u8,
-    global: u8,
+    pub(crate) target: f32,
+    pub(crate) prior: f32,
+    pub(crate) stage: u8,
+    pub(crate) exited: u8,
+    pub(crate) from: u8,
+    pub(crate) rule: u8,
+    pub(crate) action: u8,
+    pub(crate) global: u8,
 }
 
 const _: () = {
@@ -72,7 +73,7 @@ const _: () = {
     assert!(offset_of!(State, stage) == 268);
 };
 
-fn seconds(from: u64, to: u64) -> f32 {
+pub(crate) fn seconds(from: u64, to: u64) -> f32 {
     to.saturating_sub(from) as f32 / 1_000_000.0
 }
 
@@ -167,7 +168,7 @@ struct Calibration<'a> {
 }
 
 impl State {
-    fn value(&self, o: &Observation, axis: u32, from: u32) -> f32 {
+    pub(crate) fn value(&self, o: &Observation, axis: u32, from: u32) -> f32 {
         match axis {
             STAGE_TIME => seconds(self.start, o.now),
             SHOT_TIME => seconds(self.shot, o.now),
@@ -342,6 +343,7 @@ impl State {
     }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_profile_value(
     state: &State,
@@ -352,6 +354,7 @@ pub extern "C" fn coffee_profile_value(
     state.value(input, axis, from)
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_profile_step(
     p: &Program,
@@ -364,18 +367,40 @@ pub extern "C" fn coffee_profile_step(
     coefficient: f32,
     out: &mut MaybeUninit<Decision>,
 ) {
+    out.write(advance(
+        p,
+        s,
+        o,
+        start,
+        model,
+        pressure,
+        exponent,
+        coefficient,
+    ));
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn advance(
+    p: &Program,
+    s: &mut State,
+    o: &Observation,
+    start: u64,
+    model: &Model,
+    pressure: f32,
+    exponent: f32,
+    coefficient: f32,
+) -> Decision {
     let calibration = Calibration {
         model,
         pressure,
         exponent,
         coefficient,
     };
-    let d = s.step(p, o, start, &calibration).unwrap_or_else(|| {
+    s.step(p, o, start, &calibration).unwrap_or_else(|| {
         s.terminal = ABORT as u8;
         Decision {
             action: ABORT as u8,
             ..Decision::default()
         }
-    });
-    out.write(d);
+    })
 }

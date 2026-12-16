@@ -19,7 +19,7 @@ const DELAYS: usize = 21;
 #[repr(C)]
 pub struct Learning {
     valid: u8,
-    independent: u32,
+    pub(super) independent: u32,
     observations: u32,
     shots: u32,
     pub(super) delay: u16,
@@ -31,8 +31,9 @@ pub struct Learning {
     evidence: [f32; DELAYS],
 }
 
+#[derive(Clone, Copy, Default)]
 #[repr(C)]
-struct Fit {
+pub(super) struct Fit {
     observations: u32,
     moments: [[f32; 6]; DELAYS],
 }
@@ -56,8 +57,8 @@ struct Pressure {
 pub struct Learner {
     history: [Prediction; 64],
     pressures: [Pressure; 96],
-    candidate: Learning,
-    fit: Fit,
+    pub(super) candidate: Learning,
+    pub(super) fit: Fit,
     next: u8,
     len: u8,
     pressure_next: u8,
@@ -71,7 +72,7 @@ pub struct Learner {
     generation: u32,
     epoch: u32,
     revision: u32,
-    updated: u8,
+    pub(super) updated: u8,
     valid: u8,
 }
 
@@ -137,6 +138,7 @@ pub extern "C" fn coffee_pump_flow_learning_state_default(
     }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_pump_flow_learner_reset(
     out: Option<&mut MaybeUninit<Learner>>,
@@ -151,12 +153,29 @@ pub extern "C" fn coffee_pump_flow_learner_reset(
         out.as_mut_ptr().write_bytes(0, 1);
         out.assume_init_mut()
     };
-    if let Some(prior) = prior.filter(|p| p.valid()) {
-        learner.candidate = *prior;
-    } else if let Some(s) = s {
-        learner.candidate.configure(s);
+    learner.reset(revision, generation, epoch, prior, s);
+}
+
+impl Learner {
+    pub(super) fn reset(
+        &mut self,
+        revision: u32,
+        generation: u32,
+        epoch: u32,
+        prior: Option<&Learning>,
+        s: Option<&Settings>,
+    ) {
+        // Reset the owner's bounded history in place, never via a stack copy.
+        unsafe {
+            core::ptr::write_bytes(self, 0, 1);
+        }
+        if let Some(prior) = prior.filter(|p| p.valid()) {
+            self.candidate = *prior;
+        } else if let Some(s) = s {
+            self.candidate.configure(s);
+        }
+        self.context(revision, generation, epoch);
     }
-    learner.context(revision, generation, epoch);
 }
 
 impl Learner {
@@ -205,7 +224,7 @@ fn interrupted(at: u64, previous: u64) -> bool {
     previous != 0 && (at <= previous || at - previous > 500_000)
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_pump_flow_learner_record_prediction(
     l: Option<&mut Learner>,
     flow: f32,
@@ -465,7 +484,7 @@ pub extern "C" fn coffee_pump_flow_history_at(
     result.valid
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_pump_flow_error_observe(
     error: Option<&mut Error>,
     history: Option<&Learner>,
@@ -554,7 +573,7 @@ fn accumulate([aa, ab, ay, bb, by, yy]: &mut [f32; 6], x: f32, mut z: f32, mut y
     let _ = rotate(yy, y);
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_pump_flow_learner_update(
     learner: Option<&mut Learner>,
     settings: Option<&Settings>,
@@ -625,6 +644,7 @@ pub extern "C" fn coffee_pump_flow_learner_update(
     true
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_pump_flow_learner_promote(
     learner: Option<&Learner>,
@@ -634,10 +654,20 @@ pub extern "C" fn coffee_pump_flow_learner_promote(
     let (Some(l), Some(_), Some(out)) = (learner, settings, out) else {
         return false;
     };
-    if l.updated == 0 || !l.candidate.valid() {
+    let Some(promoted) = l.promote() else {
         return false;
-    }
-    let promoted = out.write(l.candidate);
-    promoted.shots = promoted.shots.saturating_add(1);
+    };
+    out.write(promoted);
     true
+}
+
+impl Learner {
+    pub(super) fn promote(&self) -> Option<Learning> {
+        if self.updated == 0 || !self.candidate.valid() {
+            return None;
+        }
+        let mut promoted = self.candidate;
+        promoted.shots = promoted.shots.saturating_add(1);
+        Some(promoted)
+    }
 }

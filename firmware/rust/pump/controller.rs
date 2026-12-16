@@ -17,7 +17,7 @@ pub(super) const NEXT_SHOT: Status = (11, 13);
 pub(super) const WAIT_SHOT: Status = (1, 2);
 const WAIT_ONSET: Status = (2, 3);
 const WAIT_FLOW: Status = (4, 5);
-const TRACKING: Status = (5, 0);
+pub(super) const TRACKING: Status = (5, 0);
 const LIMITED: Status = (5, 14);
 const MAX_POWER: Status = (5, 11);
 const MANUAL: Status = (6, 9);
@@ -26,56 +26,58 @@ const INVALID: Status = (10, 10);
 const RAMPING: Status = (12, 0);
 const UNCALIBRATED: Status = (14, 15);
 
+#[derive(Default)]
 #[repr(C)]
 pub struct Detector {
     complete: u8,
-    at: u64,
+    pub(super) at: u64,
 }
 
+#[derive(Clone, Copy)]
 #[repr(C)]
 pub struct Controller {
     pub(super) enabled: u8,
-    target_valid: u8,
-    observed_valid: u8,
-    seen: u8,
-    suspended: u8,
-    invalidated: u8,
-    at_limit: u8,
-    inhibited: u8,
+    pub(super) target_valid: u8,
+    pub(super) observed_valid: u8,
+    pub(super) seen: u8,
+    pub(super) suspended: u8,
+    pub(super) invalidated: u8,
+    pub(super) at_limit: u8,
+    pub(super) inhibited: u8,
     pub(super) limited: u8,
-    ceiling: u8,
-    released: u8,
-    ramp: u8,
-    pressure_seq: u32,
-    guard_seq: u32,
-    limit: u16,
-    opv: u16,
-    state: u8,
-    reason: u8,
-    delay: u16,
-    generation: u32,
-    epoch: u32,
-    sequence: u32,
-    sampled: u64,
-    onset: u64,
-    controlled: u64,
-    handoff: u64,
-    since: u64,
-    last_flow: u64,
-    qualified_at: u64,
-    qualified: u8,
-    previous_drive: u8,
-    grams: f32,
-    seconds: f32,
-    target: f32,
-    base: f32,
+    pub(super) ceiling: u8,
+    pub(super) released: u8,
+    pub(super) ramp: u8,
+    pub(super) pressure_seq: u32,
+    pub(super) guard_seq: u32,
+    pub(super) limit: u16,
+    pub(super) opv: u16,
+    pub(super) state: u8,
+    pub(super) reason: u8,
+    pub(super) delay: u16,
+    pub(super) generation: u32,
+    pub(super) epoch: u32,
+    pub(super) sequence: u32,
+    pub(super) sampled: u64,
+    pub(super) onset: u64,
+    pub(super) controlled: u64,
+    pub(super) handoff: u64,
+    pub(super) since: u64,
+    pub(super) last_flow: u64,
+    pub(super) qualified_at: u64,
+    pub(super) qualified: u8,
+    pub(super) previous_drive: u8,
+    pub(super) grams: f32,
+    pub(super) seconds: f32,
+    pub(super) target: f32,
+    pub(super) base: f32,
     pub(super) output: f32,
-    observed: f32,
-    predicted: f32,
-    drive: f32,
-    error: Error,
-    correction: i16,
-    settings: Settings,
+    pub(super) observed: f32,
+    pub(super) predicted: f32,
+    pub(super) drive: f32,
+    pub(super) error: Error,
+    pub(super) correction: i16,
+    pub(super) settings: Settings,
 }
 
 const _: () = {
@@ -87,11 +89,11 @@ const _: () = {
     assert!(offset_of!(Controller, settings) == 156);
 };
 
-fn fresh(at: u64, now: u64) -> bool {
+pub(super) fn fresh(at: u64, now: u64) -> bool {
     at != 0 && at <= now && now - at <= FRESH
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_pump_flow_handoff_observe(
     detector: Option<&mut Detector>,
     settings: Option<&Settings>,
@@ -343,11 +345,11 @@ pub extern "C" fn coffee_pump_flow_controller_handback(
         f.handback(current, at);
     }
 }
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_pump_flow_reset_qualification(flow: &mut Controller) {
     flow.reset();
 }
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_pump_flow_controller_learning_prediction_allowed(
     flow: Option<&Controller>,
     valid: bool,
@@ -357,7 +359,7 @@ pub extern "C" fn coffee_pump_flow_controller_learning_prediction_allowed(
         valid && f.ramp != 0 && f.qualified != 0 && f.qualified_at != 0 && at >= f.qualified_at
     })
 }
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_pump_flow_controller_learning_flow_observe(
     flow: Option<&mut Controller>,
     valid: bool,
@@ -425,7 +427,7 @@ impl Controller {
     }
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_pump_flow_observe_scale(
     flow: &mut Controller,
     clock: &mut u64,
@@ -597,6 +599,7 @@ impl Controller {
     }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_pump_flow_controller_observe(
     flow: Option<&mut Controller>,
@@ -631,6 +634,73 @@ pub extern "C" fn coffee_pump_flow_controller_observe(
     let (Some(f), Some(out)) = (flow, out) else {
         return false;
     };
+    let m = crate::snapshots::Measurements {
+        scale_flow_epoch: sample_epoch,
+        scale_valid: valid as u8,
+        scale_flow_valid: flow_valid as u8,
+        scale_generation: generation,
+        scale_sequence: seq,
+        scale_received_us: at,
+        reported_flow_cg_s: reported,
+        filtered_pressure_mbar: value,
+        pressure_sequence: pressure_seq,
+        pressure_received_us: received,
+        ..crate::snapshots::Measurements::EMPTY
+    };
+    let desired = regulate(
+        f,
+        &Regulation {
+            active,
+            manual,
+            current,
+            epoch,
+            now,
+            m: &m,
+            pressure_fresh,
+            model,
+            ramp: ramp.then_some(handoff),
+            acknowledged: accepted_valid.then_some(accepted),
+            normal,
+        },
+    );
+    out.write(desired);
+    desired != current
+}
+
+pub(super) struct Regulation<'a> {
+    pub(super) active: bool,
+    pub(super) manual: bool,
+    pub(super) current: u8,
+    pub(super) epoch: u32,
+    pub(super) now: u64,
+    pub(super) m: &'a crate::snapshots::Measurements,
+    pub(super) pressure_fresh: bool,
+    pub(super) model: Option<&'a Model>,
+    pub(super) ramp: Option<u64>,
+    pub(super) acknowledged: Option<u8>,
+    pub(super) normal: bool,
+}
+
+pub(super) fn regulate(f: &mut Controller, t: &Regulation<'_>) -> u8 {
+    let Regulation {
+        active,
+        manual,
+        current,
+        epoch,
+        now,
+        m,
+        pressure_fresh,
+        model,
+        acknowledged,
+        normal,
+        ..
+    } = *t;
+    let ramp = t.ramp.is_some();
+    let handoff = t.ramp.unwrap_or(0);
+    let at = m.scale_received_us;
+    let received = m.pressure_received_us;
+    let value = m.filtered_pressure_mbar;
+    let pressure_seq = m.pressure_sequence;
     f.at_limit = 0;
     f.correction = 0;
     let pressure_at = if received != 0 { received } else { at };
@@ -647,23 +717,22 @@ pub extern "C" fn coffee_pump_flow_controller_observe(
         at: pressure_at,
         model,
         valid: pressure_fresh && value >= 0 && fresh(pressure_at, now),
-        acknowledged: accepted_valid.then_some(accepted),
+        acknowledged,
     };
     let manual = manual || f.suspended != 0;
-    let requested = out.write(f.guard(&pressure, active, manual, current, normal));
-    let changed = *requested != current;
+    let requested = f.guard(&pressure, active, manual, current, normal);
     if !normal {
-        return changed;
+        return requested;
     }
     let sample = Scale {
         epoch,
-        sample_epoch,
-        valid,
-        flow_valid,
-        generation,
-        seq,
+        sample_epoch: m.scale_flow_epoch,
+        valid: m.scale_valid != 0,
+        flow_valid: m.scale_flow_valid != 0,
+        generation: m.scale_generation,
+        seq: m.scale_sequence,
         at,
-        reported,
+        reported: m.reported_flow_cg_s,
     };
     if active && f.target_valid != 0 {
         f.qualify(&sample, now);
@@ -672,17 +741,17 @@ pub extern "C" fn coffee_pump_flow_controller_observe(
         if f.limited == 0 {
             f.status(DISABLED);
         }
-        return changed;
+        return requested;
     }
     if !active {
         f.status(WAIT_SHOT);
-        return changed;
+        return requested;
     }
     if f.target_valid == 0 {
         if f.limited == 0 {
             f.status(INVALID);
         }
-        return changed;
+        return requested;
     }
     if manual {
         f.suspended = 1;
@@ -691,38 +760,35 @@ pub extern "C" fn coffee_pump_flow_controller_observe(
             f.status(MANUAL);
         }
         f.observed_valid = 0;
-        return changed;
+        return requested;
     }
     let mut clock = f.sampled;
     f.observe_scale(&mut clock, &sample, now);
     f.sampled = clock;
     if !pressure.valid {
         f.status(STALE);
-        return changed;
+        return requested;
     }
     if f.limited == 0 && !model.is_some_and(Model::valid) {
         f.status(UNCALIBRATED);
-        return changed;
+        return requested;
     }
     if pressure_seq != 0 && pressure_seq == f.pressure_seq && !just_completed {
-        return changed;
+        return requested;
     }
     f.pressure_seq = pressure_seq;
     if f.limited != 0 {
         f.controlled = pressure_at;
-        return changed;
+        return requested;
     }
     if !ramp {
         f.status(RAMPING);
-        f.drive = f32::from(*requested);
+        f.drive = f32::from(requested);
         f.output = f.drive;
         f.predicted = f32::NAN;
         f.controlled = pressure_at;
-        return changed;
+        return requested;
     }
-    if let Some(next) = f.track(&pressure, current, just_completed) {
-        *requested = next;
-        return next != current;
-    }
-    changed
+    f.track(&pressure, current, just_completed)
+        .unwrap_or(requested)
 }

@@ -6,8 +6,25 @@
 #include "brew_profile.hpp"
 #include "brew_owner.h"
 
-static_assert(sizeof(coffee_brew_fence_t::shot_id) == COFFEE_SHOT_ID_BYTES, "brew shot identity size");
+// A synchronous loan from coffee_brew_enter, valid only until coffee_brew_leave.
+struct coffee_brew_access_t {
+    coffee_pump_strength_state_t *pump;
+    const coffee_pump_flow_model_t *model;
+    const coffee_pump_flow_learning_state_t *prior;
+    uint64_t requested_us;
+    uint32_t generation, model_revision;
+    uint8_t request_valid;
+};
 
+#ifdef ESP_PLATFORM
+struct alignas(8) BrewPumpDecisionScratch {
+    uint8_t bytes[8776];
+    BrewPumpDecisionScratch() = default;
+    BrewPumpDecisionScratch(const BrewPumpDecisionScratch &) = delete;
+    BrewPumpDecisionScratch &operator=(const BrewPumpDecisionScratch &) = delete;
+};
+#else
+// The host replay and differential witnesses can inspect individual phases.
 struct BrewPumpDecisionResult {
     coffee_brew_pump_decision_status_t status = {};
     coffee_pump_flow_debug_decision_t debug = {};
@@ -89,8 +106,9 @@ struct BrewPumpDecisionScratch {
     bool apply_to(coffee_pump_strength_state_t &pump) const;
 };
 
-void __attribute__((noinline)) coffee_brew_pump_decision_calculate(
+extern "C" void coffee_brew_pump_decision_calculate(
     BrewPumpDecisionScratch *state,
     const coffee_brew_runtime_snapshot_t *snapshot);
 
+#endif
 #endif

@@ -2201,16 +2201,15 @@ static inline void machine_event_push_frame(const uint8_t *, uint8_t, uint64_t,
 
 #include "data_plane_telemetry_state.inc.hpp"
 static uint32_t terminal_debug_observations;
-static void flow_debug_capture_finish(BrewPumpDecisionScratch *, const char *,
+static void flow_debug_capture_finish(int8_t *, const char *,
     uint32_t, uint32_t, uint64_t, uint64_t,
     const coffee_pump_flow_settings_t *, const coffee_pump_flow_model_t *,
     const coffee_pump_flow_learning_state_t *posterior) {
     terminal_debug_observations = posterior->independent_observations;
 }
-static void flow_debug_capture_begin(BrewPumpDecisionScratch *,
-    const coffee_pump_strength_state_t *, const coffee_pump_flow_model_t *,
-    const coffee_pump_flow_learning_state_t *, uint32_t, uint64_t,
-    uint64_t) {}
+static void flow_debug_capture_begin(int8_t *, const char *, uint32_t,
+    uint32_t, uint64_t, uint64_t, const coffee_pump_flow_settings_t *,
+    const coffee_pump_flow_model_t *, const coffee_pump_flow_learning_state_t *) {}
 static uint32_t flow_debug_decision_count;
 static coffee_pump_flow_debug_decision_t last_flow_debug_decision;
 static void flow_debug_capture_decision(int8_t,

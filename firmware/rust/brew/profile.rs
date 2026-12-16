@@ -1,57 +1,57 @@
 //! Admission of the fixed-size v2 recipe program. Only active stages
 //! and rules are decoded. Time masks may refer only to completed stages.
-mod stages;
+pub(crate) mod stages;
 
-const OFF: u32 = 0;
-const DRIVE: u32 = 1;
-const FLOW: u32 = 2;
-const PRESSURE: u32 = 3;
-const TIME: u32 = 4;
+pub(crate) const OFF: u32 = 0;
+pub(crate) const DRIVE: u32 = 1;
+pub(crate) const FLOW: u32 = 2;
+pub(crate) const PRESSURE: u32 = 3;
+pub(crate) const TIME: u32 = 4;
 const LITERAL: u32 = 0;
 const ACTUAL: u32 = 1;
 const PREVIOUS: u32 = 2;
-const HOLD: u32 = 0;
-const STAGE_TIME: u32 = 1;
+pub(crate) const HOLD: u32 = 0;
+pub(crate) const STAGE_TIME: u32 = 1;
 const STAGE_WATER: u32 = 3;
 const SHOT_WATER: u32 = 4;
 const FROM_STAGE: u32 = 5;
 const CUP_WEIGHT: u32 = 8;
-const ADVANCE: u32 = 1;
+pub(crate) const ADVANCE: u32 = 1;
 const FINISH: u32 = 2;
 const ABORT: u32 = 3;
 
 #[repr(C)]
 pub struct Exit {
-    axis: u32,
-    comparator: u32,
-    action: u32,
+    pub(crate) axis: u32,
+    pub(crate) comparator: u32,
+    pub(crate) action: u32,
     from: u32,
-    pub(super) value: f32,
+    pub(crate) value: f32,
 }
 
 #[repr(C)]
 pub struct Stage {
-    pump: u32,
+    pub(crate) pump: u32,
     source: u32,
-    curve: u32,
-    axis: u32,
-    limited: u32,
-    count: u32,
+    pub(crate) curve: u32,
+    pub(crate) axis: u32,
+    pub(crate) limited: u32,
+    pub(crate) count: u32,
     start: f32,
-    end: f32,
-    span: f32,
-    limit: f32,
-    temperature: f32,
-    exits: [Exit; 6],
+    pub(crate) end: f32,
+    pub(crate) span: f32,
+    pub(crate) limit: f32,
+    pub(crate) temperature: f32,
+    pub(crate) exits: [Exit; 6],
 }
 
 #[repr(C)]
 pub struct Program {
-    version: u32,
+    pub(crate) version: u32,
     count: u32,
     finish_count: u32,
     finish: [Exit; 6],
-    stages: [Stage; 16],
+    pub(crate) stages: [Stage; 16],
     scope: [u16; 16],
 }
 

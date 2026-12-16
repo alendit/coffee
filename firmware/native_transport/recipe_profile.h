@@ -71,8 +71,9 @@ typedef struct {
 
 /* Victoria's pressure-acquisition stage ends the shot if its target is
  * still unmet at thirty seconds. Imported stages carry their own exits. */
+#define COFFEE_DRIVE_ACQUIRE_SECONDS 30U
 static const coffee_profile_exit_t coffee_victoria_acquisition_abort = {
-    COFFEE_PROFILE_STAGE_TIME, 0U, COFFEE_PROFILE_ABORT, 0U, 30.0f
+    COFFEE_PROFILE_STAGE_TIME, 0U, COFFEE_PROFILE_ABORT, 0U, (float)COFFEE_DRIVE_ACQUIRE_SECONDS
 };
 
 typedef struct {

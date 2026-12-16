@@ -52,6 +52,7 @@ const RECORDS: &[(&str, &str)] = &[
     ("touch_event_batch", "TouchBatch"),
     ("radio_turn", "RadioTurn"),
     ("pump_flow_debug_command", "PumpReceipt"),
+    ("pump_flow_debug_decision", "PumpDebug"),
     ("pump_turn", "PumpTurn"),
     ("drive_request", "DriveRequest"),
     ("pump_power", "PumpPower"),
@@ -193,6 +194,14 @@ fn main() {
                 } else {
                     ""
                 };
+                if prefix == "COFFEE_DRIVE_"
+                    && matches!(
+                        key,
+                        "PREEMPT" | "BEGIN" | "END" | "BLOOM" | "SET_BLOOM_DRIVE"
+                    )
+                {
+                    writeln!(commands, "#[cfg(not(target_arch=\"xtensa\"))]").unwrap();
+                }
                 writeln!(commands, "{access}const {key}: {ty} = {value};").unwrap();
             }
         }

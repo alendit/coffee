@@ -4,7 +4,7 @@
 mod controller;
 mod learn;
 mod port;
-mod state;
+pub(crate) mod state;
 
 #[derive(Copy, Clone, PartialEq)]
 #[repr(C)]
@@ -20,7 +20,7 @@ pub struct Settings {
     handoff_pressure: u16,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 #[repr(C)]
 pub struct Error {
     log_ratio: f32,
@@ -47,6 +47,7 @@ unsafe extern "C" {
     fn expf(x: f32) -> f32;
 }
 
+#[derive(Clone, Copy)]
 #[repr(C)]
 pub struct Model {
     pub(crate) flow_valid: u8,
@@ -148,12 +149,13 @@ fn factor(pressure: f32, coefficient: f32) -> f32 {
     unsafe { expf(-coefficient * bar) }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_pump_flow_model_valid(m: Option<&Model>) -> bool {
     m.is_some_and(Model::valid)
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_pump_flow_model_zero_flow_drive(m: &Model) -> u8 {
     if m.flow_valid == 0 {
         return 0;
@@ -168,6 +170,7 @@ pub extern "C" fn coffee_pump_flow_model_zero_flow_drive(m: &Model) -> u8 {
     drive
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_pump_flow_model_flow_at(m: Option<&Model>, drive: f32) -> f32 {
     m.map_or(f32::NAN, |m| m.flow_at(drive))
@@ -184,12 +187,13 @@ pub extern "C" fn coffee_pump_flow_model_inverse_flow(m: Option<&Model>, target:
     m.map_or(f32::NAN, |m| m.inverse(target, false))
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_pump_flow_model_max_flow(m: Option<&Model>) -> f32 {
     coffee_pump_flow_model_flow_at(m, 100.0)
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_pump_flow_model_predict(
     m: Option<&Model>,
     drive: f32,
@@ -245,7 +249,7 @@ pub extern "C" fn coffee_pump_flow_model_target_drive(
     m.inverse(required, false)
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_pump_flow_model_estimated_opv_mbar(m: Option<&Model>) -> i32 {
     m.map_or(0, Model::ceiling)
 }

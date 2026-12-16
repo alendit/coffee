@@ -10,9 +10,9 @@ mod input;
 mod owner;
 
 #[cfg(any(target_arch = "xtensa", feature = "brew-host", feature = "pump-host"))]
-struct Scratch(core::ptr::NonNull<core::ffi::c_void>);
+struct Scratch(core::ptr::NonNull<crate::pump::state::decision::Workspace>);
 pub(crate) mod preinfusion;
-mod profile;
+pub(crate) mod profile;
 #[cfg(any(target_arch = "xtensa", feature = "brew-host"))]
 mod runtime;
 mod steam;
