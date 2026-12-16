@@ -5,8 +5,7 @@ void publish_selected_recipe(const coffee_shot_recipe_t &recipe,
     const float profile_yield = coffee_profile_yield_target(&program);
     portENTER_CRITICAL(&s_lock);
     coffee_recipes_select(&s_recipes, &recipe, &program, profile_yield);
-    (void)coffee_pump_strength_select_recipe(&s_pump_strength, recipe.id,
-        recipe.revision, recipe.preinfusion_enabled ?
+    (void)drive_select(s_pump, recipe, recipe.preinfusion_enabled ?
             recipe.preinfusion_start_percent : recipe.pump_strength_percent);
     portEXIT_CRITICAL(&s_lock);
 }
@@ -216,7 +215,7 @@ extern "C" bool recorder_emit_event(void *, coffee_shot_event_t *event,
         event->pump_strength_percent = 0;
         /* Bind a sample to the request for its own active shot at emission. */
         char id[COFFEE_SHOT_ID_BYTES];
-        const auto pump = pump_view(s_pump_strength, id);
+        const auto pump = pump_view(*coffee_drive_state(&s_pump), id);
         if (pump.shot_active && pump.desired_valid &&
             pump.desired_percent <= 100U &&
             strcmp(id, event->start.id) == 0) {

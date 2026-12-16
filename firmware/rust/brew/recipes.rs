@@ -11,7 +11,7 @@ include!(concat!(env!("OUT_DIR"), "/recipe_commands.rs"));
 pub(super) type Id = [u8; ID_BYTES];
 
 #[repr(C)]
-pub(super) struct Recipes {
+pub(crate) struct Recipes {
     selected: RecipeSlot,
     requested: RecipeSlot,
     live: RecipeSlot,
@@ -92,7 +92,7 @@ impl Recipes {
         &mut self.status
     }
 
-    pub(super) fn status(&self) -> &RecipeStatus {
+    pub(crate) fn status(&self) -> &RecipeStatus {
         &self.status
     }
 
@@ -225,7 +225,8 @@ impl Recipes {
         start.preinfusion_enabled = self.live.recipe.preinfusion_enabled;
     }
 
-    pub(super) fn program(
+    #[cfg(any(target_arch = "xtensa", feature = "pump-host"))]
+    pub(crate) fn program(
         &self,
         input: &Snapshot,
         executing: bool,
@@ -244,7 +245,7 @@ impl Recipes {
         }
     }
 
-    pub(super) fn publish(&mut self, decision: &PumpDecision, start: u64, stage: u64) {
+    pub(crate) fn publish(&mut self, decision: &PumpDecision, start: u64, stage: u64) {
         let p = &mut self.status.progress;
         p.decision = *decision;
         if decision.profile_active == 0 {

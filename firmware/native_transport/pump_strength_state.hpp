@@ -100,22 +100,19 @@ static inline bool coffee_pump_strength_copy_id(
 }
 
 extern "C" {
-void coffee_pump_status(const coffee_pump_strength_state_t *, coffee_pump_strength_status_t *);
 void coffee_pump_view(const coffee_pump_strength_state_t *, coffee_drive_view_t *,
     char * = nullptr, coffee_shot_preinfusion_t * = nullptr,
     coffee_drive_inlet_t * = nullptr, coffee_pump_flow_settings_t * = nullptr);
 bool coffee_pump_calibration_valid(const coffee_pump_flow_settings_t *,
     const coffee_pump_flow_model_t *, const coffee_pump_flow_learning_state_t *);
-bool coffee_pump_configure(coffee_pump_strength_state_t *, coffee_pump_flow_model_t *,
-    coffee_pump_flow_learning_state_t *, uint32_t *, uint32_t,
-    const coffee_pump_flow_settings_t *, const coffee_pump_flow_model_t *,
-    const coffee_pump_flow_learning_state_t *, bool *);
+#ifndef ESP_PLATFORM
 void coffee_pump_initialize(coffee_pump_strength_state_t *);
 bool coffee_pump_apply(coffee_pump_strength_state_t *, uint8_t,
     const coffee_drive_request_t *, const coffee_pump_flow_settings_t * = nullptr,
     const coffee_pump_flow_learning_state_t * = nullptr, coffee_drive_effects_t * = nullptr);
 int32_t coffee_pump_receipt(coffee_pump_strength_state_t *, uint8_t,
                             coffee_pump_turn_t *, bool idle = false);
+#endif
 }
 
 static inline coffee_drive_view_t pump_view(const coffee_pump_strength_state_t &state,
@@ -130,6 +127,7 @@ static inline bool pump_drive_id(char *out, const char *id) {
     return id == nullptr || !*id || coffee_pump_strength_copy_id(out, id);
 }
 
+#ifndef ESP_PLATFORM
 static inline void coffee_pump_strength_init(
     coffee_pump_strength_state_t *state) {
     if (state) coffee_pump_initialize(state);
@@ -145,7 +143,6 @@ static inline void coffee_pump_strength_worker_available(
     coffee_pump_receipt(state, COFFEE_DIMMER_AVAILABLE, &t);
 }
 
-#ifndef ESP_PLATFORM
 static inline bool coffee_pump_strength_interface_request(
     coffee_pump_strength_state_t *state, uint8_t mode,
     uint32_t expected_idle_generation) {
@@ -161,7 +158,6 @@ static inline void coffee_pump_strength_interface_preempt_for_shot(
     if (state) coffee_pump_apply(state, COFFEE_DRIVE_PREEMPT, &r);
 }
 
-#endif
 static inline bool coffee_pump_strength_brew_flush_set(
     coffee_pump_strength_state_t *state, bool active) {
     coffee_drive_request_t r = {};
@@ -186,7 +182,6 @@ static inline bool coffee_pump_strength_select_recipe(
     return state && coffee_pump_apply(state, COFFEE_DRIVE_SELECT, &r);
 }
 
-#ifndef ESP_PLATFORM
 static inline bool coffee_pump_strength_begin_shot(
     coffee_pump_strength_state_t *state, const char *shot_id,
     const char *recipe_id, uint32_t recipe_revision, uint32_t recipe_percent,
@@ -263,7 +258,6 @@ static inline bool coffee_pump_strength_end_shot(
     return state && coffee_pump_apply(state, COFFEE_DRIVE_END, &r);
 }
 
-#endif
 
 static inline bool coffee_pump_strength_flow_configure_settings(
     coffee_pump_strength_state_t *state,
@@ -285,7 +279,6 @@ static inline bool coffee_pump_strength_flow_learning_promote(
     return state && coffee_pump_apply(state, COFFEE_DRIVE_PROMOTE, &r, nullptr, learning);
 }
 
-#ifndef ESP_PLATFORM
 static inline void coffee_pump_strength_startup_calibration_update(
     coffee_pump_strength_state_t *state, uint8_t calibration_state,
     bool frequency_valid, uint8_t frequency_hz, bool get_valid,
@@ -366,4 +359,43 @@ static inline bool coffee_pump_strength_flow_configure(
 }
 #endif
 
+struct alignas(8) PumpOwner {
+#ifdef ESP_PLATFORM
+private:
+    uint8_t bytes[1264] = {};
+public:
+    PumpOwner() = default;
+    PumpOwner(const PumpOwner &) = delete;
+    PumpOwner &operator=(const PumpOwner &) = delete;
+#else
+    // Native comparisons can seed specific receipts without a physical pump.
+    coffee_pump_strength_state_t state = {};
+    coffee_pump_flow_model_t model = {};
+    coffee_pump_flow_learning_state_t prior = {};
+    coffee_pump_flow_shot_fit_t fit = {};
+    char completed[COFFEE_SHOT_ID_BYTES] = {};
+    uint32_t revision = UINT32_MAX, model_revision = 0, generation = 1;
+#endif
+};
+static_assert(sizeof(PumpOwner) == 1264, "pump owner layout");
+extern "C" {
+void coffee_drive_init(PumpOwner *);
+bool coffee_drive_detach(PumpOwner *);
+const coffee_pump_strength_state_t *coffee_drive_state(const PumpOwner *);
+void coffee_drive_status(const PumpOwner *, coffee_pump_strength_status_t *);
+bool coffee_drive_command(PumpOwner *, uint8_t, const coffee_drive_request_t *,
+    coffee_drive_effects_t * = nullptr);
+bool coffee_drive_configure(PumpOwner *, uint32_t, const coffee_pump_flow_settings_t *,
+    const coffee_pump_flow_model_t *, const coffee_pump_flow_learning_state_t *, bool *);
+bool coffee_drive_fit(const PumpOwner *, const char *, uint32_t, coffee_pump_flow_shot_fit_t *);
+bool coffee_drive_learn(PumpOwner *, const char *, uint32_t, const coffee_pump_flow_learning_state_t *);
+int32_t coffee_drive_receipt(PumpOwner *, uint8_t, coffee_pump_turn_t *, bool = false);
+}
+static inline bool drive_select(PumpOwner &pump, const coffee_shot_recipe_t &recipe, uint8_t percent) {
+    coffee_drive_request_t request = {};
+    if (!pump_drive_id(request.recipe_id, recipe.id)) return false;
+    request.percent = percent;
+    request.revision = recipe.revision;
+    return coffee_drive_command(&pump, COFFEE_DRIVE_SELECT, &request);
+}
 #endif

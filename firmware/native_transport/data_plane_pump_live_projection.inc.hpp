@@ -29,7 +29,7 @@ void publish_shot_live_status(TelemetryState *state) {
 
     portENTER_CRITICAL(&s_lock);
     pressure = s_pressure_status;
-    const auto pump = pump_view(s_pump_strength, pump_shot_id, &recorded);
+    const auto pump = pump_view(*coffee_drive_state(&s_pump), pump_shot_id, &recorded);
     pump_shot_active = pump.shot_active != 0;
     preinfusion_enabled = pump.preinfusion_enabled != 0;
     if (s_pump_auto_stop_handoff.pending) {

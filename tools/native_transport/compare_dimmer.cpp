@@ -28,7 +28,12 @@ static bool locked;
 #define portENTER_CRITICAL(x) do { assert(!locked); locked = true; } while (0)
 #define portEXIT_CRITICAL(x) do { assert(locked); locked = false; } while (0)
 
+#ifdef REFERENCE
 static coffee_pump_strength_state_t s_pump_strength;
+#else
+static PumpOwner s_pump;
+static auto &s_pump_strength = s_pump.state;
+#endif
 static coffee_pump_link_status_t s_pump_link_status;
 static coffee_pressure_status_t s_pressure_status;
 static unsigned s_status;

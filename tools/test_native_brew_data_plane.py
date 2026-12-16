@@ -82,7 +82,7 @@ static void *s_telemetry_queue = &queue;
 #define COFFEE_RECIPE_FIXTURE 1
 #include "shot_recipes.hpp"
 ShotRecipes s_recipes;
-static coffee_pump_strength_state_t s_pump_strength;
+[[maybe_unused]] static PumpOwner s_pump;
 static char s_runtime_id[COFFEE_SHOT_RUNTIME_BYTES] = "runtime-test";
 static char s_firmware_revision[COFFEE_SHOT_FIRMWARE_BYTES] = "firmware-test";
 static char s_profile_revision[COFFEE_SHOT_PROFILE_BYTES] = "profile-test";
@@ -805,7 +805,7 @@ static int s_lock;
 #define COFFEE_RECIPE_FIXTURE 1
 #include "shot_recipes.hpp"
 ShotRecipes s_recipes;
-static coffee_pump_strength_state_t s_pump_strength;
+[[maybe_unused]] static PumpOwner s_pump;
 coffee_data_plane_status_t s_status = {};
 BrewObservationOwner s_brew_observations = {};
 static coffee_brew_status_t s_runtime_status;
@@ -885,9 +885,9 @@ int main() {
     state.shot_recorder.cup_at_us = now - 50000;
     state.shot_recorder.live.preinfusion.has_bloom_start_us = 1;
     state.shot_recorder.live.preinfusion.bloom_start_us = now - 100;
-    s_pump_strength.flow.state = COFFEE_PUMP_FLOW_TRACKING;
-    s_pump_strength.flow.predicted_flow_g_s = 1.45f;
-    s_pump_strength.flow.last_sample_us = now - 1000;
+    s_pump.state.flow.state = COFFEE_PUMP_FLOW_TRACKING;
+    s_pump.state.flow.predicted_flow_g_s = 1.45f;
+    s_pump.state.flow.last_sample_us = now - 1000;
     s_runtime_status.engaged = 1;
     s_runtime_status.control_mode = 1;
     s_runtime_status.brew_override_enabled = 1;
@@ -931,7 +931,7 @@ int main() {
     s_runtime_status.brew_path_pump_on = 1;
     s_runtime_status.brew_path_valve_on = 1;
     publish_scale_flow(now + 999000ULL, 180);
-    s_pump_strength.flow.last_sample_us = now + 999000ULL;
+    s_pump.state.flow.last_sample_us = now + 999000ULL;
     state.meter.step(COFFEE_METER_SETTLE, now + 1000000ULL);
     sample_shot_thermal_context(&state, now + 1000000ULL, 10.0f);
     assert(state.shot_recorder.count == 2);

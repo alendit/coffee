@@ -13,6 +13,7 @@ use crate::{
 use core::mem::MaybeUninit;
 
 pub(crate) mod decision;
+mod owner;
 mod projection;
 mod receipts;
 mod shot;
@@ -101,6 +102,7 @@ fn valid(id: &Id) -> bool {
     id[0] != 0 && id[32] == 0
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub(super) extern "C" fn coffee_pump_initialize(out: &mut MaybeUninit<State>) {
     // All fields are fixed arrays and numbers. Initialize directly in
@@ -109,19 +111,22 @@ pub(super) extern "C" fn coffee_pump_initialize(out: &mut MaybeUninit<State>) {
         out.as_mut_ptr().write_bytes(0, 1);
         out.assume_init_mut()
     };
-    s.idle_generation = 1;
-    s.desired_generation = 1;
-    s.selected_percent = DEFAULT;
-    s.desired_percent = DEFAULT;
-    s.desired_valid = 1;
-    s.flow_settings = *Settings::defaults(&mut MaybeUninit::uninit());
-    s.flow_enabled = s.flow_settings.enabled;
-    s.flow_delay_ms = s.flow_settings.delay;
-    s.flow.initialize();
-    s.flow.status(flow::WAIT_SHOT);
+    s.initialize();
 }
 
 impl State {
+    fn initialize(&mut self) {
+        self.idle_generation = 1;
+        self.desired_generation = 1;
+        self.selected_percent = DEFAULT;
+        self.desired_percent = DEFAULT;
+        self.desired_valid = 1;
+        self.flow_settings = *Settings::defaults(&mut MaybeUninit::uninit());
+        self.flow_enabled = self.flow_settings.enabled;
+        self.flow_delay_ms = self.flow_settings.delay;
+        self.flow.initialize();
+        self.flow.status(flow::WAIT_SHOT);
+    }
     fn waiting(&mut self) {
         self.readiness = if self.worker_available != 0 {
             WAITING
@@ -308,7 +313,7 @@ impl State {
     }
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub(super) extern "C" fn coffee_pump_apply(
     s: &mut State,
     op: u8,

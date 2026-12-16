@@ -229,7 +229,6 @@ pub(super) extern "C" fn coffee_pump_calibration_valid(
 
 // The immutable inputs are borrowed by the caller through validation and
 // publication. Recheck the live revision and publish all changes together.
-#[unsafe(no_mangle)]
 pub(super) extern "C" fn coffee_pump_configure(
     state: &mut State,
     calibration: &mut crate::pump::Model,

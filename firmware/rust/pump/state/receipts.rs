@@ -160,7 +160,7 @@ impl State {
     }
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub(in crate::pump) extern "C" fn coffee_pump_receipt(
     s: &mut State,
     op: u8,

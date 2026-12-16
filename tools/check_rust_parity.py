@@ -305,8 +305,9 @@ def compare_pump(base, archive):
         publication = (native / "data_plane.cpp").read_text()
         commands = (native / "data_plane_pump_flow_api.inc.hpp").read_text()
         (base / "pump_publication.inc").write_text(
-            publication[publication.index("void pump_strength_copy_status("):
-                        publication.index("void pump_strength_notify_worker(")] +
+            (publication[publication.index("void pump_strength_copy_status("):
+                         publication.index("void pump_strength_notify_worker(")]
+             if root == base else "") +
             commands[commands.index('extern "C" bool coffee_data_plane_pump_flow_configure_state('):
                      commands.index('extern "C" bool coffee_data_plane_pump_flow_shot_fit(')])
         subprocess.run(["c++", "-std=c++17", "-Wall", "-Wextra", "-Werror",

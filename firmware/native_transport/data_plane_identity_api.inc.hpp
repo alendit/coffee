@@ -32,23 +32,7 @@ extern "C" void coffee_data_plane_set_identity(const char *runtime_id,
         if (++s_temperature_learning_reset_epoch == 0)
             s_temperature_learning_reset_epoch = 1;
         if (s_pump_strength_initialized) {
-            coffee_pump_flow_settings_t reset_settings = {};
-            coffee_pump_flow_settings_default(&reset_settings);
-            reset_settings.enabled = 0U;
-            coffee_pump_flow_settings_t settings;
-            const auto prior = pump_view(s_pump_strength, nullptr, nullptr, &settings);
-            if (!coffee_pump_flow_settings_equal(&settings, &reset_settings)) {
-                (void)coffee_pump_strength_flow_configure_settings(
-                    &s_pump_strength, &reset_settings, prior.flow_revision);
-                notify_pump_worker = pump_view(s_pump_strength).desired_generation !=
-                    prior.desired_generation;
-            }
-            memset(&s_pump_flow_model, 0, sizeof(s_pump_flow_model));
-            s_pump_flow_model_revision = 0U;
-            s_pump_flow_learning_completed_shot_id[0] = '\0';
-            s_pump_flow_learning_completed_revision = UINT32_MAX;
-            coffee_pump_flow_learning_state_default(&reset_settings,
-                &s_pump_flow_learning_state);
+            notify_pump_worker = coffee_drive_detach(&s_pump);
         }
     }
     coffee_text_copy(s_runtime_id, sizeof(s_runtime_id), next_runtime_id);

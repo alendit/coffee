@@ -18,7 +18,7 @@ static int s_lock;
 static bool s_mutex;
 static BrewObservationOwner s_brew_observations = {};
 static coffee_brew_input_t s_brew_input = {};
-static coffee_pump_strength_state_t s_pump_strength;
+[[maybe_unused]] static PumpOwner s_pump;
 static coffee_control_core_t s_core;
 static struct { void *control_lock; uint8_t control_owned_mask; } coffee_uart;
 #define COFFEE_CONTROL_CORE s_core
@@ -115,16 +115,16 @@ static void send(coffee_direction_t direction, bool water=false) {
 int main() {
     coffee_control_core_init(&s_core);
     coffee_uart.control_lock=&s_lock;
-    s_pump_strength.worker_available=1;
-    s_pump_strength.desired_valid=s_pump_strength.acknowledged_valid=1;
-    s_pump_strength.desired_percent=s_pump_strength.acknowledged_percent=61;
-    assert(coffee_pump_strength_update_steam_mode(&s_pump_strength, true));
-    const auto steam_target_generation = s_pump_strength.desired_generation;
+    s_pump.state.worker_available=1;
+    s_pump.state.desired_valid=s_pump.state.acknowledged_valid=1;
+    s_pump.state.desired_percent=s_pump.state.acknowledged_percent=61;
+    assert(coffee_pump_strength_update_steam_mode(&s_pump.state, true));
+    const auto steam_target_generation = s_pump.state.desired_generation;
     fresh();
     // No Python session, brew/steam PID owner or manual plan is installed.
     send(COFFEE_DIR_GICAR_TO_LCC,true);
     assert((s_sent[1]&0x20)==0 && (s_last.original[1]&0x20)!=0);
-    assert(s_pump_strength.desired_percent==100);
+    assert(s_pump.state.desired_percent==100);
     send(COFFEE_DIR_LCC_TO_GICAR);
     assert((s_sent[2]&0x38)==0x18);
     for (unsigned i=0;i<30;++i) {
@@ -135,34 +135,34 @@ int main() {
     }
     send(COFFEE_DIR_GICAR_TO_LCC,false);
     send(COFFEE_DIR_LCC_TO_GICAR);
-    assert((s_sent[2]&0x30)==0 && s_pump_strength.desired_percent==100);
-    assert(s_pump_strength.desired_generation==steam_target_generation);
+    assert((s_sent[2]&0x30)==0 && s_pump.state.desired_percent==100);
+    assert(s_pump.state.desired_generation==steam_target_generation);
     // Stale telemetry must revoke the UART lease while leaving the target set.
     send(COFFEE_DIR_GICAR_TO_LCC,true);
     s_now+=600000;
     assert(!steam_mode_interception_required());
-    assert(!coffee_control_inspect(&s_core).water_active && s_pump_strength.desired_percent==100);
+    assert(!coffee_control_inspect(&s_core).water_active && s_pump.state.desired_percent==100);
     fresh();
     send(COFFEE_DIR_GICAR_TO_LCC,true);
     send(COFFEE_DIR_LCC_TO_GICAR);
-    assert((s_sent[2]&0x30)==0x10 && s_pump_strength.desired_percent==100);
+    assert((s_sent[2]&0x30)==0x10 && s_pump.state.desired_percent==100);
     // A worker failure invalidates both output and button interception.
-    s_pump_strength.worker_available=0;
+    s_pump.state.worker_available=0;
     send(COFFEE_DIR_LCC_TO_GICAR);
     assert((s_sent[2]&0x30)==0 && !coffee_control_inspect(&s_core).water_active);
-    s_pump_strength.worker_available=1;
+    s_pump.state.worker_available=1;
     s_brew_input.steam_mode=0;
-    coffee_pump_strength_update_steam_mode(&s_pump_strength, false);
+    coffee_pump_strength_update_steam_mode(&s_pump.state, false);
     s_brew_observations.publish_telemetry_input_locked(s_brew_input);
     send(COFFEE_DIR_GICAR_TO_LCC,true);
     assert((s_sent[1]&0x20)!=0); // Ordinary hot-water remains stock.
     // Reenter with a preexisting explicit pump owner: it wins admission.
     fresh();
-    assert(coffee_pump_strength_update_steam_mode(&s_pump_strength, true));
-    s_pump_strength.active_override=1;
+    assert(coffee_pump_strength_update_steam_mode(&s_pump.state, true));
+    s_pump.state.active_override=1;
     send(COFFEE_DIR_GICAR_TO_LCC,true);
     assert((s_sent[1]&0x20)!=0 && !coffee_control_inspect(&s_core).water_active);
-    s_pump_strength.active_override=0;
+    s_pump.state.active_override=0;
     send(COFFEE_DIR_GICAR_TO_LCC,true);
     // Field reservations also reject a late conflicting native service owner.
     assert(coffee_control_open_with_role(&s_core,"host","runtime","profile",
@@ -189,10 +189,10 @@ int main() {
     send(COFFEE_DIR_LCC_TO_GICAR);
     assert((s_sent[2]&0x30)==0x10);
     s_brew_input.steam_mode=0;
-    coffee_pump_strength_update_steam_mode(&s_pump_strength, false);
+    coffee_pump_strength_update_steam_mode(&s_pump.state, false);
     s_brew_observations.publish_telemetry_input_locked(s_brew_input);
     send(COFFEE_DIR_LCC_TO_GICAR);
     assert((s_sent[2]&0x30)==0 && !coffee_control_inspect(&s_core).water_active);
-    assert(s_pump_strength.desired_percent==100);
+    assert(s_pump.state.desired_percent==100);
     std::puts("PASS production steam water framing, UART routing and cleanup");
 }

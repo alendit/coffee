@@ -47,4 +47,3 @@ struct TelemetryState {
     coffee_stop_input_snapshot_t stop = {};
     coffee_pressure_status_t flow_pressure_candidate = {};
 };
-uint32_t s_brew_pump_command_generation = 1U;

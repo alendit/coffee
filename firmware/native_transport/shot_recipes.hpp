@@ -17,9 +17,9 @@ bool coffee_recipes_produce(ShotRecipes *, uint8_t, uint64_t, char *);
 void coffee_recipes_ack(ShotRecipes *, uint8_t, uint64_t, const char *, bool);
 bool coffee_recipes_update(ShotRecipes *, uint8_t);
 void coffee_recipes_record(ShotRecipes *, coffee_shot_start_t *, uint64_t);
-void coffee_recipes_program(const ShotRecipes *, const coffee_brew_runtime_snapshot_t *,
-    bool, const char *, coffee_profile_program_t *);
+#ifndef ESP_PLATFORM
 void coffee_recipes_publish(ShotRecipes *, const coffee_brew_pump_decision_status_t *, uint64_t, uint64_t);
+#endif
 void coffee_recipes_stopped(ShotRecipes *, uint64_t, const char *);
 void coffee_recipes_trace(const ShotRecipes *, uint8_t, coffee_profile_trace_entry_t *);
 void coffee_recipes_project(const ShotRecipes *, coffee_brew_runtime_snapshot_t *);

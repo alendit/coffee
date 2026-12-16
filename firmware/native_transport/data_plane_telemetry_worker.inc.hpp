@@ -53,7 +53,7 @@ void pump_strength_startup_gate_notify(TelemetryState *state) {
     const uint64_t at_us = now_us();
     bool became_safe = false;
     portENTER_CRITICAL(&s_lock);
-    const auto pump = pump_view(s_pump_strength);
+    const auto pump = pump_view(*coffee_drive_state(&s_pump));
     const bool is_safe = coffee_brew_startup_prime_safe(
         &state->brew_input, at_us,
         state->brew_input.timer_state == COFFEE_MACHINE_TIMER_SHOT ||

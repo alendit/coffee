@@ -572,7 +572,7 @@ static uint64_t fake_now_us = 2000000;
 #define COFFEE_RECIPE_FIXTURE 1
 #include "shot_recipes.hpp"
 ShotRecipes s_recipes;
-coffee_pump_strength_state_t s_pump_strength = {};
+[[maybe_unused]] static PumpOwner s_pump;
 coffee_pressure_status_t s_pressure_status = {};
 struct PumpAutoStopHandoff {
     uint8_t pending;
@@ -650,9 +650,9 @@ static void reset_fixture() {
     memset(s_runtime_id, 0, sizeof(s_runtime_id));
     memset(s_firmware_revision, 0, sizeof(s_firmware_revision));
     memset(s_profile_revision, 0, sizeof(s_profile_revision));
-    coffee_pump_strength_init(&s_pump_strength);
+    coffee_pump_strength_init(&s_pump.state);
     s_pressure_status = {};
-    coffee_pump_strength_worker_available(&s_pump_strength, true, nullptr);
+    coffee_pump_strength_worker_available(&s_pump.state, true, nullptr);
     s_pump_auto_stop_handoff = {};
     lock_held = false;
     lock_enters = 0;
@@ -688,15 +688,15 @@ int main() {
     s_recipes.seed_selected().recipe.pump_strength_percent = 75;
     s_recipes.seed_selected().recipe.target_output_g = 40.0f;
     s_recipes.seed_selected().recipe.target_time_s = 30.0f;
-    assert(coffee_pump_strength_select_recipe(&s_pump_strength,
+    assert(coffee_pump_strength_select_recipe(&s_pump.state,
         s_recipes.seed_selected().recipe.id, s_recipes.seed_selected().recipe.revision,
         s_recipes.seed_selected().recipe.pump_strength_percent));
-    coffee_pump_strength_startup_calibration_update(&s_pump_strength,
+    coffee_pump_strength_startup_calibration_update(&s_pump.state,
         COFFEE_PUMP_STARTUP_CALIBRATION_READY, true, 49, true, 0, nullptr);
-    assert(coffee_pump_strength_override(&s_pump_strength, 43, nullptr,
-        s_pump_strength.idle_generation));
-    assert(s_pump_strength.desired_percent == 43 &&
-           !s_pump_strength.shot_active);
+    assert(coffee_pump_strength_override(&s_pump.state, 43, nullptr,
+        s_pump.state.idle_generation));
+    assert(s_pump.state.desired_percent == 43 &&
+           !s_pump.state.shot_active);
     char request_id[COFFEE_SHOT_ID_BYTES] = "requested-before-edit";
     assert(coffee_recipes_produce(&s_recipes, COFFEE_BREW_LIFECYCLE_REQUEST, 1234000, request_id));
     memcpy(s_recipes.seed_selected().recipe.id, "edited-after-request",
@@ -726,36 +726,36 @@ int main() {
            s_recipes.seed_live().recipe.target_output_g == 40.0f &&
            s_recipes.seed_live().recipe.target_time_s == 30.0f);
     // Recorder creation freezes metadata; the brew loop starts pump control.
-    assert(!s_pump_strength.shot_active &&
-           s_pump_strength.desired_percent == 43);
+    assert(!s_pump.state.shot_active &&
+           s_pump.state.desired_percent == 43);
     assert(selected.start_monotonic_us == 1234567 &&
            selected.metric_definition_revision == 1);
     assert(!lock_held && lock_enters == lock_exits && notifications == 0);
 
     coffee_shot_event_t sample_first = record_sample(selected, 0);
     assert(!sample_first.pump_strength_percent_valid);
-    assert(coffee_pump_strength_begin_shot(&s_pump_strength, selected.id,
+    assert(coffee_pump_strength_begin_shot(&s_pump.state, selected.id,
         selected.recipe_id, selected.recipe_revision,
         s_recipes.seed_live().recipe.pump_strength_percent, s_recipes.seed_live().recipe.target_output_g,
         s_recipes.seed_live().recipe.target_time_s));
-    assert(coffee_pump_strength_override(&s_pump_strength, 43,
+    assert(coffee_pump_strength_override(&s_pump.state, 43,
         selected.id, 0));
     coffee_shot_event_t sample_43 = record_sample(selected, 1);
     assert(sample_43.pump_strength_percent_valid &&
            sample_43.pump_strength_percent == 43);
-    assert(coffee_pump_strength_override(&s_pump_strength, 0,
+    assert(coffee_pump_strength_override(&s_pump.state, 0,
         selected.id, 0));
     coffee_shot_event_t sample_zero = record_sample(selected, 2);
     assert(sample_zero.pump_strength_percent_valid &&
            sample_zero.pump_strength_percent == 0);
-    assert(coffee_pump_strength_override(&s_pump_strength, 100,
+    assert(coffee_pump_strength_override(&s_pump.state, 100,
         selected.id, 0));
     coffee_shot_event_t sample_full = record_sample(selected, 3);
     assert(sample_full.pump_strength_percent_valid &&
            sample_full.pump_strength_percent == 100);
-    assert(coffee_pump_strength_end_shot(&s_pump_strength, selected.id) &&
-           s_pump_strength.desired_percent == 100 &&
-           !s_pump_strength.shot_active);
+    assert(coffee_pump_strength_end_shot(&s_pump.state, selected.id) &&
+           s_pump.state.desired_percent == 100 &&
+           !s_pump.state.shot_active);
     coffee_shot_event_t late_partial = record_sample(selected, 4);
     assert(!late_partial.pump_strength_percent_valid &&
            late_partial.pump_strength_percent == 0);
@@ -773,7 +773,7 @@ int main() {
            s_recipes.seed_live().recipe.pump_strength_percent ==
                COFFEE_PUMP_STRENGTH_DEFAULT_PERCENT &&
            s_recipes.seed_live().recipe.is_unspecified);
-    assert(!s_pump_strength.shot_active && notifications == 0 &&
+    assert(!s_pump.state.shot_active && notifications == 0 &&
            !lock_held && lock_enters == lock_exits);
 
     reset_fixture();
@@ -802,7 +802,7 @@ int main() {
     s_recipes.seed_selected().recipe.revision = 0;
     coffee_shot_start_t failed_begin = {};
     assert(recorder_make_start(nullptr, 3456789, &failed_begin));
-    assert(!s_pump_strength.shot_active && notifications == 0 &&
+    assert(!s_pump.state.shot_active && notifications == 0 &&
            !lock_held && lock_enters == lock_exits);
 
     reset_fixture();
@@ -2391,17 +2391,11 @@ struct BrewPumpDecisionScratch;
 int s_lock = 0;
 coffee_data_plane_status_t s_status = {};
 BrewObservationOwner s_brew_observations = {};
-coffee_pump_strength_state_t s_pump_strength = {};
-coffee_pump_flow_model_t s_pump_flow_model = {};
-coffee_pump_flow_learning_state_t s_pump_flow_learning_state = {};
+[[maybe_unused]] static PumpOwner s_pump;
 uint32_t control_owner_wake_calls = 0;
 extern "C" void coffee_data_plane_control_owner_wake(void) {
     ++control_owner_wake_calls;
 }
-char s_pump_flow_learning_completed_shot_id[COFFEE_SHOT_ID_BYTES] = {};
-uint32_t s_pump_flow_learning_completed_revision = UINT32_MAX;
-coffee_pump_flow_shot_fit_t s_pump_flow_completed_fit = {};
-uint32_t s_pump_flow_model_revision = 0;
 coffee_pressure_status_t s_pressure_status = {};
 PumpAutoStopHandoff s_pump_auto_stop_handoff = {};
 #define COFFEE_RECIPE_FIXTURE 1
@@ -2594,29 +2588,29 @@ int main() {
     snprintf(s_recipes.seed_live().recipe.id, sizeof(s_recipes.seed_live().recipe.id), "pinoro");
     s_recipes.seed_live().recipe.revision = 1;
     s_recipes.seed_live().recipe.target_output_g = 40.0f;
-    coffee_pump_strength_init(&s_pump_strength);
-    coffee_pump_strength_worker_available(&s_pump_strength, true, nullptr);
-    assert(coffee_pump_strength_select_recipe(&s_pump_strength,
+    coffee_pump_strength_init(&s_pump.state);
+    coffee_pump_strength_worker_available(&s_pump.state, true, nullptr);
+    assert(coffee_pump_strength_select_recipe(&s_pump.state,
         "pinoro", 1, 75));
-    assert(coffee_pump_strength_flow_configure(&s_pump_strength, true, 0, 0));
-    coffee_pump_strength_startup_calibration_update(&s_pump_strength,
+    assert(coffee_pump_strength_flow_configure(&s_pump.state, true, 0, 0));
+    coffee_pump_strength_startup_calibration_update(&s_pump.state,
         COFFEE_PUMP_STARTUP_CALIBRATION_READY, true, 49, true, 0, nullptr);
-    assert(coffee_pump_strength_begin_shot(&s_pump_strength,
+    assert(coffee_pump_strength_begin_shot(&s_pump.state,
         "ble-derived-shot", "pinoro", 1, 75, 40.0f, 30.0f));
-    s_pump_strength.set_ack_uncertain = 1;
-    s_pump_strength.recovery_pending = 1;
-    s_pump_strength.readiness = COFFEE_PUMP_STRENGTH_ERROR;
-    coffee_pump_strength_set_error(&s_pump_strength, "set_no_ack");
+    s_pump.state.set_ack_uncertain = 1;
+    s_pump.state.recovery_pending = 1;
+    s_pump.state.readiness = COFFEE_PUMP_STRENGTH_ERROR;
+    coffee_pump_strength_set_error(&s_pump.state, "set_no_ack");
     state.cleaning.brew_rise_us = start_us;
     current_now_us = start_us + 550000;
     publish_row(&state, address);
     coffee_bookoo_timer_event_t timer_event = {};
     assert(!coffee_bookoo_timer_event_queue_pop(&timer_handoff, &timer_event));
-    assert(s_pump_strength.set_ack_uncertain && s_pump_strength.recovery_pending &&
-           s_pump_strength.shot_active &&
+    assert(s_pump.state.set_ack_uncertain && s_pump.state.recovery_pending &&
+           s_pump.state.shot_active &&
            s_status.shot_live.phase == COFFEE_SHOT_LIVE_MACHINE &&
-           s_pump_strength.readiness == COFFEE_PUMP_STRENGTH_ERROR &&
-           strcmp(s_pump_strength.error, "set_no_ack") == 0 &&
+           s_pump.state.readiness == COFFEE_PUMP_STRENGTH_ERROR &&
+           strcmp(s_pump.state.error, "set_no_ack") == 0 &&
            pump_notifications == 0);
 
     for (uint64_t at_us = start_us + 600000;
@@ -2633,9 +2627,9 @@ int main() {
     assert(live.last_weight_delta_cg == 4000 && live.scale_quality_flags == 0);
     publish_row(&state, address);
     assert(!coffee_bookoo_timer_event_queue_pop(&timer_handoff, &timer_event));
-    assert(s_pump_strength.set_ack_uncertain && s_pump_strength.recovery_pending &&
-           s_pump_strength.readiness == COFFEE_PUMP_STRENGTH_ERROR &&
-           strcmp(s_pump_strength.error, "set_no_ack") == 0 &&
+    assert(s_pump.state.set_ack_uncertain && s_pump.state.recovery_pending &&
+           s_pump.state.readiness == COFFEE_PUMP_STRENGTH_ERROR &&
+           strcmp(s_pump.state.error, "set_no_ack") == 0 &&
            pump_notifications == 0);
     current_now_us = start_us + 1100000;
     telemetry_cleaning_qualification_advance(&state, current_now_us, true);

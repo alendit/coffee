@@ -134,7 +134,7 @@ static int8_t flow_debug_storage_ready_slot(
     if (slots == nullptr) return -1;
     int8_t selected = -1;
     portENTER_CRITICAL(&s_lock);
-    if (!pump_view(s_pump_strength).shot_active) {
+    if (!pump_view(*coffee_drive_state(&s_pump)).shot_active) {
         for (uint8_t index = 0;
              index < COFFEE_PUMP_FLOW_DEBUG_SLOT_COUNT; ++index) {
             if (slots[index].state == COFFEE_PUMP_FLOW_DEBUG_SLOT_READY) {
@@ -152,7 +152,7 @@ static bool storage_optional_work_deferred(void) {
     bool pump_shot_active = false;
     portENTER_CRITICAL(&s_lock);
     native_request_active = s_recipes.status().request.valid != 0U;
-    pump_shot_active = pump_view(s_pump_strength).shot_active != 0U;
+    pump_shot_active = pump_view(*coffee_drive_state(&s_pump)).shot_active != 0U;
     portEXIT_CRITICAL(&s_lock);
     const uint32_t shot_event_queue_depth = s_shot_event_queue == nullptr ? 0U :
         uxQueueMessagesWaiting(s_shot_event_queue);

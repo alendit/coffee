@@ -128,7 +128,7 @@ impl Learning {
         self.delay = new.delay;
     }
 
-    fn configure(&mut self, settings: &Settings) {
+    pub(super) fn configure(&mut self, settings: &Settings) {
         self.valid = 1;
         self.delay = settings.delay;
         self.exponent = settings.exponent;

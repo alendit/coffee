@@ -10,13 +10,11 @@ extern "C" void coffee_pump_project(const coffee_pump_strength_state_t *,
     coffee_brew_runtime_snapshot_t *);
 
 // A synchronous loan from coffee_brew_enter, valid only until coffee_brew_leave.
+class ShotRecipes;
 struct coffee_brew_access_t {
-    coffee_pump_strength_state_t *pump;
-    const coffee_pump_flow_model_t *model;
-    const coffee_pump_flow_learning_state_t *prior;
-    uint64_t requested_us;
-    uint32_t generation, model_revision;
-    uint8_t request_valid;
+    PumpOwner *owner;
+    ShotRecipes *recipes;
+    const char *live_id;
 };
 
 #ifdef ESP_PLATFORM

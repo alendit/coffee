@@ -7,10 +7,19 @@
 #include <cstdio>
 #include <cstring>
 
+#ifdef REFERENCE
 static coffee_pump_strength_state_t s_pump_strength;
 static coffee_pump_flow_learning_state_t s_pump_flow_learning_state;
 static coffee_pump_flow_model_t s_pump_flow_model;
 static uint32_t s_pump_flow_model_revision, s_brew_pump_command_generation;
+#else
+static PumpOwner s_pump;
+static auto &s_pump_strength = s_pump.state;
+static auto &s_pump_flow_model = s_pump.model;
+static auto &s_pump_flow_learning_state = s_pump.prior;
+static auto &s_pump_flow_model_revision = s_pump.model_revision;
+static auto &s_brew_pump_command_generation = s_pump.generation;
+#endif
 static struct { bool pending; } s_pump_auto_stop_handoff;
 static bool woken;
 static void pump_strength_notify_worker() { woken = true; }
@@ -204,7 +213,12 @@ static void scenario(unsigned trial) {
               result.debug_valid, d.flags, d.desired_percent, d.predicted_flow_g_s,
               d.target_drive_percent, d.forecast_bar, d.preview_bar, d.shadow_drive_percent);
         coffee_pump_strength_status_t published;
+#ifdef REFERENCE
         pump_strength_copy_status(pump, &published);
+#else
+        s_pump.state = pump;
+        coffee_drive_status(&s_pump, &published);
+#endif
         trace(published.flow_change_pending, published.flow_shot_settings.delay_ms,
               published.flow_effective_percent, published.flow_prediction_valid,
               published.flow_predicted_g_s, published.preinfusion_acquisition_deadline_us,

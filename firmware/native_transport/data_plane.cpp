@@ -239,9 +239,7 @@ char s_stop_learning_error[COFFEE_SHOT_ERROR_BYTES] = {};
 ShotRecipes s_recipes;
 TelemetryBrewLifecycleInput s_pending_brew_terminal = {};
 uint8_t s_pending_brew_terminal_state = kPendingBrewTerminalEmpty;
-coffee_pump_strength_state_t s_pump_strength = {};
-coffee_pump_flow_model_t s_pump_flow_model = {};
-coffee_pump_flow_learning_state_t s_pump_flow_learning_state = {};
+PumpOwner s_pump;
 coffee_pump_flow_debug_slot_t *s_pump_flow_debug_slots = nullptr;
 bool s_pump_flow_debug_enabled = false;
 uint32_t s_pump_flow_debug_dropped_shots = 0;
@@ -249,10 +247,6 @@ uint32_t s_pump_flow_debug_dropped_decisions = 0;
 uint32_t s_pump_flow_debug_dropped_commands = 0;
 uint32_t s_pump_flow_debug_storage_errors = 0;
 char s_pump_flow_debug_error[64] = {};
-char s_pump_flow_learning_completed_shot_id[COFFEE_SHOT_ID_BYTES] = {};
-uint32_t s_pump_flow_learning_completed_revision = UINT32_MAX;
-coffee_pump_flow_shot_fit_t s_pump_flow_completed_fit = {};
-uint32_t s_pump_flow_model_revision = 0;
 PumpAutoStopHandoff s_pump_auto_stop_handoff = {};
 coffee_pump_link_status_t s_pump_link_status = {};
 coffee_pressure_status_t s_pressure_status = {};
@@ -320,14 +314,6 @@ uint8_t s_sound_volume = COFFEE_SOUND_DEFAULT_VOLUME;
 coffee_display_timing::SleepSettings s_display_sleep_settings =
     coffee_display_timing::kDefaultSleepSettings;
 bool s_sound_muted = false;
-
-void pump_strength_copy_status(
-    const coffee_pump_strength_state_t &source,
-    coffee_pump_strength_status_t *destination) {
-    if (destination == nullptr) return;
-    coffee_pump_status(&source, destination);
-}
-
 
 void pump_strength_notify_worker() {
     TaskHandle_t task = nullptr;
@@ -489,10 +475,7 @@ extern "C" bool coffee_data_plane_start(void) {
     portENTER_CRITICAL(&s_lock);
     s_data_plane_start_error[0] = '\0';
     if (!s_pump_strength_initialized) {
-        coffee_pump_strength_init(&s_pump_strength);
-        coffee_pump_flow_settings_t settings;
-        coffee_pump_view(&s_pump_strength, nullptr, nullptr, nullptr, nullptr, &settings);
-        coffee_pump_flow_learning_state_default(&settings, &s_pump_flow_learning_state);
+        coffee_drive_init(&s_pump);
         memset(&s_pump_link_status, 0, sizeof(s_pump_link_status));
         s_pump_link_status.selected_interface_mode =
             COFFEE_PUMP_INTERFACE_UART;
@@ -618,9 +601,7 @@ extern "C" bool coffee_data_plane_start(void) {
     s_snapshot.steam_mode_known = true;
     s_snapshot.steam_mode_source = COFFEE_STEAM_MODE_SOURCE_ASSUMED_BREW;
     coffee_recipes_update(&s_recipes, COFFEE_BOOK_INITIAL);
-    (void)coffee_pump_strength_select_recipe(&s_pump_strength,
-        s_recipes.selected().recipe.id, s_recipes.selected().recipe.revision,
-        s_recipes.selected().recipe.pump_strength_percent);
+    (void)drive_select(s_pump, s_recipes.selected().recipe, s_recipes.selected().recipe.pump_strength_percent);
     s_status.shot_store_state = 0;
     coffee_text_copy(s_status.shot_store_error, sizeof(s_status.shot_store_error),
         "starting");
@@ -729,12 +710,13 @@ extern "C" bool coffee_data_plane_start(void) {
         portENTER_CRITICAL(&s_lock);
         if (pump_created == pdPASS) {
             s_pump_strength_task = pump_task;
-            const auto pump = pump_view(s_pump_strength);
+            const auto pump = pump_view(*coffee_drive_state(&s_pump));
             pump_work_pending = pump.shot_active || pump.reset_once ||
                                 s_pump_startup_telemetry_safe;
         } else {
-            coffee_pump_strength_worker_available(&s_pump_strength, false,
-                                                  "task_create");
+            coffee_pump_turn_t turn = {};
+            coffee_text_copy(turn.error, sizeof(turn.error), "task_create");
+            coffee_drive_receipt(&s_pump, COFFEE_DIMMER_AVAILABLE, &turn);
         }
         portEXIT_CRITICAL(&s_lock);
         if (pump_created == pdPASS && pump_work_pending)

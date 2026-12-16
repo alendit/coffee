@@ -45,17 +45,6 @@ extern "C" fn coffee_recipes_record(owner: &mut Recipes, start: &mut Start, at: 
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn coffee_recipes_program(
-    owner: &Recipes,
-    input: &Snapshot,
-    executing: bool,
-    live_id: &Id,
-    out: &mut Program,
-) {
-    owner.program(input, executing, live_id, out)
-}
-
-#[unsafe(no_mangle)]
 extern "C" fn coffee_recipes_project(owner: &Recipes, out: &mut Snapshot) {
     owner.project(out)
 }
@@ -73,12 +62,13 @@ extern "C" fn coffee_recipes_seed_status(owner: &mut Recipes) -> &mut RecipeStat
     owner.seed_status()
 }
 
-use crate::snapshots::{PumpDecision, TraceEntry};
+use crate::snapshots::TraceEntry;
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 extern "C" fn coffee_recipes_publish(
     owner: &mut Recipes,
-    status: &PumpDecision,
+    status: &crate::snapshots::PumpDecision,
     start: u64,
     stage: u64,
 ) {

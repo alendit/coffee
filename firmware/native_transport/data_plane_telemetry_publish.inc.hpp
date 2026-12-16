@@ -61,8 +61,9 @@ void publish_machine_snapshot(TelemetryState *state, uint64_t now,
         brew_input.machine_event_lost = s_machine_event_ring->lost;
     }
     state->brew_input = brew_input;
-    const bool reset_pump_target = coffee_pump_strength_update_steam_mode(
-        &s_pump_strength, snapshot.steam_mode);
+    coffee_drive_request_t steam = {};
+    steam.active = snapshot.steam_mode;
+    const bool reset_pump_target = coffee_drive_command(&s_pump, COFFEE_DRIVE_STEAM, &steam);
     if (display_changed) {
     }
     portEXIT_CRITICAL(&s_lock);

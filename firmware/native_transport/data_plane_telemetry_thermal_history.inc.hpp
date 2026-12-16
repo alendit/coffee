@@ -64,7 +64,7 @@ void sample_shot_thermal_context(TelemetryState *state, uint64_t now,
     int32_t reported_output_flow_cg_s = 0;
     uint64_t reported_output_flow_at_us = 0;
     portENTER_CRITICAL(&s_lock);
-    coffee_pump_view(&s_pump_strength, nullptr, nullptr, nullptr, &state->thermal_flow);
+    coffee_pump_view(coffee_drive_state(&s_pump), nullptr, nullptr, nullptr, &state->thermal_flow);
     request_pending = s_recipes.status().recording_pending;
     output_flow_valid = s_brew_observations.recent_output_flow_locked(
         now, &reported_output_flow_cg_s, &reported_output_flow_at_us);

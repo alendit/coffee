@@ -83,23 +83,12 @@ extern "C" bool coffee_data_plane_brew_lifecycle(
 
 extern "C" void coffee_brew_enter(coffee_brew_access_t *access) {
     portENTER_CRITICAL(&s_lock);
-    access->pump = &s_pump_strength;
-    access->model = &s_pump_flow_model;
-    access->prior = &s_pump_flow_learning_state;
-    access->generation = s_brew_pump_command_generation;
-    access->model_revision = s_pump_flow_model_revision;
-    access->request_valid = s_recipes.status().request.valid;
-    access->requested_us = s_recipes.status().request.requested_us;
+    access->owner = &s_pump;
+    access->recipes = &s_recipes;
+    access->live_id = s_status.shot_live.shot_id;
 }
 
 extern "C" void coffee_brew_leave(void) { portEXIT_CRITICAL(&s_lock); }
-
-extern "C" void coffee_brew_prepare_locked(
-        const coffee_brew_runtime_snapshot_t *snapshot, bool executing,
-        coffee_profile_program_t *program) {
-    if (executing) s_pump_auto_stop_handoff = {};
-    coffee_recipes_program(&s_recipes, snapshot, executing, s_status.shot_live.shot_id, program);
-}
 
 extern "C" bool coffee_brew_observe_locked(
         const coffee_brew_runtime_snapshot_t *snapshot, bool closing) {
@@ -108,25 +97,11 @@ extern "C" bool coffee_brew_observe_locked(
         s_brew_observations.matches_current_locked(s_status, snapshot);
 }
 
-extern "C" void coffee_brew_publish_locked(
-        const coffee_brew_pump_decision_status_t *status, uint64_t shot_start,
-        uint64_t stage_start, uint32_t cancel_owner) {
-    if (status) coffee_recipes_publish(&s_recipes, status, shot_start, stage_start);
-    if (cancel_owner && s_pump_auto_stop_handoff.pending &&
-        s_pump_auto_stop_handoff.owner_id == cancel_owner)
+extern "C" void coffee_brew_publish_locked(uint32_t cancel_owner, bool preempt, bool completed) {
+    if (preempt || (cancel_owner && s_pump_auto_stop_handoff.pending &&
+        s_pump_auto_stop_handoff.owner_id == cancel_owner))
         s_pump_auto_stop_handoff = {};
-}
-
-extern "C" void coffee_brew_fit_locked(const char *id, uint32_t revision,
-        const coffee_pump_flow_shot_fit_t *fit,
-        const coffee_pump_flow_learning_state_t *promoted) {
-    if (promoted) s_pump_flow_learning_state = *promoted;
-    memcpy(s_pump_flow_learning_completed_shot_id, id,
-           sizeof(s_pump_flow_learning_completed_shot_id));
-    s_pump_flow_learning_completed_revision = revision;
-    if (fit) s_pump_flow_completed_fit = *fit;
-    else memset(&s_pump_flow_completed_fit, 0, sizeof(s_pump_flow_completed_fit));
-    s_control_owner_wake_reasons |= COFFEE_CONTROL_OWNER_WAKE_FLOW_LEARNING;
+    if (completed) s_control_owner_wake_reasons |= COFFEE_CONTROL_OWNER_WAKE_FLOW_LEARNING;
 }
 
 extern "C" void coffee_brew_trace(uint64_t at, const char *shot_id,
@@ -183,7 +158,7 @@ extern "C" bool coffee_data_plane_brew_runtime_snapshot(
     snapshot->temperature_learning_reset_epoch =
         s_temperature_learning_reset_epoch;
     coffee_recipes_project(&s_recipes, snapshot);
-    coffee_pump_project(&s_pump_strength, snapshot);
+    coffee_pump_project(coffee_drive_state(&s_pump), snapshot);
     portEXIT_CRITICAL(&s_lock);
     return true;
 }

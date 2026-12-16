@@ -1,0 +1,156 @@
+//! The live pump, calibration, delayed fit and command generation are
+//! one publication. The C lock adapter supplies storage, never its fields.
+use super::*;
+use crate::{
+    pump::{Model, learn::Fit},
+    snapshots::{DriveEffects, PumpStatus},
+};
+
+#[repr(C)]
+pub(super) struct Owner {
+    pub(super) drive: State,
+    pub(super) model: Model,
+    pub(super) prior: Learning,
+    pub(super) fit: Fit,
+    pub(super) completed: Id,
+    pub(super) revision: u32,
+    pub(super) model_revision: u32,
+    pub(super) generation: u32,
+}
+
+const _: () = assert!(size_of::<Owner>() == 1264 && align_of::<Owner>() <= 8);
+
+#[unsafe(no_mangle)]
+extern "C" fn coffee_drive_init(owner: &mut Owner) {
+    owner.drive.initialize();
+    owner.generation = 1;
+    owner.revision = u32::MAX;
+    owner.prior.configure(&owner.drive.flow_settings);
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn coffee_drive_detach(owner: &mut Owner) -> bool {
+    let drive = &mut owner.drive;
+    let generation = drive.desired_generation;
+    let mut defaults = *Settings::defaults(&mut MaybeUninit::uninit());
+    defaults.enabled = 0;
+    if drive.flow_settings != defaults {
+        drive.configure(&defaults, drive.flow_revision);
+    }
+    owner.model = Model::default();
+    owner.model_revision = 0;
+    owner.completed[0] = 0;
+    owner.revision = u32::MAX;
+    owner.prior = Learning::default();
+    owner.prior.configure(&defaults);
+    next(&mut owner.generation);
+    generation != drive.desired_generation
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn coffee_drive_state(owner: &Owner) -> &State {
+    &owner.drive
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn coffee_drive_status(owner: &Owner, dest: &mut MaybeUninit<PumpStatus>) {
+    projection::coffee_pump_status(&owner.drive, dest);
+    // The full output has just been initialized by the common projection.
+    let out = unsafe { dest.assume_init_mut() };
+    out.flow_model_flow_valid = owner.model.flow_valid;
+    out.flow_model_pressure_valid = owner.model.pressure_valid;
+    out.flow_model_revision = owner.model_revision;
+    out.flow_learning_state = owner.prior;
+    out.flow_learning_completed_shot_id = owner.completed;
+    out.flow_learning_completed_revision = owner.revision;
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn coffee_drive_command(
+    owner: &mut Owner,
+    command: u8,
+    request: &Request,
+    effects: Option<&mut MaybeUninit<DriveEffects>>,
+) -> bool {
+    let accepted = coffee_pump_apply(&mut owner.drive, command, request, None, None, effects);
+    // A detach revokes the old client's authority even if it had no target.
+    if command == op::RELEASE
+        || (accepted
+            && matches!(
+                command,
+                op::OVERRIDE | op::RESET | op::STOP_FAILED | op::FLUSH
+            ))
+    {
+        next(&mut owner.generation);
+    }
+    accepted
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn coffee_drive_configure(
+    owner: &mut Owner,
+    expected: u32,
+    settings: &Settings,
+    model: Option<&Model>,
+    learning: Option<&Learning>,
+    notify: &mut bool,
+) -> bool {
+    let accepted = shot::coffee_pump_configure(
+        &mut owner.drive,
+        &mut owner.model,
+        &mut owner.prior,
+        &mut owner.model_revision,
+        expected,
+        settings,
+        model,
+        learning,
+        notify,
+    );
+    if accepted {
+        next(&mut owner.generation);
+    }
+    accepted
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn coffee_drive_fit(
+    owner: &Owner,
+    id: &Id,
+    revision: u32,
+    out: &mut MaybeUninit<Fit>,
+) -> bool {
+    if revision != owner.revision || !decision::same(&owner.completed, id) {
+        return false;
+    }
+    out.write(owner.fit);
+    true
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn coffee_drive_learn(
+    owner: &mut Owner,
+    id: &Id,
+    revision: u32,
+    learning: &Learning,
+) -> bool {
+    if owner.drive.shot_active != 0
+        || revision != owner.revision
+        || !decision::same(&owner.completed, id)
+        || !owner.drive.promote(id, revision, revision, learning)
+    {
+        return false;
+    }
+    owner.prior = *learning;
+    next(&mut owner.generation);
+    true
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn coffee_drive_receipt(
+    owner: &mut Owner,
+    op: u8,
+    turn: &mut PumpTurn,
+    idle: bool,
+) -> i32 {
+    receipts::coffee_pump_receipt(&mut owner.drive, op, turn, idle)
+}

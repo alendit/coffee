@@ -47,7 +47,7 @@ unsafe extern "C" {
     fn expf(x: f32) -> f32;
 }
 
-#[derive(Clone, Copy)]
+#[derive(Default, Clone, Copy)]
 #[repr(C)]
 pub struct Model {
     pub(crate) flow_valid: u8,

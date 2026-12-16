@@ -33,16 +33,7 @@ extern "C" bool coffee_data_plane_pump_strength_status(
     coffee_pump_strength_status_t *status) {
     if (status == nullptr) return false;
     portENTER_CRITICAL(&s_lock);
-    pump_strength_copy_status(s_pump_strength, status);
-    status->flow_model_flow_valid = s_pump_flow_model.flow_valid;
-    status->flow_model_pressure_valid = s_pump_flow_model.pressure_valid;
-    status->flow_model_revision = s_pump_flow_model_revision;
-    status->flow_learning_state = s_pump_flow_learning_state;
-    coffee_text_copy(status->flow_learning_completed_shot_id,
-        sizeof(status->flow_learning_completed_shot_id),
-        s_pump_flow_learning_completed_shot_id);
-    status->flow_learning_completed_revision =
-        s_pump_flow_learning_completed_revision;
+    coffee_drive_status(&s_pump, status);
     status->link = s_pump_link_status;
     portEXIT_CRITICAL(&s_lock);
     return true;
@@ -58,8 +49,8 @@ extern "C" bool coffee_data_plane_pump_interface_select(
     coffee_drive_request_t request = {};
     request.start_percent = mode;
     request.revision = expected_idle_generation;
-    accepted = machine_idle && coffee_pump_apply(
-        &s_pump_strength, COFFEE_DRIVE_QUEUE_INTERFACE, &request);
+    accepted = machine_idle && coffee_drive_command(
+        &s_pump, COFFEE_DRIVE_QUEUE_INTERFACE, &request);
     if (accepted) coffee_pump_link_pending(&s_pump_link_status);
     portEXIT_CRITICAL(&s_lock);
     if (accepted) pump_strength_notify_worker();
@@ -84,7 +75,7 @@ extern "C" bool coffee_data_plane_pump_strength_auto_stop_admit(
     bool accepted = false;
     portENTER_CRITICAL(&s_lock);
     char id[COFFEE_SHOT_ID_BYTES];
-    const bool current_pump_shot = pump_view(s_pump_strength, id).shot_active &&
+    const bool current_pump_shot = pump_view(*coffee_drive_state(&s_pump), id).shot_active &&
         strcmp(id, shot_id) == 0;
     const bool current_observation =
         s_brew_observations.auto_stop_observation_current_locked(
@@ -114,7 +105,7 @@ extern "C" bool coffee_data_plane_pump_strength_auto_stop_cancel(
         s_pump_auto_stop_handoff.owner_id == owner_id &&
         s_pump_auto_stop_handoff.run_generation == run_generation &&
         s_pump_auto_stop_handoff.lifecycle_epoch == lifecycle_epoch &&
-        pump_view(s_pump_strength, id).shot_active &&
+        pump_view(*coffee_drive_state(&s_pump), id).shot_active &&
         strcmp(id, shot_id) == 0) {
         memset(&s_pump_auto_stop_handoff, 0,
                sizeof(s_pump_auto_stop_handoff));
@@ -130,8 +121,7 @@ extern "C" void coffee_data_plane_preinfusion_stop_failed(
     if (!coffee_pump_strength_copy_id(request.shot_id, shot_id)) return;
     request.revision = generation;
     portENTER_CRITICAL(&s_lock);
-    if (coffee_pump_apply(&s_pump_strength, COFFEE_DRIVE_STOP_FAILED, &request))
-        coffee_pump_strength_next_generation(&s_brew_pump_command_generation);
+    (void)coffee_drive_command(&s_pump, COFFEE_DRIVE_STOP_FAILED, &request);
     portEXIT_CRITICAL(&s_lock);
 }
 
@@ -145,8 +135,7 @@ static bool pump_manual_command(uint8_t command, uint32_t percent,
     coffee_drive_effects_t effects = {};
     portENTER_CRITICAL(&s_lock);
     const bool accepted = !s_pump_auto_stop_handoff.pending &&
-        coffee_pump_apply(&s_pump_strength, command, &request, nullptr, nullptr, &effects);
-    if (accepted) coffee_pump_strength_next_generation(&s_brew_pump_command_generation);
+        coffee_drive_command(&s_pump, command, &request, &effects);
     portEXIT_CRITICAL(&s_lock);
     if (effects.notify) pump_strength_notify_worker();
     if (effects.idle_started) coffee_uart_startup_prime_cancel();
@@ -171,7 +160,7 @@ extern "C" bool coffee_data_plane_pump_flow_configure(
     if (delay_ms > 5000U) return false;
     coffee_pump_flow_settings_t settings = {};
     portENTER_CRITICAL(&s_lock);
-    coffee_pump_view(&s_pump_strength, nullptr, nullptr, nullptr, nullptr, &settings);
+    coffee_pump_view(coffee_drive_state(&s_pump), nullptr, nullptr, nullptr, nullptr, &settings);
     portEXIT_CRITICAL(&s_lock);
     settings.enabled = enabled ? 1U : 0U;
     settings.delay_ms = static_cast<uint16_t>(delay_ms);
@@ -203,10 +192,8 @@ extern "C" bool coffee_data_plane_pump_flow_configure_state(
     bool notify_worker = false;
     portENTER_CRITICAL(&s_lock);
     const bool accepted = !s_pump_auto_stop_handoff.pending &&
-        coffee_pump_configure(&s_pump_strength, &s_pump_flow_model,
-            &s_pump_flow_learning_state, &s_pump_flow_model_revision,
+        coffee_drive_configure(&s_pump,
             expected_revision, settings, model, learning_state, &notify_worker);
-    if (accepted) coffee_pump_strength_next_generation(&s_brew_pump_command_generation);
     portEXIT_CRITICAL(&s_lock);
     if (notify_worker) pump_strength_notify_worker();
     return accepted;
@@ -214,26 +201,20 @@ extern "C" bool coffee_data_plane_pump_flow_configure_state(
 
 extern "C" bool coffee_data_plane_pump_flow_shot_fit(const char *shot_id,
     uint32_t expected_revision, coffee_pump_flow_shot_fit_t *fit) {
-    if (shot_id == nullptr || fit == nullptr) return false;
+    char id[COFFEE_SHOT_ID_BYTES] = {};
+    if (!fit || !coffee_pump_strength_copy_id(id, shot_id)) return false;
     portENTER_CRITICAL(&s_lock);
-    const bool matches = expected_revision == s_pump_flow_learning_completed_revision &&
-        strcmp(shot_id, s_pump_flow_learning_completed_shot_id) == 0;
-    if (matches) *fit = s_pump_flow_completed_fit;
+    const bool matches = coffee_drive_fit(&s_pump, id, expected_revision, fit);
     portEXIT_CRITICAL(&s_lock);
     return matches;
 }
 
 extern "C" bool coffee_data_plane_pump_flow_learning_commit(const char *shot_id,
     uint32_t expected_revision, const coffee_pump_flow_learning_state_t *learning) {
-    if (shot_id == nullptr || !coffee_pump_flow_learning_state_valid(learning))
-        return false;
+    char id[COFFEE_SHOT_ID_BYTES] = {};
+    if (!learning || !coffee_pump_strength_copy_id(id, shot_id)) return false;
     portENTER_CRITICAL(&s_lock);
-    const bool accepted = !pump_view(s_pump_strength).shot_active &&
-        expected_revision == s_pump_flow_learning_completed_revision &&
-        strcmp(shot_id, s_pump_flow_learning_completed_shot_id) == 0 &&
-        coffee_pump_strength_flow_learning_promote(&s_pump_strength, shot_id,
-            expected_revision, expected_revision, learning);
-    if (accepted) s_pump_flow_learning_state = *learning;
+    const bool accepted = coffee_drive_learn(&s_pump, id, expected_revision, learning);
     portEXIT_CRITICAL(&s_lock);
     return accepted;
 }
@@ -241,7 +222,7 @@ extern "C" bool coffee_data_plane_pump_flow_learning_commit(const char *shot_id,
 extern "C" bool coffee_data_plane_steam_water_ready(void) {
     bool ready = false;
     portENTER_CRITICAL(&s_lock);
-    if (pump_view(s_pump_strength).steam_ready) {
+    if (pump_view(*coffee_drive_state(&s_pump)).steam_ready) {
         coffee_brew_input_t input = {};
         s_brew_observations.copy_brew_input_locked(&input);
         input.now_us = now_us();
@@ -257,25 +238,18 @@ extern "C" void coffee_data_plane_release_pump_control(void) {
     portENTER_CRITICAL(&s_lock);
     coffee_recipes_update(&s_recipes, COFFEE_BOOK_FINISH);
     s_pump_auto_stop_handoff = {};
-    coffee_pump_strength_next_generation(&s_brew_pump_command_generation);
     const coffee_drive_request_t request = {};
-    const bool notify = coffee_pump_apply(&s_pump_strength, COFFEE_DRIVE_RELEASE, &request);
+    const bool notify = coffee_drive_command(&s_pump, COFFEE_DRIVE_RELEASE, &request);
     portEXIT_CRITICAL(&s_lock);
     if (notify) pump_strength_notify_worker();
 }
 
 extern "C" bool coffee_data_plane_brew_flush_override(bool active) {
-    bool accepted = !active;
-    bool notify_worker = false;
+    coffee_drive_request_t request = {};
+    request.active = active;
     portENTER_CRITICAL(&s_lock);
-    if (active) {
-        accepted = coffee_pump_strength_brew_flush_set(
-            &s_pump_strength, true);
-        notify_worker = accepted;
-    } else {
-        notify_worker = coffee_pump_strength_brew_flush_set(
-            &s_pump_strength, false);
-    }
+    const bool notify_worker = coffee_drive_command(&s_pump, COFFEE_DRIVE_FLUSH, &request);
+    const bool accepted = !active || notify_worker;
     portEXIT_CRITICAL(&s_lock);
     if (notify_worker) pump_strength_notify_worker();
     return accepted;

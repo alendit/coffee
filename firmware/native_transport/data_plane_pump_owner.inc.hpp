@@ -116,7 +116,7 @@ bool pump_gate(bool startup) {
     bool reset_pending = false;
     portENTER_CRITICAL(&s_lock);
     observations = s_brew_observations.pump_gate_locked(s_status);
-    const auto pump = pump_view(s_pump_strength);
+    const auto pump = pump_view(*coffee_drive_state(&s_pump));
     observations.shot_active = observations.shot_active || pump.shot_active != 0;
     idle_control_active = pump.idle_control || (startup && pump.interface_busy);
     active_override = pump.active_override != 0;
@@ -164,7 +164,7 @@ extern "C" int32_t pump_exchange(uint8_t op, coffee_pump_turn_t *turn) {
     portENTER_CRITICAL(&s_lock);
     const bool uses_idle = op == COFFEE_DIMMER_CURRENT || op == COFFEE_DIMMER_ISSUE ||
                            op == COFFEE_DIMMER_COMMITTED;
-    const int32_t result = coffee_pump_receipt(&s_pump_strength, op, turn,
+    const int32_t result = coffee_drive_receipt(&s_pump, op, turn,
         uses_idle && s_brew_observations.shot_idle_locked(s_status));
     portEXIT_CRITICAL(&s_lock);
     return result;

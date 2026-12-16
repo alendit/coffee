@@ -66,7 +66,7 @@ uint64_t s_machine_powered_at_us = 0;
 coffee_data_plane_status_t s_status = {};
 float s_target_c = 94.0f;
 float s_steam_target_c = 140.0f;
-coffee_pump_strength_state_t s_pump_strength = {};
+[[maybe_unused]] static PumpOwner s_pump;
 void pump_strength_notify_worker() {}
 extern "C" void coffee_uart_startup_prime_cancel() {}
 coffee_machine_snapshot_t s_snapshot = {};
@@ -522,7 +522,7 @@ struct { uint8_t pending; } s_pump_auto_stop_handoff = {};
 static void *s_pump_strength_task = reinterpret_cast<void *>(1);
 static int s_lock = 0;
 static int worker_notifications = 0;
-static coffee_pump_strength_state_t s_pump_strength = {};
+[[maybe_unused]] static PumpOwner s_pump;
 static coffee_pump_link_status_t s_pump_link_status = {};
 
 #define portENTER_CRITICAL(lock) ((void)(lock))
@@ -532,8 +532,8 @@ void pump_strength_notify_worker() { ++worker_notifications; }
 '''
         main = r'''
 int main() {
-    coffee_pump_strength_init(&s_pump_strength);
-    coffee_pump_strength_worker_available(&s_pump_strength, true, nullptr);
+    coffee_pump_strength_init(&s_pump.state);
+    coffee_pump_strength_worker_available(&s_pump.state, true, nullptr);
     s_status.shot_live.phase = COFFEE_SHOT_LIVE_IDLE;
     s_pump_link_status.interface_mode = COFFEE_PUMP_INTERFACE_UART;
     s_pump_link_status.interface_connected = 1;
@@ -544,13 +544,13 @@ int main() {
     s_pump_link_status.i2c_version_transfer_result = 0x107;
     s_pump_link_status.i2c_address_probe_result_valid = 1;
     s_pump_link_status.i2c_address_probe_result = 0x105;
-    const uint32_t idle_generation = s_pump_strength.idle_generation;
+    const uint32_t idle_generation = s_pump.state.idle_generation;
 
     assert(coffee_data_plane_pump_interface_select(
         COFFEE_PUMP_INTERFACE_I2C, idle_generation));
     assert(worker_notifications == 1);
-    assert(s_pump_strength.interface_request_pending &&
-           s_pump_strength.interface_request_mode == COFFEE_PUMP_INTERFACE_I2C &&
+    assert(s_pump.state.interface_request_pending &&
+           s_pump.state.interface_request_mode == COFFEE_PUMP_INTERFACE_I2C &&
            s_pump_link_status.interface_transition_pending);
     assert(s_pump_link_status.interface_mode == COFFEE_PUMP_INTERFACE_UART &&
            s_pump_link_status.interface_connected &&
@@ -566,16 +566,16 @@ int main() {
     assert(worker_notifications == 1);
 
     uint8_t mode = 0;
-    assert(coffee_pump_strength_interface_take(&s_pump_strength, &mode) == 1 &&
+    assert(coffee_pump_strength_interface_take(&s_pump.state, &mode) == 1 &&
            mode == COFFEE_PUMP_INTERFACE_I2C);
-    coffee_pump_strength_interface_finish(&s_pump_strength);
+    coffee_pump_strength_interface_finish(&s_pump.state);
     s_pump_link_status.interface_transition_pending = 0;
 
-    s_pump_strength.shot_active = 1;
+    s_pump.state.shot_active = 1;
     s_status.shot_live.phase = 1;
     assert(!coffee_data_plane_pump_interface_select(
         COFFEE_PUMP_INTERFACE_I2C, idle_generation));
-    s_pump_strength.shot_active = 0;
+    s_pump.state.shot_active = 0;
     s_status.shot_live.phase = COFFEE_SHOT_LIVE_IDLE;
     assert(!coffee_data_plane_pump_interface_select(
         COFFEE_PUMP_INTERFACE_I2C, idle_generation + 1U));
@@ -6211,13 +6211,7 @@ struct TelemetryBrewLifecycleInput {
 int s_lock = 0;
 coffee_data_plane_status_t s_status = {};
 BrewObservationOwner s_brew_observations = {};
-coffee_pump_strength_state_t s_pump_strength = {};
-coffee_pump_flow_model_t s_pump_flow_model = {};
-coffee_pump_flow_learning_state_t s_pump_flow_learning_state = {};
-char s_pump_flow_learning_completed_shot_id[COFFEE_SHOT_ID_BYTES] = {};
-uint32_t s_pump_flow_learning_completed_revision = UINT32_MAX;
-coffee_pump_flow_shot_fit_t s_pump_flow_completed_fit = {};
-uint32_t s_pump_flow_model_revision = 0;
+[[maybe_unused]] static PumpOwner s_pump;
 char s_runtime_id[64] = "runtime-a";
 PumpAutoStopHandoff s_pump_auto_stop_handoff = {};
 uint32_t cache_lock_entries = 0;
@@ -7320,13 +7314,7 @@ coffee_pressure_status_t s_pressure_status = {};
 #define COFFEE_RECIPE_FIXTURE 1
 #include "shot_recipes.hpp"
 ShotRecipes s_recipes;
-coffee_pump_strength_state_t s_pump_strength = {};
-coffee_pump_flow_model_t s_pump_flow_model = {};
-coffee_pump_flow_learning_state_t s_pump_flow_learning_state = {};
-char s_pump_flow_learning_completed_shot_id[COFFEE_SHOT_ID_BYTES] = {};
-uint32_t s_pump_flow_learning_completed_revision = UINT32_MAX;
-coffee_pump_flow_shot_fit_t s_pump_flow_completed_fit = {};
-uint32_t s_pump_flow_model_revision = 0;
+[[maybe_unused]] static PumpOwner s_pump;
 char s_runtime_id[64] = "runtime-a";
 PumpAutoStopHandoff s_pump_auto_stop_handoff = {};
 struct FakeCoffeeUart {
@@ -7701,13 +7689,7 @@ struct FakeCoffeeUart {
 int s_lock = 0;
 coffee_data_plane_status_t s_status = {};
 BrewObservationOwner s_brew_observations = {};
-coffee_pump_strength_state_t s_pump_strength = {};
-coffee_pump_flow_model_t s_pump_flow_model = {};
-coffee_pump_flow_learning_state_t s_pump_flow_learning_state = {};
-char s_pump_flow_learning_completed_shot_id[COFFEE_SHOT_ID_BYTES] = {};
-uint32_t s_pump_flow_learning_completed_revision = UINT32_MAX;
-coffee_pump_flow_shot_fit_t s_pump_flow_completed_fit = {};
-uint32_t s_pump_flow_model_revision = 0;
+[[maybe_unused]] static PumpOwner s_pump;
 char s_runtime_id[64] = "runtime-a";
 PumpAutoStopHandoff s_pump_auto_stop_handoff = {};
 bool lose_authority_during_read = false;
@@ -8685,13 +8667,7 @@ static char s_firmware_revision[128] = {};
 static char s_transport_revision[48] = {};
 static bool s_started = true;
 static bool s_pump_strength_initialized = false;
-static coffee_pump_strength_state_t s_pump_strength = {};
-static coffee_pump_flow_model_t s_pump_flow_model = {};
-static coffee_pump_flow_learning_state_t s_pump_flow_learning_state = {};
-static char s_pump_flow_learning_completed_shot_id[COFFEE_SHOT_ID_BYTES] = {};
-static uint32_t s_pump_flow_learning_completed_revision = UINT32_MAX;
-coffee_pump_flow_shot_fit_t s_pump_flow_completed_fit = {};
-static uint32_t s_pump_flow_model_revision = 0;
+[[maybe_unused]] static PumpOwner s_pump;
 static uint32_t s_temperature_learning_reset_epoch = 1;
 static void pump_strength_notify_worker() {}
 static bool s_display_task_ready = true;
