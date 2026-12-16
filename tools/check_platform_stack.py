@@ -55,9 +55,10 @@ RADIO_CALLBACKS = {
     "coffee::scale::gatt::subscribe": {ble.GATT[4]},
 }
 DISPATCH = {**PUMP_CALLBACKS, **RADIO_CALLBACKS,
+            "coffee::storage::invoke": {io.DISPATCH},
             "coffee::display::worker::invoke": {"coffee_panel_service"},
             "coffee::display::touch::invoke": {"coffee_touch_service"}}
-DRIVERS = {*BOOT, *xt.TASK_STACK, panel.MIXER, *io.ROOTS}
+DRIVERS = {*BOOT, *xt.TASK_STACK, panel.MIXER, io.TASK, *io.ROOTS}
 
 
 def verify(rust):
@@ -75,6 +76,14 @@ def verify(rust):
         if (node["name"] in rust["entry_peaks_bytes"]
                 and node["name"] not in rust["retained_at_callback_bytes"]):
             known[addr] = node["peak_bytes"]
+    boundaries = data.get("storage_boundaries", {})
+    if len(boundaries) != len(io.OPEN) or {e["name"] for e in boundaries.values()} != io.OPEN:
+        raise ValueError("unexpected storage interface set")
+    for pc, entry in boundaries.items():
+        frame = entry["frame_bytes"]
+        if pc in known or pc in rust["functions"] or type(frame) is not int or frame < 16 or frame % 16:
+            raise ValueError(f"unverified storage entry at {pc}")
+        known[pc] = frame
     if set(roots) != DRIVERS or set(graph).intersection(known):
         raise ValueError("unexpected driver evidence")
     # Every Rust-to-native edge must survive the join. A closed Rust root
@@ -116,6 +125,16 @@ def verify(rust):
                     or tasks[name]["address"] != addr or tasks[name]["bytes"] != xt.TASK_STACK[name]
                     or rust["functions"].get(addr, {}).get("name") != name):
                 raise ValueError(f"incorrect full task budget for {name}")
+        elif name == io.TASK:
+            available = (tasks[name]["bytes"] - rust["port_reserve_bytes"]
+                         - rust["irq_reserve_bytes"] - io.RESERVE)
+            if (not path or prefix != 0 or path["available_bytes"] != available
+                    or tasks[name]["address"] != addr
+                    or rust["functions"].get(addr, {}).get("name") != name):
+                raise ValueError("incorrect storage application budget")
+            limits = io.requirements(data, available)
+            if rust.get("required_external_subtree_limits_bytes") != limits:
+                raise ValueError("inconsistent storage boundary limits")
         elif name in io.ROOTS:
             if not path or prefix != 0 or path["available_bytes"] != io.FILE_CAP:
                 raise ValueError(f"incorrect storage driver budget for {name}")
@@ -143,6 +162,20 @@ def verify(rust):
 
     if reachable(r["address"] for r in roots.values()) != graph.keys():
         raise ValueError("unreachable platform function")
+    # No fully walked task may use a conditional storage entry.
+    complete = reachable(r["address"] for k, r in roots.items() if k != io.TASK)
+    if any(target in boundaries for pc in complete for target in graph[pc]["callees"]):
+        raise ValueError("storage boundary escaped into a complete walk")
+    callbacks = reachable([roots[io.TASK]["address"]])
+    destinations = {target for pc in callbacks for target in graph[pc]["callees"]}
+    linked = {graph.get(pc, rust["functions"].get(pc, {})).get("name") for pc in destinations}
+    required = {io.DISPATCH, io.ADMISSION, "coffee_storage_route", "coffee_admission_step",
+                "coffee_shot_store_apply_event", "coffee_shot_store_apply_loss",
+                "coffee_ota_confirm_running_main", "coffee_ota_record_set_backup",
+                "coffee_ota_find_release_id", "coffee_usb_ota_poc_activate_from_main",
+                "esp_ota_set_boot_partition", "esp_ota_mark_app_valid_cancel_rollback"}
+    if missing := required - linked:
+        raise ValueError(f"missing storage application paths to {sorted(missing)}")
     storage = reachable(roots[k]["address"] for k in io.ROOTS)
     required = {"sdspi_host_do_transaction", "vfs_fat_read", "vfs_fat_write", "vfs_fat_fsync",
                 "nvs_commit", "esp_sha_dma", "spi_bus_add_device", "spi_device_polling_end"}
@@ -344,7 +377,7 @@ class Frame:
         self.graphics = name not in ble.radio.CONTEXTS and (
             "lgfx" in name or "display_" in name or "m5::" in name
             or name in (panel.BEGIN, "coffee_panel_service", "coffee_canvas_draw"))
-        self.count = PHY_SWITCHES.get(name)
+        self.count = 17 if self.storage and name == io.ADMISSION else PHY_SWITCHES.get(name)
         self.switch = None
         self.read_words = None
 
@@ -362,6 +395,10 @@ class Frame:
         table = int(literal[1], 16)
         lo, hi = ((0x3FF00000, 0x3FF80000) if self.name.startswith("rom_")
                   else (0x3FC88000, 0x3FD00000))
+        # SQL admission branches on the 17 compiled result codes. Its
+        # table is in flash. Require the same index proof as for the PHY.
+        if self.storage and self.name == io.ADMISSION:
+            lo, hi = 0x3c000000, 0x3e000000
         if table % 4 or not lo <= table <= hi - 4 * self.count:
             raise ValueError(f"invalid switch table at {table:#x}")
         targets = self.read_words(table, self.count * 4)

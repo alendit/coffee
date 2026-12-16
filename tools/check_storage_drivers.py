@@ -28,6 +28,104 @@ CARD_SEND = {
 }
 
 
+ADMISSION = "run_admission(coffee_shot_store_t*, coffee_shot_event_t const*, coffee_shot_loss_t const*)"
+TASK = "coffee_storage_task"
+RESERVE = 2048
+
+# End the application walk only at these named library entries. A new
+# interface is an error until its body or boundary is reviewed. The checked
+# entry frame is a lower bound. The receipt gives the maximum permitted
+# complete subtree at each such edge, including callbacks into the VFS.
+SQL = {"sqlite3_" + name for name in (
+    "bind_blob", "bind_double", "bind_int", "bind_int64", "bind_null", "bind_text",
+    "clear_bindings", "close", "close_v2", "column_blob", "column_bytes", "column_double",
+    "column_int", "column_int64", "column_text", "column_type", "config", "db_config",
+    "errmsg", "exec", "extended_errcode", "finalize", "free", "initialize",
+    "open_v2", "prepare_v2", "reset", "shutdown", "step", "table_column_metadata",
+    "vfs_register",
+)}
+# Deleting the socket receiver can run lwIP's pthread semaphore destructor.
+# The zero-TLS argument for the display and radio paths does not apply here.
+OPEN = SQL | {"esp_log", "esp_restart", "strftime", "_svfprintf_r", "vTaskDeleteWithCaps"}
+
+DISPATCH = "(anonymous namespace)::storage_dispatch(void*, StorageTurn*)"
+
+
+def bind_ota(owner):
+    """Follow both OTA tables and verify the actual input at every call."""
+    def address(name):
+        candidates = [a for n, (a, size) in owner.by_name.items()
+                      if n == name or n.startswith("(anonymous namespace)::" + name + "(")]
+        if len(candidates) != 1:
+            raise ValueError(f"unverified storage symbol {name}")
+        return candidates[0]
+
+    def ops(label, names):
+        addr, size = owner.by_name["(anonymous namespace)::" + label]
+        expected = [address(k) if k else 0 for k in names]
+        if (size != 24 or not 0x3c000000 <= addr < 0x3e000000 or
+                owner.words(owner.elf, addr, size) != expected):
+            raise ValueError(f"unverified table {label}")
+        for i, method in enumerate(expected):
+            if method:
+                owner.tables[addr, i * 4] = {method}
+        return addr
+
+    main = ops("kMainOtaOps", ("persist_ota_record", "verify_ota_file", None, None, None, None))
+    confirm = ops("kConfirmOtaOps", ("persist_ota_record", None, None, None, None,
+                                    "mark_running_image_valid"))
+    for entry, register, target in (
+            ("coffee_ota_confirm_running_main", "a4", confirm),
+            ("coffee_ota_record_set_backup", "a5", main),
+            ("coffee_ota_find_release_id", "a2", address("read_ota_image_file")),
+            ("coffee_usb_ota_poc_activate_from_main", "a4", address("usb_ota_poc_select_recovery"))):
+        owner.inputs[address(entry)] = {register: frozenset([target])}
+
+
+def boundaries(owner, xt):
+    """Record the real linked ENTRY at each explicitly open interface."""
+    result = {}
+    for name in sorted(OPEN):
+        address, size = owner.by_name[name]
+        if address in owner.edges or address in owner.leaves:
+            raise ValueError(f"{name} already reached outside the storage walk")
+        block = owner._blocks(owner.elf, address + size)
+        first = xt.INSTRUCTION.match(block(address).splitlines()[0])
+        if not first or first[3] != "entry" or int(first[1], 16) != address:
+            raise ValueError(f"unverified storage boundary {name}")
+        frame = int(first[4].split(",")[1], 0)
+        if owner.frames.get(address) != {frame} or frame < 16 or frame % 16:
+            raise ValueError(f"unverified frame at {name}")
+        owner.leaves[address] = frame
+        result[hex(address)] = {"name": name, "frame_bytes": frame}
+    return result
+
+
+def requirements(data, available):
+    """Longest incoming live prefix on every path from the actual task."""
+    graph = data["functions"]
+    entered = {data["roots"][TASK]["address"]: 0}
+    # Each parent has strictly greater peak than its children in the checked
+    # positive-frame DAG. All incoming costs settle before we propagate them.
+    for pc in sorted(graph, key=lambda a: -graph[a]["peak_bytes"]):
+        if pc not in entered:
+            continue
+        node = graph[pc]
+        next_depth = entered[pc] + node["frame_bytes"]
+        for target in node["callees"]:
+            entered[target] = max(entered.get(target, 0), next_depth)
+
+    limits = {}
+    for pc, entry in data["storage_boundaries"].items():
+        name = entry["name"]
+        if pc not in entered or available < entered[pc] + entry["frame_bytes"]:
+            raise ValueError(f"missing or oversized storage entry {name}")
+        limits[name] = available - entered[pc]
+    if set(limits) != OPEN:
+        raise ValueError("unverified storage entry set")
+    return limits
+
+
 def initial(name):
     if name == "unmount_card_core":
         return {"a3": frozenset([sd.CARD])}
@@ -85,6 +183,8 @@ def private_spill(name, slot, value):
 
 
 def bind(owner, rules):
+    bind_ota(owner)
+
     def addr(key):
         return owner.by_name[key][0]
 

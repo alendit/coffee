@@ -267,7 +267,6 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
         symbol(fn)[0] if isinstance(fn, str) else fn
         for fn in check_platform_stack.PUMP_TABLE
     ])
-    return {}
 
 
 def _boot_stack_bytes(assembly, app, frame, task, create):
@@ -535,7 +534,7 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission, evidence_path=N
     rust = check_rust_stack.check(objdump, elf, symbols, frame_sets, evidence)
     paths = evidence["selected_task_paths"] = {}
     platform = check_platform_stack.Platform(objdump, elf, symbols, frame_sets, evidence)
-    limits = _transport_stack(objdump, elf, symbols, frame_sets, data_plane_source, rust,
+    _transport_stack(objdump, elf, symbols, frame_sets, data_plane_source, rust,
                               fixed_reserve + irq_admission, paths, platform)
     for task, allocation in (("coffee_brew_task", _configured_brew_task_stack_bytes()),
                              ("coffee_scale_task", platform.tasks["coffee_scale_task"]["bytes"]),
@@ -554,11 +553,20 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission, evidence_path=N
     for operation in sorted(check_platform_stack.io.ROOTS):
         platform.charge(operation, platform.by_name[operation][0], 0,
                         check_platform_stack.io.FILE_CAP, paths)
-    evidence["platform"] = platform.evidence()
+    # Add conditional entries only after the closed walks have succeeded.
+    io = check_platform_stack.io
+    boundaries = io.boundaries(platform, check_rust_stack)
+    available = platform.tasks[io.TASK]["bytes"] - fixed_reserve - irq_admission - io.RESERVE
+    platform.charge(io.TASK, platform.by_name[io.TASK][0], 0, available, paths)
+    data = evidence["platform"] = platform.evidence()
+    data["storage_boundaries"] = boundaries
+    limits = io.requirements(data, available)
     evidence["required_external_subtree_limits_bytes"] = limits
+    for name, limit in sorted(limits.items()):
+        print(f"Storage requires {name} and all descendants to fit in {limit} B")
     if evidence_path is not None:
         evidence_path.write_text(json.dumps(evidence, sort_keys=True))
-    print("PASS: platform tasks and selected storage paths fit with both reserves")
+    print("PASS: platform tasks and storage prefixes fit. Storage library limits are conditional.")
     return 0
 
 

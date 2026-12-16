@@ -77,7 +77,8 @@ class FirmwareReceiptTests(unittest.TestCase):
                            "telemetry", "detached_recorder", "ring_method", "creation",
                            "gatt", "radio_start", "coexistence", "cleanup", "controller", "yield",
                            "mixer", "mixer_budget", "panel", "speaker", "network", "touch_device", "storage_owner", "storage_reserve",
-                           "storage_journal", "io_cap", "fat", "storage_nvs", "sha", "adc", "bus_teardown", "brew_cap", "radio"):
+                           "storage_journal", "storage_limit", "storage_entry", "storage_dispatch",
+                           "io_cap", "fat", "storage_nvs", "sha", "adc", "bus_teardown", "brew_cap", "radio"):
                 with self.subTest(change=change):
                     report = json.loads(receipt.read_text())
                     rust = report["rust"]
@@ -109,6 +110,14 @@ class FirmwareReceiptTests(unittest.TestCase):
                         rust["storage"]["reserve_bytes"] -= 16
                     elif change == "io_cap":
                         rust["storage"]["io_cap_bytes"] -= 16
+                    elif change == "storage_limit":
+                        rust["required_external_subtree_limits_bytes"]["sqlite3_step"] += 16
+                    elif change == "storage_entry":
+                        rust["platform"]["storage_boundaries"].popitem()
+                    elif change == "storage_dispatch":
+                        callback = next(n for n in rust["platform"]["functions"].values()
+                                        if n["name"] == "coffee::storage::invoke")
+                        callback["callees"].clear()
                     elif change == "storage_journal":
                         rust["storage"]["native_depths"].pop("journal")
                     elif change == "telemetry":
