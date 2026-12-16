@@ -99,15 +99,15 @@ impl<'a> Template<'a> {
         None
     }
 
-    pub fn render(&self, out: &mut Text, value: f64, source: Option<&Text>) {
+    pub fn render(&self, out: &mut Text, value: f64, source: Option<(&UiPayload, usize)>) {
         out.literal(self.prefix);
-        if let Some(s) = source {
-            let n = s.len.min(self.fmt.precision.unwrap_or(s.len));
+        if let Some((bytes, len)) = source {
+            let n = len.min(self.fmt.precision.unwrap_or(len));
             let pad = self.fmt.width.saturating_sub(n);
             if !self.fmt.left {
                 out.repeat(b' ', pad);
             }
-            for &c in s.bytes.iter().take(n) {
+            for &c in bytes.iter().take(n) {
                 out.push(c);
             }
             if self.fmt.left {
@@ -120,13 +120,54 @@ impl<'a> Template<'a> {
     }
 }
 
+pub(super) type Words = [u16; 192];
+
+// Only a formatted number needs the large coefficient. All labels and
+// commands reuse the same storage borrowed from the display owner.
+pub(super) struct Text<'a> {
+    pub words: &'a mut Words,
+    pub buffer: Buffer,
+}
+
 #[derive(Default)]
-pub(super) struct Text {
+pub(super) struct Buffer {
     pub bytes: UiPayload,
     pub len: usize,
 }
 
-impl Text {
+impl core::ops::Deref for Text<'_> {
+    type Target = Buffer;
+
+    fn deref(&self) -> &Buffer {
+        &self.buffer
+    }
+}
+
+impl core::ops::DerefMut for Text<'_> {
+    fn deref_mut(&mut self) -> &mut Buffer {
+        &mut self.buffer
+    }
+}
+
+impl<'a> Text<'a> {
+    pub fn new(words: &'a mut Words) -> Self {
+        Self {
+            words,
+            buffer: Buffer::default(),
+        }
+    }
+
+    pub fn fixed(&mut self, n: f64, places: usize) {
+        self.number(n, Format::places(places), false);
+    }
+}
+
+impl Buffer {
+    pub fn clear(&mut self) {
+        self.bytes.fill(0);
+        self.len = 0;
+    }
+
     pub fn full(&self) -> bool {
         self.len >= self.bytes.len() - 1
     }
@@ -180,9 +221,5 @@ impl Text {
                 self.push(digit);
             }
         }
-    }
-
-    pub fn fixed(&mut self, n: f64, places: usize) {
-        self.number(n, Format::places(places), false);
     }
 }

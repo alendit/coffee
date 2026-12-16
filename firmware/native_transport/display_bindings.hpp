@@ -22,6 +22,8 @@ struct DisplayPass {
     bool paint;
     char firmware[COFFEE_DISPLAY_UI_TEXT_BYTES];
 };
-extern "C" DisplayAction coffee_display_next(const DisplayPass *, coffee_display_cursor_t *);
+typedef uint16_t DisplayCoefficient[192];
+extern "C" DisplayAction coffee_display_next(const DisplayPass *, coffee_display_cursor_t *,
+                                              DisplayCoefficient *);
 
 #endif

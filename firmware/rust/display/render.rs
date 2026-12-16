@@ -1,7 +1,7 @@
 //! The detached layout has one interpreter for both hashing and painting.
 //! Resolve each bound value in the detached cursor before either operation.
 //! No platform callback or borrowed strings survive an interpreter step.
-use super::{admit::op::*, field as f, signature::Signature};
+use super::{admit::op::*, field as f, signature::Signature, text::Words};
 use crate::snapshots::{
     Cursor, Frame, Goal, Graph, Model, PlanPage, Statistics, UiCommand, UiPayload,
 };
@@ -77,7 +77,7 @@ impl Pass<'_> {
         }
     }
 
-    fn step(&self, commands: &[UiCommand], cursor: &mut Cursor) -> Action {
+    fn step(&self, commands: &[UiCommand], cursor: &mut Cursor, words: &mut Words) -> Action {
         loop {
             let Some(c) = commands.get(cursor.next as usize) else {
                 return Action::Done;
@@ -110,7 +110,7 @@ impl Pass<'_> {
                 if matches!(c.opcode, TEXT | TEXT_RIGHT) {
                     if !self
                         .frame
-                        .resolve(&mut cursor.command, v, self.goal, &self.firmware)
+                        .resolve(&mut cursor.command, v, self.goal, &self.firmware, words)
                     {
                         return Action::Done;
                     }
@@ -127,7 +127,7 @@ impl Pass<'_> {
             }
             if c.opcode == PLAN {
                 self.frame
-                    .plan_labels(&mut cursor.command.payload, &mut cursor.footer);
+                    .plan_labels(&mut cursor.command.payload, &mut cursor.footer, words);
             }
             if self.paint {
                 return self.draw(&cursor.command, usize::from(cursor.field));
@@ -140,7 +140,11 @@ impl Pass<'_> {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn coffee_display_next(pass: &Pass<'_>, cursor: &mut Cursor) -> Action {
+pub unsafe extern "C" fn coffee_display_next(
+    pass: &Pass<'_>,
+    cursor: &mut Cursor,
+    words: &mut Words,
+) -> Action {
     if pass.commands.is_null() || pass.count > MAX_COMMANDS {
         return Action::Done;
     }
@@ -150,5 +154,5 @@ pub unsafe extern "C" fn coffee_display_next(pass: &Pass<'_>, cursor: &mut Curso
     if cursor.next == 0 {
         cursor.signature = 1469598103934665603;
     }
-    pass.step(commands, cursor)
+    pass.step(commands, cursor, words)
 }

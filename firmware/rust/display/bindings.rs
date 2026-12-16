@@ -2,7 +2,7 @@
 //! a shared publication, or any of the panel's device handles.
 use super::{
     field as f,
-    text::{Format, Template, Text},
+    text::{Format, Template, Text, Words},
 };
 use crate::brew::profile::{DRIVE, FLOW, OFF, PRESSURE, TIME};
 use crate::snapshots::{Frame, Goal, UiCommand, UiPayload};
@@ -138,14 +138,15 @@ impl Frame {
             if out.full() {
                 break;
             }
-            let mut item = Text::default();
+            let mut item = Text::new(out.words);
             if let Some(&value) = v.get(field).filter(|n| n.is_finite()) {
                 item.fixed(value, 0);
             } else {
                 item.append(b"--");
             }
             item.push(unit);
-            out.append(&item.bytes[..11]);
+            let bytes = item.bytes;
+            out.append(&bytes[..11]);
         }
     }
 
@@ -395,11 +396,16 @@ impl Frame {
         out.push(b'%');
     }
 
-    pub(super) fn plan_labels(&self, title: &mut UiPayload, footer: &mut UiPayload) {
-        let mut mode = Text::default();
+    pub(super) fn plan_labels(
+        &self,
+        title: &mut UiPayload,
+        footer: &mut UiPayload,
+        words: &mut Words,
+    ) {
+        let mut mode = Text::new(words);
         self.mode_label(&mut mode);
         *title = mode.bytes;
-        let mut recipe = Text::default();
+        let mut recipe = Text::new(words);
         self.recipe(&mut recipe);
         *footer = recipe.bytes;
     }
@@ -539,7 +545,7 @@ impl Frame {
                 out.append(b" / ");
                 out.fixed(v[f::COUNT], 0);
                 if out.len > 6 {
-                    *out = Text::default();
+                    out.clear();
                     out.fixed(v[f::INDEX], 0);
                     out.push(b'/');
                     out.fixed(v[f::COUNT], 0);
@@ -565,17 +571,20 @@ impl Frame {
         value: f64,
         goal: Option<&Goal>,
         version: &UiPayload,
+        words: &mut Words,
     ) -> bool {
         let field = usize::from(command.binding);
         let text = field >= f::RECIPE_NAME;
         let Some(template) = Template::read(&command.payload, text) else {
             return false;
         };
-        let mut out = Text::default();
+        let mut out = Text::new(words);
         if text {
-            let mut source = Text::default();
-            self.label(field, goal, version, &mut source);
-            template.render(&mut out, 0.0, Some(&source));
+            self.label(field, goal, version, &mut out);
+            let bytes = out.bytes;
+            let len = out.len;
+            out.clear();
+            template.render(&mut out, 0.0, Some((&bytes, len)));
         } else if value.is_finite() {
             template.render(&mut out, value, None);
         } else {

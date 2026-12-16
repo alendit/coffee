@@ -17,6 +17,7 @@ struct DisplayRenderState {
     uint16_t counted;
     uint8_t stage_number;
     DisplayLayout layout;
+    DisplayCoefficient coefficient;
     double temperatures[COFFEE_GRAPH_POINTS], heaters[COFFEE_GRAPH_POINTS];
     uint64_t graph_sequence;
     uint32_t pressure_generation, scale_epoch;
@@ -712,7 +713,7 @@ static __attribute__((noinline)) uint64_t display_render_pass(M5Canvas *canvas,
     coffee_text_copy(pass.firmware, sizeof(pass.firmware), coffee_firmware_version);
     coffee_display_cursor_t cursor = {};
     for (;;) {
-        const auto action = coffee_display_next(&pass, &cursor);
+        const auto action = coffee_display_next(&pass, &cursor, &state.coefficient);
         if (action == DisplayAction::Done) return cursor.signature;
         if (!canvas) return 0;
         switch (action) {

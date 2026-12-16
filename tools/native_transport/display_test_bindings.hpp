@@ -14,10 +14,11 @@ inline void display_resolve_command(coffee_display_ui_command_t &command,
     };
     coffee_text_copy(pass.firmware, sizeof(pass.firmware), coffee_firmware_version);
     coffee_display_cursor_t cursor = {};
-    const auto action = coffee_display_next(&pass, &cursor);
+    DisplayCoefficient coefficient = {};
+    const auto action = coffee_display_next(&pass, &cursor, &coefficient);
     assert(action == DisplayAction::Primitive || action == DisplayAction::PanelText);
     command = cursor.command;
-    assert(coffee_display_next(&pass, &cursor) == DisplayAction::Done);
+    assert(coffee_display_next(&pass, &cursor, &coefficient) == DisplayAction::Done);
 }
 
 inline const char *display_bound_text(const coffee_display_frame_t &frame, unsigned field,

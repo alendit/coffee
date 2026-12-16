@@ -1,20 +1,20 @@
 //! Fixed-size decimal conversion for the panel's %f fields and three
 //! significant digit shot targets. No variadic calls, heap or formatter
 //! callbacks. Convert the binary fraction exactly before rounding once.
-use super::text::{Format, Text};
+use super::text::{Format, Text, Words};
 
 // A finite double is m * 2^e with m < 2^53 and -1074 <= e <= 971.
 // At worst the integer coefficient m * 5^1074 has 767 decimal digits.
 // Positive exponents need at most 309. Store four digits per word.
-struct Decimal {
-    words: [u16; 192],
+struct Decimal<'a> {
+    words: &'a mut Words,
     used: usize,
     bottom: i32,
     top: i32,
     carry: i32,
 }
 
-impl Decimal {
+impl Decimal<'_> {
     fn multiply(&mut self, factor: u32, mut carry: u32) {
         // factor <= 5^7, carry < factor. Each product fits in u32.
         let used = self.used;
@@ -108,7 +108,7 @@ impl Decimal {
     }
 }
 
-impl Text {
+impl Text<'_> {
     #[inline(never)]
     pub(super) fn number(&mut self, value: f64, format: Format, significant: bool) {
         if self.full() {
@@ -126,14 +126,16 @@ impl Text {
             self.append(if value.is_nan() { b"nan" } else { b"inf" });
             return;
         }
+        self.words.fill(0);
         let mut d = Decimal {
-            words: [0; 192],
+            words: self.words,
             used: 0,
             bottom: 0,
             top: 0,
             carry: i32::MIN,
         };
         d.set(value);
+        let out = &mut self.buffer;
         let mut places = format.precision.unwrap_or(6);
         let mut exponent = 0;
         if significant {
@@ -156,40 +158,40 @@ impl Text {
             + places;
         let padding = format.width.saturating_sub(len);
         if !format.left && !format.zero {
-            self.repeat(b' ', padding);
+            out.repeat(b' ', padding);
         }
         if sign != 0 {
-            self.push(sign);
+            out.push(sign);
         }
         if !format.left && format.zero {
-            self.repeat(b'0', padding);
+            out.repeat(b'0', padding);
         }
         for power in (exponent..=high).rev() {
-            if self.full() {
+            if out.full() {
                 return;
             }
-            self.push(b'0' + d.rounded(power));
+            out.push(b'0' + d.rounded(power));
         }
         if places != 0 {
-            self.push(b'.');
+            out.push(b'.');
         }
         for i in 1..=places {
-            if self.full() {
+            if out.full() {
                 return;
             }
-            self.push(b'0' + d.rounded(exponent - i as i32));
+            out.push(b'0' + d.rounded(exponent - i as i32));
         }
         if exponent != 0 {
-            self.push(b'e');
-            self.push(if exponent < 0 { b'-' } else { b'+' });
+            out.push(b'e');
+            out.push(if exponent < 0 { b'-' } else { b'+' });
             let absolute = exponent.unsigned_abs();
             if absolute < 10 {
-                self.push(b'0');
+                out.push(b'0');
             }
-            self.unsigned(absolute);
+            out.unsigned(absolute);
         }
         if format.left {
-            self.repeat(b' ', padding);
+            out.repeat(b' ', padding);
         }
     }
 }
@@ -234,7 +236,8 @@ mod tests {
             }
             for precision in [-1, 0, 1, 2, 6, 21, 33] {
                 let mut expected = [0_u8; 24];
-                let mut actual = Text::default();
+                let mut words = [u16::MAX; 192];
+                let mut actual = Text::new(&mut words);
                 let size = expected.len();
                 let p = expected.as_mut_ptr().cast();
                 if precision < 0 {
