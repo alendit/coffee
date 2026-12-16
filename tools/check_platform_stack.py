@@ -8,12 +8,12 @@ import re
 import subprocess
 
 if __package__:
-    from . import check_touch_stack as touch, check_port_yield
+    from . import check_touch_stack as touch, check_port_yield, check_panel_stack as panel
     from . import check_recovery_nvs as nvs, check_recovery_drivers as drivers
     from . import check_rust_stack as xt, check_nimble_stack as ble
     from .check_storage_startup_stack import _parse_symbols
 else:
-    import check_touch_stack as touch, check_port_yield
+    import check_touch_stack as touch, check_port_yield, check_panel_stack as panel
     import check_recovery_nvs as nvs, check_recovery_drivers as drivers
     import check_rust_stack as xt, check_nimble_stack as ble
     from check_storage_startup_stack import _parse_symbols
@@ -94,7 +94,7 @@ def verify(rust):
                 raise ValueError(f"inconsistent shared graph at {addr}")
     for addr, node in sorted(graph.items(), key=lambda item: item[1]["peak_bytes"]):
         frame = node["frame_bytes"]
-        extra = 32 if node["name"] == "s_i2c_start_end_command" else 0
+        extra = 32 if node["name"] == "s_i2c_start_end_command" else panel.row_limit(node["name"])
         if (type(frame) is not int or frame < 16 + extra or frame % 16
                 or node["dynamic_bytes"] != extra or any(c not in known for c in node["callees"])):
             raise ValueError(f"unresolved platform frame at {addr}")
@@ -292,6 +292,8 @@ class Frame:
         self.noreturn = noreturn
         self.dynamic_bytes = 0
         self.returns = False
+        self.graphics = ("lgfx" in name or "display_" in name or
+                         name in ("coffee_panel_service", "coffee_canvas_draw"))
         self.count = PHY_SWITCHES.get(name)
         self.switch = None
         self.read_words = None
@@ -332,6 +334,8 @@ class Frame:
         return self.switch[2]
 
     def initial(self):
+        if self.graphics and (state := panel.initial(self.name)):
+            return state
         if self.name == "Cache_Op_Addr":
             return {48: frozenset([0x4004e514, 0x4004e5a4])}
         if self.name == touch.TOUCH_UPDATE:
@@ -346,6 +350,8 @@ class Frame:
         return drivers.flash_initial(self.name) or nvs.initial(self.name) or radio
 
     def incoming_argument(self, frame, op, args):
+        if panel.incoming(self.name, frame, op, args):
+            return True
         spill = ble.LENGTH_SPILLS.get(self.name)
         if spill is None or op not in ("s32i", "s32i.n"):
             return False
@@ -353,6 +359,8 @@ class Frame:
         return frame == size and args == [register, "a1", str(frame + slot)]
 
     def on_store(self, op, args, facts):
+        if self.name.startswith((panel.COLOR, panel.COPY)):
+            panel.store(self, op, args, facts)
         if self.name in ("coffee_scale_startup", "ieee80211_ioctl"):
             ble.radio.store(self, op, args, facts)
         if args[1] == "a1":
@@ -373,6 +381,8 @@ class Frame:
             facts[("method", offset)] = value
 
     def on_return(self, facts):
+        if self.name.startswith((panel.COLOR, panel.COPY)):
+            panel.returned(self.name, facts)
         if self.name == "coffee_radio_starting_here" and facts.get("a2") != "true":
             raise ValueError("unverified radio task identity")
         if self.name == RING_CONSTRUCTOR:
@@ -385,6 +395,8 @@ class Frame:
         # The parameter is spilled for the final xQueueGenericSend, where
         # its address is the read-only queue payload. Never treat another
         # address-taken slot as a private code pointer.
+        if self.name.startswith(panel.GLCD_DRAW) and slot == 48 and value == frozenset([panel.SPRITE]):
+            return True
         if self.name == nvs.LOAD and slot == 64 and value == frozenset([nvs.PARTITION]):
             return True
         if drivers.flash_spill(self.name, slot, value) or ble.radio.private_spill(self, slot, value):
@@ -434,9 +446,15 @@ class Frame:
         return None
 
     def fixed_branch(self, pc, op, args, facts):
+        if self.graphics and op in ("beq", "bne"):
+            x, y = facts.get(args[0]), facts.get(args[1])
+            if x == y and isinstance(x, frozenset) and len(x) == 1 and min(x) > 0:
+                return op == "beq"
         return ble.radio.branch(self, op, args, facts)
 
     def compute(self, op, args, facts):
+        if self.graphics and (value := panel.compute(op, args, facts)) is not None:
+            return value
         if ("options", 0) in self.tables:
             if (value := ble.radio.compute(self, op, args, facts)) is not None:
                 return value
@@ -485,6 +503,11 @@ class Frame:
         return op == "callx8" and at_end
 
     def check(self, code):
+        if self.graphics:
+            panel.check(self.name, code, xt)
+        if self.name.startswith((panel.ALPHA, panel.FILL)):
+            self.dynamic_bytes = panel.scratch(self.name, code, xt)
+            return
         if self.name == "spiflash_start_core":
             drivers.flash_frame(code)
         if self.name == RING_CONSTRUCTOR and any(
@@ -595,6 +618,8 @@ class Platform:
             nvs.bind(self, ble, main=True)
         if "coffee_touch_service" in self.by_name:
             touch.bind(self)
+        if "coffee_canvas_draw" in self.by_name:
+            panel.bind(self)
         self.port_yield = check_port_yield.validate(self, listing)
         hook = re.findall(r"^([0-9a-f]+) 00000004 b alloc_failed_callback$", listing, re.M)
         if len(hook) == 1 and "heap_caps_register_failed_alloc_callback" not in listing:

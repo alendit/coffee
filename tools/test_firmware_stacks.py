@@ -387,6 +387,41 @@ class FirmwareStackTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "unbounded address allocation"):
                     calls(assembly, address, size, 96, name, platform=info)
 
+    def test_display_row_rejects_repeated_allocation_or_unbounded_width(self):
+        from tools.check_panel_stack import ALPHA
+        from tools.check_platform_stack import Frame
+        from tools.check_rust_stack import calls
+
+        for edit in ("nop.n", "mov.n a5, a4", "addi.n a5, a5, 6", "bnez a4, 2f"):
+            for repeat in ("retw.n", "bnez a4, 1b; retw.n"):
+                source = f"""
+                    .text
+                    .global main
+                    .type main, @function
+                    .align 4
+                    main:
+                        entry a1, 224
+                        mov.n a7, a1
+                    1:  {edit}
+                        addx2 a8, a5, a5
+                        addi.n a8, a8, 15
+                        srli a8, a8, 4
+                        slli a8, a8, 4
+                    2:  sub a8, a1, a8
+                        movsp a1, a8
+                        {repeat}
+                    .size main, . - main
+                """
+                with self.subTest(edit=edit, repeat=repeat):
+                    assembly, address, size, name = self.assemble(source)
+                    info = Frame(ALPHA, set(), {})
+                    if edit == "nop.n" and repeat == "retw.n":
+                        calls(assembly, address, size, 224, name, platform=info)
+                        self.assertEqual(info.dynamic_bytes, 16)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "graphics"):
+                            calls(assembly, address, size, 224, name, platform=info)
+
     def test_only_a_proven_nonnull_pointer_excludes_the_error_logger(self):
         from tools.check_rust_stack import calls
         from tools.check_platform_stack import Frame
