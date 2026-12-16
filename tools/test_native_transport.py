@@ -2600,7 +2600,7 @@ int main() {
         self.assertIsNotNone(compiler)
         source = read_native_source("data_plane.cpp")
         start = source.index("void machine_event_store(")
-        end = source.index("\nint adc_value(", start)
+        end = source.index("\nstruct TemperatureDisplayProfile", start)
         event_code = source[start:end]
         witness = r'''
 #include "data_plane.h"
@@ -6153,9 +6153,6 @@ int main() {
         heater_start = source.index("\nvoid heater_add", state_end)
         heater_end = source.index("\nint32_t thermal_milli", heater_start)
         heater_code = source[heater_start:heater_end]
-        adc_start = source.index("int adc_value(")
-        adc_end = source.index("\nstruct TemperatureDisplayProfile", adc_start)
-        adc_code = source[adc_start:adc_end]
         profile_start = source.index("struct TemperatureDisplayProfile {")
         profile_end = source.index("\nstruct TelemetryState {", profile_start)
         profile_code = source[profile_start:profile_end]
@@ -6244,10 +6241,24 @@ void pump_strength_notify_worker() {}
 void coffee_data_plane_control_owner_wake() {}
 void xEventGroupSetBits(void *, uint32_t) {}
 #define COFFEE_EVENT_WORKERS_STOP 1U
-''' + adc_code + profile_code + state_code + heater_code + parse_code + r'''
+''' + profile_code + state_code + heater_code + parse_code + r'''
 uint64_t current_now_us = 0;
 uint64_t now_us() { return current_now_us; }
 ''' + process_code + lifecycle_api + request_stop_code + r'''
+// Single-frame probes start with an empty prefix. Stream probes below
+// pass arbitrary fragments through the task's persistent decoder.
+static bool parse_gicar(TelemetryState *state, const uint8_t *bytes, uint64_t at) {
+    CoffeeFrames rx;
+    const auto &frame = rx.next(COFFEE_RX_GICAR, bytes, 18, at);
+    return frame.ready && parse_gicar(state, frame, at);
+}
+static bool parse_lcc(TelemetryState *state, const uint8_t *bytes, size_t n, uint64_t at) {
+    CoffeeFrames rx;
+    const auto &frame = rx.next(COFFEE_RX_LCC, bytes, n, at);
+    if (!frame.ready) return false;
+    parse_lcc(state, frame, at);
+    return true;
+}
 static std::array<uint8_t, 18> gicar_frame(uint8_t flags) {
     std::array<uint8_t, 18> frame = {};
     frame[0] = 0x81;
@@ -6554,14 +6565,15 @@ int main() {
     assert(state.meter.view().steam_mode_on_us == 11000000);
 
     // A queue drop under five seconds still invalidates mode and partial frames.
-    state.gicar_length = 5;
-    state.lcc_length = 3;
+    feed_gicar(&state, frame.data(), 5, 11000001);
+    feed_lcc(&state, lcc_frame(0x07).data(), 3, 11000002);
+    assert(state.frames.gicar_length() == 5 && state.frames.lcc_length() == 3);
     state.meter.point(1260, 50);
     state.meter.point(INT16_MIN, INT16_MIN);
     assert(telemetry_apply_drop_count(&state, 1, 11500000));
     assert(!state.meter.view().steam_mode &&
            state.meter.view().steam_mode_source == COFFEE_STEAM_MODE_SOURCE_ASSUMED_BREW);
-    assert(state.gicar_length == 0 && state.lcc_length == 0 && state.meter.view().graph_count == 0);
+    assert(state.frames.gicar_length() == 0 && state.frames.lcc_length() == 0 && state.meter.view().graph_count == 0);
     assert(!state.meter.view().steam_button_armed);
     frame = gicar_frame(0);
     assert(parse_gicar(&state, frame.data(), 11400000));
@@ -6619,7 +6631,7 @@ int main() {
     pump.meter.point(900, 50);
     pump.meter.point(INT16_MIN, INT16_MIN);
     process_lcc(&pump, lcc_frame(0x2f), 1100000);
-    assert(pump.meter.view().steam_mode && pump.lcc_length == 0);
+    assert(pump.meter.view().steam_mode && pump.frames.lcc_length() == 0);
     auto split_pump_on = lcc_frame(0x3f);
     coffee_capture_record_t first_half = {};
     first_half.origin = COFFEE_ORIGIN_MIRRORED;
@@ -6628,7 +6640,7 @@ int main() {
     first_half.rx_read_us = 1200000;
     memcpy(first_half.bytes, split_pump_on.data(), 2);
     process_telemetry_record(&pump, first_half);
-    assert(pump.meter.view().steam_mode && pump.lcc_length == 2);
+    assert(pump.meter.view().steam_mode && pump.frames.lcc_length() == 2);
     coffee_capture_record_t second_half = {};
     second_half.origin = COFFEE_ORIGIN_MIRRORED;
     second_half.direction = COFFEE_DIR_LCC_TO_GICAR;
@@ -6675,10 +6687,10 @@ int main() {
     auto post_gap_off = lcc_frame(0x2f);
     process_bytes(&pump, COFFEE_DIR_LCC_TO_GICAR,
                   post_gap_off.data(), 2, 2010000);
-    assert(pump.lcc_length == 2);
+    assert(pump.frames.lcc_length() == 2);
     process_bytes(&pump, COFFEE_DIR_LCC_TO_GICAR,
                   post_gap_off.data() + 2, 3, 1990000);
-    assert(pump.lcc_length == 0 && !pump.meter.view().lcc_pump_edge_armed);
+    assert(pump.frames.lcc_length() == 0 && !pump.meter.view().lcc_pump_edge_armed);
     frame = gicar_frame(0);
     assert(parse_gicar(&pump, frame.data(), 2050000));
     assert(pump.meter.view().steam_button_armed);
@@ -6790,10 +6802,10 @@ int main() {
     auto split_release = gicar_frame(0);
     process_bytes(&gicar_partial_stale, COFFEE_DIR_GICAR_TO_LCC,
                   split_release.data(), 8, 1100000);
-    assert(gicar_partial_stale.gicar_length == 8);
+    assert(gicar_partial_stale.frames.gicar_length() == 8);
     process_bytes(&gicar_partial_stale, COFFEE_DIR_GICAR_TO_LCC,
                   split_release.data() + 8, 10, 7000000);
-    assert(gicar_partial_stale.gicar_length == 0 &&
+    assert(gicar_partial_stale.frames.gicar_length() == 0 &&
            !gicar_partial_stale.meter.view().steam_button_armed);
     frame = gicar_frame(0x10);
     process_gicar(&gicar_partial_stale, frame, 7200000);
@@ -6813,10 +6825,10 @@ int main() {
     auto lcc_off = lcc_frame(0x2f);
     process_bytes(&lcc_partial_stale, COFFEE_DIR_LCC_TO_GICAR,
                   lcc_off.data(), 2, 1200000);
-    assert(lcc_partial_stale.lcc_length == 2);
+    assert(lcc_partial_stale.frames.lcc_length() == 2);
     process_bytes(&lcc_partial_stale, COFFEE_DIR_LCC_TO_GICAR,
                   lcc_off.data() + 2, 3, 7000000);
-    assert(lcc_partial_stale.lcc_length == 0 &&
+    assert(lcc_partial_stale.frames.lcc_length() == 0 &&
            !lcc_partial_stale.meter.view().steam_mode &&
            !lcc_partial_stale.meter.view().lcc_pump_edge_armed);
     process_gicar(&lcc_partial_stale, gicar_release, 7100000);
@@ -6881,10 +6893,10 @@ int main() {
     assert(!observe_lcc_pump_command(&pulses, true, 8000000));
     assert(pulses.meter.view().steam_mode);
 
-    state.gicar_length = 4;
+    feed_gicar(&state, frame.data(), 4, 12100000);
     state.meter.point(1270, INT16_MIN);
     assert(!telemetry_apply_drop_count(&state, 1, 12100000));
-    assert(state.meter.view().steam_mode && state.gicar_length == 4 && state.meter.view().graph_count == 1);
+    assert(state.meter.view().steam_mode && state.frames.gicar_length() == 4 && state.meter.view().graph_count == 1);
 
     // A run transition clears both native parser prefixes and admits only
     // post-boundary records with real RX timestamps and post-cutoff sequence.
@@ -6898,7 +6910,7 @@ int main() {
     telemetry_sync_stop_input_run(&run_boundary);
     feed_gicar(&run_boundary, old_gicar.data(), 8, 7000000);
     feed_lcc(&run_boundary, old_lcc.data(), 2, 7000100);
-    assert(run_boundary.gicar_length == 8 && run_boundary.lcc_length == 2);
+    assert(run_boundary.frames.gicar_length() == 8 && run_boundary.frames.lcc_length() == 2);
     run_boundary.brew_input.gicar_known = 1;
     run_boundary.brew_input.lcc_known = 1;
     run_boundary.brew_input.brew_button_rx_us = 7000000;
@@ -6907,7 +6919,7 @@ int main() {
     assert(coffee_uart.stop_requested && !coffee_uart.start_committed);
     telemetry_sync_stop_input_run(&run_boundary);
     assert(!s_brew_observations.stop_input_run_locked().run_active);
-    assert(run_boundary.gicar_length == 0 && run_boundary.lcc_length == 0);
+    assert(run_boundary.frames.gicar_length() == 0 && run_boundary.frames.lcc_length() == 0);
     coffee_uart.run_generation = 17;
     coffee_uart.start_committed = true;
     coffee_uart.stop_requested = false;
@@ -6917,7 +6929,7 @@ int main() {
     assert(run_boundary.stop_input_run_active &&
            run_boundary.stop_input_run_generation == 17 &&
            run_boundary.stop_input_admission_us == 8000000);
-    assert(run_boundary.gicar_length == 0 && run_boundary.lcc_length == 0);
+    assert(run_boundary.frames.gicar_length() == 0 && run_boundary.frames.lcc_length() == 0);
     assert(!run_boundary.brew_input.gicar_known &&
            !run_boundary.brew_input.lcc_known &&
            run_boundary.brew_input.brew_button_rx_us == 0);
@@ -6931,7 +6943,7 @@ int main() {
     memcpy(queued_old.bytes, old_gicar.data(), old_gicar.size());
     process_telemetry_record(&run_boundary, queued_old);
     assert(!run_boundary.brew_input.gicar_known &&
-           run_boundary.gicar_length == 0);
+           run_boundary.frames.gicar_length() == 0);
 
     coffee_capture_record_t gicar_suffix = {};
     gicar_suffix.origin = COFFEE_ORIGIN_MIRRORED;
@@ -6951,7 +6963,7 @@ int main() {
     process_telemetry_record(&run_boundary, lcc_suffix);
     assert(!run_boundary.brew_input.gicar_known &&
            !run_boundary.brew_input.lcc_known &&
-           run_boundary.gicar_length == 0 && run_boundary.lcc_length == 0);
+           run_boundary.frames.gicar_length() == 0 && run_boundary.frames.lcc_length() == 0);
 
     coffee_capture_record_t missing_rx = {};
     missing_rx.origin = COFFEE_ORIGIN_MIRRORED;

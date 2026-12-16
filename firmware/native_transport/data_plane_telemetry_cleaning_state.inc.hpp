@@ -86,10 +86,9 @@ void telemetry_finish_cleaning(TelemetryState *state, uint64_t at) {
     state->brew_input.cleaning_shot_id[0] = '\0';
     telemetry_reset_native_shot_timer(state);
     state->brew_active = -1;
-    state->gicar_length = 0;
+    state->frames.discard();
     state->gicar_egress.reset();
     state->gicar_egress_gap_active = true;
-    state->lcc_length = 0;
     state->brew_input.timer_state = COFFEE_MACHINE_TIMER_WARMING;
     state->brew_input.timer_known = 0;
     telemetry_reset_cleaning_edges(state);
@@ -192,8 +191,7 @@ bool telemetry_observe_cleaning_edges(TelemetryState *state, bool brew_rise,
     bool hot_water_rise, bool brew_starts_machine_cycle, uint64_t at);
 
 void reset_steam_mode_after_gap(TelemetryState *state, uint64_t rearm_after_us) {
-    state->gicar_length = 0;
-    state->lcc_length = 0;
+    state->frames.discard();
     state->meter.step(COFFEE_METER_GAP, rearm_after_us);
 }
 

@@ -6,7 +6,7 @@ use layout::*;
 mod ledger;
 #[cfg(not(target_arch = "xtensa"))]
 mod probe;
-mod protocol;
+pub(crate) mod protocol;
 mod runtime;
 mod wire;
 use core::mem::MaybeUninit;
@@ -71,7 +71,7 @@ impl Descriptor {
 
     // Only called after descriptor validation. The reserved-bit masks are
     // specific to built-in frames. Custom descriptors use their own checksum.
-    fn accepts(&self, bytes: &[u8]) -> bool {
+    pub(crate) fn accepts(&self, bytes: &[u8]) -> bool {
         if bytes.len() != self.length as usize
             || bytes.first() != Some(&self.header)
             || bytes.get(self.checksum_offset as usize).copied() != self.checksum(bytes)

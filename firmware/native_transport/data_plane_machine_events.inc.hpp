@@ -63,20 +63,3 @@ void machine_event_push_frame(const uint8_t *frame, uint8_t length,
     }
     machine_event_store(&event);
 }
-
-int adc_value(const uint8_t *bytes) {
-    return coffee_builtin_gicar_adc_value(bytes);
-}
-
-float sensor_temperature(int adc) {
-    if (adc <= 1.56789 || adc >= 1018.15) {
-        return NAN;
-    }
-    double resistance = 7181.23 * pow((1018.15 - adc) / (adc - 1.56789),
-                                      8000.0 / 8043.0);
-    if (!(resistance > 0.0)) {
-        return NAN;
-    }
-    return static_cast<float>(1.0 / (log(resistance / 50000.0) / 4018.0 +
-                                      1.0 / 298.15) - 273.15);
-}

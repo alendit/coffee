@@ -228,7 +228,7 @@ def verify(rust):
     telemetry = reachable([roots["coffee_telemetry_task"]["address"]])
     destinations = {target for pc in telemetry for target in graph[pc]["callees"]}
     linked = {graph.get(pc, rust["functions"].get(pc, {})).get("name") for pc in destinations}
-    required = {"coffee_telemetry_observe", "coffee_recorder_step", "recorder_make_start", "recorder_emit_event",
+    required = {"coffee_telemetry_next", "coffee_telemetry_observe", "coffee_recorder_step", "recorder_make_start", "recorder_emit_event",
                 "xQueueGenericSend", "xQueueReceive"}
     if missing := required - linked:
         raise ValueError(f"missing telemetry edges to {sorted(missing)}")

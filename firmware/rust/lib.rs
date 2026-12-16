@@ -42,6 +42,7 @@ macro_rules! callback {
 
 mod brew;
 mod display;
+mod ingress;
 mod meter;
 mod ota;
 mod pressure;

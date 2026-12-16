@@ -64,9 +64,7 @@ bool telemetry_apply_drop_count(TelemetryState *state, uint32_t dropped,
     state->brew_input.pump = 0;
     state->brew_input.valve = 0;
     reset_steam_mode_after_gap(state, now);
-    state->gicar_length = 0;
     state->gicar_egress.reset();
-    state->lcc_length = 0;
     if (!state->native_shot_timer_owned) telemetry_reset_native_shot_timer(state);
     state->brew_active = -1;
     state->brew_input_active = -1;
@@ -131,8 +129,6 @@ void telemetry_stop_input_boundary(TelemetryState *state, bool run_active,
         memcpy(state->brew_input.cleaning_shot_id, cleaning_shot_id,
                sizeof(state->brew_input.cleaning_shot_id));
     state->brew_input.steam_mode = 0;
-    state->gicar_length = 0;
-    state->lcc_length = 0;
     state->last_frame_us = 0;
     state->sensor_c = NAN;
     state->meter.step(COFFEE_METER_CLEAR, at_us);
@@ -177,8 +173,6 @@ void telemetry_mark_stop_input_gap(TelemetryState *state, uint64_t at_us) {
     state->brew_input.original_pump = 0;
     state->brew_input.original_valve = 0;
     state->brew_input.original_lcc_rx_us = 0;
-    state->gicar_length = 0;
-    state->lcc_length = 0;
     reset_steam_mode_after_gap(state, at_us);
     reset_machine_activity_after_gap(state);
     telemetry_reset_cleaning_edges(state);

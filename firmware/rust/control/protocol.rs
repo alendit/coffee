@@ -19,3 +19,8 @@ pub const FRAMES: &[(Descriptor, &[u8])] = &[
     }, &[255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 127]),
 ];
 pub const HEATER: (usize, u8) = (2, 8);
+pub const BREW_PATH_PUMP: (usize, u8) = (2, 16);
+pub const BREW_PATH_VALVE: (usize, u8) = (2, 32);
+pub const BREW_BUTTON: (usize, u8) = (1, 8);
+pub const STEAM_BUTTON: (usize, u8) = (1, 16);
+pub const HOT_WATER_BUTTON: (usize, u8) = (1, 32);

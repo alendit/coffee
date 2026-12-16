@@ -51,6 +51,34 @@ def replay(damaged=False):
     return stream
 
 
+def compare_telemetry(work, flags, archive):
+    # Extract the original prefix shifters and graph sampler unchanged.
+    # The reference observes the wire boundary before shot side effects.
+    def source(name):
+        return upstream("data_plane_" + name + ".inc.hpp")
+
+    def interval(name, start, end=None):
+        data = source(name)
+        return data[data.index(start):data.index(end) if end else None]
+
+    reference = work / "original_telemetry.hpp"
+    reference.write_text(
+        interval("machine_events", "int adc_value(") + "\n" +
+        interval("gicar_parser", "void feed_gicar(") + "\n" +
+        interval("lcc_parser", "void feed_lcc(") + "\n" +
+        interval("telemetry_thermal_history", "void heater_prune(", "int32_t thermal_milli(") +
+        interval("telemetry_cleaning_state", "void set_steam_mode(") +
+        "\nvoid publish(TelemetryState *state, uint64_t now) {\n"
+        "    heater_prune(state, now);\n" +
+        interval("telemetry_publish", "    if (state->graph_at_us", "    publish_machine_snapshot(") +
+        "}\n")
+    binary = work / "telemetry"
+    subprocess.run(["c++", "-std=c++17", "-I", work, *flags,
+                    ROOT / "tools/native_transport/compare_telemetry.cpp",
+                    archive, "-lm", "-o", binary], check=True)
+    subprocess.run([binary], check=True, input=replay() + replay(damaged=True))
+
+
 def compare_display(work, flags, archive):
     (work / "original_model.h").write_text(upstream("display_model.h"))
     binary = work / "display"
@@ -410,6 +438,7 @@ def run():
         compare_admission(work, base, archive)
         compare_calendar(work, flags, archive)
         compare_display(work, flags, archive)
+        compare_telemetry(work, flags, archive)
         compare_recording(work, flags, archive)
         compare_thermal(work, flags, archive)
         compare_input(work, flags, archive)

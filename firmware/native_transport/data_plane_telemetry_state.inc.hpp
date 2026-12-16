@@ -2,19 +2,14 @@
 
 struct TelemetryState {
     CoffeeMeter meter;
+    CoffeeFrames frames;
     const coffee_capture_record_t *capture_record = nullptr;
     CoffeeShotRecorder shot_recorder{};
     coffee_brew_status_t thermal_brew_status = {};
     coffee_drive_inlet_t thermal_flow = {};
     uint64_t thermal_last_sample_us = 0;
     coffee_bookoo_timer_phase_observer_t bookoo_timer_phase = {};
-    uint8_t gicar_buffer[2U * COFFEE_BUILTIN_FRAME_GICAR_REPLY_LENGTH] = {};
-    uint64_t gicar_times[2U * COFFEE_BUILTIN_FRAME_GICAR_REPLY_LENGTH] = {};
-    size_t gicar_length = 0;
     GicarEgressParser gicar_egress;
-    uint8_t lcc_buffer[2U * COFFEE_BUILTIN_FRAME_LCC_COMMAND_LENGTH] = {};
-    uint64_t lcc_times[2U * COFFEE_BUILTIN_FRAME_LCC_COMMAND_LENGTH] = {};
-    size_t lcc_length = 0;
     uint64_t last_frame_us = 0;
     uint64_t powered_at_us = 0;
     uint64_t shot_started_us = 0;

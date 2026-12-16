@@ -17,8 +17,6 @@ void process_gicar_egress_record(TelemetryState *state,
         record.tx_fifo_enqueued_us : (record.rx_read_us != 0 ?
             record.rx_read_us : now_us());
     if (record.rx_read_us == 0 && begin_stale_gap(state, at)) {
-        state->gicar_length = 0;
-        state->lcc_length = 0;
         reset_machine_activity_after_gap(state);
     }
     if (bytes == nullptr || length == 0 ||

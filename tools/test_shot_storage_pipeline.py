@@ -301,8 +301,6 @@ static TemperatureDisplayProfile temperature_display_profile(
     const bool active = known && steam;
     return {active ? steam_target : target, active ? 0.0f : 10.0f, active};
 }
-static int adc_value(const uint8_t *) { return 100; }
-static float sensor_temperature(int) { return 101.0f; }
 static bool begin_stale_gap(struct TelemetryState *, uint64_t);
 static void reset_machine_activity_after_gap(struct TelemetryState *);
 static uint64_t now_us();
@@ -312,15 +310,12 @@ static inline void machine_event_push_frame(const uint8_t *, uint8_t, uint64_t,
 
 struct TelemetryState {
     CoffeeMeter meter;
+    CoffeeFrames frames;
     const coffee_capture_record_t *capture_record;
     CoffeeShotRecorder shot_recorder{};
     coffee_brew_input_t brew_input;
     coffee_cleaning_state_t cleaning;
-    uint8_t gicar_buffer[36];
-    uint64_t gicar_times[36];
-    size_t gicar_length;
     GicarEgressParser gicar_egress;
-    size_t lcc_length;
     uint64_t last_frame_us;
     uint64_t powered_at_us;
     uint64_t shot_started_us;
@@ -404,6 +399,9 @@ static void frame(uint8_t pressed, uint64_t at, uint8_t bytes[18],
                   bool hot_water = false, bool steam = false) {
     memset(bytes, 0, 18);
     bytes[0] = 0x81;
+    bytes[8] = 2;
+    bytes[9] = 64;
+    bytes[10] = 127;
     bytes[1] = (pressed ? 0x08 : 0) | (steam ? 0x10 : 0) |
         (hot_water ? 0x20 : 0);
     unsigned sum = 0;
@@ -522,7 +520,9 @@ int main() {
     state.shot_recorder.configure(emit, &events, make_start, &events);
     accept(&state, false, 1000000);
     publish_telemetry(&state, 1000100);
-    assert(s_snapshot.temperature_c == 91.0f && s_snapshot.timer_state == COFFEE_MACHINE_TIMER_WARMING);
+    // ADC 704 is 101.12194 C before the ten-degree offset.
+    assert(fabsf(s_snapshot.temperature_c - 91.12194f) < 0.0001f &&
+           s_snapshot.timer_state == COFFEE_MACHINE_TIMER_WARMING);
     s_target_c = 93.0f;
     publish_telemetry(&state, 1000200);
     assert(s_snapshot.timer_state == COFFEE_MACHINE_TIMER_READY);
@@ -1078,15 +1078,14 @@ static uint32_t uxQueueMessagesWaiting(QueueHandle_t queue) {
 }
 struct TelemetryState {
     CoffeeMeter meter;
+    CoffeeFrames frames;
     CoffeeShotRecorder shot_recorder{};
     coffee_brew_input_t brew_input;
     coffee_cleaning_state_t cleaning;
     char native_shot_id[COFFEE_SHOT_ID_BYTES];
     uint64_t last_frame_us;
     uint64_t shot_recorder_last_us;
-    size_t gicar_length;
     GicarEgressParser gicar_egress;
-    size_t lcc_length;
     float sensor_c;
     int brew_active;
     int brew_input_active;
@@ -2175,8 +2174,6 @@ static void flow_debug_capture_decision(int8_t,
 void telemetry_reset_cleaning_edges(TelemetryState *state);
 void telemetry_enter_cleaning(TelemetryState *state, uint64_t at);
 
-static int adc_value(const uint8_t *) { return 100; }
-static float sensor_temperature(int) { return 101.0f; }
 static bool begin_stale_gap(TelemetryState *, uint64_t);
 static bool observe_steam_button(TelemetryState *, bool, uint64_t) { return false; }
 static bool begin_stale_gap(TelemetryState *state, uint64_t at_us) {
@@ -3782,6 +3779,9 @@ static uint32_t g_capture_sequence;
 static bool parse_gicar_cycle(TelemetryState *state, bool pressed, uint64_t at_us) {
     uint8_t frame[18] = {};
     frame[0] = 0x81;
+    frame[8] = 2;
+    frame[9] = 63;
+    frame[10] = 127;
     frame[1] = pressed ? 0x08 : 0;
     unsigned sum = 0;
     for (size_t i = 0; i < 17; ++i) sum += frame[i];
@@ -4551,6 +4551,9 @@ static bool patch_gicar_cycle(TelemetryState *state, bool original_pressed,
     uint8_t original[18] = {};
     uint8_t output[18] = {};
     original[0] = output[0] = 0x81;
+    original[8] = output[8] = 2;
+    original[9] = output[9] = 63;
+    original[10] = output[10] = 127;
     original[1] = original_pressed ? 0x08 : 0;
     output[1] = output_pressed ? 0x08 : 0;
     unsigned original_sum = 0, output_sum = 0;

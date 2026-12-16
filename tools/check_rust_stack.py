@@ -52,7 +52,9 @@ ROM_LEAVES = {
     0x40002574: ("__umoddi3", 0x40056B6C, 32),
     0x4000258C: ("__unorddf2", 0x40033828, 16),
 }
-MATH_HELPERS = {"expf", "__ieee754_expf", "finitef", "__math_oflowf", "__math_uflowf",
+MATH_HELPERS = {"log", "__ieee754_log", "pow", "__ieee754_pow", "fabs", "finite",
+                "__math_oflow", "__math_uflow", "scalbn", "nan", "xflow", "with_errno",
+                "expf", "__ieee754_expf", "finitef", "__math_oflowf", "__math_uflowf",
                 "xflowf", "with_errnof", "__errno", "__getreent", "sqrt", "__ieee754_sqrt",
                 "llround", "lrint", "powf", "__ieee754_powf", "fabsf", "scalbnf",
                 "logf", "__ieee754_logf", "hypotf", "__ieee754_hypotf", "nanf"}
@@ -158,7 +160,8 @@ ROOTS = OTA_COMMON | {
     "coffee_usb_ota_poc_should_hold_candidate_boot", "coffee_usb_ota_poc_confirm_for_command",
     "coffee_ota_record_init", "coffee_ota_record_seal", "coffee_ota_prepare_backup",
     "coffee_ota_classify_state_lookup", "coffee_ota_untracked_boot_decision",
-    "coffee_telemetry_task", "coffee_telemetry_observe", "coffee_storage_task", "coffee_recorder_step",
+    "coffee_telemetry_task", "coffee_telemetry_observe", "coffee_telemetry_next",
+    "coffee_storage_task", "coffee_recorder_step",
     "coffee_admission_step", "coffee_shot_event_has_minimum_duration",
     "coffee_shot_start_utc_for_capture",
     "coffee_display_link", "coffee_display_validate", "coffee_display_next", "coffee_display_paint",

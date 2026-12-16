@@ -104,8 +104,6 @@ void publish_telemetry_snapshot(TelemetryState *state, uint64_t now) {
 __attribute__((noinline))
 void publish_telemetry(TelemetryState *state, uint64_t now) {
     if (begin_stale_gap(state, now)) {
-        state->gicar_length = 0;
-        state->lcc_length = 0;
         if (state->powered) reset_machine_activity_after_gap(state);
     }
     publish_telemetry_snapshot(state, now);

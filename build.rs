@@ -18,6 +18,8 @@ const HEADERS: &[&str] = &[
     "coffee_ble",
     "data_plane",
     "telemetry_meter",
+    "builtin_protocol",
+    "telemetry_frames",
     "shot_store",
     "temperature_learning",
     "recovery_commands",
@@ -32,6 +34,7 @@ const HEADERS: &[&str] = &[
 
 const RECORDS: &[(&str, &str)] = &[
     ("meter_view", "MeterView"),
+    ("rx_frame", "RxFrame"),
     ("meter_turn", "MeterTurn"),
     ("brew_command", "Command"),
     ("brew_pid_config", "Config"),
@@ -234,6 +237,7 @@ fn main() {
     for (prefix, filename) in [
         ("COFFEE_RECOVERY_", "recovery_commands.rs"),
         ("COFFEE_RECORD_", "recorder_commands.rs"),
+        ("COFFEE_RX_", "rx_commands.rs"),
         ("COFFEE_METER_", "meter_commands.rs"),
         ("COFFEE_STEAM_MODE_SOURCE_", "steam_sources.rs"),
         ("COFFEE_TOUCH_IO_", "touch_commands.rs"),
@@ -274,6 +278,14 @@ fn main() {
                 }
                 writeln!(commands, "{access}const {key}: {ty} = {value};").unwrap();
             }
+        }
+        if prefix == "COFFEE_RX_" {
+            writeln!(
+                commands,
+                "const MAX_CHUNK: usize = {};",
+                sizes["COFFEE_TRANSPORT_CHUNK_BYTES"]
+            )
+            .unwrap();
         }
         if prefix == "COFFEE_SQL_" {
             writeln!(

@@ -1,29 +1,13 @@
 
-
-bool parse_gicar(TelemetryState *state, const uint8_t *frame, uint64_t at) {
-    if (!coffee_builtin_frame_validate(
-            COFFEE_BUILTIN_FRAME_GICAR_REPLY, frame,
-            COFFEE_BUILTIN_FRAME_GICAR_REPLY_LENGTH)) {
-        return false;
-    }
+bool parse_gicar(TelemetryState *state, const coffee_rx_frame_t &frame, uint64_t at) {
     if (state->capture_record != nullptr) {
-        machine_event_push_frame(
-            frame, COFFEE_BUILTIN_FRAME_GICAR_REPLY_LENGTH,
-            state->gicar_times[0], state->capture_record);
+        machine_event_push_frame(frame.bytes, COFFEE_BUILTIN_FRAME_GICAR_REPLY_LENGTH,
+                                 frame.first_us, state->capture_record);
     }
-    int adc = adc_value(frame + 8);
-    float sensor = sensor_temperature(adc);
-    if (!isfinite(sensor)) {
-        return false;
-    }
-    if (begin_stale_gap(state, at)) {
-        state->lcc_length = 0;
-        reset_machine_activity_after_gap(state);
-    }
-    // Only checksum-, header-, and ADC-qualified frames reach the toggle edge.
-    observe_steam_button(state,
-        coffee_builtin_signal_extract(COFFEE_BUILTIN_SIGNAL_STEAM_BUTTON,
-                                      frame) != 0, at);
+    const float sensor = frame.sensor;
+    if (!isfinite(sensor)) return false;
+    if (begin_stale_gap(state, at)) reset_machine_activity_after_gap(state);
+    observe_steam_button(state, frame.steam, at);
     state->sensor_c = sensor;
     state->brew_input.last_gicar_rx_us = at;
     state->brew_input.sensor_rx_us = at;
@@ -31,10 +15,8 @@ bool parse_gicar(TelemetryState *state, const uint8_t *frame, uint64_t at) {
     state->brew_input.brew_button_rx_us = at;
     state->brew_input.steam_button_rx_us = at;
     state->brew_input.hot_water_button_rx_us = at;
-    state->brew_input.steam_button = coffee_builtin_signal_extract(
-        COFFEE_BUILTIN_SIGNAL_STEAM_BUTTON, frame) != 0;
-    state->brew_input.hot_water_button = coffee_builtin_signal_extract(
-        COFFEE_BUILTIN_SIGNAL_HOT_WATER_BUTTON, frame) != 0;
+    state->brew_input.steam_button = frame.steam;
+    state->brew_input.hot_water_button = frame.water;
     if (at > state->last_frame_us) state->last_frame_us = at;
     state->stale_gap_active = false;
     if (!state->powered) {
@@ -42,10 +24,8 @@ bool parse_gicar(TelemetryState *state, const uint8_t *frame, uint64_t at) {
         state->powered_at_us = at;
         state->brew_input_active = -1;
     }
-    const bool pressed = coffee_builtin_signal_extract(
-        COFFEE_BUILTIN_SIGNAL_BREW_BUTTON, frame) != 0;
-    const bool hot_water_pressed = coffee_builtin_signal_extract(
-        COFFEE_BUILTIN_SIGNAL_HOT_WATER_BUTTON, frame) != 0;
+    const bool pressed = frame.brew;
+    const bool hot_water_pressed = frame.water;
     const bool brew_rise = state->brew_input_active == 0 && pressed;
     bool hot_water_rise = false;
     if (!state->cleaning.hot_water_level_known) {
@@ -106,64 +86,16 @@ bool parse_gicar(TelemetryState *state, const uint8_t *frame, uint64_t at) {
 
 void feed_gicar(TelemetryState *state, const uint8_t *bytes, size_t length,
                 uint64_t at) {
-    const coffee_builtin_frame_descriptor_t *frame_descriptor =
-        coffee_builtin_frame_descriptor(COFFEE_BUILTIN_FRAME_GICAR_REPLY);
-    const size_t frame_length = frame_descriptor->length;
     if (at < state->meter.view().steam_rearm_after_us) {
-        state->gicar_length = 0;
-        state->lcc_length = 0;
+        state->frames.discard();
         return;
     }
-    if (begin_stale_gap(state, at)) {
-        state->gicar_length = 0;
-        state->lcc_length = 0;
-        reset_machine_activity_after_gap(state);
-    }
-    for (size_t i = 0; i < length; ++i) {
-        if (state->gicar_length == sizeof(state->gicar_buffer)) {
-            memmove(state->gicar_buffer, state->gicar_buffer + 1,
-                    --state->gicar_length);
-            memmove(state->gicar_times, state->gicar_times + 1,
-                    state->gicar_length * sizeof(state->gicar_times[0]));
-        }
-        state->gicar_buffer[state->gicar_length] = bytes[i];
-        state->gicar_times[state->gicar_length++] = at;
-        for (;;) {
-            while (state->gicar_length != 0 &&
-                   state->gicar_buffer[0] != frame_descriptor->header) {
-                memmove(state->gicar_buffer, state->gicar_buffer + 1,
-                        --state->gicar_length);
-                memmove(state->gicar_times, state->gicar_times + 1,
-                        state->gicar_length * sizeof(state->gicar_times[0]));
-            }
-            if (state->gicar_length < frame_length) {
-                break;
-            }
-            bool parsed = parse_gicar(state, state->gicar_buffer,
-                                      state->gicar_times[frame_length - 1]);
-            if (!parsed) {
-                bool protocol_valid = coffee_builtin_frame_validate(
-                    COFFEE_BUILTIN_FRAME_GICAR_REPLY,
-                    state->gicar_buffer, frame_length);
-                bool telemetry_invalid = protocol_valid &&
-                    !isfinite(sensor_temperature(
-                        adc_value(state->gicar_buffer + 8)));
-                parsed = telemetry_invalid;
-            }
-            if (parsed) {
-                memmove(state->gicar_buffer,
-                        state->gicar_buffer + frame_length,
-                        state->gicar_length - frame_length);
-                state->gicar_length -= frame_length;
-                memmove(state->gicar_times,
-                        state->gicar_times + frame_length,
-                        state->gicar_length * sizeof(state->gicar_times[0]));
-            } else {
-                memmove(state->gicar_buffer, state->gicar_buffer + 1,
-                        --state->gicar_length);
-                memmove(state->gicar_times, state->gicar_times + 1,
-                        state->gicar_length * sizeof(state->gicar_times[0]));
-            }
-        }
+    if (begin_stale_gap(state, at)) reset_machine_activity_after_gap(state);
+    while (length != 0) {
+        const auto &frame = state->frames.next(COFFEE_RX_GICAR, bytes, length, at);
+        if (!frame.ready) break;
+        bytes += frame.used;
+        length -= frame.used;
+        parse_gicar(state, frame, at);
     }
 }

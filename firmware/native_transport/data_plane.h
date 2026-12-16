@@ -96,6 +96,7 @@ typedef struct {
 
 #if defined(__cplusplus) && !defined(NO_QSTR)
 #include "telemetry_meter.h"
+#include "telemetry_frames.h"
 #endif
 
 typedef enum {
