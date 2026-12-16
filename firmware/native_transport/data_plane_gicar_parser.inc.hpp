@@ -82,7 +82,7 @@ bool parse_gicar(TelemetryState *state, const uint8_t *frame, uint64_t at) {
             brew_starts_machine_cycle, at))
         return true;
     coffee_brew_gesture_observe(&state->brew_input, pressed, brew_rise,
-        state->shot_started_us == 0 && !state->steam_mode &&
+        state->shot_started_us == 0 && !state->meter.view().steam_mode &&
             !state->brew_input.steam_button && !hot_water_pressed, at);
     if (hot_water_rise)
         state->shot_recorder.native_close_thermal_recovery(at,
@@ -96,7 +96,7 @@ bool parse_gicar(TelemetryState *state, const uint8_t *frame, uint64_t at) {
     portEXIT_CRITICAL(&s_lock);
     const TemperatureDisplayProfile sample_profile = temperature_display_profile(
         configured_target_c, steam_target_c,
-        state->steam_mode_known, state->steam_mode);
+        state->meter.view().steam_mode_known, state->meter.view().steam_mode);
     const float display_temperature = sensor - sample_profile.display_offset_c;
     state->shot_display_temperature_c = display_temperature;
     state->shot_display_offset_c = sample_profile.display_offset_c;
@@ -109,7 +109,7 @@ void feed_gicar(TelemetryState *state, const uint8_t *bytes, size_t length,
     const coffee_builtin_frame_descriptor_t *frame_descriptor =
         coffee_builtin_frame_descriptor(COFFEE_BUILTIN_FRAME_GICAR_REPLY);
     const size_t frame_length = frame_descriptor->length;
-    if (at < state->steam_rearm_after_us) {
+    if (at < state->meter.view().steam_rearm_after_us) {
         state->gicar_length = 0;
         state->lcc_length = 0;
         return;

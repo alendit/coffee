@@ -4,7 +4,7 @@ static void observe_stock_idle(TelemetryState *state, const uint8_t *frame,
                                uint64_t at) {
     auto &since = state->stock_idle_since_us;
     if (state->native_shot_id[0] || state->shot_recorder.active() ||
-        state->shot_recorder.tail_active() || state->cleaning.active || state->steam_mode) {
+        state->shot_recorder.tail_active() || state->cleaning.active || state->meter.view().steam_mode) {
         since = 0;
         return;
     }
@@ -74,7 +74,7 @@ void feed_lcc(TelemetryState *state, const uint8_t *bytes, size_t length,
     const coffee_builtin_frame_descriptor_t *frame_descriptor =
         coffee_builtin_frame_descriptor(COFFEE_BUILTIN_FRAME_LCC_COMMAND);
     const size_t frame_length = frame_descriptor->length;
-    if (at < state->steam_rearm_after_us) {
+    if (at < state->meter.view().steam_rearm_after_us) {
         state->gicar_length = 0;
         state->lcc_length = 0;
         return;

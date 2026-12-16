@@ -94,6 +94,10 @@ typedef struct {
 #define COFFEE_STEAM_MODE_SOURCE_GICAR_0X10_TOGGLE 2
 #define COFFEE_STEAM_MODE_SOURCE_LCC_CONTROL_B_0X10_PUMP_EXIT 3
 
+#if defined(__cplusplus) && !defined(NO_QSTR)
+#include "telemetry_meter.h"
+#endif
+
 typedef enum {
     COFFEE_MACHINE_TIMER_OFF = 0,
     COFFEE_MACHINE_TIMER_WARMING = 1,

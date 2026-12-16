@@ -8,9 +8,6 @@ extern "C" void telemetry_service(TelemetryTurn &turn) {
         telemetry.temperature_c = NAN;
         telemetry.sensor_c = NAN;
         telemetry_sync_scale_readiness(&telemetry, now_us());
-        for (size_t i = 0; i < COFFEE_GRAPH_POINTS; ++i) {
-            telemetry.graph[i] = kNoGraphPoint;
-        }
         coffee_startup_diagnostics_worker(
             "telemetry_worker_ready", "telemetry", "ok", nullptr);
         xSemaphoreGive(s_telemetry_startup);

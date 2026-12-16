@@ -2,8 +2,6 @@
 
 void pump_strength_startup_gate_notify(TelemetryState *state);
 
-void graph_reset(TelemetryState *state);
-
 void telemetry_reset_cleaning_edges(TelemetryState *state) {
     if (state == nullptr) return;
     state->cleaning.brew_rise_us = 0;
@@ -193,84 +191,20 @@ void telemetry_enter_cleaning(TelemetryState *state, uint64_t at);
 bool telemetry_observe_cleaning_edges(TelemetryState *state, bool brew_rise,
     bool hot_water_rise, bool brew_starts_machine_cycle, uint64_t at);
 
-void set_steam_mode(TelemetryState *state, bool mode_known, bool steam_mode,
-                    uint8_t source, uint64_t at) {
-    const bool previous_active = state->steam_mode_known && state->steam_mode;
-    const bool next_active = mode_known && steam_mode;
-    const uint8_t next_source = mode_known ? source :
-        COFFEE_STEAM_MODE_SOURCE_UNKNOWN;
-    if (previous_active != next_active ||
-        state->steam_mode_known != mode_known ||
-        state->steam_mode_source != next_source) {
-        graph_reset(state);
-        state->steam_pump_pending = false;
-    }
-    if (!next_active) state->steam_mode_on_us = 0;
-    else if (!previous_active) state->steam_mode_on_us = at;
-    state->steam_mode_known = mode_known;
-    state->steam_mode = next_active;
-    state->steam_mode_source = next_source;
-}
-
 void reset_steam_mode_after_gap(TelemetryState *state, uint64_t rearm_after_us) {
-    // The button bit carries edges, not a level. Rebaseline and require a
-    // clean released frame before accepting another toggle.
     state->gicar_length = 0;
     state->lcc_length = 0;
-    set_steam_mode(state, true, false,
-                   COFFEE_STEAM_MODE_SOURCE_ASSUMED_BREW, rearm_after_us);
-    graph_reset(state);
-    state->steam_button_armed = false;
-    state->lcc_pump_edge_armed = false;
-    state->steam_pump_pending = false;
-    state->steam_rearm_after_us = rearm_after_us;
+    state->meter.step(COFFEE_METER_GAP, rearm_after_us);
 }
 
 bool observe_steam_button(TelemetryState *state, bool pressed, uint64_t at) {
-    if (at < state->steam_rearm_after_us) return false;
-    if (!pressed) {
-        state->steam_button_armed = true;
-        return false;
-    }
-    if (!state->steam_button_armed) return false;
-    state->steam_button_armed = false;
-    set_steam_mode(state, true, !state->steam_mode,
-                   COFFEE_STEAM_MODE_SOURCE_GICAR_0X10_TOGGLE, at);
-    state->shot_recorder.native_close_thermal_recovery(at,
-        COFFEE_SHOT_THERMAL_CLOSE_STEAM);
+    if (!state->meter.step(COFFEE_METER_BUTTON, at, pressed)) return false;
+    state->shot_recorder.native_close_thermal_recovery(
+        at, COFFEE_SHOT_THERMAL_CLOSE_STEAM);
     return true;
 }
 
 bool observe_lcc_pump_command(TelemetryState *state, bool active, uint64_t at) {
-    if (at < state->steam_rearm_after_us) return false;
-    if (coffee_brew_steam_pump_exit_suppressed(&state->brew_input, at)) {
-        /* The pump bit emitted for our held-water request is not the stock
-         * steam-exit action. Require a fresh pump-off edge after release. */
-        state->steam_pump_pending = false;
-        state->lcc_pump_edge_armed = false;
-        return false;
-    }
-    if (!active) {
-        state->lcc_pump_edge_armed = true;
-        state->steam_pump_pending = false;
-        return false;
-    }
-    if (!state->steam_mode_known || !state->steam_mode) {
-        state->lcc_pump_edge_armed = false;
-        state->steam_pump_pending = false;
-        return false;
-    }
-    if (!state->steam_pump_pending) {
-        if (!state->lcc_pump_edge_armed) return false;
-        state->lcc_pump_edge_armed = false;
-        state->steam_pump_since_us = at;
-        state->steam_pump_pending = true;
-        return false;
-    }
-    if (at < state->steam_pump_since_us ||
-        at - state->steam_pump_since_us <= 2000000ULL) return false;
-    set_steam_mode(state, true, false,
-        COFFEE_STEAM_MODE_SOURCE_LCC_CONTROL_B_0X10_PUMP_EXIT, at);
-    // Preserve a prior release; a still-held press is already disarmed.
-    return true;
+    return state->meter.step(COFFEE_METER_PUMP, at, active,
+        coffee_brew_steam_pump_exit_suppressed(&state->brew_input, at));
 }

@@ -6,6 +6,7 @@ __attribute__((noinline))
 void publish_machine_snapshot(TelemetryState *state, uint64_t now,
     float configured_target_c, float steam_target_c,
     const TemperatureDisplayProfile &profile) {
+    const auto &meter = state->meter.view();
     coffee_machine_snapshot_t snapshot = {};
     snapshot.temperature_c = state->temperature_c;
     snapshot.sensor_temperature_c = state->sensor_c;
@@ -14,9 +15,9 @@ void publish_machine_snapshot(TelemetryState *state, uint64_t now,
     snapshot.effective_target_temperature_c = profile.effective_target_c;
     snapshot.display_offset_c = profile.display_offset_c;
     snapshot.steam_mode = profile.steam_active;
-    snapshot.steam_mode_known = state->steam_mode_known;
-    snapshot.steam_mode_on_us = state->steam_mode_on_us;
-    snapshot.steam_mode_source = state->steam_mode_source;
+    snapshot.steam_mode_known = meter.steam_mode_known;
+    snapshot.steam_mode_on_us = meter.steam_mode_on_us;
+    snapshot.steam_mode_source = meter.steam_mode_source;
     snapshot.cleaning_flush_count = state->cleaning.flushes_completed;
     snapshot.cleaning_flush_count_uncertain =
         state->cleaning.flush_count_uncertain;
@@ -26,25 +27,24 @@ void publish_machine_snapshot(TelemetryState *state, uint64_t now,
     snapshot.lcc_bytes = state->lcc_bytes;
     snapshot.gicar_bytes = state->gicar_bytes;
     snapshot.sequence = state->sequence;
-    snapshot.heater_percent = state->heater_count == 0 ? -1 :
-        static_cast<int16_t>((state->heater_on * 100U) / state->heater_count);
-    snapshot.heater_samples = static_cast<uint16_t>(state->heater_count);
-    snapshot.graph_count = state->graph_count;
-    snapshot.graph_epoch = state->graph_epoch;
-    snapshot.graph_sequence = state->graph_sequence;
-    snapshot.graph_head_us = state->graph_at_us;
-    memcpy(snapshot.graph_tenths, state->graph,
-           state->graph_count * sizeof(state->graph[0]));
-    memcpy(snapshot.heater_graph_percent, state->heater_graph,
-           state->graph_count * sizeof(state->heater_graph[0]));
-    memcpy(snapshot.graph_timestamps_us, state->graph_timestamps_us,
-           state->graph_count * sizeof(state->graph_timestamps_us[0]));
+    snapshot.heater_percent = meter.heater_percent;
+    snapshot.heater_samples = meter.heater_count;
+    snapshot.graph_count = meter.graph_count;
+    snapshot.graph_epoch = meter.graph_epoch;
+    snapshot.graph_sequence = meter.graph_sequence;
+    snapshot.graph_head_us = meter.graph_at_us;
+    memcpy(snapshot.graph_tenths, meter.graph,
+           meter.graph_count * sizeof(meter.graph[0]));
+    memcpy(snapshot.heater_graph_percent, meter.heater_graph,
+           meter.graph_count * sizeof(meter.heater_graph[0]));
+    memcpy(snapshot.graph_timestamps_us, meter.graph_timestamps_us,
+           meter.graph_count * sizeof(meter.graph_timestamps_us[0]));
     telemetry_publish_shot_timer(state, &snapshot, now);
     coffee_brew_input_t brew_input = state->brew_input;
     brew_input.now_us = now;
     brew_input.sensor_temperature_c = state->sensor_c;
-    brew_input.steam_mode_known = state->steam_mode_known ? 1U : 0U;
-    brew_input.steam_mode = state->steam_mode ? 1U : 0U;
+    brew_input.steam_mode_known = meter.steam_mode_known ? 1U : 0U;
+    brew_input.steam_mode = meter.steam_mode ? 1U : 0U;
     brew_input.timer_state = snapshot.timer_state;
     brew_input.timer_known = snapshot.sample_age_ms <= kFreshMs &&
         (state->native_shot_timer_owned ||
@@ -89,25 +89,12 @@ void publish_telemetry_snapshot(TelemetryState *state, uint64_t now) {
     portEXIT_CRITICAL(&s_lock);
     const TemperatureDisplayProfile profile = temperature_display_profile(
         configured_target_c, steam_target_c,
-        state->steam_mode_known, state->steam_mode);
+        state->meter.view().steam_mode_known, state->meter.view().steam_mode);
     state->temperature_c = isfinite(state->sensor_c) ?
         state->sensor_c - profile.display_offset_c : NAN;
     heater_prune(state, now);
     sample_shot_thermal_context(state, now, profile.display_offset_c);
-    if (state->graph_at_us == 0 || now - state->graph_at_us >= 1000000ULL) {
-        bool fresh = state->last_frame_us != 0 &&
-                     now - state->last_frame_us <= static_cast<uint64_t>(kFreshMs) * 1000ULL;
-        int16_t value = fresh && isfinite(state->temperature_c) ?
-                        static_cast<int16_t>(lrintf(state->temperature_c * 10.0f)) :
-                        kNoGraphPoint;
-        bool heater_fresh = state->heater_count != 0 &&
-            now - state->heater_times[(state->heater_head + state->heater_count - 1U) % 1024U]
-                <= static_cast<uint64_t>(kFreshMs) * 1000ULL;
-        int16_t heater = heater_fresh ?
-            static_cast<int16_t>((state->heater_on * 100U) / state->heater_count) :
-            kNoGraphPoint;
-        graph_add(state, value, heater, now);
-    }
+    state->meter.sample(now, state->last_frame_us, state->temperature_c, kFreshMs);
     publish_machine_snapshot(state, now, configured_target_c, steam_target_c,
                              profile);
 }

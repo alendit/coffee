@@ -228,9 +228,7 @@ int main() {
         cleaning_window = extract(source,
             "constexpr uint64_t kCleaningChordWindowUs =", "\n")
         cleaning_reset = extract(source, "void telemetry_reset_cleaning_edges(",
-                                 "void set_steam_mode(")
-        steam_mode = extract(source, "void set_steam_mode(",
-                             "void reset_steam_mode_after_gap(")
+                                 "void reset_steam_mode_after_gap(")
         steam_button = extract(source, "bool observe_steam_button(",
                                "bool observe_lcc_pump_command(")
         publish = extract(source, "void heater_prune(", "int32_t thermal_milli(")
@@ -278,7 +276,6 @@ static int s_lock;
 static float s_target_c = 96.0f;
 static float s_steam_target_c = 140.0f;
 static constexpr uint32_t kFreshMs = 5000;
-static constexpr int16_t kNoGraphPoint = INT16_MIN;
 static coffee_machine_snapshot_t s_snapshot = {};
 static BrewObservationOwner s_brew_observations = {};
 static uint64_t s_machine_powered_at_us = 0;
@@ -314,6 +311,7 @@ static inline void machine_event_push_frame(const uint8_t *, uint8_t, uint64_t,
                                              const coffee_capture_record_t *) {}
 
 struct TelemetryState {
+    CoffeeMeter meter;
     const coffee_capture_record_t *capture_record;
     CoffeeShotRecorder shot_recorder{};
     coffee_brew_input_t brew_input;
@@ -337,20 +335,12 @@ struct TelemetryState {
     float shot_display_offset_c = NAN;
     float sensor_c;
     bool powered;
-    bool steam_mode;
-    bool steam_mode_known;
-    uint64_t steam_mode_on_us;
-    bool steam_button_armed;
     bool native_shot_timer_owned;
     bool suppress_egress_brew_edges;
-    bool lcc_pump_edge_armed;
-    bool steam_pump_pending;
-    uint8_t steam_mode_source;
     bool stale_gap_active;
     bool gicar_egress_gap_active;
     uint32_t gicar_bytes;
     uint32_t lcc_bytes;
-    uint64_t steam_rearm_after_us;
     bool stop_input_run_active;
     uint32_t stop_input_run_generation;
     uint32_t stop_input_lifecycle_epoch;
@@ -358,18 +348,6 @@ struct TelemetryState {
     uint64_t stop_input_admission_us;
     uint32_t sequence;
     float temperature_c;
-    uint64_t heater_times[1024];
-    bool heater_values[1024];
-    size_t heater_head;
-    size_t heater_count;
-    uint32_t heater_on;
-    int16_t graph[COFFEE_GRAPH_POINTS];
-    int16_t heater_graph[COFFEE_GRAPH_POINTS];
-    uint8_t graph_count;
-    uint64_t graph_at_us;
-    uint32_t graph_epoch = 1;
-    uint64_t graph_sequence;
-    uint64_t graph_timestamps_us[COFFEE_GRAPH_POINTS];
 };
 
 void telemetry_reset_cleaning_edges(TelemetryState *state);
@@ -388,7 +366,7 @@ static void coffee_uart_startup_prime_cancel() { ++prime_cancels; }
 
 ''' + (cleaning_window + "\n" + native_timer_helpers +
     publish_shot_timer + "\n" +
-    cleaning_reset + publish + steam_mode +
+    cleaning_reset + publish +
     steam_button) + r'''
 #include "data_plane_gicar_parser.inc.hpp"
 #include "data_plane_telemetry_cleaning_edges.inc.hpp"
@@ -540,7 +518,6 @@ static void accept_injected(TelemetryState *state, bool pressed, uint64_t at) {
 }
 int main() {
     TelemetryState state = {};
-    state.steam_mode_known = true;
     Events events = {};
     state.shot_recorder.configure(emit, &events, make_start, &events);
     accept(&state, false, 1000000);
@@ -608,7 +585,6 @@ int main() {
     assert(complete_terminals == 2);
 
     TelemetryState thermal_modes = {};
-    thermal_modes.steam_mode_known = true;
     Events thermal_mode_events = {};
     thermal_modes.shot_recorder.configure(emit, &thermal_mode_events,
         make_start, &thermal_mode_events);
@@ -707,7 +683,6 @@ int main() {
     assert(thermal_mode_events.count == after_cleaning_close);
 
     TelemetryState power_gap = {};
-    power_gap.steam_mode_known = true;
     Events power_gap_events = {};
     power_gap.shot_recorder.configure(emit, &power_gap_events, make_start,
                                       &power_gap_events);
@@ -730,7 +705,6 @@ int main() {
     assert(power_gap_events.count == after_power_close);
 
     TelemetryState cleaning = {};
-    cleaning.steam_mode_known = true;
     Events cleaning_events = {};
     cleaning.shot_recorder.configure(emit, &cleaning_events, make_start,
                                      &cleaning_events);
@@ -788,7 +762,6 @@ int main() {
            !cleaning.shot_recorder.active() && cleaning_events.count == 2);
 
     TelemetryState hot_water_first = {};
-    hot_water_first.steam_mode_known = true;
     Events hot_water_events = {};
     hot_water_first.shot_recorder.configure(emit, &hot_water_events,
         make_start, &hot_water_events);
@@ -800,7 +773,6 @@ int main() {
            hot_water_first.shot_started_us == 0 && hot_water_events.count == 0);
 
     TelemetryState simultaneous = {};
-    simultaneous.steam_mode_known = true;
     Events simultaneous_events = {};
     simultaneous.shot_recorder.configure(emit, &simultaneous_events,
         make_start, &simultaneous_events);
@@ -810,7 +782,6 @@ int main() {
            simultaneous.shot_started_us == 0 && simultaneous_events.count == 0);
 
     TelemetryState exact_window = {};
-    exact_window.steam_mode_known = true;
     Events exact_events = {};
     exact_window.shot_recorder.configure(emit, &exact_events, make_start,
                                           &exact_events);
@@ -822,7 +793,6 @@ int main() {
            exact_events.items[1].type == COFFEE_SHOT_EVENT_DISCARD);
 
     TelemetryState brew_released = {};
-    brew_released.steam_mode_known = true;
     Events brew_released_events = {};
     brew_released.shot_recorder.configure(emit, &brew_released_events,
         make_start, &brew_released_events);
@@ -836,7 +806,6 @@ int main() {
     // Original button levels drive gesture resolution even when the forwarded
     // Brew bit is suppressed by the native button owner.
     TelemetryState native_buttons = {};
-    native_buttons.steam_mode_known = true;
     accept_patched(&native_buttons, false, false, 1000000);
     accept_patched(&native_buttons, true, false, 1100000);
     assert(native_buttons.brew_input.brew_gesture == COFFEE_BREW_GESTURE_PENDING);
@@ -863,7 +832,6 @@ int main() {
            native_buttons.shot_started_us == 0);
 
     TelemetryState stop_then_water = {};
-    stop_then_water.steam_mode_known = true;
     Events stop_then_water_events = {};
     stop_then_water.shot_recorder.configure(emit, &stop_then_water_events,
         make_start, &stop_then_water_events);
@@ -880,7 +848,6 @@ int main() {
                COFFEE_SHOT_EVENT_DISCARD);
 
     TelemetryState released_hot_water_first = {};
-    released_hot_water_first.steam_mode_known = true;
     Events released_hot_water_events = {};
     released_hot_water_first.shot_recorder.configure(emit,
         &released_hot_water_events, make_start, &released_hot_water_events);
@@ -901,7 +868,6 @@ int main() {
     };
     for (size_t failure = 0; failure < sizeof(failed_flags); ++failure) {
         TelemetryState uncertain = {};
-        uncertain.steam_mode_known = true;
         Events uncertain_events = {};
         uncertain.shot_recorder.configure(emit, &uncertain_events,
                                           make_start, &uncertain_events);
@@ -946,7 +912,6 @@ int main() {
     }
 
     TelemetryState malformed = {};
-    malformed.steam_mode_known = true;
     Events malformed_events = {};
     malformed.shot_recorder.configure(emit, &malformed_events,
                                       make_start, &malformed_events);
@@ -972,7 +937,6 @@ int main() {
            COFFEE_SHOT_INTERRUPTED);
 
     TelemetryState generated = {};
-    generated.steam_mode_known = true;
     Events generated_events = {};
     generated.shot_recorder.configure(emit, &generated_events,
                                       make_start, &generated_events);
@@ -1113,29 +1077,20 @@ static uint32_t uxQueueMessagesWaiting(QueueHandle_t queue) {
     return queue == nullptr ? 0 : queue->count;
 }
 struct TelemetryState {
+    CoffeeMeter meter;
     CoffeeShotRecorder shot_recorder{};
     coffee_brew_input_t brew_input;
     coffee_cleaning_state_t cleaning;
     char native_shot_id[COFFEE_SHOT_ID_BYTES];
     uint64_t last_frame_us;
     uint64_t shot_recorder_last_us;
-    uint64_t steam_mode_on_us;
-    uint64_t steam_rearm_after_us;
     size_t gicar_length;
     GicarEgressParser gicar_egress;
     size_t lcc_length;
     float sensor_c;
-    uint32_t heater_head;
-    uint32_t heater_count;
-    uint32_t heater_on;
-    uint8_t steam_mode_source;
     int brew_active;
     int brew_input_active;
     bool gicar_egress_gap_active;
-    bool steam_mode;
-    bool steam_mode_known;
-    bool steam_button_armed;
-    bool lcc_pump_edge_armed;
     bool stale_gap_active;
     bool stop_input_run_active;
     uint32_t stop_input_run_generation;
@@ -1854,7 +1809,7 @@ int main() {
             extract(source, "static void telemetry_sync_scale_readiness(",
                     "\nvoid telemetry_stop_input_boundary("),
             extract(source, "void telemetry_reset_cleaning_edges(",
-                    "void set_steam_mode("),
+                    "void reset_steam_mode_after_gap("),
             extract(source, "void reset_machine_activity_after_gap(",
                     "bool telemetry_apply_drop_count("),
             extract(source, "void publish_shot_live_status(",
@@ -4466,7 +4421,6 @@ static bool idle_manual_handoff_case() {
             s_pump_strength.idle_generation)) return false;
 
     TelemetryState telemetry = {};
-    telemetry.steam_mode_known = true;
     telemetry.shot_recorder.configure(recorder_emit_event, nullptr,
                                       recorder_make_start, nullptr);
     if (!parse_gicar_cycle_at(&telemetry, false, 1000000) ||
@@ -4662,7 +4616,6 @@ static bool native_gicar_reading_loss_case() {
     s_shot_event_queue = &queue;
     TelemetryState telemetry = {};
     telemetry.brew_active = -1;
-    telemetry.steam_mode_known = true;
     telemetry.shot_recorder.configure(recorder_emit_event, nullptr,
                                       make_start, &start);
     if (!parse_gicar_cycle(&telemetry, false, 1000000) ||

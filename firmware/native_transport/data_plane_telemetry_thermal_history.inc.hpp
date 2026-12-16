@@ -1,67 +1,11 @@
 
 
 void heater_prune(TelemetryState *state, uint64_t now) {
-    while (state->heater_count != 0 &&
-           now - state->heater_times[state->heater_head] > 5000000ULL) {
-        if (state->heater_values[state->heater_head] && state->heater_on != 0) {
-            --state->heater_on;
-        }
-        state->heater_head = (state->heater_head + 1U) % 1024U;
-        --state->heater_count;
-    }
+    state->meter.step(COFFEE_METER_SETTLE, now);
 }
 
 void heater_add(TelemetryState *state, uint64_t at, bool active) {
-    if (state->heater_count == 1024) {
-        if (state->heater_values[state->heater_head] && state->heater_on != 0) {
-            --state->heater_on;
-        }
-        state->heater_head = (state->heater_head + 1U) % 1024U;
-        --state->heater_count;
-    }
-    size_t index = (state->heater_head + state->heater_count) % 1024U;
-    state->heater_times[index] = at;
-    state->heater_values[index] = active;
-    ++state->heater_count;
-    if (active) {
-        ++state->heater_on;
-    }
-}
-
-void graph_reset(TelemetryState *state) {
-    for (uint8_t i = 0; i < COFFEE_GRAPH_POINTS; ++i) {
-        state->graph[i] = kNoGraphPoint;
-        state->heater_graph[i] = kNoGraphPoint;
-        state->graph_timestamps_us[i] = 0;
-    }
-    state->graph_count = 0;
-    state->graph_at_us = 0;
-    if (++state->graph_epoch == 0) state->graph_epoch = 1;
-}
-
-void graph_add(TelemetryState *state, int16_t value, int16_t heater,
-               uint64_t at_us) {
-    if (state->graph_count < COFFEE_GRAPH_POINTS) {
-        const uint8_t index = state->graph_count++;
-        state->graph[index] = value;
-        state->heater_graph[index] = heater;
-        state->graph_timestamps_us[index] = at_us;
-    } else {
-        memmove(state->graph, state->graph + 1,
-                (COFFEE_GRAPH_POINTS - 1) * sizeof(state->graph[0]));
-        state->graph[COFFEE_GRAPH_POINTS - 1] = value;
-        memmove(state->heater_graph, state->heater_graph + 1,
-                (COFFEE_GRAPH_POINTS - 1) * sizeof(state->heater_graph[0]));
-        state->heater_graph[COFFEE_GRAPH_POINTS - 1] = heater;
-        memmove(state->graph_timestamps_us, state->graph_timestamps_us + 1,
-                (COFFEE_GRAPH_POINTS - 1) * sizeof(state->graph_timestamps_us[0]));
-        state->graph_timestamps_us[COFFEE_GRAPH_POINTS - 1] = at_us;
-    }
-    if (++state->graph_sequence == 0) {
-        if (++state->graph_epoch == 0) state->graph_epoch = 1;
-        state->graph_sequence = 1;
-    }
-    state->graph_at_us = at_us;
+    state->meter.step(COFFEE_METER_HEATER, at, active);
 }
 
 int32_t thermal_milli(float value, bool *valid) {
@@ -103,32 +47,11 @@ void sample_shot_thermal_context(TelemetryState *state, uint64_t now,
         sample.heater_request_valid = 1;
         sample.heater_owner_id = COFFEE_BREW_OWNER_ID;
     }
-    const uint64_t heater_window_start_us = now > 1000000ULL ?
-        now - 1000000ULL : 0;
-    uint32_t heater_window_count = 0;
-    uint32_t heater_window_on = 0;
-    uint64_t heater_window_last_us = 0;
-    for (size_t i = 0; i < state->heater_count; ++i) {
-        const size_t slot = (state->heater_head + i) % 1024U;
-        const uint64_t sample_us = state->heater_times[slot];
-        if (sample_us < heater_window_start_us || sample_us > now) continue;
-        ++heater_window_count;
-        if (state->heater_values[slot]) ++heater_window_on;
-        if (sample_us > heater_window_last_us)
-            heater_window_last_us = sample_us;
-    }
-    if (heater_window_count != 0 && heater_window_last_us != 0 &&
-        now - heater_window_last_us <= 1000000ULL) {
-        sample.heater_actual_permille = static_cast<int32_t>(
-            (heater_window_on * 1000U) / heater_window_count);
-        sample.heater_actual_valid = 1;
-    }
-
-    state->brew_input.heater_actual_rx_us =
-        sample.heater_actual_valid ? heater_window_last_us : 0;
-    state->brew_input.heater_actual_permille =
-        sample.heater_actual_valid ?
-            static_cast<uint16_t>(sample.heater_actual_permille) : 0U;
+    const auto &meter = state->meter.view();
+    sample.heater_actual_permille = meter.heater_actual_permille;
+    sample.heater_actual_valid = meter.heater_actual_rx_us != 0;
+    state->brew_input.heater_actual_rx_us = meter.heater_actual_rx_us;
+    state->brew_input.heater_actual_permille = meter.heater_actual_permille;
     state->brew_input.heater_actual_valid = sample.heater_actual_valid;
 
     if (brew.brew_path_owner_active)

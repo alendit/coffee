@@ -3245,15 +3245,12 @@ int main() {
         source = read_native_source("data_plane.cpp")
         state_start = source.index("struct TelemetryState {")
         state_end = source.index("\n};", state_start) + len("\n};")
-        graph_start = source.index("\nvoid graph_reset(TelemetryState *state) {")
-        graph_end = source.index("\n__attribute__((noinline))", graph_start)
         stop_helper_start = source.index(
             "static bool telemetry_machine_stop_observed(")
         stop_helper_end = source.index(
             "\nstatic void __attribute__((unused)) flow_debug_snapshot_fill(",
             stop_helper_start)
         history_code = (source[state_start:state_end] +
-            source[graph_start:graph_end] +
             "\n" + source[stop_helper_start:stop_helper_end])
         witness = telemetry_test_prelude(
             source, cleaning=False, observation_owner=True) + history_code + '''
@@ -3265,25 +3262,37 @@ int main() {
     timer_probe.native_shot_stop_us = 6000000;
     assert(telemetry_machine_stop_observed(&timer_probe, &timer_live));
     TelemetryState state;
+    // The last 1,024 requests are all OFF. A dropped ON sample must
+    // leave neither a stale numerator nor a stale heater point.
+    CoffeeMeter full;
+    full.step(COFFEE_METER_HEATER, 1, true);
+    for (int i = 0; i < 1024; ++i)
+        full.step(COFFEE_METER_HEATER, 2 + i, false);
+    full.step(COFFEE_METER_SETTLE, 1026);
+    full.sample(1026, 0, NAN, kFreshMs);
+    assert(full.view().heater_count == 1024 && full.view().heater_percent == 0);
+    assert(full.view().heater_graph[0] == 0 && full.view().graph[0] == kNoGraphPoint);
+    assert(full.view().heater_actual_rx_us == 1025 && full.view().heater_actual_permille == 0);
+
     for (int i = 0; i < 65; ++i)
-        graph_add(&state, 900 + i, i, (i + 1) * 1000000ULL);
-    assert(state.graph_count == 60);
-    assert(state.graph[0] == 905 && state.heater_graph[0] == 5);
-    assert(state.graph[59] == 964 && state.heater_graph[59] == 64);
-    assert(state.graph_epoch == 1 && state.graph_sequence == 65);
-    assert(state.graph_timestamps_us[0] == 6000000 &&
-           state.graph_timestamps_us[59] == 65000000 &&
-           state.graph_at_us == 65000000);
-    graph_add(&state, INT16_MIN, INT16_MIN, 66000000);
-    assert(state.graph[59] == INT16_MIN && state.heater_graph[59] == INT16_MIN);
-    assert(state.graph[58] == 964 && state.heater_graph[58] == 64);
-    assert(state.graph_sequence == 66 && state.graph_at_us == 66000000);
-    graph_reset(&state);
-    assert(state.graph_epoch == 2 && state.graph_count == 0 &&
-           state.graph_sequence == 66 && state.graph_at_us == 0);
-    graph_add(&state, 920, 50, 67000000);
-    assert(state.graph_epoch == 2 && state.graph_sequence == 67 &&
-           state.graph_timestamps_us[0] == 67000000);
+        state.meter.point(900 + i, i, (i + 1) * 1000000ULL);
+    assert(state.meter.view().graph_count == 60);
+    assert(state.meter.view().graph[0] == 905 && state.meter.view().heater_graph[0] == 5);
+    assert(state.meter.view().graph[59] == 964 && state.meter.view().heater_graph[59] == 64);
+    assert(state.meter.view().graph_epoch == 1 && state.meter.view().graph_sequence == 65);
+    assert(state.meter.view().graph_timestamps_us[0] == 6000000 &&
+           state.meter.view().graph_timestamps_us[59] == 65000000 &&
+           state.meter.view().graph_at_us == 65000000);
+    state.meter.point(INT16_MIN, INT16_MIN, 66000000);
+    assert(state.meter.view().graph[59] == INT16_MIN && state.meter.view().heater_graph[59] == INT16_MIN);
+    assert(state.meter.view().graph[58] == 964 && state.meter.view().heater_graph[58] == 64);
+    assert(state.meter.view().graph_sequence == 66 && state.meter.view().graph_at_us == 66000000);
+    state.meter.step(COFFEE_METER_GRAPH_RESET);
+    assert(state.meter.view().graph_epoch == 2 && state.meter.view().graph_count == 0 &&
+           state.meter.view().graph_sequence == 66 && state.meter.view().graph_at_us == 0);
+    state.meter.point(920, 50, 67000000);
+    assert(state.meter.view().graph_epoch == 2 && state.meter.view().graph_sequence == 67 &&
+           state.meter.view().graph_timestamps_us[0] == 67000000);
     return 0;
 }
 '''
@@ -6142,7 +6151,7 @@ int main() {
         state_code = source[state_start:state_struct_end] + \
             source[timer_start:state_end]
         heater_start = source.index("\nvoid heater_add", state_end)
-        heater_end = source.index("\nvoid graph_add", heater_start)
+        heater_end = source.index("\nint32_t thermal_milli", heater_start)
         heater_code = source[heater_start:heater_end]
         adc_start = source.index("int adc_value(")
         adc_end = source.index("\nstruct TemperatureDisplayProfile", adc_start)
@@ -6378,10 +6387,10 @@ static void check_stock_timer_after_steam() {
     buttons(1000000, 0x20);
     process_control_lcc(&after_steam, lcc_frame(4), lcc_frame(0x14), 1010000);
     buttons(1100000, 0);
-    assert(after_steam.steam_mode && !after_steam.shot_started_us);
+    assert(after_steam.meter.view().steam_mode && !after_steam.shot_started_us);
     buttons(1200000, 0x10);
     buttons(1300000, 0);
-    assert(!after_steam.steam_mode && !after_steam.shot_started_us);
+    assert(!after_steam.meter.view().steam_mode && !after_steam.shot_started_us);
     buttons(2400000, 8);  // Outside the Water + Brew cleaning chord.
     buttons(2500000, 0);
     assert(after_steam.shot_started_us == 2400000 &&
@@ -6431,10 +6440,10 @@ int main() {
     assert(telemetry_machine_stop_observed(&state, &timer_live));
     state.native_shot_start_us = 0;
     state.native_shot_stop_us = 0;
-    assert(state.steam_mode_known && !state.steam_mode);
-    assert(state.steam_mode_source == COFFEE_STEAM_MODE_SOURCE_ASSUMED_BREW);
-    assert(state.steam_mode_on_us == 0);
-    const uint32_t initial_graph_epoch = state.graph_epoch;
+    assert(state.meter.view().steam_mode_known && !state.meter.view().steam_mode);
+    assert(state.meter.view().steam_mode_source == COFFEE_STEAM_MODE_SOURCE_ASSUMED_BREW);
+    assert(state.meter.view().steam_mode_on_us == 0);
+    const uint32_t initial_graph_epoch = state.meter.view().graph_epoch;
 
     // Fragmented raw frames retain the first and final chunk timestamps.
     TelemetryState fragmented = {};
@@ -6464,13 +6473,12 @@ int main() {
     assert(observed_frame_start_us == 300);
     assert(observed_final_chunk_us == 450);
 
-    state.graph_count = 2;
-    state.graph[0] = 900;
-    state.heater_graph[0] = 50;
+    state.meter.point(900, 50);
+    state.meter.point(INT16_MIN, INT16_MIN);
     reset_steam_mode_after_gap(&state, 0);
-    assert(state.graph_count == 0 && state.graph[0] == kNoGraphPoint &&
-           state.heater_graph[0] == kNoGraphPoint);
-    assert(state.graph_epoch == initial_graph_epoch + 1);
+    assert(state.meter.view().graph_count == 0 && state.meter.view().graph[0] == kNoGraphPoint &&
+           state.meter.view().heater_graph[0] == kNoGraphPoint);
+    assert(state.meter.view().graph_epoch == initial_graph_epoch + 1);
 
     // Invalid frames cannot toggle or arm the mode detector.
     auto bad_checksum = gicar_frame(0x10);
@@ -6482,114 +6490,109 @@ int main() {
     for (size_t i = 0; i < 17; ++i) bad_sum += bad_adc[i];
     bad_adc[17] = static_cast<uint8_t>(bad_sum & 0x7f);
     assert(!parse_gicar(&state, bad_adc.data(), 750000));
-    assert(!state.steam_mode && !state.steam_button_armed);
+    assert(!state.meter.view().steam_mode && !state.meter.view().steam_button_armed);
 
     // A press already held at startup is ignored until a valid release.
     auto frame = gicar_frame(0x10);
     assert(parse_gicar(&state, frame.data(), 1000000));
     assert(parse_gicar(&state, frame.data(), 1100000));
-    assert(!state.steam_mode);
+    assert(!state.meter.view().steam_mode);
     frame = gicar_frame(0);
     assert(parse_gicar(&state, frame.data(), 1200000));
-    assert(state.steam_button_armed);
+    assert(state.meter.view().steam_button_armed);
 
-    state.graph_count = 3;
-    state.graph[0] = 900;
-    state.graph[1] = 910;
-    state.graph[2] = 920;
-    state.heater_graph[0] = 0;
-    state.heater_graph[1] = 50;
-    state.heater_graph[2] = 100;
-    const uint32_t brew_graph_epoch = state.graph_epoch;
+    state.meter.point(900, 0);
+    state.meter.point(910, 50);
+    state.meter.point(920, 100);
+    const uint32_t brew_graph_epoch = state.meter.view().graph_epoch;
 
     frame = gicar_frame(0x10);
     assert(parse_gicar(&state, frame.data(), 2000000));
-    assert(state.steam_mode_known && state.steam_mode);
-    assert(state.steam_mode_on_us == 2000000);
-    assert(state.graph_epoch == brew_graph_epoch + 1);
-    assert(state.steam_mode_source == COFFEE_STEAM_MODE_SOURCE_GICAR_0X10_TOGGLE);
-    assert(state.graph_count == 0);
-    assert(state.graph[0] == kNoGraphPoint && state.heater_graph[0] == kNoGraphPoint);
+    assert(state.meter.view().steam_mode_known && state.meter.view().steam_mode);
+    assert(state.meter.view().steam_mode_on_us == 2000000);
+    assert(state.meter.view().graph_epoch == brew_graph_epoch + 1);
+    assert(state.meter.view().steam_mode_source == COFFEE_STEAM_MODE_SOURCE_GICAR_0X10_TOGGLE);
+    assert(state.meter.view().graph_count == 0);
+    assert(state.meter.view().graph[0] == kNoGraphPoint && state.meter.view().heater_graph[0] == kNoGraphPoint);
     assert(parse_gicar(&state, frame.data(), 2100000));
-    assert(state.steam_mode);
-    assert(state.steam_mode_on_us == 2000000);
+    assert(state.meter.view().steam_mode);
+    assert(state.meter.view().steam_mode_on_us == 2000000);
 
     // A release followed by another press exits steam and restores brew mode.
     frame = gicar_frame(0);
     assert(parse_gicar(&state, frame.data(), 2200000));
     frame = gicar_frame(0x10);
     assert(parse_gicar(&state, frame.data(), 3000000));
-    assert(!state.steam_mode && state.steam_mode_known);
-    assert(state.steam_mode_on_us == 0);
-    assert(state.steam_mode_source == COFFEE_STEAM_MODE_SOURCE_GICAR_0X10_TOGGLE);
-    assert(state.graph_count == 0);
+    assert(!state.meter.view().steam_mode && state.meter.view().steam_mode_known);
+    assert(state.meter.view().steam_mode_on_us == 0);
+    assert(state.meter.view().steam_mode_source == COFFEE_STEAM_MODE_SOURCE_GICAR_0X10_TOGGLE);
+    assert(state.meter.view().graph_count == 0);
 
     // A stale gap resets the baseline to brew and disarms until release.
     frame = gicar_frame(0);
     assert(parse_gicar(&state, frame.data(), 3100000));
     frame = gicar_frame(0x10);
     assert(parse_gicar(&state, frame.data(), 4000000));
-    assert(state.steam_mode);
-    assert(state.steam_mode_on_us == 4000000);
-    state.graph_count = 3;
-    state.graph[0] = 1260;
-    state.heater_graph[0] = 25;
+    assert(state.meter.view().steam_mode);
+    assert(state.meter.view().steam_mode_on_us == 4000000);
+    state.meter.point(1260, 25);
+    state.meter.point(INT16_MIN, INT16_MIN);
+    state.meter.point(INT16_MIN, INT16_MIN);
     assert(parse_gicar(&state, frame.data(), 10000000));
-    assert(state.steam_mode_known && !state.steam_mode);
-    assert(state.steam_mode_on_us == 0);
-    assert(state.steam_mode_source == COFFEE_STEAM_MODE_SOURCE_ASSUMED_BREW);
-    assert(state.graph_count == 0 && state.graph[0] == kNoGraphPoint &&
-           state.heater_graph[0] == kNoGraphPoint);
+    assert(state.meter.view().steam_mode_known && !state.meter.view().steam_mode);
+    assert(state.meter.view().steam_mode_on_us == 0);
+    assert(state.meter.view().steam_mode_source == COFFEE_STEAM_MODE_SOURCE_ASSUMED_BREW);
+    assert(state.meter.view().graph_count == 0 && state.meter.view().graph[0] == kNoGraphPoint &&
+           state.meter.view().heater_graph[0] == kNoGraphPoint);
     assert(parse_gicar(&state, frame.data(), 10100000));
-    assert(!state.steam_mode);
+    assert(!state.meter.view().steam_mode);
     frame = gicar_frame(0);
     assert(parse_gicar(&state, frame.data(), 10200000));
     frame = gicar_frame(0x10);
     assert(parse_gicar(&state, frame.data(), 11000000));
-    assert(state.steam_mode);
-    assert(state.steam_mode_on_us == 11000000);
+    assert(state.meter.view().steam_mode);
+    assert(state.meter.view().steam_mode_on_us == 11000000);
 
     // A queue drop under five seconds still invalidates mode and partial frames.
     state.gicar_length = 5;
     state.lcc_length = 3;
-    state.graph_count = 2;
-    state.graph[0] = 1260;
-    state.heater_graph[0] = 50;
+    state.meter.point(1260, 50);
+    state.meter.point(INT16_MIN, INT16_MIN);
     assert(telemetry_apply_drop_count(&state, 1, 11500000));
-    assert(!state.steam_mode &&
-           state.steam_mode_source == COFFEE_STEAM_MODE_SOURCE_ASSUMED_BREW);
-    assert(state.gicar_length == 0 && state.lcc_length == 0 && state.graph_count == 0);
-    assert(!state.steam_button_armed);
+    assert(!state.meter.view().steam_mode &&
+           state.meter.view().steam_mode_source == COFFEE_STEAM_MODE_SOURCE_ASSUMED_BREW);
+    assert(state.gicar_length == 0 && state.lcc_length == 0 && state.meter.view().graph_count == 0);
+    assert(!state.meter.view().steam_button_armed);
     frame = gicar_frame(0);
     assert(parse_gicar(&state, frame.data(), 11400000));
-    assert(!state.steam_button_armed &&
+    assert(!state.meter.view().steam_button_armed &&
            "a pre-drop queued release cannot rearm the mode detector");
     assert(parse_gicar(&state, frame.data(), 11600000));
-    assert(state.steam_button_armed);
+    assert(state.meter.view().steam_button_armed);
     frame = gicar_frame(0x10);
     assert(parse_gicar(&state, frame.data(), 12000000));
-    assert(state.steam_mode);
+    assert(state.meter.view().steam_mode);
 
     // LCC pump inference requires a clean OFF observation, then an OFF->ON
     // edge in a fully validated mirrored 5-byte frame.
     TelemetryState pump = {};
     auto pump_on = lcc_frame(0x10);
     process_lcc(&pump, pump_on, 100000);
-    assert(!pump.lcc_pump_edge_armed);
+    assert(!pump.meter.view().lcc_pump_edge_armed);
     frame = gicar_frame(0);
     assert(parse_gicar(&pump, frame.data(), 200000));
     frame = gicar_frame(0x10);
     assert(parse_gicar(&pump, frame.data(), 300000));
-    assert(pump.steam_mode);
-    assert(pump.steam_mode_source == COFFEE_STEAM_MODE_SOURCE_GICAR_0X10_TOGGLE);
-    assert(!pump.lcc_pump_edge_armed);
+    assert(pump.meter.view().steam_mode);
+    assert(pump.meter.view().steam_mode_source == COFFEE_STEAM_MODE_SOURCE_GICAR_0X10_TOGGLE);
+    assert(!pump.meter.view().lcc_pump_edge_armed);
 
     // Heater, LED, and output-0x20 changes with pump bit clear are not exits.
     auto pump_off_other_outputs = lcc_frame(0x2f);
     process_lcc(&pump, pump_off_other_outputs, 400000);
-    assert(pump.lcc_pump_edge_armed && pump.steam_mode);
+    assert(pump.meter.view().lcc_pump_edge_armed && pump.meter.view().steam_mode);
     process_lcc(&pump, lcc_frame(0x2d), 500000);
-    assert(pump.steam_mode);
+    assert(pump.meter.view().steam_mode);
 
     // Checksum, high-bit payload, header, and length failures cannot exit or
     // consume the armed edge. A matching checksum alone is insufficient.
@@ -6605,19 +6608,18 @@ int main() {
     wrong_header_lcc[4] = static_cast<uint8_t>(wrong_header_sum & 0x7f);
     assert(!parse_lcc(&pump, wrong_header_lcc.data(), 5, 800000));
     assert(!parse_lcc(&pump, pump_on.data(), 4, 900000));
-    assert(pump.steam_mode && pump.lcc_pump_edge_armed);
+    assert(pump.meter.view().steam_mode && pump.meter.view().lcc_pump_edge_armed);
 
     // Generated commands never feed the telemetry parser.
     process_lcc(&pump, pump_on, 1000000, COFFEE_ORIGIN_GENERATED);
-    assert(pump.steam_mode && pump.lcc_pump_edge_armed);
+    assert(pump.meter.view().steam_mode && pump.meter.view().lcc_pump_edge_armed);
 
     // Split mirrored records cannot trigger until all five validated bytes
     // arrive; the actual pump edge exits and clears both graph histories.
-    pump.graph_count = 2;
-    pump.graph[0] = 900;
-    pump.heater_graph[0] = 50;
+    pump.meter.point(900, 50);
+    pump.meter.point(INT16_MIN, INT16_MIN);
     process_lcc(&pump, lcc_frame(0x2f), 1100000);
-    assert(pump.steam_mode && pump.lcc_length == 0);
+    assert(pump.meter.view().steam_mode && pump.lcc_length == 0);
     auto split_pump_on = lcc_frame(0x3f);
     coffee_capture_record_t first_half = {};
     first_half.origin = COFFEE_ORIGIN_MIRRORED;
@@ -6626,7 +6628,7 @@ int main() {
     first_half.rx_read_us = 1200000;
     memcpy(first_half.bytes, split_pump_on.data(), 2);
     process_telemetry_record(&pump, first_half);
-    assert(pump.steam_mode && pump.lcc_length == 2);
+    assert(pump.meter.view().steam_mode && pump.lcc_length == 2);
     coffee_capture_record_t second_half = {};
     second_half.origin = COFFEE_ORIGIN_MIRRORED;
     second_half.direction = COFFEE_DIR_LCC_TO_GICAR;
@@ -6634,70 +6636,69 @@ int main() {
     second_half.rx_read_us = 1300000;
     memcpy(second_half.bytes, split_pump_on.data() + 2, 3);
     process_telemetry_record(&pump, second_half);
-    assert(pump.steam_mode && pump.steam_pump_pending);
+    assert(pump.meter.view().steam_mode && pump.meter.view().steam_pump_pending);
     assert(!observe_lcc_pump_command(&pump, true, 3299999));
     assert(!observe_lcc_pump_command(&pump, true, 3300000));
-    assert(pump.steam_mode && pump.graph_count == 2);
+    assert(pump.meter.view().steam_mode && pump.meter.view().graph_count == 2);
     assert(observe_lcc_pump_command(&pump, true, 3300001));
-    assert(!pump.steam_mode && pump.steam_mode_known);
-    assert(pump.steam_mode_source ==
+    assert(!pump.meter.view().steam_mode && pump.meter.view().steam_mode_known);
+    assert(pump.meter.view().steam_mode_source ==
            COFFEE_STEAM_MODE_SOURCE_LCC_CONTROL_B_0X10_PUMP_EXIT);
     auto brew_profile = temperature_display_profile(94.0f,
-        pump.steam_mode_known, pump.steam_mode);
+        pump.meter.view().steam_mode_known, pump.meter.view().steam_mode);
     assert(brew_profile.effective_target_c == 94.0f &&
            brew_profile.display_offset_c == 10.0f);
-    assert(pump.graph_count == 0 && pump.graph[0] == kNoGraphPoint &&
-           pump.heater_graph[0] == kNoGraphPoint);
-    assert(!pump.steam_button_armed && !pump.lcc_pump_edge_armed);
+    assert(pump.meter.view().graph_count == 0 && pump.meter.view().graph[0] == kNoGraphPoint &&
+           pump.meter.view().heater_graph[0] == kNoGraphPoint);
+    assert(!pump.meter.view().steam_button_armed && !pump.meter.view().lcc_pump_edge_armed);
 
     // Repeated held pump frames in brew do not reset newly collected history
     // or replace the source. A held steam-button level cannot re-enter either.
-    pump.graph_count = 1;
-    pump.graph[0] = 910;
+    pump.meter.point(910, INT16_MIN);
     process_lcc(&pump, lcc_frame(0x3f), 1400000);
-    assert(!pump.steam_mode && pump.graph_count == 1 && pump.graph[0] == 910);
+    assert(!pump.meter.view().steam_mode && pump.meter.view().graph_count == 1 && pump.meter.view().graph[0] == 910);
     frame = gicar_frame(0x10);
     assert(parse_gicar(&pump, frame.data(), 1500000));
-    assert(!pump.steam_mode && !pump.steam_button_armed);
+    assert(!pump.meter.view().steam_mode && !pump.meter.view().steam_button_armed);
     frame = gicar_frame(0);
     assert(parse_gicar(&pump, frame.data(), 1600000));
-    assert(pump.steam_button_armed);
+    assert(pump.meter.view().steam_button_armed);
     frame = gicar_frame(0x10);
     assert(parse_gicar(&pump, frame.data(), 1700000));
-    assert(pump.steam_mode && pump.steam_mode_source ==
+    assert(pump.meter.view().steam_mode && pump.meter.view().steam_mode_source ==
            COFFEE_STEAM_MODE_SOURCE_GICAR_0X10_TOGGLE);
 
     // Drop reset disarms both edges. An old queued pump-OFF sample cannot arm;
     // only a clean OFF observed at/after the reset cutoff can precede an exit.
     assert(telemetry_apply_drop_count(&pump, 1, 2000000));
-    assert(!pump.lcc_pump_edge_armed && !pump.steam_button_armed);
+    assert(!pump.meter.view().lcc_pump_edge_armed && !pump.meter.view().steam_button_armed);
     auto post_gap_off = lcc_frame(0x2f);
     process_bytes(&pump, COFFEE_DIR_LCC_TO_GICAR,
                   post_gap_off.data(), 2, 2010000);
     assert(pump.lcc_length == 2);
     process_bytes(&pump, COFFEE_DIR_LCC_TO_GICAR,
                   post_gap_off.data() + 2, 3, 1990000);
-    assert(pump.lcc_length == 0 && !pump.lcc_pump_edge_armed);
+    assert(pump.lcc_length == 0 && !pump.meter.view().lcc_pump_edge_armed);
     frame = gicar_frame(0);
     assert(parse_gicar(&pump, frame.data(), 2050000));
-    assert(pump.steam_button_armed);
+    assert(pump.meter.view().steam_button_armed);
     frame = gicar_frame(0x10);
     assert(parse_gicar(&pump, frame.data(), 1990000));
-    assert(!pump.steam_mode && pump.steam_button_armed);
+    assert(!pump.meter.view().steam_mode && pump.meter.view().steam_button_armed);
     frame = gicar_frame(0x10);
-    assert(parse_gicar(&pump, frame.data(), 2060000) && pump.steam_mode);
+    assert(parse_gicar(&pump, frame.data(), 2060000) && pump.meter.view().steam_mode);
     process_lcc(&pump, pump_off_other_outputs, 1600000);
-    assert(!pump.lcc_pump_edge_armed);
+    assert(!pump.meter.view().lcc_pump_edge_armed);
     assert(parse_lcc_frame(&pump, pump_on, 2070000));
-    assert(pump.steam_mode && !pump.lcc_pump_edge_armed);
+    assert(pump.meter.view().steam_mode && !pump.meter.view().lcc_pump_edge_armed);
     assert(parse_lcc_frame(&pump, pump_off_other_outputs, 2080000));
-    assert(pump.lcc_pump_edge_armed && pump.steam_mode);
+    assert(pump.meter.view().lcc_pump_edge_armed && pump.meter.view().steam_mode);
     assert(parse_lcc_frame(&pump, pump_on, 1990000));
-    assert(pump.steam_mode && pump.lcc_pump_edge_armed);
+    assert(pump.meter.view().steam_mode && pump.meter.view().lcc_pump_edge_armed);
     assert(parse_lcc_frame(&pump, pump_on, 2090000));
-    assert(pump.steam_mode);
+    assert(pump.meter.view().steam_mode);
     assert(observe_lcc_pump_command(&pump, true, 4090001));
-    assert(!pump.steam_mode && pump.steam_mode_source ==
+    assert(!pump.meter.view().steam_mode && pump.meter.view().steam_mode_source ==
            COFFEE_STEAM_MODE_SOURCE_LCC_CONTROL_B_0X10_PUMP_EXIT);
 
     // A genuine Gicar release observed before the pump edge stays armed; the
@@ -6707,21 +6708,21 @@ int main() {
     assert(parse_gicar(&released_before_pump, frame.data(), 100000));
     frame = gicar_frame(0x10);
     assert(parse_gicar(&released_before_pump, frame.data(), 1000000));
-    assert(released_before_pump.steam_mode &&
-           !released_before_pump.steam_button_armed);
+    assert(released_before_pump.meter.view().steam_mode &&
+           !released_before_pump.meter.view().steam_button_armed);
     frame = gicar_frame(0);
     assert(parse_gicar(&released_before_pump, frame.data(), 1100000));
-    assert(released_before_pump.steam_button_armed);
+    assert(released_before_pump.meter.view().steam_button_armed);
     assert(parse_lcc_frame(&released_before_pump, pump_off_other_outputs, 1200000));
     assert(parse_lcc_frame(&released_before_pump, pump_on, 1300000));
-    assert(released_before_pump.steam_mode);
+    assert(released_before_pump.meter.view().steam_mode);
     assert(observe_lcc_pump_command(&released_before_pump, true, 3300001));
-    assert(!released_before_pump.steam_mode &&
-           released_before_pump.steam_button_armed);
+    assert(!released_before_pump.meter.view().steam_mode &&
+           released_before_pump.meter.view().steam_button_armed);
     frame = gicar_frame(0x10);
     assert(parse_gicar(&released_before_pump, frame.data(), 1400000));
-    assert(released_before_pump.steam_mode &&
-           released_before_pump.steam_mode_source ==
+    assert(released_before_pump.meter.view().steam_mode &&
+           released_before_pump.meter.view().steam_mode_source ==
                COFFEE_STEAM_MODE_SOURCE_GICAR_0X10_TOGGLE);
 
     // A stale Gicar gap resets pump arming as well as button arming.
@@ -6729,26 +6730,26 @@ int main() {
     frame = gicar_frame(0);
     assert(parse_gicar(&stale, frame.data(), 100000));
     frame = gicar_frame(0x10);
-    assert(parse_gicar(&stale, frame.data(), 200000) && stale.steam_mode);
+    assert(parse_gicar(&stale, frame.data(), 200000) && stale.meter.view().steam_mode);
     assert(parse_lcc_frame(&stale, pump_off_other_outputs, 300000));
-    assert(stale.lcc_pump_edge_armed);
+    assert(stale.meter.view().lcc_pump_edge_armed);
     assert(parse_gicar(&stale, frame.data(), 6000000));
-    assert(!stale.steam_mode && !stale.lcc_pump_edge_armed);
+    assert(!stale.meter.view().steam_mode && !stale.meter.view().lcc_pump_edge_armed);
     assert(parse_lcc_frame(&stale, pump_off_other_outputs, 5900000));
-    assert(!stale.lcc_pump_edge_armed);
+    assert(!stale.meter.view().lcc_pump_edge_armed);
     frame = gicar_frame(0);
     assert(parse_gicar(&stale, frame.data(), 6100000));
     frame = gicar_frame(0x10);
-    assert(parse_gicar(&stale, frame.data(), 6200000) && stale.steam_mode);
+    assert(parse_gicar(&stale, frame.data(), 6200000) && stale.meter.view().steam_mode);
     assert(parse_lcc_frame(&stale, pump_on, 6300000));
-    assert(stale.steam_mode && !stale.lcc_pump_edge_armed);
+    assert(stale.meter.view().steam_mode && !stale.meter.view().lcc_pump_edge_armed);
     assert(parse_lcc_frame(&stale, pump_off_other_outputs, 6400000));
     assert(parse_lcc_frame(&stale, pump_on, 5900000));
-    assert(stale.steam_mode && stale.lcc_pump_edge_armed);
+    assert(stale.meter.view().steam_mode && stale.meter.view().lcc_pump_edge_armed);
     assert(parse_lcc_frame(&stale, pump_on, 6500000));
-    assert(stale.steam_mode);
+    assert(stale.meter.view().steam_mode);
     assert(observe_lcc_pump_command(&stale, true, 8500001));
-    assert(!stale.steam_mode && stale.steam_mode_source ==
+    assert(!stale.meter.view().steam_mode && stale.meter.view().steam_mode_source ==
            COFFEE_STEAM_MODE_SOURCE_LCC_CONTROL_B_0X10_PUMP_EXIT);
 
     // An LCC record can be the first valid observation after a stale interval;
@@ -6757,28 +6758,28 @@ int main() {
     frame = gicar_frame(0);
     assert(parse_gicar(&lcc_stale, frame.data(), 100000));
     frame = gicar_frame(0x10);
-    assert(parse_gicar(&lcc_stale, frame.data(), 200000) && lcc_stale.steam_mode);
+    assert(parse_gicar(&lcc_stale, frame.data(), 200000) && lcc_stale.meter.view().steam_mode);
     process_lcc(&lcc_stale, pump_off_other_outputs, 300000);
-    assert(lcc_stale.lcc_pump_edge_armed);
+    assert(lcc_stale.meter.view().lcc_pump_edge_armed);
     process_lcc(&lcc_stale, pump_on, 6000000);
-    assert(!lcc_stale.steam_mode &&
-           lcc_stale.steam_mode_source == COFFEE_STEAM_MODE_SOURCE_ASSUMED_BREW);
-    assert(!lcc_stale.lcc_pump_edge_armed);
+    assert(!lcc_stale.meter.view().steam_mode &&
+           lcc_stale.meter.view().steam_mode_source == COFFEE_STEAM_MODE_SOURCE_ASSUMED_BREW);
+    assert(!lcc_stale.meter.view().lcc_pump_edge_armed);
     process_lcc(&lcc_stale, pump_off_other_outputs, 5900000);
-    assert(!lcc_stale.lcc_pump_edge_armed);
+    assert(!lcc_stale.meter.view().lcc_pump_edge_armed);
     frame = gicar_frame(0);
     assert(parse_gicar(&lcc_stale, frame.data(), 6100000));
     frame = gicar_frame(0x10);
-    assert(parse_gicar(&lcc_stale, frame.data(), 6200000) && lcc_stale.steam_mode);
+    assert(parse_gicar(&lcc_stale, frame.data(), 6200000) && lcc_stale.meter.view().steam_mode);
     process_lcc(&lcc_stale, pump_on, 6300000);
-    assert(lcc_stale.steam_mode && !lcc_stale.lcc_pump_edge_armed);
+    assert(lcc_stale.meter.view().steam_mode && !lcc_stale.meter.view().lcc_pump_edge_armed);
     process_lcc(&lcc_stale, pump_off_other_outputs, 6400000);
     process_lcc(&lcc_stale, pump_on, 6500000);
-    assert(lcc_stale.steam_mode);
+    assert(lcc_stale.meter.view().steam_mode);
     process_lcc(&lcc_stale, pump_on, 8500000);
-    assert(lcc_stale.steam_mode);
+    assert(lcc_stale.meter.view().steam_mode);
     process_lcc(&lcc_stale, pump_on, 8500001);
-    assert(!lcc_stale.steam_mode && lcc_stale.steam_mode_source ==
+    assert(!lcc_stale.meter.view().steam_mode && lcc_stale.meter.view().steam_mode_source ==
            COFFEE_STEAM_MODE_SOURCE_LCC_CONTROL_B_0X10_PUMP_EXIT);
 
     // A Gicar release split across a stale boundary cannot arm a later button
@@ -6793,14 +6794,14 @@ int main() {
     process_bytes(&gicar_partial_stale, COFFEE_DIR_GICAR_TO_LCC,
                   split_release.data() + 8, 10, 7000000);
     assert(gicar_partial_stale.gicar_length == 0 &&
-           !gicar_partial_stale.steam_button_armed);
+           !gicar_partial_stale.meter.view().steam_button_armed);
     frame = gicar_frame(0x10);
     process_gicar(&gicar_partial_stale, frame, 7200000);
-    assert(!gicar_partial_stale.steam_mode &&
-           !gicar_partial_stale.steam_button_armed);
+    assert(!gicar_partial_stale.meter.view().steam_mode &&
+           !gicar_partial_stale.meter.view().steam_button_armed);
     process_gicar(&gicar_partial_stale, gicar_release, 7300000);
     process_gicar(&gicar_partial_stale, frame, 7400000);
-    assert(gicar_partial_stale.steam_mode);
+    assert(gicar_partial_stale.meter.view().steam_mode);
 
     // An LCC OFF prefix is likewise discarded when the suffix arrives after
     // stale rebaseline; only a new complete OFF/ON pair exits the new steam.
@@ -6808,7 +6809,7 @@ int main() {
     process_gicar(&lcc_partial_stale, gicar_release, 1000000);
     frame = gicar_frame(0x10);
     process_gicar(&lcc_partial_stale, frame, 1100000);
-    assert(lcc_partial_stale.steam_mode);
+    assert(lcc_partial_stale.meter.view().steam_mode);
     auto lcc_off = lcc_frame(0x2f);
     process_bytes(&lcc_partial_stale, COFFEE_DIR_LCC_TO_GICAR,
                   lcc_off.data(), 2, 1200000);
@@ -6816,75 +6817,74 @@ int main() {
     process_bytes(&lcc_partial_stale, COFFEE_DIR_LCC_TO_GICAR,
                   lcc_off.data() + 2, 3, 7000000);
     assert(lcc_partial_stale.lcc_length == 0 &&
-           !lcc_partial_stale.steam_mode &&
-           !lcc_partial_stale.lcc_pump_edge_armed);
+           !lcc_partial_stale.meter.view().steam_mode &&
+           !lcc_partial_stale.meter.view().lcc_pump_edge_armed);
     process_gicar(&lcc_partial_stale, gicar_release, 7100000);
     frame = gicar_frame(0x10);
     process_gicar(&lcc_partial_stale, frame, 7200000);
-    assert(lcc_partial_stale.steam_mode);
+    assert(lcc_partial_stale.meter.view().steam_mode);
     process_lcc(&lcc_partial_stale, pump_on, 7300000);
-    assert(lcc_partial_stale.steam_mode &&
-           !lcc_partial_stale.lcc_pump_edge_armed);
+    assert(lcc_partial_stale.meter.view().steam_mode &&
+           !lcc_partial_stale.meter.view().lcc_pump_edge_armed);
     process_lcc(&lcc_partial_stale, pump_off_other_outputs, 7400000);
     process_lcc(&lcc_partial_stale, pump_on, 7500000);
-    assert(lcc_partial_stale.steam_mode);
+    assert(lcc_partial_stale.meter.view().steam_mode);
     process_lcc(&lcc_partial_stale, pump_on, 9500001);
-    assert(!lcc_partial_stale.steam_mode &&
-           lcc_partial_stale.steam_mode_source ==
+    assert(!lcc_partial_stale.meter.view().steam_mode &&
+           lcc_partial_stale.meter.view().steam_mode_source ==
                COFFEE_STEAM_MODE_SOURCE_LCC_CONTROL_B_0X10_PUMP_EXIT);
 
     // A continuously fresh water hold never counts toward the stock pump exit.
     // After release, a new OFF/ON pair retains the ordinary two-second rule.
     TelemetryState held_water = {};
-    set_steam_mode(&held_water, true, true,
-                   COFFEE_STEAM_MODE_SOURCE_GICAR_0X10_TOGGLE, 1000000);
+    assert(!observe_steam_button(&held_water, false, 1000000));
+    assert(observe_steam_button(&held_water, true, 1000000));
     held_water.brew_input.steam_mode_known = 1;
     held_water.brew_input.steam_mode = 1;
     held_water.brew_input.hot_water_button = 1;
     for (uint64_t at = 1000000; at <= 5000000; at += 100000) {
         held_water.brew_input.hot_water_button_rx_us = at;
         assert(!observe_lcc_pump_command(&held_water, true, at));
-        assert(held_water.steam_mode && !held_water.steam_pump_pending);
+        assert(held_water.meter.view().steam_mode && !held_water.meter.view().steam_pump_pending);
     }
     held_water.brew_input.hot_water_button = 0;
     assert(!observe_lcc_pump_command(&held_water, true, 5100000));
     assert(!observe_lcc_pump_command(&held_water, false, 5200000));
     assert(!observe_lcc_pump_command(&held_water, true, 5300000));
     assert(observe_lcc_pump_command(&held_water, true, 7300001));
-    assert(!held_water.steam_mode);
+    assert(!held_water.meter.view().steam_mode);
 
     // Short pulses never accumulate; OFF resets the entire duration. Time zero
     // is a valid start, and the threshold is strictly greater than two seconds.
     TelemetryState pulses = {};
-    set_steam_mode(&pulses, true, true,
-                   COFFEE_STEAM_MODE_SOURCE_GICAR_0X10_TOGGLE, 0);
+    assert(!observe_steam_button(&pulses, false, 0));
+    assert(observe_steam_button(&pulses, true, 0));
     assert(!observe_lcc_pump_command(&pulses, false, 0));
     assert(!observe_lcc_pump_command(&pulses, true, 0));
     assert(!observe_lcc_pump_command(&pulses, true, 1999999));
     assert(!observe_lcc_pump_command(&pulses, false, 2000000));
     assert(!observe_lcc_pump_command(&pulses, true, 2100000));
     assert(!observe_lcc_pump_command(&pulses, true, 4100000));
-    assert(pulses.steam_mode);
+    assert(pulses.meter.view().steam_mode);
     assert(observe_lcc_pump_command(&pulses, true, 4100001));
-    assert(!pulses.steam_mode);
-    assert(pulses.steam_mode_on_us == 0);
-    set_steam_mode(&pulses, true, true,
-                   COFFEE_STEAM_MODE_SOURCE_GICAR_0X10_TOGGLE, 4500000);
+    assert(!pulses.meter.view().steam_mode);
+    assert(pulses.meter.view().steam_mode_on_us == 0);
+    assert(!observe_steam_button(&pulses, false, 4500000));
+    assert(observe_steam_button(&pulses, true, 4500000));
     assert(!observe_lcc_pump_command(&pulses, true, 5000000));
     assert(!observe_lcc_pump_command(&pulses, false, 5100000));
     assert(!observe_lcc_pump_command(&pulses, true, 5200000));
     reset_steam_mode_after_gap(&pulses, 6000000);
-    assert(!pulses.steam_pump_pending && !pulses.lcc_pump_edge_armed);
-    set_steam_mode(&pulses, true, true,
-                   COFFEE_STEAM_MODE_SOURCE_GICAR_0X10_TOGGLE, 7000000);
+    assert(!pulses.meter.view().steam_pump_pending && !pulses.meter.view().lcc_pump_edge_armed);
+    assert(!observe_steam_button(&pulses, false, 7000000));
+    assert(observe_steam_button(&pulses, true, 7000000));
     assert(!observe_lcc_pump_command(&pulses, true, 8000000));
-    assert(pulses.steam_mode);
+    assert(pulses.meter.view().steam_mode);
 
     state.gicar_length = 4;
-    state.graph_count = 1;
-    state.graph[0] = 1270;
+    state.meter.point(1270, INT16_MIN);
     assert(!telemetry_apply_drop_count(&state, 1, 12100000));
-    assert(state.steam_mode && state.gicar_length == 4 && state.graph_count == 1);
+    assert(state.meter.view().steam_mode && state.gicar_length == 4 && state.meter.view().graph_count == 1);
 
     // A run transition clears both native parser prefixes and admits only
     // post-boundary records with real RX timestamps and post-cutoff sequence.
@@ -7247,7 +7247,7 @@ int main() {
         source = read_native_source("data_plane.cpp")
         uart_source = read_native_source((CORE_DIR / "coffee_uart.c"))
         state_start = source.index("struct TelemetryState {")
-        state_end = source.index("\nvoid graph_reset", state_start)
+        state_end = source.index("\nvoid telemetry_reset_cleaning_edges", state_start)
         state_code = source[state_start:state_end].replace(
             "static BrewObservationOwner s_brew_observations = {};", "")
         cleaning_window_start = source.index(
@@ -7811,39 +7811,33 @@ int main() {
     state.last_frame_us = 1000000;
     state.sensor_c = 130.0f;
     state.temperature_c = 120.0f;
-    state.heater_count = 1;
-    state.heater_on = 1;
-    state.heater_times[0] = 5900000;
-    state.heater_values[0] = true;
-    set_steam_mode(&state, true, true,
-                   COFFEE_STEAM_MODE_SOURCE_GICAR_0X10_TOGGLE, 1000000);
-    state.graph_count = 2;
-    state.graph[0] = 1260;
-    state.graph[1] = 1270;
-    state.heater_graph[0] = 80;
-    state.heater_graph[1] = 90;
+    heater_add(&state, 5900000, true);
+    assert(!observe_steam_button(&state, false, 1000000));
+    assert(observe_steam_button(&state, true, 1000000));
+    state.meter.point(1260, 80);
+    state.meter.point(1270, 90);
 
     publish_telemetry(&state, 6001000);
     assert(state.stale_gap_active);
     assert(state.brew_input.telemetry_gap_generation == 1);
     assert(!state.brew_input.gicar_known && !state.brew_input.lcc_known);
-    assert(!state.steam_mode && state.steam_mode_known);
-    assert(state.graph_count == 1 && state.graph[0] == kNoGraphPoint);
-    assert(state.heater_graph[0] == 100);
+    assert(!state.meter.view().steam_mode && state.meter.view().steam_mode_known);
+    assert(state.meter.view().graph_count == 1 && state.meter.view().graph[0] == kNoGraphPoint);
+    assert(state.meter.view().heater_graph[0] == 100);
 
     // A valid LCC sample during the same stale interval adds history. The next
     // idle publication must preserve it instead of restarting the stale reset.
     heater_add(&state, 6500000, false);
     publish_telemetry(&state, 7001000);
     assert(state.stale_gap_active);
-    assert(state.graph_count == 2);
-    assert(state.graph[0] == kNoGraphPoint && state.graph[1] == kNoGraphPoint);
-    assert(state.heater_graph[0] == 100 && state.heater_graph[1] == 50);
+    assert(state.meter.view().graph_count == 2);
+    assert(state.meter.view().graph[0] == kNoGraphPoint && state.meter.view().graph[1] == kNoGraphPoint);
+    assert(state.meter.view().heater_graph[0] == 100 && state.meter.view().heater_graph[1] == 50);
 
     // The published mode origin survives subsequent fresh samples.
     state.last_frame_us = 8000000;
-    set_steam_mode(&state, true, true,
-                   COFFEE_STEAM_MODE_SOURCE_GICAR_0X10_TOGGLE, 8000000);
+    assert(!observe_steam_button(&state, false, 8000000));
+    assert(observe_steam_button(&state, true, 8000000));
     publish_telemetry(&state, 8100000);
     assert(s_snapshot.steam_mode && s_snapshot.steam_mode_on_us == 8000000);
     state.last_frame_us = 9000000;

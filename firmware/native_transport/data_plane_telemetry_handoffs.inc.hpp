@@ -135,16 +135,7 @@ void telemetry_stop_input_boundary(TelemetryState *state, bool run_active,
     state->lcc_length = 0;
     state->last_frame_us = 0;
     state->sensor_c = NAN;
-    state->heater_head = 0;
-    state->heater_count = 0;
-    state->heater_on = 0;
-    state->steam_mode = false;
-    state->steam_mode_known = true;
-    state->steam_mode_on_us = 0;
-    state->steam_mode_source = COFFEE_STEAM_MODE_SOURCE_ASSUMED_BREW;
-    state->steam_button_armed = false;
-    state->lcc_pump_edge_armed = false;
-    state->steam_rearm_after_us = at_us;
+    state->meter.step(COFFEE_METER_CLEAR, at_us);
     state->stale_gap_active = false;
     telemetry_reset_cleaning_edges(state);
     state->stop_input_run_active = run_active;
