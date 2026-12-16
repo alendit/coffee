@@ -159,15 +159,14 @@ int main() {
 #include <stdint.h>
 #include <string.h>
 #include "pump_flow_debug.h"
-#include "pump_flow_model.hpp"
-#include "pump_flow_controller.hpp"
+#include "pump_strength_state.hpp"
 static int s_lock;
 #define portENTER_CRITICAL(lock) ((void)(lock))
 #define portEXIT_CRITICAL(lock) ((void)(lock))
 static coffee_pump_flow_debug_slot_t *s_pump_flow_debug_slots;
 static bool s_pump_flow_debug_enabled;
 static uint32_t s_pump_flow_debug_dropped_decisions;
-static struct { bool shot_active; } s_pump_strength;
+static coffee_pump_strength_state_t s_pump_strength;
 ''' + capture_helper + ready_helper + r'''
 static coffee_pump_flow_shot_fit_t run(bool capture) {
     coffee_pump_flow_settings_t settings = {};
@@ -224,9 +223,11 @@ int main() {
     assert(memcmp(&without_capture, &with_capture, sizeof(with_capture)) == 0);
     static coffee_pump_flow_debug_slot_t slots[COFFEE_PUMP_FLOW_DEBUG_SLOT_COUNT] = {};
     slots[0].state = COFFEE_PUMP_FLOW_DEBUG_SLOT_READY;
-    s_pump_strength.shot_active = true;
+    coffee_pump_strength_init(&s_pump_strength);
+    assert(coffee_pump_strength_begin_shot(&s_pump_strength,
+                                         "capture", "recipe", 1, 80));
     assert(flow_debug_storage_ready_slot(slots) == -1);
-    s_pump_strength.shot_active = false;
+    assert(coffee_pump_strength_end_shot(&s_pump_strength, "capture"));
     assert(flow_debug_storage_ready_slot(slots) == 0);
 }
 '''
