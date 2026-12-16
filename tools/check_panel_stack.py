@@ -32,7 +32,103 @@ def table(platform, cls, methods):
     return address + 8
 
 
-def bind(platform):
+# Supported object identities. The touch verifier checks the board probe and
+# the LCD receiver. The canvas is private to the display task through teardown.
+BUS, LIGHT, SPEAKER, EMPTY_REF, CANVAS_PAGE = range(-1125, -1120)
+SHARED = "std::__shared_count<(__gnu_cxx::_Lock_policy)2>::~__shared_count()"
+PLAY = "m5::Speaker_Class::_play_raw("
+ARC = BASE + "drawEllipseArc("
+AMP = "m5::M5Unified::_speaker_enabled_cb_cores3(void*, bool)"
+OPEN = "(anonymous namespace)::display_open(coffee_display_timing::Audio&)"
+
+
+def bind_board(p, rules, touch):
+    def addr(key):
+        return p.by_name[key][0]
+
+    names = {a: n for n, (a, _) in p.by_name.items()}
+    names.update({0x400011f4: "memcpy", 0x400011e8: "memset"})
+    t = p.tables
+    # CoreS3 attaches a Bus_SPI and its own light controller to the LCD.
+    device = GFX + "Panel_Device::"
+    lcd = GFX + "Panel_LCD::"
+    core = "m5gfx::Panel_M5StackCoreS3"
+    bus = GFX + "Bus_SPI"
+    backlight = "m5gfx::Light_M5StackCoreS3"
+    slots = {8: "beginTransaction", 12: "endTransaction", 28: "setRotation",
+             32: "setSleep", 60: "waitDisplay", 84: "setWindow", 96: "writeImage",
+             104: "writePixels", 176: "getMadCtl", 180: "update_madctl", 184: "getColMod"}
+    targets = {offset: lcd + method for offset, method in slots.items()}
+    targets.update({16: device + "setBrightness", 44: device + "writeData", 68: device + "display",
+                    156: core + "::cs_control"})
+    if t[touch.PANEL, 0] != {table(p, core, targets)}:
+        raise ValueError("display and touch on different controllers")
+    t[addr("M5"), 8] = {touch.PANEL}
+    t[touch.PANEL, 60] = {BUS}
+    t[touch.PANEL, 64] = {LIGHT}
+    slots = {36: "beginTransaction", 40: "endTransaction", 44: "wait", 48: "busy",
+             56: "addDMAQueue", 60: "execDMAQueue", 64: "getDMABuffer",
+             68: "reserveDMABuffer", 72: "flush", 76: "writeCommand", 80: "writeData",
+             88: "writePixels", 92: "writeBytes"}
+    t[BUS, 0] = {table(p, bus, {k: bus + "::" + v for k, v in slots.items()})}
+    t[LIGHT, 0] = {table(p, backlight, {12: backlight + "::setBrightness"})}
+    for cls in (core, bus, backlight):
+        names[addr("vtable for " + cls) + 8] = cls
+    setup = rules._instructions(p, "m5gfx::M5GFX::autodetect(bool, lgfx::boards::board_t)", names)
+    rules._require(setup, f"l32r a8,{bus}|l32r a5,?|s32i a8,a7,0", "LCD bus")
+    rules._require(setup, f"l32r a12,{core}|mov a11,a7|s32i a12,a6,0|s16i a9,a6,28|"
+                   f"s8i a8,a6,53|s8i a9,a6,46|s8i a8,a6,24|mov a10,a6|call8 {device}setBus(lgfx::v1::IBus*)",
+                   "CoreS3 LCD")
+    rules._require(rules._instructions(p, device + "setBus(lgfx::v1::IBus*)", names),
+                   "moveqz a3,a8,a3|s32i a3,a2,60|retw", "LCD bus assignment")
+    rules._require(setup, f"l32r a8,{backlight}|l32i a5,a1,0x284|mov a7,a10|mov a11,a10|"
+                   "movi a10,0x120|s32i a8,a7,0", "CoreS3 light")
+    rules._require(setup, "l32i a6,a1,0x28c|movi a10,40|l32i a8,a6,8|s32i a7,a8,64",
+                   "CoreS3 light assignment")
+
+    # The display owns a single aligned sprite. Verify its offset from
+    # the PSRAM allocation against the constructor and final vptr store.
+    canvas = table(p, "m5gfx::M5Canvas", {8: GFX + "LGFX_Sprite::getPalette_impl"})
+    t[SPRITE, 0] = {canvas}
+    names[canvas] = "canvas"
+    names[addr("vtable for " + GFX + "Panel_Sprite") + 8] = "sprite"
+    t["panel", "delete"] = {addr("vTaskDelete")}
+    code = rules._instructions(p, OPEN, names, blocks=True)
+    rules._require(code, "movi a7,104|addmi a3,a10,0x7b00|addmi a7,a7,0x7b00|add a7,a10,a7|"
+                   "movi a12,255|movi a11,0|addi a10,a3,104|l32r a8,memset|callx8 a8",
+                   "canvas initialization")
+    rules._require(code, "l32r a9,canvas|movi a10,0|s32i a9,a3,104", "canvas address")
+    rules._require(code, "l32r a10,sprite|movi a14,-1|s32i a10,a5,104", "sprite method table")
+    rules._require(code, "addmi a9,a7,0x100|l16ui a11,a3,180|s32i a9,a3,108|mov a10,a7",
+                   "sprite attachment")
+    rules._require(code, "l32r a10,lgfx::v1::fonts::Font0|movi a11,0|s32i a10,a3,0x124|"
+                   "s32i a6,a5,44|s32i a6,a5,48|s32i a6,a5,52|s32i a6,a5,56", "initial font")
+    rules._require(code, "s32i a6,a5,80|s32i a6,a5,84|s32i a6,a5,88|s32i a6,a5,92|s32i a6,a5,96",
+                   "empty sprite resources")
+    for (base, offset), targets in list(t.items()):
+        if base == SPRITE:
+            t[CANVAS_PAGE, 104 + offset] = targets
+    # On a failed sprite allocation the destructor releases three
+    # initially empty shared references. Require the exact receiver of
+    # each call before using the null control-block fact.
+    t[EMPTY_REF, 0] = {0}
+    p.inputs[addr(SHARED)] = {"a2": frozenset([EMPTY_REF])}
+    for name, (pc, _) in p.by_name.items():
+        if name.startswith(PLAY):
+            p.inputs[pc] = {"stack_arg4": True}
+        if name.startswith(ARC):
+            p.inputs[pc] = {"stack_arg0": True}
+
+    # M5Unified's CoreS3 audio configuration installs the internal amp.
+    audio = rules._instructions(p, "m5::M5Unified::_begin_audio(m5::M5Unified::config_t&)", names)
+    rules._require(audio, "movi a10,34|l32r a9," + AMP.replace(" ", "") +
+                   "|movi a5,1|movi a4,4", "CoreS3 speaker")
+    rules._require(audio, "s32i a9,a6,0x3a8|l32i a9,a1,124", "speaker callback")
+    rules._require(audio, "s32i a2,a6,0x3ac|movi a12,44", "speaker context")
+    t[SPEAKER, 0x334] = {addr(AMP)}
+
+
+def bind(platform, rules, touch):
     t = platform.tables
     # The task creates a single M5Canvas, never installs a runtime font or
     # an emoji callback, and draws text with the linked ROM fonts only.
@@ -74,7 +170,7 @@ def bind(platform):
     converters = {a for n, (a, _) in platform.by_name.items()
                   if n.startswith(("unsigned long " + GFX + "color_convert<", GFX + "no_convert(",
                                    GFX + "getSwap", GFX + "convert_uint32_to_palette"))}
-    for offset in range(52, 72, 4):
+    for offset in range(48, 68, 4):
         t[SPRITE, offset] = converters
     for name, (pc, _) in platform.by_name.items():
         if name.startswith(ALPHA):
@@ -88,12 +184,39 @@ def bind(platform):
         elif name.startswith(DUMMY):
             platform.inputs[pc] = {"stack_arg0": True}
 
+    bind_board(platform, rules, touch)
 
-def initial(name):
+
+def initial(name, touch):
+    def receiver(value):
+        return {"a2": frozenset([value])}
+
+    if name == "coffee_panel_service":
+        return receiver(OWNER)
+    if name.startswith((BASE + "pushImage(", BASE + "setRotation(")):
+        return receiver(touch.GRAPHICS)
+    if name.startswith((GFX + "IPanel::startWrite(", GFX + "IPanel::endWrite(")):
+        return {"a2": frozenset([PANEL, touch.PANEL])}
+    if name.startswith((GFX + "Panel_LCD::", "_ZN4lgfx2v19Panel_LCD15end_transaction",
+                        GFX + "Panel_ILI9342::", "m5gfx::Panel_M5StackCoreS3::",
+                        GFX + "Panel_Device::")):
+        result = receiver(touch.PANEL)
+        if name.startswith(GFX + "Panel_LCD::writeImage("):
+            result["a7"] = frozenset([PIXELS])
+        return result
+    if name.startswith(GFX + "Bus_SPI::"):
+        result = receiver(BUS)
+        if name.startswith(GFX + "Bus_SPI::writePixels("):
+            result["a3"] = frozenset([PIXELS])
+        return result
+    if name.startswith(("m5::Speaker_Class::begin(", "m5::Speaker_Class::end(")):
+        return receiver(SPEAKER)
+    if name.startswith(BASE + "~LGFXBase("):
+        return receiver(SPRITE)
     if (name == "coffee_canvas_draw"
             or name.startswith(BASE) and name[len(BASE):].split("(")[0] in CANVAS_METHODS
             or name.startswith(("_ZN4lgfx2v18LGFXBase", "(anonymous namespace)::display_render_pass(",
-                                "_ZN12_GLOBAL__N_121display_ota_draw_text"))):
+                                GFX + "LGFX_Sprite::"))):
         return {"a2": frozenset([SPRITE])}
     if name.startswith((GLCD_DRAW, GFX + "GFXfont::drawChar(", DUMMY)):
         return {"a3": frozenset([SPRITE])}
@@ -108,8 +231,11 @@ def initial(name):
 
 
 def incoming(name, frame, op, args):
-    return (name.startswith(DUMMY) and frame == 32 and op in ("s32i", "s32i.n")
-            and args == ["a8", "a1", "32"])
+    if op not in ("s32i", "s32i.n"):
+        return False
+    return ((name.startswith(DUMMY) and frame == 32 and args == ["a8", "a1", "32"])
+            or (name.startswith(ARC) and frame == 64 and args == ["a8", "a1", "64"])
+            or (name.startswith(PLAY) and frame == 80 and args == ["a8", "a1", "84"]))
 
 
 def store(frame, op, args, facts):
@@ -118,7 +244,7 @@ def store(frame, op, args, facts):
     pixel = frame.name.startswith(COPY)
     if base != "a2":
         raise ValueError("unexpected graphics constructor store")
-    key = (PIXELS, offset & ~3) if pixel else (SPRITE, 52 + (offset & ~3))
+    key = (PIXELS, offset & ~3) if pixel else (SPRITE, 48 + (offset & ~3))
     if key in frame.tables:
         value = facts.get(src)
         if (op not in ("s32i", "s32i.n") or offset % 4 or not isinstance(value, frozenset)
@@ -133,7 +259,20 @@ def returned(name, facts):
             raise ValueError(f"uninitialized graphics converter at {offset}")
 
 
-def compute(op, args, facts):
+def compute(name, op, args, facts):
+    if name == "coffee_panel_service":
+        if (op == "addmi" and args[2] == "0x7b00"
+                and facts.get(args[1]) == frozenset([OWNER])):
+            return frozenset([CANVAS_PAGE])
+        if (op in ("addi", "addi.n") and args[2] == "104"
+                and facts.get(args[1]) == frozenset([CANVAS_PAGE])):
+            return frozenset([SPRITE])
+    if name.startswith(BASE + "~LGFXBase("):
+        if op in ("movi", "movi.n") and int(args[1], 0) in (200, 208, 248):
+            return "shared_offset"
+        if (op in ("add", "add.n") and facts.get(args[2]) == "shared_offset"
+                and facts.get(args[1]) == frozenset([SPRITE])):
+            return frozenset([EMPTY_REF])
     if op in ("movi.n", "movi") and args[1] in ("0", "1"):
         return frozenset([int(args[1])])
     if op in ("add.n", "add"):

@@ -9,12 +9,12 @@ import subprocess
 
 if __package__:
     from . import check_touch_stack as touch, check_port_yield, check_panel_stack as panel
-    from . import check_recovery_nvs as nvs, check_recovery_drivers as drivers
+    from . import check_recovery_nvs as nvs, check_recovery_drivers as drivers, check_recovery_sd as sd
     from . import check_rust_stack as xt, check_nimble_stack as ble
     from .check_storage_startup_stack import _parse_symbols
 else:
     import check_touch_stack as touch, check_port_yield, check_panel_stack as panel
-    import check_recovery_nvs as nvs, check_recovery_drivers as drivers
+    import check_recovery_nvs as nvs, check_recovery_drivers as drivers, check_recovery_sd as sd
     import check_rust_stack as xt, check_nimble_stack as ble
     from check_storage_startup_stack import _parse_symbols
 
@@ -53,6 +53,7 @@ RADIO_CALLBACKS = {
     "coffee::scale::gatt::subscribe": {ble.GATT[4]},
 }
 DISPATCH = {**PUMP_CALLBACKS, **RADIO_CALLBACKS,
+            "coffee::display::worker::invoke": {"coffee_panel_service"},
             "coffee::display::touch::invoke": {"coffee_touch_service"}}
 DRIVERS = {*BOOT, *xt.TASK_STACK}
 
@@ -121,12 +122,12 @@ def verify(rust):
     # A missing edge on a non-maximal branch can leave all peaks intact.
     # Reject orphaned nodes and require the complete recorder transaction
     # on the telemetry stack, including its queue and late-sample paths.
-    def reachable(starts, stop=None):
+    def reachable(starts, stop=()):
         reached = set()
         pending = list(starts)
         while pending:
             pc = pending.pop()
-            if pc in graph and pc not in reached and graph[pc]["name"] != stop:
+            if pc in graph and pc not in reached and graph[pc]["name"] not in stop:
                 reached.add(pc)
                 pending.extend(graph[pc]["callees"])
         return reached
@@ -158,14 +159,34 @@ def verify(rust):
                 "coffee_wifi_logv", "coffee_wifi_log", *PHY_SWITCHES}
     if missing := required - {graph[pc]["name"] for pc in manager}:
         raise ValueError(f"missing Bluetooth paths to {sorted(missing)}")
-    # These functions use facts specific to the manager while it is in
-    # NimBLE initialization. No other entry may depend on those facts.
-    normal = reachable((r["address"] for r in roots.values()), "nimble_port_init")
-    sensitive = {"vPortTCBPreDeleteHook", "_reclaim_reent", "esp_cleanup_r", "ieee80211_ioctl",
-                 "coffee_radio_starting_here", "coffee_wifi_log", "coffee_wifi_logv",
-                 "esp_bt_controller_init", "r_lld_env_init", "r_lld_env_deinit"}
-    if unexpected := sensitive & {graph[pc]["name"] for pc in normal}:
-        raise ValueError(f"unexpected radio context for {sorted(unexpected)}")
+    display = reachable([roots["coffee_display_task"]["address"]])
+    destinations = {target for pc in display for target in graph[pc]["callees"]}
+    linked = {graph.get(pc, rust["functions"].get(pc, {})).get("name") for pc in destinations}
+    required = {panel.OPEN, "coffee_panel_service", "coffee_display_wifi", "esp_wifi_sta_get_ap_info",
+                "coffee_display_querying_here", "coffee_display_utc", "coffee_display_next",
+                "coffee_display_shot_observation", "coffee_display_update", "coffee_display_paint",
+                "coffee_canvas_draw", "spi_bus_lock_acquire_end", "spi_bus_lock_acquire_start",
+                "m5::Speaker_Class::begin()", "m5::Speaker_Class::end()", panel.AMP,
+                "i2s_new_channel", "gdma_new_ahb_channel"}
+    if missing := required - linked:
+        raise ValueError(f"missing display paths to {sorted(missing)}")
+    for method in (panel.FILL, panel.ALPHA, panel.PLAY, panel.GFX + "Panel_LCD::writeImage("):
+        if not any(n and n.startswith(method) for n in linked):
+            raise ValueError(f"unverified display dispatch to {method}")
+    # Restrict the controller, inherited stream cleanup and synchronous
+    # Wi-Fi call assumptions to their verified entry points. display_open
+    # only calls vTaskDelete(NULL) on startup failure.
+    guards = (
+        ({"nimble_port_init"}, {"esp_bt_controller_init", "r_lld_env_init", "r_lld_env_deinit"}),
+        ({"nimble_port_init", panel.OPEN}, {"vTaskDelete", "vPortTCBPreDeleteHook", "_reclaim_reent",
+                                           "esp_cleanup_r"}),
+        ({"nimble_port_init", "esp_wifi_sta_get_ap_info"},
+         {"ieee80211_ioctl", *ble.radio.CONTEXTS}),
+    )
+    for allowed, sensitive in guards:
+        normal = reachable((r["address"] for r in roots.values()), allowed)
+        if unexpected := sensitive & {graph[pc]["name"] for pc in normal}:
+            raise ValueError(f"unexpected caller context for {sorted(unexpected)}")
     supervisor = reachable([roots["coffee_uart_supervisor_task"]["address"]])
     required = {RING_CONSTRUCTOR, "coffee_uart_supervisor_io", "uart_driver_install",
                 "uart_driver_delete", "xTaskCreatePinnedToCoreWithCaps"}
@@ -292,7 +313,8 @@ class Frame:
         self.noreturn = noreturn
         self.dynamic_bytes = 0
         self.returns = False
-        self.graphics = ("lgfx" in name or "display_" in name or
+        self.guard = None
+        self.graphics = name not in ble.radio.CONTEXTS and ("lgfx" in name or "display_" in name or "m5::" in name or
                          name in ("coffee_panel_service", "coffee_canvas_draw"))
         self.count = PHY_SWITCHES.get(name)
         self.switch = None
@@ -334,8 +356,10 @@ class Frame:
         return self.switch[2]
 
     def initial(self):
-        if self.graphics and (state := panel.initial(self.name)):
+        if self.graphics and (state := panel.initial(self.name, touch)):
             return state
+        if self.name in ("spi_bus_lock_acquire_start", "spi_bus_lock_acquire_end"):
+            return {"a2": frozenset([sd.LOCK_DEV])}
         if self.name == "Cache_Op_Addr":
             return {48: frozenset([0x4004e514, 0x4004e5a4])}
         if self.name == touch.TOUCH_UPDATE:
@@ -347,7 +371,7 @@ class Frame:
         if self.name in RING_USERS:
             return {"a2": frozenset([RING_HANDLE])}
         radio = ble.radio.initial(self.name) if ("options", 0) in self.tables else {}
-        return drivers.flash_initial(self.name) or nvs.initial(self.name) or radio
+        return drivers.dma_initial(self.name) or drivers.flash_initial(self.name) or nvs.initial(self.name) or radio
 
     def incoming_argument(self, frame, op, args):
         if panel.incoming(self.name, frame, op, args):
@@ -361,11 +385,11 @@ class Frame:
     def on_store(self, op, args, facts):
         if self.name.startswith((panel.COLOR, panel.COPY)):
             panel.store(self, op, args, facts)
-        if self.name in ("coffee_scale_startup", "ieee80211_ioctl"):
+        if self.name in ble.radio.CALLERS or self.name == "ieee80211_ioctl":
             ble.radio.store(self, op, args, facts)
         if args[1] == "a1":
             slot = int(args[2], 0) & ~3
-            if slot in (0, 8):
+            if slot in (0, 4, 8):
                 facts[f"stack_arg{slot}"] = op in ("s32i", "s32i.n")
 
         if self.name != RING_CONSTRUCTOR:
@@ -383,7 +407,7 @@ class Frame:
     def on_return(self, facts):
         if self.name.startswith((panel.COLOR, panel.COPY)):
             panel.returned(self.name, facts)
-        if self.name == "coffee_radio_starting_here" and facts.get("a2") != "true":
+        if self.name == self.guard and facts.get("a2") != "true":
             raise ValueError("unverified radio task identity")
         if self.name == RING_CONSTRUCTOR:
             for offset in RING_METHODS:
@@ -405,9 +429,13 @@ class Frame:
                 and value == frozenset([RING_HANDLE]))
 
     def check_arguments(self, targets, facts, pc):
-        if targets & self.tables.get(("radio", "nimble_port_init"), set()):
-            if self.name != "coffee_scale_startup" or not facts.get("radio_active"):
-                raise ValueError(f"unverified radio startup marker at {pc:#x}")
+        if (self.name == panel.OPEN and targets & self.tables["panel", "delete"]
+                and facts.get("a10") != frozenset([0])):
+            raise ValueError("unverified task deletion on display failure")
+        for _, caller, entry in ble.radio.MARKERS.values():
+            if targets & self.tables.get(("radio", entry), set()):
+                if self.name != caller or not facts.get("radio_active"):
+                    raise ValueError(f"unverified {entry} marker at {pc:#x}")
         nvs.outputs(self.tables, targets, facts)
         if 0x4004e5f0 in targets:
             if (facts.get(0), facts.get("a15")) not in (
@@ -429,7 +457,7 @@ class Frame:
 
         # A later call needs its own argument store. Discard value
         # facts only across callees allowed to write this slot.
-        for slot in (0, 8):
+        for slot in (0, 4, 8):
             arg = f"stack_arg{slot}"
             facts.pop(arg, None)
             if any(arg in self.inputs.get(target, {}) for target in targets):
@@ -453,7 +481,7 @@ class Frame:
         return ble.radio.branch(self, op, args, facts)
 
     def compute(self, op, args, facts):
-        if self.graphics and (value := panel.compute(op, args, facts)) is not None:
+        if self.graphics and (value := panel.compute(self.name, op, args, facts)) is not None:
             return value
         if ("options", 0) in self.tables:
             if (value := ble.radio.compute(self, op, args, facts)) is not None:
@@ -582,8 +610,36 @@ class Platform:
             raise ValueError(f"incomplete table at {address:#x}")
         return words
 
-    def _body(self, name, *, offset=0):
+    def _blocks(self, elf, end):
+        # Decode an instruction only when reachable. Reuse linear disassembly
+        # wherever it agrees with a branch target, retry at padding gaps.
+        lines = {}
+        def block(start):
+            if start not in lines:
+                out = self.read(elf, start, end)
+                for line in out.splitlines():
+                    if m := xt.INSTRUCTION.match(line):
+                        lines[int(m[1], 16)] = line
+            result = []
+            while start in lines:
+                line = lines[start]
+                result.append(line)
+                m = xt.INSTRUCTION.match(line)
+                if m[3] in ("retw", "retw.n", "j", "ill"):
+                    break
+                start += len(m[2]) // 2
+            return "\n".join(result)
+
+        return block
+
+    def _body(self, name, *, offset=0, blocks=False):
         start, size = self.by_name[name]
+        if blocks:
+            block = self._blocks(self.elf, start + size)
+            frame, = self.frames[start]
+            code = xt.decode(block(start), start, size, frame,
+                             disassemble_at=block)
+            return [(op, ",".join(args)) for _, op, args in map(code.get, sorted(code))]
         return [(m[3], m[4]) for line in self.read(self.elf, start + offset, start + size).splitlines()
                 if (m := xt.INSTRUCTION.match(line))]
 
@@ -619,7 +675,9 @@ class Platform:
         if "coffee_touch_service" in self.by_name:
             touch.bind(self)
         if "coffee_canvas_draw" in self.by_name:
-            panel.bind(self)
+            drivers.bind_dma(self, ble, main=True)
+            sd.bind_spi_lock(self, ble, main=True)
+            panel.bind(self, ble, touch)
         self.port_yield = check_port_yield.validate(self, listing)
         hook = re.findall(r"^([0-9a-f]+) 00000004 b alloc_failed_callback$", listing, re.M)
         if len(hook) == 1 and "heap_caps_register_failed_alloc_callback" not in listing:
@@ -752,25 +810,7 @@ class Platform:
             raise ValueError(f"unknown call target {pc:#x}")
         size, name = table[pc]
         self.names[address] = name
-        # Decode an instruction only when reachable. Reuse linear disassembly
-        # wherever it agrees with a branch target, retry at padding gaps.
-        lines = {}
-        def block(start):
-            if start not in lines:
-                out = self.read(elf, start, pc + size)
-                for line in out.splitlines():
-                    if m := xt.INSTRUCTION.match(line):
-                        lines[int(m[1], 16)] = line
-            result = []
-            while start in lines:
-                line = lines[start]
-                result.append(line)
-                m = xt.INSTRUCTION.match(line)
-                if m[3] in ("retw", "retw.n", "j", "ill"):
-                    break
-                start += len(m[2]) // 2
-            return "\n".join(result)
-
+        block = self._blocks(elf, pc + size)
         body = block(pc)
         entry = xt.INSTRUCTION.match(body.splitlines()[0]) if body else None
         if not entry or entry[3] != "entry":
@@ -779,8 +819,11 @@ class Platform:
         info = self.frame_type(name, self.noreturn, self.tables, self.inputs)
         info.read_words = lambda base, length: self.words(elf, base, length)
         try:
-            targets = xt.calls(body, pc, size, frame, name,
-                               disassemble_at=block, platform=info)
+            targets = set()
+            for guard in ble.radio.MARKERS if name in ble.radio.CONTEXTS else (None,):
+                info.guard = guard
+                targets.update(xt.calls(body, pc, size, frame, name,
+                                        disassemble_at=block, platform=info))
         except ValueError as exc:
             raise ValueError(f"{name}: {exc}") from exc
         if name == xt.PRESSURE or name in xt.CALLBACKS:

@@ -149,12 +149,23 @@ def bind(owner, rules):
     owner.tables[SPI, 4] = {DEVICE}
     owner.tables[DEVICE, 52] = {0}
     owner.tables[DEVICE, 56] = {0}
+    bind_spi_lock(owner, rules)
+
+
+def bind_spi_lock(owner, rules, *, main=False):
+    def addr(name):
+        return owner.by_name[name][0]
+
     enable = addr("spi_bus_intr_enable")
     disable = addr("spi_bus_intr_disable")
-    require("spi_master_init_driver", {enable: "enable", disable: "disable",
-            addr("spi_bus_lock_set_bg_control"): "set"},
-            "l32r a12,disable|l32r a11,enable|call8 set")
-    require("spi_bus_lock_set_bg_control", {}, "s32i a3,a2,36|s32i a4,a2,40")
+    install = "spi_bus_lock_set_bg_control"
+    caller = "spi_bus_add_device" if main else "spi_master_init_driver"
+    code = rules._instructions(owner, caller, {
+        enable: "enable", disable: "disable", addr(install): "set"})
+    suffix = "mov a13,a5|l32r a8,set|callx8 a8" if main else "call8 set"
+    rules._require(code, "l32r a12,disable|l32r a11,enable|" + suffix, "SPI interrupt control")
+    rules._require(rules._instructions(owner, install, {}),
+                   "s32i a3,a2,36|s32i a4,a2,40", "SPI interrupt callbacks")
     owner.tables[LOCK_DEV, 4] = {LOCK_BUS}
     owner.tables[LOCK_BUS, 36] = {enable}
     owner.tables[LOCK_BUS, 40] = {disable}

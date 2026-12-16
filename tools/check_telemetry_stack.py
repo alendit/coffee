@@ -256,7 +256,6 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
         raise ValueError("unexpected touch task argument")
     panel = "coffee_panel_service"
     display = "coffee_display_task"
-    budget_display = _configured_task_stack_bytes(source, "coffee_display_timing::" + display) - reserve
     table = _select_symbol(symbols, "panel driver", lambda n: n.endswith("::panel_driver"))
     _verify_callbacks(objdump, elf, table, [symbol(panel)[0]])
     if application[symbol(display)[0]][1] != table[0]:
@@ -268,15 +267,6 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
         symbol(fn)[0] if isinstance(fn, str) else fn
         for fn in check_platform_stack.PUMP_TABLE
     ])
-    prefix = platform.retained[display]
-    check("Display power and presentation", rust[display], budget_display)
-    check("Display shot-start UTC", prefix +
-          path(panel, "display_refresh_model", "coffee_display_utc"), budget_display)
-    check("Display layout interpreter", prefix +
-          path(panel, "display_render_pass", "coffee_display_next"), budget_display)
-    check("Display shot observation and graph", prefix + max(
-        path(panel, "display_refresh_model", leaf)
-        for leaf in ("coffee_display_shot_observation", "coffee_display_update")), budget_display)
     return {}
 
 
@@ -549,6 +539,7 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission, evidence_path=N
                               fixed_reserve + irq_admission, paths, platform)
     for task, allocation in (("coffee_brew_task", _configured_brew_task_stack_bytes()),
                              ("coffee_scale_task", platform.tasks["coffee_scale_task"]["bytes"]),
+                             ("coffee_display_task", platform.tasks["coffee_display_task"]["bytes"]),
                              ("coffee_touch_task", platform.tasks["coffee_touch_task"]["bytes"]),
                              ("coffee_pump_task", platform.tasks["coffee_pump_task"]["bytes"]),
                              ("coffee_telemetry_task", task_bytes)):
@@ -560,7 +551,7 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission, evidence_path=N
     evidence["required_external_subtree_limits_bytes"] = limits
     if evidence_path is not None:
         evidence_path.write_text(json.dumps(evidence, sort_keys=True))
-    print("PASS: telemetry and brew tasks and selected display paths fit with both reserves")
+    print("PASS: platform tasks and selected storage paths fit with both reserves")
     return 0
 
 

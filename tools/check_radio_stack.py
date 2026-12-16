@@ -9,6 +9,16 @@ import re
 import subprocess
 
 
+# Two different application tasks can synchronously reach the Wi-Fi
+# logger. Analyze both contexts separately, including the other guard's
+# false path. No assumption about a marker in the other task is needed.
+MARKERS = {
+    "coffee_radio_starting_here": ("radio_starting", "coffee_scale_startup", "nimble_port_init"),
+    "coffee_display_querying_here": ("display_reading", "coffee_display_wifi", "esp_wifi_sta_get_ap_info"),
+}
+CONTEXTS = {*MARKERS, "coffee_wifi_log", "coffee_wifi_logv"}
+CALLERS = {caller for _, caller, _ in MARKERS.values()}
+
 PRIV = 0x3FCEF958
 COEX = 0x3FCEF824
 WIFI = 0x3FCEF940
@@ -71,7 +81,8 @@ def _options(p, body, require):
 
 def _cleanup(p, listing, body, require):
     # On a failed start the OSI adapter can delete the controller task.
-    # This task has no TLSP destructors and inherits the three standard
+    # The display task may also delete itself before opening. Neither
+    # installs TLSP destructors. Both inherit the three standard
     # streams. Verify the callback and stream slots copied by newlib.
     require(body("esp_libc_init"),
             "l32r a8,_impure_data|l32r a9,_global_impure_ptr|movi a10,4|"
@@ -105,7 +116,10 @@ def _adapters(p, listing, body, require):
     require(init, "l32r a8,g_wifi_osi_funcs|l32r a11,g_wifi_default_wpa_crypto_funcs|"
             "s32i a10,a5,8|memw|s8i a7,a5,12|movi a12,44|addi a10,a1,4|"
             "s32i a8,a1,0|l32r a8,memcpy|callx8 a8", "Wi-Fi OS adapter")
-    require(init, "or a10,a1,a1|call8 esp_wifi_init", "Wi-Fi configuration")
+    # The linker can relax L32R/CALLX8 to a direct CALL8 within range.
+    wifi_init = ("call8 esp_wifi_init" if "call8 esp_wifi_init" in init
+                 else "l32r a8,esp_wifi_init|callx8 a8")
+    require(init, "or a10,a1,a1|" + wifi_init, "Wi-Fi configuration")
     require(body("esp_wifi_init"), "mov a10,a2|call8 esp_wifi_init_internal", "Wi-Fi config handoff")
     plain(body("esp_wifi_init_internal", 25)[:3],
           "l32i a10,a2,0|or a1,a1,a1|call8 wifi_osi_funcs_register", "Wi-Fi OS registration")
@@ -128,7 +142,7 @@ def _adapters(p, listing, body, require):
                 p.tables[address, index * 4] = {method}
     wifi = p.by_name["g_wifi_osi_funcs"][0]
     for offset, target in ((460, "coex_register_start_cb_wrapper"),
-                           (164, "xTaskGetCurrentTaskHandle"),
+                           (164, "xTaskGetCurrentTaskHandle"), (372, "wifi_zalloc_wrapper"),
                            (332, "coffee_wifi_log"), (336, "coffee_wifi_logv")):
         if p.tables.get((wifi, offset)) != {p.by_name[target][0]}:
             raise ValueError(f"unexpected Wi-Fi callback at {offset}")
@@ -172,6 +186,7 @@ def bind(p, listing, body, require):
     _cleanup(p, listing, body, require)
     _adapters(p, listing, body, require)
     for name in ("g_phyFuns", "radio_starting", "xTaskGetCurrentTaskHandle",
+                 "display_reading", "coffee_display_querying_here", "esp_wifi_sta_get_ap_info",
                  "xPortInIsrContext", "coffee_radio_starting_here", "nimble_port_init",
                  "current_task_is_wifi_task", "esp_efuse_utility_fill_buff", "r_ip_funcs_ro"):
         p.tables["radio", name] = frozenset([p.by_name[name][0]])
@@ -209,13 +224,17 @@ def compute(frame, op, args, facts):
         delta = int(args[2], 0)
         if facts.get(args[1]) == table and delta in (0x400, 0x500, 0x900):
             return frozenset([next(iter(table)) + delta])
-    if name == "coffee_radio_starting_here":
+    if name in MARKERS and name == frame.guard:
         if (op in ("l32i", "l32i.n") and int(args[2], 0) == 0
-                and facts.get(args[1]) == frame.tables["radio", "radio_starting"]):
-            return "manager_handle"
-        if op == "sub" and facts.get(args[1]) == facts.get(args[2]) == "manager_handle":
+                and facts.get(args[1]) == frame.tables["radio", MARKERS[name][0]]):
+            return "owner_handle"
+        if op == "sub" and facts.get(args[1]) == facts.get(args[2]) == "owner_handle":
             return frozenset([0])
         if op in ("movi", "movi.n") and args[1] == "1":
+            return "true"
+        if op == "nsau" and facts.get(args[1]) == frozenset([0]):
+            return "thirty_two"
+        if op == "srli" and args[2] == "5" and facts.get(args[1]) == "thirty_two":
             return "true"
         if op == "movnez" and facts.get(args[2]) == frozenset([0]):
             return facts.get(args[0])
@@ -232,9 +251,11 @@ def compute(frame, op, args, facts):
 
 def store(frame, op, args, facts):
     source, base, offset = args
-    if frame.name == "coffee_scale_startup" and facts.get(base) == frame.tables["radio", "radio_starting"]:
-        facts["radio_active"] = (op in ("s32i", "s32i.n") and offset == "0"
-                                 and facts.get(source) == "manager_handle")
+    if frame.name in CALLERS:
+        for marker, caller, _ in MARKERS.values():
+            if frame.name == caller and facts.get(base) == frame.tables["radio", marker]:
+                facts["radio_active"] = (op in ("s32i", "s32i.n") and offset == "0"
+                                         and facts.get(source) == "owner_handle")
     if frame.name == "ieee80211_ioctl":
         # The request is private until enqueue. Only the flag byte
         # and completion semaphore are initialized in the posting path.
@@ -249,17 +270,17 @@ def store(frame, op, args, facts):
 def result(frame, targets):
     if targets == frame.tables.get(("options", 0)):
         return "controller_options"
-    if frame.name in ("coffee_scale_startup", "coffee_radio_starting_here"):
+    if frame.name in CALLERS or frame.name in MARKERS:
         if targets == frame.tables.get(("radio", "xTaskGetCurrentTaskHandle")):
-            return "manager_handle"
+            return "owner_handle"
         if targets == frame.tables.get(("radio", "xPortInIsrContext")):
             return frozenset([0])
     if frame.name in ("coffee_wifi_log", "coffee_wifi_logv"):
-        if targets == frame.tables.get(("radio", "coffee_radio_starting_here")):
+        if targets == frame.tables.get(("radio", frame.guard)):
             return "nonnull"
     if (frame.name == "ieee80211_ioctl"
             and targets == frame.tables.get(("radio", "current_task_is_wifi_task"))):
-        # The manager cannot be the Wi-Fi task. Its handle is compared
+        # Neither owner is the Wi-Fi task. Its handle is compared
         # against s_wifi_task_hdl by the checked predicate above.
         return frozenset([0])
     return None
@@ -270,7 +291,7 @@ def branch(frame, op, args, facts):
     if (frame.name == "esp_cleanup_r" and op == "beq" and value in STREAMS.values()
             and facts.get(args[1]) == value):
         return True
-    if (frame.name == "coffee_radio_starting_here" and value == "manager_handle"
+    if (frame.name in MARKERS and frame.name == frame.guard and value == "owner_handle"
             and op in ("bnez", "bnez.n", "beqz", "beqz.n")):
         return op.startswith("bnez")
     if (frame.name == "ieee80211_ioctl" and op in ("bbsi", "bbci")
@@ -355,6 +376,7 @@ RADIO_FRAMES = {
     "current_task_is_wifi_task": (31, 32),
     "dig_gain_check": (69, 32),
     "esp_wifi_internal_on_coex_start": (52, 48),
+    "esp_wifi_sta_get_ap_info": (74, 32),
     "esp_wifi_ipc_internal": (254, 32),
     "force_txrx_off": (103, 32),
     "freq_get_i2c_data": (411, 64),

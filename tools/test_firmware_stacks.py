@@ -76,7 +76,7 @@ class FirmwareReceiptTests(unittest.TestCase):
                            "driver", "prefix", "allocation", "import", "task_budget",
                            "telemetry", "detached_recorder", "ring_method", "creation",
                            "gatt", "radio_start", "coexistence", "cleanup", "controller", "yield",
-                           "touch_device", "storage_owner", "storage_reserve",
+                           "panel", "speaker", "network", "touch_device", "storage_owner", "storage_reserve",
                            "storage_journal", "adc", "bus_teardown", "brew_cap", "radio"):
                 with self.subTest(change=change):
                     report = json.loads(receipt.read_text())
@@ -115,7 +115,8 @@ class FirmwareReceiptTests(unittest.TestCase):
                         for caller in graph.values():
                             if recorder in caller["callees"]:
                                 caller["callees"].remove(recorder)
-                    elif change in ("ring_method", "controller", "yield", "touch_device", "adc",
+                    elif change in ("panel", "speaker", "network",
+                                    "ring_method", "controller", "yield", "touch_device", "adc",
                                     "bus_teardown", "radio", "gatt", "radio_start", "coexistence", "cleanup"):
                         from tools.check_touch_stack import TOUCH_READ
                         graph = rust["platform"]["functions"]
@@ -129,6 +130,9 @@ class FirmwareReceiptTests(unittest.TestCase):
                             "radio": "ble_hs_hci_cmd_tx",
                             "yield": "vTaskSwitchContext",
                             "touch_device": TOUCH_READ,
+                            "panel": "spi_bus_lock_acquire_end",
+                            "speaker": "i2s_new_channel",
+                            "network": "esp_wifi_sta_get_ap_info",
                             "adc": "pump_pressure_read_conversion",
                             "bus_teardown": "coffee_bus_destroy",
                         }[change]
