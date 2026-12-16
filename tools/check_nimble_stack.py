@@ -83,8 +83,9 @@ def _console(platform, body):
 
 def _controller(body):
     _require(body("esp_bt_controller_init"),
-             "l32r a4,osi_funcs_p|l32r a11,osi_funcs_ro|movi a12,252|"
-             "s32i a10,a4,0|l32r a8,memcpy|callx8 a8|l32i a10,a4,0|"
+             "l32r a5,osi_funcs_p|s32i a10,a5,0|beqz a10|"
+             "l32r a11,osi_funcs_ro|movi a12,252|"
+             "l32r a8,memcpy|callx8 a8|l32i a10,a5,0|"
              "l32r a8,btdm_osi_funcs_register|callx8 a8", "OSI copy")
     register = body("btdm_osi_funcs_register")
     if register[1] != "mov a3,a2" or register[-4:] != [
