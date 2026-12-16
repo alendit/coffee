@@ -6,16 +6,24 @@ workspace can detach while the workers continue running. Rust is built
 as an allocation-free `no_std` static library. The platform allocates
 queues, task stacks, PSRAM workspaces and driver objects.
 
+[Client admission and revocation](../firmware/rust/client.rs) run synchronously
+on the calling thread. The binding copies the workspace and profile IDs into
+fixed buffers. Rust returns a single operation and takes its receipt on the
+next call. Replacing the client withdraws its identity, revokes control,
+resets brew authority, releases the pump override and checks outstanding
+commands before clearing receipts. An incomplete detach reports failure.
+A detach leaves the UART session and partially forwarded stock frame intact.
+
 ## Where to follow a request
 
 | Area and Rust entry | What that task decides | What crosses the platform boundary |
 | --- | --- | --- |
 | [UART supervisor](../firmware/rust/transport/lifecycle/supervisor.rs) and [workers](../firmware/rust/transport/worker.rs) | Session lifecycle, worker leases, forwarding, capture, command selection and cancellation | FIFO, pin routing, driver installation, task notifications and queue operations |
-| [Brew](../firmware/rust/brew/runtime.rs) | Command order, cycle, thermal prediction, recipes, duty, stop and [pump decisions](../firmware/rust/pump/state/decision.rs) | Snapshot transfer, clock, shared machine state, publication and wakeups |
+| [Brew](../firmware/rust/brew/runtime.rs) | Command order, cycle, thermal prediction, recipes, duty, stop and [pump decisions](../firmware/rust/pump/state/decision.rs) | Lock and clock operations, shared observations, queue delivery and wakeups |
 | [Pump](../firmware/rust/pump/port.rs) | Bus and device lifetime, startup, interface choice, calibration, retries, pressure and dimmer transfers | [IDF operations](../firmware/native_transport/pump_port_idf.hpp), UART handoff, preferences and status |
 | [Scale](../firmware/rust/scale/manager.rs) | Request and callback batches, [GATT](../firmware/rust/scale/gatt.rs), sampling, timer, tare and deadlines | NimBLE host and callbacks, handoff ring, notifications and shared snapshots |
 | [Telemetry](../firmware/rust/workers.rs) | [Frame assembly](../firmware/rust/ingress.rs), temperature, [heater history](../firmware/rust/meter.rs), loss handling, [shot records](../firmware/rust/recorder.rs) and summaries | Queue and clock operations, shared observations, snapshot publication and durable event handoff |
-| [Storage](../firmware/rust/storage.rs) | Media and database scheduling, bounded batches, [write admission](../firmware/rust/storage/admission.rs), receipts, retries and deferred flush | SQLite statements, schema, query and JSON handling, file I/O, network upload and OTA operations |
+| [Storage](../firmware/rust/storage.rs) | Media and database scheduling, [SQLite lifetime and transactions](../firmware/rust/storage/database.rs), bounded batches, [write admission](../firmware/rust/storage/admission.rs), receipts, retries and deferred flush | Driver calls, migrations, queries, file I/O, network upload and OTA operations |
 | [Display](../firmware/rust/display/worker.rs) and [touch](../firmware/rust/display/touch.rs) | Wake, gestures, frame admission, layout, bindings, [drawing commands](../firmware/rust/display/canvas.rs), graphs, OTA overlay and shot sound | Mailbox, PSRAM buffers, M5 canvas primitives, metrics, panel, touch and audio hardware |
 
 [OTA](../firmware/rust/ota.rs) runs on the storage path. Rust handles
@@ -34,7 +42,15 @@ involve C or C++.
   Detachment preserves a live session and in-flight injection. Closing
   a session preserves partially received stock frames. Workers return their
   lease and park between sessions.
-- Brew services at most one command before the next cycle. The pump
+- The [recipe owner](../firmware/rust/brew/recipes.rs) separates what the
+  user selected from the program pinned at request time and the recording
+  that is still live. A start event must match the request ID and execution timestamp.
+  A reserved stop survives a full telemetry queue. While that stop
+  is pending, a duplicate cannot enqueue another one. Consuming a deferred stop for an earlier shot
+  leaves the next request intact.
+- Brew services at most one command before the next cycle. The
+  [pump owner](../firmware/rust/pump/state/owner.rs) keeps the drive,
+  model, learning history, fit and generation together. Its
   candidate borrows one exclusive workspace. Preparation and publication
   hold separate short locks. Calculation runs between them. Publication
   checks shot identity, request, observations, generations, revisions and
@@ -49,34 +65,61 @@ involve C or C++.
   four shot events per pass. It checks database readiness after each write.
   Event and loss receipts can reuse the same aligned scratch because the
   previous borrow has ended.
+- The [SQLite adapter](../firmware/rust/storage/sqlite_adapter.rs) checks
+  the calling task before borrowing its private session. A ticket identifies
+  a slot and generation. Retiring a slot or draining the connection ends
+  access to the statement. A new connection cannot reuse an old ticket.
+  Rust commits pending readings before opening a durable write, preserves
+  the initial error through rollback and invalidates on fatal errors or
+  rollback failure. A busy close keeps the connection and heap for retry.
+  A failed admission retains its scratch until the caller consumes the
+  receipt. The C++ driver must finish every borrowed pointer operation
+  synchronously and supply a unique, stable platform task ID.
 - The display retains an acknowledged signature and overlay until the
   replacement is accepted. A failed mailbox read cannot wake a blank panel.
   The panel and mixer execute on separate stacks.
 
 ## What still depends on native code
 
-The controller workspace and browser workspace retain their interfaces.
-The MicroPython bindings, task creation, shared data plane, SQLite and OTA
-services, network receiver, pending-image watchdog and asynchronous SDK
-workers still contain native logic. The types protect Rust-side lifetimes.
-The adapters must supply initialized, aligned storage and valid handles,
-preserve exclusivity, and avoid reentry or retaining a borrowed pointer
-after return. A bounded command count alone gives no latency guarantee.
+The controller and browser workspace interfaces remain in place. The
+following application decisions still need Rust owners before the native
+side consists only of bindings and platform operations.
 
-| Measure | Reviewed `ba305956` | This revision |
-| --- | ---: | ---: |
-| Rust source lines | 11,863 | 32,251 |
-| C/C++ source and header lines | 61,201 | 49,119 |
-| Data-plane `portENTER_CRITICAL(&s_lock)` sites | 278 | 256 |
-| Linked Rust entries, standard / diagnostic | 193 / 203 | 175 / 182 |
+| Remaining work | Representative native implementation |
+| --- | --- |
+| Machine startup, failure cleanup, client identity storage and command handoff | [Data-plane startup](../firmware/native_transport/data_plane_startup.inc.hpp), [workspace binding](../firmware/native_transport/coffee_machine_session.inc.h), [UART lifecycle](../firmware/native_transport/coffee_uart_lifecycle.inc.h) |
+| Concurrent observations, recording and display publication, BLE callback handling | [Brew observations and events](../firmware/native_transport/data_plane_brew_lifecycle_events.inc.hpp), [display owner](../firmware/native_transport/data_plane_display_owner.inc.hpp), [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) |
+| Schema migration, SQL query and row handling, storage initialization | [SQLite startup](../firmware/native_transport/shot_store_lifecycle.inc.hpp), [recipe queries](../firmware/native_transport/shot_store_recipe_api.inc.hpp), [migrations](../firmware/native_transport/shot_store_migrations.inc.hpp) |
+| Upload lifecycle, image validation and installation, boot health and parts of recovery | [Network stream](../firmware/native_transport/network_stream.cpp), [OTA](../firmware/native_transport/data_plane_ota_processing.inc.hpp), [boot watchdog](../firmware/native_transport/coffee_ota_bootwatch.c), [recovery](../firmware/recovery/main/recovery_main.c) |
 
-Line counts cover tracked `.rs`, `.c`, `.cpp`, `.h` and `.hpp` files in
-`firmware/rust`, `firmware/native_transport` and `firmware/recovery`,
-excluding the embedded shot sound. The lock count covers `data_plane*`.
-These counts show how much native integration remains. They say nothing
-about lock contention or execution time.
+The adapters must enforce initialization, alignment, lock scope and
+non-reentry. Rust lifetimes cannot enforce the end of a raw pointer loan
+after it crosses the ABI. A bounded command count alone gives no latency
+guarantee.
 
 ## Verification
+
+The [combined replay](../tools/test_shot_storage_pipeline.py) links
+the production Rust owners, C/C++ application code and SQLite without
+MicroPython. It uses the [client harness](../tools/native_transport/test_machine_session.c)
+to replace the workspace between bytes two and three of a stock frame.
+An edit changes the selection from 75% to 65%. The shot keeps revision 1
+at 75%. A 43% acknowledgement updates the observed value while the 56%
+command keeps its generation. The original frame finishes unchanged.
+A subsequent revision fails at VFS sync. On reopening, revision 2 is
+still selected and the recorded shot still references revision 1.
+
+With the [host dependencies](firmware-build.md) installed, run the replay
+and lifecycle checks from the repository root.
+
+```sh
+python3 -m unittest \
+  tools.test_shot_storage_pipeline.ShotStoragePipelineTests.test_shot_queue_keeps_boundaries_and_history_after_reading_loss \
+  tools.test_native_brew_data_plane tools.test_machine_boot tools.test_shot_store
+```
+
+This tests the integrated path with simulated timing, queues and drivers.
+It does not boot the complete machine or restart a real interpreter.
 
 Run the [host and differential checks](firmware-build.md) and
 [linked stack checks](rust-stack.md). The host Port A tests inject failures

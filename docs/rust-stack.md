@@ -7,7 +7,7 @@ the same task entry. Bounds apply to synchronous execution under the
 [assumptions below](#assumptions-and-exclusions).
 
 **Storage is conditional.** The verifier follows the application to
-36 library entries. It checks the incoming path and the entry frame at each
+32 library entries. It checks the incoming path and the entry frame at each
 one. The remaining descendants still need upper bounds. A passing build
 therefore cannot establish absence of stack overflow across the firmware.
 
@@ -19,7 +19,7 @@ therefore cannot establish absence of stack overflow across the firmware.
 | UART supervisor | 4,096 | 3,536 | 1,280 | 1,280 | 2,256 |
 | Brew | 4,096 | 3,536 | 1,824 | 1,824 | 1,712 |
 | Pump | 3,584 | 3,024 | 2,416 | 2,416 | 608 |
-| Telemetry | 4,096 | 3,536 | 2,736 | 2,736 | 800 |
+| Telemetry | 4,096 | 3,536 | 2,720 | 2,720 | 816 |
 | Scale manager | 4,096 | 3,536 | 3,088 | 3,088 | 448 |
 | Touch | 3,072 | 2,512 | 1,552 | 1,552 | 960 |
 | Display | 4,096 | 3,536 | 2,928 | 2,928 | 608 |
@@ -42,6 +42,14 @@ before hardware startup and uses 3,072 bytes in both task creation paths.
 The pump allocation also increased by 512 bytes.
 
 ## Storage obligations
+
+The storage path now uses bounded Rust [decimal conversion](../firmware/rust/display/number.rs)
+and [capture JSON formatting](../firmware/rust/transport/capture/json.rs).
+SQLite errors are copied directly from the connection before the next
+operation. A busy close is retried with the connection still owned.
+The application no longer calls `_svfprintf_r`, `strftime`, `sqlite3_free` or
+`sqlite3_close_v2` on this path. The remaining SQLite calls can still
+invoke internal formatters, allocators and VFS callbacks.
 
 The storage task has 8,192 bytes. After the same 560 bytes and an extra
 2,048 bytes of headroom, 5,584 bytes remain. Three checks answer different
@@ -70,22 +78,38 @@ questions.
 | Open entry | Live before call | Required upper limit for whole invocation |
 | --- | ---: | ---: |
 | `esp_log` | 2,064 | 3,520 |
-| `sqlite3_finalize` | 1,872 | 3,712 |
-| `strftime` | 1,696 | 3,888 |
-| `sqlite3_exec` | 1,664 | 3,920 |
-| `sqlite3_prepare_v2` | 1,568 | 4,016 |
-| `sqlite3_step` | 1,536 | 4,048 |
+| `sqlite3_errmsg` | 1,840 | 3,744 |
+| `sqlite3_close`, `sqlite3_finalize`, `sqlite3_shutdown` | 1,680 | 3,904 |
+| `sqlite3_prepare_v2` | 1,584 | 4,000 |
+| `sqlite3_column_int64`, `sqlite3_column_text`, `sqlite3_step` | 1,536 | 4,048 |
+| `sqlite3_bind_text` | 1,408 | 4,176 |
+| `sqlite3_exec` | 1,392 | 4,192 |
+| `sqlite3_bind_int`, `sqlite3_bind_int64` | 1,376 | 4,208 |
+| `sqlite3_column_double`, `sqlite3_column_int` | 1,216 | 4,368 |
 | `vTaskDeleteWithCaps` | 1,184 | 4,400 |
-| `esp_restart` | 1,152 | 4,432 |
-| `_svfprintf_r` | 976 | 4,608 |
+| `esp_restart`, `sqlite3_clear_bindings`, `sqlite3_reset` | 1,152 | 4,432 |
+| `sqlite3_column_type` | 1,120 | 4,464 |
+| `sqlite3_bind_blob` | 1,072 | 4,512 |
+| `sqlite3_column_blob`, `sqlite3_column_bytes` | 992 | 4,592 |
+| `sqlite3_bind_double`, `sqlite3_bind_null` | 960 | 4,624 |
+| `sqlite3_vfs_register` | 912 | 4,672 |
+| `sqlite3_config`, `sqlite3_db_config`, `sqlite3_initialize`, `sqlite3_open_v2`, `sqlite3_table_column_metadata` | 880 | 4,704 |
+| `sqlite3_extended_errcode` | 448 | 5,136 |
 
 The main receipt's `rust.required_external_subtree_limits_bytes` lists
-all 31 SQLite calls and five other entries. These numbers are requirements.
+all 29 SQLite calls and three other entries. These numbers are requirements.
 A proof still needs the applicable SQLite query and schema limits, callbacks
 and nested VFS calls, the active logger and formatters, restart hooks and
 the network receiver's deletion path. That receiver can install an lwIP
 pthread semaphore destructor. Empty ELF thread-local sections alone do
 not exclude dynamically installed destructors.
+
+Starting the linked platform walk at each of these 32 entries leaves
+unresolved transfers in both variants. For example, the indirect jump in
+`sqlite3_step` occurs at `0x4208df7f` in the standard build and `0x4208dfff`
+in the diagnostic build. Closing this path requires verifying the dispatch
+targets and bounding the calls they reach. The allocation of a task stack
+and a successful replay alone give no such bound.
 
 ## How to check the argument
 
@@ -124,11 +148,11 @@ not exclude dynamically installed destructors.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 175 | 534 | 160 | 15 | 2,932 | 62 |
-| Bluetooth diagnostics | 182 | 541 | 167 | 15 | 2,952 | 62 |
+| Standard | 204 | 567 | 189 | 15 | 2,927 | 62 |
+| Bluetooth diagnostics | 211 | 574 | 196 | 15 | 2,947 | 62 |
 
 The graphs overlap. The reusable Rust entry limit is 880 bytes. The cleaning
-handoff reaches that limit. The complete brew task has a separate
+handoff and display scheduler reach that limit. The complete brew task has a separate
 1,952-byte limit checked both internally and after the platform join.
 Its peak is 1,824 bytes. The standalone cycle frame has its own 1,024-byte
 ceiling.
@@ -174,8 +198,13 @@ COFFEE_BLE_ATT_RX_DIAG=1 COFFEE_BUILD_NAME=build-coffee-rust-diag \
 ```
 
 Set `bundle` to an absolute artifact directory. With Python alone,
-check each ELF hash, graph equations, reachability checks, reserves,
-callback classification and conditional limits against the recorded data.
+check each ELF hash, public Rust and storage entry addresses, linked
+Xtensa frame sizes, graph equations, reachability, reserves, callback
+classification and conditional limits. The checker reads the three bytes
+of each linked windowed `ENTRY a1` instruction at its recorded address.
+A consistent reduction in both a recorded frame and its peak still fails
+when the instruction disagrees. ROM bodies and indirect targets require
+the full disassembly pass.
 
 ```sh
 python3 tools/check_firmware_stacks.py "$bundle/micropython.elf" \
@@ -211,27 +240,29 @@ COFFEE_BUILD_WORKSPACE="$work" COFFEE_BUILD_OUTPUT="$bundle" \
 
 Both builds include upstream through
 `b992e86366c965ee872e5d42815d8cfc11236341`. They differ in version stamp
-and diagnostic configuration. Changing sources, flags, tools or ROM requires
-fresh evidence.
+and diagnostic configuration. The standard checkout also includes the
+additional frame check and an updated startup test. Reanalysis of the diagnostic ELFs with
+the same checker reproduced both reports byte for byte. Changes to
+firmware sources, compiler flags, toolchain or ROM require fresh evidence.
 
 ### Standard
 
-Firmware `20261216044539` was built from `1d3f27552c1c83ad3e1fe064736ccf1f78d61fa1`.
+Firmware `20261216171230` was built from `4168906fc6e9f35e81b009d62335aafa39733579`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `428909721ae80befba8a91a67e131d8002d4da09ba444b481a487d8ad792db00` |
-| `stack-checks/result.json` | `2de56b1f6b36cab548aa7b0f4bc1f04dbf8a5547c01c6d87c86703b2dbd934db` |
-| `recovery.elf` | `c53f8067cfee4cbc2c76e0c7fa669ffae661919556c0b6962372b04203e81176` |
-| `stack-checks/recovery/result.json` | `14c3b51f12cd8f92922fb007d8ffb66b17d781c54a8f04e110b19e0f14bbe5bc` |
+| `micropython.elf` | `960f61a84cf1b2d91065dd8625b95ef5438874b44a1c44dbe30101e7d5a1bf4a` |
+| `stack-checks/result.json` | `a35dd47829d63aa3a1ebf8f9c5bc28366cf3088eda43881f2d07fea437dfadaf` |
+| `recovery.elf` | `f962e1cd4b361206126a6aee1ab43cbc94a48d31b7d072734cc5becef0f561f9` |
+| `stack-checks/recovery/result.json` | `6c34ca025b6d1501f9b37b3d986edb6a659468394451049b6444917fa1658a12` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261216043919` was built from `82992be5e68a3688a9cb97de917c92a29caf77e3`.
+Firmware `20261216163623` was built from `378eee99c6a1811b5a819692120f5178bde3dd4f`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `21ad041291e0efe949b6bde0442da8990994ef3487cace51d170a0f59c4dcdf1` |
-| `stack-checks/result.json` | `39f6d20c56e21c7969c584ad5ee4d5ae34fbea2dfc16269879aef27bfa889e90` |
-| `recovery.elf` | `3c9e3173ebbe9e8a23dc583c4fb24f899342415f8a62dd7ef7a08c947c691467` |
-| `stack-checks/recovery/result.json` | `728bdb7c2742bf8e22740d80a7e42883a2065cf3c8334109488f84e27940ea97` |
+| `micropython.elf` | `a240e43f82097b94d1f2607018d881adab884530a644ce61f136220b5f1cd8e1` |
+| `stack-checks/result.json` | `9be84999503239b156261c6c1aad3c7794ecd14979aa02a4408cbc1962692b50` |
+| `recovery.elf` | `7c55cf7ef3c987a27a96104b3b8ade6627544cdaff345d3e0528ec984f31b682` |
+| `stack-checks/recovery/result.json` | `f482dc31c2328c56da2e91f43222d427de5c79bbb049fb9f179ab75572d6794c` |
