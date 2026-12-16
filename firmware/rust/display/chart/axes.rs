@@ -14,11 +14,12 @@ pub(super) enum Trace {
 pub(super) enum Source<'a> {
     Bins(&'a Frame, &'a [u8], u8),
     Loading(&'a Frame),
-    History(&'a Window<'a>, &'a [f64]),
+    History(Window<'a>, &'a [f64]),
     Guide(f64),
 }
 
 impl Source<'_> {
+    #[inline(never)]
     fn point(&self, index: usize) -> Option<(u32, f64, bool)> {
         use Source::*;
         match self {
@@ -196,15 +197,8 @@ impl Canvas<'_> {
         }
     }
 
-    fn lane(
-        &mut self,
-        chart: &Chart,
-        lane: Option<&Lane>,
-        heater: Option<&Lane>,
-        top: i32,
-        height: i32,
-        goal: Option<&Goal>,
-    ) {
+    #[inline(never)]
+    fn grid(&mut self, chart: &Chart, lane: Option<&Lane>, top: i32, height: i32) {
         let (left, right) = (chart.left, chart.left + chart.width);
         let steps = if height < 30 {
             1
@@ -253,6 +247,19 @@ impl Canvas<'_> {
             }
             self.text(Op::Right, x, y - 6, &label.bytes);
         }
+    }
+
+    fn lane(
+        &mut self,
+        chart: &Chart,
+        lane: Option<&Lane>,
+        heater: Option<&Lane>,
+        top: i32,
+        height: i32,
+        goal: Option<&Goal>,
+    ) {
+        let (left, right) = (chart.left, chart.left + chart.width);
+        self.grid(chart, lane, top, height);
         let scale = lane.map(|l| Scale::new(l, top, height));
         if let Some(s) = &scale {
             if let Some(goal) = goal {
@@ -283,13 +290,8 @@ impl Canvas<'_> {
         }
     }
 
-    pub(super) fn chart(
-        &mut self,
-        chart: &Chart,
-        primary: Option<&Lane>,
-        secondary: Option<&Lane>,
-        goal: Option<&Goal>,
-    ) {
+    #[inline(never)]
+    fn time_axis(&mut self, chart: &Chart) {
         self.text(Op::Font, 0, 0, b"DejaVu12");
         self.color(MUTED);
         let span = chart.span;
@@ -335,6 +337,16 @@ impl Canvas<'_> {
             }
             at += step.get();
         }
+    }
+
+    pub(super) fn chart(
+        &mut self,
+        chart: &Chart,
+        primary: Option<&Lane>,
+        secondary: Option<&Lane>,
+        goal: Option<&Goal>,
+    ) {
+        self.time_axis(chart);
         if chart.mode == Mode::Review && secondary.is_some() {
             let lower = (chart.height - 15) / 2;
             self.lane(

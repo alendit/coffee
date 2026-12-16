@@ -51,7 +51,7 @@ fn span(frame: &Frame, goal: &Goal) -> u32 {
 }
 
 impl Canvas<'_> {
-    fn loading(&mut self, chart: &Chart, frame: &Frame, goal: &Goal, guided: bool) {
+    fn loading<'a>(frame: &'a Frame, goal: &Goal, guided: bool) -> Lane<'a> {
         let (mut low, mut high) = if guided {
             (f64::from(goal.value), f64::from(goal.value))
         } else {
@@ -76,15 +76,14 @@ impl Canvas<'_> {
         }
         let pad = (high - low) * 0.1;
         let pad = if pad > 1. { pad } else { 1. };
-        let heat = Lane {
+        Lane {
             low: floor(low - pad),
             high: ceil(high + pad),
             unit: b"C",
             trace: Trace::Reading,
             series: Source::Loading(frame),
             target: None,
-        };
-        self.chart(chart, Some(&heat), None, Some(goal));
+        }
     }
 
     pub(super) fn shot(&mut self, frame: &Frame, goal: Option<&Goal>) {
@@ -105,13 +104,19 @@ impl Canvas<'_> {
             return;
         }
         self.stages(&chart, frame);
+        let (primary, secondary) = Self::objectives(frame, goal);
+        self.chart(&chart, Some(&primary), secondary.as_ref(), goal);
+    }
+
+    #[inline(never)]
+    fn objectives<'a>(frame: &'a Frame, goal: Option<&Goal>) -> (Lane<'a>, Option<Lane<'a>>) {
         let graph = &frame.graph;
         let target = goal.map_or(f64::NAN, |g| f64::from(g.value));
         let guided = target.is_finite() && target > 0.;
         let pump = frame.pump_mode();
         if let Some(g) = goal {
             if frame.value[f::SHOT_LOADING] == 1.0 {
-                return self.loading(&chart, frame, g, guided);
+                return (Self::loading(frame, g, guided), None);
             }
             if matches!(pump, DRIVE | FLOW) {
                 let drive = pump == DRIVE;
@@ -136,7 +141,7 @@ impl Canvas<'_> {
                     series: Source::Bins(frame, bins, divisor as u8),
                     target: None,
                 };
-                return self.chart(&chart, Some(&lane), None, goal);
+                return (lane, None);
             }
         }
         let weighing = goal.is_some() && frame.weight_target();
@@ -154,7 +159,7 @@ impl Canvas<'_> {
             target: None,
         };
         if weighing {
-            return self.chart(&chart, Some(&weight), None, goal);
+            return (weight, None);
         }
         let measured = peak(&graph.pressure_trace, 0, 1);
         let command = peak(&graph.target_pressure_trace, measured as u8, 1);
@@ -173,11 +178,6 @@ impl Canvas<'_> {
             series: Source::Bins(frame, &graph.pressure_trace, 10),
             target: Some(Source::Bins(frame, &graph.target_pressure_trace, 10)),
         };
-        self.chart(
-            &chart,
-            Some(&pressure),
-            (mode == Mode::Review).then_some(&weight),
-            goal,
-        );
+        (pressure, goal.is_none().then_some(weight))
     }
 }

@@ -120,17 +120,22 @@ impl Canvas<'_> {
     }
 
     fn text(&mut self, op: Op, x: i32, y: i32, label: &[u8]) -> i32 {
-        let mut b = Buffer::default();
-        b.append(label);
-        self.send(Mark {
+        let mut mark = Mark {
             op,
             x: x as i16,
             y: y as i16,
             x2: 0,
             y2: 0,
             color: 0,
-            text: b.bytes,
-        })
+            text: UiPayload::default(),
+        };
+        for (c, &v) in mark.text.iter_mut().take(23).zip(label) {
+            if v == 0 {
+                break;
+            }
+            *c = v;
+        }
+        self.send(mark)
     }
 }
 

@@ -27,6 +27,7 @@ fn time(age: u64) -> u32 {
     }
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct Window<'a> {
     times: &'a [u64],
     first: usize,
@@ -90,6 +91,18 @@ impl Canvas<'_> {
             chart.width = i32::from(self.width) - chart.left - 55;
             chart.axis = chart.left + chart.width + 8;
         }
+        // SAFETY: all borrowed inputs remain valid until the last trace.
+        let (primary, secondary) = unsafe { Self::thermal(data) };
+        self.windows(&chart, data, false);
+        if primary.is_some() || secondary.is_some() {
+            self.chart(&chart, primary.as_ref(), secondary.as_ref(), None);
+        }
+        self.windows(&chart, data, true);
+    }
+
+    #[inline(never)]
+    unsafe fn thermal<'a>(data: &'a Readings) -> (Option<Lane<'a>>, Option<Lane<'a>>) {
+        let target = data.target;
         let n = usize::from(data.temperature_count.min(60));
         let m = usize::from(data.heater_count.min(60));
         let count = n.max(m);
@@ -132,20 +145,6 @@ impl Canvas<'_> {
             first,
             count,
         };
-        self.windows(&chart, data, false);
-        self.thermal(&chart, &window, values, heaters, data.target);
-        self.windows(&chart, data, true);
-    }
-
-    #[inline(never)]
-    fn thermal(
-        &mut self,
-        chart: &Chart,
-        window: &Window,
-        values: &[f64],
-        heaters: &[f64],
-        target: f64,
-    ) {
         let heat = heaters.iter().skip(window.first).any(|x| x.is_finite());
         let request = Lane {
             low: 0,
@@ -173,10 +172,7 @@ impl Canvas<'_> {
             }
         }
         if !low.is_finite() || low < f64::from(i32::MIN / 4) || high > f64::from(i32::MAX / 4) {
-            if heat {
-                self.chart(chart, None, Some(&request), None);
-            }
-            return;
+            return (None, heat.then_some(request));
         }
         let pad = (high - low) / 10.;
         let pad = if pad > 2. { pad } else { 2. };
@@ -188,6 +184,6 @@ impl Canvas<'_> {
             series: Source::History(window, values),
             target: target.is_finite().then_some(Source::Guide(target)),
         };
-        self.chart(chart, Some(&reading), heat.then_some(&request), None);
+        (Some(reading), heat.then_some(request))
     }
 }
