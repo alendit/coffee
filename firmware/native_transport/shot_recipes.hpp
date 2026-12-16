@@ -3,6 +3,7 @@
 #include "recipe_book.h"
 
 class ShotRecipes;
+static_assert(COFFEE_SHOT_STOP_REASON_BYTES == 64, "terminal reason ABI");
 
 extern "C" {
 #if defined(COFFEE_RECIPE_FIXTURE) && !defined(ESP_PLATFORM)
@@ -13,8 +14,11 @@ const coffee_recipe_slot_t *coffee_recipes_slot(const ShotRecipes *, uint8_t);
 const coffee_recipe_status_t *coffee_recipes_status(const void *);
 void coffee_recipes_select(ShotRecipes *, const coffee_shot_recipe_t *,
     const coffee_profile_program_t *, float);
-bool coffee_recipes_produce(ShotRecipes *, uint8_t, uint64_t, char *);
-void coffee_recipes_ack(ShotRecipes *, uint8_t, uint64_t, const char *, bool);
+uint8_t coffee_recipes_offer(ShotRecipes *, coffee_recipe_event_t *, const char *);
+bool coffee_recipes_ack(ShotRecipes *, const coffee_recipe_event_t *, bool);
+uint8_t coffee_recipes_deferred(const ShotRecipes *, coffee_recipe_event_t *, char *, bool);
+bool coffee_recipes_provisional(const ShotRecipes *, const coffee_recipe_event_t *, coffee_shot_start_t *);
+bool coffee_recipes_start_matches(const ShotRecipes *, const coffee_recipe_event_t *);
 bool coffee_recipes_update(ShotRecipes *, uint8_t);
 void coffee_recipes_record(ShotRecipes *, coffee_shot_start_t *, uint64_t);
 #ifndef ESP_PLATFORM

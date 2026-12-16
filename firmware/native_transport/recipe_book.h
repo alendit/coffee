@@ -24,7 +24,21 @@ typedef struct {
     uint8_t live_valid;
 } coffee_recipe_status_t;
 
-#define COFFEE_BOOK_STORAGE_BYTES 9704
+typedef struct {
+    uint64_t at_us;
+    uint8_t kind;
+    uint8_t terminal_status;
+    uint8_t thermal_close_reason;
+    char provisional_shot_id[COFFEE_SHOT_ID_BYTES];
+} coffee_recipe_event_t;
+
+#define COFFEE_BOOK_STORAGE_BYTES 9824
+#define COFFEE_BOOK_REJECT 0
+#define COFFEE_BOOK_SEND 1
+#define COFFEE_BOOK_DUPLICATE 2
+#define COFFEE_BOOK_NONE 3
+#define COFFEE_BOOK_WAIT_START 4
+#define COFFEE_BOOK_DRAIN 5
 #define COFFEE_BOOK_INITIAL 1
 #define COFFEE_BOOK_FINISH 2
 #define COFFEE_BOOK_CLEAR_LIVE 3

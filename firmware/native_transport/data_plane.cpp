@@ -101,12 +101,6 @@ static bool display_ui_snapshot(DisplayLayout &out);
 
 namespace {
 
-enum : uint8_t {
-    kPendingBrewTerminalEmpty = 0,
-    kPendingBrewTerminalQueued = 1,
-    kPendingBrewTerminalDeferred = 2,
-};
-
 constexpr char kLogDirectory[] = "/sd/coffee-logs";
 constexpr char kShotDataDirectory[] = "/sd/coffee-data";
 constexpr char kShotDatabasePath[] = "/sd/coffee-data/coffee.sqlite3";
@@ -183,24 +177,13 @@ enum TelemetryInputKind : uint8_t {
     TELEMETRY_INPUT_BREW_PROFILE = 5,
 };
 
-struct TelemetryBrewLifecycleInput {
-    uint8_t kind;
-    uint8_t terminal_status;
-    uint8_t thermal_close_reason;
-    uint8_t reserved;
-    uint64_t at_us;
-    char provisional_shot_id[COFFEE_SHOT_ID_BYTES];
+struct TelemetryBrewLifecycleInput : coffee_recipe_event_t {
     union {
-        coffee_profile_trace_entry_t pump_on;
         char stop_reason[COFFEE_SHOT_STOP_REASON_BYTES];
+        coffee_profile_trace_entry_t pump_on;
     };
-
-    bool same_terminal(const TelemetryBrewLifecycleInput &other) const {
-        return kind == other.kind && at_us == other.at_us &&
-            terminal_status == other.terminal_status &&
-            thermal_close_reason == other.thermal_close_reason;
-    }
 };
+static_assert(sizeof(TelemetryBrewLifecycleInput) <= 120, "bounded lifecycle queue item");
 
 struct TelemetryInput {
     uint8_t kind;
@@ -237,8 +220,6 @@ char s_temperature_learning_error[COFFEE_SHOT_ERROR_BYTES] = {};
 uint32_t s_temperature_learning_reset_epoch = 1;
 char s_stop_learning_error[COFFEE_SHOT_ERROR_BYTES] = {};
 ShotRecipes s_recipes;
-TelemetryBrewLifecycleInput s_pending_brew_terminal = {};
-uint8_t s_pending_brew_terminal_state = kPendingBrewTerminalEmpty;
 PumpOwner s_pump;
 coffee_pump_flow_debug_slot_t *s_pump_flow_debug_slots = nullptr;
 bool s_pump_flow_debug_enabled = false;

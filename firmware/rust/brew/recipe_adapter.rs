@@ -1,7 +1,8 @@
 //! ABI for the single lock-protected recipe owner. The two const views are
 //! borrowed only while the caller holds the lock, until the next mutation.
 use super::profile::Program;
-use super::recipes::{Id, Recipes};
+use super::recipes::Recipes;
+use crate::snapshots::RecipeEvent;
 use crate::snapshots::{Recipe, RecipeSlot, RecipeStatus, Snapshot, Start};
 
 #[unsafe(no_mangle)]
@@ -25,13 +26,37 @@ extern "C" fn coffee_recipes_select(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn coffee_recipes_produce(owner: &mut Recipes, kind: u8, at: u64, id: &mut Id) -> bool {
-    owner.produce(kind, at, id)
+extern "C" fn coffee_recipes_offer(
+    owner: &mut Recipes,
+    event: &mut RecipeEvent,
+    reason: &[u8; 64],
+) -> u8 {
+    owner.offer(event, reason)
 }
-
 #[unsafe(no_mangle)]
-extern "C" fn coffee_recipes_ack(owner: &mut Recipes, kind: u8, at: u64, id: &Id, queued: bool) {
-    owner.acknowledge(kind, at, id, queued)
+extern "C" fn coffee_recipes_ack(owner: &mut Recipes, event: &RecipeEvent, accepted: bool) -> bool {
+    owner.receipt(event, accepted)
+}
+#[unsafe(no_mangle)]
+extern "C" fn coffee_recipes_deferred(
+    owner: &Recipes,
+    event: &mut RecipeEvent,
+    reason: &mut [u8; 64],
+    timer: bool,
+) -> u8 {
+    owner.deferred(event, reason, timer)
+}
+#[unsafe(no_mangle)]
+extern "C" fn coffee_recipes_provisional(
+    owner: &Recipes,
+    event: &RecipeEvent,
+    start: &mut Start,
+) -> bool {
+    owner.provisional(event, start)
+}
+#[unsafe(no_mangle)]
+extern "C" fn coffee_recipes_start_matches(owner: &Recipes, event: &RecipeEvent) -> bool {
+    owner.start_matches(event)
 }
 
 #[unsafe(no_mangle)]

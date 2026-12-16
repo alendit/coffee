@@ -1034,7 +1034,7 @@ int main() {
         boundary = extract(source, "void telemetry_stop_input_boundary(",
                            "void telemetry_sync_stop_input_run(")
         witness = r'''
-#include "data_plane.h"
+#include "recipe_book.h"
 #include "coffee_ble.h"
 #include "gicar_egress_parser.hpp"
 #include "shot_recorder.h"

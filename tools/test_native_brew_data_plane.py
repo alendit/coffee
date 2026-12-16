@@ -59,12 +59,8 @@ void coffee_data_plane_control_owner_wake(void) {}
 
 enum { TELEMETRY_INPUT_BREW_LIFECYCLE = 41 };
 static const uint32_t kFreshMs = 5000U;
-enum {
-    kPendingBrewTerminalEmpty = 0,
-    kPendingBrewTerminalQueued = 1,
-    kPendingBrewTerminalDeferred = 2,
-};
-''' + extract_cpp_struct(source, "struct TelemetryBrewLifecycleInput {") + r'''
+#include "recipe_book.h"
+''' + extract_cpp_struct(source, "struct TelemetryBrewLifecycleInput : coffee_recipe_event_t {") + r'''
 typedef struct {
     uint8_t kind;
     union { TelemetryBrewLifecycleInput brew_lifecycle; } value;
@@ -86,8 +82,6 @@ ShotRecipes s_recipes;
 static char s_runtime_id[COFFEE_SHOT_RUNTIME_BYTES] = "runtime-test";
 static char s_firmware_revision[COFFEE_SHOT_FIRMWARE_BYTES] = "firmware-test";
 static char s_profile_revision[COFFEE_SHOT_PROFILE_BYTES] = "profile-test";
-static TelemetryBrewLifecycleInput s_pending_brew_terminal;
-static uint8_t s_pending_brew_terminal_state;
 static uint32_t s_telemetry_high_water;
 static uint32_t s_shot_admission_dropped;
 struct RecorderEventQueue {
@@ -350,7 +344,11 @@ int main(void) {
     assert(coffee_data_plane_brew_lifecycle(
         COFFEE_BREW_LIFECYCLE_STOP, 25000230, COFFEE_SHOT_COMPLETE,
         COFFEE_SHOT_THERMAL_CLOSE_NONE, "manual_stop"));
-    assert(s_pending_brew_terminal_state == kPendingBrewTerminalQueued);
+    const auto queued_stops = queue.depth;
+    assert(coffee_data_plane_brew_lifecycle(
+        COFFEE_BREW_LIFECYCLE_STOP, 25000230, COFFEE_SHOT_COMPLETE,
+        COFFEE_SHOT_THERMAL_CLOSE_NONE, "manual_stop"));
+    assert(queue.depth == queued_stops && !telemetry_finish_pending_brew_terminal(&state));
     process_brew_lifecycle_input(&state, queue.last.value.brew_lifecycle);
     assert(state.shot_recorder.stops == 1);
     assert(!strcmp(recorder_events.events[recorder_events.count - 1U].stop_reason,
@@ -376,7 +374,7 @@ int main(void) {
     assert(timer_snapshot.timer_state == COFFEE_MACHINE_TIMER_LAST_SHOT &&
            timer_snapshot.timer_seconds == 25U &&
            state.shot_recorder.stops == 1);
-    assert(s_pending_brew_terminal_state == kPendingBrewTerminalEmpty);
+    assert(!telemetry_finish_pending_brew_terminal(&state));
 
     // The sensor queue is full from REQUEST through START. Execution and
     // selection still advance, and history can catch up from the pinned recipe.
@@ -402,7 +400,6 @@ int main(void) {
     assert(!state.gicar_egress_gap_active && state.shot_recorder.active());
     assert(coffee_data_plane_brew_lifecycle(COFFEE_BREW_LIFECYCLE_STOP,
         33000000, COFFEE_SHOT_INTERRUPTED, COFFEE_SHOT_THERMAL_CLOSE_STEAM, NULL));
-    assert(s_pending_brew_terminal_state == kPendingBrewTerminalDeferred);
     assert(coffee_data_plane_brew_lifecycle(COFFEE_BREW_LIFECYCLE_REQUEST,
         34000000, 0, COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
     assert(telemetry_finish_pending_brew_terminal(&state));
@@ -419,8 +416,6 @@ int main(void) {
     queue.depth = 0;
     s_telemetry_high_water = 0;
     s_recipes.seed_status().recording_pending = false;
-    s_pending_brew_terminal_state = kPendingBrewTerminalEmpty;
-    memset(&s_pending_brew_terminal, 0, sizeof(s_pending_brew_terminal));
     memset(&s_recipes.seed_selected().recipe, 0, sizeof(s_recipes.seed_selected().recipe));
     coffee_text_copy(s_recipes.seed_selected().recipe.id, sizeof(s_recipes.seed_selected().recipe.id),
         "stop-native-recipe");

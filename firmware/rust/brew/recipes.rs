@@ -4,7 +4,7 @@
 
 use crate::brew::profile::Program;
 use crate::recorder::same_id;
-use crate::snapshots::{PumpDecision, TraceEntry};
+use crate::snapshots::{PumpDecision, RecipeEvent, TraceEntry};
 use crate::snapshots::{Recipe, RecipeSlot, RecipeStatus, Request, Snapshot, Start};
 
 include!(concat!(env!("OUT_DIR"), "/recipe_commands.rs"));
@@ -16,9 +16,55 @@ pub(crate) struct Recipes {
     requested: RecipeSlot,
     live: RecipeSlot,
     status: RecipeStatus,
+    terminal: Terminal,
 }
 
 const _: () = assert!(size_of::<Recipes>() <= STORAGE_BYTES && align_of::<Recipes>() <= 8);
+
+#[derive(PartialEq, Eq)]
+#[repr(u8)]
+enum Delivery {
+    Empty = 0,
+    Queued,
+    Deferred,
+}
+
+#[repr(C)]
+struct Terminal {
+    event: RecipeEvent,
+    reason: [u8; 64],
+    delivery: Delivery,
+}
+
+impl RecipeEvent {
+    fn terminal(&self) -> bool {
+        matches!(self.kind, STOP | WEIGHT_STOP)
+    }
+
+    fn valid(&self) -> bool {
+        if self.at_us == 0 {
+            return false;
+        }
+        if !self.terminal() {
+            return self.terminal_status == 0 && self.thermal_close_reason == THERMAL_CLOSE_NONE;
+        }
+        match self.terminal_status {
+            COMPLETE => self.thermal_close_reason == THERMAL_CLOSE_NONE,
+            INTERRUPTED => {
+                self.kind == STOP && self.thermal_close_reason <= THERMAL_CLOSE_OWNER_REVOKED
+            }
+            _ => false,
+        }
+    }
+
+    fn matches(&self, other: &Self) -> bool {
+        self.at_us == other.at_us
+            && self.kind == other.kind
+            && self.terminal_status == other.terminal_status
+            && self.thermal_close_reason == other.thermal_close_reason
+            && self.provisional_shot_id == other.provisional_shot_id
+    }
+}
 
 impl RecipeSlot {
     fn set(&mut self, recipe: &Recipe, program: &Program, target: f32) {
@@ -125,7 +171,97 @@ impl Recipes {
         true
     }
 
-    pub(super) fn produce(&mut self, kind: u8, at: u64, id: &mut Id) -> bool {
+    // Reserve a single terminal while the queue operation runs unlocked.
+    // Other stops may queue, but cannot take over this retry slot.
+    pub(super) fn offer(&mut self, event: &mut RecipeEvent, reason: &[u8; 64]) -> u8 {
+        if !event.valid() || !self.produce(event.kind, event.at_us, &mut event.provisional_shot_id)
+        {
+            return REJECT;
+        }
+        if event.terminal() {
+            if self.terminal.delivery == Delivery::Empty {
+                self.terminal.event = *event;
+                self.terminal.reason = *reason;
+                self.terminal.delivery = Delivery::Queued;
+            } else if self.terminal.event.matches(event) {
+                return DUPLICATE;
+            }
+        }
+        SEND
+    }
+
+    pub(super) fn deferred(
+        &self,
+        event: &mut RecipeEvent,
+        reason: &mut [u8; 64],
+        timer_owned: bool,
+    ) -> u8 {
+        if self.terminal.delivery != Delivery::Deferred {
+            return NONE;
+        }
+        *event = self.terminal.event;
+        *reason = self.terminal.reason;
+        if !timer_owned
+            && self.status.recording_pending != 0
+            && self.status.request.requested_us <= event.at_us
+        {
+            WAIT_START
+        } else {
+            DRAIN
+        }
+    }
+
+    pub(super) fn receipt(&mut self, event: &RecipeEvent, accepted: bool) -> bool {
+        if event.terminal() {
+            let tracked =
+                self.terminal.delivery != Delivery::Empty && self.terminal.event.matches(event);
+            if !accepted {
+                if tracked {
+                    self.terminal.delivery = Delivery::Deferred;
+                }
+                return tracked;
+            }
+            if tracked {
+                self.terminal.delivery = Delivery::Empty;
+            }
+        }
+        self.acknowledge(
+            event.kind,
+            event.at_us,
+            &event.provisional_shot_id,
+            accepted,
+        );
+        true
+    }
+
+    pub(super) fn provisional(&self, event: &RecipeEvent, start: &mut Start) -> bool {
+        let request = &self.status.request;
+        if event.kind != REQUEST
+            || self.status.recording_pending == 0
+            || request.requested_us != event.at_us
+            || request.shot_id[0] == 0
+            || !same_id(&request.shot_id, &event.provisional_shot_id)
+        {
+            return false;
+        }
+        start.id = request.shot_id;
+        start.recipe_id = self.requested.recipe.id;
+        start.recipe_revision = self.requested.recipe.revision;
+        start.preinfusion_enabled = self.requested.recipe.preinfusion_enabled;
+        start.requested_monotonic_us = event.at_us;
+        start.start_monotonic_us = event.at_us;
+        start.metric_definition_revision = 1;
+        true
+    }
+
+    pub(super) fn start_matches(&self, event: &RecipeEvent) -> bool {
+        let request = &self.status.request;
+        event.kind == START
+            && request.execution_start_us == event.at_us
+            && same_id(&request.shot_id, &event.provisional_shot_id)
+    }
+
+    fn produce(&mut self, kind: u8, at: u64, id: &mut Id) -> bool {
         let r = &mut self.status.request;
         match kind {
             REQUEST => return self.begin(at, id),
@@ -153,7 +289,7 @@ impl Recipes {
         true
     }
 
-    pub(super) fn acknowledge(&mut self, kind: u8, at: u64, id: &Id, queued: bool) {
+    fn acknowledge(&mut self, kind: u8, at: u64, id: &Id, queued: bool) {
         let r = &mut self.status.request;
         if at < r.requested_us || !same_id(&r.shot_id, id) {
             return;

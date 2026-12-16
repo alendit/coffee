@@ -154,7 +154,8 @@ OTA_COMMON = {"coffee_usb_ota_poc_record_valid", "coffee_ota_begin", "coffee_ota
 RECOVERY_ROOTS = OTA_COMMON | {"coffee_usb_ota_next", "coffee_recovery_step"}
 ROOTS = OTA_COMMON | {
     "coffee_recipes_stopped", "coffee_recipes_trace",
-    "coffee_recipes_produce", "coffee_recipes_ack", "coffee_recipes_slot",
+    "coffee_recipes_offer", "coffee_recipes_deferred",
+    "coffee_recipes_provisional", "coffee_recipes_start_matches", "coffee_recipes_ack", "coffee_recipes_slot",
     "coffee_recipes_project", "coffee_recipes_update", "coffee_recipes_record",
     "coffee_recipes_status", "coffee_recipes_select",
     "coffee_usb_ota_can_activate", "coffee_usb_ota_poc_record_init",

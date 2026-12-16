@@ -1,21 +1,11 @@
 extern "C" bool coffee_data_plane_brew_lifecycle(
     uint8_t kind, uint64_t at_us, uint8_t terminal_status,
     uint8_t thermal_close_reason, const char *stop_reason) {
-    if (at_us == 0 || kind < COFFEE_BREW_LIFECYCLE_REQUEST ||
-        kind > COFFEE_BREW_LIFECYCLE_PUMP_ON) return false;
     const bool terminal = kind == COFFEE_BREW_LIFECYCLE_STOP ||
         kind == COFFEE_BREW_LIFECYCLE_WEIGHT_STOP;
-    if ((terminal && terminal_status != COFFEE_SHOT_COMPLETE &&
-         terminal_status != COFFEE_SHOT_INTERRUPTED) ||
-        (kind == COFFEE_BREW_LIFECYCLE_WEIGHT_STOP &&
-         terminal_status != COFFEE_SHOT_COMPLETE) ||
-        (!terminal && (terminal_status != 0U ||
-            thermal_close_reason != COFFEE_SHOT_THERMAL_CLOSE_NONE)) ||
-        thermal_close_reason > COFFEE_SHOT_THERMAL_CLOSE_OWNER_REVOKED ||
-        (terminal_status == COFFEE_SHOT_COMPLETE &&
-            thermal_close_reason != COFFEE_SHOT_THERMAL_CLOSE_NONE)) return false;
     TelemetryInput input = {};
     input.kind = TELEMETRY_INPUT_BREW_LIFECYCLE;
+    input.value.brew_lifecycle = {};
     auto &event = input.value.brew_lifecycle;
     event.kind = kind;
     event.terminal_status = terminal_status;
@@ -30,49 +20,26 @@ extern "C" bool coffee_data_plane_brew_lifecycle(
             event.provisional_shot_id[i * 2U + 1U] = hex[random_id[i] & 0x0fU];
         }
     }
-    bool track_terminal = terminal;
-    if (terminal) {
-        if (stop_reason != nullptr)
-            coffee_text_copy(event.stop_reason,
-                sizeof(event.stop_reason), stop_reason);
-        portENTER_CRITICAL(&s_lock);
-        coffee_recipes_produce(&s_recipes, kind, at_us, event.provisional_shot_id);
-        if (s_pending_brew_terminal_state != kPendingBrewTerminalEmpty) {
-            if (s_pending_brew_terminal.same_terminal(event)) {
-                portEXIT_CRITICAL(&s_lock);
-                return true;
-            }
-            track_terminal = false;
-        } else {
-            s_pending_brew_terminal = event;
-            s_pending_brew_terminal_state = kPendingBrewTerminalQueued;
-        }
-        portEXIT_CRITICAL(&s_lock);
-    } else {
-        portENTER_CRITICAL(&s_lock);
-        if (!coffee_recipes_produce(&s_recipes, kind, at_us, event.provisional_shot_id)) {
-            portEXIT_CRITICAL(&s_lock);
-            return false;
-        }
-        if (kind == COFFEE_BREW_LIFECYCLE_PUMP_ON)
-            event.pump_on = s_recipes.trace(COFFEE_PROFILE_TRACE_PUMP_ON);
-        portEXIT_CRITICAL(&s_lock);
-    }
+    if (terminal && stop_reason)
+        coffee_text_copy(event.stop_reason, sizeof(event.stop_reason), stop_reason);
+    portENTER_CRITICAL(&s_lock);
+    const auto action = coffee_recipes_offer(&s_recipes, &event, event.stop_reason);
+    if (action == COFFEE_BOOK_SEND && kind == COFFEE_BREW_LIFECYCLE_PUMP_ON)
+        event.pump_on = s_recipes.trace(COFFEE_PROFILE_TRACE_PUMP_ON);
+    portEXIT_CRITICAL(&s_lock);
+    if (action != COFFEE_BOOK_SEND) return action == COFFEE_BOOK_DUPLICATE;
     auto queue = __atomic_load_n(&s_telemetry_queue, __ATOMIC_ACQUIRE);
     const bool queued = queue && xQueueSend(queue, &input, 0) == pdTRUE;
     if (!queued && terminal) {
-        if (!track_terminal) return false;
         portENTER_CRITICAL(&s_lock);
-        const bool retained = s_pending_brew_terminal_state != kPendingBrewTerminalEmpty &&
-            s_pending_brew_terminal.same_terminal(event);
-        if (retained) s_pending_brew_terminal_state = kPendingBrewTerminalDeferred;
+        const bool retained = coffee_recipes_ack(&s_recipes, &event, false);
         portEXIT_CRITICAL(&s_lock);
         return retained;
     }
     const uint32_t depth = queued ? uxQueueMessagesWaiting(queue) : 0;
     portENTER_CRITICAL(&s_lock);
     if (!terminal)
-        coffee_recipes_ack(&s_recipes, kind, at_us, event.provisional_shot_id, queued);
+        coffee_recipes_ack(&s_recipes, &event, queued);
     if (!queued) {
         if (s_shot_admission_dropped != UINT32_MAX) ++s_shot_admission_dropped;
     } else if (depth > s_telemetry_high_water) s_telemetry_high_water = depth;

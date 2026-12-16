@@ -97,6 +97,7 @@ const RECORDS: &[(&str, &str)] = &[
     ("shot_recipe", "Recipe"),
     ("recipe_slot", "RecipeSlot"),
     ("recipe_status", "RecipeStatus"),
+    ("recipe_event", "RecipeEvent"),
     ("recipe_progress", "Progress"),
     ("ota_upload_status", "UploadStatus"),
     ("display_ui_graph", "Graph"),
@@ -307,6 +308,25 @@ fn main() {
             .unwrap();
             assert!(source.contains("COFFEE_RECIPE_VICTORIA,\n    COFFEE_RECIPE_STAGES,"));
             writeln!(commands, "const STAGES: u8 = 1;").unwrap();
+            for name in [
+                "COMPLETE",
+                "INTERRUPTED",
+                "THERMAL_CLOSE_NONE",
+                "THERMAL_CLOSE_OWNER_REVOKED",
+            ] {
+                let pattern = format!("COFFEE_SHOT_{name} = ");
+                let code = source
+                    .split_once(&pattern)
+                    .unwrap()
+                    .1
+                    .split(',')
+                    .next()
+                    .unwrap()
+                    .trim()
+                    .parse::<u8>()
+                    .unwrap();
+                writeln!(commands, "const {name}: u8 = {code};").unwrap();
+            }
             let kinds = source
                 .split_once("} coffee_brew_lifecycle_kind_t;")
                 .unwrap()
