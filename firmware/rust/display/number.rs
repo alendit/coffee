@@ -1,13 +1,13 @@
 //! Fixed-size decimal conversion for the panel's %f fields and three
 //! significant digit shot targets. No variadic calls, heap or formatter
 //! callbacks. Convert the binary fraction exactly before rounding once.
-use super::text::{Format, Text, Words};
+use super::text::{Buffer, Format, Text};
 
 // A finite double is m * 2^e with m < 2^53 and -1074 <= e <= 971.
 // At worst the integer coefficient m * 5^1074 has 767 decimal digits.
 // Positive exponents need at most 309. Store four digits per word.
 struct Decimal<'a> {
-    words: &'a mut Words,
+    words: &'a mut [u16],
     used: usize,
     bottom: i32,
     top: i32,
@@ -111,88 +111,116 @@ impl Decimal<'_> {
 impl Text<'_> {
     #[inline(never)]
     pub(super) fn number(&mut self, value: f64, format: Format, significant: bool) {
-        if self.full() {
-            return;
-        }
-        let sign = if value.is_sign_negative() {
-            b'-'
-        } else {
-            format.sign
-        };
-        if !value.is_finite() {
-            if sign != 0 {
-                self.push(sign);
-            }
-            self.append(if value.is_nan() { b"nan" } else { b"inf" });
-            return;
-        }
-        self.words.fill(0);
-        let mut d = Decimal {
-            words: self.words,
-            used: 0,
-            bottom: 0,
-            top: 0,
-            carry: i32::MIN,
-        };
-        d.set(value);
-        let out = &mut self.buffer;
-        let mut places = format.precision.unwrap_or(6);
-        let mut exponent = 0;
-        if significant {
-            d.round(d.top - 2);
-            if !(-4..3).contains(&d.top) {
-                exponent = d.top;
-            }
-            places = (2 + exponent - d.top) as usize;
-            while places > 0 && d.rounded(exponent - places as i32) == 0 {
-                places -= 1;
-            }
-        } else {
-            // Deeper requested precision can only add trailing zeroes.
-            d.round(-(places.min(1074) as i32));
-        }
-        let high = d.top.max(exponent);
-        let len = (high - exponent + 1) as usize
-            + usize::from(sign != 0)
-            + usize::from(places != 0)
-            + places;
-        let padding = format.width.saturating_sub(len);
-        if !format.left && !format.zero {
-            out.repeat(b' ', padding);
-        }
+        decimal(
+            &mut self.buffer,
+            self.words,
+            value,
+            format,
+            if significant { 3 } else { 0 },
+        );
+    }
+}
+
+// Storage and display use the same binary-to-decimal rounding. The largest
+// f32 coefficient has 112 decimal digits (24 bits times 5^149), so the
+// storage task needs 28 base-10000 words, not the full panel workspace.
+#[unsafe(no_mangle)]
+extern "C" fn coffee_json_real(out: &mut core::mem::MaybeUninit<[u8; 24]>, value: f32) {
+    let mut buf = Buffer::default();
+    if value.is_finite() {
+        decimal(
+            &mut buf,
+            &mut [0; 28],
+            f64::from(value),
+            Format::default(),
+            6,
+        );
+    } else {
+        buf.append(b"null");
+    }
+    out.write(buf.bytes);
+}
+
+#[inline(never)]
+fn decimal(out: &mut Buffer, words: &mut [u16], value: f64, format: Format, significant: i32) {
+    if out.full() {
+        return;
+    }
+    let sign = if value.is_sign_negative() {
+        b'-'
+    } else {
+        format.sign
+    };
+    if !value.is_finite() {
         if sign != 0 {
             out.push(sign);
         }
-        if !format.left && format.zero {
-            out.repeat(b'0', padding);
+        out.append(if value.is_nan() { b"nan" } else { b"inf" });
+        return;
+    }
+    words.fill(0);
+    let mut d = Decimal {
+        words,
+        used: 0,
+        bottom: 0,
+        top: 0,
+        carry: i32::MIN,
+    };
+    d.set(value);
+    let mut places = format.precision.unwrap_or(6);
+    let mut exponent = 0;
+    if significant != 0 {
+        d.round(d.top - (significant - 1));
+        if !(-4..significant).contains(&d.top) {
+            exponent = d.top;
         }
-        for power in (exponent..=high).rev() {
-            if out.full() {
-                return;
-            }
-            out.push(b'0' + d.rounded(power));
+        places = (significant - 1 + exponent - d.top) as usize;
+        while places > 0 && d.rounded(exponent - places as i32) == 0 {
+            places -= 1;
         }
-        if places != 0 {
-            out.push(b'.');
+    } else {
+        // Deeper requested precision can only add trailing zeroes.
+        d.round(-(places.min(1074) as i32));
+    }
+    let high = d.top.max(exponent);
+    let len =
+        (high - exponent + 1) as usize + usize::from(sign != 0) + usize::from(places != 0) + places;
+    let padding = format.width.saturating_sub(len);
+    if !format.left && !format.zero {
+        out.repeat(b' ', padding);
+    }
+    if sign != 0 {
+        out.push(sign);
+    }
+    if !format.left && format.zero {
+        out.repeat(b'0', padding);
+    }
+    for power in (exponent..=high).rev() {
+        if out.full() {
+            return;
         }
-        for i in 1..=places {
-            if out.full() {
-                return;
-            }
-            out.push(b'0' + d.rounded(exponent - i as i32));
+        out.push(b'0' + d.rounded(power));
+    }
+    if places != 0 {
+        out.push(b'.');
+    }
+    for i in 1..=places {
+        if out.full() {
+            return;
         }
-        if exponent != 0 {
-            out.push(b'e');
-            out.push(if exponent < 0 { b'-' } else { b'+' });
-            let absolute = exponent.unsigned_abs();
-            if absolute < 10 {
-                out.push(b'0');
-            }
-            out.unsigned(absolute);
+        out.push(b'0' + d.rounded(exponent - i as i32));
+    }
+    if exponent != 0 {
+        out.push(b'e');
+        out.push(if exponent < 0 { b'-' } else { b'+' });
+        let absolute = exponent.unsigned_abs();
+        if absolute < 10 {
+            out.push(b'0');
         }
-        if format.left {
-            out.repeat(b' ', padding);
-        }
+        out.unsigned(absolute);
+    }
+    if format.left {
+        out.repeat(b' ', padding);
     }
 }
 
@@ -203,6 +231,64 @@ mod tests {
 
     unsafe extern "C" {
         fn snprintf(dst: *mut c_char, size: usize, fmt: *const c_char, ...) -> c_int;
+    }
+
+    #[test]
+    fn stored_json_matches_six_significant_digit_numbers() {
+        let mut seed = 0x76a309ab_u32;
+        for value in [
+            0.0,
+            -0.0,
+            0.00009999996,
+            999999.5,
+            123456.5,
+            f32::from_bits(1),
+            f32::MAX,
+            f32::MIN_POSITIVE,
+            f32::NAN,
+            f32::NEG_INFINITY,
+        ]
+        .into_iter()
+        .chain((0..65536).map(|_| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            f32::from_bits(seed)
+        })) {
+            let mut expected = [0u8; 24];
+            if value.is_finite() {
+                unsafe {
+                    snprintf(
+                        expected.as_mut_ptr().cast(),
+                        expected.len(),
+                        c"%.6g".as_ptr(),
+                        f64::from(value),
+                    );
+                }
+            } else {
+                expected[..4].copy_from_slice(b"null");
+            }
+            let mut result = core::mem::MaybeUninit::uninit();
+            coffee_json_real(&mut result, value);
+            let actual = unsafe { result.assume_init() };
+            // Darwin's printf can retain a trailing fractional zero on
+            // exact halfway cases (9642105 becomes 9.64210e+06). Require
+            // identical digits, signs and exponents modulo that padding.
+            fn parts(bytes: &[u8]) -> (&str, &str) {
+                let text = core::ffi::CStr::from_bytes_until_nul(bytes)
+                    .unwrap()
+                    .to_str()
+                    .unwrap();
+                let (m, e) = text.split_once('e').unwrap_or((text, ""));
+                let digits = if m.contains('.') {
+                    m.trim_end_matches('0').trim_end_matches('.')
+                } else {
+                    m
+                };
+                (digits, e)
+            }
+            assert_eq!(parts(&actual), parts(&expected), "{value:e}");
+        }
     }
 
     #[test]

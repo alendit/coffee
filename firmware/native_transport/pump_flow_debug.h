@@ -2,6 +2,7 @@
 #define COFFEE_PUMP_FLOW_DEBUG_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "pump_strength_status.h"
@@ -231,6 +232,11 @@ typedef struct coffee_pump_flow_debug_page {
     coffee_pump_flow_debug_page_record_t records[
         COFFEE_PUMP_FLOW_DEBUG_PAGE_MAX];
 } coffee_pump_flow_debug_page_t;
+
+#ifdef __cplusplus
+extern "C" size_t coffee_debug_json(const coffee_pump_flow_debug_page_t *,
+    const char *, uint32_t, char *, size_t);
+#endif
 
 #ifdef __cplusplus
 static_assert(sizeof(coffee_pump_flow_debug_snapshot_wire_t) <=

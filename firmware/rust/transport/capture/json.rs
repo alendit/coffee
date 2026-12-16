@@ -256,3 +256,132 @@ pub unsafe extern "C" fn coffee_capture_record_jsonl(
         0
     }
 }
+
+// Storage queries use validated fixed-size shot identifiers. There is no
+// allocation and partial records never acquire a successful page receipt.
+impl Line<'_> {
+    fn debug_page(
+        &mut self,
+        page: &crate::snapshots::DebugPage,
+        id: &[u8; 33],
+        offset: u32,
+    ) -> Option<()> {
+        if page.count > 4 {
+            return None;
+        }
+        let end = id.iter().position(|&b| b == 0)?;
+        self.append(br#"{"shot_id":""#)?;
+        self.append(id.get(..end)?)?;
+        self.append(br#"","offset":"#)?;
+        self.number(offset.into())?;
+        self.append(br#","next_offset":"#)?;
+        self.number(page.next_offset.into())?;
+        self.append(br#","eof":"#)?;
+        self.append(if page.eof != 0 { b"true" } else { b"false" })?;
+        self.append(br#","records":["#)?;
+        for (i, record) in page
+            .records
+            .iter()
+            .take(usize::from(page.count))
+            .enumerate()
+        {
+            if record.payload_length == 0 {
+                return None;
+            }
+            if i != 0 {
+                self.byte(b',')?;
+            }
+            self.append(br#"{"sequence":"#)?;
+            self.number(record.sequence)?;
+            self.append(br#","at_us":"#)?;
+            self.number(record.at_us)?;
+            self.append(br#","kind":"#)?;
+            self.number(record.kind.into())?;
+            self.append(br#","version":"#)?;
+            self.number(record.format_version.into())?;
+            self.append(br#","payload_hex":""#)?;
+            self.hex(record.payload.get(..usize::from(record.payload_length))?)?;
+            self.append(br#""}"#)?;
+        }
+        self.append(b"]}\0")
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_debug_json(
+    page: &crate::snapshots::DebugPage,
+    id: &[u8; 33],
+    offset: u32,
+    dest: *mut MaybeUninit<u8>,
+    capacity: usize,
+) -> usize {
+    if dest.is_null() || capacity > isize::MAX as usize {
+        return 0;
+    }
+    // The query owner reserves an exclusive output region separate from its inputs.
+    let mut line = Line(unsafe { core::slice::from_raw_parts_mut(dest, capacity) });
+    if line.debug_page(page, id, offset).is_some() {
+        capacity - line.0.len() - 1
+    } else {
+        0
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn coffee_capture_stamp(
+    out: &mut MaybeUninit<[u8; 32]>,
+    year: u32,
+    date: u32,
+    time: u32,
+) -> bool {
+    if !(2024..=9999).contains(&year) || date > 1231 || time > 235960 {
+        return false;
+    }
+    let bytes = out.write([0; 32]);
+    bytes[8] = b'T';
+    bytes[15] = b'Z';
+    for (mut value, target) in [(year * 10000 + date, 0..8), (time, 9..15)] {
+        for slot in bytes.iter_mut().take(target.end).skip(target.start).rev() {
+            *slot = b'0' + (value % 10) as u8;
+            value /= 10;
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+mod storage_tests {
+    use super::*;
+    #[test]
+    fn debug_records_respect_capacity_and_the_utc_log_catalog() {
+        let mut stamp = MaybeUninit::uninit();
+        assert!(coffee_capture_stamp(&mut stamp, 2024, 229, 50403));
+        assert_eq!(&unsafe { stamp.assume_init() }[..17], b"20240229T050403Z\0");
+        assert!(!coffee_capture_stamp(&mut stamp, 2023, 101, 0));
+        let mut page = crate::snapshots::DebugPage::EMPTY;
+        page.count = 1;
+        page.next_offset = 8;
+        page.eof = 1;
+        page.records[0].sequence = u64::MAX;
+        page.records[0].at_us = 987654;
+        page.records[0].kind = 2;
+        page.records[0].format_version = 1;
+        page.records[0].payload_length = 2;
+        page.records[0].payload[..2].copy_from_slice(&[0x0f, 0xae]);
+        let mut id = [0; 33];
+        id[..2].copy_from_slice(b"id");
+        let value = br#"{"shot_id":"id","offset":7,"next_offset":8,"eof":true,"records":[{"sequence":18446744073709551615,"at_us":987654,"kind":2,"version":1,"payload_hex":"0fae"}]}"#;
+        for cap in 0..=value.len() + 1 {
+            let mut out = [0x55_u8; 256];
+            let size = unsafe { coffee_debug_json(&page, &id, 7, out.as_mut_ptr().cast(), cap) };
+            assert!(out[cap..].iter().all(|&b| b == 0x55));
+            if cap <= value.len() {
+                assert_eq!(size, 0);
+            } else {
+                assert_eq!(size, value.len());
+                assert_eq!(&out[..size], value);
+                assert_eq!(out[size], 0);
+            }
+        }
+    }
+}

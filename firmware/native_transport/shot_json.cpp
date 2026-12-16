@@ -4,6 +4,8 @@
 #include <math.h>
 #include <stdio.h>
 
+extern "C" void coffee_json_real(char (*output)[24], float value);
+
 namespace {
 
 class Writer {
@@ -57,12 +59,8 @@ public:
     }
 
     void real_number(float value) {
-        if (!isfinite(value)) {
-            raw("null");
-            return;
-        }
-        char buffer[32];
-        snprintf(buffer, sizeof(buffer), "%.6g", static_cast<double>(value));
+        char buffer[24];
+        coffee_json_real(&buffer, value);
         raw(buffer);
     }
 

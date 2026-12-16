@@ -270,15 +270,13 @@ void process_shot_request(ShotStorage &storage, const coffee_shot_request_t &req
                 &query.flow_debug_page);
             sqlite_us = static_cast<uint32_t>(now_us() - started);
             if (rc == SQLITE_OK) {
-                uint8_t page_eof = 0;
                 const uint64_t encode_started = now_us();
-                json_length = encode_flow_debug_page(
-                    query.flow_debug_page, request.id,
-                    request.offset, json, json_capacity,
-                    &next_offset, &eof);
+                const auto &page = query.flow_debug_page;
+                json_length = coffee_debug_json(&page, request.id, request.offset, json, json_capacity);
+                next_offset = page.next_offset;
+                eof = page.eof != 0;
                 c_json_us = static_cast<uint32_t>(now_us() - encode_started);
                 if (json_length == 0) rc = SQLITE_TOOBIG;
-                (void)page_eof;
             }
             break;
         }

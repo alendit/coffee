@@ -166,7 +166,7 @@ static int s_lock;
 static coffee_pump_flow_debug_slot_t *s_pump_flow_debug_slots;
 static bool s_pump_flow_debug_enabled;
 static uint32_t s_pump_flow_debug_dropped_decisions;
-static coffee_pump_strength_state_t s_pump_strength;
+static PumpOwner s_pump;
 ''' + capture_helper + ready_helper + r'''
 static coffee_pump_flow_shot_fit_t run(bool capture) {
     coffee_pump_flow_settings_t settings = {};
@@ -223,11 +223,11 @@ int main() {
     assert(memcmp(&without_capture, &with_capture, sizeof(with_capture)) == 0);
     static coffee_pump_flow_debug_slot_t slots[COFFEE_PUMP_FLOW_DEBUG_SLOT_COUNT] = {};
     slots[0].state = COFFEE_PUMP_FLOW_DEBUG_SLOT_READY;
-    coffee_pump_strength_init(&s_pump_strength);
-    assert(coffee_pump_strength_begin_shot(&s_pump_strength,
+    coffee_pump_strength_init(&s_pump.state);
+    assert(coffee_pump_strength_begin_shot(&s_pump.state,
                                          "capture", "recipe", 1, 80));
     assert(flow_debug_storage_ready_slot(slots) == -1);
-    assert(coffee_pump_strength_end_shot(&s_pump_strength, "capture"));
+    assert(coffee_pump_strength_end_shot(&s_pump.state, "capture"));
     assert(flow_debug_storage_ready_slot(slots) == 0);
 }
 '''

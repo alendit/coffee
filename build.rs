@@ -61,6 +61,8 @@ const RECORDS: &[(&str, &str)] = &[
     ("touch_event_ring", "TouchRing"),
     ("touch_event_batch", "TouchBatch"),
     ("radio_turn", "RadioTurn"),
+    ("pump_flow_debug_page_record", "DebugRow"),
+    ("pump_flow_debug_page", "DebugPage"),
     ("pump_flow_debug_command", "PumpReceipt"),
     ("pump_flow_debug_decision", "PumpDebug"),
     ("pump_turn", "PumpTurn"),
@@ -376,7 +378,12 @@ fn main() {
         let (prefix, _) = source
             .split_once(&end)
             .unwrap_or_else(|| panic!("missing {name}"));
-        let (_, fields) = prefix.rsplit_once("typedef struct {").unwrap();
+        let tag = if *name == "pump_flow_debug_page" {
+            "typedef struct coffee_pump_flow_debug_page {"
+        } else {
+            "typedef struct {"
+        };
+        let (_, fields) = prefix.rsplit_once(tag).unwrap();
         writeln!(
             out,
             "#[derive(Clone, Copy)] #[repr(C)] pub struct {rust} {{"
@@ -432,7 +439,7 @@ fn write_fields(out: &mut String, fields: &str, sizes: &BTreeMap<&str, usize>) {
             let name = fields.next().unwrap();
             let mut ty = ty.to_owned();
             for size in fields.rev() {
-                let size = size.strip_suffix(']').unwrap();
+                let size = size.strip_suffix(']').unwrap().trim();
                 let n = size.parse::<usize>().unwrap_or_else(|_| sizes[size]);
                 assert!(n > 0);
                 ty = format!("[{ty}; {n}]");

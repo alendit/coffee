@@ -27,7 +27,6 @@ DATA_PLANE_OWNER_FILES = {
         "data_plane_shot_loss_storage.inc.hpp",
         "data_plane_temperature_learning_storage.inc.hpp",
         "data_plane_shot_store_events.inc.hpp",
-        "data_plane_flow_debug_storage.inc.hpp",
         "data_plane_shot_request.inc.hpp",
         "data_plane_log_request.inc.hpp",
         "data_plane_storage_worker.inc.hpp",
@@ -92,7 +91,6 @@ DATA_PLANE_OWNER_FILES = {
         "data_plane_pump_owner.inc.hpp",
         "data_plane_pump_flow_api.inc.hpp",
         "data_plane_flow_debug.inc.hpp",
-        "data_plane_flow_debug_storage.inc.hpp",
     ),
     "core": ("data_plane.cpp", "data_plane_startup.inc.hpp"),
 }

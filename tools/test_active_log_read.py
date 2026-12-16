@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from tools.rust_host import rust_link_args
 from tools.native_source import read_native_source
 
 
@@ -60,7 +61,7 @@ class ActiveLogReadTests(unittest.TestCase):
             binary = path / "test-active-log-read"
             built = subprocess.run([
                 compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror",
-                "-I", str(CORE_DIR), str(path / "test.cpp"), "-o", str(binary)],
+                "-I", str(CORE_DIR), str(path / "test.cpp"), *rust_link_args(), "-o", str(binary)],
                 capture_output=True, text=True, check=False)
             self.assertEqual(built.returncode, 0, built.stderr)
             completed = subprocess.run([str(binary)], capture_output=True,

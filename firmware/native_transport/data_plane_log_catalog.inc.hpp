@@ -278,7 +278,10 @@ bool open_new_log() {
     char stamp[32] = {};
     bool has_wall_clock = epoch >= 1704067200 &&
         gmtime_r(&epoch, &utc) != nullptr &&
-        strftime(stamp, sizeof(stamp), "%Y%m%dT%H%M%SZ", &utc) != 0;
+        utc.tm_year >= 124 && utc.tm_year <= 8099 &&
+        coffee_capture_stamp(&stamp, utc.tm_year + 1900,
+            (utc.tm_mon + 1) * 100 + utc.tm_mday,
+            utc.tm_hour * 10000 + utc.tm_min * 100 + utc.tm_sec);
     if (!has_wall_clock) {
         {
             coffee_text_t output_text = coffee_text_begin(stamp, sizeof(stamp));
