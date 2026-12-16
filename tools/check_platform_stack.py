@@ -55,7 +55,7 @@ RADIO_CALLBACKS = {
 DISPATCH = {**PUMP_CALLBACKS, **RADIO_CALLBACKS,
             "coffee::display::worker::invoke": {"coffee_panel_service"},
             "coffee::display::touch::invoke": {"coffee_touch_service"}}
-DRIVERS = {*BOOT, *xt.TASK_STACK}
+DRIVERS = {*BOOT, *xt.TASK_STACK, panel.MIXER}
 
 
 def verify(rust):
@@ -114,6 +114,10 @@ def verify(rust):
                     or tasks[name]["address"] != addr or tasks[name]["bytes"] != xt.TASK_STACK[name]
                     or rust["functions"].get(addr, {}).get("name") != name):
                 raise ValueError(f"incorrect full task budget for {name}")
+        elif name == panel.MIXER:
+            available = panel.MIXER_STACK - rust["port_reserve_bytes"] - rust["irq_reserve_bytes"]
+            if not path or prefix != 0 or path["available_bytes"] != available:
+                raise ValueError("incorrect speaker task budget")
         elif prefix <= 0:
             raise ValueError(f"missing driver prefix for {name}")
         if (addr not in graph or graph[addr]["name"] != name or not path
@@ -173,13 +177,23 @@ def verify(rust):
     for method in (panel.FILL, panel.ALPHA, panel.PLAY, panel.GFX + "Panel_LCD::writeImage("):
         if not any(n and n.startswith(method) for n in linked):
             raise ValueError(f"unverified display dispatch to {method}")
+    speaker = reachable([roots[panel.MIXER]["address"]])
+    required = {"i2s_channel_enable", "i2s_channel_disable", "i2s_channel_write",
+                "i2s_tx_channel_start", "i2s_tx_channel_stop", "i2s_rx_channel_start",
+                "i2s_rx_channel_stop", "gdma_start", "gdma_stop", "vTaskDelete"}
+    if missing := required - {graph[pc]["name"] for pc in speaker}:
+        raise ValueError(f"missing speaker paths to {sorted(missing)}")
+    if not any(n["name"] == panel.BEGIN and "xTaskCreatePinnedToCore" in
+               {graph[child]["name"] for child in n["callees"] if child in graph}
+               for n in graph.values()):
+        raise ValueError("missing speaker task creation")
     # Restrict the controller, inherited stream cleanup and synchronous
-    # Wi-Fi call assumptions to their verified entry points. display_open
-    # only calls vTaskDelete(NULL) on startup failure.
+    # Wi-Fi call assumptions to their verified entry points. Both the mixer
+    # and failed display setup only delete their own task.
     guards = (
         ({"nimble_port_init"}, {"esp_bt_controller_init", "r_lld_env_init", "r_lld_env_deinit"}),
-        ({"nimble_port_init", panel.OPEN}, {"vTaskDelete", "vPortTCBPreDeleteHook", "_reclaim_reent",
-                                           "esp_cleanup_r"}),
+        ({"nimble_port_init", panel.OPEN, panel.MIXER},
+         {"vTaskDelete", "vPortTCBPreDeleteHook", "_reclaim_reent", "esp_cleanup_r"}),
         ({"nimble_port_init", "esp_wifi_sta_get_ap_info"},
          {"ieee80211_ioctl", *ble.radio.CONTEXTS}),
     )
@@ -314,8 +328,9 @@ class Frame:
         self.dynamic_bytes = 0
         self.returns = False
         self.guard = None
-        self.graphics = name not in ble.radio.CONTEXTS and ("lgfx" in name or "display_" in name or "m5::" in name or
-                         name in ("coffee_panel_service", "coffee_canvas_draw"))
+        self.graphics = name not in ble.radio.CONTEXTS and (
+            "lgfx" in name or "display_" in name or "m5::" in name
+            or name in (panel.BEGIN, "coffee_panel_service", "coffee_canvas_draw"))
         self.count = PHY_SWITCHES.get(name)
         self.switch = None
         self.read_words = None
@@ -358,6 +373,8 @@ class Frame:
     def initial(self):
         if self.graphics and (state := panel.initial(self.name, touch)):
             return state
+        if self.name in ("i2s_channel_enable", "i2s_channel_disable"):
+            return {"a2": frozenset([panel.I2S])}
         if self.name in ("spi_bus_lock_acquire_start", "spi_bus_lock_acquire_end"):
             return {"a2": frozenset([sd.LOCK_DEV])}
         if self.name == "Cache_Op_Addr":
@@ -429,9 +446,7 @@ class Frame:
                 and value == frozenset([RING_HANDLE]))
 
     def check_arguments(self, targets, facts, pc):
-        if (self.name == panel.OPEN and targets & self.tables["panel", "delete"]
-                and facts.get("a10") != frozenset([0])):
-            raise ValueError("unverified task deletion on display failure")
+        panel.check_mixer_call(self, targets, facts, pc)
         for _, caller, entry in ble.radio.MARKERS.values():
             if targets & self.tables.get(("radio", entry), set()):
                 if self.name != caller or not facts.get("radio_active"):

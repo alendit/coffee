@@ -547,6 +547,9 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission, evidence_path=N
             raise RuntimeError(f"{task} allocation differs from its stack contract")
         start = _select_symbol(symbols, task, lambda n: n == task)[0]
         platform.charge(task, start, 0, allocation - fixed_reserve - irq_admission, paths)
+    mixer = check_platform_stack.panel.MIXER
+    platform.charge(mixer, platform.by_name[mixer][0], 0,
+                    check_platform_stack.panel.MIXER_STACK - fixed_reserve - irq_admission, paths)
     evidence["platform"] = platform.evidence()
     evidence["required_external_subtree_limits_bytes"] = limits
     if evidence_path is not None:

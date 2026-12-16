@@ -40,6 +40,10 @@ PLAY = "m5::Speaker_Class::_play_raw("
 ARC = BASE + "drawEllipseArc("
 AMP = "m5::M5Unified::_speaker_enabled_cb_cores3(void*, bool)"
 OPEN = "(anonymous namespace)::display_open(coffee_display_timing::Audio&)"
+BEGIN = "_ZN2m513Speaker_Class5beginEv$part$0"
+MIXER = "m5::Speaker_Class::spk_task(void*)"
+MIXER_STACK = 3072
+I2S = -1126
 
 
 def bind_board(p, rules, touch):
@@ -130,6 +134,34 @@ def bind_board(p, rules, touch):
     rules._require(audio, "s32i a9,a6,0x3a8|l32i a9,a1,124", "speaker callback")
     rules._require(audio, "s32i a2,a6,0x3ac|movi a12,44", "speaker context")
     t[SPEAKER, 0x334] = {addr(AMP)}
+    t["panel", "create"] = {addr("xTaskCreatePinnedToCore")}
+    t["panel", "mixer"] = {addr(MIXER)}
+
+    # The channel methods are installed by i2s_new_channel and fixed
+    # until deletion. Charge both TX and RX implementations on all calls.
+    construct = rules._instructions(p, "i2s_new_channel", names, blocks=True)
+    rules._require(construct,
+                   "l32r a10,i2s_tx_channel_start|s16i a11,a9,32|s32i a10,a9,140|"
+                   "l32r a10,i2s_tx_channel_stop|s32i a12,a9,20|s32i a10,a9,144|s32i a9,a3,0",
+                   "I2S TX callbacks")
+    rules._require(construct,
+                   "l32r a10,i2s_rx_channel_start|movi a13,1|s32i a10,a9,140|"
+                   "ssl a12|sll a11,a13|l32r a10,i2s_rx_channel_stop|movi a6,14|"
+                   "moveqz a11,a6,a12|s32i a15,a9,8|s32i a11,a9,56|s32i a14,a9,20|"
+                   "s32i a7,a9,24|s32i a10,a9,144|s32i a9,a4,0", "I2S RX callbacks")
+    for offset, method in ((140, "start"), (144, "stop")):
+        t[I2S, offset] = {addr(f"i2s_{kind}_channel_{method}") for kind in ("tx", "rx")}
+
+
+def check_mixer_call(frame, targets, facts, pc):
+    if (frame.name in (OPEN, MIXER) and targets & frame.tables["panel", "delete"]
+            and facts.get("a10") != frozenset([0])):
+        raise ValueError(f"unverified display task deletion at {pc:#x}")
+    if frame.name == BEGIN and targets & frame.tables["panel", "create"]:
+        if (facts.get("a10") != frame.tables["panel", "mixer"]
+                or facts.get("a12") != frozenset([MIXER_STACK])):
+            raise ValueError(f"unverified speaker task allocation at {pc:#x}")
+
 
 
 def bind(platform, rules, touch):
@@ -213,7 +245,7 @@ def initial(name, touch):
         if name.startswith(GFX + "Bus_SPI::writePixels("):
             result["a3"] = frozenset([PIXELS])
         return result
-    if name.startswith(("m5::Speaker_Class::begin(", "m5::Speaker_Class::end(")):
+    if name.startswith((BEGIN, "m5::Speaker_Class::begin(", "m5::Speaker_Class::end(")):
         return receiver(SPEAKER)
     if name.startswith(BASE + "~LGFXBase("):
         return receiver(SPRITE)
@@ -239,7 +271,7 @@ def incoming(name, frame, op, args):
         return False
     return ((name.startswith(DUMMY) and frame == 32 and args == ["a8", "a1", "32"])
             or (name.startswith(ARC) and frame == 64 and args == ["a8", "a1", "64"])
-            or (name.startswith(PLAY) and frame == 80 and args == ["a8", "a1", "84"]))
+            or (name.startswith(PLAY) and frame == 80 and args == ["a10", "a1", "84"]))
 
 
 def store(frame, op, args, facts):

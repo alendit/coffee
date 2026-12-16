@@ -76,7 +76,7 @@ class FirmwareReceiptTests(unittest.TestCase):
                            "driver", "prefix", "allocation", "import", "task_budget",
                            "telemetry", "detached_recorder", "ring_method", "creation",
                            "gatt", "radio_start", "coexistence", "cleanup", "controller", "yield",
-                           "panel", "speaker", "network", "touch_device", "storage_owner", "storage_reserve",
+                           "mixer", "mixer_budget", "panel", "speaker", "network", "touch_device", "storage_owner", "storage_reserve",
                            "storage_journal", "adc", "bus_teardown", "brew_cap", "radio"):
                 with self.subTest(change=change):
                     report = json.loads(receipt.read_text())
@@ -94,6 +94,9 @@ class FirmwareReceiptTests(unittest.TestCase):
                         caller = next(node for node in rust["functions"].values()
                                       if node["platform_callees"])
                         caller["platform_callees"].popitem()
+                    elif change == "mixer_budget":
+                        from tools.check_panel_stack import MIXER
+                        rust["selected_task_paths"]["Platform " + MIXER]["available_bytes"] += 16
                     elif change == "task_budget":
                         rust["selected_task_paths"]["Platform coffee_brew_task"]["available_bytes"] += 16
                     elif change == "brew_cap":
@@ -115,7 +118,7 @@ class FirmwareReceiptTests(unittest.TestCase):
                         for caller in graph.values():
                             if recorder in caller["callees"]:
                                 caller["callees"].remove(recorder)
-                    elif change in ("panel", "speaker", "network",
+                    elif change in ("mixer", "panel", "speaker", "network",
                                     "ring_method", "controller", "yield", "touch_device", "adc",
                                     "bus_teardown", "radio", "gatt", "radio_start", "coexistence", "cleanup"):
                         from tools.check_touch_stack import TOUCH_READ
@@ -132,6 +135,7 @@ class FirmwareReceiptTests(unittest.TestCase):
                             "touch_device": TOUCH_READ,
                             "panel": "spi_bus_lock_acquire_end",
                             "speaker": "i2s_new_channel",
+                            "mixer": "i2s_channel_enable",
                             "network": "esp_wifi_sta_get_ap_info",
                             "adc": "pump_pressure_read_conversion",
                             "bus_teardown": "coffee_bus_destroy",
@@ -222,6 +226,42 @@ class FirmwareStackTests(unittest.TestCase):
             [prefix+"objdump", "-d", "--start-address=%#x" % address,
              self.original], text=True)
         return assembly, address, size, name
+
+    def test_speaker_stack_in_both_create_branches(self):
+        # The old 2304 B allocation was 80 B short on the I2S shutdown
+        # path once the interrupt and Xtensa reserves were included.
+        from tools import check_panel_stack as panel, check_rust_stack as xt
+        from tools.check_platform_stack import Frame
+        for alternative in (3072, 2304):
+            asm, address, size, _ = self.assemble(f"""
+                .text
+                .literal .Ltask, 0x42004000
+                .literal .Lcreate, 0x42005000
+                .literal .Lstack, 3072
+                .literal .Lother, {alternative}
+                .global main
+                .type main, @function
+                .align 4
+                main:
+                    entry a1, 32
+                    l32r a10, .Ltask
+                    l32r a12, .Lstack
+                    l32r a8, .Lcreate
+                    beqz a3, 1f
+                    l32r a12, .Lother
+                1:  callx8 a8
+                    retw.n
+                .size main, . - main
+            """, "-Wl,-Ttext=0x42000000")
+            frame = Frame(panel.BEGIN, set(), {("panel", "mixer"): {0x42004000},
+                                               ("panel", "create"): {0x42005000}})
+            def check_create():
+                return xt.calls(asm, address, size, 32, panel.BEGIN, platform=frame)
+            if alternative == 3072:
+                self.assertEqual(check_create(), {0x42005000})
+            else:
+                with self.assertRaisesRegex(ValueError, "speaker task allocation"):
+                    check_create()
 
     def test_literal_call_after_unreachable_alignment_bytes(self):
         from tools.check_storage_startup_stack import _parse_symbols

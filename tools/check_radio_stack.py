@@ -81,8 +81,8 @@ def _options(p, body, require):
 
 def _cleanup(p, listing, body, require):
     # On a failed start the OSI adapter can delete the controller task.
-    # The display task may also delete itself before opening. Neither
-    # installs TLSP destructors. Both inherit the three standard
+    # Display setup and the mixer may also delete their own task. They
+    # install no TLSP destructors and inherit the three standard
     # streams. Verify the callback and stream slots copied by newlib.
     require(body("esp_libc_init"),
             "l32r a8,_impure_data|l32r a9,_global_impure_ptr|movi a10,4|"
