@@ -58,6 +58,9 @@ def compare_display(work, flags, archive):
                     ROOT / "tools/native_transport/compare_display.c",
                     archive, "-lm", "-o", binary], check=True)
     subprocess.run([binary], check=True)
+    model = upstream("display_model.h")
+    helpers = model[model.index("static inline int coffee_display_profile_pump("):]
+    (work / "original_objectives.h").write_text(helpers[:helpers.index("typedef struct {")])
     (work / "original_bindings.hpp").write_text(upstream("display_bindings.hpp"))
     subprocess.run(["c++", "-std=c++11", "-I", work, *flags,
                     ROOT / "tools/native_transport/compare_labels.cpp",
@@ -65,7 +68,11 @@ def compare_display(work, flags, archive):
     subprocess.run([binary], check=True)
     original = work / "original"
     original.mkdir(exist_ok=True)
-    for name in ("ready_graph.h", "display_chart.h", "display_shot_plot.hpp"):
+    render = upstream("display_render.hpp")
+    (original / "pages.hpp").write_text(
+        render[render.index("static void fit_plan_text("):render.index("void display_live_graph(")]
+        + render[render.index("static void display_version("):render.index("void display_retained_apply(")])
+    for name in ("ready_graph.h", "display_chart.h", "display_shot_plot.hpp", "display_standby.hpp"):
         (original / name).write_text(upstream(name))
     subprocess.run(["c++", "-std=c++11", "-I", work, *flags,
                     ROOT / "tools/native_transport/compare_charts.cpp",

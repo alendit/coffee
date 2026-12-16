@@ -4488,7 +4488,7 @@ int main() {
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
         source = read_native_source("data_plane.cpp")
-        start = source.index("void display_ui_apply(")
+        start = source.index("static void display_set_font(")
         end = source.index("\ncoffee_log_file_t s_files", start)
         apply_code = source[start:end]
         witness = r'''
@@ -5194,12 +5194,24 @@ int main() {
         start = source.index("constexpr uint8_t kTaskGraphTemperature")
         end = source.index("\ncoffee_display_timing::Snapshot display_timing_snapshot(", start)
         graph_renderer = source[start:end]
-        start = source.index("void display_ui_apply(")
+        start = source.index("static void display_set_font(")
         end = source.index("\ncoffee_log_file_t s_files", start)
         apply_code = source[start:end]
-        render = (CORE_DIR / "display_render.hpp").read_text(encoding="utf-8")
-        start = render.index('extern "C" int coffee_canvas_draw(')
-        live_graph = render[start:render.index("\nstatic void fit_plan_text(", start)]
+        live_graph = r'''
+#include "display_canvas.hpp"
+#include "display_bindings.hpp"
+static void display_live_graph(M5Canvas &canvas, const coffee_display_frame_t &frame) {
+    auto output = display_surface(canvas);
+    DisplayPass pass = {};
+    static const coffee_display_model_t model = {};
+    pass.frame = &frame;
+    pass.model = &model;
+    pass.goal = frame.view == COFFEE_DISPLAY_BREW ? &frame.goal : nullptr;
+    coffee_display_cursor_t cursor = {};
+    cursor.command.opcode = COFFEE_DISPLAY_UI_LIVE_GRAPH;
+    coffee_display_paint(&output, &pass, &cursor, nullptr);
+}
+'''
         witness = r'''
 #include "data_plane.h"
 #include "display_model.h"
@@ -5251,6 +5263,7 @@ public:
     void setTextColor(uint16_t foreground, uint16_t) {
         text_color = foreground;
     }
+    void drawPixel(int, int, uint16_t) {}
     void drawCircle(int, int, int, uint16_t) {}
     void drawArc(int, int, int, int, int, int, uint16_t) {}
     void drawString(const char *text, int x, int y) {
@@ -5374,7 +5387,7 @@ int main() {
         auto output = display_surface(ready);
         const coffee_chart_readings_t data = {
             95, 0, temperatures, nullptr, nullptr, nullptr, 60, 0, true, false};
-        coffee_display_chart(&output, nullptr, nullptr, &data);
+        coffee_display_paint(&output, nullptr, nullptr, &data);
         display_live_graph(brewing, live_frame);
         for (uint16_t color : {kDisplayGrid, kDisplayBlue}) {
             assert(has_color(ready, color) && has_color(brewing, color));
@@ -5882,7 +5895,7 @@ int main() {
         self.assertIsNotNone(compiler)
         source = read_native_source("data_plane.cpp")
         start = source.index("bool display_ui_stale_at(")
-        end = source.index("\nvoid display_ui_apply(", start)
+        end = source.index("\nstatic void display_set_font(", start)
         helper = source[start:end]
         witness = r'''
 #include "display_timing.h"

@@ -5,8 +5,7 @@
 extern "C" const char coffee_firmware_version[];
 
 enum class DisplayAction : uint8_t {
-    Done, Primitive, PanelText, Plan, Statistics, Summary, LiveGraph,
-    Chart, ChartWithWindows,
+    Done, Primitive, Paint, Chart, ChartWithWindows,
 };
 
 struct DisplayPass {

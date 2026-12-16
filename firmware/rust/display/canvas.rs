@@ -1,14 +1,16 @@
-//! The chart engine runs on a detached frame. A paint operation borrows
+//! Paint a detached frame on the panel. A paint operation borrows
 //! one fixed-width primitive. Editor previews use batches so a MicroPython
 //! allocation or exception can never unwind across a live Rust call.
-use super::{field as f, text::Buffer};
+use super::{admit::op, field as f, render::Pass, text::Buffer};
 use crate::{
     Context,
-    snapshots::{Frame, Goal, Model, UiPayload},
+    snapshots::{Cursor, Frame, Goal, Model, UiPayload},
 };
 use core::mem::MaybeUninit;
 
 mod axes;
+mod pages;
+mod panel;
 mod shot;
 mod stages;
 mod thermal;
@@ -30,6 +32,9 @@ enum Op {
     Right,
     Measure,
     Rect,
+    Face,
+    Pixel,
+    Smooth,
 }
 
 #[derive(Clone, Copy)]
@@ -195,10 +200,10 @@ impl Chart {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn coffee_display_chart(
+pub unsafe extern "C" fn coffee_display_paint(
     canvas: &mut Canvas<'_>,
-    frame: Option<&Frame>,
-    goal: Option<&Goal>,
+    pass: Option<&Pass<'_>>,
+    cursor: Option<&Cursor>,
     thermal: Option<&thermal::Readings<'_>>,
 ) {
     if !matches!((canvas.width, canvas.height), (320, 240) | (240, 320)) {
@@ -207,8 +212,26 @@ pub unsafe extern "C" fn coffee_display_chart(
     if let Some(batch) = canvas.preview.as_mut() {
         batch.total = 0;
     }
-    if let Some(frame) = frame {
-        canvas.shot(frame, goal);
+    if let (Some(pass), Some(cursor)) = (pass, cursor) {
+        match cursor.command.opcode {
+            op::LIVE_GRAPH => canvas.shot(pass.frame, pass.goal),
+            op::PLAN => {
+                if let Some(page) = pass.plan {
+                    canvas.plan(pass.frame, page, cursor);
+                }
+            }
+            op::STATISTICS => {
+                if let Some(stats) = pass.statistics {
+                    if pass.frame.view == 0 {
+                        canvas.summary(stats);
+                    } else {
+                        canvas.statistics(stats);
+                    }
+                }
+            }
+            op::TEXT | op::TEXT_RIGHT => canvas.panel_text(pass.frame, cursor),
+            _ => (),
+        }
     } else if let Some(readings) = thermal {
         // SAFETY: valid for the duration of this call, each non-null
         // sample source covers its count (times covers the larger count).

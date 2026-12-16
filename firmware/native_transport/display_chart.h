@@ -7,7 +7,8 @@
 
 enum {
     COFFEE_CHART_LINE, COFFEE_CHART_DOT, COFFEE_CHART_FONT, COFFEE_CHART_COLOR,
-    COFFEE_CHART_TEXT, COFFEE_CHART_TEXT_RIGHT, COFFEE_CHART_MEASURE, COFFEE_CHART_RECT
+    COFFEE_CHART_TEXT, COFFEE_CHART_TEXT_RIGHT, COFFEE_CHART_MEASURE, COFFEE_CHART_RECT,
+    COFFEE_CHART_FACE, COFFEE_CHART_PIXEL, COFFEE_CHART_SMOOTH,
 };
 
 // The panel borrows one mark at a time. Previews ask for copied batches so
@@ -47,8 +48,9 @@ typedef struct {
 #ifdef __cplusplus
 extern "C" {
 #endif
-void coffee_display_chart(coffee_canvas_t *, const coffee_display_frame_t *,
-                          const coffee_display_goal_t *, const coffee_chart_readings_t *);
+struct DisplayPass;
+void coffee_display_paint(coffee_canvas_t *, const struct DisplayPass *,
+                          const coffee_display_cursor_t *, const coffee_chart_readings_t *);
 #ifdef __cplusplus
 }
 #endif

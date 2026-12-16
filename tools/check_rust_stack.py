@@ -161,7 +161,7 @@ ROOTS = OTA_COMMON | {
     "coffee_telemetry_task", "coffee_storage_task", "coffee_recorder_step",
     "coffee_admission_step", "coffee_shot_event_has_minimum_duration",
     "coffee_shot_start_utc_for_capture",
-    "coffee_display_link", "coffee_display_validate", "coffee_display_next", "coffee_display_chart",
+    "coffee_display_link", "coffee_display_validate", "coffee_display_next", "coffee_display_paint",
     "coffee_touch_task", "coffee_touch_history",
     "coffee_display_task", "coffee_display_utc", "coffee_display_update", "coffee_display_shot_observation",
     "coffee_brew_task",

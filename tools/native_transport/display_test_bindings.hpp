@@ -16,7 +16,7 @@ inline void display_resolve_command(coffee_display_ui_command_t &command,
     coffee_display_cursor_t cursor = {};
     DisplayCoefficient coefficient = {};
     const auto action = coffee_display_next(&pass, &cursor, &coefficient);
-    assert(action == DisplayAction::Primitive || action == DisplayAction::PanelText);
+    assert(action == DisplayAction::Primitive || action == DisplayAction::Paint);
     command = cursor.command;
     assert(coffee_display_next(&pass, &cursor, &coefficient) == DisplayAction::Done);
 }

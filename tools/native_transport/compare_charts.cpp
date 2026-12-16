@@ -3,11 +3,13 @@
 #include <assert.h>
 #include <limits.h>
 #include <vector>
+#include "display_bindings.hpp"
 #include "ready_graph.h"
 
 #undef COFFEE_DISPLAY_CHART_H
 #undef COFFEE_READY_GRAPH_H
 namespace original {
+#include "original_objectives.h"
 #include "original/ready_graph.h"
 #include "original/display_shot_plot.hpp"
 }
@@ -39,6 +41,7 @@ struct Capture {
             assert(strlen(text) < sizeof(mark.text));
             strcpy(mark.text, text);
         }
+        if (kind == COFFEE_CHART_FACE) unit = x ? x / 2 + 1 : 6;
         calls.push_back(mark);
         return kind == COFFEE_CHART_MEASURE ? int(strlen(text)) * unit : 0;
     }
@@ -48,7 +51,40 @@ struct Capture {
     void drawString(const char *text, int x, int y) {
         push(COFFEE_CHART_TEXT, x, y, 0, 0, 0, text);
     }
+    void drawRightString(const char *text, int x, int y) {
+        push(COFFEE_CHART_TEXT_RIGHT, x, y, 0, 0, 0, text);
+    }
+    void drawLine(int x, int y, int x2, int y2, uint16_t color) {
+        push(COFFEE_CHART_LINE, x, y, x2, y2, color, nullptr);
+    }
+    void drawSmoothLine(int x, int y, int x2, int y2, uint16_t color) {
+        push(COFFEE_CHART_SMOOTH, x, y, x2, y2, color, nullptr);
+    }
+    void drawPixel(int x, int y, uint16_t color) {
+        push(COFFEE_CHART_PIXEL, x, y, 0, 0, color, nullptr);
+    }
+    void setTextColor(uint16_t color, uint16_t background) {
+        assert(background == kDisplayBackground);
+        push(COFFEE_CHART_COLOR, 0, 0, 0, 0, color, nullptr);
+    }
+    void setFont(const int *size) {
+        push(COFFEE_CHART_FACE, *size, 0, 0, 0, 0, nullptr);
+    }
+    int textWidth(const char *text) {
+        return push(COFFEE_CHART_MEASURE, 0, 0, 0, 0, 0, text);
+    }
 };
+
+extern "C" const char coffee_firmware_version[] = "20261204091532";
+namespace original {
+using M5Canvas = Capture;
+namespace fonts {
+static const int Font0 = 0, DejaVu9 = 9, DejaVu12 = 12, DejaVu18 = 18, DejaVu24 = 24, DejaVu40 = 40;
+}
+#undef COFFEE_DISPLAY_BINDINGS_HPP
+#include "original_bindings.hpp"
+#include "original/pages.hpp"
+}
 
 static int before(void *c, unsigned kind, int x, int y, int x2, int y2, uint16_t ink, const char *s) {
     return static_cast<Capture *>(c)->push(kind, x, y, x2, y2, ink, s);
@@ -71,6 +107,102 @@ static size_t compare(unsigned trial, const Capture &a, const Capture &b) {
     }
     assert(x.size() == y.size());
     return x.size();
+}
+
+static size_t pages() {
+    size_t marks = 0;
+    for (unsigned i = 0; i < 2048; ++i) {
+        Capture a = {i % 2 ? 240 : 320, 4 + int(pick(7)), {}}, b = a;
+        coffee_canvas_t surface = {&b, after, nullptr, uint16_t(a.width()), uint16_t(a.height())};
+        static const coffee_display_model_t model = {};
+        coffee_display_frame_t frame = {};
+        DisplayPass pass = {};
+        pass.frame = &frame;
+        pass.model = &model;
+        pass.paint = true;
+        strcpy(pass.firmware, coffee_firmware_version);
+        pass.count = 1;
+        coffee_display_ui_command_t command = {};
+        pass.commands = &command;
+        coffee_display_cursor_t cursor = {};
+        DisplayCoefficient words = {};
+        if (i % 5 == 0) {
+            frame.view = COFFEE_DISPLAY_PLAN;
+            pass.plan = &frame.plan;
+            command.opcode = COFFEE_DISPLAY_UI_PLAN;
+            strcpy(frame.recipe_name, "Café lungo torréfié");
+            frame.value[COFFEE_DISPLAY_FIELD_staged] = pick(2);
+            auto &p = frame.plan;
+            if (pick(2)) strcpy(p.heading, "Pressure controlled");
+            p.page = 3;
+            p.count = 12;
+            p.row_count = pick(8);
+            for (auto &row : p.rows) {
+                strcpy(row[0], "Long stage café crème");
+                strcpy(row[1], "35.5 g / 30.0 s");
+            }
+            original::display_plan(a, frame);
+        } else if (i % 5 < 3) {
+            bool standby = i % 5 == 1;
+            frame.view = standby ? COFFEE_DISPLAY_STANDBY : COFFEE_DISPLAY_STATISTICS;
+            pass.statistics = &frame.statistics;
+            auto &s = frame.statistics;
+            command.opcode = COFFEE_DISPLAY_UI_STATISTICS;
+            s.loaded = standby || pick(4) != 0;
+            s.day_count = pick(32);
+            s.week_count = pick(7);
+            for (auto &v : s.day_counts) v = pick(123);
+            for (auto &v : s.week_counts) v = pick(2345);
+            for (auto &label : s.week_labels) strcpy(label, "23-29");
+            strcpy(s.today_count, pick(2) ? "1" : "1147");
+            strcpy(s.month_count, "123456");
+            strcpy(s.today_dose, "24.5 g");
+            strcpy(s.month_dose, "1,235.55 kg");
+            strcpy(s.date_label, "Dec 16");
+            strcpy(s.month_name, "December");
+            strcpy(s.month_label, "Dec 2026");
+            strcpy(s.status, "Waiting for storage device");
+            strcpy(s.coverage_note, "No earlier recorded shots");
+            if (standby) original::display_statistics_summary(a, frame);
+            else original::display_statistics(a, frame);
+        } else {
+            const unsigned labels[] = {
+#define TEXT_FIELD(name) COFFEE_DISPLAY_FIELD_##name
+                TEXT_FIELD(firmware), TEXT_FIELD(thermal_reading), TEXT_FIELD(thermal_warning),
+                TEXT_FIELD(recipe_name), TEXT_FIELD(stage_caption), TEXT_FIELD(shot_target),
+                TEXT_FIELD(shot_warning), TEXT_FIELD(timestamp), TEXT_FIELD(objective_reading),
+                TEXT_FIELD(yield_g), TEXT_FIELD(review_stop),
+#undef TEXT_FIELD
+            };
+            frame.view = COFFEE_DISPLAY_BREW;
+            pass.goal = &frame.goal;
+            command.opcode = pick(2) ? COFFEE_DISPLAY_UI_TEXT_RIGHT : COFFEE_DISPLAY_UI_TEXT;
+            command.binding = labels[pick(sizeof(labels) / sizeof(*labels))];
+            frame.value[COFFEE_DISPLAY_FIELD_shot_page] = 1;
+            frame.value[COFFEE_DISPLAY_FIELD_yield_g] = 214.85;
+            frame.value[COFFEE_DISPLAY_FIELD_temperature] = 123.25;
+            frame.value[COFFEE_DISPLAY_FIELD_profile_pump] = pick(5);
+            frame.value[COFFEE_DISPLAY_FIELD_navigation] = pick(2);
+            frame.value[COFFEE_DISPLAY_FIELD_preinfusion_fault] = 3;
+            frame.value[COFFEE_DISPLAY_FIELD_finishing_time] = NAN;
+            frame.stage_entries = 4;
+            frame.goal.value = 123.5;
+            frame.goal.exit_ms = 114000;
+            command.args[0] = 180;
+            command.args[1] = 134;
+            strcpy(frame.recipe_name, "Café lungo torréfié");
+            strcpy(frame.timestamp, "Château d'Ô 10:17:45");
+            strcpy(command.payload.text, command.binding == COFFEE_DISPLAY_FIELD_yield_g ? "%.1f g" :
+                command.binding == COFFEE_DISPLAY_FIELD_firmware ? "v%s" : "%s");
+            auto resolved = command;
+            original::display_resolve_command(resolved, frame);
+            original::display_panel_text(a, command.binding, resolved, frame);
+        }
+        assert(coffee_display_next(&pass, &cursor, &words) == DisplayAction::Paint);
+        coffee_display_paint(&surface, &pass, &cursor, nullptr);
+        marks += compare(i, a, b);
+    }
+    return marks;
 }
 
 int main() {
@@ -116,7 +248,14 @@ int main() {
         before(&a, COFFEE_CHART_FONT, 0, 0, 0, 0, 0, "DejaVu12");
         before(&a, COFFEE_CHART_COLOR, 0, 0, 0, 0, kDisplayMuted, nullptr);
         original::display_shot_plot(a, frame, before);
-        coffee_display_chart(&surface, &frame, live ? &frame.goal : nullptr, nullptr);
+        static const coffee_display_model_t model = {};
+        DisplayPass pass = {};
+        pass.frame = &frame;
+        pass.model = &model;
+        pass.goal = live ? &frame.goal : nullptr;
+        coffee_display_cursor_t cursor = {};
+        cursor.command.opcode = COFFEE_DISPLAY_UI_LIVE_GRAPH;
+        coffee_display_paint(&surface, &pass, &cursor, nullptr);
         marks += compare(i, a, b);
 
         a.calls.clear();
@@ -136,8 +275,9 @@ int main() {
         auto chart = original::coffee_thermal_chart(a.width(), a.height(),
             data.temperature_axis, data.heat_axis, before, &a);
         original::coffee_temperature_graph_emit(&chart, v, n, h, m, data.target, data.timestamps);
-        coffee_display_chart(&surface, nullptr, nullptr, &data);
+        coffee_display_paint(&surface, nullptr, nullptr, &data);
         marks += compare(i, a, b);
     }
+    printf("PASS panel pages, %zu primitive calls across 2048 layouts\n", pages());
     printf("PASS display charts, %zu primitive calls across 4096 plots\n", marks);
 }

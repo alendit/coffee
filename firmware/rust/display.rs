@@ -2,7 +2,7 @@
 mod admit;
 mod bindings;
 mod calendar;
-mod chart;
+mod canvas;
 mod graph;
 mod model;
 mod number;

@@ -411,6 +411,23 @@ bool display_ui_stale_at(bool available, uint64_t published, uint64_t now) {
     return coffee_display_timing::ui_stale(available, published, now);
 }
 
+static void display_set_font(M5Canvas &canvas, uint8_t font) {
+    if (font == COFFEE_DISPLAY_UI_FONT_FONT0)
+        canvas.setFont(&fonts::Font0);
+    else if (font == COFFEE_DISPLAY_UI_FONT_DEJAVU9)
+        canvas.setFont(&fonts::DejaVu9);
+    else if (font == COFFEE_DISPLAY_UI_FONT_DEJAVU12)
+        canvas.setFont(&fonts::DejaVu12);
+    else if (font == COFFEE_DISPLAY_UI_FONT_DEJAVU18)
+        canvas.setFont(&fonts::DejaVu18);
+    else if (font == COFFEE_DISPLAY_UI_FONT_DEJAVU24)
+        canvas.setFont(&fonts::DejaVu24);
+    else if (font == COFFEE_DISPLAY_UI_FONT_DEJAVU56)
+        canvas.setFont(&fonts::DejaVu56);
+    else
+        canvas.setFont(&fonts::DejaVu40);
+}
+
 void display_ui_apply(M5Canvas &canvas,
                       const coffee_display_ui_command_t &command,
                       const coffee_display_ui_graph_t *graph) {
@@ -425,20 +442,7 @@ void display_ui_apply(M5Canvas &canvas,
             canvas.setTextColor(command.color, command.background_color);
             break;
         case COFFEE_DISPLAY_UI_FONT: {
-            if (command.font == COFFEE_DISPLAY_UI_FONT_FONT0)
-                canvas.setFont(&fonts::Font0);
-            else if (command.font == COFFEE_DISPLAY_UI_FONT_DEJAVU9)
-                canvas.setFont(&fonts::DejaVu9);
-            else if (command.font == COFFEE_DISPLAY_UI_FONT_DEJAVU12)
-                canvas.setFont(&fonts::DejaVu12);
-            else if (command.font == COFFEE_DISPLAY_UI_FONT_DEJAVU18)
-                canvas.setFont(&fonts::DejaVu18);
-            else if (command.font == COFFEE_DISPLAY_UI_FONT_DEJAVU24)
-                canvas.setFont(&fonts::DejaVu24);
-            else if (command.font == COFFEE_DISPLAY_UI_FONT_DEJAVU56)
-                canvas.setFont(&fonts::DejaVu56);
-            else
-                canvas.setFont(&fonts::DejaVu40);
+            display_set_font(canvas, command.font);
             break;
         }
         case COFFEE_DISPLAY_UI_TEXT_SIZE:

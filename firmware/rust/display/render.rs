@@ -26,11 +26,7 @@ pub struct Pass<'a> {
 pub enum Action {
     Done,
     Primitive,
-    PanelText,
-    Plan,
-    Statistics,
-    Summary,
-    LiveGraph,
+    Paint,
     Chart,
     ChartWithWindows,
 }
@@ -66,13 +62,10 @@ impl Pass<'_> {
 
     fn draw(&self, command: &UiCommand, field: usize) -> Action {
         match command.opcode {
-            PLAN => Action::Plan,
-            STATISTICS if self.frame.view == 0 => Action::Summary,
-            STATISTICS => Action::Statistics,
-            LIVE_GRAPH => Action::LiveGraph,
+            PLAN | STATISTICS | LIVE_GRAPH => Action::Paint,
             TEMPERATURE_GRAPH if self.frame.graph_mask & 1 != 0 => Action::ChartWithWindows,
             TEMPERATURE_GRAPH | READY_GRAPH => Action::Chart,
-            TEXT | TEXT_RIGHT if self.panel_text(field) => Action::PanelText,
+            TEXT | TEXT_RIGHT if self.panel_text(field) => Action::Paint,
             _ => Action::Primitive,
         }
     }

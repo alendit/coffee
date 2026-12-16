@@ -13,6 +13,6 @@ static inline void coffee_graph_preview_batch(coffee_chart_preview_t *batch,
         batch, width, height,
     };
     batch->total = 0;
-    coffee_display_chart(&canvas, NULL, NULL, data);
+    coffee_display_paint(&canvas, NULL, NULL, data);
 }
 #endif

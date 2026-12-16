@@ -1385,13 +1385,18 @@ int main() {
     active.value[COFFEE_DISPLAY_FIELD_bloom] = 1;
     active.bloom_start_ms = active.pump_start_ms + 1700;
     display_brew_goal(active, scalar, {}, {}, nullptr, 0);
-    assert(goal.value == 1.5 && goal.exit_ms == 6700 && !coffee_display_weight_objective(&active));
+    assert(goal.value == 1.5 && goal.exit_ms == 6700);
+    char scalar_target[COFFEE_DISPLAY_UI_TEXT_BYTES];
+    assert(!strcmp(display_bound_text(active, COFFEE_DISPLAY_FIELD_shot_target,
+        scalar_target, sizeof(scalar_target)), "1.5 bar / 6.7 s"));
     active.value[COFFEE_DISPLAY_FIELD_output] = 36;
     active.value[COFFEE_DISPLAY_FIELD_bloom] = 0;
     active.value[COFFEE_DISPLAY_FIELD_preinfusion_time] = 6.8;
     active.value[COFFEE_DISPLAY_FIELD_brewing_time] = 1;
     display_brew_goal(active, scalar, {}, {}, nullptr, 0);
-    assert(goal.value == 36 && goal.target_ms == 36800 && coffee_display_weight_objective(&active));
+    assert(goal.value == 36 && goal.target_ms == 36800);
+    assert(!strcmp(display_bound_text(active, COFFEE_DISPLAY_FIELD_shot_target,
+        scalar_target, sizeof(scalar_target)), "36 g / 36.8 s"));
     active.value[COFFEE_DISPLAY_FIELD_preinfusion_time] = NAN;
     scalar.preinfusion_enabled = 0;
     display_brew_goal(active, scalar, {}, {}, nullptr, 0);

@@ -245,8 +245,8 @@ void display_refresh_model(DisplayRenderState &state) {
         const char *reason = shot.completed.terminal_status == COFFEE_SHOT_INTERRUPTED ?
             "Interrupted" : stop_reason;
         const bool partial = !shot.completed.has_final_yield && isfinite(VALUE(yield_g));
-        snprintf(frame.review_stop, sizeof(frame.review_stop), "%s%.*s",
-            partial ? "Partial / " : "", partial ? 13 : 23, reason[0] ? reason : "Stop unknown");
+        coffee_text_join(frame.review_stop, sizeof(frame.review_stop),
+            partial ? "Partial / " : "", reason[0] ? reason : "Stop unknown", "");
         for (char &c : frame.review_stop) if (c == '_') c = ' ';
     }
     if (VALUE(result)) coffee_text_copy(live.review_stop, sizeof(live.review_stop), frame.review_stop);
@@ -351,318 +351,7 @@ void display_refresh_model(DisplayRenderState &state) {
         coffee_data_plane_control_owner_wake_ui();
 }
 
-extern "C" int coffee_canvas_draw(void *opaque, const coffee_chart_mark_t *mark) {
-    const auto &m = *mark;
-    const int x = m.x, y = m.y, x2 = m.x2, y2 = m.y2;
-    const uint16_t color = m.color;
-    const char *text = m.text;
-    auto &canvas = *static_cast<M5Canvas *>(opaque);
-    switch (m.op) {
-        case COFFEE_CHART_RECT: canvas.fillRect(x, y, x2, y2, color); break;
-        case COFFEE_CHART_MEASURE: return canvas.textWidth(text);
-        case COFFEE_CHART_LINE: canvas.drawLine(x, y, x2, y2, color); break;
-        case COFFEE_CHART_DOT: canvas.fillCircle(x, y, x2, color); break;
-        case COFFEE_CHART_FONT: canvas.setFont(&fonts::DejaVu12); break;
-        case COFFEE_CHART_COLOR: canvas.setTextColor(color, kDisplayBackground); break;
-        case COFFEE_CHART_TEXT: canvas.drawString(text, x, y); break;
-        case COFFEE_CHART_TEXT_RIGHT: canvas.drawRightString(text, x, y); break;
-    }
-    return 0;
-}
-
-static coffee_canvas_t display_surface(M5Canvas &canvas) {
-    return {&canvas,
-#ifndef ESP_PLATFORM
-            coffee_canvas_draw,
-#endif
-            nullptr, static_cast<uint16_t>(canvas.width()), static_cast<uint16_t>(canvas.height())};
-}
-
-void display_live_graph(M5Canvas &canvas, const coffee_display_frame_t &frame) {
-    auto output = display_surface(canvas);
-    coffee_display_chart(&output, &frame,
-        frame.view == COFFEE_DISPLAY_BREW ? &frame.goal : nullptr, nullptr);
-}
-
-static void fit_plan_text(M5Canvas &canvas, const char *source,
-                          char (&buffer)[COFFEE_DISPLAY_UI_TEXT_BYTES], int width) {
-    coffee_text_copy(buffer, sizeof(buffer), source);
-    size_t length = strlen(buffer);
-    while (length && canvas.textWidth(buffer) > width) {
-        do { --length; } while (length && (buffer[length] & 0xc0) == 0x80);
-        buffer[length] = '\0';
-    }
-}
-
-void display_plan(M5Canvas &canvas, const coffee_display_frame_t &frame,
-                  const coffee_display_cursor_t &cursor) {
-    const auto &plan = frame.plan;
-    const int right = canvas.width() - 8;
-    const bool landscape = canvas.width() > canvas.height();
-    const bool overview = plan.heading[0] == '\0';
-    char buffer[COFFEE_DISPLAY_UI_TEXT_BYTES];
-    canvas.setFont(&fonts::DejaVu12);
-    canvas.setTextColor(kDisplayAccent, kDisplayBackground);
-    canvas.drawString(cursor.command.payload.text, 8, 39);
-    canvas.setFont(landscape ? &fonts::DejaVu12 : &fonts::DejaVu9);
-    canvas.setTextColor(kDisplayText, kDisplayBackground);
-    fit_plan_text(canvas, frame.recipe_name, buffer, right - 108);
-    canvas.drawRightString(buffer, right, 39);
-    canvas.setFont(&fonts::DejaVu9);
-    canvas.setTextColor(kDisplayMuted, kDisplayBackground);
-    canvas.drawString(cursor.footer, 8, 60);
-    canvas.drawLine(8, 77, right, 77, kDisplayLine);
-
-    if (overview) {
-        canvas.setFont(&fonts::Font0);
-        canvas.drawString("STAGE", 8, 86);
-        canvas.drawRightString("PUMP TARGET", right, 86);
-    } else {
-        canvas.setFont(&fonts::DejaVu18);
-        canvas.setTextColor(kDisplayText, kDisplayBackground);
-        fit_plan_text(canvas, plan.heading, buffer, right - 8);
-        canvas.drawString(buffer, 8, 84);
-    }
-    for (uint8_t row = 0; row < plan.row_count; ++row) {
-        const bool finish = overview && row == plan.row_count - 1;
-        const int y = finish ? canvas.height() - 37 : overview ?
-            103 + row * 21 : 109 + row * (landscape ? 16 : 21);
-        if (finish) canvas.drawLine(8, y - 8, right, y - 8, kDisplayLine);
-        canvas.setFont(&fonts::DejaVu12);
-        const int target_width = canvas.textWidth(plan.rows[row][1]);
-        canvas.setFont(overview && !finish ? &fonts::DejaVu12 : &fonts::DejaVu9);
-        canvas.setTextColor(overview && !finish ? kDisplayText : kDisplayMuted,
-                            kDisplayBackground);
-        fit_plan_text(canvas, plan.rows[row][0], buffer, right - 16 - target_width);
-        canvas.drawString(buffer, 8, y);
-        canvas.setFont(&fonts::DejaVu12);
-        canvas.setTextColor(kDisplayText, kDisplayBackground);
-        canvas.drawRightString(plan.rows[row][1], right, y);
-    }
-    canvas.setFont(&fonts::Font0);
-    canvas.setTextColor(kDisplayMuted, kDisplayBackground);
-    snprintf(buffer, sizeof(buffer), "%u / %u", plan.page, plan.count);
-    canvas.drawRightString(buffer, right, canvas.height() - 14);
-}
-
-#include "display_standby.hpp"
-
-void display_statistics(M5Canvas &canvas,
-                        const coffee_display_frame_t &frame) {
-    const auto &stats = frame.statistics;
-    const bool landscape = canvas.width() > canvas.height();
-    const int width = canvas.width();
-    const int right = width - 8;
-    char buffer[COFFEE_DISPLAY_UI_TEXT_BYTES];
-    canvas.setFont(&fonts::DejaVu12);
-    canvas.setTextColor(kDisplayAccent, kDisplayBackground);
-    canvas.fillRect(8, 44, 2, 4, kDisplayAccent);
-    canvas.fillRect(12, 41, 2, 7, kDisplayAccent);
-    canvas.fillRect(16, 38, 2, 10, kDisplayAccent);
-    canvas.drawString("STATISTICS", 28, 39);
-    if (!stats.loaded) {
-        canvas.setFont(&fonts::DejaVu12);
-        canvas.setTextColor(kDisplayMuted, kDisplayBackground);
-        fit_plan_text(canvas, stats.status, buffer,
-                      canvas.width() - 16);
-        canvas.drawString(buffer, 8, canvas.height() / 2);
-        canvas.setFont(&fonts::Font0);
-        canvas.drawString("v Swipe down to return", 8,
-                          canvas.height() - 13);
-        return;
-    }
-    canvas.setFont(&fonts::Font0);
-    canvas.setTextColor(kDisplayMuted, kDisplayBackground);
-    canvas.drawRightString(stats.date_label, right, 43);
-    canvas.drawString("SHOTS", landscape ? width - 172 : width - 132, 59);
-    canvas.drawRightString("DRY COFFEE", right, 59);
-    canvas.setFont(&fonts::DejaVu12);
-    canvas.setTextColor(kDisplayText, kDisplayBackground);
-    canvas.drawString("Today", 8, 76);
-    canvas.drawString("This month", 8, 98);
-    canvas.setTextColor(kDisplayAccent, kDisplayBackground);
-    canvas.drawRightString(stats.today_count,
-        landscape ? width - 146 : width - 112, 76);
-    canvas.drawRightString(stats.month_count,
-        landscape ? width - 146 : width - 112, 98);
-    canvas.setTextColor(kDisplayText, kDisplayBackground);
-    canvas.drawRightString(stats.today_dose, right, 76);
-    canvas.drawRightString(stats.month_dose, right, 98);
-    canvas.setFont(&fonts::Font0);
-    canvas.setTextColor(kDisplayMuted, kDisplayBackground);
-    fit_plan_text(canvas, stats.coverage_note, buffer, width - 16);
-    canvas.drawString(buffer, 8, 115);
-    const int divider = landscape ? 130 : 132;
-    canvas.drawLine(8, divider, right, divider, kDisplayLine);
-    canvas.drawString("SHOTS PER WEEK", 8, divider + 8);
-    canvas.drawRightString(stats.month_label, right, divider + 8);
-
-    const int chart_left = 12;
-    const int chart_right = right - 4;
-    const int baseline = landscape ? canvas.height() - 33 : canvas.height() - 42;
-    const int chart_top = divider + (landscape ? 29 : 34);
-    const int maximum_height = baseline - chart_top - 12;
-    canvas.drawLine(chart_left, baseline, chart_right, baseline, kDisplayLine);
-    uint32_t maximum = 0;
-    for (uint8_t i = 0; i < stats.week_count; ++i)
-        if (stats.week_counts[i] > maximum) maximum = stats.week_counts[i];
-    if (stats.week_count != 0) {
-        const int slot = (chart_right - chart_left) / stats.week_count;
-        int bar_width = slot * 52 / 100;
-        if (bar_width > 36) bar_width = 36;
-        for (uint8_t i = 0; i < stats.week_count; ++i) {
-            const int center = chart_left + slot * i + slot / 2;
-            const int bar_height = maximum == 0 ? 0 : static_cast<int>(
-                (static_cast<uint64_t>(stats.week_counts[i]) * maximum_height +
-                 maximum / 2) / maximum);
-            if (bar_height > 0) {
-                const uint16_t color = i + 1 == stats.week_count ?
-                    kDisplayAccent : kDisplayMuted;
-                canvas.fillRect(center - bar_width / 2,
-                    baseline - bar_height, bar_width, bar_height, color);
-            }
-            snprintf(buffer, sizeof(buffer), "%lu",
-                static_cast<unsigned long>(stats.week_counts[i]));
-            canvas.setTextColor(kDisplayText, kDisplayBackground);
-            canvas.drawString(buffer, center - canvas.textWidth(buffer) / 2,
-                              baseline - bar_height - 12);
-            canvas.setTextColor(kDisplayMuted, kDisplayBackground);
-            canvas.drawString(stats.week_labels[i],
-                center - canvas.textWidth(stats.week_labels[i]) / 2,
-                baseline + 3);
-        }
-    }
-    canvas.setTextColor(kDisplayMuted, kDisplayBackground);
-    canvas.drawString("v Swipe down to return", 8, canvas.height() - 13);
-}
-
-// Four pixels per digit, one nibble per row. The full stamped version
-// occupies the same 74 pixels as the five status icons.
-static void display_version(M5Canvas &canvas, const char *text, int right, int y) {
-    static constexpr uint32_t digits[] = {
-        0x699996, 0x262227, 0x69124f, 0xe1611e, 0x1359f1,
-        0xf8e196, 0x68e996, 0xf11244, 0x696996, 0x699716
-    };
-    if (text[0] != 'v' || strlen(text) != 15 || strspn(text + 1, "0123456789") != 14) {
-        canvas.drawRightString(text, right, y);
-        return;
-    }
-    const int left = right - 74;
-    canvas.drawLine(left, y + 2, left, y + 4, kDisplayMuted);
-    canvas.drawLine(left + 2, y + 2, left + 2, y + 4, kDisplayMuted);
-    canvas.drawPixel(left + 1, y + 5, kDisplayMuted);
-    for (int i = 1; i <= 14; ++i) {
-        const uint32_t glyph = digits[text[i] - '0'];
-        for (int bit = 0; bit < 24; ++bit) {
-            if (glyph & (0x800000U >> bit))
-                canvas.drawPixel(left + i * 5 + bit % 4, y + bit / 4, kDisplayMuted);
-        }
-    }
-}
-
-// Fit variable text against the other reading in its row. Measure using
-// the actual canvas font, including on a rotated display.
-static void display_panel_text(M5Canvas &canvas, unsigned field, coffee_display_ui_command_t &command,
-                               const coffee_display_frame_t &frame) {
-    char *text = command.payload.text;
-    const int width = canvas.width();
-    const bool landscape = width > canvas.height();
-    if (field == COFFEE_DISPLAY_FIELD_firmware) {
-        if (command.opcode == COFFEE_DISPLAY_UI_TEXT_RIGHT)
-            display_version(canvas, text, command.args[0], command.args[1]);
-        else canvas.drawString(text, command.args[0], command.args[1]);
-        return;
-    }
-    if (field == COFFEE_DISPLAY_FIELD_timestamp) {
-        const int beside_hint = width - 76;
-        if (canvas.textWidth(text) > beside_hint) canvas.setFont(&fonts::DejaVu9);
-        // Inspecting a stage replaces the date with its label and duration.
-        // Preserve the measured time even with a wide imported stage name.
-        if (canvas.textWidth(text) > beside_hint) {
-            const char *suffix = text;
-            const int available = beside_hint - canvas.textWidth("...");
-            while (*suffix && (suffix - text < 3 || canvas.textWidth(suffix) > available)) {
-                do { ++suffix; } while ((*suffix & 0xc0) == 0x80);
-            }
-            memmove(text + 3, suffix, strlen(suffix) + 1);
-            memcpy(text, "...", 3);
-        }
-        canvas.drawString(text, command.args[0], command.args[1]);
-        canvas.setFont(&fonts::DejaVu12);
-        return;
-    }
-    if (field == COFFEE_DISPLAY_FIELD_shot_target) {
-        if (landscape && canvas.textWidth(text) > 122) canvas.setFont(&fonts::DejaVu9);
-        if (command.opcode == COFFEE_DISPLAY_UI_TEXT_RIGHT)
-            canvas.drawRightString(text, command.args[0], command.args[1]);
-        else canvas.drawString(text, command.args[0], command.args[1]);
-        return;
-    }
-    if (field == COFFEE_DISPLAY_FIELD_shot_warning) {
-        if (landscape && canvas.textWidth(text) > 142) canvas.setFont(&fonts::DejaVu9);
-        if (text[0] >= '0' && text[0] <= '9') canvas.setTextColor(kDisplayMuted, kDisplayBackground);
-        canvas.drawRightString(text, command.args[0], command.args[1]);
-        return;
-    }
-    const bool thermal = field == COFFEE_DISPLAY_FIELD_thermal_reading;
-    if (thermal || field == COFFEE_DISPLAY_FIELD_objective_reading || field == COFFEE_DISPLAY_FIELD_yield_g) {
-        const auto navigation = frame.value[COFFEE_DISPLAY_FIELD_navigation];
-        const bool large = thermal && (!isfinite(navigation) || navigation == 0);
-        const int room = field == COFFEE_DISPLAY_FIELD_yield_g ? width - 104 :
-            landscape ? width - (large ? 116 : 138) : width - 16;
-        char *unit = strchr(text, ' ');
-        if (unit) *unit++ = 0;
-        const int y = command.args[1];
-        if (large && canvas.textWidth(text) + 32 > room) {
-            canvas.setFont(&fonts::DejaVu40);
-            command.args[1] = y + 14;
-        }
-        if (canvas.textWidth(text) + 32 > room) {
-            canvas.setFont(&fonts::DejaVu18);
-            command.args[1] = y + (large ? 32 : 18);
-        }
-        canvas.drawString(text, command.args[0], command.args[1]);
-        if (unit) {
-            const int x = command.args[0] + canvas.textWidth(text) + (large ? 3 : 5);
-            const int pump = coffee_display_profile_pump(&frame);
-            const uint16_t unit_color = thermal ? kDisplayBlue :
-                field == COFFEE_DISPLAY_FIELD_yield_g || coffee_display_weight_objective(&frame) ?
-                kDisplayWeight : pump == COFFEE_PROFILE_PUMP_DRIVE ? kDisplayPump : kDisplayBlue;
-            canvas.setTextColor(unit_color, kDisplayBackground);
-            canvas.setFont(large ? &fonts::DejaVu24 : &fonts::DejaVu18);
-            if (canvas.textWidth(unit) + x > room + 8) canvas.setFont(&fonts::DejaVu12);
-            canvas.drawString(unit, x, y + (large ? 27 : 18));
-        }
-        return;
-    }
-    if (field == COFFEE_DISPLAY_FIELD_stage_caption) {
-        const bool loading = frame.value[COFFEE_DISPLAY_FIELD_shot_loading] == 1;
-        if (loading || (frame.stage_entries && !isfinite(frame.value[COFFEE_DISPLAY_FIELD_finishing_time]))) {
-            const unsigned index = loading ? kDisplayHeatLoading : (frame.stage_entries - 1) % kDisplayStageColors;
-            canvas.setTextColor(kDisplayStages[index].ink, kDisplayBackground);
-        }
-    }
-    const bool beside_heat = command.opcode == COFFEE_DISPLAY_UI_TEXT_RIGHT &&
-        (field == COFFEE_DISPLAY_FIELD_thermal_warning || field == COFFEE_DISPLAY_FIELD_recipe_name);
-    const bool heading = field == COFFEE_DISPLAY_FIELD_stage_caption ||
-        (field == COFFEE_DISPLAY_FIELD_recipe_name &&
-         (frame.value[COFFEE_DISPLAY_FIELD_navigation] == 1 ||
-          frame.value[COFFEE_DISPLAY_FIELD_review_page] == 1));
-    const int room = beside_heat ? width - 100 : heading ? width - 94 :
-        frame.view == COFFEE_DISPLAY_HISTORY ? width - 120 : width - 16;
-    if (canvas.textWidth(text) > room) {
-        canvas.setFont(&fonts::DejaVu12);
-        if (canvas.textWidth(text) > room) canvas.setFont(&fonts::DejaVu9);
-    }
-    char fitted[COFFEE_DISPLAY_UI_TEXT_BYTES];
-    if (canvas.textWidth(text) > room) {
-        fit_plan_text(canvas, text, fitted, room - canvas.textWidth("..."));
-        if (strlen(fitted) + 3 < sizeof(fitted)) strcat(fitted, "...");
-    } else coffee_text_copy(fitted, sizeof(fitted), text);
-    if (command.opcode == COFFEE_DISPLAY_UI_TEXT_RIGHT)
-        canvas.drawRightString(fitted, command.args[0], command.args[1]);
-    else canvas.drawString(fitted, command.args[0], command.args[1]);
-}
+#include "display_canvas.hpp"
 
 static void display_chart(M5Canvas &canvas, DisplayRenderState &state, bool windows) {
     const auto &machine = state.machine;
@@ -682,7 +371,7 @@ static void display_chart(M5Canvas &canvas, DisplayRenderState &state, bool wind
         machine.graph_head_us, state.temperatures, state.heaters, machine.graph_timestamps_us,
         windows ? &state.model : nullptr, static_cast<uint16_t>(count),
         static_cast<uint16_t>(count), temperature, heat};
-    coffee_display_chart(&output, nullptr, nullptr, &data);
+    coffee_display_paint(&output, nullptr, nullptr, &data);
 }
 
 static __attribute__((noinline)) uint64_t display_render_pass(M5Canvas *canvas,
@@ -705,16 +394,14 @@ static __attribute__((noinline)) uint64_t display_render_pass(M5Canvas *canvas,
         if (action == DisplayAction::Done) return cursor.signature;
         if (!canvas) return 0;
         switch (action) {
-            case DisplayAction::Plan: display_plan(*canvas, frame, cursor); break;
-            case DisplayAction::Statistics: display_statistics(*canvas, frame); break;
-            case DisplayAction::Summary: display_statistics_summary(*canvas, frame); break;
-            case DisplayAction::LiveGraph: display_live_graph(*canvas, frame); break;
+            case DisplayAction::Paint: {
+                auto output = display_surface(*canvas);
+                coffee_display_paint(&output, &pass, &cursor, nullptr);
+                break;
+            }
             case DisplayAction::Chart:
             case DisplayAction::ChartWithWindows:
                 display_chart(*canvas, state, action == DisplayAction::ChartWithWindows);
-                break;
-            case DisplayAction::PanelText:
-                display_panel_text(*canvas, cursor.field, cursor.command, frame);
                 break;
             case DisplayAction::Primitive:
                 display_ui_apply(*canvas, cursor.command, graph);

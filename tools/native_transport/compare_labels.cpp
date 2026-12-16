@@ -1,6 +1,7 @@
 // Compare complete emitted commands with the upstream renderer, including
 // the bytes after the terminator that participate in the repaint signature.
 #include "display_test_bindings.hpp"
+#include "original_objectives.h"
 #undef COFFEE_DISPLAY_BINDINGS_HPP
 #define display_binding_true original_true
 #define display_bound_text original_text
