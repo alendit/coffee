@@ -10,7 +10,11 @@ mod input;
 mod owner;
 
 #[cfg(any(target_arch = "xtensa", feature = "brew-host", feature = "pump-host"))]
-struct Scratch(core::ptr::NonNull<crate::pump::state::decision::Workspace>);
+struct Scratch {
+    workspace: core::ptr::NonNull<crate::pump::state::decision::Workspace>,
+    #[cfg(not(any(target_arch = "xtensa", feature = "pump-host")))]
+    simulated: snapshots::PumpDecision,
+}
 pub(crate) mod preinfusion;
 pub(crate) mod profile;
 #[cfg(any(target_arch = "xtensa", feature = "brew-host"))]

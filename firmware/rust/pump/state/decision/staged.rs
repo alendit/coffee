@@ -178,6 +178,7 @@ impl Runtime {
         }
     }
 
+    #[inline(never)]
     pub(super) fn staged(&mut self, i: &Input<'_>, r: &mut Result) {
         let m = i.m;
         let pressure = if i.fresh {

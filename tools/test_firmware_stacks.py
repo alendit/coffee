@@ -76,7 +76,7 @@ class FirmwareReceiptTests(unittest.TestCase):
                            "driver", "prefix", "allocation", "import", "task_budget",
                            "telemetry", "detached_recorder", "ring_method", "creation",
                            "gatt_prefix", "controller", "yield", "touch_device", "storage_owner", "storage_reserve",
-                           "storage_journal", "adc", "bus_teardown"):
+                           "storage_journal", "adc", "bus_teardown", "brew_cap"):
                 with self.subTest(change=change):
                     report = json.loads(receipt.read_text())
                     rust = report["rust"]
@@ -95,6 +95,8 @@ class FirmwareReceiptTests(unittest.TestCase):
                         caller["platform_callees"].popitem()
                     elif change == "task_budget":
                         rust["selected_task_paths"]["Platform coffee_brew_task"]["available_bytes"] += 16
+                    elif change == "brew_cap":
+                        rust["platform"]["complete_task_caps"]["coffee_brew_task"] += 16
                     elif change == "creation":
                         rust["platform"]["task_creations"]["coffee_telemetry_task"]["bytes"] -= 16
                     elif change == "storage_owner":

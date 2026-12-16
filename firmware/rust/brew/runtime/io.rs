@@ -128,17 +128,24 @@ unsafe extern "C" {
     ) -> bool;
 }
 
-pub(super) fn brew_pump_decision_step(
-    scratch: &mut Scratch,
+pub(super) fn brew_pump_decision_step<'a>(
+    scratch: &'a mut Scratch,
     input: &Snapshot,
-    out: &mut PumpDecision,
-) -> bool {
+) -> Option<&'a PumpDecision> {
     #[cfg(not(any(target_arch = "xtensa", feature = "pump-host")))]
-    unsafe {
-        coffee_data_plane_brew_pump_decision_step(scratch.0.as_ptr().cast(), input, out)
+    {
+        scratch.simulated = PumpDecision::EMPTY;
+        let ok = unsafe {
+            coffee_data_plane_brew_pump_decision_step(
+                scratch.workspace.as_ptr().cast(),
+                input,
+                &mut scratch.simulated,
+            )
+        };
+        ok.then_some(&scratch.simulated)
     }
     #[cfg(any(target_arch = "xtensa", feature = "pump-host"))]
-    super::super::owner::step(scratch, input, out)
+    super::super::owner::step(scratch, input)
 }
 
 pub(super) struct Pending(NonNull<Command>);
@@ -230,9 +237,13 @@ pub extern "C" fn coffee_brew_task(_: *mut c_void) {
     let Some(token) = NonNull::new(unsafe { coffee_brew_take(&mut wake) }) else {
         return;
     };
-    let mut scratch = Scratch(token.cast());
+    let mut scratch = Scratch {
+        workspace: token.cast(),
+        #[cfg(not(any(target_arch = "xtensa", feature = "pump-host")))]
+        simulated: PumpDecision::EMPTY,
+    };
     #[cfg(target_arch = "xtensa")]
-    unsafe { scratch.0.as_mut() }.initialize();
+    unsafe { scratch.workspace.as_mut() }.initialize();
     #[cfg(target_arch = "xtensa")]
     task.runtime.initialize("awaiting_configuration");
     loop {

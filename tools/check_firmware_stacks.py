@@ -141,7 +141,8 @@ def verify_rust_bounds(rust, *, recovery=False):
     if (not required.issubset(entries) or entries != rust["entry_peaks_bytes"]
             or external != rust["retained_at_callback_bytes"]
             or max(entries.values()) != rust["max_internal_bytes"]
-            or max(entries.values()) > spec.MAX_INTERNAL_BYTES):
+            or any(peak > spec.COMPLETE_TASK_CAPS.get(name, spec.MAX_INTERNAL_BYTES)
+                   for name, peak in entries.items())):
         raise ValueError("inconsistent Rust entry bounds")
     if recovery:
         if set(entries) != required or external:

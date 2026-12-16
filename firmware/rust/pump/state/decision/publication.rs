@@ -260,7 +260,9 @@ impl Workspace {
         Calculated(old)
     }
 
-    fn finish(&mut self, now: u64, mut receipt: Commit, out: &mut PumpDecision) {
+    // Do not retain the transient calculation frame across queue publication.
+    #[inline(never)]
+    fn finish(&mut self, now: u64, mut receipt: Commit) {
         let t = &mut self.runtime;
         let r = &mut self.result;
         let c = &mut t.candidate;
@@ -301,17 +303,14 @@ impl Workspace {
             &self.runtime.candidate.shot_id,
             receipt.notify,
         );
-        *out = r.status;
     }
 
     #[inline(never)]
-    pub(crate) fn step(&mut self, input: &Snapshot, out: &mut PumpDecision) -> bool {
+    pub(crate) fn step(&mut self, input: &Snapshot) -> Option<&PumpDecision> {
         let prepared = self.lock().prepare(input);
         let calculated = self.execute(input, prepared);
-        let Some(receipt) = self.lock().commit(input, calculated) else {
-            return false;
-        };
-        self.finish(input.input.now_us, receipt, out);
-        true
+        let receipt = self.lock().commit(input, calculated)?;
+        self.finish(input.input.now_us, receipt);
+        Some(&self.result.status)
     }
 }

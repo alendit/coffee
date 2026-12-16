@@ -54,6 +54,8 @@ def verify(rust):
     data = rust["platform"]
     roots, graph = data["roots"], data["functions"]
     tasks = data["task_creations"]
+    if data["complete_task_caps"] != xt.COMPLETE_TASK_CAPS or not xt.COMPLETE_TASK_CAPS.keys() <= xt.TASK_STACK.keys():
+        raise ValueError("unexpected complete task stack limits")
     if {t: (v["bytes"], v["priority"]) for t, v in tasks.items()} != APPLICATION_TASKS:
         raise ValueError("unexpected linked application task allocation")
     known = dict(rust["rom_leaf_bytes"])
@@ -99,6 +101,7 @@ def verify(rust):
         if name in xt.TASK_STACK:
             available = xt.TASK_STACK[name] - rust["port_reserve_bytes"] - rust["irq_reserve_bytes"]
             if (not path or prefix != 0 or path["available_bytes"] != available
+                    or path["depth_bytes"] > xt.COMPLETE_TASK_CAPS.get(name, available)
                     or tasks[name]["address"] != addr or tasks[name]["bytes"] != xt.TASK_STACK[name]
                     or rust["functions"].get(addr, {}).get("name") != name):
                 raise ValueError(f"incorrect full task budget for {name}")
@@ -728,12 +731,15 @@ class Platform:
         print(f"{path}: {prefix} + {peak} = {depth} B of {available} B")
         if depth > available:
             raise ValueError(f"{path} exceeds task stack by {depth - available} B")
+        if depth > xt.COMPLETE_TASK_CAPS.get(name, available):
+            raise ValueError(f"{path} exceeds complete task cap of {xt.COMPLETE_TASK_CAPS[name]} B")
         self.roots[name] = {"address": hex(address), "prefix_bytes": prefix}
         paths[path] = {"depth_bytes": depth, "available_bytes": available}
 
     def evidence(self):
         return {
             "roots": self.roots,
+            "complete_task_caps": dict(xt.COMPLETE_TASK_CAPS),
             "task_creations": self.tasks,
             "functions": {hex(a): {
                 "name": self.names[a], "frame_bytes": size,

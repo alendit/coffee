@@ -207,6 +207,7 @@ impl Runtime {
         }
     }
 
+    #[inline(never)]
     fn close_fit(&mut self, pending: &Pending, r: &mut Result) {
         let p = &mut self.candidate;
         let eligible = self.manual == 0

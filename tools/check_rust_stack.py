@@ -57,9 +57,12 @@ MATH_HELPERS = {"expf", "__ieee754_expf", "finitef", "__math_oflowf", "__math_uf
                 "llround", "lrint", "powf", "__ieee754_powf", "fabsf", "scalbnf",
                 "logf", "__ieee754_logf", "hypotf", "__ieee754_hypotf", "nanf"}
 PRESSURE = "coffee_pressure_acquisition_step"
-# Internal stack contract at every linked Rust entry, even when no task
-# caller is selected below. External callbacks need a separate allowance.
+# Keep the per-call cap for all reusable entries, including the storage
+# subroutines whose caller budgets depend on it. The brew task now owns
+# the calculation previously behind a C call. Freeze its *entire* synchronous
+# peak at the previous linked depth, including all platform descendants.
 MAX_INTERNAL_BYTES = 880
+COMPLETE_TASK_CAPS = {"coffee_brew_task": 1952}
 # In addition to the internal cap, check these workers a second time
 # from their entry point with every native import expanded.
 TASK_STACK = {"coffee_brew_task": 4096, "coffee_telemetry_task": 4096,
@@ -707,9 +710,10 @@ def check(objdump, elf, symbols, frame_sets, evidence=None, *, recovery=False):
             results[name] = depths[address]
             if address in retained:
                 external[name] = retained[address]
-            if depths[address] > MAX_INTERNAL_BYTES:
+            limit = COMPLETE_TASK_CAPS.get(name, MAX_INTERNAL_BYTES)
+            if depths[address] > limit:
                 raise ValueError(f"{name} requires {depths[address]} B internally, "
-                                 f"above the {MAX_INTERNAL_BYTES} B Rust entry budget")
+                                 f"above the {limit} B entry budget")
     print(f"Verified {len(results)} Rust entry points, {len(graph)} linked functions")
     print(f"Closed call graphs: {len(results) - len(external)}. "
           f"Entries requiring an external callback bound: {len(external)}.")

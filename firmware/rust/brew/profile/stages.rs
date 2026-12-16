@@ -5,7 +5,9 @@ use super::{
     PRESSURE, PREVIOUS, Program, SHOT_WATER, STAGE_TIME, STAGE_WATER, Stage, TIME,
 };
 use crate::pump::{Model, coffee_pump_flow_model_predict};
-use core::mem::{MaybeUninit, offset_of};
+#[cfg(not(target_arch = "xtensa"))]
+use core::mem::MaybeUninit;
+use core::mem::offset_of;
 
 pub(crate) mod tracking;
 pub(crate) const SHOT_TIME: u32 = 2;

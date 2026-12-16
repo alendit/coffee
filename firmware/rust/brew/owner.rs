@@ -7,10 +7,10 @@ use super::{
 #[cfg(not(target_arch = "xtensa"))]
 use core::ffi::c_void;
 
-pub(super) fn step(owner: &mut Scratch, input: &Snapshot, out: &mut PumpDecision) -> bool {
+pub(super) fn step<'a>(owner: &'a mut Scratch, input: &Snapshot) -> Option<&'a PumpDecision> {
     // The device task and host witness both supply an aligned exclusive
     // workspace with all numeric fields initialized.
-    unsafe { owner.0.as_mut() }.step(input, out)
+    unsafe { owner.workspace.as_mut() }.step(input)
 }
 
 // The host integration harness drives individual decisions between turns.
@@ -25,5 +25,12 @@ pub unsafe extern "C" fn coffee_data_plane_brew_pump_decision_step(
     else {
         return false;
     };
-    step(&mut Scratch(token.cast()), input, out)
+    let mut scratch = Scratch {
+        workspace: token.cast(),
+    };
+    let Some(status) = step(&mut scratch, input) else {
+        return false;
+    };
+    *out = *status;
+    true
 }

@@ -86,17 +86,20 @@ impl Runtime {
         if !changing_mode && staged && self.output_stop_step(&mut work.stop) {
             return;
         }
-        let mut pump_decision = PumpDecision::EMPTY;
-        if !changing_mode
-            && io::brew_pump_decision_step(scratch, temperature_snapshot, &mut pump_decision)
-        {
-            temperature_snapshot.pump_decision = pump_decision;
+        let decision = if changing_mode {
+            None
+        } else {
+            io::brew_pump_decision_step(scratch, temperature_snapshot)
+        };
+        if let Some(pump_decision) = decision {
+            temperature_snapshot.pump_decision = *pump_decision;
             temperature_snapshot.shot_live.preinfusion = pump_decision.preinfusion;
             temperature_snapshot.native_request.flow_ramp_complete =
                 pump_decision.flow_ramp_complete;
             temperature_snapshot.native_request.flow_ramp_complete_us =
                 pump_decision.flow_ramp_complete_us;
         }
+        let pump_decision = decision.unwrap_or(&PumpDecision::EMPTY);
         if !changing_mode && !staged && self.output_stop_step(&mut work.stop) {
             return;
         }
