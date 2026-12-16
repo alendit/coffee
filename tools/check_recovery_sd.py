@@ -74,7 +74,7 @@ def branch(name, op, args, facts):
     return None
 
 
-def bind(owner, rules):
+def bind_streams(owner, rules):
     def addr(name):
         return owner.by_name[name][0]
 
@@ -90,6 +90,25 @@ def bind(owner, rules):
     for slot, method in enumerate(methods, 9):
         owner.tables[FILE, 4 * slot] = {addr(method)}
     owner.inputs[addr("_fwalk_sglue")] = {"a3": frozenset([addr("_fflush_r"), addr("lflush")])}
+
+
+def bind_fat_tables(owner):
+    fat = owner.by_name["s_vfs_fat"][0]
+    owner.tables[VFS, 4] = {fat}
+    for name in ("s_vfs_fat", "s_vfs_fat_dir"):
+        base, length = owner.by_name[name]
+        for index, value in enumerate(owner.words(owner.elf, base, length)):
+            owner.tables[base, 4 * index] = {value}
+
+
+def bind(owner, rules):
+    def addr(name):
+        return owner.by_name[name][0]
+
+    def require(fn, labels, pattern):
+        rules._require(rules._instructions(owner, fn, labels), pattern, fn)
+
+    bind_streams(owner, rules)
     owner.inputs[addr("print_buffer")] = {"a7": frozenset([addr("log_buffer_hex_line")])}
     for fn in ("esp_ipc_call_blocking", "esp_ipc_call_and_wait"):
         cfg = owner.inputs[addr(fn)]
@@ -108,11 +127,7 @@ def bind(owner, rules):
             "movi a12,10|l32r a11,fat|l32i a10,a2,0|call8 register")
     for fn in GET_VFS:
         owner.tables[fn, 0] = {addr(fn)}
-    owner.tables[VFS, 4] = {fat}
-    for name in ("s_vfs_fat", "s_vfs_fat_dir"):
-        base, length = owner.by_name[name]
-        for index, value in enumerate(owner.words(owner.elf, base, length)):
-            owner.tables[base, 4 * index] = {value}
+    bind_fat_tables(owner)
 
     setup = owner._body("mount_sd")
     literal = re.match(r"a11, .*\(([0-9a-f]+) ", setup[2][1])

@@ -550,6 +550,10 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission, evidence_path=N
     mixer = check_platform_stack.panel.MIXER
     platform.charge(mixer, platform.by_name[mixer][0], 0,
                     check_platform_stack.panel.MIXER_STACK - fixed_reserve - irq_admission, paths)
+    platform.expand(platform.by_name[op][0] for op in sorted(check_platform_stack.io.ROOTS))
+    for operation in sorted(check_platform_stack.io.ROOTS):
+        platform.charge(operation, platform.by_name[operation][0], 0,
+                        check_platform_stack.io.FILE_CAP, paths)
     evidence["platform"] = platform.evidence()
     evidence["required_external_subtree_limits_bytes"] = limits
     if evidence_path is not None:

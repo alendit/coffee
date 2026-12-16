@@ -77,7 +77,7 @@ class FirmwareReceiptTests(unittest.TestCase):
                            "telemetry", "detached_recorder", "ring_method", "creation",
                            "gatt", "radio_start", "coexistence", "cleanup", "controller", "yield",
                            "mixer", "mixer_budget", "panel", "speaker", "network", "touch_device", "storage_owner", "storage_reserve",
-                           "storage_journal", "adc", "bus_teardown", "brew_cap", "radio"):
+                           "storage_journal", "io_cap", "fat", "storage_nvs", "sha", "adc", "bus_teardown", "brew_cap", "radio"):
                 with self.subTest(change=change):
                     report = json.loads(receipt.read_text())
                     rust = report["rust"]
@@ -107,6 +107,8 @@ class FirmwareReceiptTests(unittest.TestCase):
                         rust["storage"]["owner_bytes"] -= 16
                     elif change == "storage_reserve":
                         rust["storage"]["reserve_bytes"] -= 16
+                    elif change == "io_cap":
+                        rust["storage"]["io_cap_bytes"] -= 16
                     elif change == "storage_journal":
                         rust["storage"]["native_depths"].pop("journal")
                     elif change == "telemetry":
@@ -118,7 +120,7 @@ class FirmwareReceiptTests(unittest.TestCase):
                         for caller in graph.values():
                             if recorder in caller["callees"]:
                                 caller["callees"].remove(recorder)
-                    elif change in ("mixer", "panel", "speaker", "network",
+                    elif change in ("fat", "storage_nvs", "sha", "mixer", "panel", "speaker", "network",
                                     "ring_method", "controller", "yield", "touch_device", "adc",
                                     "bus_teardown", "radio", "gatt", "radio_start", "coexistence", "cleanup"):
                         from tools.check_touch_stack import TOUCH_READ
@@ -136,6 +138,9 @@ class FirmwareReceiptTests(unittest.TestCase):
                             "panel": "spi_bus_lock_acquire_end",
                             "speaker": "i2s_new_channel",
                             "mixer": "i2s_channel_enable",
+                            "fat": "vfs_fat_fsync",
+                            "storage_nvs": "nvs_commit",
+                            "sha": "esp_sha_dma",
                             "network": "esp_wifi_sta_get_ap_info",
                             "adc": "pump_pressure_read_conversion",
                             "bus_teardown": "coffee_bus_destroy",

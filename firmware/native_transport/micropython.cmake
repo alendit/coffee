@@ -472,6 +472,13 @@ endforeach()
 coffee_driver_logging(esp_hw_support spi_bus_lock.c 0)
 coffee_driver_logging(esp_hw_support spi_share_hw_ctrl.c 0)
 coffee_driver_logging(esp_mm esp_cache_msync.c 0)
+# Both IDF SHA units belong to the nested mbedcrypto target. Allocation
+# and DMA errors continue to fail the OTA hash or verification operation.
+idf_component_get_property(coffee_mbed_dir mbedtls COMPONENT_DIR)
+foreach(unit sha/core/sha crypto_shared_gdma/esp_crypto_shared_gdma)
+    set_property(SOURCE "${coffee_mbed_dir}/port/${unit}.c" TARGET_DIRECTORY mbedcrypto
+        APPEND PROPERTY COMPILE_DEFINITIONS "LOG_LOCAL_LEVEL=0")
+endforeach()
 include("${CMAKE_CURRENT_LIST_DIR}/fat_path.cmake")
 
 # Keep synchronous scan, connection and ATT failures on a bounded stack.

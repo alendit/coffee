@@ -8,9 +8,9 @@ Run after a clean stamped firmware build, for example:
 
 This follows known startup/retry-to-PRAGMA, candidate restore, activation, and
 OTA backup/journal paths, checks selected query/catalog owner edges and binding
-frames, and includes an observed stdio/VFS/FAT/SD allowance for OTA file paths.
-It is not a general call-graph or whole-firmware stack analyzer; query SQL and
-filesystem library descent still need live high-water evidence.
+frames and charges a cap on file, SHA and NVS operations. The combined
+firmware gate independently walks those SDK operations. The selected SQL
+chains do not establish a bound on arbitrary recursive SQLite evaluation.
 """
 
 import argparse
@@ -32,15 +32,13 @@ else:
 ROOT = Path(__file__).resolve().parents[1]
 SHOT_STORE = ROOT / "firmware/native_transport/shot_store.cpp"
 OTA_TRANSACTION = ROOT / "firmware/native_transport/ota_transaction.c"
-# Candidate 20261018111509 measured 676 B free on the 8192 B storage stack
-# while hashing the backup. Its compiled OTA/hash frames consume 4672 B,
-# leaving 2844 B for nested stdio/VFS/FAT/SD calls. Round that observed path
-# up to 3072 B. Reusing it for the new backup write path is a conservative
-# source-side bound, not a device measurement; acceptance must recheck headroom.
-OTA_FILE_IO_STACK_ALLOWANCE_BYTES = 3072
-# NVS/flash descent has no separate live sample in this checker yet; reuse the
-# larger observed storage-I/O allowance as a conservative provisional bound.
-OTA_NVS_STACK_ALLOWANCE_BYTES = OTA_FILE_IO_STACK_ALLOWANCE_BYTES
+# The combined verifier requires a separate linked graph for each
+# operation below this cap. It rejects a larger peak even if its owner
+# has additional space.
+if __package__:
+    from .check_storage_drivers import FILE_CAP, ROOTS as STORAGE_OPERATIONS
+else:
+    from check_storage_drivers import FILE_CAP, ROOTS as STORAGE_OPERATIONS
 
 # Observed while the production close-fit witness prepares the learning-state
 # SELECT. The old check stopped at sqlite3_step and missed query compilation.
@@ -723,27 +721,27 @@ def _is_process_ota_nonconfirm_symbol(name):
 
 
 def _confirmation_guarded_depth(frame_sizes,
-                                io_allowance=OTA_FILE_IO_STACK_ALLOWANCE_BYTES):
+                                io_allowance=FILE_CAP):
     return sum(frame_sizes) + io_allowance
 
 
 def _journal_guarded_depth(frame_sizes,
-                          io_allowance=OTA_FILE_IO_STACK_ALLOWANCE_BYTES):
+                          io_allowance=FILE_CAP):
     return sum(frame_sizes) + io_allowance
 
 
 def _file_hash_guarded_depth(owner_frames, hash_frame,
-                             io_allowance=OTA_FILE_IO_STACK_ALLOWANCE_BYTES):
+                             io_allowance=FILE_CAP):
     return sum(owner_frames) + hash_frame + io_allowance
 
 
 def _release_scan_guarded_depth(owner_frames, scanner_frame, reader_frame,
-                                io_allowance=OTA_FILE_IO_STACK_ALLOWANCE_BYTES):
+                                io_allowance=FILE_CAP):
     return sum(owner_frames) + scanner_frame + reader_frame + io_allowance
 
 
 def _resource_history_guarded_depth(frame_sizes, steady_outer_depth,
-                                    io_allowance=OTA_FILE_IO_STACK_ALLOWANCE_BYTES):
+                                    io_allowance=FILE_CAP):
     write_depth = max(sum(frame_sizes[name] for name in path)
                       for path in RESOURCE_HISTORY_APPEND_PATHS)
     catalog_depth = sum(frame_sizes[name]
@@ -752,7 +750,7 @@ def _resource_history_guarded_depth(frame_sizes, steady_outer_depth,
 
 
 def _usb_ota_poc_storage_depths(owner_frames, frames,
-                                io_allowance=OTA_FILE_IO_STACK_ALLOWANCE_BYTES):
+                                io_allowance=FILE_CAP):
     """Conservatively bound the native dual-slot receive/provision owner paths."""
     owner = sum(owner_frames)
     return {
@@ -790,7 +788,7 @@ def _usb_ota_poc_storage_depths(owner_frames, frames,
 
 def _usb_ota_poc_nvs_initialization_depths(task_frame, retry_outer_depth,
                                           frames, initializer_part_frame=0,
-                                          nvs_allowance=OTA_NVS_STACK_ALLOWANCE_BYTES):
+                                          nvs_allowance=FILE_CAP):
     """Bound the short NVS cache load separately from later SQLite startup."""
     initializer = sum(frames[name] for name in (
         "initialize_storage", "load_usb_ota_poc_state_and_diagnostics")) + \
@@ -1324,8 +1322,13 @@ def verify_storage(rust):
     allocation = rust["platform"]["task_creations"]["coffee_storage_task"]["bytes"]
     safe = allocation - reserve - rust["port_reserve_bytes"] - rust["irq_reserve_bytes"]
     if (owner != data["owner_bytes"] or reserve != 2048
-            or data["io_allowance_bytes"] != OTA_FILE_IO_STACK_ALLOWANCE_BYTES):
+            or data["io_cap_bytes"] != FILE_CAP):
         raise ValueError("unexpected storage reserves or callback prefix")
+    for op in STORAGE_OPERATIONS:
+        root = rust["platform"]["roots"].get(op, {})
+        node = rust["platform"]["functions"].get(root.get("address"), {})
+        if node.get("name") != op or not 0 < node.get("peak_bytes", 0) <= FILE_CAP:
+            raise ValueError(f"unverified storage operation {op}")
     depths = data["native_depths"]
     if set(depths) != {
         "initial mount", "staging", "mount retry", "database retry", "catalog",
@@ -1703,7 +1706,7 @@ def _check_elf(elf, toolchain_dir, rust=None):
     confirm_main_frame = frame_sizes["confirm_running_main"]
     # The adapter stages the record until successful acknowledgement.
     # No Rust frame survives an I/O command. Charge the full internal cap
-    # in addition to the out-of-line adapter and existing I/O allowance.
+    # in addition to the out-of-line adapter and verified I/O cap.
     if any(name == "coffee_ota_advance" for _, _, name in all_symbols):
         confirm_main_frame += rust_stack.MAX_INTERNAL_BYTES
         for helper in ("ota_run_plan", "fail"):
@@ -1782,7 +1785,7 @@ def _check_elf(elf, toolchain_dir, rust=None):
     activation_backup_copy_depth = sum(
         tuple(ota_owner_frames) +
         (backup_running_helper_frame, backup_copy_helper_frame)) + \
-        OTA_FILE_IO_STACK_ALLOWANCE_BYTES
+        FILE_CAP
     ota_file_depths = {
         "candidate restore hash": candidate_restore_hash_depth,
         "candidate release scan": candidate_release_scan_depth,
@@ -1795,8 +1798,8 @@ def _check_elf(elf, toolchain_dir, rust=None):
     poc_storage_depths = _usb_ota_poc_storage_depths(
         (steady_outer_depth, router_frame), frame_sizes,
         # Each Rust operation returns before the adapter starts I/O. Include
-        # the Rust cap even if the driver allowance is reduced in the future.
-        io_allowance=max(OTA_FILE_IO_STACK_ALLOWANCE_BYTES, rust_stack.MAX_INTERNAL_BYTES))
+        # the Rust cap even if the driver cap is reduced in the future.
+        io_allowance=max(FILE_CAP, rust_stack.MAX_INTERNAL_BYTES))
 
     known_depth = max(startup_depth, staging_prepare_depth,
                       retry_mount_depth, retry_store_depth,
@@ -1823,7 +1826,7 @@ def _check_elf(elf, toolchain_dir, rust=None):
         raise RuntimeError("missing storage owner path")
     rust["storage"] = {
         "owner_bytes": owner, "reserve_bytes": reserve_bytes,
-        "io_allowance_bytes": OTA_FILE_IO_STACK_ALLOWANCE_BYTES,
+        "io_cap_bytes": FILE_CAP,
         "native_depths": {name: depth - owner for name, depth in depths.items()},
     }
     paths = rust.setdefault("selected_task_paths", {})
@@ -1890,8 +1893,8 @@ def _check_elf(elf, toolchain_dir, rust=None):
           "confirm=%d" % (
               steady_outer_depth, router_frame, confirm_handler_frame,
               confirm_core_frame, confirm_main_frame))
-    print("  observed stdio/VFS/FAT/SD file-read allowance: %d B" %
-          OTA_FILE_IO_STACK_ALLOWANCE_BYTES)
+    print("  storage driver cap: %d B" %
+          FILE_CAP)
     print("  guarded confirmation path depth: %d B" % confirmation_path_depth)
     print("  guarded journal depth: confirmation=%d B, mount=%d B, activation=%d B" %
           (journal_depth, mount_journal_depth, activation_journal_depth))

@@ -8,11 +8,13 @@ import re
 import subprocess
 
 if __package__:
+    from . import check_storage_drivers as io
     from . import check_touch_stack as touch, check_port_yield, check_panel_stack as panel
     from . import check_recovery_nvs as nvs, check_recovery_drivers as drivers, check_recovery_sd as sd
     from . import check_rust_stack as xt, check_nimble_stack as ble
     from .check_storage_startup_stack import _parse_symbols
 else:
+    import check_storage_drivers as io
     import check_touch_stack as touch, check_port_yield, check_panel_stack as panel
     import check_recovery_nvs as nvs, check_recovery_drivers as drivers, check_recovery_sd as sd
     import check_rust_stack as xt, check_nimble_stack as ble
@@ -55,7 +57,7 @@ RADIO_CALLBACKS = {
 DISPATCH = {**PUMP_CALLBACKS, **RADIO_CALLBACKS,
             "coffee::display::worker::invoke": {"coffee_panel_service"},
             "coffee::display::touch::invoke": {"coffee_touch_service"}}
-DRIVERS = {*BOOT, *xt.TASK_STACK, panel.MIXER}
+DRIVERS = {*BOOT, *xt.TASK_STACK, panel.MIXER, *io.ROOTS}
 
 
 def verify(rust):
@@ -114,6 +116,9 @@ def verify(rust):
                     or tasks[name]["address"] != addr or tasks[name]["bytes"] != xt.TASK_STACK[name]
                     or rust["functions"].get(addr, {}).get("name") != name):
                 raise ValueError(f"incorrect full task budget for {name}")
+        elif name in io.ROOTS:
+            if not path or prefix != 0 or path["available_bytes"] != io.FILE_CAP:
+                raise ValueError(f"incorrect storage driver budget for {name}")
         elif name == panel.MIXER:
             available = panel.MIXER_STACK - rust["port_reserve_bytes"] - rust["irq_reserve_bytes"]
             if not path or prefix != 0 or path["available_bytes"] != available:
@@ -138,6 +143,11 @@ def verify(rust):
 
     if reachable(r["address"] for r in roots.values()) != graph.keys():
         raise ValueError("unreachable platform function")
+    storage = reachable(roots[k]["address"] for k in io.ROOTS)
+    required = {"sdspi_host_do_transaction", "vfs_fat_read", "vfs_fat_write", "vfs_fat_fsync",
+                "nvs_commit", "esp_sha_dma", "spi_bus_add_device", "spi_device_polling_end"}
+    if missing := required - {graph[pc]["name"] for pc in storage}:
+        raise ValueError(f"missing storage driver paths to {sorted(missing)}")
     pump = reachable([roots["coffee_pump_task"]["address"]])
     required = {*PUMP_CALLBACKS, "i2c_master_transmit", "i2c_master_transmit_receive",
                 "i2c_master_receive", "i2c_del_master_bus", "uart_driver_delete", "nvs_commit"}
@@ -328,6 +338,7 @@ class Frame:
         self.dynamic_bytes = 0
         self.returns = False
         self.guard = None
+        self.storage = ("descriptor", 0) in tables
         self.graphics = name not in ble.radio.CONTEXTS and (
             "lgfx" in name or "display_" in name or "m5::" in name
             or name in (panel.BEGIN, "coffee_panel_service", "coffee_canvas_draw"))
@@ -371,6 +382,8 @@ class Frame:
         return self.switch[2]
 
     def initial(self):
+        if self.storage and (state := io.initial(self.name)):
+            return state
         if self.graphics and (state := panel.initial(self.name, touch)):
             return state
         if self.name in ("i2s_channel_enable", "i2s_channel_disable"):
@@ -433,6 +446,8 @@ class Frame:
         self.returns = True
 
     def private_spill(self, slot, value):
+        if self.storage and io.private_spill(self.name, slot, value):
+            return True
         # The parameter is spilled for the final xQueueGenericSend, where
         # its address is the read-only queue payload. Never treat another
         # address-taken slot as a private code pointer.
@@ -489,6 +504,8 @@ class Frame:
         return None
 
     def fixed_branch(self, pc, op, args, facts):
+        if self.storage and (decision := io.branch(self.name, op, args, facts)) is not None:
+            return decision
         if self.graphics and op in ("beq", "bne"):
             x, y = facts.get(args[0]), facts.get(args[1])
             if x == y and isinstance(x, frozenset) and len(x) == 1 and min(x) > 0:
@@ -496,6 +513,8 @@ class Frame:
         return ble.radio.branch(self, op, args, facts)
 
     def compute(self, op, args, facts):
+        if self.storage and (value := io.compute(self.name, op, args, facts)) is not None:
+            return value
         if self.graphics and (value := panel.compute(self.name, op, args, facts)) is not None:
             return value
         if ("options", 0) in self.tables:
@@ -519,6 +538,8 @@ class Frame:
         return None
 
     def return_value(self, targets):
+        if self.storage and (value := io.result(self, targets)) is not None:
+            return value
         if targets == self.tables.get(("new_handler", 0)):
             return frozenset([0])
         if targets == self.tables.get((nvs.STORAGE_LOOKUP, 0)):
@@ -526,7 +547,7 @@ class Frame:
         return ble.radio.result(self, targets)
 
     def indexed(self, base):
-        return None
+        return io.indexed(self, base) if self.storage else None
 
     def load(self, bases, offset):
         result = set()
@@ -595,6 +616,7 @@ class Platform:
         self.sizes = {}
         self.dynamic = {}
         self.edges = {}
+        self.depths = {}
         self.roots = {}
         self.tasks = {}
         self.retained = rust["retained_at_callback_bytes"]
@@ -693,6 +715,7 @@ class Platform:
             drivers.bind_dma(self, ble, main=True)
             sd.bind_spi_lock(self, ble, main=True)
             panel.bind(self, ble, touch)
+            io.bind(self, ble)
         self.port_yield = check_port_yield.validate(self, listing)
         hook = re.findall(r"^([0-9a-f]+) 00000004 b alloc_failed_callback$", listing, re.M)
         if len(hook) == 1 and "heap_caps_register_failed_alloc_callback" not in listing:
@@ -871,14 +894,18 @@ class Platform:
             self.dynamic[address] = info.dynamic_bytes
         self.edges[address] = targets
 
-    def bound(self, address):
-        pending = deque([address])
+    def expand(self, addresses):
+        pending = deque(addresses)
         while pending:
             pc = pending.popleft()
             if pc not in self.leaves and pc not in self.edges:
                 self.visit(pc)
                 pending.extend(sorted(self.edges[pc]))
         self.depths = xt.peaks(self.edges, self.sizes, self.leaves)
+
+    def bound(self, address):
+        if address not in self.depths:
+            self.expand([address])
         return self.depths[address]
 
     def charge(self, name, address, prefix, available, paths):
