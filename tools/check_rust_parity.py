@@ -367,7 +367,9 @@ def run():
             compiler = ["cc", "-std=c11"] if path.suffix == ".c" else ["c++", "-std=c++11"]
             subprocess.run([*compiler, *flags, "-I", ROOT / "tools/native_transport", "-c", path, "-o", obj], check=True)
             objects.append(obj)
-        binary = work / "compare"
+        # This directory is also on the include path. A file named
+        # "compare" would shadow the C++ standard header <compare>.
+        binary = work / "compare.bin"
         subprocess.run(["cc", "-std=c11", *flags, ROOT / "tools/native_transport/compare_rust.c",
                         *objects, archive, "-lm", "-o", binary], check=True)
         subprocess.run([binary], check=True, input=replay() * 2 + replay(damaged=True) * 2)
