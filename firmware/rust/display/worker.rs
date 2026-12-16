@@ -11,6 +11,8 @@ enum Operation {
     #[default]
     Open,
     Refresh,
+    Speaker,
+    Rotate,
     Clock,
     Power,
     Compare,
@@ -40,10 +42,11 @@ struct Exchange {
     unchanged: bool,
     acquired: bool,
     installing: bool,
+    audio: sound::Audio,
 }
 
 const _: () =
-    assert!(size_of::<Exchange>() == 80 && core::mem::offset_of!(Exchange, operation) == 66);
+    assert!(size_of::<Exchange>() == 136 && core::mem::offset_of!(Exchange, operation) == 66);
 
 callback!(invoke, Service, (turn: &mut Exchange) -> Context);
 
@@ -83,6 +86,7 @@ impl Panel {
 struct Owner {
     display: Display,
     schedule: Schedule,
+    speaker: sound::Speaker,
     signature: u64,
 }
 
@@ -90,6 +94,10 @@ impl Owner {
     fn cycle(&mut self, panel: &mut Panel) -> Option<()> {
         use Operation::*;
         panel.perform(Refresh)?;
+        if self.speaker.plan(&mut panel.turn.audio) {
+            panel.perform(Speaker)?;
+        }
+        panel.perform(Rotate)?;
         if panel.turn.rotated {
             coffee_display_applied(&mut self.display, ROTATED, 0, false);
             return Some(());

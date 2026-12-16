@@ -10,8 +10,8 @@ const STANDBY: u8 = 0;
 const READY: u8 = 1;
 const BREW: u8 = 2;
 const RESULT: u8 = 3;
-const SHOT_TIMER: u8 = 3;
-const LAST_SHOT_TIMER: u8 = 4;
+pub(super) const SHOT_TIMER: u8 = 3;
+pub(super) const LAST_SHOT_TIMER: u8 = 4;
 const TAIL: u8 = 2;
 
 #[unsafe(no_mangle)]

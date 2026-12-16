@@ -268,7 +268,7 @@ int main() {
         service_start = source.index("void display_capture_service(")
         service_end = source.index("\nbool display_ui_wake_take(", service_start)
         service_code = source[service_start:service_end]
-        task_start = source.index("void display_sound_service(")
+        task_start = source.index("void display_sound_sample(")
         task_end = source.index("\nconst char *load_target_from_nvs", task_start)
         task_code = source[task_start:task_end]
         wake_helper_start = source.index("bool display_ui_wake_take(")
@@ -363,7 +363,6 @@ extern "C" bool coffee_ble_output_stop_snapshot(
 }
 
 static const uint32_t kDisplayIdleMs = 30000;
-static const uint32_t kFreshMs = 5000;
 constexpr int16_t kNoGraphPoint = INT16_MIN;
 static portMUX_TYPE s_lock = 0;
 static int s_capture_mutex_storage = 0;
@@ -824,8 +823,6 @@ void record_ota_rebooting_frame(const char *transaction_id) {
 ''' + ota_helper_code + "\n" + button_helper_code + "\n" + \
 geometry_helper_code + r'''
 bool display_rotation_apply_pending(M5Canvas &) { return false; }
-void display_ui_draw_task_graph(M5Canvas &,
-    const coffee_display_ui_command_t &, const coffee_display_ui_graph_t &) {}
 ''' + apply_code + "\n" +
 service_code + "\n" + wake_api_code + r'''
 // Use the same clock inside the included renderer and the display task.
@@ -844,16 +841,24 @@ static void run_panel() {
     coffee_display_timing::Driver port = {simulated_panel};
     coffee_display_timing::coffee_display_task(&port);
 }
-uint8_t g_applied_sound_volume = coffee_shot_sounds::kVolume;
-void display_sound_service(coffee_shot_sounds::Observer &observer,
-                           coffee_shot_sounds::ModeObserver &mode_observer,
-                           bool speaker_ready, bool &speaker_active,
-                           uint64_t &speaker_idle_since_us) {
-    coffee_brew_runtime_snapshot_t runtime = {};
-    coffee_data_plane_brew_runtime_snapshot(&runtime);
-    display_sound_service(observer, mode_observer, runtime, true, speaker_ready,
-        g_applied_sound_volume, speaker_active, speaker_idle_since_us);
-}
+extern "C" bool coffee_test_audio(void *, coffee_display_timing::Audio *);
+struct Sound {
+    uint64_t owner[5] = {};
+    coffee_display_timing::Audio audio = {};
+    Sound() {
+        audio.ready = true;
+        audio.applied = coffee_shot_sounds::kVolume;
+    }
+    void sample(const coffee_brew_runtime_snapshot_t &runtime, bool brew) {
+        display_sound_sample(audio, runtime, brew);
+        if (coffee_test_audio(owner, &audio)) display_speaker_apply(audio);
+    }
+    void sample() {
+        coffee_brew_runtime_snapshot_t runtime = {};
+        coffee_data_plane_brew_runtime_snapshot(&runtime);
+        sample(runtime, true);
+    }
+};
 
 static void run_case(bool sleeping, bool stale = false,
                      bool uart_after_frame_start = false,
@@ -1229,15 +1234,8 @@ int main() {
     coffee_display_model_init(&coherent_start.model);
     display_refresh_model(coherent_start);
     assert(coherent_start.frame.view == COFFEE_DISPLAY_READY);
-    coffee_shot_sounds::Observer coherent_sounds;
-    coffee_shot_sounds::ModeObserver coherent_modes;
-    bool coherent_speaker_active = false;
-    uint64_t coherent_idle_since_us = 0;
-    uint8_t coherent_volume = coffee_shot_sounds::kVolume;
-    display_sound_service(coherent_sounds, coherent_modes,
-        coherent_start.input, coherent_start.frame.view == COFFEE_DISPLAY_BREW,
-        true, coherent_volume,
-        coherent_speaker_active, coherent_idle_since_us);
+    Sound coherent_sounds;
+    coherent_sounds.sample(coherent_start.input, coherent_start.frame.view == COFFEE_DISPLAY_BREW);
     assert(M5.Speaker.played.empty() && M5.Speaker.begin_calls == 0);
 
     s_recipes.request.admission_us = g_now - 500000ULL;
@@ -1269,9 +1267,7 @@ int main() {
     display_refresh_model(coherent_start);
     assert(!isfinite(coherent_start.frame.value[COFFEE_DISPLAY_FIELD_stage_fraction]));
     assert(coherent_start.input.shot_live.phase == COFFEE_SHOT_LIVE_IDLE);
-    display_sound_service(coherent_sounds, coherent_modes,
-        coherent_start.input, coherent_start.frame.view == COFFEE_DISPLAY_BREW,
-        true, coherent_volume, coherent_speaker_active, coherent_idle_since_us);
+    coherent_sounds.sample(coherent_start.input, coherent_start.frame.view == COFFEE_DISPLAY_BREW);
     assert((M5.Speaker.played == std::vector<coffee_shot_sounds::Cue>{
         coffee_shot_sounds::Cue::Start}));
 
@@ -1286,10 +1282,7 @@ int main() {
     g_wall_time = previous_time;
     assert(coherent_start.input.shot_live.start_monotonic_us ==
            s_status.shot_live.start_monotonic_us);
-    display_sound_service(coherent_sounds, coherent_modes,
-        coherent_start.input, coherent_start.frame.view == COFFEE_DISPLAY_BREW,
-        true, coherent_volume,
-        coherent_speaker_active, coherent_idle_since_us);
+    coherent_sounds.sample(coherent_start.input, coherent_start.frame.view == COFFEE_DISPLAY_BREW);
     assert((M5.Speaker.played == std::vector<coffee_shot_sounds::Cue>{
         coffee_shot_sounds::Cue::Start}));
     char mode_text[32];
@@ -1425,14 +1418,8 @@ int main() {
     assert(strcmp(display_bound_text(flushing.frame,
         COFFEE_DISPLAY_FIELD_mode_label, mode_text, sizeof(mode_text)),
         "FLUSHING") == 0);
-    coffee_shot_sounds::Observer flush_sounds;
-    coffee_shot_sounds::ModeObserver flush_modes;
-    bool flush_speaker_active = false;
-    uint64_t flush_idle_since_us = 0;
-    uint8_t flush_volume = coffee_shot_sounds::kVolume;
-    display_sound_service(flush_sounds, flush_modes, flushing.input,
-        flushing.frame.view == COFFEE_DISPLAY_BREW, true,
-        flush_volume, flush_speaker_active, flush_idle_since_us);
+    Sound flush_sounds;
+    flush_sounds.sample(flushing.input, flushing.frame.view == COFFEE_DISPLAY_BREW);
     assert(M5.Speaker.begin_calls == 0 && M5.Speaker.played.empty());
     s_brew_status.brew_path_flushing = 0;
     display_refresh_model(flushing);
@@ -1441,29 +1428,6 @@ int main() {
     s_display_context = {};
 
     using namespace coffee_shot_sounds;
-    Observer sounds;
-    // Admission starts audio even when the timer still shows the last shot.
-    assert(sounds.update(true, COFFEE_MACHINE_TIMER_SHOT, 0, 0, 1) == Cue::None);
-    assert(sounds.update(true, COFFEE_MACHINE_TIMER_READY, 0, 0, 1) == Cue::None);
-    assert(sounds.update(true, COFFEE_MACHINE_TIMER_LAST_SHOT, 10, 0, 1) == Cue::Start);
-    assert(sounds.update(true, COFFEE_MACHINE_TIMER_LAST_SHOT, 10, 0, 1) == Cue::None);
-    assert(sounds.update(true, COFFEE_MACHINE_TIMER_SHOT, 10, 0, 1) == Cue::None);
-    assert(sounds.update(true, COFFEE_MACHINE_TIMER_SHOT, 10, 20, 1) == Cue::PreinfusionEnd);
-    assert(sounds.update(true, COFFEE_MACHINE_TIMER_SHOT, 10, 20, 1) == Cue::None);
-    assert(sounds.update(true, COFFEE_MACHINE_TIMER_LAST_SHOT, 0, 20, 1) == Cue::End);
-    assert(sounds.update(true, COFFEE_MACHINE_TIMER_LAST_SHOT, 0, 20, 1) == Cue::None);
-    // Cancelling preheat after the start cue produces no end cue.
-    assert(sounds.update(true, COFFEE_MACHINE_TIMER_LAST_SHOT, 30, 0, 1) == Cue::Start);
-    assert(sounds.update(true, COFFEE_MACHINE_TIMER_LAST_SHOT, 0, 0, 1) == Cue::None);
-    assert(sounds.update(true, COFFEE_MACHINE_TIMER_READY, 0, 0, 1) == Cue::None);
-    assert(sounds.update(true, COFFEE_MACHINE_TIMER_READY, 40, 0, 1) == Cue::Start);
-    assert(sounds.update(false, COFFEE_MACHINE_TIMER_SHOT, 40, 0, 1) == Cue::None);
-    assert(sounds.update(true, COFFEE_MACHINE_TIMER_SHOT, 40, 0, 1) == Cue::None);
-    assert(sounds.update(true, COFFEE_MACHINE_TIMER_LAST_SHOT, 0, 0, 1) == Cue::None);
-    assert(sounds.update(true, COFFEE_MACHINE_TIMER_READY, 50, 0, 1) == Cue::Start);
-    assert(sounds.update(true, COFFEE_MACHINE_TIMER_SHOT, 50, 0, 2) == Cue::None);
-    assert(sounds.update(true, COFFEE_MACHINE_TIMER_LAST_SHOT, 0, 0, 2) == Cue::None);
-    assert(sounds.update(false, COFFEE_MACHINE_TIMER_READY, 60, 0, 2) == Cue::None);
     coffee_capture_record_t record = {};
     record.length = 1;
     record.rx_read_us = g_now + 90000000ULL;
@@ -1517,10 +1481,7 @@ int main() {
     // Exercise the production service's idle grace, release, retry, and
     // begin-failure cleanup through the same fake Speaker API.
     M5.Speaker.reset();
-    Observer lifecycle_sounds;
-    ModeObserver lifecycle_modes;
-    bool speaker_active = false;
-    uint64_t idle_since_us = 0;
+    Sound lifecycle_sounds;
     g_now = 1000000000ULL;
     s_snapshot = {};
     reset_brew_observation_fixture();
@@ -1530,21 +1491,18 @@ int main() {
     s_snapshot.timer_state = COFFEE_MACHINE_TIMER_READY;
     publish_brew_observation_fixture(true, true);
     M5.Speaker.setVolume(kVolume);
-    display_sound_service(lifecycle_sounds, lifecycle_modes, true,
-                          speaker_active, idle_since_us);
+    lifecycle_sounds.sample();
     assert(M5.Speaker.begin_calls == 0); // Idle observation never starts audio.
 
     s_recipes.request.requested_us = g_now;
     s_recipes.request.valid = 1;
     snprintf(s_recipes.request.shot_id,
              sizeof(s_recipes.request.shot_id), "lifecycle-shot");
-    display_sound_service(lifecycle_sounds, lifecycle_modes, true,
-                          speaker_active, idle_since_us);
+    lifecycle_sounds.sample();
     assert(M5.Speaker.played.empty() && M5.Speaker.begin_calls == 0);
     // A hold clears the provisional shot request to run a flush.
     s_recipes.request = {};
-    display_sound_service(lifecycle_sounds, lifecycle_modes, true,
-                          speaker_active, idle_since_us);
+    lifecycle_sounds.sample();
     assert(M5.Speaker.played.empty() && M5.Speaker.begin_calls == 0);
 
     s_recipes.request.requested_us = g_now - 1000000ULL;
@@ -1552,77 +1510,61 @@ int main() {
     s_recipes.request.valid = 1;
     snprintf(s_recipes.request.shot_id,
              sizeof(s_recipes.request.shot_id), "lifecycle-shot");
-    display_sound_service(lifecycle_sounds, lifecycle_modes, true,
-                          speaker_active, idle_since_us);
+    lifecycle_sounds.sample();
     assert((M5.Speaker.played == std::vector<Cue>{Cue::Start}));
     s_status.shot_live.phase = COFFEE_SHOT_LIVE_MACHINE;
     snprintf(s_status.shot_live.shot_id,
              sizeof(s_status.shot_live.shot_id), "lifecycle-shot");
     s_status.shot_live.start_monotonic_us = g_now - 500000ULL;
-    display_sound_service(lifecycle_sounds, lifecycle_modes, true,
-                          speaker_active, idle_since_us);
+    lifecycle_sounds.sample();
     assert((M5.Speaker.played == std::vector<Cue>{Cue::Start}));
     s_snapshot.timer_state = COFFEE_MACHINE_TIMER_SHOT;
-    display_sound_service(lifecycle_sounds, lifecycle_modes, true,
-                          speaker_active, idle_since_us);
-    assert(speaker_active && M5.Speaker.running && M5.Speaker.playing);
+    lifecycle_sounds.sample();
+    assert(lifecycle_sounds.audio.active && M5.Speaker.running && M5.Speaker.playing);
     assert(M5.Speaker.begin_calls == 1);
     assert((M5.Speaker.played == std::vector<Cue>{Cue::Start}));
 
-    display_sound_service(lifecycle_sounds, lifecycle_modes, true,
-                          speaker_active, idle_since_us);
+    lifecycle_sounds.sample();
     assert(M5.Speaker.end_calls == 0); // Active playback is retained.
     M5.Speaker.playing = false;
-    display_sound_service(lifecycle_sounds, lifecycle_modes, true,
-                          speaker_active, idle_since_us);
-    assert(idle_since_us != 0 && M5.Speaker.end_calls == 0);
-    display_sound_service(lifecycle_sounds, lifecycle_modes, true,
-                          speaker_active, idle_since_us);
-    assert(speaker_active && M5.Speaker.end_calls == 0); // Catch-up pass cannot truncate DMA.
-    g_now += kIdleReleaseGraceUs;
-    display_sound_service(lifecycle_sounds, lifecycle_modes, true,
-                          speaker_active, idle_since_us);
-    assert(!speaker_active && !M5.Speaker.running && M5.Speaker.end_calls == 1);
-    display_sound_service(lifecycle_sounds, lifecycle_modes, true,
-                          speaker_active, idle_since_us);
+    lifecycle_sounds.sample();
+    assert(M5.Speaker.end_calls == 0);
+    lifecycle_sounds.sample();
+    assert(lifecycle_sounds.audio.active && M5.Speaker.end_calls == 0); // Catch-up pass cannot truncate DMA.
+    g_now += 200000;
+    lifecycle_sounds.sample();
+    assert(!lifecycle_sounds.audio.active && !M5.Speaker.running && M5.Speaker.end_calls == 1);
+    lifecycle_sounds.sample();
     assert(M5.Speaker.end_calls == 1); // Inactive service does not end twice.
 
     s_snapshot.timer_state = COFFEE_MACHINE_TIMER_OFF;
-    display_sound_service(lifecycle_sounds, lifecycle_modes, true,
-                          speaker_active, idle_since_us);
-    assert(speaker_active && M5.Speaker.begin_calls == 2);
+    lifecycle_sounds.sample();
+    assert(lifecycle_sounds.audio.active && M5.Speaker.begin_calls == 2);
     assert((M5.Speaker.played == std::vector<Cue>{Cue::Start, Cue::Standby}));
     M5.Speaker.playing = false;
-    display_sound_service(lifecycle_sounds, lifecycle_modes, true,
-                          speaker_active, idle_since_us);
-    g_now += kIdleReleaseGraceUs;
-    display_sound_service(lifecycle_sounds, lifecycle_modes, true,
-                          speaker_active, idle_since_us);
-    assert(!speaker_active && M5.Speaker.end_calls == 2);
+    lifecycle_sounds.sample();
+    g_now += 200000;
+    lifecycle_sounds.sample();
+    assert(!lifecycle_sounds.audio.active && M5.Speaker.end_calls == 2);
 
     M5.Speaker.begin_succeeds = false;
     s_snapshot.timer_state = COFFEE_MACHINE_TIMER_READY;
-    display_sound_service(lifecycle_sounds, lifecycle_modes, true,
-                          speaker_active, idle_since_us);
-    assert(!speaker_active && !M5.Speaker.running && M5.Speaker.end_calls == 3);
+    lifecycle_sounds.sample();
+    assert(!lifecycle_sounds.audio.active && !M5.Speaker.running && M5.Speaker.end_calls == 3);
     assert(M5.Speaker.begin_calls == 3);
     assert((M5.Speaker.played == std::vector<Cue>{Cue::Start, Cue::Standby}));
 
     // Steam uses the published mode even without shot admission. Startup in
     // steam, unknown state, assumed-brew resets and stale gaps rebaseline.
     M5.Speaker.reset();
-    Observer steam_shots;
-    ModeObserver steam_modes;
+    Sound steam_shots;
     s_recipes.request = {};
-    speaker_active = false;
-    idle_since_us = 0;
     publish_brew_observation_fixture(true, false);
     s_snapshot.steam_mode_known = true;
     s_snapshot.steam_mode = true;
     s_snapshot.steam_mode_source = COFFEE_STEAM_MODE_SOURCE_GICAR_0X10_TOGGLE;
     auto observe_mode = [&]() {
-        display_sound_service(steam_shots, steam_modes, true,
-                              speaker_active, idle_since_us);
+        steam_shots.sample();
     };
     observe_mode();
     assert(M5.Speaker.played.empty()); // Startup in steam is a silent baseline.
@@ -1660,11 +1602,7 @@ int main() {
     // Mute and volume changes are observed by this same display owner. Cues
     // encountered while muted advance their observers and are never replayed.
     M5.Speaker.reset();
-    Observer mute_shots;
-    ModeObserver mute_modes;
-    bool mute_speaker_active = false;
-    uint64_t mute_idle_since_us = 0;
-    g_applied_sound_volume = kVolume;
+    Sound mute_shots;
     s_sound_volume = kVolume;
     s_sound_muted = false;
     s_snapshot = {};
@@ -1675,63 +1613,53 @@ int main() {
     s_snapshot.timer_state = COFFEE_MACHINE_TIMER_READY;
     publish_brew_observation_fixture(true, true);
     M5.Speaker.setVolume(kVolume);
-    display_sound_service(mute_shots, mute_modes, true,
-                          mute_speaker_active, mute_idle_since_us);
+    mute_shots.sample();
     s_recipes.request.requested_us = g_now;
     s_recipes.request.valid = 1;
     s_recipes.request.admission_us = g_now;
     snprintf(s_recipes.request.shot_id,
              sizeof(s_recipes.request.shot_id), "mute-shot");
-    display_sound_service(mute_shots, mute_modes, true,
-                          mute_speaker_active, mute_idle_since_us);
-    assert(mute_speaker_active && M5.Speaker.playing);
+    mute_shots.sample();
+    assert(mute_shots.audio.active && M5.Speaker.playing);
     assert((M5.Speaker.played == std::vector<Cue>{Cue::Start}));
     s_status.shot_live.phase = COFFEE_SHOT_LIVE_MACHINE;
     snprintf(s_status.shot_live.shot_id,
              sizeof(s_status.shot_live.shot_id), "mute-shot");
     s_status.shot_live.start_monotonic_us = g_now;
-    display_sound_service(mute_shots, mute_modes, true,
-                          mute_speaker_active, mute_idle_since_us);
-    assert(mute_speaker_active && M5.Speaker.playing);
+    mute_shots.sample();
+    assert(mute_shots.audio.active && M5.Speaker.playing);
     assert((M5.Speaker.played == std::vector<Cue>{Cue::Start}));
 
     s_sound_volume = 120;
-    display_sound_service(mute_shots, mute_modes, true,
-                          mute_speaker_active, mute_idle_since_us);
+    mute_shots.sample();
     assert(M5.Speaker.volume == 120 && M5.Speaker.playing &&
-           mute_speaker_active);
+           mute_shots.audio.active);
     s_sound_muted = true;
     s_snapshot.timer_state = COFFEE_MACHINE_TIMER_OFF;
-    display_sound_service(mute_shots, mute_modes, true,
-                          mute_speaker_active, mute_idle_since_us);
-    assert(!mute_speaker_active && !M5.Speaker.running &&
+    mute_shots.sample();
+    assert(!mute_shots.audio.active && !M5.Speaker.running &&
            M5.Speaker.end_calls == 1);
     assert((M5.Speaker.played == std::vector<Cue>{Cue::Start}));
     s_sound_muted = false;
-    display_sound_service(mute_shots, mute_modes, true,
-                          mute_speaker_active, mute_idle_since_us);
-    assert(!mute_speaker_active && M5.Speaker.begin_calls == 1 &&
+    mute_shots.sample();
+    assert(!mute_shots.audio.active && M5.Speaker.begin_calls == 1 &&
            M5.Speaker.played.size() == 1);
     s_snapshot.timer_state = COFFEE_MACHINE_TIMER_READY;
-    display_sound_service(mute_shots, mute_modes, true,
-                          mute_speaker_active, mute_idle_since_us);
-    assert(mute_speaker_active && M5.Speaker.played.back() == Cue::Wake &&
+    mute_shots.sample();
+    assert(mute_shots.audio.active && M5.Speaker.played.back() == Cue::Wake &&
            M5.Speaker.volume == 120);
 
     s_sound_volume = 0;
-    display_sound_service(mute_shots, mute_modes, true,
-                          mute_speaker_active, mute_idle_since_us);
-    assert(!mute_speaker_active && !M5.Speaker.running &&
+    mute_shots.sample();
+    assert(!mute_shots.audio.active && !M5.Speaker.running &&
            M5.Speaker.volume == 0 && M5.Speaker.end_calls == 2);
     s_snapshot.timer_state = COFFEE_MACHINE_TIMER_OFF;
-    display_sound_service(mute_shots, mute_modes, true,
-                          mute_speaker_active, mute_idle_since_us);
-    assert(!mute_speaker_active && M5.Speaker.begin_calls == 2 &&
+    mute_shots.sample();
+    assert(!mute_shots.audio.active && M5.Speaker.begin_calls == 2 &&
            M5.Speaker.played.size() == 2);
     s_sound_volume = 100;
-    display_sound_service(mute_shots, mute_modes, true,
-                          mute_speaker_active, mute_idle_since_us);
-    assert(!mute_speaker_active && M5.Speaker.volume == 100 &&
+    mute_shots.sample();
+    assert(!mute_shots.audio.active && M5.Speaker.volume == 100 &&
            M5.Speaker.begin_calls == 2 && M5.Speaker.played.size() == 2);
     return 0;
 }

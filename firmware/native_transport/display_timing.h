@@ -58,9 +58,18 @@ struct Input {
     bool button, overlay, awake, stale;
 };
 enum class Operation : uint8_t {
-    Open, Refresh, Clock, Power, Compare, Acquire, Remember, Skip,
+    Open, Refresh, Speaker, Rotate, Clock, Power, Compare, Acquire, Remember, Skip,
     Overlay, Layout, Present, Installed, Record, Capture
 };
+struct Audio {
+    uint64_t now, received, admission, extraction;
+    uint32_t epoch;
+    uint8_t timer, source, volume, applied;
+    bool known, steam_known, steam, muted, ready, active, playing;
+    bool adjust, start, stop;
+    uint8_t cue;
+};
+static_assert(sizeof(Audio) == 56 && offsetof(Audio, cue) == 50, "speaker exchange");
 struct Exchange {
     Input input;
     uint64_t signature;
@@ -70,8 +79,9 @@ struct Exchange {
     Operation operation;
     PowerReason reason;
     bool manual, rotated, unchanged, acquired, installing;
+    Audio audio;
 };
-static_assert(sizeof(Exchange) == 80 && offsetof(Exchange, operation) == 66, "panel exchange");
+static_assert(sizeof(Exchange) == 136 && offsetof(Exchange, operation) == 66, "panel exchange");
 struct Driver {
     void *(*service)(void *, Exchange *);
 };

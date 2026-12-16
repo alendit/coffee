@@ -465,93 +465,42 @@ extern "C" int coffee_touch_service(uint8_t command, coffee_touch_turn_t *turn) 
 
 const coffee_touch_driver_t touch_driver = {coffee_touch_service};
 
-void display_sound_service(coffee_shot_sounds::Observer &observer,
-                           coffee_shot_sounds::ModeObserver &mode_observer,
-                           const coffee_brew_runtime_snapshot_t &runtime,
-                           bool brew_visible,
-                           bool speaker_ready, uint8_t &applied_volume,
-                           bool &speaker_active,
-                           uint64_t &speaker_idle_since_us) {
-    if (!speaker_ready) return;
-    uint8_t timer;
-    uint32_t epoch;
-    uint64_t received_us;
-    uint64_t normal_brew_start_us = 0;
-    bool known;
-    bool steam_known;
-    bool steam_mode;
-    uint8_t steam_source;
-    uint8_t volume;
-    bool muted;
+void display_sound_sample(coffee_display_timing::Audio &audio,
+                          const coffee_brew_runtime_snapshot_t &runtime,
+                          bool brew_visible) {
+    if (!audio.ready) return;
     portENTER_CRITICAL(&s_lock);
-    timer = s_snapshot.timer_state;
-    received_us = s_snapshot.sample_rx_us;
-    const BrewObservationSound observation =
-        s_brew_observations.sound_locked(s_status);
-    known = observation.known;
-    epoch = observation.lifecycle_epoch;
-    steam_known = s_snapshot.steam_mode_known;
-    steam_mode = s_snapshot.steam_mode;
-    steam_source = s_snapshot.steam_mode_source;
-    volume = s_sound_volume;
-    muted = s_sound_muted;
-    normal_brew_start_us = observation.normal_brew_start_us;
+    const auto observation = s_brew_observations.sound_locked(s_status);
+    audio.timer = s_snapshot.timer_state;
+    audio.received = s_snapshot.sample_rx_us;
+    audio.known = observation.known;
+    audio.epoch = observation.lifecycle_epoch;
+    audio.extraction = observation.normal_brew_start_us;
+    audio.steam_known = s_snapshot.steam_mode_known;
+    audio.steam = s_snapshot.steam_mode;
+    audio.source = s_snapshot.steam_mode_source;
+    audio.volume = s_sound_volume;
+    audio.muted = s_sound_muted;
     portEXIT_CRITICAL(&s_lock);
     const auto &request = runtime.native_request;
-    const uint64_t admission_us = brew_visible && request.valid ?
-        request.admission_us : 0;
-    const uint64_t now = now_us();
-    const bool sample_fresh = received_us != 0 && received_us <= now &&
-        now - received_us <= static_cast<uint64_t>(kFreshMs) * 1000ULL;
-    const auto mode_cue = mode_observer.update(
-        sample_fresh && timer != COFFEE_MACHINE_TIMER_OFF,
-        steam_known, steam_mode, steam_source);
-    const auto shot_cue = observer.update(known && sample_fresh, timer, admission_us,
-        normal_brew_start_us, epoch);
-    const auto cue = mode_cue != coffee_shot_sounds::Cue::None ?
-        mode_cue : shot_cue;
-    if (volume != applied_volume) {
-        M5.Speaker.setVolume(volume);
-        applied_volume = volume;
-    }
-    if (muted || volume == 0) {
-        if (speaker_active) {
-            M5.Speaker.end();
-            speaker_active = false;
-        }
-        speaker_idle_since_us = 0;
-        return;
-    }
-    if (cue != coffee_shot_sounds::Cue::None) {
-        speaker_idle_since_us = 0;
-        if (!speaker_active) {
-            if (!M5.Speaker.begin()) {
-                // begin() may have enabled the amp or allocated a partial I2S
-                // channel before failing. end() is the driver's cleanup path.
-                M5.Speaker.end();
-                return;
-            }
-            speaker_active = true;
-        }
-        coffee_shot_sounds::play(M5.Speaker, cue);
-        return;
-    }
+    audio.admission = brew_visible && request.valid ? request.admission_us : 0;
+    audio.now = now_us();
+    audio.playing = audio.active && M5.Speaker.isPlaying();
+}
 
-    // isPlaying clears when PCM has entered the DMA buffers. Allow real time
-    // for them to drain: overdue display iterations can run back-to-back.
-    if (!speaker_active || M5.Speaker.isPlaying()) {
-        speaker_idle_since_us = 0;
-        return;
+static void display_speaker_apply(coffee_display_timing::Audio &a) {
+    if (a.adjust) M5.Speaker.setVolume(a.volume);
+    if (a.stop) {
+        M5.Speaker.end();
+        a.active = false;
     }
-    if (speaker_idle_since_us == 0 || now < speaker_idle_since_us) {
-        speaker_idle_since_us = now;
-        return;
+    if (a.start) {
+        a.active = M5.Speaker.begin();
+        // A failed begin may leave the amp or I2S partially configured.
+        if (!a.active) M5.Speaker.end();
     }
-    if (now - speaker_idle_since_us <
-        coffee_shot_sounds::kIdleReleaseGraceUs) return;
-    M5.Speaker.end();
-    speaker_active = false;
-    speaker_idle_since_us = 0;
+    if (a.active && a.cue)
+        coffee_shot_sounds::play(M5.Speaker, static_cast<coffee_shot_sounds::Cue>(a.cue));
 }
 
 #include "display_render.hpp"
@@ -563,11 +512,6 @@ struct DisplayTaskState {
     coffee_ota_upload_status_t ota;
     coffee_ota_display::View view;
     M5Canvas canvas{&M5.Display};
-    coffee_shot_sounds::Observer sound;
-    coffee_shot_sounds::ModeObserver mode_sound;
-    bool speaker_ready = false, speaker_active = false;
-    uint8_t volume = coffee_shot_sounds::kVolume;
-    uint64_t speaker_idle_us = 0;
     TickType_t last_frame = 0;
     uint64_t cycle_started = 0, render_done = 0, finished = 0;
     uint64_t previous_cycle = 0, previous_present = 0;
@@ -576,7 +520,8 @@ struct DisplayTaskState {
     DisplayTaskState &operator=(const DisplayTaskState &) = delete;
 };
 
-static __attribute__((noinline)) DisplayTaskState *display_open() {
+static __attribute__((noinline)) DisplayTaskState *display_open(
+    coffee_display_timing::Audio &audio) {
     coffee_startup_diagnostics_worker(
         "display_task_enter", "display", "enter", nullptr);
     uint8_t initial_rotation = COFFEE_DISPLAY_DEFAULT_ROTATION;
@@ -643,8 +588,9 @@ static __attribute__((noinline)) DisplayTaskState *display_open() {
     speaker_config.dma_buf_count = coffee_shot_sounds::kDmaBufferCount;
     speaker_config.dma_buf_len = coffee_shot_sounds::kDmaBufferLength;
     M5.Speaker.config(speaker_config);
-    const bool speaker_ready = task->speaker_ready = M5.Speaker.isEnabled();
-    auto &applied_sound_volume = task->volume;
+    const bool speaker_ready = audio.ready = M5.Speaker.isEnabled();
+    auto &applied_sound_volume = audio.applied;
+    applied_sound_volume = coffee_shot_sounds::kVolume;
     coffee_data_plane_sound_settings_get(&applied_sound_volume, nullptr);
     if (speaker_ready) M5.Speaker.setVolume(applied_sound_volume);
     coffee_startup_diagnostics_worker("shot_sound_ready", "display",
@@ -672,7 +618,7 @@ extern "C" void *coffee_panel_service(void *workspace,
                                        coffee_display_timing::Exchange *turn) {
     using coffee_display_timing::Operation;
     using coffee_display_timing::PowerReason;
-    if (!workspace) return display_open();
+    if (!workspace) return display_open(turn->audio);
     auto *task = static_cast<DisplayTaskState *>(workspace);
     auto *render_state = &task->render;
     auto &canvas = task->canvas;
@@ -693,9 +639,14 @@ extern "C" void *coffee_panel_service(void *workspace,
         portEXIT_CRITICAL(&s_lock);
         task->previous_cycle = cycle_started;
         display_refresh_model(*render_state);
-        display_sound_service(task->sound, task->mode_sound, render_state->input,
-            render_state->frame.view == COFFEE_DISPLAY_BREW, task->speaker_ready,
-            task->volume, task->speaker_active, task->speaker_idle_us);
+        display_sound_sample(turn->audio, render_state->input,
+                             render_state->frame.view == COFFEE_DISPLAY_BREW);
+        break;
+    }
+    case Operation::Speaker:
+        display_speaker_apply(turn->audio);
+        break;
+    case Operation::Rotate: {
         turn->rotated = display_rotation_apply_pending(canvas);
         if (turn->rotated) {
             coffee_data_plane_control_owner_wake_ui();

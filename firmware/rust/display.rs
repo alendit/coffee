@@ -8,6 +8,7 @@ mod model;
 mod number;
 mod render;
 mod signature;
+mod sound;
 mod text;
 mod touch;
 mod worker;
