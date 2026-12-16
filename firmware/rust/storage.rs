@@ -2,6 +2,8 @@
 //! Each call borrows them synchronously for one bounded operation. The native
 //! side never decides which queue, retry or maintenance step runs next.
 mod admission;
+mod database;
+mod sqlite_adapter;
 use crate::Context;
 use core::ptr::NonNull;
 

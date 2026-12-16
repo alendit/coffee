@@ -18,13 +18,13 @@ int load_stop_learning_row(coffee_shot_store_t *store,
     if (store == nullptr || !store->ready || state == nullptr)
         return SQLITE_MISUSE;
     memset(state, 0, sizeof(*state));
-    sqlite3_stmt *statement = nullptr;
+    Statement statement;
     int rc = prepare(store,
         "SELECT schema_version,revision,profile_key,correction_cg,"
         "last_trained_shot_id FROM stop_learning_state WHERE id=1",
         &statement, "read stop learning state");
     if (rc != SQLITE_OK) return rc;
-    rc = sqlite3_step(statement);
+    rc = statement.step();
     if (rc == SQLITE_DONE) {
         rc = finish_statement(store, statement, SQLITE_OK,
                               "read stop learning state");
@@ -35,11 +35,11 @@ int load_stop_learning_row(coffee_shot_store_t *store,
         return finish_statement(store, statement, rc,
                                 "read stop learning state");
     }
-    const int schema_version = sqlite3_column_int(statement, 0);
-    const sqlite3_int64 revision = sqlite3_column_int64(statement, 1);
-    const sqlite3_int64 correction_cg = sqlite3_column_int64(statement, 3);
-    const unsigned char *profile = sqlite3_column_text(statement, 2);
-    const unsigned char *shot = sqlite3_column_text(statement, 4);
+    const int schema_version = statement.column_int(0);
+    const sqlite3_int64 revision = statement.column_int64(1);
+    const sqlite3_int64 correction_cg = statement.column_int64(3);
+    const unsigned char *profile = statement.column_text(2);
+    const unsigned char *shot = statement.column_text(4);
     if (schema_version != 1 || revision < 1 || revision > UINT32_MAX ||
         correction_cg < -300 || correction_cg > 300 || profile == nullptr ||
         shot == nullptr ||
@@ -64,18 +64,18 @@ int load_stop_learning_row(coffee_shot_store_t *store,
 
 int write_stop_learning_row(coffee_shot_store_t *store,
                             const coffee_stop_learning_state_t *state) {
-    sqlite3_stmt *statement = nullptr;
+    Statement statement;
     int rc = prepare(store,
         "INSERT OR REPLACE INTO stop_learning_state(id,schema_version,"
         "revision,profile_key,correction_cg,last_trained_shot_id)"
         " VALUES(1,1,?,?,?,?)",
         &statement, "prepare stop learning state write");
     if (rc != SQLITE_OK) return rc;
-    sqlite3_bind_int64(statement, 1, state->revision);
+    statement.bind_int64(1, state->revision);
     bind_text(statement, 2, state->profile_key);
-    sqlite3_bind_int(statement, 3, state->correction_cg);
+    statement.bind_int(3, state->correction_cg);
     bind_text(statement, 4, state->last_trained_shot_id);
-    rc = sqlite3_step(statement);
+    rc = statement.step();
     if (rc == SQLITE_DONE) rc = SQLITE_OK;
     return finish_statement(store, statement, rc,
                             "write stop learning state");

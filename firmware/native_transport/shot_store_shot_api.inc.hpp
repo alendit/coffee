@@ -6,24 +6,23 @@ extern "C" int coffee_shot_store_shot_page(
         return SQLITE_RANGE;
     memset(page, 0, sizeof(*page));
     char ids[COFFEE_SHOT_PAGE_MAX][COFFEE_SHOT_ID_BYTES] = {};
-    sqlite3_stmt *statement = nullptr;
+    Statement statement;
     int rc = prepare(store, "SELECT count(*) FROM shots", &statement, "count shot page");
     if (rc != SQLITE_OK) return rc;
-    rc = sqlite3_step(statement);
-    if (rc == SQLITE_ROW) page->total_count = static_cast<uint32_t>(sqlite3_column_int64(statement, 0));
+    rc = statement.step();
+    if (rc == SQLITE_ROW) page->total_count = static_cast<uint32_t>(statement.column_int64(0));
     rc = finish_statement(store, statement, rc == SQLITE_ROW ? SQLITE_OK : rc, "count shot page");
     if (rc != SQLITE_OK) return rc;
-    statement = nullptr;
     rc = prepare(store, kShotPageSelect, &statement, "prepare shot page");
     if (rc != SQLITE_OK) return rc;
-    sqlite3_bind_int(statement, 1, limit + 1);
-    sqlite3_bind_int64(statement, 2, offset);
-    while ((rc = sqlite3_step(statement)) == SQLITE_ROW) {
+    statement.bind_int(1, limit + 1);
+    statement.bind_int64(2, offset);
+    while ((rc = statement.step()) == SQLITE_ROW) {
         if (page->count == limit) {
             page->eof = 0;
             break;
         }
-        const unsigned char *id = sqlite3_column_text(statement, 0);
+        const unsigned char *id = statement.column_text(0);
         if (id == nullptr) {
             rc = SQLITE_CORRUPT;
             break;
@@ -53,58 +52,58 @@ static int read_shot_statistics_page_rows(
     int64_t from_utc_us, int64_t range_end_utc_us, int64_t snapshot_rowid,
     bool same_time, int64_t cursor_start_utc_us, const char *cursor_id,
     uint16_t max_to_copy, coffee_shot_statistics_page_t *page) {
-    sqlite3_stmt *statement = nullptr;
+    Statement statement;
     int rc = prepare(store, sql, &statement,
                  "prepare shot statistics page");
     if (rc != SQLITE_OK) return rc;
     int bind_index = 1;
-    sqlite3_bind_int64(statement, bind_index++, from_utc_us);
-    sqlite3_bind_int64(statement, bind_index++, range_end_utc_us);
-    sqlite3_bind_int(statement, bind_index++, COFFEE_SHOT_COMPLETE);
+    statement.bind_int64(bind_index++, from_utc_us);
+    statement.bind_int64(bind_index++, range_end_utc_us);
+    statement.bind_int(bind_index++, COFFEE_SHOT_COMPLETE);
     // Recording quality can be incomplete even when the machine finished the shot.
-    sqlite3_bind_int(statement, bind_index++, COFFEE_SHOT_INCOMPLETE);
-    sqlite3_bind_int64(statement, bind_index++, snapshot_rowid);
+    statement.bind_int(bind_index++, COFFEE_SHOT_INCOMPLETE);
+    statement.bind_int64(bind_index++, snapshot_rowid);
     if (same_time) {
-        sqlite3_bind_int64(statement, bind_index++, cursor_start_utc_us);
+        statement.bind_int64(bind_index++, cursor_start_utc_us);
         bind_text(statement, bind_index++, cursor_id);
     }
-    sqlite3_bind_int(statement, bind_index, max_to_copy + 1);
+    statement.bind_int(bind_index, max_to_copy + 1);
 
     uint16_t copied = 0;
-    while ((rc = sqlite3_step(statement)) == SQLITE_ROW) {
+    while ((rc = statement.step()) == SQLITE_ROW) {
         if (copied == max_to_copy) {
             page->has_more = 1;
             break;
         }
         coffee_shot_statistics_record_t &shot =
             page->shots[page->count];
-        const unsigned char *id = sqlite3_column_text(statement, 0);
-        const unsigned char *recipe_id = sqlite3_column_text(statement, 2);
-        const unsigned char *recipe_name = sqlite3_column_text(statement, 4);
+        const unsigned char *id = statement.column_text(0);
+        const unsigned char *recipe_id = statement.column_text(2);
+        const unsigned char *recipe_name = statement.column_text(4);
         if (id == nullptr || recipe_id == nullptr || recipe_name == nullptr) {
             rc = SQLITE_CORRUPT;
             break;
         }
         coffee_text_copy(shot.id, sizeof(shot.id),
             reinterpret_cast<const char *>(id));
-        shot.start_utc_us = sqlite3_column_int64(statement, 1);
+        shot.start_utc_us = statement.column_int64(1);
         coffee_text_copy(shot.recipe_id, sizeof(shot.recipe_id),
             reinterpret_cast<const char *>(recipe_id));
         shot.recipe_revision = static_cast<uint32_t>(
-            sqlite3_column_int64(statement, 3));
+            statement.column_int64(3));
         coffee_text_copy(shot.recipe_name, sizeof(shot.recipe_name),
             reinterpret_cast<const char *>(recipe_name));
-        if (sqlite3_column_type(statement, 5) != SQLITE_NULL) {
-            const double dry_dose_g = sqlite3_column_double(statement, 5);
+        if (statement.column_type(5) != SQLITE_NULL) {
+            const double dry_dose_g = statement.column_double(5);
             if (isfinite(dry_dose_g) && dry_dose_g > 0.0) {
                 shot.has_dry_dose = 1;
                 shot.dry_dose_g = static_cast<float>(dry_dose_g);
             }
         }
         shot.has_final_yield =
-            sqlite3_column_type(statement, 6) != SQLITE_NULL;
+            statement.column_type(6) != SQLITE_NULL;
         if (shot.has_final_yield)
-            shot.final_yield_cg = sqlite3_column_int(statement, 6);
+            shot.final_yield_cg = statement.column_int(6);
         ++page->count;
         ++copied;
     }
@@ -133,15 +132,15 @@ extern "C" int coffee_shot_store_shot_statistics_page(
         return SQLITE_RANGE;
     memset(page, 0, sizeof(*page));
 
-    sqlite3_stmt *statement = nullptr;
+    Statement statement;
     int rc = SQLITE_OK;
     if (!has_snapshot) {
         rc = prepare(store, "SELECT COALESCE(MAX(rowid),0) FROM shots",
                      &statement, "snapshot shot statistics page");
         if (rc != SQLITE_OK) return rc;
-        rc = sqlite3_step(statement);
+        rc = statement.step();
         if (rc == SQLITE_ROW) {
-            page->snapshot_rowid = sqlite3_column_int64(statement, 0);
+            page->snapshot_rowid = statement.column_int64(0);
             rc = SQLITE_OK;
         }
         rc = finish_statement(store, statement, rc,
@@ -181,22 +180,22 @@ extern "C" int coffee_shot_store_review(coffee_shot_store_t *store, const char *
         for (int score : edit->scores)
             if (score < -1 || score > 10) return SQLITE_RANGE;
     }
-    sqlite3_stmt *stmt = nullptr;
+    Statement stmt;
     int rc = prepare(store,
         "SELECT r.revision,r.overall,r.sweetness,r.smoothness,r.acidity,r.notes,r.modifier "
         "FROM shots s LEFT JOIN shot_reviews r ON r.shot_id=s.id WHERE s.id=?",
         &stmt, "read shot review");
     if (rc != SQLITE_OK) return rc;
     bind_text(stmt, 1, id);
-    rc = sqlite3_step(stmt);
+    rc = stmt.step();
     if (rc == SQLITE_ROW) {
-        result->revision = sqlite3_column_int(stmt, 0);
+        result->revision = stmt.column_int(0);
         for (int i = 0; i < 4; ++i)
-            result->scores[i] = result->revision ? sqlite3_column_int(stmt, i + 1) : -1;
-        const char *notes = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 5));
-        const size_t bytes = sqlite3_column_bytes(stmt, 5);
-        const char *modifier = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 6));
-        const size_t modifier_bytes = sqlite3_column_bytes(stmt, 6);
+            result->scores[i] = result->revision ? stmt.column_int(i + 1) : -1;
+        const char *notes = reinterpret_cast<const char *>(stmt.column_text(5));
+        const size_t bytes = stmt.column_bytes(5);
+        const char *modifier = reinterpret_cast<const char *>(stmt.column_text(6));
+        const size_t modifier_bytes = stmt.column_bytes(6);
         if (bytes >= sizeof(result->notes) || (result->revision && !notes) ||
             modifier_bytes >= sizeof(result->modifier)) rc = SQLITE_CORRUPT;
         else {
@@ -224,13 +223,13 @@ extern "C" int coffee_shot_store_review(coffee_shot_store_t *store, const char *
         &stmt, "save shot review");
     if (rc != SQLITE_OK) return rc;
     bind_text(stmt, 1, id);
-    sqlite3_bind_int(stmt, 2, edit->revision + 1);
-    for (int i = 0; i < 4; ++i) sqlite3_bind_int(stmt, i + 3, edit->scores[i]);
+    stmt.bind_int(2, edit->revision + 1);
+    for (int i = 0; i < 4; ++i) stmt.bind_int(i + 3, edit->scores[i]);
     bind_text(stmt, 7, edit->notes);
     if (!edit->preserve_modifier) memcpy(result->modifier, edit->modifier, sizeof(result->modifier));
     if (result->modifier[0]) bind_text(stmt, 8, result->modifier);
-    else sqlite3_bind_null(stmt, 8);
-    rc = sqlite3_step(stmt);
+    else stmt.bind_null(8);
+    rc = stmt.step();
     rc = finish_statement(store, stmt, rc == SQLITE_DONE ? SQLITE_OK : rc, "save shot review");
     if (rc != SQLITE_OK) return rc;
     if (!sqlite3_changes(db(store))) {
@@ -251,18 +250,18 @@ extern "C" int coffee_shot_store_shot_detail(
     int rc = select_shot_row(store, kShotSelect, id, record);
     if (rc == SQLITE_NOTFOUND) copy_error(store, "shot does not exist");
     if (rc != SQLITE_OK || record->recipe.profile_kind != COFFEE_RECIPE_STAGES) return rc;
-    sqlite3_stmt *statement = nullptr;
+    Statement statement;
     rc = prepare(store, "SELECT stage_trace FROM shots WHERE id=?",
                  &statement, "read shot stage trace");
     if (rc != SQLITE_OK) return rc;
     bind_text(statement, 1, id);
-    rc = sqlite3_step(statement);
+    rc = statement.step();
     if (rc == SQLITE_ROW) {
-        const size_t bytes = sqlite3_column_bytes(statement, 0);
+        const size_t bytes = statement.column_bytes(0);
         if (bytes > sizeof(record->profile_trace) ||
             bytes % sizeof(record->profile_trace[0]) != 0) rc = SQLITE_CORRUPT;
         else {
-            if (bytes) memcpy(record->profile_trace, sqlite3_column_blob(statement, 0), bytes);
+            if (bytes) memcpy(record->profile_trace, statement.column_blob(0), bytes);
             record->profile_trace_count = bytes / sizeof(record->profile_trace[0]);
             rc = SQLITE_OK;
         }
@@ -277,12 +276,12 @@ static __attribute__((noinline)) int shot_sample_page_owner(
     if (store == nullptr || !store->ready || !valid_entity_id(id) ||
         validate_page(offset, limit,
             COFFEE_SHOT_RECORDING_COLUMNS_PAGE_MAX) != SQLITE_OK) return SQLITE_RANGE;
-    sqlite3_stmt *statement = nullptr;
+    Statement statement;
     int rc = prepare(store, "SELECT 1 FROM shots WHERE id=?",
                      &statement, "check shot sample owner");
     if (rc != SQLITE_OK) return rc;
     bind_text(statement, 1, id);
-    rc = sqlite3_step(statement);
+    rc = statement.step();
     if (rc == SQLITE_ROW) rc = SQLITE_OK;
     else if (rc == SQLITE_DONE) rc = SQLITE_NOTFOUND;
     rc = finish_statement(store, statement, rc, "check shot sample owner");
@@ -297,7 +296,7 @@ extern "C" int coffee_shot_store_sample_page(
     int rc = shot_sample_page_owner(store, id, offset, limit);
     if (rc != SQLITE_OK) return rc;
     memset(page, 0, sizeof(*page));
-    sqlite3_stmt *statement = nullptr;
+    Statement statement;
     rc = prepare(store,
         "SELECT sample_index,cycle_count,temperature_observations,"
         "heater_observations,temperature_mean_c,temperature_display_offset_c,"
@@ -308,38 +307,38 @@ extern "C" int coffee_shot_store_sample_page(
         &statement, "prepare shot sample page");
     if (rc != SQLITE_OK) return rc;
     bind_text(statement, 1, id);
-    sqlite3_bind_int(statement, 2, limit + 1);
-    sqlite3_bind_int64(statement, 3, offset);
-    while ((rc = sqlite3_step(statement)) == SQLITE_ROW) {
+    statement.bind_int(2, limit + 1);
+    statement.bind_int64(3, offset);
+    while ((rc = statement.step()) == SQLITE_ROW) {
         if (page->count == limit) {
             page->eof = 0;
             break;
         }
         coffee_shot_sample_t *sample = &page->samples[page->count++];
-        sample->index = static_cast<uint16_t>(sqlite3_column_int(statement, 0));
-        sample->cycle_count = static_cast<uint8_t>(sqlite3_column_int(statement, 1));
+        sample->index = static_cast<uint16_t>(statement.column_int(0));
+        sample->cycle_count = static_cast<uint8_t>(statement.column_int(1));
         sample->temperature_observations =
-            static_cast<uint8_t>(sqlite3_column_int(statement, 2));
+            static_cast<uint8_t>(statement.column_int(2));
         sample->heater_observations =
-            static_cast<uint8_t>(sqlite3_column_int(statement, 3));
-        sample->temperature_valid = sqlite3_column_type(statement, 4) != SQLITE_NULL;
+            static_cast<uint8_t>(statement.column_int(3));
+        sample->temperature_valid = statement.column_type(4) != SQLITE_NULL;
         sample->display_offset_valid =
-            sqlite3_column_type(statement, 5) != SQLITE_NULL;
-        sample->heat_valid = sqlite3_column_type(statement, 6) != SQLITE_NULL;
+            statement.column_type(5) != SQLITE_NULL;
+        sample->heat_valid = statement.column_type(6) != SQLITE_NULL;
         if (sample->temperature_valid)
-            sample->temperature_mean_c = static_cast<float>(sqlite3_column_double(statement, 4));
+            sample->temperature_mean_c = static_cast<float>(statement.column_double(4));
         if (sample->display_offset_valid)
-            sample->display_offset_c = static_cast<float>(sqlite3_column_double(statement, 5));
+            sample->display_offset_c = static_cast<float>(statement.column_double(5));
         if (sample->heat_valid)
-            sample->heater_percent = static_cast<float>(sqlite3_column_double(statement, 6));
-        sample->quality_flags = static_cast<uint32_t>(sqlite3_column_int64(statement, 7));
-        sample->start_us = static_cast<uint64_t>(sqlite3_column_int64(statement, 8));
-        sample->end_us = static_cast<uint64_t>(sqlite3_column_int64(statement, 9));
+            sample->heater_percent = static_cast<float>(statement.column_double(6));
+        sample->quality_flags = static_cast<uint32_t>(statement.column_int64(7));
+        sample->start_us = static_cast<uint64_t>(statement.column_int64(8));
+        sample->end_us = static_cast<uint64_t>(statement.column_int64(9));
         sample->pump_strength_percent_valid =
-            sqlite3_column_type(statement, 10) != SQLITE_NULL;
+            statement.column_type(10) != SQLITE_NULL;
         if (sample->pump_strength_percent_valid)
             sample->pump_strength_percent = static_cast<uint8_t>(
-                sqlite3_column_int(statement, 10));
+                statement.column_int(10));
     }
     if (rc == SQLITE_DONE) page->eof = 1;
     else if (rc != SQLITE_ROW) {
@@ -361,7 +360,7 @@ extern "C" int coffee_shot_store_thermal_page(
     if (rc != SQLITE_OK) return rc;
     *count = 0;
     *eof = 0;
-    sqlite3_stmt *statement = nullptr;
+    Statement statement;
     rc = prepare(store,
         "SELECT trace_index,at_us,phase,close_reason,"
         "sensor_temperature_milli_c,display_offset_milli_c,"
@@ -382,80 +381,73 @@ extern "C" int coffee_shot_store_thermal_page(
         &statement, "prepare shot thermal context page");
     if (rc != SQLITE_OK) return rc;
     bind_text(statement, 1, id);
-    sqlite3_bind_int64(statement, 2, first_index);
-    sqlite3_bind_int(statement, 3, limit + 1);
-    sqlite3_bind_int64(statement, 4, offset);
-    sqlite3_bind_int(statement, 5, history ? COFFEE_SHOT_SCALE_TAIL_OPEN : 0);
-    while ((rc = sqlite3_step(statement)) == SQLITE_ROW) {
+    statement.bind_int64(2, first_index);
+    statement.bind_int(3, limit + 1);
+    statement.bind_int64(4, offset);
+    statement.bind_int(5, history ? COFFEE_SHOT_SCALE_TAIL_OPEN : 0);
+    while ((rc = statement.step()) == SQLITE_ROW) {
         if (*count == limit) break;
         coffee_shot_thermal_record_t *record = &rows[(*count)++];
         *record = {};
         record->trace_index = static_cast<uint32_t>(
-            sqlite3_column_int64(statement, 0));
+            statement.column_int64(0));
         record->at_us = static_cast<uint64_t>(
-            sqlite3_column_int64(statement, 1));
+            statement.column_int64(1));
         coffee_shot_thermal_sample_t *sample = &record->sample;
         sample->phase = static_cast<uint8_t>(
-            sqlite3_column_int(statement, 2));
+            statement.column_int(2));
         sample->close_reason = static_cast<uint8_t>(
-            sqlite3_column_int(statement, 3));
+            statement.column_int(3));
         sample->sensor_temperature_valid =
-            sqlite3_column_type(statement, 4) != SQLITE_NULL;
+            statement.column_type(4) != SQLITE_NULL;
         if (sample->sensor_temperature_valid)
-            sample->sensor_temperature_milli_c = sqlite3_column_int(
-                statement, 4);
+            sample->sensor_temperature_milli_c = statement.column_int(4);
         sample->display_offset_valid =
-            sqlite3_column_type(statement, 5) != SQLITE_NULL;
+            statement.column_type(5) != SQLITE_NULL;
         if (sample->display_offset_valid)
-            sample->display_offset_milli_c = sqlite3_column_int(
-                statement, 5);
+            sample->display_offset_milli_c = statement.column_int(5);
         sample->heater_request_valid =
-            sqlite3_column_type(statement, 6) != SQLITE_NULL;
+            statement.column_type(6) != SQLITE_NULL;
         if (sample->heater_request_valid)
-            sample->heater_request_permille = sqlite3_column_int(
-                statement, 6);
+            sample->heater_request_permille = statement.column_int(6);
         sample->heater_actual_valid =
-            sqlite3_column_type(statement, 7) != SQLITE_NULL;
+            statement.column_type(7) != SQLITE_NULL;
         if (sample->heater_actual_valid)
-            sample->heater_actual_permille = sqlite3_column_int(
-                statement, 7);
+            sample->heater_actual_permille = statement.column_int(7);
         sample->heater_owner_id = static_cast<uint32_t>(
-            sqlite3_column_int64(statement, 8));
+            statement.column_int64(8));
         sample->pump_on = static_cast<uint8_t>(
-            sqlite3_column_int(statement, 9));
+            statement.column_int(9));
         sample->valve_on = static_cast<uint8_t>(
-            sqlite3_column_int(statement, 10));
+            statement.column_int(10));
         sample->path_owner_id = static_cast<uint32_t>(
-            sqlite3_column_int64(statement, 11));
+            statement.column_int64(11));
         sample->reported_output_flow_valid =
-            sqlite3_column_type(statement, 13) != SQLITE_NULL;
-        if (sqlite3_column_type(statement, 12) != SQLITE_NULL)
+            statement.column_type(13) != SQLITE_NULL;
+        if (statement.column_type(12) != SQLITE_NULL)
             sample->reported_output_flow_at_us = static_cast<uint64_t>(
-                sqlite3_column_int64(statement, 12));
+                statement.column_int64(12));
         if (sample->reported_output_flow_valid)
-            sample->reported_output_flow_cg_s = sqlite3_column_int(
-                statement, 13);
+            sample->reported_output_flow_cg_s = statement.column_int(13);
         sample->reported_output_flow_source = static_cast<uint8_t>(
-            sqlite3_column_int(statement, 14));
+            statement.column_int(14));
         sample->pump_inlet_estimate_valid =
-            sqlite3_column_type(statement, 16) != SQLITE_NULL;
-        if (sqlite3_column_type(statement, 15) != SQLITE_NULL)
+            statement.column_type(16) != SQLITE_NULL;
+        if (statement.column_type(15) != SQLITE_NULL)
             sample->pump_inlet_estimate_at_us = static_cast<uint64_t>(
-                sqlite3_column_int64(statement, 15));
+                statement.column_int64(15));
         if (sample->pump_inlet_estimate_valid)
-            sample->pump_inlet_estimate_milli_g_s = sqlite3_column_int(
-                statement, 16);
+            sample->pump_inlet_estimate_milli_g_s = statement.column_int(16);
         sample->pump_inlet_estimate_source = static_cast<uint8_t>(
-            sqlite3_column_int(statement, 17));
+            statement.column_int(17));
         sample->water_load_valid =
-            sqlite3_column_type(statement, 18) != SQLITE_NULL;
+            statement.column_type(18) != SQLITE_NULL;
         if (sample->water_load_valid)
-            sample->water_load_milli_g_s = sqlite3_column_int(
-                statement, 18);
+            sample->water_load_milli_g_s = statement.column_int(18);
         sample->water_load_source = static_cast<uint8_t>(
-            sqlite3_column_int(statement, 19));
+            statement.column_int(19));
         sample->lost_before = static_cast<uint32_t>(
-            sqlite3_column_int64(statement, 20));
+            statement.column_int64(20));
     }
     if (rc == SQLITE_DONE) *eof = 1;
     return finish_statement(store, statement,
@@ -470,12 +462,12 @@ extern "C" int coffee_shot_store_scale_event_page(
         page == nullptr || validate_page(offset, limit,
             COFFEE_SHOT_RECORDING_COLUMNS_PAGE_MAX) != SQLITE_OK) return SQLITE_RANGE;
     memset(page, 0, sizeof(*page));
-    sqlite3_stmt *statement = nullptr;
+    Statement statement;
     int rc = prepare(store, "SELECT 1 FROM shots WHERE id=?",
                      &statement, "check scale event owner");
     if (rc != SQLITE_OK) return rc;
     bind_text(statement, 1, id);
-    rc = sqlite3_step(statement);
+    rc = statement.step();
     if (rc == SQLITE_ROW) rc = SQLITE_OK;
     else if (rc == SQLITE_DONE) rc = SQLITE_NOTFOUND;
     rc = finish_statement(store, statement, rc, "check scale event owner");
@@ -496,9 +488,9 @@ extern "C" int coffee_shot_store_scale_event_page(
         &statement, "prepare shot scale event page");
     if (rc != SQLITE_OK) return rc;
     bind_text(statement, 1, id);
-    sqlite3_bind_int(statement, 2, limit + 1);
-    sqlite3_bind_int64(statement, 3, offset);
-    while ((rc = sqlite3_step(statement)) == SQLITE_ROW) {
+    statement.bind_int(2, limit + 1);
+    statement.bind_int64(3, offset);
+    while ((rc = statement.step()) == SQLITE_ROW) {
         if (page->count == limit) {
             page->eof = 0;
             break;
@@ -506,50 +498,50 @@ extern "C" int coffee_shot_store_scale_event_page(
         coffee_shot_scale_record_t *record = &page->events[page->count++];
         coffee_shot_scale_event_t *event = &record->event;
         record->event_sequence = static_cast<uint64_t>(
-            sqlite3_column_int64(statement, 0));
+            statement.column_int64(0));
         event->received_us = static_cast<uint64_t>(
-            sqlite3_column_int64(statement, 1));
-        event->kind = static_cast<uint8_t>(sqlite3_column_int(statement, 2));
-        event->reason = static_cast<uint8_t>(sqlite3_column_int(statement, 3));
-        event->address_type = static_cast<uint8_t>(sqlite3_column_int(statement, 4));
-        const void *address = sqlite3_column_blob(statement, 5);
-        if (sqlite3_column_bytes(statement, 5) !=
+            statement.column_int64(1));
+        event->kind = static_cast<uint8_t>(statement.column_int(2));
+        event->reason = static_cast<uint8_t>(statement.column_int(3));
+        event->address_type = static_cast<uint8_t>(statement.column_int(4));
+        const void *address = statement.column_blob(5);
+        if (statement.column_bytes(5) !=
             static_cast<int>(sizeof(event->address)) || address == nullptr) {
             rc = SQLITE_CORRUPT;
             break;
         }
         memcpy(event->address, address, sizeof(event->address));
         event->generation = static_cast<uint32_t>(
-            sqlite3_column_int64(statement, 6));
+            statement.column_int64(6));
         event->scale_sequence = static_cast<uint32_t>(
-            sqlite3_column_int64(statement, 7));
+            statement.column_int64(7));
         if (event->kind == COFFEE_SHOT_SCALE_SAMPLE) {
-            event->weight_cg = sqlite3_column_int(statement, 8);
-            event->filtered_weight_cg = sqlite3_column_int(statement, 9);
-            event->reported_flow_cg_s = sqlite3_column_int(statement, 10);
+            event->weight_cg = statement.column_int(8);
+            event->filtered_weight_cg = statement.column_int(9);
+            event->reported_flow_cg_s = statement.column_int(10);
             event->scale_timer_ms = static_cast<uint32_t>(
-                sqlite3_column_int64(statement, 11));
+                statement.column_int64(11));
             event->display_unit_code = static_cast<uint8_t>(
-                sqlite3_column_int(statement, 12));
+                statement.column_int(12));
             event->battery_percent = static_cast<uint8_t>(
-                sqlite3_column_int(statement, 13));
+                statement.column_int(13));
             event->smoothing = static_cast<uint8_t>(
-                sqlite3_column_int(statement, 14));
+                statement.column_int(14));
             event->raw_byte_18 = static_cast<uint8_t>(
-                sqlite3_column_int(statement, 15));
+                statement.column_int(15));
         }
-        event->count = static_cast<uint32_t>(sqlite3_column_int64(statement, 16));
+        event->count = static_cast<uint32_t>(statement.column_int64(16));
         event->request_id = static_cast<uint32_t>(
-            sqlite3_column_int64(statement, 17));
-        event->detail_status = sqlite3_column_int(statement, 18);
+            statement.column_int64(17));
+        event->detail_status = statement.column_int(18);
         event->quality_flags = static_cast<uint32_t>(
-            sqlite3_column_int64(statement, 19));
-        if (sqlite3_column_type(statement, 20) != SQLITE_NULL)
+            statement.column_int64(19));
+        if (statement.column_type(20) != SQLITE_NULL)
             event->loss_first_us = static_cast<uint64_t>(
-                sqlite3_column_int64(statement, 20));
-        if (sqlite3_column_type(statement, 21) != SQLITE_NULL)
+                statement.column_int64(20));
+        if (statement.column_type(21) != SQLITE_NULL)
             event->loss_last_us = static_cast<uint64_t>(
-                sqlite3_column_int64(statement, 21));
+                statement.column_int64(21));
     }
     if (rc == SQLITE_DONE) page->eof = 1;
     else if (rc != SQLITE_ROW) {
@@ -572,12 +564,12 @@ extern "C" int coffee_shot_store_pressure_event_page(
             COFFEE_SHOT_RECORDING_COLUMNS_PAGE_MAX) != SQLITE_OK)
         return SQLITE_RANGE;
     memset(page, 0, sizeof(*page));
-    sqlite3_stmt *statement = nullptr;
+    Statement statement;
     int rc = prepare(store, "SELECT 1 FROM shots WHERE id=?",
                      &statement, "check pressure event owner");
     if (rc != SQLITE_OK) return rc;
     bind_text(statement, 1, id);
-    rc = sqlite3_step(statement);
+    rc = statement.step();
     if (rc == SQLITE_ROW) rc = SQLITE_OK;
     else if (rc == SQLITE_DONE) rc = SQLITE_NOTFOUND;
     rc = finish_statement(store, statement, rc,
@@ -598,9 +590,9 @@ extern "C" int coffee_shot_store_pressure_event_page(
         &statement, "prepare shot pressure event page");
     if (rc != SQLITE_OK) return rc;
     bind_text(statement, 1, id);
-    sqlite3_bind_int(statement, 2, limit + 1);
-    sqlite3_bind_int64(statement, 3, offset);
-    while ((rc = sqlite3_step(statement)) == SQLITE_ROW) {
+    statement.bind_int(2, limit + 1);
+    statement.bind_int64(3, offset);
+    while ((rc = statement.step()) == SQLITE_ROW) {
         if (page->count == limit) {
             page->eof = 0;
             break;
@@ -609,44 +601,44 @@ extern "C" int coffee_shot_store_pressure_event_page(
             &page->events[page->count++];
         coffee_pressure_event_t *event = &record->event;
         record->event_sequence = static_cast<uint64_t>(
-            sqlite3_column_int64(statement, 0));
+            statement.column_int64(0));
         event->received_us = static_cast<uint64_t>(
-            sqlite3_column_int64(statement, 1));
-        event->kind = static_cast<uint8_t>(sqlite3_column_int(statement, 2));
-        event->reason = static_cast<uint8_t>(sqlite3_column_int(statement, 3));
+            statement.column_int64(1));
+        event->kind = static_cast<uint8_t>(statement.column_int(2));
+        event->reason = static_cast<uint8_t>(statement.column_int(3));
         event->generation = static_cast<uint32_t>(
-            sqlite3_column_int64(statement, 4));
+            statement.column_int64(4));
         event->sequence = static_cast<uint32_t>(
-            sqlite3_column_int64(statement, 5));
+            statement.column_int64(5));
         if (event->kind == COFFEE_PRESSURE_EVENT_SAMPLE) {
             event->has_sample = 1;
             event->adc_code = static_cast<int16_t>(
-                sqlite3_column_int(statement, 6));
-            event->sensor_voltage_uv = sqlite3_column_int(statement, 7);
-            event->raw_pressure_millibar = sqlite3_column_int(statement, 8);
-            if (sqlite3_column_type(statement, 9) != SQLITE_NULL) {
+                statement.column_int(6));
+            event->sensor_voltage_uv = statement.column_int(7);
+            event->raw_pressure_millibar = statement.column_int(8);
+            if (statement.column_type(9) != SQLITE_NULL) {
                 event->has_filtered_pressure = 1;
                 event->filtered_pressure_millibar =
-                    sqlite3_column_int(statement, 9);
+                    statement.column_int(9);
             }
             event->pressure_valid = static_cast<uint8_t>(
-                sqlite3_column_int(statement, 10));
+                statement.column_int(10));
         } else if (event->reason == COFFEE_PRESSURE_REASON_I2C_ERROR) {
-            event->i2c_operation = static_cast<uint8_t>(sqlite3_column_int(statement, 16));
-            event->i2c_error_code = sqlite3_column_int(statement, 17);
+            event->i2c_operation = static_cast<uint8_t>(statement.column_int(16));
+            event->i2c_error_code = statement.column_int(17);
         }
         event->calibration_version = static_cast<uint16_t>(
-            sqlite3_column_int(statement, 11));
+            statement.column_int(11));
         event->quality_flags = static_cast<uint32_t>(
-            sqlite3_column_int64(statement, 12));
+            statement.column_int64(12));
         event->count = static_cast<uint32_t>(
-            sqlite3_column_int64(statement, 13));
-        if (sqlite3_column_type(statement, 14) != SQLITE_NULL)
+            statement.column_int64(13));
+        if (statement.column_type(14) != SQLITE_NULL)
             event->loss_first_us = static_cast<uint64_t>(
-                sqlite3_column_int64(statement, 14));
-        if (sqlite3_column_type(statement, 15) != SQLITE_NULL)
+                statement.column_int64(14));
+        if (statement.column_type(15) != SQLITE_NULL)
             event->loss_last_us = static_cast<uint64_t>(
-                sqlite3_column_int64(statement, 15));
+                statement.column_int64(15));
     }
     if (rc == SQLITE_DONE) page->eof = 1;
     else if (rc != SQLITE_ROW) {

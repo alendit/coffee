@@ -74,17 +74,17 @@ bool normalize_recipe_input(const coffee_shot_recipe_input_t *input,
     return valid_recipe_input(normalized);
 }
 
-void bind_text(sqlite3_stmt *statement, int index, const char *value) {
-    sqlite3_bind_text(statement, index, value, -1, SQLITE_TRANSIENT);
+void bind_text(const Statement &statement, int index, const char *value) {
+    statement.bind_text(index, value, -1, SQLITE_TRANSIENT);
 }
 
 int pragma_integer(coffee_shot_store_t *store, const char *sql, int *value) {
-    sqlite3_stmt *statement = nullptr;
+    Statement statement;
     int rc = prepare(store, sql, &statement, "read database setting");
     if (rc != SQLITE_OK) return rc;
-    rc = sqlite3_step(statement);
+    rc = statement.step();
     if (rc == SQLITE_ROW) {
-        *value = sqlite3_column_int(statement, 0);
+        *value = statement.column_int(0);
         rc = SQLITE_OK;
     } else if (rc == SQLITE_DONE) {
         rc = SQLITE_ERROR;
@@ -94,12 +94,12 @@ int pragma_integer(coffee_shot_store_t *store, const char *sql, int *value) {
 
 int pragma_text_is(coffee_shot_store_t *store, const char *sql,
                    const char *expected) {
-    sqlite3_stmt *statement = nullptr;
+    Statement statement;
     int rc = prepare(store, sql, &statement, "verify database setting");
     if (rc != SQLITE_OK) return rc;
-    rc = sqlite3_step(statement);
+    rc = statement.step();
     if (rc == SQLITE_ROW) {
-        const unsigned char *text = sqlite3_column_text(statement, 0);
+        const unsigned char *text = statement.column_text(0);
         rc = text != nullptr && strcmp(reinterpret_cast<const char *>(text),
                                        expected) == 0 ? SQLITE_OK : SQLITE_ERROR;
     } else if (rc == SQLITE_DONE) {
@@ -109,14 +109,14 @@ int pragma_text_is(coffee_shot_store_t *store, const char *sql,
 }
 
 int check_quick_integrity(coffee_shot_store_t *store) {
-    sqlite3_stmt *statement = nullptr;
+    Statement statement;
     int rc = prepare(store, "PRAGMA quick_check(1)", &statement,
                      "check database integrity");
     if (rc != SQLITE_OK) return rc;
-    rc = sqlite3_step(statement);
+    rc = statement.step();
     char detail[COFFEE_SHOT_ERROR_BYTES] = {};
     if (rc == SQLITE_ROW) {
-        const unsigned char *text = sqlite3_column_text(statement, 0);
+        const unsigned char *text = statement.column_text(0);
         rc = text != nullptr && strcmp(reinterpret_cast<const char *>(text),
                                        "ok") == 0 ? SQLITE_OK : SQLITE_CORRUPT;
         if (rc != SQLITE_OK && text != nullptr)
@@ -134,14 +134,14 @@ int check_quick_integrity(coffee_shot_store_t *store) {
 }
 
 int schema_object_count(coffee_shot_store_t *store, int *count) {
-    sqlite3_stmt *statement = nullptr;
+    Statement statement;
     int rc = prepare(store,
         "SELECT count(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'",
         &statement, "inspect empty schema");
     if (rc != SQLITE_OK) return rc;
-    rc = sqlite3_step(statement);
+    rc = statement.step();
     if (rc == SQLITE_ROW) {
-        *count = sqlite3_column_int(statement, 0);
+        *count = statement.column_int(0);
         rc = SQLITE_OK;
     } else if (rc == SQLITE_DONE) {
         rc = SQLITE_CORRUPT;

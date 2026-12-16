@@ -255,6 +255,7 @@ fn main() {
         ("COFFEE_PAIR_", "pair_commands.rs"),
         ("COFFEE_WORKER_IO_", "worker_commands.rs"),
         ("COFFEE_SQL_", "storage_commands.rs"),
+        ("COFFEE_DB_", "database_commands.rs"),
         ("COFFEE_BOOK_", "recipe_commands.rs"),
     ] {
         let mut commands = String::new();
@@ -265,7 +266,8 @@ fn main() {
                 } else {
                     "u8"
                 };
-                let access = if matches!(prefix, "COFFEE_DRIVE_" | "COFFEE_DIMMER_") {
+                let access = if matches!(prefix, "COFFEE_DRIVE_" | "COFFEE_DIMMER_" | "COFFEE_DB_")
+                {
                     "pub(super) "
                 } else {
                     ""

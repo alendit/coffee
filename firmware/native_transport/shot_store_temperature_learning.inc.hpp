@@ -8,7 +8,7 @@ int load_temperature_learning_row(
     state->heater_gain_micro_c_s =
         COFFEE_THERMAL_MODEL_SEED_GAIN_MICRO_C_S;
     state->heater_delay_ms = COFFEE_THERMAL_MODEL_SEED_DELAY_MS;
-    sqlite3_stmt *statement = nullptr;
+    Statement statement;
     int rc = prepare(store,
         "SELECT schema_version,revision,profile_key,multiplier_ppm,"
         "last_trained_shot_id,last_target_milli_c,last_mean_error_milli_c,"
@@ -22,37 +22,37 @@ int load_temperature_learning_row(
         "FROM temperature_learning_state WHERE id=1",
         &statement, "read temperature learning state");
     if (rc != SQLITE_OK) return rc;
-    rc = sqlite3_step(statement);
+    rc = statement.step();
     if (rc == SQLITE_DONE) {
         return finish_statement(store, statement, SQLITE_OK,
                                 "read temperature learning state");
     }
     if (rc != SQLITE_ROW) return finish_statement(
         store, statement, rc, "read temperature learning state");
-    const sqlite3_int64 schema_version = sqlite3_column_int64(statement, 0);
-    const sqlite3_int64 revision = sqlite3_column_int64(statement, 1);
-    const unsigned char *profile = sqlite3_column_text(statement, 2);
-    const sqlite3_int64 multiplier = sqlite3_column_int64(statement, 3);
-    const unsigned char *shot = sqlite3_column_text(statement, 4);
-    const sqlite3_int64 target = sqlite3_column_int64(statement, 5);
-    const sqlite3_int64 mean_error = sqlite3_column_int64(statement, 6);
-    const sqlite3_int64 peak = sqlite3_column_int64(statement, 7);
-    const sqlite3_int64 change = sqlite3_column_int64(statement, 8);
-    const sqlite3_int64 samples = sqlite3_column_int64(statement, 9);
-    const sqlite3_int64 saturation = sqlite3_column_int64(statement, 10);
-    const sqlite3_int64 duration = sqlite3_column_int64(statement, 11);
-    const sqlite3_int64 reason = sqlite3_column_int64(statement, 12);
-    const sqlite3_int64 model_available = sqlite3_column_int64(statement, 13);
-    const sqlite3_int64 gain = sqlite3_column_int64(statement, 14);
-    const sqlite3_int64 delay = sqlite3_column_int64(statement, 15);
-    const sqlite3_int64 rmse = sqlite3_column_int64(statement, 16);
-    const sqlite3_int64 support = sqlite3_column_int64(statement, 17);
-    const sqlite3_int64 fit_samples = sqlite3_column_int64(statement, 18);
-    const sqlite3_int64 delay_index = sqlite3_column_int64(statement, 19);
-    const sqlite3_int64 fit_reason = sqlite3_column_int64(statement, 20);
-    const unsigned char *fit_shot = sqlite3_column_text(statement, 21);
-    const unsigned char *fit_recipe = sqlite3_column_text(statement, 22);
-    const sqlite3_int64 fit_recipe_revision = sqlite3_column_int64(statement, 23);
+    const sqlite3_int64 schema_version = statement.column_int64(0);
+    const sqlite3_int64 revision = statement.column_int64(1);
+    const unsigned char *profile = statement.column_text(2);
+    const sqlite3_int64 multiplier = statement.column_int64(3);
+    const unsigned char *shot = statement.column_text(4);
+    const sqlite3_int64 target = statement.column_int64(5);
+    const sqlite3_int64 mean_error = statement.column_int64(6);
+    const sqlite3_int64 peak = statement.column_int64(7);
+    const sqlite3_int64 change = statement.column_int64(8);
+    const sqlite3_int64 samples = statement.column_int64(9);
+    const sqlite3_int64 saturation = statement.column_int64(10);
+    const sqlite3_int64 duration = statement.column_int64(11);
+    const sqlite3_int64 reason = statement.column_int64(12);
+    const sqlite3_int64 model_available = statement.column_int64(13);
+    const sqlite3_int64 gain = statement.column_int64(14);
+    const sqlite3_int64 delay = statement.column_int64(15);
+    const sqlite3_int64 rmse = statement.column_int64(16);
+    const sqlite3_int64 support = statement.column_int64(17);
+    const sqlite3_int64 fit_samples = statement.column_int64(18);
+    const sqlite3_int64 delay_index = statement.column_int64(19);
+    const sqlite3_int64 fit_reason = statement.column_int64(20);
+    const unsigned char *fit_shot = statement.column_text(21);
+    const unsigned char *fit_recipe = statement.column_text(22);
+    const sqlite3_int64 fit_recipe_revision = statement.column_int64(23);
     if (schema_version != 1 || revision < 1 || revision > UINT32_MAX ||
         profile == nullptr || shot == nullptr || fit_shot == nullptr ||
         fit_recipe == nullptr || model_available < 0 || model_available > 1 ||
@@ -119,7 +119,7 @@ int load_temperature_learning_row(
 int write_temperature_learning_row(
     coffee_shot_store_t *store,
     const coffee_temperature_learning_state_t *state) {
-    sqlite3_stmt *statement = nullptr;
+    Statement statement;
     int rc = prepare(store,
         "INSERT OR REPLACE INTO temperature_learning_state(id,schema_version,"
         "revision,profile_key,multiplier_ppm,last_trained_shot_id,"
@@ -134,31 +134,31 @@ int write_temperature_learning_row(
         " VALUES(1,1,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         &statement, "prepare temperature learning state write");
     if (rc != SQLITE_OK) return rc;
-    sqlite3_bind_int64(statement, 1, state->revision);
+    statement.bind_int64(1, state->revision);
     bind_text(statement, 2, state->profile_key);
-    sqlite3_bind_int64(statement, 3, state->multiplier_ppm);
+    statement.bind_int64(3, state->multiplier_ppm);
     bind_text(statement, 4, state->last_trained_shot_id);
-    sqlite3_bind_int(statement, 5, state->last_target_milli_c);
-    sqlite3_bind_int(statement, 6, state->last_mean_error_milli_c);
-    sqlite3_bind_int(statement, 7, state->last_peak_temperature_milli_c);
-    sqlite3_bind_int(statement, 8, state->last_change_ppm);
-    sqlite3_bind_int64(statement, 9, state->last_sample_count);
-    sqlite3_bind_int(statement, 10, state->last_saturation_permille);
-    sqlite3_bind_int64(statement, 11,
+    statement.bind_int(5, state->last_target_milli_c);
+    statement.bind_int(6, state->last_mean_error_milli_c);
+    statement.bind_int(7, state->last_peak_temperature_milli_c);
+    statement.bind_int(8, state->last_change_ppm);
+    statement.bind_int64(9, state->last_sample_count);
+    statement.bind_int(10, state->last_saturation_permille);
+    statement.bind_int64(11,
                        static_cast<sqlite3_int64>(state->last_duration_us));
-    sqlite3_bind_int(statement, 12, state->update_reason);
-    sqlite3_bind_int(statement, 13, state->thermal_model_available);
-    sqlite3_bind_int64(statement, 14, state->heater_gain_micro_c_s);
-    sqlite3_bind_int64(statement, 15, state->heater_delay_ms);
-    sqlite3_bind_int(statement, 16, state->thermal_fit_rmse_milli_c);
-    sqlite3_bind_int(statement, 17, state->thermal_fit_support_count);
-    sqlite3_bind_int64(statement, 18, state->thermal_fit_sample_count);
-    sqlite3_bind_int64(statement, 19, state->thermal_fit_delay_grid_index);
-    sqlite3_bind_int(statement, 20, state->thermal_fit_reason);
+    statement.bind_int(12, state->update_reason);
+    statement.bind_int(13, state->thermal_model_available);
+    statement.bind_int64(14, state->heater_gain_micro_c_s);
+    statement.bind_int64(15, state->heater_delay_ms);
+    statement.bind_int(16, state->thermal_fit_rmse_milli_c);
+    statement.bind_int(17, state->thermal_fit_support_count);
+    statement.bind_int64(18, state->thermal_fit_sample_count);
+    statement.bind_int64(19, state->thermal_fit_delay_grid_index);
+    statement.bind_int(20, state->thermal_fit_reason);
     bind_text(statement, 21, state->thermal_fit_shot_id);
     bind_text(statement, 22, state->thermal_fit_recipe_id);
-    sqlite3_bind_int64(statement, 23, state->thermal_fit_recipe_revision);
-    rc = sqlite3_step(statement);
+    statement.bind_int64(23, state->thermal_fit_recipe_revision);
+    rc = statement.step();
     if (rc == SQLITE_DONE) rc = SQLITE_OK;
     return finish_statement(store, statement, rc,
                             "write temperature learning state");

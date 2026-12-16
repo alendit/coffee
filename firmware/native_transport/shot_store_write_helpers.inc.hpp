@@ -1,15 +1,15 @@
 int insert_completed_shot(coffee_shot_store_t *store,
                           const coffee_staged_shot_t &state) {
-    sqlite3_stmt *statement = admission(store)->shot_insert;
+    const Statement &statement = admission(store)->shot_insert;
     int rc = reset_cached_statement(store, statement, "reset completed shot summary");
     if (rc != SQLITE_OK) return rc;
     int index = 1;
     const auto bind_int = [&](sqlite3_int64 value) {
-        sqlite3_bind_int64(statement, index++, value);
+        statement.bind_int64(index++, value);
     };
     const auto bind_optional = [&](bool present, sqlite3_int64 value) {
         if (present) bind_int(value);
-        else sqlite3_bind_null(statement, index++);
+        else statement.bind_null(index++);
     };
     const coffee_shot_start_t &start = state.start;
     bind_text(statement, index++, start.id);
@@ -47,53 +47,53 @@ int insert_completed_shot(coffee_shot_store_t *store,
     bind_int(preinfusion.failure_reason);
     bind_int(preinfusion.stop_request_failed != 0);
     if (state.stop_reason[0]) bind_text(statement, index++, state.stop_reason);
-    else sqlite3_bind_null(statement, index++);
+    else statement.bind_null(index++);
     if (state.profile_trace_count != 0)
-        sqlite3_bind_blob(statement, index, state.profile_trace,
+        statement.bind_blob(index, state.profile_trace,
             sizeof(state.profile_trace[0]) * state.profile_trace_count, SQLITE_STATIC);
-    rc = sqlite3_step(statement);
+    rc = statement.step();
     return finish_cached_statement(store, statement, rc, "write completed shot summary");
 }
 
 int insert_sample(coffee_shot_store_t *store,
                   const coffee_shot_event_t *event) {
-    sqlite3_stmt *statement = admission(store) == nullptr ? nullptr :
-        admission(store)->sample_insert;
+    if (!admission(store)) return SQLITE_MISUSE;
+    const Statement &statement = admission(store)->sample_insert;
     int rc = reset_cached_statement(store, statement,
                                     "reset staged machine interval");
     if (rc != SQLITE_OK) return rc;
     bind_text(statement, 1, event->start.id);
-    sqlite3_bind_int(statement, 2, event->sample_index);
-    sqlite3_bind_int64(statement, 3,
+    statement.bind_int(2, event->sample_index);
+    statement.bind_int64(3,
                        static_cast<sqlite3_int64>(event->interval_start_us));
-    sqlite3_bind_int64(statement, 4,
+    statement.bind_int64(4,
                        static_cast<sqlite3_int64>(event->interval_end_us));
-    sqlite3_bind_int(statement, 5, event->cycle_count);
+    statement.bind_int(5, event->cycle_count);
     if (event->temperature_valid && event->temperature_observations != 0) {
-        sqlite3_bind_double(statement, 6, event->temperature_mean_c);
+        statement.bind_double(6, event->temperature_mean_c);
     } else {
-        sqlite3_bind_null(statement, 6);
+        statement.bind_null(6);
     }
-    sqlite3_bind_int(statement, 7, event->temperature_observations);
+    statement.bind_int(7, event->temperature_observations);
     if (event->temperature_valid && event->temperature_observations != 0) {
-        sqlite3_bind_double(statement, 8, event->display_offset_mean_c);
+        statement.bind_double(8, event->display_offset_mean_c);
     } else {
-        sqlite3_bind_null(statement, 8);
+        statement.bind_null(8);
     }
     if (event->heat_valid && event->heater_observations != 0) {
-        sqlite3_bind_double(statement, 9, event->heater_percent);
+        statement.bind_double(9, event->heater_percent);
     } else {
-        sqlite3_bind_null(statement, 9);
+        statement.bind_null(9);
     }
-    sqlite3_bind_int(statement, 10, event->heater_observations);
-    sqlite3_bind_int64(statement, 11, event->quality_flags);
+    statement.bind_int(10, event->heater_observations);
+    statement.bind_int64(11, event->quality_flags);
     if (event->pump_strength_percent_valid &&
         event->pump_strength_percent <= 100U) {
-        sqlite3_bind_int(statement, 12, event->pump_strength_percent);
+        statement.bind_int(12, event->pump_strength_percent);
     } else {
-        sqlite3_bind_null(statement, 12);
+        statement.bind_null(12);
     }
-    sqlite3_bind_int64(statement, 13, event->sequence);
+    statement.bind_int64(13, event->sequence);
     rc = step_cached_insert(statement, kTestInsertSample);
     return finish_cached_statement(store, statement, rc,
                                    "write staged machine interval");
@@ -104,7 +104,7 @@ int insert_thermal_sample(coffee_shot_store_t *store,
                            bool pending) {
     if (admission(store) == nullptr || event == nullptr)
         return SQLITE_MISUSE;
-    sqlite3_stmt *statement = pending ?
+    const Statement &statement = pending ?
         admission(store)->thermal_insert_pending :
         admission(store)->thermal_insert_durable;
     int rc = reset_cached_statement(store, statement,
@@ -112,61 +112,61 @@ int insert_thermal_sample(coffee_shot_store_t *store,
     if (rc != SQLITE_OK) return rc;
     const coffee_shot_thermal_sample_t &sample = event->thermal;
     bind_text(statement, 1, event->start.id);
-    sqlite3_bind_int64(statement, 2,
+    statement.bind_int64(2,
         static_cast<sqlite3_int64>(event->sequence));
-    sqlite3_bind_int64(statement, 3,
+    statement.bind_int64(3,
         static_cast<sqlite3_int64>(event->event_at_us));
-    sqlite3_bind_int(statement, 4, sample.phase);
-    sqlite3_bind_int(statement, 5, sample.close_reason);
+    statement.bind_int(4, sample.phase);
+    statement.bind_int(5, sample.close_reason);
     if (sample.sensor_temperature_valid)
-        sqlite3_bind_int(statement, 6, sample.sensor_temperature_milli_c);
+        statement.bind_int(6, sample.sensor_temperature_milli_c);
     else
-        sqlite3_bind_null(statement, 6);
+        statement.bind_null(6);
     if (sample.display_offset_valid)
-        sqlite3_bind_int(statement, 7, sample.display_offset_milli_c);
+        statement.bind_int(7, sample.display_offset_milli_c);
     else
-        sqlite3_bind_null(statement, 7);
+        statement.bind_null(7);
     if (sample.heater_request_valid)
-        sqlite3_bind_int(statement, 8, sample.heater_request_permille);
+        statement.bind_int(8, sample.heater_request_permille);
     else
-        sqlite3_bind_null(statement, 8);
+        statement.bind_null(8);
     if (sample.heater_actual_valid)
-        sqlite3_bind_int(statement, 9, sample.heater_actual_permille);
+        statement.bind_int(9, sample.heater_actual_permille);
     else
-        sqlite3_bind_null(statement, 9);
-    sqlite3_bind_int64(statement, 10, sample.heater_owner_id);
-    sqlite3_bind_int(statement, 11, sample.pump_on != 0);
-    sqlite3_bind_int(statement, 12, sample.valve_on != 0);
-    sqlite3_bind_int64(statement, 13, sample.path_owner_id);
+        statement.bind_null(9);
+    statement.bind_int64(10, sample.heater_owner_id);
+    statement.bind_int(11, sample.pump_on != 0);
+    statement.bind_int(12, sample.valve_on != 0);
+    statement.bind_int64(13, sample.path_owner_id);
     if (sample.reported_output_flow_valid) {
-        sqlite3_bind_int64(statement, 14,
+        statement.bind_int64(14,
             static_cast<sqlite3_int64>(sample.reported_output_flow_at_us));
-        sqlite3_bind_int(statement, 15, sample.reported_output_flow_cg_s);
-        sqlite3_bind_int(statement, 16,
+        statement.bind_int(15, sample.reported_output_flow_cg_s);
+        statement.bind_int(16,
                          sample.reported_output_flow_source);
     } else {
-        sqlite3_bind_null(statement, 14);
-        sqlite3_bind_null(statement, 15);
-        sqlite3_bind_int(statement, 16, COFFEE_SHOT_FLOW_SOURCE_NONE);
+        statement.bind_null(14);
+        statement.bind_null(15);
+        statement.bind_int(16, COFFEE_SHOT_FLOW_SOURCE_NONE);
     }
     if (sample.pump_inlet_estimate_valid) {
-        sqlite3_bind_int64(statement, 17,
+        statement.bind_int64(17,
             static_cast<sqlite3_int64>(sample.pump_inlet_estimate_at_us));
-        sqlite3_bind_int(statement, 18,
+        statement.bind_int(18,
             sample.pump_inlet_estimate_milli_g_s);
-        sqlite3_bind_int(statement, 19,
+        statement.bind_int(19,
                          sample.pump_inlet_estimate_source);
     } else {
-        sqlite3_bind_null(statement, 17);
-        sqlite3_bind_null(statement, 18);
-        sqlite3_bind_int(statement, 19, COFFEE_SHOT_FLOW_SOURCE_NONE);
+        statement.bind_null(17);
+        statement.bind_null(18);
+        statement.bind_int(19, COFFEE_SHOT_FLOW_SOURCE_NONE);
     }
     if (sample.water_load_valid)
-        sqlite3_bind_int(statement, 20, sample.water_load_milli_g_s);
+        statement.bind_int(20, sample.water_load_milli_g_s);
     else
-        sqlite3_bind_null(statement, 20);
-    sqlite3_bind_int(statement, 21, sample.water_load_source);
-    sqlite3_bind_int64(statement, 22, sample.lost_before);
+        statement.bind_null(20);
+    statement.bind_int(21, sample.water_load_source);
+    statement.bind_int64(22, sample.lost_before);
     rc = step_cached_insert(statement, kTestInsertThermal);
     return finish_cached_statement(store, statement, rc,
                                    "write thermal context");
@@ -176,18 +176,18 @@ int delete_orphan_thermal_rows(coffee_shot_store_t *store,
                                const char *shot_id) {
     if (admission(store) == nullptr || shot_id == nullptr ||
         shot_id[0] == '\0') return SQLITE_MISUSE;
-    sqlite3_stmt *check = admission(store)->thermal_orphan_check;
+    const Statement &check = admission(store)->thermal_orphan_check;
     int rc = reset_cached_statement(store, check,
                                     "reset provisional thermal lookup");
     if (rc != SQLITE_OK) return rc;
     bind_text(check, 1, shot_id);
-    rc = sqlite3_step(check);
+    rc = check.step();
     const bool has_rows = rc == SQLITE_ROW;
     if (rc == SQLITE_ROW || rc == SQLITE_DONE) rc = SQLITE_OK;
     rc = finish_cached_statement(store, check, rc,
                                  "read provisional thermal context");
     if (rc != SQLITE_OK || !has_rows) return rc;
-    sqlite3_stmt *statement = admission(store)->thermal_orphan_delete;
+    const Statement &statement = admission(store)->thermal_orphan_delete;
     rc = begin_transaction(store);
     if (rc != SQLITE_OK) return rc;
     rc = reset_cached_statement(store, statement,
@@ -195,7 +195,7 @@ int delete_orphan_thermal_rows(coffee_shot_store_t *store,
     if (rc == SQLITE_OK) {
         bind_text(statement, 1, shot_id);
         bind_text(statement, 2, shot_id);
-        rc = sqlite3_step(statement);
+        rc = statement.step();
         if (rc == SQLITE_DONE) rc = SQLITE_OK;
         rc = finish_cached_statement(store, statement, rc,
                                      "delete provisional thermal context");
@@ -208,48 +208,48 @@ int delete_orphan_thermal_rows(coffee_shot_store_t *store,
 
 int insert_scale_event(coffee_shot_store_t *store,
                        const coffee_shot_event_t *event, uint32_t quality_flags) {
-    sqlite3_stmt *statement = admission(store) == nullptr ? nullptr :
-        admission(store)->scale_insert;
+    if (!admission(store)) return SQLITE_MISUSE;
+    const Statement &statement = admission(store)->scale_insert;
     int rc = reset_cached_statement(store, statement,
                                     "reset staged scale event");
     if (rc != SQLITE_OK) return rc;
     const coffee_shot_scale_event_t &scale = event->scale;
     bind_text(statement, 1, event->start.id);
-    sqlite3_bind_int64(statement, 2, static_cast<sqlite3_int64>(event->sequence));
-    sqlite3_bind_int64(statement, 3,
+    statement.bind_int64(2, static_cast<sqlite3_int64>(event->sequence));
+    statement.bind_int64(3,
         static_cast<sqlite3_int64>(scale.received_us));
-    sqlite3_bind_int(statement, 4, scale.kind);
-    sqlite3_bind_int(statement, 5, scale.reason);
-    sqlite3_bind_int(statement, 6, scale.address_type);
-    sqlite3_bind_blob(statement, 7, scale.address, sizeof(scale.address),
+    statement.bind_int(4, scale.kind);
+    statement.bind_int(5, scale.reason);
+    statement.bind_int(6, scale.address_type);
+    statement.bind_blob(7, scale.address, sizeof(scale.address),
                       SQLITE_TRANSIENT);
-    sqlite3_bind_int64(statement, 8, scale.generation);
-    sqlite3_bind_int64(statement, 9, scale.scale_sequence);
+    statement.bind_int64(8, scale.generation);
+    statement.bind_int64(9, scale.scale_sequence);
     if (scale.kind == COFFEE_SHOT_SCALE_SAMPLE) {
-        sqlite3_bind_int(statement, 10, scale.weight_cg);
-        sqlite3_bind_int(statement, 11, scale.filtered_weight_cg);
-        sqlite3_bind_int(statement, 12, scale.reported_flow_cg_s);
-        sqlite3_bind_int64(statement, 13, scale.scale_timer_ms);
-        sqlite3_bind_int(statement, 14, scale.display_unit_code);
-        sqlite3_bind_int(statement, 15, scale.battery_percent);
-        sqlite3_bind_int(statement, 16, scale.smoothing);
-        sqlite3_bind_int(statement, 17, scale.raw_byte_18);
+        statement.bind_int(10, scale.weight_cg);
+        statement.bind_int(11, scale.filtered_weight_cg);
+        statement.bind_int(12, scale.reported_flow_cg_s);
+        statement.bind_int64(13, scale.scale_timer_ms);
+        statement.bind_int(14, scale.display_unit_code);
+        statement.bind_int(15, scale.battery_percent);
+        statement.bind_int(16, scale.smoothing);
+        statement.bind_int(17, scale.raw_byte_18);
     } else {
         for (int index = 10; index <= 17; ++index)
-            sqlite3_bind_null(statement, index);
+            statement.bind_null(index);
     }
-    sqlite3_bind_int64(statement, 18, scale.count);
-    sqlite3_bind_int64(statement, 19, scale.request_id);
-    sqlite3_bind_int(statement, 20, scale.detail_status);
-    sqlite3_bind_int64(statement, 21, quality_flags);
+    statement.bind_int64(18, scale.count);
+    statement.bind_int64(19, scale.request_id);
+    statement.bind_int(20, scale.detail_status);
+    statement.bind_int64(21, quality_flags);
     if (scale.loss_first_us != 0) {
-        sqlite3_bind_int64(statement, 22,
+        statement.bind_int64(22,
             static_cast<sqlite3_int64>(scale.loss_first_us));
-        sqlite3_bind_int64(statement, 23,
+        statement.bind_int64(23,
             static_cast<sqlite3_int64>(scale.loss_last_us));
     } else {
-        sqlite3_bind_null(statement, 22);
-        sqlite3_bind_null(statement, 23);
+        statement.bind_null(22);
+        statement.bind_null(23);
     }
     rc = step_cached_insert(statement, kTestInsertScale);
     return finish_cached_statement(store, statement, rc,
@@ -259,52 +259,52 @@ int insert_scale_event(coffee_shot_store_t *store,
 int insert_pressure_event(coffee_shot_store_t *store,
                           const coffee_shot_event_t *event,
                           uint32_t extra_quality_flags = 0) {
-    sqlite3_stmt *statement = admission(store) == nullptr ? nullptr :
-        admission(store)->pressure_insert;
+    if (!admission(store)) return SQLITE_MISUSE;
+    const Statement &statement = admission(store)->pressure_insert;
     int rc = reset_cached_statement(store, statement,
                                     "reset staged pressure event");
     if (rc != SQLITE_OK) return rc;
     const coffee_pressure_event_t &pressure = event->pressure;
     bind_text(statement, 1, event->start.id);
-    sqlite3_bind_int64(statement, 2,
+    statement.bind_int64(2,
         static_cast<sqlite3_int64>(event->sequence));
-    sqlite3_bind_int64(statement, 3,
+    statement.bind_int64(3,
         static_cast<sqlite3_int64>(pressure.received_us));
-    sqlite3_bind_int(statement, 4, pressure.kind);
-    sqlite3_bind_int(statement, 5, pressure.reason);
-    sqlite3_bind_int64(statement, 6, pressure.generation);
-    sqlite3_bind_int64(statement, 7, pressure.sequence);
+    statement.bind_int(4, pressure.kind);
+    statement.bind_int(5, pressure.reason);
+    statement.bind_int64(6, pressure.generation);
+    statement.bind_int64(7, pressure.sequence);
     if (pressure.kind == COFFEE_PRESSURE_EVENT_SAMPLE && pressure.has_sample) {
-        sqlite3_bind_int(statement, 8, pressure.adc_code);
-        sqlite3_bind_int(statement, 9, pressure.sensor_voltage_uv);
-        sqlite3_bind_int(statement, 10, pressure.raw_pressure_millibar);
+        statement.bind_int(8, pressure.adc_code);
+        statement.bind_int(9, pressure.sensor_voltage_uv);
+        statement.bind_int(10, pressure.raw_pressure_millibar);
         if (pressure.has_filtered_pressure)
-            sqlite3_bind_int(statement, 11,
+            statement.bind_int(11,
                 pressure.filtered_pressure_millibar);
         else
-            sqlite3_bind_null(statement, 11);
-        sqlite3_bind_int(statement, 12, pressure.pressure_valid != 0);
+            statement.bind_null(11);
+        statement.bind_int(12, pressure.pressure_valid != 0);
     } else {
         for (int index = 8; index <= 12; ++index)
-            sqlite3_bind_null(statement, index);
+            statement.bind_null(index);
     }
-    sqlite3_bind_int(statement, 13, pressure.calibration_version);
-    sqlite3_bind_int64(statement, 14,
+    statement.bind_int(13, pressure.calibration_version);
+    statement.bind_int64(14,
         pressure.quality_flags | extra_quality_flags);
-    sqlite3_bind_int64(statement, 15, pressure.count);
+    statement.bind_int64(15, pressure.count);
     if (pressure.loss_first_us != 0 && pressure.loss_last_us >=
             pressure.loss_first_us) {
-        sqlite3_bind_int64(statement, 16,
+        statement.bind_int64(16,
             static_cast<sqlite3_int64>(pressure.loss_first_us));
-        sqlite3_bind_int64(statement, 17,
+        statement.bind_int64(17,
             static_cast<sqlite3_int64>(pressure.loss_last_us));
     } else {
-        sqlite3_bind_null(statement, 16);
-        sqlite3_bind_null(statement, 17);
+        statement.bind_null(16);
+        statement.bind_null(17);
     }
     if (pressure.i2c_operation != COFFEE_PRESSURE_I2C_NONE) {
-        sqlite3_bind_int(statement, 18, pressure.i2c_operation);
-        sqlite3_bind_int(statement, 19, pressure.i2c_error_code);
+        statement.bind_int(18, pressure.i2c_operation);
+        statement.bind_int(19, pressure.i2c_error_code);
     }
     rc = step_cached_insert(statement, kTestInsertPressure);
     return finish_cached_statement(store, statement, rc,
@@ -411,9 +411,9 @@ coffee_pump_flow_debug_command_wire_t flow_debug_command_wire(
 }
 
 int write_flow_debug_payload(coffee_shot_store_t *store,
-        sqlite3_stmt *statement, const char *shot_id, uint64_t sequence,
+        const Statement &statement, const char *shot_id, uint64_t sequence,
         uint64_t at_us, uint8_t kind, const void *payload, size_t payload_size) {
-    if (store == nullptr || statement == nullptr || shot_id == nullptr ||
+    if (store == nullptr || shot_id == nullptr ||
         payload == nullptr || payload_size == 0 ||
         payload_size > COFFEE_PUMP_FLOW_DEBUG_PAYLOAD_MAX ||
         sequence > static_cast<uint64_t>(INT64_MAX) ||
@@ -422,13 +422,13 @@ int write_flow_debug_payload(coffee_shot_store_t *store,
                                     "reset flow debug insert");
     if (rc != SQLITE_OK) return rc;
     bind_text(statement, 1, shot_id);
-    sqlite3_bind_int64(statement, 2, static_cast<sqlite3_int64>(sequence));
-    sqlite3_bind_int64(statement, 3, static_cast<sqlite3_int64>(at_us));
-    sqlite3_bind_int(statement, 4, kind);
-    sqlite3_bind_int(statement, 5, COFFEE_PUMP_FLOW_DEBUG_FORMAT_VERSION);
-    sqlite3_bind_blob(statement, 6, payload, static_cast<int>(payload_size),
+    statement.bind_int64(2, static_cast<sqlite3_int64>(sequence));
+    statement.bind_int64(3, static_cast<sqlite3_int64>(at_us));
+    statement.bind_int(4, kind);
+    statement.bind_int(5, COFFEE_PUMP_FLOW_DEBUG_FORMAT_VERSION);
+    statement.bind_blob(6, payload, static_cast<int>(payload_size),
                       SQLITE_TRANSIENT);
-    rc = sqlite3_step(statement);
+    rc = statement.step();
     return finish_cached_statement(store, statement, rc,
                                    "write shot flow debug record");
 }
@@ -441,22 +441,22 @@ int stage_heat_correction(coffee_shot_store_t *store,
     if (!all_samples && (flags & (COFFEE_SHOT_QUALITY_HEAT_LOSS |
                                  COFFEE_SHOT_QUALITY_LATE_OBSERVATION)) == 0)
         return SQLITE_OK;
-    sqlite3_stmt *statement = admission(store)->heat_insert;
+    const Statement &statement = admission(store)->heat_insert;
     int rc = reset_cached_statement(store, statement, "reset staged heat correction");
     if (rc != SQLITE_OK) return rc;
     bind_text(statement, 1, event->start.id);
-    sqlite3_bind_int64(statement, 2, event->sequence);
-    sqlite3_bind_int64(statement, 3, event->event_at_us);
-    sqlite3_bind_int64(statement, 4, flags);
-    sqlite3_bind_int(statement, 5, all_samples);
-    rc = sqlite3_step(statement);
+    statement.bind_int64(2, event->sequence);
+    statement.bind_int64(3, event->event_at_us);
+    statement.bind_int64(4, flags);
+    statement.bind_int(5, all_samples);
+    rc = statement.step();
     return finish_cached_statement(store, statement, rc, "stage heat correction");
 }
 
 int apply_heat_corrections(coffee_shot_store_t *store,
                            const coffee_staged_shot_t &state) {
-    sqlite3_stmt *read = admission(store)->heat_read;
-    sqlite3_stmt *update = admission(store)->heat_invalidate;
+    const Statement &read = admission(store)->heat_read;
+    const Statement &update = admission(store)->heat_invalidate;
     const char *operation = "apply staged heat corrections";
     int rc = reset_cached_statement(store, read, operation);
     if (rc != SQLITE_OK) return rc;
@@ -464,16 +464,16 @@ int apply_heat_corrections(coffee_shot_store_t *store,
     bind_text(update, 1, state.start.id);
     // The event sequence limits each correction to intervals already recorded
     // when it arrived, including corrections with a shot-wide scope.
-    while ((rc = sqlite3_step(read)) == SQLITE_ROW) {
-        sqlite3_bind_int64(update, 2, sqlite3_column_int64(read, 0));
-        sqlite3_bind_int64(update, 3, sqlite3_column_int64(read, 2));
-        sqlite3_bind_int(update, 4, sqlite3_column_int(read, 3));
-        sqlite3_bind_int64(update, 5, sqlite3_column_int64(read, 1));
-        const int step_rc = sqlite3_step(update);
-        const int reset_rc = sqlite3_reset(update);
+    while ((rc = read.step()) == SQLITE_ROW) {
+        update.bind_int64(2, read.column_int64(0));
+        update.bind_int64(3, read.column_int64(2));
+        update.bind_int(4, read.column_int(3));
+        update.bind_int64(5, read.column_int64(1));
+        const int step_rc = update.step();
+        const int reset_rc = update.reset();
         rc = step_rc == SQLITE_DONE ? reset_rc : step_rc;
         if (rc != SQLITE_OK) break;
     }
-    sqlite3_clear_bindings(update);
+    update.clear_bindings();
     return finish_cached_statement(store, read, rc, operation);
 }

@@ -581,14 +581,22 @@ typedef enum {
     COFFEE_THERMAL_FIT_DELAY_UNIDENTIFIABLE = 9,
 } coffee_thermal_fit_reason_t;
 
-typedef struct {
-    void *connection;
-    void *sqlite_heap;
-    void *staging;
+typedef struct coffee_shot_store_t {
+#ifdef __cplusplus
+    coffee_shot_store_t() = default;
+    coffee_shot_store_t(const coffee_shot_store_t &) = delete;
+    coffee_shot_store_t &operator=(const coffee_shot_store_t &) = delete;
+#endif
+    // Owned by the storage task. Opaque storage for its Rust SQLite session.
+    uintptr_t session[68];
     uint8_t ready;
-    uint8_t owns_sqlite_runtime;
     char error[COFFEE_SHOT_ERROR_BYTES];
 } coffee_shot_store_t;
+
+int coffee_shot_store_extended_error(coffee_shot_store_t *store, int fallback);
+#ifndef ESP_PLATFORM
+void *coffee_shot_store_test_db(coffee_shot_store_t *store);
+#endif
 
 #ifdef COFFEE_SHOT_STORE_TESTING
 typedef enum {

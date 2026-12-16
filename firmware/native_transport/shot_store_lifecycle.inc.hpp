@@ -1,36 +1,39 @@
 extern "C" int coffee_shot_store_open(coffee_shot_store_t *store,
                                        const char *path) {
     if (store == nullptr || path == nullptr || path[0] != '/') return SQLITE_MISUSE;
-    if (s_active_store == store) return SQLITE_BUSY;
+    if (current(store) && coffee_db_event(store->session, COFFEE_DB_RETRY))
+        drain_store(store, COFFEE_DB_CLOSE);
+    if (!claim_runtime(store)) return SQLITE_BUSY;
     memset(store, 0, sizeof(*store));
-    if (s_active_store != nullptr) {
-        copy_error(store, "another SQLite store already owns the VFS");
-        return SQLITE_BUSY;
-    }
     if (!text_fits(path, 512)) {
+        release_runtime();
         copy_error(store, "database path is invalid or too long");
         return SQLITE_CANTOPEN;
     }
     struct stat file_info = {};
     bool existed = stat(path, &file_info) == 0;
     if (existed && file_info.st_size == 0) {
+        release_runtime();
         copy_error(store, "existing SQLite database is empty; refusing recreation");
         return SQLITE_CORRUPT;
     }
     if (!existed && errno != ENOENT) {
+        release_runtime();
         copy_error(store, "could not inspect SQLite database path");
         return SQLITE_CANTOPEN;
     }
 #if defined(ESP_PLATFORM)
-    store->sqlite_heap = heap_caps_malloc(kSqliteHeapBytes,
+    void *heap = heap_caps_malloc(kSqliteHeapBytes,
         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (store->sqlite_heap == nullptr) {
+    if (heap == nullptr) {
+        release_runtime();
         copy_error(store, "SQLite PSRAM heap allocation failed");
         return SQLITE_NOMEM;
     }
 #else
-    store->sqlite_heap = s_host_sqlite_heap;
+    void *heap = s_host_sqlite_heap;
 #endif
+    coffee_db_attach(store->session, COFFEE_DB_ACQUIRE_HEAP, heap);
     // A 4 KiB page plus its header rounds up to 8 KiB in memsys5. Give
     // the page cache exact-size slots within the existing PSRAM reservation.
     int page_header = 0;
@@ -38,7 +41,7 @@ extern "C" int coffee_shot_store_open(coffee_shot_store_t *store,
     const int slot_bytes = (4096 + page_header + 7) & ~7;
     const int slots = static_cast<int>((kSqliteHeapBytes * 2 / 5) / slot_bytes);
     const int cache_bytes = slots * slot_bytes;
-    auto *memory = static_cast<unsigned char *>(store->sqlite_heap);
+    auto *memory = static_cast<unsigned char *>(heap);
     if (rc == SQLITE_OK)
         rc = sqlite3_config(SQLITE_CONFIG_PAGECACHE, memory, slot_bytes, slots);
     if (rc == SQLITE_OK)
@@ -48,26 +51,24 @@ extern "C" int coffee_shot_store_open(coffee_shot_store_t *store,
     if (rc == SQLITE_OK) rc = sqlite3_initialize();
     if (rc != SQLITE_OK) {
         copy_db_error(store, "initialize SQLite", nullptr, rc);
-        stop_sqlite_runtime(store);
+        invalidate_store(store);
         return rc;
     }
     rc = coffee_sqlite_vfs_register();
     if (rc != SQLITE_OK) {
         copy_db_error(store, "register SQLite VFS", nullptr, rc);
-        stop_sqlite_runtime(store);
+        invalidate_store(store);
         return rc;
     }
     int open_flags = SQLITE_OPEN_READWRITE | (existed ? 0 : SQLITE_OPEN_CREATE);
     sqlite3 *connection = nullptr;
     rc = sqlite3_open_v2(path, &connection, open_flags, "coffee");
-    store->connection = connection;
-    store->owns_sqlite_runtime = 1;
+    coffee_db_attach(store->session, COFFEE_DB_ATTACH, connection);
     if (rc != SQLITE_OK) {
         copy_db_error(store, "open SQLite database", connection, rc);
         invalidate_store(store);
         return rc;
     }
-    s_active_store = store;
     sqlite3_extended_result_codes(connection, 1);
     rc = sqlite3_db_config(connection, SQLITE_DBCONFIG_DEFENSIVE, 1, nullptr);
     if (rc == SQLITE_OK)
@@ -212,7 +213,7 @@ extern "C" int coffee_shot_store_open(coffee_shot_store_t *store,
         coffee_shot_store_close(store);
         return rc;
     }
-    store->staging = allocate_admission_state();
+    coffee_db_attach(store->session, COFFEE_DB_STAGE, allocate_admission_state());
     if (admission(store) == nullptr) {
         copy_error(store, "shot staging PSRAM allocation failed");
         store->ready = 1;
@@ -231,34 +232,28 @@ extern "C" int coffee_shot_store_open(coffee_shot_store_t *store,
 }
 
 extern "C" void coffee_shot_store_close(coffee_shot_store_t *store) {
-    if (store == nullptr) return;
-    const bool owned_store = s_active_store == store;
-#if defined(COFFEE_SHOT_STORE_TESTING)
-    if (owned_store) {
-        s_test_insert_timing_hook = nullptr;
-        s_test_insert_timing_context = nullptr;
-    }
-#endif
+    if (!current(store)) return;
     if (db(store) != nullptr) (void)flush_admission_transaction(store);
-    // A failed flush may already have closed the connection and heap.
-    sqlite3 *connection = db(store);
-    release_admission_state(store);
-    store->connection = nullptr;
-    store->ready = 0;
-    if (connection != nullptr) {
-        int rc = sqlite3_close(connection);
-        if (rc != SQLITE_OK) sqlite3_close_v2(connection);
-    }
-    if (owned_store) s_active_store = nullptr;
-    if (store->owns_sqlite_runtime) stop_sqlite_runtime(store);
-    store->owns_sqlite_runtime = 0;
+    drain_store(store, COFFEE_DB_CLOSE);
 }
+
+extern "C" int coffee_shot_store_extended_error(coffee_shot_store_t *store, int fallback) {
+    auto *handle = db(store);
+    int rc = handle ? sqlite3_extended_errcode(handle) : SQLITE_OK;
+    return rc == SQLITE_OK ? fallback : rc;
+}
+
+#ifndef ESP_PLATFORM
+extern "C" void *coffee_shot_store_test_db(coffee_shot_store_t *store) {
+    return db(store);
+}
+#endif
 
 #ifdef COFFEE_SHOT_STORE_TESTING
 extern "C" void coffee_shot_store_test_set_insert_timing_hook(
     coffee_shot_store_t *store,
     coffee_shot_store_test_insert_timing_fn callback, void *context) {
-    if (store != s_active_store) return;
+    if (!current(store)) return;
     s_test_insert_timing_hook = callback;
     s_test_insert_timing_context = context;
 }

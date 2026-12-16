@@ -682,6 +682,7 @@ int main() {
             fit_support = r'''
 #include "coffee_text.h"
 static ShotStorage storage = {};
+coffee_shot_store_t &test_database() { return storage.db; }
 static bool s_temperature_learning_reset_unresolved = false;
 static bool s_temperature_learning_loaded = false;
 static coffee_temperature_learning_state_t s_temperature_learning_state = {};
@@ -714,7 +715,7 @@ int coffee_data_plane_process_shot_event(
         coffee_temperature_learning_state_t *state) {
     if (store == nullptr || event == nullptr || state == nullptr) return -1;
     const uint32_t revision_before = s_status.shot_history_revision;
-    storage.db = *store;
+    if (store != &storage.db) return -1;
     s_temperature_learning_state = *state;
     coffee_shot_event_t queued = *event;
     const bool processed = process_shot_store_event(storage, queued);
@@ -739,7 +740,6 @@ int coffee_data_plane_process_shot_event(
             s_test_e2e_tail_revision_seen = true;
         }
     }
-    *store = storage.db;
     *state = s_temperature_learning_state;
     return processed ? 1 : 0;
 }

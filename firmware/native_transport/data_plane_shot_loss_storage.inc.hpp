@@ -32,13 +32,7 @@ bool process_shot_loss_snapshot(ShotStorage &storage, coffee_shot_loss_t &loss) 
 }
 
 void shot_store_failed(ShotStorage &storage, const coffee_shot_event_t &event, int result) {
-    int extended_result = result;
-    if (storage.db.connection != nullptr) {
-        const int connection_result =
-            sqlite3_extended_errcode(static_cast<sqlite3 *>(
-                storage.db.connection));
-        if (connection_result != SQLITE_OK) extended_result = connection_result;
-    }
+    const int extended_result = coffee_shot_store_extended_error(&storage.db, result);
     record_first_shot_store_failure(result, extended_result);
     latch_shot_loss(&event, COFFEE_SHOT_QUALITY_STORAGE_LOSS, false);
     if (!storage.db.ready) {

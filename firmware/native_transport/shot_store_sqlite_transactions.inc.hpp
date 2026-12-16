@@ -1,5 +1,6 @@
 sqlite3 *db(coffee_shot_store_t *store) {
-    return static_cast<sqlite3 *>(store == nullptr ? nullptr : store->connection);
+    return current(store) ? static_cast<sqlite3 *>(
+        coffee_db_resource(store->session, COFFEE_DB_CONNECTION)) : nullptr;
 }
 
 void copy_error(coffee_shot_store_t *store, const char *message) {
@@ -25,54 +26,57 @@ void copy_db_error(coffee_shot_store_t *store, const char *operation,
     copy_error(store, buffer);
 }
 
-void release_sqlite_heap(coffee_shot_store_t *store) {
-    if (store->sqlite_heap == nullptr) return;
-#if defined(ESP_PLATFORM)
-    heap_caps_free(store->sqlite_heap);
+void drain_store(coffee_shot_store_t *store, uint8_t reason) {
+    if (!current(store) || !coffee_db_event(store->session, reason)) return;
+    store->ready = 0;
+#if defined(COFFEE_SHOT_STORE_TESTING)
+    s_test_insert_timing_hook = nullptr;
+    s_test_insert_timing_context = nullptr;
 #endif
-    store->sqlite_heap = nullptr;
-}
-
-void stop_sqlite_runtime(coffee_shot_store_t *store) {
-    sqlite3_shutdown();
-    release_sqlite_heap(store);
+    while (auto *statement = static_cast<sqlite3_stmt *>(
+            coffee_db_resource(store->session, COFFEE_DB_FINALIZE))) {
+        sqlite3_finalize(statement);
+    }
+    release_admission_state(store);
+    auto *connection = static_cast<sqlite3 *>(
+        coffee_db_resource(store->session, COFFEE_DB_DISCONNECT));
+    // A busy close cannot release the VFS or its allocator. The owner
+    // remains unavailable, retaining exactly the resources needed to retry.
+    int rc = connection ? sqlite3_close(connection) : SQLITE_OK;
+    if (!coffee_db_event(store->session, COFFEE_DB_CLOSED, rc)) {
+        copy_error(store, "SQLite close pending");
+        return;
+    }
+    if (!coffee_db_event(store->session, COFFEE_DB_STOP, sqlite3_shutdown())) {
+        copy_error(store, "SQLite shutdown pending");
+        return;
+    }
+    auto *heap = coffee_db_resource(store->session, COFFEE_DB_HEAP);
+#if defined(ESP_PLATFORM)
+    if (heap) heap_caps_free(heap);
+#else
+    (void)heap;
+#endif
+    if (coffee_db_event(store->session, COFFEE_DB_RELEASE)) release_runtime();
 }
 
 void invalidate_store(coffee_shot_store_t *store) {
-    if (store == nullptr) return;
-    if (admission(store) != nullptr && admission(store)->applying) {
-        admission(store)->transaction_batch = 0;
-        finalize_admission_statements(admission(store));
-    } else {
-        release_admission_state(store);
-    }
-    sqlite3 *connection = db(store);
-    store->connection = nullptr;
-    store->ready = 0;
-    store->owns_sqlite_runtime = 0;
-    if (connection != nullptr) sqlite3_close_v2(connection);
-    if (s_active_store == store) s_active_store = nullptr;
-    stop_sqlite_runtime(store);
-}
-
-bool is_io_error(int rc) {
-    return (rc & 0xff) == SQLITE_IOERR || rc == SQLITE_FULL ||
-           rc == SQLITE_CORRUPT || rc == SQLITE_NOTADB;
+    drain_store(store, COFFEE_DB_INVALIDATE);
 }
 
 int fail_sql(coffee_shot_store_t *store, const char *operation, int rc) {
     copy_db_error(store, operation, db(store), rc);
-    if (is_io_error(rc)) invalidate_store(store);
+    if (coffee_db_event(store->session, COFFEE_DB_FAILED, rc)) invalidate_store(store);
     return rc;
 }
 
+int rollback_transaction(coffee_shot_store_t *, int, const char *);
+
 int flush_admission_transaction(coffee_shot_store_t *store) {
-    ShotAdmissionState *state = admission(store);
-    if (state == nullptr || state->transaction_batch == 0) return SQLITE_OK;
-    state->transaction_batch = 0;
+    if (!current(store) || !coffee_db_event(store->session, COFFEE_DB_FLUSH)) return SQLITE_OK;
     char *detail = nullptr;
     int rc = sqlite3_exec(db(store), "COMMIT", nullptr, nullptr, &detail);
-    if (rc == SQLITE_OK) {
+    if (!coffee_db_event(store->session, COFFEE_DB_COMMITTED, rc)) {
         sqlite3_free(detail);
         return SQLITE_OK;
     }
@@ -87,9 +91,7 @@ int flush_admission_transaction(coffee_shot_store_t *store) {
     }
     sqlite3_free(detail);
     copy_error(store, message);
-    sqlite3_exec(db(store), "ROLLBACK", nullptr, nullptr, nullptr);
-    if (is_io_error(rc)) invalidate_store(store);
-    return rc;
+    return rollback_transaction(store, rc, "commit TEMP readings");
 }
 
 int exec_sql(coffee_shot_store_t *store, const char *sql,
@@ -109,40 +111,46 @@ int exec_sql(coffee_shot_store_t *store, const char *sql,
         }
         sqlite3_free(detail);
         copy_error(store, message);
-        if (is_io_error(rc)) invalidate_store(store);
+        if (coffee_db_event(store->session, COFFEE_DB_FAILED, rc)) invalidate_store(store);
     }
     return rc;
 }
 
 int prepare(coffee_shot_store_t *store, const char *sql,
-            sqlite3_stmt **statement, const char *operation) {
-    int rc = sqlite3_prepare_v2(db(store), sql, -1, statement, nullptr);
+            Statement *statement, const char *operation) {
+    auto *handle = db(store);
+    if (!handle) return SQLITE_MISUSE;
+    sqlite3_stmt *prepared = nullptr;
+    int rc = sqlite3_prepare_v2(handle, sql, -1, &prepared, nullptr);
+    if (rc == SQLITE_OK && !statement->install(store, prepared)) {
+        sqlite3_finalize(prepared);
+        copy_error(store, "SQLite statement capacity reached");
+        return SQLITE_NOMEM;
+    }
     return rc == SQLITE_OK ? rc : fail_sql(store, operation, rc);
 }
 
-int finish_statement(coffee_shot_store_t *store, sqlite3_stmt *statement,
+int finish_statement(coffee_shot_store_t *store, const Statement &statement,
                      int rc, const char *operation) {
-    int finalize_rc = sqlite3_finalize(statement);
+    int finalize_rc = statement.finalize();
     if (rc == SQLITE_OK) rc = finalize_rc;
     if (rc == SQLITE_NOTFOUND) return rc;
     return rc == SQLITE_OK ? SQLITE_OK : fail_sql(store, operation, rc);
 }
 
-int reset_cached_statement(coffee_shot_store_t *store, sqlite3_stmt *statement,
+int reset_cached_statement(coffee_shot_store_t *store, const Statement &statement,
                            const char *operation) {
-    if (statement == nullptr) return SQLITE_MISUSE;
-    (void)sqlite3_reset(statement);
-    const int rc = sqlite3_clear_bindings(statement);
+    (void)statement.reset();
+    const int rc = statement.clear_bindings();
     return rc == SQLITE_OK ? SQLITE_OK : fail_sql(store, operation, rc);
 }
 
 int finish_cached_statement(coffee_shot_store_t *store,
-                            sqlite3_stmt *statement, int rc,
+                            const Statement &statement, int rc,
                             const char *operation) {
-    if (statement == nullptr) return SQLITE_MISUSE;
     const int step_rc = rc;
-    const int reset_rc = sqlite3_reset(statement);
-    const int clear_rc = sqlite3_clear_bindings(statement);
+    const int reset_rc = statement.reset();
+    const int clear_rc = statement.clear_bindings();
     if (step_rc == SQLITE_NOTFOUND) return step_rc;
     if (step_rc == SQLITE_DONE) {
         rc = reset_rc != SQLITE_OK ? reset_rc : clear_rc;
@@ -156,11 +164,11 @@ int finish_cached_statement(coffee_shot_store_t *store,
 }
 
 #if defined(COFFEE_SHOT_STORE_TESTING)
-int step_cached_insert(sqlite3_stmt *statement, unsigned kind) {
+int step_cached_insert(const Statement &statement, unsigned kind) {
     if (s_test_insert_timing_hook != nullptr) {
         timespec before = {}, after = {};
         clock_gettime(CLOCK_MONOTONIC, &before);
-        const int rc = sqlite3_step(statement);
+        const int rc = statement.step();
         clock_gettime(CLOCK_MONOTONIC, &after);
         const int64_t seconds = after.tv_sec - before.tv_sec;
         int64_t nanoseconds = after.tv_nsec - before.tv_nsec;
@@ -170,15 +178,15 @@ int step_cached_insert(sqlite3_stmt *statement, unsigned kind) {
             elapsed_ns > 0 ? static_cast<uint64_t>(elapsed_ns) : 0);
         return rc;
     }
-    return sqlite3_step(statement);
+    return statement.step();
 }
 #else
-#define step_cached_insert(statement, kind) sqlite3_step(statement)
+#define step_cached_insert(statement, kind) statement.step()
 #endif
 
 int begin_transaction(coffee_shot_store_t *store) {
-    if (admission(store) != nullptr &&
-        admission(store)->transaction_batch != 0) {
+    if (!current(store)) return SQLITE_MISUSE;
+    if (coffee_db_event(store->session, COFFEE_DB_PENDING)) {
         const int flush_rc = flush_admission_transaction(store);
         if (flush_rc != SQLITE_OK) return flush_rc;
     }
@@ -187,17 +195,13 @@ int begin_transaction(coffee_shot_store_t *store) {
 
 int rollback_transaction(coffee_shot_store_t *store, int original_rc,
                           const char *operation) {
-    const bool admission_batch = admission(store) != nullptr &&
-        admission(store)->transaction_batch != 0;
+    if (!current(store)) return original_rc;
     char original_error[COFFEE_SHOT_ERROR_BYTES] = {};
     coffee_text_copy(original_error, sizeof(original_error), store->error);
     sqlite3 *connection = db(store);
     int rollback_rc = connection == nullptr ? SQLITE_MISUSE :
         sqlite3_exec(connection, "ROLLBACK", nullptr, nullptr, nullptr);
-    if (admission_batch)
-        admission(store)->transaction_batch = 0;
-    if (rollback_rc != SQLITE_OK || is_io_error(original_rc) ||
-        is_io_error(rollback_rc)) {
+    if (coffee_db_event(store->session, COFFEE_DB_ROLLBACK_RESULT, original_rc, rollback_rc)) {
         copy_error(store, original_error[0] == '\0' ?
                    "transaction failed; SQLite connection closed" :
                    original_error);
@@ -212,7 +216,7 @@ int rollback_transaction(coffee_shot_store_t *store, int original_rc,
 int commit_transaction(coffee_shot_store_t *store) {
     char *detail = nullptr;
     int rc = sqlite3_exec(db(store), "COMMIT", nullptr, nullptr, &detail);
-    if (rc == SQLITE_OK) {
+    if (!coffee_db_event(store->session, COFFEE_DB_COMMITTED, rc)) {
         sqlite3_free(detail);
         return SQLITE_OK;
     }

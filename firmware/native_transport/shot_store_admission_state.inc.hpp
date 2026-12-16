@@ -12,52 +12,26 @@ ShotAdmissionState *allocate_admission_state() {
     return new (memory) ShotAdmissionState{};
 }
 
-void finalize_admission_statements(ShotAdmissionState *state) {
-    if (state == nullptr) return;
-    sqlite3_stmt **statements[] = {
-        &state->sample_insert, &state->thermal_insert_pending,
-        &state->thermal_insert_durable, &state->thermal_owner_check,
-        &state->thermal_orphan_check,
-        &state->thermal_orphan_delete,
-        &state->scale_insert,
-        &state->pressure_insert, &state->shot_insert, &state->samples_copy,
-        &state->durable_sequence, &state->durable_pressure_sequence_update,
-        &state->heat_insert, &state->heat_read, &state->heat_invalidate,
-        &state->thermal_samples_copy, &state->late_samples_copy,
-        &state->pressure_aggregate, &state->scale_aggregate, &state->tail_cadence,
-        &state->pending_delete[0], &state->pending_delete[1],
-        &state->pending_delete[2], &state->pending_delete[3],
-        &state->pending_delete[4],
-    };
-    for (sqlite3_stmt **statement : statements) {
-        if (*statement == nullptr) continue;
-        sqlite3_finalize(*statement);
-        *statement = nullptr;
-    }
-}
-
 void release_admission_state(coffee_shot_store_t *store) {
-    if (admission(store) == nullptr) return;
-    finalize_admission_statements(admission(store));
+    auto *state = coffee_db_resource(store->session, COFFEE_DB_RELEASE_STAGE);
+    if (!state) return;
 #if defined(ESP_PLATFORM)
-    heap_caps_free(admission(store));
+    heap_caps_free(state);
 #else
-    free(admission(store));
+    free(state);
 #endif
-    store->staging = nullptr;
 }
 
-// A failed SQLite call can invalidate the connection while its caller
-// still needs the in-flight admission record to finish error handling.
 class AdmissionLease {
     coffee_shot_store_t *store;
 public:
-    explicit AdmissionLease(coffee_shot_store_t *owner) : store(owner) {
-        admission(store)->applying = true;
-    }
+    explicit AdmissionLease(coffee_shot_store_t *owner) : store(owner) {}
     ~AdmissionLease() {
-        admission(store)->applying = false;
-        if (!store->ready) release_admission_state(store);
+        coffee_db_event(store->session, COFFEE_DB_RETURN);
+        if (!store->ready) {
+            release_admission_state(store);
+            if (coffee_db_event(store->session, COFFEE_DB_RELEASE)) release_runtime();
+        }
     }
     AdmissionLease(const AdmissionLease &) = delete;
     AdmissionLease &operator=(const AdmissionLease &) = delete;

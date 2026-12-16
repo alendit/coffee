@@ -20,6 +20,8 @@
 
 #if defined(ESP_PLATFORM)
 #include "esp_heap_caps.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #endif
 
 namespace {
@@ -43,41 +45,40 @@ enum : unsigned {
     kTestInsertThermal = 4U,
 };
 
+#include "shot_store_driver.inc.hpp"
+
 struct ShotAdmissionState {
     alignas(8) uint8_t owner[COFFEE_SQL_STORAGE_BYTES];
     coffee_staged_shot_t row;
-    sqlite3_stmt *sample_insert;
-    sqlite3_stmt *thermal_insert_pending;
-    sqlite3_stmt *thermal_insert_durable;
-    sqlite3_stmt *thermal_owner_check;
-    sqlite3_stmt *thermal_orphan_check;
-    sqlite3_stmt *thermal_orphan_delete;
-    sqlite3_stmt *scale_insert;
-    sqlite3_stmt *pressure_insert;
-    sqlite3_stmt *durable_sequence;
-    sqlite3_stmt *durable_pressure_sequence_update;
-    sqlite3_stmt *heat_insert;
-    sqlite3_stmt *heat_read;
-    sqlite3_stmt *heat_invalidate;
-    sqlite3_stmt *shot_insert;
-    sqlite3_stmt *samples_copy;
-    sqlite3_stmt *thermal_samples_copy;
-    sqlite3_stmt *late_samples_copy;
-    sqlite3_stmt *pressure_aggregate;
-    sqlite3_stmt *scale_aggregate;
-    sqlite3_stmt *tail_cadence;
-    sqlite3_stmt *pending_delete[5];
-    uint8_t transaction_batch;
-    bool applying;
+    Statement sample_insert;
+    Statement thermal_insert_pending;
+    Statement thermal_insert_durable;
+    Statement thermal_owner_check;
+    Statement thermal_orphan_check;
+    Statement thermal_orphan_delete;
+    Statement scale_insert;
+    Statement pressure_insert;
+    Statement durable_sequence;
+    Statement durable_pressure_sequence_update;
+    Statement heat_insert;
+    Statement heat_read;
+    Statement heat_invalidate;
+    Statement shot_insert;
+    Statement samples_copy;
+    Statement thermal_samples_copy;
+    Statement late_samples_copy;
+    Statement pressure_aggregate;
+    Statement scale_aggregate;
+    Statement tail_cadence;
+    Statement pending_delete[5];
 };
 
 static_assert(sizeof(ShotAdmissionState) <= 2U * 1024U,
               "shot staging metadata and statements must fit the PSRAM budget");
 
-coffee_shot_store_t *s_active_store = nullptr;
-
 ShotAdmissionState *admission(coffee_shot_store_t *store) {
-    return static_cast<ShotAdmissionState *>(store->staging);
+    return current(store) ? static_cast<ShotAdmissionState *>(
+        coffee_db_resource(store->session, COFFEE_DB_SCRATCH)) : nullptr;
 }
 #if defined(COFFEE_SHOT_STORE_TESTING)
 coffee_shot_store_test_insert_timing_fn s_test_insert_timing_hook = nullptr;

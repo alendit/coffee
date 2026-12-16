@@ -9,20 +9,20 @@
     "rr.preinfusion_target_pressure_mbar,rr.bloom_duration_s," \
     "rr.profile_kind,rr.stage_count,rr.pressurized_bloom_duration_s"
 
-void read_recipe(sqlite3_stmt *statement, int first, coffee_shot_recipe_t *recipe) {
+void read_recipe(const Statement &statement, int first, coffee_shot_recipe_t *recipe) {
     memset(recipe, 0, sizeof(*recipe));
-    auto text = [statement, first](int offset) {
-        const auto *value = sqlite3_column_text(statement, first + offset);
+    auto text = [&statement, first](int offset) {
+        const auto *value = statement.column_text(first + offset);
         return value ? reinterpret_cast<const char *>(value) : "";
     };
-    auto integer = [statement, first](int offset) {
-        return sqlite3_column_int(statement, first + offset);
+    auto integer = [&statement, first](int offset) {
+        return statement.column_int(first + offset);
     };
-    auto number = [statement, first](int offset) {
-        return static_cast<float>(sqlite3_column_double(statement, first + offset));
+    auto number = [&statement, first](int offset) {
+        return static_cast<float>(statement.column_double(first + offset));
     };
     coffee_text_copy(recipe->id, sizeof(recipe->id), text(0));
-    recipe->revision = static_cast<uint32_t>(sqlite3_column_int64(statement, first + 1));
+    recipe->revision = static_cast<uint32_t>(statement.column_int64(first + 1));
     coffee_text_copy(recipe->name, sizeof(recipe->name), text(2));
     coffee_text_copy(recipe->coffee_kind, sizeof(recipe->coffee_kind), text(3));
     coffee_text_copy(recipe->coffee_beans, sizeof(recipe->coffee_beans), text(4));

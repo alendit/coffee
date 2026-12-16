@@ -1,8 +1,8 @@
 #pragma once
 #include "shot_store.h"
 
-// Storage returns one receipt per synchronous operation. No SQLite handle,
-// prepared statement or borrowed queue entry is kept in the Rust state.
+// Admission retains no queue borrow. The storage session owns SQLite
+// handles across operations and releases them before its VFS lease.
 #define COFFEE_SQL_STORAGE_BYTES 544U
 
 // A dequeued shot has exactly one continuation after successful storage.
@@ -10,6 +10,30 @@
 #define COFFEE_SQL_PUBLISH_HISTORY 1U
 #define COFFEE_SQL_RECOVER_LOSS 2U
 #define COFFEE_SQL_SCHEDULE_FIT 3U
+
+#define COFFEE_DB_CLOSED 21U
+#define COFFEE_DB_RETRY 22U
+#define COFFEE_DB_RELEASE 23U
+#define COFFEE_DB_ACQUIRE_HEAP 1U
+#define COFFEE_DB_ATTACH 2U
+#define COFFEE_DB_STAGE 3U
+#define COFFEE_DB_ADMIT 4U
+#define COFFEE_DB_RETURN 5U
+#define COFFEE_DB_PENDING 6U
+#define COFFEE_DB_BATCH 7U
+#define COFFEE_DB_FLUSH 8U
+#define COFFEE_DB_COMMITTED 9U
+#define COFFEE_DB_ROLLBACK_RESULT 10U
+#define COFFEE_DB_FAILED 11U
+#define COFFEE_DB_CLOSE 12U
+#define COFFEE_DB_INVALIDATE 13U
+#define COFFEE_DB_FINALIZE 14U
+#define COFFEE_DB_RELEASE_STAGE 15U
+#define COFFEE_DB_DISCONNECT 16U
+#define COFFEE_DB_STOP 17U
+#define COFFEE_DB_HEAP 18U
+#define COFFEE_DB_CONNECTION 19U
+#define COFFEE_DB_SCRATCH 20U
 
 #define COFFEE_SQL_DONE 0U
 #define COFFEE_SQL_CLEAR 1U

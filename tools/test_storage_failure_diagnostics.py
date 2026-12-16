@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from tools.rust_host import rust_link_args
 from tools.native_source import read_native_source
 
 from tools.stage_sqlite import stage
@@ -186,19 +187,15 @@ int main() {
     assert(mkdtemp(directory) != nullptr);
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/db.sqlite3", directory);
-    assert(coffee_sqlite_vfs_register() == SQLITE_OK);
-    sqlite3 *db = nullptr;
-    assert(sqlite3_open_v2(path, &db,
-        SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, "coffee") == SQLITE_OK);
-    sqlite3_extended_result_codes(db, 1);
+    assert(coffee_shot_store_open(&storage.db, path) == SQLITE_OK);
+    auto *db = static_cast<sqlite3 *>(coffee_shot_store_test_db(&storage.db));
+    assert(db);
     assert(sqlite3_exec(db, "CREATE TABLE t(value)", nullptr, nullptr,
                         nullptr) == SQLITE_OK);
     coffee_sqlite_vfs_fail_next(COFFEE_SQLITE_VFS_FAIL_WRITE);
     const int rc = sqlite3_exec(db, "INSERT INTO t VALUES(1)", nullptr,
                                  nullptr, nullptr);
     assert((rc & 0xff) == SQLITE_IOERR);
-    storage.db.connection = db;
-    storage.db.ready = 1;
     coffee_shot_event_t event = {};
     shot_store_failed(storage, event, rc);
     assert(coffee_data_plane_storage_failure_diagnostics(&snapshot_copy));
@@ -229,7 +226,7 @@ int main() {
     assert(s_first_shot_store_failure.result_code == SQLITE_FULL);
     assert(!s_first_shot_store_failure.vfs_error_valid);
     assert(s_sd_info_calls == 3);
-    sqlite3_close(db);
+    coffee_shot_store_close(&storage.db);
     char journal[272] = {};
     snprintf(journal, sizeof(journal), "%s-journal", path);
     unlink(path); unlink(journal); rmdir(directory);
@@ -265,6 +262,7 @@ int main() {
                 "-Wall", "-Wextra", "-Werror", "-I", str(sqlite_dir),
                 "-I", str(NATIVE), str(source_file),
                 str(NATIVE / "coffee_sqlite_vfs.cpp"), str(sqlite_object),
+                str(NATIVE / "shot_store.cpp"), *rust_link_args(),
                 "-o", str(executable),
             ], cwd=ROOT, text=True, capture_output=True, timeout=120)
             self.assertEqual(built.returncode, 0,

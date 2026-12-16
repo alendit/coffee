@@ -1,9 +1,9 @@
 int begin_pending_transaction(coffee_shot_store_t *store,
                               ShotAdmissionState *state) {
     if (state == nullptr) return SQLITE_MISUSE;
-    if (state->transaction_batch != 0) return SQLITE_OK;
+    if (coffee_db_event(store->session, COFFEE_DB_PENDING)) return SQLITE_OK;
     const int rc = exec_sql(store, "BEGIN", "begin TEMP shot readings");
-    if (rc == SQLITE_OK) state->transaction_batch = 1;
+    coffee_db_event(store->session, COFFEE_DB_BATCH, rc);
     return rc;
 }
 
@@ -148,12 +148,12 @@ int apply_thermal_event(coffee_shot_store_t *store,
     }
 
     int rc = SQLITE_OK;
-    sqlite3_stmt *owner = state->thermal_owner_check;
+    const Statement &owner = state->thermal_owner_check;
     rc = reset_cached_statement(store, owner,
                                     "reset thermal shot owner lookup");
     if (rc != SQLITE_OK) return rc;
     bind_text(owner, 1, event->start.id);
-    rc = sqlite3_step(owner);
+    rc = owner.step();
     bool durable = false;
     if (rc == SQLITE_ROW) {
         durable = true;

@@ -215,24 +215,24 @@ int prepare_staging_statements(coffee_shot_store_t *store,
 }
 
 int execute_cached_for_shot(coffee_shot_store_t *store,
-                            sqlite3_stmt *statement, const char *shot_id,
+                            const Statement &statement, const char *shot_id,
                             const char *operation) {
     int rc = reset_cached_statement(store, statement, operation);
     if (rc != SQLITE_OK) return rc;
     bind_text(statement, 1, shot_id);
-    rc = sqlite3_step(statement);
+    rc = statement.step();
     return finish_cached_statement(store, statement, rc, operation);
 }
 
 int execute_cached_for_shot_cadence(coffee_shot_store_t *store,
-                                    sqlite3_stmt *statement,
+                                    const Statement &statement,
                                     const char *shot_id, uint64_t cadence,
                                     const char *operation) {
     int rc = reset_cached_statement(store, statement, operation);
     if (rc != SQLITE_OK) return rc;
     bind_text(statement, 1, shot_id);
-    sqlite3_bind_int64(statement, 2, static_cast<sqlite3_int64>(cadence));
-    rc = sqlite3_step(statement);
+    statement.bind_int64(2, static_cast<sqlite3_int64>(cadence));
+    rc = statement.step();
     return finish_cached_statement(store, statement, rc, operation);
 }
 
@@ -240,21 +240,21 @@ int read_tail_cadence(coffee_shot_store_t *store, const char *shot_id,
                       uint64_t *cadence) {
     if (admission(store) == nullptr || cadence == nullptr)
         return SQLITE_MISUSE;
-    sqlite3_stmt *statement = admission(store)->tail_cadence;
+    const Statement &statement = admission(store)->tail_cadence;
     int rc = reset_cached_statement(store, statement,
                                     "reset scale tail cadence lookup");
     if (rc != SQLITE_OK) return rc;
     bind_text(statement, 1, shot_id);
-    rc = sqlite3_step(statement);
+    rc = statement.step();
     if (rc == SQLITE_ROW) {
-        *cadence = static_cast<uint64_t>(sqlite3_column_int64(statement, 0));
+        *cadence = static_cast<uint64_t>(statement.column_int64(0));
         rc = SQLITE_OK;
     } else if (rc == SQLITE_DONE) {
         *cadence = 0;
         rc = SQLITE_OK;
     }
-    const int reset_rc = sqlite3_reset(statement);
-    const int clear_rc = sqlite3_clear_bindings(statement);
+    const int reset_rc = statement.reset();
+    const int clear_rc = statement.clear_bindings();
     if (rc == SQLITE_OK && reset_rc != SQLITE_OK) rc = reset_rc;
     if (rc == SQLITE_OK && clear_rc != SQLITE_OK) rc = clear_rc;
     return rc == SQLITE_OK ? SQLITE_OK :

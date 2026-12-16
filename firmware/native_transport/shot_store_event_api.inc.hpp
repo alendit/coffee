@@ -11,7 +11,7 @@ static int run_admission(coffee_shot_store_t *store,
         coffee_admission_step(nullptr, nullptr, event, loss, &reply, &message);
         return reply.code;
     }
-    if (state->applying) return SQLITE_BUSY;
+    if (!coffee_db_event(store->session, COFFEE_DB_ADMIT)) return SQLITE_BUSY;
     AdmissionLease lease(store);
     // Longest turn: BEGIN, write, discard, remove orphans, DONE.
     for (unsigned step = 0; step < 5; ++step) {
@@ -22,7 +22,7 @@ static int run_admission(coffee_shot_store_t *store,
         case COFFEE_SQL_DONE:
             return reply.code;
         case COFFEE_SQL_ROLLBACK:
-            if (state->transaction_batch && db(store) != nullptr)
+            if (coffee_db_event(store->session, COFFEE_DB_PENDING))
                 (void)rollback_transaction(store, reply.code, "stage shot reading");
             // Fall through.
         case COFFEE_SQL_CLEAR:
@@ -135,7 +135,7 @@ extern "C" int coffee_shot_store_flow_debug_write(
 
     rc = begin_transaction(store);
     if (rc != SQLITE_OK) return rc;
-    sqlite3_stmt *statement = nullptr;
+    Statement statement;
     rc = prepare(store,
         "INSERT INTO main.shot_flow_debug_events(shot_id,event_sequence,"
         "event_at_us,kind,format_version,payload) VALUES(?,?,?,?,?,?)",
@@ -187,7 +187,7 @@ extern "C" int coffee_shot_store_flow_debug_write(
             COFFEE_PUMP_FLOW_DEBUG_ROW_END_SNAPSHOT,
             &finish, sizeof(finish));
     }
-    const int finalize_rc = sqlite3_finalize(statement);
+    const int finalize_rc = statement.finalize();
     if (rc == SQLITE_OK && finalize_rc != SQLITE_OK) rc = finalize_rc;
     if (rc != SQLITE_OK)
         return rollback_transaction(store, rc, "write flow debug batch");
@@ -201,12 +201,12 @@ extern "C" int coffee_shot_store_flow_debug_page(
         page == nullptr || validate_page(offset, limit,
             COFFEE_PUMP_FLOW_DEBUG_PAGE_MAX) != SQLITE_OK) return SQLITE_RANGE;
     memset(page, 0, sizeof(*page));
-    sqlite3_stmt *statement = nullptr;
+    Statement statement;
     int rc = prepare(store, "SELECT 1 FROM shots WHERE id=?",
                      &statement, "check flow debug owner");
     if (rc != SQLITE_OK) return rc;
     bind_text(statement, 1, id);
-    rc = sqlite3_step(statement);
+    rc = statement.step();
     if (rc == SQLITE_ROW) rc = SQLITE_OK;
     else if (rc == SQLITE_DONE) rc = SQLITE_NOTFOUND;
     rc = finish_statement(store, statement, rc, "check flow debug owner");
@@ -219,31 +219,31 @@ extern "C" int coffee_shot_store_flow_debug_page(
         &statement, "prepare shot flow debug page");
     if (rc != SQLITE_OK) return rc;
     bind_text(statement, 1, id);
-    sqlite3_bind_int(statement, 2, limit + 1);
-    sqlite3_bind_int64(statement, 3, offset);
-    while ((rc = sqlite3_step(statement)) == SQLITE_ROW) {
+    statement.bind_int(2, limit + 1);
+    statement.bind_int64(3, offset);
+    while ((rc = statement.step()) == SQLITE_ROW) {
         if (page->count == limit) {
             page->eof = 0U;
             break;
         }
         coffee_pump_flow_debug_page_record_t *record =
             &page->records[page->count];
-        const int payload_length = sqlite3_column_bytes(statement, 4);
-        const void *payload = sqlite3_column_blob(statement, 4);
+        const int payload_length = statement.column_bytes(4);
+        const void *payload = statement.column_blob(4);
         if (payload_length <= 0 || static_cast<unsigned>(payload_length) >
                 COFFEE_PUMP_FLOW_DEBUG_PAYLOAD_MAX || payload == nullptr ||
-            sqlite3_column_int(statement, 3) !=
+            statement.column_int(3) !=
                 COFFEE_PUMP_FLOW_DEBUG_FORMAT_VERSION) {
             rc = SQLITE_CORRUPT;
             break;
         }
         record->sequence = static_cast<uint64_t>(
-            sqlite3_column_int64(statement, 0));
+            statement.column_int64(0));
         record->at_us = static_cast<uint64_t>(
-            sqlite3_column_int64(statement, 1));
-        record->kind = static_cast<uint8_t>(sqlite3_column_int(statement, 2));
+            statement.column_int64(1));
+        record->kind = static_cast<uint8_t>(statement.column_int(2));
         record->format_version = static_cast<uint8_t>(
-            sqlite3_column_int(statement, 3));
+            statement.column_int(3));
         record->payload_length = static_cast<uint16_t>(payload_length);
         memcpy(record->payload, payload, static_cast<size_t>(payload_length));
         ++page->count;

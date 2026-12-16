@@ -595,7 +595,8 @@ static int test_native_owner_lifecycle_store() {
     CHECK(mkdtemp(directory) != nullptr);
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/coffee.sqlite3", directory);
-    coffee_shot_store_t store = {};
+    extern coffee_shot_store_t &test_database();
+    auto &store = test_database();
     CHECK(coffee_shot_store_open(&store, path) == SQLITE_OK);
     coffee_shot_record_t detail = {};
     coffee_shot_recipe_input_t recipe = {};
@@ -676,10 +677,10 @@ static int test_native_owner_lifecycle_store() {
     CHECK(coffee_shot_store_shot_detail(&store, "e2e-shot-1", &detail) ==
         SQLITE_NOTFOUND);
     int provisional_rows = -1, durable_rows = -1;
-    CHECK(thermal_row_count(static_cast<sqlite3 *>(store.connection),
+    CHECK(thermal_row_count(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         "e2e-shot-1", true, &provisional_rows) == SQLITE_OK &&
         provisional_rows == 30);
-    CHECK(thermal_row_count(static_cast<sqlite3 *>(store.connection),
+    CHECK(thermal_row_count(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         "e2e-shot-1", false, &durable_rows) == SQLITE_OK &&
         durable_rows == 0);
     coffee_shot_thermal_observation_t loading = {};
@@ -703,10 +704,10 @@ static int test_native_owner_lifecycle_store() {
         loading_sample.water_load_milli_g_s = 0;
         recorder.thermal_observation(loading);
         CHECK(drain(&bridge) == SQLITE_OK);
-        CHECK(thermal_row_count(static_cast<sqlite3 *>(store.connection),
+        CHECK(thermal_row_count(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
             "e2e-shot-1", true, &provisional_rows) == SQLITE_OK);
         CHECK(provisional_rows == 30 + static_cast<int>(index) + 1);
-        CHECK(thermal_row_count(static_cast<sqlite3 *>(store.connection),
+        CHECK(thermal_row_count(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
             "e2e-shot-1", false, &durable_rows) == SQLITE_OK &&
             durable_rows == 0);
         CHECK(coffee_shot_store_shot_detail(&store, "e2e-shot-1", &detail) ==
@@ -824,10 +825,10 @@ static int test_native_owner_lifecycle_store() {
     recovery.at_us = pump_start_us + 96000001ULL;
     recorder.thermal_observation(recovery);
     CHECK(drain(&bridge) == SQLITE_OK);
-    CHECK(thermal_row_count(static_cast<sqlite3 *>(store.connection),
+    CHECK(thermal_row_count(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         "e2e-shot-1", false, &durable_rows) == SQLITE_OK &&
         durable_rows == 60);
-    CHECK(thermal_row_count(static_cast<sqlite3 *>(store.connection),
+    CHECK(thermal_row_count(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         "e2e-shot-1", true, &provisional_rows) == SQLITE_OK &&
         provisional_rows == 0);
     coffee_shot_record_t after_recovery = {};
@@ -1071,20 +1072,20 @@ static int test_native_owner_lifecycle_store() {
         CHECK(drain(&bridge) == SQLITE_OK);
     }
     int cancelled_rows = -1;
-    CHECK(thermal_row_count(static_cast<sqlite3 *>(store.connection),
+    CHECK(thermal_row_count(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         "cancel-loading", true, &cancelled_rows) == SQLITE_OK &&
         cancelled_rows == 20);
-    CHECK(thermal_row_count(static_cast<sqlite3 *>(store.connection),
+    CHECK(thermal_row_count(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         "cancel-loading", false, &cancelled_rows) == SQLITE_OK &&
         cancelled_rows == 0);
     CHECK(coffee_shot_store_shot_detail(&store, "cancel-loading", &detail) ==
         SQLITE_NOTFOUND);
     recorder.native_cancel(cancelled_request_us + 23000000ULL);
     CHECK(drain(&bridge) == SQLITE_OK);
-    CHECK(thermal_row_count(static_cast<sqlite3 *>(store.connection),
+    CHECK(thermal_row_count(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         "cancel-loading", true, &cancelled_rows) == SQLITE_OK &&
         cancelled_rows == 0);
-    CHECK(thermal_row_count(static_cast<sqlite3 *>(store.connection),
+    CHECK(thermal_row_count(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         "cancel-loading", false, &cancelled_rows) == SQLITE_OK &&
         cancelled_rows == 0);
     CHECK(coffee_shot_store_shot_detail(&store, "cancel-loading", &detail) ==
@@ -1122,7 +1123,7 @@ static int test_native_owner_lifecycle_store() {
         if (strstr(text, "FROM shot_samples ")) ++counts[1];
         return 0;
     };
-    auto *connection = static_cast<sqlite3 *>(store.connection);
+    auto *connection = static_cast<sqlite3 *>(coffee_shot_store_test_db(&store));
     CHECK(sqlite3_trace_v2(connection, SQLITE_TRACE_STMT, trace, reads) == SQLITE_OK);
     CHECK(process_synthetic_close(&store, &known_fit_start, 25U, 90U,
         COFFEE_SHOT_THERMAL_CLOSE_RECOVERY_COMPLETE, &thermal_state) == 1);
@@ -1242,7 +1243,7 @@ static int test_native_owner_lifecycle_store() {
         thermal_state.heater_delay_ms == COFFEE_THERMAL_MODEL_SEED_DELAY_MS);
     coffee_shot_store_close(&store);
     CHECK(coffee_shot_store_open(&store, path) == SQLITE_OK);
-    CHECK(sqlite3_exec(static_cast<sqlite3 *>(store.connection),
+    CHECK(sqlite3_exec(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         "ALTER TABLE shots DROP COLUMN admission_monotonic_us;"
         "ALTER TABLE shots DROP COLUMN requested_monotonic_us;"
         "DROP INDEX shot_thermal_samples_by_time;"
@@ -1283,7 +1284,8 @@ static int test_stable_scale_policy_and_machine_end() {
     CHECK(mkdtemp(directory) != nullptr);
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/coffee.sqlite3", directory);
-    coffee_shot_store_t store = {};
+    extern coffee_shot_store_t &test_database();
+    auto &store = test_database();
     CHECK(coffee_shot_store_open(&store, path) == SQLITE_OK);
     coffee_shot_recipe_input_t recipe = {};
     snprintf(recipe.id, sizeof(recipe.id), "policy-recipe");
@@ -2081,7 +2083,8 @@ int main() {
     CHECK(mkdtemp(directory) != nullptr);
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/coffee.sqlite3", directory);
-    coffee_shot_store_t store = {};
+    extern coffee_shot_store_t &test_database();
+    auto &store = test_database();
     CHECK(coffee_shot_store_open(&store, path) == SQLITE_OK);
 
     coffee_shot_recipe_input_t input = {};

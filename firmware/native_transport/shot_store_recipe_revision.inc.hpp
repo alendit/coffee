@@ -1,7 +1,7 @@
 int read_recipe_by_revision(coffee_shot_store_t *store, const char *id,
                             uint32_t revision,
                             coffee_shot_recipe_t *result) {
-    sqlite3_stmt *statement = nullptr;
+    Statement statement;
     int rc = prepare(store,
         "SELECT " COFFEE_RECIPE_FIELDS " "
         "FROM recipes r JOIN recipe_revisions rr ON rr.recipe_id=r.id "
@@ -9,8 +9,8 @@ int read_recipe_by_revision(coffee_shot_store_t *store, const char *id,
         &statement, "read recipe revision");
     if (rc != SQLITE_OK) return rc;
     bind_text(statement, 1, id);
-    sqlite3_bind_int64(statement, 2, revision);
-    rc = sqlite3_step(statement);
+    statement.bind_int64(2, revision);
+    rc = statement.step();
     if (rc == SQLITE_ROW) {
         read_recipe(statement, 0, result);
         rc = SQLITE_OK;
@@ -22,16 +22,16 @@ int read_recipe_by_revision(coffee_shot_store_t *store, const char *id,
 
 int read_current_revision(coffee_shot_store_t *store, const char *id,
                           uint32_t *current, bool *archived) {
-    sqlite3_stmt *statement = nullptr;
+    Statement statement;
     int rc = prepare(store,
         "SELECT current_revision,archived FROM recipes WHERE id=?",
         &statement, "read recipe revision");
     if (rc != SQLITE_OK) return rc;
     bind_text(statement, 1, id);
-    rc = sqlite3_step(statement);
+    rc = statement.step();
     if (rc == SQLITE_ROW) {
-        *current = static_cast<uint32_t>(sqlite3_column_int64(statement, 0));
-        *archived = sqlite3_column_int(statement, 1) != 0;
+        *current = static_cast<uint32_t>(statement.column_int64(0));
+        *archived = statement.column_int(1) != 0;
         rc = SQLITE_OK;
     } else if (rc == SQLITE_DONE) {
         rc = SQLITE_NOTFOUND;
@@ -41,7 +41,7 @@ int read_current_revision(coffee_shot_store_t *store, const char *id,
 
 static int insert_profile_text(coffee_shot_store_t *store,
         const coffee_shot_recipe_input_t *input, uint32_t revision) {
-    sqlite3_stmt *statement = nullptr;
+    Statement statement;
     int rc = prepare(store, "INSERT INTO recipe_profile_text_chunks VALUES(?,?,?,?)",
                      &statement, "prepare recipe profile source");
     if (rc != SQLITE_OK) return rc;
@@ -52,12 +52,12 @@ static int insert_profile_text(coffee_shot_store_t *store,
         size_t bytes = profile.text_length - offset;
         if (bytes > COFFEE_RECIPE_PROFILE_TEXT_CHUNK) bytes = COFFEE_RECIPE_PROFILE_TEXT_CHUNK;
         bind_text(statement, 1, input->id);
-        sqlite3_bind_int64(statement, 2, revision);
-        sqlite3_bind_int(statement, 3, index++);
-        rc = sqlite3_bind_blob(statement, 4, profile.text + offset, bytes, SQLITE_STATIC);
+        statement.bind_int64(2, revision);
+        statement.bind_int(3, index++);
+        rc = statement.bind_blob(4, profile.text + offset, bytes, SQLITE_STATIC);
         if (rc == SQLITE_OK) {
-            rc = sqlite3_step(statement);
-            if (rc == SQLITE_DONE) rc = sqlite3_reset(statement);
+            rc = statement.step();
+            if (rc == SQLITE_DONE) rc = statement.reset();
         }
         offset += bytes;
     }
@@ -67,7 +67,7 @@ static int insert_profile_text(coffee_shot_store_t *store,
 int insert_revision(coffee_shot_store_t *store,
                     const coffee_shot_recipe_input_t *input,
                     uint32_t revision) {
-    sqlite3_stmt *statement = nullptr;
+    Statement statement;
     int rc = prepare(store,
         "INSERT INTO recipe_revisions(recipe_id,revision,name,coffee_kind,"
         "coffee_beans,coffee_weight_g,grind_number,grind_letter,target_time_s,"
@@ -80,14 +80,14 @@ int insert_revision(coffee_shot_store_t *store,
         &statement, "prepare recipe revision");
     if (rc != SQLITE_OK) return rc;
     bind_text(statement, 1, input->id);
-    sqlite3_bind_int64(statement, 2, revision);
+    statement.bind_int64(2, revision);
     bind_recipe_fields(statement, input, 3);
     const auto *profile = input->profile;
-    sqlite3_bind_int(statement, 18, profile == nullptr ? COFFEE_RECIPE_VICTORIA : profile->kind);
-    sqlite3_bind_int(statement, 19, profile == nullptr ? 0 : profile->program.stage_count);
+    statement.bind_int(18, profile == nullptr ? COFFEE_RECIPE_VICTORIA : profile->kind);
+    statement.bind_int(19, profile == nullptr ? 0 : profile->program.stage_count);
     if (profile != nullptr && profile->kind == COFFEE_RECIPE_STAGES)
-        rc = sqlite3_bind_blob(statement, 20, &profile->program, sizeof(profile->program), SQLITE_STATIC);
-    if (rc == SQLITE_OK) rc = sqlite3_step(statement);
+        rc = statement.bind_blob(20, &profile->program, sizeof(profile->program), SQLITE_STATIC);
+    if (rc == SQLITE_OK) rc = statement.step();
     if (rc == SQLITE_DONE) rc = SQLITE_OK;
     rc = finish_statement(store, statement, rc, "insert recipe revision");
     if (rc == SQLITE_OK && profile != nullptr) rc = insert_profile_text(store, input, revision);

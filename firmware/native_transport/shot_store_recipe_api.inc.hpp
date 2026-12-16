@@ -9,13 +9,13 @@ extern "C" int coffee_shot_store_recipe_create(
     store->error[0] = '\0';
     int rc = begin_transaction(store);
     if (rc != SQLITE_OK) return rc;
-    sqlite3_stmt *statement = nullptr;
+    Statement statement;
     rc = prepare(store,
         "INSERT INTO recipes(id,current_revision,archived,is_unspecified)"
         " VALUES(?,1,0,0)", &statement, "prepare recipe creation");
     if (rc != SQLITE_OK) return rollback_transaction(store, rc, "create recipe");
     bind_text(statement, 1, input->id);
-    rc = sqlite3_step(statement);
+    rc = statement.step();
     if (rc == SQLITE_DONE) rc = SQLITE_OK;
     rc = finish_statement(store, statement, rc, "create recipe");
     if (rc != SQLITE_OK) return rollback_transaction(store, rc, "create recipe");
@@ -52,15 +52,15 @@ extern "C" int coffee_shot_store_recipe_revise(
     const uint32_t next = current + 1;
     rc = insert_revision(store, input, next);
     if (rc != SQLITE_OK) return rollback_transaction(store, rc, "revise recipe");
-    sqlite3_stmt *statement = nullptr;
+    Statement statement;
     rc = prepare(store,
         "UPDATE recipes SET current_revision=? WHERE id=? AND current_revision=? AND archived=0",
         &statement, "prepare recipe revision update");
     if (rc != SQLITE_OK) return rollback_transaction(store, rc, "revise recipe");
-    sqlite3_bind_int64(statement, 1, next);
+    statement.bind_int64(1, next);
     bind_text(statement, 2, input->id);
-    sqlite3_bind_int64(statement, 3, current);
-    rc = sqlite3_step(statement);
+    statement.bind_int64(3, current);
+    rc = statement.step();
     if (rc == SQLITE_DONE) {
         rc = sqlite3_changes(db(store)) == 1 ? SQLITE_OK : SQLITE_CONSTRAINT;
     }
@@ -91,14 +91,14 @@ extern "C" int coffee_shot_store_recipe_archive(
         return rollback_transaction(store, SQLITE_CONSTRAINT, "archive recipe");
     }
     if (archived) return commit_transaction(store);
-    sqlite3_stmt *statement = nullptr;
+    Statement statement;
     rc = prepare(store,
         "UPDATE recipes SET archived=1 WHERE id=? AND current_revision=?",
         &statement, "prepare recipe archive");
     if (rc != SQLITE_OK) return rollback_transaction(store, rc, "archive recipe");
     bind_text(statement, 1, id);
-    sqlite3_bind_int64(statement, 2, current);
-    rc = sqlite3_step(statement);
+    statement.bind_int64(2, current);
+    rc = statement.step();
     if (rc == SQLITE_DONE) rc = SQLITE_OK;
     rc = finish_statement(store, statement, rc, "archive recipe");
     if (rc != SQLITE_OK) return rollback_transaction(store, rc, "archive recipe");
@@ -108,7 +108,7 @@ extern "C" int coffee_shot_store_recipe_archive(
         &statement, "prepare archived recipe selection reset");
     if (rc != SQLITE_OK) return rollback_transaction(store, rc, "archive recipe");
     bind_text(statement, 1, id);
-    rc = sqlite3_step(statement);
+    rc = statement.step();
     if (rc == SQLITE_DONE) rc = SQLITE_OK;
     rc = finish_statement(store, statement, rc, "reset archived selection");
     if (rc != SQLITE_OK) return rollback_transaction(store, rc, "archive recipe");
@@ -144,14 +144,14 @@ extern "C" int coffee_shot_store_recipe_select_program(
     }
     rc = begin_transaction(store);
     if (rc != SQLITE_OK) return rc;
-    sqlite3_stmt *statement = nullptr;
+    Statement statement;
     rc = prepare(store,
         "UPDATE selected_recipe SET recipe_id=?,revision=? WHERE singleton=1",
         &statement, "prepare recipe selection");
     if (rc != SQLITE_OK) return rollback_transaction(store, rc, "select recipe");
     bind_text(statement, 1, id);
-    sqlite3_bind_int64(statement, 2, revision);
-    rc = sqlite3_step(statement);
+    statement.bind_int64(2, revision);
+    rc = statement.step();
     if (rc == SQLITE_DONE && sqlite3_changes(db(store)) != 1) rc = SQLITE_NOTFOUND;
     else if (rc == SQLITE_DONE) rc = SQLITE_OK;
     rc = finish_statement(store, statement, rc, "select recipe");
@@ -164,7 +164,7 @@ extern "C" int coffee_shot_store_recipe_select_program(
 extern "C" int coffee_shot_store_selected_recipe(
     coffee_shot_store_t *store, coffee_shot_recipe_t *result) {
     if (store == nullptr || !store->ready || result == nullptr) return SQLITE_MISUSE;
-    sqlite3_stmt *statement = nullptr;
+    Statement statement;
     int rc = prepare(store,
         "SELECT " COFFEE_RECIPE_FIELDS " "
         "FROM selected_recipe s JOIN recipes r ON r.id=s.recipe_id "
@@ -172,7 +172,7 @@ extern "C" int coffee_shot_store_selected_recipe(
         "WHERE s.singleton=1",
         &statement, "read selected recipe");
     if (rc != SQLITE_OK) return rc;
-    rc = sqlite3_step(statement);
+    rc = statement.step();
     if (rc == SQLITE_ROW) {
         read_recipe(statement, 0, result);
         rc = SQLITE_OK;
@@ -214,7 +214,7 @@ extern "C" int coffee_shot_store_recipe_library(
         validate_page(offset, limit, COFFEE_RECIPE_PAGE_MAX) != SQLITE_OK)
         return SQLITE_RANGE;
     memset(page, 0, sizeof(*page));
-    sqlite3_stmt *statement = nullptr;
+    Statement statement;
     int rc = prepare(store,
         "SELECT " COFFEE_RECIPE_FIELDS " "
         "FROM recipes r JOIN recipe_revisions rr ON rr.recipe_id=r.id "
@@ -222,11 +222,11 @@ extern "C" int coffee_shot_store_recipe_library(
         "ORDER BY r.id LIMIT ? OFFSET ?",
         &statement, "prepare recipe page");
     if (rc != SQLITE_OK) return rc;
-    sqlite3_bind_int(statement, 1, include_archived ? 1 : 0);
-    sqlite3_bind_int(statement, 2, include_drafts ? 1 : 0);
-    sqlite3_bind_int(statement, 3, limit + 1);
-    sqlite3_bind_int64(statement, 4, offset);
-    while ((rc = sqlite3_step(statement)) == SQLITE_ROW) {
+    statement.bind_int(1, include_archived ? 1 : 0);
+    statement.bind_int(2, include_drafts ? 1 : 0);
+    statement.bind_int(3, limit + 1);
+    statement.bind_int64(4, offset);
+    while ((rc = statement.step()) == SQLITE_ROW) {
         if (page->count == limit) {
             page->eof = 0;
             break;
@@ -246,15 +246,15 @@ extern "C" int coffee_shot_store_recipe_library(
 
 static int read_profile_column(coffee_shot_store_t *store, const coffee_shot_recipe_t *recipe,
         const char *sql, void *output, size_t capacity, size_t *length) {
-    sqlite3_stmt *statement = nullptr;
+    Statement statement;
     int rc = prepare(store, sql, &statement, "read recipe profile");
     if (rc != SQLITE_OK) return rc;
     bind_text(statement, 1, recipe->id);
-    sqlite3_bind_int64(statement, 2, recipe->revision);
-    rc = sqlite3_step(statement);
+    statement.bind_int64(2, recipe->revision);
+    rc = statement.step();
     if (rc == SQLITE_ROW) {
-        const void *bytes = sqlite3_column_blob(statement, 0);
-        *length = sqlite3_column_bytes(statement, 0);
+        const void *bytes = statement.column_blob(0);
+        *length = statement.column_bytes(0);
         if (*length > capacity) rc = SQLITE_TOOBIG;
         else if (*length == 0 || bytes == nullptr) rc = SQLITE_CORRUPT;
         else {
@@ -294,21 +294,21 @@ extern "C" int coffee_shot_store_recipe_program(coffee_shot_store_t *store,
 
 extern "C" int coffee_shot_store_recipe_profile_text(coffee_shot_store_t *store,
     const coffee_shot_recipe_t *recipe, char *output, size_t capacity, size_t *length) {
-    sqlite3_stmt *statement = nullptr;
+    Statement statement;
     int rc = prepare(store,
         "SELECT chunk_index,content FROM recipe_profile_text_chunks "
         "WHERE recipe_id=? AND revision=? ORDER BY chunk_index",
         &statement, "read recipe profile text");
     if (rc != SQLITE_OK) return rc;
     bind_text(statement, 1, recipe->id);
-    sqlite3_bind_int64(statement, 2, recipe->revision);
+    statement.bind_int64(2, recipe->revision);
     *length = 0;
     unsigned index = 0;
-    while ((rc = sqlite3_step(statement)) == SQLITE_ROW) {
-        const size_t bytes = sqlite3_column_bytes(statement, 1);
-        const void *chunk = sqlite3_column_blob(statement, 1);
+    while ((rc = statement.step()) == SQLITE_ROW) {
+        const size_t bytes = statement.column_bytes(1);
+        const void *chunk = statement.column_blob(1);
         if (bytes == 0 || bytes > COFFEE_RECIPE_PROFILE_TEXT_CHUNK || chunk == nullptr ||
-            sqlite3_column_int(statement, 0) != (int)index++) {
+            statement.column_int(0) != (int)index++) {
             rc = SQLITE_CORRUPT;
             break;
         }
