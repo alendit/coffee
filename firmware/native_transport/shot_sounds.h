@@ -10,8 +10,8 @@ enum class Cue { None, Start, PreinfusionEnd, End, Wake, Standby,
 
 constexpr uint8_t kVolume = COFFEE_SOUND_DEFAULT_VOLUME;
 // Keep the 12 kHz source PCM in flash and render it at 24 kHz. Two DMA
-// descriptors are the driver's supported minimum; 256-frame buffers preserve
-// the existing mixer task stack size.
+// descriptors are the driver's supported minimum; the CoreS3 mixer accepts
+// one fixed block of 256 frames.
 constexpr uint32_t kOutputSampleRate = 24000;
 constexpr size_t kDmaBufferCount = 2;
 constexpr size_t kDmaBufferLength = 256;
