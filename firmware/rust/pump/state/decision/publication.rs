@@ -260,7 +260,6 @@ impl Workspace {
         Calculated(old)
     }
 
-    // Do not retain the transient calculation frame across queue publication.
     #[inline(never)]
     fn finish(&mut self, now: u64, mut receipt: Commit) {
         let t = &mut self.runtime;
@@ -305,11 +304,17 @@ impl Workspace {
         );
     }
 
+    // Drop both the prepared fence and the calculation frame before
+    // entering the event queue, including its deepest error path.
     #[inline(never)]
-    pub(crate) fn step(&mut self, input: &Snapshot) -> Option<&PumpDecision> {
+    fn transact(&mut self, input: &Snapshot) -> Option<Commit> {
         let prepared = self.lock().prepare(input);
         let calculated = self.execute(input, prepared);
-        let receipt = self.lock().commit(input, calculated)?;
+        self.lock().commit(input, calculated)
+    }
+
+    pub(crate) fn step(&mut self, input: &Snapshot) -> Option<&PumpDecision> {
+        let receipt = self.transact(input)?;
         self.finish(input.input.now_us, receipt);
         Some(&self.result.status)
     }
