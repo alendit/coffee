@@ -1,8 +1,10 @@
 //! The detached layout has one interpreter for both hashing and painting.
-//! A command can request a formatted string and then a drawing primitive.
+//! Resolve each bound value in the detached cursor before either operation.
 //! No platform callback or borrowed strings survive an interpreter step.
 use super::{admit::op::*, field as f, signature::Signature};
-use crate::snapshots::{Cursor, Frame, Goal, Graph, Model, PlanPage, Statistics, UiCommand};
+use crate::snapshots::{
+    Cursor, Frame, Goal, Graph, Model, PlanPage, Statistics, UiCommand, UiPayload,
+};
 
 #[repr(C)]
 pub struct Pass<'a> {
@@ -17,13 +19,12 @@ pub struct Pass<'a> {
     commands: *const UiCommand,
     count: usize,
     paint: bool,
-    thermal_warning: bool,
+    firmware: UiPayload,
 }
 
 #[repr(u8)]
 pub enum Action {
     Done,
-    Format,
     Primitive,
     PanelText,
     Plan,
@@ -37,7 +38,7 @@ pub enum Action {
 impl Pass<'_> {
     fn enabled(&self, field: usize) -> bool {
         if field == f::THERMAL_WARNING {
-            return self.thermal_warning;
+            return !self.frame.thermal_warning().is_empty();
         }
         field != 0
             && self
@@ -78,41 +79,42 @@ impl Pass<'_> {
 
     fn step(&self, commands: &[UiCommand], cursor: &mut Cursor) -> Action {
         loop {
-            if cursor.format_pending != 0 {
-                cursor.format_pending = 0;
-            } else {
-                let Some(c) = commands.get(cursor.next as usize) else {
+            let Some(c) = commands.get(cursor.next as usize) else {
+                return Action::Done;
+            };
+            cursor.next += 1;
+            let field = usize::from(c.binding);
+            match c.opcode {
+                WHEN => {
+                    if self.enabled(field) != (c.args[1] != 0) {
+                        // Even a malformed mailbox must never rewind.
+                        let next = i32::from(c.args[0]) + 1;
+                        if next <= cursor.next as i32 {
+                            return Action::Done;
+                        }
+                        cursor.next = next as u32;
+                    }
+                    continue;
+                }
+                END_WHEN => continue,
+                PLAN if self.plan.is_none() => continue,
+                STATISTICS if self.statistics.is_none() => continue,
+                _ => (),
+            }
+            cursor.command = *c;
+            cursor.field = c.binding;
+            if c.binding != 0 && !matches!(c.opcode, PLAN | STATISTICS) {
+                let Some(&v) = self.frame.value.get(field) else {
                     return Action::Done;
                 };
-                cursor.next += 1;
-                let field = usize::from(c.binding);
-                match c.opcode {
-                    WHEN => {
-                        if self.enabled(field) != (c.args[1] != 0) {
-                            // Even a malformed mailbox must never rewind.
-                            let next = i32::from(c.args[0]) + 1;
-                            if next <= cursor.next as i32 {
-                                return Action::Done;
-                            }
-                            cursor.next = next as u32;
-                        }
-                        continue;
-                    }
-                    END_WHEN => continue,
-                    PLAN if self.plan.is_none() => continue,
-                    STATISTICS if self.statistics.is_none() => continue,
-                    _ => (),
-                }
-                cursor.command = *c;
-                cursor.field = c.binding;
-                if c.binding != 0 && !matches!(c.opcode, PLAN | STATISTICS) {
-                    let Some(&v) = self.frame.value.get(field) else {
+                if matches!(c.opcode, TEXT | TEXT_RIGHT) {
+                    if !self
+                        .frame
+                        .resolve(&mut cursor.command, v, self.goal, &self.firmware)
+                    {
                         return Action::Done;
-                    };
-                    if matches!(c.opcode, TEXT | TEXT_RIGHT) {
-                        cursor.format_pending = 1;
-                        return Action::Format;
                     }
+                } else {
                     cursor.command.color = if c.reserved == 1 {
                         v as u16
                     } else if self.enabled(field) {
@@ -120,14 +122,18 @@ impl Pass<'_> {
                     } else {
                         c.alternate_color
                     };
-                    cursor.command.binding = 0;
                 }
+                cursor.command.binding = 0;
+            }
+            if c.opcode == PLAN {
+                self.frame
+                    .plan_labels(&mut cursor.command.payload, &mut cursor.footer);
             }
             if self.paint {
                 return self.draw(&cursor.command, usize::from(cursor.field));
             }
             let mut signature = Signature(cursor.signature);
-            signature.include(self, &cursor.command);
+            signature.include(self, cursor);
             cursor.signature = signature.0;
         }
     }

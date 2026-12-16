@@ -55,24 +55,6 @@ static inline unsigned coffee_display_field(const char *name) {
     return 0;
 }
 
-static inline bool coffee_display_value_format(const char *format, bool text) {
-    unsigned conversions = 0;
-    for (const char *p = format; *p; ++p) {
-        if (*p != '%') continue;
-        ++p;
-        if (*p == '%') continue;
-        if (++conversions > 1) return false;
-        while (*p == '-' || *p == '+' || *p == ' ' || *p == '0') ++p;
-        while (*p >= '0' && *p <= '9') ++p;
-        if (*p == '.') {
-            ++p;
-            while (*p >= '0' && *p <= '9') ++p;
-        }
-        if (*p != (text ? 's' : 'f')) return false;
-    }
-    return conversions == 1;
-}
-
 enum { COFFEE_DISPLAY_STANDBY, COFFEE_DISPLAY_READY, COFFEE_DISPLAY_BREW,
        COFFEE_DISPLAY_RESULT, COFFEE_DISPLAY_RECIPES, COFFEE_DISPLAY_HISTORY,
        COFFEE_DISPLAY_PLAN, COFFEE_DISPLAY_STATISTICS };
@@ -173,7 +155,8 @@ typedef struct {
     uint64_t signature;
     uint32_t next;
     coffee_display_ui_command_t command;
-    uint8_t field, format_pending;
+    uint8_t field;
+    char footer[COFFEE_DISPLAY_UI_TEXT_BYTES];
 } coffee_display_cursor_t;
 
 typedef struct {

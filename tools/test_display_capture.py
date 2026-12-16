@@ -119,7 +119,8 @@ int main() {
             binary = Path(directory) / "display_admission"
             path.write_text(witness, encoding="utf-8")
             built = subprocess.run([compiler, "-std=c++11", "-Wall", "-Wextra",
-                "-Werror", "-I", str(CORE), str(path), *rust_link_args(), "-o", str(binary)],
+                "-Werror", "-I", str(CORE), "-I", str(ROOT / "tools/native_transport"),
+                 str(path), *rust_link_args(), "-o", str(binary)],
                 cwd=ROOT, text=True, capture_output=True, timeout=30)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             completed = subprocess.run([str(binary)], cwd=ROOT,
@@ -314,7 +315,7 @@ int main() {
 #include "brew_observations.hpp"
 #include "display_capture.h"
 #include "display_layout.hpp"
-#include "display_bindings.hpp"
+#include "display_test_bindings.hpp"
 #include "display_model.h"
 #include "display_rotation_state.hpp"
 #include "display_timing.h"
@@ -1736,7 +1737,8 @@ int main() {
             path.write_text(witness, encoding="utf-8")
             built = subprocess.run(
                 [compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
-                 "-I", str(CORE), str(path), *rust_link_args(), "-o", str(binary)],
+                 "-I", str(CORE), "-I", str(ROOT / "tools/native_transport"),
+                 str(path), *rust_link_args(), "-o", str(binary)],
                 text=True, capture_output=True)
             self.assertEqual(built.returncode, 0, built.stderr)
             completed = subprocess.run([str(binary)], capture_output=True)

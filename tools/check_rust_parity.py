@@ -58,6 +58,11 @@ def compare_display(work, flags, archive):
                     ROOT / "tools/native_transport/compare_display.c",
                     archive, "-lm", "-o", binary], check=True)
     subprocess.run([binary], check=True)
+    (work / "original_bindings.hpp").write_text(upstream("display_bindings.hpp"))
+    subprocess.run(["c++", "-std=c++11", "-I", work, *flags,
+                    ROOT / "tools/native_transport/compare_labels.cpp",
+                    archive, "-lm", "-o", binary], check=True)
+    subprocess.run([binary], check=True)
 
 
 def compare_calendar(work, flags, archive):

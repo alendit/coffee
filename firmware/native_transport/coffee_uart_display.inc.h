@@ -282,10 +282,6 @@ static bool coffee_display_ui_parse_command(mp_obj_t object,
             !coffee_display_ui_text(items[2], command->payload.text,
                                     sizeof(command->payload.text)) ||
             !coffee_display_ui_text(items[3], (char *)&args[2], 8)) return false;
-        /* A bound value accepts one numeric conversion or one string
-         * conversion. Validate this once, before native snprintf consumes it. */
-        if (!coffee_display_value_format(command->payload.text,
-                command->binding >= COFFEE_DISPLAY_FIELD_recipe_name)) return false;
         if (items[6] == mp_const_true) command->opcode = COFFEE_DISPLAY_UI_TEXT_RIGHT;
         else if (items[6] != mp_const_false) return false;
         return coffee_display_ui_integer(items[4], 0, COFFEE_DISPLAY_MAX_WIDTH - 1, &args[0]) &&

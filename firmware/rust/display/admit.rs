@@ -1,5 +1,6 @@
 //! Layout admission is independent of panel drawing. The parser owns the
 //! scratch commands exclusively until the entire layout has been admitted.
+use super::{field, text::Template};
 use crate::snapshots::{Frame, UiCommand};
 pub(super) mod op {
     include!(concat!(env!("OUT_DIR"), "/display_ops.rs"));
@@ -20,6 +21,15 @@ impl UiCommand {
             && (self.args[1] == i16::MIN || (0..=1500).contains(&self.args[1]))
             && (bloom == 0 || (bloom == 1 && end > start))
             && target >= 100
+    }
+
+    fn template_valid(&self) -> bool {
+        self.binding == 0
+            || Template::read(
+                &self.payload,
+                usize::from(self.binding) >= field::RECIPE_NAME,
+            )
+            .is_some()
     }
 
     fn text_valid(&self) -> bool {
@@ -45,7 +55,7 @@ impl UiCommand {
             TEXT_WRAP => matches!(a, 0 | 1),
             FONT => self.font < FONT_COUNT,
             TEXT_SIZE => (250..=4000).contains(&a),
-            TEXT | TEXT_RIGHT => self.text_valid() && point(a, b),
+            TEXT | TEXT_RIGHT => self.text_valid() && self.template_valid() && point(a, b),
             LINE => point(a, b) && point(c, d),
             CIRCLE | FILL_CIRCLE => point(a, b) && radius(c),
             ARC => {
@@ -85,6 +95,7 @@ pub unsafe extern "C" fn coffee_display_link(buffer: *mut UiCommand, count: usiz
                 parent = core::mem::replace(&mut start.args[0], i as i16);
             }
             TASK_GRAPH => graph = true,
+            TEXT | TEXT_RIGHT if !commands[i].template_valid() => return -1,
             _ => (),
         }
     }

@@ -376,7 +376,8 @@ static void fit_plan_text(M5Canvas &canvas, const char *source,
     }
 }
 
-void display_plan(M5Canvas &canvas, const coffee_display_frame_t &frame) {
+void display_plan(M5Canvas &canvas, const coffee_display_frame_t &frame,
+                  const coffee_display_cursor_t &cursor) {
     const auto &plan = frame.plan;
     const int right = canvas.width() - 8;
     const bool landscape = canvas.width() > canvas.height();
@@ -384,16 +385,14 @@ void display_plan(M5Canvas &canvas, const coffee_display_frame_t &frame) {
     char buffer[COFFEE_DISPLAY_UI_TEXT_BYTES];
     canvas.setFont(&fonts::DejaVu12);
     canvas.setTextColor(kDisplayAccent, kDisplayBackground);
-    canvas.drawString(display_bound_text(frame, COFFEE_DISPLAY_FIELD_mode_label,
-                                        buffer, sizeof(buffer)), 8, 39);
+    canvas.drawString(cursor.command.payload.text, 8, 39);
     canvas.setFont(landscape ? &fonts::DejaVu12 : &fonts::DejaVu9);
     canvas.setTextColor(kDisplayText, kDisplayBackground);
     fit_plan_text(canvas, frame.recipe_name, buffer, right - 108);
     canvas.drawRightString(buffer, right, 39);
     canvas.setFont(&fonts::DejaVu9);
     canvas.setTextColor(kDisplayMuted, kDisplayBackground);
-    canvas.drawString(display_bound_text(frame, COFFEE_DISPLAY_FIELD_recipe_footer,
-                                        buffer, sizeof(buffer)), 8, 60);
+    canvas.drawString(cursor.footer, 8, 60);
     canvas.drawLine(8, 77, right, 77, kDisplayLine);
 
     if (overview) {
@@ -618,7 +617,8 @@ static void display_panel_text(M5Canvas &canvas, unsigned field, coffee_display_
     }
     const bool thermal = field == COFFEE_DISPLAY_FIELD_thermal_reading;
     if (thermal || field == COFFEE_DISPLAY_FIELD_objective_reading || field == COFFEE_DISPLAY_FIELD_yield_g) {
-        const bool large = thermal && !display_binding_true(frame, COFFEE_DISPLAY_FIELD_navigation);
+        const auto navigation = frame.value[COFFEE_DISPLAY_FIELD_navigation];
+        const bool large = thermal && (!isfinite(navigation) || navigation == 0);
         const int room = field == COFFEE_DISPLAY_FIELD_yield_g ? width - 104 :
             landscape ? width - (large ? 116 : 138) : width - 16;
         char *unit = strchr(text, ' ');
@@ -675,25 +675,6 @@ static void display_panel_text(M5Canvas &canvas, unsigned field, coffee_display_
     else canvas.drawString(fitted, command.args[0], command.args[1]);
 }
 
-enum class DisplayAction : uint8_t {
-    Done, Format, Primitive, PanelText, Plan, Statistics, Summary, LiveGraph,
-    Chart, ChartWithWindows,
-};
-
-struct DisplayPass {
-    uint64_t head_us;
-    const coffee_display_frame_t *frame;
-    const coffee_display_model_t *model;
-    const coffee_display_ui_graph_t *graph;
-    const coffee_display_plan_t *plan;
-    const coffee_display_statistics_t *statistics;
-    const coffee_display_goal_t *goal;
-    const coffee_display_ui_command_t *commands;
-    size_t count;
-    bool paint, thermal_warning;
-};
-extern "C" DisplayAction coffee_display_next(const DisplayPass *, coffee_display_cursor_t *);
-
 static void display_chart(M5Canvas &canvas, DisplayRenderState &state, bool windows) {
     const auto &machine = state.machine;
     const auto &frame = state.frame;
@@ -719,26 +700,23 @@ static __attribute__((noinline)) uint64_t display_render_pass(M5Canvas *canvas,
     const coffee_display_ui_command_t *commands, size_t count,
     const coffee_display_ui_graph_t *graph, DisplayRenderState &state) {
     const auto &frame = state.frame;
-    const DisplayPass pass = {
+    DisplayPass pass = {
         state.machine.graph_head_us, &frame, &state.model, graph,
         frame.view == COFFEE_DISPLAY_PLAN ? &frame.plan : nullptr,
         frame.view == COFFEE_DISPLAY_STATISTICS ||
             (frame.view == COFFEE_DISPLAY_STANDBY && frame.statistics.loaded) ?
                 &frame.statistics : nullptr,
         frame.view == COFFEE_DISPLAY_BREW ? &frame.goal : nullptr,
-        commands, count, canvas != nullptr, display_thermal_warning(frame)[0] != 0,
+        commands, count, canvas != nullptr, {},
     };
+    coffee_text_copy(pass.firmware, sizeof(pass.firmware), coffee_firmware_version);
     coffee_display_cursor_t cursor = {};
     for (;;) {
         const auto action = coffee_display_next(&pass, &cursor);
         if (action == DisplayAction::Done) return cursor.signature;
-        if (action == DisplayAction::Format) {
-            display_resolve_command(cursor.command, frame);
-            continue;
-        }
         if (!canvas) return 0;
         switch (action) {
-            case DisplayAction::Plan: display_plan(*canvas, frame); break;
+            case DisplayAction::Plan: display_plan(*canvas, frame, cursor); break;
             case DisplayAction::Statistics: display_statistics(*canvas, frame); break;
             case DisplayAction::Summary: display_statistics_summary(*canvas, frame); break;
             case DisplayAction::LiveGraph: display_live_graph(*canvas, frame); break;

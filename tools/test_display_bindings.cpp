@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "display_bindings.hpp"
+#include "native_transport/display_test_bindings.hpp"
 
 extern "C" const char coffee_firmware_version[] = "test-version";
 
@@ -25,6 +25,27 @@ int main(void) {
     coffee_display_model_t model;
     coffee_display_model_init(&model);
     coffee_display_frame_t frame = model.frame;
+
+    {
+        coffee_display_ui_command_t commands[2] = {};
+        commands[0].opcode = COFFEE_DISPLAY_UI_FILL_SCREEN;
+        auto &bound = commands[1];
+        const char *invalid[] = {"%s", "%n", "%*f", "%f%f", "%%", "trailing %", "%.1f%"};
+        for (auto format : invalid) {
+            bound = text_binding(COFFEE_DISPLAY_FIELD_temperature, format, "--");
+            assert(coffee_display_link(commands, 2) < 0);
+            assert(!coffee_display_validate(commands, 2, 320, 240, false));
+        }
+        frame.value[COFFEE_DISPLAY_FIELD_temperature] = 1.25;
+        bound = text_binding(COFFEE_DISPLAY_FIELD_temperature, "%02147483647.1f", "--");
+        assert(coffee_display_link(commands, 2) == 0);
+        assert(coffee_display_validate(commands, 2, 320, 240, false));
+        display_resolve_command(bound, frame);
+        assert(!strcmp(bound.payload.text, "00000000000000000000000"));
+        bound = text_binding(COFFEE_DISPLAY_FIELD_temperature, "%% %.2147483647f", "--");
+        display_resolve_command(bound, frame);
+        assert(!strcmp(bound.payload.text, "% 1.2500000000000000000"));
+    }
 
     {
         auto idle = frame;

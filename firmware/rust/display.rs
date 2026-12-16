@@ -1,10 +1,13 @@
 //! Frame admission, sleep schedules and presentation receipts.
 mod admit;
+mod bindings;
 mod calendar;
 mod graph;
 mod model;
+mod number;
 mod render;
 mod signature;
+mod text;
 mod touch;
 mod worker;
 #[allow(dead_code)]

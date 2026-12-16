@@ -1,7 +1,7 @@
 //! Only data which contributes to a rendered command can invalidate the panel.
 //! Hash fields explicitly. ABI padding is not part of a layout or a sample.
 use super::{admit::op::*, field as f, render::Pass};
-use crate::snapshots::{Graph, PlanPage, Statistics, UiCommand};
+use crate::snapshots::{Cursor, Graph, PlanPage, Statistics, UiCommand};
 
 pub(super) struct Signature(pub(super) u64);
 
@@ -82,7 +82,8 @@ impl Signature {
         ]);
     }
 
-    pub(super) fn include(&mut self, view: &Pass<'_>, command: &UiCommand) {
+    pub(super) fn include(&mut self, view: &Pass<'_>, cursor: &Cursor) {
+        let command = &cursor.command;
         self.command(command);
         let frame = view.frame;
         let v = &frame.value;
@@ -91,7 +92,7 @@ impl Signature {
                 if let Some(page) = view.plan {
                     self.plan(page);
                     self.bytes(&frame.recipe_name);
-                    self.values(&v[f::DOSE..=f::RECIPE_TEMPERATURE]);
+                    self.bytes(&cursor.footer);
                 }
             }
             STATISTICS => {
