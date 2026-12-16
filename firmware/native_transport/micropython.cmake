@@ -453,17 +453,22 @@ set(COFFEE_HS_SRC host/nimble/nimble/nimble/host/src)
 coffee_driver_logging(bt ${COFFEE_HS_SRC}/ble_att_clt.c 0)
 coffee_driver_logging(bt ${COFFEE_HS_SRC}/ble_uuid.c 0)
 coffee_driver_logging(bt ${COFFEE_HS_SRC}/ble_l2cap.c 0)
-foreach(unit ble_hs_hci ble_hs_hci_cmd ble_hs_id ble_hs_pvcy ble_gatts)
+foreach(unit ble_hs_hci ble_hs_hci_cmd ble_hs_id ble_hs_pvcy ble_gatts
+        ble_sm ble_hs_stop ble_hs_conn ble_l2cap_sig ble_hs)
     coffee_driver_logging(bt ${COFFEE_HS_SRC}/${unit}.c 0)
 endforeach()
 coffee_driver_logging(bt host/nimble/nimble/porting/nimble/src/os_mbuf.c 0)
+coffee_driver_logging(bt host/nimble/nimble/porting/nimble/src/nimble_port.c 0)
+coffee_driver_logging(bt controller/esp32c3/bt.c 0)
 coffee_driver_logging(bt host/nimble/nimble/porting/npl/freertos/src/npl_os_freertos.c 1)
 if(COFFEE_BLE_ATT_RX_DIAG)
     set(COFFEE_GAP_UNIT "${COFFEE_NIMBLE_GAP_PATCH_SOURCE}")
     set(COFFEE_GATTC_UNIT "${COFFEE_NIMBLE_GATTC_PATCH_SOURCE}")
+    set(COFFEE_ATT_SERVER_UNIT "${COFFEE_NIMBLE_ATT_SERVER_PATCH_SOURCE}")
 else()
     set(COFFEE_GAP_UNIT "${COFFEE_BT_COMPONENT_DIR}/${COFFEE_HS_SRC}/ble_gap.c")
     set(COFFEE_GATTC_UNIT "${COFFEE_BT_COMPONENT_DIR}/${COFFEE_HS_SRC}/ble_gattc.c")
+    set(COFFEE_ATT_SERVER_UNIT "${COFFEE_BT_COMPONENT_DIR}/${COFFEE_HS_SRC}/ble_att_svr.c")
 endif()
 file(READ "${COFFEE_GATTC_UNIT}" coffee_gattc)
 string(REGEX MATCHALL "ble_uuid_to_str" coffee_uuid_calls "${coffee_gattc}")
@@ -471,10 +476,45 @@ if(NOT coffee_uuid_calls STREQUAL "ble_uuid_to_str" OR
    NOT coffee_gattc MATCHES "ble_uuid_to_str[(]uuid, buf[)]")
     message(FATAL_ERROR "Unexpected NimBLE UUID formatting site")
 endif()
-set_property(SOURCE "${COFFEE_GATTC_UNIT}" "${COFFEE_GAP_UNIT}" TARGET_DIRECTORY ${COFFEE_BT_COMPONENT_LIB}
+set_property(SOURCE "${COFFEE_GATTC_UNIT}" "${COFFEE_GAP_UNIT}" "${COFFEE_ATT_SERVER_UNIT}"
+    TARGET_DIRECTORY ${COFFEE_BT_COMPONENT_LIB}
     APPEND PROPERTY COMPILE_DEFINITIONS "LOG_LOCAL_LEVEL=0")
 set_property(SOURCE "${COFFEE_GATTC_UNIT}" TARGET_DIRECTORY ${COFFEE_BT_COMPONENT_LIB}
     APPEND PROPERTY COMPILE_OPTIONS "-include" "${CMAKE_CURRENT_LIST_DIR}/nimble_gatt_log.h")
+
+# Radio bring-up can call these drivers synchronously, including their
+# failure/abort arms. Preserve status and abort delivery on those arms.
+foreach(unit sleep_modes adc_share_hw_ctrl periph_ctrl sar_periph_ctrl_common
+        port/esp32s3/sar_periph_ctrl)
+    coffee_driver_logging(esp_hw_support ${unit}.c 0)
+endforeach()
+coffee_driver_logging(esp_phy src/phy_common.c 0)
+idf_component_get_property(coffee_phy_lib esp_phy COMPONENT_LIB)
+idf_component_get_property(coffee_phy_dir esp_phy COMPONENT_DIR)
+function(coffee_phy_log unit)
+    coffee_driver_logging(esp_phy src/${unit}.c 0)
+    set(path "${coffee_phy_dir}/src/${unit}.c")
+    file(READ "${path}" phy_text)
+    if(unit STREQUAL "phy_init")
+        set(formatter "get_phy_version_str")
+        set(site "char * phy_version = get_phy_version_str()")
+    else()
+        set(formatter "vsnprintf")
+        set(site "int len = vsnprintf(temp, sizeof(temp) - 1, format, arg)")
+    endif()
+    string(REGEX MATCHALL "${formatter}" found "${phy_text}")
+    string(FIND "${phy_text}" "${site}" matched)
+    if(NOT found STREQUAL formatter OR matched LESS 0)
+        message(FATAL_ERROR "Unexpected PHY log formatting in ${unit}")
+    endif()
+    set_property(SOURCE "${path}" TARGET_DIRECTORY ${coffee_phy_lib}
+        APPEND PROPERTY COMPILE_OPTIONS "-include" "${CMAKE_CURRENT_LIST_DIR}/phy_log.h")
+    string(TOUPPER "${unit}" source_name)
+    set_property(SOURCE "${path}" TARGET_DIRECTORY ${coffee_phy_lib}
+        APPEND PROPERTY COMPILE_DEFINITIONS "COFFEE_LOG_${source_name}=1")
+endfunction()
+coffee_phy_log(phy_init)
+coffee_phy_log(lib_printf)
 
 # coffee_usb.c includes MicroPython's shared TinyUSB CDC interface. The usermod
 # sources are also compiled through M5Unified, so propagate the component's
