@@ -1,24 +1,24 @@
 extern "C" int coffee_shot_store_open(coffee_shot_store_t *store,
                                        const char *path) {
     if (store == nullptr || path == nullptr || path[0] != '/') return SQLITE_MISUSE;
-    if (current(store) && coffee_db_event(store->session, COFFEE_DB_RETRY))
+    if (current(store) && coffee_db_event(storage_task_id(), store, COFFEE_DB_RETRY))
         drain_store(store, COFFEE_DB_CLOSE);
-    if (!claim_runtime(store)) return SQLITE_BUSY;
+    if (!coffee_db_claim(storage_task_id(), store)) return SQLITE_BUSY;
     memset(store, 0, sizeof(*store));
     if (!text_fits(path, 512)) {
-        release_runtime();
+        coffee_db_release(storage_task_id(), store);
         copy_error(store, "database path is invalid or too long");
         return SQLITE_CANTOPEN;
     }
     struct stat file_info = {};
     bool existed = stat(path, &file_info) == 0;
     if (existed && file_info.st_size == 0) {
-        release_runtime();
+        coffee_db_release(storage_task_id(), store);
         copy_error(store, "existing SQLite database is empty; refusing recreation");
         return SQLITE_CORRUPT;
     }
     if (!existed && errno != ENOENT) {
-        release_runtime();
+        coffee_db_release(storage_task_id(), store);
         copy_error(store, "could not inspect SQLite database path");
         return SQLITE_CANTOPEN;
     }
@@ -26,14 +26,14 @@ extern "C" int coffee_shot_store_open(coffee_shot_store_t *store,
     void *heap = heap_caps_malloc(kSqliteHeapBytes,
         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (heap == nullptr) {
-        release_runtime();
+        coffee_db_release(storage_task_id(), store);
         copy_error(store, "SQLite PSRAM heap allocation failed");
         return SQLITE_NOMEM;
     }
 #else
     void *heap = s_host_sqlite_heap;
 #endif
-    coffee_db_attach(store->session, COFFEE_DB_ACQUIRE_HEAP, heap);
+    coffee_db_attach(storage_task_id(), store, COFFEE_DB_ACQUIRE_HEAP, heap);
     // A 4 KiB page plus its header rounds up to 8 KiB in memsys5. Give
     // the page cache exact-size slots within the existing PSRAM reservation.
     int page_header = 0;
@@ -63,7 +63,7 @@ extern "C" int coffee_shot_store_open(coffee_shot_store_t *store,
     int open_flags = SQLITE_OPEN_READWRITE | (existed ? 0 : SQLITE_OPEN_CREATE);
     sqlite3 *connection = nullptr;
     rc = sqlite3_open_v2(path, &connection, open_flags, "coffee");
-    coffee_db_attach(store->session, COFFEE_DB_ATTACH, connection);
+    coffee_db_attach(storage_task_id(), store, COFFEE_DB_ATTACH, connection);
     if (rc != SQLITE_OK) {
         copy_db_error(store, "open SQLite database", connection, rc);
         invalidate_store(store);
@@ -213,7 +213,7 @@ extern "C" int coffee_shot_store_open(coffee_shot_store_t *store,
         coffee_shot_store_close(store);
         return rc;
     }
-    coffee_db_attach(store->session, COFFEE_DB_STAGE, allocate_admission_state());
+    coffee_db_attach(storage_task_id(), store, COFFEE_DB_STAGE, allocate_admission_state());
     if (admission(store) == nullptr) {
         copy_error(store, "shot staging PSRAM allocation failed");
         store->ready = 1;

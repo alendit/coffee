@@ -13,7 +13,7 @@ ShotAdmissionState *allocate_admission_state() {
 }
 
 void release_admission_state(coffee_shot_store_t *store) {
-    auto *state = coffee_db_resource(store->session, COFFEE_DB_RELEASE_STAGE);
+    auto *state = coffee_db_resource(storage_task_id(), store, COFFEE_DB_RELEASE_STAGE);
     if (!state) return;
 #if defined(ESP_PLATFORM)
     heap_caps_free(state);
@@ -27,10 +27,10 @@ class AdmissionLease {
 public:
     explicit AdmissionLease(coffee_shot_store_t *owner) : store(owner) {}
     ~AdmissionLease() {
-        coffee_db_event(store->session, COFFEE_DB_RETURN);
+        coffee_db_event(storage_task_id(), store, COFFEE_DB_RETURN);
         if (!store->ready) {
             release_admission_state(store);
-            if (coffee_db_event(store->session, COFFEE_DB_RELEASE)) release_runtime();
+            coffee_db_release(storage_task_id(), store);
         }
     }
     AdmissionLease(const AdmissionLease &) = delete;

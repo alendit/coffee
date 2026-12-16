@@ -77,8 +77,8 @@ static_assert(sizeof(ShotAdmissionState) <= 2U * 1024U,
               "shot staging metadata and statements must fit the PSRAM budget");
 
 ShotAdmissionState *admission(coffee_shot_store_t *store) {
-    return current(store) ? static_cast<ShotAdmissionState *>(
-        coffee_db_resource(store->session, COFFEE_DB_SCRATCH)) : nullptr;
+    return static_cast<ShotAdmissionState *>(
+        coffee_db_resource(storage_task_id(), store, COFFEE_DB_SCRATCH));
 }
 #if defined(COFFEE_SHOT_STORE_TESTING)
 coffee_shot_store_test_insert_timing_fn s_test_insert_timing_hook = nullptr;

@@ -28,7 +28,6 @@
 #define COFFEE_DB_SCRATCH 20U
 #define COFFEE_DB_CLOSED 21U
 #define COFFEE_DB_RETRY 22U
-#define COFFEE_DB_RELEASE 23U
 
 // Synchronous requests and the individual SQLite operations they can produce.
 #define COFFEE_DB_BATCH 24U

@@ -28,14 +28,13 @@ const fn fatal(rc: i32) -> bool {
     matches!(rc & 255, 10 | 11 | 13 | 26)
 }
 
-#[repr(C)]
 struct Slot {
     statement: Handle,
     ticket: u32,
 }
 
-#[repr(C)]
 pub(super) struct Session {
+    owner: Handle,
     heap: Handle,
     connection: Handle,
     scratch: Handle,
@@ -45,10 +44,6 @@ pub(super) struct Session {
     transaction: Transaction,
     cursor: u8,
 }
-
-const _: () = assert!(
-    size_of::<Session>() <= 68 * size_of::<usize>() && align_of::<Session>() <= align_of::<usize>()
-);
 
 // This borrow cannot cross a task boundary or overlap a mutable borrow of
 // the session. Only the driver adapter converts it to a SQLite ABI argument.
@@ -61,6 +56,51 @@ impl Statement<'_> {
 }
 
 impl Session {
+    pub(super) const fn new() -> Self {
+        Self {
+            owner: None,
+            heap: None,
+            connection: None,
+            scratch: None,
+            slots: [const {
+                Slot {
+                    statement: None,
+                    ticket: 0,
+                }
+            }; COUNT],
+            phase: EMPTY,
+            applying: 0,
+            transaction: Transaction::Idle,
+            cursor: 0,
+        }
+    }
+
+    pub(super) fn acquire(&mut self, store: NonNull<c_void>) {
+        self.owner = Some(store);
+    }
+
+    pub(super) fn owns(&self, store: Handle) -> bool {
+        store.is_some() && self.owner == store
+    }
+
+    pub(super) fn release(&mut self) -> bool {
+        // Initial path validation can fail before SQLite is initialized.
+        // During teardown, revoke the task lease only after every loan
+        // has ended and SQLite has returned the heap.
+        if self.applying != 0
+            || !matches!(self.phase, EMPTY | STOPPED)
+            || self.heap.is_some()
+            || self.scratch.is_some()
+            || self.connection.is_some()
+        {
+            return false;
+        }
+        self.owner = None;
+        self.phase = EMPTY;
+        self.cursor = 0;
+        true
+    }
+
     pub(super) fn register(&mut self, statement: NonNull<c_void>) -> Option<u32> {
         if self.phase != CONNECTED {
             return None;
@@ -69,7 +109,7 @@ impl Session {
             .slots
             .iter_mut()
             .enumerate()
-            .find(|(_, s)| s.statement.is_none())?;
+            .find(|(_, s)| s.statement.is_none() && s.ticket <= u32::MAX - 32)?;
         // Reserve zero for "no statement". A retired ticket never indexes a
         // replacement even if SQLite reuses the same allocation.
         slot.ticket = (slot.ticket & !31).wrapping_add(32) | (index as u32 + 1);
@@ -231,12 +271,6 @@ impl Session {
             CLOSED if self.phase == CLOSING && code == 0 => self.connection = None,
             STOP if self.phase == CLOSING && self.connection.is_none() && code == 0 => {
                 self.phase = STOPPED
-            }
-            RELEASE => {
-                return self.applying == 0
-                    && self.phase == STOPPED
-                    && self.heap.is_none()
-                    && self.scratch.is_none();
             }
             CLOSE if self.phase == CLOSING => return true,
             _ => return false,

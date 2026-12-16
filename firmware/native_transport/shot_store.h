@@ -587,8 +587,7 @@ typedef struct coffee_shot_store_t {
     coffee_shot_store_t(const coffee_shot_store_t &) = delete;
     coffee_shot_store_t &operator=(const coffee_shot_store_t &) = delete;
 #endif
-    // Owned by the storage task. Opaque storage for its Rust SQLite session.
-    uintptr_t session[68];
+    // The Rust task retains all SQLite state. Only status crosses this interface.
     uint8_t ready;
     char error[COFFEE_SHOT_ERROR_BYTES];
 } coffee_shot_store_t;

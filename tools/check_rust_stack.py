@@ -233,6 +233,7 @@ ROOTS = OTA_COMMON | {
     "coffee_control_startup_prime_start", "coffee_control_steam_water_mode_update",
     "coffee_control_take_injection", "coffee_control_validate_descriptor",
     "coffee_client_begin", "coffee_client_next",
+    "coffee_db_claim", "coffee_db_release", "coffee_db_current",
     "coffee_db_transaction", "coffee_db_attach", "coffee_db_resource", "coffee_db_event",
     "coffee_db_register", "coffee_db_borrow", "coffee_db_retire",
     "coffee_json_real", "coffee_debug_json", "coffee_capture_stamp",

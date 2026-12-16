@@ -1,13 +1,16 @@
 // The VFS and SQLite allocator are process-wide. Only their owning task
 // may borrow a statement. A raw SQLite argument lives for one driver call.
 extern "C" {
-bool coffee_db_attach(uintptr_t *, uint8_t, void *);
-void *coffee_db_resource(uintptr_t *, uint8_t);
-bool coffee_db_event(uintptr_t *, uint8_t, int = 0);
-uint8_t coffee_db_transaction(uintptr_t *, uint8_t, uint8_t, int *, int, bool);
-uint32_t coffee_db_register(uintptr_t *, sqlite3_stmt *);
-sqlite3_stmt *coffee_db_borrow(const uintptr_t *, uint32_t);
-sqlite3_stmt *coffee_db_retire(uintptr_t *, uint32_t);
+bool coffee_db_claim(void *, coffee_shot_store_t *);
+void coffee_db_release(void *, coffee_shot_store_t *);
+bool coffee_db_current(void *, const coffee_shot_store_t *);
+bool coffee_db_attach(void *, coffee_shot_store_t *, uint8_t, void *);
+void *coffee_db_resource(void *, coffee_shot_store_t *, uint8_t);
+bool coffee_db_event(void *, coffee_shot_store_t *, uint8_t, int = 0);
+uint8_t coffee_db_transaction(void *, coffee_shot_store_t *, uint8_t, uint8_t, int *, int, bool);
+uint32_t coffee_db_register(void *, coffee_shot_store_t *, sqlite3_stmt *);
+sqlite3_stmt *coffee_db_borrow(void *, uint32_t);
+sqlite3_stmt *coffee_db_retire(void *, uint32_t);
 }
 
 void *storage_task_id() {
@@ -19,45 +22,25 @@ void *storage_task_id() {
 #endif
 }
 
-void *s_sql_task = nullptr;
-coffee_shot_store_t *s_active_store = nullptr;
-bool owner_task() {
-    return __atomic_load_n(&s_sql_task, __ATOMIC_ACQUIRE) == storage_task_id();
-}
 bool current(const coffee_shot_store_t *store) {
-    return store && owner_task() && store == s_active_store;
-}
-
-bool claim_runtime(coffee_shot_store_t *store) {
-    void *idle = nullptr;
-    if (!__atomic_compare_exchange_n(&s_sql_task, &idle, storage_task_id(),
-            false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return false;
-    s_active_store = store;
-    return true;
-}
-
-void release_runtime() {
-    s_active_store = nullptr;
-    __atomic_store_n(&s_sql_task, static_cast<void *>(nullptr), __ATOMIC_RELEASE);
+    return coffee_db_current(storage_task_id(), store);
 }
 
 class Statement {
     uint32_t ticket = 0;
     sqlite3_stmt *borrow() const {
-        return owner_task() && s_active_store ?
-            coffee_db_borrow(s_active_store->session, ticket) : nullptr;
+        return coffee_db_borrow(storage_task_id(), ticket);
     }
 public:
     Statement() = default;
     Statement(const Statement &) = delete;
     Statement &operator=(const Statement &) = delete;
     bool install(coffee_shot_store_t *store, sqlite3_stmt *prepared) {
-        ticket = coffee_db_register(store->session, prepared);
+        ticket = coffee_db_register(storage_task_id(), store, prepared);
         return ticket != 0;
     }
     int finalize() const {
-        if (!owner_task() || !s_active_store) return SQLITE_MISUSE;
-        auto *stmt = coffee_db_retire(s_active_store->session, ticket);
+        auto *stmt = coffee_db_retire(storage_task_id(), ticket);
         return stmt ? sqlite3_finalize(stmt) : SQLITE_MISUSE;
     }
     __attribute__((always_inline)) int step() const {
