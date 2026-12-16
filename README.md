@@ -86,13 +86,13 @@ pressure and flow control, pump calibration and learning, Bluetooth scale
 discovery, the shot timer and weight-based stopping. It also schedules heater
 output and runs thermal prediction and PID for brewing, preheating and steam.
 
-Rust runs the brew, pump and telemetry task entries and plans storage,
-display and OTA work. The [runtime ownership guide](docs/rust-ownership.md)
-maps the remaining C/C++ responsibilities, including the device drivers,
-SQLite, panel rendering and MicroPython bindings. The controller and browser
-workspaces retain their public interfaces. The [stack analysis](docs/rust-stack.md)
-gives the compiled bounds, external callback requirements and verification
-commands.
+Rust owns the UART supervisor and workers, brew, pump, telemetry, scale,
+touch, display and storage task entries. It also drives OTA and recovery
+decisions. The [runtime ownership guide](docs/rust-ownership.md) describes
+the shared state, bindings and drivers that remain in C and C++. The
+controller and browser workspaces retain their public interfaces.
+The [linked stack checks](docs/rust-stack.md) give task budgets for both
+build variants and list the outstanding storage and SDK obligations.
 
 Build the pinned CoreS3 firmware from a clean Git checkout with Python 3.12,
 Node.js, Rust 1.85+ with Cargo, and the [host build tools](docs/firmware-build.md). The build stamps

@@ -1,64 +1,171 @@
-# Rust firmware stack bounds
+# Linked stack bounds for CoreS3
 
-The [brew, pump and telemetry task entries](rust-ownership.md) run in Rust.
-They call native adapters synchronously and some adapters reenter Rust. A
-bound at a Rust entry states how much stack its caller must have available.
-A whole-task guarantee also requires bounds on all callers, other branches,
-external callbacks, system code and interrupt context.
+**Scope.** The standard and Bluetooth diagnostic images have the same
+bounds for eight Rust task entries, the M5 speaker task and the recovery
+path from `app_main`. The two UART directions run separate instances of
+the same task entry. Bounds apply to synchronous execution under the
+[assumptions below](#assumptions-and-exclusions).
 
-## Reproduce the result
+**Storage is conditional.** The verifier follows the application to
+36 library entries. It checks the incoming path and the entry frame at each
+one. The remaining descendants still need upper bounds. A passing build
+therefore cannot establish absence of stack overflow across the firmware.
 
-Run the [firmware build](firmware-build.md). The build fails if the set of
-linked Coffee Rust exports differs from the checked set. The normal
-`artifact/stack-checks/check_telemetry_stack.log` records each function's
-frame, peak and callees, and the task path arithmetic. `result.json` binds
-the checks to the SHA-256 of the original main ELF. The corresponding
-`recovery/result.json` binds a separate analysis to the recovery ELF.
-Each `rust` object records the graph by instruction address, frame and
-internal peak sizes, ROM leaves and the archive hash when supplied.
-The main report also lists required external subtree limits.
-`entry_peaks_bytes` gives the internal peak for each linked entry.
-`retained_at_callback_bytes` lists only entries that can reach external
-code, including the bytes retained by intermediate dispatch functions.
-`selected_task_paths` gives the depth and budget after reserves for each
-checked Rust caller path. No unlisted caller inherits these bounds.
+## Task budgets in bytes
 
-To check a local build with Python alone, set `bundle` to its artifact
-directory. This checks the ELF hash, every graph equation, callback
-classification, root peak, reserve minimum and reported task margin.
+| Fully traced entry | Allocation | Available | Standard peak | Diagnostic peak | Margin |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| UART worker, each direction | 5,120 | 4,560 | 2,960 | 2,960 | 1,600 |
+| UART supervisor | 4,096 | 3,536 | 1,280 | 1,280 | 2,256 |
+| Brew | 4,096 | 3,536 | 1,824 | 1,824 | 1,712 |
+| Pump | 3,584 | 3,024 | 2,416 | 2,416 | 608 |
+| Telemetry | 4,096 | 3,536 | 2,736 | 2,736 | 800 |
+| Scale manager | 4,096 | 3,536 | 3,088 | 3,088 | 448 |
+| Touch | 3,072 | 2,512 | 1,552 | 1,552 | 960 |
+| Display | 4,096 | 3,536 | 2,928 | 2,928 | 608 |
+| M5 speaker mixer | 3,072 | 2,512 | 1,824 | 1,824 | 688 |
+| Recovery `app_main` | 8,704 | 6,016 | 4,544 | 4,544 | 1,472 |
 
-```sh
-python tools/check_firmware_stacks.py "$bundle/micropython.elf" \
-    --verify-receipt "$bundle/stack-checks/result.json"
-python tools/check_firmware_stacks.py --recovery "$bundle/recovery.elf" \
-    --verify-receipt "$bundle/stack-checks/recovery/result.json"
-```
+The [port check](../tools/check_telemetry_stack.py) reserves 352 bytes
+for the 316-byte coprocessor save area rounded to 320, up to 16 for
+alignment and 16 for the four canary words. Interrupt admission has a
+separate 192-byte frame and 16-byte spill. The linked main image enters
+tasks directly and has empty static thread-local data and BSS. Recovery
+also charges 32 bytes for `vPortTaskWrapper`, 48 for `main_task` and an
+extra 2,048 bytes of headroom. These are static upper bounds on modeled
+paths, independent of any observed high-water mark.
 
-This assumes an authentic report. To verify the graph against actual
-instructions, use the matching source checkout and SDK. Set `work` to
-the absolute build workspace path and run the following in Bash.
+The previous 2,304-byte mixer allocation left 1,744 usable bytes, 80 too
+few for the traced path. The [M5 patch](../firmware/native_transport/m5unified-cores3.patch)
+fixes the audio buffer length at 256, rejects incompatible configuration
+before hardware startup and uses 3,072 bytes in both task creation paths.
+The pump allocation also increased by 512 bytes.
 
-```sh
-export IDF_TOOLS_PATH="$work/idf-tools"
-source "$work/esp-idf/export.sh"
-export COFFEE_RUST_ARCHIVE="$work/coffee_uart/libcoffee.a"
-python tools/check_firmware_stacks.py "$bundle/micropython.elf" \
-    --toolchain-dir "$(dirname "$(command -v xtensa-esp32s3-elf-objdump)")" \
-    --output-dir "$work/recheck"
-python tools/check_firmware_stacks.py --recovery "$bundle/recovery.elf" \
-    --toolchain-dir "$(dirname "$(command -v xtensa-esp32s3-elf-objdump)")" \
-    --output-dir "$work/recheck-recovery"
-COFFEE_BUILD_WORKSPACE="$work" COFFEE_DIAG_BUILD_PATH="$work/build-coffee-atomic" \
-    python -m unittest tools.test_firmware_stacks
-```
+## Storage obligations
 
-With a standalone ELF the checker uses the recorded root set. Supply the
-matching Rust archive for the independent export coverage check. Changing
-the compiler, ROM, linked objects or flags requires repeating the check.
+The storage task has 8,192 bytes. After the same 560 bytes and an extra
+2,048 bytes of headroom, 5,584 bytes remain. Three checks answer different
+questions.
 
-To check the Bluetooth diagnostic variant, reuse the SDK from the standard
-build with a fresh output directory. Each build stamps a new commit and
-tag, so expect new image hashes. Keep each bundle's own report with its ELF.
+1. The [storage driver walk](../tools/check_storage_drivers.py) traces 28
+   synchronous operations on the supported FAT, SD, SPI, SHA, partition
+   and NVS paths. Each must fit a 3,072-byte ceiling. The largest is
+   `stat` at 2,288 bytes. Reads and writes through `fread` and `fwrite`
+   need 2,064 and 2,032 bytes respectively. These peaks include descendants.
+2. The [startup and OTA checks](../tools/check_storage_startup_stack.py)
+   retain the 224-byte Rust owner, add the selected compiled caller frames
+   and charge the full ceiling for the relevant I/O. The largest guarded
+   path is activation backup verification at 5,104 bytes. The selected SQL
+   chains include parser, preparation, event, loss and cleanup frames.
+   They cannot bound every SQLite execution.
+3. The joined task graph checks the two OTA operation tables and all 17
+   admission switch destinations. It reaches 4,432 bytes when open calls
+   stop at their first frame. For every open entry `e`, compute the largest
+   sum `L(e)` of live frames **before** entering it over every incoming
+   path. The entire invocation, including its own frame, all descendants,
+   callbacks and reentry, must use at most `5584 - L(e)` bytes. The verifier
+   rejects a missing boundary, an oversized first frame or a boundary that
+   leaks into any fully traced root.
+
+| Open entry | Live before call | Required upper limit for whole invocation |
+| --- | ---: | ---: |
+| `esp_log` | 2,064 | 3,520 |
+| `sqlite3_finalize` | 1,872 | 3,712 |
+| `strftime` | 1,696 | 3,888 |
+| `sqlite3_exec` | 1,664 | 3,920 |
+| `sqlite3_prepare_v2` | 1,568 | 4,016 |
+| `sqlite3_step` | 1,536 | 4,048 |
+| `vTaskDeleteWithCaps` | 1,184 | 4,400 |
+| `esp_restart` | 1,152 | 4,432 |
+| `_svfprintf_r` | 976 | 4,608 |
+
+The main receipt's `rust.required_external_subtree_limits_bytes` lists
+all 31 SQLite calls and five other entries. These numbers are requirements.
+A proof still needs the applicable SQLite query and schema limits, callbacks
+and nested VFS calls, the active logger and formatters, restart hooks and
+the network receiver's deletion path. That receiver can install an lwIP
+pthread semaphore destructor. Empty ELF thread-local sections alone do
+not exclude dynamically installed destructors.
+
+## How to check the argument
+
+1. [The build gate](../tools/check_firmware_stacks.py) removes `.xt.prop`
+   only from a temporary copy. It compares all allocated sections and
+   `.debug_frame` with the supplied ELF. The [Rust pass](../tools/check_rust_stack.py)
+   compares the linked exports against the archive and required root set.
+   It checks the pinned ROM digest and follows the veneers to their bodies.
+2. The decoder compares Xtensa `entry` sizes with unwind data. Assembly and
+   vendor routines without that data require separate recognition. It
+   follows both sides of branches, loop back edges and fallthrough, tracks
+   register windows and private spills, and rejects unresolved transfers.
+   At a join, a register can describe a set of possible targets only if
+   every incoming path supplies a known set. A jump back into a frame
+   allocation is unsafe. Dynamic scratch requires an explicit bound,
+   including the I²C command area and a row of up to 320 RGB565 pixels.
+3. In a graph of positive frames, set `peak(f) = frame(f) + max(peak(g))`
+   over every callee `g`, taking zero for the empty maximum. Induction
+   from the leaves bounds the deepest live chain. Every edge strictly
+   decreases the resulting peak. A recursive cycle cannot satisfy the
+   equations. Repeated iterations and sibling calls reuse stack after
+   return. A callback runs while its ancestors are still live.
+4. The [platform pass](../tools/check_platform_stack.py) checks task
+   creation arguments, joins dispatchers to their linked adapters and
+   includes calls back into Rust. It checks addresses, frames and edges
+   shared between the graphs. A closed Rust entry contributes its full
+   verified peak. The separate Rust-only peak for an entry with callbacks
+   excludes the external code. The receipt gives the live prefix in
+   `retained_at_callback_bytes`. The joined walk charges the actual
+   children on their respective paths.
+5. The [recovery pass](../tools/check_recovery_stack.py) starts at
+   `app_main` and includes the recovery executor, console, flash, FAT,
+   SD, DMA, NVS and restart paths. It requires a reachable graph with
+   no external subtree allowance. The 11 Rust entries have a 224-byte
+   maximum in 23 functions. The full recovery graph has 1,356 functions.
+
+| Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Standard | 175 | 534 | 160 | 15 | 2,932 | 62 |
+| Bluetooth diagnostics | 182 | 541 | 167 | 15 | 2,952 | 62 |
+
+The graphs overlap. The reusable Rust entry limit is 880 bytes. The cleaning
+handoff reaches that limit. The complete brew task has a separate
+1,952-byte limit checked both internally and after the platform join.
+Its peak is 1,824 bytes. The standalone cycle frame has its own 1,024-byte
+ceiling.
+
+## Assumptions and exclusions
+
+- The target is the pinned CoreS3 ESP32-S3 build, ESP-IDF 5.5.5, windowed
+  ABI and matching rev0 ROM. The analysis assumes valid initialized
+  objects, [exclusive borrows](rust-ownership.md), the configured task
+  identities, intact callback tables, and no unmodeled asynchronous
+  reentry on a task stack. It relies on the port's interrupt stack switch.
+- The display uses the board's M5 panel, private sprite and built-in fonts.
+  The radio startup and display Wi-Fi calls run outside the Wi-Fi task.
+  The synchronous queue handoff ends where another task takes over.
+  The modeled cleanup paths for the controller and display use standard
+  streams and install no additional task-local destructors.
+- Storage uses the mounted `/sd` FAT volume with the checked VFS and
+  stream callbacks. No foreign streams participate in the modeled flush
+  paths. The RTC setup restores the initial environment before workers
+  run. The workspace must not install a different timezone, logger,
+  driver or callback configuration on the traced paths.
+- The [build configuration](../firmware/native_transport/micropython.cmake)
+  limits formatted logging in selected driver translation units. Error
+  returns still reach callers. Worker startup diagnostics are deferred to
+  the startup writer. A reset before the write can lose a recent marker.
+- The proof excludes bootloader and pre-entry execution, independent
+  interrupt stacks, the MicroPython VM, user workspace code, the separate
+  network producer, pending-image watchdog, NimBLE host and asynchronous
+  SDK workers. Only listed caller paths inherit a bound. It cannot rule
+  out invalid pointers, memory corruption or the historical I²C panic.
+
+## Reproduction
+
+Run a [firmware build](firmware-build.md) from a clean task branch.
+For the diagnostic variant set the following variables on a fresh build.
+Each invocation commits and tags a new version. Save each bundle and
+its matching Rust archive before reusing the workspace.
 
 ```sh
 COFFEE_BLE_ATT_RX_DIAG=1 COFFEE_BUILD_NAME=build-coffee-rust-diag \
@@ -66,204 +173,65 @@ COFFEE_BLE_ATT_RX_DIAG=1 COFFEE_BUILD_NAME=build-coffee-rust-diag \
     bash tools/build-firmware.sh --reuse "$work"
 ```
 
-## Why the bound holds
+Set `bundle` to an absolute artifact directory. With Python alone,
+check each ELF hash, graph equations, reachability checks, reserves,
+callback classification and conditional limits against the recorded data.
 
-1. [The build gate](../tools/check_firmware_stacks.py) checks that the
-   disassembly copy preserves allocated bytes, addresses and unwind data.
-   [The Rust checker](../tools/check_rust_stack.py) compares each function's
-   Xtensa `entry a1, N` with its compiled unwind frame. It requires contiguous
-   decoding and a fixed stack pointer until a windowed return. For newlib
-   math functions that contain alignment gaps, decoding restarts at each
-   reachable block after a gap. Overlapping instructions fail the check.
-   The assembly implementation of `__ieee754_sqrtf` lacks unwind metadata.
-   It must decode as a 98-byte leaf with a single 16-byte entry.
-   At the end of a hardware loop both repetition and fallthrough are
-   possible. The checker invalidates any target not preserved on repetition.
-2. Starting immediately after `entry`, follow both sides of each conditional
-   branch, including back edges. A branch into the prologue would repeat the
-   allocation and is rejected. For a register loaded with literal addresses
-   on all incoming paths, take the union of possible destinations. If even
-   one path has an unknown value the destination is unknown. Other facts
-   survive only when all paths agree. A `call8` or `callx8` invalidates the outgoing register
-   window. Unknown instructions, unresolved call targets and escaping jumps
-   fail the check. The checker tracks word spills in the private part of a
-   frame. It excludes the 16-byte register save area and slots at or beyond
-   a materialized local address. Partial writes invalidate the whole word.
-   Pressure calls through the start/read fields and the named UART, BLE,
-   brew, pump and telemetry dispatch functions are external boundaries.
-   Typed dispatch must call the pointer received in the first ABI argument.
-   The checker rejects other unresolved targets. The compiler can fold
-   equivalent dispatch functions into one symbol.
-3. For each leaf, the peak is its frame. For every other function, it is
-   its frame plus the largest callee peak. Sibling calls return before the
-   next call starts. Removing resolved leaves proves the recurrence by
-   induction. A cycle or an unknown callee leaves nodes unresolved and fails
-   the build. Loop trip counts and the number of input samples cannot add
-   live frames.
-4. Compute the maximum depth retained on paths to external dispatch in
-   increasing order of internal peak. Each callee has a strictly smaller
-   peak than its caller. Start with the dispatcher's frame and add only
-   frames of its ancestors. If the internal peak is `P`, the retained
-   depth is `R` and every complete callback uses at most `C` bytes,
-   `max(P, R + C)` bounds the whole invocation. For entries without
-   callbacks, `P` alone suffices.
-5. The telemetry checker adds the resulting peaks to the selected caller
-   chains. It checks selected callback addresses in the task adapter tables
-   and charges both the Rust task prefix and the callee peak when an adapter
-   calls back into Rust. For selected native paths it restarts decoding at branch targets
-   obscured by alignment padding. A literal call requires a matching
-   target address and register, with the call immediately after the load.
-   The checker subtracts 336 bytes for port state and alignment and 208 bytes
-   for interrupt admission and spill before comparing with the configured
-   task reservation. The bounds assume the pinned windowed ABI, valid C
-   arguments and stack slots, no asynchronous reentry on that task stack,
-   and that the stated port and interrupt reserves suffice.
+```sh
+python3 tools/check_firmware_stacks.py "$bundle/micropython.elf" \
+    --verify-receipt "$bundle/stack-checks/result.json"
+python3 tools/check_firmware_stacks.py --recovery "$bundle/recovery.elf" \
+    --verify-receipt "$bundle/stack-checks/recovery/result.json"
+```
 
-The ROM summary is specific to the SHA-256 checked against the installed
-ESP32-S3 rev0 ROM ELF. Each veneer loads an address and jumps without another
-frame. The gate checks every veneer destination and entry size in
-[`ROM_LEAVES`](../tools/check_rust_stack.py), including the arithmetic
-and conversion helpers. Starting at the body, the gate follows all reachable
-branches including auxiliary blocks before the entry. It rejects nested
-calls, additional frames, stack pointer changes and jumps outside the
-checked window. To inspect the division routine,
-run `xtensa-esp32s3-elf-objdump -d --start-address=0x40056124 --stop-address=0x4005617d "$ESP_ROM_ELF_DIR/esp32s3_rev0_rom.elf"`.
-For memcpy also inspect the unaligned helper starting at 0x40056f05, reached
-by branch within the same frame.
+Receipt verification assumes authentic inputs. To reconstruct the edges
+from instructions, use the matching source checkout, archive and pinned
+SDK. Set `work` to the absolute workspace path. Run in Bash before
+reusing that workspace. Select `build-coffee-rust-diag` as `build` for the
+diagnostic variant. The unit tests expect the current workspace receipt.
 
-| Routine | Veneer | Body | Frame |
-| --- | --- | --- | ---: |
-| memset | 0x400011e8 | 0x400570c8 | 16 B |
-| memcpy | 0x400011f4 | 0x40056f44 | 16 B |
-| memmove | 0x40001200 | 0x4005703c | 32 B |
-| memcmp | 0x4000120c | 0x40056eb0 | 32 B |
-| __divsf3 | 0x40002274 | 0x40056124 | 16 B |
-| __udivdi3 | 0x40002544 | 0x400568fc | 32 B |
-| __umoddi3 | 0x40002574 | 0x40056b6c | 32 B |
+```sh
+export IDF_TOOLS_PATH="${COFFEE_IDF_TOOLS_PATH:-$work/idf-tools}"
+source "$work/esp-idf/export.sh"
+export COFFEE_RUST_ARCHIVE="$work/coffee_uart/libcoffee.a"
+toolchain=$(dirname "$(command -v xtensa-esp32s3-elf-objdump)")
+python3 tools/check_firmware_stacks.py "$bundle/micropython.elf" \
+    --toolchain-dir "$toolchain" --output-dir "$work/recheck"
+python3 tools/check_firmware_stacks.py --recovery "$bundle/recovery.elf" \
+    --toolchain-dir "$toolchain" --output-dir "$work/recheck-recovery"
+cmp "$work/recheck/result.json" "$bundle/stack-checks/result.json"
+cmp "$work/recheck-recovery/result.json" "$bundle/stack-checks/recovery/result.json"
+COFFEE_BUILD_WORKSPACE="$work" COFFEE_BUILD_OUTPUT="$bundle" \
+    COFFEE_DIAG_BUILD_PATH="$work/${build:-build-coffee-atomic}" \
+    python3 -m unittest tools.test_firmware_stacks \
+    tools.test_storage_startup_stack tools.test_telemetry_stack
+```
 
-## Linked images
+## Verified image identities
 
-These builds use the ESP-IDF 5.5.5 pin and include upstream through
-`b992e86366c965ee872e5d42815d8cfc11236341`. They share the ownership
-rules in [Machine runtime ownership](rust-ownership.md).
-
-| Main image | Linked entries | Functions | Closed entries | Entries reaching callbacks | Selected task paths |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Standard | 204 | 350 | 181 | 23 | 64 |
-| Bluetooth diagnostics | 214 | 360 | 189 | 25 | 66 |
-
-Both main images have an internal peak of **880 bytes**. This suffices at
-a closed Rust entry under the assumptions above. The deepest path is the
-cleaning handoff. Its 592-byte frame is live across service claim (128),
-prime release (32), the off queue (32), a bounded copy (64) and iterator
-setup (32). The build fails if any linked Rust entry exceeds 880 bytes
-internally. The smallest margin on the selected caller paths after reserves
-is **640 bytes**, through UART capture.
-
-Each recovery image links only the shared Rust OTA planner. Its maximum
-is **208 bytes** with no external callback. A separate receipt checks this
-graph against each recovery ELF. The bootloader, recovery entry, C executor,
-flash operations and retry paths require their own caller and driver bounds.
+Both builds include upstream through
+`b992e86366c965ee872e5d42815d8cfc11236341`. They differ in version stamp
+and diagnostic configuration. Changing sources, flags, tools or ROM requires
+fresh evidence.
 
 ### Standard
 
-Firmware `20261215165844` uses commit `da1e3a6805bee7d1fd4704d54d3170fd76b31bcd`.
+Firmware `20261216044539` was built from `1d3f27552c1c83ad3e1fe064736ccf1f78d61fa1`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `c3720fa74b03c9fc5a0adce3dbd93b8a07567301447d421309b63a639e139d98` |
-| `stack-checks/result.json` | `0b8c256a1d2622e5d5e11254be55324067a0fd0add3de1aa5c0f7bbe8836bede` |
-| `recovery.elf` | `239f6d8315c659b168385570e05d482d47c59c42097abb8f3ebf876cc1b59167` |
-| `stack-checks/recovery/result.json` | `a57faa67577448c8d0a3a8ab44e8694a5a8291166d8e2fd4f995cd768d68809f` |
+| `micropython.elf` | `428909721ae80befba8a91a67e131d8002d4da09ba444b481a487d8ad792db00` |
+| `stack-checks/result.json` | `2de56b1f6b36cab548aa7b0f4bc1f04dbf8a5547c01c6d87c86703b2dbd934db` |
+| `recovery.elf` | `c53f8067cfee4cbc2c76e0c7fa669ffae661919556c0b6962372b04203e81176` |
+| `stack-checks/recovery/result.json` | `14c3b51f12cd8f92922fb007d8ffb66b17d781c54a8f04e110b19e0f14bbe5bc` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261215165620` uses commit `5d156ce55d30f110ca0dc9128eac761c2928d869`.
+Firmware `20261216043919` was built from `82992be5e68a3688a9cb97de917c92a29caf77e3`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `204ac9c4d5dfb943d9afd52caf465fe9265f7389125daa0976ab9271707035e1` |
-| `stack-checks/result.json` | `5cc2081cb6d7f53996dc9a0c9a662ed7711ed0ddb38ae4fe1c5288b86b87417c` |
-| `recovery.elf` | `a3ebb8633c36ffe478db79f33732fb10a164d6d8db03702620160fa511ca5406` |
-| `stack-checks/recovery/result.json` | `f6c7f612fc3e6d45e98aaf095059ba8b12423f3aedbb8664b751836a5e690e88` |
-
-## Selected main task paths
-
-Each number includes the Rust entry peak for the listed call chain. When a
-Rust task calls back into native code, the checker charges the task prefix
-while bounding the nested path. For example, the brew PID path uses a
-112-byte task prefix, 368-byte cycle and 112-byte PID subtree.
-
-| Path | Standard | Bluetooth diagnostics | Available after reserves |
-| --- | ---: | ---: | ---: |
-| Hardware profile decoding | 560 B | 560 B | 15,840 B |
-| UART ownership admission at boot | 272 B | 272 B | 15,840 B |
-| UART control byte and injection | 1,936 B | 1,936 B | 4,576 B |
-| UART control service and completion | 2,400 B | 2,400 B | 4,576 B |
-| UART forwarding before callbacks | 3,136 B | 3,136 B | 4,576 B |
-| UART transmit reauthorization | 3,664 B | 3,664 B | 4,576 B |
-| UART forwarding through capture | 3,936 B | 3,936 B | 4,576 B |
-| UART supervisor before callbacks | 320 B | 320 B | 3,552 B |
-| Storage capture and JSONL encoding | 1,232 B | 1,232 B | 7,648 B |
-| Storage queue and retry schedule | 160 B | 160 B | 7,648 B |
-| Storage thermal fit through libm | 720 B | 720 B | 7,648 B |
-| Brew cleaning handoff | 1,472 B | 1,472 B | 3,552 B |
-| Brew thermal update | 960 B | 960 B | 3,552 B |
-| Brew PID step | 592 B | 592 B | 3,552 B |
-| Steam PID | 560 B | 560 B | 3,552 B |
-| Preheat PID | 608 B | 608 B | 3,552 B |
-| Brew output-stop prediction | 688 B | 688 B | 3,552 B |
-| Output-stop command | 656 B | 656 B | 3,552 B |
-| Brew preinfusion | 1,680 B | 1,680 B | 3,552 B |
-| Brew candidate observation check | 1,216 B | 1,216 B | 3,552 B |
-| Brew flow tracking and pressure limit | 2,416 B | 2,416 B | 3,552 B |
-| Brew flow learning QR update | 2,272 B | 2,272 B | 3,552 B |
-| Brew stage transition | 2,192 B | 2,192 B | 3,552 B |
-| Brew pressure forecast | 1,712 B | 1,712 B | 3,552 B |
-| Brew shadow pressure calculation | 1,984 B | 1,984 B | 3,552 B |
-| BLE discovery before callbacks | 992 B | 1,008 B | 3,552 B |
-| BLE command probe before callbacks | — | 928 B | 3,552 B |
-| BLE sample processing | 896 B | 912 B | 3,552 B |
-| BLE timer transitions | 1,312 B | 1,344 B | 3,552 B |
-| BLE timer write decisions | 1,040 B | 1,056 B | 3,552 B |
-| Telemetry heater observation | 880 B | 880 B | 3,552 B |
-| Telemetry timer phase and queue handoff | 2,288 B | 2,288 B | 3,552 B |
-| Telemetry machine input checks | 640 B | 640 B | 3,552 B |
-| Display power and presentation decisions | 880 B | 880 B | 3,552 B |
-| Pump startup safety checks | 1,280 B | 1,280 B | 2,528 B |
-| Pump pressure before external I/O | 1,328 B | 1,328 B | 2,528 B |
-
-## External call requirements
-
-The checker verifies the compiled boot task reservation of 16,384 bytes.
-LittleFS reads and hashing are separate paths. The following limits apply
-to the **entire synchronous callback subtree**, including reentry. UART
-transmit is charged at the maximum forwarding depth. The discovery check
-verifies the linked GATT table and the manager's reference to it. Later
-GAP or discovery events on the host task require their own caller bounds.
-
-| Subtree | Standard limit | Bluetooth diagnostic limit |
-| --- | ---: | ---: |
-| Boot reservation | 15,680 B | 15,680 B |
-| UART transmit | 1,440 B | 1,440 B |
-| UART supervisor | 3,232 B | 3,232 B |
-| BLE GATT | 2,560 B | 2,544 B |
-| Pressure I²C transmit | 1,248 B | 1,248 B |
-| Pressure I²C receive | 1,264 B | 1,264 B |
-
-For pressure I/O, the 3,072-byte pump task has 2,528 bytes after reserves.
-The checker charges 992 bytes for the Rust task prefix, native worker
-and pressure wrapper. Sampling retains another 64 bytes and acquisition retains 176
-bytes during the driver call. The transmit adapter uses 48 bytes and the
-receive adapter 32. The gate checks both driver entry frames fit. The
-complete driver subtrees remain unproved. Neither callback may reenter
-acquisition.
-
-## What remains unproved
-
-The selected paths do not bound every callback of the brew, pump or
-telemetry workers. A path through another native operation, a different
-caller or asynchronous reentry needs separate analysis. The check cannot
-certify arbitrary workspace programs, FreeRTOS and SDK internals, the
-entire recovery image or physical machine behavior. Host tests and stack
-watermarks alone cannot prove absence of overflows.
+| `micropython.elf` | `21ad041291e0efe949b6bde0442da8990994ef3487cace51d170a0f59c4dcdf1` |
+| `stack-checks/result.json` | `39f6d20c56e21c7969c584ad5ee4d5ae34fbea2dfc16269879aef27bfa889e90` |
+| `recovery.elf` | `3c9e3173ebbe9e8a23dc583c4fb24f899342415f8a62dd7ef7a08c947c691467` |
+| `stack-checks/recovery/result.json` | `728bdb7c2742bf8e22740d80a7e42883a2065cf3c8334109488f84e27940ea97` |

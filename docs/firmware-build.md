@@ -56,7 +56,10 @@ The replay compares events and controller state after each input byte for a
 recorded shot and a damaged capture, both with a plan and with a timed
 service command. It also compares the storage events from 2,048 simulated
 shots with damaged, missing and split commands. The OTA comparison checks
-6,480 sequences, including interrupted writes and recovery decisions.
+6,480 sequences, including interrupted writes and recovery decisions,
+plus 3,072 USB fault traces. Additional comparisons cover full brew turns,
+pump transactions, telemetry framing and heater history, storage admission
+and loss receipts, display commands and panel primitives.
 See [runtime ownership](rust-ownership.md) for the application boundaries.
 
 Set `COFFEE_IDF_SOURCE` to the build workspace's `esp-idf` directory to
@@ -100,9 +103,11 @@ worktree can reuse that toolchain without manually clearing a stale cache.
 Before stamping, the script runs host checks for the linked brew PID, flow
 settings admission through the C interface and SQLite shot storage.
 
-The build checks the [Rust call graph](rust-stack.md), telemetry and storage
-paths in the main image. It links the same Rust archive into recovery and
-checks the planner in the recovery ELF before packaging. Each check removes
+The build checks [linked task stacks](rust-stack.md) in the main image,
+including the Rust and platform call graphs. It reports the remaining
+conditional storage limits separately. The same Rust archive links into
+recovery, whose check follows synchronous calls from `app_main` through
+the drivers before packaging. Each check removes
 Xtensa property metadata only from a temporary analysis ELF and verifies that
 every allocated section and `.debug_frame` retain their addresses, flags,
 sizes and bytes. A failed gate stops the build. The stack reports are

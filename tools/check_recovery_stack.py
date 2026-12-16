@@ -333,4 +333,3 @@ def verify(rust):
         raise ValueError("insufficient recovery stack")
     print(f"Recovery app_main: {len(graph)} functions, {known[start]} of "
           f"{available(prefix)} B with no SDK subtree allowances.")
-

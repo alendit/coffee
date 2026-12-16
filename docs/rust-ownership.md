@@ -1,73 +1,92 @@
 # Machine runtime ownership
 
-The CoreS3 runs one FreeRTOS application with a Rust static library. The
-controller workspace can detach while the native workers continue running.
-This guide identifies the mutation authority on each path and the boundaries
-that still depend on C and C++.
+The CoreS3 starts nine distinct Rust task entries on FreeRTOS. Both UART
+directions share one entry and take separate leases. The controller
+workspace can detach while the workers continue running. Rust is built
+as an allocation-free `no_std` static library. The platform allocates
+queues, task stacks, PSRAM workspaces and driver objects.
 
-| Path | Rust owns | Native code still owns |
+## Where to follow a request
+
+| Area and Rust entry | What that task decides | What crosses the platform boundary |
 | --- | --- | --- |
-| [UART control](../firmware/rust/control/runtime.rs) | Private control state, typed programs, session authority, injection transitions and detach | Allocation, locking, FIFO access, command queues and MicroPython bindings |
-| [Brew](../firmware/rust/brew/owner.rs) | FreeRTOS entry, command and cycle order, sole loan of pump scratch, validation and publication order | Snapshot copying, machine observation predicates, cycle body, candidate calculation around the Rust algorithms, field updates and notifications |
-| [Port A](../firmware/rust/pump/port.rs) | FreeRTOS entry, bus and device lifetimes, pressure conversions and release order | Worker loop, interface selection, UART migration and [synchronous IDF operations](../firmware/native_transport/pump_port_idf.hpp) |
-| [Telemetry](../firmware/rust/workers.rs) | FreeRTOS entry, loss acknowledgements, qualification deadline, dispatch and reconciliation order | PSRAM allocation, queue operations, state updates and publication |
-| [Shot recording](../firmware/rust/transport/capture/recording.rs) | Selection and validation of enqueued heater commands, partial frames, loss and resynchronization | Sample attribution, persistence events, scale routing and thermal history |
-| [Storage](../firmware/rust/workers.rs) | Batch order, retry and flush deadlines, activity and idle decisions | Storage task, queue payloads, optional work deferral, SQLite and filesystem transactions |
-| [Display](../firmware/rust/display.rs) | Manual wake deadlines, redraw and overlay restoration policy, acknowledged layout generation | Local calendar, mailbox, signature comparison, rendering and panel I/O |
-| [Scale timer](../firmware/rust/scale/timer.rs) | Bounded queue, cancellation priority, link validation, submission and receipts | NimBLE integration, manager task, shared snapshots and callback synchronization |
-| [OTA and recovery](../firmware/rust/ota.rs) | Confirmation and recovery plans of at most eight operations | Validation of durable records, journal, flash, boot slot selection and restart |
+| [UART supervisor](../firmware/rust/transport/lifecycle/supervisor.rs) and [workers](../firmware/rust/transport/worker.rs) | Session lifecycle, worker leases, forwarding, capture, command selection and cancellation | FIFO, pin routing, driver installation, task notifications and queue operations |
+| [Brew](../firmware/rust/brew/runtime.rs) | Command order, cycle, thermal prediction, recipes, duty, stop and [pump decisions](../firmware/rust/pump/state/decision.rs) | Snapshot transfer, clock, shared machine state, publication and wakeups |
+| [Pump](../firmware/rust/pump/port.rs) | Bus and device lifetime, startup, interface choice, calibration, retries, pressure and dimmer transfers | [IDF operations](../firmware/native_transport/pump_port_idf.hpp), UART handoff, preferences and status |
+| [Scale](../firmware/rust/scale/manager.rs) | Request and callback batches, [GATT](../firmware/rust/scale/gatt.rs), sampling, timer, tare and deadlines | NimBLE host and callbacks, handoff ring, notifications and shared snapshots |
+| [Telemetry](../firmware/rust/workers.rs) | [Frame assembly](../firmware/rust/ingress.rs), temperature, [heater history](../firmware/rust/meter.rs), loss handling, [shot records](../firmware/rust/recorder.rs) and summaries | Queue and clock operations, shared observations, snapshot publication and durable event handoff |
+| [Storage](../firmware/rust/storage.rs) | Media and database scheduling, bounded batches, [write admission](../firmware/rust/storage/admission.rs), receipts, retries and deferred flush | SQLite statements, schema, query and JSON handling, file I/O, network upload and OTA operations |
+| [Display](../firmware/rust/display/worker.rs) and [touch](../firmware/rust/display/touch.rs) | Wake, gestures, frame admission, layout, bindings, [drawing commands](../firmware/rust/display/canvas.rs), graphs, OTA overlay and shot sound | Mailbox, PSRAM buffers, M5 canvas primitives, metrics, panel, touch and audio hardware |
 
-## Invariants to preserve
+[OTA](../firmware/rust/ota.rs) runs on the storage path. Rust handles
+record validation, selection and updates, release identity scanning, USB
+activation and transaction decisions. The [recovery state machine](../firmware/rust/ota/recovery.rs)
+chooses the next boot action from the last result. A corrupt USB authority
+blocks fallback to the SD journal. The [C executor](../firmware/recovery/main/recovery_main.c)
+performs the action and returns its result. Main-image request processing,
+flash writes, partition operations, image verification and restart still
+involve C or C++.
 
-- The device header exposes an incomplete control type. Startup allocates
-  the byte count exported by Rust. Only the host witnesses use fixed opaque
-  backing storage. Rust matches the program variant and its payload together.
-  Detach refuses to clear the ledger over a live session or an in-flight
-  injection. Closing a session preserves partially received stock frames.
-- The brew task services at most one command before each control pass.
-  A short critical section prepares the pump candidate. The lock guard drops
-  before calculation. Publishing consumes a calculated candidate under a
-  second guard and requires current observations, shot identity, request time,
-  generations, revisions and override state. A stale read-only result can
-  return status without publishing. The native adapters must still obey the
-  same critical section and lifetime rules.
-- Only a ready Port A may transfer. Its device tokens cannot be copied.
-  Teardown first exits the ready state, then removes the ADC, removes the
-  dimmer, deletes the bus and resets the pins. Each successful operation
-  consumes one token. A failed operation retains the remaining work, including
-  cleanup after a failed attachment. Reopening starts a new conversion.
-- A telemetry turn consumes at most one queued input. It qualifies a cleaning
-  chord only after the queue drains. Heater observations use the timestamp
-  of the chunk containing the last byte. Each 64-byte chunk emits at most
-  64 observations, including loss markers. A partial transmission discards
-  any partial command.
-- Storage retries a deferred flush without advancing its deadline. The display
-  retains an OTA overlay until a replacement is acknowledged. Recovery
-  replans from the durable phase after an interrupted operation.
+## Lifetime rules
 
-## Verification and remaining risks
+- The device header exposes an incomplete [control type](../firmware/rust/control/runtime.rs).
+  Rust pairs a program with its payload and handles interpreter detachment.
+  Detachment preserves a live session and in-flight injection. Closing
+  a session preserves partially received stock frames. Workers return their
+  lease and park between sessions.
+- Brew services at most one command before the next cycle. The pump
+  candidate borrows one exclusive workspace. Preparation and publication
+  hold separate short locks. Calculation runs between them. Publication
+  checks shot identity, request, observations, generations, revisions and
+  override state again, preserving concurrent edits and acknowledgments.
+- Only a ready Port A can transfer. Teardown exits that state first, then
+  releases the ADC, dimmer, bus and pins in order. A successful release
+  consumes the corresponding token. A failed operation retains the remaining
+  work for retry. A reopened ADC starts a fresh conversion.
+- The telemetry consumer owns the 1,024-sample heater ring. Other tasks
+  receive a projection. A frame uses the timestamp of its final chunk.
+  Storage takes its context once and drains up to four capture records and
+  four shot events per pass. It checks database readiness after each write.
+  Event and loss receipts can reuse the same aligned scratch because the
+  previous borrow has ended.
+- The display retains an acknowledged signature and overlay until the
+  replacement is accepted. A failed mailbox read cannot wake a blank panel.
+  The panel and mixer execute on separate stacks.
 
-Run the [host and differential checks](firmware-build.md) and the
+## What still depends on native code
+
+The controller workspace and browser workspace retain their interfaces.
+The MicroPython bindings, task creation, shared data plane, SQLite and OTA
+services, network receiver, pending-image watchdog and asynchronous SDK
+workers still contain native logic. The types protect Rust-side lifetimes.
+The adapters must supply initialized, aligned storage and valid handles,
+preserve exclusivity, and avoid reentry or retaining a borrowed pointer
+after return. A bounded command count alone gives no latency guarantee.
+
+| Measure | Reviewed `ba305956` | This revision |
+| --- | ---: | ---: |
+| Rust source lines | 11,863 | 32,251 |
+| C/C++ source and header lines | 61,201 | 49,119 |
+| Data-plane `portENTER_CRITICAL(&s_lock)` sites | 278 | 256 |
+| Linked Rust entries, standard / diagnostic | 193 / 203 | 175 / 182 |
+
+Line counts cover tracked `.rs`, `.c`, `.cpp`, `.h` and `.hpp` files in
+`firmware/rust`, `firmware/native_transport` and `firmware/recovery`,
+excluding the embedded shot sound. The lock count covers `data_plane*`.
+These counts show how much native integration remains. They say nothing
+about lock contention or execution time.
+
+## Verification
+
+Run the [host and differential checks](firmware-build.md) and
 [linked stack checks](rust-stack.md). The host Port A tests inject failures
-at driver boundaries and reject transfers after partial teardown. They do
-not execute an ESP32-S3 interrupt. The retained panic from `20261212170300`
-showed a null bus base in the I²C interrupt handler. Its writer remains
-unknown. This change cannot establish that the panic is fixed.
+at driver boundaries and reject transfers after partial teardown. The panic
+from `20261212170300` involved a null bus base in the I²C interrupt handler.
+The writer remains unidentified. No hardware run has established that the
+panic is fixed.
 
-Compared with the reviewed revision `ba305956`, the linked
-Rust entry count grew from 193 to 204 in the standard build and from
-203 to 214 with Bluetooth diagnostics. The new task and adapter entry
-points outweigh the reductions in the device API. The counts come from
-the per-image `entry_peaks_bytes` maps. The data plane still has 276
-uses of `portENTER_CRITICAL(&s_lock)`, down from 278. These counts
-describe source locations. Contention requires a device measurement.
-
-The Rust guarantees depend on correctly initialized, aligned storage, valid
-callback tables, exclusive mutable loans, synchronous driver completion and
-no reentry or retained pointers beyond the agreed lifetime. Rust cannot
-enforce those conditions inside C, C++, FreeRTOS or ESP-IDF.
-Further conversion should move the remaining
-long-lived brew and recorder state behind task-owned commands before
-retiring their shared mutation paths. On hardware, compare repeated Port A
-release and reacquisition, timeouts and active traffic under the same
-workload while retaining the firmware identity and panic evidence.
+Before release, exercise repeated Port A release and reacquisition, timeouts,
+VM restarts, live forwarding, display and database activity during shots,
+and OTA interruption and rollback. Record firmware identity, task high-water
+marks, internal heap and largest block. Use `tools/profile_runtime.py` with
+matched idle and active workloads for whole-cycle and tail latency comparisons.
