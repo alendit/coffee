@@ -104,8 +104,8 @@ impl Canvas<'_> {
             return;
         }
         self.stages(&chart, frame);
-        let (primary, secondary) = Self::objectives(frame, goal);
-        self.chart(&chart, Some(&primary), secondary.as_ref(), goal);
+        let lanes = Self::objectives(frame, goal);
+        self.chart(&chart, Some(&lanes.0), lanes.1.as_ref(), goal);
     }
 
     #[inline(never)]

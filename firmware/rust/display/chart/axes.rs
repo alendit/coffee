@@ -249,6 +249,22 @@ impl Canvas<'_> {
         }
     }
 
+    #[inline(never)]
+    fn guides(&mut self, chart: &Chart, s: &Scale, goal: &Goal) {
+        let (left, right) = (chart.left, chart.left + chart.width);
+        let (top, height) = (s.top, s.height);
+        if goal.value.is_finite() {
+            let y = s.y(f64::from(goal.value));
+            self.dash((left, y), (right, y), 0);
+        }
+        for clock in [goal.target_ms, goal.exit_ms] {
+            if clock != 0 {
+                let x = chart.x(chart.zero.wrapping_add(clock));
+                self.dash((x, top), (x, top + height), 0);
+            }
+        }
+    }
+
     fn lane(
         &mut self,
         chart: &Chart,
@@ -258,21 +274,11 @@ impl Canvas<'_> {
         height: i32,
         goal: Option<&Goal>,
     ) {
-        let (left, right) = (chart.left, chart.left + chart.width);
         self.grid(chart, lane, top, height);
         let scale = lane.map(|l| Scale::new(l, top, height));
         if let Some(s) = &scale {
             if let Some(goal) = goal {
-                if goal.value.is_finite() {
-                    let y = s.y(f64::from(goal.value));
-                    self.dash((left, y), (right, y), 0);
-                }
-                for clock in [goal.target_ms, goal.exit_ms] {
-                    if clock != 0 {
-                        let x = chart.x(chart.zero.wrapping_add(clock));
-                        self.dash((x, top), (x, top + height), 0);
-                    }
-                }
+                self.guides(chart, s, goal);
             }
             if let Some(target) = lane.and_then(|l| l.target.as_ref()) {
                 self.trace(chart, s, Trace::Target, target);

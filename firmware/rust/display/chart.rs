@@ -32,6 +32,7 @@ enum Op {
     Rect,
 }
 
+#[derive(Clone, Copy)]
 #[repr(C)]
 struct Mark {
     x: i16,
@@ -69,7 +70,7 @@ unsafe extern "C" {
 
 impl Canvas<'_> {
     #[inline(never)]
-    fn send(&mut self, mark: Mark) -> i32 {
+    fn send(&mut self, mark: &Mark) -> i32 {
         if let Some(batch) = self.preview.as_mut() {
             if mark.op == Op::Measure {
                 return mark.text.iter().take_while(|&&c| c != 0).count() as i32 * 8;
@@ -78,25 +79,25 @@ impl Canvas<'_> {
                 .commands
                 .get_mut(batch.total.wrapping_sub(batch.offset) as usize)
             {
-                command.write(mark);
+                command.write(*mark);
             }
             batch.total += 1;
             return 0;
         }
         #[cfg(not(target_arch = "xtensa"))]
         {
-            self.emit.map_or(0, |emit| emit(self.context, &mark))
+            self.emit.map_or(0, |emit| emit(self.context, mark))
         }
         #[cfg(target_arch = "xtensa")]
         // SAFETY: the display owns the canvas for this call. The fixed
         // M5 adapter consumes the mark immediately and retains no pointer.
         unsafe {
-            coffee_canvas_draw(self.context, &mark)
+            coffee_canvas_draw(self.context, mark)
         }
     }
 
     fn shape(&mut self, op: Op, from: (i32, i32), to: (i32, i32), color: u16) {
-        self.send(Mark {
+        self.send(&Mark {
             op,
             x: from.0 as i16,
             y: from.1 as i16,
@@ -135,7 +136,7 @@ impl Canvas<'_> {
             }
             *c = v;
         }
-        self.send(mark)
+        self.send(&mark)
     }
 }
 

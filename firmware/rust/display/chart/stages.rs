@@ -116,6 +116,7 @@ impl Canvas<'_> {
         (count, current)
     }
 
+    #[inline(never)]
     pub(super) fn stages(&mut self, chart: &Chart, frame: &Frame) {
         let review = chart.mode == Mode::Review;
         let loading = !review && frame.value[f::SHOT_LOADING] == 1.;

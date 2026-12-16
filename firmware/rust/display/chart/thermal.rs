@@ -92,10 +92,10 @@ impl Canvas<'_> {
             chart.axis = chart.left + chart.width + 8;
         }
         // SAFETY: all borrowed inputs remain valid until the last trace.
-        let (primary, secondary) = unsafe { Self::thermal(data) };
+        let lanes = unsafe { Self::thermal(data) };
         self.windows(&chart, data, false);
-        if primary.is_some() || secondary.is_some() {
-            self.chart(&chart, primary.as_ref(), secondary.as_ref(), None);
+        if lanes.0.is_some() || lanes.1.is_some() {
+            self.chart(&chart, lanes.0.as_ref(), lanes.1.as_ref(), None);
         }
         self.windows(&chart, data, true);
     }
