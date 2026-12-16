@@ -234,39 +234,26 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
         path(*fit, "temperature_fit_page", "coffee_temperature_model_fit_observe"),
         path(*fit, "coffee_temperature_model_fit_finish")), storage)
 
-    # BLE manager and telemetry call the same timer owner on different stacks.
-    manager = budget(read_native_source("coffee_ble.c"), r"#define COFFEE_BLE_MANAGER_STACK_BYTES (\d+)")
-    task = "scale_service"
+    # Charge all recurring scale operations, including timer writes, radio
+    # errors, queue drain, status, and ATT diagnostics. Startup has its own
+    # slot so controller initialization cannot enter a recurring turn.
+    manager = linked_tasks["coffee_scale_task"]["bytes"] - reserve
     driver = symbol("scale_driver")
     callbacks = check_platform_stack.ble.GATT
-    _verify_callbacks(objdump, elf, driver, [symbol(task)[0], 0] + [symbol(fn)[0] for fn in callbacks])
+    _verify_callbacks(objdump, elf, driver, [
+        symbol("scale_startup")[0], symbol("scale_service")[0], 0,
+        *(symbol(fn)[0] for fn in callbacks),
+    ])
     if manager_table[symbol("coffee_scale_task")[0]][1] != driver[0]:
         raise ValueError("unexpected scale task argument")
+    diagnostics = check_rust_stack.DIAGNOSTICS.intersection(rust)
+    if diagnostics and diagnostics != check_rust_stack.DIAGNOSTICS:
+        raise RuntimeError("incomplete Bluetooth diagnostic entry set")
     prefix = platform.retained["coffee_scale_task"]
-
-    def radio_path(*steps):
-        return prefix + path(task, *steps)
-
-    if check_rust_stack.DIAGNOSTICS.intersection(rust):
-        if not check_rust_stack.DIAGNOSTICS.issubset(rust):
-            raise RuntimeError("incomplete Bluetooth diagnostic entry set")
-        check("BLE probe transitions", max(
-            radio_path("diagnostic_probe_event_matches", "coffee_scale_diag_probe_matches"),
-            *(radio_path("coffee_scale_diag_probe_" + operation)
-              for operation in ("start", "finish", "reject", "disconnect"))), manager)
-    # Discovery now calls the radio driver directly from the Rust task.
-    # Include the largest retained Rust chain at *any* of its dispatches.
     check("BLE discovery before callbacks", prefix, manager)
-    for callback in callbacks:
+    check("BLE manager", rust["coffee_scale_task"], manager)
+    for callback in ("scale_service", *callbacks):
         platform.charge(callback, symbol(callback)[0], prefix, manager, paths)
-    check("BLE parsing and live sample", max(
-        rust["coffee_scale_task"],
-        *(radio_path("coffee_scale_" + operation)
-          for operation in ("parse_advertisement", "live_publish", "tare_verify_candidate"))), manager)
-    queue = "process_brew_timer_events_locked"
-    check("BLE timer transitions", radio_path(queue, "coffee_timer_drain"), manager)
-    check("BLE timer writes", max(radio_path("coffee_timer_prepare"),
-        radio_path("coffee_timer_receipt")), manager)
     check("Storage queue and retry schedule", rust["coffee_storage_task"], storage)
     touch = "coffee_touch_task"
     touch_service = "coffee_touch_service"

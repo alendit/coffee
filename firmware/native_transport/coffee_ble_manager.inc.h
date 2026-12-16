@@ -369,10 +369,18 @@ static int detach_samples(coffee_radio_turn_t *turn, coffee_scale_raw_frame_t *b
     return (int)count;
 }
 
-static int scale_service(uint8_t command, coffee_radio_turn_t *turn,
+// Keep dispatch alternatives explicit for the linked stack walk.
+#if defined(ESP_PLATFORM) && defined(__GNUC__) && !defined(__clang__)
+#pragma GCC push_options
+#pragma GCC optimize ("no-jump-tables")
+#endif
+static int scale_startup(uint8_t command, coffee_radio_turn_t *turn,
                          coffee_scale_raw_frame_t *batch,
                          const coffee_shot_scale_event_t *event,
                          const coffee_scale_snapshot_t *sample) {
+    (void)batch;
+    (void)event;
+    (void)sample;
     switch (command) {
     case COFFEE_RADIO_BEGIN: {
         turn->config = (coffee_radio_config_t){
@@ -426,6 +434,16 @@ static int scale_service(uint8_t command, coffee_radio_turn_t *turn,
         return ok;
     }
     case COFFEE_RADIO_PARK: hold_unavailable_until_reboot(); break;
+    default: return -1;
+    }
+    return 0;
+}
+
+static int scale_service(uint8_t command, coffee_radio_turn_t *turn,
+                         coffee_scale_raw_frame_t *batch,
+                         const coffee_shot_scale_event_t *event,
+                         const coffee_scale_snapshot_t *sample) {
+    switch (command) {
     case COFFEE_RADIO_DEADLINES: sample_deadlines(turn); break;
     case COFFEE_RADIO_WAIT: {
         TickType_t wait = turn->wait_ms == UINT32_MAX ?
@@ -508,7 +526,12 @@ static int scale_service(uint8_t command, coffee_radio_turn_t *turn,
     return 0;
 }
 
+#if defined(ESP_PLATFORM) && defined(__GNUC__) && !defined(__clang__)
+#pragma GCC pop_options
+#endif
+
 static const coffee_radio_driver_t scale_driver = {
+    .startup = scale_startup,
     .service = scale_service,
     .gatt = {
         .exchange_mtu = gatt_exchange_mtu,

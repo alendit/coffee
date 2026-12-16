@@ -447,17 +447,22 @@ coffee_driver_logging(esp_hw_support port/esp32s3/rtc_clk.c 1)
 coffee_driver_logging(m5gfx src/lgfx/v1/platforms/esp32/common.cpp 1)
 include("${CMAKE_CURRENT_LIST_DIR}/fat_path.cmake")
 
-# Only these synchronous NimBLE paths enter the scale manager on a
-# discovery failure. The manager still receives the ATT error/status.
+# Keep synchronous scan, connection and ATT failures on a bounded stack.
+# The scale manager still receives the operation result and HCI/ATT status.
 set(COFFEE_HS_SRC host/nimble/nimble/nimble/host/src)
 coffee_driver_logging(bt ${COFFEE_HS_SRC}/ble_att_clt.c 0)
 coffee_driver_logging(bt ${COFFEE_HS_SRC}/ble_uuid.c 0)
 coffee_driver_logging(bt ${COFFEE_HS_SRC}/ble_l2cap.c 0)
+foreach(unit ble_hs_hci ble_hs_hci_cmd ble_hs_id ble_hs_pvcy ble_gatts)
+    coffee_driver_logging(bt ${COFFEE_HS_SRC}/${unit}.c 0)
+endforeach()
 coffee_driver_logging(bt host/nimble/nimble/porting/nimble/src/os_mbuf.c 0)
 coffee_driver_logging(bt host/nimble/nimble/porting/npl/freertos/src/npl_os_freertos.c 1)
 if(COFFEE_BLE_ATT_RX_DIAG)
+    set(COFFEE_GAP_UNIT "${COFFEE_NIMBLE_GAP_PATCH_SOURCE}")
     set(COFFEE_GATTC_UNIT "${COFFEE_NIMBLE_GATTC_PATCH_SOURCE}")
 else()
+    set(COFFEE_GAP_UNIT "${COFFEE_BT_COMPONENT_DIR}/${COFFEE_HS_SRC}/ble_gap.c")
     set(COFFEE_GATTC_UNIT "${COFFEE_BT_COMPONENT_DIR}/${COFFEE_HS_SRC}/ble_gattc.c")
 endif()
 file(READ "${COFFEE_GATTC_UNIT}" coffee_gattc)
@@ -466,7 +471,7 @@ if(NOT coffee_uuid_calls STREQUAL "ble_uuid_to_str" OR
    NOT coffee_gattc MATCHES "ble_uuid_to_str[(]uuid, buf[)]")
     message(FATAL_ERROR "Unexpected NimBLE UUID formatting site")
 endif()
-set_property(SOURCE "${COFFEE_GATTC_UNIT}" TARGET_DIRECTORY ${COFFEE_BT_COMPONENT_LIB}
+set_property(SOURCE "${COFFEE_GATTC_UNIT}" "${COFFEE_GAP_UNIT}" TARGET_DIRECTORY ${COFFEE_BT_COMPONENT_LIB}
     APPEND PROPERTY COMPILE_DEFINITIONS "LOG_LOCAL_LEVEL=0")
 set_property(SOURCE "${COFFEE_GATTC_UNIT}" TARGET_DIRECTORY ${COFFEE_BT_COMPONENT_LIB}
     APPEND PROPERTY COMPILE_OPTIONS "-include" "${CMAKE_CURRENT_LIST_DIR}/nimble_gatt_log.h")

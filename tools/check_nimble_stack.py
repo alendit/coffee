@@ -36,7 +36,8 @@ SLOTS = {
     "osi_funcs_ro": (0x3FCEFF60, 252, (52, 56, 84, 116, 124)),
     "r_modules_funcs_ro": (0x3FCEFF64, 0x3D0, (632,)),
     "r_ip_funcs_ro": (0x3FCEFF68, 0x9E4, (88,)),
-    "npl_funcs_ro": (None, 176, (40, 68, 72, 100, 104, 108, 132, 144, 160, 164)),
+    "npl_funcs_ro": (None, 176, (0, 4, 20, 24, 40, 68, 72, 84, 100, 104, 108,
+                                    132, 136, 144, 160, 164, 168)),
 }
 POOL = -2  # Abstract, initialized NimBLE memory pool.
 

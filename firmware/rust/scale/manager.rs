@@ -21,11 +21,12 @@ type Service =
 
 #[repr(C)]
 pub struct Driver {
+    startup: Service,
     service: Service,
     gatt: Ops,
 }
 
-// One immutable function pointer, checked at task creation. No context
+// Immutable function pointers checked at task creation. No context
 // pointer, allocator, owner or caller stack escapes a turn.
 #[inline(never)]
 extern "C" fn invoke(
@@ -59,22 +60,26 @@ impl Manager<'_> {
         invoke(self.driver.service, op, &mut self.turn, None, None, None)
     }
 
+    fn startup(&mut self, op: u8) -> i32 {
+        invoke(self.driver.startup, op, &mut self.turn, None, None, None)
+    }
+
     fn start(&mut self) -> bool {
-        if self.io(BEGIN) == 0 {
+        if self.startup(BEGIN) == 0 {
             return false;
         }
-        self.turn.result = self.io(INIT);
-        self.io(FENCE);
-        if self.io(INIT_RESULT) == 0 {
+        self.turn.result = self.startup(INIT);
+        self.startup(FENCE);
+        if self.startup(INIT_RESULT) == 0 {
             return false;
         }
-        self.io(FENCE);
-        if self.io(HOST_ALLOWED) == 0 {
+        self.startup(FENCE);
+        if self.startup(HOST_ALLOWED) == 0 {
             return false;
         }
-        self.turn.result = self.io(HOST_START);
-        self.io(FENCE);
-        self.io(HOST_RESULT) != 0
+        self.turn.result = self.startup(HOST_START);
+        self.startup(FENCE);
+        self.startup(HOST_RESULT) != 0
     }
 
     fn drain(&mut self, operation: u8, limit: u8) {
@@ -172,7 +177,7 @@ impl Manager<'_> {
 
     fn run(&mut self, batch: &mut Batch) {
         if !self.start() {
-            self.io(PARK);
+            self.startup(PARK);
             return;
         }
         loop {

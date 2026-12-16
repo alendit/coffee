@@ -76,7 +76,7 @@ class FirmwareReceiptTests(unittest.TestCase):
                            "driver", "prefix", "allocation", "import", "task_budget",
                            "telemetry", "detached_recorder", "ring_method", "creation",
                            "gatt_prefix", "controller", "yield", "touch_device", "storage_owner", "storage_reserve",
-                           "storage_journal", "adc", "bus_teardown", "brew_cap"):
+                           "storage_journal", "adc", "bus_teardown", "brew_cap", "radio"):
                 with self.subTest(change=change):
                     report = json.loads(receipt.read_text())
                     rust = report["rust"]
@@ -116,12 +116,13 @@ class FirmwareReceiptTests(unittest.TestCase):
                                 caller["callees"].remove(recorder)
                     elif change == "gatt_prefix":
                         rust["platform"]["roots"]["gatt_exchange_mtu"]["prefix_bytes"] -= 16
-                    elif change in ("ring_method", "controller", "yield", "touch_device", "adc", "bus_teardown"):
+                    elif change in ("ring_method", "controller", "yield", "touch_device", "adc", "bus_teardown", "radio"):
                         from tools.check_touch_stack import TOUCH_READ
                         graph = rust["platform"]["functions"]
                         name = {
                             "ring_method": "prvGetItemByteBuf",
                             "controller": "API_vhci_host_send_packet",
+                            "radio": "ble_hs_hci_cmd_tx",
                             "yield": "vTaskSwitchContext",
                             "touch_device": TOUCH_READ,
                             "adc": "pump_pressure_read_conversion",

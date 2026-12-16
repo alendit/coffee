@@ -46,7 +46,7 @@ PUMP_CALLBACKS = {
     )
 }
 PUMP_CALLBACKS[xt.PRESSURE] = set(PUMP_TABLE[9:11])
-DRIVERS = {"coffee_touch_service", *ble.GATT, *BOOT, *xt.TASK_STACK}
+DRIVERS = {"coffee_touch_service", "scale_service", *ble.GATT, *BOOT, *xt.TASK_STACK}
 
 
 def verify(rust):
@@ -107,13 +107,13 @@ def verify(rust):
                 raise ValueError(f"incorrect full task budget for {name}")
         elif prefix <= 0:
             raise ValueError(f"missing driver prefix for {name}")
-        if name in ble.GATT:
+        if name in ("scale_service", *ble.GATT):
             depth = rust["selected_task_paths"]["BLE discovery before callbacks"]["depth_bytes"]
             allocation = tasks["coffee_scale_task"]["bytes"]
             available = allocation - rust["port_reserve_bytes"] - rust["irq_reserve_bytes"]
             if (prefix != depth or prefix != rust["retained_at_callback_bytes"]["coffee_scale_task"]
                     or path["available_bytes"] != available):
-                raise ValueError(f"unverified GATT dispatch depth for {name}")
+                raise ValueError(f"unverified Bluetooth dispatch depth for {name}")
         if name == "coffee_touch_service":
             allocation = tasks["coffee_touch_task"]["bytes"]
             available = allocation - rust["port_reserve_bytes"] - rust["irq_reserve_bytes"]
@@ -148,6 +148,12 @@ def verify(rust):
                 "vPortYield", "vTaskSwitchContext", "coffee_startup_diagnostics_worker"}
     if missing := required - {graph[pc]["name"] for pc in inputs}:
         raise ValueError(f"missing touch paths to {sorted(missing)}")
+    manager = reachable([roots["scale_service"]["address"]])
+    required = {"ble_gap_disc", "ble_gap_connect", "ble_gap_terminate",
+                "ble_gattc_write_flat", "ble_hs_hci_cmd_tx", "npl_freertos_sem_pend",
+                "xQueueReceive", "coffee_data_plane_scale_event"}
+    if missing := required - {graph[pc]["name"] for pc in manager}:
+        raise ValueError(f"missing scale manager paths to {sorted(missing)}")
     bluetooth = reachable(roots[name]["address"] for name in ble.GATT)
     required = {"ble_hs_hci_acl_tx_now", "ble_gattc_exchange_mtu", "ble_att_tx",
                 "ble_transport_acl_put", "npl_freertos_mutex_pend", "ets_printf",

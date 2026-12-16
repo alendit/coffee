@@ -117,11 +117,12 @@ typedef struct {
 #ifdef __cplusplus
 extern "C" {
 #endif
+typedef int (*coffee_radio_service_t)(uint8_t command, coffee_radio_turn_t *turn,
+    coffee_scale_raw_frame_t *batch, const coffee_shot_scale_event_t *event,
+    const coffee_scale_snapshot_t *sample);
 typedef struct {
-    int (*service)(uint8_t command, coffee_radio_turn_t *turn,
-                   coffee_scale_raw_frame_t *batch,
-                   const coffee_shot_scale_event_t *event,
-                   const coffee_scale_snapshot_t *sample);
+    coffee_radio_service_t startup;
+    coffee_radio_service_t service;
     coffee_scale_gatt_ops_t gatt;
 } coffee_radio_driver_t;
 void coffee_scale_task(void *driver);

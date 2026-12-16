@@ -138,7 +138,7 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
 }
 
 int main(void) {
-    coffee_radio_driver_t driver = { .service = service };
+    coffee_radio_driver_t driver = { .startup = service, .service = service };
     for (expire = 1; expire <= 4; ++expire) {
         parked = started = fences = 0;
         coffee_scale_lifecycle_init(&lifecycle);

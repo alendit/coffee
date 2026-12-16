@@ -133,7 +133,7 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
 }
 
 int main(void) {
-    coffee_radio_driver_t driver = { .service = service,
+    coffee_radio_driver_t driver = { .startup = service, .service = service,
         .gatt = { NULL, exchange, discover, characteristics, descriptors, subscribe } };
     for (scenario = EARLY; scenario <= DISCONNECTED; ++scenario) {
         waits = cursor = stages = retries = ready = probes = 0;
