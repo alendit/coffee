@@ -1785,7 +1785,7 @@ int main() {
                     "bool acknowledge_shot_loss("),
             extract(source, "bool acknowledge_shot_loss(",
                     "struct InternalHeapSample"),
-            extract(source, "bool shot_store_event_closes_history(",
+            extract(source, "bool process_shot_loss_snapshot(",
                     "void shot_store_failed("),
             extract(source, "void shot_store_failed(",
                     "void shot_history_revision_advance() {"),

@@ -81,6 +81,44 @@ pub extern "C" fn coffee_shot_event_has_minimum_duration(event: Option<&ShotEven
     }
 }
 
+// Choose the continuation once, from the complete queue entry and the
+// matching generation of the loss latch. Only a successful write publishes.
+#[unsafe(no_mangle)]
+pub extern "C" fn coffee_storage_route(event: &ShotEvent, loss: Option<&ShotLoss>) -> u8 {
+    let tail = &event.scale_metrics;
+    let open = tail.scale_tail_reason == SCALE_TAIL_OPEN;
+    let closing = match event.kind {
+        EVENT_DISCARD => true,
+        EVENT_TERMINAL => tail.has_scale_tail_reason == 0 || !open,
+        EVENT_SCALE_UPDATE => {
+            tail.has_scale_tail_reason != 0 && tail.has_scale_tail_end != 0 && !open
+        }
+        EVENT_THERMAL => {
+            // The producer initializes the thermal member for this event tag.
+            return if unsafe { event.payload.thermal.phase } == THERMAL_CLOSE {
+                SCHEDULE_FIT
+            } else {
+                RECORD_ONLY
+            };
+        }
+        _ => false,
+    };
+    if !closing {
+        return RECORD_ONLY;
+    }
+    if loss.is_some_and(|l| {
+        same_id(&event.start.id, &l.start.id)
+            || (l.has_secondary != 0 && same_id(&event.start.id, &l.secondary_start.id))
+    }) {
+        return RECOVER_LOSS;
+    }
+    if event.kind != EVENT_DISCARD && matches!(event.terminal_status, COMPLETE | INCOMPLETE) {
+        PUBLISH_HISTORY
+    } else {
+        RECORD_ONLY
+    }
+}
+
 fn matches_start(a: &Start, b: &Start) -> bool {
     same_id(&a.id, &b.id)
         && same_id(&a.recipe_id, &b.recipe_id)

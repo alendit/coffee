@@ -13,10 +13,9 @@ void shot_history_revision_advance() {
 __attribute__((noinline))
 bool process_shot_store_event(ShotStorage &storage, coffee_shot_event_t &event) {
     if (!storage.db.ready) return false;
-    coffee_shot_loss_t loss = {};
-    const bool has_loss = shot_loss_snapshot(&loss);
-    if (has_loss && shot_store_event_closes_history(event) &&
-        shot_loss_matches_event(loss, event)) {
+    auto &loss = storage.files.loss_slot();
+    const auto route = coffee_storage_route(&event, shot_loss_snapshot(&loss) ? &loss : nullptr);
+    if (route == COFFEE_SQL_RECOVER_LOSS) {
         const bool stored = process_shot_loss_snapshot(storage, loss);
         if (stored) shot_history_revision_advance();
         return stored;
@@ -34,14 +33,8 @@ bool process_shot_store_event(ShotStorage &storage, coffee_shot_event_t &event) 
         shot_store_failed(storage, event, rc);
         return false;
     }
-    const bool completed_history = shot_store_event_closes_history(event) &&
-        (event.type == COFFEE_SHOT_EVENT_TERMINAL ||
-         event.type == COFFEE_SHOT_EVENT_SCALE_UPDATE) &&
-        (event.terminal_status == COFFEE_SHOT_COMPLETE ||
-         event.terminal_status == COFFEE_SHOT_INCOMPLETE);
-    if (completed_history) shot_history_revision_advance();
-    if (event.type == COFFEE_SHOT_EVENT_THERMAL &&
-        event.thermal.phase == COFFEE_SHOT_THERMAL_CLOSE) {
+    if (route == COFFEE_SQL_PUBLISH_HISTORY) shot_history_revision_advance();
+    if (route == COFFEE_SQL_SCHEDULE_FIT) {
         auto &fit = storage.query.temperature_fit;
         fit.start = event.start;
         fit.close_reason = event.thermal.close_reason;
@@ -56,7 +49,7 @@ bool process_shot_loss_latch(ShotStorage &storage) {
     if (!storage.db.ready ||
         s_shot_event_queue == nullptr ||
         uxQueueMessagesWaiting(s_shot_event_queue) != 0) return false;
-    coffee_shot_loss_t loss = {};
+    auto &loss = storage.files.loss_slot();
     if (!shot_loss_snapshot(&loss)) return false;
     return process_shot_loss_snapshot(storage, loss);
 }

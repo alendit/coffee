@@ -42,11 +42,6 @@ set_source_files_properties(
     PROPERTIES COMPILE_OPTIONS "-Os"
 )
 
-# Decode every admission branch with the same direct control flow
-# used in the recovery image. No change to SQLite's compiler options.
-set_property(SOURCE "${CMAKE_CURRENT_LIST_DIR}/shot_store.cpp"
-    APPEND PROPERTY COMPILE_OPTIONS "-fno-jump-tables" "-fno-tree-switch-conversion")
-
 target_sources(usermod_coffee_uart INTERFACE
     ${CMAKE_CURRENT_LIST_DIR}/coffee_uart.c
     ${CMAKE_CURRENT_LIST_DIR}/machine_profile.c

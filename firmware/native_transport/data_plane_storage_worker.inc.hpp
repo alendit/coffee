@@ -9,10 +9,10 @@ bool storage_capture(StorageFiles &files, bool mounted) {
     return true;
 }
 
-// Keep serialized event, loss and query scratch in separate stack frames.
+// Borrow queue scratch only for this turn.
 __attribute__((noinline))
 bool storage_shot_event(ShotStorage &storage, bool &waiting_close) {
-    coffee_shot_event_t event = {};
+    auto &event = storage.files.event_slot();
     if (!s_shot_event_queue) return false;
     // The worker is the sole consumer. Leave a second close in FIFO
     // order until the prior fit releases its slot.
@@ -44,7 +44,7 @@ bool storage_shot_query(ShotStorage &storage) {
     if (s_shot_job_queue == nullptr) {
         return false;
     }
-    coffee_shot_request_t shot_request = {};
+    auto &shot_request = storage.files.request_slot();
     if (xQueueReceive(s_shot_job_queue, &shot_request, 0) != pdTRUE) {
         return false;
     }

@@ -4,6 +4,13 @@
 // Storage returns one receipt per synchronous operation. No SQLite handle,
 // prepared statement or borrowed queue entry is kept in the Rust state.
 #define COFFEE_SQL_STORAGE_BYTES 544U
+
+// A dequeued shot has exactly one continuation after successful storage.
+#define COFFEE_SQL_RECORD_ONLY 0U
+#define COFFEE_SQL_PUBLISH_HISTORY 1U
+#define COFFEE_SQL_RECOVER_LOSS 2U
+#define COFFEE_SQL_SCHEDULE_FIT 3U
+
 #define COFFEE_SQL_DONE 0U
 #define COFFEE_SQL_CLEAR 1U
 #define COFFEE_SQL_ROLLBACK 2U
@@ -54,6 +61,8 @@ typedef struct {
 } coffee_sql_receipt_t;
 
 #ifdef __cplusplus
+extern "C" uint8_t coffee_storage_route(
+    const coffee_shot_event_t *event, const coffee_shot_loss_t *loss);
 extern "C" uint8_t coffee_admission_step(
     void *state, coffee_staged_shot_t *row, const coffee_shot_event_t *event,
     const coffee_shot_loss_t *loss, coffee_sql_receipt_t *receipt,

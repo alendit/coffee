@@ -2,6 +2,7 @@
 
 #include "data_plane.h"
 #include "ota_journal.h"
+#include "storage_commands.h"
 #include <new>
 
 struct OtaCommand {
@@ -40,7 +41,29 @@ static_assert(sizeof(ActivationScratch) <= kStorageIoBufferBytes, "activation wo
 struct StorageFiles {
     OtaCommand ota;
     StorageJournal journal;
-    alignas(ActivationScratch) uint8_t bytes[kStorageIoBufferBytes];
+    // A turn handles either a capture, OTA, query, or a shot plus its
+    // detached loss snapshot. Fitting lives outside this arena across turns.
+    alignas(ActivationScratch) alignas(coffee_shot_request_t)
+    alignas(coffee_shot_event_t) alignas(coffee_shot_loss_t)
+    uint8_t bytes[kStorageIoBufferBytes];
+
+    static constexpr size_t alignment = alignof(coffee_shot_loss_t);
+    static constexpr size_t loss_offset =
+        (sizeof(coffee_shot_event_t) + alignment - 1) / alignment * alignment;
+    static_assert(loss_offset + sizeof(coffee_shot_loss_t) <= sizeof(bytes),
+                  "event and loss must not overlap");
+    static_assert(sizeof(coffee_shot_request_t) <= sizeof(bytes), "request workspace");
+
+    // Queue copies initialize the whole entry before its first read.
+    coffee_shot_event_t &event_slot() {
+        return *new (bytes) coffee_shot_event_t;
+    }
+    coffee_shot_loss_t &loss_slot() {
+        return *new (bytes + loss_offset) coffee_shot_loss_t;
+    }
+    coffee_shot_request_t &request_slot() {
+        return *new (bytes) coffee_shot_request_t;
+    }
 
     StorageFiles() = default;
     StorageFiles(const StorageFiles &) = delete;

@@ -664,10 +664,6 @@ int main() {
             ], cwd=ROOT, text=True, capture_output=True, timeout=120)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             data_plane_source = read_native_source("data_plane.cpp")
-            history_close_start = data_plane_source.index(
-                "bool shot_store_event_closes_history(")
-            history_close_end = data_plane_source.index(
-                "bool shot_loss_matches_event(", history_close_start)
             history_revision_start = data_plane_source.index(
                 "void shot_history_revision_advance() {")
             fit_start = data_plane_source.index(
@@ -680,9 +676,7 @@ int main() {
             process_end = data_plane_source.index(
                 "__attribute__((noinline))\nbool process_shot_loss_latch(",
                 process_start)
-            fit_helpers = data_plane_source[
-                history_close_start:history_close_end] + \
-                data_plane_source[fit_start:fit_temperature_end] + \
+            fit_helpers = data_plane_source[fit_start:fit_temperature_end] + \
                 data_plane_source[history_revision_start:process_end]
             fit_types = '#include "shot_storage.hpp"\n'
             fit_support = r'''
@@ -701,10 +695,6 @@ static int s_lock = 0;
 #define portENTER_CRITICAL(lock) ((void)(lock))
 #define portEXIT_CRITICAL(lock) ((void)(lock))
 static bool shot_loss_snapshot(coffee_shot_loss_t *) { return false; }
-static bool shot_loss_matches_event(const coffee_shot_loss_t &,
-                                    const coffee_shot_event_t &) {
-    return false;
-}
 static bool process_shot_loss_snapshot(ShotStorage &, const coffee_shot_loss_t &) {
     return false;
 }
