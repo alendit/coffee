@@ -5859,7 +5859,7 @@ int main() {
                 str(NATIVE / "brew_pump_decision.cpp"),
                 str(NATIVE / "coffee_sqlite_vfs.cpp"), str(sqlite_object),
                 session_object(work, replay=True),
-                *rust_link_args(feature="pump-host,client-host"),
+                *rust_link_args(feature="pump-host"),
                 "-o", str(executable),
             ]
             built = subprocess.run(command, cwd=ROOT, text=True,

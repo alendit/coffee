@@ -4,6 +4,7 @@
 use std::{collections::BTreeMap, env, fmt::Write, fs, path::PathBuf};
 
 const HEADERS: &[&str] = &[
+    "client_commands",
     "bookoo_scale",
     "scale_manager",
     "pump_strength_status",
@@ -62,6 +63,7 @@ const RECORDS: &[(&str, &str)] = &[
     ("touch_event_batch", "TouchBatch"),
     ("radio_turn", "RadioTurn"),
     ("pump_flow_debug_page_record", "DebugRow"),
+    ("client_view", "ClientView"),
     ("pump_flow_debug_page", "DebugPage"),
     ("pump_flow_debug_command", "PumpReceipt"),
     ("pump_flow_debug_decision", "PumpDebug"),
@@ -256,6 +258,7 @@ fn main() {
         ("COFFEE_WORKER_IO_", "worker_commands.rs"),
         ("COFFEE_SQL_", "storage_commands.rs"),
         ("COFFEE_DB_", "database_commands.rs"),
+        ("COFFEE_CLIENT_", "client_commands.rs"),
         ("COFFEE_BOOK_", "recipe_commands.rs"),
     ] {
         let mut commands = String::new();
