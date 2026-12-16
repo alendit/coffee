@@ -18,7 +18,7 @@ static void apply_brew_terminal(TelemetryState *state,
         portENTER_CRITICAL(&s_lock);
         const bool active = s_progress.decision.profile_active;
         auto trace = s_progress.trace(COFFEE_PROFILE_TRACE_PREDICTIVE_YIELD);
-        memcpy(shot_id, s_pump_strength.shot_id, sizeof(shot_id));
+        coffee_pump_view(&s_pump_strength, nullptr, shot_id);
         portEXIT_CRITICAL(&s_lock);
         if (active) {
             trace.action = COFFEE_PROFILE_FINISH;

@@ -2,7 +2,7 @@
 //! A pressure plateau saturates at its first drive. A requested flow above
 //! the achievable maximum instead uses the entire drive range.
 mod controller;
-mod learn;
+pub(crate) mod learn;
 mod port;
 pub(crate) mod state;
 

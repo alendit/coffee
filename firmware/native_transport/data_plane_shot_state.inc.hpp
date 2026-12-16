@@ -3,19 +3,12 @@
 void publish_selected_recipe(const coffee_shot_recipe_t &recipe,
                              const coffee_profile_program_t &program) {
     const float profile_yield = coffee_profile_yield_target(&program);
-    bool notify_worker = false;
     portENTER_CRITICAL(&s_lock);
-    const uint32_t previous_generation = s_pump_strength.desired_generation;
-    const bool idle_target_pending = s_pump_strength.idle_apply_pending != 0;
-    const bool reset_once = s_pump_strength.reset_once != 0;
     s_recipes.selected.set(recipe, program, profile_yield);
     (void)coffee_pump_strength_select_recipe(&s_pump_strength, recipe.id,
         recipe.revision, recipe.preinfusion_enabled ?
             recipe.preinfusion_start_percent : recipe.pump_strength_percent);
-    notify_worker = (reset_once || idle_target_pending) &&
-        s_pump_strength.desired_generation != previous_generation;
     portEXIT_CRITICAL(&s_lock);
-    if (notify_worker) pump_strength_notify_worker();
 }
 
 void set_shot_store_health(uint8_t state, const char *error) {
@@ -223,11 +216,13 @@ extern "C" bool recorder_emit_event(void *, coffee_shot_event_t *event,
         event->pump_strength_percent_valid = 0;
         event->pump_strength_percent = 0;
         /* Bind a sample to the request for its own active shot at emission. */
-        if (s_pump_strength.shot_active && s_pump_strength.desired_valid &&
-            s_pump_strength.desired_percent <= 100U &&
-            strcmp(s_pump_strength.shot_id, event->start.id) == 0) {
+        char id[COFFEE_SHOT_ID_BYTES];
+        const auto pump = pump_view(s_pump_strength, id);
+        if (pump.shot_active && pump.desired_valid &&
+            pump.desired_percent <= 100U &&
+            strcmp(id, event->start.id) == 0) {
             event->pump_strength_percent_valid = 1;
-            event->pump_strength_percent = s_pump_strength.desired_percent;
+            event->pump_strength_percent = pump.desired_percent;
         }
     }
     portEXIT_CRITICAL(&s_lock);

@@ -13,6 +13,7 @@ use crate::{
 use core::mem::MaybeUninit;
 
 pub(crate) mod decision;
+mod projection;
 mod receipts;
 mod shot;
 
@@ -314,12 +315,13 @@ pub(super) extern "C" fn coffee_pump_apply(
     r: &Request,
     settings: Option<&Settings>,
     learning: Option<&Learning>,
+    effects: Option<&mut MaybeUninit<crate::snapshots::DriveEffects>>,
 ) -> bool {
-    match op {
+    let previous = s.desired_generation;
+    let accepted = match op {
         op::SELECT => s.select(r),
         op::OVERRIDE => s.manual(r),
         op::RELEASE => {
-            let previous = s.desired_generation;
             s.flush(false);
             if s.shot_active != 0 {
                 let shot = s.shot_id;
@@ -340,6 +342,27 @@ pub(super) extern "C" fn coffee_pump_apply(
         }
         op::FLUSH => s.flush(r.active != 0),
         op::STEAM => s.steam(r.active != 0),
+        op::QUEUE_INTERFACE => {
+            if !s.request(r.start_percent, r.revision) {
+                return false;
+            }
+            s.readiness = WAITING;
+            s.calibration(&PumpTurn::EMPTY);
+            s.error[0] = 0;
+            true
+        }
+        op::STOP_FAILED => {
+            if s.shot_active == 0
+                || !decision::same(&s.shot_id, &r.shot_id)
+                || r.revision == 0
+                || s.preinfusion.generation != r.revision
+            {
+                return false;
+            }
+            pre::coffee_preinfusion_stop_request_failed(Some(&mut s.preinfusion));
+            true
+        }
+        #[cfg(not(target_arch = "xtensa"))]
         op::CHANGE_INTERFACE => s.request(r.start_percent, r.revision),
         #[cfg(not(target_arch = "xtensa"))]
         op::PREEMPT => {
@@ -351,5 +374,12 @@ pub(super) extern "C" fn coffee_pump_apply(
         #[cfg(not(target_arch = "xtensa"))]
         op::SET_BLOOM_DRIVE => s.bloom_drive(r.percent),
         _ => false,
+    };
+    if let Some(out) = effects {
+        out.write(crate::snapshots::DriveEffects {
+            notify: (accepted && previous != s.desired_generation) as u8,
+            idle_started: (accepted && s.shot_active == 0 && s.idle_apply_pending != 0) as u8,
+        });
     }
+    accepted
 }

@@ -787,7 +787,7 @@ int main(void) {
 
 #include "brew_observations.hpp"
 #include "shot_store.h"
-#include "pump_flow_controller.hpp"
+#include "pump_strength_state.hpp"
 
 enum { COFFEE_BREW_OWNER_ID = 0x42525701U,
        COFFEE_BREW_OUTPUT_OWNER_ID = 0x42525703U };
@@ -802,8 +802,6 @@ typedef struct {
     uint8_t reserved_path;
     float total_demand;
 } coffee_brew_status_t;
-typedef struct { coffee_pump_flow_controller_t flow; }
-    coffee_pump_strength_state_t;
 static int s_lock;
 #include "shot_recipes.hpp"
 ShotRecipes s_recipes;
@@ -844,7 +842,7 @@ struct TelemetryState {
     FakeRecorder shot_recorder;
     coffee_brew_status_t thermal_brew_status;
     coffee_shot_live_summary_t thermal_live_summary;
-    coffee_pump_flow_controller_t thermal_flow;
+    coffee_drive_inlet_t thermal_flow;
     uint64_t thermal_last_sample_us;
     float sensor_c;
     struct {
@@ -896,10 +894,9 @@ int main() {
     state.shot_recorder.cup_at_us = now - 50000;
     state.shot_recorder.live.preinfusion.has_bloom_start_us = 1;
     state.shot_recorder.live.preinfusion.bloom_start_us = now - 100;
-    state.thermal_flow.state = COFFEE_PUMP_FLOW_TRACKING;
-    state.thermal_flow.predicted_flow_g_s = 1.45f;
-    state.thermal_flow.last_sample_us = now - 1000;
-    s_pump_strength.flow = state.thermal_flow;
+    s_pump_strength.flow.state = COFFEE_PUMP_FLOW_TRACKING;
+    s_pump_strength.flow.predicted_flow_g_s = 1.45f;
+    s_pump_strength.flow.last_sample_us = now - 1000;
     s_runtime_status.engaged = 1;
     s_runtime_status.control_mode = 1;
     s_runtime_status.brew_override_enabled = 1;
@@ -987,7 +984,7 @@ int main() {
             built = subprocess.run([
                 compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
                 "-I", str(ROOT / "firmware/native_transport"),
-                str(harness_path), "-o", str(executable),
+                str(harness_path), *rust_link_args(), "-o", str(executable),
             ], cwd=ROOT, text=True, capture_output=True, timeout=30)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             result = subprocess.run([str(executable)], cwd=ROOT,

@@ -326,106 +326,9 @@ void pump_strength_copy_status(
     const coffee_pump_strength_state_t &source,
     coffee_pump_strength_status_t *destination) {
     if (destination == nullptr) return;
-    memset(destination, 0, sizeof(*destination));
-    destination->idle_generation = source.idle_generation;
-    destination->desired_generation = source.desired_generation;
-    destination->selected_recipe_revision = source.selected_recipe_revision;
-    destination->pending_recipe_revision = source.pending_recipe_revision;
-    destination->worker_available = source.worker_available;
-    destination->shot_active = source.shot_active;
-    destination->selected_percent = source.selected_percent;
-    destination->shot_recipe_percent = source.shot_recipe_percent;
-    destination->pending_override = source.pending_override;
-    destination->pending_percent = source.pending_percent;
-    destination->idle_request_valid = source.idle_request_valid;
-    destination->idle_apply_pending = source.idle_apply_pending;
-    destination->active_override = source.active_override;
-    destination->active_override_percent = source.active_override_percent;
-    destination->set_ack_uncertain = source.set_ack_uncertain;
-    destination->recovery_pending = source.recovery_pending;
-    destination->desired_valid = source.desired_valid;
-    destination->desired_percent = source.desired_percent;
-    destination->acknowledged_valid = source.acknowledged_valid;
-    destination->acknowledged_percent = source.acknowledged_percent;
-    destination->readiness = source.readiness;
-    destination->frequency_valid = source.frequency_valid;
-    destination->frequency_hz = source.frequency_hz;
-    destination->calibration_ready = source.calibration_ready;
-    destination->reset_once = source.reset_once;
-    destination->flow_enabled = source.flow_enabled;
-    destination->flow_shot_enabled = source.flow.enabled;
-    destination->flow_target_valid = source.flow.target_valid;
-    destination->flow_observed_valid = source.flow.observed_valid;
-    destination->flow_prediction_valid =
-        source.flow.state == COFFEE_PUMP_FLOW_TRACKING &&
-        isfinite(source.flow.predicted_flow_g_s);
-    destination->flow_at_limit = source.flow.at_limit;
-    destination->flow_pressure_inhibited = source.flow.pressure_limited;
-    destination->flow_pressure_limited = source.flow.pressure_limited;
-    destination->flow_ramp_complete = source.flow.ramp_complete;
-    destination->flow_effective_pressure_limit_mbar =
-        source.flow.effective_pressure_limit_mbar;
-    destination->flow_estimated_opv_mbar = source.flow.estimated_opv_mbar;
-    destination->flow_change_pending = source.shot_active &&
-        !coffee_pump_flow_settings_equal(&source.flow_settings,
-                                         &source.flow.settings);
-    destination->flow_state = source.flow.state;
-    destination->flow_reason = source.flow.reason;
-    destination->flow_delay_ms = source.flow_delay_ms;
-    destination->flow_shot_delay_ms = source.flow.delay_ms;
-    destination->flow_revision = source.flow_revision;
-    destination->flow_shot_revision = source.flow_shot_revision;
-    destination->flow_sample_received_us = source.flow.last_sample_us;
-    destination->flow_ramp_complete_us = source.flow.ramp_complete_us;
-    destination->flow_target_output_g = source.flow.target_output_g;
-    destination->flow_target_time_s = source.flow.target_time_s;
-    destination->flow_target_g_s = source.flow.target_g_s;
-    destination->flow_observed_g_s = source.flow.observed_flow_g_s;
-    destination->flow_predicted_g_s = source.flow.predicted_flow_g_s;
-    destination->flow_target_drive_percent = source.flow.target_drive_percent;
-    destination->flow_effective_percent =
-        static_cast<float>(source.desired_percent);
-    destination->flow_settings = source.flow_settings;
-    destination->flow_shot_settings = source.shot_active ?
-        source.flow.settings : source.flow_settings;
-    destination->preinfusion_enabled = source.preinfusion.enabled;
-    destination->preinfusion_phase = source.preinfusion.phase;
-    destination->preinfusion_failure_reason =
-        source.preinfusion.failure_reason;
-    destination->preinfusion_stop_request_failed =
-        source.preinfusion.stop_request_failed;
-    destination->preinfusion_start_percent =
-        source.preinfusion.start_percent;
-    destination->preinfusion_target_pressure_mbar =
-        source.preinfusion.target_pressure_mbar;
-    destination->preinfusion_acquisition_deadline_us =
-        source.preinfusion.acquisition_deadline_us;
-    destination->bloom_start_us = source.preinfusion.bloom_start_us;
-    destination->bloom_end_us = source.preinfusion.bloom_end_us;
-    destination->normal_brew_start_us =
-        source.preinfusion.normal_brew_start_us;
-    destination->startup_calibration_state =
-        source.startup_calibration_state;
-    destination->startup_calibration_valid =
-        source.startup_calibration_valid;
-    destination->startup_calibration_frequency_valid =
-        source.startup_calibration_frequency_valid;
-    destination->startup_calibration_frequency_hz =
-        source.startup_calibration_frequency_hz;
-    destination->startup_calibration_get_valid =
-        source.startup_calibration_get_valid;
-    destination->startup_calibration_get_percent =
-        source.startup_calibration_get_percent;
-    coffee_text_copy(destination->startup_calibration_error,
-        sizeof(destination->startup_calibration_error), source.startup_calibration_error);
-    memcpy(destination->selected_recipe_id, source.selected_recipe_id,
-           sizeof(destination->selected_recipe_id));
-    memcpy(destination->pending_recipe_id, source.pending_recipe_id,
-           sizeof(destination->pending_recipe_id));
-    memcpy(destination->shot_id, source.shot_id,
-           sizeof(destination->shot_id));
-    coffee_text_copy(destination->error, sizeof(destination->error), source.error);
+    coffee_pump_status(&source, destination);
 }
+
 
 void pump_strength_notify_worker() {
     TaskHandle_t task = nullptr;
@@ -588,8 +491,9 @@ extern "C" bool coffee_data_plane_start(void) {
     s_data_plane_start_error[0] = '\0';
     if (!s_pump_strength_initialized) {
         coffee_pump_strength_init(&s_pump_strength);
-        coffee_pump_flow_learning_state_default(
-            &s_pump_strength.flow_settings, &s_pump_flow_learning_state);
+        coffee_pump_flow_settings_t settings;
+        coffee_pump_view(&s_pump_strength, nullptr, nullptr, nullptr, nullptr, &settings);
+        coffee_pump_flow_learning_state_default(&settings, &s_pump_flow_learning_state);
         memset(&s_pump_link_status, 0, sizeof(s_pump_link_status));
         s_pump_link_status.selected_interface_mode =
             COFFEE_PUMP_INTERFACE_UART;
@@ -826,8 +730,8 @@ extern "C" bool coffee_data_plane_start(void) {
         portENTER_CRITICAL(&s_lock);
         if (pump_created == pdPASS) {
             s_pump_strength_task = pump_task;
-            pump_work_pending = s_pump_strength.shot_active ||
-                                s_pump_strength.reset_once ||
+            const auto pump = pump_view(s_pump_strength);
+            pump_work_pending = pump.shot_active || pump.reset_once ||
                                 s_pump_startup_telemetry_safe;
         } else {
             coffee_pump_strength_worker_available(&s_pump_strength, false,

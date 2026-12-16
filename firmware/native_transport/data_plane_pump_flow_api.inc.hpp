@@ -55,16 +55,12 @@ extern "C" bool coffee_data_plane_pump_interface_select(
     const bool machine_idle =
         s_brew_observations.shot_idle_locked(s_status) &&
         !s_pump_auto_stop_handoff.pending && s_pump_strength_task != nullptr;
-    accepted = machine_idle && coffee_pump_strength_interface_request(
-        &s_pump_strength, mode, expected_idle_generation);
-    if (accepted) {
-        coffee_pump_link_pending(&s_pump_link_status);
-        s_pump_strength.readiness = COFFEE_PUMP_STRENGTH_WAITING;
-        coffee_pump_strength_startup_calibration_update(
-            &s_pump_strength, COFFEE_PUMP_STARTUP_CALIBRATION_WAITING,
-            false, 0, false, 0, nullptr);
-        coffee_pump_strength_set_error(&s_pump_strength, nullptr);
-    }
+    coffee_drive_request_t request = {};
+    request.start_percent = mode;
+    request.revision = expected_idle_generation;
+    accepted = machine_idle && coffee_pump_apply(
+        &s_pump_strength, COFFEE_DRIVE_QUEUE_INTERFACE, &request);
+    if (accepted) coffee_pump_link_pending(&s_pump_link_status);
     portEXIT_CRITICAL(&s_lock);
     if (accepted) pump_strength_notify_worker();
     return accepted;
@@ -87,8 +83,9 @@ extern "C" bool coffee_data_plane_pump_strength_auto_stop_admit(
     if (observed_now_us == 0 || admitted_us > observed_now_us) return false;
     bool accepted = false;
     portENTER_CRITICAL(&s_lock);
-    const bool current_pump_shot = s_pump_strength.shot_active &&
-        strcmp(s_pump_strength.shot_id, shot_id) == 0;
+    char id[COFFEE_SHOT_ID_BYTES];
+    const bool current_pump_shot = pump_view(s_pump_strength, id).shot_active &&
+        strcmp(id, shot_id) == 0;
     const bool current_observation =
         s_brew_observations.auto_stop_observation_current_locked(
             s_status, shot_id, run_generation, lifecycle_epoch, admitted_us);
@@ -111,13 +108,14 @@ extern "C" bool coffee_data_plane_pump_strength_auto_stop_cancel(
     if (shot_id == nullptr || owner_id == 0 || run_generation == 0 ||
         lifecycle_epoch == 0) return false;
     bool cancelled = false;
+    char id[COFFEE_SHOT_ID_BYTES];
     portENTER_CRITICAL(&s_lock);
     if (s_pump_auto_stop_handoff.pending &&
         s_pump_auto_stop_handoff.owner_id == owner_id &&
         s_pump_auto_stop_handoff.run_generation == run_generation &&
         s_pump_auto_stop_handoff.lifecycle_epoch == lifecycle_epoch &&
-        s_pump_strength.shot_active &&
-        strcmp(s_pump_strength.shot_id, shot_id) == 0) {
+        pump_view(s_pump_strength, id).shot_active &&
+        strcmp(id, shot_id) == 0) {
         memset(&s_pump_auto_stop_handoff, 0,
                sizeof(s_pump_auto_stop_handoff));
         cancelled = true;
@@ -128,61 +126,44 @@ extern "C" bool coffee_data_plane_pump_strength_auto_stop_cancel(
 
 extern "C" void coffee_data_plane_preinfusion_stop_failed(
     const char *shot_id, uint32_t generation) {
-    if (shot_id == nullptr || generation == 0) return;
+    coffee_drive_request_t request = {};
+    if (!coffee_pump_strength_copy_id(request.shot_id, shot_id)) return;
+    request.revision = generation;
     portENTER_CRITICAL(&s_lock);
-    if (s_pump_strength.shot_active &&
-        strcmp(s_pump_strength.shot_id, shot_id) == 0 &&
-        s_pump_strength.preinfusion.generation == generation) {
-        coffee_preinfusion_stop_request_failed(
-            &s_pump_strength.preinfusion);
+    if (coffee_pump_apply(&s_pump_strength, COFFEE_DRIVE_STOP_FAILED, &request))
         coffee_pump_strength_next_generation(&s_brew_pump_command_generation);
-    }
     portEXIT_CRITICAL(&s_lock);
+}
+
+static bool pump_manual_command(uint8_t command, uint32_t percent,
+    const char *expected_shot_id, uint32_t generation) {
+    coffee_drive_request_t request = {};
+    if (!pump_drive_id(request.shot_id, expected_shot_id)) return false;
+    request.revision = generation;
+    request.percent = percent;
+    if (command == COFFEE_DRIVE_RESET) request.at = now_us();
+    coffee_drive_effects_t effects = {};
+    portENTER_CRITICAL(&s_lock);
+    const bool accepted = !s_pump_auto_stop_handoff.pending &&
+        coffee_pump_apply(&s_pump_strength, command, &request, nullptr, nullptr, &effects);
+    if (accepted) coffee_pump_strength_next_generation(&s_brew_pump_command_generation);
+    portEXIT_CRITICAL(&s_lock);
+    if (effects.notify) pump_strength_notify_worker();
+    if (effects.idle_started) coffee_uart_startup_prime_cancel();
+    return accepted;
 }
 
 extern "C" bool coffee_data_plane_pump_strength_override(
     uint32_t percent, const char *expected_shot_id,
     uint32_t expected_idle_generation) {
-    if (percent > 100U) return false;
-    bool accepted = false;
-    bool notify_worker = false;
-    bool idle_target_started = false;
-    portENTER_CRITICAL(&s_lock);
-    const uint32_t previous_generation = s_pump_strength.desired_generation;
-    accepted = !s_pump_auto_stop_handoff.pending &&
-        coffee_pump_strength_override(&s_pump_strength, percent,
-            expected_shot_id, expected_idle_generation);
-    if (accepted) coffee_pump_strength_next_generation(&s_brew_pump_command_generation);
-    notify_worker = accepted &&
-        s_pump_strength.desired_generation != previous_generation;
-    idle_target_started = accepted && !s_pump_strength.shot_active &&
-        s_pump_strength.idle_apply_pending;
-    portEXIT_CRITICAL(&s_lock);
-    if (notify_worker) pump_strength_notify_worker();
-    if (idle_target_started) coffee_uart_startup_prime_cancel();
-    return accepted;
+    return percent <= 100U && pump_manual_command(COFFEE_DRIVE_OVERRIDE, percent,
+        expected_shot_id, expected_idle_generation);
 }
 
 extern "C" bool coffee_data_plane_pump_strength_reset(
     const char *expected_shot_id, uint32_t expected_idle_generation) {
-    bool accepted = false;
-    bool notify_worker = false;
-    bool idle_target_started = false;
-    const uint64_t handback_us = now_us();
-    portENTER_CRITICAL(&s_lock);
-    const uint32_t previous_generation = s_pump_strength.desired_generation;
-    accepted = !s_pump_auto_stop_handoff.pending &&
-        coffee_pump_strength_reset(&s_pump_strength,
-            expected_shot_id, expected_idle_generation, handback_us);
-    if (accepted) coffee_pump_strength_next_generation(&s_brew_pump_command_generation);
-    notify_worker = accepted &&
-        s_pump_strength.desired_generation != previous_generation;
-    idle_target_started = accepted && !s_pump_strength.shot_active &&
-        s_pump_strength.idle_apply_pending;
-    portEXIT_CRITICAL(&s_lock);
-    if (notify_worker) pump_strength_notify_worker();
-    if (idle_target_started) coffee_uart_startup_prime_cancel();
-    return accepted;
+    return pump_manual_command(COFFEE_DRIVE_RESET, 0,
+        expected_shot_id, expected_idle_generation);
 }
 
 extern "C" bool coffee_data_plane_pump_flow_configure(
@@ -190,7 +171,7 @@ extern "C" bool coffee_data_plane_pump_flow_configure(
     if (delay_ms > 5000U) return false;
     coffee_pump_flow_settings_t settings = {};
     portENTER_CRITICAL(&s_lock);
-    settings = s_pump_strength.flow_settings;
+    coffee_pump_view(&s_pump_strength, nullptr, nullptr, nullptr, nullptr, &settings);
     portEXIT_CRITICAL(&s_lock);
     settings.enabled = enabled ? 1U : 0U;
     settings.delay_ms = static_cast<uint16_t>(delay_ms);
@@ -218,71 +199,14 @@ extern "C" bool coffee_data_plane_pump_flow_configure_state(
     const coffee_pump_flow_model_t *model,
     const coffee_pump_flow_learning_state_t *learning_state,
     uint32_t expected_revision) {
-    if (!coffee_pump_flow_settings_valid(settings)) return false;
-    if (learning_state != nullptr &&
-        (!coffee_pump_flow_learning_state_valid(learning_state) ||
-         fabsf(learning_state->mean_drive_exponent -
-             settings->drive_exponent) > 0.0001f ||
-         fabsf(learning_state->mean_pressure_coefficient_per_bar -
-             settings->pressure_coefficient_per_bar) > 0.0001f ||
-         learning_state->delay_ms != settings->delay_ms)) return false;
-    if (model != nullptr && (model->flow_valid > 1U ||
-            model->pressure_valid > 1U)) return false;
-    if (model != nullptr) {
-        for (uint8_t index = 0;
-             index < COFFEE_PUMP_FLOW_CALIBRATION_POINTS; ++index) {
-            if (model->flow_cg_s[index] >
-                    2000U ||
-                model->pressure_mbar[index] > 12000U) return false;
-        }
-    }
-    bool accepted = false;
+    if (!coffee_pump_calibration_valid(settings, model, learning_state)) return false;
     bool notify_worker = false;
     portENTER_CRITICAL(&s_lock);
-    const uint32_t previous_generation = s_pump_strength.desired_generation;
-    const coffee_pump_flow_settings_t previous_settings =
-        s_pump_strength.flow_settings;
-    accepted = !s_pump_auto_stop_handoff.pending &&
-        coffee_pump_strength_flow_configure_settings(&s_pump_strength,
-            settings, expected_revision);
-    if (accepted) {
-        if (model != nullptr) s_pump_flow_model = *model;
-        if (learning_state != nullptr) {
-            s_pump_flow_learning_state = *learning_state;
-        } else {
-            coffee_pump_flow_learning_state_t next_learning =
-                s_pump_flow_learning_state;
-            if (!coffee_pump_flow_learning_state_valid(&next_learning))
-                coffee_pump_flow_learning_state_default(settings,
-                                                        &next_learning);
-            const bool coefficients_changed =
-                fabsf(previous_settings.drive_exponent -
-                    settings->drive_exponent) > 0.0001f ||
-                fabsf(previous_settings.pressure_coefficient_per_bar -
-                    settings->pressure_coefficient_per_bar) > 0.0001f;
-            const bool delay_changed = previous_settings.delay_ms !=
-                settings->delay_ms;
-            if (coefficients_changed) {
-                next_learning.covariance_nn = 4.0f;
-                next_learning.covariance_nk = 0.0f;
-                next_learning.covariance_kk = 0.25f;
-            }
-            if (delay_changed) {
-                memset(next_learning.delay_log_evidence, 0,
-                    sizeof(next_learning.delay_log_evidence));
-                next_learning.delay_observations = 0U;
-            }
-            next_learning.mean_drive_exponent = settings->drive_exponent;
-            next_learning.mean_pressure_coefficient_per_bar =
-                settings->pressure_coefficient_per_bar;
-            next_learning.delay_ms = settings->delay_ms;
-            s_pump_flow_learning_state = next_learning;
-        }
-        s_pump_flow_model_revision = s_pump_strength.flow_revision;
-        coffee_pump_strength_next_generation(&s_brew_pump_command_generation);
-    }
-    notify_worker = accepted &&
-        s_pump_strength.desired_generation != previous_generation;
+    const bool accepted = !s_pump_auto_stop_handoff.pending &&
+        coffee_pump_configure(&s_pump_strength, &s_pump_flow_model,
+            &s_pump_flow_learning_state, &s_pump_flow_model_revision,
+            expected_revision, settings, model, learning_state, &notify_worker);
+    if (accepted) coffee_pump_strength_next_generation(&s_brew_pump_command_generation);
     portEXIT_CRITICAL(&s_lock);
     if (notify_worker) pump_strength_notify_worker();
     return accepted;
@@ -304,7 +228,7 @@ extern "C" bool coffee_data_plane_pump_flow_learning_commit(const char *shot_id,
     if (shot_id == nullptr || !coffee_pump_flow_learning_state_valid(learning))
         return false;
     portENTER_CRITICAL(&s_lock);
-    const bool accepted = !s_pump_strength.shot_active &&
+    const bool accepted = !pump_view(s_pump_strength).shot_active &&
         expected_revision == s_pump_flow_learning_completed_revision &&
         strcmp(shot_id, s_pump_flow_learning_completed_shot_id) == 0 &&
         coffee_pump_strength_flow_learning_promote(&s_pump_strength, shot_id,
@@ -317,12 +241,7 @@ extern "C" bool coffee_data_plane_pump_flow_learning_commit(const char *shot_id,
 extern "C" bool coffee_data_plane_steam_water_ready(void) {
     bool ready = false;
     portENTER_CRITICAL(&s_lock);
-    if (s_pump_strength.steam_mode && s_pump_strength.worker_available &&
-        !s_pump_strength.shot_active && !s_pump_strength.active_override &&
-        !s_pump_strength.brew_flush_override &&
-        s_pump_strength.desired_valid &&
-        s_pump_strength.desired_percent == COFFEE_PUMP_STRENGTH_DEFAULT_PERCENT &&
-        !s_pump_strength.set_ack_uncertain) {
+    if (pump_view(s_pump_strength).steam_ready) {
         coffee_brew_input_t input = {};
         s_brew_observations.copy_brew_input_locked(&input);
         input.now_us = now_us();

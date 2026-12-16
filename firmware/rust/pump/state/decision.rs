@@ -108,7 +108,7 @@ impl Pending {
     }
 }
 
-fn same(a: &Id, b: &Id) -> bool {
+pub(super) fn same(a: &Id, b: &Id) -> bool {
     for (&x, &y) in a.iter().zip(b) {
         if x != y {
             return false;

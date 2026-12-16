@@ -35,15 +35,13 @@ extern "C" void coffee_data_plane_set_identity(const char *runtime_id,
             coffee_pump_flow_settings_t reset_settings = {};
             coffee_pump_flow_settings_default(&reset_settings);
             reset_settings.enabled = 0U;
-            if (!coffee_pump_flow_settings_equal(
-                    &s_pump_strength.flow_settings, &reset_settings)) {
-                const uint32_t previous_generation =
-                    s_pump_strength.desired_generation;
+            coffee_pump_flow_settings_t settings;
+            const auto prior = pump_view(s_pump_strength, nullptr, nullptr, &settings);
+            if (!coffee_pump_flow_settings_equal(&settings, &reset_settings)) {
                 (void)coffee_pump_strength_flow_configure_settings(
-                    &s_pump_strength, &reset_settings,
-                    s_pump_strength.flow_revision);
-                notify_pump_worker = s_pump_strength.desired_generation !=
-                    previous_generation;
+                    &s_pump_strength, &reset_settings, prior.flow_revision);
+                notify_pump_worker = pump_view(s_pump_strength).desired_generation !=
+                    prior.desired_generation;
             }
             memset(&s_pump_flow_model, 0, sizeof(s_pump_flow_model));
             s_pump_flow_model_revision = 0U;

@@ -116,14 +116,11 @@ bool pump_gate(bool startup) {
     bool reset_pending = false;
     portENTER_CRITICAL(&s_lock);
     observations = s_brew_observations.pump_gate_locked(s_status);
-    observations.shot_active = observations.shot_active ||
-        s_pump_strength.shot_active != 0;
-    idle_control_active = s_pump_strength.idle_request_valid != 0 ||
-        s_pump_strength.idle_apply_pending != 0 ||
-        (startup && (s_pump_strength.interface_request_pending != 0 ||
-                     s_pump_strength.interface_request_active != 0));
-    active_override = s_pump_strength.active_override != 0;
-    reset_pending = s_pump_strength.reset_once != 0;
+    const auto pump = pump_view(s_pump_strength);
+    observations.shot_active = observations.shot_active || pump.shot_active != 0;
+    idle_control_active = pump.idle_control || (startup && pump.interface_busy);
+    active_override = pump.active_override != 0;
+    reset_pending = pump.reset_once != 0;
     portEXIT_CRITICAL(&s_lock);
     return coffee_brew_startup_prime_safe(&observations.input, now_us(),
         observations.shot_active,

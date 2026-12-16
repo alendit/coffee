@@ -15,7 +15,7 @@ const LEARNING_PERIOD: u64 = 500_000;
 const AVERAGING_LEAD: u64 = 500_000;
 const DELAYS: usize = 21;
 
-#[derive(Copy, Clone)]
+#[derive(Copy, Clone, Default)]
 #[repr(C)]
 pub struct Learning {
     valid: u8,
@@ -104,6 +104,30 @@ impl Learning {
             && det >= -0.00001
             && self.evidence.iter().all(|v| (-32.0..=0.0001).contains(v))
     }
+    pub(super) fn revise(&mut self, old: &Settings, new: &Settings) {
+        if !self.valid() {
+            // Fixed-size numeric state. Drop stale statistics before installing
+            // the prior for the new settings.
+            *self = Self::default();
+            self.configure(new);
+            return;
+        }
+        if (old.exponent - new.exponent).abs() > 0.0001
+            || (old.coefficient - new.coefficient).abs() > 0.0001
+        {
+            self.nn = 4.0;
+            self.nk = 0.0;
+            self.kk = 0.25;
+        }
+        if old.delay != new.delay {
+            self.evidence = [0.0; DELAYS];
+            self.observations = 0;
+        }
+        self.exponent = new.exponent;
+        self.coefficient = new.coefficient;
+        self.delay = new.delay;
+    }
+
     fn configure(&mut self, settings: &Settings) {
         self.valid = 1;
         self.delay = settings.delay;

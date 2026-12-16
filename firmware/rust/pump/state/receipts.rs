@@ -79,7 +79,7 @@ impl State {
         self.waiting();
     }
 
-    fn calibration(&mut self, t: &PumpTurn) {
+    pub(super) fn calibration(&mut self, t: &PumpTurn) {
         let confirmed = t.state == CALIBRATED
             && t.frequency_valid != 0
             && (45..=65).contains(&t.frequency)

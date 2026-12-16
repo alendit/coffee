@@ -7,6 +7,17 @@
 #include <cstdio>
 #include <cstring>
 
+static coffee_pump_strength_state_t s_pump_strength;
+static coffee_pump_flow_learning_state_t s_pump_flow_learning_state;
+static coffee_pump_flow_model_t s_pump_flow_model;
+static uint32_t s_pump_flow_model_revision, s_brew_pump_command_generation;
+static struct { bool pending; } s_pump_auto_stop_handoff;
+static bool woken;
+static void pump_strength_notify_worker() { woken = true; }
+#define portENTER_CRITICAL(lock) ((void)0)
+#define portEXIT_CRITICAL(lock) ((void)0)
+#include "pump_publication.inc"
+
 static void emit(float value) {
     if (std::isnan(value)) std::printf(" nan");
     else std::printf(" %a", static_cast<double>(value));
@@ -16,6 +27,37 @@ template<typename T> static void emit(T v) {
 }
 template<typename... T> static void trace(const T &...values) {
     (emit(values), ...);
+}
+
+static void configure(unsigned trial, const coffee_pump_strength_state_t &pump,
+                      coffee_pump_flow_model_t model) {
+    s_pump_strength = pump;
+    s_pump_flow_model = {};
+    s_pump_flow_model_revision = 0;
+    s_brew_pump_command_generation = 1;
+    s_pump_auto_stop_handoff.pending = trial % 23 == 1;
+    woken = false;
+    auto next = pump.flow_settings;
+    coffee_pump_flow_learning_state_default(&next, &s_pump_flow_learning_state);
+    auto &prior = s_pump_flow_learning_state;
+    prior.covariance_nn = 2;
+    prior.delay_log_evidence[3] = -3;
+    prior.delay_observations = 10;
+    if (trial & 1) next.drive_exponent += 0.1f;
+    if (trial & 2) next.delay_ms += 25;
+    if (trial & 4) next.enabled = 0;
+    auto replacement = prior;
+    if (trial & 8) prior.valid = 0;
+    if (trial & 16) replacement.mean_drive_exponent = next.drive_exponent;
+    if (trial % 11 == 3) model.pressure_mbar[7] = 12001;
+    if (trial % 13 == 4) model.flow_cg_s[8] = 2001;
+    const bool accepted = coffee_data_plane_pump_flow_configure_state(
+        &next, (trial & 32) ? nullptr : &model, (trial & 64) ? &replacement : nullptr,
+        pump.flow_revision + (trial % 17 == 5));
+    trace(accepted, woken, s_brew_pump_command_generation, s_pump_flow_model_revision,
+          s_pump_strength.desired_percent, s_pump_flow_model.flow_cg_s[8], prior.valid,
+          prior.mean_drive_exponent, prior.covariance_nn, prior.delay_ms,
+          prior.delay_observations, prior.delay_log_evidence[3]);
 }
 
 static void scenario(unsigned trial) {
@@ -161,7 +203,15 @@ static void scenario(unsigned trial) {
               status.profile_inlet_ml_s, status.flow_ramp_complete_us,
               result.debug_valid, d.flags, d.desired_percent, d.predicted_flow_g_s,
               d.target_drive_percent, d.forecast_bar, d.preview_bar, d.shadow_drive_percent);
-        std::printf(" %s|%s|%s\n", pump.shot_id, pump.error, result.completed_shot_id);
+        coffee_pump_strength_status_t published;
+        pump_strength_copy_status(pump, &published);
+        trace(published.flow_change_pending, published.flow_shot_settings.delay_ms,
+              published.flow_effective_percent, published.flow_prediction_valid,
+              published.flow_predicted_g_s, published.preinfusion_acquisition_deadline_us,
+              published.normal_brew_start_us, published.bloom_end_us, published.readiness,
+              published.flow_pressure_limited, published.flow_sample_received_us);
+        if (step == 85 || step == 159) configure(trial, pump, model);
+        std::printf(" %s|%s|%s\n", published.shot_id, published.error, result.completed_shot_id);
     }
 }
 

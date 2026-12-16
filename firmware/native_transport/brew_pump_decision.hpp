@@ -6,6 +6,9 @@
 #include "brew_profile.hpp"
 #include "brew_owner.h"
 
+extern "C" void coffee_pump_project(const coffee_pump_strength_state_t *,
+    coffee_brew_runtime_snapshot_t *);
+
 // A synchronous loan from coffee_brew_enter, valid only until coffee_brew_leave.
 struct coffee_brew_access_t {
     coffee_pump_strength_state_t *pump;

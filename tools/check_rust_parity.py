@@ -244,8 +244,17 @@ def compare_pump(base, archive):
         binary = base / ("decisions-" + label)
         native = root / "firmware/native_transport"
         args = ["-DREFERENCE"] if root == base else [archive]
+        # Exercise the production publisher and calibration admission with
+        # the same state each completed transaction exposes to the UI.
+        publication = (native / "data_plane.cpp").read_text()
+        commands = (native / "data_plane_pump_flow_api.inc.hpp").read_text()
+        (base / "pump_publication.inc").write_text(
+            publication[publication.index("void pump_strength_copy_status("):
+                        publication.index("void pump_strength_notify_worker(")] +
+            commands[commands.index('extern "C" bool coffee_data_plane_pump_flow_configure_state('):
+                     commands.index('extern "C" bool coffee_data_plane_pump_flow_shot_fit(')])
         subprocess.run(["c++", "-std=c++17", "-Wall", "-Wextra", "-Werror",
-                        "-O2", "-ffp-contract=off", "-I", native,
+                        "-O2", "-ffp-contract=off", "-I", native, "-I", base,
                         ROOT / "tools/native_transport/compare_pump_transaction.cpp",
                         native / "brew_pump_decision.cpp", *args, "-lm", "-o", binary],
                        check=True)

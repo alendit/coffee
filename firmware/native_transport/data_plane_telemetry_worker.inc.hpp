@@ -56,16 +56,14 @@ void pump_strength_startup_gate_notify(TelemetryState *state) {
     const uint64_t at_us = now_us();
     bool became_safe = false;
     portENTER_CRITICAL(&s_lock);
+    const auto pump = pump_view(s_pump_strength);
     const bool is_safe = coffee_brew_startup_prime_safe(
         &state->brew_input, at_us,
         state->brew_input.timer_state == COFFEE_MACHINE_TIMER_SHOT ||
             state->brew_input.timer_state == COFFEE_MACHINE_TIMER_CLEANING ||
-            s_pump_strength.shot_active ||
+            pump.shot_active ||
             !s_brew_observations.shot_idle_locked(s_status),
-        s_pump_strength.idle_request_valid != 0 ||
-            s_pump_strength.idle_apply_pending != 0,
-        s_pump_strength.active_override != 0,
-        s_pump_strength.reset_once != 0);
+        pump.idle_control != 0, pump.active_override != 0, pump.reset_once != 0);
     became_safe = is_safe && !s_pump_startup_telemetry_safe;
     s_pump_startup_telemetry_safe = is_safe;
     portEXIT_CRITICAL(&s_lock);

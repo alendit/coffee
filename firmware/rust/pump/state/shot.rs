@@ -198,3 +198,63 @@ impl State {
         true
     }
 }
+
+// Check the ten calibration points and the learning evidence before the
+// publisher takes the lock. A disabled model may have either curve missing.
+#[unsafe(no_mangle)]
+pub(super) extern "C" fn coffee_pump_calibration_valid(
+    settings: Option<&Settings>,
+    model: Option<&crate::pump::Model>,
+    learning: Option<&Learning>,
+) -> bool {
+    let Some(s) = settings else {
+        return false;
+    };
+    if let Some(prior) = learning {
+        if !prior.valid()
+            || (prior.exponent - s.exponent).abs() > 0.0001
+            || (prior.coefficient - s.coefficient).abs() > 0.0001
+            || prior.delay != s.delay
+        {
+            return false;
+        }
+    }
+    model.is_none_or(|m| {
+        m.flow_valid <= 1
+            && m.pressure_valid <= 1
+            && m.flow.iter().all(|v| *v <= 2000)
+            && m.pressure.iter().all(|v| *v <= 12000)
+    })
+}
+
+// The immutable inputs are borrowed by the caller through validation and
+// publication. Recheck the live revision and publish all changes together.
+#[unsafe(no_mangle)]
+pub(super) extern "C" fn coffee_pump_configure(
+    state: &mut State,
+    calibration: &mut crate::pump::Model,
+    prior: &mut Learning,
+    revision: &mut u32,
+    expected: u32,
+    settings: &Settings,
+    model: Option<&crate::pump::Model>,
+    learning: Option<&Learning>,
+    notify: &mut bool,
+) -> bool {
+    let old = state.flow_settings;
+    let generation = state.desired_generation;
+    if !state.configure(settings, expected) {
+        return false;
+    }
+    if let Some(m) = model {
+        *calibration = *m;
+    }
+    if let Some(l) = learning {
+        *prior = *l;
+    } else {
+        prior.revise(&old, settings);
+    }
+    *revision = state.flow_revision;
+    *notify = generation != state.desired_generation;
+    true
+}

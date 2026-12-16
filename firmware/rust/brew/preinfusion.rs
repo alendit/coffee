@@ -19,10 +19,10 @@ pub struct Controller {
     pub(crate) reason: u8,
     pub(crate) stop_failed: u8,
     stop_issued: u8,
-    percent: u8,
+    pub(crate) percent: u8,
     pub(crate) pressure: u16,
     pub(crate) generation: u32,
-    deadline: u64,
+    pub(crate) deadline: u64,
     pressurized_until: u64,
     bloom_until: u64,
     pub(crate) bloom_start: u64,
@@ -139,7 +139,7 @@ pub extern "C" fn coffee_preinfusion_fail(controller: Option<&mut Controller>, r
     controller.is_some_and(|c| c.fail(reason))
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_preinfusion_stop_request_failed(controller: Option<&mut Controller>) {
     if let Some(c) = controller.filter(|c| c.enabled != 0 && c.phase == FAILED) {
         c.stop_failed = 1;

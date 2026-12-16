@@ -1,4 +1,4 @@
-#include "pump_strength_state.hpp"
+#include "brew_pump_decision.hpp"
 #include "pump_strength_protocol.h"
 #include "cores3_port_power_safety.hpp"
 #include "brew_safety.h"
@@ -1080,7 +1080,8 @@ static int test_idle_pump_set_and_recipe_handoff(void) {
           race_state.frequency_hz == 49 && !race_state.reset_once &&
           race_state.idle_apply_pending && race_state.desired_percent == 100);
 
-    coffee_pump_strength_state_t failed_state = {};
+    BrewPumpDecisionScratch unconfirmed = {};
+    auto &failed_state = unconfirmed.candidate;
     coffee_pump_strength_init(&failed_state);
     coffee_pump_strength_worker_available(&failed_state, true, nullptr);
     CHECK(coffee_pump_strength_select_recipe(&failed_state, "espresso", 1, 73));
@@ -1107,10 +1108,23 @@ static int test_idle_pump_set_and_recipe_handoff(void) {
           failed_state.set_ack_uncertain && failed_state.reset_once &&
           failed_state.readiness == COFFEE_PUMP_STRENGTH_ERROR &&
           strcmp(failed_state.error, "set_no_ack") == 0);
+    coffee_brew_runtime_snapshot_t shot = {};
+    shot.input.timer_state = COFFEE_MACHINE_TIMER_SHOT;
+    shot.shot_live.phase = COFFEE_SHOT_LIVE_MACHINE;
+    strcpy(shot.shot_live.shot_id, "latched-shot");
+    shot.shot_live.start_monotonic_us = 1000000U;
+    shot.shot_live.shot_scale_epoch = shot.shot_live.scale_flow_epoch = 1;
+    auto &measurement = shot.pump_measurements;
+    measurement.scale_generation = measurement.scale_flow_epoch = 1;
+    measurement.scale_valid = measurement.scale_flow_valid = 1;
+    measurement.reported_flow_cg_s = 400;
+    measurement.pressure_valid = measurement.pressure_fresh = 1;
     for (uint32_t sample = 0; sample < 15; ++sample) {
-        const uint64_t at_us = 1100000U + sample * 100000U;
-        (void)coffee_pump_strength_flow_observe(&failed_state, true, 1000000U,
-            1, 1, 1, true, true, 1, sample + 1, at_us, 400, at_us, 1);
+        shot.input.now_us = measurement.scale_received_us = 1100000U + sample * 100000U;
+        measurement.pressure_received_us = shot.input.now_us;
+        measurement.pressure_sequence = sample + 1;
+        measurement.scale_sequence = sample + 1;
+        coffee_brew_pump_decision_calculate(&unconfirmed, &shot);
     }
     CHECK(failed_state.desired_percent == 73 &&
           failed_state.flow.state == COFFEE_PUMP_FLOW_CALIBRATION_MISSING &&

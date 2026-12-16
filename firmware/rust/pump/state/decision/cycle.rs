@@ -142,10 +142,10 @@ impl State {
     }
 }
 
-impl State {
-    pub(in crate::pump::state) fn project(&self, status: &mut PumpDecision) {
-        let p = &self.preinfusion;
-        status.preinfusion = Projection {
+impl Preinfusion {
+    pub(in crate::pump::state) fn projection(&self) -> Projection {
+        let p = self;
+        Projection {
             has_bloom_start_us: (p.bloom_start != 0) as u8,
             has_bloom_end_us: (p.bloom_end != 0) as u8,
             has_normal_brew_start_us: (p.brew_start != 0) as u8,
@@ -154,7 +154,13 @@ impl State {
             bloom_start_us: p.bloom_start,
             bloom_end_us: p.bloom_end,
             normal_brew_start_us: p.brew_start,
-        };
+        }
+    }
+}
+
+impl State {
+    pub(in crate::pump::state) fn project(&self, status: &mut PumpDecision) {
+        status.preinfusion = self.preinfusion.projection();
         status.flow_ramp_complete = self.flow.ramp;
         status.flow_ramp_complete_us = self.flow.handoff;
     }

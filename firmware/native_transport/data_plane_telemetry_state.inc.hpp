@@ -4,7 +4,7 @@ struct TelemetryState {
     const coffee_capture_record_t *capture_record = nullptr;
     CoffeeShotRecorder shot_recorder{};
     coffee_brew_status_t thermal_brew_status = {};
-    coffee_pump_flow_controller_t thermal_flow = {};
+    coffee_drive_inlet_t thermal_flow = {};
     uint64_t thermal_last_sample_us = 0;
     coffee_bookoo_timer_phase_observer_t bookoo_timer_phase = {};
     uint8_t gicar_buffer[2U * COFFEE_BUILTIN_FRAME_GICAR_REPLY_LENGTH] = {};

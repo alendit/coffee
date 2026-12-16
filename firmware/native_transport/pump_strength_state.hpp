@@ -13,6 +13,15 @@
 #include "pump_flow_controller.hpp"
 #include "preinfusion_controller.hpp"
 
+#ifdef ESP_PLATFORM
+struct alignas(8) coffee_pump_strength_state_t {
+    uint8_t bytes[536];
+    coffee_pump_strength_state_t() = default;
+    coffee_pump_strength_state_t(const coffee_pump_strength_state_t &) = delete;
+    coffee_pump_strength_state_t &operator=(const coffee_pump_strength_state_t &) = delete;
+};
+#else
+// The host comparison harness also inspects the legacy field layout.
 typedef struct {
     uint32_t idle_generation;
     uint32_t desired_generation;
@@ -68,20 +77,10 @@ typedef struct {
     char startup_calibration_error[COFFEE_PUMP_STRENGTH_ERROR_BYTES];
 } coffee_pump_strength_state_t;
 
-static inline void coffee_pump_preinfusion_snapshot(
-        const coffee_preinfusion_controller_t *controller,
-        coffee_shot_preinfusion_t *status) {
-    memset(status, 0, sizeof(*status));
-    status->has_bloom_start_us = controller->bloom_start_us != 0U;
-    status->has_bloom_end_us = controller->bloom_end_us != 0U;
-    status->has_normal_brew_start_us =
-        controller->normal_brew_start_us != 0U;
-    status->failure_reason = controller->failure_reason;
-    status->stop_request_failed = controller->stop_request_failed;
-    status->bloom_start_us = controller->bloom_start_us;
-    status->bloom_end_us = controller->bloom_end_us;
-    status->normal_brew_start_us = controller->normal_brew_start_us;
-}
+static_assert(sizeof(coffee_pump_strength_state_t) == 536 &&
+              offsetof(coffee_pump_strength_state_t, flow) == 104 &&
+              offsetof(coffee_pump_strength_state_t, shot_id) == 434, "Pump publication layout");
+#endif
 
 static inline void coffee_pump_strength_next_generation(uint32_t *generation) {
     if (generation == nullptr) return;
@@ -100,18 +99,31 @@ static inline bool coffee_pump_strength_copy_id(
     return true;
 }
 
-
-static_assert(sizeof(coffee_pump_strength_state_t) == 536 &&
-              offsetof(coffee_pump_strength_state_t, flow) == 104 &&
-              offsetof(coffee_pump_strength_state_t, shot_id) == 434, "Pump publication layout");
-
 extern "C" {
+void coffee_pump_status(const coffee_pump_strength_state_t *, coffee_pump_strength_status_t *);
+void coffee_pump_view(const coffee_pump_strength_state_t *, coffee_drive_view_t *,
+    char * = nullptr, coffee_shot_preinfusion_t * = nullptr,
+    coffee_drive_inlet_t * = nullptr, coffee_pump_flow_settings_t * = nullptr);
+bool coffee_pump_calibration_valid(const coffee_pump_flow_settings_t *,
+    const coffee_pump_flow_model_t *, const coffee_pump_flow_learning_state_t *);
+bool coffee_pump_configure(coffee_pump_strength_state_t *, coffee_pump_flow_model_t *,
+    coffee_pump_flow_learning_state_t *, uint32_t *, uint32_t,
+    const coffee_pump_flow_settings_t *, const coffee_pump_flow_model_t *,
+    const coffee_pump_flow_learning_state_t *, bool *);
 void coffee_pump_initialize(coffee_pump_strength_state_t *);
 bool coffee_pump_apply(coffee_pump_strength_state_t *, uint8_t,
     const coffee_drive_request_t *, const coffee_pump_flow_settings_t * = nullptr,
-    const coffee_pump_flow_learning_state_t * = nullptr);
+    const coffee_pump_flow_learning_state_t * = nullptr, coffee_drive_effects_t * = nullptr);
 int32_t coffee_pump_receipt(coffee_pump_strength_state_t *, uint8_t,
                             coffee_pump_turn_t *, bool idle = false);
+}
+
+static inline coffee_drive_view_t pump_view(const coffee_pump_strength_state_t &state,
+    char *id = nullptr, coffee_shot_preinfusion_t *pre = nullptr,
+    coffee_pump_flow_settings_t *settings = nullptr) {
+    coffee_drive_view_t view;
+    coffee_pump_view(&state, &view, id, pre, nullptr, settings);
+    return view;
 }
 
 static inline bool pump_drive_id(char *out, const char *id) {
@@ -133,6 +145,7 @@ static inline void coffee_pump_strength_worker_available(
     coffee_pump_receipt(state, COFFEE_DIMMER_AVAILABLE, &t);
 }
 
+#ifndef ESP_PLATFORM
 static inline bool coffee_pump_strength_interface_request(
     coffee_pump_strength_state_t *state, uint8_t mode,
     uint32_t expected_idle_generation) {
@@ -142,7 +155,6 @@ static inline bool coffee_pump_strength_interface_request(
     return state && coffee_pump_apply(state, COFFEE_DRIVE_CHANGE_INTERFACE, &r);
 }
 
-#ifndef ESP_PLATFORM
 static inline void coffee_pump_strength_interface_preempt_for_shot(
     coffee_pump_strength_state_t *state) {
     coffee_drive_request_t r = {};
@@ -222,8 +234,6 @@ static inline bool coffee_pump_strength_preinfusion_set_drive(
     return state && coffee_pump_apply(state, COFFEE_DRIVE_SET_BLOOM_DRIVE, &r);
 }
 
-#endif
-
 static inline bool coffee_pump_strength_override(
     coffee_pump_strength_state_t *state, uint32_t percent,
     const char *expected_shot_id, uint32_t expected_idle_generation) {
@@ -244,7 +254,6 @@ static inline bool coffee_pump_strength_reset(
     return state && coffee_pump_apply(state, COFFEE_DRIVE_RESET, &r);
 }
 
-#ifndef ESP_PLATFORM
 static inline bool coffee_pump_strength_end_shot(
     coffee_pump_strength_state_t *state, const char *expected_shot_id,
     uint32_t end_percent = COFFEE_PUMP_STRENGTH_DEFAULT_PERCENT) {
@@ -276,6 +285,7 @@ static inline bool coffee_pump_strength_flow_learning_promote(
     return state && coffee_pump_apply(state, COFFEE_DRIVE_PROMOTE, &r, nullptr, learning);
 }
 
+#ifndef ESP_PLATFORM
 static inline void coffee_pump_strength_startup_calibration_update(
     coffee_pump_strength_state_t *state, uint8_t calibration_state,
     bool frequency_valid, uint8_t frequency_hz, bool get_valid,
@@ -297,61 +307,6 @@ static inline void coffee_pump_strength_set_error(
     coffee_pump_turn_t t = {};
     coffee_text_copy(t.error, sizeof(t.error), error ? error : "");
     coffee_pump_receipt(state, COFFEE_DIMMER_CANCELLED, &t);
-}
-
-#ifndef ESP_PLATFORM
-static inline bool coffee_pump_strength_flow_observe(
-    coffee_pump_strength_state_t *state, bool onset_valid,
-    uint64_t onset_us, uint32_t current_scale_epoch,
-    uint32_t onset_scale_epoch, uint32_t sample_scale_epoch,
-    bool sample_valid, bool flow_valid,
-    uint32_t sample_generation, uint32_t sample_sequence,
-    uint64_t sample_received_us, int32_t reported_flow_cg_s,
-    uint64_t now_us, uint32_t shot_scale_epoch = 0,
-    bool pressure_fresh = true, int32_t filtered_pressure_mbar = 0,
-    const coffee_pump_flow_model_t *model = nullptr,
-    uint32_t pressure_sequence = 0U,
-    uint64_t pressure_received_us = 0U,
-    bool ramp_complete = false, bool normal_flow_allowed = true,
-    uint64_t handoff_us = 0U) {
-    if (state == nullptr) return false;
-    uint8_t desired = state->desired_percent;
-    (void)coffee_pump_flow_controller_observe(&state->flow,
-        state->shot_active != 0, state->active_override != 0,
-        state->desired_percent, onset_valid, onset_us,
-        current_scale_epoch, onset_scale_epoch, sample_scale_epoch,
-        sample_valid, flow_valid,
-        sample_generation, sample_sequence, sample_received_us,
-        reported_flow_cg_s, now_us, &desired, shot_scale_epoch,
-        pressure_fresh, filtered_pressure_mbar, model, pressure_sequence,
-        pressure_received_us, ramp_complete,
-        state->acknowledged_valid != 0, state->acknowledged_percent,
-        normal_flow_allowed, handoff_us);
-    if (state->shot_active && state->flow_enabled && !state->flow.enabled &&
-        !state->flow.pressure_limited) {
-        state->flow.state = COFFEE_PUMP_FLOW_NEXT_SHOT;
-        state->flow.reason = COFFEE_PUMP_FLOW_REASON_NEXT_SHOT;
-    }
-    if (state->active_override) {
-        if (state->flow.pressure_release_seen) {
-            desired = static_cast<uint8_t>(fminf(state->active_override_percent,
-                state->flow.shot_drive_ceiling_percent));
-            state->flow.output_percent = static_cast<float>(desired);
-        } else if (!state->flow.pressure_limited ||
-                   desired >= state->desired_percent) {
-            return false;
-        }
-    }
-    if (desired == state->desired_percent) return false;
-    state->desired_percent = desired;
-    state->desired_valid = 1;
-    if (!state->set_ack_uncertain) {
-        state->readiness = state->worker_available ?
-            COFFEE_PUMP_STRENGTH_WAITING : COFFEE_PUMP_STRENGTH_UNAVAILABLE;
-        coffee_pump_strength_set_error(state, nullptr);
-    }
-    coffee_pump_strength_next_generation(&state->desired_generation);
-    return true;
 }
 
 extern "C" bool coffee_pump_inspect_target(const coffee_pump_strength_state_t *,

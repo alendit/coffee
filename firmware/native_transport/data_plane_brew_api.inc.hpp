@@ -212,34 +212,8 @@ extern "C" bool coffee_data_plane_brew_runtime_snapshot(
     if (snapshot->pump_recipe.valid &&
         snapshot->pump_recipe.profile_kind == COFFEE_RECIPE_STAGES) {
         snapshot->pump_decision = s_progress.decision;
-    } else {
-        coffee_pump_preinfusion_snapshot(&s_pump_strength.preinfusion,
-                                         &snapshot->pump_decision.preinfusion);
-        snapshot->pump_decision.flow_ramp_complete = s_pump_strength.flow.ramp_complete;
-        snapshot->pump_decision.flow_ramp_complete_us = s_pump_strength.flow.ramp_complete_us;
     }
-    if (snapshot->native_request.valid) {
-        snapshot->native_request.flow_ramp_complete =
-            s_pump_strength.flow.ramp_complete;
-        snapshot->native_request.flow_ramp_complete_us =
-            s_pump_strength.flow.ramp_complete_us;
-        snapshot->native_request.output_so_far_g =
-            snapshot->native_request.execution_start_us == snapshot->shot_live.start_monotonic_us &&
-            strcmp(snapshot->native_request.shot_id, snapshot->shot_live.shot_id) == 0 &&
-            snapshot->shot_live.has_last_weight_delta &&
-            snapshot->shot_live.last_weight_delta_cg > 0 ?
-                (float)snapshot->shot_live.last_weight_delta_cg / 100.0f :
-                0.0f;
-    }
-    if (s_pump_strength.shot_active &&
-        s_pump_strength.preinfusion.phase == COFFEE_PREINFUSION_FAILED) {
-        snapshot->preinfusion_failure_reason =
-            s_pump_strength.preinfusion.failure_reason;
-        snapshot->preinfusion_generation =
-            s_pump_strength.preinfusion.generation;
-        memcpy(snapshot->preinfusion_shot_id, s_pump_strength.shot_id,
-               sizeof(snapshot->preinfusion_shot_id));
-    }
+    coffee_pump_project(&s_pump_strength, snapshot);
     portEXIT_CRITICAL(&s_lock);
     return true;
 }

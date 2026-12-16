@@ -18,6 +18,12 @@
 #define COFFEE_DRIVE_BLOOM 12U
 #define COFFEE_DRIVE_SET_BLOOM_DRIVE 13U
 #define COFFEE_DRIVE_RELEASE 14U
+#define COFFEE_DRIVE_QUEUE_INTERFACE 15U
+#define COFFEE_DRIVE_STOP_FAILED 16U
+
+typedef struct {
+    uint8_t notify, idle_started;
+} coffee_drive_effects_t;
 
 typedef struct {
     uint64_t at;
@@ -29,3 +35,17 @@ typedef struct {
     char shot_id[COFFEE_SHOT_ID_BYTES];
     char recipe_id[COFFEE_SHOT_ID_BYTES];
 } coffee_drive_request_t;
+
+// Detached views allow hot readers to avoid copying the 536-byte state.
+typedef struct {
+    uint32_t desired_generation, flow_revision;
+    uint8_t shot_active, preinfusion_enabled, idle_control, idle_apply_pending;
+    uint8_t interface_busy, active_override, reset_once, desired_valid;
+    uint8_t desired_percent, steam_ready;
+} coffee_drive_view_t;
+
+typedef struct {
+    uint64_t last_sample_us;
+    float predicted_flow_g_s;
+    uint8_t state;
+} coffee_drive_inlet_t;
