@@ -216,7 +216,7 @@ int main() {
                               if line.startswith("constexpr size_t k") and
                               ("QueueDepth =" in line or "kShotJobJsonBytes =" in line))
         harness = r'''
-#include "data_plane.h"
+#include "recipe_book.h"
 #include "gicar_egress_parser.hpp"
 #include "builtin_protocol.h"
 #include "brew_runtime.h"
@@ -316,7 +316,7 @@ int main() {
                startup.brew->flow_debug_slot_index == -1);
         assert(allocations.at(startup.shots) == sizeof(ShotStorage));
         assert(allocations.at(startup.shots->json) == kShotJobJsonBytes);
-        assert(!startup.shots->db.ready && !startup.shots->db.connection);
+        assert(!startup.shots->db.ready && !startup.shots->db.error[0]);
         assert(allocations.count(startup.brew) && allocations.count(startup.telemetry));
         assert(live_queues == 5);
     }
