@@ -16,28 +16,54 @@ use core::{
 include!(concat!(env!("OUT_DIR"), "/radio_commands.rs"));
 
 type Batch = [RawFrame; CAPACITY];
+// The device uses separate linked adapters. Only the recurring path
+// may borrow a batch, a scale event or the most recent snapshot.
+#[cfg(target_arch = "xtensa")]
+unsafe extern "C" {
+    fn coffee_scale_startup(op: u8, turn: &mut RadioTurn) -> i32;
+    fn coffee_scale_service(
+        op: u8,
+        turn: &mut RadioTurn,
+        batch: Option<&mut Batch>,
+        event: Option<&Event>,
+        sample: Option<&Snapshot>,
+    ) -> i32;
+}
+
+#[cfg(not(target_arch = "xtensa"))]
 type Service =
     extern "C" fn(u8, &mut RadioTurn, Option<&mut Batch>, Option<&Event>, Option<&Snapshot>) -> i32;
 
 #[repr(C)]
 pub struct Driver {
-    startup: Service,
-    service: Service,
+    #[cfg(not(target_arch = "xtensa"))]
+    pub startup: extern "C" fn(u8, &mut RadioTurn) -> i32,
+    #[cfg(not(target_arch = "xtensa"))]
+    pub service: Service,
     gatt: Ops,
 }
 
-// Immutable function pointers checked at task creation. No context
-// pointer, allocator, owner or caller stack escapes a turn.
-#[inline(never)]
-extern "C" fn invoke(
-    service: Service,
-    op: u8,
-    turn: &mut RadioTurn,
-    batch: Option<&mut Batch>,
-    event: Option<&Event>,
-    sample: Option<&Snapshot>,
-) -> i32 {
-    service(op, turn, batch, event, sample)
+impl Driver {
+    #[inline(always)]
+    fn service(
+        &self,
+        op: u8,
+        turn: &mut RadioTurn,
+        batch: Option<&mut Batch>,
+        event: Option<&Event>,
+        sample: Option<&Snapshot>,
+    ) -> i32 {
+        #[cfg(not(target_arch = "xtensa"))]
+        {
+            (self.service)(op, turn, batch, event, sample)
+        }
+        #[cfg(target_arch = "xtensa")]
+        // SAFETY: the owner lends these disjoint buffers for a single
+        // synchronous operation. The adapter copies any queued value.
+        unsafe {
+            coffee_scale_service(op, turn, batch, event, sample)
+        }
+    }
 }
 
 struct Manager<'a> {
@@ -57,11 +83,19 @@ fn wait_ms(now: u64, deadlines: &[u64; 5]) -> u32 {
 
 impl Manager<'_> {
     fn io(&mut self, op: u8) -> i32 {
-        invoke(self.driver.service, op, &mut self.turn, None, None, None)
+        self.driver.service(op, &mut self.turn, None, None, None)
     }
 
     fn startup(&mut self, op: u8) -> i32 {
-        invoke(self.driver.startup, op, &mut self.turn, None, None, None)
+        #[cfg(not(target_arch = "xtensa"))]
+        {
+            (self.driver.startup)(op, &mut self.turn)
+        }
+        #[cfg(target_arch = "xtensa")]
+        // SAFETY: initialization returns before this turn is reused.
+        unsafe {
+            coffee_scale_startup(op, &mut self.turn)
+        }
     }
 
     fn start(&mut self) -> bool {
@@ -101,14 +135,8 @@ impl Manager<'_> {
     }
 
     fn record(&mut self, event: &Event) {
-        invoke(
-            self.driver.service,
-            RECORD,
-            &mut self.turn,
-            None,
-            Some(event),
-            None,
-        );
+        self.driver
+            .service(RECORD, &mut self.turn, None, Some(event), None);
     }
 
     fn report_loss(&mut self, reason: u8, first: u64, last: u64, count: u32) {
@@ -138,14 +166,9 @@ impl Manager<'_> {
     fn take_samples(&mut self, batch: &mut Batch) {
         let lost = self.turn.lost;
         let dropped = self.turn.dropped;
-        let count = invoke(
-            self.driver.service,
-            DETACH,
-            &mut self.turn,
-            Some(batch),
-            None,
-            None,
-        );
+        let count = self
+            .driver
+            .service(DETACH, &mut self.turn, Some(batch), None, None);
         self.report_loss(
             SCALE_REASON_HANDOFF_LOSS,
             self.turn.handoff_first,
@@ -165,8 +188,7 @@ impl Manager<'_> {
             }
         }
         self.processor.latest.lost_frames = self.turn.lost;
-        invoke(
-            self.driver.service,
+        self.driver.service(
             PUBLISH,
             &mut self.turn,
             None,

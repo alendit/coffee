@@ -76,7 +76,7 @@ UART_TX = {"coffee_uart_" + name for name in (
 DIRECT_IMPORTS = {
     *UART_TX, "coffee_uart_worker_io", "coffee_uart_supervisor_io",
     "telemetry_service", "recorder_emit_event", "recorder_make_start",
-    "coffee_ble_output_stop_snapshot",
+    "coffee_ble_output_stop_snapshot", "coffee_scale_startup", "coffee_scale_service",
     "coffee_brew_capture", "coffee_brew_fit_locked", "coffee_brew_trace",
     "coffee_uart_preinfusion_update",
     "coffee_brew_enter",
@@ -131,7 +131,6 @@ CALLBACKS = {"coffee::transport::" + name for name in (
 CALLBACKS.add("coffee::display::worker::invoke")
 CALLBACKS.add("coffee::display::touch::invoke")
 CALLBACKS.add("coffee::storage::invoke")
-CALLBACKS.add("coffee::scale::manager::invoke")
 CALLBACKS.update("coffee::pump::port::" + name for name in (
     "create", "attach", "release", "read", "write", "probe",
     "clock", "pressure", "serial", "power", "selection", "publish", "exchange",

@@ -18,10 +18,7 @@ static void push(uint32_t generation, uint64_t time, int length) {
     assert(accepted == (time < 109));
 }
 
-static int service(uint8_t command, coffee_radio_turn_t *turn,
-                   coffee_scale_raw_frame_t *batch,
-                   const coffee_shot_scale_event_t *event,
-                   const coffee_scale_snapshot_t *sample) {
+static int startup(uint8_t command, coffee_radio_turn_t *turn) {
     switch (command) {
     case COFFEE_RADIO_BEGIN:
         return coffee_scale_lifecycle_begin_activation(&lifecycle);
@@ -39,6 +36,15 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
     case COFFEE_RADIO_HOST_RESULT:
         return coffee_scale_lifecycle_host_task_result(&lifecycle, turn->result);
     case COFFEE_RADIO_PARK: ++parked; return 0;
+    default: assert(false); return -1;
+    }
+}
+
+static int service(uint8_t command, coffee_radio_turn_t *turn,
+                   coffee_scale_raw_frame_t *batch,
+                   const coffee_shot_scale_event_t *event,
+                   const coffee_scale_snapshot_t *sample) {
+    switch (command) {
     case COFFEE_RADIO_DEADLINES:
         turn->now_us = 100000;
         memset(turn->deadlines, 0xff, sizeof(turn->deadlines));
@@ -138,7 +144,7 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
 }
 
 int main(void) {
-    coffee_radio_driver_t driver = { .startup = service, .service = service };
+    coffee_radio_driver_t driver = { .startup = startup, .service = service };
     for (expire = 1; expire <= 4; ++expire) {
         parked = started = fences = 0;
         coffee_scale_lifecycle_init(&lifecycle);

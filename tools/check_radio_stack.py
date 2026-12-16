@@ -232,7 +232,7 @@ def compute(frame, op, args, facts):
 
 def store(frame, op, args, facts):
     source, base, offset = args
-    if frame.name == "scale_startup" and facts.get(base) == frame.tables["radio", "radio_starting"]:
+    if frame.name == "coffee_scale_startup" and facts.get(base) == frame.tables["radio", "radio_starting"]:
         facts["radio_active"] = (op in ("s32i", "s32i.n") and offset == "0"
                                  and facts.get(source) == "manager_handle")
     if frame.name == "ieee80211_ioctl":
@@ -249,7 +249,7 @@ def store(frame, op, args, facts):
 def result(frame, targets):
     if targets == frame.tables.get(("options", 0)):
         return "controller_options"
-    if frame.name in ("scale_startup", "coffee_radio_starting_here"):
+    if frame.name in ("coffee_scale_startup", "coffee_radio_starting_here"):
         if targets == frame.tables.get(("radio", "xTaskGetCurrentTaskHandle")):
             return "manager_handle"
         if targets == frame.tables.get(("radio", "xPortInIsrContext")):

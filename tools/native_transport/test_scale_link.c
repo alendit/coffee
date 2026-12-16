@@ -60,13 +60,7 @@ static int subscribe(void *ctx, uint16_t conn, uint32_t generation,
     return 0;
 }
 
-static int service(uint8_t command, coffee_radio_turn_t *turn,
-                   coffee_scale_raw_frame_t *batch,
-                   const coffee_shot_scale_event_t *event,
-                   const coffee_scale_snapshot_t *sample) {
-    (void)batch;
-    (void)event;
-    (void)sample;
+static int startup(uint8_t command, coffee_radio_turn_t *turn) {
     switch (command) {
     case COFFEE_RADIO_BEGIN:
         turn->config = (coffee_radio_config_t){
@@ -80,6 +74,18 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
     case COFFEE_RADIO_HOST_RESULT:
     case COFFEE_RADIO_INIT_RESULT: return 1;
     case COFFEE_RADIO_PARK: assert(false); return -1;
+    default: return 0;
+    }
+}
+
+static int service(uint8_t command, coffee_radio_turn_t *turn,
+                   coffee_scale_raw_frame_t *batch,
+                   const coffee_shot_scale_event_t *event,
+                   const coffee_scale_snapshot_t *sample) {
+    (void)batch;
+    (void)event;
+    (void)sample;
+    switch (command) {
     case COFFEE_RADIO_DEADLINES:
         turn->now_us = waits < 2 ? 10000 : 15000;
         memset(turn->deadlines, 0xff, sizeof(turn->deadlines));
@@ -133,7 +139,7 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
 }
 
 int main(void) {
-    coffee_radio_driver_t driver = { .startup = service, .service = service,
+    coffee_radio_driver_t driver = { .startup = startup, .service = service,
         .gatt = { NULL, exchange, discover, characteristics, descriptors, subscribe } };
     for (scenario = EARLY; scenario <= DISCONNECTED; ++scenario) {
         waits = cursor = stages = retries = ready = probes = 0;

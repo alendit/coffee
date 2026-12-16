@@ -47,7 +47,6 @@ PUMP_CALLBACKS = {
 }
 PUMP_CALLBACKS[xt.PRESSURE] = set(PUMP_TABLE[9:11])
 RADIO_CALLBACKS = {
-    "coffee::scale::manager::invoke": {"scale_startup", "scale_service"},
     "coffee::scale::gatt::request": set(ble.GATT[:2]),
     "coffee::scale::gatt::characteristics": {ble.GATT[2]},
     "coffee::scale::gatt::descriptors": {ble.GATT[3]},
@@ -145,7 +144,7 @@ def verify(rust):
     if missing := required - {graph[pc]["name"] for pc in inputs}:
         raise ValueError(f"missing touch paths to {sorted(missing)}")
     manager = reachable([roots["coffee_scale_task"]["address"]])
-    required = {*RADIO_CALLBACKS, "scale_service", "scale_startup", "ble_gap_disc", "ble_gap_connect", "ble_gap_terminate",
+    required = {*RADIO_CALLBACKS, "coffee_scale_service", "coffee_scale_startup", "ble_gap_disc", "ble_gap_connect", "ble_gap_terminate",
                 "ble_gattc_write_flat", "ble_hs_hci_cmd_tx", "npl_freertos_sem_pend",
                 "xQueueReceive", "coffee_data_plane_scale_event"}
     if missing := required - {graph[pc]["name"] for pc in manager}:
@@ -354,7 +353,7 @@ class Frame:
         return frame == size and args == [register, "a1", str(frame + slot)]
 
     def on_store(self, op, args, facts):
-        if self.name in ("scale_startup", "ieee80211_ioctl"):
+        if self.name in ("coffee_scale_startup", "ieee80211_ioctl"):
             ble.radio.store(self, op, args, facts)
         if args[1] == "a1":
             slot = int(args[2], 0) & ~3
@@ -395,7 +394,7 @@ class Frame:
 
     def check_arguments(self, targets, facts, pc):
         if targets & self.tables.get(("radio", "nimble_port_init"), set()):
-            if self.name != "scale_startup" or not facts.get("radio_active"):
+            if self.name != "coffee_scale_startup" or not facts.get("radio_active"):
                 raise ValueError(f"unverified radio startup marker at {pc:#x}")
         nvs.outputs(self.tables, targets, facts)
         if 0x4004e5f0 in targets:

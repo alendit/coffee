@@ -239,7 +239,7 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     driver = symbol("scale_driver")
     callbacks = check_platform_stack.ble.GATT
     _verify_callbacks(objdump, elf, driver, [
-        symbol("scale_startup")[0], symbol("scale_service")[0], 0,
+        0,
         *(symbol(fn)[0] for fn in callbacks),
     ])
     if manager_table[symbol("coffee_scale_task")[0]][1] != driver[0]:
