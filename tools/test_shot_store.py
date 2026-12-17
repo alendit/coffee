@@ -431,7 +431,7 @@ class ShotStoreTests(unittest.TestCase):
 
         engine_contract = [
             ("SQLITE_OS_OTHER", "1"), ("SQLITE_THREADSAFE", "0"),
-            ("SQLITE_ENABLE_MEMSYS5", "1"),
+            ("SQLITE_OMIT_AUTOINIT", "1"), ("SQLITE_ENABLE_MEMSYS5", "1"),
             ("SQLITE_WITHOUT_ZONEMALLOC", "1"),
             ("SQLITE_OMIT_WAL", "1"),
             ("SQLITE_OMIT_LOAD_EXTENSION", "1"),
@@ -571,7 +571,7 @@ static bool check_sleep(sqlite3_vfs *vfs, int request, TickType_t ticks,
 }
 
 int main() {
-    if (coffee_sqlite_vfs_register() != SQLITE_OK) return 1;
+    if (sqlite3_initialize() != SQLITE_OK) return 1;
     sqlite3_vfs *vfs = sqlite3_vfs_find("coffee");
     if (vfs == nullptr || vfs->xSleep == nullptr) return 2;
     if (!check_sleep(vfs, 0, 0, 0) ||
@@ -580,6 +580,7 @@ int main() {
         !check_sleep(vfs, 10000, 2, 10000) ||
         !check_sleep(vfs, 10001, 3, 20000) ||
         !check_sleep(vfs, 20000, 3, 20000)) return 3;
+    if (sqlite3_shutdown() != SQLITE_OK) return 4;
     puts("PASS ESP-IDF VFS tick sleep contract");
     return 0;
 }
@@ -649,18 +650,10 @@ int main() {
             work = Path(work)
             sqlite_object = work / "sqlite3.o"
             executable = work / "test-shot-e2e"
-            definitions = [
-                "-DSQLITE_OS_OTHER=1", "-DSQLITE_THREADSAFE=0",
-                "-DSQLITE_ENABLE_MEMSYS5=1", "-DSQLITE_WITHOUT_ZONEMALLOC=1",
-                "-DSQLITE_OMIT_WAL=1", "-DSQLITE_OMIT_LOAD_EXTENSION=1",
-                "-DSQLITE_DEFAULT_MEMSTATUS=0", "-DSQLITE_TEMP_STORE=3",
-                "-DSQLITE_DEFAULT_PAGE_SIZE=4096", "-DSQLITE_MAX_PAGE_SIZE=4096",
-                "-DSQLITE_MAX_LENGTH=8192", "-DSQLITE_MAX_SQL_LENGTH=8192",
-            ]
             built = subprocess.run([
                 c_compiler, "-std=c99", "-D_POSIX_C_SOURCE=200809L",
-                *definitions, "-I", str(sqlite_dir), "-c",
-                str(sqlite_dir / "sqlite3.c"), "-o", str(sqlite_object),
+                "-I", str(sqlite_dir), "-c",
+                str(NATIVE / "coffee_sqlite3.c"), "-o", str(sqlite_object),
             ], cwd=ROOT, text=True, capture_output=True, timeout=120)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             data_plane_source = read_native_source("data_plane.cpp")
@@ -789,24 +782,10 @@ bool coffee_data_plane_history_revision_witness() {
             work = Path(work)
             sqlite_object = work / "sqlite3.o"
             executable = work / "test-shot-store"
-            definitions = [
-                "-DSQLITE_OS_OTHER=1",
-                "-DSQLITE_THREADSAFE=0",
-                "-DSQLITE_ENABLE_MEMSYS5=1",
-                "-DSQLITE_WITHOUT_ZONEMALLOC=1",
-                "-DSQLITE_OMIT_WAL=1",
-                "-DSQLITE_OMIT_LOAD_EXTENSION=1",
-                "-DSQLITE_DEFAULT_MEMSTATUS=0",
-                "-DSQLITE_TEMP_STORE=3",
-                "-DSQLITE_DEFAULT_PAGE_SIZE=4096",
-                "-DSQLITE_MAX_PAGE_SIZE=4096",
-                "-DSQLITE_MAX_LENGTH=8192",
-                "-DSQLITE_MAX_SQL_LENGTH=8192",
-            ]
             compile_sqlite = [
                 c_compiler, "-std=c99", "-D_POSIX_C_SOURCE=200809L",
-                *definitions, "-I", str(sqlite_dir), "-c",
-                str(sqlite_dir / "sqlite3.c"), "-o", str(sqlite_object),
+                "-I", str(sqlite_dir), "-c",
+                str(NATIVE / "coffee_sqlite3.c"), "-o", str(sqlite_object),
             ]
             built = subprocess.run(compile_sqlite, cwd=ROOT, text=True,
                                    capture_output=True, timeout=120)

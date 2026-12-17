@@ -46,7 +46,6 @@ SQL = {"sqlite3_" + name for name in (
     "column_int", "column_int64", "column_text", "column_type", "config", "db_config",
     "errmsg", "exec", "extended_errcode", "finalize", "initialize",
     "open_v2", "prepare_v2", "reset", "shutdown", "step", "table_column_metadata",
-    "vfs_register",
 )}
 # Deleting the socket receiver can run lwIP's pthread semaphore destructor.
 # The zero-TLS argument for the display and radio paths does not apply here.

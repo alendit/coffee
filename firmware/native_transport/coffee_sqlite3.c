@@ -14,6 +14,10 @@
  */
 #define SQLITE_OS_OTHER 1
 #define SQLITE_THREADSAFE 0
+/* The storage task configures its allocator and calls sqlite3_initialize
+ * before opening a file. sqlite3_os_init registers the Coffee VFS during
+ * that call. Registration and shutdown must not re-enter initialize. */
+#define SQLITE_OMIT_AUTOINIT 1
 #define SQLITE_ENABLE_MEMSYS5 1
 #define SQLITE_WITHOUT_ZONEMALLOC 1
 #define SQLITE_OMIT_WAL 1

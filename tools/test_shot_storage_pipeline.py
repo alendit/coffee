@@ -5833,18 +5833,10 @@ int main() {
             sqlite_object = work / "sqlite3.o"
             executable = work / "test-shot-pipeline"
             source_file.write_text(harness, encoding="utf-8")
-            definitions = [
-                "-DSQLITE_OS_OTHER=1", "-DSQLITE_THREADSAFE=0",
-                "-DSQLITE_ENABLE_MEMSYS5=1", "-DSQLITE_WITHOUT_ZONEMALLOC=1",
-                "-DSQLITE_OMIT_WAL=1", "-DSQLITE_OMIT_LOAD_EXTENSION=1",
-                "-DSQLITE_DEFAULT_MEMSTATUS=0", "-DSQLITE_TEMP_STORE=3",
-                "-DSQLITE_DEFAULT_PAGE_SIZE=4096", "-DSQLITE_MAX_PAGE_SIZE=4096",
-                "-DSQLITE_MAX_LENGTH=8192", "-DSQLITE_MAX_SQL_LENGTH=8192",
-            ]
             built = subprocess.run([
                 c_compiler, "-std=c99", "-D_POSIX_C_SOURCE=200809L",
-                *definitions, "-I", str(sqlite_dir), "-c",
-                str(sqlite_dir / "sqlite3.c"), "-o", str(sqlite_object),
+                "-I", str(sqlite_dir), "-c",
+                str(NATIVE / "coffee_sqlite3.c"), "-o", str(sqlite_object),
             ], cwd=ROOT, text=True, capture_output=True, timeout=120)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             command = [
