@@ -58,21 +58,45 @@ class FlowDebugFetcherTests(unittest.TestCase):
     def test_production_wire_records_decode_to_named_units(self):
         root = Path(__file__).resolve().parents[1]
         native = root / "firmware/native_transport"
-        source = read_native_source((native / "shot_store.cpp"))
-        start = source.index("coffee_pump_flow_debug_snapshot_wire_t flow_debug_snapshot_wire(")
-        end = source.index("int write_flow_debug_payload(", start)
+        from tools.stage_sqlite import stage
+        sqlite = stage(Path(tempfile.gettempdir()) / "coffee-sqlite-3.54.1")
         harness = r'''
 #include "pump_flow_debug.h"
 #include <stdio.h>
 #include <string.h>
-''' + source[start:end] + r'''
 static void emit(const void *payload, size_t size) {
     const unsigned char *bytes = static_cast<const unsigned char *>(payload);
     for (size_t index = 0; index < size; ++index) printf("%02x", bytes[index]);
     puts("");
 }
-int main() {
-    coffee_pump_flow_debug_snapshot_t snapshot = {};
+int main(int argc, char **argv) {
+    coffee_shot_store_t db = {};
+    if (argc != 2 || coffee_shot_store_open(&db, argv[1])) return 1;
+    coffee_shot_event_t e = {};
+    strcpy(e.start.id, "wire");
+    strcpy(e.start.recipe_id, "unspecified");
+    strcpy(e.start.runtime_id, "machine");
+    strcpy(e.start.firmware_revision, "firmware");
+    strcpy(e.start.profile_revision, "profile");
+    e.start.recipe_revision = e.start.metric_definition_revision = 1;
+    e.start.start_monotonic_us = e.start.admission_monotonic_us = e.event_at_us = 1000000;
+    e.start.start_utc_us = 1760000000000000LL;
+    e.type = COFFEE_SHOT_EVENT_START;
+    e.sequence = 1;
+    if (coffee_shot_store_apply_event(&db, &e)) return 2;
+    e.type = COFFEE_SHOT_EVENT_TERMINAL;
+    e.sequence = e.expected_sequence = 2;
+    e.terminal_status = COFFEE_SHOT_COMPLETE;
+    e.event_at_us += COFFEE_SHOT_MINIMUM_DURATION_US;
+    if (coffee_shot_store_apply_event(&db, &e)) return 3;
+    coffee_pump_flow_debug_slot_t slot = {};
+    slot.state = COFFEE_PUMP_FLOW_DEBUG_SLOT_READY;
+    slot.next_sequence = 3;
+    slot.end_snapshot_valid = slot.decision_count = slot.command_count = 1;
+    slot.dropped_decisions = 3;
+    slot.dropped_commands = 4;
+    auto &snapshot = slot.start_snapshot;
+    strcpy(snapshot.shot_id, "wire");
     snapshot.format_version = 1; snapshot.flags = 3;
     strcpy(snapshot.runtime_id, "native-runtime");
     snapshot.settings.drive_exponent = 2.4f;
@@ -82,9 +106,8 @@ int main() {
     snapshot.model.flow_cg_s[9] = 995;
     snapshot.posterior.covariance_nn = 0.5f;
     snapshot.posterior.delay_log_evidence[20] = -3.0f;
-    auto start = flow_debug_snapshot_wire(&snapshot, 3, 4);
-    emit(&start, sizeof(start));
-    coffee_pump_flow_debug_decision_t decision = {};
+    slot.end_snapshot = snapshot;
+    auto &decision = slot.decisions[0];
     decision.sequence = 1; decision.pressure_mbar = 7200;
     decision.weight_cg = 1234; decision.reported_flow_cg_s = 133;
     decision.target_flow_g_s = 1.333f; decision.desired_percent = 58;
@@ -95,32 +118,45 @@ int main() {
     decision.preview_bar = 5.5f;
     decision.shadow_drive_percent = 54.5f;
     decision.flow_error_percent = -13;
-    auto row = flow_debug_decision_wire(&decision);
-    emit(&row, sizeof(row));
-    coffee_pump_flow_debug_command_t command = {};
+    auto &command = slot.commands[0];
     command.sequence = 2; command.sent_us = 1000000;
     command.acknowledged_us = command.finished_us = 1001700;
     command.percent = 58; command.result = COFFEE_PUMP_FLOW_DEBUG_COMMAND_ACK;
-    auto ack = flow_debug_command_wire(&command);
-    emit(&ack, sizeof(ack));
+    if (coffee_shot_store_flow_debug_write(&db, &slot)) return 4;
+    coffee_pump_flow_debug_page_t page = {};
+    if (coffee_shot_store_flow_debug_page(&db, "wire", 0, 4, &page) ||
+        page.count != 4 || !page.eof) return 5;
+    for (unsigned i = 0; i < 4; ++i) {
+        const auto &record = page.records[i];
+        if (record.kind != i + 1 || record.sequence != i) return 6;
+        emit(record.payload, record.payload_length);
+    }
+    coffee_shot_store_close(&db);
 }
 '''
         with tempfile.TemporaryDirectory(prefix="coffee-flow-wire-") as work:
             directory = Path(work)
             path, binary = directory / "wire.cpp", directory / "wire"
             path.write_text(harness)
-            built = subprocess.run([shutil.which("c++"), "-std=c++17", "-Wall", "-Wextra",
-                "-Werror", "-I", str(native), str(path), "-o", str(binary)],
-                capture_output=True, text=True, timeout=30)
-            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
-            payloads = subprocess.check_output([str(binary)], text=True, timeout=5).splitlines()
+            engine = directory / "sqlite.o"
+            subprocess.run(["cc", "-std=c99", "-D_POSIX_C_SOURCE=200809L", "-I", sqlite,
+                            "-c", native / "coffee_sqlite3.c", "-o", engine], check=True)
+            subprocess.run(["c++", "-std=c++17", "-D_POSIX_C_SOURCE=200809L",
+                            "-D_DARWIN_C_SOURCE=1", "-I", sqlite, "-I", native, path,
+                            native / "shot_store.cpp", native / "coffee_sqlite_vfs.cpp",
+                            engine, *rust_link_args(feature="sqlite-host"), "-o", binary],
+                           check=True)
+            payloads = subprocess.check_output(
+                [binary, directory / "wire.db"], text=True, timeout=5).splitlines()
         records = [decode({"kind": kind, "version": 1, "sequence": index,
                            "payload_hex": payload})["data"]
-                   for index, (kind, payload) in enumerate(zip((1, 2, 3), payloads))]
+                   for index, (kind, payload) in enumerate(zip((1, 2, 3, 4), payloads))]
         self.assertEqual(records[0]["runtime_id"], "native-runtime")
         self.assertEqual(records[0]["delay_ms"], 2367)
         self.assertEqual(records[0]["flow_curve_cg_s"][-1], 995)
-        self.assertEqual(records[0]["dropped_decisions"], 3)
+        self.assertEqual(records[0]["dropped_decisions"], 0)
+        self.assertEqual(records[3]["dropped_decisions"], 3)
+        self.assertEqual(records[3]["dropped_commands"], 4)
         self.assertEqual(records[0]["covariance_nn"], 0.5)
         self.assertEqual(records[0]["delay_log_evidence"][-1], -3.0)
         self.assertEqual(records[1]["pressure_mbar"], 7200)

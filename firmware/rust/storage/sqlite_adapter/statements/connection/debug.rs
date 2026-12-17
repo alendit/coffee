@@ -1,0 +1,58 @@
+//! Wire records contain only packed integers, floats and their arrays.
+//! The live capture is borrowed from PSRAM. Only the packed row is copied.
+use super::{Handle, MISUSE, Store, identifier};
+use crate::snapshots::{CommandWire, DebugPage, DebugRow, DebugSlot, DecisionWire, SnapshotWire};
+use core::mem::MaybeUninit;
+
+#[cfg(not(target_endian = "little"))]
+compile_error!("V1 flow diagnostics use little-endian wire records");
+
+macro_rules! packed_payload {
+    ($row:ty) => {
+        const _: () =
+            assert!(align_of::<$row>() == 1 && size_of::<$row>() <= DebugRow::EMPTY.payload.len());
+        impl $row {
+            pub(in crate::storage) fn payload(&self) -> &[u8] {
+                // SAFETY: repr(C,packed) arrays of initialized scalars
+                // have no intervening or trailing padding.
+                unsafe {
+                    core::slice::from_raw_parts(core::ptr::from_ref(self).cast(), size_of::<Self>())
+                }
+            }
+        }
+    };
+}
+packed_payload!(SnapshotWire);
+packed_payload!(DecisionWire);
+packed_payload!(CommandWire);
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_shot_store_flow_debug_write(
+    owner: Handle,
+    slot: Option<&DebugSlot>,
+) -> i32 {
+    let (Some(mut db), Some(slot)) = (Store::client(owner), slot) else {
+        return MISUSE;
+    };
+    db.write_debug(slot).err().unwrap_or(0)
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_shot_store_flow_debug_page(
+    owner: Handle,
+    id: *const u8,
+    offset: u32,
+    limit: u16,
+    out: Option<&mut MaybeUninit<DebugPage>>,
+) -> i32 {
+    let (Some(mut db), Some(key), Some(out)) =
+        (Store::client(owner), unsafe { identifier(id) }, out)
+    else {
+        return 25;
+    };
+    let page = unsafe {
+        out.as_mut_ptr().write_bytes(0, 1);
+        out.assume_init_mut()
+    };
+    db.debug_page(&key, offset, limit, page).err().unwrap_or(0)
+}

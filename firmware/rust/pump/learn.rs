@@ -20,15 +20,15 @@ const DELAYS: usize = 21;
 pub struct Learning {
     valid: u8,
     pub(super) independent: u32,
-    observations: u32,
-    shots: u32,
+    pub(super) observations: u32,
+    pub(super) shots: u32,
     pub(super) delay: u16,
     pub(super) exponent: f32,
     pub(super) coefficient: f32,
-    nn: f32,
-    nk: f32,
-    kk: f32,
-    evidence: [f32; DELAYS],
+    pub(super) nn: f32,
+    pub(super) nk: f32,
+    pub(super) kk: f32,
+    pub(super) evidence: [f32; DELAYS],
 }
 
 #[derive(Clone, Copy, Default)]

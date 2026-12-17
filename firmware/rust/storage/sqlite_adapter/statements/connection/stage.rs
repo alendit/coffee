@@ -63,19 +63,13 @@ unsafe extern "C" fn coffee_db_apply(
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_db_debug_owner(
-    task: Handle,
-    owner: Handle,
-    id: &[u8; crate::storage::events::ID_BYTES],
-) -> i32 {
-    let pending = DB.access(task, owner, |s| {
-        // SAFETY: no mutable Stage loan exists and the session is borrowed.
-        s.available_stage()
-            .map(|stage| unsafe { stage.cast::<Stage>().as_ref() }.pending(id))
-    });
-    let Some(Some(pending)) = pending else {
-        return 12;
-    };
-    Store { task, owner }.debug_owner(id, pending)
+impl Store {
+    pub(in crate::storage) fn pending_shot(&self, id: &[u8]) -> Option<bool> {
+        DB.access(self.task, self.owner, |s| {
+            // SAFETY: no mutable Stage loan exists and the session is borrowed.
+            s.available_stage()
+                .map(|stage| unsafe { stage.cast::<Stage>().as_ref() }.pending(id))
+        })
+        .flatten()
+    }
 }

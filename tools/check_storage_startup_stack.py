@@ -152,9 +152,6 @@ FUNCTION_MATCHERS = {
     "ota_record_valid": lambda name: name == "coffee_ota_record_valid",
     "ota_record_crc32": lambda name: name == "coffee_ota_record_crc32",
     "coffee_shot_store_apply_event": lambda name: name == "coffee_shot_store_apply_event",
-    "run_transaction": lambda name: "run_transaction(" in name or
-        "_ZN12_GLOBAL__N_115run_transaction" in name,
-    "coffee_db_transaction": lambda name: name == "coffee_db_transaction",
     "coffee_shot_store_apply_loss": lambda name: name == "coffee_shot_store_apply_loss",
     "coffee_shot_store_recipe_create": lambda name: name == "coffee_shot_store_recipe_create",
     "coffee_shot_store_recipe_revise": lambda name: name == "coffee_shot_store_recipe_revise",
@@ -253,7 +250,6 @@ COMPILED_FRAME_BUDGETS = {
     "read_selection": 64,
     "coffee_shot_store_selected_recipe": 128,
     "coffee_shot_store_apply_event": 1024,
-    "run_transaction": 128,
     "shot_store_prepare": 128,
     "coffee_shot_store_apply_loss": 1024,
     "coffee_shot_store_recipe_create": 512,
@@ -334,7 +330,6 @@ CALL_EDGES = (
     ("coffee_shot_store_apply_event", "coffee_db_apply"),
     ("coffee_shot_store_apply_loss", "coffee_db_apply"),
     ("shot_store_prepare", "sqlite3_prepare_v2"),
-    ("run_transaction", "coffee_db_transaction"),
     ("process_shot_store_event", "set_shot_store_health"),
     ("storage_shot_loss", "process_shot_loss_latch"),
     ("storage_shot_query", "process_shot_request"),
@@ -951,6 +946,9 @@ LEARNING_QUERIES = tuple("coffee_shot_store_" + action for action in (
     "temperature_learning_load", "temperature_model_fit_apply", "temperature_learning_reset"))
 
 
+DEBUG_QUERIES = ("coffee_shot_store_flow_debug_write", "coffee_shot_store_flow_debug_page")
+
+
 def _recipe_revision_store_frame(frames):
     return max(frames[entry] + (frames["read_selection"] if entry in (
         "coffee_shot_store_selected_recipe", "coffee_shot_store_recipe_program") else 0)
@@ -1162,9 +1160,6 @@ def _statement_prefixes(rust):
     result = {}
     loans = (("coffee_stmt_prepare", "sqlite3_prepare_v2"),
              ("coffee_stmt_step", "sqlite3_step"),
-             ("coffee_db_transaction", "sqlite3_prepare_v2"),
-             ("coffee_db_transaction", "sqlite3_step"),
-             ("coffee_db_transaction", "sqlite3_finalize"),
              ("coffee_db_open", "sqlite3_open_v2"),
              ("coffee_db_open", "sqlite3_step"),
              ("coffee_db_open", "sqlite3_finalize"),
@@ -1183,12 +1178,14 @@ def _statement_prefixes(rust):
              ("coffee_db_apply", "coffee_sqlite_vfs_error_scope_end"))
     # Each public owner has to reach all three phases of its own loan.
     # A linked step through another operation cannot witness this one.
-    loans += tuple((entry, target) for entry in (*RECIPE_QUERIES, *LEARNING_QUERIES)
+    loans += tuple((entry, target) for entry in (*RECIPE_QUERIES, *LEARNING_QUERIES, *DEBUG_QUERIES)
                    for target in ("sqlite3_prepare_v2", "sqlite3_step", "sqlite3_finalize"))
     loans += tuple(("coffee_shot_store_recipe_" + action, bind)
                    for action in ("create", "revise")
                    for bind in ("sqlite3_bind_blob", "sqlite3_bind_double"))
     loans += (("coffee_stmt_recipe", "sqlite3_column_text"),)
+    loans += tuple(("coffee_shot_store_flow_debug_write", target)
+                   for target in ("sqlite3_bind_blob", "sqlite3_reset", "sqlite3_clear_bindings"))
     for bridge, target in loans:
         todo = [pc for pc, node in graph.items() if node["name"] == bridge]
         seen = set()
@@ -1532,7 +1529,6 @@ def _check_elf(elf, toolchain_dir, rust=None):
     prefixes = _statement_prefixes(rust)
     frame_sizes["shot_store_prepare"] += prefixes["coffee_stmt_prepare"]
     frame_sizes["sqlite3_step"] += prefixes["coffee_stmt_step"]
-    frame_sizes["run_transaction"] += prefixes["coffee_db_transaction"]
     # This prefix already includes the Rust entry frame. Reuse its
     # maximum across open, migration and cached statement preparation.
     frame_sizes["coffee_db_open"] = prefixes["coffee_db_open"]
@@ -1548,7 +1544,7 @@ def _check_elf(elf, toolchain_dir, rust=None):
         name = "coffee_network_stream_" + suffix
         frame_sizes[name] = max(rust["entry_peaks_bytes"][name],
                                 rust["retained_at_callback_bytes"][name])
-    for entry in ("coffee_db_apply", "coffee_stmt_recipe", *RECIPE_QUERIES, *LEARNING_QUERIES):
+    for entry in ("coffee_db_apply", "coffee_stmt_recipe", *RECIPE_QUERIES, *LEARNING_QUERIES, *DEBUG_QUERIES):
         frame_sizes[entry] = max(prefixes[entry], rust["entry_peaks_bytes"][entry])
 
     def selected_path_depth(path):
@@ -1602,7 +1598,8 @@ def _check_elf(elf, toolchain_dir, rust=None):
     shot_query_owner_depth = shot_query_root + max(
         shot_query_store_frame + frame_sizes["sqlite3_step"],
         _recipe_revision_store_frame(frame_sizes) + recipe_sql_frame,
-        max(frame_sizes[entry] for entry in LEARNING_QUERIES) + recipe_sql_frame)
+        max(frame_sizes[entry] for entry in (*LEARNING_QUERIES,*DEBUG_QUERIES))
+            + recipe_sql_frame)
     shot_query_error_depth = sum(frame_sizes[key] for key in (
         "storage_shot_service", "storage_shot_query",
         "process_shot_request", "set_job")) + steady_outer_depth

@@ -112,15 +112,27 @@ macro_rules! operation {
 }
 // Destructor is the SQLite ABI sentinel STATIC (0) or TRANSIENT (-1).
 operation!(coffee_stmt_step, sqlite3_step, ()->i32, MISUSE);
-operation!(coffee_stmt_reset, sqlite3_reset, ()->i32, MISUSE);
-operation!(coffee_stmt_clear_bindings, sqlite3_clear_bindings, ()->i32, MISUSE);
+unsafe extern "C" {
+    fn sqlite3_reset(statement: Raw) -> i32;
+}
+unsafe extern "C" {
+    fn sqlite3_clear_bindings(statement: Raw) -> i32;
+}
 operation!(coffee_stmt_bind_null, sqlite3_bind_null, (column:i32)->i32, MISUSE);
 operation!(coffee_stmt_bind_int, sqlite3_bind_int, (column:i32,value:i32)->i32, MISUSE);
 operation!(coffee_stmt_bind_int64, sqlite3_bind_int64, (column:i32,value:i64)->i32, MISUSE);
 unsafe extern "C" {
     fn sqlite3_bind_double(statement: Raw, column: i32, value: f64) -> i32;
 }
-operation!(coffee_stmt_bind_blob, sqlite3_bind_blob, (column:i32,value:*const c_void,length:i32,destructor:*const c_void)->i32, MISUSE);
+unsafe extern "C" {
+    fn sqlite3_bind_blob(
+        statement: Raw,
+        column: i32,
+        value: *const c_void,
+        length: i32,
+        destructor: *const c_void,
+    ) -> i32;
+}
 operation!(coffee_stmt_bind_text, sqlite3_bind_text, (column:i32,value:*const u8,length:i32,destructor:*const c_void)->i32, MISUSE);
 operation!(coffee_stmt_column_int64, sqlite3_column_int64, (column:i32)->i64, 0);
 operation!(coffee_stmt_column_int, sqlite3_column_int, (column:i32)->i32, 0);

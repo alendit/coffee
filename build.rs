@@ -68,6 +68,11 @@ const RECORDS: &[(&str, &str)] = &[
     ("touch_event_ring", "TouchRing"),
     ("touch_event_batch", "TouchBatch"),
     ("radio_turn", "RadioTurn"),
+    ("pump_flow_debug_snapshot", "DebugSnapshot"),
+    ("pump_flow_debug_slot", "DebugSlot"),
+    ("pump_flow_debug_snapshot_wire", "SnapshotWire"),
+    ("pump_flow_debug_decision_wire", "DecisionWire"),
+    ("pump_flow_debug_command_wire", "CommandWire"),
     ("pump_flow_debug_page_record", "DebugRow"),
     ("pump_flow_debug_page", "DebugPage"),
     ("pump_flow_debug_command", "PumpReceipt"),
@@ -134,6 +139,7 @@ fn field_type(c: &str) -> &str {
         "float" => "f32",
         "double" => "f64",
         "coffee_profile_program_t" => "crate::brew::profile::Program",
+        "coffee_pump_flow_model_t" => "crate::pump::Model",
         "coffee_pump_flow_settings_t" => "crate::pump::Settings",
         "coffee_pump_flow_learning_state_t" => "crate::pump::learn::Learning",
         "coffee_display_ui_payload_t" => "UiPayload",
@@ -463,17 +469,27 @@ fn main() {
         let (prefix, _) = source
             .split_once(&end)
             .unwrap_or_else(|| panic!("missing {name}"));
-        let tag = if *name == "pump_flow_debug_page" {
+        let tag = if *name == "pump_flow_debug_slot" {
+            "typedef struct coffee_pump_flow_debug_slot {"
+        } else if *name == "pump_flow_debug_page" {
             "typedef struct coffee_pump_flow_debug_page {"
         } else {
             "typedef struct {"
         };
         let (_, fields) = prefix.rsplit_once(tag).unwrap();
-        writeln!(
-            out,
-            "#[derive(Clone, Copy)] #[repr(C)] pub struct {rust} {{"
-        )
-        .unwrap();
+        let layout = if name.ends_with("_wire") {
+            let since = prefix.rsplit_once("#pragma pack(push, 1)").unwrap().1;
+            assert!(!since.contains("#pragma pack(pop)"));
+            "C, packed"
+        } else {
+            "C"
+        };
+        let derive = if *rust == "DebugSlot" {
+            ""
+        } else {
+            "#[derive(Clone, Copy)]"
+        };
+        writeln!(out, "{derive} #[repr({layout})] pub struct {rust} {{").unwrap();
         // A queue message can contain anonymous wire unions.
         // Generate them from the C declaration. They never hold owner state.
         let mut unions = String::new();

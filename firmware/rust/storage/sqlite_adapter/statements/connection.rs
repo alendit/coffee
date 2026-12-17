@@ -6,6 +6,7 @@ use super::{
     sqlite3_prepare_v2, sqlite3_step,
 };
 pub(in crate::storage) mod cache;
+mod debug;
 mod learning;
 mod recipes;
 mod stage;
@@ -229,12 +230,19 @@ unsafe extern "C" fn coffee_db_failed(
     Store { task, owner }.failed(unsafe { CStr::from_ptr(operation) }, code)
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_db_transaction(
-    task: Handle,
-    owner: Handle,
-    request: u8,
-    code: i32,
-) -> i32 {
-    Store { task, owner }.transaction(request, code)
+use crate::storage::{events::ID_BYTES, recipes::entity};
+// Copy before borrowing the output. A caller may use the previous
+// result's own ID as input, or pass a short C string.
+unsafe fn identifier(p: *const u8) -> Option<[u8; ID_BYTES]> {
+    if p.is_null() {
+        return None;
+    }
+    let mut key = [0; ID_BYTES];
+    for (n, byte) in key.iter_mut().enumerate() {
+        *byte = unsafe { p.add(n).read() };
+        if *byte == 0 {
+            return entity(&key).then_some(key);
+        }
+    }
+    None
 }

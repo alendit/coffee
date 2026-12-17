@@ -1,6 +1,7 @@
 // Feed the same event, discard and loss streams to both real SQLite
 // drivers. Record receipts and read the complete durable history afterwards.
 #include "shot_store.h"
+#include "pump_flow_debug.h"
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
@@ -12,6 +13,56 @@ static void send(const coffee_shot_event_t &event) {
     std::printf("%s %u %llu %u %d %d %s\n", event.start.id, event.type,
         static_cast<unsigned long long>(event.sequence),
         coffee_shot_event_has_minimum_duration(&event), rc, db.ready, db.error);
+}
+
+static void diagnostics() {
+    coffee_pump_flow_debug_slot_t slot = {};
+    auto &s = slot.start_snapshot;
+    s.format_version = COFFEE_PUMP_FLOW_DEBUG_FORMAT_VERSION;
+    std::strcpy(s.shot_id, "test-1");
+    std::strcpy(s.runtime_id, "machine");
+    s.posterior.delay_ms = 115;
+    s.posterior.covariance_nk = -1.125f;
+    s.settings.drive_exponent = 2.45f;
+    s.captured_us = 20000000;
+    slot.end_snapshot = s;
+    slot.end_snapshot.captured_us += 4000000;
+    slot.end_snapshot.posterior.delay_log_evidence[20] = -1.25f;
+    slot.state = COFFEE_PUMP_FLOW_DEBUG_SLOT_READY;
+    slot.end_snapshot_valid = 1;
+    slot.dropped_decisions = 42;
+    slot.next_sequence = 130;
+    for (unsigned i = 1; i < slot.next_sequence; ++i) {
+        if (i % 3) {
+            auto &d = slot.decisions[slot.decision_count++];
+            d.sequence = i;
+            d.decision_us = 20000000 + 20000 * i;
+            d.flags = i % 2 ? COFFEE_PUMP_FLOW_DEBUG_STAGED : 0;
+            d.flow_error_percent = i - 45;
+            d.forecast_bar = 6.125f;
+            d.desired_percent = i % 100;
+        } else {
+            auto &c = slot.commands[slot.command_count++];
+            c.sequence = i;
+            c.sent_us = 20000000 + 20000 * i;
+            c.acknowledged_us = c.finished_us = c.sent_us + 3242;
+            c.result = COFFEE_PUMP_FLOW_DEBUG_COMMAND_ACK;
+        }
+    }
+    const int rc = coffee_shot_store_flow_debug_write(&db, &slot);
+    std::printf("debug %d %s\n", rc, db.error);
+    coffee_pump_flow_debug_page_t page = {};
+    for (unsigned offset = 0; offset < slot.next_sequence; offset += 13) {
+        const int result = coffee_shot_store_flow_debug_page(&db, s.shot_id, offset, 13, &page);
+        std::printf("debug-page %d %u %u %u\n", result, page.count, page.next_offset, page.eof);
+        for (unsigned i = 0; i < page.count; ++i) {
+            const auto &r = page.records[i];
+            std::printf("%llu %u %u ", (unsigned long long)r.sequence, r.kind, r.payload_length);
+            for (unsigned j = 0; j < r.payload_length; ++j) std::printf("%02x", r.payload[j]);
+            std::puts("");
+        }
+    }
+    std::printf("duplicate-debug %d\n", coffee_shot_store_flow_debug_write(&db, &slot));
 }
 
 static void learn() {
@@ -223,6 +274,7 @@ int main(int argc, char **argv) {
         send(e);
         if (!db.ready) return 2;
     }
+    diagnostics();
     catalogue();
     learn();
     coffee_shot_store_close(&db);

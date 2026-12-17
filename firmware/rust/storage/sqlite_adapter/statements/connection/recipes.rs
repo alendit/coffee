@@ -1,13 +1,10 @@
 //! Decode the synchronous storage queue ABI. No input pointer or borrowed
 //! SQLite storage is retained. The large outputs stay in the caller's PSRAM.
-use super::{Handle, MISUSE, Store};
+use super::{Handle, MISUSE, Store, identifier};
 use crate::{
     brew::profile::Program,
     snapshots::{Recipe, RecipeFields, RecipePage},
-    storage::{
-        events::ID_BYTES,
-        recipes::{MAX_TEXT, Profile, entity},
-    },
+    storage::recipes::{MAX_TEXT, Profile},
 };
 use core::{mem::MaybeUninit, slice};
 
@@ -36,22 +33,6 @@ impl Program {
             core::ptr::copy_nonoverlapping(bytes.as_ptr(), core::ptr::from_mut(self).cast(), n)
         }
     }
-}
-
-// Copy before borrowing the output. A caller may use the previous
-// result's own ID as input, or pass a short C string.
-unsafe fn identifier(p: *const u8) -> Option<[u8; ID_BYTES]> {
-    if p.is_null() {
-        return None;
-    }
-    let mut key = [0; ID_BYTES];
-    for (n, byte) in key.iter_mut().enumerate() {
-        *byte = unsafe { p.add(n).read() };
-        if *byte == 0 {
-            return entity(&key).then_some(key);
-        }
-    }
-    None
 }
 
 fn result(

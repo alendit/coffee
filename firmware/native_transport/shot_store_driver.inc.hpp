@@ -9,18 +9,13 @@ int coffee_db_failed(void *, coffee_shot_store_t *, const char *, int);
 bool coffee_db_current(void *, const coffee_shot_store_t *);
 int coffee_db_apply(void *, coffee_shot_store_t *, const coffee_shot_event_t *,
                     const coffee_shot_loss_t *);
-int coffee_db_debug_owner(void *, coffee_shot_store_t *, const char *);
-int coffee_db_transaction(void *, coffee_shot_store_t *, uint8_t, int);
 int coffee_stmt_prepare(void *, coffee_shot_store_t *, const char *, uint32_t *);
 int coffee_stmt_finalize(void *, uint32_t);
 void coffee_stmt_recipe(void *, uint32_t, int, coffee_shot_recipe_t *);
 int coffee_stmt_step(void *, uint32_t);
-int coffee_stmt_reset(void *, uint32_t);
-int coffee_stmt_clear_bindings(void *, uint32_t);
 int coffee_stmt_bind_null(void *, uint32_t, int column);
 int coffee_stmt_bind_int(void *, uint32_t, int column, int value);
 int coffee_stmt_bind_int64(void *, uint32_t, int column, sqlite3_int64 value);
-int coffee_stmt_bind_blob(void *, uint32_t, int column, const void *value, int length, sqlite3_destructor_type destructor);
 int coffee_stmt_bind_text(void *, uint32_t, int column, const char *value, int length, sqlite3_destructor_type destructor);
 sqlite3_int64 coffee_stmt_column_int64(void *, uint32_t, int column);
 int coffee_stmt_column_int(void *, uint32_t, int column);
@@ -60,12 +55,6 @@ public:
     __attribute__((always_inline)) int step() const {
         return coffee_stmt_step(storage_task_id(), ticket);
     }
-    __attribute__((always_inline)) int reset() const {
-        return coffee_stmt_reset(storage_task_id(), ticket);
-    }
-    __attribute__((always_inline)) int clear_bindings() const {
-        return coffee_stmt_clear_bindings(storage_task_id(), ticket);
-    }
     __attribute__((always_inline)) int bind_null(int column) const {
         return coffee_stmt_bind_null(storage_task_id(), ticket, column);
     }
@@ -74,9 +63,6 @@ public:
     }
     __attribute__((always_inline)) int bind_int64(int column, sqlite3_int64 value) const {
         return coffee_stmt_bind_int64(storage_task_id(), ticket, column, value);
-    }
-    __attribute__((always_inline)) int bind_blob(int column, const void *value, int length, sqlite3_destructor_type destructor) const {
-        return coffee_stmt_bind_blob(storage_task_id(), ticket, column, value, length, destructor);
     }
     __attribute__((always_inline)) int bind_text(int column, const char *value, int length, sqlite3_destructor_type destructor) const {
         return coffee_stmt_bind_text(storage_task_id(), ticket, column, value, length, destructor);

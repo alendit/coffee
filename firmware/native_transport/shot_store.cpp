@@ -88,12 +88,6 @@ int validate_page(uint32_t offset, uint16_t limit, uint16_t maximum) {
 
 #include "shot_store_lifecycle.inc.hpp"
 
-namespace {
-
-#include "shot_store_write_helpers.inc.hpp"
-
-}  // namespace
-
 #include "shot_store_event_api.inc.hpp"
 
 #undef COFFEE_RECIPE_FIELDS

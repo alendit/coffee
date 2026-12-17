@@ -31,11 +31,6 @@ int fail_sql(coffee_shot_store_t *store, const char *operation, int rc) {
     return coffee_db_failed(storage_task_id(), store, operation, rc);
 }
 
-__attribute__((noinline))
-int run_transaction(coffee_shot_store_t *store, uint8_t request, int code = SQLITE_OK) {
-    return coffee_db_transaction(storage_task_id(), store, request, code);
-}
-
 int prepare(coffee_shot_store_t *store, const char *sql,
             Statement *statement, const char *operation) {
     const int rc = statement->prepare(store, sql);
@@ -54,31 +49,6 @@ int finish_statement(coffee_shot_store_t *store, const Statement &statement,
     if (rc == SQLITE_OK) rc = finalize_rc;
     if (rc == SQLITE_NOTFOUND) return rc;
     return rc == SQLITE_OK ? SQLITE_OK : fail_sql(store, operation, rc);
-}
-
-int reset_cached_statement(coffee_shot_store_t *store, const Statement &statement,
-                           const char *operation) {
-    (void)statement.reset();
-    const int rc = statement.clear_bindings();
-    return rc == SQLITE_OK ? SQLITE_OK : fail_sql(store, operation, rc);
-}
-
-int finish_cached_statement(coffee_shot_store_t *store,
-                            const Statement &statement, int rc,
-                            const char *operation) {
-    const int step_rc = rc;
-    const int reset_rc = statement.reset();
-    const int clear_rc = statement.clear_bindings();
-    if (step_rc == SQLITE_NOTFOUND) return step_rc;
-    if (step_rc == SQLITE_DONE) {
-        rc = reset_rc != SQLITE_OK ? reset_rc : clear_rc;
-        if (rc == SQLITE_OK) return SQLITE_OK;
-    } else {
-        rc = step_rc;
-        if (rc == SQLITE_OK && reset_rc != SQLITE_OK) rc = reset_rc;
-        if (rc == SQLITE_OK && clear_rc != SQLITE_OK) rc = clear_rc;
-    }
-    return fail_sql(store, operation, rc);
 }
 
 #if !defined(ESP_PLATFORM)

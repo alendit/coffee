@@ -164,7 +164,7 @@ def compare_admission(work, base):
         first = next((i for i, pair in enumerate(zip(expected, actual))
                       if pair[0] != pair[1]), min(len(expected), len(actual)))
         raise RuntimeError(f"admission receipt {first}: {expected[first:first+1]} vs {actual[first:first+1]}")
-    required = ("shots", "shot_samples", "recipes", "recipe_revisions",
+    required = ("shots", "shot_samples", "shot_flow_debug_events", "recipes", "recipe_revisions",
                 "recipe_profile_text_chunks", "selected_recipe", "stop_learning_state",
                 "temperature_learning_state")
     if not all(tables.get(key) for key in required) or tables != history:
