@@ -434,6 +434,22 @@ typedef struct {
 } coffee_stop_input_cache_t;
 
 typedef struct {
+    uint8_t observation_changed, scale_changed;
+} coffee_observation_changes_t;
+
+typedef struct {
+    uint8_t known;
+    uint32_t lifecycle_epoch;
+    uint64_t normal_brew_start_us;
+} coffee_observation_sound_t;
+
+typedef struct {
+    uint32_t run_generation, lifecycle_epoch, capture_sequence_cutoff;
+    uint64_t admission_us;
+    uint8_t run_active;
+} coffee_observation_run_t;
+
+typedef struct {
     uint8_t valid;
     uint8_t preinfusion_enabled;
     uint8_t preinfusion_start_percent;
@@ -554,94 +570,6 @@ typedef enum {
 static inline uint32_t coffee_stop_input_next_epoch(uint32_t current) {
     ++current;
     return current == 0 ? 1 : current;
-}
-
-/* Caller protects the cache with data_plane's existing s_lock. */
-static inline void coffee_stop_input_cache_begin(
-    coffee_stop_input_cache_t *cache, uint32_t run_generation,
-    uint64_t admission_us, uint32_t capture_sequence_cutoff) {
-    cache->lifecycle_epoch =
-        coffee_stop_input_next_epoch(cache->lifecycle_epoch);
-    cache->run_generation = run_generation;
-    cache->admission_us = admission_us;
-    cache->capture_sequence_cutoff = capture_sequence_cutoff;
-    cache->run_active = 1;
-    cache->snapshot_published = 0;
-}
-
-static inline bool coffee_stop_input_cache_invalidate(
-    coffee_stop_input_cache_t *cache, uint32_t run_generation) {
-    if (cache->run_generation != run_generation ||
-        (!cache->run_active && !cache->snapshot_published)) return false;
-    cache->lifecycle_epoch =
-        coffee_stop_input_next_epoch(cache->lifecycle_epoch);
-    cache->run_active = 0;
-    cache->snapshot_published = 0;
-    return true;
-}
-
-static inline bool coffee_stop_input_build_snapshot(
-    coffee_stop_input_snapshot_t *snapshot, uint32_t run_generation,
-    uint32_t lifecycle_epoch, uint64_t admission_us,
-    const coffee_brew_input_t *brew_input,
-    const coffee_shot_live_summary_t *shot_live, bool target_valid,
-    float target_output_g, bool scale_sample_valid, uint64_t scale_received_us,
-    uint32_t scale_generation, uint32_t scale_sequence,
-    uint8_t scale_address_type, const uint8_t scale_address[6]) {
-    if (snapshot == NULL || run_generation == 0 || lifecycle_epoch == 0 ||
-        admission_us == 0 || brew_input == NULL || shot_live == NULL ||
-        (scale_sample_valid && scale_address == NULL)) return false;
-    memset(snapshot, 0, sizeof(*snapshot));
-    snapshot->run_generation = run_generation;
-    snapshot->lifecycle_epoch = lifecycle_epoch;
-    snapshot->telemetry_gap_generation =
-        brew_input->telemetry_gap_generation;
-    snapshot->admission_us = admission_us;
-    snapshot->brew_input = *brew_input;
-    snapshot->shot_live = *shot_live;
-    snapshot->ready = brew_input->gicar_known && brew_input->lcc_known &&
-        brew_input->timer_known && brew_input->last_gicar_rx_us >= admission_us &&
-        brew_input->last_lcc_rx_us >= admission_us &&
-        brew_input->brew_button_rx_us >= admission_us;
-    snapshot->target_valid = target_valid ? 1U : 0U;
-    snapshot->target_output_g = target_valid ? target_output_g : 0.0f;
-    snapshot->scale_sample_valid = scale_sample_valid ? 1U : 0U;
-    snapshot->scale_received_us = scale_sample_valid ? scale_received_us : 0;
-    snapshot->scale_generation = scale_sample_valid ? scale_generation : 0;
-    snapshot->scale_sequence = scale_sample_valid ? scale_sequence : 0;
-    snapshot->scale_address_type = scale_sample_valid ? scale_address_type : 0;
-    if (scale_sample_valid)
-        memcpy(snapshot->scale_address, scale_address,
-               sizeof(snapshot->scale_address));
-    return true;
-}
-
-static inline bool coffee_stop_input_cache_commit(
-    coffee_stop_input_cache_t *cache, uint32_t run_generation,
-    uint32_t lifecycle_epoch,
-    const coffee_stop_input_snapshot_t *snapshot) {
-    if (cache == NULL || snapshot == NULL || !cache->run_active ||
-        cache->run_generation != run_generation ||
-        cache->lifecycle_epoch != lifecycle_epoch ||
-        snapshot->run_generation != run_generation ||
-        snapshot->lifecycle_epoch != lifecycle_epoch) return false;
-    cache->publication_generation =
-        coffee_stop_input_next_epoch(cache->publication_generation);
-    cache->snapshot = *snapshot;
-    cache->snapshot.publication_generation = cache->publication_generation;
-    cache->snapshot_published = 1;
-    return true;
-}
-
-static inline bool coffee_stop_input_cache_copy(
-    const coffee_stop_input_cache_t *cache, uint32_t run_generation,
-    coffee_stop_input_snapshot_t *snapshot) {
-    if (cache == NULL || snapshot == NULL || !cache->run_active ||
-        !cache->snapshot_published ||
-        cache->run_generation != run_generation)
-        return false;
-    *snapshot = cache->snapshot;
-    return true;
 }
 
 static inline bool coffee_stop_input_sequence_after(uint32_t sequence,

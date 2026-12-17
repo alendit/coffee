@@ -11,10 +11,12 @@ extern "C" void coffee_pump_project(const coffee_pump_strength_state_t *,
 
 // A synchronous loan from coffee_brew_enter, valid only until coffee_brew_leave.
 class ShotRecipes;
+struct BrewObservationOwner;
 struct coffee_brew_access_t {
     PumpOwner *owner;
     ShotRecipes *recipes;
-    const char *live_id;
+    const coffee_shot_live_summary_t *live;
+    const BrewObservationOwner *observations;
     const char *runtime;
 };
 

@@ -53,6 +53,7 @@ class NativeBrewDataPlaneTests(unittest.TestCase):
 #include "gicar_egress_parser.hpp"
 #include "shot_store.h"
 #include "data_plane.h"
+#include "brew_observations.hpp"
 #include "pump_strength_state.hpp"
 
 void coffee_data_plane_control_owner_wake(void) {}
@@ -509,19 +510,20 @@ int main(void) {
     coffee_shot_stop_scale_sample_t stop_scale = {};
     p3c_state.shot_recorder.recorder.stop_input_scale_sample(&stop_scale);
     assert(stop_scale.valid && stop_scale.sequence == scale_sequence);
-    coffee_stop_input_cache_t stop_cache = {};
-    coffee_stop_input_cache_begin(&stop_cache, 1U, request_us, 0U);
+    BrewObservationOwner observations = {};
+    observations.begin_stop_input_run_locked(1U, request_us, 0U);
+    const auto run = observations.stop_input_run_locked();
     coffee_stop_input_snapshot_t prepared = {};
-    assert(coffee_stop_input_build_snapshot(&prepared, 1U,
-        stop_cache.lifecycle_epoch, request_us, &stop_input, &live, true,
-        40.0f, stop_scale.valid, stop_scale.received_us,
-        stop_scale.generation, stop_scale.sequence, 1U, scale_address));
-    prepared.shot_reported_flow_cg_s = stop_scale.reported_flow_cg_s;
-    prepared.scale_published_us = read_us;
-    assert(coffee_stop_input_cache_commit(&stop_cache, 1U,
-        stop_cache.lifecycle_epoch, &prepared));
+    coffee_drive_telemetry_t target = {};
+    target.target_valid = 1;
+    target.target = 40.0f;
+    stop_scale.address_type = 1;
+    memcpy(stop_scale.address, scale_address, sizeof(stop_scale.address));
+    assert(coffee_observe_prepare(&prepared, &run, &stop_input, &live, &target, &stop_scale));
+    BrewObservationPublicationChanges changes = {};
+    observations.publish_stop_input_locked(&prepared, 1U, run.lifecycle_epoch, read_us, &changes);
     coffee_stop_input_snapshot_t published = {};
-    assert(coffee_stop_input_cache_copy(&stop_cache, 1U, &published));
+    assert(observations.copy_stop_input_locked(1U, &published));
     published.read_us = read_us;
     char address_hex[13] = {};
     snprintf(address_hex, sizeof(address_hex), "%02x%02x%02x%02x%02x%02x",

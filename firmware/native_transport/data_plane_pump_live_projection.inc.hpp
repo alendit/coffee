@@ -37,21 +37,13 @@ void publish_shot_live_status(TelemetryState *state) {
     }
 
     auto &prepared = state->stop;
-    prepared = {};
-    const bool prepared_ok = state->stop_input_run_active &&
-        coffee_stop_input_build_snapshot(
-            &prepared, state->stop_input_run_generation,
-            state->stop_input_lifecycle_epoch,
-            state->stop_input_admission_us, &state->brew_input, &shot_live,
-            pump.target_valid, pump.target, scale_sample.valid != 0U,
-            scale_sample.received_us, scale_sample.generation,
-            scale_sample.sequence, scale_sample.address_type,
-            scale_sample.address);
-    if (prepared_ok) {
-        prepared.profile_yield_requested = pump.profile_yield_requested;
-        if (scale_sample.valid)
-            prepared.shot_reported_flow_cg_s = scale_sample.reported_flow_cg_s;
-    }
+    const BrewObservationStopRun observed = {
+        state->stop_input_run_generation, state->stop_input_lifecycle_epoch,
+        state->stop_input_capture_sequence_cutoff, state->stop_input_admission_us,
+        state->stop_input_run_active
+    };
+    const bool prepared_ok = coffee_observe_prepare(&prepared, &observed,
+        &state->brew_input, &shot_live, &pump, &scale_sample);
 
     portENTER_CRITICAL(&s_lock);
     BrewObservationPublicationChanges changes =

@@ -52,18 +52,12 @@ extern "C" void coffee_brew_enter(coffee_brew_access_t *access) {
     portENTER_CRITICAL(&s_lock);
     access->owner = &s_pump;
     access->recipes = &s_recipes;
-    access->live_id = s_status.shot_live.shot_id;
+    access->live = &s_status.shot_live;
+    access->observations = &s_brew_observations;
     access->runtime = s_runtime_id;
 }
 
 extern "C" void coffee_brew_leave(void) { portEXIT_CRITICAL(&s_lock); }
-
-extern "C" bool coffee_brew_observe_locked(
-        const coffee_brew_runtime_snapshot_t *snapshot, bool closing) {
-    return closing ?
-        s_brew_observations.matches_current_shot_close_locked(s_status, snapshot) :
-        s_brew_observations.matches_current_locked(s_status, snapshot);
-}
 
 extern "C" void coffee_brew_learning_ready_locked(void) {
     s_control_owner_wake_reasons |= COFFEE_CONTROL_OWNER_WAKE_FLOW_LEARNING;

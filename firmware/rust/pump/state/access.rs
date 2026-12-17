@@ -2,8 +2,8 @@
 //! under s_lock. No borrow survives the guard or crosses a wait.
 use super::{Id, owner};
 use crate::{
-    brew::recipes::Recipes,
-    snapshots::{Recipe, Snapshot, TraceEntry},
+    brew::{observations::Observations, recipes::Recipes},
+    snapshots::{Live, Recipe, TraceEntry},
 };
 use core::{mem::MaybeUninit, ptr::NonNull};
 
@@ -11,7 +11,8 @@ use core::{mem::MaybeUninit, ptr::NonNull};
 pub(super) struct Access {
     owner: NonNull<owner::Owner>,
     recipes: NonNull<Recipes>,
-    live_id: NonNull<Id>,
+    live: NonNull<Live>,
+    observations: NonNull<Observations>,
     runtime: NonNull<[u8; 65]>,
 }
 
@@ -20,7 +21,6 @@ unsafe extern "C" {
     fn coffee_brew_leave();
     pub(super) safe fn coffee_uart_control_auto_stop_cancel(owner: u32) -> bool;
     pub(super) safe fn coffee_data_plane_pump_strength_startup_notify();
-    pub(super) safe fn coffee_brew_observe_locked(input: &Snapshot, closing: bool) -> bool;
     pub(super) safe fn coffee_brew_learning_ready_locked();
     pub(super) safe fn coffee_data_plane_control_owner_wake();
     pub(super) safe fn coffee_brew_trace(at: u64, shot: &Id, entry: &TraceEntry);
@@ -41,12 +41,13 @@ impl Access {
         }
     }
 
-    pub(super) fn parts(&mut self) -> (&mut owner::Owner, &mut Recipes, &Id) {
+    pub(super) fn parts(&mut self) -> (&mut owner::Owner, &mut Recipes, &Live, &Observations) {
         unsafe {
             (
                 self.owner.as_mut(),
                 self.recipes.as_mut(),
-                self.live_id.as_ref(),
+                self.live.as_ref(),
+                self.observations.as_ref(),
             )
         }
     }

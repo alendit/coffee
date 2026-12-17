@@ -37,7 +37,7 @@ impl Locked<'_> {
         let access = &mut self.access;
         let request = &input.native_request;
         // The only mutable loan is to this guard, while s_lock is held.
-        let (bank, recipes, live_id) = access.parts();
+        let (bank, recipes, live, _) = access.parts();
         let p = &mut bank.drive;
         let executing = request.valid != 0 && request.execution_start_us != 0;
         if (executing || input.shot_live.phase == LIVE_MACHINE)
@@ -47,7 +47,7 @@ impl Locked<'_> {
             if executing {
                 bank.stop = crate::snapshots::DriveStop::EMPTY;
             }
-            recipes.program(input, executing, live_id, &mut w.runtime.program);
+            recipes.program(input, executing, &live.shot_id, &mut w.runtime.program);
         }
         w.prepare(p, &bank.model, bank.model_revision, &bank.prior);
         Prepared(Fence {
@@ -66,7 +66,7 @@ impl Locked<'_> {
     fn commit(&mut self, input: &Snapshot, Calculated(old): Calculated) -> Option<Commit> {
         let w = &mut self.workspace;
         let access = &mut self.access;
-        let (bank, recipes, _) = access.parts();
+        let (bank, recipes, live, observations) = access.parts();
         let current = &recipes.status().request;
         let p = &mut bank.drive;
         if p.active_override != 0 && w.pending.owns(p) {
@@ -78,7 +78,7 @@ impl Locked<'_> {
             && r.flow_valid == 0
             && r.pre_changed == 0
             && r.status.profile_active == 0;
-        let observed = coffee_brew_observe_locked(input, closing);
+        let observed = observations.matches(live, input, closing);
         if !observed
             || old.requested_us != current.requested_us
             || old.request_valid != current.valid
@@ -132,7 +132,7 @@ impl Locked<'_> {
 
     fn conflict(&mut self, generation: u32) -> bool {
         let c = &mut self.workspace.runtime.candidate;
-        let (bank, _, _) = self.access.parts();
+        let (bank, _, _, _) = self.access.parts();
         let p = &mut bank.drive;
         if bank.generation != generation
             || p.shot_active == 0

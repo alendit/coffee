@@ -7553,9 +7553,9 @@ static void fresh_projection(uint32_t generation, uint64_t admission) {
     coffee_stop_input_snapshot_t prepared = {};
     const BrewObservationStopRun run =
         s_brew_observations.stop_input_run_locked();
-    assert(coffee_stop_input_build_snapshot(&prepared, generation,
-        run.lifecycle_epoch, admission, &brew, &shot,
-        false, 0, false, 0, 0, 0, 0, nullptr));
+    coffee_drive_telemetry_t target = {};
+    coffee_shot_stop_scale_sample_t scale = {};
+    assert(coffee_observe_prepare(&prepared, &run, &brew, &shot, &target, &scale));
     BrewObservationPublicationChanges changes = {};
     s_brew_observations.publish_stop_input_locked(&prepared, generation,
         run.lifecycle_epoch, 0, &changes);
@@ -7615,7 +7615,7 @@ int main() {
             path.write_text(witness)
             built = subprocess.run([compiler, "-std=c++11", "-Wall", "-Wextra",
                                     "-Werror", "-I", str(CORE_DIR), str(path),
-                                    "-o", str(binary)], text=True,
+                                    *rust_link_args(), "-o", str(binary)], text=True,
                                    capture_output=True)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             completed = subprocess.run([str(binary)], capture_output=True)
@@ -7804,9 +7804,11 @@ int main() {
     brew.telemetry_gap_generation = 4;
     coffee_shot_live_summary_t shot = {};
     coffee_stop_input_snapshot_t prepared = {};
-    assert(coffee_stop_input_build_snapshot(&prepared, 7,
-        run.lifecycle_epoch, 100, &brew, &shot,
-        true, 40.0f, false, 0, 0, 0, 0, nullptr));
+    coffee_drive_telemetry_t target = {};
+    target.target_valid = 1;
+    target.target = 40.0f;
+    coffee_shot_stop_scale_sample_t scale = {};
+    assert(coffee_observe_prepare(&prepared, &run, &brew, &shot, &target, &scale));
     BrewObservationPublicationChanges changes = {};
     s_brew_observations.publish_stop_input_locked(&prepared, 7,
         run.lifecycle_epoch, 0U, &changes);
@@ -7836,7 +7838,7 @@ int main() {
             binary = Path(directory) / "snapshot_pair"
             path.write_text(witness)
             built = subprocess.run([compiler, "-std=c++11", "-Wall", "-Wextra",
-                "-Werror", "-I", str(CORE_DIR), str(path), "-o", str(binary)],
+                "-Werror", "-I", str(CORE_DIR), str(path), *rust_link_args(), "-o", str(binary)],
                 text=True, capture_output=True)
             self.assertEqual(built.returncode, 0, built.stderr)
             completed = subprocess.run([str(binary)], capture_output=True)
