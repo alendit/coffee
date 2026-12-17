@@ -5,6 +5,10 @@
 mod identity;
 mod record;
 mod recovery;
+#[cfg(any(test, target_arch = "xtensa", feature = "stream-host"))]
+mod stream;
+#[cfg(any(test, target_arch = "xtensa", feature = "stream-host"))]
+mod stream_adapter;
 mod usb;
 
 use core::mem::MaybeUninit;

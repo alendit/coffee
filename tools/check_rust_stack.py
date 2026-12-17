@@ -76,7 +76,7 @@ UART_TX = {"coffee_uart_" + name for name in (
     "abort_tx_on_fault", "pause_one_tick", "finish_target_write",
 )}
 DIRECT_IMPORTS = {
-    "coffee_canvas_draw",
+    "coffee_body_io", "coffee_canvas_draw",
     *UART_TX, "coffee_uart_worker_io", "coffee_uart_supervisor_io",
     "telemetry_service", "recorder_emit_event", "recorder_make_start",
     "coffee_ble_output_stop_snapshot", "coffee_scale_startup", "coffee_scale_service",
@@ -232,6 +232,8 @@ ROOTS = OTA_COMMON | {
     "coffee_control_startup_prime_preempt", "coffee_control_startup_prime_release",
     "coffee_control_startup_prime_start", "coffee_control_steam_water_mode_update",
     "coffee_control_take_injection", "coffee_control_validate_descriptor",
+    "coffee_body_begin", "coffee_body_task", "coffee_body_wait",
+    "coffee_body_hold", "coffee_body_release", "coffee_body_stop", "coffee_body_finish",
     "coffee_boot_next", "coffee_boot_take_brew",
     "coffee_client_begin", "coffee_client_next",
     "coffee_db_claim", "coffee_db_release", "coffee_db_current",

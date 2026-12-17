@@ -8,7 +8,6 @@ from tools.check_telemetry_stack import (
     _require_direct_or_adjacent_literal_call,
     _select_symbol,
 )
-from tools.data_plane_source import read_data_plane_source
 
 
 class TelemetryStackPathTests(unittest.TestCase):
@@ -62,25 +61,6 @@ class TelemetryStackPathTests(unittest.TestCase):
         self.assertEqual(_adjacent_literal_call_count(assembly, callee), 1)
         self.assertEqual(_adjacent_literal_call_count(
             assembly.replace("callx8 a8", "callx8 a9"), callee), 0)
-
-    def test_bulk_storage_yields_to_live_workers(self):
-        source = read_data_plane_source("core")
-
-        def task_call(task, task_name):
-            task_at = source.index(task + ", \"" + task_name + "\"")
-            start = source.rfind("xTaskCreate(", 0, task_at)
-            return source[start:source.index(");", task_at)]
-
-        self.assertIn("tskIDLE_PRIORITY + 1, &s_storage_task",
-                      task_call("coffee_storage_task", "coffee_storage"))
-        self.assertIn("tskIDLE_PRIORITY + 5, &s_telemetry_task",
-                      task_call("coffee_telemetry_task", "coffee_telemetry"))
-        self.assertIn("tskIDLE_PRIORITY + 2, &s_touch_task",
-                      task_call("coffee_touch_task", "coffee_touch"))
-        self.assertIn("tskIDLE_PRIORITY + 2, &s_display_task",
-                      task_call("coffee_display_task", "coffee_display"))
-        self.assertIn("tskIDLE_PRIORITY + 2,\n            &pump_task",
-                      task_call("coffee_pump_task", "coffee_pump_strength"))
 
     def test_compiled_edge_selector_rejects_missing_and_ambiguous_inputs(self):
         caller = (0x1000, 8, "telemetry_task")

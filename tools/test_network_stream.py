@@ -4,6 +4,8 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from tools.rust_host import rust_link_args
+
 ROOT = Path(__file__).resolve().parents[1]
 class NetworkStreamTests(unittest.TestCase):
     def test_native_tcp_pipeline(self):
@@ -21,7 +23,7 @@ class NetworkStreamTests(unittest.TestCase):
                 '-I', str(ROOT / 'firmware/native_transport'),
                 str(ROOT / 'firmware/native_transport/network_stream.cpp'),
                 str(ROOT / 'tools/native_transport/test_network_stream.cpp'),
-                '-o', str(root / 'test')], capture_output=True, text=True)
+                *rust_link_args(feature="stream-host"), '-o', str(root / 'test')], capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stderr)
             try:
                 result = subprocess.run([str(root / 'test')], capture_output=True, text=True, timeout=30)

@@ -143,6 +143,7 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
             functions[name] = _select_symbol(symbols, name, lambda n: (
                 n == name or n.startswith(name + "$constprop$") or n.startswith(name + "$isra$")
                 or n.startswith("(anonymous namespace)::" + name + "(")
+                or (name == "coffee_network_stream_start" and n.startswith(name + "("))
                 or (name == "capture_output" and n.startswith("CoffeeShotRecorder::capture_output("))
                 or (name == "encode_record" and n.startswith("_ZN12_GLOBAL__N_113encode_recordE"))))
         return functions[name]
@@ -183,7 +184,8 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     workers = _created_tasks(assembly("idf_create_worker"), create_caps)
     owner = _created_tasks(assembly("coffee_machine_boot"), create_caps)
     manager_table = _created_tasks(assembly("coffee_ble_start"), create_caps)
-    special = {"coffee_scale_task": manager_table, "coffee_brew_task": brew, "coffee_uart_worker_task": workers,
+    receiver = _created_tasks(assembly("coffee_network_stream_start"), create_caps)
+    special = {check_platform_stack.io.RECEIVER: receiver, "coffee_scale_task": manager_table, "coffee_brew_task": brew, "coffee_uart_worker_task": workers,
                "coffee_uart_supervisor_task": owner}
     linked_tasks = {}
     for task, (size, priority) in check_platform_stack.APPLICATION_TASKS.items():
@@ -558,7 +560,17 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission, evidence_path=N
     boundaries = io.boundaries(platform, check_rust_stack)
     available = platform.tasks[io.TASK]["bytes"] - fixed_reserve - irq_admission - io.RESERVE
     platform.charge(io.TASK, platform.by_name[io.TASK][0], 0, available, paths)
+    # The producer runs on a separate PSRAM stack. Never charge its socket
+    # callbacks to the storage caller or treat them as resolved leaf frames.
+    sockets = io.boundaries(platform, check_rust_stack, io.SOCKETS)
+    receiver_bytes = platform.tasks[io.RECEIVER]["bytes"] - fixed_reserve - irq_admission
+    platform.charge(io.RECEIVER, platform.by_name[io.RECEIVER][0], 0, receiver_bytes, paths)
     data = evidence["platform"] = platform.evidence()
+    data["receiver_boundaries"] = sockets
+    receiver_limits = io.requirements(data, receiver_bytes, io.RECEIVER)
+    evidence["required_receiver_subtree_limits_bytes"] = receiver_limits
+    for name, limit in sorted(receiver_limits.items()):
+        print(f"Receiver requires {name} and all descendants to fit in {limit} B")
     data["storage_boundaries"] = boundaries
     limits = io.requirements(data, available)
     evidence["required_external_subtree_limits_bytes"] = limits
@@ -566,7 +578,7 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission, evidence_path=N
         print(f"Storage requires {name} and all descendants to fit in {limit} B")
     if evidence_path is not None:
         evidence_path.write_text(json.dumps(evidence, sort_keys=True))
-    print("PASS: platform tasks and storage prefixes fit. Storage library limits are conditional.")
+    print("PASS: checked paths fit. Storage and receiver library limits remain conditional.")
     return 0
 
 

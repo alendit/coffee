@@ -181,6 +181,8 @@ def verify_rust_bounds(rust, *, recovery=False):
     limits = rust["required_external_subtree_limits_bytes"]
     name = min(limits, key=limits.get)
     print(f"{len(limits)} conditional storage subtrees. Tightest limit {limits[name]} B at {name}.")
+    for name, size in sorted(rust["required_receiver_subtree_limits_bytes"].items()):
+        print(f"Receiver requires a complete bound of {size} B or less at {name}.")
     margin, path = min((v["available_bytes"] - v["depth_bytes"], k) for k, v in paths.items())
     print(f"{len(entries) - len(external)} closed Rust entries, {len(external)} with callbacks. "
           f"Internal peak {max(entries.values())} B.")
@@ -220,7 +222,7 @@ def verify_linked_frames(raw, rust, recovery):
     if expected != rust["entry_peaks_bytes"].keys():
         raise ValueError("Rust entries do not match the linked image")
     platform = rust["recovery" if recovery else "platform"]
-    boundaries = platform.get("storage_boundaries", {})
+    boundaries = platform.get("storage_boundaries", {}) | platform.get("receiver_boundaries", {})
     prefix = {}
     if recovery:
         for name, size in platform["prefix"].items():

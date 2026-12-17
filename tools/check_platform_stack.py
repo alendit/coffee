@@ -26,7 +26,7 @@ APPLICATION_TASKS = {
     "coffee_scale_task": (4096, 20),
     "coffee_uart_worker_task": (5120, 20), "coffee_uart_supervisor_task": (4096, 20),
     "coffee_brew_task": (4096, 19), "coffee_telemetry_task": (4096, 5),
-    "coffee_storage_task": (8192, 1), "coffee_touch_task": (3072, 2),
+    io.RECEIVER: (4096, 2), "coffee_storage_task": (8192, 1), "coffee_touch_task": (3072, 2),
     "coffee_display_task": (4096, 2), "coffee_pump_task": (3584, 2),
 }
 # Every slot is checked against the immutable FreeRTOS argument. Follow
@@ -58,7 +58,7 @@ DISPATCH = {**PUMP_CALLBACKS, **RADIO_CALLBACKS,
             "coffee::storage::invoke": {io.DISPATCH},
             "coffee::display::worker::invoke": {"coffee_panel_service"},
             "coffee::display::touch::invoke": {"coffee_touch_service"}}
-DRIVERS = {*BOOT, *xt.TASK_STACK, panel.MIXER, io.TASK, *io.ROOTS}
+DRIVERS = {*BOOT, *xt.TASK_STACK, panel.MIXER, io.TASK, io.RECEIVER, *io.ROOTS}
 
 
 def verify(rust):
@@ -79,7 +79,12 @@ def verify(rust):
     boundaries = data.get("storage_boundaries", {})
     if len(boundaries) != len(io.OPEN) or {e["name"] for e in boundaries.values()} != io.OPEN:
         raise ValueError("unexpected storage interface set")
-    for pc, entry in boundaries.items():
+    sockets = data.get("receiver_boundaries", {})
+    if len(sockets) != len(io.SOCKETS) or {e["name"] for e in sockets.values()} != io.SOCKETS:
+        raise ValueError("unexpected receiver interface set")
+    if sockets.keys() & boundaries.keys():
+        raise ValueError("overlapping conditional entries")
+    for pc, entry in (boundaries | sockets).items():
         frame = entry["frame_bytes"]
         if pc in known or pc in rust["functions"] or type(frame) is not int or frame < 16 or frame % 16:
             raise ValueError(f"unverified storage entry at {pc}")
@@ -125,6 +130,15 @@ def verify(rust):
                     or tasks[name]["address"] != addr or tasks[name]["bytes"] != xt.TASK_STACK[name]
                     or rust["functions"].get(addr, {}).get("name") != name):
                 raise ValueError(f"incorrect full task budget for {name}")
+        elif name == io.RECEIVER:
+            available = tasks[name]["bytes"] - rust["port_reserve_bytes"] - rust["irq_reserve_bytes"]
+            if (not path or prefix != 0 or path["available_bytes"] != available
+                    or tasks[name]["address"] != addr
+                    or rust["functions"].get(addr, {}).get("name") != name):
+                raise ValueError("incorrect receiver application budget")
+            limits = io.requirements(data, available, name)
+            if rust.get("required_receiver_subtree_limits_bytes") != limits:
+                raise ValueError("inconsistent receiver boundary limits")
         elif name == io.TASK:
             available = (tasks[name]["bytes"] - rust["port_reserve_bytes"]
                          - rust["irq_reserve_bytes"] - io.RESERVE)
@@ -162,10 +176,15 @@ def verify(rust):
 
     if reachable(r["address"] for r in roots.values()) != graph.keys():
         raise ValueError("unreachable platform function")
-    # No fully walked task may use a conditional storage entry.
-    complete = reachable(r["address"] for k, r in roots.items() if k != io.TASK)
-    if any(target in boundaries for pc in complete for target in graph[pc]["callees"]):
-        raise ValueError("storage boundary escaped into a complete walk")
+    # Each conditional entry belongs to a single task. In particular no
+    # socket operation may escape onto a control or storage stack.
+    for owner, entries in ((io.TASK, boundaries), (io.RECEIVER, sockets)):
+        other = reachable(r["address"] for k, r in roots.items() if k != owner)
+        if any(target in entries for pc in other for target in graph[pc]["callees"]):
+            raise ValueError(f"conditional entry escaped {owner}")
+    receiver = reachable([roots[io.RECEIVER]["address"]])
+    if not {"coffee_body_io", "xQueueReceive", "vTaskSuspend"} <= {graph[pc]["name"] for pc in receiver}:
+        raise ValueError("missing receiver handoff")
     callbacks = reachable([roots[io.TASK]["address"]])
     destinations = {target for pc in callbacks for target in graph[pc]["callees"]}
     linked = {graph.get(pc, rust["functions"].get(pc, {})).get("name") for pc in destinations}

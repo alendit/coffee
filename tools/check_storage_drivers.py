@@ -31,6 +31,8 @@ CARD_SEND = {
 ADMISSION = "run_admission(coffee_shot_store_t*, coffee_shot_event_t const*, coffee_shot_loss_t const*)"
 TASK = "coffee_storage_task"
 RESERVE = 2048
+RECEIVER = "coffee_body_task"
+SOCKETS = {"lwip_recv", "select"}
 
 # End the application walk only at these named library entries. A new
 # interface is an error until its body or boundary is reviewed. The checked
@@ -82,10 +84,10 @@ def bind_ota(owner):
         owner.inputs[address(entry)] = {register: frozenset([target])}
 
 
-def boundaries(owner, xt):
+def boundaries(owner, xt, entries=OPEN):
     """Record the real linked ENTRY at each explicitly open interface."""
     result = {}
-    for name in sorted(OPEN):
+    for name in sorted(entries):
         address, size = owner.by_name[name]
         if address in owner.edges or address in owner.leaves:
             raise ValueError(f"{name} already reached outside the storage walk")
@@ -101,10 +103,11 @@ def boundaries(owner, xt):
     return result
 
 
-def requirements(data, available):
+def requirements(data, available, task=TASK):
     """Longest incoming live prefix on every path from the actual task."""
     graph = data["functions"]
-    entered = {data["roots"][TASK]["address"]: 0}
+    entered = {data["roots"][task]["address"]: 0}
+    label, expected = ("receiver_boundaries", SOCKETS) if task == RECEIVER else ("storage_boundaries", OPEN)
     # Each parent has strictly greater peak than its children in the checked
     # positive-frame DAG. All incoming costs settle before we propagate them.
     for pc in sorted(graph, key=lambda a: -graph[a]["peak_bytes"]):
@@ -116,13 +119,13 @@ def requirements(data, available):
             entered[target] = max(entered.get(target, 0), next_depth)
 
     limits = {}
-    for pc, entry in data["storage_boundaries"].items():
+    for pc, entry in data[label].items():
         name = entry["name"]
         if pc not in entered or available < entered[pc] + entry["frame_bytes"]:
-            raise ValueError(f"missing or oversized storage entry {name}")
+            raise ValueError(f"missing or oversized {task} entry {name}")
         limits[name] = available - entered[pc]
-    if set(limits) != OPEN:
-        raise ValueError("unverified storage entry set")
+    if set(limits) != expected:
+        raise ValueError(f"unverified {task} entry set")
     return limits
 
 

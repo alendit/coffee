@@ -89,6 +89,10 @@ class FirmwareReceiptTests(unittest.TestCase):
         elf = Path(os.environ["COFFEE_DIAG_BUILD_PATH"]) / "micropython.elf"
         receipt = work / "stack-checks/result.json"
         verify_receipt(elf, receipt)
+        creations = json.loads(receipt.read_text())["rust"]["platform"]["task_creations"]
+        for task in ("telemetry", "touch", "display", "pump", "body"):
+            self.assertLess(creations["coffee_storage_task"]["priority"],
+                            creations[f"coffee_{task}_task"]["priority"])
         with tempfile.TemporaryDirectory() as output:
             path = Path(output) / "changed.json"
             for change in ("image", "cycle", "peak", "callback", "overflow",
@@ -96,7 +100,7 @@ class FirmwareReceiptTests(unittest.TestCase):
                            "telemetry", "detached_recorder", "ring_method", "creation",
                            "gatt", "radio_start", "coexistence", "cleanup", "controller", "yield",
                            "mixer", "mixer_budget", "panel", "speaker", "network", "touch_device", "storage_owner", "storage_reserve",
-                           "storage_journal", "storage_limit", "storage_entry", "storage_dispatch",
+                           "receiver_limit", "receiver_entry", "storage_journal", "storage_limit", "storage_entry", "storage_dispatch",
                            "io_cap", "fat", "storage_nvs", "sha", "adc", "bus_teardown", "brew_cap", "radio"):
                 with self.subTest(change=change):
                     report = json.loads(receipt.read_text())
@@ -129,6 +133,10 @@ class FirmwareReceiptTests(unittest.TestCase):
                         rust["storage"]["reserve_bytes"] -= 16
                     elif change == "io_cap":
                         rust["storage"]["io_cap_bytes"] -= 16
+                    elif change == "receiver_limit":
+                        rust["required_receiver_subtree_limits_bytes"]["select"] += 16
+                    elif change == "receiver_entry":
+                        rust["platform"]["receiver_boundaries"].popitem()
                     elif change == "storage_limit":
                         rust["required_external_subtree_limits_bytes"]["sqlite3_step"] += 16
                     elif change == "storage_entry":

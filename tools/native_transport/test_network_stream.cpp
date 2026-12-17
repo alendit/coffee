@@ -33,6 +33,9 @@ void run(bool truncated, bool abandon, size_t prefix_bytes) {
  const uint8_t *bytes;size_t count;
  while(coffee_network_stream_next(&bytes,&count)){
   assert(count<=COFFEE_NETWORK_BLOCK_BYTES);
+  const uint8_t *another = nullptr;
+  size_t size = 0;
+  assert(!coffee_network_stream_next(&another,&size));
   actual.insert(actual.end(),bytes,bytes+count);
   if(abandon)break;
   std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -51,6 +54,10 @@ void run(bool truncated, bool abandon, size_t prefix_bytes) {
 }
 int main(){
  signal(SIGPIPE,SIG_IGN);
+ assert(!coffee_network_stream_start(1,nullptr,1,1));
+ assert(!coffee_network_stream_start(1,nullptr,0,0));
+ assert(!coffee_network_stream_start(FD_SETSIZE,nullptr,0,1));
+ run(false,false,COFFEE_NETWORK_BLOCK_BYTES);
  run(false,false,237);run(true,false,0);run(false,true,512);
  for(int n=0;n<10;++n)run(false,false,n);
  puts("PASS native TCP pipeline, fragmentation, early EOF, sink abandonment and reuse");
