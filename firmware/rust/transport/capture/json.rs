@@ -308,6 +308,7 @@ impl Line<'_> {
 }
 
 impl crate::snapshots::DebugPage {
+    #[inline(never)]
     pub(crate) fn json(
         &self,
         id: &[u8; 33],

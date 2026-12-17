@@ -26,7 +26,7 @@ enum Answer<'a> {
 use Answer::{Object, Page as List};
 
 impl Request {
-    #[inline(never)]
+    #[inline(always)]
     pub(super) fn run(
         &self,
         db: &mut Store,

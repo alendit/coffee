@@ -306,6 +306,8 @@ impl Page<'_> {
         Some(())
     }
 
+    // Keep page retries and their per-record temporaries off the object path.
+    #[inline(never)]
     pub(super) fn write(self, offset: u32, output: &mut Output) -> Option<(usize, u32, bool)> {
         let (total, last) = match self {
             Self::Recipes(p) => (p.count, p.eof),
