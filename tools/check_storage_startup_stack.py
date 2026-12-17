@@ -136,7 +136,6 @@ FUNCTION_MATCHERS = {
     "coffee_shot_store_open": lambda name: name == "coffee_shot_store_open",
     "coffee_db_apply": lambda name: name == "coffee_db_apply",
     "coffee_db_open": lambda name: name == "coffee_db_open",
-    "sqlite3_exec": lambda name: name == "sqlite3_exec",
     "sqlite3_prepare_v2": lambda name: name == "sqlite3_prepare_v2",
     "sqlite3LockAndPrepare": lambda name: name == "sqlite3LockAndPrepare",
     "sqlite3Prepare": lambda name: name == "sqlite3Prepare",
@@ -390,7 +389,6 @@ CALL_EDGES = (
     ("shot_sample_page_owner", "sqlite3_step"),
     ("initialize_shot_store", "coffee_shot_store_open"),
     ("coffee_shot_store_open", "coffee_db_open"),
-    ("sqlite3_exec", "sqlite3_prepare_v2"),
     ("sqlite3_prepare_v2", "sqlite3LockAndPrepare"),
     ("sqlite3LockAndPrepare", "sqlite3Prepare"),
     ("sqlite3Prepare", "sqlite3RunParser"),
@@ -419,7 +417,7 @@ SHOT_STORE_SQL_PREPARE_PATH = (
 
 # COMMIT/ROLLBACK and a failed staged write can reach the statement
 # compiler too. Count them separately from admission, which has returned.
-SQL_EXECUTE = ("sqlite3_exec",) + SHOT_STORE_SQL_PREPARE_PATH[1:]
+SQL_EXECUTE = SHOT_STORE_SQL_PREPARE_PATH[1:]
 # Both event and loss consume the same exclusive Rust admission loan.
 # Its linked prefix includes the active transaction, cleanup, and query
 # frames. The SQL compiler and VM retain separate native stacks.
@@ -461,7 +459,7 @@ OTA_JOURNAL_LOAD_INDIRECT_TARGETS = ("coffee_ota_journal_load_detailed",)
 
 STARTUP_PATH = (
     "storage_dispatch", "initialize_storage", "initialize_shot_store",
-    "coffee_shot_store_open", "coffee_db_open", "sqlite3_exec",
+    "coffee_shot_store_open", "coffee_db_open",
     "sqlite3_prepare_v2", "sqlite3LockAndPrepare", "sqlite3Prepare",
     "sqlite3RunParser", "sqlite3Parser", "sqlite3Pragma",
 )
@@ -476,13 +474,13 @@ STAGING_PREPARE_PATH = (
 RETRY_MOUNT_PATH = (
     "storage_dispatch", "storage_service", "initialize_storage",
     "initialize_shot_store", "coffee_shot_store_open", "coffee_db_open",
-    "sqlite3_exec", "sqlite3_prepare_v2", "sqlite3LockAndPrepare",
+    "sqlite3_prepare_v2", "sqlite3LockAndPrepare",
     "sqlite3Prepare", "sqlite3RunParser", "sqlite3Parser", "sqlite3Pragma",
 )
 
 RETRY_STORE_PATH = (
     "storage_dispatch", "storage_service", "initialize_shot_store",
-    "coffee_shot_store_open", "coffee_db_open", "sqlite3_exec",
+    "coffee_shot_store_open", "coffee_db_open",
     "sqlite3_prepare_v2", "sqlite3LockAndPrepare", "sqlite3Prepare",
     "sqlite3RunParser", "sqlite3Parser", "sqlite3Pragma",
 )
@@ -1196,9 +1194,12 @@ def _statement_prefixes(rust):
     result = {}
     for bridge, target in (("coffee_stmt_prepare", "sqlite3_prepare_v2"),
                            ("coffee_stmt_step", "sqlite3_step"),
-                           ("coffee_db_transaction", "sqlite3_exec"),
+                           ("coffee_db_transaction", "sqlite3_prepare_v2"),
+                           ("coffee_db_transaction", "sqlite3_step"),
+                           ("coffee_db_transaction", "sqlite3_finalize"),
                            ("coffee_db_open", "sqlite3_open_v2"),
-                           ("coffee_db_open", "sqlite3_exec"),
+                           ("coffee_db_open", "sqlite3_step"),
+                           ("coffee_db_open", "sqlite3_finalize"),
                            ("coffee_db_open", "sqlite3_prepare_v2"),
                            ("coffee_db_open", "coffee_sql_stage"),
                            ("coffee_db_apply", "sqlite3_finalize"),
@@ -1209,7 +1210,7 @@ def _statement_prefixes(rust):
                            ("coffee_db_apply", "sqlite3_step"),
                            ("coffee_db_apply", "sqlite3_reset"),
                            ("coffee_db_apply", "sqlite3_clear_bindings"),
-                           ("coffee_db_apply", "sqlite3_exec"),
+                           ("coffee_db_apply", "sqlite3_prepare_v2"),
                            ("coffee_db_apply", "coffee_sqlite_vfs_error_scope_begin"),
                            ("coffee_db_apply", "coffee_sqlite_vfs_error_scope_end")):
         todo = [pc for pc, node in graph.items() if node["name"] == bridge]
@@ -1550,8 +1551,7 @@ def _check_elf(elf, toolchain_dir, rust=None):
         rust = {}
         rust_stack.check(objdump, elf, all_symbols, frame_sets, rust)
         tasks.verify_port_layout(objdump, elf, all_symbols)
-    # Charge the loan in addition to the SQLite ENTRY. sqlite3_exec also
-    # prepares SQL internally without passing through the Rust adapter.
+    # Charge each loan in addition to the SQLite entry frame.
     prefixes = _statement_prefixes(rust)
     frame_sizes["shot_store_prepare"] += prefixes["coffee_stmt_prepare"]
     frame_sizes["sqlite3_step"] += prefixes["coffee_stmt_step"]

@@ -11,13 +11,6 @@ mod startup;
 use core::ffi::{CStr, c_char};
 
 unsafe extern "C" {
-    fn sqlite3_exec(
-        db: Raw,
-        sql: *const c_char,
-        callback: Raw,
-        context: Raw,
-        error: *mut *mut c_char,
-    ) -> i32;
     fn sqlite3_table_column_metadata(
         db: Raw,
         name: *const c_char,
@@ -99,10 +92,51 @@ impl Store {
         });
     }
     pub(in crate::storage) fn exec(&mut self, sql: &CStr) -> i32 {
-        self.access(|db| unsafe {
-            sqlite3_exec(db, sql.as_ptr(), null_mut(), null_mut(), null_mut())
+        // Schema migrations can contain several statements. SQLite parses
+        // the next boundary (including quotes and triggers). Only advance
+        // after finalize succeeds. No result or callback escapes this loan.
+        self.access(|db| {
+            let bytes = sql.to_bytes().as_ptr_range();
+            let mut cursor = bytes.start;
+            while cursor < bytes.end {
+                let mut statement = null_mut();
+                let mut tail = core::ptr::null::<u8>();
+                // SAFETY: sql remains terminated throughout the sequence.
+                // SQLite returns an unused suffix of the same input buffer.
+                let mut rc =
+                    unsafe { sqlite3_prepare_v2(db, cursor, -1, &mut statement, &mut tail) };
+                if !statement.is_null() {
+                    if rc == 0 {
+                        loop {
+                            match unsafe { sqlite3_step(statement) } {
+                                100 => continue, // PRAGMA result rows
+                                101 => break,
+                                error => {
+                                    rc = error;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    let end = unsafe { sqlite3_finalize(statement) };
+                    if rc == 0 {
+                        rc = end;
+                    }
+                }
+                if rc != 0 {
+                    return rc;
+                }
+                // Whitespace and comments can consume input without
+                // producing a statement. Even then require progress.
+                if tail <= cursor || tail > bytes.end {
+                    return MISUSE;
+                }
+                cursor = tail;
+            }
+            0
         })
     }
+
     pub(in crate::storage) fn metadata(&mut self, table: &CStr, column: &CStr) -> i32 {
         self.access(|db| unsafe {
             sqlite3_table_column_metadata(
