@@ -764,7 +764,7 @@ bool coffee_data_plane_history_revision_witness() {
                 str(NATIVE / "shot_store.cpp"),
                 str(NATIVE / "shot_json.cpp"),
                 str(NATIVE / "coffee_sqlite_vfs.cpp"),
-                *rust_link_args(),
+                *rust_link_args(feature="sqlite-host"),
                 str(sqlite_object),
                 "-o", str(executable),
             ]
@@ -821,7 +821,7 @@ bool coffee_data_plane_history_revision_witness() {
                 str(NATIVE / "shot_store.cpp"),
                 str(NATIVE / "shot_json.cpp"),
                 str(NATIVE / "coffee_sqlite_vfs.cpp"), str(sqlite_object),
-                *rust_link_args(),
+                *rust_link_args(feature="sqlite-host"),
                 "-o", str(executable),
             ]
             built = subprocess.run(command, cwd=ROOT, text=True,

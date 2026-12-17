@@ -127,7 +127,7 @@ def compare_calendar(work, flags, archive):
     subprocess.run([binary], check=True)
 
 
-def compare_admission(work, base, archive):
+def compare_admission(work, base):
     import sqlite3
     from tools.stage_sqlite import stage
 
@@ -157,7 +157,7 @@ def compare_admission(work, base, archive):
         return replies, rows
 
     expected, tables = replay_sql(base, "admit-old", [])
-    actual, history = replay_sql(ROOT, "admit-new", [archive])
+    actual, history = replay_sql(ROOT, "admit-new", [rust_library(feature="sqlite-host")])
     if not expected or actual != expected:
         first = next((i for i, pair in enumerate(zip(expected, actual))
                       if pair[0] != pair[1]), min(len(expected), len(actual)))
@@ -436,7 +436,7 @@ def run():
         compare_brew_turns(base)
         compare_dimmer(base, archive)
         compare_pump(base, archive)
-        compare_admission(work, base, archive)
+        compare_admission(work, base)
         compare_calendar(work, flags, archive)
         compare_display(work, flags, archive)
         compare_telemetry(work, flags, archive)

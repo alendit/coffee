@@ -217,6 +217,8 @@ FUNCTION_MATCHERS = {
     "write_temperature_learning_row": lambda name:
         "write_temperature_learning_row(" in name,
     "select_shot_row": lambda name: "select_shot_row" in name,
+    "coffee_stmt_prepare": lambda name: name == "coffee_stmt_prepare",
+    "coffee_stmt_step": lambda name: name == "coffee_stmt_step",
     "sqlite3_step": lambda name: name == "sqlite3_step",
     "coffee_uart_log_files": lambda name: name == "coffee_uart_log_files",
     "coffee_uart_recipe_selected": lambda name: name == "coffee_uart_recipe_selected",
@@ -1305,9 +1307,34 @@ def _check_source_invariants(source, shot_store_source,
     return task_bytes, reserve_bytes
 
 
+def _statement_prefixes(rust):
+    """Require the second leg of each selected statement operation in the ELF."""
+    graph = rust["functions"]
+    result = {}
+    for bridge, target in (("coffee_stmt_prepare", "sqlite3_prepare_v2"),
+                           ("coffee_stmt_step", "sqlite3_step")):
+        todo = [pc for pc, node in graph.items() if node["name"] == bridge]
+        seen = set()
+        while todo:
+            pc = todo.pop()
+            if pc in seen or pc not in graph:
+                continue
+            seen.add(pc)
+            node = graph[pc]
+            if target in node["platform_callees"].values():
+                break
+            todo.extend(node["callees"])
+        else:
+            raise ValueError(f"unverified SQLite loan {bridge} -> {target}")
+        result[bridge] = rust["retained_at_callback_bytes"][bridge]
+    return result
+
+
 def verify_storage(rust):
     data = rust["storage"]
     reserve = data["reserve_bytes"]
+    if data.get("statement_prefix_bytes") != _statement_prefixes(rust):
+        raise ValueError("unverified SQLite statement call prefixes")
     owner = rust["retained_at_callback_bytes"]["coffee_storage_task"]
     allocation = rust["platform"]["task_creations"]["coffee_storage_task"]["bytes"]
     safe = allocation - reserve - rust["port_reserve_bytes"] - rust["irq_reserve_bytes"]
@@ -1402,6 +1429,12 @@ def _check_elf(elf, toolchain_dir, rust=None):
     source_callers = _source_callers()
     caller_edges = {}
     for caller, callee in CALL_EDGES:
+        # These logical SQL operations go through the Rust statement loan.
+        # The second leg is checked in the Rust call graph below.
+        if callee == "sqlite3_step":
+            callee = "coffee_stmt_step"
+        elif caller == "shot_store_prepare" and callee == "sqlite3_prepare_v2":
+            callee = "coffee_stmt_prepare"
         if caller in ("journal_select", "ota_record_valid"):
             # The Rust ABI may schedule argument moves between loading a
             # callee and CALLX8. Resolve the register on all incoming edges.
@@ -1624,6 +1657,11 @@ def _check_elf(elf, toolchain_dir, rust=None):
         rust = {}
         rust_stack.check(objdump, elf, all_symbols, frame_sets, rust)
         tasks.verify_port_layout(objdump, elf, all_symbols)
+    # Charge the loan in addition to the SQLite ENTRY. sqlite3_exec also
+    # prepares SQL internally without passing through the Rust adapter.
+    prefixes = _statement_prefixes(rust)
+    frame_sizes["shot_store_prepare"] += prefixes["coffee_stmt_prepare"]
+    frame_sizes["sqlite3_step"] += prefixes["coffee_stmt_step"]
     owner = rust["retained_at_callback_bytes"]["coffee_storage_task"]
     table = tasks._select_symbol(all_symbols, "storage driver",
                                  lambda name: name.endswith("::storage_driver"))
@@ -1816,7 +1854,7 @@ def _check_elf(elf, toolchain_dir, rust=None):
         raise RuntimeError("missing storage owner path")
     rust["storage"] = {
         "owner_bytes": owner, "reserve_bytes": reserve_bytes,
-        "io_cap_bytes": FILE_CAP,
+        "io_cap_bytes": FILE_CAP, "statement_prefix_bytes": prefixes,
         "native_depths": {name: depth - owner for name, depth in depths.items()},
     }
     paths = rust.setdefault("selected_task_paths", {})

@@ -33,10 +33,7 @@ void drain_store(coffee_shot_store_t *store, uint8_t reason) {
     s_test_insert_timing_hook = nullptr;
     s_test_insert_timing_context = nullptr;
 #endif
-    while (auto *statement = static_cast<sqlite3_stmt *>(
-            coffee_db_resource(storage_task_id(), store, COFFEE_DB_FINALIZE))) {
-        sqlite3_finalize(statement);
-    }
+    coffee_stmt_drain(storage_task_id(), store);
     release_admission_state(store);
     auto *connection = static_cast<sqlite3 *>(
         coffee_db_resource(storage_task_id(), store, COFFEE_DB_DISCONNECT));
@@ -119,12 +116,10 @@ int exec_sql(coffee_shot_store_t *store, const char *sql, const char *operation)
 
 int prepare(coffee_shot_store_t *store, const char *sql,
             Statement *statement, const char *operation) {
-    auto *handle = db(store);
-    if (!handle) return SQLITE_MISUSE;
-    sqlite3_stmt *prepared = nullptr;
-    int rc = sqlite3_prepare_v2(handle, sql, -1, &prepared, nullptr);
-    if (rc == SQLITE_OK && !statement->install(store, prepared)) {
-        sqlite3_finalize(prepared);
+    const int rc = statement->prepare(store, sql);
+    // Rejected loans cannot write an error into a foreign or busy owner.
+    if (rc == SQLITE_MISUSE) return rc;
+    if (rc == SQLITE_OK && !statement->installed()) {
         copy_error(store, "SQLite statement capacity reached");
         return SQLITE_NOMEM;
     }

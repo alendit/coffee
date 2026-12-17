@@ -3,7 +3,7 @@
 //! inspect the session. A raw driver argument lasts one SQLite call.
 use super::database::{Handle, Session};
 use core::{
-    cell::UnsafeCell,
+    cell::{Cell, UnsafeCell},
     ffi::c_void,
     ptr::null_mut,
     sync::atomic::{AtomicPtr, Ordering},
@@ -12,26 +12,29 @@ use core::{
 struct Database {
     task: AtomicPtr<c_void>,
     session: UnsafeCell<Session>,
+    borrowed: Cell<bool>,
 }
 
-// SAFETY: the winning task is the sole reader and writer of session.
-// The task token must be unique and stable until release. None of the
-// callbacks below enter SQLite, yield to, or reenter the owner. Every
-// borrow ends before returning to the driver, including during teardown.
+// SAFETY: only the winning task can touch the cells. Reject a nested
+// operation from the VFS or a SQLite hook before constructing another loan.
+// Claim/release bracket the entire lifetime of this task's connection.
 unsafe impl Sync for Database {}
 
 static DB: Database = Database {
     task: AtomicPtr::new(null_mut()),
     session: UnsafeCell::new(Session::new()),
+    borrowed: Cell::new(false),
 };
 
 impl Database {
     fn with<T>(&self, task: Handle, f: impl FnOnce(&mut Session) -> T) -> Option<T> {
-        if self.task.load(Ordering::Acquire) != task?.as_ptr() {
+        if self.task.load(Ordering::Acquire) != task?.as_ptr() || self.borrowed.replace(true) {
             return None;
         }
         // SAFETY: checked the unique task before creating the borrow.
-        Some(f(unsafe { &mut *self.session.get() }))
+        let result = f(unsafe { &mut *self.session.get() });
+        self.borrowed.set(false);
+        Some(result)
     }
 
     fn access<T>(
@@ -84,6 +87,9 @@ unsafe extern "C" fn coffee_db_attach(task: Handle, store: Handle, op: u8, value
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_db_resource(task: Handle, store: Handle, op: u8) -> Handle {
+    if op == super::database::FINALIZE {
+        return None;
+    }
     DB.access(task, store, |s| s.resource(op)).flatten()
 }
 #[unsafe(no_mangle)]
@@ -105,18 +111,5 @@ unsafe extern "C" fn coffee_db_transaction(
     })
     .unwrap_or(0)
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_db_register(task: Handle, store: Handle, statement: Handle) -> u32 {
-    DB.access(task, store, |s| statement.and_then(|ptr| s.register(ptr)))
-        .flatten()
-        .unwrap_or(0)
-}
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_db_borrow(task: Handle, ticket: u32) -> Handle {
-    DB.with(task, |s| s.borrow(ticket).map(|stmt| stmt.driver()))
-        .flatten()
-}
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_db_retire(task: Handle, ticket: u32) -> Handle {
-    DB.with(task, |s| s.retire(ticket)).flatten()
-}
+
+mod statements;

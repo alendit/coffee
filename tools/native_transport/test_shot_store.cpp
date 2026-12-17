@@ -1650,6 +1650,25 @@ int main() {
     foreign.join();
     CHECK(foreign_result == SQLITE_MISUSE);
     CHECK(coffee_shot_store_selected_recipe(&store, &selected) == SQLITE_OK);
+    // A callback on the owning thread is still inside the live SQLite
+    // operation. A nested close must not revoke the statement under step.
+    struct Nested {
+        coffee_shot_store_t *store;
+        bool attempted, rejected;
+    } nested{&store, false, false};
+    auto *active = static_cast<sqlite3 *>(coffee_shot_store_test_db(&store));
+    sqlite3_progress_handler(active, 1, [](void *context) -> int {
+        auto *probe = static_cast<Nested *>(context);
+        if (!probe->attempted) {
+            probe->attempted = true;
+            probe->rejected = coffee_shot_store_test_db(probe->store) == nullptr;
+            if (probe->rejected) coffee_shot_store_close(probe->store);
+        }
+        return 0;
+    }, &nested);
+    CHECK(coffee_shot_store_selected_recipe(&store, &selected) == SQLITE_OK);
+    sqlite3_progress_handler(active, 0, nullptr, nullptr);
+    CHECK(nested.attempted && nested.rejected && store.ready);
     // A statement held by a SQLite extension prevents close. The VFS
     // and allocator must remain reserved until SQLite accepts the retry.
     sqlite3_stmt *blocker = nullptr;

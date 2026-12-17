@@ -97,7 +97,10 @@ def verify(rust):
     for addr, rust_node in rust["functions"].items():
         imports = rust_node["platform_callees"]
         for target, name in imports.items():
-            if graph.get(target, {}).get("name") != name or target in rust["functions"]:
+            # The statement adapter calls SQLite directly. Only the exact
+            # linked entry in the conditional storage walk can end that edge.
+            node = graph.get(target) or boundaries.get(target, {})
+            if node.get("name") != name or target in rust["functions"]:
                 raise ValueError(f"missing platform call to {name}")
         dispatch = DISPATCH.get(rust_node["name"], set())
         if addr in graph or imports or dispatch:

@@ -2,7 +2,9 @@
 //! Each call borrows them synchronously for one bounded operation. The native
 //! side never decides which queue, retry or maintenance step runs next.
 mod admission;
+#[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
 mod database;
+#[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
 mod sqlite_adapter;
 use crate::Context;
 use core::ptr::NonNull;

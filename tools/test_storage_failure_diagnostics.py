@@ -262,7 +262,7 @@ int main() {
                 "-Wall", "-Wextra", "-Werror", "-I", str(sqlite_dir),
                 "-I", str(NATIVE), str(source_file),
                 str(NATIVE / "coffee_sqlite_vfs.cpp"), str(sqlite_object),
-                str(NATIVE / "shot_store.cpp"), *rust_link_args(),
+                str(NATIVE / "shot_store.cpp"), *rust_link_args(feature="sqlite-host"),
                 "-o", str(executable),
             ], cwd=ROOT, text=True, capture_output=True, timeout=120)
             self.assertEqual(built.returncode, 0,

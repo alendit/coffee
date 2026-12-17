@@ -64,7 +64,7 @@ def main():
             "-I", str(sqlite_dir), "-I", str(NATIVE), str(BENCH_SOURCE),
             str(NATIVE / "shot_store.cpp"), str(NATIVE / "shot_json.cpp"),
             str(NATIVE / "coffee_sqlite_vfs.cpp"), str(sqlite_object),
-            *rust_link_args(), "-o", str(executable),
+            *rust_link_args(feature="sqlite-host"), "-o", str(executable),
         ])
         if built.returncode != 0:
             raise SystemExit(built.stdout + built.stderr)
