@@ -33,6 +33,8 @@ pub const SIGNALS: [Signal; 11] = [
     Signal { id: 9, direction: 1, offset: 1, mask: 16, shift: 4, boolean: true, signed: false, min: 0, max: 1 }, // steam_button
     Signal { id: 1, direction: 0, offset: 2, mask: 1, shift: 0, boolean: true, signed: false, min: 0, max: 1 }, // top_brew_led
 ];
+pub const TOP_BREW_LED: (usize, u8) = (2, 1);
+pub const BOTTOM_HOT_WATER_LED: (usize, u8) = (2, 2);
 pub const HEATER: (usize, u8) = (2, 8);
 pub const BREW_PATH_PUMP: (usize, u8) = (2, 16);
 pub const BREW_PATH_VALVE: (usize, u8) = (2, 32);

@@ -1,63 +1,5 @@
 
 
-void telemetry_enter_cleaning(TelemetryState *state, uint64_t at) {
-    if (state == nullptr || state->cleaning.active) return;
-    state->shot_recorder.native_close_thermal_recovery(at,
-        COFFEE_SHOT_THERMAL_CLOSE_CLEANING);
-    const uint64_t shot_start_us = state->shot_started_us;
-    const bool original_pump_fresh =
-        state->brew_input.original_lcc_known &&
-        state->brew_input.original_lcc_rx_us != 0 && at != 0 &&
-        at >= state->brew_input.original_lcc_rx_us &&
-        at - state->brew_input.original_lcc_rx_us <=
-            COFFEE_BREW_MAX_INPUT_AGE_US;
-    const uint8_t original_pump_on = state->brew_input.original_pump;
-    state->cleaning.active = 1;
-    state->cleaning.flushes_completed = 0;
-    state->cleaning.flush_count_uncertain = 0;
-    state->cleaning.preserve_previous_tail =
-        shot_start_us == 0 && state->shot_recorder.tail_active();
-    state->brew_input.cleaning_shot_id[0] = '\0';
-    if (shot_start_us != 0) {
-        (void)state->shot_recorder.discard_current(at, shot_start_us,
-            state->brew_input.cleaning_shot_id,
-            sizeof(state->brew_input.cleaning_shot_id));
-    }
-    telemetry_reset_native_shot_timer(state);
-    state->brew_input.timer_state = COFFEE_MACHINE_TIMER_CLEANING;
-    telemetry_reset_cleaning_edges(state);
-    state->cleaning.flush_count_uncertain = original_pump_fresh ? 0 : 1;
-    if (original_pump_fresh) {
-        state->cleaning.pump_level_known = 1;
-        state->cleaning.previous_pump_on = original_pump_on ? 1U : 0U;
-    }
-}
-
-bool telemetry_observe_cleaning_edges(TelemetryState *state, bool brew_rise,
-        bool hot_water_rise, bool brew_starts_machine_cycle, uint64_t at) {
-    if (state == nullptr || state->cleaning.active) return false;
-    telemetry_expire_cleaning_edges(state, at);
-    if (brew_rise)
-        state->cleaning.brew_rise_us = brew_starts_machine_cycle ? at : 0;
-    if (hot_water_rise) state->cleaning.hot_water_rise_us = at;
-    const uint64_t brew_edge_us = state->cleaning.brew_rise_us;
-    const uint64_t hot_water_edge_us = state->cleaning.hot_water_rise_us;
-    const bool edges_within_window = brew_edge_us != 0 &&
-        hot_water_edge_us != 0 &&
-        (brew_edge_us >= hot_water_edge_us ?
-            brew_edge_us - hot_water_edge_us <= kCleaningChordWindowUs :
-            hot_water_edge_us - brew_edge_us <= kCleaningChordWindowUs);
-    const bool chord_completes_cycle = edges_within_window &&
-        (brew_starts_machine_cycle ||
-         (hot_water_rise && !brew_rise &&
-          state->cleaning.brew_rise_us != 0));
-    if (!chord_completes_cycle) return false;
-    telemetry_enter_cleaning(state, at);
-    state->brew_input.timer_state = COFFEE_MACHINE_TIMER_CLEANING;
-    state->brew_input.timer_known = 1;
-    return true;
-}
-
 void telemetry_gicar_egress_gap(TelemetryState *state, uint64_t at) {
     const uint64_t gap_at = at < state->shot_recorder_last_us ?
         state->shot_recorder_last_us : at;
@@ -93,7 +35,7 @@ bool telemetry_observe_gicar_egress(TelemetryState *state,
     }
     const bool pressed = coffee_builtin_signal_extract(
         COFFEE_BUILTIN_SIGNAL_BREW_BUTTON, frame) != 0;
-    if (state->cleaning.active) {
+    if (state->cleaning->active) {
         state->brew_active = pressed ? 1 : 0;
         state->gicar_egress_gap_active = false;
         state->shot_recorder_last_us = at;

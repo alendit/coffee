@@ -491,7 +491,8 @@ def _render_rust(frames, signals):
         if name == "heater_request" and frame == "lcc_command":
             lines.append(f"pub const HEATER: (usize, u8) = ({offset}, {mask});")
         elif name in {"brew_button", "steam_button", "hot_water_button",
-                      "brew_path_pump", "brew_path_valve"}:
+                      "brew_path_pump", "brew_path_valve",
+                      "top_brew_led", "bottom_hot_water_led"}:
             lines.append(f"pub const {name.upper()}: (usize, u8) = ({offset}, {mask});")
     return "\n".join([*lines, ""])
 

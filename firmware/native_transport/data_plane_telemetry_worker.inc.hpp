@@ -13,7 +13,7 @@ extern "C" void telemetry_service(TelemetryTurn &turn) {
         xSemaphoreGive(s_telemetry_startup);
         break;
     case TelemetryPhase::Snapshot:
-        turn.rise = telemetry.cleaning.active ? 0 : telemetry.cleaning.brew_rise_us;
+        turn.rise = telemetry.cleaning->active ? 0 : telemetry.cleaning->brew_rise_us;
         turn.now = now_us();
         break;
     case TelemetryPhase::Receive: {

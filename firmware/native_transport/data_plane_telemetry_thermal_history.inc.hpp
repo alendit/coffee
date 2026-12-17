@@ -138,7 +138,7 @@ void sample_shot_thermal_context(TelemetryState *state, uint64_t now,
 void telemetry_publish_shot_timer(TelemetryState *state,
         coffee_machine_snapshot_t *snapshot, uint64_t now) {
     if (state == nullptr || snapshot == nullptr) return;
-    if (state->cleaning.active) {
+    if (state->cleaning->active) {
         snapshot->timer_state = COFFEE_MACHINE_TIMER_CLEANING;
     } else if (snapshot->sample_age_ms <= kFreshMs && state->powered) {
         const uint64_t start_us = state->native_shot_timer_owned ?

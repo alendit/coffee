@@ -8,7 +8,7 @@ use core::mem::offset_of;
 const AGE: u64 = 500_000;
 const SHOT: u8 = 3;
 pub(crate) const CLEANING: u8 = 5;
-const GESTURE_WINDOW: u64 = 1_000_000;
+pub(crate) const GESTURE_WINDOW: u64 = 1_000_000;
 const PENDING: u8 = 1;
 const TAP: u8 = 2;
 const FLUSH: u8 = 3;
@@ -235,7 +235,7 @@ pub extern "C" fn coffee_brew_telemetry_gap_changed(input: Option<&Signals>, gap
     input.is_some_and(|s| s.telemetry_gap_generation != gap)
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_brew_gesture_observe(
     s: &mut Signals,
     pressed: bool,

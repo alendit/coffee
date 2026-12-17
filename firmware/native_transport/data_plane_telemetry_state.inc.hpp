@@ -40,7 +40,7 @@ struct TelemetryState {
     bool stop_input_run_active = false;
     uint32_t telemetry_dropped_seen = 0;
     coffee_brew_input_t brew_input = {};
-    coffee_cleaning_state_t cleaning = {};
+    CoffeeCleaning cleaning = {};
     // Detached publications in task-owned PSRAM. Shared state receives
     // copies under the lock and never retains these addresses.
     coffee_shot_live_summary_t live = {};

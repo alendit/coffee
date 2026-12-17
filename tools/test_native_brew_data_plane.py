@@ -206,7 +206,7 @@ struct TelemetryState {
     bool gicar_egress_gap_active = false;
     bool steam_mode_known = true;
     bool steam_mode = false;
-    coffee_cleaning_state_t cleaning = {};
+    CoffeeCleaning cleaning = {};
     coffee_brew_input_t brew_input = {};
 };
 static void telemetry_reset_cleaning_edges(TelemetryState *state) { state->cleaning = {}; }

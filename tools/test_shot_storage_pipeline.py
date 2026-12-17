@@ -226,8 +226,6 @@ int main() {
         publish_shot_timer = extract(source,
             "void telemetry_publish_shot_timer(",
             "\n__attribute__((noinline))\nvoid publish_machine_snapshot(")
-        cleaning_window = extract(source,
-            "constexpr uint64_t kCleaningChordWindowUs =", "\n")
         cleaning_reset = extract(source, "void telemetry_reset_cleaning_edges(",
                                  "void reset_steam_mode_after_gap(")
         steam_button = extract(source, "bool observe_steam_button(",
@@ -315,7 +313,7 @@ struct TelemetryState {
     const coffee_capture_record_t *capture_record;
     CoffeeShotRecorder shot_recorder{};
     coffee_brew_input_t brew_input;
-    coffee_cleaning_state_t cleaning;
+    CoffeeCleaning cleaning;
     GicarEgressParser gicar_egress;
     uint64_t last_frame_us;
     uint64_t powered_at_us;
@@ -347,7 +345,6 @@ struct TelemetryState {
 };
 
 void telemetry_reset_cleaning_edges(TelemetryState *state);
-void telemetry_enter_cleaning(TelemetryState *state, uint64_t at);
 static void reset_steam_mode_after_gap(TelemetryState *, uint64_t) {}
 ''' + stale_gap + r'''
 static void reset_machine_activity_after_gap(TelemetryState *) {}
@@ -360,7 +357,7 @@ static unsigned prime_cancels;
 static void pump_strength_notify_worker() { ++pump_wakes; }
 static void coffee_uart_startup_prime_cancel() { ++prime_cancels; }
 
-''' + (cleaning_window + "\n" + native_timer_helpers +
+''' + (native_timer_helpers +
     publish_shot_timer + "\n" +
     cleaning_reset + publish +
     steam_button) + r'''
@@ -676,7 +673,7 @@ int main() {
             COFFEE_SHOT_EVENT_THERMAL &&
         thermal_mode_events.items[thermal_mode_events.count - 1U].thermal.close_reason ==
             COFFEE_SHOT_THERMAL_CLOSE_CLEANING &&
-        thermal_modes.cleaning.active);
+        thermal_modes.cleaning->active);
     const uint8_t after_cleaning_close = thermal_mode_events.count;
     coffee_shot_thermal_observation_t after_cleaning_sample = {};
     after_cleaning_sample.at_us = 25600000ULL;
@@ -716,50 +713,50 @@ int main() {
            cleaning_events.items[0].type == COFFEE_SHOT_EVENT_START &&
            cleaning.shot_recorder.active());
     accept_buttons(&cleaning, true, true, 2900000);
-    assert(cleaning.cleaning.active && cleaning.shot_started_us == 0 &&
+    assert(cleaning.cleaning->active && cleaning.shot_started_us == 0 &&
            !cleaning.shot_recorder.active() && cleaning_events.count == 2 &&
            cleaning_events.items[1].type == COFFEE_SHOT_EVENT_DISCARD &&
            strcmp(cleaning_events.items[1].start.id, "gicar-shot-1") == 0);
-    cleaning.cleaning.flushes_completed = 2;
-    cleaning.cleaning.flush_count_uncertain = 1;
+    cleaning.cleaning.seed().flushes_completed = 2;
+    cleaning.cleaning.seed().flush_count_uncertain = 1;
     publish_telemetry(&cleaning, 2900200);
     assert(s_snapshot.timer_state == COFFEE_MACHINE_TIMER_CLEANING &&
            cleaning.brew_input.timer_state == COFFEE_MACHINE_TIMER_CLEANING);
     assert(s_snapshot.cleaning_flush_count == 2 &&
            s_snapshot.cleaning_flush_count_uncertain);
-    cleaning.cleaning.flush_count_uncertain = 0;
-    cleaning.cleaning.pump_level_known = 1;
-    cleaning.cleaning.previous_pump_on = 1;
-    cleaning.cleaning.last_original_lcc_rx_us = 2900000;
+    cleaning.cleaning.seed().flush_count_uncertain = 0;
+    cleaning.cleaning.seed().pump_level_known = 1;
+    cleaning.cleaning.seed().previous_pump_on = 1;
+    cleaning.cleaning.seed().last_original_lcc_rx_us = 2900000;
     cleaning.last_frame_us = 3400201;
     publish_telemetry(&cleaning, 3400201);
-    assert(cleaning.cleaning.active &&
-           cleaning.cleaning.flushes_completed == 2 &&
-           !cleaning.cleaning.pump_level_known &&
-           cleaning.cleaning.flush_count_uncertain);
+    assert(cleaning.cleaning->active &&
+           cleaning.cleaning->flushes_completed == 2 &&
+           !cleaning.cleaning->pump_level_known &&
+           cleaning.cleaning->flush_count_uncertain);
     assert(s_snapshot.cleaning_flush_count == 2 &&
            s_snapshot.cleaning_flush_count_uncertain);
     telemetry_gicar_egress_gap(&cleaning, 2950000);
-    assert(cleaning.cleaning.active && cleaning_events.count == 2 &&
+    assert(cleaning.cleaning->active && cleaning_events.count == 2 &&
            strcmp(cleaning.brew_input.cleaning_shot_id,
                   "gicar-shot-1") == 0);
     current_now_us = 2950000;
     telemetry_stop_input_boundary(&cleaning, true, 8, 7, 2950000, 0);
-    assert(cleaning.cleaning.active &&
+    assert(cleaning.cleaning->active &&
            cleaning.stop_input_run_generation == 8 &&
            cleaning.stop_input_lifecycle_epoch == 7 &&
            strcmp(cleaning.brew_input.cleaning_shot_id,
                   "gicar-shot-1") == 0);
     accept_buttons(&cleaning, true, true, 2950000);
-    assert(cleaning.cleaning.active && cleaning_events.count == 2);
+    assert(cleaning.cleaning->active && cleaning_events.count == 2);
     accept_buttons(&cleaning, false, false, 3000000);
-    assert(cleaning.cleaning.active);
+    assert(cleaning.cleaning->active);
     assert(cleaning_events.count == 2);
     accept_generated(&cleaning, true, 3050000);
-    assert(cleaning.cleaning.active && cleaning.shot_started_us == 0 &&
+    assert(cleaning.cleaning->active && cleaning.shot_started_us == 0 &&
            cleaning_events.count == 2);
     accept_buttons(&cleaning, true, false, 3100000);
-    assert(cleaning.cleaning.active && cleaning.shot_started_us == 0 &&
+    assert(cleaning.cleaning->active && cleaning.shot_started_us == 0 &&
            !cleaning.shot_recorder.active() && cleaning_events.count == 2);
 
     TelemetryState hot_water_first = {};
@@ -770,7 +767,7 @@ int main() {
     accept_buttons(&hot_water_first, false, true, 2000000);
     accept_buttons(&hot_water_first, false, false, 2100000);
     accept_buttons(&hot_water_first, true, false, 2500000);
-    assert(hot_water_first.cleaning.active &&
+    assert(hot_water_first.cleaning->active &&
            hot_water_first.shot_started_us == 0 && hot_water_events.count == 0);
 
     TelemetryState simultaneous = {};
@@ -779,7 +776,7 @@ int main() {
         make_start, &simultaneous_events);
     accept_buttons(&simultaneous, false, false, 1000000);
     accept_buttons(&simultaneous, true, true, 2000000);
-    assert(simultaneous.cleaning.active &&
+    assert(simultaneous.cleaning->active &&
            simultaneous.shot_started_us == 0 && simultaneous_events.count == 0);
 
     TelemetryState exact_window = {};
@@ -789,7 +786,7 @@ int main() {
     accept_buttons(&exact_window, false, false, 1000000);
     accept_buttons(&exact_window, true, false, 2000000);
     accept_buttons(&exact_window, true, true, 3000000);
-    assert(exact_window.cleaning.active && exact_window.shot_started_us == 0 &&
+    assert(exact_window.cleaning->active && exact_window.shot_started_us == 0 &&
            exact_events.count == 2 &&
            exact_events.items[1].type == COFFEE_SHOT_EVENT_DISCARD);
 
@@ -801,8 +798,8 @@ int main() {
     accept_buttons(&brew_released, true, false, 2000000);
     accept_buttons(&brew_released, false, false, 2100000);
     accept_buttons(&brew_released, false, true, 2200000);
-    assert(!brew_released.cleaning.active &&
-           brew_released.cleaning.brew_rise_us == 0);
+    assert(!brew_released.cleaning->active &&
+           brew_released.cleaning->brew_rise_us == 0);
 
     // Original button levels drive gesture resolution even when the forwarded
     // Brew bit is suppressed by the native button owner.
@@ -841,7 +838,7 @@ int main() {
     accept_buttons(&stop_then_water, false, false, 2100000);
     accept_buttons(&stop_then_water, true, false, 2200000);
     accept_buttons(&stop_then_water, false, true, 2300000);
-    assert(!stop_then_water.cleaning.active &&
+    assert(!stop_then_water.cleaning->active &&
            stop_then_water.shot_started_us == 0 &&
            !stop_then_water.shot_recorder.active());
     for (uint8_t i = 0; i < stop_then_water_events.count; ++i)
@@ -856,7 +853,7 @@ int main() {
     accept_buttons(&released_hot_water_first, false, true, 2000000);
     accept_buttons(&released_hot_water_first, false, false, 2100000);
     accept_buttons(&released_hot_water_first, true, false, 3000001);
-    assert(!released_hot_water_first.cleaning.active &&
+    assert(!released_hot_water_first.cleaning->active &&
            released_hot_water_first.shot_started_us == 3000101 &&
            released_hot_water_events.count == 1 &&
            released_hot_water_events.items[0].type ==
@@ -1082,7 +1079,7 @@ struct TelemetryState {
     CoffeeFrames frames;
     CoffeeShotRecorder shot_recorder{};
     coffee_brew_input_t brew_input;
-    coffee_cleaning_state_t cleaning;
+    CoffeeCleaning cleaning;
     char native_shot_id[COFFEE_SHOT_ID_BYTES];
     uint64_t last_frame_us;
     uint64_t shot_recorder_last_us;
@@ -1454,7 +1451,7 @@ int main() {
     // Cleaning can start while the previous shot still accepts scale data.
     // Report losses for that tail, then discard losses once it has closed.
     idle.shot_recorder.qualified_cycle(8300, 91.0f, 0.0f, false);
-    idle.cleaning.active = 1;
+    idle.cleaning.seed().active = 1;
     queue.capacity = 0;
     emitted_count = 0;
     after_idle.received_us = 8400;
@@ -1760,7 +1757,6 @@ int main() {
         sqlite_dir = stage(SQLITE_STAGE)
         source = read_native_source("data_plane.cpp")
         production_helpers = "\n".join((
-            extract(source, "constexpr uint64_t kCleaningChordWindowUs =", "\n"),
             extract(source, "void set_job(", "uint32_t new_job("),
             extract(source, "constexpr size_t kShotJobJsonBytes =", "\n"),
             extract(source, "uint32_t latch_shot_loss(",
@@ -2147,7 +2143,6 @@ extern "C" void coffee_capture_decide(int8_t, const char *,
 extern "C" bool coffee_capture_reserve(const char *);
 extern "C" void coffee_capture_complete(const char *, const coffee_pump_flow_debug_command_t *);
 void telemetry_reset_cleaning_edges(TelemetryState *state);
-void telemetry_enter_cleaning(TelemetryState *state, uint64_t at);
 
 static bool begin_stale_gap(TelemetryState *, uint64_t);
 static bool observe_steam_button(TelemetryState *, bool, uint64_t) { return false; }
@@ -3576,7 +3571,7 @@ static bool cleaning_auto_stop_cancellation_case() {
         !s_pump.stop.pending ||
         s_pump.stop.owner_id != 55) return false;
 
-    state.cleaning.active = 1;
+    state.cleaning.seed().active = 1;
     state.brew_input.timer_state = COFFEE_MACHINE_TIMER_CLEANING;
     const bool discarded = state.shot_recorder.discard_current(
         130000, 100000, state.brew_input.cleaning_shot_id,

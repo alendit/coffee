@@ -18,9 +18,9 @@ void publish_machine_snapshot(TelemetryState *state, uint64_t now,
     snapshot.steam_mode_known = meter.steam_mode_known;
     snapshot.steam_mode_on_us = meter.steam_mode_on_us;
     snapshot.steam_mode_source = meter.steam_mode_source;
-    snapshot.cleaning_flush_count = state->cleaning.flushes_completed;
+    snapshot.cleaning_flush_count = state->cleaning->flushes_completed;
     snapshot.cleaning_flush_count_uncertain =
-        state->cleaning.flush_count_uncertain;
+        state->cleaning->flush_count_uncertain;
     snapshot.sample_age_ms = state->last_frame_us == 0 ? UINT32_MAX :
         static_cast<uint32_t>((now - state->last_frame_us) / 1000ULL);
     snapshot.sample_rx_us = state->last_frame_us;
@@ -49,7 +49,7 @@ void publish_machine_snapshot(TelemetryState *state, uint64_t now,
     brew_input.timer_known = snapshot.sample_age_ms <= kFreshMs &&
         (state->native_shot_timer_owned ||
          state->brew_active >= 0 || state->brew_input_active >= 0 ||
-         state->cleaning.active) ? 1U : 0U;
+         state->cleaning->active) ? 1U : 0U;
     portENTER_CRITICAL(&s_lock);
     snapshot.shot_history_revision = s_snapshot.shot_history_revision;
     bool display_changed = display_snapshot_changed(s_snapshot, snapshot);
@@ -76,12 +76,7 @@ void publish_machine_snapshot(TelemetryState *state, uint64_t now,
 // Snapshot construction must not overlap thermal recording or finalization.
 __attribute__((noinline))
 void publish_telemetry_snapshot(TelemetryState *state, uint64_t now) {
-    if (state->cleaning.active &&
-        state->cleaning.last_original_lcc_rx_us != 0 &&
-        now > state->cleaning.last_original_lcc_rx_us &&
-        now - state->cleaning.last_original_lcc_rx_us >
-            COFFEE_BREW_MAX_INPUT_AGE_US)
-        telemetry_cleaning_lcc_gap(state);
+    coffee_cleaning_age(&state->cleaning, now);
     float configured_target_c;
     float steam_target_c;
     portENTER_CRITICAL(&s_lock);

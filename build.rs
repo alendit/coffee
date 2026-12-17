@@ -50,6 +50,8 @@ const RECORDS: &[(&str, &str)] = &[
     ("brew_last_stop", "LastStop"),
     ("brew_loading", "Loading"),
     ("brew_input", "Signals"),
+    ("cleaning_state", "Cleaning"),
+    ("capture_turn", "CaptureTurn"),
     ("brew_runtime_snapshot", "Snapshot"),
     ("brew_request_snapshot", "Request"),
     ("brew_pump_measurements", "Measurements"),

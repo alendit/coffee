@@ -24,49 +24,20 @@ bool parse_gicar(TelemetryState *state, const coffee_rx_frame_t &frame, uint64_t
         state->powered_at_us = at;
         state->brew_input_active = -1;
     }
-    const bool pressed = frame.brew;
-    const bool hot_water_pressed = frame.water;
-    const bool brew_rise = state->brew_input_active == 0 && pressed;
-    bool hot_water_rise = false;
-    if (!state->cleaning.hot_water_level_known) {
-        state->cleaning.hot_water_level_known = 1;
-        state->cleaning.hot_water_pressed = hot_water_pressed ? 1U : 0U;
-    } else {
-        hot_water_rise = !state->cleaning.hot_water_pressed &&
-            hot_water_pressed;
-        state->cleaning.hot_water_pressed = hot_water_pressed ? 1U : 0U;
-    }
-    state->brew_input.brew_button = pressed ? 1U : 0U;
-    if (brew_rise) {
-        state->brew_input.brew_rise_rx_us = at;
-    }
-    if (!pressed) {
-        // A later water press cannot turn a released brew tap into cleaning.
-        state->cleaning.brew_rise_us = 0;
-    }
-    state->brew_input_active = pressed ? 1 : 0;
-
-    if (state->cleaning.active) {
-        if (!pressed && !hot_water_pressed)
+    switch (coffee_cleaning_buttons(&state->cleaning, &state->brew_input,
+            &state->brew_input_active, &state->shot_recorder,
+            state->shot_started_us, frame.brew != 0, state->meter.view().steam_mode != 0)) {
+        case COFFEE_CLEANING_ENTERED:
+            telemetry_reset_native_shot_timer(state);
+            return true;
+        case COFFEE_CLEANING_HELD:
+            return true;
+        case COFFEE_CLEANING_RELEASED:
             state->shot_recorder.qualified_cycle(at,
-                state->shot_display_temperature_c,
-                state->shot_display_offset_c, false);
-        state->brew_input.timer_state = COFFEE_MACHINE_TIMER_CLEANING;
-        state->brew_input.timer_known = 1;
-        return true;
+                state->shot_display_temperature_c, state->shot_display_offset_c, false);
+            return true;
+        default: break;
     }
-
-    const bool brew_starts_machine_cycle = brew_rise &&
-        state->shot_started_us == 0;
-    if (telemetry_observe_cleaning_edges(state, brew_rise, hot_water_rise,
-            brew_starts_machine_cycle, at))
-        return true;
-    coffee_brew_gesture_observe(&state->brew_input, pressed, brew_rise,
-        state->shot_started_us == 0 && !state->meter.view().steam_mode &&
-            !state->brew_input.steam_button && !hot_water_pressed, at);
-    if (hot_water_rise)
-        state->shot_recorder.native_close_thermal_recovery(at,
-            COFFEE_SHOT_THERMAL_CLOSE_WATER);
 
     float configured_target_c;
     float steam_target_c;

@@ -125,7 +125,7 @@ void telemetry_stop_input_boundary(TelemetryState *state, bool run_active,
     state->brew_input = {};
     state->brew_input.telemetry_gap_generation = next_gap;
     state->brew_input.steam_mode_known = 1;
-    if (state->cleaning.active)
+    if (state->cleaning->active)
         memcpy(state->brew_input.cleaning_shot_id, cleaning_shot_id,
                sizeof(state->brew_input.cleaning_shot_id));
     state->brew_input.steam_mode = 0;

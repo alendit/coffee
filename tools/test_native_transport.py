@@ -23,17 +23,15 @@ ROOT = Path(__file__).resolve().parents[1]
 CORE_DIR = ROOT / "firmware/native_transport"
 
 
-def telemetry_test_constants(source, cleaning=True):
+def telemetry_test_constants(source):
     """Compile current production timing values into telemetry witnesses."""
     names = ("kNoGraphPoint", "kFreshMs")
-    if cleaning:
-        names += ("kCleaningChordWindowUs",)
     return "\n".join(re.search(
         r"^constexpr [^;\n]+\b" + name + r"\s*=[^;]+;", source, re.M
     ).group(0) for name in names) + "\n"
 
 
-def telemetry_test_prelude(source, cleaning=True, observation_owner=False):
+def telemetry_test_prelude(source, observation_owner=False):
     headers = (
         '#include "data_plane.h"',
         '#include "gicar_egress_parser.hpp"',
@@ -87,7 +85,7 @@ bool display_snapshot_changed(const coffee_machine_snapshot_t &,
         "BrewObservationOwner s_brew_observations = {};\n"
         if observation_owner else "")
     return "\n".join(headers) + "\n" + telemetry_test_constants(
-        source, cleaning) + observation_declaration + declarations
+        source) + observation_declaration + declarations
 
 
 def proxy_profile():
@@ -3100,7 +3098,7 @@ int main() {
         history_code = (source[state_start:state_end] +
             "\n" + source[stop_helper_start:stop_helper_end])
         witness = telemetry_test_prelude(
-            source, cleaning=False, observation_owner=True) + history_code + '''
+            source, observation_owner=True) + history_code + '''
 int main() {
     TelemetryState timer_probe = {};
     coffee_shot_live_summary_t timer_live = {};
@@ -6147,7 +6145,7 @@ static void process_bytes(TelemetryState *state, uint8_t direction,
         record.tx_fifo_enqueued_us = at;
         record.timing_flags |= COFFEE_TIMING_TX_ENQUEUE;
     }
-    if (state->cleaning.active)
+    if (state->cleaning->active)
         current_now_us = now_override != 0 ? now_override : at;
     memcpy(record.bytes, bytes, length);
     process_telemetry_record(state, record);
@@ -6838,6 +6836,17 @@ int main() {
 
     // Cleaning completion consumes only complete, fresh, ordered original
     // LCC frames, and requires both lamps on for strictly more than 2 seconds.
+    auto telemetry_enter_cleaning = [](TelemetryState *state, uint64_t at) {
+        state->cleaning.seed().brew_rise_us = at - 1;
+        state->cleaning.seed().hot_water_level_known = 1;
+        state->brew_input.hot_water_button = 1;
+        state->brew_input.brew_button_rx_us = at;
+        state->brew_input_active = 1;
+        assert(coffee_cleaning_buttons(&state->cleaning, &state->brew_input,
+            &state->brew_input_active, &state->shot_recorder,
+            state->shot_started_us, true, false) == COFFEE_CLEANING_ENTERED);
+        telemetry_reset_native_shot_timer(state);
+    };
     TelemetryState automatic_cleaning = {};
     ShotEventLog cleaning_events = {};
     automatic_cleaning.shot_recorder.configure(
@@ -6853,39 +6862,39 @@ int main() {
     automatic_cleaning.brew_active = 1;
     automatic_cleaning.brew_input_active = 1;
     telemetry_enter_cleaning(&automatic_cleaning, 5300000);
-    assert(automatic_cleaning.cleaning.active);
-    assert(automatic_cleaning.cleaning.lamps_on_since_us == 0);
-    assert(automatic_cleaning.cleaning.flushes_completed == 0);
-    assert(!automatic_cleaning.cleaning.flush_count_uncertain);
-    assert(automatic_cleaning.cleaning.pump_level_known &&
-           automatic_cleaning.cleaning.previous_pump_on);
+    assert(automatic_cleaning.cleaning->active);
+    assert(automatic_cleaning.cleaning->lamps_on_since_us == 0);
+    assert(automatic_cleaning.cleaning->flushes_completed == 0);
+    assert(!automatic_cleaning.cleaning->flush_count_uncertain);
+    assert(automatic_cleaning.cleaning->pump_level_known &&
+           automatic_cleaning.cleaning->previous_pump_on);
     assert(!automatic_cleaning.shot_recorder.active());
     assert(cleaning_events.count == 2);
     assert(cleaning_events.types[0] == COFFEE_SHOT_EVENT_START);
     assert(cleaning_events.types[1] == COFFEE_SHOT_EVENT_DISCARD);
     const uint64_t both_on_since = 5400000;
     process_lcc(&automatic_cleaning, lcc_frame(0x03), both_on_since);
-    assert(automatic_cleaning.cleaning.flushes_completed == 1);
+    assert(automatic_cleaning.cleaning->flushes_completed == 1);
     process_lcc(&automatic_cleaning, lcc_frame(0x03), both_on_since + 500000);
-    assert(automatic_cleaning.cleaning.flushes_completed == 1);
+    assert(automatic_cleaning.cleaning->flushes_completed == 1);
     auto brew_pressed_during_cleaning = gicar_frame(0x08);
     process_gicar(&automatic_cleaning, brew_pressed_during_cleaning,
                   both_on_since + 750000, COFFEE_ORIGIN_MIRRORED, true);
-    assert(automatic_cleaning.cleaning.active);
+    assert(automatic_cleaning.cleaning->active);
     assert(automatic_cleaning.brew_input.timer_state ==
            COFFEE_MACHINE_TIMER_CLEANING);
     process_lcc(&automatic_cleaning, lcc_frame(0x13), both_on_since + 1000000);
     process_lcc(&automatic_cleaning, lcc_frame(0x13), both_on_since + 1200000);
-    assert(automatic_cleaning.cleaning.flushes_completed == 1);
+    assert(automatic_cleaning.cleaning->flushes_completed == 1);
     process_lcc(&automatic_cleaning, lcc_frame(0x03), both_on_since + 1500000);
-    assert(automatic_cleaning.cleaning.flushes_completed == 2);
+    assert(automatic_cleaning.cleaning->flushes_completed == 2);
     process_lcc(&automatic_cleaning, lcc_frame(0x03), both_on_since + 2000000);
-    assert(automatic_cleaning.cleaning.active);
-    assert(automatic_cleaning.cleaning.lamps_on_since_us == both_on_since);
-    assert(automatic_cleaning.cleaning.flushes_completed == 2);
+    assert(automatic_cleaning.cleaning->active);
+    assert(automatic_cleaning.cleaning->lamps_on_since_us == both_on_since);
+    assert(automatic_cleaning.cleaning->flushes_completed == 2);
     process_lcc(&automatic_cleaning, lcc_frame(0x03), both_on_since + 2000001);
-    assert(!automatic_cleaning.cleaning.active);
-    assert(automatic_cleaning.cleaning.flushes_completed == 2);
+    assert(!automatic_cleaning.cleaning->active);
+    assert(automatic_cleaning.cleaning->flushes_completed == 2);
     assert(automatic_cleaning.brew_input.timer_state ==
            COFFEE_MACHINE_TIMER_WARMING);
     assert(automatic_cleaning.brew_active == -1);
@@ -6914,9 +6923,9 @@ int main() {
     auto next_brew_press = gicar_frame(0x08);
     process_gicar(&automatic_cleaning, next_brew_press,
                   both_on_since + 2600000, COFFEE_ORIGIN_MIRRORED, true);
-    assert(automatic_cleaning.cleaning.active);
-    assert(automatic_cleaning.cleaning.flushes_completed == 0);
-    assert(automatic_cleaning.cleaning.flush_count_uncertain);
+    assert(automatic_cleaning.cleaning->active);
+    assert(automatic_cleaning.cleaning->flushes_completed == 0);
+    assert(automatic_cleaning.cleaning->flush_count_uncertain);
     assert(automatic_cleaning.shot_started_us == 0);
     assert(!automatic_cleaning.shot_recorder.active());
     assert(cleaning_events.count == 2);
@@ -6924,12 +6933,12 @@ int main() {
     for (uint64_t elapsed = 0; elapsed <= 2000000; elapsed += 500000)
         process_lcc(&automatic_cleaning, lcc_frame(0x03),
                     repeated_lamps_on_since + elapsed);
-    assert(automatic_cleaning.cleaning.active);
-    assert(automatic_cleaning.cleaning.lamps_on_since_us ==
+    assert(automatic_cleaning.cleaning->active);
+    assert(automatic_cleaning.cleaning->lamps_on_since_us ==
            repeated_lamps_on_since);
     process_lcc(&automatic_cleaning, lcc_frame(0x03),
                 repeated_lamps_on_since + 2000001);
-    assert(!automatic_cleaning.cleaning.active);
+    assert(!automatic_cleaning.cleaning->active);
     assert(cleaning_events.count == 2);
     for (size_t i = 0; i < cleaning_events.count; ++i)
         assert(cleaning_events.types[i] != COFFEE_SHOT_EVENT_TERMINAL);
@@ -6960,23 +6969,23 @@ int main() {
     telemetry_enter_cleaning(&interrupted_cleaning, 30000000);
     process_lcc(&interrupted_cleaning, lcc_frame(0x03), 30100000);
     process_lcc(&interrupted_cleaning, lcc_frame(0x01), 30200000);
-    assert(interrupted_cleaning.cleaning.lamps_on_since_us == 0);
+    assert(interrupted_cleaning.cleaning->lamps_on_since_us == 0);
     process_lcc(&interrupted_cleaning, lcc_frame(0x03), 30300000);
     process_lcc(&interrupted_cleaning, lcc_frame(0x02), 30400000);
-    assert(interrupted_cleaning.cleaning.lamps_on_since_us == 0);
+    assert(interrupted_cleaning.cleaning->lamps_on_since_us == 0);
     process_lcc(&interrupted_cleaning, lcc_frame(0x03), 30500000);
     auto cleaning_bad_lcc_checksum = lcc_frame(0x03);
     cleaning_bad_lcc_checksum[4] ^= 1;
     process_bytes(&interrupted_cleaning, COFFEE_DIR_LCC_TO_GICAR,
                   cleaning_bad_lcc_checksum.data(),
                   cleaning_bad_lcc_checksum.size(), 30600000);
-    assert(interrupted_cleaning.cleaning.lamps_on_since_us == 0);
+    assert(interrupted_cleaning.cleaning->lamps_on_since_us == 0);
     process_lcc(&interrupted_cleaning, lcc_frame(0x03), 30700000);
     auto partial_lcc = lcc_frame(0x03);
     process_bytes(&interrupted_cleaning, COFFEE_DIR_LCC_TO_GICAR,
                   partial_lcc.data(), partial_lcc.size(), 30800000,
                   COFFEE_ORIGIN_MIRRORED, COFFEE_CAPTURE_PARTIAL);
-    assert(interrupted_cleaning.cleaning.lamps_on_since_us == 0);
+    assert(interrupted_cleaning.cleaning->lamps_on_since_us == 0);
     process_lcc(&interrupted_cleaning, lcc_frame(0x03), 30900000);
     const uint32_t lost_sequence = capture_sequence + 2U;
     auto paired_lamps = lcc_frame(0x03);
@@ -6984,22 +6993,22 @@ int main() {
                   paired_lamps.data(), paired_lamps.size(), 31000000,
                   COFFEE_ORIGIN_MIRRORED, COFFEE_CAPTURE_COMPLETE,
                   lost_sequence);
-    assert(interrupted_cleaning.cleaning.lamps_on_since_us == 31000000);
+    assert(interrupted_cleaning.cleaning->lamps_on_since_us == 31000000);
     auto stale_lamps = lcc_frame(0x03);
     process_bytes(&interrupted_cleaning, COFFEE_DIR_LCC_TO_GICAR,
                   stale_lamps.data(), stale_lamps.size(), 31100000,
                   COFFEE_ORIGIN_MIRRORED, COFFEE_CAPTURE_COMPLETE, 0, false,
                   31600001);
-    assert(interrupted_cleaning.cleaning.lamps_on_since_us == 0);
+    assert(interrupted_cleaning.cleaning->lamps_on_since_us == 0);
     process_lcc(&interrupted_cleaning, lcc_frame(0x03), 31200000);
-    assert(interrupted_cleaning.cleaning.lamps_on_since_us == 31200000);
+    assert(interrupted_cleaning.cleaning->lamps_on_since_us == 31200000);
     process_lcc(&interrupted_cleaning, lcc_frame(0x03), 31000000);
-    assert(interrupted_cleaning.cleaning.lamps_on_since_us == 0);
+    assert(interrupted_cleaning.cleaning->lamps_on_since_us == 0);
     auto generated_lamps = lcc_frame(0x03);
     process_bytes(&interrupted_cleaning, COFFEE_DIR_LCC_TO_GICAR,
                   generated_lamps.data(), generated_lamps.size(), 31300000,
                   COFFEE_ORIGIN_GENERATED);
-    assert(interrupted_cleaning.cleaning.lamps_on_since_us == 0);
+    assert(interrupted_cleaning.cleaning->lamps_on_since_us == 0);
     coffee_capture_record_t unsequenced_lamps = {};
     unsequenced_lamps.direction = COFFEE_DIR_LCC_TO_GICAR;
     unsequenced_lamps.origin = COFFEE_ORIGIN_MIRRORED;
@@ -7010,30 +7019,30 @@ int main() {
     memcpy(unsequenced_lamps.bytes, paired_lamps.data(), paired_lamps.size());
     current_now_us = 31400000;
     process_telemetry_record(&interrupted_cleaning, unsequenced_lamps);
-    assert(interrupted_cleaning.cleaning.lamps_on_since_us == 0);
+    assert(interrupted_cleaning.cleaning->lamps_on_since_us == 0);
     TelemetryState transformed_cleaning = {};
     telemetry_enter_cleaning(&transformed_cleaning, 40000000);
     process_control_lcc(&transformed_cleaning, lcc_frame(0x00),
                         lcc_frame(0x13), 40100000);
-    assert(transformed_cleaning.cleaning.lamps_on_since_us == 0);
-    assert(transformed_cleaning.cleaning.flushes_completed == 0);
+    assert(transformed_cleaning.cleaning->lamps_on_since_us == 0);
+    assert(transformed_cleaning.cleaning->flushes_completed == 0);
     process_control_lcc(&transformed_cleaning, lcc_frame(0x13),
                         lcc_frame(0x00), 40200000);
-    assert(transformed_cleaning.cleaning.lamps_on_since_us == 40200000);
+    assert(transformed_cleaning.cleaning->lamps_on_since_us == 40200000);
     process_control_lcc(&transformed_cleaning, lcc_frame(0x03),
                         lcc_frame(0x13), 40300000);
-    assert(transformed_cleaning.cleaning.flushes_completed == 1);
+    assert(transformed_cleaning.cleaning->flushes_completed == 1);
 
     TelemetryState pump_count_cleaning = {};
     telemetry_enter_cleaning(&pump_count_cleaning, 60000000);
-    assert(pump_count_cleaning.cleaning.flush_count_uncertain);
+    assert(pump_count_cleaning.cleaning->flush_count_uncertain);
     process_lcc(&pump_count_cleaning, lcc_frame(0x13), 60100000);
-    assert(pump_count_cleaning.cleaning.flushes_completed == 0);
+    assert(pump_count_cleaning.cleaning->flushes_completed == 0);
     process_lcc(&pump_count_cleaning, lcc_frame(0x13), 60200000);
     process_lcc(&pump_count_cleaning, lcc_frame(0x03), 60300000);
-    assert(pump_count_cleaning.cleaning.flushes_completed == 1);
+    assert(pump_count_cleaning.cleaning->flushes_completed == 1);
     process_lcc(&pump_count_cleaning, lcc_frame(0x03), 60400000);
-    assert(pump_count_cleaning.cleaning.flushes_completed == 1);
+    assert(pump_count_cleaning.cleaning->flushes_completed == 1);
     process_lcc(&pump_count_cleaning, lcc_frame(0x13), 60500000);
     const uint32_t pump_gap_sequence = capture_sequence + 2U;
     auto pump_off_after_gap = lcc_frame(0x03);
@@ -7041,32 +7050,32 @@ int main() {
                   pump_off_after_gap.data(), pump_off_after_gap.size(),
                   60600000, COFFEE_ORIGIN_MIRRORED,
                   COFFEE_CAPTURE_COMPLETE, pump_gap_sequence);
-    assert(pump_count_cleaning.cleaning.flushes_completed == 1);
-    assert(pump_count_cleaning.cleaning.flush_count_uncertain);
+    assert(pump_count_cleaning.cleaning->flushes_completed == 1);
+    assert(pump_count_cleaning.cleaning->flush_count_uncertain);
     process_lcc(&pump_count_cleaning, lcc_frame(0x13), 60700000);
     process_lcc(&pump_count_cleaning, lcc_frame(0x03), 60800000);
-    assert(pump_count_cleaning.cleaning.flushes_completed == 2);
+    assert(pump_count_cleaning.cleaning->flushes_completed == 2);
     auto generated_pump_edge = lcc_frame(0x13);
     process_bytes(&pump_count_cleaning, COFFEE_DIR_LCC_TO_GICAR,
                   generated_pump_edge.data(), generated_pump_edge.size(),
                   60900000, COFFEE_ORIGIN_GENERATED);
     process_lcc(&pump_count_cleaning, lcc_frame(0x03), 61000000);
-    assert(pump_count_cleaning.cleaning.flushes_completed == 2);
-    pump_count_cleaning.cleaning.flushes_completed = UINT16_MAX;
+    assert(pump_count_cleaning.cleaning->flushes_completed == 2);
+    pump_count_cleaning.cleaning.seed().flushes_completed = UINT16_MAX;
     process_lcc(&pump_count_cleaning, lcc_frame(0x13), 61100000);
     process_lcc(&pump_count_cleaning, lcc_frame(0x03), 61200000);
-    assert(pump_count_cleaning.cleaning.flushes_completed == UINT16_MAX);
+    assert(pump_count_cleaning.cleaning->flushes_completed == UINT16_MAX);
 
     TelemetryState restarted_cleaning = {};
     telemetry_enter_cleaning(&restarted_cleaning, 50000000);
-    restarted_cleaning.cleaning.lamps_on_since_us = 50100000;
-    restarted_cleaning.cleaning.last_original_lcc_rx_us = 50100000;
+    restarted_cleaning.cleaning.seed().lamps_on_since_us = 50100000;
+    restarted_cleaning.cleaning.seed().last_original_lcc_rx_us = 50100000;
     strcpy(restarted_cleaning.brew_input.cleaning_shot_id, "discarded");
     telemetry_stop_input_boundary(&restarted_cleaning, true, 2, 3,
                                   50200000, 100);
-    assert(restarted_cleaning.cleaning.active);
-    assert(restarted_cleaning.cleaning.lamps_on_since_us == 0);
-    assert(restarted_cleaning.cleaning.last_capture_sequence == 0);
+    assert(restarted_cleaning.cleaning->active);
+    assert(restarted_cleaning.cleaning->lamps_on_since_us == 0);
+    assert(restarted_cleaning.cleaning->last_capture_sequence == 0);
     assert(strcmp(restarted_cleaning.brew_input.cleaning_shot_id,
                   "discarded") == 0);
 
@@ -7103,10 +7112,6 @@ int main() {
         state_end = source.index("\nvoid telemetry_reset_cleaning_edges", state_start)
         state_code = source[state_start:state_end].replace(
             "static BrewObservationOwner s_brew_observations = {};", "")
-        cleaning_window_start = source.index(
-            "constexpr uint64_t kCleaningChordWindowUs =")
-        cleaning_window_end = source.index(";", cleaning_window_start) + 1
-        cleaning_window_code = source[cleaning_window_start:cleaning_window_end]
         publisher_start = source.index("void publish_shot_live_status(")
         publisher_end = source.index(
             "\nconstexpr int kPumpStrengthTaskStackBytes", publisher_start)
@@ -7114,13 +7119,9 @@ int main() {
         cleaning_reset_start = source.index(
             "void telemetry_reset_cleaning_edges(")
         cleaning_reset_end = source.index(
-            "\nvoid telemetry_cleaning_lcc_gap(", cleaning_reset_start)
-        cleaning_reset_code = source[cleaning_reset_start:cleaning_reset_end]
-        cleaning_start = source.index(
-            "void telemetry_enter_cleaning(TelemetryState *state, uint64_t at) {")
-        cleaning_end = source.index(
-            "\nbool telemetry_observe_gicar_egress(", cleaning_start)
-        cleaning_code = source[cleaning_start:cleaning_end]
+            "\nvoid reset_steam_mode_after_gap(", cleaning_reset_start)
+        cleaning_reset_code = source[cleaning_reset_start:cleaning_reset_end] + "\n" + \
+            extract_function(source, "void telemetry_gicar_egress_gap(")
         request_start = uart_source.index("static void request_workers_stop(void) {")
         request_end = uart_source.index("\nstatic void mark_worker_fault(", request_start)
         request_stop_code = uart_source[request_start:request_end]
@@ -7216,8 +7217,8 @@ void fake_enter(int *) {
 }
 #define portENTER_CRITICAL(lock) fake_enter(lock)
 #define portEXIT_CRITICAL(lock) ((void)(lock))
-''' + cleaning_window_code + '\n' + state_code + r'''
-''' + '\n' + cleaning_reset_code + '\n' + cleaning_code + \
+''' + state_code + r'''
+''' + '\n' + cleaning_reset_code + \
             '\n' + lifecycle_api + '\n' + request_stop_code + r'''
 static unsigned shot_number = 0;
 static bool make_start(void *, uint64_t at_us, coffee_shot_start_t *start) {
@@ -7309,7 +7310,7 @@ int main() {
     s_recipes.seed_live().recipe.revision = 1;
     s_recipes.seed_status().live_valid = true;
 
-    state.cleaning.brew_rise_us = 1100000;
+    state.cleaning.seed().brew_rise_us = 1100000;
     fake_now_us = 1250000;
     publish_shot_live_status(&state);
     assert(brew_timer_event_count == 0);
@@ -7399,7 +7400,7 @@ int main() {
         qualified_start_us - 1000000, 94.0f, 0.0f, false);
     qualified_state.shot_recorder.qualified_cycle(
         qualified_start_us, 94.0f, 0.0f, true);
-    qualified_state.cleaning.brew_rise_us = qualified_start_us;
+    qualified_state.cleaning.seed().brew_rise_us = qualified_start_us;
     qualified_state.stop_input_lifecycle_epoch = 21;
     fake_now_us = qualified_start_us + 500000;
     publish_shot_live_status(&qualified_state);
@@ -7431,17 +7432,22 @@ int main() {
     cleaning_state.shot_recorder.qualified_cycle(
         cleaning_start_us, 94.0f, 0.0f, true);
     cleaning_state.shot_started_us = cleaning_start_us;
-    cleaning_state.cleaning.brew_rise_us = cleaning_start_us;
+    cleaning_state.cleaning.seed().brew_rise_us = cleaning_start_us;
     cleaning_state.stop_input_lifecycle_epoch = 22;
     fake_now_us = cleaning_start_us + 400000;
     publish_shot_live_status(&cleaning_state);
     assert(brew_timer_event_count == 2);
     fake_now_us = cleaning_start_us + 1500000;
     telemetry_cleaning_qualification_advance(&cleaning_state, fake_now_us, false);
-    assert(cleaning_state.cleaning.brew_rise_us == cleaning_start_us);
-    assert(telemetry_observe_cleaning_edges(&cleaning_state, false, true,
-        false, cleaning_start_us + 500000));
-    assert(cleaning_state.cleaning.active &&
+    assert(cleaning_state.cleaning->brew_rise_us == cleaning_start_us);
+    cleaning_state.cleaning.seed().hot_water_level_known = 1;
+    cleaning_state.brew_input.hot_water_button = 1;
+    cleaning_state.brew_input.brew_button_rx_us = cleaning_start_us + 500000;
+    cleaning_state.brew_input_active = 1;
+    assert(coffee_cleaning_buttons(&cleaning_state.cleaning, &cleaning_state.brew_input,
+        &cleaning_state.brew_input_active, &cleaning_state.shot_recorder,
+        cleaning_start_us, true, false) == COFFEE_CLEANING_ENTERED);
+    assert(cleaning_state.cleaning->active &&
            cleaning_state.brew_input.cleaning_shot_id[0] != '\0');
     publish_shot_live_status(&cleaning_state);
     assert(brew_timer_event_count == 2);

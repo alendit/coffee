@@ -146,6 +146,37 @@ typedef struct {
     uint8_t original_lcc_length;
 } coffee_cleaning_state_t;
 
+#ifdef __cplusplus
+class CoffeeCleaning {
+    coffee_cleaning_state_t state_ = {};
+public:
+    const coffee_cleaning_state_t *operator->() const { return &state_; }
+#ifndef ESP_PLATFORM
+    coffee_cleaning_state_t &seed() { return state_; }
+#endif
+};
+static_assert(sizeof(CoffeeCleaning) == sizeof(coffee_cleaning_state_t), "cleaning owner");
+#endif
+
+typedef struct {
+    uint64_t now_us;
+    uint64_t admission_us;
+    uint64_t at_us;
+    uint32_t cutoff;
+    uint8_t run_active;
+    uint8_t attach;
+    uint8_t gicar;
+    uint8_t egress;
+    uint8_t lcc;
+    uint8_t gap;
+    uint8_t stop_gap;
+    uint8_t original;
+    uint8_t pump;
+    uint8_t valve;
+    uint8_t finished;
+    uint8_t use_output;
+} coffee_capture_turn_t;
+
 
 typedef struct {
     float temperature_c;
@@ -247,8 +278,22 @@ typedef struct {
 #ifdef __cplusplus
 extern "C" {
 #endif
+#ifdef __cplusplus
+enum { COFFEE_ORDINARY, COFFEE_CLEANING_ENTERED, COFFEE_CLEANING_HELD,
+       COFFEE_CLEANING_RELEASED };
+void coffee_cleaning_reset(CoffeeCleaning *, coffee_brew_input_t *, int *);
+void coffee_cleaning_expire(CoffeeCleaning *, uint64_t, bool);
+void coffee_cleaning_age(CoffeeCleaning *, uint64_t);
+void coffee_cleaning_live(CoffeeCleaning *, uint8_t);
+uint8_t coffee_cleaning_buttons(CoffeeCleaning *, coffee_brew_input_t *, int *,
+    void *recorder, uint64_t started_us, bool pressed, bool steam);
+void coffee_telemetry_route(CoffeeCleaning *, coffee_brew_input_t *, int *,
+    void *recorder, const coffee_capture_record_t *, coffee_capture_turn_t *);
+#endif
+#ifndef ESP_PLATFORM
 void coffee_brew_gesture_observe(coffee_brew_input_t *input,
     bool pressed, bool rise, bool eligible, uint64_t at_us);
+#endif
 #ifdef __cplusplus
 }
 #endif
@@ -570,12 +615,6 @@ typedef enum {
 static inline uint32_t coffee_stop_input_next_epoch(uint32_t current) {
     ++current;
     return current == 0 ? 1 : current;
-}
-
-static inline bool coffee_stop_input_sequence_after(uint32_t sequence,
-                                                     uint32_t cutoff) {
-    const uint32_t distance = sequence - cutoff;
-    return distance != 0 && distance < 0x80000000U;
 }
 
 typedef struct {

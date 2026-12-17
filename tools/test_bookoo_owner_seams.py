@@ -304,13 +304,6 @@ class NativeOwnerSeamTests(unittest.TestCase):
                       telemetry)
         self.assertIn("uxQueueMessagesWaiting(s_telemetry_queue) == 0",
                       telemetry)
-        cleaning_expiry = function_body(DATA_PLANE,
-            "void telemetry_expire_cleaning_edges(")
-        self.assertIn("kCleaningChordWindowUs", cleaning_expiry)
-        cleaning = function_body(DATA_PLANE,
-            "bool telemetry_observe_cleaning_edges(TelemetryState *state, bool brew_rise,\n        bool hot_water_rise, bool brew_starts_machine_cycle, uint64_t at) {")
-        self.assertIn("telemetry_expire_cleaning_edges(state, at)", cleaning)
-
         enqueue = function_body(NATIVE, "bool coffee_ble_brew_timer_event(")
         self.assertIn("xTaskNotifyGive(task)", enqueue)
 

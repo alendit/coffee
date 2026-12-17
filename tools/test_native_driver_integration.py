@@ -2347,16 +2347,9 @@ int main(void) {
             "\nvoid pump_strength_startup_gate_notify(TelemetryState *state);",
             stop_start)
         stop_code = data_source[stop_start:stop_end]
-        cleaning_window_start = data_source.index(
-            "constexpr uint64_t kCleaningChordWindowUs =")
-        cleaning_window_end = data_source.index(";", cleaning_window_start) + 1
-        cleaning_start = data_source.index("void telemetry_expire_cleaning_edges(")
-        cleaning_end = data_source.index("\nvoid telemetry_cleaning_lcc_gap(",
-                                         cleaning_start)
-        # The real telemetry owner advances qualification before publishing;
-        # the publisher no longer expires cleaning edges itself.
-        telemetry_state = data_source[cleaning_window_start:cleaning_window_end] + \
-            "\n" + telemetry_state + "\n" + data_source[cleaning_start:cleaning_end]
+        cleaning_start = data_source.index("void telemetry_cleaning_qualification_advance(")
+        cleaning_end = data_source.index("\nvoid reset_steam_mode_after_gap(", cleaning_start)
+        telemetry_state += "\n" + data_source[cleaning_start:cleaning_end]
         publish_start = data_source.index("void publish_shot_live_status(")
         publish_end = data_source.index(
             "\nconstexpr int kPumpStrengthTaskStackBytes", publish_start)
@@ -2599,7 +2592,7 @@ int main() {
     s_pump.state.recovery_pending = 1;
     s_pump.state.readiness = COFFEE_PUMP_STRENGTH_ERROR;
     coffee_pump_strength_set_error(&s_pump.state, "set_no_ack");
-    state.cleaning.brew_rise_us = start_us;
+    state.cleaning.seed().brew_rise_us = start_us;
     current_now_us = start_us + 550000;
     publish_row(&state, address);
     coffee_bookoo_timer_event_t timer_event = {};
