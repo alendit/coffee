@@ -20,7 +20,6 @@ int coffee_stmt_clear_bindings(void *, uint32_t);
 int coffee_stmt_bind_null(void *, uint32_t, int column);
 int coffee_stmt_bind_int(void *, uint32_t, int column, int value);
 int coffee_stmt_bind_int64(void *, uint32_t, int column, sqlite3_int64 value);
-int coffee_stmt_bind_double(void *, uint32_t, int column, double value);
 int coffee_stmt_bind_blob(void *, uint32_t, int column, const void *value, int length, sqlite3_destructor_type destructor);
 int coffee_stmt_bind_text(void *, uint32_t, int column, const char *value, int length, sqlite3_destructor_type destructor);
 sqlite3_int64 coffee_stmt_column_int64(void *, uint32_t, int column);
@@ -75,9 +74,6 @@ public:
     }
     __attribute__((always_inline)) int bind_int64(int column, sqlite3_int64 value) const {
         return coffee_stmt_bind_int64(storage_task_id(), ticket, column, value);
-    }
-    __attribute__((always_inline)) int bind_double(int column, double value) const {
-        return coffee_stmt_bind_double(storage_task_id(), ticket, column, value);
     }
     __attribute__((always_inline)) int bind_blob(int column, const void *value, int length, sqlite3_destructor_type destructor) const {
         return coffee_stmt_bind_blob(storage_task_id(), ticket, column, value, length, destructor);

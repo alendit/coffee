@@ -260,7 +260,7 @@ ROOTS = OTA_COMMON | {
     "coffee_stmt_prepare", "coffee_stmt_finalize",
     "coffee_stmt_step", "coffee_stmt_reset", "coffee_stmt_clear_bindings",
     "coffee_stmt_bind_null", "coffee_stmt_bind_int", "coffee_stmt_bind_int64",
-    "coffee_stmt_bind_double", "coffee_stmt_bind_blob", "coffee_stmt_bind_text",
+    "coffee_stmt_bind_blob", "coffee_stmt_bind_text",
     "coffee_stmt_column_int64", "coffee_stmt_column_int", "coffee_stmt_column_type",
     "coffee_stmt_column_text", "coffee_stmt_column_double", "coffee_stmt_column_blob",
     "coffee_stmt_column_bytes",

@@ -117,7 +117,9 @@ operation!(coffee_stmt_clear_bindings, sqlite3_clear_bindings, ()->i32, MISUSE);
 operation!(coffee_stmt_bind_null, sqlite3_bind_null, (column:i32)->i32, MISUSE);
 operation!(coffee_stmt_bind_int, sqlite3_bind_int, (column:i32,value:i32)->i32, MISUSE);
 operation!(coffee_stmt_bind_int64, sqlite3_bind_int64, (column:i32,value:i64)->i32, MISUSE);
-operation!(coffee_stmt_bind_double, sqlite3_bind_double, (column:i32,value:f64)->i32, MISUSE);
+unsafe extern "C" {
+    fn sqlite3_bind_double(statement: Raw, column: i32, value: f64) -> i32;
+}
 operation!(coffee_stmt_bind_blob, sqlite3_bind_blob, (column:i32,value:*const c_void,length:i32,destructor:*const c_void)->i32, MISUSE);
 operation!(coffee_stmt_bind_text, sqlite3_bind_text, (column:i32,value:*const u8,length:i32,destructor:*const c_void)->i32, MISUSE);
 operation!(coffee_stmt_column_int64, sqlite3_column_int64, (column:i32)->i64, 0);
