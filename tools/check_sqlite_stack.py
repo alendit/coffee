@@ -233,6 +233,39 @@ def _hooks(owner, rules):
     owner.tables[hooks, 0] = owner.tables[hooks, 4] = {0}
 
 
+def _between_functions(owner, listing, pc):
+    """Distinguish a decoded CALL8 from bytes inside a linker literal pool.
+
+    Stripping .xt.prop makes objdump decode literals between functions.
+    Only exclude a complete word outside every sized symbol when it holds
+    a known entry address and an actual reachable L32R/CALLX8 consumes it.
+    """
+    word = pc & ~3
+    if pc + 3 > word + 4 or any(
+            start < word + 4 and word < start + size
+            for start, (size, _) in owner.symbols.items()):
+        return False
+    value = owner._word(owner.elf, word)
+    if value not in owner.frames or value not in owner.symbols:
+        return False
+    refs = re.finditer(rf"^([0-9a-f]+):[^\n]*\bl32r\s+a\d+,\s*{word:x}\b", listing, re.M)
+    for match in refs:
+        site = int(match[1], 16)
+        for start, (size, _) in owner.symbols.items():
+            if not start <= site < start + size or len(owner.frames.get(start, ())) != 1:
+                continue
+            block = owner._blocks(owner.elf, start + size)
+            frame, = owner.frames[start]
+            code = xt.decode(block(start), start, size, frame, disassemble_at=block)
+            if site not in code:
+                continue
+            following, op, args = code[site]
+            if (op == "l32r" and int(args[1].split()[0], 16) == word
+                    and following in code and code[following][1:] == ("callx8", [args[0]])):
+                return True
+    return False
+
+
 def bind(owner, rules):
     config, size = owner.by_name[CONFIG]
     state, length = owner.by_name["sqlite3Config"]
@@ -253,6 +286,9 @@ def bind(owner, rules):
     found = {int(m[1], 16) for m in re.finditer(
         rf"^([0-9a-f]+):[^\n]*\b{config:x} <sqlite3_config>", listing, re.M)}
     outside = {pc for pc in found if not config <= pc < config + size}
+    for pc in outside - set(rust) - set(init):
+        if _between_functions(owner, listing, pc):
+            outside.remove(pc)
     if outside != set(rust) | set(init):
         raise ValueError(f"unknown SQLite configuration call sites {outside ^ (set(rust) | set(init))}")
     _allocators(owner, state, config, init)
