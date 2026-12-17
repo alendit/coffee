@@ -282,6 +282,9 @@ OPTIONAL_COMPILED_FRAME_BUDGETS = {
 OPTIONAL_FUNCTION_SYMBOLS = {"initialize_storage_part"}
 
 CALL_EDGES = (
+    # Linker relaxation can turn the adjacent literal load and CALLX8
+    # into a direct CALL8. Require the exact journal target in either case.
+    ("load_ota_record", "journal_load"),
     ("storage_dispatch", "initialize_storage"),
     ("storage_dispatch", "storage_service"),
     ("storage_service", "initialize_storage"),
@@ -399,7 +402,6 @@ SHOT_LOSS_PATHS = (
     ("process_shot_loss_snapshot", "set_shot_store_health"),
 )
 
-OTA_JOURNAL_LOAD_INDIRECT_TARGETS = ("coffee_ota_journal_load_detailed",)
 
 STARTUP_PATH = (
     "storage_dispatch", "initialize_storage", "initialize_shot_store",
@@ -827,17 +829,6 @@ def _compiled_call_edges(objdump, elf, symbol):
     return tuple(direct) + tuple(("callx8", target) for target in resolved)
 
 
-def _missing_indirect_targets(found, required):
-    return tuple(sorted(set(required) - set(found)))
-
-
-def _require_indirect_targets(found, required, label):
-    missing = _missing_indirect_targets(found, required)
-    if missing:
-        raise RuntimeError("compiled indirect %s edge missing: %s" %
-                           (label, ", ".join(missing)))
-
-
 def _has_direct_symbol_edge(edges, key):
     return any(FUNCTION_MATCHERS[key](target) for _kind, target in edges)
 
@@ -1260,11 +1251,6 @@ def _check_elf(elf, toolchain_dir, rust=None):
         frame_budget_failures.append(optional_part_failure)
     frame_budget_failures.extend(optional_sql_frame_failures)
     frame_budget_failures = tuple(frame_budget_failures)
-
-    _require_indirect_targets(
-        _indirect_call_targets(objdump, elf, symbols["load_ota_record"],
-                               adjacent_only=True),
-        OTA_JOURNAL_LOAD_INDIRECT_TARGETS, "OTA journal load")
 
     decoded_source_lines = None
     source_callers = _source_callers()
