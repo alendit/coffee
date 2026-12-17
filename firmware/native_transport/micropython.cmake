@@ -20,7 +20,6 @@ set_source_files_properties(
     ${CMAKE_CURRENT_LIST_DIR}/startup_diagnostics.cpp
     ${CMAKE_CURRENT_LIST_DIR}/shot_recorder.cpp
     ${CMAKE_CURRENT_LIST_DIR}/shot_store.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/shot_json.cpp
     ${CMAKE_CURRENT_LIST_DIR}/resource_history.cpp
     ${CMAKE_CURRENT_LIST_DIR}/coffee_sqlite_vfs.cpp
     ${CMAKE_CURRENT_LIST_DIR}/coffee_sqlite3.c
@@ -50,7 +49,6 @@ target_sources(usermod_coffee_uart INTERFACE
     ${CMAKE_CURRENT_LIST_DIR}/startup_diagnostics.cpp
     ${CMAKE_CURRENT_LIST_DIR}/shot_recorder.cpp
     ${CMAKE_CURRENT_LIST_DIR}/shot_store.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/shot_json.cpp
     ${CMAKE_CURRENT_LIST_DIR}/resource_history.cpp
     ${CMAKE_CURRENT_LIST_DIR}/coffee_sqlite_vfs.cpp
     ${CMAKE_CURRENT_LIST_DIR}/coffee_sqlite3.c

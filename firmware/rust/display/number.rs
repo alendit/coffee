@@ -124,8 +124,8 @@ impl Text<'_> {
 // Storage and display use the same binary-to-decimal rounding. The largest
 // f32 coefficient has 112 decimal digits (24 bits times 5^149), so the
 // storage task needs 28 base-10000 words, not the full panel workspace.
-#[unsafe(no_mangle)]
-extern "C" fn coffee_json_real(out: &mut core::mem::MaybeUninit<[u8; 24]>, value: f32) {
+#[inline(never)]
+pub(crate) fn json_real(value: f32) -> [u8; 24] {
     let mut buf = Buffer::default();
     if value.is_finite() {
         decimal(
@@ -138,7 +138,7 @@ extern "C" fn coffee_json_real(out: &mut core::mem::MaybeUninit<[u8; 24]>, value
     } else {
         buf.append(b"null");
     }
-    out.write(buf.bytes);
+    buf.bytes
 }
 
 #[inline(never)]
@@ -268,9 +268,7 @@ mod tests {
             } else {
                 expected[..4].copy_from_slice(b"null");
             }
-            let mut result = core::mem::MaybeUninit::uninit();
-            coffee_json_real(&mut result, value);
-            let actual = unsafe { result.assume_init() };
+            let actual = json_real(value);
             // Darwin's printf can retain a trailing fractional zero on
             // exact halfway cases (9642105 becomes 9.64210e+06). Require
             // identical digits, signs and exponents modulo that padding.

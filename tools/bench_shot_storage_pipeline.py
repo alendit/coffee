@@ -54,7 +54,7 @@ def main():
             "-DCOFFEE_SHOT_STORE_TESTING=1", "-Wall", "-Wextra", "-Werror",
             "-DCOFFEE_SHOT_SQLITE_HEAP_BYTES=%d" % arguments.sqlite_heap_bytes,
             "-I", str(sqlite_dir), "-I", str(NATIVE), str(BENCH_SOURCE),
-            str(NATIVE / "shot_store.cpp"), str(NATIVE / "shot_json.cpp"),
+            str(NATIVE / "shot_store.cpp"),
             str(NATIVE / "coffee_sqlite_vfs.cpp"), str(sqlite_object),
             *rust_link_args(feature="sqlite-host"), "-o", str(executable),
         ])

@@ -5882,7 +5882,6 @@ int main() {
                 "-I", str(NATIVE), "-I", str(ROOT / "tools/native_transport"), str(source_file),
                 str(NATIVE / "shot_recorder.cpp"),
                 str(NATIVE / "shot_store.cpp"),
-                str(NATIVE / "shot_json.cpp"),
                 str(NATIVE / "brew_pump_decision.cpp"),
                 str(NATIVE / "coffee_sqlite_vfs.cpp"), str(sqlite_object),
                 *replay_objects(work),

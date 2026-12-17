@@ -127,6 +127,24 @@ def compare_calendar(work, flags, archive):
     subprocess.run([binary], check=True)
 
 
+def compare_responses(work, base, archive):
+    results = []
+    for root, name in [(base, "base"), (ROOT, "rust")]:
+        native = root / "firmware/native_transport"
+        binary = work / ("responses-" + name)
+        subprocess.run(["c++", "-O2", "-std=c++17", "-Wall", "-Wextra", "-Werror",
+                        "-I", native, ROOT / "tools/native_transport/compare_responses.cpp",
+                        native / "shot_json.cpp" if root == base else archive,
+                        "-lm", "-o", binary], check=True)
+        results.append(subprocess.check_output([binary]).splitlines())
+    expected, actual = results
+    if expected != actual:
+        first = next((i for i, (a, b) in enumerate(zip(expected, actual)) if a != b),
+                     min(len(expected), len(actual)))
+        raise RuntimeError(f"workspace response {first}: {expected[first:first+1]} vs {actual[first:first+1]}")
+    print(f"PASS workspace JSON: {len(expected)} responses and resume cursors")
+
+
 def compare_admission(work, base):
     import sqlite3
     from tools.stage_sqlite import stage
@@ -449,6 +467,7 @@ def run():
         compare_brew_turns(base)
         compare_dimmer(base, archive)
         compare_pump(base, archive)
+        compare_responses(work, base, archive)
         compare_admission(work, base)
         compare_calendar(work, flags, archive)
         compare_display(work, flags, archive)

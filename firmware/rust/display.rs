@@ -6,6 +6,7 @@ mod canvas;
 mod graph;
 mod model;
 mod number;
+pub(crate) use number::json_real;
 mod render;
 mod signature;
 mod sound;
