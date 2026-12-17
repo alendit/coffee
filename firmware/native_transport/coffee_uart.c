@@ -127,6 +127,9 @@ extern bool coffee_data_plane_job(uint32_t job_id, coffee_data_job_t *job);
     (COFFEE_UART_DEFAULT_INTR_MASK | UART_INTR_FRAM_ERR | \
      UART_INTR_CMD_CHAR_DET)
 
+#include "client_commands.h"
+_Static_assert(COFFEE_STATE_RUNNING == 2, "client lifecycle code");
+
 extern bool coffee_machine_uart_reserve_native(uint32_t mask);
 extern void coffee_machine_uart_release_native(uint32_t mask);
 
@@ -210,7 +213,7 @@ typedef struct {
     uint8_t command_receipt_next;
     coffee_command_receipt_t command_receipts[COFFEE_COMMAND_RECEIPTS];
     char profile_revision[65];
-    char runtime_id[65];
+    coffee_client_t client;
 } coffee_uart_state_t;
 
 static coffee_uart_state_t coffee_uart = {
@@ -280,7 +283,7 @@ static void copy_text_arg(char *destination, size_t destination_size,
         }
     }
     memcpy(destination, value, length);
-    destination[length] = '\0';
+    memset(destination + length, 0, destination_size - length);
 }
 
 // Only finite Python calls that release the GIL can overlap VM teardown.

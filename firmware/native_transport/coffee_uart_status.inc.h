@@ -84,6 +84,7 @@ static mp_obj_t coffee_uart_status_dict(void) {
     coffee_rx_to_tx_histogram_t rx_to_tx_fifo[COFFEE_TRANSPORT_PORTS] = {};
     coffee_error_t last_error;
     bool drained, completion_unknown, command_available;
+    char runtime_id[65];
 
 #if ( configUSE_TRACE_FACILITY == 1 ) && \
     ( configGENERATE_RUN_TIME_STATS == 1 )
@@ -133,9 +134,10 @@ static mp_obj_t coffee_uart_status_dict(void) {
                 coffee_uart.worker_stack_min_free_bytes[i];
         }
     }
-    command_available = coffee_uart.published_lifecycle.state == COFFEE_STATE_RUNNING &&
-        coffee_uart.start_committed && !coffee_uart.stop_requested &&
-        coffee_uart.async_fault == 0 && coffee_uart.runtime_id[0] != '\0';
+    coffee_client_snapshot(&coffee_uart.client, runtime_id);
+    command_available = coffee_client_running(&coffee_uart.client,
+        coffee_uart.published_lifecycle.state, coffee_uart.start_committed,
+        coffee_uart.stop_requested, coffee_uart.async_fault);
     state_unlock();
     last_error = lifecycle.last_error;
     drained = lifecycle.tx_drain_complete;
@@ -151,8 +153,8 @@ static mp_obj_t coffee_uart_status_dict(void) {
     dict_store(result, MP_QSTR_generated_command_available,
                command_available ? mp_const_true : mp_const_false);
     dict_store(result, MP_QSTR_runtime_id,
-               mp_obj_new_str(coffee_uart.runtime_id,
-                              strlen(coffee_uart.runtime_id)));
+               mp_obj_new_str(runtime_id,
+                              strlen(runtime_id)));
     dict_store(result, MP_QSTR_profile_revision,
                mp_obj_new_str(coffee_uart.profile_revision,
                               strlen(coffee_uart.profile_revision)));
@@ -239,10 +241,9 @@ static MP_DEFINE_CONST_FUN_OBJ_0(coffee_uart_status_obj, coffee_uart_status);
 static mp_obj_t coffee_uart_live_status(void) {
     coffee_lifecycle_t lifecycle = lifecycle_snapshot();
     state_lock();
-    bool command_available =
-        coffee_uart.published_lifecycle.state == COFFEE_STATE_RUNNING &&
-        coffee_uart.start_committed && !coffee_uart.stop_requested &&
-        coffee_uart.async_fault == 0;
+    bool command_available = coffee_client_running(&coffee_uart.client,
+        coffee_uart.published_lifecycle.state, coffee_uart.start_committed,
+        coffee_uart.stop_requested, coffee_uart.async_fault);
     state_unlock();
     mp_obj_t result = mp_obj_new_dict(0);
     const char *state = state_name(lifecycle.state);

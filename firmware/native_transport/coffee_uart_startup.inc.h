@@ -113,10 +113,13 @@ void coffee_machine_boot(void) {
 
 static bool coffee_uart_retry(const char *runtime_id, const char *profile_revision) {
     coffee_lifecycle_t state = lifecycle_snapshot();
-    if (!coffee_uart.supervisor ||
-        (state.state != COFFEE_STATE_FAULT && state.state != COFFEE_STATE_STOPPED) ||
-        strcmp(coffee_uart.runtime_id, runtime_id) != 0 ||
-        strcmp(coffee_uart.profile_revision, profile_revision) != 0) return false;
+    state_lock();
+    const bool current = coffee_uart.supervisor &&
+        (state.state == COFFEE_STATE_FAULT || state.state == COFFEE_STATE_STOPPED) &&
+        coffee_client_matches(&coffee_uart.client, runtime_id) &&
+        strcmp(coffee_uart.profile_revision, profile_revision) == 0;
+    state_unlock();
+    if (!current) return false;
     xTaskNotifyGive(coffee_uart.supervisor);
     return true;
 }

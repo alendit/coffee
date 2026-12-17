@@ -1,4 +1,5 @@
 #pragma once
+#include <stdbool.h>
 #include <stdint.h>
 
 // Terminal receipts, requests and individual synchronous board operations.
@@ -8,18 +9,14 @@
 #define COFFEE_CLIENT_START_FAILED 3U
 #define COFFEE_CLIENT_DETACHED 4U
 #define COFFEE_CLIENT_DENIED 5U
-#define COFFEE_CLIENT_ATTACH 6U
-#define COFFEE_CLIENT_DETACH 7U
 #define COFFEE_CLIENT_CAPTURE 8U
 #define COFFEE_CLIENT_SET_ID 9U
 #define COFFEE_CLIENT_INSTALL 10U
 #define COFFEE_CLIENT_BEGIN_RUN 11U
 #define COFFEE_CLIENT_START_DATA 12U
 #define COFFEE_CLIENT_START_BREW 13U
-#define COFFEE_CLIENT_UNINSTALL 14U
 #define COFFEE_CLIENT_CANCEL_RUN 15U
 #define COFFEE_CLIENT_ROLLBACK_ID 16U
-#define COFFEE_CLIENT_WITHDRAW 17U
 #define COFFEE_CLIENT_INVALIDATE 18U
 #define COFFEE_CLIENT_REVOKE 19U
 #define COFFEE_CLIENT_RESET 20U
@@ -29,11 +26,15 @@
 #define COFFEE_CLIENT_CLEAR 24U
 #define COFFEE_CLIENT_DROP_ID 25U
 
-typedef struct {
-    uint8_t id[65];
-    uint8_t profile[65];
-    uint8_t booted;
-} coffee_client_view_t;
+// Serialized by the UART state lock. No pointer to a live ID escapes.
+typedef struct { uint8_t opaque[66]; } coffee_client_t;
 
-uint8_t coffee_client_begin(const coffee_client_view_t *, const char *, const char *);
-uint8_t coffee_client_next(uint8_t, uint32_t);
+uint8_t coffee_client_begin(coffee_client_t *, bool booted, const char *profile,
+                            const char *id, const char *expected_profile);
+uint8_t coffee_client_detach(coffee_client_t *, bool booted);
+uint8_t coffee_client_next(coffee_client_t *, uint8_t op, uint32_t receipt);
+bool coffee_client_present(const coffee_client_t *);
+bool coffee_client_matches(const coffee_client_t *, const char *id);
+bool coffee_client_running(const coffee_client_t *, uint8_t lifecycle,
+                           bool committed, bool stopping, uint8_t fault);
+void coffee_client_snapshot(const coffee_client_t *, char *id);

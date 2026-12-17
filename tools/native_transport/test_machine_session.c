@@ -15,12 +15,14 @@ typedef int portMUX_TYPE;
 #define COFFEE_TRANSPORT_REVISION "transport"
 #define pdTRUE 1
 #define portMAX_DELAY 0
+#include "client_commands.h"
 #include "state.h"
 
 static coffee_uart_state_t coffee_uart;
 static coffee_control_core_t core;
 #define COFFEE_CONTROL_CORE core
 static bool locked, data_available = true;
+static bool generated_command_running(void);
 static uint32_t cutoff, run, resets, revokes;
 #ifndef COFFEE_SHOT_REPLAY
 static uint32_t releases;
@@ -43,7 +45,11 @@ static void coffee_data_plane_set_identity(const char *id, const char *profile,
         const char *firmware, const char *transport) {
     assert(id && profile && firmware && transport && !locked);
 }
-bool coffee_data_plane_start(void) { return data_available; }
+bool coffee_data_plane_start(void) {
+    // Installing the ID is insufficient to admit a generated command.
+    assert(!locked && !generated_command_running());
+    return data_available;
+}
 static void coffee_data_plane_pump_strength_startup_notify(void) {}
 #ifdef COFFEE_SHOT_REPLAY
 extern void coffee_data_plane_release_pump_control(void);
@@ -67,6 +73,7 @@ void coffee_brew_runtime_revoke(const char *id, const char *reason, const char *
 coffee_brew_command_result_t coffee_brew_runtime_command(
         const coffee_brew_command_t *command, uint32_t wait, coffee_brew_status_t *status) {
     assert(command->kind == COFFEE_BREW_CMD_RESET && wait && !status);
+    assert(!locked && !generated_command_running());
     resets++;
     return COFFEE_BREW_RESULT_OK;
 }
@@ -94,6 +101,7 @@ int main(void) {
     assert(coffee_machine_attach(first, other) == MACHINE_PROFILE_MISMATCH);
     data_available = false;
     assert(coffee_machine_attach(first, profile) == MACHINE_START_FAILED && !run);
+    assert(!generated_command_running());
     data_available = true;
     assert(coffee_machine_attach(first, profile) == MACHINE_ATTACHED && cutoff == 50);
     coffee_uart.capture_sequence++;

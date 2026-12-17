@@ -113,7 +113,7 @@ static coffee_uart_control_native_error_t coffee_uart_control_open_native(
     coffee_lifecycle_t lifecycle = lifecycle_snapshot();
     state_lock();
     bool identity_matches =
-        strcmp(input->runtime_id, coffee_uart.runtime_id) == 0 &&
+        coffee_client_matches(&coffee_uart.client, input->runtime_id) &&
         strcmp(input->profile_revision, coffee_uart.profile_revision) == 0;
     uint32_t run_generation = coffee_uart.run_generation;
     bool reused = strcmp(input->session_id,

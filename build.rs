@@ -67,7 +67,6 @@ const RECORDS: &[(&str, &str)] = &[
     ("touch_event_batch", "TouchBatch"),
     ("radio_turn", "RadioTurn"),
     ("pump_flow_debug_page_record", "DebugRow"),
-    ("client_view", "ClientView"),
     ("pump_flow_debug_page", "DebugPage"),
     ("pump_flow_debug_command", "PumpReceipt"),
     ("pump_flow_debug_decision", "PumpDebug"),

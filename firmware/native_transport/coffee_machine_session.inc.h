@@ -16,7 +16,6 @@ static uint8_t client_execute(uint8_t op, const char id[65]) {
     for (;;) {
         uint32_t receipt = 0;
         switch (op) {
-        case COFFEE_CLIENT_ATTACH: break;
         case COFFEE_CLIENT_CAPTURE: flow_debug_capture_settings_load(); break;
         case COFFEE_CLIENT_SET_ID:
             coffee_data_plane_set_identity(id, coffee_uart.profile_revision,
@@ -24,7 +23,6 @@ static uint8_t client_execute(uint8_t op, const char id[65]) {
             break;
         case COFFEE_CLIENT_INSTALL:
             state_lock();
-            memcpy(coffee_uart.runtime_id, id, sizeof(coffee_uart.runtime_id));
             generation = coffee_uart.run_generation;
             receipt = coffee_uart.start_committed;
             state_unlock();
@@ -32,13 +30,6 @@ static uint8_t client_execute(uint8_t op, const char id[65]) {
         case COFFEE_CLIENT_BEGIN_RUN: start_stop_input_run(generation); break;
         case COFFEE_CLIENT_START_DATA: receipt = coffee_data_plane_start(); break;
         case COFFEE_CLIENT_START_BREW: receipt = coffee_brew_runtime_start(); break;
-        case COFFEE_CLIENT_DETACH: receipt = coffee_uart.supervisor != NULL; break;
-        case COFFEE_CLIENT_UNINSTALL:
-        case COFFEE_CLIENT_WITHDRAW:
-            state_lock();
-            coffee_uart.runtime_id[0] = '\0';
-            state_unlock();
-            break;
         case COFFEE_CLIENT_CANCEL_RUN:
         case COFFEE_CLIENT_INVALIDATE:
             coffee_uart_soft_reset_revoke_stop_input();
@@ -71,21 +62,24 @@ static uint8_t client_execute(uint8_t op, const char id[65]) {
             break;
         default: return op;
         }
-        op = coffee_client_next(op, receipt);
+        state_lock();
+        op = coffee_client_next(&coffee_uart.client, op, receipt);
+        state_unlock();
     }
 }
 
 static machine_attach_result_t coffee_machine_attach(const char id[65], const char profile[65]) {
-    coffee_client_view_t view = {.booted = coffee_uart.supervisor != NULL};
-    if (view.booted) {
-        state_lock();
-        memcpy(view.id, coffee_uart.runtime_id, sizeof(view.id));
-        memcpy(view.profile, coffee_uart.profile_revision, sizeof(view.profile));
-        state_unlock();
-    }
-    return (machine_attach_result_t)client_execute(coffee_client_begin(&view, id, profile), id);
+    state_lock();
+    uint8_t op = coffee_client_begin(&coffee_uart.client, coffee_uart.supervisor != NULL,
+                                     coffee_uart.profile_revision, id, profile);
+    state_unlock();
+    const uint8_t result = client_execute(op, id);
+    return result == COFFEE_CLIENT_DENIED ? MACHINE_START_FAILED : (machine_attach_result_t)result;
 }
 
 static bool coffee_machine_detach(void) {
-    return client_execute(COFFEE_CLIENT_DETACH, NULL) == COFFEE_CLIENT_DETACHED;
+    state_lock();
+    uint8_t op = coffee_client_detach(&coffee_uart.client, coffee_uart.supervisor != NULL);
+    state_unlock();
+    return client_execute(op, NULL) == COFFEE_CLIENT_DETACHED;
 }

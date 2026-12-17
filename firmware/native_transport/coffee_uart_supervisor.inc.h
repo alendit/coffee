@@ -13,7 +13,7 @@ static void start_stop_input_run(uint32_t generation) {
     capture_unlock();
     coffee_data_plane_stop_input_run_begin(generation, admission_us, cutoff);
     state_lock();
-    const bool current = coffee_uart.start_committed && coffee_uart.runtime_id[0] &&
+    const bool current = coffee_uart.start_committed && coffee_client_present(&coffee_uart.client) &&
         !coffee_uart.stop_requested && !coffee_uart.async_fault &&
         coffee_uart.run_generation == generation;
     state_unlock();
@@ -25,7 +25,7 @@ static void commit_worker_start(void) {
     bool stop_before_release = coffee_uart.stop_requested;
     coffee_uart.start_committed = !stop_before_release;
     uint32_t generation = coffee_uart.run_generation;
-    const bool attached = coffee_uart.runtime_id[0] != 0;
+    const bool attached = coffee_client_present(&coffee_uart.client);
     state_unlock();
     if (!stop_before_release) {
         if (attached) start_stop_input_run(generation);

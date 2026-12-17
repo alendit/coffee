@@ -46,9 +46,9 @@ static command_result_t enqueue_command_native(coffee_direction_t direction,
     state_lock();
     QueueHandle_t queue = coffee_uart.command_queues[direction];
     if (!queue || !coffee_uart.worker_queue_sets[direction] || !coffee_uart.workers[direction] ||
-        coffee_uart.published_lifecycle.state != COFFEE_STATE_RUNNING ||
-        !coffee_uart.start_committed || coffee_uart.stop_requested ||
-        coffee_uart.async_fault || !coffee_uart.runtime_id[0]) {
+        !coffee_client_running(&coffee_uart.client,
+        coffee_uart.published_lifecycle.state, coffee_uart.start_committed,
+        coffee_uart.stop_requested, coffee_uart.async_fault)) {
         state_unlock();
         return COMMAND_NO_WORKER;
     }
