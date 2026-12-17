@@ -212,6 +212,11 @@ def verify(rust):
                 "nvs_commit", "esp_sha_dma", "spi_bus_add_device", "spi_device_polling_end"}
     if missing := required - {graph[pc]["name"] for pc in storage}:
         raise ValueError(f"missing storage driver paths to {sorted(missing)}")
+    brew = reachable([roots["coffee_brew_task"]["address"]])
+    required = {"coffee_signal_take", "coffee_signal_give", "coffee_signal_begin",
+                "coffee_signal_settle", "coffee_signal_end"}
+    if missing := required - {graph[pc]["name"] for pc in brew}:
+        raise ValueError(f"missing UART ownership paths to {sorted(missing)}")
     pump = reachable([roots["coffee_pump_task"]["address"]])
     required = {*PUMP_CALLBACKS, "i2c_master_transmit", "i2c_master_transmit_receive",
                 "i2c_master_receive", "i2c_del_master_bus", "uart_driver_delete", "nvs_commit"}

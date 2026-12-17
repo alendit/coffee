@@ -7,6 +7,8 @@ rust-version = "1.85"
 publish = false
 
 [features]
+# Link the production brew signal owner to the host UART and lock adapter.
+signal-host = []
 # Link the brew task to the simulated clock, sensors and UART on the host.
 brew-host = []
 # Exercise the real pump transaction in the storage and data-plane harness.

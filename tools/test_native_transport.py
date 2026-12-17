@@ -1160,10 +1160,6 @@ int main() {
         service = function_body(
             "static coffee_uart_control_native_error_t coffee_uart_control_service_native(",
             "\nstatic coffee_uart_control_native_error_t coffee_uart_control_inject_native(")
-        clear = function_body("static bool brew_pending_clear(",
-                              "\nstatic bool brew_pending_begin(")
-        begin = function_body("static bool brew_pending_begin(",
-                              "\nbool coffee_uart_brew_session_valid(")
         self.assertEqual(publish.count("control_claim_pending_begin("), 1)
         self.assertEqual(publish.count("control_claim_pending_end("), 2,
                          "success and cleanup paths each release one owned reference")
@@ -1171,16 +1167,6 @@ int main() {
         self.assertEqual(service.count("control_claim_pending_begin("), 1)
         self.assertEqual(service.count("control_claim_pending_end("), 5,
                          "settle, lock, identity, digest, and success paths release")
-        self.assertIn("brew_pending_clear(mask)", begin,
-                      "failed settle releases the barrier acquired by begin")
-        self.assertIn("control_claim_pending_end(mask)", clear)
-        for marker in ("bool coffee_uart_brew_claim(",
-                       "bool coffee_uart_brew_program(",
-                       "void coffee_uart_brew_release("):
-            start = source.index(marker)
-            end = source.index("\n}", start) + 2
-            self.assertIn("brew_pending_begin(", source[start:end], marker)
-            self.assertIn("brew_pending_clear(", source[start:end], marker)
 
     def test_owned_mask_sync_cannot_publish_a_stale_snapshot_after_unlock(self):
         compiler = shutil.which("c++") or shutil.which("clang++")
@@ -1260,123 +1246,6 @@ int main() {
                                        timeout=5)
             self.assertEqual(completed.returncode, 0, completed.stderr)
 
-    def test_brew_claim_publishes_owned_mask_before_last_barrier_release(self):
-        compiler = shutil.which("c++") or shutil.which("clang++")
-        self.assertIsNotNone(compiler)
-        source = read_native_source((CORE_DIR / "coffee_uart.c"))
-        sync_start = source.index("static void control_sync_owned_mask_locked(void) {")
-        sync_end = source.index("\nstatic void control_sync_owned_mask(", sync_start)
-        owned_sync = source[sync_start:sync_end]
-        settle_start = source.index("static bool generated_commands_settled_locked(")
-        settle_end = source.index(
-            "\nstatic coffee_uart_control_native_error_t "
-            "coffee_uart_control_publish_fingerprint(",
-                                  settle_start)
-        settlement = source[settle_start:settle_end]
-        pending_start = source.index("static bool brew_pending_clear(")
-        pending_end = source.index("\nbool coffee_uart_brew_session_valid(",
-                                   pending_start)
-        pending = source[pending_start:pending_end]
-        claim_start = source.index("bool coffee_uart_brew_claim(")
-        claim_end = source.index("\nstatic uint8_t brew_owner_mask_locked(",
-                                claim_start)
-        claim = source[claim_start:claim_end]
-        witness = r'''
-#include "transport_core.h"
-#include <cassert>
-#include <cstdint>
-#define COFFEE_BREW_OWNER_ID 7
-#define COFFEE_DIR_LCC_TO_GICAR 0
-#define COFFEE_CONTROL_MAX_FRAME_BYTES 64
-#define COFFEE_CONTROL_OK 0
-#define COFFEE_CONTROL_ERR_INVALID 1
-#define COFFEE_CONTROL_ERR_SESSION 2
-#define pdTRUE 1
-#define portMAX_DELAY 0
-typedef int coffee_control_descriptor_t;
-typedef int coffee_control_result_t;
-typedef struct {
-    bool owned[COFFEE_TRANSPORT_PORTS];
-    bool startup_prime_monitor[COFFEE_TRANSPORT_PORTS];
-} core_t;
-static core_t core;
-struct { void *control_lock; core_t *control_core; uint8_t control_owned_mask;
-         uint8_t startup_prime_monitor_mask;
-         uint8_t control_claim_pending_mask, control_inflight_mask;
-         uint8_t control_claim_pending_waiters[COFFEE_TRANSPORT_PORTS];
-         coffee_generated_admission_t generated_admission; } coffee_uart;
-#define COFFEE_CONTROL_CORE (*coffee_uart.control_core)
-static bool control_lock_held=false, state_locked=false, admission_window=false;
-static void state_lock() { assert(!state_locked); state_locked=true; }
-static void state_unlock() {
-    assert(state_locked);
-    bool enqueue_allowed=((coffee_uart.control_owned_mask |
-        coffee_uart.control_claim_pending_mask)&1)==0;
-    bool worker_allowed=(coffee_uart.control_owned_mask&1)==0;
-    if (core.owned[0] && enqueue_allowed && worker_allowed)
-        admission_window=true;
-    state_locked=false;
-}
-static void vTaskDelay(unsigned ticks) { assert(ticks==1); }
-static int xSemaphoreTake(void *lock, int timeout) {
-    (void)timeout; assert(lock==coffee_uart.control_lock && !control_lock_held);
-    control_lock_held=true; return pdTRUE;
-}
-static void xSemaphoreGive(void *lock) {
-    assert(lock==coffee_uart.control_lock && control_lock_held);
-    control_lock_held=false;
-}
-static bool control_session_matches_locked(const char *session) {
-    assert(control_lock_held); return session!=NULL;
-}
-static uint32_t coffee_brew_runtime_epoch(void) { return 1; }
-static int64_t esp_timer_get_time(void) { return 1000; }
-static bool coffee_control_direction_enabled(core_t *value,
-                                               coffee_direction_t direction) {
-    assert(control_lock_held); return value->owned[direction];
-}
-static bool coffee_control_startup_prime_observes_direction(
-    core_t *value, coffee_direction_t direction) {
-    assert(control_lock_held); return value->startup_prime_monitor[direction];
-}
-static coffee_control_result_t coffee_control_service_claim(
-    core_t *value, const char *session, uint32_t owner,
-    const bool enabled[COFFEE_TRANSPORT_PORTS],
-    const coffee_control_descriptor_t descriptors[COFFEE_TRANSPORT_PORTS],
-    const uint8_t masks[COFFEE_TRANSPORT_PORTS][COFFEE_CONTROL_MAX_FRAME_BYTES],
-    uint64_t now, uint32_t lease) {
-    (void)session; (void)owner; (void)descriptors; (void)masks;
-    (void)now; (void)lease; assert(control_lock_held);
-    value->owned[0]=enabled[0]; return COFFEE_CONTROL_OK;
-}
-static bool brew_claim_descriptor(coffee_control_descriptor_t *descriptor) {
-    assert(descriptor!=NULL); *descriptor=3; return true;
-}
-''' + owned_sync + "\n" + settlement + "\n" + pending + "\n" + claim + r'''
-int main() {
-    coffee_uart.control_lock=&core;
-    coffee_uart.control_core=&core;
-    assert(coffee_uart_brew_claim("session", COFFEE_BREW_OWNER_ID, 1));
-    assert(core.owned[0] && coffee_uart.control_owned_mask==1);
-    assert(!admission_window);
-    return 0;
-}
-'''
-        with tempfile.TemporaryDirectory(prefix="coffee-brew-claim-publish-") as directory:
-            root = Path(directory)
-            caller = root / "brew_claim_publish.cpp"
-            binary = root / "brew_claim_publish"
-            caller.write_text(witness, encoding="utf-8")
-            built = subprocess.run([
-                compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
-                "-I", str(CORE_DIR), str(caller), "-o", str(binary)],
-                text=True, capture_output=True, check=False)
-            self.assertEqual(built.returncode, 0, built.stderr)
-            completed = subprocess.run([str(binary)], text=True,
-                                       capture_output=True, check=False,
-                                       timeout=5)
-            self.assertEqual(completed.returncode, 0, completed.stderr)
-
     def test_every_ownership_mutation_publishes_cache_before_unlock(self):
         source = read_native_source((CORE_DIR / "coffee_uart.c"))
 
@@ -1398,20 +1267,6 @@ int main() {
         )
         for name, function in functions:
             with self.subTest(owner=name):
-                self.assertLess(function.rindex("control_sync_owned_mask_locked();"),
-                                function.rindex("xSemaphoreGive(coffee_uart.control_lock)"))
-
-        for marker, next_marker in (
-                ("bool coffee_uart_brew_claim(",
-                 "\nstatic uint8_t brew_owner_mask_locked("),
-                ("bool coffee_uart_brew_program(",
-                 "\nbool coffee_uart_brew_renew("),
-                ("bool coffee_uart_brew_renew(",
-                 "\nvoid coffee_uart_brew_release("),
-                ("void coffee_uart_brew_release(",
-                 "\nstatic const char *brew_phase_name(")):
-            function = body(marker, next_marker)
-            with self.subTest(owner=marker):
                 self.assertLess(function.rindex("control_sync_owned_mask_locked();"),
                                 function.rindex("xSemaphoreGive(coffee_uart.control_lock)"))
 

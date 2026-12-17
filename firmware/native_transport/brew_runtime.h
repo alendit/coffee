@@ -156,9 +156,8 @@ void coffee_brew_runtime_revoke(const char *session_id, const char *reason,
 uint32_t coffee_brew_runtime_epoch(void);
 uint32_t coffee_brew_runtime_stack_min_free_bytes(void);
 
-/* Native UART authority bridge. The task never holds the UART lock while
- * calculating PID demand. Claim/program/release use the existing settle fence;
- * renewal only extends expiry under the existing control lock. */
+#if !defined(ESP_PLATFORM)
+/* The isolated host cycle witness supplies a simulated UART peer. */
 bool coffee_uart_brew_session_valid(const char *session_id);
 bool coffee_uart_brew_session_renew(const char *session_id, uint32_t epoch);
 bool coffee_uart_brew_claim(const char *session_id, uint32_t owner_id,
@@ -181,6 +180,7 @@ bool coffee_uart_brew_output_renew(const char *session_id, uint32_t epoch);
 void coffee_uart_brew_output_release(const char *session_id);
 bool coffee_uart_brew_cleaning_handoff(const char *session_id,
                                        uint32_t epoch);
+#endif
 #ifdef __cplusplus
 }
 #endif

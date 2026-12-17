@@ -102,14 +102,20 @@ extern "C" fn coffee_brew_runtime_revocation(out: Option<&mut Revocation>) {
 
 #[unsafe(no_mangle)]
 extern "C" fn coffee_brew_cancel(record: &Revocation) -> bool {
-    locked(|state| {
+    let cancelled = locked(|state| {
         let pending = busy().then(|| unsafe { &*SHARED.slot.get() });
         if !state.revoke(record, pending) {
             return false;
         }
         EPOCH.store(state.epoch, Release);
         true
-    })
+    });
+    if cancelled {
+        super::io::output_release(&record.session_id);
+        super::io::button_release(&record.session_id);
+        super::io::release(&record.session_id, super::OWNER_ID);
+    }
+    cancelled
 }
 
 #[unsafe(no_mangle)]

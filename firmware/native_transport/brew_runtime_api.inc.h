@@ -84,10 +84,7 @@ void coffee_brew_runtime_revoke(const char *session_id, const char *reason,
         source != NULL ? source : "unspecified");
     // A truncated session must never acquire authority over its prefix.
     if (strlen(session_id) >= sizeof(record.session_id)) return;
-    if (!coffee_brew_cancel(&record)) return;
-    coffee_uart_brew_output_release(session_id);
-    coffee_uart_brew_button_release(session_id);
-    coffee_uart_brew_release(session_id, COFFEE_BREW_OWNER_ID);
+    (void)coffee_brew_cancel(&record);
 }
 
 uint32_t coffee_brew_runtime_stack_min_free_bytes(void) {

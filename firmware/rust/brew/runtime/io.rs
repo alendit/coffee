@@ -20,6 +20,7 @@ pub(super) struct Events {
     pub button: u8,
 }
 
+#[cfg(not(any(target_arch = "xtensa", feature = "signal-host")))]
 type Session = [u8; 64];
 type Shot = [u8; 33];
 
@@ -32,6 +33,15 @@ unsafe extern "C" {
     pub(super) safe fn reset_baseline();
     fn coffee_brew_take(uptime: &mut u32) -> *mut c_void;
     fn coffee_brew_wait(uptime: &mut u32) -> bool;
+}
+#[cfg(any(target_arch = "xtensa", feature = "signal-host"))]
+pub(super) use crate::control::brew::{
+    button_claim, button_release, button_renew, button_suppress, claim, cleaning_handoff,
+    output_claim, output_program, output_release, output_renew, program, release, renew,
+    session_renew, session_valid,
+};
+#[cfg(not(any(target_arch = "xtensa", feature = "signal-host")))]
+unsafe extern "C" {
     #[link_name = "coffee_uart_brew_claim"]
     pub(super) safe fn claim(session: &Session, owner: u32, epoch: u32) -> bool;
     #[link_name = "coffee_uart_brew_program"]
@@ -74,6 +84,9 @@ unsafe extern "C" {
     pub(super) safe fn session_valid(session: &Session) -> bool;
     #[link_name = "coffee_uart_brew_session_renew"]
     pub(super) safe fn session_renew(session: &Session, epoch: u32) -> bool;
+}
+
+unsafe extern "C" {
     #[link_name = "coffee_data_plane_stop_input_snapshot"]
     pub(super) safe fn stop_input_snapshot(generation: u32, dest: &mut StopInput) -> bool;
     #[link_name = "coffee_ble_output_stop_snapshot"]

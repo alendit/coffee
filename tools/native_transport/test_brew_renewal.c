@@ -1,4 +1,5 @@
 #include "control_probe.h"
+#include "brew_runtime.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -34,18 +35,39 @@ static void xSemaphoreGive(void *mutex) {
     locked = false;
     if (change_epoch_on_give) epoch++;
 }
-static uint32_t coffee_brew_runtime_epoch(void) { return epoch; }
-static int64_t esp_timer_get_time(void) { assert(locked); return clock_us; }
-/* Model a generated UART command which cannot drain. Renew must not consult
- * either hook. These also reproduce the previous bridge's unnecessary wait. */
-static bool __attribute__((unused)) brew_pending_begin(uint8_t mask) {
-    assert(mask != 0);
-    barriers++;
-    drains++;
-    return false;
+uint32_t coffee_brew_runtime_epoch(void) { return epoch; }
+uint64_t coffee_brew_tick(void) { assert(locked); return clock_us; }
+static unsigned pending, wakeups;
+static bool stalled, replace_owner;
+static void claim(unsigned d, unsigned id, uint32_t lease_ms);
+void coffee_data_plane_pump_strength_startup_notify(void) {
+    assert(!locked && !pending);
+    wakeups++;
 }
-static bool __attribute__((unused)) brew_pending_clear(uint8_t mask) {
-    assert(mask != 0);
+static bool control_claim_pending_begin(uint8_t mask) {
+    assert(!locked && mask != 0 && !pending);
+    pending = mask;
+    barriers++;
+    return true;
+}
+static bool control_commands_settled(uint8_t mask) {
+    assert(!locked && pending == mask);
+    drains++;
+    if (replace_owner) {
+        replace_owner = false;
+        assert(coffee_control_service_release(&core, "session", 7, clock_us) == COFFEE_CONTROL_OK);
+        claim(0, 7, 500);
+    }
+    return !stalled;
+}
+static bool control_claim_pending_end(uint8_t mask) {
+    assert(!locked && pending == mask);
+    // Opening command admission before publishing the latest mask exposes
+    // a window in which raw UART submission bypasses an active owner.
+    for (unsigned d = 0; d < 2; ++d)
+        assert(((coffee_uart.control_owned_mask >> d) & 1) ==
+               coffee_control_direction_enabled(&core, (coffee_direction_t)d));
+    pending = 0;
     barriers++;
     return true;
 }
@@ -94,7 +116,41 @@ static void check_short_path(void) {
     assert(barriers == 0 && drains == 0);
 }
 
+static void signal_changes(void) {
+    setup();
+    // A caller can block behind earlier UART writes. Replacing the same
+    // owner during that wait must fence a delayed program and release.
+    replace_owner = true;
+    assert(!coffee_uart_brew_program("session", 7, epoch, 123, 1000000, 100));
+    assert(!replace_owner && !pending && coffee_control_inspect(&core).window_origin == 0);
+    replace_owner = true;
+    coffee_uart_brew_release("session", 7);
+    assert(!replace_owner && !pending && coffee_control_owner_mask(&core, 7) == 1);
+    coffee_uart_brew_release("session", 7);
+    assert(!coffee_uart.control_owned_mask && !pending);
+    stalled = true;
+    assert(!coffee_uart_brew_claim("session", 7, epoch));
+    assert(!pending && !coffee_control_owner_mask(&core, 7));
+    stalled = false;
+    assert(coffee_uart_brew_claim("session", 7, epoch));
+    assert(coffee_uart.control_owned_mask == 1 && !pending);
+    assert(coffee_uart_brew_program("session", 7, epoch, 123, 1000000, 100));
+    assert(coffee_control_inspect(&core).window_origin == 123);
+    coffee_uart_brew_release("session", 7);
+    assert(coffee_uart_brew_button_claim("session", epoch));
+    assert(coffee_uart_brew_output_claim("session", epoch));
+    assert(coffee_uart_brew_output_program("session", epoch, true, true));
+    assert(coffee_uart.control_owned_mask == 3 && !pending);
+    assert(!coffee_uart_brew_cleaning_handoff("session", epoch));
+    coffee_uart_brew_release("session", COFFEE_BREW_OUTPUT_OWNER_ID);
+    assert(wakeups == 1 && coffee_uart.control_owned_mask == 2);
+    assert(coffee_uart_brew_cleaning_handoff("session", epoch));
+    assert(coffee_control_owner_mask(&core, COFFEE_BREW_OWNER_ID) == 2);
+    assert(!pending && barriers == drains * 2);
+}
+
 int main(void) {
+    signal_changes();
     setup();
     control_probe_t expected = coffee_control_inspect(&core);
     expected.owner_expiry[0] = clock_us + 500000;

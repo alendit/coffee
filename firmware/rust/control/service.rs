@@ -74,6 +74,7 @@ pub unsafe extern "C" fn coffee_control_service_program(
     c.program(owner, d, after, repeat, hold, steps)
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn coffee_control_service_program_window(
     core: *mut Core,
@@ -169,6 +170,7 @@ pub unsafe extern "C" fn coffee_control_service_release(
     c.remove_owner(owner)
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn coffee_control_service_cleaning_handoff(
     core: *mut Core,

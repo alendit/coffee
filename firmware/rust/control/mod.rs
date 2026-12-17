@@ -147,6 +147,7 @@ impl Plan {
     }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_control_validate_descriptor(desc: Option<&Descriptor>) -> bool {
     desc.is_some_and(Descriptor::valid)
@@ -169,12 +170,16 @@ pub unsafe extern "C" fn coffee_control_validate_frame(
 }
 
 mod authority;
+#[cfg(any(target_arch = "xtensa", feature = "signal-host"))]
+pub(crate) mod brew;
 mod frame;
 mod owners;
 mod prime;
 mod program;
 mod service;
 mod sessions;
+#[cfg(any(target_arch = "xtensa", feature = "signal-host"))]
+mod signal_adapter;
 
 const LCC: usize = 0;
 const GICAR: usize = 1;
