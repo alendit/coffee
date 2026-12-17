@@ -15,18 +15,10 @@
 #define COFFEE_DB_ATTACH 2U
 #define COFFEE_DB_STAGE 3U
 #define COFFEE_DB_ADMIT 4U
-#define COFFEE_DB_RETURN 5U
 #define COFFEE_DB_FAILED 11U
-#define COFFEE_DB_CLOSE 12U
 #define COFFEE_DB_INVALIDATE 13U
-#define COFFEE_DB_FINALIZE 14U
-#define COFFEE_DB_RELEASE_STAGE 15U
-#define COFFEE_DB_DISCONNECT 16U
-#define COFFEE_DB_STOP 17U
-#define COFFEE_DB_HEAP 18U
 #define COFFEE_DB_CONNECTION 19U
 #define COFFEE_DB_SCRATCH 20U
-#define COFFEE_DB_CLOSED 21U
 #define COFFEE_DB_RETRY 22U
 
 // Synchronous requests and the individual SQLite operations they can produce.

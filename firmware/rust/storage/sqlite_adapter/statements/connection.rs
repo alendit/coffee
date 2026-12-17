@@ -30,7 +30,7 @@ unsafe extern "C" {
     fn sqlite3_get_autocommit(db: Raw) -> i32;
     fn coffee_sql_record(store: Handle, operation: *const c_char, code: i32);
     fn coffee_sql_discard(store: Handle);
-    fn coffee_sql_error(store: Handle, message: *const c_char);
+    pub(super) fn coffee_sql_error(store: Handle, message: *const c_char);
     fn coffee_sql_failed(store: Handle, operation: *const c_char, code: i32) -> i32;
 }
 

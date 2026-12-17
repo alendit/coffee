@@ -1675,13 +1675,27 @@ int main() {
     sqlite3_stmt *blocker = nullptr;
     CHECK(sqlite3_prepare_v2(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         "SELECT 1", -1, &blocker, nullptr) == SQLITE_OK);
+    // A close notification runs before SQLite reports the busy handle.
+    // Previously a callback could enter close again on the same connection.
+    struct Closing {
+        coffee_shot_store_t *store;
+        int visits;
+    } closing{&store, 0};
+    CHECK(sqlite3_trace_v2(active, SQLITE_TRACE_CLOSE,
+        [](unsigned, void *context, void *, void *) -> int {
+            auto *probe = static_cast<Closing *>(context);
+            if (++probe->visits == 1) coffee_shot_store_close(probe->store);
+            return 0;
+        }, &closing) == SQLITE_OK);
     coffee_shot_store_close(&store);
+    CHECK(closing.visits == 1);
     CHECK(!store.ready && coffee_shot_store_test_db(&store) == nullptr);
     coffee_shot_store_t contender = {};
     CHECK(coffee_shot_store_open(&contender, other_path) == SQLITE_BUSY);
     CHECK(sqlite3_step(blocker) == SQLITE_ROW && sqlite3_column_int(blocker, 0) == 1);
     CHECK(sqlite3_finalize(blocker) == SQLITE_OK);
     coffee_shot_store_close(&store);
+    CHECK(closing.visits == 2);
     CHECK(coffee_shot_store_open(&store, path) == SQLITE_OK);
     // A rejected second open on the same handle used to zero the active
     // connection and its close authority. Both kinds of rejection must

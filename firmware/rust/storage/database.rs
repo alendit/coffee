@@ -11,7 +11,6 @@ const COUNT: usize = 30; // 25 retained statements plus five nested queries.
 const EMPTY: u8 = 0;
 const STARTING: u8 = 1;
 const CONNECTED: u8 = 2;
-const DRAINING: u8 = 3;
 const CLOSING: u8 = 4;
 const STOPPED: u8 = 5;
 
@@ -42,7 +41,6 @@ pub(super) struct Session {
     phase: u8,
     applying: u8,
     transaction: Transaction,
-    cursor: u8,
 }
 
 // This borrow cannot cross a task boundary or overlap a mutable borrow of
@@ -71,7 +69,6 @@ impl Session {
             phase: EMPTY,
             applying: 0,
             transaction: Transaction::Idle,
-            cursor: 0,
         }
     }
 
@@ -97,7 +94,6 @@ impl Session {
         }
         self.owner = None;
         self.phase = EMPTY;
-        self.cursor = 0;
         true
     }
 
@@ -158,23 +154,10 @@ impl Session {
         true
     }
 
-    pub(super) fn resource(&mut self, op: u8) -> Handle {
+    pub(super) fn resource(&self, op: u8) -> Handle {
         match op {
             CONNECTION if self.phase == CONNECTED => self.connection,
             SCRATCH if self.phase == CONNECTED || self.applying != 0 => self.scratch,
-            FINALIZE if self.phase == DRAINING => {
-                while let Some(slot) = self.slots.get_mut(usize::from(self.cursor)) {
-                    self.cursor = self.cursor.wrapping_add(1);
-                    if let Some(ptr) = slot.statement.take() {
-                        return Some(ptr);
-                    }
-                }
-                self.phase = CLOSING;
-                None
-            }
-            RELEASE_STAGE if self.phase >= CLOSING && self.applying == 0 => self.scratch.take(),
-            DISCONNECT if self.phase == CLOSING => self.connection,
-            HEAP if self.phase == STOPPED => self.heap.take(),
             _ => None,
         }
     }
@@ -261,21 +244,81 @@ impl Session {
             ADMIT if self.phase == CONNECTED && self.scratch.is_some() && self.applying == 0 => {
                 self.applying = 1
             }
-            RETURN => self.applying = 0,
             FAILED => return fatal(code),
-            CLOSE | INVALIDATE if self.phase == CONNECTED || self.phase == STARTING => {
-                self.phase = DRAINING;
-                self.transaction = Transaction::Idle;
-            }
             RETRY => return self.phase == CLOSING && self.applying == 0,
-            CLOSED if self.phase == CLOSING && code == 0 => self.connection = None,
-            STOP if self.phase == CLOSING && self.connection.is_none() && code == 0 => {
-                self.phase = STOPPED
-            }
-            CLOSE if self.phase == CLOSING => return true,
             _ => return false,
         }
         true
+    }
+}
+
+// These values are consumed by the driver while the unique task loan is
+// held. There is no operation to withdraw a resource over the C interface.
+pub(super) enum Cleanup {
+    Revoke,
+    Finalize(NonNull<c_void>),
+    ReleaseStage(NonNull<c_void>),
+    Close(NonNull<c_void>),
+    Shutdown,
+    ReleaseHeap(NonNull<c_void>),
+    Report(&'static core::ffi::CStr),
+}
+
+impl Session {
+    fn release_stage(&mut self, driver: &mut impl FnMut(Cleanup) -> i32) {
+        if self.applying == 0 {
+            if let Some(stage) = self.scratch.take() {
+                driver(Cleanup::ReleaseStage(stage));
+            }
+        }
+    }
+
+    pub(super) fn finish_admission(&mut self, mut driver: impl FnMut(Cleanup) -> i32) -> bool {
+        if self.applying == 0 {
+            return false;
+        }
+        self.applying = 0;
+        if matches!(self.phase, CLOSING | STOPPED) {
+            self.release_stage(&mut driver);
+            return self.release();
+        }
+        false
+    }
+
+    /// The whole teardown is one loan, even across sqlite3_close hooks.
+    /// After a failure only the still-owned resources participate in retry.
+    pub(super) fn drain(&mut self, mut driver: impl FnMut(Cleanup) -> i32) -> bool {
+        match self.phase {
+            CONNECTED | STARTING => {
+                self.phase = CLOSING;
+                self.transaction = Transaction::Idle;
+                driver(Cleanup::Revoke);
+                for slot in &mut self.slots {
+                    if let Some(stmt) = slot.statement.take() {
+                        driver(Cleanup::Finalize(stmt));
+                    }
+                }
+                self.release_stage(&mut driver);
+            }
+            CLOSING if self.applying == 0 => (),
+            _ => return false,
+        }
+        if let Some(db) = self.connection {
+            if driver(Cleanup::Close(db)) != 0 {
+                driver(Cleanup::Report(c"SQLite close pending"));
+                return false;
+            }
+            self.connection = None;
+        }
+        if driver(Cleanup::Shutdown) != 0 {
+            driver(Cleanup::Report(c"SQLite shutdown pending"));
+            return false;
+        }
+        self.phase = STOPPED;
+        if let Some(heap) = self.heap.take() {
+            driver(Cleanup::ReleaseHeap(heap));
+        }
+        self.release()
     }
 }
 
@@ -310,9 +353,7 @@ impl super::sqlite_adapter::Store {
             };
             receipt = self.exec(sql);
             // Rollback must preserve the first failing operation.
-            if receipt != 0
-                && let Some(operation) = label
-            {
+            if let Some(operation) = label.filter(|_| receipt != 0) {
                 self.record(operation, receipt);
             }
             previous = op;

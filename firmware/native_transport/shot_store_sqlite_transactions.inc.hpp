@@ -26,39 +26,16 @@ void copy_db_error(coffee_shot_store_t *store, const char *operation,
     copy_error(store, buffer);
 }
 
-void drain_store(coffee_shot_store_t *store, uint8_t reason) {
-    if (!current(store) || !coffee_db_event(storage_task_id(), store, reason)) return;
+extern "C" void coffee_sql_revoke(coffee_shot_store_t *store) {
     store->ready = 0;
 #if defined(COFFEE_SHOT_STORE_TESTING)
     s_test_insert_timing_hook = nullptr;
     s_test_insert_timing_context = nullptr;
 #endif
-    coffee_stmt_drain(storage_task_id(), store);
-    release_admission_state(store);
-    auto *connection = static_cast<sqlite3 *>(
-        coffee_db_resource(storage_task_id(), store, COFFEE_DB_DISCONNECT));
-    // A busy close cannot release the VFS or its allocator. The owner
-    // remains unavailable, retaining exactly the resources needed to retry.
-    int rc = connection ? sqlite3_close(connection) : SQLITE_OK;
-    if (!coffee_db_event(storage_task_id(), store, COFFEE_DB_CLOSED, rc)) {
-        copy_error(store, "SQLite close pending");
-        return;
-    }
-    if (!coffee_db_event(storage_task_id(), store, COFFEE_DB_STOP, sqlite3_shutdown())) {
-        copy_error(store, "SQLite shutdown pending");
-        return;
-    }
-    auto *heap = coffee_db_resource(storage_task_id(), store, COFFEE_DB_HEAP);
-#if defined(ESP_PLATFORM)
-    if (heap) heap_caps_free(heap);
-#else
-    (void)heap;
-#endif
-    coffee_db_release(storage_task_id(), store);
 }
 
 void invalidate_store(coffee_shot_store_t *store) {
-    drain_store(store, COFFEE_DB_INVALIDATE);
+    coffee_db_drain(storage_task_id(), store);
 }
 
 int fail_sql(coffee_shot_store_t *store, const char *operation, int rc) {

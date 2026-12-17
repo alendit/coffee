@@ -12,13 +12,13 @@ ShotAdmissionState *allocate_admission_state() {
     return new (memory) ShotAdmissionState{};
 }
 
-void release_admission_state(coffee_shot_store_t *store) {
-    auto *state = coffee_db_resource(storage_task_id(), store, COFFEE_DB_RELEASE_STAGE);
-    if (!state) return;
+extern "C" void coffee_sql_free(void *memory, bool heap) {
 #if defined(ESP_PLATFORM)
-    heap_caps_free(state);
+    (void)heap;
+    heap_caps_free(memory);
 #else
-    free(state);
+    // The host reserves the SQLite heap statically.
+    if (!heap) free(memory);
 #endif
 }
 
@@ -27,11 +27,7 @@ class AdmissionLease {
 public:
     explicit AdmissionLease(coffee_shot_store_t *owner) : store(owner) {}
     ~AdmissionLease() {
-        coffee_db_event(storage_task_id(), store, COFFEE_DB_RETURN);
-        if (!store->ready) {
-            release_admission_state(store);
-            coffee_db_release(storage_task_id(), store);
-        }
+        coffee_db_return(storage_task_id(), store);
     }
     AdmissionLease(const AdmissionLease &) = delete;
     AdmissionLease &operator=(const AdmissionLease &) = delete;

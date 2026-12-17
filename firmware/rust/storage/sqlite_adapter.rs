@@ -87,9 +87,6 @@ unsafe extern "C" fn coffee_db_attach(task: Handle, store: Handle, op: u8, value
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_db_resource(task: Handle, store: Handle, op: u8) -> Handle {
-    if op == super::database::FINALIZE {
-        return None;
-    }
     DB.access(task, store, |s| s.resource(op)).flatten()
 }
 #[unsafe(no_mangle)]

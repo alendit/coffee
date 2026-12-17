@@ -18,7 +18,7 @@ extern "C" int coffee_shot_store_open(coffee_shot_store_t *store,
                                        const char *path) {
     if (store == nullptr || path == nullptr || path[0] != '/') return SQLITE_MISUSE;
     if (current(store) && coffee_db_event(storage_task_id(), store, COFFEE_DB_RETRY))
-        drain_store(store, COFFEE_DB_CLOSE);
+        coffee_db_drain(storage_task_id(), store);
     if (!coffee_db_claim(storage_task_id(), store)) return SQLITE_BUSY;
     memset(store, 0, sizeof(*store));
     if (!text_fits(path, 512)) {
@@ -125,7 +125,7 @@ extern "C" int coffee_shot_store_open(coffee_shot_store_t *store,
 extern "C" void coffee_shot_store_close(coffee_shot_store_t *store) {
     if (!current(store)) return;
     if (db(store) != nullptr) (void)run_transaction(store, COFFEE_DB_FLUSH);
-    drain_store(store, COFFEE_DB_CLOSE);
+    coffee_db_drain(storage_task_id(), store);
 }
 
 extern "C" int coffee_shot_store_extended_error(coffee_shot_store_t *store, int fallback) {
