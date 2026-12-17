@@ -2,6 +2,9 @@
 //! fields stay zero even when the live controller gains new settings.
 #![forbid(unsafe_code)]
 use crate::snapshots::{DebugSnapshot, SnapshotWire};
+pub(crate) const VERSION: u16 = 1;
+pub(crate) const READY: u8 = 2;
+
 impl DebugSnapshot {
     pub(crate) fn record(&self, decisions: u32, commands: u32) -> SnapshotWire {
         SnapshotWire {

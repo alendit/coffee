@@ -1792,7 +1792,7 @@ int main() {
             "static void reset_brew_decision_scratch() {"
             " *s_brew_pump_decision = BrewPumpDecisionScratch{}; }",
             extract(source, "static void telemetry_reset_native_shot_timer(",
-                    "static void __attribute__((unused)) flow_debug_snapshot_fill("),
+                    "void pump_strength_startup_gate_notify(TelemetryState *state);"),
             extract(source, "static void telemetry_sync_scale_readiness(",
                     "\nvoid telemetry_stop_input_boundary("),
             extract(source, "void telemetry_reset_cleaning_edges(",
@@ -2003,7 +2003,7 @@ static uint32_t s_telemetry_high_water;
 QueueHandle_t s_telemetry_queue = nullptr;
 coffee_temperature_learning_runtime_status_t s_temperature_learning_status = {};
 uint32_t s_temperature_learning_reset_epoch = 1U;
-char s_runtime_id[64] = "runtime-carry";
+char s_runtime_id[COFFEE_SHOT_RUNTIME_BYTES] = "runtime-carry";
 char s_firmware_revision[64] = "firmware-carry";
 char s_profile_revision[64] = "profile-carry";
 constexpr size_t kJobSlots = 8;
@@ -2054,7 +2054,17 @@ static int xQueueReceive(coffee_shot_request_t *queue, coffee_shot_request_t *it
     s_shot_job_queue = nullptr;
     return pdTRUE;
 }
-static void storage_set_operation(const char *) {}
+static unsigned capture_attempts;
+static void storage_set_operation(const char *op) {
+    if (!strcmp(op, "flow-debug-store")) ++capture_attempts;
+}
+static bool fail_capture_allocation;
+static unsigned capture_allocations;
+static void *heap_caps_calloc(size_t count, size_t size, uint32_t) {
+    if (fail_capture_allocation) return nullptr;
+    ++capture_allocations;
+    return calloc(count, size);
+}
 uint32_t s_shot_events_dropped = 0;
 uint32_t s_shot_admission_dropped = 0;
 uint32_t s_shot_event_queue_high_water = 0;
@@ -2132,23 +2142,13 @@ static inline void machine_event_push_frame(const uint8_t *, uint8_t, uint64_t,
                                              const coffee_capture_record_t *) {}
 
 #include "data_plane_telemetry_state.inc.hpp"
-static uint32_t terminal_debug_observations;
-static void flow_debug_capture_finish(int8_t *, const char *,
-    uint32_t, uint32_t, uint64_t, uint64_t,
+extern "C" void coffee_capture_observe(int8_t *, bool, const char *, uint64_t,
     const coffee_pump_flow_settings_t *, const coffee_pump_flow_model_t *,
-    const coffee_pump_flow_learning_state_t *posterior) {
-    terminal_debug_observations = posterior->independent_observations;
-}
-static void flow_debug_capture_begin(int8_t *, const char *, uint32_t,
-    uint32_t, uint64_t, uint64_t, const coffee_pump_flow_settings_t *,
-    const coffee_pump_flow_model_t *, const coffee_pump_flow_learning_state_t *) {}
-static uint32_t flow_debug_decision_count;
-static coffee_pump_flow_debug_decision_t last_flow_debug_decision;
-static void flow_debug_capture_decision(int8_t,
-    const coffee_pump_flow_debug_decision_t *decision, const char *) {
-    ++flow_debug_decision_count;
-    last_flow_debug_decision = *decision;
-}
+    const coffee_pump_flow_learning_state_t *);
+extern "C" void coffee_capture_decide(int8_t, const char *,
+    const coffee_pump_flow_debug_decision_t *);
+extern "C" bool coffee_capture_reserve(const char *);
+extern "C" void coffee_capture_complete(const char *, const coffee_pump_flow_debug_command_t *);
 void telemetry_reset_cleaning_edges(TelemetryState *state);
 void telemetry_enter_cleaning(TelemetryState *state, uint64_t at);
 
@@ -2441,7 +2441,8 @@ static bool stale_brew_owner_observation_fence_case() {
         !s_brew_pump_decision->result.flow_candidate_valid;
 }
 
-static bool pressure_limiting_preserves_observations_and_output_priority() {
+static bool pressure_limiting_preserves_observations_and_output_priority(bool capture) {
+    assert(coffee_data_plane_flow_debug_capture_configure(capture));
     reset_brew_decision_scratch();
     s_pump.state = {};
     s_pump.model = {};
@@ -2554,14 +2555,15 @@ static bool pressure_limiting_preserves_observations_and_output_priority() {
     const uint8_t crossing_drive = s_pump.state.desired_percent;
     for (unsigned i = 0; i < 8; ++i) {
         const uint8_t previous_drive = s_pump.state.desired_percent;
-        const uint32_t debug_before = flow_debug_decision_count;
         assert(step(9200)); // Above configured limit, below 9.5 bar OPV exclusion.
         assert(s_pump.state.flow.pressure_limited &&
             s_pump.state.desired_percent < previous_drive &&
             isnan(s_pump.state.flow.predicted_flow_g_s));
         assert(learner.last_pressure_event_us == measure.pressure_received_us &&
             learner.last_history_us == measure.pressure_received_us);
-        assert(flow_debug_decision_count == debug_before + 1U &&
+        const auto &last_flow_debug_decision = s_brew_pump_decision->result.debug;
+        assert(s_brew_pump_decision->result.debug_valid &&
+            last_flow_debug_decision.pressure_sequence == measure.pressure_sequence &&
             (last_flow_debug_decision.flags & COFFEE_PUMP_FLOW_DEBUG_PRESSURE_LIMITED) &&
             (last_flow_debug_decision.flags & COFFEE_PUMP_FLOW_DEBUG_LEARNING_CONTEXT_VALID) &&
             last_flow_debug_decision.flow_error_percent == 0);
@@ -2576,9 +2578,10 @@ static bool pressure_limiting_preserves_observations_and_output_priority() {
     const uint64_t error_before_opv = s_pump.state.flow.error.received_us;
     const uint64_t history_before_opv = learner.last_history_us;
     for (unsigned i = 0; i < 3; ++i) {
-        const uint32_t debug_before = flow_debug_decision_count;
         assert(step(9600));
-        assert(flow_debug_decision_count == debug_before + 1U &&
+        const auto &last_flow_debug_decision = s_brew_pump_decision->result.debug;
+        assert(s_brew_pump_decision->result.debug_valid &&
+            last_flow_debug_decision.pressure_sequence == measure.pressure_sequence &&
             (last_flow_debug_decision.flags & COFFEE_PUMP_FLOW_DEBUG_PRESSURE_LIMITED) &&
             !(last_flow_debug_decision.flags & COFFEE_PUMP_FLOW_DEBUG_LEARNING_CONTEXT_VALID));
     }
@@ -5684,34 +5687,82 @@ static bool flow_debug_storage_roundtrip_case() {
     int start_rc = coffee_shot_store_apply_event(&storage.db, &start);
     if (start_rc != SQLITE_OK) { fprintf(stderr, "debug start=%d %s\n", start_rc, storage.db.error); return false; }
 
-    coffee_pump_flow_debug_slot_t slot = {};
-    slot.state = COFFEE_PUMP_FLOW_DEBUG_SLOT_READY;
-    slot.end_snapshot_valid = 1;
-    slot.next_sequence = 3;
-    slot.decision_count = 1;
-    slot.command_count = 1;
-    slot.start_snapshot.format_version = COFFEE_PUMP_FLOW_DEBUG_FORMAT_VERSION;
-    slot.end_snapshot.format_version = COFFEE_PUMP_FLOW_DEBUG_FORMAT_VERSION;
-    snprintf(slot.start_snapshot.shot_id,
-        sizeof(slot.start_snapshot.shot_id), "flow-debug-shot");
-    snprintf(slot.start_snapshot.runtime_id,
-        sizeof(slot.start_snapshot.runtime_id), "runtime-debug");
-    slot.start_snapshot.captured_us = 1000000;
-    slot.end_snapshot = slot.start_snapshot;
-    slot.end_snapshot.captured_us = 6000000;
-    slot.decisions[0].sequence = 1;
-    slot.decisions[0].decision_us = 1500000;
-    slot.decisions[0].pressure_mbar = 6000;
-    slot.decisions[0].desired_percent = 55;
-    slot.decisions[0].flow_error_percent = 12;
-    slot.commands[0].sequence = 2;
-    slot.commands[0].sent_us = 1550000;
-    slot.commands[0].acknowledged_us = 1560000;
-    slot.commands[0].finished_us = 1560000;
-    slot.commands[0].percent = 55;
-    slot.commands[0].result = COFFEE_PUMP_FLOW_DEBUG_COMMAND_ACK;
-    int active_rc = coffee_shot_store_flow_debug_write(&storage.db, &slot);
-    if (active_rc != SQLITE_BUSY) { fprintf(stderr, "debug active=%d %s\n", active_rc, storage.db.error); return false; }
+    coffee_pump_flow_debug_status_t status = {};
+    fail_capture_allocation = true;
+    assert(!coffee_data_plane_flow_debug_capture_configure(true));
+    assert(coffee_data_plane_flow_debug_capture_status(&status) && !status.enabled);
+    fail_capture_allocation = false;
+    assert(coffee_data_plane_flow_debug_capture_configure(true));
+    assert(coffee_data_plane_flow_debug_capture_configure(true) && capture_allocations == 1);
+    auto &scratch = *s_brew_pump_decision;
+    auto &slot = scratch.flow_debug_slot_index;
+    auto &posterior = scratch.flow_learner.candidate;
+    const auto id = start.start.id;
+    char other[COFFEE_SHOT_ID_BYTES] = "different-shot";
+    strcpy(s_runtime_id, start.start.runtime_id);
+    s_pump.state = {};
+    coffee_capture_observe(&slot, true, id, start.event_at_us, &s_pump.state.flow_settings,
+                           &s_pump.model, &posterior);
+    assert(coffee_data_plane_flow_debug_capture_status(&status) &&
+        status.enabled && status.active && !strcmp(status.active_shot_id, id));
+    assert(status.decision_capacity == COFFEE_PUMP_FLOW_DEBUG_DECISIONS_PER_SLOT);
+    assert(!coffee_capture_reserve(other));
+    assert(coffee_capture_reserve(id) && coffee_capture_reserve(id));
+    coffee_pump_flow_debug_decision_t row = {};
+    row.decision_us = 1500000;
+    row.pressure_mbar = 6000;
+    row.desired_percent = 55;
+    row.flow_error_percent = 12;
+    coffee_capture_decide(slot, other, &row);
+    for (unsigned i = 0; i <= status.decision_capacity; ++i) {
+        row.independent_observations = i < 2 ? 0 : (i < 4 ? 3 : 5);
+        ++row.decision_us;
+        coffee_capture_decide(slot, id, &row);
+    }
+    assert(coffee_data_plane_flow_debug_capture_status(&status) && status.dropped_decisions == 1);
+
+    // A manual override blocks promotion. The real close still snapshots
+    // the final accepted count, even without another decision.
+    strcpy(scratch.flow_learning_shot_id, id);
+    scratch.flow_learning_manual_override = 1;
+    posterior.independent_observations = 17;
+    s_pump.prior.independent_observations = 1;
+    coffee_brew_runtime_snapshot_t closing = {};
+    closing.input.now_us = 6000000;
+    coffee_brew_pump_decision_status_t result = {};
+    (void)coffee_data_plane_brew_pump_decision_step(&scratch, &closing, &result);
+    assert(slot < 0 && !coffee_capture_reserve(id));
+    assert(coffee_data_plane_flow_debug_capture_status(&status) && !status.active);
+    assert(!coffee_debug_store(&storage.db) && !capture_attempts);
+    coffee_capture_complete(other, nullptr);
+    coffee_capture_complete(id, nullptr);
+    assert(!coffee_debug_store(&storage.db) && !capture_attempts);
+    coffee_pump_flow_debug_command_t command = {};
+    command.sent_us = 1550000;
+    command.acknowledged_us = command.finished_us = 6010000;
+    command.percent = 55;
+    command.result = COFFEE_PUMP_FLOW_DEBUG_COMMAND_ACK;
+    coffee_capture_complete(id, &command);
+    s_pump.state.shot_active = 1;
+    assert(!coffee_debug_store(&storage.db) && !capture_attempts);
+    s_pump.state.shot_active = 0;
+    coffee_shot_store_t foreign = {};
+    assert(!coffee_debug_store(&foreign) && !capture_attempts);
+    // SQLite still has an open shot. The BUSY retry must retain the slot.
+    assert(!coffee_debug_store(&storage.db) && capture_attempts == 1);
+    // The second slot accepts a new shot while the first awaits retry.
+    int8_t pending = -1, overflow = -1;
+    coffee_capture_observe(&pending, true, other, 6100000, &s_pump.state.flow_settings,
+                           &s_pump.model, &posterior);
+    coffee_capture_observe(&overflow, true, id, 6200000, &s_pump.state.flow_settings,
+                           &s_pump.model, &posterior);
+    assert(pending >= 0 && overflow < 0);
+    assert(coffee_data_plane_flow_debug_capture_status(&status) && status.dropped_shots == 1);
+    assert(coffee_data_plane_flow_debug_capture_configure(false));
+    coffee_capture_observe(&pending, false, other, 6300000, &s_pump.state.flow_settings,
+                           &s_pump.model, &posterior);
+    assert(coffee_data_plane_flow_debug_capture_status(&status) && !status.active &&
+           status.dropped_shots == 2 && !status.storage_errors);
 
     coffee_shot_event_t terminal = {};
     terminal.type = COFFEE_SHOT_EVENT_TERMINAL;
@@ -5726,27 +5777,33 @@ static bool flow_debug_storage_roundtrip_case() {
     int detail_rc = coffee_shot_store_shot_detail(&storage.db,
         "flow-debug-shot", &stored_shot);
     if (detail_rc != SQLITE_OK) { fprintf(stderr, "debug detail=%d status=%u end=%llu %s\n", detail_rc, stored_shot.status, (unsigned long long)stored_shot.end_monotonic_us, storage.db.error); return false; }
-    int save_rc = coffee_shot_store_flow_debug_write(&storage.db, &slot);
-    if (save_rc != SQLITE_OK) { fprintf(stderr, "debug save=%d %s\n", save_rc, storage.db.error); return false; }
+    assert(coffee_debug_store(&storage.db) && capture_attempts == 2);
+    assert(!coffee_debug_store(&storage.db));
     coffee_pump_flow_debug_page_t page = {};
-    if (coffee_shot_store_flow_debug_page(&storage.db, "flow-debug-shot", 0, 4,
-            &page) != SQLITE_OK || page.count != 4 || !page.eof ||
-        page.next_offset != 4 || page.records[0].sequence != 0 ||
-        page.records[1].sequence != 1 || page.records[2].sequence != 2 ||
-        page.records[3].sequence != 3 ||
-        page.records[0].kind != COFFEE_PUMP_FLOW_DEBUG_ROW_START_SNAPSHOT ||
-        page.records[1].kind != COFFEE_PUMP_FLOW_DEBUG_ROW_DECISION ||
-        page.records[2].kind != COFFEE_PUMP_FLOW_DEBUG_ROW_COMMAND ||
-        page.records[3].kind != COFFEE_PUMP_FLOW_DEBUG_ROW_END_SNAPSHOT)
-        { fprintf(stderr, "debug page count=%u eof=%u next=%u seq=%llu/%llu/%llu/%llu kinds=%u/%u/%u/%u\n", page.count, page.eof, page.next_offset, (unsigned long long)page.records[0].sequence, (unsigned long long)page.records[1].sequence, (unsigned long long)page.records[2].sequence, (unsigned long long)page.records[3].sequence, page.records[0].kind,page.records[1].kind,page.records[2].kind,page.records[3].kind); return false; }
+    assert(coffee_shot_store_flow_debug_page(&storage.db, id, 0, 6, &page) == SQLITE_OK);
+    assert(page.count == 6 && !page.eof && page.next_offset == 6);
     coffee_pump_flow_debug_snapshot_wire_t snapshot = {};
     memcpy(&snapshot, page.records[0].payload, sizeof(snapshot));
-    coffee_pump_flow_debug_decision_wire_t decision = {};
-    memcpy(&decision, page.records[1].payload, sizeof(decision));
-    if (decision.flow_error_percent != 12) return false;
-    if (strcmp(snapshot.runtime_id, "runtime-debug") != 0 ||
-        snapshot.format_version != COFFEE_PUMP_FLOW_DEBUG_FORMAT_VERSION)
-        { fprintf(stderr, "debug snapshot runtime=%s version=%u\n", snapshot.runtime_id, snapshot.format_version); return false; }
+    assert(!strcmp(snapshot.runtime_id, "runtime-debug") &&
+        snapshot.format_version == COFFEE_PUMP_FLOW_DEBUG_FORMAT_VERSION);
+    for (unsigned i = 1; i < page.count; ++i) {
+        coffee_pump_flow_debug_decision_wire_t decision = {};
+        memcpy(&decision, page.records[i].payload, sizeof(decision));
+        assert(decision.flow_error_percent == 12 && decision.sequence == i);
+        assert(bool(decision.flags & COFFEE_PUMP_FLOW_DEBUG_LEARNER_UPDATED) == (i == 3 || i == 5));
+    }
+    const unsigned tail = status.decision_capacity + 1;
+    assert(coffee_shot_store_flow_debug_page(&storage.db, id, tail, 4, &page) == SQLITE_OK);
+    assert(page.count == 2 && page.eof && page.next_offset == tail + 2);
+    assert(page.records[0].kind == COFFEE_PUMP_FLOW_DEBUG_ROW_COMMAND &&
+           page.records[1].kind == COFFEE_PUMP_FLOW_DEBUG_ROW_END_SNAPSHOT);
+    coffee_pump_flow_debug_command_wire_t receipt = {};
+    memcpy(&receipt, page.records[0].payload, sizeof(receipt));
+    assert(receipt.percent == 55 && receipt.acknowledged_us == 6010000);
+    memcpy(&snapshot, page.records[1].payload, sizeof(snapshot));
+    assert(snapshot.independent_observations == 17 && snapshot.dropped_decisions == 1);
+    assert(coffee_data_plane_flow_debug_capture_configure(false));
+    strcpy(s_runtime_id, "runtime-carry");
     coffee_shot_store_close(&storage.db);
     char journal[272] = {};
     snprintf(journal, sizeof(journal), "%s-journal", path);
@@ -5755,21 +5812,6 @@ static bool flow_debug_storage_roundtrip_case() {
 }
 
 int main() {
-    // Final accepted counts remain visible even when a later manual override
-    // prevents promotion and the last observation had no following decision.
-    {
-        reset_brew_decision_scratch();
-        strcpy(s_brew_pump_decision->flow_learning_shot_id, "debug-final");
-        s_brew_pump_decision->flow_learning_manual_override = 1;
-        s_brew_pump_decision->flow_learner.candidate.independent_observations = 17;
-        s_pump.prior.independent_observations = 1;
-        coffee_brew_runtime_snapshot_t decision_snapshot = {};
-        decision_snapshot.input.now_us = g_now_us;
-        coffee_brew_pump_decision_status_t decision_status = {};
-        (void)coffee_data_plane_brew_pump_decision_step(s_brew_pump_decision,
-            &decision_snapshot, &decision_status);
-        assert(terminal_debug_observations == 17);
-    }
     assert(native_preinfusion_flow_case());
     assert(flow_debug_storage_roundtrip_case());
     assert(idle_manual_handoff_case(true));
@@ -5785,7 +5827,11 @@ int main() {
     assert(live_summary_publication_case(false,
         LearningCloseRace::MANUAL_OVERRIDE));
     assert(stale_brew_owner_observation_fence_case());
-    assert(pressure_limiting_preserves_observations_and_output_priority());
+    assert(pressure_limiting_preserves_observations_and_output_priority(false));
+    const auto fit = s_brew_pump_decision->flow_learner.shot_fit;
+    assert(pressure_limiting_preserves_observations_and_output_priority(true));
+    assert(!memcmp(&fit, &s_brew_pump_decision->flow_learner.shot_fit, sizeof(fit)));
+    assert(coffee_data_plane_flow_debug_capture_configure(false));
     assert(preinfusion_dataplane_control_composition_case(
         BloomBoundaryCase::ORIGINAL_PUMP_ON, false, true));
     assert(preinfusion_dataplane_control_composition_case(

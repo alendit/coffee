@@ -375,6 +375,18 @@ void ulTaskNotifyTake(bool, TickType_t timeout) {
 
 #include "data_plane_pump_owner.inc.hpp"
 
+#ifndef REFERENCE
+static int32_t test_exchange(uint8_t op, coffee_pump_turn_t *turn) {
+    switch (op) {
+    case COFFEE_DIMMER_RESERVE: return flow_debug_capture_command_reserve(turn->shot_id);
+    case COFFEE_DIMMER_DEBUG: flow_debug_capture_command(&turn->receipt, turn->shot_id); return 0;
+    case COFFEE_DIMMER_CANCEL: flow_debug_capture_command_cancel(turn->shot_id); return 0;
+    default: break;
+    }
+    return pump_exchange(op, turn);
+}
+#endif
+
 static void exercise(Scenario scenario, Fault fault, uint8_t selected, uint8_t mode, unsigned noise) {
     run = {};
     run.scenario = scenario;
@@ -413,7 +425,7 @@ static void exercise(Scenario scenario, Fault fault, uint8_t selected, uint8_t m
 #else
     auto driver = s_port_driver;
     driver.exchange = [](uint8_t op, coffee_pump_turn_t *turn) -> int32_t {
-        auto result = pump_exchange(op, turn);
+        auto result = test_exchange(op, turn);
         return (op == COFFEE_DIMMER_WAIT && run.waits == waits_per_run) ? -1 : result;
     };
     coffee_pump_task(&driver);
@@ -457,7 +469,7 @@ static void test_lifetime(bool *failure, bool reopen) {
     coffee_pump_strength_worker_available(&s, true, nullptr);
     auto driver = s_port_driver;
     driver.exchange = [](uint8_t op, coffee_pump_turn_t *turn) -> int32_t {
-        auto result = pump_exchange(op, turn);
+        auto result = test_exchange(op, turn);
         if (op != COFFEE_DIMMER_WAIT) return result;
         if (run.waits == 1) {
             assert(run.starts == 1 && !run.reads && adc_device.live);

@@ -15,6 +15,7 @@ struct coffee_brew_access_t {
     PumpOwner *owner;
     ShotRecipes *recipes;
     const char *live_id;
+    const char *runtime;
 };
 
 #ifdef ESP_PLATFORM

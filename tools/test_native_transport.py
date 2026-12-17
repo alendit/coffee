@@ -3096,7 +3096,7 @@ int main() {
         stop_helper_start = source.index(
             "static bool telemetry_machine_stop_observed(")
         stop_helper_end = source.index(
-            "\nstatic void __attribute__((unused)) flow_debug_snapshot_fill(",
+            "\nvoid pump_strength_startup_gate_notify(TelemetryState *state);",
             stop_helper_start)
         history_code = (source[state_start:state_end] +
             "\n" + source[stop_helper_start:stop_helper_end])
@@ -7220,17 +7220,6 @@ void fake_enter(int *) {
 #define portENTER_CRITICAL(lock) fake_enter(lock)
 #define portEXIT_CRITICAL(lock) ((void)(lock))
 ''' + cleaning_window_code + '\n' + state_code + r'''
-static __attribute__((unused)) void flow_debug_capture_finish(
-    TelemetryState *, const char *,
-    uint32_t, uint32_t, uint64_t, uint64_t,
-    const coffee_pump_flow_settings_t *, const coffee_pump_flow_model_t *,
-    const coffee_pump_flow_learning_state_t *) {}
-static __attribute__((unused)) void flow_debug_capture_begin(
-    TelemetryState *,
-    const coffee_pump_strength_state_t *, const coffee_pump_flow_model_t *,
-    const coffee_pump_flow_learning_state_t *, uint32_t, uint64_t, uint64_t) {}
-static void flow_debug_capture_decision(int8_t,
-    const coffee_pump_flow_debug_decision_t *, const char *) {}
 ''' + '\n' + cleaning_reset_code + '\n' + cleaning_code + \
             '\n' + lifecycle_api + '\n' + request_stop_code + r'''
 static unsigned shot_number = 0;

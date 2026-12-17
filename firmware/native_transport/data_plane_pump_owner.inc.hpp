@@ -151,13 +151,6 @@ extern "C" int32_t pump_exchange(uint8_t op, coffee_pump_turn_t *turn) {
     case COFFEE_DIMMER_OWNED: return coffee_uart_startup_prime_current(turn->generation);
     case COFFEE_DIMMER_START: return coffee_uart_startup_prime_start(turn->generation, 3000000U);
     case COFFEE_DIMMER_RELEASE: return coffee_uart_startup_prime_release(turn->generation, true);
-    case COFFEE_DIMMER_RESERVE: return flow_debug_capture_command_reserve(turn->shot_id);
-    case COFFEE_DIMMER_DEBUG:
-        flow_debug_capture_command(&turn->receipt, turn->shot_id);
-        return 0;
-    case COFFEE_DIMMER_CANCEL:
-        flow_debug_capture_command_cancel(turn->shot_id);
-        return 0;
     default: break;
     }
 

@@ -90,7 +90,6 @@ DATA_PLANE_OWNER_FILES = {
         "data_plane_pump_live_projection.inc.hpp",
         "data_plane_pump_owner.inc.hpp",
         "data_plane_pump_flow_api.inc.hpp",
-        "data_plane_flow_debug.inc.hpp",
     ),
     "core": ("data_plane.cpp", "data_plane_startup.inc.hpp"),
 }

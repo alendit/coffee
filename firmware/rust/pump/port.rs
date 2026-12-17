@@ -301,6 +301,19 @@ impl Pump<'_> {
     }
 
     fn send(&mut self, op: u8) -> i32 {
+        #[cfg(any(target_arch = "xtensa", feature = "pump-host"))]
+        {
+            use super::state::capture_adapter as capture;
+            let turn = &self.io.turn;
+            match op {
+                RESERVE => return i32::from(capture::reserve(&turn.shot_id)),
+                DEBUG | CANCEL => {
+                    capture::complete(&turn.shot_id, (op == DEBUG).then_some(&turn.receipt));
+                    return 0;
+                }
+                _ => {}
+            }
+        }
         exchange(self.driver.exchange, op, &mut self.io.turn)
     }
 

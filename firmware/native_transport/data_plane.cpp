@@ -222,13 +222,6 @@ uint32_t s_temperature_learning_reset_epoch = 1;
 char s_stop_learning_error[COFFEE_SHOT_ERROR_BYTES] = {};
 ShotRecipes s_recipes;
 PumpOwner s_pump;
-coffee_pump_flow_debug_slot_t *s_pump_flow_debug_slots = nullptr;
-bool s_pump_flow_debug_enabled = false;
-uint32_t s_pump_flow_debug_dropped_shots = 0;
-uint32_t s_pump_flow_debug_dropped_decisions = 0;
-uint32_t s_pump_flow_debug_dropped_commands = 0;
-uint32_t s_pump_flow_debug_storage_errors = 0;
-char s_pump_flow_debug_error[64] = {};
 PumpAutoStopHandoff s_pump_auto_stop_handoff = {};
 coffee_pump_link_status_t s_pump_link_status = {};
 coffee_pressure_status_t s_pressure_status = {};
@@ -847,5 +840,3 @@ extern "C" void coffee_data_plane_display_sleep_settings_set(
 #include "data_plane_pump_flow_api.inc.hpp"
 
 #include "data_plane_ota_api.inc.hpp"
-
-#include "data_plane_flow_debug.inc.hpp"

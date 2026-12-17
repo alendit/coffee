@@ -6,7 +6,7 @@ pub(crate) mod learn;
 mod port;
 pub(crate) mod state;
 #[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
-mod wire;
+pub(crate) mod wire;
 
 #[derive(Copy, Clone, PartialEq)]
 #[repr(C)]

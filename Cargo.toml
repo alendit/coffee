@@ -10,11 +10,11 @@ publish = false
 # Link the production brew signal owner to the host UART and lock adapter.
 signal-host = []
 # Run the production brew worker with its real signal, pump and storage owners.
-machine-host = ["signal-host", "pump-host", "sqlite-host"]
+machine-host = ["signal-host", "pump-host"]
 # Link the brew task to the simulated clock, sensors and UART on the host.
 brew-host = []
 # Exercise the real pump transaction in the storage and data-plane harness.
-pump-host = []
+pump-host = ["sqlite-host"]
 # Link the production body reader with the host socket and queue adapters.
 stream-host = []
 # Link the boot health deadline to a deterministic platform clock.

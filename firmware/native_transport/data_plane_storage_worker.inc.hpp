@@ -129,24 +129,6 @@ bool storage_task_resource_history_batch(bool mounted) {
     return true;
 }
 
-static int8_t flow_debug_storage_ready_slot(
-    const coffee_pump_flow_debug_slot_t *slots) {
-    if (slots == nullptr) return -1;
-    int8_t selected = -1;
-    portENTER_CRITICAL(&s_lock);
-    if (!pump_view(*coffee_drive_state(&s_pump)).shot_active) {
-        for (uint8_t index = 0;
-             index < COFFEE_PUMP_FLOW_DEBUG_SLOT_COUNT; ++index) {
-            if (slots[index].state == COFFEE_PUMP_FLOW_DEBUG_SLOT_READY) {
-                selected = static_cast<int8_t>(index);
-                break;
-            }
-        }
-    }
-    portEXIT_CRITICAL(&s_lock);
-    return selected;
-}
-
 static bool storage_optional_work_deferred(void) {
     bool native_request_active = false;
     bool pump_shot_active = false;
@@ -178,34 +160,9 @@ void storage_service(ShotStorage &storage, StorageTurn &turn) {
         case Work::Query:
             storage_shot_service(storage, turn);
             break;
-        case Work::Debug: {
-            coffee_pump_flow_debug_slot_t *flow_debug_slots =
-                __atomic_load_n(&s_pump_flow_debug_slots, __ATOMIC_ACQUIRE);
-            if (flow_debug_slots != nullptr) {
-                const int8_t ready_slot =
-                    flow_debug_storage_ready_slot(flow_debug_slots);
-                if (ready_slot >= 0) {
-                    storage_set_operation("flow-debug-store");
-                    const int rc = coffee_shot_store_flow_debug_write(
-                        &storage.db,
-                        &flow_debug_slots[static_cast<uint8_t>(ready_slot)]);
-                    if (rc != SQLITE_BUSY) {
-                        portENTER_CRITICAL(&s_lock);
-                        flow_debug_slots[ready_slot].state = COFFEE_PUMP_FLOW_DEBUG_SLOT_FREE;
-                        if (rc == SQLITE_OK) s_pump_flow_debug_error[0] = '\0';
-                        else {
-                            if (s_pump_flow_debug_storage_errors != UINT32_MAX)
-                                ++s_pump_flow_debug_storage_errors;
-                            coffee_text_copy(s_pump_flow_debug_error, sizeof(s_pump_flow_debug_error),
-                                             "flow debug store failed");
-                        }
-                        portEXIT_CRITICAL(&s_lock);
-                        turn.done = true;
-                    }
-                }
-            }
+        case Work::Debug:
+            turn.done = coffee_debug_store(&storage.db);
             break;
-        }
         case Work::Log:
             turn.done = storage_task_log_batch(mounted);
             break;

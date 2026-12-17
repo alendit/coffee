@@ -11,8 +11,7 @@ use crate::{
 };
 use core::{ffi::CStr, mem::offset_of};
 
-const VERSION: u16 = 1;
-const READY: u8 = 2;
+use crate::pump::wire::{READY, VERSION};
 const STAGED: u16 = 1 << 8;
 const MISUSE: i32 = 21;
 const CORRUPT: i32 = 11;

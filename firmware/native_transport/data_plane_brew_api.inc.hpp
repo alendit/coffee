@@ -53,6 +53,7 @@ extern "C" void coffee_brew_enter(coffee_brew_access_t *access) {
     access->owner = &s_pump;
     access->recipes = &s_recipes;
     access->live_id = s_status.shot_live.shot_id;
+    access->runtime = s_runtime_id;
 }
 
 extern "C" void coffee_brew_leave(void) { portEXIT_CRITICAL(&s_lock); }
@@ -83,27 +84,13 @@ extern "C" void coffee_brew_trace(uint64_t at, const char *shot_id,
     (void)xQueueSend(queue, &input, 0);
 }
 
-extern "C" void coffee_brew_capture(int8_t *slot, bool begin,
-        const char *shot_id, uint32_t revision, uint32_t model_revision,
-        uint64_t start, uint64_t now, const coffee_pump_flow_settings_t *settings,
-        const coffee_pump_flow_model_t *model,
-        const coffee_pump_flow_learning_state_t *posterior) {
-    if (begin)
-        flow_debug_capture_begin(slot, shot_id, revision, model_revision,
-            start, now, settings, model, posterior);
-    else
-        flow_debug_capture_finish(slot, shot_id, revision, model_revision,
-            start, now, settings, model, posterior);
+extern "C" void *coffee_capture_allocate(size_t bytes) {
+    return heap_caps_calloc(1, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 }
 
-extern "C" void coffee_brew_finish_decision(uint32_t cancel_owner,
-        int8_t slot, const coffee_pump_flow_debug_decision_t *debug,
-        const char *shot_id, bool notify) {
-    if (cancel_owner) (void)coffee_uart_control_auto_stop_cancel(cancel_owner);
-    if (debug) flow_debug_capture_decision(slot, debug, shot_id);
-    if (notify) pump_strength_notify_worker();
-}
+extern "C" void coffee_capture_free(void *pool) { heap_caps_free(pool); }
 
+extern "C" void coffee_capture_operation(void) { storage_set_operation("flow-debug-store"); }
 
 extern "C" void coffee_data_plane_brew_request_snapshot(
     coffee_brew_request_snapshot_t *request) {

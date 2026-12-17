@@ -202,7 +202,7 @@ def verify(rust):
     destinations = {target for pc in callbacks for target in graph[pc]["callees"]}
     linked = {graph.get(pc, rust["functions"].get(pc, {})).get("name") for pc in destinations}
     required = {"coffee_db_close", "coffee_db_apply", "coffee_sql_revoke",
-                "sqlite3_vfs_register", "coffee_db_open", "coffee_shot_store_flow_debug_write",
+                "sqlite3_vfs_register", "coffee_db_open", "coffee_debug_store",
                 "coffee_sqlite_vfs_error_scope_begin", "coffee_sqlite_vfs_error_scope_end",
                 "sqlite3_config", "sqlite3_extended_errcode", "sqlite3_log",
                 "coffee_shot_store_flow_debug_page", "coffee_network_stream_start",

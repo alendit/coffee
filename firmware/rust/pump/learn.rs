@@ -18,7 +18,7 @@ const DELAYS: usize = 21;
 #[derive(Copy, Clone, Default)]
 #[repr(C)]
 pub struct Learning {
-    valid: u8,
+    pub(super) valid: u8,
     pub(super) independent: u32,
     pub(super) observations: u32,
     pub(super) shots: u32,

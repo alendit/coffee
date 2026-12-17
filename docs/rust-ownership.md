@@ -28,7 +28,7 @@ A detach leaves the UART session and partially forwarded stock frame intact.
 | --- | --- | --- |
 | [UART supervisor](../firmware/rust/transport/lifecycle/supervisor.rs) and [workers](../firmware/rust/transport/worker.rs) | Session lifecycle, worker leases, forwarding, capture, command selection and cancellation | FIFO, pin routing, driver installation, task notifications and queue operations |
 | [Brew](../firmware/rust/brew/runtime.rs) | Command order, cycle, thermal prediction, recipes, [heater and valve ownership](../firmware/rust/control/brew.rs), duty, stop and [pump decisions](../firmware/rust/pump/state/decision.rs) | Lock and clock operations, shared observations, queue delivery and wakeups |
-| [Pump](../firmware/rust/pump/port.rs) | Bus and device lifetime, startup, interface choice, calibration, retries, pressure and dimmer transfers | [IDF operations](../firmware/native_transport/pump_port_idf.hpp), UART handoff, preferences and status |
+| [Pump](../firmware/rust/pump/port.rs) | Bus and device lifetime, startup, interface choice, calibration, retries, pressure, dimmer transfers and [flow capture](../firmware/rust/pump/state/capture.rs) | [IDF operations](../firmware/native_transport/pump_port_idf.hpp), UART handoff, preferences and status |
 | [Scale](../firmware/rust/scale/manager.rs) | Request and callback batches, [GATT](../firmware/rust/scale/gatt.rs), sampling, timer, tare and deadlines | NimBLE host and callbacks, handoff ring, notifications and shared snapshots |
 | [Telemetry](../firmware/rust/workers.rs) | [Frame assembly](../firmware/rust/ingress.rs), temperature, [heater history](../firmware/rust/meter.rs), loss handling, [shot records](../firmware/rust/recorder.rs) and summaries | Queue and clock operations, shared observations, snapshot publication and durable event handoff |
 | [Storage](../firmware/rust/storage.rs) | Media and database scheduling, [SQLite lifetime and transactions](../firmware/rust/storage/database.rs), [schema upgrades](../firmware/rust/storage/schema.rs), bounded batches, [event admission](../firmware/rust/storage/admission.rs), [staged writes and finalization](../firmware/rust/storage/admission/execution.rs), receipts, retries and deferred flush | SQLite and VFS calls, file I/O, network upload and OTA operations |
@@ -104,9 +104,12 @@ involve C or C++.
   joins the original revision for each [recorded shot](../firmware/rust/storage/history.rs).
   [Statistics](../firmware/rust/storage/history/statistics.rs) use a rowid
   snapshot and a timestamp and ID cursor. [Learning](../firmware/rust/storage/learning.rs)
-  rejects duplicate training and publishes only committed updates. A sealed
-  [diagnostic capture](../firmware/rust/storage/debug.rs) retains the original
-  command and decision order. SQLite sees only the packed V1 rows.
+  rejects duplicate training and publishes only committed updates.
+- The [pump recorder](../firmware/rust/pump/state/capture.rs) keeps two
+  PSRAM slots across client changes. A pending command delays sealing
+  until its receipt or cancellation. The [storage task](../firmware/rust/storage/debug.rs)
+  takes the entire sealed slot out of the directory, writes ordered V1
+  records outside the lock and returns the slot for retry on SQLite busy.
 - The [upload task](../firmware/rust/ota/stream.rs) receives into two
   64 KiB PSRAM blocks. A queue transfers a block and its length together.
   Only the task that opened the transfer can return a block or finish.
@@ -132,7 +135,7 @@ side consists only of bindings and platform operations.
 | --- | --- |
 | Platform resource setup and cleanup, binding and UART lifecycle handoffs | [Data-plane startup](../firmware/native_transport/data_plane_startup.inc.hpp), [workspace binding](../firmware/native_transport/coffee_machine_session.inc.h), [UART lifecycle](../firmware/native_transport/coffee_uart_lifecycle.inc.h) |
 | Concurrent observations, recording and display publication, BLE callback handling | [Brew observations and events](../firmware/native_transport/data_plane_brew_lifecycle_events.inc.hpp), [display owner](../firmware/native_transport/data_plane_display_owner.inc.hpp), [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) |
-| Storage request routing, capture publication and status updates | [Shot requests](../firmware/native_transport/data_plane_shot_request.inc.hpp), [diagnostic capture](../firmware/native_transport/data_plane_flow_debug.inc.hpp) |
+| Storage request routing and status updates | [Shot requests](../firmware/native_transport/data_plane_shot_request.inc.hpp), [storage status](../firmware/native_transport/data_plane_storage_status_api.inc.hpp) |
 | Upload persistence, image validation and installation and parts of recovery | [OTA](../firmware/native_transport/data_plane_ota_processing.inc.hpp), [recovery](../firmware/recovery/main/recovery_main.c) |
 
 The adapters must enforce initialization, alignment, lock scope and
@@ -152,6 +155,9 @@ at 75%. A 43% acknowledgement updates the observed value while the 56%
 command keeps its generation. The original frame finishes unchanged.
 A subsequent revision fails at VFS sync. On reopening, revision 2 is
 still selected and the recorded shot still references revision 1.
+The same replay checks a late pump receipt, a cancelled command, exhausted
+capture slots, a busy database, and the final learning count read back
+from the stored diagnostic page.
 
 With the [host dependencies](firmware-build.md) installed, run the replay
 and lifecycle checks from the repository root.

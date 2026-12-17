@@ -28,24 +28,3 @@ static bool telemetry_machine_stop_observed(
     if (native_owner_shot) return native_owner_stop;
     return original_machine_stop;
 }
-
-static void __attribute__((unused)) flow_debug_snapshot_fill(
-    coffee_pump_flow_debug_snapshot_t *, const char *, uint32_t, uint32_t,
-    uint64_t, uint64_t, const coffee_pump_flow_settings_t *,
-    const coffee_pump_flow_model_t *, const coffee_pump_flow_learning_state_t *);
-static void __attribute__((unused)) flow_debug_capture_begin(int8_t *, const char *,
-    uint32_t, uint32_t, uint64_t, uint64_t,
-    const coffee_pump_flow_settings_t *, const coffee_pump_flow_model_t *,
-    const coffee_pump_flow_learning_state_t *);
-static void __attribute__((unused)) flow_debug_capture_finish(int8_t *, const char *,
-    uint32_t, uint32_t, uint64_t, uint64_t,
-    const coffee_pump_flow_settings_t *, const coffee_pump_flow_model_t *,
-    const coffee_pump_flow_learning_state_t *);
-static void __attribute__((unused)) flow_debug_capture_decision(
-    int8_t, const coffee_pump_flow_debug_decision_t *, const char *);
-static void __attribute__((unused)) flow_debug_capture_command(
-    const coffee_pump_flow_debug_command_t *, const char *);
-static bool __attribute__((unused)) flow_debug_capture_command_reserve(
-    const char *);
-static void __attribute__((unused)) flow_debug_capture_command_cancel(
-    const char *);

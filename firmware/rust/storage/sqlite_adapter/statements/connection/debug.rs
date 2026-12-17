@@ -26,6 +26,24 @@ packed_payload!(SnapshotWire);
 packed_payload!(DecisionWire);
 packed_payload!(CommandWire);
 
+#[cfg(any(target_arch = "xtensa", feature = "pump-host"))]
+#[unsafe(no_mangle)]
+extern "C" fn coffee_debug_store(owner: Handle) -> bool {
+    use crate::pump::state::capture_adapter as capture;
+    unsafe extern "C" {
+        safe fn coffee_capture_operation();
+    }
+    let Some(slot) = capture::take() else {
+        return false;
+    };
+    let rc = Store::client(owner).map(|mut db| {
+        coffee_capture_operation();
+        db.write_debug(slot.record()).err().unwrap_or(0)
+    });
+    capture::restore(slot, rc)
+}
+
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_shot_store_flow_debug_write(
     owner: Handle,

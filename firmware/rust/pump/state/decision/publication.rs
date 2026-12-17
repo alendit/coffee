@@ -1,58 +1,12 @@
 //! A prepared candidate can run without the publication lock. A commit
 //! requires the same shot, command, model, observation and request fences.
+#![forbid(unsafe_code)]
+use super::super::{access::*, capture::Observation};
 use super::*;
-use core::ptr::NonNull;
-
-#[repr(C)]
-struct Access {
-    owner: NonNull<owner::Owner>,
-    recipes: NonNull<crate::brew::recipes::Recipes>,
-    live_id: NonNull<Id>,
-}
-
-unsafe extern "C" {
-    fn coffee_brew_enter(out: &mut MaybeUninit<Access>);
-    fn coffee_brew_leave();
-    safe fn coffee_brew_observe_locked(input: &Snapshot, closing: bool) -> bool;
-    safe fn coffee_brew_publish_locked(cancel_owner: u32, preempt: bool, completed: bool);
-    safe fn coffee_brew_capture(
-        slot: &mut i8,
-        begin: bool,
-        shot: &Id,
-        revision: u32,
-        model_revision: u32,
-        start: u64,
-        now: u64,
-        settings: &Settings,
-        model: &Model,
-        prior: &Learning,
-    );
-    safe fn coffee_data_plane_control_owner_wake();
-    safe fn coffee_brew_trace(at: u64, shot: &Id, entry: &TraceEntry);
-    safe fn coffee_uart_preinfusion_update(
-        shot: &Id,
-        generation: u32,
-        active: bool,
-        enabled: bool,
-    ) -> bool;
-    safe fn coffee_brew_finish_decision(
-        cancel_owner: u32,
-        slot: i8,
-        debug: Option<&PumpDebug>,
-        shot: &Id,
-        notify: bool,
-    );
-}
 
 struct Locked<'w> {
     workspace: &'w mut Workspace,
     access: Access,
-}
-
-impl Drop for Locked<'_> {
-    fn drop(&mut self) {
-        unsafe { coffee_brew_leave() };
-    }
 }
 
 struct Fence {
@@ -83,7 +37,7 @@ impl Locked<'_> {
         let access = &mut self.access;
         let request = &input.native_request;
         // The only mutable loan is to this guard, while s_lock is held.
-        let bank = unsafe { access.owner.as_mut() };
+        let (bank, recipes, live_id) = access.parts();
         let p = &mut bank.drive;
         let executing = request.valid != 0 && request.execution_start_us != 0;
         if (executing || input.shot_live.phase == LIVE_MACHINE)
@@ -93,14 +47,7 @@ impl Locked<'_> {
             if executing {
                 coffee_brew_publish_locked(0, true, false);
             }
-            unsafe {
-                access.recipes.as_ref().program(
-                    input,
-                    executing,
-                    access.live_id.as_ref(),
-                    &mut w.runtime.program,
-                )
-            };
+            recipes.program(input, executing, live_id, &mut w.runtime.program);
         }
         w.prepare(p, &bank.model, bank.model_revision, &bank.prior);
         Prepared(Fence {
@@ -119,8 +66,7 @@ impl Locked<'_> {
     fn commit(&mut self, input: &Snapshot, Calculated(old): Calculated) -> Option<Commit> {
         let w = &mut self.workspace;
         let access = &mut self.access;
-        let bank = unsafe { access.owner.as_mut() };
-        let recipes = unsafe { access.recipes.as_mut() };
+        let (bank, recipes, _) = access.parts();
         let current = &recipes.status().request;
         let p = &mut bank.drive;
         if p.active_override != 0 && w.pending.owns(p) {
@@ -181,7 +127,7 @@ impl Locked<'_> {
 
     fn conflict(&mut self, generation: u32) -> bool {
         let c = &mut self.workspace.runtime.candidate;
-        let bank = unsafe { self.access.owner.as_mut() };
+        let (bank, _, _) = self.access.parts();
         let p = &mut bank.drive;
         if bank.generation != generation
             || p.shot_active == 0
@@ -216,12 +162,7 @@ impl Workspace {
     }
 
     fn lock(&mut self) -> Locked<'_> {
-        let mut slot = MaybeUninit::uninit();
-        // coffee_brew_enter initializes all fields and retains the lock until Drop.
-        let access = unsafe {
-            coffee_brew_enter(&mut slot);
-            slot.assume_init()
-        };
+        let access = Access::enter();
         Locked {
             workspace: self,
             access,
@@ -236,17 +177,19 @@ impl Workspace {
             && (input.shot_live.phase != LIVE_MACHINE || !same(&t.id, &input.shot_live.shot_id))
             && (m.auto_stop_pending == 0 || m.auto_stop_complete != 0)
         {
-            coffee_brew_capture(
+            capture_adapter::snapshot(
                 &mut t.debug_slot,
                 false,
-                &t.id,
-                p.flow_revision,
-                t.model_revision,
-                t.start,
-                input.input.now_us,
-                &p.flow_settings,
-                &t.model,
-                &t.learner.candidate,
+                Observation {
+                    shot: &t.id,
+                    revision: p.flow_revision,
+                    model_revision: t.model_revision,
+                    start: t.start,
+                    at: input.input.now_us,
+                    settings: &p.flow_settings,
+                    model: &t.model,
+                    posterior: &t.learner.candidate,
+                },
             );
         }
         self.calculate(input);
@@ -254,17 +197,19 @@ impl Workspace {
         let t = &mut self.runtime;
         if self.result.started != 0 && t.debug_slot < 0 {
             let p = &t.candidate;
-            coffee_brew_capture(
+            capture_adapter::snapshot(
                 &mut t.debug_slot,
                 true,
-                &p.shot_id,
-                p.flow_shot_revision,
-                t.model_revision,
-                t.start,
-                input.input.now_us,
-                &p.flow.settings,
-                &t.model,
-                &t.prior,
+                Observation {
+                    shot: &p.shot_id,
+                    revision: p.flow_shot_revision,
+                    model_revision: t.model_revision,
+                    start: t.start,
+                    at: input.input.now_us,
+                    settings: &p.flow.settings,
+                    model: &t.model,
+                    posterior: &t.prior,
+                },
             );
         }
         Calculated(old)
@@ -301,13 +246,19 @@ impl Workspace {
             }
         }
         let r = &self.result;
-        coffee_brew_finish_decision(
-            r.cancel_stop,
-            self.runtime.debug_slot,
-            (r.debug_valid != 0).then_some(&r.debug),
-            &self.runtime.candidate.shot_id,
-            receipt.notify,
-        );
+        if r.cancel_stop != 0 {
+            coffee_uart_control_auto_stop_cancel(r.cancel_stop);
+        }
+        if r.debug_valid != 0 {
+            capture_adapter::decision(
+                self.runtime.debug_slot,
+                &self.runtime.candidate.shot_id,
+                &r.debug,
+            );
+        }
+        if receipt.notify {
+            coffee_data_plane_pump_strength_startup_notify();
+        }
     }
 
     // Drop both the prepared fence and the calculation frame before

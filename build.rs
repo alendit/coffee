@@ -69,6 +69,7 @@ const RECORDS: &[(&str, &str)] = &[
     ("touch_event_batch", "TouchBatch"),
     ("radio_turn", "RadioTurn"),
     ("pump_flow_debug_snapshot", "DebugSnapshot"),
+    ("pump_flow_debug_status", "DebugStatus"),
     ("pump_flow_debug_slot", "DebugSlot"),
     ("pump_flow_debug_snapshot_wire", "SnapshotWire"),
     ("pump_flow_debug_decision_wire", "DecisionWire"),

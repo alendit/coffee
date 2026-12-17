@@ -2351,7 +2351,7 @@ int main(void) {
         stop_start = data_source.index(
             "static bool telemetry_machine_stop_observed(")
         stop_end = data_source.index(
-            "\nstatic void __attribute__((unused)) flow_debug_snapshot_fill(",
+            "\nvoid pump_strength_startup_gate_notify(TelemetryState *state);",
             stop_start)
         stop_code = data_source[stop_start:stop_end]
         cleaning_window_start = data_source.index(

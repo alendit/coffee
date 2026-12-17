@@ -922,7 +922,7 @@ LEARNING_QUERIES = tuple("coffee_shot_store_" + action for action in (
     "temperature_learning_load", "temperature_model_fit_apply", "temperature_learning_reset"))
 
 
-DEBUG_QUERIES = ("coffee_shot_store_flow_debug_write", "coffee_shot_store_flow_debug_page")
+DEBUG_QUERIES = ("coffee_debug_store", "coffee_shot_store_flow_debug_page")
 
 
 def _recipe_revision_store_frame(frames):
@@ -1157,7 +1157,7 @@ def _statement_prefixes(rust):
     loans += tuple(("coffee_shot_store_recipe_" + action, bind)
                    for action in ("create", "revise")
                    for bind in ("sqlite3_bind_blob", "sqlite3_bind_double"))
-    loans += tuple(("coffee_shot_store_flow_debug_write", target)
+    loans += tuple(("coffee_debug_store", target)
                    for target in ("sqlite3_bind_blob", "sqlite3_reset", "sqlite3_clear_bindings"))
     for bridge, target in loans:
         todo = [pc for pc, node in graph.items() if node["name"] == bridge]

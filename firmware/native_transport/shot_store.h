@@ -686,9 +686,12 @@ int coffee_shot_store_pressure_event_page(coffee_shot_store_t *store,
                                           const char *id, uint32_t offset,
                                           uint16_t limit,
                                           coffee_shot_pressure_page_t *page);
+bool coffee_debug_store(coffee_shot_store_t *store);
+#ifndef ESP_PLATFORM
 int coffee_shot_store_flow_debug_write(
     coffee_shot_store_t *store,
     const coffee_pump_flow_debug_slot_t *slot);
+#endif
 int coffee_shot_store_flow_debug_page(
     coffee_shot_store_t *store, const char *id, uint32_t offset,
     uint16_t limit, coffee_pump_flow_debug_page_t *page);

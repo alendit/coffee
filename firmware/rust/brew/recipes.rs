@@ -138,6 +138,11 @@ impl Recipes {
         &mut self.status
     }
 
+    #[cfg(any(target_arch = "xtensa", feature = "pump-host"))]
+    pub(crate) fn active_recipe(&self) -> Option<&Recipe> {
+        (self.status.live_valid != 0).then_some(&self.live.recipe)
+    }
+
     pub(crate) fn status(&self) -> &RecipeStatus {
         &self.status
     }
