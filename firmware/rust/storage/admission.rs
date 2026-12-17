@@ -112,6 +112,36 @@ struct StagedShot {
 }
 const _: () = assert!(size_of::<TraceEntry>() == 20);
 
+// Construct the fixed wire record directly. Dynamic slice copies pull
+// in a length-mismatch panic path even for these fixed-size fields.
+fn trace_record(entry: TraceEntry) -> [u8; 20] {
+    let [t0, t1, t2, t3] = entry.elapsed_ms.to_le_bytes();
+    let [p0, p1, p2, p3] = entry.target.to_le_bytes();
+    let [w0, w1, w2, w3] = entry.water_ml.to_le_bytes();
+    [
+        t0,
+        t1,
+        t2,
+        t3,
+        p0,
+        p1,
+        p2,
+        p3,
+        w0,
+        w1,
+        w2,
+        w3,
+        entry.stage,
+        entry.pump,
+        entry.reason,
+        entry.rule,
+        entry.action,
+        0,
+        0,
+        0,
+    ]
+}
+
 pub(super) struct Stage {
     state: Admission,
     row: StagedShot,
@@ -285,11 +315,7 @@ impl Turn<'_> {
                         let Some(v) = e.profile_entry() else {
                             return self.finish(MISUSE);
                         };
-                        slot[..4].copy_from_slice(&v.elapsed_ms.to_le_bytes());
-                        slot[4..8].copy_from_slice(&v.target.to_le_bytes());
-                        slot[8..12].copy_from_slice(&v.water_ml.to_le_bytes());
-                        slot[12..17]
-                            .copy_from_slice(&[v.stage, v.pump, v.reason, v.rule, v.action]);
+                        *slot = trace_record(v);
                         row.profile_trace_count = row.profile_trace_count.wrapping_add(1);
                     }
                 }
