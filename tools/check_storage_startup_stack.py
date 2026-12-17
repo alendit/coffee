@@ -138,29 +138,7 @@ FUNCTION_MATCHERS = {
     "set_shot_store_health": lambda name: name.endswith(
         "set_shot_store_health(unsigned char, char const*)"),
     "coffee_shot_store_open": lambda name: name == "coffee_shot_store_open",
-    "coffee_sql_prepare_stage": lambda name: name == "coffee_sql_prepare_stage",
-    "run_admission": lambda name: "run_admission(" in name,
-    "coffee_admission_step": lambda name: name == "coffee_admission_step",
-    "apply_thermal_event": lambda name: "apply_thermal_event(" in name,
-    "read_late_pressure_owner": lambda name: "read_late_pressure_owner(" in name,
-    "stage_heat_correction": lambda name: "stage_heat_correction(" in name,
-    "insert_completed_shot": lambda name:
-        "insert_completed_shot(" in name and "::{lambda" not in name,
-    "apply_heat_corrections": lambda name: "apply_heat_corrections(" in name,
-    "admission_finalize": lambda name: "admission_finalize(" in name,
-    "apply_late_pressure_event": lambda name:
-        "apply_late_pressure_event(" in name,
-    "insert_sample": lambda name: "insert_sample(" in name,
-    "insert_scale_event": lambda name: "insert_scale_event(" in name,
-    "insert_pressure_event": lambda name: "insert_pressure_event(" in name,
-    "execute_cached_for_shot": lambda name:
-        "execute_cached_for_shot(" in name,
-    "execute_cached_for_shot_cadence": lambda name:
-        "execute_cached_for_shot_cadence(" in name,
-    "read_tail_cadence": lambda name: "read_tail_cadence(" in name,
-    "clear_pending_rows": lambda name:
-        name.startswith("(anonymous namespace)::clear_pending_rows(") and
-        name.endswith("char const*)") and "::operations" not in name,
+    "coffee_db_apply": lambda name: name == "coffee_db_apply",
     "coffee_db_open": lambda name: name == "coffee_db_open",
     "sqlite3_exec": lambda name: name == "sqlite3_exec",
     "sqlite3_prepare_v2": lambda name: name == "sqlite3_prepare_v2",
@@ -179,17 +157,11 @@ FUNCTION_MATCHERS = {
     "ota_record_valid": lambda name: name == "coffee_ota_record_valid",
     "ota_record_crc32": lambda name: name == "coffee_ota_record_crc32",
     "coffee_shot_store_apply_event": lambda name: name == "coffee_shot_store_apply_event",
-    "admission_validate_start": lambda name: "admission_validate_start" in name,
     "run_transaction": lambda name: "run_transaction(" in name or
         "_ZN12_GLOBAL__N_115run_transaction" in name,
     "coffee_db_transaction": lambda name: name == "coffee_db_transaction",
-    "admission_clear_current": lambda name:
-        "admission_clear_current(" in name,
     "coffee_shot_store_apply_loss": lambda name: name == "coffee_shot_store_apply_loss",
     "read_recipe_by_revision": lambda name: "read_recipe_by_revision" in name,
-    "read_shot_sequence": lambda name: "read_shot_sequence" in name,
-    "update_durable_pressure_event_sequence": lambda name:
-        "update_durable_pressure_event_sequence(" in name,
     "coffee_shot_store_recipe_create": lambda name: name == "coffee_shot_store_recipe_create",
     "coffee_shot_store_recipe_revise": lambda name: name == "coffee_shot_store_recipe_revise",
     "coffee_shot_store_recipe_archive": lambda name: name == "coffee_shot_store_recipe_archive",
@@ -245,7 +217,6 @@ COMPILED_FRAME_BUDGETS = {
     "initialize_storage": 384,
     "load_usb_ota_poc_state_and_diagnostics": 512,
     "initialize_shot_store": 512,
-    "coffee_sql_prepare_stage": 512,
     "process_ota_command": 512,
     "process_usb_ota_poc_receive_begin": 640,
     "process_usb_ota_poc_receive_finish": 640,
@@ -294,18 +265,10 @@ COMPILED_FRAME_BUDGETS = {
     "read_selection": 64,
     "coffee_shot_store_selected_recipe": 128,
     "coffee_shot_store_apply_event": 1024,
-    "admission_finalize": 512,
-    "apply_late_pressure_event": 512,
     "run_transaction": 128,
-    "admission_clear_current": 128,
-    "run_admission": 512,
-    "read_late_pressure_owner": 192,
-    "apply_thermal_event": 256,
     "shot_store_prepare": 128,
-    "clear_pending_rows": 128,
     "coffee_shot_store_apply_loss": 1024,
     "read_recipe_by_revision": 256,
-    "read_shot_sequence": 256,
     "coffee_shot_store_recipe_create": 512,
     "coffee_shot_store_recipe_revise": 512,
     "coffee_shot_store_recipe_archive": 512,
@@ -345,28 +308,8 @@ COMPILED_FRAME_BUDGETS = {
 
 OPTIONAL_COMPILED_FRAME_BUDGETS = {
     "initialize_storage_part": 512,
-    "stage_heat_correction": 256,
-    "insert_completed_shot": 256,
-    "apply_heat_corrections": 256,
-    "insert_sample": 256,
-    "insert_scale_event": 512,
-    "insert_pressure_event": 384,
-    "read_tail_cadence": 192,
-    "execute_cached_for_shot": 128,
-    "execute_cached_for_shot_cadence": 128,
-    "admission_validate_start": 512,
-    "update_durable_pressure_event_sequence": 256,
 }
-OPTIONAL_FUNCTION_SYMBOLS = {
-    "initialize_storage_part",
-    "stage_heat_correction",
-    "insert_completed_shot", "apply_heat_corrections",
-    "insert_sample", "insert_scale_event",
-    "insert_pressure_event", "read_tail_cadence",
-    "execute_cached_for_shot", "execute_cached_for_shot_cadence",
-    "admission_validate_start",
-    "update_durable_pressure_event_sequence",
-}
+OPTIONAL_FUNCTION_SYMBOLS = {"initialize_storage_part"}
 
 CALL_EDGES = (
     ("storage_dispatch", "initialize_storage"),
@@ -410,29 +353,12 @@ CALL_EDGES = (
     ("process_shot_loss_latch", "process_shot_loss_snapshot"),
     ("process_shot_loss_snapshot", "coffee_shot_store_apply_loss"),
     ("process_shot_loss_snapshot", "set_shot_store_health"),
-    ("coffee_shot_store_apply_event", "run_admission"),
-    ("coffee_shot_store_apply_loss", "run_admission"),
-    ("run_admission", "coffee_admission_step"),
-    ("run_admission", "admission_finalize"),
-    ("run_admission", "read_late_pressure_owner"),
-    ("run_admission", "apply_late_pressure_event"),
-    ("run_admission", "apply_thermal_event"),
-    ("run_admission", "admission_clear_current"),
-    ("run_admission", "run_transaction"),
-    ("admission_finalize", "run_transaction"),
-    ("admission_finalize", "clear_pending_rows"),
-    ("read_late_pressure_owner", "run_transaction"),
-    ("read_late_pressure_owner", "read_shot_sequence"),
-    ("apply_late_pressure_event", "insert_pressure_event"),
-    ("apply_late_pressure_event", "run_transaction"),
+    ("coffee_shot_store_apply_event", "coffee_db_apply"),
+    ("coffee_shot_store_apply_loss", "coffee_db_apply"),
     ("read_recipe_by_revision", "shot_store_prepare"),
     ("shot_store_prepare", "sqlite3_prepare_v2"),
     ("read_recipe_by_revision", "sqlite3_step"),
-    ("read_shot_sequence", "sqlite3_step"),
     ("run_transaction", "coffee_db_transaction"),
-    ("admission_clear_current", "run_transaction"),
-    ("admission_clear_current", "clear_pending_rows"),
-    ("apply_thermal_event", "run_transaction"),
     ("process_shot_store_event", "set_shot_store_health"),
     ("storage_shot_loss", "process_shot_loss_latch"),
     ("storage_shot_query", "process_shot_request"),
@@ -468,7 +394,6 @@ CALL_EDGES = (
     ("shot_sample_page_owner", "sqlite3_step"),
     ("initialize_shot_store", "coffee_shot_store_open"),
     ("coffee_shot_store_open", "coffee_db_open"),
-    ("coffee_sql_prepare_stage", "shot_store_prepare"),
     ("sqlite3_exec", "sqlite3_prepare_v2"),
     ("sqlite3_prepare_v2", "sqlite3LockAndPrepare"),
     ("sqlite3LockAndPrepare", "sqlite3Prepare"),
@@ -499,35 +424,15 @@ SHOT_STORE_SQL_PREPARE_PATH = (
 # COMMIT/ROLLBACK and a failed staged write can reach the statement
 # compiler too. Count them separately from admission, which has returned.
 SQL_EXECUTE = ("sqlite3_exec",) + SHOT_STORE_SQL_PREPARE_PATH[1:]
-CLEAR_ADMISSION = (
-    ("admission_clear_current", "run_transaction") + SQL_EXECUTE,
-    ("admission_clear_current", "clear_pending_rows", "execute_cached_for_shot", "sqlite3_step"),
+# Both event and loss consume the same exclusive Rust admission loan.
+# Its linked prefix includes the active transaction, cleanup, and query
+# frames. The SQL compiler and VM retain separate native stacks.
+ADMISSION_PATHS = (
+    ("coffee_db_apply",) + SQL_EXECUTE,
+    ("coffee_db_apply", "sqlite3_step"),
 )
 SHOT_EVENT_SQL_PATHS = tuple(
-    ("coffee_shot_store_apply_event", "run_admission") + path for path in (
-        ("coffee_admission_step",),
-        ("run_transaction",) + SQL_EXECUTE,
-        ("insert_sample", "sqlite3_step"),
-        ("stage_heat_correction", "sqlite3_step"),
-        ("insert_scale_event", "sqlite3_step"),
-        ("insert_pressure_event", "sqlite3_step"),
-        ("admission_finalize", "insert_completed_shot", "sqlite3_step"),
-        ("admission_finalize", "apply_heat_corrections", "sqlite3_step"),
-        ("admission_finalize", "admission_validate_start", "read_recipe_by_revision", "sqlite3_step"),
-        ("admission_finalize", "admission_validate_start", "read_shot_sequence", "sqlite3_step"),
-        ("admission_finalize", "admission_validate_start", "read_recipe_by_revision") +
-            SHOT_STORE_SQL_PREPARE_PATH,
-        ("admission_finalize", "execute_cached_for_shot", "sqlite3_step"),
-        ("admission_finalize", "execute_cached_for_shot_cadence", "sqlite3_step"),
-        ("admission_finalize", "run_transaction") + SQL_EXECUTE,
-        *(("admission_finalize",) + path for path in CLEAR_ADMISSION),
-        ("read_late_pressure_owner", "read_shot_sequence", "sqlite3_step"),
-        ("read_late_pressure_owner", "run_transaction") + SQL_EXECUTE,
-        ("apply_late_pressure_event", "insert_pressure_event", "sqlite3_step"),
-        ("apply_late_pressure_event", "update_durable_pressure_event_sequence", "sqlite3_step"),
-        ("apply_late_pressure_event", "run_transaction") + SQL_EXECUTE,
-        ("apply_thermal_event", "run_transaction") + SQL_EXECUTE,
-    )
+    ("coffee_shot_store_apply_event",) + path for path in ADMISSION_PATHS
 )
 
 SHOT_THERMAL_FIT_PATHS = (
@@ -551,8 +456,8 @@ SHOT_THERMAL_FIT_PATHS = (
 )
 
 SHOT_LOSS_PATHS = (
-    *(("process_shot_loss_snapshot", "coffee_shot_store_apply_loss", "run_admission") + path
-      for path in (("coffee_admission_step",), *CLEAR_ADMISSION)),
+    *(("process_shot_loss_snapshot", "coffee_shot_store_apply_loss") + path
+      for path in ADMISSION_PATHS),
     ("process_shot_loss_snapshot", "set_shot_store_health"),
 )
 
@@ -567,8 +472,8 @@ STARTUP_PATH = (
 
 STAGING_PREPARE_PATH = (
     "storage_dispatch", "initialize_storage", "initialize_shot_store",
-    "coffee_shot_store_open", "coffee_db_open", "coffee_sql_prepare_stage",
-    "shot_store_prepare", "sqlite3_prepare_v2", "sqlite3LockAndPrepare",
+    "coffee_shot_store_open", "coffee_db_open",
+    "sqlite3_prepare_v2", "sqlite3LockAndPrepare",
     "sqlite3Prepare", "sqlite3RunParser", "sqlite3Parser",
 )
 
@@ -866,10 +771,10 @@ def _source_callers():
              'extern "C" int coffee_shot_store_open('),),
         "process_shot_request": (
             ("data_plane_shot_request.inc.hpp", "void process_shot_request("),),
-        "run_admission": (
-            ("shot_store_event_api.inc.hpp", "static int run_admission("),
-            ("shot_store_admission_events.inc.hpp", "int admission_finalize("),
-        ),
+        "coffee_shot_store_apply_event": (
+            ("shot_store_event_api.inc.hpp", 'extern "C" int coffee_shot_store_apply_event('),),
+        "coffee_shot_store_apply_loss": (
+            ("shot_store_event_api.inc.hpp", 'extern "C" int coffee_shot_store_apply_loss('),),
     }
 
 
@@ -1299,7 +1204,18 @@ def _statement_prefixes(rust):
                            ("coffee_db_open", "sqlite3_open_v2"),
                            ("coffee_db_open", "sqlite3_exec"),
                            ("coffee_db_open", "sqlite3_prepare_v2"),
-                           ("coffee_db_open", "coffee_sql_prepare_stage")):
+                           ("coffee_db_open", "coffee_sql_stage"),
+                           ("coffee_db_apply", "sqlite3_finalize"),
+                           ("coffee_db_apply", "sqlite3_close"),
+                           ("coffee_db_apply", "sqlite3_shutdown"),
+                           ("coffee_db_apply", "sqlite3_bind_text"),
+                           ("coffee_db_apply", "sqlite3_bind_blob"),
+                           ("coffee_db_apply", "sqlite3_step"),
+                           ("coffee_db_apply", "sqlite3_reset"),
+                           ("coffee_db_apply", "sqlite3_clear_bindings"),
+                           ("coffee_db_apply", "sqlite3_exec"),
+                           ("coffee_db_apply", "coffee_sqlite_vfs_error_scope_begin"),
+                           ("coffee_db_apply", "coffee_sqlite_vfs_error_scope_end")):
         todo = [pc for pc, node in graph.items() if node["name"] == bridge]
         seen = set()
         while todo:
@@ -1645,7 +1561,7 @@ def _check_elf(elf, toolchain_dir, rust=None):
     frame_sizes["sqlite3_step"] += prefixes["coffee_stmt_step"]
     frame_sizes["run_transaction"] += prefixes["coffee_db_transaction"]
     # This prefix already includes the Rust entry frame. Reuse its
-    # maximum across open, migration and the TEMP statement callback.
+    # maximum across open, migration and cached statement preparation.
     frame_sizes["coffee_db_open"] = prefixes["coffee_db_open"]
     owner = rust["retained_at_callback_bytes"]["coffee_storage_task"]
     table = tasks._select_symbol(all_symbols, "storage driver",
@@ -1653,9 +1569,8 @@ def _check_elf(elf, toolchain_dir, rust=None):
     tasks._verify_callbacks(objdump, elf, table, [symbols["storage_dispatch"][0], 0])
     # Charge all retained Rust frames on every return through this driver.
     frame_sizes["storage_dispatch"] += owner
-    if "coffee_admission_step" in rust["retained_at_callback_bytes"]:
-        raise RuntimeError("SQLite admission must return before driver I/O")
-    frame_sizes["coffee_admission_step"] = rust["entry_peaks_bytes"]["coffee_admission_step"]
+    frame_sizes["coffee_db_apply"] = max(
+        prefixes["coffee_db_apply"], rust["entry_peaks_bytes"]["coffee_db_apply"])
 
     def selected_path_depth(path):
         return sum(initializer_part_frame if key == "initialize_storage_part" else

@@ -16,8 +16,7 @@ struct Status {
 unsafe extern "C" {
     fn coffee_sql_file(path: *const c_char) -> i32;
     fn coffee_sql_heap(bytes: &mut i32) -> Handle;
-    fn coffee_sql_stage() -> Handle;
-    fn coffee_sql_prepare_stage(owner: Handle, scratch: NonNull<core::ffi::c_void>) -> i32;
+    fn coffee_sql_stage(bytes: usize) -> Handle;
     fn coffee_sqlite_vfs_register() -> i32;
     fn sqlite3_config(op: i32, ...) -> i32;
     fn sqlite3_initialize() -> i32;
@@ -194,7 +193,9 @@ impl Store {
     }
     pub(in crate::storage) fn allocate_stage(&mut self) -> bool {
         DB.access(self.task, self.owner, |s| {
-            let Some(stage) = (unsafe { coffee_sql_stage() }) else {
+            let Some(stage) =
+                (unsafe { coffee_sql_stage(size_of::<crate::storage::admission::Stage>()) })
+            else {
                 return false;
             };
             if s.install_stage(stage) {
@@ -203,13 +204,6 @@ impl Store {
             unsafe { super::super::coffee_sql_free(stage.as_ptr(), false) };
             false
         }) == Some(true)
-    }
-    pub(in crate::storage) fn prepare_stage(&mut self) -> i32 {
-        // Preparation borrows each statement individually. Never hold the
-        // session while entering the staging query adapter.
-        let stage = DB.access(self.task, self.owner, |s| s.scratch()).flatten();
-        let Some(stage) = stage else { return MISUSE };
-        unsafe { coffee_sql_prepare_stage(self.owner, stage) }
     }
 }
 
@@ -237,12 +231,7 @@ unsafe extern "C" fn coffee_db_close(task: Handle, owner: Handle) {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_db_connected(task: Handle, owner: Handle) -> bool {
-    Store { task, owner }.connected()
-}
-
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_db_changes(task: Handle, owner: Handle) -> i32 {
+pub(super) unsafe extern "C" fn coffee_db_changes(task: Handle, owner: Handle) -> i32 {
     DB.access(task, owner, |s| {
         s.connection()
             .map(|p| unsafe { sqlite3_changes(p.as_ptr()) })

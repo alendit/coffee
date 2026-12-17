@@ -5,6 +5,8 @@ use super::{
     DB, Handle, MISUSE, Raw, null_mut, sqlite3_column_int, sqlite3_column_text, sqlite3_finalize,
     sqlite3_prepare_v2, sqlite3_step,
 };
+pub(in crate::storage) mod cache;
+mod stage;
 mod startup;
 use core::ffi::{CStr, c_char};
 
@@ -36,7 +38,6 @@ unsafe extern "C" {
     );
     fn sqlite3_errmsg(connection: Raw) -> *const c_char;
     fn sqlite3_errstr(code: i32) -> *const c_char;
-    fn coffee_sql_discard(store: Handle);
     pub(super) fn coffee_sql_error(store: Handle, message: *const c_char);
 }
 
@@ -96,9 +97,6 @@ impl Store {
             };
             coffee_sql_message(self.owner, operation.as_ptr(), message, code);
         });
-    }
-    pub(in crate::storage) fn discard(&mut self) {
-        unsafe { coffee_sql_discard(self.owner) }
     }
     pub(in crate::storage) fn exec(&mut self, sql: &CStr) -> i32 {
         self.access(|db| unsafe {

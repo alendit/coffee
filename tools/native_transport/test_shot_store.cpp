@@ -1661,13 +1661,18 @@ int main() {
     struct Nested {
         coffee_shot_store_t *store;
         bool attempted, rejected;
-    } nested{&store, false, false};
+        const coffee_shot_event_t *event;
+    } nested{&store, false, false, nullptr};
     auto *active = static_cast<sqlite3 *>(coffee_shot_store_test_db(&store));
     auto check_loan = [](void *context) -> int {
         auto *probe = static_cast<Nested *>(context);
         if (!probe->attempted) {
             probe->attempted = true;
             probe->rejected = coffee_shot_store_test_db(probe->store) == nullptr;
+            if (probe->rejected && probe->event != nullptr) {
+                probe->rejected = coffee_shot_store_apply_event(probe->store,
+                    probe->event) == SQLITE_MISUSE;
+            }
             if (probe->rejected) coffee_shot_store_close(probe->store);
         }
         return 0;
@@ -1804,7 +1809,14 @@ int main() {
     CHECK(coffee_shot_store_apply_event(&store, &start_one) == SQLITE_OK);
     coffee_shot_event_t sample_one = sample_event(&start_one.start, 2, 0,
         1000000, 1540000, 5, 93.25f, 50.0f);
+    // A reentrant START used to look like lost staging memory. It must
+    // be rejected without reporting a dropped recording or modifying
+    // the in-flight shot. The sample and subsequent close must succeed.
+    nested = {&store, false, false, &start_one};
+    sqlite3_progress_handler(active, 1, check_loan, &nested);
     CHECK(coffee_shot_store_apply_event(&store, &sample_one) == SQLITE_OK);
+    sqlite3_progress_handler(active, 0, nullptr, nullptr);
+    CHECK(nested.attempted && nested.rejected && store.ready);
     coffee_shot_event_t scale_one = {};
     scale_one.type = COFFEE_SHOT_EVENT_SCALE;
     scale_one.sequence = 3;

@@ -96,16 +96,6 @@ fn cleanup(task: Handle, owner: Handle, returning: bool) {
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_db_drain(task: Handle, store: Handle) {
-    cleanup(task, store, false);
-}
-
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_db_return(task: Handle, store: Handle) {
-    cleanup(task, store, true);
-}
-
 // While this borrow exists, a stale ticket, a different task or a
 // reentrant hook cannot access the connection, even through the same ID.
 // SQLite column data is used synchronously before the next step or reset.

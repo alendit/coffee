@@ -7,7 +7,8 @@ use core::{ffi::c_void, ptr::NonNull};
 include!(concat!(env!("OUT_DIR"), "/database_commands.rs"));
 
 pub(super) type Handle = Option<NonNull<c_void>>;
-const COUNT: usize = 30; // 25 retained statements plus five nested queries.
+use super::queries::{self, Query};
+const COUNT: usize = 5; // Temporary tickets for the remaining native reads.
 const EMPTY: u8 = 0;
 const STARTING: u8 = 1;
 const CONNECTED: u8 = 2;
@@ -38,6 +39,7 @@ pub(super) struct Session {
     heap_bytes: i32,
     connection: Handle,
     scratch: Handle,
+    cached: [Handle; queries::COUNT],
     slots: [Slot; COUNT],
     phase: u8,
     applying: u8,
@@ -62,6 +64,7 @@ impl Session {
             heap_bytes: 0,
             connection: None,
             scratch: None,
+            cached: [None; queries::COUNT],
             slots: [const {
                 Slot {
                     statement: None,
@@ -97,6 +100,27 @@ impl Session {
         self.owner = None;
         self.phase = EMPTY;
         true
+    }
+
+    pub(super) fn install(&mut self, query: Query, ptr: NonNull<c_void>) -> bool {
+        if self.phase != CONNECTED || self.scratch.is_none() {
+            return false;
+        }
+        let Some(slot) = self.cached.get_mut(query as usize) else {
+            return false;
+        };
+        if slot.is_some() {
+            return false;
+        }
+        *slot = Some(ptr);
+        true
+    }
+
+    pub(super) fn cached(&self, query: Query) -> Option<Statement<'_>> {
+        if self.phase != CONNECTED {
+            return None;
+        }
+        Some(Statement(self.cached.get(query as usize)?.as_ref()?))
     }
 
     pub(super) fn register(&mut self, statement: NonNull<c_void>) -> Option<u32> {
@@ -174,8 +198,8 @@ impl Session {
             None
         }
     }
-    pub(super) fn scratch(&self) -> Handle {
-        if self.phase == CONNECTED || self.applying != 0 {
+    pub(super) fn available_stage(&self) -> Handle {
+        if self.phase == CONNECTED && self.applying == 0 {
             self.scratch
         } else {
             None
@@ -263,6 +287,9 @@ impl Session {
         self.phase == CLOSING && self.applying == 0
     }
 
+    pub(super) fn busy(&self) -> bool {
+        self.applying != 0
+    }
     pub(super) fn admit(&mut self) -> bool {
         if self.phase != CONNECTED || self.scratch.is_none() || self.applying != 0 {
             return false;
@@ -313,6 +340,11 @@ impl Session {
                 self.phase = CLOSING;
                 self.transaction = Transaction::Idle;
                 driver(Cleanup::Revoke);
+                for slot in &mut self.cached {
+                    if let Some(stmt) = slot.take() {
+                        driver(Cleanup::Finalize(stmt));
+                    }
+                }
                 for slot in &mut self.slots {
                     if let Some(stmt) = slot.statement.take() {
                         driver(Cleanup::Finalize(stmt));
@@ -367,7 +399,10 @@ impl super::sqlite_adapter::Store {
                 UNDO => (c"ROLLBACK", None),
                 DONE => return code,
                 _ => {
-                    self.discard();
+                    if !self.has_error() {
+                        self.error(c"transaction failed; SQLite connection closed", code);
+                    }
+                    self.drain();
                     return if op == INVALIDATE { code } else { 21 };
                 }
             };

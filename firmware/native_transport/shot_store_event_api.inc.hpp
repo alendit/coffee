@@ -1,94 +1,13 @@
-// Rust owns admission, validation and sequencing. Each operation consumes
-// a single synchronous receipt before asking SQLite for any further work.
-__attribute__((noinline))
-static int run_admission(coffee_shot_store_t *store,
-                         const coffee_shot_event_t *event,
-                         const coffee_shot_loss_t *loss) {
-    auto *state = admission(store);
-    coffee_sql_receipt_t reply = {};
-    const char *message = nullptr;
-    if (state == nullptr) {
-        coffee_admission_step(nullptr, nullptr, event, loss, &reply, &message);
-        return reply.code;
-    }
-    if (!coffee_db_admit(storage_task_id(), store)) return SQLITE_BUSY;
-    AdmissionLease lease(store);
-    // Longest turn: BEGIN, write, discard, remove orphans, DONE.
-    for (unsigned step = 0; step < 5; ++step) {
-        const auto op = coffee_admission_step(state->owner, &state->row,
-            event, loss, &reply, &message);
-        if (message != nullptr) copy_error(store, message);
-        switch (op) {
-        case COFFEE_SQL_DONE:
-            return reply.code;
-        case COFFEE_SQL_ROLLBACK:
-            (void)run_transaction(store, COFFEE_DB_ABORT_BATCH, reply.code);
-            // Fall through.
-        case COFFEE_SQL_CLEAR:
-            reply.code = admission_clear_current(store, state);
-            break;
-        case COFFEE_SQL_PURGE:
-        case COFFEE_SQL_PURGE_IDLE:
-            reply.code = clear_pending_rows(store, event->start.id);
-            if (reply.code == SQLITE_OK && op == COFFEE_SQL_PURGE_IDLE)
-                reply.code = run_transaction(store, COFFEE_DB_FLUSH);
-            break;
-        case COFFEE_SQL_DELETE_ORPHANS:
-            reply.code = delete_orphan_thermal_rows(store, event->start.id);
-            break;
-        case COFFEE_SQL_BEGIN:
-            reply.code = run_transaction(store, COFFEE_DB_BATCH);
-            break;
-        case COFFEE_SQL_SAMPLE:
-            reply.code = insert_sample(store, event);
-            break;
-        case COFFEE_SQL_CORRECTION:
-            reply.code = stage_heat_correction(store, event);
-            break;
-        case COFFEE_SQL_SCALE:
-            reply.code = insert_scale_event(store, event, reply.flags);
-            break;
-        case COFFEE_SQL_PRESSURE:
-            reply.code = insert_pressure_event(store, event, reply.flags);
-            break;
-        case COFFEE_SQL_FINALIZE:
-            coffee_sqlite_vfs_error_scope_begin();
-            reply.code = admission_finalize(store, state, reply);
-            coffee_sqlite_vfs_error_scope_end();
-            break;
-        case COFFEE_SQL_THERMAL_PENDING:
-        case COFFEE_SQL_THERMAL_DURABLE:
-            reply.code = apply_thermal_event(store, state, event,
-                op == COFFEE_SQL_THERMAL_PENDING);
-            break;
-        case COFFEE_SQL_LATE_READ:
-            reply.code = read_late_pressure_owner(store, event, reply);
-            break;
-        case COFFEE_SQL_LATE_ABORT:
-            reply.code = run_transaction(store, COFFEE_DB_ABORT, SQLITE_CONSTRAINT);
-            break;
-        case COFFEE_SQL_LATE_WRITE:
-            reply.code = apply_late_pressure_event(store, event, reply);
-            break;
-        default:
-            invalidate_store(store);
-            return SQLITE_MISUSE;
-        }
-    }
-    invalidate_store(store);
-    return SQLITE_MISUSE;
-}
-
 extern "C" int coffee_shot_store_apply_event(
     coffee_shot_store_t *store, const coffee_shot_event_t *event) {
     if (store == nullptr || !store->ready || event == nullptr) return SQLITE_MISUSE;
-    return run_admission(store, event, nullptr);
+    return coffee_db_apply(storage_task_id(), store, event, nullptr);
 }
 
 extern "C" int coffee_shot_store_apply_loss(
     coffee_shot_store_t *store, const coffee_shot_loss_t *loss) {
     if (store == nullptr || !store->ready || loss == nullptr) return SQLITE_MISUSE;
-    return run_admission(store, nullptr, loss);
+    return coffee_db_apply(storage_task_id(), store, nullptr, loss);
 }
 
 extern "C" int coffee_shot_store_flow_debug_write(
@@ -107,30 +26,9 @@ extern "C" int coffee_shot_store_flow_debug_write(
         strcmp(slot->start_snapshot.shot_id,
                slot->end_snapshot.shot_id) != 0) return SQLITE_MISUSE;
 
-    if (!admission(store)) return SQLITE_NOTFOUND;
     const char *shot_id = slot->start_snapshot.shot_id;
-    int64_t previous_sequence = 0;
-    uint8_t status = 0;
-    bool contiguous = false;
-    bool has_end = false;
-    uint64_t shot_start_us = 0;
-    uint64_t shot_end_us = 0;
-    int rc = read_shot_sequence(store, shot_id, &previous_sequence, &status,
-        &contiguous, &has_end, &shot_start_us, &shot_end_us, nullptr, nullptr);
-    if (rc == SQLITE_NOTFOUND) {
-        if (admission(store)->row.pending &&
-            strcmp(admission(store)->row.start.id, shot_id) == 0) {
-            store->error[0] = '\0';
-            return SQLITE_BUSY;
-        }
-        store->error[0] = '\0';
-        return SQLITE_NOTFOUND;
-    }
+    int rc = coffee_db_debug_owner(storage_task_id(), store, shot_id);
     if (rc != SQLITE_OK) return rc;
-    if (!has_end || shot_end_us == 0 || status == COFFEE_SHOT_ACTIVE)
-        return SQLITE_BUSY;
-    (void)contiguous;
-    (void)shot_start_us;
 
     rc = run_transaction(store, COFFEE_DB_BEGIN);
     if (rc != SQLITE_OK) return rc;

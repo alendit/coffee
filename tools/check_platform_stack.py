@@ -199,11 +199,12 @@ def verify(rust):
     callbacks = reachable([roots[io.TASK]["address"]])
     destinations = {target for pc in callbacks for target in graph[pc]["callees"]}
     linked = {graph.get(pc, rust["functions"].get(pc, {})).get("name") for pc in destinations}
-    required = {"coffee_db_drain", "coffee_db_return", "coffee_sql_revoke",
-                "sqlite3_vfs_register", "coffee_db_open", "coffee_sql_prepare_stage",
+    required = {"coffee_db_close", "coffee_db_apply", "coffee_sql_revoke",
+                "sqlite3_vfs_register", "coffee_db_open", "coffee_db_debug_owner",
+                "coffee_sqlite_vfs_error_scope_begin", "coffee_sqlite_vfs_error_scope_end",
                 "sqlite3_config", "sqlite3_extended_errcode", "sqlite3_log",
                 "coffee_db_close", "coffee_db_transaction",
-                io.DISPATCH, io.ADMISSION, "coffee_storage_route", "coffee_admission_step",
+                io.DISPATCH, "coffee_storage_route",
                 "coffee_shot_store_apply_event", "coffee_shot_store_apply_loss",
                 "coffee_ota_confirm_running_main", "coffee_ota_record_set_backup",
                 "coffee_ota_find_release_id", "coffee_usb_ota_poc_activate_from_main",
@@ -417,7 +418,7 @@ class Frame:
         self.graphics = name not in ble.radio.CONTEXTS and (
             "lgfx" in name or "display_" in name or "m5::" in name
             or name in (panel.BEGIN, "coffee_panel_service", "coffee_canvas_draw"))
-        self.count = 17 if self.storage and name == io.ADMISSION else PHY_SWITCHES.get(name)
+        self.count = PHY_SWITCHES.get(name)
         if name == sqlite.CONFIG:
             self.count = 27  # option numbers 4 through 30 inclusive
         self.switch = None
@@ -437,9 +438,8 @@ class Frame:
         table = int(literal[1], 16)
         lo, hi = ((0x3FF00000, 0x3FF80000) if self.name.startswith("rom_")
                   else (0x3FC88000, 0x3FD00000))
-        # SQL admission branches on the 17 compiled result codes. Its
-        # table is in flash. Require the same index proof as for the PHY.
-        if self.storage and self.name in (io.ADMISSION, sqlite.CONFIG):
+        # SQLite's switch table is in flash. Require the same index proof.
+        if self.storage and self.name == sqlite.CONFIG:
             lo, hi = 0x3c000000, 0x3e000000
         if table % 4 or not lo <= table <= hi - 4 * self.count:
             raise ValueError(f"invalid switch table at {table:#x}")

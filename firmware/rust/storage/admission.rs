@@ -1,14 +1,34 @@
 //! One storage-task staging area, including identities that must stay
 //! discarded when loss, discard and START arrive out of order. Rust lends
 //! SQLite a read-only row for one operation and waits for its receipt.
+#![forbid(unsafe_code)]
+use super::events::{ID_BYTES, coffee_shot_event_has_minimum_duration};
 use crate::{
     recorder::{constants::*, same_id},
     snapshots::*,
 };
-use core::ffi::{CStr, c_char};
+use core::ffi::CStr;
+mod execution;
 mod pending;
 mod validation;
-include!(concat!(env!("OUT_DIR"), "/storage_commands.rs"));
+mod writes;
+const DONE: u8 = 0;
+const CLEAR: u8 = 1;
+const ROLLBACK: u8 = 2;
+const PURGE: u8 = 3;
+const PURGE_IDLE: u8 = 4;
+const DELETE_ORPHANS: u8 = 5;
+const BEGIN: u8 = 6;
+const SAMPLE: u8 = 7;
+const CORRECTION: u8 = 8;
+const SCALE: u8 = 9;
+const PRESSURE: u8 = 10;
+const FINALIZE: u8 = 11;
+const THERMAL_PENDING: u8 = 12;
+const THERMAL_DURABLE: u8 = 13;
+const LATE_READ: u8 = 14;
+const LATE_ABORT: u8 = 15;
+const LATE_WRITE: u8 = 16;
 
 const OK: i32 = 0;
 const NOT_FOUND: i32 = 12;
@@ -48,8 +68,7 @@ enum Step {
 
 // The database adapter constructs this once in a zero-filled PSRAM slot.
 // Zero is the Idle phase with no outstanding operation and empty tombstones.
-#[repr(C)]
-pub struct Admission {
+struct Admission {
     dropped: [[u8; ID_BYTES]; 16],
     saved_error: i32,
     next: u8,
@@ -57,65 +76,51 @@ pub struct Admission {
     step: Step,
     observed: bool,
 }
-const _: () = assert!(size_of::<Admission>() <= STORAGE_BYTES && align_of::<Admission>() <= 8);
 
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_shot_event_has_minimum_duration(event: Option<&ShotEvent>) -> bool {
-    let Some(e) = event else {
-        return false;
-    };
-    if e.event_at_us.saturating_sub(e.start.start_monotonic_us) < MINIMUM_DURATION_US {
-        return false;
-    }
-    match e.kind {
-        EVENT_SAMPLE => {
-            e.cycle_count == 5
-                && e.interval_end_us == e.event_at_us
-                && e.interval_start_us <= e.interval_end_us
-                && e.quality_flags & QUALITY_SEQUENCE_GAP == 0
-        }
-        EVENT_TERMINAL => {
-            e.expected_sequence == e.sequence && matches!(e.terminal_status, COMPLETE | INCOMPLETE)
-        }
-        _ => false,
-    }
+#[derive(Default)]
+struct SqlReceipt {
+    previous_sequence: i64,
+    start_us: u64,
+    end_us: u64,
+    tail_end_us: u64,
+    flags: u32,
+    code: i32,
+    status: u8,
+    has_end: u8,
+    contiguous: u8,
+    tail_reason: u8,
+    cleared: u8,
 }
 
-// Choose the continuation once, from the complete queue entry and the
-// matching generation of the loss latch. Only a successful write publishes.
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_storage_route(event: &ShotEvent, loss: Option<&ShotLoss>) -> u8 {
-    let tail = &event.scale_metrics;
-    let open = tail.scale_tail_reason == SCALE_TAIL_OPEN;
-    let closing = match event.kind {
-        EVENT_DISCARD => true,
-        EVENT_TERMINAL => tail.has_scale_tail_reason == 0 || !open,
-        EVENT_SCALE_UPDATE => {
-            tail.has_scale_tail_reason != 0 && tail.has_scale_tail_end != 0 && !open
-        }
-        EVENT_THERMAL => {
-            // The producer initializes the thermal member for this event tag.
-            return if unsafe { event.payload.thermal.phase } == THERMAL_CLOSE {
-                SCHEDULE_FIT
-            } else {
-                RECORD_ONLY
-            };
-        }
-        _ => false,
-    };
-    if !closing {
-        return RECORD_ONLY;
-    }
-    if loss.is_some_and(|l| {
-        same_id(&event.start.id, &l.start.id)
-            || (l.has_secondary != 0 && same_id(&event.start.id, &l.secondary_start.id))
-    }) {
-        return RECOVER_LOSS;
-    }
-    if event.kind != EVENT_DISCARD && matches!(event.terminal_status, COMPLETE | INCOMPLETE) {
-        PUBLISH_HISTORY
-    } else {
-        RECORD_ONLY
+struct StagedShot {
+    start: Start,
+    // Preserve the on-disk 20-byte records, including deterministic tail
+    // padding. Never expose Rust object padding to SQLite.
+    profile_trace: [[u8; 20]; 18],
+    last_sequence: u64,
+    end_us: u64,
+    scale_metrics: Metrics,
+    preinfusion: Preinfusion,
+    stop_reason: [u8; 64],
+    quality_flags: u32,
+    scale_quality_flags: u32,
+    status: u8,
+    sequence_contiguous: u8,
+    has_end: u8,
+    profile_trace_count: u8,
+    pending: u8,
+}
+const _: () = assert!(size_of::<TraceEntry>() == 20);
+
+pub(super) struct Stage {
+    state: Admission,
+    row: StagedShot,
+}
+const _: () = assert!(size_of::<Stage>() <= 2048 && align_of::<Stage>() <= 8);
+
+impl Stage {
+    pub(super) fn pending(&self, id: &[u8]) -> bool {
+        self.row.pending != 0 && same_id(&self.row.start.id, id)
     }
 }
 
@@ -188,7 +193,7 @@ impl Admission {
 
 struct Turn<'a> {
     reply: &'a mut SqlReceipt,
-    message: &'a mut *const c_char,
+    message: &'a mut Option<&'static CStr>,
 }
 
 impl Turn<'_> {
@@ -198,7 +203,7 @@ impl Turn<'_> {
     }
 
     fn report(&mut self, reason: &'static CStr) {
-        *self.message = reason.as_ptr();
+        *self.message = Some(reason);
     }
 
     fn loss(&mut self, a: &mut Admission, row: &StagedShot, loss: &ShotLoss) -> u8 {
@@ -253,7 +258,9 @@ impl Turn<'_> {
             EVENT_THERMAL => {
                 // A thermal event always carries a thermal sample, even
                 // for provisional observations before the machine starts.
-                let sample = unsafe { &e.payload.thermal };
+                let Some(sample) = e.thermal_sample() else {
+                    return self.finish(MISUSE);
+                };
                 if !validation::thermal(e, sample) {
                     return self.finish(MISUSE);
                 }
@@ -275,7 +282,14 @@ impl Turn<'_> {
                         .get_mut(usize::from(row.profile_trace_count))
                     {
                         // Only the profile command selects this wire member.
-                        *slot = unsafe { e.detail.profile };
+                        let Some(v) = e.profile_entry() else {
+                            return self.finish(MISUSE);
+                        };
+                        slot[..4].copy_from_slice(&v.elapsed_ms.to_le_bytes());
+                        slot[4..8].copy_from_slice(&v.target.to_le_bytes());
+                        slot[8..12].copy_from_slice(&v.water_ml.to_le_bytes());
+                        slot[12..17]
+                            .copy_from_slice(&[v.stage, v.pump, v.reason, v.rule, v.action]);
                         row.profile_trace_count = row.profile_trace_count.wrapping_add(1);
                     }
                 }
@@ -459,30 +473,4 @@ impl Turn<'_> {
             _ => self.finish(MISUSE),
         }
     }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_admission_step(
-    state: Option<&mut Admission>,
-    row: Option<&mut StagedShot>,
-    event: Option<&ShotEvent>,
-    loss: Option<&ShotLoss>,
-    receipt: &mut SqlReceipt,
-    message: &mut *const c_char,
-) -> u8 {
-    *message = core::ptr::null();
-    let mut turn = Turn {
-        reply: receipt,
-        message,
-    };
-    let (Some(a), Some(row)) = (state, row) else {
-        return turn.finish(
-            if loss.is_some_and(|l| !validation::start(&l.start) || l.failed_at_us > MAX_TIME) {
-                MISUSE
-            } else {
-                DROPPED
-            },
-        );
-    };
-    turn.advance(a, row, event, loss)
 }

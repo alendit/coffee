@@ -12,7 +12,6 @@
 #include <string.h>
 #include <sys/stat.h>
 
-#include <new>
 #include <stdlib.h>
 #if defined(COFFEE_SHOT_STORE_TESTING)
 #include <time.h>
@@ -35,48 +34,8 @@ static_assert(sizeof(coffee_shot_store_t) == 129 &&
 static_assert(kSqliteHeapBytes <= INT32_MAX, "SQLite heap size");
 constexpr uint32_t kMaximumOffset = 100000;
 constexpr const char kUnspecifiedId[] = "unspecified";
-enum : unsigned {
-    kTestInsertSample = 1U,
-    kTestInsertScale = 2U,
-    kTestInsertPressure = 3U,
-    kTestInsertThermal = 4U,
-};
-
 #include "shot_store_driver.inc.hpp"
 
-struct ShotAdmissionState {
-    alignas(8) uint8_t owner[COFFEE_SQL_STORAGE_BYTES];
-    coffee_staged_shot_t row;
-    Statement sample_insert;
-    Statement thermal_insert_pending;
-    Statement thermal_insert_durable;
-    Statement thermal_owner_check;
-    Statement thermal_orphan_check;
-    Statement thermal_orphan_delete;
-    Statement scale_insert;
-    Statement pressure_insert;
-    Statement durable_sequence;
-    Statement durable_pressure_sequence_update;
-    Statement heat_insert;
-    Statement heat_read;
-    Statement heat_invalidate;
-    Statement shot_insert;
-    Statement samples_copy;
-    Statement thermal_samples_copy;
-    Statement late_samples_copy;
-    Statement pressure_aggregate;
-    Statement scale_aggregate;
-    Statement tail_cadence;
-    Statement pending_delete[5];
-};
-
-static_assert(sizeof(ShotAdmissionState) <= 2U * 1024U,
-              "shot staging metadata and statements must fit the PSRAM budget");
-
-ShotAdmissionState *admission(coffee_shot_store_t *store) {
-    return static_cast<ShotAdmissionState *>(
-        coffee_db_scratch(storage_task_id(), store));
-}
 #if defined(COFFEE_SHOT_STORE_TESTING)
 coffee_shot_store_test_insert_timing_fn s_test_insert_timing_hook = nullptr;
 void *s_test_insert_timing_context = nullptr;
@@ -86,7 +45,26 @@ void *s_test_insert_timing_context = nullptr;
 extern "C" bool coffee_shot_store_test_fail_admission_allocation();
 #endif
 
-#include "shot_store_admission_state.inc.hpp"
+extern "C" void *coffee_sql_stage(size_t bytes) {
+#if defined(COFFEE_SHOT_STORE_TESTING)
+    if (coffee_shot_store_test_fail_admission_allocation()) return nullptr;
+#endif
+#if defined(ESP_PLATFORM)
+    return heap_caps_calloc(1, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#else
+    return calloc(1, bytes);
+#endif
+}
+
+extern "C" void coffee_sql_free(void *memory, bool heap) {
+#if defined(ESP_PLATFORM)
+    (void)heap;
+    heap_caps_free(memory);
+#else
+    // The host reserves the SQLite heap statically.
+    if (!heap) free(memory);
+#endif
+}
 
 #if !defined(ESP_PLATFORM)
 alignas(8) unsigned char s_host_sqlite_heap[kSqliteHeapBytes];
@@ -100,7 +78,12 @@ alignas(8) unsigned char s_host_sqlite_heap[kSqliteHeapBytes];
 
 #include "shot_store_shot_reads.inc.hpp"
 
-#include "shot_store_pending_queries.inc.hpp"
+int validate_page(uint32_t offset, uint16_t limit, uint16_t maximum) {
+    if (offset > kMaximumOffset || limit == 0 || limit > maximum) {
+        return SQLITE_RANGE;
+    }
+    return SQLITE_OK;
+}
 
 }  // namespace
 
@@ -115,12 +98,6 @@ namespace {
 namespace {
 
 #include "shot_store_recipe_revision.inc.hpp"
-
-}  // namespace
-
-namespace {
-
-#include "shot_store_admission_events.inc.hpp"
 
 }  // namespace
 

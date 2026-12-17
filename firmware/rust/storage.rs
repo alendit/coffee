@@ -1,9 +1,13 @@
 //! The storage task owns the media lease and database workspace from startup.
 //! Each call borrows them synchronously for one bounded operation. The native
 //! side never decides which queue, retry or maintenance step runs next.
+#[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
 mod admission;
 #[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
 mod database;
+mod events;
+#[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
+mod queries;
 #[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
 mod schema;
 #[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]

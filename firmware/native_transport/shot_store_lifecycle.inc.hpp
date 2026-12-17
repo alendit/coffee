@@ -1,7 +1,3 @@
-extern "C" void coffee_sql_discard(coffee_shot_store_t *store) {
-    if (!store->error[0]) copy_error(store, "transaction failed; SQLite connection closed");
-    invalidate_store(store);
-}
 extern "C" void coffee_sql_error(coffee_shot_store_t *store, const char *message) {
     copy_error(store, message);
 }

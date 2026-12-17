@@ -88,8 +88,6 @@ const RECORDS: &[(&str, &str)] = &[
     ("shot_event", "ShotEvent"),
     ("shot_loss", "ShotLoss"),
     ("uart_transfer", "UartTransfer"),
-    ("staged_shot", "StagedShot"),
-    ("sql_receipt", "SqlReceipt"),
     ("shot_scale_metrics", "Metrics"),
     ("shot_thermal_observation", "ThermalObservation"),
     ("shot_thermal_sample", "ThermalSample"),
@@ -362,7 +360,7 @@ fn main() {
         if prefix == "COFFEE_SQL_" {
             writeln!(
                 commands,
-                "const ID_BYTES: usize = {};",
+                "#[cfg(any(target_arch=\"xtensa\",feature=\"sqlite-host\"))] pub(super) const ID_BYTES: usize = {};",
                 sizes["COFFEE_SHOT_ID_BYTES"]
             )
             .unwrap();

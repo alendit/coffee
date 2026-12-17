@@ -52,7 +52,6 @@ from tools.check_storage_startup_stack import (
     _source_call_lines,
     _source_callers,
     _source_call_locations_for_edge,
-    _source_function_call_lines,
     _source_function_call_locations,
     _debug_line_addresses,
     _source_line_direct_edges,
@@ -117,58 +116,6 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
             source_name, (source_line,), 0x1000, 0x1100)
         self.assertEqual(mapped, (0x1000,))
         self.assertEqual(wrong_file, ())
-
-        apply_event = _source_call_locations_for_edge(
-            source_units, "run_admission", "admission_finalize")
-        self.assertTrue(apply_event)
-        self.assertTrue(all(name == "shot_store_event_api.inc.hpp"
-                            for name, _line in apply_event))
-        transaction_calls = _source_call_locations_for_edge(
-            source_units, "run_admission", "run_transaction")
-        self.assertTrue(transaction_calls)
-        self.assertEqual({name for name, _line in transaction_calls},
-                         {"shot_store_admission_events.inc.hpp", "shot_store_event_api.inc.hpp"})
-
-    def test_apply_event_transaction_edge_uses_source_debug_lines(self):
-        admission_unit = "shot_store_admission_events.inc.hpp"
-        source_units = dict(read_native_units(SHOT_STORE))
-        source = source_units[admission_unit]
-        lines = _source_function_call_lines(source,
-            "int admission_finalize(",
-            "run_transaction")
-        self.assertTrue(lines)
-        debug_lines = "\n".join(
-            "%s %d 0x%x 0 stmt" %
-            (admission_unit, line, 0x2000 + index * 4)
-            for index, line in enumerate(lines))
-        symbol = (0x2000, 0x100, "coffee_shot_store_apply_event")
-        edge = ("call8", "(anonymous namespace)::run_transaction(coffee_shot_store_t*, unsigned char, int)")
-        with mock.patch("tools.check_storage_startup_stack._direct_edges",
-                        return_value=(edge,)):
-            edges = _source_line_direct_edges(None, None, symbol,
-                debug_lines, admission_unit, lines)
-        _require_direct_call_edge("coffee_shot_store_apply_event",
-                                  "run_transaction", edges)
-        with mock.patch("tools.check_storage_startup_stack._direct_edges",
-                        return_value=()):
-            missing = _source_line_direct_edges(None, None, symbol,
-                debug_lines, admission_unit, lines)
-        with self.assertRaisesRegex(RuntimeError,
-                "compiled direct call edge missing: coffee_shot_store_apply_event -> "):
-            _require_direct_call_edge("coffee_shot_store_apply_event",
-                                      "run_transaction", missing)
-        wrong_file = "\n".join(
-            "shot_store.cpp %d 0x%x 0 stmt" % (line, 0x2000 + index * 4)
-            for index, line in enumerate(lines))
-        with mock.patch("tools.check_storage_startup_stack._direct_edges",
-                        return_value=(edge,)):
-            wrong_mapping = _source_line_direct_edges(None, None, symbol,
-                wrong_file, admission_unit, lines)
-        self.assertEqual(wrong_mapping, ())
-        with self.assertRaisesRegex(RuntimeError,
-                "compiled direct call edge missing: coffee_shot_store_apply_event -> "):
-            _require_direct_call_edge("coffee_shot_store_apply_event",
-                                      "run_transaction", wrong_mapping)
 
     def test_true_missing_switch_call_still_fails(self):
         units = read_data_plane_units("storage", "ota")
@@ -429,15 +376,6 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
         self.assertEqual(over_budget, 6145)
         self.assertGreater(over_budget, 8192 - 2048)
 
-    def test_query_helper_does_not_match_its_local_sql_data(self):
-        clear_matcher = FUNCTION_MATCHERS["clear_pending_rows"]
-        self.assertTrue(clear_matcher(
-            "(anonymous namespace)::clear_pending_rows(coffee_shot_store_t*, "
-            "char const*)"))
-        self.assertFalse(clear_matcher(
-            "(anonymous namespace)::clear_pending_rows(coffee_shot_store_t*, "
-            "char const*)::operations"))
-
     def test_temp_and_cached_sql_paths_use_current_owner_frames(self):
         paths = (SHOT_EVENT_SQL_PATHS + SHOT_THERMAL_FIT_PATHS +
                  SHOT_LOSS_PATHS + (STAGING_PREPARE_PATH,))
@@ -451,16 +389,7 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
             "process_shot_loss_snapshot": 4,
             "coffee_shot_store_apply_event": 5,
             "coffee_shot_store_apply_loss": 6,
-            "admission_finalize": 10,
-            "admission_validate_start": 11,
-            "run_admission": 12,
-            "insert_sample": 13,
-            "insert_scale_event": 14,
-            "insert_pressure_event": 15,
-            "execute_cached_for_shot": 16,
-            "execute_cached_for_shot_cadence": 17,
-            "read_recipe_by_revision": 19,
-            "read_shot_sequence": 20,
+            "coffee_db_apply": 192,
             "sqlite3_step": 21,
             "shot_store_prepare": 22,
             "sqlite3_prepare_v2": 23,

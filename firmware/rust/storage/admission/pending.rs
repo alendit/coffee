@@ -1,6 +1,6 @@
 use super::*;
 
-// This is the only decoder of the pending event's wire unions. The queue
+// Validate the selected payload before issuing a write. The queue
 // owns the entire initialized payload for the duration of this call.
 enum Reading<'a> {
     Sample,
@@ -17,7 +17,7 @@ impl<'a> Reading<'a> {
             EVENT_SAMPLE if validation::sample(e) => Ok(Self::Sample),
             EVENT_QUALITY => Ok(Self::Quality),
             EVENT_TERMINAL => {
-                let (reason, phase) = unsafe { (&e.payload.stop_reason, &e.detail.preinfusion) };
+                let (reason, phase) = e.terminal().ok_or(INVALID)?;
                 if (COMPLETE..=INTERRUPTED).contains(&e.terminal_status)
                     && e.expected_sequence == e.sequence
                     && terminated(reason)
@@ -28,7 +28,7 @@ impl<'a> Reading<'a> {
                 Err(INVALID)
             }
             EVENT_SCALE => {
-                let scale = unsafe { &e.payload.scale };
+                let scale = e.scale_sample().ok_or(INVALID)?;
                 validation::scale(e, scale)
                     .then_some(Self::Scale(scale))
                     .ok_or(INVALID)

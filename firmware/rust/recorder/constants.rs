@@ -93,14 +93,25 @@ pub(crate) const THERMAL_EXTRACTION: u8 = 3;
 pub(crate) const THERMAL_LOADING: u8 = 2;
 pub(crate) const THERMAL_PRE_CONTEXT: u8 = 1;
 pub(crate) const THERMAL_RECOVERY: u8 = 4;
+#[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
 pub(crate) const THERMAL_CLOSE_OWNER_REVOKED: u8 = 7;
+#[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
 pub(crate) const FLOW_SOURCE_NONE: u8 = 0;
+#[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
 pub(crate) const FLOW_SOURCE_SCALE_REPORTED: u8 = 1;
+#[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
 pub(crate) const FLOW_SOURCE_PUMP_MODEL: u8 = 2;
+#[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
 pub(crate) const WATER_LOAD_NONE: u8 = 0;
+#[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
 pub(crate) const WATER_LOAD_INITIAL: u8 = 1;
+#[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
 pub(crate) const WATER_LOAD_REPORTED_OUTPUT: u8 = 2;
+#[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
 pub(crate) const PRESSURE_I2C_READ: u8 = 2;
+#[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
 pub(crate) const PRESSURE_REASON_I2C_ERROR: u8 = 1;
+#[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
 pub(crate) const PRESSURE_QUALITY_INGRESS_LOSS: u32 = 1 << 4;
+#[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
 pub(crate) const SCALE_TAIL_STORAGE_LOSS: u8 = 8;

@@ -3,18 +3,16 @@
 extern "C" {
 int coffee_db_open(void *, coffee_shot_store_t *, const char *, size_t);
 void coffee_db_close(void *, coffee_shot_store_t *);
-bool coffee_db_connected(void *, coffee_shot_store_t *);
 int coffee_db_changes(void *, coffee_shot_store_t *);
 int coffee_db_extended_error(void *, coffee_shot_store_t *, int);
 int coffee_db_failed(void *, coffee_shot_store_t *, const char *, int);
 bool coffee_db_current(void *, const coffee_shot_store_t *);
-void *coffee_db_scratch(void *, coffee_shot_store_t *);
-bool coffee_db_admit(void *, coffee_shot_store_t *);
+int coffee_db_apply(void *, coffee_shot_store_t *, const coffee_shot_event_t *,
+                    const coffee_shot_loss_t *);
+int coffee_db_debug_owner(void *, coffee_shot_store_t *, const char *);
 int coffee_db_transaction(void *, coffee_shot_store_t *, uint8_t, int);
 int coffee_stmt_prepare(void *, coffee_shot_store_t *, const char *, uint32_t *);
 int coffee_stmt_finalize(void *, uint32_t);
-void coffee_db_drain(void *, coffee_shot_store_t *);
-void coffee_db_return(void *, coffee_shot_store_t *);
 int coffee_stmt_step(void *, uint32_t);
 int coffee_stmt_reset(void *, uint32_t);
 int coffee_stmt_clear_bindings(void *, uint32_t);

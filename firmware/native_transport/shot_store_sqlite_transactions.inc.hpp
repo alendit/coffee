@@ -27,10 +27,6 @@ extern "C" void coffee_sql_revoke(coffee_shot_store_t *store) {
 #endif
 }
 
-void invalidate_store(coffee_shot_store_t *store) {
-    coffee_db_drain(storage_task_id(), store);
-}
-
 int fail_sql(coffee_shot_store_t *store, const char *operation, int rc) {
     return coffee_db_failed(storage_task_id(), store, operation, rc);
 }
@@ -85,23 +81,28 @@ int finish_cached_statement(coffee_shot_store_t *store,
     return fail_sql(store, operation, rc);
 }
 
+#if !defined(ESP_PLATFORM)
+extern "C" uint64_t coffee_sql_timing_begin(uint8_t) {
 #if defined(COFFEE_SHOT_STORE_TESTING)
-int step_cached_insert(const Statement &statement, unsigned kind) {
     if (s_test_insert_timing_hook != nullptr) {
-        timespec before = {}, after = {};
-        clock_gettime(CLOCK_MONOTONIC, &before);
-        const int rc = statement.step();
-        clock_gettime(CLOCK_MONOTONIC, &after);
-        const int64_t seconds = after.tv_sec - before.tv_sec;
-        int64_t nanoseconds = after.tv_nsec - before.tv_nsec;
-        const int64_t elapsed_ns = seconds * 1000000000LL + nanoseconds;
+        timespec now = {};
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        return static_cast<uint64_t>(now.tv_sec) * 1000000000U + now.tv_nsec;
+    }
+#endif
+    return 0;
+}
+extern "C" void coffee_sql_timing_end(uint8_t kind, uint64_t before) {
+#if defined(COFFEE_SHOT_STORE_TESTING)
+    if (before && s_test_insert_timing_hook != nullptr) {
+        const uint64_t after = coffee_sql_timing_begin(kind);
         s_test_insert_timing_hook(s_test_insert_timing_context,
             static_cast<coffee_shot_store_test_insert_kind_t>(kind),
-            elapsed_ns > 0 ? static_cast<uint64_t>(elapsed_ns) : 0);
-        return rc;
+            after > before ? after - before : 0);
     }
-    return statement.step();
-}
 #else
-#define step_cached_insert(statement, kind) statement.step()
+    (void)kind;
+    (void)before;
+#endif
+}
 #endif

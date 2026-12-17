@@ -80,11 +80,6 @@ unsafe extern "C" fn coffee_db_current(task: Handle, store: Handle) -> bool {
     DB.with(task, |s| s.owns(store)) == Some(true)
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_db_scratch(task: Handle, store: Handle) -> Handle {
-    DB.access(task, store, |s| s.scratch()).flatten()
-}
-
 // Host fault injection needs a native SQLite handle to install hooks.
 // There is no operation on device for exporting a connection.
 #[cfg(not(target_arch = "xtensa"))]
@@ -93,10 +88,5 @@ unsafe extern "C" fn coffee_db_test_connection(task: Handle, store: Handle) -> H
     DB.access(task, store, |s| s.connection()).flatten()
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_db_admit(task: Handle, store: Handle) -> bool {
-    DB.access(task, store, Session::admit) == Some(true)
-}
-
 mod statements;
-pub(super) use statements::connection::Store;
+pub(super) use statements::connection::{Store, cache::Cursor};

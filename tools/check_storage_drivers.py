@@ -28,7 +28,6 @@ CARD_SEND = {
 }
 
 
-ADMISSION = "run_admission(coffee_shot_store_t*, coffee_shot_event_t const*, coffee_shot_loss_t const*)"
 TASK = "coffee_storage_task"
 RESERVE = 2048
 WATCH = "coffee_watch_task"
