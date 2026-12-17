@@ -132,9 +132,10 @@ unsafe extern "C" fn coffee_shot_store_recipe_select_program(
         return MISUSE;
     };
     result(owner, unsafe { out.as_mut() }, |store, r| {
-        store
-            .select(&key, revision, r, program.map(zero_program))
-            .map(|_| ())
+        let mut candidate = MaybeUninit::uninit();
+        let selected = store.select(&key, revision, &mut candidate, program.map(zero_program))?;
+        r.write(*selected);
+        Ok(())
     })
 }
 #[cfg(not(target_arch = "xtensa"))]

@@ -9,35 +9,21 @@ use super::{
     request_adapter::{Request, Scratch, now},
     sqlite_adapter::Store,
 };
-use crate::snapshots::QueryReply;
+use crate::snapshots::{DebugPage, QueryReply, Recipe};
 type Result<T = ()> = core::result::Result<T, i32>;
 const MISUSE: i32 = 21;
 const RANGE: i32 = 25;
 const TOO_BIG: i32 = 18;
 
-impl QueryReply {
-    fn encoded(&mut self, length: Option<usize>) {
-        self.length = length.unwrap_or_default() as u32;
-    }
-    fn page(&mut self, page: Page<'_>, out: &mut Output) {
-        if let Some((length, next, eof)) = page.write(self.next_offset, out) {
-            self.length = length as u32;
-            self.next_offset = next;
-            self.eof = eof.into();
-        }
-    }
-    fn query<T>(&mut self, f: impl FnOnce() -> Result<T>) -> Result<T> {
-        let start = now();
-        let data = f();
-        self.sqlite_us = now().wrapping_sub(start) as u32;
-        data
-    }
-    fn encode(&mut self, f: impl FnOnce(&mut Self)) {
-        let start = now();
-        f(self);
-        self.json_us = now().wrapping_sub(start) as u32;
-    }
+// A successful statement leaves a borrow of the one initialized page.
+// Complete the SQL call before entering the decimal and JSON writers.
+enum Answer<'a> {
+    Object(Response<'a>),
+    Page(Page<'a>),
+    Profile(&'a Recipe),
+    Debug(&'a DebugPage),
 }
+use Answer::{Object, Page as List};
 
 impl Request {
     #[inline(never)]
@@ -61,39 +47,87 @@ impl Request {
         reply.next_offset = self.offset;
         reply.capacity = capacity as u32;
         reply.eof = 1;
-        match self.kind() {
+        let timed = matches!(
+            self.kind(),
+            SHOT_STATISTICS_PAGE
+                | SHOT_DETAIL
+                | SHOT_SAMPLES
+                | SHOT_SCALE_EVENTS
+                | SHOT_PRESSURE_EVENTS
+                | RECORDING_SAMPLES
+                | RECORDING_SCALE_EVENTS
+                | RECORDING_PRESSURE_EVENTS
+                | FLOW_DEBUG_PAGE
+        );
+        let start = if timed { now() } else { 0 };
+        let answer = match self.kind() {
             RECIPE_CREATE | RECIPE_REVISE | RECIPE_ARCHIVE | RECIPE_SELECT | RECIPE_DETAIL
-            | RECIPE_PAGE => self.recipe(db, scratch, out, reply),
+            | RECIPE_PAGE => self.recipe(db, scratch, reply),
             STOP_LEARNING_UPDATE | STOP_LEARNING_RESET | TEMPERATURE_LEARNING_RESET => {
-                self.learn(db, scratch, out, reply)
+                self.learn(db, scratch)
             }
             SHOT_PAGE | SHOT_DETAIL | REVIEW_GET | REVIEW_SAVE | SHOT_STATISTICS_PAGE => {
-                self.history(db, scratch, out, reply)
+                self.history(db, scratch, reply)
             }
-            _ => self.recording(db, scratch, out, reply),
+            _ => self.recording(db, scratch, reply),
+        }?;
+        let encoding = if timed {
+            let t = now();
+            reply.sqlite_us = t.wrapping_sub(start) as u32;
+            t
+        } else {
+            0
+        };
+        let length = match answer {
+            Object(object) => object.write(out),
+            List(page) => page.write(self.offset, out).map(|(len, next, eof)| {
+                reply.next_offset = next;
+                reply.eof = eof.into();
+                len
+            }),
+            Answer::Profile(recipe) => {
+                let length = Response::Recipe(recipe).write(out);
+                if let Some(len) = length.filter(|_| recipe.profile_kind != 0) {
+                    Some(db.append_profile(recipe, out, len)?)
+                } else {
+                    length
+                }
+            }
+            Answer::Debug(p) => p.json(&self.id, self.offset, out),
+        };
+        if timed {
+            reply.json_us = now().wrapping_sub(encoding) as u32;
         }
+        reply.length = length.unwrap_or_default() as u32;
+        // These jobs carry a database receipt. Other oversized responses
+        // follow the standard workspace payload error path.
+        if length.is_none()
+            && (self.kind() == FLOW_DEBUG_PAGE || matches!(reply.publication, STOP | TEMPERATURE))
+        {
+            return Err(TOO_BIG);
+        }
+        Ok(())
     }
 
     #[inline(never)]
-    fn recipe(
-        &self,
+    fn recipe<'a>(
+        &'a self,
         db: &mut Store,
-        scratch: &mut Scratch,
-        out: &mut Output,
+        scratch: &'a mut Scratch,
         reply: &mut QueryReply,
-    ) -> Result {
+    ) -> Result<Answer<'a>> {
         if matches!(self.kind(), RECIPE_ARCHIVE | RECIPE_SELECT | RECIPE_DETAIL)
             && !entity(&self.id)
         {
             return Err(MISUSE);
         }
-        match self.kind() {
+        Ok(match self.kind() {
             RECIPE_CREATE | RECIPE_REVISE => {
                 let (dest, fields) = scratch.edit();
                 let profile = self.edit(fields)?;
                 let saved =
                     db.edit(fields, profile.as_ref(), self.kind() == RECIPE_CREATE, dest)?;
-                reply.encoded(Response::Recipe(saved).write(out));
+                Object(Response::Recipe(saved))
             }
             RECIPE_ARCHIVE => {
                 db.archive(&self.id, self.revision)?;
@@ -101,22 +135,18 @@ impl Request {
                 let selected = db.selected(dest)?;
                 db.load_program(selected, program)?;
                 reply.publication = RECIPE;
-                reply.encoded(Response::Archived(&self.id).write(out));
+                Object(Response::Archived(&self.id))
             }
             RECIPE_SELECT => {
                 let (dest, program) = scratch.selection();
                 let selected = db.select(&self.id, self.revision, dest, Some(program))?;
                 reply.publication = RECIPE;
-                reply.encoded(Response::Recipe(selected).write(out));
+                Object(Response::Recipe(selected))
             }
             RECIPE_DETAIL => {
                 let (dest, _) = scratch.edit();
                 let saved = db.detail_recipe(&self.id, self.revision, dest)?;
-                let length = Response::Recipe(saved).write(out);
-                reply.encoded(length);
-                if let Some(n) = length.filter(|_| saved.profile_kind != 0) {
-                    reply.length = db.append_profile(saved, out, n)? as u32;
-                }
+                Answer::Profile(saved)
             }
             RECIPE_PAGE => {
                 let page = scratch.recipes();
@@ -127,54 +157,41 @@ impl Request {
                     self.exclude_drafts == 0,
                     page,
                 )?;
-                reply.page(Page::Recipes(page), out);
+                List(Page::Recipes(page))
             }
             _ => return Err(MISUSE),
-        }
-        Ok(())
+        })
     }
 
     #[inline(never)]
-    fn learn(
-        &self,
-        db: &mut Store,
-        scratch: &mut Scratch,
-        out: &mut Output,
-        reply: &mut QueryReply,
-    ) -> Result {
+    fn learn<'a>(&'a self, db: &mut Store, scratch: &'a mut Scratch) -> Result<Answer<'a>> {
         let (revision, correction) = if let Some(key) = self.temperature_key() {
             let state = scratch.temperature();
             db.update_temperature(state, None, key)?;
-            reply.publication = TEMPERATURE;
             (state.revision, None)
         } else {
             let state = scratch.stop();
             let update = self.update();
             db.stop_update(state, self.stop_key().ok_or(RANGE)?, update)?;
-            reply.publication = STOP;
             (state.revision, update.map(|_| state.correction_cg))
         };
-        reply.length = Response::Learning(revision, correction)
-            .write(out)
-            .ok_or(TOO_BIG)? as u32;
-        Ok(())
+        Ok(Object(Response::Learning(revision, correction)))
     }
 
     #[inline(never)]
-    fn history(
-        &self,
+    fn history<'a>(
+        &'a self,
         db: &mut Store,
-        scratch: &mut Scratch,
-        out: &mut Output,
+        scratch: &'a mut Scratch,
         reply: &mut QueryReply,
-    ) -> Result {
-        match self.kind() {
+    ) -> Result<Answer<'a>> {
+        Ok(match self.kind() {
             SHOT_PAGE => {
                 let p = scratch.shots();
                 db.shot_page(self.offset, self.limit, p)?;
-                reply.encoded(Response::Shots(p, self.offset).write(out));
                 reply.next_offset = p.next_offset;
                 reply.eof = p.eof;
+                Object(Response::Shots(p, self.offset))
             }
             SHOT_STATISTICS_PAGE => {
                 let q = self.statistics().ok_or(RANGE)?;
@@ -187,7 +204,7 @@ impl Request {
                 } else {
                     None
                 };
-                reply.query(|| {
+                {
                     db.statistics(
                         Statistics {
                             from: q.from_utc_us,
@@ -198,32 +215,30 @@ impl Request {
                         },
                         p,
                     )
-                })?;
-                reply.encode(|r| r.encoded(Response::Statistics(p).write(out)));
+                }?;
                 reply.eof = (p.has_more == 0).into();
+                Object(Response::Statistics(p))
             }
             SHOT_DETAIL if entity(&self.id) => {
                 let shot = scratch.detail();
-                reply.query(|| db.detail_shot(&self.id, shot))?;
-                reply.encode(|r| r.encoded(Response::Detail(shot).write(out)));
+                db.detail_shot(&self.id, shot)?;
+                Object(Response::Detail(shot))
             }
             REVIEW_GET | REVIEW_SAVE if entity(&self.id) => {
                 let review = db.review(&self.id, self.review(), scratch.review())?;
-                reply.encoded(Response::Review(review).write(out));
+                Object(Response::Review(review))
             }
             _ => return Err(MISUSE),
-        }
-        Ok(())
+        })
     }
 
     #[inline(never)]
-    fn recording(
-        &self,
+    fn recording<'a>(
+        &'a self,
         db: &mut Store,
-        scratch: &mut Scratch,
-        out: &mut Output,
+        scratch: &'a mut Scratch,
         reply: &mut QueryReply,
-    ) -> Result {
+    ) -> Result<Answer<'a>> {
         if !entity(&self.id) {
             return Err(RANGE);
         }
@@ -236,13 +251,13 @@ impl Request {
         let page = match self.kind() {
             SHOT_SAMPLES | RECORDING_SAMPLES => {
                 let p = scratch.samples();
-                reply.query(|| {
+                {
                     if self.kind() == RECORDING_SAMPLES && self.recording_columns == 2 {
                         db.recording_thermal(window, self.history_thermal != 0, p)
                     } else {
                         db.samples(window, || p)
                     }
-                })?;
+                }?;
                 if self.recording_columns == 2 {
                     Page::Thermal(p)
                 } else {
@@ -251,34 +266,29 @@ impl Request {
             }
             SHOT_SCALE_EVENTS | RECORDING_SCALE_EVENTS => {
                 let p = scratch.scale();
-                reply.query(|| db.scale_page(window, || p))?;
+                db.scale_page(window, || p)?;
                 Page::Scales(p, columns)
             }
             SHOT_PRESSURE_EVENTS | RECORDING_PRESSURE_EVENTS => {
                 let p = scratch.pressure();
-                reply.query(|| db.pressure_page(window, || p))?;
+                db.pressure_page(window, || p)?;
                 Page::Pressures(p, columns)
             }
             FLOW_DEBUG_PAGE => {
                 let p = scratch.debug();
-                reply.query(|| db.debug_page(&self.id, self.offset, self.limit, p))?;
-                reply.encode(|r| r.encoded(p.json(&self.id, self.offset, out)));
+                db.debug_page(&self.id, self.offset, self.limit, p)?;
                 reply.next_offset = p.next_offset;
                 reply.eof = p.eof;
-                return if reply.length == 0 {
-                    Err(TOO_BIG)
-                } else {
-                    Ok(())
-                };
+                return Ok(Answer::Debug(p));
             }
             _ => return Err(MISUSE),
         };
-        reply.encode(|r| r.page(page, out));
-        Ok(())
+        Ok(List(page))
     }
 }
 
 impl Store {
+    #[inline(never)]
     fn append_profile(
         &mut self,
         saved: &crate::snapshots::Recipe,

@@ -223,8 +223,7 @@ impl Store {
         }
         self.error(c"", 0);
         // Do not publish even a valid revision until the update commits.
-        let mut candidate = MaybeUninit::uninit();
-        let selected = self.detail_recipe(id, revision, &mut candidate)?;
+        let selected = self.detail_recipe(id, revision, out)?;
         if selected.archived != 0 {
             return Err(self.error(c"archived recipe cannot be selected", CONSTRAINT));
         }
@@ -249,6 +248,6 @@ impl Store {
             }
             Ok(())
         })?;
-        Ok(out.write(*selected))
+        Ok(selected)
     }
 }
