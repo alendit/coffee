@@ -170,7 +170,7 @@ impl Cursor {
                 self.advance(filter);
                 continue;
             }
-            let view = self.view as usize;
+            let view = usize::from(self.view == 1);
             let bytes = frames[view];
             if self.ordinal == 0 {
                 self.ordinal = 1;
@@ -188,8 +188,12 @@ impl Cursor {
                 }
             }
             while self.decoded && self.ordinal as usize <= N {
-                let signal = &SIGNALS[usize::from(self.ordinal - 1)];
+                let index = self.ordinal.checked_sub(1).ok_or(())?;
+                let signal = SIGNALS.get(usize::from(index)).ok_or(())?;
                 let id = signal.id;
+                if id >= N {
+                    return Err(());
+                }
                 if signal.direction != event.direction || filter.signals & (1 << id) == 0 {
                     self.ordinal += 1;
                     continue;
