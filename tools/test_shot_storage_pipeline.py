@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 import unittest
 from tools.rust_host import rust_link_args
-from tools.test_machine_boot import session_object
+from tools.test_machine_boot import replay_objects
 
 from tools.stage_sqlite import stage
 from tools.native_source import extract_function, read_native_source
@@ -1802,13 +1802,16 @@ int main() {
             extract(source, "void publish_shot_live_status(",
                     "\nconstexpr int kPumpStrengthTaskStackBytes"),
             extract(source,
-                    'extern "C" void coffee_brew_enter(',
+                    'extern "C" bool coffee_data_plane_stop_input_snapshot(',
+                    'extern "C" bool coffee_data_plane_stop_learning_completion('),
+            extract(source,
+                    'extern "C" bool coffee_data_plane_machine_events(',
                     'extern "C" bool coffee_data_plane_brew_runtime_snapshot('),
             extract(source,
                     'extern "C" bool coffee_data_plane_brew_runtime_snapshot(',
                     'extern "C" uint32_t coffee_data_plane_temperature_learning_reset('),
             extract(source,
-                    'extern "C" bool coffee_data_plane_pump_strength_auto_stop_admit(',
+                    'extern "C" void coffee_data_plane_pump_strength_startup_notify(',
                     'extern "C" bool coffee_data_plane_pump_strength_override('),
             '#include "data_plane_gicar_parser.inc.hpp"',
             '#include "data_plane_telemetry_cleaning_edges.inc.hpp"',
@@ -1992,24 +1995,11 @@ uint64_t s_machine_powered_at_us = 0;
 #define COFFEE_RECIPE_FIXTURE 1
 #include "shot_recipes.hpp"
 ShotRecipes s_recipes;
-struct TelemetryBrewLifecycleInput {
-    uint8_t kind;
-    uint8_t terminal_status;
-    uint8_t thermal_close_reason;
-    uint8_t reserved;
-    uint64_t at_us;
-};
-enum { TELEMETRY_INPUT_BREW_PROFILE = 5 };
-struct TelemetryInput {
-    uint8_t kind;
-    struct {
-        struct {
-            uint64_t at_us;
-            char shot_id[COFFEE_SHOT_ID_BYTES];
-            coffee_profile_trace_entry_t entry;
-        } brew_profile;
-    } value;
-};
+''' + extract(source, "enum TelemetryInputKind : uint8_t {",
+              "\nQueueHandle_t s_telemetry_queue") + r'''
+static coffee_machine_event_ring_t machine_ring = {};
+static coffee_machine_event_ring_t *s_machine_event_ring = &machine_ring;
+static uint32_t s_telemetry_high_water;
 QueueHandle_t s_telemetry_queue = nullptr;
 coffee_temperature_learning_runtime_status_t s_temperature_learning_status = {};
 uint32_t s_temperature_learning_reset_epoch = 1U;
@@ -2212,6 +2202,8 @@ static void finish_temperature_learning_request(
         const coffee_temperature_learning_state_t *, bool, bool, const char *) {}
 static void set_temperature_learning_error(const char *) {}
 ''' + production_helpers + r'''
+extern "C" int64_t esp_timer_get_time(void) { return now_us(); }
+extern "C" void *coffee_data_plane_take_brew_scratch(void) { return s_brew_pump_decision; }
 #undef coffee_shot_store_apply_loss
 
 static bool drain_shots(ShotStorage &owner, bool mounted) {
@@ -5850,8 +5842,8 @@ int main() {
                 str(NATIVE / "shot_json.cpp"),
                 str(NATIVE / "brew_pump_decision.cpp"),
                 str(NATIVE / "coffee_sqlite_vfs.cpp"), str(sqlite_object),
-                session_object(work, replay=True),
-                *rust_link_args(feature="pump-host,sqlite-host"),
+                *replay_objects(work),
+                *rust_link_args(feature="machine-host"),
                 "-o", str(executable),
             ]
             built = subprocess.run(command, cwd=ROOT, text=True,

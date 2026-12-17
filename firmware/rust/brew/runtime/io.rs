@@ -225,17 +225,26 @@ pub extern "C" fn coffee_brew_task(_: *mut c_void) {
         #[cfg(not(any(target_arch = "xtensa", feature = "pump-host")))]
         simulated: PumpDecision::EMPTY,
     };
+    // The host scheduler yields back to the test after each period.
+    // It resumes the same task and workspace across client replacements.
+    #[cfg(feature = "machine-host")]
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    #[cfg(feature = "machine-host")]
+    let first = !STARTED.swap(true, Ordering::Relaxed);
     #[cfg(target_arch = "xtensa")]
-    unsafe { scratch.workspace.as_mut() }.initialize();
-    #[cfg(target_arch = "xtensa")]
-    task.runtime.initialize("awaiting_configuration");
+    let first = true;
+    #[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+    if first {
+        unsafe { scratch.workspace.as_mut() }.initialize();
+        task.runtime.initialize("awaiting_configuration");
+    }
     loop {
         task.runtime.turn(&mut task.work, &mut scratch);
         if !unsafe { coffee_brew_wait(&mut wake) } {
             break;
         }
     }
-    #[cfg(feature = "brew-host")]
+    #[cfg(any(feature = "brew-host", feature = "machine-host"))]
     ACTIVE.store(false, Ordering::Release);
 }
 

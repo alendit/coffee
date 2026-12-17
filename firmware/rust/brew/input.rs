@@ -118,7 +118,11 @@ pub extern "C" fn coffee_brew_input_safety_name(code: u32) -> *const c_char {
     reason_pair(code).1.as_ptr().cast()
 }
 
-#[cfg(any(target_arch = "xtensa", feature = "brew-host"))]
+#[cfg(any(
+    target_arch = "xtensa",
+    feature = "brew-host",
+    feature = "machine-host"
+))]
 pub(super) fn reason(code: u32) -> &'static str {
     reason_pair(code).0
 }

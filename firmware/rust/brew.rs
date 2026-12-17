@@ -19,7 +19,11 @@ struct Scratch {
 }
 pub(crate) mod preinfusion;
 pub(crate) mod profile;
-#[cfg(any(target_arch = "xtensa", feature = "brew-host"))]
+#[cfg(any(
+    target_arch = "xtensa",
+    feature = "brew-host",
+    feature = "machine-host"
+))]
 mod runtime;
 mod steam;
 
@@ -60,7 +64,11 @@ pub struct Pid {
 }
 
 impl Pid {
-    #[cfg(any(target_arch = "xtensa", feature = "brew-host"))]
+    #[cfg(any(
+        target_arch = "xtensa",
+        feature = "brew-host",
+        feature = "machine-host"
+    ))]
     const EMPTY: Self = Self {
         previous_rx_us: 0,
         previous_temperature_c: 0.0,

@@ -108,7 +108,11 @@ impl Slot {
 }
 
 impl Model {
-    #[cfg(any(target_arch = "xtensa", feature = "brew-host"))]
+    #[cfg(any(
+        target_arch = "xtensa",
+        feature = "brew-host",
+        feature = "machine-host"
+    ))]
     // Model and its fixed history contain only integers and floats.
     pub(crate) const EMPTY: Self = unsafe { core::mem::zeroed() };
 

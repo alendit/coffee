@@ -204,7 +204,7 @@ impl Locked<'_> {
 }
 
 impl Workspace {
-    #[cfg(target_arch = "xtensa")]
+    #[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
     pub(crate) fn initialize(&mut self) {
         // Startup supplies a fresh, zeroed PSRAM allocation exactly once.
         self.pending = Pending::EMPTY;

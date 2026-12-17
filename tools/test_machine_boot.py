@@ -35,16 +35,39 @@ def session_object(path, *, replay=False):
         "static bool coffee_uart_startup_prime_generated_command_allowed(",
         "void coffee_uart_startup_prime_preempt(void) {",
     )
+    if replay:
+        functions += (
+            "static void control_claim_pending_sync_mask_locked(void) {",
+            "static bool control_claim_pending_begin(",
+            "static bool control_claim_pending_end(",
+            "void *coffee_signal_take(",
+            "void coffee_signal_give(",
+            "bool coffee_signal_begin(",
+            "bool coffee_signal_settle(",
+            "bool coffee_signal_end(",
+        )
     (path / "state.h").write_text(types)
     (path / "owner.h").write_text("\n".join(
             extract_function(source, signature) for signature in functions))
     output = path / "session.o"
     subprocess.run([
         "cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", path, "-I", NATIVE,
-        *(["-DCOFFEE_SHOT_REPLAY"] if replay else []),
+        *(["-DCOFFEE_SHOT_REPLAY", "-fsanitize=address", "-g"] if replay else []),
         "-c", ROOT / "tools/native_transport/test_machine_session.c",
         "-o", output], check=True)
     return output
+
+
+def replay_objects(path):
+    yield session_object(path, replay=True)
+    for source in (NATIVE / "brew_runtime.c", ROOT / "tools/native_transport/machine_host.c"):
+        obj = path / source.with_suffix(".o").name
+        subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
+                        "-fsanitize=address", "-fno-omit-frame-pointer", "-g",
+                        "-I", ROOT / "tools/native_transport", "-I", NATIVE,
+                        "-DCOFFEE_SHOT_REPLAY", "-DCOFFEE_BREW_RUNTIME_HOST_TEST",
+                        "-c", source, "-o", obj], check=True)
+        yield obj
 
 
 class MachineBootTests(unittest.TestCase):

@@ -32,7 +32,11 @@ pub(super) fn locked<T>(publish: bool, action: impl FnOnce(&mut Core) -> T) -> O
 // lock acquisitions. The firmware calls the typed owner directly.
 #[cfg(all(
     feature = "signal-host",
-    not(any(target_arch = "xtensa", feature = "brew-host"))
+    not(any(
+        target_arch = "xtensa",
+        feature = "brew-host",
+        feature = "machine-host"
+    ))
 ))]
 mod witness {
     use super::super::{brew, copy_id, name};

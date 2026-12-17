@@ -13,7 +13,11 @@ pub struct Gains {
     pub(super) kd: f32,
 }
 
-#[cfg(any(target_arch = "xtensa", feature = "brew-host"))]
+#[cfg(any(
+    target_arch = "xtensa",
+    feature = "brew-host",
+    feature = "machine-host"
+))]
 impl Gains {
     pub(super) const STEAM: Self = Self {
         target: 140.0,

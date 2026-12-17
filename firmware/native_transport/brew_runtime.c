@@ -73,7 +73,7 @@ bool coffee_brew_wait(TickType_t *wake) {
 
 #include "brew_runtime_machine_events.inc.h"
 #include "brew_runtime_api.inc.h"
-#ifdef COFFEE_BREW_RUNTIME_HOST_TEST
+#if defined(COFFEE_BREW_RUNTIME_HOST_TEST) && !defined(COFFEE_SHOT_REPLAY)
 #include "brew_thermal.h"
 #include "brew_runtime_host_test.inc.h"
 #endif
