@@ -1,7 +1,7 @@
 //! Wire records contain only packed integers, floats and their arrays.
 //! The live capture is borrowed from PSRAM. Only the packed row is copied.
-use super::{Handle, MISUSE, Store, identifier};
-use crate::snapshots::{CommandWire, DebugPage, DebugRow, DebugSlot, DecisionWire, SnapshotWire};
+use super::{Handle, Store, identifier};
+use crate::snapshots::{CommandWire, DebugPage, DebugRow, DecisionWire, SnapshotWire};
 use core::mem::MaybeUninit;
 
 #[cfg(not(target_endian = "little"))]
@@ -47,10 +47,10 @@ extern "C" fn coffee_debug_store(owner: Handle) -> bool {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_shot_store_flow_debug_write(
     owner: Handle,
-    slot: Option<&DebugSlot>,
+    slot: Option<&crate::snapshots::DebugSlot>,
 ) -> i32 {
     let (Some(mut db), Some(slot)) = (Store::client(owner), slot) else {
-        return MISUSE;
+        return super::MISUSE;
     };
     db.write_debug(slot).err().unwrap_or(0)
 }
