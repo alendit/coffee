@@ -310,11 +310,14 @@ fn main() {
         .unwrap();
     }
     fs::write(output.join("query_codes.rs"), requests).unwrap();
-    let mut learning = String::new();
+    let mut learning = format!(
+        "pub(super) const QUERY_BYTES:usize={};\n",
+        sizes["COFFEE_SHOT_QUERY_BYTES"]
+    );
     for suffix in ["SEED_GAIN_MICRO_C_S", "SEED_DELAY_MS"] {
         writeln!(
             learning,
-            "const {suffix}: u32 = {};",
+            "pub(super) const {suffix}: u32 = {};",
             sizes[format!("COFFEE_THERMAL_MODEL_{suffix}").as_str()]
         )
         .unwrap();
@@ -324,7 +327,12 @@ fn main() {
         .find_map(|line| line.strip_prefix("#define COFFEE_THERMAL_MODEL_PROFILE_KEY "))
         .unwrap();
     writeln!(learning, "const MODEL_KEY: &[u8] = b{key};").unwrap();
-    for name in ["ACCEPTED", "DELAY_UNIDENTIFIABLE"] {
+    for name in [
+        "ACCEPTED",
+        "DELAY_UNIDENTIFIABLE",
+        "MODE_PREEMPTED",
+        "STORAGE_ERROR",
+    ] {
         let marker = format!("COFFEE_THERMAL_FIT_{name} = ");
         let number = source
             .split_once(&marker)
@@ -335,7 +343,7 @@ fn main() {
             .0
             .parse::<u8>()
             .unwrap();
-        writeln!(learning, "const {name}: u8 = {number};").unwrap();
+        writeln!(learning, "pub(super) const {name}: u8 = {number};").unwrap();
     }
     fs::write(output.join("learning_constants.rs"), learning).unwrap();
     fs::write(output.join("palette.rs"), palette(&source)).unwrap();

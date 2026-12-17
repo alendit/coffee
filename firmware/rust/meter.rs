@@ -105,11 +105,8 @@ impl History {
             && t.at.wrapping_sub(t.sensor_at) <= age
             && t.temperature.is_finite()
         {
-            unsafe extern "C" {
-                fn lrint(x: f64) -> core::ffi::c_long;
-            }
             // Match lrintf after the original single-precision product.
-            unsafe { lrint(f64::from(t.temperature * 10.0)) as i16 }
+            crate::math::lrint(f64::from(t.temperature * 10.0)) as i16
         } else {
             i16::MIN
         };

@@ -35,11 +35,7 @@ bool process_shot_store_event(ShotStorage &storage, coffee_shot_event_t &event) 
     }
     if (route == COFFEE_SQL_PUBLISH_HISTORY) shot_history_revision_advance();
     if (route == COFFEE_SQL_SCHEDULE_FIT) {
-        auto &fit = storage.query.temperature_fit;
-        fit.start = event.start;
-        fit.close_reason = event.thermal.close_reason;
-        fit.next_index = 0;
-        storage.fit_pending = true;
+        return coffee_db_fit_begin(&storage.db, &storage.query, sizeof(storage.query), &event);
     }
     return true;
 }

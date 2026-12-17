@@ -97,14 +97,11 @@ FUNCTION_MATCHERS = {
     "process_shot_store_event": lambda name: "process_shot_store_event" in name,
     "temperature_fit_after_close": lambda name:
         "temperature_fit_after_close(" in name,
-    "temperature_fit_page": lambda name:
-        "temperature_fit_page(" in name,
     "process_shot_loss_latch": lambda name: "process_shot_loss_latch(" in name,
     "process_shot_loss_snapshot": lambda name:
         "process_shot_loss_snapshot(" in name,
     "process_shot_request": lambda name: "process_shot_request(" in name,
-    "read_selection": lambda name: name == "ShotStorage::read_selection()",
-    "coffee_shot_store_selected_recipe": lambda name: name == "coffee_shot_store_selected_recipe",
+    "coffee_db_selection": lambda name: name == "coffee_db_selection",
     "storage_capture": lambda name: "storage_capture(" in name,
     "storage_shot_service": lambda name: "storage_shot_service(" in name,
     # Xtensa nm leaves those $constprop clones mangled.
@@ -152,12 +149,9 @@ FUNCTION_MATCHERS = {
     "ota_record_crc32": lambda name: name == "coffee_ota_record_crc32",
     "coffee_shot_store_apply_event": lambda name: name == "coffee_shot_store_apply_event",
     "coffee_shot_store_apply_loss": lambda name: name == "coffee_shot_store_apply_loss",
-    "coffee_shot_store_recipe_program": lambda name: name == "coffee_shot_store_recipe_program",
-    "coffee_shot_store_shot_detail": lambda name: name == "coffee_shot_store_shot_detail",
-    "coffee_shot_store_thermal_page": lambda name: name == "coffee_shot_store_thermal_page",
+    "coffee_db_fit_next": lambda name: name == "coffee_db_fit_next",
+    "coffee_db_fit_begin": lambda name: name == "coffee_db_fit_begin",
     "coffee_shot_store_temperature_learning_load": lambda name: name == "coffee_shot_store_temperature_learning_load",
-    "coffee_shot_store_temperature_model_fit_apply": lambda name:
-        name == "coffee_shot_store_temperature_model_fit_apply",
     "sqlite3_step": lambda name: name == "sqlite3_step",
     "coffee_uart_log_files": lambda name: name == "coffee_uart_log_files",
     "coffee_uart_recipe_selected": lambda name: name == "coffee_uart_recipe_selected",
@@ -227,22 +221,18 @@ COMPILED_FRAME_BUDGETS = {
     # The thermal close fitter is worker-only and must not inflate the always-on
     # event handler frame. Its target frame is checked with the recovery path.
     "temperature_fit_after_close": 256,
-    "temperature_fit_page": 256,
     # The exact 20261018133726 ELF uses 1584 B here; keep 80 B of bounded
     # headroom while the complete guarded owner chain remains far below reserve.
     "process_shot_loss_latch": 1664,
     "process_shot_loss_snapshot": 896,
     "process_shot_request": 512,
     "coffee_db_query": 512,
-    "read_selection": 64,
-    "coffee_shot_store_selected_recipe": 128,
+    "coffee_db_selection": 128,
     "coffee_shot_store_apply_event": 1024,
     "coffee_shot_store_apply_loss": 1024,
-    "coffee_shot_store_recipe_program": 512,
-    "coffee_shot_store_shot_detail": 512,
-    "coffee_shot_store_thermal_page": 512,
+    "coffee_db_fit_next": 512,
+    "coffee_db_fit_begin": 256,
     "coffee_shot_store_temperature_learning_load": 128,
-    "coffee_shot_store_temperature_model_fit_apply": 1024,
     "sqlite3_step": 256,
     "status_error": 256,
     "set_job": 256,
@@ -295,11 +285,8 @@ CALL_EDGES = (
     ("process_shot_store_event", "coffee_shot_store_apply_event"),
     ("process_shot_store_event", "process_shot_loss_snapshot"),
     ("storage_shot_service", "temperature_fit_after_close"),
-    ("temperature_fit_after_close", "temperature_fit_page"),
-    ("temperature_fit_after_close", "coffee_shot_store_temperature_learning_load"),
-    ("temperature_fit_after_close", "coffee_shot_store_shot_detail"),
-    ("temperature_fit_after_close", "coffee_shot_store_temperature_model_fit_apply"),
-    ("temperature_fit_page", "coffee_shot_store_thermal_page"),
+    ("temperature_fit_after_close", "coffee_db_fit_next"),
+    ("process_shot_store_event", "coffee_db_fit_begin"),
     ("process_shot_loss_latch", "process_shot_loss_snapshot"),
     ("process_shot_loss_snapshot", "coffee_shot_store_apply_loss"),
     ("process_shot_loss_snapshot", "set_shot_store_health"),
@@ -309,9 +296,7 @@ CALL_EDGES = (
     ("storage_shot_loss", "process_shot_loss_latch"),
     ("storage_shot_query", "process_shot_request"),
     ("process_shot_request", "coffee_db_query"),
-    ("initialize_shot_store", "read_selection"),
-    ("read_selection", "coffee_shot_store_selected_recipe"),
-    ("read_selection", "coffee_shot_store_recipe_program"),
+    ("initialize_shot_store", "coffee_db_selection"),
     ("process_shot_request", "set_job"),
     ("initialize_shot_store", "coffee_shot_store_open"),
     ("coffee_shot_store_open", "coffee_db_open"),
@@ -356,18 +341,11 @@ SHOT_EVENT_SQL_PATHS = tuple(
 )
 
 SHOT_THERMAL_FIT_PATHS = (
-    ("temperature_fit_after_close", "coffee_shot_store_temperature_model_fit_apply")
+    ("temperature_fit_after_close", "coffee_db_fit_next")
         + SQL_EXECUTE[:-1] + THERMAL_FIT_SELECT_PATH,
-    ("temperature_fit_after_close", "coffee_shot_store_temperature_learning_load",
-     "sqlite3_step"),
-    ("temperature_fit_after_close", "coffee_shot_store_shot_detail",
-     "sqlite3_step"),
-    ("temperature_fit_after_close", "temperature_fit_page",
-     "coffee_shot_store_thermal_page",
-     "sqlite3_step"),
-    ("temperature_fit_after_close", "coffee_shot_store_temperature_model_fit_apply",
-     "sqlite3_step"),
+    ("temperature_fit_after_close", "coffee_db_fit_next", "sqlite3_step"),
 )
+
 
 SHOT_LOSS_PATHS = (
     *(("process_shot_loss_snapshot", "coffee_shot_store_apply_loss") + path
@@ -870,19 +848,11 @@ def _max_compiled_path_depth(frame_sizes, paths):
     return max(sum(frame_sizes[name] for name in path) for path in paths)
 
 
-HISTORY_QUERIES = ("coffee_db_query", "coffee_shot_store_shot_detail",
-                   "coffee_shot_store_thermal_page")
-RECIPE_QUERIES = ("coffee_shot_store_selected_recipe", "coffee_shot_store_recipe_program")
+HISTORY_QUERIES = ("coffee_db_query", "coffee_db_fit_next")
+RECIPE_QUERIES = ("coffee_db_selection",)
 LEARNING_QUERIES = ("coffee_shot_store_stop_learning_load",
-                    "coffee_shot_store_temperature_learning_load",
-                    "coffee_shot_store_temperature_model_fit_apply")
+                    "coffee_shot_store_temperature_learning_load")
 DEBUG_QUERIES = ("coffee_debug_store",)
-
-
-def _recipe_revision_store_frame(frames):
-    return max(frames[entry] + (frames["read_selection"] if entry in (
-        "coffee_shot_store_selected_recipe", "coffee_shot_store_recipe_program") else 0)
-        for entry in RECIPE_QUERIES)
 
 
 def _shot_event_owner_depth(frame_sizes, steady_outer_depth):
@@ -1114,6 +1084,10 @@ def _statement_prefixes(rust):
         "sqlite3_bind_blob", "sqlite3_bind_double", "sqlite3_bind_text",
         "sqlite3_bind_int64", "sqlite3_column_blob", "sqlite3_column_text",
         "sqlite3_column_double", "sqlite3_column_int64"))
+    loans += (("coffee_db_selection", "sqlite3_column_blob"),)
+    loans += tuple(("coffee_db_fit_next", target) for target in (
+        "sqlite3_bind_text", "sqlite3_bind_int64", "sqlite3_column_int64",
+        "sqlite3_column_blob", "sqlite3_column_text"))
     loans += tuple(("coffee_debug_store", target)
                    for target in ("sqlite3_bind_blob", "sqlite3_reset", "sqlite3_clear_bindings"))
     for bridge, target in loans:
@@ -1513,7 +1487,7 @@ def _check_elf(elf, toolchain_dir, rust=None):
     sql_frame = max(frame_sizes["sqlite3_step"], sum(
         frame_sizes[key] for key in SHOT_STORE_SQL_PREPARE_PATH))
     shot_query_owner_depth = shot_query_root + sql_frame + max(
-        _recipe_revision_store_frame(frame_sizes),
+        frame_sizes["coffee_db_selection"],
         max(frame_sizes[entry] for entry in (
             *LEARNING_QUERIES, *DEBUG_QUERIES, *HISTORY_QUERIES)))
     shot_query_error_depth = sum(frame_sizes[key] for key in (

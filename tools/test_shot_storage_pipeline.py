@@ -2210,7 +2210,6 @@ static bool drain_shots(ShotStorage &owner, bool mounted) {
 
 static bool shot_query_owner_notification_case() {
     s_shot_event_queue = nullptr;
-    storage.fit_pending = false;
     char directory[] = "/tmp/coffee-shot-query-wake-XXXXXX";
     if (mkdtemp(directory) == nullptr) return false;
     char path[256] = {};
@@ -2233,6 +2232,20 @@ static bool shot_query_owner_notification_case() {
     request.limit = 8;
     s_shot_job_queue = &request;
     assert(!drain_shots(storage, false) && s_shot_job_queue);
+    // A reset cancels any in-flight calibration without returning an
+    // old model. A pending query must survive until the next turn.
+    coffee_shot_event_t close = {};
+    close.type = COFFEE_SHOT_EVENT_THERMAL;
+    close.thermal.phase = COFFEE_SHOT_THERMAL_CLOSE;
+    strcpy(close.start.id, "pending-fit");
+    assert(coffee_db_fit_begin(&storage.db, &storage.query, sizeof(storage.query), &close));
+    coffee_query_reply_t receipt = {};
+    assert(coffee_db_query(&storage.db, &request, &storage.query,
+        sizeof(storage.query), storage.json, sizeof(query_json), &receipt) == SQLITE_BUSY);
+    s_temperature_learning_reset_unresolved = true;
+    assert(drain_shots(storage, true));
+    s_temperature_learning_reset_unresolved = false;
+    assert(!coffee_db_fit_pending(&storage.db) && s_shot_job_queue && !s_query_ui_wake_calls);
     // A read used to start after four writes even with a backlog.
     FakeQueue incoming = {};
     incoming.capacity = 8;
@@ -4520,7 +4533,8 @@ static bool replay_client_during_shot(TelemetryState &telemetry, FakeQueue &queu
     storage.retry_at_us = 0;
     assert(!db.ready && coffee_sqlite_vfs_test_failures_consumed() == 1);
     assert(coffee_shot_store_open(&db, path) == SQLITE_OK);
-    assert(coffee_shot_store_selected_recipe(&db, &saved) == SQLITE_OK &&
+    coffee_profile_program_t reopened_program = {};
+    assert(coffee_db_selection(&db, &saved, &reopened_program) == SQLITE_OK &&
         saved.revision == 2 && saved.pump_strength_percent == 65);
     assert(coffee_shot_store_shot_detail(&db, id, &shot) == SQLITE_OK && shot.recipe.revision == 1);
     // The queued profile is a separate allocation. Check the source

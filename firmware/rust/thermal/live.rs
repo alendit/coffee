@@ -6,9 +6,7 @@ use core::mem::MaybeUninit;
 #[cfg(not(target_arch = "xtensa"))]
 use core::mem::offset_of;
 
-unsafe extern "C" {
-    fn logf(x: f32) -> f32;
-}
+use crate::math::logf;
 
 const STEP: u64 = 100_000;
 const MAX_AGE: u64 = 500_000;
@@ -167,8 +165,8 @@ impl Model {
         s.at = at;
         // Round the already quantized f32 products using the same rounding
         // mode as the fit code. Widening a finite f32 to f64 is exact.
-        s.heater = unsafe { lrint(f64::from(heater.clamp(0.0, 1.0) * 1000.0)) } as u16;
-        s.water = unsafe { lrint(f64::from(water.clamp(0.0, 65.535) * 1000.0)) } as u16;
+        s.heater = lrint(f64::from(heater.clamp(0.0, 1.0) * 1000.0)) as u16;
+        s.water = lrint(f64::from(water.clamp(0.0, 65.535) * 1000.0)) as u16;
         s.heater_valid = heater_valid as u8;
         s.water_valid = water_valid as u8;
     }
@@ -236,11 +234,11 @@ impl Model {
             _ => self.interpolate(water_at, false).unwrap_or(0.0),
         };
         let dt = seconds(dt_us);
-        let ha = unsafe { expf(-dt * 1_000_000.0 / self.heater_tau as f32) };
-        let wa = unsafe { expf(-dt * 1_000_000.0 / self.water_tau as f32) };
+        let ha = expf(-dt * 1_000_000.0 / self.heater_tau as f32);
+        let wa = expf(-dt * 1_000_000.0 / self.water_tau as f32);
         state.heater = ha * state.heater + (1.0 - ha) * heater;
         state.water = wa * state.water + (1.0 - wa) * water;
-        let cooling = unsafe { expf(-4.18 / CAPACITY * state.water * dt) };
+        let cooling = expf(-4.18 / CAPACITY * state.water * dt);
         let heat = self.gain * (state.heater - IDLE) * dt;
         state.temperature = INLET + (state.temperature - INLET) * cooling + heat;
         cooling
@@ -390,7 +388,7 @@ pub(crate) fn coast(m: &Model, now: u64, end: Option<&mut MaybeUninit<f32>>) -> 
         let dt = (horizon - elapsed).min(STEP);
         elapsed += dt;
         let heater = m.interpolate(now - horizon + elapsed, true)?;
-        let alpha = unsafe { expf(-(dt as f32) / m.heater_tau as f32) };
+        let alpha = expf(-(dt as f32) / m.heater_tau as f32);
         lag = alpha * lag + (1.0 - alpha) * heater;
         temperature += m.gain * (lag - IDLE) * seconds(dt);
         if !temperature.is_finite() || !lag.is_finite() {
@@ -405,9 +403,7 @@ pub(crate) fn coast(m: &Model, now: u64, end: Option<&mut MaybeUninit<f32>>) -> 
     }
     if lag > IDLE {
         let ratio = lag / IDLE;
-        let tail = m.gain
-            * seconds(u64::from(m.heater_tau))
-            * (lag - IDLE - IDLE * unsafe { logf(ratio) });
+        let tail = m.gain * seconds(u64::from(m.heater_tau)) * (lag - IDLE - IDLE * logf(ratio));
         let future = temperature + tail;
         if !future.is_finite() {
             return None;

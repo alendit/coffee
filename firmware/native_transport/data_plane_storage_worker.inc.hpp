@@ -16,7 +16,7 @@ bool storage_shot_event(ShotStorage &storage, bool &waiting_close) {
     if (!s_shot_event_queue) return false;
     // The worker is the sole consumer. Leave a second close in FIFO
     // order until the prior fit releases its slot.
-    if (storage.fit_pending) {
+    if (coffee_db_fit_pending(&storage.db)) {
         if (xQueuePeek(s_shot_event_queue, &event, 0) != pdTRUE) return false;
         if (event.type == COFFEE_SHOT_EVENT_THERMAL &&
             event.thermal.phase == COFFEE_SHOT_THERMAL_CLOSE) {
@@ -65,7 +65,7 @@ void storage_shot_service(ShotStorage &storage, StorageTurn &turn) {
         case Work::Loss:
             turn.done = storage_shot_loss(storage);
             turn.queued = s_shot_event_queue && uxQueueMessagesWaiting(s_shot_event_queue);
-            turn.fit = storage.fit_pending;
+            turn.fit = coffee_db_fit_pending(&storage.db);
             break;
         case Work::Fit:
             storage_set_operation("thermal-fit");

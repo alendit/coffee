@@ -442,26 +442,7 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
         edge_names = {name for edge in CALL_EDGES for name in edge}
         self.assertLessEqual(edge_names, matcher_names)
 
-    def test_close_fit_isolated_frame_and_readback_chain_are_guarded(self):
-        source = read_native_source("data_plane.cpp")
-        self.assertIn(
-            "static void __attribute__((noinline)) temperature_fit_after_close(",
-            source)
-        required_edges = (
-            ("storage_shot_service", "temperature_fit_after_close"),
-            ("temperature_fit_after_close",
-             "temperature_fit_page"),
-            ("temperature_fit_page",
-             "coffee_shot_store_thermal_page"),
-        )
-        for edge in required_edges:
-            self.assertIn(edge, CALL_EDGES)
-        self.assertIn(("temperature_fit_after_close",
-                       "temperature_fit_page",
-                       "coffee_shot_store_thermal_page",
-                       "sqlite3_step"),
-                      SHOT_THERMAL_FIT_PATHS)
-
+    def test_close_fit_charges_worker_and_sql_vm_after_event_returns(self):
         frames = {name: 0 for path in SHOT_EVENT_SQL_PATHS +
                   SHOT_THERMAL_FIT_PATHS for name in path}
         frames.update({
@@ -469,8 +450,7 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
             "storage_shot_event": 32,
             "process_shot_store_event": 64,
             "temperature_fit_after_close": 100,
-            "temperature_fit_page": 30,
-            "coffee_shot_store_thermal_page": 20,
+            "coffee_db_fit_next": 50,
             "sqlite3_step": 112,
         })
         self.assertEqual(_shot_event_owner_depth(frames, 112), 406)

@@ -4,7 +4,6 @@ use super::*;
 use crate::recorder::constants::{
     PRESSURE_EVENT_SAMPLE, PRESSURE_REASON_I2C_ERROR, SCALE_SAMPLE, SCALE_TAIL_OPEN,
 };
-use core::mem::MaybeUninit;
 
 pub(in crate::storage) struct Window<'a> {
     pub(in crate::storage) id: &'a [u8],
@@ -63,12 +62,13 @@ impl Store {
         Ok(())
     }
 
-    pub(in crate::storage) fn thermal_page(
+    pub(in crate::storage) fn thermal_page<T>(
         &mut self,
         w: Window<'_>,
         first: u32,
         history: bool,
-        out: &mut [MaybeUninit<ThermalRecord>],
+        out: &mut [T],
+        init: impl Fn(&mut T) -> &mut ThermalRecord,
     ) -> Result<(u16, u8)> {
         self.check_owner(&w, c"check shot sample owner")?;
         self.statement(
@@ -84,7 +84,7 @@ impl Store {
                 // The temperature fit consumes the entire trace.
                 q.int(5, if history { SCALE_TAIL_OPEN.into() } else { 0 });
                 q.rows(out, w.limit, |q, dest| {
-                    let r = dest.write(ThermalRecord::EMPTY);
+                    let r = init(dest);
                     r.trace_index = q.column(0) as u32;
                     r.at_us = q.column(1) as u64;
                     let s = &mut r.sample;

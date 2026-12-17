@@ -83,6 +83,10 @@ scratch!(
     temperature:TemperatureLearning,
     review:MaybeUninit<ShotReview>
 );
+const _: () = {
+    assert!(size_of::<Slot>() <= crate::storage::learning::QUERY_BYTES);
+    assert!(align_of::<Slot>() <= align_of::<u64>());
+};
 impl Scratch<'_> {
     pub(in crate::storage) fn selection(&mut self) -> (&mut MaybeUninit<Recipe>, &mut Program) {
         unsafe {
@@ -110,14 +114,8 @@ impl Store {
         history: bool,
         page: &mut SamplePage,
     ) -> Result<(), i32> {
-        let rows = &mut page.thermal_samples;
-        let out = unsafe {
-            slice::from_raw_parts_mut(
-                rows.as_mut_ptr().cast::<MaybeUninit<ThermalRecord>>(),
-                rows.len(),
-            )
-        };
-        (page.thermal_count, page.thermal_eof) = self.thermal_page(w, 0, history, out)?;
+        (page.thermal_count, page.thermal_eof) =
+            self.thermal_page(w, 0, history, &mut page.thermal_samples, |row| row)?;
         Ok(())
     }
 }
@@ -153,6 +151,9 @@ unsafe extern "C" fn coffee_db_query(
     let Some(mut store) = Store::client(owner) else {
         return -1;
     };
+    if store.fit_slot().is_some() {
+        return 5;
+    } // SQLITE_BUSY
     let mut scratch = Scratch(unsafe { &mut *slot });
     let output = unsafe { slice::from_raw_parts_mut(json, capacity) };
     match request.run(&mut store, &mut scratch, output, reply) {

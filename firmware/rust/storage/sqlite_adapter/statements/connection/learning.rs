@@ -2,9 +2,10 @@
 //! the transaction has committed, including when SQLite rejects a write.
 use super::{Handle, MISUSE, Store};
 #[cfg(not(target_arch = "xtensa"))]
-use crate::snapshots::StopUpdate;
-use crate::snapshots::{ModelFit, StopLearning, TemperatureLearning};
+use crate::snapshots::{ModelFit, StopUpdate};
+use crate::snapshots::{StopLearning, TemperatureLearning};
 use core::mem::MaybeUninit;
+#[cfg(not(target_arch = "xtensa"))]
 const RANGE: i32 = 25;
 
 #[cfg(not(target_arch = "xtensa"))]
@@ -20,6 +21,7 @@ unsafe fn key<'a>(p: *const u8) -> Option<&'a [u8]> {
     None
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 fn publish<T>(
     out: &mut MaybeUninit<T>,
     mut next: T,
@@ -41,6 +43,9 @@ unsafe extern "C" fn coffee_shot_store_stop_learning_load(
     let (Some(mut db), Some(out)) = (Store::client(owner), out) else {
         return MISUSE;
     };
+    if db.fit_slot().is_some() {
+        return 5;
+    } // SQLITE_BUSY
     db.load_stop(out.write(StopLearning::EMPTY))
         .err()
         .unwrap_or(0)
@@ -80,6 +85,9 @@ unsafe extern "C" fn coffee_shot_store_temperature_learning_load(
     let (Some(mut db), Some(out)) = (Store::client(owner), out) else {
         return MISUSE;
     };
+    if db.fit_slot().is_some() {
+        return 5;
+    } // SQLITE_BUSY
     db.load_temperature(out.write(TemperatureLearning::EMPTY))
         .err()
         .unwrap_or(0)
@@ -99,6 +107,7 @@ unsafe extern "C" fn coffee_shot_store_temperature_learning_reset(
         db.update_temperature(s, None, key)
     })
 }
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_shot_store_temperature_model_fit_apply(
     owner: Handle,

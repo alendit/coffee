@@ -2,7 +2,6 @@
 
 bool initialize_shot_store(ShotStorage &storage, bool startup_attempt) {
     if (storage.db.ready) return true;
-    storage.fit_pending = false;  // Loading the selected recipe reuses query scratch.
     const auto unavailable = [&](const char *error) {
         set_shot_store_health(2, error);
         set_stop_learning_status(nullptr, false, error);
@@ -51,7 +50,7 @@ bool initialize_shot_store(ShotStorage &storage, bool startup_attempt) {
             coffee_startup_diagnostics_checkpoint(
                 "sqlite_selected_recipe_enter", "storage", "enter", nullptr);
         }
-        rc = storage.read_selection();
+        rc = coffee_db_selection(&storage.db, &selected.recipe, &selected.program);
         if (rc != SQLITE_OK) {
             {
                 coffee_text_t output_text = coffee_text_begin(storage.db.error, sizeof(storage.db.error));

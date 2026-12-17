@@ -17,6 +17,7 @@ typedef struct coffee_pump_flow_debug_slot coffee_pump_flow_debug_slot_t;
 typedef struct coffee_pump_flow_debug_page coffee_pump_flow_debug_page_t;
 
 #define COFFEE_SHOT_ID_BYTES 33
+#define COFFEE_SHOT_QUERY_BYTES 36744U
 #define COFFEE_SHOT_STOP_REASON_BYTES 64
 #define COFFEE_SHOT_REVIEW_NOTES_BYTES 385
 typedef struct {
@@ -623,6 +624,21 @@ int coffee_shot_store_apply_loss(coffee_shot_store_t *store,
 /* Predicate shared by the producer's out-of-queue loss latch and the store. */
 bool coffee_shot_event_has_minimum_duration(
     const coffee_shot_event_t *event);
+int coffee_db_selection(coffee_shot_store_t *store,
+    coffee_shot_recipe_t *recipe, coffee_profile_program_t *program);
+bool coffee_db_fit_begin(coffee_shot_store_t *store, void *slot,
+    size_t bytes, const coffee_shot_event_t *event);
+bool coffee_db_fit_pending(coffee_shot_store_t *store);
+int coffee_db_fit_next(coffee_shot_store_t *store, void *slot, bool reset_pending);
+bool coffee_debug_store(coffee_shot_store_t *store);
+int coffee_shot_store_stop_learning_load(coffee_shot_store_t *store,
+    coffee_stop_learning_state_t *state);
+int coffee_shot_store_temperature_learning_load(
+    coffee_shot_store_t *store, coffee_temperature_learning_state_t *state);
+
+#ifndef ESP_PLATFORM
+// Individual operations are available to the differential host tests.
+// The firmware submits typed requests to the storage owner.
 int coffee_shot_store_recipe_program(coffee_shot_store_t *store,
     const coffee_shot_recipe_t *recipe, coffee_profile_program_t *program);
 int coffee_shot_store_selected_recipe(coffee_shot_store_t *store,
@@ -636,18 +652,10 @@ int coffee_shot_store_thermal_page(
     coffee_shot_store_t *store, const char *id, uint32_t first_index,
     uint32_t offset, uint16_t limit, bool history, coffee_shot_thermal_record_t *rows,
     uint16_t *count, uint8_t *eof);
-bool coffee_debug_store(coffee_shot_store_t *store);
-int coffee_shot_store_stop_learning_load(coffee_shot_store_t *store,
-    coffee_stop_learning_state_t *state);
-int coffee_shot_store_temperature_learning_load(
-    coffee_shot_store_t *store, coffee_temperature_learning_state_t *state);
 int coffee_shot_store_temperature_model_fit_apply(
     coffee_shot_store_t *store, const coffee_temperature_model_fit_t *fit,
     coffee_temperature_learning_state_t *state);
 
-#ifndef ESP_PLATFORM
-// Individual operations are available to the differential host tests.
-// The firmware submits typed requests to the storage owner.
 int coffee_shot_store_recipe_create(coffee_shot_store_t *store,
                                     const coffee_shot_recipe_input_t *input,
                                     coffee_shot_recipe_t *result);

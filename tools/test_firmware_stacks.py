@@ -196,7 +196,7 @@ class FirmwareReceiptTests(unittest.TestCase):
                     elif change == "receiver_entry":
                         rust["platform"]["receiver_boundaries"].popitem()
                     elif change == "statement_prefix":
-                        rust["storage"]["statement_prefix_bytes"]["coffee_shot_store_thermal_page"] -= 16
+                        rust["storage"]["statement_prefix_bytes"]["coffee_db_fit_next"] -= 16
                     elif change == "admission_prefix":
                         rust["storage"]["statement_prefix_bytes"]["coffee_db_apply"] -= 16
                     elif change == "query_prefix":

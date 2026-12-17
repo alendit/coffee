@@ -44,10 +44,7 @@ impl Settings {
     }
 }
 
-unsafe extern "C" {
-    fn powf(x: f32, y: f32) -> f32;
-    fn expf(x: f32) -> f32;
-}
+use crate::math::{expf, powf};
 
 #[derive(Default, Clone, Copy)]
 #[repr(C)]
@@ -148,7 +145,7 @@ fn factor(pressure: f32, coefficient: f32) -> f32 {
     } else {
         0.0
     };
-    unsafe { expf(-coefficient * bar) }
+    expf(-coefficient * bar)
 }
 
 #[cfg(not(target_arch = "xtensa"))]
@@ -217,7 +214,7 @@ pub extern "C" fn coffee_pump_flow_model_predict(
     }
     let ratio = free / maximum;
     let normalized = if ratio < 1.0 { ratio } else { 1.0 };
-    maximum * unsafe { powf(normalized, exponent) } * factor(pressure, coefficient)
+    maximum * powf(normalized, exponent) * factor(pressure, coefficient)
 }
 
 #[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
@@ -247,7 +244,7 @@ pub extern "C" fn coffee_pump_flow_model_target_drive(
     if ratio >= 1.0 {
         return 100.0;
     }
-    let required = maximum * unsafe { powf(ratio, 1.0 / exponent) };
+    let required = maximum * powf(ratio, 1.0 / exponent);
     m.inverse(required, false)
 }
 

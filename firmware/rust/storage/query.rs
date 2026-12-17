@@ -132,8 +132,7 @@ impl Request {
             RECIPE_ARCHIVE => {
                 db.archive(&self.id, self.revision)?;
                 let (dest, program) = scratch.selection();
-                let selected = db.selected(dest)?;
-                db.load_program(selected, program)?;
+                db.selection(dest, program)?;
                 reply.publication = RECIPE;
                 Object(Response::Archived(&self.id))
             }

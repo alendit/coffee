@@ -9,6 +9,10 @@ mod database;
 mod debug;
 mod events;
 #[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
+mod fit;
+#[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
+mod fit_adapter;
+#[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
 mod history;
 mod json;
 #[cfg(not(target_arch = "xtensa"))]

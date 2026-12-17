@@ -4,10 +4,7 @@
 use super::{Error, Model, Settings};
 use core::mem::MaybeUninit;
 
-unsafe extern "C" {
-    fn logf(x: f32) -> f32;
-    fn hypotf(x: f32, y: f32) -> f32;
-}
+use crate::math::{hypotf, logf};
 
 const HOLD: u64 = 150_000;
 const GAP: u64 = 300_000;
@@ -539,9 +536,9 @@ pub extern "C" fn coffee_pump_flow_error_observe(
     if free <= 0.0 || !maximum.is_finite() || maximum <= 0.0 {
         return false;
     }
-    let x = unsafe { logf(free / maximum) };
+    let x = logf(free / maximum);
     let z = -pressure / 1000.0;
-    let obs = unsafe { logf(observed / maximum) } - (s.exponent * x + s.coefficient * z);
+    let obs = logf(observed / maximum) - (s.exponent * x + s.coefficient * z);
     let noise = s.noise * s.noise;
     let mut variance = 0.15 * 0.15;
     if e.received == 0 {
@@ -571,7 +568,7 @@ pub extern "C" fn coffee_pump_flow_error_observe(
 // Keep the triangular factor in its packed order. A Givens rotation
 // eliminates one coordinate of the new row without allocating a matrix.
 fn rotate(diagonal: &mut f32, incoming: f32) -> Option<(f32, f32)> {
-    let norm = unsafe { hypotf(*diagonal, incoming) };
+    let norm = hypotf(*diagonal, incoming);
     if norm == 0.0 {
         return None;
     }
@@ -634,7 +631,7 @@ pub extern "C" fn coffee_pump_flow_learner_update(
     {
         return false;
     }
-    let y = unsafe { logf(observed / maximum) };
+    let y = logf(observed / maximum);
     let variance = s.noise * s.noise;
     if !y.is_finite() || !variance.is_finite() || variance <= 0.0 {
         return false;
@@ -650,7 +647,7 @@ pub extern "C" fn coffee_pump_flow_learner_update(
         if flow <= 0.0 || flow > maximum || pressure < 0.0 {
             return false;
         }
-        let x = unsafe { logf(flow / maximum) };
+        let x = logf(flow / maximum);
         let z = -pressure / 1000.0;
         if !x.is_finite() || !z.is_finite() {
             return false;

@@ -657,7 +657,7 @@ int main() {
             history_revision_start = data_plane_source.index(
                 "void shot_history_revision_advance() {")
             fit_start = data_plane_source.index(
-                "static bool __attribute__((noinline)) temperature_fit_page(")
+                "static void __attribute__((noinline)) temperature_fit_after_close(")
             fit_temperature_end = data_plane_source.index(
                 "void shot_history_revision_advance() {", fit_start)
             process_start = data_plane_source.index(
@@ -709,7 +709,24 @@ int coffee_data_plane_process_shot_event(
     s_temperature_learning_state = *state;
     coffee_shot_event_t queued = *event;
     const bool processed = process_shot_store_event(storage, queued);
-    while (storage.fit_pending) temperature_fit_after_close(storage);
+    if (coffee_db_fit_pending(&storage.db)) {
+        // A second close and a stale arena cannot consume the first fit.
+        if (coffee_db_fit_begin(&storage.db, &storage.query, sizeof(storage.query), event) ||
+            coffee_db_fit_next(&storage.db, nullptr, false) >= 0 ||
+            !coffee_db_fit_pending(&storage.db)) return 0;
+    }
+    while (coffee_db_fit_pending(&storage.db)) {
+        // Even after yielding a page, startup readers must not be able
+        // to overwrite the task's PSRAM accumulators.
+        auto &q = storage.query;
+        if (coffee_db_selection(&storage.db, &q.selection.recipe,
+                &q.selection.program) != SQLITE_BUSY ||
+            coffee_shot_store_temperature_learning_load(&storage.db,
+                &q.temperature_learning) != SQLITE_BUSY ||
+            coffee_shot_store_stop_learning_load(&storage.db,
+                &q.stop_learning) != SQLITE_BUSY) return 0;
+        temperature_fit_after_close(storage);
+    }
     if (strcmp(event->start.id, "e2e-shot-1") == 0) {
         if (event->type == COFFEE_SHOT_EVENT_SAMPLE ||
             (event->type == COFFEE_SHOT_EVENT_TERMINAL &&

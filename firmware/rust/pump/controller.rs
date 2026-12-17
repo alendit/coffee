@@ -555,7 +555,7 @@ impl Controller {
     fn track(&mut self, p: &Pressure, current: u8, just_completed: bool) -> Option<u8> {
         let pressure = p.value as f32;
         let correction = if self.error.received != 0 {
-            unsafe { expf(self.error.log_ratio) }
+            expf(self.error.log_ratio)
         } else {
             1.0
         };

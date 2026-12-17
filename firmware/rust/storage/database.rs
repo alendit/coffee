@@ -33,6 +33,7 @@ pub(super) struct Session {
     heap_bytes: i32,
     connection: Handle,
     scratch: Handle,
+    pub(super) fit: Option<usize>,
     cached: [Handle; queries::COUNT],
     phase: u8,
     applying: u8,
@@ -57,6 +58,7 @@ impl Session {
             heap_bytes: 0,
             connection: None,
             scratch: None,
+            fit: None,
             cached: [None; queries::COUNT],
             phase: EMPTY,
             applying: 0,
@@ -84,6 +86,7 @@ impl Session {
         {
             return false;
         }
+        self.fit = None;
         self.owner = None;
         self.phase = EMPTY;
         true

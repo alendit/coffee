@@ -112,6 +112,20 @@ unsafe extern "C" fn coffee_shot_store_recipe_archive(
     store.archive(&id, expected).err().unwrap_or(0)
 }
 
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_db_selection(
+    owner: Handle,
+    out: Option<&mut MaybeUninit<Recipe>>,
+    program: Option<&mut MaybeUninit<Program>>,
+) -> i32 {
+    result(owner, out, |store, r| {
+        if store.fit_slot().is_some() {
+            return Err(5);
+        }
+        store.selection(r, zero_program(program.ok_or(MISUSE)?))
+    })
+}
+
 fn zero_program(out: &mut MaybeUninit<Program>) -> &mut Program {
     unsafe {
         out.as_mut_ptr().write_bytes(0, 1);
@@ -148,6 +162,7 @@ unsafe extern "C" fn coffee_shot_store_recipe_select(
 ) -> i32 {
     unsafe { coffee_shot_store_recipe_select_program(owner, id, revision, out, None) }
 }
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_shot_store_selected_recipe(
     owner: Handle,
@@ -203,6 +218,7 @@ unsafe extern "C" fn coffee_shot_store_recipe_page(
 ) -> i32 {
     unsafe { coffee_shot_store_recipe_library(owner, offset, limit, archived, true, page) }
 }
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_shot_store_recipe_program(
     owner: Handle,

@@ -185,6 +185,17 @@ impl Store {
             }
         })
     }
+    // A selected revision cannot be published without its validated
+    // program. Both outputs are part of the task's one reserved arena.
+    pub(super) fn selection(
+        &mut self,
+        r: &mut MaybeUninit<Recipe>,
+        program: &mut Program,
+    ) -> Result {
+        let selected = self.selected(r)?;
+        self.load_program(selected, program)
+    }
+
     pub(super) fn selected<'a>(
         &mut self,
         out: &'a mut MaybeUninit<Recipe>,

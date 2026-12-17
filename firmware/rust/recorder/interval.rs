@@ -1,11 +1,6 @@
 use super::*;
 
-fn rounded(value: f64) -> i64 {
-    unsafe extern "C" {
-        fn llround(x: f64) -> i64;
-    }
-    unsafe { llround(value) }
-}
+use crate::math::llround as rounded;
 impl Recorder {
     pub(super) fn transport_gap(&mut self, at_us: u64, quality: u32) {
         self.parser.reset();

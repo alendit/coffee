@@ -234,10 +234,7 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     check("Storage capture JSONL", prefix + path("storage_dispatch", "storage_service",
           "storage_capture", "encode_record", "coffee_capture_record_jsonl"), storage)
     fit = ("storage_dispatch", "storage_service", "storage_shot_service", "temperature_fit_after_close")
-    check("Storage thermal calibration", prefix + max(
-        path(*fit, "coffee_temperature_model_fit_reset"),
-        path(*fit, "temperature_fit_page", "coffee_temperature_model_fit_observe"),
-        path(*fit, "coffee_temperature_model_fit_finish")), storage)
+    check("Storage thermal calibration", prefix + path(*fit, "coffee_db_fit_next"), storage)
 
     # Match the complete driver to the argument of the Rust task.
     # The joint walk below follows startup, recurring and all GATT calls.

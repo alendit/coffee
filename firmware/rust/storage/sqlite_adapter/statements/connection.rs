@@ -7,6 +7,7 @@ use super::{
 };
 pub(in crate::storage) mod cache;
 mod debug;
+#[cfg(not(target_arch = "xtensa"))]
 mod history;
 mod learning;
 mod recipes;
@@ -60,6 +61,21 @@ impl Store {
 }
 
 impl Store {
+    pub(in crate::storage) fn fit_slot(&self) -> Option<usize> {
+        DB.access(self.task, self.owner, |s| s.fit).flatten()
+    }
+    pub(in crate::storage) fn reserve_fit(&mut self, address: usize) -> bool {
+        DB.access(self.task, self.owner, |s| {
+            if s.fit.is_some() {
+                return false;
+            }
+            s.fit = Some(address);
+            true
+        }) == Some(true)
+    }
+    pub(in crate::storage) fn finish_fit(&mut self) {
+        DB.access(self.task, self.owner, |s| s.fit = None);
+    }
     fn access(&mut self, f: impl FnOnce(Raw) -> i32) -> i32 {
         DB.access(self.task, self.owner, |s| {
             s.connection().map(|p| f(p.as_ptr()))
@@ -222,9 +238,11 @@ impl Store {
     }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 use crate::storage::{events::ID_BYTES, recipes::entity};
 // Copy before borrowing the output. A caller may use the previous
 // result's own ID as input, or pass a short C string.
+#[cfg(not(target_arch = "xtensa"))]
 unsafe fn identifier(p: *const u8) -> Option<[u8; ID_BYTES]> {
     if p.is_null() {
         return None;

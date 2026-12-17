@@ -85,6 +85,10 @@ pub(crate) const SCALE_TAIL_OPEN: u8 = 2;
 pub(crate) const SCALE_TAIL_STABLE: u8 = 3;
 pub(crate) const SCALE_TAIL_TIMEOUT: u8 = 4;
 pub(crate) const SCALE_TARE_AT_SHOT_START: u8 = 1;
+#[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
+pub(crate) const THERMAL_CLOSE_STEAM: u8 = 3;
+#[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
+pub(crate) const THERMAL_CLOSE_WATER: u8 = 4;
 pub(crate) const THERMAL_CLOSE: u8 = 5;
 pub(crate) const THERMAL_CLOSE_NEW_SHOT: u8 = 2;
 pub(crate) const THERMAL_CLOSE_NONE: u8 = 0;
