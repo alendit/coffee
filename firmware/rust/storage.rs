@@ -9,6 +9,8 @@ mod database;
 mod debug;
 mod events;
 #[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
+mod history;
+#[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
 mod learning;
 #[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
 mod queries;

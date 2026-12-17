@@ -31,7 +31,7 @@ A detach leaves the UART session and partially forwarded stock frame intact.
 | [Pump](../firmware/rust/pump/port.rs) | Bus and device lifetime, startup, interface choice, calibration, retries, pressure and dimmer transfers | [IDF operations](../firmware/native_transport/pump_port_idf.hpp), UART handoff, preferences and status |
 | [Scale](../firmware/rust/scale/manager.rs) | Request and callback batches, [GATT](../firmware/rust/scale/gatt.rs), sampling, timer, tare and deadlines | NimBLE host and callbacks, handoff ring, notifications and shared snapshots |
 | [Telemetry](../firmware/rust/workers.rs) | [Frame assembly](../firmware/rust/ingress.rs), temperature, [heater history](../firmware/rust/meter.rs), loss handling, [shot records](../firmware/rust/recorder.rs) and summaries | Queue and clock operations, shared observations, snapshot publication and durable event handoff |
-| [Storage](../firmware/rust/storage.rs) | Media and database scheduling, [SQLite lifetime and transactions](../firmware/rust/storage/database.rs), [schema upgrades](../firmware/rust/storage/schema.rs), bounded batches, [event admission](../firmware/rust/storage/admission.rs), [staged writes and finalization](../firmware/rust/storage/admission/execution.rs), receipts, retries and deferred flush | Driver calls, queries, file I/O, network upload and OTA operations |
+| [Storage](../firmware/rust/storage.rs) | Media and database scheduling, [SQLite lifetime and transactions](../firmware/rust/storage/database.rs), [schema upgrades](../firmware/rust/storage/schema.rs), bounded batches, [event admission](../firmware/rust/storage/admission.rs), [staged writes and finalization](../firmware/rust/storage/admission/execution.rs), receipts, retries and deferred flush | SQLite and VFS calls, file I/O, network upload and OTA operations |
 | [Upload receiver](../firmware/rust/ota/stream.rs) | Queue and buffer lifetime, receiver start and join, block leases, prefix, byte count, deadline, cancellation and terminal receipt | Socket I/O, PSRAM, task and queue operations |
 | [Boot watchdog](../firmware/rust/ota/watch.rs) | Trial latch, candidate state checks, elapsed time and timeout action | Partition state, clock, panic record and restart |
 | [Display](../firmware/rust/display/worker.rs) and [touch](../firmware/rust/display/touch.rs) | Wake, gestures, frame admission, layout, bindings, [drawing commands](../firmware/rust/display/canvas.rs), graphs, OTA overlay and shot sound | Mailbox, PSRAM buffers, M5 canvas primitives, metrics, panel, touch and audio hardware |
@@ -88,17 +88,25 @@ involve C or C++.
   access the [retained statements](../firmware/rust/storage/queries.rs).
   Each [query](../firmware/rust/storage/sqlite_adapter/statements/connection/cache.rs)
   holds a session borrow through binding, stepping, consuming results and
-  resetting the cursor. A failed bind prevents a partial write. Separately,
-  a temporary native query ticket identifies a slot and generation. Retiring a slot or draining the connection ends
-  access to the statement. A new connection cannot reuse an old ticket.
+  resetting the cursor. One-shot statements stay borrowed from preparation
+  through finalization. A failed bind prevents a partial write. A mutable
+  cursor borrow keeps a blob valid until its last use. The next step,
+  conversion or reset requires that borrow to end first.
   Rust commits pending readings before opening a durable write, preserves
   the initial error through rollback and invalidates on fatal errors or
   rollback failure. A busy close keeps the connection and heap for retry.
   A failed admission retains its scratch until the caller consumes the
   receipt. The [statement adapter](../firmware/rust/storage/sqlite_adapter/statements.rs)
   holds a session borrow for each driver call. A hook running on the same
-  task cannot reenter step, commit or close. C++ must consume each returned
-  column value before the next conversion, step, reset or finalization.
+  task cannot reenter step, commit or close.
+- [Recipe edits](../firmware/rust/storage/recipes/edits.rs) commit profile
+  chunks, an immutable revision and its index in one transaction. A lookup
+  joins the original revision for each [recorded shot](../firmware/rust/storage/history.rs).
+  [Statistics](../firmware/rust/storage/history/statistics.rs) use a rowid
+  snapshot and a timestamp and ID cursor. [Learning](../firmware/rust/storage/learning.rs)
+  rejects duplicate training and publishes only committed updates. A sealed
+  [diagnostic capture](../firmware/rust/storage/debug.rs) retains the original
+  command and decision order. SQLite sees only the packed V1 rows.
 - The [upload task](../firmware/rust/ota/stream.rs) receives into two
   64 KiB PSRAM blocks. A queue transfers a block and its length together.
   Only the task that opened the transfer can return a block or finish.
@@ -124,7 +132,7 @@ side consists only of bindings and platform operations.
 | --- | --- |
 | Platform resource setup and cleanup, binding and UART lifecycle handoffs | [Data-plane startup](../firmware/native_transport/data_plane_startup.inc.hpp), [workspace binding](../firmware/native_transport/coffee_machine_session.inc.h), [UART lifecycle](../firmware/native_transport/coffee_uart_lifecycle.inc.h) |
 | Concurrent observations, recording and display publication, BLE callback handling | [Brew observations and events](../firmware/native_transport/data_plane_brew_lifecycle_events.inc.hpp), [display owner](../firmware/native_transport/data_plane_display_owner.inc.hpp), [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) |
-| Remaining history, learning, flow debug and recipe queries | [History](../firmware/native_transport/shot_store_shot_api.inc.hpp), [recipe queries](../firmware/native_transport/shot_store_recipe_api.inc.hpp) |
+| Storage request routing, capture publication and status updates | [Shot requests](../firmware/native_transport/data_plane_shot_request.inc.hpp), [diagnostic capture](../firmware/native_transport/data_plane_flow_debug.inc.hpp) |
 | Upload persistence, image validation and installation and parts of recovery | [OTA](../firmware/native_transport/data_plane_ota_processing.inc.hpp), [recovery](../firmware/recovery/main/recovery_main.c) |
 
 The adapters must enforce initialization, alignment, lock scope and

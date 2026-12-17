@@ -233,14 +233,10 @@ unsafe extern "C" fn coffee_db_close(task: Handle, owner: Handle) {
     Store { task, owner }.close()
 }
 
-#[unsafe(no_mangle)]
-pub(super) unsafe extern "C" fn coffee_db_changes(task: Handle, owner: Handle) -> i32 {
-    DB.access(task, owner, |s| {
-        s.connection()
-            .map(|p| unsafe { sqlite3_changes(p.as_ptr()) })
-    })
-    .flatten()
-    .unwrap_or(0)
+impl Store {
+    pub(in crate::storage) fn changes(&mut self) -> i32 {
+        self.access(|db| unsafe { sqlite3_changes(db) })
+    }
 }
 
 #[unsafe(no_mangle)]

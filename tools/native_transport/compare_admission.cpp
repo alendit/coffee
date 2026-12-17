@@ -15,6 +15,72 @@ static void send(const coffee_shot_event_t &event) {
         coffee_shot_event_has_minimum_duration(&event), rc, db.ready, db.error);
 }
 
+static void history() {
+    coffee_shot_page_t shots = {};
+    for (unsigned offset : {0U, 1U, 88U, 483U, 487U, 100000U}) {
+        int rc = coffee_shot_store_shot_page(&db, offset, 7, &shots);
+        std::printf("shots %d %u %u %u %u\n", rc, shots.count, shots.next_offset, shots.eof, shots.total_count);
+        for (unsigned i = 0; i < shots.count; ++i) {
+            const auto &s = shots.shots[i];
+            std::printf("%s %s %s %s %u %u %llu %u %u %s %d\n", s.identity.id, s.identity.runtime_id,
+                s.recipe.id, s.recipe.name, s.status, s.quality_flags, (unsigned long long)s.start_monotonic_us,
+                s.has_end, s.has_final_yield, s.stop_reason, s.final_yield_cg);
+        }
+    }
+    coffee_shot_statistics_page_t stats = {};
+    bool cursor = false;
+    char after[COFFEE_SHOT_ID_BYTES] = {};
+    int64_t at = 0;
+    for (unsigned i = 0; i < 80; ++i) {
+        const int rc = coffee_shot_store_shot_statistics_page(&db, 0, INT64_MAX, cursor,
+            stats.snapshot_rowid, cursor, at, after, 8, &stats);
+        std::printf("stats %d %u %u %lld\n", rc, stats.count, stats.has_more, (long long)stats.snapshot_rowid);
+        for (unsigned j = 0; j < stats.count; ++j) {
+            const auto &s = stats.shots[j];
+            at = s.start_utc_us;
+            std::strcpy(after, s.id);
+            std::printf("%s %lld %s %u %s %.3f %d\n", after, (long long)at, s.recipe_id,
+                s.recipe_revision, s.recipe_name, s.dry_dose_g, s.final_yield_cg);
+        }
+        if (rc || !stats.has_more) break;
+        cursor = true;
+    }
+    coffee_shot_review_t change = {}, result = {};
+    std::strcpy(change.notes, "Long finish\nblueberry");
+    std::strcpy(change.modifier, "cappuccino");
+    change.scores[0] = 9;
+    change.scores[1] = -1;
+    for (unsigned i = 0; i < 6; ++i) {
+        if (i == 3) {
+            change.revision = result.revision;
+            change.preserve_modifier = true;
+            change.modifier[0] = 0;
+        }
+        const int rc = coffee_shot_store_review(&db, i == 5 ? "missing" : "test-1",
+            i >= 1 && i <= 3 ? &change : nullptr, &result);
+        std::printf("review %d %s %u %d %d %s %s\n", rc, db.error, result.revision,
+            result.scores[0], result.scores[1], result.notes, result.modifier);
+    }
+    coffee_shot_sample_page_t samples = {};
+    coffee_shot_scale_page_t scale = {};
+    coffee_shot_pressure_page_t pressure = {};
+    for (const char *id : {"test-1", "test-3", "test-12", "test-18", "missing"}) {
+        const int sr = coffee_shot_store_sample_page(&db, id, 0, 1, &samples);
+        const auto &s = samples.samples[0];
+        std::printf("sample %d %u %u %u %u %f %u\n", sr, samples.count, samples.eof,
+            s.temperature_valid, s.heat_valid, s.heater_percent, s.quality_flags);
+        const int tr = coffee_shot_store_thermal_page(&db, id, 0, 0, 1, false,
+            samples.thermal_samples, &samples.thermal_count, &samples.thermal_eof);
+        std::printf("thermal %d %u %u %u\n", tr, samples.thermal_count, samples.thermal_eof,
+            samples.thermal_samples[0].sample.phase);
+        const int wr = coffee_shot_store_scale_event_page(&db, id, 0, 1, &scale);
+        std::printf("weight %d %u %u %d\n", wr, scale.count, scale.eof, scale.events[0].event.weight_cg);
+        const int pr = coffee_shot_store_pressure_event_page(&db, id, 0, 1, &pressure);
+        std::printf("pressure %d %u %u %u %u\n", pr, pressure.count, pressure.eof,
+            pressure.events[0].event.has_filtered_pressure, pressure.events[0].event.pressure_valid);
+    }
+}
+
 static void diagnostics() {
     coffee_pump_flow_debug_slot_t slot = {};
     auto &s = slot.start_snapshot;
@@ -274,6 +340,7 @@ int main(int argc, char **argv) {
         send(e);
         if (!db.ready) return 2;
     }
+    history();
     diagnostics();
     catalogue();
     learn();

@@ -2,11 +2,12 @@
 //! session, including SQLite hooks. Neither the row nor the statement
 //! can escape the loan, even when preparation or the first step fails.
 use super::{
-    DB, Handle, MISUSE, Raw, null_mut, sqlite3_column_int, sqlite3_column_text, sqlite3_finalize,
+    DB, Handle, MISUSE, Raw, null_mut, sqlite3_column_int64, sqlite3_column_text, sqlite3_finalize,
     sqlite3_prepare_v2, sqlite3_step,
 };
 pub(in crate::storage) mod cache;
 mod debug;
+mod history;
 mod learning;
 mod recipes;
 mod stage;
@@ -193,7 +194,7 @@ impl Store {
     }
     pub(in crate::storage) fn integer(&mut self, sql: &CStr, missing: i32, value: &mut i32) -> i32 {
         self.first(sql, missing, |s| {
-            *value = unsafe { sqlite3_column_int(s, 0) };
+            *value = unsafe { sqlite3_column_int64(s, 0) as i32 };
             0
         })
     }
@@ -217,17 +218,6 @@ impl Store {
             read(unsafe { core::slice::from_raw_parts(p, count as usize) })
         })
     }
-}
-
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_db_failed(
-    task: Handle,
-    owner: Handle,
-    operation: *const c_char,
-    code: i32,
-) -> i32 {
-    // All operations are terminated names supplied by storage, never by SQLite.
-    Store { task, owner }.failed(unsafe { CStr::from_ptr(operation) }, code)
 }
 
 use crate::storage::{events::ID_BYTES, recipes::entity};

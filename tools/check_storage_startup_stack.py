@@ -142,8 +142,6 @@ FUNCTION_MATCHERS = {
     "sqlite3RunParser": lambda name: name == "sqlite3RunParser",
     "sqlite3Parser": lambda name: name == "sqlite3Parser",
     "sqlite3Pragma": lambda name: name == "sqlite3Pragma",
-    "shot_store_prepare": lambda name:
-        "prepare(coffee_shot_store_t*" in name,
     "load_ota_record": lambda name: name.endswith(
         "load_ota_record(StorageJournal&)"),
     "journal_load": lambda name: name == "coffee_ota_journal_load_detailed",
@@ -165,13 +163,9 @@ FUNCTION_MATCHERS = {
     "coffee_shot_store_shot_detail": lambda name: name == "coffee_shot_store_shot_detail",
     "coffee_shot_store_sample_page": lambda name: name == "coffee_shot_store_sample_page",
     "coffee_shot_store_thermal_page": lambda name: name == "coffee_shot_store_thermal_page",
-    "shot_sample_page_owner": lambda name: name.startswith("shot_sample_page_owner("),
     "coffee_shot_store_temperature_learning_load": lambda name: name == "coffee_shot_store_temperature_learning_load",
     "coffee_shot_store_temperature_model_fit_apply": lambda name:
         name == "coffee_shot_store_temperature_model_fit_apply",
-    "select_shot_row": lambda name: "select_shot_row" in name,
-    "coffee_stmt_prepare": lambda name: name == "coffee_stmt_prepare",
-    "coffee_stmt_step": lambda name: name == "coffee_stmt_step",
     "sqlite3_step": lambda name: name == "sqlite3_step",
     "coffee_uart_log_files": lambda name: name == "coffee_uart_log_files",
     "coffee_uart_recipe_selected": lambda name: name == "coffee_uart_recipe_selected",
@@ -250,7 +244,6 @@ COMPILED_FRAME_BUDGETS = {
     "read_selection": 64,
     "coffee_shot_store_selected_recipe": 128,
     "coffee_shot_store_apply_event": 1024,
-    "shot_store_prepare": 128,
     "coffee_shot_store_apply_loss": 1024,
     "coffee_shot_store_recipe_create": 512,
     "coffee_shot_store_recipe_revise": 512,
@@ -264,10 +257,8 @@ COMPILED_FRAME_BUDGETS = {
     "coffee_shot_store_shot_detail": 512,
     "coffee_shot_store_sample_page": 512,
     "coffee_shot_store_thermal_page": 512,
-    "shot_sample_page_owner": 512,
     "coffee_shot_store_temperature_learning_load": 128,
     "coffee_shot_store_temperature_model_fit_apply": 1024,
-    "select_shot_row": 1024,
     "sqlite3_step": 256,
     "status_error": 256,
     "set_job": 256,
@@ -322,14 +313,11 @@ CALL_EDGES = (
     ("temperature_fit_after_close", "coffee_shot_store_shot_detail"),
     ("temperature_fit_after_close", "coffee_shot_store_temperature_model_fit_apply"),
     ("temperature_fit_page", "coffee_shot_store_thermal_page"),
-    ("coffee_shot_store_shot_detail", "select_shot_row"),
-    ("select_shot_row", "sqlite3_step"),
     ("process_shot_loss_latch", "process_shot_loss_snapshot"),
     ("process_shot_loss_snapshot", "coffee_shot_store_apply_loss"),
     ("process_shot_loss_snapshot", "set_shot_store_health"),
     ("coffee_shot_store_apply_event", "coffee_db_apply"),
     ("coffee_shot_store_apply_loss", "coffee_db_apply"),
-    ("shot_store_prepare", "sqlite3_prepare_v2"),
     ("process_shot_store_event", "set_shot_store_health"),
     ("storage_shot_loss", "process_shot_loss_latch"),
     ("storage_shot_query", "process_shot_request"),
@@ -349,12 +337,6 @@ CALL_EDGES = (
     ("process_shot_request", "coffee_shot_store_sample_page"),
     ("process_shot_request", "coffee_shot_store_thermal_page"),
     ("process_shot_request", "set_job"),
-    ("coffee_shot_store_shot_page", "sqlite3_step"),
-    ("coffee_shot_store_sample_page", "shot_sample_page_owner"),
-    ("coffee_shot_store_thermal_page", "shot_sample_page_owner"),
-    ("coffee_shot_store_sample_page", "sqlite3_step"),
-    ("coffee_shot_store_thermal_page", "sqlite3_step"),
-    ("shot_sample_page_owner", "sqlite3_step"),
     ("initialize_shot_store", "coffee_shot_store_open"),
     ("coffee_shot_store_open", "coffee_db_open"),
     ("sqlite3_prepare_v2", "sqlite3LockAndPrepare"),
@@ -379,13 +361,13 @@ CALL_EDGES = (
 ) + tuple(zip(THERMAL_FIT_SELECT_PATH, THERMAL_FIT_SELECT_PATH[1:]))
 
 SHOT_STORE_SQL_PREPARE_PATH = (
-    "shot_store_prepare", "sqlite3_prepare_v2", "sqlite3LockAndPrepare",
+    "sqlite3_prepare_v2", "sqlite3LockAndPrepare",
     "sqlite3Prepare", "sqlite3RunParser", "sqlite3Parser", "sqlite3Pragma",
 )
 
 # COMMIT/ROLLBACK and a failed staged write can reach the statement
 # compiler too. Count them separately from admission, which has returned.
-SQL_EXECUTE = SHOT_STORE_SQL_PREPARE_PATH[1:]
+SQL_EXECUTE = SHOT_STORE_SQL_PREPARE_PATH
 # Both event and loss consume the same exclusive Rust admission loan.
 # Its linked prefix includes the active transaction, cleanup, and query
 # frames. The SQL compiler and VM retain separate native stacks.
@@ -403,9 +385,9 @@ SHOT_THERMAL_FIT_PATHS = (
     ("temperature_fit_after_close", "coffee_shot_store_temperature_learning_load",
      "sqlite3_step"),
     ("temperature_fit_after_close", "coffee_shot_store_shot_detail",
-     "select_shot_row", "sqlite3_step"),
+     "sqlite3_step"),
     ("temperature_fit_after_close", "temperature_fit_page",
-     "coffee_shot_store_thermal_page", "shot_sample_page_owner",
+     "coffee_shot_store_thermal_page",
      "sqlite3_step"),
     ("temperature_fit_after_close", "coffee_shot_store_temperature_model_fit_apply",
      "sqlite3_step"),
@@ -924,15 +906,9 @@ def _max_compiled_path_depth(frame_sizes, paths):
     return max(sum(frame_sizes[name] for name in path) for path in paths)
 
 
-def _shot_query_store_frame(frame_sizes):
-    """Bound the largest public query-page frame chain."""
-    sample_page = frame_sizes["coffee_shot_store_sample_page"] + \
-        frame_sizes["shot_sample_page_owner"]
-    thermal_page = frame_sizes["coffee_shot_store_thermal_page"] + \
-        frame_sizes["shot_sample_page_owner"]
-    return max(frame_sizes["coffee_shot_store_recipe_library"],
-               frame_sizes["coffee_shot_store_shot_page"],
-               sample_page, thermal_page)
+HISTORY_QUERIES = tuple("coffee_shot_store_" + action for action in (
+    "shot_detail", "shot_page", "shot_statistics_page", "review", "sample_page",
+    "thermal_page", "scale_event_page", "pressure_event_page"))
 
 
 RECIPE_QUERIES = ("coffee_shot_store_selected_recipe",) + tuple(
@@ -1158,9 +1134,7 @@ def _statement_prefixes(rust):
     """Require the second leg of each selected statement operation in the ELF."""
     graph = rust["functions"]
     result = {}
-    loans = (("coffee_stmt_prepare", "sqlite3_prepare_v2"),
-             ("coffee_stmt_step", "sqlite3_step"),
-             ("coffee_db_open", "sqlite3_open_v2"),
+    loans = (("coffee_db_open", "sqlite3_open_v2"),
              ("coffee_db_open", "sqlite3_step"),
              ("coffee_db_open", "sqlite3_finalize"),
              ("coffee_db_open", "sqlite3_prepare_v2"),
@@ -1178,12 +1152,11 @@ def _statement_prefixes(rust):
              ("coffee_db_apply", "coffee_sqlite_vfs_error_scope_end"))
     # Each public owner has to reach all three phases of its own loan.
     # A linked step through another operation cannot witness this one.
-    loans += tuple((entry, target) for entry in (*RECIPE_QUERIES, *LEARNING_QUERIES, *DEBUG_QUERIES)
+    loans += tuple((entry, target) for entry in (*RECIPE_QUERIES, *LEARNING_QUERIES, *DEBUG_QUERIES, *HISTORY_QUERIES)
                    for target in ("sqlite3_prepare_v2", "sqlite3_step", "sqlite3_finalize"))
     loans += tuple(("coffee_shot_store_recipe_" + action, bind)
                    for action in ("create", "revise")
                    for bind in ("sqlite3_bind_blob", "sqlite3_bind_double"))
-    loans += (("coffee_stmt_recipe", "sqlite3_column_text"),)
     loans += tuple(("coffee_shot_store_flow_debug_write", target)
                    for target in ("sqlite3_bind_blob", "sqlite3_reset", "sqlite3_clear_bindings"))
     for bridge, target in loans:
@@ -1297,12 +1270,6 @@ def _check_elf(elf, toolchain_dir, rust=None):
     source_callers = _source_callers()
     caller_edges = {}
     for caller, callee in CALL_EDGES:
-        # These logical SQL operations go through the Rust statement loan.
-        # The second leg is checked in the Rust call graph below.
-        if callee == "sqlite3_step":
-            callee = "coffee_stmt_step"
-        elif caller == "shot_store_prepare" and callee == "sqlite3_prepare_v2":
-            callee = "coffee_stmt_prepare"
         if caller in ("journal_select", "ota_record_valid"):
             # The Rust ABI may schedule argument moves between loading a
             # callee and CALLX8. Resolve the register on all incoming edges.
@@ -1525,10 +1492,7 @@ def _check_elf(elf, toolchain_dir, rust=None):
         rust = {}
         rust_stack.check(objdump, elf, all_symbols, frame_sets, rust)
         tasks.verify_port_layout(objdump, elf, all_symbols)
-    # Charge each loan in addition to the SQLite entry frame.
     prefixes = _statement_prefixes(rust)
-    frame_sizes["shot_store_prepare"] += prefixes["coffee_stmt_prepare"]
-    frame_sizes["sqlite3_step"] += prefixes["coffee_stmt_step"]
     # This prefix already includes the Rust entry frame. Reuse its
     # maximum across open, migration and cached statement preparation.
     frame_sizes["coffee_db_open"] = prefixes["coffee_db_open"]
@@ -1544,7 +1508,7 @@ def _check_elf(elf, toolchain_dir, rust=None):
         name = "coffee_network_stream_" + suffix
         frame_sizes[name] = max(rust["entry_peaks_bytes"][name],
                                 rust["retained_at_callback_bytes"][name])
-    for entry in ("coffee_db_apply", "coffee_stmt_recipe", *RECIPE_QUERIES, *LEARNING_QUERIES, *DEBUG_QUERIES):
+    for entry in ("coffee_db_apply", *RECIPE_QUERIES, *LEARNING_QUERIES, *DEBUG_QUERIES, *HISTORY_QUERIES):
         frame_sizes[entry] = max(prefixes[entry], rust["entry_peaks_bytes"][entry])
 
     def selected_path_depth(path):
@@ -1589,17 +1553,17 @@ def _check_elf(elf, toolchain_dir, rust=None):
         frame_sizes, steady_outer_depth)
     shot_loss_owner_depth = _shot_loss_owner_depth(
         frame_sizes, steady_outer_depth)
-    shot_query_store_frame = _shot_query_store_frame(frame_sizes)
     shot_query_root = sum(frame_sizes[key] for key in (
         "storage_shot_service", "storage_shot_query",
         "process_shot_request")) + steady_outer_depth
-    recipe_sql_frame = max(frame_sizes["sqlite3_step"], sum(
+    # Each entry already includes the deepest Rust statement path. The
+    # SQL compiler or VM runs with that entire prefix still active.
+    sql_frame = max(frame_sizes["sqlite3_step"], sum(
         frame_sizes[key] for key in SHOT_STORE_SQL_PREPARE_PATH))
-    shot_query_owner_depth = shot_query_root + max(
-        shot_query_store_frame + frame_sizes["sqlite3_step"],
-        _recipe_revision_store_frame(frame_sizes) + recipe_sql_frame,
-        max(frame_sizes[entry] for entry in (*LEARNING_QUERIES,*DEBUG_QUERIES))
-            + recipe_sql_frame)
+    shot_query_owner_depth = shot_query_root + sql_frame + max(
+        _recipe_revision_store_frame(frame_sizes),
+        max(frame_sizes[entry] for entry in (
+            *LEARNING_QUERIES, *DEBUG_QUERIES, *HISTORY_QUERIES)))
     shot_query_error_depth = sum(frame_sizes[key] for key in (
         "storage_shot_service", "storage_shot_query",
         "process_shot_request", "set_job")) + steady_outer_depth

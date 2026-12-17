@@ -1,5 +1,5 @@
 //! One database per VFS lease. Only the storage task can lend a statement
-//! to a driver operation. Draining revokes all tickets before finalization.
+//! to a driver operation. Draining retires the cache before close.
 //! An admission may still need its row until it consumes the failing receipt.
 #![forbid(unsafe_code)]
 
@@ -8,7 +8,6 @@ include!(concat!(env!("OUT_DIR"), "/database_commands.rs"));
 
 pub(super) type Handle = Option<NonNull<c_void>>;
 use super::queries::{self, Query};
-const COUNT: usize = 5; // Temporary tickets for the remaining native reads.
 const EMPTY: u8 = 0;
 const STARTING: u8 = 1;
 const CONNECTED: u8 = 2;
@@ -28,11 +27,6 @@ pub(super) const fn fatal(rc: i32) -> bool {
     matches!(rc & 255, 10 | 11 | 13 | 26)
 }
 
-struct Slot {
-    statement: Handle,
-    ticket: u32,
-}
-
 pub(super) struct Session {
     owner: Handle,
     heap: Handle,
@@ -40,7 +34,6 @@ pub(super) struct Session {
     connection: Handle,
     scratch: Handle,
     cached: [Handle; queries::COUNT],
-    slots: [Slot; COUNT],
     phase: u8,
     applying: u8,
     transaction: Transaction,
@@ -65,12 +58,6 @@ impl Session {
             connection: None,
             scratch: None,
             cached: [None; queries::COUNT],
-            slots: [const {
-                Slot {
-                    statement: None,
-                    ticket: 0,
-                }
-            }; COUNT],
             phase: EMPTY,
             applying: 0,
             transaction: Transaction::Idle,
@@ -128,45 +115,6 @@ impl Session {
     pub(super) fn temporary<'a>(&'a self, ptr: &'a NonNull<c_void>) -> Option<Statement<'a>> {
         self.connection()?;
         Some(Statement(ptr))
-    }
-
-    pub(super) fn register(&mut self, statement: NonNull<c_void>) -> Option<u32> {
-        if self.phase != CONNECTED {
-            return None;
-        }
-        let (index, slot) = self
-            .slots
-            .iter_mut()
-            .enumerate()
-            .find(|(_, s)| s.statement.is_none() && s.ticket <= u32::MAX - 32)?;
-        // Reserve zero for "no statement". A retired ticket never indexes a
-        // replacement even if SQLite reuses the same allocation.
-        slot.ticket = (slot.ticket & !31).wrapping_add(32) | (index as u32 + 1);
-        slot.statement = Some(statement);
-        Some(slot.ticket)
-    }
-
-    fn index(ticket: u32) -> usize {
-        ((ticket & 31) as usize).wrapping_sub(1)
-    }
-
-    pub(super) fn borrow(&self, ticket: u32) -> Option<Statement<'_>> {
-        if self.phase != CONNECTED {
-            return None;
-        }
-        let slot = self.slots.get(Self::index(ticket))?;
-        if ticket != slot.ticket {
-            return None;
-        }
-        Some(Statement(slot.statement.as_ref()?))
-    }
-
-    pub(super) fn retire(&mut self, ticket: u32) -> Handle {
-        let slot = self.slots.get_mut(Self::index(ticket))?;
-        if ticket != slot.ticket {
-            return None;
-        }
-        slot.statement.take()
     }
 
     pub(super) fn reserve(&mut self, heap: NonNull<c_void>, bytes: i32) -> bool {
@@ -349,11 +297,6 @@ impl Session {
                 driver(Cleanup::Revoke);
                 for slot in &mut self.cached {
                     if let Some(stmt) = slot.take() {
-                        driver(Cleanup::Finalize(stmt));
-                    }
-                }
-                for slot in &mut self.slots {
-                    if let Some(stmt) = slot.statement.take() {
                         driver(Cleanup::Finalize(stmt));
                     }
                 }

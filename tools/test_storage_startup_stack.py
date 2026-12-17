@@ -34,7 +34,6 @@ from tools.check_storage_startup_stack import (
     _shot_event_owner_depth,
     _shot_loss_owner_depth,
     _shot_owner_depth,
-    _shot_query_store_frame,
     _missing_indirect_targets,
     _require_indirect_targets,
     _local_branch_targets,
@@ -391,7 +390,6 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
             "coffee_shot_store_apply_loss": 6,
             "coffee_db_apply": 192,
             "sqlite3_step": 21,
-            "shot_store_prepare": 22,
             "sqlite3_prepare_v2": 23,
             "sqlite3LockAndPrepare": 24,
             "sqlite3Prepare": 25,
@@ -447,32 +445,6 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
         edge_names = {name for edge in CALL_EDGES for name in edge}
         self.assertLessEqual(edge_names, matcher_names)
 
-    def test_independent_sample_reads_include_the_shared_owner_check(self):
-        required_edges = (
-            ("coffee_shot_store_sample_page", "shot_sample_page_owner"),
-            ("coffee_shot_store_thermal_page", "shot_sample_page_owner"),
-            ("coffee_shot_store_sample_page", "sqlite3_step"),
-            ("coffee_shot_store_thermal_page", "sqlite3_step"),
-            ("shot_sample_page_owner", "sqlite3_step"),
-        )
-        for edge in required_edges:
-            self.assertIn(edge, CALL_EDGES)
-        self.assertTrue(FUNCTION_MATCHERS["shot_sample_page_owner"](
-            "shot_sample_page_owner(coffee_shot_store_t*, char const*, unsigned long, "
-            "unsigned short)"))
-        self.assertGreaterEqual(COMPILED_FRAME_BUDGETS["shot_sample_page_owner"], 80)
-
-        frames = dict(COMPILED_FRAME_BUDGETS)
-        frames.update({
-            "coffee_shot_store_recipe_library": 48,
-            "coffee_shot_store_shot_page": 64,
-            "coffee_shot_store_sample_page": 32,
-            "coffee_shot_store_thermal_page": 32,
-            "shot_sample_page_owner": 80,
-        })
-        self.assertEqual(_shot_query_store_frame(frames), 112,
-                         "wrapper plus shared helper frames stay in the query bound")
-
     def test_close_fit_isolated_frame_and_readback_chain_are_guarded(self):
         source = read_native_source("data_plane.cpp")
         self.assertIn(
@@ -484,21 +456,13 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
              "temperature_fit_page"),
             ("temperature_fit_page",
              "coffee_shot_store_thermal_page"),
-            ("coffee_shot_store_thermal_page", "shot_sample_page_owner"),
-            ("shot_sample_page_owner", "sqlite3_step"),
         )
         for edge in required_edges:
             self.assertIn(edge, CALL_EDGES)
-        self.assertTrue(FUNCTION_MATCHERS["select_shot_row"](
-            "_ZN12_GLOBAL__N_115select_shot_rowEP19coffee_shot_store_tPKcS3_"
-            "P20coffee_shot_record_t$constprop$0"))
-        self.assertIn(("coffee_shot_store_shot_detail", "select_shot_row"),
-                      CALL_EDGES)
-        self.assertIn(("select_shot_row", "sqlite3_step"), CALL_EDGES)
         self.assertIn(("temperature_fit_after_close",
                        "temperature_fit_page",
                        "coffee_shot_store_thermal_page",
-                       "shot_sample_page_owner", "sqlite3_step"),
+                       "sqlite3_step"),
                       SHOT_THERMAL_FIT_PATHS)
 
         frames = {name: 0 for path in SHOT_EVENT_SQL_PATHS +
@@ -510,10 +474,9 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
             "temperature_fit_after_close": 100,
             "temperature_fit_page": 30,
             "coffee_shot_store_thermal_page": 20,
-            "shot_sample_page_owner": 80,
             "sqlite3_step": 112,
         })
-        self.assertEqual(_shot_event_owner_depth(frames, 112), 486)
+        self.assertEqual(_shot_event_owner_depth(frames, 112), 406)
 
     def test_initializer_partial_inline_and_isra_symbols_are_selected(self):
         symbols = _parse_symbols(

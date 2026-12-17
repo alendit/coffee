@@ -15,7 +15,7 @@ const CONSTRAINT: i32 = 19;
 const MISUSE: i32 = 21;
 const CORRUPT: i32 = 11;
 const VICTORIA: u8 = 0;
-const STAGES: u8 = 1;
+pub(super) const STAGES: u8 = 1;
 const DRAFT: u8 = 2;
 type Result<T = ()> = core::result::Result<T, i32>;
 
@@ -46,24 +46,32 @@ pub(super) fn entity(value: &[u8]) -> bool {
     false
 }
 
-macro_rules! select {
-    ($tail:literal) => {{
-        const SQL: &CStr = match CStr::from_bytes_with_nul(
+// The joined projection is shared by the library and durable shots.
+macro_rules! recipe_query {
+    ($prefix:literal,$tail:literal) => {{
+        const SQL: &core::ffi::CStr = match core::ffi::CStr::from_bytes_with_nul(
             concat!(
                 "SELECT ",
-                include!(concat!(env!("OUT_DIR"), "/recipe_columns.rs")),
-                " ",
+                $prefix,
+                "r.id,rr.revision,rr.name,rr.coffee_kind,rr.coffee_beans,",
+                "r.is_unspecified,r.archived,rr.coffee_weight_g,rr.grind_number,",
+                "rr.grind_letter,rr.target_time_s,rr.target_output_g,",
+                "rr.target_temperature_c,rr.pump_strength_percent,",
+                "rr.preinfusion_enabled,rr.preinfusion_start_percent,",
+                "rr.preinfusion_target_pressure_mbar,rr.bloom_duration_s,",
+                "rr.profile_kind,rr.stage_count,rr.pressurized_bloom_duration_s ",
                 $tail,
                 "\0"
             )
             .as_bytes(),
         ) {
-            Ok(q) => q,
+            Ok(sql) => sql,
             Err(_) => panic!("invalid recipe projection"),
         };
         SQL
     }};
 }
+pub(super) use recipe_query;
 
 impl Cursor<'_> {
     pub(in crate::storage) fn recipe(&mut self, n: i32, r: &mut Recipe) {
@@ -94,21 +102,24 @@ impl Cursor<'_> {
         self.text(1, id);
         self.int(2, revision.into());
     }
-    fn one(&mut self) -> Result {
+    pub(in crate::storage) fn one(&mut self) -> Result {
         self.next()?.then_some(()).ok_or(NOT_FOUND)
     }
 }
 
-const BY_REVISION: &CStr = select!(
+const BY_REVISION: &CStr = recipe_query!(
+    "",
     "FROM recipes r JOIN recipe_revisions rr ON rr.recipe_id=r.id WHERE r.id=? \
     AND rr.revision=?"
 );
-const SELECTED: &CStr = select!(
+const SELECTED: &CStr = recipe_query!(
+    "",
     "FROM selected_recipe s JOIN recipes r ON r.id=s.recipe_id JOIN \
     recipe_revisions rr ON rr.recipe_id=s.recipe_id AND rr.revision=s.revision \
     WHERE s.singleton=1"
 );
-const LIBRARY: &CStr = select!(
+const LIBRARY: &CStr = recipe_query!(
+    "",
     "FROM recipes r JOIN recipe_revisions rr ON rr.recipe_id=r.id AND \
     rr.revision=r.current_revision WHERE (? OR r.archived=0) AND (? OR \
     rr.profile_kind!=2) ORDER BY r.id LIMIT ? OFFSET ?"

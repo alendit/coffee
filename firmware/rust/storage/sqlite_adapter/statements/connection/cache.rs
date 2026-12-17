@@ -312,24 +312,3 @@ impl Cursor<'_> {
         self.finish(result)
     }
 }
-
-// Decode the recipe joined into a shot record before releasing its row.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_stmt_recipe(
-    task: Handle,
-    ticket: u32,
-    first: i32,
-    out: &mut core::mem::MaybeUninit<crate::snapshots::Recipe>,
-) {
-    let recipe = out.write(crate::snapshots::Recipe::EMPTY);
-    DB.with(task, |s| {
-        if let Some(statement) = s.borrow(ticket) {
-            let mut cursor = Cursor {
-                statement,
-                error: 0,
-                row: true,
-            };
-            cursor.recipe(first, recipe);
-        }
-    });
-}

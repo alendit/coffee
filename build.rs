@@ -107,6 +107,18 @@ const RECORDS: &[(&str, &str)] = &[
     ("stop_learning_update", "StopUpdate"),
     ("temperature_learning_state", "TemperatureLearning"),
     ("temperature_model_fit", "ModelFit"),
+    ("shot_record", "ShotRecord"),
+    ("shot_review", "ShotReview"),
+    ("shot_page", "ShotPage"),
+    ("shot_statistics_record", "StatisticsRecord"),
+    ("shot_statistics_page", "StatisticsPage"),
+    ("shot_sample", "ShotSample"),
+    ("shot_thermal_record", "ThermalRecord"),
+    ("shot_sample_page", "SamplePage"),
+    ("shot_scale_record", "ScaleRecord"),
+    ("shot_pressure_record", "PressureRecord"),
+    ("shot_scale_page", "ScalePage"),
+    ("shot_pressure_page", "PressurePage"),
     ("shot_recipe_page", "RecipePage"),
     ("shot_recipe_input", "RecipeFields"),
     ("recipe_slot", "RecipeSlot"),
@@ -133,6 +145,7 @@ fn field_type(c: &str) -> &str {
         "uint16_t" => "u16",
         "uint32_t" => "u32",
         "uint64_t" => "u64",
+        "int8_t" => "i8",
         "int16_t" => "i16",
         "int32_t" => "i32",
         "int64_t" => "i64",
@@ -230,16 +243,6 @@ fn main() {
         }
     }
     let output = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    let projection = "firmware/native_transport/shot_store_recipe_projection.inc.hpp";
-    println!("cargo:rerun-if-changed={projection}");
-    let columns = fs::read_to_string(projection)
-        .unwrap()
-        .lines()
-        .filter_map(|line| line.trim().strip_prefix('"'))
-        .map(|line| line.split_once('"').unwrap().0)
-        .collect::<String>();
-    assert_eq!(columns.split(',').count(), 21);
-    fs::write(output.join("recipe_columns.rs"), format!("{columns:?}")).unwrap();
     let mut constants = String::new();
     for suffix in ["MAX_TEXT", "TEXT_CHUNK", "V1_SIZE", "V1_VERSION", "VERSION"] {
         writeln!(
@@ -550,7 +553,15 @@ fn write_fields(out: &mut String, fields: &str, sizes: &BTreeMap<&str, usize>) {
             let mut ty = ty.to_owned();
             for size in fields.rev() {
                 let size = size.strip_suffix(']').unwrap().trim();
-                let n = size.parse::<usize>().unwrap_or_else(|_| sizes[size]);
+                let n = if let Some(value) = size
+                    .strip_prefix("sizeof(\"")
+                    .and_then(|v| v.strip_suffix("\")"))
+                {
+                    assert!(value.bytes().all(|b| b.is_ascii_alphanumeric()));
+                    value.len() + 1
+                } else {
+                    size.parse::<usize>().unwrap_or_else(|_| sizes[size])
+                };
                 assert!(n > 0);
                 ty = format!("[{ty}; {n}]");
             }

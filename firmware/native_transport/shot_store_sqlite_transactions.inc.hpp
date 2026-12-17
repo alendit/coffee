@@ -27,30 +27,6 @@ extern "C" void coffee_sql_revoke(coffee_shot_store_t *store) {
 #endif
 }
 
-int fail_sql(coffee_shot_store_t *store, const char *operation, int rc) {
-    return coffee_db_failed(storage_task_id(), store, operation, rc);
-}
-
-int prepare(coffee_shot_store_t *store, const char *sql,
-            Statement *statement, const char *operation) {
-    const int rc = statement->prepare(store, sql);
-    // Rejected loans cannot write an error into a foreign or busy owner.
-    if (rc == SQLITE_MISUSE) return rc;
-    if (rc == SQLITE_OK && !statement->installed()) {
-        copy_error(store, "SQLite statement capacity reached");
-        return SQLITE_NOMEM;
-    }
-    return rc == SQLITE_OK ? rc : fail_sql(store, operation, rc);
-}
-
-int finish_statement(coffee_shot_store_t *store, const Statement &statement,
-                     int rc, const char *operation) {
-    int finalize_rc = statement.finalize();
-    if (rc == SQLITE_OK) rc = finalize_rc;
-    if (rc == SQLITE_NOTFOUND) return rc;
-    return rc == SQLITE_OK ? SQLITE_OK : fail_sql(store, operation, rc);
-}
-
 #if !defined(ESP_PLATFORM)
 extern "C" uint64_t coffee_sql_timing_begin(uint8_t) {
 #if defined(COFFEE_SHOT_STORE_TESTING)

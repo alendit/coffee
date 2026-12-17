@@ -40,9 +40,9 @@ SOCKETS = {"lwip_recv", "select"}
 # entry frame is a lower bound. The receipt gives the maximum permitted
 # complete subtree at each such edge, including callbacks into the VFS.
 SQL = {"sqlite3_" + name for name in (
-    "bind_blob", "bind_double", "bind_int", "bind_int64", "bind_null", "bind_text",
+    "bind_blob", "bind_double", "bind_int64", "bind_text",
     "clear_bindings", "close", "column_blob", "column_bytes", "column_double",
-    "column_int", "column_int64", "column_text", "column_type", "db_config",
+    "column_int64", "column_text", "column_type", "db_config",
     "errmsg", "finalize", "initialize",
     "open_v2", "prepare_v2", "reset", "shutdown", "step", "table_column_metadata",
 )}

@@ -19,48 +19,6 @@ unsafe extern "C" {
     fn sqlite3_finalize(statement: Raw) -> i32;
 }
 
-// SQL is a trusted, terminated firmware constant or a bounded local query.
-// A zero ticket on success denotes capacity exhaustion to the driver.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_stmt_prepare(
-    task: Handle,
-    store: Handle,
-    sql: *const u8,
-    ticket: &mut u32,
-) -> i32 {
-    *ticket = 0;
-    DB.access(task, store, |session| {
-        let Some(connection) = session.connection() else {
-            return MISUSE;
-        };
-        let mut prepared = null_mut();
-        let code =
-            unsafe { sqlite3_prepare_v2(connection.as_ptr(), sql, -1, &mut prepared, null_mut()) };
-        if let Some(ptr) = NonNull::new(prepared) {
-            if let Some(id) = session.register(ptr) {
-                *ticket = id;
-            } else {
-                // Capacity is fixed. Never lose an unregistered statement.
-                unsafe {
-                    sqlite3_finalize(prepared);
-                }
-            }
-        }
-        code
-    })
-    .unwrap_or(MISUSE)
-}
-
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_stmt_finalize(task: Handle, ticket: u32) -> i32 {
-    DB.with(task, |s| {
-        s.retire(ticket)
-            .map(|p| unsafe { sqlite3_finalize(p.as_ptr()) })
-    })
-    .flatten()
-    .unwrap_or(MISUSE)
-}
-
 unsafe extern "C" {
     fn sqlite3_close(db: Raw) -> i32;
     fn sqlite3_shutdown() -> i32;
@@ -96,35 +54,14 @@ fn cleanup(task: Handle, owner: Handle, returning: bool) {
     }
 }
 
-// While this borrow exists, a stale ticket, a different task or a
-// reentrant hook cannot access the connection, even through the same ID.
-// SQLite column data is used synchronously before the next step or reset.
-macro_rules! operation {
-    ($entry:ident,$driver:ident,($($arg:ident:$ty:ty),*) -> $out:ty,$invalid:expr) => {
-        unsafe extern "C" {fn $driver(stmt:Raw,$($arg:$ty),*) -> $out;}
-        #[unsafe(no_mangle)]
-        unsafe extern "C" fn $entry(task:Handle,ticket:u32,$($arg:$ty),*) -> $out {
-            DB.with(task,|session| session.borrow(ticket).map(|statement| {
-                unsafe {$driver(statement.driver().as_ptr(),$($arg),*)}
-            })).flatten().unwrap_or($invalid)
-        }
-    }
-}
-// Destructor is the SQLite ABI sentinel STATIC (0) or TRANSIENT (-1).
-operation!(coffee_stmt_step, sqlite3_step, ()->i32, MISUSE);
+// These are direct imports. Neither a statement nor a ticket ever
+// crosses the Rust application boundary.
 unsafe extern "C" {
+    fn sqlite3_step(statement: Raw) -> i32;
     fn sqlite3_reset(statement: Raw) -> i32;
-}
-unsafe extern "C" {
     fn sqlite3_clear_bindings(statement: Raw) -> i32;
-}
-operation!(coffee_stmt_bind_null, sqlite3_bind_null, (column:i32)->i32, MISUSE);
-operation!(coffee_stmt_bind_int, sqlite3_bind_int, (column:i32,value:i32)->i32, MISUSE);
-operation!(coffee_stmt_bind_int64, sqlite3_bind_int64, (column:i32,value:i64)->i32, MISUSE);
-unsafe extern "C" {
+    fn sqlite3_bind_int64(statement: Raw, column: i32, value: i64) -> i32;
     fn sqlite3_bind_double(statement: Raw, column: i32, value: f64) -> i32;
-}
-unsafe extern "C" {
     fn sqlite3_bind_blob(
         statement: Raw,
         column: i32,
@@ -132,12 +69,17 @@ unsafe extern "C" {
         length: i32,
         destructor: *const c_void,
     ) -> i32;
+    fn sqlite3_bind_text(
+        statement: Raw,
+        column: i32,
+        value: *const u8,
+        length: i32,
+        destructor: *const c_void,
+    ) -> i32;
+    fn sqlite3_column_int64(statement: Raw, column: i32) -> i64;
+    fn sqlite3_column_type(statement: Raw, column: i32) -> i32;
+    fn sqlite3_column_text(statement: Raw, column: i32) -> *const u8;
+    fn sqlite3_column_double(statement: Raw, column: i32) -> f64;
+    fn sqlite3_column_blob(statement: Raw, column: i32) -> *const c_void;
+    fn sqlite3_column_bytes(statement: Raw, column: i32) -> i32;
 }
-operation!(coffee_stmt_bind_text, sqlite3_bind_text, (column:i32,value:*const u8,length:i32,destructor:*const c_void)->i32, MISUSE);
-operation!(coffee_stmt_column_int64, sqlite3_column_int64, (column:i32)->i64, 0);
-operation!(coffee_stmt_column_int, sqlite3_column_int, (column:i32)->i32, 0);
-operation!(coffee_stmt_column_type, sqlite3_column_type, (column:i32)->i32, 0);
-operation!(coffee_stmt_column_text, sqlite3_column_text, (column:i32)->*const u8, core::ptr::null());
-operation!(coffee_stmt_column_double, sqlite3_column_double, (column:i32)->f64, 0.0);
-operation!(coffee_stmt_column_blob, sqlite3_column_blob, (column:i32)->*const c_void, core::ptr::null());
-operation!(coffee_stmt_column_bytes, sqlite3_column_bytes, (column:i32)->i32, 0);

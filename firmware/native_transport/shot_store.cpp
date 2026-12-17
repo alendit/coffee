@@ -32,7 +32,6 @@ constexpr size_t kSqliteHeapBytes = COFFEE_SHOT_SQLITE_HEAP_BYTES;
 static_assert(sizeof(coffee_shot_store_t) == 129 &&
     offsetof(coffee_shot_store_t, error) == 1, "storage status ABI");
 static_assert(kSqliteHeapBytes <= INT32_MAX, "SQLite heap size");
-constexpr uint32_t kMaximumOffset = 100000;
 #include "shot_store_driver.inc.hpp"
 
 #if defined(COFFEE_SHOT_STORE_TESTING)
@@ -71,25 +70,8 @@ alignas(8) unsigned char s_host_sqlite_heap[kSqliteHeapBytes];
 
 #include "shot_store_sqlite_transactions.inc.hpp"
 
-#include "shot_store_schema.inc.hpp"
-
-#include "shot_store_recipe_projection.inc.hpp"
-
-#include "shot_store_shot_reads.inc.hpp"
-
-int validate_page(uint32_t offset, uint16_t limit, uint16_t maximum) {
-    if (offset > kMaximumOffset || limit == 0 || limit > maximum) {
-        return SQLITE_RANGE;
-    }
-    return SQLITE_OK;
-}
-
 }  // namespace
 
 #include "shot_store_lifecycle.inc.hpp"
 
 #include "shot_store_event_api.inc.hpp"
-
-#undef COFFEE_RECIPE_FIELDS
-
-#include "shot_store_shot_api.inc.hpp"

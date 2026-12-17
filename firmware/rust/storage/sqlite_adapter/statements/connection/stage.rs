@@ -22,10 +22,6 @@ impl Store {
         }
         value
     }
-
-    pub(in crate::storage) fn changes(&self) -> i32 {
-        unsafe { super::startup::coffee_db_changes(self.task, self.owner) }
-    }
 }
 
 #[unsafe(no_mangle)]
