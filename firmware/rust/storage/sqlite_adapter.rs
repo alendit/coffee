@@ -89,4 +89,6 @@ unsafe extern "C" fn coffee_db_test_connection(task: Handle, store: Handle) -> H
 }
 
 mod statements;
+#[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+pub(super) use statements::connection::ProfileWrite;
 pub(super) use statements::connection::{Store, cache::Cursor};

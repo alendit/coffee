@@ -1,24 +1,40 @@
 //! Decode the synchronous storage queue ABI. No input pointer or borrowed
 //! SQLite storage is retained. The large outputs stay in the caller's PSRAM.
-use super::{Handle, MISUSE, Store, identifier};
+#[cfg(not(target_arch = "xtensa"))]
+use super::identifier;
+use super::{Handle, MISUSE, Store};
+#[cfg(not(target_arch = "xtensa"))]
+use crate::snapshots::RecipePage;
 use crate::{
     brew::profile::Program,
-    snapshots::{Recipe, RecipeFields, RecipePage},
+    snapshots::Recipe,
     storage::recipes::{MAX_TEXT, Profile},
 };
 use core::{mem::MaybeUninit, slice};
 
+#[cfg(not(target_arch = "xtensa"))]
+use crate::storage::request_adapter::RecipeEdit as Input;
 #[repr(C)]
-struct Input {
-    fields: RecipeFields,
-    profile: *const ProfileWrite,
-}
-#[repr(C)]
-struct ProfileWrite {
+pub(in crate::storage) struct ProfileWrite {
     program: Program,
     kind: u32,
     text_length: usize,
     text: *const u8,
+}
+
+impl ProfileWrite {
+    pub(in crate::storage) fn borrow(&self) -> Result<Profile<'_>, i32> {
+        if self.text.is_null() || self.text_length > MAX_TEXT {
+            return Err(MISUSE);
+        }
+        // Either binding holds the separate profile allocation for the
+        // entire storage call. Text follows the validated fixed header.
+        Ok(Profile {
+            program: &self.program,
+            kind: self.kind,
+            source: unsafe { slice::from_raw_parts(self.text, self.text_length) },
+        })
+    }
 }
 
 impl Program {
@@ -46,6 +62,7 @@ fn result(
     run(&mut store, out).err().unwrap_or(0)
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 unsafe fn edit(
     owner: Handle,
     input: Option<&Input>,
@@ -54,23 +71,17 @@ unsafe fn edit(
 ) -> i32 {
     result(owner, out, |store, recipe| {
         let input = input.ok_or(MISUSE)?;
-        let profile = if let Some(p) = unsafe { input.profile.as_ref() } {
-            if p.text.is_null() || p.text_length > MAX_TEXT {
-                return Err(MISUSE);
-            }
-            Some(Profile {
-                program: &p.program,
-                kind: p.kind,
-                source: unsafe { slice::from_raw_parts(p.text, p.text_length) },
-            })
-        } else {
-            None
-        };
+        let profile = unsafe { input.profile.cast::<ProfileWrite>().as_ref() }
+            .map(ProfileWrite::borrow)
+            .transpose()?;
         let mut fields = input.fields;
-        store.edit(&mut fields, profile.as_ref(), create, recipe)
+        store
+            .edit(&mut fields, profile.as_ref(), create, recipe)
+            .map(|_| ())
     })
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_shot_store_recipe_create(
     owner: Handle,
@@ -79,6 +90,7 @@ unsafe extern "C" fn coffee_shot_store_recipe_create(
 ) -> i32 {
     unsafe { edit(owner, input, out, true) }
 }
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_shot_store_recipe_revise(
     owner: Handle,
@@ -87,6 +99,7 @@ unsafe extern "C" fn coffee_shot_store_recipe_revise(
 ) -> i32 {
     unsafe { edit(owner, input, out, false) }
 }
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_shot_store_recipe_archive(
     owner: Handle,
@@ -106,6 +119,7 @@ fn zero_program(out: &mut MaybeUninit<Program>) -> &mut Program {
     }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_shot_store_recipe_select_program(
     owner: Handle,
@@ -118,7 +132,9 @@ unsafe extern "C" fn coffee_shot_store_recipe_select_program(
         return MISUSE;
     };
     result(owner, unsafe { out.as_mut() }, |store, r| {
-        store.select(&key, revision, r, program.map(zero_program))
+        store
+            .select(&key, revision, r, program.map(zero_program))
+            .map(|_| ())
     })
 }
 #[cfg(not(target_arch = "xtensa"))]
@@ -136,8 +152,9 @@ unsafe extern "C" fn coffee_shot_store_selected_recipe(
     owner: Handle,
     out: Option<&mut MaybeUninit<Recipe>>,
 ) -> i32 {
-    result(owner, out, Store::selected)
+    result(owner, out, |db, r| db.selected(r).map(|_| ()))
 }
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_shot_store_recipe_detail(
     owner: Handle,
@@ -152,6 +169,7 @@ unsafe extern "C" fn coffee_shot_store_recipe_detail(
         store.detail_recipe(&key, revision, r).map(|_| ())
     })
 }
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_shot_store_recipe_library(
     owner: Handle,
@@ -199,6 +217,7 @@ unsafe extern "C" fn coffee_shot_store_recipe_program(
         .err()
         .unwrap_or(0)
 }
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_shot_store_recipe_profile_text(
     owner: Handle,

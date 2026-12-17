@@ -134,6 +134,7 @@ FUNCTION_MATCHERS = {
     "set_shot_store_health": lambda name: name.endswith(
         "set_shot_store_health(unsigned char, char const*)"),
     "coffee_shot_store_open": lambda name: name == "coffee_shot_store_open",
+    "coffee_db_query": lambda name: name == "coffee_db_query",
     "coffee_db_apply": lambda name: name == "coffee_db_apply",
     "coffee_db_open": lambda name: name == "coffee_db_open",
     "sqlite3_prepare_v2": lambda name: name == "sqlite3_prepare_v2",
@@ -151,17 +152,8 @@ FUNCTION_MATCHERS = {
     "ota_record_crc32": lambda name: name == "coffee_ota_record_crc32",
     "coffee_shot_store_apply_event": lambda name: name == "coffee_shot_store_apply_event",
     "coffee_shot_store_apply_loss": lambda name: name == "coffee_shot_store_apply_loss",
-    "coffee_shot_store_recipe_create": lambda name: name == "coffee_shot_store_recipe_create",
-    "coffee_shot_store_recipe_revise": lambda name: name == "coffee_shot_store_recipe_revise",
-    "coffee_shot_store_recipe_archive": lambda name: name == "coffee_shot_store_recipe_archive",
-    "coffee_shot_store_recipe_select_program": lambda name: name == "coffee_shot_store_recipe_select_program",
-    "coffee_shot_store_recipe_detail": lambda name: name == "coffee_shot_store_recipe_detail",
-    "coffee_shot_store_recipe_library": lambda name: name == "coffee_shot_store_recipe_library",
     "coffee_shot_store_recipe_program": lambda name: name == "coffee_shot_store_recipe_program",
-    "coffee_shot_store_recipe_profile_text": lambda name: name == "coffee_shot_store_recipe_profile_text",
-    "coffee_shot_store_shot_page": lambda name: name == "coffee_shot_store_shot_page",
     "coffee_shot_store_shot_detail": lambda name: name == "coffee_shot_store_shot_detail",
-    "coffee_shot_store_sample_page": lambda name: name == "coffee_shot_store_sample_page",
     "coffee_shot_store_thermal_page": lambda name: name == "coffee_shot_store_thermal_page",
     "coffee_shot_store_temperature_learning_load": lambda name: name == "coffee_shot_store_temperature_learning_load",
     "coffee_shot_store_temperature_model_fit_apply": lambda name:
@@ -241,21 +233,13 @@ COMPILED_FRAME_BUDGETS = {
     "process_shot_loss_latch": 1664,
     "process_shot_loss_snapshot": 896,
     "process_shot_request": 512,
+    "coffee_db_query": 512,
     "read_selection": 64,
     "coffee_shot_store_selected_recipe": 128,
     "coffee_shot_store_apply_event": 1024,
     "coffee_shot_store_apply_loss": 1024,
-    "coffee_shot_store_recipe_create": 512,
-    "coffee_shot_store_recipe_revise": 512,
-    "coffee_shot_store_recipe_archive": 512,
-    "coffee_shot_store_recipe_select_program": 512,
-    "coffee_shot_store_recipe_detail": 512,
-    "coffee_shot_store_recipe_library": 512,
     "coffee_shot_store_recipe_program": 512,
-    "coffee_shot_store_recipe_profile_text": 512,
-    "coffee_shot_store_shot_page": 512,
     "coffee_shot_store_shot_detail": 512,
-    "coffee_shot_store_sample_page": 512,
     "coffee_shot_store_thermal_page": 512,
     "coffee_shot_store_temperature_learning_load": 128,
     "coffee_shot_store_temperature_model_fit_apply": 1024,
@@ -324,21 +308,10 @@ CALL_EDGES = (
     ("process_shot_store_event", "set_shot_store_health"),
     ("storage_shot_loss", "process_shot_loss_latch"),
     ("storage_shot_query", "process_shot_request"),
-    ("process_shot_request", "coffee_shot_store_recipe_create"),
-    ("process_shot_request", "coffee_shot_store_recipe_revise"),
-    ("process_shot_request", "coffee_shot_store_recipe_archive"),
-    ("process_shot_request", "coffee_shot_store_recipe_select_program"),
-    ("process_shot_request", "coffee_shot_store_recipe_detail"),
-    ("process_shot_request", "coffee_shot_store_recipe_library"),
-    ("process_shot_request", "coffee_shot_store_recipe_profile_text"),
-    ("process_shot_request", "read_selection"),
+    ("process_shot_request", "coffee_db_query"),
     ("initialize_shot_store", "read_selection"),
     ("read_selection", "coffee_shot_store_selected_recipe"),
     ("read_selection", "coffee_shot_store_recipe_program"),
-    ("process_shot_request", "coffee_shot_store_shot_page"),
-    ("process_shot_request", "coffee_shot_store_shot_detail"),
-    ("process_shot_request", "coffee_shot_store_sample_page"),
-    ("process_shot_request", "coffee_shot_store_thermal_page"),
     ("process_shot_request", "set_job"),
     ("initialize_shot_store", "coffee_shot_store_open"),
     ("coffee_shot_store_open", "coffee_db_open"),
@@ -897,23 +870,13 @@ def _max_compiled_path_depth(frame_sizes, paths):
     return max(sum(frame_sizes[name] for name in path) for path in paths)
 
 
-HISTORY_QUERIES = tuple("coffee_shot_store_" + action for action in (
-    "shot_detail", "shot_page", "shot_statistics_page", "review", "sample_page",
-    "thermal_page", "scale_event_page", "pressure_event_page"))
-
-
-RECIPE_QUERIES = ("coffee_shot_store_selected_recipe",) + tuple(
-    "coffee_shot_store_recipe_" + action for action in (
-        "program", "create", "revise", "archive", "select_program",
-        "detail", "library", "profile_text"))
-
-
-LEARNING_QUERIES = tuple("coffee_shot_store_" + action for action in (
-    "stop_learning_load", "stop_learning_apply", "stop_learning_reset",
-    "temperature_learning_load", "temperature_model_fit_apply", "temperature_learning_reset"))
-
-
-DEBUG_QUERIES = ("coffee_debug_store", "coffee_shot_store_flow_debug_page")
+HISTORY_QUERIES = ("coffee_db_query", "coffee_shot_store_shot_detail",
+                   "coffee_shot_store_thermal_page")
+RECIPE_QUERIES = ("coffee_shot_store_selected_recipe", "coffee_shot_store_recipe_program")
+LEARNING_QUERIES = ("coffee_shot_store_stop_learning_load",
+                    "coffee_shot_store_temperature_learning_load",
+                    "coffee_shot_store_temperature_model_fit_apply")
+DEBUG_QUERIES = ("coffee_debug_store",)
 
 
 def _recipe_revision_store_frame(frames):
@@ -1145,9 +1108,12 @@ def _statement_prefixes(rust):
     # A linked step through another operation cannot witness this one.
     loans += tuple((entry, target) for entry in (*RECIPE_QUERIES, *LEARNING_QUERIES, *DEBUG_QUERIES, *HISTORY_QUERIES)
                    for target in ("sqlite3_prepare_v2", "sqlite3_step", "sqlite3_finalize"))
-    loans += tuple(("coffee_shot_store_recipe_" + action, bind)
-                   for action in ("create", "revise")
-                   for bind in ("sqlite3_bind_blob", "sqlite3_bind_double"))
+    # The worker now runs every admitted query under one typed loan.
+    # Include the blob and real parameters of profile revisions.
+    loans += tuple(("coffee_db_query", bind) for bind in (
+        "sqlite3_bind_blob", "sqlite3_bind_double", "sqlite3_bind_text",
+        "sqlite3_bind_int64", "sqlite3_column_blob", "sqlite3_column_text",
+        "sqlite3_column_double", "sqlite3_column_int64"))
     loans += tuple(("coffee_debug_store", target)
                    for target in ("sqlite3_bind_blob", "sqlite3_reset", "sqlite3_clear_bindings"))
     for bridge, target in loans:

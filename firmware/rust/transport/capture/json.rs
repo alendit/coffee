@@ -307,6 +307,20 @@ impl Line<'_> {
     }
 }
 
+impl crate::snapshots::DebugPage {
+    pub(crate) fn json(
+        &self,
+        id: &[u8; 33],
+        offset: u32,
+        output: &mut [MaybeUninit<u8>],
+    ) -> Option<usize> {
+        let capacity = output.len();
+        let mut line = Line(output);
+        line.debug_page(self, id, offset)?;
+        Some(capacity - line.0.len() - 1)
+    }
+}
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_debug_json(
     page: &crate::snapshots::DebugPage,
@@ -319,12 +333,10 @@ unsafe extern "C" fn coffee_debug_json(
         return 0;
     }
     // The query owner reserves an exclusive output region separate from its inputs.
-    let mut line = Line(unsafe { core::slice::from_raw_parts_mut(dest, capacity) });
-    if line.debug_page(page, id, offset).is_some() {
-        capacity - line.0.len() - 1
-    } else {
-        0
-    }
+    page.json(id, offset, unsafe {
+        core::slice::from_raw_parts_mut(dest, capacity)
+    })
+    .unwrap_or_default()
 }
 
 #[unsafe(no_mangle)]

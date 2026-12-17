@@ -1,7 +1,12 @@
 //! Wire records contain only packed integers, floats and their arrays.
 //! The live capture is borrowed from PSRAM. Only the packed row is copied.
-use super::{Handle, Store, identifier};
-use crate::snapshots::{CommandWire, DebugPage, DebugRow, DecisionWire, SnapshotWire};
+#[cfg(not(target_arch = "xtensa"))]
+use super::identifier;
+use super::{Handle, Store};
+#[cfg(not(target_arch = "xtensa"))]
+use crate::snapshots::DebugPage;
+use crate::snapshots::{CommandWire, DebugRow, DecisionWire, SnapshotWire};
+#[cfg(not(target_arch = "xtensa"))]
 use core::mem::MaybeUninit;
 
 #[cfg(not(target_endian = "little"))]
@@ -55,6 +60,7 @@ unsafe extern "C" fn coffee_shot_store_flow_debug_write(
     db.write_debug(slot).err().unwrap_or(0)
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_shot_store_flow_debug_page(
     owner: Handle,

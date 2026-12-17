@@ -142,13 +142,13 @@ impl Store {
         Ok(archived)
     }
 
-    pub(in crate::storage) fn edit(
+    pub(in crate::storage) fn edit<'a>(
         &mut self,
         fields: &mut RecipeFields,
         profile: Option<&Profile<'_>>,
         create: bool,
-        out: &mut MaybeUninit<Recipe>,
-    ) -> Result {
+        out: &'a mut MaybeUninit<Recipe>,
+    ) -> Result<&'a mut Recipe> {
         let expected = fields.expected_revision;
         if create != (expected == 0) || !fields.normalize(profile) {
             return Err(MISUSE);
@@ -184,7 +184,7 @@ impl Store {
             }
             Ok(())
         })?;
-        self.revision(id, next, out).map(|_| ())
+        self.revision(id, next, out)
     }
 
     pub(in crate::storage) fn archive(&mut self, id: &[u8], expected: u32) -> Result {
@@ -211,13 +211,13 @@ impl Store {
             )
         })
     }
-    pub(in crate::storage) fn select(
+    pub(in crate::storage) fn select<'a>(
         &mut self,
         id: &[u8],
         revision: u32,
-        out: &mut MaybeUninit<Recipe>,
+        out: &'a mut MaybeUninit<Recipe>,
         program: Option<&mut Program>,
-    ) -> Result {
+    ) -> Result<&'a mut Recipe> {
         if revision == 0 {
             return Err(MISUSE);
         }
@@ -249,7 +249,6 @@ impl Store {
             }
             Ok(())
         })?;
-        out.write(*selected);
-        Ok(())
+        Ok(out.write(*selected))
     }
 }

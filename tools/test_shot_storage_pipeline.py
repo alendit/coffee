@@ -2188,8 +2188,6 @@ static void set_shot_store_health(uint8_t, const char *) {}
 static void record_first_shot_store_failure(int, int) {}
 static void telemetry_mark_stop_input_gap(TelemetryState *, uint64_t) {}
 static void feed_lcc(TelemetryState *, const uint8_t *, size_t, uint64_t) {}
-static void set_stop_learning_status(
-        const coffee_stop_learning_state_t *, bool, const char *) {}
 static void finish_stop_learning_request(
         const coffee_stop_learning_state_t *, bool, const char *) {}
 static void set_stop_learning_error(const char *) {}
@@ -4412,7 +4410,28 @@ static bool replay_client_during_shot(TelemetryState &telemetry, FakeQueue &queu
     snprintf(path, sizeof(path), "%s/shot.db", dir);
     auto &db = storage.db;
     assert(coffee_shot_store_open(&db, path) == SQLITE_OK);
-    coffee_shot_recipe_input_t edit = {};
+    static char output[COFFEE_SHOT_JOB_RESULT_MAX];
+    storage.json = output;
+    coffee_shot_request_t request = {};
+    auto issue = [&](uint8_t kind, const char *expected) {
+        reset_job_slots();
+        request.kind = kind;
+        assert(coffee_query_admit(&request) != 0);
+        auto &slot = s_jobs[0];
+        slot.id = request.job_id = s_query_ui_observed_job_id = 301;
+        slot.state = 1;
+        s_query_ui_observed_state = 0;
+        process_shot_request(storage, request);
+        assert(s_query_ui_observed_state == slot.state);
+        if (!expected) {
+            assert(slot.state == 3 && !slot.bytes && slot.error[0]);
+            return;
+        }
+        assert(slot.state == 2 && slot.length && slot.length == strlen(output));
+        assert(memcmp(slot.bytes, output, slot.length) == 0);
+        assert(strstr(output, expected));
+    };
+    auto &edit = request.recipe;
     strcpy(edit.id, "espresso");
     strcpy(edit.name, "Espresso");
     strcpy(edit.coffee_kind, "espresso");
@@ -4424,15 +4443,16 @@ static bool replay_client_during_shot(TelemetryState &telemetry, FakeQueue &queu
     edit.target_output_g = 40;
     edit.target_time_s = 30;
     coffee_shot_recipe_t saved = {};
-    assert(coffee_shot_store_recipe_create(&db, &edit, &saved) == SQLITE_OK);
+    issue(COFFEE_SHOT_REQUEST_RECIPE_CREATE, "\"revision\":1");
+    assert(coffee_shot_store_recipe_detail(&db, edit.id, 0, &saved) == SQLITE_OK);
     assert(queue.count && queue.events[0].start.recipe_revision == saved.revision);
     assert(persist_queue(&queue));
     edit.expected_revision = saved.revision;
     edit.pump_strength_percent = 65;
-    assert(coffee_shot_store_recipe_revise(&db, &edit, &saved) == SQLITE_OK);
-    assert(coffee_shot_store_recipe_select(&db, edit.id, saved.revision, &saved) == SQLITE_OK);
-    coffee_profile_program_t program = {};
-    publish_selected_recipe(saved, program);
+    issue(COFFEE_SHOT_REQUEST_RECIPE_REVISE, "\"revision\":2");
+    strcpy(request.id, edit.id);
+    request.revision = 2;
+    issue(COFFEE_SHOT_REQUEST_RECIPE_SELECT, "\"pump_strength_percent\":65");
     assert(s_recipes.live().recipe.revision == 1 && s_recipes.selected().recipe.revision == 2);
     assert(coffee_data_plane_pump_strength_override(56, id, 0));
     const auto generation = s_pump.state.desired_generation;
@@ -4455,17 +4475,79 @@ static bool replay_client_during_shot(TelemetryState &telemetry, FakeQueue &queu
     assert(coffee_shot_store_shot_detail(&db, id, &shot) == SQLITE_OK);
     assert(shot.recipe.revision == 1 && shot.recipe.pump_strength_percent == 75);
 
+    strcpy(request.id, id);
+    issue(COFFEE_SHOT_REQUEST_SHOT_DETAIL, "\"recipe_revision\":1");
+    request.limit = 4;
+    request.recording_columns = 1;
+    issue(COFFEE_SHOT_REQUEST_RECORDING_SAMPLES, "\"items\":[");
+    request.recording_columns = 2;
+    issue(COFFEE_SHOT_REQUEST_RECORDING_SAMPLES, "\"items\":[");
+    issue(COFFEE_SHOT_REQUEST_RECORDING_PRESSURE_EVENTS, "\"items\":[");
+    issue(COFFEE_SHOT_REQUEST_RECORDING_SCALE_EVENTS, "\"items\":[");
+    request.recording_columns = 0;
+    issue(COFFEE_SHOT_REQUEST_SHOT_PAGE, "\"total_count\":");
+    issue(COFFEE_SHOT_REQUEST_SHOT_SAMPLES, "\"items\":[");
+    issue(COFFEE_SHOT_REQUEST_SHOT_SCALE_EVENTS, "\"items\":[");
+    issue(COFFEE_SHOT_REQUEST_SHOT_PRESSURE_EVENTS, "\"items\":[");
+    issue(COFFEE_SHOT_REQUEST_FLOW_DEBUG_PAGE, "\"records\":[");
+    issue(COFFEE_SHOT_REQUEST_REVIEW_GET, "\"revision\":0");
+    request.review = {};
+    strcpy(request.review.notes, "balanced");
+    issue(COFFEE_SHOT_REQUEST_REVIEW_SAVE, "\"notes\":\"balanced\"");
+    issue(COFFEE_SHOT_REQUEST_REVIEW_SAVE, nullptr); // stale revision
+    assert(db.ready);
+    request.stop_learning = {};
+    strcpy(request.stop_learning.shot_id, id);
+    strcpy(request.stop_learning.profile_key, "espresso");
+    request.stop_learning.target_cg = 4000;
+    request.stop_learning.final_yield_cg = 4100;
+    issue(COFFEE_SHOT_REQUEST_STOP_LEARNING_UPDATE, "\"correction_cg\":25");
+    issue(COFFEE_SHOT_REQUEST_STOP_LEARNING_RESET, "\"state\":\"reset\"");
+    request.payload = {};
+    issue(COFFEE_SHOT_REQUEST_TEMPERATURE_LEARNING_RESET, "\"state\":\"reset\"");
+    request.id[0] = 0;
+    request.payload.statistics_page = {};
+    request.payload.statistics_page.to_utc_us = INT64_MAX;
+    issue(COFFEE_SHOT_REQUEST_SHOT_STATISTICS_PAGE, "\"snapshot_rowid\":");
+
     // A failed subsequent transaction must preserve both the completed
     // shot and the previously selected revision across a real reopen.
-    edit.expected_revision = saved.revision;
+    edit.expected_revision = 2;
     edit.pump_strength_percent = 77;
     coffee_sqlite_vfs_fail_next(COFFEE_SQLITE_VFS_FAIL_SYNC);
-    assert((coffee_shot_store_recipe_revise(&db, &edit, &saved) & 255) == SQLITE_IOERR);
+    issue(COFFEE_SHOT_REQUEST_RECIPE_REVISE, nullptr);
+    assert(storage.retry_at_us == now_us() + 5000000ULL);
+    storage.retry_at_us = 0;
     assert(!db.ready && coffee_sqlite_vfs_test_failures_consumed() == 1);
     assert(coffee_shot_store_open(&db, path) == SQLITE_OK);
     assert(coffee_shot_store_selected_recipe(&db, &saved) == SQLITE_OK &&
         saved.revision == 2 && saved.pump_strength_percent == 65);
     assert(coffee_shot_store_shot_detail(&db, id, &shot) == SQLITE_OK && shot.recipe.revision == 1);
+    // The queued profile is a separate allocation. Check the source
+    // document survives a multi-chunk round trip and the response NUL.
+    static char source[9000];
+    memset(source, ' ', sizeof(source));
+    source[0] = '{';
+    source[sizeof(source)-1] = '}';
+    coffee_profile_write_t draft = {};
+    draft.kind = COFFEE_RECIPE_DRAFT;
+    draft.text = source;
+    draft.text_length = sizeof(source);
+    edit.profile = &draft;
+    edit.expected_revision = 0;
+    strcpy(edit.id, "draft");
+    issue(COFFEE_SHOT_REQUEST_RECIPE_CREATE, "\"profile_kind\":\"draft\"");
+    edit.profile = nullptr;
+    strcpy(request.id, "draft");
+    request.revision = 1;
+    issue(COFFEE_SHOT_REQUEST_RECIPE_DETAIL, "\"profile\":{");
+    const char *profile = strstr(output, "\"profile\":") + strlen("\"profile\":");
+    assert(!memcmp(profile, source, sizeof(source)) && !strcmp(profile + sizeof(source), "}"));
+    issue(COFFEE_SHOT_REQUEST_RECIPE_SELECT, nullptr);
+    assert(s_recipes.selected().recipe.revision == 2);
+    issue(COFFEE_SHOT_REQUEST_RECIPE_ARCHIVE, "\"archived\":true");
+    reset_job_slots();
+    storage.json = nullptr;
     coffee_shot_store_close(&db);
     unlink(path);
     rmdir(dir);
@@ -5977,16 +6059,6 @@ int main() {
         submit = extract(source,
             'extern "C" uint32_t coffee_data_plane_shot_submit(',
             'extern "C" bool coffee_data_plane_stop_learning_status(')
-        process_request = extract(source,
-            "__attribute__((noinline))\nvoid process_shot_request(",
-            "void complete_log_request(")
-        self.assertIn("if (stop_learning_request) set_stop_learning_error(error);",
-                      process_request)
-        self.assertIn("finish_stop_learning_request(nullptr, false, nullptr);",
-                      process_request)
-        self.assertIn("if (temperature_learning_request)", process_request)
-        self.assertIn("finish_temperature_learning_request(nullptr, false,",
-                      process_request)
         temperature_pending = extract(source,
             "void finish_temperature_learning_request(",
             "void set_temperature_learning_error(")
@@ -6153,7 +6225,7 @@ int main() {
             source_path.write_text(harness, encoding="utf-8")
             built = subprocess.run([
                 compiler, "-std=c++17", "-I", str(NATIVE),
-                str(source_path), "-o", str(executable),
+                str(source_path), *rust_link_args(), "-o", str(executable),
             ], cwd=ROOT, text=True, capture_output=True, timeout=30)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             completed = subprocess.run([str(executable)], cwd=ROOT,

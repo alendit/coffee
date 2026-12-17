@@ -16,7 +16,6 @@
 #include "shot_recipes.hpp"
 #include "shot_storage.hpp"
 #include "shot_sounds.h"
-#include "shot_json.h"
 #include "resource_history.h"
 #include "shot_store.h"
 #include "stop_learning_queue.h"

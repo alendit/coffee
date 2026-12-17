@@ -40,7 +40,6 @@
 #include "machine_event_subscription.h"
 #include "coffee_profile_metrics.h"
 #include "coffee_panic_record.h"
-#include "shot_json.h"
 #include "resource_history.h"
 #include "ota_transaction.h"
 #include "brew_runtime.h"

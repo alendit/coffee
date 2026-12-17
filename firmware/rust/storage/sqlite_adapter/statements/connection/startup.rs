@@ -73,7 +73,7 @@ impl Store {
             });
         }
     }
-    pub(super) fn available(&mut self) -> bool {
+    pub(in crate::storage) fn available(&mut self) -> bool {
         self.status(|s| s.ready != 0) == Some(true) && self.connected()
     }
     pub(in crate::storage) fn has_error(&mut self) -> bool {

@@ -185,15 +185,19 @@ impl Store {
             }
         })
     }
-    pub(super) fn selected(&mut self, out: &mut MaybeUninit<Recipe>) -> Result {
+    pub(super) fn selected<'a>(
+        &mut self,
+        out: &'a mut MaybeUninit<Recipe>,
+    ) -> Result<&'a mut Recipe> {
         self.statement(
             SELECTED,
             c"read selected recipe",
             c"read selected recipe",
             |row| {
                 row.one()?;
-                row.recipe(0, out.write(Recipe::EMPTY));
-                Ok(())
+                let recipe = out.write(Recipe::EMPTY);
+                row.recipe(0, recipe);
+                Ok(recipe)
             },
         )
     }

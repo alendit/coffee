@@ -10,6 +10,8 @@ mod debug;
 mod history;
 mod learning;
 mod recipes;
+#[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+pub(in crate::storage) use recipes::ProfileWrite;
 mod stage;
 mod startup;
 use core::ffi::{CStr, c_char};
@@ -48,7 +50,7 @@ unsafe extern "C" {
 }
 
 impl Store {
-    fn client(owner: Handle) -> Option<Self> {
+    pub(in crate::storage) fn client(owner: Handle) -> Option<Self> {
         let mut store = Self {
             task: unsafe { storage_task_id() },
             owner,

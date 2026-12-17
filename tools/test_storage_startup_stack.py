@@ -68,23 +68,23 @@ class StorageStartupStackSymbolTests(unittest.TestCase):
 
 
 class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
-    def test_switch_case_debug_line_fallback_finds_recipe_archive_call(self):
+    def test_debug_line_fallback_finds_storage_query_call(self):
         units = read_data_plane_units("storage", "ota")
         locations = _source_function_call_locations(
             units, "void process_shot_request(",
-            "coffee_shot_store_recipe_archive")
+            "coffee_db_query")
         self.assertEqual(len(locations), 1)
         source_name, source_line = locations[0]
         self.assertNotEqual(source_name, "data_plane.cpp")
         debug_lines = "%s %d 0x1000 0 stmt\n" % (source_name, source_line)
         symbol = (0x1000, 0x100, "process_shot_request")
-        edge = ("call8", "coffee_shot_store_recipe_archive")
+        edge = ("call8", "coffee_db_query")
         with mock.patch("tools.check_storage_startup_stack._direct_edges",
                         return_value=(edge,)):
             edges = _source_line_direct_edges(None, None, symbol,
                 debug_lines, source_name, (source_line,))
         _require_direct_call_edge("process_shot_request",
-                                  "coffee_shot_store_recipe_archive", edges)
+                                  "coffee_db_query", edges)
         wrong_file = "data_plane.cpp %d 0x1000 0 stmt\n" % source_line
         with mock.patch("tools.check_storage_startup_stack._direct_edges",
                         return_value=(edge,)):
@@ -113,11 +113,11 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
         self.assertEqual(mapped, (0x1000,))
         self.assertEqual(wrong_file, ())
 
-    def test_true_missing_switch_call_still_fails(self):
+    def test_missing_storage_query_call_still_fails(self):
         units = read_data_plane_units("storage", "ota")
         locations = _source_function_call_locations(
             units, "void process_shot_request(",
-            "coffee_shot_store_recipe_archive")
+            "coffee_db_query")
         source_name, source_line = locations[0]
         debug_lines = "%s %d 0x1000 0 stmt\n" % (source_name, source_line)
         symbol = (0x1000, 0x100, "process_shot_request")
@@ -128,7 +128,7 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,
                 "compiled direct call edge missing: process_shot_request -> "):
             _require_direct_call_edge("process_shot_request",
-                                      "coffee_shot_store_recipe_archive", edges)
+                                      "coffee_db_query", edges)
 
     def test_source_preflight_rejects_missing_poc_writer_dispatch(self):
         source = read_native_source("data_plane.cpp")

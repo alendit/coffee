@@ -657,6 +657,32 @@ typedef struct {
     };
 } coffee_shot_request_t;
 
+// The query owner publishes a receipt only after the current operation
+// releases its SQLite loans. Scratch remains valid until the next request.
+typedef struct {
+    uint64_t retry_at_us;
+    uint32_t queue_us;
+    uint32_t length;
+    uint32_t capacity;
+    uint32_t next_offset;
+    uint32_t sqlite_us;
+    uint32_t json_us;
+    uint8_t eof;
+    uint8_t publication;
+} coffee_query_reply_t;
+enum { COFFEE_QUERY_RECIPE = 1, COFFEE_QUERY_SHOT = 2,
+       COFFEE_QUERY_STOP = 3, COFFEE_QUERY_TEMPERATURE = 4 };
+#ifdef __cplusplus
+extern "C" {
+#endif
+uint8_t coffee_query_admit(const coffee_shot_request_t *request);
+int coffee_db_query(void *db, const coffee_shot_request_t *request,
+                    void *scratch, size_t scratch_bytes, char *json,
+                    size_t capacity, coffee_query_reply_t *reply);
+#ifdef __cplusplus
+}
+#endif
+
 typedef struct {
     uint8_t loaded;
     uint8_t pending;

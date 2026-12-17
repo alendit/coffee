@@ -1,12 +1,14 @@
 //! Borrow the existing PSRAM result pages. No page is ever built on
 //! the task stack. Release all SQLite loans before returning to a client.
 use super::{Handle, MISUSE, Store, identifier};
+#[cfg(not(target_arch = "xtensa"))]
 use crate::{
-    snapshots::{
-        PressurePage, SamplePage, ScalePage, ShotPage, ShotRecord, ShotReview, StatisticsPage,
-        ThermalRecord,
-    },
-    storage::history::{Statistics, Window},
+    snapshots::{PressurePage, ScalePage, ShotPage, ShotReview, StatisticsPage},
+    storage::history::Statistics,
+};
+use crate::{
+    snapshots::{SamplePage, ShotRecord, ThermalRecord},
+    storage::history::Window,
 };
 use core::mem::MaybeUninit;
 const RANGE: i32 = 25;
@@ -20,6 +22,7 @@ unsafe fn init<T>(out: &mut MaybeUninit<T>) -> &mut T {
     }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 macro_rules! stream {
     ($name:ident,$ty:ty,$call:ident) => {
         #[unsafe(no_mangle)]
@@ -48,8 +51,11 @@ macro_rules! stream {
         }
     };
 }
+#[cfg(not(target_arch = "xtensa"))]
 stream!(coffee_shot_store_sample_page, SamplePage, samples);
+#[cfg(not(target_arch = "xtensa"))]
 stream!(coffee_shot_store_scale_event_page, ScalePage, scale_page);
+#[cfg(not(target_arch = "xtensa"))]
 stream!(
     coffee_shot_store_pressure_event_page,
     PressurePage,
@@ -110,6 +116,7 @@ unsafe extern "C" fn coffee_shot_store_shot_detail(
         .err()
         .unwrap_or(0)
 }
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_shot_store_shot_page(
     owner: Handle,
@@ -124,6 +131,7 @@ unsafe extern "C" fn coffee_shot_store_shot_page(
         .err()
         .unwrap_or(0)
 }
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_shot_store_review(
     owner: Handle,
@@ -138,6 +146,7 @@ unsafe extern "C" fn coffee_shot_store_review(
     };
     db.review(&key, edit, out).err().unwrap_or(0)
 }
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_shot_store_shot_statistics_page(
     owner: Handle,

@@ -202,6 +202,10 @@ impl Value for i16 {
 
 pub(super) enum Response<'a> {
     Recipe(&'a Recipe),
+    #[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+    Archived(&'a [u8; 33]),
+    #[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+    Learning(u32, Option<i32>),
     Detail(&'a ShotRecord),
     Review(&'a ShotReview),
     Statistics(&'a StatisticsPage),
@@ -217,6 +221,30 @@ impl Response<'_> {
         let mut w = Writer::new(output);
         match self {
             Self::Recipe(r) => w.recipe(r),
+            #[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+            Self::Archived(id) => {
+                w.begin(false);
+                w.field("id", id);
+                w.field("archived", true);
+                w.end();
+            }
+            #[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+            Self::Learning(revision, correction) => {
+                w.begin(false);
+                w.field(
+                    "state",
+                    if correction.is_some() {
+                        "saved"
+                    } else {
+                        "reset"
+                    },
+                );
+                if let Some(value) = correction {
+                    w.field("correction_cg", value);
+                }
+                w.field("revision", revision);
+                w.end();
+            }
             Self::Detail(r) => w.shot(r, true),
             Self::Review(r) => w.review(r),
             Self::Statistics(p) => w.statistics(p)?,

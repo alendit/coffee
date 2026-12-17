@@ -120,6 +120,8 @@ const RECORDS: &[(&str, &str)] = &[
     ("shot_page", "ShotPage"),
     ("shot_statistics_record", "StatisticsRecord"),
     ("shot_statistics_page", "StatisticsPage"),
+    ("shot_statistics_page_request", "StatisticsRequest"),
+    ("query_reply", "QueryReply"),
     ("shot_sample", "ShotSample"),
     ("shot_thermal_record", "ThermalRecord"),
     ("shot_sample_page", "SamplePage"),
@@ -261,6 +263,53 @@ fn main() {
         .unwrap();
     }
     fs::write(output.join("recipe_constants.rs"), constants).unwrap();
+    let mut requests = String::new();
+    let tags = source
+        .split_once("} coffee_shot_request_kind_t;")
+        .unwrap()
+        .0
+        .rsplit_once("typedef enum {")
+        .unwrap()
+        .1;
+    for (i, tag) in tags
+        .split_terminator(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .enumerate()
+    {
+        let name = tag.strip_prefix("COFFEE_SHOT_REQUEST_").unwrap();
+        let name = if i == 0 {
+            name.strip_suffix(" = 1").unwrap()
+        } else {
+            name
+        };
+        writeln!(requests, "pub(super) const {name}:u8 = {};", i + 1).unwrap();
+    }
+    for key in [
+        "LOG_PAGE_MAX",
+        "RECIPE_PAGE_MAX",
+        "SHOT_PAGE_MAX",
+        "SHOT_STATISTICS_PAGE_MAX",
+        "SHOT_SAMPLE_PAGE_MAX",
+        "SHOT_SCALE_EVENT_PAGE_MAX",
+        "SHOT_PRESSURE_EVENT_PAGE_MAX",
+        "SHOT_RECORDING_PAGE_MAX",
+        "SHOT_RECORDING_COLUMNS_PAGE_MAX",
+    ] {
+        let ty = if key == "LOG_PAGE_MAX" {
+            requests.push_str("#[cfg(any(target_arch=\"xtensa\",feature=\"machine-host\"))]\n");
+            "usize"
+        } else {
+            "u16"
+        };
+        writeln!(
+            requests,
+            "pub(super) const {key}:{ty} = {};",
+            sizes[format!("COFFEE_{key}").as_str()]
+        )
+        .unwrap();
+    }
+    fs::write(output.join("query_codes.rs"), requests).unwrap();
     let mut learning = String::new();
     for suffix in ["SEED_GAIN_MICRO_C_S", "SEED_DELAY_MS"] {
         writeln!(

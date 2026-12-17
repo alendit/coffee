@@ -221,7 +221,7 @@ def verify(rust):
                 "sqlite3Initialize", "pcache1Init", "pcache1Shutdown",
                 "sqlite3MemInit", "memsys5Init", "sqlite3MemShutdown", "memsys5Shutdown",
                 "sqlite3BeginBenignMalloc", "sqlite3EndBenignMalloc",
-                "coffee_shot_store_flow_debug_page", "coffee_network_stream_start",
+                "coffee_db_query", "coffee_network_stream_start",
                 "coffee_network_stream_next", "coffee_network_stream_release",
                 "coffee_network_stream_finish", "coffee_net_spawn",
                 "coffee_net_delete_task", "coffee_net_alloc", "coffee_net_free",

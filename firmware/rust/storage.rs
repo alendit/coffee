@@ -11,13 +11,18 @@ mod events;
 #[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
 mod history;
 mod json;
+#[cfg(not(target_arch = "xtensa"))]
 mod json_adapter;
 #[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
 mod learning;
 #[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
 mod queries;
+#[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+mod query;
 #[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
 mod recipes;
+mod request;
+mod request_adapter;
 #[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
 mod schema;
 #[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]

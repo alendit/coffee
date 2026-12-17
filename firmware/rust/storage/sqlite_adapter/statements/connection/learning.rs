@@ -1,10 +1,13 @@
 //! Borrow inputs for one storage request. Publish an update only after
 //! the transaction has committed, including when SQLite rejects a write.
 use super::{Handle, MISUSE, Store};
-use crate::snapshots::{ModelFit, StopLearning, StopUpdate, TemperatureLearning};
+#[cfg(not(target_arch = "xtensa"))]
+use crate::snapshots::StopUpdate;
+use crate::snapshots::{ModelFit, StopLearning, TemperatureLearning};
 use core::mem::MaybeUninit;
 const RANGE: i32 = 25;
 
+#[cfg(not(target_arch = "xtensa"))]
 unsafe fn key<'a>(p: *const u8) -> Option<&'a [u8]> {
     if p.is_null() {
         return None;
@@ -42,6 +45,7 @@ unsafe extern "C" fn coffee_shot_store_stop_learning_load(
         .err()
         .unwrap_or(0)
 }
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_shot_store_stop_learning_apply(
     owner: Handle,
@@ -55,6 +59,7 @@ unsafe extern "C" fn coffee_shot_store_stop_learning_apply(
         db.stop_update(s, &u.profile_key, Some(u))
     })
 }
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_shot_store_stop_learning_reset(
     owner: Handle,
@@ -79,6 +84,7 @@ unsafe extern "C" fn coffee_shot_store_temperature_learning_load(
         .err()
         .unwrap_or(0)
 }
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_shot_store_temperature_learning_reset(
     owner: Handle,

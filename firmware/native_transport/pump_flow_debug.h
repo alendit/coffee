@@ -233,7 +233,7 @@ typedef struct coffee_pump_flow_debug_page {
         COFFEE_PUMP_FLOW_DEBUG_PAGE_MAX];
 } coffee_pump_flow_debug_page_t;
 
-#ifdef __cplusplus
+#if defined(__cplusplus) && !defined(ESP_PLATFORM)
 extern "C" size_t coffee_debug_json(const coffee_pump_flow_debug_page_t *,
     const char *, uint32_t, char *, size_t);
 #endif

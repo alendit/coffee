@@ -30,133 +30,14 @@ extern "C" uint32_t coffee_data_plane_request_log_range(const char *name,
 extern "C" uint32_t coffee_data_plane_shot_submit(
     const coffee_shot_request_t *request) {
     if (request == nullptr || s_shot_job_queue == nullptr) return 0;
-    uint8_t job_kind = kJobRecipe;
-    switch (request->kind) {
-        case COFFEE_SHOT_REQUEST_RECIPE_CREATE:
-        case COFFEE_SHOT_REQUEST_RECIPE_REVISE:
-        case COFFEE_SHOT_REQUEST_RECIPE_ARCHIVE:
-        case COFFEE_SHOT_REQUEST_RECIPE_SELECT:
-        case COFFEE_SHOT_REQUEST_RECIPE_DETAIL:
-            if (request->kind != COFFEE_SHOT_REQUEST_RECIPE_CREATE &&
-                request->kind != COFFEE_SHOT_REQUEST_RECIPE_REVISE &&
-                request->id[0] == '\0') return 0;
-            break;
-        case COFFEE_SHOT_REQUEST_RECIPE_PAGE:
-            if (request->limit == 0 ||
-                request->limit > COFFEE_RECIPE_PAGE_MAX ||
-                request->offset > 100000) return 0;
-            break;
-        case COFFEE_SHOT_REQUEST_SHOT_PAGE:
-            job_kind = kJobShot;
-            if (request->limit == 0 || request->limit > COFFEE_SHOT_PAGE_MAX ||
-                request->offset > 100000) return 0;
-            break;
-        case COFFEE_SHOT_REQUEST_SHOT_STATISTICS_PAGE:
-            job_kind = kJobShot;
-            if (request->payload.statistics_page.from_utc_us < 0 ||
-                request->payload.statistics_page.to_utc_us <=
-                    request->payload.statistics_page.from_utc_us ||
-                request->limit == 0 ||
-                request->limit > COFFEE_SHOT_STATISTICS_PAGE_MAX ||
-                request->payload.statistics_page.snapshot_rowid < 0 ||
-                (!request->payload.statistics_page.has_snapshot &&
-                    request->payload.statistics_page.snapshot_rowid != 0) ||
-                (request->payload.statistics_page.has_cursor &&
-                    (!request->payload.statistics_page.has_snapshot ||
-                     request->payload.statistics_page.cursor_start_utc_us <
-                        request->payload.statistics_page.from_utc_us ||
-                     request->payload.statistics_page.cursor_start_utc_us >=
-                        request->payload.statistics_page.to_utc_us ||
-                     request->id[0] == '\0')) ||
-                (!request->payload.statistics_page.has_cursor &&
-                    request->id[0] != '\0'))
-                return 0;
-            break;
-        case COFFEE_SHOT_REQUEST_SHOT_DETAIL:
-        case COFFEE_SHOT_REQUEST_REVIEW_GET:
-        case COFFEE_SHOT_REQUEST_REVIEW_SAVE:
-            job_kind = kJobShot;
-            if (request->id[0] == '\0') return 0;
-            break;
-        case COFFEE_SHOT_REQUEST_SHOT_SAMPLES:
-            job_kind = kJobShot;
-            if (request->id[0] == '\0' || request->limit == 0 ||
-                request->limit > COFFEE_SHOT_SAMPLE_PAGE_MAX ||
-                request->offset > 100000) return 0;
-            break;
-        case COFFEE_SHOT_REQUEST_SHOT_SCALE_EVENTS:
-            job_kind = kJobShot;
-            if (request->id[0] == '\0' || request->limit == 0 ||
-                request->limit > COFFEE_SHOT_SCALE_EVENT_PAGE_MAX ||
-                request->offset > 100000) return 0;
-            break;
-        case COFFEE_SHOT_REQUEST_SHOT_PRESSURE_EVENTS:
-            job_kind = kJobShot;
-            if (request->id[0] == '\0' || request->limit == 0 ||
-                request->limit > COFFEE_SHOT_PRESSURE_EVENT_PAGE_MAX ||
-                request->offset > 100000) return 0;
-            break;
-        case COFFEE_SHOT_REQUEST_RECORDING_SAMPLES:
-        case COFFEE_SHOT_REQUEST_RECORDING_SCALE_EVENTS:
-        case COFFEE_SHOT_REQUEST_RECORDING_PRESSURE_EVENTS:
-            job_kind = kJobShot;
-            if (request->id[0] == '\0' || request->limit == 0 ||
-                request->recording_columns > 2 ||
-                request->limit > (request->recording_columns ?
-                    COFFEE_SHOT_RECORDING_COLUMNS_PAGE_MAX :
-                    COFFEE_SHOT_RECORDING_PAGE_MAX) ||
-                request->offset > 100000) return 0;
-            break;
-        case COFFEE_SHOT_REQUEST_FLOW_DEBUG_PAGE:
-            job_kind = kJobShot;
-            if (request->id[0] == '\0' || request->limit == 0 ||
-                request->limit > 4U || request->offset > 100000)
-                return 0;
-            break;
-        case COFFEE_SHOT_REQUEST_STOP_LEARNING_UPDATE: {
-            job_kind = kJobShot;
-            const coffee_stop_learning_update_t &update =
-                request->stop_learning;
-            const size_t profile_length = strnlen(update.profile_key,
-                sizeof(update.profile_key));
-            const size_t shot_length = strnlen(update.shot_id,
-                sizeof(update.shot_id));
-            if (profile_length == 0 || profile_length >=
-                    sizeof(update.profile_key) || shot_length == 0 ||
-                shot_length >= sizeof(update.shot_id) ||
-                update.target_cg <= 0 || update.final_yield_cg < 0) return 0;
-            break;
-        }
-        case COFFEE_SHOT_REQUEST_STOP_LEARNING_RESET: {
-            job_kind = kJobShot;
-            const size_t profile_length = strnlen(
-                request->stop_learning.profile_key,
-                sizeof(request->stop_learning.profile_key));
-            if (profile_length >= sizeof(request->stop_learning.profile_key))
-                return 0;
-            break;
-        }
-        case COFFEE_SHOT_REQUEST_TEMPERATURE_LEARNING_RESET: {
-            job_kind = kJobShot;
-            const size_t profile_length = strnlen(
-                request->payload.temperature_learning_profile_key,
-                sizeof(request->payload.temperature_learning_profile_key));
-            if (profile_length >=
-                    sizeof(request->payload.temperature_learning_profile_key))
-                return 0;
-            break;
-        }
-        default:
-            return 0;
-    }
+    const uint8_t admitted_kind = coffee_query_admit(request);
+    if (!admitted_kind) return 0;
+    const uint8_t job_kind = admitted_kind == COFFEE_QUERY_RECIPE ? kJobRecipe : kJobShot;
     coffee_shot_request_t queued = *request;
     queued.job_id = new_job(job_kind, 1);
     queued.submitted_at_us = now_us();
-    const bool stop_learning_request =
-        request->kind == COFFEE_SHOT_REQUEST_STOP_LEARNING_UPDATE ||
-        request->kind == COFFEE_SHOT_REQUEST_STOP_LEARNING_RESET;
-    const bool temperature_learning_request =
-        request->kind == COFFEE_SHOT_REQUEST_TEMPERATURE_LEARNING_RESET;
+    const bool stop_learning_request = admitted_kind == COFFEE_QUERY_STOP;
+    const bool temperature_learning_request = admitted_kind == COFFEE_QUERY_TEMPERATURE;
     if (stop_learning_request) {
         portENTER_CRITICAL(&s_lock);
         const bool admitted = coffee_stop_learning_pending_begin(

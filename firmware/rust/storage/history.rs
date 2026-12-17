@@ -212,12 +212,12 @@ impl Store {
         Ok(())
     }
 
-    pub(super) fn review(
+    pub(super) fn review<'a>(
         &mut self,
         id: &[u8],
         edit: Option<&ShotReview>,
-        dest: &mut core::mem::MaybeUninit<ShotReview>,
-    ) -> Result {
+        dest: &'a mut core::mem::MaybeUninit<ShotReview>,
+    ) -> Result<&'a mut ShotReview> {
         if edit.is_some_and(|e| {
             e.revision >= i32::MAX as u32
                 || !terminated(&e.notes)
@@ -247,7 +247,7 @@ impl Store {
                 Ok(out)
             })
             .map_err(|code| self.shot_error(code))?;
-        let Some(e) = edit else { return Ok(()) };
+        let Some(e) = edit else { return Ok(out) };
         if e.revision != out.revision {
             return Err(self.error(c"shot review has changed", CONFLICT));
         }
@@ -272,7 +272,7 @@ impl Store {
         out.scores = e.scores;
         out.notes = e.notes;
         out.revision += 1;
-        Ok(())
+        Ok(out)
     }
 }
 fn terminated(bytes: &[u8]) -> bool {
