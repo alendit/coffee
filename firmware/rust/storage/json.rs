@@ -120,6 +120,7 @@ impl<'a> Writer<'a> {
         }
     }
 
+    #[inline(always)]
     fn field(&mut self, key: &str, v: impl Value) {
         self.key(key);
         v.write(self);
@@ -166,7 +167,7 @@ impl Value for f32 {
     #[inline(never)]
     fn write(self, w: &mut Writer) {
         let number = crate::display::json_real(self);
-        for b in number {
+        for &b in &number {
             if b == 0 {
                 break;
             }

@@ -69,6 +69,7 @@ impl Writer<'_> {
         self.end();
     }
 
+    #[inline(never)]
     pub(super) fn review(&mut self, r: &ShotReview) {
         self.begin(false);
         self.field("revision", r.revision);
@@ -83,6 +84,7 @@ impl Writer<'_> {
         self.end();
     }
 
+    #[inline(never)]
     pub(super) fn statistics(&mut self, p: &StatisticsPage) -> Option<()> {
         let shots = p.shots.get(..p.count as usize)?;
         self.begin(false);
@@ -260,6 +262,7 @@ impl Writer<'_> {
         }
     }
 
+    #[inline(never)]
     fn trace(&mut self, r: &ShotRecord) {
         const PUMP: [&str; 5] = ["off", "drive", "water_flow", "pressure", "time"];
         const UNIT: [&str; 5] = ["", "percent", "estimated_inlet_mL/s", "bar", "cup_g/s"];

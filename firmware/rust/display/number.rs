@@ -124,7 +124,7 @@ impl Text<'_> {
 // Storage and display use the same binary-to-decimal rounding. The largest
 // f32 coefficient has 112 decimal digits (24 bits times 5^149), so the
 // storage task needs 28 base-10000 words, not the full panel workspace.
-#[inline(never)]
+#[inline(always)]
 pub(crate) fn json_real(value: f32) -> [u8; 24] {
     let mut buf = Buffer::default();
     if value.is_finite() {

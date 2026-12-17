@@ -710,7 +710,7 @@ def check(objdump, elf, symbols, frame_sets, evidence=None, *, recovery=False):
         if address in data and name not in roots:
             continue
         if (name in roots or name.startswith(("coffee::", "<coffee::", "core::", "<core::", "<["))
-                or " as core::" in name):
+                or " as core::" in name or " as coffee::" in name):
             if address in functions:
                 # The linker can fold equivalent immutable and mutable
                 # iterator helpers. Only merge identical instruction ranges
