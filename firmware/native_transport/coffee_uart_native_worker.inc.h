@@ -542,28 +542,13 @@ static bool forward_read_chunk(unsigned direction, const uint8_t *bytes,
     return false;
 }
 
-static void command_receipt_update(uint32_t id, uint8_t state,
-                                   size_t enqueued, uint8_t error,
-                                   uint64_t tx_fifo_enqueued_us) {
+static void command_receipt_update(uint32_t id, coffee_forward_result_t result,
+                                   size_t enqueued, uint64_t at) {
     state_lock();
-    for (unsigned i = 0; i < COFFEE_COMMAND_RECEIPTS; i++) {
-        coffee_command_receipt_t *receipt = &coffee_uart.command_receipts[i];
-        if (receipt->id == id) {
-            receipt->state = state;
-            receipt->enqueued = (uint16_t)enqueued;
-            receipt->error = error;
-            receipt->queue_to_tx_fifo_valid = false;
-            if (enqueued != 0 && tx_fifo_enqueued_us != 0 &&
-                tx_fifo_enqueued_us >= receipt->queued_at_us) {
-                uint64_t elapsed = tx_fifo_enqueued_us - receipt->queued_at_us;
-                receipt->queue_to_tx_fifo_us = elapsed > UINT32_MAX ?
-                    UINT32_MAX : (uint32_t)elapsed;
-                receipt->queue_to_tx_fifo_valid = true;
-            }
-            break;
-        }
-    }
+    uint8_t fault = coffee_command_finish(&coffee_uart.receipts, id, result,
+                                           (uint16_t)enqueued, at);
     state_unlock();
+    if (fault) mark_worker_fault(fault);
 }
 
 static void generated_command_remove_pending_locked(unsigned direction) {
@@ -577,7 +562,7 @@ static void cancel_queued_generated_command(
     state_lock();
     generated_command_remove_pending_locked(direction);
     state_unlock();
-    command_receipt_update(command->id, 4, 0, COFFEE_ERR_CANCELLED, 0);
+    command_receipt_update(command->id, COFFEE_FORWARD_CANCELLED, 0, 0);
 }
 
 static bool coffee_uart_startup_prime_generated_command_allowed(
@@ -609,6 +594,7 @@ static void complete_generated_command(unsigned direction,
         coffee_uart_startup_prime_generated_command_allowed(
             (coffee_direction_t)direction)) {
         if (!service_control_direction(direction)) {
+            command_receipt_update(command->id, COFFEE_FORWARD_CANCELLED, 0, 0);
             state_lock();
             coffee_uart.control_inflight_mask &= (uint8_t)~direction_bit;
             state_unlock();
@@ -619,57 +605,21 @@ static void complete_generated_command(unsigned direction,
         state_unlock();
     }
 
-    if (command->direction != direction) {
-        command_receipt_update(command->id, 4, 0, COFFEE_ERR_TX_IO, 0);
-        state_lock();
-        coffee_uart.control_inflight_mask &= (uint8_t)~direction_bit;
-        state_unlock();
-        mark_worker_fault(COFFEE_ERR_TX_IO);
-        return;
-    }
-    if (control_owned) {
-        command_receipt_update(command->id, 4, 0,
-                               COFFEE_ERR_CONTROL_OWNS_TARGET, 0);
-        state_lock();
-        coffee_uart.control_inflight_mask &= (uint8_t)~direction_bit;
-        state_unlock();
-        return;
-    }
-    if (command->run_generation != run_generation ||
-        !generated_command_running()) {
-        command_receipt_update(command->id, 4, 0, COFFEE_ERR_CANCELLED, 0);
-        state_lock();
-        coffee_uart.control_inflight_mask &= (uint8_t)~direction_bit;
-        state_unlock();
-        return;
-    }
-
     size_t enqueued = 0;
-    uint64_t tx_fifo_enqueued_us = 0;
-    coffee_forward_result_t result = forward_target_chunk(
-        direction, command->bytes, command->length,
-        COFFEE_ORIGIN_GENERATED, 0, &enqueued,
-        &tx_fifo_enqueued_us);
-    uint8_t receipt_state = result == COFFEE_FORWARD_COMPLETE ? 2 :
-        enqueued != 0 ? 3 : 4;
-    uint8_t error = result == COFFEE_FORWARD_COMPLETE ? COFFEE_OK :
-        result == COFFEE_FORWARD_CONTROL_OWNED ?
-            COFFEE_ERR_CONTROL_OWNS_TARGET :
-        result == COFFEE_FORWARD_LOCK_TIMEOUT ? COFFEE_ERR_BUSY :
-        result == COFFEE_FORWARD_CANCELLED ? COFFEE_ERR_CANCELLED :
-        result == COFFEE_FORWARD_STALLED ? COFFEE_ERR_TX_STALLED :
-        COFFEE_ERR_TX_IO;
-    command_receipt_update(command->id, receipt_state, enqueued, error,
-                           tx_fifo_enqueued_us);
+    uint64_t at = 0;
+    coffee_forward_result_t result;
+    if (command->direction != direction) result = COFFEE_FORWARD_IO_ERROR;
+    else if (control_owned) result = COFFEE_FORWARD_CONTROL_OWNED;
+    else if (command->run_generation != run_generation || !generated_command_running())
+        result = COFFEE_FORWARD_CANCELLED;
+    else result = forward_target_chunk(direction, command->bytes, command->length,
+        COFFEE_ORIGIN_GENERATED, 0, &enqueued, &at);
     state_lock();
+    uint8_t fault = coffee_command_finish(&coffee_uart.receipts, command->id, result,
+                                           (uint16_t)enqueued, at);
     coffee_uart.control_inflight_mask &= (uint8_t)~direction_bit;
     state_unlock();
-    if (result == COFFEE_FORWARD_STALLED ||
-        result == COFFEE_FORWARD_IO_ERROR ||
-        result == COFFEE_FORWARD_INVALID_WRITE) {
-        mark_worker_fault(result == COFFEE_FORWARD_STALLED ?
-                          COFFEE_ERR_TX_STALLED : COFFEE_ERR_TX_IO);
-    }
+    if (fault) mark_worker_fault(fault);
 }
 
 static void cancel_worker_commands_before_exit(unsigned direction) {

@@ -94,7 +94,6 @@ extern bool coffee_data_plane_job(uint32_t job_id, coffee_data_job_t *job);
 #define COFFEE_UART_EVENT_ATTACH_ATTEMPTS (COFFEE_UART_EVENT_QUEUE + 1U)
 #define COFFEE_QUEUE_SET_QUIESCE_ATTEMPTS 4U
 #define COFFEE_GENERATED_COMMAND_LIMIT COFFEE_COMMAND_QUEUE_DEPTH
-#define COFFEE_COMMAND_RECEIPTS 16
 #define COFFEE_TRANSPORT_REVISION "coffee-uart-native-v5"
 #define COFFEE_PORT_REVISION "esp32"
 #define COFFEE_FIRMWARE_REVISION \
@@ -128,6 +127,14 @@ extern bool coffee_data_plane_job(uint32_t job_id, coffee_data_job_t *job);
      UART_INTR_CMD_CHAR_DET)
 
 #include "client_commands.h"
+#include "generated_commands.h"
+_Static_assert(COFFEE_FORWARD_COMPLETE == 0 && COFFEE_FORWARD_IO_ERROR == 1 &&
+               COFFEE_FORWARD_STALLED == 2 && COFFEE_FORWARD_CANCELLED == 3 &&
+               COFFEE_FORWARD_INVALID_WRITE == 4 && COFFEE_FORWARD_LOCK_TIMEOUT == 5 &&
+               COFFEE_FORWARD_CONTROL_OWNED == 6, "forward receipt codes");
+_Static_assert(COFFEE_OK == 0 && COFFEE_ERR_BUSY == 1 && COFFEE_ERR_TX_IO == 7 &&
+               COFFEE_ERR_TX_STALLED == 8 && COFFEE_ERR_CANCELLED == 9 &&
+               COFFEE_ERR_CONTROL_OWNS_TARGET == 11, "generated command errors");
 _Static_assert(COFFEE_STATE_RUNNING == 2, "client lifecycle code");
 
 extern bool coffee_machine_uart_reserve_native(uint32_t mask);
@@ -141,18 +148,6 @@ typedef struct {
     uint8_t length;
     uint8_t bytes[COFFEE_TRANSPORT_CHUNK_BYTES];
 } coffee_generated_command_t;
-
-typedef struct {
-    uint32_t id;
-    uint16_t requested;
-    uint16_t enqueued;
-    uint8_t state;
-    uint8_t direction;
-    uint8_t error;
-    uint64_t queued_at_us;
-    uint32_t queue_to_tx_fifo_us;
-    bool queue_to_tx_fifo_valid;
-} coffee_command_receipt_t;
 
 typedef struct {
     coffee_lifecycle_t published_lifecycle;
@@ -200,7 +195,6 @@ typedef struct {
     uint32_t framing_errors;
     uint32_t parity_errors;
     uint32_t worker_errors;
-    uint32_t next_command_id;
     uint32_t run_generation;
     coffee_control_request_ledger_t control_ledger;
     uint8_t control_owned_mask;
@@ -210,8 +204,7 @@ typedef struct {
     uint8_t control_inflight_mask;
     coffee_generated_admission_t generated_admission;
     char control_last_session_id[COFFEE_CONTROL_SESSION_ID_BYTES];
-    uint8_t command_receipt_next;
-    coffee_command_receipt_t command_receipts[COFFEE_COMMAND_RECEIPTS];
+    coffee_receipts_t receipts;
     char profile_revision[65];
     coffee_client_t client;
 } coffee_uart_state_t;

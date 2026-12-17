@@ -85,13 +85,7 @@ static mp_obj_t coffee_uart_command_status(mp_obj_t id_object) {
     uint32_t id = (uint32_t)mp_obj_get_int(id_object);
     coffee_command_receipt_t snapshot = {0};
     state_lock();
-    for (unsigned i = 0; i < COFFEE_COMMAND_RECEIPTS; i++) {
-        if (coffee_uart.command_receipts[i].id == id) {
-            snapshot = coffee_uart.command_receipts[i];
-            break;
-        }
-    }
+    coffee_command_read(&coffee_uart.receipts, id, &snapshot);
     state_unlock();
-    snapshot.id = id;
     return command_receipt_dict(&snapshot);
 }

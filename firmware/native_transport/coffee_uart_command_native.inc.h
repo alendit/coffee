@@ -1,18 +1,3 @@
-static coffee_command_receipt_t *command_receipt_reserve_locked(void) {
-    for (unsigned offset = 0; offset < COFFEE_COMMAND_RECEIPTS; offset++) {
-        unsigned index = (coffee_uart.command_receipt_next + offset) %
-            COFFEE_COMMAND_RECEIPTS;
-        coffee_command_receipt_t *receipt =
-            &coffee_uart.command_receipts[index];
-        if (receipt->state != 1) {
-            coffee_uart.command_receipt_next = (uint8_t)(
-                (index + 1U) % COFFEE_COMMAND_RECEIPTS);
-            return receipt;
-        }
-    }
-    return NULL;
-}
-
 typedef enum {
     COMMAND_ACCEPTED, COMMAND_INVALID, COMMAND_OFFLINE, COMMAND_OWNED,
     COMMAND_NO_WORKER, COMMAND_NO_RECEIPT,
@@ -57,34 +42,23 @@ static command_result_t enqueue_command_native(coffee_direction_t direction,
         state_unlock();
         return COMMAND_OWNED;
     }
-    coffee_command_receipt_t *receipt = command_receipt_reserve_locked();
-    if (!receipt) {
+    command.id = coffee_command_issue(&coffee_uart.receipts, command.direction,
+                                      command.length, command.queued_at_us);
+    if (!command.id) {
         state_unlock();
         return COMMAND_NO_RECEIPT;
     }
     command.run_generation = coffee_uart.run_generation;
-    command.id = ++coffee_uart.next_command_id;
-    if (!command.id) command.id = ++coffee_uart.next_command_id;
-    *receipt = (coffee_command_receipt_t){
-        .id = command.id, .requested = (uint16_t)length, .state = 1,
-        .direction = (uint8_t)direction, .queued_at_us = command.queued_at_us,
-    };
+    bool sent = false;
     if (coffee_generated_admission_reserve(&coffee_uart.generated_admission,
                                           direction, COFFEE_GENERATED_COMMAND_LIMIT)) {
         state_unlock();
-        const bool sent = xQueueSend(queue, &command, 0) == pdTRUE;
+        sent = xQueueSend(queue, &command, 0) == pdTRUE;
         state_lock();
         coffee_generated_admission_submission_complete(
             &coffee_uart.generated_admission, direction, sent);
-        if (!sent) {
-            receipt->state = 4;
-            receipt->error = COFFEE_ERR_BUSY;
-        }
-    } else {
-        receipt->state = 4;
-        receipt->error = COFFEE_ERR_BUSY;
     }
-    *snapshot = *receipt;
+    coffee_command_submitted(&coffee_uart.receipts, command.id, sent, snapshot);
     state_unlock();
     return COMMAND_ACCEPTED;
 }

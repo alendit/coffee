@@ -8,7 +8,7 @@
 
 typedef void *QueueHandle_t, *QueueSetHandle_t, *SemaphoreHandle_t, *TaskHandle_t, *EventGroupHandle_t;
 typedef int portMUX_TYPE;
-#define COFFEE_COMMAND_RECEIPTS 16
+#include "generated_commands.h"
 #define COFFEE_GENERATED_COMMAND_LIMIT 8
 #define COFFEE_PORT_MASK 3
 #define COFFEE_FIRMWARE_REVISION "firmware"
@@ -153,7 +153,8 @@ int main(void) {
             assert(!coffee_control_authority(&core).session_active && !control_session_matches_locked("old"));
             assert(!coffee_control_direction_enabled(&core, COFFEE_DIR_GICAR_TO_LCC));
             assert(coffee_uart.control_owned_mask == 1); // Partial LCC frame only.
-            assert(!coffee_uart.command_receipts[0].id);
+            coffee_command_read(&coffee_uart.receipts, receipt.id, &receipt);
+            assert(receipt.state == 0);
             assert(enqueue_command_native(0, bytes, 1, &receipt) == COMMAND_OFFLINE);
             // The new client may attach before the remaining stock bytes arrive.
             assert(coffee_machine_attach(second, profile) == MACHINE_ATTACHED);

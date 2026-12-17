@@ -238,6 +238,8 @@ ROOTS = OTA_COMMON | {
     "coffee_client_begin", "coffee_client_next", "coffee_client_detach",
     "coffee_client_present", "coffee_client_matches", "coffee_client_running",
     "coffee_client_snapshot",
+    "coffee_command_issue", "coffee_command_submitted", "coffee_command_finish",
+    "coffee_command_read", "coffee_commands_clear",
     "coffee_db_claim", "coffee_db_release", "coffee_db_current",
     "coffee_db_transaction", "coffee_db_attach", "coffee_db_resource", "coffee_db_event",
     "coffee_db_register", "coffee_db_borrow", "coffee_db_retire",

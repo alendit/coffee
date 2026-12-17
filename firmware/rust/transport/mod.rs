@@ -3,6 +3,8 @@ use core::mem::MaybeUninit;
 
 pub(crate) mod capture;
 mod profile;
+mod receipt_adapter;
+mod receipts;
 mod worker;
 
 #[repr(C)]
