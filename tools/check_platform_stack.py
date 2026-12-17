@@ -59,7 +59,11 @@ DISPATCH = {**PUMP_CALLBACKS, **RADIO_CALLBACKS,
             "coffee::storage::invoke": {io.DISPATCH},
             "coffee::display::worker::invoke": {"coffee_panel_service"},
             "coffee::display::touch::invoke": {"coffee_touch_service"}}
-DRIVERS = {*BOOT, *xt.TASK_STACK, panel.MIXER, io.TASK, io.RECEIVER, io.WATCH, *io.ROOTS}
+# Native entry-to-return bounds only. The caller must supply this much
+# remaining stack when the workspace binding calls either operation.
+CLIENTS = {"coffee_data_plane_flow_debug_capture_configure",
+           "coffee_data_plane_flow_debug_capture_status"}
+DRIVERS = {*CLIENTS, *BOOT, *xt.TASK_STACK, panel.MIXER, io.TASK, io.RECEIVER, io.WATCH, *io.ROOTS}
 
 
 def verify(rust):
@@ -154,6 +158,10 @@ def verify(rust):
             limits = io.requirements(data, available)
             if rust.get("required_external_subtree_limits_bytes") != limits:
                 raise ValueError("inconsistent storage boundary limits")
+        elif name in CLIENTS:
+            if (not path or prefix != 0 or path["available_bytes"] != rust["internal_budget_bytes"]
+                    or rust["functions"].get(addr, {}).get("name") != name):
+                raise ValueError(f"incorrect native client budget for {name}")
         elif name in io.ROOTS:
             if not path or prefix != 0 or path["available_bytes"] != io.FILE_CAP:
                 raise ValueError(f"incorrect storage driver budget for {name}")
@@ -189,6 +197,10 @@ def verify(rust):
         other = reachable(r["address"] for k, r in roots.items() if k not in allowed)
         if any(target in entries for pc in other for target in graph[pc]["callees"]):
             raise ValueError(f"conditional entry escaped {sorted(allowed)}")
+    client = reachable([roots["coffee_data_plane_flow_debug_capture_configure"]["address"]])
+    if not {"coffee_capture_allocate", "coffee_capture_free", "coffee_brew_enter", "coffee_brew_leave"} <= {
+            graph[pc]["name"] for pc in client}:
+        raise ValueError("missing flow capture setup or cleanup")
     watch = reachable([roots[io.WATCH]["address"]])
     if not {"coffee_watch_io", "coffee_panic_record_boot_timeout", "esp_ota_get_state_partition",
             "vTaskDelete"} <= {graph[pc]["name"] for pc in watch}:

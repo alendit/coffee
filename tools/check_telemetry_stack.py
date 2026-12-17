@@ -199,6 +199,9 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
         raise ValueError("unexpected worker task creation")
     platform.tasks = linked_tasks
 
+    for entry in sorted(check_platform_stack.CLIENTS):
+        platform.charge(entry, symbol(entry)[0], 0, check_rust_stack.MAX_INTERNAL_BYTES, paths)
+
     # Cold boot enters before the VM starts, on the newly created mp_task.
     # This path does not include unrelated LittleFS reads or hashing.
     boot_budget = _boot_stack_bytes(assembly("app_main"), symbol("app_main"),
