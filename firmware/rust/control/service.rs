@@ -1,5 +1,5 @@
 //! Signal ownership, scheduled steps and elapsed-time duty windows.
-use super::{owners::overlaps, *};
+use super::*;
 
 // End both shared borrows before obtaining exclusive access to the owner.
 unsafe fn access<'a>(
@@ -29,119 +29,6 @@ macro_rules! admit {
             Ok(c) => c,
         }
     };
-}
-
-impl Core {
-    fn validate_claim(&self, enabled: &[bool; 2], desc: &[Descriptor; 2], masks: &Masks) -> u32 {
-        if !enabled[0] && !enabled[1] {
-            return INVALID;
-        }
-        for d in 0..2 {
-            let mask = &masks[d];
-            let has_bits = mask.iter().any(|&v| v != 0);
-            if !enabled[d] {
-                if has_bits {
-                    return INVALID;
-                }
-                continue;
-            }
-            let frame = &desc[d];
-            if !frame.valid() {
-                return INVALID;
-            }
-            if self.steam_water.active && !self.steam_water.descriptors[d].same(frame) {
-                return CONFLICT;
-            }
-            if self.session_descriptor_set[d] && !self.session_descriptors[d].same(frame) {
-                return PROFILE;
-            }
-            if !has_bits || (0..64).any(|i| mask[i] & !frame.editable_mask[i] != 0) {
-                return INVALID;
-            }
-            if self.steam_water.active && overlaps(mask, &self.steam_water.masks[d]) {
-                return CONFLICT;
-            }
-            for o in &self.owners {
-                if !o.active || !o.enabled[d] {
-                    continue;
-                }
-                let other = &o.descriptors[d];
-                if other.header != frame.header {
-                    continue;
-                }
-                if !other.same(frame) {
-                    return PROFILE;
-                }
-                if overlaps(mask, &o.masks[d]) {
-                    return CONFLICT;
-                }
-            }
-        }
-        OK
-    }
-    fn claim(
-        &mut self,
-        owner: u32,
-        enabled: &[bool; 2],
-        descriptors: &[Descriptor; 2],
-        masks: &Masks,
-        now: u64,
-        ms: u32,
-    ) -> u32 {
-        self.expire_water(now);
-        if self.preinfusion.conflicts(masks) {
-            return BUSY;
-        }
-        if self.service_generation == u32::MAX {
-            return CAPACITY;
-        }
-        if self.plan().enabled.contains(&true) || self.owner(owner).is_some() {
-            return BUSY;
-        }
-        let result = self.validate_claim(enabled, descriptors, masks);
-        if result != OK {
-            return result;
-        }
-        if self.next_owner_token == u32::MAX || self.owners.iter().all(|o| o.active) {
-            return CAPACITY;
-        }
-        if self.startup_prime.active && enabled[LCC] && masks[LCC][2] & PATH != 0 {
-            self.preempt();
-        }
-        let Some(slot) = self.owners.iter_mut().find(|o| !o.active) else {
-            return CAPACITY;
-        };
-        self.next_owner_token += 1;
-        slot.clear();
-        slot.active = true;
-        slot.owner_id = owner;
-        slot.token = self.next_owner_token;
-        slot.lease_expires_us = deadline(now, ms);
-        slot.enabled = *enabled;
-        slot.descriptors = *descriptors;
-        slot.masks = *masks;
-        self.service_mode = true;
-        self.service_generation = self.service_generation.wrapping_add(1);
-        self.rebuild();
-        OK
-    }
-
-    fn remove_owner(&mut self, owner: u32) -> u32 {
-        let Some(slot) = self
-            .owners
-            .iter_mut()
-            .find(|o| o.active && o.owner_id == owner)
-        else {
-            return SESSION;
-        };
-        if self.service_generation == u32::MAX {
-            return CAPACITY;
-        }
-        slot.clear();
-        self.rebuild();
-        self.service_generation += 1;
-        OK
-    }
 }
 
 #[unsafe(no_mangle)]
@@ -183,57 +70,8 @@ pub unsafe extern "C" fn coffee_control_service_program(
         return INVALID;
     }
     let c = admit!(core, id, owner, now);
-    let Some(o) = c
-        .owners
-        .iter_mut()
-        .find(|o| o.active && o.owner_id == owner)
-    else {
-        return SESSION;
-    };
-    if !o.enabled[d] {
-        return PROFILE;
-    }
-    if c.service_generation == u32::MAX || c.candidate_sequence[d] == u32::MAX {
-        return CAPACITY;
-    }
     let steps = unsafe { core::slice::from_raw_parts(steps, count as usize) };
-    let Some(first) = steps.first() else {
-        return INVALID;
-    };
-    for step in steps {
-        if step.duration_frames == 0 || (0..64).any(|i| step.values[i] & !o.masks[d][i] != 0) {
-            return INVALID;
-        }
-    }
-    let p = &mut o.programs[d];
-    c.service_generation += 1;
-    p.generation = c.service_generation;
-    p.first_candidate_sequence = c.candidate_sequence[d] + 1;
-    p.frames_to_skip = after;
-    // A runtime aggregate here materializes two step arrays on the Xtensa
-    // stack. Install a constant, then fill the resident variant in place.
-    const EMPTY_SEQUENCE: ProgramData = ProgramData::Sequence(Sequence {
-        repeat: false,
-        hold: false,
-        step_count: 0,
-        step_index: 0,
-        frames_remaining: 0,
-        steps: [ProgramStep {
-            duration_frames: 0,
-            values: [0; 64],
-        }; 8],
-    });
-    p.data = EMPTY_SEQUENCE;
-    if let ProgramData::Sequence(seq) = &mut p.data {
-        seq.repeat = repeat;
-        seq.hold = hold;
-        seq.step_count = count;
-        seq.frames_remaining = first.duration_frames;
-        for (dst, src) in seq.steps.iter_mut().zip(steps) {
-            *dst = *src;
-        }
-    }
-    OK
+    c.program(owner, d, after, repeat, hold, steps)
 }
 
 #[unsafe(no_mangle)]
@@ -254,38 +92,17 @@ pub unsafe extern "C" fn coffee_control_service_program_window(
         return INVALID;
     }
     let c = admit!(core, id, owner, now);
-    let Some(o) = c
-        .owners
-        .iter_mut()
-        .find(|o| o.active && o.owner_id == owner)
-    else {
-        return SESSION;
-    };
-    if !o.enabled[d] {
-        return PROFILE;
-    }
-    if value_offset >= o.descriptors[d].length
-        || value_offset >= 64
-        || on_value & !o.masks[d][value_offset as usize] != 0
-    {
-        return INVALID;
-    }
-    if c.service_generation == u32::MAX || c.candidate_sequence[d] == u32::MAX {
-        return CAPACITY;
-    }
-    let p = &mut o.programs[d];
-    p.frames_to_skip = 0;
-    c.service_generation += 1;
-    p.generation = c.service_generation;
-    p.first_candidate_sequence = c.candidate_sequence[d] + 1;
-    p.data = ProgramData::Window(Window {
-        origin_us,
-        period_us,
-        on_us,
-        value_offset,
-        on_value,
-    });
-    OK
+    c.window(
+        owner,
+        d,
+        Window {
+            origin_us,
+            period_us,
+            on_us,
+            value_offset,
+            on_value,
+        },
+    )
 }
 
 #[unsafe(no_mangle)]
@@ -332,16 +149,11 @@ pub unsafe extern "C" fn coffee_control_service_renew(
         return INVALID;
     }
     let c = admit!(core, id, owner, now);
-    let Some(o) = c
-        .owners
-        .iter_mut()
-        .find(|o| o.active && o.owner_id == owner)
-    else {
+    let Some(expiry) = c.extend_owner(owner, now, ms) else {
         return EXPIRED;
     };
-    o.lease_expires_us = deadline(now, ms);
     if let Some(out) = out {
-        out.write(o.lease_expires_us);
+        out.write(expiry);
     }
     OK
 }
@@ -364,63 +176,11 @@ pub unsafe extern "C" fn coffee_control_service_cleaning_handoff(
     gicar: Option<&Descriptor>,
     now: u64,
 ) -> u32 {
-    const BREW: u32 = 0x42525701;
     let Some(desc) = gicar else {
         return INVALID;
     };
-    let mut masks = [[0; 64]; 2];
-    masks[GICAR][1] = 0x20;
-    // Claim only Hot Water. Brew must already belong to the button owner.
-    let mut descriptors = [*desc; 2];
-    descriptors[LCC] = unsafe { core::mem::zeroed() };
-    let result = unsafe {
-        coffee_control_service_claim(
-            core,
-            id,
-            BREW,
-            Some(&[false, true]),
-            Some(&descriptors),
-            Some(&masks),
-            now,
-            500,
-        )
-    };
-    if result != OK {
-        return result;
-    }
-    let mut water = [ProgramStep {
-        duration_frames: 1,
-        values: [0; 64],
-    }; 2];
-    water[1].values[1] = 0x20;
-    let mut button = ProgramStep {
-        duration_frames: 2,
-        values: [0; 64],
-    };
-    button.values[1] = 8;
-    let mut result = unsafe {
-        coffee_control_service_program(core, id, BREW, 1, 0, false, false, 2, water.as_ptr(), now)
-    };
-    if result == OK {
-        result = unsafe {
-            coffee_control_service_program(
-                core,
-                id,
-                BUTTON_OWNER,
-                1,
-                0,
-                false,
-                false,
-                1,
-                &button,
-                now,
-            )
-        };
-    }
-    if result != OK {
-        unsafe { coffee_control_service_release(core, id, BREW, now) };
-    }
-    result
+    let c = admit!(core, id, BUTTON_OWNER, now);
+    c.cleaning_handoff(desc, now)
 }
 
 #[unsafe(no_mangle)]
