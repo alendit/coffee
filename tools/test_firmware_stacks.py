@@ -40,6 +40,23 @@ class FirmwareReceiptTests(unittest.TestCase):
                         return section[4] + address - section[3]
                 self.fail(f"missing allocated byte at {address:#x}")
 
+            # Exercise the actual linked call setup, preserving the frame.
+            # Change SQLITE_RANGE to SQLITE_IOERR or redirect the error
+            # cell load to an unverified Mem. Either may add a callback.
+            for name, old, new, register in (
+                    ("columnMem", "1c9b", "0cab", "a11"),
+                    ("sqlite3ErrorFinish", "a22249", "a22248", "a10")):
+                address, size = owner.by_name[name]
+                start = offset(address)
+                before = bytes.fromhex(old)
+                index = raw.index(before, start, start + size)
+                raw[index:index + len(before)] = bytes.fromhex(new)
+                copy.write_bytes(raw)
+                with self.assertRaisesRegex(ValueError, "unverified " + register):
+                    owner.visit(address)
+                raw[index:index + len(before)] = before
+            copy.write_bytes(raw)
+
             # A different xInit in either method family changes the
             # call tree even if the registering caller has the same frame.
             for table, field in (("memsys5Methods", 20), ("defaultMethods", 8)):

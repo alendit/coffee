@@ -41,8 +41,7 @@ SOCKETS = {"lwip_recv", "select"}
 # complete subtree at each such edge, including callbacks into the VFS.
 SQL = {"sqlite3_" + name for name in (
     "bind_blob", "bind_double", "bind_int64", "bind_text",
-    "clear_bindings", "close", "column_blob", "column_bytes", "column_double",
-    "column_int64", "column_text", "column_type",
+    "clear_bindings", "close", "column_blob", "column_bytes", "column_text",
     "errmsg", "finalize",
     "open_v2", "prepare_v2", "reset", "step", "table_column_metadata",
 )}

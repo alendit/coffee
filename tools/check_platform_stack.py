@@ -210,6 +210,7 @@ def verify(rust):
             "coffee_net_read", "coffee_net_park", "xQueueReceive", "vTaskSuspend"
             } <= {graph[pc]["name"] for pc in receiver}:
         raise ValueError("missing receiver handoff")
+    sqlite.verify_scalars(rust, reachable)
     callbacks = reachable([roots[io.TASK]["address"]])
     destinations = {target for pc in callbacks for target in graph[pc]["callees"]}
     linked = {graph.get(pc, rust["functions"].get(pc, {})).get("name") for pc in destinations}
@@ -232,7 +233,7 @@ def verify(rust):
                 "coffee_ota_confirm_running_main", "coffee_ota_record_set_backup",
                 "coffee_ota_find_release_id", "coffee_usb_ota_poc_activate_from_main",
                 "esp_ota_set_boot_partition", "esp_ota_mark_app_valid_cancel_rollback"}
-    if missing := required - linked:
+    if missing := (required | sqlite.SCALARS) - linked:
         raise ValueError(f"missing storage application paths to {sorted(missing)}")
     storage = reachable(roots[k]["address"] for k in io.ROOTS)
     required = {"sdspi_host_do_transaction", "vfs_fat_read", "vfs_fat_write", "vfs_fat_fsync",
@@ -495,6 +496,8 @@ class Frame:
         return self.switch[2]
 
     def initial(self):
+        if self.storage and (state := sqlite.scalar_initial(self.name)):
+            return state
         if self.storage and (state := io.initial(self.name)):
             return state
         if self.graphics and (state := panel.initial(self.name, touch)):
@@ -617,6 +620,8 @@ class Frame:
         return None
 
     def fixed_branch(self, pc, op, args, facts):
+        if self.storage and (decision := sqlite.scalar_branch(self.name, op, args, facts)) is not None:
+            return decision
         if self.storage and (decision := io.branch(self.name, op, args, facts)) is not None:
             return decision
         if self.graphics and op in ("beq", "bne"):
@@ -634,6 +639,8 @@ class Frame:
         if (self.name == sqlite.CONFIG and op in ("addi", "addi.n")
                 and facts.get(args[1]) == "sqlite_option" and int(args[2], 0) == -4):
             return "sqlite_index"
+        if self.storage and (value := sqlite.scalar_compute(self.name, op, args, facts)) is not None:
+            return value
         if self.storage and (value := io.compute(self.name, op, args, facts)) is not None:
             return value
         if self.graphics and (value := panel.compute(self.name, op, args, facts)) is not None:

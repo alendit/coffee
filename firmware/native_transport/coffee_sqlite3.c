@@ -45,4 +45,18 @@
 #endif
 #endif
 #include "sqlite3.c"
+
+#if defined(ESP_PLATFORM) && defined(__XTENSA__)
+/* The linked row-reader checks use private offsets in this pinned
+ * engine. A new SQLite, flag assignment or target layout needs review. */
+#include <stddef.h>
+_Static_assert(SQLITE_VERSION_NUMBER == 3054001 && SQLITE_THREADSAFE == 0,
+               "review scalar SQLite stack paths for this engine");
+_Static_assert(offsetof(sqlite3, pErr) == 0x124 && offsetof(sqlite3, pParse) == 0x114,
+               "SQLite error and parser slots");
+_Static_assert(offsetof(Mem, flags) == 16 && (MEM_Dyn | MEM_Agg) == 0x9000,
+               "SQLite value destructor flags");
+_Static_assert(SQLITE_RANGE == 25 && SQLITE_NOMEM == 7 && SQLITE_IOERR == 10,
+               "SQLite scalar error dispatch");
+#endif
 #endif

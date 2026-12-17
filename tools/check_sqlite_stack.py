@@ -1,4 +1,4 @@
-"""Verify the SQLite global configuration calls on the ESP32-S3.
+"""Verify linked SQLite configuration and scalar row access on the ESP32-S3.
 
 The pinned amalgamation keeps the logger in private sqlite3Config.xLog.
 Its only setter is sqlite3_config(SQLITE_CONFIG_LOG, ...). Verify the
@@ -257,5 +257,100 @@ def bind(owner, rules):
         raise ValueError(f"unknown SQLite configuration call sites {outside ^ (set(rust) | set(init))}")
     _allocators(owner, state, config, init)
     _hooks(owner, rules)
+    scalar_inputs(owner)
     owner.tables[state, 236] = {0}
     owner.inputs[config] = {"a2": "sqlite_option"}
+
+
+# Only synchronous reads of the current row qualify. sqlite3_step,
+# compilation, binding and conversions to text or blob remain separate
+# obligations. None of their internal callers inherits these facts.
+SCALARS = {"sqlite3_column_type", "sqlite3_column_int64", "sqlite3_column_double"}
+OOM = "sqlite3OomFault$isra$0"
+
+
+def verify_scalars(rust, reachable):
+    """Check that the specialized frames are confined to the three row reads."""
+    data = rust["platform"]
+    graph = data["functions"]
+    names = {pc: n["name"] for pc, n in graph.items()}
+    incoming = {}
+    for pc, node in graph.items():
+        for child in node["callees"]:
+            incoming.setdefault(child, set()).add(pc)
+
+    scoped = {OOM, "sqlite3Error", "sqlite3ErrorFinish", "sqlite3SystemError",
+              "sqlite3VdbeMemSetNull", "columnMem", "columnMallocFailure", "apiHandleError"}
+    if missing := (SCALARS | scoped) - set(names.values()):
+        raise ValueError(f"missing SQLite row paths {sorted(missing)}")
+    for pc, name in names.items():
+        if name in SCALARS and any(caller not in rust["functions"] or
+                rust["functions"][caller]["platform_callees"].get(pc) != name
+                for caller in incoming.get(pc, ())):
+            raise ValueError(f"nested SQLite row access at {name}")
+    roots = [r["address"] for r in data["roots"].values()]
+    other = reachable(roots, SCALARS)
+    if unexpected := scoped & {names[pc] for pc in other}:
+        raise ValueError(f"unverified SQLite error context {sorted(unexpected)}")
+    for pc, name in names.items():
+        if name in ("sqlite3VdbeMemSetNull", "sqlite3SystemError", OOM) and graph[pc]["callees"]:
+            raise ValueError(f"unexpected callback under scalar read in {name}")
+
+
+# The pinned engine owns db->pErr exclusively. sqlite3ErrorWithMsg uses
+# SQLITE_DYNAMIC (buffer becomes zMalloc), sqlite3VdbeTransferError uses
+# SQLITE_TRANSIENT (copied). Neither creates MEM_Dyn or MEM_Agg. A plain
+# value, NULL or this buffer therefore never invokes a destructor here.
+# Reject a loan of any other Mem, including an ordinary result column.
+# All incoming arguments are checked at each linked CALL8/CALLX8.
+def scalar_inputs(owner):
+    for name in ("sqlite3Error", "sqlite3ErrorFinish", "sqlite3SystemError"):
+        owner.inputs[owner.by_name[name][0]] = {"a3": "scalar_error"}
+    owner.inputs[owner.by_name["sqlite3VdbeMemSetNull"][0]] = {"a2": "error_cell"}
+
+
+def scalar_initial(name):
+    if name == "sqlite3ErrorFinish":
+        return {"a2": "error_db"}
+    if name == OOM:
+        # The task holds the connection during each row access. It cannot
+        # run a parser during this loan. sqlite3ParseObjectReset restored
+        # pParse before prepare/step returned. A failed allocation can
+        # still set mallocFailed, but cannot format a Parse error.
+        return {"a2": "row_db"}
+
+
+def scalar_compute(name, op, args, facts):
+    if (name == OOM and op in ("l32i", "l32i.n")
+            and facts.get(args[1]) == "row_db" and int(args[2], 0) == 0x114):
+        return frozenset([0])
+    # SQLITE_RANGE (out-of-range column) or SQLITE_NOMEM. Neither
+    # yields SQLITE_IOERR after SQLite's 0xfb mask, so xGetLastError
+    # cannot be called. Follow both outcomes of all earlier checks.
+    if (name in ("columnMem", "apiHandleError") and op in ("movi", "movi.n")
+            and int(args[1], 0) in (7, 25)):
+        return "scalar_error"
+    if name == "sqlite3SystemError":
+        if op in ("movi", "movi.n") and int(args[1], 0) == 251:
+            return "error_mask"
+        if op == "and" and facts.get(args[1]) == "scalar_error" and facts.get(args[2]) == "error_mask":
+            return "masked_error"
+    if (name == "sqlite3ErrorFinish" and op in ("l32i", "l32i.n")
+            and facts.get(args[1]) == "error_db" and int(args[2], 0) == 0x124):
+        return "error_cell"
+    if name == "sqlite3VdbeMemSetNull":
+        if op == "l16ui" and facts.get(args[1]) == "error_cell" and int(args[2], 0) == 16:
+            return "error_flags"
+        if op.startswith("movi") and int(args[1], 0) == -7:
+            return "negative_seven"
+        if op == "slli" and facts.get(args[1]) == "negative_seven" and int(args[2], 0) == 12:
+            return "dynamic_mask"
+
+
+def scalar_branch(name, op, args, facts):
+    if (name == "sqlite3SystemError" and op == "bnei" and facts.get(args[0]) == "masked_error"
+            and int(args[1], 0) == 10):
+        return True
+    if (name == "sqlite3VdbeMemSetNull" and op == "bnone"
+            and facts.get(args[0]) == "dynamic_mask" and facts.get(args[1]) == "error_flags"):
+        return True
