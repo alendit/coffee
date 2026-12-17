@@ -16,7 +16,6 @@ bool coffee_brew_runtime_start(void) {
             ok = s_machine_event_batch != NULL;
             break;
         case COFFEE_LAUNCH_MUTEX:
-            coffee_machine_subscription_reset_baseline(&s_machine_event_baseline);
             s_management_mutex = xSemaphoreCreateMutex();
             ok = s_management_mutex != NULL;
             break;

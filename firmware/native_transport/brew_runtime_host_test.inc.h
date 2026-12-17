@@ -13,7 +13,6 @@ void coffee_brew_runtime_host_test_init(void) {
     } else {
         memset(s_machine_event_batch, 0, sizeof(*s_machine_event_batch));
     }
-    coffee_machine_subscription_reset_baseline(&s_machine_event_baseline);
 }
 
 void coffee_brew_runtime_host_test_task_once(void) {

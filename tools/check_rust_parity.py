@@ -425,6 +425,14 @@ def run():
                         ROOT / "firmware/native_transport/usb_ota_poc.c", work / "usb_ota_poc.o",
                         archive, "-lm", "-o", binary], check=True)
         subprocess.run([binary], check=True)
+        reference = upstream("machine_event_subscription.h")
+        (work / "reference_subscription.inc").write_text(
+            reference[reference.index("typedef bool (*coffee_machine_subscription_emit_fn)"):
+                      reference.rindex("#endif")])
+        subprocess.run(["cc", "-std=c11", *flags, "-I", work,
+                        ROOT / "tools/native_transport/compare_subscription.c",
+                        archive, "-lm", "-o", binary], check=True)
+        subprocess.run([binary], check=True)
         original = upstream("coffee_uart_supervisor.inc.h")
         (work / "upstream_uart_supervisor.inc").write_text(
             original[:original.index("static void native_supervisor(")])

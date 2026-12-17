@@ -124,6 +124,7 @@ struct Runtime {
     gap_generation: u32,
     last_brew_rise_us: u64,
     last_resolved_brew_press_us: u64,
+    machine_events: crate::transport::capture::subscription::Buttons,
     machine_event_cursor: u32,
     machine_event_cursor_valid: bool,
     machine_event_lost_seen: u32,
@@ -192,6 +193,7 @@ impl Runtime {
         gap_generation: 0,
         last_brew_rise_us: 0,
         last_resolved_brew_press_us: 0,
+        machine_events: crate::transport::capture::subscription::Buttons::EMPTY,
         machine_event_cursor: 0,
         machine_event_cursor_valid: false,
         machine_event_lost_seen: 0,
@@ -302,26 +304,27 @@ impl Runtime {
         if !self.machine_event_cursor_valid {
             self.machine_event_cursor = input.machine_event_sequence;
             self.machine_event_cursor_valid = true;
-            io::reset_baseline();
+            self.machine_events.reset();
         }
-        let mut batch = io::Events::default();
-        if !io::read_events(self.machine_event_cursor, &mut batch) {
+        let cursor = self.machine_event_cursor;
+        let Some(batch) = io::with_events(cursor, |batch| self.machine_events.read(batch, cursor))
+        else {
             return "native_event_ring_unavailable";
-        }
+        };
         if batch.lost {
             self.machine_event_cursor = batch.newest;
-            io::reset_baseline();
+            self.machine_events.reset();
             return "telemetry_gap";
         }
         if !batch.valid {
             self.machine_event_cursor = batch.newest;
-            io::reset_baseline();
+            self.machine_events.reset();
             return "machine_event_invalid";
         }
         self.machine_event_cursor = if batch.gap { batch.newest } else { batch.next };
         *brew_rise_us = batch.rise;
         if batch.gap || batch.button != 0 {
-            io::reset_baseline();
+            self.machine_events.reset();
             return match batch.button {
                 1 => "steam_button_event",
                 2 => "hot_water_button_event",

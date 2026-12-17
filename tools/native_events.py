@@ -1,4 +1,4 @@
-"""Host adapter for the production C machine-event subscription processor."""
+"""Host adapter for the production Rust machine-event subscription processor."""
 
 import ctypes
 import os
@@ -9,6 +9,7 @@ import sys
 import tempfile
 
 from firmware.lcc_builtin_protocol import BUILTIN_SIGNAL_ROWS
+from tools.rust_host import rust_link_args
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -60,7 +61,7 @@ def _build_library():
     command = [compiler, "-std=c99", "-Wall", "-Wextra", "-Werror",
                "-fPIC", "-I", str(NATIVE)]
     command.extend(["-dynamiclib"] if sys.platform == "darwin" else ["-shared"])
-    command.extend([str(TEST_NATIVE / "machine_event_test_adapter.c"),
+    command.extend([str(TEST_NATIVE / "machine_event_test_adapter.c"), *rust_link_args(),
                     "-o", str(output)])
     result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True,
                             timeout=60)
@@ -71,7 +72,7 @@ def _build_library():
 
 
 class NativeMachineEvents:
-    """Fixture ring and subscription API backed by the production C helper."""
+    """Fixture ring and subscription API backed by the production Rust owner."""
 
     def __init__(self):
         self._work, self._library = _build_library()

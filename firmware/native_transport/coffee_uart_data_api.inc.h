@@ -520,7 +520,6 @@ static mp_obj_t coffee_machine_event_source_object(
 }
 
 typedef struct {
-    mp_obj_t records;
     const coffee_machine_event_t *cached_source;
     mp_obj_t original_bytes;
     mp_obj_t output_bytes;
@@ -714,15 +713,6 @@ static mp_obj_t coffee_machine_subscription_event_object(
     return item;
 }
 
-static bool coffee_machine_subscription_append_mp(
-    void *context, const coffee_machine_subscription_event_t *event) {
-    coffee_machine_subscription_emit_context_t *emit_context = context;
-    mp_obj_list_append(emit_context->records,
-                       coffee_machine_subscription_event_object(
-                           event, emit_context));
-    return true;
-}
-
 static mp_obj_t coffee_uart_machine_events(size_t n_args,
                                             const mp_obj_t *args) {
     if (n_args != 2) {
@@ -810,12 +800,17 @@ static mp_obj_t coffee_uart_machine_events_filtered(size_t n_args,
 
     mp_obj_t records = mp_obj_new_list(0, NULL);
     coffee_machine_subscription_emit_context_t emit_context = {
-        records, NULL, MP_OBJ_NULL, MP_OBJ_NULL,
+        NULL, MP_OBJ_NULL, MP_OBJ_NULL,
     };
-    uint32_t cursor = after_sequence;
-    if (!coffee_machine_subscription_process_batch(
-            batch, after_sequence, &filter, &baseline,
-            coffee_machine_subscription_append_mp, &emit_context, &cursor)) {
+    coffee_subscription_cursor_t cursor = {.sequence = after_sequence};
+    coffee_machine_subscription_event_t event;
+    int32_t step;
+    while ((step = coffee_machine_subscription_read(
+            batch, &filter, &baseline, &cursor, &event)) > 0) {
+        mp_obj_list_append(records,
+            coffee_machine_subscription_event_object(&event, &emit_context));
+    }
+    if (step < 0) {
         m_del(coffee_machine_event_batch_t, batch, 1);
         mp_raise_msg(&mp_type_RuntimeError,
                      MP_ERROR_TEXT("native machine event filter failed"));
@@ -827,7 +822,7 @@ static mp_obj_t coffee_uart_machine_events_filtered(size_t n_args,
     dict_store(result, MP_QSTR_lost,
         mp_obj_new_int_from_uint(batch->lost));
     dict_store(result, MP_QSTR_cursor,
-        mp_obj_new_int_from_uint(cursor));
+        mp_obj_new_int_from_uint(cursor.sequence));
     dict_store(result, MP_QSTR_baseline,
         mp_obj_new_bytes((const uint8_t *)&baseline, sizeof(baseline)));
     dict_store(result, MP_QSTR_records, records);

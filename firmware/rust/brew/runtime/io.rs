@@ -8,16 +8,12 @@ use core::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-#[derive(Default)]
-#[repr(C)]
-pub(super) struct Events {
-    pub rise: u64,
-    pub next: u32,
-    pub newest: u32,
-    pub valid: bool,
-    pub lost: bool,
-    pub gap: bool,
-    pub button: u8,
+use crate::transport::capture::Batch;
+
+pub(super) fn with_events<T>(cursor: u32, read: impl FnOnce(&Batch) -> T) -> Option<T> {
+    // SAFETY: the single worker owns this initialized PSRAM buffer. Only
+    // this call can refresh it. The loan cannot be returned by the reader.
+    unsafe { coffee_brew_read_events(cursor).as_ref() }.map(read)
 }
 
 #[cfg(not(any(target_arch = "xtensa", feature = "signal-host")))]
@@ -27,10 +23,7 @@ type Shot = [u8; 33];
 unsafe extern "C" {
     #[link_name = "coffee_brew_tick"]
     pub(super) safe fn now() -> u64;
-    #[link_name = "coffee_brew_read_events"]
-    pub(super) safe fn read_events(cursor: u32, dest: &mut Events) -> bool;
-    #[link_name = "coffee_brew_reset_baseline"]
-    pub(super) safe fn reset_baseline();
+    fn coffee_brew_read_events(cursor: u32) -> *const Batch;
     fn coffee_brew_take(uptime: &mut u32) -> *mut c_void;
     fn coffee_brew_wait(uptime: &mut u32) -> bool;
 }

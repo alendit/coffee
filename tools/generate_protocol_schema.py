@@ -467,7 +467,7 @@ def _render_rust(frames, signals):
     priority = {"lcc_command": 0, "gicar_reply": 1}
     frames = sorted(frames, key=lambda row: priority.get(row[0], 2))
     lines = ["// Generated from protocol_schema.json. Run tools/generate_protocol_schema.py --write.",
-             "use super::Descriptor;", "", "#[rustfmt::skip]",
+             "use super::{Descriptor, Signal};", "", "#[rustfmt::skip]",
              "pub const FRAMES: &[(Descriptor, &[u8])] = &["]
     for name, _, length, header, start, end, offset, mask, hold, editable, valid, *_ in frames:
         lines.extend([f"    // {name}", "    (Descriptor {",
@@ -476,6 +476,16 @@ def _render_rust(frames, signals):
                       f"        checksum_offset: {offset}, checksum_mask: {mask}, hold_us: {hold},",
                       f"        editable_mask: super::padded({list(editable)}),",
                       f"    }}, &{list(valid)}),"])
+    lines.append("];")
+    lines.extend(["", "#[rustfmt::skip]",
+                  f"pub const SIGNALS: [Signal; {len(signals)}] = ["])
+    for index, row in sorted(enumerate(signals), key=lambda pair: pair[1][0]):
+        name, frame, _, offset, mask, shift, encoding, low, high, *_ = row
+        lines.append(
+            f"    Signal {{ id: {index}, direction: {priority.get(frame, 2)}, offset: {offset}, "
+            f"mask: {mask}, shift: {shift}, boolean: {str(encoding == 'boolean').lower()}, "
+            f"signed: {str(encoding == 'signed').lower()}, min: {low or 0}, "
+            f"max: {high if high is not None else 1} }}, // {name}")
     lines.append("];")
     for name, frame, _, offset, mask, *_ in signals:
         if name == "heater_request" and frame == "lcc_command":

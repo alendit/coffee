@@ -7,6 +7,33 @@ mod ledger;
 #[cfg(not(target_arch = "xtensa"))]
 mod probe;
 pub(crate) mod protocol;
+
+/// A generated wire field. Its numeric ID is stable across subscription views.
+pub(crate) struct Signal {
+    pub id: usize,
+    pub direction: u8,
+    offset: usize,
+    mask: u8,
+    shift: u8,
+    pub boolean: bool,
+    signed: bool,
+    min: i32,
+    max: i32,
+}
+
+impl Signal {
+    pub(crate) fn decode(&self, bytes: &[u8]) -> Option<i32> {
+        let field = (bytes.get(self.offset)? & self.mask) >> self.shift;
+        let mut value = i32::from(field);
+        if self.signed {
+            let modulus = i32::from(self.mask >> self.shift) + 1;
+            if value >= modulus / 2 {
+                value -= modulus;
+            }
+        }
+        (self.min..=self.max).contains(&value).then_some(value)
+    }
+}
 mod runtime;
 mod wire;
 use core::mem::MaybeUninit;

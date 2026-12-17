@@ -3,7 +3,6 @@
 
 #include "brew_owner.h"
 #include "data_plane.h"
-#include "machine_event_subscription.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -33,19 +32,6 @@ static TaskHandle_t s_task;
 static SemaphoreHandle_t s_management_mutex;
 static portMUX_TYPE s_identity_mux = portMUX_INITIALIZER_UNLOCKED;
 static coffee_machine_event_batch_t *s_machine_event_batch;
-static coffee_machine_subscription_baseline_t s_machine_event_baseline;
-
-static const coffee_machine_subscription_filter_t s_brew_machine_event_filter = {
-    .direction_mask = 0xffU,
-    .signal_mask =
-        (1U << COFFEE_BUILTIN_SIGNAL_BREW_BUTTON) |
-        (1U << COFFEE_BUILTIN_SIGNAL_STEAM_BUTTON) |
-        (1U << COFFEE_BUILTIN_SIGNAL_HOT_WATER_BUTTON),
-    .kind_mask = COFFEE_MACHINE_FILTER_SIGNAL |
-        COFFEE_MACHINE_FILTER_RISING,
-    .view = COFFEE_MACHINE_VIEW_BOTH,
-};
-
 void coffee_mail_enter(void) { portENTER_CRITICAL(&s_identity_mux); }
 void coffee_mail_leave(void) { portEXIT_CRITICAL(&s_identity_mux); }
 
@@ -71,7 +57,14 @@ bool coffee_brew_wait(TickType_t *wake) {
 #endif
 }
 
-#include "brew_runtime_machine_events.inc.h"
+// Exclusive scratch for the worker. The lock in the snapshot adapter is
+// released before Rust consumes the batch.
+const coffee_machine_event_batch_t *coffee_brew_read_events(uint32_t cursor) {
+    return s_machine_event_batch && coffee_data_plane_machine_events(
+        cursor, COFFEE_MACHINE_EVENT_BATCH_MAX, s_machine_event_batch)
+        ? s_machine_event_batch : NULL;
+}
+
 #include "brew_runtime_api.inc.h"
 #if defined(COFFEE_BREW_RUNTIME_HOST_TEST) && !defined(COFFEE_SHOT_REPLAY)
 #include "brew_thermal.h"

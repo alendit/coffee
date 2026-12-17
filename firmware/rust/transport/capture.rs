@@ -3,6 +3,30 @@
 use core::mem::MaybeUninit;
 
 pub(crate) mod recording;
+pub(crate) mod subscription;
+
+#[unsafe(no_mangle)]
+pub extern "C" fn coffee_subscription_next(
+    batch: Option<&Batch>,
+    filter: Option<&subscription::Filter>,
+    baseline: Option<&mut subscription::Baseline>,
+    cursor: Option<&mut subscription::Cursor>,
+    item: Option<&mut subscription::Item>,
+) -> i32 {
+    let (Some(batch), Some(filter), Some(baseline), Some(cursor), Some(out)) =
+        (batch, filter, baseline, cursor, item)
+    else {
+        return -1;
+    };
+    match cursor.next(batch, filter, baseline) {
+        Ok(Some(event)) => {
+            *out = event;
+            1
+        }
+        Ok(None) => 0,
+        Err(()) => -1,
+    }
+}
 
 const CAPACITY: u8 = 32;
 const BATCH: u8 = 16;

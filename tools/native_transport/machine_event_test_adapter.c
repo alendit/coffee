@@ -203,15 +203,17 @@ int coffee_test_machine_events_filtered(
         direction_mask, signal_mask, kind_mask, view,
     };
     coffee_test_event_sink_t sink = {events, event_capacity, 0};
-    uint32_t result_cursor = after_sequence;
-    if (!coffee_machine_subscription_process_batch(
-            &batch, after_sequence, &filter, &baseline, coffee_test_emit,
-            &sink, &result_cursor)) {
-        return 0;
+    coffee_subscription_cursor_t walk = {.sequence = after_sequence};
+    coffee_machine_subscription_event_t event;
+    int32_t step;
+    while ((step = coffee_machine_subscription_read(
+            &batch, &filter, &baseline, &walk, &event)) > 0) {
+        if (!coffee_test_emit(&sink, &event)) return 0;
     }
+    if (step < 0) return 0;
     memcpy(baseline_output, &baseline, sizeof(baseline));
     *event_count = sink.count;
-    *cursor = result_cursor;
+    *cursor = walk.sequence;
     *lost = batch.lost;
     *newest_sequence = batch.newest_sequence;
     return 1;

@@ -447,7 +447,7 @@ impl Runtime {
                 0
             };
             self.machine_event_lost_seen_valid = have_event_baseline;
-            io::reset_baseline();
+            self.machine_events.reset();
             self.armed = true;
 
             self.button_intercept_claimed = true;
