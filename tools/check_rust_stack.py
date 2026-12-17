@@ -76,7 +76,8 @@ UART_TX = {"coffee_uart_" + name for name in (
     "abort_tx_on_fault", "pause_one_tick", "finish_target_write",
 )}
 DIRECT_IMPORTS = {
-    "coffee_sql_transaction", "coffee_sql_error", "coffee_sql_failed",
+    "coffee_sql_record", "coffee_sql_discard", "coffee_sql_error", "coffee_sql_failed",
+    "sqlite3_get_autocommit",
     "sqlite3_exec", "sqlite3_table_column_metadata",
     "sqlite3_prepare_v2", "sqlite3_finalize", "sqlite3_step",
     "sqlite3_reset", "sqlite3_clear_bindings", "sqlite3_bind_null",

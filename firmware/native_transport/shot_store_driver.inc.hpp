@@ -7,7 +7,7 @@ bool coffee_db_current(void *, const coffee_shot_store_t *);
 bool coffee_db_attach(void *, coffee_shot_store_t *, uint8_t, void *);
 void *coffee_db_resource(void *, coffee_shot_store_t *, uint8_t);
 bool coffee_db_event(void *, coffee_shot_store_t *, uint8_t, int = 0);
-uint8_t coffee_db_transaction(void *, coffee_shot_store_t *, uint8_t, uint8_t, int *, int, bool);
+int coffee_db_transaction(void *, coffee_shot_store_t *, uint8_t, int);
 int coffee_stmt_prepare(void *, coffee_shot_store_t *, const char *, uint32_t *);
 int coffee_stmt_finalize(void *, uint32_t);
 void coffee_stmt_drain(void *, coffee_shot_store_t *);

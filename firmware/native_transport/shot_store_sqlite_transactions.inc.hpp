@@ -67,46 +67,9 @@ int fail_sql(coffee_shot_store_t *store, const char *operation, int rc) {
     return rc;
 }
 
-// Only SQLite operations run here. The session picks the command, decides
-// when to roll back and revokes an unusable connection. sqlite3_errmsg is
-// copied immediately, without requesting an allocated sqlite3_exec message.
 __attribute__((noinline))
 int run_transaction(coffee_shot_store_t *store, uint8_t request, int code = SQLITE_OK) {
-    if (!current(store)) {
-        if (request == COFFEE_DB_FLUSH || code != SQLITE_OK) return code;
-        return SQLITE_MISUSE;
-    }
-    auto *connection = db(store);
-    const bool autocommit = request == COFFEE_DB_ABORT_FINAL && connection &&
-                            sqlite3_get_autocommit(connection);
-    uint8_t op = COFFEE_DB_REQUEST;
-    int receipt = SQLITE_OK;
-    for (;;) {
-        op = coffee_db_transaction(storage_task_id(), store, request, op, &code, receipt, autocommit);
-        const char *sql = nullptr;
-        const char *operation = nullptr;
-        if (op == COFFEE_DB_OPEN_BATCH) {
-            sql = "BEGIN";
-            operation = "begin TEMP shot readings";
-        } else if (op == COFFEE_DB_OPEN_WRITE) {
-            sql = "BEGIN IMMEDIATE";
-            operation = "begin transaction";
-        } else if (op == COFFEE_DB_COMMIT_BATCH || op == COFFEE_DB_COMMIT_WRITE) {
-            sql = "COMMIT";
-            operation = op == COFFEE_DB_COMMIT_BATCH ? "commit TEMP readings" : "commit";
-        } else if (op == COFFEE_DB_UNDO) {
-            sql = "ROLLBACK";
-        } else if (op == COFFEE_DB_DONE) {
-            return code;
-        } else {
-            if (!store->error[0]) copy_error(store, "transaction failed; SQLite connection closed");
-            invalidate_store(store);
-            return op == COFFEE_DB_INVALIDATE ? code : SQLITE_MISUSE;
-        }
-        receipt = sqlite3_exec(connection, sql, nullptr, nullptr, nullptr);
-        if (receipt != SQLITE_OK && operation)
-            copy_db_error(store, operation, connection, receipt);
-    }
+    return coffee_db_transaction(storage_task_id(), store, request, code);
 }
 
 int exec_sql(coffee_shot_store_t *store, const char *sql, const char *operation) {

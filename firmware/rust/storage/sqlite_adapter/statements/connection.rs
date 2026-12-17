@@ -27,7 +27,9 @@ unsafe extern "C" {
         key: *mut i32,
         auto_inc: *mut i32,
     ) -> i32;
-    fn coffee_sql_transaction(store: Handle, op: u8, code: i32) -> i32;
+    fn sqlite3_get_autocommit(db: Raw) -> i32;
+    fn coffee_sql_record(store: Handle, operation: *const c_char, code: i32);
+    fn coffee_sql_discard(store: Handle);
     fn coffee_sql_error(store: Handle, message: *const c_char);
     fn coffee_sql_failed(store: Handle, operation: *const c_char, code: i32) -> i32;
 }
@@ -59,8 +61,26 @@ impl Store {
     pub(in crate::storage) fn failed(&mut self, operation: &CStr, code: i32) -> i32 {
         unsafe { coffee_sql_failed(self.owner, operation.as_ptr(), code) }
     }
-    pub(in crate::storage) fn transaction(&mut self, op: u8, code: i32) -> i32 {
-        unsafe { coffee_sql_transaction(self.owner, op, code) }
+    pub(in crate::storage) fn autocommit(&mut self) -> bool {
+        self.access(|db| unsafe { sqlite3_get_autocommit(db) }) == 1
+    }
+    pub(in crate::storage) fn advance(
+        &mut self,
+        request: u8,
+        op: u8,
+        code: &mut i32,
+        receipt: i32,
+        autocommit: bool,
+    ) -> Option<u8> {
+        DB.access(self.task, self.owner, |s| {
+            s.transaction(request, op, code, receipt, autocommit)
+        })
+    }
+    pub(in crate::storage) fn record(&mut self, operation: &CStr, code: i32) {
+        unsafe { coffee_sql_record(self.owner, operation.as_ptr(), code) }
+    }
+    pub(in crate::storage) fn discard(&mut self) {
+        unsafe { coffee_sql_discard(self.owner) }
     }
     pub(in crate::storage) fn exec(&mut self, sql: &CStr) -> i32 {
         self.access(|db| unsafe {
@@ -135,5 +155,18 @@ impl Store {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_schema_apply(task: Handle, owner: Handle, existed: bool) -> i32 {
     let mut store = Store { task, owner };
+    if store.access(|_| 0) != 0 {
+        return MISUSE;
+    }
     schema::apply(&mut store, existed).err().unwrap_or(0)
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_db_transaction(
+    task: Handle,
+    owner: Handle,
+    request: u8,
+    code: i32,
+) -> i32 {
+    Store { task, owner }.transaction(request, code)
 }

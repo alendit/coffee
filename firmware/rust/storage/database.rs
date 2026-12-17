@@ -278,3 +278,44 @@ impl Session {
         true
     }
 }
+
+impl super::sqlite_adapter::Store {
+    /// Keep the transaction and its result inside the task. Release the
+    /// SQLite loan before any error reporting, invalidation or teardown.
+    pub(super) fn transaction(&mut self, request: u8, mut code: i32) -> i32 {
+        let autocommit = request == ABORT_FINAL && self.autocommit();
+        let mut previous = REQUEST;
+        let mut receipt = 0;
+        loop {
+            let Some(op) = self.advance(request, previous, &mut code, receipt, autocommit) else {
+                // A failed operation may have disposed the connection.
+                // A stale task cannot modify its successor's diagnostics.
+                return if request == FLUSH || code != 0 {
+                    code
+                } else {
+                    21
+                };
+            };
+            let (sql, label) = match op {
+                OPEN_BATCH => (c"BEGIN", Some(c"begin TEMP shot readings")),
+                OPEN_WRITE => (c"BEGIN IMMEDIATE", Some(c"begin transaction")),
+                COMMIT_BATCH => (c"COMMIT", Some(c"commit TEMP readings")),
+                COMMIT_WRITE => (c"COMMIT", Some(c"commit")),
+                UNDO => (c"ROLLBACK", None),
+                DONE => return code,
+                _ => {
+                    self.discard();
+                    return if op == INVALIDATE { code } else { 21 };
+                }
+            };
+            receipt = self.exec(sql);
+            // Rollback must preserve the first failing operation.
+            if receipt != 0
+                && let Some(operation) = label
+            {
+                self.record(operation, receipt);
+            }
+            previous = op;
+        }
+    }
+}

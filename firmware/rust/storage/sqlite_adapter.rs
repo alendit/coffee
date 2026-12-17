@@ -96,21 +96,6 @@ unsafe extern "C" fn coffee_db_resource(task: Handle, store: Handle, op: u8) -> 
 unsafe extern "C" fn coffee_db_event(task: Handle, store: Handle, op: u8, code: i32) -> bool {
     DB.access(task, store, |s| s.event(op, code)) == Some(true)
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_db_transaction(
-    task: Handle,
-    store: Handle,
-    request: u8,
-    previous: u8,
-    code: &mut i32,
-    receipt: i32,
-    autocommit: bool,
-) -> u8 {
-    DB.access(task, store, |s| {
-        s.transaction(request, previous, code, receipt, autocommit)
-    })
-    .unwrap_or(0)
-}
 
 mod statements;
 pub(super) use statements::connection::Store;

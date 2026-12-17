@@ -1,7 +1,11 @@
 extern "C" int coffee_schema_apply(void *task, coffee_shot_store_t *store, bool existed);
 
-extern "C" int coffee_sql_transaction(coffee_shot_store_t *store, uint8_t op, int code) {
-    return run_transaction(store, op, code);
+extern "C" void coffee_sql_record(coffee_shot_store_t *store, const char *operation, int code) {
+    copy_db_error(store, operation, db(store), code);
+}
+extern "C" void coffee_sql_discard(coffee_shot_store_t *store) {
+    if (!store->error[0]) copy_error(store, "transaction failed; SQLite connection closed");
+    invalidate_store(store);
 }
 extern "C" void coffee_sql_error(coffee_shot_store_t *store, const char *message) {
     copy_error(store, message);

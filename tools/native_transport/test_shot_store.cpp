@@ -1657,7 +1657,7 @@ int main() {
         bool attempted, rejected;
     } nested{&store, false, false};
     auto *active = static_cast<sqlite3 *>(coffee_shot_store_test_db(&store));
-    sqlite3_progress_handler(active, 1, [](void *context) -> int {
+    auto check_loan = [](void *context) -> int {
         auto *probe = static_cast<Nested *>(context);
         if (!probe->attempted) {
             probe->attempted = true;
@@ -1665,7 +1665,8 @@ int main() {
             if (probe->rejected) coffee_shot_store_close(probe->store);
         }
         return 0;
-    }, &nested);
+    };
+    sqlite3_progress_handler(active, 1, check_loan, &nested);
     CHECK(coffee_shot_store_selected_recipe(&store, &selected) == SQLITE_OK);
     sqlite3_progress_handler(active, 0, nullptr, nullptr);
     CHECK(nested.attempted && nested.rejected && store.ready);
@@ -1762,8 +1763,15 @@ int main() {
     CHECK(coffee_shot_store_recipe_create(&store, &recipe,
         &invalid_strength) == SQLITE_MISUSE);
     recipe.pump_strength_percent = 47;
+    // COMMIT used to run outside the statement loan. A commit hook
+    // could recover the live connection while SQLite was still writing.
+    active = static_cast<sqlite3 *>(coffee_shot_store_test_db(&store));
+    nested.attempted = nested.rejected = false;
+    sqlite3_commit_hook(active, check_loan, &nested);
     coffee_shot_recipe_t revision_one = {};
     CHECK(coffee_shot_store_recipe_create(&store, &recipe, &revision_one) == SQLITE_OK);
+    sqlite3_commit_hook(active, nullptr, nullptr);
+    CHECK(nested.attempted && nested.rejected && store.ready);
     CHECK(revision_one.revision == 1 && revision_one.grind_number == 9 &&
           revision_one.grind_letter == 'E' &&
           revision_one.target_temperature_c == 94.0f &&

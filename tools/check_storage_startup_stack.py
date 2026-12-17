@@ -434,7 +434,6 @@ CALL_EDGES = (
     ("read_recipe_by_revision", "sqlite3_step"),
     ("read_shot_sequence", "sqlite3_step"),
     ("run_transaction", "coffee_db_transaction"),
-    ("run_transaction", "sqlite3_exec"),
     ("admission_clear_current", "run_transaction"),
     ("admission_clear_current", "clear_pending_rows"),
     ("apply_thermal_event", "run_transaction"),
@@ -1312,7 +1311,8 @@ def _statement_prefixes(rust):
     graph = rust["functions"]
     result = {}
     for bridge, target in (("coffee_stmt_prepare", "sqlite3_prepare_v2"),
-                           ("coffee_stmt_step", "sqlite3_step")):
+                           ("coffee_stmt_step", "sqlite3_step"),
+                           ("coffee_db_transaction", "sqlite3_exec")):
         todo = [pc for pc, node in graph.items() if node["name"] == bridge]
         seen = set()
         while todo:
@@ -1662,6 +1662,7 @@ def _check_elf(elf, toolchain_dir, rust=None):
     prefixes = _statement_prefixes(rust)
     frame_sizes["shot_store_prepare"] += prefixes["coffee_stmt_prepare"]
     frame_sizes["sqlite3_step"] += prefixes["coffee_stmt_step"]
+    frame_sizes["run_transaction"] += prefixes["coffee_db_transaction"]
     owner = rust["retained_at_callback_bytes"]["coffee_storage_task"]
     table = tasks._select_symbol(all_symbols, "storage driver",
                                  lambda name: name.endswith("::storage_driver"))
