@@ -217,6 +217,10 @@ def verify(rust):
                 "sqlite3_vfs_register", "coffee_db_open", "coffee_debug_store",
                 "coffee_sqlite_vfs_error_scope_begin", "coffee_sqlite_vfs_error_scope_end",
                 "sqlite3_config", "sqlite3_extended_errcode", "sqlite3_log",
+                "sqlite3_initialize", "sqlite3_shutdown", "sqlite3_db_config",
+                "sqlite3Initialize", "pcache1Init", "pcache1Shutdown",
+                "sqlite3MemInit", "memsys5Init", "sqlite3MemShutdown", "memsys5Shutdown",
+                "sqlite3BeginBenignMalloc", "sqlite3EndBenignMalloc",
                 "coffee_shot_store_flow_debug_page", "coffee_network_stream_start",
                 "coffee_network_stream_next", "coffee_network_stream_release",
                 "coffee_network_stream_finish", "coffee_net_spawn",
@@ -621,6 +625,11 @@ class Frame:
         return ble.radio.branch(self, op, args, facts)
 
     def compute(self, op, args, facts):
+        # The same abstract argument as at the config entry is valid
+        # only for verified default options on a real startup path.
+        if (self.name == "sqlite3Initialize" and op in ("movi", "movi.n")
+                and args[0] == "a10" and int(args[1], 0) in sqlite.DEFAULTS):
+            return "sqlite_option"
         if (self.name == sqlite.CONFIG and op in ("addi", "addi.n")
                 and facts.get(args[1]) == "sqlite_option" and int(args[2], 0) == -4):
             return "sqlite_index"
@@ -660,12 +669,14 @@ class Frame:
     def indexed(self, base):
         return io.indexed(self, base) if self.storage else None
 
-    def load(self, bases, offset):
+    def load(self, bases, offset, pc):
         result = set()
         for base in bases:
             if (base, offset) not in self.tables:
                 return None
             result.update(self.tables[base, offset])
+            if pc in self.tables.get(("sqlite_install", base), ()):
+                result.add(0)
         return frozenset(result)
 
     def terminal(self, op, args, at_end):

@@ -3,7 +3,9 @@
 The pinned amalgamation keeps the logger in private sqlite3Config.xLog.
 Its only setter is sqlite3_config(SQLITE_CONFIG_LOG, ...). Verify the
 initial value, linked entry points and actual dispatch operands before
-excluding the optional logger. No claim is made about sqlite3_step.
+excluding the optional logger. Bind both linked allocator families and
+the default page cache for startup and shutdown. Database configuration
+also needs the optional benign allocation hooks. sqlite3_step stays open.
 """
 import re
 import subprocess
@@ -31,7 +33,10 @@ def _argument(code, call, register):
     while call not in destinations and call in preceding:
         call, op, args = preceding[call]
         if op in xt.WRITES and args[0] == register:
-            if op in ("movi", "movi.n"):
+            if register == "a11" and op == "l32r":
+                if value := re.search(r"\(([0-9a-f]+)\b", args[1]):
+                    return int(value[1], 16)
+            if register == "a10" and op in ("movi", "movi.n"):
                 return int(args[1], 0)
             break
         if op not in xt.WRITES | xt.STORES | {"nop", "nop.n", "memw"}:
@@ -39,7 +44,7 @@ def _argument(code, call, register):
     raise ValueError(f"unverified SQLite configuration argument at {call:#x}")
 
 
-def _calls(owner, name, config, indirect):
+def _calls(owner, name, config, indirect, *, register="a10"):
     start, size = owner.by_name[name]
     block = owner._blocks(owner.elf, start + size)
     frame, = owner.frames[start]
@@ -48,7 +53,7 @@ def _calls(owner, name, config, indirect):
     literals = set()
     for pc, (following, op, args) in code.items():
         if op == "call8" and int(args[0].split()[0], 16) == config:
-            sites[pc] = _argument(code, pc, "a10")
+            sites[pc] = _argument(code, pc, register)
         elif op == "l32r" and re.search(rf"\({config:x}\b", args[1]):
             if not indirect:
                 raise ValueError("unexpected indirect SQLite configuration")
@@ -59,7 +64,7 @@ def _calls(owner, name, config, indirect):
             while at in code:
                 end, instr, operands = code[at]
                 if instr == "callx8" and operands == [args[0]]:
-                    sites[pc] = _argument(code, at, "a10")
+                    sites[pc] = _argument(code, at, register)
                     break
                 if instr not in xt.WRITES | xt.STORES or args[0] in operands:
                     raise ValueError(f"ambiguous SQLite configuration literal at {pc:#x}")
@@ -84,6 +89,150 @@ def _pointers(path, address):
     return pointers
 
 
+MEMORY = ("Malloc", "Free", "Realloc", "Size", "Roundup", "Init", "Shutdown")
+CACHE = ("Init", "Shutdown", "Create", "Cachesize", "Pagecount", "Fetch",
+         "Unpin", "Rekey", "Truncate", "Destroy", "Shrink")
+
+
+def _methods(owner, name, entries):
+    size = 4 * len(entries)
+    matches = [pc for symbol, (pc, length) in owner.by_name.items()
+               if symbol.split("$")[0] == name and length == size]
+    if len(matches) != 1:
+        raise ValueError(f"unknown SQLite method table {name} ({size} bytes)")
+    address, = matches
+    targets = [owner.by_name[n][0] if isinstance(n, str) else n for n in entries]
+    if owner.words(owner.elf, address, size) != targets:
+        raise ValueError(f"changed SQLite method table {name}")
+    return address
+
+
+def _startup_checks(owner, options):
+    # On a cold start xMalloc and the page cache xInit may be null.
+    # Record the exact loads that test for installation. In particular
+    # the later reload of xInit *after* installing the cache is a call,
+    # not a second optional test.
+    start, size = owner.by_name["sqlite3Initialize"]
+    block = owner._blocks(owner.elf, start + size)
+    frame, = owner.frames[start]
+    code = xt.decode(block(start), start, size, frame, disassemble_at=block)
+    previous = {end: pc for pc, (end, _, _) in code.items()}
+    checks = set()
+    for call, option in options.items():
+        branch = call
+        for _ in range(4):  # literal, option, alignment and CALL8
+            branch = previous[branch]
+        load = previous[branch]
+        offset = 32 if option == 4 else 108
+        _, op, args = code[branch]
+        if (code[load][1].removesuffix(".n") != "l32i"
+                or code[load][2] != ["a8", "a7", str(offset)]
+                or op.removesuffix(".n") != "bnez" or args[0] != "a8"
+                or int(args[1].split()[0], 16) != code[call][0]):
+            raise ValueError("unverified SQLite default method guard")
+        checks.add(load)
+    return checks
+
+
+def _allocators(owner, state, config, options):
+    # The pinned engine copies exactly these three tables into private
+    # storage. No application CONFIG_MALLOC or CONFIG_PCACHE2 call is
+    # admitted by bind(). Follow *both* allocator families, even though
+    # the usual boot path selects the dedicated PSRAM heap.
+    default = _methods(owner, "defaultMethods",
+                       ["sqlite3Mem" + k for k in MEMORY] + [0])
+    heap = _methods(owner, "memsys5Methods", ["memsys5" + k for k in MEMORY] + [0])
+    cache = _methods(owner, "defaultMethods", [1, 0] + ["pcache1" + k for k in CACHE])
+    if (any(owner.words(owner.elf, state + 32, 32)) or
+            any(owner.words(owner.elf, state + 100, 52))):
+        raise ValueError("unexpected initial SQLite allocator")
+    # Require the table literal to reach the second argument on the
+    # straight-line path into each internal call. A branch past its load
+    # would permit an arbitrary table even with the correct option.
+    sources, _ = _calls(owner, "sqlite3Initialize", config, False, register="a11")
+    if {options[pc]: src for pc, src in sources.items()} != {4: default, 18: cache}:
+        raise ValueError("unverified SQLite default method sources")
+    # Check the sizes, destination offsets and HEAP's own table source
+    # in the linked switch, including the join at the memcpy dispatch.
+    start, size = owner.by_name[CONFIG]
+    block = owner._blocks(owner.elf, start + size)
+    frame, = owner.frames[start]
+    switch = owner.frame_type(CONFIG, owner.noreturn, owner.tables, owner.inputs)
+    switch.read_words = lambda base, length: owner.words(owner.elf, base, length)
+    code = xt.decode(block(start), start, size, frame, disassemble_at=block, platform=switch)
+
+    def follow(pc, seq):
+        for op, args in seq:
+            if pc not in code:
+                return False
+            pc, instr, operands = code[pc]
+            if instr.removesuffix(".n") != op or operands != args:
+                return False
+        return pc
+
+    def literal(reg, address):
+        sites = [pc for pc, (_, op, args) in code.items()
+                 if op == "l32r" and args[0] == reg and re.search(rf"\({address:x}\b", args[1])]
+        if len(sites) != 1:
+            raise ValueError(f"unverified SQLite method literal {address:#x}")
+        return sites[0]
+
+    copy = literal("a8", 0x400011f4)  # ESP32-S3 ROM memcpy
+    if not follow(code[copy][0], [("callx8", ["a8"])]):
+        raise ValueError("unverified SQLite method copy")
+
+    def joins(pc):
+        return pc in code and code[pc][1] == "j" and int(code[pc][2][0].split()[0], 16) == copy
+
+    for length, offset in ((32, 32), (52, 100)):
+        seq = [("l32i", ["a11", "a8", "0"]), ("movi", ["a12", str(length)]),
+               ("addi", ["a10", "a7", str(offset)])]
+        if sum(joins(follow(pc, seq)) for pc in code) != 1:
+            raise ValueError("unverified SQLite method layout")
+    dest = literal("a10", state + 32)
+    source = literal("a11", heap)
+    branch = follow(code[dest][0], [("movi", ["a12", "32"])])
+    if (not branch or code[branch][1].removesuffix(".n") != "bnez"
+            or code[branch][2][0] != "a11"
+            or int(code[branch][2][-1].split()[0], 16) != source
+            or not joins(code[source][0])):
+        raise ValueError("unverified SQLite heap table copy")
+
+    # xMalloc and xInit may still be null on the startup tests. Preserve
+    # both arms before the defaults are installed. The engine invokes
+    # mandatory methods only after installation.
+    owner.tables["sqlite_install", state] = _startup_checks(owner, options)
+    for i, method in enumerate(MEMORY):
+        owner.tables[state, 32 + 4 * i] = {
+            owner.by_name[family + method][0] for family in ("memsys5", "sqlite3Mem")}
+    for i, method in enumerate(CACHE[:2]):
+        owner.tables[state, 108 + 4*i] = {owner.by_name["pcache1" + method][0]}
+
+
+def _hooks(owner, rules):
+    # sqlite3Hooks is zero-filled. Its sole setter in the pinned source
+    # belongs to the omitted test-control API. Refuse a linked setter,
+    # non-BSS storage, an extra address literal or a changed dispatch.
+    hooks, size = owner.by_name["sqlite3Hooks"]
+    if size != 8 or any(n.startswith(("sqlite3_test_control", "sqlite3BenignMallocHooks"))
+                        for n in owner.by_name):
+        raise ValueError("unknown SQLite benign allocation hooks")
+    if not any(s[1] == 8 and s[2] & 2 and s[3] <= hooks and hooks + size <= s[3]+s[5]
+               for s in elf._elf_headers(owner.elf.read_bytes())[0]):
+        raise ValueError("SQLite hooks are not zero-initialized")
+    literals = set()
+    for i, phase in enumerate(("Begin", "End")):
+        name = f"sqlite3{phase}BenignMalloc"
+        code = rules._instructions(owner, name, {hooks: "hooks"}, blocks=True)
+        if code != ["entry a1,32", "l32r a8,hooks", f"l32i a8,a8,{i * 4}",
+                    "beqz a8", "callx8 a8", "retw"]:
+            raise ValueError("unexpected SQLite benign allocation dispatch")
+        literals.add(int(owner._body(name, blocks=True)[1][1].split(",")[1].split()[0], 16))
+    if _pointers(owner.elf, hooks) != literals or _pointers(owner.elf, hooks + 4):
+        raise ValueError("unknown SQLite hook reference")
+    owner.tables[hooks, 0] = owner.tables[hooks, 4] = {0}
+
+
 def bind(owner, rules):
     config, size = owner.by_name[CONFIG]
     state, length = owner.by_name["sqlite3Config"]
@@ -106,5 +255,7 @@ def bind(owner, rules):
     outside = {pc for pc in found if not config <= pc < config + size}
     if outside != set(rust) | set(init):
         raise ValueError(f"unknown SQLite configuration call sites {outside ^ (set(rust) | set(init))}")
+    _allocators(owner, state, config, init)
+    _hooks(owner, rules)
     owner.tables[state, 236] = {0}
     owner.inputs[config] = {"a2": "sqlite_option"}

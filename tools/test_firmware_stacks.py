@@ -13,7 +13,7 @@ from tools.check_firmware_stacks import check, verify_analysis_copy, verify_rece
 
 @unittest.skipUnless(os.getenv("COFFEE_BUILD_WORKSPACE"), "requires a firmware build")
 class FirmwareReceiptTests(unittest.TestCase):
-    def test_sqlite_logger_requires_a_null_slot_and_no_registration(self):
+    def test_sqlite_private_callbacks_match_linked_configuration(self):
         # Replacing PCACHE_HDRSZ with CONFIG_LOG changes the available
         # callback targets without changing a single ENTRY frame.
         from tools import check_firmware_stacks as gate, check_sqlite_stack as sqlite
@@ -40,6 +40,17 @@ class FirmwareReceiptTests(unittest.TestCase):
                         return section[4] + address - section[3]
                 self.fail(f"missing allocated byte at {address:#x}")
 
+            # A different xInit in either method family changes the
+            # call tree even if the registering caller has the same frame.
+            for table, field in (("memsys5Methods", 20), ("defaultMethods", 8)):
+                target, = [a for name, (a, size) in owner.by_name.items()
+                           if name.split("$")[0] == table and size == (32 if field == 20 else 52)]
+                index = offset(target + field)
+                raw[index] ^= 4
+                copy.write_bytes(raw)
+                with self.assertRaisesRegex(ValueError, "changed SQLite method table"):
+                    sqlite.bind(owner, platform.ble)
+                raw[index] ^= 4
             addr = offset(owner.by_name["sqlite3Config"][0] + 236)
             raw[addr] = 1
             copy.write_bytes(raw)

@@ -557,7 +557,7 @@ def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=
                 elif source == "io" and offset in (4, 8):
                     facts[dest] = "start" if offset == 4 else "read"
                 elif platform and isinstance(source, frozenset):
-                    if addresses := platform.load(source, offset):
+                    if addresses := platform.load(source, offset, pc):
                         facts[dest] = addresses
         elif op in STORES:
             if platform:
