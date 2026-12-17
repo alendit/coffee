@@ -1,10 +1,18 @@
 # Machine runtime ownership
 
-The CoreS3 starts nine distinct Rust task entries on FreeRTOS. Both UART
+The CoreS3 starts eleven distinct Rust task entries on FreeRTOS. Both UART
 directions share one entry and take separate leases. The controller
 workspace can detach while the workers continue running. Rust is built
 as an allocation-free `no_std` static library. The platform allocates
 queues, task stacks, PSRAM workspaces and driver objects.
+
+[Startup](../firmware/rust/boot.rs) tracks each reservation, unwinds
+a failed acquisition and transfers scratch space only once. If a worker
+already exists, retry resumes startup without recreating that worker.
+[Brew commands](../firmware/rust/brew/runtime/mail.rs) carry a client epoch.
+Revocation fences a delayed arm command. The [UART receipt ring](../firmware/rust/transport/receipts.rs)
+reserves the ID before unlocking for submission and accepts only the first
+terminal receipt, including a completion before the submitter returns.
 
 [Client admission and revocation](../firmware/rust/client.rs) run synchronously
 on the calling thread. The binding copies the workspace and profile IDs into
@@ -23,7 +31,9 @@ A detach leaves the UART session and partially forwarded stock frame intact.
 | [Pump](../firmware/rust/pump/port.rs) | Bus and device lifetime, startup, interface choice, calibration, retries, pressure and dimmer transfers | [IDF operations](../firmware/native_transport/pump_port_idf.hpp), UART handoff, preferences and status |
 | [Scale](../firmware/rust/scale/manager.rs) | Request and callback batches, [GATT](../firmware/rust/scale/gatt.rs), sampling, timer, tare and deadlines | NimBLE host and callbacks, handoff ring, notifications and shared snapshots |
 | [Telemetry](../firmware/rust/workers.rs) | [Frame assembly](../firmware/rust/ingress.rs), temperature, [heater history](../firmware/rust/meter.rs), loss handling, [shot records](../firmware/rust/recorder.rs) and summaries | Queue and clock operations, shared observations, snapshot publication and durable event handoff |
-| [Storage](../firmware/rust/storage.rs) | Media and database scheduling, [SQLite lifetime and transactions](../firmware/rust/storage/database.rs), bounded batches, [write admission](../firmware/rust/storage/admission.rs), receipts, retries and deferred flush | Driver calls, migrations, queries, file I/O, network upload and OTA operations |
+| [Storage](../firmware/rust/storage.rs) | Media and database scheduling, [SQLite lifetime and transactions](../firmware/rust/storage/database.rs), [schema upgrades](../firmware/rust/storage/schema.rs), bounded batches, [write admission](../firmware/rust/storage/admission.rs), receipts, retries and deferred flush | Driver calls, queries, file I/O, network upload and OTA operations |
+| [Upload receiver](../firmware/rust/ota/stream.rs) | Block leases, prefix, byte count, deadline, cancellation and terminal receipt | Socket I/O, PSRAM, task and queue operations |
+| [Boot watchdog](../firmware/rust/ota/watch.rs) | Trial latch, candidate state checks, elapsed time and timeout action | Partition state, clock, panic record and restart |
 | [Display](../firmware/rust/display/worker.rs) and [touch](../firmware/rust/display/touch.rs) | Wake, gestures, frame admission, layout, bindings, [drawing commands](../firmware/rust/display/canvas.rs), graphs, OTA overlay and shot sound | Mailbox, PSRAM buffers, M5 canvas primitives, metrics, panel, touch and audio hardware |
 
 [OTA](../firmware/rust/ota.rs) runs on the storage path. Rust handles
@@ -73,8 +83,16 @@ involve C or C++.
   the initial error through rollback and invalidates on fatal errors or
   rollback failure. A busy close keeps the connection and heap for retry.
   A failed admission retains its scratch until the caller consumes the
-  receipt. The C++ driver must finish every borrowed pointer operation
-  synchronously and supply a unique, stable platform task ID.
+  receipt. The [statement adapter](../firmware/rust/storage/sqlite_adapter/statements.rs)
+  holds a session borrow for each driver call. A hook running on the same
+  task cannot reenter step, commit or close. C++ must consume each returned
+  column value before the next conversion, step, reset or finalization.
+- On open, Rust checks the application ID and schema version before writing.
+  An existing unversioned file must pass integrity and contain no user objects.
+  [Migrations](../firmware/rust/storage/schema/migrations.rs) commit one version
+  at a time. The optional pressure columns preserve compatibility with the
+  previous image. Recovery removes orphan thermal samples and marks interrupted
+  shots before the event consumer starts.
 - The display retains an acknowledged signature and overlay until the
   replacement is accepted. A failed mailbox read cannot wake a blank panel.
   The panel and mixer execute on separate stacks.
@@ -87,10 +105,10 @@ side consists only of bindings and platform operations.
 
 | Remaining work | Representative native implementation |
 | --- | --- |
-| Machine startup, failure cleanup, client identity storage and command handoff | [Data-plane startup](../firmware/native_transport/data_plane_startup.inc.hpp), [workspace binding](../firmware/native_transport/coffee_machine_session.inc.h), [UART lifecycle](../firmware/native_transport/coffee_uart_lifecycle.inc.h) |
+| Platform resource setup and cleanup, binding and UART lifecycle handoffs | [Data-plane startup](../firmware/native_transport/data_plane_startup.inc.hpp), [workspace binding](../firmware/native_transport/coffee_machine_session.inc.h), [UART lifecycle](../firmware/native_transport/coffee_uart_lifecycle.inc.h) |
 | Concurrent observations, recording and display publication, BLE callback handling | [Brew observations and events](../firmware/native_transport/data_plane_brew_lifecycle_events.inc.hpp), [display owner](../firmware/native_transport/data_plane_display_owner.inc.hpp), [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) |
-| Schema migration, SQL query and row handling, storage initialization | [SQLite startup](../firmware/native_transport/shot_store_lifecycle.inc.hpp), [recipe queries](../firmware/native_transport/shot_store_recipe_api.inc.hpp), [migrations](../firmware/native_transport/shot_store_migrations.inc.hpp) |
-| Upload lifecycle, image validation and installation, boot health and parts of recovery | [Network stream](../firmware/native_transport/network_stream.cpp), [OTA](../firmware/native_transport/data_plane_ota_processing.inc.hpp), [boot watchdog](../firmware/native_transport/coffee_ota_bootwatch.c), [recovery](../firmware/recovery/main/recovery_main.c) |
+| SQL queries and row handling, storage initialization | [SQLite startup](../firmware/native_transport/shot_store_lifecycle.inc.hpp), [recipe queries](../firmware/native_transport/shot_store_recipe_api.inc.hpp) |
+| Upload resource setup and cleanup, image validation and installation and parts of recovery | [Network stream](../firmware/native_transport/network_stream.cpp), [OTA](../firmware/native_transport/data_plane_ota_processing.inc.hpp), [recovery](../firmware/recovery/main/recovery_main.c) |
 
 The adapters must enforce initialization, alignment, lock scope and
 non-reentry. Rust lifetimes cannot enforce the end of a raw pointer loan

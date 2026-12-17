@@ -87,8 +87,8 @@ discovery, the shot timer and weight-based stopping. It also schedules heater
 output and runs thermal prediction and PID for brewing, preheating and steam.
 
 Rust owns the UART supervisor and workers, brew, pump, telemetry, scale,
-touch, display and storage task entries. It also drives OTA and recovery
-decisions. The [runtime ownership guide](docs/rust-ownership.md) describes
+touch, display, storage, network receiver and update watchdog task entries.
+It also drives OTA and recovery decisions. The [runtime ownership guide](docs/rust-ownership.md) describes
 the shared state, bindings and drivers that remain in C and C++. The
 controller and browser workspaces retain their public interfaces.
 The [linked stack checks](docs/rust-stack.md) give task budgets for both
