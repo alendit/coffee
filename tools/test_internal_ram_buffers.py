@@ -282,7 +282,68 @@ void vQueueDelete(QueueHandle_t q) {
 ''' + constants + "\n" + types + r'''
 #include "data_plane_telemetry_state.inc.hpp"
 #include "shot_storage.hpp"
+#include "boot_commands.h"
 #include "data_plane_startup.inc.hpp"
+extern "C" void *coffee_boot_take_brew(void);
+
+static CoffeeBoot state;
+static QueueHandle_t queues[5];
+static TelemetryState *reader;
+static ShotStorage *storage;
+static unsigned storage_count, published, telemetry_count, touch_count, pump_count;
+static bool bound;
+
+static bool start(int fail) {
+    CoffeeBootCommand cmd = {};
+    bool ok = true;
+    for (unsigned i = 0; i < 64; ++i) {
+        const auto op = coffee_boot_next(&state, &cmd, ok);
+        ok = op != fail;
+        switch (op) {
+        case COFFEE_BOOT_READY: return true;
+        case COFFEE_BOOT_FAILED: return false;
+        case COFFEE_BOOT_BIND:
+            assert(!bound);
+            queues[1] = static_cast<QueueHandle_t>(cmd.events);
+            queues[2] = static_cast<QueueHandle_t>(cmd.jobs);
+            queues[3] = static_cast<QueueHandle_t>(cmd.logs);
+            queues[4] = static_cast<QueueHandle_t>(cmd.ota);
+            bound = true;
+            break;
+        case COFFEE_BOOT_UNBIND:
+            assert(bound && !storage_count);
+            bound = false;
+            break;
+        case COFFEE_BOOT_STORAGE:
+            assert(bound && !storage_count);
+            if (ok) {
+                ++storage_count;
+                storage = static_cast<ShotStorage *>(cmd.resource);
+            }
+            break;
+        case COFFEE_BOOT_PUBLISH:
+            assert(storage_count == 1 && !published++);
+            queues[0] = static_cast<QueueHandle_t>(cmd.resource);
+            break;
+        case COFFEE_BOOT_READER:
+            assert(published && !telemetry_count);
+            if (reader) assert(reader == cmd.resource);
+            reader = static_cast<TelemetryState *>(cmd.resource);
+            if (ok) ++telemetry_count;
+            break;
+        case COFFEE_BOOT_TOUCH: ++touch_count; ok = false; break;
+        case COFFEE_BOOT_PUMP: ++pump_count; ok = false; break;
+        default:
+            if ((op >= COFFEE_BOOT_CAPTURE_ITEMS && op <= COFFEE_BOOT_TELEMETRY)
+                    || op >= COFFEE_BOOT_DELETE_QUEUE) {
+                assert(!storage_count && !bound);
+                ok = boot_resource(op, cmd);
+            }
+        }
+    }
+    std::abort();
+}
+
 int main() {
     const char *stages[] = {
         "telemetry PSRAM buffer", "telemetry static queue",
@@ -295,31 +356,40 @@ int main() {
         ++fail_at;
         attempt = 0;
         failure = nullptr;
-        {
-            WorkerStartup startup;
-            assert(!startup.prepare() && failure && !strcmp(stage, failure));
-        }
+        assert(!start(0) && failure && !strcmp(stage, failure));
         assert(allocations.empty() && live_queues == 0);
     }
-    {
-        WorkerStartup startup;
-        assert(startup.prepare());
-        assert(startup.captures.handle->length == 128 &&
-               startup.captures.handle->size == sizeof(TelemetryInput));
-        assert(startup.events.handle->length == 128 &&
-               startup.events.handle->size == sizeof(coffee_shot_event_t));
-        assert(startup.jobs.handle->length == 8 &&
-               startup.jobs.handle->size == sizeof(coffee_shot_request_t));
-        assert(startup.telemetry->brew_active == -1 &&
-               std::isnan(startup.telemetry->sensor_c));
-        assert(startup.brew->flow_model_revision_seen == UINT32_MAX &&
-               startup.brew->flow_debug_slot_index == -1);
-        assert(allocations.at(startup.shots) == sizeof(ShotStorage));
-        assert(allocations.at(startup.shots->json) == kShotJobJsonBytes);
-        assert(!startup.shots->db.ready && !startup.shots->db.error[0]);
-        assert(allocations.count(startup.brew) && allocations.count(startup.telemetry));
-        assert(live_queues == 5);
+    fail_at = 0;
+    assert(!start(COFFEE_BOOT_STORAGE) && !bound);
+    assert(allocations.empty() && live_queues == 0);
+    assert(!start(COFFEE_BOOT_GATE));
+    const auto live = allocations;
+    assert(storage_count == 1 && published == 1 && live_queues == 5);
+    assert(!start(COFFEE_BOOT_READER));
+    assert(!start(COFFEE_BOOT_DISPLAY));
+    assert(!coffee_boot_take_brew());
+    assert(start(0) && start(0));
+    assert(live == allocations && bound && live_queues == 5);
+    assert(telemetry_count == 1 && touch_count == 1 && pump_count == 1);
+    auto *brew = static_cast<BrewPumpDecisionScratch *>(coffee_boot_take_brew());
+    assert(brew && !coffee_boot_take_brew());
+    assert(queues[0]->length == 128 && queues[0]->size == sizeof(TelemetryInput));
+    assert(queues[1]->length == 128 && queues[1]->size == sizeof(coffee_shot_event_t));
+    assert(queues[2]->length == 8 && queues[2]->size == sizeof(coffee_shot_request_t));
+    assert(reader->brew_active == -1 && std::isnan(reader->sensor_c));
+    assert(brew->flow_model_revision_seen == UINT32_MAX && brew->flow_debug_slot_index == -1);
+    assert(allocations.at(storage) == sizeof(ShotStorage));
+    assert(allocations.at(storage->json) == kShotJobJsonBytes);
+    assert(!storage->db.ready && !storage->db.error[0]);
+    for (auto *q : queues) {
+        auto *items = q->items;
+        vQueueDelete(q);
+        if (items) heap_caps_free(items);
     }
+    boot_release<TelemetryState>(reader);
+    boot_release<BrewPumpDecisionScratch>(brew);
+    heap_caps_free(storage->json);
+    boot_release<ShotStorage>(storage);
     assert(allocations.empty() && live_queues == 0);
 }
 '''

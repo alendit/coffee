@@ -14,6 +14,8 @@ mod snapshots {
     include!(concat!(env!("OUT_DIR"), "/snapshots.rs"));
 }
 
+mod boot;
+mod boot_adapter;
 mod client;
 mod client_adapter;
 mod control;

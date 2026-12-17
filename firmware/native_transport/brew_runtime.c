@@ -79,7 +79,11 @@ static uint32_t s_host_slot_take_checks;
 
 void *coffee_brew_take(TickType_t *wake) {
     *wake = xTaskGetTickCount();
+#ifdef COFFEE_BREW_RUNTIME_HOST_TEST
     return coffee_data_plane_take_brew_scratch();
+#else
+    return coffee_boot_take_brew();
+#endif
 }
 
 uint64_t coffee_brew_tick(void) {
