@@ -1574,8 +1574,6 @@ typedef int portMUX_TYPE;
 static portMUX_TYPE s_lock;
 #define portENTER_CRITICAL(lock) ((void)(lock))
 #define portEXIT_CRITICAL(lock) ((void)(lock))
-struct PumpAutoStopHandoff { bool pending; };
-static PumpAutoStopHandoff s_pump_auto_stop_handoff = {};
 [[maybe_unused]] static PumpOwner s_pump;
 static unsigned worker_notifications;
 static void pump_strength_notify_worker() { ++worker_notifications; }
@@ -1925,7 +1923,7 @@ static void publish_test_observation(
     scale.flow_epoch = snapshot.pump_measurements.scale_flow_epoch;
     scale.received_us = snapshot.pump_measurements.scale_received_us;
     scale.reported_flow_cg_s = snapshot.pump_measurements.reported_flow_cg_s;
-    PumpAutoStopHandoff handoff = {};
+    coffee_drive_stop_t handoff = {};
     handoff.pending = snapshot.pump_measurements.auto_stop_pending;
     handoff.owner_id = snapshot.pump_measurements.auto_stop_owner_id;
     handoff.run_generation =
@@ -1990,7 +1988,6 @@ static void test_port_exit_critical(void) {
     }
 }
 struct BrewPumpDecisionScratch;
-PumpAutoStopHandoff s_pump_auto_stop_handoff = {};
 uint64_t s_machine_powered_at_us = 0;
 #define COFFEE_RECIPE_FIXTURE 1
 #include "shot_recipes.hpp"
@@ -2731,7 +2728,7 @@ static bool live_summary_publication_case(bool flow_enabled_first,
     s_brew_observations = BrewObservationOwner{};
     s_brew_input = {};
     s_brew_pump_measurements = {};
-    s_pump_auto_stop_handoff = {};
+    s_pump.stop = {};
     s_recipes.seed_status().request = {};
     s_pump.generation = 1U;
     s_control_owner_wake_reasons = 0U;
@@ -2988,11 +2985,11 @@ static bool live_summary_publication_case(bool flow_enabled_first,
         measurements.auto_stop_run_generation = 3U;
         measurements.auto_stop_lifecycle_epoch = 2U;
         measurements.auto_stop_admitted_us = g_now_us - 15000U;
-        s_pump_auto_stop_handoff.pending = 1U;
-        s_pump_auto_stop_handoff.owner_id = 1234U;
-        s_pump_auto_stop_handoff.run_generation = 3U;
-        s_pump_auto_stop_handoff.lifecycle_epoch = 2U;
-        s_pump_auto_stop_handoff.admitted_us = g_now_us - 15000U;
+        s_pump.stop.pending = 1U;
+        s_pump.stop.owner_id = 1234U;
+        s_pump.stop.run_generation = 3U;
+        s_pump.stop.lifecycle_epoch = 2U;
+        s_pump.stop.admitted_us = g_now_us - 15000U;
         s_brew_pump_measurements = measurements;
         publish_test_observation(completion_snapshot);
     }
@@ -3274,7 +3271,7 @@ static bool auto_stop_handoff_publication_case(bool lifecycle_mismatch) {
     s_pressure_status.sample_fresh = 1;
     s_pressure_status.has_filtered_pressure = 1;
     s_pressure_status.filtered_pressure_millibar = 1000;
-    s_pump_auto_stop_handoff = {};
+    s_pump.stop = {};
     s_brew_observations = BrewObservationOwner{};
     s_brew_input = {};
     coffee_pump_strength_init(&s_pump.state);
@@ -3371,11 +3368,11 @@ static bool auto_stop_handoff_publication_case(bool lifecycle_mismatch) {
     if (!coffee_data_plane_pump_strength_auto_stop_admit(
             started.shot_id, 55, 17, state.stop_input_lifecycle_epoch,
             1305000) ||
-        !s_pump_auto_stop_handoff.pending || held_percent != 40) return false;
+        !s_pump.stop.pending || held_percent != 40) return false;
     fprintf(stderr, "auto-step 2 owner=%u run=%u life=%u desired=%u flowseq=%u\n",
-        s_pump_auto_stop_handoff.owner_id,
-        s_pump_auto_stop_handoff.run_generation,
-        s_pump_auto_stop_handoff.lifecycle_epoch,
+        s_pump.stop.owner_id,
+        s_pump.stop.run_generation,
+        s_pump.stop.lifecycle_epoch,
         s_pump.state.desired_percent,
         s_pump.state.flow.last_sample_sequence);
     const uint32_t held_flow_sequence =
@@ -3405,14 +3402,14 @@ static bool auto_stop_handoff_publication_case(bool lifecycle_mismatch) {
     publish_and_brew_step(&state);
     fprintf(stderr, "auto-step 3 phase=%u active=%u desired=%u pending=%u complete=%u original=%u/%u rx=%llu\n",
         s_status.shot_live.phase, s_pump.state.shot_active,
-        s_pump.state.desired_percent, s_pump_auto_stop_handoff.pending,
+        s_pump.state.desired_percent, s_pump.stop.pending,
         current_owner_pump_measurements().auto_stop_complete,
         state.brew_input.original_pump, state.brew_input.original_valve,
         (unsigned long long)state.brew_input.original_lcc_rx_us);
     if (s_status.shot_live.phase != COFFEE_SHOT_LIVE_TAIL ||
         !s_pump.state.shot_active ||
         s_pump.state.desired_percent != held_percent ||
-        !s_pump_auto_stop_handoff.pending) return false;
+        !s_pump.stop.pending) return false;
 
     // The LCC output is patched OFF here, but the original machine frame is ON.
     if (!process_lcc_control_record(&state, true, true, false, false,
@@ -3422,20 +3419,20 @@ static bool auto_stop_handoff_publication_case(bool lifecycle_mismatch) {
         publish_and_brew_step(&state);
         fprintf(stderr, "auto-step 4 active=%u desired=%u pending=%u complete=%u rx=%llu orig=%u/%u\n",
             s_pump.state.shot_active, s_pump.state.desired_percent,
-            s_pump_auto_stop_handoff.pending,
+            s_pump.stop.pending,
             current_owner_pump_measurements().auto_stop_complete,
             (unsigned long long)state.brew_input.original_lcc_rx_us,
             state.brew_input.original_pump, state.brew_input.original_valve);
         if (!s_pump.state.shot_active ||
             s_pump.state.desired_percent != held_percent ||
-            !s_pump_auto_stop_handoff.pending) return false;
+            !s_pump.stop.pending) return false;
         if (!process_lcc_control_record(&state, false, true, false, false,
                                         1515000)) return false;
         g_now_us = 1516000;
         publish_and_brew_step(&state);
         fprintf(stderr, "auto-step 5 active=%u desired=%u pending=%u complete=%u rx=%llu orig=%u/%u\n",
             s_pump.state.shot_active, s_pump.state.desired_percent,
-            s_pump_auto_stop_handoff.pending,
+            s_pump.stop.pending,
             current_owner_pump_measurements().auto_stop_complete,
             (unsigned long long)state.brew_input.original_lcc_rx_us,
             state.brew_input.original_pump, state.brew_input.original_valve);
@@ -3447,7 +3444,7 @@ static bool auto_stop_handoff_publication_case(bool lifecycle_mismatch) {
         publish_and_brew_step(&state);
         fprintf(stderr, "auto-step 6 active=%u desired=%u pending=%u complete=%u rx=%llu orig=%u/%u\n",
             s_pump.state.shot_active, s_pump.state.desired_percent,
-            s_pump_auto_stop_handoff.pending,
+            s_pump.stop.pending,
             current_owner_pump_measurements().auto_stop_complete,
             (unsigned long long)state.brew_input.original_lcc_rx_us,
             state.brew_input.original_pump, state.brew_input.original_valve);
@@ -3460,13 +3457,13 @@ static bool auto_stop_handoff_publication_case(bool lifecycle_mismatch) {
         publish_and_brew_step(&state);
         fprintf(stderr, "auto-step 7 active=%u desired=%u pending=%u complete=%u rx=%llu orig=%u/%u ack=%u\n",
             s_pump.state.shot_active, s_pump.state.desired_percent,
-            s_pump_auto_stop_handoff.pending,
+            s_pump.stop.pending,
             current_owner_pump_measurements().auto_stop_complete,
             (unsigned long long)state.brew_input.original_lcc_rx_us,
             state.brew_input.original_pump, state.brew_input.original_valve,
             s_pump.state.set_ack_uncertain);
         return !s_pump.state.shot_active &&
-            !s_pump_auto_stop_handoff.pending &&
+            !s_pump.stop.pending &&
             s_pump.state.desired_percent == 72 &&
             s_pump.state.set_ack_uncertain &&
             s_pump.state.readiness == COFFEE_PUMP_STRENGTH_ERROR &&
@@ -3482,18 +3479,18 @@ static bool auto_stop_handoff_publication_case(bool lifecycle_mismatch) {
     publish_and_brew_step(&state);
     fprintf(stderr, "auto-mismatch 1 active=%u desired=%u pending=%u complete=%u epoch=%u\n",
         s_pump.state.shot_active, s_pump.state.desired_percent,
-        s_pump_auto_stop_handoff.pending,
+        s_pump.stop.pending,
         current_owner_pump_measurements().auto_stop_complete,
         current_owner_pump_measurements().auto_stop_lifecycle_epoch);
     if (!s_pump.state.shot_active ||
         s_pump.state.desired_percent != held_percent ||
-        !s_pump_auto_stop_handoff.pending) return false;
+        !s_pump.stop.pending) return false;
     coffee_shot_start_t next_start = {};
     if (!recorder_make_start(nullptr, 1600000, &next_start) ||
         next_start.id[0] == '\0') return false;
     /* A factory-created identity fences the handoff; the brew owner starts
      * the next pump shot after that identity reaches its live snapshot. */
-    return !s_pump_auto_stop_handoff.pending &&
+    return !s_pump.stop.pending &&
         s_pump.state.shot_active &&
         strcmp(s_pump.state.shot_id, started.shot_id) == 0 &&
         s_pump.state.desired_percent == held_percent;
@@ -3508,7 +3505,7 @@ static bool cleaning_auto_stop_cancellation_case() {
     s_shot_loss_pending = false;
     s_shot_loss = {};
     s_pump.state = {};
-    s_pump_auto_stop_handoff = {};
+    s_pump.stop = {};
     s_brew_observations = BrewObservationOwner{};
     s_recipes.seed_status().live_valid = false;
     s_cancelled_auto_stop_owner = 0;
@@ -3551,7 +3548,7 @@ static bool cleaning_auto_stop_cancellation_case() {
     s_brew_observations.publish_telemetry_input_locked(s_brew_input);
     if (coffee_data_plane_pump_strength_auto_stop_admit(
         live.shot_id, 55, 17, state.stop_input_lifecycle_epoch, 115000) ||
-        s_pump_auto_stop_handoff.pending) return false;
+        s_pump.stop.pending) return false;
     s_brew_input.timer_state = COFFEE_MACHINE_TIMER_SHOT;
     s_brew_observations.publish_telemetry_input_locked(s_brew_input);
     if (coffee_data_plane_pump_strength_auto_stop_admit(
@@ -3561,12 +3558,12 @@ static bool cleaning_auto_stop_cancellation_case() {
         coffee_data_plane_pump_strength_auto_stop_admit(
             live.shot_id, 55, 17,
             state.stop_input_lifecycle_epoch + 1U, 115000) ||
-        s_pump_auto_stop_handoff.pending) return false;
+        s_pump.stop.pending) return false;
     if (!coffee_data_plane_pump_strength_auto_stop_admit(
             live.shot_id, 55, 17,
             state.stop_input_lifecycle_epoch, 115000) ||
-        !s_pump_auto_stop_handoff.pending ||
-        s_pump_auto_stop_handoff.owner_id != 55) return false;
+        !s_pump.stop.pending ||
+        s_pump.stop.owner_id != 55) return false;
 
     state.cleaning.active = 1;
     state.brew_input.timer_state = COFFEE_MACHINE_TIMER_CLEANING;
@@ -3582,7 +3579,7 @@ static bool cleaning_auto_stop_cancellation_case() {
         !s_pump.state.shot_active && !s_pump.state.active_override &&
         s_pump.state.desired_percent ==
             COFFEE_PUMP_STRENGTH_DEFAULT_PERCENT &&
-        !s_pump_auto_stop_handoff.pending && !s_recipes.seed_status().live_valid &&
+        !s_pump.stop.pending && !s_recipes.seed_status().live_valid &&
         s_cancelled_auto_stop_owner == 55 && queue.count == 2 &&
         queue.events[1].type == COFFEE_SHOT_EVENT_DISCARD;
 }
@@ -3848,7 +3845,7 @@ static bool native_preinfusion_flow_case() {
     s_shot_event_queue = &queue;
     s_status = {};
     s_pump.state = {};
-    s_pump_auto_stop_handoff = {};
+    s_pump.stop = {};
     coffee_pump_strength_init(&s_pump.state);
     coffee_pump_strength_worker_available(&s_pump.state, true, nullptr);
     coffee_pump_strength_startup_calibration_update(&s_pump.state,
@@ -4195,7 +4192,7 @@ static bool preinfusion_dataplane_control_composition_case(
         state.brew_input.last_gicar_rx_us = 1599999U;
     if (boundary == MACHINE_END)
         state.shot_recorder.qualified_cycle(2100000U, 93.0f, 0.0f, false);
-    if (boundary == STOP_PENDING) s_pump_auto_stop_handoff.pending = 1;
+    if (boundary == STOP_PENDING) s_pump.stop.pending = 1;
     g_now_us = 2100000U;
     s_control_now_us = g_now_us;
     const uint32_t wakes_before_brewing = s_pump_worker_wakes;

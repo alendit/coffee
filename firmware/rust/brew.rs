@@ -5,7 +5,7 @@ use core::mem::MaybeUninit;
 #[cfg(all(target_arch = "xtensa", feature = "brew-host"))]
 compile_error!("the simulated brew platform is only available to host witnesses");
 
-mod input;
+pub(crate) mod input;
 #[cfg(any(target_arch = "xtensa", feature = "pump-host"))]
 mod owner;
 mod recipe_adapter;

@@ -281,8 +281,7 @@ extern "C" bool recorder_make_start(void *, uint64_t at_us,
     }
     start->id[32] = '\0';
     portENTER_CRITICAL(&s_lock);
-    if (!s_recipes.status().recording_pending) s_pump_auto_stop_handoff = {};
-    coffee_recipes_record(&s_recipes, start, at_us);
+    coffee_recipes_record(&s_recipes, &s_pump, start, at_us);
     // Keep the nested telemetry callback off the formatter stack.
     memcpy(start->runtime_id, s_runtime_id,
            strnlen(s_runtime_id, sizeof(start->runtime_id) - 1));

@@ -7,13 +7,16 @@
 
 #include <string.h>
 
-struct PumpAutoStopHandoff {
-    uint8_t pending = 0U;
-    uint32_t owner_id = 0U;
-    uint32_t run_generation = 0U;
-    uint32_t lifecycle_epoch = 0U;
-    uint64_t admitted_us = 0U;
-};
+#include "pump_commands.h"
+
+struct PumpOwner;
+class ShotRecipes;
+extern "C" bool coffee_drive_admit(PumpOwner *, const char *, const coffee_drive_stop_t *,
+    const coffee_shot_live_summary_t *, const coffee_drive_run_t *, uint64_t);
+extern "C" bool coffee_drive_cancel(PumpOwner *, const char *, uint32_t, uint32_t, uint32_t);
+extern "C" void coffee_drive_telemetry(const PumpOwner *, const ShotRecipes *,
+    const coffee_shot_live_summary_t *, const coffee_brew_input_t *,
+    const coffee_drive_run_t *, coffee_drive_telemetry_t *);
 
 struct BrewObservationPublicationChanges {
     bool observation_changed = false;
@@ -95,29 +98,13 @@ public:
             status.shot_live.phase == COFFEE_SHOT_LIVE_TAIL;
     }
 
-    bool shot_admission_current_locked(
-            const coffee_data_plane_status_t &status, const char *shot_id,
-            uint64_t admitted_us) const {
-        return shot_id != nullptr &&
-            brew_input.timer_state != COFFEE_MACHINE_TIMER_CLEANING &&
-            status.shot_live.phase == COFFEE_SHOT_LIVE_MACHINE &&
-            strcmp(status.shot_live.shot_id, shot_id) == 0 &&
-            status.shot_live.start_monotonic_us <= admitted_us;
-    }
-
-    bool stop_input_run_matches_locked(uint32_t run_generation,
-                                       uint32_t lifecycle_epoch) const {
-        return stop_input_cache.run_active &&
-            stop_input_cache.run_generation == run_generation &&
-            stop_input_cache.lifecycle_epoch == lifecycle_epoch;
-    }
-
-    bool auto_stop_observation_current_locked(
-            const coffee_data_plane_status_t &status, const char *shot_id,
-            uint32_t run_generation, uint32_t lifecycle_epoch,
-            uint64_t admitted_us) const {
-        return shot_admission_current_locked(status, shot_id, admitted_us) &&
-            stop_input_run_matches_locked(run_generation, lifecycle_epoch);
+    coffee_drive_run_t drive_run_locked() const {
+        coffee_drive_run_t run = {};
+        run.generation = stop_input_cache.run_generation;
+        run.epoch = stop_input_cache.lifecycle_epoch;
+        run.active = stop_input_cache.run_active;
+        run.timer = brew_input.timer_state;
+        return run;
     }
 
     void copy_completed_summary_locked(
@@ -186,7 +173,7 @@ public:
             uint64_t captured_us, const coffee_pressure_status_t &pressure,
             const coffee_shot_stop_scale_sample_t &scale_sample,
             bool machine_stop_observed,
-            const PumpAutoStopHandoff &auto_stop,
+            const coffee_drive_stop_t &auto_stop,
             bool auto_stop_complete) {
         BrewObservationPublicationChanges changes = {};
         const coffee_shot_live_summary_t &previous_shot = status.shot_live;

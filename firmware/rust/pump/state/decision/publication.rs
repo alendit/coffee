@@ -45,7 +45,7 @@ impl Locked<'_> {
         {
             p.preempt();
             if executing {
-                coffee_brew_publish_locked(0, true, false);
+                bank.stop = crate::snapshots::DriveStop::EMPTY;
             }
             recipes.program(input, executing, live_id, &mut w.runtime.program);
         }
@@ -117,7 +117,12 @@ impl Locked<'_> {
             }
             *fit = Pending::EMPTY;
         }
-        coffee_brew_publish_locked(r.cancel_stop, false, completed);
+        if r.cancel_stop != 0 && bank.stop.owner_id == r.cancel_stop {
+            bank.stop = crate::snapshots::DriveStop::EMPTY;
+        }
+        if completed {
+            coffee_brew_learning_ready_locked();
+        }
         Some(Commit {
             notify,
             completed,

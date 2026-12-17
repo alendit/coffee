@@ -73,6 +73,10 @@ involve C or C++.
   hold separate short locks. Calculation runs between them. Publication
   checks shot identity, request, observations, generations, revisions and
   override state again, preserving concurrent edits and acknowledgments.
+  The same owner admits an [automatic stop](../firmware/rust/pump/state/stop.rs)
+  against the current shot, run and epoch. It rejects manual changes while
+  the stop is pending. A fresh stock frame after admission must show both
+  pump and valve off before the stop can complete.
 - Only a ready Port A can transfer. Teardown exits that state first, then
   releases the ADC, dimmer, bus and pins in order. A successful release
   consumes the corresponding token. A failed operation retains the remaining

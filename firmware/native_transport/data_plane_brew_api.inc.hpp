@@ -65,11 +65,8 @@ extern "C" bool coffee_brew_observe_locked(
         s_brew_observations.matches_current_locked(s_status, snapshot);
 }
 
-extern "C" void coffee_brew_publish_locked(uint32_t cancel_owner, bool preempt, bool completed) {
-    if (preempt || (cancel_owner && s_pump_auto_stop_handoff.pending &&
-        s_pump_auto_stop_handoff.owner_id == cancel_owner))
-        s_pump_auto_stop_handoff = {};
-    if (completed) s_control_owner_wake_reasons |= COFFEE_CONTROL_OWNER_WAKE_FLOW_LEARNING;
+extern "C" void coffee_brew_learning_ready_locked(void) {
+    s_control_owner_wake_reasons |= COFFEE_CONTROL_OWNER_WAKE_FLOW_LEARNING;
 }
 
 extern "C" void coffee_brew_trace(uint64_t at, const char *shot_id,

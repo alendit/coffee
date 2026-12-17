@@ -15,71 +15,24 @@ void publish_shot_live_status(TelemetryState *state) {
     const bool machine_stop_observed =
         telemetry_machine_stop_observed(state, &shot_live);
     auto &pressure = state->flow_pressure_candidate;
-    coffee_shot_preinfusion_t recorded = {};
-    char pump_shot_id[COFFEE_SHOT_ID_BYTES] = {};
-    bool pump_shot_active = false;
-    bool preinfusion_enabled = false;
-    PumpAutoStopHandoff auto_stop = {};
-    bool auto_stop_complete = false;
-    bool target_valid = false;
-    bool profile_yield_requested = false;
-    float target_output_g = 0.0f;
+    coffee_drive_telemetry_t pump = {};
     const uint64_t scale_publication_us =
         scale_sample.valid ? now_us() : 0U;
 
     portENTER_CRITICAL(&s_lock);
     pressure = s_pressure_status;
-    const auto pump = pump_view(*coffee_drive_state(&s_pump), pump_shot_id, &recorded);
-    pump_shot_active = pump.shot_active != 0;
-    preinfusion_enabled = pump.preinfusion_enabled != 0;
-    if (s_pump_auto_stop_handoff.pending) {
-        auto_stop = s_pump_auto_stop_handoff;
-        const bool same_stop_input_run = state->stop_input_run_active &&
-            state->stop_input_run_generation == auto_stop.run_generation &&
-            state->stop_input_lifecycle_epoch == auto_stop.lifecycle_epoch &&
-            s_brew_observations.stop_input_run_matches_locked(
-                auto_stop.run_generation, auto_stop.lifecycle_epoch);
-        const uint64_t original_lcc_us = state->brew_input.original_lcc_rx_us;
-        auto_stop_complete = same_stop_input_run &&
-            state->brew_input.original_lcc_known &&
-            original_lcc_us > auto_stop.admitted_us &&
-            original_lcc_us <= captured_us &&
-            captured_us - original_lcc_us <= COFFEE_BREW_MAX_INPUT_AGE_US &&
-            !state->brew_input.original_pump &&
-            !state->brew_input.original_valve;
-    }
-    if (state->native_shot_timer_owned) {
-        const auto &request = s_recipes.status().request;
-        if (request.valid && request.execution_start_us == shot_live.start_monotonic_us &&
-            strcmp(request.shot_id, shot_live.shot_id) == 0) {
-            const bool stages = request.profile_kind == COFFEE_RECIPE_STAGES;
-            target_output_g = stages ? s_recipes.requested().yield_g : request.target_output_g;
-            target_valid = isfinite(target_output_g) && target_output_g > 0.0f;
-            profile_yield_requested = stages && target_valid;
-        }
-    } else if (s_recipes.status().live_valid && shot_live.phase != COFFEE_SHOT_LIVE_IDLE) {
-        target_output_g = s_recipes.live().recipe.profile_kind == COFFEE_RECIPE_STAGES ?
-            s_recipes.live().yield_g : s_recipes.live().recipe.target_output_g;
-        target_valid = !s_recipes.live().recipe.is_unspecified &&
-            isfinite(target_output_g) && target_output_g > 0.0f;
-        profile_yield_requested = s_recipes.live().yield_g > 0.0f;
-    } else {
-        profile_yield_requested = s_recipes.selected().yield_g > 0.0f;
-    }
+    auto run = s_brew_observations.drive_run_locked();
+    run.observing = state->stop_input_run_active;
+    run.observed_generation = state->stop_input_run_generation;
+    run.observed_epoch = state->stop_input_lifecycle_epoch;
+    run.native_timer = state->native_shot_timer_owned;
+    run.at = captured_us;
+    coffee_drive_telemetry(&s_pump, &s_recipes, &shot_live, &state->brew_input, &run, &pump);
     portEXIT_CRITICAL(&s_lock);
 
     coffee_pressure_status_refresh(&pressure, captured_us);
-    if (pump_shot_active && preinfusion_enabled &&
-        shot_live.phase == COFFEE_SHOT_LIVE_MACHINE &&
-        strcmp(pump_shot_id, shot_live.shot_id) == 0 &&
-        (recorded.bloom_start_us != shot_live.preinfusion.bloom_start_us ||
-         recorded.bloom_end_us != shot_live.preinfusion.bloom_end_us ||
-         recorded.normal_brew_start_us !=
-             shot_live.preinfusion.normal_brew_start_us ||
-         recorded.failure_reason != shot_live.preinfusion.failure_reason ||
-         recorded.stop_request_failed !=
-             shot_live.preinfusion.stop_request_failed)) {
-        state->shot_recorder.preinfusion_update(recorded);
+    if (pump.update_preinfusion) {
+        state->shot_recorder.preinfusion_update(pump.recorded);
         state->shot_recorder.live_summary(&shot_live);
     }
 
@@ -90,12 +43,12 @@ void publish_shot_live_status(TelemetryState *state) {
             &prepared, state->stop_input_run_generation,
             state->stop_input_lifecycle_epoch,
             state->stop_input_admission_us, &state->brew_input, &shot_live,
-            target_valid, target_output_g, scale_sample.valid != 0U,
+            pump.target_valid, pump.target, scale_sample.valid != 0U,
             scale_sample.received_us, scale_sample.generation,
             scale_sample.sequence, scale_sample.address_type,
             scale_sample.address);
     if (prepared_ok) {
-        prepared.profile_yield_requested = profile_yield_requested;
+        prepared.profile_yield_requested = pump.profile_yield_requested;
         if (scale_sample.valid)
             prepared.shot_reported_flow_cg_s = scale_sample.reported_flow_cg_s;
     }
@@ -105,7 +58,7 @@ void publish_shot_live_status(TelemetryState *state) {
         s_brew_observations.publish_live_state_locked(s_status,
             state->brew_input,
             shot_live, captured_us, pressure, scale_sample,
-            machine_stop_observed, auto_stop, auto_stop_complete);
+            machine_stop_observed, pump.stop, pump.complete);
     s_status.scale_pending_capacity = COFFEE_SHOT_PENDING_SCALE_EVENTS;
     s_status.scale_pending_depth = backlog.scale_depth;
     s_status.scale_pending_high_water = backlog.scale_high_water;
@@ -120,7 +73,7 @@ void publish_shot_live_status(TelemetryState *state) {
             state->stop_input_lifecycle_epoch, scale_publication_us, &changes);
     }
     if (state->brew_input.timer_state == COFFEE_MACHINE_TIMER_CLEANING ||
-        (!pump_shot_active && shot_live.phase != COFFEE_SHOT_LIVE_MACHINE)) {
+        (!pump.shot_active && shot_live.phase != COFFEE_SHOT_LIVE_MACHINE)) {
         coffee_recipes_update(&s_recipes, COFFEE_BOOK_CLEAR_LIVE);
     }
     portEXIT_CRITICAL(&s_lock);
@@ -140,8 +93,8 @@ void publish_shot_live_status(TelemetryState *state) {
     const bool timer_has_machine_end = current_shot ?
         shot_live.has_machine_end != 0U :
         shot_live.completed.available && timer_machine_end_us != 0U;
-    const bool matching_preinfusion = current_shot && pump_shot_active &&
-        strcmp(pump_shot_id, shot_live.shot_id) == 0 && preinfusion_enabled;
+    const bool matching_preinfusion = current_shot && pump.shot_active &&
+        strcmp(pump.shot_id, shot_live.shot_id) == 0 && pump.preinfusion_enabled;
     // Native START follows cleaning qualification, so there may never be a
     // provisional recorder shot. Wait for its pump owner before interpreting
     // preinfusion_enabled; the initial empty owner is not a no-preinfusion recipe.
@@ -149,7 +102,7 @@ void publish_shot_live_status(TelemetryState *state) {
         state->native_shot_timer_owned &&
         state->native_shot_start_us == timer_shot_start_us;
     const bool timer_pump_ready = !native_start_qualified ||
-        (pump_shot_active && strcmp(pump_shot_id, shot_live.shot_id) == 0);
+        (pump.shot_active && strcmp(pump.shot_id, shot_live.shot_id) == 0);
     const uint64_t cleaning_brew_rise_us = state->cleaning.brew_rise_us;
     const bool cleaning_qualification_pending =
         cleaning_brew_rise_us != 0U && !state->cleaning.active;

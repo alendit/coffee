@@ -3,6 +3,7 @@
 #include "recipe_book.h"
 
 class ShotRecipes;
+struct PumpOwner;
 static_assert(COFFEE_SHOT_STOP_REASON_BYTES == 64, "terminal reason ABI");
 
 extern "C" {
@@ -20,7 +21,7 @@ uint8_t coffee_recipes_deferred(const ShotRecipes *, coffee_recipe_event_t *, ch
 bool coffee_recipes_provisional(const ShotRecipes *, const coffee_recipe_event_t *, coffee_shot_start_t *);
 bool coffee_recipes_start_matches(const ShotRecipes *, const coffee_recipe_event_t *);
 bool coffee_recipes_update(ShotRecipes *, uint8_t);
-void coffee_recipes_record(ShotRecipes *, coffee_shot_start_t *, uint64_t);
+void coffee_recipes_record(ShotRecipes *, PumpOwner *, coffee_shot_start_t *, uint64_t);
 #ifndef ESP_PLATFORM
 void coffee_recipes_publish(ShotRecipes *, const coffee_brew_pump_decision_status_t *, uint64_t, uint64_t);
 #endif

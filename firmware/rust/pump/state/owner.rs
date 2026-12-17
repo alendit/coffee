@@ -3,7 +3,9 @@
 use super::*;
 use crate::{
     pump::{Model, learn::Fit},
-    snapshots::{DriveEffects, PumpStatus},
+    snapshots::{
+        DriveEffects, DriveRun, DriveStop, DriveTelemetry, Live, PumpStatus, Signals, Start,
+    },
 };
 
 #[repr(C)]
@@ -16,13 +18,15 @@ pub(super) struct Owner {
     pub(super) revision: u32,
     pub(super) model_revision: u32,
     pub(super) generation: u32,
+    pub(super) stop: DriveStop,
 }
 
-const _: () = assert!(size_of::<Owner>() == 1264 && align_of::<Owner>() <= 8);
+const _: () = assert!(size_of::<Owner>() == 1288 && align_of::<Owner>() <= 8);
 
 #[unsafe(no_mangle)]
 extern "C" fn coffee_drive_init(owner: &mut Owner) {
     owner.drive.initialize();
+    owner.stop = DriveStop::EMPTY;
     owner.generation = 1;
     owner.revision = u32::MAX;
     owner.prior.configure(&owner.drive.flow_settings);
@@ -72,6 +76,16 @@ extern "C" fn coffee_drive_command(
     request: &Request,
     effects: Option<&mut MaybeUninit<DriveEffects>>,
 ) -> bool {
+    if owner.stop.pending != 0 && matches!(command, op::OVERRIDE | op::RESET | op::QUEUE_INTERFACE)
+    {
+        if let Some(effects) = effects {
+            effects.write(DriveEffects::EMPTY);
+        }
+        return false;
+    }
+    if command == op::RELEASE {
+        owner.stop = DriveStop::EMPTY;
+    }
     let accepted = coffee_pump_apply(&mut owner.drive, command, request, None, None, effects);
     // A detach revokes the old client's authority even if it had no target.
     if command == op::RELEASE
@@ -95,6 +109,10 @@ extern "C" fn coffee_drive_configure(
     learning: Option<&Learning>,
     notify: &mut bool,
 ) -> bool {
+    if owner.stop.pending != 0 {
+        *notify = false;
+        return false;
+    }
     let accepted = shot::coffee_pump_configure(
         &mut owner.drive,
         &mut owner.model,
@@ -153,4 +171,52 @@ extern "C" fn coffee_drive_receipt(
     idle: bool,
 ) -> i32 {
     receipts::coffee_pump_receipt(&mut owner.drive, op, turn, idle)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn coffee_drive_admit(
+    owner: &mut Owner,
+    shot: &Id,
+    stop: &DriveStop,
+    live: &Live,
+    run: &DriveRun,
+    now: u64,
+) -> bool {
+    owner.admit(shot, stop, live, run, now)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn coffee_drive_cancel(
+    owner: &mut Owner,
+    shot: &Id,
+    id: u32,
+    generation: u32,
+    epoch: u32,
+) -> bool {
+    owner.cancel(shot, id, generation, epoch)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn coffee_drive_telemetry(
+    owner: &Owner,
+    recipes: &crate::brew::recipes::Recipes,
+    live: &Live,
+    signals: &Signals,
+    run: &DriveRun,
+    out: &mut DriveTelemetry,
+) {
+    owner.telemetry(recipes, live, signals, run, out);
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn coffee_recipes_record(
+    recipes: &mut crate::brew::recipes::Recipes,
+    owner: &mut Owner,
+    start: &mut Start,
+    at: u64,
+) {
+    if recipes.status().recording_pending == 0 {
+        owner.stop = DriveStop::EMPTY;
+    }
+    recipes.record(start, at)
 }

@@ -7,7 +7,7 @@ use core::mem::offset_of;
 
 const AGE: u64 = 500_000;
 const SHOT: u8 = 3;
-const CLEANING: u8 = 5;
+pub(crate) const CLEANING: u8 = 5;
 const GESTURE_WINDOW: u64 = 1_000_000;
 const PENDING: u8 = 1;
 const TAP: u8 = 2;
@@ -39,7 +39,7 @@ pub enum Reason {
     Cleaning = 9,
 }
 
-pub(super) fn fresh(now: u64, at: u64) -> bool {
+pub(crate) fn fresh(now: u64, at: u64) -> bool {
     at != 0 && at <= now && now - at <= AGE
 }
 

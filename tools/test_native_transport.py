@@ -518,7 +518,6 @@ class NativeCoreTests(unittest.TestCase):
 
 coffee_data_plane_status_t s_status = {};
 BrewObservationOwner s_brew_observations = {};
-struct { uint8_t pending; } s_pump_auto_stop_handoff = {};
 static void *s_pump_strength_task = reinterpret_cast<void *>(1);
 static int s_lock = 0;
 static int worker_notifications = 0;
@@ -579,10 +578,10 @@ int main() {
     s_status.shot_live.phase = COFFEE_SHOT_LIVE_IDLE;
     assert(!coffee_data_plane_pump_interface_select(
         COFFEE_PUMP_INTERFACE_I2C, idle_generation + 1U));
-    s_pump_auto_stop_handoff.pending = 1;
+    s_pump.stop.pending = 1;
     assert(!coffee_data_plane_pump_interface_select(
         COFFEE_PUMP_INTERFACE_I2C, idle_generation));
-    s_pump_auto_stop_handoff.pending = 0;
+    s_pump.stop.pending = 0;
     s_pump_strength_task = nullptr;
     assert(!coffee_data_plane_pump_interface_select(
         COFFEE_PUMP_INTERFACE_I2C, idle_generation));
@@ -6060,7 +6059,6 @@ coffee_data_plane_status_t s_status = {};
 BrewObservationOwner s_brew_observations = {};
 [[maybe_unused]] static PumpOwner s_pump;
 char s_runtime_id[64] = "runtime-a";
-PumpAutoStopHandoff s_pump_auto_stop_handoff = {};
 uint32_t cache_lock_entries = 0;
 float s_target_c = 94.0f;
 float s_steam_target_c = 140.0f;
@@ -7163,7 +7161,6 @@ coffee_pressure_status_t s_pressure_status = {};
 ShotRecipes s_recipes;
 [[maybe_unused]] static PumpOwner s_pump;
 char s_runtime_id[64] = "runtime-a";
-PumpAutoStopHandoff s_pump_auto_stop_handoff = {};
 struct FakeCoffeeUart {
     bool start_committed;
     bool stop_requested;
@@ -7527,7 +7524,6 @@ coffee_data_plane_status_t s_status = {};
 BrewObservationOwner s_brew_observations = {};
 [[maybe_unused]] static PumpOwner s_pump;
 char s_runtime_id[64] = "runtime-a";
-PumpAutoStopHandoff s_pump_auto_stop_handoff = {};
 bool lose_authority_during_read = false;
 void state_lock() {}
 void state_unlock() {}
@@ -7722,7 +7718,6 @@ float s_target_c = 94.0f;
 float s_steam_target_c = 140.0f;
 coffee_machine_snapshot_t s_snapshot = {};
 char s_runtime_id[64] = "runtime-a";
-PumpAutoStopHandoff s_pump_auto_stop_handoff = {};
 bool publish_during_clock_read = false;
 bool interleave_run_invalidate = false;
 bool inside_run_invalidate = false;

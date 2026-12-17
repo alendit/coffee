@@ -25,6 +25,7 @@ mod owner;
 mod projection;
 mod receipts;
 mod shot;
+mod stop;
 
 mod op {
     include!(concat!(env!("OUT_DIR"), "/drive_commands.rs"));

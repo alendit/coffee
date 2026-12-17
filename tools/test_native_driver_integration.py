@@ -574,13 +574,6 @@ static uint64_t fake_now_us = 2000000;
 ShotRecipes s_recipes;
 [[maybe_unused]] static PumpOwner s_pump;
 coffee_pressure_status_t s_pressure_status = {};
-struct PumpAutoStopHandoff {
-    uint8_t pending;
-    uint32_t run_generation;
-    uint32_t lifecycle_epoch;
-    uint64_t admitted_us;
-};
-PumpAutoStopHandoff s_pump_auto_stop_handoff = {};
 char s_runtime_id[65] = {};
 char s_firmware_revision[128] = {};
 char s_profile_revision[65] = {};
@@ -653,7 +646,7 @@ static void reset_fixture() {
     coffee_pump_strength_init(&s_pump.state);
     s_pressure_status = {};
     coffee_pump_strength_worker_available(&s_pump.state, true, nullptr);
-    s_pump_auto_stop_handoff = {};
+    s_pump.stop = {};
     lock_held = false;
     lock_enters = 0;
     lock_exits = 0;
@@ -2403,7 +2396,6 @@ extern "C" void coffee_data_plane_control_owner_wake(void) {
     ++control_owner_wake_calls;
 }
 coffee_pressure_status_t s_pressure_status = {};
-PumpAutoStopHandoff s_pump_auto_stop_handoff = {};
 #define COFFEE_RECIPE_FIXTURE 1
 #include "shot_recipes.hpp"
 ShotRecipes s_recipes;

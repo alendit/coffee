@@ -338,7 +338,7 @@ impl Recipes {
         true
     }
 
-    pub(super) fn record(&mut self, start: &mut Start, at: u64) {
+    pub(crate) fn record(&mut self, start: &mut Start, at: u64) {
         let pending = self.status.recording_pending != 0;
         let r = &self.status.request;
         start.requested_monotonic_us = if pending { r.requested_us } else { at };
@@ -384,6 +384,50 @@ impl Recipes {
         } else {
             out.version = 0;
         }
+    }
+
+    pub(crate) fn stop_target(
+        &self,
+        live: &crate::snapshots::Live,
+        native_timer: bool,
+        out: &mut crate::snapshots::DriveTelemetry,
+    ) {
+        let request = &self.status.request;
+        let (target, valid, profile) = if native_timer {
+            if request.valid != 0
+                && request.execution_start_us == live.start_monotonic_us
+                && same_id(&request.shot_id, &live.shot_id)
+            {
+                let staged = request.profile_kind == STAGES;
+                let target = if staged {
+                    self.requested.yield_g
+                } else {
+                    request.target_output_g
+                };
+                let valid = target.is_finite() && target > 0.0;
+                (target, valid, staged && valid)
+            } else {
+                (0.0, false, false)
+            }
+        } else if self.status.live_valid != 0 && live.phase != crate::recorder::constants::LIVE_IDLE
+        {
+            let recipe = &self.live.recipe;
+            let target = if recipe.profile_kind == STAGES {
+                self.live.yield_g
+            } else {
+                recipe.target_output_g
+            };
+            (
+                target,
+                recipe.is_unspecified == 0 && target.is_finite() && target > 0.0,
+                self.live.yield_g > 0.0,
+            )
+        } else {
+            (0.0, false, self.selected.yield_g > 0.0)
+        };
+        out.target = target;
+        out.target_valid = valid as u8;
+        out.profile_yield_requested = profile as u8;
     }
 
     pub(crate) fn publish(&mut self, decision: &PumpDecision, start: u64, stage: u64) {

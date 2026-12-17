@@ -362,7 +362,7 @@ static inline bool coffee_pump_strength_flow_configure(
 struct alignas(8) PumpOwner {
 #ifdef ESP_PLATFORM
 private:
-    uint8_t bytes[1264] = {};
+    uint8_t bytes[1288] = {};
 public:
     PumpOwner() = default;
     PumpOwner(const PumpOwner &) = delete;
@@ -375,9 +375,10 @@ public:
     coffee_pump_flow_shot_fit_t fit = {};
     char completed[COFFEE_SHOT_ID_BYTES] = {};
     uint32_t revision = UINT32_MAX, model_revision = 0, generation = 1;
+    coffee_drive_stop_t stop = {};
 #endif
 };
-static_assert(sizeof(PumpOwner) == 1264, "pump owner layout");
+static_assert(sizeof(PumpOwner) == 1288, "pump owner layout");
 extern "C" {
 void coffee_drive_init(PumpOwner *);
 bool coffee_drive_detach(PumpOwner *);

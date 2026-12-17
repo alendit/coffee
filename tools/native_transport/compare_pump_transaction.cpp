@@ -20,7 +20,11 @@ static auto &s_pump_flow_learning_state = s_pump.prior;
 static auto &s_pump_flow_model_revision = s_pump.model_revision;
 static auto &s_brew_pump_command_generation = s_pump.generation;
 #endif
+#ifdef REFERENCE
 static struct { bool pending; } s_pump_auto_stop_handoff;
+#else
+static auto &s_pump_auto_stop_handoff = s_pump.stop;
+#endif
 static bool woken;
 static void pump_strength_notify_worker() { woken = true; }
 #define portENTER_CRITICAL(lock) ((void)0)

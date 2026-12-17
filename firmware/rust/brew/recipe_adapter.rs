@@ -65,11 +65,6 @@ extern "C" fn coffee_recipes_update(owner: &mut Recipes, op: u8) -> bool {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn coffee_recipes_record(owner: &mut Recipes, start: &mut Start, at: u64) {
-    owner.record(start, at)
-}
-
-#[unsafe(no_mangle)]
 extern "C" fn coffee_recipes_project(owner: &Recipes, out: &mut Snapshot) {
     owner.project(out)
 }
