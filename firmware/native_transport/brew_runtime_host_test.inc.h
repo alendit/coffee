@@ -5,15 +5,8 @@ extern uint32_t coffee_brew_host_projections(void);
 
 void coffee_brew_runtime_host_test_init(void) {
     coffee_brew_host_reset();
-    memset(&s_command, 0, sizeof(s_command));
-    memset(&s_arm_session, 0, sizeof(s_arm_session));
-    memset(&s_last_revocation, 0, sizeof(s_last_revocation));
     s_task = (TaskHandle_t)(uintptr_t)1U;
     s_management_mutex = (SemaphoreHandle_t)(uintptr_t)1U;
-    s_next_command_id = 0;
-    s_command_state = 0;
-    s_arm_epoch = 0;
-    s_epoch = 1;
     if (s_machine_event_batch == NULL) {
         s_machine_event_batch = heap_caps_calloc(1,
             sizeof(*s_machine_event_batch), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -21,24 +14,10 @@ void coffee_brew_runtime_host_test_init(void) {
         memset(s_machine_event_batch, 0, sizeof(*s_machine_event_batch));
     }
     coffee_machine_subscription_reset_baseline(&s_machine_event_baseline);
-    s_started = 1;
-    s_host_slot_ready_checks = 0;
-    s_host_slot_take_checks = 0;
 }
 
 void coffee_brew_runtime_host_test_task_once(void) {
     coffee_brew_task(NULL);
-}
-
-void coffee_brew_runtime_host_test_reset_slot_checks(void) {
-    s_host_slot_ready_checks = 0;
-    s_host_slot_take_checks = 0;
-}
-
-void coffee_brew_runtime_host_test_slot_checks(uint32_t *ready_checks,
-                                                uint32_t *take_checks) {
-    if (ready_checks != NULL) *ready_checks = s_host_slot_ready_checks;
-    if (take_checks != NULL) *take_checks = s_host_slot_take_checks;
 }
 
 void coffee_brew_runtime_host_test_thermal_history(

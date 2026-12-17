@@ -22,6 +22,8 @@ static uint32_t s_task_period_calls;
 static TickType_t s_last_task_period_ticks;
 static uint32_t s_management_mutex_takes;
 static uint32_t s_heap_allocations;
+static int fail_launch, batches, mutexes, launches;
+static bool pause_worker;
 static uint64_t s_session_expiry_us;
 static bool s_force_expired;
 static bool s_input_available;
@@ -109,10 +111,13 @@ void *heap_caps_malloc(size_t bytes, int capabilities) {
 void *heap_caps_calloc(size_t count, size_t bytes, int capabilities) {
     (void)capabilities;
     ++s_heap_allocations;
+    if (fail_launch == 1) return NULL;
+    ++batches;
     return calloc(count, bytes);
 }
 
 void heap_caps_free(void *memory) {
+    --batches;
     free(memory);
 }
 
@@ -125,6 +130,8 @@ BaseType_t xTaskCreatePinnedToCore(void (*entry)(void *), const char *name,
     (void)argument;
     (void)priority;
     (void)core_id;
+    if (fail_launch == 3) return 0;
+    ++launches;
     *task = (TaskHandle_t)(uintptr_t)1U;
     return pdPASS;
 }
@@ -139,10 +146,17 @@ void vTaskDelayUntil(TickType_t *wake, TickType_t ticks) {
 
 void vTaskDelay(TickType_t ticks) {
     (void)ticks;
-    coffee_brew_runtime_host_test_task_once();
+    if (!pause_worker) coffee_brew_runtime_host_test_task_once();
+}
+
+void vSemaphoreDelete(SemaphoreHandle_t mutex) {
+    assert(mutex != NULL && mutexes == 1);
+    --mutexes;
 }
 
 SemaphoreHandle_t xSemaphoreCreateMutex(void) {
+    if (fail_launch == 2) return NULL;
+    ++mutexes;
     return (SemaphoreHandle_t)(uintptr_t)1U;
 }
 
@@ -921,11 +935,7 @@ static void test_idle_session_renewal_and_terminal_expiry(void) {
     assert(command(COFFEE_BREW_CMD_CONFIGURE, &status) == COFFEE_BREW_RESULT_OK);
     assert(command(COFFEE_BREW_CMD_ARM, &status) == COFFEE_BREW_RESULT_OK);
 
-    coffee_brew_runtime_host_test_reset_slot_checks();
     coffee_brew_runtime_host_test_task_once();
-    uint32_t ready = 0, take = 0;
-    coffee_brew_runtime_host_test_slot_checks(&ready, &take);
-    assert(ready == 1 && take == 0); /* Empty task pass is one load, no CAS. */
 
     for (unsigned i = 0; i < 700; ++i) {
         s_now_us += 100000;
@@ -1419,13 +1429,9 @@ static void test_disarm_and_post_step_epoch_rejection(void) {
     s_now_us = 1000000;
     setup_runtime(false);
     coffee_brew_status_t status = {0};
-    uint32_t ready = 0, take = 0;
     assert(command(COFFEE_BREW_CMD_CONFIGURE, &status) == COFFEE_BREW_RESULT_OK);
     assert(command(COFFEE_BREW_CMD_ARM, &status) == COFFEE_BREW_RESULT_OK);
-    coffee_brew_runtime_host_test_reset_slot_checks();
     assert(command(COFFEE_BREW_CMD_DISARM, &status) == COFFEE_BREW_RESULT_OK);
-    coffee_brew_runtime_host_test_slot_checks(&ready, &take);
-    assert(ready == 1 && take == 1);
     coffee_brew_runtime_status(&status);
     assert(status.armed == 0);
     coffee_brew_runtime_revoke(TEST_SESSION, "explicit_close", "test_cleanup");

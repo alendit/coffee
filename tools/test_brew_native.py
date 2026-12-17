@@ -203,6 +203,7 @@ int main() {
                 cpp_compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
                 "-ffunction-sections", "-fdata-sections", section_gc,
                 "-I", str(NATIVE), str(caller_source), str(runtime_object),
+                *rust_link_args(feature="brew-host"),
                 "-o", str(executable)], cwd=ROOT,
                 capture_output=True, text=True)
             self.assertEqual(linked.returncode, 0,
@@ -227,18 +228,12 @@ int main() {
                 check=True, cwd=ROOT)
             subprocess.run([str(executable)], input=config, check=True, timeout=5)
 
-    def test_command_timeout_does_not_reclaim_task_owned_request(self):
+    def test_failed_launch_retries_and_timeout_preserves_queued_authority(self):
         with tempfile.TemporaryDirectory(prefix="coffee-brew-slot-") as tmp:
             executable = Path(tmp) / "test_brew_command_slot"
-            compiler = os.environ.get("CC", "cc")
-            subprocess.run([compiler, "-std=c11", "-O2", "-Wall", "-Wextra",
-                            "-Werror", "-pthread", "-I", str(NATIVE),
-                            str(ROOT / "tools/native_transport/test_brew_command_slot.c"),
-                            "-o", str(executable)], check=True, cwd=ROOT,
-                           capture_output=True, text=True)
-            result = subprocess.run([str(executable)], check=True,
-                                    capture_output=True, text=True)
-            self.assertIn("PASS timeout retains task ownership", result.stdout)
+            build_runtime_witness(executable,
+                                  ROOT / "tools/native_transport/test_brew_command_slot.c")
+            subprocess.run([str(executable)], check=True, timeout=5)
 
     def test_native_safety_gates_cover_freshness_phase_and_revocation(self):
         with tempfile.TemporaryDirectory(prefix="coffee-brew-safety-") as tmp:

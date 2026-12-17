@@ -26,19 +26,10 @@ type Shot = [u8; 33];
 unsafe extern "C" {
     #[link_name = "coffee_brew_tick"]
     pub(super) safe fn now() -> u64;
-    #[link_name = "coffee_brew_runtime_epoch"]
-    pub(super) safe fn epoch() -> u32;
-    #[link_name = "coffee_brew_publish"]
-    safe fn publish_snapshot(status: &Status, done: bool);
-    #[link_name = "coffee_brew_identity_arm"]
-    pub(super) safe fn arm(command: &Command) -> bool;
-    #[link_name = "coffee_brew_identity_disarm"]
-    pub(super) safe fn disarm();
     #[link_name = "coffee_brew_read_events"]
     pub(super) safe fn read_events(cursor: u32, dest: &mut Events) -> bool;
     #[link_name = "coffee_brew_reset_baseline"]
     pub(super) safe fn reset_baseline();
-    fn coffee_brew_take_command() -> *const Command;
     fn coffee_brew_take(uptime: &mut u32) -> *mut c_void;
     fn coffee_brew_wait(uptime: &mut u32) -> bool;
     #[link_name = "coffee_uart_brew_claim"]
@@ -148,30 +139,9 @@ pub(super) fn brew_pump_decision_step<'a>(
     super::super::owner::step(scratch, input)
 }
 
-pub(super) struct Pending(NonNull<Command>);
-impl core::ops::Deref for Pending {
-    type Target = Command;
-    fn deref(&self) -> &Command {
-        // The atomic slot is owned by the task until completion. A
-        // management timeout never takes it back.
-        unsafe { self.0.as_ref() }
-    }
-}
-
-impl Pending {
-    pub(super) fn complete(self, status: &Status) {
-        // The producer may reuse this slot immediately after publication.
-        publish_snapshot(status, true);
-    }
-}
-
-pub(super) fn publish(status: &Status) {
-    publish_snapshot(status, false);
-}
-
-pub(super) fn take_command() -> Option<Pending> {
-    NonNull::new(unsafe { coffee_brew_take_command() }.cast_mut()).map(Pending)
-}
+pub(super) use super::mail_adapter::{
+    arm, coffee_brew_runtime_epoch as epoch, disarm, publish, take_command,
+};
 
 #[cfg(feature = "brew-host")]
 unsafe extern "C" {
@@ -260,6 +230,7 @@ pub extern "C" fn coffee_brew_task(_: *mut c_void) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn coffee_brew_host_reset() {
     // Host fixture calls are serialized, between individual task turns.
+    unsafe { mail_adapter::reset() };
     let task = unsafe { &mut *TASK.0.get() };
     // The reference fixture resets the session but keeps configured steam gains.
     let gains = task.runtime.steam_config;

@@ -1,6 +1,7 @@
 // Record each completed turn of the existing lifecycle witness. Ignore
 // padding and bytes beyond the NUL in fixed-capacity strings.
-#include "brew_runtime_host_test.h"
+// Resolve the fixture in the tree being traced, including its private hooks.
+#include <brew_runtime_host_test.h>
 #include "brew_runtime.h"
 #include <stdio.h>
 #include <stdlib.h>

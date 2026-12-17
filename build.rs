@@ -4,6 +4,7 @@
 use std::{collections::BTreeMap, env, fmt::Write, fs, path::PathBuf};
 
 const HEADERS: &[&str] = &[
+    "brew_owner",
     "boot_commands",
     "client_commands",
     "bookoo_scale",
@@ -40,6 +41,7 @@ const RECORDS: &[(&str, &str)] = &[
     ("rx_frame", "RxFrame"),
     ("meter_turn", "MeterTurn"),
     ("brew_command", "Command"),
+    ("brew_revocation", "Revocation"),
     ("brew_pid_config", "Config"),
     ("brew_status", "Status"),
     ("brew_last_stop", "LastStop"),
@@ -260,6 +262,7 @@ fn main() {
         ("COFFEE_WORKER_IO_", "worker_commands.rs"),
         ("COFFEE_SQL_", "storage_commands.rs"),
         ("COFFEE_DB_", "database_commands.rs"),
+        ("COFFEE_LAUNCH_", "brew_launch.rs"),
         ("COFFEE_BOOT_", "boot_commands.rs"),
         ("COFFEE_CLIENT_", "client_commands.rs"),
         ("COFFEE_BOOK_", "recipe_commands.rs"),

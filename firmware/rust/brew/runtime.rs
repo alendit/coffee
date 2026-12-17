@@ -12,6 +12,8 @@ mod constants;
 mod cycle;
 mod io;
 mod lifecycle;
+mod mail;
+mod mail_adapter;
 mod preheat;
 mod steam;
 mod thermal;
