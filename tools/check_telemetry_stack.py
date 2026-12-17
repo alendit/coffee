@@ -143,7 +143,6 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
             functions[name] = _select_symbol(symbols, name, lambda n: (
                 n == name or n.startswith(name + "$constprop$") or n.startswith(name + "$isra$")
                 or n.startswith("(anonymous namespace)::" + name + "(")
-                or (name == "coffee_network_stream_start" and n.startswith(name + "("))
                 or (name == "capture_output" and n.startswith("CoffeeShotRecorder::capture_output("))
                 or (name == "encode_record" and n.startswith("_ZN12_GLOBAL__N_113encode_recordE"))))
         return functions[name]
@@ -184,7 +183,7 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     workers = _created_tasks(assembly("idf_create_worker"), create_caps)
     owner = _created_tasks(assembly("coffee_machine_boot"), create_caps)
     manager_table = _created_tasks(assembly("coffee_ble_start"), create_caps)
-    receiver = _created_tasks(assembly("coffee_network_stream_start"), create_caps)
+    receiver = _created_tasks(assembly("coffee_net_spawn"), create_caps)
     watch = _created_tasks(assembly("coffee_watch_io"), create)
     special = {check_platform_stack.io.WATCH: watch, check_platform_stack.io.RECEIVER: receiver, "coffee_scale_task": manager_table, "coffee_brew_task": brew, "coffee_uart_worker_task": workers,
                "coffee_uart_supervisor_task": owner}

@@ -194,7 +194,9 @@ def verify(rust):
             "vTaskDelete"} <= {graph[pc]["name"] for pc in watch}:
         raise ValueError("missing candidate health paths")
     receiver = reachable([roots[io.RECEIVER]["address"]])
-    if not {"coffee_body_io", "xQueueReceive", "vTaskSuspend"} <= {graph[pc]["name"] for pc in receiver}:
+    if not {"coffee_net_receive", "coffee_net_send", "coffee_net_select",
+            "coffee_net_read", "coffee_net_park", "xQueueReceive", "vTaskSuspend"
+            } <= {graph[pc]["name"] for pc in receiver}:
         raise ValueError("missing receiver handoff")
     callbacks = reachable([roots[io.TASK]["address"]])
     destinations = {target for pc in callbacks for target in graph[pc]["callees"]}
@@ -203,7 +205,11 @@ def verify(rust):
                 "sqlite3_vfs_register", "coffee_db_open", "coffee_db_debug_owner",
                 "coffee_sqlite_vfs_error_scope_begin", "coffee_sqlite_vfs_error_scope_end",
                 "sqlite3_config", "sqlite3_extended_errcode", "sqlite3_log",
-                "coffee_db_close", "coffee_db_transaction",
+                "coffee_db_transaction", "coffee_network_stream_start",
+                "coffee_network_stream_next", "coffee_network_stream_release",
+                "coffee_network_stream_finish", "coffee_net_spawn",
+                "coffee_net_delete_task", "coffee_net_alloc", "coffee_net_free",
+                "coffee_net_queue", "coffee_net_delete_queue",
                 io.DISPATCH, "coffee_storage_route",
                 "coffee_shot_store_apply_event", "coffee_shot_store_apply_loss",
                 "coffee_ota_confirm_running_main", "coffee_ota_record_set_backup",

@@ -1,6 +1,7 @@
 //! A single HTTP body. The receiver can fill at most two leased blocks.
 //! Each published block is complete, including the bytes prefetched by HTTP.
 #![forbid(unsafe_code)]
+use super::stream_adapter::{Buffer, Queue, Socket, Task, clock};
 use core::{
     ffi::CStr,
     sync::atomic::{
@@ -8,9 +9,14 @@ use core::{
         Ordering::{AcqRel, Acquire, Release},
     },
 };
-include!(concat!(env!("OUT_DIR"), "/stream.rs"));
 
-const BLOCK: u32 = 64 * 1024;
+const WAIT: u8 = 1;
+const READ: u8 = 2;
+const SELECT: u8 = 3;
+const SEND: u8 = 4;
+const DONE: u8 = 5;
+
+pub(super) const BLOCK: u32 = 64 * 1024;
 const IDLE: u32 = 0;
 const AVAILABLE: u32 = 1;
 const WAITING: u32 = 2;
@@ -57,22 +63,6 @@ impl Body {
         self.total.store(total, Release);
         self.prefix.store(prefix as u32, Release);
         true
-    }
-
-    pub(super) fn receive(&self, service: impl Fn(u8, &mut Read, &mut u64) -> i32) {
-        let mut reader = Reader::default();
-        let mut read = Read::default();
-        let mut now = 0;
-        service(0, &mut read, &mut now);
-        self.init(&mut reader, now);
-        let mut result = 0;
-        loop {
-            let op = reader.next(self, &mut read, result, now);
-            result = service(op, &mut read, &mut now);
-            if op == DONE {
-                return;
-            }
-        }
     }
 
     fn init(&self, reader: &mut Reader, now: u64) {
@@ -157,15 +147,14 @@ struct Reader {
 }
 
 #[derive(Default)]
-#[repr(C)]
-pub(super) struct Read {
+struct Read {
     slot: i32,
     offset: u32,
     length: u32,
 }
 
 impl Reader {
-    pub(super) fn next(&mut self, body: &Body, read: &mut Read, receipt: i32, now: u64) -> u8 {
+    fn next(&mut self, body: &Body, read: &mut Read, receipt: i32, now: u64) -> u8 {
         self.op = self.advance(body, read, receipt, now);
         self.op
     }
@@ -206,6 +195,104 @@ impl Reader {
         read.offset = self.filled;
         read.length = wanted - self.filled;
         READ
+    }
+}
+
+/// Queue entries transfer the exclusive right to fill or inspect a block.
+/// Available holds slot numbers. Ready holds (length << 1) | slot or -1.
+/// Its extra entry admits the terminal marker even after abandonment.
+pub(super) struct Transfer {
+    owner: Task,
+    socket: Socket,
+    available: Queue,
+    ready: Queue,
+    joined: Queue,
+    blocks: [Buffer; 2],
+}
+
+impl Transfer {
+    pub(super) fn open(owner: Task, socket: i32, prefix: &[u8]) -> Option<Self> {
+        let socket = Socket::borrow(socket)?;
+        let available = Queue::new(2)?;
+        let ready = Queue::new(3)?;
+        let joined = Queue::new(1)?;
+        let first = Buffer::new(prefix)?;
+        let second = Buffer::new(&[])?;
+        if !available.offer(0) || !available.offer(1) {
+            return None;
+        }
+        Some(Self {
+            owner,
+            socket,
+            available,
+            ready,
+            joined,
+            blocks: [first, second],
+        })
+    }
+
+    pub(super) fn owns(&self, task: Task) -> bool {
+        self.owner == task
+    }
+
+    pub(super) fn receive(&self, body: &Body) {
+        let mut reader = Reader::default();
+        let mut read = Read::default();
+        let mut now = clock();
+        body.init(&mut reader, now);
+        let mut receipt = 0;
+        loop {
+            let op = reader.next(body, &mut read, receipt, now);
+            receipt = match op {
+                WAIT => self.available.take(100).unwrap_or(-1),
+                READ => match self.blocks.get(read.slot as usize) {
+                    Some(block) => block.read(&self.socket, read.offset, read.length),
+                    None => -2,
+                },
+                SELECT => self.socket.select(),
+                SEND => {
+                    self.ready.send(((read.length as i32) << 1) | read.slot);
+                    0
+                }
+                _ => break,
+            };
+            now = clock();
+        }
+        self.ready.send(-1);
+        self.joined.send(1);
+    }
+
+    pub(super) fn next<'a>(&'a self, body: &Body) -> Option<(&'a Buffer, usize)> {
+        if !body.wait() {
+            return None;
+        }
+        let message = self.ready.wait();
+        let slot = if message < 0 { -1 } else { message & 1 };
+        if !body.hold(slot) {
+            return None;
+        }
+        Some((self.blocks.get(slot as usize)?, (message >> 1) as usize))
+    }
+
+    fn give_back(&self, slot: i32) {
+        if slot >= 0 {
+            // The producer cannot be holding this slot, so a queue with
+            // room for both leases always admits it without blocking.
+            self.available.offer(slot);
+        }
+    }
+
+    pub(super) fn release(&self, body: &Body) {
+        self.give_back(body.release());
+    }
+
+    pub(super) fn stop(&self, body: &Body) -> bool {
+        let slot = body.stop();
+        if slot == -2 {
+            return false;
+        }
+        self.give_back(slot);
+        self.joined.wait() == 1
     }
 }
 

@@ -36,6 +36,16 @@ void run(bool truncated, bool abandon, size_t prefix_bytes) {
   const uint8_t *another = nullptr;
   size_t size = 0;
   assert(!coffee_network_stream_next(&another,&size));
+  if (actual.empty()) {
+   // A concurrent consumer used to be able to return the held block
+   // and tear down the receiver underneath the storage writer.
+   std::thread other([&]{
+    coffee_network_stream_release();
+    assert(coffee_network_stream_finish()!=nullptr);
+   });
+   other.join();
+   assert(!coffee_network_stream_next(&another,&size));
+  }
   actual.insert(actual.end(),bytes,bytes+count);
   if(abandon)break;
   std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -47,7 +57,7 @@ void run(bool truncated, bool abandon, size_t prefix_bytes) {
  shutdown(sockets[0],SHUT_RDWR);
  if(abandon)shutdown(sockets[1],SHUT_RDWR);
  sender.join();close(sockets[0]);close(sockets[1]);
- assert(allocations==0);
+ assert(allocations==0 && queues==0);
  if(!truncated && !abandon){assert(error==nullptr);assert(actual==body);}
  if(truncated)assert(error!=nullptr);
  if(abandon)assert(actual.size()==COFFEE_NETWORK_BLOCK_BYTES);
@@ -57,6 +67,23 @@ int main(){
  assert(!coffee_network_stream_start(1,nullptr,1,1));
  assert(!coffee_network_stream_start(1,nullptr,0,0));
  assert(!coffee_network_stream_start(FD_SETSIZE,nullptr,0,1));
+ // Three queues, two PSRAM blocks and the receiver stack. At every
+ // partial acquisition the socket stays with the caller, all previous
+ // allocations return, and a fresh upload can start immediately.
+ for (int step=1;step<=6;++step) {
+  int pair[2];assert(socketpair(AF_UNIX,SOCK_STREAM,0,pair)==0);
+  fail_allocation=step;
+  assert(!coffee_network_stream_start(pair[0],nullptr,0,1));
+  assert(fail_allocation==0 && allocations==0 && queues==0);
+  const uint8_t value=42;
+  assert(coffee_network_stream_start(pair[0],&value,1,1));
+  const uint8_t *bytes=nullptr;
+  size_t count=0;
+  assert(coffee_network_stream_next(&bytes,&count) && count==1 && bytes[0]==value);
+  assert(coffee_network_stream_finish()==nullptr);
+  assert(allocations==0 && queues==0);
+  close(pair[0]);close(pair[1]);
+ }
  run(false,false,COFFEE_NETWORK_BLOCK_BYTES);
  run(false,false,237);run(true,false,0);run(false,true,512);
  for(int n=0;n<10;++n)run(false,false,n);

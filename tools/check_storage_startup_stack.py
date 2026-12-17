@@ -66,14 +66,10 @@ FUNCTION_MATCHERS = {
         "process_usb_ota_poc_receive_finish" in name and "::hex" not in name,
     "write_usb_ota_poc_block": lambda name:
         "write_usb_ota_poc_block(" in name,
-    "coffee_network_stream_start": lambda name:
-        "coffee_network_stream_start(" in name,
-    "coffee_network_stream_next": lambda name:
-        "coffee_network_stream_next(" in name,
-    "coffee_network_stream_release": lambda name:
-        "coffee_network_stream_release(" in name,
-    "coffee_network_stream_finish": lambda name:
-        "coffee_network_stream_finish(" in name,
+    "coffee_network_stream_start": lambda name: name == "coffee_network_stream_start",
+    "coffee_network_stream_next": lambda name: name == "coffee_network_stream_next",
+    "coffee_network_stream_release": lambda name: name == "coffee_network_stream_release",
+    "coffee_network_stream_finish": lambda name: name == "coffee_network_stream_finish",
     "process_usb_ota_poc_provision": lambda name:
         "process_usb_ota_poc_provision" in name and "::hex" not in name,
     "fail_usb_ota_poc_receive_begin": lambda name:
@@ -1569,6 +1565,12 @@ def _check_elf(elf, toolchain_dir, rust=None):
     tasks._verify_callbacks(objdump, elf, table, [symbols["storage_dispatch"][0], 0])
     # Charge all retained Rust frames on every return through this driver.
     frame_sizes["storage_dispatch"] += owner
+    # Unlike the prior single C++ driver frame these entries can now
+    # retain Rust resource ownership and queue frames at platform calls.
+    for suffix in ("start", "next", "release", "finish"):
+        name = "coffee_network_stream_" + suffix
+        frame_sizes[name] = max(rust["entry_peaks_bytes"][name],
+                                rust["retained_at_callback_bytes"][name])
     frame_sizes["coffee_db_apply"] = max(
         prefixes["coffee_db_apply"], rust["entry_peaks_bytes"]["coffee_db_apply"])
 

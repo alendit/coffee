@@ -428,7 +428,7 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
     def test_actual_ota_receiver_call_is_recognized_without_a_direct_call(self):
         # Candidate 20261105122901: the old direct-only gate rejected this call.
         disassembly = """
-42032662: fc2581 l32r a8, 420316f8 <_ZL29coffee_pump_strength_end_shotP28coffee_pump_strength_state_tPKcm$constprop$0+0x1b4> (420a69b8 <coffee_network_stream_start(int, unsigned char const*, unsigned int, unsigned long)>)
+42032662: fc2581 l32r a8, 420316f8 <_ZL29coffee_pump_strength_end_shotP28coffee_pump_strength_state_tPKcm$constprop$0+0x1b4> (420a69b8 <coffee_network_stream_start>)
 42032665: 0008e0 callx8 a8
 """
         with mock.patch("tools.check_storage_startup_stack._run",
