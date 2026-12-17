@@ -31,6 +31,8 @@ CARD_SEND = {
 ADMISSION = "run_admission(coffee_shot_store_t*, coffee_shot_event_t const*, coffee_shot_loss_t const*)"
 TASK = "coffee_storage_task"
 RESERVE = 2048
+WATCH = "coffee_watch_task"
+RESTART = {"esp_log", "esp_restart"}
 RECEIVER = "coffee_body_task"
 SOCKETS = {"lwip_recv", "select"}
 
@@ -48,7 +50,7 @@ SQL = {"sqlite3_" + name for name in (
 )}
 # Deleting the socket receiver can run lwIP's pthread semaphore destructor.
 # The zero-TLS argument for the display and radio paths does not apply here.
-OPEN = SQL | {"esp_log", "esp_restart", "vTaskDeleteWithCaps"}
+OPEN = SQL | RESTART | {"vTaskDeleteWithCaps"}
 
 DISPATCH = "(anonymous namespace)::storage_dispatch(void*, StorageTurn*)"
 
@@ -107,7 +109,11 @@ def requirements(data, available, task=TASK):
     """Longest incoming live prefix on every path from the actual task."""
     graph = data["functions"]
     entered = {data["roots"][task]["address"]: 0}
-    label, expected = ("receiver_boundaries", SOCKETS) if task == RECEIVER else ("storage_boundaries", OPEN)
+    label, expected = {
+        RECEIVER: ("receiver_boundaries", SOCKETS),
+        WATCH: ("storage_boundaries", RESTART),
+        TASK: ("storage_boundaries", OPEN),
+    }[task]
     # Each parent has strictly greater peak than its children in the checked
     # positive-frame DAG. All incoming costs settle before we propagate them.
     for pc in sorted(graph, key=lambda a: -graph[a]["peak_bytes"]):
@@ -121,6 +127,10 @@ def requirements(data, available, task=TASK):
     limits = {}
     for pc, entry in data[label].items():
         name = entry["name"]
+        if name not in expected:
+            if pc in entered:
+                raise ValueError(f"unexpected {name} call from {task}")
+            continue
         if pc not in entered or available < entered[pc] + entry["frame_bytes"]:
             raise ValueError(f"missing or oversized {task} entry {name}")
         limits[name] = available - entered[pc]

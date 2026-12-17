@@ -401,7 +401,6 @@ class UsbOtaPocTests(unittest.TestCase):
     def test_recovery_and_main_owner_wiring_preserves_authority_order(self):
         native = read_native_source("data_plane.cpp")
         recovery = (ROOT / "firmware/recovery/main/recovery_main.c").read_text()
-        bootwatch = (ROOT / "firmware/native_transport/coffee_ota_bootwatch.c").read_text()
         component = (ROOT / "firmware/native_transport/micropython.cmake").read_text()
         recovery_component = (
             ROOT / "firmware/recovery/main/CMakeLists.txt").read_text()
@@ -416,8 +415,6 @@ class UsbOtaPocTests(unittest.TestCase):
         self.assertLess(startup_patch.index("coffee_ota_watchdog_start();"),
                         startup_patch.index(
                             "coffee_usb_ota_poc_test_hold_if_requested();"))
-        self.assertIn("coffee_usb_ota_poc_nvs_load(&s_test_record)", bootwatch)
-        self.assertIn("for (;;) vTaskDelay(pdMS_TO_TICKS(1000));", bootwatch)
         nvs = (ROOT / "firmware/native_transport/usb_ota_poc_nvs.c").read_text()
         self.assertIn("ESP_ERR_NVS_NOT_FOUND", nvs)
         self.assertIn("COFFEE_USB_OTA_POC_LOOKUP_CORRUPT", nvs)

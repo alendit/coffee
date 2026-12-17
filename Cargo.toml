@@ -13,6 +13,8 @@ brew-host = []
 pump-host = []
 # Link the production body reader with the host socket and queue adapters.
 stream-host = []
+# Link the boot health deadline to a deterministic platform clock.
+watch-host = []
 
 [lib]
 path = "firmware/rust/lib.rs"

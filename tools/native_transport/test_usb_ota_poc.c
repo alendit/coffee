@@ -153,6 +153,9 @@ int main(void) {
     CHECK(next.state == COFFEE_USB_OTA_POC_READY && next.good_slot == 0);
 
     CHECK(coffee_usb_ota_poc_prepare_activation(&record));
+    CHECK(coffee_usb_trial_slot(&record, true, kCandidateRelease) == 1);
+    CHECK(coffee_usb_trial_slot(&record, false, kCandidateRelease) == -1);
+    CHECK(coffee_usb_trial_slot(&record, true, kWrongRelease) == -1);
     CHECK(record.state == COFFEE_USB_OTA_POC_PENDING);
     CHECK(!coffee_usb_ota_poc_candidate_matches(&record, record.generation,
         1, 8192, kCandidateSha, kCandidateRelease));

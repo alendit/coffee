@@ -185,7 +185,8 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     owner = _created_tasks(assembly("coffee_machine_boot"), create_caps)
     manager_table = _created_tasks(assembly("coffee_ble_start"), create_caps)
     receiver = _created_tasks(assembly("coffee_network_stream_start"), create_caps)
-    special = {check_platform_stack.io.RECEIVER: receiver, "coffee_scale_task": manager_table, "coffee_brew_task": brew, "coffee_uart_worker_task": workers,
+    watch = _created_tasks(assembly("coffee_watch_io"), create)
+    special = {check_platform_stack.io.WATCH: watch, check_platform_stack.io.RECEIVER: receiver, "coffee_scale_task": manager_table, "coffee_brew_task": brew, "coffee_uart_worker_task": workers,
                "coffee_uart_supervisor_task": owner}
     linked_tasks = {}
     for task, (size, priority) in check_platform_stack.APPLICATION_TASKS.items():
@@ -565,6 +566,8 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission, evidence_path=N
     sockets = io.boundaries(platform, check_rust_stack, io.SOCKETS)
     receiver_bytes = platform.tasks[io.RECEIVER]["bytes"] - fixed_reserve - irq_admission
     platform.charge(io.RECEIVER, platform.by_name[io.RECEIVER][0], 0, receiver_bytes, paths)
+    watch_bytes = platform.tasks[io.WATCH]["bytes"] - fixed_reserve - irq_admission
+    platform.charge(io.WATCH, platform.by_name[io.WATCH][0], 0, watch_bytes, paths)
     data = evidence["platform"] = platform.evidence()
     data["receiver_boundaries"] = sockets
     receiver_limits = io.requirements(data, receiver_bytes, io.RECEIVER)
@@ -572,13 +575,17 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission, evidence_path=N
     for name, limit in sorted(receiver_limits.items()):
         print(f"Receiver requires {name} and all descendants to fit in {limit} B")
     data["storage_boundaries"] = boundaries
+    watch_limits = io.requirements(data, watch_bytes, io.WATCH)
+    evidence["required_watch_subtree_limits_bytes"] = watch_limits
+    for name, limit in sorted(watch_limits.items()):
+        print(f"Watchdog requires {name} and all descendants to fit in {limit} B")
     limits = io.requirements(data, available)
     evidence["required_external_subtree_limits_bytes"] = limits
     for name, limit in sorted(limits.items()):
         print(f"Storage requires {name} and all descendants to fit in {limit} B")
     if evidence_path is not None:
         evidence_path.write_text(json.dumps(evidence, sort_keys=True))
-    print("PASS: checked paths fit. Storage and receiver library limits remain conditional.")
+    print("PASS: checked paths fit. Storage, receiver and watchdog library limits remain conditional.")
     return 0
 
 

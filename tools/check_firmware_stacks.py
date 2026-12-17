@@ -181,8 +181,9 @@ def verify_rust_bounds(rust, *, recovery=False):
     limits = rust["required_external_subtree_limits_bytes"]
     name = min(limits, key=limits.get)
     print(f"{len(limits)} conditional storage subtrees. Tightest limit {limits[name]} B at {name}.")
-    for name, size in sorted(rust["required_receiver_subtree_limits_bytes"].items()):
-        print(f"Receiver requires a complete bound of {size} B or less at {name}.")
+    for task in ("watch", "receiver"):
+        for name, size in sorted(rust[f"required_{task}_subtree_limits_bytes"].items()):
+            print(f"{task} requires a complete bound of {size} B or less at {name}.")
     margin, path = min((v["available_bytes"] - v["depth_bytes"], k) for k, v in paths.items())
     print(f"{len(entries) - len(external)} closed Rust entries, {len(external)} with callbacks. "
           f"Internal peak {max(entries.values())} B.")

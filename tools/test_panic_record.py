@@ -11,6 +11,7 @@ import tempfile
 import unittest
 
 from tools import panic_record
+from tools.rust_host import rust_link_args
 from tools.native_source import read_native_source
 
 
@@ -840,89 +841,96 @@ class PanicRecordTests(unittest.TestCase):
         compiler = shutil.which("cc") or shutil.which("clang") or \
             shutil.which("gcc")
         self.assertIsNotNone(compiler)
-        source = (NATIVE / "coffee_ota_bootwatch.c").read_text(encoding="utf-8")
-        timeout_start = source.index("#define COFFEE_OTA_VERIFY_TIMEOUT_MS")
-        timeout_end = source.index("\n", timeout_start)
-        timeout_definition = source[timeout_start:timeout_end]
-        start = source.index("static void pending_verify_watchdog(")
-        end = source.index("\nvoid coffee_ota_watchdog_start(", start)
-        opening = source.index("{", start)
-        depth = 0
-        closing = opening
-        for closing in range(opening, end):
-            if source[closing] == "{":
-                depth += 1
-            elif source[closing] == "}":
-                depth -= 1
-                if depth == 0:
-                    closing += 1
-                    break
-        watchdog = timeout_definition + "\n" + source[start:closing]
         harness = r'''
 #include <assert.h>
-#include <setjmp.h>
-#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-
-typedef uint32_t TickType_t;
+#include <stdbool.h>
+#include "usb_ota_poc_nvs.h"
+#include "coffee_ota_bootwatch.h"
 typedef enum { ESP_OTA_IMG_UNDEFINED, ESP_OTA_IMG_PENDING_VERIFY } esp_ota_img_states_t;
-typedef struct esp_partition_t { int unused; } esp_partition_t;
-
+typedef struct { int subtype; } esp_partition_t;
 #define ESP_OK 0
-#define pdMS_TO_TICKS(value) ((TickType_t)(value))
-#define ESP_LOGE(tag, format, ...) ((void)0)
-
-static const esp_partition_t running;
-static jmp_buf restart;
-static uint32_t tick_reads;
-static uint32_t call_order;
-static uint32_t timeout_order;
-static uint32_t restart_order;
-static uint32_t saved_elapsed_ms;
-static uint32_t saved_timeout_ms;
-
-TickType_t xTaskGetTickCount(void) {
-    return tick_reads++ == 0 ? 100U : 150100U;
+#define ESP_PARTITION_SUBTYPE_APP_OTA_0 1
+#define pdPASS 1
+#define tskIDLE_PRIORITY 0
+#define pdMS_TO_TICKS(t) (t)
+#define ESP_LOGE(tag, format, ...) ((void)(tag), (void)(format))
+static uint64_t now;
+static const esp_partition_t running = {1};
+static bool pending, start_failed, healthy, saved;
+static int launches, stopped, restarts, delay_count;
+static void (*task)(void *);
+const char coffee_release_payload_id[] = "";
+coffee_usb_ota_poc_lookup_t coffee_usb_ota_poc_nvs_load(coffee_usb_ota_poc_record_t *record) {
+    (void)record; return COFFEE_USB_OTA_POC_LOOKUP_ABSENT;
 }
-const esp_partition_t *esp_ota_get_running_partition(void) {
-    return &running;
+bool coffee_panic_record_set_candidate_trial(const char *id,const char *release,
+                                              uint32_t generation,uint8_t slot) {
+    (void)id; (void)release; (void)generation; (void)slot; assert(0);
 }
-int esp_ota_get_state_partition(const esp_partition_t *partition,
-                                esp_ota_img_states_t *state) {
-    (void)partition;
-    *state = ESP_OTA_IMG_PENDING_VERIFY;
+int64_t esp_timer_get_time(void) { return now; }
+const esp_partition_t *esp_ota_get_running_partition(void) { return &running; }
+int esp_ota_get_state_partition(const esp_partition_t *part, esp_ota_img_states_t *state) {
+    assert(part == &running);
+    *state = pending ? ESP_OTA_IMG_PENDING_VERIFY : ESP_OTA_IMG_UNDEFINED;
     return ESP_OK;
 }
-void vTaskDelete(void *task) { (void)task; assert(0); }
-void vTaskDelay(TickType_t delay) { (void)delay; assert(0); }
-uint64_t coffee_usb_ota_poc_main_boot_elapsed_us(void) {
-    return 123456000ULL;
+int xTaskCreate(void (*entry)(void *),const char *name,int bytes,void *arg,int priority,void *handle) {
+    (void)name; (void)bytes; (void)arg; (void)priority; (void)handle;
+    ++launches; task=entry; return !start_failed;
+}
+void vTaskDelete(void *arg) { (void)arg; ++stopped; }
+void vTaskDelay(uint32_t delay) {
+    assert(delay==250 && ++delay_count<=600);
+    now += delay*1000;
+    if (healthy) pending=false;
 }
 bool coffee_panic_record_boot_timeout(uint32_t elapsed, uint32_t timeout) {
-    timeout_order = ++call_order;
-    saved_elapsed_ms = elapsed;
-    saved_timeout_ms = timeout;
-    return true;
+    assert(elapsed==150120 && timeout==150000 && !saved);
+    saved=true;
+    return false; // Failed RTC write must not defeat rollback.
 }
-void esp_restart(void) {
-    restart_order = ++call_order;
-    longjmp(restart, 1);
-}
-''' + watchdog + r'''
+void esp_restart(void) { assert(start_failed || saved); ++restarts; }
+#include "coffee_ota_bootwatch.c"
 int main(void) {
-    if (setjmp(restart) == 0) pending_verify_watchdog(NULL);
-    assert(timeout_order != 0 && timeout_order < restart_order);
-    assert(saved_elapsed_ms == 123456U && saved_timeout_ms == 150000U);
+    now = (1ULL<<32)-1000;
+    coffee_ota_watchdog_start();
+    coffee_usb_ota_poc_test_hold_if_requested();
+    assert(!launches && !coffee_ota_watchdog_trial_active());
+    pending=start_failed=true;
+    coffee_ota_watchdog_start();
+    assert(launches==1 && restarts==1);
+    start_failed=false;
+    healthy=true;
+    coffee_ota_watchdog_start();
+    assert(coffee_ota_watchdog_trial_active());
+    task(NULL);
+    assert(stopped==1 && restarts==1 && !saved);
+    healthy=false;
+    delay_count=0;
+    pending=true;
+    now=(1ULL<<32)-1000;
+    coffee_ota_watchdog_start();
+    now+=120000;
+    task(NULL);
+    assert(stopped==1 && restarts==2 && saved);
+    assert(coffee_usb_ota_poc_main_boot_elapsed_us()==150120000);
     return 0;
 }
 '''
         with tempfile.TemporaryDirectory(prefix="coffee-ota-watchdog-") as directory:
+            for name in ("esp_log.h", "esp_ota_ops.h", "esp_system.h", "esp_timer.h",
+                         "freertos/FreeRTOS.h", "freertos/task.h"):
+                stub = Path(directory) / name
+                stub.parent.mkdir(exist_ok=True)
+                stub.touch()
             path = Path(directory) / "watchdog.c"
             executable = Path(directory) / "watchdog"
             path.write_text(harness, encoding="utf-8")
             built = subprocess.run([compiler, "-std=c11", "-Wall", "-Wextra",
-                "-Werror", str(path), "-o", str(executable)], cwd=ROOT,
+                "-Werror", "-I", directory, "-I", str(NATIVE), str(path),
+                *rust_link_args(feature="watch-host"), "-o", str(executable)], cwd=ROOT,
                 capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             completed = subprocess.run([str(executable)], cwd=ROOT,

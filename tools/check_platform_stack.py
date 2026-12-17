@@ -26,7 +26,7 @@ APPLICATION_TASKS = {
     "coffee_scale_task": (4096, 20),
     "coffee_uart_worker_task": (5120, 20), "coffee_uart_supervisor_task": (4096, 20),
     "coffee_brew_task": (4096, 19), "coffee_telemetry_task": (4096, 5),
-    io.RECEIVER: (4096, 2), "coffee_storage_task": (8192, 1), "coffee_touch_task": (3072, 2),
+    io.WATCH: (3072, 2), io.RECEIVER: (4096, 2), "coffee_storage_task": (8192, 1), "coffee_touch_task": (3072, 2),
     "coffee_display_task": (4096, 2), "coffee_pump_task": (3584, 2),
 }
 # Every slot is checked against the immutable FreeRTOS argument. Follow
@@ -58,7 +58,7 @@ DISPATCH = {**PUMP_CALLBACKS, **RADIO_CALLBACKS,
             "coffee::storage::invoke": {io.DISPATCH},
             "coffee::display::worker::invoke": {"coffee_panel_service"},
             "coffee::display::touch::invoke": {"coffee_touch_service"}}
-DRIVERS = {*BOOT, *xt.TASK_STACK, panel.MIXER, io.TASK, io.RECEIVER, *io.ROOTS}
+DRIVERS = {*BOOT, *xt.TASK_STACK, panel.MIXER, io.TASK, io.RECEIVER, io.WATCH, *io.ROOTS}
 
 
 def verify(rust):
@@ -130,15 +130,16 @@ def verify(rust):
                     or tasks[name]["address"] != addr or tasks[name]["bytes"] != xt.TASK_STACK[name]
                     or rust["functions"].get(addr, {}).get("name") != name):
                 raise ValueError(f"incorrect full task budget for {name}")
-        elif name == io.RECEIVER:
+        elif name in (io.RECEIVER, io.WATCH):
             available = tasks[name]["bytes"] - rust["port_reserve_bytes"] - rust["irq_reserve_bytes"]
             if (not path or prefix != 0 or path["available_bytes"] != available
                     or tasks[name]["address"] != addr
                     or rust["functions"].get(addr, {}).get("name") != name):
-                raise ValueError("incorrect receiver application budget")
+                raise ValueError(f"incorrect {name} application budget")
             limits = io.requirements(data, available, name)
-            if rust.get("required_receiver_subtree_limits_bytes") != limits:
-                raise ValueError("inconsistent receiver boundary limits")
+            key = "receiver" if name == io.RECEIVER else "watch"
+            if rust.get(f"required_{key}_subtree_limits_bytes") != limits:
+                raise ValueError(f"inconsistent {name} boundary limits")
         elif name == io.TASK:
             available = (tasks[name]["bytes"] - rust["port_reserve_bytes"]
                          - rust["irq_reserve_bytes"] - io.RESERVE)
@@ -176,12 +177,18 @@ def verify(rust):
 
     if reachable(r["address"] for r in roots.values()) != graph.keys():
         raise ValueError("unreachable platform function")
-    # Each conditional entry belongs to a single task. In particular no
-    # socket operation may escape onto a control or storage stack.
-    for owner, entries in ((io.TASK, boundaries), (io.RECEIVER, sockets)):
-        other = reachable(r["address"] for k, r in roots.items() if k != owner)
+    # The OTA deadline and storage can both log and restart. Neither can
+    # consume a socket stack bound, and no complete task can use these cuts.
+    restart = {pc for pc, entry in boundaries.items() if entry["name"] in io.RESTART}
+    for allowed, entries in (({io.TASK}, boundaries.keys() - restart),
+                             ({io.TASK, io.WATCH}, restart), ({io.RECEIVER}, sockets)):
+        other = reachable(r["address"] for k, r in roots.items() if k not in allowed)
         if any(target in entries for pc in other for target in graph[pc]["callees"]):
-            raise ValueError(f"conditional entry escaped {owner}")
+            raise ValueError(f"conditional entry escaped {sorted(allowed)}")
+    watch = reachable([roots[io.WATCH]["address"]])
+    if not {"coffee_watch_io", "coffee_panic_record_boot_timeout", "esp_ota_get_state_partition",
+            "vTaskDelete"} <= {graph[pc]["name"] for pc in watch}:
+        raise ValueError("missing candidate health paths")
     receiver = reachable([roots[io.RECEIVER]["address"]])
     if not {"coffee_body_io", "xQueueReceive", "vTaskSuspend"} <= {graph[pc]["name"] for pc in receiver}:
         raise ValueError("missing receiver handoff")
@@ -251,10 +258,11 @@ def verify(rust):
         raise ValueError("missing speaker task creation")
     # Restrict the controller, inherited stream cleanup and synchronous
     # Wi-Fi call assumptions to their verified entry points. Both the mixer
-    # and failed display setup only delete their own task.
+    # and failed display setup only delete their own task. The image
+    # deadline likewise self-deletes without installing thread-local data.
     guards = (
         ({"nimble_port_init"}, {"esp_bt_controller_init", "r_lld_env_init", "r_lld_env_deinit"}),
-        ({"nimble_port_init", panel.OPEN, panel.MIXER},
+        ({"nimble_port_init", panel.OPEN, panel.MIXER, "coffee_watch_io"},
          {"vTaskDelete", "vPortTCBPreDeleteHook", "_reclaim_reent", "esp_cleanup_r"}),
         ({"nimble_port_init", "esp_wifi_sta_get_ap_info"},
          {"ieee80211_ioctl", *ble.radio.CONTEXTS}),

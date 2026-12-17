@@ -8,105 +8,63 @@
 #include "coffee_panic_record.h"
 #include "usb_ota_poc_nvs.h"
 
-#define COFFEE_OTA_VERIFY_TIMEOUT_MS 150000
-#define COFFEE_OTA_WATCHDOG_STACK 3072
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC optimize ("no-jump-tables")
+#endif
 
 static const char *TAG = "coffee_ota";
-static uint64_t s_main_boot_started_us;
-static coffee_usb_ota_poc_record_t s_test_record;
-static bool s_pending_verify;
-static bool s_poc_trial_active;
-
 extern const char coffee_release_payload_id[];
 
-static void pending_verify_watchdog(void *argument) {
-    const TickType_t deadline = xTaskGetTickCount() +
-        pdMS_TO_TICKS(COFFEE_OTA_VERIFY_TIMEOUT_MS);
-    (void)argument;
-    for (;;) {
-        esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
-        const esp_partition_t *running = esp_ota_get_running_partition();
-        if (running == NULL ||
-            esp_ota_get_state_partition(running, &state) != ESP_OK ||
-            state != ESP_OTA_IMG_PENDING_VERIFY) {
-            vTaskDelete(NULL);
-            return;
-        }
-        if ((int32_t)(deadline - xTaskGetTickCount()) <= 0) {
-            ESP_LOGE(TAG, "pending image missed its native health deadline");
-            const uint64_t elapsed_us =
-                coffee_usb_ota_poc_main_boot_elapsed_us();
-            const uint64_t elapsed_ms = elapsed_us / 1000ULL;
-            (void)coffee_panic_record_boot_timeout(
-                elapsed_ms > UINT32_MAX ? UINT32_MAX :
-                    (uint32_t)elapsed_ms,
-                COFFEE_OTA_VERIFY_TIMEOUT_MS);
-            esp_restart();
-        }
-        vTaskDelay(pdMS_TO_TICKS(250));
-    }
+static bool image_pending(const esp_partition_t *running) {
+    esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
+    return running && esp_ota_get_state_partition(running, &state) == ESP_OK &&
+        state == ESP_OTA_IMG_PENDING_VERIFY;
 }
 
-void coffee_ota_watchdog_start(void) {
-    s_main_boot_started_us = (uint64_t)esp_timer_get_time();
-    s_pending_verify = false;
-    s_poc_trial_active = false;
-    esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
-    const esp_partition_t *running = esp_ota_get_running_partition();
-    if (running == NULL ||
-        esp_ota_get_state_partition(running, &state) != ESP_OK ||
-        state != ESP_OTA_IMG_PENDING_VERIFY) {
-        return;
-    }
-    s_pending_verify = true;
-    if (xTaskCreate(pending_verify_watchdog, "coffee_ota_verify",
-                    COFFEE_OTA_WATCHDOG_STACK, NULL, tskIDLE_PRIORITY + 2,
-                    NULL) != pdPASS) {
+uint64_t coffee_watch_io(uint8_t op, uint32_t value, uint32_t limit) {
+    switch (op) {
+    case COFFEE_WATCH_CLOCK: return (uint64_t)esp_timer_get_time();
+    case COFFEE_WATCH_PENDING: return image_pending(esp_ota_get_running_partition());
+    case COFFEE_WATCH_CREATE:
+        return xTaskCreate(coffee_watch_task, "coffee_ota_verify", 3072,
+                           NULL, tskIDLE_PRIORITY + 2, NULL) == pdPASS;
+    case COFFEE_WATCH_DELETE: vTaskDelete(NULL); break;
+    case COFFEE_WATCH_WAIT: vTaskDelay(pdMS_TO_TICKS(value)); break;
+    case COFFEE_WATCH_RECORD: return coffee_panic_record_boot_timeout(value, limit);
+    case COFFEE_WATCH_REFUSE:
         ESP_LOGE(TAG, "could not start native pending-image deadline");
         esp_restart();
+        break;
+    case COFFEE_WATCH_RESTART:
+        ESP_LOGE(TAG, "pending image missed its native health deadline");
+        esp_restart();
+        break;
     }
+    return 0;
 }
 
 void coffee_usb_ota_poc_test_hold_if_requested(void) {
-    coffee_usb_ota_poc_lookup_t lookup =
-        coffee_usb_ota_poc_nvs_load(&s_test_record);
+    static coffee_usb_ota_poc_record_t s_test_record;
+    const bool present = coffee_usb_ota_poc_nvs_load(&s_test_record) ==
+        COFFEE_USB_OTA_POC_LOOKUP_PRESENT;
     const esp_partition_t *running = esp_ota_get_running_partition();
-    esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
-    const bool pending = running != NULL &&
-        esp_ota_get_state_partition(running, &state) == ESP_OK &&
-        state == ESP_OTA_IMG_PENDING_VERIFY;
-    const bool main_slot = running != NULL &&
-        running->subtype == ESP_PARTITION_SUBTYPE_APP_OTA_0;
-    s_poc_trial_active = false;
-    if (lookup == COFFEE_USB_OTA_POC_LOOKUP_PRESENT && main_slot &&
-        s_test_record.state == COFFEE_USB_OTA_POC_PENDING &&
-        s_test_record.good_slot < COFFEE_USB_OTA_POC_SLOT_COUNT) {
-        const uint8_t candidate_slot = s_test_record.good_slot ^ 1U;
-        const coffee_usb_ota_poc_slot_t *candidate =
-            &s_test_record.slots[candidate_slot];
-        if (coffee_usb_ota_poc_runtime_release_matches(
-                candidate->release_id, coffee_release_payload_id)) {
-            s_poc_trial_active = coffee_panic_record_set_candidate_trial(
-                candidate->sha256, candidate->release_id,
-                s_test_record.generation, candidate_slot);
-        }
+    const bool pending = image_pending(running);
+    const bool main_slot = running && running->subtype == ESP_PARTITION_SUBTYPE_APP_OTA_0;
+    const coffee_usb_ota_poc_record_t *record = present ? &s_test_record : NULL;
+    const int slot = coffee_usb_trial_slot(record, main_slot, coffee_release_payload_id);
+    bool recorded = false;
+    if (slot >= 0) {
+        const coffee_usb_ota_poc_slot_t *candidate = &record->slots[slot];
+        recorded = coffee_panic_record_set_candidate_trial(candidate->sha256,
+            candidate->release_id, record->generation, (uint8_t)slot);
     }
-    if (lookup != COFFEE_USB_OTA_POC_LOOKUP_PRESENT ||
-        !coffee_usb_ota_poc_should_hold_candidate_boot(
-            &s_test_record, main_slot, pending)) return;
+    coffee_watch_trial(recorded);
+    if (!coffee_usb_ota_poc_should_hold_candidate_boot(record, main_slot, pending)) return;
 
     ESP_LOGE(TAG, "deliberate USB OTA POC candidate startup failure");
-    // The watchdog starts in coffee_ota_watchdog_start immediately before
-    // this hook. Holding before MicroPython launches exercises its rollback.
     for (;;) vTaskDelay(pdMS_TO_TICKS(1000));
 }
 
-bool coffee_ota_watchdog_trial_active(void) {
-    return s_pending_verify || s_poc_trial_active;
-}
-
 uint64_t coffee_usb_ota_poc_main_boot_elapsed_us(void) {
-    const uint64_t now = (uint64_t)esp_timer_get_time();
-    return s_main_boot_started_us == 0 || now < s_main_boot_started_us ? 0 :
-        now - s_main_boot_started_us;
+    return coffee_watch_elapsed((uint64_t)esp_timer_get_time());
 }

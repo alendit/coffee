@@ -10,6 +10,10 @@ mod stream;
 #[cfg(any(test, target_arch = "xtensa", feature = "stream-host"))]
 mod stream_adapter;
 mod usb;
+#[cfg(any(target_arch = "xtensa", feature = "watch-host"))]
+mod watch;
+#[cfg(any(target_arch = "xtensa", feature = "watch-host"))]
+mod watch_adapter;
 
 use core::mem::MaybeUninit;
 use record::{Record, coffee_ota_record_valid};

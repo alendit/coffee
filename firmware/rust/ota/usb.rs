@@ -262,6 +262,27 @@ pub unsafe extern "C" fn coffee_usb_ota_poc_candidate_matches(
         && unsafe { read_hex::<true>(release) } == Some(&candidate.release)
 }
 
+// Only the pending alternate image may stamp a candidate panic context.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn coffee_usb_trial_slot(
+    record: Option<&Authority>,
+    main: bool,
+    release: *const u8,
+) -> i32 {
+    let Some(record) = record else {
+        return -1;
+    };
+    if !main || !record.valid() || record.state != PENDING {
+        return -1;
+    }
+    let slot = record.alternate();
+    if unsafe { read_hex::<true>(release) } == Some(&record.slots[slot].release) {
+        slot as i32
+    } else {
+        -1
+    }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn coffee_usb_ota_poc_runtime_release_matches(
     command: *const u8,

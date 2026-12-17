@@ -158,6 +158,8 @@ bool coffee_usb_ota_poc_candidate_matches(
     const char *expected_sha256, const char *expected_release_id);
 bool coffee_usb_ota_poc_prepare_activation(
     coffee_usb_ota_poc_record_t *record);
+int32_t coffee_usb_trial_slot(const coffee_usb_ota_poc_record_t *record,
+                              bool running_main_slot, const char *release);
 bool coffee_usb_ota_poc_runtime_release_matches(
     const char *expected_release_id, const char *embedded_release_id);
 bool coffee_usb_ota_poc_activate_from_main(
