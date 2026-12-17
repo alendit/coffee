@@ -83,7 +83,15 @@ pub struct Driver {
 
 callback!(create, Create, () -> Context);
 callback!(attach, Attach, (adc: bool) -> Context);
-callback!(release, Release, () -> i32);
+type Release = extern "C" fn(Context) -> i32;
+
+// Only successful teardown consumes a resource. Normalize the driver's
+// status here so this call has a distinct ABI from creating a handle on
+// 32-bit platforms. The linked stack walk checks both dispatches.
+#[inline(never)]
+extern "C" fn release(driver: Release, handle: Context) -> bool {
+    driver(handle) == 0
+}
 callback!(read, Read, (reg: u8, value: *mut u8) -> i32);
 callback!(write, Write, (reg: u8, value: u8) -> i32);
 callback!(probe, Probe, (address: u16) -> i32);
@@ -150,28 +158,28 @@ impl Pump<'_> {
                 Ready(b, m, Some(a)) => (RemovingAdc(b, m, a), false),
                 Ready(b, m, None) => (RemovingDimmer(b, m), false),
                 RemovingAdc(b, m, a) => {
-                    if release(d.remove, a.0.as_ptr()) == 0 {
+                    if release(d.remove, a.0.as_ptr()) {
                         (RemovingDimmer(b, m), false)
                     } else {
                         (RemovingAdc(b, m, a), true)
                     }
                 }
                 RemovingDimmer(b, m) => {
-                    if release(d.remove, m.0.as_ptr()) == 0 {
+                    if release(d.remove, m.0.as_ptr()) {
                         (RemovingBus(b), false)
                     } else {
                         (RemovingDimmer(b, m), true)
                     }
                 }
                 RemovingBus(b) => {
-                    if release(d.destroy, b.0.as_ptr()) == 0 {
+                    if release(d.destroy, b.0.as_ptr()) {
                         (ResettingPins, false)
                     } else {
                         (RemovingBus(b), true)
                     }
                 }
                 ResettingPins => {
-                    if release(d.reset_pins, core::ptr::null_mut()) == 0 {
+                    if release(d.reset_pins, core::ptr::null_mut()) {
                         (Closed, false)
                     } else {
                         (ResettingPins, true)
