@@ -14,6 +14,42 @@ static void send(const coffee_shot_event_t &event) {
         coffee_shot_event_has_minimum_duration(&event), rc, db.ready, db.error);
 }
 
+static void learn() {
+    coffee_stop_learning_update_t u = {};
+    coffee_stop_learning_state_t stop = {};
+    std::strcpy(u.profile_key, "espresso");
+    u.target_cg = 4000;
+    for (unsigned i = 0; i < 80; ++i) {
+        if (i == 39) std::strcpy(u.profile_key, "decaf");
+        std::snprintf(u.shot_id, sizeof(u.shot_id), "trial-%u", i / 2);
+        u.final_yield_cg = i < 30 ? 4150 : i < 60 ? 3800 : 3992 + (i % 16);
+        const int rc = i == 54 ?
+            coffee_shot_store_stop_learning_reset(&db, "", &stop) :
+            coffee_shot_store_stop_learning_apply(&db, &u, &stop);
+        std::printf("stop %d %u %d %s %s\n", rc, stop.revision, stop.correction_cg,
+            stop.profile_key, stop.last_trained_shot_id);
+    }
+    coffee_temperature_learning_state_t model = {};
+    coffee_temperature_model_fit_t fit = {};
+    std::strcpy(fit.recipe_id, "blend");
+    fit.recipe_revision = 1;
+    fit.sample_count = 45;
+    fit.support_count = 4;
+    for (unsigned i = 0; i < 32; ++i) {
+        std::snprintf(fit.shot_id, sizeof(fit.shot_id), "heat-%u", i - (i == 9));
+        fit.reason = i % 11;
+        fit.heater_delay_ms = i * 220;
+        fit.heater_gain_micro_c_s = 816420 + i;
+        fit.delay_grid_index = i;
+        const int rc = i == 15 ?
+            coffee_shot_store_temperature_learning_reset(&db, "coffee", &model) :
+            coffee_shot_store_temperature_model_fit_apply(&db, &fit, &model);
+        std::printf("fit %d %u %u %u %u %u %s %s %s\n", rc, model.available, model.revision,
+            model.thermal_fit_reason, model.heater_gain_micro_c_s, model.heater_delay_ms,
+            model.thermal_fit_shot_id, model.last_trained_shot_id, model.profile_key);
+    }
+}
+
 static void catalogue() {
     coffee_shot_recipe_input_t edit = {};
     std::strcpy(edit.id, "blend");
@@ -188,5 +224,6 @@ int main(int argc, char **argv) {
         if (!db.ready) return 2;
     }
     catalogue();
+    learn();
     coffee_shot_store_close(&db);
 }

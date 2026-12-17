@@ -99,11 +99,3 @@ namespace {
 #undef COFFEE_RECIPE_FIELDS
 
 #include "shot_store_shot_api.inc.hpp"
-
-namespace {
-
-#include "shot_store_stop_learning.inc.hpp"
-
-namespace {
-
-#include "shot_store_temperature_learning.inc.hpp"

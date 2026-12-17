@@ -11,20 +11,6 @@ use crate::{
 };
 use core::{mem::MaybeUninit, slice};
 
-unsafe extern "C" {
-    fn storage_task_id() -> Handle;
-}
-
-impl Store {
-    fn client(owner: Handle) -> Option<Self> {
-        let mut store = Self {
-            task: unsafe { storage_task_id() },
-            owner,
-        };
-        store.available().then_some(store)
-    }
-}
-
 #[repr(C)]
 struct Input {
     fields: RecipeFields,

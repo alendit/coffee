@@ -7,6 +7,8 @@ mod admission;
 mod database;
 mod events;
 #[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
+mod learning;
+#[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
 mod queries;
 #[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
 mod recipes;

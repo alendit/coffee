@@ -6,6 +6,7 @@ use super::{
     sqlite3_prepare_v2, sqlite3_step,
 };
 pub(in crate::storage) mod cache;
+mod learning;
 mod recipes;
 mod stage;
 mod startup;
@@ -38,6 +39,20 @@ unsafe extern "C" {
 pub(in crate::storage) struct Store {
     task: Handle,
     owner: Handle,
+}
+
+unsafe extern "C" {
+    fn storage_task_id() -> Handle;
+}
+
+impl Store {
+    fn client(owner: Handle) -> Option<Self> {
+        let mut store = Self {
+            task: unsafe { storage_task_id() },
+            owner,
+        };
+        store.available().then_some(store)
+    }
 }
 
 impl Store {

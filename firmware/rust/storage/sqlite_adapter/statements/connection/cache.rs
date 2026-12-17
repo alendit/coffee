@@ -146,28 +146,32 @@ impl<'db> Cursor<'db> {
         }
         unsafe { core::slice::from_raw_parts(p.cast(), n as usize) }
     }
-    pub(in crate::storage) fn copy_text(&mut self, index: i32, dest: &mut [u8]) {
+    // Copy with the same bounded NUL-terminated projection as shot
+    // history. Strict record readers also reject null or truncated data.
+    pub(in crate::storage) fn copy_text(&mut self, index: i32, dest: &mut [u8]) -> bool {
         dest.fill(0);
+        let Some((_, body)) = dest.split_last_mut() else {
+            return false;
+        };
         if !self.row {
-            return;
+            return false;
         }
         let p = unsafe { sqlite3_column_text(self.driver(), index) };
         if p.is_null() {
-            return;
+            return false;
         }
         let n = unsafe { sqlite3_column_bytes(self.driver(), index) };
-        if n <= 0 {
-            return;
+        if n < 0 {
+            return false;
         }
         let input = unsafe { core::slice::from_raw_parts(p, n as usize) };
-        if let Some((_, body)) = dest.split_last_mut() {
-            for (to, &from) in body.iter_mut().zip(input) {
-                if from == 0 {
-                    break;
-                }
-                *to = from;
+        for (to, &from) in body.iter_mut().zip(input) {
+            if from == 0 {
+                return true;
             }
+            *to = from;
         }
+        input.get(body.len()).is_none_or(|&b| b == 0)
     }
 
     pub(in crate::storage) fn present(&self, index: i32) -> bool {

@@ -170,12 +170,8 @@ FUNCTION_MATCHERS = {
     "coffee_shot_store_thermal_page": lambda name: name == "coffee_shot_store_thermal_page",
     "shot_sample_page_owner": lambda name: name.startswith("shot_sample_page_owner("),
     "coffee_shot_store_temperature_learning_load": lambda name: name == "coffee_shot_store_temperature_learning_load",
-    "load_temperature_learning_row": lambda name:
-        "load_temperature_learning_row(" in name,
     "coffee_shot_store_temperature_model_fit_apply": lambda name:
         name == "coffee_shot_store_temperature_model_fit_apply",
-    "write_temperature_learning_row": lambda name:
-        "write_temperature_learning_row(" in name,
     "select_shot_row": lambda name: "select_shot_row" in name,
     "coffee_stmt_prepare": lambda name: name == "coffee_stmt_prepare",
     "coffee_stmt_step": lambda name: name == "coffee_stmt_step",
@@ -274,9 +270,7 @@ COMPILED_FRAME_BUDGETS = {
     "coffee_shot_store_thermal_page": 512,
     "shot_sample_page_owner": 512,
     "coffee_shot_store_temperature_learning_load": 128,
-    "load_temperature_learning_row": 512,
     "coffee_shot_store_temperature_model_fit_apply": 1024,
-    "write_temperature_learning_row": 256,
     "select_shot_row": 1024,
     "sqlite3_step": 256,
     "status_error": 256,
@@ -332,13 +326,8 @@ CALL_EDGES = (
     ("temperature_fit_after_close", "coffee_shot_store_shot_detail"),
     ("temperature_fit_after_close", "coffee_shot_store_temperature_model_fit_apply"),
     ("temperature_fit_page", "coffee_shot_store_thermal_page"),
-    ("coffee_shot_store_temperature_learning_load", "load_temperature_learning_row"),
     ("coffee_shot_store_shot_detail", "select_shot_row"),
-    ("coffee_shot_store_temperature_model_fit_apply", "load_temperature_learning_row"),
-    ("coffee_shot_store_temperature_model_fit_apply", "write_temperature_learning_row"),
-    ("load_temperature_learning_row", "sqlite3_step"),
     ("select_shot_row", "sqlite3_step"),
-    ("write_temperature_learning_row", "sqlite3_step"),
     ("process_shot_loss_latch", "process_shot_loss_snapshot"),
     ("process_shot_loss_snapshot", "coffee_shot_store_apply_loss"),
     ("process_shot_loss_snapshot", "set_shot_store_health"),
@@ -414,23 +403,17 @@ SHOT_EVENT_SQL_PATHS = tuple(
 )
 
 SHOT_THERMAL_FIT_PATHS = (
-    ("temperature_fit_after_close",
-     "coffee_shot_store_temperature_model_fit_apply",
-     "load_temperature_learning_row") + SHOT_STORE_SQL_PREPARE_PATH[:-1] +
-        THERMAL_FIT_SELECT_PATH,
+    ("temperature_fit_after_close", "coffee_shot_store_temperature_model_fit_apply")
+        + SQL_EXECUTE[:-1] + THERMAL_FIT_SELECT_PATH,
     ("temperature_fit_after_close", "coffee_shot_store_temperature_learning_load",
-     "load_temperature_learning_row", "sqlite3_step"),
+     "sqlite3_step"),
     ("temperature_fit_after_close", "coffee_shot_store_shot_detail",
      "select_shot_row", "sqlite3_step"),
     ("temperature_fit_after_close", "temperature_fit_page",
      "coffee_shot_store_thermal_page", "shot_sample_page_owner",
      "sqlite3_step"),
-    ("temperature_fit_after_close",
-     "coffee_shot_store_temperature_model_fit_apply",
-     "load_temperature_learning_row", "sqlite3_step"),
-    ("temperature_fit_after_close",
-     "coffee_shot_store_temperature_model_fit_apply",
-     "write_temperature_learning_row", "sqlite3_step"),
+    ("temperature_fit_after_close", "coffee_shot_store_temperature_model_fit_apply",
+     "sqlite3_step"),
 )
 
 SHOT_LOSS_PATHS = (
@@ -963,6 +946,11 @@ RECIPE_QUERIES = ("coffee_shot_store_selected_recipe",) + tuple(
         "detail", "library", "profile_text"))
 
 
+LEARNING_QUERIES = tuple("coffee_shot_store_" + action for action in (
+    "stop_learning_load", "stop_learning_apply", "stop_learning_reset",
+    "temperature_learning_load", "temperature_model_fit_apply", "temperature_learning_reset"))
+
+
 def _recipe_revision_store_frame(frames):
     return max(frames[entry] + (frames["read_selection"] if entry in (
         "coffee_shot_store_selected_recipe", "coffee_shot_store_recipe_program") else 0)
@@ -1195,10 +1183,11 @@ def _statement_prefixes(rust):
              ("coffee_db_apply", "coffee_sqlite_vfs_error_scope_end"))
     # Each public owner has to reach all three phases of its own loan.
     # A linked step through another operation cannot witness this one.
-    loans += tuple((entry, target) for entry in RECIPE_QUERIES
+    loans += tuple((entry, target) for entry in (*RECIPE_QUERIES, *LEARNING_QUERIES)
                    for target in ("sqlite3_prepare_v2", "sqlite3_step", "sqlite3_finalize"))
-    loans += tuple(("coffee_shot_store_recipe_" + action, "sqlite3_bind_blob")
-                   for action in ("create", "revise"))
+    loans += tuple(("coffee_shot_store_recipe_" + action, bind)
+                   for action in ("create", "revise")
+                   for bind in ("sqlite3_bind_blob", "sqlite3_bind_double"))
     loans += (("coffee_stmt_recipe", "sqlite3_column_text"),)
     for bridge, target in loans:
         todo = [pc for pc, node in graph.items() if node["name"] == bridge]
@@ -1559,7 +1548,7 @@ def _check_elf(elf, toolchain_dir, rust=None):
         name = "coffee_network_stream_" + suffix
         frame_sizes[name] = max(rust["entry_peaks_bytes"][name],
                                 rust["retained_at_callback_bytes"][name])
-    for entry in ("coffee_db_apply", "coffee_stmt_recipe", *RECIPE_QUERIES):
+    for entry in ("coffee_db_apply", "coffee_stmt_recipe", *RECIPE_QUERIES, *LEARNING_QUERIES):
         frame_sizes[entry] = max(prefixes[entry], rust["entry_peaks_bytes"][entry])
 
     def selected_path_depth(path):
@@ -1612,7 +1601,8 @@ def _check_elf(elf, toolchain_dir, rust=None):
         frame_sizes[key] for key in SHOT_STORE_SQL_PREPARE_PATH))
     shot_query_owner_depth = shot_query_root + max(
         shot_query_store_frame + frame_sizes["sqlite3_step"],
-        _recipe_revision_store_frame(frame_sizes) + recipe_sql_frame)
+        _recipe_revision_store_frame(frame_sizes) + recipe_sql_frame,
+        max(frame_sizes[entry] for entry in LEARNING_QUERIES) + recipe_sql_frame)
     shot_query_error_depth = sum(frame_sizes[key] for key in (
         "storage_shot_service", "storage_shot_query",
         "process_shot_request", "set_job")) + steady_outer_depth

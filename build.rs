@@ -98,6 +98,10 @@ const RECORDS: &[(&str, &str)] = &[
     ("stop_input_snapshot", "StopInput"),
     ("ble_output_stop_snapshot", "Scale"),
     ("shot_recipe", "Recipe"),
+    ("stop_learning_state", "StopLearning"),
+    ("stop_learning_update", "StopUpdate"),
+    ("temperature_learning_state", "TemperatureLearning"),
+    ("temperature_model_fit", "ModelFit"),
     ("shot_recipe_page", "RecipePage"),
     ("shot_recipe_input", "RecipeFields"),
     ("recipe_slot", "RecipeSlot"),
@@ -240,6 +244,34 @@ fn main() {
         .unwrap();
     }
     fs::write(output.join("recipe_constants.rs"), constants).unwrap();
+    let mut learning = String::new();
+    for suffix in ["SEED_GAIN_MICRO_C_S", "SEED_DELAY_MS"] {
+        writeln!(
+            learning,
+            "const {suffix}: u32 = {};",
+            sizes[format!("COFFEE_THERMAL_MODEL_{suffix}").as_str()]
+        )
+        .unwrap();
+    }
+    let key = source
+        .lines()
+        .find_map(|line| line.strip_prefix("#define COFFEE_THERMAL_MODEL_PROFILE_KEY "))
+        .unwrap();
+    writeln!(learning, "const MODEL_KEY: &[u8] = b{key};").unwrap();
+    for name in ["ACCEPTED", "DELAY_UNIDENTIFIABLE"] {
+        let marker = format!("COFFEE_THERMAL_FIT_{name} = ");
+        let number = source
+            .split_once(&marker)
+            .unwrap()
+            .1
+            .split_once(',')
+            .unwrap()
+            .0
+            .parse::<u8>()
+            .unwrap();
+        writeln!(learning, "const {name}: u8 = {number};").unwrap();
+    }
+    fs::write(output.join("learning_constants.rs"), learning).unwrap();
     fs::write(output.join("palette.rs"), palette(&source)).unwrap();
     // The binding names are also used by the MicroPython layout parser.
     let fields = source
