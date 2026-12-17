@@ -138,6 +138,8 @@ impl Store {
         Ok(())
     }
 
+    // End the receipt frame before packing a diagnostic snapshot.
+    #[inline(never)]
     pub(in crate::storage) fn debug_owner(&mut self, id: &[u8], pending: bool) -> i32 {
         const BUSY: i32 = 5;
         let mut reply = SqlReceipt::default();

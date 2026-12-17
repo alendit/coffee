@@ -105,6 +105,9 @@ impl Cursor<'_> {
         };
         self.append(id, d.sequence, d.decision_us, 2, payload)
     }
+    // A command payload and a full model snapshot are never needed
+    // together. Keep each wire allocation in its own call frame.
+    #[inline(never)]
     fn command(&mut self, id: &[u8], c: &PumpReceipt) -> Result {
         self.append(id, c.sequence, c.finished_us, 3, c.record().payload())
     }
@@ -119,7 +122,6 @@ impl Store {
             || slot.end_snapshot_valid == 0
             || a.format_version != VERSION
             || b.format_version != VERSION
-            || id[0] == 0
             || !super::recipes::text(id, false)
             || !same_id(id, &b.shot_id)
         {
