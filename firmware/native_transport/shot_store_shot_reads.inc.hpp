@@ -219,7 +219,7 @@ int update_durable_pressure_event_sequence(coffee_shot_store_t *store,
     bind_text(statement, 3, event->start.id);
     rc = statement.step();
     if (rc == SQLITE_DONE) {
-        if (sqlite3_changes(db(store)) != 1) rc = SQLITE_NOTFOUND;
+        if (coffee_db_changes(storage_task_id(), store) != 1) rc = SQLITE_NOTFOUND;
         else rc = SQLITE_OK;
     }
     return finish_cached_statement(store, statement, rc,

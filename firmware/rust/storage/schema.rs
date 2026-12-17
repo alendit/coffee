@@ -8,6 +8,7 @@ use super::{
 };
 use core::ffi::CStr;
 mod migrations;
+pub(super) mod startup;
 
 struct Query {
     operation: &'static CStr,

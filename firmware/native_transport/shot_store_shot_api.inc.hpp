@@ -232,7 +232,7 @@ extern "C" int coffee_shot_store_review(coffee_shot_store_t *store, const char *
     rc = stmt.step();
     rc = finish_statement(store, stmt, rc == SQLITE_DONE ? SQLITE_OK : rc, "save shot review");
     if (rc != SQLITE_OK) return rc;
-    if (!sqlite3_changes(db(store))) {
+    if (!coffee_db_changes(storage_task_id(), store)) {
         copy_error(store, "shot review has changed");
         return SQLITE_CONSTRAINT;
     }

@@ -11,7 +11,7 @@ static int run_admission(coffee_shot_store_t *store,
         coffee_admission_step(nullptr, nullptr, event, loss, &reply, &message);
         return reply.code;
     }
-    if (!coffee_db_event(storage_task_id(), store, COFFEE_DB_ADMIT)) return SQLITE_BUSY;
+    if (!coffee_db_admit(storage_task_id(), store)) return SQLITE_BUSY;
     AdmissionLease lease(store);
     // Longest turn: BEGIN, write, discard, remove orphans, DONE.
     for (unsigned step = 0; step < 5; ++step) {

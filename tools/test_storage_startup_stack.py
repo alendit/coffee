@@ -104,7 +104,7 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
             for source_name, _signature in entries:
                 self.assertIn(source_name, source_units)
         locations = _source_call_locations_for_edge(
-            source_units, "coffee_shot_store_open", "exec_sql")
+            source_units, "coffee_shot_store_open", "coffee_db_open")
         self.assertTrue(locations)
         self.assertTrue(all(name == "shot_store_lifecycle.inc.hpp"
                             for name, _line in locations))
@@ -429,22 +429,7 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
         self.assertEqual(over_budget, 6145)
         self.assertGreater(over_budget, 8192 - 2048)
 
-    def test_inlined_staging_helper_does_not_match_its_local_sql_data(self):
-        matcher = FUNCTION_MATCHERS["prepare_staging_statements"]
-        actual_function = (
-            "(anonymous namespace)::prepare_staging_statements(coffee_shot_store_t*, "
-            "(anonymous namespace)::ShotAdmissionState*)")
-        local_sql_symbols = (
-            "(anonymous namespace)::prepare_staging_statements(coffee_shot_store_t*, "
-            "(anonymous namespace)::ShotAdmissionState*)::pressure_sql",
-            "(anonymous namespace)::prepare_staging_statements(coffee_shot_store_t*, "
-            "(anonymous namespace)::ShotAdmissionState*)::scale_sql",
-            "(anonymous namespace)::prepare_staging_statements(coffee_shot_store_t*, "
-            "(anonymous namespace)::ShotAdmissionState*)::scale_diagnostics_sql",
-        )
-        self.assertTrue(matcher(actual_function))
-        self.assertTrue(matcher(actual_function + "$constprop$0"))
-        self.assertTrue(all(not matcher(name) for name in local_sql_symbols))
+    def test_query_helper_does_not_match_its_local_sql_data(self):
         clear_matcher = FUNCTION_MATCHERS["clear_pending_rows"]
         self.assertTrue(clear_matcher(
             "(anonymous namespace)::clear_pending_rows(coffee_shot_store_t*, "
@@ -452,11 +437,6 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
         self.assertFalse(clear_matcher(
             "(anonymous namespace)::clear_pending_rows(coffee_shot_store_t*, "
             "char const*)::operations"))
-        nm_output = "\n".join(
-            "42010000 %08x r %s" % (index * 0x100, name)
-            for index, name in enumerate(local_sql_symbols))
-        self.assertIsNone(_select_optional_symbol(
-            _parse_symbols(nm_output), matcher))
 
     def test_temp_and_cached_sql_paths_use_current_owner_frames(self):
         paths = (SHOT_EVENT_SQL_PATHS + SHOT_THERMAL_FIT_PATHS +

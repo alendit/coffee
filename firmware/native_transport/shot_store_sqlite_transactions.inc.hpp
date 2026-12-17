@@ -1,19 +1,12 @@
-sqlite3 *db(coffee_shot_store_t *store) {
-    return static_cast<sqlite3 *>(
-        coffee_db_resource(storage_task_id(), store, COFFEE_DB_CONNECTION));
-}
-
 void copy_error(coffee_shot_store_t *store, const char *message) {
     if (store == nullptr) return;
     coffee_text_copy(store->error, sizeof(store->error),
         message == nullptr ? "SQLite storage error" : message);
 }
 
-void copy_db_error(coffee_shot_store_t *store, const char *operation,
-                   sqlite3 *connection, int rc) {
+extern "C" void coffee_sql_message(coffee_shot_store_t *store, const char *operation,
+                                   const char *detail, int rc) {
     char buffer[COFFEE_SHOT_ERROR_BYTES] = {};
-    const char *detail = connection == nullptr ? sqlite3_errstr(rc) :
-        sqlite3_errmsg(connection);
     {
         coffee_text_t output_text = coffee_text_begin(buffer, sizeof(buffer));
         coffee_text_append(&output_text, operation);
@@ -39,19 +32,12 @@ void invalidate_store(coffee_shot_store_t *store) {
 }
 
 int fail_sql(coffee_shot_store_t *store, const char *operation, int rc) {
-    copy_db_error(store, operation, db(store), rc);
-    if (coffee_db_event(storage_task_id(), store, COFFEE_DB_FAILED, rc)) invalidate_store(store);
-    return rc;
+    return coffee_db_failed(storage_task_id(), store, operation, rc);
 }
 
 __attribute__((noinline))
 int run_transaction(coffee_shot_store_t *store, uint8_t request, int code = SQLITE_OK) {
     return coffee_db_transaction(storage_task_id(), store, request, code);
-}
-
-int exec_sql(coffee_shot_store_t *store, const char *sql, const char *operation) {
-    int rc = sqlite3_exec(db(store), sql, nullptr, nullptr, nullptr);
-    return rc == SQLITE_OK ? rc : fail_sql(store, operation, rc);
 }
 
 int prepare(coffee_shot_store_t *store, const char *sql,

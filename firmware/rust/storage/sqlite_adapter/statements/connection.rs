@@ -2,10 +2,10 @@
 //! session, including SQLite hooks. Neither the row nor the statement
 //! can escape the loan, even when preparation or the first step fails.
 use super::{
-    CONNECTION, DB, Handle, MISUSE, Raw, null_mut, sqlite3_column_int, sqlite3_column_text,
-    sqlite3_finalize, sqlite3_prepare_v2, sqlite3_step,
+    DB, Handle, MISUSE, Raw, null_mut, sqlite3_column_int, sqlite3_column_text, sqlite3_finalize,
+    sqlite3_prepare_v2, sqlite3_step,
 };
-use crate::storage::schema;
+mod startup;
 use core::ffi::{CStr, c_char};
 
 unsafe extern "C" {
@@ -28,10 +28,16 @@ unsafe extern "C" {
         auto_inc: *mut i32,
     ) -> i32;
     fn sqlite3_get_autocommit(db: Raw) -> i32;
-    fn coffee_sql_record(store: Handle, operation: *const c_char, code: i32);
+    fn coffee_sql_message(
+        store: Handle,
+        operation: *const c_char,
+        detail: *const c_char,
+        code: i32,
+    );
+    fn sqlite3_errmsg(connection: Raw) -> *const c_char;
+    fn sqlite3_errstr(code: i32) -> *const c_char;
     fn coffee_sql_discard(store: Handle);
     pub(super) fn coffee_sql_error(store: Handle, message: *const c_char);
-    fn coffee_sql_failed(store: Handle, operation: *const c_char, code: i32) -> i32;
 }
 
 pub(in crate::storage) struct Store {
@@ -42,7 +48,7 @@ pub(in crate::storage) struct Store {
 impl Store {
     fn access(&mut self, f: impl FnOnce(Raw) -> i32) -> i32 {
         DB.access(self.task, self.owner, |s| {
-            s.resource(CONNECTION).map(|p| f(p.as_ptr()))
+            s.connection().map(|p| f(p.as_ptr()))
         })
         .flatten()
         .unwrap_or(MISUSE)
@@ -59,7 +65,11 @@ impl Store {
         }
     }
     pub(in crate::storage) fn failed(&mut self, operation: &CStr, code: i32) -> i32 {
-        unsafe { coffee_sql_failed(self.owner, operation.as_ptr(), code) }
+        self.record(operation, code);
+        if crate::storage::database::fatal(code) {
+            super::cleanup(self.task, self.owner, false);
+        }
+        code
     }
     pub(in crate::storage) fn autocommit(&mut self) -> bool {
         self.access(|db| unsafe { sqlite3_get_autocommit(db) }) == 1
@@ -77,7 +87,15 @@ impl Store {
         })
     }
     pub(in crate::storage) fn record(&mut self, operation: &CStr, code: i32) {
-        unsafe { coffee_sql_record(self.owner, operation.as_ptr(), code) }
+        // Copy the driver diagnostic under the same loan. Another
+        // operation could replace the connection's error string.
+        DB.access(self.task, self.owner, |s| unsafe {
+            let message = match s.connection() {
+                Some(db) => sqlite3_errmsg(db.as_ptr()),
+                None => sqlite3_errstr(code),
+            };
+            coffee_sql_message(self.owner, operation.as_ptr(), message, code);
+        });
     }
     pub(in crate::storage) fn discard(&mut self) {
         unsafe { coffee_sql_discard(self.owner) }
@@ -153,12 +171,14 @@ impl Store {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_schema_apply(task: Handle, owner: Handle, existed: bool) -> i32 {
-    let mut store = Store { task, owner };
-    if store.access(|_| 0) != 0 {
-        return MISUSE;
-    }
-    schema::apply(&mut store, existed).err().unwrap_or(0)
+unsafe extern "C" fn coffee_db_failed(
+    task: Handle,
+    owner: Handle,
+    operation: *const c_char,
+    code: i32,
+) -> i32 {
+    // All operations are terminated names supplied by storage, never by SQLite.
+    Store { task, owner }.failed(unsafe { CStr::from_ptr(operation) }, code)
 }
 
 #[unsafe(no_mangle)]

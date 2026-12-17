@@ -76,7 +76,12 @@ UART_TX = {"coffee_uart_" + name for name in (
     "abort_tx_on_fault", "pause_one_tick", "finish_target_write",
 )}
 DIRECT_IMPORTS = {
-    "coffee_sql_record", "coffee_sql_discard", "coffee_sql_error", "coffee_sql_failed",
+    "coffee_sql_message", "coffee_sql_discard", "coffee_sql_error",
+    "coffee_sql_file", "coffee_sql_heap", "coffee_sql_stage", "coffee_sql_prepare_stage",
+    "sqlite3_config", "sqlite3_initialize", "coffee_sqlite_vfs_register",
+    "sqlite3_open_v2", "sqlite3_db_config", "sqlite3_limit", "sqlite3_busy_timeout",
+    "sqlite3_extended_result_codes", "sqlite3_changes", "sqlite3_extended_errcode",
+    "sqlite3_errmsg", "sqlite3_errstr",
     "sqlite3_get_autocommit", "sqlite3_close", "sqlite3_shutdown",
     "coffee_sql_revoke", "coffee_sql_free",
     "sqlite3_exec", "sqlite3_table_column_metadata",
@@ -239,8 +244,9 @@ ROOTS = OTA_COMMON | {
     "coffee_client_snapshot",
     "coffee_command_issue", "coffee_command_submitted", "coffee_command_finish",
     "coffee_command_read", "coffee_commands_clear",
-    "coffee_schema_apply", "coffee_db_claim", "coffee_db_release", "coffee_db_current",
-    "coffee_db_transaction", "coffee_db_attach", "coffee_db_resource", "coffee_db_event",
+    "coffee_db_open", "coffee_db_close", "coffee_db_changes", "coffee_db_extended_error",
+    "coffee_db_transaction", "coffee_db_connected", "coffee_db_failed",
+    "coffee_db_scratch", "coffee_db_admit",
     "coffee_stmt_prepare", "coffee_stmt_finalize", "coffee_db_drain", "coffee_db_return",
     "coffee_stmt_step", "coffee_stmt_reset", "coffee_stmt_clear_bindings",
     "coffee_stmt_bind_null", "coffee_stmt_bind_int", "coffee_stmt_bind_int64",
@@ -491,7 +497,7 @@ def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=
             elif name in CALLBACKS and target == "callback":
                 callbacks.add(target)
             else:
-                raise ValueError(f"unresolved call at {pc:#x}")
+                raise ValueError(f"unresolved call at {pc:#x} in {name} (+{pc-start:#x})")
             if platform and platform.terminal(op, args, following == start + size):
                 if not target or not target <= platform.noreturn:
                     raise ValueError(f"unproven terminal call at {pc:#x}")

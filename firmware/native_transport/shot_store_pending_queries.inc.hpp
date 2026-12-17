@@ -1,24 +1,5 @@
-int create_pending_tables(coffee_shot_store_t *store) {
-    return exec_sql(store,
-        "CREATE TEMP TABLE coffee_pending_samples AS"
-        " SELECT *,CAST(0 AS INTEGER) AS event_sequence FROM main.shot_samples WHERE 0;"
-        "CREATE TEMP TABLE coffee_pending_heat(shot_id TEXT,event_sequence INTEGER,"
-        " at_us INTEGER,quality_flags INTEGER,invalidate_all INTEGER);"
-        "CREATE UNIQUE INDEX temp.coffee_pending_samples_key"
-        " ON coffee_pending_samples(shot_id,sample_index);"
-        "CREATE TEMP TABLE coffee_pending_thermal_samples AS"
-        " SELECT * FROM main.shot_thermal_samples WHERE 0;"
-        "CREATE UNIQUE INDEX temp.coffee_pending_thermal_samples_key"
-        " ON coffee_pending_thermal_samples(shot_id,trace_index);"
-        "CREATE TEMP TABLE coffee_pending_scale_events AS"
-        " SELECT * FROM main.shot_scale_events WHERE 0;"
-        "CREATE TEMP TABLE coffee_pending_pressure_events AS"
-        " SELECT * FROM main.shot_pressure_events WHERE 0;",
-        "create TEMP shot readings tables");
-}
-
-int prepare_staging_statements(coffee_shot_store_t *store,
-                               ShotAdmissionState *state) {
+extern "C" int coffee_sql_prepare_stage(coffee_shot_store_t *store, void *memory) {
+    auto *state = static_cast<ShotAdmissionState *>(memory);
     int rc = prepare(store,
         "INSERT INTO temp.coffee_pending_samples(shot_id,sample_index,"
         "interval_start_us,interval_end_us,cycle_count,temperature_mean_c,"

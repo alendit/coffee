@@ -189,6 +189,12 @@ static int staged_revision_store(const char *path) {
     legacy_program.finish[0] = {COFFEE_PROFILE_CUP_WEIGHT, 0,
         COFFEE_PROFILE_FINISH, 0, 36.0f};
     sqlite3 *connection = static_cast<sqlite3 *>(coffee_shot_store_test_db(&store));
+    int setting = 0;
+    CHECK(sqlite3_db_config(connection, SQLITE_DBCONFIG_DEFENSIVE, -1, &setting) == SQLITE_OK && setting);
+    CHECK(sqlite3_db_config(connection, SQLITE_DBCONFIG_TRUSTED_SCHEMA, -1, &setting) == SQLITE_OK && !setting);
+    CHECK(sqlite3_db_config(connection, SQLITE_DBCONFIG_ENABLE_QPSG, -1, &setting) == SQLITE_OK && setting);
+    CHECK(sqlite3_limit(connection, SQLITE_LIMIT_COMPOUND_SELECT, -1) == 8);
+    CHECK(sqlite3_limit(connection, SQLITE_LIMIT_VDBE_OP, -1) == 10000);
     CHECK(sqlite3_exec(connection, "DROP TRIGGER recipe_revisions_no_update;",
         nullptr, nullptr, nullptr) == SQLITE_OK);
     CHECK(replace_stored_program(connection, &legacy_program, sizeof(legacy_program)));

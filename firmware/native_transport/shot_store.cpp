@@ -30,8 +30,9 @@ namespace {
 #define COFFEE_SHOT_SQLITE_HEAP_BYTES (2U * 1024U * 1024U)
 #endif
 constexpr size_t kSqliteHeapBytes = COFFEE_SHOT_SQLITE_HEAP_BYTES;
-constexpr int kSqliteLookasideSlotBytes = 128;
-constexpr int kSqliteLookasideSlots = 32;
+static_assert(sizeof(coffee_shot_store_t) == 129 &&
+    offsetof(coffee_shot_store_t, error) == 1, "storage status ABI");
+static_assert(kSqliteHeapBytes <= INT32_MAX, "SQLite heap size");
 constexpr uint32_t kMaximumOffset = 100000;
 constexpr const char kUnspecifiedId[] = "unspecified";
 enum : unsigned {
@@ -74,7 +75,7 @@ static_assert(sizeof(ShotAdmissionState) <= 2U * 1024U,
 
 ShotAdmissionState *admission(coffee_shot_store_t *store) {
     return static_cast<ShotAdmissionState *>(
-        coffee_db_resource(storage_task_id(), store, COFFEE_DB_SCRATCH));
+        coffee_db_scratch(storage_task_id(), store));
 }
 #if defined(COFFEE_SHOT_STORE_TESTING)
 coffee_shot_store_test_insert_timing_fn s_test_insert_timing_hook = nullptr;

@@ -22,7 +22,7 @@ enum Transaction {
     Write,
 }
 
-const fn fatal(rc: i32) -> bool {
+pub(super) const fn fatal(rc: i32) -> bool {
     // Primary error in the low byte, even with extended codes enabled.
     matches!(rc & 255, 10 | 11 | 13 | 26)
 }
@@ -35,6 +35,7 @@ struct Slot {
 pub(super) struct Session {
     owner: Handle,
     heap: Handle,
+    heap_bytes: i32,
     connection: Handle,
     scratch: Handle,
     slots: [Slot; COUNT],
@@ -58,6 +59,7 @@ impl Session {
         Self {
             owner: None,
             heap: None,
+            heap_bytes: 0,
             connection: None,
             scratch: None,
             slots: [const {
@@ -136,29 +138,47 @@ impl Session {
         slot.statement.take()
     }
 
-    pub(super) fn attach(&mut self, op: u8, value: Handle) -> bool {
-        match op {
-            ACQUIRE_HEAP if self.phase == EMPTY && value.is_some() => {
-                self.heap = value;
-                self.phase = STARTING;
-            }
-            ATTACH if self.phase == STARTING => {
-                self.connection = value;
-                if value.is_some() {
-                    self.phase = CONNECTED;
-                }
-            }
-            STAGE if self.phase == CONNECTED && self.scratch.is_none() => self.scratch = value,
-            _ => return false,
+    pub(super) fn reserve(&mut self, heap: NonNull<c_void>, bytes: i32) -> bool {
+        if self.phase != EMPTY {
+            return false;
+        }
+        self.heap = Some(heap);
+        self.heap_bytes = bytes;
+        self.phase = STARTING;
+        true
+    }
+    pub(super) fn initializing(&self) -> Option<(NonNull<c_void>, i32)> {
+        (self.phase == STARTING).then_some((self.heap?, self.heap_bytes))
+    }
+    pub(super) fn attach(&mut self, value: Handle) -> bool {
+        if self.phase != STARTING {
+            return false;
+        }
+        self.connection = value;
+        if value.is_some() {
+            self.phase = CONNECTED;
         }
         true
     }
-
-    pub(super) fn resource(&self, op: u8) -> Handle {
-        match op {
-            CONNECTION if self.phase == CONNECTED => self.connection,
-            SCRATCH if self.phase == CONNECTED || self.applying != 0 => self.scratch,
-            _ => None,
+    pub(super) fn install_stage(&mut self, value: NonNull<c_void>) -> bool {
+        if self.phase != CONNECTED || self.scratch.is_some() {
+            return false;
+        }
+        self.scratch = Some(value);
+        true
+    }
+    pub(super) fn connection(&self) -> Handle {
+        if self.phase == CONNECTED {
+            self.connection
+        } else {
+            None
+        }
+    }
+    pub(super) fn scratch(&self) -> Handle {
+        if self.phase == CONNECTED || self.applying != 0 {
+            self.scratch
+        } else {
+            None
         }
     }
 
@@ -239,15 +259,15 @@ impl Session {
         }
     }
 
-    pub(super) fn event(&mut self, op: u8, code: i32) -> bool {
-        match op {
-            ADMIT if self.phase == CONNECTED && self.scratch.is_some() && self.applying == 0 => {
-                self.applying = 1
-            }
-            FAILED => return fatal(code),
-            RETRY => return self.phase == CLOSING && self.applying == 0,
-            _ => return false,
+    pub(super) fn retry(&self) -> bool {
+        self.phase == CLOSING && self.applying == 0
+    }
+
+    pub(super) fn admit(&mut self) -> bool {
+        if self.phase != CONNECTED || self.scratch.is_none() || self.applying != 0 {
+            return false;
         }
+        self.applying = 1;
         true
     }
 }

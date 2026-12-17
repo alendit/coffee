@@ -11,15 +11,7 @@
 #define COFFEE_SQL_RECOVER_LOSS 2U
 #define COFFEE_SQL_SCHEDULE_FIT 3U
 
-#define COFFEE_DB_ACQUIRE_HEAP 1U
-#define COFFEE_DB_ATTACH 2U
-#define COFFEE_DB_STAGE 3U
-#define COFFEE_DB_ADMIT 4U
-#define COFFEE_DB_FAILED 11U
 #define COFFEE_DB_INVALIDATE 13U
-#define COFFEE_DB_CONNECTION 19U
-#define COFFEE_DB_SCRATCH 20U
-#define COFFEE_DB_RETRY 22U
 
 // Synchronous requests and the individual SQLite operations they can produce.
 #define COFFEE_DB_BATCH 24U

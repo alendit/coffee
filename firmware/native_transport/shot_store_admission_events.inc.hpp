@@ -25,7 +25,7 @@ __attribute__((noinline))
 int admission_clear_current(coffee_shot_store_t *store,
                             const ShotAdmissionState *state) {
     int rc = run_transaction(store, COFFEE_DB_FLUSH);
-    if (rc == SQLITE_OK && db(store) != nullptr)
+    if (rc == SQLITE_OK && coffee_db_connected(storage_task_id(), store))
         rc = clear_pending_rows(store, state->row.start.id);
     return rc;
 }

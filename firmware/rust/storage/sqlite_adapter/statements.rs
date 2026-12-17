@@ -1,7 +1,7 @@
 //! The SQLite C ABI is confined here. No operation lends a sqlite3_stmt
 //! to another subsystem. The task fence is held for the complete call,
 //! including any synchronous SQLite callbacks into the VFS.
-use super::super::database::{CONNECTION, Cleanup};
+use super::super::database::Cleanup;
 use super::{DB, Handle, c_void, null_mut};
 use core::ptr::NonNull;
 
@@ -30,7 +30,7 @@ unsafe extern "C" fn coffee_stmt_prepare(
 ) -> i32 {
     *ticket = 0;
     DB.access(task, store, |session| {
-        let Some(connection) = session.resource(CONNECTION) else {
+        let Some(connection) = session.connection() else {
             return MISUSE;
         };
         let mut prepared = null_mut();

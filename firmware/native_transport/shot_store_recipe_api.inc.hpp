@@ -62,7 +62,7 @@ extern "C" int coffee_shot_store_recipe_revise(
     statement.bind_int64(3, current);
     rc = statement.step();
     if (rc == SQLITE_DONE) {
-        rc = sqlite3_changes(db(store)) == 1 ? SQLITE_OK : SQLITE_CONSTRAINT;
+        rc = coffee_db_changes(storage_task_id(), store) == 1 ? SQLITE_OK : SQLITE_CONSTRAINT;
     }
     rc = finish_statement(store, statement, rc, "update recipe revision");
     if (rc != SQLITE_OK) return run_transaction(store, COFFEE_DB_ABORT, rc);
@@ -152,7 +152,7 @@ extern "C" int coffee_shot_store_recipe_select_program(
     bind_text(statement, 1, id);
     statement.bind_int64(2, revision);
     rc = statement.step();
-    if (rc == SQLITE_DONE && sqlite3_changes(db(store)) != 1) rc = SQLITE_NOTFOUND;
+    if (rc == SQLITE_DONE && coffee_db_changes(storage_task_id(), store) != 1) rc = SQLITE_NOTFOUND;
     else if (rc == SQLITE_DONE) rc = SQLITE_OK;
     rc = finish_statement(store, statement, rc, "select recipe");
     if (rc != SQLITE_OK) return run_transaction(store, COFFEE_DB_ABORT, rc);

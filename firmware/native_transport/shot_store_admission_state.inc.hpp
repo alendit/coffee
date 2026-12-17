@@ -1,4 +1,4 @@
-ShotAdmissionState *allocate_admission_state() {
+extern "C" void *coffee_sql_stage() {
 #if defined(COFFEE_SHOT_STORE_TESTING)
     if (coffee_shot_store_test_fail_admission_allocation()) return nullptr;
 #endif

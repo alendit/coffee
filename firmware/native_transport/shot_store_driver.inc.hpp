@@ -1,12 +1,15 @@
 // The VFS and SQLite allocator are process-wide. Only their owning task
 // may borrow a statement. A raw SQLite argument lives for one driver call.
 extern "C" {
-bool coffee_db_claim(void *, coffee_shot_store_t *);
-void coffee_db_release(void *, coffee_shot_store_t *);
+int coffee_db_open(void *, coffee_shot_store_t *, const char *, size_t);
+void coffee_db_close(void *, coffee_shot_store_t *);
+bool coffee_db_connected(void *, coffee_shot_store_t *);
+int coffee_db_changes(void *, coffee_shot_store_t *);
+int coffee_db_extended_error(void *, coffee_shot_store_t *, int);
+int coffee_db_failed(void *, coffee_shot_store_t *, const char *, int);
 bool coffee_db_current(void *, const coffee_shot_store_t *);
-bool coffee_db_attach(void *, coffee_shot_store_t *, uint8_t, void *);
-void *coffee_db_resource(void *, coffee_shot_store_t *, uint8_t);
-bool coffee_db_event(void *, coffee_shot_store_t *, uint8_t, int = 0);
+void *coffee_db_scratch(void *, coffee_shot_store_t *);
+bool coffee_db_admit(void *, coffee_shot_store_t *);
 int coffee_db_transaction(void *, coffee_shot_store_t *, uint8_t, int);
 int coffee_stmt_prepare(void *, coffee_shot_store_t *, const char *, uint32_t *);
 int coffee_stmt_finalize(void *, uint32_t);
@@ -37,10 +40,6 @@ void *storage_task_id() {
     static thread_local uint8_t token;
     return &token;
 #endif
-}
-
-bool current(const coffee_shot_store_t *store) {
-    return coffee_db_current(storage_task_id(), store);
 }
 
 class Statement {

@@ -47,8 +47,7 @@ impl Database {
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_db_claim(task: Handle, store: Handle) -> bool {
+fn claim(task: Handle, store: Handle) -> bool {
     let (Some(task), Some(store)) = (task, store) else {
         return false;
     };
@@ -69,29 +68,34 @@ unsafe extern "C" fn coffee_db_claim(task: Handle, store: Handle) -> bool {
     true
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_db_release(task: Handle, store: Handle) {
+fn release(task: Handle, store: Handle) {
     if DB.access(task, store, Session::release) == Some(true) {
         DB.task.store(null_mut(), Ordering::Release);
     }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_db_current(task: Handle, store: Handle) -> bool {
     DB.with(task, |s| s.owns(store)) == Some(true)
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_db_attach(task: Handle, store: Handle, op: u8, value: Handle) -> bool {
-    DB.access(task, store, |s| s.attach(op, value)) == Some(true)
+unsafe extern "C" fn coffee_db_scratch(task: Handle, store: Handle) -> Handle {
+    DB.access(task, store, |s| s.scratch()).flatten()
 }
+
+// Host fault injection needs a native SQLite handle to install hooks.
+// There is no operation on device for exporting a connection.
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_db_resource(task: Handle, store: Handle, op: u8) -> Handle {
-    DB.access(task, store, |s| s.resource(op)).flatten()
+unsafe extern "C" fn coffee_db_test_connection(task: Handle, store: Handle) -> Handle {
+    DB.access(task, store, |s| s.connection()).flatten()
 }
+
 #[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_db_event(task: Handle, store: Handle, op: u8, code: i32) -> bool {
-    DB.access(task, store, |s| s.event(op, code)) == Some(true)
+unsafe extern "C" fn coffee_db_admit(task: Handle, store: Handle) -> bool {
+    DB.access(task, store, Session::admit) == Some(true)
 }
 
 mod statements;

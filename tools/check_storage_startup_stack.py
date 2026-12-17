@@ -138,11 +138,7 @@ FUNCTION_MATCHERS = {
     "set_shot_store_health": lambda name: name.endswith(
         "set_shot_store_health(unsigned char, char const*)"),
     "coffee_shot_store_open": lambda name: name == "coffee_shot_store_open",
-    "prepare_staging_statements": lambda name:
-        name.startswith("(anonymous namespace)::prepare_staging_statements(") and
-        "ShotAdmissionState*)" in name and
-        not any(data_name in name for data_name in (
-            "::pressure_sql", "::scale_sql", "::scale_diagnostics_sql")),
+    "coffee_sql_prepare_stage": lambda name: name == "coffee_sql_prepare_stage",
     "run_admission": lambda name: "run_admission(" in name,
     "coffee_admission_step": lambda name: name == "coffee_admission_step",
     "apply_thermal_event": lambda name: "apply_thermal_event(" in name,
@@ -165,7 +161,7 @@ FUNCTION_MATCHERS = {
     "clear_pending_rows": lambda name:
         name.startswith("(anonymous namespace)::clear_pending_rows(") and
         name.endswith("char const*)") and "::operations" not in name,
-    "exec_sql": lambda name: "exec_sql(coffee_shot_store_t*" in name,
+    "coffee_db_open": lambda name: name == "coffee_db_open",
     "sqlite3_exec": lambda name: name == "sqlite3_exec",
     "sqlite3_prepare_v2": lambda name: name == "sqlite3_prepare_v2",
     "sqlite3LockAndPrepare": lambda name: name == "sqlite3LockAndPrepare",
@@ -249,6 +245,7 @@ COMPILED_FRAME_BUDGETS = {
     "initialize_storage": 384,
     "load_usb_ota_poc_state_and_diagnostics": 512,
     "initialize_shot_store": 512,
+    "coffee_sql_prepare_stage": 512,
     "process_ota_command": 512,
     "process_usb_ota_poc_receive_begin": 640,
     "process_usb_ota_poc_receive_finish": 640,
@@ -348,7 +345,6 @@ COMPILED_FRAME_BUDGETS = {
 
 OPTIONAL_COMPILED_FRAME_BUDGETS = {
     "initialize_storage_part": 512,
-    "prepare_staging_statements": 512,
     "stage_heat_correction": 256,
     "insert_completed_shot": 256,
     "apply_heat_corrections": 256,
@@ -362,7 +358,7 @@ OPTIONAL_COMPILED_FRAME_BUDGETS = {
     "update_durable_pressure_event_sequence": 256,
 }
 OPTIONAL_FUNCTION_SYMBOLS = {
-    "initialize_storage_part", "prepare_staging_statements",
+    "initialize_storage_part",
     "stage_heat_correction",
     "insert_completed_shot", "apply_heat_corrections",
     "insert_sample", "insert_scale_event",
@@ -471,8 +467,8 @@ CALL_EDGES = (
     ("coffee_shot_store_thermal_page", "sqlite3_step"),
     ("shot_sample_page_owner", "sqlite3_step"),
     ("initialize_shot_store", "coffee_shot_store_open"),
-    ("coffee_shot_store_open", "exec_sql"),
-    ("exec_sql", "sqlite3_exec"),
+    ("coffee_shot_store_open", "coffee_db_open"),
+    ("coffee_sql_prepare_stage", "shot_store_prepare"),
     ("sqlite3_exec", "sqlite3_prepare_v2"),
     ("sqlite3_prepare_v2", "sqlite3LockAndPrepare"),
     ("sqlite3LockAndPrepare", "sqlite3Prepare"),
@@ -564,34 +560,28 @@ OTA_JOURNAL_LOAD_INDIRECT_TARGETS = ("coffee_ota_journal_load_detailed",)
 
 STARTUP_PATH = (
     "storage_dispatch", "initialize_storage", "initialize_shot_store",
-    "coffee_shot_store_open", "exec_sql", "sqlite3_exec",
+    "coffee_shot_store_open", "coffee_db_open", "sqlite3_exec",
     "sqlite3_prepare_v2", "sqlite3LockAndPrepare", "sqlite3Prepare",
     "sqlite3RunParser", "sqlite3Parser", "sqlite3Pragma",
 )
 
 STAGING_PREPARE_PATH = (
     "storage_dispatch", "initialize_storage", "initialize_shot_store",
-    "coffee_shot_store_open", "prepare_staging_statements",
+    "coffee_shot_store_open", "coffee_db_open", "coffee_sql_prepare_stage",
     "shot_store_prepare", "sqlite3_prepare_v2", "sqlite3LockAndPrepare",
     "sqlite3Prepare", "sqlite3RunParser", "sqlite3Parser",
-)
-STAGING_PREPARE_INLINE_PATH = (
-    "storage_dispatch", "initialize_storage", "initialize_shot_store",
-    "coffee_shot_store_open", "shot_store_prepare", "sqlite3_prepare_v2",
-    "sqlite3LockAndPrepare", "sqlite3Prepare", "sqlite3RunParser",
-    "sqlite3Parser",
 )
 
 RETRY_MOUNT_PATH = (
     "storage_dispatch", "storage_service", "initialize_storage",
-    "initialize_shot_store", "coffee_shot_store_open", "exec_sql",
+    "initialize_shot_store", "coffee_shot_store_open", "coffee_db_open",
     "sqlite3_exec", "sqlite3_prepare_v2", "sqlite3LockAndPrepare",
     "sqlite3Prepare", "sqlite3RunParser", "sqlite3Parser", "sqlite3Pragma",
 )
 
 RETRY_STORE_PATH = (
     "storage_dispatch", "storage_service", "initialize_shot_store",
-    "coffee_shot_store_open", "exec_sql", "sqlite3_exec",
+    "coffee_shot_store_open", "coffee_db_open", "sqlite3_exec",
     "sqlite3_prepare_v2", "sqlite3LockAndPrepare", "sqlite3Prepare",
     "sqlite3RunParser", "sqlite3Parser", "sqlite3Pragma",
 )
@@ -1143,15 +1133,8 @@ def _check_source_invariants(source, shot_store_source,
         ota_transaction_source = OTA_TRANSACTION.read_text(encoding="utf-8")
     task_bytes = _read_constant(source, "kStorageTaskStackBytes")
     reserve_bytes = _read_constant(source, "kStorageTaskStackReserveBytes")
-    if "PRAGMA locking_mode=EXCLUSIVE;" not in shot_store_source:
-        raise RuntimeError("the checked SQLite startup PRAGMA was not found")
-    open_source = _source_function_body(
-        shot_store_source, 'extern "C" int coffee_shot_store_open(')
-    if not (open_source.index("create_pending_tables(store)") <
-            open_source.index("prepare_staging_statements(store,") <
-            open_source.rindex("store->ready = 1;")):
-        raise RuntimeError(
-            "cached TEMP statements must be prepared after their schema and before readiness")
+    # The Rust owner now prepares staging after migration. Check both
+    # outgoing paths in the linked image in _statement_prefixes below.
     helper_patterns = (
         r"__attribute__\s*\(\(\s*noinline\s*\)\)\s*"
         r"bool\s+storage_capture\s*\(",
@@ -1312,7 +1295,11 @@ def _statement_prefixes(rust):
     result = {}
     for bridge, target in (("coffee_stmt_prepare", "sqlite3_prepare_v2"),
                            ("coffee_stmt_step", "sqlite3_step"),
-                           ("coffee_db_transaction", "sqlite3_exec")):
+                           ("coffee_db_transaction", "sqlite3_exec"),
+                           ("coffee_db_open", "sqlite3_open_v2"),
+                           ("coffee_db_open", "sqlite3_exec"),
+                           ("coffee_db_open", "sqlite3_prepare_v2"),
+                           ("coffee_db_open", "coffee_sql_prepare_stage")):
         todo = [pc for pc, node in graph.items() if node["name"] == bridge]
         seen = set()
         while todo:
@@ -1384,8 +1371,6 @@ def _check_elf(elf, toolchain_dir, rust=None):
 
     all_symbols = _parse_symbols(_run([str(nm), "-C", "-S", str(elf)]))
     symbols = _select_symbols(all_symbols)
-    staging_prepare_symbol = _select_optional_symbol(
-        all_symbols, FUNCTION_MATCHERS["prepare_staging_statements"])
     initializer_part_symbol = _select_optional_symbol(
         all_symbols, _is_initialize_storage_part_symbol)
     frame_sets = _parse_frames(
@@ -1394,11 +1379,8 @@ def _check_elf(elf, toolchain_dir, rust=None):
         key: _extract_compiled_frame(frame_sets, symbol[0], key)
         for key, symbol in symbols.items()
     }
-    optional_sql_symbols = {
-        "prepare_staging_statements": staging_prepare_symbol,
-    }
-    for name in sorted(OPTIONAL_FUNCTION_SYMBOLS -
-                       {"initialize_storage_part", "prepare_staging_statements"}):
+    optional_sql_symbols = {}
+    for name in sorted(OPTIONAL_FUNCTION_SYMBOLS - {"initialize_storage_part"}):
         optional_sql_symbols[name] = _select_optional_symbol(
             all_symbols, FUNCTION_MATCHERS[name])
     optional_sql_frame_failures = []
@@ -1408,7 +1390,6 @@ def _check_elf(elf, toolchain_dir, rust=None):
         if symbol is not None and frame > OPTIONAL_COMPILED_FRAME_BUDGETS[name]:
             optional_sql_frame_failures.append((
                 name, frame, OPTIONAL_COMPILED_FRAME_BUDGETS[name]))
-    staging_prepare_frame = frame_sizes["prepare_staging_statements"]
     initializer_part_frame = 0 if initializer_part_symbol is None else \
         _compiled_frame(frame_sets, initializer_part_symbol,
                         "initialize_storage_part")
@@ -1663,6 +1644,9 @@ def _check_elf(elf, toolchain_dir, rust=None):
     frame_sizes["shot_store_prepare"] += prefixes["coffee_stmt_prepare"]
     frame_sizes["sqlite3_step"] += prefixes["coffee_stmt_step"]
     frame_sizes["run_transaction"] += prefixes["coffee_db_transaction"]
+    # This prefix already includes the Rust entry frame. Reuse its
+    # maximum across open, migration and the TEMP statement callback.
+    frame_sizes["coffee_db_open"] = prefixes["coffee_db_open"]
     owner = rust["retained_at_callback_bytes"]["coffee_storage_task"]
     table = tasks._select_symbol(all_symbols, "storage driver",
                                  lambda name: name.endswith("::storage_driver"))
@@ -1678,8 +1662,7 @@ def _check_elf(elf, toolchain_dir, rust=None):
                    frame_sizes[key] for key in path)
 
     startup_depth = selected_path_depth(startup_path)
-    staging_path = STAGING_PREPARE_PATH if staging_prepare_symbol is not None \
-        else STAGING_PREPARE_INLINE_PATH
+    staging_path = STAGING_PREPARE_PATH
     staging_prepare_depth = _max_compiled_path_depth(frame_sizes, (staging_path,))
     retry_mount_depth = selected_path_depth(retry_mount_path)
     retry_store_depth = sum(frame_sizes[key] for key in RETRY_STORE_PATH)
@@ -1875,11 +1858,8 @@ def _check_elf(elf, toolchain_dir, rust=None):
     print("  initial SQLite depth: %d B" % startup_depth)
     print("  cached TEMP statement compilation depth: %d B" %
           staging_prepare_depth)
-    if staging_prepare_symbol is None:
-        print("  cached TEMP preparation helper: inlined into SQLite open owner")
-    else:
-        print("  cached TEMP preparation helper frame: %d B" %
-              staging_prepare_frame)
+    print("  SQLite open owner retains up to %d B before driver calls" %
+          prefixes["coffee_db_open"])
     print("  mount-retry SQLite depth (wrapper+loop conservative): %d B" %
           retry_mount_depth)
     print("  store-retry SQLite depth (wrapper+loop conservative): %d B" %

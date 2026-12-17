@@ -411,9 +411,6 @@ class ShotStoreTests(unittest.TestCase):
         self.assertIsNotNone(compiler)
         sqlite_dir = stage(SQLITE_STAGE)
         wrapper = NATIVE / "coffee_sqlite3.c"
-        store_source = read_native_source((NATIVE / "shot_store.cpp"))
-        self.assertNotIn("s_lookaside", store_source)
-        self.assertIn("SQLITE_DBCONFIG_LOOKASIDE,\n        nullptr,", store_source)
         cmake = (NATIVE / "micropython.cmake").read_text(encoding="utf-8")
         self.assertGreaterEqual(cmake.count("${CMAKE_CURRENT_LIST_DIR}/coffee_sqlite3.c"), 2)
         self.assertNotIn("${CMAKE_CURRENT_LIST_DIR}/sqlite3.c", cmake)

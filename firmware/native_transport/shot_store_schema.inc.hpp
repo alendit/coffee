@@ -77,20 +77,3 @@ bool normalize_recipe_input(const coffee_shot_recipe_input_t *input,
 void bind_text(const Statement &statement, int index, const char *value) {
     statement.bind_text(index, value, -1, SQLITE_TRANSIENT);
 }
-
-int configure_memory_bounds(coffee_shot_store_t *store) {
-    int rc = sqlite3_db_config(db(store), SQLITE_DBCONFIG_LOOKASIDE,
-        nullptr, kSqliteLookasideSlotBytes, kSqliteLookasideSlots);
-    if (rc != SQLITE_OK) return fail_sql(store, "configure SQLite lookaside", rc);
-    // The store owns its SQL. Bound allocations and statement size while
-    // allowing result columns to grow within SQLite's built-in limit.
-    sqlite3_limit(db(store), SQLITE_LIMIT_LENGTH, 8192);
-    sqlite3_limit(db(store), SQLITE_LIMIT_SQL_LENGTH, 8192);
-    sqlite3_limit(db(store), SQLITE_LIMIT_COMPOUND_SELECT, 8);
-    sqlite3_limit(db(store), SQLITE_LIMIT_VDBE_OP, 10000);
-    sqlite3_extended_result_codes(db(store), 1);
-    sqlite3_busy_timeout(db(store), 0);
-    // Startup integrity checks scan the database too. Bound their cache before
-    // they can exhaust the fixed heap and return an apparent corruption row.
-    return exec_sql(store, "PRAGMA cache_size=64;", "bound SQLite page cache");
-}
