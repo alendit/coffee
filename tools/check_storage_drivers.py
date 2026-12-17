@@ -43,8 +43,8 @@ SOCKETS = {"lwip_recv", "select"}
 SQL = {"sqlite3_" + name for name in (
     "bind_blob", "bind_double", "bind_int", "bind_int64", "bind_null", "bind_text",
     "clear_bindings", "close", "column_blob", "column_bytes", "column_double",
-    "column_int", "column_int64", "column_text", "column_type", "config", "db_config",
-    "errmsg", "exec", "extended_errcode", "finalize", "initialize",
+    "column_int", "column_int64", "column_text", "column_type", "db_config",
+    "errmsg", "exec", "finalize", "initialize",
     "open_v2", "prepare_v2", "reset", "shutdown", "step", "table_column_metadata",
 )}
 # Deleting the socket receiver can run lwIP's pthread semaphore destructor.

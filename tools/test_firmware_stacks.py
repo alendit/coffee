@@ -13,6 +13,50 @@ from tools.check_firmware_stacks import check, verify_analysis_copy, verify_rece
 
 @unittest.skipUnless(os.getenv("COFFEE_BUILD_WORKSPACE"), "requires a firmware build")
 class FirmwareReceiptTests(unittest.TestCase):
+    def test_sqlite_logger_requires_a_null_slot_and_no_registration(self):
+        # Replacing PCACHE_HDRSZ with CONFIG_LOG changes the available
+        # callback targets without changing a single ENTRY frame.
+        from tools import check_firmware_stacks as gate, check_sqlite_stack as sqlite
+        from tools import check_platform_stack as platform, check_telemetry_stack as task
+        work = Path(os.environ["COFFEE_BUILD_WORKSPACE"])
+        report = json.loads((work / "stack-checks/result.json").read_text())
+        image = Path(os.environ["COFFEE_DIAG_BUILD_PATH"]) / "micropython.elf"
+        tool = "xtensa-esp32s3-elf-"
+        with tempfile.TemporaryDirectory() as output:
+            copy = Path(output) / image.name
+            subprocess.run([tool + "objcopy", "-R", ".xt.prop", image, copy],
+                           capture_output=True, check=True)
+            symbols = task._parse_symbols(task._run([tool + "nm", "-C", "-S", str(copy)]))
+            frames = task._parse_frames(task._run([
+                tool + "readelf", "--debug-dump=frames", str(copy)]))
+            owner = platform.Platform(Path(shutil.which(tool + "objdump")), copy,
+                                      symbols, frames, report["rust"])
+            raw = bytearray(copy.read_bytes())
+
+            def offset(address):
+                for section in gate._elf_headers(raw)[0]:
+                    if (section[2] & 2 and section[1] != 8
+                            and section[3] <= address < section[3] + section[5]):
+                        return section[4] + address - section[3]
+                self.fail(f"missing allocated byte at {address:#x}")
+
+            addr = offset(owner.by_name["sqlite3Config"][0] + 236)
+            raw[addr] = 1
+            copy.write_bytes(raw)
+            with self.assertRaisesRegex(ValueError, "initial logger"):
+                sqlite.bind(owner, platform.ble)
+            raw[addr] = 0
+            sites, _ = sqlite._calls(owner, "coffee_db_open", owner.by_name["sqlite3_config"][0], True)
+            pc = next(site for site, op in sites.items() if op == 24)
+            # MOVI.N a10,24 -> MOVI.N a10,16 in the linked call setup.
+            index = offset(pc)
+            setup = raw.rfind(bytes((0x1c, 0x8a)), index - 16, index)
+            self.assertGreaterEqual(setup, 0)
+            raw[setup + 1] = 0x0a
+            copy.write_bytes(raw)
+            with self.assertRaisesRegex(ValueError, "unexpected SQLite config calls"):
+                sqlite.bind(owner, platform.ble)
+
     def test_receipt_rejects_consistently_understated_client_entry(self):
         # A closed VM entry has no incoming task edge. Its recorded frame,
         # peak and root can agree even while understating the linked code.
@@ -101,7 +145,7 @@ class FirmwareReceiptTests(unittest.TestCase):
                            "gatt", "radio_start", "coexistence", "cleanup", "controller", "yield",
                            "mixer", "mixer_budget", "panel", "speaker", "network", "touch_device", "storage_owner", "storage_reserve",
                            "watch_limit", "receiver_limit", "receiver_entry", "statement_prefix", "storage_journal", "storage_limit", "storage_entry", "storage_dispatch",
-                           "io_cap", "fat", "storage_nvs", "sha", "adc", "bus_teardown", "brew_cap", "radio"):
+                           "io_cap", "fat", "storage_nvs", "sha", "adc", "bus_teardown", "sql_config", "sql_error", "brew_cap", "radio"):
                 with self.subTest(change=change):
                     report = json.loads(receipt.read_text())
                     rust = report["rust"]
@@ -163,7 +207,7 @@ class FirmwareReceiptTests(unittest.TestCase):
                                 caller["callees"].remove(recorder)
                     elif change in ("fat", "storage_nvs", "sha", "mixer", "panel", "speaker", "network",
                                     "ring_method", "controller", "yield", "touch_device", "adc",
-                                    "bus_teardown", "radio", "gatt", "radio_start", "coexistence", "cleanup"):
+                                    "bus_teardown", "sql_config", "sql_error", "radio", "gatt", "radio_start", "coexistence", "cleanup"):
                         from tools.check_touch_stack import TOUCH_READ
                         graph = rust["platform"]["functions"]
                         name = {
@@ -185,6 +229,8 @@ class FirmwareReceiptTests(unittest.TestCase):
                             "network": "esp_wifi_sta_get_ap_info",
                             "adc": "pump_pressure_read_conversion",
                             "bus_teardown": "coffee_bus_destroy",
+                            "sql_config": "sqlite3_config",
+                            "sql_error": "sqlite3_extended_errcode",
                         }[change]
                         method = next(a for a, n in graph.items() if n["name"] == name)
                         for caller in graph.values():

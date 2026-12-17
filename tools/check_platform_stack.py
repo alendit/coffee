@@ -8,13 +8,14 @@ import re
 import subprocess
 
 if __package__:
-    from . import check_storage_drivers as io
+    from . import check_storage_drivers as io, check_sqlite_stack as sqlite
     from . import check_touch_stack as touch, check_port_yield, check_panel_stack as panel
     from . import check_recovery_nvs as nvs, check_recovery_drivers as drivers, check_recovery_sd as sd
     from . import check_rust_stack as xt, check_nimble_stack as ble
     from .check_storage_startup_stack import _parse_symbols
 else:
     import check_storage_drivers as io
+    import check_sqlite_stack as sqlite
     import check_touch_stack as touch, check_port_yield, check_panel_stack as panel
     import check_recovery_nvs as nvs, check_recovery_drivers as drivers, check_recovery_sd as sd
     import check_rust_stack as xt, check_nimble_stack as ble
@@ -200,6 +201,7 @@ def verify(rust):
     linked = {graph.get(pc, rust["functions"].get(pc, {})).get("name") for pc in destinations}
     required = {"coffee_db_drain", "coffee_db_return", "coffee_sql_revoke",
                 "sqlite3_vfs_register", "coffee_db_open", "coffee_sql_prepare_stage",
+                "sqlite3_config", "sqlite3_extended_errcode", "sqlite3_log",
                 "coffee_db_close", "coffee_db_transaction",
                 io.DISPATCH, io.ADMISSION, "coffee_storage_route", "coffee_admission_step",
                 "coffee_shot_store_apply_event", "coffee_shot_store_apply_loss",
@@ -416,6 +418,8 @@ class Frame:
             "lgfx" in name or "display_" in name or "m5::" in name
             or name in (panel.BEGIN, "coffee_panel_service", "coffee_canvas_draw"))
         self.count = 17 if self.storage and name == io.ADMISSION else PHY_SWITCHES.get(name)
+        if name == sqlite.CONFIG:
+            self.count = 27  # option numbers 4 through 30 inclusive
         self.switch = None
         self.read_words = None
 
@@ -435,17 +439,26 @@ class Frame:
                   else (0x3FC88000, 0x3FD00000))
         # SQL admission branches on the 17 compiled result codes. Its
         # table is in flash. Require the same index proof as for the PHY.
-        if self.storage and self.name == io.ADMISSION:
+        if self.storage and self.name in (io.ADMISSION, sqlite.CONFIG):
             lo, hi = 0x3c000000, 0x3e000000
         if table % 4 or not lo <= table <= hi - 4 * self.count:
             raise ValueError(f"invalid switch table at {table:#x}")
         targets = self.read_words(table, self.count * 4)
         if len(targets) != self.count:
             raise ValueError("truncated jump table")
+        if self.name == sqlite.CONFIG:
+            targets = [targets[option - 4] for option in sqlite.OPTIONS]
         self.switch = pc, table, frozenset(targets)
         return self.switch[2]
 
     def guarded_index(self, op, args, facts):
+        if self.name == sqlite.CONFIG:
+            # Only propagate the restricted options if every path preserved
+            # the original argument and subtracted the exact table bias.
+            if (self.switch and op == "bgeu" and facts.get(args[0]) == "switch_max"
+                    and facts.get(args[1]) == "sqlite_index"):
+                return args[1]
+            return None
         if self.switch:
             if op == "bgeui" and int(args[1], 0) == self.count:
                 return args[0]
@@ -590,6 +603,9 @@ class Frame:
         return ble.radio.branch(self, op, args, facts)
 
     def compute(self, op, args, facts):
+        if (self.name == sqlite.CONFIG and op in ("addi", "addi.n")
+                and facts.get(args[1]) == "sqlite_option" and int(args[2], 0) == -4):
+            return "sqlite_index"
         if self.storage and (value := io.compute(self.name, op, args, facts)) is not None:
             return value
         if self.graphics and (value := panel.compute(self.name, op, args, facts)) is not None:
@@ -793,6 +809,7 @@ class Platform:
             sd.bind_spi_lock(self, ble, main=True)
             panel.bind(self, ble, touch)
             io.bind(self, ble)
+            sqlite.bind(self, ble)
         self.port_yield = check_port_yield.validate(self, listing)
         hook = re.findall(r"^([0-9a-f]+) 00000004 b alloc_failed_callback$", listing, re.M)
         if len(hook) == 1 and "heap_caps_register_failed_alloc_callback" not in listing:
