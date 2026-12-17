@@ -76,7 +76,7 @@ UART_TX = {"coffee_uart_" + name for name in (
     "abort_tx_on_fault", "pause_one_tick", "finish_target_write",
 )}
 DIRECT_IMPORTS = {
-    "coffee_sql_message", "coffee_sql_error",
+    "storage_task_id", "coffee_sql_message", "coffee_sql_error",
     "coffee_sql_file", "coffee_sql_heap", "coffee_sql_stage",
     "coffee_sqlite_vfs_error_scope_begin", "coffee_sqlite_vfs_error_scope_end",
     "sqlite3_config", "sqlite3_initialize", "coffee_sqlite_vfs_register",
@@ -251,7 +251,12 @@ ROOTS = OTA_COMMON | {
     "coffee_command_read", "coffee_commands_clear",
     "coffee_db_open", "coffee_db_close", "coffee_db_changes", "coffee_db_extended_error",
     "coffee_db_transaction", "coffee_db_failed",
-    "coffee_db_debug_owner",
+    "coffee_db_debug_owner", "coffee_stmt_recipe",
+    "coffee_shot_store_selected_recipe", "coffee_shot_store_recipe_program",
+    "coffee_shot_store_recipe_create", "coffee_shot_store_recipe_revise",
+    "coffee_shot_store_recipe_archive", "coffee_shot_store_recipe_detail",
+    "coffee_shot_store_recipe_select_program", "coffee_shot_store_recipe_library",
+    "coffee_shot_store_recipe_profile_text",
     "coffee_stmt_prepare", "coffee_stmt_finalize",
     "coffee_stmt_step", "coffee_stmt_reset", "coffee_stmt_clear_bindings",
     "coffee_stmt_bind_null", "coffee_stmt_bind_int", "coffee_stmt_bind_int64",

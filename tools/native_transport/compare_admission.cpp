@@ -3,6 +3,7 @@
 #include "shot_store.h"
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 
 static coffee_shot_store_t db = {};
 
@@ -11,6 +12,83 @@ static void send(const coffee_shot_event_t &event) {
     std::printf("%s %u %llu %u %d %d %s\n", event.start.id, event.type,
         static_cast<unsigned long long>(event.sequence),
         coffee_shot_event_has_minimum_duration(&event), rc, db.ready, db.error);
+}
+
+static void catalogue() {
+    coffee_shot_recipe_input_t edit = {};
+    std::strcpy(edit.id, "blend");
+    std::strcpy(edit.name, "First");
+    std::strcpy(edit.coffee_kind, "espresso");
+    std::strcpy(edit.coffee_beans, "Blend");
+    edit.coffee_weight_g = 18.5f;
+    edit.grind_number = 9;
+    edit.grind_letter = 'H';
+    edit.target_output_g = 39.5f;
+    edit.target_time_s = 28;
+    coffee_shot_recipe_t recipe = {};
+    auto receipt = [&](const char *name, int rc) {
+        std::printf("recipe %s %d %d %s %s %u %u %u %u %s %.3f %.3f %.3f\n",
+            name, rc, db.ready, db.error, recipe.id, recipe.revision, recipe.archived,
+            recipe.profile_kind, recipe.stage_count, recipe.name, recipe.coffee_weight_g,
+            recipe.target_output_g, recipe.bloom_duration_s);
+    };
+    receipt("create", coffee_shot_store_recipe_create(&db, &edit, &recipe));
+    receipt("duplicate", coffee_shot_store_recipe_create(&db, &edit, &recipe));
+    receipt("select", coffee_shot_store_recipe_select(&db, recipe.id, 1, &recipe));
+    edit.expected_revision = 1;
+    edit.preinfusion_enabled = 1;
+    receipt("invalid", coffee_shot_store_recipe_revise(&db, &edit, &recipe));
+    edit.preinfusion_enabled = 0;
+    coffee_profile_write_t profile = {};
+    profile.kind = COFFEE_RECIPE_STAGES;
+    profile.program.version = COFFEE_RECIPE_PROFILE_VERSION;
+    profile.program.stage_count = 1;
+    profile.program.stages[0].pump = COFFEE_PROFILE_PUMP_PRESSURE;
+    profile.program.stages[0].end = 6.25f;
+    profile.program.finish_count = 1;
+    profile.program.finish[0] = {COFFEE_PROFILE_CUP_WEIGHT, 0, COFFEE_PROFILE_FINISH, 0, 39.5f};
+    char source[COFFEE_RECIPE_PROFILE_MAX_TEXT];
+    for (size_t i = 0; i < sizeof(source); ++i) source[i] = 'a' + i % 23;
+    profile.text = source;
+    profile.text_length = sizeof(source);
+    edit.profile = &profile;
+    std::strcpy(edit.name, "Second");
+    receipt("revise", coffee_shot_store_recipe_revise(&db, &edit, &recipe));
+    receipt("stale", coffee_shot_store_recipe_revise(&db, &edit, &recipe));
+    receipt("selected", coffee_shot_store_selected_recipe(&db, &recipe));
+    receipt("latest", coffee_shot_store_recipe_detail(&db, recipe.id, 0, &recipe));
+    coffee_profile_program_t program = {};
+    receipt("stages", coffee_shot_store_recipe_select_program(&db, "blend", 2, &recipe, &program));
+    std::printf("program %u %u %.3f\n", program.version, program.stage_count, program.stages[0].end);
+    char restored[sizeof(source)];
+    for (size_t capacity : {size_t(0), size_t(4096), sizeof(source) - 1, sizeof(source)}) {
+        size_t used = 0;
+        receipt("source", coffee_shot_store_recipe_profile_text(&db, &recipe, restored, capacity, &used));
+        std::printf("source %zu %d\n", used, std::memcmp(source, restored, used));
+    }
+    std::strcpy(edit.id, "draft");
+    edit.expected_revision = 0;
+    profile.program = {};
+    profile.kind = COFFEE_RECIPE_DRAFT;
+    profile.text_length = 1;
+    receipt("draft", coffee_shot_store_recipe_create(&db, &edit, &recipe));
+    receipt("draft-select", coffee_shot_store_recipe_select(&db, "draft", 1, &recipe));
+    receipt("stale-archive", coffee_shot_store_recipe_archive(&db, "blend", 1));
+    receipt("archive", coffee_shot_store_recipe_archive(&db, "blend", 2));
+    receipt("repeat-archive", coffee_shot_store_recipe_archive(&db, "blend", 2));
+    receipt("fallback", coffee_shot_store_selected_recipe(&db, &recipe));
+    receipt("archived", coffee_shot_store_recipe_select(&db, "blend", 2, &recipe));
+    receipt("missing", coffee_shot_store_recipe_detail(&db, "missing", 0, &recipe));
+    for (int filter = 0; filter < 4; ++filter) {
+        coffee_shot_recipe_page_t page = {};
+        do {
+            const int rc = coffee_shot_store_recipe_library(&db, page.next_offset, 1,
+                filter & 1, filter & 2, &page);
+            std::printf("page %d %d %u %u %u %s\n", filter, rc, page.next_offset,
+                page.count, page.eof, page.recipes[0].id);
+            if (rc || !page.count) break;
+        } while (!page.eof);
+    }
 }
 
 int main(int argc, char **argv) {
@@ -109,5 +187,6 @@ int main(int argc, char **argv) {
         send(e);
         if (!db.ready) return 2;
     }
+    catalogue();
     coffee_shot_store_close(&db);
 }

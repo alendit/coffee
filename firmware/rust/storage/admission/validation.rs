@@ -2,22 +2,9 @@
 use super::*;
 
 pub(super) fn start(s: &Start) -> bool {
-    fn text(value: &[u8], id: bool) -> bool {
-        for (index, &b) in value.iter().enumerate() {
-            if b == 0 {
-                return index != 0;
-            }
-            if b < 0x20
-                || b == 0x7f
-                || (id && !matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_'))
-            {
-                return false;
-            }
-        }
-        false
-    }
-    text(&s.id, true)
-        && text(&s.recipe_id, true)
+    use super::super::recipes::{entity, text};
+    entity(&s.id)
+        && entity(&s.recipe_id)
         && s.recipe_revision != 0
         && text(&s.runtime_id, false)
         && text(&s.firmware_revision, false)

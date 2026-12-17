@@ -1,34 +1,3 @@
-void bind_recipe_fields(const Statement &statement,
-                        const coffee_shot_recipe_input_t *input,
-                        int first_index) {
-    bind_text(statement, first_index, input->name);
-    bind_text(statement, first_index + 1, input->coffee_kind);
-    bind_text(statement, first_index + 2, input->coffee_beans);
-    statement.bind_double(first_index + 3, input->coffee_weight_g);
-    statement.bind_int(first_index + 4, input->grind_number);
-    char letter[2] = {input->grind_letter, '\0'};
-    bind_text(statement, first_index + 5, letter);
-    statement.bind_double(first_index + 6, input->target_time_s);
-    statement.bind_double(first_index + 7, input->target_output_g);
-    if (input->target_temperature_c > 0.0f)
-        statement.bind_double(first_index + 8,
-                            input->target_temperature_c);
-    else
-        statement.bind_null(first_index + 8);
-    statement.bind_int(first_index + 9,
-                      input->pump_strength_percent);
-    statement.bind_int(first_index + 10,
-                     input->preinfusion_enabled);
-    statement.bind_int(first_index + 11,
-                     input->preinfusion_start_percent);
-    statement.bind_int(first_index + 12,
-                     input->preinfusion_target_pressure_mbar);
-    statement.bind_double(first_index + 13,
-                        input->bloom_duration_s);
-    statement.bind_double(first_index + 14,
-                        input->pressurized_bloom_duration_s);
-}
-
 int read_shot_preinfusion(coffee_shot_store_t *store, const char *id,
                           coffee_shot_record_t *record) {
     Statement statement;
@@ -156,7 +125,7 @@ int select_shot_row(coffee_shot_store_t *store, const char *sql,
             static_cast<uint64_t>(statement.column_int64(21));
         record->identity.admission_monotonic_us =
             static_cast<uint64_t>(statement.column_int64(22));
-        read_recipe(statement, 23, &record->recipe);
+        statement.recipe(23, &record->recipe);
         coffee_text_copy(record->identity.recipe_id, sizeof(record->identity.recipe_id),
                          record->recipe.id);
         record->identity.recipe_revision = record->recipe.revision;

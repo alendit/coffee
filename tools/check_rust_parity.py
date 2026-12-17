@@ -151,7 +151,8 @@ def compare_admission(work, base):
         try:
             rows = {name: connection.execute(f'SELECT * FROM "{name}" ORDER BY rowid').fetchall()
                     for name, in connection.execute(
-                        "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'shot%'")}
+                        "SELECT name FROM sqlite_master WHERE type='table' AND "
+                        "(name LIKE 'shot%' OR name LIKE 'recipe%' OR name='selected_recipe')")}
         finally:
             connection.close()
         return replies, rows
@@ -162,10 +163,12 @@ def compare_admission(work, base):
         first = next((i for i, pair in enumerate(zip(expected, actual))
                       if pair[0] != pair[1]), min(len(expected), len(actual)))
         raise RuntimeError(f"admission receipt {first}: {expected[first:first+1]} vs {actual[first:first+1]}")
-    if not tables.get("shots") or not tables.get("shot_samples") or tables != history:
+    required = ("shots", "shot_samples", "recipes", "recipe_revisions",
+                "recipe_profile_text_chunks", "selected_recipe")
+    if not all(tables.get(key) for key in required) or tables != history:
         changed = [key for key, rows in tables.items() if history.get(key) != rows]
         raise RuntimeError(f"unexpected durable shot histories, changed tables {changed}")
-    print(f"PASS admission: {len(expected)} event and loss receipts, {len(tables['shots'])} durable shots, {sum(map(len, tables.values()))} SQLite rows")
+    print(f"PASS admission: {len(expected)} event, loss and catalogue receipts, {len(tables['shots'])} durable shots, {sum(map(len, tables.values()))} SQLite rows")
 
 
 def compare_recording(work, flags, archive):

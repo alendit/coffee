@@ -156,17 +156,14 @@ FUNCTION_MATCHERS = {
         "_ZN12_GLOBAL__N_115run_transaction" in name,
     "coffee_db_transaction": lambda name: name == "coffee_db_transaction",
     "coffee_shot_store_apply_loss": lambda name: name == "coffee_shot_store_apply_loss",
-    "read_recipe_by_revision": lambda name: "read_recipe_by_revision" in name,
     "coffee_shot_store_recipe_create": lambda name: name == "coffee_shot_store_recipe_create",
     "coffee_shot_store_recipe_revise": lambda name: name == "coffee_shot_store_recipe_revise",
     "coffee_shot_store_recipe_archive": lambda name: name == "coffee_shot_store_recipe_archive",
     "coffee_shot_store_recipe_select_program": lambda name: name == "coffee_shot_store_recipe_select_program",
-    "recipe_select_program_body": lambda name: name.startswith("coffee_shot_store_recipe_select_program$part$"),
     "coffee_shot_store_recipe_detail": lambda name: name == "coffee_shot_store_recipe_detail",
     "coffee_shot_store_recipe_library": lambda name: name == "coffee_shot_store_recipe_library",
     "coffee_shot_store_recipe_program": lambda name: name == "coffee_shot_store_recipe_program",
     "coffee_shot_store_recipe_profile_text": lambda name: name == "coffee_shot_store_recipe_profile_text",
-    "insert_recipe_revision": lambda name: name.startswith("(anonymous namespace)::insert_revision("),
     "coffee_shot_store_shot_page": lambda name: name == "coffee_shot_store_shot_page",
     "coffee_shot_store_shot_detail": lambda name: name == "coffee_shot_store_shot_detail",
     "coffee_shot_store_sample_page": lambda name: name == "coffee_shot_store_sample_page",
@@ -263,17 +260,14 @@ COMPILED_FRAME_BUDGETS = {
     "run_transaction": 128,
     "shot_store_prepare": 128,
     "coffee_shot_store_apply_loss": 1024,
-    "read_recipe_by_revision": 256,
     "coffee_shot_store_recipe_create": 512,
     "coffee_shot_store_recipe_revise": 512,
     "coffee_shot_store_recipe_archive": 512,
     "coffee_shot_store_recipe_select_program": 512,
-    "recipe_select_program_body": 512,
     "coffee_shot_store_recipe_detail": 512,
     "coffee_shot_store_recipe_library": 512,
     "coffee_shot_store_recipe_program": 512,
     "coffee_shot_store_recipe_profile_text": 512,
-    "insert_recipe_revision": 512,
     "coffee_shot_store_shot_page": 512,
     "coffee_shot_store_shot_detail": 512,
     "coffee_shot_store_sample_page": 512,
@@ -350,9 +344,7 @@ CALL_EDGES = (
     ("process_shot_loss_snapshot", "set_shot_store_health"),
     ("coffee_shot_store_apply_event", "coffee_db_apply"),
     ("coffee_shot_store_apply_loss", "coffee_db_apply"),
-    ("read_recipe_by_revision", "shot_store_prepare"),
     ("shot_store_prepare", "sqlite3_prepare_v2"),
-    ("read_recipe_by_revision", "sqlite3_step"),
     ("run_transaction", "coffee_db_transaction"),
     ("process_shot_store_event", "set_shot_store_health"),
     ("storage_shot_loss", "process_shot_loss_latch"),
@@ -368,19 +360,11 @@ CALL_EDGES = (
     ("initialize_shot_store", "read_selection"),
     ("read_selection", "coffee_shot_store_selected_recipe"),
     ("read_selection", "coffee_shot_store_recipe_program"),
-    ("coffee_shot_store_selected_recipe", "sqlite3_step"),
-    ("coffee_shot_store_recipe_select_program", "recipe_select_program_body"),
-    ("recipe_select_program_body", "coffee_shot_store_recipe_program"),
-    ("coffee_shot_store_recipe_create", "insert_recipe_revision"),
-    ("coffee_shot_store_recipe_revise", "insert_recipe_revision"),
     ("process_shot_request", "coffee_shot_store_shot_page"),
     ("process_shot_request", "coffee_shot_store_shot_detail"),
     ("process_shot_request", "coffee_shot_store_sample_page"),
     ("process_shot_request", "coffee_shot_store_thermal_page"),
     ("process_shot_request", "set_job"),
-    ("coffee_shot_store_recipe_library", "sqlite3_step"),
-    ("coffee_shot_store_recipe_program", "sqlite3_step"),
-    ("coffee_shot_store_recipe_profile_text", "sqlite3_step"),
     ("coffee_shot_store_shot_page", "sqlite3_step"),
     ("coffee_shot_store_sample_page", "shot_sample_page_owner"),
     ("coffee_shot_store_thermal_page", "shot_sample_page_owner"),
@@ -973,20 +957,16 @@ def _shot_query_store_frame(frame_sizes):
                sample_page, thermal_page)
 
 
+RECIPE_QUERIES = ("coffee_shot_store_selected_recipe",) + tuple(
+    "coffee_shot_store_recipe_" + action for action in (
+        "program", "create", "revise", "archive", "select_program",
+        "detail", "library", "profile_text"))
+
+
 def _recipe_revision_store_frame(frames):
-    return _max_compiled_path_depth(frames, (
-        ("read_selection", "coffee_shot_store_selected_recipe"),
-        ("read_selection", "coffee_shot_store_recipe_program"),
-        ("coffee_shot_store_recipe_create", "insert_recipe_revision"),
-        ("coffee_shot_store_recipe_revise", "insert_recipe_revision"),
-        ("coffee_shot_store_recipe_select_program", "recipe_select_program_body",
-         "coffee_shot_store_recipe_program"),
-        ("coffee_shot_store_recipe_select_program", "recipe_select_program_body",
-         "read_recipe_by_revision"),
-        ("coffee_shot_store_recipe_detail", "read_recipe_by_revision"),
-        ("coffee_shot_store_recipe_library",),
-        ("coffee_shot_store_recipe_profile_text",),
-    ))
+    return max(frames[entry] + (frames["read_selection"] if entry in (
+        "coffee_shot_store_selected_recipe", "coffee_shot_store_recipe_program") else 0)
+        for entry in RECIPE_QUERIES)
 
 
 def _shot_event_owner_depth(frame_sizes, steady_outer_depth):
@@ -1192,27 +1172,35 @@ def _statement_prefixes(rust):
     """Require the second leg of each selected statement operation in the ELF."""
     graph = rust["functions"]
     result = {}
-    for bridge, target in (("coffee_stmt_prepare", "sqlite3_prepare_v2"),
-                           ("coffee_stmt_step", "sqlite3_step"),
-                           ("coffee_db_transaction", "sqlite3_prepare_v2"),
-                           ("coffee_db_transaction", "sqlite3_step"),
-                           ("coffee_db_transaction", "sqlite3_finalize"),
-                           ("coffee_db_open", "sqlite3_open_v2"),
-                           ("coffee_db_open", "sqlite3_step"),
-                           ("coffee_db_open", "sqlite3_finalize"),
-                           ("coffee_db_open", "sqlite3_prepare_v2"),
-                           ("coffee_db_open", "coffee_sql_stage"),
-                           ("coffee_db_apply", "sqlite3_finalize"),
-                           ("coffee_db_apply", "sqlite3_close"),
-                           ("coffee_db_apply", "sqlite3_shutdown"),
-                           ("coffee_db_apply", "sqlite3_bind_text"),
-                           ("coffee_db_apply", "sqlite3_bind_blob"),
-                           ("coffee_db_apply", "sqlite3_step"),
-                           ("coffee_db_apply", "sqlite3_reset"),
-                           ("coffee_db_apply", "sqlite3_clear_bindings"),
-                           ("coffee_db_apply", "sqlite3_prepare_v2"),
-                           ("coffee_db_apply", "coffee_sqlite_vfs_error_scope_begin"),
-                           ("coffee_db_apply", "coffee_sqlite_vfs_error_scope_end")):
+    loans = (("coffee_stmt_prepare", "sqlite3_prepare_v2"),
+             ("coffee_stmt_step", "sqlite3_step"),
+             ("coffee_db_transaction", "sqlite3_prepare_v2"),
+             ("coffee_db_transaction", "sqlite3_step"),
+             ("coffee_db_transaction", "sqlite3_finalize"),
+             ("coffee_db_open", "sqlite3_open_v2"),
+             ("coffee_db_open", "sqlite3_step"),
+             ("coffee_db_open", "sqlite3_finalize"),
+             ("coffee_db_open", "sqlite3_prepare_v2"),
+             ("coffee_db_open", "coffee_sql_stage"),
+             ("coffee_db_apply", "sqlite3_finalize"),
+             ("coffee_db_apply", "sqlite3_close"),
+             ("coffee_db_apply", "sqlite3_shutdown"),
+             ("coffee_db_apply", "sqlite3_bind_text"),
+             ("coffee_db_apply", "sqlite3_bind_blob"),
+             ("coffee_db_apply", "sqlite3_step"),
+             ("coffee_db_apply", "sqlite3_reset"),
+             ("coffee_db_apply", "sqlite3_clear_bindings"),
+             ("coffee_db_apply", "sqlite3_prepare_v2"),
+             ("coffee_db_apply", "coffee_sqlite_vfs_error_scope_begin"),
+             ("coffee_db_apply", "coffee_sqlite_vfs_error_scope_end"))
+    # Each public owner has to reach all three phases of its own loan.
+    # A linked step through another operation cannot witness this one.
+    loans += tuple((entry, target) for entry in RECIPE_QUERIES
+                   for target in ("sqlite3_prepare_v2", "sqlite3_step", "sqlite3_finalize"))
+    loans += tuple(("coffee_shot_store_recipe_" + action, "sqlite3_bind_blob")
+                   for action in ("create", "revise"))
+    loans += (("coffee_stmt_recipe", "sqlite3_column_text"),)
+    for bridge, target in loans:
         todo = [pc for pc, node in graph.items() if node["name"] == bridge]
         seen = set()
         while todo:
@@ -1571,8 +1559,8 @@ def _check_elf(elf, toolchain_dir, rust=None):
         name = "coffee_network_stream_" + suffix
         frame_sizes[name] = max(rust["entry_peaks_bytes"][name],
                                 rust["retained_at_callback_bytes"][name])
-    frame_sizes["coffee_db_apply"] = max(
-        prefixes["coffee_db_apply"], rust["entry_peaks_bytes"]["coffee_db_apply"])
+    for entry in ("coffee_db_apply", "coffee_stmt_recipe", *RECIPE_QUERIES):
+        frame_sizes[entry] = max(prefixes[entry], rust["entry_peaks_bytes"][entry])
 
     def selected_path_depth(path):
         return sum(initializer_part_frame if key == "initialize_storage_part" else

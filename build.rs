@@ -98,6 +98,8 @@ const RECORDS: &[(&str, &str)] = &[
     ("stop_input_snapshot", "StopInput"),
     ("ble_output_stop_snapshot", "Scale"),
     ("shot_recipe", "Recipe"),
+    ("shot_recipe_page", "RecipePage"),
+    ("shot_recipe_input", "RecipeFields"),
     ("recipe_slot", "RecipeSlot"),
     ("recipe_status", "RecipeStatus"),
     ("recipe_event", "RecipeEvent"),
@@ -218,6 +220,26 @@ fn main() {
         }
     }
     let output = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let projection = "firmware/native_transport/shot_store_recipe_projection.inc.hpp";
+    println!("cargo:rerun-if-changed={projection}");
+    let columns = fs::read_to_string(projection)
+        .unwrap()
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix('"'))
+        .map(|line| line.split_once('"').unwrap().0)
+        .collect::<String>();
+    assert_eq!(columns.split(',').count(), 21);
+    fs::write(output.join("recipe_columns.rs"), format!("{columns:?}")).unwrap();
+    let mut constants = String::new();
+    for suffix in ["MAX_TEXT", "TEXT_CHUNK", "V1_SIZE", "V1_VERSION", "VERSION"] {
+        writeln!(
+            constants,
+            "pub(super) const {suffix}: usize = {};",
+            sizes[format!("COFFEE_RECIPE_PROFILE_{suffix}").as_str()]
+        )
+        .unwrap();
+    }
+    fs::write(output.join("recipe_constants.rs"), constants).unwrap();
     fs::write(output.join("palette.rs"), palette(&source)).unwrap();
     // The binding names are also used by the MicroPython layout parser.
     let fields = source
@@ -423,7 +445,16 @@ fn main() {
         // A queue message can contain anonymous wire unions.
         // Generate them from the C declaration. They never hold owner state.
         let mut unions = String::new();
-        let mut rest = fields;
+        // The profile is a separate, synchronous loan. Only the numeric
+        // prefix of a recipe request may cross into the storage owner.
+        let mut rest = if *name == "shot_recipe_input" {
+            fields
+                .trim_end()
+                .strip_suffix("const coffee_profile_write_t *profile;")
+                .unwrap()
+        } else {
+            fields
+        };
         let mut count = 0;
         while let Some((before, union)) = rest.split_once("union {") {
             let (members, after) = union.split_once("};").unwrap();

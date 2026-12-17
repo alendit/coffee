@@ -20,6 +20,15 @@ impl Store {
         result(self.transaction(op, OK))
     }
 
+    pub(in crate::storage) fn write_transaction(
+        &mut self,
+        write: impl FnOnce(&mut Self) -> Outcome,
+    ) -> Outcome {
+        self.request(tx::BEGIN)?;
+        let outcome = write(self);
+        self.finish_write(outcome)
+    }
+
     fn finish_write(&mut self, outcome: Outcome) -> Outcome {
         match outcome {
             Ok(()) => self.request(tx::COMMIT),

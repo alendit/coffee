@@ -33,7 +33,6 @@ static_assert(sizeof(coffee_shot_store_t) == 129 &&
     offsetof(coffee_shot_store_t, error) == 1, "storage status ABI");
 static_assert(kSqliteHeapBytes <= INT32_MAX, "SQLite heap size");
 constexpr uint32_t kMaximumOffset = 100000;
-constexpr const char kUnspecifiedId[] = "unspecified";
 #include "shot_store_driver.inc.hpp"
 
 #if defined(COFFEE_SHOT_STORE_TESTING)
@@ -95,15 +94,7 @@ namespace {
 
 }  // namespace
 
-namespace {
-
-#include "shot_store_recipe_revision.inc.hpp"
-
-}  // namespace
-
 #include "shot_store_event_api.inc.hpp"
-
-#include "shot_store_recipe_api.inc.hpp"
 
 #undef COFFEE_RECIPE_FIELDS
 

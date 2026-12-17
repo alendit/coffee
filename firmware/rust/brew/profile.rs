@@ -51,7 +51,7 @@ pub struct Stage {
 #[repr(C)]
 pub struct Program {
     pub(crate) version: u32,
-    count: u32,
+    pub(crate) count: u32,
     finish_count: u32,
     finish: [Exit; 6],
     pub(crate) stages: [Stage; 16],

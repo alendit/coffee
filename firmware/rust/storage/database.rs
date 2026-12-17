@@ -123,6 +123,13 @@ impl Session {
         Some(Statement(self.cached.get(query as usize)?.as_ref()?))
     }
 
+    // A one-shot statement is lent directly under the live session.
+    // It never needs a ticket or a slot in the long-lived cache.
+    pub(super) fn temporary<'a>(&'a self, ptr: &'a NonNull<c_void>) -> Option<Statement<'a>> {
+        self.connection()?;
+        Some(Statement(ptr))
+    }
+
     pub(super) fn register(&mut self, statement: NonNull<c_void>) -> Option<u32> {
         if self.phase != CONNECTED {
             return None;

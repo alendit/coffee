@@ -9,6 +9,8 @@ mod events;
 #[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
 mod queries;
 #[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
+mod recipes;
+#[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
 mod schema;
 #[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
 mod sqlite_adapter;

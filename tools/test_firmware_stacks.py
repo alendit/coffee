@@ -144,7 +144,7 @@ class FirmwareReceiptTests(unittest.TestCase):
                            "telemetry", "detached_recorder", "ring_method", "creation",
                            "gatt", "radio_start", "coexistence", "cleanup", "controller", "yield",
                            "mixer", "mixer_budget", "panel", "speaker", "network", "touch_device", "storage_owner", "storage_reserve",
-                           "watch_limit", "receiver_limit", "receiver_entry", "statement_prefix", "admission_prefix", "storage_journal", "storage_limit", "storage_entry", "storage_dispatch",
+                           "watch_limit", "receiver_limit", "receiver_entry", "statement_prefix", "admission_prefix", "recipe_prefix", "storage_journal", "storage_limit", "storage_entry", "storage_dispatch",
                            "io_cap", "fat", "storage_nvs", "sha", "adc", "bus_teardown", "sql_config", "sql_error", "brew_cap", "radio"):
                 with self.subTest(change=change):
                     report = json.loads(receipt.read_text())
@@ -188,6 +188,8 @@ class FirmwareReceiptTests(unittest.TestCase):
                         rust["storage"]["statement_prefix_bytes"]["coffee_stmt_step"] -= 16
                     elif change == "admission_prefix":
                         rust["storage"]["statement_prefix_bytes"]["coffee_db_apply"] -= 16
+                    elif change == "recipe_prefix":
+                        rust["storage"]["statement_prefix_bytes"]["coffee_shot_store_recipe_revise"] -= 16
                     elif change == "storage_limit":
                         rust["required_external_subtree_limits_bytes"]["sqlite3_step"] += 16
                     elif change == "storage_entry":

@@ -13,6 +13,7 @@ int coffee_db_debug_owner(void *, coffee_shot_store_t *, const char *);
 int coffee_db_transaction(void *, coffee_shot_store_t *, uint8_t, int);
 int coffee_stmt_prepare(void *, coffee_shot_store_t *, const char *, uint32_t *);
 int coffee_stmt_finalize(void *, uint32_t);
+void coffee_stmt_recipe(void *, uint32_t, int, coffee_shot_recipe_t *);
 int coffee_stmt_step(void *, uint32_t);
 int coffee_stmt_reset(void *, uint32_t);
 int coffee_stmt_clear_bindings(void *, uint32_t);
@@ -31,7 +32,10 @@ const void * coffee_stmt_column_blob(void *, uint32_t, int column);
 int coffee_stmt_column_bytes(void *, uint32_t, int column);
 }
 
-void *storage_task_id() {
+static_assert(offsetof(coffee_shot_recipe_input_t, profile) ==
+    ((offsetof(coffee_shot_recipe_input_t, pressurized_bloom_duration_s) + sizeof(float) +
+      alignof(void *) - 1) & ~(alignof(void *) - 1)), "recipe fields prefix");
+extern "C" void *storage_task_id() {
 #if defined(ESP_PLATFORM)
     return xTaskGetCurrentTaskHandle();
 #else
@@ -48,6 +52,9 @@ public:
     Statement &operator=(const Statement &) = delete;
     int prepare(coffee_shot_store_t *store, const char *sql) {
         return coffee_stmt_prepare(storage_task_id(), store, sql, &ticket);
+    }
+    void recipe(int first, coffee_shot_recipe_t *out) const {
+        coffee_stmt_recipe(storage_task_id(), ticket, first, out);
     }
     bool installed() const { return ticket != 0; }
     int finalize() const { return coffee_stmt_finalize(storage_task_id(), ticket); }

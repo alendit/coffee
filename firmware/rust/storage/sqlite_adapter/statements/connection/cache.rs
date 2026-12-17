@@ -122,6 +122,54 @@ impl<'db> Cursor<'db> {
             0
         }
     }
+    pub(in crate::storage) fn number(&self, index: i32) -> f64 {
+        if self.row {
+            unsafe { sqlite3_column_double(self.driver(), index) }
+        } else {
+            0.0
+        }
+    }
+
+    // Conversions invalidate SQLite column pointers. Borrow the entire
+    // cursor mutably until the consumer has copied the data.
+    pub(in crate::storage) fn bytes(&mut self, index: i32) -> &[u8] {
+        if !self.row {
+            return &[];
+        }
+        let p = unsafe { sqlite3_column_blob(self.driver(), index) };
+        if p.is_null() {
+            return &[];
+        }
+        let n = unsafe { sqlite3_column_bytes(self.driver(), index) };
+        if n <= 0 {
+            return &[];
+        }
+        unsafe { core::slice::from_raw_parts(p.cast(), n as usize) }
+    }
+    pub(in crate::storage) fn copy_text(&mut self, index: i32, dest: &mut [u8]) {
+        dest.fill(0);
+        if !self.row {
+            return;
+        }
+        let p = unsafe { sqlite3_column_text(self.driver(), index) };
+        if p.is_null() {
+            return;
+        }
+        let n = unsafe { sqlite3_column_bytes(self.driver(), index) };
+        if n <= 0 {
+            return;
+        }
+        let input = unsafe { core::slice::from_raw_parts(p, n as usize) };
+        if let Some((_, body)) = dest.split_last_mut() {
+            for (to, &from) in body.iter_mut().zip(input) {
+                if from == 0 {
+                    break;
+                }
+                *to = from;
+            }
+        }
+    }
+
     pub(in crate::storage) fn present(&self, index: i32) -> bool {
         self.row && unsafe { sqlite3_column_type(self.driver(), index) } != 5
     }
@@ -178,6 +226,50 @@ impl Store {
         }
     }
 
+    pub(in crate::storage) fn statement<T>(
+        &mut self,
+        sql: &CStr,
+        prepare: &CStr,
+        operation: &CStr,
+        call: impl FnOnce(&mut Cursor<'_>) -> Result<T>,
+    ) -> Result<T> {
+        let mut label = prepare;
+        let result = DB.access(self.task, self.owner, |s| {
+            let connection = s.connection().ok_or(MISUSE)?;
+            let mut raw = null_mut();
+            // The session remains exclusively borrowed through finalization,
+            // including on bind errors, early returns and failed VFS calls.
+            let rc = unsafe {
+                sqlite3_prepare_v2(
+                    connection.as_ptr(),
+                    sql.as_ptr().cast(),
+                    -1,
+                    &mut raw,
+                    null_mut(),
+                )
+            };
+            let Some(ptr) = NonNull::new(raw) else {
+                return Err(if rc == 0 { MISUSE } else { rc });
+            };
+            let value = check(rc).and_then(|_| {
+                label = operation;
+                let mut cursor = Cursor {
+                    statement: s.temporary(&ptr).ok_or(MISUSE)?,
+                    error: 0,
+                    row: false,
+                };
+                let result = call(&mut cursor)?;
+                check(cursor.error)?;
+                Ok(result)
+            });
+            let end = unsafe { sqlite3_finalize(raw) };
+            let value = value?;
+            check(end)?;
+            Ok(value)
+        });
+        self.checked(label, result)
+    }
+
     pub(in crate::storage) fn query<T>(
         &mut self,
         query: Query,
@@ -215,4 +307,25 @@ impl Cursor<'_> {
         let result = self.write();
         self.finish(result)
     }
+}
+
+// Decode the recipe joined into a shot record before releasing its row.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_stmt_recipe(
+    task: Handle,
+    ticket: u32,
+    first: i32,
+    out: &mut core::mem::MaybeUninit<crate::snapshots::Recipe>,
+) {
+    let recipe = out.write(crate::snapshots::Recipe::EMPTY);
+    DB.with(task, |s| {
+        if let Some(statement) = s.borrow(ticket) {
+            let mut cursor = Cursor {
+                statement,
+                error: 0,
+                row: true,
+            };
+            cursor.recipe(first, recipe);
+        }
+    });
 }
