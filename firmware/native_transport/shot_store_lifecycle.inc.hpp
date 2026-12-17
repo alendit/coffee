@@ -1,3 +1,15 @@
+extern "C" int coffee_schema_apply(void *task, coffee_shot_store_t *store, bool existed);
+
+extern "C" int coffee_sql_transaction(coffee_shot_store_t *store, uint8_t op, int code) {
+    return run_transaction(store, op, code);
+}
+extern "C" void coffee_sql_error(coffee_shot_store_t *store, const char *message) {
+    copy_error(store, message);
+}
+extern "C" int coffee_sql_failed(coffee_shot_store_t *store, const char *operation, int code) {
+    return fail_sql(store, operation, code);
+}
+
 extern "C" int coffee_shot_store_open(coffee_shot_store_t *store,
                                        const char *path) {
     if (store == nullptr || path == nullptr || path[0] != '/') return SQLITE_MISUSE;
@@ -81,135 +93,10 @@ extern "C" int coffee_shot_store_open(coffee_shot_store_t *store,
     if (rc == SQLITE_OK)
         rc = exec_sql(store, "PRAGMA locking_mode=EXCLUSIVE;",
                       "set exclusive SQLite locking before recovery");
-    if (rc == SQLITE_OK)
-        rc = pragma_text_is(store, "PRAGMA locking_mode", "exclusive");
-    int application_id = 0;
-    int schema_version = 0;
-    if (rc == SQLITE_OK)
-        rc = pragma_integer(store, "PRAGMA application_id", &application_id);
-    if (rc == SQLITE_OK) rc = pragma_integer(store, "PRAGMA user_version", &schema_version);
-    if (rc != SQLITE_OK) {
-        coffee_shot_store_close(store);
-        return rc;
-    }
-    if (schema_version > kSchemaVersion) {
-        copy_error(store, "database schema is newer than this firmware");
-        coffee_shot_store_close(store);
-        return SQLITE_SCHEMA;
-    }
-    bool recovered_empty_database = false;
-    if (existed && schema_version == 0 && application_id == 0) {
-        rc = check_quick_integrity(store);
-        int object_count = -1;
-        if (rc == SQLITE_OK) rc = schema_object_count(store, &object_count);
-        if (rc != SQLITE_OK) {
-            coffee_shot_store_close(store);
-            return rc;
-        }
-        recovered_empty_database = object_count == 0;
-    }
-    const bool new_database =
-        (!existed && schema_version == 0 && application_id == 0) ||
-        recovered_empty_database;
-    const bool supported_database = existed && application_id == kApplicationId &&
-        schema_version >= 1 && schema_version <= kSchemaVersion;
-    if (!new_database && !supported_database) {
-        copy_error(store, "database is corrupt or has an unsupported schema");
-        coffee_shot_store_close(store);
-        return SQLITE_CORRUPT;
-    }
-    // SQLite recovers its journal while opening the database. Scanning every
-    // historical sample here delays recipe restoration and the shot consumer
-    // for tens of seconds on SD; ordinary reads still report corrupt pages.
-    if (rc == SQLITE_OK) rc = configure_database(store);
-    if (rc == SQLITE_OK && new_database) rc = migrate_new_database(store);
-    if (rc == SQLITE_OK && supported_database && schema_version == 1)
-        rc = migrate_schema_1_to_2(store);
-    if (rc == SQLITE_OK && supported_database && schema_version <= 2)
-        rc = migrate_schema_2_to_3(store);
-    if (rc == SQLITE_OK && supported_database && schema_version <= 3)
-        rc = migrate_schema_3_to_4(store);
-    if (rc == SQLITE_OK && supported_database && schema_version <= 4)
-        rc = migrate_schema_4_to_5(store);
-    if (rc == SQLITE_OK && supported_database && schema_version <= 5)
-        rc = migrate_schema_5_to_6(store);
-    if (rc == SQLITE_OK && new_database)
-        rc = migrate_schema_6_to_7(store);
-    else if (rc == SQLITE_OK && supported_database && schema_version <= 6)
-        rc = migrate_schema_6_to_7(store);
-    if (rc == SQLITE_OK && new_database)
-        rc = migrate_schema_7_to_8(store);
-    else if (rc == SQLITE_OK && supported_database && schema_version <= 7)
-        rc = migrate_schema_7_to_8(store);
-    if (rc == SQLITE_OK && new_database)
-        rc = migrate_schema_8_to_9(store);
-    else if (rc == SQLITE_OK && supported_database && schema_version <= 8)
-        rc = migrate_schema_8_to_9(store);
-    if (rc == SQLITE_OK && new_database)
-        rc = migrate_schema_9_to_10(store);
-    else if (rc == SQLITE_OK && supported_database && schema_version <= 9)
-        rc = migrate_schema_9_to_10(store);
-    if (rc == SQLITE_OK && new_database)
-        rc = migrate_schema_10_to_11(store);
-    else if (rc == SQLITE_OK && supported_database && schema_version <= 10)
-        rc = migrate_schema_10_to_11(store);
-    if (rc == SQLITE_OK && new_database)
-        rc = migrate_schema_11_to_12(store);
-    else if (rc == SQLITE_OK && supported_database && schema_version <= 11)
-        rc = migrate_schema_11_to_12(store);
-    if (rc == SQLITE_OK && new_database)
-        rc = migrate_schema_12_to_13(store);
-    else if (rc == SQLITE_OK && supported_database && schema_version <= 12)
-        rc = migrate_schema_12_to_13(store);
-    if (rc == SQLITE_OK && new_database)
-        rc = migrate_schema_13_to_14(store);
-    else if (rc == SQLITE_OK && supported_database && schema_version <= 13)
-        rc = migrate_schema_13_to_14(store);
-    if (rc == SQLITE_OK && new_database)
-        rc = migrate_schema_14_to_15(store);
-    else if (rc == SQLITE_OK && supported_database && schema_version <= 14)
-        rc = migrate_schema_14_to_15(store);
-    if (rc == SQLITE_OK && new_database)
-        rc = migrate_schema_15_to_16(store);
-    else if (rc == SQLITE_OK && supported_database && schema_version <= 15)
-        rc = migrate_schema_15_to_16(store);
-    if (rc == SQLITE_OK && new_database)
-        rc = migrate_schema_16_to_17(store);
-    else if (rc == SQLITE_OK && supported_database && schema_version <= 16)
-        rc = migrate_schema_16_to_17(store);
-    if (rc == SQLITE_OK && new_database)
-        rc = migrate_schema_17_to_18(store);
-    else if (rc == SQLITE_OK && supported_database && schema_version <= 17)
-        rc = migrate_schema_17_to_18(store);
-    if (rc == SQLITE_OK && (new_database ||
-        (supported_database && schema_version <= 18)))
-        rc = migrate_schema_18_to_19(store);
-    if (rc == SQLITE_OK && (new_database ||
-        (supported_database && schema_version <= 19)))
-        rc = migrate_schema_19_to_20(store);
-    if (rc == SQLITE_OK && (new_database || schema_version <= 20))
-        rc = migrate_schema_20_to_21(store);
-    if (rc == SQLITE_OK && (new_database || schema_version <= 21))
-        rc = migrate_schema_21_to_22(store);
-    if (rc == SQLITE_OK && (new_database || schema_version <= 22))
-        rc = migrate_schema_22_to_23(store);
-    if (rc == SQLITE_OK && (new_database || schema_version <= 23))
-        rc = migrate_schema_23_to_24(store);
-    if (rc == SQLITE_OK) rc = ensure_pressure_i2c_columns(store);
+    if (rc == SQLITE_OK) rc = coffee_schema_apply(storage_task_id(), store, existed);
     if (rc != SQLITE_OK) {
         if (store->error[0] == '\0')
             copy_db_error(store, "configure or migrate database", db(store), rc);
-        coffee_shot_store_close(store);
-        return rc;
-    }
-    if (rc == SQLITE_OK)
-        rc = exec_sql(store,
-            "DELETE FROM shot_thermal_samples WHERE NOT EXISTS("
-            "SELECT 1 FROM shots WHERE shots.id=shot_thermal_samples.shot_id)",
-            "remove interrupted provisional thermal traces");
-    if (rc == SQLITE_OK && new_database) rc = check_quick_integrity(store);
-    if (rc == SQLITE_OK) rc = mark_active_interrupted(store);
-    if (rc != SQLITE_OK) {
         coffee_shot_store_close(store);
         return rc;
     }

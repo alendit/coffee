@@ -198,7 +198,8 @@ def verify(rust):
     callbacks = reachable([roots[io.TASK]["address"]])
     destinations = {target for pc in callbacks for target in graph[pc]["callees"]}
     linked = {graph.get(pc, rust["functions"].get(pc, {})).get("name") for pc in destinations}
-    required = {io.DISPATCH, io.ADMISSION, "coffee_storage_route", "coffee_admission_step",
+    required = {"coffee_schema_apply", "coffee_sql_transaction",
+                io.DISPATCH, io.ADMISSION, "coffee_storage_route", "coffee_admission_step",
                 "coffee_shot_store_apply_event", "coffee_shot_store_apply_loss",
                 "coffee_ota_confirm_running_main", "coffee_ota_record_set_backup",
                 "coffee_ota_find_release_id", "coffee_usb_ota_poc_activate_from_main",

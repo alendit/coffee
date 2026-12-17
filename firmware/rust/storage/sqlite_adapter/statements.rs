@@ -5,6 +5,7 @@ use super::super::database::{CONNECTION, FINALIZE};
 use super::{DB, Handle, c_void, null_mut};
 use core::ptr::NonNull;
 
+pub(super) mod connection;
 const MISUSE: i32 = 21;
 type Raw = *mut c_void;
 unsafe extern "C" {

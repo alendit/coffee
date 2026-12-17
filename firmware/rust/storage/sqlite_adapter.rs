@@ -113,3 +113,4 @@ unsafe extern "C" fn coffee_db_transaction(
 }
 
 mod statements;
+pub(super) use statements::connection::Store;

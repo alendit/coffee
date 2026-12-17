@@ -26,8 +26,6 @@
 
 namespace {
 
-constexpr int kApplicationId = 1129270854;  // ASCII "COFF".
-constexpr int kSchemaVersion = 24;
 #ifndef COFFEE_SHOT_SQLITE_HEAP_BYTES
 #define COFFEE_SHOT_SQLITE_HEAP_BYTES (2U * 1024U * 1024U)
 #endif
@@ -35,8 +33,6 @@ constexpr size_t kSqliteHeapBytes = COFFEE_SHOT_SQLITE_HEAP_BYTES;
 constexpr int kSqliteLookasideSlotBytes = 128;
 constexpr int kSqliteLookasideSlots = 32;
 constexpr uint32_t kMaximumOffset = 100000;
-// Bound the database to 256 MiB while retaining shot history.
-constexpr uint32_t kMaximumPageCount = 65536;
 constexpr const char kUnspecifiedId[] = "unspecified";
 enum : unsigned {
     kTestInsertSample = 1U,
@@ -98,8 +94,6 @@ alignas(8) unsigned char s_host_sqlite_heap[kSqliteHeapBytes];
 #include "shot_store_sqlite_transactions.inc.hpp"
 
 #include "shot_store_schema.inc.hpp"
-
-#include "shot_store_migrations.inc.hpp"
 
 #include "shot_store_recipe_projection.inc.hpp"
 

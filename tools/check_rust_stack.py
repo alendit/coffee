@@ -76,6 +76,8 @@ UART_TX = {"coffee_uart_" + name for name in (
     "abort_tx_on_fault", "pause_one_tick", "finish_target_write",
 )}
 DIRECT_IMPORTS = {
+    "coffee_sql_transaction", "coffee_sql_error", "coffee_sql_failed",
+    "sqlite3_exec", "sqlite3_table_column_metadata",
     "sqlite3_prepare_v2", "sqlite3_finalize", "sqlite3_step",
     "sqlite3_reset", "sqlite3_clear_bindings", "sqlite3_bind_null",
     "sqlite3_bind_int", "sqlite3_bind_int64", "sqlite3_bind_double",
@@ -248,7 +250,7 @@ ROOTS = OTA_COMMON | {
     "coffee_client_snapshot",
     "coffee_command_issue", "coffee_command_submitted", "coffee_command_finish",
     "coffee_command_read", "coffee_commands_clear",
-    "coffee_db_claim", "coffee_db_release", "coffee_db_current",
+    "coffee_schema_apply", "coffee_db_claim", "coffee_db_release", "coffee_db_current",
     "coffee_db_transaction", "coffee_db_attach", "coffee_db_resource", "coffee_db_event",
     "coffee_stmt_prepare", "coffee_stmt_finalize", "coffee_stmt_drain",
     "coffee_stmt_step", "coffee_stmt_reset", "coffee_stmt_clear_bindings",
