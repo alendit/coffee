@@ -191,9 +191,6 @@ class Recovery(native.Platform):
         ota = table("s_ops", "persist_record", "verify_file", "copy_file_to_main",
                     "verify_main", "select_main", "mark_running_valid")
         bind("coffee_ota_recovery_step", "a5", ota)
-        usb = table("usb_recovery_ops", "usb_poc_persist",
-                    "usb_poc_write_main_from_slot", "usb_poc_select_main")
-        bind("coffee_usb_ota_poc_recovery_step", "a3", usb)
         power = table("power_io", None, "sd_power_read_register", "sd_power_write_register")
         for entry in ("coffee_recovery_enable_core_s3_sd_power", "read_register", "write_if_changed"):
             bind(entry, "a2", power)
@@ -297,8 +294,45 @@ def verify(rust):
     known = dict(rust["rom_leaf_bytes"])
     known.update({hex(body): frame for _, body, frame in xt.ROM_LEAVES.values()})
     known.update({a: node["peak_bytes"] for a, node in rust["functions"].items()
-                  if node["name"] in xt.RECOVERY_ROOTS})
+                  if node["name"] in xt.RECOVERY_ROOTS
+                  and node["name"] not in rust["retained_at_callback_bytes"]})
     graph = data["functions"]
+    # Join the independently verified Rust and driver graphs. No callback
+    # table can select a target here. Every driver must be reached through
+    # the new Rust entry, even if a legacy path uses that driver too.
+    slots = [pc for pc, n in graph.items() if n["name"] == "coffee_recover_slots"]
+    if len(slots) != 1:
+        raise ValueError("missing recovery slot owner")
+    work = slots[:]
+    expanded = set()
+    while work:
+        pc = work.pop()
+        if pc not in graph or pc in expanded:
+            continue
+        expanded.add(pc)
+        work.extend(graph[pc]["callees"])
+    direct = set()
+    for pc, node in rust["functions"].items():
+        imports = node["platform_callees"]
+        if pc in graph or imports:
+            actual = graph.get(pc, {})
+            if (node["name"] != actual.get("name")
+                    or node["frame_bytes"] != actual.get("frame_bytes")
+                    or set(actual["callees"]) != set(node["callees"]) | imports.keys()):
+                raise ValueError(f"inconsistent recovery bridge at {pc}")
+        for target, name in imports.items():
+            if (pc not in expanded or target not in expanded or target in rust["functions"]
+                    or graph[target]["name"] != name):
+                raise ValueError(f"unverified recovery driver {name}")
+            direct.add(name)
+    if direct != xt.RECOVERY_DRIVERS:
+        raise ValueError("incomplete recovery transfer")
+    effects = {graph[pc]["name"] for pc in expanded}
+    required = {"esp_partition_write", "esp_partition_erase_range", "esp_ota_set_boot_partition",
+                "mbedtls_sha256_update", "mbedtls_sha256_finish", "vfs_fat_read",
+                "nvs::NVSHandleSimple::commit()", "vTaskDelay"}
+    if missing := required - effects:
+        raise ValueError(f"missing recovery slot I/O {sorted(missing)}")
     for a, node in sorted(graph.items(), key=lambda item: item[1]["peak_bytes"]):
         frame = node["frame_bytes"]
         extra = 32 if node["name"] == "s_i2c_start_end_command" else 0

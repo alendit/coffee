@@ -336,67 +336,22 @@ mod witness {
     }
 }
 
-// The adapter returns one synchronous I/O receipt per call. A failed
-// candidate write *or selection* must persist rollback before restoration.
-// Reset discards the cursor, so a durable Pending always resumes rollback.
-#[repr(i32)]
-pub enum Command {
-    Error = -1,
-    Reboot = 1,
-    Restored = 2,
-    SavePending = 3,
-    SaveRollback = 4,
-    WriteCandidate = 5,
-    WriteGood = 6,
-    SelectCandidate = 7,
-    SelectGood = 8,
-}
+#[cfg(any(feature = "recovery-host", target_arch = "xtensa"))]
+mod flash;
+mod recover;
+mod recover_adapter;
 
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_usb_ota_next(
-    record: &mut Authority,
-    proposed: &mut MaybeUninit<Authority>,
-    previous: i32,
-    ok: bool,
-) -> Command {
-    use Command::*;
-    let mut persist = |state: u8| {
-        if proposed.write(*record).advance(state) {
-            if state == PENDING {
-                SavePending
-            } else {
-                SaveRollback
-            }
-        } else {
-            Error
-        }
-    };
-    match previous {
-        0 if record.valid() => match record.state {
-            READY => persist(PENDING),
-            PENDING => persist(ROLLBACK),
-            GOOD | ROLLBACK => WriteGood,
-            _ => Error,
-        },
-        3 if ok && record.state == READY => {
-            if record.advance(PENDING) {
-                WriteCandidate
-            } else {
-                Error
-            }
-        }
-        4 if ok && record.state == PENDING => {
-            if record.advance(ROLLBACK) {
-                WriteGood
-            } else {
-                Error
-            }
-        }
-        5 if ok && record.state == PENDING => SelectCandidate,
-        7 if ok && record.state == PENDING => Reboot,
-        5 | 7 if !ok && record.state == PENDING => persist(ROLLBACK),
-        6 if ok && matches!(record.state, GOOD | ROLLBACK) => SelectGood,
-        8 if ok && matches!(record.state, GOOD | ROLLBACK) => Restored,
-        _ => Error,
+#[cfg(any(
+    feature = "recovery-host",
+    feature = "update-host",
+    target_arch = "xtensa"
+))]
+pub(in crate::ota) fn hex(digest: &[u8; 32]) -> Id {
+    let digits = b"0123456789abcdef";
+    let mut out = [0; 65];
+    for (i, &byte) in digest.iter().enumerate() {
+        out[i * 2] = digits[usize::from(byte >> 4)];
+        out[i * 2 + 1] = digits[usize::from(byte & 15)];
     }
+    out
 }

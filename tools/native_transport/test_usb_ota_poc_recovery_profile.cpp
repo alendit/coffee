@@ -1,4 +1,4 @@
-// Production-extracted recovery copy callback with deterministic I/O timing.
+// Production recovery owner, real slot file and deterministic partition and SHA drivers.
 #include "usb_ota_poc.h"
 
 #include <cassert>
@@ -16,7 +16,7 @@ typedef int esp_err_t;
 #define ESP_FAIL -1
 #define ESP_ERR_INVALID_SIZE -2
 #define COFFEE_RECOVERY_YIELD_INTERVAL_BYTES (64U * 1024U)
-// COFFEE_RECOVERY_IMAGE_CHUNK_BYTES
+#define IMAGE_CHUNK_BYTES 16384
 
 struct esp_partition_t {
     uint32_t size;
@@ -34,13 +34,10 @@ static char s_slot_path[128];
 static esp_partition_t s_partition = {sizeof(s_flash)};
 static const esp_partition_t *s_main_partition = &s_partition;
 static uint8_t s_image_scratch[IMAGE_CHUNK_BYTES];
-static coffee_usb_ota_poc_recovery_profile_t s_usb_poc_recovery_profile = {};
-static uint32_t s_usb_poc_recovery_source_generation = 9;
-static uint64_t s_recovery_profile_phase_started_us = 0;
-static uint64_t s_recovery_profile_copy_total_us = 0;
-static esp_err_t s_recovery_profile_operation_result = ESP_OK;
-static int s_recovery_profile_hash_result = 0;
-static size_t s_recovery_profile_expected_bytes = 0;
+static uint32_t selected;
+static bool reject_erase, reject_close, reject_selection;
+static uint32_t persists;
+static coffee_usb_ota_poc_record_t durable;
 static uint64_t s_clock_us = 100;
 static uint32_t s_erase_calls = 0;
 static uint32_t s_read_calls = 0;
@@ -69,7 +66,7 @@ static size_t test_fread(void *destination, size_t size, size_t count,
 }
 
 static uint64_t esp_timer_get_time(void) { return s_clock_us; }
-static void vTaskDelay(uint32_t) {
+extern "C" void coffee_recovery_yield_image(void) {
     ++s_yield_calls;
     s_order.push_back('Y');
     s_clock_us += 100;
@@ -81,26 +78,30 @@ static const char *usb_poc_slot_path(uint8_t slot) {
 
 static void log_recovery_phase(const char *) {}
 
-static bool coffee_usb_ota_poc_nvs_recovery_profile_write(
+extern "C" bool coffee_usb_ota_poc_nvs_recovery_profile_write(
     const coffee_usb_ota_poc_recovery_profile_t *profile) {
     ++s_profile_write_calls;
     s_saved_profile = *profile;
     return true;
 }
 
-static void save_usb_poc_diagnostic(const char *key, uint64_t value) {
+extern "C" bool coffee_usb_ota_poc_nvs_diagnostic_write(const char *key, uint64_t value) {
+    if (!strcmp(key, "rec_select_us")) return true;
     assert(strcmp(key, "rec_copy_us") == 0);
     assert(value > 0);
     ++s_copy_diagnostic_calls;
+    return true;
 }
 
 static esp_err_t esp_partition_erase_range(const esp_partition_t *partition,
                                           size_t offset, size_t size) {
     assert(partition == s_main_partition);
     assert(offset == 0 && size % 4096U == 0 && size <= sizeof(s_flash));
+    if (persists) assert(persists == 2 && durable.state == COFFEE_USB_OTA_POC_ROLLBACK);
     ++s_erase_calls;
     s_order.push_back('E');
     s_clock_us += 50;
+    if (reject_erase) return ESP_FAIL;
     memset(s_flash, 0xff, size);
     return ESP_OK;
 }
@@ -161,8 +162,26 @@ static void mbedtls_sha256_free(mbedtls_sha256_context *context) {
     context->active = false;
 }
 
-// COFFEE_SAVE_USB_POC_RECOVERY_PROFILE
-// COFFEE_USB_POC_WRITE_MAIN_FROM_SLOT
+extern "C" bool coffee_usb_ota_poc_nvs_persist(const coffee_usb_ota_poc_record_t *record) {
+    assert(coffee_usb_ota_poc_record_valid(record));
+    durable = *record;
+    ++persists;
+    return true;
+}
+static bool select_main(void *) {
+    ++selected;
+    return !reject_selection;
+}
+static int close_source(FILE *file) {
+    const auto rc = fclose(file);
+    return reject_close ? -1 : rc;
+}
+#define fclose close_source
+extern "C" {
+#include "recovery_slot_io.inc.h"
+}
+#undef fclose
+#undef fread
 
 static void prepare_file(size_t size) {
     char template_path[] = "/tmp/coffee-recovery-profile-XXXXXX";
@@ -185,13 +204,13 @@ static void make_identity(coffee_usb_ota_poc_slot_t *identity, size_t size) {
         identity->sha256[2U * i] = hex[digest[i] >> 4U];
         identity->sha256[2U * i + 1U] = hex[digest[i] & 0x0fU];
     }
-    identity->release_id[0] = 'a';
+    memset(identity->release_id, 'a', 64);
 }
 
 static void reset_witness() {
     memset(s_flash, 0, sizeof(s_flash));
-    memset(&s_usb_poc_recovery_profile, 0,
-           sizeof(s_usb_poc_recovery_profile));
+    reject_close = reject_erase = reject_selection = false;
+    selected = persists = 0;
     memset(&s_saved_profile, 0, sizeof(s_saved_profile));
     s_clock_us = 100;
     s_erase_calls = s_read_calls = s_hash_calls = s_write_calls = 0;
@@ -208,10 +227,20 @@ int main() {
     prepare_file(size);
     coffee_usb_ota_poc_slot_t identity = {};
     make_identity(&identity, size);
+    coffee_usb_ota_poc_record_t good;
+    assert(coffee_usb_ota_poc_record_init(&good, size, identity.sha256, identity.release_id));
+    good.generation = 9;
+    coffee_usb_ota_poc_seal(&good);
+    auto copy = [&]() {
+        auto boot = good;
+        const auto result = coffee_recover_slots(&boot, s_image_scratch, sizeof(s_flash));
+        assert(!recovery_hash.active && !persists);
+        return result == COFFEE_USB_OTA_POC_RECOVERY_REBOOT_RESTORED;
+    };
 
     reset_witness();
-    assert(usb_poc_write_main_from_slot(NULL, 0, &identity));
-    assert(s_erase_calls == 1);
+    assert(copy());
+    assert(s_erase_calls == 1 && selected == 1);
     assert(s_read_calls == (size + IMAGE_CHUNK_BYTES - 1U) /
                             IMAGE_CHUNK_BYTES);
     assert(s_hash_calls == s_read_calls);
@@ -238,7 +267,7 @@ int main() {
 
     reset_witness();
     s_fail_write_call = 2;
-    assert(!usb_poc_write_main_from_slot(NULL, 0, &identity));
+    assert(!copy());
     assert(s_erase_calls == 1 && s_write_calls == 2);
     assert(s_profile_write_calls == 1 && s_copy_diagnostic_calls == 1);
     assert(s_saved_profile.valid == 1 && s_saved_profile.chunk_count == 1);
@@ -246,17 +275,52 @@ int main() {
 
     reset_witness();
     s_fail_read_call = 2;
-    assert(!usb_poc_write_main_from_slot(NULL, 0, &identity));
+    assert(!copy());
     assert(s_erase_calls == 1 && s_read_calls == 2 && s_write_calls == 1);
     assert(s_profile_write_calls == 1 && s_saved_profile.valid == 1);
     assert(s_saved_profile.bytes_read < size);
 
     reset_witness();
     s_fail_hash_call = 2;
-    assert(!usb_poc_write_main_from_slot(NULL, 0, &identity));
+    assert(!copy());
     assert(s_erase_calls == 1 && s_read_calls == 2 && s_hash_calls == 2);
     assert(s_write_calls == 1 && s_profile_write_calls == 1);
     assert(s_saved_profile.valid == 1 && s_saved_profile.chunk_count == 1);
+    reset_witness();
+    reject_erase = true;
+    assert(!copy() && !selected && !s_read_calls && s_profile_write_calls == 1);
+
+    reset_witness();
+    reject_close = true;
+    assert(!copy() && !selected && s_saved_profile.bytes_read == size);
+
+    reset_witness();
+    reject_selection = true;
+    assert(!copy() && selected == 1);
+
+    // A missing candidate after a durable pending generation must fall
+    // back to a durable rollback before erasing for the known-good copy.
+    reset_witness();
+    auto ready = good;
+    coffee_usb_ota_poc_upload_t upload;
+    char alternate[65] = {};
+    memset(alternate, 'b', 64);
+    assert(coffee_usb_ota_poc_begin_upload(&ready, size, identity.sha256, alternate, false, &upload));
+    assert(coffee_usb_ota_poc_finish_upload(&ready, &upload, size, identity.sha256, alternate));
+    const auto generation = ready.generation;
+    assert(coffee_recover_slots(&ready, s_image_scratch, sizeof(s_flash))
+           == COFFEE_USB_OTA_POC_RECOVERY_REBOOT_RESTORED);
+    assert(persists == 2 && selected == 1 && s_erase_calls == 1);
+    assert(durable.generation == generation + 2 && durable.state == COFFEE_USB_OTA_POC_ROLLBACK);
+    assert(s_saved_profile.source_generation == generation && s_saved_profile.source_slot == 0);
+
+    reset_witness();
+    good.slots[0].sha256[0] = good.slots[0].sha256[0] == '0' ? '1' : '0';
+    coffee_usb_ota_poc_seal(&good);
+    assert(!copy() && !selected && s_saved_profile.bytes_read == size);
+    reset_witness();
+    assert(truncate(s_slot_path, size - 1) == 0);
+    assert(!copy() && !s_erase_calls && !selected);
     unlink(s_slot_path);
     return 0;
 }

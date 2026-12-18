@@ -5,7 +5,6 @@ idf_component_register(
          "../../native_transport/ota_image_identity.c"
          "../../native_transport/ota_transaction.c"
          "../../native_transport/ota_journal.c"
-         "../../native_transport/usb_ota_poc.c"
          "../../native_transport/usb_ota_poc_nvs.c"
          "../../native_transport/coffee_panic_record.c"
     INCLUDE_DIRS "." "../../native_transport"

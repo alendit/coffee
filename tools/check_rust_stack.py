@@ -173,7 +173,14 @@ DIAGNOSTICS = {
 }
 OTA_COMMON = {"coffee_usb_ota_poc_record_valid", "coffee_ota_record_crc32",
                   "coffee_ota_record_select", "coffee_ota_record_valid"}
-RECOVERY_ROOTS = OTA_COMMON | {"coffee_ota_begin", "coffee_ota_advance", "coffee_usb_ota_next", "coffee_recovery_step",
+# Direct calls from the single recovery owner. The recovery graph
+# must expand every one down to ROM or a checked leaf. No allowance.
+RECOVERY_DRIVERS = {"coffee_recover_" + operation for operation in (
+    "clock", "phase", "stat", "open", "read", "close", "erase", "write",
+    "hash_start", "hash_update", "hash_end", "hash_free", "select",
+)} | {"coffee_recovery_yield_image", "coffee_usb_ota_poc_nvs_persist",
+     "coffee_usb_ota_poc_nvs_recovery_profile_write", "coffee_usb_ota_poc_nvs_diagnostic_write"}
+RECOVERY_ROOTS = OTA_COMMON | {"coffee_ota_begin", "coffee_ota_advance", "coffee_recover_slots", "coffee_recovery_step",
     "coffee_ota_release_scanner_init", "coffee_ota_release_scanner_update",
     "coffee_ota_release_scanner_finish"}
 ROOTS = OTA_COMMON | {
@@ -780,7 +787,8 @@ def check(objdump, elf, symbols, frame_sets, evidence=None, *, recovery=False):
             raise ValueError("unrecognized newlib sqrtf symbol")
         sqrtf = int(matches[0], 16)
         math[sqrtf] = (98, "__ieee754_sqrtf")
-    imports = {a: name for a, _, name in symbols if name in DIRECT_IMPORTS}
+    approved = RECOVERY_DRIVERS if recovery else DIRECT_IMPORTS
+    imports = {a: name for a, _, name in symbols if name in approved}
     transient = {a for a, name in imports.items() if name in ("sqlite3_bind_text", "sqlite3_bind_blob")}
     native = {}
     frames, graph = {}, {}

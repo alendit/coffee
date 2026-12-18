@@ -130,7 +130,7 @@ def verify_rust_bounds(rust, *, recovery=False):
             raise ValueError(f"incorrect internal peak for {name}")
         checked[addr] = peak
         native = node["platform_callees"]
-        if recovery and native or set(native.values()) - spec.DIRECT_IMPORTS:
+        if set(native.values()) - (spec.RECOVERY_DRIVERS if recovery else spec.DIRECT_IMPORTS):
             raise ValueError(f"unapproved platform import in {name}")
         dispatch = name == spec.PRESSURE or name in spec.CALLBACKS or bool(native)
         if node["excludes_external_callback"] is not dispatch:
@@ -161,9 +161,11 @@ def verify_rust_bounds(rust, *, recovery=False):
                    for name, peak in entries.items())):
         raise ValueError("inconsistent Rust entry bounds")
     if recovery:
-        if set(entries) != required or external:
-            raise ValueError("unexpected recovery entry or external callback")
-        print(f"Recovery Rust internal peak {max(entries.values())} B. No callbacks.")
+        if set(entries) != required or set(external) != {"coffee_recover_slots"}:
+            raise ValueError("unexpected recovery entry or driver caller")
+        if {name for node in graph.values() for name in node["platform_callees"].values()} != spec.RECOVERY_DRIVERS:
+            raise ValueError("missing recovery driver calls")
+        print(f"Recovery Rust internal peak {max(entries.values())} B. Checking all direct drivers.")
         return
     paths = rust["selected_task_paths"]
     if (not paths or rust["port_reserve_bytes"] < task.FIXED_PORT_RESERVE_BYTES

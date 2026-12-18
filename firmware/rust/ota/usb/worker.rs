@@ -2,7 +2,7 @@
 //! until the last close. Only a durable GOOD record permits truncation.
 //! A successful close, matching digest and durable READY precede success.
 #![forbid(unsafe_code)]
-use super::{Id, Upload};
+use super::Upload;
 use crate::ota::{
     staging::Stage,
     update,
@@ -344,12 +344,4 @@ impl Writer {
     }
 }
 
-pub(in crate::ota) fn hex(digest: &[u8; 32]) -> Id {
-    let digits = b"0123456789abcdef";
-    let mut out = [0; 65];
-    for (i, &byte) in digest.iter().enumerate() {
-        out[i * 2] = digits[usize::from(byte >> 4)];
-        out[i * 2 + 1] = digits[usize::from(byte & 15)];
-    }
-    out
-}
+pub(in crate::ota) use super::hex;

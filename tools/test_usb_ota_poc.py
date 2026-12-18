@@ -24,7 +24,6 @@ class UsbOtaPocTests(unittest.TestCase):
                 "-Wall", "-Wextra", "-Werror", "-pedantic",
                 "-I", str(ROOT / "firmware/native_transport"),
                 str(ROOT / "tools/native_transport/test_usb_ota_poc.c"),
-                str(ROOT / "firmware/native_transport/usb_ota_poc.c"),
                 *rust_link_args(), "-o", str(binary),
             ], check=False, capture_output=True, text=True)
             self.assertEqual(compile_result.returncode, 0,
@@ -39,34 +38,15 @@ class UsbOtaPocTests(unittest.TestCase):
         compiler = shutil.which("c++")
         if compiler is None:
             self.skipTest("C++ compiler unavailable")
-        recovery = (ROOT / "firmware/recovery/main/recovery_main.c").read_text()
-        helper_start = recovery.index("static void save_usb_poc_recovery_profile(")
-        helper = recovery[helper_start:
-            recovery.index("\nstatic void __attribute__((noreturn)) recovery_error(",
-                           helper_start)]
-        copy_start = recovery.index("static bool usb_poc_write_main_from_slot(")
-        copy_body = recovery[copy_start:
-            recovery.index("\nstatic bool usb_poc_persist(", copy_start)]
-        template = (ROOT /
-            "tools/native_transport/test_usb_ota_poc_recovery_profile.cpp"
-        ).read_text()
-        image_chunk_define = next(
-            line for line in recovery.splitlines()
-            if line.startswith("#define IMAGE_CHUNK_BYTES "))
-        fixture = template.replace("// COFFEE_RECOVERY_IMAGE_CHUNK_BYTES",
-                                  image_chunk_define)
-        fixture = fixture.replace("// COFFEE_SAVE_USB_POC_RECOVERY_PROFILE", helper)
-        fixture = fixture.replace("// COFFEE_USB_POC_WRITE_MAIN_FROM_SLOT",
-                                  copy_body)
         with tempfile.TemporaryDirectory() as temporary:
-            fixture_path = Path(temporary) / "recovery-profile.cpp"
             binary = Path(temporary) / "recovery-profile"
-            fixture_path.write_text(fixture)
             built = subprocess.run([
                 compiler, "-std=c++17", "-D_POSIX_C_SOURCE=200809L",
                 "-Wall", "-Wextra", "-Werror", "-I",
                 str(ROOT / "firmware/native_transport"),
-                str(fixture_path), "-o", str(binary),
+                "-I", str(ROOT / "firmware/recovery/main"),
+                str(ROOT / "tools/native_transport/test_usb_ota_poc_recovery_profile.cpp"),
+                *rust_link_args(feature="recovery-host"), "-o", str(binary),
             ], capture_output=True, text=True, check=False)
             self.assertEqual(built.returncode, 0, built.stderr)
             completed = subprocess.run([str(binary)], capture_output=True,
@@ -108,17 +88,8 @@ class UsbOtaPocTests(unittest.TestCase):
                 stub.parent.mkdir(parents=True, exist_ok=True)
                 stub.write_text('#include "network_test_platform.h"\n')
             fixture_path = directory / "receive.cpp"
-            core_object = directory / "usb-ota-poc.o"
             binary = directory / "receive"
             fixture_path.write_text(fixture)
-            built_core = subprocess.run([
-                compiler, "-std=c11", "-D_POSIX_C_SOURCE=200809L",
-                "-Wall", "-Wextra", "-Werror",
-                "-I", str(ROOT / "firmware/native_transport"), "-c",
-                str(ROOT / "firmware/native_transport/usb_ota_poc.c"),
-                "-o", str(core_object),
-            ], check=False, capture_output=True, text=True)
-            self.assertEqual(built_core.returncode, 0, built_core.stderr)
             journal_object = directory / "journal.o"
             subprocess.run([compiler, "-std=c11", "-D_POSIX_C_SOURCE=200809L",
                             "-Wall", "-Wextra", "-Werror",
@@ -132,7 +103,7 @@ class UsbOtaPocTests(unittest.TestCase):
                 "-I", str(ROOT / "firmware/native_transport"),
                 str(fixture_path),
                 str(ROOT / "firmware/native_transport/network_stream.cpp"),
-                str(core_object), str(journal_object), *rust_link_args(feature="update-host"), "-o", str(binary),
+                str(journal_object), *rust_link_args(feature="update-host"), "-o", str(binary),
             ], check=False, capture_output=True, text=True)
             self.assertEqual(built_fixture.returncode, 0, built_fixture.stderr)
             result = subprocess.run([str(binary)], check=False, cwd=directory,
@@ -161,16 +132,13 @@ class UsbOtaPocTests(unittest.TestCase):
 
     def test_recovery_and_main_owner_wiring_preserves_authority_order(self):
         native = read_native_source("data_plane.cpp")
-        recovery = (ROOT / "firmware/recovery/main/recovery_main.c").read_text()
         component = (ROOT / "firmware/native_transport/micropython.cmake").read_text()
         recovery_component = (
             ROOT / "firmware/recovery/main/CMakeLists.txt").read_text()
         startup_patch = (
             ROOT / "firmware/upstream/main.patch").read_text()
 
-        self.assertEqual(component.count("${CMAKE_CURRENT_LIST_DIR}/usb_ota_poc.c"), 2)
         self.assertEqual(component.count("${CMAKE_CURRENT_LIST_DIR}/usb_ota_poc_nvs.c"), 2)
-        self.assertIn('"../../native_transport/usb_ota_poc.c"', recovery_component)
         self.assertIn('"../../native_transport/usb_ota_poc_nvs.c"', recovery_component)
         self.assertIn("PRIV_REQUIRES esp_timer", recovery_component)
         self.assertLess(startup_patch.index("coffee_ota_watchdog_start();"),
@@ -196,35 +164,6 @@ class UsbOtaPocTests(unittest.TestCase):
         self.assertIn("profile->valid != 1U", nvs)
         self.assertIn("nvs_set_blob(", nvs)
         self.assertIn("memset(&diagnostics->recovery_profile, 0", nvs)
-
-        poc_write = recovery[
-            recovery.index("static bool usb_poc_write_main_from_slot("):
-            recovery.index("static bool usb_poc_persist(")]
-        for operation in ("esp_partition_erase_range", "fread(",
-                          "mbedtls_sha256_update", "esp_partition_write"):
-            self.assertIn(operation, poc_write)
-        self.assertLess(poc_write.index("stat(path"),
-                        poc_write.index("esp_partition_erase_range"))
-        self.assertLess(poc_write.index("esp_partition_erase_range"),
-                        poc_write.index("fread("))
-        self.assertNotIn("esp_ota_end", poc_write)
-        self.assertNotIn("partition_sha256", poc_write)
-        self.assertEqual(poc_write.count("save_usb_poc_recovery_profile("), 2)
-        copy_loop = poc_write[poc_write.index("while (ok && offset <"):
-                               poc_write.index("uint8_t digest[32]")]
-        self.assertNotIn("coffee_usb_ota_poc_nvs_", copy_loop)
-        for profile_field in (
-                "erase_us", "sd_read_us", "sha_update_us",
-                "flash_write_us", "yield_us", "yield_count",
-                "chunk_count", "bytes_read", "bytes_written"):
-            self.assertIn("s_usb_poc_recovery_profile." + profile_field,
-                          poc_write)
-        self.assertEqual(poc_write.count("save_usb_poc_recovery_profile("), 2)
-        self.assertIn("s_usb_poc_recovery_source_generation = record->generation",
-                      recovery)
-        copy_loop = poc_write[poc_write.index("while (ok && offset <"):
-                               poc_write.index("uint8_t digest[32]")]
-        self.assertNotIn("nvs_", copy_loop)
 
         status_binding = read_native_source((ROOT / "firmware/native_transport/coffee_uart.c"))
         self.assertIn("coffee_data_plane_usb_ota_poc_diagnostics(&diagnostics)",

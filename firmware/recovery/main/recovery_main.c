@@ -52,26 +52,6 @@ static nvs_handle_t s_diagnostics;
 static bool s_diagnostics_ready;
 static uint64_t s_recovery_entry_us;
 static uint64_t s_sd_mount_started_us;
-static coffee_usb_ota_poc_recovery_profile_t s_usb_poc_recovery_profile;
-static uint32_t s_usb_poc_recovery_source_generation;
-static uint64_t s_recovery_profile_phase_started_us;
-static uint64_t s_recovery_profile_copy_total_us;
-static esp_err_t s_recovery_profile_operation_result;
-static int s_recovery_profile_hash_result;
-static size_t s_recovery_profile_expected_bytes;
-
-static void save_usb_poc_recovery_profile(uint64_t copy_total_us) {
-    s_usb_poc_recovery_profile.version = 1U;
-    s_usb_poc_recovery_profile.record_bytes =
-        sizeof(s_usb_poc_recovery_profile);
-    s_usb_poc_recovery_profile.source_generation =
-        s_usb_poc_recovery_source_generation;
-    s_usb_poc_recovery_profile.copy_total_us = copy_total_us;
-    s_usb_poc_recovery_profile.valid = 1U;
-    (void)coffee_usb_ota_poc_nvs_recovery_profile_write(
-        &s_usb_poc_recovery_profile);
-}
-
 static void __attribute__((noreturn)) recovery_error(const char *message);
 
 static void save_usb_poc_diagnostic(const char *key, uint64_t elapsed_us) {
@@ -357,155 +337,17 @@ static const char *usb_poc_slot_path(uint8_t slot) {
         slot == 1 ? COFFEE_USB_OTA_POC_SLOT1_PATH : NULL;
 }
 
-static bool usb_poc_write_main_from_slot(
-    void *context, uint8_t slot,
-    const coffee_usb_ota_poc_slot_t *identity) {
-    (void)context;
-    const char *path = usb_poc_slot_path(slot);
-    if (path == NULL || identity == NULL || identity->size_bytes == 0 ||
-        identity->size_bytes > s_main_partition->size) return false;
-    struct stat info;
-    if (stat(path, &info) != 0 || info.st_size < 0 ||
-        (uint64_t)info.st_size != identity->size_bytes) return false;
-    FILE *file = fopen(path, "rb");
-    if (file == NULL) return false;
-
-    log_recovery_phase(slot == 0 ? "usb-poc-copy-slot0" :
-                       "usb-poc-copy-slot1");
-    const uint64_t copy_started_us = (uint64_t)esp_timer_get_time();
-    memset(&s_usb_poc_recovery_profile, 0,
-           sizeof(s_usb_poc_recovery_profile));
-    s_usb_poc_recovery_profile.version = 1U;
-    s_usb_poc_recovery_profile.record_bytes =
-        sizeof(s_usb_poc_recovery_profile);
-    s_usb_poc_recovery_profile.source_generation =
-        s_usb_poc_recovery_source_generation;
-    s_usb_poc_recovery_profile.source_slot = slot;
-    uint32_t erase_bytes = (identity->size_bytes + 4095U) & ~4095U;
-    s_recovery_profile_phase_started_us =
-        (uint64_t)esp_timer_get_time();
-    s_recovery_profile_operation_result = erase_bytes > s_main_partition->size ?
-        ESP_ERR_INVALID_SIZE :
-        esp_partition_erase_range(s_main_partition, 0, erase_bytes);
-    s_usb_poc_recovery_profile.erase_us +=
-        (uint64_t)esp_timer_get_time() - s_recovery_profile_phase_started_us;
-    if (s_recovery_profile_operation_result != ESP_OK) {
-        fclose(file);
-        s_recovery_profile_copy_total_us =
-            (uint64_t)esp_timer_get_time() - copy_started_us;
-        save_usb_poc_diagnostic("rec_copy_us",
-            s_recovery_profile_copy_total_us);
-        save_usb_poc_recovery_profile(s_recovery_profile_copy_total_us);
-        return false;
-    }
-    mbedtls_sha256_context hash;
-    mbedtls_sha256_init(&hash);
-    bool ok = mbedtls_sha256_starts(&hash, 0) == 0;
-    uint32_t offset = 0;
-    uint32_t next_yield = COFFEE_RECOVERY_YIELD_INTERVAL_BYTES;
-    while (ok && offset < identity->size_bytes) {
-        size_t count = identity->size_bytes - offset < sizeof(s_image_scratch) ?
-            identity->size_bytes - offset : sizeof(s_image_scratch);
-        s_recovery_profile_expected_bytes = count;
-        s_recovery_profile_phase_started_us =
-            (uint64_t)esp_timer_get_time();
-        count = fread(s_image_scratch, 1, count, file);
-        s_usb_poc_recovery_profile.sd_read_us +=
-            (uint64_t)esp_timer_get_time() - s_recovery_profile_phase_started_us;
-        s_usb_poc_recovery_profile.bytes_read += (uint32_t)count;
-        if (count != s_recovery_profile_expected_bytes) {
-            ok = false;
-            break;
-        }
-        s_recovery_profile_phase_started_us =
-            (uint64_t)esp_timer_get_time();
-        s_recovery_profile_hash_result = mbedtls_sha256_update(
-            &hash, s_image_scratch, count);
-        s_usb_poc_recovery_profile.sha_update_us +=
-            (uint64_t)esp_timer_get_time() - s_recovery_profile_phase_started_us;
-        if (s_recovery_profile_hash_result != 0) {
-            ok = false;
-            break;
-        }
-        size_t write_bytes = (count + 3U) & ~3U;
-        if (write_bytes != count) {
-            memset(s_image_scratch + count, 0xff, write_bytes - count);
-        }
-        s_recovery_profile_phase_started_us =
-            (uint64_t)esp_timer_get_time();
-        s_recovery_profile_operation_result = esp_partition_write(
-            s_main_partition, offset, s_image_scratch, write_bytes);
-        s_usb_poc_recovery_profile.flash_write_us +=
-            (uint64_t)esp_timer_get_time() - s_recovery_profile_phase_started_us;
-        if (s_recovery_profile_operation_result != ESP_OK) {
-            ok = false;
-            break;
-        }
-        offset += (uint32_t)count;
-        s_usb_poc_recovery_profile.bytes_written += (uint32_t)write_bytes;
-        ++s_usb_poc_recovery_profile.chunk_count;
-        if (offset >= next_yield) {
-            s_recovery_profile_phase_started_us =
-                (uint64_t)esp_timer_get_time();
-            vTaskDelay(1);
-            s_usb_poc_recovery_profile.yield_us +=
-                (uint64_t)esp_timer_get_time() -
-                s_recovery_profile_phase_started_us;
-            ++s_usb_poc_recovery_profile.yield_count;
-            next_yield = offset + COFFEE_RECOVERY_YIELD_INTERVAL_BYTES;
-        }
-    }
-    uint8_t digest[32] = {};
-    char actual_sha256[65] = {};
-    static const char hex[] = "0123456789abcdef";
-    if (ok && mbedtls_sha256_finish(&hash, digest) != 0) ok = false;
-    mbedtls_sha256_free(&hash);
-    if (ok) {
-        for (size_t i = 0; i < sizeof(digest); ++i) {
-            actual_sha256[i * 2U] = hex[digest[i] >> 4U];
-            actual_sha256[i * 2U + 1U] = hex[digest[i] & 0x0fU];
-        }
-        actual_sha256[64] = '\0';
-        ok = strcmp(actual_sha256, identity->sha256) == 0;
-    }
-    if (fclose(file) != 0) ok = false;
-    s_recovery_profile_copy_total_us =
-        (uint64_t)esp_timer_get_time() - copy_started_us;
-    save_usb_poc_diagnostic("rec_copy_us", s_recovery_profile_copy_total_us);
-    save_usb_poc_recovery_profile(s_recovery_profile_copy_total_us);
-    if (ok) log_recovery_phase("usb-poc-copy-verified");
-    return ok;
-}
-
-static bool usb_poc_persist(void *context,
-                            const coffee_usb_ota_poc_record_t *record) {
-    (void)context;
-    return coffee_usb_ota_poc_nvs_persist(record);
-}
-
-static bool usb_poc_select_main(void *context) {
-    (void)context;
-    const uint64_t started_us = (uint64_t)esp_timer_get_time();
-    bool selected = select_main(NULL);
-    save_usb_poc_diagnostic("rec_select_us",
-        (uint64_t)esp_timer_get_time() - started_us);
-    return selected;
-}
+#include "recovery_slot_io.inc.h"
 
 static void __attribute__((noreturn)) run_usb_poc_recovery(
     coffee_usb_ota_poc_record_t *record) {
-    s_usb_poc_recovery_source_generation = record->generation;
-    static const coffee_usb_ota_poc_recovery_ops_t usb_recovery_ops = {
-        .persist = usb_poc_persist,
-        .write_main_from_slot = usb_poc_write_main_from_slot,
-        .select_main = usb_poc_select_main,
-    };
+    _Static_assert(sizeof(s_image_scratch) == 16384, "recovery block size");
     ESP_LOGI(TAG, "USB POC generation=%lu state=%u good_slot=%u",
              (unsigned long)record->generation, record->state,
              record->good_slot);
     log_recovery_phase("usb-poc-recovery-step");
     coffee_usb_ota_poc_recovery_result_t result =
-        coffee_usb_ota_poc_recovery_step(record, &usb_recovery_ops, NULL);
+        coffee_recover_slots(record, s_image_scratch, s_main_partition->size);
     if (result == COFFEE_USB_OTA_POC_RECOVERY_ERROR) {
         recovery_error("USB POC recovery failed; recovery remains selected");
     }

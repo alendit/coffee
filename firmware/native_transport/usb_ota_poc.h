@@ -119,6 +119,7 @@ typedef enum {
     COFFEE_USB_OTA_POC_RECOVERY_REBOOT_RESTORED = 2,
 } coffee_usb_ota_poc_recovery_result_t;
 
+#ifndef ESP_PLATFORM
 typedef struct {
     bool (*persist)(void *context,
                     const coffee_usb_ota_poc_record_t *record);
@@ -126,6 +127,7 @@ typedef struct {
                     const coffee_usb_ota_poc_slot_t *identity);
     bool (*select_main)(void *context);
 } coffee_usb_ota_poc_recovery_ops_t;
+#endif
 
 typedef enum {
     COFFEE_USB_OTA_POC_CONFIRM_REJECT = 0,
@@ -176,10 +178,12 @@ coffee_usb_ota_poc_confirm_action_t coffee_usb_ota_poc_confirm_for_command(
     const coffee_usb_ota_poc_record_t *record,
     const char *command_release_id, const char *embedded_release_id,
     coffee_usb_ota_poc_record_t *updated_record);
-#endif
 coffee_usb_ota_poc_recovery_result_t coffee_usb_ota_poc_recovery_step(
     coffee_usb_ota_poc_record_t *record,
     const coffee_usb_ota_poc_recovery_ops_t *ops, void *context);
+#endif
+coffee_usb_ota_poc_recovery_result_t coffee_recover_slots(
+    coffee_usb_ota_poc_record_t *record, uint8_t *scratch, uint32_t capacity);
 
 #ifdef __cplusplus
 }

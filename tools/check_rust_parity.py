@@ -453,7 +453,7 @@ def run():
                         archive, "-lm", "-o", binary], check=True)
         subprocess.run([binary], check=True)
         subprocess.run(["cc", "-std=c11", *flags, ROOT / "tools/native_transport/compare_usb_ota.c",
-                        ROOT / "firmware/native_transport/usb_ota_poc.c", work / "usb_ota_poc.o",
+                        work / "usb_ota_poc.o",
                         archive, "-lm", "-o", binary], check=True)
         subprocess.run([binary], check=True)
         reference = upstream("machine_event_subscription.h")
