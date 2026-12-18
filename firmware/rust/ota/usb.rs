@@ -9,6 +9,7 @@ pub(super) mod authority;
 mod install;
 pub(super) mod receive;
 mod status;
+pub(super) mod trial;
 #[cfg(any(feature = "update-host", target_arch = "xtensa"))]
 pub(super) mod worker;
 
@@ -234,7 +235,7 @@ pub unsafe extern "C" fn coffee_usb_ota_poc_candidate_matches(
     r.candidate(generation, slot, size, digest, release)
 }
 
-// Only the pending alternate image may stamp a candidate panic context.
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn coffee_usb_trial_slot(
     record: Option<&Authority>,
@@ -244,15 +245,8 @@ pub unsafe extern "C" fn coffee_usb_trial_slot(
     let Some(record) = record else {
         return -1;
     };
-    if !main || !record.valid() || record.state != PENDING {
-        return -1;
-    }
-    let slot = record.alternate();
-    if unsafe { read_hex::<true>(release) } == Some(&record.slots[slot].release) {
-        slot as i32
-    } else {
-        -1
-    }
+    trial::candidate(record, main, unsafe { read_hex::<true>(release) })
+        .map_or(-1, |(slot, _)| slot as i32)
 }
 
 #[cfg(not(target_arch = "xtensa"))]
@@ -264,15 +258,14 @@ pub unsafe extern "C" fn coffee_usb_ota_poc_runtime_release_matches(
     unsafe { read_hex::<true>(command).is_some_and(|id| Some(id) == read_hex::<true>(embedded)) }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_usb_ota_poc_should_hold_candidate_boot(
     record: Option<&Authority>,
-    running: bool,
+    main: bool,
     pending: bool,
 ) -> bool {
-    running
-        && pending
-        && record.is_some_and(|r| r.valid() && r.state == PENDING && r.fail_boot != 0)
+    record.is_some_and(|r| trial::hold(r, main, pending))
 }
 
 #[repr(i32)]

@@ -170,19 +170,15 @@ bool coffee_usb_ota_poc_candidate_matches(
     const coffee_usb_ota_poc_record_t *record, uint32_t expected_generation,
     uint8_t expected_slot, uint32_t expected_size_bytes,
     const char *expected_sha256, const char *expected_release_id);
-#endif
 bool coffee_usb_ota_poc_prepare_activation(
     coffee_usb_ota_poc_record_t *record);
 int32_t coffee_usb_trial_slot(const coffee_usb_ota_poc_record_t *record,
                               bool running_main_slot, const char *release);
-#ifndef ESP_PLATFORM
 bool coffee_usb_ota_poc_runtime_release_matches(
     const char *expected_release_id, const char *embedded_release_id);
-#endif
 bool coffee_usb_ota_poc_should_hold_candidate_boot(
     const coffee_usb_ota_poc_record_t *record, bool running_main_slot,
     bool pending_verify);
-#ifndef ESP_PLATFORM
 coffee_usb_ota_poc_confirm_action_t coffee_usb_ota_poc_confirm(
     const coffee_usb_ota_poc_record_t *record,
     const char *runtime_release_id,

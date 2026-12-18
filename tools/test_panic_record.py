@@ -846,6 +846,8 @@ class PanicRecordTests(unittest.TestCase):
 #include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
+#include <string.h>
+#include <stdlib.h>
 #include "usb_ota_poc_nvs.h"
 #include "coffee_ota_bootwatch.h"
 typedef enum { ESP_OTA_IMG_UNDEFINED, ESP_OTA_IMG_PENDING_VERIFY } esp_ota_img_states_t;
@@ -861,13 +863,33 @@ static const esp_partition_t running = {1};
 static bool pending, start_failed, healthy, saved;
 static int launches, stopped, restarts, delay_count;
 static void (*task)(void *);
-const char coffee_release_payload_id[] = "";
+static coffee_usb_ota_poc_record_t boot_record;
+static bool present, rtc_ok, deliberate;
+static int stamped;
+const char coffee_release_payload_id[] =
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+static const char other[] =
+    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 coffee_usb_ota_poc_lookup_t coffee_usb_ota_poc_nvs_load(coffee_usb_ota_poc_record_t *record) {
-    (void)record; return COFFEE_USB_OTA_POC_LOOKUP_ABSENT;
+    if (!present) return COFFEE_USB_OTA_POC_LOOKUP_ABSENT;
+    *record = boot_record;
+    return COFFEE_USB_OTA_POC_LOOKUP_PRESENT;
 }
 bool coffee_panic_record_set_candidate_trial(const char *id,const char *release,
                                               uint32_t generation,uint8_t slot) {
-    (void)id; (void)release; (void)generation; (void)slot; assert(0);
+    assert(!strcmp(id, other) && !strcmp(release, coffee_release_payload_id));
+    assert(generation==boot_record.generation && slot==1);
+    ++stamped;
+    return rtc_ok;
+}
+static void candidate(const char *identity, bool fail_boot) {
+    coffee_usb_ota_poc_upload_t upload;
+    assert(coffee_usb_ota_poc_record_init(&boot_record, 100, other, other));
+    assert(coffee_usb_ota_poc_begin_upload(&boot_record, 101, other,
+                                          identity, fail_boot, &upload));
+    assert(coffee_usb_ota_poc_finish_upload(&boot_record, &upload, 101, other, identity));
+    assert(coffee_usb_ota_poc_prepare_activation(&boot_record));
+    present=true;
 }
 int64_t esp_timer_get_time(void) { return now; }
 const esp_partition_t *esp_ota_get_running_partition(void) { return &running; }
@@ -882,6 +904,10 @@ int xTaskCreate(void (*entry)(void *),const char *name,int bytes,void *arg,int p
 }
 void vTaskDelete(void *arg) { (void)arg; ++stopped; }
 void vTaskDelay(uint32_t delay) {
+    if (deliberate) {
+        assert(delay==1000 && stamped==1 && launches==1);
+        _Exit(0);
+    }
     assert(delay==250 && ++delay_count<=600);
     now += delay*1000;
     if (healthy) pending=false;
@@ -893,11 +919,31 @@ bool coffee_panic_record_boot_timeout(uint32_t elapsed, uint32_t timeout) {
 }
 void esp_restart(void) { assert(start_failed || saved); ++restarts; }
 #include "coffee_ota_bootwatch.c"
-int main(void) {
+int main(int argc, char **argv) {
+    (void)argv;
+    if (argc==2) {
+        pending=deliberate=true;
+        candidate(coffee_release_payload_id,true);
+        coffee_ota_watchdog_start();
+        coffee_usb_ota_poc_test_hold_if_requested();
+        return 2;
+    }
     now = (1ULL<<32)-1000;
     coffee_ota_watchdog_start();
     coffee_usb_ota_poc_test_hold_if_requested();
     assert(!launches && !coffee_ota_watchdog_trial_active());
+    candidate(other,false);
+    coffee_usb_ota_poc_test_hold_if_requested();
+    assert(!stamped && !coffee_ota_watchdog_trial_active());
+    candidate(coffee_release_payload_id,true);
+    coffee_usb_ota_poc_test_hold_if_requested();
+    assert(stamped==1 && !coffee_ota_watchdog_trial_active());
+    rtc_ok=true;
+    coffee_usb_ota_poc_test_hold_if_requested();
+    assert(stamped==2 && coffee_ota_watchdog_trial_active());
+    present=false;
+    coffee_usb_ota_poc_test_hold_if_requested();
+    assert(stamped==2 && !coffee_ota_watchdog_trial_active());
     pending=start_failed=true;
     coffee_ota_watchdog_start();
     assert(launches==1 && restarts==1);
@@ -937,6 +983,10 @@ int main(void) {
                 capture_output=True, text=True)
             self.assertEqual(completed.returncode, 0,
                              completed.stdout + completed.stderr)
+
+            # A requested failure parks only after installing the deadline.
+            # The simulated task exits at the first one-second sleep.
+            subprocess.run([str(executable), "hold"], cwd=ROOT, timeout=5, check=True)
 
     def test_raw_repl_reader_is_bounded_chunked_and_uses_machine_mem32(self):
         expected = bytes((index * 17) & 0xFF for index in range(1024))

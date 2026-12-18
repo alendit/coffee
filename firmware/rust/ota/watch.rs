@@ -39,8 +39,14 @@ impl Watch {
     pub(super) fn active(&self) -> bool {
         self.pending.load(Acquire) || self.trial.load(Acquire)
     }
-    pub(super) fn trial(&self, recorded: bool) {
+    pub(super) fn trial(&self, recorded: bool, hold: bool, service: impl Fn(u8, u32, u32) -> u64) {
         self.trial.store(recorded, Release);
+        if hold {
+            super::watch_adapter::announce();
+            loop {
+                service(WAIT, 1000, 0);
+            }
+        }
     }
     pub(super) fn elapsed(&self, now: u64) -> u64 {
         let start = ((self.high.load(Acquire) as u64) << 32) | self.low.load(Acquire) as u64;
