@@ -43,15 +43,21 @@ pub(in crate::ota) struct Session {
 }
 
 impl Session {
-    pub(in crate::ota) fn open(req: &mut UpdateRequest, io: &mut Io) -> Result<(Self, u8), u8> {
+    // Initialize in the binding's slot. Returning a Session by value kept
+    // two extra copies live across queue cancellation on Xtensa.
+    pub(in crate::ota) fn open(
+        storage: &mut MaybeUninit<Self>,
+        req: &mut UpdateRequest,
+        io: &mut Io,
+    ) -> u8 {
         req.machine_off = 1;
         let Some(block) = sender::begin(req) else {
             if req.poc_lease != 0 {
                 sender::abandon(req.poc_lease);
             }
-            return Err(START_FAILED);
+            return START_FAILED;
         };
-        let mut session = Self {
+        let session = storage.write(Self {
             block,
             lease: req.poc_lease,
             size: req.size_bytes,
@@ -63,12 +69,8 @@ impl Session {
             profiled: 0,
             bulk_us: 0,
             ack_us: 0,
-        };
-        let action = session.emit(io, req.poc_target_slot, req.expected_generation);
-        if action == READY_FAILED {
-            return Err(action);
-        }
-        Ok((session, action))
+        });
+        session.emit(io, req.poc_target_slot, req.expected_generation)
     }
 
     pub(in crate::ota) fn block(&self) -> &Loan {

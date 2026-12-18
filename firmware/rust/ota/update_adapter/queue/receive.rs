@@ -122,13 +122,7 @@ unsafe extern "C" fn coffee_usb_receive_open(
         return START_FAILED;
     };
     req.fail_candidate_boot = fail.into();
-    match Session::open(&mut req, io) {
-        Ok((session, action)) => {
-            storage.write(session);
-            action
-        }
-        Err(error) => error,
-    }
+    Session::open(storage, &mut req, io)
 }
 
 #[unsafe(no_mangle)]

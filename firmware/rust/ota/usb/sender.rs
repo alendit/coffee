@@ -111,6 +111,8 @@ pub(in crate::ota) fn begin(req: &mut Request) -> Option<Loan> {
     }
 }
 
+// Release the block descriptor frame before an ACK or cancellation.
+#[inline(never)]
 pub(in crate::ota) fn write(lease: u32, length: u32) -> Option<u32> {
     if lease == 0 || !(1..=BLOCK).contains(&length) {
         return None;
