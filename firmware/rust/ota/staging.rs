@@ -18,27 +18,37 @@ pub(super) struct Stage {
 
 // The request carries the same validated, immutable transaction ID on
 // every turn. No file path has to survive a failed or superseded upload.
+#[derive(Clone, Copy)]
 pub(super) struct Path([u8; 90]);
-impl Path {
-    fn new(id: &Id, suffix: &[u8]) -> Result<Self> {
-        if !valid_id(id) {
+#[derive(Clone, Copy)]
+pub(super) struct Paths {
+    pub(super) candidate: Path,
+    pub(super) partial: Path,
+}
+impl Paths {
+    pub(super) const EMPTY: Self = Self {
+        candidate: Path([0; 90]),
+        partial: Path([0; 90]),
+    };
+    pub(super) fn fill(&mut self, req: &Request) -> Result<&Self> {
+        if !valid_id(&req.transaction_id) {
             return Err(c"invalid OTA transaction");
         }
-        let mut path = Self([0; 90]);
-        for (out, byte) in path
+        self.candidate.set(&req.transaction_id, b".candidate");
+        self.partial.set(&req.transaction_id, b".part");
+        Ok(self)
+    }
+}
+impl Path {
+    fn set(&mut self, id: &Id, suffix: &[u8]) {
+        for (out, byte) in self
             .0
             .iter_mut()
+            .take(89)
             .zip(b"/sd/coffee-ota/".iter().chain(&id[..64]).chain(suffix))
         {
             *out = *byte;
         }
-        Ok(path)
-    }
-    fn candidate(req: &Request) -> Result<Self> {
-        Self::new(&req.transaction_id, b".candidate")
-    }
-    fn partial(req: &Request) -> Result<Self> {
-        Self::new(&req.transaction_id, b".part")
     }
     pub(super) fn bytes(&self) -> &[u8; 90] {
         &self.0
@@ -47,26 +57,27 @@ impl Path {
 
 impl Stage {
     #[inline(never)]
-    pub(super) fn begin(req: &Request) -> Result<Option<Self>> {
+    pub(super) fn begin(req: &Request, scratch: &mut io::Scratch) -> Result<Option<Self>> {
         io::operation(c"ota-begin", false);
         if !io::directory() {
             return Err(c"cannot create OTA staging directory");
         }
-        let candidate = Path::candidate(req)?;
-        if let Some(size) = io::size(&candidate) {
+        let paths = scratch.paths(req)?;
+        let candidate = &paths.candidate;
+        if let Some(size) = io::size(candidate) {
             io::operation(c"ota-verify-candidate", true);
-            if size == req.size_bytes && io::digest(&candidate, size) == Some(req.sha256) {
+            if size == req.size_bytes && io::digest(candidate, size) == Some(req.sha256) {
                 return Ok(None);
             }
             return Err(c"transaction identity already has different staged bytes");
         }
-        let path = Path::partial(req)?;
+        let path = &paths.partial;
         io::operation(c"ota-stage-open", true);
-        let mut file = File::create(&path).ok_or(c"cannot create OTA staging file")?;
+        let mut file = File::create(path).ok_or(c"cannot create OTA staging file")?;
         file.unbuffered();
         let Some(hash) = Hash::begin() else {
             drop(file);
-            io::discard(&path);
+            io::discard(path);
             return Err(c"cannot initialize OTA integrity verification");
         };
         Ok(Some(Self {
@@ -130,7 +141,7 @@ impl Stage {
     }
 
     #[inline(never)]
-    pub(super) fn complete(self, req: &Request) -> Result {
+    pub(super) fn complete(self, req: &Request, scratch: &mut io::Scratch) -> Result {
         io::operation(c"ota-close-candidate", true);
         if !self.file.close() {
             return Err(c"OTA staging file close failed");
@@ -147,7 +158,8 @@ impl Stage {
             return Err(c"OTA image release identity mismatch");
         }
         io::operation(c"ota-commit-candidate", true);
-        if !io::rename(&Path::partial(req)?, &Path::candidate(req)?) {
+        let paths = scratch.paths(req)?;
+        if !io::rename(&paths.partial, &paths.candidate) {
             return Err(c"cannot finalize durable OTA image");
         }
         Ok(())

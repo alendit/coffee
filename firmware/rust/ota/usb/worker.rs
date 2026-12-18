@@ -53,7 +53,7 @@ impl Worker {
             RECEIVE_FINISH => self.finish(req, scratch),
             RECEIVE_ABORT => self.abort(req),
             update::BEGIN | update::STREAM | update::COMPLETE if io::absent() => {
-                self.journal(req, mounted)
+                self.journal(req, mounted, scratch)
             }
             _ if io::absent() => return false,
             crate::ota::update::CONFIRM => super::authority::health(req, scratch),
@@ -75,7 +75,7 @@ impl Worker {
     }
 
     #[inline(never)]
-    fn journal(&mut self, req: &Request, mounted: bool) -> Result {
+    fn journal(&mut self, req: &Request, mounted: bool, scratch: &mut io::Scratch) -> Result {
         if req.kind == update::STREAM {
             io::operation(c"ota-stream", false);
             let result = match &mut self.0 {
@@ -98,7 +98,7 @@ impl Worker {
             Err(c"SD storage is unavailable")
         } else if req.kind == update::BEGIN {
             self.0 = Active::Idle;
-            Stage::begin(req).map(|stage| {
+            Stage::begin(req, scratch).map(|stage| {
                 let existing = stage.is_none();
                 if let Some(writer) = stage {
                     self.0 = Active::Journal(writer);
@@ -108,7 +108,7 @@ impl Worker {
         } else {
             match core::mem::replace(&mut self.0, Active::Idle) {
                 Active::Journal(stage) if locked(|s| s.current(req)) => stage
-                    .complete(req)
+                    .complete(req, scratch)
                     .map(|()| locked(|s| s.state(update::STAGED, &[]))),
                 _ => Err(c"OTA staging file is incomplete or not durable"),
             }

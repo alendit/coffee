@@ -4,7 +4,7 @@
 use super::{Buffer, Update};
 use crate::ota::{
     record::{Id, read_hex},
-    staging::Path,
+    staging::{Path, Paths},
     stream_adapter as stream,
     usb::{Authority, receive::BLOCK, worker::Worker},
 };
@@ -70,16 +70,30 @@ pub(in crate::ota) fn clock() -> u64 {
 pub(in crate::ota) fn publish_job(job: u32, state: u8, error: Option<&'static CStr>) {
     unsafe { coffee_slot_job(job, state, error.map_or(ptr::null(), CStr::as_ptr)) }
 }
-// The existing storage arena is exclusive to this turn. Never borrow
-// uninitialized bytes as an Authority, even on a failed lookup.
-#[repr(transparent)]
-pub(in crate::ota) struct Scratch(MaybeUninit<Authority>);
+// Each access initializes its union member before taking a reference.
+// The mutable borrow excludes any other use of this storage-turn arena.
+#[repr(C)]
+pub(in crate::ota) union Scratch {
+    record: MaybeUninit<Authority>,
+    paths: MaybeUninit<Paths>,
+}
+const _: () = {
+    assert!(size_of::<Scratch>() == size_of::<Authority>());
+    assert!(align_of::<Scratch>() == align_of::<Authority>());
+};
 impl Scratch {
+    pub(in crate::ota) fn paths(&mut self, req: &Request) -> Result<&Paths, &'static CStr> {
+        unsafe { self.paths.write(Paths::EMPTY) }.fill(req)
+    }
     pub(in crate::ota) fn clear(&mut self) -> &mut Authority {
-        self.0.write(Authority::EMPTY)
+        unsafe { self.record.write(Authority::EMPTY) }
     }
     pub(in crate::ota) fn current(&mut self) -> Option<&mut Authority> {
-        locked(|s| s.slots.present().map(|record| self.0.write(*record)))
+        locked(|s| {
+            s.slots
+                .present()
+                .map(|record| unsafe { self.record.write(*record) })
+        })
     }
 }
 pub(in crate::ota) fn persist(record: &Authority) -> bool {
