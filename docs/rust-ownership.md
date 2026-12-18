@@ -43,13 +43,25 @@ the [SD journal](../firmware/rust/ota/journal.rs) to take over.
 The [dual-slot installer](../firmware/rust/ota/usb/install.rs) rechecks
 the queued generation, digest and embedded release before boot selection.
 
-The [recovery state machine](../firmware/rust/ota/recovery.rs) chooses
-the next boot action. In dual-slot mode the [Rust owner](../firmware/rust/ota/usb/recover.rs)
-persists pending or rollback before erasing the main partition.
-The [transfer](../firmware/rust/ota/usb/flash.rs) owns a 16 KiB block,
-checks length before erase, hashes only image bytes and pads the final
-flash write. A failed candidate write or boot selection follows the same
-rollback path as a reset while pending.
+The [recovery entry](../firmware/rust/ota/recovery.rs) confirms recovery
+before writes. [Board setup](../firmware/rust/ota/board.rs) programs the
+rails and verifies LCD release before mounting the SD card. A single
+[diagnostic session](../firmware/rust/ota/report.rs) follows the boot
+through both transfer paths. It preserves the failure phase and warns
+once below 2,048 free stack bytes. Diagnostic storage is optional.
+Only a missing update authority permits the SD path.
+
+[Dual-slot rollback](../firmware/rust/ota/usb/recover.rs) commits intent
+before erasing the main partition. The [transfer](../firmware/rust/ota/usb/flash.rs)
+hashes only image bytes and pads the final flash write. A failed
+candidate write or boot selection follows the same rollback path as a
+reset while pending.
+
+[SD recovery](../firmware/rust/ota/sd.rs) borrows the same 16 KiB block.
+The [image verifier](../firmware/rust/ota/image.rs) checks segment bounds,
+checksum, appended hash, journal digest and embedded release in one pass.
+An unfinished OTA handle aborts on drop. Finalization consumes it even on
+error. The transaction verifies the partition before selecting it for boot.
 
 ## Lifetime rules
 
@@ -199,7 +211,7 @@ side consists only of bindings and platform operations.
 | Platform resource setup and cleanup, binding and UART lifecycle handoffs | [Data-plane startup](../firmware/native_transport/data_plane_startup.inc.hpp), [workspace binding](../firmware/native_transport/coffee_machine_session.inc.h), [UART lifecycle](../firmware/native_transport/coffee_uart_lifecycle.inc.h) |
 | Brew event handoff, display publication and BLE callback handling | [Brew lifecycle events](../firmware/native_transport/data_plane_brew_lifecycle_events.inc.hpp), [display owner](../firmware/native_transport/data_plane_display_owner.inc.hpp), [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) |
 | Storage queue delivery and status publication | [Shot requests](../firmware/native_transport/data_plane_shot_request.inc.hpp), [storage status](../firmware/native_transport/data_plane_storage_status_api.inc.hpp) |
-| Upload queue delivery, journal file protocol, board setup and SD recovery | [Queue](../firmware/native_transport/usb_receiver.inc.hpp), [journal I/O](../firmware/native_transport/ota_journal.c), [recovery](../firmware/recovery/main/recovery_main.c) |
+| Upload queue delivery, journal file protocol and NVS record handling | [Queue](../firmware/native_transport/usb_receiver.inc.hpp), [journal I/O](../firmware/native_transport/ota_journal.c), [NVS](../firmware/native_transport/usb_ota_poc_nvs.c) |
 
 The adapters must enforce initialization, alignment, lock scope and
 non-reentry. Rust lifetimes cannot enforce the end of a raw pointer loan
@@ -235,6 +247,11 @@ backup reuse, remount after a corrupt NVS lookup and failed boot marking.
 The [recovery replay](../tools/native_transport/test_usb_ota_poc_recovery_profile.cpp)
 uses a real slot file and simulated partition. It checks the flash bytes,
 failure order, rollback, profile format and work between yields.
+The [boot replay](../tools/native_transport/test_sd_recovery.c) runs the
+production recovery entry with simulated board and flash operations.
+It covers both boot paths, corrupt authority, failed confirmation, low
+stack warnings, interrupted writes and a failed partition readback.
+The verifier also reads the stamped main image when a bundle is present.
 
 With the [host dependencies](firmware-build.md) installed, run the replay
 and lifecycle checks from the repository root.
@@ -243,7 +260,7 @@ and lifecycle checks from the repository root.
 python3 -m unittest \
   tools.test_shot_storage_pipeline.ShotStoragePipelineTests.test_shot_queue_keeps_boundaries_and_history_after_reading_loss \
   tools.test_native_brew_data_plane tools.test_machine_boot tools.test_shot_store \
-  tools.test_ota_batches tools.test_usb_ota_poc
+  tools.test_ota_batches tools.test_usb_ota_poc tools.test_recovery_image_verifier
 ```
 
 This tests the integrated path with simulated timing, queues and drivers.

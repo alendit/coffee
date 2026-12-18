@@ -25,7 +25,7 @@ bounds before these paths can establish freedom from stack overflow.
 | Touch | 3,072 | 2,512 | 1,552 | 1,552 | 960 |
 | Display | 4,096 | 3,536 | 2,928 | 2,928 | 608 |
 | M5 speaker mixer | 3,072 | 2,512 | 1,824 | 1,824 | 688 |
-| Recovery `app_main` | 8,704 | 6,016 | 4,544 | 4,544 | 1,472 |
+| Recovery `app_main` | 8,704 | 6,016 | 3,792 | 3,792 | 2,224 |
 
 The [port check](../tools/check_telemetry_stack.py) reserves 352 bytes
 for the 316-byte coprocessor save area rounded to 320, up to 16 for
@@ -162,8 +162,8 @@ questions.
 2. The [startup and OTA checks](../tools/check_storage_startup_stack.py)
    retain the 224-byte Rust owner, add the selected compiled caller frames
    and charge the full ceiling where the call can reach storage I/O.
-   The guarded update path uses 4,752 bytes and journal loading at mount
-   uses 4,512. The maximum across guarded paths is 4,752 bytes. The selected SQL
+   The guarded update path uses 4,832 bytes and journal loading at mount
+   uses 4,512. The maximum across guarded paths is 4,832 bytes. The selected SQL
    chains include parser, preparation, event, loss and cleanup frames.
    They cannot bound every SQLite execution.
 3. The joined graph follows Rust update commands and shot
@@ -177,7 +177,7 @@ questions.
 
 | Open entry | Live before call | Required upper limit for whole invocation |
 | --- | ---: | ---: |
-| `esp_log` | 1,408 | 4,176 |
+| `esp_log` | 1,504 | 4,080 |
 | `sqlite3_close`, `sqlite3_finalize` | 1,312 | 4,272 |
 | `sqlite3_prepare_v2`, `sqlite3_step` | 1,200 | 4,384 |
 | `sqlite3_column_bytes`, `sqlite3_column_text` | 1,152 | 4,432 |
@@ -245,18 +245,21 @@ any reentry. A successful replay gives no such bound.
 5. The [recovery pass](../tools/check_recovery_stack.py) starts at
    `app_main` and includes the recovery executor, console, flash, FAT,
    SD, DMA, NVS and restart paths. It requires a reachable graph with
-   no external subtree allowance. The 11 Rust entries have a 496-byte
-   internal maximum in 32 functions. The full recovery graph has 1,374 functions.
-   For dual-slot recovery, the verifier checks every Rust driver address
-   and retained frame against the joined graph. It independently requires
-   file read, flash erase and write, SHA update and finish, NVS commit,
-   delay and boot selection below `coffee_recover_slots`. This entry
-   uses 3,232 bytes including drivers.
+   no external subtree allowance. The 8 Rust entries reach a maximum
+   of 832 bytes in 45 Rust functions. The recovery graph has 1,406 functions.
+   For each entry with platform calls, the verifier checks the complete
+   set of drivers, their linked addresses and retained Rust frames. The
+   Rust boot entry uses 3,760 bytes including drivers. Below that entry,
+   board setup and SD mount reach 3,008 bytes, dual-slot recovery
+   3,232 and the SD journal transaction 3,696. These are alternative
+   peaks. The SD branch must reach the image checker, journal sync,
+   partition verification, abort and finalization. Both transfer branches
+   must reach their file, hash, boot, diagnostic and delay operations.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 279 | 838 | 221 | 58 | 3,142 | 62 |
-| Bluetooth diagnostics | 286 | 845 | 228 | 58 | 3,162 | 62 |
+| Standard | 279 | 837 | 221 | 58 | 3,141 | 62 |
+| Bluetooth diagnostics | 286 | 844 | 228 | 58 | 3,161 | 62 |
 
 The graphs overlap. The reusable Rust entry limit is 880 bytes.
 The display scheduler reaches that limit. The storage task's update worker uses 688 bytes internally and its mount
@@ -359,22 +362,22 @@ flags, toolchain or ROM require fresh evidence.
 
 ### Standard
 
-Firmware `20261218223650` was built from `fb79c243ff797be7ae53db3dd38e0a4438a033f4`.
+Firmware `20261218231342` was built from `d97ef3bef92168d9849ac61e4bb8184049f83204`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `1909b2743c39412def5984cfe49994b1f944bebdfcaea139af182dc078029cbf` |
-| `stack-checks/result.json` | `5655955271763c3aefebf6d4ba204e6af92331c2057e2be70a93f2e6c85d431b` |
-| `recovery.elf` | `03365599e1611433784d306b48ea1aaec755f363d534f9f7e213afdce45e9751` |
-| `stack-checks/recovery/result.json` | `aa7a72603b1c7722862ffa71eada0ad9565478798e7cf5cdfefb383eb2566ab9` |
+| `micropython.elf` | `c31e925749ac34f4e843b2c3627b033b640dbd8f635c14826e9e53e33c0b91d5` |
+| `stack-checks/result.json` | `169e57fbc9e9b26331bd63ea7af0f3790244b24284e7cef3102fd5cd9616ba86` |
+| `recovery.elf` | `6671b73d843f45787ff62372843e46c76ed8f6bfb198050daa5acd56983493bc` |
+| `stack-checks/recovery/result.json` | `2ad74f3ad40ad43c96b816b51ce4489db49966de653185f2d84a8e9a1722ee52` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261218223302` was built from `49eca047d397eb899f4a476b8d8d644d0091ddcf`.
+Firmware `20261218230942` was built from `5a9cb210004b824e6d2eef2a10d54a2a3ee9e17a`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `b95165ee767e122a38b953f48474a417f6cafadd34a10cd2451d695fd682dd3d` |
-| `stack-checks/result.json` | `1d2caa0fb234f4abea0309a46a070b357ec7662412365555198712950dc59446` |
-| `recovery.elf` | `0cf3f071c80b2cb5c9840fbd29eb9362de5b51bc5fddf9c62747f0cc228f123f` |
-| `stack-checks/recovery/result.json` | `5044daae237fc84bb01132d834106b67fad756e73cd30c33351df1fa91566eab` |
+| `micropython.elf` | `9636dd48968ef859457f1dab914a45f17bc12052c32f86a79cfa9f348dd43a20` |
+| `stack-checks/result.json` | `d38ab77e40f208d78869724132759a97304c8c6f71506b9595dda5fec45ad8a5` |
+| `recovery.elf` | `a4fc898528b65b652ded524e5e51b8f00265785e89687ce05bb79ac68e3f48c4` |
+| `stack-checks/recovery/result.json` | `340edd38ce2988c9d0ce9a895de2793c7321f3077c5f3022bcabbaaa6d9b585c` |
