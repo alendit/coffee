@@ -27,6 +27,7 @@
 #define COFFEE_LOG_PAGE_MAX 4096
 #define COFFEE_SHOT_JOB_RESULT_MAX 32768U
 #define COFFEE_GRAPH_POINTS 60
+#define COFFEE_TELEMETRY_FRESH_MS 5000U
 #define COFFEE_OTA_ID_BYTES 65
 #define COFFEE_DISPLAY_CAPTURE_ID_BYTES 33
 #define COFFEE_DISPLAY_CAPTURE_READ_MAX 4096
@@ -109,16 +110,6 @@ typedef enum {
     COFFEE_MACHINE_TIMER_COOLING = 6,
 } coffee_machine_timer_state_t;
 
-static inline coffee_machine_timer_state_t coffee_machine_temperature_state(
-        float temperature_c, float target_c) {
-    const float tolerance_c = 2.0f;
-    if (!isfinite(temperature_c) || !isfinite(target_c))
-        return COFFEE_MACHINE_TIMER_OFF;
-    if (temperature_c < target_c - tolerance_c) return COFFEE_MACHINE_TIMER_WARMING;
-    if (temperature_c > target_c + tolerance_c) return COFFEE_MACHINE_TIMER_COOLING;
-    return COFFEE_MACHINE_TIMER_READY;
-}
-
 static inline const char *coffee_machine_temperature_label(uint8_t state) {
     switch (state) {
         case COFFEE_MACHINE_TIMER_WARMING: return "PREHEATING";
@@ -164,6 +155,15 @@ typedef struct {
     uint8_t native_shot_timer_owned;
     uint8_t suppress_egress_brew_edges;
     uint8_t gicar_egress_gap_active;
+    uint64_t last_frame_us;
+    uint64_t powered_at_us;
+    uint32_t lcc_bytes;
+    uint32_t gicar_bytes;
+    uint32_t sequence;
+    uint32_t telemetry_dropped_seen;
+    float sensor_c;
+    uint8_t powered;
+    uint8_t stale_gap_active;
 } coffee_cycle_t;
 
 #ifdef __cplusplus
@@ -172,7 +172,7 @@ class CoffeeCycle {
 public:
     CoffeeCycle() {
         state_.brew_active = state_.brew_input_active = -1;
-        state_.shot_display_temperature_c = state_.shot_display_offset_c = NAN;
+        state_.sensor_c = state_.shot_display_temperature_c = state_.shot_display_offset_c = NAN;
     }
     CoffeeCycle(const CoffeeCycle &) = delete;
     CoffeeCycle &operator=(const CoffeeCycle &) = delete;
@@ -306,24 +306,31 @@ extern "C" {
 #endif
 #ifdef __cplusplus
 bool coffee_cycle_stop(const CoffeeCycle *, const coffee_brew_input_t *, uint64_t);
-uint8_t coffee_cycle_timer(const CoffeeCycle *, uint64_t, bool, float, float, uint32_t *);
+#ifndef ESP_PLATFORM
 void coffee_cycle_sample(CoffeeCycle *, float, float);
+bool coffee_cleaning_buttons(CoffeeCycle *, coffee_brew_input_t *, void *, bool, bool, bool);
+#endif
 void coffee_cycle_stale(CoffeeCycle *, coffee_brew_input_t *);
-void coffee_cycle_drop(CoffeeCycle *, coffee_brew_input_t *, uint64_t);
-void coffee_cycle_boundary(CoffeeCycle *, void *, uint64_t);
+bool coffee_cycle_timeout(CoffeeCycle *, coffee_brew_input_t *, void *, uint64_t);
+bool coffee_cycle_drop(CoffeeCycle *, coffee_brew_input_t *, void *, uint32_t, uint64_t);
+void coffee_cycle_boundary(CoffeeCycle *, coffee_brew_input_t *, void *, uint64_t);
+void coffee_cycle_loss(CoffeeCycle *, coffee_brew_input_t *, void *, uint64_t);
+void coffee_machine_refresh(coffee_machine_snapshot_t *, uint64_t);
+bool coffee_temperature_profile(float, float, bool, bool, float *, float *);
 void coffee_cycle_gap(CoffeeCycle *, coffee_brew_input_t *, void *, uint64_t);
 void coffee_cycle_egress(CoffeeCycle *, coffee_brew_input_t *, void *,
     const coffee_capture_record_t *, uint64_t);
 #ifndef NO_QSTR
+void coffee_cycle_gicar(CoffeeCycle *, coffee_brew_input_t *, void *, const coffee_rx_frame_t *,
+    uint64_t, const coffee_meter_view_t *);
+void coffee_telemetry_publish(const CoffeeCycle *, coffee_brew_input_t *,
+    const coffee_meter_view_t *, coffee_machine_snapshot_t *, uint64_t);
 void coffee_cycle_lcc(CoffeeCycle *, coffee_brew_input_t *, const void *,
     const coffee_capture_record_t *, const coffee_rx_frame_t *, uint64_t, uint64_t, bool);
 #endif
-void coffee_cleaning_reset(CoffeeCycle *, coffee_brew_input_t *);
 void coffee_cleaning_expire(CoffeeCycle *, uint64_t, bool);
 void coffee_cleaning_age(CoffeeCycle *, uint64_t);
 void coffee_cleaning_live(CoffeeCycle *, uint8_t);
-bool coffee_cleaning_buttons(CoffeeCycle *, coffee_brew_input_t *, void *,
-    bool pressed, bool steam, bool power_on);
 void coffee_telemetry_route(CoffeeCycle *, coffee_brew_input_t *, void *,
     const coffee_capture_record_t *, coffee_capture_turn_t *);
 #endif

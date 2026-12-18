@@ -105,7 +105,7 @@ constexpr char kShotDataDirectory[] = "/sd/coffee-data";
 constexpr char kShotDatabasePath[] = "/sd/coffee-data/coffee.sqlite3";
 constexpr uint64_t kMaxLogBytes = 100ULL * 1024ULL * 1024ULL;
 constexpr uint64_t kMaxFileBytes = 8ULL * 1024ULL * 1024ULL;
-constexpr uint32_t kFreshMs = 5000;
+constexpr uint32_t kFreshMs = COFFEE_TELEMETRY_FRESH_MS;
 constexpr uint32_t kDisplayIdleMs = 30000;
 constexpr uint64_t kCleaningChordWindowUs = COFFEE_BREW_GESTURE_WINDOW_US;
 constexpr int16_t kNoGraphPoint = INT16_MIN;
@@ -363,7 +363,6 @@ uint64_t now_us() {
  */
 #include "data_plane_display_helpers.inc.hpp"
 #include "data_plane_storage_state.inc.hpp"
-#include "data_plane_display_state_helpers.inc.hpp"
 #include "data_plane_shot_state.inc.hpp"
 #include "data_plane_storage_queues.inc.hpp"
 #include "data_plane_storage_failures.inc.hpp"

@@ -383,7 +383,7 @@ int main() {
     assert(queues[0]->length == 128 && queues[0]->size == sizeof(TelemetryInput));
     assert(queues[1]->length == 128 && queues[1]->size == sizeof(coffee_shot_event_t));
     assert(queues[2]->length == 8 && queues[2]->size == sizeof(coffee_shot_request_t));
-    assert(reader->cycle->brew_active == -1 && std::isnan(reader->sensor_c));
+    assert(reader->cycle->brew_active == -1 && std::isnan(reader->cycle->sensor_c));
     assert(brew->flow_model_revision_seen == UINT32_MAX && brew->flow_debug_slot_index == -1);
     assert(allocations.at(storage) == sizeof(ShotStorage));
     assert(allocations.at(storage->json) == kShotJobJsonBytes);

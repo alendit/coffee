@@ -12,7 +12,6 @@ DATA_PLANE_OWNER_FILES = {
         "data_plane_display_owner.inc.hpp",
         "data_plane_display_api.inc.hpp",
         "data_plane_display_capture_api.inc.hpp",
-        "data_plane_display_state_helpers.inc.hpp",
         "data_plane_display_temperature_profile.inc.hpp",
     ),
     "storage": (

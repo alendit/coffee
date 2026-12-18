@@ -13,12 +13,10 @@ void process_telemetry_record(TelemetryState *state,
     if (turn.gap) telemetry_gicar_egress_gap(state, now_us());
     if (turn.attach) state->capture_record = &record;
     if (turn.gicar) {
-        state->gicar_bytes += record.length;
         feed_gicar(state, record.bytes, record.length, turn.at_us);
     }
     if (turn.egress) process_gicar_egress_record(state, record);
     if (turn.lcc) {
-        state->lcc_bytes += record.length;
         if (turn.finished) state->frames.discard();
         feed_lcc(state, turn.use_output ? record.output_bytes : record.bytes,
                  record.length, turn.at_us);

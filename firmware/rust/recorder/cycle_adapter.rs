@@ -1,24 +1,14 @@
 //! Synchronous borrows of disjoint fields in the telemetry worker. C++
 //! decodes the queue union before lending its active payload.
 use super::{
-    CaptureTurn, Cycle, RecipeEvent, Record, Recorder, RxFrame, Signals, Start, TraceEntry,
-    cycle::Payload,
+    CaptureTurn, Cycle, MachineSnapshot, MeterView, RecipeEvent, Record, Recorder, RxFrame,
+    Signals, Start, TraceEntry, cycle::Payload,
 };
 #[unsafe(no_mangle)]
 extern "C" fn coffee_cycle_stop(c: &Cycle, s: &Signals, start: u64) -> bool {
     c.machine_stop(s, start)
 }
-#[unsafe(no_mangle)]
-extern "C" fn coffee_cycle_timer(
-    c: &Cycle,
-    now: u64,
-    available: bool,
-    temp: f32,
-    target: f32,
-    seconds: &mut u32,
-) -> u8 {
-    c.timer(now, available, temp, target, seconds)
-}
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 extern "C" fn coffee_cycle_sample(c: &mut Cycle, temp: f32, offset: f32) {
     c.sample(temp, offset);
@@ -28,12 +18,71 @@ extern "C" fn coffee_cycle_stale(c: &mut Cycle, s: &mut Signals) {
     c.stale(s);
 }
 #[unsafe(no_mangle)]
-extern "C" fn coffee_cycle_drop(c: &mut Cycle, s: &mut Signals, now: u64) {
-    c.drop_count(s, now);
+extern "C" fn coffee_cycle_gicar(
+    c: &mut Cycle,
+    s: &mut Signals,
+    rec: &mut Recorder,
+    frame: &RxFrame,
+    at: u64,
+    m: &MeterView,
+) {
+    c.receive(s, rec, frame, at, m);
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn coffee_cycle_timeout(
+    c: &mut Cycle,
+    s: &mut Signals,
+    rec: &mut Recorder,
+    at: u64,
+) -> bool {
+    c.stale_gap(s, rec, at)
 }
 #[unsafe(no_mangle)]
-extern "C" fn coffee_cycle_boundary(c: &mut Cycle, rec: &mut Recorder, at: u64) {
-    c.boundary(rec, at);
+extern "C" fn coffee_cycle_drop(
+    c: &mut Cycle,
+    s: &mut Signals,
+    rec: &mut Recorder,
+    count: u32,
+    at: u64,
+) -> bool {
+    c.dropped(s, rec, count, at)
+}
+#[unsafe(no_mangle)]
+extern "C" fn coffee_cycle_loss(c: &mut Cycle, s: &mut Signals, rec: &mut Recorder, at: u64) {
+    c.transport_loss(s, rec, at);
+}
+#[unsafe(no_mangle)]
+extern "C" fn coffee_cycle_boundary(c: &mut Cycle, s: &mut Signals, rec: &mut Recorder, at: u64) {
+    c.new_run(s, rec, at);
+}
+#[unsafe(no_mangle)]
+extern "C" fn coffee_telemetry_publish(
+    c: &Cycle,
+    s: &mut Signals,
+    m: &MeterView,
+    out: &mut MachineSnapshot,
+    at: u64,
+) {
+    out.publish(c, s, m, at);
+}
+#[unsafe(no_mangle)]
+extern "C" fn coffee_machine_refresh(out: &mut MachineSnapshot, at: u64) {
+    out.refresh(at);
+}
+#[unsafe(no_mangle)]
+extern "C" fn coffee_temperature_profile(
+    brew: f32,
+    steam: f32,
+    known: bool,
+    mode: bool,
+    target: &mut f32,
+    offset: &mut f32,
+) -> bool {
+    let (t, d, active) = crate::temperature::profile(brew, steam, known, mode);
+    *target = t;
+    *offset = d;
+    active
 }
 #[unsafe(no_mangle)]
 extern "C" fn coffee_cycle_gap(c: &mut Cycle, s: &mut Signals, rec: &mut Recorder, at: u64) {
@@ -88,10 +137,6 @@ extern "C" fn coffee_cycle_event(
     )
 }
 #[unsafe(no_mangle)]
-extern "C" fn coffee_cleaning_reset(c: &mut Cycle, s: &mut Signals) {
-    c.reset_edges(s);
-}
-#[unsafe(no_mangle)]
 extern "C" fn coffee_cleaning_expire(c: &mut Cycle, now: u64, drained: bool) {
     c.cleaning.advance(now, drained);
 }
@@ -103,6 +148,7 @@ extern "C" fn coffee_cleaning_age(c: &mut Cycle, now: u64) {
 extern "C" fn coffee_cleaning_live(c: &mut Cycle, phase: u8) {
     c.cleaning.live(phase);
 }
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 extern "C" fn coffee_cleaning_buttons(
     c: &mut Cycle,

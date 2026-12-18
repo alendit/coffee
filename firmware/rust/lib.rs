@@ -57,6 +57,7 @@ mod pressure;
 mod pump;
 mod scale;
 mod storage;
+mod temperature;
 mod thermal;
 mod workers;
 

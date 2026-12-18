@@ -29,8 +29,6 @@ class NativeBrewDataPlaneTests(unittest.TestCase):
         consumer = _extract_function(source, "static void apply_brew_terminal(") + "\n" + \
             _extract_function(source, "static void record_brew_request(") + "\n" + \
             _extract_function(source, "void process_brew_lifecycle_input(", last=True)
-        publish_timer = _extract_function(
-            source, "void telemetry_publish_shot_timer(")
         machine_stop = _extract_function(
             source, "static bool telemetry_machine_stop_observed(")
         egress_gap = _extract_function(source, "void telemetry_gicar_egress_gap(")
@@ -56,7 +54,6 @@ class NativeBrewDataPlaneTests(unittest.TestCase):
 void coffee_data_plane_control_owner_wake(void) {}
 
 enum { TELEMETRY_INPUT_BREW_LIFECYCLE = 41 };
-static const uint32_t kFreshMs = 5000U;
 #include "recipe_book.h"
 ''' + extract_cpp_struct(source, "struct TelemetryBrewLifecycleInput : coffee_recipe_event_t {") + r'''
 typedef struct {
@@ -140,9 +137,14 @@ uint32_t uxQueueMessagesWaiting(void *handle) {
 struct TelemetryState {
     CoffeeShotRecorder shot_recorder{};
     CoffeeCycle cycle{};
-    bool powered = true;
+    CoffeeMeter meter;
     coffee_brew_input_t brew_input = {};
 };
+static void publish_timer(TelemetryState *state, coffee_machine_snapshot_t *out, uint64_t at) {
+    state->cycle.seed().last_frame_us = at;
+    auto input = state->brew_input;
+    coffee_telemetry_publish(&state->cycle, &input, &state->meter.view(), out, at);
+}
 static void forwarded(TelemetryState &state, const uint8_t *bytes, uint64_t at) {
     coffee_capture_record_t record = {};
     record.direction = COFFEE_DIR_GICAR_TO_LCC;
@@ -171,7 +173,7 @@ static const coffee_shot_event_t &last_stop() {
 bool telemetry_finish_pending_brew_terminal(TelemetryState *state);
 
 ''' + function + "\n" + consumer + "\n" + pending_terminal + "\n" + \
-    recover_recording + "\n" + publish_timer + "\n" + machine_stop + "\n" + \
+    recover_recording + "\n" + machine_stop + "\n" + \
     egress_gap + r'''
 int main(void) {
     strcpy(s_recipes.seed_selected().recipe.id, "recipe-at-request");
@@ -245,7 +247,7 @@ int main(void) {
         COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
     queue.accept = true;
     TelemetryState state = {};
-    state.powered = true;
+    state.cycle.seed().powered = 1;
     coffee_cycle_sample(&state.cycle, 94.0f, 10.0f);
     state.shot_recorder.configure(recorder_emit, &recorder_events, recorder_make_start,
         &s_recipes.seed_requested().recipe);
@@ -298,7 +300,7 @@ int main(void) {
     forwarded(state, gicar_off, 250);
     assert(state.cycle->brew_active == 0 && state.cycle->shot_started_us == 230 && state.cycle->last_shot_ms == 0 &&
            stops() == 0);
-    telemetry_publish_shot_timer(&state, &timer_snapshot, 2000230);
+    publish_timer(&state, &timer_snapshot, 2000230);
     assert(timer_snapshot.timer_state == COFFEE_MACHINE_TIMER_SHOT &&
            timer_snapshot.timer_seconds == 2);
     assert(coffee_data_plane_brew_lifecycle(
@@ -329,7 +331,7 @@ int main(void) {
     assert(telemetry_machine_stop_observed(&state, &shot_live));
     forwarded(state, gicar_on, 25000240);
     forwarded(state, gicar_off, 25000250);
-    telemetry_publish_shot_timer(&state, &timer_snapshot, 25000400);
+    publish_timer(&state, &timer_snapshot, 25000400);
     assert(timer_snapshot.timer_state == COFFEE_MACHINE_TIMER_LAST_SHOT &&
            timer_snapshot.timer_seconds == 25U &&
            stops() == 1);
@@ -351,7 +353,7 @@ int main(void) {
     // No next forwarded frame before the control tick. Elapsed time still
     // comes from the execution edge recovered from the pinned request.
     telemetry_gicar_egress_gap(&state, 26200000 + 6176463);
-    telemetry_publish_shot_timer(&state, &timer_snapshot, 26200000 + 6376463);
+    publish_timer(&state, &timer_snapshot, 26200000 + 6376463);
     assert(timer_snapshot.timer_state == COFFEE_MACHINE_TIMER_SHOT &&
            timer_snapshot.timer_seconds == 6 && state.brew_input.timer_known &&
            state.shot_recorder.active() && state.cycle->native_shot_timer_owned);
@@ -385,7 +387,7 @@ int main(void) {
     s_recipes.seed_selected().recipe.pump_strength_percent = 70U;
 
     TelemetryState p3c_state = {};
-    p3c_state.powered = true;
+    p3c_state.cycle.seed().powered = 1;
     RecorderEventQueue p3c_events = {};
     coffee_cycle_sample(&p3c_state.cycle, 94.0f, 10.0f);
     p3c_state.shot_recorder.configure(recorder_emit, &p3c_events, recorder_make_start,
@@ -449,7 +451,7 @@ int main(void) {
             (at - start_us) * 4000ULL / (read_us - start_us)));
     coffee_machine_snapshot_t p3c_timer_snapshot = {};
     p3c_timer_snapshot.sample_age_ms = 0;
-    telemetry_publish_shot_timer(&p3c_state, &p3c_timer_snapshot, read_us);
+    publish_timer(&p3c_state, &p3c_timer_snapshot, read_us);
     coffee_brew_input_t stop_input = p3c_state.brew_input;
     stop_input.now_us = read_us;
     stop_input.gicar_known = 1U;
@@ -539,7 +541,7 @@ int main(void) {
         queue.last.value.brew_lifecycle);
     coffee_machine_snapshot_t stopped_timer = {};
     stopped_timer.sample_age_ms = 0;
-    telemetry_publish_shot_timer(&p3c_state, &stopped_timer, stop_us + 100000U);
+    publish_timer(&p3c_state, &stopped_timer, stop_us + 100000U);
     const coffee_shot_event_t &terminal_event =
         p3c_events.events[p3c_events.count - 1U];
     assert(terminal_event.type == COFFEE_SHOT_EVENT_TERMINAL &&
@@ -801,7 +803,7 @@ struct TelemetryState {
     coffee_shot_live_summary_t thermal_live_summary;
     coffee_drive_inlet_t thermal_flow;
     uint64_t thermal_last_sample_us;
-    float sensor_c;
+    CoffeeCycle cycle{};
     struct {
         uint64_t sensor_rx_us, heater_actual_rx_us;
         uint64_t reported_output_flow_rx_us, pump_model_flow_rx_us;
@@ -831,7 +833,7 @@ static void publish_scale_flow(uint64_t received_us, int32_t flow_cg_s) {
 int main() {
     TelemetryState state = {};
     const uint64_t now = 10000000ULL;
-    state.sensor_c = 104.0f;
+    state.cycle.seed().sensor_c = 104.0f;
     state.meter.step(COFFEE_METER_HEATER, now - 4000000ULL, true);
     state.meter.step(COFFEE_METER_HEATER, now - 900000ULL, true);
     state.meter.step(COFFEE_METER_HEATER, now - 100000ULL, false);

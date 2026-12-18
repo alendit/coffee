@@ -132,18 +132,6 @@ fn valid_or(at: u64, fallback: u64) -> u64 {
     if at != 0 { at } else { fallback }
 }
 
-fn temperature_state(on: bool, temp: f32, target: f32) -> u8 {
-    if !on || !temp.is_finite() || !target.is_finite() {
-        0
-    } else if temp < target - 2.0 {
-        1
-    } else if temp > target + 2.0 {
-        6
-    } else {
-        2
-    }
-}
-
 impl Model {
     fn windows(&mut self, o: &Observation, on: bool, active: bool) {
         let mut count = (self.window_count as usize).min(self.windows.len());
@@ -335,7 +323,8 @@ pub extern "C" fn coffee_display_model_observe(m: &mut Model, o: &Observation) {
         }
     }
     m.machine_on = u8::from(on);
-    m.frame.temperature_state = temperature_state(on, o.temperature as f32, o.target as f32);
+    m.frame.temperature_state =
+        crate::temperature::state(on, o.temperature as f32, o.target as f32);
     m.ready = u8::from(m.frame.temperature_state == 2);
     m.last_observed_us = o.now_us;
     let v = &mut m.frame.value;

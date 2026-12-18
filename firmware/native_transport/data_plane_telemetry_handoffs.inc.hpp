@@ -1,64 +1,21 @@
 
 
 bool begin_stale_gap(TelemetryState *state, uint64_t at) {
-    const bool stale = state->last_frame_us != 0 &&
-        at > state->last_frame_us &&
-        at - state->last_frame_us > static_cast<uint64_t>(kFreshMs) * 1000ULL;
-    if (!stale) {
-        state->stale_gap_active = false;
-        return false;
-    }
-    if (state->stale_gap_active) return false;
-    state->shot_recorder.stale_machine(at);
-    state->shot_recorder.native_close_thermal_recovery(at,
-        COFFEE_SHOT_THERMAL_CLOSE_POWER_OR_TELEMETRY);
+    if (!coffee_cycle_timeout(&state->cycle, &state->brew_input,
+                              &state->shot_recorder, at)) return false;
     reset_steam_mode_after_gap(state, at);
-    ++state->brew_input.telemetry_gap_generation;
-    state->brew_input.gicar_known = 0;
-    state->brew_input.lcc_known = 0;
-    state->brew_input.original_lcc_known = 0;
-    state->brew_input.original_pump = 0;
-    state->brew_input.original_valve = 0;
-    state->brew_input.original_lcc_rx_us = 0;
-    state->brew_input.brew_button = 0;
-    state->brew_input.steam_button = 0;
-    state->brew_input.hot_water_button = 0;
-    state->brew_input.pump = 0;
-    state->brew_input.valve = 0;
-    state->stale_gap_active = true;
     return true;
 }
 
 void reset_machine_activity_after_gap(TelemetryState *state) {
-    state->powered = false;
-    state->powered_at_us = 0;
     coffee_cycle_stale(&state->cycle, &state->brew_input);
 }
 
 bool telemetry_apply_drop_count(TelemetryState *state, uint32_t dropped,
                                 uint64_t now) {
-    if (dropped == state->telemetry_dropped_seen) return false;
-    state->telemetry_dropped_seen = dropped;
-    state->shot_recorder.transport_gap(now,
-        COFFEE_SHOT_QUALITY_TELEMETRY_GAP |
-        COFFEE_SHOT_QUALITY_HEAT_LOSS |
-        COFFEE_SHOT_QUALITY_HEAT_UNKNOWN_ALL);
-    ++state->brew_input.telemetry_gap_generation;
-    state->brew_input.gicar_known = 0;
-    state->brew_input.lcc_known = 0;
-    state->brew_input.original_lcc_known = 0;
-    state->brew_input.original_pump = 0;
-    state->brew_input.original_valve = 0;
-    state->brew_input.original_lcc_rx_us = 0;
-    state->brew_input.brew_button = 0;
-    state->brew_input.steam_button = 0;
-    state->brew_input.hot_water_button = 0;
-    state->brew_input.pump = 0;
-    state->brew_input.valve = 0;
+    if (!coffee_cycle_drop(&state->cycle, &state->brew_input,
+                           &state->shot_recorder, dropped, now)) return false;
     reset_steam_mode_after_gap(state, now);
-    coffee_cycle_drop(&state->cycle, &state->brew_input, now);
-    state->stale_gap_active = state->last_frame_us != 0 &&
-        now - state->last_frame_us > static_cast<uint64_t>(kFreshMs) * 1000ULL;
     return true;
 }
 
@@ -97,27 +54,10 @@ void telemetry_stop_input_boundary(TelemetryState *state, bool run_active,
                                    uint32_t lifecycle_epoch,
                                    uint64_t admission_us,
                                    uint32_t capture_sequence_cutoff) {
-    const uint32_t next_gap = coffee_stop_input_next_epoch(
-        state->brew_input.telemetry_gap_generation);
-    char cleaning_shot_id[COFFEE_SHOT_ID_BYTES] = {};
-    memcpy(cleaning_shot_id, state->brew_input.cleaning_shot_id,
-           sizeof(cleaning_shot_id));
     const uint64_t at_us = now_us();
-    coffee_cycle_boundary(&state->cycle, &state->shot_recorder, at_us);
+    coffee_cycle_boundary(&state->cycle, &state->brew_input, &state->shot_recorder, at_us);
     reset_steam_mode_after_gap(state, at_us);
-    reset_machine_activity_after_gap(state);
-    state->brew_input = {};
-    state->brew_input.telemetry_gap_generation = next_gap;
-    state->brew_input.steam_mode_known = 1;
-    if (state->cycle->cleaning.active)
-        memcpy(state->brew_input.cleaning_shot_id, cleaning_shot_id,
-               sizeof(state->brew_input.cleaning_shot_id));
-    state->brew_input.steam_mode = 0;
-    state->last_frame_us = 0;
-    state->sensor_c = NAN;
     state->meter.step(COFFEE_METER_CLEAR, at_us);
-    state->stale_gap_active = false;
-    telemetry_reset_cleaning_edges(state);
     state->stop_input_run_active = run_active;
     state->stop_input_run_generation = run_generation;
     state->stop_input_lifecycle_epoch = lifecycle_epoch;
@@ -139,26 +79,6 @@ void telemetry_sync_stop_input_run(TelemetryState *state) {
 }
 
 void telemetry_mark_stop_input_gap(TelemetryState *state, uint64_t at_us) {
-    state->shot_recorder.transport_gap(at_us,
-        COFFEE_SHOT_QUALITY_TELEMETRY_GAP |
-        COFFEE_SHOT_QUALITY_HEAT_LOSS |
-        COFFEE_SHOT_QUALITY_HEAT_UNKNOWN_ALL);
-    state->brew_input.telemetry_gap_generation = coffee_stop_input_next_epoch(
-        state->brew_input.telemetry_gap_generation);
-    state->brew_input.gicar_known = 0;
-    state->brew_input.lcc_known = 0;
-    state->brew_input.timer_known = 0;
-    state->brew_input.brew_button = 0;
-    state->brew_input.brew_button_rx_us = 0;
-    state->brew_input.brew_rise_rx_us = 0;
-    state->brew_input.last_gicar_rx_us = 0;
-    state->brew_input.last_lcc_rx_us = 0;
-    state->brew_input.original_lcc_known = 0;
-    state->brew_input.original_pump = 0;
-    state->brew_input.original_valve = 0;
-    state->brew_input.original_lcc_rx_us = 0;
+    coffee_cycle_loss(&state->cycle, &state->brew_input, &state->shot_recorder, at_us);
     reset_steam_mode_after_gap(state, at_us);
-    reset_machine_activity_after_gap(state);
-    telemetry_reset_cleaning_edges(state);
-    state->last_frame_us = 0;
 }

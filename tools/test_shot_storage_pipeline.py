@@ -220,10 +220,7 @@ int main() {
             shutil.which("g++")
         self.assertIsNotNone(compiler)
         source = read_native_source("data_plane.cpp")
-        publish_shot_timer = extract(source,
-            "void telemetry_publish_shot_timer(",
-            "\n__attribute__((noinline))\nvoid publish_machine_snapshot(")
-        cleaning_reset = extract(source, "void telemetry_reset_cleaning_edges(",
+        cleaning_reset = extract(source, "void telemetry_cleaning_qualification_advance(",
                                  "void reset_steam_mode_after_gap(")
         steam_button = extract(source, "bool observe_steam_button(",
                                "bool observe_lcc_pump_command(")
@@ -284,16 +281,7 @@ struct TestMachineEventRing { uint32_t sequence; uint32_t lost; };
 static TestMachineEventRing *s_machine_event_ring = nullptr;
 #define portENTER_CRITICAL(lock) ((void)(lock))
 #define portEXIT_CRITICAL(lock) ((void)(lock))
-struct TemperatureDisplayProfile {
-    float effective_target_c;
-    float display_offset_c;
-    bool steam_active;
-};
-static TemperatureDisplayProfile temperature_display_profile(
-    float target, float steam_target, bool known, bool steam) {
-    const bool active = known && steam;
-    return {active ? steam_target : target, active ? 0.0f : 10.0f, active};
-}
+''' + extract(source, "struct TemperatureDisplayProfile {", "struct TelemetryState {") + r'''
 static bool begin_stale_gap(struct TelemetryState *, uint64_t);
 static void reset_machine_activity_after_gap(struct TelemetryState *);
 static uint64_t now_us();
@@ -308,37 +296,22 @@ struct TelemetryState {
     CoffeeShotRecorder shot_recorder{};
     coffee_brew_input_t brew_input;
     CoffeeCycle cycle{};
-    uint64_t last_frame_us;
-    uint64_t powered_at_us;
-    float sensor_c;
-    bool powered;
-    bool stale_gap_active;
-    uint32_t gicar_bytes;
-    uint32_t lcc_bytes;
     bool stop_input_run_active;
     uint32_t stop_input_run_generation;
     uint32_t stop_input_lifecycle_epoch;
     uint32_t stop_input_capture_sequence_cutoff;
     uint64_t stop_input_admission_us;
-    uint32_t sequence;
-    float temperature_c;
 };
 
-void telemetry_reset_cleaning_edges(TelemetryState *state);
 static void reset_steam_mode_after_gap(TelemetryState *, uint64_t) {}
 ''' + stale_gap + r'''
 static void reset_machine_activity_after_gap(TelemetryState *) {}
-static bool display_snapshot_changed(const coffee_machine_snapshot_t &,
-                                    const coffee_machine_snapshot_t &) {
-    return false;
-}
 static unsigned pump_wakes;
 static unsigned prime_cancels;
 static void pump_strength_notify_worker() { ++pump_wakes; }
 static void coffee_uart_startup_prime_cancel() { ++prime_cancels; }
 
-''' + (publish_shot_timer + "\n" +
-    cleaning_reset + publish +
+''' + (cleaning_reset + publish +
     steam_button) + r'''
 #include "data_plane_gicar_parser.inc.hpp"
 #include "data_plane_telemetry_cleaning_edges.inc.hpp"
@@ -515,7 +488,7 @@ int main() {
     accept_mirrored_chunk(&state, split_start + 7, 11, 2000000, 2000100);
     assert(events.count == 1 && events.items[0].type == COFFEE_SHOT_EVENT_START);
     publish_telemetry(&state, 2000200);
-    assert(s_machine_powered_at_us == state.powered_at_us);
+    assert(s_machine_powered_at_us == state.cycle->powered_at_us);
     assert(s_snapshot.timer_state == 3 && s_snapshot.timer_seconds == 0 &&
            state.brew_input.timer_state == 3);
     accept(&state, false, 3000000);
@@ -708,7 +681,7 @@ int main() {
     cleaning.cycle.seed().cleaning.pump_level_known = 1;
     cleaning.cycle.seed().cleaning.previous_pump_on = 1;
     cleaning.cycle.seed().cleaning.last_original_lcc_rx_us = 2900000;
-    cleaning.last_frame_us = 3400201;
+    cleaning.cycle.seed().last_frame_us = 3400201;
     publish_telemetry(&cleaning, 3400201);
     assert(cleaning.cycle->cleaning.active &&
            cleaning.cycle->cleaning.flushes_completed == 2 &&
@@ -946,7 +919,7 @@ int main() {
     stale.shot_recorder.configure(emit, &stale_events, make_start, &stale_events);
     stale.shot_recorder.qualified_cycle(1000000000, 90.0f, 0.0f, false);
     stale.shot_recorder.qualified_cycle(1001000000, 90.0f, 0.0f, true);
-    stale.last_frame_us = 1001000000;
+    stale.cycle.seed().last_frame_us = 1001000000;
     coffee_pressure_event_t pressure_loss = {};
     pressure_loss.kind = COFFEE_PRESSURE_EVENT_QUALITY;
     pressure_loss.reason = COFFEE_PRESSURE_REASON_INGRESS_LOSS;
@@ -958,7 +931,7 @@ int main() {
     stale.shot_recorder.pressure_event(pressure_loss);
     assert(stale.shot_recorder.backlog().pressure_depth == 1);
     publish_telemetry(&stale, 1007000001);
-    assert(!stale.shot_recorder.active() && stale.stale_gap_active);
+    assert(!stale.shot_recorder.active() && stale.cycle->stale_gap_active);
     assert(stale.shot_recorder.backlog().pressure_depth == 0);
     assert(stale_events.count == 4);
     assert(stale_events.items[2].type == COFFEE_SHOT_EVENT_PRESSURE);
@@ -1059,9 +1032,6 @@ struct TelemetryState {
     CoffeeShotRecorder shot_recorder{};
     coffee_brew_input_t brew_input;
     CoffeeCycle cycle{};
-    uint64_t last_frame_us;
-    float sensor_c;
-    bool stale_gap_active;
     bool stop_input_run_active;
     uint32_t stop_input_run_generation;
     uint32_t stop_input_lifecycle_epoch;
@@ -1070,8 +1040,6 @@ struct TelemetryState {
 };
 static void process_telemetry_record(TelemetryState *, const coffee_capture_record_t &) {}
 static void reset_steam_mode_after_gap(TelemetryState *, uint64_t) {}
-static void reset_machine_activity_after_gap(TelemetryState *) {}
-void telemetry_reset_cleaning_edges(TelemetryState *) {}
 static coffee_shot_event_t emitted[16];
 static uint8_t emitted_count;
 static bool emit(void *, coffee_shot_event_t *event, uint32_t *loss) {
@@ -1764,7 +1732,7 @@ int main() {
                     "void pump_strength_startup_gate_notify(TelemetryState *state);"),
             extract(source, "static void telemetry_sync_scale_readiness(",
                     "\nvoid telemetry_stop_input_boundary("),
-            extract(source, "void telemetry_reset_cleaning_edges(",
+            extract(source, "void telemetry_cleaning_qualification_advance(",
                     "void reset_steam_mode_after_gap("),
             extract(source, "void reset_machine_activity_after_gap(",
                     "bool telemetry_apply_drop_count("),
@@ -2113,7 +2081,6 @@ extern "C" void coffee_capture_decide(int8_t, const char *,
     const coffee_pump_flow_debug_decision_t *);
 extern "C" bool coffee_capture_reserve(const char *);
 extern "C" void coffee_capture_complete(const char *, const coffee_pump_flow_debug_command_t *);
-void telemetry_reset_cleaning_edges(TelemetryState *state);
 
 static bool begin_stale_gap(TelemetryState *, uint64_t);
 static bool observe_steam_button(TelemetryState *, bool, uint64_t) { return false; }
@@ -3760,9 +3727,9 @@ static bool parse_gicar_cycle(TelemetryState *state, bool pressed, uint64_t at_u
     record.tx_fifo_enqueued_us = at_us + 100;
     record.timing_flags = COFFEE_TIMING_RX | COFFEE_TIMING_TX_ENQUEUE;
     memcpy(record.bytes, frame, sizeof(frame));
-    const uint32_t sequence_before = state->sequence;
+    const uint32_t sequence_before = state->cycle->sequence;
     process_telemetry_record(state, record);
-    return state->sequence == sequence_before + 1;
+    return state->cycle->sequence == sequence_before + 1;
 }
 
 static void make_brew_path_lcc_frame(bool pump, bool valve, uint8_t frame[5]) {
@@ -4730,9 +4697,9 @@ static bool patch_gicar_cycle(TelemetryState *state, bool original_pressed,
     record.output_length = sizeof(output);
     memcpy(record.bytes, original, sizeof(original));
     memcpy(record.output_bytes, output, sizeof(output));
-    const uint32_t sequence_before = state->sequence;
+    const uint32_t sequence_before = state->cycle->sequence;
     process_telemetry_record(state, record);
-    return state->sequence == sequence_before + 1;
+    return state->cycle->sequence == sequence_before + 1;
 }
 
 static bool native_gicar_reading_loss_case() {

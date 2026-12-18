@@ -27,7 +27,7 @@ void sample_shot_thermal_context(TelemetryState *state, uint64_t now,
     coffee_shot_thermal_sample_t &sample = observation.sample;
     bool raw_valid = false;
     sample.sensor_temperature_milli_c =
-        thermal_milli(state->sensor_c, &raw_valid);
+        thermal_milli(state->cycle->sensor_c, &raw_valid);
     bool offset_valid = false;
     sample.display_offset_milli_c = thermal_milli(
         display_offset_c, &offset_valid);
@@ -133,12 +133,4 @@ void sample_shot_thermal_context(TelemetryState *state, uint64_t now,
         now - state->thermal_last_sample_us < 1000000ULL) return;
     state->thermal_last_sample_us = now;
     state->shot_recorder.thermal_observation(observation);
-}
-
-void telemetry_publish_shot_timer(TelemetryState *state,
-        coffee_machine_snapshot_t *snapshot, uint64_t now) {
-    if (!state || !snapshot) return;
-    snapshot->timer_state = coffee_cycle_timer(&state->cycle, now,
-        state->powered && snapshot->sample_age_ms <= kFreshMs, snapshot->temperature_c,
-        snapshot->effective_target_temperature_c, &snapshot->timer_seconds);
 }

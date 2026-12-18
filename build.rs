@@ -52,6 +52,7 @@ const RECORDS: &[(&str, &str)] = &[
     ("brew_input", "Signals"),
     ("cleaning_state", "Cleaning"),
     ("cycle", "Cycle"),
+    ("machine_snapshot", "MachineSnapshot"),
     ("capture_turn", "CaptureTurn"),
     ("brew_runtime_snapshot", "Snapshot"),
     ("brew_request_snapshot", "Request"),
@@ -541,6 +542,12 @@ fn main() {
         out,
         "pub const SHOT_JOB_RESULT_MAX:usize={};",
         sizes["COFFEE_SHOT_JOB_RESULT_MAX"]
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "pub const TELEMETRY_FRESH_MS:u32={};",
+        sizes["COFFEE_TELEMETRY_FRESH_MS"]
     )
     .unwrap();
     for (name, rust) in RECORDS {

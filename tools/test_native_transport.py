@@ -23,9 +23,9 @@ ROOT = Path(__file__).resolve().parents[1]
 CORE_DIR = ROOT / "firmware/native_transport"
 
 
-def telemetry_test_constants(source):
+def telemetry_test_constants(source, *, include_freshness=True):
     """Compile current production timing values into telemetry witnesses."""
-    names = ("kNoGraphPoint", "kFreshMs")
+    names = ("kNoGraphPoint", "kFreshMs") if include_freshness else ("kNoGraphPoint",)
     return "\n".join(re.search(
         r"^constexpr [^;\n]+\b" + name + r"\s*=[^;]+;", source, re.M
     ).group(0) for name in names) + "\n"
@@ -73,10 +73,6 @@ ShotRecipes s_recipes;
 #define portENTER_CRITICAL(lock) ((void)(lock))
 #define portEXIT_CRITICAL(lock) ((void)(lock))
 uint64_t now_us() { return 1000; }
-bool display_snapshot_changed(const coffee_machine_snapshot_t &,
-                              const coffee_machine_snapshot_t &) {
-    return true;
-}
 '''
     observation_declaration = (
         "BrewObservationOwner s_brew_observations = {};\n"
@@ -2985,46 +2981,6 @@ int main() {
             completed = subprocess.run([str(binary)], capture_output=True)
             self.assertEqual(completed.returncode, 0, completed.stderr)
 
-    def test_cleaning_flush_snapshot_changes_trigger_display_refresh(self):
-        compiler = shutil.which("c++") or shutil.which("clang++")
-        self.assertIsNotNone(compiler)
-        source = read_native_source("data_plane.cpp")
-        start = source.index("int16_t display_temperature_tenths(")
-        end = source.index("\nvoid publish_selected_recipe(", start)
-        changed_code = source[start:end]
-        witness = r'''
-#include "data_plane.h"
-#include <cassert>
-#include <cmath>
-#include <climits>
-#include <cstring>
-constexpr int16_t kNoGraphPoint = INT16_MIN;
-''' + changed_code + r'''
-int main() {
-    coffee_machine_snapshot_t before = {};
-    coffee_machine_snapshot_t after = before;
-    assert(!display_snapshot_changed(before, after));
-
-    after.cleaning_flush_count = 1;
-    assert(display_snapshot_changed(before, after));
-    after = before;
-    after.cleaning_flush_count_uncertain = 1;
-    assert(display_snapshot_changed(before, after));
-    return 0;
-}
-'''
-        with tempfile.TemporaryDirectory(prefix="coffee-cleaning-display-refresh-") as directory:
-            path = Path(directory) / "refresh.cpp"
-            binary = Path(directory) / "refresh"
-            path.write_text(witness)
-            built = subprocess.run([compiler, "-std=c++11", "-Wall", "-Wextra",
-                                    "-Werror", "-I", str(CORE_DIR), str(path),
-                                    "-o", str(binary)], text=True,
-                                   capture_output=True)
-            self.assertEqual(built.returncode, 0, built.stderr)
-            completed = subprocess.run([str(binary)], capture_output=True)
-            self.assertEqual(completed.returncode, 0, completed.stderr)
-
     def test_heater_percent_uses_five_seconds_without_erasing_graph_history(self):
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
@@ -3041,9 +2997,9 @@ int main() {
     assert(telemetry_machine_stop_observed(&state, &timer_live));
     state.cycle.seed().native_shot_start_us = 0;
     state.cycle.seed().native_shot_stop_us = 0;
-    state.last_frame_us = 6000000;
+    state.cycle.seed().last_frame_us = 6000000;
     state.cycle.seed().brew_active = 0;
-    state.sensor_c = 100.0f;
+    state.cycle.seed().sensor_c = 100.0f;
     state.brew_input.sensor_rx_us = 6000000;
     heater_add(&state, 1000000, true);
     heater_add(&state, 2000000, false);
@@ -5917,6 +5873,7 @@ int main(void) {
         end = source.index("\nstruct TelemetryState {", start)
         profile_code = source[start:end]
         witness = r'''
+#include "data_plane.h"
 #include <cassert>
 #include <cmath>
 ''' + profile_code + r'''
@@ -5946,7 +5903,8 @@ int main() {
             binary = Path(directory) / "temperature_profile"
             path.write_text(witness)
             built = subprocess.run([compiler, "-std=c++11", "-Wall", "-Wextra",
-                                    "-Werror", str(path), "-o", str(binary)],
+                                    "-Werror", "-I", str(CORE_DIR), str(path),
+                                    *rust_link_args(), "-o", str(binary)],
                                    text=True, capture_output=True)
             self.assertEqual(built.returncode, 0, built.stderr)
             completed = subprocess.run([str(binary)], capture_output=True)
@@ -6047,7 +6005,7 @@ struct TelemetryBrewLifecycleInput {
     uint8_t reserved;
     uint64_t at_us;
 };
-''' + telemetry_test_constants(source) + r'''
+''' + telemetry_test_constants(source, include_freshness=False) + r'''
 int s_lock = 0;
 coffee_data_plane_status_t s_status = {};
 BrewObservationOwner s_brew_observations = {};
@@ -6489,7 +6447,7 @@ int main() {
     assert(!pump.meter.view().steam_mode && pump.meter.view().steam_mode_known);
     assert(pump.meter.view().steam_mode_source ==
            COFFEE_STEAM_MODE_SOURCE_LCC_CONTROL_B_0X10_PUMP_EXIT);
-    auto brew_profile = temperature_display_profile(94.0f,
+    auto brew_profile = temperature_display_profile(94.0f, 140.0f,
         pump.meter.view().steam_mode_known, pump.meter.view().steam_mode);
     assert(brew_profile.effective_target_c == 94.0f &&
            brew_profile.display_offset_c == 10.0f);
@@ -6864,9 +6822,17 @@ int main() {
     assert(cleaning_events.count == 2);
     assert(cleaning_events.types[0] == COFFEE_SHOT_EVENT_START);
     assert(cleaning_events.types[1] == COFFEE_SHOT_EVENT_DISCARD);
+    auto cleaning_view = [](const TelemetryState &state, uint64_t now) {
+        coffee_machine_snapshot_t snapshot = {};
+        auto input = state.brew_input;
+        coffee_telemetry_publish(&state.cycle, &input, &state.meter.view(), &snapshot, now);
+        assert(snapshot.timer_state == COFFEE_MACHINE_TIMER_CLEANING);
+        return snapshot;
+    };
     const uint64_t both_on_since = 5400000;
     process_lcc(&automatic_cleaning, lcc_frame(0x03), both_on_since);
-    assert(automatic_cleaning.cycle->cleaning.flushes_completed == 1);
+    const auto counted = cleaning_view(automatic_cleaning, both_on_since);
+    assert(counted.cleaning_flush_count == 1 && !counted.cleaning_flush_count_uncertain);
     process_lcc(&automatic_cleaning, lcc_frame(0x03), both_on_since + 500000);
     assert(automatic_cleaning.cycle->cleaning.flushes_completed == 1);
     auto brew_pressed_during_cleaning = gicar_frame(0x08);
@@ -6916,8 +6882,8 @@ int main() {
     process_gicar(&automatic_cleaning, next_brew_press,
                   both_on_since + 2600000, COFFEE_ORIGIN_MIRRORED, true);
     assert(automatic_cleaning.cycle->cleaning.active);
-    assert(automatic_cleaning.cycle->cleaning.flushes_completed == 0);
-    assert(automatic_cleaning.cycle->cleaning.flush_count_uncertain);
+    const auto interrupted = cleaning_view(automatic_cleaning, both_on_since + 2600000);
+    assert(interrupted.cleaning_flush_count == 0 && interrupted.cleaning_flush_count_uncertain);
     assert(automatic_cleaning.cycle->shot_started_us == 0);
     assert(!automatic_cleaning.shot_recorder.active());
     assert(cleaning_events.count == 2);
@@ -7101,7 +7067,7 @@ int main() {
         source = read_native_source("data_plane.cpp")
         uart_source = read_native_source((CORE_DIR / "coffee_uart.c"))
         state_start = source.index("struct TelemetryState {")
-        state_end = source.index("\nvoid telemetry_reset_cleaning_edges", state_start)
+        state_end = source.index("\nvoid telemetry_cleaning_qualification_advance", state_start)
         state_code = source[state_start:state_end].replace(
             "static BrewObservationOwner s_brew_observations = {};", "")
         publisher_start = source.index("void publish_shot_live_status(")
@@ -7109,7 +7075,7 @@ int main() {
             "\nconstexpr int kPumpStrengthTaskStackBytes", publisher_start)
         publisher_code = source[publisher_start:publisher_end]
         cleaning_reset_start = source.index(
-            "void telemetry_reset_cleaning_edges(")
+            "void telemetry_cleaning_qualification_advance(")
         cleaning_reset_end = source.index(
             "\nvoid reset_steam_mode_after_gap(", cleaning_reset_start)
         cleaning_reset_code = source[cleaning_reset_start:cleaning_reset_end] + "\n" + \
@@ -7633,9 +7599,8 @@ int main() {
     timer_probe.cycle.seed().native_shot_stop_us = 6000000;
     assert(telemetry_machine_stop_observed(&timer_probe, &timer_live));
     TelemetryState state = {};
-    state.last_frame_us = 1000000;
-    state.sensor_c = 130.0f;
-    state.temperature_c = 120.0f;
+    state.cycle.seed().last_frame_us = 1000000;
+    state.cycle.seed().sensor_c = 130.0f;
     heater_add(&state, 5900000, true);
     assert(!observe_steam_button(&state, false, 1000000));
     assert(observe_steam_button(&state, true, 1000000));
@@ -7643,7 +7608,7 @@ int main() {
     state.meter.point(1270, 90);
 
     publish_telemetry(&state, 6001000);
-    assert(state.stale_gap_active);
+    assert(state.cycle->stale_gap_active);
     assert(state.brew_input.telemetry_gap_generation == 1);
     assert(!state.brew_input.gicar_known && !state.brew_input.lcc_known);
     assert(!state.meter.view().steam_mode && state.meter.view().steam_mode_known);
@@ -7654,18 +7619,18 @@ int main() {
     // idle publication must preserve it instead of restarting the stale reset.
     heater_add(&state, 6500000, false);
     publish_telemetry(&state, 7001000);
-    assert(state.stale_gap_active);
+    assert(state.cycle->stale_gap_active);
     assert(state.meter.view().graph_count == 2);
     assert(state.meter.view().graph[0] == kNoGraphPoint && state.meter.view().graph[1] == kNoGraphPoint);
     assert(state.meter.view().heater_graph[0] == 100 && state.meter.view().heater_graph[1] == 50);
 
     // The published mode origin survives subsequent fresh samples.
-    state.last_frame_us = 8000000;
+    state.cycle.seed().last_frame_us = 8000000;
     assert(!observe_steam_button(&state, false, 8000000));
     assert(observe_steam_button(&state, true, 8000000));
     publish_telemetry(&state, 8100000);
     assert(s_snapshot.steam_mode && s_snapshot.steam_mode_on_us == 8000000);
-    state.last_frame_us = 9000000;
+    state.cycle.seed().last_frame_us = 9000000;
     publish_telemetry(&state, 9500000);
     assert(s_snapshot.steam_mode && s_snapshot.steam_mode_on_us == 8000000);
     return 0;
@@ -7704,7 +7669,6 @@ int main() {
 #include <cstdint>
 #include <climits>
 void coffee_data_plane_control_owner_wake() {}
-constexpr uint32_t kFreshMs = 5000;
 int s_lock = 0;
 coffee_data_plane_status_t s_status = {};
 BrewObservationOwner s_brew_observations = {};

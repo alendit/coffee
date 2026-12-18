@@ -11,9 +11,9 @@ mod events;
 pub(super) use events::Payload;
 const SHOT: u8 = 3;
 const LAST_SHOT: u8 = 4;
-const POWER_OR_TELEMETRY: u8 = 6;
+pub(super) const POWER_OR_TELEMETRY: u8 = 6;
 const TX_ENQUEUED: u8 = 0x10;
-const _: () = assert!(size_of::<Cycle>() == 176);
+const _: () = assert!(size_of::<Cycle>() <= 216);
 
 impl Cycle {
     pub(super) fn boundary(&mut self, rec: &mut Recorder, at: u64) {
@@ -28,6 +28,12 @@ impl Cycle {
         turn: &mut super::CaptureTurn,
     ) {
         turn.route(&mut self.cleaning, s, &mut self.brew_input_active, rec, r);
+        if turn.gicar != 0 {
+            self.gicar_bytes = self.gicar_bytes.wrapping_add(u32::from(r.length));
+        }
+        if turn.lcc != 0 {
+            self.lcc_bytes = self.lcc_bytes.wrapping_add(u32::from(r.length));
+        }
         if turn.finished != 0 {
             self.finish_cleaning(rec, turn.at_us);
         }
@@ -77,15 +83,7 @@ impl Cycle {
             *seconds = self.last_shot_ms / 1000;
             return LAST_SHOT;
         }
-        if !temperature.is_finite() || !target.is_finite() {
-            0
-        } else if temperature < target - 2.0 {
-            1
-        } else if temperature > target + 2.0 {
-            6
-        } else {
-            2
-        }
+        crate::temperature::state(true, temperature, target)
     }
     pub(super) fn discard(&mut self) {
         self.brew_active = -1;
@@ -96,6 +94,8 @@ impl Cycle {
         self.cleaning.reset(s, &mut self.brew_input_active);
     }
     pub(super) fn stale(&mut self, s: &mut Signals) {
+        self.powered = 0;
+        self.powered_at_us = 0;
         self.reset();
         self.discard();
         self.sample(f32::NAN, f32::NAN);

@@ -124,36 +124,7 @@ extern "C" bool coffee_data_plane_snapshot(coffee_machine_snapshot_t *snapshot) 
         s_display_rotation_state.pending ? 1U : 0U;
     snapshot->display_rotation_error = s_display_rotation_state.error;
     portEXIT_CRITICAL(&s_lock);
-    const uint64_t current_us = now_us();
-    snapshot->monotonic_us = current_us;
-    const TemperatureDisplayProfile profile = temperature_display_profile(
-        snapshot->target_temperature_c,
-        snapshot->steam_target_temperature_c, snapshot->steam_mode_known,
-        snapshot->steam_mode);
-    snapshot->effective_target_temperature_c = profile.effective_target_c;
-    snapshot->display_offset_c = profile.display_offset_c;
-    snapshot->steam_mode = profile.steam_active;
-    const uint64_t sample_age_ms = snapshot->sample_rx_us == 0 ? UINT32_MAX :
-        (current_us >= snapshot->sample_rx_us ?
-            (current_us - snapshot->sample_rx_us) / 1000ULL : 0ULL);
-    snapshot->sample_age_ms = sample_age_ms > UINT32_MAX ? UINT32_MAX :
-        static_cast<uint32_t>(sample_age_ms);
-    if (snapshot->sample_age_ms > kFreshMs) {
-        snapshot->temperature_c = NAN;
-        snapshot->sensor_temperature_c = NAN;
-        snapshot->steam_mode = false;
-        snapshot->steam_mode_known = true;
-        snapshot->steam_mode_on_us = 0;
-        snapshot->steam_mode_source = COFFEE_STEAM_MODE_SOURCE_ASSUMED_BREW;
-        snapshot->effective_target_temperature_c = snapshot->target_temperature_c;
-        snapshot->display_offset_c = 10.0f;
-    }
-    if (snapshot->timer_state == COFFEE_MACHINE_TIMER_WARMING ||
-        snapshot->timer_state == COFFEE_MACHINE_TIMER_COOLING ||
-        snapshot->timer_state == COFFEE_MACHINE_TIMER_READY) {
-        snapshot->timer_state = coffee_machine_temperature_state(
-            snapshot->temperature_c, snapshot->effective_target_temperature_c);
-    }
+    coffee_machine_refresh(snapshot, now_us());
     return true;
 }
 
