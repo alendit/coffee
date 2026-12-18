@@ -550,7 +550,6 @@ class NativeDriverIntegrationTests(unittest.TestCase):
             extract_function(data_source, 'extern "C" void coffee_brew_enter('),
             extract_function(data_source, 'extern "C" void coffee_brew_leave('),
             '#include "data_plane_record_clock.inc.hpp"',
-            extract_function(data_source, 'extern "C" bool recorder_emit_event('),
         ))
         callback_prefix = r'''
 #include "data_plane.h"
@@ -583,10 +582,6 @@ char s_firmware_revision[128] = {};
 char s_profile_revision[65] = {};
 static int queue_token = 0;
 QueueHandle_t s_shot_event_queue = &queue_token;
-bool s_shot_loss_pending = false;
-struct TestShotLoss { uint32_t generation; } s_shot_loss = {};
-uint32_t s_shot_event_queue_high_water = 0;
-uint32_t s_shot_events_dropped = 0;
 coffee_data_plane_status_t s_status = {};
 coffee_shot_event_t queued_event = {};
 static unsigned queued_events = 0;
@@ -627,17 +622,15 @@ extern "C" bool coffee_uart_preinfusion_stop_request(
         const char *, uint32_t) { return true; }
 extern "C" void coffee_data_plane_preinfusion_stop_failed(
         const char *, uint32_t) {}
-uint32_t latch_shot_loss(const coffee_shot_event_t *, uint32_t, bool) {
-    return 0;
-}
-int xQueueSend(QueueHandle_t queue, coffee_shot_event_t *event, int) {
-    assert(queue == s_shot_event_queue && event != nullptr);
+int xQueueSend(QueueHandle_t queue, const coffee_shot_event_t *event, int) {
+    assert(!lock_held && queue == s_shot_event_queue && event != nullptr);
     queued_event = *event;
     ++queued_events;
     return pdTRUE;
 }
-uint32_t uxQueueMessagesWaiting(QueueHandle_t) { return queued_events; }
-uint32_t uxQueueSpacesAvailable(QueueHandle_t) { return 16U - queued_events; }
+uint32_t uxQueueMessagesWaiting(QueueHandle_t) { assert(!lock_held); return queued_events; }
+uint32_t uxQueueSpacesAvailable(QueueHandle_t) { assert(!lock_held); return 16U - queued_events; }
+#include "data_plane_record_queue.inc.hpp"
 static void fill_boundary(char *destination, size_t capacity, char value) {
     assert(capacity > 0);
     memset(destination, value, capacity - 1);
@@ -660,16 +653,13 @@ static void reset_fixture() {
     s_pressure_status = {};
     coffee_pump_strength_worker_available(&s_pump.state, true, nullptr);
     s_pump.stop = {};
+    coffee_event_reset();
     lock_held = false;
     lock_enters = 0;
     lock_exits = 0;
     notifications = 0;
     memset(&queued_event, 0, sizeof(queued_event));
     queued_events = 0;
-    s_shot_loss_pending = false;
-    s_shot_loss.generation = 0;
-    s_shot_event_queue_high_water = 0;
-    s_shot_events_dropped = 0;
     s_status = {};
 }
 '''
@@ -681,9 +671,7 @@ static coffee_shot_event_t record_sample(const coffee_shot_start_t &shot_start,
     event.sequence = sample_index + 2;
     event.sample_index = sample_index;
     event.start = shot_start;
-    uint32_t loss_generation = 99;
-    assert(recorder_emit_event(nullptr, &event, &loss_generation));
-    assert(loss_generation == 0);
+    assert(coffee_event_emit(&event));
     return queued_event;
 }
 int main() {
@@ -772,6 +760,30 @@ int main() {
     assert(!late_partial.pump_strength_percent_valid &&
            late_partial.pump_strength_percent == 0);
 
+    // A delayed storage acknowledgement must not erase a later loss
+    // with the same revision, even if it is for the same shot.
+    s_shot_event_queue = nullptr;
+    coffee_shot_event_t event = {};
+    event.start = selected;
+    event.type = COFFEE_SHOT_EVENT_PROFILE;
+    coffee_shot_loss_t first_loss = {};
+    assert(!coffee_event_emit(&event) && !coffee_loss_snapshot(&first_loss));
+    assert(s_status.shot_queue_dropped == 0);
+    event.type = COFFEE_SHOT_EVENT_TERMINAL;
+    assert(!coffee_event_emit(&event) && coffee_loss_snapshot(&first_loss));
+    assert(s_status.shot_queue_dropped == 1 && first_loss.generation != 0);
+    s_shot_event_queue = &queue_token;
+    assert(coffee_loss_ack(first_loss.generation, first_loss.revision));
+    const auto next = coffee_event_lost(&event);
+    assert(next != first_loss.generation);
+    assert(!coffee_loss_ack(first_loss.generation, first_loss.revision));
+    coffee_shot_loss_t retry = {};
+    assert(coffee_loss_snapshot(&retry) && retry.generation == next &&
+           retry.revision == first_loss.revision);
+    assert(coffee_loss_ack(retry.generation, retry.revision));
+    assert(coffee_event_emit(&event) && !coffee_loss_snapshot(&retry));
+    assert(!lock_held && lock_enters == lock_exits);
+
     reset_fixture();
     set_short_metadata();
     wall_seconds = 0;
@@ -841,7 +853,7 @@ int main() {
             built = subprocess.run([
                 compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
                 "-I", str(ROOT / "firmware/native_transport"),
-                str(source), *rust_link_args(feature="record-host"), "-o", str(binary)],
+                str(source), *rust_link_args(feature="event-host"), "-o", str(binary)],
                 text=True, capture_output=True)
             self.assertEqual(built.returncode, 0,
                              built.stdout + built.stderr)

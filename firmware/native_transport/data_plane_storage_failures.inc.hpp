@@ -63,8 +63,8 @@ void snapshot_storage_failure_context(StorageFailureContext *context) {
     context->shot_queue_depth = s_shot_event_queue == nullptr ? 0 :
         uxQueueMessagesWaiting(s_shot_event_queue);
     portENTER_CRITICAL(&s_lock);
-    context->shot_queue_high_water = s_shot_event_queue_high_water;
-    context->shot_queue_dropped = s_shot_events_dropped;
+    context->shot_queue_high_water = s_status.shot_queue_high_water;
+    context->shot_queue_dropped = s_status.shot_queue_dropped;
     portEXIT_CRITICAL(&s_lock);
     if (s_sd_card != nullptr && esp_vfs_fat_info("/sd",
             &context->sd_total_bytes, &context->sd_free_bytes) == ESP_OK) {

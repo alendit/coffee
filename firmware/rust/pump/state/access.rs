@@ -47,6 +47,11 @@ unsafe extern "C" {
 }
 
 impl Access {
+    #[cfg(any(target_arch = "xtensa", feature = "event-host"))]
+    pub(crate) fn drive(&self) -> &super::State {
+        unsafe { &self.owner.as_ref().drive }
+    }
+
     pub(crate) fn enter() -> Self {
         let mut slot = MaybeUninit::uninit();
         unsafe {

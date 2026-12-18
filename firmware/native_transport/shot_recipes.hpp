@@ -23,7 +23,6 @@ bool coffee_recipes_update(ShotRecipes *, uint8_t);
 #ifndef ESP_PLATFORM
 void coffee_recipes_publish(ShotRecipes *, const coffee_brew_pump_decision_status_t *, uint64_t, uint64_t);
 #endif
-void coffee_recipes_stopped(ShotRecipes *, uint64_t, const char *);
 void coffee_recipes_project(const ShotRecipes *, coffee_brew_runtime_snapshot_t *);
 }
 

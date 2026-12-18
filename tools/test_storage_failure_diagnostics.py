@@ -79,8 +79,6 @@ coffee_shot_store_storage_failure_t s_first_shot_store_failure = {};
 #include "shot_storage.hpp"
 ShotStorage storage = {};
 QueueHandle_t s_shot_event_queue = nullptr;
-uint32_t s_shot_events_dropped = 7;
-uint32_t s_shot_event_queue_high_water = 6;
 void *s_sd_card = reinterpret_cast<void *>(1);
 static FakeQueue s_queue = {4};
 static uint32_t s_capture_depth = 9;
@@ -132,7 +130,7 @@ static size_t diagnostic_fwrite(const void *, size_t, size_t count, FILE *) {
     return count;
 }
 static int diagnostic_ferror(FILE *) { return s_stream_error ? 1 : 0; }
-static void latch_shot_loss(const coffee_shot_event_t *, uint32_t, bool) {}
+static void coffee_event_lost(const coffee_shot_event_t *) {}
 static void set_shot_store_health(uint8_t, const char *) {}
 ''' + diagnostics + snapshot + r'''
 #define fwrite diagnostic_fwrite
@@ -148,6 +146,8 @@ int main() {
                   "diagnostic records must stay within their bounded snapshot budget");
     snprintf(s_status.active_path, sizeof(s_status.active_path),
              "/sd/coffee-logs/capture-20261026.jsonl");
+    s_status.shot_queue_dropped = 7;
+    s_status.shot_queue_high_water = 6;
     s_shot_event_queue = &s_queue;
     coffee_capture_record_t record = {};
     write_record(record, storage.files);

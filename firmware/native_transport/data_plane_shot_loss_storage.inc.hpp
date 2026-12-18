@@ -19,7 +19,7 @@ bool process_shot_loss_snapshot(ShotStorage &storage, coffee_shot_loss_t &loss) 
             rc = secondary_rc;
     }
     if (rc == SQLITE_OK || rc == COFFEE_SHOT_STORE_ADMISSION_DROPPED)
-        return acknowledge_shot_loss(loss.generation, loss.revision);
+        return coffee_loss_ack(loss.generation, loss.revision);
     if (!storage.db.ready) {
         set_shot_store_health(2, storage.db.error[0] == '\0' ?
             "SQLite loss recovery failed" : storage.db.error);
@@ -34,7 +34,7 @@ bool process_shot_loss_snapshot(ShotStorage &storage, coffee_shot_loss_t &loss) 
 void shot_store_failed(ShotStorage &storage, const coffee_shot_event_t &event, int result) {
     const int extended_result = coffee_shot_store_extended_error(&storage.db, result);
     record_first_shot_store_failure(result, extended_result);
-    latch_shot_loss(&event, COFFEE_SHOT_QUALITY_STORAGE_LOSS, false);
+    coffee_event_lost(&event);
     if (!storage.db.ready) {
         const char *error = storage.db.error[0] == '\0' ?
             "SQLite transaction failed" : storage.db.error;

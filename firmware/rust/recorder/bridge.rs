@@ -9,15 +9,6 @@ type Emit = unsafe extern "C" fn(*mut c_void, &mut ShotEvent, &mut u32) -> bool;
 #[cfg(not(target_arch = "xtensa"))]
 type Make = unsafe extern "C" fn(*mut c_void, u64, &mut Start) -> bool;
 
-#[cfg(target_arch = "xtensa")]
-unsafe extern "C" {
-    fn recorder_emit_event(
-        context: *mut c_void,
-        event: &mut ShotEvent,
-        generation: &mut u32,
-    ) -> bool;
-}
-
 pub(super) struct Port {
     #[cfg(not(target_arch = "xtensa"))]
     emit: Option<Emit>,
@@ -32,28 +23,26 @@ pub(super) struct Port {
 impl Port {
     pub(super) fn available(&self) -> bool {
         #[cfg(not(target_arch = "xtensa"))]
-        {
-            self.emit.is_some()
+        if self.emit.is_some() {
+            return true;
         }
-        #[cfg(target_arch = "xtensa")]
-        {
-            true
-        }
+        cfg!(any(target_arch = "xtensa", feature = "event-host"))
     }
+
     #[inline(never)]
     pub(super) fn emit(&self, event: &mut ShotEvent) -> bool {
-        let mut generation = 0;
-        // The queue copies one complete message. No pointer is retained.
         #[cfg(not(target_arch = "xtensa"))]
-        {
-            self.emit
-                .is_some_and(|emit| unsafe { emit(self.emit_context, event, &mut generation) })
+        if let Some(emit) = self.emit {
+            return unsafe { emit(self.emit_context, event, &mut 0) };
         }
-        #[cfg(target_arch = "xtensa")]
+        #[cfg(any(target_arch = "xtensa", feature = "event-host"))]
         {
-            unsafe { recorder_emit_event(core::ptr::null_mut(), event, &mut generation) }
+            queue::emit(event)
         }
+        #[cfg(not(any(target_arch = "xtensa", feature = "event-host")))]
+        false
     }
+
     #[inline(never)]
     pub(super) fn start(&self, at_us: u64, start: &mut Start) -> bool {
         #[cfg(not(target_arch = "xtensa"))]

@@ -196,13 +196,7 @@ coffee_pump_link_status_t s_pump_link_status = {};
 coffee_pressure_status_t s_pressure_status = {};
 bool s_pump_startup_telemetry_safe = false;
 bool s_pump_strength_initialized = false;
-uint32_t s_shot_event_queue_high_water = 0;
-uint32_t s_shot_events_dropped = 0;
 uint32_t s_shot_admission_dropped = 0;
-uint32_t s_shot_loss_generation = 0;
-uint32_t s_shot_loss_revision = 0;
-bool s_shot_loss_pending = false;
-coffee_shot_loss_t s_shot_loss = {};
 QueueHandle_t s_log_queue = nullptr;
 QueueHandle_t s_resource_free_queue = nullptr;
 QueueHandle_t s_resource_ready_queue = nullptr;
@@ -516,14 +510,11 @@ extern "C" bool coffee_data_plane_start(void) {
             coffee_text_copy(s_status.shot_store_error, sizeof(s_status.shot_store_error),
                 "starting");
             s_status.shot_queue_depth = 0;
-            s_status.shot_queue_high_water = 0;
-            s_status.shot_queue_dropped = 0;
             s_status.shot_queue_capacity = kShotEventQueueDepth;
             s_status.shot_queue_last_drop_event = 0;
             s_status.shot_queue_last_drop_us = 0;
             s_shot_admission_dropped = 0;
             s_status.shot_admission_dropped = 0;
-            s_status.shot_loss_generation = 0;
             s_display_task_ready = false;
             s_touch_task_ready = false;
             __atomic_store_n(&s_display_button_wake_pending, 0, __ATOMIC_RELEASE);

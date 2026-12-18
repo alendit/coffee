@@ -397,3 +397,14 @@ pub(super) extern "C" fn coffee_pump_apply(
     }
     accepted
 }
+
+#[cfg(any(target_arch = "xtensa", feature = "event-host"))]
+impl State {
+    pub(crate) fn sample(&self, id: &[u8; 33]) -> Option<u8> {
+        (self.shot_active != 0
+            && self.desired_valid != 0
+            && self.desired_percent <= 100
+            && crate::recorder::same_id(&self.shot_id, id))
+        .then_some(self.desired_percent)
+    }
+}

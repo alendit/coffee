@@ -10,7 +10,9 @@ publish = false
 # Link the production brew signal owner to the host UART and lock adapter.
 signal-host = []
 # Run the production brew worker with its real signal, pump and storage owners.
-machine-host = ["signal-host", "pump-host", "lifecycle-host"]
+machine-host = ["signal-host", "pump-host", "lifecycle-host", "event-host"]
+# Use the production storage queue and loss ledger with simulated FreeRTOS I/O.
+event-host = ["record-host"]
 # Replay telemetry delivery against the shared pump and recipe lock.
 lifecycle-host = ["record-host"]
 # Attach the production shot factory to the platform clock and entropy source.

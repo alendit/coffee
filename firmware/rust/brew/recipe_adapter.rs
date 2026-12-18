@@ -68,11 +68,6 @@ extern "C" fn coffee_recipes_publish(
     owner.publish(status, start, stage);
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn coffee_recipes_stopped(owner: &mut Recipes, start: u64, reason: &[u8; 64]) {
-    owner.stopped(start, reason)
-}
-
 #[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]
 unsafe extern "C" {
     pub(super) safe fn coffee_record_send(

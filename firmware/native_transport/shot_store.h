@@ -621,9 +621,10 @@ int coffee_shot_store_apply_event(coffee_shot_store_t *store,
                                   const coffee_shot_event_t *event);
 int coffee_shot_store_apply_loss(coffee_shot_store_t *store,
                                  const coffee_shot_loss_t *loss);
-/* Predicate shared by the producer's out-of-queue loss latch and the store. */
+#ifndef ESP_PLATFORM
 bool coffee_shot_event_has_minimum_duration(
     const coffee_shot_event_t *event);
+#endif
 int coffee_db_selection(coffee_shot_store_t *store,
     coffee_shot_recipe_t *recipe, coffee_profile_program_t *program);
 bool coffee_db_fit_begin(coffee_shot_store_t *store, void *slot,

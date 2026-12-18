@@ -488,7 +488,8 @@ impl Recipes {
         }
     }
 
-    pub(super) fn stopped(&mut self, start: u64, reason: &[u8; 64]) {
+    #[cfg(any(target_arch = "xtensa", feature = "event-host"))]
+    pub(crate) fn stopped(&mut self, start: u64, reason: &[u8; 64]) {
         self.status.progress.stopped_shot_us = start;
         self.status.progress.stop_reason = *reason;
     }

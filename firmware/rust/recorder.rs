@@ -15,6 +15,10 @@ mod interval;
 mod lifecycle;
 mod output;
 mod projection;
+#[cfg(any(target_arch = "xtensa", feature = "event-host"))]
+mod queue;
+#[cfg(any(target_arch = "xtensa", feature = "event-host"))]
+mod queue_adapter;
 mod routing;
 #[cfg(any(target_arch = "xtensa", feature = "record-host"))]
 pub(crate) mod start;

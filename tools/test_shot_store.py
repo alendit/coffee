@@ -685,7 +685,7 @@ static bool s_test_e2e_tail_revision_seen = false;
 static int s_lock = 0;
 #define portENTER_CRITICAL(lock) ((void)(lock))
 #define portEXIT_CRITICAL(lock) ((void)(lock))
-static bool shot_loss_snapshot(coffee_shot_loss_t *) { return false; }
+static bool coffee_loss_snapshot(coffee_shot_loss_t *) { return false; }
 static bool process_shot_loss_snapshot(ShotStorage &, const coffee_shot_loss_t &) {
     return false;
 }

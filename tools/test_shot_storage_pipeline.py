@@ -1707,14 +1707,7 @@ int main() {
             '#include "data_plane_ota_api.inc.hpp"',
             '#include "data_plane_brew_lifecycle_events.inc.hpp"',
             extract(source, "constexpr size_t kShotJobJsonBytes =", "\n"),
-            extract(source, "uint32_t latch_shot_loss(",
-                    "bool recorder_emit_event("),
-            extract(source, "bool recorder_emit_event(",
-                    "bool shot_loss_snapshot("),
-            extract(source, "bool shot_loss_snapshot(",
-                    "bool acknowledge_shot_loss("),
-            extract(source, "bool acknowledge_shot_loss(",
-                    "struct InternalHeapSample"),
+            '#include "data_plane_record_queue.inc.hpp"',
             extract(source, "bool process_shot_loss_snapshot(",
                     "void shot_store_failed("),
             extract(source, "void shot_store_failed(",
@@ -2000,13 +1993,7 @@ static void *heap_caps_calloc(size_t count, size_t size, uint32_t) {
     ++capture_allocations;
     return calloc(count, size);
 }
-uint32_t s_shot_events_dropped = 0;
 uint32_t s_shot_admission_dropped = 0;
-uint32_t s_shot_event_queue_high_water = 0;
-uint32_t s_shot_loss_generation = 0;
-uint32_t s_shot_loss_revision = 0;
-bool s_shot_loss_pending = false;
-coffee_shot_loss_t s_shot_loss = {};
 static coffee_ble_output_stop_snapshot_t g_ble_scale_snapshot = {};
 extern "C" bool coffee_ble_output_stop_snapshot(
         coffee_ble_output_stop_snapshot_t *snapshot) {
@@ -2133,6 +2120,12 @@ static void finish_temperature_learning_request(
         const coffee_temperature_learning_state_t *, bool, bool, const char *) {}
 static void set_temperature_learning_error(const char *) {}
 ''' + production_helpers + r'''
+static coffee_shot_loss_t pending_loss() {
+    coffee_shot_loss_t out = {};
+    coffee_loss_snapshot(&out);
+    return out;
+}
+static bool has_loss() { return pending_loss().revision != 0; }
 extern "C" int64_t esp_timer_get_time(void) { return now_us(); }
 extern "C" void *coffee_data_plane_take_brew_scratch(void) { return s_brew_pump_decision; }
 #undef coffee_shot_store_apply_loss
@@ -2586,7 +2579,7 @@ static int test_apply_loss(coffee_shot_store_t *store,
         secondary.cycle_count = 5;
         secondary.interval_start_us = secondary.start.start_monotonic_us;
         secondary.interval_end_us = secondary.event_at_us;
-        latch_shot_loss(&secondary, COFFEE_SHOT_QUALITY_STORAGE_LOSS, false);
+        coffee_event_lost(&secondary);
     }
     return rc;
 }
@@ -2721,7 +2714,6 @@ static bool live_summary_publication_case(bool flow_enabled_first,
         s_pump.state.desired_percent != 40 ||
         !s_pump.state.flow_enabled) return false;
     TelemetryState state = {};
-    state.shot_recorder.configure(recorder_emit_event, nullptr, nullptr, nullptr);
     if (!parse_gicar_cycle(&state, false, 50000)) return false;
     const uint8_t address[6] = {1, 2, 3, 4, 5, 6};
     coffee_shot_scale_event_t selected = {};
@@ -3239,7 +3231,6 @@ static bool auto_stop_handoff_publication_case(bool lifecycle_mismatch) {
     const BrewObservationStopRun stop_run =
         s_brew_observations.stop_input_run_locked();
     state.cycle.seed().run = stop_run;
-    state.shot_recorder.configure(recorder_emit_event, nullptr, nullptr, nullptr);
     if (!parse_gicar_cycle(&state, false, 50000)) return false;
     const uint8_t address[6] = {1, 2, 3, 4, 5, 6};
     coffee_shot_scale_event_t selected = {};
@@ -3437,8 +3428,7 @@ static bool cleaning_auto_stop_cancellation_case() {
     queue.capacity = 16;
     s_shot_event_queue = &queue;
     s_status = {};
-    s_shot_loss_pending = false;
-    s_shot_loss = {};
+    coffee_event_reset();
     s_pump.state = {};
     s_pump.stop = {};
     s_brew_observations = BrewObservationOwner{};
@@ -3463,7 +3453,6 @@ static bool cleaning_auto_stop_cancellation_case() {
     TelemetryState state = {};
     s_brew_observations.begin_stop_input_run_locked(17, 50000, 0U);
     state.cycle.seed().run = s_brew_observations.stop_input_run_locked();
-    state.shot_recorder.configure(recorder_emit_event, nullptr, nullptr, nullptr);
     state.shot_recorder.qualified_cycle(50000, 90.0f, 10.0f, false);
     state.shot_recorder.qualified_cycle(100000, 90.0f, 10.0f, true);
     g_now_us = 110000;
@@ -3524,7 +3513,7 @@ static bool flow_handback_publication_case() {
     StartContext start = {};
     snprintf(start.recipe_id, sizeof(start.recipe_id), "espresso");
     start.recipe_revision = 3;
-    state.shot_recorder.configure(recorder_emit_event, nullptr,
+    state.shot_recorder.configure(nullptr, nullptr,
                                   make_start, &start);
     state.shot_recorder.qualified_cycle(50000, 90.0f, 0.0f, false);
     memset(&s_recipes.seed_live().recipe, 0, sizeof(s_recipes.seed_live().recipe));
@@ -3833,7 +3822,6 @@ static bool native_preinfusion_flow_case() {
     s_control_core_enabled = true;
     s_control_path_owner_id = COFFEE_BREW_OUTPUT_OWNER_ID;
     TelemetryState state = {};
-    state.shot_recorder.configure(recorder_emit_event, nullptr, nullptr, nullptr);
     const uint8_t address[6] = {1,2,3,4,5,6};
     g_ble_scale_snapshot = {};
     g_ble_scale_snapshot.selected = 1;
@@ -3979,7 +3967,6 @@ static bool preinfusion_dataplane_control_composition_case(
             s_pump.state.flow_revision)) return false;
     TelemetryState state = {};
     coffee_shot_live_summary_t live = {};
-    state.shot_recorder.configure(recorder_emit_event, nullptr, nullptr, nullptr);
     if (!parse_gicar_cycle_at(&state, false, 700000U)) return false;
     const uint8_t address[6] = {1, 2, 3, 4, 5, 6};
     coffee_shot_scale_event_t selected = {};
@@ -4256,7 +4243,6 @@ static bool preinfusion_dataplane_control_composition_case(
         publish_selected_recipe(choice.recipe, choice.program);
     }
     TelemetryState failure_state = {};
-    failure_state.shot_recorder.configure(recorder_emit_event, nullptr, nullptr, nullptr);
     s_control_now_us = 4000000U;
     if (!parse_gicar_cycle_at(&failure_state, false, 4000000U)) return false;
     s_pressure_status.received_us = 4000000U;
@@ -4502,10 +4488,7 @@ static bool idle_manual_handoff_case(bool replay = false) {
     queue.capacity = 16;
     s_shot_event_queue = &queue;
     s_status = {};
-    s_shot_loss_pending = false;
-    s_shot_loss_generation = 0;
-    s_shot_loss_revision = 0;
-    s_shot_loss = {};
+    coffee_event_reset();
 
     coffee_pump_strength_init(&s_pump.state);
     coffee_pump_strength_worker_available(&s_pump.state, true, nullptr);
@@ -4528,7 +4511,6 @@ static bool idle_manual_handoff_case(bool replay = false) {
             s_pump.state.idle_generation)) return false;
 
     TelemetryState telemetry = {};
-    telemetry.shot_recorder.configure(recorder_emit_event, nullptr, nullptr, nullptr);
     if (!parse_gicar_cycle_at(&telemetry, false, 1000000) ||
         !parse_gicar_cycle_at(&telemetry, true, 2000000) || queue.count != 1 ||
         queue.events[0].type != COFFEE_SHOT_EVENT_START) return false;
@@ -4696,10 +4678,7 @@ static bool native_gicar_reading_loss_case() {
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/db.sqlite3", directory);
     if (coffee_shot_store_open(&storage.db, path) != SQLITE_OK) return false;
-    s_shot_loss_pending = false;
-    s_shot_loss_generation = 0;
-    s_shot_loss_revision = 0;
-    s_shot_loss = {};
+    coffee_event_reset();
 
     coffee_shot_recipe_input_t recipe = {};
     snprintf(recipe.id, sizeof(recipe.id), "loss-recipe");
@@ -4726,7 +4705,7 @@ static bool native_gicar_reading_loss_case() {
     s_shot_event_queue = &queue;
     TelemetryState telemetry = {};
     telemetry.cycle.seed().brew_active = -1;
-    telemetry.shot_recorder.configure(recorder_emit_event, nullptr,
+    telemetry.shot_recorder.configure(nullptr, nullptr,
                                       make_start, &start);
     if (!parse_gicar_cycle(&telemetry, false, 1000000) ||
         !parse_gicar_cycle(&telemetry, true, 2000000) || queue.count != 1 ||
@@ -4739,12 +4718,12 @@ static bool native_gicar_reading_loss_case() {
         !parse_gicar_cycle(&telemetry, false, 4000000) ||
         !parse_gicar_cycle(&telemetry, false, 5000000) ||
         !parse_gicar_cycle(&telemetry, false, 6000000) ||
-        !telemetry.shot_recorder.active() || s_shot_loss_pending ||
-        s_shot_events_dropped == 0 || queue.count != 1) {
+        !telemetry.shot_recorder.active() || has_loss() ||
+        s_status.shot_queue_dropped == 0 || queue.count != 1) {
         fprintf(stderr, "GICAR initial drop failed active=%u loss=%u seq=%llu count=%u\n",
             telemetry.shot_recorder.active(),
-            s_shot_loss_pending,
-            static_cast<unsigned long long>(s_shot_loss.failed_sequence), queue.count);
+            has_loss(),
+            static_cast<unsigned long long>(pending_loss().failed_sequence), queue.count);
         return false;
     }
 
@@ -4764,7 +4743,7 @@ static bool native_gicar_reading_loss_case() {
             &selected) != SQLITE_OK) return false;
     snprintf(start.recipe_id, sizeof(start.recipe_id), "%s", selected.id);
     start.recipe_revision = selected.revision;
-    if (s_shot_loss_pending) return false;
+    if (has_loss()) return false;
     coffee_shot_live_summary_t after_ack = {};
     telemetry.shot_recorder.live_summary(&after_ack);
     if (memcmp(&before_ack, &after_ack, sizeof(before_ack)) != 0 ||
@@ -4866,10 +4845,7 @@ static bool loss_before_close_case() {
     snprintf(path, sizeof(path), "%s/db.sqlite3", directory);
     if (coffee_shot_store_open(&storage.db, path) != SQLITE_OK) return false;
     s_shot_admission_dropped = 0;
-    s_shot_loss_pending = false;
-    s_shot_loss_generation = 0;
-    s_shot_loss_revision = 0;
-    s_shot_loss = {};
+    coffee_event_reset();
     FakeQueue queue = {};
     queue.capacity = 8;
     s_shot_event_queue = &queue;
@@ -4915,12 +4891,13 @@ static bool loss_before_close_case() {
     queue.events[3] = terminal_b;
     queue.count = 4;
 
-    latch_shot_loss(&terminal_a, COFFEE_SHOT_QUALITY_STORAGE_LOSS, false);
-    latch_shot_loss(&terminal_b, COFFEE_SHOT_QUALITY_STORAGE_LOSS, false);
-    if (!s_shot_loss_pending || !s_shot_loss.has_secondary ||
-        strcmp(s_shot_loss.start.id, "close-primary") != 0 ||
-        strcmp(s_shot_loss.secondary_start.id, "close-secondary") != 0 ||
-        !persist_queue(&queue) || s_shot_loss_pending) return false;
+    coffee_event_lost(&terminal_a);
+    coffee_event_lost(&terminal_b);
+    const auto closed = pending_loss();
+    if (!closed.has_secondary ||
+        strcmp(closed.start.id, "close-primary") != 0 ||
+        strcmp(closed.secondary_start.id, "close-secondary") != 0 ||
+        !persist_queue(&queue) || has_loss()) return false;
 
     coffee_shot_record_t record = {};
     coffee_shot_page_t shots = {};
@@ -4960,16 +4937,13 @@ static bool overlap_late_loss_case() {
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/db.sqlite3", directory);
     if (coffee_shot_store_open(&storage.db, path) != SQLITE_OK) return false;
-    s_shot_loss_pending = false;
-    s_shot_loss_generation = 0;
-    s_shot_loss_revision = 0;
-    s_shot_loss = {};
+    coffee_event_reset();
     FakeQueue queue = {};
     queue.capacity = 16;
     s_shot_event_queue = &queue;
     StartContext start = {};
     CoffeeShotRecorder recorder{};
-    recorder.configure(recorder_emit_event, nullptr, make_start, &start);
+    recorder.configure(nullptr, nullptr, make_start, &start);
     recorder.qualified_cycle(100, 90.0f, 10.0f, false);
     recorder.qualified_cycle(200, 90.0f, 10.0f, true);
     recorder.qualified_cycle(300, 91.0f, 10.0f, true);
@@ -4996,10 +4970,10 @@ static bool overlap_late_loss_case() {
     if (queue.count != 1 ||
         queue.events[0].type != COFFEE_SHOT_EVENT_START ||
         strcmp(queue.events[0].start.id, "queue-shot-2") != 0 ||
-        s_shot_loss_pending) return false;
+        has_loss()) return false;
     output.tx_fifo_enqueued_us = 350;
     recorder.capture_output(output);
-    if (queue.count != 1 || s_shot_loss_pending)
+    if (queue.count != 1 || has_loss())
         return false;
 
     if (!persist_queue(&queue)) return false;
@@ -5026,17 +5000,13 @@ static bool run_drop_case(uint32_t capacity, uint8_t failed_type,
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/db.sqlite3", directory);
     if (coffee_shot_store_open(&storage.db, path) != SQLITE_OK) return false;
-    s_shot_loss_pending = false;
-    s_shot_loss_generation = 0;
-    s_shot_loss_revision = 0;
-    s_shot_events_dropped = 0;
-    s_shot_loss = {};
+    coffee_event_reset();
     FakeQueue queue = {};
     queue.capacity = capacity;
     s_shot_event_queue = &queue;
     StartContext start = {};
     CoffeeShotRecorder recorder{};
-    recorder.configure(recorder_emit_event, nullptr, make_start, &start);
+    recorder.configure(nullptr, nullptr, make_start, &start);
     recorder.qualified_cycle(100, 90.0f, 10.0f, false);
     recorder.qualified_cycle(200, 91.0f, 10.0f, true);
     if (failed_type == COFFEE_SHOT_EVENT_SAMPLE) {
@@ -5068,7 +5038,7 @@ static bool run_drop_case(uint32_t capacity, uint8_t failed_type,
     if (failed_type != COFFEE_SHOT_EVENT_START) {
         // Reproduce a stalled consumer: regular readings exhaust their
         // allowance, but the observed stop must still reach SQLite.
-        if (s_shot_loss_pending || s_shot_events_dropped == 0 ||
+        if (has_loss() || s_status.shot_queue_dropped == 0 ||
             !persist_queue(&queue)) return false;
         if (failed_type == COFFEE_SHOT_EVENT_SAMPLE) {
             queue.capacity = 16;
@@ -5092,14 +5062,14 @@ static bool run_drop_case(uint32_t capacity, uint8_t failed_type,
         unlink(path); unlink(journal); rmdir(directory);
         return true;
     }
-    if (!s_shot_loss_pending ||
+    if (!has_loss() ||
         queue.count != capacity) {
         fprintf(stderr, "drop stage failed type=%u loss=%u queue=%u/%u\n",
-            failed_type, s_shot_loss_pending,
+            failed_type, has_loss(),
             queue.count, capacity);
         return false;
     }
-    const uint32_t generation = s_shot_loss.generation;
+    const uint32_t generation = pending_loss().generation;
     coffee_shot_live_summary_t before_ack = {};
     recorder.live_summary(&before_ack);
     const bool active_before_ack = recorder.active();
@@ -5110,13 +5080,13 @@ static bool run_drop_case(uint32_t capacity, uint8_t failed_type,
         fprintf(stderr, "drop queue processing failed type=%u\n", failed_type);
         return false;
     }
-    if (s_shot_loss_pending && !process_shot_loss_latch(storage)) {
+    if (has_loss() && !process_shot_loss_latch(storage)) {
         fprintf(stderr, "drop latch processing failed type=%u\n", failed_type);
         return false;
     }
-    if (s_shot_loss_pending)
+    if (has_loss())
         { fprintf(stderr, "drop ack failed type=%u pending=%u generation=%u\n",
-            failed_type, s_shot_loss_pending, generation);
+            failed_type, has_loss(), generation);
           return false; }
 
     coffee_shot_record_t record = {};
@@ -5156,10 +5126,7 @@ static bool loss_snapshot_interleaving_case() {
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/db.sqlite3", directory);
     if (coffee_shot_store_open(&storage.db, path) != SQLITE_OK) return false;
-    s_shot_loss_pending = false;
-    s_shot_loss_generation = 0;
-    s_shot_loss_revision = 0;
-    s_shot_loss = {};
+    coffee_event_reset();
     FakeQueue queue = {};
     queue.capacity = 16;
     s_shot_event_queue = &queue;
@@ -5206,14 +5173,14 @@ static bool loss_snapshot_interleaving_case() {
     failed.cycle_count = 5;
     failed.interval_start_us = 1540000;
     failed.interval_end_us = failed.event_at_us;
-    const uint32_t generation = latch_shot_loss(
-        &failed, COFFEE_SHOT_QUALITY_STORAGE_LOSS, false);
-    if (!s_shot_loss_pending || s_shot_loss.revision != 1 || generation == 0)
+    const uint32_t generation = coffee_event_lost(&failed);
+    if (pending_loss().revision != 1 || generation == 0)
         return false;
 
     s_inject_secondary_loss = true;
-    if (process_shot_loss_latch(storage) || !s_shot_loss_pending ||
-        s_shot_loss.revision != 2 || s_shot_loss.generation != generation ||
+    if (process_shot_loss_latch(storage)) return false;
+    const auto updated = pending_loss();
+    if (updated.revision != 2 || updated.generation != generation ||
         queue.count != 0) return false;
     coffee_shot_record_t first = {}, second = {};
     if (coffee_shot_store_shot_detail(&storage.db, "interleave-one",
@@ -5221,7 +5188,7 @@ static bool loss_snapshot_interleaving_case() {
         coffee_shot_store_shot_detail(&storage.db, "interleave-two",
             &second) != SQLITE_NOTFOUND) return false;
 
-    if (!process_shot_loss_latch(storage) || s_shot_loss_pending ||
+    if (!process_shot_loss_latch(storage) || has_loss() ||
         queue.count != 0 ||
         coffee_shot_store_shot_detail(&storage.db, "interleave-one",
             &first) != SQLITE_NOTFOUND ||
@@ -5246,16 +5213,13 @@ static bool input_gap_quality_case() {
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/db.sqlite3", directory);
     if (coffee_shot_store_open(&storage.db, path) != SQLITE_OK) return false;
-    s_shot_loss_pending = false;
-    s_shot_loss_generation = 0;
-    s_shot_loss_revision = 0;
-    s_shot_loss = {};
+    coffee_event_reset();
     FakeQueue queue = {};
     queue.capacity = 16;
     s_shot_event_queue = &queue;
     StartContext start = {};
     CoffeeShotRecorder recorder{};
-    recorder.configure(recorder_emit_event, nullptr, make_start, &start);
+    recorder.configure(nullptr, nullptr, make_start, &start);
     recorder.qualified_cycle(1000000, 90.0f, 10.0f, false);
     recorder.qualified_cycle(2000000, 91.0f, 10.0f, true);
     recorder.qualified_cycle(3000000, 92.0f, 10.0f, true);
@@ -5289,7 +5253,7 @@ static bool input_gap_quality_case() {
         fprintf(stderr, "input gap row rc=%d status=%u end=%u flags=%u dropped=%u store=%u loss=%u\n",
             detail_rc, record.status, record.has_end, record.quality_flags,
             s_status.shot_admission_dropped, storage.db.ready,
-            s_shot_loss_pending);
+            has_loss());
         return false;
     }
     coffee_shot_store_close(&storage.db);

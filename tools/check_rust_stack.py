@@ -134,7 +134,9 @@ DIRECT_IMPORTS = {
     "coffee_net_spawn", "coffee_net_delete_task", "coffee_net_park",
     *UART_TX, "coffee_uart_worker_io", "coffee_uart_supervisor_io",
     "coffee_record_identity", "coffee_record_waiting",
-    "telemetry_service", "recorder_emit_event", "coffee_record_clock", "coffee_record_wall",
+    "coffee_event_available", "coffee_event_publish", "coffee_event_drop",
+    "coffee_event_space", "coffee_event_send",
+    "telemetry_service", "coffee_record_clock", "coffee_record_wall",
     "coffee_ble_output_stop_snapshot", "coffee_scale_startup", "coffee_scale_service",
     "coffee_capture_allocate", "coffee_capture_free", "coffee_capture_operation", "coffee_brew_trace",
     "coffee_uart_preinfusion_update",
@@ -216,7 +218,7 @@ RECOVERY_CALLERS = {"coffee_recovery_mount": BOARD_DRIVERS,
                     "coffee_recovery_run": RECOVERY_DRIVERS}
 RECOVERY_ROOTS = OTA_COMMON | RECOVERY_CALLERS.keys()
 ROOTS = OTA_COMMON | {
-    "coffee_recipes_stopped", "coffee_recipes_slot",
+    "coffee_event_lost", "coffee_loss_snapshot", "coffee_loss_ack", "coffee_recipes_slot",
     "coffee_recipes_project", "coffee_recipes_update",
     "coffee_recipes_status", "coffee_recipes_select",
     *PRODUCERS, "coffee_receive_execute", "coffee_update_mount",
@@ -226,7 +228,7 @@ ROOTS = OTA_COMMON | {
     "coffee_ota_untracked_boot_decision",
     "coffee_telemetry_task", "coffee_telemetry_observe", "coffee_telemetry_next",
     "coffee_storage_task", "coffee_storage_route",
-    "coffee_db_apply", "coffee_shot_event_has_minimum_duration",
+    "coffee_db_apply",
     "coffee_display_link", "coffee_display_validate", "coffee_display_next", "coffee_display_paint",
     "coffee_touch_task", "coffee_touch_history",
     "coffee_display_task", "coffee_display_utc", "coffee_display_update", "coffee_display_shot_observation",

@@ -2,7 +2,7 @@
 //! discarded when loss, discard and START arrive out of order. Rust lends
 //! SQLite a read-only row for one operation and waits for its receipt.
 #![forbid(unsafe_code)]
-use super::events::{ID_BYTES, coffee_shot_event_has_minimum_duration};
+use super::events::ID_BYTES;
 use crate::{
     recorder::{constants::*, same_id},
     snapshots::*,
@@ -348,7 +348,7 @@ impl Turn<'_> {
         if !(start.start_monotonic_us..=MAX_TIME).contains(&e.event_at_us) {
             return self.finish(MISUSE);
         }
-        a.observed |= coffee_shot_event_has_minimum_duration(Some(e));
+        a.observed |= e.observed_duration();
         if e.kind == EVENT_TERMINAL && !a.observed {
             return a.clear(row, Step::Clear);
         }

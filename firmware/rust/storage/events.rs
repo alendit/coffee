@@ -20,8 +20,12 @@ impl ShotEvent {
         }
         Some(unsafe { &self.payload.scale })
     }
-    #[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
-    pub(super) fn terminal(&self) -> Option<(&[u8; 64], &Preinfusion)> {
+    #[cfg(any(
+        target_arch = "xtensa",
+        feature = "sqlite-host",
+        feature = "event-host"
+    ))]
+    pub(crate) fn terminal(&self) -> Option<(&[u8; 64], &Preinfusion)> {
         if self.kind != EVENT_TERMINAL {
             return None;
         }
@@ -36,26 +40,35 @@ impl ShotEvent {
     }
 }
 
+impl ShotEvent {
+    pub(crate) fn observed_duration(&self) -> bool {
+        if self
+            .event_at_us
+            .saturating_sub(self.start.start_monotonic_us)
+            < MINIMUM_DURATION_US
+        {
+            return false;
+        }
+        match self.kind {
+            EVENT_SAMPLE => {
+                self.cycle_count == 5
+                    && self.interval_end_us == self.event_at_us
+                    && self.interval_start_us <= self.interval_end_us
+                    && self.quality_flags & QUALITY_SEQUENCE_GAP == 0
+            }
+            EVENT_TERMINAL => {
+                self.expected_sequence == self.sequence
+                    && matches!(self.terminal_status, COMPLETE | INCOMPLETE)
+            }
+            _ => false,
+        }
+    }
+}
+
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_shot_event_has_minimum_duration(event: Option<&ShotEvent>) -> bool {
-    let Some(e) = event else {
-        return false;
-    };
-    if e.event_at_us.saturating_sub(e.start.start_monotonic_us) < MINIMUM_DURATION_US {
-        return false;
-    }
-    match e.kind {
-        EVENT_SAMPLE => {
-            e.cycle_count == 5
-                && e.interval_end_us == e.event_at_us
-                && e.interval_start_us <= e.interval_end_us
-                && e.quality_flags & QUALITY_SEQUENCE_GAP == 0
-        }
-        EVENT_TERMINAL => {
-            e.expected_sequence == e.sequence && matches!(e.terminal_status, COMPLETE | INCOMPLETE)
-        }
-        _ => false,
-    }
+    event.is_some_and(ShotEvent::observed_duration)
 }
 
 // Choose the continuation once, from the complete queue entry and the

@@ -14,7 +14,7 @@ __attribute__((noinline))
 bool process_shot_store_event(ShotStorage &storage, coffee_shot_event_t &event) {
     if (!storage.db.ready) return false;
     auto &loss = storage.files.loss_slot();
-    const auto route = coffee_storage_route(&event, shot_loss_snapshot(&loss) ? &loss : nullptr);
+    const auto route = coffee_storage_route(&event, coffee_loss_snapshot(&loss) ? &loss : nullptr);
     if (route == COFFEE_SQL_RECOVER_LOSS) {
         const bool stored = process_shot_loss_snapshot(storage, loss);
         if (stored) shot_history_revision_advance();
@@ -46,6 +46,6 @@ bool process_shot_loss_latch(ShotStorage &storage) {
         s_shot_event_queue == nullptr ||
         uxQueueMessagesWaiting(s_shot_event_queue) != 0) return false;
     auto &loss = storage.files.loss_slot();
-    if (!shot_loss_snapshot(&loss)) return false;
+    if (!coffee_loss_snapshot(&loss)) return false;
     return process_shot_loss_snapshot(storage, loss);
 }
