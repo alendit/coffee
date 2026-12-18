@@ -23,7 +23,6 @@ extern "C" fn coffee_watch_task(_: *mut c_void) {
     WATCH.run(service)
 }
 unsafe extern "C" {
-    fn coffee_usb_ota_poc_nvs_load(record: &mut Authority) -> i32;
     fn coffee_watch_running(pending: &mut bool) -> bool;
     safe fn coffee_watch_release() -> *const u8;
     fn coffee_panic_record_set_candidate_trial(
@@ -33,9 +32,6 @@ unsafe extern "C" {
         slot: u8,
     ) -> bool;
     safe fn coffee_watch_announce();
-}
-pub(super) fn load(memory: &mut Authority) -> bool {
-    unsafe { coffee_usb_ota_poc_nvs_load(memory) == 1 }
 }
 pub(super) fn running() -> (bool, bool) {
     let mut pending = false;

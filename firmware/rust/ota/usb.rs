@@ -1,12 +1,28 @@
 //! Two-slot USB update authority. Persist a known-good descriptor before
 //! truncating the other slot and persist Pending before erasing the main app.
 //! No receipt from the device can promote an unverified upload.
-use super::record::{Id, MAX_IMAGE, crc32, read_hex};
+#[cfg(not(target_arch = "xtensa"))]
+use super::record::read_hex;
+use super::record::{Id, MAX_IMAGE, crc32};
 #[cfg(not(target_arch = "xtensa"))]
 use core::mem::MaybeUninit;
 use core::mem::offset_of;
 pub(super) mod authority;
 mod install;
+#[cfg(any(
+    feature = "watch-host",
+    feature = "recovery-host",
+    feature = "update-host",
+    target_arch = "xtensa"
+))]
+pub(super) mod nvs;
+#[cfg(any(
+    feature = "watch-host",
+    feature = "recovery-host",
+    feature = "update-host",
+    target_arch = "xtensa"
+))]
+mod nvs_adapter;
 pub(super) mod receive;
 mod status;
 pub(super) mod trial;
@@ -144,6 +160,7 @@ impl Authority {
     }
 }
 
+#[inline(never)]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_usb_ota_poc_record_valid(record: Option<&Authority>) -> bool {
     record.is_some_and(Authority::valid)

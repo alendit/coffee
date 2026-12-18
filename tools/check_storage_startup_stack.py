@@ -61,8 +61,8 @@ FUNCTION_MATCHERS = {
     "coffee_receive_execute": lambda name: name == "coffee_receive_execute",
     **{key: (lambda name, key=key: name == key) for key in sorted(rust_stack.SLOT_DRIVERS)},
     "sync_file": lambda name: "sync_file(__sFILE*)" in name,
-    "coffee_usb_ota_poc_nvs_persist": lambda name:
-        name == "coffee_usb_ota_poc_nvs_persist",
+    "coffee::ota::usb::nvs::persist": lambda name:
+        name == "coffee::ota::usb::nvs::persist",
     "mbedtls_sha256_update": lambda name: name == "mbedtls_sha256_update",
     "mbedtls_sha256_finish": lambda name: name == "mbedtls_sha256_finish",
     "stdio_fwrite": lambda name: name == "_fwrite_r",
@@ -151,7 +151,7 @@ COMPILED_FRAME_BUDGETS = {
     "coffee_receive_execute": 512,
     **dict.fromkeys(sorted(rust_stack.SLOT_DRIVERS), 256),
     "sync_file": 256,
-    "coffee_usb_ota_poc_nvs_persist": 256,
+    "coffee::ota::usb::nvs::persist": 256,
     "mbedtls_sha256_update": 256,
     "mbedtls_sha256_finish": 256,
     "stdio_fwrite": 256,

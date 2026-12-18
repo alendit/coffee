@@ -156,7 +156,7 @@ static bool sync_file(FILE *file) {
 
 static void storage_set_operation(const char *, bool) {}
 
-extern "C" bool coffee_usb_ota_poc_nvs_persist(
+extern "C" bool commit_authority(
     const coffee_usb_ota_poc_record_t *record) {
     assert(!s_lock);
     if (record->state == COFFEE_USB_OTA_POC_READY) {
@@ -205,13 +205,13 @@ static unsigned slot_reads, diagnostic_reads, mounts, journal_reads;
 static coffee_usb_ota_poc_record_t saved_authority;
 static coffee_usb_ota_poc_lookup_t source;
 
-extern "C" coffee_usb_ota_poc_lookup_t coffee_usb_ota_poc_nvs_load(
+extern "C" coffee_usb_ota_poc_lookup_t seed_slots(
         coffee_usb_ota_poc_record_t *record) {
     assert(!s_lock && ++slot_reads == mounts);
     if (source == COFFEE_USB_OTA_POC_LOOKUP_PRESENT) *record = saved_authority;
     return source;
 }
-extern "C" void coffee_usb_ota_poc_nvs_diagnostics_read(
+extern "C" void seed_diagnostics(
         coffee_usb_ota_poc_diagnostics_t *out) {
     assert(!s_lock && ++diagnostic_reads == slot_reads);
     out->recovery_entry_us = 11;
@@ -220,6 +220,9 @@ extern "C" void coffee_usb_ota_poc_nvs_diagnostics_read(
     out->recovery_select_us = 44;
     out->main_health_us = 55;
     out->present_mask = 0x1f;
+    out->recovery_profile.version = 1;
+    out->recovery_profile.record_bytes = sizeof(out->recovery_profile);
+    out->recovery_profile.padding = 0x12345678;  // Legacy alignment bytes.
     out->recovery_profile.valid = 1;
     out->recovery_profile.source_generation = 8;
     out->recovery_profile.source_slot = 1;
@@ -257,6 +260,10 @@ static void load_slots(const coffee_usb_ota_poc_record_t &value) {
 }
 
 #include "usb_slot_platform.hpp"
+#define KV_STORAGE
+#define KV_READER
+#define KV_WRITER
+#include "usb_nvs_host.h"
 
 static FILE *open_slot(const char *path, const char *mode) {
     assert(!s_lock && !s_usb_ota_poc_receive_file);
@@ -341,6 +348,35 @@ static void vTaskDelay(int ms) {
     // The in-flight write excludes even an abort after the deadline.
     assert(!coffee_data_plane_usb_ota_poc_receive_abort(client_lease));
     run_worker(deferred);
+}
+
+static void remount_faults() {
+    assert(coffee_usb_ota_poc_record_init(&saved_authority, 10, kGoodSha, kGoodRelease));
+    source = COFFEE_USB_OTA_POC_LOOKUP_PRESENT;
+    StorageFiles files;
+    const auto probe = [&](enum kv_fault fault, coffee_usb_ota_poc_lookup_t expected) {
+        ++mounts;
+        kv_fault = fault;
+        const auto before = journal_reads;
+        const auto *error = coffee_update_mount(files.bytes);
+        assert(!kv.open && coffee_update_slots(nullptr) == expected);
+        assert((error != nullptr) == (expected < 0));
+        assert(journal_reads == before + (expected == COFFEE_USB_OTA_POC_LOOKUP_ABSENT ? 2 : 0));
+        coffee_usb_ota_poc_diagnostics_t out = {};
+        assert(coffee_data_plane_usb_ota_poc_diagnostics(&out));
+        assert(out.recovery_profile.valid == (fault != KV_BAD_PROFILE));
+        assert(out.recovery_profile.source_generation == (fault == KV_BAD_PROFILE ? 0 : 8));
+        assert(out.present_mask == (fault == KV_MISSING_COUNTER ? 0x1b : 0x1f));
+        assert(out.recovery_copy_us == (fault == KV_MISSING_COUNTER ? 0 : 33));
+    };
+    probe(KV_MISSING_KEY, COFFEE_USB_OTA_POC_LOOKUP_ABSENT);
+    probe(KV_MISSING_AFTER_SIZE, COFFEE_USB_OTA_POC_LOOKUP_ERROR);
+    probe(KV_WRONG_LENGTH, COFFEE_USB_OTA_POC_LOOKUP_CORRUPT);
+    probe(KV_PARTIAL, COFFEE_USB_OTA_POC_LOOKUP_CORRUPT);
+    probe(KV_BAD_CRC, COFFEE_USB_OTA_POC_LOOKUP_CORRUPT);
+    probe(KV_BAD_PROFILE, COFFEE_USB_OTA_POC_LOOKUP_PRESENT);
+    probe(KV_MISSING_COUNTER, COFFEE_USB_OTA_POC_LOOKUP_PRESENT);
+    probe(KV_OK, COFFEE_USB_OTA_POC_LOOKUP_PRESENT);
 }
 
 static void prepare() {
@@ -503,6 +539,10 @@ static void confirm(coffee_usb_ota_poc_record_t ready) {
     s_running = &kOta0;
     assert(request(kGoodRelease) == 3);
     assert(!marks && !health_updates && !s_persist_calls);
+    kv_fault = KV_SET_FAILED;
+    assert(request(kCandidateRelease) == 3 && !s_persist_calls && !marks && !kv.open);
+    assert(current_slots().generation == ready.generation);
+    kv_fault = KV_OK;
     s_fail_persist = true;
     assert(request(kCandidateRelease) == 3 && !marks && !health_updates);
     assert(current_slots().generation == ready.generation);
@@ -805,6 +845,7 @@ int main() {
 
     psram_available = true;
     provision();
+    remount_faults();
     prepare();
     refuse_send = true;
     assert(!begin(sizeof(kImage), expected_sha));

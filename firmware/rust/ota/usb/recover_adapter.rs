@@ -53,18 +53,10 @@ mod parity {
 pub(in crate::ota) mod io {
     use super::super::flash::Recovery;
     use super::*;
-    use crate::snapshots::RecoveryProfile;
-    use core::{
-        ffi::{CStr, c_char},
-        mem::ManuallyDrop,
-        ptr::NonNull,
-    };
+    use core::{mem::ManuallyDrop, ptr::NonNull};
     type Handle = NonNull<c_void>;
 
     unsafe extern "C" {
-        fn coffee_usb_ota_poc_nvs_persist(next: &Authority) -> bool;
-        fn coffee_usb_ota_poc_nvs_recovery_profile_write(profile: &RecoveryProfile) -> bool;
-        fn coffee_usb_ota_poc_nvs_diagnostic_write(key: *const c_char, us: u64) -> bool;
         safe fn coffee_recover_clock() -> u64;
         safe fn coffee_recover_stat(slot: u8) -> u32;
         safe fn coffee_recover_open(slot: u8) -> Option<Handle>;
@@ -108,19 +100,6 @@ pub(in crate::ota) mod io {
 
     pub(in crate::ota::usb) fn clock() -> u64 {
         coffee_recover_clock()
-    }
-    pub(in crate::ota::usb) fn save(next: &Authority) -> bool {
-        unsafe { coffee_usb_ota_poc_nvs_persist(next) }
-    }
-    pub(in crate::ota::usb) fn measure(name: &'static CStr, elapsed: u64) {
-        unsafe {
-            coffee_usb_ota_poc_nvs_diagnostic_write(name.as_ptr(), elapsed);
-        }
-    }
-    pub(in crate::ota::usb) fn profile(report: &RecoveryProfile) {
-        unsafe {
-            coffee_usb_ota_poc_nvs_recovery_profile_write(report);
-        }
     }
     pub(in crate::ota::usb) fn select() -> bool {
         coffee_recover_select()

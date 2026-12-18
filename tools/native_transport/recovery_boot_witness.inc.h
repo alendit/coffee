@@ -63,25 +63,30 @@ void coffee_boot_failure(const char *phase, const char *message) {
 void coffee_boot_flush(uint32_t ms) { assert(ms == 200); ++flushes; }
 void coffee_boot_restart(void) { assert(delays == 600); ++restarts; }
 
-coffee_usb_ota_poc_lookup_t coffee_usb_ota_poc_nvs_load(coffee_usb_ota_poc_record_t *r) {
+coffee_usb_ota_poc_lookup_t seed_slots(coffee_usb_ota_poc_record_t *r) {
     assert(board_mounts() == 1);
     ++loads;
     if (lookup == 1) *r = authority;
     return (coffee_usb_ota_poc_lookup_t)lookup;
 }
-bool coffee_usb_ota_poc_nvs_persist(const coffee_usb_ota_poc_record_t *r) {
+bool commit_authority(const coffee_usb_ota_poc_record_t *r) {
     authority = *r;
     return true;
 }
-bool coffee_usb_ota_poc_nvs_recovery_profile_write(
+bool commit_profile(
         const coffee_usb_ota_poc_recovery_profile_t *profile) {
     assert(profile->valid && profile->bytes_read);
     return true;
 }
-bool coffee_usb_ota_poc_nvs_diagnostic_write(const char *key, uint64_t value) {
+bool commit_counter(const char *key, uint64_t value) {
     assert(key && *key && value == 0);
     return true;
 }
+
+#define KV_READER
+#define KV_WRITER
+#define KV_PROFILE
+#include "usb_nvs_host.h"
 
 static void ready(void) {
     reset_board(false);
@@ -123,6 +128,14 @@ static void replay_boot(void) {
         assert(confirms == 1 && loads == 1 && failures == 1 && flushes == 1);
         assert(!restarts && !erases && begins == before);
     }
+    for (int fault = KV_WRONG_LENGTH; fault <= KV_BAD_CRC; ++fault) {
+        ready();
+        kv_fault = (enum kv_fault)fault;
+        lookup = 1;
+        coffee_recovery_run();
+        assert(!kv.open && failures == 1 && !erases && begins == before && !restarts);
+    }
+    kv_fault = KV_OK;
     ready();
     assert(rename(good_path, "offline") == 0);
     coffee_recovery_run();

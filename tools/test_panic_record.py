@@ -848,7 +848,7 @@ class PanicRecordTests(unittest.TestCase):
 #include <stdbool.h>
 #include <string.h>
 #include <stdlib.h>
-#include "usb_ota_poc_nvs.h"
+#include "usb_ota_poc.h"
 #include "coffee_ota_bootwatch.h"
 typedef enum { ESP_OTA_IMG_UNDEFINED, ESP_OTA_IMG_PENDING_VERIFY } esp_ota_img_states_t;
 typedef struct { int subtype; } esp_partition_t;
@@ -870,7 +870,7 @@ const char coffee_release_payload_id[] =
     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 static const char other[] =
     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-coffee_usb_ota_poc_lookup_t coffee_usb_ota_poc_nvs_load(coffee_usb_ota_poc_record_t *record) {
+coffee_usb_ota_poc_lookup_t seed_slots(coffee_usb_ota_poc_record_t *record) {
     if (!present) return COFFEE_USB_OTA_POC_LOOKUP_ABSENT;
     *record = boot_record;
     return COFFEE_USB_OTA_POC_LOOKUP_PRESENT;
@@ -918,6 +918,8 @@ bool coffee_panic_record_boot_timeout(uint32_t elapsed, uint32_t timeout) {
     return false; // Failed RTC write must not defeat rollback.
 }
 void esp_restart(void) { assert(start_failed || saved); ++restarts; }
+#define KV_READER
+#include "usb_nvs_host.h"
 #include "coffee_ota_bootwatch.c"
 int main(int argc, char **argv) {
     (void)argv;
@@ -976,6 +978,7 @@ int main(int argc, char **argv) {
             path.write_text(harness, encoding="utf-8")
             built = subprocess.run([compiler, "-std=c11", "-Wall", "-Wextra",
                 "-Werror", "-I", directory, "-I", str(NATIVE), str(path),
+                "-I", str(ROOT / "tools/native_transport"),
                 *rust_link_args(feature="watch-host"), "-o", str(executable)], cwd=ROOT,
                 capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)

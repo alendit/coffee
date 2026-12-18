@@ -2,6 +2,7 @@
 //! The network prefix is immutable until the batch settles. USB owns
 //! the block between receipts, so the worker never retains a slice of it.
 use super::{Buffer, Update};
+use crate::ota::usb::nvs;
 use crate::ota::{
     journal::Journal,
     record::{Id, read_hex},
@@ -9,7 +10,7 @@ use crate::ota::{
     stream_adapter as stream,
     usb::{Authority, receive::BLOCK, worker::Worker},
 };
-use crate::snapshots::{UpdateDiagnostics, UpdateRequest as Request};
+use crate::snapshots::UpdateRequest as Request;
 use core::{
     cell::UnsafeCell,
     ffi::{CStr, c_char, c_void},
@@ -21,7 +22,6 @@ type Handle = NonNull<c_void>;
 unsafe extern "C" {
     fn coffee_slot_lock(enter: bool);
     safe fn coffee_slot_clock() -> u64;
-    fn coffee_usb_ota_poc_nvs_persist(record: &Authority) -> bool;
     fn coffee_slot_free(block: NonNull<u8>);
     fn coffee_slot_remove(target: u8);
     fn coffee_slot_open(target: u8) -> Option<Handle>;
@@ -37,9 +37,6 @@ unsafe extern "C" {
     fn coffee_slot_receiving();
     fn coffee_slot_main(state: &mut u8) -> Option<Handle>;
     safe fn coffee_slot_health() -> u64;
-    fn coffee_usb_ota_poc_nvs_load(record: &mut Authority) -> i32;
-    fn coffee_usb_ota_poc_nvs_diagnostics_read(out: &mut UpdateDiagnostics);
-    fn coffee_usb_ota_poc_nvs_diagnostic_write(key: *const c_char, elapsed: u64) -> bool;
     safe fn coffee_slot_mark_valid() -> bool;
     fn coffee_slot_release_id() -> *const u8;
     safe fn coffee_stage_directory() -> bool;
@@ -122,7 +119,7 @@ impl Scratch {
     }
 }
 pub(in crate::ota) fn persist(record: &Authority) -> bool {
-    unsafe { coffee_usb_ota_poc_nvs_persist(record) }
+    nvs::persist(record)
 }
 pub(in crate::ota) fn publish(record: &Authority) {
     locked(|s| s.slots.publish(record))
@@ -364,16 +361,7 @@ pub(in crate::ota) fn health() -> u64 {
     coffee_slot_health()
 }
 pub(in crate::ota) fn save_health(elapsed: u64) {
-    unsafe {
-        coffee_usb_ota_poc_nvs_diagnostic_write(c"main_health_us".as_ptr(), elapsed);
-    }
-}
-pub(in crate::ota) fn load_slots(record: &mut Authority, out: &mut UpdateDiagnostics) -> i32 {
-    unsafe {
-        let lookup = coffee_usb_ota_poc_nvs_load(record);
-        coffee_usb_ota_poc_nvs_diagnostics_read(out);
-        lookup
-    }
+    nvs::measure(c"main_health_us", elapsed);
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_update_mount(scratch: &mut Scratch) -> *const c_char {

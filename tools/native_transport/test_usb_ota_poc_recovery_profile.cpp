@@ -79,7 +79,7 @@ extern "C" uint32_t coffee_recover_phase(const char *) { return 4096; }
 extern "C" void coffee_boot_save(uint32_t, const char *, const char *) { assert(false); }
 extern "C" void coffee_boot_warning(const char *, uint32_t) { assert(false); }
 
-extern "C" bool coffee_usb_ota_poc_nvs_recovery_profile_write(
+extern "C" bool commit_profile(
     const coffee_usb_ota_poc_recovery_profile_t *profile) {
     // NVS writes the entire v1 record, including the former padding.
     const auto *bytes = reinterpret_cast<const uint8_t *>(profile);
@@ -89,7 +89,7 @@ extern "C" bool coffee_usb_ota_poc_nvs_recovery_profile_write(
     return true;
 }
 
-extern "C" bool coffee_usb_ota_poc_nvs_diagnostic_write(const char *key, uint64_t value) {
+extern "C" bool commit_counter(const char *key, uint64_t value) {
     if (!strcmp(key, "rec_select_us")) return true;
     assert(strcmp(key, "rec_copy_us") == 0);
     assert(value > 0);
@@ -166,12 +166,15 @@ static void mbedtls_sha256_free(mbedtls_sha256_context *context) {
     context->active = false;
 }
 
-extern "C" bool coffee_usb_ota_poc_nvs_persist(const coffee_usb_ota_poc_record_t *record) {
+extern "C" bool commit_authority(const coffee_usb_ota_poc_record_t *record) {
     assert(coffee_usb_ota_poc_record_valid(record));
     durable = *record;
     ++persists;
     return true;
 }
+#define KV_WRITER
+#define KV_PROFILE
+#include "usb_nvs_host.h"
 static bool select_main(void) {
     ++selected;
     return !reject_selection;

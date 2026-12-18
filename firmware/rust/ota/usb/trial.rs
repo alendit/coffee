@@ -18,7 +18,7 @@ pub(super) fn hold(record: &Authority, main: bool, pending: bool) -> bool {
 #[cfg(any(feature = "watch-host", target_arch = "xtensa"))]
 pub(in crate::ota) fn inspect(memory: &mut Authority) -> (bool, bool) {
     use crate::ota::watch_adapter as io;
-    let present = io::load(memory);
+    let present = super::nvs::load(memory) == super::authority::Lookup::Present;
     let (main, pending) = io::running();
     let recorded = present
         && candidate(memory, main, io::release()).is_some_and(|(slot, image)| {

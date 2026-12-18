@@ -67,7 +67,7 @@
 #include "sdmmc_cmd.h"
 #include "mbedtls/sha256.h"
 #include "ota_transaction.h"
-#include "usb_ota_poc_nvs.h"
+#include "usb_ota_poc.h"
 #include "network_stream.h"
 #include "esp_heap_caps.h"
 #include "startup_diagnostics.h"

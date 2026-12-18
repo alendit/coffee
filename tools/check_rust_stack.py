@@ -97,10 +97,10 @@ SLOT_DRIVERS = JOURNAL_READ | JOURNAL_WRITE | {
     "coffee_slot_read", "coffee_slot_select_recovery", "coffee_slot_restart",
     "coffee_slot_yield", "coffee_slot_operation",
 }
+NVS_READ = {"coffee_kv_open", "coffee_kv_blob", "nvs_close"}
+NVS_WRITE = {"coffee_kv_open", "nvs_set_blob", "nvs_set_u64", "nvs_commit", "nvs_close"}
 DIRECT_IMPORTS = {
-    *SLOT_DRIVERS, "coffee_usb_ota_poc_nvs_persist",
-    "coffee_usb_ota_poc_nvs_load", "coffee_usb_ota_poc_nvs_diagnostics_read",
-    "coffee_usb_ota_poc_nvs_diagnostic_write",
+    *SLOT_DRIVERS, *NVS_READ, *NVS_WRITE, "nvs_get_u64",
     "storage_task_id", "coffee_sql_message", "coffee_sql_error",
     "coffee_sql_file", "coffee_sql_heap", "coffee_sql_stage",
     "coffee_sqlite_vfs_error_scope_begin", "coffee_sqlite_vfs_error_scope_end",
@@ -183,8 +183,7 @@ REPORT_DRIVERS = {"coffee_boot_save", "coffee_boot_warning", "coffee_recover_pha
 SLOT_RECOVERY_DRIVERS = REPORT_DRIVERS | {"coffee_recover_" + operation for operation in (
     "clock", "stat", "open", "read", "close", "erase", "write",
     "hash_start", "hash_update", "hash_end", "hash_free", "select",
-)} | {"coffee_recovery_yield_image", "coffee_usb_ota_poc_nvs_persist",
-     "coffee_usb_ota_poc_nvs_recovery_profile_write", "coffee_usb_ota_poc_nvs_diagnostic_write"}
+)} | {"coffee_recovery_yield_image"} | NVS_WRITE
 IMAGE_DRIVERS = {"coffee_image_" + operation for operation in (
     "stat", "open", "read", "close", "hash_start", "hash_update", "hash_end", "hash_free",
 )} | {"coffee_recovery_yield_image"}
@@ -199,7 +198,7 @@ BOARD_DRIVERS = {"coffee_board_" + operation for operation in (
 BOOT_DRIVERS = {"coffee_boot_" + operation for operation in (
     "startup", "console", "delay", "running", "confirm", "layout", "loaded", "failure",
     "flush", "restart",
-)} | {"coffee_usb_ota_poc_nvs_load"}
+)} | NVS_READ
 RECOVERY_DRIVERS = SLOT_RECOVERY_DRIVERS | SD_DRIVERS | BOARD_DRIVERS | BOOT_DRIVERS
 RECOVERY_CALLERS = {"coffee_recovery_mount": BOARD_DRIVERS,
                     "coffee_recover_slots": SLOT_RECOVERY_DRIVERS,

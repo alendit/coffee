@@ -104,7 +104,7 @@ impl<'a> Recovery<'a> {
 
 impl Storage for Recovery<'_> {
     fn persist(&mut self, next: &Authority) -> bool {
-        io::save(next)
+        super::nvs::persist(next)
     }
 
     #[inline(never)]
@@ -133,8 +133,8 @@ impl Storage for Recovery<'_> {
         let verified = self.transfer(&mut file, image, &mut report);
         let closed = file.close();
         report.copy_total_us = io::clock().wrapping_sub(start);
-        io::measure(c"rec_copy_us", report.copy_total_us);
-        io::profile(&report);
+        super::nvs::measure(c"rec_copy_us", report.copy_total_us);
+        super::nvs::profile(&report);
         if !verified || !closed {
             return false;
         }
@@ -145,7 +145,7 @@ impl Storage for Recovery<'_> {
     fn select(&mut self) -> bool {
         let start = io::clock();
         let selected = io::select();
-        io::measure(c"rec_select_us", io::clock().wrapping_sub(start));
+        super::nvs::measure(c"rec_select_us", io::clock().wrapping_sub(start));
         selected
     }
 }

@@ -8,7 +8,7 @@ use core::mem::MaybeUninit;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(i32)]
-enum Lookup {
+pub(in crate::ota) enum Lookup {
     Error = -1,
     Corrupt = -2,
     Absent = 0,
@@ -189,9 +189,10 @@ pub(in crate::ota) fn mount(
     let directory = io::directory();
     let record = scratch.clear();
     let mut diagnostics = UpdateDiagnostics::EMPTY;
-    let lookup = io::load_slots(record, &mut diagnostics);
+    let lookup = super::nvs::load(record);
+    super::nvs::diagnostics(&mut diagnostics);
     let source = io::locked(|s| {
-        s.slots.load(lookup, Some(record));
+        s.slots.load(lookup as i32, Some(record));
         s.slots.diagnostics = diagnostics;
         s.slots.state
     });

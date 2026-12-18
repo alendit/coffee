@@ -8,7 +8,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "ota_journal.h"
-#include "usb_ota_poc_nvs.h"
+#include "usb_ota_poc.h"
 
 #define IMAGE_CHUNK_BYTES 16384
 #define OTA_DIRECTORY "."

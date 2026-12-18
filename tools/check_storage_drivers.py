@@ -18,8 +18,8 @@ FILES = {
     "esp_vfs_fat_info", "sdmmc_get_status", "esp_vfs_fat_sdcard_unmount",
     "mbedtls_sha256_finish", "mbedtls_sha256_update", "esp_partition_read",
 }
-NVS = {"coffee_usb_ota_poc_nvs_" + k for k in (
-    "diagnostic_write", "diagnostics_read", "load", "persist")}
+NVS = {"coffee_kv_open", "coffee_kv_blob", "nvs_get_u64", "nvs_set_blob",
+       "nvs_set_u64", "nvs_commit", "nvs_close"}
 ROOTS = FILES | NVS
 CARD_SEND = {
     "sdmmc_send_app_cmd", "sdmmc_get_status", "sdmmc_write_sectors_dma",

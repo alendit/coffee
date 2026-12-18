@@ -257,12 +257,14 @@ def verify(rust):
     mounted = reachable(pc for pc in callbacks if graph[pc]["name"] == "coffee_update_mount")
     effects_at_mount = {graph.get(t, rust["functions"].get(t, {})).get("name")
                         for pc in mounted for t in graph[pc]["callees"]}
-    required = {"coffee_usb_ota_poc_nvs_load", "coffee_usb_ota_poc_nvs_diagnostics_read",
+    required = {"coffee::ota::usb::nvs::load", "coffee::ota::usb::nvs::diagnostics",
+                *xt.NVS_READ, "nvs_get_u64",
                 "coffee_stage_directory", *xt.JOURNAL_READ, "coffee::ota::media::load",
                 "coffee::ota::record::select", "coffee::ota::media::read", "fread"}
     if missing := required - effects_at_mount:
         raise ValueError(f"missing update mount paths to {sorted(missing)}")
-    if effects_at_mount & {"coffee_db_open", "sqlite3_open_v2", *xt.JOURNAL_WRITE}:
+    if effects_at_mount & {"coffee_db_open", "sqlite3_open_v2", *xt.JOURNAL_WRITE,
+                           *(xt.NVS_WRITE - xt.NVS_READ)}:
         raise ValueError("update mount holds journal or NVS frames over storage writes")
     # Check every storage-worker driver from its production caller, even
     # when the remaining journal code also uses the same IDF operation.
@@ -275,7 +277,8 @@ def verify(rust):
                       for target in graph[pc]["callees"] if target in boundaries)
     required = {*xt.SLOT_DRIVERS, "esp_partition_read", "esp_ota_set_boot_partition",
                 "esp_restart", "esp_ota_mark_app_valid_cancel_rollback",
-                "coffee_usb_ota_poc_nvs_persist", "coffee_usb_ota_poc_nvs_diagnostic_write", "fopen", "fwrite", "fclose",
+                "coffee::ota::usb::nvs::persist", "coffee::ota::usb::nvs::measure",
+                *xt.NVS_WRITE, "fopen", "fwrite", "fclose",
                 "fsync", "rename", "stat", "mkdir", "mbedtls_sha256_update", "mbedtls_sha256_finish",
                 "coffee_net_spawn", "coffee_net_delete_task", "coffee_net_free"}
     if missing := required - operations:

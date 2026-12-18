@@ -1,6 +1,7 @@
 //! One recovery boot, one authority. No main flash operation is admitted
 //! before recovery has confirmed itself and released the shared SPI bus.
 #![forbid(unsafe_code)]
+use super::usb::{authority::Lookup, nvs};
 use super::{
     board_adapter,
     recovery_adapter::{self as io, Memory},
@@ -33,11 +34,11 @@ fn start(memory: &mut Memory, entry: u64) -> Result<(), Failure> {
     }
     let mut mount = 0;
     board_adapter::prepare(&mut mount, &mut memory.report).map_err(Halt)?;
-    match io::load(&mut memory.authority) {
-        1 => {
+    match nvs::load(&mut memory.authority) {
+        Lookup::Present => {
             let mounted = io::clock();
-            io::measure(c"rec_entry_us", mounted.wrapping_sub(entry));
-            io::measure(c"rec_mount_us", mounted.wrapping_sub(mount));
+            nvs::measure(c"rec_entry_us", mounted.wrapping_sub(entry));
+            nvs::measure(c"rec_mount_us", mounted.wrapping_sub(mount));
             io::loaded(&memory.authority);
             memory.report.phase(c"usb-poc-recovery-step");
             match slots(
@@ -54,7 +55,7 @@ fn start(memory: &mut Memory, entry: u64) -> Result<(), Failure> {
             }
         }
         // Only a missing NVS record permits inspecting the SD journal.
-        0 => {
+        Lookup::Absent => {
             let receipt = sd_adapter::execute(
                 &mut memory.report,
                 &mut memory.work,

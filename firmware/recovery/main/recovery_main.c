@@ -27,7 +27,7 @@
 #include "recovery_image_verifier.h"
 #include "coffee_panic_record.h"
 #include "usb_ota_poc.h"
-#include "usb_ota_poc_nvs.h"
+
 #include "sdmmc_cmd.h"
 
 #define OTA_DIRECTORY "/sd/coffee-ota"

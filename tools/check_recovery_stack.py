@@ -306,9 +306,11 @@ def verify(rust):
         if entry == "coffee_recovery_run":
             required.update({"coffee_recover_slots", "coffee_recover_sd", "coffee_recovery_mount",
                              "esp_ota_mark_app_valid_cancel_rollback", "esp_restart_noos",
+                             "coffee::ota::usb::nvs::load", "nvs_get_blob",
                              "nvs_flash_init", "usb_serial_jtag_wait_tx_done"})
         elif entry == "coffee_recover_slots":
-            required.update({"esp_partition_write", "esp_partition_erase_range",
+            required.update({"coffee::ota::usb::nvs::persist", "coffee::ota::usb::nvs::profile",
+                             "nvs_set_blob", "esp_partition_write", "esp_partition_erase_range",
                              "esp_ota_set_boot_partition", "nvs::NVSHandleSimple::commit()"})
         elif entry == "coffee_recover_sd":
             # Require both digest passes and every phase of the
