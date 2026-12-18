@@ -5,21 +5,9 @@
 #include "storage_commands.h"
 #include <new>
 
-struct OtaCommand {
-    uint32_t job_id;
-    uint32_t size_bytes;
-    uint32_t offset;
-    uint32_t length;
-    int socket_fd;
-    uint16_t prefix_length;
-    uint8_t kind;
-    uint8_t poc_target_slot;
-    bool machine_off;
-    bool poc_http;
-    uint32_t expected_generation;
-    char transaction_id[COFFEE_OTA_ID_BYTES];
-    char sha256[COFFEE_OTA_ID_BYTES];
-    char release_id[COFFEE_OTA_ID_BYTES];
+#include "update_commands.h"
+
+struct OtaCommand : coffee_update_request_t {
     uint8_t *poc_buffer;
     uint32_t poc_lease;
     bool fail_candidate_boot;

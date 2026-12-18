@@ -19,12 +19,12 @@ pub struct Record {
     generation: [u8; 4],
     pub(super) phase: u8,
     reserved: [u8; 3],
-    candidate_bytes: [u8; 4],
+    pub(super) candidate_bytes: [u8; 4],
     backup_bytes: [u8; 4],
-    transaction: Id,
+    pub(super) transaction: Id,
     pub(super) previous: Id,
     pub(super) candidate: Id,
-    candidate_digest: Id,
+    pub(super) candidate_digest: Id,
     backup_digest: Id,
     crc: [u8; 4],
 }
@@ -40,7 +40,7 @@ pub(super) fn hex(byte: u8) -> bool {
     byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
 }
 
-fn valid_id(id: &Id) -> bool {
+pub(super) fn valid_id(id: &Id) -> bool {
     id[64] == 0 && id[..64].iter().copied().all(hex)
 }
 
@@ -73,7 +73,7 @@ impl Record {
         unsafe { &*core::ptr::from_ref(self).cast() }
     }
 
-    fn generation(&self) -> u32 {
+    pub(super) fn generation(&self) -> u32 {
         u32::from_le_bytes(self.generation)
     }
 

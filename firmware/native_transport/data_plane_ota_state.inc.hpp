@@ -1,33 +1,13 @@
 
 
 bool valid_ota_id(const char *value) {
-    if (value == nullptr || strnlen(value, COFFEE_OTA_ID_BYTES) != 64) {
-        return false;
-    }
-    for (size_t i = 0; i < 64; ++i) {
-        if (!((value[i] >= '0' && value[i] <= '9') ||
-              (value[i] >= 'a' && value[i] <= 'f'))) {
-            return false;
-        }
-    }
-    return true;
+    return coffee_update_id(value, nullptr);
 }
 
 void record_ota_rebooting_frame(const char *transaction_id) {
-    if (!valid_ota_id(transaction_id)) return;
     portENTER_CRITICAL(&s_lock);
-    coffee_text_copy(s_display_ota_rebooting_ack, sizeof(s_display_ota_rebooting_ack),
-        transaction_id);
+    coffee_update_present(transaction_id);
     portEXIT_CRITICAL(&s_lock);
-}
-
-bool ota_rebooting_frame_presented(const char *transaction_id) {
-    if (!valid_ota_id(transaction_id)) return false;
-    portENTER_CRITICAL(&s_lock);
-    const bool presented = coffee_ota_display::handoff_ack_matches(
-        s_display_ota_rebooting_ack, transaction_id);
-    portEXIT_CRITICAL(&s_lock);
-    return presented;
 }
 
 void wait_for_ota_rebooting_frame(const char *transaction_id) {
@@ -37,22 +17,18 @@ void wait_for_ota_rebooting_frame(const char *transaction_id) {
     TickType_t interval = pdMS_TO_TICKS(20);
     if (interval == 0) interval = 1;
     for (;;) {
-        if (!coffee_ota_display::handoff_wait_needed(
-                ota_rebooting_frame_presented(transaction_id),
-                static_cast<uint32_t>(xTaskGetTickCount() - started),
-                static_cast<uint32_t>(timeout))) return;
+        const auto elapsed = static_cast<uint32_t>(xTaskGetTickCount() - started);
+        portENTER_CRITICAL(&s_lock);
+        const bool wait = coffee_update_waiting(transaction_id, elapsed, timeout);
+        portEXIT_CRITICAL(&s_lock);
+        if (!wait) return;
         vTaskDelay(interval);
     }
 }
 
 void set_ota_state(uint8_t state, const char *error = nullptr) {
     portENTER_CRITICAL(&s_lock);
-    s_ota_upload.state = state;
-    if (error != nullptr) {
-        coffee_text_copy(s_ota_upload.error, sizeof(s_ota_upload.error), error);
-    } else {
-        s_ota_upload.error[0] = '\0';
-    }
+    coffee_update_state(state, error);
     portEXIT_CRITICAL(&s_lock);
 }
 
@@ -225,22 +201,7 @@ bool load_ota_record(StorageJournal &journal) {
     journal.slot = journal.diagnostic.selected_slot;
     const auto &selected = journal.selected();
     portENTER_CRITICAL(&s_lock);
-    coffee_text_copy(s_ota_upload.transaction_id, sizeof(s_ota_upload.transaction_id),
-        selected.transaction_id);
-    coffee_text_copy(s_ota_upload.sha256, sizeof(s_ota_upload.sha256),
-        selected.candidate_sha256);
-    coffee_text_copy(s_ota_upload.release_id, sizeof(s_ota_upload.release_id),
-        selected.candidate_release_id);
-    coffee_text_copy(s_ota_upload.previous_release_id,
-        sizeof(s_ota_upload.previous_release_id), selected.previous_release_id);
-    s_ota_upload.size_bytes = selected.candidate_bytes;
-    s_ota_upload.received_bytes = selected.candidate_bytes;
-    s_ota_upload.journal_phase = selected.phase;
-    s_ota_upload.journal_generation = selected.generation;
-    s_ota_upload.state =
-        selected.phase == COFFEE_OTA_PHASE_MAIN_CONFIRMED ||
-        selected.phase == COFFEE_OTA_PHASE_ROLLBACK_CONFIRMED ?
-        kOtaConfirmed : kOtaStaged;
+    coffee_update_journal(&selected, true);
     portEXIT_CRITICAL(&s_lock);
     return true;
 }
@@ -250,14 +211,6 @@ coffee_usb_ota_poc_lookup_t usb_ota_poc_lookup_snapshot() {
     coffee_usb_ota_poc_lookup_t lookup = s_usb_ota_poc_status_lookup;
     portEXIT_CRITICAL(&s_lock);
     return lookup;
-}
-
-bool usb_ota_poc_blocks_legacy_ota() {
-    portENTER_CRITICAL(&s_lock);
-    const bool operation_pending = s_usb_ota_poc_operation_pending;
-    portEXIT_CRITICAL(&s_lock);
-    return operation_pending || usb_ota_poc_lookup_snapshot() !=
-        COFFEE_USB_OTA_POC_LOOKUP_ABSENT;
 }
 
 void publish_usb_ota_poc(
@@ -327,10 +280,7 @@ bool persist_ota_record(void *context, const coffee_ota_record_t *record) {
     journal.selected() = *record;
     journal.available = true;
     portENTER_CRITICAL(&s_lock);
-    s_ota_upload.journal_phase = record->phase;
-    s_ota_upload.journal_generation = record->generation;
-    coffee_text_copy(s_ota_upload.previous_release_id,
-        sizeof(s_ota_upload.previous_release_id), record->previous_release_id);
+    coffee_update_journal(record, false);
     portEXIT_CRITICAL(&s_lock);
     return true;
 }

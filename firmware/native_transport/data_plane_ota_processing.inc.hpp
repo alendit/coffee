@@ -112,17 +112,14 @@ bool backup_running_main(const OtaCommand &command, ActivationScratch &scratch,
     auto &transaction_id = scratch.transaction_id;
     auto &candidate_sha = scratch.candidate_sha;
     auto &candidate_release = scratch.candidate_release;
-    uint32_t candidate_bytes = 0;
+    const uint32_t candidate_bytes = command.size_bytes;
+    memcpy(transaction_id, command.transaction_id, sizeof(transaction_id));
+    memcpy(candidate_sha, command.sha256, sizeof(candidate_sha));
+    memcpy(candidate_release, command.release_id, sizeof(candidate_release));
     portENTER_CRITICAL(&s_lock);
-    coffee_text_copy(transaction_id, sizeof(transaction_id),
-        s_ota_upload.transaction_id);
-    coffee_text_copy(candidate_sha, sizeof(candidate_sha), s_ota_upload.sha256);
-    coffee_text_copy(candidate_release, sizeof(candidate_release),
-        s_ota_upload.release_id);
-    candidate_bytes = s_ota_upload.size_bytes;
+    const bool current = coffee_update_current(&command);
     portEXIT_CRITICAL(&s_lock);
-    if (strcmp(transaction_id, command.transaction_id) != 0 ||
-        !valid_ota_id(candidate_release) || !valid_ota_id(candidate_sha)) {
+    if (!current) {
         coffee_text_copy(error, 64, "staged transaction identity changed");
         return false;
     }
@@ -194,14 +191,7 @@ bool backup_running_main(const OtaCommand &command, ActivationScratch &scratch,
         return false;
     }
     portENTER_CRITICAL(&s_lock);
-    coffee_text_copy(s_ota_upload.transaction_id, sizeof(s_ota_upload.transaction_id),
-        transaction_id);
-    coffee_text_copy(s_ota_upload.sha256, sizeof(s_ota_upload.sha256), candidate_sha);
-    coffee_text_copy(s_ota_upload.release_id, sizeof(s_ota_upload.release_id),
-        candidate_release);
-    s_ota_upload.size_bytes = candidate_bytes;
-    s_ota_upload.received_bytes = candidate_bytes;
-    s_ota_upload.state = kOtaActivating;
+    coffee_update_activating(&command);
     portEXIT_CRITICAL(&s_lock);
 
     if (!has_matching_backup) {
@@ -306,12 +296,7 @@ bool backup_running_main(const OtaCommand &command, ActivationScratch &scratch,
 }
 
 bool usb_ota_poc_legacy_work_active_locked() {
-    const uint8_t state = s_ota_upload.state;
-    return s_usb_ota_poc_storage_active ||
-        s_ota_restore_or_begin_pending || s_ota_batch_in_use ||
-        state == kOtaQueued || state == kOtaReceiving ||
-        state == kOtaVerifying || state == kOtaActivating ||
-        state == kOtaRebooting;
+    return s_usb_ota_poc_storage_active || coffee_update_busy();
 }
 
 bool usb_ota_poc_legacy_work_active() {
@@ -793,7 +778,7 @@ void process_usb_ota_poc_http_stream(const OtaCommand &command, bool mounted) {
     if (!s_usb_ota_poc_receive_failed) {
         s_usb_ota_poc_http_durable_bytes = s_usb_ota_poc_received_bytes;
     }
-    s_ota_batch_in_use = false;
+    coffee_update_usb_stream(false);
     portEXIT_CRITICAL(&s_lock);
     if (error == nullptr) set_job(command.job_id, 2);
     else set_job(command.job_id, 3, error);
@@ -1021,10 +1006,7 @@ bool confirm_running_image(const OtaCommand &command, uint32_t job_id,
         set_job(job_id, 3, "boot confirmation transaction failed");
         return false;
     }
-    portENTER_CRITICAL(&s_lock);
-    s_ota_upload.state = kOtaConfirmed;
-    s_ota_upload.error[0] = '\0';
-    portEXIT_CRITICAL(&s_lock);
+    set_ota_state(kOtaConfirmed);
     set_job(job_id, 2);
     return true;
 }
@@ -1045,9 +1027,10 @@ void process_ota_stream(const OtaCommand &command, bool mounted) {
     const char *error = nullptr;
     uint32_t written = 0;
     uint8_t *dma_buffer = nullptr;
-    if (!mounted || s_ota_upload_file == nullptr ||
-        strcmp(command.transaction_id, s_ota_upload.transaction_id) != 0 ||
-        s_ota_upload.state != kOtaReceiving || command.offset != s_ota_upload.received_bytes) {
+    portENTER_CRITICAL(&s_lock);
+    const bool current = coffee_update_current(&command);
+    portEXIT_CRITICAL(&s_lock);
+    if (!mounted || s_ota_upload_file == nullptr || !current) {
         error = "OTA stream is not receiving at the requested offset";
     } else if (!coffee_network_stream_start(command.socket_fd, s_ota_batch_buffer,
                                             command.prefix_length, command.length)) {
@@ -1090,9 +1073,7 @@ void process_ota_stream(const OtaCommand &command, bool mounted) {
             uint64_t elapsed = now_us() - started;
             written += static_cast<uint32_t>(length);
             portENTER_CRITICAL(&s_lock);
-            ++s_ota_upload.write_batches;
-            s_ota_upload.write_total_us += elapsed;
-            if (elapsed > s_ota_upload.write_max_us) s_ota_upload.write_max_us = elapsed;
+            coffee_update_wrote(elapsed);
             portEXIT_CRITICAL(&s_lock);
             coffee_network_stream_release();
         }
@@ -1103,12 +1084,11 @@ void process_ota_stream(const OtaCommand &command, bool mounted) {
     }
     if (dma_buffer != nullptr) heap_caps_free(dma_buffer);
     portENTER_CRITICAL(&s_lock);
-    if (!error) s_ota_upload.received_bytes += written;
-    s_ota_batch_in_use = false;
+    coffee_update_synced(&command, error);
     portEXIT_CRITICAL(&s_lock);
     if (error) {
         ota_upload_integrity_reset();
-        ota_job_failed(command.job_id, error);
+        set_job(command.job_id, 3, error);
     } else {
         set_job(command.job_id, 2);
     }
@@ -1116,8 +1096,10 @@ void process_ota_stream(const OtaCommand &command, bool mounted) {
 }
 
 void process_ota_complete(const OtaCommand &command) {
-    if (s_ota_upload_file == nullptr ||
-        s_ota_upload.received_bytes != s_ota_upload.size_bytes) {
+    portENTER_CRITICAL(&s_lock);
+    const bool current = coffee_update_current(&command);
+    portEXIT_CRITICAL(&s_lock);
+    if (s_ota_upload_file == nullptr || !current) {
         if (s_ota_upload_file != nullptr) {
             fclose(s_ota_upload_file);
             s_ota_upload_file = nullptr;
@@ -1150,11 +1132,11 @@ void process_ota_complete(const OtaCommand &command) {
                        "OTA stream integrity finalization failed");
         return;
     }
-    if (strcmp(actual, s_ota_upload.sha256) != 0) {
+    if (strcmp(actual, command.sha256) != 0) {
         ota_job_failed(command.job_id, "OTA image SHA-256 mismatch");
         return;
     }
-    if (!release_found || strcmp(actual_release, s_ota_upload.release_id) != 0) {
+    if (!release_found || strcmp(actual_release, command.release_id) != 0) {
         ota_job_failed(command.job_id, "OTA image release identity mismatch");
         return;
     }
@@ -1173,7 +1155,7 @@ void process_ota_complete(const OtaCommand &command) {
 
 void candidate_restore_failed(uint32_t job_id, const char *outcome) {
     portENTER_CRITICAL(&s_lock);
-    s_ota_restore_or_begin_pending = false;
+    coffee_update_restored(nullptr);
     portEXIT_CRITICAL(&s_lock);
     // Probe failures are operation-specific job outcomes. Keep the current OTA
     // status intact so a failed lookup cannot hide the loaded journal record.
@@ -1237,23 +1219,7 @@ void process_ota_candidate_restore(const OtaCommand &command, bool mounted,
     }
 
     portENTER_CRITICAL(&s_lock);
-    coffee_text_copy(s_ota_upload.transaction_id, sizeof(s_ota_upload.transaction_id),
-        command.transaction_id);
-    coffee_text_copy(s_ota_upload.sha256, sizeof(s_ota_upload.sha256), command.sha256);
-    coffee_text_copy(s_ota_upload.release_id, sizeof(s_ota_upload.release_id),
-        command.release_id);
-    s_ota_upload.previous_release_id[0] = '\0';
-    s_ota_upload.error[0] = '\0';
-    s_ota_upload.size_bytes = command.size_bytes;
-    s_ota_upload.received_bytes = command.size_bytes;
-    s_ota_upload.write_batches = 0;
-    s_ota_upload.write_total_us = 0;
-    s_ota_upload.write_max_us = 0;
-    s_ota_upload.journal_generation = 0;
-    s_ota_upload.journal_phase = 0;
-    s_ota_upload.state = kOtaStaged;
-    s_ota_begin_job_id = 0;
-    s_ota_restore_or_begin_pending = false;
+    coffee_update_restored(&command);
     portEXIT_CRITICAL(&s_lock);
     set_job(command.job_id, 2);
 }
@@ -1299,9 +1265,8 @@ void process_ota_nonconfirm_command(const OtaCommand &command, bool mounted,
                 hash_file(completed_path, command.size_bytes, actual) &&
                 strcmp(actual, command.sha256) == 0) {
                 portENTER_CRITICAL(&s_lock);
-                s_ota_upload.received_bytes = command.size_bytes;
+                coffee_update_opened(true);
                 portEXIT_CRITICAL(&s_lock);
-                set_ota_state(kOtaStaged);
                 set_job(command.job_id, 2);
                 return;
             }
@@ -1333,18 +1298,12 @@ void process_ota_nonconfirm_command(const OtaCommand &command, bool mounted,
             return;
         }
         portENTER_CRITICAL(&s_lock);
-        s_ota_upload.received_bytes = 0;
+        coffee_update_opened(false);
         portEXIT_CRITICAL(&s_lock);
-        set_ota_state(kOtaReceiving);
         set_job(command.job_id, 2);
         return;
     }
-    if (strcmp(command.transaction_id, s_ota_upload.transaction_id) != 0) {
-        ota_job_failed(command.job_id, "OTA transaction identity changed");
-        return;
-    }
     if (command.kind == kOtaCommandComplete) {
-        set_ota_state(kOtaVerifying);
         process_ota_complete(command);
         return;
     }

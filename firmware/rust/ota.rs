@@ -9,6 +9,8 @@ mod recovery;
 mod stream;
 #[cfg(any(test, target_arch = "xtensa", feature = "stream-host"))]
 mod stream_adapter;
+mod update;
+mod update_adapter;
 mod usb;
 #[cfg(any(target_arch = "xtensa", feature = "watch-host"))]
 mod watch;

@@ -1030,8 +1030,8 @@ static void run_ota_overlay_capture_case() {
     assert(s_display_capture_slot.pixels[1] == 99); // Capture froze the OTA frame.
     assert(memcmp(s_display_capture_slot.pixels, g_presented.data(),
                   g_presented.size()) != 0); // Frozen capture is the prior OTA frame.
-    assert(coffee_ota_display::handoff_ack_matches(
-        g_rebooting_ack, s_ota_status.transaction_id));
+    assert(g_rebooting_ack[0] != 0 &&
+           strcmp(g_rebooting_ack, s_ota_status.transaction_id) == 0);
     g_inject_ota_on_second_frame = false;
     g_inject_confirm_after_ota = false;
     g_fail_first_ota_restore_acquire = false;

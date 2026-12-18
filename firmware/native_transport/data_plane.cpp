@@ -129,28 +129,6 @@ static_assert(kCaptureJsonLineBufferBytes <= kStorageIoBufferBytes,
 constexpr uint32_t kStorageYieldIntervalBytes = 64U * 1024U;
 constexpr size_t kOtaDmaBufferBytes = 4U * 1024U;
 constexpr uint32_t kOtaHttpBatchMaxBytes = 1024U * 1024U;
-constexpr uint8_t kOtaIdle = coffee_ota_display::kIdle;
-constexpr uint8_t kOtaQueued = coffee_ota_display::kQueued;
-constexpr uint8_t kOtaReceiving = coffee_ota_display::kReceiving;
-constexpr uint8_t kOtaVerifying = coffee_ota_display::kVerifying;
-constexpr uint8_t kOtaStaged = coffee_ota_display::kStaged;
-constexpr uint8_t kOtaActivating = coffee_ota_display::kActivating;
-constexpr uint8_t kOtaRebooting = coffee_ota_display::kRebooting;
-constexpr uint8_t kOtaFailed = coffee_ota_display::kFailed;
-constexpr uint8_t kOtaConfirmed = coffee_ota_display::kConfirmed;
-constexpr uint8_t kOtaCommandBegin = 1;
-constexpr uint8_t kOtaCommandComplete = 3;
-constexpr uint8_t kOtaCommandActivate = 4;
-constexpr uint8_t kOtaCommandConfirm = 5;
-constexpr uint8_t kOtaCommandStream = 6;
-constexpr uint8_t kOtaCommandCandidateRestore = 7;
-constexpr uint8_t kOtaCommandPocProvision = 8;
-constexpr uint8_t kOtaCommandPocActivate = 9;
-constexpr uint8_t kOtaCommandPocReceiveBegin = 10;
-constexpr uint8_t kOtaCommandPocReceiveWrite = 11;
-constexpr uint8_t kOtaCommandPocReceiveFinish = 12;
-constexpr uint8_t kOtaCommandPocReceiveAbort = 13;
-constexpr uint8_t kOtaCommandPocReceiveHttpStream = 14;
 constexpr char kStorageLogTag[] = "coffee_storage";
 
 struct LogRequest {
@@ -239,7 +217,6 @@ TaskHandle_t s_pump_strength_task = nullptr;
 // Reserved under s_lock by the submitting caller, then owned by storage_task
 // until synchronization completes. Queue entries carry only small descriptors.
 uint8_t s_ota_batch_buffer[512] = {};
-bool s_ota_batch_in_use = false;
 // Startup persists both telemetry milestones from the creating task.
 // No flash, NVS, or formatting runs on the telemetry task's stack.
 StaticSemaphore_t s_telemetry_startup_storage = {};
@@ -267,7 +244,6 @@ bool s_display_capture_available = false;
 bool s_display_has_presented = false;
 uint32_t s_display_presented_generation = 0;
 uint64_t s_display_presented_at_us = 0;
-char s_display_ota_rebooting_ack[COFFEE_OTA_ID_BYTES] = {};
 DisplayMailbox *s_display_ui = nullptr;
 bool s_display_ui_storage_attempted = false;
 static_assert(sizeof(coffee_display_ui_graph_t) ==
@@ -307,10 +283,6 @@ char s_runtime_id[65] = {};
 char s_profile_revision[65] = {};
 char s_firmware_revision[128] = {};
 char s_transport_revision[48] = {};
-coffee_ota_upload_status_t s_ota_upload = {};
-uint32_t s_ota_begin_job_id = 0;
-// Serializes noncreating restore probes with OTA begin admission.
-bool s_ota_restore_or_begin_pending = false;
 FILE *s_ota_upload_file = nullptr;
 char s_ota_upload_temp_path[160] = {};
 mbedtls_sha256_context s_ota_upload_hash = {};

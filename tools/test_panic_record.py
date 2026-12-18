@@ -1080,13 +1080,6 @@ int main(void) {
         context_call = source.index("coffee_panic_record_set_candidate(",
                                     activate_start)
         self.assertLess(context_call, backup_call)
-        activate_api = source[source.index(
-            'extern "C" uint32_t coffee_data_plane_ota_activate('):]
-        self.assertIn("valid_ota_id(s_ota_upload.release_id)", activate_api)
-        self.assertIn("memcpy(candidate_release_id, s_ota_upload.release_id",
-                      activate_api)
-        self.assertIn('coffee_text_copy(command.release_id, sizeof(command.release_id)',
-                      activate_api)
 
     def test_panic_capture_is_IRAM_bounded_and_never_unwinds_stack(self):
         source = (NATIVE / "coffee_panic_record.c").read_text(encoding="utf-8")

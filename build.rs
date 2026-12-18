@@ -31,6 +31,8 @@ const HEADERS: &[&str] = &[
     "recovery_commands",
     "recorder_commands",
     "storage_commands",
+    "update_commands",
+    "ota_display",
     "transport_core",
     "uart_worker",
     "display_ui_contract",
@@ -143,6 +145,7 @@ const RECORDS: &[(&str, &str)] = &[
     ("recipe_event", "RecipeEvent"),
     ("recipe_progress", "Progress"),
     ("ota_upload_status", "UploadStatus"),
+    ("update_request", "UpdateRequest"),
     ("display_ui_graph", "Graph"),
     ("display_ui_command", "UiCommand"),
     ("display_cursor", "Cursor"),
@@ -270,6 +273,35 @@ fn main() {
         .unwrap();
     }
     fs::write(output.join("recipe_constants.rs"), constants).unwrap();
+    let mut updates = String::new();
+    let states = source
+        .split_once("enum State : uint8_t {")
+        .unwrap()
+        .1
+        .split_once("};")
+        .unwrap()
+        .0;
+    for (prefix, items) in [
+        ("k", states),
+        ("constexpr uint8_t kOtaCommand", source.as_str()),
+    ] {
+        for line in items.lines() {
+            if let Some(item) = line.trim().strip_prefix(prefix) {
+                let (tag, value) = item.trim_end_matches([',', ';']).split_once(" = ").unwrap();
+                if tag.starts_with("Poc") {
+                    continue;
+                }
+                let name = if tag == "CandidateRestore" {
+                    "RESTORE".into()
+                } else {
+                    tag.to_ascii_uppercase()
+                };
+                let number = value.parse::<u8>().unwrap();
+                writeln!(updates, "pub(super) const {name}:u8={number};").unwrap();
+            }
+        }
+    }
+    fs::write(output.join("update_codes.rs"), updates).unwrap();
     let mut requests = String::new();
     let tags = source
         .split_once("} coffee_shot_request_kind_t;")

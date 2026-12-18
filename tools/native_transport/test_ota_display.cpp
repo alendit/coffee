@@ -38,18 +38,7 @@ int main() {
     coffee_display_applied(&display, Event::Rotated, 0, false);
     CHECK(coffee_display_plan(&display, &input).draw == Draw::Redraw);
 
-    static const char transaction[] =
-        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-    static const char another[] =
-        "1111111111111111111111111111111111111111111111111111111111111111";
-    CHECK(handoff_ack_matches(transaction, transaction));
-    CHECK(!handoff_ack_matches(another, transaction));
-    CHECK(!handoff_ack_matches("", transaction));
     CHECK(kHandoffAckTimeoutMs == 600);
-    CHECK(!handoff_wait_needed(true, 0, 60));
-    CHECK(handoff_wait_needed(false, 59, 60));
-    CHECK(!handoff_wait_needed(false, 60, 60));
-
     puts("OTA display helper checks passed");
     return 0;
 }

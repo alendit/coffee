@@ -3659,12 +3659,6 @@ int main() {
         end = source.index(
             "\n__attribute__((noinline))\nvoid process_ota_confirm_command(", start)
         restore = source[start:end]
-        api_start = source.index(
-            'extern "C" uint32_t coffee_data_plane_ota_candidate_restore(')
-        api_end = source.index(
-            '\nextern "C" uint32_t coffee_data_plane_ota_upload_stream(',
-            api_start)
-        restore_api = source[api_start:api_end]
         dispatch_start = source.index("void process_ota_nonconfirm_command(")
         dispatch_end = source.index("\n// Keep the router thin", dispatch_start)
         dispatch = source[dispatch_start:dispatch_end]
@@ -3673,7 +3667,6 @@ int main() {
         failure = source[failure_start:failure_end]
 
         self.assertIn("coffee_data_plane_ota_candidate_restore", header)
-        self.assertIn("kOtaCommandCandidateRestore", restore_api)
         self.assertIn("process_ota_candidate_restore(command, mounted, files)", dispatch)
         self.assertIn("stat(candidate_path", restore)
         self.assertIn("stat(partial_path", restore)
@@ -3681,7 +3674,6 @@ int main() {
         self.assertIn('"candidate_missing"', restore)
         self.assertIn("hash_file(candidate_path", restore)
         self.assertIn("ota_file_release_id(candidate_path", restore)
-        self.assertIn("s_ota_upload.state = kOtaStaged", restore)
         self.assertNotIn("set_ota_state(", restore + failure)
         for writing_call in ("fopen(", "rename(", "remove(", "mkdir("):
             self.assertNotIn(writing_call, restore)

@@ -250,7 +250,7 @@ class UsbOtaPocTests(unittest.TestCase):
         status_api = native[status_start:
             native.index('extern "C" bool coffee_data_plane_usb_ota_poc_diagnostics(',
                          status_start)]
-        dual_status_start = native.index("static void copy_poc_upload_identity(")
+        dual_status_start = native.index("static bool dual_slot_ota_status(")
         dual_status_body = native[dual_status_start:
             native.index('extern "C" bool coffee_data_plane_ota_status(',
                          dual_status_start)]

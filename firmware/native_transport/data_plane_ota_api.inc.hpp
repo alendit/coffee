@@ -155,7 +155,7 @@ extern "C" bool coffee_data_plane_usb_ota_poc_receive_write(
         s_usb_ota_poc_receive_lease == lease &&
         s_usb_ota_poc_receive_buffer != nullptr &&
         !s_usb_ota_poc_receive_failed &&
-        !s_usb_ota_poc_http_receive && !s_ota_batch_in_use &&
+        !s_usb_ota_poc_http_receive && !coffee_update_streaming() &&
         s_usb_ota_poc_inflight_job_id == 0;
     if (allowed) {
         command.poc_buffer = s_usb_ota_poc_receive_buffer;
@@ -193,7 +193,7 @@ extern "C" bool coffee_data_plane_usb_ota_poc_receive_finish(
         (!s_usb_ota_poc_http_receive ||
          s_usb_ota_poc_http_durable_bytes ==
              s_usb_ota_poc_upload.expected_size_bytes) &&
-        !s_ota_batch_in_use &&
+        !coffee_update_streaming() &&
         s_usb_ota_poc_inflight_job_id == 0;
     portEXIT_CRITICAL(&s_lock);
     if (!allowed || !enqueue_usb_ota_poc(&command)) return false;
@@ -217,7 +217,7 @@ extern "C" bool coffee_data_plane_usb_ota_poc_receive_finish(
 extern "C" bool coffee_data_plane_usb_ota_poc_receive_abort(uint32_t lease) {
     if (lease == 0 || !usb_ota_poc_receive_lease_matches(lease)) return false;
     portENTER_CRITICAL(&s_lock);
-    const bool stream_active = s_ota_batch_in_use;
+    const bool stream_active = coffee_update_streaming();
     portEXIT_CRITICAL(&s_lock);
     if (stream_active) return false;
     OtaCommand command = {};
@@ -260,11 +260,10 @@ extern "C" uint32_t coffee_data_plane_usb_ota_poc_http_receive_stream(
         offset == s_usb_ota_poc_http_durable_bytes &&
         offset <= s_usb_ota_poc_upload.expected_size_bytes &&
         length <= s_usb_ota_poc_upload.expected_size_bytes - offset &&
-        s_usb_ota_poc_inflight_job_id == 0 && !s_ota_batch_in_use;
+        s_usb_ota_poc_inflight_job_id == 0 && coffee_update_usb_stream(true);
     if (allowed) {
         command.poc_lease = s_usb_ota_poc_receive_lease;
         command.poc_buffer = s_usb_ota_poc_receive_buffer;
-        s_ota_batch_in_use = true;
     }
     portEXIT_CRITICAL(&s_lock);
     if (!allowed) return 0;
@@ -272,7 +271,7 @@ extern "C" uint32_t coffee_data_plane_usb_ota_poc_http_receive_stream(
         memcpy(s_ota_batch_buffer, prefix, prefix_length);
     if (!enqueue_ota(&command)) {
         portENTER_CRITICAL(&s_lock);
-        s_ota_batch_in_use = false;
+        coffee_update_usb_stream(false);
         portEXIT_CRITICAL(&s_lock);
         return 0;
     }
@@ -326,11 +325,7 @@ extern "C" uint32_t coffee_data_plane_usb_ota_poc_provision(
     coffee_text_copy(command.sha256, sizeof(command.sha256), sha256);
     coffee_text_copy(command.release_id, sizeof(command.release_id), release_id);
     portENTER_CRITICAL(&s_lock);
-    const uint8_t ota_state = s_ota_upload.state;
-    const bool legacy_work_pending = s_ota_restore_or_begin_pending ||
-        s_ota_batch_in_use || ota_state == kOtaQueued ||
-        ota_state == kOtaReceiving || ota_state == kOtaVerifying ||
-        ota_state == kOtaActivating || ota_state == kOtaRebooting;
+    const bool legacy_work_pending = usb_ota_poc_legacy_work_active_locked();
     if (s_usb_ota_poc_operation_pending || legacy_work_pending ||
         s_usb_ota_poc_status_lookup != lookup) {
         portEXIT_CRITICAL(&s_lock);
@@ -388,11 +383,7 @@ extern "C" uint32_t coffee_data_plane_usb_ota_poc_activate_expected(
     coffee_text_copy(command.release_id, sizeof(command.release_id),
         expected_release_id);
     portENTER_CRITICAL(&s_lock);
-    const uint8_t ota_state = s_ota_upload.state;
-    const bool legacy_work_pending = s_ota_restore_or_begin_pending ||
-        s_ota_batch_in_use || ota_state == kOtaQueued ||
-        ota_state == kOtaReceiving || ota_state == kOtaVerifying ||
-        ota_state == kOtaActivating || ota_state == kOtaRebooting;
+    const bool legacy_work_pending = usb_ota_poc_legacy_work_active_locked();
     if (s_usb_ota_poc_operation_pending || legacy_work_pending ||
         s_usb_ota_poc_receive_active ||
         s_usb_ota_poc_inflight_job_id != 0 ||
@@ -414,313 +405,92 @@ extern "C" uint32_t coffee_data_plane_usb_ota_poc_activate_expected(
     return command.job_id;
 }
 
+static uint32_t submit_update(OtaCommand &command, const uint8_t *prefix = nullptr) {
+    if (s_ota_queue == nullptr || (command.prefix_length && !prefix)) return 0;
+    const auto now = now_us();
+    portENTER_CRITICAL(&s_lock);
+    const bool submit = coffee_update_admit(&command,
+        s_usb_ota_poc_operation_pending ||
+            s_usb_ota_poc_status_lookup != COFFEE_USB_OTA_POC_LOOKUP_ABSENT,
+        now, s_last_uart_activity_us);
+    portEXIT_CRITICAL(&s_lock);
+    if (!submit) return command.job_id;
+    if (command.prefix_length) memcpy(s_ota_batch_buffer, prefix, command.prefix_length);
+    const bool sent = enqueue_ota(&command);
+    portENTER_CRITICAL(&s_lock);
+    coffee_update_delivered(&command, sent);
+    portEXIT_CRITICAL(&s_lock);
+    return sent ? command.job_id : 0;
+}
+
+static uint32_t submit_image(uint8_t kind, const char *transaction_id,
+    uint32_t size_bytes, const char *sha256, const char *release_id) {
+    OtaCommand command = {};
+    command.kind = kind;
+    command.size_bytes = size_bytes;
+    if (!coffee_update_id(transaction_id, command.transaction_id) ||
+        !coffee_update_id(sha256, command.sha256) ||
+        !coffee_update_id(release_id, command.release_id)) return 0;
+    return submit_update(command);
+}
+
 extern "C" uint32_t coffee_data_plane_ota_upload_begin(
     const char *transaction_id, uint32_t size_bytes, const char *sha256,
     const char *release_id) {
-    if (usb_ota_poc_blocks_legacy_ota()) {
-        return 0;
-    }
-    if (!valid_ota_id(transaction_id) || !valid_ota_id(sha256) ||
-        !valid_ota_id(release_id) || size_bytes == 0 ||
-        size_bytes > COFFEE_OTA_MAIN_SLOT_BYTES || s_ota_queue == nullptr) {
-        return 0;
-    }
-    portENTER_CRITICAL(&s_lock);
-    bool same = strcmp(s_ota_upload.transaction_id, transaction_id) == 0 &&
-        strcmp(s_ota_upload.sha256, sha256) == 0 &&
-        strcmp(s_ota_upload.release_id, release_id) == 0 &&
-        s_ota_upload.size_bytes == size_bytes;
-    uint8_t current_state = s_ota_upload.state;
-    uint32_t existing_job = s_ota_begin_job_id;
-    // A staged file is immutable and quiescent. Starting a different upload
-    // preserves that file and its journal; it cannot replay its activation.
-    bool other_active = !same && current_state != kOtaStaged && current_state != kOtaIdle &&
-        current_state != kOtaFailed && current_state != kOtaConfirmed;
-    bool restore_pending = s_ota_restore_or_begin_pending;
-    portEXIT_CRITICAL(&s_lock);
-    if (restore_pending) return 0;
-    if (same && existing_job != 0) return existing_job;
-    if (other_active) return 0;
-
-    OtaCommand command = {};
-    command.kind = kOtaCommandBegin;
-    command.size_bytes = size_bytes;
-    coffee_text_copy(command.transaction_id, sizeof(command.transaction_id),
-        transaction_id);
-    coffee_text_copy(command.sha256, sizeof(command.sha256), sha256);
-    coffee_text_copy(command.release_id, sizeof(command.release_id), release_id);
-    portENTER_CRITICAL(&s_lock);
-    if (s_ota_restore_or_begin_pending) {
-        portEXIT_CRITICAL(&s_lock);
-        return 0;
-    }
-    s_ota_restore_or_begin_pending = true;
-    memset(&s_ota_upload, 0, sizeof(s_ota_upload));
-    coffee_text_copy(s_ota_upload.transaction_id, sizeof(s_ota_upload.transaction_id),
-        transaction_id);
-    coffee_text_copy(s_ota_upload.sha256, sizeof(s_ota_upload.sha256), sha256);
-    coffee_text_copy(s_ota_upload.release_id, sizeof(s_ota_upload.release_id),
-        release_id);
-    s_ota_upload.size_bytes = size_bytes;
-    s_ota_upload.state = kOtaQueued;
-    s_display_ota_rebooting_ack[0] = '\0';
-    portEXIT_CRITICAL(&s_lock);
-    if (!enqueue_ota(&command)) {
-        portENTER_CRITICAL(&s_lock);
-        s_ota_restore_or_begin_pending = false;
-        portEXIT_CRITICAL(&s_lock);
-        set_ota_state(kOtaFailed, "native OTA queue is full");
-        return 0;
-    }
-    portENTER_CRITICAL(&s_lock);
-    s_ota_begin_job_id = command.job_id;
-    s_ota_restore_or_begin_pending = false;
-    portEXIT_CRITICAL(&s_lock);
-    return command.job_id;
+    return submit_image(kOtaCommandBegin, transaction_id, size_bytes, sha256, release_id);
 }
 
 extern "C" uint32_t coffee_data_plane_ota_candidate_restore(
     const char *transaction_id, uint32_t size_bytes, const char *sha256,
     const char *release_id) {
-    if (usb_ota_poc_blocks_legacy_ota()) {
-        return 0;
-    }
-    if (!valid_ota_id(transaction_id) || !valid_ota_id(sha256) ||
-        !valid_ota_id(release_id) || size_bytes == 0 ||
-        size_bytes > COFFEE_OTA_MAIN_SLOT_BYTES || s_ota_queue == nullptr) {
-        return 0;
-    }
-    portENTER_CRITICAL(&s_lock);
-    uint8_t current_state = s_ota_upload.state;
-    bool allowed_state = current_state == kOtaIdle ||
-        current_state == kOtaStaged || current_state == kOtaConfirmed;
-    bool allowed = allowed_state && !s_ota_restore_or_begin_pending &&
-        !s_ota_batch_in_use;
-    if (allowed) s_ota_restore_or_begin_pending = true;
-    portEXIT_CRITICAL(&s_lock);
-    if (!allowed) return 0;
-
-    OtaCommand command = {};
-    command.kind = kOtaCommandCandidateRestore;
-    command.size_bytes = size_bytes;
-    coffee_text_copy(command.transaction_id, sizeof(command.transaction_id),
-        transaction_id);
-    coffee_text_copy(command.sha256, sizeof(command.sha256), sha256);
-    coffee_text_copy(command.release_id, sizeof(command.release_id), release_id);
-    if (!enqueue_ota(&command)) {
-        portENTER_CRITICAL(&s_lock);
-        s_ota_restore_or_begin_pending = false;
-        portEXIT_CRITICAL(&s_lock);
-        return 0;
-    }
-    return command.job_id;
+    return submit_image(kOtaCommandCandidateRestore, transaction_id, size_bytes, sha256, release_id);
 }
 
 extern "C" uint32_t coffee_data_plane_ota_upload_stream(
     const char *transaction_id, uint32_t offset, int socket_fd,
     const uint8_t *prefix, uint16_t prefix_length, uint32_t length) {
-    if (usb_ota_poc_blocks_legacy_ota()) {
-        return 0;
-    }
-    if (!valid_ota_id(transaction_id) || socket_fd < 0 || length == 0 ||
-        length > 1024U * 1024U || prefix_length > 512 || prefix_length > length ||
-        s_ota_queue == nullptr) return 0;
-    portENTER_CRITICAL(&s_lock);
-    bool allowed = s_ota_upload.state == kOtaReceiving &&
-        strcmp(s_ota_upload.transaction_id, transaction_id) == 0 &&
-        offset == s_ota_upload.received_bytes && offset <= s_ota_upload.size_bytes &&
-        length <= s_ota_upload.size_bytes - offset && !s_ota_batch_in_use;
-    if (allowed) s_ota_batch_in_use = true;
-    portEXIT_CRITICAL(&s_lock);
-    if (!allowed) return 0;
     OtaCommand command = {};
     command.kind = kOtaCommandStream;
-    command.offset = offset; command.length = length;
-    command.socket_fd = socket_fd; command.prefix_length = prefix_length;
-    coffee_text_copy(command.transaction_id, sizeof(command.transaction_id),
-        transaction_id);
-    if (prefix_length) memcpy(s_ota_batch_buffer, prefix, prefix_length);
-    if (!enqueue_ota(&command)) {
-        portENTER_CRITICAL(&s_lock);
-        s_ota_batch_in_use = false;
-        portEXIT_CRITICAL(&s_lock);
-        return 0;
-    }
-    return command.job_id;
+    command.offset = offset;
+    command.socket_fd = socket_fd;
+    command.length = length;
+    command.prefix_length = prefix_length;
+    if (!coffee_update_id(transaction_id, command.transaction_id)) return 0;
+    return submit_update(command, prefix);
 }
 
-extern "C" uint32_t coffee_data_plane_ota_upload_complete(
-    const char *transaction_id) {
-    if (usb_ota_poc_blocks_legacy_ota()) {
-        return 0;
-    }
-    if (!valid_ota_id(transaction_id) || s_ota_queue == nullptr) return 0;
-    portENTER_CRITICAL(&s_lock);
-    bool allowed = s_ota_upload.state == kOtaReceiving &&
-        strcmp(s_ota_upload.transaction_id, transaction_id) == 0 &&
-        s_ota_upload.received_bytes == s_ota_upload.size_bytes;
-    if (allowed) s_ota_upload.state = kOtaVerifying;
-    portEXIT_CRITICAL(&s_lock);
-    if (!allowed) return 0;
+extern "C" uint32_t coffee_data_plane_ota_upload_complete(const char *transaction_id) {
     OtaCommand command = {};
     command.kind = kOtaCommandComplete;
-    coffee_text_copy(command.transaction_id, sizeof(command.transaction_id),
-        transaction_id);
-    if (!enqueue_ota(&command)) {
-        set_ota_state(kOtaFailed, "native OTA queue is full");
-        return 0;
-    }
-    return command.job_id;
+    if (!coffee_update_id(transaction_id, command.transaction_id)) return 0;
+    return submit_update(command);
 }
 
 extern "C" uint32_t coffee_data_plane_ota_activate(
     const char *transaction_id, bool machine_off) {
-    if (usb_ota_poc_blocks_legacy_ota()) {
-        return 0;
-    }
-    if (!valid_ota_id(transaction_id) || !machine_off || s_ota_queue == nullptr) {
-        return 0;
-    }
-    uint64_t now = now_us();
-    char candidate_release_id[COFFEE_OTA_ID_BYTES] = {};
-    portENTER_CRITICAL(&s_lock);
-    uint64_t last_activity = s_last_uart_activity_us;
-    bool allowed = s_ota_upload.state == kOtaStaged &&
-        strcmp(s_ota_upload.transaction_id, transaction_id) == 0 &&
-        valid_ota_id(s_ota_upload.release_id) &&
-        now >= last_activity && now - last_activity >= 30000000ULL &&
-        !s_ota_restore_or_begin_pending;
-    if (allowed) {
-        memcpy(candidate_release_id, s_ota_upload.release_id,
-               sizeof(candidate_release_id));
-        candidate_release_id[sizeof(candidate_release_id) - 1U] = '\0';
-    }
-    portEXIT_CRITICAL(&s_lock);
-    if (!allowed) return 0;
     OtaCommand command = {};
     command.kind = kOtaCommandActivate;
-    command.machine_off = true;
-    coffee_text_copy(command.transaction_id, sizeof(command.transaction_id),
-        transaction_id);
-    coffee_text_copy(command.release_id, sizeof(command.release_id),
-        candidate_release_id);
-    if (!enqueue_ota(&command)) return 0;
-    set_ota_state(kOtaActivating);
-    return command.job_id;
-}
-
-static void copy_poc_upload_identity(
-    coffee_ota_upload_status_t *status, uint8_t slot,
-    const coffee_usb_ota_poc_record_t *record) {
-    if (status == nullptr || record == nullptr || slot >= 2U) return;
-    const coffee_usb_ota_poc_slot_t *identity = &record->slots[slot];
-    coffee_text_copy(status->transaction_id, sizeof(status->transaction_id),
-        identity->sha256);
-    coffee_text_copy(status->sha256, sizeof(status->sha256), identity->sha256);
-    coffee_text_copy(status->release_id, sizeof(status->release_id),
-        identity->release_id);
-    status->size_bytes = identity->size_bytes;
-    status->received_bytes = identity->size_bytes;
-    status->slot = slot;
+    command.machine_off = machine_off;
+    if (!coffee_update_id(transaction_id, command.transaction_id)) return 0;
+    return submit_update(command);
 }
 
 static bool dual_slot_ota_status(const char *transaction_id,
                                  coffee_ota_upload_status_t *status) {
-    coffee_usb_ota_poc_lookup_t lookup;
     coffee_usb_ota_poc_record_t record = {};
-    if (!coffee_data_plane_usb_ota_poc_status(&lookup, &record) ||
-        lookup != COFFEE_USB_OTA_POC_LOOKUP_PRESENT ||
-        !coffee_usb_ota_poc_record_valid(&record)) return false;
-
-    memset(status, 0, sizeof(*status));
-    status->backend = COFFEE_OTA_BACKEND_DUAL_SLOT;
-    status->generation = record.generation;
-    status->authority_state = record.state;
-    status->good_slot = record.good_slot;
-
-    const bool has_id = transaction_id != nullptr && transaction_id[0] != '\0';
-    bool receive_active = false;
-    bool receive_failed = false;
-    uint32_t received_bytes = 0;
-    uint32_t receive_size = 0;
-    uint32_t receive_generation = record.generation;
-    uint8_t receive_slot = 0;
-    char receive_sha[COFFEE_OTA_ID_BYTES] = {};
-    char receive_release[COFFEE_OTA_ID_BYTES] = {};
+    coffee_usb_ota_poc_upload_t upload = {};
     portENTER_CRITICAL(&s_lock);
-    receive_active = s_usb_ota_poc_receive_active &&
-        s_usb_ota_poc_http_receive &&
-        s_usb_ota_poc_receive_buffer != nullptr;
-    receive_failed = s_usb_ota_poc_receive_failed;
-    if (receive_active) {
-        receive_size = s_usb_ota_poc_upload.expected_size_bytes;
-        received_bytes = s_usb_ota_poc_http_durable_bytes;
-        receive_slot = s_usb_ota_poc_target_slot;
-        coffee_text_copy(receive_sha, sizeof(receive_sha),
-            s_usb_ota_poc_upload.expected_sha256);
-        coffee_text_copy(receive_release, sizeof(receive_release),
-            s_usb_ota_poc_upload.expected_release_id);
-    }
+    const auto lookup = s_usb_ota_poc_status_lookup;
+    record = s_usb_ota_poc_status_record;
+    const bool receiving = s_usb_ota_poc_receive_active &&
+        s_usb_ota_poc_http_receive && s_usb_ota_poc_receive_buffer != nullptr;
+    if (receiving) upload = s_usb_ota_poc_upload;
+    const bool failed = s_usb_ota_poc_receive_failed;
+    const uint32_t durable = s_usb_ota_poc_http_durable_bytes;
     portEXIT_CRITICAL(&s_lock);
-
-    if (receive_active && (!has_id || strcmp(transaction_id, receive_sha) == 0)) {
-        coffee_text_copy(status->transaction_id, sizeof(status->transaction_id),
-            receive_sha);
-        coffee_text_copy(status->sha256, sizeof(status->sha256), receive_sha);
-        coffee_text_copy(status->release_id, sizeof(status->release_id),
-            receive_release);
-        status->size_bytes = receive_size;
-        status->received_bytes = received_bytes;
-        status->generation = receive_generation;
-        status->slot = receive_slot;
-        status->state = receive_failed ? kOtaFailed : kOtaReceiving;
-        if (receive_failed) {
-            coffee_text_copy(status->error, sizeof(status->error),
-                "dual-slot receive failed; start a fresh transfer");
-        }
-        return true;
-    }
-
-    int selected = -1;
-    if (has_id) {
-        const uint8_t candidate = record.good_slot ^ 1U;
-        // Reinstalling an image can leave the same identity in both slots.
-        if (record.state == COFFEE_USB_OTA_POC_GOOD &&
-            strcmp(record.slots[record.good_slot].sha256, transaction_id) == 0) {
-            selected = record.good_slot;
-        } else if (record.slots[candidate].size_bytes != 0 &&
-            strcmp(record.slots[candidate].sha256, transaction_id) == 0) {
-            selected = candidate;
-        } else if (record.slots[record.good_slot].size_bytes != 0 &&
-                   strcmp(record.slots[record.good_slot].sha256,
-                          transaction_id) == 0) {
-            selected = record.good_slot;
-        }
-    } else if (record.state == COFFEE_USB_OTA_POC_READY ||
-               record.state == COFFEE_USB_OTA_POC_PENDING ||
-               record.state == COFFEE_USB_OTA_POC_ROLLBACK) {
-        selected = record.good_slot ^ 1U;
-    } else {
-        selected = record.good_slot;
-    }
-    if (selected < 0 || record.slots[selected].size_bytes == 0) {
-        status->state = kOtaIdle;
-        return true;
-    }
-    copy_poc_upload_identity(status, static_cast<uint8_t>(selected), &record);
-    if (record.state == COFFEE_USB_OTA_POC_READY &&
-        selected == (record.good_slot ^ 1U)) {
-        status->state = kOtaStaged;
-    } else if (record.state == COFFEE_USB_OTA_POC_PENDING &&
-               selected == (record.good_slot ^ 1U)) {
-        status->state = kOtaActivating;
-    } else if (record.state == COFFEE_USB_OTA_POC_GOOD &&
-               selected == record.good_slot) {
-        status->state = kOtaConfirmed;
-    } else {
-        status->state = kOtaFailed;
-    }
-    return true;
+    return lookup == COFFEE_USB_OTA_POC_LOOKUP_PRESENT &&
+        coffee_update_dual_status(&record, transaction_id,
+            receiving ? &upload : nullptr, durable, failed, status);
 }
 
 extern "C" bool coffee_data_plane_ota_status(
@@ -732,26 +502,16 @@ extern "C" bool coffee_data_plane_ota_status(
     }
     if (poc_lookup != COFFEE_USB_OTA_POC_LOOKUP_ABSENT) return false;
     portENTER_CRITICAL(&s_lock);
-    if (transaction_id != nullptr && transaction_id[0] != '\0' &&
-        strcmp(transaction_id, s_ota_upload.transaction_id) != 0) {
-        portEXIT_CRITICAL(&s_lock);
-        return false;
-    }
-    *status = s_ota_upload;
-    status->backend = COFFEE_OTA_BACKEND_LEGACY;
+    const bool found = s_usb_ota_poc_status_lookup == COFFEE_USB_OTA_POC_LOOKUP_ABSENT &&
+        coffee_update_status(transaction_id, status);
     portEXIT_CRITICAL(&s_lock);
-    return true;
+    return found;
 }
 
 extern "C" uint32_t coffee_data_plane_ota_confirm_boot(
     const char *release_id) {
-    if (!valid_ota_id(release_id) || s_ota_queue == nullptr) return 0;
-    portENTER_CRITICAL(&s_lock);
-    bool restore_pending = s_ota_restore_or_begin_pending;
-    portEXIT_CRITICAL(&s_lock);
-    if (restore_pending) return 0;
     OtaCommand command = {};
     command.kind = kOtaCommandConfirm;
-    coffee_text_copy(command.release_id, sizeof(command.release_id), release_id);
-    return enqueue_ota(&command) ? command.job_id : 0;
+    if (!coffee_update_id(release_id, command.release_id)) return 0;
+    return submit_update(command);
 }

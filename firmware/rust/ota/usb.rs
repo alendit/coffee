@@ -3,6 +3,7 @@
 //! No receipt from the device can promote an unverified upload.
 use super::record::{Id, MAX_IMAGE, crc32, read_hex};
 use core::mem::{MaybeUninit, offset_of};
+mod status;
 
 const GOOD: u8 = 1;
 const READY: u8 = 2;

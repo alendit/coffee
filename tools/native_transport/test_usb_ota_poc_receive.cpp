@@ -36,35 +36,8 @@ static const uint8_t kImage[20] = {
     0, 1, 2, 3, 4, 5, 6, 7, 8, 9,
     10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
 };
-static constexpr uint8_t kOtaCommandPocReceiveWrite = 11;
-static constexpr uint8_t kOtaCommandPocReceiveFinish = 12;
-static constexpr uint8_t kOtaCommandPocReceiveAbort = 13;
-static constexpr uint8_t kOtaCommandPocReceiveHttpStream = 14;
-static constexpr uint8_t kOtaIdle = coffee_ota_display::kIdle;
-static constexpr uint8_t kOtaReceiving = coffee_ota_display::kReceiving;
-static constexpr uint8_t kOtaStaged = coffee_ota_display::kStaged;
-static constexpr uint8_t kOtaActivating = coffee_ota_display::kActivating;
-static constexpr uint8_t kOtaFailed = coffee_ota_display::kFailed;
-static constexpr uint8_t kOtaConfirmed = coffee_ota_display::kConfirmed;
+#include "shot_storage.hpp"
 static constexpr uint32_t kOtaHttpBatchMaxBytes = 1024U * 1024U;
-struct OtaCommand {
-    uint32_t job_id;
-    uint32_t length;
-    uint32_t offset;
-    int socket_fd;
-    uint16_t prefix_length;
-    uint8_t kind;
-    uint8_t poc_target_slot;
-    bool machine_off;
-    bool poc_http;
-    uint32_t expected_generation;
-    char transaction_id[65];
-    char sha256[65];
-    char release_id[65];
-    uint8_t *poc_buffer;
-    uint32_t poc_lease;
-};
-
 static coffee_usb_ota_poc_record_t s_usb_ota_poc_record = {};
 static coffee_usb_ota_poc_record_t s_usb_ota_poc_status_record = {};
 static coffee_usb_ota_poc_lookup_t s_usb_ota_poc_status_lookup =
@@ -101,7 +74,6 @@ static uint32_t s_next_job = 1;
 static uint32_t s_http_job_id = 0;
 static uint8_t s_http_job_state = 0;
 static uint8_t s_ota_batch_buffer[512] = {};
-static bool s_ota_batch_in_use = false;
 static uint32_t s_sync_calls = 0;
 static uint32_t s_write_calls = 0;
 static uint32_t s_free_calls = 0;
@@ -302,7 +274,7 @@ static void reset(uint32_t expected_size, const char *expected_sha) {
     s_usb_ota_poc_inflight_job_state = 0;
     s_http_job_id = 0;
     s_http_job_state = 0;
-    s_ota_batch_in_use = false;
+    coffee_update_reset();
     memset(s_ota_batch_buffer, 0, sizeof(s_ota_batch_buffer));
     s_sync_calls = s_write_calls = s_free_calls = s_persist_calls = 0;
     s_storage_release_calls = 0;
@@ -641,7 +613,7 @@ int main() {
     uint8_t stale_prefix = 0;
     assert(coffee_data_plane_usb_ota_poc_http_receive_stream(
         expected_sha, 0, stale_sockets[0], &stale_prefix, 1, 1) == 0);
-    assert(s_write_calls == writes_before_stale && !s_ota_batch_in_use);
+    assert(s_write_calls == writes_before_stale && !coffee_update_streaming());
     close(stale_sockets[0]);
     close(stale_sockets[1]);
 
