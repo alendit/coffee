@@ -1704,8 +1704,7 @@ int main() {
         source = read_native_source("data_plane.cpp")
         production_helpers = "\n".join((
             extract(source, "void set_job(", "void set_job_file("),
-            extract(source, 'extern "C" bool coffee_data_plane_job(',
-                    'extern "C" bool coffee_data_plane_usb_ota_poc_status('),
+            '#include "data_plane_ota_api.inc.hpp"',
             extract(source, "constexpr size_t kShotJobJsonBytes =", "\n"),
             extract(source, "uint32_t latch_shot_loss(",
                     "bool recorder_emit_event("),
