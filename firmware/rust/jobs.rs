@@ -166,10 +166,8 @@ impl Jobs {
         out.target_tenths = slot.target;
         out.file_name = slot.file;
         out.error = slot.error;
-        if let Some(bytes) = slot.payload.as_ref().map(Block::bytes)
-            && let Some(prefix) = out.bytes.get_mut(..bytes.len())
-        {
-            prefix.copy_from_slice(bytes);
+        if let Some(payload) = &slot.payload {
+            payload.copy_if_fits(&mut out.bytes);
         }
         true
     }

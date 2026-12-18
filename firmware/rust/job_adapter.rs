@@ -37,6 +37,14 @@ pub(super) struct Block {
     len: usize,
 }
 impl Block {
+    pub(super) fn copy_if_fits(&self, out: &mut [u8]) {
+        if self.len <= out.len() {
+            // The producer relinquished this PSRAM allocation on transfer.
+            // The caller's exclusive output cannot overlap it.
+            unsafe { ptr::copy_nonoverlapping(self.data.as_ptr(), out.as_mut_ptr(), self.len) }
+        }
+    }
+
     pub(super) fn bytes(&self) -> &[u8] {
         // Only a published block is readable. Its producer supplied exactly
         // this initialized prefix, and cannot modify or free it after transfer.
