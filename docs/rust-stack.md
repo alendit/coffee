@@ -6,7 +6,7 @@ path from `app_main`. The two UART directions run separate instances of
 the same task entry. Bounds apply to synchronous execution under the
 [assumptions below](#assumptions-and-exclusions).
 
-**Three tasks have conditional bounds.** Storage reaches 16 open library
+**Three tasks have conditional bounds.** Storage reaches 13 open library
 entries. The receiver reaches two socket entries. The watchdog shares
 two of the storage entries, with different limits. The checker verifies
 each incoming path and entry frame. The descendants still need upper
@@ -46,7 +46,7 @@ The pump allocation also increased by 512 bytes.
 
 | Entry | Allocation | Available | Peak through checked frames | Limits still needed |
 | --- | ---: | ---: | ---: | --- |
-| Storage | 8,192 | 5,584 | 4,432 | [16 library calls](#storage-obligations) |
+| Storage | 8,192 | 5,584 | 4,432 | [13 library calls](#storage-obligations) |
 | Upload receiver | 4,096 | 3,536 | 656 | `lwip_recv` at most 3,408 and `select` at most 3,376 |
 | Pending-image watchdog | 3,072 | 2,512 | 1,328 | `esp_log` at most 2,192 and `esp_restart` at most 2,384 |
 
@@ -102,9 +102,9 @@ Rust steps and finalizes each statement in a script, including rows
 returned by pragmas. Integer and optional values use the same small
 set of typed operations throughout storage.
 
-Six additional SQLite subtrees are closed in each linked image.
+Nine additional SQLite subtrees are closed in each linked image.
 
-| Statement operation | Peak bytes including descendants |
+| Database operation | Peak bytes including descendants |
 | --- | ---: |
 | `sqlite3_column_int64` | 224 |
 | `sqlite3_column_type` | 224 |
@@ -112,6 +112,9 @@ Six additional SQLite subtrees are closed in each linked image.
 | `sqlite3_bind_int64` | 176 |
 | `sqlite3_bind_double` | 400 |
 | `sqlite3_clear_bindings` | 368 |
+| `sqlite3_bind_text` | 784 |
+| `sqlite3_bind_blob` | 784 |
+| `sqlite3_errmsg` | 816 |
 
 The [statement checks](../tools/check_sqlite_stack.py) require a direct
 Rust caller for each entry above. They reject a specialized memory
@@ -130,7 +133,19 @@ of every text and blob bind to be SQLite's copy sentinel, including at
 control-flow joins. The platform walk checks the error cell and parameter
 array offsets, the 40-byte stride and the tests for aggregate or external
 destructor flags. It still charges the path that frees the copied buffer.
-These facts depend on the pinned engine, exclusive statement access and
+The check follows the copy sentinel from the API register to the outgoing
+stack word, through the 48-byte `bindText` frame and into both conversion
+functions. It checks the unsigned test that skips an external destructor
+on an invalid index or oversize value, the `MEM_Dyn` check during resize,
+and the status register at every reachable conversion return. The walk
+includes reallocation, encoding conversion and their error paths.
+
+The [diagnostic reader](../firmware/rust/storage/sqlite_adapter/statements/connection.rs)
+holds a connection loan, even after a failed open. Its private error
+cell holds text or null. The checker verifies the exact callers of each
+text conversion, the offset of the error cell and the branch that
+excludes null before relying on the text flag. A join with an unchecked
+path loses that fact. These facts depend on the pinned engine, exclusive statement access and
 no extensions that install new bindings or reenter the connection.
 The bounds do not extend to an arbitrary result cell or to SQLite calls
 inside the open entries below.
@@ -164,17 +179,15 @@ questions.
 | `esp_log` | 2,064 | 3,520 |
 | `sqlite3_close`, `sqlite3_finalize` | 1,312 | 4,272 |
 | `vTaskDeleteWithCaps` | 1,232 | 4,352 |
-| `sqlite3_errmsg` | 1,216 | 4,368 |
 | `sqlite3_prepare_v2`, `sqlite3_step` | 1,200 | 4,384 |
 | `esp_restart`, `sqlite3_column_bytes`, `sqlite3_column_text` | 1,152 | 4,432 |
-| `sqlite3_bind_text`, `sqlite3_column_blob`, `sqlite3_reset` | 1,104 | 4,480 |
+| `sqlite3_column_blob`, `sqlite3_reset` | 1,104 | 4,480 |
 | `sqlite3_table_column_metadata` | 1,040 | 4,544 |
-| `sqlite3_bind_blob` | 1,008 | 4,576 |
 | `sqlite3_open_v2` | 848 | 4,736 |
 
 The receipt gives the limits in `rust.required_external_subtree_limits_bytes`,
 `rust.required_receiver_subtree_limits_bytes` and `rust.required_watch_subtree_limits_bytes`.
-The 13 SQLite calls need bounds for reachable queries, schema limits,
+The 10 SQLite calls need bounds for reachable queries, schema limits,
 callbacks and nested VFS calls. Other open paths include the active logger
 and formatters, restart hooks, socket dispatch, packet-buffer cleanup and
 deleting the receiver. An lwIP pthread semaphore destructor can run during
@@ -222,8 +235,8 @@ any reentry. A successful replay gives no such bound.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 282 | 784 | 223 | 59 | 3,043 | 66 |
-| Bluetooth diagnostics | 289 | 791 | 230 | 59 | 3,063 | 66 |
+| Standard | 300 | 805 | 241 | 59 | 3,066 | 66 |
+| Bluetooth diagnostics | 307 | 812 | 248 | 59 | 3,086 | 66 |
 
 The graphs overlap. The reusable Rust entry limit is 880 bytes. The display
 scheduler reaches that limit. The complete brew task has a separate
@@ -321,22 +334,22 @@ flags, toolchain or ROM require fresh evidence.
 
 ### Standard
 
-Firmware `20261218203050` was built from `a61934958e313ca6b6bb8eb9706fee6c1d93dfbf`.
+Firmware `20261218205258` was built from `b331f08e7360c4bfeb2d2464543eaee9336bcd59`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `41a72cb17adc8a256b6a29a922e3ac2c584977d55be192b2c0b43d0d1989bcbf` |
-| `stack-checks/result.json` | `5a5dec690d773757c6037e956ad95c592d7efe5f6c54a5c5495263ae02bbbc80` |
-| `recovery.elf` | `f9762502ee7108054905993ad05e2e7ac4043cb91e61a044d56e9e17849f0d33` |
-| `stack-checks/recovery/result.json` | `eed617b320c98fce19c8e8da3b84dc5be3e86667a9408689c2cfa078883d8e5d` |
+| `micropython.elf` | `6165b1c4a7db27676657a6afaa9d52ea6acc96361dc7dee461268e6361c0382a` |
+| `stack-checks/result.json` | `05effcb01cc4f4563062fd5d75b6f52a445470e8b0e5e8d8f39d73d61138b2ec` |
+| `recovery.elf` | `0d33c271c4fe9a580b6ea359134125b081a9cda494e6439779ad8838164f41f8` |
+| `stack-checks/recovery/result.json` | `74605979ccbf47aa66c31103e00282a22a36300d44e59bc5eee2f8cd86b73af7` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261218202630` was built from `d977828b716ab3072639cb495625f4f3538cd9c9`.
+Firmware `20261218204811` was built from `6499cbe03980b34c6b627ea1adb1fce8615fc596`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `26a8d5fb0366a418f4e9bff00d76dde15df89f5fe201c9d3e39394193680fe71` |
-| `stack-checks/result.json` | `a4e626c57bdddb32acf6c5dfecdcf46a50824d0ff6b46b35f64473ee81a26d2b` |
-| `recovery.elf` | `56dc5e4870aacdb576c3d31fab547ed304a2ec86c2e61daff353721d410293cd` |
-| `stack-checks/recovery/result.json` | `2889f6be3c71f7377e6ebf222f1eb7d481cec17e4ceddcfe702ca9b63d5f60bd` |
+| `micropython.elf` | `641333d8e5f61f62b612ab055a7acafca26eb3a24b5ac16b6e647cf753b6cc1a` |
+| `stack-checks/result.json` | `d149fb21d984c98aa886d724c3ca3823c0550cc09b37a542e167b1eac93a8aec` |
+| `recovery.elf` | `6ec01e94d94352e4771e6f796aa975ecee3be978687a2d377e1409944798eddc` |
+| `stack-checks/recovery/result.json` | `f9f30724d140fb9b069598b7c4e3c6d1c77b4d03962a1abc89e1e6e824c71931` |

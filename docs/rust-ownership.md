@@ -37,7 +37,8 @@ A detach leaves the UART session and partially forwarded stock frame intact.
 | [Display](../firmware/rust/display/worker.rs) and [touch](../firmware/rust/display/touch.rs) | Wake, gestures, frame admission, layout, bindings, [drawing commands](../firmware/rust/display/canvas.rs), graphs, OTA overlay and shot sound | Mailbox, PSRAM buffers, M5 canvas primitives, metrics, panel, touch and audio hardware |
 
 [OTA](../firmware/rust/ota.rs) runs on the storage path. Rust handles
-record validation, selection and updates, release identity scanning, USB
+record validation, selection and updates, release identity scanning,
+[SD upload admission](../firmware/rust/ota/update.rs), [dual-slot status](../firmware/rust/ota/usb/status.rs), USB
 activation and transaction decisions. The [recovery state machine](../firmware/rust/ota/recovery.rs)
 chooses the next boot action from the last result. A corrupt USB authority
 blocks fallback to the SD journal. The [C executor](../firmware/recovery/main/recovery_main.c)
@@ -105,6 +106,13 @@ involve C or C++.
   applies to forwarded frames and scale admission. During cleaning a
   previous shot can still receive its final scale observations. A loss
   marker follows the tail that is live at delivery.
+- [Update admission](../firmware/rust/ota/update.rs) reserves the network
+  prefix for one backend. The storage worker can run before the queue
+  sender resumes. Activation pins the selected image before delivery,
+  and a failed send returns it to staged. A sent command cannot overwrite
+  the worker's result. Reading an older journal to check a backup keeps
+  the activation reservation intact. Status reports only the durable
+  offset, including on an interrupted dual-slot HTTP upload.
 - The [job directory](../firmware/rust/jobs.rs) holds eight receipts.
   Completion transfers a PSRAM block only if the receipt is still live.
   A reader copies a bounded page under the lock. Replacement or eviction
