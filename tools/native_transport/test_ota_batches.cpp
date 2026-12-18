@@ -11,7 +11,7 @@ uint64_t s_last_uart_activity_us = 0;
 uint64_t clock_us = 0;
 static coffee_ota_upload_status_t snapshot() {
     coffee_ota_upload_status_t status = {};
-    assert(coffee_update_status(nullptr, &status));
+    assert(coffee_data_plane_ota_status(nullptr, &status));
     return status;
 }
 static bool held;
@@ -115,8 +115,10 @@ static bool test_legacy_admission_is_fenced_by_usb_poc_authority() {
         coffee_data_plane_ota_upload_complete(transaction) != 0 ||
         job_state != 0) return false;
     coffee_update_loaded(COFFEE_USB_OTA_POC_LOOKUP_CORRUPT, nullptr);
+    coffee_ota_upload_status_t unavailable;
+    assert(!coffee_data_plane_ota_status(nullptr, &unavailable));
     if (coffee_data_plane_ota_candidate_restore(
-            requested, image_bytes, snapshot().sha256, release_id) != 0) {
+            requested, image_bytes, transaction, release_id) != 0) {
         return false;
     }
     coffee_update_loaded(COFFEE_USB_OTA_POC_LOOKUP_ABSENT, nullptr);

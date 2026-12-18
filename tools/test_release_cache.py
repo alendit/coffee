@@ -26,25 +26,18 @@ class NativeJournalStatusTests(unittest.TestCase):
     def test_status_projects_journal_predecessor_through_load_and_api(self):
         native = ROOT / "firmware/native_transport"
         uart_source = read_native_source(native / "coffee_uart.c")
-        data_plane_source = read_native_source(native / "data_plane.cpp")
 
         uart_status = extract_function(
             uart_source, "static mp_obj_t coffee_uart_ota_status(")
-        status_api = extract_function(
-            data_plane_source,
-            'extern "C" bool coffee_data_plane_ota_status(')
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / "ota_status.inc").write_text(uart_status, encoding="utf-8")
-            (root / "ota_journal_state.inc").write_text(
-                status_api + "\n",
-                encoding="utf-8")
             exe = root / "status"
             subprocess.run(["c++", "-std=c++17", "-Wall", "-Wextra",
                             "-Wno-missing-field-initializers", "-Wno-missing-braces",
                             "-Werror", "-I", str(native), "-I", str(root),
                             str(ROOT / "tools/fixtures/ota_status_release_ids.cpp"),
-                            *rust_link_args(), "-o", str(exe)],
+                            *rust_link_args(feature="status-host"), "-o", str(exe)],
                            check=True)
             subprocess.run([str(exe)], check=True)
 

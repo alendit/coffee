@@ -298,8 +298,6 @@ static int close_slot(FILE *file) {
 static bool xQueueSend(void *, const OtaCommand *, unsigned);
 static void vTaskDelay(int);
 
-// COFFEE_RECEIVE_PLATFORM
-
 #define fopen open_slot
 #define fclose close_slot
 #define stat(p, out) stat(local_path(p), out)
@@ -630,12 +628,12 @@ static void test_activation(const std::string &base, size_t candidate_bytes) {
     for (auto lookup : {COFFEE_USB_OTA_POC_LOOKUP_ERROR, COFFEE_USB_OTA_POC_LOOKUP_CORRUPT}) {
         mount_update(lookup);
         coffee_ota_upload_status_t status;
-        assert(!coffee_update_status(kGoodSha, &status));
+        assert(!coffee_data_plane_ota_status(kGoodSha, &status));
         assert(!coffee_data_plane_ota_activate(kGoodSha, true));
     }
     mount_update(COFFEE_USB_OTA_POC_LOOKUP_ABSENT);
     coffee_ota_upload_status_t loaded;
-    assert(coffee_update_status(kGoodSha, &loaded));
+    assert(coffee_data_plane_ota_status(kGoodSha, &loaded));
     assert(loaded.journal_generation == selected.generation);
     assert(!strcmp(loaded.release_id, kCandidateRelease));
     assert(!strcmp(loaded.previous_release_id, kGoodRelease));
@@ -658,7 +656,7 @@ static void test_journal_upload() {
     const auto candidate = base + ".candidate", partial = base + ".part";
     const auto status = []() {
         coffee_ota_upload_status_t result;
-        assert(coffee_update_status(kGoodSha, &result));
+        assert(coffee_data_plane_ota_status(kGoodSha, &result));
         return result;
     };
     const auto init = []() {
@@ -708,7 +706,7 @@ static void test_journal_upload() {
         }
         assert(result.state == 3 && !strcmp(result.error, error));
         coffee_ota_upload_status_t old;
-        assert(coffee_update_status(kGoodRelease, &old));
+        assert(coffee_data_plane_ota_status(kGoodRelease, &old));
         assert(old.size_bytes == 128 && old.state == kOtaStaged);
     };
     const auto previous = []() {
@@ -976,7 +974,11 @@ int main() {
     assert(http_job == s_http_job_id && s_http_job_state == 2);
     assert(s_sync_calls == 1 && s_free_calls == 0);
     coffee_ota_upload_status_t upload_status = {};
-    assert(dual_slot_ota_status(expected_sha, &upload_status));
+    assert(coffee_data_plane_ota_status("short", &upload_status));
+    assert(upload_status.backend == COFFEE_OTA_BACKEND_DUAL_SLOT && upload_status.state == kOtaIdle);
+    assert(coffee_data_plane_ota_status(nullptr, &upload_status));
+    assert(upload_status.state == kOtaReceiving && !strcmp(upload_status.transaction_id, expected_sha));
+    assert(coffee_data_plane_ota_status(expected_sha, &upload_status));
     assert(upload_status.backend == COFFEE_OTA_BACKEND_DUAL_SLOT &&
            upload_status.state == kOtaReceiving &&
            upload_status.received_bytes == sizeof(kImage) &&
@@ -990,7 +992,7 @@ int main() {
            current_slots().generation == 3 && s_sync_calls == 2 &&
            s_free_calls == 1);
     assert(strcmp(current_slots().slots[1].sha256, expected_sha) == 0);
-    assert(dual_slot_ota_status(expected_sha, &upload_status));
+    assert(coffee_data_plane_ota_status(expected_sha, &upload_status));
     assert(upload_status.state == kOtaStaged &&
            upload_status.generation == current_slots().generation &&
            upload_status.slot == 1);
@@ -1005,7 +1007,7 @@ int main() {
         static_cast<uint32_t>(large_body.size()), large_body.data(), 512,
         large_body.data() + 512, large_body.size() - 512) != 0);
     assert(s_http_job_state == 2);
-    assert(dual_slot_ota_status(expected_sha, &upload_status));
+    assert(coffee_data_plane_ota_status(expected_sha, &upload_status));
     assert(upload_status.received_bytes == large_body.size());
     assert(s_sync_calls == 1);
     assert(s_write_calls >= (large_body.size() +
@@ -1035,7 +1037,7 @@ int main() {
         nullptr, 0, large_body.data(), COFFEE_NETWORK_BLOCK_BYTES + 9U) != 0);
     assert(s_http_job_state == 3);
     assert(s_sync_calls == 1 && s_free_calls == 0);
-    assert(dual_slot_ota_status(resume_sha, &upload_status));
+    assert(coffee_data_plane_ota_status(resume_sha, &upload_status));
     assert(upload_status.state == kOtaReceiving &&
            upload_status.received_bytes == COFFEE_NETWORK_BLOCK_BYTES);
     const uint32_t resume = upload_status.received_bytes;
@@ -1055,7 +1057,7 @@ int main() {
     const uint32_t short_http_job = stream_http_body(expected_sha, 0,
         sizeof(kImage), kImage, 5, kImage + 5, 7);
     assert(short_http_job == s_http_job_id && s_http_job_state == 3);
-    assert(dual_slot_ota_status(expected_sha, &upload_status));
+    assert(coffee_data_plane_ota_status(expected_sha, &upload_status));
     assert(upload_status.state == kOtaReceiving &&
            upload_status.received_bytes == 0 && s_sync_calls == 0 &&
            current_slots().state == COFFEE_USB_OTA_POC_GOOD);
@@ -1063,7 +1065,7 @@ int main() {
     assert(coffee_data_plane_usb_ota_poc_http_receive_abort(expected_sha));
     assert(current_slots().state == COFFEE_USB_OTA_POC_GOOD &&
            s_free_calls == 1 && s_sync_calls == 0);
-    assert(dual_slot_ota_status(expected_sha, &upload_status));
+    assert(coffee_data_plane_ota_status(expected_sha, &upload_status));
     assert(upload_status.state == kOtaIdle &&
            upload_status.transaction_id[0] == '\0');
 
@@ -1087,7 +1089,7 @@ int main() {
     assert(stream_http_body(expected_sha, 0, sizeof(kImage), kImage, 5,
         kImage + 5, sizeof(kImage) - 5) != 0);
     assert(s_http_job_state == 3 && s_sync_calls == 1);
-    assert(dual_slot_ota_status(expected_sha, &upload_status));
+    assert(coffee_data_plane_ota_status(expected_sha, &upload_status));
     assert(upload_status.state == kOtaFailed && !upload_status.received_bytes);
     assert(!coffee_data_plane_usb_ota_poc_http_receive_complete(expected_sha));
     assert(coffee_data_plane_usb_ota_poc_http_receive_abort(expected_sha));
@@ -1102,13 +1104,13 @@ int main() {
         duplicate.state = COFFEE_USB_OTA_POC_GOOD;
         coffee_usb_ota_poc_seal(&duplicate);
         load_slots(duplicate);
-        assert(dual_slot_ota_status(kGoodSha, &upload_status));
+        assert(coffee_data_plane_ota_status(kGoodSha, &upload_status));
         assert(upload_status.state == kOtaConfirmed && upload_status.slot == good);
 
         duplicate.state = COFFEE_USB_OTA_POC_READY;
         coffee_usb_ota_poc_seal(&duplicate);
         load_slots(duplicate);
-        assert(dual_slot_ota_status(kGoodSha, &upload_status));
+        assert(coffee_data_plane_ota_status(kGoodSha, &upload_status));
         assert(upload_status.state == kOtaStaged && upload_status.slot == (good ^ 1U));
     }
 

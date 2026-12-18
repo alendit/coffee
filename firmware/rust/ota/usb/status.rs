@@ -7,31 +7,54 @@ use crate::{
     snapshots::UploadStatus,
 };
 
+use crate::ota::{record::valid_id, update_adapter::view::locked};
+use core::mem::MaybeUninit;
+
+pub(in crate::ota) fn observe(key: Option<&Id>, out: &mut MaybeUninit<UploadStatus>) -> bool {
+    // SD requires lowercase hexadecimal. The USB record format accepts
+    // either case. Parse before the lock, then read one consistent state.
+    let legacy_key = key.is_none_or(valid_id);
+    let mut authority = Authority::EMPTY;
+    let mut progress = None;
+    let immediate = locked(|owner| {
+        if owner.slots.absent() {
+            return Some(legacy_key && owner.observe(key, out));
+        }
+        let Some(record) = owner.slots.present() else {
+            return Some(false);
+        };
+        authority = *record;
+        progress = owner.usb.snapshot();
+        None
+    });
+    immediate.unwrap_or_else(|| authority.status(key, progress.as_ref(), out))
+}
+
 impl Authority {
-    pub(in crate::ota) fn status(
+    fn status(
         &self,
         id: Option<&Id>,
-        receive: Option<&Upload>,
-        durable: u32,
-        failed: bool,
-        out: &mut UploadStatus,
+        progress: Option<&(Upload, u32, bool)>,
+        out: &mut MaybeUninit<UploadStatus>,
     ) -> bool {
         if !self.valid() {
             return false;
         }
-        *out = UploadStatus::EMPTY;
+        let out = out.write(UploadStatus::EMPTY);
         out.backend = 1;
         out.generation = self.generation();
         out.authority_state = self.state;
         out.good_slot = self.good;
-        if let Some(upload) = receive.filter(|upload| id.is_none_or(|id| id == &upload.digest)) {
+        if let Some((upload, durable, failed)) =
+            progress.filter(|(upload, _, _)| id.is_none_or(|id| id == &upload.digest))
+        {
             out.transaction_id = upload.digest;
             out.sha256 = upload.digest;
             out.release_id = upload.release;
             out.size_bytes = upload.size;
-            out.received_bytes = durable;
+            out.received_bytes = *durable;
             out.slot = upload.target;
-            out.state = if failed {
+            out.state = if *failed {
                 for (b, &value) in out
                     .error
                     .iter_mut()

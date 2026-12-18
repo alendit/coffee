@@ -61,7 +61,8 @@ DISPATCH = {**PUMP_CALLBACKS, **RADIO_CALLBACKS,
             "coffee::display::touch::invoke": {"coffee_touch_service"}}
 # Native entry-to-return bounds only. The caller must supply this much
 # remaining stack when the workspace binding calls either operation.
-CLIENTS = {"coffee_data_plane_flow_debug_capture_configure",
+CLIENTS = {"coffee_data_plane_usb_ota_poc_status", "coffee_data_plane_usb_ota_poc_diagnostics",
+           "coffee_data_plane_ota_status", "coffee_data_plane_flow_debug_capture_configure",
            "coffee_data_plane_flow_debug_capture_status"}
 # Native entry-to-return ceiling including drivers, before the VM binding.
 # A caller must have this much stack free. Never spend the VM task's entire

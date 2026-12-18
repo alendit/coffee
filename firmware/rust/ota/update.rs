@@ -54,11 +54,15 @@ impl Update {
         slots: super::usb::authority::Slots::EMPTY,
     };
 
-    pub(super) fn observe(&self, id: Option<&Id>, out: &mut UploadStatus) -> bool {
+    pub(super) fn observe(
+        &self,
+        id: Option<&Id>,
+        out: &mut core::mem::MaybeUninit<UploadStatus>,
+    ) -> bool {
         if id.is_some_and(|id| id != &self.status.transaction_id) {
             return false;
         }
-        *out = self.status;
+        out.write(self.status);
         true
     }
 

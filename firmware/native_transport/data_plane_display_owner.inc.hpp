@@ -621,7 +621,7 @@ extern "C" void *coffee_panel_service(void *workspace,
         task->finished = now_us();
         break;
     case Operation::Installed:
-        record_ota_rebooting_frame(task->update.status.transaction_id);
+        coffee_update_present(task->update.status.transaction_id);
         break;
     case Operation::Record: {
         const uint64_t finished = task->finished;

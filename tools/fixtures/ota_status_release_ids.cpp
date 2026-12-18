@@ -19,23 +19,16 @@ typedef const char *mp_obj_t;
     do { (void)(type); (void)(message); abort(); } while (0)
 #define dict_store(object, key, value) store(#key, value)
 #define ESP_LOGE(tag, format, ...) ((void)(tag), (void)(format))
-#define portENTER_CRITICAL(lock) ((void)(lock))
-#define portEXIT_CRITICAL(lock) ((void)(lock))
+static bool held;
+extern "C" void coffee_slot_lock(bool enter) {
+    assert(enter != held);
+    held = enter;
+}
 
-static int s_lock;
 static coffee_ota_record_t journal_record;
 static bool saw_current;
 static bool saw_previous;
 static int mp_type_KeyError;
-
-coffee_usb_ota_poc_lookup_t usb_ota_poc_lookup_snapshot() {
-    return coffee_update_slots(nullptr);
-}
-
-bool dual_slot_ota_status(const char *, coffee_ota_upload_status_t *) {
-    assert(false);
-    return false;
-}
 
 static void coffee_uart_copy_ota_id(mp_obj_t id, char *out) {
     snprintf(out, COFFEE_OTA_ID_BYTES, "%s", id);
@@ -64,7 +57,6 @@ static void store(const char *key, mp_obj_t value) {
     }
 }
 
-#include "ota_journal_state.inc"
 #include "ota_status.inc"
 
 static void set_journal_ids(char previous_byte) {

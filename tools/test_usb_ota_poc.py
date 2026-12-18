@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 from tools.rust_host import rust_link_args
-from tools.native_source import extract_function, read_native_source
+from tools.native_source import read_native_source
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -59,19 +59,6 @@ class UsbOtaPocTests(unittest.TestCase):
         cxx = shutil.which("c++")
         if compiler is None or cxx is None:
             self.skipTest("C/C++ compiler unavailable")
-        native = read_native_source("data_plane.cpp")
-        def body(start, end):
-            first = native.index(start)
-            return native[first:native.index(end, first)]
-
-        fixture = (ROOT / "tools/native_transport/test_usb_ota_poc_receive.cpp").read_text()
-        fixture = fixture.replace("// COFFEE_RECEIVE_PLATFORM", "\n".join((
-            extract_function(native, 'extern "C" bool coffee_data_plane_usb_ota_poc_diagnostics('),
-            body('extern "C" bool coffee_data_plane_usb_ota_poc_status(',
-                 'extern "C" bool coffee_data_plane_usb_ota_poc_diagnostics('),
-            body("static bool dual_slot_ota_status(",
-                 'extern "C" bool coffee_data_plane_ota_status('),
-        )))
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
             for name in ('freertos/FreeRTOS.h', 'freertos/queue.h',
@@ -81,9 +68,8 @@ class UsbOtaPocTests(unittest.TestCase):
                 stub = directory / name
                 stub.parent.mkdir(parents=True, exist_ok=True)
                 stub.write_text('#include "network_test_platform.h"\n')
-            fixture_path = directory / "receive.cpp"
+            fixture_path = ROOT / "tools/native_transport/test_usb_ota_poc_receive.cpp"
             binary = directory / "receive"
-            fixture_path.write_text(fixture)
             journal_object = directory / "journal.o"
             subprocess.run([compiler, "-std=c11", "-D_POSIX_C_SOURCE=200809L",
                             "-Wall", "-Wextra", "-Werror",
@@ -125,7 +111,6 @@ class UsbOtaPocTests(unittest.TestCase):
         self.assertIn("vTaskDelay(1)", source)
 
     def test_recovery_and_main_owner_wiring_preserves_authority_order(self):
-        native = read_native_source("data_plane.cpp")
         component = (ROOT / "firmware/native_transport/micropython.cmake").read_text()
         recovery_component = (
             ROOT / "firmware/recovery/main/CMakeLists.txt").read_text()

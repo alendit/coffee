@@ -809,7 +809,7 @@ bool coffee_data_plane_ota_status(const char *, coffee_ota_upload_status_t *stat
     *status = s_ota_status;
     return true;
 }
-void record_ota_rebooting_frame(const char *transaction_id) {
+void coffee_update_present(const char *transaction_id) {
     snprintf(g_rebooting_ack, sizeof(g_rebooting_ack), "%s", transaction_id);
 }
 ''' + stale_code + "\n" + capture_code + "\n" + wake_helper_code + r'''

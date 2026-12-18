@@ -1,6 +1,7 @@
 //! Synchronous queue operations and ID decoding. Only copied values
 //! cross the queue. The caller lends a prefix just through admission.
-use super::Update;
+pub(in crate::ota) use super::view::locked;
+use super::{Update, view::critical};
 use crate::{
     job_adapter,
     ota::{dispatch, record::read_id, update::*},
@@ -11,7 +12,6 @@ use core::{ffi::CStr, ptr::NonNull};
 mod receive;
 
 unsafe extern "C" {
-    fn coffee_slot_lock(enter: bool);
     safe fn coffee_slot_clock() -> u64;
     fn coffee_slot_free(block: NonNull<u8>);
     safe fn coffee_queue_available() -> bool;
@@ -21,16 +21,6 @@ unsafe extern "C" {
     safe fn coffee_queue_pause();
 }
 
-fn critical<T>(f: impl FnOnce() -> T) -> T {
-    // Only infallible bounded state changes. No driver or nested lock.
-    unsafe { coffee_slot_lock(true) }
-    let result = f();
-    unsafe { coffee_slot_lock(false) }
-    result
-}
-pub(in crate::ota) fn locked<T>(f: impl FnOnce(&mut Update) -> T) -> T {
-    critical(|| unsafe { super::locked(f) })
-}
 pub(in crate::ota) fn with_activity<T>(f: impl FnOnce(&mut Update, u64) -> T) -> T {
     locked(|owner| f(owner, unsafe { coffee_queue_activity() }))
 }

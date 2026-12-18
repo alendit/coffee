@@ -20,7 +20,8 @@ stream-host = []
 # Link the storage worker to host slot, digest and queue operations.
 update-host = ["stream-host", "journal-host", "queue-host"]
 # Submit real update jobs through a synchronous host queue.
-queue-host = []
+queue-host = ["status-host"]
+status-host = []
 journal-host = []
 # Exercise the installed ESP image verifier with file and SHA drivers.
 image-host = []

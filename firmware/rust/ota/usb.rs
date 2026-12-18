@@ -38,7 +38,8 @@ mod nvs_adapter;
 pub(super) mod receive;
 #[cfg(any(feature = "update-host", target_arch = "xtensa"))]
 pub(super) mod sender;
-mod status;
+#[cfg(any(feature = "status-host", target_arch = "xtensa"))]
+pub(super) mod status;
 pub(super) mod trial;
 #[cfg(any(feature = "update-host", target_arch = "xtensa"))]
 pub(super) mod worker;

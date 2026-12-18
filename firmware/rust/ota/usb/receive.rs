@@ -134,22 +134,9 @@ impl Receiver {
             })
             .map_or(0, |t| t.lease)
     }
-    pub(in crate::ota) fn snapshot(
-        &self,
-        out: &mut Upload,
-        durable: &mut u32,
-        failed: &mut bool,
-    ) -> bool {
-        let Some(t) = self.transfer.as_ref().filter(|t| t.http) else {
-            return false;
-        };
-        let Some(upload) = &t.upload else {
-            return false;
-        };
-        *out = *upload;
-        *durable = t.durable;
-        *failed = t.failed;
-        true
+    pub(super) fn snapshot(&self) -> Option<(Upload, u32, bool)> {
+        let t = self.transfer.as_ref().filter(|t| t.http)?;
+        Some((t.upload?, t.durable, t.failed))
     }
 
     pub(in crate::ota) fn ready(&self, lease: u32) -> Option<&Upload> {

@@ -48,29 +48,21 @@ typedef struct {
     char release_id[COFFEE_OTA_ID_BYTES];
 } coffee_update_request_t;
 
-// Owner operations require the data-plane lock. ID decoding and the
-// detached dual-slot projection run outside it. No public
-// snapshot or queued request contains a pointer into the update owner.
+// This display acknowledgement borrows the ID only through the call.
 extern "C" {
 void coffee_update_present(const char *id);
-bool coffee_update_status(const char *id, coffee_ota_upload_status_t *out);
-bool coffee_update_dual_status(const coffee_usb_ota_poc_record_t *record,
-    const char *id, const coffee_usb_ota_poc_upload_t *receiving, uint32_t durable,
-    bool failed, coffee_ota_upload_status_t *out);
 static_assert(sizeof(coffee_usb_ota_poc_lookup_t) == sizeof(int32_t), "slot lookup width");
 static_assert(COFFEE_USB_OTA_POC_LOOKUP_ABSENT == 0 &&
               COFFEE_USB_OTA_POC_LOOKUP_PRESENT == 1 &&
               COFFEE_USB_OTA_POC_LOOKUP_ERROR == -1 &&
               COFFEE_USB_OTA_POC_LOOKUP_CORRUPT == -2, "slot lookup codes");
-void coffee_update_diagnostics(coffee_usb_ota_poc_diagnostics_t *out);
-coffee_usb_ota_poc_lookup_t coffee_update_slots(coffee_usb_ota_poc_record_t *out);
 // Only the storage task may dispatch a request. No lock is held on entry.
 // Supply the storage turn's exclusive 2 KiB arena aligned to four bytes.
 const char *coffee_update_mount(uint8_t *scratch);
 bool coffee_receive_execute(const coffee_update_request_t *request, bool mounted,
                             uint8_t *scratch);
-bool coffee_receive_snapshot(coffee_usb_ota_poc_upload_t *upload, uint32_t *durable, bool *failed);
 #ifndef ESP_PLATFORM
+coffee_usb_ota_poc_lookup_t coffee_update_slots(coffee_usb_ota_poc_record_t *out);
 void coffee_update_loaded(coffee_usb_ota_poc_lookup_t lookup,
                           const coffee_usb_ota_poc_record_t *record);
 void coffee_update_journal(const coffee_ota_record_t *record, bool loaded);
