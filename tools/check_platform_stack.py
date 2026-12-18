@@ -230,7 +230,7 @@ def verify(rust):
                 "coffee_net_queue", "coffee_net_delete_queue",
                 io.DISPATCH, "coffee_storage_route",
                 "coffee_shot_store_apply_event", "coffee_shot_store_apply_loss",
-                "coffee_receive_execute", "coffee_receive_storage",
+                "coffee_receive_execute", "coffee_update_loaded",
                 "coffee_update_activating", "coffee_update_current", "coffee_update_journal",
                 "coffee_update_synced", "coffee_update_restored", "coffee_update_opened",
                 "coffee_update_waiting", "coffee_update_wrote", "coffee_update_state",
@@ -249,7 +249,7 @@ def verify(rust):
     operations.update(boundaries[target]["name"] for pc in worker
                       for target in graph[pc]["callees"] if target in boundaries)
     required = {*xt.SLOT_DRIVERS, "esp_partition_read", "esp_ota_set_boot_partition",
-                "esp_restart",
+                "esp_restart", "esp_ota_mark_app_valid_cancel_rollback",
                 "coffee_usb_ota_poc_nvs_persist", "fopen", "fwrite", "fclose",
                 "fsync", "mbedtls_sha256_update", "mbedtls_sha256_finish",
                 "coffee_net_spawn", "coffee_net_delete_task", "coffee_net_free"}

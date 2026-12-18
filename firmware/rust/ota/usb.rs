@@ -3,6 +3,7 @@
 //! No receipt from the device can promote an unverified upload.
 use super::record::{Id, MAX_IMAGE, crc32, read_hex};
 use core::mem::{MaybeUninit, offset_of};
+pub(super) mod authority;
 mod install;
 pub(super) mod receive;
 mod status;
@@ -252,6 +253,7 @@ pub unsafe extern "C" fn coffee_usb_trial_slot(
     }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn coffee_usb_ota_poc_runtime_release_matches(
     command: *const u8,
@@ -279,7 +281,8 @@ pub enum Confirmation {
     Rollback = 3,
 }
 
-#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
+#[cfg(not(target_arch = "xtensa"))]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn coffee_usb_ota_poc_confirm(
     record: Option<&Authority>,
     embedded: *const u8,
@@ -295,29 +298,10 @@ pub unsafe extern "C" fn coffee_usb_ota_poc_confirm(
     let Some(release) = (unsafe { read_hex::<true>(embedded) }) else {
         return Reject;
     };
-    let next = out.write(*r);
-    let good = release == &r.slots[r.good_index()].release;
-    if matches!(r.state, GOOD | READY) && good {
-        return Valid;
-    }
-    if r.generation() == u32::MAX {
-        return Reject;
-    }
-    let action = match r.state {
-        PENDING if r.fail_boot == 0 && release == &r.slots[r.alternate()].release => {
-            next.good ^= 1;
-            Promote
-        }
-        ROLLBACK if good => {
-            next.slots[r.alternate()] = Slot::EMPTY;
-            Rollback
-        }
-        _ => return Reject,
-    };
-    next.advance(GOOD);
-    action
+    out.write(*r).confirm(release)
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn coffee_usb_ota_poc_confirm_for_command(
     record: Option<&Authority>,

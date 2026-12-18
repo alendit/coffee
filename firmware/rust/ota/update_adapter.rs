@@ -72,6 +72,7 @@ unsafe extern "C" fn coffee_update_status(id: *const u8, out: &mut UploadStatus)
 unsafe extern "C" fn coffee_update_state(state: u8, message: *const u8) {
     unsafe { locked(|owner| owner.state(state, error(message))) }
 }
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_update_busy() -> bool {
     unsafe { locked(|owner| owner.usb.storage() || owner.busy()) }
@@ -87,13 +88,8 @@ unsafe extern "C" fn coffee_update_usb_stream(in_use: bool) -> bool {
     unsafe { locked(|owner| owner.usb_stream(in_use)) }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_update_admit(
-    req: &mut UpdateRequest,
-    usb_blocked: bool,
-    now: u64,
-    activity: u64,
-) -> bool {
-    unsafe { locked(|owner| owner.admit(req, usb_blocked, now, activity)) }
+unsafe extern "C" fn coffee_update_admit(req: &mut UpdateRequest, now: u64, activity: u64) -> bool {
+    unsafe { locked(|owner| owner.admit(req, now, activity)) }
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_update_delivered(req: &UpdateRequest, sent: bool) {

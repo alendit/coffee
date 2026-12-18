@@ -295,116 +295,10 @@ bool backup_running_main(const OtaCommand &command, ActivationScratch &scratch,
     return true;
 }
 
-bool usb_ota_poc_legacy_work_active_locked() {
-    return coffee_update_busy();
-}
-
-bool usb_ota_poc_legacy_work_active() {
-    portENTER_CRITICAL(&s_lock);
-    const bool active = usb_ota_poc_legacy_work_active_locked();
-    portEXIT_CRITICAL(&s_lock);
-    return active;
-}
-
-bool usb_ota_poc_reserve_storage() {
-    portENTER_CRITICAL(&s_lock);
-    const bool reserve = s_ota_upload_file == nullptr && coffee_receive_storage(true);
-    portEXIT_CRITICAL(&s_lock);
-    return reserve;
-}
-
-void usb_ota_poc_release_storage() {
-    portENTER_CRITICAL(&s_lock);
-    coffee_receive_storage(false);
-    portEXIT_CRITICAL(&s_lock);
-}
-
 #include "usb_receiver.inc.hpp"
-
-bool confirm_running_usb_ota_poc(const OtaCommand &command,
-                                 uint32_t job_id) {
-    if (s_usb_ota_poc_lookup != COFFEE_USB_OTA_POC_LOOKUP_PRESENT ||
-        !coffee_usb_ota_poc_record_valid(&s_usb_ota_poc_record)) {
-        set_job(job_id, 3, "USB OTA POC authority is unavailable");
-        return false;
-    }
-    const esp_partition_t *running = esp_ota_get_running_partition();
-    const esp_partition_t *main = esp_partition_find_first(
-        ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_0, nullptr);
-    if (running == nullptr || main == nullptr ||
-        running->address != main->address) {
-        set_job(job_id, 3, "USB OTA POC confirmation requires ota_0");
-        return false;
-    }
-    esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
-    if (esp_ota_get_state_partition(running, &state) != ESP_OK) {
-        set_job(job_id, 3, "cannot inspect USB OTA POC boot state");
-        return false;
-    }
-    coffee_usb_ota_poc_record_t updated = {};
-    coffee_usb_ota_poc_confirm_action_t action =
-        coffee_usb_ota_poc_confirm_for_command(
-            &s_usb_ota_poc_record, command.release_id,
-            coffee_release_payload_id, &updated);
-    if (action == COFFEE_USB_OTA_POC_CONFIRM_REJECT &&
-        !coffee_usb_ota_poc_runtime_release_matches(
-            command.release_id, coffee_release_payload_id)) {
-        set_job(job_id, 3,
-                "health release does not match embedded runtime identity");
-        return false;
-    }
-    if (state == ESP_OTA_IMG_VALID) {
-        if (action == COFFEE_USB_OTA_POC_CONFIRM_PROMOTE ||
-            action == COFFEE_USB_OTA_POC_CONFIRM_REJECT) {
-            set_job(job_id, 3, "healthy image is not the installed POC candidate");
-            return false;
-        }
-        if (action == COFFEE_USB_OTA_POC_CONFIRM_ROLLBACK) {
-            if (!coffee_usb_ota_poc_nvs_persist(&updated)) {
-                set_job(job_id, 3, "cannot clear USB OTA POC rollback state");
-                return false;
-            }
-            publish_usb_ota_poc(COFFEE_USB_OTA_POC_LOOKUP_PRESENT, &updated);
-        }
-        refresh_usb_ota_poc_main_health_diagnostic(
-            coffee_usb_ota_poc_main_boot_elapsed_us());
-        set_job(job_id, 2);
-        return true;
-    }
-    if (state != ESP_OTA_IMG_PENDING_VERIFY ||
-        action == COFFEE_USB_OTA_POC_CONFIRM_REJECT) {
-        set_job(job_id, 3, "pending image does not match USB OTA POC authority");
-        return false;
-    }
-    if (action == COFFEE_USB_OTA_POC_CONFIRM_PROMOTE ||
-        action == COFFEE_USB_OTA_POC_CONFIRM_ROLLBACK) {
-        if (!coffee_usb_ota_poc_nvs_persist(&updated)) {
-            set_job(job_id, 3, "cannot durably promote healthy POC image");
-            return false;
-        }
-        publish_usb_ota_poc(COFFEE_USB_OTA_POC_LOOKUP_PRESENT, &updated);
-    }
-    refresh_usb_ota_poc_main_health_diagnostic(
-        coffee_usb_ota_poc_main_boot_elapsed_us());
-    storage_set_operation("usb-poc-mark-running-valid", true);
-    if (!mark_running_image_valid(nullptr)) {
-        set_job(job_id, 3, "cannot confirm healthy USB OTA POC image");
-        return false;
-    }
-    set_job(job_id, 2);
-    return true;
-}
 
 bool confirm_running_image(const OtaCommand &command, uint32_t job_id,
                            StorageJournal &journal) {
-    coffee_usb_ota_poc_lookup_t poc_lookup = usb_ota_poc_lookup_snapshot();
-    if (poc_lookup == COFFEE_USB_OTA_POC_LOOKUP_PRESENT) {
-        return confirm_running_usb_ota_poc(command, job_id);
-    }
-    if (poc_lookup != COFFEE_USB_OTA_POC_LOOKUP_ABSENT) {
-        set_job(job_id, 3, "USB OTA POC lookup failed closed");
-        return false;
-    }
     storage_set_operation("ota-confirm-running", true);
     const esp_partition_t *running = esp_ota_get_running_partition();
     esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
@@ -798,12 +692,6 @@ void process_ota_command(const OtaCommand &command, bool mounted,
     if (coffee_receive_execute(&command, mounted, files.bytes)) return;
     if (command.kind == kOtaCommandConfirm) {
         process_ota_confirm_command(command, files.journal);
-        return;
-    }
-    if (usb_ota_poc_lookup_snapshot() !=
-        COFFEE_USB_OTA_POC_LOOKUP_ABSENT) {
-        ota_job_failed(command.job_id,
-                       "legacy OTA is disabled by USB OTA POC authority");
         return;
     }
     process_ota_nonconfirm_command(command, mounted, files);

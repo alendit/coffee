@@ -41,12 +41,8 @@ static const uint8_t kImage[20] = {
 };
 #include "shot_storage.hpp"
 static constexpr uint32_t kOtaHttpBatchMaxBytes = 1024U * 1024U;
-static coffee_usb_ota_poc_record_t s_usb_ota_poc_record = {};
-static coffee_usb_ota_poc_record_t s_usb_ota_poc_status_record = {};
-static coffee_usb_ota_poc_lookup_t s_usb_ota_poc_status_lookup =
-    COFFEE_USB_OTA_POC_LOOKUP_PRESENT;
-static coffee_usb_ota_poc_lookup_t s_usb_ota_poc_lookup =
-    COFFEE_USB_OTA_POC_LOOKUP_PRESENT;
+static uint64_t s_last_uart_activity_us;
+static coffee_usb_ota_poc_diagnostics_t s_usb_ota_poc_diagnostics = {};
 static uint8_t *client_block;
 static uint32_t client_lease, client_offset;
 static FILE *s_ota_upload_file = nullptr;
@@ -174,16 +170,31 @@ static void *heap_caps_malloc(size_t length, unsigned caps) {
     return malloc(length);
 }
 
+static coffee_usb_ota_poc_record_t current_slots() {
+    coffee_usb_ota_poc_record_t copy;
+    coffee_usb_ota_poc_lookup_t lookup;
+    assert(coffee_data_plane_usb_ota_poc_status(&lookup, &copy));
+    assert(lookup == COFFEE_USB_OTA_POC_LOOKUP_PRESENT);
+    return copy;
+}
+
+static void load_slots(const coffee_usb_ota_poc_record_t &value) {
+    assert(coffee_usb_ota_poc_record_valid(&value));
+    portENTER_CRITICAL(&s_lock);
+    coffee_update_loaded(COFFEE_USB_OTA_POC_LOOKUP_PRESENT, &value);
+    portEXIT_CRITICAL(&s_lock);
+}
+
 #include "usb_slot_platform.hpp"
 
 static FILE *open_slot(const char *path, const char *mode) {
     assert(!s_lock && !strcmp(mode,"wb"));
     if (!strcmp(path, COFFEE_USB_OTA_POC_SLOT0_PATH)) {
-        assert(s_usb_ota_poc_lookup == COFFEE_USB_OTA_POC_LOOKUP_ABSENT);
+        assert(coffee_update_slots(nullptr) == COFFEE_USB_OTA_POC_LOOKUP_ABSENT);
     } else {
         // The alternate slot is unsafe to truncate until GOOD is durable.
         assert(s_persist_calls == 1 && !s_fail_persist);
-        assert(s_usb_ota_poc_record.state == COFFEE_USB_OTA_POC_GOOD);
+        assert(current_slots().state == COFFEE_USB_OTA_POC_GOOD);
         assert(!strcmp(path, COFFEE_USB_OTA_POC_SLOT1_PATH));
     }
     ++opened;
@@ -197,15 +208,6 @@ static int close_slot(FILE *file) {
     s_usb_ota_poc_receive_file = nullptr;
     const int result = fclose(file);
     return fail_close ? -1 : result;
-}
-
-static void publish_usb_ota_poc(
-    coffee_usb_ota_poc_lookup_t lookup,
-    const coffee_usb_ota_poc_record_t *record) {
-    assert(lookup == COFFEE_USB_OTA_POC_LOOKUP_PRESENT);
-    s_usb_ota_poc_record = *record;
-    s_usb_ota_poc_status_lookup = s_usb_ota_poc_lookup = lookup;
-    s_usb_ota_poc_status_record = *record;
 }
 
 static bool xQueueSend(void *, const OtaCommand *, unsigned);
@@ -256,10 +258,9 @@ static void vTaskDelay(int) {
 
 static void prepare() {
     assert(!s_usb_ota_poc_receive_file && !hash_initialized && !coffee_update_busy());
-    s_usb_ota_poc_status_lookup = s_usb_ota_poc_lookup = COFFEE_USB_OTA_POC_LOOKUP_PRESENT;
-    assert(coffee_usb_ota_poc_record_init(&s_usb_ota_poc_record, 10,
-                                          kGoodSha, kGoodRelease));
-    s_usb_ota_poc_status_record = s_usb_ota_poc_record;
+    coffee_usb_ota_poc_record_t initial;
+    assert(coffee_usb_ota_poc_record_init(&initial, 10, kGoodSha, kGoodRelease));
+    load_slots(initial);
     s_http_job_id = s_http_job_state = 0;
     s_sync_calls = s_write_calls = s_free_calls = s_persist_calls = 0;
     removed = hash_calls = opened = 0;
@@ -341,7 +342,7 @@ static void provision() {
     fake_digest(main_image.data(), main_image.size(), digest);
     char sha[65] = {};
     for (size_t i = 0; i < 32; ++i) snprintf(sha + 2 * i, 3, "%02x", digest[i]);
-    s_usb_ota_poc_status_lookup = s_usb_ota_poc_lookup = COFFEE_USB_OTA_POC_LOOKUP_ABSENT;
+    coffee_update_loaded(COFFEE_USB_OTA_POC_LOOKUP_ABSENT, nullptr);
     const auto request = [&](const char *id) {
         return coffee_data_plane_usb_ota_poc_provision(true, main_image.size(), sha, id);
     };
@@ -361,8 +362,8 @@ static void provision() {
     s_fail_sync = false;
     assert(state(request(kGoodRelease)) == 2);
     assert(reads == 10 && samples == 2 && s_sync_calls == 2 && s_free_calls == 2);
-    assert(s_persist_calls == 1 && s_usb_ota_poc_record.good_slot == 0);
-    assert(!strcmp(s_usb_ota_poc_record.slots[0].sha256, sha));
+    assert(s_persist_calls == 1 && current_slots().good_slot == 0);
+    assert(!strcmp(current_slots().slots[0].sha256, sha));
     assert(state(request(kGoodRelease)) == 2);
     assert(state(request(kCandidateRelease)) == 3);
     assert(s_persist_calls == 1 && reads == 10);
@@ -378,11 +379,13 @@ static void activate(const coffee_usb_ota_poc_record_t &record) {
     const uint32_t queued = request();
     assert(queued && !request());
     delay_send = false;
-    ++s_usb_ota_poc_record.generation;
-    coffee_usb_ota_poc_seal(&s_usb_ota_poc_record);
+    auto newer = record;
+    ++newer.generation;
+    coffee_usb_ota_poc_seal(&newer);
+    load_slots(newer);
     run_worker(deferred);
     assert(state(queued) == 3 && !selections);
-    s_usb_ota_poc_record = record;
+    load_slots(record);
     coffee_release_payload_id = kCandidateRelease;
     assert(state(request()) == 3 && !selections);
     coffee_release_payload_id = kGoodRelease;
@@ -390,7 +393,48 @@ static void activate(const coffee_usb_ota_poc_record_t &record) {
     assert(state(request()) == 3 && selections == 1 && !restarts);
     reject_selection = false;
     assert(state(request()) == 2 && selections == 2 && restarts == 1);
-    assert(!memcmp(&record, &s_usb_ota_poc_record, sizeof(record)));
+    const auto after = current_slots();
+    assert(!memcmp(&record, &after, sizeof(record)));
+}
+
+static void confirm(coffee_usb_ota_poc_record_t ready) {
+    assert(coffee_usb_ota_poc_prepare_activation(&ready));
+    const auto request = [](const char *id) {
+        return state(coffee_data_plane_ota_confirm_boot(id));
+    };
+    coffee_release_payload_id = kCandidateRelease;
+    coffee_update_loaded(COFFEE_USB_OTA_POC_LOOKUP_CORRUPT, nullptr);
+    assert(request(kCandidateRelease) == 3);
+    load_slots(ready);
+    s_persist_calls = 0;
+    assert(request(kCandidateRelease) == 3);  // VALID cannot promote.
+    s_image_state = ESP_OTA_IMG_PENDING_VERIFY;
+    s_running = &kOta1;
+    assert(request(kCandidateRelease) == 3);
+    s_running = &kOta0;
+    assert(request(kGoodRelease) == 3);
+    assert(!marks && !health_updates && !s_persist_calls);
+    s_fail_persist = true;
+    assert(request(kCandidateRelease) == 3 && !marks && !health_updates);
+    assert(current_slots().generation == ready.generation);
+    s_fail_persist = false;
+    reject_mark = true;
+    assert(request(kCandidateRelease) == 3 && marks == 1 && health_updates == 1);
+    const auto committed = current_slots();
+    assert(committed.generation == ready.generation + 1 && committed.good_slot == 1);
+    reject_mark = false;
+    assert(request(kCandidateRelease) == 2 && marks == 2 && health_updates == 2);
+    assert(request(kCandidateRelease) == 2 && marks == 2 && health_updates == 3);
+    assert(current_slots().generation == committed.generation && s_persist_calls == 2);
+
+    coffee_release_payload_id = kGoodRelease;
+    ready.state = COFFEE_USB_OTA_POC_ROLLBACK;
+    coffee_usb_ota_poc_seal(&ready);
+    load_slots(ready);
+    assert(request(kGoodRelease) == 2 && marks == 2 && health_updates == 4);
+    const auto restored = current_slots();
+    assert(restored.state == COFFEE_USB_OTA_POC_GOOD && !restored.good_slot);
+    assert(!restored.slots[1].size_bytes && s_persist_calls == 3);
 }
 
 int main() {
@@ -481,7 +525,7 @@ int main() {
     assert(stats.generation > 0);
     assert(!coffee_update_busy() && s_free_calls == 1 && !removed);
     assert(!coffee_data_plane_usb_ota_poc_receive_abort(completed_lease));
-    assert(s_usb_ota_poc_record.state == COFFEE_USB_OTA_POC_READY);
+    assert(current_slots().state == COFFEE_USB_OTA_POC_READY);
     assert(s_sync_calls == 1 && s_persist_calls == 1 && s_free_calls == 1);
     assert(stats.write_total_us > 0);
     assert(stats.fwrite_us > 0);
@@ -490,6 +534,7 @@ int main() {
     assert(stats.finish_us > 0);
     assert(stats.sync_us > 0);
     activate(finished_record);
+    confirm(finished_record);
 
     reset(sizeof(kImage), expected_sha);
     s_fail_short_write = true;
@@ -497,18 +542,18 @@ int main() {
     memcpy(client_block, kImage, 16);
     assert(!coffee_data_plane_usb_ota_poc_receive_write(
         client_lease, 16, &received));
-    assert(s_usb_ota_poc_record.state == COFFEE_USB_OTA_POC_GOOD &&
+    assert(current_slots().state == COFFEE_USB_OTA_POC_GOOD &&
            !s_free_calls && !hash_calls);
     assert(!coffee_data_plane_usb_ota_poc_receive_write(client_lease, 16, &received));
     assert(s_write_calls == 1);
     assert(coffee_data_plane_usb_ota_poc_receive_abort(client_lease));
-    assert(s_usb_ota_poc_record.state == COFFEE_USB_OTA_POC_GOOD &&
+    assert(current_slots().state == COFFEE_USB_OTA_POC_GOOD &&
            s_sync_calls == 0 && s_free_calls == 1);
 
     reset(sizeof(kImage), expected_sha);
     write_chunk(kImage, 16);
     assert(!coffee_data_plane_usb_ota_poc_receive_finish(client_lease, &stats, &finished_record));
-    assert(s_usb_ota_poc_record.state == COFFEE_USB_OTA_POC_GOOD &&
+    assert(current_slots().state == COFFEE_USB_OTA_POC_GOOD &&
            s_sync_calls == 0 && s_free_calls == 0);
     assert(coffee_data_plane_usb_ota_poc_receive_abort(client_lease));
     assert(s_free_calls == 1);
@@ -528,7 +573,7 @@ int main() {
     reset(sizeof(kImage), wrong_sha);
     write_full_image();
     assert(!coffee_data_plane_usb_ota_poc_receive_finish(client_lease, &stats, &finished_record));
-    assert(s_usb_ota_poc_record.state == COFFEE_USB_OTA_POC_GOOD &&
+    assert(current_slots().state == COFFEE_USB_OTA_POC_GOOD &&
            s_sync_calls == 1 && s_persist_calls == 0 && s_free_calls == 1);
 
     reset(sizeof(kImage), expected_sha);
@@ -541,14 +586,14 @@ int main() {
     write_full_image();
     s_fail_sync = true;
     assert(!coffee_data_plane_usb_ota_poc_receive_finish(client_lease, &stats, &finished_record));
-    assert(s_usb_ota_poc_record.state == COFFEE_USB_OTA_POC_GOOD &&
+    assert(current_slots().state == COFFEE_USB_OTA_POC_GOOD &&
            s_sync_calls == 1 && s_persist_calls == 0 && s_free_calls == 1);
 
     reset(sizeof(kImage), expected_sha);
     write_full_image();
     s_fail_persist = true;
     assert(!coffee_data_plane_usb_ota_poc_receive_finish(client_lease, &stats, &finished_record));
-    assert(s_usb_ota_poc_record.state == COFFEE_USB_OTA_POC_GOOD &&
+    assert(current_slots().state == COFFEE_USB_OTA_POC_GOOD &&
            s_sync_calls == 1 && s_persist_calls == 1 && s_free_calls == 1);
 
     reset(sizeof(kImage), expected_sha, true);
@@ -561,19 +606,19 @@ int main() {
     assert(upload_status.backend == COFFEE_OTA_BACKEND_DUAL_SLOT &&
            upload_status.state == kOtaReceiving &&
            upload_status.received_bytes == sizeof(kImage) &&
-           upload_status.generation == s_usb_ota_poc_status_record.generation &&
+           upload_status.generation == current_slots().generation &&
            upload_status.slot == 1);
     uint32_t usb_ack = 0;
     assert(!coffee_data_plane_usb_ota_poc_receive_write(
         client_lease, 1, &usb_ack));
     assert(coffee_data_plane_usb_ota_poc_http_receive_complete(expected_sha));
-    assert(s_usb_ota_poc_record.state == COFFEE_USB_OTA_POC_READY &&
-           s_usb_ota_poc_record.generation == 3 && s_sync_calls == 2 &&
+    assert(current_slots().state == COFFEE_USB_OTA_POC_READY &&
+           current_slots().generation == 3 && s_sync_calls == 2 &&
            s_free_calls == 1);
-    assert(strcmp(s_usb_ota_poc_record.slots[1].sha256, expected_sha) == 0);
+    assert(strcmp(current_slots().slots[1].sha256, expected_sha) == 0);
     assert(dual_slot_ota_status(expected_sha, &upload_status));
     assert(upload_status.state == kOtaStaged &&
-           upload_status.generation == s_usb_ota_poc_record.generation &&
+           upload_status.generation == current_slots().generation &&
            upload_status.slot == 1);
 
     // One network block exceeds the live DMA staging buffer. Splitting must
@@ -630,7 +675,7 @@ int main() {
                  s_usb_ota_poc_receive_file) == stored_body.size());
     assert(stored_body == large_body);
     assert(coffee_data_plane_usb_ota_poc_http_receive_complete(resume_sha));
-    assert(s_usb_ota_poc_record.state == COFFEE_USB_OTA_POC_READY);
+    assert(current_slots().state == COFFEE_USB_OTA_POC_READY);
 
     reset(sizeof(kImage), expected_sha, true);
     const uint32_t short_http_job = stream_http_body(expected_sha, 0,
@@ -639,10 +684,10 @@ int main() {
     assert(dual_slot_ota_status(expected_sha, &upload_status));
     assert(upload_status.state == kOtaReceiving &&
            upload_status.received_bytes == 0 && s_sync_calls == 0 &&
-           s_usb_ota_poc_record.state == COFFEE_USB_OTA_POC_GOOD);
+           current_slots().state == COFFEE_USB_OTA_POC_GOOD);
     assert(!coffee_data_plane_usb_ota_poc_http_receive_complete(expected_sha));
     assert(coffee_data_plane_usb_ota_poc_http_receive_abort(expected_sha));
-    assert(s_usb_ota_poc_record.state == COFFEE_USB_OTA_POC_GOOD &&
+    assert(current_slots().state == COFFEE_USB_OTA_POC_GOOD &&
            s_free_calls == 1 && s_sync_calls == 0);
     assert(dual_slot_ota_status(expected_sha, &upload_status));
     assert(upload_status.state == kOtaIdle &&
@@ -676,18 +721,19 @@ int main() {
 
     // A full default-batch reinstall left both slots holding the same image;
     // querying that image must report the confirmed slot, not a failed backup.
-    s_usb_ota_poc_record.slots[1] = s_usb_ota_poc_record.slots[0];
+    auto duplicate = current_slots();
+    duplicate.slots[1] = duplicate.slots[0];
     for (uint8_t good = 0; good < 2; ++good) {
-        s_usb_ota_poc_record.good_slot = good;
-        s_usb_ota_poc_record.state = COFFEE_USB_OTA_POC_GOOD;
-        coffee_usb_ota_poc_seal(&s_usb_ota_poc_record);
-        s_usb_ota_poc_status_record = s_usb_ota_poc_record;
+        duplicate.good_slot = good;
+        duplicate.state = COFFEE_USB_OTA_POC_GOOD;
+        coffee_usb_ota_poc_seal(&duplicate);
+        load_slots(duplicate);
         assert(dual_slot_ota_status(kGoodSha, &upload_status));
         assert(upload_status.state == kOtaConfirmed && upload_status.slot == good);
 
-        s_usb_ota_poc_record.state = COFFEE_USB_OTA_POC_READY;
-        coffee_usb_ota_poc_seal(&s_usb_ota_poc_record);
-        s_usb_ota_poc_status_record = s_usb_ota_poc_record;
+        duplicate.state = COFFEE_USB_OTA_POC_READY;
+        coffee_usb_ota_poc_seal(&duplicate);
+        load_slots(duplicate);
         assert(dual_slot_ota_status(kGoodSha, &upload_status));
         assert(upload_status.state == kOtaStaged && upload_status.slot == (good ^ 1U));
     }

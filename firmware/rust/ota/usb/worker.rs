@@ -43,11 +43,20 @@ impl Worker {
             RECEIVE_STREAM => self.receive(req, mounted),
             RECEIVE_FINISH => self.finish(req, scratch),
             RECEIVE_ABORT => self.abort(req),
-            _ => return false,
+            _ if io::absent() => return false,
+            crate::ota::update::CONFIRM => super::authority::health(req, scratch),
+            _ => {
+                let error = c"legacy OTA is disabled by USB OTA POC authority";
+                locked(|s| s.state(crate::ota::update::FAILED, error.to_bytes()));
+                Err(error)
+            }
         };
         let state = if result.is_ok() { 2 } else { 3 };
         io::publish_job(req.job_id, state, result.err());
-        if req.kind != RECEIVE_STREAM {
+        if matches!(
+            req.kind,
+            RECEIVE_BEGIN | RECEIVE_WRITE | RECEIVE_FINISH | RECEIVE_ABORT
+        ) {
             locked(|s| s.usb.complete(req.job_id, state));
         }
         true

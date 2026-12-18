@@ -64,18 +64,14 @@ impl Slot {
     }
 }
 impl Update {
-    pub(in crate::ota) fn reserve_control(
-        &mut self,
-        req: &Request,
-        present: Option<&Authority>,
-        absent: bool,
-    ) -> bool {
+    pub(in crate::ota) fn reserve_control(&mut self, req: &Request) -> bool {
+        let present = self.slots.present();
         if self.busy() || self.usb.storage() || self.usb.pending() || req.machine_off == 0 {
             return false;
         }
         match req.kind {
             SLOT_PROVISION
-                if (absent || present.is_some())
+                if (self.slots.absent() || present.is_some())
                     && (1..=MAX_IMAGE).contains(&req.size_bytes)
                     && valid_id(&req.sha256)
                     && valid_id(&req.release_id) => {}
@@ -100,10 +96,10 @@ mod storage {
     pub(in crate::ota) fn run(req: &Request, mounted: bool, scratch: &mut io::Scratch) {
         let activation = req.kind == SLOT_ACTIVATE;
         let result = if activation {
-            io::operation(c"usb-poc-activate");
+            io::operation(c"usb-poc-activate", true);
             activate(req, mounted, scratch)
         } else {
-            io::operation(c"usb-poc-provision");
+            io::operation(c"usb-poc-provision", true);
             provision(req, mounted, scratch)
         };
         locked(|s| s.usb.control(false));

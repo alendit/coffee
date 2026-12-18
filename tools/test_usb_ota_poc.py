@@ -102,11 +102,6 @@ class UsbOtaPocTests(unittest.TestCase):
         self.assertIn("coffee_data_plane_usb_ota_poc_diagnostics(&diagnostics)",
                       status)
         self.assertNotIn("coffee_usb_ota_poc_nvs_diagnostics_read", status)
-        confirm_start = native.index("bool confirm_running_usb_ota_poc(")
-        confirm = native[confirm_start:
-            native.index("bool confirm_running_image(", confirm_start)]
-        self.assertIn("refresh_usb_ota_poc_main_health_diagnostic(", confirm)
-        self.assertIn("coffee_usb_ota_poc_main_boot_elapsed_us()", confirm)
 
         publish_start = native.index("void publish_usb_ota_poc_diagnostics(")
         publish = native[publish_start:
@@ -154,13 +149,10 @@ class UsbOtaPocTests(unittest.TestCase):
             body("void set_job(uint32_t id,", "bool complete_job_payload("),
             body("uint32_t new_job(uint8_t kind,", "void set_job_file("),
             body("bool valid_ota_id(", "void record_ota_rebooting_frame("),
-            body("coffee_usb_ota_poc_lookup_t usb_ota_poc_lookup_snapshot()",
-                 "void publish_usb_ota_poc("),
-            body("bool usb_ota_poc_legacy_work_active_locked()",
-                 "bool usb_ota_poc_reserve_storage()"),
-            extract_function(native, "bool usb_ota_poc_reserve_storage()"),
-            extract_function(native, "void usb_ota_poc_release_storage()"),
+            extract_function(native, "void refresh_usb_ota_poc_main_health_diagnostic("),
             extract_function(native, "bool enqueue_ota(OtaCommand *command)"),
+            extract_function(native, "static uint32_t submit_update("),
+            extract_function(native, 'extern "C" uint32_t coffee_data_plane_ota_confirm_boot('),
             body('extern "C" bool coffee_data_plane_usb_ota_poc_status(',
                  'extern "C" bool coffee_data_plane_usb_ota_poc_diagnostics('),
             body("static bool dual_slot_ota_status(",
@@ -299,18 +291,6 @@ class UsbOtaPocTests(unittest.TestCase):
                           native.index("bool initialize_storage(")])
         self.assertIn("if (poc_lookup == COFFEE_USB_OTA_POC_LOOKUP_ABSENT)",
                       initialize)
-        confirm_start = native.index(
-            "bool confirm_running_image(const OtaCommand &command,")
-        confirm = native[confirm_start:
-                         native.index("void make_ota_path(", confirm_start)]
-        self.assertLess(confirm.index("confirm_running_usb_ota_poc"),
-                        confirm.index("load_ota_record(journal)"))
-        poc_confirm = native[
-            native.index("bool confirm_running_usb_ota_poc("):
-            native.index("bool confirm_running_image(")]
-        self.assertLess(poc_confirm.index("coffee_usb_ota_poc_nvs_persist(&updated)"),
-                        poc_confirm.index("mark_running_image_valid(nullptr)"))
-        self.assertIn("refresh_usb_ota_poc_main_health_diagnostic(", poc_confirm)
         status_binding = read_native_source((ROOT / "firmware/native_transport/coffee_uart.c"))
         self.assertIn("coffee_data_plane_usb_ota_poc_diagnostics(&diagnostics)",
                       status_binding)
@@ -326,15 +306,6 @@ class UsbOtaPocTests(unittest.TestCase):
         transport = (ROOT / "firmware/native_transport_profile.py").read_text()
         self.assertIn('"usb_ota_poc": usb_ota_poc', main)
         self.assertIn("def usb_ota_poc_status(self):", transport)
-        router = native[
-            native.index("void process_ota_command(const OtaCommand &command,"):
-            native.index("bool storage_capture(")]
-        self.assertLess(router.index("legacy OTA is disabled"),
-                        router.index("process_ota_nonconfirm_command"))
-
-        self.assertIn("coffee_usb_ota_poc_confirm_for_command", poc_confirm)
-        self.assertIn("coffee_release_payload_id", poc_confirm)
-        self.assertNotIn("s_runtime_id", poc_confirm)
 
 
 if __name__ == "__main__":

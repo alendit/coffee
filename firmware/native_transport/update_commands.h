@@ -60,24 +60,29 @@ void coffee_update_state(uint8_t state, const char *error);
 bool coffee_update_dual_status(const coffee_usb_ota_poc_record_t *record,
     const char *id, const coffee_usb_ota_poc_upload_t *receiving, uint32_t durable,
     bool failed, coffee_ota_upload_status_t *out);
-bool coffee_update_busy();
+static_assert(sizeof(coffee_usb_ota_poc_lookup_t) == sizeof(int32_t), "slot lookup width");
+static_assert(COFFEE_USB_OTA_POC_LOOKUP_ABSENT == 0 &&
+              COFFEE_USB_OTA_POC_LOOKUP_PRESENT == 1 &&
+              COFFEE_USB_OTA_POC_LOOKUP_ERROR == -1 &&
+              COFFEE_USB_OTA_POC_LOOKUP_CORRUPT == -2, "slot lookup codes");
+void coffee_update_loaded(coffee_usb_ota_poc_lookup_t lookup,
+                          const coffee_usb_ota_poc_record_t *record);
+coffee_usb_ota_poc_lookup_t coffee_update_slots(coffee_usb_ota_poc_record_t *out);
 // Only the storage task may dispatch a request. No lock is held on entry.
 // Supply a separate writable storage-turn arena of at least one slot record.
 bool coffee_receive_execute(const coffee_update_request_t *request, bool mounted,
                             uint8_t *scratch);
-bool coffee_receive_confirmed(const char *id);
-bool coffee_receive_reserve(const coffee_update_request_t *req,
-        const coffee_usb_ota_poc_record_t *present, bool absent);
-bool coffee_receive_control(bool claim);
-bool coffee_receive_storage(bool claim);
-bool coffee_receive_claim(coffee_update_request_t *req, uint8_t *block, const coffee_usb_ota_poc_record_t *current);
+bool coffee_receive_confirmed(const coffee_usb_ota_poc_record_t *record);
+bool coffee_receive_reserve(const coffee_update_request_t *req);
+bool coffee_receive_claim(coffee_update_request_t *req, uint8_t *block);
 void coffee_receive_refused(const coffee_update_request_t *req);
-uint8_t coffee_receive_poll(coffee_update_request_t *req, uint64_t wait, coffee_usb_ota_poc_receive_stats_t *stats);
+uint8_t coffee_receive_poll(coffee_update_request_t *req, uint64_t wait,
+    coffee_usb_ota_poc_receive_stats_t *stats, coffee_usb_ota_poc_record_t *out);
 uint32_t coffee_receive_http(const char *id, bool abort);
 bool coffee_receive_stream(coffee_update_request_t *req);
 void coffee_receive_synced(uint32_t lease, bool failed);
 bool coffee_receive_snapshot(coffee_usb_ota_poc_upload_t *upload, uint32_t *durable, bool *failed);
-bool coffee_update_admit(coffee_update_request_t *request, bool usb_blocked,
+bool coffee_update_admit(coffee_update_request_t *request,
                          uint64_t now, uint64_t last_activity);
 void coffee_update_delivered(const coffee_update_request_t *request, bool sent);
 bool coffee_update_current(const coffee_update_request_t *request);
@@ -89,6 +94,7 @@ void coffee_update_journal(const coffee_ota_record_t *record, bool loaded);
 void coffee_update_activating(const coffee_update_request_t *request);
 #ifndef ESP_PLATFORM
 void coffee_update_reset();
+bool coffee_update_busy();
 bool coffee_update_streaming();
 bool coffee_update_usb_stream(bool in_use);
 #endif

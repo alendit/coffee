@@ -19,8 +19,7 @@ extern "C" bool coffee_data_plane_usb_ota_poc_status(
     coffee_usb_ota_poc_record_t *record) {
     if (lookup == nullptr || record == nullptr) return false;
     portENTER_CRITICAL(&s_lock);
-    *lookup = s_usb_ota_poc_status_lookup;
-    *record = s_usb_ota_poc_status_record;
+    *lookup = coffee_update_slots(record);
     portEXIT_CRITICAL(&s_lock);
     return true;
 }
@@ -41,7 +40,6 @@ static uint32_t submit_update(OtaCommand &command, const uint8_t *prefix = nullp
     const auto now = now_us();
     portENTER_CRITICAL(&s_lock);
     const bool submit = coffee_update_admit(&command,
-        s_usb_ota_poc_status_lookup != COFFEE_USB_OTA_POC_LOOKUP_ABSENT,
         now, s_last_uart_activity_us);
     portEXIT_CRITICAL(&s_lock);
     if (!submit) return command.job_id;
@@ -110,8 +108,7 @@ static bool dual_slot_ota_status(const char *transaction_id,
     coffee_usb_ota_poc_record_t record = {};
     coffee_usb_ota_poc_upload_t upload = {};
     portENTER_CRITICAL(&s_lock);
-    const auto lookup = s_usb_ota_poc_status_lookup;
-    record = s_usb_ota_poc_status_record;
+    const auto lookup = coffee_update_slots(&record);
     bool failed = false;
     uint32_t durable = 0;
     const bool receiving = coffee_receive_snapshot(&upload, &durable, &failed);
@@ -130,7 +127,7 @@ extern "C" bool coffee_data_plane_ota_status(
     }
     if (poc_lookup != COFFEE_USB_OTA_POC_LOOKUP_ABSENT) return false;
     portENTER_CRITICAL(&s_lock);
-    const bool found = s_usb_ota_poc_status_lookup == COFFEE_USB_OTA_POC_LOOKUP_ABSENT &&
+    const bool found = coffee_update_slots(nullptr) == COFFEE_USB_OTA_POC_LOOKUP_ABSENT &&
         coffee_update_status(transaction_id, status);
     portEXIT_CRITICAL(&s_lock);
     return found;

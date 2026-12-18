@@ -113,6 +113,7 @@ impl Receiver {
     pub(in crate::ota) fn storage(&self) -> bool {
         self.storage
     }
+    #[cfg(any(feature = "update-host", target_arch = "xtensa"))]
     pub(in crate::ota) fn reserve(&mut self, claim: bool) -> bool {
         if claim && self.storage {
             return false;
@@ -219,6 +220,13 @@ impl Receiver {
         true
     }
     pub(in crate::ota) fn refused(&mut self, req: &Request) {
+        if matches!(
+            req.kind,
+            crate::ota::update::SLOT_PROVISION | crate::ota::update::SLOT_ACTIVATE
+        ) {
+            self.control = false;
+            return;
+        }
         if self
             .job
             .as_ref()
@@ -372,13 +380,8 @@ impl Receiver {
     }
 }
 impl Update {
-    pub(in crate::ota) fn claim(
-        &mut self,
-        req: &mut Request,
-        block: Option<Buffer>,
-        current: Option<&Authority>,
-    ) -> bool {
-        !self.busy() && self.usb.claim(req, block, current)
+    pub(in crate::ota) fn claim(&mut self, req: &mut Request, block: Option<Buffer>) -> bool {
+        !self.busy() && self.usb.claim(req, block, self.slots.present())
     }
     pub(in crate::ota) fn stream(&mut self, req: &mut Request) -> bool {
         if req.kind != RECEIVE_STREAM {

@@ -48,6 +48,26 @@ int esp_ota_get_state_partition(const esp_partition_t *partition,
     return ESP_OK;
 }
 
+static bool reject_mark;
+static unsigned marks, health_updates;
+static int esp_ota_mark_app_valid_cancel_rollback() {
+    assert(!s_lock && s_image_state == ESP_OTA_IMG_PENDING_VERIFY);
+    const auto copy = current_slots();
+    assert(copy.state == COFFEE_USB_OTA_POC_GOOD);
+    assert(!strcmp(copy.slots[copy.good_slot].release_id, coffee_release_payload_id));
+    assert(s_usb_ota_poc_diagnostics.main_health_us == 123456);
+    ++marks;
+    if (reject_mark) return -1;
+    s_image_state = ESP_OTA_IMG_VALID;
+    return ESP_OK;
+}
+static uint64_t coffee_usb_ota_poc_main_boot_elapsed_us() { return 123456; }
+static bool coffee_usb_ota_poc_nvs_diagnostic_write(const char *key, uint64_t elapsed) {
+    assert(!s_lock && !strcmp(key, "main_health_us") && elapsed == 123456);
+    ++health_updates;
+    return true;
+}
+
 static bool reject_selection;
 static uint32_t selections, restarts, samples, reads;
 static std::vector<uint8_t> main_image;

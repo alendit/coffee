@@ -208,29 +208,9 @@ bool load_ota_record(StorageJournal &journal) {
 
 coffee_usb_ota_poc_lookup_t usb_ota_poc_lookup_snapshot() {
     portENTER_CRITICAL(&s_lock);
-    coffee_usb_ota_poc_lookup_t lookup = s_usb_ota_poc_status_lookup;
+    const auto lookup = coffee_update_slots(nullptr);
     portEXIT_CRITICAL(&s_lock);
     return lookup;
-}
-
-void publish_usb_ota_poc(
-    coffee_usb_ota_poc_lookup_t lookup,
-    const coffee_usb_ota_poc_record_t *record) {
-    if (lookup == COFFEE_USB_OTA_POC_LOOKUP_PRESENT && record != nullptr) {
-        s_usb_ota_poc_record = *record;
-    } else {
-        memset(&s_usb_ota_poc_record, 0, sizeof(s_usb_ota_poc_record));
-    }
-    s_usb_ota_poc_lookup = lookup;
-    portENTER_CRITICAL(&s_lock);
-    s_usb_ota_poc_status_lookup = lookup;
-    if (lookup == COFFEE_USB_OTA_POC_LOOKUP_PRESENT && record != nullptr) {
-        s_usb_ota_poc_status_record = *record;
-    } else {
-        memset(&s_usb_ota_poc_status_record, 0,
-               sizeof(s_usb_ota_poc_status_record));
-    }
-    portEXIT_CRITICAL(&s_lock);
 }
 
 void publish_usb_ota_poc_diagnostics(

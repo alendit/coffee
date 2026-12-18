@@ -84,8 +84,6 @@ char s_ota_upload_temp_path[160] = {};
 mbedtls_sha256_context s_ota_upload_hash = {};
 coffee_ota_release_scanner_t s_ota_upload_release_scanner = {};
 bool s_ota_upload_integrity_active = false;
-coffee_usb_ota_poc_lookup_t s_usb_ota_poc_status_lookup =
-    COFFEE_USB_OTA_POC_LOOKUP_ABSENT;
 void *s_ota_queue = reinterpret_cast<void *>(1);
 int s_lock = 0;
 #define portENTER_CRITICAL(lock) ((void)(lock))
@@ -281,6 +279,7 @@ static void reset(size_t image_bytes = 1024 * 1024, const char *release = releas
     assert(setvbuf(s_ota_upload_file, nullptr, _IONBF, 0) == 0);
 
     coffee_update_reset();
+    coffee_update_loaded(COFFEE_USB_OTA_POC_LOOKUP_ABSENT, nullptr);
     char digest[65] = {};
     digest_hex(body, digest);
     fail_enqueue = false;
@@ -364,7 +363,9 @@ static bool test_candidate_restore_staged_admission() {
 
 static bool test_legacy_admission_is_fenced_by_usb_poc_authority() {
     reset();
-    s_usb_ota_poc_status_lookup = COFFEE_USB_OTA_POC_LOOKUP_PRESENT;
+    coffee_usb_ota_poc_record_t first = {};
+    assert(coffee_usb_ota_poc_record_init(&first, body.size(), snapshot().sha256, release_id));
+    coffee_update_loaded(COFFEE_USB_OTA_POC_LOOKUP_PRESENT, &first);
     const char *requested =
         "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
     if (coffee_data_plane_ota_upload_begin(
@@ -375,18 +376,24 @@ static bool test_legacy_admission_is_fenced_by_usb_poc_authority() {
             transaction, 0, 12, nullptr, 0, 1) != 0 ||
         coffee_data_plane_ota_upload_complete(transaction) != 0 ||
         job_state != 0) return false;
-    s_usb_ota_poc_status_lookup = COFFEE_USB_OTA_POC_LOOKUP_CORRUPT;
+    coffee_update_loaded(COFFEE_USB_OTA_POC_LOOKUP_CORRUPT, nullptr);
     if (coffee_data_plane_ota_candidate_restore(
             requested, body.size(), snapshot().sha256, release_id) != 0) {
         return false;
     }
-    s_usb_ota_poc_status_lookup = COFFEE_USB_OTA_POC_LOOKUP_ABSENT;
-    assert(!coffee_receive_control(true));  // SD writer is active
+    coffee_update_loaded(COFFEE_USB_OTA_POC_LOOKUP_ABSENT, nullptr);
+    OtaCommand provision = {};
+    provision.kind = kOtaCommandPocProvision;
+    provision.machine_off = true;
+    provision.size_bytes = body.size();
+    assert(coffee_update_id(snapshot().sha256, provision.sha256));
+    assert(coffee_update_id(release_id, provision.release_id));
+    assert(!coffee_receive_reserve(&provision));  // SD writer is active
     set_ota_state(kOtaIdle);
-    assert(coffee_receive_control(true));
+    assert(coffee_receive_reserve(&provision));
     const bool blocked = coffee_data_plane_ota_upload_begin(
         requested, body.size(), snapshot().sha256, release_id) == 0;
-    assert(coffee_receive_control(false));
+    coffee_receive_refused(&provision);
     return blocked;
 }
 

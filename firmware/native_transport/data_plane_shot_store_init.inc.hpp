@@ -106,8 +106,9 @@ coffee_usb_ota_poc_lookup_t load_usb_ota_poc_state_and_diagnostics() {
     coffee_usb_ota_poc_record_t poc_record = {};
     const coffee_usb_ota_poc_lookup_t poc_lookup =
         coffee_usb_ota_poc_nvs_load(&poc_record);
-    publish_usb_ota_poc(poc_lookup,
-        poc_lookup == COFFEE_USB_OTA_POC_LOOKUP_PRESENT ? &poc_record : nullptr);
+    portENTER_CRITICAL(&s_lock);
+    coffee_update_loaded(poc_lookup, &poc_record);
+    portEXIT_CRITICAL(&s_lock);
     coffee_usb_ota_poc_diagnostics_t poc_diagnostics = {};
     coffee_usb_ota_poc_nvs_diagnostics_read(&poc_diagnostics);
     publish_usb_ota_poc_diagnostics(&poc_diagnostics);

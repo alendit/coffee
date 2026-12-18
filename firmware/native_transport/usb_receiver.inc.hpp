@@ -5,9 +5,7 @@ bool enqueue_usb_ota_poc(OtaCommand *command, uint8_t *block = nullptr) {
     command->job_id = new_job(4, 1);
     if (command->job_id == 0) return false;
     portENTER_CRITICAL(&s_lock);
-    const bool admitted = coffee_receive_claim(command, block,
-        s_usb_ota_poc_status_lookup == COFFEE_USB_OTA_POC_LOOKUP_PRESENT
-            ? &s_usb_ota_poc_status_record : nullptr);
+    const bool admitted = coffee_receive_claim(command, block);
     portEXIT_CRITICAL(&s_lock);
     if (!admitted) {
         set_job(command->job_id, 3, "USB POC storage command is unavailable");
@@ -31,11 +29,7 @@ bool wait_usb_ota_poc_command(OtaCommand &command, uint32_t timeout_ms,
     for (;;) {
         const auto now = now_us();
         portENTER_CRITICAL(&s_lock);
-        const uint8_t state = coffee_receive_poll(&command, now - started, stats);
-        if (state == 2) {
-            command.expected_generation = s_usb_ota_poc_status_record.generation;
-            if (record != nullptr) *record = s_usb_ota_poc_status_record;
-        }
+        const uint8_t state = coffee_receive_poll(&command, now - started, stats, record);
         portEXIT_CRITICAL(&s_lock);
         if (state != 0) return state == 2 && !timed_out;
         // A timeout never returns a live writer's block to the sender.
@@ -58,22 +52,6 @@ extern "C" void coffee_slot_lock(bool enter) {
 }
 
 extern "C" uint64_t coffee_slot_clock() { return now_us(); }
-
-extern "C" bool coffee_slot_storage(bool reserve) {
-    if (reserve) return usb_ota_poc_reserve_storage();
-    usb_ota_poc_release_storage();
-    return true;
-}
-
-extern "C" bool coffee_slot_current(coffee_usb_ota_poc_record_t *record) {
-    if (s_usb_ota_poc_lookup != COFFEE_USB_OTA_POC_LOOKUP_PRESENT) return false;
-    *record = s_usb_ota_poc_record;
-    return true;
-}
-
-extern "C" void coffee_slot_publish(const coffee_usb_ota_poc_record_t *record) {
-    publish_usb_ota_poc(COFFEE_USB_OTA_POC_LOOKUP_PRESENT, record);
-}
 
 extern "C" void coffee_slot_free(uint8_t *block) { heap_caps_free(block); }
 
@@ -125,21 +103,27 @@ extern "C" void coffee_slot_receiving() {
 
 extern "C" const uint8_t *coffee_slot_prefix() { return s_ota_batch_buffer; }
 
-extern "C" const esp_partition_t *coffee_slot_main(bool *valid) {
+extern "C" const esp_partition_t *coffee_slot_main(uint8_t *code) {
     const auto *running = esp_ota_get_running_partition();
     const auto *main = esp_partition_find_first(
         ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_0, nullptr);
     esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
-    if (running == nullptr || main == nullptr || running->address != main->address ||
-        esp_ota_get_state_partition(running, &state) != ESP_OK) return nullptr;
-    *valid = state == ESP_OTA_IMG_VALID;
+    if (running == nullptr || main == nullptr || running->address != main->address)
+        return nullptr;
+    if (esp_ota_get_state_partition(running, &state) != ESP_OK) *code = 0;
+    else if (state == ESP_OTA_IMG_VALID) *code = 1;
+    else if (state == ESP_OTA_IMG_PENDING_VERIFY) *code = 2;
+    else *code = 3;
     return running;
 }
 
-extern "C" const char *coffee_slot_release_id() { return coffee_release_payload_id; }
-extern "C" bool coffee_slot_absent() {
-    return s_usb_ota_poc_lookup == COFFEE_USB_OTA_POC_LOOKUP_ABSENT;
+extern "C" void coffee_slot_health() {
+    refresh_usb_ota_poc_main_health_diagnostic(coffee_usb_ota_poc_main_boot_elapsed_us());
 }
+extern "C" bool coffee_slot_mark_valid() {
+    return esp_ota_mark_app_valid_cancel_rollback() == ESP_OK;
+}
+extern "C" const char *coffee_slot_release_id() { return coffee_release_payload_id; }
 extern "C" bool coffee_slot_legacy_open() { return s_ota_upload_file != nullptr; }
 extern "C" void *coffee_slot_alloc(uint32_t length) {
     return heap_caps_malloc(length, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -166,6 +150,6 @@ extern "C" void coffee_slot_yield() {
     vTaskDelay(1);
 }
 
-extern "C" void coffee_slot_operation(const char *name) {
-    storage_set_operation(name, true);
+extern "C" void coffee_slot_operation(const char *name, bool active) {
+    storage_set_operation(name, active);
 }

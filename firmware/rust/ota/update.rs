@@ -22,6 +22,7 @@ pub(super) struct Update {
     begin_job: u32,
     pending: bool,
     batch: Batch,
+    pub(super) slots: super::usb::authority::Slots,
     pub(super) usb: super::usb::receive::Receiver,
 }
 
@@ -48,6 +49,7 @@ impl Update {
         pending: false,
         batch: Batch::Available,
         usb: super::usb::receive::Receiver::EMPTY,
+        slots: super::usb::authority::Slots::EMPTY,
     };
 
     pub(super) fn observe(&self, id: Option<&Id>, out: &mut UploadStatus) -> bool {
@@ -104,20 +106,17 @@ impl Update {
         }
     }
 
-    pub(super) fn admit(
-        &mut self,
-        req: &mut UpdateRequest,
-        usb_blocked: bool,
-        now: u64,
-        activity: u64,
-    ) -> bool {
+    pub(super) fn admit(&mut self, req: &mut UpdateRequest, now: u64, activity: u64) -> bool {
         if self.pending {
             return false;
         }
         if req.kind == CONFIRM {
             return valid_id(&req.release_id);
         }
-        if usb_blocked || self.usb.pending() || self.usb.storage() || !valid_id(&req.transaction_id)
+        if !self.slots.absent()
+            || self.usb.pending()
+            || self.usb.storage()
+            || !valid_id(&req.transaction_id)
         {
             return false;
         }

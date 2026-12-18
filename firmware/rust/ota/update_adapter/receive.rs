@@ -10,25 +10,21 @@ use crate::{
     },
     snapshots::ReceiveStats,
 };
-use core::ptr::NonNull;
+use core::{mem::MaybeUninit, ptr::NonNull};
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_receive_control(claim: bool) -> bool {
-    unsafe { locked(|owner| (!claim || !owner.busy()) && owner.usb.control(claim)) }
+unsafe extern "C" fn coffee_update_loaded(state: i32, record: Option<&Authority>) {
+    unsafe { locked(|owner| owner.slots.load(state, record)) }
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_receive_storage(claim: bool) -> bool {
-    unsafe { locked(|owner| (!claim || !owner.busy()) && owner.usb.reserve(claim)) }
+unsafe extern "C" fn coffee_update_slots(out: Option<&mut MaybeUninit<Authority>>) -> i32 {
+    unsafe { locked(|owner| owner.slots.snapshot(out)) }
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_receive_claim(
-    req: &mut Request,
-    block: *mut u8,
-    current: Option<&Authority>,
-) -> bool {
-    unsafe { locked(|owner| owner.claim(req, NonNull::new(block).map(Buffer), current)) }
+unsafe extern "C" fn coffee_receive_claim(req: &mut Request, block: *mut u8) -> bool {
+    unsafe { locked(|owner| owner.claim(req, NonNull::new(block).map(Buffer))) }
 }
 
 #[unsafe(no_mangle)]
@@ -41,8 +37,9 @@ unsafe extern "C" fn coffee_receive_poll(
     req: &mut Request,
     wait: u64,
     stats: Option<&mut ReceiveStats>,
+    out: Option<&mut MaybeUninit<Authority>>,
 ) -> u8 {
-    unsafe { locked(|owner| owner.usb.poll(req, wait, stats)) }
+    unsafe { locked(|owner| owner.poll(req, wait, stats, out)) }
 }
 
 #[unsafe(no_mangle)]
@@ -70,10 +67,6 @@ unsafe extern "C" fn coffee_receive_snapshot(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_receive_reserve(
-    req: &Request,
-    present: Option<&Authority>,
-    absent: bool,
-) -> bool {
-    unsafe { locked(|owner| owner.reserve_control(req, present, absent)) }
+unsafe extern "C" fn coffee_receive_reserve(req: &Request) -> bool {
+    unsafe { locked(|owner| owner.reserve_control(req)) }
 }

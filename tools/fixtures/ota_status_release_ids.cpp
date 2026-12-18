@@ -25,8 +25,6 @@ typedef const char *mp_obj_t;
 static int s_lock;
 static coffee_ota_record_t journal_record;
 static coffee_ota_record_t written_record;
-static coffee_usb_ota_poc_lookup_t s_usb_ota_poc_status_lookup =
-    COFFEE_USB_OTA_POC_LOOKUP_ABSENT;
 static bool saw_current;
 static bool saw_previous;
 static bool saw_journal_write;
@@ -52,7 +50,7 @@ bool coffee_ota_journal_write(const char *path,
 }
 
 coffee_usb_ota_poc_lookup_t usb_ota_poc_lookup_snapshot() {
-    return s_usb_ota_poc_status_lookup;
+    return coffee_update_slots(nullptr);
 }
 
 bool dual_slot_ota_status(const char *, coffee_ota_upload_status_t *) {
@@ -111,6 +109,7 @@ static void assert_status_ids(void) {
 }
 
 int main(void) {
+    coffee_update_loaded(COFFEE_USB_OTA_POC_LOOKUP_ABSENT, nullptr);
     StorageJournal journal = {};
     assert_status_ids();
     set_journal_ids('b');

@@ -14,18 +14,14 @@ static bool usb_ota_poc_receive_begin_impl(bool http_receive,
         generation == nullptr || !machine_off || size_bytes == 0 ||
         size_bytes > COFFEE_USB_OTA_POC_MAIN_MAX_BYTES ||
         !valid_ota_id(sha256) || !valid_ota_id(release_id) ||
-        s_ota_queue == nullptr ||
-        usb_ota_poc_lookup_snapshot() != COFFEE_USB_OTA_POC_LOOKUP_PRESENT ||
-        usb_ota_poc_legacy_work_active()) return false;
+        s_ota_queue == nullptr) return false;
     *buffer = nullptr;
     *lease = 0;
     coffee_usb_ota_poc_record_t current = {};
     coffee_usb_ota_poc_lookup_t lookup;
     if (!coffee_data_plane_usb_ota_poc_status(&lookup, &current) ||
         lookup != COFFEE_USB_OTA_POC_LOOKUP_PRESENT ||
-        (current.state != COFFEE_USB_OTA_POC_GOOD &&
-         current.state != COFFEE_USB_OTA_POC_READY) ||
-        !coffee_receive_confirmed(current.slots[current.good_slot].release_id)) return false;
+        !coffee_receive_confirmed(&current)) return false;
 
     uint8_t *allocated = allocate_usb_ota_poc_receive_buffer();
     if (allocated == nullptr) return false;
@@ -166,15 +162,12 @@ static uint32_t submit_slot_control(OtaCommand &command, const char *sha256,
     if (!coffee_update_id(sha256, command.sha256) ||
         !coffee_update_id(release, command.release_id)) return 0;
     portENTER_CRITICAL(&s_lock);
-    const auto lookup = s_usb_ota_poc_status_lookup;
-    const bool reserved = coffee_receive_reserve(&command,
-        lookup == COFFEE_USB_OTA_POC_LOOKUP_PRESENT ? &s_usb_ota_poc_status_record : nullptr,
-        lookup == COFFEE_USB_OTA_POC_LOOKUP_ABSENT);
+    const bool reserved = coffee_receive_reserve(&command);
     portEXIT_CRITICAL(&s_lock);
     if (!reserved) return 0;
     if (enqueue_ota(&command)) return command.job_id;
     portENTER_CRITICAL(&s_lock);
-    coffee_receive_control(false);
+    coffee_receive_refused(&command);
     portEXIT_CRITICAL(&s_lock);
     return 0;
 }
