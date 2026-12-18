@@ -2,7 +2,7 @@
 use super::stream::{BLOCK, Body, Transfer};
 use core::{
     cell::UnsafeCell,
-    ffi::{c_char, c_void},
+    ffi::c_void,
     ptr::{self, NonNull},
     sync::atomic::{AtomicBool, Ordering},
 };
@@ -165,7 +165,7 @@ unsafe extern "C" fn coffee_body_task(context: *const c_void) {
     unsafe { coffee_net_park() }
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub(super) unsafe extern "C" fn coffee_network_stream_start(
     fd: i32,
     prefix: *const u8,
@@ -194,7 +194,7 @@ pub(super) unsafe extern "C" fn coffee_network_stream_start(
     }) == Some(true)
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub(super) unsafe extern "C" fn coffee_network_stream_next(
     bytes: *mut *const u8,
     length: *mut usize,
@@ -216,7 +216,7 @@ pub(super) unsafe extern "C" fn coffee_network_stream_next(
     }) == Some(true)
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub(super) extern "C" fn coffee_network_stream_release() {
     STREAM.access(|slot| {
         if let Some(tx) = slot.current() {
@@ -225,8 +225,9 @@ pub(super) extern "C" fn coffee_network_stream_release() {
     });
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
-extern "C" fn coffee_network_stream_finish() -> *const c_char {
+extern "C" fn coffee_network_stream_finish() -> *const core::ffi::c_char {
     finish().map_or(ptr::null(), core::ffi::CStr::as_ptr)
 }
 pub(super) fn finish() -> Option<&'static core::ffi::CStr> {

@@ -95,54 +95,6 @@ bool hash_file(const char *path, uint32_t expected_size, char output[65]) {
     return true;
 }
 
-void ota_upload_integrity_reset() {
-    if (s_ota_upload_integrity_active) {
-        mbedtls_sha256_free(&s_ota_upload_hash);
-    }
-    memset(&s_ota_upload_hash, 0, sizeof(s_ota_upload_hash));
-    coffee_ota_release_scanner_init(&s_ota_upload_release_scanner);
-    s_ota_upload_integrity_active = false;
-}
-
-bool ota_upload_integrity_begin() {
-    ota_upload_integrity_reset();
-    mbedtls_sha256_init(&s_ota_upload_hash);
-    if (mbedtls_sha256_starts(&s_ota_upload_hash, 0) != 0) {
-        mbedtls_sha256_free(&s_ota_upload_hash);
-        return false;
-    }
-    coffee_ota_release_scanner_init(&s_ota_upload_release_scanner);
-    s_ota_upload_integrity_active = true;
-    return true;
-}
-
-bool ota_upload_integrity_update(const uint8_t *bytes, size_t length) {
-    return s_ota_upload_integrity_active &&
-        coffee_ota_release_scanner_update(&s_ota_upload_release_scanner,
-                                          bytes, length) &&
-        mbedtls_sha256_update(&s_ota_upload_hash, bytes, length) == 0;
-}
-
-bool ota_upload_integrity_finish(char sha256[65], char release_id[65],
-                                 bool *release_id_found) {
-    if (!s_ota_upload_integrity_active || sha256 == nullptr ||
-        release_id == nullptr || release_id_found == nullptr) return false;
-    uint8_t digest[32];
-    bool ok = mbedtls_sha256_finish(&s_ota_upload_hash, digest) == 0;
-    *release_id_found = coffee_ota_release_scanner_finish(
-        &s_ota_upload_release_scanner, release_id);
-    mbedtls_sha256_free(&s_ota_upload_hash);
-    s_ota_upload_integrity_active = false;
-    if (!ok) return false;
-    static const char hex[] = "0123456789abcdef";
-    for (size_t i = 0; i < sizeof(digest); ++i) {
-        sha256[i * 2] = hex[digest[i] >> 4];
-        sha256[i * 2 + 1] = hex[digest[i] & 0x0f];
-    }
-    sha256[64] = '\0';
-    return true;
-}
-
 struct OtaImageFileReader {
     FILE *file;
     uint32_t bytes_read;

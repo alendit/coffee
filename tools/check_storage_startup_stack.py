@@ -62,10 +62,6 @@ FUNCTION_MATCHERS = {
     "process_ota_command": lambda name: "process_ota_command" in name,
     "coffee_receive_execute": lambda name: name == "coffee_receive_execute",
     **{key: (lambda name, key=key: name == key) for key in sorted(rust_stack.SLOT_DRIVERS)},
-    "coffee_network_stream_start": lambda name: name == "coffee_network_stream_start",
-    "coffee_network_stream_next": lambda name: name == "coffee_network_stream_next",
-    "coffee_network_stream_release": lambda name: name == "coffee_network_stream_release",
-    "coffee_network_stream_finish": lambda name: name == "coffee_network_stream_finish",
     "sync_file": lambda name: "sync_file(__sFILE*)" in name,
     "coffee_usb_ota_poc_nvs_persist": lambda name:
         name == "coffee_usb_ota_poc_nvs_persist",
@@ -167,10 +163,6 @@ COMPILED_FRAME_BUDGETS = {
     "process_ota_command": 512,
     "coffee_receive_execute": 512,
     **dict.fromkeys(sorted(rust_stack.SLOT_DRIVERS), 256),
-    "coffee_network_stream_start": 512,
-    "coffee_network_stream_next": 256,
-    "coffee_network_stream_release": 128,
-    "coffee_network_stream_finish": 512,
     "sync_file": 256,
     "coffee_usb_ota_poc_nvs_persist": 256,
     "mbedtls_sha256_update": 256,
@@ -492,11 +484,12 @@ def _resource_history_guarded_depth(frame_sizes, steady_outer_depth,
     return steady_outer_depth + max(write_depth, catalog_depth) + io_allowance
 
 
-def _usb_ota_poc_storage_depths(owner_frames, frames,
+def _update_storage_depths(owner_frames, frames,
                                 io_allowance=FILE_CAP):
-    """Charge the largest Rust prefix and adapter for all seven commands."""
+    """Charge the full Rust prefix, including the candidate re-read on reuse."""
     adapter = max(frames[key] for key in rust_stack.SLOT_DRIVERS)
-    return {"POC storage": sum(owner_frames) + frames["coffee_receive_execute"] +
+    adapter = max(adapter, frames["coffee_stage_hash"] + frames["hash_file"])
+    return {"update worker": sum(owner_frames) + frames["coffee_receive_execute"] +
             adapter + io_allowance}
 
 
@@ -1508,7 +1501,7 @@ def _check_elf(elf, toolchain_dir, rust=None):
         "reuse backup verification": _file_hash_guarded_depth(
             (reuse_owner, frame_sizes["verify_ota_file"]), hash_frame),
     }
-    poc_storage_depths = _usb_ota_poc_storage_depths(
+    update_depths = _update_storage_depths(
         (steady_outer_depth, router_frame), frame_sizes,
         # Provisioning can also reach the USB record validator.
         io_allowance=max(FILE_CAP, rust_stack.MAX_INTERNAL_BYTES))
@@ -1520,7 +1513,7 @@ def _check_elf(elf, toolchain_dir, rust=None):
                       resource_history_owner_depth,
                       *ota_file_depths.values(),
                       *poc_nvs_initialization_depths.values(),
-                      *poc_storage_depths.values())
+                      *update_depths.values())
     all_guarded_depth = max(known_depth, catalog_owner_depth, shot_owner_depth)
     depths = {
         "initial mount": startup_depth, "staging": staging_prepare_depth,
@@ -1531,7 +1524,7 @@ def _check_elf(elf, toolchain_dir, rust=None):
         "confirmation": confirmation_path_depth, "journal": journal_depth,
         "mount journal": mount_journal_depth, "activation journal": activation_journal_depth,
         "OTA files": max(ota_file_depths.values()),
-        "USB operations": max(poc_storage_depths.values()),
+        "USB operations": max(update_depths.values()),
         "NVS setup": max(poc_nvs_initialization_depths.values()),
     }
     if max(depths.values()) != all_guarded_depth:
@@ -1609,8 +1602,8 @@ def _check_elf(elf, toolchain_dir, rust=None):
           (journal_depth, mount_journal_depth, activation_journal_depth))
     print("  guarded candidate/activation file paths: %s" %
           ", ".join("%s=%d B" % item for item in ota_file_depths.items()))
-    print("  guarded dual-slot POC storage paths: %s" %
-          ", ".join("%s=%d B" % item for item in poc_storage_depths.items()))
+    print("  guarded update paths: %s" %
+          ", ".join("%s=%d B" % item for item in update_depths.items()))
     print("  guarded dual-slot POC NVS initialization paths: %s" %
           ", ".join("%s=%d B" % item
                     for item in poc_nvs_initialization_depths.items()))
@@ -1634,7 +1627,7 @@ def _check_elf(elf, toolchain_dir, rust=None):
         print("FAIL: resource-history path exceeds reserve budget by %d B" %
               (resource_history_owner_depth - safe_depth))
         return 1
-    for path_name, path_depth in poc_storage_depths.items():
+    for path_name, path_depth in update_depths.items():
         if path_depth > safe_depth:
             print("FAIL: %s path exceeds reserve budget by %d B" %
                   (path_name, path_depth - safe_depth))

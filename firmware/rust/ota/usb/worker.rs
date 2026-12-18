@@ -4,15 +4,24 @@
 #![forbid(unsafe_code)]
 use super::{Id, Upload};
 use crate::ota::{
+    staging::Stage,
+    update,
     update::{RECEIVE_ABORT, RECEIVE_BEGIN, RECEIVE_FINISH, RECEIVE_STREAM, RECEIVE_WRITE},
     update_adapter::slot::{self as io, Block, File, Hash, Storage, clock, locked},
 };
 use crate::snapshots::UpdateRequest as Request;
 use core::ffi::CStr;
 
-pub(super) type Result<T = ()> = core::result::Result<T, &'static CStr>;
+pub(in crate::ota) type Result<T = ()> = core::result::Result<T, &'static CStr>;
 
-pub(in crate::ota) struct Worker(Option<Writer>);
+pub(in crate::ota) struct Worker(Active);
+// The two file formats share a single platform hash context. The worker
+// cannot hold a writable SD file and a slot writer at the same time.
+enum Active {
+    Idle,
+    Slot(Writer),
+    Journal(Stage),
+}
 struct Writer {
     lease: u32,
     target: u8,
@@ -23,7 +32,7 @@ struct Writer {
 }
 
 impl Worker {
-    pub(in crate::ota) const EMPTY: Self = Self(None);
+    pub(in crate::ota) const EMPTY: Self = Self(Active::Idle);
 
     pub(in crate::ota) fn run(
         &mut self,
@@ -33,7 +42,7 @@ impl Worker {
     ) -> bool {
         let result = match req.kind {
             crate::ota::update::SLOT_PROVISION | crate::ota::update::SLOT_ACTIVATE => {
-                super::install::run(req, mounted, scratch);
+                super::install::run(req, mounted, scratch, matches!(self.0, Active::Journal(_)));
                 return true;
             }
             RECEIVE_BEGIN => self.begin(req, mounted, scratch),
@@ -43,6 +52,9 @@ impl Worker {
             RECEIVE_STREAM => self.receive(req, mounted),
             RECEIVE_FINISH => self.finish(req, scratch),
             RECEIVE_ABORT => self.abort(req),
+            update::BEGIN | update::STREAM | update::COMPLETE if io::absent() => {
+                self.journal(req, mounted)
+            }
             _ if io::absent() => return false,
             crate::ota::update::CONFIRM => super::authority::health(req, scratch),
             _ => {
@@ -62,23 +74,68 @@ impl Worker {
         true
     }
 
+    #[inline(never)]
+    fn journal(&mut self, req: &Request, mounted: bool) -> Result {
+        if req.kind == update::STREAM {
+            io::operation(c"ota-stream", false);
+            let result = match &mut self.0 {
+                Active::Journal(stage) if mounted && locked(|s| s.current(req)) => {
+                    stage.stream(req)
+                }
+                _ => Err(c"OTA stream is not receiving at the requested offset"),
+            };
+            if result.is_err() && matches!(self.0, Active::Journal(_)) {
+                self.0 = Active::Idle;
+            }
+            locked(|s| s.synced(req, result.err().map_or(&[][..], CStr::to_bytes)));
+            return result;
+        }
+        let result = if matches!(self.0, Active::Slot(_)) {
+            Err(c"OTA storage is busy")
+        } else if !mounted {
+            self.0 = Active::Idle;
+            io::operation(c"ota-sd-unavailable", false);
+            Err(c"SD storage is unavailable")
+        } else if req.kind == update::BEGIN {
+            self.0 = Active::Idle;
+            Stage::begin(req).map(|stage| {
+                let existing = stage.is_none();
+                if let Some(writer) = stage {
+                    self.0 = Active::Journal(writer);
+                }
+                locked(|s| s.opened(existing));
+            })
+        } else {
+            match core::mem::replace(&mut self.0, Active::Idle) {
+                Active::Journal(stage) if locked(|s| s.current(req)) => stage
+                    .complete(req)
+                    .map(|()| locked(|s| s.state(update::STAGED, &[]))),
+                _ => Err(c"OTA staging file is incomplete or not durable"),
+            }
+        };
+        if let Err(message) = result {
+            locked(|s| s.state(update::FAILED, message.to_bytes()));
+        }
+        result
+    }
+
     fn writer(&mut self, req: &Request) -> Result<&mut Writer> {
-        self.0
-            .as_mut()
-            .filter(|w| w.lease == req.poc_lease)
-            .ok_or(c"USB POC receive lease is stale")
+        match &mut self.0 {
+            Active::Slot(w) if w.lease == req.poc_lease => Ok(w),
+            _ => Err(c"USB POC receive lease is stale"),
+        }
     }
 
     #[inline(never)]
     fn begin(&mut self, req: &Request, mounted: bool, scratch: &mut io::Scratch) -> Result {
         let stale = c"USB POC receive admission changed";
-        if self.0.is_some() {
+        if !matches!(self.0, Active::Idle) {
             return Err(stale);
         }
         let block = locked(|s| s.usb.take(req)).ok_or(stale)?;
         match Writer::open(req, mounted, Block::own(block), scratch) {
             Ok(writer) => {
-                self.0 = Some(writer);
+                self.0 = Active::Slot(writer);
                 Ok(())
             }
             Err(error) => {
@@ -90,7 +147,7 @@ impl Worker {
 
     fn abort(&mut self, req: &Request) -> Result {
         let target = self.writer(req)?.target;
-        drop(self.0.take());
+        self.0 = Active::Idle;
         io::remove(target);
         locked(|s| s.usb.release(req.poc_lease));
         Ok(())
@@ -101,7 +158,10 @@ impl Worker {
         let incomplete = c"USB POC receive is incomplete";
         let upload = locked(|s| s.usb.ready(req.poc_lease).copied()).ok_or(incomplete)?;
         let slot = self.writer(req)?.target;
-        let result = self.0.take().ok_or(incomplete)?.commit(&upload, scratch);
+        let Active::Slot(writer) = core::mem::replace(&mut self.0, Active::Idle) else {
+            return Err(incomplete);
+        };
+        let result = writer.commit(&upload, scratch);
         if result.is_err() {
             io::remove(slot);
         }
@@ -264,7 +324,7 @@ impl Writer {
     }
 }
 
-pub(super) fn hex(digest: &[u8; 32]) -> Id {
+pub(in crate::ota) fn hex(digest: &[u8; 32]) -> Id {
     let digits = b"0123456789abcdef";
     let mut out = [0; 65];
     for (i, &byte) in digest.iter().enumerate() {

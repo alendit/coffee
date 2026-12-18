@@ -1,6 +1,7 @@
 //! Streaming release ID matching across file, partition and upload chunks.
 //! The marker starts with an uppercase C. Neither its remaining bytes nor
 //! the lowercase hexadecimal suffix can contain another uppercase C.
+#![forbid(unsafe_code)]
 use super::record::hex;
 use core::mem::MaybeUninit;
 
@@ -20,7 +21,15 @@ const _: () = {
 };
 
 impl Scanner {
-    fn feed(&mut self, data: &[u8]) {
+    pub(super) const EMPTY: Self = Self {
+        digits: [0; DIGITS],
+        matched: 0,
+    };
+    #[cfg(any(feature = "update-host", target_arch = "xtensa"))]
+    pub(super) fn matches(&self, id: &super::record::Id) -> bool {
+        usize::from(self.matched) == COMPLETE && self.digits == id[..DIGITS] && id[DIGITS] == 0
+    }
+    pub(super) fn feed(&mut self, data: &[u8]) {
         for &byte in data {
             let at = usize::from(self.matched);
             if at == COMPLETE {
@@ -44,53 +53,15 @@ impl Scanner {
             }
         }
     }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_ota_release_scanner_init(dest: Option<&mut MaybeUninit<Scanner>>) {
-    if let Some(dest) = dest {
-        dest.write(Scanner {
-            digits: [0; DIGITS],
-            matched: 0,
-        });
+    pub(super) fn copy_id(&self, out: &mut MaybeUninit<super::record::Id>) -> bool {
+        if usize::from(self.matched) != COMPLETE {
+            return false;
+        }
+        let id = out.write([0; DIGITS + 1]);
+        // A fixed-width copy avoids linking the generic length-mismatch panic.
+        for (dst, digit) in id.iter_mut().zip(self.digits.iter()) {
+            *dst = *digit;
+        }
+        true
     }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn coffee_ota_release_scanner_update(
-    scanner: Option<&mut Scanner>,
-    bytes: *const u8,
-    count: usize,
-) -> bool {
-    let Some(scanner) = scanner else {
-        return false;
-    };
-    if count == 0 {
-        return true;
-    }
-    if bytes.is_null() || count > isize::MAX as usize {
-        return false;
-    }
-    // The adapter provides one readable chunk for the duration of this call.
-    scanner.feed(unsafe { core::slice::from_raw_parts(bytes, count) });
-    true
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_ota_release_scanner_finish(
-    scanner: Option<&Scanner>,
-    out: Option<&mut MaybeUninit<[u8; DIGITS + 1]>>,
-) -> bool {
-    let (Some(scanner), Some(out)) = (scanner, out) else {
-        return false;
-    };
-    if usize::from(scanner.matched) != COMPLETE {
-        return false;
-    }
-    let id = out.write([0; DIGITS + 1]);
-    // A fixed-width copy avoids linking the generic length-mismatch panic.
-    for (dst, digit) in id.iter_mut().zip(scanner.digits.iter()) {
-        *dst = *digit;
-    }
-    true
 }

@@ -24,7 +24,7 @@ from tools.check_storage_startup_stack import (
     _confirmation_guarded_depth,
     _file_hash_guarded_depth,
     _usb_ota_poc_nvs_initialization_depths,
-    _usb_ota_poc_storage_depths, rust_stack,
+    _update_storage_depths, rust_stack,
     _is_process_ota_dispatcher_symbol,
     _journal_decode_depth,
     _journal_guarded_depth,
@@ -403,11 +403,7 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
         with mock.patch("tools.check_storage_startup_stack._run",
                         return_value=disassembly):
             edges = _compiled_call_edges(None, None, (0x42032662, 6, "router"))
-        _require_direct_call_edge("process_ota_command",
-                                  "coffee_network_stream_start", edges)
-        with self.assertRaises(RuntimeError):
-            _require_direct_call_edge("process_ota_command",
-                                      "coffee_network_stream_finish", edges)
+        self.assertIn(("callx8", "coffee_network_stream_start"), edges)
 
     def test_frame_budgets_and_call_edges_have_compiled_symbol_matchers(self):
         matcher_names = set(FUNCTION_MATCHERS)
@@ -485,19 +481,19 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
         self.assertNotIn("initialize_storage_part", _initializer_path(
             STARTUP_PATH, False))
 
-    def test_usb_poc_storage_paths_include_handlers_and_keep_stack_reserve(self):
+    def test_update_storage_paths_include_candidate_reuse_and_keep_stack_reserve(self):
         frames = dict.fromkeys(rust_stack.SLOT_DRIVERS, 32)
         frames.update(coffee_receive_execute=464, coffee_slot_read=64,
-                      coffee_slot_hash_update=48)
-        depths = _usb_ota_poc_storage_depths((96, 48), frames)
-        self.assertEqual(depths, {"POC storage": 3744})
+                      coffee_slot_hash_update=48, hash_file=208)
+        depths = _update_storage_depths((96, 48), frames)
+        self.assertEqual(depths, {"update worker": 3920})
         self.assertLessEqual(max(depths.values()), 8192 - 2048)
 
-        for key in ("coffee_receive_execute", "coffee_slot_write", "coffee_slot_read"):
+        for key in ("coffee_receive_execute", "coffee_slot_write", "coffee_slot_read", "hash_file"):
             large = dict(frames)
             large[key] += 3000
-            oversized = _usb_ota_poc_storage_depths((96, 48), large)
-            self.assertGreater(oversized["POC storage"], 8192 - 2048)
+            oversized = _update_storage_depths((96, 48), large)
+            self.assertGreater(oversized["update worker"], 8192 - 2048)
 
     def test_poc_nvs_path_is_separate_from_initializer_sql_path(self):
         frames = {

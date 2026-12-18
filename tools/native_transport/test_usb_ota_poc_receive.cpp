@@ -1,4 +1,4 @@
-// Production-extracted USB POC storage owner commands with fake IDF/file I/O.
+// USB and SD updates through the storage worker, real socket pair and local files.
 #include "usb_ota_poc.h"
 #include "network_stream.h"
 #include "data_plane.h"
@@ -12,12 +12,27 @@
 #include <cstdlib>
 #include <cstring>
 #include <sys/socket.h>
+#include <sys/stat.h>
+#include <string>
+#include <cerrno>
 #include <thread>
 #include <unistd.h>
 #include <vector>
 
+// The harness runs in its own temporary directory. Only the mount prefix
+// changes, so stat, close, rename and reopening see the same files.
+static const char *local_path(const char *path) {
+    assert(!strncmp(path, "/sd/coffee-ota", 14) && !strstr(path, ".."));
+    return path + 4;
+}
+static constexpr uint32_t kStorageYieldIntervalBytes = 65536;
+static constexpr size_t kOtaDmaBufferBytes = 4096;
+static std::vector<size_t> stage_writes;
+static void *bounce;
+static bool mounted = true, reject_rename;
 static uint32_t removed;
 static int ignore_remove(const char *path) {
+    if (strstr(path, ".part")) return unlink(local_path(path));
     assert(!strcmp(path, COFFEE_USB_OTA_POC_SLOT1_PATH));
     ++removed;
     return 0;
@@ -45,7 +60,6 @@ static uint64_t s_last_uart_activity_us;
 static coffee_usb_ota_poc_diagnostics_t s_usb_ota_poc_diagnostics = {};
 static uint8_t *client_block;
 static uint32_t client_lease, client_offset;
-static FILE *s_ota_upload_file = nullptr;
 static FILE *s_usb_ota_poc_receive_file = nullptr;
 static mbedtls_sha256_context s_usb_ota_poc_receive_hash = {};
 static int s_lock = 0;
@@ -76,6 +90,11 @@ static size_t (*s_real_fwrite)(const void *, size_t, size_t, FILE *) = &fwrite;
 static size_t test_fwrite(const void *data, size_t size, size_t count,
                           FILE *file) {
     assert(!s_lock);
+    if (coffee_update_slots(nullptr) == COFFEE_USB_OTA_POC_LOOKUP_ABSENT &&
+        coffee_update_streaming()) {
+        assert(!bounce || bounce == data);
+        stage_writes.push_back(size * count);
+    }
     ++s_write_calls;
     s_clock_us += 10;
     if (s_fail_short_write && count > 1) {
@@ -153,6 +172,7 @@ extern "C" bool coffee_usb_ota_poc_nvs_persist(
 
 static void heap_caps_free(void *pointer) {
     assert(!s_lock);
+    if (pointer == bounce) bounce = nullptr;
     free(pointer);
     ++s_free_calls;
 }
@@ -162,12 +182,18 @@ static constexpr unsigned MALLOC_CAP_INTERNAL = 1, MALLOC_CAP_DMA = 2,
 static bool internal_available = true, psram_available = true;
 static unsigned allocation_caps = 0, allocation_calls = 0;
 static void *heap_caps_malloc(size_t length, unsigned caps) {
-    assert(length == COFFEE_USB_OTA_POC_BLOCK_BYTES || length == 16384);
+    if (length == kOtaDmaBufferBytes) {
+        assert(!bounce && caps == (MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT));
+    } else {
+        assert(length == COFFEE_USB_OTA_POC_BLOCK_BYTES || length == 16384 || length == 65536);
+    }
     allocation_caps = caps;
     ++allocation_calls;
     if ((caps & MALLOC_CAP_INTERNAL) && !internal_available) return nullptr;
     if ((caps & MALLOC_CAP_SPIRAM) && !psram_available) return nullptr;
-    return malloc(length);
+    void *result = malloc(length);
+    if (length == kOtaDmaBufferBytes) bounce = result;
+    return result;
 }
 
 static coffee_usb_ota_poc_record_t current_slots() {
@@ -188,7 +214,13 @@ static void load_slots(const coffee_usb_ota_poc_record_t &value) {
 #include "usb_slot_platform.hpp"
 
 static FILE *open_slot(const char *path, const char *mode) {
-    assert(!s_lock && !strcmp(mode,"wb"));
+    assert(!s_lock && !s_usb_ota_poc_receive_file);
+    if (strstr(path, ".part") || strstr(path, ".candidate")) {
+        assert(coffee_update_slots(nullptr) == COFFEE_USB_OTA_POC_LOOKUP_ABSENT);
+        s_usb_ota_poc_receive_file = fail_open ? nullptr : fopen(local_path(path), mode);
+        return s_usb_ota_poc_receive_file;
+    }
+    assert(!strcmp(mode,"wb"));
     if (!strcmp(path, COFFEE_USB_OTA_POC_SLOT0_PATH)) {
         assert(coffee_update_slots(nullptr) == COFFEE_USB_OTA_POC_LOOKUP_ABSENT);
     } else {
@@ -217,7 +249,14 @@ static void vTaskDelay(int);
 
 #define fopen open_slot
 #define fclose close_slot
+// COFFEE_STAGE_FILE
+#define stat(p, out) stat(local_path(p), out)
+#define mkdir(p, mode) mkdir(local_path(p), mode)
+#define rename(p, dst) (reject_rename ? -1 : rename(local_path(p), local_path(dst)))
 #include "usb_receiver.inc.hpp"
+#undef stat
+#undef mkdir
+#undef rename
 #undef fopen
 #undef fclose
 #include "usb_receiver_api.inc.hpp"
@@ -226,7 +265,7 @@ static void run_worker(const OtaCommand &command) {
     // A previous turn can leave unrelated bytes in the I/O workspace.
     StorageFiles files;
     memset(files.bytes, 0x5a, sizeof(files.bytes));
-    assert(coffee_receive_execute(&command, true, files.bytes));
+    assert(coffee_receive_execute(&command, mounted, files.bytes));
     if (command.kind == kOtaCommandPocReceiveHttpStream) {
         s_http_job_id = command.job_id;
         coffee_data_job_t result;
@@ -306,7 +345,7 @@ static void write_full_image() {
 static uint32_t stream_http_body(const char *transaction_id, uint32_t offset,
                                  uint32_t body_bytes, const uint8_t *prefix,
                                  uint16_t prefix_bytes, const uint8_t *tail,
-                                 size_t tail_bytes) {
+                                 size_t tail_bytes, bool journal = false) {
     int sockets[2] = {-1, -1};
     assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == 0);
     std::thread sender([&]() {
@@ -319,7 +358,9 @@ static uint32_t stream_http_body(const char *transaction_id, uint32_t offset,
         }
         shutdown(sockets[1], SHUT_WR);
     });
-    const uint32_t job_id = coffee_data_plane_usb_ota_poc_http_receive_stream(
+    const uint32_t job_id = journal ? coffee_data_plane_ota_upload_stream(
+        transaction_id, offset, sockets[0], prefix, prefix_bytes, body_bytes) :
+        coffee_data_plane_usb_ota_poc_http_receive_stream(
         transaction_id, offset, sockets[0], prefix, prefix_bytes, body_bytes);
     sender.join();
     close(sockets[0]);
@@ -435,6 +476,104 @@ static void confirm(coffee_usb_ota_poc_record_t ready) {
     const auto restored = current_slots();
     assert(restored.state == COFFEE_USB_OTA_POC_GOOD && !restored.good_slot);
     assert(!restored.slots[1].size_bytes && s_persist_calls == 3);
+}
+
+static void test_journal_upload() {
+    const std::string base = std::string("coffee-ota/") + kGoodSha;
+    const auto candidate = base + ".candidate", partial = base + ".part";
+    const auto status = []() {
+        coffee_ota_upload_status_t result;
+        assert(coffee_update_status(kGoodSha, &result));
+        return result;
+    };
+    const auto init = []() {
+        assert(!s_usb_ota_poc_receive_file && !hash_initialized && !bounce);
+        coffee_update_reset();
+        coffee_update_loaded(COFFEE_USB_OTA_POC_LOOKUP_ABSENT, nullptr);
+        stage_writes.clear();
+        s_sync_calls = allocation_calls = s_free_calls = 0;
+        internal_available = mounted = true;
+        fail_close = reject_rename = fail_open = fail_hash_start = false;
+        s_fail_short_write = s_fail_sync = s_fail_hash_update = false;
+    };
+    std::vector<uint8_t> image;
+    char sha[65] = {};
+    auto prepare_image = [&](size_t n) {
+        init();
+        image.assign(n, 42);
+        // Straddle the 64 KiB socket block, and on short uploads the HTTP prefix.
+        const std::string label = std::string("COFFEE_RELEASE_ID:") + kCandidateRelease;
+        memcpy(image.data() + (n > 65536 + label.size() ? 65536 - 7 : 1),
+               label.data(), label.size());
+        uint8_t digest[32];
+        fake_digest(image.data(), n, digest);
+        for (size_t i = 0; i < 32; ++i) snprintf(sha + 2 * i, 3, "%02x", digest[i]);
+    };
+    auto start = [&](const char *id = kCandidateRelease) {
+        return coffee_data_plane_ota_upload_begin(kGoodSha, image.size(), sha, id);
+    };
+    auto send = [&](size_t offset, size_t count, size_t missing = 0) {
+        const auto *bytes = image.data() + offset;
+        return state(stream_http_body(kGoodSha, offset, count, bytes, 3, bytes + 3,
+                                      count - 3 - missing, true));
+    };
+    const auto complete = []() {
+        return state(coffee_data_plane_ota_upload_complete(kGoodSha));
+    };
+    for (unsigned pass = 0; pass < 3; ++pass) {
+        const size_t n = pass == 1 ? 65536 + 13 : 1024 * 1024;
+        prepare_image(n);
+        internal_available = pass != 2;
+        const auto job = start();
+        assert(state(job) == 2 && start() == job);
+        assert(!coffee_data_plane_ota_upload_complete(kGoodSha));
+        assert(send(0, n) == 2 && !bounce && allocation_calls == 1);
+        assert(s_free_calls == (pass == 2 ? 0U : 1U) && s_sync_calls == 1);
+        assert(status().received_bytes == n && status().write_batches == (pass == 1 ? 2 : 16));
+        const size_t step = pass == 2 ? 65536 : 4096;
+        assert(stage_writes.size() == (n + step - 1) / step);
+        for (size_t i = 0; i < stage_writes.size(); ++i)
+            assert(stage_writes[i] == std::min(step, n - i * step));
+        assert(complete() == 2 && status().state == kOtaStaged);
+        assert(access(partial.c_str(), F_OK) != 0 && !hash_initialized);
+        FILE *file = fopen(candidate.c_str(), "rb");
+        std::vector<uint8_t> bytes(n);
+        assert(file && fread(bytes.data(), 1, n, file) == n && bytes == image);
+        assert(fgetc(file) == EOF && !fclose(file));
+        init();
+        assert(state(start()) == 2 && status().state == kOtaStaged);
+        init();
+        sha[0] = sha[0] == '0' ? '1' : '0';
+        assert(state(start()) == 3 && status().state == kOtaFailed);
+        assert(!unlink(candidate.c_str()));
+    }
+    prepare_image(512);
+    fail_hash_start = true;
+    assert(state(start()) == 3 && access(partial.c_str(), F_OK) != 0);
+    for (unsigned failure = 0; failure < 9; ++failure) {
+        prepare_image(512);
+        assert(state(start(failure == 6 ? kGoodRelease : kCandidateRelease)) == 2);
+        assert(send(0, 256) == 2 && status().received_bytes == 256);
+        s_fail_sync = failure == 0;
+        s_fail_short_write = failure == 1;
+        s_fail_hash_update = failure == 2;
+        mounted = failure != 3;
+        if (failure == 5) image[400] ^= 1;
+        const auto result = send(256, 256, failure == 4 ? 1 : 0);
+        if (failure < 5) {
+            assert(result == 3 && status().received_bytes == 256);
+            assert(s_sync_calls == (failure == 0 ? 2U : 1U));
+        } else {
+            assert(result == 2 && status().received_bytes == 512);
+            fail_close = failure == 7;
+            reject_rename = failure == 8;
+            assert(complete() == 3);
+        }
+        assert(status().state == kOtaFailed && !coffee_update_streaming());
+        assert(access(candidate.c_str(), F_OK) != 0 && !s_usb_ota_poc_receive_file);
+        assert(!hash_initialized && !bounce);
+    }
+    init();
 }
 
 int main() {
@@ -738,6 +877,7 @@ int main() {
         assert(upload_status.state == kOtaStaged && upload_status.slot == (good ^ 1U));
     }
 
+    test_journal_upload();
     std::puts("USB POC production writer/finalizer ownership witnesses passed");
     return 0;
 }

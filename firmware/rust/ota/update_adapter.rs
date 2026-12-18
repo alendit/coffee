@@ -103,17 +103,10 @@ unsafe extern "C" fn coffee_update_current(req: &UpdateRequest) -> bool {
 unsafe extern "C" fn coffee_update_restored(req: Option<&UpdateRequest>) {
     unsafe { locked(|owner| owner.restore(req)) }
 }
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_update_opened(existing: bool) {
     unsafe { locked(|owner| owner.opened(existing)) }
-}
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_update_wrote(elapsed: u64) {
-    unsafe { locked(|owner| owner.wrote(elapsed)) }
-}
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_update_synced(req: &UpdateRequest, message: *const u8) {
-    unsafe { locked(|owner| owner.synced(req, error(message))) }
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_update_journal(record: &Record, loaded: bool) {

@@ -223,24 +223,22 @@ def verify(rust):
                 "sqlite3MemInit", "memsys5Init", "sqlite3MemShutdown", "memsys5Shutdown",
                 "sqlite3BeginBenignMalloc", "sqlite3EndBenignMalloc",
                 "coffee_db_fit_begin", "coffee_db_fit_pending", "coffee_db_fit_next",
-                "coffee_db_query", "coffee_db_selection", "coffee_network_stream_start",
-                "coffee_network_stream_next", "coffee_network_stream_release",
-                "coffee_network_stream_finish", "coffee_net_spawn",
+                "coffee_db_query", "coffee_db_selection", "coffee_net_spawn",
                 "coffee_net_delete_task", "coffee_net_alloc", "coffee_net_free",
                 "coffee_net_queue", "coffee_net_delete_queue",
                 io.DISPATCH, "coffee_storage_route",
                 "coffee_shot_store_apply_event", "coffee_shot_store_apply_loss",
                 "coffee_receive_execute", "coffee_update_loaded",
                 "coffee_update_activating", "coffee_update_current", "coffee_update_journal",
-                "coffee_update_synced", "coffee_update_restored", "coffee_update_opened",
-                "coffee_update_waiting", "coffee_update_wrote", "coffee_update_state",
+                "coffee_update_restored",
+                "coffee_update_waiting", "coffee_update_state",
                 "coffee_ota_confirm_running_main", "coffee_ota_record_set_backup",
                 "coffee_ota_find_release_id", "coffee_slot_select_recovery",
                 "esp_ota_set_boot_partition", "esp_ota_mark_app_valid_cancel_rollback"}
     if missing := (required | sqlite.SCALARS | sqlite.BINDINGS) - linked:
         raise ValueError(f"missing storage application paths to {sorted(missing)}")
-    # The USB dispatch must itself reach these operations, even when
-    # sharing a driver with legacy uploads would hide a missing edge.
+    # Check every storage-worker driver from its production caller, even
+    # when the remaining journal code also uses the same IDF operation.
     workers = [pc for pc in callbacks if graph[pc]["name"] == "coffee_receive_execute"]
     if len(workers) != 1:
         raise ValueError("unverified USB storage worker")
@@ -251,7 +249,7 @@ def verify(rust):
     required = {*xt.SLOT_DRIVERS, "esp_partition_read", "esp_ota_set_boot_partition",
                 "esp_restart", "esp_ota_mark_app_valid_cancel_rollback",
                 "coffee_usb_ota_poc_nvs_persist", "fopen", "fwrite", "fclose",
-                "fsync", "mbedtls_sha256_update", "mbedtls_sha256_finish",
+                "fsync", "rename", "stat", "mkdir", "mbedtls_sha256_update", "mbedtls_sha256_finish",
                 "coffee_net_spawn", "coffee_net_delete_task", "coffee_net_free"}
     if missing := required - operations:
         raise ValueError(f"missing USB storage operations {sorted(missing)}")

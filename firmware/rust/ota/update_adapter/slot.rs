@@ -4,6 +4,7 @@
 use super::{Buffer, Update};
 use crate::ota::{
     record::{Id, read_hex},
+    staging::Path,
     stream_adapter as stream,
     usb::{Authority, receive::BLOCK, worker::Worker},
 };
@@ -24,11 +25,11 @@ unsafe extern "C" {
     fn coffee_slot_remove(target: u8);
     fn coffee_slot_open(target: u8) -> Option<Handle>;
     fn coffee_slot_unbuffered(file: Handle) -> bool;
-    fn coffee_slot_write(file: Handle, data: NonNull<u8>, len: u32) -> bool;
+    fn coffee_slot_write(file: Handle, data: *const u8, len: u32) -> bool;
     fn coffee_slot_close(file: Handle) -> bool;
     fn coffee_slot_sync(file: Handle) -> bool;
     fn coffee_slot_hash_begin() -> bool;
-    fn coffee_slot_hash_update(data: NonNull<u8>, len: u32) -> bool;
+    fn coffee_slot_hash_update(data: *const u8, len: u32) -> bool;
     fn coffee_slot_hash_end(out: &mut [u8; 32]) -> bool;
     fn coffee_slot_hash_free();
     fn coffee_slot_job(job: u32, state: u8, message: *const c_char);
@@ -37,7 +38,13 @@ unsafe extern "C" {
     safe fn coffee_slot_health();
     safe fn coffee_slot_mark_valid() -> bool;
     fn coffee_slot_release_id() -> *const u8;
-    fn coffee_slot_legacy_open() -> bool;
+    safe fn coffee_stage_directory() -> bool;
+    fn coffee_stage_size(path: *const u8, size: &mut u32) -> bool;
+    fn coffee_stage_hash(path: *const u8, size: u32, digest: &mut Id) -> bool;
+    fn coffee_stage_open(path: *const u8) -> Option<Handle>;
+    fn coffee_stage_discard(path: *const u8);
+    fn coffee_stage_rename(src: *const u8, dest: *const u8) -> bool;
+    fn coffee_stage_dma(size: u32) -> Option<NonNull<u8>>;
     fn coffee_slot_alloc(len: u32) -> Option<NonNull<u8>>;
     fn coffee_slot_read(partition: Handle, offset: u32, block: NonNull<u8>, len: u32) -> bool;
     fn coffee_slot_select_recovery() -> bool;
@@ -91,7 +98,7 @@ pub(in crate::ota) fn receiving() {
 pub(in crate::ota) struct Storage(());
 impl Storage {
     pub(in crate::ota) fn reserve() -> Option<Self> {
-        (!legacy_open() && locked(|s| !s.busy() && s.usb.reserve(true))).then(|| Self(()))
+        locked(|s| !s.busy() && s.usb.reserve(true)).then(|| Self(()))
     }
 }
 impl Drop for Storage {
@@ -101,7 +108,11 @@ impl Drop for Storage {
 }
 
 pub(in crate::ota) struct Block(NonNull<u8>, u32);
+pub(in crate::ota) const DMA: u32 = 4096;
 impl Block {
+    pub(in crate::ota) fn dma() -> Option<Self> {
+        unsafe { coffee_stage_dma(DMA) }.map(|handle| Self(handle, DMA))
+    }
     pub(in crate::ota) fn own(block: Buffer) -> Self {
         Self(block.0, BLOCK)
     }
@@ -125,6 +136,12 @@ impl Drop for Block {
 
 pub(in crate::ota) struct File(Handle);
 impl File {
+    pub(in crate::ota) fn create(path: &Path) -> Option<Self> {
+        unsafe { coffee_stage_open(path.bytes().as_ptr()) }.map(Self)
+    }
+    pub(in crate::ota) fn write_bytes(&mut self, data: &[u8]) -> bool {
+        unsafe { coffee_slot_write(self.0, data.as_ptr(), data.len() as u32) }
+    }
     pub(in crate::ota) fn open(target: u8) -> Option<Self> {
         unsafe { coffee_slot_open(target) }.map(Self)
     }
@@ -132,7 +149,7 @@ impl File {
         unsafe { coffee_slot_unbuffered(self.0) }
     }
     pub(in crate::ota) fn write(&mut self, block: &Block, len: u32) -> bool {
-        len <= block.1 && unsafe { coffee_slot_write(self.0, block.0, len) }
+        len <= block.1 && unsafe { coffee_slot_write(self.0, block.0.as_ptr(), len) }
     }
     pub(in crate::ota) fn sync(&mut self) -> bool {
         unsafe { coffee_slot_sync(self.0) }
@@ -152,12 +169,15 @@ impl Drop for File {
 
 pub(in crate::ota) struct Hash(());
 impl Hash {
+    pub(in crate::ota) fn update_bytes(&mut self, data: &[u8]) -> bool {
+        unsafe { coffee_slot_hash_update(data.as_ptr(), data.len() as u32) }
+    }
     pub(in crate::ota) fn begin() -> Option<Self> {
         let guard = Self(());
         unsafe { coffee_slot_hash_begin() }.then_some(guard)
     }
     pub(in crate::ota) fn update(&mut self, block: &Block, len: u32) -> bool {
-        len <= block.1 && unsafe { coffee_slot_hash_update(block.0, len) }
+        len <= block.1 && unsafe { coffee_slot_hash_update(block.0.as_ptr(), len) }
     }
     pub(in crate::ota) fn finish(self) -> Option<[u8; 32]> {
         let mut digest = [0; 32];
@@ -255,8 +275,24 @@ pub(in crate::ota) fn identity() -> Option<&'static Id> {
 pub(in crate::ota) fn absent() -> bool {
     locked(|s| s.slots.absent())
 }
-pub(in crate::ota) fn legacy_open() -> bool {
-    unsafe { coffee_slot_legacy_open() }
+// Path is constructed from a checked transaction ID and a fixed suffix.
+// Its final byte is always NUL, and no driver retains its argument.
+pub(in crate::ota) fn directory() -> bool {
+    coffee_stage_directory()
+}
+pub(in crate::ota) fn size(path: &Path) -> Option<u32> {
+    let mut size = 0;
+    unsafe { coffee_stage_size(path.bytes().as_ptr(), &mut size) }.then_some(size)
+}
+pub(in crate::ota) fn digest(path: &Path, size: u32) -> Option<Id> {
+    let mut out = [0; 65];
+    unsafe { coffee_stage_hash(path.bytes().as_ptr(), size, &mut out) }.then_some(out)
+}
+pub(in crate::ota) fn discard(path: &Path) {
+    unsafe { coffee_stage_discard(path.bytes().as_ptr()) }
+}
+pub(in crate::ota) fn rename(src: &Path, dest: &Path) -> bool {
+    unsafe { coffee_stage_rename(src.bytes().as_ptr(), dest.bytes().as_ptr()) }
 }
 pub(in crate::ota) fn select_recovery() -> bool {
     unsafe { coffee_slot_select_recovery() }

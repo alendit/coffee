@@ -283,11 +283,6 @@ char s_runtime_id[65] = {};
 char s_profile_revision[65] = {};
 char s_firmware_revision[128] = {};
 char s_transport_revision[48] = {};
-FILE *s_ota_upload_file = nullptr;
-char s_ota_upload_temp_path[160] = {};
-mbedtls_sha256_context s_ota_upload_hash = {};
-coffee_ota_release_scanner_t s_ota_upload_release_scanner = {};
-bool s_ota_upload_integrity_active = false;
 coffee_usb_ota_poc_diagnostics_t s_usb_ota_poc_diagnostics = {};
 // Opaque crypto driver context for the storage worker.
 mbedtls_sha256_context s_usb_ota_poc_receive_hash = {};

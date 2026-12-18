@@ -6,6 +6,7 @@
 
 #define COFFEE_NETWORK_BLOCK_BYTES (64 * 1024)
 
+#ifndef ESP_PLATFORM
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -20,5 +21,6 @@ void coffee_network_stream_release(void);
 const char *coffee_network_stream_finish(void);
 #ifdef __cplusplus
 }
+#endif
 #endif
 #endif

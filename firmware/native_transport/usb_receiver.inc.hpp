@@ -124,7 +124,27 @@ extern "C" bool coffee_slot_mark_valid() {
     return esp_ota_mark_app_valid_cancel_rollback() == ESP_OK;
 }
 extern "C" const char *coffee_slot_release_id() { return coffee_release_payload_id; }
-extern "C" bool coffee_slot_legacy_open() { return s_ota_upload_file != nullptr; }
+extern "C" bool coffee_stage_directory() {
+    return mkdir("/sd/coffee-ota", 0775) == 0 || errno == EEXIST;
+}
+extern "C" bool coffee_stage_size(const char *path, uint32_t *size) {
+    struct stat info;
+    if (stat(path, &info) != 0) return false;
+    *size = static_cast<uint32_t>(info.st_size);
+    return true;
+}
+extern "C" bool coffee_stage_hash(const char *path, uint32_t size, char *out) {
+    return hash_file(path, size, out);
+}
+extern "C" FILE *coffee_stage_open(const char *path) { return fopen(path, "wb"); }
+extern "C" void coffee_stage_discard(const char *path) { (void)remove(path); }
+extern "C" bool coffee_stage_rename(const char *path, const char *target) {
+    return rename(path, target) == 0;
+}
+extern "C" void *coffee_stage_dma(uint32_t size) {
+    return heap_caps_malloc(size, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
+}
+
 extern "C" void *coffee_slot_alloc(uint32_t length) {
     return heap_caps_malloc(length, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 }

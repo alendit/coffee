@@ -74,29 +74,22 @@ uint64_t s_last_uart_activity_us = 0;
 uint64_t clock_us = 0;
 StorageJournal journal = {};
 uint8_t s_ota_batch_buffer[512] = {};
-FILE *s_ota_upload_file = nullptr;
 static coffee_ota_upload_status_t snapshot() {
     coffee_ota_upload_status_t status = {};
     assert(coffee_update_status(nullptr, &status));
     return status;
 }
-char s_ota_upload_temp_path[160] = {};
-mbedtls_sha256_context s_ota_upload_hash = {};
-coffee_ota_release_scanner_t s_ota_upload_release_scanner = {};
-bool s_ota_upload_integrity_active = false;
 void *s_ota_queue = reinterpret_cast<void *>(1);
 int s_lock = 0;
 #define portENTER_CRITICAL(lock) ((void)(lock))
 #define portEXIT_CRITICAL(lock) ((void)(lock))
 
 OtaCommand queued = {};
-unsigned sync_calls = 0, job_state = 0, position = 0, released = 0;
-unsigned joined_count = 0;
+unsigned job_state = 0;
 unsigned file_verifications = 0;
 coffee_ota_image_t last_verified_image = COFFEE_OTA_IMAGE_CANDIDATE;
 bool backup_file_valid = true;
-bool fail_enqueue = false, fail_sync = false, short_write = false;
-bool fail_network = false, fail_close = false;
+bool fail_enqueue = false, short_write = false;
 bool fail_dma_alloc = false, fail_spiram_alloc = false;
 size_t fail_read_after = SIZE_MAX, read_bytes_total = 0;
 unsigned free_calls = 0, close_calls = 0;
@@ -114,7 +107,6 @@ const char *release_id =
     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 std::vector<uint8_t> body;
 std::vector<uint8_t> active_image;
-char candidate_path[192] = {};
 size_t last_heap_request = 0, partition_read_calls = 0;
 size_t stack_samples = 0, task_yields = 0;
 uint32_t fail_partition_offset = UINT32_MAX;
@@ -185,34 +177,6 @@ bool enqueue_ota(OtaCommand *command) {
     job_state = 1;
     return true;
 }
-void make_ota_path(char *path, size_t capacity, const char *, const char *suffix) {
-    snprintf(path, capacity, "%s.%s", s_ota_upload_temp_path, suffix);
-}
-bool coffee_network_stream_start(int, const uint8_t *prefix, size_t length,
-                                 uint32_t body_bytes) {
-    assert(length == 3 && memcmp(prefix, "abc", 3) == 0);
-    assert(body_bytes == body.size());
-    position = 0;
-    return true;
-}
-bool coffee_network_stream_next(const uint8_t **bytes, size_t *length) {
-    if (position == body.size()) return false;
-    *bytes = body.data() + position;
-    *length = body.size() - position < 65536 ? body.size() - position : 65536;
-    position += *length;
-    return true;
-}
-void coffee_network_stream_release() { ++released; }
-const char *coffee_network_stream_finish() {
-    ++joined_count;
-    return fail_network ? "closed" : nullptr;
-}
-bool sync_file(FILE *file) {
-    ++sync_calls;
-    assert(coffee_update_streaming());
-    assert(joined_count > 0);
-    return !fail_sync && fflush(file) == 0;
-}
 size_t write_bytes(const void *ptr, size_t size, size_t count, FILE *file) {
     write_lengths.push_back(size * count);
     write_buffers.push_back(ptr);
@@ -233,13 +197,12 @@ size_t read_bytes(void *ptr, size_t size, size_t count, FILE *file) {
 int close_file(FILE *file) {
     ++close_calls;
     int result = std::fclose(file);
-    return fail_close ? EOF : result;
+    return result;
 }
 #define fwrite write_bytes
 #define fread read_bytes
 #define fclose close_file
 // COFFEE_HASH_FILE
-// COFFEE_INTEGRITY
 // COFFEE_BACKUP_COPY
 // COFFEE_BACKUP_REUSE
 // COFFEE_FUNCTIONS
@@ -247,47 +210,18 @@ int close_file(FILE *file) {
 #undef fread
 #undef fclose
 
-static void remove_test_files() {
-    if (candidate_path[0] != '\0') remove(candidate_path);
-    if (s_ota_upload_temp_path[0] != '\0') remove(s_ota_upload_temp_path);
-}
-
-static void reset(size_t image_bytes = 1024 * 1024, const char *release = release_id) {
-    if (s_ota_upload_file != nullptr) std::fclose(s_ota_upload_file);
-    s_ota_upload_file = nullptr;
-    ota_upload_integrity_reset();
-    remove_test_files();
-    body.assign(image_bytes, 42);
-    const char marker[] = "COFFEE_RELEASE_ID:";
-    const size_t identity_bytes = sizeof(marker) - 1 + 64;
-    assert(body.size() >= identity_bytes);
-    const size_t marker_offset = body.size() >= 65536 - 7 + identity_bytes ?
-        65536 - 7 : body.size() - identity_bytes;
-    memcpy(body.data() + marker_offset, marker, sizeof(marker) - 1);
-    memcpy(body.data() + marker_offset + sizeof(marker) - 1, release_id, 64);
-
-    char template_path[] = "/tmp/coffee-ota-batch-XXXXXX";
-    int descriptor = mkstemp(template_path);
-    assert(descriptor >= 0);
-    close(descriptor);
-    snprintf(s_ota_upload_temp_path, sizeof(s_ota_upload_temp_path), "%s",
-             template_path);
-    snprintf(candidate_path, sizeof(candidate_path), "%s.candidate",
-             template_path);
-    s_ota_upload_file = fopen(s_ota_upload_temp_path, "wb+");
-    assert(s_ota_upload_file);
-    assert(setvbuf(s_ota_upload_file, nullptr, _IONBF, 0) == 0);
-
+static void reset() {
+    body.assign(1024, 42);
     coffee_update_reset();
     coffee_update_loaded(COFFEE_USB_OTA_POC_LOOKUP_ABSENT, nullptr);
     char digest[65] = {};
     digest_hex(body, digest);
     fail_enqueue = false;
-    assert(coffee_data_plane_ota_upload_begin(transaction, body.size(), digest, release));
+    assert(coffee_data_plane_ota_upload_begin(transaction, body.size(), digest, release_id));
     assert(queued.kind == kOtaCommandBegin && snapshot().state == kOtaQueued);
     coffee_update_opened(false);
-    sync_calls = job_state = position = released = joined_count = 0;
-    fail_enqueue = fail_sync = short_write = fail_network = fail_close = false;
+    job_state = 0;
+    fail_enqueue = short_write = false;
     fail_dma_alloc = fail_spiram_alloc = false;
     fail_read_after = SIZE_MAX;
     read_bytes_total = free_calls = close_calls = 0;
@@ -300,7 +234,6 @@ static void reset(size_t image_bytes = 1024 * 1024, const char *release = releas
     write_lengths.clear();
     write_buffers.clear();
     last_dma_buffer = nullptr;
-    assert(ota_upload_integrity_begin());
 }
 
 static uint32_t submit() {
@@ -309,21 +242,8 @@ static uint32_t submit() {
         body.size());
 }
 
-static bool read_candidate_matches_body() {
-    FILE *file = fopen(candidate_path, "rb");
-    if (!file) return false;
-    std::vector<uint8_t> actual(body.size());
-    bool matches = fread(actual.data(), 1, actual.size(), file) == actual.size() &&
-                   actual == body;
-    std::fclose(file);
-    return matches;
-}
-
 static bool test_candidate_restore_staged_admission() {
     reset();
-    if (s_ota_upload_file != nullptr) std::fclose(s_ota_upload_file);
-    s_ota_upload_file = nullptr;
-    ota_upload_integrity_reset();
     const char *requested =
         "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
     for (auto state : {kOtaIdle, kOtaStaged, kOtaConfirmed}) {
@@ -357,7 +277,6 @@ static bool test_candidate_restore_staged_admission() {
     assert(!coffee_data_plane_ota_candidate_restore(
         requested, body.size(), snapshot().sha256, release_id));
     coffee_update_usb_stream(false);
-    remove_test_files();
     return true;
 }
 
@@ -424,7 +343,6 @@ static bool test_same_transaction_backup_reuse_verifies_only_backup() {
            last_verified_image == COFFEE_OTA_IMAGE_BACKUP);
     backup_file_valid = true;
     journal.available = false;
-    remove_test_files();
     return true;
 }
 
@@ -645,120 +563,9 @@ int main() {
     assert(!submit());
     assert(!coffee_update_usb_stream(false));
     assert(!coffee_update_usb_stream(true));
-    process_ota_stream(queued, true);
-    assert(job_state == 2 && sync_calls == 1 && released == 16 && joined_count == 1);
-    assert(snapshot().received_bytes == body.size());
-    assert(snapshot().write_batches == 16);
-    assert(heap_requests.size() == 1 &&
-           heap_requests[0].bytes == kOtaDmaBufferBytes &&
-           heap_requests[0].caps == (MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA |
-                                     MALLOC_CAP_8BIT));
-    assert(write_lengths.size() == 256 && free_calls == 1 &&
-           heap_freed.size() == 1 && heap_freed[0] == last_dma_buffer);
-    for (size_t i = 0; i < write_lengths.size(); ++i) {
-        assert(write_lengths[i] == kOtaDmaBufferBytes);
-        assert(write_buffers[i] == last_dma_buffer);
-    }
-    rewind(s_ota_upload_file);
-    std::vector<uint8_t> actual(body.size());
-    assert(fread(actual.data(), 1, actual.size(), s_ota_upload_file) == actual.size());
-    assert(actual == body);
-    assert(coffee_data_plane_ota_upload_complete(transaction));
-    process_ota_complete(queued);
-    assert(job_state == 2 && snapshot().state == kOtaStaged);
-    assert(sync_calls == 1 && s_ota_upload_file == nullptr);
-    assert(read_candidate_matches_body());
-
-    reset(COFFEE_NETWORK_BLOCK_BYTES + 13);
-    assert(submit());
-    process_ota_stream(queued, true);
-    assert(job_state == 2 && sync_calls == 1 && released == 2 && joined_count == 1);
-    assert(snapshot().received_bytes == body.size() &&
-           snapshot().write_batches == 2 && free_calls == 1);
-    assert(write_lengths.size() == 17 &&
-           write_lengths.back() == 13 && write_buffers.size() == 17);
-    for (size_t i = 0; i < 16; ++i) {
-        assert(write_lengths[i] == kOtaDmaBufferBytes);
-        assert(write_buffers[i] == last_dma_buffer);
-    }
-    assert(write_buffers.back() == last_dma_buffer);
-    rewind(s_ota_upload_file);
-    actual.assign(body.size(), 0);
-    assert(fread(actual.data(), 1, actual.size(), s_ota_upload_file) == actual.size());
-    assert(actual == body);
-
-    reset();
-    fail_dma_alloc = true;
-    assert(submit());
-    process_ota_stream(queued, true);
-    assert(job_state == 2 && snapshot().received_bytes == body.size() &&
-           snapshot().write_batches == 16 && free_calls == 0);
-    assert(heap_requests.size() == 1 &&
-           heap_requests[0].caps == (MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA |
-                                     MALLOC_CAP_8BIT));
-    assert(write_lengths == std::vector<size_t>(16, body.size() / 16));
-    assert(write_buffers.size() == 16 && write_buffers[0] == body.data());
-    for (size_t i = 0; i < write_buffers.size(); ++i) {
-        assert(write_buffers[i] == body.data() + i * COFFEE_NETWORK_BLOCK_BYTES);
-    }
-    rewind(s_ota_upload_file);
-    actual.assign(body.size(), 0);
-    assert(fread(actual.data(), 1, actual.size(), s_ota_upload_file) == actual.size());
-    assert(actual == body);
-
-    reset();
-    body[100] ^= 1;
-    assert(submit());
-    process_ota_stream(queued, true);
-    assert(snapshot().received_bytes == body.size() && sync_calls == 1);
-    assert(coffee_data_plane_ota_upload_complete(transaction));
-    process_ota_complete(queued);
-    assert(job_state == 3 && snapshot().state == kOtaFailed);
-    assert(access(candidate_path, F_OK) != 0);
-
-    reset(1024 * 1024,
-          "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc");
-    assert(submit());
-    process_ota_stream(queued, true);
-    assert(coffee_data_plane_ota_upload_complete(transaction));
-    process_ota_complete(queued);
-    assert(job_state == 3 && snapshot().state == kOtaFailed);
-    assert(access(candidate_path, F_OK) != 0);
-
-    reset();
-    assert(submit());
-    process_ota_stream(queued, true);
-    fail_close = true;
-    assert(coffee_data_plane_ota_upload_complete(transaction));
-    process_ota_complete(queued);
-    assert(job_state == 3 && snapshot().state == kOtaFailed);
-    assert(access(candidate_path, F_OK) != 0);
-
     reset();
     fail_enqueue = true;
     assert(!submit() && !coffee_update_streaming());
-    reset();
-    fail_sync = true;
-    assert(submit());
-    process_ota_stream(queued, true);
-    assert(job_state == 3 && snapshot().received_bytes == 0 &&
-           !coffee_update_streaming() && free_calls == 1);
-    reset();
-    short_write = true;
-    assert(submit());
-    process_ota_stream(queued, true);
-    assert(job_state == 3 && joined_count == 1 && sync_calls == 0 &&
-           free_calls == 1);
-    reset();
-    fail_network = true;
-    assert(submit());
-    process_ota_stream(queued, true);
-    assert(job_state == 3 && snapshot().received_bytes == 0 && sync_calls == 0 &&
-           free_calls == 1);
-    reset();
-    assert(submit());
-    process_ota_stream(queued, false);
-    assert(job_state == 3 && heap_requests.empty() && free_calls == 0);
     reset();
     assert(!coffee_data_plane_ota_upload_stream(transaction, 1, 12, nullptr, 0, 1));
     assert(!coffee_data_plane_ota_upload_stream(transaction, 0, 12, nullptr, 0,
@@ -798,6 +605,5 @@ int main() {
     assert(test_hash_file_uses_dma_reads_with_psram_fallback());
     assert(test_active_backup_copy_uses_dma_buffer_with_psram_fallback());
     assert(test_same_transaction_backup_reuse_verifies_only_backup());
-    remove_test_files();
-    puts("PASS OTA stream integrity, backup copy and durable ownership");
+    puts("PASS OTA admission, file hashing and backup copy");
 }

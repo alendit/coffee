@@ -93,9 +93,16 @@ mod storage {
     const COPY_BYTES: u32 = 16 * 1024;
     const YIELD_BYTES: u32 = 64 * 1024;
 
-    pub(in crate::ota) fn run(req: &Request, mounted: bool, scratch: &mut io::Scratch) {
+    pub(in crate::ota) fn run(
+        req: &Request,
+        mounted: bool,
+        scratch: &mut io::Scratch,
+        journal_open: bool,
+    ) {
         let activation = req.kind == SLOT_ACTIVATE;
-        let result = if activation {
+        let result = if journal_open {
+            Err(c"OTA storage is busy")
+        } else if activation {
             io::operation(c"usb-poc-activate", true);
             activate(req, mounted, scratch)
         } else {
@@ -172,11 +179,7 @@ mod storage {
     #[inline(never)]
     fn activate(req: &Request, mounted: bool, scratch: &mut io::Scratch) -> Result {
         let stale = c"USB OTA POC is not ready for activation";
-        if !mounted
-            || req.machine_off == 0
-            || io::legacy_open()
-            || locked(|s| s.busy() || s.usb.storage())
-        {
+        if !mounted || req.machine_off == 0 || locked(|s| s.busy() || s.usb.storage()) {
             return Err(stale);
         }
         let record = scratch

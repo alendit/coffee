@@ -151,7 +151,7 @@ class UsbOtaPocTests(unittest.TestCase):
             body("bool valid_ota_id(", "void record_ota_rebooting_frame("),
             extract_function(native, "void refresh_usb_ota_poc_main_health_diagnostic("),
             extract_function(native, "bool enqueue_ota(OtaCommand *command)"),
-            extract_function(native, "static uint32_t submit_update("),
+            body("static uint32_t submit_update(", "static bool dual_slot_ota_status("),
             extract_function(native, 'extern "C" uint32_t coffee_data_plane_ota_confirm_boot('),
             body('extern "C" bool coffee_data_plane_usb_ota_poc_status(',
                  'extern "C" bool coffee_data_plane_usb_ota_poc_diagnostics('),
@@ -170,7 +170,8 @@ class UsbOtaPocTests(unittest.TestCase):
             fixture_path = directory / "receive.cpp"
             core_object = directory / "usb-ota-poc.o"
             binary = directory / "receive"
-            fixture_path.write_text(fixture)
+            fixture_path.write_text(fixture.replace(
+                "// COFFEE_STAGE_FILE", extract_function(native, "bool hash_file(")))
             built_core = subprocess.run([
                 compiler, "-std=c11", "-D_POSIX_C_SOURCE=200809L",
                 "-Wall", "-Wextra", "-Werror",
@@ -189,7 +190,7 @@ class UsbOtaPocTests(unittest.TestCase):
                 str(core_object), *rust_link_args(feature="update-host"), "-o", str(binary),
             ], check=False, capture_output=True, text=True)
             self.assertEqual(built_fixture.returncode, 0, built_fixture.stderr)
-            result = subprocess.run([str(binary)], check=False,
+            result = subprocess.run([str(binary)], check=False, cwd=directory,
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 0,
                              result.stdout + result.stderr)

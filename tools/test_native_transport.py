@@ -3642,13 +3642,11 @@ int main() {
         self.assertIn("confirm_running_image(command, command.job_id, journal);", confirm)
         self.assertIn('storage_set_operation("ota-confirm", false);', confirm)
         self.assertNotIn("confirm_running_image", nonconfirm)
-        self.assertIn("process_ota_stream(command, mounted);", nonconfirm)
         self.assertIn("process_ota_candidate_restore(command, mounted, files);", nonconfirm)
         self.assertIn("backup_running_main(command, scratch, files.journal)", nonconfirm)
         self.assertIn("process_ota_confirm_command(command, files.journal);", router)
         self.assertIn("process_ota_nonconfirm_command(command, mounted, files);", router)
         self.assertNotIn("backup_running_main", router)
-        self.assertNotIn("process_ota_stream", router)
 
     def test_ota_candidate_restore_uses_read_only_native_storage_job(self):
         source = read_native_source("data_plane.cpp")

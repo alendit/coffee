@@ -3,8 +3,11 @@
 //! determines whether a prepared journal generation can become current.
 //! A reset always resumes from the last durable record.
 mod identity;
+mod identity_adapter;
 mod record;
 mod recovery;
+#[cfg(any(feature = "update-host", target_arch = "xtensa"))]
+mod staging;
 #[cfg(any(test, target_arch = "xtensa", feature = "stream-host"))]
 mod stream;
 #[cfg(any(test, target_arch = "xtensa", feature = "stream-host"))]

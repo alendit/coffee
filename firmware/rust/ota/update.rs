@@ -235,12 +235,14 @@ impl Update {
                 _ => false,
             }
     }
+    #[cfg(any(feature = "update-host", target_arch = "xtensa"))]
     pub(super) fn wrote(&mut self, elapsed: u64) {
         let s = &mut self.status;
         s.write_batches = s.write_batches.wrapping_add(1);
         s.write_total_us = s.write_total_us.wrapping_add(elapsed);
         s.write_max_us = s.write_max_us.max(elapsed);
     }
+    #[cfg(any(feature = "update-host", target_arch = "xtensa"))]
     pub(super) fn synced(&mut self, req: &UpdateRequest, error: &[u8]) {
         if !self.current(req) {
             return;
