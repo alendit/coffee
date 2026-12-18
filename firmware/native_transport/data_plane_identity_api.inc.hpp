@@ -113,8 +113,7 @@ extern "C" bool coffee_data_plane_snapshot(coffee_machine_snapshot_t *snapshot) 
     if (snapshot == nullptr) return false;
     portENTER_CRITICAL(&s_lock);
     *snapshot = s_snapshot;
-    snapshot->target_temperature_c = s_target_c;
-    snapshot->steam_target_temperature_c = s_steam_target_c;
+    coffee_target_read(&snapshot->target_temperature_c, &snapshot->steam_target_temperature_c);
     snapshot->display_rotation = s_display_geometry.rotation;
     snapshot->display_rotation_requested =
         s_display_rotation_state.requested_rotation;

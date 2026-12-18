@@ -30,8 +30,7 @@ bool parse_gicar(TelemetryState *state, const coffee_rx_frame_t &frame, uint64_t
     float configured_target_c;
     float steam_target_c;
     portENTER_CRITICAL(&s_lock);
-    configured_target_c = s_target_c;
-    steam_target_c = s_steam_target_c;
+    coffee_target_read(&configured_target_c, &steam_target_c);
     portEXIT_CRITICAL(&s_lock);
     const TemperatureDisplayProfile sample_profile = temperature_display_profile(
         configured_target_c, steam_target_c,

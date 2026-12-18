@@ -25,7 +25,7 @@
     (COFFEE_LOG_CAPTURE_MAX_FILES + COFFEE_LOG_RESOURCE_MAX_FILES)
 #define COFFEE_LOG_NAME_BYTES 48
 #define COFFEE_LOG_PAGE_MAX 4096
-#define COFFEE_SHOT_JOB_RESULT_MAX (32U * 1024U)
+#define COFFEE_SHOT_JOB_RESULT_MAX 32768U
 #define COFFEE_GRAPH_POINTS 60
 #define COFFEE_OTA_ID_BYTES 65
 #define COFFEE_DISPLAY_CAPTURE_ID_BYTES 33
@@ -676,6 +676,16 @@ typedef struct {
     uint8_t bytes[COFFEE_LOG_PAGE_MAX];
 } coffee_data_job_t;
 
+typedef struct {
+    uint32_t length;
+    uint32_t next_offset;
+    uint32_t storage_queue_us;
+    uint32_t sqlite_us;
+    uint32_t c_json_us;
+    uint32_t payload_copy_us;
+    uint8_t eof;
+} coffee_job_delivery_t;
+
 typedef enum {
     COFFEE_SHOT_REQUEST_RECIPE_CREATE = 1,
     COFFEE_SHOT_REQUEST_RECIPE_REVISE,
@@ -980,6 +990,13 @@ bool coffee_data_plane_pump_flow_shot_fit(const char *shot_id,
 bool coffee_data_plane_pump_flow_learning_commit(const char *shot_id,
     uint32_t expected_revision,
     const coffee_pump_flow_learning_state_t *learning);
+// Caller holds the data-plane lock. Both target outputs are optional.
+// The return value indicates a brew profile installed by the workspace.
+bool coffee_target_read(float *brew, float *steam);
+bool coffee_target_profile(float celsius, bool steam, float *steam_mirror);
+const char *coffee_target_fallback(int32_t tenths);
+uint32_t coffee_target_begin(float celsius, bool started, uint8_t **retired);
+
 bool coffee_data_plane_job(uint32_t job_id, coffee_data_job_t *job);
 bool coffee_data_plane_job_payload(uint32_t job_id, uint32_t offset,
                                    uint8_t *bytes, uint16_t capacity,

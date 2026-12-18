@@ -3,23 +3,23 @@
 
 #include "data_plane.h"
 
-// Private in-memory owner for a public job receipt. The large payload is
-// allocated separately so the fixed receipt ring stays in internal RAM.
-struct coffee_data_job_slot_t {
-    uint32_t id;
-    uint8_t kind;
-    uint8_t state;
-    uint8_t eof;
-    uint16_t length;
-    uint32_t next_offset;
-    uint32_t storage_queue_us;
-    uint32_t sqlite_us;
-    uint32_t c_json_us;
-    uint32_t payload_copy_us;
-    int16_t target_tenths;
-    char file_name[COFFEE_LOG_NAME_BYTES];
-    char error[96];
-    uint8_t *bytes;
-};
+// Hold the data-plane lock over each operation except the pure size check.
+// Ownership transfers on successful completion only. Release any retired
+// block after leaving the critical section.
+extern "C" {
+uint32_t coffee_job_begin(uint8_t kind, uint8_t state, uint8_t **retired);
+void coffee_job_status(uint32_t id, uint8_t state, const char *error);
+void coffee_job_file(uint32_t id, const char *name);
+bool coffee_job_accepts(size_t length, size_t limit);
+void coffee_job_failed_copy(uint32_t id, bool too_large);
+bool coffee_job_complete(uint32_t id, const coffee_job_delivery_t *delivery,
+                         uint8_t *payload, uint8_t **retired);
+bool coffee_job_read(uint32_t id, coffee_data_job_t *result);
+bool coffee_job_page(uint32_t id, uint32_t offset, uint8_t *bytes, uint16_t capacity,
+                     uint16_t *length, uint16_t *total);
+#ifndef ESP_PLATFORM
+void coffee_job_counter(uint32_t next);
+#endif
+}
 
 #endif

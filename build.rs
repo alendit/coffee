@@ -124,6 +124,8 @@ const RECORDS: &[(&str, &str)] = &[
     ("shot_statistics_record", "StatisticsRecord"),
     ("shot_statistics_page", "StatisticsPage"),
     ("shot_statistics_page_request", "StatisticsRequest"),
+    ("data_job", "Job"),
+    ("job_delivery", "JobDelivery"),
     ("query_reply", "QueryReply"),
     ("shot_sample", "ShotSample"),
     ("shot_thermal_record", "ThermalRecord"),
@@ -535,6 +537,12 @@ fn main() {
         "pub type UiPayload = [u8; {}];\n",
         sizes["COFFEE_DISPLAY_UI_TEXT_BYTES"]
     );
+    writeln!(
+        out,
+        "pub const SHOT_JOB_RESULT_MAX:usize={};",
+        sizes["COFFEE_SHOT_JOB_RESULT_MAX"]
+    )
+    .unwrap();
     for (name, rust) in RECORDS {
         let end = format!("}} coffee_{name}_t;");
         let (prefix, _) = source

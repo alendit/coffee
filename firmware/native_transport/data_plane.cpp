@@ -118,7 +118,6 @@ constexpr size_t kShotJobJsonBytes = COFFEE_SHOT_JOB_RESULT_MAX;
 constexpr uint8_t kJobRecipe = 5;
 constexpr uint8_t kJobShot = 6;
 constexpr size_t kLogRequestQueueDepth = 4;
-constexpr size_t kJobSlots = 8;
 constexpr size_t kOtaQueueDepth = 2;
 // The measured SQLite retry path needs 2 KiB more internal stack; see the
 // linked Xtensa frame budget in tools/check_storage_startup_stack.py.
@@ -304,16 +303,10 @@ uint64_t s_machine_powered_at_us = 0;
 coffee_machine_event_ring_t *s_machine_event_ring = nullptr;
 coffee_touch_event_ring_t s_touch_event_ring = {};
 uint64_t s_last_uart_activity_us = 0;
-float s_target_c = 94.0f;
-float s_steam_target_c = 140.0f;
-bool s_target_profile_configured = false;
 char s_runtime_id[65] = {};
 char s_profile_revision[65] = {};
 char s_firmware_revision[128] = {};
 char s_transport_revision[48] = {};
-uint32_t s_next_job_id = 1;
-uint8_t s_next_job_slot = 0;
-coffee_data_job_slot_t s_jobs[kJobSlots] = {};
 coffee_ota_upload_status_t s_ota_upload = {};
 uint32_t s_ota_begin_job_id = 0;
 // Serializes noncreating restore probes with OTA begin admission.
@@ -582,9 +575,9 @@ extern "C" bool coffee_data_plane_start(void) {
             s_snapshot.sensor_temperature_c = NAN;
             s_brew_observations.reset_brew_input_locked();
             s_machine_powered_at_us = 0;
-            s_snapshot.target_temperature_c = s_target_c;
-            s_snapshot.steam_target_temperature_c = s_steam_target_c;
-            s_snapshot.effective_target_temperature_c = s_target_c;
+            coffee_target_read(&s_snapshot.target_temperature_c,
+                               &s_snapshot.steam_target_temperature_c);
+            s_snapshot.effective_target_temperature_c = s_snapshot.target_temperature_c;
             s_snapshot.display_offset_c = 10.0f;
             s_snapshot.sample_age_ms = UINT32_MAX;
             s_pump_startup_telemetry_safe = false;

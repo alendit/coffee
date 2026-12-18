@@ -1,32 +1,6 @@
 extern "C" bool coffee_data_plane_job(uint32_t job_id, coffee_data_job_t *job) {
-    if (job == nullptr || job_id == 0) return false;
     portENTER_CRITICAL(&s_lock);
-    bool found = false;
-    for (size_t i = 0; i < kJobSlots; ++i) {
-        if (s_jobs[i].id == job_id) {
-            const coffee_data_job_slot_t &slot = s_jobs[i];
-            memset(job, 0, sizeof(*job));
-            job->id = slot.id;
-            job->kind = slot.kind;
-            job->state = slot.state;
-            job->eof = slot.eof;
-            job->length = slot.length;
-            job->next_offset = slot.next_offset;
-            job->storage_queue_us = slot.storage_queue_us;
-            job->sqlite_us = slot.sqlite_us;
-            job->c_json_us = slot.c_json_us;
-            job->payload_copy_us = slot.payload_copy_us;
-            job->target_tenths = slot.target_tenths;
-            memcpy(job->file_name, slot.file_name, sizeof(job->file_name));
-            memcpy(job->error, slot.error, sizeof(job->error));
-            if (slot.bytes != nullptr && slot.length != 0 &&
-                slot.length <= sizeof(job->bytes)) {
-                memcpy(job->bytes, slot.bytes, slot.length);
-            }
-            found = true;
-            break;
-        }
-    }
+    const bool found = coffee_job_read(job_id, job);
     portEXIT_CRITICAL(&s_lock);
     return found;
 }
@@ -34,27 +8,8 @@ extern "C" bool coffee_data_plane_job(uint32_t job_id, coffee_data_job_t *job) {
 extern "C" bool coffee_data_plane_job_payload(
     uint32_t job_id, uint32_t offset, uint8_t *bytes, uint16_t capacity,
     uint16_t *length, uint16_t *total_length) {
-    if (job_id == 0 || bytes == nullptr || capacity == 0 ||
-        capacity > COFFEE_LOG_PAGE_MAX || length == nullptr ||
-        total_length == nullptr) return false;
-    *length = 0;
-    *total_length = 0;
     portENTER_CRITICAL(&s_lock);
-    bool found = false;
-    for (size_t i = 0; i < kJobSlots; ++i) {
-        const coffee_data_job_slot_t &slot = s_jobs[i];
-        if (slot.id != job_id) continue;
-        if ((slot.kind != kJobShot && slot.kind != kJobRecipe) || slot.state != 2 ||
-            slot.bytes == nullptr ||
-            slot.length > COFFEE_SHOT_JOB_RESULT_MAX ||
-            offset > slot.length) break;
-        const uint16_t remaining = static_cast<uint16_t>(slot.length - offset);
-        *length = remaining < capacity ? remaining : capacity;
-        *total_length = slot.length;
-        if (*length != 0) memcpy(bytes, slot.bytes + offset, *length);
-        found = true;
-        break;
-    }
+    const bool found = coffee_job_page(job_id, offset, bytes, capacity, length, total_length);
     portEXIT_CRITICAL(&s_lock);
     return found;
 }

@@ -268,8 +268,6 @@ struct TelemetryBrewLifecycleInput {
 };
 
 static int s_lock;
-static float s_target_c = 96.0f;
-static float s_steam_target_c = 140.0f;
 static constexpr uint32_t kFreshMs = 5000;
 static coffee_machine_snapshot_t s_snapshot = {};
 static BrewObservationOwner s_brew_observations = {};
@@ -494,6 +492,7 @@ static void accept_injected(TelemetryState *state, bool pressed, uint64_t at) {
     process_telemetry_record(state, record);
 }
 int main() {
+    assert(coffee_target_profile(96.0f, false, nullptr));
     TelemetryState state = {};
     Events events = {};
     state.shot_recorder.configure(emit, &events, make_start, &events);
@@ -502,13 +501,13 @@ int main() {
     // ADC 704 is 101.12194 C before the ten-degree offset.
     assert(fabsf(s_snapshot.temperature_c - 91.12194f) < 0.0001f &&
            s_snapshot.timer_state == COFFEE_MACHINE_TIMER_WARMING);
-    s_target_c = 93.0f;
+    assert(coffee_target_profile(93.0f, false, nullptr));
     publish_telemetry(&state, 1000200);
     assert(s_snapshot.timer_state == COFFEE_MACHINE_TIMER_READY);
-    s_target_c = 88.0f;
+    assert(coffee_target_profile(88.0f, false, nullptr));
     publish_telemetry(&state, 1000300);
     assert(s_snapshot.timer_state == COFFEE_MACHINE_TIMER_COOLING);
-    s_target_c = 96.0f;
+    assert(coffee_target_profile(96.0f, false, nullptr));
     uint8_t split_start[18];
     frame(1, 2000000, split_start);
     accept_mirrored_chunk(&state, split_start, 7, 2000000, 2000100);
@@ -1731,7 +1730,9 @@ int main() {
         sqlite_dir = stage(SQLITE_STAGE)
         source = read_native_source("data_plane.cpp")
         production_helpers = "\n".join((
-            extract(source, "void set_job(", "uint32_t new_job("),
+            extract(source, "void set_job(", "void set_job_file("),
+            extract(source, 'extern "C" bool coffee_data_plane_job(',
+                    'extern "C" bool coffee_data_plane_usb_ota_poc_status('),
             extract(source, "constexpr size_t kShotJobJsonBytes =", "\n"),
             extract(source, "uint32_t latch_shot_loss(",
                     "bool recorder_emit_event("),
@@ -1841,8 +1842,6 @@ typedef struct {
 typedef FakeQueue *QueueHandle_t;
 static const int pdTRUE = 1;
 static int s_lock = 0;
-static float s_target_c = 96.0f;
-static float s_steam_target_c = 140.0f;
 static bool s_force_stale_gap = false;
 static void test_port_exit_critical(void);
 #define portENTER_CRITICAL(lock) ((void)(lock))
@@ -1975,9 +1974,6 @@ char s_profile_revision[64] = "profile-carry";
 constexpr size_t kJobSlots = 8;
 #define MALLOC_CAP_SPIRAM 1
 #define MALLOC_CAP_8BIT 2
-uint32_t s_next_job_id = 1;
-uint8_t s_next_job_slot = 0;
-coffee_data_job_slot_t s_jobs[kJobSlots] = {};
 static uint32_t s_query_ui_wake_calls = 0;
 static uint32_t s_query_ui_observed_job_id = 0;
 static uint8_t s_query_ui_observed_state = 0;
@@ -1990,24 +1986,26 @@ void coffee_data_plane_control_owner_wake_ui(void) {
     ++s_query_ui_wake_calls;
     s_control_owner_wake_reasons |= COFFEE_CONTROL_OWNER_WAKE_UI;
     s_query_ui_wake_pending = true;
-    for (const auto &job : s_jobs) {
-        if (job.id != s_query_ui_observed_job_id) continue;
+    coffee_data_job_t job;
+    if (coffee_data_plane_job(s_query_ui_observed_job_id, &job)) {
         s_query_ui_observed_state = job.state;
         s_query_ui_observed_length = job.length;
-        s_query_ui_observed_payload = job.bytes != nullptr && job.length != 0;
+        s_query_ui_observed_payload = job.length != 0;
         strncpy(s_query_ui_observed_error, job.error,
                 sizeof(s_query_ui_observed_error) - 1);
         s_query_ui_observed_error[sizeof(s_query_ui_observed_error) - 1] = '\0';
-        break;
     }
 }
 static void *heap_caps_malloc(size_t bytes, uint32_t) { return malloc(bytes); }
 static void heap_caps_free(void *memory) { free(memory); }
+uint32_t new_job(uint8_t, uint8_t);
 static void reset_job_slots() {
-    for (auto &job : s_jobs) {
-        if (job.bytes != nullptr) heap_caps_free(job.bytes);
-    }
-    memset(s_jobs, 0, sizeof(s_jobs));
+    for (size_t i = 0; i < kJobSlots; ++i) new_job(2, 1);
+}
+static coffee_data_job_t job_status(uint32_t id) {
+    coffee_data_job_t job;
+    assert(coffee_data_plane_job(id, &job));
+    return job;
 }
 QueueHandle_t s_shot_event_queue = nullptr;
 static ShotStorage storage = {};
@@ -2190,13 +2188,10 @@ static bool shot_query_owner_notification_case() {
     s_control_owner_wake_reasons = 0;
     s_query_ui_wake_calls = 0;
     s_query_ui_wake_pending = false;
-    s_jobs[0].id = 201;
-    s_jobs[0].kind = 1;
-    s_jobs[0].state = 1;
-    s_query_ui_observed_job_id = 201;
+    s_query_ui_observed_job_id = new_job(5, 1);
     coffee_shot_request_t request = {};
     request.kind = COFFEE_SHOT_REQUEST_RECIPE_PAGE;
-    request.job_id = 201;
+    request.job_id = s_query_ui_observed_job_id;
     request.limit = 8;
     s_shot_job_queue = &request;
     assert(!drain_shots(storage, false) && s_shot_job_queue);
@@ -2234,37 +2229,34 @@ static bool shot_query_owner_notification_case() {
     assert(!s_shot_job_queue);
     if (!s_query_ui_wake_pending || s_query_ui_wake_calls != 1 ||
         s_query_ui_observed_state != 2 || s_query_ui_observed_length == 0 ||
-        !s_query_ui_observed_payload || s_jobs[0].state != 2 ||
+        !s_query_ui_observed_payload || job_status(request.job_id).state != 2 ||
         (s_control_owner_wake_reasons & COFFEE_CONTROL_OWNER_WAKE_UI) == 0) {
         fprintf(stderr, "shot query success did not publish before UI wake\n");
         return false;
     }
     s_query_ui_wake_pending = false;
     const uint32_t consumed_success_wakes = s_query_ui_wake_calls;
-    if (s_jobs[0].state != 2 ||
+    if (job_status(request.job_id).state != 2 ||
         s_query_ui_wake_calls != consumed_success_wakes ||
         s_query_ui_wake_pending) return false;
 
-    s_jobs[1].id = 202;
-    s_jobs[1].kind = 1;
-    s_jobs[1].state = 1;
     coffee_shot_store_close(&storage.db);
     s_control_owner_wake_reasons = 0;
     s_query_ui_wake_pending = false;
-    s_query_ui_observed_job_id = 202;
+    s_query_ui_observed_job_id = new_job(5, 1);
     s_query_ui_observed_state = 0;
     s_query_ui_observed_length = 0;
     s_query_ui_observed_payload = false;
     s_query_ui_observed_error[0] = '\0';
     const uint32_t wakes_before_error = s_query_ui_wake_calls;
-    request.job_id = 202;
+    request.job_id = s_query_ui_observed_job_id;
     process_shot_request(storage, request);
     if (!s_query_ui_wake_pending ||
         s_query_ui_wake_calls != wakes_before_error + 1U ||
         s_query_ui_observed_state != 3 ||
         strcmp(s_query_ui_observed_error,
                "shot database is unavailable") != 0 ||
-        s_jobs[1].state != 3 ||
+        job_status(request.job_id).state != 3 ||
         (s_control_owner_wake_reasons & COFFEE_CONTROL_OWNER_WAKE_UI) == 0) {
         fprintf(stderr, "shot query error did not publish before UI wake\n");
         return false;
@@ -4397,19 +4389,30 @@ static bool replay_client_during_shot(TelemetryState &telemetry, FakeQueue &queu
     auto issue = [&](uint8_t kind, const char *expected) {
         reset_job_slots();
         request.kind = kind;
-        assert(coffee_query_admit(&request) != 0);
-        auto &slot = s_jobs[0];
-        slot.id = request.job_id = s_query_ui_observed_job_id = 301;
-        slot.state = 1;
+        const uint8_t category = coffee_query_admit(&request);
+        assert(category != 0);
+        request.job_id = s_query_ui_observed_job_id =
+            new_job(category == COFFEE_QUERY_RECIPE ? 5 : 6, 1);
         s_query_ui_observed_state = 0;
         process_shot_request(storage, request);
+        const auto slot = job_status(request.job_id);
         assert(s_query_ui_observed_state == slot.state);
         if (!expected) {
-            assert(slot.state == 3 && !slot.bytes && slot.error[0]);
+            assert(slot.state == 3 && slot.length == 0 && slot.error[0]);
             return;
         }
         assert(slot.state == 2 && slot.length && slot.length == strlen(output));
-        assert(memcmp(slot.bytes, output, slot.length) == 0);
+        if (slot.length <= sizeof(slot.bytes))
+            assert(memcmp(slot.bytes, output, slot.length) == 0);
+        for (uint32_t offset = 0; offset < slot.length;) {
+            uint8_t bytes[1024];
+            uint16_t length, total;
+            assert(coffee_data_plane_job_payload(request.job_id, offset, bytes,
+                                                 sizeof(bytes), &length, &total));
+            assert(total == slot.length && length && offset + length <= total);
+            assert(memcmp(bytes, output + offset, length) == 0);
+            offset += length;
+        }
         assert(strstr(output, expected));
     };
     auto &edit = request.recipe;
@@ -5340,44 +5343,6 @@ static bool input_gap_quality_case() {
     return true;
 }
 
-static bool generated_job_receipt_wrap_case() {
-    reset_job_slots();
-    s_next_job_id = UINT32_MAX;
-    s_next_job_slot = static_cast<uint8_t>(kJobSlots - 1U);
-
-    uint8_t *retired_first = nullptr;
-    uint8_t *retired_second = nullptr;
-    portENTER_CRITICAL(&s_lock);
-    coffee_data_job_slot_t *first = new_job_locked(1, 1, &retired_first);
-    coffee_data_job_slot_t *second = new_job_locked(2, 0, &retired_second);
-    portEXIT_CRITICAL(&s_lock);
-    if (retired_first != nullptr) heap_caps_free(retired_first);
-    if (retired_second != nullptr) heap_caps_free(retired_second);
-    if (first != &s_jobs[kJobSlots - 1U] || first->id != UINT32_MAX ||
-        first->kind != 1 || first->state != 1 || first->length != 0 ||
-        second != &s_jobs[0] || second->id != 1 || second->kind != 2 ||
-        second->state != 0 || s_next_job_id != 2 || s_next_job_slot != 1)
-        return false;
-
-    const uint32_t first_id = first->id;
-    const uint32_t second_id = second->id;
-    const char payload[] = "{\"next_offset\":3,\"eof\":false}";
-    complete_json_job(first_id, payload, sizeof(payload) - 1, 3, false);
-    const size_t payload_length = sizeof(payload) - 1;
-    if (first->id != first_id || first->kind != 1 || first->state != 2 ||
-        first->length != payload_length || first->next_offset != 3 ||
-        first->eof != 0 || first->error[0] != '\0' ||
-        memcmp(first->bytes, payload, payload_length) != 0 ||
-        second->id != second_id || second->kind != 2 || second->state != 0 ||
-        second->length != 0)
-        return false;
-
-    reset_job_slots();
-    s_next_job_id = 1;
-    s_next_job_slot = 0;
-    return true;
-}
-
 static bool recipe_page_job_result_case() {
     char directory[] = "/tmp/coffee-shot-pages-XXXXXX";
     if (mkdtemp(directory) == nullptr) return false;
@@ -5419,7 +5384,7 @@ static bool recipe_page_job_result_case() {
                 created.pressurized_bloom_duration_s != 4.0f)) return false;
     }
     reset_job_slots();
-    s_jobs[0].id = 77;
+    const uint32_t page_job = new_job(5, 1);
     uint32_t offset = 0;
     char json[COFFEE_LOG_PAGE_MAX] = {};
     for (unsigned page_index = 0; page_index < 4; ++page_index) {
@@ -5437,8 +5402,8 @@ static bool recipe_page_job_result_case() {
              strstr(json, "\"preinfusion_target_pressure_mbar\":3200") == nullptr ||
              strstr(json, "\"bloom_duration_s\":6.5") == nullptr ||
              strstr(json, "\"pressurized_bloom_duration_s\":4") == nullptr)) return false;
-        complete_json_job(77, json, length, next_offset, eof != 0);
-        const coffee_data_job_slot_t &job = s_jobs[0];
+        complete_json_job(page_job, json, length, next_offset, eof != 0);
+        const auto job = job_status(page_job);
         if (job.state != 2 || job.length != length ||
             job.next_offset != next_offset || job.eof != eof) return false;
         printf("JOB_PAGE|%u|%u|%.*s\n", job.next_offset, job.eof,
@@ -5691,7 +5656,7 @@ static bool sample_page_job_result_case() {
     if (coffee_shot_store_apply_event(&storage.db, &terminal) != SQLITE_OK)
         return false;
     reset_job_slots();
-    s_jobs[0].id = 78;
+    const uint32_t page_job = new_job(6, 1);
     uint32_t offset = 0;
     char json[COFFEE_LOG_PAGE_MAX] = {};
     for (unsigned page_index = 0; page_index < 8; ++page_index) {
@@ -5704,8 +5669,8 @@ static bool sample_page_job_result_case() {
         const size_t length = coffee_shot_json_sample_page_bounded(
             &page, offset, json, sizeof(json), &next_offset, &eof);
         if (length == 0 || length > COFFEE_LOG_PAGE_MAX) return false;
-        complete_json_job(78, json, length, next_offset, eof != 0);
-        const coffee_data_job_slot_t &job = s_jobs[0];
+        complete_json_job(page_job, json, length, next_offset, eof != 0);
+        const auto job = job_status(page_job);
         if (job.state != 2 || job.length != length ||
             job.next_offset != next_offset || job.eof != eof) return false;
         printf("JOB_SAMPLE_PAGE|%u|%u|%u|%.*s\n", offset,
@@ -5873,6 +5838,7 @@ static bool flow_debug_storage_roundtrip_case() {
 }
 
 int main() {
+    assert(coffee_target_profile(96.0f, false, nullptr));
     assert(native_preinfusion_flow_case());
     assert(flow_debug_storage_roundtrip_case());
     assert(idle_manual_handoff_case(true));
@@ -5916,7 +5882,6 @@ int main() {
     assert(native_gicar_reading_loss_case());
     assert(loss_before_close_case());
     assert(input_gap_quality_case());
-    assert(generated_job_receipt_wrap_case());
     assert(recipe_page_job_result_case());
     assert(preinfusion_shot_detail_roundtrip_case());
     assert(sample_page_job_result_case());

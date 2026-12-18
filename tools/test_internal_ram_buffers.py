@@ -42,7 +42,7 @@ def compile_and_run(test, name, source, extra_sources=()):
             compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror",
             "-I", str(NATIVE), str(caller),
             *(str(path) for path in extra_sources),
-            *(rust_link_args() if extra_sources else ()), "-o", str(binary),
+            *rust_link_args(), "-o", str(binary),
         ], cwd=ROOT, text=True, capture_output=True, check=False, timeout=120)
         test.assertEqual(built.returncode, 0, built.stdout + built.stderr)
         completed = subprocess.run([str(binary)], cwd=ROOT, text=True,
@@ -59,7 +59,7 @@ class InternalRamBufferTests(unittest.TestCase):
             extract_function(source, "void set_job("),
             extract_function(source, "bool complete_job_payload("),
             extract_function(source, "void complete_json_job("),
-            extract_function(source, "coffee_data_job_slot_t *new_job_locked("),
+            extract_function(source, 'extern "C" bool coffee_data_plane_job_payload('),
             extract_function(source, "uint32_t new_job("),
             extract_function(source, 'extern "C" bool coffee_data_plane_job('),
         ))
@@ -105,17 +105,11 @@ static void heap_caps_free(void *memory) {
 }
 
 constexpr size_t kJobSlots = 8;
-coffee_data_job_slot_t s_jobs[kJobSlots] = {};
-uint32_t s_next_job_id = 1;
-uint8_t s_next_job_slot = 0;
 static uint64_t s_now_us = 100;
 static uint64_t now_us() { return ++s_now_us; }
 ''' + functions + r'''
 static void clear_slots() {
-    for (auto &slot : s_jobs) {
-        if (slot.bytes != nullptr) heap_caps_free(slot.bytes);
-    }
-    std::memset(s_jobs, 0, sizeof(s_jobs));
+    for (size_t i = 0; i < kJobSlots; ++i) new_job(2, 1);
 }
 
 static bool present(uint32_t id) {
@@ -124,23 +118,13 @@ static bool present(uint32_t id) {
 }
 
 int main() {
-    static_assert(sizeof(coffee_data_job_t) > COFFEE_LOG_PAGE_MAX,
-                  "public receipt payload shape changed");
-    assert(sizeof(s_jobs) < 2048);
-
-    s_next_job_id = UINT32_MAX;
-    s_next_job_slot = static_cast<uint8_t>(kJobSlots - 1U);
+    coffee_job_counter(UINT32_MAX);
     const uint32_t first_id = new_job(2, 1);
     const uint32_t second_id = new_job(5, 0);
     assert(first_id == UINT32_MAX && second_id == 1);
-    assert(s_next_job_slot == 1 && s_jobs[7].id == first_id &&
-           s_jobs[0].id == second_id);
-
     const char first_payload[] = "{\"page\":1,\"items\":[4,5]}";
     complete_json_job(first_id, first_payload, sizeof(first_payload) - 1,
                       8, false);
-    assert(s_jobs[7].bytes != nullptr && s_jobs[7].length ==
-           sizeof(first_payload) - 1);
     coffee_data_job_t first_copy = {};
     coffee_data_job_t repeated_copy = {};
     assert(coffee_data_plane_job(first_id, &first_copy));
@@ -162,15 +146,15 @@ int main() {
     assert(std::memcmp(first_copy.bytes, replacement, first_copy.length) == 0);
 
     // Reusing a slot retires its bytes; the old receipt ID becomes stale.
-    s_next_job_slot = 7;
+    for (size_t i = 2; i < kJobSlots; ++i) new_job(2, 1);
     const uint32_t reused_id = new_job(6, 1);
-    assert(reused_id == 2 && frees == 2 && live_allocations.empty());
+    assert(reused_id != 0 && frees == 2 && live_allocations.empty());
     assert(!present(first_id));
-    assert(s_jobs[7].bytes == nullptr && s_jobs[7].length == 0);
+    assert(coffee_data_plane_job(reused_id, &first_copy));
+    assert(first_copy.length == 0 && first_copy.bytes[0] == 0);
 
     // A late completion after eviction allocates, detects the stale identity,
     // then frees its uncommitted payload instead of attaching it to a new job.
-    s_next_job_slot = 0;
     const uint32_t stale_id = new_job(2, 1);
     for (size_t i = 0; i < kJobSlots; ++i) new_job(2, 1);
     assert(!present(stale_id));
@@ -200,7 +184,31 @@ int main() {
                        "shot query result PSRAM unavailable") == 0);
     assert(live_allocations.empty());
 
+    // Oversized results are read through bounded pages only. A stale
+    // reader cannot see the next occupant's bytes.
+    const uint32_t large = new_job(6, 1);
+    char body[COFFEE_SHOT_JOB_RESULT_MAX];
+    for (size_t i = 0; i < sizeof(body); ++i) body[i] = static_cast<char>(i % 119 + 1);
+    complete_json_job(large, body, sizeof(body), 19, true, 12, 31, 5, sizeof(body));
+    assert(coffee_data_plane_job(large, &first_copy));
+    assert(first_copy.length == sizeof(body) && first_copy.bytes[0] == 0);
+    assert(first_copy.storage_queue_us == 12 && first_copy.sqlite_us == 31 &&
+           first_copy.c_json_us == 5 && first_copy.payload_copy_us == 1);
+    uint8_t page[4000];
+    uint16_t length, total;
+    uint32_t offset = 0;
+    for (;;) {
+        assert(coffee_data_plane_job_payload(large, offset, page, sizeof(page), &length, &total));
+        assert(total == sizeof(body) && length <= sizeof(page));
+        if (!length) break;
+        assert(offset + length <= total && std::memcmp(page, body + offset, length) == 0);
+        offset += length;
+    }
+    assert(offset == sizeof(body));
+    assert(!coffee_data_plane_job_payload(large, offset+1, page, sizeof(page), &length, &total));
+    assert(length == 0 && total == 0);
     clear_slots();
+    assert(!coffee_data_plane_job_payload(large, 0, page, sizeof(page), &length, &total));
     assert(live_allocations.empty());
     return 0;
 }

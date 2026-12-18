@@ -3,7 +3,8 @@
 //! The native headers in firmware/native_transport define the C boundary.
 //! As in those interfaces, input pointers must denote initialized values,
 //! outputs must be writable and exclusive, and buffers must cover the given
-//! lengths. No pointer is retained across a call.
+//! lengths. Borrowed pointers expire on return. Transferred native resources
+//! belong to their Rust owner until they are explicitly retired.
 #![cfg_attr(not(test), no_std)]
 #![deny(unsafe_op_in_unsafe_fn)]
 
@@ -19,6 +20,8 @@ mod boot_adapter;
 mod client;
 mod client_adapter;
 mod control;
+mod job_adapter;
+mod jobs;
 
 #[cfg(not(test))]
 #[panic_handler]

@@ -61,8 +61,6 @@ void coffee_brew_runtime_status(coffee_brew_status_t *status) {
 int s_lock = 0;
 uint64_t s_machine_powered_at_us = 0;
 coffee_data_plane_status_t s_status = {};
-float s_target_c = 94.0f;
-float s_steam_target_c = 140.0f;
 [[maybe_unused]] static PumpOwner s_pump;
 void pump_strength_notify_worker() {}
 extern "C" void coffee_uart_startup_prime_cancel() {}
@@ -6056,8 +6054,6 @@ BrewObservationOwner s_brew_observations = {};
 [[maybe_unused]] static PumpOwner s_pump;
 char s_runtime_id[64] = "runtime-a";
 uint32_t cache_lock_entries = 0;
-float s_target_c = 94.0f;
-float s_steam_target_c = 140.0f;
 struct FakeCoffeeUart {
     bool start_committed;
     bool stop_requested;
@@ -7714,8 +7710,6 @@ coffee_data_plane_status_t s_status = {};
 BrewObservationOwner s_brew_observations = {};
 coffee_display_geometry_t s_display_geometry = {1, 320, 240, 1};
 coffee_display_rotation::State s_display_rotation_state;
-float s_target_c = 94.0f;
-float s_steam_target_c = 140.0f;
 coffee_machine_snapshot_t s_snapshot = {};
 char s_runtime_id[64] = "runtime-a";
 bool publish_during_clock_read = false;
@@ -7775,7 +7769,7 @@ int main() {
     assert(snapshot.timer_state == COFFEE_MACHINE_TIMER_WARMING);
     assert(s_snapshot.sensor_temperature_c == 99.0f);
 
-    s_steam_target_c = 142.5f;
+    assert(coffee_target_profile(142.5f, true, nullptr));
     s_snapshot.steam_mode_known = true;
     s_snapshot.steam_mode = true;
     s_snapshot.steam_mode_on_us = 800;
@@ -7787,7 +7781,7 @@ int main() {
     assert(steam_snapshot.display_offset_c == 0.0f);
     assert(steam_snapshot.steam_mode_on_us == 800);
     assert(steam_snapshot.timer_state == COFFEE_MACHINE_TIMER_READY);
-    s_steam_target_c = 140.0f;
+    assert(coffee_target_profile(140.0f, true, nullptr));
     assert(coffee_data_plane_snapshot(&steam_snapshot));
     assert(steam_snapshot.timer_state == COFFEE_MACHINE_TIMER_COOLING);
     s_snapshot.sample_rx_us = 0;

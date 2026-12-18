@@ -29,7 +29,7 @@ struct LogRequest {
 
 FILE *s_log_file = nullptr;
 char s_active_name[COFFEE_LOG_NAME_BYTES] = {};
-coffee_data_job_slot_t s_jobs[kJobSlots] = {};
+uint32_t job_ids[kJobSlots] = {};
 coffee_log_file_t s_files[COFFEE_LOG_MAX_FILES] = {};
 size_t s_file_count = 0;
 uint64_t s_total_log_bytes = 0;
@@ -53,7 +53,6 @@ static void heap_caps_free(void *memory) { free(memory); }
 #define portEXIT_CRITICAL(lock) ((void)(lock))
 
 void status_error(const char *message);
-void set_job(uint32_t id, uint8_t state, const char *error = nullptr);
 uint64_t now_us();
 
 DIR *fixture_opendir(const char *path);
@@ -105,19 +104,6 @@ static char last_status_error[80] = {};
 
 void status_error(const char *message) {
     snprintf(last_status_error, sizeof(last_status_error), "%s", message);
-}
-
-void set_job(uint32_t id, uint8_t state, const char *error) {
-    for (size_t i = 0; i < kJobSlots; ++i) {
-        if (s_jobs[i].id == id) {
-            s_jobs[i].state = state;
-            if (error != nullptr) {
-                snprintf(s_jobs[i].error, sizeof(s_jobs[i].error), "%s", error);
-            }
-            return;
-        }
-    }
-    assert(false && "job ID must exist in test fixture");
 }
 
 uint64_t now_us() {
@@ -196,24 +182,23 @@ int fixture_remove(const char *path) {
 
 static void prepare_job(uint32_t id) {
     assert(id > 0 && id <= kJobSlots);
-    if (s_jobs[id - 1U].bytes != nullptr)
-        heap_caps_free(s_jobs[id - 1U].bytes);
-    memset(&s_jobs[id - 1U], 0, sizeof(s_jobs[id - 1U]));
-    s_jobs[id - 1U].id = id;
+    job_ids[id - 1U] = new_job(2, 1);
 }
 
 static void request_page(uint32_t id, const char *name, uint32_t offset) {
     prepare_job(id);
     LogRequest request = {};
-    request.job_id = id;
+    request.job_id = job_ids[id - 1U];
     request.offset = offset;
     request.length = COFFEE_LOG_PAGE_MAX;
     assert(snprintf(request.name, sizeof(request.name), "%s", name) > 0);
     complete_log_request(request);
 }
 
-static coffee_data_job_slot_t &job(uint32_t id) {
-    return s_jobs[id - 1U];
+static coffee_data_job_t job(uint32_t id) {
+    coffee_data_job_t out;
+    assert(coffee_data_plane_job(job_ids[id - 1U], &out));
+    return out;
 }
 
 static uint64_t listed_size(const char *name) {
@@ -228,7 +213,7 @@ static uint64_t listed_size(const char *name) {
 
 static void assert_page(uint32_t id, const char *bytes, size_t length,
                         uint32_t next_offset) {
-    coffee_data_job_slot_t &result = job(id);
+    const auto result = job(id);
     assert(result.state == 2);
     assert(result.length == length);
     assert(result.next_offset == next_offset);
@@ -237,7 +222,7 @@ static void assert_page(uint32_t id, const char *bytes, size_t length,
 }
 
 static void assert_failed(uint32_t id, const char *error) {
-    coffee_data_job_slot_t &result = job(id);
+    const auto result = job(id);
     assert(result.state == 3);
     assert(result.length == 0);
     assert(result.eof == 0);
@@ -407,8 +392,6 @@ int main() {
     for (const std::string &capture : additional_captures)
         assert(::unlink(capture.c_str()) == 0);
     assert(::rmdir(log_directory.c_str()) == 0);
-    for (auto &slot : s_jobs) {
-        if (slot.bytes != nullptr) heap_caps_free(slot.bytes);
-    }
+    for (size_t i = 0; i < kJobSlots; ++i) new_job(2, 1);
     puts("PASS active log read barrier, incremental ranges, and failed receipts");
 }

@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from tools.native_source import read_native_source
+from tools.rust_host import rust_link_args
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,8 +27,6 @@ class TargetMirrorNativeTests(unittest.TestCase):
         self.assertIsNotNone(compiler)
         source = read_native_source("data_plane.cpp")
         helpers = "\n".join((
-            extract(source, "coffee_data_job_slot_t *new_job_locked(",
-                    "uint32_t new_job("),
             extract(source, "const char *load_target_from_nvs() {",
                     "bool display_ui_storage_initialize()"),
             extract(source, 'extern "C" bool coffee_data_plane_set_target_profile(',
@@ -60,15 +59,13 @@ static const int NVS_READONLY = 0;
 static std::mutex s_lock;
 #define portENTER_CRITICAL(mux) ((mux)->lock())
 #define portEXIT_CRITICAL(mux) ((mux)->unlock())
-static const size_t kJobSlots = 8;
-coffee_data_job_slot_t s_jobs[kJobSlots] = {};
 coffee_machine_snapshot_t s_snapshot = {};
-uint32_t s_next_job_id = 10;
-uint8_t s_next_job_slot = 0;
 bool s_started = false;
-float s_target_c = 94.0f;
-float s_steam_target_c = 140.0f;
-bool s_target_profile_configured = false;
+static float read_target() {
+    float brew;
+    coffee_target_read(&brew, nullptr);
+    return brew;
+}
 static void heap_caps_free(void *memory) { std::free(memory); }
 
 static int nvs_open_result = ESP_OK;
@@ -120,60 +117,58 @@ static void reset_nvs(void) {
 }
 ''' + helpers + r'''
 int main() {
+    reset_nvs();
+    nvs_open_result = ESP_ERR_NVS_NOT_FOUND;
+    assert(std::strcmp(load_target_from_nvs(), "default_target") == 0);
+    assert(read_target() == 94.0f && nvs_get_calls == 0 && nvs_close_calls == 0);
+
+    reset_nvs();
+    nvs_get_result = ESP_ERR_NVS_NOT_FOUND;
+    assert(std::strcmp(load_target_from_nvs(), "default_target") == 0);
+    assert(read_target() == 94.0f && nvs_close_calls == 1);
+
+    reset_nvs();
+    nvs_target_tenths = 1501;
+    assert(std::strcmp(load_target_from_nvs(), "default_target") == 0);
+    assert(read_target() == 94.0f);
+
+    // With no Python profile, the legacy fallback is read-only and range checked.
+    reset_nvs();
+    nvs_target_tenths = 965;
+    assert(std::strcmp(load_target_from_nvs(), "legacy_nvs") == 0);
+    assert(read_target() == 96.5f && !coffee_target_read(nullptr, nullptr));
+    assert(nvs_open_calls == 1 && nvs_get_calls == 1 && nvs_close_calls == 1);
+    assert(nvs_open_mode == NVS_READONLY);
+
+    // A profile installed while NVS is open is rechecked before fallback writes.
+    reset_nvs();
+    nvs_target_tenths = 900;
+    nvs_read_hook = install_python_profile_during_read;
+    assert(std::strcmp(load_target_from_nvs(), "python_profile") == 0);
+    assert(read_target() == 103.2f && coffee_target_read(nullptr, nullptr));
+    assert(nvs_close_calls == 1);
+
     // A Python target installed before data-plane startup wins without an NVS read.
     reset_nvs();
     assert(coffee_data_plane_set_target_profile(101.2f));
     assert(std::strcmp(load_target_from_nvs(), "python_profile") == 0);
-    assert(s_target_c == 101.2f && s_target_profile_configured);
+    assert(read_target() == 101.2f && coffee_target_read(nullptr, nullptr));
     assert(nvs_open_calls == 0 && nvs_get_calls == 0);
-
-    // With no Python profile, the legacy fallback is read-only and range checked.
-    reset_nvs();
-    s_target_c = 94.0f;
-    s_target_profile_configured = false;
-    nvs_target_tenths = 965;
-    assert(std::strcmp(load_target_from_nvs(), "legacy_nvs") == 0);
-    assert(s_target_c == 96.5f && !s_target_profile_configured);
-    assert(nvs_open_calls == 1 && nvs_get_calls == 1 && nvs_close_calls == 1);
-    assert(nvs_open_mode == NVS_READONLY);
-
-    reset_nvs();
-    s_target_c = 94.0f;
-    s_target_profile_configured = false;
-    nvs_open_result = ESP_ERR_NVS_NOT_FOUND;
-    assert(std::strcmp(load_target_from_nvs(), "default_target") == 0);
-    assert(s_target_c == 94.0f && nvs_get_calls == 0 && nvs_close_calls == 0);
-
-    reset_nvs();
-    s_target_c = 94.0f;
-    s_target_profile_configured = false;
-    nvs_get_result = ESP_ERR_NVS_NOT_FOUND;
-    assert(std::strcmp(load_target_from_nvs(), "default_target") == 0);
-    assert(s_target_c == 94.0f && nvs_close_calls == 1);
-
-    reset_nvs();
-    s_target_c = 94.0f;
-    s_target_profile_configured = false;
-    nvs_target_tenths = 1501;
-    assert(std::strcmp(load_target_from_nvs(), "default_target") == 0);
-    assert(s_target_c == 94.0f);
-
-    // A profile installed while NVS is open is rechecked before fallback writes.
-    reset_nvs();
-    s_target_c = 94.0f;
-    s_target_profile_configured = false;
-    nvs_target_tenths = 900;
-    nvs_read_hook = install_python_profile_during_read;
-    assert(std::strcmp(load_target_from_nvs(), "python_profile") == 0);
-    assert(s_target_c == 103.2f && s_target_profile_configured);
-    assert(nvs_close_calls == 1);
 
     // Before native start, set_target retains its old rejected/not-ready result.
     assert(coffee_data_plane_set_target(99.0f) == 0);
     assert(coffee_data_plane_set_target(151.0f) == 0);
     assert(coffee_data_plane_set_target(
         std::numeric_limits<float>::quiet_NaN()) == 0);
-    assert(s_target_c == 103.2f);
+    assert(read_target() == 101.2f);
+
+    assert(coffee_data_plane_set_steam_target_profile(142.25f));
+    assert(s_snapshot.steam_target_temperature_c == 142.2f);
+    assert(!coffee_data_plane_set_steam_target_profile(
+        std::numeric_limits<float>::infinity()));
+    float steam;
+    assert(coffee_target_read(nullptr, &steam) && steam == 142.2f);
+    assert(read_target() == 101.2f);
 
     // Once started, the mirror and completed receipt are one atomic update.
     s_started = true;
@@ -182,7 +177,7 @@ int main() {
     coffee_data_job_t first = {};
     assert(coffee_data_plane_job(first_id, &first));
     assert(first.kind == 1 && first.state == 2 && first.target_tenths == 982);
-    assert(s_target_c == 98.2f && s_target_profile_configured);
+    assert(read_target() == 98.2f && coffee_target_read(nullptr, nullptr));
     uint32_t repeated_id = coffee_data_plane_set_target(98.2f);
     assert(repeated_id != 0 && repeated_id != first_id);
     coffee_data_job_t repeated = {};
@@ -216,7 +211,7 @@ int main() {
             lrintf(targets[index] * 10.0f));
         assert(job.kind == 1 && job.state == 2 &&
                job.target_tenths == expected);
-        if (s_target_c == static_cast<float>(expected) / 10.0f)
+        if (read_target() == static_cast<float>(expected) / 10.0f)
             mirror_matches_completed_job = true;
     }
     assert(mirror_matches_completed_job);
@@ -231,7 +226,7 @@ int main() {
             built = subprocess.run([
                 compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
                 "-pthread", "-I", str(NATIVE), str(source_file),
-                "-o", str(binary)], cwd=ROOT, text=True,
+                *rust_link_args(), "-o", str(binary)], cwd=ROOT, text=True,
                 capture_output=True, timeout=60)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             completed = subprocess.run([str(binary)], cwd=ROOT, text=True,

@@ -674,7 +674,7 @@ static const coffee_display_timing::Driver panel_driver = {coffee_panel_service}
 // wins; the legacy NVS value is a read-only fallback and is rechecked after I/O.
 const char *load_target_from_nvs() {
     portENTER_CRITICAL(&s_lock);
-    const bool python_profile = s_target_profile_configured;
+    const bool python_profile = coffee_target_read(nullptr, nullptr);
     portEXIT_CRITICAL(&s_lock);
     if (python_profile) return "python_profile";
     nvs_handle_t handle;
@@ -684,16 +684,10 @@ const char *load_target_from_nvs() {
     int32_t target = 940;
     esp_err_t result = nvs_get_i32(handle, "target_tenths", &target);
     nvs_close(handle);
-    if (result != ESP_OK || target < 0 || target > 1500) {
-        return "default_target";
-    }
     portENTER_CRITICAL(&s_lock);
-    const bool python_profile_installed = s_target_profile_configured;
-    if (!python_profile_installed) {
-        s_target_c = static_cast<float>(target) / 10.0f;
-    }
+    const char *source = coffee_target_fallback(result == ESP_OK ? target : -1);
     portEXIT_CRITICAL(&s_lock);
-    return python_profile_installed ? "python_profile" : "legacy_nvs";
+    return source;
 }
 
 bool display_ui_storage_initialize() {
