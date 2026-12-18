@@ -8,6 +8,7 @@ use crate::ota::{
     update_adapter::Buffer,
 };
 use crate::snapshots::{ReceiveStats, UpdateRequest as Request};
+use core::mem::MaybeUninit;
 
 pub(in crate::ota) const BLOCK: u32 = 8192;
 impl Authority {
@@ -163,14 +164,14 @@ impl Receiver {
     fn claim(
         &mut self,
         req: &mut Request,
-        block: Option<Buffer>,
+        block: &mut Option<Buffer>,
         current: Option<&Authority>,
     ) -> bool {
         if req.job_id == 0 || self.job.is_some() {
             return false;
         }
         if req.kind == RECEIVE_BEGIN {
-            let (Some(block), Some(record)) = (block, current) else {
+            let (Some(_), Some(record)) = (block.as_ref(), current) else {
                 return false;
             };
             if self.pending()
@@ -187,7 +188,7 @@ impl Receiver {
             req.poc_lease = self.next;
             self.next = self.next.wrapping_add(1).max(1);
             self.transfer = Some(Transfer {
-                block: Some(block),
+                block: block.take(),
                 lease: req.poc_lease,
                 http: req.poc_http != 0,
                 upload: None,
@@ -219,24 +220,23 @@ impl Receiver {
         });
         true
     }
-    pub(in crate::ota) fn refused(&mut self, req: &Request) {
+    pub(in crate::ota) fn refused(&mut self, req: &Request) -> Option<Buffer> {
         if matches!(
             req.kind,
             crate::ota::update::SLOT_PROVISION | crate::ota::update::SLOT_ACTIVATE
         ) {
             self.control = false;
-            return;
-        }
-        if self
+        } else if self
             .job
             .as_ref()
             .is_some_and(|job| job.id == req.job_id && job.state == 0)
         {
             self.job = None;
             if req.kind == RECEIVE_BEGIN {
-                self.transfer = None;
+                return self.transfer.take().and_then(|t| t.block);
             }
         }
+        None
     }
     #[cfg(any(feature = "update-host", target_arch = "xtensa"))]
     pub(in crate::ota) fn complete(&mut self, id: u32, state: u8) {
@@ -248,7 +248,7 @@ impl Receiver {
         &mut self,
         req: &mut Request,
         wait: u64,
-        out: Option<&mut ReceiveStats>,
+        out: Option<&mut MaybeUninit<ReceiveStats>>,
     ) -> u8 {
         let Some(job) = self.job.as_ref().filter(|j| j.id == req.job_id) else {
             return 3;
@@ -277,7 +277,7 @@ impl Receiver {
                     return 3;
                 }
                 if let Some(out) = out {
-                    *out = self.stats;
+                    out.write(self.stats);
                 }
             }
             _ => return 3,
@@ -380,7 +380,7 @@ impl Receiver {
     }
 }
 impl Update {
-    pub(in crate::ota) fn claim(&mut self, req: &mut Request, block: Option<Buffer>) -> bool {
+    pub(in crate::ota) fn claim(&mut self, req: &mut Request, block: &mut Option<Buffer>) -> bool {
         !self.busy() && self.usb.claim(req, block, self.slots.present())
     }
     pub(in crate::ota) fn stream(&mut self, req: &mut Request) -> bool {

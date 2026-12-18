@@ -311,7 +311,6 @@ static void vTaskDelay(int);
 #undef rename
 #undef fopen
 #undef fclose
-#include "usb_receiver_api.inc.hpp"
 
 static void run_worker(const OtaCommand &command) {
     // A previous turn can leave unrelated bytes in the I/O workspace.
@@ -813,26 +812,6 @@ static void test_journal_upload() {
 }
 
 int main() {
-    // The failed board retained ~7 KiB of internal RTC RAM while DMA memory
-    // fell to 43--67 bytes. Even when an 8 KiB DMA allocation succeeds, keep
-    // that pool available for the receive task and Wi-Fi window/ACK traffic.
-    void *receive_buffer = allocate_usb_ota_poc_receive_buffer();
-    assert(receive_buffer && allocation_calls == 1 &&
-           allocation_caps == (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    free(receive_buffer);
-    internal_available = false;
-    allocation_calls = 0;
-    receive_buffer = allocate_usb_ota_poc_receive_buffer();
-    assert(receive_buffer && allocation_calls == 1 &&
-           allocation_caps == (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    free(receive_buffer);
-    psram_available = false;
-    internal_available = true;
-    allocation_calls = 0;
-    assert(allocate_usb_ota_poc_receive_buffer() == nullptr);
-    assert(allocation_calls == 1 &&
-           !(allocation_caps & (MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA)));
-
     uint8_t digest[32];
     char expected_sha[65];
     static const char hex[] = "0123456789abcdef";
@@ -846,6 +825,25 @@ int main() {
     psram_available = true;
     provision();
     remount_faults();
+    // A real board had only 43--67 bytes of DMA memory left. Go through
+    // the public producer and preserve internal RAM with either heap state.
+    for (bool available : {true, false}) {
+        prepare();
+        internal_available = available;
+        allocation_calls = 0;
+        assert(begin(sizeof(kImage), expected_sha));
+        assert(allocation_calls == 1 && allocation_caps == (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        assert(coffee_data_plane_usb_ota_poc_receive_abort(client_lease));
+        assert(s_free_calls == 1);
+    }
+    prepare();
+    internal_available = true;
+    psram_available = false;
+    allocation_calls = 0;
+    assert(!begin(sizeof(kImage), expected_sha));
+    assert(allocation_calls == 1 && allocation_caps == (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    assert(!opened && !s_free_calls && !client_lease && !client_block);
+    psram_available = true;
     prepare();
     refuse_send = true;
     assert(!begin(sizeof(kImage), expected_sha));

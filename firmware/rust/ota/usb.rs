@@ -7,7 +7,15 @@ use super::record::{Id, MAX_IMAGE, crc32};
 #[cfg(not(target_arch = "xtensa"))]
 use core::mem::MaybeUninit;
 use core::mem::offset_of;
+#[cfg_attr(
+    not(any(feature = "update-host", target_arch = "xtensa")),
+    allow(dead_code)
+)]
 pub(super) mod authority;
+#[cfg_attr(
+    not(any(feature = "update-host", target_arch = "xtensa")),
+    allow(dead_code)
+)]
 mod install;
 #[cfg(any(
     feature = "watch-host",
@@ -23,7 +31,13 @@ pub(super) mod nvs;
     target_arch = "xtensa"
 ))]
 mod nvs_adapter;
+#[cfg_attr(
+    not(any(feature = "update-host", target_arch = "xtensa")),
+    allow(dead_code)
+)]
 pub(super) mod receive;
+#[cfg(any(feature = "update-host", target_arch = "xtensa"))]
+pub(super) mod sender;
 mod status;
 pub(super) mod trial;
 #[cfg(any(feature = "update-host", target_arch = "xtensa"))]

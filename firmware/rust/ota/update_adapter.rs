@@ -2,8 +2,12 @@
 //! Commands, journal entries and errors are copied before returning.
 //! No callbacks or pointers into the owner cross this boundary.
 use super::{record::read_id, update::Update};
-use crate::snapshots::{UpdateRequest, UploadStatus};
+#[cfg(not(target_arch = "xtensa"))]
+use crate::snapshots::UpdateRequest;
+use crate::snapshots::UploadStatus;
 use core::{cell::UnsafeCell, ptr::NonNull};
+#[cfg(any(feature = "queue-host", target_arch = "xtensa"))]
+pub(super) mod queue;
 mod receive;
 #[cfg(any(feature = "update-host", target_arch = "xtensa"))]
 pub(super) mod slot;
@@ -32,17 +36,6 @@ unsafe fn error<'a>(message: *const u8) -> &'a [u8] {
         len += 1;
     }
     unsafe { core::slice::from_raw_parts(message, len) }
-}
-
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_update_id(id: *const u8, out: Option<&mut [u8; 65]>) -> bool {
-    let Some(value) = (unsafe { read_id(id) }) else {
-        return false;
-    };
-    if let Some(out) = out {
-        *out = *value;
-    }
-    true
 }
 
 #[unsafe(no_mangle)]
@@ -86,28 +79,6 @@ unsafe extern "C" fn coffee_update_streaming() -> bool {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_update_usb_stream(in_use: bool) -> bool {
     unsafe { locked(|owner| owner.usb_stream(in_use)) }
-}
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_update_admit(
-    req: &mut UpdateRequest,
-    now: u64,
-    activity: u64,
-    data: *const u8,
-) -> bool {
-    let len = usize::from(req.prefix_length);
-    let prefix = if len == 0 {
-        &[][..]
-    } else if len > 512 || data.is_null() {
-        return false;
-    } else {
-        // The caller lends this many bytes only for the duration of admission.
-        unsafe { core::slice::from_raw_parts(data, len) }
-    };
-    unsafe { locked(|owner| owner.submit(req, now, activity, prefix)) }
-}
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_update_delivered(req: &UpdateRequest, sent: bool) {
-    unsafe { locked(|owner| owner.delivered(req, sent)) }
 }
 #[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]

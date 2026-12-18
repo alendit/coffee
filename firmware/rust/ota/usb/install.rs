@@ -44,6 +44,21 @@ impl Authority {
             && self.slots[self.alternate()].matches(size, digest, release)
             && self.valid()
     }
+    #[cfg(any(feature = "queue-host", target_arch = "xtensa"))]
+    pub(in crate::ota) fn activation(&self, req: &mut Request) -> bool {
+        if self.good > 1 {
+            return false;
+        }
+        let slot = self.alternate();
+        let image = &self.slots[slot];
+        req.kind = SLOT_ACTIVATE;
+        req.poc_target_slot = slot as u8;
+        req.expected_generation = self.generation();
+        req.size_bytes = u32::from_le_bytes(image.size);
+        req.sha256 = image.digest;
+        req.release_id = image.release;
+        crate::ota::record::valid_id(&req.sha256) && crate::ota::record::valid_id(&req.release_id)
+    }
     fn matches_request(&self, req: &Request) -> bool {
         self.candidate(
             req.expected_generation,

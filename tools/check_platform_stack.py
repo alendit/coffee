@@ -63,7 +63,11 @@ DISPATCH = {**PUMP_CALLBACKS, **RADIO_CALLBACKS,
 # remaining stack when the workspace binding calls either operation.
 CLIENTS = {"coffee_data_plane_flow_debug_capture_configure",
            "coffee_data_plane_flow_debug_capture_status"}
-DRIVERS = {*io.STARTUP, *CLIENTS, *BOOT, *xt.TASK_STACK, panel.MIXER, io.TASK, io.RECEIVER, io.WATCH, *io.ROOTS}
+# Native entry-to-return ceiling including drivers, before the VM binding.
+# A caller must have this much stack free. Never spend the VM task's entire
+# allocation on a nested call from the interpreter.
+PRODUCER_CAP = 3072
+DRIVERS = {*xt.PRODUCERS, *io.STARTUP, *CLIENTS, *BOOT, *xt.TASK_STACK, panel.MIXER, io.TASK, io.RECEIVER, io.WATCH, *io.ROOTS}
 
 
 def verify(rust):
@@ -170,8 +174,9 @@ def verify(rust):
             limits = io.requirements(data, available)
             if rust.get("required_external_subtree_limits_bytes") != limits:
                 raise ValueError("inconsistent storage boundary limits")
-        elif name in CLIENTS:
-            if (not path or prefix != 0 or path["available_bytes"] != rust["internal_budget_bytes"]
+        elif name in CLIENTS | xt.PRODUCERS:
+            budget = PRODUCER_CAP if name in xt.PRODUCERS else rust["internal_budget_bytes"]
+            if (not path or prefix != 0 or path["available_bytes"] != budget
                     or rust["functions"].get(addr, {}).get("name") != name):
                 raise ValueError(f"incorrect native client budget for {name}")
         elif name in io.ROOTS:
@@ -213,6 +218,18 @@ def verify(rust):
     if not {"coffee_capture_allocate", "coffee_capture_free", "coffee_brew_enter", "coffee_brew_leave"} <= {
             graph[pc]["name"] for pc in client}:
         raise ValueError("missing flow capture setup or cleanup")
+    for name in xt.PRODUCERS:
+        producer = reachable([roots[name]["address"]])
+        required = {"coffee_queue_available", "coffee_queue_send", "xQueueGenericSend",
+                    "coffee_slot_lock", "coffee_slot_free"}
+        if "_receive_" in name and not name.endswith("_stream"):
+            required.update({"coffee_queue_pause", "coffee_slot_clock", "vTaskDelay"})
+            if name.endswith("_begin"):
+                required.update({"coffee_slot_main", "coffee_slot_alloc", "coffee_slot_release_id"})
+        elif "_ota_poc_" not in name or name.endswith("_stream"):
+            required.update({"coffee_queue_activity", "coffee_slot_clock"})
+        if missing := required - {graph[pc]["name"] for pc in producer}:
+            raise ValueError(f"missing update producer paths from {name} to {sorted(missing)}")
     trial = reachable([roots[io.TRIAL]["address"]])
     if not {"coffee_watch_running", "coffee_watch_release", "coffee_watch_announce",
             "coffee_panic_record_set_candidate_trial", "nvs_get_blob", "coffee_watch_io"

@@ -66,13 +66,7 @@ class UsbOtaPocTests(unittest.TestCase):
 
         fixture = (ROOT / "tools/native_transport/test_usb_ota_poc_receive.cpp").read_text()
         fixture = fixture.replace("// COFFEE_RECEIVE_PLATFORM", "\n".join((
-            body("void set_job(uint32_t id,", "bool complete_job_payload("),
-            body("uint32_t new_job(uint8_t kind,", "void set_job_file("),
-            body("bool valid_ota_id(", "void record_ota_rebooting_frame("),
             extract_function(native, 'extern "C" bool coffee_data_plane_usb_ota_poc_diagnostics('),
-            extract_function(native, "bool enqueue_ota(OtaCommand *command)"),
-            body("static uint32_t submit_update(", "static bool dual_slot_ota_status("),
-            extract_function(native, 'extern "C" uint32_t coffee_data_plane_ota_confirm_boot('),
             body('extern "C" bool coffee_data_plane_usb_ota_poc_status(',
                  'extern "C" bool coffee_data_plane_usb_ota_poc_diagnostics('),
             body("static bool dual_slot_ota_status(",

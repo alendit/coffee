@@ -33,73 +33,6 @@ extern "C" bool coffee_data_plane_usb_ota_poc_diagnostics(
     return true;
 }
 
-static uint32_t submit_update(OtaCommand &command, const uint8_t *prefix = nullptr) {
-    if (s_ota_queue == nullptr || (command.prefix_length && !prefix)) return 0;
-    const auto now = now_us();
-    portENTER_CRITICAL(&s_lock);
-    const bool submit = coffee_update_admit(&command,
-        now, s_last_uart_activity_us, prefix);
-    portEXIT_CRITICAL(&s_lock);
-    if (!submit) return command.job_id;
-    const bool sent = enqueue_ota(&command);
-    portENTER_CRITICAL(&s_lock);
-    coffee_update_delivered(&command, sent);
-    portEXIT_CRITICAL(&s_lock);
-    return sent ? command.job_id : 0;
-}
-
-static uint32_t submit_image(uint8_t kind, const char *transaction_id,
-    uint32_t size_bytes, const char *sha256, const char *release_id) {
-    OtaCommand command = {};
-    command.kind = kind;
-    command.size_bytes = size_bytes;
-    if (!coffee_update_id(transaction_id, command.transaction_id) ||
-        !coffee_update_id(sha256, command.sha256) ||
-        !coffee_update_id(release_id, command.release_id)) return 0;
-    return submit_update(command);
-}
-
-extern "C" uint32_t coffee_data_plane_ota_upload_begin(
-    const char *transaction_id, uint32_t size_bytes, const char *sha256,
-    const char *release_id) {
-    return submit_image(kOtaCommandBegin, transaction_id, size_bytes, sha256, release_id);
-}
-
-extern "C" uint32_t coffee_data_plane_ota_candidate_restore(
-    const char *transaction_id, uint32_t size_bytes, const char *sha256,
-    const char *release_id) {
-    return submit_image(kOtaCommandCandidateRestore, transaction_id, size_bytes, sha256, release_id);
-}
-
-extern "C" uint32_t coffee_data_plane_ota_upload_stream(
-    const char *transaction_id, uint32_t offset, int socket_fd,
-    const uint8_t *prefix, uint16_t prefix_length, uint32_t length) {
-    OtaCommand command = {};
-    command.kind = kOtaCommandStream;
-    command.offset = offset;
-    command.socket_fd = socket_fd;
-    command.length = length;
-    command.prefix_length = prefix_length;
-    if (!coffee_update_id(transaction_id, command.transaction_id)) return 0;
-    return submit_update(command, prefix);
-}
-
-extern "C" uint32_t coffee_data_plane_ota_upload_complete(const char *transaction_id) {
-    OtaCommand command = {};
-    command.kind = kOtaCommandComplete;
-    if (!coffee_update_id(transaction_id, command.transaction_id)) return 0;
-    return submit_update(command);
-}
-
-extern "C" uint32_t coffee_data_plane_ota_activate(
-    const char *transaction_id, bool machine_off) {
-    OtaCommand command = {};
-    command.kind = kOtaCommandActivate;
-    command.machine_off = machine_off;
-    if (!coffee_update_id(transaction_id, command.transaction_id)) return 0;
-    return submit_update(command);
-}
-
 static bool dual_slot_ota_status(const char *transaction_id,
                                  coffee_ota_upload_status_t *status) {
     coffee_usb_ota_poc_record_t record = {};
@@ -129,13 +62,3 @@ extern "C" bool coffee_data_plane_ota_status(
     portEXIT_CRITICAL(&s_lock);
     return found;
 }
-
-extern "C" uint32_t coffee_data_plane_ota_confirm_boot(
-    const char *release_id) {
-    OtaCommand command = {};
-    command.kind = kOtaCommandConfirm;
-    if (!coffee_update_id(release_id, command.release_id)) return 0;
-    return submit_update(command);
-}
-
-#include "usb_receiver_api.inc.hpp"

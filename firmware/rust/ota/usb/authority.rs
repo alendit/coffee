@@ -70,7 +70,7 @@ impl Update {
         &mut self,
         req: &mut Request,
         wait: u64,
-        stats: Option<&mut ReceiveStats>,
+        stats: Option<&mut MaybeUninit<ReceiveStats>>,
         out: Option<&mut MaybeUninit<Authority>>,
     ) -> u8 {
         let state = self.usb.poll(req, wait, stats);
@@ -106,12 +106,6 @@ impl Authority {
         };
         self.advance(GOOD);
         action
-    }
-
-    #[cfg(any(feature = "update-host", target_arch = "xtensa"))]
-    pub(in crate::ota) fn writable(&self) -> Option<&Id> {
-        (matches!(self.state, GOOD | READY) && self.valid())
-            .then_some(&self.slots[self.good_index()].release)
     }
 }
 

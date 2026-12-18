@@ -1,5 +1,6 @@
 // Exercise admission and queue refusal through the public update producers.
 #include "data_plane.h"
+#include "data_job_slot.h"
 #include "shot_storage.hpp"
 #include <cassert>
 #include <cstdio>
@@ -13,10 +14,14 @@ static coffee_ota_upload_status_t snapshot() {
     assert(coffee_update_status(nullptr, &status));
     return status;
 }
-void *s_ota_queue = reinterpret_cast<void *>(1);
-int s_lock = 0;
-#define portENTER_CRITICAL(lock) ((void)(lock))
-#define portEXIT_CRITICAL(lock) ((void)(lock))
+static bool held;
+extern "C" void coffee_slot_lock(bool enter) {
+    assert(enter != held);
+    held = enter;
+}
+extern "C" bool coffee_queue_available() { return true; }
+extern "C" uint64_t coffee_queue_activity() { assert(held); return s_last_uart_activity_us; }
+extern "C" void coffee_slot_free(uint8_t *) { assert(false); }
 
 OtaCommand queued = {};
 unsigned job_state = 0;
@@ -26,19 +31,18 @@ const char *transaction =
 const char *release_id =
     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 constexpr uint32_t image_bytes = 1024;
-uint64_t now_us() { return clock_us += 100; }
+extern "C" uint64_t coffee_slot_clock() { return clock_us += 100; }
 bool early_failure = false;
-bool enqueue_ota(OtaCommand *command) {
-    if (fail_enqueue) return false;
-    command->job_id = 1;
+extern "C" bool coffee_queue_send(const OtaCommand *command, uint32_t ms) {
+    assert(!held && ms == 0 && command->job_id != 0);
     queued = *command;
+    if (fail_enqueue) return false;
     // A higher-priority consumer can finish between queue publication and
     // the sender resuming. Preserve the result of that delivery.
     if (early_failure) coffee_update_state(kOtaStaged, "verification refused");
     job_state = 1;
     return true;
 }
-// COFFEE_FUNCTIONS
 
 static void reset() {
     coffee_update_reset();
@@ -116,18 +120,17 @@ static bool test_legacy_admission_is_fenced_by_usb_poc_authority() {
         return false;
     }
     coffee_update_loaded(COFFEE_USB_OTA_POC_LOOKUP_ABSENT, nullptr);
-    OtaCommand provision = {};
-    provision.kind = kOtaCommandPocProvision;
-    provision.machine_off = true;
-    provision.size_bytes = image_bytes;
-    assert(coffee_update_id(snapshot().sha256, provision.sha256));
-    assert(coffee_update_id(release_id, provision.release_id));
-    assert(!coffee_receive_reserve(&provision));  // SD writer is active
+    auto provision = [] {
+        return coffee_data_plane_usb_ota_poc_provision(true, image_bytes, snapshot().sha256, release_id);
+    };
+    assert(!provision());  // SD writer is active
     coffee_update_state(kOtaIdle, nullptr);
-    assert(coffee_receive_reserve(&provision));
+    fail_enqueue = true;
+    assert(!provision());
+    fail_enqueue = false;
+    assert(provision());
     const bool blocked = coffee_data_plane_ota_upload_begin(
         requested, image_bytes, snapshot().sha256, release_id) == 0;
-    coffee_receive_refused(&provision);
     return blocked;
 }
 
@@ -151,6 +154,9 @@ int main() {
     reset();
     fail_enqueue = true;
     assert(!submit() && !coffee_update_streaming());
+    coffee_data_job_t failure = {};
+    assert(coffee_job_read(queued.job_id, &failure));
+    assert(failure.state == 3 && !strcmp(failure.error, "native OTA queue is full"));
     reset();
     assert(!coffee_data_plane_ota_upload_stream(transaction, 1, 12, nullptr, 0, 1));
     assert(!coffee_data_plane_ota_upload_stream(transaction, 0, 12, nullptr, 0,

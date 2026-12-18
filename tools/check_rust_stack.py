@@ -84,7 +84,7 @@ SLOT_DRIVERS = JOURNAL_READ | JOURNAL_WRITE | {
     "coffee_slot_remove", "coffee_slot_open", "coffee_slot_unbuffered",
     "coffee_slot_write", "coffee_slot_sync", "coffee_slot_close",
     "coffee_slot_hash_begin", "coffee_slot_hash_update", "coffee_slot_hash_end",
-    "coffee_slot_hash_free", "coffee_slot_job", "coffee_slot_receiving",
+    "coffee_slot_hash_free", "coffee_slot_receiving",
     "coffee_slot_main", "coffee_slot_release_id",
     "coffee_slot_alloc", "coffee_stage_directory", "coffee_stage_size",
     "coffee_stage_reader", "coffee_stage_read", "coffee_stage_open", "coffee_stage_discard",
@@ -99,7 +99,17 @@ SLOT_DRIVERS = JOURNAL_READ | JOURNAL_WRITE | {
 }
 NVS_READ = {"coffee_kv_open", "coffee_kv_blob", "nvs_close"}
 NVS_WRITE = {"coffee_kv_open", "nvs_set_blob", "nvs_set_u64", "nvs_commit", "nvs_close"}
+QUEUE = {"coffee_queue_" + op for op in ("available", "activity", "send", "pause")}
+PRODUCERS = {"coffee_data_plane_ota_" + op for op in (
+    "upload_begin", "candidate_restore", "upload_stream", "upload_complete", "activate",
+    "confirm_boot",
+)} | {"coffee_data_plane_usb_ota_poc_" + op for op in (
+    "receive_begin", "receive_write", "receive_finish", "receive_abort",
+    "http_receive_begin", "http_receive_stream", "http_receive_complete",
+    "http_receive_abort", "provision", "activate", "activate_expected",
+)}
 DIRECT_IMPORTS = {
+    *QUEUE,
     *SLOT_DRIVERS, *NVS_READ, *NVS_WRITE, "nvs_get_u64",
     "storage_task_id", "coffee_sql_message", "coffee_sql_error",
     "coffee_sql_file", "coffee_sql_heap", "coffee_sql_stage",
@@ -211,15 +221,9 @@ ROOTS = OTA_COMMON | {
     "coffee_recipes_provisional", "coffee_recipes_start_matches", "coffee_recipes_ack", "coffee_recipes_slot",
     "coffee_recipes_project", "coffee_recipes_update", "coffee_recipes_record",
     "coffee_recipes_status", "coffee_recipes_select",
-    "coffee_receive_confirmed", "coffee_receive_reserve",
-    "coffee_receive_execute",
-    "coffee_update_mount", "coffee_update_slots",
-    "coffee_update_id", "coffee_update_present",
-    "coffee_update_status",
-    "coffee_receive_claim", "coffee_receive_refused",
-    "coffee_receive_poll", "coffee_receive_http",
+    *PRODUCERS, "coffee_receive_execute", "coffee_update_mount",
+    "coffee_update_slots", "coffee_update_present", "coffee_update_status",
     "coffee_receive_snapshot",
-    "coffee_update_admit", "coffee_update_delivered",
     "coffee_update_diagnostics",
     "coffee_update_dual_status", "coffee_ota_untracked_boot_decision",
     "coffee_telemetry_task", "coffee_telemetry_observe", "coffee_telemetry_next",

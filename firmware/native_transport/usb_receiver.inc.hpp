@@ -1,42 +1,11 @@
-// Called with no lock held. The Rust owner reserves the lease and job
-// before delivery, so an immediately scheduled worker may finish first.
-bool enqueue_usb_ota_poc(OtaCommand *command, uint8_t *block = nullptr) {
-    if (s_ota_queue == nullptr) return false;
-    command->job_id = new_job(4, 1);
-    if (command->job_id == 0) return false;
-    portENTER_CRITICAL(&s_lock);
-    const bool admitted = coffee_receive_claim(command, block);
-    portEXIT_CRITICAL(&s_lock);
-    if (!admitted) {
-        set_job(command->job_id, 3, "USB POC storage command is unavailable");
-        return false;
-    }
-    if (xQueueSend(s_ota_queue, command, pdMS_TO_TICKS(5000)) != pdTRUE) {
-        portENTER_CRITICAL(&s_lock);
-        coffee_receive_refused(command);
-        portEXIT_CRITICAL(&s_lock);
-        set_job(command->job_id, 3, "USB POC storage queue timed out");
-        return false;
-    }
-    return true;
+// All command admission, timing and job state live in Rust. Each send
+// copies one descriptor, even when the worker preempts its producer.
+extern "C" bool coffee_queue_available() { return s_ota_queue != nullptr; }
+extern "C" uint64_t coffee_queue_activity() { return s_last_uart_activity_us; }
+extern "C" bool coffee_queue_send(const OtaCommand *command, uint32_t ms) {
+    return xQueueSend(s_ota_queue, command, pdMS_TO_TICKS(ms)) == pdTRUE;
 }
-
-bool wait_usb_ota_poc_command(OtaCommand &command, uint32_t timeout_ms,
-    uint64_t started = 0, coffee_usb_ota_poc_receive_stats_t *stats = nullptr,
-    coffee_usb_ota_poc_record_t *record = nullptr) {
-    const uint64_t deadline = now_us() + static_cast<uint64_t>(timeout_ms) * 1000ULL;
-    bool timed_out = false;
-    for (;;) {
-        const auto now = now_us();
-        portENTER_CRITICAL(&s_lock);
-        const uint8_t state = coffee_receive_poll(&command, now - started, stats, record);
-        portEXIT_CRITICAL(&s_lock);
-        if (state != 0) return state == 2 && !timed_out;
-        // A timeout never returns a live writer's block to the sender.
-        if (now >= deadline) timed_out = true;
-        vTaskDelay(1);
-    }
-}
+extern "C" void coffee_queue_pause() { vTaskDelay(1); }
 
 const char *usb_ota_poc_receive_path(uint8_t slot) {
     if (slot == 0) return COFFEE_USB_OTA_POC_SLOT0_PATH;
@@ -44,8 +13,7 @@ const char *usb_ota_poc_receive_path(uint8_t slot) {
     return nullptr;
 }
 
-// The storage task is the sole caller of these platform operations.
-// Each handle remains with the Rust worker through every failure path.
+// Producers and the storage task share the data-plane lock and clock.
 extern "C" void coffee_slot_lock(bool enter) {
     if (enter) { portENTER_CRITICAL(&s_lock); }
     else { portEXIT_CRITICAL(&s_lock); }
@@ -91,10 +59,6 @@ extern "C" bool coffee_slot_hash_end(uint8_t *digest) {
 
 extern "C" void coffee_slot_hash_free() {
     mbedtls_sha256_free(&s_usb_ota_poc_receive_hash);
-}
-
-extern "C" void coffee_slot_job(uint32_t job, uint8_t state, const char *error) {
-    set_job(job, state, error);
 }
 
 extern "C" void coffee_slot_receiving() {

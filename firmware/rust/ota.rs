@@ -8,6 +8,8 @@ mod activation;
 mod board;
 #[cfg(any(feature = "board-host", target_arch = "xtensa"))]
 mod board_adapter;
+#[cfg(any(feature = "queue-host", target_arch = "xtensa"))]
+mod dispatch;
 #[cfg(any(
     test,
     feature = "update-host",
@@ -58,6 +60,12 @@ mod staging;
 mod stream;
 #[cfg(any(test, target_arch = "xtensa", feature = "stream-host"))]
 mod stream_adapter;
+// Small host witnesses use only journal/status, or only queue admission.
+// The firmware and the full update harness compile both halves.
+#[cfg_attr(
+    not(any(feature = "update-host", target_arch = "xtensa")),
+    allow(dead_code)
+)]
 mod update;
 mod update_adapter;
 mod usb;

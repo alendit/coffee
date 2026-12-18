@@ -52,7 +52,6 @@ typedef struct {
 // detached dual-slot projection run outside it. No public
 // snapshot or queued request contains a pointer into the update owner.
 extern "C" {
-bool coffee_update_id(const char *id, char *out);
 void coffee_update_present(const char *id);
 bool coffee_update_status(const char *id, coffee_ota_upload_status_t *out);
 bool coffee_update_dual_status(const coffee_usb_ota_poc_record_t *record,
@@ -70,17 +69,7 @@ coffee_usb_ota_poc_lookup_t coffee_update_slots(coffee_usb_ota_poc_record_t *out
 const char *coffee_update_mount(uint8_t *scratch);
 bool coffee_receive_execute(const coffee_update_request_t *request, bool mounted,
                             uint8_t *scratch);
-bool coffee_receive_confirmed(const coffee_usb_ota_poc_record_t *record);
-bool coffee_receive_reserve(const coffee_update_request_t *req);
-bool coffee_receive_claim(coffee_update_request_t *req, uint8_t *block);
-void coffee_receive_refused(const coffee_update_request_t *req);
-uint8_t coffee_receive_poll(coffee_update_request_t *req, uint64_t wait,
-    coffee_usb_ota_poc_receive_stats_t *stats, coffee_usb_ota_poc_record_t *out);
-uint32_t coffee_receive_http(const char *id, bool abort);
 bool coffee_receive_snapshot(coffee_usb_ota_poc_upload_t *upload, uint32_t *durable, bool *failed);
-bool coffee_update_admit(coffee_update_request_t *request,
-                         uint64_t now, uint64_t last_activity, const uint8_t *prefix);
-void coffee_update_delivered(const coffee_update_request_t *request, bool sent);
 #ifndef ESP_PLATFORM
 void coffee_update_loaded(coffee_usb_ota_poc_lookup_t lookup,
                           const coffee_usb_ota_poc_record_t *record);

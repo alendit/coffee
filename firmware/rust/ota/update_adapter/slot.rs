@@ -1,7 +1,8 @@
 //! Single storage task, platform handles and synchronous loans.
 //! The network prefix is immutable until the batch settles. USB owns
 //! the block between receipts, so the worker never retains a slice of it.
-use super::{Buffer, Update};
+use super::Buffer;
+pub(in crate::ota) use super::queue::{clock, locked, publish_job};
 use crate::ota::usb::nvs;
 use crate::ota::{
     journal::Journal,
@@ -20,8 +21,6 @@ use core::{
 
 type Handle = NonNull<c_void>;
 unsafe extern "C" {
-    fn coffee_slot_lock(enter: bool);
-    safe fn coffee_slot_clock() -> u64;
     fn coffee_slot_free(block: NonNull<u8>);
     fn coffee_slot_remove(target: u8);
     fn coffee_slot_open(target: u8) -> Option<Handle>;
@@ -33,7 +32,6 @@ unsafe extern "C" {
     fn coffee_slot_hash_update(data: *const u8, len: u32) -> bool;
     fn coffee_slot_hash_end(out: &mut [u8; 32]) -> bool;
     fn coffee_slot_hash_free();
-    fn coffee_slot_job(job: u32, state: u8, message: *const c_char);
     fn coffee_slot_receiving();
     fn coffee_slot_main(state: &mut u8) -> Option<Handle>;
     safe fn coffee_slot_health() -> u64;
@@ -65,22 +63,6 @@ unsafe extern "C" {
 
 }
 
-pub(in crate::ota) fn locked<T>(f: impl FnOnce(&mut Update) -> T) -> T {
-    // All callers are infallible bounded state changes in the storage worker.
-    // No calls to the driver or callback into the owner are made in f.
-    unsafe {
-        coffee_slot_lock(true);
-        let result = super::locked(f);
-        coffee_slot_lock(false);
-        result
-    }
-}
-pub(in crate::ota) fn clock() -> u64 {
-    coffee_slot_clock()
-}
-pub(in crate::ota) fn publish_job(job: u32, state: u8, error: Option<&CStr>) {
-    unsafe { coffee_slot_job(job, state, error.map_or(ptr::null(), CStr::as_ptr)) }
-}
 // Each access initializes its union member before taking a reference.
 // The mutable borrow excludes any other use of this storage-turn arena.
 #[repr(C)]
@@ -143,6 +125,17 @@ impl Drop for Storage {
     }
 }
 
+// Only the submitting binding sees the address, and only on a successful
+// begin receipt. Neither a loan nor a queued descriptor can free the block.
+pub(in crate::ota) struct Loan(NonNull<u8>);
+impl Loan {
+    pub(in crate::ota) fn from_block(block: &Buffer) -> Self {
+        Self(block.0)
+    }
+    pub(super) fn address(self) -> *mut u8 {
+        self.0.as_ptr()
+    }
+}
 pub(in crate::ota) struct Block(NonNull<u8>, u32);
 pub(in crate::ota) const DMA: u32 = 4096;
 impl Block {
@@ -151,6 +144,9 @@ impl Block {
     }
     pub(in crate::ota) fn dma() -> Option<Self> {
         unsafe { coffee_stage_dma(DMA) }.map(|handle| Self(handle, DMA))
+    }
+    pub(in crate::ota) fn receive() -> Option<Buffer> {
+        unsafe { coffee_slot_alloc(BLOCK) }.map(Buffer)
     }
     pub(in crate::ota) fn own(block: Buffer) -> Self {
         Self(block.0, BLOCK)
@@ -371,11 +367,6 @@ unsafe extern "C" fn coffee_update_mount(scratch: &mut Scratch) -> *const c_char
 }
 pub(in crate::ota) fn mark_valid() -> bool {
     coffee_slot_mark_valid()
-}
-
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_receive_confirmed(record: &Authority) -> bool {
-    record.writable().and_then(Main::confirmed).is_some()
 }
 
 pub(in crate::ota) fn present(path: &CStr) -> bool {

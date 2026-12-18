@@ -61,6 +61,18 @@ unsafe extern "C" fn coffee_job_counter(next: u32) {
     unsafe { locked(|jobs| jobs.set_counter(next)) }
 }
 
+// Update producers hold the same data-plane lock as the bindings. Release
+// a replaced payload outside that lock, before entering the platform queue.
+#[cfg(any(feature = "queue-host", target_arch = "xtensa"))]
+pub(crate) unsafe fn reserve(kind: u8, state: u8) -> (u32, Option<NonNull<u8>>) {
+    let (id, old) = unsafe { locked(|jobs| jobs.pending(kind, state)) };
+    (id, old.map(|block| block.data))
+}
+#[cfg(any(feature = "queue-host", target_arch = "xtensa"))]
+pub(crate) unsafe fn publish(id: u32, state: u8, error: Option<&[u8]>) {
+    unsafe { locked(|jobs| jobs.status(id, state, error)) }
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_job_begin(kind: u8, state: u8, retired: &mut *mut u8) -> u32 {
     let (id, old) = unsafe { locked(|jobs| jobs.pending(kind, state)) };
