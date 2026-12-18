@@ -54,9 +54,14 @@ pub(in crate::ota) fn clock() -> u64 {
 pub(in crate::ota) fn publish_job(job: u32, state: u8, error: Option<&'static CStr>) {
     unsafe { coffee_slot_job(job, state, error.map_or(ptr::null(), CStr::as_ptr)) }
 }
-pub(in crate::ota) fn current() -> Option<Authority> {
-    let mut record = MaybeUninit::uninit();
-    unsafe { coffee_slot_current(&mut record).then(|| record.assume_init()) }
+// The existing storage arena is exclusive to this turn. Never borrow
+// uninitialized bytes as an Authority, even on a failed lookup.
+#[repr(transparent)]
+pub(in crate::ota) struct Scratch(MaybeUninit<Authority>);
+impl Scratch {
+    pub(in crate::ota) fn current(&mut self) -> Option<&mut Authority> {
+        unsafe { coffee_slot_current(&mut self.0).then(|| self.0.assume_init_mut()) }
+    }
 }
 pub(in crate::ota) fn persist(record: &Authority) -> bool {
     unsafe { coffee_usb_ota_poc_nvs_persist(record) }
@@ -188,6 +193,10 @@ struct Single(UnsafeCell<Worker>);
 unsafe impl Sync for Single {}
 static WORKER: Single = Single(UnsafeCell::new(Worker::EMPTY));
 #[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_receive_execute(req: &Request, mounted: bool) -> bool {
-    unsafe { &mut *WORKER.0.get() }.run(req, mounted)
+unsafe extern "C" fn coffee_receive_execute(
+    req: &Request,
+    mounted: bool,
+    scratch: &mut Scratch,
+) -> bool {
+    unsafe { &mut *WORKER.0.get() }.run(req, mounted, scratch)
 }

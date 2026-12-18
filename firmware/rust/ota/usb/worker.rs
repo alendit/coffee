@@ -25,14 +25,19 @@ struct Writer {
 impl Worker {
     pub(in crate::ota) const EMPTY: Self = Self(None);
 
-    pub(in crate::ota) fn run(&mut self, req: &Request, mounted: bool) -> bool {
+    pub(in crate::ota) fn run(
+        &mut self,
+        req: &Request,
+        mounted: bool,
+        scratch: &mut io::Scratch,
+    ) -> bool {
         let result = match req.kind {
-            RECEIVE_BEGIN => self.begin(req, mounted),
+            RECEIVE_BEGIN => self.begin(req, mounted, scratch),
             RECEIVE_WRITE => self
                 .writer(req)
                 .and_then(|w| w.write(req.offset, req.length)),
             RECEIVE_STREAM => self.receive(req, mounted),
-            RECEIVE_FINISH => self.finish(req),
+            RECEIVE_FINISH => self.finish(req, scratch),
             RECEIVE_ABORT => self.abort(req),
             _ => return false,
         };
@@ -52,13 +57,13 @@ impl Worker {
     }
 
     #[inline(never)]
-    fn begin(&mut self, req: &Request, mounted: bool) -> Result {
+    fn begin(&mut self, req: &Request, mounted: bool, scratch: &mut io::Scratch) -> Result {
         let stale = c"USB POC receive admission changed";
         if self.0.is_some() {
             return Err(stale);
         }
         let block = locked(|s| s.usb.take(req)).ok_or(stale)?;
-        match Writer::open(req, mounted, Block::own(block)) {
+        match Writer::open(req, mounted, Block::own(block), scratch) {
             Ok(writer) => {
                 self.0 = Some(writer);
                 Ok(())
@@ -79,11 +84,11 @@ impl Worker {
     }
 
     #[inline(never)]
-    fn finish(&mut self, req: &Request) -> Result {
+    fn finish(&mut self, req: &Request, scratch: &mut io::Scratch) -> Result {
         let incomplete = c"USB POC receive is incomplete";
         let upload = locked(|s| s.usb.ready(req.poc_lease).copied()).ok_or(incomplete)?;
         let slot = self.writer(req)?.target;
-        let result = self.0.take().ok_or(incomplete)?.commit(&upload);
+        let result = self.0.take().ok_or(incomplete)?.commit(&upload, scratch);
         if result.is_err() {
             io::remove(slot);
         }
@@ -114,12 +119,12 @@ impl Worker {
 
 impl Writer {
     #[inline(never)]
-    fn open(req: &Request, mounted: bool, block: Block) -> Result<Self> {
+    fn open(req: &Request, mounted: bool, block: Block, scratch: &mut io::Scratch) -> Result<Self> {
         let stale = c"USB POC receive admission changed";
         if !mounted {
             return Err(stale);
         }
-        let mut next = io::current().ok_or(stale)?;
+        let next = scratch.current().ok_or(stale)?;
         if req.expected_generation != next.generation() {
             return Err(stale);
         }
@@ -132,10 +137,10 @@ impl Writer {
                 req.fail_candidate_boot != 0,
             )
             .ok_or(c"USB POC state cannot admit a fresh receive")?;
-        if !io::persist(&next) {
+        if !io::persist(next) {
             return Err(c"cannot durably clear candidate before receive");
         }
-        io::publish(&next);
+        io::publish(next);
         let target = upload.target;
         let res = Self::create(block, storage, target, req.poc_lease);
         if res.is_ok() && !locked(|s| s.usb.opened(req, &upload)) {
@@ -225,7 +230,7 @@ impl Writer {
     }
 
     #[inline(never)]
-    fn commit(mut self, upload: &Upload) -> Result {
+    fn commit(mut self, upload: &Upload, scratch: &mut io::Scratch) -> Result {
         let failure = c"USB POC final sync or close failed";
         let mismatch = c"USB POC SHA/manifest mismatch or READY commit failed";
         let started = clock();
@@ -235,13 +240,12 @@ impl Writer {
             return Err(failure);
         }
         let digest = self.hash.finish().ok_or(failure)?;
-        let mut next = io::current().ok_or(mismatch)?;
-        if !next.finish(upload, upload.size, &hex(&digest), &upload.release) || !io::persist(&next)
-        {
+        let next = scratch.current().ok_or(mismatch)?;
+        if !next.finish(upload, upload.size, &hex(&digest), &upload.release) || !io::persist(next) {
             return Err(mismatch);
         }
         let elapsed = clock().wrapping_sub(started);
-        io::publish(&next);
+        io::publish(next);
         locked(|s| s.usb.finished(next.generation(), elapsed, sync_us));
         Ok(())
     }

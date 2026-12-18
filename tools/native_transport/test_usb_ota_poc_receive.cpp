@@ -218,7 +218,10 @@ static void vTaskDelay(int);
 #include "usb_receiver_api.inc.hpp"
 
 static void run_worker(const OtaCommand &command) {
-    assert(coffee_receive_execute(&command, true));
+    // A previous turn can leave unrelated bytes in the I/O workspace.
+    StorageFiles files;
+    memset(files.bytes, 0x5a, sizeof(files.bytes));
+    assert(coffee_receive_execute(&command, true, files.bytes));
     if (command.kind == kOtaCommandPocReceiveHttpStream) {
         s_http_job_id = command.job_id;
         coffee_data_job_t result;

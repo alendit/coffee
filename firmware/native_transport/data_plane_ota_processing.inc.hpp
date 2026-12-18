@@ -995,7 +995,8 @@ void process_ota_nonconfirm_command(const OtaCommand &command, bool mounted,
 __attribute__((noinline))
 void process_ota_command(const OtaCommand &command, bool mounted,
         StorageFiles &files) {
-    if (coffee_receive_execute(&command, mounted)) return;
+    static_assert(sizeof(files.bytes) >= sizeof(coffee_usb_ota_poc_record_t));
+    if (coffee_receive_execute(&command, mounted, files.bytes)) return;
     if (command.kind == kOtaCommandPocProvision) {
         process_usb_ota_poc_provision(command, mounted);
         return;

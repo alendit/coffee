@@ -926,7 +926,7 @@ def _check_source_invariants(source, shot_store_source,
 
     poc_router_source = _source_function_body(source, "void process_ota_command(")
     for call in (
-            "coffee_receive_execute(&command, mounted)",
+            "coffee_receive_execute(&command, mounted, files.bytes)",
             "process_usb_ota_poc_provision(command, mounted)"):
         if call not in poc_router_source:
             raise RuntimeError("storage OTA router no longer dispatches %s" % call)
