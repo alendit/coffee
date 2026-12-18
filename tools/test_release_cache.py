@@ -9,7 +9,7 @@ import unittest
 from unittest import mock
 
 from firmware import release_cache
-from tools.native_source import read_native_source
+from tools.native_source import extract_function, read_native_source
 from tools.rust_host import rust_link_args
 
 
@@ -28,28 +28,15 @@ class NativeJournalStatusTests(unittest.TestCase):
         uart_source = read_native_source(native / "coffee_uart.c")
         data_plane_source = read_native_source(native / "data_plane.cpp")
 
-        def production_function(source, signature):
-            start = source.index(signature)
-            opening = source.index("{", start)
-            depth = 0
-            for position in range(opening, len(source)):
-                if source[position] == "{":
-                    depth += 1
-                elif source[position] == "}":
-                    depth -= 1
-                    if depth == 0:
-                        return source[start:position + 1]
-            raise AssertionError("production function is unterminated: " + signature)
-
-        uart_status = production_function(
+        uart_status = extract_function(
             uart_source, "static mp_obj_t coffee_uart_ota_status(")
-        load_ota = production_function(
+        load_ota = extract_function(
             data_plane_source,
             "bool load_ota_record(StorageJournal &journal)")
-        persist_ota = production_function(
+        persist_ota = extract_function(
             data_plane_source,
             "bool persist_ota_record(void *context, const coffee_ota_record_t *record)")
-        status_api = production_function(
+        status_api = extract_function(
             data_plane_source,
             'extern "C" bool coffee_data_plane_ota_status(')
         with tempfile.TemporaryDirectory() as temporary:

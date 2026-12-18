@@ -1,10 +1,10 @@
 """Read selected native data-plane owner units at their production include points."""
 
-from pathlib import Path
-import re
+if __package__:
+    from .native_source import read_native_source, read_native_units
+else:
+    from native_source import read_native_source, read_native_units
 
-
-NATIVE = Path(__file__).resolve().parents[1] / "firmware/native_transport"
 
 DATA_PLANE_OWNER_FILES = {
     "display": (
@@ -93,9 +93,6 @@ DATA_PLANE_OWNER_FILES = {
     "core": ("data_plane.cpp", "data_plane_startup.inc.hpp"),
 }
 
-_INCLUDE = re.compile(r'^#include "(data_plane_[A-Za-z0-9_]+\.inc\.hpp)"\n', re.M)
-
-
 def _selected_files(owners):
     selected = set()
     for owner in owners:
@@ -107,18 +104,9 @@ def _selected_files(owners):
 
 def read_data_plane_units(*owners):
     """Return ``(actual_filename, source_text)`` pairs in TU include order."""
-    selected = _selected_files(owners)
-    root = (NATIVE / "data_plane.cpp").read_text(encoding="utf-8")
-    return tuple((name, (NATIVE / name).read_text(encoding="utf-8"))
-                 for name in _INCLUDE.findall(root) if name in selected)
+    return read_native_units("data_plane.cpp", selected=_selected_files(owners))[1:]
 
 
 def read_data_plane_source(*owners):
-    """Expand only selected owner units in the original translation unit."""
-    selected = _selected_files(owners)
-    source = (NATIVE / "data_plane.cpp").read_text(encoding="utf-8")
-    return _INCLUDE.sub(
-        lambda match: (NATIVE / match.group(1)).read_text(encoding="utf-8")
-        if match.group(1) in selected else match.group(0),
-        source,
-    )
+    """Expand selected owner units and their nested helpers in place."""
+    return read_native_source("data_plane.cpp", selected=_selected_files(owners))
