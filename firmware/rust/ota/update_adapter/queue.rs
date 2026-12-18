@@ -48,19 +48,27 @@ pub(in crate::ota) fn pause() {
     coffee_queue_pause()
 }
 
-unsafe fn image(kind: u8, size: u32, sha: *const u8, release: *const u8) -> Option<Request> {
-    let mut req = Request::EMPTY;
+// Fill the caller's single descriptor in place. A retry may borrow
+// another descriptor while the outer admission frame remains live.
+unsafe fn image(
+    req: &mut Request,
+    kind: u8,
+    size: u32,
+    sha: *const u8,
+    release: *const u8,
+) -> Option<()> {
     req.kind = kind;
     req.size_bytes = size;
     req.sha256 = *unsafe { read_id(sha) }?;
     req.release_id = *unsafe { read_id(release) }?;
-    Some(req)
+    Some(())
 }
 unsafe fn stage(kind: u8, id: *const u8, size: u32, sha: *const u8, release: *const u8) -> u32 {
     let Some(tx) = (unsafe { read_id(id) }) else {
         return 0;
     };
-    let Some(mut req) = (unsafe { image(kind, size, sha, release) }) else {
+    let mut req = Request::EMPTY;
+    let Some(()) = (unsafe { image(&mut req, kind, size, sha, release) }) else {
         return 0;
     };
     req.transaction_id = *tx;
@@ -174,7 +182,8 @@ unsafe extern "C" fn coffee_data_plane_usb_ota_poc_provision(
     sha: *const u8,
     release: *const u8,
 ) -> u32 {
-    let Some(mut req) = (unsafe { image(SLOT_PROVISION, size, sha, release) }) else {
+    let mut req = Request::EMPTY;
+    let Some(()) = (unsafe { image(&mut req, SLOT_PROVISION, size, sha, release) }) else {
         return 0;
     };
     req.machine_off = off.into();
@@ -189,7 +198,8 @@ unsafe extern "C" fn coffee_data_plane_usb_ota_poc_activate_expected(
     sha: *const u8,
     release: *const u8,
 ) -> u32 {
-    let Some(mut req) = (unsafe { image(SLOT_ACTIVATE, size, sha, release) }) else {
+    let mut req = Request::EMPTY;
+    let Some(()) = (unsafe { image(&mut req, SLOT_ACTIVATE, size, sha, release) }) else {
         return 0;
     };
     req.machine_off = off.into();

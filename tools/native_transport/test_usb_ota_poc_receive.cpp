@@ -902,6 +902,10 @@ int main() {
     assert(!coffee_data_plane_usb_ota_poc_receive_write(client_lease, 16, &ack));
     assert(!s_free_calls && !s_write_calls);
     refuse_send = false;
+    // A refused write has not surrendered the caller's block. A second
+    // client cannot retire it, and the original writer can still finish.
+    assert(!begin(sizeof(kImage), expected_sha, true));
+    assert(!s_free_calls && s_usb_ota_poc_receive_file);
     const uint8_t stale_bytes[] = {99, 100};
     memcpy(client_block, stale_bytes, sizeof(stale_bytes));
     uint32_t stale_received = 0;

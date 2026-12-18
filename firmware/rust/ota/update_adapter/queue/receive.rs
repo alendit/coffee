@@ -3,7 +3,7 @@
 use super::{RECEIVE_BEGIN, image, read_id};
 use crate::{
     ota::usb::wire::{OK, READ, START_FAILED, Session},
-    snapshots::UsbWireIo,
+    snapshots::{UpdateRequest as Request, UsbWireIo},
 };
 use crate::{
     ota::usb::{Authority, sender},
@@ -31,7 +31,8 @@ unsafe extern "C" fn coffee_data_plane_usb_ota_poc_receive_begin(
     else {
         return false;
     };
-    let Some(mut req) = (unsafe { image(RECEIVE_BEGIN, size, sha, release) }) else {
+    let mut req = Request::EMPTY;
+    let Some(()) = (unsafe { image(&mut req, RECEIVE_BEGIN, size, sha, release) }) else {
         return false;
     };
     req.machine_off = off.into();
@@ -53,7 +54,8 @@ unsafe extern "C" fn coffee_data_plane_usb_ota_poc_http_receive_begin(
     sha: *const u8,
     release: *const u8,
 ) -> bool {
-    let Some(mut req) = (unsafe { image(RECEIVE_BEGIN, size, sha, release) }) else {
+    let mut req = Request::EMPTY;
+    let Some(()) = (unsafe { image(&mut req, RECEIVE_BEGIN, size, sha, release) }) else {
         return false;
     };
     req.machine_off = off.into();
@@ -115,7 +117,8 @@ unsafe extern "C" fn coffee_usb_receive_open(
     release: *const u8,
     fail: bool,
 ) -> u8 {
-    let Some(mut req) = (unsafe { image(RECEIVE_BEGIN, size, sha, release) }) else {
+    let mut req = Request::EMPTY;
+    let Some(()) = (unsafe { image(&mut req, RECEIVE_BEGIN, size, sha, release) }) else {
         return START_FAILED;
     };
     req.fail_candidate_boot = fail.into();

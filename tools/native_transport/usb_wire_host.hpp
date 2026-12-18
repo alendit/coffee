@@ -2,7 +2,7 @@
 // sender, queue, storage task, slot hash and durable record handoff.
 enum LinkFault {
     BOTH, CDC_ONLY, SERIAL_ONLY, NO_LINK, DROP_CDC, DROP_SERIAL, STALL_CDC,
-    STALL_SERIAL, SHORT_INPUT, BAD_WRITE, DROP_ACK, BAD_SYNC, LATE_OPEN,
+    STALL_SERIAL, SHORT_INPUT, BAD_WRITE, DROP_ACK, BAD_SYNC, LATE_OPEN, REJECT_ABORT,
 };
 static struct {
     LinkFault fault;
@@ -28,11 +28,16 @@ extern "C" uint32_t coffee_usb_ring(uint8_t *bytes, uint32_t length) {
     return static_cast<uint32_t>(count);
 }
 extern "C" bool coffee_usb_cdc_connected() {
+    if (wire.fault == REJECT_ABORT) {
+        refuse_send = true;
+        return false;
+    }
     ++wire.cdc_checks;
     return wire.fault != NO_LINK && wire.fault != SERIAL_ONLY &&
            !(wire.fault == DROP_CDC && wire.cdc_checks == 2);
 }
 extern "C" bool coffee_usb_serial_connected() {
+    if (wire.fault == REJECT_ABORT) return false;
     ++wire.serial_checks;
     return wire.fault != NO_LINK && wire.fault != CDC_ONLY &&
            !(wire.fault == DROP_SERIAL && wire.serial_checks == 2);
@@ -86,6 +91,18 @@ static void test_wire() {
         delay_send = fault == LATE_OPEN;
         assert(coffee_usb_transfer(wire.image.size(), sha, kCandidateRelease, false,
                                    &stats, &record, &elapsed) == expected);
+        if (fault == REJECT_ABORT) {
+            // The caller has returned, but storage still owns the file and
+            // PSRAM. On queue recovery another client can retire this exact
+            // lease before requesting any new allocation.
+            assert(refuse_send && !s_free_calls && s_usb_ota_poc_receive_file);
+            assert(!begin(wire.image.size(), sha, true));
+            assert(!s_free_calls && s_usb_ota_poc_receive_file);
+            refuse_send = false;
+            psram_available = false;
+            assert(!begin(wire.image.size(), sha, true));
+            psram_available = true;
+        }
         assert(!coffee_update_busy() && s_free_calls == 1);
         assert(!hash_initialized && !s_usb_ota_poc_receive_file);
         if (expected != COFFEE_WIRE_OK) {
@@ -116,4 +133,5 @@ static void test_wire() {
     attempt(BAD_SYNC, COFFEE_WIRE_FINISH_FAILED);
     assert(wire.cdc == events && wire.serial == events);
     attempt(LATE_OPEN, COFFEE_WIRE_START_FAILED);
+    attempt(REJECT_ABORT, COFFEE_WIRE_READY_FAILED);
 }

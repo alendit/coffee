@@ -82,7 +82,20 @@ fn wait(
     }
 }
 
+pub(super) fn abandon(lease: u32) {
+    if !close(lease, true, None, None) {
+        io::locked(|s| s.usb.abandon(lease));
+    }
+}
+
 pub(in crate::ota) fn begin(req: &mut Request) -> Option<Loan> {
+    // A previous caller may have lost its connection while the queue
+    // was full. Only that explicitly retired lease is eligible for retry.
+    if let Some(lease) = io::locked(|s| s.usb.cancellation())
+        && !close(lease, true, None, None)
+    {
+        return None;
+    }
     if !deliver(req) {
         req.poc_lease = 0;
         return None;
@@ -90,12 +103,8 @@ pub(in crate::ota) fn begin(req: &mut Request) -> Option<Loan> {
     match wait(req, 0, None, None) {
         Receipt::Opened(loan) => Some(loan),
         _ if req.poc_lease != 0 && req.poc_http != 0 => {
-            // HTTP has no lease output. Close a successful late open
-            // here. A refused cancellation remains addressable by ID.
-            req.kind = RECEIVE_ABORT;
-            if deliver(req) {
-                wait(req, 0, None, None);
-            }
+            // A late HTTP open has no lease output.
+            abandon(req.poc_lease);
             None
         }
         _ => None,

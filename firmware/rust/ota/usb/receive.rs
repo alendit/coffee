@@ -64,12 +64,19 @@ impl Authority {
     }
 }
 
+#[derive(PartialEq, Eq)]
+enum State {
+    Receiving,
+    Failed,
+    Cancelling,
+}
+
 struct Transfer {
     lease: u32,
     http: bool,
     upload: Option<Upload>,
     durable: u32,
-    failed: bool,
+    state: State,
 }
 // An address can travel only on the successful begin receipt. Its
 // allocation stays with the storage worker for the entire transfer.
@@ -129,23 +136,40 @@ impl Receiver {
     fn session(&self, lease: u32) -> Option<&Transfer> {
         self.transfer.as_ref().filter(|t| t.lease == lease)
     }
+    // A caller that has given up its block can never write it again.
+    // Preserve the lease until storage has actually released its writer.
+    pub(super) fn abandon(&mut self, lease: u32) {
+        if let Some(t) = self.transfer.as_mut().filter(|t| t.lease == lease) {
+            t.state = State::Cancelling;
+        }
+    }
+
+    pub(super) fn cancellation(&self) -> Option<u32> {
+        self.transfer
+            .as_ref()
+            .filter(|t| t.state == State::Cancelling)
+            .map(|t| t.lease)
+    }
+
     pub(in crate::ota) fn http_id(&self, id: &Id, abort: bool) -> u32 {
         self.transfer
             .as_ref()
             .filter(|t| {
-                t.http && (!t.failed || abort) && t.upload.as_ref().is_some_and(|u| &u.digest == id)
+                t.http
+                    && (t.state == State::Receiving || abort)
+                    && t.upload.as_ref().is_some_and(|u| &u.digest == id)
             })
             .map_or(0, |t| t.lease)
     }
     pub(super) fn snapshot(&self) -> Option<(Upload, u32, bool)> {
         let t = self.transfer.as_ref().filter(|t| t.http)?;
-        Some((t.upload?, t.durable, t.failed))
+        Some((t.upload?, t.durable, t.state != State::Receiving))
     }
 
     pub(in crate::ota) fn ready(&self, lease: u32) -> Option<&Upload> {
         let t = self.session(lease)?;
         let upload = t.upload.as_ref()?;
-        (!t.failed
+        (t.state == State::Receiving
             && self.stats.bytes_received == upload.size
             && (!t.http || t.durable == upload.size))
             .then_some(upload)
@@ -177,7 +201,7 @@ impl Receiver {
                 http: req.poc_http != 0,
                 upload: None,
                 durable: 0,
-                failed: false,
+                state: State::Receiving,
             });
         } else {
             let Some(t) = self.session(req.poc_lease) else {
@@ -187,7 +211,7 @@ impl Receiver {
             match req.kind {
                 RECEIVE_WRITE
                     if !t.http
-                        && !t.failed
+                        && t.state == State::Receiving
                         && (1..=BLOCK).contains(&req.length)
                         && req.length <= up.size.saturating_sub(self.stats.bytes_received) =>
                 {
@@ -308,7 +332,7 @@ impl Receiver {
     #[cfg(any(feature = "update-host", target_arch = "xtensa"))]
     pub(in crate::ota) fn permits(&self, lease: u32, offset: u32, len: u32) -> bool {
         self.session(lease).is_some_and(|t| {
-            !t.failed
+            t.state == State::Receiving
                 && offset == self.stats.bytes_received
                 && (1..=BLOCK).contains(&len)
                 && t.upload
@@ -333,7 +357,7 @@ impl Receiver {
         self.stats.sha_update_us = self.stats.sha_update_us.wrapping_add(hashed);
         self.stats.write_total_us = self.stats.write_total_us.wrapping_add(total);
         if len == 0 {
-            t.failed = true;
+            t.state = State::Failed;
         } else {
             self.stats.bytes_received += len;
         }
@@ -349,7 +373,7 @@ impl Receiver {
         let up = t.upload.as_ref()?;
         (self.job.is_none()
             && t.http
-            && !t.failed
+            && t.state == State::Receiving
             && req.transaction_id == up.digest
             && req.offset == t.durable
             && req.offset == self.stats.bytes_received
@@ -358,8 +382,9 @@ impl Receiver {
     }
     #[cfg(any(feature = "update-host", target_arch = "xtensa"))]
     pub(in crate::ota) fn unsynced(&self, lease: u32) -> bool {
-        self.session(lease)
-            .is_some_and(|t| t.http && !t.failed && self.stats.bytes_received > t.durable)
+        self.session(lease).is_some_and(|t| {
+            t.http && t.state == State::Receiving && self.stats.bytes_received > t.durable
+        })
     }
 }
 impl Update {
@@ -387,8 +412,10 @@ impl Update {
         let Some(t) = &mut self.usb.transfer else {
             return;
         };
-        t.failed |= failed;
-        if !t.failed {
+        if failed && t.state == State::Receiving {
+            t.state = State::Failed;
+        }
+        if t.state == State::Receiving {
             t.durable = self.usb.stats.bytes_received;
         }
     }

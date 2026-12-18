@@ -47,7 +47,7 @@ impl Session {
         req.machine_off = 1;
         let Some(block) = sender::begin(req) else {
             if req.poc_lease != 0 {
-                sender::close(req.poc_lease, true, None, None);
+                sender::abandon(req.poc_lease);
             }
             return Err(START_FAILED);
         };
@@ -76,7 +76,7 @@ impl Session {
     }
 
     fn fail(&self, reason: u8) -> u8 {
-        sender::close(self.lease, true, None, None);
+        sender::abandon(self.lease);
         reason
     }
 
