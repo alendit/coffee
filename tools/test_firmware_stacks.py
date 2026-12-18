@@ -45,6 +45,7 @@ class FirmwareReceiptTests(unittest.TestCase):
             # cell load to an unverified Mem. Either may add a callback.
             for name, old, new, register in (
                     ("columnMem", "1c9b", "0cab", "a11"),
+                    ("sqlite3_clear_bindings", "a22219", "a22218", "a10"),
                     ("sqlite3ErrorFinish", "a22249", "a22248", "a10")):
                 address, size = owner.by_name[name]
                 start = offset(address)
@@ -55,6 +56,28 @@ class FirmwareReceiptTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "unverified " + register):
                     owner.visit(address)
                 raw[index:index + len(before)] = before
+            copy.write_bytes(raw)
+
+            # Replace SQLITE_TRANSIENT with an arbitrary destructor sentinel
+            # in the actual Rust caller. The API target and frame are unchanged.
+            bind = owner.by_name["sqlite3_bind_text"][0]
+            caller = next(int(pc, 16) for pc, fn in report["rust"]["functions"].items()
+                          if hex(bind) in fn["platform_callees"])
+            size, name = owner.symbols[caller]
+            frame, = frames[caller]
+
+            def read_binding():
+                return sqlite.xt.calls(owner.read(copy, caller, caller + size), caller,
+                                       size, frame, name, transient={bind})
+
+            self.assertIn(bind, read_binding())
+            start = offset(caller)
+            index = raw.index(bytes.fromhex("7cfe"), start, start + size)
+            raw[index + 1] = 0xee  # movi.n a14, -2
+            copy.write_bytes(raw)
+            with self.assertRaisesRegex(ValueError, "unverified SQLite destructor"):
+                read_binding()
+            raw[index + 1] = 0xfe
             copy.write_bytes(raw)
 
             # A different xInit in either method family changes the

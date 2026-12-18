@@ -1,4 +1,4 @@
-"""Verify linked SQLite configuration and scalar row access on the ESP32-S3.
+"""Verify linked SQLite configuration, scalar reads and parameter lifetimes on the ESP32-S3.
 
 The pinned amalgamation keeps the logger in private sqlite3Config.xLog.
 Its only setter is sqlite3_config(SQLITE_CONFIG_LOG, ...). Verify the
@@ -293,20 +293,69 @@ def bind(owner, rules):
         raise ValueError(f"unknown SQLite configuration call sites {outside ^ (set(rust) | set(init))}")
     _allocators(owner, state, config, init)
     _hooks(owner, rules)
+    _misuse(owner, rules)
     scalar_inputs(owner)
     owner.tables[state, 236] = {0}
     owner.inputs[config] = {"a2": "sqlite_option"}
 
 
-# Only synchronous reads of the current row qualify. sqlite3_step,
-# compilation, binding and conversions to text or blob remain separate
-# obligations. None of their internal callers inherits these facts.
+# A prepared statement has an array of 40-byte Mem parameters. Rust
+# supplies only integer/double or TRANSIENT text/blob bindings. SQLite
+# copies the latter to zMalloc. No binding has MEM_Dyn or MEM_Agg, and
+# the bytecode accesses values via OP_Variable, never as accumulators.
+# sqlite3VdbeMemRelease can still free zMalloc. Follow that path in full.
+BINDINGS = {"sqlite3_bind_double", "sqlite3_bind_int64", "sqlite3_clear_bindings"}
+PARAMETERS = BINDINGS | {"vdbeUnbind"}
+RELEASE = {"sqlite3VdbeMemSetInt64", "sqlite3VdbeMemSetNull",
+           "sqlite3VdbeMemRelease", "vdbeMemClear"}
+
+
+def _misuse(owner, rules):
+    # Include the invalid-state path even when every statement loan is
+    # fresh. Verify MISUSE survives both calls in the actual executable.
+    address = owner.by_name["sqlite3MisuseError"][0]
+    targets = {owner.by_name["sqlite3ReportError"][0]: "report",
+               owner.by_name["sqlite3_log"][0]: "log"}
+    for entry, expected in (
+            ("sqlite3MisuseError", "entry a1,32|l32r a12,?|mov a11,a2|movi a10,21|"
+             "or a1,a1,a1|call8 report|mov a2,a10|retw"),
+            ("sqlite3ReportError", "entry a1,32|l32r a14,?|l32r a11,?|mov a13,a3|"
+             "mov a12,a4|mov a10,a2|or a1,a1,a1|call8 log|retw")):
+        if rules._instructions(owner, entry, targets, blocks=True) != expected.split("|"):
+            raise ValueError(f"unverified SQLite misuse result in {entry}")
+    owner.tables["sqlite_misuse", 0] = {address}
+
+
+def _binding_value(name, op, args, facts):
+    src = facts.get(args[1]) if len(args) > 1 else None
+    if op in ("l32i", "l32i.n") and src == "statement" and int(args[2], 0) == 100:
+        return "parameter_base"
+    if op in ("addi", "addi.n") and src == "bind_index" and int(args[2], 0) == -1:
+        return "parameter_index"
+    if (op == "extui" and args[2:] == ["0", "16"]
+            and (src == "parameter_index" or name == "sqlite3_clear_bindings")):
+        return "parameter_index"
+    if (op == "addx4" and args[1] == args[2]
+            and src in ("parameter_index", "bind_index")):
+        return "index5" if src == "parameter_index" else "bind5"
+    if op == "slli" and src in ("index5", "bind5") and int(args[2], 0) == 3:
+        return "index40" if src == "index5" else "bind40"
+    if op in ("addi", "addi.n") and src == "bind40" and int(args[2], 0) == -40:
+        return "index40"
+    if op == "addx8" and src == "index5" and facts.get(args[2]) == "parameter_base":
+        return "owned_cell"
+    if op in ("add", "add.n") and {src, facts.get(args[2])} == {"index40", "parameter_base"}:
+        return "owned_cell"
+
+
+# Only direct Rust calls on the exclusive statement loan qualify.
+# Calls inside prepare, reset, step and text/blob conversion remain open.
 SCALARS = {"sqlite3_column_type", "sqlite3_column_int64", "sqlite3_column_double"}
 OOM = "sqlite3OomFault$isra$0"
 
 
 def verify_scalars(rust, reachable):
-    """Check that the specialized frames are confined to the three row reads."""
+    """Confine specialized frames to row reads and parameter updates."""
     data = rust["platform"]
     graph = data["functions"]
     names = {pc: n["name"] for pc, n in graph.items()}
@@ -316,36 +365,45 @@ def verify_scalars(rust, reachable):
             incoming.setdefault(child, set()).add(pc)
 
     scoped = {OOM, "sqlite3Error", "sqlite3ErrorFinish", "sqlite3SystemError",
-              "sqlite3VdbeMemSetNull", "columnMem", "columnMallocFailure", "apiHandleError"}
-    if missing := (SCALARS | scoped) - set(names.values()):
-        raise ValueError(f"missing SQLite row paths {sorted(missing)}")
+              "columnMem", "columnMallocFailure", "apiHandleError", "vdbeUnbind"} | RELEASE
+    # The same unconditional MISUSE return and logger dispatch also serve
+    # sqlite3_config and sqlite3_extended_errcode. Neither borrows a Mem.
+    shared = {"sqlite3MisuseError", "sqlite3ReportError"}
+    entries = SCALARS | BINDINGS
+    if missing := (entries | scoped | shared) - set(names.values()):
+        raise ValueError(f"missing SQLite statement paths {sorted(missing)}")
     for pc, name in names.items():
-        if name in SCALARS and any(caller not in rust["functions"] or
+        if name in entries and any(caller not in rust["functions"] or
                 rust["functions"][caller]["platform_callees"].get(pc) != name
                 for caller in incoming.get(pc, ())):
-            raise ValueError(f"nested SQLite row access at {name}")
+            raise ValueError(f"nested SQLite statement access at {name}")
     roots = [r["address"] for r in data["roots"].values()]
-    other = reachable(roots, SCALARS)
+    other = reachable(roots, entries)
     if unexpected := scoped & {names[pc] for pc in other}:
         raise ValueError(f"unverified SQLite error context {sorted(unexpected)}")
     for pc, name in names.items():
-        if name in ("sqlite3VdbeMemSetNull", "sqlite3SystemError", OOM) and graph[pc]["callees"]:
-            raise ValueError(f"unexpected callback under scalar read in {name}")
+        if name in ("sqlite3VdbeMemSetNull", "sqlite3VdbeMemSetInt64", "sqlite3SystemError", OOM) and graph[pc]["callees"]:
+            raise ValueError(f"unexpected callback under statement loan in {name}")
 
 
 # The pinned engine owns db->pErr exclusively. sqlite3ErrorWithMsg uses
 # SQLITE_DYNAMIC (buffer becomes zMalloc), sqlite3VdbeTransferError uses
 # SQLITE_TRANSIENT (copied). Neither creates MEM_Dyn or MEM_Agg. A plain
 # value, NULL or this buffer therefore never invokes a destructor here.
-# Reject a loan of any other Mem, including an ordinary result column.
+# Only db->pErr and aVar slots qualify. Never infer this for a result column.
 # All incoming arguments are checked at each linked CALL8/CALLX8.
 def scalar_inputs(owner):
     for name in ("sqlite3Error", "sqlite3ErrorFinish", "sqlite3SystemError"):
         owner.inputs[owner.by_name[name][0]] = {"a3": "scalar_error"}
-    owner.inputs[owner.by_name["sqlite3VdbeMemSetNull"][0]] = {"a2": "error_cell"}
+    for name in RELEASE:
+        owner.inputs[owner.by_name[name][0]] = {"a2": "owned_cell"}
+    owner.inputs[owner.by_name["vdbeUnbind"][0]] = {
+        "a2": "statement", "a3": "parameter_index"}
 
 
 def scalar_initial(name):
+    if name in BINDINGS:
+        return {"a2": "statement", "a3": "bind_index"}
     if name == "sqlite3ErrorFinish":
         return {"a2": "error_db"}
     if name == OOM:
@@ -357,13 +415,15 @@ def scalar_initial(name):
 
 
 def scalar_compute(name, op, args, facts):
+    if name in PARAMETERS and (value := _binding_value(name, op, args, facts)) is not None:
+        return value
     if (name == OOM and op in ("l32i", "l32i.n")
             and facts.get(args[1]) == "row_db" and int(args[2], 0) == 0x114):
         return frozenset([0])
-    # SQLITE_RANGE (out-of-range column) or SQLITE_NOMEM. Neither
-    # yields SQLITE_IOERR after SQLite's 0xfb mask, so xGetLastError
+    # SQLITE_RANGE, SQLITE_NOMEM and the checked SQLITE_MISUSE result
+    # cannot yield SQLITE_IOERR after SQLite's 0xfb mask. xGetLastError
     # cannot be called. Follow both outcomes of all earlier checks.
-    if (name in ("columnMem", "apiHandleError") and op in ("movi", "movi.n")
+    if (name in PARAMETERS | {"columnMem", "apiHandleError"} and op in ("movi", "movi.n")
             and int(args[1], 0) in (7, 25)):
         return "scalar_error"
     if name == "sqlite3SystemError":
@@ -373,10 +433,10 @@ def scalar_compute(name, op, args, facts):
             return "masked_error"
     if (name == "sqlite3ErrorFinish" and op in ("l32i", "l32i.n")
             and facts.get(args[1]) == "error_db" and int(args[2], 0) == 0x124):
-        return "error_cell"
-    if name == "sqlite3VdbeMemSetNull":
-        if op == "l16ui" and facts.get(args[1]) == "error_cell" and int(args[2], 0) == 16:
-            return "error_flags"
+        return "owned_cell"
+    if name in RELEASE:
+        if op == "l16ui" and facts.get(args[1]) == "owned_cell" and int(args[2], 0) == 16:
+            return "owned_flags"
         if op.startswith("movi") and int(args[1], 0) == -7:
             return "negative_seven"
         if op == "slli" and facts.get(args[1]) == "negative_seven" and int(args[2], 0) == 12:
@@ -387,6 +447,6 @@ def scalar_branch(name, op, args, facts):
     if (name == "sqlite3SystemError" and op == "bnei" and facts.get(args[0]) == "masked_error"
             and int(args[1], 0) == 10):
         return True
-    if (name == "sqlite3VdbeMemSetNull" and op == "bnone"
-            and facts.get(args[0]) == "dynamic_mask" and facts.get(args[1]) == "error_flags"):
-        return True
+    if (name in RELEASE and op in ("bnone", "bany")
+            and facts.get(args[0]) == "dynamic_mask" and facts.get(args[1]) == "owned_flags"):
+        return op == "bnone"

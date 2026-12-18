@@ -390,7 +390,7 @@ def _private_slots(code, frame, platform=None):
 
 
 def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=0,
-          platform=None):
+          platform=None, transient=()):
     """Prove fixed SP and resolve every reachable call. Keep only must-facts."""
     code = decode(disassembly, start, size, frame, disassemble_at=disassemble_at,
                   before=before, platform=platform)
@@ -500,6 +500,11 @@ def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=
             if isinstance(target, frozenset):
                 if platform:
                     platform.check_arguments(target, facts, pc)
+                # Neither the original statement nor a reprepare may inherit
+                # a destructor. Check the fifth CALL8 argument on *every*
+                # incoming path to each text/blob bind, including joins.
+                if transient and target & transient and facts.get("a14") != "transient":
+                    raise ValueError(f"unverified SQLite destructor at {pc:#x}")
                 callees.update(target)
             elif name == PRESSURE and target in ("read", "start"):
                 callbacks.add(target)
@@ -527,6 +532,8 @@ def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=
             facts.pop(dest, None)
             if result is not None:
                 facts[dest] = result
+            elif transient and op in ("movi", "movi.n") and int(args[1], 0) == -1:
+                facts[dest] = "transient"
             elif op == "l32r":
                 literal = re.search(r"\(([0-9a-f]+)(?: |\))", args[1])
                 if literal:
@@ -718,6 +725,7 @@ def check(objdump, elf, symbols, frame_sets, evidence=None, *, recovery=False):
         sqrtf = int(matches[0], 16)
         math[sqrtf] = (98, "__ieee754_sqrtf")
     imports = {a: name for a, _, name in symbols if name in DIRECT_IMPORTS}
+    transient = {a for a, name in imports.items() if name in ("sqlite3_bind_text", "sqlite3_bind_blob")}
     native = {}
     frames, graph = {}, {}
     pending = deque(functions)
@@ -736,7 +744,8 @@ def check(objdump, elf, symbols, frame_sets, evidence=None, *, recovery=False):
                 "--stop-address=%#x" % (address+size), str(elf)], text=True)
 
         graph[address] = calls(disassemble(address), address, size, frames[address], name,
-                               disassemble_at=disassemble if name in MATH_HELPERS else None)
+                               disassemble_at=disassemble if name in MATH_HELPERS else None,
+                               transient=transient)
         native[address] = graph[address].intersection(imports)
         graph[address] -= native[address]
         if address == sqrtf and (frames[address] != 16 or graph[address]):
