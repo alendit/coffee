@@ -3,6 +3,7 @@
 //! No receipt from the device can promote an unverified upload.
 use super::record::{Id, MAX_IMAGE, crc32, read_hex};
 use core::mem::{MaybeUninit, offset_of};
+pub(super) mod receive;
 mod status;
 
 const GOOD: u8 = 1;
@@ -37,6 +38,7 @@ pub struct Authority {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct Upload {
     size: u32,
     digest: Id,

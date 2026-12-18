@@ -86,7 +86,6 @@ coffee_ota_release_scanner_t s_ota_upload_release_scanner = {};
 bool s_ota_upload_integrity_active = false;
 coffee_usb_ota_poc_lookup_t s_usb_ota_poc_status_lookup =
     COFFEE_USB_OTA_POC_LOOKUP_ABSENT;
-bool s_usb_ota_poc_operation_pending = false;
 void *s_ota_queue = reinterpret_cast<void *>(1);
 int s_lock = 0;
 #define portENTER_CRITICAL(lock) ((void)(lock))
@@ -382,10 +381,12 @@ static bool test_legacy_admission_is_fenced_by_usb_poc_authority() {
         return false;
     }
     s_usb_ota_poc_status_lookup = COFFEE_USB_OTA_POC_LOOKUP_ABSENT;
-    s_usb_ota_poc_operation_pending = true;
-    const bool blocked = coffee_data_plane_ota_upload_stream(
-        transaction, 0, 12, nullptr, 0, 1) == 0;
-    s_usb_ota_poc_operation_pending = false;
+    assert(!coffee_receive_control(true));  // SD writer is active
+    set_ota_state(kOtaIdle);
+    assert(coffee_receive_control(true));
+    const bool blocked = coffee_data_plane_ota_upload_begin(
+        requested, body.size(), snapshot().sha256, release_id) == 0;
+    assert(coffee_receive_control(false));
     return blocked;
 }
 

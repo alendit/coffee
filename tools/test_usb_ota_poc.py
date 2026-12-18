@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 from tools.rust_host import rust_link_args
-from tools.native_source import read_native_source
+from tools.native_source import extract_function, read_native_source
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -173,11 +173,8 @@ class UsbOtaPocTests(unittest.TestCase):
             "void refresh_usb_ota_poc_main_health_diagnostic(")
         refresh = native[refresh_start:
             native.index("bool ota_journal_files_present(", refresh_start)]
-        getter_start = native.index(
-            'extern "C" bool coffee_data_plane_usb_ota_poc_diagnostics(')
-        getter = native[getter_start:
-            native.index('static uint8_t *allocate_usb_ota_poc_receive_buffer()',
-                         getter_start)]
+        getter = extract_function(
+            native, 'extern "C" bool coffee_data_plane_usb_ota_poc_diagnostics(')
         fixture = (ROOT / "tools/native_transport/test_usb_ota_poc_diagnostics.cpp").read_text()
         fixture = fixture.replace("// COFFEE_PUBLISH_USB_OTA_POC_DIAGNOSTICS", publish)
         fixture = fixture.replace("// COFFEE_REFRESH_USB_OTA_POC_MAIN_HEALTH", refresh)
@@ -205,101 +202,25 @@ class UsbOtaPocTests(unittest.TestCase):
         if compiler is None or cxx is None:
             self.skipTest("C/C++ compiler unavailable")
         native = read_native_source("data_plane.cpp")
-        writer_helper_start = native.index("const char *write_usb_ota_poc_block(")
-        writer_helper = native[writer_helper_start:
-            native.index("void process_usb_ota_poc_receive_write(",
-                         writer_helper_start)]
-        write_start = native.index("void process_usb_ota_poc_receive_write(")
-        write_body = native[write_start:
-            native.index("void process_usb_ota_poc_http_stream(", write_start)]
-        http_stream_start = native.index("void process_usb_ota_poc_http_stream(")
-        http_stream_body = native[http_stream_start:
-            native.index("void process_usb_ota_poc_receive_finish(",
-                         http_stream_start)]
-        finish_start = native.index("void process_usb_ota_poc_receive_finish(")
-        finish_body = native[finish_start:
-            native.index("void process_usb_ota_poc_receive_abort(", finish_start)]
-        receive_helpers_start = native.index(
-            "const char *usb_ota_poc_receive_path(")
-        receive_helpers = native[receive_helpers_start:
-            native.index("void fail_usb_ota_poc_receive_begin(",
-                         receive_helpers_start)]
-        cleanup_start = native.index("void usb_ota_poc_receive_cleanup(")
-        cleanup_body = native[cleanup_start:
-            native.index("void fail_usb_ota_poc_receive_begin(", cleanup_start)]
-        begin_start = native.index("void process_usb_ota_poc_receive_begin(")
-        begin_body = native[begin_start:
-            native.index("void process_usb_ota_poc_receive_write(", begin_start)]
-        self.assertNotIn("s_usb_ota_poc_last_receive_stats", cleanup_body)
-        self.assertIn("memset(&s_usb_ota_poc_last_receive_stats", begin_body)
-        abort_start = native.index("void process_usb_ota_poc_receive_abort(")
-        abort_body = native[abort_start:
-            native.index("bool confirm_running_usb_ota_poc(", abort_start)]
-        api_start = native.index(
-            'extern "C" bool coffee_data_plane_usb_ota_poc_receive_write(')
-        api_body = native[api_start:
-            native.index('extern "C" bool coffee_data_plane_usb_ota_poc_receive_finish(',
-                         api_start)]
-        finish_api_start = native.index(
-            'extern "C" bool coffee_data_plane_usb_ota_poc_receive_finish(')
-        finish_api = native[finish_api_start:
-            native.index('extern "C" bool coffee_data_plane_usb_ota_poc_receive_abort(',
-                         finish_api_start)]
-        status_start = native.index(
-            'extern "C" bool coffee_data_plane_usb_ota_poc_status(')
-        status_api = native[status_start:
-            native.index('extern "C" bool coffee_data_plane_usb_ota_poc_diagnostics(',
-                         status_start)]
-        dual_status_start = native.index("static bool dual_slot_ota_status(")
-        dual_status_body = native[dual_status_start:
-            native.index('extern "C" bool coffee_data_plane_ota_status(',
-                         dual_status_start)]
-        http_api_start = native.index(
-            'extern "C" uint32_t coffee_data_plane_usb_ota_poc_http_receive_stream(')
-        http_api_body = native[http_api_start:
-            native.index('extern "C" uint32_t coffee_data_plane_usb_ota_poc_provision(',
-                         http_api_start)]
-        abort_api_start = native.index(
-            'extern "C" bool coffee_data_plane_usb_ota_poc_receive_abort(')
-        abort_api_body = native[abort_api_start:
-            native.index('extern "C" uint32_t coffee_data_plane_usb_ota_poc_http_receive_stream(',
-                         abort_api_start)]
-        self.assertLess(writer_helper.index("fwrite("),
-                        writer_helper.index("s_usb_ota_poc_fwrite_us +="))
-        self.assertLess(writer_helper.index("mbedtls_sha256_update"),
-                        writer_helper.index("s_usb_ota_poc_sha_update_us +="))
-        self.assertIn("write_usb_ota_poc_block", write_body)
-        self.assertIn("coffee_network_stream_start", http_stream_body)
-        self.assertIn("coffee_network_stream_finish", http_stream_body)
-        self.assertLess(http_stream_body.index("written != command.length"),
-                        http_stream_body.index("sync_file("))
-        self.assertLess(http_stream_body.index("sync_file("),
-                        http_stream_body.index("s_usb_ota_poc_http_durable_bytes ="))
-        self.assertIn("s_usb_ota_poc_http_durable_bytes", http_stream_body)
-        self.assertIn("coffee_usb_ota_poc_candidate_matches", native)
-        self.assertIn("s_usb_ota_poc_last_receive_stats.finish_us", finish_body)
-        self.assertLess(api_body.index("wait_usb_ota_poc_command"),
-                        api_body.index("s_usb_ota_poc_storage_wait_us +="))
-        template = (
-            ROOT / "tools/native_transport/test_usb_ota_poc_receive.cpp"
-        ).read_text()
-        fixture = template.replace("// COFFEE_RECEIVE_HELPERS", receive_helpers)
-        allocation_start = native.index("static uint8_t *allocate_usb_ota_poc_receive_buffer()")
-        allocation = native[allocation_start:
-            native.index("static bool usb_ota_poc_receive_begin_impl(", allocation_start)]
-        fixture = fixture.replace("// COFFEE_RECEIVE_ALLOCATION", allocation)
-        fixture = fixture.replace("// COFFEE_STATUS_API", status_api)
-        fixture = fixture.replace("// COFFEE_DUAL_SLOT_UPLOAD_STATUS",
-                                  dual_status_body)
-        fixture = fixture.replace("// COFFEE_WRITE_POC_BLOCK", writer_helper)
-        fixture = fixture.replace("// COFFEE_PROCESS_RECEIVE_WRITE", write_body)
-        fixture = fixture.replace("// COFFEE_PROCESS_HTTP_STREAM", http_stream_body)
-        fixture = fixture.replace("// COFFEE_PROCESS_RECEIVE_FINISH", finish_body)
-        fixture = fixture.replace("// COFFEE_PROCESS_RECEIVE_ABORT", abort_body)
-        fixture = fixture.replace("// COFFEE_RECEIVE_WRITE_API", api_body)
-        fixture = fixture.replace("// COFFEE_RECEIVE_FINISH_API", finish_api)
-        fixture = fixture.replace("// COFFEE_RECEIVE_ABORT_API", abort_api_body)
-        fixture = fixture.replace("// COFFEE_HTTP_RECEIVE_API", http_api_body)
+        def body(start, end):
+            first = native.index(start)
+            return native[first:native.index(end, first)]
+
+        fixture = (ROOT / "tools/native_transport/test_usb_ota_poc_receive.cpp").read_text()
+        fixture = fixture.replace("// COFFEE_RECEIVE_PLATFORM", "\n".join((
+            body("void set_job(uint32_t id,", "bool complete_job_payload("),
+            body("uint32_t new_job(uint8_t kind,", "void set_job_file("),
+            body("bool valid_ota_id(", "void record_ota_rebooting_frame("),
+            body("coffee_usb_ota_poc_lookup_t usb_ota_poc_lookup_snapshot()",
+                 "void publish_usb_ota_poc("),
+            body("bool usb_ota_poc_legacy_work_active_locked()",
+                 "class UsbOtaPocFatReservation"),
+            extract_function(native, "bool enqueue_ota(OtaCommand *command)"),
+            body('extern "C" bool coffee_data_plane_usb_ota_poc_status(',
+                 'extern "C" bool coffee_data_plane_usb_ota_poc_diagnostics('),
+            body("static bool dual_slot_ota_status(",
+                 'extern "C" bool coffee_data_plane_ota_status('),
+        )))
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
             for name in ('freertos/FreeRTOS.h', 'freertos/queue.h',
@@ -354,49 +275,6 @@ class UsbOtaPocTests(unittest.TestCase):
         self.assertNotIn("socket", receiver)
         self.assertIn("static void yield_usb_poc_reader", source)
         self.assertIn("vTaskDelay(1)", source)
-
-    def test_storage_owner_commits_good_before_truncate_and_ready_after_sync(self):
-        native = read_native_source("data_plane.cpp")
-        writer_helper_start = native.index("const char *write_usb_ota_poc_block(")
-        writer_helper = native[writer_helper_start:
-            native.index("void process_usb_ota_poc_receive_write(",
-                         writer_helper_start)]
-        begin_start = native.index("void process_usb_ota_poc_receive_begin(")
-        begin = native[begin_start:
-                       native.index("void process_usb_ota_poc_receive_write(",
-                                    begin_start)]
-        write_start = native.index("void process_usb_ota_poc_receive_write(")
-        write = native[write_start:
-                       native.index("void process_usb_ota_poc_http_stream(",
-                                    write_start)]
-        finish_start = native.index("void process_usb_ota_poc_receive_finish(")
-        finish = native[finish_start:
-                        native.index("void process_usb_ota_poc_receive_abort(",
-                                     finish_start)]
-        begin_api_start = native.index(
-            'static bool usb_ota_poc_receive_begin_impl(')
-        begin_api = native[begin_api_start:
-            native.index('extern "C" bool coffee_data_plane_usb_ota_poc_receive_begin(',
-                         begin_api_start)]
-        write_api_start = native.index(
-            'extern "C" bool coffee_data_plane_usb_ota_poc_receive_write(')
-        write_api = native[write_api_start:
-            native.index('extern "C" bool coffee_data_plane_usb_ota_poc_receive_finish(',
-                         write_api_start)]
-        self.assertLess(begin_api.index("allocate_usb_ota_poc_receive_buffer()"),
-                        begin_api.index("enqueue_usb_ota_poc"))
-        self.assertLess(begin.index("coffee_usb_ota_poc_nvs_persist(&next)"),
-                        begin.index('fopen(path, "wb")'))
-        self.assertIn("usb_ota_poc_reserve_storage()", begin)
-        self.assertIn("write_usb_ota_poc_block", write)
-        self.assertIn("mbedtls_sha256_update", writer_helper)
-        self.assertNotIn("sync_file", write)
-        self.assertEqual(finish.count("sync_file("), 1)
-        self.assertLess(finish.index("sync_file("),
-                        finish.index("coffee_usb_ota_poc_finish_upload"))
-        self.assertLess(finish.index("coffee_usb_ota_poc_nvs_persist(&next)"),
-                        finish.index("usb_ota_poc_receive_cleanup"))
-        self.assertIn("wait_usb_ota_poc_command", write_api)
 
     def test_recovery_and_main_owner_wiring_preserves_authority_order(self):
         native = read_native_source("data_plane.cpp")

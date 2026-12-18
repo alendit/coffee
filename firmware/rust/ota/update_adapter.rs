@@ -6,7 +6,10 @@ use super::{
     update::Update,
 };
 use crate::snapshots::{UpdateRequest, UploadStatus};
-use core::{cell::UnsafeCell, slice};
+use core::{cell::UnsafeCell, ptr::NonNull, slice};
+mod receive;
+
+pub(super) struct Buffer(NonNull<u8>);
 
 struct Shared(UnsafeCell<Update>);
 // SAFETY: the single data-plane lock excludes every other reader or
@@ -65,12 +68,14 @@ unsafe extern "C" fn coffee_update_state(state: u8, message: *const u8) {
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_update_busy() -> bool {
-    unsafe { locked(|owner| owner.busy()) }
+    unsafe { locked(|owner| owner.usb.storage() || owner.busy()) }
 }
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_update_streaming() -> bool {
     unsafe { locked(|owner| owner.streaming()) }
 }
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_update_usb_stream(in_use: bool) -> bool {
     unsafe { locked(|owner| owner.usb_stream(in_use)) }

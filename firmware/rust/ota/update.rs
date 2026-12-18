@@ -22,9 +22,17 @@ pub(super) struct Update {
     begin_job: u32,
     pending: bool,
     batch: Batch,
+    pub(super) usb: super::usb::receive::Receiver,
 }
 
 impl UpdateRequest {
+    pub(super) fn valid_stream(&self, size: u32) -> bool {
+        self.socket_fd >= 0
+            && (1..=1024 * 1024).contains(&self.length)
+            && self.prefix_length <= 512
+            && u32::from(self.prefix_length) <= self.length
+            && self.length <= size.saturating_sub(self.offset)
+    }
     fn valid_image(&self) -> bool {
         (1..=MAX_IMAGE).contains(&self.size_bytes)
             && valid_id(&self.sha256)
@@ -39,6 +47,7 @@ impl Update {
         begin_job: 0,
         pending: false,
         batch: Batch::Available,
+        usb: super::usb::receive::Receiver::EMPTY,
     };
 
     pub(super) fn observe(&self, id: Option<&Id>, out: &mut UploadStatus) -> bool {
@@ -108,7 +117,8 @@ impl Update {
         if req.kind == CONFIRM {
             return valid_id(&req.release_id);
         }
-        if usb_blocked || !valid_id(&req.transaction_id) {
+        if usb_blocked || self.usb.pending() || self.usb.storage() || !valid_id(&req.transaction_id)
+        {
             return false;
         }
         let status = &self.status;
@@ -198,12 +208,8 @@ impl Update {
         let s = &self.status;
         !self.streaming()
             && s.state == RECEIVING
-            && req.socket_fd >= 0
             && req.offset == s.received_bytes
-            && (1..=1024 * 1024).contains(&req.length)
-            && req.prefix_length <= 512
-            && u32::from(req.prefix_length) <= req.length
-            && req.length <= s.size_bytes.saturating_sub(req.offset)
+            && req.valid_stream(s.size_bytes)
     }
     pub(super) fn current(&self, req: &UpdateRequest) -> bool {
         let s = &self.status;

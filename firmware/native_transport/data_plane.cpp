@@ -295,34 +295,9 @@ coffee_usb_ota_poc_record_t s_usb_ota_poc_status_record = {};
 coffee_usb_ota_poc_lookup_t s_usb_ota_poc_status_lookup =
     COFFEE_USB_OTA_POC_LOOKUP_ERROR;
 coffee_usb_ota_poc_diagnostics_t s_usb_ota_poc_diagnostics = {};
-bool s_usb_ota_poc_operation_pending = false;
-bool s_usb_ota_poc_storage_active = false;
-uint8_t *s_usb_ota_poc_receive_buffer = nullptr;
-uint32_t s_usb_ota_poc_receive_lease = 0;
-uint32_t s_usb_ota_poc_next_lease = 1;
-uint32_t s_usb_ota_poc_inflight_job_id = 0;
-uint8_t s_usb_ota_poc_inflight_job_state = 0;
-bool s_usb_ota_poc_receive_begin_pending = false;
-bool s_usb_ota_poc_receive_active = false;
-bool s_usb_ota_poc_receive_failed = false;
-bool s_usb_ota_poc_http_receive = false;
+// The storage task alone operates these driver handles.
 bool s_usb_ota_poc_receive_hash_active = false;
 FILE *s_usb_ota_poc_receive_file = nullptr;
-coffee_usb_ota_poc_upload_t s_usb_ota_poc_upload = {};
-uint32_t s_usb_ota_poc_received_bytes = 0;
-uint32_t s_usb_ota_poc_http_durable_bytes = 0;
-uint8_t s_usb_ota_poc_target_slot = 0;
-uint64_t s_usb_ota_poc_write_total_us = 0;
-uint64_t s_usb_ota_poc_fwrite_us = 0;
-uint64_t s_usb_ota_poc_sha_update_us = 0;
-uint64_t s_usb_ota_poc_storage_wait_us = 0;
-uint64_t s_usb_ota_poc_finish_us = 0;
-uint64_t s_usb_ota_poc_sync_us = 0;
-uint64_t s_usb_ota_poc_phase_started_us = 0;
-uint64_t s_usb_ota_poc_block_started_us = 0;
-uint64_t s_usb_ota_poc_wait_started_us = 0;
-uint64_t s_usb_ota_poc_finish_started_us = 0;
-coffee_usb_ota_poc_receive_stats_t s_usb_ota_poc_last_receive_stats = {};
 mbedtls_sha256_context s_usb_ota_poc_receive_hash = {};
 
 uint64_t now_us() {

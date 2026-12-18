@@ -324,88 +324,10 @@ bool enqueue_ota(OtaCommand *command) {
     if (s_ota_queue == nullptr || command == nullptr) return false;
     command->job_id = new_job(
         command->kind == kOtaCommandCandidateRestore ? 3 : 4, 1);
+    if (command->job_id == 0) return false;
     if (xQueueSend(s_ota_queue, command, 0) != pdTRUE) {
         set_job(command->job_id, 3, "native OTA queue is full");
         return false;
     }
     return true;
-}
-
-bool enqueue_usb_ota_poc(OtaCommand *command) {
-    if (s_ota_queue == nullptr || command == nullptr) return false;
-    command->job_id = new_job(4, 1);
-    if (command->job_id == 0) return false;
-    portENTER_CRITICAL(&s_lock);
-    const bool available = s_usb_ota_poc_inflight_job_id == 0;
-    if (available) {
-        s_usb_ota_poc_inflight_job_id = command->job_id;
-        s_usb_ota_poc_inflight_job_state = 0;
-    }
-    portEXIT_CRITICAL(&s_lock);
-    if (!available) {
-        set_job(command->job_id, 3, "USB POC storage command is already in flight");
-        return false;
-    }
-    if (xQueueSend(s_ota_queue, command, pdMS_TO_TICKS(5000)) != pdTRUE) {
-        portENTER_CRITICAL(&s_lock);
-        if (s_usb_ota_poc_inflight_job_id == command->job_id) {
-            s_usb_ota_poc_inflight_job_id = 0;
-            s_usb_ota_poc_inflight_job_state = 0;
-        }
-        portEXIT_CRITICAL(&s_lock);
-        set_job(command->job_id, 3, "USB POC storage queue timed out");
-        return false;
-    }
-    return true;
-}
-
-void complete_usb_ota_poc_command(uint32_t job_id, uint8_t state,
-                                  const char *error = nullptr) {
-    if (error == nullptr) set_job(job_id, state);
-    else set_job(job_id, state, error);
-    portENTER_CRITICAL(&s_lock);
-    if (s_usb_ota_poc_inflight_job_id == job_id) {
-        s_usb_ota_poc_inflight_job_state = state;
-    }
-    portEXIT_CRITICAL(&s_lock);
-}
-
-bool wait_usb_ota_poc_command(uint32_t job_id, uint32_t timeout_ms,
-                              uint8_t *terminal_state) {
-    const uint64_t deadline_us = now_us() +
-        static_cast<uint64_t>(timeout_ms) * 1000ULL;
-    bool timed_out = false;
-    for (;;) {
-        portENTER_CRITICAL(&s_lock);
-        const bool matched = s_usb_ota_poc_inflight_job_id == job_id;
-        const uint8_t state = matched ? s_usb_ota_poc_inflight_job_state : 0;
-        if (matched && state != 0) {
-            s_usb_ota_poc_inflight_job_id = 0;
-            s_usb_ota_poc_inflight_job_state = 0;
-            portEXIT_CRITICAL(&s_lock);
-            if (terminal_state != nullptr) *terminal_state = state;
-            return state == 2 && !timed_out;
-        }
-        portEXIT_CRITICAL(&s_lock);
-        if (now_us() >= deadline_us) timed_out = true;
-        // Even after timeout, settle the storage owner before the caller can
-        // reuse or free the shared DMA buffer.
-        vTaskDelay(1);
-    }
-}
-
-void clear_usb_ota_poc_receive_admission(uint32_t lease) {
-    uint8_t *buffer = nullptr;
-    portENTER_CRITICAL(&s_lock);
-    if (lease != 0 && lease == s_usb_ota_poc_receive_lease &&
-        s_usb_ota_poc_receive_begin_pending &&
-        !s_usb_ota_poc_receive_active) {
-        buffer = s_usb_ota_poc_receive_buffer;
-        s_usb_ota_poc_receive_buffer = nullptr;
-        s_usb_ota_poc_receive_lease = 0;
-        s_usb_ota_poc_receive_begin_pending = false;
-        s_usb_ota_poc_operation_pending = false;
-    }
-    portEXIT_CRITICAL(&s_lock);
-    if (buffer != nullptr) heap_caps_free(buffer);
 }

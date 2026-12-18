@@ -655,7 +655,7 @@ def _source_callers():
         "storage_service": (
             ("data_plane_storage_worker.inc.hpp", "void storage_service("),),
         "process_ota_command": (
-            ("data_plane_ota_processing.inc.hpp",
+            ("usb_receiver.inc.hpp",
              "void process_usb_ota_poc_http_stream("),),
         "coffee_shot_store_open": (
             ("shot_store_lifecycle.inc.hpp",

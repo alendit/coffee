@@ -199,7 +199,7 @@ class FirmwareReceiptTests(unittest.TestCase):
             path = Path(output) / "changed.json"
             for change in ("image", "cycle", "peak", "callback", "overflow",
                            "driver", "prefix", "allocation", "import", "task_budget",
-                           "telemetry", "detached_recorder", "ring_method", "creation",
+                           "telemetry", "detached_recorder", "detached_receiver", "ring_method", "creation",
                            "gatt", "radio_start", "coexistence", "cleanup", "controller", "yield",
                            "mixer", "mixer_budget", "panel", "speaker", "network", "touch_device", "storage_owner", "storage_reserve",
                            "watch_limit", "receiver_limit", "receiver_entry", "statement_prefix", "admission_prefix", "query_prefix", "storage_journal", "storage_limit", "storage_entry", "storage_dispatch",
@@ -260,16 +260,17 @@ class FirmwareReceiptTests(unittest.TestCase):
                         rust["storage"]["native_depths"].pop("journal")
                     elif change == "telemetry":
                         rust["platform"]["roots"]["coffee_telemetry_task"]["prefix_bytes"] = 16
-                    elif change == "detached_recorder":
+                    elif change in ("detached_recorder", "detached_receiver"):
+                        # Closed Rust subtrees have incoming edges in the
+                        # platform graph and bodies in the Rust graph.
                         graph = rust["platform"]["functions"]
-                        # The live projection is a closed Rust subtree. Its address
-                        # is a destination in the platform graph, its body lives
-                        # in the Rust graph.
-                        recorder = next(a for a, n in rust["functions"].items()
-                                        if n["name"] == "coffee_cycle_live")
+                        name = ("coffee_receive_synced" if change == "detached_receiver"
+                                else "coffee_cycle_live")
+                        address = next(a for a, n in rust["functions"].items()
+                                       if n["name"] == name)
                         for caller in graph.values():
-                            if recorder in caller["callees"]:
-                                caller["callees"].remove(recorder)
+                            if address in caller["callees"]:
+                                caller["callees"].remove(address)
                     elif change in ("fat", "storage_nvs", "sha", "mixer", "panel", "speaker", "network",
                                     "ring_method", "controller", "yield", "touch_device", "adc",
                                     "bus_teardown", "sql_config", "sql_error", "radio", "gatt", "radio_start", "coexistence", "cleanup"):

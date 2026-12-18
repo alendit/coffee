@@ -296,7 +296,7 @@ bool backup_running_main(const OtaCommand &command, ActivationScratch &scratch,
 }
 
 bool usb_ota_poc_legacy_work_active_locked() {
-    return s_usb_ota_poc_storage_active || coffee_update_busy();
+    return coffee_update_busy();
 }
 
 bool usb_ota_poc_legacy_work_active() {
@@ -308,16 +308,14 @@ bool usb_ota_poc_legacy_work_active() {
 
 bool usb_ota_poc_reserve_storage() {
     portENTER_CRITICAL(&s_lock);
-    const bool reserve = !usb_ota_poc_legacy_work_active_locked() &&
-        s_ota_upload_file == nullptr;
-    if (reserve) s_usb_ota_poc_storage_active = true;
+    const bool reserve = s_ota_upload_file == nullptr && coffee_receive_storage(true);
     portEXIT_CRITICAL(&s_lock);
     return reserve;
 }
 
 void usb_ota_poc_release_storage() {
     portENTER_CRITICAL(&s_lock);
-    s_usb_ota_poc_storage_active = false;
+    coffee_receive_storage(false);
     portEXIT_CRITICAL(&s_lock);
 }
 
@@ -343,7 +341,7 @@ class UsbOtaPocFatReservation {
 
 void usb_ota_poc_finish_job(uint32_t job_id, const char *error = nullptr) {
     portENTER_CRITICAL(&s_lock);
-    s_usb_ota_poc_operation_pending = false;
+    coffee_receive_control(false);
     portEXIT_CRITICAL(&s_lock);
     if (error == nullptr) set_job(job_id, 2);
     else set_job(job_id, 3, error);
@@ -515,352 +513,14 @@ void process_usb_ota_poc_activate(const OtaCommand &command,
         return;
     }
     portENTER_CRITICAL(&s_lock);
-    s_usb_ota_poc_operation_pending = false;
+    coffee_receive_control(false);
     portEXIT_CRITICAL(&s_lock);
     set_job(command.job_id, 2);
     vTaskDelay(pdMS_TO_TICKS(100));
     esp_restart();
 }
 
-const char *usb_ota_poc_receive_path(uint8_t slot) {
-    if (slot == 0) return COFFEE_USB_OTA_POC_SLOT0_PATH;
-    if (slot == 1) return COFFEE_USB_OTA_POC_SLOT1_PATH;
-    return nullptr;
-}
-
-bool usb_ota_poc_receive_lease_matches(uint32_t lease) {
-    portENTER_CRITICAL(&s_lock);
-    const bool matches = lease != 0 && lease == s_usb_ota_poc_receive_lease &&
-        s_usb_ota_poc_receive_buffer != nullptr;
-    portEXIT_CRITICAL(&s_lock);
-    return matches;
-}
-
-void usb_ota_poc_receive_cleanup(uint32_t lease, bool remove_partial,
-                                 bool release_storage) {
-    if (!usb_ota_poc_receive_lease_matches(lease)) return;
-    if (s_usb_ota_poc_receive_file != nullptr) {
-        (void)fclose(s_usb_ota_poc_receive_file);
-        s_usb_ota_poc_receive_file = nullptr;
-    }
-    if (s_usb_ota_poc_receive_hash_active) {
-        mbedtls_sha256_free(&s_usb_ota_poc_receive_hash);
-        s_usb_ota_poc_receive_hash_active = false;
-    }
-    if (remove_partial) {
-        const char *path = usb_ota_poc_receive_path(s_usb_ota_poc_target_slot);
-        if (path != nullptr) (void)remove(path);
-    }
-    uint8_t *buffer = s_usb_ota_poc_receive_buffer;
-    heap_caps_free(buffer);
-    portENTER_CRITICAL(&s_lock);
-    s_usb_ota_poc_receive_buffer = nullptr;
-    s_usb_ota_poc_receive_lease = 0;
-    s_usb_ota_poc_receive_begin_pending = false;
-    s_usb_ota_poc_receive_active = false;
-    s_usb_ota_poc_receive_failed = false;
-    s_usb_ota_poc_http_receive = false;
-    s_usb_ota_poc_received_bytes = 0;
-    s_usb_ota_poc_http_durable_bytes = 0;
-    s_usb_ota_poc_write_total_us = 0;
-    s_usb_ota_poc_fwrite_us = 0;
-    s_usb_ota_poc_sha_update_us = 0;
-    s_usb_ota_poc_storage_wait_us = 0;
-    s_usb_ota_poc_finish_us = 0;
-    s_usb_ota_poc_sync_us = 0;
-    s_usb_ota_poc_target_slot = 0;
-    memset(&s_usb_ota_poc_upload, 0, sizeof(s_usb_ota_poc_upload));
-    if (s_usb_ota_poc_inflight_job_id == 0) {
-        s_usb_ota_poc_inflight_job_state = 0;
-    }
-    portEXIT_CRITICAL(&s_lock);
-    if (release_storage) usb_ota_poc_release_storage();
-}
-
-void fail_usb_ota_poc_receive_begin(const OtaCommand &command,
-                                    const char *message,
-                                    bool reserved_storage,
-                                    bool remove_partial = false) {
-    usb_ota_poc_receive_cleanup(command.poc_lease, remove_partial,
-                                reserved_storage);
-    complete_usb_ota_poc_command(command.job_id, 3, message);
-}
-
-void process_usb_ota_poc_receive_begin(const OtaCommand &command,
-                                       bool mounted) {
-    if (!mounted || command.size_bytes == 0 ||
-        command.size_bytes > COFFEE_USB_OTA_POC_MAIN_MAX_BYTES ||
-        command.poc_buffer == nullptr ||
-        command.poc_buffer != s_usb_ota_poc_receive_buffer ||
-        command.poc_lease != s_usb_ota_poc_receive_lease ||
-        !s_usb_ota_poc_receive_begin_pending ||
-        !valid_ota_id(command.sha256) || !valid_ota_id(command.release_id) ||
-        s_usb_ota_poc_lookup != COFFEE_USB_OTA_POC_LOOKUP_PRESENT ||
-        (s_usb_ota_poc_record.state != COFFEE_USB_OTA_POC_GOOD &&
-         s_usb_ota_poc_record.state != COFFEE_USB_OTA_POC_READY)) {
-        fail_usb_ota_poc_receive_begin(
-            command, "USB POC receive admission changed", false);
-        return;
-    }
-    if (!usb_ota_poc_reserve_storage()) {
-        fail_usb_ota_poc_receive_begin(
-            command, "SD writer or legacy OTA is active", false);
-        return;
-    }
-    // Keep the previous completed receipt available until a new receive is
-    // actually admitted; cleanup must not erase the result just finalized.
-    memset(&s_usb_ota_poc_last_receive_stats, 0,
-           sizeof(s_usb_ota_poc_last_receive_stats));
-    coffee_usb_ota_poc_record_t next = s_usb_ota_poc_record;
-    coffee_usb_ota_poc_upload_t upload = {};
-    uint8_t target = 0;
-    if (!coffee_usb_ota_poc_begin_upload(
-            &next, command.size_bytes, command.sha256, command.release_id,
-            command.fail_candidate_boot, &upload)) {
-        fail_usb_ota_poc_receive_begin(
-            command, "USB POC state cannot admit a fresh receive", true);
-        return;
-    }
-    target = upload.target_slot;
-    // Clearing the candidate authority to GOOD is durable before the
-    // alternate fixed slot is opened with wb.
-    if (!coffee_usb_ota_poc_nvs_persist(&next)) {
-        fail_usb_ota_poc_receive_begin(
-            command, "cannot durably clear candidate before receive", true);
-        return;
-    }
-    publish_usb_ota_poc(COFFEE_USB_OTA_POC_LOOKUP_PRESENT, &next);
-    s_usb_ota_poc_target_slot = target;
-    const char *path = usb_ota_poc_receive_path(target);
-    if (path == nullptr) {
-        fail_usb_ota_poc_receive_begin(
-            command, "invalid USB POC target slot", true);
-        return;
-    }
-    s_usb_ota_poc_receive_file = fopen(path, "wb");
-    if (s_usb_ota_poc_receive_file == nullptr) {
-        fail_usb_ota_poc_receive_begin(
-            command, "cannot open alternate USB POC slot", true, true);
-        return;
-    }
-    if (setvbuf(s_usb_ota_poc_receive_file, nullptr, _IONBF, 0) != 0) {
-        fail_usb_ota_poc_receive_begin(
-            command, "cannot configure USB POC slot writer", true, true);
-        return;
-    }
-    mbedtls_sha256_init(&s_usb_ota_poc_receive_hash);
-    if (mbedtls_sha256_starts(&s_usb_ota_poc_receive_hash, 0) != 0) {
-        fail_usb_ota_poc_receive_begin(
-            command, "cannot initialize USB POC streaming hash", true, true);
-        return;
-    }
-    s_usb_ota_poc_receive_hash_active = true;
-    s_usb_ota_poc_upload = upload;
-    s_usb_ota_poc_received_bytes = 0;
-    s_usb_ota_poc_write_total_us = 0;
-    s_usb_ota_poc_sync_us = 0;
-    s_usb_ota_poc_receive_failed = false;
-    portENTER_CRITICAL(&s_lock);
-    s_usb_ota_poc_receive_begin_pending = false;
-    s_usb_ota_poc_receive_active = true;
-    s_usb_ota_poc_http_receive = command.poc_http;
-    s_usb_ota_poc_http_durable_bytes = 0;
-    portEXIT_CRITICAL(&s_lock);
-    complete_usb_ota_poc_command(command.job_id, 2);
-}
-
-// USB and HTTP feed the same DMA-safe slot writer and incremental image hash.
-__attribute__((noinline))
-const char *write_usb_ota_poc_block(uint32_t lease, const uint8_t *buffer,
-                                    uint32_t length, uint32_t offset) {
-    if (!s_usb_ota_poc_receive_active || s_usb_ota_poc_receive_failed ||
-        lease != s_usb_ota_poc_receive_lease ||
-        buffer != s_usb_ota_poc_receive_buffer ||
-        length == 0 || length > COFFEE_USB_OTA_POC_BLOCK_BYTES ||
-        s_usb_ota_poc_receive_file == nullptr ||
-        !s_usb_ota_poc_receive_hash_active ||
-        offset != s_usb_ota_poc_received_bytes ||
-        s_usb_ota_poc_received_bytes >
-            s_usb_ota_poc_upload.expected_size_bytes ||
-        length > s_usb_ota_poc_upload.expected_size_bytes -
-                 s_usb_ota_poc_received_bytes) {
-        return "stale or out-of-order USB POC block";
-    }
-    s_usb_ota_poc_block_started_us = now_us();
-    s_usb_ota_poc_phase_started_us = now_us();
-    const bool written = fwrite(buffer, 1, length,
-                                s_usb_ota_poc_receive_file) == length;
-    s_usb_ota_poc_fwrite_us += now_us() - s_usb_ota_poc_phase_started_us;
-    bool hashed = false;
-    if (written) {
-        s_usb_ota_poc_phase_started_us = now_us();
-        hashed = mbedtls_sha256_update(&s_usb_ota_poc_receive_hash,
-            buffer, length) == 0;
-        s_usb_ota_poc_sha_update_us +=
-            now_us() - s_usb_ota_poc_phase_started_us;
-    }
-    s_usb_ota_poc_write_total_us +=
-        now_us() - s_usb_ota_poc_block_started_us;
-    if (!hashed) {
-        portENTER_CRITICAL(&s_lock);
-        s_usb_ota_poc_receive_failed = true;
-        portEXIT_CRITICAL(&s_lock);
-        return "USB POC block write/hash failed";
-    }
-    portENTER_CRITICAL(&s_lock);
-    s_usb_ota_poc_received_bytes += length;
-    portEXIT_CRITICAL(&s_lock);
-    return nullptr;
-}
-
-void process_usb_ota_poc_receive_write(const OtaCommand &command) {
-    const char *error = write_usb_ota_poc_block(command.poc_lease,
-        command.poc_buffer, command.length, command.offset);
-    complete_usb_ota_poc_command(command.job_id, error == nullptr ? 2 : 3,
-                                 error);
-}
-
-void process_usb_ota_poc_http_stream(const OtaCommand &command, bool mounted) {
-    storage_set_operation("ota-poc-http-stream", false);
-    const char *error = nullptr;
-    uint32_t written = 0;
-    if (!mounted || !s_usb_ota_poc_receive_active ||
-        !s_usb_ota_poc_http_receive || s_usb_ota_poc_receive_failed ||
-        command.poc_lease != s_usb_ota_poc_receive_lease ||
-        command.poc_buffer != s_usb_ota_poc_receive_buffer ||
-        strcmp(command.transaction_id,
-               s_usb_ota_poc_upload.expected_sha256) != 0 ||
-        command.offset != s_usb_ota_poc_http_durable_bytes ||
-        command.length == 0 || command.length > kOtaHttpBatchMaxBytes ||
-        command.prefix_length > sizeof(s_ota_batch_buffer) ||
-        command.poc_buffer == nullptr) {
-        error = "dual-slot HTTP receive is not active at the requested offset";
-    } else if (!coffee_network_stream_start(command.socket_fd,
-            s_ota_batch_buffer, command.prefix_length, command.length)) {
-        error = "cannot start native dual-slot HTTP receiver";
-    } else {
-        const uint8_t *bytes = nullptr;
-        size_t length = 0;
-        while (coffee_network_stream_next(&bytes, &length)) {
-            size_t cursor = 0;
-            while (cursor < length) {
-                size_t count = length - cursor;
-                if (count > COFFEE_USB_OTA_POC_BLOCK_BYTES)
-                    count = COFFEE_USB_OTA_POC_BLOCK_BYTES;
-                memcpy(command.poc_buffer, bytes + cursor, count);
-                const char *write_error = write_usb_ota_poc_block(
-                    command.poc_lease, command.poc_buffer,
-                    static_cast<uint32_t>(count), s_usb_ota_poc_received_bytes);
-                if (write_error != nullptr) {
-                    error = write_error;
-                    break;
-                }
-                cursor += count;
-                written += static_cast<uint32_t>(count);
-            }
-            coffee_network_stream_release();
-            if (error != nullptr) break;
-        }
-        const char *network_error = coffee_network_stream_finish();
-        if (error == nullptr) error = network_error;
-        if (error == nullptr && written != command.length)
-            error = "dual-slot HTTP body length mismatch";
-    }
-
-    // Retain fully written/hash-updated blocks after a broken connection so
-    // the sender can query progress and retry the remaining bytes.
-    const bool sync_failed = !s_usb_ota_poc_receive_failed &&
-        s_usb_ota_poc_received_bytes > s_usb_ota_poc_http_durable_bytes &&
-        !sync_file(s_usb_ota_poc_receive_file);
-    if (sync_failed) error = "dual-slot HTTP batch sync failed";
-    portENTER_CRITICAL(&s_lock);
-    if (sync_failed) s_usb_ota_poc_receive_failed = true;
-    if (!s_usb_ota_poc_receive_failed) {
-        s_usb_ota_poc_http_durable_bytes = s_usb_ota_poc_received_bytes;
-    }
-    coffee_update_usb_stream(false);
-    portEXIT_CRITICAL(&s_lock);
-    if (error == nullptr) set_job(command.job_id, 2);
-    else set_job(command.job_id, 3, error);
-}
-
-void process_usb_ota_poc_receive_finish(const OtaCommand &command) {
-    if (!s_usb_ota_poc_receive_active || s_usb_ota_poc_receive_failed ||
-        command.poc_lease != s_usb_ota_poc_receive_lease ||
-        s_usb_ota_poc_received_bytes !=
-            s_usb_ota_poc_upload.expected_size_bytes ||
-        s_usb_ota_poc_receive_file == nullptr ||
-        !s_usb_ota_poc_receive_hash_active) {
-        complete_usb_ota_poc_command(command.job_id, 3,
-                                     "USB POC receive is incomplete");
-        return;
-    }
-    s_usb_ota_poc_finish_started_us = now_us();
-    const uint64_t sync_started_us = now_us();
-    bool ok = sync_file(s_usb_ota_poc_receive_file);
-    s_usb_ota_poc_sync_us = now_us() - sync_started_us;
-    FILE *file = s_usb_ota_poc_receive_file;
-    s_usb_ota_poc_receive_file = nullptr;
-    if (fclose(file) != 0) ok = false;
-    uint8_t digest[32] = {};
-    char actual_sha256[65] = {};
-    static const char hex[] = "0123456789abcdef";
-    if (ok && mbedtls_sha256_finish(&s_usb_ota_poc_receive_hash,
-                                    digest) != 0) ok = false;
-    mbedtls_sha256_free(&s_usb_ota_poc_receive_hash);
-    s_usb_ota_poc_receive_hash_active = false;
-    for (size_t i = 0; ok && i < sizeof(digest); ++i) {
-        actual_sha256[i * 2U] = hex[digest[i] >> 4U];
-        actual_sha256[i * 2U + 1U] = hex[digest[i] & 0x0fU];
-    }
-    actual_sha256[64] = '\0';
-    coffee_usb_ota_poc_record_t next = s_usb_ota_poc_record;
-    if (ok && coffee_usb_ota_poc_finish_upload(
-            &next, &s_usb_ota_poc_upload, s_usb_ota_poc_received_bytes,
-            actual_sha256, s_usb_ota_poc_upload.expected_release_id) &&
-        coffee_usb_ota_poc_nvs_persist(&next)) {
-        s_usb_ota_poc_finish_us =
-            now_us() - s_usb_ota_poc_finish_started_us;
-        publish_usb_ota_poc(COFFEE_USB_OTA_POC_LOOKUP_PRESENT, &next);
-        s_usb_ota_poc_last_receive_stats.bytes_received =
-            s_usb_ota_poc_received_bytes;
-        s_usb_ota_poc_last_receive_stats.block_bytes =
-            COFFEE_USB_OTA_POC_BLOCK_BYTES;
-        s_usb_ota_poc_last_receive_stats.slot = s_usb_ota_poc_target_slot;
-        s_usb_ota_poc_last_receive_stats.generation = next.generation;
-        s_usb_ota_poc_last_receive_stats.write_total_us =
-            s_usb_ota_poc_write_total_us;
-        s_usb_ota_poc_last_receive_stats.fwrite_us =
-            s_usb_ota_poc_fwrite_us;
-        s_usb_ota_poc_last_receive_stats.sha_update_us =
-            s_usb_ota_poc_sha_update_us;
-        s_usb_ota_poc_last_receive_stats.storage_wait_us =
-            s_usb_ota_poc_storage_wait_us;
-        s_usb_ota_poc_last_receive_stats.finish_us =
-            s_usb_ota_poc_finish_us;
-        s_usb_ota_poc_last_receive_stats.sync_us = s_usb_ota_poc_sync_us;
-        usb_ota_poc_receive_cleanup(command.poc_lease, false, true);
-        complete_usb_ota_poc_command(command.job_id, 2);
-        return;
-    }
-    s_usb_ota_poc_finish_us =
-        now_us() - s_usb_ota_poc_finish_started_us;
-    usb_ota_poc_receive_cleanup(command.poc_lease, true, true);
-    complete_usb_ota_poc_command(command.job_id, 3,
-                                 ok ? "USB POC SHA/manifest mismatch or READY commit failed" :
-                                      "USB POC final sync or close failed");
-}
-
-void process_usb_ota_poc_receive_abort(const OtaCommand &command) {
-    if (command.poc_lease != s_usb_ota_poc_receive_lease ||
-        s_usb_ota_poc_receive_buffer == nullptr) {
-        complete_usb_ota_poc_command(command.job_id, 3,
-                                     "USB POC receive lease is stale");
-        return;
-    }
-    usb_ota_poc_receive_cleanup(command.poc_lease, true, true);
-    complete_usb_ota_poc_command(command.job_id, 2);
-}
+#include "usb_receiver.inc.hpp"
 
 bool confirm_running_usb_ota_poc(const OtaCommand &command,
                                  uint32_t job_id) {

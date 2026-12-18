@@ -25,8 +25,10 @@ constexpr uint8_t kOtaCommandPocReceiveWrite = 11;
 constexpr uint8_t kOtaCommandPocReceiveFinish = 12;
 constexpr uint8_t kOtaCommandPocReceiveAbort = 13;
 constexpr uint8_t kOtaCommandPocReceiveHttpStream = 14;
-// A detached queue descriptor. The USB adapter alone appends a buffer
-// loan and lease. The SD owner receives only these fixed-width fields.
+static_assert(COFFEE_USB_OTA_POC_BLOCK_BYTES == 8192, "USB staging block size");
+
+// Both backends use this detached queue descriptor. A lease identifies
+// the USB block. Its address never travels in the queue.
 typedef struct {
     uint32_t job_id;
     uint32_t size_bytes;
@@ -38,6 +40,8 @@ typedef struct {
     uint8_t poc_target_slot;
     bool machine_off;
     bool poc_http;
+    bool fail_candidate_boot;
+    uint32_t poc_lease;
     uint32_t expected_generation;
     char transaction_id[COFFEE_OTA_ID_BYTES];
     char sha256[COFFEE_OTA_ID_BYTES];
@@ -57,8 +61,25 @@ bool coffee_update_dual_status(const coffee_usb_ota_poc_record_t *record,
     const char *id, const coffee_usb_ota_poc_upload_t *receiving, uint32_t durable,
     bool failed, coffee_ota_upload_status_t *out);
 bool coffee_update_busy();
-bool coffee_update_streaming();
-bool coffee_update_usb_stream(bool in_use);
+bool coffee_receive_control(bool claim);
+bool coffee_receive_storage(bool claim);
+bool coffee_receive_claim(coffee_update_request_t *req, uint8_t *block, const coffee_usb_ota_poc_record_t *current);
+void coffee_receive_refused(const coffee_update_request_t *req);
+void coffee_receive_complete(uint32_t job, uint8_t state);
+uint8_t coffee_receive_poll(coffee_update_request_t *req, uint64_t wait, coffee_usb_ota_poc_receive_stats_t *stats);
+bool coffee_receive_opening(const coffee_update_request_t *req);
+bool coffee_receive_opened(const coffee_update_request_t *req, const coffee_usb_ota_poc_upload_t *upload);
+uint8_t *coffee_receive_release(uint32_t lease);
+uint8_t *coffee_receive_block(uint32_t lease, uint32_t offset, uint32_t length);
+void coffee_receive_wrote(uint32_t lease, uint32_t length, uint64_t written, uint64_t hashed, uint64_t total);
+uint32_t coffee_receive_http(const char *id, bool abort);
+bool coffee_receive_stream(coffee_update_request_t *req);
+uint8_t *coffee_receive_body(const coffee_update_request_t *req);
+bool coffee_receive_unsynced(uint32_t lease);
+void coffee_receive_synced(uint32_t lease, bool failed);
+bool coffee_receive_ready(uint32_t lease, coffee_usb_ota_poc_upload_t *upload);
+void coffee_receive_finished(uint32_t generation, uint64_t elapsed, uint64_t sync);
+bool coffee_receive_snapshot(coffee_usb_ota_poc_upload_t *upload, uint32_t *durable, bool *failed);
 bool coffee_update_admit(coffee_update_request_t *request, bool usb_blocked,
                          uint64_t now, uint64_t last_activity);
 void coffee_update_delivered(const coffee_update_request_t *request, bool sent);
@@ -71,5 +92,7 @@ void coffee_update_journal(const coffee_ota_record_t *record, bool loaded);
 void coffee_update_activating(const coffee_update_request_t *request);
 #ifndef ESP_PLATFORM
 void coffee_update_reset();
+bool coffee_update_streaming();
+bool coffee_update_usb_stream(bool in_use);
 #endif
 }

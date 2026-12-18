@@ -31,6 +31,7 @@ const HEADERS: &[&str] = &[
     "recovery_commands",
     "recorder_commands",
     "storage_commands",
+    "usb_ota_poc",
     "update_commands",
     "ota_display",
     "transport_core",
@@ -146,6 +147,7 @@ const RECORDS: &[(&str, &str)] = &[
     ("recipe_progress", "Progress"),
     ("ota_upload_status", "UploadStatus"),
     ("update_request", "UpdateRequest"),
+    ("usb_ota_poc_receive_stats", "ReceiveStats"),
     ("display_ui_graph", "Graph"),
     ("display_ui_command", "UiCommand"),
     ("display_cursor", "Cursor"),
@@ -288,10 +290,14 @@ fn main() {
         for line in items.lines() {
             if let Some(item) = line.trim().strip_prefix(prefix) {
                 let (tag, value) = item.trim_end_matches([',', ';']).split_once(" = ").unwrap();
-                if tag.starts_with("Poc") {
+                if matches!(tag, "PocProvision" | "PocActivate") {
                     continue;
                 }
-                let name = if tag == "CandidateRestore" {
+                let name = if tag == "PocReceiveHttpStream" {
+                    "RECEIVE_STREAM".into()
+                } else if let Some(kind) = tag.strip_prefix("PocReceive") {
+                    format!("RECEIVE_{}", kind.to_ascii_uppercase())
+                } else if tag == "CandidateRestore" {
                     "RESTORE".into()
                 } else {
                     tag.to_ascii_uppercase()

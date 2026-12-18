@@ -7,11 +7,7 @@
 
 #include "update_commands.h"
 
-struct OtaCommand : coffee_update_request_t {
-    uint8_t *poc_buffer;
-    uint32_t poc_lease;
-    bool fail_candidate_boot;
-};
+using OtaCommand = coffee_update_request_t;
 static_assert(sizeof(OtaCommand) <= 256, "OTA queue descriptors must stay off large stack frames");
 
 // Activation, candidate scanning and capture JSONL writes are serialized.
