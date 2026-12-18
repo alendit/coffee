@@ -10,9 +10,9 @@ fn allocate_id(event: &mut RecipeEvent) {
     let mut random = [0; 16];
     io::coffee_record_random(&mut random);
     let digits = b"0123456789abcdef";
-    for (out, byte) in event.provisional_shot_id.chunks_exact_mut(2).zip(random) {
-        out[0] = digits[usize::from(byte >> 4)];
-        out[1] = digits[usize::from(byte & 15)];
+    for (i, &byte) in random.iter().enumerate() {
+        event.provisional_shot_id[i * 2] = digits[usize::from(byte >> 4)];
+        event.provisional_shot_id[i * 2 + 1] = digits[usize::from(byte & 15)];
     }
 }
 
