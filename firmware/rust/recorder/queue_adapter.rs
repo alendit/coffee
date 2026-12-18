@@ -48,6 +48,8 @@ pub(super) fn receipt(event: &ShotEvent, depth: Option<u32>) {
     });
 }
 
+// Reuse the producer's access slot on the queue-unavailable path.
+#[inline(always)]
 pub(super) fn latch(event: &ShotEvent, dropped: bool) -> u32 {
     locked(|q, _| {
         let generation = q.latch(event, dropped);

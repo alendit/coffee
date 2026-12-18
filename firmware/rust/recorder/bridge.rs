@@ -1,6 +1,7 @@
 //! Synchronous telemetry boundary. The owner sees only the payload selected
 //! by the command. Input views expire before the next queue receive.
 use super::*;
+#[cfg(not(target_arch = "xtensa"))]
 use core::ffi::c_void;
 include!(concat!(env!("OUT_DIR"), "/recorder_commands.rs"));
 

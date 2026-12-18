@@ -617,6 +617,9 @@ impl Cup {
         }
         false
     }
+    // Finish the scale calculation before retaining any frames for
+    // queue delivery or the storage-loss snapshot.
+    #[inline(never)]
     pub(super) fn observe(&mut self, event: &ScaleEvent, update: &mut Update) {
         let selection =
             event.kind == SCALE_QUALITY && event.reason == SCALE_REASON_DEVICE_SELECTION;
