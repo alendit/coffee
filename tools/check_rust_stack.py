@@ -188,9 +188,13 @@ SD_DRIVERS = IMAGE_DRIVERS | {"coffee_recover_phase", "coffee_recover_select"} |
         "directory", "load", "loaded", "persist", "state", "verified_size", "read",
         "begin", "write", "abort", "end",
     )}
-RECOVERY_CALLERS = {"coffee_recover_slots": SLOT_RECOVERY_DRIVERS,
+BOARD_DRIVERS = {"coffee_board_" + operation for operation in (
+    "bus", "device", "read", "write", "latch", "configure", "released",
+)} | {"mount_sd", "coffee_recover_phase", "coffee_recover_clock"}
+RECOVERY_CALLERS = {"coffee_recovery_mount": BOARD_DRIVERS,
+                    "coffee_recover_slots": SLOT_RECOVERY_DRIVERS,
                     "coffee_recover_sd": SD_DRIVERS}
-RECOVERY_DRIVERS = SLOT_RECOVERY_DRIVERS | SD_DRIVERS
+RECOVERY_DRIVERS = SLOT_RECOVERY_DRIVERS | SD_DRIVERS | BOARD_DRIVERS
 RECOVERY_ROOTS = OTA_COMMON | RECOVERY_CALLERS.keys() | {"coffee_recovery_step"}
 ROOTS = OTA_COMMON | {
     "coffee_recipes_stopped", "coffee_recipes_trace",

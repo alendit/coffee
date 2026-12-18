@@ -170,27 +170,6 @@ class Recovery(native.Platform):
                 raise ValueError(f"unknown recovery symbol {prefix}")
             return candidates[0]
 
-        def table(name, *fields):
-            start, size = location(name)
-            if not (0x3c000000 <= start < 0x3e000000 and size == len(fields) * 4):
-                raise ValueError(f"invalid flash table {name}")
-            for i, field in enumerate(fields):
-                if not field:
-                    continue
-                addr = self._word(self.elf, start + i * 4)
-                if self.symbols.get(addr, (0, ""))[1] != field:
-                    raise ValueError(f"unexpected {name} callback for {field}")
-                self.tables[start, i * 4] = {addr}
-            return start
-
-        # A callee can assume these inputs only because calls() checks each
-        # corresponding argument at every incoming call site in the graph.
-        def bind(name, reg, address):
-            self.inputs[location(name)[0]] = {reg: frozenset((address,))}
-
-        power = table("power_io", None, "sd_power_read_register", "sd_power_write_register")
-        for entry in ("coffee_recovery_enable_core_s3_sd_power", "read_register", "write_if_changed"):
-            bind(entry, "a2", power)
         self.noreturn.update(location(name)[0] for name in (
             "esp_restart", "recovery_error", "transaction_error", "run_usb_poc_recovery"))
         self.required_dispatches = set(self.inputs)
@@ -318,7 +297,12 @@ def verify(rust):
         reached = walk(graph, root)
         expanded.update(reached)
         effects = {graph[pc]["name"] for pc in reached}
-        required = {"mbedtls_sha256_update", "mbedtls_sha256_finish", "vfs_fat_read", "vTaskDelay"}
+        if entry == "coffee_recovery_mount":
+            required = {"i2c_new_master_bus", "i2c_master_bus_add_device", "i2c_master_transmit",
+                        "i2c_master_transmit_receive", "gpio_config", "esp_vfs_fat_sdspi_mount",
+                        "sdspi_host_do_transaction"}
+        else:
+            required = {"mbedtls_sha256_update", "mbedtls_sha256_finish", "vfs_fat_read", "vTaskDelay"}
         if entry == "coffee_recover_slots":
             required.update({"esp_partition_write", "esp_partition_erase_range",
                              "esp_ota_set_boot_partition", "nvs::NVSHandleSimple::commit()"})

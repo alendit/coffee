@@ -4,6 +4,10 @@
 //! A reset always resumes from the last durable record.
 #[cfg(any(feature = "update-host", target_arch = "xtensa"))]
 mod activation;
+#[cfg(any(feature = "board-host", target_arch = "xtensa"))]
+mod board;
+#[cfg(any(feature = "board-host", target_arch = "xtensa"))]
+mod board_adapter;
 #[cfg(any(
     test,
     feature = "update-host",

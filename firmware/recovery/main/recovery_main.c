@@ -27,7 +27,6 @@
 #include "ota_journal.h"
 #include "ota_transaction.h"
 #include "recovery_image_verifier.h"
-#include "recovery_platform.h"
 #include "recovery_commands.h"
 #include "coffee_panic_record.h"
 #include "usb_ota_poc.h"
@@ -67,14 +66,6 @@ static void save_recovery_diagnostic(const char *phase, const char *error) {
     if (result != ESP_OK) ESP_LOGE(TAG, "diagnostic persistence failed: %s",
                                    esp_err_to_name(result));
 }
-
-typedef struct {
-    i2c_master_bus_handle_t bus;
-    i2c_master_dev_handle_t aw9523;
-    i2c_master_dev_handle_t axp2101;
-} sd_power_i2c_t;
-
-static sd_power_i2c_t s_sd_power_i2c;
 
 static void log_recovery_phase(const char *phase) {
     s_recovery_phase = phase;
@@ -124,88 +115,7 @@ static void __attribute__((noreturn)) run_usb_poc_recovery(
     esp_restart();
 }
 
-static i2c_master_dev_handle_t sd_power_device(sd_power_i2c_t *state,
-                                               uint8_t address) {
-    if (state == NULL) return NULL;
-    if (address == 0x58) return state->aw9523;
-    if (address == 0x34) return state->axp2101;
-    return NULL;
-}
-
-static bool sd_power_read_register(void *context, uint8_t address,
-                                   uint8_t reg, uint8_t *value) {
-    i2c_master_dev_handle_t device =
-        sd_power_device((sd_power_i2c_t *)context, address);
-    return device != NULL && value != NULL &&
-        i2c_master_transmit_receive(device, &reg, sizeof(reg), value, 1, 100) ==
-            ESP_OK;
-}
-
-static bool sd_power_write_register(void *context, uint8_t address,
-                                    uint8_t reg, uint8_t value) {
-    i2c_master_dev_handle_t device =
-        sd_power_device((sd_power_i2c_t *)context, address);
-    uint8_t bytes[2] = {reg, value};
-    return device != NULL &&
-        i2c_master_transmit(device, bytes, sizeof(bytes), 100) == ESP_OK;
-}
-
-static const char *enable_core_s3_sd_power(void) {
-    i2c_master_bus_config_t bus_config = {};
-    bus_config.i2c_port = I2C_NUM_1;
-    bus_config.sda_io_num = GPIO_NUM_12;
-    bus_config.scl_io_num = GPIO_NUM_11;
-    bus_config.clk_source = I2C_CLK_SRC_DEFAULT;
-    bus_config.glitch_ignore_cnt = 7;
-    bus_config.intr_priority = 1;
-    bus_config.flags.enable_internal_pullup = true;
-    if (i2c_new_master_bus(&bus_config, &s_sd_power_i2c.bus) != ESP_OK) {
-        return "CoreS3 internal I2C bus init failed";
-    }
-
-    const i2c_device_config_t device_config = {
-        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
-        .device_address = 0x58,
-        .scl_speed_hz = 400000,
-    };
-    if (i2c_master_bus_add_device(s_sd_power_i2c.bus, &device_config,
-                                  &s_sd_power_i2c.aw9523) != ESP_OK) {
-        return "CoreS3 AW9523 I2C device setup failed";
-    }
-    i2c_device_config_t axp_config = device_config;
-    axp_config.device_address = 0x34;
-    if (i2c_master_bus_add_device(s_sd_power_i2c.bus, &axp_config,
-                                  &s_sd_power_i2c.axp2101) != ESP_OK) {
-        return "CoreS3 AXP2101 I2C device setup failed";
-    }
-
-    static const coffee_recovery_register_io_t power_io = {
-        .context = &s_sd_power_i2c,
-        .read_register = sd_power_read_register,
-        .write_register = sd_power_write_register,
-    };
-    coffee_recovery_power_result_t result =
-        coffee_recovery_enable_core_s3_sd_power(&power_io);
-    return result == COFFEE_RECOVERY_POWER_OK ? NULL :
-        coffee_recovery_power_error_name(result);
-}
-
-static bool deassert_shared_lcd_cs(void) {
-    // GPIO3 is the LCD CS on CoreS3; GPIO4 is SD CS. Both devices share SPI2.
-    // Preload high before enabling the pad as an output, then verify it.
-    if (gpio_set_level(GPIO_NUM_3, 1) != ESP_OK) return false;
-    gpio_config_t config = {};
-    config.pin_bit_mask = 1ULL << GPIO_NUM_3;
-    config.mode = GPIO_MODE_INPUT_OUTPUT;
-    config.pull_up_en = GPIO_PULLUP_ENABLE;
-    config.pull_down_en = GPIO_PULLDOWN_DISABLE;
-    config.intr_type = GPIO_INTR_DISABLE;
-    if (gpio_config(&config) != ESP_OK ||
-        gpio_set_level(GPIO_NUM_3, 1) != ESP_OK) {
-        return false;
-    }
-    return gpio_get_level(GPIO_NUM_3) == 1;
-}
+#include "recovery_board.inc.h"
 
 static bool init_recovery_usb_console(void) {
     usb_serial_jtag_driver_config_t config =
@@ -219,7 +129,7 @@ static bool init_recovery_usb_console(void) {
     return true;
 }
 
-static bool mount_sd(sdmmc_card_t **card) {
+bool mount_sd(sdmmc_card_t **card) {
     sdmmc_host_t host = SDSPI_HOST_DEFAULT();
     host.max_freq_khz = 10000;
     spi_bus_config_t bus = {};
@@ -333,30 +243,8 @@ void app_main(void) {
                 }
                 break;
             }
-            case COFFEE_RECOVERY_POWER: {
-                log_recovery_phase("core-s3-sd-power");
-                failure = enable_core_s3_sd_power();
-                if (!failure) log_recovery_phase("core-s3-sd-powered");
-                break;
-            }
-            case COFFEE_RECOVERY_RELEASE_LCD: {
-                log_recovery_phase("shared-lcd-cs-idle");
-                if (!deassert_shared_lcd_cs()) {
-                    failure = "cannot deassert CoreS3 LCD CS before SD SPI mount";
-                } else {
-                    log_recovery_phase("shared-lcd-cs-ready");
-                }
-                break;
-            }
             case COFFEE_RECOVERY_MOUNT: {
-                sdmmc_card_t *card = NULL;
-                log_recovery_phase("sd-mount");
-                s_sd_mount_started_us = (uint64_t)esp_timer_get_time();
-                if (!mount_sd(&card)) {
-                    failure = "SD card is absent or could not be mounted";
-                } else {
-                    log_recovery_phase("sd-mounted");
-                }
+                failure = coffee_recovery_mount(&s_sd_mount_started_us);
                 break;
             }
             case COFFEE_RECOVERY_AUTHORITY: {

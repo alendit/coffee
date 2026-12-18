@@ -14,9 +14,7 @@ impl Boot {
             (CONSOLE, 0) => INSPECT_SELF,
             (INSPECT_SELF, 1) => CONFIRM_SELF,
             (INSPECT_SELF | CONFIRM_SELF, 0) => CHECK_LAYOUT,
-            (CHECK_LAYOUT, 0) => POWER,
-            (POWER, 0) => RELEASE_LCD,
-            (RELEASE_LCD, 0) => MOUNT,
+            (CHECK_LAYOUT, 0) => MOUNT,
             (MOUNT, 0) => AUTHORITY,
             (AUTHORITY, 1) => USB,
             (AUTHORITY, 0) => TRANSACTION,
@@ -49,7 +47,7 @@ mod tests {
         if pending {
             assert_eq!(boot.next(1), CONFIRM_SELF);
         }
-        for action in [CHECK_LAYOUT, POWER, RELEASE_LCD, MOUNT, AUTHORITY] {
+        for action in [CHECK_LAYOUT, MOUNT, AUTHORITY] {
             assert_eq!(boot.next(0), action);
         }
         boot
@@ -71,15 +69,7 @@ mod tests {
 
     #[test]
     fn failed_confirmation_or_board_setup_cannot_start_writes() {
-        for failure in [
-            CONSOLE,
-            INSPECT_SELF,
-            CONFIRM_SELF,
-            CHECK_LAYOUT,
-            POWER,
-            RELEASE_LCD,
-            MOUNT,
-        ] {
+        for failure in [CONSOLE, INSPECT_SELF, CONFIRM_SELF, CHECK_LAYOUT, MOUNT] {
             let mut boot = Boot::default();
             let mut action = boot.next(0);
             for _ in 0..7 {

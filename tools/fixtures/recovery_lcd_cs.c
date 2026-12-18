@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
-#include "recovery_platform.h"
+#include <string.h>
 
 enum {
     ESP_OK, GPIO_MODE_INPUT, GPIO_MODE_OUTPUT, GPIO_MODE_INPUT_OUTPUT,
@@ -19,17 +19,21 @@ typedef struct {
 typedef struct { int dev_addr_length, device_address, scl_speed_hz; } i2c_device_config_t;
 typedef void *i2c_master_bus_handle_t;
 typedef uint8_t *i2c_master_dev_handle_t;
-typedef struct { i2c_master_bus_handle_t bus; i2c_master_dev_handle_t aw9523, axp2101; } sd_power_i2c_t;
-static sd_power_i2c_t s_sd_power_i2c;
+static uint8_t bus_token;
+static unsigned reads, writes, mounts, failed_read, failed_write, ignore_write;
+static bool fail_bus, fail_mount;
+static uint8_t fail_address, order[4];
 static uint8_t aw9523[256] = {[0x10] = 0x23}, axp2101[256] = {[0x03] = 0x4a};
 static int i2c_new_master_bus(const i2c_master_bus_config_t *config, i2c_master_bus_handle_t *bus) {
     if (config->i2c_port != I2C_NUM_1 || config->sda_io_num != 12 || config->scl_io_num != 11) return -1;
-    *bus = &s_sd_power_i2c;
+    if (fail_bus) return -1;
+    *bus = &bus_token;
     return ESP_OK;
 }
 static int i2c_master_bus_add_device(i2c_master_bus_handle_t bus, const i2c_device_config_t *config,
                                      i2c_master_dev_handle_t *device) {
-    if (bus != &s_sd_power_i2c || config->dev_addr_length != I2C_ADDR_BIT_LEN_7) return -1;
+    if (bus != &bus_token || config->dev_addr_length != I2C_ADDR_BIT_LEN_7 ||
+        config->device_address == fail_address || config->scl_speed_hz != 400000) return -1;
     if (config->device_address == 0x58) *device = aw9523;
     else if (config->device_address == 0x34) *device = axp2101;
     else return -1;
@@ -37,12 +41,16 @@ static int i2c_master_bus_add_device(i2c_master_bus_handle_t bus, const i2c_devi
 }
 static int i2c_master_transmit_receive(i2c_master_dev_handle_t device, const uint8_t *reg, size_t count,
                                        uint8_t *value, size_t length, int timeout) {
-    assert(count == 1 && length == 1);
+    assert(count == 1 && length == 1 && timeout == 100);
+    if (++reads == failed_read) return -1;
     *value = device[*reg];
     return ESP_OK;
 }
 static int i2c_master_transmit(i2c_master_dev_handle_t device, const uint8_t *message, size_t count, int timeout) {
-    assert(count == 2);
+    assert(count == 2 && timeout == 100 && writes < 4);
+    order[writes++] = message[0];
+    if (writes == failed_write) return -1;
+    if (writes == ignore_write) return ESP_OK;
     device[message[0]] = message[1];
     return ESP_OK;
 }
@@ -70,13 +78,63 @@ static int gpio_get_level(int pin) {
     return input_enabled && output_enabled && latch && !held_low;
 }
 
-#include "lcd_cs.inc"
+#include "recovery_board.inc.h"
+
+uint64_t coffee_recover_clock(void) { return 53; }
+void coffee_recover_phase(const char *phase) { assert(*phase); }
+bool mount_sd(void **card) {
+    assert(input_enabled && output_enabled && latch && !held_low);
+    assert(aw9523[0x03] == 0x95 && aw9523[0x05] == 0x55);
+    assert(axp2101[0x95] == 0xbc && axp2101[0x90] == 0x3d);
+    *card = &bus_token;
+    ++mounts;
+    return !fail_mount;
+}
+
+static void reset(void) {
+    aw9523[0x10] = 0x23;
+    aw9523[0x03] = 0x15;
+    aw9523[0x05] = 0xd5;
+    axp2101[0x03] = 0x4a;
+    axp2101[0x95] = 0xa5;
+    axp2101[0x90] = 0x35;
+    mounts = reads = writes = failed_read = failed_write = ignore_write = 0;
+    fail_bus = fail_mount = held_low = input_enabled = output_enabled = latch = false;
+    fail_address = 0;
+}
+
+static void blocked(unsigned count) {
+    uint64_t started = 0;
+    assert(coffee_recovery_mount(&started) != NULL);
+    assert(!started && !mounts && writes == count);
+}
 
 int main(void) {
-    assert(enable_core_s3_sd_power() == NULL);
-    assert((aw9523[0x03] & 0x80) && (axp2101[0x90] & 0x08));
-    assert(deassert_shared_lcd_cs());
-    assert(output_enabled && latch);
-    held_low = true;
-    assert(!deassert_shared_lcd_cs());
+    uint64_t started = 0;
+    reset();
+    assert(coffee_recovery_mount(&started) == NULL);
+    assert(started == 53 && mounts == 1 && writes == 4 && reads == 10);
+    assert(order[0] == 0x03 && order[1] == 0x05 && order[2] == 0x95 && order[3] == 0x90);
+    writes = 0;
+    assert(coffee_recovery_mount(&started) == NULL && !writes);
+
+    reset(); fail_bus = true; blocked(0);
+    reset(); fail_address = 0x58; blocked(0);
+    reset(); fail_address = 0x34; blocked(0);
+    reset(); aw9523[0x10] = 0; blocked(0);
+    reset(); axp2101[0x03] = 0; blocked(0);
+    for (unsigned i = 1; i <= 10; ++i) {
+        reset(); failed_read = i; blocked(i <= 6 ? 0 : 4);
+    }
+    for (unsigned i = 1; i <= 4; ++i) {
+        reset(); failed_write = i; blocked(i);
+        reset(); ignore_write = i; blocked(4);
+    }
+
+    reset(); held_low = true; blocked(4);
+    reset(); fail_mount = true; started = 0;
+    assert(strcmp(coffee_recovery_mount(&started),
+                  "SD card is absent or could not be mounted") == 0);
+    assert(mounts == 1 && started == 53);
+    return 0;
 }

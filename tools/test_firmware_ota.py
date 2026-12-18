@@ -185,45 +185,15 @@ class OtaLayoutTests(unittest.TestCase):
             self.assertTrue(sizes, "missing stack frame for " + name)
             self.assertLess(max(sizes), 2048, name)
 
-    def test_recovery_platform_register_and_yield_contracts(self):
-        compiler = shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
-        if compiler is None:
-            self.skipTest("a C compiler is required for the recovery platform witness")
-        platform = ROOT / "firmware/recovery/main/recovery_platform.c"
-        harness = ROOT / "tools/native_transport/test_recovery_platform.c"
-        with tempfile.TemporaryDirectory() as temporary:
-            binary = Path(temporary) / "test_recovery_platform"
-            built = subprocess.run(
-                [compiler, "-std=c99", "-Wall", "-Wextra", "-Werror",
-                 "-I", str(platform.parent), str(platform), str(harness),
-                 "-o", str(binary)], text=True, capture_output=True,
-                check=False)
-            self.assertEqual(built.returncode, 0, built.stderr)
-            completed = subprocess.run([str(binary)], text=True,
-                                       capture_output=True, check=False)
-            self.assertEqual(completed.returncode, 0, completed.stderr)
-
-    def test_recovery_console_power_and_shared_lcd_cs_precede_sd_mount(self):
-        recovery = (ROOT / "firmware/recovery/main/recovery_main.c").read_text()
+    def test_recovery_rail_and_lcd_admission_before_sd_mount(self):
         defaults = (ROOT / "firmware/recovery/sdkconfig.defaults").read_text()
-        app = recovery[recovery.index("void app_main(void)"):]
-        # On CoreS3 the LCD and SD card share SPI. Recovery has to power the
-        # card and release the LCD before the first mount, including on cold boot.
         self.assertRegex(defaults, r"(?m)^CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y$")
-        self.assertLess(app.index("enable_core_s3_sd_power()"),
-                        app.index("deassert_shared_lcd_cs()"))
-        self.assertLess(app.index("deassert_shared_lcd_cs()"), app.index("mount_sd("))
-        lcd_start = recovery.index("static bool deassert_shared_lcd_cs(void)")
-        power_start = recovery.index("static i2c_master_dev_handle_t sd_power_device(")
-        board_code = recovery[power_start:recovery.index("\n}", lcd_start) + 2]
         with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            (root / "lcd_cs.inc").write_text(board_code)
-            executable = root / "lcd-cs"
-            platform = ROOT / "firmware/recovery/main"
-            subprocess.run(["cc", "-std=c99", "-I", str(root), "-I", str(platform),
-                            str(platform / "recovery_platform.c"),
-                            str(ROOT / "tools/fixtures/recovery_lcd_cs.c"), "-o", str(executable)],
+            executable = Path(temporary) / "lcd-cs"
+            subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
+                            "-I", str(ROOT / "firmware/recovery/main"),
+                            str(ROOT / "tools/fixtures/recovery_lcd_cs.c"),
+                            *rust_link_args(feature="board-host"), "-o", str(executable)],
                            check=True)
             subprocess.run([str(executable)], check=True)
 
