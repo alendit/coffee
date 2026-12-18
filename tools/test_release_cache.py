@@ -10,6 +10,7 @@ from unittest import mock
 
 from firmware import release_cache
 from tools.native_source import read_native_source
+from tools.rust_host import rust_link_args
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -58,11 +59,11 @@ class NativeJournalStatusTests(unittest.TestCase):
                 "\n".join((load_ota, persist_ota, status_api)) + "\n",
                 encoding="utf-8")
             exe = root / "status"
-            subprocess.run(["c++", "-std=c++11", "-Wall", "-Wextra",
+            subprocess.run(["c++", "-std=c++17", "-Wall", "-Wextra",
                             "-Wno-missing-field-initializers", "-Wno-missing-braces",
                             "-Werror", "-I", str(native), "-I", str(root),
                             str(ROOT / "tools/fixtures/ota_status_release_ids.cpp"),
-                            "-o", str(exe)],
+                            *rust_link_args(), "-o", str(exe)],
                            check=True)
             subprocess.run([str(exe)], check=True)
 

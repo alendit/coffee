@@ -1,6 +1,7 @@
 #include "data_plane.h"
 #include "coffee_text.h"
 #include "ota_journal.h"
+#include "update_commands.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -20,14 +21,11 @@ typedef const char *mp_obj_t;
 #define ESP_LOGE(tag, format, ...) ((void)(tag), (void)(format))
 #define portENTER_CRITICAL(lock) ((void)(lock))
 #define portEXIT_CRITICAL(lock) ((void)(lock))
-#define kOtaConfirmed 3U
-#define kOtaStaged 2U
 
 static int s_lock;
 static coffee_ota_record_t journal_record;
 static coffee_ota_record_t written_record;
-static coffee_ota_upload_status_t s_ota_upload;
-static coffee_usb_ota_poc_lookup_t s_poc_lookup =
+static coffee_usb_ota_poc_lookup_t s_usb_ota_poc_status_lookup =
     COFFEE_USB_OTA_POC_LOOKUP_ABSENT;
 static bool saw_current;
 static bool saw_previous;
@@ -45,10 +43,6 @@ bool coffee_ota_journal_load_detailed(
     return true;
 }
 
-bool coffee_ota_record_valid(const coffee_ota_record_t *record) {
-    return record != nullptr;
-}
-
 bool coffee_ota_journal_write(const char *path,
                               const coffee_ota_record_t *record) {
     snprintf(written_path, sizeof(written_path), "%s", path);
@@ -58,7 +52,7 @@ bool coffee_ota_journal_write(const char *path,
 }
 
 coffee_usb_ota_poc_lookup_t usb_ota_poc_lookup_snapshot() {
-    return s_poc_lookup;
+    return s_usb_ota_poc_status_lookup;
 }
 
 bool dual_slot_ota_status(const char *, coffee_ota_upload_status_t *) {
@@ -79,7 +73,10 @@ static const char *ota_upload_state_name(uint8_t) { return "confirmed"; }
 
 static void store(const char *key, mp_obj_t value) {
     if (strcmp(key, "MP_QSTR_release_id") == 0) {
-        assert(value && strcmp(value, journal_record.candidate_release_id) == 0);
+        if (journal_record.candidate_release_id[0])
+            assert(value && strcmp(value, journal_record.candidate_release_id) == 0);
+        else
+            assert(value == mp_const_none);
         saw_current = true;
     } else if (strcmp(key, "MP_QSTR_previous_release_id") == 0) {
         if (journal_record.previous_release_id[0])
@@ -93,13 +90,17 @@ static void store(const char *key, mp_obj_t value) {
 #include "ota_journal_state.inc"
 #include "ota_status.inc"
 
-static void set_journal_ids(const char *candidate, const char *previous) {
-    memset(&journal_record, 0, sizeof(journal_record));
-    snprintf(journal_record.candidate_release_id,
-             sizeof(journal_record.candidate_release_id), "%s", candidate);
-    snprintf(journal_record.previous_release_id,
-             sizeof(journal_record.previous_release_id), "%s", previous);
+static void set_journal_ids(char previous_byte) {
+    char candidate[65] = {}, previous[65] = {};
+    memset(candidate, 'a', 64);
+    memset(previous, previous_byte, 64);
+    assert(coffee_ota_record_init(&journal_record, candidate, previous,
+                                  candidate, 1024, candidate));
+    journal_record.backup_bytes = 900;
+    memcpy(journal_record.backup_sha256, previous, sizeof(previous));
     journal_record.phase = COFFEE_OTA_PHASE_MAIN_CONFIRMED;
+    coffee_ota_record_seal(&journal_record);
+    assert(coffee_ota_record_valid(&journal_record));
 }
 
 static void assert_status_ids(void) {
@@ -111,25 +112,27 @@ static void assert_status_ids(void) {
 
 int main(void) {
     StorageJournal journal = {};
-    set_journal_ids("aaaaaaaa", "bbbbbbbb");
+    assert_status_ids();
+    set_journal_ids('b');
     assert(load_ota_record(journal));
-    assert(strcmp(s_ota_upload.release_id, "aaaaaaaa") == 0);
-    assert(strcmp(s_ota_upload.previous_release_id, "bbbbbbbb") == 0);
     assert_status_ids();
 
-    set_journal_ids("aaaaaaaa", "");
-    assert(load_ota_record(journal));
-    assert(s_ota_upload.previous_release_id[0] == '\0');
+    // A changed predecessor is invalid until resealed. The bad write
+    // must not change the workspace's last confirmed identity.
+    journal_record.previous_release_id[0] = 'c';
+    assert(!persist_ota_record(&journal, &journal_record));
+    assert(!saw_journal_write);
+    journal_record.previous_release_id[0] = 'b';
     assert_status_ids();
 
-    set_journal_ids("aaaaaaaa", "cccccccc");
+    set_journal_ids('c');
     assert(journal.slot == 1U);
     saw_journal_write = false;
     assert(persist_ota_record(&journal, &journal_record));
     assert(saw_journal_write && strcmp(written_path,
         "/sd/coffee-ota/journal.0") == 0);
-    assert(strcmp(written_record.previous_release_id, "cccccccc") == 0);
-    assert(strcmp(s_ota_upload.previous_release_id, "cccccccc") == 0);
+    assert(strcmp(written_record.previous_release_id, journal_record.previous_release_id) == 0);
+    assert_status_ids();
     journal_record = written_record;
     assert(load_ota_record(journal));
     assert_status_ids();
