@@ -22,6 +22,7 @@ pub(super) struct Update {
     begin_job: u32,
     pending: bool,
     batch: Batch,
+    prefix: [u8; 512],
     pub(super) slots: super::usb::authority::Slots,
     pub(super) usb: super::usb::receive::Receiver,
 }
@@ -48,6 +49,7 @@ impl Update {
         begin_job: 0,
         pending: false,
         batch: Batch::Available,
+        prefix: [0; 512],
         usb: super::usb::receive::Receiver::EMPTY,
         slots: super::usb::authority::Slots::EMPTY,
     };
@@ -68,8 +70,10 @@ impl Update {
     }
 
     pub(super) fn busy(&self) -> bool {
-        self.pending
-            || self.streaming()
+        self.pending || self.uploading()
+    }
+    fn uploading(&self) -> bool {
+        self.streaming()
             || matches!(
                 self.status.state,
                 QUEUED | RECEIVING | VERIFYING | ACTIVATING | REBOOTING
@@ -106,12 +110,51 @@ impl Update {
         }
     }
 
-    pub(super) fn admit(&mut self, req: &mut UpdateRequest, now: u64, activity: u64) -> bool {
+    // The reservation lasts until the worker joins the network receiver
+    // or the queue rejects this command. No workspace pointers survive.
+    pub(super) fn submit(
+        &mut self,
+        req: &mut UpdateRequest,
+        now: u64,
+        activity: u64,
+        prefix: &[u8],
+    ) -> bool {
+        if prefix.len() != usize::from(req.prefix_length)
+            || prefix.len() > self.prefix.len()
+            || (!prefix.is_empty() && !matches!(req.kind, STREAM | RECEIVE_STREAM))
+        {
+            return false;
+        }
+        let admitted = if req.kind == RECEIVE_STREAM {
+            self.stream(req)
+        } else {
+            self.admit(req, now, activity)
+        };
+        if admitted {
+            self.prefix[..prefix.len()].copy_from_slice(prefix);
+        }
+        admitted
+    }
+
+    #[cfg(any(feature = "update-host", target_arch = "xtensa"))]
+    pub(super) fn prefix(&self) -> &[u8; 512] {
+        &self.prefix
+    }
+
+    fn admit(&mut self, req: &mut UpdateRequest, now: u64, activity: u64) -> bool {
         if self.pending {
             return false;
         }
         if req.kind == CONFIRM {
-            return valid_id(&req.release_id);
+            if !valid_id(&req.release_id)
+                || self.uploading()
+                || self.usb.pending()
+                || self.usb.storage()
+            {
+                return false;
+            }
+            self.pending = true;
+            return true;
         }
         if !self.slots.absent()
             || self.usb.pending()
@@ -185,12 +228,17 @@ impl Update {
         if !sent {
             match req.kind {
                 BEGIN | COMPLETE => self.state(FAILED, b"native OTA queue is full"),
-                RESTORE => self.pending = false,
+                RESTORE | CONFIRM => self.pending = false,
+                RECEIVE_STREAM => self.synced_usb(req.poc_lease, false),
                 STREAM => self.batch = Batch::Available,
                 ACTIVATE => self.status.state = STAGED,
                 _ => {}
             }
         }
+    }
+    #[cfg(any(feature = "update-host", target_arch = "xtensa"))]
+    pub(super) fn confirmed(&mut self) {
+        self.pending = false;
     }
     pub(super) fn restore(&mut self, req: Option<&UpdateRequest>) {
         self.pending = false;
@@ -255,11 +303,11 @@ impl Update {
         }
     }
     pub(super) fn journal(&mut self, record: &Record, loaded: bool) {
+        // Mount retry or activation may read an older transaction.
+        // Never replace a live upload or its pinned identity.
+        let replace = loaded && !self.uploading();
         let s = &mut self.status;
-        // The activation worker may read an older journal to look for
-        // reusable backup bytes. Keep its reservation and pinned identity
-        // until that worker finishes checking both images.
-        if loaded && s.state != ACTIVATING {
+        if replace {
             if s.transaction_id != record.transaction {
                 self.begin_job = 0;
             }

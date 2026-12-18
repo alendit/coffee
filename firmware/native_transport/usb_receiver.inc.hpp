@@ -101,8 +101,6 @@ extern "C" void coffee_slot_receiving() {
     storage_set_operation("ota-poc-http-stream", false);
 }
 
-extern "C" const uint8_t *coffee_slot_prefix() { return s_ota_batch_buffer; }
-
 extern "C" const esp_partition_t *coffee_slot_main(uint8_t *code) {
     const auto *running = esp_ota_get_running_partition();
     const auto *main = esp_partition_find_first(

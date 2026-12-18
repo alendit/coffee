@@ -270,6 +270,7 @@ def verify(rust):
         return {graph[pc]["name"] for pc in reachable(entries)}
     healthy = effects("coffee::ota::journal::healthy")
     journal = {"coffee_stage_load", "coffee_stage_save", "coffee_stage_state",
+               "coffee_ota_untracked_boot_decision",
                "coffee_ota_journal_load_detailed", "coffee_ota_journal_write"}
     if (not journal | {"coffee_slot_mark_valid", "coffee_stage_describe"} <= healthy
             or healthy & {"coffee_stage_reader", "coffee_slot_hash_begin", "coffee_slot_read"}):

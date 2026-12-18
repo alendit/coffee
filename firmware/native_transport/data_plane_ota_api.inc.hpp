@@ -33,17 +33,14 @@ extern "C" bool coffee_data_plane_usb_ota_poc_diagnostics(
     return true;
 }
 
-#include "usb_receiver_api.inc.hpp"
-
 static uint32_t submit_update(OtaCommand &command, const uint8_t *prefix = nullptr) {
     if (s_ota_queue == nullptr || (command.prefix_length && !prefix)) return 0;
     const auto now = now_us();
     portENTER_CRITICAL(&s_lock);
     const bool submit = coffee_update_admit(&command,
-        now, s_last_uart_activity_us);
+        now, s_last_uart_activity_us, prefix);
     portEXIT_CRITICAL(&s_lock);
     if (!submit) return command.job_id;
-    if (command.prefix_length) memcpy(s_ota_batch_buffer, prefix, command.prefix_length);
     const bool sent = enqueue_ota(&command);
     portENTER_CRITICAL(&s_lock);
     coffee_update_delivered(&command, sent);
@@ -140,3 +137,5 @@ extern "C" uint32_t coffee_data_plane_ota_confirm_boot(
     if (!coffee_update_id(release_id, command.release_id)) return 0;
     return submit_update(command);
 }
+
+#include "usb_receiver_api.inc.hpp"

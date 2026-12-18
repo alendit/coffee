@@ -40,9 +40,9 @@ fn inspect(req: &Request, mounted: bool, scratch: &mut io::Scratch) -> Result {
     }
     io::operation(c"ota-verify-candidate", true);
     let mut scan = Scanner::EMPTY;
-    let actual =
-        digest(path, req.size_bytes, Some(&mut scan)).ok_or(c"candidate_hash_unavailable")?;
-    if actual != req.sha256 {
+    let matches = digest(path, req.size_bytes, &req.sha256, Some(&mut scan))
+        .ok_or(c"candidate_hash_unavailable")?;
+    if !matches {
         return Err(c"candidate_hash_mismatch");
     }
     if !scan.found() {
@@ -55,7 +55,12 @@ fn inspect(req: &Request, mounted: bool, scratch: &mut io::Scratch) -> Result {
 }
 
 #[inline(never)]
-pub(super) fn digest(path: &Path, size: u32, mut scan: Option<&mut Scanner>) -> Option<Id> {
+pub(super) fn digest(
+    path: &Path,
+    size: u32,
+    expected: &Id,
+    mut scan: Option<&mut Scanner>,
+) -> Option<bool> {
     let mut file = File::reader(path)?;
     let mut block = Block::dma().or_else(|| Block::allocate(INTERVAL))?;
     let mut hash = Hash::begin()?;
@@ -84,5 +89,5 @@ pub(super) fn digest(path: &Path, size: u32, mut scan: Option<&mut Scanner>) -> 
     if total != size {
         return None;
     }
-    Some(hex(&hash.finish()?))
+    Some(&hex(&hash.finish()?) == expected)
 }

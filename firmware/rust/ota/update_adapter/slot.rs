@@ -53,7 +53,6 @@ unsafe extern "C" {
     fn coffee_slot_restart(delay_ms: u32);
     fn coffee_slot_yield();
     fn coffee_slot_operation(name: *const c_char, active: bool);
-    fn coffee_slot_prefix() -> *const u8;
     fn coffee_stage_load(
         first: *const c_char,
         second: *const c_char,
@@ -86,7 +85,7 @@ pub(in crate::ota) fn locked<T>(f: impl FnOnce(&mut Update) -> T) -> T {
 pub(in crate::ota) fn clock() -> u64 {
     coffee_slot_clock()
 }
-pub(in crate::ota) fn publish_job(job: u32, state: u8, error: Option<&'static CStr>) {
+pub(in crate::ota) fn publish_job(job: u32, state: u8, error: Option<&CStr>) {
     unsafe { coffee_slot_job(job, state, error.map_or(ptr::null(), CStr::as_ptr)) }
 }
 // Each access initializes its union member before taking a reference.
@@ -94,6 +93,7 @@ pub(in crate::ota) fn publish_job(job: u32, state: u8, error: Option<&'static CS
 #[repr(C)]
 pub(in crate::ota) union Scratch {
     record: MaybeUninit<Authority>,
+    prefix: MaybeUninit<[u8; 512]>,
     paths: MaybeUninit<Paths>,
     journal: MaybeUninit<Journal>,
 }
@@ -248,15 +248,17 @@ impl Drop for Hash {
 
 pub(in crate::ota) struct Body(());
 impl Body {
-    pub(in crate::ota) fn start(req: &Request) -> Option<Self> {
+    pub(in crate::ota) fn start(req: &Request, scratch: &mut Scratch) -> Option<Self> {
         let n = usize::from(req.prefix_length);
         if n > 512 {
             return None;
         }
-        unsafe {
-            stream::coffee_network_stream_start(req.socket_fd, coffee_slot_prefix(), n, req.length)
-        }
-        .then_some(Self(()))
+        // Copy only the admitted prefix under the lock. The network
+        // setup consumes this detached copy before the arena is reused.
+        let data = unsafe { scratch.prefix.as_mut_ptr().cast::<u8>() };
+        locked(|s| unsafe { ptr::copy_nonoverlapping(s.prefix().as_ptr(), data, n) });
+        unsafe { stream::coffee_network_stream_start(req.socket_fd, data, n, req.length) }
+            .then_some(Self(()))
     }
     pub(in crate::ota) fn next(&mut self) -> Option<&[u8]> {
         let mut data = ptr::null();
@@ -398,20 +400,17 @@ pub(in crate::ota) fn activity() -> u64 {
 pub(in crate::ota) fn log(open: bool) {
     coffee_stage_log(open)
 }
-pub(in crate::ota) fn describe(diag: &Diagnostic, out: &mut [u8; 96]) {
+pub(in crate::ota) fn describe<'a>(diag: &Diagnostic, out: &'a mut [u8; 96]) -> &'a CStr {
     unsafe { coffee_stage_describe(diag, out) }
     out[95] = 0;
-}
-pub(in crate::ota) fn fail_job(job: u32, message: &[u8; 96]) {
-    if message[95] == 0 {
-        unsafe { coffee_slot_job(job, 3, message.as_ptr().cast()) }
-    }
+    // The initialized output contains a terminator within this loan.
+    unsafe { CStr::from_ptr(out.as_ptr().cast()) }
 }
 pub(in crate::ota) fn wait_frame(id: &Id) {
     let start = clock();
     loop {
-        let elapsed = (clock().wrapping_sub(start) / 1000).min(u64::from(u32::MAX)) as u32;
-        if !locked(|s| s.waiting(Some(id), elapsed, 600)) {
+        let elapsed = clock().wrapping_sub(start).min(600_000) as u32;
+        if !locked(|s| s.waiting(Some(id), elapsed, 600_000)) {
             break;
         }
         coffee_stage_wait(20);

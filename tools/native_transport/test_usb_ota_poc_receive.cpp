@@ -54,7 +54,6 @@ static const uint8_t kImage[20] = {
     10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
 };
 #include "shot_storage.hpp"
-static constexpr uint32_t kOtaHttpBatchMaxBytes = 1024U * 1024U;
 static uint64_t s_last_uart_activity_us;
 static coffee_usb_ota_poc_diagnostics_t s_usb_ota_poc_diagnostics = {};
 static uint8_t *client_block;
@@ -68,7 +67,6 @@ static void *s_ota_queue = &deferred;
 static uint32_t opened, hash_calls;
 static uint32_t s_http_job_id = 0;
 static uint8_t s_http_job_state = 0;
-static uint8_t s_ota_batch_buffer[512] = {};
 static uint32_t s_sync_calls = 0;
 static uint32_t s_write_calls = 0;
 static uint32_t s_free_calls = 0;
@@ -637,6 +635,9 @@ static void test_journal_upload() {
         internal_available = pass != 2;
         const auto job = start();
         assert(state(job) == 2 && start() == job);
+        assert(!coffee_data_plane_ota_confirm_boot(kGoodRelease));
+        previous();  // A mount retry can still see the preceding journal.
+        assert(status().state == kOtaReceiving && status().size_bytes == n);
         assert(!coffee_data_plane_ota_upload_complete(kGoodSha));
         assert(send(0, n) == 2 && !bounce && allocation_calls == 1);
         assert(s_free_calls == (pass == 2 ? 0U : 1U) && s_sync_calls == 1);

@@ -31,6 +31,7 @@ pub(super) struct Journal {
     active: u8,
     available: bool,
     message: [u8; 96],
+    pub(super) copy_digest: Id,
     pub(super) metadata: [u32; 96],
 }
 
@@ -63,7 +64,7 @@ impl Journal {
     }
 
     #[inline(never)]
-    pub(super) fn prepare(&mut self, req: &Request, bytes: u32, digest: &Id) -> Result {
+    pub(super) fn prepare(&mut self, req: &Request, bytes: u32) -> Result {
         let bad = c"OTA identities could not be journaled";
         let running = io::identity().ok_or(bad)?;
         let generation = self
@@ -77,7 +78,7 @@ impl Journal {
             &req.release_id,
             req.size_bytes,
             &req.sha256,
-        ) || !record.backup(bytes, digest)
+        ) || !record.backup(bytes, &self.copy_digest)
         {
             return Err(bad);
         }
@@ -136,42 +137,38 @@ fn persist(active: &mut u8, record: &Record) -> bool {
 }
 
 #[inline(never)]
-pub(super) fn healthy(req: &Request, j: &mut Journal) {
+pub(super) fn healthy<'a>(req: &Request, j: &'a mut Journal) -> core::result::Result<(), &'a CStr> {
     io::operation(c"ota-confirm", false);
     io::operation(c"ota-confirm-running", true);
-    let fail = |error| io::publish_job(req.job_id, 3, Some(error));
     let unknown = c"cannot inspect pending image state";
     let Some(main) = Main::current() else {
-        return fail(unknown);
+        return Err(unknown);
     };
     let state = main.state();
     if state == Boot::Error {
-        return fail(unknown);
+        return Err(unknown);
     }
     j.load();
     if state == Boot::Untracked {
-        if let Err(message) = j.untracked() {
-            return fail(message);
-        }
+        j.untracked()?;
     } else if state == Boot::Pending
         || (state == Boot::Valid
             && j.current()
                 .is_some_and(|r| matches!(r.phase, MAIN_CONFIRMING | ROLLBACK_CONFIRMING)))
     {
         if !j.available {
-            io::describe(&j.diag, &mut j.message);
-            locked(|s| s.state(update::STAGED, &j.message));
-            io::fail_job(req.job_id, &j.message);
-            return;
+            let reason = io::describe(&j.diag, &mut j.message);
+            locked(|s| s.state(update::STAGED, reason.to_bytes()));
+            return Err(reason);
         }
         locked(|s| s.state(update::STAGED, &[]));
         io::operation(c"ota-confirm-transaction", true);
         if !j.confirm(&req.release_id, &main) {
             let error = c"boot confirmation transaction failed";
             locked(|s| s.state(update::STAGED, error.to_bytes()));
-            return fail(error);
+            return Err(error);
         }
         locked(|s| s.state(update::CONFIRMED, &[]));
     }
-    io::publish_job(req.job_id, 2, None);
+    Ok(())
 }

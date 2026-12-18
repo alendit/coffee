@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 from tools.rust_host import rust_link_args
-from tools.native_source import read_native_source
+from tools.native_source import extract_function, read_native_source
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,6 +16,8 @@ class OtaBatchTests(unittest.TestCase):
         source = read_native_source("data_plane.cpp")
         submit = source[source.index("static uint32_t submit_update("):
                         source.index("static bool dual_slot_ota_status(")]
+        submit += extract_function(
+            source, 'extern "C" uint32_t coffee_data_plane_ota_confirm_boot(')
         template = (ROOT / "tools/native_transport/test_ota_batches.cpp").read_text()
         witness = template.replace("// COFFEE_FUNCTIONS", submit)
         with tempfile.TemporaryDirectory() as directory:

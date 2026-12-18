@@ -91,8 +91,22 @@ unsafe extern "C" fn coffee_update_usb_stream(in_use: bool) -> bool {
     unsafe { locked(|owner| owner.usb_stream(in_use)) }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_update_admit(req: &mut UpdateRequest, now: u64, activity: u64) -> bool {
-    unsafe { locked(|owner| owner.admit(req, now, activity)) }
+unsafe extern "C" fn coffee_update_admit(
+    req: &mut UpdateRequest,
+    now: u64,
+    activity: u64,
+    data: *const u8,
+) -> bool {
+    let len = usize::from(req.prefix_length);
+    let prefix = if len == 0 {
+        &[][..]
+    } else if len > 512 || data.is_null() {
+        return false;
+    } else {
+        // The caller lends this many bytes only for the duration of admission.
+        unsafe { core::slice::from_raw_parts(data, len) }
+    };
+    unsafe { locked(|owner| owner.submit(req, now, activity, prefix)) }
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_update_delivered(req: &UpdateRequest, sent: bool) {

@@ -54,7 +54,7 @@ fn activate(req: &Request, j: &mut Journal) -> Result {
     j.paths.fill(req)?;
     j.backup.backup(&req.transaction_id);
     io::operation(c"ota-verify-candidate", true);
-    if digest(&j.paths.candidate, req.size_bytes, None) != Some(req.sha256) {
+    if digest(&j.paths.candidate, req.size_bytes, &req.sha256, None) != Some(true) {
         return Err(c"staged candidate failed identity verification");
     }
     let reuse = reusable(req, j);
@@ -107,7 +107,7 @@ fn reusable(req: &Request, j: &mut Journal) -> bool {
         return false;
     }
     io::operation(c"ota-verify-backup", true);
-    digest(&j.backup, record.backup_size(), None) == Some(record.backup_digest)
+    digest(&j.backup, record.backup_size(), &record.backup_digest, None) == Some(true)
 }
 
 #[inline(never)]
@@ -115,13 +115,13 @@ fn backup(req: &Request, j: &mut Journal, main: &Main, idle: u64, bytes: u32) ->
     j.paths.partial.temporary(&req.transaction_id);
     io::discard(&j.paths.partial);
     let mut file = File::create(&j.paths.partial).ok_or(c"cannot create durable SD backup")?;
-    let copied = copy(main, &mut file, bytes, idle);
+    let copied = copy(main, &mut file, bytes, idle, &mut j.copy_digest);
     io::operation(c"ota-backup-sync", true);
     // Always close even when sync or a prior transfer failed. Preserve
     // the first failure and never rename a partial or unsynced backup.
     let synced = file.sync();
     let closed = file.close();
-    let hash = match copied {
+    match copied {
         Err(err) => Err(err),
         _ if !synced => Err(c"main-to-SD backup did not become durable"),
         _ if !closed => Err(c"main-to-SD backup close failed"),
@@ -133,16 +133,16 @@ fn backup(req: &Request, j: &mut Journal, main: &Main, idle: u64, bytes: u32) ->
     }
     .inspect_err(|_| io::discard(&j.paths.partial))?;
     io::operation(c"ota-journal-backup", true);
-    j.prepare(req, bytes, &hash)?;
+    j.prepare(req, bytes)?;
     io::operation(c"ota-verify-backup", true);
-    if digest(&j.backup, bytes, None) != Some(hash) || !j.commit_backup() {
+    if digest(&j.backup, bytes, &j.copy_digest, None) != Some(true) || !j.commit_backup() {
         return Err(VERIFY);
     }
     Ok(())
 }
 
 #[inline(never)]
-fn copy(main: &Main, file: &mut File, bytes: u32, idle: u64) -> Result<Id> {
+fn copy(main: &Main, file: &mut File, bytes: u32, idle: u64, out: &mut Id) -> Result {
     const INTERVAL: u32 = 65536;
     let mut buffer = Block::dma()
         .or_else(|| Block::allocate(INTERVAL))
@@ -167,7 +167,6 @@ fn copy(main: &Main, file: &mut File, bytes: u32, idle: u64) -> Result<Id> {
             next = offset + INTERVAL;
         }
     }
-    Ok(hex(&hash
-        .finish()
-        .ok_or(c"main-to-SD backup digest failed")?))
+    *out = hex(&hash.finish().ok_or(c"main-to-SD backup digest failed")?);
+    Ok(())
 }

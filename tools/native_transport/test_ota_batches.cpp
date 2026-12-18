@@ -8,7 +8,6 @@
 
 uint64_t s_last_uart_activity_us = 0;
 uint64_t clock_us = 0;
-uint8_t s_ota_batch_buffer[512] = {};
 static coffee_ota_upload_status_t snapshot() {
     coffee_ota_upload_status_t status = {};
     assert(coffee_update_status(nullptr, &status));
@@ -133,7 +132,18 @@ static bool test_legacy_admission_is_fenced_by_usb_poc_authority() {
 }
 
 int main() {
+    // A queued health check can reload the preceding journal. A new
+    // producer must not race that load, even if its queue send would win.
+    coffee_update_reset();
+    coffee_update_loaded(COFFEE_USB_OTA_POC_LOOKUP_ABSENT, nullptr);
+    fail_enqueue = true;
+    assert(!coffee_data_plane_ota_confirm_boot(release_id));
+    fail_enqueue = false;
+    assert(coffee_data_plane_ota_confirm_boot(release_id));
+    assert(!coffee_data_plane_ota_upload_begin(transaction, image_bytes, transaction, release_id));
+    assert(!coffee_data_plane_ota_confirm_boot(release_id));
     reset();
+    assert(!coffee_data_plane_ota_confirm_boot(release_id));
     assert(submit());
     assert(!submit());
     assert(!coffee_update_usb_stream(false));

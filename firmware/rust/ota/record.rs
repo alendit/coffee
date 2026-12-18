@@ -197,6 +197,9 @@ pub extern "C" fn coffee_ota_classify_state_lookup(result: i32, success: i32, mi
     }
 }
 
+// Both activation and health checks must reach this same fail-closed
+// decision as a separately verifiable vertex in the linked image.
+#[inline(never)]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_ota_untracked_boot_decision(
     present: bool,

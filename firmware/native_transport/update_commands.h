@@ -77,11 +77,9 @@ void coffee_receive_refused(const coffee_update_request_t *req);
 uint8_t coffee_receive_poll(coffee_update_request_t *req, uint64_t wait,
     coffee_usb_ota_poc_receive_stats_t *stats, coffee_usb_ota_poc_record_t *out);
 uint32_t coffee_receive_http(const char *id, bool abort);
-bool coffee_receive_stream(coffee_update_request_t *req);
-void coffee_receive_synced(uint32_t lease, bool failed);
 bool coffee_receive_snapshot(coffee_usb_ota_poc_upload_t *upload, uint32_t *durable, bool *failed);
 bool coffee_update_admit(coffee_update_request_t *request,
-                         uint64_t now, uint64_t last_activity);
+                         uint64_t now, uint64_t last_activity, const uint8_t *prefix);
 void coffee_update_delivered(const coffee_update_request_t *request, bool sent);
 void coffee_update_journal(const coffee_ota_record_t *record, bool loaded);
 #ifndef ESP_PLATFORM

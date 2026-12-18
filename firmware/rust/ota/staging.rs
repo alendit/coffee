@@ -73,7 +73,7 @@ impl Stage {
         if let Ok(Some(size)) = io::size(candidate) {
             io::operation(c"ota-verify-candidate", true);
             if size == req.size_bytes
-                && super::readback::digest(candidate, size, None) == Some(req.sha256)
+                && super::readback::digest(candidate, size, &req.sha256, None) == Some(true)
             {
                 return Ok(None);
             }
@@ -120,8 +120,8 @@ impl Stage {
     }
 
     #[inline(never)]
-    pub(super) fn stream(&mut self, req: &Request) -> Result {
-        let mut body = io::Body::start(req).ok_or(c"cannot start native TCP receiver")?;
+    pub(super) fn stream(&mut self, req: &Request, scratch: &mut io::Scratch) -> Result {
+        let mut body = io::Body::start(req, scratch).ok_or(c"cannot start native TCP receiver")?;
         let mut dma = Block::dma();
         let mut written = 0u32;
         let mut result = Ok(());

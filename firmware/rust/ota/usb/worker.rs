@@ -49,7 +49,7 @@ impl Worker {
             RECEIVE_WRITE => self
                 .writer(req)
                 .and_then(|w| w.write(req.offset, req.length)),
-            RECEIVE_STREAM => self.receive(req, mounted),
+            RECEIVE_STREAM => self.receive(req, mounted, scratch),
             RECEIVE_FINISH => self.finish(req, scratch),
             RECEIVE_ABORT => self.abort(req),
             update::BEGIN | update::STREAM | update::COMPLETE if io::absent() => {
@@ -67,11 +67,15 @@ impl Worker {
                 crate::ota::activation::run(req, mounted, scratch);
                 return true;
             }
-            update::CONFIRM if io::absent() => {
-                crate::ota::journal::healthy(req, scratch.journal());
-                return true;
+            update::CONFIRM => {
+                let confirmation = if io::absent() {
+                    crate::ota::journal::healthy(req, scratch.journal())
+                } else {
+                    super::authority::health(req, scratch)
+                };
+                locked(|s| s.confirmed());
+                confirmation
             }
-            crate::ota::update::CONFIRM => super::authority::health(req, scratch),
             _ => {
                 let error = c"legacy OTA is disabled by USB OTA POC authority";
                 locked(|s| s.state(crate::ota::update::FAILED, error.to_bytes()));
@@ -95,7 +99,7 @@ impl Worker {
             io::operation(c"ota-stream", false);
             let result = match &mut self.0 {
                 Active::Journal(stage) if mounted && locked(|s| s.current(req)) => {
-                    stage.stream(req)
+                    stage.stream(req, scratch)
                 }
                 _ => Err(c"OTA stream is not receiving at the requested offset"),
             };
@@ -185,11 +189,12 @@ impl Worker {
     }
 
     #[inline(never)]
-    fn receive(&mut self, req: &Request, mounted: bool) -> Result {
+    fn receive(&mut self, req: &Request, mounted: bool, scratch: &mut io::Scratch) -> Result {
         io::receiving();
         let lease = req.poc_lease;
         let mut result = if mounted && locked(|s| s.receiving(req)) {
-            self.writer(req).and_then(|writer| writer.body(req))
+            self.writer(req)
+                .and_then(|writer| writer.body(req, scratch))
         } else {
             Err(c"dual-slot HTTP receive is not active at the requested offset")
         };
@@ -287,9 +292,9 @@ impl Writer {
         }
     }
 
-    fn body(&mut self, req: &Request) -> Result {
+    fn body(&mut self, req: &Request, scratch: &mut io::Scratch) -> Result {
         let mut stream =
-            io::Body::start(req).ok_or(c"cannot start native dual-slot HTTP receiver")?;
+            io::Body::start(req, scratch).ok_or(c"cannot start native dual-slot HTTP receiver")?;
         let mut written = 0u32;
         let mut result = Ok(());
         while let Some(bytes) = stream.next() {

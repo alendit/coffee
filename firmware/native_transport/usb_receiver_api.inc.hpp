@@ -106,11 +106,6 @@ extern "C" bool coffee_data_plane_usb_ota_poc_receive_abort(uint32_t lease) {
 extern "C" uint32_t coffee_data_plane_usb_ota_poc_http_receive_stream(
     const char *transaction_id, uint32_t offset, int socket_fd,
     const uint8_t *prefix, uint16_t prefix_length, uint32_t length) {
-    if (!valid_ota_id(transaction_id) || socket_fd < 0 || length == 0 ||
-        length > kOtaHttpBatchMaxBytes || prefix_length > sizeof(s_ota_batch_buffer) ||
-        prefix_length > length || (prefix_length != 0 && prefix == nullptr)) {
-        return 0;
-    }
     OtaCommand command = {};
     command.kind = kOtaCommandPocReceiveHttpStream;
     command.offset = offset;
@@ -118,21 +113,8 @@ extern "C" uint32_t coffee_data_plane_usb_ota_poc_http_receive_stream(
     command.socket_fd = socket_fd;
     command.prefix_length = prefix_length;
     command.poc_http = true;
-    coffee_text_copy(command.transaction_id, sizeof(command.transaction_id),
-        transaction_id);
-    portENTER_CRITICAL(&s_lock);
-    const bool allowed = coffee_receive_stream(&command);
-    portEXIT_CRITICAL(&s_lock);
-    if (!allowed) return 0;
-    if (prefix_length != 0)
-        memcpy(s_ota_batch_buffer, prefix, prefix_length);
-    if (!enqueue_ota(&command)) {
-        portENTER_CRITICAL(&s_lock);
-        coffee_receive_synced(command.poc_lease, false);
-        portEXIT_CRITICAL(&s_lock);
-        return 0;
-    }
-    return command.job_id;
+    if (!coffee_update_id(transaction_id, command.transaction_id)) return 0;
+    return submit_update(command, prefix);
 }
 
 extern "C" bool coffee_data_plane_usb_ota_poc_http_receive_complete(

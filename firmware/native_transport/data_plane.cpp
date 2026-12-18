@@ -125,7 +125,6 @@ constexpr uint32_t kStorageTaskStackReserveBytes = 2048;
 constexpr size_t kCaptureJsonLineBufferBytes = 1536;
 static_assert(kCaptureJsonLineBufferBytes <= kStorageIoBufferBytes,
               "capture JSONL line must fit the storage owner scratch");
-constexpr uint32_t kOtaHttpBatchMaxBytes = 1024U * 1024U;
 constexpr char kStorageLogTag[] = "coffee_storage";
 
 struct LogRequest {
@@ -213,7 +212,6 @@ QueueHandle_t s_ota_queue = nullptr;
 TaskHandle_t s_pump_strength_task = nullptr;
 // Reserved under s_lock by the submitting caller, then owned by storage_task
 // until synchronization completes. Queue entries carry only small descriptors.
-uint8_t s_ota_batch_buffer[512] = {};
 // Startup persists both telemetry milestones from the creating task.
 // No flash, NVS, or formatting runs on the telemetry task's stack.
 StaticSemaphore_t s_telemetry_startup_storage = {};

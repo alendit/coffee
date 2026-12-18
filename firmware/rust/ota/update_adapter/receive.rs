@@ -48,16 +48,6 @@ unsafe extern "C" fn coffee_receive_http(id: *const u8, abort: bool) -> u32 {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_receive_stream(req: &mut Request) -> bool {
-    unsafe { locked(|owner| owner.stream(req)) }
-}
-
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_receive_synced(lease: u32, failed: bool) {
-    unsafe { locked(|owner| owner.synced_usb(lease, failed)) }
-}
-
-#[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_receive_snapshot(
     upload: &mut Upload,
     durable: &mut u32,
