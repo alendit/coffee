@@ -68,3 +68,12 @@ unsafe extern "C" fn coffee_receive_snapshot(
 ) -> bool {
     unsafe { locked(|owner| owner.usb.snapshot(upload, durable, failed)) }
 }
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_receive_reserve(
+    req: &Request,
+    present: Option<&Authority>,
+    absent: bool,
+) -> bool {
+    unsafe { locked(|owner| owner.reserve_control(req, present, absent)) }
+}

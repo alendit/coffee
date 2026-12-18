@@ -61,18 +61,11 @@ FUNCTION_MATCHERS = {
         "initialize_shot_store" in name and "::{lambda" not in name,
     "process_ota_command": lambda name: "process_ota_command" in name,
     "coffee_receive_execute": lambda name: name == "coffee_receive_execute",
-    "coffee_slot_write": lambda name: name == "coffee_slot_write",
-    "coffee_slot_hash_update": lambda name: name == "coffee_slot_hash_update",
+    **{key: (lambda name, key=key: name == key) for key in sorted(rust_stack.SLOT_DRIVERS)},
     "coffee_network_stream_start": lambda name: name == "coffee_network_stream_start",
     "coffee_network_stream_next": lambda name: name == "coffee_network_stream_next",
     "coffee_network_stream_release": lambda name: name == "coffee_network_stream_release",
     "coffee_network_stream_finish": lambda name: name == "coffee_network_stream_finish",
-    "process_usb_ota_poc_provision": lambda name:
-        "process_usb_ota_poc_provision" in name and "::hex" not in name,
-    "usb_ota_poc_reserve_storage": lambda name:
-        name.endswith("usb_ota_poc_reserve_storage()"),
-    "usb_ota_poc_release_storage": lambda name:
-        name.endswith("usb_ota_poc_release_storage()"),
     "sync_file": lambda name: "sync_file(__sFILE*)" in name,
     "coffee_usb_ota_poc_nvs_persist": lambda name:
         name == "coffee_usb_ota_poc_nvs_persist",
@@ -173,15 +166,11 @@ COMPILED_FRAME_BUDGETS = {
     "initialize_shot_store": 512,
     "process_ota_command": 512,
     "coffee_receive_execute": 512,
-    "coffee_slot_write": 256,
-    "coffee_slot_hash_update": 256,
+    **dict.fromkeys(sorted(rust_stack.SLOT_DRIVERS), 256),
     "coffee_network_stream_start": 512,
     "coffee_network_stream_next": 256,
     "coffee_network_stream_release": 128,
     "coffee_network_stream_finish": 512,
-    "process_usb_ota_poc_provision": 768,
-    "usb_ota_poc_reserve_storage": 256,
-    "usb_ota_poc_release_storage": 256,
     "sync_file": 256,
     "coffee_usb_ota_poc_nvs_persist": 256,
     "mbedtls_sha256_update": 256,
@@ -295,7 +284,6 @@ CALL_EDGES = (
     ("journal_read", "ota_record_valid"),
     ("journal_select", "ota_record_valid"),
     ("ota_record_valid", "ota_record_crc32"),
-    ("process_ota_command", "process_usb_ota_poc_provision"),
     ("process_ota_command", "coffee_receive_execute"),
 ) + tuple(zip(THERMAL_FIT_SELECT_PATH, THERMAL_FIT_SELECT_PATH[1:]))
 
@@ -506,19 +494,10 @@ def _resource_history_guarded_depth(frame_sizes, steady_outer_depth,
 
 def _usb_ota_poc_storage_depths(owner_frames, frames,
                                 io_allowance=FILE_CAP):
-    """Conservatively bound the native dual-slot receive/provision owner paths."""
-    owner = sum(owner_frames)
-    return {
-        # The Rust worker now owns all five commands. This prefix
-        # includes retained frames inside the HTTP stream and file loans.
-        "POC receive": owner + frames["coffee_receive_execute"] +
-            max(frames["coffee_slot_write"], frames["coffee_slot_hash_update"]) +
-            io_allowance,
-        "POC initial provision": owner + sum(frames[name] for name in (
-            "process_usb_ota_poc_provision", "usb_ota_poc_reserve_storage",
-            "usb_ota_poc_release_storage", "sync_file", "stdio_fwrite",
-            "mbedtls_sha256_update", "coffee_usb_ota_poc_nvs_persist")) + io_allowance,
-    }
+    """Charge the largest Rust prefix and adapter for all seven commands."""
+    adapter = max(frames[key] for key in rust_stack.SLOT_DRIVERS)
+    return {"POC storage": sum(owner_frames) + frames["coffee_receive_execute"] +
+            adapter + io_allowance}
 
 
 def _usb_ota_poc_nvs_initialization_depths(task_frame, retry_outer_depth,
@@ -925,11 +904,8 @@ def _check_source_invariants(source, shot_store_source,
                                scratch_type)
 
     poc_router_source = _source_function_body(source, "void process_ota_command(")
-    for call in (
-            "coffee_receive_execute(&command, mounted, files.bytes)",
-            "process_usb_ota_poc_provision(command, mounted)"):
-        if call not in poc_router_source:
-            raise RuntimeError("storage OTA router no longer dispatches %s" % call)
+    if "coffee_receive_execute(&command, mounted, files.bytes)" not in poc_router_source:
+        raise RuntimeError("storage OTA router no longer dispatches the dual-slot worker")
 
     helper_signature = (
         "coffee_usb_ota_poc_lookup_t load_usb_ota_poc_state_and_diagnostics(")

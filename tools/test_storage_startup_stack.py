@@ -24,7 +24,7 @@ from tools.check_storage_startup_stack import (
     _confirmation_guarded_depth,
     _file_hash_guarded_depth,
     _usb_ota_poc_nvs_initialization_depths,
-    _usb_ota_poc_storage_depths,
+    _usb_ota_poc_storage_depths, rust_stack,
     _is_process_ota_dispatcher_symbol,
     _journal_decode_depth,
     _journal_guarded_depth,
@@ -486,32 +486,18 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
             STARTUP_PATH, False))
 
     def test_usb_poc_storage_paths_include_handlers_and_keep_stack_reserve(self):
-        frames = {
-            "process_usb_ota_poc_provision": 544,
-            "coffee_receive_execute": 464,
-            "coffee_slot_write": 32,
-            "coffee_slot_hash_update": 48,
-            "usb_ota_poc_reserve_storage": 32,
-            "usb_ota_poc_release_storage": 32,
-            "sync_file": 32,
-            "coffee_usb_ota_poc_nvs_persist": 48,
-            "mbedtls_sha256_update": 48,
-            "stdio_fwrite": 64,
-        }
+        frames = dict.fromkeys(rust_stack.SLOT_DRIVERS, 32)
+        frames.update(coffee_receive_execute=464, coffee_slot_read=64,
+                      coffee_slot_hash_update=48)
         depths = _usb_ota_poc_storage_depths((96, 48), frames)
-        self.assertEqual(depths, {
-            "POC receive": 3728,
-            "POC initial provision": 4016,
-        })
+        self.assertEqual(depths, {"POC storage": 3744})
         self.assertLessEqual(max(depths.values()), 8192 - 2048)
 
-        frames["coffee_receive_execute"] += 3000
-        oversized_stream = _usb_ota_poc_storage_depths((96, 48), frames)
-        self.assertGreater(oversized_stream["POC receive"], 8192 - 2048)
-
-        frames["process_usb_ota_poc_provision"] += 2200
-        oversized = _usb_ota_poc_storage_depths((96, 48), frames)
-        self.assertGreater(oversized["POC initial provision"], 8192 - 2048)
+        for key in ("coffee_receive_execute", "coffee_slot_write", "coffee_slot_read"):
+            large = dict(frames)
+            large[key] += 3000
+            oversized = _usb_ota_poc_storage_depths((96, 48), large)
+            self.assertGreater(oversized["POC storage"], 8192 - 2048)
 
     def test_poc_nvs_path_is_separate_from_initializer_sql_path(self):
         frames = {

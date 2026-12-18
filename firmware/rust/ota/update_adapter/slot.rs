@@ -3,6 +3,7 @@
 //! the block between receipts, so the worker never retains a slice of it.
 use super::{Buffer, Update};
 use crate::ota::{
+    record::{Id, read_hex},
     stream_adapter as stream,
     usb::{Authority, receive::BLOCK, worker::Worker},
 };
@@ -35,6 +36,16 @@ unsafe extern "C" {
     fn coffee_slot_hash_free();
     fn coffee_slot_job(job: u32, state: u8, message: *const c_char);
     fn coffee_slot_receiving();
+    fn coffee_slot_main(valid: &mut bool) -> Option<Handle>;
+    fn coffee_slot_release_id() -> *const u8;
+    fn coffee_slot_absent() -> bool;
+    fn coffee_slot_legacy_open() -> bool;
+    fn coffee_slot_alloc(len: u32) -> Option<NonNull<u8>>;
+    fn coffee_slot_read(partition: Handle, offset: u32, block: NonNull<u8>, len: u32) -> bool;
+    fn coffee_slot_select_recovery() -> bool;
+    fn coffee_slot_restart(delay_ms: u32);
+    fn coffee_slot_yield();
+    fn coffee_slot_operation(name: *const c_char);
     fn coffee_slot_prefix() -> *const u8;
 }
 
@@ -59,6 +70,9 @@ pub(in crate::ota) fn publish_job(job: u32, state: u8, error: Option<&'static CS
 #[repr(transparent)]
 pub(in crate::ota) struct Scratch(MaybeUninit<Authority>);
 impl Scratch {
+    pub(in crate::ota) fn clear(&mut self) -> &mut Authority {
+        self.0.write(Authority::EMPTY)
+    }
     pub(in crate::ota) fn current(&mut self) -> Option<&mut Authority> {
         unsafe { coffee_slot_current(&mut self.0).then(|| self.0.assume_init_mut()) }
     }
@@ -90,13 +104,16 @@ impl Drop for Storage {
     }
 }
 
-pub(in crate::ota) struct Block(NonNull<u8>);
+pub(in crate::ota) struct Block(NonNull<u8>, u32);
 impl Block {
     pub(in crate::ota) fn own(block: Buffer) -> Self {
-        Self(block.0)
+        Self(block.0, BLOCK)
+    }
+    pub(in crate::ota) fn allocate(bytes: u32) -> Option<Self> {
+        unsafe { coffee_slot_alloc(bytes) }.map(|handle| Self(handle, bytes))
     }
     pub(in crate::ota) fn copy(&mut self, bytes: &[u8]) {
-        if bytes.len() <= BLOCK as usize {
+        if bytes.len() <= self.1 as usize {
             // The held socket block and the slot allocation are distinct.
             unsafe {
                 ptr::copy_nonoverlapping(bytes.as_ptr(), self.0.as_ptr(), bytes.len());
@@ -119,7 +136,7 @@ impl File {
         unsafe { coffee_slot_unbuffered(self.0) }
     }
     pub(in crate::ota) fn write(&mut self, block: &Block, len: u32) -> bool {
-        len <= BLOCK && unsafe { coffee_slot_write(self.0, block.0, len) }
+        len <= block.1 && unsafe { coffee_slot_write(self.0, block.0, len) }
     }
     pub(in crate::ota) fn sync(&mut self) -> bool {
         unsafe { coffee_slot_sync(self.0) }
@@ -144,7 +161,7 @@ impl Hash {
         unsafe { coffee_slot_hash_begin() }.then_some(guard)
     }
     pub(in crate::ota) fn update(&mut self, block: &Block, len: u32) -> bool {
-        len <= BLOCK && unsafe { coffee_slot_hash_update(block.0, len) }
+        len <= block.1 && unsafe { coffee_slot_hash_update(block.0, len) }
     }
     pub(in crate::ota) fn finish(self) -> Option<[u8; 32]> {
         let mut digest = [0; 32];
@@ -199,4 +216,51 @@ unsafe extern "C" fn coffee_receive_execute(
     scratch: &mut Scratch,
 ) -> bool {
     unsafe { &mut *WORKER.0.get() }.run(req, mounted, scratch)
+}
+
+pub(in crate::ota) struct Main(Handle);
+impl Main {
+    pub(in crate::ota) fn running() -> Option<Self> {
+        let mut valid = false;
+        let handle = unsafe { coffee_slot_main(&mut valid) }?;
+        valid.then_some(Self(handle))
+    }
+    pub(in crate::ota) fn confirmed(expected: &Id) -> Option<Self> {
+        if identity() != Some(expected) {
+            return None;
+        }
+        Self::running()
+    }
+    pub(in crate::ota) fn read(&self, data: &mut Block, offset: u32, len: u32) -> bool {
+        len <= data.1 && unsafe { coffee_slot_read(self.0, offset, data.0, len) }
+    }
+}
+pub(in crate::ota) fn identity() -> Option<&'static Id> {
+    // The embedded payload string has static lifetime, unlike a VM ID.
+    unsafe { read_hex::<true>(coffee_slot_release_id()) }
+}
+pub(in crate::ota) fn absent() -> bool {
+    unsafe { coffee_slot_absent() }
+}
+pub(in crate::ota) fn legacy_open() -> bool {
+    unsafe { coffee_slot_legacy_open() }
+}
+pub(in crate::ota) fn select_recovery() -> bool {
+    unsafe { coffee_slot_select_recovery() }
+}
+pub(in crate::ota) fn restart(delay_ms: u32) {
+    unsafe { coffee_slot_restart(delay_ms) }
+}
+pub(in crate::ota) fn yield_storage() {
+    unsafe { coffee_slot_yield() }
+}
+pub(in crate::ota) fn operation(name: &'static CStr) {
+    unsafe { coffee_slot_operation(name.as_ptr()) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_receive_confirmed(id: *const u8) -> bool {
+    unsafe { read_hex::<true>(id) }
+        .and_then(Main::confirmed)
+        .is_some()
 }

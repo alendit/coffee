@@ -75,14 +75,20 @@ UART_TX = {"coffee_uart_" + name for name in (
     "lock_target_port", "unlock_target_port", "write_fifo_some",
     "abort_tx_on_fault", "pause_one_tick", "finish_target_write",
 )}
-DIRECT_IMPORTS = {
+SLOT_DRIVERS = {
     "coffee_slot_lock", "coffee_slot_clock", "coffee_slot_storage",
     "coffee_slot_current", "coffee_slot_publish", "coffee_slot_free",
     "coffee_slot_remove", "coffee_slot_open", "coffee_slot_unbuffered",
     "coffee_slot_write", "coffee_slot_sync", "coffee_slot_close",
     "coffee_slot_hash_begin", "coffee_slot_hash_update", "coffee_slot_hash_end",
     "coffee_slot_hash_free", "coffee_slot_job", "coffee_slot_receiving",
-    "coffee_slot_prefix", "coffee_usb_ota_poc_nvs_persist",
+    "coffee_slot_prefix", "coffee_slot_main", "coffee_slot_release_id",
+    "coffee_slot_absent", "coffee_slot_legacy_open", "coffee_slot_alloc",
+    "coffee_slot_read", "coffee_slot_select_recovery", "coffee_slot_restart",
+    "coffee_slot_yield", "coffee_slot_operation",
+}
+DIRECT_IMPORTS = {
+    *SLOT_DRIVERS, "coffee_usb_ota_poc_nvs_persist",
     "storage_task_id", "coffee_sql_message", "coffee_sql_error",
     "coffee_sql_file", "coffee_sql_heap", "coffee_sql_stage",
     "coffee_sqlite_vfs_error_scope_begin", "coffee_sqlite_vfs_error_scope_end",
@@ -167,9 +173,9 @@ ROOTS = OTA_COMMON | {
     "coffee_recipes_provisional", "coffee_recipes_start_matches", "coffee_recipes_ack", "coffee_recipes_slot",
     "coffee_recipes_project", "coffee_recipes_update", "coffee_recipes_record",
     "coffee_recipes_status", "coffee_recipes_select",
-    "coffee_usb_ota_can_activate", "coffee_usb_ota_poc_record_init",
+    "coffee_receive_confirmed", "coffee_receive_reserve",
     "coffee_receive_execute",
-    "coffee_usb_ota_poc_runtime_release_matches", "coffee_usb_ota_poc_candidate_matches",
+    "coffee_usb_ota_poc_runtime_release_matches",
     "coffee_usb_ota_poc_should_hold_candidate_boot", "coffee_usb_ota_poc_confirm_for_command",
     "coffee_update_id", "coffee_update_present",
     "coffee_update_waiting", "coffee_update_status",

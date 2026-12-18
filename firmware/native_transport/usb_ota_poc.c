@@ -2,23 +2,12 @@
 
 // Synchronous platform actions. Rust owns validation, both state machines,
 // journal generations and the decision to retry with the previous image.
-extern bool coffee_usb_ota_can_activate(
-    const coffee_usb_ota_poc_record_t *record, const char *release);
 enum {
     START = 0, SAVE_PENDING = 3, SAVE_ROLLBACK, WRITE_CANDIDATE,
     WRITE_GOOD, SELECT_CANDIDATE, SELECT_GOOD
 };
 extern int32_t coffee_usb_ota_next(coffee_usb_ota_poc_record_t *record,
     coffee_usb_ota_poc_record_t *proposed, int32_t previous, bool ok);
-
-bool coffee_usb_ota_poc_activate_from_main(
-    const coffee_usb_ota_poc_record_t *record,
-    const char *embedded_release_id,
-    coffee_usb_ota_poc_select_recovery_fn select_recovery, void *context) {
-    return select_recovery != NULL &&
-           coffee_usb_ota_can_activate(record, embedded_release_id) &&
-           select_recovery(context);
-}
 
 coffee_usb_ota_poc_recovery_result_t coffee_usb_ota_poc_recovery_step(
     coffee_usb_ota_poc_record_t *record,

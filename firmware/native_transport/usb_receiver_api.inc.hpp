@@ -25,8 +25,7 @@ static bool usb_ota_poc_receive_begin_impl(bool http_receive,
         lookup != COFFEE_USB_OTA_POC_LOOKUP_PRESENT ||
         (current.state != COFFEE_USB_OTA_POC_GOOD &&
          current.state != COFFEE_USB_OTA_POC_READY) ||
-        !usb_ota_poc_partition_is_confirmed_main(
-            current.slots[current.good_slot].release_id, nullptr)) return false;
+        !coffee_receive_confirmed(current.slots[current.good_slot].release_id)) return false;
 
     uint8_t *allocated = allocate_usb_ota_poc_receive_buffer();
     if (allocated == nullptr) return false;
@@ -160,4 +159,55 @@ extern "C" bool coffee_data_plane_usb_ota_poc_http_receive_abort(
     const uint32_t lease = coffee_receive_http(transaction_id, true);
     portEXIT_CRITICAL(&s_lock);
     return lease && coffee_data_plane_usb_ota_poc_receive_abort(lease);
+}
+
+static uint32_t submit_slot_control(OtaCommand &command, const char *sha256,
+                                    const char *release) {
+    if (!coffee_update_id(sha256, command.sha256) ||
+        !coffee_update_id(release, command.release_id)) return 0;
+    portENTER_CRITICAL(&s_lock);
+    const auto lookup = s_usb_ota_poc_status_lookup;
+    const bool reserved = coffee_receive_reserve(&command,
+        lookup == COFFEE_USB_OTA_POC_LOOKUP_PRESENT ? &s_usb_ota_poc_status_record : nullptr,
+        lookup == COFFEE_USB_OTA_POC_LOOKUP_ABSENT);
+    portEXIT_CRITICAL(&s_lock);
+    if (!reserved) return 0;
+    if (enqueue_ota(&command)) return command.job_id;
+    portENTER_CRITICAL(&s_lock);
+    coffee_receive_control(false);
+    portEXIT_CRITICAL(&s_lock);
+    return 0;
+}
+
+extern "C" uint32_t coffee_data_plane_usb_ota_poc_provision(
+    bool machine_off, uint32_t size_bytes, const char *sha256, const char *release_id) {
+    OtaCommand command = {};
+    command.kind = kOtaCommandPocProvision;
+    command.size_bytes = size_bytes;
+    command.machine_off = machine_off;
+    return submit_slot_control(command, sha256, release_id);
+}
+
+extern "C" uint32_t coffee_data_plane_usb_ota_poc_activate(bool machine_off) {
+    coffee_usb_ota_poc_record_t record = {};
+    coffee_usb_ota_poc_lookup_t lookup;
+    if (!coffee_data_plane_usb_ota_poc_status(&lookup, &record) ||
+        lookup != COFFEE_USB_OTA_POC_LOOKUP_PRESENT || record.good_slot > 1) return 0;
+    const uint8_t slot = record.good_slot ^ 1U;
+    const auto &candidate = record.slots[slot];
+    return coffee_data_plane_usb_ota_poc_activate_expected(machine_off,
+        record.generation, slot, candidate.size_bytes, candidate.sha256, candidate.release_id);
+}
+
+extern "C" uint32_t coffee_data_plane_usb_ota_poc_activate_expected(
+    bool machine_off, uint32_t expected_generation, uint8_t expected_slot,
+    uint32_t expected_size_bytes, const char *expected_sha256,
+    const char *expected_release_id) {
+    OtaCommand command = {};
+    command.kind = kOtaCommandPocActivate;
+    command.machine_off = machine_off;
+    command.expected_generation = expected_generation;
+    command.poc_target_slot = expected_slot;
+    command.size_bytes = expected_size_bytes;
+    return submit_slot_control(command, expected_sha256, expected_release_id);
 }

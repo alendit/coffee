@@ -10,7 +10,7 @@ use crate::ota::{
 use crate::snapshots::UpdateRequest as Request;
 use core::ffi::CStr;
 
-type Result<T = ()> = core::result::Result<T, &'static CStr>;
+pub(super) type Result<T = ()> = core::result::Result<T, &'static CStr>;
 
 pub(in crate::ota) struct Worker(Option<Writer>);
 struct Writer {
@@ -32,6 +32,10 @@ impl Worker {
         scratch: &mut io::Scratch,
     ) -> bool {
         let result = match req.kind {
+            crate::ota::update::SLOT_PROVISION | crate::ota::update::SLOT_ACTIVATE => {
+                super::install::run(req, mounted, scratch);
+                return true;
+            }
             RECEIVE_BEGIN => self.begin(req, mounted, scratch),
             RECEIVE_WRITE => self
                 .writer(req)
@@ -251,7 +255,7 @@ impl Writer {
     }
 }
 
-fn hex(digest: &[u8; 32]) -> Id {
+pub(super) fn hex(digest: &[u8; 32]) -> Id {
     let digits = b"0123456789abcdef";
     let mut out = [0; 65];
     for (i, &byte) in digest.iter().enumerate() {

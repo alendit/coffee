@@ -127,8 +127,6 @@ typedef struct {
     bool (*select_main)(void *context);
 } coffee_usb_ota_poc_recovery_ops_t;
 
-typedef bool (*coffee_usb_ota_poc_select_recovery_fn)(void *context);
-
 typedef enum {
     COFFEE_USB_OTA_POC_CONFIRM_REJECT = 0,
     COFFEE_USB_OTA_POC_CONFIRM_VALID_ONLY = 1,
@@ -141,10 +139,10 @@ uint32_t coffee_usb_ota_poc_crc32(
 void coffee_usb_ota_poc_seal(coffee_usb_ota_poc_record_t *record);
 bool coffee_usb_ota_poc_record_valid(
     const coffee_usb_ota_poc_record_t *record);
+#ifndef ESP_PLATFORM
 bool coffee_usb_ota_poc_record_init(
     coffee_usb_ota_poc_record_t *record, uint32_t size_bytes,
     const char *sha256, const char *release_id);
-#ifndef ESP_PLATFORM
 bool coffee_usb_ota_poc_begin_upload(
     coffee_usb_ota_poc_record_t *record, uint32_t expected_size_bytes,
     const char *expected_sha256, const char *expected_release_id,
@@ -153,21 +151,17 @@ bool coffee_usb_ota_poc_finish_upload(
     coffee_usb_ota_poc_record_t *record,
     const coffee_usb_ota_poc_upload_t *upload, uint32_t actual_size_bytes,
     const char *actual_sha256, const char *actual_release_id);
-#endif
 bool coffee_usb_ota_poc_candidate_matches(
     const coffee_usb_ota_poc_record_t *record, uint32_t expected_generation,
     uint8_t expected_slot, uint32_t expected_size_bytes,
     const char *expected_sha256, const char *expected_release_id);
+#endif
 bool coffee_usb_ota_poc_prepare_activation(
     coffee_usb_ota_poc_record_t *record);
 int32_t coffee_usb_trial_slot(const coffee_usb_ota_poc_record_t *record,
                               bool running_main_slot, const char *release);
 bool coffee_usb_ota_poc_runtime_release_matches(
     const char *expected_release_id, const char *embedded_release_id);
-bool coffee_usb_ota_poc_activate_from_main(
-    const coffee_usb_ota_poc_record_t *record,
-    const char *embedded_release_id,
-    coffee_usb_ota_poc_select_recovery_fn select_recovery, void *context);
 bool coffee_usb_ota_poc_should_hold_candidate_boot(
     const coffee_usb_ota_poc_record_t *record, bool running_main_slot,
     bool pending_verify);

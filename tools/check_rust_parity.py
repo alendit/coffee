@@ -421,8 +421,10 @@ def run():
     with tempfile.TemporaryDirectory(prefix="coffee-parity-") as tmp:
         work = Path(tmp)
         flags = ["-O2", "-ffp-contract=off", "-I", ROOT / "firmware/native_transport"]
-        # Only the reference object sees the original, private control layout.
-        (work / "control_core.h").write_text(upstream("control_core.h"))
+        # The original control layout and recovery callback type are
+        # private to the baseline. The port no longer exposes either.
+        for name in ("control_core.h", "usb_ota_poc.h"):
+            (work / name).write_text(upstream(name))
         objects = []
         for source in SOURCES:
             original = re.sub(r'^#include "(control_core_\w+\.inc\.h)"$',

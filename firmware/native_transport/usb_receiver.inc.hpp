@@ -124,3 +124,48 @@ extern "C" void coffee_slot_receiving() {
 }
 
 extern "C" const uint8_t *coffee_slot_prefix() { return s_ota_batch_buffer; }
+
+extern "C" const esp_partition_t *coffee_slot_main(bool *valid) {
+    const auto *running = esp_ota_get_running_partition();
+    const auto *main = esp_partition_find_first(
+        ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_0, nullptr);
+    esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
+    if (running == nullptr || main == nullptr || running->address != main->address ||
+        esp_ota_get_state_partition(running, &state) != ESP_OK) return nullptr;
+    *valid = state == ESP_OTA_IMG_VALID;
+    return running;
+}
+
+extern "C" const char *coffee_slot_release_id() { return coffee_release_payload_id; }
+extern "C" bool coffee_slot_absent() {
+    return s_usb_ota_poc_lookup == COFFEE_USB_OTA_POC_LOOKUP_ABSENT;
+}
+extern "C" bool coffee_slot_legacy_open() { return s_ota_upload_file != nullptr; }
+extern "C" void *coffee_slot_alloc(uint32_t length) {
+    return heap_caps_malloc(length, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+}
+
+extern "C" bool coffee_slot_read(const esp_partition_t *image, uint32_t offset,
+                                 uint8_t *block, uint32_t length) {
+    return esp_partition_read(image, offset, block, length) == ESP_OK;
+}
+
+extern "C" bool coffee_slot_select_recovery() {
+    const auto *recovery = esp_partition_find_first(
+        ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_1, nullptr);
+    return recovery != nullptr && esp_ota_set_boot_partition(recovery) == ESP_OK;
+}
+
+extern "C" void coffee_slot_restart(uint32_t delay_ms) {
+    vTaskDelay(pdMS_TO_TICKS(delay_ms));
+    esp_restart();
+}
+
+extern "C" void coffee_slot_yield() {
+    storage_sample_stack();
+    vTaskDelay(1);
+}
+
+extern "C" void coffee_slot_operation(const char *name) {
+    storage_set_operation(name, true);
+}

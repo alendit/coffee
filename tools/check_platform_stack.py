@@ -235,7 +235,7 @@ def verify(rust):
                 "coffee_update_synced", "coffee_update_restored", "coffee_update_opened",
                 "coffee_update_waiting", "coffee_update_wrote", "coffee_update_state",
                 "coffee_ota_confirm_running_main", "coffee_ota_record_set_backup",
-                "coffee_ota_find_release_id", "coffee_usb_ota_poc_activate_from_main",
+                "coffee_ota_find_release_id", "coffee_slot_select_recovery",
                 "esp_ota_set_boot_partition", "esp_ota_mark_app_valid_cancel_rollback"}
     if missing := (required | sqlite.SCALARS | sqlite.BINDINGS) - linked:
         raise ValueError(f"missing storage application paths to {sorted(missing)}")
@@ -244,14 +244,12 @@ def verify(rust):
     workers = [pc for pc in callbacks if graph[pc]["name"] == "coffee_receive_execute"]
     if len(workers) != 1:
         raise ValueError("unverified USB storage worker")
-    operations = {graph[pc]["name"] for pc in reachable(workers)}
-    required = {"coffee_slot_lock", "coffee_slot_clock", "coffee_slot_storage",
-                "coffee_slot_current", "coffee_slot_publish", "coffee_slot_free",
-                "coffee_slot_remove", "coffee_slot_open", "coffee_slot_unbuffered",
-                "coffee_slot_write", "coffee_slot_sync", "coffee_slot_close",
-                "coffee_slot_hash_begin", "coffee_slot_hash_update", "coffee_slot_hash_end",
-                "coffee_slot_hash_free", "coffee_slot_job", "coffee_slot_receiving",
-                "coffee_slot_prefix",
+    worker = reachable(workers)
+    operations = {graph[pc]["name"] for pc in worker}
+    operations.update(boundaries[target]["name"] for pc in worker
+                      for target in graph[pc]["callees"] if target in boundaries)
+    required = {*xt.SLOT_DRIVERS, "esp_partition_read", "esp_ota_set_boot_partition",
+                "esp_restart",
                 "coffee_usb_ota_poc_nvs_persist", "fopen", "fwrite", "fclose",
                 "fsync", "mbedtls_sha256_update", "mbedtls_sha256_finish",
                 "coffee_net_spawn", "coffee_net_delete_task", "coffee_net_free"}

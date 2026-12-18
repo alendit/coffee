@@ -3,6 +3,7 @@
 //! No receipt from the device can promote an unverified upload.
 use super::record::{Id, MAX_IMAGE, crc32, read_hex};
 use core::mem::{MaybeUninit, offset_of};
+mod install;
 pub(super) mod receive;
 mod status;
 #[cfg(any(feature = "update-host", target_arch = "xtensa"))]
@@ -144,6 +145,7 @@ pub extern "C" fn coffee_usb_ota_poc_record_valid(record: Option<&Authority>) ->
     record.is_some_and(Authority::valid)
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn coffee_usb_ota_poc_record_init(
     out: Option<&mut MaybeUninit<Authority>>,
@@ -154,22 +156,13 @@ pub unsafe extern "C" fn coffee_usb_ota_poc_record_init(
     let Some(out) = out else {
         return false;
     };
-    // All-zero is a valid bit pattern for every wire field.
-    let record = out.write(unsafe { core::mem::zeroed() });
-    if !(1..=MAX_IMAGE).contains(&size) {
-        return false;
-    }
+    let record = out.write(Authority::EMPTY);
     let (Some(digest), Some(release)) =
         (unsafe { (read_hex::<true>(digest), read_hex::<true>(release)) })
     else {
         return false;
     };
-    record.slots[0] = Slot {
-        size: size.to_le_bytes(),
-        digest: *digest,
-        release: *release,
-    };
-    record.advance(GOOD)
+    record.initial(size, digest, release)
 }
 
 #[cfg(not(target_arch = "xtensa"))]
@@ -217,6 +210,7 @@ pub unsafe extern "C" fn coffee_usb_ota_poc_finish_upload(
     r.finish(up, size, digest, release)
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn coffee_usb_ota_poc_candidate_matches(
     record: Option<&Authority>,
@@ -229,13 +223,12 @@ pub unsafe extern "C" fn coffee_usb_ota_poc_candidate_matches(
     let Some(r) = record else {
         return false;
     };
-    if !r.valid() || r.state != READY || r.generation() != generation || slot != r.good ^ 1 {
+    let (Some(digest), Some(release)) =
+        (unsafe { (read_hex::<true>(digest), read_hex::<true>(release)) })
+    else {
         return false;
-    }
-    let candidate = &r.slots[r.alternate()];
-    size.to_le_bytes() == candidate.size
-        && unsafe { read_hex::<true>(digest) } == Some(&candidate.digest)
-        && unsafe { read_hex::<true>(release) } == Some(&candidate.release)
+    };
+    r.candidate(generation, slot, size, digest, release)
 }
 
 // Only the pending alternate image may stamp a candidate panic context.
@@ -265,18 +258,6 @@ pub unsafe extern "C" fn coffee_usb_ota_poc_runtime_release_matches(
     embedded: *const u8,
 ) -> bool {
     unsafe { read_hex::<true>(command).is_some_and(|id| Some(id) == read_hex::<true>(embedded)) }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn coffee_usb_ota_can_activate(
-    record: Option<&Authority>,
-    embedded: *const u8,
-) -> bool {
-    record.is_some_and(|r| {
-        r.valid()
-            && r.state == READY
-            && unsafe { read_hex::<true>(embedded) } == Some(&r.slots[r.good_index()].release)
-    })
 }
 
 #[unsafe(no_mangle)]

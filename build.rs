@@ -290,10 +290,9 @@ fn main() {
         for line in items.lines() {
             if let Some(item) = line.trim().strip_prefix(prefix) {
                 let (tag, value) = item.trim_end_matches([',', ';']).split_once(" = ").unwrap();
-                if matches!(tag, "PocProvision" | "PocActivate") {
-                    continue;
-                }
-                let name = if tag == "PocReceiveHttpStream" {
+                let name = if matches!(tag, "PocProvision" | "PocActivate") {
+                    format!("SLOT_{}", tag[3..].to_ascii_uppercase())
+                } else if tag == "PocReceiveHttpStream" {
                     "RECEIVE_STREAM".into()
                 } else if let Some(kind) = tag.strip_prefix("PocReceive") {
                     format!("RECEIVE_{}", kind.to_ascii_uppercase())

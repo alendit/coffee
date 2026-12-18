@@ -30,7 +30,6 @@ typedef struct {
     bool fail_candidate_write;
     bool fail_good_write;
     bool fail_select;
-    bool fail_recovery_select;
 } witness_t;
 
 static void event(witness_t *witness, char value) {
@@ -61,12 +60,6 @@ static bool select_main(void *context) {
     witness_t *witness = (witness_t *)context;
     event(witness, 'S');
     return !witness->fail_select;
-}
-
-static bool select_recovery(void *context) {
-    witness_t *witness = (witness_t *)context;
-    event(witness, 'R');
-    return !witness->fail_recovery_select;
 }
 
 static const coffee_usb_ota_poc_recovery_ops_t kOps = {
@@ -176,17 +169,11 @@ int main(void) {
     CHECK(!coffee_usb_ota_poc_runtime_release_matches(
         kBootNonce, kGoodRelease));
     memset(&witness, 0, sizeof(witness));
-    const uint32_t ready_generation = record.generation;
-    CHECK(coffee_usb_ota_poc_activate_from_main(
-        &record, kGoodRelease, select_recovery, &witness));
-    CHECK(record.state == COFFEE_USB_OTA_POC_READY &&
-          record.generation == ready_generation &&
-          witness.event_count == 1 && witness.events[0] == 'R');
     CHECK(coffee_usb_ota_poc_recovery_step(&record, &kOps, &witness) ==
           COFFEE_USB_OTA_POC_RECOVERY_REBOOT_MAIN);
     CHECK(record.state == COFFEE_USB_OTA_POC_PENDING &&
-          witness.event_count == 4 &&
-          memcmp(witness.events, "RP1S", 4) == 0);
+          witness.event_count == 3 &&
+          memcmp(witness.events, "P1S", 3) == 0);
     CHECK(coffee_usb_ota_poc_confirm_for_command(
         &record, kCandidateRelease, kCandidateRelease, &next) ==
           COFFEE_USB_OTA_POC_CONFIRM_PROMOTE);
@@ -199,23 +186,6 @@ int main(void) {
 
     CHECK(make_ready(&record));
     memset(&witness, 0, sizeof(witness));
-    witness.fail_recovery_select = true;
-    const uint32_t failed_selection_generation = record.generation;
-    CHECK(!coffee_usb_ota_poc_activate_from_main(
-        &record, kGoodRelease, select_recovery, &witness));
-    CHECK(record.state == COFFEE_USB_OTA_POC_READY &&
-          record.generation == failed_selection_generation &&
-          witness.event_count == 1 && witness.events[0] == 'R');
-    witness.fail_recovery_select = false;
-    witness.event_count = 0;
-    CHECK(coffee_usb_ota_poc_activate_from_main(
-        &record, kGoodRelease, select_recovery, &witness));
-    CHECK(coffee_usb_ota_poc_recovery_step(&record, &kOps, &witness) ==
-          COFFEE_USB_OTA_POC_RECOVERY_REBOOT_MAIN);
-    CHECK(witness.event_count == 4 &&
-          memcmp(witness.events, "RP1S", 4) == 0);
-
-    CHECK(make_ready(&record));
     upload = (coffee_usb_ota_poc_upload_t){0};
     CHECK(coffee_usb_ota_poc_begin_upload(
         &record, 8192, kCandidateSha, kCandidateRelease, true, &upload));

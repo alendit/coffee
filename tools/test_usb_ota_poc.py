@@ -13,23 +13,6 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class UsbOtaPocTests(unittest.TestCase):
-    def test_activation_worker_rechecks_exact_ready_candidate_before_recovery(self):
-        native = read_native_source("data_plane.cpp")
-        worker_start = native.index("void process_usb_ota_poc_activate(")
-        worker = native[worker_start:
-            native.index("const char *usb_ota_poc_receive_path(", worker_start)]
-        self.assertIn("coffee_usb_ota_poc_candidate_matches", worker)
-        self.assertLess(worker.index("coffee_usb_ota_poc_candidate_matches"),
-                        worker.index("coffee_usb_ota_poc_activate_from_main"))
-        api_start = native.index(
-            'extern "C" uint32_t coffee_data_plane_usb_ota_poc_activate_expected(')
-        api = native[api_start:
-            native.index('extern "C" uint32_t coffee_data_plane_ota_upload_begin(',
-                         api_start)]
-        self.assertGreaterEqual(api.count("coffee_usb_ota_poc_candidate_matches"), 2)
-        self.assertIn("expected_generation", api)
-        self.assertIn("expected_slot", api)
-
     def test_state_and_recovery_core(self):
         compiler = shutil.which("cc")
         if compiler is None:
@@ -90,46 +73,6 @@ class UsbOtaPocTests(unittest.TestCase):
                                        text=True, check=False)
             self.assertEqual(completed.returncode, 0,
                              completed.stdout + completed.stderr)
-
-    def test_production_main_identity_admission_uses_embedded_release(self):
-        compiler = shutil.which("cc")
-        cxx = shutil.which("c++")
-        if compiler is None or cxx is None:
-            self.skipTest("C/C++ compiler unavailable")
-        native = read_native_source("data_plane.cpp")
-        start = native.index("bool usb_ota_poc_partition_is_confirmed_main(")
-        implementation = native[start:
-            native.index("\nbool usb_ota_poc_select_recovery(", start)]
-        template = (
-            ROOT / "tools/native_transport/test_usb_ota_poc_main_identity.cpp"
-        ).read_text()
-        fixture = template.replace("// COFFEE_PRODUCTION_MAIN_IDENTITY",
-                                   implementation)
-        with tempfile.TemporaryDirectory() as temporary:
-            directory = Path(temporary)
-            fixture_path = directory / "main-identity.cpp"
-            core_object = directory / "usb-ota-poc.o"
-            binary = directory / "main-identity"
-            fixture_path.write_text(fixture)
-            built_core = subprocess.run([
-                compiler, "-std=c11", "-D_POSIX_C_SOURCE=200809L",
-                "-Wall", "-Wextra", "-Werror",
-                "-I", str(ROOT / "firmware/native_transport"), "-c",
-                str(ROOT / "firmware/native_transport/usb_ota_poc.c"),
-                "-o", str(core_object),
-            ], check=False, capture_output=True, text=True)
-            self.assertEqual(built_core.returncode, 0, built_core.stderr)
-            built_fixture = subprocess.run([
-                cxx, "-std=c++17", "-Wall", "-Wextra", "-Werror",
-                "-I", str(ROOT / "firmware/native_transport"),
-                str(fixture_path), str(core_object), *rust_link_args(), "-o", str(binary),
-            ], check=False, capture_output=True, text=True)
-            self.assertEqual(built_fixture.returncode, 0, built_fixture.stderr)
-            result = subprocess.run([str(binary)], check=False,
-                                    capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0,
-                             result.stdout + result.stderr)
-            self.assertIn("uses embedded release", result.stdout)
 
     def test_poc_diagnostics_are_cached_and_status_does_not_read_nvs(self):
         compiler = shutil.which("c++")
@@ -214,7 +157,9 @@ class UsbOtaPocTests(unittest.TestCase):
             body("coffee_usb_ota_poc_lookup_t usb_ota_poc_lookup_snapshot()",
                  "void publish_usb_ota_poc("),
             body("bool usb_ota_poc_legacy_work_active_locked()",
-                 "class UsbOtaPocFatReservation"),
+                 "bool usb_ota_poc_reserve_storage()"),
+            extract_function(native, "bool usb_ota_poc_reserve_storage()"),
+            extract_function(native, "void usb_ota_poc_release_storage()"),
             extract_function(native, "bool enqueue_ota(OtaCommand *command)"),
             body('extern "C" bool coffee_data_plane_usb_ota_poc_status(',
                  'extern "C" bool coffee_data_plane_usb_ota_poc_diagnostics('),
@@ -387,29 +332,6 @@ class UsbOtaPocTests(unittest.TestCase):
         self.assertLess(router.index("legacy OTA is disabled"),
                         router.index("process_ota_nonconfirm_command"))
 
-        provision = native[
-            native.index("void process_usb_ota_poc_provision("):
-            native.index("void process_usb_ota_poc_activate(")]
-        for operation in ("esp_partition_read", "fwrite(",
-                          "mbedtls_sha256_update", "sync_file(file)"):
-            self.assertIn(operation, provision)
-        self.assertLess(provision.index("sync_file(file)"),
-                        provision.index("coffee_usb_ota_poc_nvs_persist"))
-        self.assertNotIn("hash_file(", provision)
-        self.assertIn("UsbOtaPocFatReservation reservation;", provision)
-        current_main = native[
-            native.index("bool usb_ota_poc_partition_is_confirmed_main("):
-            native.index("bool usb_ota_poc_select_recovery(")]
-        self.assertIn("coffee_release_payload_id", current_main)
-        self.assertNotIn("s_runtime_id", current_main)
-        activation_start = native.index(
-            "void process_usb_ota_poc_activate(")
-        activation = native[activation_start:
-            native.index("const char *usb_ota_poc_receive_path(", activation_start)]
-        self.assertIn("coffee_usb_ota_poc_activate_from_main", activation)
-        self.assertIn("coffee_release_payload_id", activation)
-        self.assertNotIn("coffee_usb_ota_poc_nvs_persist", activation)
-        self.assertNotIn("s_runtime_id", activation)
         self.assertIn("coffee_usb_ota_poc_confirm_for_command", poc_confirm)
         self.assertIn("coffee_release_payload_id", poc_confirm)
         self.assertNotIn("s_runtime_id", poc_confirm)

@@ -65,6 +65,9 @@ bool coffee_update_busy();
 // Supply a separate writable storage-turn arena of at least one slot record.
 bool coffee_receive_execute(const coffee_update_request_t *request, bool mounted,
                             uint8_t *scratch);
+bool coffee_receive_confirmed(const char *id);
+bool coffee_receive_reserve(const coffee_update_request_t *req,
+        const coffee_usb_ota_poc_record_t *present, bool absent);
 bool coffee_receive_control(bool claim);
 bool coffee_receive_storage(bool claim);
 bool coffee_receive_claim(coffee_update_request_t *req, uint8_t *block, const coffee_usb_ota_poc_record_t *current);

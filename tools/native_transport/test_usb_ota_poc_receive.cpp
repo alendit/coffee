@@ -166,7 +166,7 @@ static constexpr unsigned MALLOC_CAP_INTERNAL = 1, MALLOC_CAP_DMA = 2,
 static bool internal_available = true, psram_available = true;
 static unsigned allocation_caps = 0, allocation_calls = 0;
 static void *heap_caps_malloc(size_t length, unsigned caps) {
-    assert(length == COFFEE_USB_OTA_POC_BLOCK_BYTES);
+    assert(length == COFFEE_USB_OTA_POC_BLOCK_BYTES || length == 16384);
     allocation_caps = caps;
     ++allocation_calls;
     if ((caps & MALLOC_CAP_INTERNAL) && !internal_available) return nullptr;
@@ -174,15 +174,18 @@ static void *heap_caps_malloc(size_t length, unsigned caps) {
     return malloc(length);
 }
 
-static bool usb_ota_poc_partition_is_confirmed_main(const char *id, void *) {
-    return strcmp(id, kGoodRelease) == 0;
-}
+#include "usb_slot_platform.hpp"
 
 static FILE *open_slot(const char *path, const char *mode) {
-    // The alternate slot is unsafe to truncate until GOOD is durable.
-    assert(!s_lock && s_persist_calls == 1 && !s_fail_persist);
-    assert(s_usb_ota_poc_record.state == COFFEE_USB_OTA_POC_GOOD);
-    assert(!strcmp(path, COFFEE_USB_OTA_POC_SLOT1_PATH) && !strcmp(mode, "wb"));
+    assert(!s_lock && !strcmp(mode,"wb"));
+    if (!strcmp(path, COFFEE_USB_OTA_POC_SLOT0_PATH)) {
+        assert(s_usb_ota_poc_lookup == COFFEE_USB_OTA_POC_LOOKUP_ABSENT);
+    } else {
+        // The alternate slot is unsafe to truncate until GOOD is durable.
+        assert(s_persist_calls == 1 && !s_fail_persist);
+        assert(s_usb_ota_poc_record.state == COFFEE_USB_OTA_POC_GOOD);
+        assert(!strcmp(path, COFFEE_USB_OTA_POC_SLOT1_PATH));
+    }
     ++opened;
     if (fail_open) return nullptr;
     s_usb_ota_poc_receive_file = tmpfile();
@@ -201,7 +204,7 @@ static void publish_usb_ota_poc(
     const coffee_usb_ota_poc_record_t *record) {
     assert(lookup == COFFEE_USB_OTA_POC_LOOKUP_PRESENT);
     s_usb_ota_poc_record = *record;
-    s_usb_ota_poc_status_lookup = lookup;
+    s_usb_ota_poc_status_lookup = s_usb_ota_poc_lookup = lookup;
     s_usb_ota_poc_status_record = *record;
 }
 
@@ -239,7 +242,8 @@ static bool xQueueSend(void *queue, const OtaCommand *command, unsigned) {
 }
 
 static void vTaskDelay(int) {
-    assert(!s_lock && delay_send && !s_free_calls);
+    if (!delay_send) return;
+    assert(!s_lock && !s_free_calls);
     if (delay_send && s_clock_us < 30000100) {
         s_clock_us += 31000000;
         return;
@@ -252,6 +256,7 @@ static void vTaskDelay(int) {
 
 static void prepare() {
     assert(!s_usb_ota_poc_receive_file && !hash_initialized && !coffee_update_busy());
+    s_usb_ota_poc_status_lookup = s_usb_ota_poc_lookup = COFFEE_USB_OTA_POC_LOOKUP_PRESENT;
     assert(coffee_usb_ota_poc_record_init(&s_usb_ota_poc_record, 10,
                                           kGoodSha, kGoodRelease));
     s_usb_ota_poc_status_record = s_usb_ota_poc_record;
@@ -321,6 +326,73 @@ static uint32_t stream_http_body(const char *transaction_id, uint32_t offset,
     return job_id;
 }
 
+static unsigned state(uint32_t job) {
+    coffee_data_job_t result;
+    assert(job && coffee_job_read(job,&result));
+    return result.state;
+}
+
+static void provision() {
+    prepare();
+    main_image.resize(65536 + 23);
+    for (size_t i = 0; i < main_image.size(); ++i)
+        main_image[i] = static_cast<uint8_t>(i % 251U);
+    uint8_t digest[32];
+    fake_digest(main_image.data(), main_image.size(), digest);
+    char sha[65] = {};
+    for (size_t i = 0; i < 32; ++i) snprintf(sha + 2 * i, 3, "%02x", digest[i]);
+    s_usb_ota_poc_status_lookup = s_usb_ota_poc_lookup = COFFEE_USB_OTA_POC_LOOKUP_ABSENT;
+    const auto request = [&](const char *id) {
+        return coffee_data_plane_usb_ota_poc_provision(true, main_image.size(), sha, id);
+    };
+    assert(!coffee_data_plane_usb_ota_poc_provision(false, main_image.size(), sha, kGoodRelease));
+    assert(!request("0200000000a1-11290"));
+    assert(state(request(kCandidateRelease)) == 3);
+    s_running = &kOta1;
+    assert(state(request(kGoodRelease)) == 3);
+    s_running = &kOta0;
+    s_image_state = ESP_OTA_IMG_PENDING_VERIFY;
+    assert(state(request(kGoodRelease)) == 3);
+    assert(!opened && !reads && !s_persist_calls);
+    s_image_state = ESP_OTA_IMG_VALID;
+    s_fail_sync = true;
+    assert(state(request(kGoodRelease)) == 3);
+    assert(!s_persist_calls && s_free_calls == 1 && !s_usb_ota_poc_receive_file);
+    s_fail_sync = false;
+    assert(state(request(kGoodRelease)) == 2);
+    assert(reads == 10 && samples == 2 && s_sync_calls == 2 && s_free_calls == 2);
+    assert(s_persist_calls == 1 && s_usb_ota_poc_record.good_slot == 0);
+    assert(!strcmp(s_usb_ota_poc_record.slots[0].sha256, sha));
+    assert(state(request(kGoodRelease)) == 2);
+    assert(state(request(kCandidateRelease)) == 3);
+    assert(s_persist_calls == 1 && reads == 10);
+}
+
+static void activate(const coffee_usb_ota_poc_record_t &record) {
+    const auto request = [] {return coffee_data_plane_usb_ota_poc_activate(true);};
+    assert(!coffee_data_plane_usb_ota_poc_activate(false));
+    const auto &slot=record.slots[1];
+    assert(!coffee_data_plane_usb_ota_poc_activate_expected(true, record.generation+1,
+        1, slot.size_bytes, slot.sha256, slot.release_id));
+    delay_send = true;
+    const uint32_t queued = request();
+    assert(queued && !request());
+    delay_send = false;
+    ++s_usb_ota_poc_record.generation;
+    coffee_usb_ota_poc_seal(&s_usb_ota_poc_record);
+    run_worker(deferred);
+    assert(state(queued) == 3 && !selections);
+    s_usb_ota_poc_record = record;
+    coffee_release_payload_id = kCandidateRelease;
+    assert(state(request()) == 3 && !selections);
+    coffee_release_payload_id = kGoodRelease;
+    reject_selection = true;
+    assert(state(request()) == 3 && selections == 1 && !restarts);
+    reject_selection = false;
+    assert(state(request()) == 2 && selections == 2 && restarts == 1);
+    assert(!memcmp(&record, &s_usb_ota_poc_record, sizeof(record)));
+}
+
 int main() {
     // The failed board retained ~7 KiB of internal RTC RAM while DMA memory
     // fell to 43--67 bytes. Even when an 8 KiB DMA allocation succeeds, keep
@@ -353,6 +425,7 @@ int main() {
     expected_sha[64] = '\0';
 
     psram_available = true;
+    provision();
     prepare();
     refuse_send = true;
     assert(!begin(sizeof(kImage), expected_sha));
@@ -416,6 +489,7 @@ int main() {
     assert(stats.storage_wait_us > 0);
     assert(stats.finish_us > 0);
     assert(stats.sync_us > 0);
+    activate(finished_record);
 
     reset(sizeof(kImage), expected_sha);
     s_fail_short_write = true;
