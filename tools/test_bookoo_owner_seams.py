@@ -318,18 +318,6 @@ class NativeOwnerSeamTests(unittest.TestCase):
         self.assertIn("coffee_bookoo_timer_expire", timeout)
         self.assertIn("begin_reconnect(ESP_ERR_TIMEOUT)", timeout)
 
-    def test_telemetry_worker_advances_scale_only_after_shared_queue_drain(self):
-        progress = function_body(DATA_PLANE,
-            "void telemetry_advance_scale_watermark_if_drained(")
-        self.assertIn("uxQueueMessagesWaiting(s_telemetry_queue) != 0", progress)
-        self.assertIn("advance_scale_watermark(now_us())", progress)
-        worker = function_body(DATA_PLANE, "void telemetry_service(")
-        drop_apply = worker.index("telemetry_apply_scale_drops(&telemetry)")
-        progress_call = worker.index(
-            "telemetry_advance_scale_watermark_if_drained(&telemetry)")
-        self.assertLess(drop_apply, progress_call)
-
-
     def test_disconnect_fence_precedes_event_queue_and_blocks_publish(self):
         callback = function_body(NATIVE,
             "static int gap_event(struct ble_gap_event *event, void *argument) {")

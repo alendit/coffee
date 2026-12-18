@@ -1318,7 +1318,22 @@ int main() {
         queue.count = 0;
         process_telemetry_input(&idle, idle_input);
         g_now_us = idle_sample.received_us;
+        if (i == 0) {
+            // The first observation cannot leave the reorder ring while
+            // another input still waits on the shared queue.
+            idle_sample.received_us += 90;
+            ++idle_sample.scale_sequence;
+            ++i;
+            assert(coffee_data_plane_scale_event(&idle_sample));
+            g_now_us = idle_sample.received_us;
+            telemetry_advance_scale_watermark_if_drained(&idle);
+            assert(idle.shot_recorder.backlog().scale_depth == 1);
+            idle_input = queue.items[0];
+            queue.count = 0;
+            process_telemetry_input(&idle, idle_input);
+        }
         telemetry_advance_scale_watermark_if_drained(&idle);
+        assert(idle.shot_recorder.backlog().scale_depth == 0);
     }
     assert(idle.shot_recorder.backlog().scale_depth == 0 &&
            idle.shot_recorder.backlog().scale_dropped == 0 &&
