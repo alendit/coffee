@@ -304,8 +304,16 @@ def bind(owner, rules):
 # copies the latter to zMalloc. No binding has MEM_Dyn or MEM_Agg, and
 # the bytecode accesses values via OP_Variable, never as accumulators.
 # sqlite3VdbeMemRelease can still free zMalloc. Follow that path in full.
-BINDINGS = {"sqlite3_bind_double", "sqlite3_bind_int64", "sqlite3_clear_bindings"}
-PARAMETERS = BINDINGS | {"vdbeUnbind"}
+COPIES = {"sqlite3_bind_blob", "sqlite3_bind_text"}
+BINDINGS = COPIES | {"sqlite3_bind_double", "sqlite3_bind_int64", "sqlite3_clear_bindings"}
+PARAMETERS = BINDINGS | {"vdbeUnbind", "bindText"}
+# These callees can report OK, NOMEM or TOOBIG. Verify the return register
+# on every live RETW before using that fact at a caller. The ordinary graph
+# walk rejects cycles, so the summaries compose from leaves to roots.
+RESIZE = {"sqlite3VdbeMemSetText", "sqlite3VdbeMemSetStr", "sqlite3VdbeChangeEncoding",
+          "sqlite3VdbeMemTranslate", "sqlite3VdbeMemMakeWriteable", "sqlite3VdbeMemGrow",
+          "sqlite3VdbeMemExpandBlob", "vdbeMemAddTerminator", "sqlite3VdbeMemClearAndResize"}
+COPY_RESULTS = RESIZE | {"sqlite3ErrorToParser"}
 RELEASE = {"sqlite3VdbeMemSetInt64", "sqlite3VdbeMemSetNull",
            "sqlite3VdbeMemRelease", "vdbeMemClear"}
 
@@ -366,6 +374,7 @@ def verify_scalars(rust, reachable):
 
     scoped = {OOM, "sqlite3Error", "sqlite3ErrorFinish", "sqlite3SystemError",
               "columnMem", "columnMallocFailure", "apiHandleError", "vdbeUnbind"} | RELEASE
+    scoped |= COPY_RESULTS | {"bindText"}
     # The same unconditional MISUSE return and logger dispatch also serve
     # sqlite3_config and sqlite3_extended_errcode. Neither borrows a Mem.
     shared = {"sqlite3MisuseError", "sqlite3ReportError"}
@@ -395,13 +404,38 @@ def verify_scalars(rust, reachable):
 def scalar_inputs(owner):
     for name in ("sqlite3Error", "sqlite3ErrorFinish", "sqlite3SystemError"):
         owner.inputs[owner.by_name[name][0]] = {"a3": "scalar_error"}
-    for name in RELEASE:
+    for name in RELEASE | RESIZE:
         owner.inputs[owner.by_name[name][0]] = {"a2": "owned_cell"}
     owner.inputs[owner.by_name["vdbeUnbind"][0]] = {
         "a2": "statement", "a3": "parameter_index"}
 
+    owner.inputs[owner.by_name["sqlite3ErrorToParser"][0]] = {"a3": "scalar_error"}
+    owner.tables["copy_results", 0] = {owner.by_name[n][0] for n in COPY_RESULTS}
+    bind = owner.by_name["bindText"][0]
+    # The public API wrappers receive SQLITE_TRANSIENT in a6 and pass it
+    # to bindText via a stack argument. Check both the store and the actual
+    # value at the call. ENTRY moves the incoming slot to a1+48.
+    if owner.frames.get(bind) != {48}:
+        raise ValueError("unexpected SQLite bindText argument frame")
+    owner.inputs[bind] = {"a2": "statement", "a3": "bind_index", "stack_arg0": True}
+    owner.tables["bind_text", 0] = {bind}
+    for name, reg in (("sqlite3VdbeMemSetText", "a6"), ("sqlite3VdbeMemSetStr", "a7")):
+        owner.inputs[owner.by_name[name][0]][reg] = "transient"
+
+
+def copy_arguments(frame, targets, facts, pc):
+    if targets & frame.tables.get(("bind_text", 0), set()):
+        if frame.name not in COPIES or facts.get(0) != "transient":
+            raise ValueError(f"unverified SQLite destructor spill at {pc:#x}")
+
 
 def scalar_initial(name):
+    if name in COPIES:
+        # check_rust_stack proves a14=-1 at every Rust call. verify_scalars
+        # rejects any other incoming edge to these API entries.
+        return {"a2": "statement", "a3": "bind_index", "a6": "transient"}
+    if name == "bindText":
+        return {48: "transient"}
     if name in BINDINGS:
         return {"a2": "statement", "a3": "bind_index"}
     if name == "sqlite3ErrorFinish":
@@ -434,7 +468,15 @@ def scalar_compute(name, op, args, facts):
     if (name == "sqlite3ErrorFinish" and op in ("l32i", "l32i.n")
             and facts.get(args[1]) == "error_db" and int(args[2], 0) == 0x124):
         return "owned_cell"
-    if name in RELEASE:
+    if name in RESIZE and op in ("movi", "movi.n") and int(args[1], 0) in (0, 7, 18):
+        return "scalar_error"
+    if name in ("bindText", "sqlite3VdbeMemSetStr", "sqlite3VdbeMemSetText"):
+        if (op in ("addi", "addi.n") and facts.get(args[1]) == "transient"
+                and int(args[2], 0) == -1):
+            return "destructor_minus_one"
+        if op in ("movi", "movi.n") and int(args[1], 0) == -3:
+            return "minus_three"
+    if name in RELEASE | RESIZE:
         if op == "l16ui" and facts.get(args[1]) == "owned_cell" and int(args[2], 0) == 16:
             return "owned_flags"
         if op.startswith("movi") and int(args[1], 0) == -7:
@@ -444,6 +486,19 @@ def scalar_compute(name, op, args, facts):
 
 
 def scalar_branch(name, op, args, facts):
+    # For SQLITE_TRANSIENT, (unsigned)-3 < (unsigned)(xDel - 1).
+    # Both the bad-index path and the oversize path skip the destructor.
+    if name in ("bindText", "sqlite3VdbeMemSetStr", "sqlite3VdbeMemSetText"):
+        if (op == "bltu" and facts.get(args[0]) == "minus_three"
+                and facts.get(args[1]) == "destructor_minus_one"):
+            return True
+        if (op in ("beqi", "bnei") and facts.get(args[0]) == "transient"
+                and int(args[1], 0) == -1):
+            return op == "beqi"
+    # Resize also tests MEM_Dyn independently before replacing zMalloc.
+    if (name == "sqlite3VdbeMemGrow" and op in ("bbci", "bbsi")
+            and facts.get(args[0]) == "owned_flags" and int(args[1], 0) == 12):
+        return op == "bbci"
     if (name == "sqlite3SystemError" and op == "bnei" and facts.get(args[0]) == "masked_error"
             and int(args[1], 0) == 10):
         return True

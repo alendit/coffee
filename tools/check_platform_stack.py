@@ -230,10 +230,13 @@ def verify(rust):
                 "coffee_net_queue", "coffee_net_delete_queue",
                 io.DISPATCH, "coffee_storage_route",
                 "coffee_shot_store_apply_event", "coffee_shot_store_apply_loss",
+                "coffee_update_activating", "coffee_update_current", "coffee_update_journal",
+                "coffee_update_synced", "coffee_update_restored", "coffee_update_opened",
+                "coffee_update_waiting", "coffee_update_wrote", "coffee_update_state",
                 "coffee_ota_confirm_running_main", "coffee_ota_record_set_backup",
                 "coffee_ota_find_release_id", "coffee_usb_ota_poc_activate_from_main",
                 "esp_ota_set_boot_partition", "esp_ota_mark_app_valid_cancel_rollback"}
-    if missing := (required | sqlite.SCALARS) - linked:
+    if missing := (required | sqlite.SCALARS | sqlite.BINDINGS) - linked:
         raise ValueError(f"missing storage application paths to {sorted(missing)}")
     storage = reachable(roots[k]["address"] for k in io.ROOTS)
     required = {"sdspi_host_do_transaction", "vfs_fat_read", "vfs_fat_write", "vfs_fat_fsync",
@@ -558,6 +561,8 @@ class Frame:
             facts[("method", offset)] = value
 
     def on_return(self, facts):
+        if self.storage and self.name in sqlite.COPY_RESULTS and facts.get("a2") != "scalar_error":
+            raise ValueError(f"unverified SQLite conversion result in {self.name}")
         if self.name.startswith((panel.COLOR, panel.COPY)):
             panel.returned(self.name, facts)
         if self.name == self.guard and facts.get("a2") != "true":
@@ -584,6 +589,8 @@ class Frame:
                 and value == frozenset([RING_HANDLE]))
 
     def check_arguments(self, targets, facts, pc):
+        if self.storage:
+            sqlite.copy_arguments(self, targets, facts, pc)
         panel.check_mixer_call(self, targets, facts, pc)
         for _, caller, entry in ble.radio.MARKERS.values():
             if targets & self.tables.get(("radio", entry), set()):

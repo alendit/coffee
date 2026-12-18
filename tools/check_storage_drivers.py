@@ -40,7 +40,7 @@ SOCKETS = {"lwip_recv", "select"}
 # entry frame is a lower bound. The receipt gives the maximum permitted
 # complete subtree at each such edge, including callbacks into the VFS.
 SQL = {"sqlite3_" + name for name in (
-    "bind_blob", "bind_text", "close", "column_blob", "column_bytes", "column_text",
+    "close", "column_blob", "column_bytes", "column_text",
     "errmsg", "finalize",
     "open_v2", "prepare_v2", "reset", "step", "table_column_metadata",
 )}
@@ -159,6 +159,8 @@ def indexed(frame, base):
 
 def result(frame, targets):
     t = frame.tables
+    if targets and targets <= t.get(("copy_results", 0), set()):
+        return "scalar_error"
     if (frame.name in ("sqlite3_bind_int64", "vdbeUnbind")
             and targets == t.get(("sqlite_misuse", 0))):
         return "scalar_error"

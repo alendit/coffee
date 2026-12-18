@@ -388,6 +388,10 @@ def _private_slots(code, frame, platform=None):
                 raise ValueError(f"invalid stack store at offset {offset} in {frame} B frame")
         if op not in WRITES or "a1" not in args[1:]:
             continue
+        if op == "or" and args == ["a1", "a1", "a1"]:
+            # Xtensa alignment NOP. The SP is unchanged and no other
+            # register receives its value, so this cannot expose a slot.
+            continue
         if op in ("l8ui", "l16ui", "l16si", "l32i", "l32i.n", "lsi"):
             continue
         if op in ("addi", "addi.n", "addmi") and args[1] == "a1":

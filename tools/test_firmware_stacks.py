@@ -40,20 +40,25 @@ class FirmwareReceiptTests(unittest.TestCase):
                         return section[4] + address - section[3]
                 self.fail(f"missing allocated byte at {address:#x}")
 
-            # Exercise the actual linked call setup, preserving the frame.
-            # Change SQLITE_RANGE to SQLITE_IOERR or redirect the error
-            # cell load to an unverified Mem. Either may add a callback.
-            for name, old, new, register in (
-                    ("columnMem", "1c9b", "0cab", "a11"),
-                    ("sqlite3_clear_bindings", "a22219", "a22218", "a10"),
-                    ("sqlite3ErrorFinish", "a22249", "a22248", "a10")):
+            # Mutate linked operands without changing the stack frame.
+            # IOERR instead of RANGE/TOOBIG, an unowned memory cell, a
+            # lost copy sentinel and a changed MEM_Dyn test can all
+            # introduce callbacks excluded from a valid statement loan.
+            for name, old, new, diagnostic in (
+                    ("columnMem", "1c9b", "0cab", "unverified a11"),
+                    ("sqlite3VdbeMemSetText", "1c2b", "0cab", "unverified a11"),
+                    ("sqlite3_clear_bindings", "a22219", "a22218", "unverified a10"),
+                    ("sqlite3ErrorFinish", "a22249", "a22248", "unverified a10"),
+                    ("bindText", "e8c1", "e8d1", "unresolved call"),
+                    ("sqlite3_bind_blob", "6901", "5901", "destructor spill"),
+                    ("sqlite3VdbeMemGrow", "821208", "821209", "unresolved call")):
                 address, size = owner.by_name[name]
                 start = offset(address)
                 before = bytes.fromhex(old)
                 index = raw.index(before, start, start + size)
                 raw[index:index + len(before)] = bytes.fromhex(new)
                 copy.write_bytes(raw)
-                with self.assertRaisesRegex(ValueError, "unverified " + register):
+                with self.assertRaisesRegex(ValueError, diagnostic):
                     owner.visit(address)
                 raw[index:index + len(before)] = before
             copy.write_bytes(raw)
