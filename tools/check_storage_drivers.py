@@ -36,6 +36,10 @@ MAIN_BYTES = 4096
 TRIAL = "coffee_usb_ota_poc_test_hold_if_requested"
 START = "coffee_ota_watchdog_start"
 STARTUP = {START: "start", TRIAL: "trial"}
+# Opening a transfer inspects the running ESP image. The SDK can log
+# during partition lookup. No other queue producer may reach that sink.
+OPENERS = {"coffee_data_plane_usb_ota_poc_receive_begin": "usb_begin",
+           "coffee_data_plane_usb_ota_poc_http_receive_begin": "http_begin"}
 RESTART = {"esp_log", "esp_restart"}
 RECEIVER = "coffee_body_task"
 SOCKETS = {"lwip_recv", "select"}
@@ -82,6 +86,7 @@ def requirements(data, available, task=TASK):
         WATCH: ("storage_boundaries", RESTART),
         START: ("storage_boundaries", RESTART),
         TRIAL: ("storage_boundaries", RESTART),
+        **{entry: ("storage_boundaries", {"esp_log"}) for entry in OPENERS},
         TASK: ("storage_boundaries", OPEN),
     }[task]
     # Each parent has strictly greater peak than its children in the checked

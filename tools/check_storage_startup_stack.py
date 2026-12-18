@@ -103,7 +103,9 @@ FUNCTION_MATCHERS = {
     "refresh_catalog": lambda name: name.endswith("refresh_catalog()"),
     "status_error": lambda name: name.endswith("status_error(char const*)"),
     "set_job": lambda name: name.endswith(
-        "set_job(unsigned long, unsigned char, char const*)"),
+        "set_job(unsigned long, unsigned char, char const*)") or
+        re.fullmatch(r"_ZN12_GLOBAL__N_17set_jobEmhPKc\$constprop\$[0-9]+", name),
+    "coffee_job_status": lambda name: name == "coffee_job_status",
     "set_shot_store_health": lambda name: name.endswith(
         "set_shot_store_health(unsigned char, char const*)"),
     "coffee_shot_store_open": lambda name: name == "coffee_shot_store_open",
@@ -188,6 +190,7 @@ COMPILED_FRAME_BUDGETS = {
     "sqlite3_step": 256,
     "status_error": 256,
     "set_job": 256,
+    "coffee_job_status": 256,
     "set_shot_store_health": 256,
     "coffee_uart_log_files": 512,
     "coffee_uart_recipe_selected": 512,
@@ -246,6 +249,7 @@ CALL_EDGES = (
     ("process_shot_request", "coffee_db_query"),
     ("initialize_shot_store", "coffee_db_selection"),
     ("process_shot_request", "set_job"),
+    ("set_job", "coffee_job_status"),
     ("initialize_shot_store", "coffee_shot_store_open"),
     ("coffee_shot_store_open", "coffee_db_open"),
     ("sqlite3_prepare_v2", "sqlite3LockAndPrepare"),
@@ -1145,7 +1149,8 @@ def _check_elf(elf, toolchain_dir, rust=None):
             *LEARNING_QUERIES, *DEBUG_QUERIES, *HISTORY_QUERIES)))
     shot_query_error_depth = sum(frame_sizes[key] for key in (
         "storage_shot_service", "storage_shot_query",
-        "process_shot_request", "set_job")) + steady_outer_depth
+        "process_shot_request", "set_job")) + steady_outer_depth + \
+        rust["entry_peaks_bytes"]["coffee_job_status"]
     shot_owner_depth = _shot_owner_depth(
         frame_sizes, steady_outer_depth, shot_query_owner_depth,
         shot_query_error_depth)
