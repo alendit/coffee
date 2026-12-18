@@ -20,7 +20,7 @@ bounds before these paths can establish freedom from stack overflow.
 | UART supervisor | 4,096 | 3,536 | 1,472 | 1,472 | 2,064 |
 | Brew | 4,096 | 3,536 | 1,840 | 1,840 | 1,696 |
 | Pump | 3,584 | 3,024 | 2,416 | 2,416 | 608 |
-| Telemetry | 4,096 | 3,536 | 2,672 | 2,672 | 864 |
+| Telemetry | 4,096 | 3,536 | 2,624 | 2,624 | 912 |
 | Scale manager | 4,096 | 3,536 | 3,088 | 3,088 | 448 |
 | Touch | 3,072 | 2,512 | 1,552 | 1,552 | 960 |
 | Display | 4,096 | 3,536 | 2,928 | 2,928 | 608 |
@@ -167,8 +167,7 @@ questions.
 | `sqlite3_errmsg` | 1,216 | 4,368 |
 | `sqlite3_prepare_v2`, `sqlite3_step` | 1,200 | 4,384 |
 | `esp_restart`, `sqlite3_column_bytes`, `sqlite3_column_text` | 1,152 | 4,432 |
-| `sqlite3_bind_text`, `sqlite3_reset` | 1,104 | 4,480 |
-| `sqlite3_column_blob` | 1,072 | 4,512 |
+| `sqlite3_bind_text`, `sqlite3_column_blob`, `sqlite3_reset` | 1,104 | 4,480 |
 | `sqlite3_table_column_metadata` | 1,040 | 4,544 |
 | `sqlite3_bind_blob` | 1,008 | 4,576 |
 | `sqlite3_open_v2` | 848 | 4,736 |
@@ -223,8 +222,8 @@ any reentry. A successful replay gives no such bound.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 259 | 760 | 211 | 48 | 3,055 | 66 |
-| Bluetooth diagnostics | 266 | 767 | 218 | 48 | 3,075 | 66 |
+| Standard | 282 | 784 | 223 | 59 | 3,043 | 66 |
+| Bluetooth diagnostics | 289 | 791 | 230 | 59 | 3,063 | 66 |
 
 The graphs overlap. The reusable Rust entry limit is 880 bytes. The display
 scheduler reaches that limit. The complete brew task has a separate
@@ -322,22 +321,22 @@ flags, toolchain or ROM require fresh evidence.
 
 ### Standard
 
-Firmware `20261218195827` was built from `cfd40848c7ea7ecebb5e7349f094a05c17495fc3`.
+Firmware `20261218203050` was built from `a61934958e313ca6b6bb8eb9706fee6c1d93dfbf`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `1b9f4fc3b44dbf4006af9188919f6bb563dd4f406809af1d60d2a661c0efe1fd` |
-| `stack-checks/result.json` | `ee04778eac82f4cffd4f3e4a91bb9e8e581c6fbfd9b0a3d686dae667ac446776` |
-| `recovery.elf` | `3aeb2351d15143c1f2544bdb9ee7281d67131b0756408a773c0e7acbbb5b0e5c` |
-| `stack-checks/recovery/result.json` | `722b93048b4f18a282a44303f2529a534a60d2201beaaba3836ddffc207054fd` |
+| `micropython.elf` | `41a72cb17adc8a256b6a29a922e3ac2c584977d55be192b2c0b43d0d1989bcbf` |
+| `stack-checks/result.json` | `5a5dec690d773757c6037e956ad95c592d7efe5f6c54a5c5495263ae02bbbc80` |
+| `recovery.elf` | `f9762502ee7108054905993ad05e2e7ac4043cb91e61a044d56e9e17849f0d33` |
+| `stack-checks/recovery/result.json` | `eed617b320c98fce19c8e8da3b84dc5be3e86667a9408689c2cfa078883d8e5d` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261218195305` was built from `c88d931f4b78deaf0bba86fa2eb642b40dd03418`.
+Firmware `20261218202630` was built from `d977828b716ab3072639cb495625f4f3538cd9c9`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `0a43cc83d74f6947cdc85576428534f87dad58fb84cc4b00441ebf53aaadc3b7` |
-| `stack-checks/result.json` | `3e526acc672dfe7ea120ee45aad4288ab6f04909ba814a7876c6b5968a482516` |
-| `recovery.elf` | `d87d576d23776d29f0253e2b8609562a5f3f5fa6f698b07eb57f6d37c66b1a74` |
-| `stack-checks/recovery/result.json` | `f3629894debb215e87a21d811f91ac44da66986caa0faa5e8b89038104bd4012` |
+| `micropython.elf` | `26a8d5fb0366a418f4e9bff00d76dde15df89f5fe201c9d3e39394193680fe71` |
+| `stack-checks/result.json` | `a4e626c57bdddb32acf6c5dfecdcf46a50824d0ff6b46b35f64473ee81a26d2b` |
+| `recovery.elf` | `56dc5e4870aacdb576c3d31fab547ed304a2ec86c2e61daff353721d410293cd` |
+| `stack-checks/recovery/result.json` | `2889f6be3c71f7377e6ebf222f1eb7d481cec17e4ceddcfe702ca9b63d5f60bd` |
