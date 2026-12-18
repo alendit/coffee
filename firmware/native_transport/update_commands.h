@@ -54,9 +54,7 @@ typedef struct {
 extern "C" {
 bool coffee_update_id(const char *id, char *out);
 void coffee_update_present(const char *id);
-bool coffee_update_waiting(const char *id, uint32_t elapsed, uint32_t timeout);
 bool coffee_update_status(const char *id, coffee_ota_upload_status_t *out);
-void coffee_update_state(uint8_t state, const char *error);
 bool coffee_update_dual_status(const coffee_usb_ota_poc_record_t *record,
     const char *id, const coffee_usb_ota_poc_upload_t *receiving, uint32_t durable,
     bool failed, coffee_ota_upload_status_t *out);
@@ -69,7 +67,7 @@ void coffee_update_loaded(coffee_usb_ota_poc_lookup_t lookup,
                           const coffee_usb_ota_poc_record_t *record);
 coffee_usb_ota_poc_lookup_t coffee_update_slots(coffee_usb_ota_poc_record_t *out);
 // Only the storage task may dispatch a request. No lock is held on entry.
-// Supply a separate writable storage-turn arena of at least one slot record.
+// Supply the storage turn's exclusive 2 KiB arena aligned to four bytes.
 bool coffee_receive_execute(const coffee_update_request_t *request, bool mounted,
                             uint8_t *scratch);
 bool coffee_receive_confirmed(const coffee_usb_ota_poc_record_t *record);
@@ -85,10 +83,12 @@ bool coffee_receive_snapshot(coffee_usb_ota_poc_upload_t *upload, uint32_t *dura
 bool coffee_update_admit(coffee_update_request_t *request,
                          uint64_t now, uint64_t last_activity);
 void coffee_update_delivered(const coffee_update_request_t *request, bool sent);
-bool coffee_update_current(const coffee_update_request_t *request);
 void coffee_update_journal(const coffee_ota_record_t *record, bool loaded);
-void coffee_update_activating(const coffee_update_request_t *request);
 #ifndef ESP_PLATFORM
+bool coffee_update_waiting(const char *id, uint32_t elapsed, uint32_t timeout);
+void coffee_update_state(uint8_t state, const char *error);
+bool coffee_update_current(const coffee_update_request_t *request);
+void coffee_update_activating(const coffee_update_request_t *request);
 void coffee_update_reset();
 void coffee_update_restored(const coffee_update_request_t *request);
 void coffee_update_opened(bool existing);

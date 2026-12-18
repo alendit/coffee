@@ -1072,15 +1072,6 @@ int main(void) {
         self.assertLess(recovery_main.index("coffee_panic_record_prepare_boot();"),
                         recovery_main.index("nvs_flash_init()"))
 
-    def test_activation_context_is_copied_before_backup_verification(self):
-        source = read_native_source("data_plane.cpp")
-        activate_start = source.index("if (command.kind == kOtaCommandActivate) {")
-        backup_call = source.index("backup_running_main(command, scratch, files.journal)",
-                                   activate_start)
-        context_call = source.index("coffee_panic_record_set_candidate(",
-                                    activate_start)
-        self.assertLess(context_call, backup_call)
-
     def test_panic_capture_is_IRAM_bounded_and_never_unwinds_stack(self):
         source = (NATIVE / "coffee_panic_record.c").read_text(encoding="utf-8")
         start = source.index("static uint16_t IRAM_ATTR extension_read_u16(")

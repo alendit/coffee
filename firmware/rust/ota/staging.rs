@@ -19,7 +19,7 @@ pub(super) struct Stage {
 // The request carries the same validated, immutable transaction ID on
 // every turn. No file path has to survive a failed or superseded upload.
 #[derive(Clone, Copy)]
-pub(super) struct Path([u8; 90]);
+pub(super) struct Path([u8; 92]);
 #[derive(Clone, Copy)]
 pub(super) struct Paths {
     pub(super) candidate: Path,
@@ -27,8 +27,8 @@ pub(super) struct Paths {
 }
 impl Paths {
     pub(super) const EMPTY: Self = Self {
-        candidate: Path([0; 90]),
-        partial: Path([0; 90]),
+        candidate: Path([0; 92]),
+        partial: Path([0; 92]),
     };
     pub(super) fn fill(&mut self, req: &Request) -> Result<&Self> {
         if !valid_id(&req.transaction_id) {
@@ -40,17 +40,23 @@ impl Paths {
     }
 }
 impl Path {
+    pub(super) fn backup(&mut self, id: &Id) {
+        self.set(id, b".backup");
+    }
+    pub(super) fn temporary(&mut self, id: &Id) {
+        self.set(id, b".backup.tmp");
+    }
     fn set(&mut self, id: &Id, suffix: &[u8]) {
         for (out, byte) in self
             .0
             .iter_mut()
-            .take(89)
+            .take(91)
             .zip(b"/sd/coffee-ota/".iter().chain(&id[..64]).chain(suffix))
         {
             *out = *byte;
         }
     }
-    pub(super) fn bytes(&self) -> &[u8; 90] {
+    pub(super) fn bytes(&self) -> &[u8; 92] {
         &self.0
     }
 }

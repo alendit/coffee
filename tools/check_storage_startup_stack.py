@@ -31,7 +31,6 @@ else:
 
 ROOT = Path(__file__).resolve().parents[1]
 SHOT_STORE = ROOT / "firmware/native_transport/shot_store.cpp"
-OTA_TRANSACTION = ROOT / "firmware/native_transport/ota_transaction.c"
 # The combined verifier requires a separate linked graph for each
 # operation below this cap. It rejects a larger peak even if its owner
 # has additional space.
@@ -135,13 +134,6 @@ FUNCTION_MATCHERS = {
     "coffee_uart_recipe_selected": lambda name: name == "coffee_uart_recipe_selected",
     "coffee_uart_recipe_profile_save": lambda name: name == "coffee_uart_recipe_profile_save",
     "coffee_uart_control_poll": lambda name: name == "coffee_uart_control_poll",
-    "confirm_running_main": lambda name: name == "coffee_ota_confirm_running_main",
-    "coffee_ota_record_set_backup": lambda name: name == "coffee_ota_record_set_backup",
-    "verify_ota_file": lambda name: "verify_ota_file(" in name,
-    "copy_active_main_to_backup": lambda name:
-        "copy_active_main_to_backup(" in name and name.endswith(")"),
-    "hash_file": lambda name: name.endswith(
-        "hash_file(char const*, unsigned long, char*)"),
     "coffee_uart_brew_status": lambda name: name == "coffee_uart_brew_status",
     "brew_issue_command": lambda name: name == "brew_issue_command",
     "brew_status_object": lambda name: name == "brew_status_object",
@@ -205,7 +197,6 @@ COMPILED_FRAME_BUDGETS = {
     "coffee_uart_recipe_selected": 512,
     "coffee_uart_recipe_profile_save": 512,
     "coffee_uart_control_poll": 512,
-    "copy_active_main_to_backup": 512,
     # Candidate 20261106135445 aborted in mp_thread during startup. Adding a
     # 192 B revocation record to coffee_brew_status_t grew both binding frames
     # from 1008 to 1200 B. Keep diagnostics out of these worker-stack copies.
@@ -445,27 +436,9 @@ def _is_process_ota_dispatcher_symbol(name):
     return "process_ota_command" in name
 
 
-def _is_process_ota_confirm_symbol(name):
-    return "process_ota_confirm_command" in name
-
-
-def _is_process_ota_nonconfirm_symbol(name):
-    return "process_ota_nonconfirm_command" in name
-
-
-def _confirmation_guarded_depth(frame_sizes,
-                                io_allowance=FILE_CAP):
-    return sum(frame_sizes) + io_allowance
-
-
 def _journal_guarded_depth(frame_sizes,
                           io_allowance=FILE_CAP):
     return sum(frame_sizes) + io_allowance
-
-
-def _file_hash_guarded_depth(owner_frames, hash_frame,
-                             io_allowance=FILE_CAP):
-    return sum(owner_frames) + hash_frame + io_allowance
 
 
 def _resource_history_guarded_depth(frame_sizes, steady_outer_depth,
@@ -641,51 +614,6 @@ def _require_direct_call_edge(caller, callee, edges):
                            (caller, callee))
 
 
-def _local_branch_targets(output, function_start, function_end):
-    instruction_re = re.compile(
-        r"^\s*([0-9a-fA-F]+):\s+(?:[0-9a-fA-F]{2,8}\s+)+"
-        r"([a-zA-Z][a-zA-Z0-9.]*)\s+(.*)$")
-    target_re = re.compile(r"\b([0-9a-fA-F]{8})\s+<[^>]+>")
-    targets = set()
-    for line in output.splitlines():
-        instruction = instruction_re.match(line)
-        if instruction is None:
-            continue
-        mnemonic, operands = instruction.group(2), instruction.group(3)
-        if not (mnemonic.startswith("b") or mnemonic in ("j", "j.l")):
-            continue
-        target = target_re.search(operands)
-        if target is None:
-            continue
-        address = int(target.group(1), 16)
-        if function_start <= address < function_end:
-            targets.add(address)
-    return targets
-
-
-def _reachable_direct_edges(objdump, elf, symbol, max_blocks=64):
-    """Follow in-function branch entries before checking a small router."""
-    function_start, size, _name = symbol
-    function_end = function_start + size
-    pending = [function_start]
-    visited = set()
-    edges = []
-    while pending:
-        block_start = pending.pop()
-        if block_start in visited:
-            continue
-        if len(visited) >= max_blocks:
-            raise RuntimeError("OTA router has too many compiled branch blocks")
-        visited.add(block_start)
-        output = _run([str(objdump), "-dC",
-                       "--start-address=0x%x" % block_start,
-                       "--stop-address=0x%x" % function_end, str(elf)])
-        edges.extend(_parse_direct_edges(output))
-        pending.extend(_local_branch_targets(
-            output, function_start, function_end) - visited)
-    return edges
-
-
 def _indirect_call_targets(objdump, elf, symbol, adjacent_only=False):
     address, size, _name = symbol
     output = _run([str(objdump), "-dC",
@@ -700,14 +628,6 @@ def _compiled_call_edges(objdump, elf, symbol):
     direct = _direct_edges(objdump, elf, symbol)
     resolved = _indirect_call_targets(objdump, elf, symbol, adjacent_only=True)
     return tuple(direct) + tuple(("callx8", target) for target in resolved)
-
-
-def _has_direct_symbol_edge(edges, key):
-    return any(FUNCTION_MATCHERS[key](target) for _kind, target in edges)
-
-
-def _has_indirect_symbol_edge(targets, key):
-    return any(FUNCTION_MATCHERS[key](target) for target in targets)
 
 
 def _parse_indirect_call_targets(output, adjacent_only=False):
@@ -813,11 +733,8 @@ def _source_function_body(source, signature):
     return source[start:end]
 
 
-def _check_source_invariants(source, shot_store_source,
-                             ota_transaction_source=None):
+def _check_source_invariants(source, shot_store_source):
     """Check the source-side constraints paired with the compiled ELF guard."""
-    if ota_transaction_source is None:
-        ota_transaction_source = OTA_TRANSACTION.read_text(encoding="utf-8")
     task_bytes = _read_constant(source, "kStorageTaskStackBytes")
     reserve_bytes = _read_constant(source, "kStorageTaskStackReserveBytes")
     # The Rust owner now prepares staging after migration. Check both
@@ -890,7 +807,7 @@ def _check_source_invariants(source, shot_store_source,
 
     poc_router_source = _source_function_body(source, "void process_ota_command(")
     if "coffee_receive_execute(&command, mounted, files.bytes)" not in poc_router_source:
-        raise RuntimeError("storage OTA router no longer dispatches the dual-slot worker")
+        raise RuntimeError("storage OTA router no longer dispatches the update worker")
 
     helper_signature = (
         "coffee_usb_ota_poc_lookup_t load_usb_ota_poc_state_and_diagnostics(")
@@ -911,41 +828,6 @@ def _check_source_invariants(source, shot_store_source,
             initialize_source.index(helper_call) > initialize_source.index("initialize_shot_store("):
         raise RuntimeError("POC NVS record temporaries must return before SQL initialization")
 
-    activation_source = _source_function_body(source, "bool backup_running_main(")
-    if "hash_file(candidate_path, candidate_bytes, candidate_digest)" not in activation_source:
-        raise RuntimeError("activation no longer revalidates the staged candidate")
-    if "copy_active_main_to_backup(" not in activation_source:
-        raise RuntimeError("activation no longer hashes the active image while copying it")
-    copy_start = source.index("bool copy_active_main_to_backup(")
-    if "__attribute__((noinline))" not in source[max(0, copy_start - 80):copy_start]:
-        raise RuntimeError("active-image backup copy must retain its checked stack frame")
-    if "coffee_ota_record_set_backup(" not in activation_source:
-        raise RuntimeError("activation no longer persists the verified backup")
-    main_ops_start = source.index("const coffee_ota_ops_t kMainOtaOps")
-    main_ops_end = source.index("};", main_ops_start)
-    if ".verify_file = verify_ota_file" not in source[main_ops_start:main_ops_end]:
-        raise RuntimeError("activation backup verification no longer uses verify_ota_file")
-    confirm_ops_start = source.index("const coffee_ota_ops_t kConfirmOtaOps")
-    confirm_ops_end = source.index("};", confirm_ops_start)
-    if ".verify_file" in source[confirm_ops_start:confirm_ops_end]:
-        raise RuntimeError("healthy confirmation must not read the SD backup")
-    confirm_transaction_source = _source_function_body(
-        ota_transaction_source, "coffee_ota_confirm_running_main(")
-    if "ops->verify_file" in confirm_transaction_source:
-        raise RuntimeError("healthy confirmation must not revalidate the SD backup")
-    backup_transaction_source = _source_function_body(
-        ota_transaction_source, "bool coffee_ota_record_set_backup(")
-    verify_call = "ops->verify_file(context, COFFEE_OTA_IMAGE_BACKUP, &next)"
-    if verify_call not in backup_transaction_source:
-        raise RuntimeError("backup transaction no longer verifies the image before persistence")
-    if backup_transaction_source.index(verify_call) > \
-            backup_transaction_source.index("ops->persist(context, &next)"):
-        raise RuntimeError("backup transaction persists before image verification")
-
-    nonconfirm_source = _source_function_body(
-        source, "void process_ota_nonconfirm_command(")
-    if "backup_running_main(command, scratch, files.journal)" not in nonconfirm_source:
-        raise RuntimeError("OTA router no longer dispatches activation")
     return task_bytes, reserve_bytes
 
 
@@ -1003,6 +885,34 @@ def _statement_prefixes(rust):
     return result
 
 
+def _update_guard(rust):
+    """Charge the full I/O ceiling at each first driver call from Rust.
+
+    Follow the final storage task graph so intermediate C frames (journal
+    selection, write, readback and logging) contribute to the prefix too.
+    A callee always has a lower peak than its caller. No recursion is used.
+    """
+    platform = rust["platform"]
+    graph = platform["functions"]
+    through_io = {}
+    through_worker = {}
+    for pc, fn in sorted(graph.items(), key=lambda item: item[1]["peak_bytes"]):
+        calls = fn["callees"]
+        if fn["name"] in STORAGE_OPERATIONS:
+            through_io[pc] = FILE_CAP
+        else:
+            below = max((through_io.get(child, 0) for child in calls), default=0)
+            if below:
+                through_io[pc] = fn["frame_bytes"] + below
+        if fn["name"] == "coffee_receive_execute":
+            through_worker[pc] = through_io[pc]
+        else:
+            below = max((through_worker.get(child, 0) for child in calls), default=0)
+            if below:
+                through_worker[pc] = fn["frame_bytes"] + below
+    return through_worker[platform["roots"]["coffee_storage_task"]["address"]]
+
+
 def verify_storage(rust):
     data = rust["storage"]
     reserve = data["reserve_bytes"]
@@ -1023,10 +933,11 @@ def verify_storage(rust):
     if set(depths) != {
         "initial mount", "staging", "mount retry", "database retry", "catalog",
         "resource history", "shot event", "shot loss", "shot query",
-        "confirmation", "journal", "mount journal", "activation journal",
-        "OTA files", "USB operations", "NVS setup",
+        "journal", "update worker", "NVS setup",
     }:
         raise ValueError("missing selected storage paths")
+    if depths["update worker"] + owner < _update_guard(rust):
+        raise ValueError("missing update driver prefix")
     for name, native in depths.items():
         depth = owner + native
         if (type(native) is not int or native < 16 or native % 16 or depth > safe
@@ -1051,9 +962,7 @@ def _check_elf(elf, toolchain_dir, rust=None):
     source_units = dict(read_data_plane_units("storage", "ota"))
     source_units.update(read_native_units(SHOT_STORE))
     shot_store_source = read_native_source(SHOT_STORE)
-    ota_transaction_source = OTA_TRANSACTION.read_text(encoding="utf-8")
-    task_bytes, reserve_bytes = _check_source_invariants(
-        source, shot_store_source, ota_transaction_source)
+    task_bytes, reserve_bytes = _check_source_invariants(source, shot_store_source)
 
     all_symbols = _parse_symbols(_run([str(nm), "-C", "-S", str(elf)]))
     symbols = _select_symbols(all_symbols)
@@ -1165,108 +1074,11 @@ def _check_elf(elf, toolchain_dir, rust=None):
 
     router = _select_optional_symbol(
         all_symbols, _is_process_ota_dispatcher_symbol)
-    confirm_handler = _select_optional_symbol(
-        all_symbols, _is_process_ota_confirm_symbol)
-    nonconfirm_handler = _select_optional_symbol(
-        all_symbols, _is_process_ota_nonconfirm_symbol)
     if router is None:
         raise RuntimeError("OTA router is missing from the ELF")
-    if (confirm_handler is None) != (nonconfirm_handler is None):
-        raise RuntimeError("compiled OTA confirmation split is incomplete")
-    split_confirmation_route = confirm_handler is not None
     loop_edges = _compiled_call_edges(objdump, elf, symbols["storage_service"])
-    if not any("process_ota_command" in target for _kind, target in loop_edges):
-        raise RuntimeError("compiled direct call edge missing: storage_service -> process_ota_command")
+    _require_direct_call_edge("storage_service", "process_ota_command", loop_edges)
     router_frame = _compiled_frame(frame_sets, router, "process_ota_command")
-    confirm_handler_frame = 0
-    confirm_core_frame = 0
-    nonconfirm_frame = 0
-    confirmation_core = router
-    if split_confirmation_route:
-        noinline_patterns = (
-            r"__attribute__\s*\(\(\s*noinline\s*\)\)\s*"
-            r"void\s+process_ota_command\s*\(",
-            r"__attribute__\s*\(\(\s*noinline\s*\)\)\s*"
-            r"void\s+process_ota_confirm_command\s*\(",
-            r"__attribute__\s*\(\(\s*noinline\s*\)\)\s*"
-            r"void\s+process_ota_nonconfirm_command\s*\(",
-        )
-        if not all(re.search(pattern, source) for pattern in noinline_patterns):
-            raise RuntimeError("OTA router and command handlers must remain noinline")
-        router_edges = _reachable_direct_edges(objdump, elf, router)
-        if not any(_is_process_ota_confirm_symbol(target)
-                   for _kind, target in router_edges):
-            raise RuntimeError("compiled call edge missing: OTA router -> confirmation handler")
-        if not any(_is_process_ota_nonconfirm_symbol(target)
-                   for _kind, target in router_edges):
-            raise RuntimeError("compiled call edge missing: OTA router -> non-confirm handler")
-        confirm_handler_frame = _compiled_frame(
-            frame_sets, confirm_handler, "process_ota_confirm_command")
-        nonconfirm_frame = _compiled_frame(
-            frame_sets, nonconfirm_handler, "process_ota_nonconfirm_command")
-        confirmation_core = confirm_handler
-        confirm_edges = _compiled_call_edges(objdump, elf, confirm_handler)
-        if not any(FUNCTION_MATCHERS["confirm_running_main"](target)
-                   for _kind, target in confirm_edges):
-            confirm_image = _select_optional_symbol(
-                all_symbols, lambda name: "confirm_running_image" in name)
-            if confirm_image is None:
-                raise RuntimeError("confirmation handler reaches no compiled confirmation core")
-            if not any(FUNCTION_MATCHERS["confirm_running_main"](target)
-                       for _kind, target in _compiled_call_edges(objdump, elf, confirm_image)):
-                raise RuntimeError("compiled call edge missing: confirm_running_image -> main confirmation")
-            confirm_core_frame = _compiled_frame(
-                frame_sets, confirm_image, "confirm_running_image")
-            confirmation_core = confirm_image
-        print("  confirmation router: %d B  %s" %
-              (router_frame, router[2]))
-        print("  confirmation handler: %d B  %s" %
-              (confirm_handler_frame, confirm_handler[2]))
-        if confirm_core_frame:
-            print("  confirmation core:   %d B  %s" %
-                  (confirm_core_frame, confirmation_core[2]))
-        print("  non-confirm dispatcher is outside the confirmation call path")
-    else:
-        # Negative control for pre-split ELFs: the old giant dispatcher was
-        # itself on the hash path and must fail the read-path reserve below.
-        legacy_edges = _compiled_call_edges(objdump, elf, router)
-        if not any(FUNCTION_MATCHERS["confirm_running_main"](target)
-                   for _kind, target in legacy_edges):
-            raise RuntimeError("legacy OTA dispatcher does not expose the confirmation path")
-        print("  legacy OTA dispatcher on confirmation path: %d B  %s" %
-              (router_frame, router[2]))
-
-    confirm_source_start = source.index("bool confirm_running_image(")
-    confirm_source_end = source.index("\n}", confirm_source_start)
-    confirm_source = source[confirm_source_start:confirm_source_end]
-    if "load_ota_record(journal)" not in confirm_source:
-        raise RuntimeError("confirmation no longer validates a fresh durable journal")
-    confirm_ops_start = source.index("const coffee_ota_ops_t kConfirmOtaOps")
-    confirm_ops_end = source.index("};", confirm_ops_start)
-    if ".verify_file" in source[confirm_ops_start:confirm_ops_end]:
-        raise RuntimeError("healthy confirmation must not read the SD backup")
-    confirm_transaction_source = _source_function_body(
-        ota_transaction_source, "coffee_ota_confirm_running_main(")
-    if "ops->verify_file" in confirm_transaction_source:
-        raise RuntimeError("healthy confirmation must not revalidate the SD backup")
-
-    nonconfirm_owner = nonconfirm_handler if split_confirmation_route else router
-    nonconfirm_owner_edges = _compiled_call_edges(objdump, elf, nonconfirm_owner)
-    backup_running_symbol = _select_optional_symbol(
-        all_symbols, lambda name: "backup_running_main" in name)
-    activation_owner = nonconfirm_owner
-    if backup_running_symbol is not None:
-        if not any("backup_running_main" in target
-                   for _kind, target in nonconfirm_owner_edges):
-            raise RuntimeError("compiled non-confirm owner does not dispatch activation preparation")
-        activation_owner = backup_running_symbol
-    activation_edges = _compiled_call_edges(objdump, elf, activation_owner)
-    if not any(FUNCTION_MATCHERS["hash_file"](target)
-               for _kind, target in activation_edges):
-        raise RuntimeError("compiled activation preparation no longer hashes the staged candidate")
-    if not any(FUNCTION_MATCHERS["coffee_ota_record_set_backup"](target)
-               for _kind, target in activation_edges):
-        raise RuntimeError("compiled activation preparation no longer persists the verified backup")
 
     journal_path_frames = tuple(
         frame_sizes[key] for key in (
@@ -1362,21 +1174,6 @@ def _check_elf(elf, toolchain_dir, rust=None):
         frame_sizes, steady_outer_depth, shot_query_owner_depth,
         shot_query_error_depth)
 
-    confirm_main_frame = frame_sizes["confirm_running_main"]
-    # The adapter stages the record until successful acknowledgement.
-    # No Rust frame survives an I/O command. Charge the full internal cap
-    # in addition to the out-of-line adapter and verified I/O cap.
-    if any(name == "coffee_ota_advance" for _, _, name in all_symbols):
-        confirm_main_frame += rust_stack.MAX_INTERNAL_BYTES
-        for helper in ("ota_run_plan", "fail"):
-            confirm_main_frame += max((
-                _compiled_frame(frame_sets, sym, helper) for sym in all_symbols
-                if sym[2] == helper or sym[2].startswith((helper + "$", helper + "."))),
-                default=0)
-    hash_frame = frame_sizes["hash_file"]
-    confirmation_path_depth = _confirmation_guarded_depth((
-        steady_outer_depth, router_frame, confirm_handler_frame,
-        confirm_core_frame, confirm_main_frame))
     journal_decode_depth = _journal_decode_depth(
         frame_sizes["journal_read"], frame_sizes["journal_select"],
         frame_sizes["ota_record_valid"], frame_sizes["ota_record_crc32"])
@@ -1389,67 +1186,19 @@ def _check_elf(elf, toolchain_dir, rust=None):
     journal_io = _journal_guarded_depth((
         frame_sizes["load_ota_record"], frame_sizes["journal_load"],
         journal_decode_depth))
-    _require_direct_call_edge("confirmation", "load_ota_record",
-                              _compiled_call_edges(objdump, elf, confirmation_core))
-    journal_depth = (steady_outer_depth + router_frame + confirm_handler_frame +
-                     confirm_core_frame + journal_io)
     mount_journal_depth = (max(steady_outer_depth, frame_sizes["storage_dispatch"])
                            + initializer_frame_depth + journal_io)
 
-    ota_owner_frames = [steady_outer_depth, router_frame]
-    if split_confirmation_route:
-        ota_owner_frames.append(nonconfirm_frame)
-    backup_running_helper_frame = 0 if backup_running_symbol is None else \
-        _compiled_frame(frame_sets, backup_running_symbol, "backup_running_main")
-    reuse = _select_optional_symbol(
-        all_symbols, lambda name: "ota_backup_matches_candidate" in name)
-    reuse_frame = 0
-    if reuse is not None:
-        if not any("ota_backup_matches_candidate" in target for _, target in activation_edges):
-            raise RuntimeError("missing activation backup reuse edge")
-        reuse_frame = _compiled_frame(frame_sets, reuse, "ota_backup_matches_candidate")
-    reuse_edges = activation_edges if reuse is None else _compiled_call_edges(objdump, elf, reuse)
-    _require_direct_call_edge("activation", "load_ota_record", reuse_edges)
-    _require_direct_call_edge("backup reuse", "verify_ota_file", reuse_edges)
-    reuse_owner = sum(ota_owner_frames) + backup_running_helper_frame + reuse_frame
-    activation_journal_depth = reuse_owner + journal_io
-    backup_copy_symbol = symbols["copy_active_main_to_backup"]
-    backup_copy_owner = nonconfirm_owner if backup_running_symbol is None else \
-        backup_running_symbol
-    if not any("copy_active_main_to_backup" in target
-               for _kind, target in _compiled_call_edges(objdump, elf, backup_copy_owner)):
-        raise RuntimeError("compiled activation path no longer calls the bounded backup copier")
-    backup_copy_helper_frame = _compiled_frame(
-        frame_sets, backup_copy_symbol, "copy_active_main_to_backup")
-    activation_candidate_hash_depth = _file_hash_guarded_depth(
-        tuple(ota_owner_frames) + (backup_running_helper_frame,), hash_frame)
-    activation_backup_verify_depth = _file_hash_guarded_depth(
-        tuple(ota_owner_frames) + (
-            backup_running_helper_frame,
-            frame_sizes["coffee_ota_record_set_backup"],
-            frame_sizes["verify_ota_file"]), hash_frame)
-    activation_backup_copy_depth = sum(
-        tuple(ota_owner_frames) +
-        (backup_running_helper_frame, backup_copy_helper_frame)) + \
-        FILE_CAP
-    ota_file_depths = {
-        "activation candidate hash": activation_candidate_hash_depth,
-        "activation backup copy": activation_backup_copy_depth,
-        "activation backup verification": activation_backup_verify_depth,
-        "reuse backup verification": _file_hash_guarded_depth(
-            (reuse_owner, frame_sizes["verify_ota_file"]), hash_frame),
-    }
     update_depths = _update_storage_depths(
         (steady_outer_depth, router_frame), frame_sizes,
         # Provisioning can also reach the USB record validator.
         io_allowance=max(FILE_CAP, rust_stack.MAX_INTERNAL_BYTES))
 
+    if "platform" in rust:
+        update_depths["update worker"] = max(update_depths["update worker"], _update_guard(rust))
     known_depth = max(startup_depth, staging_prepare_depth,
                       retry_mount_depth, retry_store_depth,
-                      confirmation_path_depth, journal_depth,
-                      mount_journal_depth, activation_journal_depth,
-                      resource_history_owner_depth,
-                      *ota_file_depths.values(),
+                      mount_journal_depth, resource_history_owner_depth,
                       *poc_nvs_initialization_depths.values(),
                       *update_depths.values())
     all_guarded_depth = max(known_depth, catalog_owner_depth, shot_owner_depth)
@@ -1459,10 +1208,7 @@ def _check_elf(elf, toolchain_dir, rust=None):
         "catalog": catalog_owner_depth, "resource history": resource_history_owner_depth,
         "shot event": shot_event_owner_depth, "shot loss": shot_loss_owner_depth,
         "shot query": max(shot_query_owner_depth, shot_query_error_depth),
-        "confirmation": confirmation_path_depth, "journal": journal_depth,
-        "mount journal": mount_journal_depth, "activation journal": activation_journal_depth,
-        "OTA files": max(ota_file_depths.values()),
-        "USB operations": max(update_depths.values()),
+        "journal": mount_journal_depth, "update worker": max(update_depths.values()),
         "NVS setup": max(poc_nvs_initialization_depths.values()),
     }
     if max(depths.values()) != all_guarded_depth:
@@ -1526,20 +1272,8 @@ def _check_elf(elf, toolchain_dir, rust=None):
               compiled_storage_helper_frames)
     else:
         print("  legacy ELF retains queue scratch in storage_service")
-    if split_confirmation_route:
-        print("  non-confirm dispatcher frame: %d B (excluded from confirmation path)" %
-              nonconfirm_frame)
-    print("  confirmation native frames: outer=%d router=%d handler=%d core=%d "
-          "confirm=%d" % (
-              steady_outer_depth, router_frame, confirm_handler_frame,
-              confirm_core_frame, confirm_main_frame))
-    print("  storage driver cap: %d B" %
-          FILE_CAP)
-    print("  guarded confirmation path depth: %d B" % confirmation_path_depth)
-    print("  guarded journal depth: confirmation=%d B, mount=%d B, activation=%d B" %
-          (journal_depth, mount_journal_depth, activation_journal_depth))
-    print("  guarded candidate/activation file paths: %s" %
-          ", ".join("%s=%d B" % item for item in ota_file_depths.items()))
+    print("  storage driver cap: %d B" % FILE_CAP)
+    print("  guarded mount journal depth: %d B" % mount_journal_depth)
     print("  guarded update paths: %s" %
           ", ".join("%s=%d B" % item for item in update_depths.items()))
     print("  guarded dual-slot POC NVS initialization paths: %s" %
@@ -1548,19 +1282,10 @@ def _check_elf(elf, toolchain_dir, rust=None):
     print("  fresh journal/CRC compiled frames (individual, not a summed path): "
           "load=%d load-detail=%d read=%d select=%d validate=%d crc=%d B" %
           journal_path_frames)
-    if journal_depth > safe_depth:
-        print("FAIL: fresh-journal/CRC path exceeds reserve budget by %d B" %
-              (journal_depth - safe_depth))
+    if mount_journal_depth > safe_depth:
+        print("FAIL: mount journal path exceeds reserve budget by %d B" %
+              (mount_journal_depth - safe_depth))
         return 1
-    if confirmation_path_depth > safe_depth:
-        print("FAIL: confirmation path exceeds reserve budget by %d B" %
-              (confirmation_path_depth - safe_depth))
-        return 1
-    for path_name, path_depth in ota_file_depths.items():
-        if path_depth > safe_depth:
-            print("FAIL: %s path exceeds reserve budget by %d B" %
-                  (path_name, path_depth - safe_depth))
-            return 1
     if resource_history_owner_depth > safe_depth:
         print("FAIL: resource-history path exceeds reserve budget by %d B" %
               (resource_history_owner_depth - safe_depth))

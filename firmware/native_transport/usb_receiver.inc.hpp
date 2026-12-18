@@ -177,3 +177,78 @@ extern "C" void coffee_slot_yield() {
 extern "C" void coffee_slot_operation(const char *name, bool active) {
     storage_set_operation(name, active);
 }
+
+// The C reader returns a validated slot index. The Rust worker keeps both
+// records in the same exclusive arena through readback and publication.
+static_assert(sizeof(coffee_ota_journal_load_result_t) == 32 &&
+              offsetof(coffee_ota_journal_load_result_t, selected_slot) == 28 &&
+              alignof(coffee_ota_journal_load_result_t) == 4, "journal diagnostic layout");
+static_assert(sizeof(coffee_ota_journal_slots_t) == 714, "journal wire records");
+
+extern "C" bool coffee_stage_load(const char *first, const char *second,
+        coffee_ota_journal_slots_t *slots, coffee_ota_journal_load_result_t *diag) {
+    return coffee_ota_journal_load_detailed(first, second, slots, diag);
+}
+extern "C" bool coffee_stage_save(const char *path, const coffee_ota_record_t *record) {
+    return coffee_ota_journal_write(path, record);
+}
+extern "C" void coffee_stage_describe(const coffee_ota_journal_load_result_t *diag,
+                                      char *message) {
+    const auto minimum = storage_sample_stack();
+    const auto heap = internal_heap_sample();
+    coffee_ota_journal_format_load_error(diag, minimum, heap.free_bytes,
+                                        heap.largest_block, message, 96);
+}
+extern "C" void coffee_stage_panic(const char *transaction, const char *release) {
+    coffee_panic_record_set_candidate(transaction, release);
+}
+extern "C" uint64_t coffee_stage_activity() {
+    portENTER_CRITICAL(&s_lock);
+    const auto activity = s_last_uart_activity_us;
+    portEXIT_CRITICAL(&s_lock);
+    return activity;
+}
+extern "C" void coffee_stage_log(bool open) {
+    if (open) open_current_log();
+    else if (s_log_file != nullptr) {
+        flush_log();
+        fclose(s_log_file);
+        s_log_file = nullptr;
+    }
+}
+extern "C" const esp_partition_t *coffee_stage_running() {
+    return esp_ota_get_running_partition();
+}
+extern "C" const esp_partition_t *coffee_stage_layout() {
+    const auto *running = esp_ota_get_running_partition();
+    const auto *main = esp_partition_find_first(
+        ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_0, nullptr);
+    const auto *recovery = esp_partition_find_first(
+        ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_1, nullptr);
+    return running && main && recovery && running->address == main->address &&
+           main->size == COFFEE_OTA_MAIN_SLOT_BYTES ? running : nullptr;
+}
+extern "C" uint32_t coffee_stage_verify(const esp_partition_t *running,
+                                         uint32_t *scratch) {
+    static_assert(sizeof(esp_image_metadata_t) <= 96 * sizeof(uint32_t) &&
+                  alignof(esp_image_metadata_t) <= alignof(uint32_t), "image metadata");
+    esp_partition_pos_t position = {};
+    position.offset = running->address;
+    position.size = running->size;
+    auto *metadata = new (scratch) esp_image_metadata_t{};
+    if (esp_image_verify(ESP_IMAGE_VERIFY_SILENT, &position, metadata) != ESP_OK ||
+        metadata->image_len > running->size) return 0;
+    return metadata->image_len;
+}
+extern "C" uint8_t coffee_stage_state(const esp_partition_t *running) {
+    esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
+    const auto result = esp_ota_get_state_partition(running, &state);
+    if (result == ESP_ERR_NOT_FOUND) return 4;
+    if (result != ESP_OK) return 0;
+    if (state == ESP_OTA_IMG_VALID) return 1;
+    return state == ESP_OTA_IMG_PENDING_VERIFY ? 2 : 3;
+}
+extern "C" void coffee_stage_wait(uint32_t ms) {
+    auto ticks = pdMS_TO_TICKS(ms);
+    vTaskDelay(ticks ? ticks : 1);
+}

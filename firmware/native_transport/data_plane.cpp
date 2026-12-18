@@ -125,8 +125,6 @@ constexpr uint32_t kStorageTaskStackReserveBytes = 2048;
 constexpr size_t kCaptureJsonLineBufferBytes = 1536;
 static_assert(kCaptureJsonLineBufferBytes <= kStorageIoBufferBytes,
               "capture JSONL line must fit the storage owner scratch");
-constexpr uint32_t kStorageYieldIntervalBytes = 64U * 1024U;
-constexpr size_t kOtaDmaBufferBytes = 4U * 1024U;
 constexpr uint32_t kOtaHttpBatchMaxBytes = 1024U * 1024U;
 constexpr char kStorageLogTag[] = "coffee_storage";
 

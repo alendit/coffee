@@ -229,9 +229,8 @@ def verify(rust):
                 io.DISPATCH, "coffee_storage_route",
                 "coffee_shot_store_apply_event", "coffee_shot_store_apply_loss",
                 "coffee_receive_execute", "coffee_update_loaded",
-                "coffee_update_activating", "coffee_update_current", "coffee_update_journal",
-                "coffee_update_waiting", "coffee_update_state",
-                "coffee_ota_confirm_running_main", "coffee_ota_record_set_backup",
+                "coffee_update_journal", "coffee_ota_journal_write",
+                "coffee_ota_journal_load_detailed", "coffee_panic_record_set_candidate",
                 "coffee_slot_select_recovery",
                 "esp_ota_set_boot_partition", "esp_ota_mark_app_valid_cancel_rollback"}
     if missing := (required | sqlite.SCALARS | sqlite.BINDINGS) - linked:
@@ -263,6 +262,23 @@ def verify(rust):
                  for pc in reachable(readers) for t in graph[pc]["callees"]}
     if missing := required - inspected:
         raise ValueError(f"missing update readback paths to {sorted(missing)}")
+    # Confirming a pending main image must reach a fresh journal and
+    # boot mark, with no route through SD image hashing. Activation must
+    # independently reach backup copy, re-read and selection.
+    def effects(name):
+        entries = [pc for pc in worker if graph[pc]["name"] == name]
+        return {graph[pc]["name"] for pc in reachable(entries)}
+    healthy = effects("coffee::ota::journal::healthy")
+    journal = {"coffee_stage_load", "coffee_stage_save", "coffee_stage_state",
+               "coffee_ota_journal_load_detailed", "coffee_ota_journal_write"}
+    if (not journal | {"coffee_slot_mark_valid", "coffee_stage_describe"} <= healthy
+            or healthy & {"coffee_stage_reader", "coffee_slot_hash_begin", "coffee_slot_read"}):
+        raise ValueError("unverified confirmation path")
+    preparation = effects("coffee::ota::activation::activate")
+    if not journal | {"coffee_stage_verify", "coffee_slot_read", "coffee_slot_write",
+                      "coffee_stage_rename", "coffee_slot_select_recovery",
+                      "coffee_stage_reader", "coffee_stage_activity"} <= preparation:
+        raise ValueError("unverified activation path")
     deletion = [pc for pc in worker if graph[pc]["name"] == "coffee_net_delete_task"]
     required = {"vTaskDeleteWithCaps", "prvTaskDeleteWithCaps", "vTaskDelete",
                 ble.radio.DELETE, ble.radio.CLEANUP, *ble.radio.DESTRUCTORS,

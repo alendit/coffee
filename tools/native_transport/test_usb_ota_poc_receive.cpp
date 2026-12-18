@@ -31,7 +31,7 @@ static void *bounce;
 static bool mounted = true, reject_rename;
 static uint32_t removed;
 static int ignore_remove(const char *path) {
-    if (strstr(path, ".part")) return unlink(local_path(path));
+    if (strstr(path, ".part") || strstr(path, ".tmp")) return unlink(local_path(path));
     assert(!strcmp(path, COFFEE_USB_OTA_POC_SLOT1_PATH));
     ++removed;
     return 0;
@@ -214,7 +214,7 @@ static void load_slots(const coffee_usb_ota_poc_record_t &value) {
 
 static FILE *open_slot(const char *path, const char *mode) {
     assert(!s_lock && !s_usb_ota_poc_receive_file);
-    if (strstr(path, ".part") || strstr(path, ".candidate")) {
+    if (strstr(path, ".part") || strstr(path, ".candidate") || strstr(path, ".backup")) {
         assert(coffee_update_slots(nullptr) == COFFEE_USB_OTA_POC_LOOKUP_ABSENT);
         s_usb_ota_poc_receive_file = fail_open ? nullptr : fopen(local_path(path), mode);
         return s_usb_ota_poc_receive_file;
@@ -235,6 +235,7 @@ static FILE *open_slot(const char *path, const char *mode) {
 }
 
 static int close_slot(FILE *file) {
+    if (file == s_log_file) return fclose(file);
     assert(!s_lock && file == s_usb_ota_poc_receive_file);
     s_usb_ota_poc_receive_file = nullptr;
     const int result = fclose(file);
@@ -251,7 +252,12 @@ static void vTaskDelay(int);
 #define stat(p, out) stat(local_path(p), out)
 #define mkdir(p, mode) mkdir(local_path(p), mode)
 #define rename(p, dst) (reject_rename ? -1 : rename(local_path(p), local_path(dst)))
+#define coffee_ota_journal_load_detailed(a,b,c,d) \
+    coffee_ota_journal_load_detailed(local_path(a),local_path(b),c,d)
+#define coffee_ota_journal_write write_journal
 #include "usb_receiver.inc.hpp"
+#undef coffee_ota_journal_load_detailed
+#undef coffee_ota_journal_write
 #undef stat
 #undef mkdir
 #undef rename
@@ -280,8 +286,11 @@ static bool xQueueSend(void *queue, const OtaCommand *command, unsigned) {
     return true;
 }
 
-static void vTaskDelay(int) {
-    if (!delay_send) return;
+static void vTaskDelay(int ms) {
+    if (!delay_send) {
+        if (ms == 20) s_clock_us += 20000;
+        return;
+    }
     assert(!s_lock && !s_free_calls);
     if (delay_send && s_clock_us < 30000100) {
         s_clock_us += 31000000;
@@ -476,6 +485,82 @@ static void confirm(coffee_usb_ota_poc_record_t ready) {
     assert(!restored.slots[1].size_bytes && s_persist_calls == 3);
 }
 
+static void test_activation(const std::string &base, size_t candidate_bytes) {
+    const auto backup = base + ".backup", temp = backup + ".tmp";
+    const auto request = [] {
+        s_clock_us += 31000000;
+        return state(coffee_data_plane_ota_activate(kGoodSha, true));
+    };
+    const auto read = [] {
+        coffee_ota_journal_slots_t slots;
+        coffee_ota_journal_load_result_t diag;
+        assert(coffee_ota_journal_load_detailed("coffee-ota/journal.0", "coffee-ota/journal.1",
+                                                &slots, &diag));
+        return slots.slots[diag.selected_slot];
+    };
+    coffee_release_payload_id = kGoodRelease;
+    s_image_state = ESP_OTA_IMG_VALID;
+    s_running = &kOta0;
+    selections = restarts = reads = marks = 0;
+    reject_mark = reject_selection = false;
+    main_image.resize(4 * 65536 + 77, 42);
+    s_last_uart_activity_us = now_us();
+    assert(!coffee_data_plane_ota_activate(kGoodSha, true));
+    assert(!coffee_data_plane_ota_activate(kGoodSha, false));
+    s_log_file = tmpfile();
+    assert(s_log_file);
+    interrupt_copy = true;
+    assert(request() == 3 && !log_paused && reads == 1 && !selections);
+    assert(!journal_writes && access(temp.c_str(), F_OK) != 0);
+    for (unsigned fail = 0; fail < 4; ++fail) {
+        s_fail_short_write = fail == 0;
+        s_fail_sync = fail == 1;
+        fail_close = fail == 2;
+        reject_rename = fail == 3;
+        assert(request() == 3 && !selections && !journal_writes);
+        assert(access(backup.c_str(), F_OK) != 0 && access(temp.c_str(), F_OK) != 0);
+        assert(!s_usb_ota_poc_receive_file && !hash_initialized && !bounce);
+    }
+    reject_rename = false;
+    internal_available = false;
+    reads = 0;
+    reject_selection = true;
+    assert(request() == 3 && reads == 5 && selections == 1 && !restarts);
+    assert(journal_writes == 1 && !log_paused);
+    const auto saved = read();
+    assert(saved.phase == COFFEE_OTA_PHASE_BACKUP_VERIFIED && saved.generation == 2);
+    assert(saved.backup_bytes == main_image.size() && saved.candidate_bytes == candidate_bytes);
+    assert(!strcmp(saved.previous_release_id, kGoodRelease));
+    FILE *file = fopen(backup.c_str(), "rb");
+    std::vector<uint8_t> bytes(main_image.size());
+    assert(file && fread(bytes.data(), 1, bytes.size(), file) == bytes.size());
+    assert(!fclose(file) && bytes == main_image);
+    reject_selection = false;
+    assert(request() == 2 && selections == 2 && restarts == 1);
+    assert(journal_writes == 1 && reads == 5);
+    // Recovery would normally make this selection on its own stack.
+    auto selected = saved;
+    ++selected.generation;
+    selected.phase = COFFEE_OTA_PHASE_MAIN_SELECTED;
+    coffee_ota_record_seal(&selected);
+    assert(coffee_ota_journal_write("coffee-ota/journal.0", &selected));
+    assert(!unlink(backup.c_str()));
+    coffee_update_reset();
+    coffee_update_loaded(COFFEE_USB_OTA_POC_LOOKUP_ABSENT, nullptr);
+    s_image_state = ESP_OTA_IMG_PENDING_VERIFY;
+    coffee_release_payload_id = kCandidateRelease;
+    const auto confirm = [] { return state(coffee_data_plane_ota_confirm_boot(kCandidateRelease)); };
+    reject_write = true;
+    assert(confirm() == 3 && !marks && read().generation == selected.generation);
+    reject_write = false;
+    reject_mark = true;
+    assert(confirm() == 3 && marks == 1 && read().phase == COFFEE_OTA_PHASE_MAIN_CONFIRMING);
+    reject_mark = false;
+    assert(confirm() == 2 && marks == 2 && read().phase == COFFEE_OTA_PHASE_MAIN_CONFIRMED);
+    assert(read().generation == selected.generation + 2 && journal_writes == 3);
+    assert(confirm() == 2 && marks == 2 && journal_writes == 3);
+}
+
 static void test_journal_upload() {
     const std::string base = std::string("coffee-ota/") + kGoodSha;
     const auto candidate = base + ".candidate", partial = base + ".part";
@@ -582,6 +667,11 @@ static void test_journal_upload() {
         init();
         sha[0] = sha[0] == '0' ? '1' : '0';
         assert(state(start()) == 3 && status().state == kOtaFailed);
+        if (pass == 2) {
+            prepare_image(n);
+            restore(n, sha, kCandidateRelease);
+            test_activation(base, n);
+        }
         assert(!unlink(candidate.c_str()));
     }
     prepare_image(512);

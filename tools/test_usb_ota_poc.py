@@ -110,7 +110,7 @@ class UsbOtaPocTests(unittest.TestCase):
         refresh_start = native.index(
             "void refresh_usb_ota_poc_main_health_diagnostic(")
         refresh = native[refresh_start:
-            native.index("bool ota_journal_files_present(", refresh_start)]
+            native.index("bool enqueue_ota(", refresh_start)]
         getter = extract_function(
             native, 'extern "C" bool coffee_data_plane_usb_ota_poc_diagnostics(')
         fixture = (ROOT / "tools/native_transport/test_usb_ota_poc_diagnostics.cpp").read_text()
@@ -179,6 +179,12 @@ class UsbOtaPocTests(unittest.TestCase):
                 "-o", str(core_object),
             ], check=False, capture_output=True, text=True)
             self.assertEqual(built_core.returncode, 0, built_core.stderr)
+            journal_object = directory / "journal.o"
+            subprocess.run([compiler, "-std=c11", "-D_POSIX_C_SOURCE=200809L",
+                            "-Wall", "-Wextra", "-Werror",
+                            "-I", str(ROOT / "firmware/native_transport"), "-c",
+                            str(ROOT / "firmware/native_transport/ota_journal.c"),
+                            "-o", str(journal_object)], check=True)
             built_fixture = subprocess.run([
                 cxx, "-std=c++17", "-pthread", "-Wall", "-Wextra", "-Werror",
                 "-I", str(directory),
@@ -186,7 +192,7 @@ class UsbOtaPocTests(unittest.TestCase):
                 "-I", str(ROOT / "firmware/native_transport"),
                 str(fixture_path),
                 str(ROOT / "firmware/native_transport/network_stream.cpp"),
-                str(core_object), *rust_link_args(feature="update-host"), "-o", str(binary),
+                str(core_object), str(journal_object), *rust_link_args(feature="update-host"), "-o", str(binary),
             ], check=False, capture_output=True, text=True)
             self.assertEqual(built_fixture.returncode, 0, built_fixture.stderr)
             result = subprocess.run([str(binary)], check=False, cwd=directory,

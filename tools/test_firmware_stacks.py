@@ -225,7 +225,7 @@ class FirmwareReceiptTests(unittest.TestCase):
             for change in ("image", "cycle", "peak", "callback", "overflow",
                            "driver", "prefix", "allocation", "import", "task_budget",
                            "telemetry", "detached_recorder", "detached_receiver", "ring_method", "creation",
-                           "gatt", "radio_start", "coexistence", "cleanup", "destructor", "readback", "controller", "yield",
+                           "gatt", "radio_start", "coexistence", "cleanup", "destructor", "readback", "journal_write", "boot_mark", "controller", "yield",
                            "mixer", "mixer_budget", "panel", "speaker", "network", "touch_device", "storage_owner", "storage_reserve",
                            "watch_limit", "receiver_limit", "receiver_entry", "statement_prefix", "admission_prefix", "query_prefix", "storage_journal", "storage_limit", "storage_entry", "storage_dispatch",
                            "io_cap", "fat", "storage_nvs", "sha", "adc", "bus_teardown", "sql_config", "sql_error", "brew_cap", "radio"):
@@ -296,7 +296,7 @@ class FirmwareReceiptTests(unittest.TestCase):
                                 caller["callees"].remove(address)
                     elif change in ("fat", "storage_nvs", "sha", "mixer", "panel", "speaker", "network",
                                     "ring_method", "controller", "yield", "touch_device", "adc",
-                                    "bus_teardown", "sql_config", "sql_error", "radio", "gatt", "radio_start", "coexistence", "cleanup", "destructor", "readback"):
+                                    "bus_teardown", "sql_config", "sql_error", "radio", "gatt", "radio_start", "coexistence", "cleanup", "destructor", "readback", "journal_write", "boot_mark"):
                         from tools.check_touch_stack import TOUCH_READ
                         graph = rust["platform"]["functions"]
                         name = {
@@ -308,6 +308,8 @@ class FirmwareReceiptTests(unittest.TestCase):
                             "cleanup": "_xt_coproc_release",
                             "destructor": "sys_thread_sem_free",
                             "readback": "coffee_stage_read",
+                            "journal_write": "coffee_stage_save",
+                            "boot_mark": "coffee_slot_mark_valid",
                             "radio": "ble_hs_hci_cmd_tx",
                             "yield": "vTaskSwitchContext",
                             "touch_device": TOUCH_READ,

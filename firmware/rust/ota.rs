@@ -2,8 +2,12 @@
 //! The caller can only perform the current bounded command. Its receipt
 //! determines whether a prepared journal generation can become current.
 //! A reset always resumes from the last durable record.
+#[cfg(any(feature = "update-host", target_arch = "xtensa"))]
+mod activation;
 mod identity;
 mod identity_adapter;
+#[cfg(any(feature = "update-host", target_arch = "xtensa"))]
+mod journal;
 #[cfg(any(feature = "update-host", target_arch = "xtensa"))]
 mod readback;
 mod record;

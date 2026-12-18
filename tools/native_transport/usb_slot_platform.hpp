@@ -11,7 +11,7 @@ enum {
     ESP_PARTITION_TYPE_APP = 1,
     ESP_PARTITION_SUBTYPE_APP_OTA_0 = 10,
     ESP_PARTITION_SUBTYPE_APP_OTA_1 = 11,
-    ESP_OK = 0,
+    ESP_OK = 0, ESP_ERR_NOT_FOUND = 0x105, ESP_IMAGE_VERIFY_SILENT = 2,
 };
 
 typedef enum {
@@ -20,7 +20,7 @@ typedef enum {
     ESP_OTA_IMG_PENDING_VERIFY = 2,
 } esp_ota_img_states_t;
 
-static const esp_partition_t kOta0 = {0x10000U, 0x990000U,
+static const esp_partition_t kOta0 = {0x10000U, COFFEE_OTA_MAIN_SLOT_BYTES,
                                       ESP_PARTITION_SUBTYPE_APP_OTA_0};
 static const esp_partition_t kOta1 = {0xaa0000U, 0x100000U,
                                       ESP_PARTITION_SUBTYPE_APP_OTA_1};
@@ -48,14 +48,19 @@ int esp_ota_get_state_partition(const esp_partition_t *partition,
     return ESP_OK;
 }
 
-static bool reject_mark;
+static bool reject_mark, interrupt_copy, reject_write, observed_panic_context;
+static unsigned journal_writes;
 static unsigned marks, health_updates;
 static int esp_ota_mark_app_valid_cancel_rollback() {
     assert(!s_lock && s_image_state == ESP_OTA_IMG_PENDING_VERIFY);
-    const auto copy = current_slots();
-    assert(copy.state == COFFEE_USB_OTA_POC_GOOD);
-    assert(!strcmp(copy.slots[copy.good_slot].release_id, coffee_release_payload_id));
-    assert(s_usb_ota_poc_diagnostics.main_health_us == 123456);
+    if (coffee_update_slots(nullptr) == COFFEE_USB_OTA_POC_LOOKUP_PRESENT) {
+        const auto copy = current_slots();
+        assert(copy.state == COFFEE_USB_OTA_POC_GOOD);
+        assert(!strcmp(copy.slots[copy.good_slot].release_id, coffee_release_payload_id));
+        assert(s_usb_ota_poc_diagnostics.main_health_us == 123456);
+    } else {
+        assert(journal_writes);
+    }
     ++marks;
     if (reject_mark) return -1;
     s_image_state = ESP_OTA_IMG_VALID;
@@ -74,7 +79,11 @@ static std::vector<uint8_t> main_image;
 
 static int esp_partition_read(const esp_partition_t *image, uint32_t offset,
                               void *out, uint32_t length) {
-    assert(!s_lock && image == &kOta0 && length <= 16384);
+    assert(!s_lock && image == &kOta0 && length <= 65536);
+    if (interrupt_copy) {
+        s_last_uart_activity_us = now_us();
+        interrupt_copy = false;
+    }
     if (offset + length > main_image.size()) return -1;
     memcpy(out, main_image.data() + offset, length);
     ++reads;
@@ -92,7 +101,35 @@ static void esp_restart() {
     ++restarts;
 }
 
-static void storage_sample_stack() {
+static uint32_t storage_sample_stack() {
     assert(!s_lock);
     ++samples;
+    return 3456;
+}
+
+struct esp_partition_pos_t { uint32_t offset, size; };
+struct esp_image_metadata_t { uint32_t image_len; };
+static int esp_image_verify(int mode, const esp_partition_pos_t *position,
+                            esp_image_metadata_t *metadata) {
+    assert(!s_lock && mode == ESP_IMAGE_VERIFY_SILENT && position->offset == kOta0.address);
+    assert(observed_panic_context && position->size == COFFEE_OTA_MAIN_SLOT_BYTES);
+    metadata->image_len = main_image.size();
+    return ESP_OK;
+}
+struct InternalHeapSample { uint32_t free_bytes, largest_block; };
+static InternalHeapSample internal_heap_sample() { return {40000, 30000}; }
+static void coffee_panic_record_set_candidate(const char *tx, const char *release) {
+    assert(!s_lock && !strcmp(tx, kGoodSha) && !strcmp(release, kCandidateRelease));
+    observed_panic_context = true;
+}
+static FILE *s_log_file;
+static bool log_paused;
+static void flush_log() { assert(!s_lock); log_paused = true; }
+static void open_current_log() { assert(!s_lock); log_paused = false; }
+
+static bool write_journal(const char *path, const coffee_ota_record_t *record) {
+    assert(!s_lock);
+    if (reject_write) return false;
+    ++journal_writes;
+    return coffee_ota_journal_write(local_path(path), record);
 }

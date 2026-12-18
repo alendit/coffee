@@ -23,7 +23,7 @@ PREVIOUS_SHA = "2" * 64
 
 
 class NativeJournalStatusTests(unittest.TestCase):
-    def test_legacy_status_projects_journal_predecessor_through_load_persist_and_api(self):
+    def test_status_projects_journal_predecessor_through_load_and_api(self):
         native = ROOT / "firmware/native_transport"
         uart_source = read_native_source(native / "coffee_uart.c")
         data_plane_source = read_native_source(native / "data_plane.cpp")
@@ -33,9 +33,6 @@ class NativeJournalStatusTests(unittest.TestCase):
         load_ota = extract_function(
             data_plane_source,
             "bool load_ota_record(StorageJournal &journal)")
-        persist_ota = extract_function(
-            data_plane_source,
-            "bool persist_ota_record(void *context, const coffee_ota_record_t *record)")
         status_api = extract_function(
             data_plane_source,
             'extern "C" bool coffee_data_plane_ota_status(')
@@ -43,7 +40,7 @@ class NativeJournalStatusTests(unittest.TestCase):
             root = Path(temporary)
             (root / "ota_status.inc").write_text(uart_status, encoding="utf-8")
             (root / "ota_journal_state.inc").write_text(
-                "\n".join((load_ota, persist_ota, status_api)) + "\n",
+                "\n".join((load_ota, status_api)) + "\n",
                 encoding="utf-8")
             exe = root / "status"
             subprocess.run(["c++", "-std=c++17", "-Wall", "-Wextra",

@@ -6,7 +6,7 @@ use super::{
     update::Update,
 };
 use crate::snapshots::{UpdateRequest, UploadStatus};
-use core::{cell::UnsafeCell, ptr::NonNull, slice};
+use core::{cell::UnsafeCell, ptr::NonNull};
 mod receive;
 #[cfg(any(feature = "update-host", target_arch = "xtensa"))]
 pub(super) mod slot;
@@ -25,6 +25,7 @@ static OWNER: Shared = Shared(UnsafeCell::new(Update::EMPTY));
 unsafe fn locked<T>(f: impl FnOnce(&mut Update) -> T) -> T {
     f(unsafe { &mut *OWNER.0.get() })
 }
+#[cfg(not(target_arch = "xtensa"))]
 unsafe fn error<'a>(message: *const u8) -> &'a [u8] {
     if message.is_null() {
         return &[];
@@ -33,7 +34,7 @@ unsafe fn error<'a>(message: *const u8) -> &'a [u8] {
     while len < 95 && unsafe { *message.add(len) } != 0 {
         len += 1;
     }
-    unsafe { slice::from_raw_parts(message, len) }
+    unsafe { core::slice::from_raw_parts(message, len) }
 }
 
 #[unsafe(no_mangle)]
@@ -53,6 +54,7 @@ unsafe extern "C" fn coffee_update_present(id: *const u8) {
         unsafe { locked(|owner| owner.present(id)) }
     }
 }
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_update_waiting(id: *const u8, elapsed: u32, timeout: u32) -> bool {
     unsafe { locked(|owner| owner.waiting(read_id(id), elapsed, timeout)) }
@@ -68,6 +70,7 @@ unsafe extern "C" fn coffee_update_status(id: *const u8, out: &mut UploadStatus)
     };
     unsafe { locked(|owner| owner.observe(id, out)) }
 }
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_update_state(state: u8, message: *const u8) {
     unsafe { locked(|owner| owner.state(state, error(message))) }
@@ -95,6 +98,7 @@ unsafe extern "C" fn coffee_update_admit(req: &mut UpdateRequest, now: u64, acti
 unsafe extern "C" fn coffee_update_delivered(req: &UpdateRequest, sent: bool) {
     unsafe { locked(|owner| owner.delivered(req, sent)) }
 }
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_update_current(req: &UpdateRequest) -> bool {
     unsafe { locked(|owner| owner.current(req)) }
@@ -113,6 +117,7 @@ unsafe extern "C" fn coffee_update_opened(existing: bool) {
 unsafe extern "C" fn coffee_update_journal(record: &Record, loaded: bool) {
     unsafe { locked(|owner| owner.journal(record, loaded)) }
 }
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_update_activating(req: &UpdateRequest) {
     unsafe { locked(|owner| owner.activating(req)) }

@@ -8,7 +8,6 @@ from tools.check_storage_startup_stack import (
     COMPILED_FRAME_BUDGETS,
     FUNCTION_MATCHERS,
     OPTIONAL_COMPILED_FRAME_BUDGETS,
-    OTA_TRANSACTION,
     RESOURCE_HISTORY_APPEND_PATHS,
     RESOURCE_HISTORY_CATALOG_PATH,
     SHOT_STORE,
@@ -21,8 +20,6 @@ from tools.check_storage_startup_stack import (
     SHOT_THERMAL_FIT_PATHS,
     _check_source_invariants,
     _frame_budget_failures,
-    _confirmation_guarded_depth,
-    _file_hash_guarded_depth,
     _usb_ota_poc_nvs_initialization_depths,
     _update_storage_depths, rust_stack,
     _is_process_ota_dispatcher_symbol,
@@ -32,7 +29,6 @@ from tools.check_storage_startup_stack import (
     _shot_event_owner_depth,
     _shot_loss_owner_depth,
     _shot_owner_depth,
-    _local_branch_targets,
     _parse_indirect_call_targets,
     _initializer_call_edges,
     _initializer_path,
@@ -220,108 +216,6 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
                 RuntimeError, "large storage scratch remains in storage_service"):
             _check_source_invariants(
                 broken_source, read_native_source(SHOT_STORE))
-
-    def test_source_preflight_rejects_missing_activation_hash_or_backup_verifier(self):
-        source = read_native_source("data_plane.cpp")
-        cases = (
-            ("hash_file(candidate_path, candidate_bytes, candidate_digest)",
-             "activation no longer revalidates the staged candidate"),
-            (".verify_file = verify_ota_file",
-             "activation backup verification no longer uses verify_ota_file"),
-        )
-        for fragment, expected in cases:
-            with self.subTest(fragment=fragment):
-                broken_source = source.replace(fragment, "removed_activation_read", 1)
-                self.assertNotEqual(source, broken_source)
-                with self.assertRaisesRegex(RuntimeError, expected):
-                    _check_source_invariants(
-                        broken_source, read_native_source(SHOT_STORE))
-
-    def test_source_preflight_requires_backup_verification_before_journal_persist(self):
-        source = read_native_source("data_plane.cpp")
-        transaction_source = OTA_TRANSACTION.read_text(encoding="utf-8")
-        broken_transaction = transaction_source.replace(
-            "ops->verify_file(context, COFFEE_OTA_IMAGE_BACKUP, &next)",
-            "verify_skipped", 1)
-        self.assertNotEqual(transaction_source, broken_transaction)
-        with self.assertRaisesRegex(
-                RuntimeError,
-                "backup transaction no longer verifies the image before persistence"):
-            _check_source_invariants(
-                source, read_native_source(SHOT_STORE),
-                broken_transaction)
-
-    def test_source_preflight_keeps_healthy_confirmation_off_backup_hash_path(self):
-        source = read_native_source("data_plane.cpp")
-        transaction_source = OTA_TRANSACTION.read_text(encoding="utf-8")
-        broken_transaction = transaction_source.replace(
-            "!ops->mark_running_valid",
-            "!ops->verify_file || !ops->mark_running_valid", 1)
-        self.assertNotEqual(transaction_source, broken_transaction)
-        with self.assertRaisesRegex(
-                RuntimeError, "healthy confirmation must not revalidate the SD backup"):
-            _check_source_invariants(
-                source, read_native_source(SHOT_STORE),
-                broken_transaction)
-
-        broken_ops = source.replace(
-            "const coffee_ota_ops_t kConfirmOtaOps = {\n"
-            "    .persist = persist_ota_record,",
-            "const coffee_ota_ops_t kConfirmOtaOps = {\n"
-            "    .persist = persist_ota_record,\n"
-            "    .verify_file = verify_ota_file,", 1)
-        self.assertNotEqual(source, broken_ops)
-        with self.assertRaisesRegex(
-                RuntimeError, "healthy confirmation must not read the SD backup"):
-            _check_source_invariants(
-                broken_ops, read_native_source(SHOT_STORE))
-
-    def test_source_preflight_requires_bounded_active_image_copy_frame(self):
-        source = read_native_source("data_plane.cpp")
-        broken_source = source.replace(
-            "__attribute__((noinline))\nbool copy_active_main_to_backup(",
-            "bool copy_active_main_to_backup(", 1)
-        self.assertNotEqual(source, broken_source)
-        with self.assertRaisesRegex(
-                RuntimeError, "active-image backup copy must retain its checked stack frame"):
-            _check_source_invariants(
-                broken_source, read_native_source(SHOT_STORE))
-
-    def test_backup_copy_symbol_selector_ignores_scoped_local_hex_array(self):
-        function_name = (
-            "(anonymous namespace)::copy_active_main_to_backup("
-            "esp_partition_t const*, unsigned long, unsigned long long, "
-            "__sFILE*, char*, char*)")
-        local_name = function_name + "::hex"
-        symbols = _parse_symbols(
-            "4201f9b2 00000234 t " + function_name + "\n"
-            "42020200 00000011 r " + local_name + "\n")
-
-        self.assertTrue(FUNCTION_MATCHERS["copy_active_main_to_backup"](
-            function_name))
-        self.assertIn("copy_active_main_to_backup(", local_name)
-        self.assertFalse(FUNCTION_MATCHERS["copy_active_main_to_backup"](
-            local_name))
-        self.assertEqual(_select_symbol(
-            symbols, "copy_active_main_to_backup")[2], function_name)
-
-    def test_activation_path_budgets_include_nonconfirm_and_hash_frames(self):
-        # Exact 20261018133726 ELF frames: storage task+loop=96 B, router=32 B,
-        # non-confirm owner=1680 B, hash=208 B,
-        # set-backup/verify=400/272 B. The observed SD read allowance is 3072 B.
-        owner_frames = (96, 32, 1680)
-        activation_candidate_hash = _file_hash_guarded_depth(owner_frames, 208)
-        activation_backup_verify = _file_hash_guarded_depth(
-            owner_frames + (400, 272), 208)
-        self.assertEqual(activation_candidate_hash, 5088)
-        self.assertEqual(activation_backup_verify, 5760)
-        self.assertLessEqual(activation_backup_verify, 8192 - 2048)
-
-        # One byte over the derived non-confirm frame ceiling must fail the same
-        # exact reserve budget; this guards against accidentally omitting 1680 B.
-        over_budget = _file_hash_guarded_depth((96, 32, 2065, 400, 272), 208)
-        self.assertEqual(over_budget, 6145)
-        self.assertGreater(over_budget, 8192 - 2048)
 
     def test_temp_and_cached_sql_paths_use_current_owner_frames(self):
         paths = (SHOT_EVENT_SQL_PATHS + SHOT_THERMAL_FIT_PATHS +
@@ -579,58 +473,10 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
             frames, selected_symbol, "storage_capture"), 352)
         self.assertEqual(frames[0x4201ed64], {352})
 
-    def test_pre_split_confirmation_frames_fail_read_path_reserve(self):
-        # Exact pre-split ELF: loop+wrapper 2464, dispatcher 1680, confirm 48,
-        # verifier 272, and hash 208. The measured read-path allowance is 3072.
-        legacy_depth = _confirmation_guarded_depth((2464, 1680, 48, 272, 208))
-        self.assertEqual(legacy_depth, 7744)
-        self.assertGreater(legacy_depth, 8192 - 2048)
-
-        legacy_journal_depth = _journal_guarded_depth(
-            (2464, 1680, 400, 752, 96))
-        self.assertEqual(legacy_journal_depth, 8464)
-        self.assertGreater(legacy_journal_depth, 8192 - 2048)
-
-    def test_split_confirmation_frames_preserve_two_kib_reserve(self):
-        # A thin confirmation route no longer keeps the backup hash frames on
-        # stack; journal writes retain the conservative SD I/O allowance.
-        split_depth = _confirmation_guarded_depth((2464, 32, 48, 48))
-        self.assertEqual(split_depth, 5664)
-        self.assertLessEqual(split_depth, 8192 - 2048)
-
-    def test_journal_path_requires_scratch_isolation_after_router_split(self):
-        safe_depth = 8192 - 2048
-        # Router and handler are small, but the old 2464 B outer stack still
-        # leaves the journal/CRC path 720 B over the reserve budget.
-        before_loop_isolation = _journal_guarded_depth(
-            (2464, 32, 48, 400, 752, 96))
-        self.assertEqual(before_loop_isolation, 6864)
-        self.assertGreater(before_loop_isolation, safe_depth)
-
-        # After helper extraction, the outer task+loop frame must be <=1744 B
-        # (so the loop itself is <=1712 B after the 32 B task wrapper).
-        fixed_frames = (32, 48, 400, 752, 96, 3072)
-        max_outer = safe_depth - sum(fixed_frames)
-        self.assertEqual(max_outer, 1744)
-        self.assertEqual(max_outer - 32, 1712)
-        after_loop_isolation = _journal_guarded_depth((400,) + fixed_frames[:-1])
-        self.assertEqual(after_loop_isolation, 4800)
-        self.assertLessEqual(after_loop_isolation, safe_depth)
-
     def test_record_validation_is_nested_beneath_journal_selection(self):
         self.assertEqual(_journal_decode_depth(32, 32, 32, 32), 96)
         # A larger selector still keeps the validator and CRC live beneath it.
         self.assertEqual(_journal_decode_depth(32, 128, 32, 32), 192)
-
-    def test_xtensa_router_conditional_branch_entry_is_followed(self):
-        disassembly = """
-42020694 <router>:
-4202069f: 095866 bnei a8, 5, 420206ac <router+0x18>
-420206a8: 000186 j 420206b2 <router+0x1e>
-"""
-        self.assertEqual(_local_branch_targets(
-            disassembly, 0x42020694, 0x420206b4),
-            {0x420206ac, 0x420206b2})
 
 
 if __name__ == "__main__":

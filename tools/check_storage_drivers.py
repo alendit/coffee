@@ -49,35 +49,6 @@ OPEN = SQL | RESTART
 DISPATCH = "(anonymous namespace)::storage_dispatch(void*, StorageTurn*)"
 
 
-def bind_ota(owner):
-    """Follow both OTA tables and verify the actual input at every call."""
-    def address(name):
-        candidates = [a for n, (a, size) in owner.by_name.items()
-                      if n == name or n.startswith("(anonymous namespace)::" + name + "(")]
-        if len(candidates) != 1:
-            raise ValueError(f"unverified storage symbol {name}")
-        return candidates[0]
-
-    def ops(label, names):
-        addr, size = owner.by_name["(anonymous namespace)::" + label]
-        expected = [address(k) if k else 0 for k in names]
-        if (size != 24 or not 0x3c000000 <= addr < 0x3e000000 or
-                owner.words(owner.elf, addr, size) != expected):
-            raise ValueError(f"unverified table {label}")
-        for i, method in enumerate(expected):
-            if method:
-                owner.tables[addr, i * 4] = {method}
-        return addr
-
-    main = ops("kMainOtaOps", ("persist_ota_record", "verify_ota_file", None, None, None, None))
-    confirm = ops("kConfirmOtaOps", ("persist_ota_record", None, None, None, None,
-                                    "mark_running_image_valid"))
-    for entry, register, target in (
-            ("coffee_ota_confirm_running_main", "a4", confirm),
-            ("coffee_ota_record_set_backup", "a5", main)):
-        owner.inputs[address(entry)] = {register: frozenset([target])}
-
-
 def boundaries(owner, xt, entries=OPEN):
     """Record the real linked ENTRY at each explicitly open interface."""
     result = {}
@@ -193,7 +164,6 @@ def private_spill(name, slot, value):
 
 
 def bind(owner, rules):
-    bind_ota(owner)
 
     def addr(key):
         return owner.by_name[key][0]

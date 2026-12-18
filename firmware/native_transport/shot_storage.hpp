@@ -14,20 +14,12 @@ static_assert(sizeof(OtaCommand) <= 256, "OTA queue descriptors must stay off la
 // A temperature fit can span several turns, so it cannot share this workspace.
 constexpr size_t kStorageIoBufferBytes = 2048;
 
-struct ActivationScratch {
-    coffee_ota_record_t record;
-    char transaction_id[65], candidate_sha[65], candidate_release[65];
-    char candidate_path[160], backup_path[160], backup_temp[168];
-    char candidate_digest[65], backup_digest[65], error[64];
-};
-static_assert(sizeof(ActivationScratch) <= kStorageIoBufferBytes, "activation workspace");
-
 struct StorageFiles {
     OtaCommand ota;
     StorageJournal journal;
     // A turn handles either a capture, OTA, query, or a shot plus its
     // detached loss snapshot. Fitting lives outside this arena across turns.
-    alignas(ActivationScratch) alignas(coffee_shot_request_t)
+    alignas(uint32_t) alignas(coffee_shot_request_t)
     alignas(coffee_shot_event_t) alignas(coffee_shot_loss_t)
     uint8_t bytes[kStorageIoBufferBytes];
 

@@ -3,7 +3,8 @@
 //! the block between receipts, so the worker never retains a slice of it.
 use super::{Buffer, Update};
 use crate::ota::{
-    record::{Id, read_hex},
+    journal::{Diagnostic, Journal},
+    record::{Id, Record, read_hex},
     staging::{Path, Paths},
     stream_adapter as stream,
     usb::{Authority, receive::BLOCK, worker::Worker},
@@ -53,6 +54,23 @@ unsafe extern "C" {
     fn coffee_slot_yield();
     fn coffee_slot_operation(name: *const c_char, active: bool);
     fn coffee_slot_prefix() -> *const u8;
+    fn coffee_stage_load(
+        first: *const c_char,
+        second: *const c_char,
+        records: &mut [Record; 2],
+        diag: &mut Diagnostic,
+    ) -> bool;
+    fn coffee_stage_save(path: *const c_char, record: &Record) -> bool;
+    fn coffee_stage_describe(diag: &Diagnostic, out: &mut [u8; 96]);
+    fn coffee_stage_panic(tx: &Id, release: &Id);
+    safe fn coffee_stage_activity() -> u64;
+    safe fn coffee_stage_log(open: bool);
+    safe fn coffee_stage_running() -> Option<Handle>;
+    safe fn coffee_stage_layout() -> Option<Handle>;
+    fn coffee_stage_verify(image: Handle, out: &mut [u32; 96]) -> u32;
+    fn coffee_stage_state(image: Handle) -> u8;
+    safe fn coffee_stage_wait(ms: u32);
+
 }
 
 pub(in crate::ota) fn locked<T>(f: impl FnOnce(&mut Update) -> T) -> T {
@@ -77,12 +95,22 @@ pub(in crate::ota) fn publish_job(job: u32, state: u8, error: Option<&'static CS
 pub(in crate::ota) union Scratch {
     record: MaybeUninit<Authority>,
     paths: MaybeUninit<Paths>,
+    journal: MaybeUninit<Journal>,
 }
 const _: () = {
-    assert!(size_of::<Scratch>() == size_of::<Authority>());
-    assert!(align_of::<Scratch>() == align_of::<Authority>());
+    assert!(size_of::<Scratch>() <= 2048);
+    assert!(align_of::<Scratch>() <= 4);
 };
 impl Scratch {
+    pub(in crate::ota) fn journal(&mut self) -> &mut Journal {
+        // Every field is an integer, bool or byte array. Zero initializes
+        // all of them and denotes an unavailable journal until a valid load.
+        unsafe {
+            let record = self.journal.as_mut_ptr();
+            record.write_bytes(0, 1);
+            &mut *record
+        }
+    }
     pub(in crate::ota) fn paths(&mut self, req: &Request) -> Result<&Paths, &'static CStr> {
         unsafe { self.paths.write(Paths::EMPTY) }.fill(req)
     }
@@ -344,4 +372,77 @@ pub(in crate::ota) fn mark_valid() -> bool {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_receive_confirmed(record: &Authority) -> bool {
     record.writable().and_then(Main::confirmed).is_some()
+}
+
+pub(in crate::ota) fn load(
+    first: &CStr,
+    second: &CStr,
+    records: &mut [Record; 2],
+    diag: &mut Diagnostic,
+) -> bool {
+    unsafe { coffee_stage_load(first.as_ptr(), second.as_ptr(), records, diag) }
+}
+pub(in crate::ota) fn persist_sd(path: &CStr, record: &Record) -> bool {
+    unsafe { coffee_stage_save(path.as_ptr(), record) }
+}
+pub(in crate::ota) fn present(path: &CStr) -> bool {
+    let mut size = 0;
+    unsafe { coffee_stage_size(path.as_ptr().cast(), &mut size) != 0 }
+}
+pub(in crate::ota) fn panic_context(req: &Request) {
+    unsafe { coffee_stage_panic(&req.transaction_id, &req.release_id) }
+}
+pub(in crate::ota) fn activity() -> u64 {
+    coffee_stage_activity()
+}
+pub(in crate::ota) fn log(open: bool) {
+    coffee_stage_log(open)
+}
+pub(in crate::ota) fn describe(diag: &Diagnostic, out: &mut [u8; 96]) {
+    unsafe { coffee_stage_describe(diag, out) }
+    out[95] = 0;
+}
+pub(in crate::ota) fn fail_job(job: u32, message: &[u8; 96]) {
+    if message[95] == 0 {
+        unsafe { coffee_slot_job(job, 3, message.as_ptr().cast()) }
+    }
+}
+pub(in crate::ota) fn wait_frame(id: &Id) {
+    let start = clock();
+    loop {
+        let elapsed = (clock().wrapping_sub(start) / 1000).min(u64::from(u32::MAX)) as u32;
+        if !locked(|s| s.waiting(Some(id), elapsed, 600)) {
+            break;
+        }
+        coffee_stage_wait(20);
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::ota) enum Boot {
+    Valid,
+    Pending,
+    Other,
+    Untracked,
+    Error,
+}
+impl Main {
+    pub(in crate::ota) fn layout() -> Option<Self> {
+        coffee_stage_layout().map(Self)
+    }
+    pub(in crate::ota) fn current() -> Option<Self> {
+        coffee_stage_running().map(Self)
+    }
+    pub(in crate::ota) fn state(&self) -> Boot {
+        match unsafe { coffee_stage_state(self.0) } {
+            1 => Boot::Valid,
+            2 => Boot::Pending,
+            3 => Boot::Other,
+            4 => Boot::Untracked,
+            _ => Boot::Error,
+        }
+    }
+    pub(in crate::ota) fn verify(&self, out: &mut [u32; 96]) -> Option<u32> {
+        let len = unsafe { coffee_stage_verify(self.0, out) };
+        (len != 0).then_some(len)
+    }
 }

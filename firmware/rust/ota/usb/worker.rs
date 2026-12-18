@@ -63,7 +63,14 @@ impl Worker {
                     Err(c"storage_unavailable")
                 }
             }
-            _ if io::absent() => return false,
+            update::ACTIVATE if io::absent() && matches!(self.0, Active::Idle) => {
+                crate::ota::activation::run(req, mounted, scratch);
+                return true;
+            }
+            update::CONFIRM if io::absent() => {
+                crate::ota::journal::healthy(req, scratch.journal());
+                return true;
+            }
             crate::ota::update::CONFIRM => super::authority::health(req, scratch),
             _ => {
                 let error = c"legacy OTA is disabled by USB OTA POC authority";

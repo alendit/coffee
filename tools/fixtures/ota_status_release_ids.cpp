@@ -24,13 +24,8 @@ typedef const char *mp_obj_t;
 
 static int s_lock;
 static coffee_ota_record_t journal_record;
-static coffee_ota_record_t written_record;
 static bool saw_current;
 static bool saw_previous;
-static bool saw_journal_write;
-static char written_path[96];
-static const char kStorageLogTag[] = "test";
-
 static int mp_type_KeyError;
 
 bool coffee_ota_journal_load_detailed(
@@ -38,14 +33,6 @@ bool coffee_ota_journal_load_detailed(
         coffee_ota_journal_load_result_t *result) {
     workspace->slots[1] = journal_record;
     result->selected_slot = 1U;
-    return true;
-}
-
-bool coffee_ota_journal_write(const char *path,
-                              const coffee_ota_record_t *record) {
-    snprintf(written_path, sizeof(written_path), "%s", path);
-    written_record = *record;
-    saw_journal_write = true;
     return true;
 }
 
@@ -116,23 +103,7 @@ int main(void) {
     assert(load_ota_record(journal));
     assert_status_ids();
 
-    // A changed predecessor is invalid until resealed. The bad write
-    // must not change the workspace's last confirmed identity.
-    journal_record.previous_release_id[0] = 'c';
-    assert(!persist_ota_record(&journal, &journal_record));
-    assert(!saw_journal_write);
-    journal_record.previous_release_id[0] = 'b';
-    assert_status_ids();
-
     set_journal_ids('c');
-    assert(journal.slot == 1U);
-    saw_journal_write = false;
-    assert(persist_ota_record(&journal, &journal_record));
-    assert(saw_journal_write && strcmp(written_path,
-        "/sd/coffee-ota/journal.0") == 0);
-    assert(strcmp(written_record.previous_release_id, journal_record.previous_release_id) == 0);
-    assert_status_ids();
-    journal_record = written_record;
     assert(load_ota_record(journal));
     assert_status_ids();
     return 0;

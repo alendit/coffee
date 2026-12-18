@@ -3484,16 +3484,6 @@ int main() {
         write_start = source.index("void write_record(")
         write_end = source.index("\nbool initialize_shot_store(", write_start)
         write_code = source[write_start:write_end]
-        backup_start = source.index("bool backup_running_main(")
-        backup_end = source.index("\nbool confirm_running_image(", backup_start)
-        backup_code = source[backup_start:backup_end]
-        backup_copy_start = source.index("bool copy_active_main_to_backup(")
-        backup_copy_end = source.index("\nvoid make_ota_path", backup_copy_start)
-        backup_copy_code = source[backup_copy_start:backup_copy_end]
-        dispatch_start = source.index("void process_ota_nonconfirm_command(")
-        dispatch_prefix = source[max(0, dispatch_start - 200):dispatch_start]
-        dispatch_end = source.index("\n// Keep the router thin", dispatch_start)
-        dispatch_code = source[dispatch_start:dispatch_end]
         capture_batch_start = source.index("bool storage_capture(")
         capture_batch_end = source.index(
             "\n__attribute__((noinline))\nvoid storage_shot_service(",
@@ -3513,21 +3503,6 @@ int main() {
             "encode_record(record, line, kCaptureJsonLineBufferBytes)",
             write_code)
         self.assertNotIn("char line[1536]", write_code)
-        self.assertIn("copy_active_main_to_backup(", backup_code)
-        self.assertIn("esp_partition_read(running, offset, buffer, length)",
-                      backup_copy_code)
-        self.assertIn(
-            "heap_caps_malloc(\n        kOtaDmaBufferBytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA |",
-            backup_copy_code)
-        self.assertIn(
-            "heap_caps_malloc(\n            COFFEE_NETWORK_BLOCK_BYTES,\n            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)",
-            backup_copy_code)
-        self.assertIn("mbedtls_sha256_update(&hash, buffer, length)",
-                      backup_copy_code)
-        self.assertNotIn("hash_file(", backup_copy_code)
-        self.assertIn("backup_running_main(command, scratch, files.journal)",
-                      dispatch_code)
-        self.assertIn("__attribute__((noinline))", dispatch_prefix)
         self.assertIn("__attribute__((noinline))", loop_prefix)
         self.assertIn("coffee_capture_record_t record = {};", capture_batch)
         self.assertIn("write_record(record, files);", capture_batch)
@@ -3584,68 +3559,20 @@ int main() {
         source = read_native_source("data_plane.cpp")
         header = (CORE_DIR / "data_plane.h").read_text(encoding="utf-8")
         native = read_native_source((CORE_DIR / "coffee_uart.c"))
-        hash_start = source.index("bool hash_file(")
-        hash_end = source.index("\nbool sync_file(", hash_start)
-        hash_code = source[hash_start:hash_end]
-        backup_start = source.index("bool backup_running_main(")
-        backup_end = source.index("\nbool confirm_running_image(", backup_start)
-        backup_code = source[backup_start:backup_end]
-        backup_copy_start = source.index("bool copy_active_main_to_backup(")
-        backup_copy_end = source.index("\nvoid make_ota_path", backup_copy_start)
-        backup_copy_code = source[backup_copy_start:backup_copy_end]
         loop_start = source.index("void storage_service(")
         loop_end = source.index("\nbool storage_dispatch(", loop_start)
         loop_code = source[loop_start:loop_end]
         self.assertIn("constexpr uint32_t kStorageTaskStackBytes = 8192;", source)
         self.assertIn("constexpr uint32_t kStorageTaskStackReserveBytes = 2048;", source)
-        self.assertIn("heap_caps_malloc(", hash_code)
-        self.assertIn("heap_caps_free(buffer)", hash_code)
-        self.assertNotIn("uint8_t buffer[2048]", hash_code)
-        self.assertIn("copy_active_main_to_backup(", backup_code)
-        self.assertIn("esp_partition_read(running, offset, buffer, length)",
-                      backup_copy_code)
-        self.assertIn("mbedtls_sha256_update(&hash, buffer, length)",
-                      backup_copy_code)
-        self.assertNotIn("uint8_t buffer[2048]", backup_copy_code)
         self.assertIn("xQueueReceive(s_ota_queue, &storage.files.ota, 0)",
                       loop_code)
         self.assertNotIn("OtaCommand ota_command", loop_code)
-        self.assertIn("vTaskDelay(1);", hash_code)
-        self.assertIn("vTaskDelay(1);", backup_copy_code)
-        self.assertIn("storage_sample_stack();", hash_code)
-        self.assertIn("storage_sample_stack();", backup_copy_code)
         self.assertIn("uxTaskGetStackHighWaterMark(nullptr)", source)
         self.assertIn("char storage_operation[32];", header)
         self.assertIn("uint32_t storage_stack_min_free_bytes;", header)
         self.assertIn("MP_QSTR_storage_operation", native)
         self.assertIn("STORE_INT(storage_stack_min_free_bytes,", native)
         self.assertIn("if (changed && report_transition)", source)
-
-    def test_confirmation_route_does_not_retain_nonconfirm_dispatcher(self):
-        source = read_native_source("data_plane.cpp")
-        confirm_start = source.index("void process_ota_confirm_command(")
-        confirm_end = source.index("\n__attribute__((noinline))\nvoid process_ota_nonconfirm_command(",
-                                  confirm_start)
-        confirm = source[confirm_start:confirm_end]
-        nonconfirm_start = source.index("void process_ota_nonconfirm_command(")
-        nonconfirm_end = source.index("\n// Keep the router thin", nonconfirm_start)
-        nonconfirm = source[nonconfirm_start:nonconfirm_end]
-        router_start = source.index("void process_ota_command(")
-        router_end = source.index("\n// Keep steady-state queue", router_start)
-        router = source[router_start:router_end]
-
-        for start, code in ((confirm_start, confirm),
-                            (nonconfirm_start, nonconfirm),
-                            (router_start, router)):
-            self.assertIn("__attribute__((noinline))",
-                          source[max(0, start - 100):start])
-        self.assertIn("confirm_running_image(command, command.job_id, journal);", confirm)
-        self.assertIn('storage_set_operation("ota-confirm", false);', confirm)
-        self.assertNotIn("confirm_running_image", nonconfirm)
-        self.assertIn("backup_running_main(command, scratch, files.journal)", nonconfirm)
-        self.assertIn("process_ota_confirm_command(command, files.journal);", router)
-        self.assertIn("process_ota_nonconfirm_command(command, mounted, files);", router)
-        self.assertNotIn("backup_running_main", router)
 
     def test_control_worker_stack_margin_and_borrowed_frame_event_are_observable(self):
         source = read_native_source((CORE_DIR / "coffee_uart.c"))

@@ -25,7 +25,7 @@ pub struct Record {
     pub(super) previous: Id,
     pub(super) candidate: Id,
     pub(super) candidate_digest: Id,
-    backup_digest: Id,
+    pub(super) backup_digest: Id,
     crc: [u8; 4],
 }
 
@@ -68,6 +68,40 @@ pub(super) unsafe fn read_hex<'a, const UPPER: bool>(src: *const u8) -> Option<&
 }
 
 impl Record {
+    #[cfg(any(feature = "update-host", target_arch = "xtensa"))]
+    pub(super) fn backup_size(&self) -> u32 {
+        u32::from_le_bytes(self.backup_bytes)
+    }
+
+    pub(super) fn start(
+        &mut self,
+        generation: u32,
+        transaction: &Id,
+        previous: &Id,
+        candidate: &Id,
+        bytes: u32,
+        digest: &Id,
+    ) -> bool {
+        self.generation = generation.to_le_bytes();
+        self.phase = STAGED;
+        self.candidate_bytes = bytes.to_le_bytes();
+        self.transaction = *transaction;
+        self.previous = *previous;
+        self.candidate = *candidate;
+        self.candidate_digest = *digest;
+        self.backup_digest = [0; 65];
+        self.backup_bytes = [0; 4];
+        self.seal();
+        coffee_ota_record_valid(Some(self))
+    }
+
+    pub(super) fn backup(&mut self, bytes: u32, digest: &Id) -> bool {
+        self.backup_bytes = bytes.to_le_bytes();
+        self.backup_digest = *digest;
+        self.advance_to(BACKUP_VERIFIED);
+        coffee_ota_record_valid(Some(self))
+    }
+
     fn bytes(&self) -> &[u8; 357] {
         // Every field contains initialized bytes, and the layout has no padding.
         unsafe { &*core::ptr::from_ref(self).cast() }
@@ -243,15 +277,7 @@ pub unsafe extern "C" fn coffee_ota_record_init(
     };
     // All-zero is a valid bit pattern for every field.
     let r = out.write(unsafe { core::mem::zeroed() });
-    r.generation = 1u32.to_le_bytes();
-    r.phase = STAGED;
-    r.candidate_bytes = bytes.to_le_bytes();
-    r.transaction = *transaction;
-    r.previous = *previous;
-    r.candidate = *candidate;
-    r.candidate_digest = *digest;
-    r.seal();
-    coffee_ota_record_valid(Some(r))
+    r.start(1, transaction, previous, candidate, bytes, digest)
 }
 
 #[unsafe(no_mangle)]
@@ -271,8 +297,5 @@ pub unsafe extern "C" fn coffee_ota_prepare_backup(
         return false;
     };
     let next = out.write(*r);
-    next.backup_bytes = bytes.to_le_bytes();
-    next.backup_digest = *digest;
-    next.advance_to(BACKUP_VERIFIED);
-    coffee_ota_record_valid(Some(next))
+    next.backup(bytes, digest)
 }
