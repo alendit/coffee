@@ -115,8 +115,8 @@ extern "C" const esp_partition_t *coffee_slot_main(uint8_t *code) {
     return running;
 }
 
-extern "C" void coffee_slot_health() {
-    refresh_usb_ota_poc_main_health_diagnostic(coffee_usb_ota_poc_main_boot_elapsed_us());
+extern "C" uint64_t coffee_slot_health() {
+    return coffee_usb_ota_poc_main_boot_elapsed_us();
 }
 extern "C" bool coffee_slot_mark_valid() {
     return esp_ota_mark_app_valid_cancel_rollback() == ESP_OK;

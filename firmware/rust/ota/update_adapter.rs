@@ -1,10 +1,7 @@
 //! All operations borrow the owner only while the caller holds s_lock.
 //! Commands, journal entries and errors are copied before returning.
 //! No callbacks or pointers into the owner cross this boundary.
-use super::{
-    record::{Record, read_id},
-    update::Update,
-};
+use super::{record::read_id, update::Update};
 use crate::snapshots::{UpdateRequest, UploadStatus};
 use core::{cell::UnsafeCell, ptr::NonNull};
 mod receive;
@@ -127,8 +124,9 @@ unsafe extern "C" fn coffee_update_restored(req: Option<&UpdateRequest>) {
 unsafe extern "C" fn coffee_update_opened(existing: bool) {
     unsafe { locked(|owner| owner.opened(existing)) }
 }
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_update_journal(record: &Record, loaded: bool) {
+unsafe extern "C" fn coffee_update_journal(record: &super::record::Record, loaded: bool) {
     unsafe { locked(|owner| owner.journal(record, loaded)) }
 }
 #[cfg(not(target_arch = "xtensa"))]

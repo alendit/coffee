@@ -55,7 +55,6 @@ static const uint8_t kImage[20] = {
 };
 #include "shot_storage.hpp"
 static uint64_t s_last_uart_activity_us;
-static coffee_usb_ota_poc_diagnostics_t s_usb_ota_poc_diagnostics = {};
 static uint8_t *client_block;
 static uint32_t client_lease, client_offset;
 static FILE *s_usb_ota_poc_receive_file = nullptr;
@@ -201,11 +200,59 @@ static coffee_usb_ota_poc_record_t current_slots() {
     return copy;
 }
 
+static unsigned slot_reads, diagnostic_reads, mounts, journal_reads;
+static coffee_usb_ota_poc_record_t saved_authority;
+static coffee_usb_ota_poc_lookup_t source;
+
+extern "C" coffee_usb_ota_poc_lookup_t coffee_usb_ota_poc_nvs_load(
+        coffee_usb_ota_poc_record_t *record) {
+    assert(!s_lock && ++slot_reads == mounts);
+    if (source == COFFEE_USB_OTA_POC_LOOKUP_PRESENT) *record = saved_authority;
+    return source;
+}
+extern "C" void coffee_usb_ota_poc_nvs_diagnostics_read(
+        coffee_usb_ota_poc_diagnostics_t *out) {
+    assert(!s_lock && ++diagnostic_reads == slot_reads);
+    out->recovery_entry_us = 11;
+    out->recovery_mount_us = 22;
+    out->recovery_copy_us = 33;
+    out->recovery_select_us = 44;
+    out->main_health_us = 55;
+    out->present_mask = 0x1f;
+    out->recovery_profile.valid = 1;
+    out->recovery_profile.source_generation = 8;
+    out->recovery_profile.source_slot = 1;
+    out->recovery_profile.sd_read_us = 4;
+}
+
+static void mount_update(coffee_usb_ota_poc_lookup_t lookup) {
+    source = lookup;
+    ++mounts;
+    const auto reads_before = journal_reads;
+    StorageFiles files;
+    memset(files.bytes, 0x5a, sizeof(files.bytes));
+    const auto *error = coffee_update_mount(files.bytes);
+    assert((error != nullptr) == (lookup == COFFEE_USB_OTA_POC_LOOKUP_ERROR ||
+                                  lookup == COFFEE_USB_OTA_POC_LOOKUP_CORRUPT));
+    assert(coffee_update_slots(nullptr) == lookup);
+    assert(journal_reads == reads_before + (lookup == COFFEE_USB_OTA_POC_LOOKUP_ABSENT));
+    for (unsigned i = 0; i < 8; ++i) {
+        coffee_usb_ota_poc_diagnostics_t snapshot = {};
+        assert(coffee_data_plane_usb_ota_poc_diagnostics(&snapshot));
+        assert(snapshot.recovery_entry_us == 11 && snapshot.recovery_mount_us == 22);
+        assert(snapshot.recovery_copy_us == 33 && snapshot.recovery_select_us == 44);
+        assert(snapshot.main_health_us == 55 && snapshot.present_mask == 0x1f);
+        assert(snapshot.recovery_profile.valid == 1 && snapshot.recovery_profile.sd_read_us == 4);
+        assert(snapshot.recovery_profile.source_generation == 8);
+        assert(snapshot.recovery_profile.source_slot == 1);
+    }
+    assert(diagnostic_reads == mounts && slot_reads == mounts);
+}
+
 static void load_slots(const coffee_usb_ota_poc_record_t &value) {
     assert(coffee_usb_ota_poc_record_valid(&value));
-    portENTER_CRITICAL(&s_lock);
-    coffee_update_loaded(COFFEE_USB_OTA_POC_LOOKUP_PRESENT, &value);
-    portEXIT_CRITICAL(&s_lock);
+    saved_authority = value;
+    mount_update(COFFEE_USB_OTA_POC_LOOKUP_PRESENT);
 }
 
 #include "usb_slot_platform.hpp"
@@ -251,7 +298,7 @@ static void vTaskDelay(int);
 #define mkdir(p, mode) mkdir(local_path(p), mode)
 #define rename(p, dst) (reject_rename ? -1 : rename(local_path(p), local_path(dst)))
 #define coffee_ota_journal_load_detailed(a,b,c,d) \
-    coffee_ota_journal_load_detailed(local_path(a),local_path(b),c,d)
+    (++journal_reads, coffee_ota_journal_load_detailed(local_path(a),local_path(b),c,d))
 #define coffee_ota_journal_write write_journal
 #include "usb_receiver.inc.hpp"
 #undef coffee_ota_journal_load_detailed
@@ -388,7 +435,7 @@ static void provision() {
     fake_digest(main_image.data(), main_image.size(), digest);
     char sha[65] = {};
     for (size_t i = 0; i < 32; ++i) snprintf(sha + 2 * i, 3, "%02x", digest[i]);
-    coffee_update_loaded(COFFEE_USB_OTA_POC_LOOKUP_ABSENT, nullptr);
+    mount_update(COFFEE_USB_OTA_POC_LOOKUP_ABSENT);
     const auto request = [&](const char *id) {
         return coffee_data_plane_usb_ota_poc_provision(true, main_image.size(), sha, id);
     };
@@ -449,7 +496,7 @@ static void confirm(coffee_usb_ota_poc_record_t ready) {
         return state(coffee_data_plane_ota_confirm_boot(id));
     };
     coffee_release_payload_id = kCandidateRelease;
-    coffee_update_loaded(COFFEE_USB_OTA_POC_LOOKUP_CORRUPT, nullptr);
+    mount_update(COFFEE_USB_OTA_POC_LOOKUP_CORRUPT);
     assert(request(kCandidateRelease) == 3);
     load_slots(ready);
     s_persist_calls = 0;
@@ -544,7 +591,19 @@ static void test_activation(const std::string &base, size_t candidate_bytes) {
     assert(coffee_ota_journal_write("coffee-ota/journal.0", &selected));
     assert(!unlink(backup.c_str()));
     coffee_update_reset();
-    coffee_update_loaded(COFFEE_USB_OTA_POC_LOOKUP_ABSENT, nullptr);
+    // An intact older SD journal cannot stand in for unreadable NVS.
+    for (auto lookup : {COFFEE_USB_OTA_POC_LOOKUP_ERROR, COFFEE_USB_OTA_POC_LOOKUP_CORRUPT}) {
+        mount_update(lookup);
+        coffee_ota_upload_status_t status;
+        assert(!coffee_update_status(kGoodSha, &status));
+        assert(!coffee_data_plane_ota_activate(kGoodSha, true));
+    }
+    mount_update(COFFEE_USB_OTA_POC_LOOKUP_ABSENT);
+    coffee_ota_upload_status_t loaded;
+    assert(coffee_update_status(kGoodSha, &loaded));
+    assert(loaded.journal_generation == selected.generation);
+    assert(!strcmp(loaded.release_id, kCandidateRelease));
+    assert(!strcmp(loaded.previous_release_id, kGoodRelease));
     s_image_state = ESP_OTA_IMG_PENDING_VERIFY;
     coffee_release_payload_id = kCandidateRelease;
     const auto confirm = [] { return state(coffee_data_plane_ota_confirm_boot(kCandidateRelease)); };
@@ -570,7 +629,7 @@ static void test_journal_upload() {
     const auto init = []() {
         assert(!s_usb_ota_poc_receive_file && !hash_initialized && !bounce);
         coffee_update_reset();
-        coffee_update_loaded(COFFEE_USB_OTA_POC_LOOKUP_ABSENT, nullptr);
+        mount_update(COFFEE_USB_OTA_POC_LOOKUP_ABSENT);
         stage_writes.clear();
         s_sync_calls = allocation_calls = s_free_calls = 0;
         internal_available = mounted = true;

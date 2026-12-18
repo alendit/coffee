@@ -101,20 +101,6 @@ bool initialize_shot_store(ShotStorage &storage, bool startup_attempt) {
     return true;
 }
 
-__attribute__((noinline))
-coffee_usb_ota_poc_lookup_t load_usb_ota_poc_state_and_diagnostics() {
-    coffee_usb_ota_poc_record_t poc_record = {};
-    const coffee_usb_ota_poc_lookup_t poc_lookup =
-        coffee_usb_ota_poc_nvs_load(&poc_record);
-    portENTER_CRITICAL(&s_lock);
-    coffee_update_loaded(poc_lookup, &poc_record);
-    portEXIT_CRITICAL(&s_lock);
-    coffee_usb_ota_poc_diagnostics_t poc_diagnostics = {};
-    coffee_usb_ota_poc_nvs_diagnostics_read(&poc_diagnostics);
-    publish_usb_ota_poc_diagnostics(&poc_diagnostics);
-    return poc_lookup;
-}
-
 bool initialize_storage(ShotStorage &storage, bool startup_attempt) {
     if (startup_attempt) {
         coffee_startup_diagnostics_checkpoint(
@@ -131,21 +117,8 @@ bool initialize_storage(ShotStorage &storage, bool startup_attempt) {
     if (!mounted) {
         return false;
     }
-    if (mkdir("/sd/coffee-ota", 0775) != 0 && errno != EEXIST) {
-        status_error("cannot create OTA transaction directory");
-    }
-    const coffee_usb_ota_poc_lookup_t poc_lookup =
-        load_usb_ota_poc_state_and_diagnostics();
-    if (poc_lookup == COFFEE_USB_OTA_POC_LOOKUP_ABSENT) {
-        load_ota_record(storage.files.journal);
-    } else {
-        // A prototype record is the sole OTA authority once present. Corrupt
-        // or unavailable authority fails closed instead of falling through to
-        // the legacy transaction journal.
-        storage.files.journal.available = false;
-        if (poc_lookup != COFFEE_USB_OTA_POC_LOOKUP_PRESENT) {
-            status_error("USB OTA POC record is corrupt or unavailable");
-        }
+    if (const char *error = coffee_update_mount(storage.files.bytes)) {
+        status_error(error);
     }
     refresh_catalog();
     while (s_total_log_bytes > kMaxLogBytes && remove_oldest_log_file()) {

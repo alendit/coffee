@@ -228,13 +228,25 @@ def verify(rust):
                 "coffee_net_queue", "coffee_net_delete_queue",
                 io.DISPATCH, "coffee_storage_route",
                 "coffee_shot_store_apply_event", "coffee_shot_store_apply_loss",
-                "coffee_receive_execute", "coffee_update_loaded",
-                "coffee_update_journal", "coffee_ota_journal_write",
+                "coffee_receive_execute", "coffee_update_mount",
+                "coffee_ota_journal_write",
                 "coffee_ota_journal_load_detailed", "coffee_panic_record_set_candidate",
                 "coffee_slot_select_recovery",
                 "esp_ota_set_boot_partition", "esp_ota_mark_app_valid_cancel_rollback"}
     if missing := (required | sqlite.SCALARS | sqlite.BINDINGS) - linked:
         raise ValueError(f"missing storage application paths to {sorted(missing)}")
+    # Check cold startup and every remount independently of activation.
+    # A missing SD read must fail even if another task can still read it.
+    mounted = reachable(pc for pc in callbacks if graph[pc]["name"] == "coffee_update_mount")
+    effects_at_mount = {graph.get(t, rust["functions"].get(t, {})).get("name")
+                        for pc in mounted for t in graph[pc]["callees"]}
+    required = {"coffee_usb_ota_poc_nvs_load", "coffee_usb_ota_poc_nvs_diagnostics_read",
+                "coffee_stage_directory", "coffee_stage_load", "coffee_ota_journal_load_detailed",
+                "coffee_ota_record_select", "coffee_ota_journal_read_detailed", "fread"}
+    if missing := required - effects_at_mount:
+        raise ValueError(f"missing update mount paths to {sorted(missing)}")
+    if effects_at_mount & {"coffee_db_open", "sqlite3_open_v2", "coffee_stage_save"}:
+        raise ValueError("update mount holds journal or NVS frames over storage writes")
     # Check every storage-worker driver from its production caller, even
     # when the remaining journal code also uses the same IDF operation.
     workers = [pc for pc in callbacks if graph[pc]["name"] == "coffee_receive_execute"]
@@ -246,7 +258,7 @@ def verify(rust):
                       for target in graph[pc]["callees"] if target in boundaries)
     required = {*xt.SLOT_DRIVERS, "esp_partition_read", "esp_ota_set_boot_partition",
                 "esp_restart", "esp_ota_mark_app_valid_cancel_rollback",
-                "coffee_usb_ota_poc_nvs_persist", "fopen", "fwrite", "fclose",
+                "coffee_usb_ota_poc_nvs_persist", "coffee_usb_ota_poc_nvs_diagnostic_write", "fopen", "fwrite", "fclose",
                 "fsync", "rename", "stat", "mkdir", "mbedtls_sha256_update", "mbedtls_sha256_finish",
                 "coffee_net_spawn", "coffee_net_delete_task", "coffee_net_free"}
     if missing := required - operations:
@@ -267,7 +279,10 @@ def verify(rust):
     # independently reach backup copy, re-read and selection.
     def effects(name):
         entries = [pc for pc in worker if graph[pc]["name"] == name]
-        return {graph[pc]["name"] for pc in reachable(entries)}
+        # A closed Rust entry ends the platform walk, but its edge and
+        # independently checked subtree still belong to this operation.
+        return {graph.get(t, rust["functions"].get(t, {})).get("name")
+                for pc in reachable(entries) for t in graph[pc]["callees"]}
     healthy = effects("coffee::ota::journal::healthy")
     journal = {"coffee_stage_load", "coffee_stage_save", "coffee_stage_state",
                "coffee_ota_untracked_boot_decision",

@@ -9,7 +9,7 @@ use crate::ota::{
     stream_adapter as stream,
     usb::{Authority, receive::BLOCK, worker::Worker},
 };
-use crate::snapshots::UpdateRequest as Request;
+use crate::snapshots::{UpdateDiagnostics, UpdateRequest as Request};
 use core::{
     cell::UnsafeCell,
     ffi::{CStr, c_char, c_void},
@@ -36,7 +36,10 @@ unsafe extern "C" {
     fn coffee_slot_job(job: u32, state: u8, message: *const c_char);
     fn coffee_slot_receiving();
     fn coffee_slot_main(state: &mut u8) -> Option<Handle>;
-    safe fn coffee_slot_health();
+    safe fn coffee_slot_health() -> u64;
+    fn coffee_usb_ota_poc_nvs_load(record: &mut Authority) -> i32;
+    fn coffee_usb_ota_poc_nvs_diagnostics_read(out: &mut UpdateDiagnostics);
+    fn coffee_usb_ota_poc_nvs_diagnostic_write(key: *const c_char, elapsed: u64) -> bool;
     safe fn coffee_slot_mark_valid() -> bool;
     fn coffee_slot_release_id() -> *const u8;
     safe fn coffee_stage_directory() -> bool;
@@ -364,8 +367,26 @@ pub(in crate::ota) fn yield_storage() {
 pub(in crate::ota) fn operation(name: &'static CStr, active: bool) {
     unsafe { coffee_slot_operation(name.as_ptr(), active) }
 }
-pub(in crate::ota) fn health() {
+pub(in crate::ota) fn health() -> u64 {
     coffee_slot_health()
+}
+pub(in crate::ota) fn save_health(elapsed: u64) {
+    unsafe {
+        coffee_usb_ota_poc_nvs_diagnostic_write(c"main_health_us".as_ptr(), elapsed);
+    }
+}
+pub(in crate::ota) fn load_slots(record: &mut Authority, out: &mut UpdateDiagnostics) -> i32 {
+    unsafe {
+        let lookup = coffee_usb_ota_poc_nvs_load(record);
+        coffee_usb_ota_poc_nvs_diagnostics_read(out);
+        lookup
+    }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_update_mount(scratch: &mut Scratch) -> *const c_char {
+    crate::ota::usb::authority::mount(scratch)
+        .err()
+        .map_or(ptr::null(), CStr::as_ptr)
 }
 pub(in crate::ota) fn mark_valid() -> bool {
     coffee_slot_mark_valid()

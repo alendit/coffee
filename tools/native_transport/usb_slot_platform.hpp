@@ -57,7 +57,10 @@ static int esp_ota_mark_app_valid_cancel_rollback() {
         const auto copy = current_slots();
         assert(copy.state == COFFEE_USB_OTA_POC_GOOD);
         assert(!strcmp(copy.slots[copy.good_slot].release_id, coffee_release_payload_id));
-        assert(s_usb_ota_poc_diagnostics.main_health_us == 123456);
+        coffee_usb_ota_poc_diagnostics_t diag = {};
+        assert(coffee_data_plane_usb_ota_poc_diagnostics(&diag));
+        assert(diag.main_health_us == 123456 && diag.present_mask == 0x1f);
+        assert(diag.recovery_profile.source_generation == 8 && diagnostic_reads == mounts);
     } else {
         assert(journal_writes);
     }
@@ -67,7 +70,7 @@ static int esp_ota_mark_app_valid_cancel_rollback() {
     return ESP_OK;
 }
 static uint64_t coffee_usb_ota_poc_main_boot_elapsed_us() { return 123456; }
-static bool coffee_usb_ota_poc_nvs_diagnostic_write(const char *key, uint64_t elapsed) {
+extern "C" bool coffee_usb_ota_poc_nvs_diagnostic_write(const char *key, uint64_t elapsed) {
     assert(!s_lock && !strcmp(key, "main_health_us") && elapsed == 123456);
     ++health_updates;
     return true;

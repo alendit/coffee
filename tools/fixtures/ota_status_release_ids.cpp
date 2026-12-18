@@ -28,14 +28,6 @@ static bool saw_current;
 static bool saw_previous;
 static int mp_type_KeyError;
 
-bool coffee_ota_journal_load_detailed(
-        const char *, const char *, coffee_ota_journal_slots_t *workspace,
-        coffee_ota_journal_load_result_t *result) {
-    workspace->slots[1] = journal_record;
-    result->selected_slot = 1U;
-    return true;
-}
-
 coffee_usb_ota_poc_lookup_t usb_ota_poc_lookup_snapshot() {
     return coffee_update_slots(nullptr);
 }
@@ -97,14 +89,13 @@ static void assert_status_ids(void) {
 
 int main(void) {
     coffee_update_loaded(COFFEE_USB_OTA_POC_LOOKUP_ABSENT, nullptr);
-    StorageJournal journal = {};
     assert_status_ids();
     set_journal_ids('b');
-    assert(load_ota_record(journal));
+    coffee_update_journal(&journal_record, true);
     assert_status_ids();
 
     set_journal_ids('c');
-    assert(load_ota_record(journal));
+    coffee_update_journal(&journal_record, true);
     assert_status_ids();
     return 0;
 }

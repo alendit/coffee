@@ -16,7 +16,6 @@ constexpr size_t kStorageIoBufferBytes = 2048;
 
 struct StorageFiles {
     OtaCommand ota;
-    StorageJournal journal;
     // A turn handles either a capture, OTA, query, or a shot plus its
     // detached loss snapshot. Fitting lives outside this arena across turns.
     alignas(uint32_t) alignas(coffee_shot_request_t)

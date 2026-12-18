@@ -74,66 +74,6 @@ class UsbOtaPocTests(unittest.TestCase):
             self.assertEqual(completed.returncode, 0,
                              completed.stdout + completed.stderr)
 
-    def test_poc_diagnostics_are_cached_and_status_does_not_read_nvs(self):
-        compiler = shutil.which("c++")
-        if compiler is None:
-            self.skipTest("C++ compiler unavailable")
-        native = read_native_source("data_plane.cpp")
-        uart = read_native_source((ROOT / "firmware/native_transport/coffee_uart.c"))
-        helper_start = native.index(
-            "coffee_usb_ota_poc_lookup_t load_usb_ota_poc_state_and_diagnostics(")
-        helper = native[helper_start:
-            native.index("bool initialize_storage(", helper_start)]
-        self.assertLess(helper.index("coffee_usb_ota_poc_nvs_load"),
-                        helper.index("coffee_usb_ota_poc_nvs_diagnostics_read"))
-        self.assertLess(helper.index("coffee_usb_ota_poc_nvs_diagnostics_read"),
-                        helper.index("publish_usb_ota_poc_diagnostics"))
-        initialize_start = native.index("bool initialize_storage(")
-        initialize = native[initialize_start:
-            native.index("void shot_store_failed(", initialize_start)]
-        self.assertIn("load_usb_ota_poc_state_and_diagnostics()", initialize)
-        self.assertNotIn("coffee_usb_ota_poc_record_t poc_record", initialize)
-        self.assertNotIn("coffee_usb_ota_poc_diagnostics_t poc_diagnostics", initialize)
-        self.assertEqual(native.count("coffee_usb_ota_poc_nvs_diagnostics_read("), 1)
-
-        status_start = uart.index("static mp_obj_t coffee_uart_usb_ota_poc_status(")
-        status = uart[status_start:
-            uart.index("static MP_DEFINE_CONST_FUN_OBJ_0(", status_start)]
-        self.assertIn("coffee_data_plane_usb_ota_poc_diagnostics(&diagnostics)",
-                      status)
-        self.assertNotIn("coffee_usb_ota_poc_nvs_diagnostics_read", status)
-
-        publish_start = native.index("void publish_usb_ota_poc_diagnostics(")
-        publish = native[publish_start:
-            native.index("void refresh_usb_ota_poc_main_health_diagnostic(",
-                         publish_start)]
-        refresh_start = native.index(
-            "void refresh_usb_ota_poc_main_health_diagnostic(")
-        refresh = native[refresh_start:
-            native.index("bool enqueue_ota(", refresh_start)]
-        getter = extract_function(
-            native, 'extern "C" bool coffee_data_plane_usb_ota_poc_diagnostics(')
-        fixture = (ROOT / "tools/native_transport/test_usb_ota_poc_diagnostics.cpp").read_text()
-        fixture = fixture.replace("// COFFEE_PUBLISH_USB_OTA_POC_DIAGNOSTICS", publish)
-        fixture = fixture.replace("// COFFEE_REFRESH_USB_OTA_POC_MAIN_HEALTH", refresh)
-        fixture = fixture.replace("// COFFEE_USB_OTA_POC_DIAGNOSTICS_GETTER", getter)
-        with tempfile.TemporaryDirectory() as temporary:
-            directory = Path(temporary)
-            fixture_path = directory / "diagnostics.cpp"
-            binary = directory / "diagnostics"
-            fixture_path.write_text(fixture)
-            built = subprocess.run([
-                compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror",
-                "-I", str(ROOT / "firmware/native_transport"),
-                str(fixture_path), "-o", str(binary),
-            ], check=False, capture_output=True, text=True)
-            self.assertEqual(built.returncode, 0, built.stderr)
-            result = subprocess.run([str(binary)], check=False,
-                                    capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0,
-                             result.stdout + result.stderr)
-            self.assertIn("avoid NVS reads and refresh health", result.stdout)
-
     def test_production_storage_writer_preserves_usb_and_http_sync_boundaries(self):
         compiler = shutil.which("cc")
         cxx = shutil.which("c++")
@@ -149,7 +89,7 @@ class UsbOtaPocTests(unittest.TestCase):
             body("void set_job(uint32_t id,", "bool complete_job_payload("),
             body("uint32_t new_job(uint8_t kind,", "void set_job_file("),
             body("bool valid_ota_id(", "void record_ota_rebooting_frame("),
-            extract_function(native, "void refresh_usb_ota_poc_main_health_diagnostic("),
+            extract_function(native, 'extern "C" bool coffee_data_plane_usb_ota_poc_diagnostics('),
             extract_function(native, "bool enqueue_ota(OtaCommand *command)"),
             body("static uint32_t submit_update(", "static bool dual_slot_ota_status("),
             extract_function(native, 'extern "C" uint32_t coffee_data_plane_ota_confirm_boot('),
@@ -286,17 +226,6 @@ class UsbOtaPocTests(unittest.TestCase):
                                poc_write.index("uint8_t digest[32]")]
         self.assertNotIn("nvs_", copy_loop)
 
-        initialize = native[
-            native.index("bool initialize_storage("):
-            native.index("void shot_store_failed(")]
-        self.assertLess(initialize.index("load_usb_ota_poc_state_and_diagnostics()"),
-                        initialize.index("load_ota_record(storage.files.journal);"))
-        self.assertIn("coffee_usb_ota_poc_nvs_load(&poc_record)",
-                      native[native.index(
-                          "coffee_usb_ota_poc_lookup_t load_usb_ota_poc_state_and_diagnostics("):
-                          native.index("bool initialize_storage(")])
-        self.assertIn("if (poc_lookup == COFFEE_USB_OTA_POC_LOOKUP_ABSENT)",
-                      initialize)
         status_binding = read_native_source((ROOT / "firmware/native_transport/coffee_uart.c"))
         self.assertIn("coffee_data_plane_usb_ota_poc_diagnostics(&diagnostics)",
                       status_binding)

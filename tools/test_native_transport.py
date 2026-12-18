@@ -3432,11 +3432,8 @@ void release_storage_mount() { assert(false); }
 extern "C" int mkdir(const char *, mode_t) { return 0; }
 void coffee_startup_diagnostics_checkpoint(const char *, const char *,
                                            const char *, const char *) {}
-coffee_usb_ota_poc_lookup_t load_usb_ota_poc_state_and_diagnostics() {
-    return COFFEE_USB_OTA_POC_LOOKUP_ABSENT;
-}
 #include "shot_storage.hpp"
-void load_ota_record(StorageJournal &) {}
+extern "C" const char *coffee_update_mount(uint8_t *) { return nullptr; }
 void refresh_catalog() {}
 bool remove_oldest_log_file() { return false; }
 bool open_current_log() { return true; }

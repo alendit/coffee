@@ -28,7 +28,7 @@ extern "C" bool coffee_data_plane_usb_ota_poc_diagnostics(
     coffee_usb_ota_poc_diagnostics_t *diagnostics) {
     if (diagnostics == nullptr) return false;
     portENTER_CRITICAL(&s_lock);
-    *diagnostics = s_usb_ota_poc_diagnostics;
+    coffee_update_diagnostics(diagnostics);
     portEXIT_CRITICAL(&s_lock);
     return true;
 }

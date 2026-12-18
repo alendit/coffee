@@ -131,7 +131,11 @@ impl Update {
             self.admit(req, now, activity)
         };
         if admitted {
-            self.prefix[..prefix.len()].copy_from_slice(prefix);
+            // The input length is checked before reservation. A bounded
+            // iterator also keeps the slice-length panic path off this task.
+            for (dst, src) in self.prefix.iter_mut().zip(prefix) {
+                *dst = *src;
+            }
         }
         admitted
     }

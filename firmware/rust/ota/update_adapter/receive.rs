@@ -13,6 +13,18 @@ use crate::{
 use core::{mem::MaybeUninit, ptr::NonNull};
 
 #[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_update_diagnostics(
+    out: &mut MaybeUninit<crate::snapshots::UpdateDiagnostics>,
+) {
+    unsafe {
+        locked(|owner| {
+            out.write(owner.slots.diagnostics);
+        })
+    }
+}
+
+#[cfg(not(target_arch = "xtensa"))]
+#[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_update_loaded(state: i32, record: Option<&Authority>) {
     unsafe { locked(|owner| owner.slots.load(state, record)) }
 }

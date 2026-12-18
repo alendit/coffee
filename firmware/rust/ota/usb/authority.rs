@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 use super::{Authority, Confirmation, GOOD, Id, PENDING, READY, ROLLBACK, Slot};
 use crate::ota::update::Update;
-use crate::snapshots::{ReceiveStats, UpdateRequest as Request};
+use crate::snapshots::{ReceiveStats, UpdateDiagnostics, UpdateRequest as Request};
 use core::mem::MaybeUninit;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -18,12 +18,14 @@ enum Lookup {
 pub(in crate::ota) struct Slots {
     state: Lookup,
     record: Authority,
+    pub(in crate::ota) diagnostics: UpdateDiagnostics,
 }
 
 impl Slots {
     pub(in crate::ota) const EMPTY: Self = Self {
         state: Lookup::Error,
         record: Authority::EMPTY,
+        diagnostics: UpdateDiagnostics::EMPTY,
     };
 
     // The NVS decoder has already checked the checksum and wire format.
@@ -153,7 +155,15 @@ pub(super) fn health(
         }
         (_, Valid) => {}
     }
-    io::health();
+    let elapsed = io::health();
+    // NVS diagnostics are best effort. Readers see this boot's own
+    // measurement even if the partition is out of room for diagnostics.
+    io::save_health(elapsed);
+    io::locked(|s| {
+        let diag = &mut s.slots.diagnostics;
+        diag.main_health_us = elapsed;
+        diag.present_mask |= 1 << 4;
+    });
     if state == ImageState::Pending {
         io::operation(c"usb-poc-mark-running-valid", true);
         let confirmed = match Main::inspect() {
@@ -164,6 +174,34 @@ pub(super) fn health(
         if !confirmed {
             return Err(c"cannot confirm healthy USB OTA POC image");
         }
+    }
+    Ok(())
+}
+
+// Mount and remount have the same ordering. Publish the entire authority
+// and diagnostic snapshot together before the first workspace status read.
+// An I/O error or corrupt authority must never select an older SD journal.
+#[cfg(any(feature = "update-host", target_arch = "xtensa"))]
+pub(in crate::ota) fn mount(
+    scratch: &mut crate::ota::update_adapter::slot::Scratch,
+) -> super::worker::Result {
+    use crate::ota::update_adapter::slot as io;
+    let directory = io::directory();
+    let record = scratch.clear();
+    let mut diagnostics = UpdateDiagnostics::EMPTY;
+    let lookup = io::load_slots(record, &mut diagnostics);
+    let source = io::locked(|s| {
+        s.slots.load(lookup, Some(record));
+        s.slots.diagnostics = diagnostics;
+        s.slots.state
+    });
+    match source {
+        Lookup::Absent => scratch.journal().load(),
+        Lookup::Present => {}
+        _ => return Err(c"USB OTA POC record is corrupt or unavailable"),
+    }
+    if !directory {
+        return Err(c"cannot create OTA transaction directory");
     }
     Ok(())
 }

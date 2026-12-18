@@ -54,8 +54,7 @@ FUNCTION_MATCHERS = {
     "storage_service": lambda name: "storage_service" in name,
     "initialize_storage": lambda name: "initialize_storage(" in name,
     "initialize_storage_part": lambda name: _is_initialize_storage_part_symbol(name),
-    "load_usb_ota_poc_state_and_diagnostics": lambda name:
-        name.endswith("load_usb_ota_poc_state_and_diagnostics()"),
+    "coffee_update_mount": lambda name: name == "coffee_update_mount",
     "initialize_shot_store": lambda name:
         "initialize_shot_store" in name and "::{lambda" not in name,
     "process_ota_command": lambda name: "process_ota_command" in name,
@@ -117,8 +116,6 @@ FUNCTION_MATCHERS = {
     "sqlite3RunParser": lambda name: name == "sqlite3RunParser",
     "sqlite3Parser": lambda name: name == "sqlite3Parser",
     "sqlite3Pragma": lambda name: name == "sqlite3Pragma",
-    "load_ota_record": lambda name: name.endswith(
-        "load_ota_record(StorageJournal&)"),
     "journal_load": lambda name: name == "coffee_ota_journal_load_detailed",
     "journal_read": lambda name: name == "coffee_ota_journal_read_detailed",
     "journal_select": lambda name: name == "coffee_ota_record_select",
@@ -148,7 +145,7 @@ COMPILED_FRAME_BUDGETS = {
     "storage_dispatch": 128,
     "storage_service": 256,
     "initialize_storage": 384,
-    "load_usb_ota_poc_state_and_diagnostics": 512,
+    "coffee_update_mount": 512,
     "initialize_shot_store": 512,
     "process_ota_command": 512,
     "coffee_receive_execute": 512,
@@ -172,7 +169,6 @@ COMPILED_FRAME_BUDGETS = {
     "resource_rotate_current": 128,
     "resource_sync_and_close": 128,
     "refresh_catalog": 1280,
-    "load_ota_record": 512,
     "process_shot_store_event": 1024,
     # The thermal close fitter is worker-only and must not inflate the always-on
     # event handler frame. Its target frame is checked with the recovery path.
@@ -213,7 +209,7 @@ OPTIONAL_FUNCTION_SYMBOLS = {"initialize_storage_part"}
 CALL_EDGES = (
     # Linker relaxation can turn the adjacent literal load and CALLX8
     # into a direct CALL8. Require the exact journal target in either case.
-    ("load_ota_record", "journal_load"),
+    ("coffee_stage_load", "journal_load"),
     ("storage_dispatch", "initialize_storage"),
     ("storage_dispatch", "storage_service"),
     ("storage_service", "initialize_storage"),
@@ -404,14 +400,12 @@ def _initializer_call_edges(part_present):
     if part_present:
         return (
             ("initialize_storage", "initialize_storage_part"),
-            ("initialize_storage_part", "load_usb_ota_poc_state_and_diagnostics"),
-            ("initialize_storage_part", "load_ota_record"),
+            ("initialize_storage_part", "coffee_update_mount"),
             ("initialize_storage_part", "refresh_catalog"),
             ("initialize_storage_part", "initialize_shot_store"),
         )
     return (
-        ("initialize_storage", "load_usb_ota_poc_state_and_diagnostics"),
-        ("initialize_storage", "load_ota_record"),
+        ("initialize_storage", "coffee_update_mount"),
         ("initialize_storage", "refresh_catalog"),
         ("initialize_storage", "initialize_shot_store"),
     )
@@ -463,7 +457,7 @@ def _usb_ota_poc_nvs_initialization_depths(task_frame, retry_outer_depth,
                                           nvs_allowance=FILE_CAP):
     """Bound the short NVS cache load separately from later SQLite startup."""
     initializer = sum(frames[name] for name in (
-        "initialize_storage", "load_usb_ota_poc_state_and_diagnostics")) + \
+        "initialize_storage", "coffee_update_mount")) + \
         initializer_part_frame
     return {
         "POC NVS cold startup": task_frame + initializer + nvs_allowance,
@@ -809,25 +803,8 @@ def _check_source_invariants(source, shot_store_source):
     if "coffee_receive_execute(&command, mounted, files.bytes)" not in poc_router_source:
         raise RuntimeError("storage OTA router no longer dispatches the update worker")
 
-    helper_signature = (
-        "coffee_usb_ota_poc_lookup_t load_usb_ota_poc_state_and_diagnostics(")
-    helper_source = _source_function_body(source, helper_signature)
-    helper_start = source.index(helper_signature)
-    if "__attribute__((noinline))" not in source[max(0, helper_start - 80):helper_start]:
-        raise RuntimeError("POC NVS record temporaries must return before SQL initialization")
-    if "coffee_usb_ota_poc_nvs_load(&poc_record)" not in helper_source or \
-            "coffee_usb_ota_poc_nvs_diagnostics_read(&poc_diagnostics)" not in helper_source:
-        raise RuntimeError("POC NVS snapshot helper must load authority and diagnostics")
-    initialize_source = _source_function_body(
-        source, "bool initialize_storage(")
-    helper_call = "load_usb_ota_poc_state_and_diagnostics()"
-    if helper_call not in initialize_source or \
-            "coffee_usb_ota_poc_record_t poc_record" in initialize_source or \
-            "coffee_usb_ota_poc_diagnostics_t poc_diagnostics" in initialize_source or \
-            initialize_source.index(helper_call) > initialize_source.index("refresh_catalog()") or \
-            initialize_source.index(helper_call) > initialize_source.index("initialize_shot_store("):
-        raise RuntimeError("POC NVS record temporaries must return before SQL initialization")
-
+    # The final ELF must show the update mount on both initializer paths
+    # and reach the NVS and journal readers from that particular call.
     return task_bytes, reserve_bytes
 
 
@@ -885,7 +862,7 @@ def _statement_prefixes(rust):
     return result
 
 
-def _update_guard(rust):
+def _update_guard(rust, entry="coffee_receive_execute"):
     """Charge the full I/O ceiling at each first driver call from Rust.
 
     Follow the final storage task graph so intermediate C frames (journal
@@ -904,7 +881,7 @@ def _update_guard(rust):
             below = max((through_io.get(child, 0) for child in calls), default=0)
             if below:
                 through_io[pc] = fn["frame_bytes"] + below
-        if fn["name"] == "coffee_receive_execute":
+        if fn["name"] == entry:
             through_worker[pc] = through_io[pc]
         else:
             below = max((through_worker.get(child, 0) for child in calls), default=0)
@@ -938,6 +915,8 @@ def verify_storage(rust):
         raise ValueError("missing selected storage paths")
     if depths["update worker"] + owner < _update_guard(rust):
         raise ValueError("missing update driver prefix")
+    if depths["journal"] + owner < _update_guard(rust, "coffee_update_mount"):
+        raise ValueError("missing update mount prefix")
     for name, native in depths.items():
         depth = owner + native
         if (type(native) is not int or native < 16 or native % 16 or depth > safe
@@ -1082,7 +1061,7 @@ def _check_elf(elf, toolchain_dir, rust=None):
 
     journal_path_frames = tuple(
         frame_sizes[key] for key in (
-            "load_ota_record", "journal_load", "journal_read", "journal_select",
+            "coffee_update_mount", "journal_load", "journal_read", "journal_select",
             "ota_record_valid", "ota_record_crc32"))
 
     initializer_part_present = initializer_part_symbol is not None
@@ -1108,9 +1087,9 @@ def _check_elf(elf, toolchain_dir, rust=None):
     frame_sizes["storage_dispatch"] += owner
     # Charge all live Rust frames at the deepest platform transition,
     # including network setup, join, and release of the final block.
-    name = "coffee_receive_execute"
-    frame_sizes[name] = max(rust["entry_peaks_bytes"][name],
-                            rust["retained_at_callback_bytes"][name])
+    for name in ("coffee_receive_execute", "coffee_update_mount"):
+        frame_sizes[name] = max(rust["entry_peaks_bytes"][name],
+                                rust["retained_at_callback_bytes"][name])
     for entry in ("coffee_db_apply", *RECIPE_QUERIES, *LEARNING_QUERIES, *DEBUG_QUERIES, *HISTORY_QUERIES):
         frame_sizes[entry] = max(prefixes[entry], rust["entry_peaks_bytes"][entry])
 
@@ -1184,7 +1163,8 @@ def _check_elf(elf, toolchain_dir, rust=None):
         frame_sizes["journal_read"] + roots["coffee_ota_record_valid"],
         roots["coffee_ota_record_select"])
     journal_io = _journal_guarded_depth((
-        frame_sizes["load_ota_record"], frame_sizes["journal_load"],
+        frame_sizes["coffee_update_mount"], frame_sizes["coffee_stage_load"],
+        frame_sizes["journal_load"],
         journal_decode_depth))
     mount_journal_depth = (max(steady_outer_depth, frame_sizes["storage_dispatch"])
                            + initializer_frame_depth + journal_io)
@@ -1195,6 +1175,7 @@ def _check_elf(elf, toolchain_dir, rust=None):
         io_allowance=max(FILE_CAP, rust_stack.MAX_INTERNAL_BYTES))
 
     if "platform" in rust:
+        mount_journal_depth = max(mount_journal_depth, _update_guard(rust, "coffee_update_mount"))
         update_depths["update worker"] = max(update_depths["update worker"], _update_guard(rust))
     known_depth = max(startup_depth, staging_prepare_depth,
                       retry_mount_depth, retry_store_depth,

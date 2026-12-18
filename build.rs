@@ -148,6 +148,8 @@ const RECORDS: &[(&str, &str)] = &[
     ("ota_upload_status", "UploadStatus"),
     ("update_request", "UpdateRequest"),
     ("usb_ota_poc_receive_stats", "ReceiveStats"),
+    ("usb_ota_poc_recovery_profile", "RecoveryProfile"),
+    ("usb_ota_poc_diagnostics", "UpdateDiagnostics"),
     ("display_ui_graph", "Graph"),
     ("display_ui_command", "UiCommand"),
     ("display_cursor", "Cursor"),

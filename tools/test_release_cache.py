@@ -30,9 +30,6 @@ class NativeJournalStatusTests(unittest.TestCase):
 
         uart_status = extract_function(
             uart_source, "static mp_obj_t coffee_uart_ota_status(")
-        load_ota = extract_function(
-            data_plane_source,
-            "bool load_ota_record(StorageJournal &journal)")
         status_api = extract_function(
             data_plane_source,
             'extern "C" bool coffee_data_plane_ota_status(')
@@ -40,7 +37,7 @@ class NativeJournalStatusTests(unittest.TestCase):
             root = Path(temporary)
             (root / "ota_status.inc").write_text(uart_status, encoding="utf-8")
             (root / "ota_journal_state.inc").write_text(
-                "\n".join((load_ota, status_api)) + "\n",
+                status_api + "\n",
                 encoding="utf-8")
             exe = root / "status"
             subprocess.run(["c++", "-std=c++17", "-Wall", "-Wextra",

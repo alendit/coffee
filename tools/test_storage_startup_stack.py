@@ -125,36 +125,6 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
             _require_direct_call_edge("process_shot_request",
                                       "coffee_db_query", edges)
 
-    def test_poc_nvs_temporaries_are_isolated_from_sql_startup(self):
-        source = read_native_source("data_plane.cpp")
-        helper_signature = (
-            "coffee_usb_ota_poc_lookup_t load_usb_ota_poc_state_and_diagnostics(")
-        helper_start = source.index(helper_signature)
-        initialize_start = source.index("bool initialize_storage(")
-        helper = source[helper_start:initialize_start]
-        initialize_end = source.index("void shot_store_failed(", initialize_start)
-        initialize = source[initialize_start:initialize_end]
-        self.assertIn("__attribute__((noinline))", source[helper_start - 80:helper_start])
-        self.assertIn("coffee_usb_ota_poc_nvs_load(&poc_record)", helper)
-        self.assertIn("coffee_usb_ota_poc_nvs_diagnostics_read(&poc_diagnostics)",
-                      helper)
-        self.assertIn("load_usb_ota_poc_state_and_diagnostics()", initialize)
-        self.assertNotIn("coffee_usb_ota_poc_record_t poc_record", initialize)
-        self.assertNotIn("coffee_usb_ota_poc_diagnostics_t poc_diagnostics", initialize)
-        self.assertLess(initialize.index("load_usb_ota_poc_state_and_diagnostics()"),
-                        initialize.index("initialize_shot_store("))
-
-        broken_source = source.replace(
-            "__attribute__((noinline))\ncoffee_usb_ota_poc_lookup_t "
-            "load_usb_ota_poc_state_and_diagnostics(",
-            "coffee_usb_ota_poc_lookup_t load_usb_ota_poc_state_and_diagnostics(",
-            1)
-        self.assertNotEqual(source, broken_source)
-        with self.assertRaisesRegex(
-                RuntimeError, "POC NVS record temporaries must return before SQL"):
-            _check_source_invariants(
-                broken_source, read_native_source(SHOT_STORE))
-
     def test_source_preflight_rejects_an_unprotected_storage_helper(self):
         source = read_native_source("data_plane.cpp")
         broken_source = source.replace(
@@ -300,7 +270,7 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
         symbols = _parse_symbols(
             "42025474 000001fd t (anonymous namespace)::initialize_storage(bool)\n"
             "42025318 00000121 t _ZN12_GLOBAL__N_118initialize_storageEb$part$0\n"
-            "42025200 00000140 t (anonymous namespace)::load_usb_ota_poc_state_and_diagnostics()\n"
+            "42025200 00000140 t coffee_update_mount\n"
             "4202513c 000001c2 t _ZN12_GLOBAL__N_121initialize_shot_storeER11ShotStorageb$isra$0\n"
             "42024f30 00000040 t (anonymous namespace)::initialize_shot_store(ShotStorage&, bool)"
             "::{lambda(char const*)#1}::operator()(char const*) const\n")
@@ -310,19 +280,17 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
                                        _is_initialize_storage_part_symbol)
         self.assertEqual(part[0], 0x42025318)
         self.assertEqual(_select_symbol(
-            symbols, "load_usb_ota_poc_state_and_diagnostics")[0], 0x42025200)
+            symbols, "coffee_update_mount")[0], 0x42025200)
         self.assertEqual(_select_symbol(symbols, "initialize_shot_store")[0],
                          0x4202513c)
         self.assertEqual(_initializer_call_edges(True), (
             ("initialize_storage", "initialize_storage_part"),
-            ("initialize_storage_part", "load_usb_ota_poc_state_and_diagnostics"),
-            ("initialize_storage_part", "load_ota_record"),
+            ("initialize_storage_part", "coffee_update_mount"),
             ("initialize_storage_part", "refresh_catalog"),
             ("initialize_storage_part", "initialize_shot_store"),
         ))
         self.assertEqual(_initializer_call_edges(False), (
-            ("initialize_storage", "load_usb_ota_poc_state_and_diagnostics"),
-            ("initialize_storage", "load_ota_record"),
+            ("initialize_storage", "coffee_update_mount"),
             ("initialize_storage", "refresh_catalog"),
             ("initialize_storage", "initialize_shot_store"),
         ))
@@ -338,14 +306,13 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
         symbols = _parse_symbols(
             "420253bc 000002bc t (anonymous namespace)::initialize_storage(bool)\n"
             "42022894 00000068 t "
-            "(anonymous namespace)::load_usb_ota_poc_state_and_diagnostics()\n")
+            "coffee_update_mount\n")
         self.assertEqual(_select_symbol(symbols, "initialize_storage")[0],
                          0x420253bc)
         self.assertIsNone(_select_optional_symbol(
             symbols, _is_initialize_storage_part_symbol))
         self.assertEqual(_initializer_call_edges(False), (
-            ("initialize_storage", "load_usb_ota_poc_state_and_diagnostics"),
-            ("initialize_storage", "load_ota_record"),
+            ("initialize_storage", "coffee_update_mount"),
             ("initialize_storage", "refresh_catalog"),
             ("initialize_storage", "initialize_shot_store"),
         ))
@@ -369,15 +336,15 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
     def test_poc_nvs_path_is_separate_from_initializer_sql_path(self):
         frames = {
             "initialize_storage": 256,
-            "load_usb_ota_poc_state_and_diagnostics": 384,
+            "coffee_update_mount": 384,
         }
         depths = _usb_ota_poc_nvs_initialization_depths(32, 96, frames)
         self.assertEqual(depths, {
             "POC NVS cold startup": 3744,
             "POC NVS mount retry": 3808,
         })
-        self.assertNotIn("load_usb_ota_poc_state_and_diagnostics", STARTUP_PATH)
-        self.assertNotIn("load_usb_ota_poc_state_and_diagnostics", RETRY_MOUNT_PATH)
+        self.assertNotIn("coffee_update_mount", STARTUP_PATH)
+        self.assertNotIn("coffee_update_mount", RETRY_MOUNT_PATH)
         self.assertLessEqual(max(depths.values()), 8192 - 2048)
         outlined = _usb_ota_poc_nvs_initialization_depths(
             32, 96, frames, initializer_part_frame=64)

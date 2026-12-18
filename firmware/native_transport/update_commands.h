@@ -63,11 +63,11 @@ static_assert(COFFEE_USB_OTA_POC_LOOKUP_ABSENT == 0 &&
               COFFEE_USB_OTA_POC_LOOKUP_PRESENT == 1 &&
               COFFEE_USB_OTA_POC_LOOKUP_ERROR == -1 &&
               COFFEE_USB_OTA_POC_LOOKUP_CORRUPT == -2, "slot lookup codes");
-void coffee_update_loaded(coffee_usb_ota_poc_lookup_t lookup,
-                          const coffee_usb_ota_poc_record_t *record);
+void coffee_update_diagnostics(coffee_usb_ota_poc_diagnostics_t *out);
 coffee_usb_ota_poc_lookup_t coffee_update_slots(coffee_usb_ota_poc_record_t *out);
 // Only the storage task may dispatch a request. No lock is held on entry.
 // Supply the storage turn's exclusive 2 KiB arena aligned to four bytes.
+const char *coffee_update_mount(uint8_t *scratch);
 bool coffee_receive_execute(const coffee_update_request_t *request, bool mounted,
                             uint8_t *scratch);
 bool coffee_receive_confirmed(const coffee_usb_ota_poc_record_t *record);
@@ -81,8 +81,10 @@ bool coffee_receive_snapshot(coffee_usb_ota_poc_upload_t *upload, uint32_t *dura
 bool coffee_update_admit(coffee_update_request_t *request,
                          uint64_t now, uint64_t last_activity, const uint8_t *prefix);
 void coffee_update_delivered(const coffee_update_request_t *request, bool sent);
-void coffee_update_journal(const coffee_ota_record_t *record, bool loaded);
 #ifndef ESP_PLATFORM
+void coffee_update_loaded(coffee_usb_ota_poc_lookup_t lookup,
+                          const coffee_usb_ota_poc_record_t *record);
+void coffee_update_journal(const coffee_ota_record_t *record, bool loaded);
 bool coffee_update_waiting(const char *id, uint32_t elapsed, uint32_t timeout);
 void coffee_update_state(uint8_t state, const char *error);
 bool coffee_update_current(const coffee_update_request_t *request);

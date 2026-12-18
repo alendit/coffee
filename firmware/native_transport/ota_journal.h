@@ -91,18 +91,5 @@ void coffee_ota_journal_test_fail_next(
 
 #ifdef __cplusplus
 }
-
-struct StorageJournal {
-    coffee_ota_journal_slots_t workspace;
-    coffee_ota_journal_load_result_t diagnostic;
-    char error[96];
-    uint8_t slot;
-    bool available;
-
-    coffee_ota_record_t &selected() { return workspace.slots[slot]; }
-    StorageJournal() = default;
-    StorageJournal(const StorageJournal &) = delete;
-    StorageJournal &operator=(const StorageJournal &) = delete;
-};
 #endif
 #endif
