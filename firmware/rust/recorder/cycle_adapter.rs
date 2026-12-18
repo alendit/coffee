@@ -117,6 +117,7 @@ extern "C" fn coffee_cycle_lcc(
 #[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]
 use crate::{
     pump::state::Access,
+    recorder::Recording,
     snapshots::{RecipeEvent, Start, TraceEntry},
 };
 
@@ -142,7 +143,7 @@ pub(super) fn waiting() -> bool {
 extern "C" fn coffee_cycle_event(
     c: &mut Cycle,
     s: &mut Signals,
-    rec: &mut Recorder,
+    rec: &mut Recording,
     event: &RecipeEvent,
     trace: Option<&TraceEntry>,
     reason: Option<&[u8; 64]>,
@@ -152,13 +153,13 @@ extern "C" fn coffee_cycle_event(
 
 #[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]
 #[unsafe(no_mangle)]
-extern "C" fn coffee_cycle_drain(c: &mut Cycle, s: &mut Signals, rec: &mut Recorder) -> bool {
-    c.drain(s, rec)
+extern "C" fn coffee_cycle_drain(c: &mut Cycle, s: &mut Signals, rec: &mut Recording) -> bool {
+    c.drain(s, &mut rec.recorder, &mut rec.pending)
 }
 
 #[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]
 #[unsafe(no_mangle)]
-extern "C" fn coffee_cycle_recover(c: &mut Cycle, s: &mut Signals, rec: &mut Recorder) {
+extern "C" fn coffee_cycle_recover(c: &mut Cycle, s: &mut Signals, rec: &mut Recording) {
     c.recover(s, rec)
 }
 

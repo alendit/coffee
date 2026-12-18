@@ -5,11 +5,14 @@ use super::{Cycle, LAST_SHOT, Recorder, SHOT, Signals};
 use crate::{
     brew::{
         profile::FINISH,
-        recipes::{ADMISSION, CANCEL, NORMAL_START, PUMP_ON, REQUEST, START, STOP, WEIGHT_STOP},
+        recipes::{
+            ADMISSION, CANCEL, Deferred, NORMAL_START, PUMP_ON, REQUEST, START, STOP, WEIGHT_STOP,
+        },
     },
     pump::state::Access,
     recorder::cycle_adapter::{identity, waiting},
     recorder::{
+        Recording,
         constants::{COMPLETE, INTERRUPTED},
         same_id,
     },
@@ -19,13 +22,18 @@ use crate::{
 const PREDICTIVE_YIELD: u8 = 4;
 
 impl Cycle {
-    pub(in crate::recorder) fn drain(&mut self, s: &mut Signals, rec: &mut Recorder) -> bool {
-        let pending = Access::enter()
+    pub(in crate::recorder) fn drain(
+        &mut self,
+        s: &mut Signals,
+        rec: &mut Recorder,
+        pending: &mut Deferred,
+    ) -> bool {
+        let ready = Access::enter()
             .recipes()
-            .deferred(self.native_shot_timer_owned != 0);
-        let Some(pending) = pending else {
+            .deferred(self.native_shot_timer_owned != 0, pending);
+        if !ready {
             return false;
-        };
+        }
         // A START ahead of a deferred STOP must finish first. Once the
         // timer is owned, unrelated sensor traffic cannot defer this stop.
         if pending.wait_start && waiting() {
@@ -35,9 +43,14 @@ impl Cycle {
         true
     }
 
-    pub(in crate::recorder) fn recover(&mut self, s: &mut Signals, rec: &mut Recorder) {
-        let recovery = Access::enter().recipes().take_recovery();
-        let Some((mut event, admission, start)) = recovery else {
+    pub(in crate::recorder) fn recover(&mut self, s: &mut Signals, recording: &mut Recording) {
+        let Recording {
+            recorder: rec,
+            recovery: event,
+            pending,
+        } = recording;
+        let recovery = Access::enter().recipes().take_recovery(event);
+        let Some((admission, start)) = recovery else {
             return;
         };
         if self.native_shot_timer_owned != 0
@@ -45,19 +58,25 @@ impl Cycle {
         {
             return;
         }
-        self.request(s, rec, &event);
+        self.request(s, rec, event, pending);
         if admission != 0 {
             rec.native_admission(admission);
         }
         if start != 0 {
             event.kind = START;
             event.at_us = start;
-            self.start(s, rec, &event);
+            self.start(s, rec, event);
         }
     }
 
-    fn request(&mut self, s: &mut Signals, rec: &mut Recorder, event: &RecipeEvent) {
-        self.drain(s, rec);
+    fn request(
+        &mut self,
+        s: &mut Signals,
+        rec: &mut Recorder,
+        event: &RecipeEvent,
+        pending: &mut Deferred,
+    ) {
+        self.drain(s, rec, pending);
         self.provisional(rec, event);
     }
 
@@ -103,11 +122,12 @@ impl Cycle {
     pub(in crate::recorder) fn event(
         &mut self,
         s: &mut Signals,
-        rec: &mut Recorder,
+        recording: &mut Recording,
         e: &RecipeEvent,
         trace: Option<&TraceEntry>,
         reason: Option<&[u8; 64]>,
     ) {
+        let rec = &mut recording.recorder;
         let at = e.at_us;
         if at == 0 {
             return;
@@ -115,7 +135,7 @@ impl Cycle {
         let id = &e.provisional_shot_id;
         let matched = self.matches(id);
         match e.kind {
-            REQUEST => self.request(s, rec, e),
+            REQUEST => self.request(s, rec, e, &mut recording.pending),
             START => self.start(s, rec, e),
             ADMISSION if matched => rec.native_admission(at),
             NORMAL_START if matched => rec.native_normal_brew_start(at),
@@ -130,6 +150,24 @@ impl Cycle {
                 }
             }
             _ => (),
+        }
+    }
+
+    #[inline(never)]
+    fn predictive(rec: &mut Recorder, at: u64) {
+        let snapshot = {
+            let mut guard = Access::enter();
+            let recipes = guard.recipes();
+            if recipes.status().progress.decision.profile_active != 0 {
+                let mut trace = recipes.trace(PREDICTIVE_YIELD);
+                trace.action = FINISH as u8;
+                Some((guard.shot_id(), trace))
+            } else {
+                None
+            }
+        };
+        if let Some((id, trace)) = snapshot {
+            rec.profile_transition(&id, at, &trace);
         }
     }
 
@@ -150,20 +188,7 @@ impl Cycle {
             }
         } else {
             if e.kind == WEIGHT_STOP {
-                let snapshot = {
-                    let mut guard = Access::enter();
-                    let recipes = guard.recipes();
-                    if recipes.status().progress.decision.profile_active != 0 {
-                        let mut trace = recipes.trace(PREDICTIVE_YIELD);
-                        trace.action = FINISH as u8;
-                        Some((guard.shot_id(), trace))
-                    } else {
-                        None
-                    }
-                };
-                if let Some((id, trace)) = snapshot {
-                    rec.profile_transition(&id, at, &trace);
-                }
+                Self::predictive(rec, at);
             }
             let owned = self.native_shot_timer_owned != 0;
             if matched && (!owned || at >= self.native_shot_start_us) {

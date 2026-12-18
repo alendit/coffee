@@ -203,37 +203,32 @@ impl Recipes {
     }
 
     #[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]
-    pub(crate) fn deferred(&self, timer_owned: bool) -> Option<Deferred> {
+    pub(crate) fn deferred(&self, timer_owned: bool, out: &mut Deferred) -> bool {
         if self.terminal.delivery != Delivery::Deferred {
-            return None;
+            return false;
         }
-        let event = self.terminal.event;
-        Some(Deferred {
-            event,
-            reason: self.terminal.reason,
-            wait_start: !timer_owned
-                && self.status.recording_pending != 0
-                && self.status.request.requested_us <= event.at_us,
-        })
+        out.event = self.terminal.event;
+        out.reason = self.terminal.reason;
+        out.wait_start = !timer_owned
+            && self.status.recording_pending != 0
+            && self.status.request.requested_us <= out.event.at_us;
+        true
     }
 
     #[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]
-    pub(crate) fn take_recovery(&mut self) -> Option<(RecipeEvent, u64, u64)> {
+    pub(crate) fn take_recovery(&mut self, out: &mut RecipeEvent) -> Option<(u64, u64)> {
         let request = &mut self.status.request;
         if request.valid == 0 || request.recording_update_pending == 0 {
             return None;
         }
         request.recording_update_pending = 0;
-        Some((
-            RecipeEvent {
-                kind: REQUEST,
-                at_us: request.requested_us,
-                provisional_shot_id: request.shot_id,
-                ..RecipeEvent::EMPTY
-            },
-            request.admission_us,
-            request.execution_start_us,
-        ))
+        *out = RecipeEvent {
+            kind: REQUEST,
+            at_us: request.requested_us,
+            provisional_shot_id: request.shot_id,
+            ..RecipeEvent::EMPTY
+        };
+        Some((request.admission_us, request.execution_start_us))
     }
 
     pub(crate) fn receipt(&mut self, event: &RecipeEvent, accepted: bool) -> bool {

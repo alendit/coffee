@@ -207,6 +207,17 @@ struct PendingThermalClose {
     sample: ThermalSample,
     valid: u8,
 }
+// These views share the recorder's fixed PSRAM allocation. Ordinary
+// operations borrow only the first field. The lifecycle worker also
+// detaches the stop and request here before leaving the data-plane lock.
+#[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]
+#[repr(C)]
+struct Recording {
+    recorder: Recorder,
+    pending: crate::brew::recipes::Deferred,
+    recovery: RecipeEvent,
+}
+
 struct Recorder {
     cup: Cup,
     writer: Writer,

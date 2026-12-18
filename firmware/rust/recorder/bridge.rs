@@ -90,6 +90,12 @@ extern "C" fn coffee_record_configure(
 const _: () = {
     assert!(align_of::<Recorder>() <= 8);
     assert!(size_of::<Recorder>() <= STORAGE_BYTES);
+    #[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]
+    {
+        assert!(core::mem::offset_of!(Recording, recorder) == 0);
+        assert!(align_of::<Recording>() <= 8);
+        assert!(size_of::<Recording>() <= STORAGE_BYTES);
+    }
 };
 
 // Differential tests can invoke individual recorder operations. This
