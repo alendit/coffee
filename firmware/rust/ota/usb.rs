@@ -42,6 +42,8 @@ pub(super) mod sender;
 pub(super) mod status;
 pub(super) mod trial;
 #[cfg(any(feature = "update-host", target_arch = "xtensa"))]
+pub(super) mod wire;
+#[cfg(any(feature = "update-host", target_arch = "xtensa"))]
 pub(super) mod worker;
 
 const GOOD: u8 = 1;

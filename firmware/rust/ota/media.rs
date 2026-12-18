@@ -206,12 +206,12 @@ pub(super) fn write(path: &CStr, record: &Record, check: &mut Record) -> Result<
     Ok(())
 }
 
-struct Text<'a> {
-    out: &'a mut [u8],
-    length: usize,
+pub(super) struct Text<'a> {
+    pub(super) out: &'a mut [u8],
+    pub(super) length: usize,
 }
 impl Text<'_> {
-    fn append(&mut self, bytes: &[u8]) {
+    pub(super) fn append(&mut self, bytes: &[u8]) {
         for byte in bytes {
             if let Some(dst) = self.out.get_mut(self.length) {
                 *dst = *byte;
@@ -219,7 +219,7 @@ impl Text<'_> {
             self.length += 1;
         }
     }
-    fn number(&mut self, mut n: u32) {
+    pub(super) fn number(&mut self, mut n: u32) {
         let mut digits = [b'0'; 10];
         for byte in digits.iter_mut().rev() {
             *byte += (n % 10) as u8;

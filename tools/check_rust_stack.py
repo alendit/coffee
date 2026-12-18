@@ -100,11 +100,10 @@ SLOT_DRIVERS = JOURNAL_READ | JOURNAL_WRITE | {
 NVS_READ = {"coffee_kv_open", "coffee_kv_blob", "nvs_close"}
 NVS_WRITE = {"coffee_kv_open", "nvs_set_blob", "nvs_set_u64", "nvs_commit", "nvs_close"}
 QUEUE = {"coffee_queue_" + op for op in ("available", "activity", "send", "pause")}
-PRODUCERS = {"coffee_data_plane_ota_" + op for op in (
+PRODUCERS = {"coffee_usb_receive_open", "coffee_usb_receive_next"} | {"coffee_data_plane_ota_" + op for op in (
     "upload_begin", "candidate_restore", "upload_stream", "upload_complete", "activate",
     "confirm_boot",
 )} | {"coffee_data_plane_usb_ota_poc_" + op for op in (
-    "receive_begin", "receive_write", "receive_finish", "receive_abort",
     "http_receive_begin", "http_receive_stream", "http_receive_complete",
     "http_receive_abort", "provision", "activate", "activate_expected",
 )}
@@ -222,6 +221,7 @@ ROOTS = OTA_COMMON | {
     "coffee_recipes_project", "coffee_recipes_update", "coffee_recipes_record",
     "coffee_recipes_status", "coffee_recipes_select",
     *PRODUCERS, "coffee_receive_execute", "coffee_update_mount",
+    "coffee_usb_drain_start", "coffee_usb_drain_read",
     "coffee_update_present", "coffee_data_plane_ota_status",
     "coffee_data_plane_usb_ota_poc_status", "coffee_data_plane_usb_ota_poc_diagnostics",
     "coffee_ota_untracked_boot_decision",

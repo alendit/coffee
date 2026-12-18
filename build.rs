@@ -30,6 +30,8 @@ const HEADERS: &[&str] = &[
     "temperature_learning",
     "recorder_commands",
     "storage_commands",
+    "coffee_usb_bulk_read",
+    "coffee_usb_wire",
     "usb_ota_poc",
     "update_commands",
     "ota_display",
@@ -146,6 +148,8 @@ const RECORDS: &[(&str, &str)] = &[
     ("recipe_progress", "Progress"),
     ("ota_upload_status", "UploadStatus"),
     ("update_request", "UpdateRequest"),
+    ("usb_bulk_read_stats", "UsbBulkReadStats"),
+    ("usb_wire_io", "UsbWireIo"),
     ("usb_ota_poc_receive_stats", "ReceiveStats"),
     ("usb_ota_poc_recovery_profile", "RecoveryProfile"),
     ("usb_ota_poc_diagnostics", "UpdateDiagnostics"),
@@ -434,6 +438,8 @@ fn main() {
         ("COFFEE_WORKER_IO_", "worker_commands.rs"),
         ("COFFEE_SQL_", "storage_commands.rs"),
         ("COFFEE_DB_", "database_commands.rs"),
+        ("COFFEE_WIRE_", "wire.rs"),
+        ("COFFEE_DRAIN_", "drain.rs"),
         ("COFFEE_WATCH_", "watch.rs"),
         ("COFFEE_LAUNCH_", "brew_launch.rs"),
         ("COFFEE_BOOT_", "boot_commands.rs"),
@@ -448,8 +454,9 @@ fn main() {
                 } else {
                     "u8"
                 };
-                let access = if matches!(prefix, "COFFEE_DRIVE_" | "COFFEE_DIMMER_" | "COFFEE_DB_")
-                {
+                let access = if prefix == "COFFEE_WIRE_" {
+                    "pub(in crate::ota) "
+                } else if matches!(prefix, "COFFEE_DRIVE_" | "COFFEE_DIMMER_" | "COFFEE_DB_") {
                     "pub(super) "
                 } else {
                     ""

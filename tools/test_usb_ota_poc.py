@@ -76,6 +76,13 @@ class UsbOtaPocTests(unittest.TestCase):
                             "-I", str(ROOT / "firmware/native_transport"), "-c",
                             "-DCOFFEE_JOURNAL_MAP", str(ROOT / "firmware/native_transport/ota_journal.c"),
                             "-o", str(journal_object)], check=True)
+            wire_objects = []
+            for name in ("coffee_usb_wire", "coffee_usb_bulk_read"):
+                obj = directory / (name + ".o")
+                subprocess.run([compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+                                "-c", str(ROOT / "firmware/native_transport" / (name + ".c")),
+                                "-o", str(obj)], check=True)
+                wire_objects.append(str(obj))
             built_fixture = subprocess.run([
                 cxx, "-std=c++17", "-pthread", "-Wall", "-Wextra", "-Werror",
                 "-I", str(directory),
@@ -83,7 +90,7 @@ class UsbOtaPocTests(unittest.TestCase):
                 "-I", str(ROOT / "firmware/native_transport"),
                 str(fixture_path),
                 str(ROOT / "firmware/native_transport/network_stream.cpp"),
-                str(journal_object), *rust_link_args(feature="update-host"), "-o", str(binary),
+                str(journal_object), *wire_objects, *rust_link_args(feature="update-host"), "-o", str(binary),
             ], check=False, capture_output=True, text=True)
             self.assertEqual(built_fixture.returncode, 0, built_fixture.stderr)
             result = subprocess.run([str(binary)], check=False, cwd=directory,
@@ -92,23 +99,6 @@ class UsbOtaPocTests(unittest.TestCase):
                              result.stdout + result.stderr)
             self.assertIn("writer/finalizer ownership witnesses passed",
                           result.stdout)
-
-    def test_native_receiver_keeps_payload_out_of_python_and_network(self):
-        source = (ROOT / "firmware/native_transport/coffee_usb.c").read_text()
-        receiver_start = source.index("static mp_obj_t coffee_usb_ota_poc_receive(")
-        receiver = source[receiver_start:
-                          source.index("static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(",
-                                       receiver_start)]
-        self.assertIn("coffee_usb_bulk_read(buffer", receiver)
-        self.assertIn("coffee_data_plane_usb_ota_poc_receive_write", receiver)
-        self.assertLess(receiver.index("coffee_usb_bulk_read(buffer"),
-                        receiver.index("coffee_data_plane_usb_ota_poc_receive_write"))
-        self.assertLess(receiver.index("coffee_data_plane_usb_ota_poc_receive_write"),
-                        receiver.index("coffee_usb_poc_emit_ack"))
-        self.assertNotIn("MICROPY_EVENT_POLL_HOOK", receiver)
-        self.assertNotIn("socket", receiver)
-        self.assertIn("static void yield_usb_poc_reader", source)
-        self.assertIn("vTaskDelay(1)", source)
 
     def test_recovery_and_main_owner_wiring_preserves_authority_order(self):
         component = (ROOT / "firmware/native_transport/micropython.cmake").read_text()

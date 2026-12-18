@@ -25,6 +25,7 @@ set_source_files_properties(
     ${CMAKE_CURRENT_LIST_DIR}/network_stream.cpp
     ${CMAKE_CURRENT_LIST_DIR}/coffee_usb.c
     ${CMAKE_CURRENT_LIST_DIR}/coffee_usb_bulk_read.c
+    ${CMAKE_CURRENT_LIST_DIR}/coffee_usb_wire.c
     ${CMAKE_CURRENT_LIST_DIR}/coffee_release.c
     ${CMAKE_CURRENT_LIST_DIR}/coffee_release_payload.c
     ${CMAKE_CURRENT_LIST_DIR}/ota_journal.c
@@ -50,6 +51,7 @@ target_sources(usermod_coffee_uart INTERFACE
     ${CMAKE_CURRENT_LIST_DIR}/network_stream.cpp
     ${CMAKE_CURRENT_LIST_DIR}/coffee_usb.c
     ${CMAKE_CURRENT_LIST_DIR}/coffee_usb_bulk_read.c
+    ${CMAKE_CURRENT_LIST_DIR}/coffee_usb_wire.c
     ${CMAKE_CURRENT_LIST_DIR}/coffee_release.c
     ${CMAKE_CURRENT_LIST_DIR}/coffee_release_payload.c
     ${CMAKE_CURRENT_LIST_DIR}/ota_journal.c

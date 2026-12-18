@@ -1,56 +1,31 @@
 #include "coffee_usb_bulk_read.h"
 
-size_t coffee_usb_bulk_read(uint8_t *destination, size_t length,
-                            uint32_t timeout_ms,
-                            const coffee_usb_bulk_read_ops_t *ops,
-                            coffee_usb_bulk_read_stats_t *stats) {
-    if ((length != 0 && destination == NULL) || ops == NULL ||
-        ops->read_available == NULL || ops->poll_usb == NULL ||
-        ops->yield == NULL || ops->now_ms == NULL) {
-        return 0;
-    }
-    uint64_t started_ms = ops->now_ms(ops->context);
-    size_t received = 0;
-    uint8_t empty_polls = 0;
-    uint8_t polls_per_yield = ops->empty_polls_per_yield == 0 ? 1 :
-                              ops->empty_polls_per_yield;
-    while (received < length) {
-        size_t count = ops->read_available(ops->context,
-                                           destination + received,
-                                           length - received);
-        if (count > length - received) return received;
-        if (count != 0) {
-            received += count;
-            if (stats != NULL) stats->bytes_read += count;
-            empty_polls = 0;
-            continue;
-        }
-        if (ops->now_ms(ops->context) - started_ms >= timeout_ms) {
-            return received;
-        }
+typedef struct {
+    uint64_t opaque[3];
+} coffee_usb_drain_t;
 
-        // Input already in MicroPython's shared stdio ring is drained without
-        // polling TinyUSB. Poll only when that ring is empty.
-        if (stats != NULL) ++stats->poll_count;
-        ops->poll_usb(ops->context);
-        count = ops->read_available(ops->context,
-                                    destination + received,
-                                    length - received);
-        if (count > length - received) return received;
-        if (count != 0) {
-            received += count;
-            if (stats != NULL) stats->bytes_read += count;
-            empty_polls = 0;
-            continue;
-        }
-        if (ops->now_ms(ops->context) - started_ms >= timeout_ms) {
-            return received;
-        }
-        if (++empty_polls >= polls_per_yield) {
-            if (stats != NULL) ++stats->yield_count;
-            ops->yield(ops->context);
-            empty_polls = 0;
+extern void coffee_usb_drain_start(coffee_usb_drain_t *storage, uint64_t started,
+                                   uint32_t length, uint32_t timeout, bool update);
+extern uint8_t coffee_usb_drain_read(coffee_usb_drain_t *storage, uint32_t count,
+                                     uint64_t now, coffee_usb_bulk_read_stats_t *stats,
+                                     uint32_t *received);
+
+size_t coffee_usb_bulk_read(uint8_t *destination, uint32_t length,
+                            uint32_t timeout_ms, bool update,
+                            coffee_usb_bulk_read_stats_t *stats) {
+    if (!destination || !length) return 0;
+    coffee_usb_drain_t drain;
+    coffee_usb_drain_start(&drain, coffee_usb_clock_ms(), length, timeout_ms, update);
+    uint32_t received = 0;
+    for (;;) {
+        uint32_t count = coffee_usb_ring(destination + received, length - received);
+        switch (coffee_usb_drain_read(&drain, count, count ? 0 : coffee_usb_clock_ms(),
+                                      stats, &received)) {
+            case COFFEE_DRAIN_MORE: break;
+            case COFFEE_DRAIN_POLL: coffee_usb_poll(); break;
+            case COFFEE_DRAIN_VM: coffee_usb_yield(); break;
+            case COFFEE_DRAIN_PAUSE: coffee_usb_pause(); break;
+            default: return received;
         }
     }
-    return received;
 }

@@ -1,5 +1,7 @@
 // USB and SD updates through the storage worker, real socket pair and local files.
 #include "usb_ota_poc.h"
+#include "coffee_usb_wire.h"
+#include "usb_sender_host.h"
 #include "ota_journal.h"
 #include "network_stream.h"
 #include "data_plane.h"
@@ -814,6 +816,8 @@ static void test_journal_upload() {
     assert(!unlink(candidate.c_str()) && !unlink(partial.c_str()));
 }
 
+#include "usb_wire_host.hpp"
+
 int main() {
     uint8_t digest[32];
     char expected_sha[65];
@@ -828,6 +832,7 @@ int main() {
     psram_available = true;
     provision();
     remount_faults();
+    test_wire();
     // A real board had only 43--67 bytes of DMA memory left. Go through
     // the public producer and preserve internal RAM with either heap state.
     for (bool available : {true, false}) {

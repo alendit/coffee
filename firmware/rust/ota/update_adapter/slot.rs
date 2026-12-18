@@ -128,7 +128,7 @@ impl Drop for Storage {
 // Only the submitting binding sees the address, and only on a successful
 // begin receipt. Neither a loan nor a queued descriptor can free the block.
 impl Loan {
-    pub(super) fn address(self) -> *mut u8 {
+    pub(super) fn address(&self) -> *mut u8 {
         self.0.as_ptr()
     }
 }
