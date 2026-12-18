@@ -80,13 +80,19 @@ def compare_telemetry(work, flags, archive):
 
 
 def compare_display(work, flags, archive):
-    (work / "original_model.h").write_text(upstream("display_model.h"))
+    # The reference frame also needs the upstream temperature classifier.
+    # Comparing it with the classifier that ships in Rust must stay independent.
+    model = upstream("display_model.h")
+    plane = upstream("data_plane.h")
+    start = plane.index("static inline coffee_machine_timer_state_t coffee_machine_temperature_state(")
+    end = plane.index("static inline const char *coffee_machine_temperature_label(", start)
+    (work / "original_model.h").write_text(
+        '#include "data_plane.h"\n' + plane[start:end] + model)
     binary = work / "display"
     subprocess.run(["cc", "-std=c11", "-I", work, *flags,
                     ROOT / "tools/native_transport/compare_display.c",
                     archive, "-lm", "-o", binary], check=True)
     subprocess.run([binary], check=True)
-    model = upstream("display_model.h")
     helpers = model[model.index("static inline int coffee_display_profile_pump("):]
     (work / "original_objectives.h").write_text(helpers[:helpers.index("typedef struct {")])
     (work / "original_bindings.hpp").write_text(upstream("display_bindings.hpp"))
