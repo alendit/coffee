@@ -1705,6 +1705,7 @@ int main() {
         production_helpers = "\n".join((
             extract(source, "void set_job(", "void set_job_file("),
             '#include "data_plane_ota_api.inc.hpp"',
+            '#include "data_plane_brew_lifecycle_events.inc.hpp"',
             extract(source, "constexpr size_t kShotJobJsonBytes =", "\n"),
             extract(source, "uint32_t latch_shot_loss(",
                     "bool recorder_emit_event("),

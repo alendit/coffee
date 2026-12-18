@@ -433,13 +433,14 @@ def verify(rust):
     telemetry = reachable([roots["coffee_telemetry_task"]["address"]])
     destinations = {target for pc in telemetry for target in graph[pc]["callees"]}
     linked = {graph.get(pc, rust["functions"].get(pc, {})).get("name") for pc in destinations}
-    required = {"coffee_cycle_event", "coffee_cycle_egress", "coffee_cycle_lcc",
+    required = {"coffee_brew_enter", "coffee_brew_leave", "coffee_record_identity", "coffee_record_waiting",
+                "coffee_cycle_event", "coffee_cycle_egress", "coffee_cycle_lcc",
                 "coffee_cycle_gicar", "coffee_telemetry_route", "coffee_telemetry_publish", "coffee_cycle_thermal",
                 "coffee_cycle_timeout", "coffee_cycle_loss", "coffee_cycle_drop",
                 "coffee_cycle_boundary", "coffee_target_read",
                 "coffee_telemetry_next", "coffee_telemetry_observe",
                 "coffee_cycle_scale", "coffee_cycle_pressure", "coffee_cycle_readiness", "coffee_cycle_profile",
-                "coffee_cycle_live", "coffee_cycle_progress", "coffee_cycle_admit", "coffee_cycle_steam",
+                "coffee_cycle_live", "coffee_cycle_progress", "coffee_cycle_drain", "coffee_cycle_recover", "coffee_cycle_steam",
                 "coffee_cycle_scale_drained", "coffee_cycle_pressure_drained", "recorder_make_start", "recorder_emit_event",
                 "xQueueGenericSend", "xQueueReceive"}
     if missing := required - linked:

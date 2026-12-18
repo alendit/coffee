@@ -10,7 +10,9 @@ publish = false
 # Link the production brew signal owner to the host UART and lock adapter.
 signal-host = []
 # Run the production brew worker with its real signal, pump and storage owners.
-machine-host = ["signal-host", "pump-host"]
+machine-host = ["signal-host", "pump-host", "lifecycle-host"]
+# Replay telemetry delivery against the shared pump and recipe lock.
+lifecycle-host = []
 # Link the brew task to the simulated clock, sensors and UART on the host.
 brew-host = []
 # Exercise the real pump transaction in the storage and data-plane harness.

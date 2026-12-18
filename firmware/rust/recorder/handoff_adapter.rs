@@ -35,12 +35,6 @@ extern "C" fn coffee_cycle_progress(rec: &mut Recorder, drive: &DriveTelemetry, 
     rec.progress(drive, live)
 }
 #[unsafe(no_mangle)]
-extern "C" fn coffee_cycle_admit(rec: &mut Recorder, at: u64) {
-    if at != 0 {
-        rec.native_admission(at);
-    }
-}
-#[unsafe(no_mangle)]
 extern "C" fn coffee_cycle_steam(rec: &mut Recorder, at: u64) {
     rec.native_close_thermal_recovery(at, super::constants::THERMAL_CLOSE_STEAM);
 }

@@ -15,14 +15,12 @@ const coffee_recipe_slot_t *coffee_recipes_slot(const ShotRecipes *, uint8_t);
 const coffee_recipe_status_t *coffee_recipes_status(const void *);
 void coffee_recipes_select(ShotRecipes *, const coffee_shot_recipe_t *,
     const coffee_profile_program_t *, float);
-bool coffee_cycle_event(CoffeeCycle *, coffee_brew_input_t *, void *,
-    const coffee_recipe_event_t *, const coffee_shot_start_t *, bool,
-    const coffee_profile_trace_entry_t *, const char *, const char *);
+void coffee_cycle_event(CoffeeCycle *, coffee_brew_input_t *, void *,
+    const coffee_recipe_event_t *, const coffee_profile_trace_entry_t *, const char *);
+bool coffee_cycle_drain(CoffeeCycle *, coffee_brew_input_t *, void *);
+void coffee_cycle_recover(CoffeeCycle *, coffee_brew_input_t *, void *);
 uint8_t coffee_recipes_offer(ShotRecipes *, coffee_recipe_event_t *, const char *);
 bool coffee_recipes_ack(ShotRecipes *, const coffee_recipe_event_t *, bool);
-uint8_t coffee_recipes_deferred(const ShotRecipes *, coffee_recipe_event_t *, char *, bool);
-bool coffee_recipes_provisional(const ShotRecipes *, const coffee_recipe_event_t *, coffee_shot_start_t *);
-bool coffee_recipes_start_matches(const ShotRecipes *, const coffee_recipe_event_t *);
 bool coffee_recipes_update(ShotRecipes *, uint8_t);
 void coffee_recipes_record(ShotRecipes *, PumpOwner *, coffee_shot_start_t *, uint64_t);
 #ifndef ESP_PLATFORM

@@ -3,7 +3,7 @@
 use super::profile::Program;
 use super::recipes::Recipes;
 use crate::snapshots::RecipeEvent;
-use crate::snapshots::{Recipe, RecipeSlot, RecipeStatus, Snapshot, Start};
+use crate::snapshots::{Recipe, RecipeSlot, RecipeStatus, Snapshot};
 
 #[unsafe(no_mangle)]
 extern "C" fn coffee_recipes_slot(owner: &Recipes, slot: u8) -> &RecipeSlot {
@@ -37,28 +37,6 @@ extern "C" fn coffee_recipes_offer(
 extern "C" fn coffee_recipes_ack(owner: &mut Recipes, event: &RecipeEvent, accepted: bool) -> bool {
     owner.receipt(event, accepted)
 }
-#[unsafe(no_mangle)]
-extern "C" fn coffee_recipes_deferred(
-    owner: &Recipes,
-    event: &mut RecipeEvent,
-    reason: &mut [u8; 64],
-    timer: bool,
-) -> u8 {
-    owner.deferred(event, reason, timer)
-}
-#[unsafe(no_mangle)]
-extern "C" fn coffee_recipes_provisional(
-    owner: &Recipes,
-    event: &RecipeEvent,
-    start: &mut Start,
-) -> bool {
-    owner.provisional(event, start)
-}
-#[unsafe(no_mangle)]
-extern "C" fn coffee_recipes_start_matches(owner: &Recipes, event: &RecipeEvent) -> bool {
-    owner.start_matches(event)
-}
-
 #[unsafe(no_mangle)]
 extern "C" fn coffee_recipes_update(owner: &mut Recipes, op: u8) -> bool {
     owner.update(op)

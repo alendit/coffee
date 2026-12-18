@@ -7,8 +7,8 @@ use crate::{
     brew::input::{CLEANING, fresh},
     control::protocol::{BREW_BUTTON, FRAMES},
 };
+#[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]
 mod events;
-pub(super) use events::Payload;
 const SHOT: u8 = 3;
 const LAST_SHOT: u8 = 4;
 pub(super) const POWER_OR_TELEMETRY: u8 = 6;

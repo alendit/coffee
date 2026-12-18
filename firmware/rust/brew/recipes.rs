@@ -36,6 +36,13 @@ struct Terminal {
     delivery: Delivery,
 }
 
+#[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]
+pub(crate) struct Deferred {
+    pub event: RecipeEvent,
+    pub reason: [u8; 64],
+    pub wait_start: bool,
+}
+
 impl RecipeEvent {
     fn terminal(&self) -> bool {
         matches!(self.kind, STOP | WEIGHT_STOP)
@@ -195,28 +202,41 @@ impl Recipes {
         SEND
     }
 
-    pub(super) fn deferred(
-        &self,
-        event: &mut RecipeEvent,
-        reason: &mut [u8; 64],
-        timer_owned: bool,
-    ) -> u8 {
+    #[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]
+    pub(crate) fn deferred(&self, timer_owned: bool) -> Option<Deferred> {
         if self.terminal.delivery != Delivery::Deferred {
-            return NONE;
+            return None;
         }
-        *event = self.terminal.event;
-        *reason = self.terminal.reason;
-        if !timer_owned
-            && self.status.recording_pending != 0
-            && self.status.request.requested_us <= event.at_us
-        {
-            WAIT_START
-        } else {
-            DRAIN
-        }
+        let event = self.terminal.event;
+        Some(Deferred {
+            event,
+            reason: self.terminal.reason,
+            wait_start: !timer_owned
+                && self.status.recording_pending != 0
+                && self.status.request.requested_us <= event.at_us,
+        })
     }
 
-    pub(super) fn receipt(&mut self, event: &RecipeEvent, accepted: bool) -> bool {
+    #[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]
+    pub(crate) fn take_recovery(&mut self) -> Option<(RecipeEvent, u64, u64)> {
+        let request = &mut self.status.request;
+        if request.valid == 0 || request.recording_update_pending == 0 {
+            return None;
+        }
+        request.recording_update_pending = 0;
+        Some((
+            RecipeEvent {
+                kind: REQUEST,
+                at_us: request.requested_us,
+                provisional_shot_id: request.shot_id,
+                ..RecipeEvent::EMPTY
+            },
+            request.admission_us,
+            request.execution_start_us,
+        ))
+    }
+
+    pub(crate) fn receipt(&mut self, event: &RecipeEvent, accepted: bool) -> bool {
         if event.terminal() {
             let tracked =
                 self.terminal.delivery != Delivery::Empty && self.terminal.event.matches(event);
@@ -239,7 +259,8 @@ impl Recipes {
         true
     }
 
-    pub(super) fn provisional(&self, event: &RecipeEvent, start: &mut Start) -> bool {
+    #[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]
+    pub(crate) fn provisional(&self, event: &RecipeEvent, start: &mut Start) -> bool {
         let request = &self.status.request;
         if event.kind != REQUEST
             || self.status.recording_pending == 0
@@ -259,7 +280,8 @@ impl Recipes {
         true
     }
 
-    pub(super) fn start_matches(&self, event: &RecipeEvent) -> bool {
+    #[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]
+    pub(crate) fn start_matches(&self, event: &RecipeEvent) -> bool {
         let request = &self.status.request;
         event.kind == START
             && request.execution_start_us == event.at_us
@@ -326,13 +348,6 @@ impl Recipes {
                 }
             }
             RECORDED => self.status.recording_pending = 0,
-            RECOVER => {
-                let r = &mut self.status.request;
-                if r.valid == 0 || r.recording_update_pending == 0 {
-                    return false;
-                }
-                r.recording_update_pending = 0;
-            }
             _ => return false,
         }
         true
@@ -454,7 +469,7 @@ impl Recipes {
         self.status.progress.stop_reason = *reason;
     }
 
-    pub(super) fn trace(&self, reason: u8) -> TraceEntry {
+    pub(crate) fn trace(&self, reason: u8) -> TraceEntry {
         let d = &self.status.progress.decision;
         TraceEntry {
             stage: d.profile_stage,

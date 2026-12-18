@@ -26,16 +26,11 @@ class NativeBrewDataPlaneTests(unittest.TestCase):
         source = read_native_source("data_plane.cpp")
         function = _extract_function(
             source, 'extern "C" bool coffee_data_plane_brew_lifecycle(')
-        consumer = _extract_function(source, "static void apply_brew_terminal(") + "\n" + \
-            _extract_function(source, "static void record_brew_request(") + "\n" + \
-            _extract_function(source, "void process_brew_lifecycle_input(", last=True)
+        guard = _extract_function(source, 'extern "C" void coffee_brew_enter(') + "\n" + \
+            _extract_function(source, 'extern "C" void coffee_brew_leave(')
         machine_stop = _extract_function(
             source, "static bool telemetry_machine_stop_observed(")
         egress_gap = _extract_function(source, "void telemetry_gicar_egress_gap(")
-        pending_terminal = _extract_function(
-            source, "bool telemetry_finish_pending_brew_terminal(", last=True)
-        recover_recording = _extract_function(
-            source, "void telemetry_recover_brew_recording(", last=True)
         harness = r'''
 #include <assert.h>
 #include <math.h>
@@ -73,7 +68,10 @@ static void *s_telemetry_queue = &queue;
 #define COFFEE_RECIPE_FIXTURE 1
 #include "shot_recipes.hpp"
 ShotRecipes s_recipes;
-[[maybe_unused]] static PumpOwner s_pump;
+#include "brew_pump_decision.hpp"
+static PumpOwner s_pump;
+static coffee_data_plane_status_t s_status;
+static BrewObservationOwner s_brew_observations;
 static char s_runtime_id[COFFEE_SHOT_RUNTIME_BYTES] = "runtime-test";
 static char s_firmware_revision[COFFEE_SHOT_FIRMWARE_BYTES] = "firmware-test";
 static char s_profile_revision[COFFEE_SHOT_PROFILE_BYTES] = "profile-test";
@@ -86,6 +84,7 @@ struct RecorderEventQueue {
 static RecorderEventQueue recorder_events = {};
 static bool recorder_emit(void *context, coffee_shot_event_t *event,
                           uint32_t *loss_generation) {
+    assert(!s_lock);
     RecorderEventQueue *events = static_cast<RecorderEventQueue *>(context);
     if (events == nullptr || event == nullptr || loss_generation == nullptr ||
         events->count >= 512U) return false;
@@ -119,18 +118,18 @@ static void esp_fill_random(void *bytes, size_t length) {
     for (size_t index = 0; index < length; ++index) output[index] = next++;
 }
 
-#define portENTER_CRITICAL(lock) do { (void)(lock); } while (0)
-#define portEXIT_CRITICAL(lock) do { (void)(lock); } while (0)
+#define portENTER_CRITICAL(lock) assert(++*(lock) == 1)
+#define portEXIT_CRITICAL(lock) assert(--*(lock) == 0)
 
 int xQueueSend(void *handle, const TelemetryInput *input, uint32_t wait) {
-    assert(handle == &queue && input != nullptr && wait == 0);
+    assert(!s_lock && handle == &queue && input != nullptr && wait == 0);
     if (!queue.accept) return 0;
     queue.last = *input;
     ++queue.depth;
     return 1;
 }
 uint32_t uxQueueMessagesWaiting(void *handle) {
-    assert(handle == &queue);
+    assert(!s_lock && handle == &queue);
     return queue.depth;
 }
 
@@ -170,10 +169,9 @@ static const coffee_shot_event_t &last_stop() {
     assert(false);
     return recorder_events.events[0];
 }
-bool telemetry_finish_pending_brew_terminal(TelemetryState *state);
+#include "data_plane_brew_lifecycle_events.inc.hpp"
 
-''' + function + "\n" + consumer + "\n" + pending_terminal + "\n" + \
-    recover_recording + "\n" + machine_stop + "\n" + \
+''' + function + "\n" + guard + "\n" + machine_stop + "\n" + \
     egress_gap + r'''
 int main(void) {
     strcpy(s_recipes.seed_selected().recipe.id, "recipe-at-request");
@@ -620,7 +618,7 @@ int main(void) {
                 "-I", str(ROOT / "firmware/native_transport"),
                 str(harness_path),
                 str(ROOT / "firmware/native_transport/shot_recorder.cpp"),
-                *rust_link_args(), "-o", str(executable),
+                *rust_link_args(feature="lifecycle-host"), "-o", str(executable),
             ], cwd=ROOT, text=True, capture_output=True, timeout=30)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             process = subprocess.Popen([str(executable)], cwd=ROOT,

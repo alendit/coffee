@@ -94,7 +94,6 @@ void coffee_cycle_profile(CoffeeShotRecorder *, const char *, uint64_t, const co
 void coffee_cycle_live(CoffeeCycle *, const CoffeeShotRecorder *, coffee_shot_live_summary_t *,
                        coffee_shot_stop_scale_sample_t *, coffee_shot_backlog_t *);
 void coffee_cycle_progress(CoffeeShotRecorder *, const coffee_drive_telemetry_t *, coffee_shot_live_summary_t *);
-void coffee_cycle_admit(CoffeeShotRecorder *, uint64_t);
 void coffee_cycle_steam(CoffeeShotRecorder *, uint64_t);
 void coffee_cycle_scale_drained(CoffeeShotRecorder *, uint64_t);
 void coffee_cycle_pressure_drained(CoffeeShotRecorder *, uint64_t);

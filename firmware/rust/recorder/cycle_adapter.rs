@@ -1,9 +1,6 @@
 //! Synchronous borrows of disjoint fields in the telemetry worker. C++
 //! decodes the queue union before lending its active payload.
-use super::{
-    CaptureTurn, Cycle, MachineSnapshot, MeterView, RecipeEvent, Record, Recorder, RxFrame,
-    Signals, Start, TraceEntry, cycle::Payload,
-};
+use super::{CaptureTurn, Cycle, MachineSnapshot, MeterView, Record, Recorder, RxFrame, Signals};
 #[unsafe(no_mangle)]
 extern "C" fn coffee_cycle_stop(c: &Cycle, s: &Signals, start: u64) -> bool {
     c.machine_stop(s, start)
@@ -117,31 +114,54 @@ extern "C" fn coffee_cycle_lcc(
 ) {
     c.lcc(s, rec, r, frame, at, now, steam);
 }
+#[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]
+use crate::{
+    pump::state::Access,
+    snapshots::{RecipeEvent, Start, TraceEntry},
+};
+
+#[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]
+unsafe extern "C" {
+    fn coffee_record_identity(start: &mut Start);
+    safe fn coffee_record_waiting() -> bool;
+}
+
+#[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]
+pub(super) fn identity(_guard: &Access, start: &mut Start) {
+    // The guard covers the same identities as the selected recipe.
+    unsafe { coffee_record_identity(start) }
+}
+
+#[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]
+pub(super) fn waiting() -> bool {
+    coffee_record_waiting()
+}
+
+#[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]
 #[unsafe(no_mangle)]
 extern "C" fn coffee_cycle_event(
     c: &mut Cycle,
     s: &mut Signals,
     rec: &mut Recorder,
-    e: &RecipeEvent,
-    start: Option<&Start>,
-    current: bool,
+    event: &RecipeEvent,
     trace: Option<&TraceEntry>,
-    pump_id: Option<&[u8; 33]>,
     reason: Option<&[u8; 64]>,
-) -> bool {
-    c.event(
-        s,
-        rec,
-        e,
-        Payload {
-            start,
-            current,
-            trace,
-            pump_id,
-            reason,
-        },
-    )
+) {
+    c.event(s, rec, event, trace, reason)
 }
+
+#[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]
+#[unsafe(no_mangle)]
+extern "C" fn coffee_cycle_drain(c: &mut Cycle, s: &mut Signals, rec: &mut Recorder) -> bool {
+    c.drain(s, rec)
+}
+
+#[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]
+#[unsafe(no_mangle)]
+extern "C" fn coffee_cycle_recover(c: &mut Cycle, s: &mut Signals, rec: &mut Recorder) {
+    c.recover(s, rec)
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn coffee_cleaning_expire(c: &mut Cycle, now: u64, drained: bool) {
     c.cleaning.advance(now, drained);
