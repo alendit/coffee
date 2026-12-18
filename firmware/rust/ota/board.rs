@@ -60,23 +60,23 @@ fn power(bus: &Bus) -> Result {
     Ok(())
 }
 
-pub(super) fn mount(start: &mut u64) -> Result {
-    io::phase(c"core-s3-sd-power");
+pub(super) fn mount(start: &mut u64, report: &mut super::report::Report) -> Result {
+    report.phase(c"core-s3-sd-power");
     let bus = Bus::open().ok_or(c"CoreS3 internal I2C bus init failed")?;
     power(&bus)?;
-    io::phase(c"core-s3-sd-powered");
-    io::phase(c"shared-lcd-cs-idle");
+    report.phase(c"core-s3-sd-powered");
+    report.phase(c"shared-lcd-cs-idle");
     // LCD and SD share SPI2. A high output latch alone is insufficient.
     // Preload it, enable input and output, then verify the actual pin.
     if !io::latch() || !io::configure() || !io::latch() || !io::released() {
         return Err(c"cannot deassert CoreS3 LCD CS before SD SPI mount");
     }
-    io::phase(c"shared-lcd-cs-ready");
-    io::phase(c"sd-mount");
+    report.phase(c"shared-lcd-cs-ready");
+    report.phase(c"sd-mount");
     *start = io::clock();
     if !io::mount() {
         return Err(c"SD card is absent or could not be mounted");
     }
-    io::phase(c"sd-mounted");
+    report.phase(c"sd-mounted");
     Ok(())
 }

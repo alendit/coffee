@@ -175,25 +175,26 @@ OTA_COMMON = {"coffee_usb_ota_poc_record_valid", "coffee_ota_record_crc32",
                   "coffee_ota_record_select", "coffee_ota_record_valid"}
 # Direct calls from the single recovery owner. The recovery graph
 # must expand every one down to ROM or a checked leaf. No allowance.
-SLOT_RECOVERY_DRIVERS = {"coffee_recover_" + operation for operation in (
-    "clock", "phase", "stat", "open", "read", "close", "erase", "write",
+REPORT_DRIVERS = {"coffee_boot_save", "coffee_boot_warning", "coffee_recover_phase"}
+SLOT_RECOVERY_DRIVERS = REPORT_DRIVERS | {"coffee_recover_" + operation for operation in (
+    "clock", "stat", "open", "read", "close", "erase", "write",
     "hash_start", "hash_update", "hash_end", "hash_free", "select",
 )} | {"coffee_recovery_yield_image", "coffee_usb_ota_poc_nvs_persist",
      "coffee_usb_ota_poc_nvs_recovery_profile_write", "coffee_usb_ota_poc_nvs_diagnostic_write"}
 IMAGE_DRIVERS = {"coffee_image_" + operation for operation in (
     "stat", "open", "read", "close", "hash_start", "hash_update", "hash_end", "hash_free",
 )} | {"coffee_recovery_yield_image"}
-SD_DRIVERS = IMAGE_DRIVERS | {"coffee_recover_phase", "coffee_recover_select"} | {
+SD_DRIVERS = IMAGE_DRIVERS | REPORT_DRIVERS | {"coffee_recover_select"} | {
     "coffee_sd_" + operation for operation in (
         "directory", "load", "loaded", "persist", "state", "verified_size", "read",
         "begin", "write", "abort", "end",
     )}
 BOARD_DRIVERS = {"coffee_board_" + operation for operation in (
     "bus", "device", "read", "write", "latch", "configure", "released",
-)} | {"mount_sd", "coffee_recover_phase", "coffee_recover_clock"}
+)} | REPORT_DRIVERS | {"mount_sd", "coffee_recover_clock"}
 BOOT_DRIVERS = {"coffee_boot_" + operation for operation in (
     "startup", "console", "delay", "running", "confirm", "layout", "loaded", "failure",
-    "transaction", "flush", "restart",
+    "flush", "restart",
 )} | {"coffee_usb_ota_poc_nvs_load"}
 RECOVERY_DRIVERS = SLOT_RECOVERY_DRIVERS | SD_DRIVERS | BOARD_DRIVERS | BOOT_DRIVERS
 RECOVERY_CALLERS = {"coffee_recovery_mount": BOARD_DRIVERS,

@@ -22,8 +22,31 @@ static int esp_partition_write(const esp_partition_t *p, uint32_t at,
 static bool console_ok, confirm_ok, recovery_slot, layout_ok;
 static int inspection;
 static unsigned loads, confirms, restarts, flushes, failures, delays;
-static int32_t transaction_error;
-void coffee_boot_startup(void) {}
+static uint32_t watermark = 4096;
+static unsigned warnings, saved;
+static bool diagnostics;
+static char last_phase[64], last_error[64];
+bool coffee_boot_startup(uint32_t *handle) {
+    if (diagnostics) *handle = 7;
+    return diagnostics;
+}
+void coffee_boot_save(uint32_t handle, const char *phase, const char *message) {
+    assert(diagnostics && handle == 7 && *phase);
+    if (!saved) assert(!strcmp(phase, "startup") && !*message);
+    ++saved;
+    assert(strlen(phase) < sizeof(last_phase) && strlen(message) < sizeof(last_error));
+    strcpy(last_phase, phase);
+    strcpy(last_error, message);
+}
+uint32_t coffee_recover_phase(const char *phase) {
+    assert(phase && *phase);
+    if (diagnostics) assert(!strcmp(phase, last_phase) && !*last_error);
+    return watermark;
+}
+void coffee_boot_warning(const char *phase, uint32_t reserve) {
+    assert(*phase && reserve == 2048 && watermark < reserve && !warnings);
+    ++warnings;
+}
 bool coffee_boot_console(void) { return console_ok; }
 void coffee_boot_delay(uint32_t ms) { delays += ms; }
 int32_t coffee_boot_running(bool *valid) { *valid = recovery_slot; return inspection; }
@@ -32,10 +55,10 @@ uint32_t coffee_boot_layout(void) { return layout_ok ? partition.size : 0; }
 void coffee_boot_loaded(const coffee_usb_ota_poc_record_t *r) {
     assert(coffee_usb_ota_poc_record_valid(r));
 }
-void coffee_boot_failure(const char *message) { assert(message && *message); ++failures; }
-void coffee_boot_transaction(int32_t code, const char *detail) {
-    assert(detail && *detail);
-    transaction_error = code;
+void coffee_boot_failure(const char *phase, const char *message) {
+    assert(*phase && *message);
+    if (diagnostics) assert(!strcmp(last_phase, phase) && !strcmp(last_error, message));
+    ++failures;
 }
 void coffee_boot_flush(uint32_t ms) { assert(ms == 200); ++flushes; }
 void coffee_boot_restart(void) { assert(delays == 600); ++restarts; }
@@ -66,7 +89,10 @@ static void ready(void) {
     inspection = 1;
     lookup = 0;
     confirms = restarts = failures = loads = flushes = delays = 0;
-    transaction_error = 0;
+    diagnostics = true;
+    warnings = saved = 0;
+    watermark = 2048;
+    last_phase[0] = last_error[0] = 0;
 }
 
 static void stopped(void) {
@@ -78,6 +104,9 @@ static void stopped(void) {
 static void replay_boot(void) {
     unsigned before = begins;
     ready(); console_ok = false; stopped();
+    assert(saved == 2 && !strcmp(last_phase, "usb-console-init"));
+    ready(); diagnostics = false; watermark = 2047; inspection = -1; stopped();
+    assert(warnings == 1 && !saved);
     ready(); inspection = -1; stopped();
     ready(); confirm_ok = false; stopped(); assert(confirms == 1);
     ready(); recovery_slot = false; stopped();
@@ -97,18 +126,22 @@ static void replay_boot(void) {
     ready();
     assert(rename(good_path, "offline") == 0);
     coffee_recovery_run();
-    assert(transaction_error == COFFEE_OTA_ERROR_BACKUP_INVALID);
+    assert(failures == 1 && !warnings);
+    assert(!strcmp(last_phase, "transaction-step-result"));
+    assert(!strcmp(last_error, "transaction step failed (4): file size/stat"));
     assert(!restarts && flushes == 1 && begins == before);
     assert(rename("offline", good_path) == 0);
 
-    ready(); inspection = 0;
+    ready(); inspection = 0; watermark = 1024;
     coffee_recovery_run();
     assert(!confirms && !failures && !flushes && restarts == 1);
     assert(begins == before + 1 && !erases);
+    assert(warnings == 1 && !strcmp(last_phase, "main-selected-for-reboot"));
     uint32_t generation = durable().generation;
     ready(); lookup = 1;
     coffee_recovery_run();
     assert(confirms == 1 && restarts == 1 && !failures && !flushes);
+    assert(!warnings && !strcmp(last_phase, "usb-poc-good-main-selected"));
     assert(erases == 1 && begins == before + 1 && durable().generation == generation);
     assert(memcmp(flash + 32 + 65529 + 18, "bbbbbbbb", 8) == 0);
 }

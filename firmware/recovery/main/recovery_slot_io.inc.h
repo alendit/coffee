@@ -3,7 +3,6 @@
 static mbedtls_sha256_context recovery_hash;
 
 uint64_t coffee_recover_clock(void) { return (uint64_t)esp_timer_get_time(); }
-void coffee_recover_phase(const char *phase) { log_recovery_phase(phase); }
 
 uint32_t coffee_recover_stat(uint8_t slot) {
     const char *path = usb_poc_slot_path(slot);

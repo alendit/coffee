@@ -5,7 +5,7 @@ use super::{
     board_adapter,
     recovery_adapter::{self as io, Memory},
     sd_adapter,
-    usb::{recover::Outcome, recover_adapter::io::coffee_recover_slots},
+    usb::{recover::Outcome, recover_adapter::io::slots},
 };
 use core::ffi::CStr;
 
@@ -18,13 +18,13 @@ enum Failure {
 fn start(memory: &mut Memory, entry: u64) -> Result<(), Failure> {
     use Failure::*;
     io::delay(500);
-    io::phase(c"usb-console-ready");
-    io::phase(c"recovery-start");
+    memory.report.phase(c"usb-console-ready");
+    memory.report.phase(c"recovery-start");
     let (pending, correct) = io::running().ok_or(Halt(c"cannot inspect recovery boot state"))?;
     if pending && !io::confirm() {
         return Err(Halt(c"cannot confirm recovery app before writes"));
     }
-    io::phase(c"recovery-confirmed");
+    memory.report.phase(c"recovery-confirmed");
     let size = io::layout();
     if size == 0 || !correct {
         return Err(Halt(
@@ -32,29 +32,38 @@ fn start(memory: &mut Memory, entry: u64) -> Result<(), Failure> {
         ));
     }
     let mut mount = 0;
-    board_adapter::prepare(&mut mount).map_err(Halt)?;
+    board_adapter::prepare(&mut mount, &mut memory.report).map_err(Halt)?;
     match io::load(&mut memory.authority) {
         1 => {
             let mounted = io::clock();
             io::measure(c"rec_entry_us", mounted.wrapping_sub(entry));
             io::measure(c"rec_mount_us", mounted.wrapping_sub(mount));
             io::loaded(&memory.authority);
-            io::phase(c"usb-poc-recovery-step");
-            match coffee_recover_slots(&mut memory.authority, memory.block.initialized(), size) {
+            memory.report.phase(c"usb-poc-recovery-step");
+            match slots(
+                &mut memory.report,
+                &mut memory.authority,
+                memory.block.initialized(),
+                size,
+            ) {
                 Outcome::Error => {
                     return Err(Halt(c"USB POC recovery failed; recovery remains selected"));
                 }
-                Outcome::Reboot => io::phase(c"usb-poc-main-selected"),
-                Outcome::Restored => io::phase(c"usb-poc-good-main-selected"),
+                Outcome::Reboot => memory.report.phase(c"usb-poc-main-selected"),
+                Outcome::Restored => memory.report.phase(c"usb-poc-good-main-selected"),
             }
         }
         // Only a missing NVS record permits inspecting the SD journal.
         0 => {
-            let receipt =
-                sd_adapter::execute(&mut memory.work, &mut memory.block.0, &mut memory.slots)
-                    .map_err(Halt)?;
+            let receipt = sd_adapter::execute(
+                &mut memory.report,
+                &mut memory.work,
+                &mut memory.block.0,
+                &mut memory.slots,
+            )
+            .map_err(Halt)?;
             match receipt.code {
-                1 | 2 => io::phase(c"main-selected-for-reboot"),
+                1 | 2 => memory.report.phase(c"main-selected-for-reboot"),
                 3 | 4 => return Err(Halt(c"recovery is no longer needed but remains selected")),
                 0 => {
                     return Err(Halt(
@@ -72,9 +81,11 @@ fn start(memory: &mut Memory, entry: u64) -> Result<(), Failure> {
 #[inline(always)]
 pub(super) fn run(memory: &mut Memory) {
     let entry = io::clock();
-    io::startup();
+    memory.report.startup();
     if !io::console() {
-        io::failure(c"USB Serial/JTAG driver initialization failed");
+        memory
+            .report
+            .failure(c"USB Serial/JTAG driver initialization failed");
         return;
     }
     match start(memory, entry) {
@@ -83,8 +94,8 @@ pub(super) fn run(memory: &mut Memory) {
             io::restart();
             return;
         }
-        Err(Failure::Halt(why)) => io::failure(why),
-        Err(Failure::Transaction(code, detail)) => io::transaction(code, detail),
+        Err(Failure::Halt(why)) => memory.report.failure(why),
+        Err(Failure::Transaction(code, detail)) => memory.report.transaction(code, detail),
     }
     io::flush(200);
 }

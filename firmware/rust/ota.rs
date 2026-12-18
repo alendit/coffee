@@ -30,6 +30,20 @@ mod record;
 mod recovery;
 #[cfg(any(feature = "boot-host", target_arch = "xtensa"))]
 mod recovery_adapter;
+#[cfg(any(
+    feature = "board-host",
+    feature = "sd-host",
+    feature = "recovery-host",
+    target_arch = "xtensa"
+))]
+mod report;
+#[cfg(any(
+    feature = "board-host",
+    feature = "sd-host",
+    feature = "recovery-host",
+    target_arch = "xtensa"
+))]
+mod report_adapter;
 #[cfg(any(feature = "sd-host", target_arch = "xtensa"))]
 mod sd;
 #[cfg(any(feature = "sd-host", target_arch = "xtensa"))]

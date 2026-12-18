@@ -5,7 +5,7 @@ use super::{
     sd::{self, Block, Workspace},
 };
 use core::{
-    ffi::{CStr, c_char},
+    ffi::CStr,
     mem::{ManuallyDrop, MaybeUninit},
 };
 
@@ -21,7 +21,6 @@ unsafe extern "C" {
     fn coffee_sd_write(handle: u32, bytes: *const u8, len: u32) -> bool;
     fn coffee_sd_abort(handle: u32);
     fn coffee_sd_end(handle: u32) -> bool;
-    fn coffee_recover_phase(phase: *const c_char);
     safe fn coffee_recover_select() -> bool;
 }
 
@@ -50,9 +49,6 @@ pub(super) fn verified_size() -> u32 {
 }
 pub(super) fn select() -> bool {
     coffee_recover_select()
-}
-pub(super) fn phase(name: &'static CStr) {
-    unsafe { coffee_recover_phase(name.as_ptr()) }
 }
 pub(super) fn read(offset: u32, remaining: u32, block: &mut Block) -> Option<&[u8]> {
     let count = remaining.min(block.len() as u32);
@@ -92,24 +88,32 @@ impl Drop for Writer {
 #[cfg_attr(target_arch = "xtensa", unsafe(export_name = "coffee_recover_sd"))]
 #[inline(never)]
 pub(super) fn execute(
+    report: &mut super::report::Report,
     work: &mut Workspace,
     block: &mut Block,
     slots: &mut MaybeUninit<[Record; 2]>,
 ) -> Result<sd::Receipt, &'static CStr> {
-    sd::run(work, block, slots)
+    sd::run(report, work, block, slots)
 }
 #[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_recover_sd(
     block: &mut Block,
     error: &mut i32,
-    detail: &mut *const c_char,
+    detail: &mut *const core::ffi::c_char,
 ) -> i32 {
     static mut WORK: Workspace = Workspace::EMPTY;
     static mut RECORDS: MaybeUninit<[Record; 2]> = MaybeUninit::uninit();
     let work = &raw mut WORK;
     let records = &raw mut RECORDS;
-    let result = unsafe { execute(&mut *work, block, &mut *records) };
+    let result = unsafe {
+        execute(
+            &mut super::report::Report::new(None),
+            &mut *work,
+            block,
+            &mut *records,
+        )
+    };
     *error = 0;
     match result {
         Err(why) => {

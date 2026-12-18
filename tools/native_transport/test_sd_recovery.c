@@ -96,7 +96,6 @@ static coffee_ota_record_t durable(void) {
     assert(slot == 0 || slot == 1);
     return slots.slots[slot];
 }
-static void log_recovery_phase(const char *phase) { assert(phase && *phase); }
 static int lookup;
 static unsigned erases;
 static char good_path[80];

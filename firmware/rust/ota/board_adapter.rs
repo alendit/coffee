@@ -1,7 +1,7 @@
 //! The bus and devices are installed for the lifetime of the recovery
 //! image. The sole caller cannot release them or use a device on another bus.
 use core::{
-    ffi::{CStr, c_char, c_void},
+    ffi::{CStr, c_void},
     marker::PhantomData,
     ptr::{self, NonNull},
 };
@@ -15,7 +15,6 @@ unsafe extern "C" {
     safe fn coffee_board_configure() -> bool;
     safe fn coffee_board_released() -> bool;
     fn mount_sd(card: &mut *mut c_void) -> bool;
-    fn coffee_recover_phase(name: *const c_char);
     safe fn coffee_recover_clock() -> u64;
 }
 pub(super) struct Bus(Handle);
@@ -37,9 +36,6 @@ impl Device<'_> {
         unsafe { coffee_board_write(self.0, register, value) }
     }
 }
-pub(super) fn phase(name: &'static CStr) {
-    unsafe { coffee_recover_phase(name.as_ptr()) }
-}
 pub(super) fn latch() -> bool {
     coffee_board_latch()
 }
@@ -58,11 +54,16 @@ pub(super) fn mount() -> bool {
 }
 #[cfg_attr(target_arch = "xtensa", unsafe(export_name = "coffee_recovery_mount"))]
 #[inline(never)]
-pub(super) fn prepare(start: &mut u64) -> Result<(), &'static CStr> {
-    super::board::mount(start)
+pub(super) fn prepare(
+    start: &mut u64,
+    report: &mut super::report::Report,
+) -> Result<(), &'static CStr> {
+    super::board::mount(start, report)
 }
 #[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_recovery_mount(start: &mut u64) -> *const c_char {
-    prepare(start).err().map_or(ptr::null(), CStr::as_ptr)
+unsafe extern "C" fn coffee_recovery_mount(start: &mut u64) -> *const core::ffi::c_char {
+    prepare(start, &mut super::report::Report::new(None))
+        .err()
+        .map_or(ptr::null(), CStr::as_ptr)
 }

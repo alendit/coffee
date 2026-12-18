@@ -10,14 +10,21 @@ const _: () = {
 };
 
 pub(super) struct Recovery<'a> {
+    report: &'a mut crate::ota::report::Report,
     block: &'a mut [u8; 16384],
     capacity: u32,
     generation: u32,
 }
 
 impl<'a> Recovery<'a> {
-    pub(super) fn new(block: &'a mut [u8; 16384], capacity: u32, generation: u32) -> Self {
+    pub(super) fn new(
+        report: &'a mut crate::ota::report::Report,
+        block: &'a mut [u8; 16384],
+        capacity: u32,
+        generation: u32,
+    ) -> Self {
         Self {
+            report,
             block,
             capacity,
             generation,
@@ -109,7 +116,7 @@ impl Storage for Recovery<'_> {
         let Some(mut file) = io::File::open(slot) else {
             return false;
         };
-        io::phase(if slot == 0 {
+        self.report.phase(if slot == 0 {
             c"usb-poc-copy-slot0"
         } else {
             c"usb-poc-copy-slot1"
@@ -131,7 +138,7 @@ impl Storage for Recovery<'_> {
         if !verified || !closed {
             return false;
         }
-        io::phase(c"usb-poc-copy-verified");
+        self.report.phase(c"usb-poc-copy-verified");
         true
     }
 

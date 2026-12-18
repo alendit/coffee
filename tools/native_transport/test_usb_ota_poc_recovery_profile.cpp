@@ -75,7 +75,9 @@ static const char *usb_poc_slot_path(uint8_t slot) {
     return slot == 0 ? s_slot_path : NULL;
 }
 
-static void log_recovery_phase(const char *) {}
+extern "C" uint32_t coffee_recover_phase(const char *) { return 4096; }
+extern "C" void coffee_boot_save(uint32_t, const char *, const char *) { assert(false); }
+extern "C" void coffee_boot_warning(const char *, uint32_t) { assert(false); }
 
 extern "C" bool coffee_usb_ota_poc_nvs_recovery_profile_write(
     const coffee_usb_ota_poc_recovery_profile_t *profile) {

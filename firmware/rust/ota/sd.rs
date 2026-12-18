@@ -25,6 +25,7 @@ impl Workspace {
     };
 }
 struct Recovery<'a> {
+    report: &'a mut super::report::Report,
     space: &'a mut Workspace,
     block: &'a mut Block,
     active: u8,
@@ -54,8 +55,13 @@ impl Image {
         }
         file::Path::new(path)
     }
-    fn phase(self, candidate: &'static CStr, backup: &'static CStr) {
-        io::phase(match self {
+    fn phase(
+        self,
+        report: &mut super::report::Report,
+        candidate: &'static CStr,
+        backup: &'static CStr,
+    ) {
+        report.phase(match self {
             Self::Candidate => candidate,
             Self::Backup => backup,
         })
@@ -73,7 +79,7 @@ fn progress(offset: u32) {
 impl Recovery<'_> {
     #[inline(never)]
     fn check(&mut self, img: Image, r: &Record) -> bool {
-        img.phase(c"verify-candidate-file", c"verify-backup-file");
+        img.phase(self.report, c"verify-candidate-file", c"verify-backup-file");
         let (size, digest, id) = img.info(r);
         self.detail = image::verify(
             img.path(&mut self.space.path, r),
@@ -84,13 +90,17 @@ impl Recovery<'_> {
             &mut self.space.checks,
         )
         .err();
-        img.phase(c"verify-candidate-file-done", c"verify-backup-file-done");
+        img.phase(
+            self.report,
+            c"verify-candidate-file-done",
+            c"verify-backup-file-done",
+        );
         self.detail.is_none()
     }
 
     #[inline(never)]
     fn copy(&mut self, img: Image, r: &Record) -> bool {
-        img.phase(c"copy-candidate-main", c"copy-backup-main");
+        img.phase(self.report, c"copy-candidate-main", c"copy-backup-main");
         let (size, ..) = img.info(r);
         let Some(mut file) = img.path(&mut self.space.path, r).open() else {
             return false;
@@ -122,13 +132,17 @@ impl Recovery<'_> {
             return false;
         }
         let ok = writer.end();
-        img.phase(c"copy-candidate-main-done", c"copy-backup-main-done");
+        img.phase(
+            self.report,
+            c"copy-candidate-main-done",
+            c"copy-backup-main-done",
+        );
         ok
     }
 
     #[inline(never)]
     fn verify(&mut self, img: Image, r: &Record) -> bool {
-        img.phase(c"verify-candidate-main", c"verify-backup-main");
+        img.phase(self.report, c"verify-candidate-main", c"verify-backup-main");
         let (size, digest, id) = img.info(r);
         if io::verified_size() != size {
             return false;
@@ -162,7 +176,7 @@ impl Recovery<'_> {
             Step::VerifyBackup => self.verify(Backup, r),
             Step::SelectSlot => io::select(),
             _ if step.journal() => {
-                io::phase(c"persist-journal");
+                self.report.phase(c"persist-journal");
                 let next = self.active ^ 1;
                 if !io::persist(next, r) {
                     return false;
@@ -198,6 +212,7 @@ pub(super) struct Receipt {
     pub(super) detail: Option<&'static CStr>,
 }
 pub(super) fn run(
+    report: &mut super::report::Report,
     space: &mut Workspace,
     block: &mut Block,
     slots: &mut MaybeUninit<[Record; 2]>,
@@ -205,18 +220,18 @@ pub(super) fn run(
     if !io::directory() {
         return Err(c"cannot create SD transaction directory");
     }
-    io::phase(c"journal-load");
+    report.phase(c"journal-load");
     let Some((active, [a, b])) = io::load(slots) else {
         return Err(c"no valid durable OTA journal; cannot claim rollback");
     };
     let (current, next) = if active == 0 { (a, b) } else { (b, a) };
-    io::phase(c"journal-loaded");
+    report.phase(c"journal-loaded");
     io::loaded(current);
     let slot = io::state();
-    io::phase(c"main-inspection");
+    report.phase(c"main-inspection");
     let id = release(&mut space.checks.scanner, block, io::verified_size());
-    io::phase(c"main-inspected");
-    io::phase(c"transaction-step");
+    report.phase(c"main-inspected");
+    report.phase(c"transaction-step");
     let plan = recover(
         current.phase,
         slot,
@@ -224,13 +239,14 @@ pub(super) fn run(
         id.matches(&current.previous),
     );
     let mut recovery = Recovery {
+        report,
         space,
         block,
         active,
         detail: None,
     };
     let result = plan.execute(current, next, |step, r| recovery.perform(step, r));
-    io::phase(c"transaction-step-result");
+    recovery.report.phase(c"transaction-step-result");
     Ok(Receipt {
         code: result,
         detail: recovery.detail,

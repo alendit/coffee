@@ -66,7 +66,6 @@ pub(in crate::ota) mod io {
         fn coffee_usb_ota_poc_nvs_recovery_profile_write(profile: &RecoveryProfile) -> bool;
         fn coffee_usb_ota_poc_nvs_diagnostic_write(key: *const c_char, us: u64) -> bool;
         safe fn coffee_recover_clock() -> u64;
-        fn coffee_recover_phase(phase: *const c_char);
         safe fn coffee_recover_stat(slot: u8) -> u32;
         safe fn coffee_recover_open(slot: u8) -> Option<Handle>;
         fn coffee_recover_close(file: Handle) -> bool;
@@ -82,21 +81,33 @@ pub(in crate::ota) mod io {
     }
 
     #[inline(never)]
-    #[unsafe(no_mangle)]
-    pub(in crate::ota) extern "C" fn coffee_recover_slots(
+    #[cfg_attr(target_arch = "xtensa", unsafe(export_name = "coffee_recover_slots"))]
+    pub(in crate::ota) fn slots(
+        report: &mut crate::ota::report::Report,
         record: &mut Authority,
         scratch: &mut [u8; 16384],
         capacity: u32,
     ) -> Outcome {
-        let mut recovery = Recovery::new(scratch, capacity, record.generation());
+        let mut recovery = Recovery::new(report, scratch, capacity, record.generation());
         recover::restore(&mut recovery, record)
+    }
+    #[cfg(not(target_arch = "xtensa"))]
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn coffee_recover_slots(
+        record: &mut Authority,
+        scratch: &mut [u8; 16384],
+        capacity: u32,
+    ) -> Outcome {
+        slots(
+            &mut crate::ota::report::Report::new(None),
+            record,
+            scratch,
+            capacity,
+        )
     }
 
     pub(in crate::ota::usb) fn clock() -> u64 {
         coffee_recover_clock()
-    }
-    pub(in crate::ota::usb) fn phase(name: &'static CStr) {
-        unsafe { coffee_recover_phase(name.as_ptr()) }
     }
     pub(in crate::ota::usb) fn save(next: &Authority) -> bool {
         unsafe { coffee_usb_ota_poc_nvs_persist(next) }

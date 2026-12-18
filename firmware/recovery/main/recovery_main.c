@@ -1,4 +1,3 @@
-#include "coffee_text.h"
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
@@ -34,40 +33,32 @@
 
 #define OTA_DIRECTORY "/sd/coffee-ota"
 #define IMAGE_CHUNK_BYTES (16U * 1024U)
-#define RECOVERY_STACK_RESERVE_BYTES 2048
 
 static const char *TAG = "coffee_recovery";
 static const esp_partition_t *s_main_partition;
-static const char *s_recovery_phase = "startup";
-static bool s_stack_reserve_warning_logged;
-static nvs_handle_t s_diagnostics;
-static bool s_diagnostics_ready;
 
-static void save_recovery_diagnostic(const char *phase, const char *error) {
-    if (!s_diagnostics_ready) return;
-    esp_err_t result = nvs_set_blob(s_diagnostics, "phase", phase, strlen(phase) + 1);
-    if (result == ESP_OK) result = nvs_set_blob(s_diagnostics, "error", error,
+void coffee_boot_save(nvs_handle_t handle, const char *phase, const char *error) {
+    esp_err_t result = nvs_set_blob(handle, "phase", phase, strlen(phase) + 1);
+    if (result == ESP_OK) result = nvs_set_blob(handle, "error", error,
                                                strlen(error) + 1);
-    if (result == ESP_OK) result = nvs_set_u32(s_diagnostics, "stack_free",
+    if (result == ESP_OK) result = nvs_set_u32(handle, "stack_free",
                                               uxTaskGetStackHighWaterMark(NULL));
-    if (result == ESP_OK) result = nvs_set_i32(s_diagnostics, "errno", errno);
-    if (result == ESP_OK) result = nvs_commit(s_diagnostics);
+    if (result == ESP_OK) result = nvs_set_i32(handle, "errno", errno);
+    if (result == ESP_OK) result = nvs_commit(handle);
     if (result != ESP_OK) ESP_LOGE(TAG, "diagnostic persistence failed: %s",
                                    esp_err_to_name(result));
 }
 
-static void log_recovery_phase(const char *phase) {
-    s_recovery_phase = phase;
-    save_recovery_diagnostic(phase, "");
+uint32_t coffee_recover_phase(const char *phase) {
     UBaseType_t minimum_free = uxTaskGetStackHighWaterMark(NULL);
     ESP_LOGI(TAG, "phase=%s stack_min_free_bytes=%u",
              phase, (unsigned)minimum_free);
-    if (minimum_free < RECOVERY_STACK_RESERVE_BYTES &&
-        !s_stack_reserve_warning_logged) {
-        s_stack_reserve_warning_logged = true;
-        ESP_LOGW(TAG, "stack reserve below %u bytes at phase=%s",
-                 RECOVERY_STACK_RESERVE_BYTES, phase);
-    }
+    return minimum_free;
+}
+
+void coffee_boot_warning(const char *phase, uint32_t reserve) {
+    ESP_LOGW(TAG, "stack reserve below %u bytes at phase=%s",
+             (unsigned)reserve, phase);
 }
 
 void coffee_recovery_yield_image(void) { vTaskDelay(1); }
@@ -94,7 +85,6 @@ void coffee_boot_loaded(const coffee_usb_ota_poc_record_t *record) {
 #include "recovery_board.inc.h"
 
 bool coffee_boot_console(void) {
-    s_recovery_phase = "usb-console-init";
     usb_serial_jtag_driver_config_t config =
         USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
     if (usb_serial_jtag_driver_install(&config) != ESP_OK) return false;
@@ -127,37 +117,19 @@ bool mount_sd(sdmmc_card_t **card) {
     return esp_vfs_fat_sdspi_mount("/sd", &host, &slot, &config, card) == ESP_OK;
 }
 
-void coffee_boot_failure(const char *message) {
-    save_recovery_diagnostic(s_recovery_phase, message);
+void coffee_boot_failure(const char *phase, const char *message) {
     UBaseType_t minimum_free = uxTaskGetStackHighWaterMark(NULL);
     ESP_LOGE(TAG,
              "recovery error phase=%s stack_min_free_bytes=%u: %s; recovery app remains selected",
-             s_recovery_phase, (unsigned)minimum_free, message);
+             phase, (unsigned)minimum_free, message);
 }
 
-void coffee_boot_transaction(
-    int32_t error, const char *detail) {
-    char message[64];
-    {
-        coffee_text_t output_text = coffee_text_begin(message, sizeof(message));
-        coffee_text_append(&output_text, "transaction step failed (");
-        coffee_text_unsigned(&output_text, (unsigned)error, 10, 0, 0);
-        coffee_text_append(&output_text, ")");
-        coffee_text_append(&output_text, detail ? ": " : "");
-        coffee_text_append(&output_text, detail ? detail : "");
-    }
-    coffee_boot_failure(message);
-}
-
-void coffee_boot_startup(void) {
+bool coffee_boot_startup(nvs_handle_t *handle) {
     coffee_panic_record_prepare_boot();
     // Preserve existing NVS on any initialization failure. Diagnostics survive
     // a USB repair and do not depend on SD mounting or a connected terminal.
-    if (nvs_flash_init() == ESP_OK &&
-        nvs_open("coffee_recovery", NVS_READWRITE, &s_diagnostics) == ESP_OK) {
-        s_diagnostics_ready = true;
-    }
-    save_recovery_diagnostic("startup", "");
+    return nvs_flash_init() == ESP_OK &&
+        nvs_open("coffee_recovery", NVS_READWRITE, handle) == ESP_OK;
 }
 
 int32_t coffee_boot_running(bool *recovery) {
