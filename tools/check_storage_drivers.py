@@ -41,7 +41,7 @@ SOCKETS = {"lwip_recv", "select"}
 # complete subtree at each such edge, including callbacks into the VFS.
 SQL = {"sqlite3_" + name for name in (
     "close", "column_blob", "column_bytes", "column_text",
-    "errmsg", "finalize",
+    "finalize",
     "open_v2", "prepare_v2", "reset", "step", "table_column_metadata",
 )}
 # Deleting the socket receiver can run lwIP's pthread semaphore destructor.

@@ -356,9 +356,10 @@ def _binding_value(name, op, args, facts):
         return "owned_cell"
 
 
-# Only direct Rust calls on the exclusive statement loan qualify.
-# Calls inside prepare, reset, step and text/blob conversion remain open.
-SCALARS = {"sqlite3_column_type", "sqlite3_column_int64", "sqlite3_column_double"}
+# Only direct Rust calls on the exclusive connection or statement loan
+# qualify. Calls inside prepare, reset, step and result conversions stay open.
+ERROR_TEXT = {"sqlite3_value_text", "sqlite3ValueText", "valueToText"}
+SCALARS = {"sqlite3_errmsg", "sqlite3_column_type", "sqlite3_column_int64", "sqlite3_column_double"}
 OOM = "sqlite3OomFault$isra$0"
 
 
@@ -374,14 +375,21 @@ def verify_scalars(rust, reachable):
 
     scoped = {OOM, "sqlite3Error", "sqlite3ErrorFinish", "sqlite3SystemError",
               "columnMem", "columnMallocFailure", "apiHandleError", "vdbeUnbind"} | RELEASE
-    scoped |= COPY_RESULTS | {"bindText"}
+    scoped |= COPY_RESULTS | ERROR_TEXT | {"bindText"}
     # The same unconditional MISUSE return and logger dispatch also serve
     # sqlite3_config and sqlite3_extended_errcode. Neither borrows a Mem.
     shared = {"sqlite3MisuseError", "sqlite3ReportError"}
     entries = SCALARS | BINDINGS
     if missing := (entries | scoped | shared) - set(names.values()):
         raise ValueError(f"missing SQLite statement paths {sorted(missing)}")
+    # A statement parameter also owns its bytes, but it can be numeric.
+    # Only the private diagnostic cell qualifies for the type constraint.
+    text_parent = {"sqlite3_value_text": "sqlite3_errmsg",
+                   "sqlite3ValueText": "sqlite3_value_text", "valueToText": "sqlite3ValueText"}
     for pc, name in names.items():
+        if (name in text_parent and {names.get(caller) for caller in incoming.get(pc, ())}
+                != {text_parent[name]}):
+            raise ValueError(f"unverified SQLite message caller for {name}")
         if name in entries and any(caller not in rust["functions"] or
                 rust["functions"][caller]["platform_callees"].get(pc) != name
                 for caller in incoming.get(pc, ())):
@@ -404,7 +412,7 @@ def verify_scalars(rust, reachable):
 def scalar_inputs(owner):
     for name in ("sqlite3Error", "sqlite3ErrorFinish", "sqlite3SystemError"):
         owner.inputs[owner.by_name[name][0]] = {"a3": "scalar_error"}
-    for name in RELEASE | RESIZE:
+    for name in RELEASE | RESIZE | ERROR_TEXT:
         owner.inputs[owner.by_name[name][0]] = {"a2": "owned_cell"}
     owner.inputs[owner.by_name["vdbeUnbind"][0]] = {
         "a2": "statement", "a3": "parameter_index"}
@@ -419,11 +427,15 @@ def scalar_inputs(owner):
         raise ValueError("unexpected SQLite bindText argument frame")
     owner.inputs[bind] = {"a2": "statement", "a3": "bind_index", "stack_arg0": True}
     owner.tables["bind_text", 0] = {bind}
+    owner.tables["error_text", 0] = {owner.by_name["valueToText"][0]}
     for name, reg in (("sqlite3VdbeMemSetText", "a6"), ("sqlite3VdbeMemSetStr", "a7")):
         owner.inputs[owner.by_name[name][0]][reg] = "transient"
 
 
 def copy_arguments(frame, targets, facts, pc):
+    if targets & frame.tables.get(("error_text", 0), set()):
+        if frame.name != "sqlite3ValueText" or not facts.get("error_present"):
+            raise ValueError(f"unverified SQLite message type at {pc:#x}")
     if targets & frame.tables.get(("bind_text", 0), set()):
         if frame.name not in COPIES or facts.get(0) != "transient":
             raise ValueError(f"unverified SQLite destructor spill at {pc:#x}")
@@ -438,7 +450,7 @@ def scalar_initial(name):
         return {48: "transient"}
     if name in BINDINGS:
         return {"a2": "statement", "a3": "bind_index"}
-    if name == "sqlite3ErrorFinish":
+    if name in ("sqlite3ErrorFinish", "sqlite3_errmsg"):
         return {"a2": "error_db"}
     if name == OOM:
         # The task holds the connection during each row access. It cannot
@@ -465,7 +477,7 @@ def scalar_compute(name, op, args, facts):
             return "error_mask"
         if op == "and" and facts.get(args[1]) == "scalar_error" and facts.get(args[2]) == "error_mask":
             return "masked_error"
-    if (name == "sqlite3ErrorFinish" and op in ("l32i", "l32i.n")
+    if (name in ("sqlite3ErrorFinish", "sqlite3_errmsg") and op in ("l32i", "l32i.n")
             and facts.get(args[1]) == "error_db" and int(args[2], 0) == 0x124):
         return "owned_cell"
     if name in RESIZE and op in ("movi", "movi.n") and int(args[1], 0) in (0, 7, 18):
@@ -476,6 +488,11 @@ def scalar_compute(name, op, args, facts):
             return "destructor_minus_one"
         if op in ("movi", "movi.n") and int(args[1], 0) == -3:
             return "minus_three"
+    if name in ERROR_TEXT:
+        if op == "l16ui" and facts.get(args[1]) == "owned_cell" and int(args[2], 0) == 16:
+            return "message_flags"
+        if op in ("movi", "movi.n") and int(args[1], 0) == 18:
+            return "text_or_blob"
     if name in RELEASE | RESIZE:
         if op == "l16ui" and facts.get(args[1]) == "owned_cell" and int(args[2], 0) == 16:
             return "owned_flags"
@@ -485,7 +502,20 @@ def scalar_compute(name, op, args, facts):
             return "dynamic_mask"
 
 
+def error_present(name, op, args, facts):
+    # sqlite3ValueText skips conversion on MEM_Null. Only its fallthrough
+    # can use the stronger fact. A join with any unchecked path loses it.
+    return (name == "sqlite3ValueText" and op == "bbsi" and int(args[1], 0) == 0
+            and facts.get(args[0]) == "message_flags")
+
+
 def scalar_branch(name, op, args, facts):
+    # sqlite3ErrorWithMsg and sqlite3VdbeTransferError only install text
+    # in the private error cell. The guarded call excluded a null cell.
+    # Trace allocation, translation, termination and their failure paths.
+    if (name == "valueToText" and op == "bnone" and facts.get(args[0]) == "message_flags"
+            and facts.get(args[1]) == "text_or_blob"):
+        return False
     # For SQLITE_TRANSIENT, (unsigned)-3 < (unsigned)(xDel - 1).
     # Both the bad-index path and the oversize path skip the destructor.
     if name in ("bindText", "sqlite3VdbeMemSetStr", "sqlite3VdbeMemSetText"):

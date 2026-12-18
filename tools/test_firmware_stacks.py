@@ -49,6 +49,8 @@ class FirmwareReceiptTests(unittest.TestCase):
                     ("sqlite3VdbeMemSetText", "1c2b", "0cab", "unverified a11"),
                     ("sqlite3_clear_bindings", "a22219", "a22218", "unverified a10"),
                     ("sqlite3ErrorFinish", "a22249", "a22248", "unverified a10"),
+                    ("sqlite3_errmsg", "a22249", "a22248", "unverified a10"),
+                    ("sqlite3ValueText", "07e809", "17e809", "message type"),
                     ("bindText", "e8c1", "e8d1", "unresolved call"),
                     ("sqlite3_bind_blob", "6901", "5901", "destructor spill"),
                     ("sqlite3VdbeMemGrow", "821208", "821209", "unresolved call")):

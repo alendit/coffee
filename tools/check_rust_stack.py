@@ -487,6 +487,10 @@ def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=
             if platform and (taken := platform.fixed_branch(pc, op, args, facts)) is not None:
                 join(int(args[-1].split()[0], 16) if taken else following, facts)
                 continue
+            if platform and (fact := platform.fallthrough_fact(op, args, facts)):
+                join(int(args[-1].split()[0], 16), facts)
+                join(following, {**facts, fact: True})
+                continue
             if platform and (index := platform.guarded_index(op, args, facts)):
                 target = int(args[-1].split()[0], 16)
                 inside, outside = (target, following) if op == "bgeu" else (following, target)

@@ -58,7 +58,10 @@ _Static_assert(offsetof(Vdbe, aVar) == 100 && sizeof(Mem) == 40 && SQLITE_MISUSE
                "SQLite parameter and error paths");
 _Static_assert(offsetof(Mem, flags) == 16 && (MEM_Dyn | MEM_Agg) == 0x9000,
                "SQLite value destructor flags");
-_Static_assert(SQLITE_RANGE == 25 && SQLITE_NOMEM == 7 && SQLITE_IOERR == 10,
+_Static_assert(MEM_Null == 1 && (MEM_Str | MEM_Blob) == 18 && MEM_Dyn == 0x1000,
+               "SQLite error cell and buffer flags");
+_Static_assert(SQLITE_RANGE == 25 && SQLITE_NOMEM == 7 && SQLITE_IOERR == 10 &&
+               SQLITE_TOOBIG == 18,
                "SQLite scalar error dispatch");
 #endif
 #endif

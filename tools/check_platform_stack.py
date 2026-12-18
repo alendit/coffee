@@ -485,6 +485,10 @@ class Frame:
         self.switch = pc, table, frozenset(targets)
         return self.switch[2]
 
+    def fallthrough_fact(self, op, args, facts):
+        if self.storage and sqlite.error_present(self.name, op, args, facts):
+            return "error_present"
+
     def guarded_index(self, op, args, facts):
         if self.name == sqlite.CONFIG:
             # Only propagate the restricted options if every path preserved
