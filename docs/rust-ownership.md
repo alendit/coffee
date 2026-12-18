@@ -37,14 +37,16 @@ A detach leaves the UART session and partially forwarded stock frame intact.
 | [Display](../firmware/rust/display/worker.rs) and [touch](../firmware/rust/display/touch.rs) | Wake, gestures, frame admission, layout, bindings, [drawing commands](../firmware/rust/display/canvas.rs), graphs, OTA overlay and shot sound | Mailbox, PSRAM buffers, M5 canvas primitives, metrics, panel, touch and audio hardware |
 
 [OTA](../firmware/rust/ota.rs) runs on the storage path. Rust handles
-record validation, selection and updates, release identity scanning,
-[SD upload admission](../firmware/rust/ota/update.rs), [dual-slot status](../firmware/rust/ota/usb/status.rs), USB
-activation and transaction decisions. The [recovery state machine](../firmware/rust/ota/recovery.rs)
-chooses the next boot action from the last result. A corrupt USB authority
-blocks fallback to the SD journal. The [C executor](../firmware/recovery/main/recovery_main.c)
-performs the action and returns its result. Main-image request processing,
-flash writes, partition operations, image verification and restart still
-involve C or C++.
+record validation, selection and updates, release identity scanning and
+[SD upload admission](../firmware/rust/ota/update.rs). The
+[dual-slot authority](../firmware/rust/ota/usb/authority.rs) publishes a
+single record for admission, [status](../firmware/rust/ota/usb/status.rs)
+and boot confirmation. Only an absent record permits the SD journal to
+take over. The [installer](../firmware/rust/ota/usb/install.rs) rechecks
+the queued generation, digest and embedded release before boot selection.
+The [recovery state machine](../firmware/rust/ota/recovery.rs) chooses
+the next boot action. The [C executor](../firmware/recovery/main/recovery_main.c)
+performs the action and returns its result.
 
 ## Lifetime rules
 
@@ -113,6 +115,13 @@ involve C or C++.
   the worker's result. Reading an older journal to check a backup keeps
   the activation reservation intact. Status reports only the durable
   offset, including on an interrupted dual-slot HTTP upload.
+- A [dual-slot receipt](../firmware/rust/ota/usb/receive.rs) reserves a
+  single upload, job and block. The [storage worker](../firmware/rust/ota/usb/worker.rs)
+  holds the file, hash and storage lease until close or cancellation.
+  The [adapter](../firmware/rust/ota/update_adapter/slot.rs) lends the
+  storage scratch for one command. A failed trial promotion cannot mark
+  the image valid. If marking fails after durable promotion, the next
+  confirmation can retry from the good record.
 - The [job directory](../firmware/rust/jobs.rs) holds eight receipts.
   Completion transfers a PSRAM block only if the receipt is still live.
   A reader copies a bounded page under the lock. Replacement or eviction
@@ -178,7 +187,7 @@ side consists only of bindings and platform operations.
 | Platform resource setup and cleanup, binding and UART lifecycle handoffs | [Data-plane startup](../firmware/native_transport/data_plane_startup.inc.hpp), [workspace binding](../firmware/native_transport/coffee_machine_session.inc.h), [UART lifecycle](../firmware/native_transport/coffee_uart_lifecycle.inc.h) |
 | Brew event handoff, display publication and BLE callback handling | [Brew lifecycle events](../firmware/native_transport/data_plane_brew_lifecycle_events.inc.hpp), [display owner](../firmware/native_transport/data_plane_display_owner.inc.hpp), [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) |
 | Storage queue delivery and status publication | [Shot requests](../firmware/native_transport/data_plane_shot_request.inc.hpp), [storage status](../firmware/native_transport/data_plane_storage_status_api.inc.hpp) |
-| Upload persistence, image validation and installation and parts of recovery | [OTA](../firmware/native_transport/data_plane_ota_processing.inc.hpp), [recovery](../firmware/recovery/main/recovery_main.c) |
+| SD journal upload, backup, activation and parts of recovery | [OTA](../firmware/native_transport/data_plane_ota_processing.inc.hpp), [recovery](../firmware/recovery/main/recovery_main.c) |
 
 The adapters must enforce initialization, alignment, lock scope and
 non-reentry. Rust lifetimes cannot enforce the end of a raw pointer loan
@@ -203,6 +212,12 @@ from the stored diagnostic page. The lifecycle test checks the actual
 terminal records emitted after both queued and deferred stops. The
 [response comparison](../tools/native_transport/compare_responses.cpp)
 checks 4,019 byte-for-byte responses and pagination receipts.
+
+The [upload replay](../tools/native_transport/test_usb_ota_poc_receive.cpp)
+uses the production receiver and storage worker with a socket pair and
+[simulated platform operations](../tools/native_transport/usb_slot_platform.hpp).
+It covers a stale queued generation, invalid embedded release, failed
+boot selection and confirmation retry after the durable record changes.
 
 With the [host dependencies](firmware-build.md) installed, run the replay
 and lifecycle checks from the repository root.

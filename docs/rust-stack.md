@@ -6,7 +6,7 @@ path from `app_main`. The two UART directions run separate instances of
 the same task entry. Bounds apply to synchronous execution under the
 [assumptions below](#assumptions-and-exclusions).
 
-**Three tasks have conditional bounds.** Storage reaches 13 open library
+**Three tasks have conditional bounds.** Storage reaches 12 open library
 entries. The receiver reaches two socket entries. The watchdog shares
 two of the storage entries, with different limits. The checker verifies
 each incoming path and entry frame. The descendants still need upper
@@ -46,7 +46,7 @@ The pump allocation also increased by 512 bytes.
 
 | Entry | Allocation | Available | Peak through checked frames | Limits still needed |
 | --- | ---: | ---: | ---: | --- |
-| Storage | 8,192 | 5,584 | 4,432 | [13 library calls](#storage-obligations) |
+| Storage | 8,192 | 5,584 | 4,416 | [12 library calls](#storage-obligations) |
 | Upload receiver | 4,096 | 3,536 | 656 | `lwip_recv` at most 3,408 and `select` at most 3,376 |
 | Pending-image watchdog | 3,072 | 2,512 | 1,328 | `esp_log` at most 2,192 and `esp_restart` at most 2,384 |
 
@@ -162,11 +162,11 @@ questions.
 2. The [startup and OTA checks](../tools/check_storage_startup_stack.py)
    retain the 224-byte Rust owner, add the selected compiled caller frames
    and charge the full ceiling for the relevant I/O. The largest guarded
-   path is activation backup verification at 5,104 bytes. The selected SQL
+   path is activation backup verification at 5,088 bytes. The selected SQL
    chains include parser, preparation, event, loss and cleanup frames.
    They cannot bound every SQLite execution.
 3. The joined graph follows both OTA operation tables and Rust shot
-   admission through statement reset, rollback and teardown. It reaches 4,432 bytes when open calls
+   admission through statement reset, rollback and teardown. It reaches 4,416 bytes when open calls
    stop at their first frame. For every open entry `e`, compute the largest
    sum `L(e)` of live frames **before** entering it over every incoming
    path. The entire invocation, including its own frame, all descendants,
@@ -176,11 +176,11 @@ questions.
 
 | Open entry | Live before call | Required upper limit for whole invocation |
 | --- | ---: | ---: |
-| `esp_log` | 2,064 | 3,520 |
+| `esp_log` | 2,048 | 3,536 |
 | `sqlite3_close`, `sqlite3_finalize` | 1,312 | 4,272 |
-| `vTaskDeleteWithCaps` | 1,232 | 4,352 |
 | `sqlite3_prepare_v2`, `sqlite3_step` | 1,200 | 4,384 |
-| `esp_restart`, `sqlite3_column_bytes`, `sqlite3_column_text` | 1,152 | 4,432 |
+| `sqlite3_column_bytes`, `sqlite3_column_text` | 1,152 | 4,432 |
+| `esp_restart` | 1,136 | 4,448 |
 | `sqlite3_column_blob`, `sqlite3_reset` | 1,104 | 4,480 |
 | `sqlite3_table_column_metadata` | 1,040 | 4,544 |
 | `sqlite3_open_v2` | 848 | 4,736 |
@@ -189,9 +189,23 @@ The receipt gives the limits in `rust.required_external_subtree_limits_bytes`,
 `rust.required_receiver_subtree_limits_bytes` and `rust.required_watch_subtree_limits_bytes`.
 The 10 SQLite calls need bounds for reachable queries, schema limits,
 callbacks and nested VFS calls. Other open paths include the active logger
-and formatters, restart hooks, socket dispatch, packet-buffer cleanup and
-deleting the receiver. An lwIP pthread semaphore destructor can run during
-deletion even when the ELF has no static thread-local data.
+and formatters, restart hooks, socket dispatch and packet-buffer cleanup.
+The checker verifies that the terminal restart path cannot return to
+the installation code. Its shutdown handlers still need bounds.
+
+Deleting the receiver can run pthread destructors even with empty static
+thread-local data. The [linked check](../tools/check_radio_stack.py)
+counts registration sites and literals and follows the callback installed
+in the task control block. It checks that the VM uses the other slot
+without installing a destructor. The walk includes both empty and populated
+slots. It charges every linked pthread key, covering the lwIP and Wi-Fi
+semaphores and the C++ exception cleanup path. This assumes the pinned
+registration sites are the only writers and the tables remain intact.
+The checked peak for `vTaskDeleteWithCaps` is 560 bytes, including
+512 for `prvTaskDeleteWithCaps`, 432 for `vPortTCBPreDeleteHook`
+and 384 for the pthread cleanup callback. These peaks include descendants.
+The error branch that logs during self-deletion still reaches `esp_log`.
+The storage limit above includes that edge.
 
 Extending the walk into these library calls exposes unresolved transfers,
 including the opcode dispatch in `sqlite3_step`. Establishing a bound
@@ -235,8 +249,8 @@ any reentry. A successful replay gives no such bound.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 300 | 805 | 241 | 59 | 3,066 | 66 |
-| Bluetooth diagnostics | 307 | 812 | 248 | 59 | 3,086 | 66 |
+| Standard | 302 | 832 | 241 | 61 | 3,115 | 66 |
+| Bluetooth diagnostics | 309 | 839 | 248 | 61 | 3,135 | 66 |
 
 The graphs overlap. The reusable Rust entry limit is 880 bytes. The display
 scheduler reaches that limit. The complete brew task has a separate
@@ -334,22 +348,22 @@ flags, toolchain or ROM require fresh evidence.
 
 ### Standard
 
-Firmware `20261218205258` was built from `b331f08e7360c4bfeb2d2464543eaee9336bcd59`.
+Firmware `20261218214507` was built from `b0a1481eb1fe2da976ad963e8f7b814054d4eafb`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `6165b1c4a7db27676657a6afaa9d52ea6acc96361dc7dee461268e6361c0382a` |
-| `stack-checks/result.json` | `05effcb01cc4f4563062fd5d75b6f52a445470e8b0e5e8d8f39d73d61138b2ec` |
-| `recovery.elf` | `0d33c271c4fe9a580b6ea359134125b081a9cda494e6439779ad8838164f41f8` |
-| `stack-checks/recovery/result.json` | `74605979ccbf47aa66c31103e00282a22a36300d44e59bc5eee2f8cd86b73af7` |
+| `micropython.elf` | `059d2e79b9df3c7cd6a6ab7543853a23059842eb5cfd6151164697c0fe0263a0` |
+| `stack-checks/result.json` | `681802ef05fb801e8fdd45afbae40023193d98302e5be87c0ca91d2d0bdb6e37` |
+| `recovery.elf` | `dd770e9fcf1d6c590ea79fc89cf1ce109d2a0573d61ff270ee00e3c0fbeebf80` |
+| `stack-checks/recovery/result.json` | `a5ea2d82b5559149f7c8690f40a929980d16099f12b23be644b7f66886334983` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261218204811` was built from `6499cbe03980b34c6b627ea1adb1fce8615fc596`.
+Firmware `20261218214053` was built from `42e850b0c80646073e7d11d4f7e753db96639917`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `641333d8e5f61f62b612ab055a7acafca26eb3a24b5ac16b6e647cf753b6cc1a` |
-| `stack-checks/result.json` | `d149fb21d984c98aa886d724c3ca3823c0550cc09b37a542e167b1eac93a8aec` |
-| `recovery.elf` | `6ec01e94d94352e4771e6f796aa975ecee3be978687a2d377e1409944798eddc` |
-| `stack-checks/recovery/result.json` | `f9f30724d140fb9b069598b7c4e3c6d1c77b4d03962a1abc89e1e6e824c71931` |
+| `micropython.elf` | `00e39fa71c3ecdb5e9f4205eb442e12c95014a91140ed2d4de4b8867ea9aed75` |
+| `stack-checks/result.json` | `4ad96d553369f17a6e7602db1221231fc904bc854d5a46272f9ff96fd6b9de98` |
+| `recovery.elf` | `4939ed76c871933662363a23ab617aa3b089ed326ec4245d6aa2b126992be977` |
+| `stack-checks/recovery/result.json` | `84096ea6dd113f8efd1483a6d751f60ba269693bdd09a1a6c4e243822e64ff35` |
