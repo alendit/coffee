@@ -375,77 +375,6 @@ void make_ota_path(char *path, size_t capacity, const char *transaction_id,
     }
 }
 
-void candidate_restore_failed(uint32_t job_id, const char *outcome) {
-    portENTER_CRITICAL(&s_lock);
-    coffee_update_restored(nullptr);
-    portEXIT_CRITICAL(&s_lock);
-    // Probe failures are operation-specific job outcomes. Keep the current OTA
-    // status intact so a failed lookup cannot hide the loaded journal record.
-    set_job(job_id, 3, outcome);
-}
-
-void process_ota_candidate_restore(const OtaCommand &command, bool mounted,
-        StorageFiles &files) {
-    storage_set_operation("ota-candidate-restore", true);
-    if (!mounted) {
-        candidate_restore_failed(command.job_id, "storage_unavailable");
-        return;
-    }
-
-    char candidate_path[160], partial_path[160];
-    make_ota_path(candidate_path, sizeof(candidate_path),
-                  command.transaction_id, "candidate");
-    make_ota_path(partial_path, sizeof(partial_path),
-                  command.transaction_id, "part");
-    struct stat candidate_info;
-    if (stat(candidate_path, &candidate_info) != 0) {
-        int candidate_errno = errno;
-        if (candidate_errno != ENOENT) {
-            candidate_restore_failed(command.job_id, "candidate_inspect_failed");
-            return;
-        }
-        struct stat partial_info;
-        if (stat(partial_path, &partial_info) == 0) {
-            candidate_restore_failed(command.job_id, "partial_after_reset");
-        } else if (errno == ENOENT) {
-            candidate_restore_failed(command.job_id, "candidate_missing");
-        } else {
-            candidate_restore_failed(command.job_id, "partial_inspect_failed");
-        }
-        return;
-    }
-    if (candidate_info.st_size < 0 ||
-        static_cast<uint64_t>(candidate_info.st_size) != command.size_bytes) {
-        candidate_restore_failed(command.job_id, "candidate_size_mismatch");
-        return;
-    }
-
-    char actual_sha256[65], actual_release_id[65];
-    storage_set_operation("ota-verify-candidate", true);
-    if (!hash_file(candidate_path, command.size_bytes, actual_sha256)) {
-        candidate_restore_failed(command.job_id, "candidate_hash_unavailable");
-        return;
-    }
-    if (strcmp(actual_sha256, command.sha256) != 0) {
-        candidate_restore_failed(command.job_id, "candidate_hash_mismatch");
-        return;
-    }
-    if (!ota_file_release_id(candidate_path, command.size_bytes,
-                             actual_release_id, files)) {
-        candidate_restore_failed(command.job_id, "candidate_release_unavailable");
-        return;
-    }
-    if (strcmp(actual_release_id, command.release_id) != 0) {
-        candidate_restore_failed(command.job_id, "candidate_release_mismatch");
-        return;
-    }
-
-    portENTER_CRITICAL(&s_lock);
-    coffee_update_restored(&command);
-    portEXIT_CRITICAL(&s_lock);
-    set_job(command.job_id, 2);
-}
-
 // Keep non-confirm OTA branch scratch out of the live confirmation path.
 __attribute__((noinline))
 void process_ota_confirm_command(const OtaCommand &command, StorageJournal &journal) {
@@ -456,10 +385,6 @@ void process_ota_confirm_command(const OtaCommand &command, StorageJournal &jour
 __attribute__((noinline))
 void process_ota_nonconfirm_command(const OtaCommand &command, bool mounted,
         StorageFiles &files) {
-    if (command.kind == kOtaCommandCandidateRestore) {
-        process_ota_candidate_restore(command, mounted, files);
-        return;
-    }
     if (!mounted) {
         storage_set_operation("ota-sd-unavailable", false);
         ota_job_failed(command.job_id, "SD storage is unavailable");

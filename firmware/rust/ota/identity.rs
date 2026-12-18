@@ -26,9 +26,14 @@ impl Scanner {
         matched: 0,
     };
     #[cfg(any(feature = "update-host", target_arch = "xtensa"))]
-    pub(super) fn matches(&self, id: &super::record::Id) -> bool {
-        usize::from(self.matched) == COMPLETE && self.digits == id[..DIGITS] && id[DIGITS] == 0
+    pub(super) fn found(&self) -> bool {
+        usize::from(self.matched) == COMPLETE
     }
+    #[cfg(any(feature = "update-host", target_arch = "xtensa"))]
+    pub(super) fn matches(&self, id: &super::record::Id) -> bool {
+        self.found() && self.digits == id[..DIGITS] && id[DIGITS] == 0
+    }
+    #[inline(never)]
     pub(super) fn feed(&mut self, data: &[u8]) {
         for &byte in data {
             let at = usize::from(self.matched);

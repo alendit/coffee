@@ -170,8 +170,7 @@ class UsbOtaPocTests(unittest.TestCase):
             fixture_path = directory / "receive.cpp"
             core_object = directory / "usb-ota-poc.o"
             binary = directory / "receive"
-            fixture_path.write_text(fixture.replace(
-                "// COFFEE_STAGE_FILE", extract_function(native, "bool hash_file(")))
+            fixture_path.write_text(fixture)
             built_core = subprocess.run([
                 compiler, "-std=c11", "-D_POSIX_C_SOURCE=200809L",
                 "-Wall", "-Wextra", "-Werror",

@@ -83,7 +83,7 @@ SLOT_DRIVERS = {
     "coffee_slot_hash_free", "coffee_slot_job", "coffee_slot_receiving",
     "coffee_slot_prefix", "coffee_slot_main", "coffee_slot_release_id",
     "coffee_slot_alloc", "coffee_stage_directory", "coffee_stage_size",
-    "coffee_stage_hash", "coffee_stage_open", "coffee_stage_discard",
+    "coffee_stage_reader", "coffee_stage_read", "coffee_stage_open", "coffee_stage_discard",
     "coffee_stage_rename", "coffee_stage_dma",
     "coffee_slot_health", "coffee_slot_mark_valid",
     "coffee_slot_read", "coffee_slot_select_recovery", "coffee_slot_restart",
@@ -165,10 +165,10 @@ DIAGNOSTICS = {
     "coffee_scale_diag_probe_start",
 }
 OTA_COMMON = {"coffee_usb_ota_poc_record_valid", "coffee_ota_begin", "coffee_ota_advance", "coffee_ota_record_crc32",
-                  "coffee_ota_record_select", "coffee_ota_record_valid",
-                  "coffee_ota_release_scanner_init", "coffee_ota_release_scanner_update",
-                  "coffee_ota_release_scanner_finish"}
-RECOVERY_ROOTS = OTA_COMMON | {"coffee_usb_ota_next", "coffee_recovery_step"}
+                  "coffee_ota_record_select", "coffee_ota_record_valid"}
+RECOVERY_ROOTS = OTA_COMMON | {"coffee_usb_ota_next", "coffee_recovery_step",
+    "coffee_ota_release_scanner_init", "coffee_ota_release_scanner_update",
+    "coffee_ota_release_scanner_finish"}
 ROOTS = OTA_COMMON | {
     "coffee_recipes_stopped", "coffee_recipes_trace",
     "coffee_recipes_offer", "coffee_recipes_deferred",
@@ -187,7 +187,7 @@ ROOTS = OTA_COMMON | {
     "coffee_receive_stream", "coffee_receive_synced",
     "coffee_receive_snapshot",
     "coffee_update_admit", "coffee_update_delivered",
-    "coffee_update_current", "coffee_update_restored",
+    "coffee_update_current",
     "coffee_update_journal",
     "coffee_update_activating", "coffee_update_dual_status",
     "coffee_ota_record_init", "coffee_ota_record_seal", "coffee_ota_prepare_backup",
@@ -669,6 +669,19 @@ def peaks(graph, frames, leaves):
     return depths
 
 
+def peak_path(entry, graph, frames, depths, functions):
+    """Explain a failed budget using the same linked frames as peaks()."""
+    path = []
+    pc = entry
+    while pc in graph:
+        path.append(f"{functions[pc][1]} ({frames[pc]} B)")
+        if not graph[pc]:
+            return " -> ".join(path)
+        pc = max(graph[pc], key=lambda callee: (depths[callee], callee))
+    path.append(f"{ROM_LEAVES[pc][0]} ({depths[pc]} B)")
+    return " -> ".join(path)
+
+
 def callback_depths(graph, frames, depths, dispatch):
     """Maximum bytes still live when entering an external callback.
 
@@ -815,7 +828,8 @@ def check(objdump, elf, symbols, frame_sets, evidence=None, *, recovery=False):
             limit = COMPLETE_TASK_CAPS.get(name, MAX_INTERNAL_BYTES)
             if depths[address] > limit:
                 raise ValueError(f"{name} requires {depths[address]} B internally, "
-                                 f"above the {limit} B entry budget")
+                                 f"above the {limit} B entry budget\n"
+                                 + peak_path(address, graph, frames, depths, functions))
     print(f"Verified {len(results)} Rust entry points, {len(graph)} linked functions")
     print(f"Closed call graphs: {len(results) - len(external)}. "
           f"Entries requiring an external callback bound: {len(external)}.")

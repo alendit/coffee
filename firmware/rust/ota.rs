@@ -4,6 +4,8 @@
 //! A reset always resumes from the last durable record.
 mod identity;
 mod identity_adapter;
+#[cfg(any(feature = "update-host", target_arch = "xtensa"))]
+mod readback;
 mod record;
 mod recovery;
 #[cfg(any(feature = "update-host", target_arch = "xtensa"))]

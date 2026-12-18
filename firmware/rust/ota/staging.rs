@@ -64,9 +64,11 @@ impl Stage {
         }
         let paths = scratch.paths(req)?;
         let candidate = &paths.candidate;
-        if let Some(size) = io::size(candidate) {
+        if let Ok(Some(size)) = io::size(candidate) {
             io::operation(c"ota-verify-candidate", true);
-            if size == req.size_bytes && io::digest(candidate, size) == Some(req.sha256) {
+            if size == req.size_bytes
+                && super::readback::digest(candidate, size, None) == Some(req.sha256)
+            {
                 return Ok(None);
             }
             return Err(c"transaction identity already has different staged bytes");

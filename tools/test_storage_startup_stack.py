@@ -28,7 +28,6 @@ from tools.check_storage_startup_stack import (
     _is_process_ota_dispatcher_symbol,
     _journal_decode_depth,
     _journal_guarded_depth,
-    _release_scan_guarded_depth,
     _resource_history_guarded_depth,
     _shot_event_owner_depth,
     _shot_loss_owner_depth,
@@ -222,24 +221,6 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
             _check_source_invariants(
                 broken_source, read_native_source(SHOT_STORE))
 
-    def test_source_preflight_rejects_missing_candidate_restore_hash_or_release_scan(self):
-        source = read_native_source("data_plane.cpp")
-        cases = (
-            ("hash_file(candidate_path, command.size_bytes, actual_sha256)",
-             "candidate restore no longer hashes the staged candidate"),
-            ("ota_file_release_id(candidate_path, command.size_bytes,",
-             "candidate restore no longer validates the release marker"),
-            ("coffee_ota_find_release_id(read_ota_image_file, &reader",
-             "candidate release scan no longer uses the bounded SD reader"),
-        )
-        for fragment, expected in cases:
-            with self.subTest(fragment=fragment):
-                broken_source = source.replace(fragment, "removed_candidate_read", 1)
-                self.assertNotEqual(source, broken_source)
-                with self.assertRaisesRegex(RuntimeError, expected):
-                    _check_source_invariants(
-                        broken_source, read_native_source(SHOT_STORE))
-
     def test_source_preflight_rejects_missing_activation_hash_or_backup_verifier(self):
         source = read_native_source("data_plane.cpp")
         cases = (
@@ -324,18 +305,14 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
         self.assertEqual(_select_symbol(
             symbols, "copy_active_main_to_backup")[2], function_name)
 
-    def test_exact_ota_file_path_budgets_include_nonconfirm_and_reader_frames(self):
+    def test_activation_path_budgets_include_nonconfirm_and_hash_frames(self):
         # Exact 20261018133726 ELF frames: storage task+loop=96 B, router=32 B,
-        # non-confirm owner=1680 B, hash=208 B, release scanner/callback=64/32 B,
+        # non-confirm owner=1680 B, hash=208 B,
         # set-backup/verify=400/272 B. The observed SD read allowance is 3072 B.
         owner_frames = (96, 32, 1680)
-        restore_hash = _file_hash_guarded_depth(owner_frames, 208)
-        release_scan = _release_scan_guarded_depth(owner_frames, 64, 32)
         activation_candidate_hash = _file_hash_guarded_depth(owner_frames, 208)
         activation_backup_verify = _file_hash_guarded_depth(
             owner_frames + (400, 272), 208)
-        self.assertEqual(restore_hash, 5088)
-        self.assertEqual(release_scan, 4976)
         self.assertEqual(activation_candidate_hash, 5088)
         self.assertEqual(activation_backup_verify, 5760)
         self.assertLessEqual(activation_backup_verify, 8192 - 2048)
@@ -484,12 +461,12 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
     def test_update_storage_paths_include_candidate_reuse_and_keep_stack_reserve(self):
         frames = dict.fromkeys(rust_stack.SLOT_DRIVERS, 32)
         frames.update(coffee_receive_execute=464, coffee_slot_read=64,
-                      coffee_slot_hash_update=48, hash_file=208)
+                      coffee_slot_hash_update=48, coffee_stage_read=80)
         depths = _update_storage_depths((96, 48), frames)
-        self.assertEqual(depths, {"update worker": 3920})
+        self.assertEqual(depths, {"update worker": 3760})
         self.assertLessEqual(max(depths.values()), 8192 - 2048)
 
-        for key in ("coffee_receive_execute", "coffee_slot_write", "coffee_slot_read", "hash_file"):
+        for key in ("coffee_receive_execute", "coffee_slot_write", "coffee_slot_read", "coffee_stage_read"):
             large = dict(frames)
             large[key] += 3000
             oversized = _update_storage_depths((96, 48), large)

@@ -127,14 +127,18 @@ extern "C" const char *coffee_slot_release_id() { return coffee_release_payload_
 extern "C" bool coffee_stage_directory() {
     return mkdir("/sd/coffee-ota", 0775) == 0 || errno == EEXIST;
 }
-extern "C" bool coffee_stage_size(const char *path, uint32_t *size) {
+extern "C" int32_t coffee_stage_size(const char *path, uint32_t *size) {
     struct stat info;
-    if (stat(path, &info) != 0) return false;
-    *size = static_cast<uint32_t>(info.st_size);
-    return true;
+    if (stat(path, &info) != 0) return errno == ENOENT ? 0 : -1;
+    *size = static_cast<uint64_t>(info.st_size) <= UINT32_MAX ?
+        static_cast<uint32_t>(info.st_size) : UINT32_MAX;
+    return 1;
 }
-extern "C" bool coffee_stage_hash(const char *path, uint32_t size, char *out) {
-    return hash_file(path, size, out);
+extern "C" FILE *coffee_stage_reader(const char *path) { return fopen(path, "rb"); }
+extern "C" int32_t coffee_stage_read(FILE *file, uint8_t *data, uint32_t length) {
+    const auto count = fread(data, 1, length, file);
+    if (count < length && ferror(file)) return -1;
+    return static_cast<int32_t>(count);
 }
 extern "C" FILE *coffee_stage_open(const char *path) { return fopen(path, "wb"); }
 extern "C" void coffee_stage_discard(const char *path) { (void)remove(path); }

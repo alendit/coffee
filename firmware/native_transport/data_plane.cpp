@@ -69,7 +69,6 @@
 #include "ota_transaction.h"
 #include "ota_journal.h"
 #include "usb_ota_poc_nvs.h"
-#include "ota_image_identity.h"
 #include "network_stream.h"
 #include "esp_heap_caps.h"
 #include "startup_diagnostics.h"

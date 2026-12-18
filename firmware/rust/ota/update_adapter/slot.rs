@@ -39,8 +39,9 @@ unsafe extern "C" {
     safe fn coffee_slot_mark_valid() -> bool;
     fn coffee_slot_release_id() -> *const u8;
     safe fn coffee_stage_directory() -> bool;
-    fn coffee_stage_size(path: *const u8, size: &mut u32) -> bool;
-    fn coffee_stage_hash(path: *const u8, size: u32, digest: &mut Id) -> bool;
+    fn coffee_stage_size(path: *const u8, size: &mut u32) -> i32;
+    fn coffee_stage_reader(path: *const u8) -> Option<Handle>;
+    fn coffee_stage_read(file: Handle, data: NonNull<u8>, len: u32) -> i32;
     fn coffee_stage_open(path: *const u8) -> Option<Handle>;
     fn coffee_stage_discard(path: *const u8);
     fn coffee_stage_rename(src: *const u8, dest: *const u8) -> bool;
@@ -124,6 +125,9 @@ impl Drop for Storage {
 pub(in crate::ota) struct Block(NonNull<u8>, u32);
 pub(in crate::ota) const DMA: u32 = 4096;
 impl Block {
+    pub(in crate::ota) fn capacity(&self) -> u32 {
+        self.1
+    }
     pub(in crate::ota) fn dma() -> Option<Self> {
         unsafe { coffee_stage_dma(DMA) }.map(|handle| Self(handle, DMA))
     }
@@ -150,6 +154,16 @@ impl Drop for Block {
 
 pub(in crate::ota) struct File(Handle);
 impl File {
+    pub(in crate::ota) fn reader(path: &Path) -> Option<Self> {
+        unsafe { coffee_stage_reader(path.bytes().as_ptr()) }.map(Self)
+    }
+    pub(in crate::ota) fn read<'a>(&mut self, block: &'a mut Block) -> Option<&'a [u8]> {
+        let count = unsafe { coffee_stage_read(self.0, block.0, block.1) };
+        // fread initializes only this prefix. The block cannot be reused
+        // or freed until the scanner and hash finish with the returned slice.
+        (count >= 0 && count as u32 <= block.1)
+            .then(|| unsafe { core::slice::from_raw_parts(block.0.as_ptr(), count as usize) })
+    }
     pub(in crate::ota) fn create(path: &Path) -> Option<Self> {
         unsafe { coffee_stage_open(path.bytes().as_ptr()) }.map(Self)
     }
@@ -294,13 +308,13 @@ pub(in crate::ota) fn absent() -> bool {
 pub(in crate::ota) fn directory() -> bool {
     coffee_stage_directory()
 }
-pub(in crate::ota) fn size(path: &Path) -> Option<u32> {
+pub(in crate::ota) fn size(path: &Path) -> Result<Option<u32>, ()> {
     let mut size = 0;
-    unsafe { coffee_stage_size(path.bytes().as_ptr(), &mut size) }.then_some(size)
-}
-pub(in crate::ota) fn digest(path: &Path, size: u32) -> Option<Id> {
-    let mut out = [0; 65];
-    unsafe { coffee_stage_hash(path.bytes().as_ptr(), size, &mut out) }.then_some(out)
+    match unsafe { coffee_stage_size(path.bytes().as_ptr(), &mut size) } {
+        1 => Ok(Some(size)),
+        0 => Ok(None),
+        _ => Err(()),
+    }
 }
 pub(in crate::ota) fn discard(path: &Path) {
     unsafe { coffee_stage_discard(path.bytes().as_ptr()) }

@@ -55,6 +55,14 @@ impl Worker {
             update::BEGIN | update::STREAM | update::COMPLETE if io::absent() => {
                 self.journal(req, mounted, scratch)
             }
+            update::RESTORE => {
+                if io::absent() && matches!(self.0, Active::Idle) {
+                    crate::ota::readback::restore(req, mounted, scratch)
+                } else {
+                    locked(|s| s.restore(None));
+                    Err(c"storage_unavailable")
+                }
+            }
             _ if io::absent() => return false,
             crate::ota::update::CONFIRM => super::authority::health(req, scratch),
             _ => {

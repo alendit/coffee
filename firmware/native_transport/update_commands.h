@@ -86,11 +86,11 @@ bool coffee_update_admit(coffee_update_request_t *request,
                          uint64_t now, uint64_t last_activity);
 void coffee_update_delivered(const coffee_update_request_t *request, bool sent);
 bool coffee_update_current(const coffee_update_request_t *request);
-void coffee_update_restored(const coffee_update_request_t *request);
 void coffee_update_journal(const coffee_ota_record_t *record, bool loaded);
 void coffee_update_activating(const coffee_update_request_t *request);
 #ifndef ESP_PLATFORM
 void coffee_update_reset();
+void coffee_update_restored(const coffee_update_request_t *request);
 void coffee_update_opened(bool existing);
 bool coffee_update_busy();
 bool coffee_update_streaming();

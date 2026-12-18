@@ -23,7 +23,7 @@ class OtaBatchTests(unittest.TestCase):
             source.index("\n", dma_buffer_start)]
         hash_start = source.index("bool hash_file(")
         hash_file = source[hash_start:
-                           source.index("\nstruct OtaImageFileReader", hash_start)]
+                           source.index("\nbool sync_file(", hash_start)]
         backup_start = source.index("bool copy_active_main_to_backup(")
         backup_copy = source[backup_start:
                              source.index("\nvoid make_ota_path", backup_start)]
@@ -46,19 +46,10 @@ class OtaBatchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
             (path / "test.cpp").write_text(witness)
-            c_compiler = shutil.which("cc") or shutil.which("clang")
-            self.assertIsNotNone(c_compiler)
-            identity_object = path / "ota_image_identity.o"
-            identity_built = subprocess.run([
-                c_compiler, "-std=c99", "-Wall", "-Wextra", "-Werror",
-                "-I", str(ROOT / "firmware/native_transport"), "-c",
-                str(ROOT / "firmware/native_transport/ota_image_identity.c"),
-                "-o", str(identity_object)], capture_output=True, text=True)
-            self.assertEqual(identity_built.returncode, 0, identity_built.stderr)
             built = subprocess.run([
                 shutil.which("c++"), "-std=c++17", "-Wall", "-Wextra", "-Werror",
                 "-I", str(ROOT / "firmware/native_transport"),
-                str(path / "test.cpp"), str(identity_object), *rust_link_args(),
+                str(path / "test.cpp"), *rust_link_args(),
                 "-o", str(path / "test")],
                 capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stderr)

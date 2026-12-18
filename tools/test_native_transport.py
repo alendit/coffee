@@ -3642,73 +3642,10 @@ int main() {
         self.assertIn("confirm_running_image(command, command.job_id, journal);", confirm)
         self.assertIn('storage_set_operation("ota-confirm", false);', confirm)
         self.assertNotIn("confirm_running_image", nonconfirm)
-        self.assertIn("process_ota_candidate_restore(command, mounted, files);", nonconfirm)
         self.assertIn("backup_running_main(command, scratch, files.journal)", nonconfirm)
         self.assertIn("process_ota_confirm_command(command, files.journal);", router)
         self.assertIn("process_ota_nonconfirm_command(command, mounted, files);", router)
         self.assertNotIn("backup_running_main", router)
-
-    def test_ota_candidate_restore_uses_read_only_native_storage_job(self):
-        source = read_native_source("data_plane.cpp")
-        header = (CORE_DIR / "data_plane.h").read_text(encoding="utf-8")
-        binding = read_native_source((CORE_DIR / "coffee_uart.c"))
-        cmake = (CORE_DIR / "micropython.cmake").read_text(encoding="utf-8")
-        start = source.index("void process_ota_candidate_restore(")
-        end = source.index(
-            "\n__attribute__((noinline))\nvoid process_ota_confirm_command(", start)
-        restore = source[start:end]
-        dispatch_start = source.index("void process_ota_nonconfirm_command(")
-        dispatch_end = source.index("\n// Keep the router thin", dispatch_start)
-        dispatch = source[dispatch_start:dispatch_end]
-        failure_start = source.index("void candidate_restore_failed(")
-        failure_end = source.index("\nvoid process_ota_candidate_restore(", failure_start)
-        failure = source[failure_start:failure_end]
-
-        self.assertIn("coffee_data_plane_ota_candidate_restore", header)
-        self.assertIn("process_ota_candidate_restore(command, mounted, files)", dispatch)
-        self.assertIn("stat(candidate_path", restore)
-        self.assertIn("stat(partial_path", restore)
-        self.assertIn('"partial_after_reset"', restore)
-        self.assertIn('"candidate_missing"', restore)
-        self.assertIn("hash_file(candidate_path", restore)
-        self.assertIn("ota_file_release_id(candidate_path", restore)
-        self.assertNotIn("set_ota_state(", restore + failure)
-        for writing_call in ("fopen(", "rename(", "remove(", "mkdir("):
-            self.assertNotIn(writing_call, restore)
-        self.assertIn("ota_candidate_restore", binding)
-        self.assertIn('"ota_candidate_restore"', binding)
-        self.assertIn("ota_image_identity.c", cmake)
-
-    def test_ota_image_identity_c_api_links_from_native_cpp_owner(self):
-        c_compiler = shutil.which("cc") or shutil.which("clang")
-        cpp_compiler = shutil.which("c++") or shutil.which("clang++")
-        self.assertIsNotNone(c_compiler)
-        self.assertIsNotNone(cpp_compiler)
-        with tempfile.TemporaryDirectory(prefix="coffee-ota-c-link-") as directory:
-            root = Path(directory)
-            caller = root / "caller.cpp"
-            caller.write_text(
-                '#include "ota_image_identity.h"\n'
-                'int main() { char release_id[65]; '
-                'return coffee_ota_find_release_id(nullptr, nullptr, 0, '
-                'release_id, nullptr, 0) ? 1 : 0; }\n',
-                encoding="utf-8")
-            object_file = root / "ota_image_identity.o"
-            built_c = subprocess.run([
-                c_compiler, "-std=c99", "-Wall", "-Wextra", "-Werror",
-                "-I", str(CORE_DIR), "-c",
-                str(CORE_DIR / "ota_image_identity.c"), "-o", str(object_file)],
-                text=True, capture_output=True, check=False)
-            self.assertEqual(built_c.returncode, 0, built_c.stderr)
-            binary = root / "identity-link"
-            linked = subprocess.run([
-                cpp_compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
-                "-I", str(CORE_DIR), str(caller), str(object_file), *rust_link_args(),
-                "-o", str(binary)], text=True, capture_output=True, check=False)
-            self.assertEqual(linked.returncode, 0, linked.stderr)
-            completed = subprocess.run([str(binary)], text=True,
-                                       capture_output=True, check=False, timeout=5)
-            self.assertEqual(completed.returncode, 0, completed.stderr)
 
     def test_control_worker_stack_margin_and_borrowed_frame_event_are_observable(self):
         source = read_native_source((CORE_DIR / "coffee_uart.c"))

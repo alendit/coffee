@@ -137,8 +137,6 @@ FUNCTION_MATCHERS = {
     "coffee_uart_control_poll": lambda name: name == "coffee_uart_control_poll",
     "confirm_running_main": lambda name: name == "coffee_ota_confirm_running_main",
     "coffee_ota_record_set_backup": lambda name: name == "coffee_ota_record_set_backup",
-    "coffee_ota_find_release_id": lambda name: name == "coffee_ota_find_release_id",
-    "read_ota_image_file": lambda name: "read_ota_image_file(" in name,
     "verify_ota_file": lambda name: "verify_ota_file(" in name,
     "copy_active_main_to_backup": lambda name:
         "copy_active_main_to_backup(" in name and name.endswith(")"),
@@ -470,11 +468,6 @@ def _file_hash_guarded_depth(owner_frames, hash_frame,
     return sum(owner_frames) + hash_frame + io_allowance
 
 
-def _release_scan_guarded_depth(owner_frames, scanner_frame, reader_frame,
-                                io_allowance=FILE_CAP):
-    return sum(owner_frames) + scanner_frame + reader_frame + io_allowance
-
-
 def _resource_history_guarded_depth(frame_sizes, steady_outer_depth,
                                     io_allowance=FILE_CAP):
     write_depth = max(sum(frame_sizes[name] for name in path)
@@ -488,7 +481,6 @@ def _update_storage_depths(owner_frames, frames,
                                 io_allowance=FILE_CAP):
     """Charge the full Rust prefix, including the candidate re-read on reuse."""
     adapter = max(frames[key] for key in rust_stack.SLOT_DRIVERS)
-    adapter = max(adapter, frames["coffee_stage_hash"] + frames["hash_file"])
     return {"update worker": sum(owner_frames) + frames["coffee_receive_execute"] +
             adapter + io_allowance}
 
@@ -919,19 +911,6 @@ def _check_source_invariants(source, shot_store_source,
             initialize_source.index(helper_call) > initialize_source.index("initialize_shot_store("):
         raise RuntimeError("POC NVS record temporaries must return before SQL initialization")
 
-    restore_source = _source_function_body(
-        source, "void process_ota_candidate_restore(")
-    if "hash_file(candidate_path, command.size_bytes, actual_sha256)" not in restore_source:
-        raise RuntimeError("candidate restore no longer hashes the staged candidate")
-    if "ota_file_release_id(candidate_path, command.size_bytes," not in restore_source:
-        raise RuntimeError("candidate restore no longer validates the release marker")
-    release_source = _source_function_body(source, "bool ota_file_release_id(")
-    if "coffee_ota_find_release_id(read_ota_image_file, &reader" not in release_source:
-        raise RuntimeError("candidate release scan no longer uses the bounded SD reader")
-    reader_source = _source_function_body(source, "size_t read_ota_image_file(")
-    if "fread(destination, 1, requested_bytes, reader->file)" not in reader_source:
-        raise RuntimeError("candidate release reader no longer reaches stdio fread")
-
     activation_source = _source_function_body(source, "bool backup_running_main(")
     if "hash_file(candidate_path, candidate_bytes, candidate_digest)" not in activation_source:
         raise RuntimeError("activation no longer revalidates the staged candidate")
@@ -965,9 +944,8 @@ def _check_source_invariants(source, shot_store_source,
 
     nonconfirm_source = _source_function_body(
         source, "void process_ota_nonconfirm_command(")
-    if "process_ota_candidate_restore(command, mounted, files)" not in nonconfirm_source or \
-            "backup_running_main(command, scratch, files.journal)" not in nonconfirm_source:
-        raise RuntimeError("OTA router no longer dispatches restore and activation owners")
+    if "backup_running_main(command, scratch, files.journal)" not in nonconfirm_source:
+        raise RuntimeError("OTA router no longer dispatches activation")
     return task_bytes, reserve_bytes
 
 
@@ -1274,33 +1252,8 @@ def _check_elf(elf, toolchain_dir, rust=None):
 
     nonconfirm_owner = nonconfirm_handler if split_confirmation_route else router
     nonconfirm_owner_edges = _compiled_call_edges(objdump, elf, nonconfirm_owner)
-    candidate_restore_symbol = _select_optional_symbol(
-        all_symbols, lambda name: "process_ota_candidate_restore" in name)
     backup_running_symbol = _select_optional_symbol(
         all_symbols, lambda name: "backup_running_main" in name)
-    ota_release_symbol = _select_optional_symbol(
-        all_symbols, lambda name: "ota_file_release_id" in name)
-
-    candidate_owner = nonconfirm_owner
-    if candidate_restore_symbol is not None:
-        if not any("process_ota_candidate_restore" in target
-                   for _kind, target in nonconfirm_owner_edges):
-            raise RuntimeError("compiled non-confirm owner does not dispatch candidate restore")
-        candidate_owner = candidate_restore_symbol
-    candidate_edges = _compiled_call_edges(objdump, elf, candidate_owner)
-    if not any(FUNCTION_MATCHERS["hash_file"](target)
-               for _kind, target in candidate_edges):
-        raise RuntimeError("compiled candidate restore path no longer reaches hash_file")
-    release_owner = candidate_owner
-    if ota_release_symbol is not None:
-        if not any("ota_file_release_id" in target
-                   for _kind, target in candidate_edges):
-            raise RuntimeError("compiled candidate restore does not reach ota_file_release_id")
-        release_owner = ota_release_symbol
-    if not any(FUNCTION_MATCHERS["coffee_ota_find_release_id"](target)
-               for _kind, target in _compiled_call_edges(objdump, elf, release_owner)):
-        raise RuntimeError("compiled candidate restore no longer reaches the release scanner")
-
     activation_owner = nonconfirm_owner
     if backup_running_symbol is not None:
         if not any("backup_running_main" in target
@@ -1446,9 +1399,6 @@ def _check_elf(elf, toolchain_dir, rust=None):
     ota_owner_frames = [steady_outer_depth, router_frame]
     if split_confirmation_route:
         ota_owner_frames.append(nonconfirm_frame)
-    candidate_restore_helper_frame = 0 if candidate_restore_symbol is None else \
-        _compiled_frame(frame_sets, candidate_restore_symbol,
-                        "process_ota_candidate_restore")
     backup_running_helper_frame = 0 if backup_running_symbol is None else \
         _compiled_frame(frame_sets, backup_running_symbol, "backup_running_main")
     reuse = _select_optional_symbol(
@@ -1471,16 +1421,6 @@ def _check_elf(elf, toolchain_dir, rust=None):
         raise RuntimeError("compiled activation path no longer calls the bounded backup copier")
     backup_copy_helper_frame = _compiled_frame(
         frame_sets, backup_copy_symbol, "copy_active_main_to_backup")
-    ota_release_helper_frame = 0 if ota_release_symbol is None else \
-        _compiled_frame(frame_sets, ota_release_symbol, "ota_file_release_id")
-    hash_frame = frame_sizes["hash_file"]
-    candidate_restore_hash_depth = _file_hash_guarded_depth(
-        tuple(ota_owner_frames) + (candidate_restore_helper_frame,), hash_frame)
-    candidate_release_scan_depth = _release_scan_guarded_depth(
-        tuple(ota_owner_frames) +
-        (candidate_restore_helper_frame, ota_release_helper_frame),
-        frame_sizes["coffee_ota_find_release_id"],
-        frame_sizes["read_ota_image_file"])
     activation_candidate_hash_depth = _file_hash_guarded_depth(
         tuple(ota_owner_frames) + (backup_running_helper_frame,), hash_frame)
     activation_backup_verify_depth = _file_hash_guarded_depth(
@@ -1493,8 +1433,6 @@ def _check_elf(elf, toolchain_dir, rust=None):
         (backup_running_helper_frame, backup_copy_helper_frame)) + \
         FILE_CAP
     ota_file_depths = {
-        "candidate restore hash": candidate_restore_hash_depth,
-        "candidate release scan": candidate_release_scan_depth,
         "activation candidate hash": activation_candidate_hash_depth,
         "activation backup copy": activation_backup_copy_depth,
         "activation backup verification": activation_backup_verify_depth,

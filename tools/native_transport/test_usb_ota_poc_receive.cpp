@@ -25,7 +25,6 @@ static const char *local_path(const char *path) {
     assert(!strncmp(path, "/sd/coffee-ota", 14) && !strstr(path, ".."));
     return path + 4;
 }
-static constexpr uint32_t kStorageYieldIntervalBytes = 65536;
 static constexpr size_t kOtaDmaBufferBytes = 4096;
 static std::vector<size_t> stage_writes;
 static void *bounce;
@@ -249,7 +248,6 @@ static void vTaskDelay(int);
 
 #define fopen open_slot
 #define fclose close_slot
-// COFFEE_STAGE_FILE
 #define stat(p, out) stat(local_path(p), out)
 #define mkdir(p, mode) mkdir(local_path(p), mode)
 #define rename(p, dst) (reject_rename ? -1 : rename(local_path(p), local_path(dst)))
@@ -520,6 +518,34 @@ static void test_journal_upload() {
     const auto complete = []() {
         return state(coffee_data_plane_ota_upload_complete(kGoodSha));
     };
+    const auto restore = [&](size_t n, const char *digest, const char *release,
+                             const char *error = nullptr) {
+        const auto job = coffee_data_plane_ota_candidate_restore(kGoodSha, n, digest, release);
+        coffee_data_job_t result;
+        assert(job && coffee_job_read(job, &result));
+        assert(!hash_initialized && !s_usb_ota_poc_receive_file && !bounce);
+        if (!error) {
+            assert(result.state == 2 && status().state == kOtaStaged);
+            assert(status().received_bytes == n && !strcmp(status().release_id, release));
+            return;
+        }
+        assert(result.state == 3 && !strcmp(result.error, error));
+        coffee_ota_upload_status_t old;
+        assert(coffee_update_status(kGoodRelease, &old));
+        assert(old.size_bytes == 128 && old.state == kOtaStaged);
+    };
+    const auto previous = []() {
+        coffee_ota_record_t record;
+        assert(coffee_ota_record_init(&record, kGoodRelease, kGoodRelease,
+                                     kCandidateRelease, 128, kGoodSha));
+        coffee_update_journal(&record, true);
+    };
+    prepare_image(512);
+    previous();
+    mounted = false;
+    restore(512, sha, kCandidateRelease, "storage_unavailable");
+    mounted = true;
+    restore(512, sha, kCandidateRelease, "candidate_missing");
     for (unsigned pass = 0; pass < 3; ++pass) {
         const size_t n = pass == 1 ? 65536 + 13 : 1024 * 1024;
         prepare_image(n);
@@ -542,6 +568,17 @@ static void test_journal_upload() {
         assert(fgetc(file) == EOF && !fclose(file));
         init();
         assert(state(start()) == 2 && status().state == kOtaStaged);
+        init();
+        previous();
+        restore(n - 1, sha, kCandidateRelease, "candidate_size_mismatch");
+        fail_open = true;
+        restore(n, sha, kCandidateRelease, "candidate_hash_unavailable");
+        fail_open = false;
+        restore(n, kGoodSha, kCandidateRelease, "candidate_hash_mismatch");
+        restore(n, sha, kGoodRelease, "candidate_release_mismatch");
+        internal_available = pass != 2;
+        restore(n, sha, kCandidateRelease);
+        assert(!s_sync_calls && stage_writes.empty() && access(candidate.c_str(), F_OK) == 0);
         init();
         sha[0] = sha[0] == '0' ? '1' : '0';
         assert(state(start()) == 3 && status().state == kOtaFailed);
@@ -574,6 +611,19 @@ static void test_journal_upload() {
         assert(!hash_initialized && !bounce);
     }
     init();
+    previous();
+    restore(512, sha, kCandidateRelease, "partial_after_reset");
+    assert(access(partial.c_str(), F_OK) == 0);
+    // A file can match the supplied digest without any embedded marker.
+    std::vector<uint8_t> invalid(4096, 42);
+    FILE *bad = fopen(candidate.c_str(), "wb");
+    assert(bad && fwrite(invalid.data(), 1, invalid.size(), bad) == invalid.size());
+    assert(!fclose(bad));
+    uint8_t digest[32];
+    fake_digest(invalid.data(), invalid.size(), digest);
+    for (size_t i = 0; i < 32; ++i) snprintf(sha + 2 * i, 3, "%02x", digest[i]);
+    restore(invalid.size(), sha, kCandidateRelease, "candidate_release_unavailable");
+    assert(!unlink(candidate.c_str()) && !unlink(partial.c_str()));
 }
 
 int main() {

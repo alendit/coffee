@@ -99,6 +99,7 @@ unsafe extern "C" fn coffee_update_delivered(req: &UpdateRequest, sent: bool) {
 unsafe extern "C" fn coffee_update_current(req: &UpdateRequest) -> bool {
     unsafe { locked(|owner| owner.current(req)) }
 }
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_update_restored(req: Option<&UpdateRequest>) {
     unsafe { locked(|owner| owner.restore(req)) }

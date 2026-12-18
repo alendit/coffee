@@ -95,38 +95,6 @@ bool hash_file(const char *path, uint32_t expected_size, char output[65]) {
     return true;
 }
 
-struct OtaImageFileReader {
-    FILE *file;
-    uint32_t bytes_read;
-    uint32_t next_yield;
-};
-
-size_t read_ota_image_file(void *context, uint8_t *destination,
-                           size_t requested_bytes) {
-    if (context == nullptr || destination == nullptr) return 0;
-    OtaImageFileReader *reader = static_cast<OtaImageFileReader *>(context);
-    size_t count = fread(destination, 1, requested_bytes, reader->file);
-    reader->bytes_read += static_cast<uint32_t>(count);
-    if (reader->bytes_read >= reader->next_yield) {
-        storage_sample_stack();
-        vTaskDelay(1);
-        reader->next_yield = reader->bytes_read + kStorageYieldIntervalBytes;
-    }
-    return count;
-}
-
-bool ota_file_release_id(const char *path, uint32_t image_bytes,
-                         char release_id[65], StorageFiles &files) {
-    FILE *file = fopen(path, "rb");
-    if (file == nullptr) return false;
-    OtaImageFileReader reader = {file, 0, kStorageYieldIntervalBytes};
-    bool found = coffee_ota_find_release_id(read_ota_image_file, &reader,
-                                            image_bytes, release_id,
-                                            files.bytes, sizeof(files.bytes));
-    fclose(file);
-    return found;
-}
-
 bool sync_file(FILE *file) {
     return file != nullptr && fflush(file) == 0 && fsync(fileno(file)) == 0;
 }

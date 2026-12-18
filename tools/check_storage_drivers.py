@@ -74,8 +74,7 @@ def bind_ota(owner):
                                     "mark_running_image_valid"))
     for entry, register, target in (
             ("coffee_ota_confirm_running_main", "a4", confirm),
-            ("coffee_ota_record_set_backup", "a5", main),
-            ("coffee_ota_find_release_id", "a2", address("read_ota_image_file"))):
+            ("coffee_ota_record_set_backup", "a5", main)):
         owner.inputs[address(entry)] = {register: frozenset([target])}
 
 

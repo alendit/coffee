@@ -2,7 +2,6 @@
 #include "data_plane.h"
 #include "coffee_text.h"
 #include "network_stream.h"
-#include "ota_image_identity.h"
 #include "ota_journal.h"
 #include <algorithm>
 #include <cassert>

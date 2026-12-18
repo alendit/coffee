@@ -230,10 +230,9 @@ def verify(rust):
                 "coffee_shot_store_apply_event", "coffee_shot_store_apply_loss",
                 "coffee_receive_execute", "coffee_update_loaded",
                 "coffee_update_activating", "coffee_update_current", "coffee_update_journal",
-                "coffee_update_restored",
                 "coffee_update_waiting", "coffee_update_state",
                 "coffee_ota_confirm_running_main", "coffee_ota_record_set_backup",
-                "coffee_ota_find_release_id", "coffee_slot_select_recovery",
+                "coffee_slot_select_recovery",
                 "esp_ota_set_boot_partition", "esp_ota_mark_app_valid_cancel_rollback"}
     if missing := (required | sqlite.SCALARS | sqlite.BINDINGS) - linked:
         raise ValueError(f"missing storage application paths to {sorted(missing)}")
@@ -253,6 +252,17 @@ def verify(rust):
                 "coffee_net_spawn", "coffee_net_delete_task", "coffee_net_free"}
     if missing := required - operations:
         raise ValueError(f"missing USB storage operations {sorted(missing)}")
+    # The same bounded read now supplies both candidate checks. Require
+    # their production paths from the readback pass, independently of
+    # the hash and scanner used on the live network stream.
+    readers = [pc for pc in worker if graph[pc]["name"] == "coffee::ota::readback::digest"]
+    required = {"coffee_stage_reader", "coffee_stage_read", "fread",
+                "mbedtls_sha256_update", "mbedtls_sha256_finish",
+                "<coffee::ota::identity::Scanner>::feed", "coffee_slot_close"}
+    inspected = {graph.get(t, rust["functions"].get(t, {})).get("name")
+                 for pc in reachable(readers) for t in graph[pc]["callees"]}
+    if missing := required - inspected:
+        raise ValueError(f"missing update readback paths to {sorted(missing)}")
     deletion = [pc for pc in worker if graph[pc]["name"] == "coffee_net_delete_task"]
     required = {"vTaskDeleteWithCaps", "prvTaskDeleteWithCaps", "vTaskDelete",
                 ble.radio.DELETE, ble.radio.CLEANUP, *ble.radio.DESTRUCTORS,
