@@ -995,26 +995,7 @@ void process_ota_nonconfirm_command(const OtaCommand &command, bool mounted,
 __attribute__((noinline))
 void process_ota_command(const OtaCommand &command, bool mounted,
         StorageFiles &files) {
-    if (command.kind == kOtaCommandPocReceiveBegin) {
-        process_usb_ota_poc_receive_begin(command, mounted);
-        return;
-    }
-    if (command.kind == kOtaCommandPocReceiveWrite) {
-        process_usb_ota_poc_receive_write(command);
-        return;
-    }
-    if (command.kind == kOtaCommandPocReceiveHttpStream) {
-        process_usb_ota_poc_http_stream(command, mounted);
-        return;
-    }
-    if (command.kind == kOtaCommandPocReceiveFinish) {
-        process_usb_ota_poc_receive_finish(command);
-        return;
-    }
-    if (command.kind == kOtaCommandPocReceiveAbort) {
-        process_usb_ota_poc_receive_abort(command);
-        return;
-    }
+    if (coffee_receive_execute(&command, mounted)) return;
     if (command.kind == kOtaCommandPocProvision) {
         process_usb_ota_poc_provision(command, mounted);
         return;

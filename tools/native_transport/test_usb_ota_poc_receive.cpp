@@ -16,8 +16,10 @@
 #include <unistd.h>
 #include <vector>
 
+static uint32_t removed;
 static int ignore_remove(const char *path) {
-    (void)path;
+    assert(!strcmp(path, COFFEE_USB_OTA_POC_SLOT1_PATH));
+    ++removed;
     return 0;
 }
 #define remove ignore_remove
@@ -48,7 +50,6 @@ static coffee_usb_ota_poc_lookup_t s_usb_ota_poc_lookup =
 static uint8_t *client_block;
 static uint32_t client_lease, client_offset;
 static FILE *s_ota_upload_file = nullptr;
-static bool s_usb_ota_poc_receive_hash_active = false;
 static FILE *s_usb_ota_poc_receive_file = nullptr;
 static mbedtls_sha256_context s_usb_ota_poc_receive_hash = {};
 static int s_lock = 0;
@@ -64,6 +65,7 @@ static uint32_t s_write_calls = 0;
 static uint32_t s_free_calls = 0;
 static uint32_t s_persist_calls = 0;
 static bool s_fail_short_write = false;
+static bool hash_initialized, fail_hash_start, fail_close, fail_open;
 static bool s_fail_hash_update = false;
 static bool s_fail_sync = false;
 static bool s_fail_persist = false;
@@ -87,12 +89,14 @@ static size_t test_fwrite(const void *data, size_t size, size_t count,
 }
 
 static void mbedtls_sha256_init(mbedtls_sha256_context *context) {
+    assert(!s_lock && !hash_initialized);
+    hash_initialized = true;
     context->bytes.clear();
     context->active = false;
 }
 
 static int mbedtls_sha256_starts(mbedtls_sha256_context *context, int is384) {
-    if (is384) return -1;
+    if (is384 || fail_hash_start) return -1;
     context->bytes.clear();
     context->active = true;
     return 0;
@@ -124,6 +128,8 @@ static int mbedtls_sha256_finish(mbedtls_sha256_context *context,
 }
 
 static void mbedtls_sha256_free(mbedtls_sha256_context *context) {
+    assert(!s_lock && hash_initialized);
+    hash_initialized = false;
     context->bytes.clear();
     context->active = false;
 }
@@ -138,7 +144,7 @@ static bool sync_file(FILE *file) {
 
 static void storage_set_operation(const char *, bool) {}
 
-static bool coffee_usb_ota_poc_nvs_persist(
+extern "C" bool coffee_usb_ota_poc_nvs_persist(
     const coffee_usb_ota_poc_record_t *record) {
     assert(!s_lock);
     if (record->state == COFFEE_USB_OTA_POC_READY) {
@@ -178,7 +184,16 @@ static FILE *open_slot(const char *path, const char *mode) {
     assert(s_usb_ota_poc_record.state == COFFEE_USB_OTA_POC_GOOD);
     assert(!strcmp(path, COFFEE_USB_OTA_POC_SLOT1_PATH) && !strcmp(mode, "wb"));
     ++opened;
-    return tmpfile();
+    if (fail_open) return nullptr;
+    s_usb_ota_poc_receive_file = tmpfile();
+    return s_usb_ota_poc_receive_file;
+}
+
+static int close_slot(FILE *file) {
+    assert(!s_lock && file == s_usb_ota_poc_receive_file);
+    s_usb_ota_poc_receive_file = nullptr;
+    const int result = fclose(file);
+    return fail_close ? -1 : result;
 }
 
 static void publish_usb_ota_poc(
@@ -196,32 +211,19 @@ static void vTaskDelay(int);
 // COFFEE_RECEIVE_PLATFORM
 
 #define fopen open_slot
+#define fclose close_slot
 #include "usb_receiver.inc.hpp"
 #undef fopen
+#undef fclose
 #include "usb_receiver_api.inc.hpp"
 
 static void run_worker(const OtaCommand &command) {
-    switch (command.kind) {
-        case kOtaCommandPocReceiveBegin:
-            process_usb_ota_poc_receive_begin(command, true);
-            break;
-        case kOtaCommandPocReceiveWrite:
-            process_usb_ota_poc_receive_write(command);
-            break;
-        case kOtaCommandPocReceiveFinish:
-            process_usb_ota_poc_receive_finish(command);
-            break;
-        case kOtaCommandPocReceiveAbort:
-            process_usb_ota_poc_receive_abort(command);
-            break;
-        case kOtaCommandPocReceiveHttpStream:
-            s_http_job_id = command.job_id;
-            process_usb_ota_poc_http_stream(command, true);
-            coffee_data_job_t result;
-            assert(coffee_job_read(command.job_id, &result));
-            s_http_job_state = result.state;
-            break;
-        default: assert(false);
+    assert(coffee_receive_execute(&command, true));
+    if (command.kind == kOtaCommandPocReceiveHttpStream) {
+        s_http_job_id = command.job_id;
+        coffee_data_job_t result;
+        assert(coffee_job_read(command.job_id, &result));
+        s_http_job_state = result.state;
     }
 }
 
@@ -246,13 +248,14 @@ static void vTaskDelay(int) {
 }
 
 static void prepare() {
-    assert(!s_usb_ota_poc_receive_file && !coffee_update_busy());
+    assert(!s_usb_ota_poc_receive_file && !hash_initialized && !coffee_update_busy());
     assert(coffee_usb_ota_poc_record_init(&s_usb_ota_poc_record, 10,
                                           kGoodSha, kGoodRelease));
     s_usb_ota_poc_status_record = s_usb_ota_poc_record;
     s_http_job_id = s_http_job_state = 0;
     s_sync_calls = s_write_calls = s_free_calls = s_persist_calls = 0;
-    hash_calls = opened = 0;
+    removed = hash_calls = opened = 0;
+    fail_open = fail_close = fail_hash_start = false;
     s_fail_short_write = s_fail_hash_update = s_fail_sync = s_fail_persist = false;
     client_lease = client_offset = 0;
     client_block = nullptr;
@@ -354,7 +357,17 @@ int main() {
     refuse_send = false;
     s_fail_persist = true;
     assert(!begin(sizeof(kImage), expected_sha));
-    assert(!opened && s_free_calls == 2);
+    assert(!opened && s_free_calls == 2 && !removed);
+    prepare();
+    fail_open = true;
+    assert(!begin(sizeof(kImage), expected_sha));
+    assert(opened == 1 && s_free_calls == 1 && removed == 1);
+    prepare();
+    fail_hash_start = true;
+    assert(!begin(sizeof(kImage), expected_sha));
+    assert(opened == 1 && s_free_calls == 1 && removed == 1);
+    assert(!hash_initialized && !s_usb_ota_poc_receive_file);
+
     reset(sizeof(kImage), expected_sha);
     delay_send = true;
     memcpy(client_block, kImage, 16);
@@ -390,7 +403,7 @@ int main() {
     assert(stats.slot == 1);
     assert(stats.generation == finished_record.generation);
     assert(stats.generation > 0);
-    assert(!coffee_update_busy() && s_free_calls == 1);
+    assert(!coffee_update_busy() && s_free_calls == 1 && !removed);
     assert(!coffee_data_plane_usb_ota_poc_receive_abort(completed_lease));
     assert(s_usb_ota_poc_record.state == COFFEE_USB_OTA_POC_READY);
     assert(s_sync_calls == 1 && s_persist_calls == 1 && s_free_calls == 1);
@@ -440,6 +453,12 @@ int main() {
     assert(!coffee_data_plane_usb_ota_poc_receive_finish(client_lease, &stats, &finished_record));
     assert(s_usb_ota_poc_record.state == COFFEE_USB_OTA_POC_GOOD &&
            s_sync_calls == 1 && s_persist_calls == 0 && s_free_calls == 1);
+
+    reset(sizeof(kImage), expected_sha);
+    write_full_image();
+    fail_close = true;
+    assert(!coffee_data_plane_usb_ota_poc_receive_finish(client_lease, &stats, &finished_record));
+    assert(s_sync_calls == 1 && !s_persist_calls && s_free_calls == 1 && removed == 1);
 
     reset(sizeof(kImage), expected_sha);
     write_full_image();

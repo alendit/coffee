@@ -8,7 +8,13 @@ use super::{
 use crate::snapshots::{UpdateRequest, UploadStatus};
 use core::{cell::UnsafeCell, ptr::NonNull, slice};
 mod receive;
+#[cfg(any(feature = "update-host", target_arch = "xtensa"))]
+pub(super) mod slot;
 
+#[cfg_attr(
+    not(any(feature = "update-host", target_arch = "xtensa")),
+    allow(dead_code)
+)]
 pub(super) struct Buffer(NonNull<u8>);
 
 struct Shared(UnsafeCell<Update>);

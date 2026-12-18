@@ -261,10 +261,8 @@ class FirmwareReceiptTests(unittest.TestCase):
                     elif change == "telemetry":
                         rust["platform"]["roots"]["coffee_telemetry_task"]["prefix_bytes"] = 16
                     elif change in ("detached_recorder", "detached_receiver"):
-                        # Closed Rust subtrees have incoming edges in the
-                        # platform graph and bodies in the Rust graph.
                         graph = rust["platform"]["functions"]
-                        name = ("coffee_receive_synced" if change == "detached_receiver"
+                        name = ("coffee_receive_execute" if change == "detached_receiver"
                                 else "coffee_cycle_live")
                         address = next(a for a, n in rust["functions"].items()
                                        if n["name"] == name)

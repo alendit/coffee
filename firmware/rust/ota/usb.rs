@@ -5,6 +5,8 @@ use super::record::{Id, MAX_IMAGE, crc32, read_hex};
 use core::mem::{MaybeUninit, offset_of};
 pub(super) mod receive;
 mod status;
+#[cfg(any(feature = "update-host", target_arch = "xtensa"))]
+pub(super) mod worker;
 
 const GOOD: u8 = 1;
 const READY: u8 = 2;
@@ -170,6 +172,7 @@ pub unsafe extern "C" fn coffee_usb_ota_poc_record_init(
     record.advance(GOOD)
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn coffee_usb_ota_poc_begin_upload(
     record: Option<&mut Authority>,
@@ -182,29 +185,19 @@ pub unsafe extern "C" fn coffee_usb_ota_poc_begin_upload(
     let (Some(r), Some(out)) = (record, out) else {
         return false;
     };
-    if !r.valid()
-        || r.generation() == u32::MAX
-        || !matches!(r.state, GOOD | READY)
-        || !(1..=MAX_IMAGE).contains(&size)
-    {
-        return false;
-    }
     let (Some(digest), Some(release)) =
         (unsafe { (read_hex::<true>(digest), read_hex::<true>(release)) })
     else {
         return false;
     };
-    out.write(Upload {
-        size,
-        digest: *digest,
-        release: *release,
-        target: r.good ^ 1,
-        fail_boot: fail.into(),
-    });
-    r.slots[r.alternate()] = Slot::EMPTY;
-    r.advance(GOOD)
+    let Some(value) = r.begin(size, digest, release, fail) else {
+        return false;
+    };
+    out.write(value);
+    true
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn coffee_usb_ota_poc_finish_upload(
     record: Option<&mut Authority>,
@@ -216,32 +209,12 @@ pub unsafe extern "C" fn coffee_usb_ota_poc_finish_upload(
     let (Some(r), Some(up)) = (record, upload) else {
         return false;
     };
-    if !r.valid()
-        || r.generation() == u32::MAX
-        || r.state != GOOD
-        || up.target != r.good ^ 1
-        || up.fail_boot > 1
-        || size != up.size
-        || !(1..=MAX_IMAGE).contains(&size)
-        || !r.slots[r.alternate()].empty()
-    {
-        return false;
-    }
     let (Some(digest), Some(release)) =
         (unsafe { (read_hex::<true>(digest), read_hex::<true>(release)) })
     else {
         return false;
     };
-    if digest != &up.digest || release != &up.release {
-        return false;
-    }
-    r.slots[r.alternate()] = Slot {
-        size: size.to_le_bytes(),
-        digest: *digest,
-        release: *release,
-    };
-    r.fail_boot = up.fail_boot;
-    r.advance(READY)
+    r.finish(up, size, digest, release)
 }
 
 #[unsafe(no_mangle)]

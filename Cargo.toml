@@ -17,6 +17,8 @@ brew-host = []
 pump-host = ["sqlite-host"]
 # Link the production body reader with the host socket and queue adapters.
 stream-host = []
+# Link the storage worker to host slot, digest and queue operations.
+update-host = ["stream-host"]
 # Link the boot health deadline to a deterministic platform clock.
 watch-host = []
 # The host storage runner links the same SQLite amalgamation as the board.

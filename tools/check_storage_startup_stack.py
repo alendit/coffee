@@ -60,31 +60,20 @@ FUNCTION_MATCHERS = {
     "initialize_shot_store": lambda name:
         "initialize_shot_store" in name and "::{lambda" not in name,
     "process_ota_command": lambda name: "process_ota_command" in name,
-    "process_usb_ota_poc_receive_begin": lambda name:
-        "process_usb_ota_poc_receive_begin" in name,
-    "process_usb_ota_poc_receive_finish": lambda name:
-        "process_usb_ota_poc_receive_finish" in name and "::hex" not in name,
-    "write_usb_ota_poc_block": lambda name:
-        "write_usb_ota_poc_block(" in name,
+    "coffee_receive_execute": lambda name: name == "coffee_receive_execute",
+    "coffee_slot_write": lambda name: name == "coffee_slot_write",
+    "coffee_slot_hash_update": lambda name: name == "coffee_slot_hash_update",
     "coffee_network_stream_start": lambda name: name == "coffee_network_stream_start",
     "coffee_network_stream_next": lambda name: name == "coffee_network_stream_next",
     "coffee_network_stream_release": lambda name: name == "coffee_network_stream_release",
     "coffee_network_stream_finish": lambda name: name == "coffee_network_stream_finish",
     "process_usb_ota_poc_provision": lambda name:
         "process_usb_ota_poc_provision" in name and "::hex" not in name,
-    "fail_usb_ota_poc_receive_begin": lambda name:
-        "fail_usb_ota_poc_receive_begin" in name,
-    "usb_ota_poc_receive_cleanup": lambda name:
-        "usb_ota_poc_receive_cleanup(" in name,
     "usb_ota_poc_reserve_storage": lambda name:
         name.endswith("usb_ota_poc_reserve_storage()"),
     "usb_ota_poc_release_storage": lambda name:
         name.endswith("usb_ota_poc_release_storage()"),
-    "complete_usb_ota_poc_command": lambda name:
-        "complete_usb_ota_poc_command(" in name,
     "sync_file": lambda name: "sync_file(__sFILE*)" in name,
-    "coffee_usb_ota_poc_finish_upload": lambda name:
-        name == "coffee_usb_ota_poc_finish_upload",
     "coffee_usb_ota_poc_nvs_persist": lambda name:
         name == "coffee_usb_ota_poc_nvs_persist",
     "mbedtls_sha256_update": lambda name: name == "mbedtls_sha256_update",
@@ -183,21 +172,17 @@ COMPILED_FRAME_BUDGETS = {
     "load_usb_ota_poc_state_and_diagnostics": 512,
     "initialize_shot_store": 512,
     "process_ota_command": 512,
-    "process_usb_ota_poc_receive_begin": 640,
-    "process_usb_ota_poc_receive_finish": 640,
-    "write_usb_ota_poc_block": 512,
+    "coffee_receive_execute": 512,
+    "coffee_slot_write": 256,
+    "coffee_slot_hash_update": 256,
     "coffee_network_stream_start": 512,
     "coffee_network_stream_next": 256,
     "coffee_network_stream_release": 128,
     "coffee_network_stream_finish": 512,
     "process_usb_ota_poc_provision": 768,
-    "fail_usb_ota_poc_receive_begin": 256,
-    "usb_ota_poc_receive_cleanup": 256,
     "usb_ota_poc_reserve_storage": 256,
     "usb_ota_poc_release_storage": 256,
-    "complete_usb_ota_poc_command": 256,
     "sync_file": 256,
-    "coffee_usb_ota_poc_finish_upload": 256,
     "coffee_usb_ota_poc_nvs_persist": 256,
     "mbedtls_sha256_update": 256,
     "mbedtls_sha256_finish": 256,
@@ -311,14 +296,7 @@ CALL_EDGES = (
     ("journal_select", "ota_record_valid"),
     ("ota_record_valid", "ota_record_crc32"),
     ("process_ota_command", "process_usb_ota_poc_provision"),
-    ("process_ota_command", "usb_ota_poc_receive_cleanup"),
-    ("process_ota_command", "complete_usb_ota_poc_command"),
-    ("process_ota_command", "write_usb_ota_poc_block"),
-    ("process_ota_command", "coffee_network_stream_start"),
-    ("process_ota_command", "coffee_network_stream_next"),
-    ("process_ota_command", "coffee_network_stream_release"),
-    ("process_ota_command", "coffee_network_stream_finish"),
-    ("process_ota_command", "sync_file"),
+    ("process_ota_command", "coffee_receive_execute"),
 ) + tuple(zip(THERMAL_FIT_SELECT_PATH, THERMAL_FIT_SELECT_PATH[1:]))
 
 SHOT_STORE_SQL_PREPARE_PATH = (
@@ -531,35 +509,15 @@ def _usb_ota_poc_storage_depths(owner_frames, frames,
     """Conservatively bound the native dual-slot receive/provision owner paths."""
     owner = sum(owner_frames)
     return {
-        "POC receive begin": owner + sum(frames[name] for name in (
-            "fail_usb_ota_poc_receive_begin",
-            "usb_ota_poc_receive_cleanup",
-            "usb_ota_poc_reserve_storage",
-            "usb_ota_poc_release_storage",
-            "coffee_usb_ota_poc_nvs_persist")) + io_allowance,
-        "POC receive block write": owner + max(
-            frames["write_usb_ota_poc_block"] + max(
-                frames["stdio_fwrite"], frames["mbedtls_sha256_update"]),
-            frames["complete_usb_ota_poc_command"]) + io_allowance,
-        "POC HTTP receive stream": owner + max(
-                frames["coffee_network_stream_start"],
-                frames["coffee_network_stream_next"],
-                frames["coffee_network_stream_release"],
-                frames["coffee_network_stream_finish"],
-                frames["write_usb_ota_poc_block"] + max(
-                    frames["stdio_fwrite"],
-                    frames["mbedtls_sha256_update"]),
-                frames["sync_file"]) + io_allowance,
-        "POC receive finalizer": owner + sum(frames[name] for name in (
-            "sync_file", "stdio_fclose",
-            "mbedtls_sha256_finish", "coffee_usb_ota_poc_finish_upload",
-            "coffee_usb_ota_poc_nvs_persist", "usb_ota_poc_receive_cleanup",
-            "complete_usb_ota_poc_command")) + io_allowance,
+        # The Rust worker now owns all five commands. This prefix
+        # includes retained frames inside the HTTP stream and file loans.
+        "POC receive": owner + frames["coffee_receive_execute"] +
+            max(frames["coffee_slot_write"], frames["coffee_slot_hash_update"]) +
+            io_allowance,
         "POC initial provision": owner + sum(frames[name] for name in (
             "process_usb_ota_poc_provision", "usb_ota_poc_reserve_storage",
             "usb_ota_poc_release_storage", "sync_file", "stdio_fwrite",
-            "mbedtls_sha256_update", "coffee_usb_ota_poc_nvs_persist",
-            "complete_usb_ota_poc_command")) + io_allowance,
+            "mbedtls_sha256_update", "coffee_usb_ota_poc_nvs_persist")) + io_allowance,
     }
 
 
@@ -655,8 +613,8 @@ def _source_callers():
         "storage_service": (
             ("data_plane_storage_worker.inc.hpp", "void storage_service("),),
         "process_ota_command": (
-            ("usb_receiver.inc.hpp",
-             "void process_usb_ota_poc_http_stream("),),
+            ("data_plane_ota_processing.inc.hpp",
+             "void process_ota_command("),),
         "coffee_shot_store_open": (
             ("shot_store_lifecycle.inc.hpp",
              'extern "C" int coffee_shot_store_open('),),
@@ -968,20 +926,10 @@ def _check_source_invariants(source, shot_store_source,
 
     poc_router_source = _source_function_body(source, "void process_ota_command(")
     for call in (
-            "process_usb_ota_poc_receive_begin(command, mounted)",
-            "process_usb_ota_poc_receive_write(command)",
-            "process_usb_ota_poc_http_stream(command, mounted)",
-            "process_usb_ota_poc_receive_finish(command)",
-            "process_usb_ota_poc_receive_abort(command)",
+            "coffee_receive_execute(&command, mounted)",
             "process_usb_ota_poc_provision(command, mounted)"):
         if call not in poc_router_source:
             raise RuntimeError("storage OTA router no longer dispatches %s" % call)
-    poc_writer_source = _source_function_body(
-        source, "const char *write_usb_ota_poc_block(")
-    if "fwrite(buffer, 1, length" not in poc_writer_source or \
-            "mbedtls_sha256_update(" not in poc_writer_source or \
-            "&s_usb_ota_poc_receive_hash" not in poc_writer_source:
-        raise RuntimeError("POC shared block writer must write and hash each block")
 
     helper_signature = (
         "coffee_usb_ota_poc_lookup_t load_usb_ota_poc_state_and_diagnostics(")
@@ -1279,10 +1227,6 @@ def _check_elf(elf, toolchain_dir, rust=None):
     if (confirm_handler is None) != (nonconfirm_handler is None):
         raise RuntimeError("compiled OTA confirmation split is incomplete")
     split_confirmation_route = confirm_handler is not None
-    poc_writer_targets = _indirect_call_targets(
-        objdump, elf, symbols["write_usb_ota_poc_block"])
-    if not {"fwrite", "mbedtls_sha256_update"}.issubset(poc_writer_targets):
-        raise RuntimeError("compiled POC shared writer no longer writes and hashes blocks")
     loop_edges = _compiled_call_edges(objdump, elf, symbols["storage_service"])
     if not any("process_ota_command" in target for _kind, target in loop_edges):
         raise RuntimeError("compiled direct call edge missing: storage_service -> process_ota_command")
@@ -1428,12 +1372,11 @@ def _check_elf(elf, toolchain_dir, rust=None):
     tasks._verify_callbacks(objdump, elf, table, [symbols["storage_dispatch"][0], 0])
     # Charge all retained Rust frames on every return through this driver.
     frame_sizes["storage_dispatch"] += owner
-    # Unlike the prior single C++ driver frame these entries can now
-    # retain Rust resource ownership and queue frames at platform calls.
-    for suffix in ("start", "next", "release", "finish"):
-        name = "coffee_network_stream_" + suffix
-        frame_sizes[name] = max(rust["entry_peaks_bytes"][name],
-                                rust["retained_at_callback_bytes"][name])
+    # Charge all live Rust frames at the deepest platform transition,
+    # including network setup, join, and release of the final block.
+    name = "coffee_receive_execute"
+    frame_sizes[name] = max(rust["entry_peaks_bytes"][name],
+                            rust["retained_at_callback_bytes"][name])
     for entry in ("coffee_db_apply", *RECIPE_QUERIES, *LEARNING_QUERIES, *DEBUG_QUERIES, *HISTORY_QUERIES):
         frame_sizes[entry] = max(prefixes[entry], rust["entry_peaks_bytes"][entry])
 
@@ -1591,8 +1534,7 @@ def _check_elf(elf, toolchain_dir, rust=None):
     }
     poc_storage_depths = _usb_ota_poc_storage_depths(
         (steady_outer_depth, router_frame), frame_sizes,
-        # Each Rust operation returns before the adapter starts I/O. Include
-        # the Rust cap even if the driver cap is reduced in the future.
+        # Provisioning can also reach the USB record validator.
         io_allowance=max(FILE_CAP, rust_stack.MAX_INTERNAL_BYTES))
 
     known_depth = max(startup_depth, staging_prepare_depth,

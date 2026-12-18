@@ -230,10 +230,7 @@ def verify(rust):
                 "coffee_net_queue", "coffee_net_delete_queue",
                 io.DISPATCH, "coffee_storage_route",
                 "coffee_shot_store_apply_event", "coffee_shot_store_apply_loss",
-                "coffee_receive_opening", "coffee_receive_opened", "coffee_receive_release",
-                "coffee_receive_block", "coffee_receive_wrote", "coffee_receive_body",
-                "coffee_receive_unsynced", "coffee_receive_synced", "coffee_receive_ready",
-                "coffee_receive_finished", "coffee_receive_complete", "coffee_receive_storage",
+                "coffee_receive_execute", "coffee_receive_storage",
                 "coffee_update_activating", "coffee_update_current", "coffee_update_journal",
                 "coffee_update_synced", "coffee_update_restored", "coffee_update_opened",
                 "coffee_update_waiting", "coffee_update_wrote", "coffee_update_state",
@@ -242,6 +239,24 @@ def verify(rust):
                 "esp_ota_set_boot_partition", "esp_ota_mark_app_valid_cancel_rollback"}
     if missing := (required | sqlite.SCALARS | sqlite.BINDINGS) - linked:
         raise ValueError(f"missing storage application paths to {sorted(missing)}")
+    # The USB dispatch must itself reach these operations, even when
+    # sharing a driver with legacy uploads would hide a missing edge.
+    workers = [pc for pc in callbacks if graph[pc]["name"] == "coffee_receive_execute"]
+    if len(workers) != 1:
+        raise ValueError("unverified USB storage worker")
+    operations = {graph[pc]["name"] for pc in reachable(workers)}
+    required = {"coffee_slot_lock", "coffee_slot_clock", "coffee_slot_storage",
+                "coffee_slot_current", "coffee_slot_publish", "coffee_slot_free",
+                "coffee_slot_remove", "coffee_slot_open", "coffee_slot_unbuffered",
+                "coffee_slot_write", "coffee_slot_sync", "coffee_slot_close",
+                "coffee_slot_hash_begin", "coffee_slot_hash_update", "coffee_slot_hash_end",
+                "coffee_slot_hash_free", "coffee_slot_job", "coffee_slot_receiving",
+                "coffee_slot_prefix",
+                "coffee_usb_ota_poc_nvs_persist", "fopen", "fwrite", "fclose",
+                "fsync", "mbedtls_sha256_update", "mbedtls_sha256_finish",
+                "coffee_net_spawn", "coffee_net_delete_task", "coffee_net_free"}
+    if missing := required - operations:
+        raise ValueError(f"missing USB storage operations {sorted(missing)}")
     storage = reachable(roots[k]["address"] for k in io.ROOTS)
     required = {"sdspi_host_do_transaction", "vfs_fat_read", "vfs_fat_write", "vfs_fat_fsync",
                 "nvs_commit", "esp_sha_dma", "spi_bus_add_device", "spi_device_polling_end"}

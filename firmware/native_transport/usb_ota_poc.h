@@ -144,6 +144,7 @@ bool coffee_usb_ota_poc_record_valid(
 bool coffee_usb_ota_poc_record_init(
     coffee_usb_ota_poc_record_t *record, uint32_t size_bytes,
     const char *sha256, const char *release_id);
+#ifndef ESP_PLATFORM
 bool coffee_usb_ota_poc_begin_upload(
     coffee_usb_ota_poc_record_t *record, uint32_t expected_size_bytes,
     const char *expected_sha256, const char *expected_release_id,
@@ -152,6 +153,7 @@ bool coffee_usb_ota_poc_finish_upload(
     coffee_usb_ota_poc_record_t *record,
     const coffee_usb_ota_poc_upload_t *upload, uint32_t actual_size_bytes,
     const char *actual_sha256, const char *actual_release_id);
+#endif
 bool coffee_usb_ota_poc_candidate_matches(
     const coffee_usb_ota_poc_record_t *record, uint32_t expected_generation,
     uint8_t expected_slot, uint32_t expected_size_bytes,

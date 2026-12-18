@@ -61,24 +61,16 @@ bool coffee_update_dual_status(const coffee_usb_ota_poc_record_t *record,
     const char *id, const coffee_usb_ota_poc_upload_t *receiving, uint32_t durable,
     bool failed, coffee_ota_upload_status_t *out);
 bool coffee_update_busy();
+// Only the storage task may dispatch a request. No lock is held on entry.
+bool coffee_receive_execute(const coffee_update_request_t *request, bool mounted);
 bool coffee_receive_control(bool claim);
 bool coffee_receive_storage(bool claim);
 bool coffee_receive_claim(coffee_update_request_t *req, uint8_t *block, const coffee_usb_ota_poc_record_t *current);
 void coffee_receive_refused(const coffee_update_request_t *req);
-void coffee_receive_complete(uint32_t job, uint8_t state);
 uint8_t coffee_receive_poll(coffee_update_request_t *req, uint64_t wait, coffee_usb_ota_poc_receive_stats_t *stats);
-bool coffee_receive_opening(const coffee_update_request_t *req);
-bool coffee_receive_opened(const coffee_update_request_t *req, const coffee_usb_ota_poc_upload_t *upload);
-uint8_t *coffee_receive_release(uint32_t lease);
-uint8_t *coffee_receive_block(uint32_t lease, uint32_t offset, uint32_t length);
-void coffee_receive_wrote(uint32_t lease, uint32_t length, uint64_t written, uint64_t hashed, uint64_t total);
 uint32_t coffee_receive_http(const char *id, bool abort);
 bool coffee_receive_stream(coffee_update_request_t *req);
-uint8_t *coffee_receive_body(const coffee_update_request_t *req);
-bool coffee_receive_unsynced(uint32_t lease);
 void coffee_receive_synced(uint32_t lease, bool failed);
-bool coffee_receive_ready(uint32_t lease, coffee_usb_ota_poc_upload_t *upload);
-void coffee_receive_finished(uint32_t generation, uint64_t elapsed, uint64_t sync);
 bool coffee_receive_snapshot(coffee_usb_ota_poc_upload_t *upload, uint32_t *durable, bool *failed);
 bool coffee_update_admit(coffee_update_request_t *request, bool usb_blocked,
                          uint64_t now, uint64_t last_activity);

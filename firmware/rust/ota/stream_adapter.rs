@@ -166,7 +166,7 @@ unsafe extern "C" fn coffee_body_task(context: *const c_void) {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_network_stream_start(
+pub(super) unsafe extern "C" fn coffee_network_stream_start(
     fd: i32,
     prefix: *const u8,
     len: usize,
@@ -195,7 +195,10 @@ unsafe extern "C" fn coffee_network_stream_start(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_network_stream_next(bytes: *mut *const u8, length: *mut usize) -> bool {
+pub(super) unsafe extern "C" fn coffee_network_stream_next(
+    bytes: *mut *const u8,
+    length: *mut usize,
+) -> bool {
     if bytes.is_null() || length.is_null() {
         return false;
     }
@@ -214,7 +217,7 @@ unsafe extern "C" fn coffee_network_stream_next(bytes: *mut *const u8, length: *
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn coffee_network_stream_release() {
+pub(super) extern "C" fn coffee_network_stream_release() {
     STREAM.access(|slot| {
         if let Some(tx) = slot.current() {
             tx.release(&BODY);
@@ -224,14 +227,17 @@ extern "C" fn coffee_network_stream_release() {
 
 #[unsafe(no_mangle)]
 extern "C" fn coffee_network_stream_finish() -> *const c_char {
-    let inactive = c"TCP body not active".as_ptr();
+    finish().map_or(ptr::null(), core::ffi::CStr::as_ptr)
+}
+pub(super) fn finish() -> Option<&'static core::ffi::CStr> {
+    let inactive = Some(c"TCP body not active");
     STREAM
         .access(|slot| {
             if !slot.current().is_some_and(|tx| tx.stop(&BODY)) {
                 return inactive;
             }
             slot.retire();
-            BODY.finish().map_or(ptr::null(), |e| e.as_ptr())
+            BODY.finish()
         })
         .unwrap_or(inactive)
 }

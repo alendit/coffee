@@ -130,32 +130,6 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
             _require_direct_call_edge("process_shot_request",
                                       "coffee_db_query", edges)
 
-    def test_source_preflight_rejects_missing_poc_writer_dispatch(self):
-        source = read_native_source("data_plane.cpp")
-        broken_source = source.replace(
-            "process_usb_ota_poc_receive_write(command);",
-            "process_poc_write_removed(command);", 1)
-        self.assertNotEqual(source, broken_source)
-        with self.assertRaisesRegex(
-                RuntimeError,
-                "storage OTA router no longer dispatches "
-                "process_usb_ota_poc_receive_write"):
-            _check_source_invariants(
-                broken_source, read_native_source(SHOT_STORE))
-
-    def test_source_preflight_rejects_missing_poc_http_stream_dispatch(self):
-        source = read_native_source("data_plane.cpp")
-        broken_source = source.replace(
-            "process_usb_ota_poc_http_stream(command, mounted);",
-            "process_poc_http_stream_removed(command, mounted);", 1)
-        self.assertNotEqual(source, broken_source)
-        with self.assertRaisesRegex(
-                RuntimeError,
-                "storage OTA router no longer dispatches "
-                "process_usb_ota_poc_http_stream"):
-            _check_source_invariants(
-                broken_source, read_native_source(SHOT_STORE))
-
     def test_poc_nvs_temporaries_are_isolated_from_sql_startup(self):
         source = read_native_source("data_plane.cpp")
         helper_signature = (
@@ -514,38 +488,26 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
     def test_usb_poc_storage_paths_include_handlers_and_keep_stack_reserve(self):
         frames = {
             "process_usb_ota_poc_provision": 544,
-            "write_usb_ota_poc_block": 16,
-            "coffee_network_stream_start": 32,
-            "coffee_network_stream_next": 48,
-            "coffee_network_stream_release": 16,
-            "coffee_network_stream_finish": 32,
-            "fail_usb_ota_poc_receive_begin": 32,
-            "usb_ota_poc_receive_cleanup": 32,
+            "coffee_receive_execute": 464,
+            "coffee_slot_write": 32,
+            "coffee_slot_hash_update": 48,
             "usb_ota_poc_reserve_storage": 32,
             "usb_ota_poc_release_storage": 32,
-            "complete_usb_ota_poc_command": 32,
             "sync_file": 32,
-            "coffee_usb_ota_poc_finish_upload": 48,
             "coffee_usb_ota_poc_nvs_persist": 48,
             "mbedtls_sha256_update": 48,
-            "mbedtls_sha256_finish": 48,
             "stdio_fwrite": 64,
-            "stdio_fclose": 32,
         }
         depths = _usb_ota_poc_storage_depths((96, 48), frames)
         self.assertEqual(depths, {
-            "POC receive begin": 3392,
-            "POC receive block write": 3296,
-            "POC HTTP receive stream": 3296,
-            "POC receive finalizer": 3488,
-            "POC initial provision": 4048,
+            "POC receive": 3728,
+            "POC initial provision": 4016,
         })
         self.assertLessEqual(max(depths.values()), 8192 - 2048)
 
-        frames["coffee_network_stream_next"] += 3000
+        frames["coffee_receive_execute"] += 3000
         oversized_stream = _usb_ota_poc_storage_depths((96, 48), frames)
-        self.assertGreater(oversized_stream["POC HTTP receive stream"],
-                           8192 - 2048)
+        self.assertGreater(oversized_stream["POC receive"], 8192 - 2048)
 
         frames["process_usb_ota_poc_provision"] += 2200
         oversized = _usb_ota_poc_storage_depths((96, 48), frames)
