@@ -161,7 +161,7 @@ def verify_rust_bounds(rust, *, recovery=False):
                    for name, peak in entries.items())):
         raise ValueError("inconsistent Rust entry bounds")
     if recovery:
-        if set(entries) != required or set(external) != {"coffee_recover_slots"}:
+        if set(entries) != required or set(external) != spec.RECOVERY_CALLERS.keys():
             raise ValueError("unexpected recovery entry or driver caller")
         if {name for node in graph.values() for name in node["platform_callees"].values()} != spec.RECOVERY_DRIVERS:
             raise ValueError("missing recovery driver calls")

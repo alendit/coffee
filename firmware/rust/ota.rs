@@ -6,6 +6,10 @@
 mod activation;
 mod identity;
 mod identity_adapter;
+#[cfg(any(feature = "image-host", target_arch = "xtensa"))]
+mod image;
+#[cfg(any(feature = "image-host", target_arch = "xtensa"))]
+mod image_adapter;
 #[cfg(any(feature = "update-host", target_arch = "xtensa"))]
 mod journal;
 #[cfg(any(feature = "update-host", target_arch = "xtensa"))]

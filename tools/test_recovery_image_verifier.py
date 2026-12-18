@@ -1,5 +1,7 @@
 """Production-linked recovery image verification witnesses."""
 
+import json
+import os
 from pathlib import Path
 import shlex
 import shutil
@@ -25,8 +27,6 @@ class RecoveryImageVerifierTests(unittest.TestCase):
             self.skipTest("OpenSSL development files are required by the host SHA shim")
 
         verifier = ROOT / "firmware/recovery/main/recovery_image_verifier.c"
-        recovery_platform = ROOT / "firmware/recovery/main/recovery_platform.c"
-        identity = ROOT / "firmware/native_transport/ota_image_identity.c"
         harness = ROOT / "tools/native_transport/test_recovery_image_verifier.c"
         shims = ROOT / "tools/native_transport/ota_image_verifier_test_shims"
         hooks = shims / "verify_test_hooks.h"
@@ -41,8 +41,8 @@ class RecoveryImageVerifierTests(unittest.TestCase):
                 "-I", str(shims),
                 "-I", str(ROOT / "firmware/recovery/main"),
                 "-I", str(ROOT / "firmware/native_transport"),
-                str(harness), str(verifier), str(identity),
-                str(recovery_platform), *shlex.split(openssl.stdout), *rust_link_args(),
+                str(harness), str(verifier), *shlex.split(openssl.stdout),
+                *rust_link_args(feature="image-host"),
                 "-o", str(binary),
             ]
             built = subprocess.run(command, capture_output=True, text=True,
@@ -52,6 +52,18 @@ class RecoveryImageVerifierTests(unittest.TestCase):
                                        capture_output=True, text=True,
                                        check=False)
             self.assertEqual(completed.returncode, 0, completed.stderr)
+
+            # Exercise the actual multi-segment ESP image and its embedded
+            # identity when the host suite runs against a stamped bundle.
+            if output := os.getenv("COFFEE_BUILD_OUTPUT"):
+                bundle = Path(output)
+                manifest = json.loads((bundle / "manifest.json").read_text())
+                main = manifest["ota"]["firmware"]
+                completed = subprocess.run(
+                    [str(binary), "--verify", str(bundle / main["path"]),
+                     str(main["bytes"]), main["sha256"], manifest["release_id"]],
+                    capture_output=True, text=True, check=False)
+                self.assertEqual(completed.returncode, 0, completed.stderr)
 
 
 if __name__ == "__main__":

@@ -25,11 +25,19 @@ impl Scanner {
         digits: [0; DIGITS],
         matched: 0,
     };
-    #[cfg(any(feature = "update-host", target_arch = "xtensa"))]
+    #[cfg(any(
+        feature = "update-host",
+        feature = "image-host",
+        target_arch = "xtensa"
+    ))]
     pub(super) fn found(&self) -> bool {
         usize::from(self.matched) == COMPLETE
     }
-    #[cfg(any(feature = "update-host", target_arch = "xtensa"))]
+    #[cfg(any(
+        feature = "update-host",
+        feature = "image-host",
+        target_arch = "xtensa"
+    ))]
     pub(super) fn matches(&self, id: &super::record::Id) -> bool {
         self.found() && self.digits == id[..DIGITS] && id[DIGITS] == 0
     }

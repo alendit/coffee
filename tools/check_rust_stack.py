@@ -175,12 +175,19 @@ OTA_COMMON = {"coffee_usb_ota_poc_record_valid", "coffee_ota_record_crc32",
                   "coffee_ota_record_select", "coffee_ota_record_valid"}
 # Direct calls from the single recovery owner. The recovery graph
 # must expand every one down to ROM or a checked leaf. No allowance.
-RECOVERY_DRIVERS = {"coffee_recover_" + operation for operation in (
+SLOT_RECOVERY_DRIVERS = {"coffee_recover_" + operation for operation in (
     "clock", "phase", "stat", "open", "read", "close", "erase", "write",
     "hash_start", "hash_update", "hash_end", "hash_free", "select",
 )} | {"coffee_recovery_yield_image", "coffee_usb_ota_poc_nvs_persist",
      "coffee_usb_ota_poc_nvs_recovery_profile_write", "coffee_usb_ota_poc_nvs_diagnostic_write"}
-RECOVERY_ROOTS = OTA_COMMON | {"coffee_ota_begin", "coffee_ota_advance", "coffee_recover_slots", "coffee_recovery_step",
+IMAGE_DRIVERS = {"coffee_image_" + operation for operation in (
+    "stat", "open", "read", "close", "hash_start", "hash_update", "hash_end", "hash_free",
+)} | {"coffee_recovery_yield_image"}
+RECOVERY_CALLERS = {"coffee_recover_slots": SLOT_RECOVERY_DRIVERS,
+                    "coffee_recovery_verify_image_file": IMAGE_DRIVERS}
+RECOVERY_DRIVERS = SLOT_RECOVERY_DRIVERS | IMAGE_DRIVERS
+RECOVERY_ROOTS = OTA_COMMON | RECOVERY_CALLERS.keys() | {
+    "coffee_ota_begin", "coffee_ota_advance", "coffee_recovery_step",
     "coffee_ota_release_scanner_init", "coffee_ota_release_scanner_update",
     "coffee_ota_release_scanner_finish"}
 ROOTS = OTA_COMMON | {

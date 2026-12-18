@@ -205,6 +205,18 @@ static bool test_distinct_integrity_failures(const char *path) {
                  "release identity", SIZE_MAX));
     CHECK(s_read_bytes == bytes);
 
+    bytes = write_image(path, true, false, false, false, digest);
+    CHECK(bytes > 33);
+    CHECK(verify(path, bytes, digest, TEST_RELEASE_ID, "appended image hash",
+                 bytes - 1));
+    CHECK(s_read_bytes == bytes - 1);
+    CHECK(verify(path, bytes, digest, TEST_RELEASE_ID, "image checksum",
+                 bytes - 33));
+    CHECK(s_read_bytes == bytes - 33);
+    CHECK(verify(path, bytes, digest, TEST_RELEASE_ID, "image header",
+                 sizeof(esp_image_header_t) - 1));
+    CHECK(verify_with_yield(path, bytes, digest));
+
     bytes = write_image(path, false, true, false, false, digest);
     CHECK(bytes != 0);
     CHECK(verify(path, bytes, digest, TEST_RELEASE_ID, "image checksum",

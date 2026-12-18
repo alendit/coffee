@@ -297,21 +297,38 @@ def verify(rust):
                   if node["name"] in xt.RECOVERY_ROOTS
                   and node["name"] not in rust["retained_at_callback_bytes"]})
     graph = data["functions"]
-    # Join the independently verified Rust and driver graphs. No callback
-    # table can select a target here. Every driver must be reached through
-    # the new Rust entry, even if a legacy path uses that driver too.
-    slots = [pc for pc, n in graph.items() if n["name"] == "coffee_recover_slots"]
-    if len(slots) != 1:
-        raise ValueError("missing recovery slot owner")
-    work = slots[:]
+    # Check each entry separately. Reaching a shared driver through the
+    # other entry cannot establish coverage of a missing transfer.
+    def walk(nodes, start):
+        work = [start]
+        seen = set()
+        while work:
+            pc = work.pop()
+            if pc in nodes and pc not in seen:
+                seen.add(pc)
+                work.extend(nodes[pc]["callees"])
+        return seen
+
+    owners = {}
     expanded = set()
-    while work:
-        pc = work.pop()
-        if pc not in graph or pc in expanded:
-            continue
-        expanded.add(pc)
-        work.extend(graph[pc]["callees"])
-    direct = set()
+    for entry, drivers in xt.RECOVERY_CALLERS.items():
+        root, = [pc for pc, node in graph.items() if node["name"] == entry]
+        owners[entry] = root
+        callers = walk(rust["functions"], root)
+        direct = {name for pc in callers
+                  for name in rust["functions"][pc]["platform_callees"].values()}
+        if direct != drivers:
+            raise ValueError(f"incomplete driver coverage for {entry}")
+        reached = walk(graph, root)
+        expanded.update(reached)
+        effects = {graph[pc]["name"] for pc in reached}
+        required = {"mbedtls_sha256_update", "mbedtls_sha256_finish", "vfs_fat_read", "vTaskDelay"}
+        if entry == "coffee_recover_slots":
+            required.update({"esp_partition_write", "esp_partition_erase_range",
+                             "esp_ota_set_boot_partition", "nvs::NVSHandleSimple::commit()"})
+        if missing := required - effects:
+            raise ValueError(f"missing I/O below {entry}: {sorted(missing)}")
+
     for pc, node in rust["functions"].items():
         imports = node["platform_callees"]
         if pc in graph or imports:
@@ -324,15 +341,6 @@ def verify(rust):
             if (pc not in expanded or target not in expanded or target in rust["functions"]
                     or graph[target]["name"] != name):
                 raise ValueError(f"unverified recovery driver {name}")
-            direct.add(name)
-    if direct != xt.RECOVERY_DRIVERS:
-        raise ValueError("incomplete recovery transfer")
-    effects = {graph[pc]["name"] for pc in expanded}
-    required = {"esp_partition_write", "esp_partition_erase_range", "esp_ota_set_boot_partition",
-                "mbedtls_sha256_update", "mbedtls_sha256_finish", "vfs_fat_read",
-                "nvs::NVSHandleSimple::commit()", "vTaskDelay"}
-    if missing := required - effects:
-        raise ValueError(f"missing recovery slot I/O {sorted(missing)}")
     for a, node in sorted(graph.items(), key=lambda item: item[1]["peak_bytes"]):
         frame = node["frame_bytes"]
         extra = 32 if node["name"] == "s_i2c_start_end_command" else 0
@@ -367,5 +375,6 @@ def verify(rust):
         raise ValueError("insufficient recovery stack")
     print(f"Recovery app_main: {len(graph)} functions, {known[start]} of "
           f"{available(prefix)} B with no SDK subtree allowances.")
-    print(f"Dual-slot recovery uses {known[slots[0]]} B including drivers. "
-          f"The full recovery entry leaves {available(prefix) - known[start]} B.")
+    for name, pc in owners.items():
+        print(f"{name} uses {known[pc]} B including drivers.")
+    print(f"The full recovery entry leaves {available(prefix) - known[start]} B.")

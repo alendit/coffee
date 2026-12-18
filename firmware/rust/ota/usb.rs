@@ -345,6 +345,7 @@ mod recover_adapter;
 
 #[cfg(any(
     feature = "recovery-host",
+    feature = "image-host",
     feature = "update-host",
     target_arch = "xtensa"
 ))]
