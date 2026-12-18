@@ -137,22 +137,8 @@ void sample_shot_thermal_context(TelemetryState *state, uint64_t now,
 
 void telemetry_publish_shot_timer(TelemetryState *state,
         coffee_machine_snapshot_t *snapshot, uint64_t now) {
-    if (state == nullptr || snapshot == nullptr) return;
-    if (state->cleaning->active) {
-        snapshot->timer_state = COFFEE_MACHINE_TIMER_CLEANING;
-    } else if (snapshot->sample_age_ms <= kFreshMs && state->powered) {
-        const uint64_t start_us = state->native_shot_timer_owned ?
-            state->native_shot_start_us : state->shot_started_us;
-        if (start_us != 0 && now >= start_us) {
-            snapshot->timer_state = COFFEE_MACHINE_TIMER_SHOT;
-            snapshot->timer_seconds = static_cast<uint32_t>(
-                (now - start_us) / 1000000ULL);
-        } else if (state->last_shot_ms != 0) {
-            snapshot->timer_state = COFFEE_MACHINE_TIMER_LAST_SHOT;
-            snapshot->timer_seconds = state->last_shot_ms / 1000U;
-        } else {
-            snapshot->timer_state = coffee_machine_temperature_state(
-                snapshot->temperature_c, snapshot->effective_target_temperature_c);
-        }
-    }
+    if (!state || !snapshot) return;
+    snapshot->timer_state = coffee_cycle_timer(&state->cycle, now,
+        state->powered && snapshot->sample_age_ms <= kFreshMs, snapshot->temperature_c,
+        snapshot->effective_target_temperature_c, &snapshot->timer_seconds);
 }

@@ -3,12 +3,12 @@
 void process_telemetry_record(TelemetryState *state,
                               const coffee_capture_record_t &record) {
     coffee_capture_turn_t turn = {};
-    if (state->cleaning->active || record.rx_read_us == 0) turn.now_us = now_us();
+    if (state->cycle->cleaning.active || record.rx_read_us == 0) turn.now_us = now_us();
     turn.admission_us = state->stop_input_admission_us;
     turn.cutoff = state->stop_input_capture_sequence_cutoff;
     turn.run_active = state->stop_input_run_active;
-    coffee_telemetry_route(&state->cleaning, &state->brew_input,
-        &state->brew_input_active, &state->shot_recorder, &record, &turn);
+    coffee_telemetry_route(&state->cycle, &state->brew_input,
+        &state->shot_recorder, &record, &turn);
     if (turn.stop_gap) telemetry_mark_stop_input_gap(state, now_us());
     if (turn.gap) telemetry_gicar_egress_gap(state, now_us());
     if (turn.attach) state->capture_record = &record;
@@ -19,15 +19,7 @@ void process_telemetry_record(TelemetryState *state,
     if (turn.egress) process_gicar_egress_record(state, record);
     if (turn.lcc) {
         state->lcc_bytes += record.length;
-        if (turn.finished) {
-            telemetry_reset_native_shot_timer(state);
-            state->brew_active = -1;
-            state->frames.discard();
-            state->gicar_egress.reset();
-            state->gicar_egress_gap_active = true;
-            state->shot_recorder.qualified_cycle(turn.at_us,
-                state->shot_display_temperature_c, state->shot_display_offset_c, false);
-        }
+        if (turn.finished) state->frames.discard();
         feed_lcc(state, turn.use_output ? record.output_bytes : record.bytes,
                  record.length, turn.at_us);
         if (turn.original) {
@@ -54,14 +46,14 @@ void process_telemetry_input(TelemetryState *state,
         if (state->stop_input_run_active &&
             input.value.scale.received_us < state->stop_input_admission_us)
             return;
-        if (state->cleaning->active) {
-            if (!state->cleaning->preserve_previous_tail) return;
+        if (state->cycle->cleaning.active) {
+            if (!state->cycle->cleaning.preserve_previous_tail) return;
         }
         state->shot_recorder.scale_event(input.value.scale);
     } else if (input.kind == TELEMETRY_INPUT_PRESSURE) {
         s_pressure_input.release();
-        if (state->cleaning->active &&
-            !state->cleaning->preserve_previous_tail) return;
+        if (state->cycle->cleaning.active &&
+            !state->cycle->cleaning.preserve_previous_tail) return;
         state->shot_recorder.pressure_event(input.value.pressure);
     } else if (input.kind == TELEMETRY_INPUT_BREW_LIFECYCLE) {
         process_brew_lifecycle_input(state, input.value.brew_lifecycle);

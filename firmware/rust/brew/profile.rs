@@ -17,7 +17,7 @@ const SHOT_WATER: u32 = 4;
 const FROM_STAGE: u32 = 5;
 const CUP_WEIGHT: u32 = 8;
 pub(crate) const ADVANCE: u32 = 1;
-const FINISH: u32 = 2;
+pub(crate) const FINISH: u32 = 2;
 const ABORT: u32 = 3;
 
 #[derive(Clone, Copy)]

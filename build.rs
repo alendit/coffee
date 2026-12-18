@@ -51,6 +51,7 @@ const RECORDS: &[(&str, &str)] = &[
     ("brew_loading", "Loading"),
     ("brew_input", "Signals"),
     ("cleaning_state", "Cleaning"),
+    ("cycle", "Cycle"),
     ("capture_turn", "CaptureTurn"),
     ("brew_runtime_snapshot", "Snapshot"),
     ("brew_request_snapshot", "Request"),
@@ -474,7 +475,7 @@ fn main() {
                 let (key, value) = entry.split_once('=').unwrap();
                 let name = key.trim().strip_prefix("COFFEE_BREW_LIFECYCLE_").unwrap();
                 let code = value.trim().parse::<u8>().unwrap();
-                writeln!(commands, "const {name}: u8 = {code};").unwrap();
+                writeln!(commands, "pub(crate) const {name}: u8 = {code};").unwrap();
             }
         }
         if prefix == "COFFEE_RX_" {

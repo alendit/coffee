@@ -15,7 +15,7 @@ bool telemetry_take_loss(TelemetryState *state, SensorIngress &sensor, Event &ev
     portENTER_CRITICAL(&s_lock);
     const bool lost = sensor.take_loss_locked(event);
     portEXIT_CRITICAL(&s_lock);
-    return lost && (!state->cleaning->active || state->shot_recorder.tail_active());
+    return lost && (!state->cycle->cleaning.active || state->shot_recorder.tail_active());
 }
 
 void telemetry_apply_scale_drops(TelemetryState *state) {

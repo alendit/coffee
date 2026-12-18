@@ -19,25 +19,13 @@ bool parse_gicar(TelemetryState *state, const coffee_rx_frame_t &frame, uint64_t
     state->brew_input.hot_water_button = frame.water;
     if (at > state->last_frame_us) state->last_frame_us = at;
     state->stale_gap_active = false;
-    if (!state->powered) {
+    const bool power_on = !state->powered;
+    if (power_on) {
         state->powered = true;
         state->powered_at_us = at;
-        state->brew_input_active = -1;
     }
-    switch (coffee_cleaning_buttons(&state->cleaning, &state->brew_input,
-            &state->brew_input_active, &state->shot_recorder,
-            state->shot_started_us, frame.brew != 0, state->meter.view().steam_mode != 0)) {
-        case COFFEE_CLEANING_ENTERED:
-            telemetry_reset_native_shot_timer(state);
-            return true;
-        case COFFEE_CLEANING_HELD:
-            return true;
-        case COFFEE_CLEANING_RELEASED:
-            state->shot_recorder.qualified_cycle(at,
-                state->shot_display_temperature_c, state->shot_display_offset_c, false);
-            return true;
-        default: break;
-    }
+    if (coffee_cleaning_buttons(&state->cycle, &state->brew_input, &state->shot_recorder,
+            frame.brew != 0, state->meter.view().steam_mode != 0, power_on)) return true;
 
     float configured_target_c;
     float steam_target_c;
@@ -49,8 +37,7 @@ bool parse_gicar(TelemetryState *state, const coffee_rx_frame_t &frame, uint64_t
         configured_target_c, steam_target_c,
         state->meter.view().steam_mode_known, state->meter.view().steam_mode);
     const float display_temperature = sensor - sample_profile.display_offset_c;
-    state->shot_display_temperature_c = display_temperature;
-    state->shot_display_offset_c = sample_profile.display_offset_c;
+    coffee_cycle_sample(&state->cycle, display_temperature, sample_profile.display_offset_c);
     ++state->sequence;
     return true;
 }

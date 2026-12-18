@@ -3,13 +3,12 @@
 void pump_strength_startup_gate_notify(TelemetryState *state);
 
 void telemetry_reset_cleaning_edges(TelemetryState *state) {
-    coffee_cleaning_reset(&state->cleaning, &state->brew_input,
-                          &state->brew_input_active);
+    coffee_cleaning_reset(&state->cycle, &state->brew_input);
 }
 
 void telemetry_cleaning_qualification_advance(TelemetryState *state,
         uint64_t now_us_value, bool input_queue_drained) {
-    coffee_cleaning_expire(&state->cleaning, now_us_value, input_queue_drained);
+    coffee_cleaning_expire(&state->cycle, now_us_value, input_queue_drained);
 }
 
 void reset_steam_mode_after_gap(TelemetryState *state, uint64_t rearm_after_us) {

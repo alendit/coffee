@@ -27,15 +27,13 @@ class NativeBrewDataPlaneTests(unittest.TestCase):
         function = _extract_function(
             source, 'extern "C" bool coffee_data_plane_brew_lifecycle(')
         consumer = _extract_function(source, "static void apply_brew_terminal(") + "\n" + \
+            _extract_function(source, "static void record_brew_request(") + "\n" + \
             _extract_function(source, "void process_brew_lifecycle_input(", last=True)
         publish_timer = _extract_function(
             source, "void telemetry_publish_shot_timer(")
         machine_stop = _extract_function(
             source, "static bool telemetry_machine_stop_observed(")
-        egress_timer = _extract_function(
-            source, "bool telemetry_observe_gicar_egress(")
         egress_gap = _extract_function(source, "void telemetry_gicar_egress_gap(")
-        reset_timer = _extract_function(source, "static void telemetry_reset_native_shot_timer(")
         pending_terminal = _extract_function(
             source, "bool telemetry_finish_pending_brew_terminal(", last=True)
         recover_recording = _extract_function(
@@ -50,7 +48,6 @@ class NativeBrewDataPlaneTests(unittest.TestCase):
 
 #include "coffee_text.h"
 #include "shot_recorder.h"
-#include "gicar_egress_parser.hpp"
 #include "shot_store.h"
 #include "data_plane.h"
 #include "brew_observations.hpp"
@@ -140,81 +137,42 @@ uint32_t uxQueueMessagesWaiting(void *handle) {
     return queue.depth;
 }
 
-struct FakeRecorder {
-    CoffeeShotRecorder recorder{};
-    RecorderEventQueue *events;
-    uint8_t stops;
-    uint8_t last_stop_status;
-    uint8_t last_close_reason;
-    uint64_t last_stop_us;
-    void configure(RecorderEventQueue *events,
-                   const coffee_shot_recipe_t *recipe) {
-        recorder.configure(recorder_emit, events, recorder_make_start,
-                           const_cast<coffee_shot_recipe_t *>(recipe));
-    }
-    void native_request(uint64_t at_us, const char *id,
-                        const coffee_shot_start_t *start) {
-        recorder.native_request(at_us, id, start);
-    }
-    void native_admission(uint64_t at_us) { recorder.native_admission(at_us); }
-    void native_start(uint64_t at_us) { recorder.native_start(at_us); }
-    void native_normal_brew_start(uint64_t at_us) {
-        recorder.native_normal_brew_start(at_us);
-    }
-    void profile_transition(const char *id, uint64_t at_us,
-                            const coffee_profile_trace_entry_t &entry) {
-        recorder.profile_transition(id, at_us, entry);
-    }
-    void native_cancel(uint64_t at_us) { recorder.native_cancel(at_us); }
-    void native_stop(uint64_t at_us, uint8_t status, uint8_t close_reason,
-                     const char *stop_reason) {
-        ++stops;
-        last_stop_status = status;
-        last_close_reason = close_reason;
-        last_stop_us = at_us;
-        recorder.native_stop(at_us, status, close_reason, stop_reason);
-    }
-    bool active() const { return recorder.active(); }
-    void stale_machine(uint64_t at) { recorder.stale_machine(at); }
-    void transport_gap(uint64_t at, uint32_t flags) { recorder.transport_gap(at, flags); }
-    void native_close_thermal_recovery(uint64_t at, uint8_t reason) {
-        recorder.native_close_thermal_recovery(at, reason);
-    }
-    bool owns_native_lifecycle(const char *id) const { return recorder.owns_native_lifecycle(id); }
-    void qualified_cycle(uint64_t at_us, float temperature_c,
-                         float display_offset_c, bool machine_running) {
-        recorder.qualified_cycle(at_us, temperature_c, display_offset_c,
-                                 machine_running);
-    }
-};
 struct TelemetryState {
-    FakeRecorder shot_recorder;
-    GicarEgressParser gicar_egress;
-    uint64_t shot_started_us = 0;
-    uint32_t last_shot_ms = 0;
-    uint64_t native_shot_start_us = 0;
-    char native_shot_id[COFFEE_SHOT_ID_BYTES] = {};
-    uint64_t native_shot_stop_us = 0;
-    int brew_active = -1;
-    int brew_input_active = -1;
-    uint64_t shot_recorder_last_us = 0;
-    float shot_display_temperature_c = 94.0f;
-    float shot_display_offset_c = 10.0f;
+    CoffeeShotRecorder shot_recorder{};
+    CoffeeCycle cycle{};
     bool powered = true;
-    bool native_shot_timer_owned = false;
-    bool suppress_egress_brew_edges = false;
-    bool gicar_egress_gap_active = false;
-    bool steam_mode_known = true;
-    bool steam_mode = false;
-    CoffeeCleaning cleaning = {};
     coffee_brew_input_t brew_input = {};
 };
-static void telemetry_reset_cleaning_edges(TelemetryState *state) { state->cleaning = {}; }
+static void forwarded(TelemetryState &state, const uint8_t *bytes, uint64_t at) {
+    coffee_capture_record_t record = {};
+    record.direction = COFFEE_DIR_GICAR_TO_LCC;
+    record.origin = COFFEE_ORIGIN_MIRRORED;
+    record.length = COFFEE_BUILTIN_FRAME_GICAR_REPLY_LENGTH;
+    record.tx_fifo_enqueued = record.length;
+    record.tx_fifo_enqueued_us = at;
+    record.timing_flags = COFFEE_TIMING_TX_ENQUEUE;
+    memcpy(record.bytes, bytes, record.length);
+    coffee_cycle_egress(&state.cycle, &state.brew_input, &state.shot_recorder, &record, at);
+}
+static unsigned stops() {
+    unsigned count = 0;
+    for (unsigned i = 0; i < recorder_events.count; ++i)
+        if (recorder_events.events[i].type == COFFEE_SHOT_EVENT_TERMINAL) ++count;
+    return count;
+}
+static const coffee_shot_event_t &last_stop() {
+    for (unsigned i = recorder_events.count; i; --i) {
+        const auto &event = recorder_events.events[i - 1];
+        if (event.type == COFFEE_SHOT_EVENT_TERMINAL) return event;
+    }
+    assert(false);
+    return recorder_events.events[0];
+}
 bool telemetry_finish_pending_brew_terminal(TelemetryState *state);
 
 ''' + function + "\n" + consumer + "\n" + pending_terminal + "\n" + \
     recover_recording + "\n" + publish_timer + "\n" + machine_stop + "\n" + \
-    reset_timer + "\n" + egress_gap + "\n" + egress_timer + r'''
+    egress_gap + r'''
 int main(void) {
     strcpy(s_recipes.seed_selected().recipe.id, "recipe-at-request");
     s_recipes.seed_selected().recipe.revision = 7;
@@ -288,7 +246,8 @@ int main(void) {
     queue.accept = true;
     TelemetryState state = {};
     state.powered = true;
-    state.shot_recorder.configure(&recorder_events,
+    coffee_cycle_sample(&state.cycle, 94.0f, 10.0f);
+    state.shot_recorder.configure(recorder_emit, &recorder_events, recorder_make_start,
         &s_recipes.seed_requested().recipe);
     assert(coffee_data_plane_brew_lifecycle(
         COFFEE_BREW_LIFECYCLE_REQUEST, 210, 0,
@@ -315,7 +274,7 @@ int main(void) {
 
     process_brew_lifecycle_input(&state, queue.last.value.brew_lifecycle);
     assert(state.shot_recorder.active());
-    assert(state.native_shot_timer_owned && state.shot_started_us == 230 &&
+    assert(state.cycle->native_shot_timer_owned && state.cycle->shot_started_us == 230 &&
            state.brew_input.timer_state == COFFEE_MACHINE_TIMER_SHOT);
     state.brew_input.original_lcc_known = 1U;
     state.brew_input.original_lcc_rx_us = 240U;
@@ -334,11 +293,11 @@ int main(void) {
     payload[0] = 0x08;  // Brew button pressed.
     assert(coffee_builtin_frame_make(COFFEE_BUILTIN_FRAME_GICAR_REPLY,
                                      payload, sizeof(payload), gicar_on));
-    assert(telemetry_observe_gicar_egress(&state, gicar_on, 240));
-    assert(state.brew_active == 1);
-    assert(telemetry_observe_gicar_egress(&state, gicar_off, 250));
-    assert(state.brew_active == 0 && state.shot_started_us == 230 && state.last_shot_ms == 0 &&
-           state.shot_recorder.stops == 0);
+    forwarded(state, gicar_on, 240);
+    assert(state.cycle->brew_active == 1);
+    forwarded(state, gicar_off, 250);
+    assert(state.cycle->brew_active == 0 && state.cycle->shot_started_us == 230 && state.cycle->last_shot_ms == 0 &&
+           stops() == 0);
     telemetry_publish_shot_timer(&state, &timer_snapshot, 2000230);
     assert(timer_snapshot.timer_state == COFFEE_MACHINE_TIMER_SHOT &&
            timer_snapshot.timer_seconds == 2);
@@ -351,11 +310,10 @@ int main(void) {
         COFFEE_SHOT_THERMAL_CLOSE_NONE, "manual_stop"));
     assert(queue.depth == queued_stops && !telemetry_finish_pending_brew_terminal(&state));
     process_brew_lifecycle_input(&state, queue.last.value.brew_lifecycle);
-    assert(state.shot_recorder.stops == 1);
+    assert(stops() == 1);
     assert(!strcmp(recorder_events.events[recorder_events.count - 1U].stop_reason,
                    "manual_stop"));
-    assert(state.shot_recorder.last_stop_status == COFFEE_SHOT_COMPLETE);
-    assert(state.shot_recorder.last_close_reason ==
+    assert(last_stop().thermal_close_reason ==
            COFFEE_SHOT_THERMAL_CLOSE_NONE);
     assert(recorder_events.count >= 2U &&
         recorder_events.events[0].type == COFFEE_SHOT_EVENT_START &&
@@ -365,16 +323,16 @@ int main(void) {
             COFFEE_SHOT_COMPLETE &&
         strcmp(recorder_events.events[0].start.id,
             recorder_events.events[recorder_events.count - 1U].start.id) == 0);
-    assert(!state.native_shot_timer_owned &&
-           state.native_shot_stop_us == 25000230 &&
-           state.last_shot_ms == 25000U && state.shot_started_us == 0);
+    assert(!state.cycle->native_shot_timer_owned &&
+           state.cycle->native_shot_stop_us == 25000230 &&
+           state.cycle->last_shot_ms == 25000U && state.cycle->shot_started_us == 0);
     assert(telemetry_machine_stop_observed(&state, &shot_live));
-    assert(telemetry_observe_gicar_egress(&state, gicar_on, 25000240));
-    assert(telemetry_observe_gicar_egress(&state, gicar_off, 25000250));
+    forwarded(state, gicar_on, 25000240);
+    forwarded(state, gicar_off, 25000250);
     telemetry_publish_shot_timer(&state, &timer_snapshot, 25000400);
     assert(timer_snapshot.timer_state == COFFEE_MACHINE_TIMER_LAST_SHOT &&
            timer_snapshot.timer_seconds == 25U &&
-           state.shot_recorder.stops == 1);
+           stops() == 1);
     assert(!telemetry_finish_pending_brew_terminal(&state));
 
     // The sensor queue is full from REQUEST through START. Execution and
@@ -389,23 +347,23 @@ int main(void) {
         26200000, 0, COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
     assert(s_recipes.seed_status().request.execution_start_us == 26200000);
     telemetry_recover_brew_recording(&state);
-    assert(state.native_shot_start_us == 26200000 && state.shot_recorder.active());
+    assert(state.cycle->native_shot_start_us == 26200000 && state.shot_recorder.active());
     // No next forwarded frame before the control tick. Elapsed time still
     // comes from the execution edge recovered from the pinned request.
     telemetry_gicar_egress_gap(&state, 26200000 + 6176463);
     telemetry_publish_shot_timer(&state, &timer_snapshot, 26200000 + 6376463);
     assert(timer_snapshot.timer_state == COFFEE_MACHINE_TIMER_SHOT &&
            timer_snapshot.timer_seconds == 6 && state.brew_input.timer_known &&
-           state.shot_recorder.active() && state.native_shot_timer_owned);
-    assert(telemetry_observe_gicar_egress(&state, gicar_off, 32700000));
-    assert(!state.gicar_egress_gap_active && state.shot_recorder.active());
+           state.shot_recorder.active() && state.cycle->native_shot_timer_owned);
+    forwarded(state, gicar_off, 32700000);
+    assert(!state.cycle->gicar_egress_gap_active && state.shot_recorder.active());
     assert(coffee_data_plane_brew_lifecycle(COFFEE_BREW_LIFECYCLE_STOP,
         33000000, COFFEE_SHOT_INTERRUPTED, COFFEE_SHOT_THERMAL_CLOSE_STEAM, NULL));
     assert(coffee_data_plane_brew_lifecycle(COFFEE_BREW_LIFECYCLE_REQUEST,
         34000000, 0, COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
     assert(telemetry_finish_pending_brew_terminal(&state));
-    assert(state.shot_recorder.last_stop_us == 33000000 && state.shot_recorder.stops == 2);
-    assert(state.shot_recorder.last_close_reason == COFFEE_SHOT_THERMAL_CLOSE_STEAM);
+    assert(last_stop().event_at_us == 33000000 && stops() == 2);
+    assert(last_stop().thermal_close_reason == COFFEE_SHOT_THERMAL_CLOSE_STEAM);
     assert(s_recipes.seed_status().request.valid && s_recipes.seed_status().request.requested_us == 34000000);
     assert(!telemetry_finish_pending_brew_terminal(&state));
     assert(coffee_data_plane_brew_lifecycle(COFFEE_BREW_LIFECYCLE_CANCEL,
@@ -429,7 +387,8 @@ int main(void) {
     TelemetryState p3c_state = {};
     p3c_state.powered = true;
     RecorderEventQueue p3c_events = {};
-    p3c_state.shot_recorder.configure(&p3c_events,
+    coffee_cycle_sample(&p3c_state.cycle, 94.0f, 10.0f);
+    p3c_state.shot_recorder.configure(recorder_emit, &p3c_events, recorder_make_start,
         &s_recipes.seed_requested().recipe);
     const uint8_t scale_address[6] = {0x65, 0x54, 0x43, 0x32, 0x21, 0x10};
     coffee_shot_scale_event_t scale_event = {};
@@ -439,10 +398,10 @@ int main(void) {
     memcpy(scale_event.address, scale_address, sizeof(scale_address));
     scale_event.count = 1U;
     scale_event.received_us = 300000U;
-    p3c_state.shot_recorder.recorder.scale_event(scale_event);
+    p3c_state.shot_recorder.scale_event(scale_event);
     scale_event.reason = COFFEE_SHOT_SCALE_REASON_STREAM_READY;
     scale_event.received_us = 310000U;
-    p3c_state.shot_recorder.recorder.scale_event(scale_event);
+    p3c_state.shot_recorder.scale_event(scale_event);
     uint32_t scale_sequence = 0;
     auto sample_scale = [&](uint64_t at_us, int32_t weight_cg) {
         scale_event.kind = COFFEE_SHOT_SCALE_SAMPLE;
@@ -453,9 +412,9 @@ int main(void) {
         scale_event.weight_cg = weight_cg;
         scale_event.filtered_weight_cg = weight_cg;
         scale_event.reported_flow_cg_s = 150;
-        p3c_state.shot_recorder.recorder.scale_event(scale_event);
-        p3c_state.shot_recorder.recorder.advance_scale_watermark(at_us);
-        p3c_state.shot_recorder.recorder.advance_scale_watermark(at_us);
+        p3c_state.shot_recorder.scale_event(scale_event);
+        p3c_state.shot_recorder.advance_scale_watermark(at_us);
+        p3c_state.shot_recorder.advance_scale_watermark(at_us);
     };
     for (uint64_t at = 400000U; at < 2000000U; at += 100000U)
         sample_scale(at, 0);
@@ -481,8 +440,8 @@ int main(void) {
     process_brew_lifecycle_input(&p3c_state,
         queue.last.value.brew_lifecycle);
     assert(p3c_state.shot_recorder.active() &&
-           p3c_state.native_shot_timer_owned &&
-           p3c_state.shot_started_us == start_us);
+           p3c_state.cycle->native_shot_timer_owned &&
+           p3c_state.cycle->shot_started_us == start_us);
 
     const uint64_t read_us = 26000000ULL;
     for (uint64_t at = start_us + 200000U; at <= read_us; at += 100000U)
@@ -502,13 +461,13 @@ int main(void) {
     stop_input.brew_button_rx_us = read_us;
     stop_input.brew_button = 0U;
     coffee_shot_live_summary_t live = {};
-    p3c_state.shot_recorder.recorder.live_summary(&live);
+    p3c_state.shot_recorder.live_summary(&live);
     assert(live.phase == COFFEE_SHOT_LIVE_MACHINE &&
            live.start_monotonic_us == start_us && live.shot_id[0] != '\0');
     assert(live.scale_eligible && live.has_last_weight_delta &&
            live.last_weight_delta_cg == 4000 && live.has_cup_onset);
     coffee_shot_stop_scale_sample_t stop_scale = {};
-    p3c_state.shot_recorder.recorder.stop_input_scale_sample(&stop_scale);
+    p3c_state.shot_recorder.stop_input_scale_sample(&stop_scale);
     assert(stop_scale.valid && stop_scale.sequence == scale_sequence);
     BrewObservationOwner observations = {};
     observations.begin_stop_input_run_locked(1U, request_us, 0U);
@@ -602,7 +561,8 @@ int main(void) {
     s_recipes.seed_status().recording_pending = false;
     TelemetryState no_history_state = {};
     RecorderEventQueue no_history_events = {};
-    no_history_state.shot_recorder.configure(&no_history_events,
+    coffee_cycle_sample(&no_history_state.cycle, 94.0f, 10.0f);
+    no_history_state.shot_recorder.configure(recorder_emit, &no_history_events, recorder_make_start,
         &s_recipes.seed_requested().recipe);
     const uint8_t phases[] = {COFFEE_BREW_LIFECYCLE_REQUEST,
                               COFFEE_BREW_LIFECYCLE_ADMISSION};
@@ -618,11 +578,11 @@ int main(void) {
     connected.address_type = connected.count = 1;
     memcpy(connected.address, scale_address, sizeof(scale_address));
     connected.received_us = 30100000U;
-    no_history_state.shot_recorder.recorder.scale_event(connected);
+    no_history_state.shot_recorder.scale_event(connected);
     connected.reason = COFFEE_SHOT_SCALE_REASON_STREAM_READY;
     connected.received_us = 30200000U;
-    no_history_state.shot_recorder.recorder.scale_event(connected);
-    no_history_state.shot_recorder.recorder.advance_scale_watermark(31000000U);
+    no_history_state.shot_recorder.scale_event(connected);
+    no_history_state.shot_recorder.advance_scale_watermark(31000000U);
     assert(coffee_data_plane_brew_lifecycle(COFFEE_BREW_LIFECYCLE_START,
         32000000U, 0, COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
     process_brew_lifecycle_input(&no_history_state,
@@ -631,10 +591,10 @@ int main(void) {
     connected.generation = connected.scale_sequence = 1;
     connected.received_us = 32100000U;
     connected.filtered_weight_cg = connected.weight_cg = 50000;
-    no_history_state.shot_recorder.recorder.scale_event(connected);
-    no_history_state.shot_recorder.recorder.advance_scale_watermark(32200000U);
+    no_history_state.shot_recorder.scale_event(connected);
+    no_history_state.shot_recorder.advance_scale_watermark(32200000U);
     coffee_shot_live_summary_t no_history_live = {};
-    no_history_state.shot_recorder.recorder.live_summary(&no_history_live);
+    no_history_state.shot_recorder.live_summary(&no_history_live);
     assert(no_history_live.scale_eligible && !no_history_live.has_last_weight_delta);
     bool recorded_sample = false;
     for (uint16_t i = 0; i < no_history_events.count; ++i)

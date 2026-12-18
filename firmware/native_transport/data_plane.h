@@ -146,16 +146,42 @@ typedef struct {
     uint8_t original_lcc_length;
 } coffee_cleaning_state_t;
 
+typedef struct {
+    coffee_cleaning_state_t cleaning;
+    uint64_t shot_started_us;
+    uint64_t stock_idle_since_us;
+    uint64_t native_shot_start_us;
+    uint64_t native_shot_stop_us;
+    uint64_t shot_recorder_last_us;
+    float shot_display_temperature_c;
+    float shot_display_offset_c;
+    uint32_t last_shot_ms;
+    int32_t brew_active;
+    int32_t brew_input_active;
+    char native_shot_id[COFFEE_SHOT_ID_BYTES];
+    uint8_t egress_bytes[18];
+    uint8_t egress_used;
+    uint8_t native_shot_timer_owned;
+    uint8_t suppress_egress_brew_edges;
+    uint8_t gicar_egress_gap_active;
+} coffee_cycle_t;
+
 #ifdef __cplusplus
-class CoffeeCleaning {
-    coffee_cleaning_state_t state_ = {};
+class CoffeeCycle {
+    coffee_cycle_t state_ = {};
 public:
-    const coffee_cleaning_state_t *operator->() const { return &state_; }
+    CoffeeCycle() {
+        state_.brew_active = state_.brew_input_active = -1;
+        state_.shot_display_temperature_c = state_.shot_display_offset_c = NAN;
+    }
+    CoffeeCycle(const CoffeeCycle &) = delete;
+    CoffeeCycle &operator=(const CoffeeCycle &) = delete;
+    const coffee_cycle_t *operator->() const { return &state_; }
 #ifndef ESP_PLATFORM
-    coffee_cleaning_state_t &seed() { return state_; }
+    coffee_cycle_t &seed() { return state_; }
 #endif
 };
-static_assert(sizeof(CoffeeCleaning) == sizeof(coffee_cleaning_state_t), "cleaning owner");
+static_assert(sizeof(CoffeeCycle) == sizeof(coffee_cycle_t), "telemetry owner");
 #endif
 
 typedef struct {
@@ -279,16 +305,27 @@ typedef struct {
 extern "C" {
 #endif
 #ifdef __cplusplus
-enum { COFFEE_ORDINARY, COFFEE_CLEANING_ENTERED, COFFEE_CLEANING_HELD,
-       COFFEE_CLEANING_RELEASED };
-void coffee_cleaning_reset(CoffeeCleaning *, coffee_brew_input_t *, int *);
-void coffee_cleaning_expire(CoffeeCleaning *, uint64_t, bool);
-void coffee_cleaning_age(CoffeeCleaning *, uint64_t);
-void coffee_cleaning_live(CoffeeCleaning *, uint8_t);
-uint8_t coffee_cleaning_buttons(CoffeeCleaning *, coffee_brew_input_t *, int *,
-    void *recorder, uint64_t started_us, bool pressed, bool steam);
-void coffee_telemetry_route(CoffeeCleaning *, coffee_brew_input_t *, int *,
-    void *recorder, const coffee_capture_record_t *, coffee_capture_turn_t *);
+bool coffee_cycle_stop(const CoffeeCycle *, const coffee_brew_input_t *, uint64_t);
+uint8_t coffee_cycle_timer(const CoffeeCycle *, uint64_t, bool, float, float, uint32_t *);
+void coffee_cycle_sample(CoffeeCycle *, float, float);
+void coffee_cycle_stale(CoffeeCycle *, coffee_brew_input_t *);
+void coffee_cycle_drop(CoffeeCycle *, coffee_brew_input_t *, uint64_t);
+void coffee_cycle_boundary(CoffeeCycle *, void *, uint64_t);
+void coffee_cycle_gap(CoffeeCycle *, coffee_brew_input_t *, void *, uint64_t);
+void coffee_cycle_egress(CoffeeCycle *, coffee_brew_input_t *, void *,
+    const coffee_capture_record_t *, uint64_t);
+#ifndef NO_QSTR
+void coffee_cycle_lcc(CoffeeCycle *, coffee_brew_input_t *, const void *,
+    const coffee_capture_record_t *, const coffee_rx_frame_t *, uint64_t, uint64_t, bool);
+#endif
+void coffee_cleaning_reset(CoffeeCycle *, coffee_brew_input_t *);
+void coffee_cleaning_expire(CoffeeCycle *, uint64_t, bool);
+void coffee_cleaning_age(CoffeeCycle *, uint64_t);
+void coffee_cleaning_live(CoffeeCycle *, uint8_t);
+bool coffee_cleaning_buttons(CoffeeCycle *, coffee_brew_input_t *, void *,
+    bool pressed, bool steam, bool power_on);
+void coffee_telemetry_route(CoffeeCycle *, coffee_brew_input_t *, void *,
+    const coffee_capture_record_t *, coffee_capture_turn_t *);
 #endif
 #ifndef ESP_PLATFORM
 void coffee_brew_gesture_observe(coffee_brew_input_t *input,

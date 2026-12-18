@@ -32,15 +32,7 @@ bool begin_stale_gap(TelemetryState *state, uint64_t at) {
 void reset_machine_activity_after_gap(TelemetryState *state) {
     state->powered = false;
     state->powered_at_us = 0;
-    telemetry_reset_native_shot_timer(state);
-    state->brew_active = -1;
-    state->brew_input_active = -1;
-    state->shot_recorder_last_us = 0;
-    state->shot_display_temperature_c = NAN;
-    state->shot_display_offset_c = NAN;
-    state->gicar_egress.reset();
-    state->gicar_egress_gap_active = true;
-    telemetry_reset_cleaning_edges(state);
+    coffee_cycle_stale(&state->cycle, &state->brew_input);
 }
 
 bool telemetry_apply_drop_count(TelemetryState *state, uint32_t dropped,
@@ -64,14 +56,7 @@ bool telemetry_apply_drop_count(TelemetryState *state, uint32_t dropped,
     state->brew_input.pump = 0;
     state->brew_input.valve = 0;
     reset_steam_mode_after_gap(state, now);
-    state->gicar_egress.reset();
-    if (!state->native_shot_timer_owned) telemetry_reset_native_shot_timer(state);
-    state->brew_active = -1;
-    state->brew_input_active = -1;
-    state->gicar_egress_gap_active = true;
-    if (now > state->shot_recorder_last_us)
-        state->shot_recorder_last_us = now;
-    telemetry_reset_cleaning_edges(state);
+    coffee_cycle_drop(&state->cycle, &state->brew_input, now);
     state->stale_gap_active = state->last_frame_us != 0 &&
         now - state->last_frame_us > static_cast<uint64_t>(kFreshMs) * 1000ULL;
     return true;
@@ -118,14 +103,13 @@ void telemetry_stop_input_boundary(TelemetryState *state, bool run_active,
     memcpy(cleaning_shot_id, state->brew_input.cleaning_shot_id,
            sizeof(cleaning_shot_id));
     const uint64_t at_us = now_us();
-    state->shot_recorder.uart_run_boundary(at_us);
-    state->native_shot_id[0] = '\0';
+    coffee_cycle_boundary(&state->cycle, &state->shot_recorder, at_us);
     reset_steam_mode_after_gap(state, at_us);
     reset_machine_activity_after_gap(state);
     state->brew_input = {};
     state->brew_input.telemetry_gap_generation = next_gap;
     state->brew_input.steam_mode_known = 1;
-    if (state->cleaning->active)
+    if (state->cycle->cleaning.active)
         memcpy(state->brew_input.cleaning_shot_id, cleaning_shot_id,
                sizeof(state->brew_input.cleaning_shot_id));
     state->brew_input.steam_mode = 0;

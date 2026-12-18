@@ -58,8 +58,8 @@ static void native_gap_cases() {
             recorder.native_request(start - 200000, pinned.id, &pinned);
             recorder.native_admission(start - 100000);
             recorder.native_start(start);
-            state.native_shot_start_us = state.shot_started_us = start;
-            state.native_shot_timer_owned = state.suppress_egress_brew_edges = true;
+            state.cycle.seed().native_shot_start_us = state.cycle.seed().shot_started_us = start;
+            state.cycle.seed().native_shot_timer_owned = state.cycle.seed().suppress_egress_brew_edges = true;
             state.brew_input.timer_known = 1;
             state.brew_input.timer_state = COFFEE_MACHINE_TIMER_SHOT;
             state.brew_input.gicar_known = state.brew_input.lcc_known = 1;
@@ -77,7 +77,7 @@ static void native_gap_cases() {
             fake_now_us = gap;
             telemetry_gicar_egress_gap(&state, gap);
             telemetry_gicar_egress_gap(&state, gap);
-            assert(state.native_shot_timer_owned && state.shot_started_us == start);
+            assert(state.cycle->native_shot_timer_owned && state.cycle->shot_started_us == start);
             assert(state.brew_input.telemetry_gap_generation == 0);
             assert(!history.terminals && history.gaps == (mode == 1 ? 1U : 0U));
             publish_shot_live_status(&state);

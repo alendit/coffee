@@ -2336,11 +2336,6 @@ int main(void) {
         telemetry_start = data_source.index("struct TelemetryState {")
         telemetry_end = data_source.index("\n};", telemetry_start) + len("\n};")
         telemetry_state = data_source[telemetry_start:telemetry_end]
-        timer_start = data_source.index(
-            "static void telemetry_reset_native_shot_timer(")
-        timer_end = data_source.index(
-            "\nstatic bool telemetry_machine_stop_observed(", timer_start)
-        timer_code = data_source[timer_start:timer_end]
         stop_start = data_source.index(
             "static bool telemetry_machine_stop_observed(")
         stop_end = data_source.index(
@@ -2368,7 +2363,6 @@ int main(void) {
 #include "bookoo_scale_timer.h"
 #include "coffee_ble.h"
 #include "data_plane.h"
-#include "gicar_egress_parser.hpp"
 #include "brew_observations.hpp"
 #include "brew_runtime.h"
 #include "brew_safety.h"
@@ -2415,7 +2409,7 @@ bool coffee_uart_control_auto_stop_cancel(uint32_t owner_id) {
     cancelled_auto_stop_owner = owner_id;
     return true;
 }
-''' + telemetry_state + '\n' + timer_code + '\n' + stop_code + r'''
+''' + telemetry_state + '\n' + stop_code + r'''
 ''' + publish_code + '\n' + read_code + '\n' + \
             format_code + r'''
 static bool make_start(void *, uint64_t at_us, coffee_shot_start_t *start) {
@@ -2518,19 +2512,6 @@ static void publish_row(TelemetryState *state, const uint8_t address[6]) {
            (unsigned long long)snapshot.read_us);
 }
 int main() {
-    TelemetryState reset_probe = {};
-    reset_probe.shot_started_us = 1;
-    reset_probe.last_shot_ms = 1;
-    reset_probe.native_shot_start_us = 1;
-    reset_probe.native_shot_stop_us = 2;
-    reset_probe.native_shot_timer_owned = true;
-    reset_probe.suppress_egress_brew_edges = true;
-    telemetry_reset_native_shot_timer(&reset_probe);
-    assert(reset_probe.shot_started_us == 0 && reset_probe.last_shot_ms == 0 &&
-           reset_probe.native_shot_start_us == 0 &&
-           reset_probe.native_shot_stop_us == 0 &&
-           !reset_probe.native_shot_timer_owned &&
-           !reset_probe.suppress_egress_brew_edges);
     constexpr uint64_t start_us = 10000000;
     const uint8_t address[6] = {0x65, 0x54, 0x43, 0x32, 0x21, 0x10};
     coffee_bookoo_timer_event_queue_init(&timer_handoff);
@@ -2592,7 +2573,7 @@ int main() {
     s_pump.state.recovery_pending = 1;
     s_pump.state.readiness = COFFEE_PUMP_STRENGTH_ERROR;
     coffee_pump_strength_set_error(&s_pump.state, "set_no_ack");
-    state.cleaning.seed().brew_rise_us = start_us;
+    state.cycle.seed().cleaning.brew_rise_us = start_us;
     current_now_us = start_us + 550000;
     publish_row(&state, address);
     coffee_bookoo_timer_event_t timer_event = {};

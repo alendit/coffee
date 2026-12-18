@@ -6,7 +6,7 @@ void publish_shot_live_status(TelemetryState *state) {
     coffee_shot_stop_scale_sample_t scale_sample = {};
     coffee_shot_backlog_t backlog = {};
     state->shot_recorder.live_summary(&shot_live, &scale_sample, &backlog);
-    coffee_cleaning_live(&state->cleaning, shot_live.phase);
+    coffee_cleaning_live(&state->cycle, shot_live.phase);
 
     const uint64_t captured_us = now_us();
     const bool machine_stop_observed =
@@ -22,7 +22,7 @@ void publish_shot_live_status(TelemetryState *state) {
     run.observing = state->stop_input_run_active;
     run.observed_generation = state->stop_input_run_generation;
     run.observed_epoch = state->stop_input_lifecycle_epoch;
-    run.native_timer = state->native_shot_timer_owned;
+    run.native_timer = state->cycle->native_shot_timer_owned;
     run.at = captured_us;
     coffee_drive_telemetry(&s_pump, &s_recipes, &shot_live, &state->brew_input, &run, &pump);
     portEXIT_CRITICAL(&s_lock);
@@ -88,18 +88,18 @@ void publish_shot_live_status(TelemetryState *state) {
     // provisional recorder shot. Wait for its pump owner before interpreting
     // preinfusion_enabled; the initial empty owner is not a no-preinfusion recipe.
     const bool native_start_qualified = current_shot &&
-        state->native_shot_timer_owned &&
-        state->native_shot_start_us == timer_shot_start_us;
+        state->cycle->native_shot_timer_owned &&
+        state->cycle->native_shot_start_us == timer_shot_start_us;
     const bool timer_pump_ready = !native_start_qualified ||
         (pump.shot_active && strcmp(pump.shot_id, shot_live.shot_id) == 0);
-    const uint64_t cleaning_brew_rise_us = state->cleaning->brew_rise_us;
+    const uint64_t cleaning_brew_rise_us = state->cycle->cleaning.brew_rise_us;
     const bool cleaning_qualification_pending =
-        cleaning_brew_rise_us != 0U && !state->cleaning->active;
+        cleaning_brew_rise_us != 0U && !state->cycle->cleaning.active;
     coffee_bookoo_timer_event_t timer_event = {};
     if (coffee_bookoo_timer_phase_observe(&state->bookoo_timer_phase,
             timer_shot_id, state->stop_input_lifecycle_epoch,
             current_shot && shot_live.phase == COFFEE_SHOT_LIVE_MACHINE &&
-                !state->cleaning->active && timer_pump_ready,
+                !state->cycle->cleaning.active && timer_pump_ready,
             cleaning_qualification_pending, captured_us,
             timer_shot_start_us, matching_preinfusion,
             shot_live.preinfusion.failure_reason,
