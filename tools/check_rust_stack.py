@@ -847,6 +847,7 @@ def check(objdump, elf, symbols, frame_sets, evidence=None, *, recovery=False):
                 if name == PRESSURE or name in CALLBACKS or native[a]}
     retained = callback_depths(graph, frames, depths, dispatch)
     results, external = {}, {}
+    violations = []
     for address, (_, name) in sorted(functions.items()):
         targets = [functions[t][1] if t in functions else ROM_LEAVES[t][0]
                    for t in sorted(graph[address])]
@@ -861,9 +862,16 @@ def check(objdump, elf, symbols, frame_sets, evidence=None, *, recovery=False):
                 external[name] = retained[address]
             limit = COMPLETE_TASK_CAPS.get(name, MAX_INTERNAL_BYTES)
             if depths[address] > limit:
-                raise ValueError(f"{name} requires {depths[address]} B internally, "
-                                 f"above the {limit} B entry budget\n"
-                                 + peak_path(address, graph, frames, depths, functions))
+                violations.append((depths[address] - limit, address, name, limit))
+    if violations:
+        # Several task entries can share one deep helper. Report the
+        # largest deficit so one rebuild can cover every affected caller.
+        _, entry, name, limit = max(violations)
+        failed = ", ".join(f"{n} (+{delta} B)" for delta, _, n, _ in sorted(violations, reverse=True))
+        raise ValueError(f"{name} requires {depths[entry]} B internally, "
+                         f"above the {limit} B entry budget\n"
+                         + peak_path(entry, graph, frames, depths, functions)
+                         + f"\nOver budget: {failed}")
     print(f"Verified {len(results)} Rust entry points, {len(graph)} linked functions")
     print(f"Closed call graphs: {len(results) - len(external)}. "
           f"Entries requiring an external callback bound: {len(external)}.")
