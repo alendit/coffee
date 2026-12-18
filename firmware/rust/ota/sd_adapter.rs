@@ -11,9 +11,8 @@ use core::{
 
 unsafe extern "C" {
     safe fn coffee_sd_directory() -> bool;
-    fn coffee_sd_load(slots: &mut MaybeUninit<[Record; 2]>) -> i32;
     fn coffee_sd_loaded(record: &Record);
-    fn coffee_sd_persist(slot: u8, record: &Record) -> bool;
+    fn coffee_sd_failed(slot: u8, record: &Record, code: i32);
     safe fn coffee_sd_state() -> i32;
     safe fn coffee_sd_verified_size() -> u32;
     fn coffee_sd_read(offset: u32, bytes: *mut u8, len: u32) -> bool;
@@ -27,19 +26,22 @@ unsafe extern "C" {
 pub(super) fn directory() -> bool {
     coffee_sd_directory()
 }
-pub(super) fn load(slots: &mut MaybeUninit<[Record; 2]>) -> Option<(u8, &mut [Record; 2])> {
-    // The detailed reader initializes both wire records and validates
-    // length, CRC, phase and generation before returning the selected slot.
-    match unsafe { coffee_sd_load(slots) } {
-        index @ (0 | 1) => Some((index as u8, unsafe { slots.assume_init_mut() })),
-        _ => None,
+pub(super) fn initialize(
+    out: &mut MaybeUninit<([Record; 2], Record)>,
+) -> &mut ([Record; 2], Record) {
+    // All-zero is a valid bit pattern for Record and arrays thereof.
+    unsafe {
+        out.as_mut_ptr().write_bytes(0, 1);
+        out.assume_init_mut()
     }
 }
 pub(super) fn loaded(r: &Record) {
     unsafe { coffee_sd_loaded(r) }
 }
-pub(super) fn persist(slot: u8, r: &Record) -> bool {
-    unsafe { coffee_sd_persist(slot, r) }
+pub(super) fn failed(slot: u8, record: &Record, code: i32) {
+    unsafe {
+        coffee_sd_failed(slot, record, code);
+    }
 }
 pub(super) fn state() -> i32 {
     coffee_sd_state()
@@ -91,7 +93,7 @@ pub(super) fn execute(
     report: &mut super::report::Report,
     work: &mut Workspace,
     block: &mut Block,
-    slots: &mut MaybeUninit<[Record; 2]>,
+    slots: &mut MaybeUninit<([Record; 2], Record)>,
 ) -> Result<sd::Receipt, &'static CStr> {
     sd::run(report, work, block, slots)
 }
@@ -103,7 +105,7 @@ unsafe extern "C" fn coffee_recover_sd(
     detail: &mut *const core::ffi::c_char,
 ) -> i32 {
     static mut WORK: Workspace = Workspace::EMPTY;
-    static mut RECORDS: MaybeUninit<[Record; 2]> = MaybeUninit::uninit();
+    static mut RECORDS: MaybeUninit<([Record; 2], Record)> = MaybeUninit::uninit();
     let work = &raw mut WORK;
     let records = &raw mut RECORDS;
     let result = unsafe {

@@ -1,19 +1,10 @@
 // Synchronous ESP-IDF and journal operations used by the SD owner.
 // There is one caller on the recovery main task.
 _Static_assert(IMAGE_CHUNK_BYTES == 16384, "SD transfer size");
-_Static_assert(sizeof(coffee_ota_journal_slots_t) == 714, "journal workspace");
 _Static_assert(sizeof(esp_ota_handle_t) == sizeof(uint32_t), "OTA handle");
 
 bool coffee_sd_directory(void) {
     return mkdir(OTA_DIRECTORY, 0775) == 0 || errno == EEXIST;
-}
-
-int32_t coffee_sd_load(coffee_ota_journal_slots_t *slots) {
-    coffee_ota_journal_load_result_t info;
-    if (!coffee_ota_journal_load_detailed(OTA_DIRECTORY "/journal.0",
-                                          OTA_DIRECTORY "/journal.1",
-                                          slots, &info)) return -1;
-    return info.selected_slot;
 }
 
 void coffee_sd_loaded(const coffee_ota_record_t *record) {
@@ -21,13 +12,9 @@ void coffee_sd_loaded(const coffee_ota_record_t *record) {
              (unsigned long)record->generation, record->phase, record->transaction_id);
 }
 
-bool coffee_sd_persist(uint8_t slot, const coffee_ota_record_t *record) {
-    const char *path = slot == 0 ? OTA_DIRECTORY "/journal.0" :
-                                   OTA_DIRECTORY "/journal.1";
-    if (slot <= 1 && coffee_ota_journal_write(path, record)) return true;
+void coffee_sd_failed(uint8_t slot, const coffee_ota_record_t *record, int32_t error) {
     ESP_LOGE(TAG, "journal write failed: slot=%u generation=%lu phase=%u errno=%d",
-             slot, (unsigned long)record->generation, record->phase, errno);
-    return false;
+             slot, (unsigned long)record->generation, record->phase, (int)error);
 }
 
 int32_t coffee_sd_state(void) {

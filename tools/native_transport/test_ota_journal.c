@@ -195,6 +195,24 @@ int main(int argc, char **argv) {
           diagnostic.slots[1].status == COFFEE_OTA_JOURNAL_READ_OK);
     CHECK(diagnostic.selection == COFFEE_OTA_JOURNAL_SELECTION_CONFLICT);
 
+    // A complete write is insufficient when persistence or the independent
+    // readback fails. Neither failure may be reported as a successful commit.
+    coffee_ota_journal_test_fail_next(COFFEE_OTA_JOURNAL_TEST_FAIL_SYNC, EIO, 0);
+    CHECK(!coffee_ota_journal_write(diagnostic_paths[1], &conflicting_record));
+    coffee_ota_journal_test_fail_next(COFFEE_OTA_JOURNAL_TEST_FAIL_READ, EIO, 13);
+    CHECK(!coffee_ota_journal_write(diagnostic_paths[1], &conflicting_record));
+    CHECK(coffee_ota_journal_read(diagnostic_paths[0], &selected));
+    CHECK(memcmp(&selected, &diagnostic_record, sizeof(selected)) == 0);
+
+    // The controller sees a bounded diagnostic and the full required length.
+    char tiny[12];
+    memset(tiny, 'x', sizeof(tiny));
+    size_t length = coffee_ota_journal_format_load_error(
+        &diagnostic, 112, 913, 511, diagnostic_error, sizeof(diagnostic_error));
+    CHECK(length == strlen(diagnostic_error));
+    CHECK(length == coffee_ota_journal_format_load_error(
+        &diagnostic, 112, 913, 511, tiny, sizeof(tiny)));
+    CHECK(!memcmp(tiny, diagnostic_error, sizeof(tiny) - 1) && tiny[sizeof(tiny) - 1] == 0);
     puts("journal slot reuse, torn-write recovery, and diagnostic failures passed");
     return 0;
 }

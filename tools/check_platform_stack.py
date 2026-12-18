@@ -229,8 +229,8 @@ def verify(rust):
                 io.DISPATCH, "coffee_storage_route",
                 "coffee_shot_store_apply_event", "coffee_shot_store_apply_loss",
                 "coffee_receive_execute", "coffee_update_mount",
-                "coffee_ota_journal_write",
-                "coffee_ota_journal_load_detailed", "coffee_panic_record_set_candidate",
+                "<coffee::ota::media::Active>::commit",
+                "coffee::ota::media::load", "coffee_panic_record_set_candidate",
                 "coffee_slot_select_recovery",
                 "esp_ota_set_boot_partition", "esp_ota_mark_app_valid_cancel_rollback"}
     if missing := (required | sqlite.SCALARS | sqlite.BINDINGS) - linked:
@@ -241,11 +241,11 @@ def verify(rust):
     effects_at_mount = {graph.get(t, rust["functions"].get(t, {})).get("name")
                         for pc in mounted for t in graph[pc]["callees"]}
     required = {"coffee_usb_ota_poc_nvs_load", "coffee_usb_ota_poc_nvs_diagnostics_read",
-                "coffee_stage_directory", "coffee_stage_load", "coffee_ota_journal_load_detailed",
-                "coffee_ota_record_select", "coffee_ota_journal_read_detailed", "fread"}
+                "coffee_stage_directory", *xt.JOURNAL_READ, "coffee::ota::media::load",
+                "coffee::ota::record::select", "coffee::ota::media::read", "fread"}
     if missing := required - effects_at_mount:
         raise ValueError(f"missing update mount paths to {sorted(missing)}")
-    if effects_at_mount & {"coffee_db_open", "sqlite3_open_v2", "coffee_stage_save"}:
+    if effects_at_mount & {"coffee_db_open", "sqlite3_open_v2", *xt.JOURNAL_WRITE}:
         raise ValueError("update mount holds journal or NVS frames over storage writes")
     # Check every storage-worker driver from its production caller, even
     # when the remaining journal code also uses the same IDF operation.
@@ -284,10 +284,10 @@ def verify(rust):
         return {graph.get(t, rust["functions"].get(t, {})).get("name")
                 for pc in reachable(entries) for t in graph[pc]["callees"]}
     healthy = effects("coffee::ota::journal::healthy")
-    journal = {"coffee_stage_load", "coffee_stage_save", "coffee_stage_state",
+    journal = {*xt.JOURNAL_READ, *xt.JOURNAL_WRITE, "coffee_stage_state",
                "coffee_ota_untracked_boot_decision",
-               "coffee_ota_journal_load_detailed", "coffee_ota_journal_write"}
-    if (not journal | {"coffee_slot_mark_valid", "coffee_stage_describe"} <= healthy
+               "coffee::ota::media::load", "<coffee::ota::media::Active>::commit"}
+    if (not journal | {"coffee_slot_mark_valid", "coffee_stage_metrics", "<coffee::ota::media::Diagnostic>::describe"} <= healthy
             or healthy & {"coffee_stage_reader", "coffee_slot_hash_begin", "coffee_slot_read"}):
         raise ValueError("unverified confirmation path")
     preparation = effects("coffee::ota::activation::activate")

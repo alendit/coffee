@@ -94,7 +94,7 @@ class UsbOtaPocTests(unittest.TestCase):
             subprocess.run([compiler, "-std=c11", "-D_POSIX_C_SOURCE=200809L",
                             "-Wall", "-Wextra", "-Werror",
                             "-I", str(ROOT / "firmware/native_transport"), "-c",
-                            str(ROOT / "firmware/native_transport/ota_journal.c"),
+                            "-DCOFFEE_JOURNAL_MAP", str(ROOT / "firmware/native_transport/ota_journal.c"),
                             "-o", str(journal_object)], check=True)
             built_fixture = subprocess.run([
                 cxx, "-std=c++17", "-pthread", "-Wall", "-Wextra", "-Werror",

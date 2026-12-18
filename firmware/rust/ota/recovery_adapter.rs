@@ -23,7 +23,7 @@ pub(super) struct Memory {
     pub(super) authority: Authority,
     pub(super) work: Workspace,
     pub(super) block: Buffer,
-    pub(super) slots: MaybeUninit<[Record; 2]>,
+    pub(super) slots: MaybeUninit<([Record; 2], Record)>,
 }
 
 unsafe extern "C" {

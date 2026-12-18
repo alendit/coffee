@@ -313,7 +313,8 @@ def verify(rust):
         elif entry == "coffee_recover_sd":
             # Require both digest passes and every phase of the
             # transaction, including abort, below the SD entry.
-            required.update({"coffee_ota_journal_load_detailed", "coffee_ota_journal_write",
+            required.update({"coffee::ota::media::load", "<coffee::ota::media::Active>::commit",
+                             "coffee::ota::media::read", "coffee::ota::record::select",
                              "vfs_fat_fsync", "esp_ota_begin", "esp_ota_write", "esp_ota_abort",
                              "esp_ota_end", "esp_ota_set_boot_partition", "esp_image_verify",
                              "esp_partition_read", "coffee::ota::image::verify",

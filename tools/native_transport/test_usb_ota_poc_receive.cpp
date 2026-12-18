@@ -1,5 +1,6 @@
 // USB and SD updates through the storage worker, real socket pair and local files.
 #include "usb_ota_poc.h"
+#include "ota_journal.h"
 #include "network_stream.h"
 #include "data_plane.h"
 #include "data_job_slot.h"
@@ -235,7 +236,7 @@ static void mount_update(coffee_usb_ota_poc_lookup_t lookup) {
     assert((error != nullptr) == (lookup == COFFEE_USB_OTA_POC_LOOKUP_ERROR ||
                                   lookup == COFFEE_USB_OTA_POC_LOOKUP_CORRUPT));
     assert(coffee_update_slots(nullptr) == lookup);
-    assert(journal_reads == reads_before + (lookup == COFFEE_USB_OTA_POC_LOOKUP_ABSENT));
+    assert(journal_reads == reads_before + (lookup == COFFEE_USB_OTA_POC_LOOKUP_ABSENT ? 2 : 0));
     for (unsigned i = 0; i < 8; ++i) {
         coffee_usb_ota_poc_diagnostics_t snapshot = {};
         assert(coffee_data_plane_usb_ota_poc_diagnostics(&snapshot));
@@ -297,12 +298,7 @@ static void vTaskDelay(int);
 #define stat(p, out) stat(local_path(p), out)
 #define mkdir(p, mode) mkdir(local_path(p), mode)
 #define rename(p, dst) (reject_rename ? -1 : rename(local_path(p), local_path(dst)))
-#define coffee_ota_journal_load_detailed(a,b,c,d) \
-    (++journal_reads, coffee_ota_journal_load_detailed(local_path(a),local_path(b),c,d))
-#define coffee_ota_journal_write write_journal
 #include "usb_receiver.inc.hpp"
-#undef coffee_ota_journal_load_detailed
-#undef coffee_ota_journal_write
 #undef stat
 #undef mkdir
 #undef rename

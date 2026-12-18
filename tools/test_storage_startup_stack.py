@@ -327,7 +327,8 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
         self.assertEqual(depths, {"update worker": 3760})
         self.assertLessEqual(max(depths.values()), 8192 - 2048)
 
-        for key in ("coffee_receive_execute", "coffee_slot_write", "coffee_slot_read", "coffee_stage_read"):
+        for key in ("coffee_receive_execute", "coffee_slot_write", "coffee_slot_read", "coffee_stage_read",
+                    *rust_stack.JOURNAL_READ, *rust_stack.JOURNAL_WRITE):
             large = dict(frames)
             large[key] += 3000
             oversized = _update_storage_depths((96, 48), large)

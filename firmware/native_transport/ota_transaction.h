@@ -112,7 +112,6 @@ typedef struct {
     bool (*select_main)(void *context);
     bool (*mark_running_valid)(void *context);
 } coffee_ota_ops_t;
-#endif
 
 uint32_t coffee_ota_record_crc32(const coffee_ota_record_t *record);
 void coffee_ota_record_seal(coffee_ota_record_t *record);
@@ -132,7 +131,6 @@ bool coffee_ota_record_init(coffee_ota_record_t *record,
                             const char *candidate_release_id,
                             uint32_t candidate_bytes,
                             const char *candidate_sha256);
-#ifndef ESP_PLATFORM
 bool coffee_ota_record_set_backup(coffee_ota_record_t *record,
                                   uint32_t backup_bytes,
                                   const char *backup_sha256,

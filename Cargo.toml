@@ -18,10 +18,11 @@ pump-host = ["sqlite-host"]
 # Link the production body reader with the host socket and queue adapters.
 stream-host = []
 # Link the storage worker to host slot, digest and queue operations.
-update-host = ["stream-host"]
+update-host = ["stream-host", "journal-host"]
+journal-host = []
 # Exercise the installed ESP image verifier with file and SHA drivers.
 image-host = []
-sd-host = ["image-host"]
+sd-host = ["image-host", "journal-host"]
 # Run the recovery board sequence against simulated I2C, GPIO and SD.
 board-host = []
 # Drive the complete recovery entry with simulated board and flash operations.

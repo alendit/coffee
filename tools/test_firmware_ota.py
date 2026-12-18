@@ -113,12 +113,12 @@ class OtaLayoutTests(unittest.TestCase):
             binary = Path(temporary) / "journal-test"
             subprocess.run([
                 compiler, "-std=c11", "-D_POSIX_C_SOURCE=200809L",
-                "-DCOFFEE_OTA_JOURNAL_TESTING",
+                "-DCOFFEE_OTA_JOURNAL_TESTING", "-I", str(ROOT / "tools/native_transport"),
                 "-Wall", "-Wextra", "-Werror",
                 "-I", str(ROOT / "firmware/native_transport"),
                 str(ROOT / "tools/native_transport/test_ota_journal.c"),
                 str(ROOT / "firmware/native_transport/ota_journal.c"),
-                *rust_link_args(),
+                *rust_link_args(feature="journal-host"),
                 "-o", str(binary),
             ], check=True, capture_output=True, text=True)
             subprocess.run([str(binary), temporary], check=True,

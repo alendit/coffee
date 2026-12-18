@@ -116,9 +116,9 @@ FUNCTION_MATCHERS = {
     "sqlite3RunParser": lambda name: name == "sqlite3RunParser",
     "sqlite3Parser": lambda name: name == "sqlite3Parser",
     "sqlite3Pragma": lambda name: name == "sqlite3Pragma",
-    "journal_load": lambda name: name == "coffee_ota_journal_load_detailed",
-    "journal_read": lambda name: name == "coffee_ota_journal_read_detailed",
-    "journal_select": lambda name: name == "coffee_ota_record_select",
+    "journal_load": lambda name: name == "coffee::ota::media::load",
+    "journal_read": lambda name: name == "coffee::ota::media::read",
+    "journal_select": lambda name: name == "coffee::ota::record::select",
     "ota_record_valid": lambda name: name == "coffee_ota_record_valid",
     "ota_record_crc32": lambda name: name == "coffee_ota_record_crc32",
     "coffee_shot_store_apply_event": lambda name: name == "coffee_shot_store_apply_event",
@@ -207,9 +207,6 @@ OPTIONAL_COMPILED_FRAME_BUDGETS = {
 OPTIONAL_FUNCTION_SYMBOLS = {"initialize_storage_part"}
 
 CALL_EDGES = (
-    # Linker relaxation can turn the adjacent literal load and CALLX8
-    # into a direct CALL8. Require the exact journal target in either case.
-    ("coffee_stage_load", "journal_load"),
     ("storage_dispatch", "initialize_storage"),
     ("storage_dispatch", "storage_service"),
     ("storage_service", "initialize_storage"),
@@ -865,8 +862,8 @@ def _statement_prefixes(rust):
 def _update_guard(rust, entry="coffee_receive_execute"):
     """Charge the full I/O ceiling at each first driver call from Rust.
 
-    Follow the final storage task graph so intermediate C frames (journal
-    selection, write, readback and logging) contribute to the prefix too.
+    Follow the final storage task graph so intermediate Rust and C frames
+    (journal selection, write, readback and logging) contribute to the prefix too.
     A callee always has a lower peak than its caller. No recursion is used.
     """
     platform = rust["platform"]
@@ -979,7 +976,7 @@ def _check_elf(elf, toolchain_dir, rust=None):
     source_callers = _source_callers()
     caller_edges = {}
     for caller, callee in CALL_EDGES:
-        if caller in ("journal_select", "ota_record_valid"):
+        if caller in ("journal_load", "journal_read", "journal_select", "ota_record_valid"):
             # The Rust ABI may schedule argument moves between loading a
             # callee and CALLX8. Resolve the register on all incoming edges.
             address, size, name = symbols[caller]
@@ -1156,16 +1153,18 @@ def _check_elf(elf, toolchain_dir, rust=None):
     journal_decode_depth = _journal_decode_depth(
         frame_sizes["journal_read"], frame_sizes["journal_select"],
         frame_sizes["ota_record_valid"], frame_sizes["ota_record_crc32"])
-    # The reader returns before selection runs. Include the checked Rust
-    # subtrees (including ROM leaves) on both paths through the driver.
+    # The mount peak already includes load, read, selection and CRC.
+    # Check that fact independently, then add the largest file adapter
+    # and the full driver ceiling at the deepest possible Rust frame.
     roots = rust["entry_peaks_bytes"]
     journal_decode_depth = max(journal_decode_depth,
         frame_sizes["journal_read"] + roots["coffee_ota_record_valid"],
-        roots["coffee_ota_record_select"])
+        rust["functions"][hex(symbols["journal_select"][0])]["peak_bytes"])
+    if frame_sizes["journal_load"] + journal_decode_depth > roots["coffee_update_mount"]:
+        raise ValueError("journal validation exceeds the linked mount prefix")
     journal_io = _journal_guarded_depth((
-        frame_sizes["coffee_update_mount"], frame_sizes["coffee_stage_load"],
-        frame_sizes["journal_load"],
-        journal_decode_depth))
+        frame_sizes["coffee_update_mount"],
+        max(frame_sizes[name] for name in rust_stack.JOURNAL_READ)))
     mount_journal_depth = (max(steady_outer_depth, frame_sizes["storage_dispatch"])
                            + initializer_frame_depth + journal_io)
 

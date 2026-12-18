@@ -5,7 +5,7 @@
 use super::{
     Step,
     identity::Scanner,
-    image, image_adapter as file,
+    image, image_adapter as file, media,
     path::Path,
     record::{Id, Record},
     recover, sd_adapter as io,
@@ -26,9 +26,10 @@ impl Workspace {
 }
 struct Recovery<'a> {
     report: &'a mut super::report::Report,
+    readback: &'a mut Record,
     space: &'a mut Workspace,
     block: &'a mut Block,
-    active: u8,
+    active: media::Active,
     detail: Option<&'static CStr>,
 }
 
@@ -177,11 +178,10 @@ impl Recovery<'_> {
             Step::SelectSlot => io::select(),
             _ if step.journal() => {
                 self.report.phase(c"persist-journal");
-                let next = self.active ^ 1;
-                if !io::persist(next, r) {
+                if let Err((slot, code)) = self.active.commit(r, self.readback) {
+                    io::failed(slot, r, code);
                     return false;
                 }
-                self.active = next;
                 true
             }
             _ => false,
@@ -215,16 +215,24 @@ pub(super) fn run(
     report: &mut super::report::Report,
     space: &mut Workspace,
     block: &mut Block,
-    slots: &mut MaybeUninit<[Record; 2]>,
+    slots: &mut MaybeUninit<([Record; 2], Record)>,
 ) -> Result<Receipt, &'static CStr> {
     if !io::directory() {
         return Err(c"cannot create SD transaction directory");
     }
     report.phase(c"journal-load");
-    let Some((active, [a, b])) = io::load(slots) else {
+    let (records, readback) = io::initialize(slots);
+    let mut diagnostic = media::Diagnostic::EMPTY;
+    let active = media::load(media::FIRST, media::SECOND, records, &mut diagnostic);
+    if active == media::Active::Absent {
         return Err(c"no valid durable OTA journal; cannot claim rollback");
     };
-    let (current, next) = if active == 0 { (a, b) } else { (b, a) };
+    let [a, b] = records;
+    let (current, next) = if active == media::Active::First {
+        (a, b)
+    } else {
+        (b, a)
+    };
     report.phase(c"journal-loaded");
     io::loaded(current);
     let slot = io::state();
@@ -240,6 +248,7 @@ pub(super) fn run(
     );
     let mut recovery = Recovery {
         report,
+        readback,
         space,
         block,
         active,

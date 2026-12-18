@@ -1,7 +1,7 @@
 #pragma once
 
 #include "data_plane.h"
-#include "ota_journal.h"
+#include "ota_transaction.h"
 #include "storage_commands.h"
 #include <new>
 

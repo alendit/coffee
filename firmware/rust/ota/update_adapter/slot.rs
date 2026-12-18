@@ -3,8 +3,8 @@
 //! the block between receipts, so the worker never retains a slice of it.
 use super::{Buffer, Update};
 use crate::ota::{
-    journal::{Diagnostic, Journal},
-    record::{Id, Record, read_hex},
+    journal::Journal,
+    record::{Id, read_hex},
     staging::{Path, Paths},
     stream_adapter as stream,
     usb::{Authority, receive::BLOCK, worker::Worker},
@@ -56,14 +56,7 @@ unsafe extern "C" {
     fn coffee_slot_restart(delay_ms: u32);
     fn coffee_slot_yield();
     fn coffee_slot_operation(name: *const c_char, active: bool);
-    fn coffee_stage_load(
-        first: *const c_char,
-        second: *const c_char,
-        records: &mut [Record; 2],
-        diag: &mut Diagnostic,
-    ) -> bool;
-    fn coffee_stage_save(path: *const c_char, record: &Record) -> bool;
-    fn coffee_stage_describe(diag: &Diagnostic, out: &mut [u8; 96]);
+    fn coffee_stage_metrics(out: &mut [u32; 3]);
     fn coffee_stage_panic(tx: &Id, release: &Id);
     safe fn coffee_stage_activity() -> u64;
     safe fn coffee_stage_log(open: bool);
@@ -106,8 +99,8 @@ const _: () = {
 };
 impl Scratch {
     pub(in crate::ota) fn journal(&mut self) -> &mut Journal {
-        // Every field is an integer, bool or byte array. Zero initializes
-        // all of them and denotes an unavailable journal until a valid load.
+        // All wire fields accept zero, including Status::Ok, Selection::Empty
+        // and Active::Absent. No record is available until a successful load.
         unsafe {
             let record = self.journal.as_mut_ptr();
             record.write_bytes(0, 1);
@@ -397,17 +390,6 @@ unsafe extern "C" fn coffee_receive_confirmed(record: &Authority) -> bool {
     record.writable().and_then(Main::confirmed).is_some()
 }
 
-pub(in crate::ota) fn load(
-    first: &CStr,
-    second: &CStr,
-    records: &mut [Record; 2],
-    diag: &mut Diagnostic,
-) -> bool {
-    unsafe { coffee_stage_load(first.as_ptr(), second.as_ptr(), records, diag) }
-}
-pub(in crate::ota) fn persist_sd(path: &CStr, record: &Record) -> bool {
-    unsafe { coffee_stage_save(path.as_ptr(), record) }
-}
 pub(in crate::ota) fn present(path: &CStr) -> bool {
     let mut size = 0;
     unsafe { coffee_stage_size(path.as_ptr().cast(), &mut size) != 0 }
@@ -421,8 +403,14 @@ pub(in crate::ota) fn activity() -> u64 {
 pub(in crate::ota) fn log(open: bool) {
     coffee_stage_log(open)
 }
-pub(in crate::ota) fn describe<'a>(diag: &Diagnostic, out: &'a mut [u8; 96]) -> &'a CStr {
-    unsafe { coffee_stage_describe(diag, out) }
+pub(in crate::ota) fn metrics() -> [u32; 3] {
+    let mut out = [0; 3];
+    unsafe {
+        coffee_stage_metrics(&mut out);
+    }
+    out
+}
+pub(in crate::ota) fn terminated(out: &mut [u8; 96]) -> &CStr {
     out[95] = 0;
     // The initialized output contains a terminator within this loan.
     unsafe { CStr::from_ptr(out.as_ptr().cast()) }

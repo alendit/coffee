@@ -130,9 +130,15 @@ static bool log_paused;
 static void flush_log() { assert(!s_lock); log_paused = true; }
 static void open_current_log() { assert(!s_lock); log_paused = false; }
 
-static bool write_journal(const char *path, const coffee_ota_record_t *record) {
+extern "C" const char *coffee_host_journal_path(const char *path, bool write) {
     assert(!s_lock);
-    if (reject_write) return false;
-    ++journal_writes;
-    return coffee_ota_journal_write(local_path(path), record);
+    if (path[0] != '/') return path;
+    const char *local = local_path(path);
+    if (write) {
+        if (reject_write) { errno = EIO; return nullptr; }
+        ++journal_writes;
+    } else {
+        ++journal_reads;
+    }
+    return local;
 }

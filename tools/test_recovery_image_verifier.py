@@ -80,7 +80,7 @@ class RecoveryImageVerifierTests(unittest.TestCase):
             compiler, "-std=c11", "-D_POSIX_C_SOURCE=200809L",
             "-Wall", "-Wextra", "-Werror", "-I", str(shims), "-I", str(main),
             "-I", str(native), str(harness), str(native / "ota_journal.c"),
-            "-DCOFFEE_BOOT_FIXTURE", str(ROOT / "tools/fixtures/recovery_lcd_cs.c"),
+            "-DCOFFEE_BOOT_FIXTURE", "-DCOFFEE_JOURNAL_MAP", str(ROOT / "tools/fixtures/recovery_lcd_cs.c"),
             *openssl, *rust_link_args(feature="boot-host"), "-o", str(binary),
         ], check=True)
 

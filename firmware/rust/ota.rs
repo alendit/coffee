@@ -21,6 +21,10 @@ mod image;
 mod image_adapter;
 #[cfg(any(feature = "update-host", target_arch = "xtensa"))]
 mod journal;
+#[cfg(any(feature = "journal-host", target_arch = "xtensa"))]
+mod media;
+#[cfg(any(feature = "journal-host", target_arch = "xtensa"))]
+mod media_adapter;
 #[cfg(any(feature = "update-host", feature = "sd-host", target_arch = "xtensa"))]
 mod path;
 #[cfg(any(feature = "update-host", target_arch = "xtensa"))]

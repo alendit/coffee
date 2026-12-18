@@ -90,9 +90,18 @@ static int esp_ota_end(esp_ota_handle_t h) {
 #include "recovery_sd_io.inc.h"
 extern int32_t coffee_recover_sd(uint8_t *block, int32_t *error, const char **detail);
 
+const char *coffee_host_journal_path(const char *path, bool write) {
+    (void)write;
+    if (path[0] != '/') return path;
+    assert(strncmp(path, "/sd/coffee-ota/journal.", 23) == 0);
+    return path + 15;
+}
+
 static coffee_ota_record_t durable(void) {
     coffee_ota_journal_slots_t slots;
-    int slot = coffee_sd_load(&slots);
+    coffee_ota_journal_load_result_t info;
+    assert(coffee_ota_journal_load_detailed("journal.0", "journal.1", &slots, &info));
+    int slot = info.selected_slot;
     assert(slot == 0 || slot == 1);
     return slots.slots[slot];
 }

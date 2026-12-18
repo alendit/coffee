@@ -3,7 +3,9 @@
 use super::{
     BACKUP_VERIFIED, MAIN_CONFIRMING, MAIN_SELECTED, RESTORE_SELECTED, ROLLBACK_CONFIRMING, STAGED,
 };
-use core::mem::{MaybeUninit, offset_of};
+#[cfg(not(target_arch = "xtensa"))]
+use core::mem::MaybeUninit;
+use core::mem::offset_of;
 
 const MAGIC: [u8; 8] = *b"COFOTA1\0";
 const VERSION: [u8; 2] = 1u16.to_le_bytes();
@@ -102,7 +104,7 @@ impl Record {
         coffee_ota_record_valid(Some(self))
     }
 
-    fn bytes(&self) -> &[u8; 357] {
+    pub(super) fn bytes(&self) -> &[u8; 357] {
         // Every field contains initialized bytes, and the layout has no padding.
         unsafe { &*core::ptr::from_ref(self).cast() }
     }
@@ -220,6 +222,29 @@ pub extern "C" fn coffee_ota_untracked_boot_decision(
     }
 }
 
+// Only completely read records participate, even if a failed read
+// happened to fill a valid record before a trailing-byte or close error.
+#[inline(never)]
+pub(super) fn select(first: Option<&Record>, second: Option<&Record>) -> Option<u8> {
+    let a = first.filter(|r| coffee_ota_record_valid(Some(r)));
+    let b = second.filter(|r| coffee_ota_record_valid(Some(r)));
+    let choose_second = match (a, b) {
+        (None, None) => return None,
+        (None, _) => true,
+        (_, None) => false,
+        (Some(a), Some(b)) if a.generation() == b.generation() => {
+            if a.bytes() != b.bytes() {
+                return None;
+            }
+            false
+        }
+        // Serial number arithmetic, including wrap through generation one.
+        (Some(a), Some(b)) => (b.generation().wrapping_sub(a.generation()) as i32) > 0,
+    };
+    Some(choose_second.into())
+}
+
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn coffee_ota_record_select(
     first: *const Record,
@@ -227,21 +252,10 @@ pub unsafe extern "C" fn coffee_ota_record_select(
     selected: *mut Record,
     slot: Option<&mut MaybeUninit<u32>>,
 ) -> bool {
-    let a = unsafe { first.as_ref() }.filter(|r| coffee_ota_record_valid(Some(r)));
-    let b = unsafe { second.as_ref() }.filter(|r| coffee_ota_record_valid(Some(r)));
-    let choose_second = match (a, b) {
-        (None, None) => return false,
-        (None, _) => true,
-        (_, None) => false,
-        (Some(a), Some(b)) if a.generation() == b.generation() => {
-            if a.bytes() != b.bytes() {
-                return false;
-            }
-            false
-        }
-        // Serial number arithmetic, including wrap through generation one.
-        (Some(a), Some(b)) => (b.generation().wrapping_sub(a.generation()) as i32) > 0,
+    let Some(index) = select(unsafe { first.as_ref() }, unsafe { second.as_ref() }) else {
+        return false;
     };
+    let choose_second = index == 1;
     if !selected.is_null() {
         let source = if choose_second { second } else { first };
         // The output may be one of the slots.
@@ -253,6 +267,7 @@ pub unsafe extern "C" fn coffee_ota_record_select(
     true
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn coffee_ota_record_init(
     out: Option<&mut MaybeUninit<Record>>,

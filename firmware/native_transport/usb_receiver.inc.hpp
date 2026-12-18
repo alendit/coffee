@@ -176,26 +176,11 @@ extern "C" void coffee_slot_operation(const char *name, bool active) {
     storage_set_operation(name, active);
 }
 
-// The C reader returns a validated slot index. The Rust worker keeps both
-// records in the same exclusive arena through readback and publication.
-static_assert(sizeof(coffee_ota_journal_load_result_t) == 32 &&
-              offsetof(coffee_ota_journal_load_result_t, selected_slot) == 28 &&
-              alignof(coffee_ota_journal_load_result_t) == 4, "journal diagnostic layout");
-static_assert(sizeof(coffee_ota_journal_slots_t) == 714, "journal wire records");
-
-extern "C" bool coffee_stage_load(const char *first, const char *second,
-        coffee_ota_journal_slots_t *slots, coffee_ota_journal_load_result_t *diag) {
-    return coffee_ota_journal_load_detailed(first, second, slots, diag);
-}
-extern "C" bool coffee_stage_save(const char *path, const coffee_ota_record_t *record) {
-    return coffee_ota_journal_write(path, record);
-}
-extern "C" void coffee_stage_describe(const coffee_ota_journal_load_result_t *diag,
-                                      char *message) {
-    const auto minimum = storage_sample_stack();
+extern "C" void coffee_stage_metrics(uint32_t out[3]) {
+    out[0] = storage_sample_stack();
     const auto heap = internal_heap_sample();
-    coffee_ota_journal_format_load_error(diag, minimum, heap.free_bytes,
-                                        heap.largest_block, message, 96);
+    out[1] = heap.free_bytes;
+    out[2] = heap.largest_block;
 }
 extern "C" void coffee_stage_panic(const char *transaction, const char *release) {
     coffee_panic_record_set_candidate(transaction, release);

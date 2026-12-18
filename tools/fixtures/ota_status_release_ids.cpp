@@ -1,6 +1,6 @@
 #include "data_plane.h"
 #include "coffee_text.h"
-#include "ota_journal.h"
+#include "ota_transaction.h"
 #include "update_commands.h"
 
 #include <assert.h>

@@ -23,7 +23,6 @@
 #include "mbedtls/sha256.h"
 #include "nvs.h"
 #include "nvs_flash.h"
-#include "ota_journal.h"
 #include "ota_transaction.h"
 #include "recovery_image_verifier.h"
 #include "coffee_panic_record.h"

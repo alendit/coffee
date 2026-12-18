@@ -42,15 +42,7 @@ typedef struct {
     uint8_t selected_slot;
 } coffee_ota_journal_load_result_t;
 
-/* Detailed reads preserve the same record validation while reporting why each
- * slot did or did not produce a trusted record. Result outputs are required.
- * Bytes are the count actually consumed; trailing-data counts the first extra
- * byte. */
-bool coffee_ota_journal_read_detailed(
-    const char *path, coffee_ota_record_t *record,
-    coffee_ota_journal_read_result_t *result);
-// The storage task owns these two slots. Only selected_slot on success
-// designates a verified record. Failed reads leave the slots untrusted.
+// Only a successful load produces a trusted slot.
 typedef struct {
     coffee_ota_record_t slots[2];
 } coffee_ota_journal_slots_t;
@@ -59,16 +51,12 @@ bool coffee_ota_journal_load_detailed(
     const char *slot0_path, const char *slot1_path,
     coffee_ota_journal_slots_t *workspace,
     coffee_ota_journal_load_result_t *result);
-const char *coffee_ota_journal_read_status_name(
-    coffee_ota_journal_read_status_t status);
-const char *coffee_ota_journal_selection_name(
-    coffee_ota_journal_selection_t selection);
 size_t coffee_ota_journal_format_load_error(
     const coffee_ota_journal_load_result_t *result,
     uint32_t stack_min_free_bytes, uint32_t internal_heap_free_bytes,
     uint32_t largest_internal_block_bytes, char *output, size_t capacity);
 
-/* Compatibility entry point used by recovery. */
+/* Host witnesses exercise the same file operations as both images. */
 bool coffee_ota_journal_read(const char *path, coffee_ota_record_t *record);
 /* The caller must pass the INACTIVE slot. The active slot is never touched.
  * A torn write is rejected by length/CRC on boot. No rename-overwrite semantics
@@ -82,6 +70,7 @@ typedef enum {
     COFFEE_OTA_JOURNAL_TEST_FAIL_OPEN,
     COFFEE_OTA_JOURNAL_TEST_FAIL_READ,
     COFFEE_OTA_JOURNAL_TEST_FAIL_CLOSE,
+    COFFEE_OTA_JOURNAL_TEST_FAIL_SYNC,
 } coffee_ota_journal_test_failure_t;
 
 void coffee_ota_journal_test_fail_next(

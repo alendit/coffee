@@ -193,7 +193,7 @@ class FirmwareReceiptTests(unittest.TestCase):
             changed = Path(tmp) / "changed.json"
             for change in ("sdk", "reserve", "cycle", "peak", "allocation", "console", "dma", "flash",
                            "nvs", "restart", "sd", "slot_read", "slot_flash", "slot_hash",
-                           "image_read", "image_hash", "sd_abort", "sd_commit", "power", "lcd", "confirm", "flush", "save", "warning", "disconnected"):
+                           "image_read", "image_hash", "sd_abort", "sd_commit", "sd_tail", "power", "lcd", "confirm", "flush", "save", "warning", "disconnected"):
                 with self.subTest(change=change):
                     report = json.loads(receipt.read_text())
                     data = report["rust"]["recovery"]
@@ -218,7 +218,7 @@ class FirmwareReceiptTests(unittest.TestCase):
                                 node["callees"].remove("0x40043ce8")
                     elif change in ("dma", "flash", "nvs", "restart", "sd", "slot_read",
                                     "slot_flash", "slot_hash", "image_read", "image_hash",
-                                    "sd_abort", "sd_commit", "power", "lcd", "confirm", "flush", "save", "warning"):
+                                    "sd_abort", "sd_commit", "sd_tail", "power", "lcd", "confirm", "flush", "save", "warning"):
                         target = {
                             "slot_read": "coffee_recover_read",
                             "slot_flash": "coffee_recover_write",
@@ -230,7 +230,8 @@ class FirmwareReceiptTests(unittest.TestCase):
                             "power": "coffee_board_write",
                             "lcd": "coffee_board_released",
                             "sd_abort": "coffee_sd_abort",
-                            "sd_commit": "coffee_sd_persist",
+                            "sd_commit": "coffee_journal_sync",
+                            "sd_tail": "coffee_journal_tail",
                             "image_read": "coffee_image_read",
                             "image_hash": "coffee_image_hash_update",
                             "dma": "gdma_ahb_hal_start_with_desc",
@@ -264,7 +265,7 @@ class FirmwareReceiptTests(unittest.TestCase):
             for change in ("image", "cycle", "peak", "callback", "overflow",
                            "driver", "prefix", "allocation", "import", "task_budget",
                            "telemetry", "detached_recorder", "detached_receiver", "ring_method", "creation",
-                           "gatt", "radio_start", "coexistence", "cleanup", "destructor", "readback", "journal_write", "boot_mark", "mount_reader", "controller", "yield",
+                           "gatt", "radio_start", "coexistence", "cleanup", "destructor", "readback", "journal_write", "journal_sync", "boot_mark", "mount_reader", "controller", "yield",
                            "mixer", "mixer_budget", "panel", "speaker", "network", "touch_device", "storage_owner", "storage_reserve",
                            "watch_limit", "receiver_limit", "receiver_entry", "statement_prefix", "admission_prefix", "query_prefix", "storage_journal", "storage_limit", "storage_entry", "storage_dispatch",
                            "io_cap", "fat", "storage_nvs", "sha", "adc", "bus_teardown", "sql_config", "sql_error", "brew_cap", "radio"):
@@ -335,7 +336,7 @@ class FirmwareReceiptTests(unittest.TestCase):
                                 caller["callees"].remove(address)
                     elif change in ("fat", "storage_nvs", "sha", "mixer", "panel", "speaker", "network",
                                     "ring_method", "controller", "yield", "touch_device", "adc",
-                                    "bus_teardown", "sql_config", "sql_error", "radio", "gatt", "radio_start", "coexistence", "cleanup", "destructor", "readback", "journal_write", "boot_mark", "mount_reader"):
+                                    "bus_teardown", "sql_config", "sql_error", "radio", "gatt", "radio_start", "coexistence", "cleanup", "destructor", "readback", "journal_write", "journal_sync", "boot_mark", "mount_reader"):
                         from tools.check_touch_stack import TOUCH_READ
                         graph = rust["platform"]["functions"]
                         name = {
@@ -347,7 +348,8 @@ class FirmwareReceiptTests(unittest.TestCase):
                             "cleanup": "_xt_coproc_release",
                             "destructor": "sys_thread_sem_free",
                             "readback": "coffee_stage_read",
-                            "journal_write": "coffee_stage_save",
+                            "journal_write": "coffee_journal_write",
+                            "journal_sync": "coffee_journal_sync",
                             "boot_mark": "coffee_slot_mark_valid",
                             "mount_reader": "coffee_usb_ota_poc_nvs_diagnostics_read",
                             "radio": "ble_hs_hci_cmd_tx",

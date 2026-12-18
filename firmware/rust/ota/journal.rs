@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 use super::{
     MAIN_CONFIRMING, Outcome, ROLLBACK_CONFIRMING, Step, confirm,
-    record::{Id, Record, coffee_ota_record_valid, coffee_ota_untracked_boot_decision, valid_id},
+    record::{Id, Record, coffee_ota_untracked_boot_decision, valid_id},
     staging::{Path, Paths},
     update,
     update_adapter::slot::{self as io, Boot, Main, locked},
@@ -12,24 +12,16 @@ use super::{
 use crate::snapshots::UpdateRequest as Request;
 use core::ffi::CStr;
 
-const FIRST: &CStr = c"/sd/coffee-ota/journal.0";
-const SECOND: &CStr = c"/sd/coffee-ota/journal.1";
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub(super) struct Diagnostic {
-    report: [u32; 7],
-    slot: u8,
-}
+use super::media::{self, Active, Diagnostic, FIRST, SECOND};
 
 #[derive(Clone, Copy)]
 pub(super) struct Journal {
     pub(super) paths: Paths,
     pub(super) backup: Path,
     records: [Record; 2],
+    readback: Record,
     diag: Diagnostic,
-    active: u8,
-    available: bool,
+    active: Active,
     message: [u8; 96],
     pub(super) copy_digest: Id,
     pub(super) metadata: [u32; 96],
@@ -38,19 +30,17 @@ pub(super) struct Journal {
 impl Journal {
     #[inline(never)]
     pub(super) fn load(&mut self) {
-        self.available =
-            io::load(FIRST, SECOND, &mut self.records, &mut self.diag) && self.diag.slot < 2;
-        self.active = if self.available { self.diag.slot } else { 0 };
+        self.active = media::load(FIRST, SECOND, &mut self.records, &mut self.diag);
         if let Some(record) = self.current() {
             locked(|s| s.journal(record, true));
         }
     }
 
     pub(super) fn current(&self) -> Option<&Record> {
-        if self.available {
-            self.records.get(usize::from(self.active))
-        } else {
-            None
+        match self.active {
+            Active::Absent => None,
+            Active::First => Some(&self.records[0]),
+            Active::Second => Some(&self.records[1]),
         }
     }
 
@@ -70,7 +60,7 @@ impl Journal {
         let generation = self
             .current()
             .map_or(1, |r| r.generation().wrapping_add(1).max(1));
-        let record = &mut self.records[0];
+        let record = &mut self.records[self.active.staging()];
         if !record.start(
             generation,
             &req.transaction_id,
@@ -86,7 +76,8 @@ impl Journal {
     }
 
     pub(super) fn commit_backup(&mut self) -> bool {
-        persist(&mut self.active, &self.records[0])
+        let slot = self.active.staging();
+        persist(&mut self.active, &mut self.readback, &self.records[slot])
     }
 
     #[inline(never)]
@@ -95,7 +86,11 @@ impl Journal {
             return false;
         }
         let [a, b] = &mut self.records;
-        let (current, next) = if self.active == 0 { (a, b) } else { (b, a) };
+        let (current, next) = if self.active == Active::First {
+            (a, b)
+        } else {
+            (b, a)
+        };
         let plan = confirm(
             current.phase,
             id == &current.candidate,
@@ -110,7 +105,7 @@ impl Journal {
             Step::Confirming
             | Step::RollbackConfirming
             | Step::Confirmed
-            | Step::RollbackConfirmed => persist(&mut self.active, record),
+            | Step::RollbackConfirmed => persist(&mut self.active, &mut self.readback, record),
             _ => false,
         });
         outcome == Outcome::Done as i32 || outcome == Outcome::DoneRestored as i32
@@ -118,13 +113,10 @@ impl Journal {
 }
 
 #[inline(never)]
-fn persist(active: &mut u8, record: &Record) -> bool {
-    let next = *active ^ 1;
-    let path = if next == 0 { FIRST } else { SECOND };
-    if !coffee_ota_record_valid(Some(record)) || !io::persist_sd(path, record) {
+fn persist(active: &mut Active, check: &mut Record, record: &Record) -> bool {
+    if active.commit(record, check).is_err() {
         return false;
     }
-    *active = next;
     locked(|s| s.journal(record, false));
     true
 }
@@ -149,8 +141,9 @@ pub(super) fn healthy<'a>(req: &Request, j: &'a mut Journal) -> core::result::Re
             && j.current()
                 .is_some_and(|r| matches!(r.phase, MAIN_CONFIRMING | ROLLBACK_CONFIRMING)))
     {
-        if !j.available {
-            let reason = io::describe(&j.diag, &mut j.message);
+        if j.active == Active::Absent {
+            j.diag.describe(io::metrics(), &mut j.message);
+            let reason = io::terminated(&mut j.message);
             locked(|s| s.state(update::STAGED, reason.to_bytes()));
             return Err(reason);
         }
