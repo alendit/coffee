@@ -236,7 +236,8 @@ def verify_linked_frames(raw, rust, recovery):
         for addr, node in group.items():
             pc = int(addr, 16)
             name = node["name"]
-            if name in expected or name == "app_main" or group is boundaries:
+            if (name in expected or name == "app_main" or group is boundaries
+                    or (recovery and name in spec.RECOVERY_DRIVERS)):
                 if linked.get(name) != {pc}:
                     raise ValueError(f"unverified ELF symbol address for {name}")
             if group is platform["functions"] and 0x40000000 <= pc < 0x40080000:

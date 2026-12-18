@@ -159,6 +159,29 @@ class FirmwareReceiptTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "linked ENTRY frame mismatch"):
                 verify_receipt(elf, changed)
 
+    def test_recovery_driver_addresses_match_elf_even_if_both_graphs_agree(self):
+        if not os.getenv("COFFEE_BUILD_OUTPUT"):
+            self.skipTest("requires a matching recovery bundle")
+        output = Path(os.environ["COFFEE_BUILD_OUTPUT"])
+        receipt = output / "stack-checks/recovery/result.json"
+        report = json.loads(receipt.read_text())
+        rust = report["rust"]
+        # Swapping two labels in both graphs preserves all stack arithmetic
+        # and call edges. Only an independent ELF address check can tell.
+        a, b = "coffee_recover_read", "coffee_recover_write"
+        exchange = {a: b, b: a}
+        for node in rust["recovery"]["functions"].values():
+            node["name"] = exchange.get(node["name"], node["name"])
+        for node in rust["functions"].values():
+            calls = node["platform_callees"]
+            for address, name in calls.items():
+                calls[address] = exchange.get(name, name)
+        with tempfile.TemporaryDirectory() as tmp:
+            changed = Path(tmp) / "changed.json"
+            changed.write_text(json.dumps(report))
+            with self.assertRaisesRegex(ValueError, "unverified ELF symbol address"):
+                verify_receipt(output / "recovery.elf", changed, recovery=True)
+
     def test_recovery_graph_rejects_sdk_allowances_and_tampered_task_bounds(self):
         if not os.getenv("COFFEE_BUILD_OUTPUT"):
             self.skipTest("requires a matching recovery bundle")

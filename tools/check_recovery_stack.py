@@ -367,3 +367,5 @@ def verify(rust):
         raise ValueError("insufficient recovery stack")
     print(f"Recovery app_main: {len(graph)} functions, {known[start]} of "
           f"{available(prefix)} B with no SDK subtree allowances.")
+    print(f"Dual-slot recovery uses {known[slots[0]]} B including drivers. "
+          f"The full recovery entry leaves {available(prefix) - known[start]} B.")
