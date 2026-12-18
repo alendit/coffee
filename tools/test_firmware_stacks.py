@@ -255,7 +255,10 @@ class FirmwareReceiptTests(unittest.TestCase):
                         rust["platform"]["roots"]["coffee_telemetry_task"]["prefix_bytes"] = 16
                     elif change == "detached_recorder":
                         graph = rust["platform"]["functions"]
-                        recorder = next(a for a, n in graph.items()
+                        # The live projection is a closed Rust subtree. Its address
+                        # is a destination in the platform graph, its body lives
+                        # in the Rust graph.
+                        recorder = next(a for a, n in rust["functions"].items()
                                         if n["name"] == "coffee_cycle_live")
                         for caller in graph.values():
                             if recorder in caller["callees"]:
