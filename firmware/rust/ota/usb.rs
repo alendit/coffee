@@ -2,7 +2,9 @@
 //! truncating the other slot and persist Pending before erasing the main app.
 //! No receipt from the device can promote an unverified upload.
 use super::record::{Id, MAX_IMAGE, crc32, read_hex};
-use core::mem::{MaybeUninit, offset_of};
+#[cfg(not(target_arch = "xtensa"))]
+use core::mem::MaybeUninit;
+use core::mem::offset_of;
 pub(super) mod authority;
 mod install;
 pub(super) mod receive;

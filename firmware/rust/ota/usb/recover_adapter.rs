@@ -1,8 +1,8 @@
 //! Only recovery app_main can lend the image workspace. Platform calls
 //! are synchronous. Each file and SHA context is closed on every exit.
 use super::{
-    Authority, Slot,
-    recover::{self, Outcome, Storage},
+    Authority,
+    recover::{self, Outcome},
 };
 use core::ffi::c_void;
 
@@ -10,6 +10,7 @@ use core::ffi::c_void;
 // operation order with the old C ABI. Never link its callbacks on device.
 #[cfg(not(target_arch = "xtensa"))]
 mod parity {
+    use super::super::{Slot, recover::Storage};
     use super::*;
     #[repr(C)]
     struct Ops {

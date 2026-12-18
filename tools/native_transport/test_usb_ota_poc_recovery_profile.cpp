@@ -80,6 +80,9 @@ static void log_recovery_phase(const char *) {}
 
 extern "C" bool coffee_usb_ota_poc_nvs_recovery_profile_write(
     const coffee_usb_ota_poc_recovery_profile_t *profile) {
+    // NVS writes the entire v1 record, including the former padding.
+    const auto *bytes = reinterpret_cast<const uint8_t *>(profile);
+    assert(profile->record_bytes == 80 && !bytes[28] && !bytes[29] && !bytes[30] && !bytes[31]);
     ++s_profile_write_calls;
     s_saved_profile = *profile;
     return true;

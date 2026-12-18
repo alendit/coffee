@@ -80,6 +80,7 @@ typedef struct {
     uint8_t source_slot;
     uint8_t valid;
     uint16_t reserved;
+    uint32_t padding;
     uint64_t copy_total_us;
     uint64_t erase_us;
     uint64_t sd_read_us;
@@ -87,6 +88,18 @@ typedef struct {
     uint64_t flash_write_us;
     uint64_t yield_us;
 } coffee_usb_ota_poc_recovery_profile_t;
+
+// Bytes 28..31 were alignment padding in the version 1 NVS blob.
+// Initialize them explicitly on every new write. Ignore on legacy reads.
+#ifdef __cplusplus
+static_assert(sizeof(coffee_usb_ota_poc_recovery_profile_t) == 80 &&
+              offsetof(coffee_usb_ota_poc_recovery_profile_t, copy_total_us) == 32,
+              "recovery profile v1");
+#else
+_Static_assert(sizeof(coffee_usb_ota_poc_recovery_profile_t) == 80 &&
+               offsetof(coffee_usb_ota_poc_recovery_profile_t, copy_total_us) == 32,
+               "recovery profile v1");
+#endif
 
 typedef struct {
     uint64_t recovery_entry_us;

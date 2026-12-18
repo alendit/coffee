@@ -4,6 +4,11 @@
 use super::{Authority, Slot, recover::Storage, recover_adapter::io};
 use crate::snapshots::RecoveryProfile;
 
+const _: () = {
+    assert!(size_of::<RecoveryProfile>() == 80);
+    assert!(core::mem::offset_of!(RecoveryProfile, copy_total_us) == 32);
+};
+
 pub(super) struct Recovery<'a> {
     block: &'a mut [u8; 16384],
     capacity: u32,
