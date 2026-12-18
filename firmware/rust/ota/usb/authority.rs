@@ -1,6 +1,7 @@
 //! The storage task publishes the NVS result once per load or durable
 //! commit. Only an explicit absence permits the SD journal to take over.
 #![forbid(unsafe_code)]
+use super::receive::Receipt;
 use super::{Authority, Confirmation, GOOD, Id, PENDING, READY, ROLLBACK, Slot};
 use crate::ota::update::Update;
 use crate::snapshots::{ReceiveStats, UpdateDiagnostics, UpdateRequest as Request};
@@ -72,9 +73,9 @@ impl Update {
         wait: u64,
         stats: Option<&mut MaybeUninit<ReceiveStats>>,
         out: Option<&mut MaybeUninit<Authority>>,
-    ) -> u8 {
+    ) -> Receipt {
         let state = self.usb.poll(req, wait, stats);
-        if state == 2 {
+        if matches!(state, Receipt::Opened(_) | Receipt::Done) {
             req.expected_generation = self.slots.record.generation();
             self.slots.snapshot(out);
         }

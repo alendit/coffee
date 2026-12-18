@@ -18,7 +18,7 @@ pub(super) mod view;
     not(any(feature = "update-host", target_arch = "xtensa")),
     allow(dead_code)
 )]
-pub(super) struct Buffer(NonNull<u8>);
+pub(super) struct Loan(NonNull<u8>);
 
 struct Shared(UnsafeCell<Update>);
 // SAFETY: the single data-plane lock excludes every other reader or

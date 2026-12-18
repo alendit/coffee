@@ -268,7 +268,7 @@ class FirmwareReceiptTests(unittest.TestCase):
                            "telemetry", "detached_recorder", "detached_receiver", "ring_method", "creation",
                            "gatt", "radio_start", "coexistence", "cleanup", "destructor", "readback", "journal_write", "journal_sync", "boot_mark", "mount_reader", "controller", "yield",
                            "mixer", "mixer_budget", "panel", "speaker", "network", "touch_device", "storage_owner", "storage_reserve",
-                           "queue_send", "queue_wait", "open_log", "watch_limit", "trial_limit", "main_caller", "receiver_limit", "receiver_entry", "statement_prefix", "admission_prefix", "query_prefix", "storage_journal", "storage_limit", "storage_entry", "storage_dispatch",
+                           "queue_send", "queue_wait", "producer_budget", "watch_limit", "trial_limit", "main_caller", "receiver_limit", "receiver_entry", "statement_prefix", "admission_prefix", "query_prefix", "storage_journal", "storage_limit", "storage_entry", "storage_dispatch",
                            "io_cap", "fat", "storage_nvs", "sha", "adc", "bus_teardown", "sql_config", "sql_error", "brew_cap", "radio"):
                 with self.subTest(change=change):
                     report = json.loads(receipt.read_text())
@@ -301,8 +301,9 @@ class FirmwareReceiptTests(unittest.TestCase):
                         rust["storage"]["reserve_bytes"] -= 16
                     elif change == "io_cap":
                         rust["storage"]["io_cap_bytes"] -= 16
-                    elif change == "open_log":
-                        rust["required_http_begin_subtree_limits_bytes"]["esp_log"] += 16
+                    elif change == "producer_budget":
+                        key = "Platform coffee_data_plane_usb_ota_poc_http_receive_begin"
+                        rust["selected_task_paths"][key]["available_bytes"] += 16
                     elif change == "trial_limit":
                         rust["required_trial_subtree_limits_bytes"]["esp_log"] += 16
                     elif change == "main_caller":

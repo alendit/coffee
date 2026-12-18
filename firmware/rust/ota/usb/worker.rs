@@ -151,8 +151,10 @@ impl Worker {
         if !matches!(self.0, Active::Idle) {
             return Err(stale);
         }
-        let block = locked(|s| s.usb.take(req)).ok_or(stale)?;
-        match Writer::open(req, mounted, Block::own(block), scratch) {
+        if !locked(|s| s.usb.opening(req)) {
+            return Err(stale);
+        }
+        match Writer::open(req, mounted, scratch) {
             Ok(writer) => {
                 self.0 = Active::Slot(writer);
                 Ok(())
@@ -212,7 +214,7 @@ impl Worker {
 
 impl Writer {
     #[inline(never)]
-    fn open(req: &Request, mounted: bool, block: Block, scratch: &mut io::Scratch) -> Result<Self> {
+    fn open(req: &Request, mounted: bool, scratch: &mut io::Scratch) -> Result<Self> {
         let stale = c"USB POC receive admission changed";
         if !mounted {
             return Err(stale);
@@ -221,6 +223,11 @@ impl Writer {
         if req.expected_generation != next.generation() {
             return Err(stale);
         }
+        // Confirm on the storage task after delivery. A stale release,
+        // failed partition lookup or allocation cannot modify either slot.
+        io::Main::confirmed(&next.slots[next.good_index()].release)
+            .ok_or(c"USB POC running release is not confirmed")?;
+        let block = Block::receive().ok_or(c"USB POC receive buffer unavailable")?;
         let storage = Storage::reserve().ok_or(c"SD writer or legacy OTA is active")?;
         let upload = next
             .begin(
@@ -236,7 +243,10 @@ impl Writer {
         io::publish(next);
         let target = upload.target;
         let res = Self::create(block, storage, target, req.poc_lease);
-        if res.is_ok() && !locked(|s| s.usb.opened(req, &upload)) {
+        if res
+            .as_ref()
+            .is_ok_and(|w| !locked(|s| s.usb.opened(req, &upload, w.block.loan())))
+        {
             drop(res);
             io::remove(target);
             return Err(stale);

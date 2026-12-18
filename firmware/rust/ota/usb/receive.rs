@@ -5,7 +5,7 @@
 use super::{Authority, GOOD, Id, MAX_IMAGE, READY, Slot, Upload, valid_id};
 use crate::ota::{
     update::{RECEIVE_ABORT, RECEIVE_BEGIN, RECEIVE_FINISH, RECEIVE_STREAM, RECEIVE_WRITE, Update},
-    update_adapter::Buffer,
+    update_adapter::Loan,
 };
 use crate::snapshots::{ReceiveStats, UpdateRequest as Request};
 use core::mem::MaybeUninit;
@@ -65,19 +65,22 @@ impl Authority {
 }
 
 struct Transfer {
-    // Only the storage worker takes the queued allocation.
-    #[cfg_attr(
-        not(any(feature = "update-host", target_arch = "xtensa")),
-        allow(dead_code)
-    )]
-    block: Option<Buffer>,
     lease: u32,
     http: bool,
     upload: Option<Upload>,
     durable: u32,
     failed: bool,
 }
+// An address can travel only on the successful begin receipt. Its
+// allocation stays with the storage worker for the entire transfer.
+pub(in crate::ota) enum Receipt {
+    Pending,
+    Failed,
+    Opened(Loan),
+    Done,
+}
 struct Pending {
+    loan: Option<Loan>,
     id: u32,
     state: u8,
 }
@@ -148,23 +151,17 @@ impl Receiver {
             .then_some(upload)
     }
 
-    fn claim(
-        &mut self,
-        req: &mut Request,
-        block: &mut Option<Buffer>,
-        current: Option<&Authority>,
-    ) -> bool {
+    fn claim(&mut self, req: &mut Request, current: Option<&Authority>) -> bool {
         if req.job_id == 0 || self.job.is_some() {
             return false;
         }
         if req.kind == RECEIVE_BEGIN {
-            let (Some(_), Some(record)) = (block.as_ref(), current) else {
+            let Some(record) = current else {
                 return false;
             };
             if self.pending()
                 || self.storage
                 || req.machine_off == 0
-                || req.expected_generation != record.generation()
                 || !matches!(record.state, GOOD | READY)
                 || !(1..=MAX_IMAGE).contains(&req.size_bytes)
                 || !valid_id(&req.sha256)
@@ -172,10 +169,10 @@ impl Receiver {
             {
                 return false;
             }
+            req.expected_generation = record.generation();
             req.poc_lease = self.next;
             self.next = self.next.wrapping_add(1).max(1);
             self.transfer = Some(Transfer {
-                block: block.take(),
                 lease: req.poc_lease,
                 http: req.poc_http != 0,
                 upload: None,
@@ -202,12 +199,13 @@ impl Receiver {
             }
         }
         self.job = Some(Pending {
+            loan: None,
             id: req.job_id,
             state: 0,
         });
         true
     }
-    pub(in crate::ota) fn refused(&mut self, req: &Request) -> Option<Buffer> {
+    pub(in crate::ota) fn refused(&mut self, req: &Request) {
         if matches!(
             req.kind,
             crate::ota::update::SLOT_PROVISION | crate::ota::update::SLOT_ACTIVATE
@@ -220,10 +218,9 @@ impl Receiver {
         {
             self.job = None;
             if req.kind == RECEIVE_BEGIN {
-                return self.transfer.take().and_then(|t| t.block);
+                self.transfer = None;
             }
         }
-        None
     }
     #[cfg(any(feature = "update-host", target_arch = "xtensa"))]
     pub(in crate::ota) fn complete(&mut self, id: u32, state: u8) {
@@ -236,24 +233,26 @@ impl Receiver {
         req: &mut Request,
         wait: u64,
         out: Option<&mut MaybeUninit<ReceiveStats>>,
-    ) -> u8 {
-        let Some(job) = self.job.as_ref().filter(|j| j.id == req.job_id) else {
-            return 3;
+    ) -> Receipt {
+        let Some(job) = self.job.as_mut().filter(|j| j.id == req.job_id) else {
+            return Receipt::Failed;
         };
         if job.state == 0 {
-            return 0;
+            return Receipt::Pending;
         }
         let state = job.state;
+        let loan = job.loan.take();
         self.job = None;
         if state != 2 {
-            return state;
+            return Receipt::Failed;
         }
         match req.kind {
             RECEIVE_BEGIN => {
                 let Some(up) = self.session(req.poc_lease).and_then(|t| t.upload.as_ref()) else {
-                    return 3;
+                    return Receipt::Failed;
                 };
                 req.poc_target_slot = up.target;
+                return loan.map_or(Receipt::Failed, Receipt::Opened);
             }
             RECEIVE_WRITE => {
                 self.stats.storage_wait_us = self.stats.storage_wait_us.wrapping_add(wait);
@@ -261,15 +260,15 @@ impl Receiver {
             }
             RECEIVE_FINISH | RECEIVE_ABORT => {
                 if self.transfer.is_some() {
-                    return 3;
+                    return Receipt::Failed;
                 }
                 if let Some(out) = out {
                     out.write(self.stats);
                 }
             }
-            _ => return 3,
+            _ => return Receipt::Failed,
         }
-        2
+        Receipt::Done
     }
     #[cfg(any(feature = "update-host", target_arch = "xtensa"))]
     pub(in crate::ota) fn opening(&self, req: &Request) -> bool {
@@ -281,13 +280,17 @@ impl Receiver {
                 .is_some_and(|j| j.id == req.job_id && j.state == 0)
     }
     #[cfg(any(feature = "update-host", target_arch = "xtensa"))]
-    pub(in crate::ota) fn opened(&mut self, req: &Request, upload: &Upload) -> bool {
+    pub(in crate::ota) fn opened(&mut self, req: &Request, upload: &Upload, loan: Loan) -> bool {
         if !self.opening(req) {
             return false;
         }
         let Some(t) = &mut self.transfer else {
             return false;
         };
+        let Some(job) = self.job.as_mut() else {
+            return false;
+        };
+        job.loan = Some(loan);
         t.upload = Some(*upload);
         self.stats = ReceiveStats {
             slot: upload.target,
@@ -295,13 +298,6 @@ impl Receiver {
             ..ReceiveStats::EMPTY
         };
         true
-    }
-    #[cfg(any(feature = "update-host", target_arch = "xtensa"))]
-    pub(in crate::ota) fn take(&mut self, req: &Request) -> Option<Buffer> {
-        if !self.opening(req) {
-            return None;
-        }
-        self.transfer.as_mut()?.block.take()
     }
     #[cfg(any(feature = "update-host", target_arch = "xtensa"))]
     pub(in crate::ota) fn release(&mut self, lease: u32) {
@@ -367,8 +363,8 @@ impl Receiver {
     }
 }
 impl Update {
-    pub(in crate::ota) fn claim(&mut self, req: &mut Request, block: &mut Option<Buffer>) -> bool {
-        !self.busy() && self.usb.claim(req, block, self.slots.present())
+    pub(in crate::ota) fn claim(&mut self, req: &mut Request) -> bool {
+        !self.busy() && self.usb.claim(req, self.slots.present())
     }
     pub(in crate::ota) fn stream(&mut self, req: &mut Request) -> bool {
         if req.kind != RECEIVE_STREAM {

@@ -1,7 +1,7 @@
 //! Single storage task, platform handles and synchronous loans.
 //! The network prefix is immutable until the batch settles. USB owns
 //! the block between receipts, so the worker never retains a slice of it.
-use super::Buffer;
+use super::Loan;
 pub(in crate::ota) use super::queue::{clock, locked, publish_job};
 use crate::ota::usb::nvs;
 use crate::ota::{
@@ -127,11 +127,7 @@ impl Drop for Storage {
 
 // Only the submitting binding sees the address, and only on a successful
 // begin receipt. Neither a loan nor a queued descriptor can free the block.
-pub(in crate::ota) struct Loan(NonNull<u8>);
 impl Loan {
-    pub(in crate::ota) fn from_block(block: &Buffer) -> Self {
-        Self(block.0)
-    }
     pub(super) fn address(self) -> *mut u8 {
         self.0.as_ptr()
     }
@@ -145,11 +141,11 @@ impl Block {
     pub(in crate::ota) fn dma() -> Option<Self> {
         unsafe { coffee_stage_dma(DMA) }.map(|handle| Self(handle, DMA))
     }
-    pub(in crate::ota) fn receive() -> Option<Buffer> {
-        unsafe { coffee_slot_alloc(BLOCK) }.map(Buffer)
+    pub(in crate::ota) fn receive() -> Option<Self> {
+        Self::allocate(BLOCK)
     }
-    pub(in crate::ota) fn own(block: Buffer) -> Self {
-        Self(block.0, BLOCK)
+    pub(in crate::ota) fn loan(&self) -> Loan {
+        Loan(self.0)
     }
     pub(in crate::ota) fn allocate(bytes: u32) -> Option<Self> {
         unsafe { coffee_slot_alloc(bytes) }.map(|handle| Self(handle, bytes))

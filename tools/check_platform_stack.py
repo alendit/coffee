@@ -180,10 +180,6 @@ def verify(rust):
             if (not path or prefix != 0 or path["available_bytes"] != budget
                     or rust["functions"].get(addr, {}).get("name") != name):
                 raise ValueError(f"incorrect native client budget for {name}")
-            if name in io.OPENERS:
-                key = f"required_{io.OPENERS[name]}_subtree_limits_bytes"
-                if rust.get(key) != io.requirements(data, budget, name):
-                    raise ValueError(f"inconsistent partition lookup limit for {name}")
         elif name in io.ROOTS:
             if not path or prefix != 0 or path["available_bytes"] != io.FILE_CAP:
                 raise ValueError(f"incorrect storage driver budget for {name}")
@@ -214,10 +210,8 @@ def verify(rust):
     # The OTA deadline, startup and storage can log and restart. None can
     # consume a socket stack bound, and no complete task can use these cuts.
     restart = {pc for pc, entry in boundaries.items() if entry["name"] in io.RESTART}
-    logs = {pc for pc in restart if boundaries[pc]["name"] == "esp_log"}
     for allowed, entries in (({io.TASK}, boundaries.keys() - restart),
-                             ({io.TASK, io.WATCH, *io.STARTUP, *io.OPENERS}, logs),
-                             ({io.TASK, io.WATCH, *io.STARTUP}, restart - logs), ({io.RECEIVER}, sockets)):
+                             ({io.TASK, io.WATCH, *io.STARTUP}, restart), ({io.RECEIVER}, sockets)):
         other = reachable(r["address"] for k, r in roots.items() if k not in allowed)
         if any(target in entries for pc in other for target in graph[pc]["callees"]):
             raise ValueError(f"conditional entry escaped {sorted(allowed)}")
@@ -231,11 +225,12 @@ def verify(rust):
                     "coffee_slot_lock", "coffee_slot_free"}
         if "_receive_" in name and not name.endswith("_stream"):
             required.update({"coffee_queue_pause", "coffee_slot_clock", "vTaskDelay"})
-            if name.endswith("_begin"):
-                required.update({"coffee_slot_main", "coffee_slot_alloc", "coffee_slot_release_id"})
         elif "_ota_poc_" not in name or name.endswith("_stream"):
             required.update({"coffee_queue_activity", "coffee_slot_clock"})
-        if missing := required - {graph[pc]["name"] for pc in producer}:
+        effects = {graph[pc]["name"] for pc in producer}
+        if effects & {"coffee_slot_main", "coffee_slot_alloc", "coffee_slot_release_id"}:
+            raise ValueError(f"{name} bypasses the storage worker")
+        if missing := required - effects:
             raise ValueError(f"missing update producer paths from {name} to {sorted(missing)}")
     trial = reachable([roots[io.TRIAL]["address"]])
     if not {"coffee_watch_running", "coffee_watch_release", "coffee_watch_announce",

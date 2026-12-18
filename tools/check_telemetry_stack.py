@@ -206,7 +206,7 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
         raise ValueError("unexpected worker task creation")
     platform.tasks = linked_tasks
 
-    for entry in sorted(check_rust_stack.PRODUCERS - io.OPENERS.keys()):
+    for entry in sorted(check_rust_stack.PRODUCERS):
         platform.charge(entry, symbol(entry)[0], 0, check_platform_stack.PRODUCER_CAP, paths)
     for entry in sorted(check_platform_stack.CLIENTS):
         platform.charge(entry, symbol(entry)[0], 0, check_rust_stack.MAX_INTERNAL_BYTES, paths)
@@ -567,8 +567,6 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission, evidence_path=N
     # Add conditional entries only after the closed walks have succeeded.
     io = check_platform_stack.io
     boundaries = io.boundaries(platform, check_rust_stack)
-    for entry in io.OPENERS:
-        platform.charge(entry, platform.by_name[entry][0], 0, check_platform_stack.PRODUCER_CAP, paths)
     available = platform.tasks[io.TASK]["bytes"] - fixed_reserve - irq_admission - io.RESERVE
     platform.charge(io.TASK, platform.by_name[io.TASK][0], 0, available, paths)
     # The producer runs on a separate PSRAM stack. Never charge its socket
@@ -590,10 +588,6 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission, evidence_path=N
     for name, limit in sorted(receiver_limits.items()):
         print(f"Receiver requires {name} and all descendants to fit in {limit} B")
     data["storage_boundaries"] = boundaries
-    for entry, label in io.OPENERS.items():
-        opening = io.requirements(data, check_platform_stack.PRODUCER_CAP, entry)
-        evidence[f"required_{label}_subtree_limits_bytes"] = opening
-        print(f"{entry} requires esp_log and all descendants to fit in {opening['esp_log']} B")
     for entry, label in io.STARTUP.items():
         startup = io.requirements(data, main_bytes - prefix, entry)
         evidence[f"required_{label}_subtree_limits_bytes"] = startup
@@ -609,7 +603,7 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission, evidence_path=N
         print(f"Storage requires {name} and all descendants to fit in {limit} B")
     if evidence_path is not None:
         evidence_path.write_text(json.dumps(evidence, sort_keys=True))
-    print("PASS: checked paths fit. Startup, storage, upload, receiver and watchdog library limits remain conditional.")
+    print("PASS: checked paths fit. Startup, storage, receiver and watchdog library limits remain conditional.")
     return 0
 
 

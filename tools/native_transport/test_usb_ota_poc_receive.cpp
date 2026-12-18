@@ -61,7 +61,7 @@ static uint32_t client_lease, client_offset;
 static FILE *s_usb_ota_poc_receive_file = nullptr;
 static mbedtls_sha256_context s_usb_ota_poc_receive_hash = {};
 static int s_lock = 0;
-static bool refuse_send, delay_send;
+static bool refuse_send, delay_send, change_running_at_delivery;
 static OtaCommand deferred;
 static void *s_ota_queue = &deferred;
 static uint32_t opened, hash_calls;
@@ -326,7 +326,12 @@ static void run_worker(const OtaCommand &command) {
 static bool xQueueSend(void *queue, const OtaCommand *command, unsigned) {
     assert(!s_lock && queue == s_ota_queue);
     if (refuse_send) return false;
-    if (delay_send) deferred = *command;
+    if (change_running_at_delivery) {
+        const auto previous = s_image_state;
+        s_image_state = ESP_OTA_IMG_PENDING_VERIFY;
+        run_worker(*command);
+        s_image_state = previous;
+    } else if (delay_send) deferred = *command;
     else run_worker(*command);
     return true;
 }
@@ -844,12 +849,18 @@ int main() {
     psram_available = true;
     prepare();
     refuse_send = true;
+    allocation_calls = 0;
     assert(!begin(sizeof(kImage), expected_sha));
-    assert(!opened && s_free_calls == 1 && !client_lease && !client_block);
+    assert(!opened && !allocation_calls && !s_free_calls && !client_lease && !client_block);
     refuse_send = false;
+    change_running_at_delivery = true;
+    assert(!begin(sizeof(kImage), expected_sha));
+    assert(!opened && !allocation_calls && !s_persist_calls && !client_lease && !client_block);
+    assert(!coffee_update_busy());
+    change_running_at_delivery = false;
     s_fail_persist = true;
     assert(!begin(sizeof(kImage), expected_sha));
-    assert(!opened && s_free_calls == 2 && !removed);
+    assert(!opened && s_free_calls == 1 && !removed);
     prepare();
     fail_open = true;
     assert(!begin(sizeof(kImage), expected_sha));
@@ -860,6 +871,18 @@ int main() {
     assert(opened == 1 && s_free_calls == 1 && removed == 1);
     assert(!hash_initialized && !s_usb_ota_poc_receive_file);
 
+    // A late open never lends the sender a block. USB retains a lease
+    // for explicit cancellation. HTTP has no lease output and cancels here.
+    prepare();
+    delay_send = true;
+    assert(!begin(sizeof(kImage), expected_sha));
+    assert(client_lease && !client_block && !s_free_calls);
+    assert(coffee_data_plane_usb_ota_poc_receive_abort(client_lease));
+    assert(s_free_calls == 1 && !coffee_update_busy());
+    prepare();
+    delay_send = true;
+    assert(!begin(sizeof(kImage), expected_sha, true));
+    assert(s_free_calls == 1 && !coffee_update_busy() && !s_usb_ota_poc_receive_file);
     reset(sizeof(kImage), expected_sha);
     delay_send = true;
     memcpy(client_block, kImage, 16);
