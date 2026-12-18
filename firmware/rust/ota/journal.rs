@@ -2,7 +2,7 @@
 //! both slots and every commit writes the inactive slot before publication.
 #![forbid(unsafe_code)]
 use super::{
-    MAIN_CONFIRMING, Outcome, PERSIST, ROLLBACK_CONFIRMING, Step, Transaction, confirm,
+    MAIN_CONFIRMING, Outcome, ROLLBACK_CONFIRMING, Step, confirm,
     record::{Id, Record, coffee_ota_record_valid, coffee_ota_untracked_boot_decision, valid_id},
     staging::{Path, Paths},
     update,
@@ -101,26 +101,19 @@ impl Journal {
             id == &current.candidate,
             id == &current.previous,
         );
-        let mut transaction = Transaction { plan, cursor: 0 };
-        let mut success = true;
-        for _ in 0..=8 {
-            let effect = transaction.advance(current, next, success);
-            success = if effect == PERSIST {
-                persist(&mut self.active, next)
-            } else if effect == Step::MarkValid as i32 {
-                match main.state() {
-                    Boot::Valid => true,
-                    Boot::Pending => io::mark_valid(),
-                    _ => false,
-                }
-            } else {
-                return effect == Outcome::Done as i32 || effect == Outcome::DoneRestored as i32;
-            };
-            if !success {
-                return false;
-            }
-        }
-        false
+        let outcome = plan.execute(current, next, |step, record| match step {
+            Step::MarkValid => match main.state() {
+                Boot::Valid => true,
+                Boot::Pending => io::mark_valid(),
+                _ => false,
+            },
+            Step::Confirming
+            | Step::RollbackConfirming
+            | Step::Confirmed
+            | Step::RollbackConfirmed => persist(&mut self.active, record),
+            _ => false,
+        });
+        outcome == Outcome::Done as i32 || outcome == Outcome::DoneRestored as i32
     }
 }
 

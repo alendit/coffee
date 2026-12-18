@@ -115,26 +115,8 @@ static int test_power_identity_fails_before_any_write(void) {
     return 0;
 }
 
-static int test_progress_yield_boundaries(void) {
-    uint32_t next = COFFEE_RECOVERY_YIELD_INTERVAL_BYTES;
-    CHECK(!coffee_recovery_progress_due(65535, &next));
-    CHECK(coffee_recovery_progress_due(65536, &next));
-    CHECK(next == 131072);
-    CHECK(!coffee_recovery_progress_due(131071, &next));
-    CHECK(coffee_recovery_progress_due(131072, &next));
-    CHECK(next == 196608);
-    CHECK(coffee_recovery_progress_due(400000, &next));
-    CHECK(next == 458752);
-    CHECK(!coffee_recovery_progress_due(400001, &next));
-    CHECK(!coffee_recovery_progress_due(500000, NULL));
-    next = 0;
-    CHECK(!coffee_recovery_progress_due(UINT32_MAX, &next));
-    return 0;
-}
-
 int main(void) {
     CHECK(test_sd_power_preserves_unrelated_register_bits() == 0);
     CHECK(test_power_identity_fails_before_any_write() == 0);
-    CHECK(test_progress_yield_boundaries() == 0);
     return 0;
 }

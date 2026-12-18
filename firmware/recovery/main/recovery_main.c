@@ -24,7 +24,6 @@
 #include "mbedtls/sha256.h"
 #include "nvs.h"
 #include "nvs_flash.h"
-#include "ota_image_identity.h"
 #include "ota_journal.h"
 #include "ota_transaction.h"
 #include "recovery_image_verifier.h"
@@ -41,11 +40,9 @@
 
 static const char *TAG = "coffee_recovery";
 static const esp_partition_t *s_main_partition;
-static unsigned s_journal_slot;
-// Recovery callbacks run serially on app_main; this workspace is never shared.
+// The recovery task lends this workspace to one authority at a time.
 static uint8_t s_image_scratch[IMAGE_CHUNK_BYTES];
 static const char *s_recovery_phase = "startup";
-static const char *s_validation_failure;
 static bool s_stack_reserve_warning_logged;
 static bool s_console_ready;
 static nvs_handle_t s_diagnostics;
@@ -79,12 +76,6 @@ typedef struct {
 
 static sd_power_i2c_t s_sd_power_i2c;
 
-typedef struct {
-    uint8_t active_slot;
-} recovery_context_t;
-
-static recovery_context_t s_context;
-
 static void log_recovery_phase(const char *phase) {
     s_recovery_phase = phase;
     save_recovery_diagnostic(phase, "");
@@ -99,236 +90,11 @@ static void log_recovery_phase(const char *phase) {
     }
 }
 
-static void image_path(char *path, size_t capacity,
-                       const coffee_ota_record_t *record,
-                       coffee_ota_image_t image) {
-    const char *suffix = image == COFFEE_OTA_IMAGE_CANDIDATE ?
-        "candidate" : "backup";
-    {
-        coffee_text_t output_text = coffee_text_begin(path, capacity);
-        coffee_text_append(&output_text, OTA_DIRECTORY "/");
-        coffee_text_append(&output_text, record->transaction_id);
-        coffee_text_append(&output_text, ".");
-        coffee_text_append(&output_text, suffix);
-    }
-}
+void coffee_recovery_yield_image(void) { vTaskDelay(1); }
 
-static bool read_record(const char *path, coffee_ota_record_t *record) {
-    return coffee_ota_journal_read(path, record);
-}
+#include "recovery_sd_io.inc.h"
 
-static bool load_record(coffee_ota_record_t *record) {
-    coffee_ota_record_t slots[2] = {};
-    bool valid[2] = {
-        read_record(OTA_DIRECTORY "/journal.0", &slots[0]),
-        read_record(OTA_DIRECTORY "/journal.1", &slots[1]),
-    };
-    if (!valid[0] && !valid[1]) return false;
-    if (!coffee_ota_record_select(valid[0] ? &slots[0] : NULL,
-                                  valid[1] ? &slots[1] : NULL,
-                                  record, &s_journal_slot)) {
-        return false;
-    }
-    s_context.active_slot = s_journal_slot;
-    return true;
-}
-
-static bool persist_record(void *context,
-                           const coffee_ota_record_t *record) {
-    recovery_context_t *state = (recovery_context_t *)context;
-    if (state == NULL || record == NULL ||
-        !coffee_ota_record_valid(record)) return false;
-    log_recovery_phase("persist-journal");
-    uint8_t slot = state->active_slot ^ 1U;
-    char path[96];
-    {
-        coffee_text_t output_text = coffee_text_begin(path, sizeof(path));
-        coffee_text_append(&output_text, OTA_DIRECTORY "/journal.");
-        coffee_text_unsigned(&output_text, slot, 10, 0, 0);
-    }
-    if (!coffee_ota_journal_write(path, record)) {
-        ESP_LOGE(TAG, "journal write failed: slot=%u generation=%lu phase=%u errno=%d",
-                 slot, (unsigned long)record->generation, record->phase, errno);
-        return false;
-    }
-    state->active_slot = slot;
-    s_journal_slot = slot;
-    return true;
-}
-
-void coffee_recovery_yield_image(void) {
-    vTaskDelay(1);
-}
-
-static bool verify_file(void *context, coffee_ota_image_t image,
-                        const coffee_ota_record_t *record) {
-    (void)context;
-    char path[128];
-    uint32_t bytes = image == COFFEE_OTA_IMAGE_CANDIDATE ?
-        record->candidate_bytes : record->backup_bytes;
-    const char *expected_digest = image == COFFEE_OTA_IMAGE_CANDIDATE ?
-        record->candidate_sha256 : record->backup_sha256;
-    const char *release_id = image == COFFEE_OTA_IMAGE_CANDIDATE ?
-        record->candidate_release_id : record->previous_release_id;
-    log_recovery_phase(image == COFFEE_OTA_IMAGE_CANDIDATE ?
-                       "verify-candidate-file" : "verify-backup-file");
-    image_path(path, sizeof(path), record, image);
-    bool verified = coffee_recovery_verify_image_file(
-        path, bytes, expected_digest, release_id, s_image_scratch,
-        sizeof(s_image_scratch), &s_validation_failure);
-    log_recovery_phase(image == COFFEE_OTA_IMAGE_CANDIDATE ?
-                       "verify-candidate-file-done" : "verify-backup-file-done");
-    return verified;
-}
-
-static bool copy_file_to_main(void *context, coffee_ota_image_t image,
-                              const coffee_ota_record_t *record) {
-    (void)context;
-    log_recovery_phase(image == COFFEE_OTA_IMAGE_CANDIDATE ?
-                       "copy-candidate-main" : "copy-backup-main");
-    char path[128];
-    image_path(path, sizeof(path), record, image);
-    uint32_t bytes = image == COFFEE_OTA_IMAGE_CANDIDATE ?
-        record->candidate_bytes : record->backup_bytes;
-    FILE *file = fopen(path, "rb");
-    if (file == NULL) return false;
-    esp_ota_handle_t handle = 0;
-    if (esp_ota_begin(s_main_partition, bytes, &handle) != ESP_OK) {
-        fclose(file);
-        return false;
-    }
-    uint32_t remaining = bytes;
-    uint32_t processed_bytes = 0;
-    uint32_t next_yield_bytes = COFFEE_RECOVERY_YIELD_INTERVAL_BYTES;
-    bool ok = true;
-    while (remaining != 0) {
-        size_t want = remaining < sizeof(s_image_scratch) ? remaining :
-                      sizeof(s_image_scratch);
-        size_t count = fread(s_image_scratch, 1, want, file);
-        if (count != want ||
-            esp_ota_write(handle, s_image_scratch, count) != ESP_OK) {
-            ok = false;
-            break;
-        }
-        remaining -= (uint32_t)count;
-        processed_bytes += (uint32_t)count;
-        if (coffee_recovery_progress_due(processed_bytes,
-                                         &next_yield_bytes)) {
-            vTaskDelay(1);
-        }
-    }
-    fclose(file);
-    if (!ok) {
-        esp_ota_abort(handle);
-        return false;
-    }
-    bool completed = esp_ota_end(handle) == ESP_OK;
-    log_recovery_phase(image == COFFEE_OTA_IMAGE_CANDIDATE ?
-                       "copy-candidate-main-done" : "copy-backup-main-done");
-    return completed;
-}
-
-static bool partition_sha256(const esp_partition_t *partition,
-                             uint32_t image_bytes, char output[65]) {
-    mbedtls_sha256_context context;
-    mbedtls_sha256_init(&context);
-    bool ok = mbedtls_sha256_starts(&context, 0) == 0;
-    uint32_t offset = 0;
-    uint32_t next_yield_bytes = COFFEE_RECOVERY_YIELD_INTERVAL_BYTES;
-    while (ok && offset < image_bytes) {
-        size_t count = image_bytes - offset < sizeof(s_image_scratch) ?
-            image_bytes - offset : sizeof(s_image_scratch);
-        if (esp_partition_read(partition, offset, s_image_scratch, count) != ESP_OK ||
-            mbedtls_sha256_update(&context, s_image_scratch, count) != 0) {
-            ok = false;
-            break;
-        }
-        offset += (uint32_t)count;
-        if (coffee_recovery_progress_due(offset, &next_yield_bytes)) {
-            vTaskDelay(1);
-        }
-    }
-    uint8_t digest[32];
-    if (ok) ok = mbedtls_sha256_finish(&context, digest) == 0;
-    mbedtls_sha256_free(&context);
-    if (!ok) return false;
-    static const char hex[] = "0123456789abcdef";
-    for (size_t i = 0; i < sizeof(digest); ++i) {
-        output[2 * i] = hex[digest[i] >> 4];
-        output[2 * i + 1] = hex[digest[i] & 0x0f];
-    }
-    output[64] = '\0';
-    return true;
-}
-
-typedef struct {
-    const esp_partition_t *partition;
-    uint32_t offset;
-    uint32_t bytes_read;
-    uint32_t next_yield_bytes;
-} partition_reader_t;
-
-static size_t read_partition_chunk(void *context, uint8_t *destination,
-                                   size_t requested_bytes) {
-    partition_reader_t *reader = (partition_reader_t *)context;
-    if (reader == NULL || reader->partition == NULL ||
-        reader->offset > reader->partition->size ||
-        requested_bytes > reader->partition->size - reader->offset ||
-        esp_partition_read(reader->partition, reader->offset, destination,
-                           requested_bytes) != ESP_OK) {
-        return 0;
-    }
-    reader->offset += (uint32_t)requested_bytes;
-    reader->bytes_read += (uint32_t)requested_bytes;
-    if (coffee_recovery_progress_due(reader->bytes_read,
-                                     &reader->next_yield_bytes)) {
-        vTaskDelay(1);
-    }
-    return requested_bytes;
-}
-
-static bool partition_release_id(const esp_partition_t *partition,
-                                 uint32_t image_bytes, char output[65]) {
-    partition_reader_t reader = {
-        .partition = partition,
-        .offset = 0,
-        .bytes_read = 0,
-        .next_yield_bytes = COFFEE_RECOVERY_YIELD_INTERVAL_BYTES,
-    };
-    return coffee_ota_find_release_id(read_partition_chunk, &reader,
-                                      image_bytes, output, s_image_scratch,
-                                      sizeof(s_image_scratch));
-}
-
-static bool verify_main(void *context, coffee_ota_image_t image,
-                        const coffee_ota_record_t *record) {
-    (void)context;
-    log_recovery_phase(image == COFFEE_OTA_IMAGE_CANDIDATE ?
-                       "verify-candidate-main" : "verify-backup-main");
-    esp_partition_pos_t position = {
-        .offset = s_main_partition->address,
-        .size = s_main_partition->size,
-    };
-    esp_image_metadata_t metadata = {};
-    if (esp_image_verify(ESP_IMAGE_VERIFY_SILENT, &position, &metadata) != ESP_OK) {
-        return false;
-    }
-    uint32_t expected_size = image == COFFEE_OTA_IMAGE_CANDIDATE ?
-        record->candidate_bytes : record->backup_bytes;
-    const char *expected_digest = image == COFFEE_OTA_IMAGE_CANDIDATE ?
-        record->candidate_sha256 : record->backup_sha256;
-    const char *expected_release = image == COFFEE_OTA_IMAGE_CANDIDATE ?
-        record->candidate_release_id : record->previous_release_id;
-    char digest[65], release_id[65];
-    return metadata.image_len == expected_size &&
-        partition_sha256(s_main_partition, metadata.image_len, digest) &&
-        strcmp(digest, expected_digest) == 0 &&
-        partition_release_id(s_main_partition, metadata.image_len, release_id) &&
-        strcmp(release_id, expected_release) == 0;
-}
-
-static bool select_main(void *context) {
-    (void)context;
+static bool select_main(void) {
     return esp_ota_set_boot_partition(s_main_partition) == ESP_OK;
 }
 
@@ -357,27 +123,6 @@ static void __attribute__((noreturn)) run_usb_poc_recovery(
     vTaskDelay(pdMS_TO_TICKS(100));
     esp_restart();
 }
-
-static bool mark_running_valid(void *context) {
-    (void)context;
-    const esp_partition_t *running = esp_ota_get_running_partition();
-    esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
-    if (running == NULL || esp_ota_get_state_partition(running, &state) != ESP_OK) {
-        return false;
-    }
-    if (state == ESP_OTA_IMG_VALID) return true;
-    return state == ESP_OTA_IMG_PENDING_VERIFY &&
-        esp_ota_mark_app_valid_cancel_rollback() == ESP_OK;
-}
-
-static const coffee_ota_ops_t s_ops = {
-    .persist = persist_record,
-    .verify_file = verify_file,
-    .copy_file_to_main = copy_file_to_main,
-    .verify_main = verify_main,
-    .select_main = select_main,
-    .mark_running_valid = mark_running_valid,
-};
 
 static i2c_master_dev_handle_t sd_power_device(sd_power_i2c_t *state,
                                                uint8_t address) {
@@ -511,15 +256,16 @@ static void __attribute__((noreturn)) recovery_error(const char *message) {
     for (;;) vTaskDelay(pdMS_TO_TICKS(1000));
 }
 
-static void __attribute__((noreturn)) transaction_error(coffee_ota_error_t error) {
+static void __attribute__((noreturn)) transaction_error(
+    int32_t error, const char *detail) {
     char message[64];
     {
         coffee_text_t output_text = coffee_text_begin(message, sizeof(message));
         coffee_text_append(&output_text, "transaction step failed (");
         coffee_text_unsigned(&output_text, (unsigned)error, 10, 0, 0);
         coffee_text_append(&output_text, ")");
-        coffee_text_append(&output_text, s_validation_failure ? ": " : "");
-        coffee_text_append(&output_text, s_validation_failure ? s_validation_failure : "");
+        coffee_text_append(&output_text, detail ? ": " : "");
+        coffee_text_append(&output_text, detail ? detail : "");
     }
     recovery_error(message);
 }
@@ -535,15 +281,12 @@ void app_main(void) {
     }
     save_recovery_diagnostic("startup", "");
 
-    // Boot owns these wire buffers for its lifetime. Main and USB operations
+    // Boot lends the image workspace to just one authority. SD and USB operations
     // are serialized. Only the selected authority may touch the main partition.
     static coffee_usb_ota_poc_record_t usb_poc_record;
-    static coffee_ota_record_t record;
-    static char main_release[65];
-    const char *main_release_pointer = NULL;
     const esp_partition_t *running = NULL;
-    coffee_ota_slot_state_t main_state = COFFEE_OTA_SLOT_UNKNOWN;
-    coffee_ota_error_t error = COFFEE_OTA_ERROR_NONE;
+    const char *detail = NULL;
+    int32_t error = 0;
     coffee_recovery_boot_t boot = {0};
     const char *failure = NULL;
     int32_t receipt = 0;
@@ -629,53 +372,8 @@ void app_main(void) {
             case COFFEE_RECOVERY_BAD_AUTHORITY: {
                 recovery_error("USB POC authority is corrupt or unavailable");
             }
-            case COFFEE_RECOVERY_JOURNAL: {
-                if (mkdir(OTA_DIRECTORY, 0775) != 0 && errno != EEXIST) {
-                    failure = "cannot create SD transaction directory";
-                    break;
-                }
-                log_recovery_phase("journal-load");
-                if (!load_record(&record)) {
-                    failure = "no valid durable OTA journal; cannot claim rollback";
-                    break;
-                }
-                log_recovery_phase("journal-loaded");
-                ESP_LOGI(TAG, "journal generation=%lu phase=%u transaction=%s",
-                         (unsigned long)record.generation, record.phase, record.transaction_id);
-                break;
-            }
-            case COFFEE_RECOVERY_INSPECT_MAIN: {
-                esp_ota_img_states_t image_state = ESP_OTA_IMG_UNDEFINED;
-                if (esp_ota_get_state_partition(s_main_partition, &image_state) == ESP_OK) {
-                    switch (image_state) {
-                        case ESP_OTA_IMG_NEW: main_state = COFFEE_OTA_SLOT_NEW; break;
-                        case ESP_OTA_IMG_PENDING_VERIFY: main_state = COFFEE_OTA_SLOT_PENDING_VERIFY; break;
-                        case ESP_OTA_IMG_VALID: main_state = COFFEE_OTA_SLOT_VALID; break;
-                        case ESP_OTA_IMG_INVALID: main_state = COFFEE_OTA_SLOT_INVALID; break;
-                        case ESP_OTA_IMG_ABORTED: main_state = COFFEE_OTA_SLOT_ABORTED; break;
-                        default: break;
-                    }
-                }
-                esp_partition_pos_t main_position = {
-                    .offset = s_main_partition->address,
-                    .size = s_main_partition->size,
-                };
-                esp_image_metadata_t main_metadata = {};
-                log_recovery_phase("main-inspection");
-                if (esp_image_verify(ESP_IMAGE_VERIFY_SILENT, &main_position,
-                                     &main_metadata) == ESP_OK &&
-                    partition_release_id(s_main_partition, main_metadata.image_len,
-                                         main_release)) {
-                    main_release_pointer = main_release;
-                }
-                log_recovery_phase("main-inspected");
-                break;
-            }
             case COFFEE_RECOVERY_TRANSACTION: {
-                log_recovery_phase("transaction-step");
-                receipt = coffee_ota_recovery_step(
-                    &record, main_state, main_release_pointer, &s_ops, &s_context, &error);
-                log_recovery_phase("transaction-step-result");
+                receipt = coffee_recover_sd(s_image_scratch, &error, &detail);
                 break;
             }
             case COFFEE_RECOVERY_REBOOT: {
@@ -690,10 +388,11 @@ void app_main(void) {
                 recovery_error("main slot is pending verification; unexpected recovery boot");
             }
             case COFFEE_RECOVERY_TRANSACTION_ERROR: {
-                transaction_error(error);
+                transaction_error(error, detail);
             }
             case COFFEE_RECOVERY_HALT:
             default:
+                if (detail) recovery_error(detail);
                 recovery_error(failure ? failure : "invalid recovery state");
         }
         if (failure) receipt = -1;

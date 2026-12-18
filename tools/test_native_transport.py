@@ -7713,7 +7713,7 @@ int main() {
             ota_command = [compiler, "-std=c99", "-Wall", "-Wextra", "-Werror",
                            "-I", str(CORE_DIR),
                            str(ROOT / "tools/native_transport/test_ota_transaction.c"),
-                           str(CORE_DIR / "ota_transaction.c"), *rust_link_args(), "-o", str(ota_binary)]
+                           *rust_link_args(), "-o", str(ota_binary)]
             ota_built = subprocess.run(ota_command, text=True, capture_output=True,
                                        check=False)
             self.assertEqual(ota_built.returncode, 0, ota_built.stderr)
@@ -7723,23 +7723,6 @@ int main() {
             self.assertEqual(ota_completed.returncode, 0, ota_completed.stderr)
             self.assertIn("PASS OTA recovery transaction witnesses",
                           ota_completed.stdout)
-
-            image_binary = Path(directory) / "test-ota-image-identity"
-            image_command = [compiler, "-std=c99", "-Wall", "-Wextra", "-Werror",
-                             "-I", str(CORE_DIR),
-                             str(ROOT / "tools/native_transport/test_ota_image_identity.c"),
-                             str(CORE_DIR / "ota_image_identity.c"), *rust_link_args(),
-                             "-o", str(image_binary)]
-            image_built = subprocess.run(image_command, text=True,
-                                         capture_output=True, check=False)
-            self.assertEqual(image_built.returncode, 0, image_built.stderr)
-            image_completed = subprocess.run([str(image_binary)], text=True,
-                                             capture_output=True, check=False,
-                                             timeout=10)
-            self.assertEqual(image_completed.returncode, 0,
-                             image_completed.stderr)
-            self.assertIn("PASS OTA image identity chunk and streaming witnesses",
-                          image_completed.stdout)
 
     def test_ota_display_progress_and_handoff_witness(self):
         compiler = shutil.which("c++") or shutil.which("clang++")

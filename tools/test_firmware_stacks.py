@@ -193,7 +193,7 @@ class FirmwareReceiptTests(unittest.TestCase):
             changed = Path(tmp) / "changed.json"
             for change in ("sdk", "reserve", "cycle", "peak", "allocation", "console", "dma", "flash",
                            "nvs", "restart", "sd", "slot_read", "slot_flash", "slot_hash",
-                           "image_read", "image_hash", "disconnected"):
+                           "image_read", "image_hash", "sd_abort", "sd_commit", "disconnected"):
                 with self.subTest(change=change):
                     report = json.loads(receipt.read_text())
                     data = report["rust"]["recovery"]
@@ -217,11 +217,14 @@ class FirmwareReceiptTests(unittest.TestCase):
                             if "0x40043ce8" in node["callees"]:
                                 node["callees"].remove("0x40043ce8")
                     elif change in ("dma", "flash", "nvs", "restart", "sd", "slot_read",
-                                    "slot_flash", "slot_hash", "image_read", "image_hash"):
+                                    "slot_flash", "slot_hash", "image_read", "image_hash",
+                                    "sd_abort", "sd_commit"):
                         target = {
                             "slot_read": "coffee_recover_read",
                             "slot_flash": "coffee_recover_write",
                             "slot_hash": "coffee_recover_hash_end",
+                            "sd_abort": "coffee_sd_abort",
+                            "sd_commit": "coffee_sd_persist",
                             "image_read": "coffee_image_read",
                             "image_hash": "coffee_image_hash_update",
                             "dma": "gdma_ahb_hal_start_with_desc",

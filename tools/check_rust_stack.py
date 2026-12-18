@@ -183,13 +183,15 @@ SLOT_RECOVERY_DRIVERS = {"coffee_recover_" + operation for operation in (
 IMAGE_DRIVERS = {"coffee_image_" + operation for operation in (
     "stat", "open", "read", "close", "hash_start", "hash_update", "hash_end", "hash_free",
 )} | {"coffee_recovery_yield_image"}
+SD_DRIVERS = IMAGE_DRIVERS | {"coffee_recover_phase", "coffee_recover_select"} | {
+    "coffee_sd_" + operation for operation in (
+        "directory", "load", "loaded", "persist", "state", "verified_size", "read",
+        "begin", "write", "abort", "end",
+    )}
 RECOVERY_CALLERS = {"coffee_recover_slots": SLOT_RECOVERY_DRIVERS,
-                    "coffee_recovery_verify_image_file": IMAGE_DRIVERS}
-RECOVERY_DRIVERS = SLOT_RECOVERY_DRIVERS | IMAGE_DRIVERS
-RECOVERY_ROOTS = OTA_COMMON | RECOVERY_CALLERS.keys() | {
-    "coffee_ota_begin", "coffee_ota_advance", "coffee_recovery_step",
-    "coffee_ota_release_scanner_init", "coffee_ota_release_scanner_update",
-    "coffee_ota_release_scanner_finish"}
+                    "coffee_recover_sd": SD_DRIVERS}
+RECOVERY_DRIVERS = SLOT_RECOVERY_DRIVERS | SD_DRIVERS
+RECOVERY_ROOTS = OTA_COMMON | RECOVERY_CALLERS.keys() | {"coffee_recovery_step"}
 ROOTS = OTA_COMMON | {
     "coffee_recipes_stopped", "coffee_recipes_trace",
     "coffee_recipes_offer", "coffee_recipes_deferred",

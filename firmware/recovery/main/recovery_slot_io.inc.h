@@ -27,7 +27,7 @@ bool coffee_recover_erase(uint32_t count) {
 bool coffee_recover_write(uint32_t offset, const uint8_t *bytes, uint32_t count) {
     return esp_partition_write(s_main_partition, offset, bytes, count) == ESP_OK;
 }
-bool coffee_recover_select(void) { return select_main(NULL); }
+bool coffee_recover_select(void) { return select_main(); }
 
 bool coffee_recover_hash_start(void) {
     mbedtls_sha256_init(&recovery_hash);

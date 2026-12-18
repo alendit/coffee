@@ -3,20 +3,17 @@
 //! the lowercase hexadecimal suffix can contain another uppercase C.
 #![forbid(unsafe_code)]
 use super::record::hex;
-use core::mem::MaybeUninit;
 
 const MARKER: &[u8] = b"COFFEE_RELEASE_ID:";
 const DIGITS: usize = 64;
 const COMPLETE: usize = MARKER.len() + DIGITS;
 
-#[repr(C)]
-pub struct Scanner {
+pub(super) struct Scanner {
     digits: [u8; DIGITS],
     matched: u8,
 }
 
 const _: () = {
-    assert!(size_of::<Scanner>() == 65);
     assert!(COMPLETE <= u8::MAX as usize);
 };
 
@@ -25,19 +22,9 @@ impl Scanner {
         digits: [0; DIGITS],
         matched: 0,
     };
-    #[cfg(any(
-        feature = "update-host",
-        feature = "image-host",
-        target_arch = "xtensa"
-    ))]
     pub(super) fn found(&self) -> bool {
         usize::from(self.matched) == COMPLETE
     }
-    #[cfg(any(
-        feature = "update-host",
-        feature = "image-host",
-        target_arch = "xtensa"
-    ))]
     pub(super) fn matches(&self, id: &super::record::Id) -> bool {
         self.found() && self.digits == id[..DIGITS] && id[DIGITS] == 0
     }
@@ -66,15 +53,49 @@ impl Scanner {
             }
         }
     }
-    pub(super) fn copy_id(&self, out: &mut MaybeUninit<super::record::Id>) -> bool {
-        if usize::from(self.matched) != COMPLETE {
-            return false;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const ID: &[u8; 65] = b"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\0";
+    const VALID: &[u8; 82] =
+        b"COFFEE_RELEASE_ID:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn release_survives_each_split_and_an_earlier_linked_literal() {
+        for split in 0..=VALID.len() {
+            let mut scan = Scanner::EMPTY;
+            // A linked firmware image can contain the scanner literal
+            // and malformed hexadecimal text before the true identity.
+            scan.feed(b"COFFEE_RELEASE_ID:\0COFFEE_RELEASE_ID:01234g");
+            assert!(!scan.found());
+            scan.feed(&VALID[..split]);
+            assert_eq!(scan.found(), split == VALID.len());
+            scan.feed(&VALID[split..]);
+            assert!(scan.matches(ID));
         }
-        let id = out.write([0; DIGITS + 1]);
-        // A fixed-width copy avoids linking the generic length-mismatch panic.
-        for (dst, digit) in id.iter_mut().zip(self.digits.iter()) {
-            *dst = *digit;
+        let mut scan = Scanner::EMPTY;
+        for byte in VALID.chunks(1) {
+            scan.feed(byte);
         }
-        true
+        assert!(scan.matches(ID));
+    }
+
+    #[test]
+    fn rejects_missing_or_invalid_digits_and_keeps_first_match() {
+        for n in 0..64 {
+            let mut scan = Scanner::EMPTY;
+            scan.feed(MARKER);
+            scan.feed(&ID[..n]);
+            scan.feed(b"g");
+            scan.feed(&ID[n + 1..64]);
+            assert!(!scan.found());
+        }
+        let mut scan = Scanner::EMPTY;
+        scan.feed(VALID);
+        scan.feed(MARKER);
+        scan.feed(&[b'a'; 64]);
+        assert!(scan.matches(ID));
     }
 }

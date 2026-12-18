@@ -68,7 +68,7 @@ pub(super) unsafe fn read_hex<'a, const UPPER: bool>(src: *const u8) -> Option<&
 }
 
 impl Record {
-    #[cfg(any(feature = "update-host", target_arch = "xtensa"))]
+    #[cfg(any(feature = "update-host", feature = "sd-host", target_arch = "xtensa"))]
     pub(super) fn backup_size(&self) -> u32 {
         u32::from_le_bytes(self.backup_bytes)
     }
@@ -283,8 +283,8 @@ pub unsafe extern "C" fn coffee_ota_record_init(
     r.start(1, transaction, previous, candidate, bytes, digest)
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn coffee_ota_prepare_backup(
+#[cfg(not(target_arch = "xtensa"))]
+pub(super) unsafe fn prepare_backup(
     record: Option<&Record>,
     bytes: u32,
     digest: *const u8,

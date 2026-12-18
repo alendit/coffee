@@ -19,10 +19,9 @@ impl Boot {
             (RELEASE_LCD, 0) => MOUNT,
             (MOUNT, 0) => AUTHORITY,
             (AUTHORITY, 1) => USB,
-            (AUTHORITY, 0) => JOURNAL,
+            (AUTHORITY, 0) => TRANSACTION,
             (AUTHORITY, _) => BAD_AUTHORITY,
-            (JOURNAL, 0) => INSPECT_MAIN,
-            (INSPECT_MAIN, 0) => TRANSACTION,
+            (TRANSACTION, -2) => HALT,
             (TRANSACTION, 1 | 2) => REBOOT,
             (TRANSACTION, 3 | 4) => ALREADY_DONE,
             (TRANSACTION, 0) => MAIN_PENDING,
@@ -97,10 +96,8 @@ mod tests {
 
     #[test]
     fn only_a_selected_image_reboots() {
-        for outcome in -1..=5 {
+        for outcome in -2..=5 {
             let mut boot = through_mount(true);
-            assert_eq!(boot.next(0), JOURNAL);
-            assert_eq!(boot.next(0), INSPECT_MAIN);
             assert_eq!(boot.next(0), TRANSACTION);
             assert_eq!(boot.next(outcome) == REBOOT, matches!(outcome, 1 | 2));
             assert_eq!(boot.next(0), HALT);

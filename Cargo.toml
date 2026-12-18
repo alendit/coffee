@@ -21,6 +21,7 @@ stream-host = []
 update-host = ["stream-host"]
 # Exercise the installed ESP image verifier with file and SHA drivers.
 image-host = []
+sd-host = ["image-host"]
 # Replay recovery against host file, partition and NVS operations.
 recovery-host = []
 # Link the boot health deadline to a deterministic platform clock.

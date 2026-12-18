@@ -1,6 +1,8 @@
 """Production-linked recovery image verification witnesses."""
 
+import hashlib
 import json
+import struct
 import os
 from pathlib import Path
 import shlex
@@ -53,6 +55,9 @@ class RecoveryImageVerifierTests(unittest.TestCase):
                                        check=False)
             self.assertEqual(completed.returncode, 0, completed.stderr)
 
+            self.check_sd_recovery(compiler, shims, shlex.split(openssl.stdout),
+                                   Path(temporary))
+
             # Exercise the actual multi-segment ESP image and its embedded
             # identity when the host suite runs against a stamped bundle.
             if output := os.getenv("COFFEE_BUILD_OUTPUT"):
@@ -64,6 +69,36 @@ class RecoveryImageVerifierTests(unittest.TestCase):
                      str(main["bytes"]), main["sha256"], manifest["release_id"]],
                     capture_output=True, text=True, check=False)
                 self.assertEqual(completed.returncode, 0, completed.stderr)
+
+
+    def check_sd_recovery(self, compiler, shims, openssl, folder):
+        native = ROOT / "firmware/native_transport"
+        main = ROOT / "firmware/recovery/main"
+        harness = ROOT / "tools/native_transport/test_sd_recovery.c"
+        binary = folder / "test-sd-recovery"
+        subprocess.run([
+            compiler, "-std=c11", "-D_POSIX_C_SOURCE=200809L",
+            "-Wall", "-Wextra", "-Werror", "-I", str(shims), "-I", str(main),
+            "-I", str(native), str(harness), str(native / "ota_journal.c"),
+            *openssl, *rust_link_args(feature="sd-host"), "-o", str(binary),
+        ], check=True)
+
+        # The release marker straddles a 64 KiB yield boundary. The last
+        # write is partial. Candidate and rollback have different extents.
+        args = [str(binary)]
+        for kind, digit, extra in (("candidate", "c", 1), ("backup", "b", 513)):
+            payload = bytearray(65529) + b"COFFEE_RELEASE_ID:" + (digit * 64).encode() + bytes(extra)
+            header = bytes([0xE9, 1]) + bytes(21) + bytes([1])
+            image = header + struct.pack("<II", 0x3f400020, len(payload)) + payload
+            xor = 0xef
+            for value in payload:
+                xor ^= value
+            image += bytes(15 - len(image) % 16) + bytes([xor])
+            image += hashlib.sha256(image).digest()
+            (folder / ("a" * 64 + "." + kind)).write_bytes(image)
+            args.extend((str(len(image)), hashlib.sha256(image).hexdigest()))
+        result = subprocess.run(args, cwd=folder, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":

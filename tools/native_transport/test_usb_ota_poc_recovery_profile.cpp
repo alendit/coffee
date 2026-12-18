@@ -15,7 +15,6 @@ typedef int esp_err_t;
 #define ESP_OK 0
 #define ESP_FAIL -1
 #define ESP_ERR_INVALID_SIZE -2
-#define COFFEE_RECOVERY_YIELD_INTERVAL_BYTES (64U * 1024U)
 #define IMAGE_CHUNK_BYTES 16384
 
 struct esp_partition_t {
@@ -171,7 +170,7 @@ extern "C" bool coffee_usb_ota_poc_nvs_persist(const coffee_usb_ota_poc_record_t
     ++persists;
     return true;
 }
-static bool select_main(void *) {
+static bool select_main(void) {
     ++selected;
     return !reject_selection;
 }

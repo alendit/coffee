@@ -449,7 +449,7 @@ def run():
                         *objects, archive, "-lm", "-o", binary], check=True)
         subprocess.run([binary], check=True, input=replay() * 2 + replay(damaged=True) * 2)
         subprocess.run(["cc", "-std=c11", *flags, ROOT / "tools/native_transport/compare_ota.c",
-                        ROOT / "firmware/native_transport/ota_transaction.c", work / "ota_transaction.o",
+                        work / "ota_transaction.o",
                         archive, "-lm", "-o", binary], check=True)
         subprocess.run([binary], check=True)
         subprocess.run(["cc", "-std=c11", *flags, ROOT / "tools/native_transport/compare_usb_ota.c",

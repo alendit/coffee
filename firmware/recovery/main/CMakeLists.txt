@@ -2,8 +2,6 @@ idf_component_register(
     SRCS "recovery_main.c"
          "recovery_image_verifier.c"
          "recovery_platform.c"
-         "../../native_transport/ota_image_identity.c"
-         "../../native_transport/ota_transaction.c"
          "../../native_transport/ota_journal.c"
          "../../native_transport/usb_ota_poc_nvs.c"
          "../../native_transport/coffee_panic_record.c"

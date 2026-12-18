@@ -18,10 +18,21 @@ const CHECKSUM: &CStr = c"image checksum";
 const APPENDED: &CStr = c"appended image hash";
 const INTERVAL: u32 = 64 * 1024;
 
+pub(super) struct Checks {
+    pub(super) contexts: [Context; 2],
+    pub(super) scanner: Scanner,
+}
+impl Checks {
+    pub(super) const EMPTY: Self = Self {
+        contexts: [Context::new(), Context::new()],
+        scanner: Scanner::EMPTY,
+    };
+}
+
 struct Integrity<'a> {
     record: Hash<'a>,
     appended: Option<Hash<'a>>,
-    scanner: Scanner,
+    scanner: &'a mut Scanner,
 }
 impl Integrity<'_> {
     #[inline(never)]
@@ -33,6 +44,7 @@ impl Integrity<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn finish(self, digest: Option<&Id>, release: Option<&Id>) -> Result {
         let hash = self.record.finish().ok_or(c"file digest")?;
         if digest != Some(&hex(&hash)) {
@@ -127,27 +139,30 @@ fn segments<'a>(
 fn scan(
     file: &mut File,
     scratch: &mut [MaybeUninit<u8>],
+    checks: &mut Checks,
     size: u32,
     digest: Option<&Id>,
     release: Option<&Id>,
 ) -> Result {
-    let mut record = Context::new();
-    let mut inner = Context::new();
+    let [record, inner] = &mut checks.contexts;
+    checks.scanner = Scanner::EMPTY;
     let mut integrity = Integrity {
         record: record.start().ok_or(c"file hash initialization")?,
         appended: None,
-        scanner: Scanner::EMPTY,
+        scanner: &mut checks.scanner,
     };
-    segments(file, scratch, size, &mut integrity, &mut inner)?;
+    segments(file, scratch, size, &mut integrity, inner)?;
     integrity.finish(digest, release)
 }
 
+#[inline(never)]
 pub(super) fn verify(
     path: Path,
     size: u32,
     digest: Option<&Id>,
     release: Option<&Id>,
     scratch: &mut [MaybeUninit<u8>],
+    checks: &mut Checks,
 ) -> Result {
     if scratch.len() < 16 {
         return Err(c"scratch buffer too small");
@@ -156,7 +171,7 @@ pub(super) fn verify(
         return Err(STAT);
     }
     let mut file = path.open().ok_or(c"file open")?;
-    let result = scan(&mut file, scratch, size, digest, release);
+    let result = scan(&mut file, scratch, checks, size, digest, release);
     let closed = file.close();
     result?;
     if !closed {

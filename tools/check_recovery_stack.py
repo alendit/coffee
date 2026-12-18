@@ -188,13 +188,9 @@ class Recovery(native.Platform):
         def bind(name, reg, address):
             self.inputs[location(name)[0]] = {reg: frozenset((address,))}
 
-        ota = table("s_ops", "persist_record", "verify_file", "copy_file_to_main",
-                    "verify_main", "select_main", "mark_running_valid")
-        bind("coffee_ota_recovery_step", "a5", ota)
         power = table("power_io", None, "sd_power_read_register", "sd_power_write_register")
         for entry in ("coffee_recovery_enable_core_s3_sd_power", "read_register", "write_if_changed"):
             bind(entry, "a2", power)
-        bind("coffee_ota_find_release_id", "a2", location("read_partition_chunk")[0])
         self.noreturn.update(location(name)[0] for name in (
             "esp_restart", "recovery_error", "transaction_error", "run_usb_poc_recovery"))
         self.required_dispatches = set(self.inputs)
@@ -326,6 +322,16 @@ def verify(rust):
         if entry == "coffee_recover_slots":
             required.update({"esp_partition_write", "esp_partition_erase_range",
                              "esp_ota_set_boot_partition", "nvs::NVSHandleSimple::commit()"})
+        elif entry == "coffee_recover_sd":
+            # Require both digest passes and every phase of the
+            # transaction, including abort, below the SD entry.
+            required.update({"coffee_ota_journal_load_detailed", "coffee_ota_journal_write",
+                             "vfs_fat_fsync", "esp_ota_begin", "esp_ota_write", "esp_ota_abort",
+                             "esp_ota_end", "esp_ota_set_boot_partition", "esp_image_verify",
+                             "esp_partition_read", "coffee::ota::image::verify",
+                             "<coffee::ota::identity::Scanner>::feed"})
+            if not any(n.startswith("<coffee::ota::Plan>::execute::<") for n in effects):
+                raise ValueError("unverified SD journal execution")
         if missing := required - effects:
             raise ValueError(f"missing I/O below {entry}: {sorted(missing)}")
 

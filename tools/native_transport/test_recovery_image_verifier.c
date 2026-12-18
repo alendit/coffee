@@ -6,7 +6,9 @@
 
 #include "esp_image_format.h"
 #include "mbedtls/sha256.h"
-#include "ota_image_identity.h"
+#define COFFEE_OTA_RELEASE_MARKER "COFFEE_RELEASE_ID:"
+#define COFFEE_OTA_RELEASE_MARKER_BYTES (sizeof(COFFEE_OTA_RELEASE_MARKER) - 1)
+#define COFFEE_OTA_RELEASE_ID_DIGITS 64
 
 #define PAYLOAD_BYTES 70000U
 #define TEST_RELEASE_ID \

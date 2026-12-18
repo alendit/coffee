@@ -108,18 +108,3 @@ const char *coffee_recovery_power_error_name(
         default: return "unknown SD rail setup error";
     }
 }
-
-bool coffee_recovery_progress_due(uint32_t processed_bytes,
-                                  uint32_t *next_yield_bytes) {
-    if (next_yield_bytes == 0 || *next_yield_bytes == 0 ||
-        processed_bytes < *next_yield_bytes) {
-        return false;
-    }
-    uint64_t steps =
-        ((uint64_t)processed_bytes - *next_yield_bytes) /
-        COFFEE_RECOVERY_YIELD_INTERVAL_BYTES + 1u;
-    uint64_t next = (uint64_t)*next_yield_bytes +
-        steps * COFFEE_RECOVERY_YIELD_INTERVAL_BYTES;
-    *next_yield_bytes = next > UINT32_MAX ? 0u : (uint32_t)next;
-    return true;
-}

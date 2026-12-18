@@ -4,18 +4,29 @@
 //! A reset always resumes from the last durable record.
 #[cfg(any(feature = "update-host", target_arch = "xtensa"))]
 mod activation;
+#[cfg(any(
+    test,
+    feature = "update-host",
+    feature = "image-host",
+    target_arch = "xtensa"
+))]
 mod identity;
-mod identity_adapter;
 #[cfg(any(feature = "image-host", target_arch = "xtensa"))]
 mod image;
 #[cfg(any(feature = "image-host", target_arch = "xtensa"))]
 mod image_adapter;
 #[cfg(any(feature = "update-host", target_arch = "xtensa"))]
 mod journal;
+#[cfg(any(feature = "update-host", feature = "sd-host", target_arch = "xtensa"))]
+mod path;
 #[cfg(any(feature = "update-host", target_arch = "xtensa"))]
 mod readback;
 mod record;
 mod recovery;
+#[cfg(any(feature = "sd-host", target_arch = "xtensa"))]
+mod sd;
+#[cfg(any(feature = "sd-host", target_arch = "xtensa"))]
+mod sd_adapter;
 #[cfg(any(feature = "update-host", target_arch = "xtensa"))]
 mod staging;
 #[cfg(any(test, target_arch = "xtensa", feature = "stream-host"))]
@@ -30,7 +41,8 @@ mod watch;
 #[cfg(any(target_arch = "xtensa", feature = "watch-host"))]
 mod watch_adapter;
 
-use core::mem::MaybeUninit;
+#[cfg(not(target_arch = "xtensa"))]
+mod transaction_adapter;
 use record::{Record, coffee_ota_record_valid};
 
 // Journal values are part of the installed wire format (ota_transaction.h).
@@ -92,13 +104,10 @@ enum Outcome {
     DoneRestored = 4,
 }
 
-#[repr(C)]
-pub struct Plan {
+struct Plan {
     steps: [Step; 8],
     outcome: Outcome,
 }
-
-const _: () = assert!(size_of::<Plan>() == 9);
 
 impl Plan {
     fn new<const N: usize>(outcome: Outcome, steps: [Step; N]) -> Self {
@@ -207,22 +216,6 @@ fn recover(phase: u8, slot: i32, candidate: bool, previous: bool) -> Plan {
     }
 }
 
-// An executor is initialized and consumed by the same synchronous adapter.
-// Only the Rust owner sees this state. An operation is outstanding between
-// turns, so an unsuccessful write never advances the durable generation.
-#[repr(C)]
-pub struct Transaction {
-    plan: Plan,
-    cursor: u8,
-}
-
-const _: () = {
-    assert!(size_of::<Transaction>() == 10);
-    assert!(align_of::<Transaction>() == 1);
-};
-
-const PERSIST: i32 = 21;
-
 impl Step {
     fn failure(self) -> i32 {
         match self {
@@ -252,77 +245,33 @@ impl Step {
     }
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn coffee_ota_begin(
-    dest: &mut MaybeUninit<Transaction>,
-    current: Option<&Record>,
-    slot: i32,
-    release: *const u8,
-    confirming: bool,
-) -> bool {
-    let Some(current) = current.filter(|r| coffee_ota_record_valid(Some(r))) else {
-        return false;
-    };
-    let id = unsafe { record::read_id(release) };
-    if confirming && id.is_none() {
-        return false;
-    }
-    let candidate = id == Some(&current.candidate);
-    let previous = id == Some(&current.previous);
-    let plan = if confirming {
-        confirm(current.phase, candidate, previous)
-    } else {
-        recover(current.phase, slot, candidate, previous)
-    };
-    dest.write(Transaction { plan, cursor: 0 });
-    true
-}
-
-impl Transaction {
-    fn step(&self, index: u8) -> Step {
-        self.plan
-            .steps
-            .get(index as usize)
-            .copied()
-            .unwrap_or(Step::End)
-    }
-
-    fn advance(&mut self, current: &mut Record, staged: &mut Record, success: bool) -> i32 {
-        if self.cursor != 0 {
-            let previous = self.step(self.cursor - 1);
-            if !success {
-                return previous.failure();
+// A plan is consumed exactly once, with both records loaned for this turn.
+// Command arguments are immutable. Never publish a failed journal write.
+impl Plan {
+    #[inline(never)]
+    fn execute(
+        self,
+        current: &mut Record,
+        staged: &mut Record,
+        mut apply: impl FnMut(Step, &Record) -> bool,
+    ) -> i32 {
+        for step in self.steps {
+            if matches!(step, Step::End) {
+                break;
             }
-            if previous.journal() {
+            if step.journal() {
+                if !coffee_ota_record_valid(Some(current)) {
+                    return -8;
+                }
+                current.successor(step as u8, staged);
+                if !coffee_ota_record_valid(Some(staged)) || !apply(step, staged) {
+                    return -8;
+                }
                 *current = *staged;
+            } else if !apply(step, current) {
+                return step.failure();
             }
         }
-        let step = self.step(self.cursor);
-        if matches!(step, Step::End) {
-            return self.plan.outcome as i32;
-        }
-        self.cursor += 1;
-        if step.journal() {
-            if !coffee_ota_record_valid(Some(current)) {
-                return -8;
-            }
-            current.successor(step as u8, staged);
-            if !coffee_ota_record_valid(Some(staged)) {
-                return -8;
-            }
-            PERSIST
-        } else {
-            step as i32
-        }
+        self.outcome as i32
     }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_ota_advance(
-    transaction: &mut Transaction,
-    current: &mut Record,
-    staged: &mut Record,
-    success: bool,
-) -> i32 {
-    transaction.advance(current, staged, success)
 }
