@@ -845,6 +845,45 @@ class Platform:
         return [(m[3], m[4]) for line in self.read(self.elf, start + offset, start + size).splitlines()
                 if (m := xt.INSTRUCTION.match(line))]
 
+    def verify_restart_exit(self):
+        """Prove the terminal transfer independently of the open stack cost.
+
+        Assume every ordinary call returns, including all shutdown hooks.
+        The final call must reach the reset loop even under that assumption.
+        Neither this check nor the noreturn set removes a stack edge.
+        """
+        reset, size = self.by_name["esp_restart_noos"]
+        block = self._blocks(self.elf, reset + size)
+        body = xt.decode(block(reset), reset, size, 64, disassemble_at=block)
+        # decode follows both branch arms and rejects fallthrough past
+        # the symbol. Exclude all return and indirect branch instructions.
+        allowed = xt.WRITES | xt.STORES | xt.BRANCHES | {
+            "entry", "call8", "callx8", "j", "memw", "rsync", "ssl",
+            "rsr.windowbase", "wsr.windowstart", "wsr.ps"}
+        if any(op not in allowed for _, op, _ in body.values()):
+            raise ValueError("unverified restart exit")
+        start, size = self.by_name["esp_restart"]
+        block = self._blocks(self.elf, start + size)
+        body = xt.decode(block(start), start, size, 32, disassemble_at=block,
+                         platform=Frame("esp_restart", set(), {}))
+        # Pin the loop targets as well as the instructions. In particular
+        # no branch can skip the load of the terminal CALLX8 target.
+        literals = {self.by_name[name][0]: name for name in (
+            "shutdown_handlers", "vTaskSuspendAll", "esp_restart_noos")}
+        code = ble._instructions(self, "esp_restart", literals)
+        if (code != ["entry a1,32", "l32r a7,shutdown_handlers", "addi a6,a7,-20",
+                     "l32i a8,a7,16",
+                     "beqz a8", "callx8 a8", "addi a7,a7,-4", "bne a7,a6",
+                     "l32r a8,vTaskSuspendAll", "callx8 a8",
+                     "l32r a8,esp_restart_noos", "callx8 a8"]
+                or len(body) != len(code)):
+            raise ValueError("unverified terminal reset call")
+        pcs = sorted(body)
+        for branch, target in ((4, 6), (7, 3)):
+            if int(body[pcs[branch]][2][-1].split()[0], 16) != pcs[target]:
+                raise ValueError("unexpected restart branch")
+        self.noreturn.add(start)
+
     def bind_tables(self):
         if RING_CONSTRUCTOR in self.by_name:
             for offset, names in RING_METHODS.items():
@@ -880,6 +919,7 @@ class Platform:
             drivers.bind_dma(self, ble, main=True)
             sd.bind_spi_lock(self, ble, main=True)
             panel.bind(self, ble, touch)
+            self.verify_restart_exit()
             io.bind(self, ble)
             sqlite.bind(self, ble)
         self.port_yield = check_port_yield.validate(self, listing)

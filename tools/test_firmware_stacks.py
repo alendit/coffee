@@ -13,7 +13,7 @@ from tools.check_firmware_stacks import check, verify_analysis_copy, verify_rece
 
 @unittest.skipUnless(os.getenv("COFFEE_BUILD_WORKSPACE"), "requires a firmware build")
 class FirmwareReceiptTests(unittest.TestCase):
-    def test_sqlite_private_callbacks_match_linked_configuration(self):
+    def test_linked_restart_exit_and_sqlite_private_callbacks(self):
         # Replacing PCACHE_HDRSZ with CONFIG_LOG changes the available
         # callback targets without changing a single ENTRY frame.
         from tools import check_firmware_stacks as gate, check_sqlite_stack as sqlite
@@ -39,6 +39,19 @@ class FirmwareReceiptTests(unittest.TestCase):
                             and section[3] <= address < section[3] + section[5]):
                         return section[4] + address - section[3]
                 self.fail(f"missing allocated byte at {address:#x}")
+
+            # A returning reset loop invalidates the terminal CALLX8 in
+            # the update worker even if every stack frame stays the same.
+            start, size = owner.by_name["esp_restart_noos"]
+            loop = offset(start + size - 3)
+            saved = raw[loop:loop + 2]
+            raw[loop:loop + 2] = bytes.fromhex("1df0")  # retw.n
+            copy.write_bytes(raw)
+            with self.assertRaisesRegex(ValueError, "unverified restart exit"):
+                owner.verify_restart_exit()
+            raw[loop:loop + 2] = saved
+            copy.write_bytes(raw)
+            owner.verify_restart_exit()
 
             # Mutate linked operands without changing the stack frame.
             # IOERR instead of RANGE/TOOBIG, an unowned memory cell, a
