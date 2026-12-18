@@ -191,11 +191,16 @@ SD_DRIVERS = IMAGE_DRIVERS | {"coffee_recover_phase", "coffee_recover_select"} |
 BOARD_DRIVERS = {"coffee_board_" + operation for operation in (
     "bus", "device", "read", "write", "latch", "configure", "released",
 )} | {"mount_sd", "coffee_recover_phase", "coffee_recover_clock"}
+BOOT_DRIVERS = {"coffee_boot_" + operation for operation in (
+    "startup", "console", "delay", "running", "confirm", "layout", "loaded", "failure",
+    "transaction", "flush", "restart",
+)} | {"coffee_usb_ota_poc_nvs_load"}
+RECOVERY_DRIVERS = SLOT_RECOVERY_DRIVERS | SD_DRIVERS | BOARD_DRIVERS | BOOT_DRIVERS
 RECOVERY_CALLERS = {"coffee_recovery_mount": BOARD_DRIVERS,
                     "coffee_recover_slots": SLOT_RECOVERY_DRIVERS,
-                    "coffee_recover_sd": SD_DRIVERS}
-RECOVERY_DRIVERS = SLOT_RECOVERY_DRIVERS | SD_DRIVERS | BOARD_DRIVERS
-RECOVERY_ROOTS = OTA_COMMON | RECOVERY_CALLERS.keys() | {"coffee_recovery_step"}
+                    "coffee_recover_sd": SD_DRIVERS,
+                    "coffee_recovery_run": RECOVERY_DRIVERS}
+RECOVERY_ROOTS = OTA_COMMON | RECOVERY_CALLERS.keys()
 ROOTS = OTA_COMMON | {
     "coffee_recipes_stopped", "coffee_recipes_trace",
     "coffee_recipes_offer", "coffee_recipes_deferred",

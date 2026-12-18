@@ -340,8 +340,8 @@ mod witness {
 
 #[cfg(any(feature = "recovery-host", target_arch = "xtensa"))]
 mod flash;
-mod recover;
-mod recover_adapter;
+pub(super) mod recover;
+pub(super) mod recover_adapter;
 
 #[cfg(any(
     feature = "recovery-host",

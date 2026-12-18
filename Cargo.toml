@@ -24,6 +24,8 @@ image-host = []
 sd-host = ["image-host"]
 # Run the recovery board sequence against simulated I2C, GPIO and SD.
 board-host = []
+# Drive the complete recovery entry with simulated board and flash operations.
+boot-host = ["board-host", "sd-host", "recovery-host"]
 # Replay recovery against host file, partition and NVS operations.
 recovery-host = []
 # Link the boot health deadline to a deterministic platform clock.

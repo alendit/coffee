@@ -26,7 +26,10 @@ mod path;
 #[cfg(any(feature = "update-host", target_arch = "xtensa"))]
 mod readback;
 mod record;
+#[cfg(any(feature = "boot-host", target_arch = "xtensa"))]
 mod recovery;
+#[cfg(any(feature = "boot-host", target_arch = "xtensa"))]
+mod recovery_adapter;
 #[cfg(any(feature = "sd-host", target_arch = "xtensa"))]
 mod sd;
 #[cfg(any(feature = "sd-host", target_arch = "xtensa"))]

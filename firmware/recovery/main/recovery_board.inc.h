@@ -1,6 +1,4 @@
 // Platform operations for the CoreS3 shared LCD and SD bus.
-extern const char *coffee_recovery_mount(uint64_t *started_us);
-
 i2c_master_bus_handle_t coffee_board_bus(void) {
     i2c_master_bus_config_t bus_config = {};
     bus_config.i2c_port = I2C_NUM_1;

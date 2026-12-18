@@ -56,9 +56,13 @@ pub(super) fn mount() -> bool {
     let mut card = ptr::null_mut();
     unsafe { mount_sd(&mut card) }
 }
+#[cfg_attr(target_arch = "xtensa", unsafe(export_name = "coffee_recovery_mount"))]
+#[inline(never)]
+pub(super) fn prepare(start: &mut u64) -> Result<(), &'static CStr> {
+    super::board::mount(start)
+}
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_recovery_mount(start: &mut u64) -> *const c_char {
-    super::board::mount(start)
-        .err()
-        .map_or(ptr::null(), CStr::as_ptr)
+    prepare(start).err().map_or(ptr::null(), CStr::as_ptr)
 }

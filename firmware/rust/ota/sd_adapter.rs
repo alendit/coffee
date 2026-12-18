@@ -7,7 +7,6 @@ use super::{
 use core::{
     ffi::{CStr, c_char},
     mem::{ManuallyDrop, MaybeUninit},
-    ptr,
 };
 
 unsafe extern "C" {
@@ -90,6 +89,16 @@ impl Drop for Writer {
 
 // Exclusive entry from the single recovery main task. The static records,
 // path and hash workspaces stay out of the flash driver's call chain.
+#[cfg_attr(target_arch = "xtensa", unsafe(export_name = "coffee_recover_sd"))]
+#[inline(never)]
+pub(super) fn execute(
+    work: &mut Workspace,
+    block: &mut Block,
+    slots: &mut MaybeUninit<[Record; 2]>,
+) -> Result<sd::Receipt, &'static CStr> {
+    sd::run(work, block, slots)
+}
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_recover_sd(
     block: &mut Block,
@@ -100,7 +109,7 @@ unsafe extern "C" fn coffee_recover_sd(
     static mut RECORDS: MaybeUninit<[Record; 2]> = MaybeUninit::uninit();
     let work = &raw mut WORK;
     let records = &raw mut RECORDS;
-    let result = unsafe { sd::run(&mut *work, block, &mut *records) };
+    let result = unsafe { execute(&mut *work, block, &mut *records) };
     *error = 0;
     match result {
         Err(why) => {
@@ -108,7 +117,7 @@ unsafe extern "C" fn coffee_recover_sd(
             -2
         }
         Ok(receipt) => {
-            *detail = receipt.detail.map_or(ptr::null(), CStr::as_ptr);
+            *detail = receipt.detail.map_or(core::ptr::null(), CStr::as_ptr);
             if receipt.code < 0 {
                 *error = -receipt.code;
                 -1

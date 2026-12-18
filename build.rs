@@ -28,7 +28,6 @@ const HEADERS: &[&str] = &[
     "telemetry_frames",
     "shot_store",
     "temperature_learning",
-    "recovery_commands",
     "recorder_commands",
     "storage_commands",
     "usb_ota_poc",
@@ -422,7 +421,6 @@ fn main() {
     sizes.insert("COFFEE_DISPLAY_UI_GRAPH_TRACE_BYTES", bins * 4);
     fs::write(output.join("display_fields.rs"), constants).unwrap();
     for (prefix, filename) in [
-        ("COFFEE_RECOVERY_", "recovery_commands.rs"),
         ("COFFEE_RECORD_", "recorder_commands.rs"),
         ("COFFEE_RX_", "rx_commands.rs"),
         ("COFFEE_METER_", "meter_commands.rs"),

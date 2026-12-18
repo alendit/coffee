@@ -1,7 +1,5 @@
 // Synchronous ESP-IDF and journal operations used by the SD owner.
 // There is one caller on the recovery main task.
-extern int32_t coffee_recover_sd(uint8_t scratch[16384], int32_t *error,
-                                 const char **detail);
 _Static_assert(IMAGE_CHUNK_BYTES == 16384, "SD transfer size");
 _Static_assert(sizeof(coffee_ota_journal_slots_t) == 714, "journal workspace");
 _Static_assert(sizeof(esp_ota_handle_t) == sizeof(uint32_t), "OTA handle");

@@ -170,8 +170,7 @@ class Recovery(native.Platform):
                 raise ValueError(f"unknown recovery symbol {prefix}")
             return candidates[0]
 
-        self.noreturn.update(location(name)[0] for name in (
-            "esp_restart", "recovery_error", "transaction_error", "run_usb_poc_recovery"))
+        self.noreturn.add(location("esp_restart")[0])
         self.required_dispatches = set(self.inputs)
         super().bind_tables()
         self.bind_rom()
@@ -293,7 +292,8 @@ def verify(rust):
         direct = {name for pc in callers
                   for name in rust["functions"][pc]["platform_callees"].values()}
         if direct != drivers:
-            raise ValueError(f"incomplete driver coverage for {entry}")
+            raise ValueError(f"incomplete driver coverage for {entry}: "
+                             f"missing {sorted(drivers - direct)}, extra {sorted(direct - drivers)}")
         reached = walk(graph, root)
         expanded.update(reached)
         effects = {graph[pc]["name"] for pc in reached}
@@ -303,7 +303,11 @@ def verify(rust):
                         "sdspi_host_do_transaction"}
         else:
             required = {"mbedtls_sha256_update", "mbedtls_sha256_finish", "vfs_fat_read", "vTaskDelay"}
-        if entry == "coffee_recover_slots":
+        if entry == "coffee_recovery_run":
+            required.update({"coffee_recover_slots", "coffee_recover_sd", "coffee_recovery_mount",
+                             "esp_ota_mark_app_valid_cancel_rollback", "esp_restart_noos",
+                             "nvs_flash_init", "usb_serial_jtag_wait_tx_done"})
+        elif entry == "coffee_recover_slots":
             required.update({"esp_partition_write", "esp_partition_erase_range",
                              "esp_ota_set_boot_partition", "nvs::NVSHandleSimple::commit()"})
         elif entry == "coffee_recover_sd":

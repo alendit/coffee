@@ -79,9 +79,12 @@ static int gpio_get_level(int pin) {
 }
 
 #include "recovery_board.inc.h"
+extern const char *coffee_recovery_mount(uint64_t *start);
 
+#ifndef COFFEE_BOOT_FIXTURE
 uint64_t coffee_recover_clock(void) { return 53; }
 void coffee_recover_phase(const char *phase) { assert(*phase); }
+#endif
 bool mount_sd(void **card) {
     assert(input_enabled && output_enabled && latch && !held_low);
     assert(aw9523[0x03] == 0x95 && aw9523[0x05] == 0x55);
@@ -103,6 +106,10 @@ static void reset(void) {
     fail_address = 0;
 }
 
+#ifdef COFFEE_BOOT_FIXTURE
+void reset_board(bool low) { reset(); held_low = low; }
+unsigned board_mounts(void) { return mounts; }
+#else
 static void blocked(unsigned count) {
     uint64_t started = 0;
     assert(coffee_recovery_mount(&started) != NULL);
@@ -138,3 +145,4 @@ int main(void) {
     assert(mounts == 1 && started == 53);
     return 0;
 }
+#endif

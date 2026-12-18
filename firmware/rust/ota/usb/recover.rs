@@ -5,7 +5,7 @@
 use super::{Authority, GOOD, PENDING, READY, ROLLBACK, Slot};
 
 #[repr(i32)]
-pub(super) enum Outcome {
+pub(in crate::ota) enum Outcome {
     Error = -1,
     Reboot = 1,
     Restored = 2,

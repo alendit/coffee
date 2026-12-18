@@ -8,6 +8,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "ota_journal.h"
+#include "usb_ota_poc_nvs.h"
 
 #define IMAGE_CHUNK_BYTES 16384
 #define OTA_DIRECTORY "."
@@ -87,6 +88,7 @@ static int esp_ota_end(esp_ota_handle_t h) {
     return ESP_OK;
 }
 #include "recovery_sd_io.inc.h"
+extern int32_t coffee_recover_sd(uint8_t *block, int32_t *error, const char **detail);
 
 static coffee_ota_record_t durable(void) {
     coffee_ota_journal_slots_t slots;
@@ -94,9 +96,17 @@ static coffee_ota_record_t durable(void) {
     assert(slot == 0 || slot == 1);
     return slots.slots[slot];
 }
-void coffee_recover_phase(const char *phase) { assert(phase && *phase); }
+static void log_recovery_phase(const char *phase) { assert(phase && *phase); }
+static int lookup;
+static unsigned erases;
+static char good_path[80];
+static coffee_usb_ota_poc_record_t authority;
 void coffee_recovery_yield_image(void) { ++yields; }
-bool coffee_recover_select(void) {
+static bool select_main(void) {
+    if (lookup == 1) {
+        ++selected;
+        return true;
+    }
     assert(!writing && size != 0);
     ++selected;
     coffee_ota_record_t r = durable();
@@ -104,6 +114,8 @@ bool coffee_recover_select(void) {
            r.phase == COFFEE_OTA_PHASE_RESTORE_SELECTED);
     return !fail_select;
 }
+#include "recovery_boot_witness.inc.h"
+
 static const char *attempt(int code, int error) {
     int32_t actual = -1;
     const char *detail = NULL;
@@ -164,5 +176,9 @@ int main(int argc, char **argv) {
     assert(selected == 2 && size == r.backup_bytes && begins == 5);
     assert(durable().phase == COFFEE_OTA_PHASE_RESTORE_SELECTED);
     assert(memcmp(flash + 32 + 65529 + 18, previous, 64) == 0);
+    strcpy(good_path, backup);
+    assert(coffee_usb_ota_poc_record_init(&authority, r.backup_bytes,
+                                           r.backup_sha256, previous));
+    replay_boot();
     return 0;
 }

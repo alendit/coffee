@@ -80,7 +80,8 @@ class RecoveryImageVerifierTests(unittest.TestCase):
             compiler, "-std=c11", "-D_POSIX_C_SOURCE=200809L",
             "-Wall", "-Wextra", "-Werror", "-I", str(shims), "-I", str(main),
             "-I", str(native), str(harness), str(native / "ota_journal.c"),
-            *openssl, *rust_link_args(feature="sd-host"), "-o", str(binary),
+            "-DCOFFEE_BOOT_FIXTURE", str(ROOT / "tools/fixtures/recovery_lcd_cs.c"),
+            *openssl, *rust_link_args(feature="boot-host"), "-o", str(binary),
         ], check=True)
 
         # The release marker straddles a 64 KiB yield boundary. The last

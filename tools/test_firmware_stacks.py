@@ -193,7 +193,7 @@ class FirmwareReceiptTests(unittest.TestCase):
             changed = Path(tmp) / "changed.json"
             for change in ("sdk", "reserve", "cycle", "peak", "allocation", "console", "dma", "flash",
                            "nvs", "restart", "sd", "slot_read", "slot_flash", "slot_hash",
-                           "image_read", "image_hash", "sd_abort", "sd_commit", "power", "lcd", "disconnected"):
+                           "image_read", "image_hash", "sd_abort", "sd_commit", "power", "lcd", "confirm", "flush", "disconnected"):
                 with self.subTest(change=change):
                     report = json.loads(receipt.read_text())
                     data = report["rust"]["recovery"]
@@ -218,11 +218,13 @@ class FirmwareReceiptTests(unittest.TestCase):
                                 node["callees"].remove("0x40043ce8")
                     elif change in ("dma", "flash", "nvs", "restart", "sd", "slot_read",
                                     "slot_flash", "slot_hash", "image_read", "image_hash",
-                                    "sd_abort", "sd_commit", "power", "lcd"):
+                                    "sd_abort", "sd_commit", "power", "lcd", "confirm", "flush"):
                         target = {
                             "slot_read": "coffee_recover_read",
                             "slot_flash": "coffee_recover_write",
                             "slot_hash": "coffee_recover_hash_end",
+                            "confirm": "coffee_boot_confirm",
+                            "flush": "coffee_boot_flush",
                             "power": "coffee_board_write",
                             "lcd": "coffee_board_released",
                             "sd_abort": "coffee_sd_abort",

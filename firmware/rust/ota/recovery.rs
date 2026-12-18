@@ -1,96 +1,90 @@
-//! Single recovery owner. No driver holds a borrow while the next command
-//! is selected. A failed operation halts in recovery, never in the main app.
-//! The NVS authority has priority over the journal even when it is corrupt.
-include!(concat!(env!("OUT_DIR"), "/recovery_commands.rs"));
+//! One recovery boot, one authority. No main flash operation is admitted
+//! before recovery has confirmed itself and released the shared SPI bus.
+#![forbid(unsafe_code)]
+use super::{
+    board_adapter,
+    recovery_adapter::{self as io, Memory},
+    sd_adapter,
+    usb::{recover::Outcome, recover_adapter::io::coffee_recover_slots},
+};
+use core::ffi::CStr;
 
-#[repr(transparent)]
-#[derive(Default)]
-pub struct Boot(u8);
-
-impl Boot {
-    fn next(&mut self, receipt: i32) -> u8 {
-        self.0 = match (self.0, receipt) {
-            (0, 0) => CONSOLE,
-            (CONSOLE, 0) => INSPECT_SELF,
-            (INSPECT_SELF, 1) => CONFIRM_SELF,
-            (INSPECT_SELF | CONFIRM_SELF, 0) => CHECK_LAYOUT,
-            (CHECK_LAYOUT, 0) => MOUNT,
-            (MOUNT, 0) => AUTHORITY,
-            (AUTHORITY, 1) => USB,
-            (AUTHORITY, 0) => TRANSACTION,
-            (AUTHORITY, _) => BAD_AUTHORITY,
-            (TRANSACTION, -2) => HALT,
-            (TRANSACTION, 1 | 2) => REBOOT,
-            (TRANSACTION, 3 | 4) => ALREADY_DONE,
-            (TRANSACTION, 0) => MAIN_PENDING,
-            (TRANSACTION, _) => TRANSACTION_ERROR,
-            // USB and REBOOT cannot continue, including on an unexpected
-            // return from the restart adapter. Unknown state fails closed.
-            _ => HALT,
-        };
-        self.0
-    }
+enum Failure {
+    Halt(&'static CStr),
+    Transaction(i32, Option<&'static CStr>),
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_recovery_step(boot: &mut Boot, receipt: i32) -> u8 {
-    boot.next(receipt)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    fn through_mount(pending: bool) -> Boot {
-        let mut boot = Boot::default();
-        assert_eq!(boot.next(0), CONSOLE);
-        assert_eq!(boot.next(0), INSPECT_SELF);
-        if pending {
-            assert_eq!(boot.next(1), CONFIRM_SELF);
-        }
-        for action in [CHECK_LAYOUT, MOUNT, AUTHORITY] {
-            assert_eq!(boot.next(0), action);
-        }
-        boot
+#[inline(always)]
+fn start(memory: &mut Memory, entry: u64) -> Result<(), Failure> {
+    use Failure::*;
+    io::delay(500);
+    io::phase(c"usb-console-ready");
+    io::phase(c"recovery-start");
+    let (pending, correct) = io::running().ok_or(Halt(c"cannot inspect recovery boot state"))?;
+    if pending && !io::confirm() {
+        return Err(Halt(c"cannot confirm recovery app before writes"));
     }
-
-    #[test]
-    fn usb_never_falls_through_to_sd() {
-        for pending in [false, true] {
-            for lookup in [-2, -1, 1, 2] {
-                let mut boot = through_mount(pending);
-                assert_eq!(
-                    boot.next(lookup),
-                    if lookup == 1 { USB } else { BAD_AUTHORITY }
-                );
-                assert_eq!(boot.next(0), HALT);
-            }
-        }
+    io::phase(c"recovery-confirmed");
+    let size = io::layout();
+    if size == 0 || !correct {
+        return Err(Halt(
+            c"partition layout does not contain ota_0 and ota_1 recovery apps",
+        ));
     }
-
-    #[test]
-    fn failed_confirmation_or_board_setup_cannot_start_writes() {
-        for failure in [CONSOLE, INSPECT_SELF, CONFIRM_SELF, CHECK_LAYOUT, MOUNT] {
-            let mut boot = Boot::default();
-            let mut action = boot.next(0);
-            for _ in 0..7 {
-                if action == failure {
-                    break;
+    let mut mount = 0;
+    board_adapter::prepare(&mut mount).map_err(Halt)?;
+    match io::load(&mut memory.authority) {
+        1 => {
+            let mounted = io::clock();
+            io::measure(c"rec_entry_us", mounted.wrapping_sub(entry));
+            io::measure(c"rec_mount_us", mounted.wrapping_sub(mount));
+            io::loaded(&memory.authority);
+            io::phase(c"usb-poc-recovery-step");
+            match coffee_recover_slots(&mut memory.authority, memory.block.initialized(), size) {
+                Outcome::Error => {
+                    return Err(Halt(c"USB POC recovery failed; recovery remains selected"));
                 }
-                action = boot.next(i32::from(action == INSPECT_SELF));
+                Outcome::Reboot => io::phase(c"usb-poc-main-selected"),
+                Outcome::Restored => io::phase(c"usb-poc-good-main-selected"),
             }
-            assert_eq!(action, failure);
-            assert_eq!(boot.next(-1), HALT);
-            assert_eq!(boot.next(0), HALT);
         }
+        // Only a missing NVS record permits inspecting the SD journal.
+        0 => {
+            let receipt =
+                sd_adapter::execute(&mut memory.work, &mut memory.block.0, &mut memory.slots)
+                    .map_err(Halt)?;
+            match receipt.code {
+                1 | 2 => io::phase(c"main-selected-for-reboot"),
+                3 | 4 => return Err(Halt(c"recovery is no longer needed but remains selected")),
+                0 => {
+                    return Err(Halt(
+                        c"main slot is pending verification; unexpected recovery boot",
+                    ));
+                }
+                code => return Err(Transaction(-code, receipt.detail)),
+            }
+        }
+        _ => return Err(Halt(c"USB POC authority is corrupt or unavailable")),
     }
+    Ok(())
+}
 
-    #[test]
-    fn only_a_selected_image_reboots() {
-        for outcome in -2..=5 {
-            let mut boot = through_mount(true);
-            assert_eq!(boot.next(0), TRANSACTION);
-            assert_eq!(boot.next(outcome) == REBOOT, matches!(outcome, 1 | 2));
-            assert_eq!(boot.next(0), HALT);
-        }
+#[inline(always)]
+pub(super) fn run(memory: &mut Memory) {
+    let entry = io::clock();
+    io::startup();
+    if !io::console() {
+        io::failure(c"USB Serial/JTAG driver initialization failed");
+        return;
     }
+    match start(memory, entry) {
+        Ok(()) => {
+            io::delay(100);
+            io::restart();
+            return;
+        }
+        Err(Failure::Halt(why)) => io::failure(why),
+        Err(Failure::Transaction(code, detail)) => io::transaction(code, detail),
+    }
+    io::flush(200);
 }

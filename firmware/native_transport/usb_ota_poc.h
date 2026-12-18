@@ -194,9 +194,9 @@ coffee_usb_ota_poc_confirm_action_t coffee_usb_ota_poc_confirm_for_command(
 coffee_usb_ota_poc_recovery_result_t coffee_usb_ota_poc_recovery_step(
     coffee_usb_ota_poc_record_t *record,
     const coffee_usb_ota_poc_recovery_ops_t *ops, void *context);
-#endif
 coffee_usb_ota_poc_recovery_result_t coffee_recover_slots(
     coffee_usb_ota_poc_record_t *record, uint8_t *scratch, uint32_t capacity);
+#endif
 
 #ifdef __cplusplus
 }

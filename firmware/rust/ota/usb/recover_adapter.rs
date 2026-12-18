@@ -50,7 +50,7 @@ mod parity {
 }
 
 #[cfg(any(feature = "recovery-host", target_arch = "xtensa"))]
-pub(super) mod io {
+pub(in crate::ota) mod io {
     use super::super::flash::Recovery;
     use super::*;
     use crate::snapshots::RecoveryProfile;
@@ -81,8 +81,9 @@ pub(super) mod io {
         safe fn coffee_recovery_yield_image();
     }
 
+    #[inline(never)]
     #[unsafe(no_mangle)]
-    unsafe extern "C" fn coffee_recover_slots(
+    pub(in crate::ota) extern "C" fn coffee_recover_slots(
         record: &mut Authority,
         scratch: &mut [u8; 16384],
         capacity: u32,
