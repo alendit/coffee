@@ -40,6 +40,13 @@ A detach leaves the UART session and partially forwarded stock frame intact.
 [the Rust owner](../firmware/rust/ota/usb/authority.rs) publishes the NVS
 record and recovery diagnostics together. Only explicit absence permits
 the [SD journal](../firmware/rust/ota/journal.rs) to take over.
+The [record reader](../firmware/rust/ota/usb/nvs.rs) checks type, size
+and checksum. Losing a record after its size was read counts as a failed
+read. The [file protocol](../firmware/rust/ota/media.rs) checks both
+journal copies, exact lengths and checksums, then verifies each new
+generation by reopening the file after sync. Recovery uses the same code.
+At startup, [trial admission](../firmware/rust/ota/usb/trial.rs) checks
+the running release before attaching candidate identity to a crash.
 The [dual-slot installer](../firmware/rust/ota/usb/install.rs) rechecks
 the queued generation, digest and embedded release before boot selection.
 
@@ -124,7 +131,14 @@ error. The transaction verifies the partition before selecting it for boot.
   previous shot can still receive its final scale observations. A loss
   marker follows the tail that is live at delivery.
 - [Update admission](../firmware/rust/ota/update.rs) reserves the network
-  prefix for one backend. The storage worker can run before the queue
+  prefix for one backend. The [dispatcher](../firmware/rust/ota/dispatch.rs) allocates
+  the job and submits a detached descriptor. [USB](../firmware/rust/ota/usb/sender.rs)
+  requests carry no buffer address. The storage worker checks the running
+  image before allocating the block. Only a successful receipt grants the
+  sender a loan. A timed-out writer retains the block until it settles.
+  [Status](../firmware/rust/ota/usb/status.rs)
+  takes the record and transfer progress under one lock before formatting.
+  The storage worker can run before the queue
   sender resumes. Activation pins the selected image before delivery,
   and a failed send returns it to staged. A sent command cannot overwrite
   the worker's result. Reading an older journal to check a backup keeps
@@ -211,7 +225,7 @@ side consists only of bindings and platform operations.
 | Platform resource setup and cleanup, binding and UART lifecycle handoffs | [Data-plane startup](../firmware/native_transport/data_plane_startup.inc.hpp), [workspace binding](../firmware/native_transport/coffee_machine_session.inc.h), [UART lifecycle](../firmware/native_transport/coffee_uart_lifecycle.inc.h) |
 | Brew event handoff, display publication and BLE callback handling | [Brew lifecycle events](../firmware/native_transport/data_plane_brew_lifecycle_events.inc.hpp), [display owner](../firmware/native_transport/data_plane_display_owner.inc.hpp), [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) |
 | Storage queue delivery and status publication | [Shot requests](../firmware/native_transport/data_plane_shot_request.inc.hpp), [storage status](../firmware/native_transport/data_plane_storage_status_api.inc.hpp) |
-| Upload queue delivery, journal file protocol and NVS record handling | [Queue](../firmware/native_transport/usb_receiver.inc.hpp), [journal I/O](../firmware/native_transport/ota_journal.c), [NVS](../firmware/native_transport/usb_ota_poc_nvs.c) |
+| USB wire transfer, acknowledgements and retry timing | [USB binding](../firmware/native_transport/coffee_usb.c) |
 
 The adapters must enforce initialization, alignment, lock scope and
 non-reentry. Rust lifetimes cannot enforce the end of a raw pointer loan
