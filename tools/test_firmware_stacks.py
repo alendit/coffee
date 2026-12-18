@@ -1,5 +1,6 @@
 """Exercise analysis-copy integrity with the real Xtensa ELF and objcopy."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -21,6 +22,8 @@ class FirmwareReceiptTests(unittest.TestCase):
         work = Path(os.environ["COFFEE_BUILD_WORKSPACE"])
         report = json.loads((work / "stack-checks/result.json").read_text())
         image = Path(os.environ["COFFEE_DIAG_BUILD_PATH"]) / "micropython.elf"
+        self.assertEqual(hashlib.sha256(image.read_bytes()).hexdigest(), report["elf_sha256"],
+                         f"{image} and {work}/stack-checks/result.json are from different builds")
         tool = "xtensa-esp32s3-elf-"
         with tempfile.TemporaryDirectory() as output:
             copy = Path(output) / image.name
@@ -52,6 +55,23 @@ class FirmwareReceiptTests(unittest.TestCase):
             raw[loop:loop + 2] = saved
             copy.write_bytes(raw)
             owner.verify_restart_exit()
+
+            # Insert another reachable load of the same TLS setter.
+            # The allocated pointer inventory alone cannot detect this.
+            start, size = owner.by_name["mp_thread_set_state"]
+            first = offset(start)
+            source = raw.index(bytes.fromhex("a2a00081"), first, first + size)
+            saved = raw[source:source + 3]
+            here = start + source - first
+            displacement = int.from_bytes(raw[source + 4:source + 6], "little") - 65536
+            literal = ((here + 6) & ~3) + displacement * 4
+            load = (literal - ((here + 3) & ~3)) // 4
+            raw[source:source + 3] = bytes([0x81]) + (load & 0xFFFF).to_bytes(2, "little")
+            copy.write_bytes(raw)
+            with self.assertRaisesRegex(ValueError, "unexpected TLS reference"):
+                platform.ble.radio.verify_tls_sites(owner)
+            raw[source:source + 3] = saved
+            copy.write_bytes(raw)
 
             # Redirect the store that installs a pthread destructor to
             # the key number. All registered target addresses still exist.

@@ -10,9 +10,10 @@ import subprocess
 from pathlib import Path
 
 if __package__:
-    from . import check_firmware_stacks as elf_image
+    from . import check_firmware_stacks as elf_image, check_rust_stack as xt
 else:
     import check_firmware_stacks as elf_image
+    import check_rust_stack as xt
 
 
 # Two different application tasks can synchronously reach the Wi-Fi
@@ -88,6 +89,89 @@ def _options(p, body, require):
     p.tables["options", 0] = {p.by_name["r_sdk_config_get_opts_ext"][0]}
 
 
+def _tls_operands(p, names):
+    # Search all byte offsets. A linear objdump sweep can mistake padding
+    # and parts of adjacent Xtensa instructions for an L32R or CALL8, and
+    # can also miss real references after that padding.
+    raw = Path(p.elf).read_bytes()
+    sections = [(s[3], s[2], elf_image._contents(raw, s)) for s in elf_image._elf_headers(raw)[0]
+                if s[2] & 2 and s[1] != 8]
+    targets = {p.by_name[n][0]: n for n in names}
+    literals = {}
+    for address, name in targets.items():
+        pattern = re.escape(address.to_bytes(4, "little"))
+        locations = [base + m.start() for base, _, data in sections
+                     for m in re.finditer(pattern, data)]
+        if len(locations) != names[name] or any(pc % 4 for pc in locations):
+            raise ValueError(f"unverified TLS literals for {name} at {locations}")
+        literals.update(dict.fromkeys(locations, name))
+
+    for base, flags, data in sections:
+        if not flags & 4:
+            continue
+        for offset in range(len(data) - 2):
+            op = data[offset]
+            if op & 15 == 1:  # L32R, negative word displacement
+                pc = base + offset
+                displacement = data[offset + 1] + (data[offset + 2] << 8) - 65536
+                target = ((pc + 3) & ~3) + displacement * 4
+                if target in literals:
+                    yield pc, literals[target]
+            elif op & 15 == 5 or op & 63 == 6:  # CALLn or J
+                pc = base + offset
+                displacement = (op >> 6) | (data[offset + 1] << 2) | (data[offset + 2] << 10)
+                if displacement >= 1 << 17:
+                    displacement -= 1 << 18
+                target = ((pc & ~3) + 4 + displacement * 4
+                          if op & 15 == 5 else pc + 4 + displacement)
+                if target in targets:
+                    yield pc, targets[target]
+
+
+def verify_tls_sites(p):
+    register = "pthread_key_create"
+    setter = "vTaskSetThreadLocalStoragePointer"
+    callback = setter + "AndDelCallback"
+    expected = {
+        ("sys_init", register): "call8",
+        ("wifi_thread_semphr_get_wrapper", register): "l32r",
+        ("_GLOBAL__sub_I__ZN17__eh_globals_init7_S_initE", register): "l32r",
+        ("mp_thread_set_state", setter): "l32r",
+        ("pthread_setspecific", callback): "l32r",
+        (CLEANUP, "s_keys"): "l32r",
+        (register, "s_keys"): "l32r",
+        ("pthread_setspecific", "s_keys"): "l32r",
+    }
+    words = {register: 2, setter: 1, callback: 1, "s_keys": 1}
+    allowed = xt.WRITES | xt.STORES | xt.BRANCHES | {
+        "entry", "call8", "callx8", "j", "memw", "retw", "retw.n", "ssai", "loop"}
+    for pc, target in _tls_operands(p, words):
+        # Resolve only candidates covered by exactly one linked function.
+        # An instruction crossing the candidate byte rules out a reference
+        # only if all branches decode without overlap or indirect jumps.
+        owners = [(start, size, name) for start, (size, name) in p.symbols.items()
+                  if start <= pc < start + size]
+        if len(owners) != 1 or len(p.frames.get(owners[0][0], ())) != 1:
+            raise ValueError(f"unverified TLS reference to {target} at {pc:#x}")
+        start, size, name = owners[0]
+        frame, = p.frames[start]
+        block = p._blocks(p.elf, start + size)
+        code = xt.decode(block(start), start, size, frame, disassemble_at=block)
+        for end, op, args in code.values():
+            # A hardware LOOP repeats from the next instruction to the
+            # encoded end. Both must be decoded instruction boundaries.
+            if op == "loop" and (end not in code or int(args[-1].split()[0], 16) not in code):
+                raise ValueError(f"unverified loop in {name}")
+            if op not in allowed:
+                raise ValueError(f"unverified TLS instruction {op} in {name} at candidate {pc:#x}")
+        if any(at < pc < end for at, (end, _, _) in code.items()):
+            continue
+        if pc not in code or code[pc][1] != expected.pop((name, target), None):
+            raise ValueError(f"unexpected TLS reference to {target} in {name} at {pc:#x}")
+    if expected:
+        raise ValueError(f"missing TLS references: {sorted(expected)}")
+
+
 def _task_destructors(p, body, require):
     """Cover both empty and populated TLS on every task deletion.
 
@@ -98,19 +182,7 @@ def _task_destructors(p, body, require):
     register = "pthread_key_create"
     setter = "vTaskSetThreadLocalStoragePointer"
     callback = setter + "AndDelCallback"
-    # Check every registration site in the pinned binary. A relocated
-    # table of additional registration pointers would also escape the
-    # linked CALL8/L32R inventory, so count allocated literals as well.
-    listing = subprocess.check_output([p.objdump, "-d", p.elf], text=True)
-    raw = Path(p.elf).read_bytes()
-    sections = [elf_image._contents(raw, s) for s in elf_image._elf_headers(raw)[0]
-                if s[2] & 2 and s[1] != 8]
-    for name, calls, words in ((register, 3, 2), (setter, 1, 1),
-                               (callback, 1, 1), ("s_keys", 3, 1)):
-        address = p.by_name[name][0]
-        if (listing.count(f"{address:x} <") != calls + (name != "s_keys") or
-                sum(s.count(address.to_bytes(4, "little")) for s in sections) != words):
-            raise ValueError(f"unverified TLS references to {name}")
+    verify_tls_sites(p)
     require(body("sys_init"),
             "l32r a11,sys_thread_sem_free|l32r a10,sys_thread_sem_key|call8 pthread_key_create",
             "lwIP destructor")
