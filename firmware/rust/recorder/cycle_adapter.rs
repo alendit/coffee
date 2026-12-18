@@ -53,8 +53,14 @@ extern "C" fn coffee_cycle_loss(c: &mut Cycle, s: &mut Signals, rec: &mut Record
     c.transport_loss(s, rec, at);
 }
 #[unsafe(no_mangle)]
-extern "C" fn coffee_cycle_boundary(c: &mut Cycle, s: &mut Signals, rec: &mut Recorder, at: u64) {
-    c.new_run(s, rec, at);
+extern "C" fn coffee_cycle_boundary(
+    c: &mut Cycle,
+    s: &mut Signals,
+    rec: &mut Recorder,
+    at: u64,
+    run: &super::StopRun,
+) {
+    c.new_run(s, rec, at, run);
 }
 #[unsafe(no_mangle)]
 extern "C" fn coffee_telemetry_publish(
@@ -143,10 +149,6 @@ extern "C" fn coffee_cleaning_expire(c: &mut Cycle, now: u64, drained: bool) {
 #[unsafe(no_mangle)]
 extern "C" fn coffee_cleaning_age(c: &mut Cycle, now: u64) {
     c.cleaning.age(now);
-}
-#[unsafe(no_mangle)]
-extern "C" fn coffee_cleaning_live(c: &mut Cycle, phase: u8) {
-    c.cleaning.live(phase);
 }
 #[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]

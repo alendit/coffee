@@ -2543,11 +2543,7 @@ int main() {
            live.scale_quality_flags == 0);
     s_brew_observations.begin_stop_input_run_locked(
         17, start_us - 1000000, 1);
-    state.stop_input_run_active = true;
-    state.stop_input_run_generation = 17;
-    state.stop_input_lifecycle_epoch =
-        s_brew_observations.stop_input_run_locked().lifecycle_epoch;
-    state.stop_input_admission_us = start_us - 1000000;
+    state.cycle.seed().run = s_brew_observations.stop_input_run_locked();
     state.brew_input.gicar_known = 1;
     state.brew_input.lcc_known = 1;
     state.brew_input.timer_known = 1;

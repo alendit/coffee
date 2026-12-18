@@ -1,3 +1,4 @@
+// Host-only adapters for exercising individual operations in parity tests.
 #include "shot_recorder.h"
 
 namespace {
@@ -23,14 +24,12 @@ static_assert(sizeof(Message) == (sizeof(void*) == 4 ? 80 : 128), "recorder mess
 extern "C" uint64_t coffee_recorder_step(void *, Message *);
 }
 
-#ifndef ESP_PLATFORM
 extern "C" void coffee_record_configure(void *, coffee_shot_emit_fn, void *,
                                          coffee_shot_start_fn, void *);
 void CoffeeShotRecorder::configure(coffee_shot_emit_fn emit, void *emitter,
                                    coffee_shot_start_fn start, void *identity) {
     coffee_record_configure(owner_, emit, emitter, start, identity);
 }
-#endif
 
 void CoffeeShotRecorder::native_request(uint64_t at, const char *id,
                                         const coffee_shot_start_t *start) {

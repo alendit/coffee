@@ -14,8 +14,7 @@ void reset_steam_mode_after_gap(TelemetryState *state, uint64_t rearm_after_us) 
 
 bool observe_steam_button(TelemetryState *state, bool pressed, uint64_t at) {
     if (!state->meter.step(COFFEE_METER_BUTTON, at, pressed)) return false;
-    state->shot_recorder.native_close_thermal_recovery(
-        at, COFFEE_SHOT_THERMAL_CLOSE_STEAM);
+    coffee_cycle_steam(&state->shot_recorder, at);
     return true;
 }
 

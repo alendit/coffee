@@ -11,29 +11,23 @@ void telemetry_apply_capture_drops(TelemetryState *state) {
 }
 
 template<class Event>
-bool telemetry_take_loss(TelemetryState *state, SensorIngress &sensor, Event &event) {
+bool telemetry_take_loss(SensorIngress &sensor, Event &event) {
     portENTER_CRITICAL(&s_lock);
     const bool lost = sensor.take_loss_locked(event);
     portEXIT_CRITICAL(&s_lock);
-    return lost && (!state->cycle->cleaning.active || state->shot_recorder.tail_active());
+    return lost;
 }
 
 void telemetry_apply_scale_drops(TelemetryState *state) {
     coffee_shot_scale_event_t event = {};
-    if (!telemetry_take_loss(state, s_scale_input, event)) return;
-    event.kind = COFFEE_SHOT_SCALE_QUALITY;
-    event.reason = COFFEE_SHOT_SCALE_REASON_INGRESS_LOSS;
-    event.quality_flags = COFFEE_SHOT_SCALE_QUALITY_INGRESS_LOSS;
-    state->shot_recorder.scale_event(event);
+    if (telemetry_take_loss(s_scale_input, event))
+        coffee_cycle_scale(&state->cycle, &state->shot_recorder, &event, true);
 }
 
 void telemetry_apply_pressure_drops(TelemetryState *state) {
     coffee_pressure_event_t event = {};
-    if (!telemetry_take_loss(state, s_pressure_input, event)) return;
-    event.kind = COFFEE_PRESSURE_EVENT_QUALITY;
-    event.reason = COFFEE_PRESSURE_REASON_INGRESS_LOSS;
-    event.quality_flags = COFFEE_PRESSURE_QUALITY_INGRESS_LOSS;
-    state->shot_recorder.pressure_event(event);
+    if (telemetry_take_loss(s_pressure_input, event))
+        coffee_cycle_pressure(&state->cycle, &state->shot_recorder, &event, true);
 }
 
 void telemetry_advance_scale_watermark_if_drained(TelemetryState *state) {
@@ -42,6 +36,6 @@ void telemetry_advance_scale_watermark_if_drained(TelemetryState *state) {
     // The shared queue carries both machine captures and scale events. Once
     // it is drained, all preceding machine inputs have reached the recorder;
     // monotonic progress lets idle scale events leave the bounded reorder ring.
-    state->shot_recorder.advance_scale_watermark(now_us());
-    state->shot_recorder.advance_pressure_watermark(now_us());
+    coffee_cycle_scale_drained(&state->shot_recorder, now_us());
+    coffee_cycle_pressure_drained(&state->shot_recorder, now_us());
 }

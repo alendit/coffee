@@ -37,11 +37,7 @@ static void native_gap_cases() {
             auto &recorder = state.shot_recorder;
             if (mode != 0) recorder.configure(record_gap_case, &history, nullptr, nullptr);
             s_brew_observations.begin_stop_input_run_locked(19, 1000, 10);
-            state.stop_input_run_active = true;
-            state.stop_input_run_generation = 19;
-            state.stop_input_lifecycle_epoch =
-                s_brew_observations.stop_input_run_locked().lifecycle_epoch;
-            state.stop_input_admission_us = 1000;
+            state.cycle.seed().run = s_brew_observations.stop_input_run_locked();
             feed_scale(&recorder, COFFEE_SHOT_SCALE_QUALITY,
                 COFFEE_SHOT_SCALE_REASON_DEVICE_SELECTION, start - 800000, 1, 0, 0);
             feed_scale(&recorder, COFFEE_SHOT_SCALE_QUALITY,

@@ -112,9 +112,16 @@ impl Cycle {
         self.last_frame_us = 0;
     }
 
-    pub(super) fn new_run(&mut self, s: &mut Signals, rec: &mut Recorder, at: u64) {
+    pub(super) fn new_run(
+        &mut self,
+        s: &mut Signals,
+        rec: &mut Recorder,
+        at: u64,
+        run: &super::StopRun,
+    ) {
         let generation = s.telemetry_gap_generation.wrapping_add(1).max(1);
         let cleaning = s.cleaning_shot_id;
+        self.run = *run;
         self.boundary(rec, at);
         self.stale(s);
         *s = Signals::EMPTY;

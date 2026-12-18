@@ -4,9 +4,6 @@ void process_telemetry_record(TelemetryState *state,
                               const coffee_capture_record_t &record) {
     coffee_capture_turn_t turn = {};
     if (state->cycle->cleaning.active || record.rx_read_us == 0) turn.now_us = now_us();
-    turn.admission_us = state->stop_input_admission_us;
-    turn.cutoff = state->stop_input_capture_sequence_cutoff;
-    turn.run_active = state->stop_input_run_active;
     coffee_telemetry_route(&state->cycle, &state->brew_input,
         &state->shot_recorder, &record, &turn);
     if (turn.stop_gap) telemetry_mark_stop_input_gap(state, now_us());
@@ -41,22 +38,14 @@ void process_telemetry_input(TelemetryState *state,
         process_telemetry_record(state, input.value.capture);
     } else if (input.kind == TELEMETRY_INPUT_SCALE) {
         s_scale_input.release();
-        if (state->stop_input_run_active &&
-            input.value.scale.received_us < state->stop_input_admission_us)
-            return;
-        if (state->cycle->cleaning.active) {
-            if (!state->cycle->cleaning.preserve_previous_tail) return;
-        }
-        state->shot_recorder.scale_event(input.value.scale);
+        coffee_cycle_scale(&state->cycle, &state->shot_recorder, &input.value.scale, false);
     } else if (input.kind == TELEMETRY_INPUT_PRESSURE) {
         s_pressure_input.release();
-        if (state->cycle->cleaning.active &&
-            !state->cycle->cleaning.preserve_previous_tail) return;
-        state->shot_recorder.pressure_event(input.value.pressure);
+        coffee_cycle_pressure(&state->cycle, &state->shot_recorder, &input.value.pressure, false);
     } else if (input.kind == TELEMETRY_INPUT_BREW_LIFECYCLE) {
         process_brew_lifecycle_input(state, input.value.brew_lifecycle);
     } else if (input.kind == TELEMETRY_INPUT_BREW_PROFILE) {
         const auto &point = input.value.brew_profile;
-        state->shot_recorder.profile_transition(point.shot_id, point.at_us, point.entry);
+        coffee_cycle_profile(&state->shot_recorder, point.shot_id, point.at_us, &point.entry);
     }
 }

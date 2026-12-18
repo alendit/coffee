@@ -138,7 +138,14 @@ typedef struct {
 } coffee_cleaning_state_t;
 
 typedef struct {
+    uint32_t run_generation, lifecycle_epoch, capture_sequence_cutoff;
+    uint64_t admission_us;
+    uint8_t run_active;
+} coffee_observation_run_t;
+
+typedef struct {
     coffee_cleaning_state_t cleaning;
+    coffee_observation_run_t run;
     uint64_t shot_started_us;
     uint64_t stock_idle_since_us;
     uint64_t native_shot_start_us;
@@ -323,7 +330,7 @@ bool coffee_cleaning_buttons(CoffeeCycle *, coffee_brew_input_t *, void *, bool,
 void coffee_cycle_stale(CoffeeCycle *, coffee_brew_input_t *);
 bool coffee_cycle_timeout(CoffeeCycle *, coffee_brew_input_t *, void *, uint64_t);
 bool coffee_cycle_drop(CoffeeCycle *, coffee_brew_input_t *, void *, uint32_t, uint64_t);
-void coffee_cycle_boundary(CoffeeCycle *, coffee_brew_input_t *, void *, uint64_t);
+void coffee_cycle_boundary(CoffeeCycle *, coffee_brew_input_t *, void *, uint64_t, const coffee_observation_run_t *);
 void coffee_cycle_loss(CoffeeCycle *, coffee_brew_input_t *, void *, uint64_t);
 void coffee_machine_refresh(coffee_machine_snapshot_t *, uint64_t);
 bool coffee_temperature_profile(float, float, bool, bool, float *, float *);
@@ -340,7 +347,6 @@ void coffee_cycle_lcc(CoffeeCycle *, coffee_brew_input_t *, const void *,
 #endif
 void coffee_cleaning_expire(CoffeeCycle *, uint64_t, bool);
 void coffee_cleaning_age(CoffeeCycle *, uint64_t);
-void coffee_cleaning_live(CoffeeCycle *, uint8_t);
 void coffee_telemetry_route(CoffeeCycle *, coffee_brew_input_t *, void *,
     const coffee_capture_record_t *, coffee_capture_turn_t *);
 #endif
@@ -541,12 +547,6 @@ typedef struct {
     uint32_t lifecycle_epoch;
     uint64_t normal_brew_start_us;
 } coffee_observation_sound_t;
-
-typedef struct {
-    uint32_t run_generation, lifecycle_epoch, capture_sequence_cutoff;
-    uint64_t admission_us;
-    uint8_t run_active;
-} coffee_observation_run_t;
 
 typedef struct {
     uint8_t valid;

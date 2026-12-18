@@ -6717,9 +6717,9 @@ int main() {
     coffee_uart.async_fault = 0;
     coffee_data_plane_stop_input_run_begin(17, 8000000, 100);
     telemetry_sync_stop_input_run(&run_boundary);
-    assert(run_boundary.stop_input_run_active &&
-           run_boundary.stop_input_run_generation == 17 &&
-           run_boundary.stop_input_admission_us == 8000000);
+    assert(run_boundary.cycle->run.run_active &&
+           run_boundary.cycle->run.run_generation == 17 &&
+           run_boundary.cycle->run.admission_us == 8000000);
     assert(run_boundary.frames.gicar_length() == 0 && run_boundary.frames.lcc_length() == 0);
     assert(!run_boundary.brew_input.gicar_known &&
            !run_boundary.brew_input.lcc_known &&
@@ -7243,11 +7243,7 @@ int main() {
     state.shot_recorder.qualified_cycle(1100000, 94.0f, 0.0f, true);
     feed_scale(&state.shot_recorder, scale_sample, 0,
                1200000, 6, 1200, 123);
-    state.stop_input_run_active = true;
-    state.stop_input_run_generation = 17;
-    state.stop_input_lifecycle_epoch =
-        s_brew_observations.stop_input_run_locked().lifecycle_epoch;
-    state.stop_input_admission_us = 1000;
+    state.cycle.seed().run = s_brew_observations.stop_input_run_locked();
     state.brew_input.gicar_known = 1;
     state.brew_input.steam_mode_known = 1;
     state.brew_input.steam_mode = 1;
@@ -7326,10 +7322,7 @@ int main() {
     state.shot_recorder.uart_run_boundary(2000);
     state.shot_recorder.qualified_cycle(2100, 94.0f, 0.0f, false);
     state.shot_recorder.qualified_cycle(2200, 94.0f, 0.0f, true);
-    state.stop_input_run_generation = 18;
-    state.stop_input_lifecycle_epoch =
-        s_brew_observations.stop_input_run_locked().lifecycle_epoch;
-    state.stop_input_admission_us = 2000;
+    state.cycle.seed().run = s_brew_observations.stop_input_run_locked();
     state.brew_input.gicar_known = 1;
     state.brew_input.lcc_known = 1;
     state.brew_input.timer_known = 1;
@@ -7358,7 +7351,7 @@ int main() {
     qualified_state.shot_recorder.qualified_cycle(
         qualified_start_us, 94.0f, 0.0f, true);
     qualified_state.cycle.seed().cleaning.brew_rise_us = qualified_start_us;
-    qualified_state.stop_input_lifecycle_epoch = 21;
+    qualified_state.cycle.seed().run.lifecycle_epoch = 21;
     fake_now_us = qualified_start_us + 500000;
     publish_shot_live_status(&qualified_state);
     assert(brew_timer_event_count == 0);
@@ -7390,7 +7383,7 @@ int main() {
         cleaning_start_us, 94.0f, 0.0f, true);
     cleaning_state.cycle.seed().shot_started_us = cleaning_start_us;
     cleaning_state.cycle.seed().cleaning.brew_rise_us = cleaning_start_us;
-    cleaning_state.stop_input_lifecycle_epoch = 22;
+    cleaning_state.cycle.seed().run.lifecycle_epoch = 22;
     fake_now_us = cleaning_start_us + 400000;
     publish_shot_live_status(&cleaning_state);
     assert(brew_timer_event_count == 2);

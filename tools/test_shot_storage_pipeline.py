@@ -296,11 +296,6 @@ struct TelemetryState {
     CoffeeShotRecorder shot_recorder{};
     coffee_brew_input_t brew_input;
     CoffeeCycle cycle{};
-    bool stop_input_run_active;
-    uint32_t stop_input_run_generation;
-    uint32_t stop_input_lifecycle_epoch;
-    uint32_t stop_input_capture_sequence_cutoff;
-    uint64_t stop_input_admission_us;
 };
 
 static void reset_steam_mode_after_gap(TelemetryState *, uint64_t) {}
@@ -696,8 +691,8 @@ int main() {
     current_now_us = 2950000;
     telemetry_stop_input_boundary(&cleaning, true, 8, 7, 2950000, 0);
     assert(cleaning.cycle->cleaning.active &&
-           cleaning.stop_input_run_generation == 8 &&
-           cleaning.stop_input_lifecycle_epoch == 7 &&
+           cleaning.cycle->run.run_generation == 8 &&
+           cleaning.cycle->run.lifecycle_epoch == 7 &&
            strcmp(cleaning.brew_input.cleaning_shot_id,
                   "gicar-shot-1") == 0);
     accept_buttons(&cleaning, true, true, 2950000);
@@ -1032,11 +1027,6 @@ struct TelemetryState {
     CoffeeShotRecorder shot_recorder{};
     coffee_brew_input_t brew_input;
     CoffeeCycle cycle{};
-    bool stop_input_run_active;
-    uint32_t stop_input_run_generation;
-    uint32_t stop_input_lifecycle_epoch;
-    uint64_t stop_input_admission_us;
-    uint32_t stop_input_capture_sequence_cutoff;
 };
 static void process_telemetry_record(TelemetryState *, const coffee_capture_record_t &) {}
 static void reset_steam_mode_after_gap(TelemetryState *, uint64_t) {}
@@ -1171,8 +1161,8 @@ int main() {
     assert(coffee_data_plane_scale_event(&lost_ready));
     g_now_us = 1100000;
     telemetry_stop_input_boundary(&admitted, true, 2, 3, 1000000, 0);
-    assert(admitted.stop_input_run_active &&
-           admitted.stop_input_admission_us == 1000000 && queue.count == 2);
+    assert(admitted.cycle->run.run_active &&
+           admitted.cycle->run.admission_us == 1000000 && queue.count == 2);
     TelemetryInput stale_selection = queue.items[0];
     TelemetryInput stale_ready = queue.items[1];
     queue.count = 0;
@@ -3236,11 +3226,7 @@ static bool auto_stop_handoff_publication_case(bool lifecycle_mismatch) {
     s_brew_observations.begin_stop_input_run_locked(17, 50000, 0);
     const BrewObservationStopRun stop_run =
         s_brew_observations.stop_input_run_locked();
-    state.stop_input_run_active = stop_run.run_active;
-    state.stop_input_run_generation = stop_run.run_generation;
-    state.stop_input_lifecycle_epoch = stop_run.lifecycle_epoch;
-    state.stop_input_capture_sequence_cutoff = 0;
-    state.stop_input_admission_us = 50000;
+    state.cycle.seed().run = stop_run;
     state.shot_recorder.configure(recorder_emit_event, nullptr,
                                   recorder_make_start, nullptr);
     if (!parse_gicar_cycle(&state, false, 50000)) return false;
@@ -3304,7 +3290,7 @@ static bool auto_stop_handoff_publication_case(bool lifecycle_mismatch) {
     const uint8_t held_percent = s_pump.state.desired_percent;
     g_now_us = 1310000;
     if (!coffee_data_plane_pump_strength_auto_stop_admit(
-            started.shot_id, 55, 17, state.stop_input_lifecycle_epoch,
+            started.shot_id, 55, 17, state.cycle->run.lifecycle_epoch,
             1305000) ||
         !s_pump.stop.pending || held_percent != 40) return false;
     fprintf(stderr, "auto-step 2 owner=%u run=%u life=%u desired=%u flowseq=%u\n",
@@ -3409,7 +3395,7 @@ static bool auto_stop_handoff_publication_case(bool lifecycle_mismatch) {
     }
 
     s_brew_observations.begin_stop_input_run_locked(17, 50000, 0);
-    state.stop_input_lifecycle_epoch =
+    state.cycle.seed().run.lifecycle_epoch =
         s_brew_observations.stop_input_run_locked().lifecycle_epoch;
     if (!process_lcc_control_record(&state, false, false, false, false,
                                     1520000)) return false;
@@ -3464,12 +3450,8 @@ static bool cleaning_auto_stop_cancellation_case() {
         COFFEE_PUMP_STARTUP_CALIBRATION_READY, true, 49, true, 0, nullptr);
 
     TelemetryState state = {};
-    state.stop_input_run_active = true;
-    state.stop_input_run_generation = 17;
-    state.stop_input_admission_us = 50000;
     s_brew_observations.begin_stop_input_run_locked(17, 50000, 0U);
-    state.stop_input_lifecycle_epoch =
-        s_brew_observations.stop_input_run_locked().lifecycle_epoch;
+    state.cycle.seed().run = s_brew_observations.stop_input_run_locked();
     state.shot_recorder.configure(recorder_emit_event, nullptr,
                                   recorder_make_start, nullptr);
     state.shot_recorder.qualified_cycle(50000, 90.0f, 10.0f, false);
@@ -3485,21 +3467,21 @@ static bool cleaning_auto_stop_cancellation_case() {
     s_brew_input.timer_state = COFFEE_MACHINE_TIMER_CLEANING;
     s_brew_observations.publish_telemetry_input_locked(s_brew_input);
     if (coffee_data_plane_pump_strength_auto_stop_admit(
-        live.shot_id, 55, 17, state.stop_input_lifecycle_epoch, 115000) ||
+        live.shot_id, 55, 17, state.cycle->run.lifecycle_epoch, 115000) ||
         s_pump.stop.pending) return false;
     s_brew_input.timer_state = COFFEE_MACHINE_TIMER_SHOT;
     s_brew_observations.publish_telemetry_input_locked(s_brew_input);
     if (coffee_data_plane_pump_strength_auto_stop_admit(
-            "wrong-shot", 55, 17, state.stop_input_lifecycle_epoch, 115000) ||
+            "wrong-shot", 55, 17, state.cycle->run.lifecycle_epoch, 115000) ||
         coffee_data_plane_pump_strength_auto_stop_admit(
-            live.shot_id, 55, 18, state.stop_input_lifecycle_epoch, 115000) ||
+            live.shot_id, 55, 18, state.cycle->run.lifecycle_epoch, 115000) ||
         coffee_data_plane_pump_strength_auto_stop_admit(
             live.shot_id, 55, 17,
-            state.stop_input_lifecycle_epoch + 1U, 115000) ||
+            state.cycle->run.lifecycle_epoch + 1U, 115000) ||
         s_pump.stop.pending) return false;
     if (!coffee_data_plane_pump_strength_auto_stop_admit(
             live.shot_id, 55, 17,
-            state.stop_input_lifecycle_epoch, 115000) ||
+            state.cycle->run.lifecycle_epoch, 115000) ||
         !s_pump.stop.pending ||
         s_pump.stop.owner_id != 55) return false;
 

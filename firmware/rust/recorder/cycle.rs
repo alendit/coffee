@@ -13,7 +13,7 @@ const SHOT: u8 = 3;
 const LAST_SHOT: u8 = 4;
 pub(super) const POWER_OR_TELEMETRY: u8 = 6;
 const TX_ENQUEUED: u8 = 0x10;
-const _: () = assert!(size_of::<Cycle>() <= 224);
+const _: () = assert!(size_of::<Cycle>() <= 256);
 
 impl Cycle {
     pub(super) fn boundary(&mut self, rec: &mut Recorder, at: u64) {
@@ -27,6 +27,9 @@ impl Cycle {
         r: &Record,
         turn: &mut super::CaptureTurn,
     ) {
+        turn.admission_us = self.run.admission_us;
+        turn.cutoff = self.run.capture_sequence_cutoff;
+        turn.run_active = self.run.run_active;
         turn.route(&mut self.cleaning, s, &mut self.brew_input_active, rec, r);
         if turn.gicar != 0 {
             self.gicar_bytes = self.gicar_bytes.wrapping_add(u32::from(r.length));

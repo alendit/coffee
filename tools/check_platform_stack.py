@@ -330,7 +330,10 @@ def verify(rust):
                 "coffee_cycle_gicar", "coffee_telemetry_route", "coffee_telemetry_publish", "coffee_cycle_thermal",
                 "coffee_cycle_timeout", "coffee_cycle_loss", "coffee_cycle_drop",
                 "coffee_cycle_boundary", "coffee_target_read",
-                "coffee_telemetry_next", "coffee_telemetry_observe", "coffee_recorder_step", "recorder_make_start", "recorder_emit_event",
+                "coffee_telemetry_next", "coffee_telemetry_observe",
+                "coffee_cycle_scale", "coffee_cycle_pressure", "coffee_cycle_readiness", "coffee_cycle_profile",
+                "coffee_cycle_live", "coffee_cycle_progress", "coffee_cycle_admit", "coffee_cycle_steam",
+                "coffee_cycle_scale_drained", "coffee_cycle_pressure_drained", "recorder_make_start", "recorder_emit_event",
                 "xQueueGenericSend", "xQueueReceive"}
     if missing := required - linked:
         raise ValueError(f"missing telemetry edges to {sorted(missing)}")

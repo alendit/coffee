@@ -101,7 +101,7 @@ void telemetry_recover_brew_recording(TelemetryState *state) {
     event.kind = COFFEE_BREW_LIFECYCLE_REQUEST;
     event.at_us = request_us;
     process_brew_lifecycle_input(state, event);
-    if (admission_us != 0) state->shot_recorder.native_admission(admission_us);
+    coffee_cycle_admit(&state->shot_recorder, admission_us);
     if (start_us != 0) {
         event.kind = COFFEE_BREW_LIFECYCLE_START;
         event.at_us = start_us;

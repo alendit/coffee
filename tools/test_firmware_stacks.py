@@ -256,7 +256,7 @@ class FirmwareReceiptTests(unittest.TestCase):
                     elif change == "detached_recorder":
                         graph = rust["platform"]["functions"]
                         recorder = next(a for a, n in graph.items()
-                                        if n["name"] == "coffee_recorder_step")
+                                        if n["name"] == "coffee_cycle_live")
                         for caller in graph.values():
                             if recorder in caller["callees"]:
                                 caller["callees"].remove(recorder)

@@ -5,8 +5,7 @@ void publish_shot_live_status(TelemetryState *state) {
     auto &shot_live = state->live;
     coffee_shot_stop_scale_sample_t scale_sample = {};
     coffee_shot_backlog_t backlog = {};
-    state->shot_recorder.live_summary(&shot_live, &scale_sample, &backlog);
-    coffee_cleaning_live(&state->cycle, shot_live.phase);
+    coffee_cycle_live(&state->cycle, &state->shot_recorder, &shot_live, &scale_sample, &backlog);
 
     const uint64_t captured_us = now_us();
     const bool machine_stop_observed =
@@ -19,26 +18,19 @@ void publish_shot_live_status(TelemetryState *state) {
     portENTER_CRITICAL(&s_lock);
     pressure = s_pressure_status;
     auto run = s_brew_observations.drive_run_locked();
-    run.observing = state->stop_input_run_active;
-    run.observed_generation = state->stop_input_run_generation;
-    run.observed_epoch = state->stop_input_lifecycle_epoch;
+    run.observing = state->cycle->run.run_active;
+    run.observed_generation = state->cycle->run.run_generation;
+    run.observed_epoch = state->cycle->run.lifecycle_epoch;
     run.native_timer = state->cycle->native_shot_timer_owned;
     run.at = captured_us;
     coffee_drive_telemetry(&s_pump, &s_recipes, &shot_live, &state->brew_input, &run, &pump);
     portEXIT_CRITICAL(&s_lock);
 
     coffee_pressure_status_refresh(&pressure, captured_us);
-    if (pump.update_preinfusion) {
-        state->shot_recorder.preinfusion_update(pump.recorded);
-        state->shot_recorder.live_summary(&shot_live);
-    }
+    coffee_cycle_progress(&state->shot_recorder, &pump, &shot_live);
 
     auto &prepared = state->stop;
-    const BrewObservationStopRun observed = {
-        state->stop_input_run_generation, state->stop_input_lifecycle_epoch,
-        state->stop_input_capture_sequence_cutoff, state->stop_input_admission_us,
-        state->stop_input_run_active
-    };
+    const auto &observed = state->cycle->run;
     const bool prepared_ok = coffee_observe_prepare(&prepared, &observed,
         &state->brew_input, &shot_live, &pump, &scale_sample);
 
@@ -58,8 +50,8 @@ void publish_shot_live_status(TelemetryState *state) {
     s_status.pressure_pending_dropped = backlog.pressure_dropped;
     if (prepared_ok) {
         s_brew_observations.publish_stop_input_locked(&prepared,
-            state->stop_input_run_generation,
-            state->stop_input_lifecycle_epoch, scale_publication_us, &changes);
+            state->cycle->run.run_generation,
+            state->cycle->run.lifecycle_epoch, scale_publication_us, &changes);
     }
     if (state->brew_input.timer_state == COFFEE_MACHINE_TIMER_CLEANING ||
         (!pump.shot_active && shot_live.phase != COFFEE_SHOT_LIVE_MACHINE)) {
@@ -97,7 +89,7 @@ void publish_shot_live_status(TelemetryState *state) {
         cleaning_brew_rise_us != 0U && !state->cycle->cleaning.active;
     coffee_bookoo_timer_event_t timer_event = {};
     if (coffee_bookoo_timer_phase_observe(&state->bookoo_timer_phase,
-            timer_shot_id, state->stop_input_lifecycle_epoch,
+            timer_shot_id, state->cycle->run.lifecycle_epoch,
             current_shot && shot_live.phase == COFFEE_SHOT_LIVE_MACHINE &&
                 !state->cycle->cleaning.active && timer_pump_ready,
             cleaning_qualification_pending, captured_us,

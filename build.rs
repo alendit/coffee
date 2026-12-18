@@ -417,7 +417,8 @@ fn main() {
                 } else {
                     ""
                 };
-                if (prefix == "COFFEE_METER_" && matches!(key, "GRAPH_RESET" | "POINT"))
+                if (prefix == "COFFEE_RECORD_" && key != "STORAGE_BYTES")
+                    || (prefix == "COFFEE_METER_" && matches!(key, "GRAPH_RESET" | "POINT"))
                     || prefix == "COFFEE_DRIVE_"
                         && matches!(
                             key,
