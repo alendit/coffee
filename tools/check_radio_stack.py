@@ -7,6 +7,12 @@ routines, with no external callback registration or stream reassignment.
 """
 import re
 import subprocess
+from pathlib import Path
+
+if __package__:
+    from . import check_firmware_stacks as elf_image
+else:
+    import check_firmware_stacks as elf_image
 
 
 # Two different application tasks can synchronously reach the Wi-Fi
@@ -22,7 +28,10 @@ CALLERS = {caller for _, caller, _ in MARKERS.values()}
 PRIV = 0x3FCEF958
 COEX = 0x3FCEF824
 WIFI = 0x3FCEF940
-TCB, REENT = -300, -301
+TCB, REENT, WITH_PTHREAD, KEY = -300, -301, -302, -303
+DELETE = "vPortTCBPreDeleteHook"
+CLEANUP = "pthread_cleanup_thread_specific_data_callback"
+DESTRUCTORS = {"sys_thread_sem_free", "wifi_thread_semphr_free", "eh_globals_dtor(void*)"}
 STREAMS = {slot: frozenset([-310 - slot]) for slot in (4, 8, 12)}
 PHY_SPILLS = {
     # All local outputs in the pinned PHY calibration routines precede
@@ -79,11 +88,63 @@ def _options(p, body, require):
     p.tables["options", 0] = {p.by_name["r_sdk_config_get_opts_ext"][0]}
 
 
+def _task_destructors(p, body, require):
+    """Cover both empty and populated TLS on every task deletion.
+
+    The socket receiver can acquire a pthread semaphore. Walk all three
+    linked destructors, including the C++ exception cleanup and abort,
+    regardless of which keys a particular deleted task actually used.
+    """
+    register = "pthread_key_create"
+    setter = "vTaskSetThreadLocalStoragePointer"
+    callback = setter + "AndDelCallback"
+    # Check every registration site in the pinned binary. A relocated
+    # table of additional registration pointers would also escape the
+    # linked CALL8/L32R inventory, so count allocated literals as well.
+    listing = subprocess.check_output([p.objdump, "-d", p.elf], text=True)
+    raw = Path(p.elf).read_bytes()
+    sections = [elf_image._contents(raw, s) for s in elf_image._elf_headers(raw)[0]
+                if s[2] & 2 and s[1] != 8]
+    for name, calls, words in ((register, 3, 2), (setter, 1, 1),
+                               (callback, 1, 1), ("s_keys", 3, 1)):
+        address = p.by_name[name][0]
+        if (listing.count(f"{address:x} <") != calls + (name != "s_keys") or
+                sum(s.count(address.to_bytes(4, "little")) for s in sections) != words):
+            raise ValueError(f"unverified TLS references to {name}")
+    require(body("sys_init"),
+            "l32r a11,sys_thread_sem_free|l32r a10,sys_thread_sem_key|call8 pthread_key_create",
+            "lwIP destructor")
+    require(body("wifi_thread_semphr_get_wrapper"),
+            "l32r a11,wifi_thread_semphr_free|or a10,a7,a7|l32r a8,pthread_key_create|callx8 a8",
+            "Wi-Fi destructor")
+    require(body("_GLOBAL__sub_I__ZN17__eh_globals_init7_S_initE"),
+            "l32r a11,eh_globals_dtor(void*)|l32r a10,?|l32r a8,pthread_key_create|callx8 a8",
+            "C++ destructor")
+    require(body(register),
+            "s32i a8,a7,0|s32i a3,a7,4|s32i a9,a7,8|s32i a7,a11,0",
+            "pthread key publication")
+    require(body("pthread_setspecific"),
+            f"movi a11,0|l32r a13,{CLEANUP}|mov a12,a10|mov a10,a11|"
+            f"l32r a8,{callback}|callx8 a8", "pthread callback")
+    require(body(callback),
+            "addx4 a2,a3,a2|l32r a10,xKernelLock|s32i a4,a2,92|s32i a5,a2,100",
+            "pthread TCB slots")
+    # The plain setter can address the upper two words. Its sole user
+    # installs the current VM state in slot one, below both callbacks.
+    require(body("mp_thread_set_state"),
+            f"movi a11,1|movi a10,0|l32r a8,{setter}|callx8 a8", "VM thread slot")
+    require(body(setter), "addx4 a3,a3,a2|s32i a4,a3,92", "VM TCB slot")
+    p.tables[WITH_PTHREAD, 100] = {p.by_name[CLEANUP][0]}
+    p.tables[WITH_PTHREAD, 104] = {0}
+    p.tables[p.by_name["s_keys"][0], 0] = {KEY, 0}
+    p.tables[KEY, 8] = {KEY, 0}
+    p.tables[KEY, 4] = {p.by_name[name][0] for name in DESTRUCTORS}
+
+
 def _cleanup(p, listing, body, require):
-    # On a failed start the OSI adapter can delete the controller task.
-    # Display setup and the mixer may also delete their own task. They
-    # install no TLSP destructors and inherit the three standard
-    # streams. Verify the callback and stream slots copied by newlib.
+    # All modeled tasks inherit the three standard streams. Verify the
+    # callback and stream slots copied by newlib and the pthread hooks.
+    _task_destructors(p, body, require)
     require(body("esp_libc_init"),
             "l32r a8,_impure_data|l32r a9,_global_impure_ptr|movi a10,4|"
             "s32i a8,a9,0|l32r a9,esp_cleanup_r|s32i a9,a8,40", "newlib cleanup")

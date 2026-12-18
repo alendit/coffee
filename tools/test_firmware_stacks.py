@@ -13,7 +13,7 @@ from tools.check_firmware_stacks import check, verify_analysis_copy, verify_rece
 
 @unittest.skipUnless(os.getenv("COFFEE_BUILD_WORKSPACE"), "requires a firmware build")
 class FirmwareReceiptTests(unittest.TestCase):
-    def test_linked_restart_exit_and_sqlite_private_callbacks(self):
+    def test_linked_restart_exit_and_callback_targets(self):
         # Replacing PCACHE_HDRSZ with CONFIG_LOG changes the available
         # callback targets without changing a single ENTRY frame.
         from tools import check_firmware_stacks as gate, check_sqlite_stack as sqlite
@@ -52,6 +52,18 @@ class FirmwareReceiptTests(unittest.TestCase):
             raw[loop:loop + 2] = saved
             copy.write_bytes(raw)
             owner.verify_restart_exit()
+
+            # Redirect the store that installs a pthread destructor to
+            # the key number. All registered target addresses still exist.
+            start, size = owner.by_name["pthread_key_create"]
+            first = offset(start)
+            store = raw.index(bytes.fromhex("3917"), first, first + size)
+            raw[store] = 0x89  # s32i.n a8,a7,4 instead of a3
+            copy.write_bytes(raw)
+            with self.assertRaisesRegex(ValueError, "pthread key publication"):
+                platform.ble.bind(owner, owner.listing)
+            raw[store] = 0x39
+            copy.write_bytes(raw)
 
             # Mutate linked operands without changing the stack frame.
             # IOERR instead of RANGE/TOOBIG, an unowned memory cell, a
@@ -213,7 +225,7 @@ class FirmwareReceiptTests(unittest.TestCase):
             for change in ("image", "cycle", "peak", "callback", "overflow",
                            "driver", "prefix", "allocation", "import", "task_budget",
                            "telemetry", "detached_recorder", "detached_receiver", "ring_method", "creation",
-                           "gatt", "radio_start", "coexistence", "cleanup", "controller", "yield",
+                           "gatt", "radio_start", "coexistence", "cleanup", "destructor", "controller", "yield",
                            "mixer", "mixer_budget", "panel", "speaker", "network", "touch_device", "storage_owner", "storage_reserve",
                            "watch_limit", "receiver_limit", "receiver_entry", "statement_prefix", "admission_prefix", "query_prefix", "storage_journal", "storage_limit", "storage_entry", "storage_dispatch",
                            "io_cap", "fat", "storage_nvs", "sha", "adc", "bus_teardown", "sql_config", "sql_error", "brew_cap", "radio"):
@@ -284,7 +296,7 @@ class FirmwareReceiptTests(unittest.TestCase):
                                 caller["callees"].remove(address)
                     elif change in ("fat", "storage_nvs", "sha", "mixer", "panel", "speaker", "network",
                                     "ring_method", "controller", "yield", "touch_device", "adc",
-                                    "bus_teardown", "sql_config", "sql_error", "radio", "gatt", "radio_start", "coexistence", "cleanup"):
+                                    "bus_teardown", "sql_config", "sql_error", "radio", "gatt", "radio_start", "coexistence", "cleanup", "destructor"):
                         from tools.check_touch_stack import TOUCH_READ
                         graph = rust["platform"]["functions"]
                         name = {
@@ -294,6 +306,7 @@ class FirmwareReceiptTests(unittest.TestCase):
                             "radio_start": "nimble_port_init",
                             "coexistence": "coffee_wifi_logv",
                             "cleanup": "_xt_coproc_release",
+                            "destructor": "sys_thread_sem_free",
                             "radio": "ble_hs_hci_cmd_tx",
                             "yield": "vTaskSwitchContext",
                             "touch_device": TOUCH_READ,

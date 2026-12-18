@@ -44,9 +44,7 @@ SQL = {"sqlite3_" + name for name in (
     "finalize",
     "open_v2", "prepare_v2", "reset", "step", "table_column_metadata",
 )}
-# Deleting the socket receiver can run lwIP's pthread semaphore destructor.
-# The zero-TLS argument for the display and radio paths does not apply here.
-OPEN = SQL | RESTART | {"vTaskDeleteWithCaps"}
+OPEN = SQL | RESTART
 
 DISPATCH = "(anonymous namespace)::storage_dispatch(void*, StorageTurn*)"
 

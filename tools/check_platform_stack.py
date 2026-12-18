@@ -255,6 +255,13 @@ def verify(rust):
                 "coffee_net_spawn", "coffee_net_delete_task", "coffee_net_free"}
     if missing := required - operations:
         raise ValueError(f"missing USB storage operations {sorted(missing)}")
+    deletion = [pc for pc in worker if graph[pc]["name"] == "coffee_net_delete_task"]
+    required = {"vTaskDeleteWithCaps", "prvTaskDeleteWithCaps", "vTaskDelete",
+                ble.radio.DELETE, ble.radio.CLEANUP, *ble.radio.DESTRUCTORS,
+                "__wrap__Unwind_DeleteException", "_xt_coproc_release", "_reclaim_reent",
+                "vQueueDelete", "heap_caps_free", "xTaskGetStaticBuffers"}
+    if missing := required - {graph[pc]["name"] for pc in reachable(deletion)}:
+        raise ValueError(f"missing receiver cleanup paths to {sorted(missing)}")
     storage = reachable(roots[k]["address"] for k in io.ROOTS)
     required = {"sdspi_host_do_transaction", "vfs_fat_read", "vfs_fat_write", "vfs_fat_fsync",
                 "nvs_commit", "esp_sha_dma", "spi_bus_add_device", "spi_device_polling_end"}
@@ -317,10 +324,11 @@ def verify(rust):
     # Restrict the controller, inherited stream cleanup and synchronous
     # Wi-Fi call assumptions to their verified entry points. Both the mixer
     # and failed display setup only delete their own task. The image
-    # deadline likewise self-deletes without installing thread-local data.
+    # deadline self-deletes. Only storage deletes a socket receiver,
+    # after joining it. All paths include both possible TLS states.
     guards = (
         ({"nimble_port_init"}, {"esp_bt_controller_init", "r_lld_env_init", "r_lld_env_deinit"}),
-        ({"nimble_port_init", panel.OPEN, panel.MIXER, "coffee_watch_io"},
+        ({"nimble_port_init", panel.OPEN, panel.MIXER, "coffee_watch_io", "coffee_net_delete_task"},
          {"vTaskDelete", "vPortTCBPreDeleteHook", "_reclaim_reent", "esp_cleanup_r"}),
         ({"nimble_port_init", "esp_wifi_sta_get_ap_info"},
          {"ieee80211_ioctl", *ble.radio.CONTEXTS}),
@@ -527,6 +535,8 @@ class Frame:
         return self.switch[2]
 
     def initial(self):
+        if self.name == ble.radio.DELETE and self.guard == ble.radio.CLEANUP:
+            return {"a2": frozenset([ble.radio.WITH_PTHREAD])}
         if self.storage and (state := sqlite.scalar_initial(self.name)):
             return state
         if self.storage and (state := io.initial(self.name)):
@@ -1064,7 +1074,10 @@ class Platform:
         info.read_words = lambda base, length: self.words(elf, base, length)
         try:
             targets = set()
-            for guard in ble.radio.MARKERS if name in ble.radio.CONTEXTS else (None,):
+            guards = ble.radio.MARKERS if name in ble.radio.CONTEXTS else (None,)
+            if name == ble.radio.DELETE:
+                guards = (None, ble.radio.CLEANUP)
+            for guard in guards:
                 info.guard = guard
                 targets.update(xt.calls(body, pc, size, frame, name,
                                         disassemble_at=block, platform=info))
