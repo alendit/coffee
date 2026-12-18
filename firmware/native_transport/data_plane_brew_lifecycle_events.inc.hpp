@@ -1,4 +1,4 @@
-extern "C" void coffee_record_random(uint8_t *bytes) { esp_fill_random(bytes, 16); }
+#include "data_plane_record_clock.inc.hpp"
 
 // xQueueSend copies the whole queue item before returning. Only the active
 // variant of the lifecycle payload crosses the adapter.
@@ -16,15 +16,6 @@ extern "C" bool coffee_record_send(const coffee_recipe_event_t *event,
     if (xQueueSend(queue, &input, 0) != pdTRUE) return false;
     *depth = uxQueueMessagesWaiting(queue);
     return true;
-}
-
-// Synchronous copies under the same lock as the recipe snapshot.
-extern "C" void coffee_record_identity(coffee_shot_start_t *start) {
-    coffee_text_copy(start->runtime_id, sizeof(start->runtime_id), s_runtime_id);
-    coffee_text_copy(start->firmware_revision, sizeof(start->firmware_revision),
-                     s_firmware_revision);
-    coffee_text_copy(start->profile_revision, sizeof(start->profile_revision),
-                     s_profile_revision);
 }
 
 extern "C" bool coffee_record_waiting() {

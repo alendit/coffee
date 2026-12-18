@@ -3,9 +3,7 @@
 use super::*;
 use crate::{
     pump::{Model, learn::Fit},
-    snapshots::{
-        DriveEffects, DriveRun, DriveStop, DriveTelemetry, Live, PumpStatus, Signals, Start,
-    },
+    snapshots::{DriveEffects, DriveRun, DriveStop, DriveTelemetry, Live, PumpStatus, Signals},
 };
 
 #[repr(C)]
@@ -206,17 +204,4 @@ extern "C" fn coffee_drive_telemetry(
     out: &mut DriveTelemetry,
 ) {
     owner.telemetry(recipes, live, signals, run, out);
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn coffee_recipes_record(
-    recipes: &mut crate::brew::recipes::Recipes,
-    owner: &mut Owner,
-    start: &mut Start,
-    at: u64,
-) {
-    if recipes.status().recording_pending == 0 {
-        owner.stop = DriveStop::EMPTY;
-    }
-    recipes.record(start, at)
 }

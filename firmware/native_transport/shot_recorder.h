@@ -29,9 +29,12 @@ typedef bool (*coffee_shot_start_fn)(void *context, uint64_t at_us,
 
 #define COFFEE_SHOT_PENDING_PRESSURE_EVENTS 32U
 
+#ifndef ESP_PLATFORM
+extern "C" bool coffee_record_start(uint64_t at, coffee_shot_start_t *start);
 extern "C" int64_t coffee_shot_start_utc_for_capture(int64_t wall_utc_us,
                                           uint64_t monotonic_at_wall_us,
                                           uint64_t event_at_us);
+#endif
 
 // Noncopyable storage embedded in the task's PSRAM workspace. No recorder
 // internals or long-lived references cross this adapter.

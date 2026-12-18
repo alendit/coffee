@@ -10,12 +10,12 @@ use crate::{
         },
     },
     pump::state::Access,
-    recorder::cycle_adapter::{identity, waiting},
     recorder::{
         Recording,
         constants::{COMPLETE, INTERRUPTED},
         same_id,
     },
+    recorder::{bridge::identity, cycle_adapter::waiting},
     snapshots::{RecipeEvent, Start, TraceEntry},
 };
 

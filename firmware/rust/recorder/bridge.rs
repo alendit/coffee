@@ -16,7 +16,6 @@ unsafe extern "C" {
         event: &mut ShotEvent,
         generation: &mut u32,
     ) -> bool;
-    fn recorder_make_start(context: *mut c_void, at_us: u64, start: &mut Start) -> bool;
 }
 
 pub(super) struct Port {
@@ -58,18 +57,19 @@ impl Port {
     #[inline(never)]
     pub(super) fn start(&self, at_us: u64, start: &mut Start) -> bool {
         #[cfg(not(target_arch = "xtensa"))]
-        {
-            self.make_start
-                .is_some_and(|make| unsafe { make(self.start_context, at_us, start) })
+        if let Some(make) = self.make_start {
+            return unsafe { make(self.start_context, at_us, start) };
         }
-        #[cfg(target_arch = "xtensa")]
+        #[cfg(any(target_arch = "xtensa", feature = "record-host"))]
         {
-            unsafe { recorder_make_start(core::ptr::null_mut(), at_us, start) }
+            start::capture(at_us, start)
         }
+        #[cfg(not(any(target_arch = "xtensa", feature = "record-host")))]
+        false
     }
 }
 
-// Only simulations replace the platform. Production has two fixed imports.
+// Only simulations can replace the recorder ports.
 #[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 extern "C" fn coffee_record_configure(
@@ -103,10 +103,28 @@ const _: () = {
 #[cfg(not(target_arch = "xtensa"))]
 mod host;
 
+#[cfg(any(target_arch = "xtensa", feature = "record-host"))]
+unsafe extern "C" {
+    fn coffee_record_identity(start: &mut Start);
+    pub(super) safe fn coffee_record_random(out: &mut [u8; 16]);
+    pub(super) safe fn coffee_record_clock() -> u64;
+    pub(super) safe fn coffee_record_wall(seconds: &mut i64, micros: &mut i32) -> bool;
+}
+
+#[cfg(any(target_arch = "xtensa", feature = "record-host"))]
+pub(super) fn identity(_guard: &crate::pump::state::Access, start: &mut Start) {
+    // Metadata and the selected recipe share the same data-plane lock.
+    unsafe { coffee_record_identity(start) }
+}
+
+#[cfg(all(not(target_arch = "xtensa"), feature = "record-host"))]
+#[unsafe(no_mangle)]
+extern "C" fn coffee_record_start(at: u64, out: Option<&mut Start>) -> bool {
+    out.is_some_and(|start| start::capture(at, start))
+}
+
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 extern "C" fn coffee_shot_start_utc_for_capture(wall: i64, mono: u64, event: u64) -> i64 {
-    if wall <= 0 || event > mono || event > i64::MAX as u64 {
-        return 0;
-    }
-    (wall as u64).saturating_sub(mono - event) as i64
+    super::capture_time(wall, mono, event)
 }

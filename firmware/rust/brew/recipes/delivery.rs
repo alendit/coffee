@@ -6,16 +6,6 @@ use crate::{brew::recipe_adapter as io, pump::state::Access};
 
 const TRACE_PUMP_ON: u8 = 5;
 
-fn allocate_id(event: &mut RecipeEvent) {
-    let mut random = [0; 16];
-    io::coffee_record_random(&mut random);
-    let digits = b"0123456789abcdef";
-    for (i, &byte) in random.iter().enumerate() {
-        event.provisional_shot_id[i * 2] = digits[usize::from(byte >> 4)];
-        event.provisional_shot_id[i * 2 + 1] = digits[usize::from(byte & 15)];
-    }
-}
-
 pub(crate) fn brew_lifecycle(
     kind: u8,
     at_us: u64,
@@ -31,7 +21,7 @@ pub(crate) fn brew_lifecycle(
         ..RecipeEvent::EMPTY
     };
     if kind == REQUEST {
-        allocate_id(&mut event);
+        crate::recorder::start::allocate_id(&mut event.provisional_shot_id);
     }
     let terminal = event.terminal();
     let reason = if terminal { reason } else { None }.unwrap_or(&[0; 64]);

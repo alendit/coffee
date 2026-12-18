@@ -75,7 +75,6 @@ extern "C" fn coffee_recipes_stopped(owner: &mut Recipes, start: u64, reason: &[
 
 #[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]
 unsafe extern "C" {
-    pub(super) safe fn coffee_record_random(out: &mut [u8; 16]);
     pub(super) safe fn coffee_record_send(
         event: &RecipeEvent,
         reason: &[u8; 64],

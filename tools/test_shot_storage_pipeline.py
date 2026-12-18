@@ -1710,7 +1710,7 @@ int main() {
             extract(source, "uint32_t latch_shot_loss(",
                     "bool recorder_emit_event("),
             extract(source, "bool recorder_emit_event(",
-                    "bool recorder_make_start("),
+                    "bool shot_loss_snapshot("),
             extract(source, "bool shot_loss_snapshot(",
                     "bool acknowledge_shot_loss("),
             extract(source, "bool acknowledge_shot_loss(",
@@ -1758,8 +1758,6 @@ int main() {
             '#include "data_plane_gicar_parser.inc.hpp"',
             '#include "data_plane_telemetry_cleaning_edges.inc.hpp"',
             '#include "data_plane_gicar_egress.inc.hpp"',
-            extract(source, "bool recorder_make_start(",
-                    "bool shot_loss_snapshot("),
             extract(source, "void process_telemetry_record(",
                     "void process_telemetry_input("),
             extract(source,
@@ -2723,8 +2721,7 @@ static bool live_summary_publication_case(bool flow_enabled_first,
         s_pump.state.desired_percent != 40 ||
         !s_pump.state.flow_enabled) return false;
     TelemetryState state = {};
-    state.shot_recorder.configure(recorder_emit_event, nullptr,
-                                  recorder_make_start, nullptr);
+    state.shot_recorder.configure(recorder_emit_event, nullptr, nullptr, nullptr);
     if (!parse_gicar_cycle(&state, false, 50000)) return false;
     const uint8_t address[6] = {1, 2, 3, 4, 5, 6};
     coffee_shot_scale_event_t selected = {};
@@ -3242,8 +3239,7 @@ static bool auto_stop_handoff_publication_case(bool lifecycle_mismatch) {
     const BrewObservationStopRun stop_run =
         s_brew_observations.stop_input_run_locked();
     state.cycle.seed().run = stop_run;
-    state.shot_recorder.configure(recorder_emit_event, nullptr,
-                                  recorder_make_start, nullptr);
+    state.shot_recorder.configure(recorder_emit_event, nullptr, nullptr, nullptr);
     if (!parse_gicar_cycle(&state, false, 50000)) return false;
     const uint8_t address[6] = {1, 2, 3, 4, 5, 6};
     coffee_shot_scale_event_t selected = {};
@@ -3425,7 +3421,7 @@ static bool auto_stop_handoff_publication_case(bool lifecycle_mismatch) {
         s_pump.state.desired_percent != held_percent ||
         !s_pump.stop.pending) return false;
     coffee_shot_start_t next_start = {};
-    if (!recorder_make_start(nullptr, 1600000, &next_start) ||
+    if (!coffee_record_start(1600000, &next_start) ||
         next_start.id[0] == '\0') return false;
     /* A factory-created identity fences the handoff; the brew owner starts
      * the next pump shot after that identity reaches its live snapshot. */
@@ -3467,8 +3463,7 @@ static bool cleaning_auto_stop_cancellation_case() {
     TelemetryState state = {};
     s_brew_observations.begin_stop_input_run_locked(17, 50000, 0U);
     state.cycle.seed().run = s_brew_observations.stop_input_run_locked();
-    state.shot_recorder.configure(recorder_emit_event, nullptr,
-                                  recorder_make_start, nullptr);
+    state.shot_recorder.configure(recorder_emit_event, nullptr, nullptr, nullptr);
     state.shot_recorder.qualified_cycle(50000, 90.0f, 10.0f, false);
     state.shot_recorder.qualified_cycle(100000, 90.0f, 10.0f, true);
     g_now_us = 110000;
@@ -3838,8 +3833,7 @@ static bool native_preinfusion_flow_case() {
     s_control_core_enabled = true;
     s_control_path_owner_id = COFFEE_BREW_OUTPUT_OWNER_ID;
     TelemetryState state = {};
-    state.shot_recorder.configure(recorder_emit_event, nullptr,
-        recorder_make_start, nullptr);
+    state.shot_recorder.configure(recorder_emit_event, nullptr, nullptr, nullptr);
     const uint8_t address[6] = {1,2,3,4,5,6};
     g_ble_scale_snapshot = {};
     g_ble_scale_snapshot.selected = 1;
@@ -3985,8 +3979,7 @@ static bool preinfusion_dataplane_control_composition_case(
             s_pump.state.flow_revision)) return false;
     TelemetryState state = {};
     coffee_shot_live_summary_t live = {};
-    state.shot_recorder.configure(recorder_emit_event, nullptr,
-                                  recorder_make_start, nullptr);
+    state.shot_recorder.configure(recorder_emit_event, nullptr, nullptr, nullptr);
     if (!parse_gicar_cycle_at(&state, false, 700000U)) return false;
     const uint8_t address[6] = {1, 2, 3, 4, 5, 6};
     coffee_shot_scale_event_t selected = {};
@@ -4263,8 +4256,7 @@ static bool preinfusion_dataplane_control_composition_case(
         publish_selected_recipe(choice.recipe, choice.program);
     }
     TelemetryState failure_state = {};
-    failure_state.shot_recorder.configure(recorder_emit_event, nullptr,
-        recorder_make_start, nullptr);
+    failure_state.shot_recorder.configure(recorder_emit_event, nullptr, nullptr, nullptr);
     s_control_now_us = 4000000U;
     if (!parse_gicar_cycle_at(&failure_state, false, 4000000U)) return false;
     s_pressure_status.received_us = 4000000U;
@@ -4536,8 +4528,7 @@ static bool idle_manual_handoff_case(bool replay = false) {
             s_pump.state.idle_generation)) return false;
 
     TelemetryState telemetry = {};
-    telemetry.shot_recorder.configure(recorder_emit_event, nullptr,
-                                      recorder_make_start, nullptr);
+    telemetry.shot_recorder.configure(recorder_emit_event, nullptr, nullptr, nullptr);
     if (!parse_gicar_cycle_at(&telemetry, false, 1000000) ||
         !parse_gicar_cycle_at(&telemetry, true, 2000000) || queue.count != 1 ||
         queue.events[0].type != COFFEE_SHOT_EVENT_START) return false;

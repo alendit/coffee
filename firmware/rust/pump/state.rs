@@ -12,17 +12,9 @@ use crate::{
 };
 use core::mem::MaybeUninit;
 
-#[cfg(any(
-    target_arch = "xtensa",
-    feature = "pump-host",
-    feature = "lifecycle-host"
-))]
+#[cfg(any(target_arch = "xtensa", feature = "pump-host", feature = "record-host"))]
 mod access;
-#[cfg(any(
-    target_arch = "xtensa",
-    feature = "pump-host",
-    feature = "lifecycle-host"
-))]
+#[cfg(any(target_arch = "xtensa", feature = "pump-host", feature = "record-host"))]
 pub(crate) use access::Access;
 #[cfg(any(target_arch = "xtensa", feature = "pump-host"))]
 pub(crate) mod capture;

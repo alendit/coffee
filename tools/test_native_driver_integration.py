@@ -11,7 +11,7 @@ import tempfile
 import time
 import unittest
 from tools.rust_host import rust_link_args
-from tools.native_source import read_native_source
+from tools.native_source import extract_function, read_native_source
 from unittest import mock
 
 from firmware.coffee_control import (ControlError, ControlService,
@@ -541,19 +541,17 @@ class NativeDriverIntegrationTests(unittest.TestCase):
         self.assertEqual(counted.acquisitions, 0,
                          "normal owner cycles do not acquire a completion-check lock")
 
-    def test_recorder_make_start_extracted_callback_preserves_fields_and_notify(self):
+    def test_recorder_start_pins_metadata_and_binds_samples_to_pump(self):
         compiler = shutil.which("c++") or shutil.which("clang++") or \
             shutil.which("g++")
         self.assertIsNotNone(compiler)
         data_source = read_native_source("data_plane.cpp")
-        factory_start = data_source.index(
-            "bool recorder_make_start(void *, uint64_t at_us,")
-        factory_end = data_source.index("\n}\n", factory_start) + 2
-        production_factory = data_source[factory_start:factory_end]
-        emit_start = data_source.index(
-            "bool recorder_emit_event(void *, coffee_shot_event_t *event,")
-        emit_end = data_source.index("\n}\n", emit_start) + 2
-        production_emitter = data_source[emit_start:emit_end]
+        drivers = "\n".join((
+            extract_function(data_source, 'extern "C" void coffee_brew_enter('),
+            extract_function(data_source, 'extern "C" void coffee_brew_leave('),
+            '#include "data_plane_record_clock.inc.hpp"',
+            extract_function(data_source, 'extern "C" bool recorder_emit_event('),
+        ))
         callback_prefix = r'''
 #include "data_plane.h"
 #include "pump_strength_state.hpp"
@@ -572,7 +570,13 @@ static uint64_t fake_now_us = 2000000;
 #define COFFEE_RECIPE_FIXTURE 1
 #include "shot_recipes.hpp"
 ShotRecipes s_recipes;
-[[maybe_unused]] static PumpOwner s_pump;
+#include "brew_pump_decision.hpp"
+#include "brew_observations.hpp"
+#include "coffee_text.h"
+static PumpOwner s_pump;
+static BrewObservationOwner s_brew_observations;
+static uint32_t s_telemetry_high_water;
+static uint32_t s_shot_admission_dropped;
 coffee_pressure_status_t s_pressure_status = {};
 char s_runtime_id[65] = {};
 char s_firmware_revision[128] = {};
@@ -603,7 +607,16 @@ void esp_fill_random(void *buffer, size_t length) {
     uint8_t *bytes = static_cast<uint8_t *>(buffer);
     for (size_t i = 0; i < length; ++i) bytes[i] = static_cast<uint8_t>(i);
 }
-uint64_t now_us() { return fake_now_us; }
+uint64_t now_us() { assert(!lock_held); return fake_now_us; }
+static int64_t wall_seconds = 1600000000;
+static int sample_wall(struct timeval *out, void *) {
+    assert(!lock_held);
+    fake_now_us += 10;
+    out->tv_sec = wall_seconds;
+    out->tv_usec = 456;
+    return 0;
+}
+#define gettimeofday sample_wall
 void pump_strength_notify_worker() {
     assert(!lock_held);
     ++notifications;
@@ -703,8 +716,10 @@ int main() {
     fill_boundary(s_firmware_revision, sizeof(s_firmware_revision), 'f');
     fill_boundary(s_profile_revision, sizeof(s_profile_revision), 'p');
     coffee_shot_start_t selected = {};
-    assert(recorder_make_start(nullptr, 1234567, &selected));
+    assert(coffee_record_start(1234567, &selected));
     assert(strcmp(selected.id, request_id) == 0);
+    // The sample spans ten microseconds. Date the event at the midpoint.
+    assert(selected.start_utc_us == 1600000000000456LL - (2000005 - 1234567));
     assert(strlen(selected.recipe_id) == COFFEE_SHOT_ID_BYTES - 1 &&
            selected.recipe_id[COFFEE_SHOT_ID_BYTES - 1] == '\0' &&
            selected.recipe_revision == 7);
@@ -759,8 +774,10 @@ int main() {
 
     reset_fixture();
     set_short_metadata();
+    wall_seconds = 0;
     coffee_shot_start_t fallback = {};
-    assert(recorder_make_start(nullptr, 2345678, &fallback));
+    assert(coffee_record_start(2345678, &fallback));
+    assert(fallback.start_utc_us == 0);
     assert(strcmp(fallback.id, "000102030405060708090a0b0c0d0e0f") == 0);
     assert(strcmp(fallback.recipe_id, "unspecified") == 0 &&
            fallback.recipe_revision == 1);
@@ -779,7 +796,7 @@ int main() {
     s_recipes.seed_selected().recipe.revision = 4;
     s_recipes.seed_selected().recipe.profile_kind = COFFEE_RECIPE_STAGES;
     coffee_shot_start_t stock = {};
-    assert(recorder_make_start(nullptr, 2345678, &stock));
+    assert(coffee_record_start(2345678, &stock));
     assert(strcmp(stock.recipe_id, "unspecified") == 0 &&
            s_recipes.seed_live().recipe.is_unspecified && s_recipes.seed_live().program.version == 0);
     assert(strcmp(s_recipes.seed_selected().recipe.id, "stage-plan") == 0);
@@ -789,7 +806,7 @@ int main() {
     assert(coffee_recipes_seed_request(&s_recipes, &requested));
     s_recipes.seed_selected().recipe.revision = 5;
     coffee_shot_start_t staged = {};
-    assert(recorder_make_start(nullptr, 2345680, &staged));
+    assert(coffee_record_start(2345680, &staged));
     assert(strcmp(staged.recipe_id, "stage-plan") == 0 && staged.recipe_revision == 4);
     assert(s_recipes.seed_live().program.version == COFFEE_RECIPE_PROFILE_VERSION &&
            s_recipes.seed_live().yield_g == 36.0f);
@@ -798,8 +815,10 @@ int main() {
     set_short_metadata();
     memcpy(s_recipes.seed_selected().recipe.id, "invalid", sizeof("invalid"));
     s_recipes.seed_selected().recipe.revision = 0;
+    wall_seconds = INT64_MAX;
     coffee_shot_start_t failed_begin = {};
-    assert(recorder_make_start(nullptr, 3456789, &failed_begin));
+    assert(coffee_record_start(3456789, &failed_begin));
+    assert(failed_begin.start_utc_us == 0);
     assert(!s_pump.state.shot_active && notifications == 0 &&
            !lock_held && lock_enters == lock_exits);
 
@@ -807,15 +826,14 @@ int main() {
     set_short_metadata();
     coffee_shot_start_t untouched = {};
     memset(&untouched, 0xa5, sizeof(untouched));
-    assert(!recorder_make_start(nullptr, 1, nullptr));
-    assert(!recorder_make_start(nullptr, 0, &untouched));
+    assert(!coffee_record_start(1, nullptr));
+    assert(!coffee_record_start(0, &untouched));
     assert(static_cast<unsigned char>(untouched.id[0]) == 0xa5 &&
            lock_enters == 0 && lock_exits == 0 && notifications == 0);
     return 0;
 }
 '''
-        witness = callback_prefix + production_factory + "\n" + \
-            production_emitter + callback_suffix
+        witness = callback_prefix + drivers + callback_suffix
         with tempfile.TemporaryDirectory(prefix="coffee-recorder-start-factory-") as directory:
             source = Path(directory) / "recorder_make_start.cpp"
             binary = Path(directory) / "recorder_make_start"
@@ -823,7 +841,7 @@ int main() {
             built = subprocess.run([
                 compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
                 "-I", str(ROOT / "firmware/native_transport"),
-                str(source), *rust_link_args(), "-o", str(binary)],
+                str(source), *rust_link_args(feature="record-host"), "-o", str(binary)],
                 text=True, capture_output=True)
             self.assertEqual(built.returncode, 0,
                              built.stdout + built.stderr)

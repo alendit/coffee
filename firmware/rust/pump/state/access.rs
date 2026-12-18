@@ -1,6 +1,12 @@
 //! Synchronous data-plane guard. The port provides disjoint storage
 //! under s_lock. No borrow survives the guard or crosses a wait.
-use super::{Id, owner};
+#[cfg(any(
+    target_arch = "xtensa",
+    feature = "pump-host",
+    feature = "lifecycle-host"
+))]
+use super::Id;
+use super::owner;
 #[cfg(any(target_arch = "xtensa", feature = "pump-host"))]
 use crate::snapshots::{Recipe, TraceEntry};
 use crate::{
@@ -49,7 +55,13 @@ impl Access {
         }
     }
 
-    #[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]
+    #[cfg(any(target_arch = "xtensa", feature = "record-host"))]
+    pub(crate) fn record_parts(&mut self) -> (&mut Recipes, &mut crate::snapshots::DriveStop) {
+        // The stop fence and recipe owner are disjoint, under the same lock.
+        unsafe { (self.recipes.as_mut(), &mut self.owner.as_mut().stop) }
+    }
+
+    #[cfg(any(target_arch = "xtensa", feature = "record-host"))]
     pub(crate) fn recipes(&mut self) -> &mut Recipes {
         unsafe { self.recipes.as_mut() }
     }

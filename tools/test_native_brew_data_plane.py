@@ -90,26 +90,8 @@ static bool recorder_emit(void *context, coffee_shot_event_t *event,
     events->events[events->count++] = *event;
     return true;
 }
-static bool recorder_make_start(void *context, uint64_t at_us,
-                                coffee_shot_start_t *start) {
-    const coffee_shot_recipe_t *recipe =
-        static_cast<const coffee_shot_recipe_t *>(context);
-    if (recipe == nullptr || start == nullptr || recipe->id[0] == '\0')
-        return false;
-    coffee_text_copy(start->id, sizeof(start->id), s_recipes.seed_status().request.shot_id);
-    coffee_text_copy(start->recipe_id, sizeof(start->recipe_id), recipe->id);
-    start->recipe_revision = recipe->revision;
-    start->preinfusion_enabled = recipe->preinfusion_enabled;
-    coffee_text_copy(start->runtime_id, sizeof(start->runtime_id),
-        "runtime-native-timer-test");
-    coffee_text_copy(start->firmware_revision,
-        sizeof(start->firmware_revision), "firmware-native-timer-test");
-    coffee_text_copy(start->profile_revision,
-        sizeof(start->profile_revision), "profile-native-timer-test");
-    start->start_monotonic_us = at_us;
-    start->metric_definition_revision = 1U;
-    return true;
-}
+#include <sys/time.h>
+static uint64_t now_us() { assert(!s_lock); return 40000000; }
 static void esp_fill_random(void *bytes, size_t length) {
     static uint8_t next = 1;
     uint8_t *output = static_cast<uint8_t *>(bytes);
@@ -247,8 +229,7 @@ int main(void) {
     TelemetryState state = {};
     state.cycle.seed().powered = 1;
     coffee_cycle_sample(&state.cycle, 94.0f, 10.0f);
-    state.shot_recorder.configure(recorder_emit, &recorder_events, recorder_make_start,
-        &s_recipes.seed_requested().recipe);
+    state.shot_recorder.configure(recorder_emit, &recorder_events, nullptr, nullptr);
     assert(coffee_data_plane_brew_lifecycle(
         COFFEE_BREW_LIFECYCLE_REQUEST, 210, 0,
         COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
@@ -404,8 +385,7 @@ int main(void) {
     p3c_state.cycle.seed().powered = 1;
     RecorderEventQueue p3c_events = {};
     coffee_cycle_sample(&p3c_state.cycle, 94.0f, 10.0f);
-    p3c_state.shot_recorder.configure(recorder_emit, &p3c_events, recorder_make_start,
-        &s_recipes.seed_requested().recipe);
+    p3c_state.shot_recorder.configure(recorder_emit, &p3c_events, nullptr, nullptr);
     const uint8_t scale_address[6] = {0x65, 0x54, 0x43, 0x32, 0x21, 0x10};
     coffee_shot_scale_event_t scale_event = {};
     scale_event.kind = COFFEE_SHOT_SCALE_QUALITY;
@@ -578,8 +558,7 @@ int main(void) {
     TelemetryState no_history_state = {};
     RecorderEventQueue no_history_events = {};
     coffee_cycle_sample(&no_history_state.cycle, 94.0f, 10.0f);
-    no_history_state.shot_recorder.configure(recorder_emit, &no_history_events, recorder_make_start,
-        &s_recipes.seed_requested().recipe);
+    no_history_state.shot_recorder.configure(recorder_emit, &no_history_events, nullptr, nullptr);
     const uint8_t phases[] = {COFFEE_BREW_LIFECYCLE_REQUEST,
                               COFFEE_BREW_LIFECYCLE_ADMISSION};
     for (uint8_t kind : phases) {

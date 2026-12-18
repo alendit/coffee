@@ -4,10 +4,12 @@
 
 use crate::brew::profile::Program;
 use crate::recorder::same_id;
+#[cfg(any(target_arch = "xtensa", feature = "record-host"))]
+use crate::snapshots::Start;
 #[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]
 use crate::snapshots::TraceEntry;
 use crate::snapshots::{PumpDecision, RecipeEvent};
-use crate::snapshots::{Recipe, RecipeSlot, RecipeStatus, Request, Snapshot, Start};
+use crate::snapshots::{Recipe, RecipeSlot, RecipeStatus, Request, Snapshot};
 
 include!(concat!(env!("OUT_DIR"), "/recipe_commands.rs"));
 pub(super) type Id = [u8; ID_BYTES];
@@ -356,14 +358,27 @@ impl Recipes {
                     self.live.recipe = Recipe::EMPTY;
                 }
             }
-            RECORDED => self.status.recording_pending = 0,
             _ => return false,
         }
         true
     }
 
-    pub(crate) fn record(&mut self, start: &mut Start, at: u64) {
+    #[cfg(any(target_arch = "xtensa", feature = "record-host"))]
+    pub(crate) fn recorded(&mut self) {
+        self.status.recording_pending = 0;
+    }
+
+    #[cfg(any(target_arch = "xtensa", feature = "record-host"))]
+    pub(crate) fn record(
+        &mut self,
+        start: &mut Start,
+        at: u64,
+        stop: &mut crate::snapshots::DriveStop,
+    ) {
         let pending = self.status.recording_pending != 0;
+        if !pending {
+            *stop = crate::snapshots::DriveStop::EMPTY;
+        }
         let r = &self.status.request;
         start.requested_monotonic_us = if pending { r.requested_us } else { at };
         if pending && r.shot_id[0] != 0 {

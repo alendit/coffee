@@ -116,21 +116,13 @@ extern "C" fn coffee_cycle_lcc(
 }
 #[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]
 use crate::{
-    pump::state::Access,
     recorder::Recording,
-    snapshots::{RecipeEvent, Start, TraceEntry},
+    snapshots::{RecipeEvent, TraceEntry},
 };
 
 #[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]
 unsafe extern "C" {
-    fn coffee_record_identity(start: &mut Start);
     safe fn coffee_record_waiting() -> bool;
-}
-
-#[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]
-pub(super) fn identity(_guard: &Access, start: &mut Start) {
-    // The guard covers the same identities as the selected recipe.
-    unsafe { coffee_record_identity(start) }
 }
 
 #[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]

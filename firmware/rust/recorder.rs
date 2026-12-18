@@ -16,6 +16,8 @@ mod lifecycle;
 mod output;
 mod projection;
 mod routing;
+#[cfg(any(target_arch = "xtensa", feature = "record-host"))]
+pub(crate) mod start;
 mod stream;
 mod thermal;
 mod thermal_input;
@@ -270,4 +272,11 @@ struct Recorder {
     review_stats: Review,
     completed_summary: Completed,
     completed_sequence: u32,
+}
+
+fn capture_time(wall: i64, mono: u64, event: u64) -> i64 {
+    if wall <= 0 || event > mono || event > i64::MAX as u64 {
+        return 0;
+    }
+    (wall as u64).saturating_sub(mono - event) as i64
 }

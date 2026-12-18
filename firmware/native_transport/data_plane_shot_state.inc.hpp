@@ -268,48 +268,6 @@ extern "C" bool recorder_emit_event(void *, coffee_shot_event_t *event,
     return true;
 }
 
-extern "C" bool recorder_make_start(void *, uint64_t at_us,
-                         coffee_shot_start_t *start) {
-    if (start == nullptr || at_us == 0) return false;
-    memset(start, 0, sizeof(*start));
-    uint8_t random_id[16] = {};
-    esp_fill_random(random_id, sizeof(random_id));
-    static const char hex[] = "0123456789abcdef";
-    for (size_t i = 0; i < sizeof(random_id); ++i) {
-        start->id[i * 2] = hex[random_id[i] >> 4];
-        start->id[i * 2 + 1] = hex[random_id[i] & 0x0f];
-    }
-    start->id[32] = '\0';
-    portENTER_CRITICAL(&s_lock);
-    coffee_recipes_record(&s_recipes, &s_pump, start, at_us);
-    // Keep the nested telemetry callback off the formatter stack.
-    memcpy(start->runtime_id, s_runtime_id,
-           strnlen(s_runtime_id, sizeof(start->runtime_id) - 1));
-    memcpy(start->firmware_revision, s_firmware_revision,
-           strnlen(s_firmware_revision, sizeof(start->firmware_revision) - 1));
-    memcpy(start->profile_revision, s_profile_revision,
-           strnlen(s_profile_revision, sizeof(start->profile_revision) - 1));
-    const bool ready = start->runtime_id[0] && start->firmware_revision[0] &&
-        start->profile_revision[0];
-    if (ready) coffee_recipes_update(&s_recipes, COFFEE_BOOK_RECORDED);
-    portEXIT_CRITICAL(&s_lock);
-    start->start_monotonic_us = at_us;
-    start->metric_definition_revision = 1;
-    const uint64_t monotonic_before_wall_us = now_us();
-    struct timeval wall = {};
-    const int wall_result = gettimeofday(&wall, nullptr);
-    const uint64_t monotonic_after_wall_us = now_us();
-    if (wall_result == 0 && wall.tv_sec >= 1577836800) {
-        const int64_t wall_utc_us = static_cast<int64_t>(wall.tv_sec) *
-                                    1000000LL + wall.tv_usec;
-        const uint64_t monotonic_at_wall_us = monotonic_before_wall_us +
-            (monotonic_after_wall_us - monotonic_before_wall_us) / 2;
-        start->start_utc_us = coffee_shot_start_utc_for_capture(
-            wall_utc_us, monotonic_at_wall_us, at_us);
-    }
-    return ready;
-}
-
 bool shot_loss_snapshot(coffee_shot_loss_t *loss) {
     if (loss == nullptr) return false;
     portENTER_CRITICAL(&s_lock);

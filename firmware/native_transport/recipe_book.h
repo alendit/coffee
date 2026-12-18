@@ -36,4 +36,3 @@ typedef struct {
 #define COFFEE_BOOK_INITIAL 1
 #define COFFEE_BOOK_FINISH 2
 #define COFFEE_BOOK_CLEAR_LIVE 3
-#define COFFEE_BOOK_RECORDED 4
