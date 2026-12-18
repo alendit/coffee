@@ -17,11 +17,13 @@ pub(super) type Block = [MaybeUninit<u8>; 16384];
 pub(super) struct Workspace {
     path: Path,
     checks: image::Checks,
+    diagnostic: media::Diagnostic,
 }
 impl Workspace {
     pub(super) const EMPTY: Self = Self {
         path: Path::EMPTY,
         checks: image::Checks::EMPTY,
+        diagnostic: media::Diagnostic::EMPTY,
     };
 }
 struct Recovery<'a> {
@@ -222,8 +224,7 @@ pub(super) fn run(
     }
     report.phase(c"journal-load");
     let (records, readback) = io::initialize(slots);
-    let mut diagnostic = media::Diagnostic::EMPTY;
-    let active = media::load(media::FIRST, media::SECOND, records, &mut diagnostic);
+    let active = media::load(media::FIRST, media::SECOND, records, &mut space.diagnostic);
     if active == media::Active::Absent {
         return Err(c"no valid durable OTA journal; cannot claim rollback");
     };

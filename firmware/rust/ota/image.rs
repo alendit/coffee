@@ -64,7 +64,7 @@ fn segments<'a>(
     mut left: u32,
     integrity: &mut Integrity<'a>,
     inner: &'a mut Context,
-) -> Result {
+) -> core::result::Result<u32, &'static CStr> {
     let mut header = [0; 24];
     if !file.exact(&mut header) || header[0] != 0xe9 || !(1..=16).contains(&header[1]) {
         return Err(HEADER);
@@ -120,7 +120,13 @@ fn segments<'a>(
         return Err(CHECKSUM);
     }
     integrity.update(pad)?;
-    left -= count;
+    Ok(left - count)
+}
+
+// Finish the optional digest after returning the segment parser's frame.
+// The journal digest still covers the trailer itself.
+#[inline(never)]
+fn trailer(file: &mut File, mut left: u32, integrity: &mut Integrity<'_>) -> Result {
     if let Some(inner) = integrity.appended.take() {
         let mut trailer = [0; 32];
         if left < 32 || !file.exact(&mut trailer) || inner.finish() != Some(trailer) {
@@ -151,7 +157,8 @@ fn scan(
         appended: None,
         scanner: &mut checks.scanner,
     };
-    segments(file, scratch, size, &mut integrity, inner)?;
+    let left = segments(file, scratch, size, &mut integrity, inner)?;
+    trailer(file, left, &mut integrity)?;
     integrity.finish(digest, release)
 }
 
