@@ -12,6 +12,9 @@ idf_component_register(
              esp_driver_usb_serial_jtag esp_partition fatfs mbedtls sdmmc
              spi_flash vfs nvs_flash esp_system
     PRIV_REQUIRES esp_timer
+    # The Rust archive follows this component. Include driver objects
+    # referenced only from Rust and let section GC discard unused code.
+    WHOLE_ARCHIVE
 )
 
 # Keep dispatch branches explicit for the linked stack verifier.
