@@ -22,7 +22,7 @@ Their limits are checked separately.
 | UART supervisor | 4,096 | 3,536 | 1,472 | 1,472 | 2,064 |
 | Brew | 4,096 | 3,536 | 1,840 | 1,840 | 1,696 |
 | Pump | 3,584 | 3,024 | 2,416 | 2,416 | 608 |
-| Telemetry | 4,096 | 3,536 | 2,624 | 2,624 | 912 |
+| Telemetry | 4,096 | 3,536 | 2,320 | 2,320 | 1,216 |
 | Scale manager | 4,096 | 3,536 | 3,088 | 3,088 | 448 |
 | Touch | 3,072 | 2,512 | 1,552 | 1,552 | 960 |
 | Display | 4,096 | 3,536 | 2,928 | 2,928 | 608 |
@@ -67,10 +67,13 @@ siblings. Their peaks include both retained caller frames. The verifier
 checks the task creation arguments and the calls into each Rust entry.
 The workspace initiates transfers inside the VM. The native producer
 contract requires 3,072 free bytes at entry, in addition to the live
-interpreter and binding frames. The verifier traces all 17 producers.
+interpreter and binding frames. The verifier traces all 15 producers.
 The largest uses 1,216 bytes including queue and job operations. The storage worker
 checks the running partition and allocates the transfer buffer after
-delivery. The native status query uses 752 of its 880-byte budget.
+delivery. The USB open and next operations use 832 and 592 bytes inside
+Rust, respectively. Including the queue operations gives 1,216 and 976 bytes.
+These peaks exclude the binding's subsequent USB I/O.
+The native status query uses 752 of its 880-byte budget.
 
 | Call | Available | Peak through checked frames | Logger limit | Restart limit |
 | --- | ---: | ---: | ---: | ---: |
@@ -221,10 +224,12 @@ the installation code. Its shutdown handlers still need bounds.
 
 Deleting the receiver can run pthread destructors even with empty static
 thread-local data. The [linked check](../tools/check_radio_stack.py)
-counts registration sites and literals and follows the callback installed
-in the task control block. It checks that the VM uses the other slot
-without installing a destructor. The walk includes both empty and populated
-slots. It charges every linked pthread key, covering the lwIP and Wi-Fi
+scans executable bytes for candidate calls, jumps and literal loads
+to the key and slot writers, then checks instruction boundaries using
+reachable control flow. It checks literal references separately and
+follows the callback installed in the task control block. The VM uses
+the other slot without installing a destructor. The walk includes both
+empty and populated slots. It charges every linked pthread key, covering the lwIP and Wi-Fi
 semaphores and the C++ exception cleanup path. This assumes the pinned
 registration sites are the only writers and the tables remain intact.
 The checked peak for `vTaskDeleteWithCaps` is 560 bytes, including
@@ -283,12 +288,25 @@ any reentry. A successful replay gives no such bound.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 282 | 869 | 203 | 79 | 3,194 | 87 |
-| Bluetooth diagnostics | 289 | 876 | 210 | 79 | 3,214 | 87 |
+| Standard | 275 | 874 | 197 | 78 | 3,206 | 85 |
+| Bluetooth diagnostics | 282 | 881 | 204 | 78 | 3,226 | 85 |
 
 The graphs overlap. The reusable Rust entry limit is 880 bytes.
-The display scheduler reaches that limit. The storage task's update worker
-uses 768 bytes internally and its mount entry uses 432 bytes.
+The display scheduler reaches that limit.
+
+The [recording consumer](../firmware/rust/recorder/cycle/events.rs) keeps
+the deferred stop and recovered request in 168 bytes of task-owned PSRAM.
+The following peaks include the entry itself. The right column also
+includes the synchronous clock, queue and lock operations.
+
+| Recording operation | Rust peak | Peak including platform calls |
+| --- | ---: | ---: |
+| Process a queued event | 784 | 1,408 |
+| Drain a deferred stop | 768 | 1,392 |
+| Recover a request | 816 | 1,440 |
+
+The storage task's update worker uses 768 bytes internally and its
+mount entry uses 432 bytes.
 The checker verifies that activation and boot health
 both reach the decision for missing boot metadata. It follows candidate
 readback through the scanner and hash, and checks that confirmation
@@ -297,7 +315,7 @@ The complete brew task has a separate
 1,952-byte limit checked both internally and after the platform join.
 Its peak is 1,840 bytes. The standalone cycle frame has its own 1,024-byte
 ceiling. On the client path the flow recorder's configuration and status
-operations require 384 and 176 bytes respectively, within the same
+operations require 384 and 192 bytes respectively, within the same
 880-byte native limit. The caller must have that space available in
 addition to its own live VM and binding frames.
 
@@ -388,22 +406,22 @@ flags, toolchain or ROM require fresh evidence.
 
 ### Standard
 
-Firmware `20261218235736` was built from `6707c928d75a1be700829a7546f8db0ffe50ec2a`.
+Firmware `20261219003956` was built from `7c633b3dc53af528ea73abfb075c25fa459d4f5e`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `b03a5643462e1649236bc217404a9d3780cd400fc03f53c23d3eac24770fd68c` |
-| `stack-checks/result.json` | `057e7f129be5b8f64e9d1e9e84995c2f23c17708fcfd1e8bf4c396df46e75f63` |
-| `recovery.elf` | `34b6077ef7ea5da576218e9c52ff812a57a486a816dcefa532b16352135fc8d8` |
-| `stack-checks/recovery/result.json` | `a9a95ce81749223cdd30023bacfcdce2f2951279cd065ef86c046bd38875d4d9` |
+| `micropython.elf` | `a6471805e40f8b6ca1339d179aff2fe62a8f9b2e780257da302ee330516b634e` |
+| `stack-checks/result.json` | `7c82bb5ed9444fec1af036d6e3c62b34747878e04615e92c6b0a73310bbec5fb` |
+| `recovery.elf` | `8223b96bc5ee30edd1b7874db7ae6e1437c665bcb041b114c04758ec0d667352` |
+| `stack-checks/recovery/result.json` | `6e95b98b1595d40f7b5126c9572c576f0dbcb6b4b7e914c261d0f0842829260e` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261218235346` was built from `70ae7c5096b84277ef3291550d767403c583fad1`.
+Firmware `20261219003559` was built from `a128435a7a63b50cc2bb045916b3a9e24411322b`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `8bafaad4348fa109641777f239f37f7ee35531be9553019f6717f5d69f3266df` |
-| `stack-checks/result.json` | `48223c84cb557c3885aa40a72449f26b4c680945511e7166d841cff9cf66e440` |
-| `recovery.elf` | `cec1e85d2463cd05d0e5869bdcef86fb35b8e648705a4ef2147d41a24e15c239` |
-| `stack-checks/recovery/result.json` | `ce0132ff07366ee76dd4d635733b105fe166d94aa26fdc5f4c7f797ecb541aeb` |
+| `micropython.elf` | `196f1e7818c1a473566d55788c961d4ea39251c8c1125334c10d61303eb425ec` |
+| `stack-checks/result.json` | `52192ae6d796d1af2d807bef05febdcb4e82ed43a1d050faf9e3b11201acdce2` |
+| `recovery.elf` | `05030b2a7610e8c42431c5e03594e2a44c623a0c2ba85e74537cdb1c68b94b32` |
+| `stack-checks/recovery/result.json` | `48cd2e880556ec98c0184ba734cb488170c776893eed877b9374c8b1b477fc9f` |

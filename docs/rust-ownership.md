@@ -87,10 +87,17 @@ error. The transaction verifies the partition before selecting it for boot.
   detached record into a VM object after the borrow ends.
 - The [recipe owner](../firmware/rust/brew/recipes.rs) separates what the
   user selected from the program pinned at request time and the recording
-  that is still live. A start event must match the request ID and execution timestamp.
-  A reserved stop survives a full telemetry queue. While that stop
-  is pending, a duplicate cannot enqueue another one. Consuming a deferred stop for an earlier shot
-  leaves the next request intact.
+  that is still live. [Brew delivery](../firmware/rust/brew/recipes/delivery.rs)
+  reserves a stop and snapshots pump progress under the owner lock.
+  It releases the lock before sending. A reserved stop survives a full
+  queue. A duplicate cannot enqueue another one while it is pending.
+  The [recorder](../firmware/rust/recorder/cycle/events.rs) checks the
+  request ID and execution timestamp before taking the shot timer.
+  Recovering an earlier stop leaves the next request intact. The recorder
+  keeps detached events in its task's PSRAM while flushing scale readings.
+  [Shot creation](../firmware/rust/recorder/start.rs) pins the recipe
+  and metadata together, reads the clock outside the lock and leaves
+  the UTC date unset when the clock is unavailable.
 - Brew services at most one command before the next cycle. The
   [pump owner](../firmware/rust/pump/state/owner.rs) keeps the drive,
   model, learning history, fit and generation together. Its
@@ -130,6 +137,12 @@ error. The transaction verifies the partition before selecting it for boot.
   applies to forwarded frames and scale admission. During cleaning a
   previous shot can still receive its final scale observations. A loss
   marker follows the tail that is live at delivery.
+- The [USB reader](../firmware/rust/usb.rs) tracks ring reads and timeouts.
+  The [wire protocol](../firmware/rust/ota/usb/wire.rs) builds READY and ACK
+  events, accounts for partial writes and advances after the storage receipt.
+  The binding performs the requested operation after each Rust call returns.
+  If queuing an abort fails, the next open retries that cancellation.
+  A caller cannot take the block from an active writer.
 - [Update admission](../firmware/rust/ota/update.rs) reserves the network
   prefix for one backend. The [dispatcher](../firmware/rust/ota/dispatch.rs) allocates
   the job and submits a detached descriptor. [USB](../firmware/rust/ota/usb/sender.rs)
@@ -223,9 +236,8 @@ side consists only of bindings and platform operations.
 | Remaining work | Representative native implementation |
 | --- | --- |
 | Platform resource setup and cleanup, binding and UART lifecycle handoffs | [Data-plane startup](../firmware/native_transport/data_plane_startup.inc.hpp), [workspace binding](../firmware/native_transport/coffee_machine_session.inc.h), [UART lifecycle](../firmware/native_transport/coffee_uart_lifecycle.inc.h) |
-| Brew event handoff, display publication and BLE callback handling | [Brew lifecycle events](../firmware/native_transport/data_plane_brew_lifecycle_events.inc.hpp), [display owner](../firmware/native_transport/data_plane_display_owner.inc.hpp), [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) |
+| Recorder event admission, display publication and BLE callback handling | [Shot events](../firmware/native_transport/data_plane_shot_state.inc.hpp), [display owner](../firmware/native_transport/data_plane_display_owner.inc.hpp), [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) |
 | Storage queue delivery and status publication | [Shot requests](../firmware/native_transport/data_plane_shot_request.inc.hpp), [storage status](../firmware/native_transport/data_plane_storage_status_api.inc.hpp) |
-| USB wire transfer, acknowledgements and retry timing | [USB binding](../firmware/native_transport/coffee_usb.c) |
 
 The adapters must enforce initialization, alignment, lock scope and
 non-reentry. Rust lifetimes cannot enforce the end of a raw pointer loan
@@ -247,7 +259,9 @@ still selected and the recorded shot still references revision 1.
 The same replay checks a late pump receipt, a cancelled command, exhausted
 capture slots, a busy database, and the final learning count read back
 from the stored diagnostic page. The lifecycle test checks the actual
-terminal records emitted after both queued and deferred stops. The
+terminal records emitted after both queued and deferred stops. It
+changes the pump target after queuing an event and checks that history
+has the value at the pump edge. The
 [response comparison](../tools/native_transport/compare_responses.cpp)
 checks 4,019 byte-for-byte responses and pagination receipts.
 
@@ -256,7 +270,10 @@ uses the production receiver and storage worker with a socket pair and
 [simulated platform operations](../tools/native_transport/usb_slot_platform.hpp).
 It covers a stale queued generation, invalid embedded release, failed
 boot selection and confirmation retry after the durable record changes.
-The replay uses real SD journal files and checks UART interruption,
+The [USB replay](../tools/native_transport/usb_wire_host.hpp) checks
+partial writes on both links, a final short block, timeouts, missing
+links and retry after a refused cancellation.
+The upload replay uses real SD journal files and checks UART interruption,
 backup reuse, remount after a corrupt NVS lookup and failed boot marking.
 The [recovery replay](../tools/native_transport/test_usb_ota_poc_recovery_profile.cpp)
 uses a real slot file and simulated partition. It checks the flash bytes,
