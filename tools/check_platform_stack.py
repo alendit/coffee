@@ -63,7 +63,7 @@ DISPATCH = {**PUMP_CALLBACKS, **RADIO_CALLBACKS,
 # remaining stack when the workspace binding calls either operation.
 CLIENTS = {"coffee_data_plane_flow_debug_capture_configure",
            "coffee_data_plane_flow_debug_capture_status"}
-DRIVERS = {*CLIENTS, *BOOT, *xt.TASK_STACK, panel.MIXER, io.TASK, io.RECEIVER, io.WATCH, *io.ROOTS}
+DRIVERS = {*io.STARTUP, *CLIENTS, *BOOT, *xt.TASK_STACK, panel.MIXER, io.TASK, io.RECEIVER, io.WATCH, *io.ROOTS}
 
 
 def verify(rust):
@@ -138,6 +138,18 @@ def verify(rust):
                     or tasks[name]["address"] != addr or tasks[name]["bytes"] != xt.TASK_STACK[name]
                     or rust["functions"].get(addr, {}).get("name") != name):
                 raise ValueError(f"incorrect full task budget for {name}")
+        elif name in io.STARTUP:
+            available = io.MAIN_BYTES - rust["port_reserve_bytes"] - rust["irq_reserve_bytes"]
+            frames = data["main_prefix"]
+            if (not path or path["available_bytes"] != available
+                    or set(frames) != {"main_task", "app_main"}
+                    or any(type(n) is not int or n < 16 or n % 16 for n in frames.values())
+                    or prefix != sum(frames.values())
+                    or rust["functions"].get(addr, {}).get("name") != name):
+                raise ValueError(f"incorrect startup budget for {name}")
+            limits = io.requirements(data, available - prefix, name)
+            if rust.get(f"required_{io.STARTUP[name]}_subtree_limits_bytes") != limits:
+                raise ValueError(f"inconsistent {name} boundary limits")
         elif name in (io.RECEIVER, io.WATCH):
             available = tasks[name]["bytes"] - rust["port_reserve_bytes"] - rust["irq_reserve_bytes"]
             if (not path or prefix != 0 or path["available_bytes"] != available
@@ -189,11 +201,11 @@ def verify(rust):
 
     if reachable(r["address"] for r in roots.values()) != graph.keys():
         raise ValueError("unreachable platform function")
-    # The OTA deadline and storage can both log and restart. Neither can
+    # The OTA deadline, startup and storage can log and restart. None can
     # consume a socket stack bound, and no complete task can use these cuts.
     restart = {pc for pc, entry in boundaries.items() if entry["name"] in io.RESTART}
     for allowed, entries in (({io.TASK}, boundaries.keys() - restart),
-                             ({io.TASK, io.WATCH}, restart), ({io.RECEIVER}, sockets)):
+                             ({io.TASK, io.WATCH, *io.STARTUP}, restart), ({io.RECEIVER}, sockets)):
         other = reachable(r["address"] for k, r in roots.items() if k not in allowed)
         if any(target in entries for pc in other for target in graph[pc]["callees"]):
             raise ValueError(f"conditional entry escaped {sorted(allowed)}")
@@ -201,6 +213,11 @@ def verify(rust):
     if not {"coffee_capture_allocate", "coffee_capture_free", "coffee_brew_enter", "coffee_brew_leave"} <= {
             graph[pc]["name"] for pc in client}:
         raise ValueError("missing flow capture setup or cleanup")
+    trial = reachable([roots[io.TRIAL]["address"]])
+    if not {"coffee_watch_running", "coffee_watch_release", "coffee_watch_announce",
+            "coffee_panic_record_set_candidate_trial", "nvs_get_blob", "coffee_watch_io"
+            } <= {graph[pc]["name"] for pc in trial}:
+        raise ValueError("missing trial admission or hold path")
     watch = reachable([roots[io.WATCH]["address"]])
     if not {"coffee_watch_io", "coffee_panic_record_boot_timeout", "esp_ota_get_state_partition",
             "vTaskDelete"} <= {graph[pc]["name"] for pc in watch}:

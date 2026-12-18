@@ -177,6 +177,13 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     # Verify the actual CALL8 entry, byte count and priority. The FreeRTOS
     # owner tasks are created either at startup or by the UART supervisor.
     create = symbol("xTaskCreatePinnedToCore")[0]
+    io = check_platform_stack.io
+    main = _created_tasks(assembly("esp_startup_start_app"), create)
+    if main != {symbol("main_task")[0]: (io.MAIN_BYTES, 0, 1)}:
+        raise ValueError(f"unverified app_main task allocation {main}")
+    for entry in io.STARTUP:
+        path("main_task", "app_main", entry)
+    platform.main_prefix = {name: frame(name) for name in ("main_task", "app_main")}
     application = _created_tasks(assembly("coffee_data_plane_start"), create)
     brew = _created_tasks(assembly("coffee_brew_runtime_start"), create)
     create_caps = symbol("xTaskCreatePinnedToCoreWithCaps")[0]
@@ -567,13 +574,23 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission, evidence_path=N
     platform.charge(io.RECEIVER, platform.by_name[io.RECEIVER][0], 0, receiver_bytes, paths)
     watch_bytes = platform.tasks[io.WATCH]["bytes"] - fixed_reserve - irq_admission
     platform.charge(io.WATCH, platform.by_name[io.WATCH][0], 0, watch_bytes, paths)
+    main_bytes = io.MAIN_BYTES - fixed_reserve - irq_admission
+    prefix = sum(platform.main_prefix.values())
+    for entry in io.STARTUP:
+        platform.charge(entry, platform.by_name[entry][0], prefix, main_bytes, paths)
     data = evidence["platform"] = platform.evidence()
+    data["main_prefix"] = platform.main_prefix
     data["receiver_boundaries"] = sockets
     receiver_limits = io.requirements(data, receiver_bytes, io.RECEIVER)
     evidence["required_receiver_subtree_limits_bytes"] = receiver_limits
     for name, limit in sorted(receiver_limits.items()):
         print(f"Receiver requires {name} and all descendants to fit in {limit} B")
     data["storage_boundaries"] = boundaries
+    for entry, label in io.STARTUP.items():
+        startup = io.requirements(data, main_bytes - prefix, entry)
+        evidence[f"required_{label}_subtree_limits_bytes"] = startup
+        for name, limit in sorted(startup.items()):
+            print(f"{entry} requires {name} and all descendants to fit in {limit} B")
     watch_limits = io.requirements(data, watch_bytes, io.WATCH)
     evidence["required_watch_subtree_limits_bytes"] = watch_limits
     for name, limit in sorted(watch_limits.items()):
@@ -584,7 +601,7 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission, evidence_path=N
         print(f"Storage requires {name} and all descendants to fit in {limit} B")
     if evidence_path is not None:
         evidence_path.write_text(json.dumps(evidence, sort_keys=True))
-    print("PASS: checked paths fit. Storage, receiver and watchdog library limits remain conditional.")
+    print("PASS: checked paths fit. Startup, storage, receiver and watchdog library limits remain conditional.")
     return 0
 
 

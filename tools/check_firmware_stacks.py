@@ -183,7 +183,7 @@ def verify_rust_bounds(rust, *, recovery=False):
     limits = rust["required_external_subtree_limits_bytes"]
     name = min(limits, key=limits.get)
     print(f"{len(limits)} conditional storage subtrees. Tightest limit {limits[name]} B at {name}.")
-    for task in ("watch", "receiver"):
+    for task in ("watch", "receiver", "start", "trial"):
         for name, size in sorted(rust[f"required_{task}_subtree_limits_bytes"].items()):
             print(f"{task} requires a complete bound of {size} B or less at {name}.")
     margin, path = min((v["available_bytes"] - v["depth_bytes"], k) for k, v in paths.items())
@@ -227,11 +227,10 @@ def verify_linked_frames(raw, rust, recovery):
     platform = rust["recovery" if recovery else "platform"]
     boundaries = platform.get("storage_boundaries", {}) | platform.get("receiver_boundaries", {})
     prefix = {}
-    if recovery:
-        for name, size in platform["prefix"].items():
-            if len(linked.get(name, ())) != 1:
-                raise ValueError(f"unverified recovery caller {name}")
-            prefix[hex(next(iter(linked[name])))] = {"frame_bytes": size, "name": name}
+    for name, size in platform["prefix" if recovery else "main_prefix"].items():
+        if len(linked.get(name, ())) != 1:
+            raise ValueError(f"unverified startup caller {name}")
+        prefix[hex(next(iter(linked[name])))] = {"frame_bytes": size, "name": name}
     for group in (rust["functions"], platform["functions"], boundaries, prefix):
         for addr, node in group.items():
             pc = int(addr, 16)

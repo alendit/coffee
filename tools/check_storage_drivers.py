@@ -31,6 +31,11 @@ CARD_SEND = {
 TASK = "coffee_storage_task"
 RESERVE = 2048
 WATCH = "coffee_watch_task"
+# Two sibling calls in app_main, before MicroPython creates mp_task.
+MAIN_BYTES = 4096
+TRIAL = "coffee_usb_ota_poc_test_hold_if_requested"
+START = "coffee_ota_watchdog_start"
+STARTUP = {START: "start", TRIAL: "trial"}
 RESTART = {"esp_log", "esp_restart"}
 RECEIVER = "coffee_body_task"
 SOCKETS = {"lwip_recv", "select"}
@@ -75,6 +80,8 @@ def requirements(data, available, task=TASK):
     label, expected = {
         RECEIVER: ("receiver_boundaries", SOCKETS),
         WATCH: ("storage_boundaries", RESTART),
+        START: ("storage_boundaries", RESTART),
+        TRIAL: ("storage_boundaries", RESTART),
         TASK: ("storage_boundaries", OPEN),
     }[task]
     # Each parent has strictly greater peak than its children in the checked
