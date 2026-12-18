@@ -46,7 +46,7 @@ The pump allocation also increased by 512 bytes.
 
 | Entry | Allocation | Available | Peak through checked frames | Limits still needed |
 | --- | ---: | ---: | ---: | --- |
-| Storage | 8,192 | 5,584 | 4,416 | [12 library calls](#storage-obligations) |
+| Storage | 8,192 | 5,584 | 4,224 | [12 library calls](#storage-obligations) |
 | Upload receiver | 4,096 | 3,536 | 656 | `lwip_recv` at most 3,408 and `select` at most 3,376 |
 | Pending-image watchdog | 3,072 | 2,512 | 1,328 | `esp_log` at most 2,192 and `esp_restart` at most 2,384 |
 
@@ -161,12 +161,13 @@ questions.
    need 2,064 and 2,032 bytes respectively. These peaks include descendants.
 2. The [startup and OTA checks](../tools/check_storage_startup_stack.py)
    retain the 224-byte Rust owner, add the selected compiled caller frames
-   and charge the full ceiling for the relevant I/O. The largest guarded
-   path is activation backup verification at 5,088 bytes. The selected SQL
+   and charge the full ceiling where the call can reach storage I/O.
+   The guarded update path uses 4,752 bytes and journal loading at mount
+   uses 4,512. The maximum across guarded paths is 4,752 bytes. The selected SQL
    chains include parser, preparation, event, loss and cleanup frames.
    They cannot bound every SQLite execution.
-3. The joined graph follows both OTA operation tables and Rust shot
-   admission through statement reset, rollback and teardown. It reaches 4,416 bytes when open calls
+3. The joined graph follows Rust update commands and shot
+   admission through statement reset, rollback and teardown. It reaches 4,224 bytes when open calls
    stop at their first frame. For every open entry `e`, compute the largest
    sum `L(e)` of live frames **before** entering it over every incoming
    path. The entire invocation, including its own frame, all descendants,
@@ -176,14 +177,14 @@ questions.
 
 | Open entry | Live before call | Required upper limit for whole invocation |
 | --- | ---: | ---: |
-| `esp_log` | 2,048 | 3,536 |
+| `esp_log` | 1,408 | 4,176 |
 | `sqlite3_close`, `sqlite3_finalize` | 1,312 | 4,272 |
 | `sqlite3_prepare_v2`, `sqlite3_step` | 1,200 | 4,384 |
 | `sqlite3_column_bytes`, `sqlite3_column_text` | 1,152 | 4,432 |
-| `esp_restart` | 1,136 | 4,448 |
 | `sqlite3_column_blob`, `sqlite3_reset` | 1,104 | 4,480 |
 | `sqlite3_table_column_metadata` | 1,040 | 4,544 |
 | `sqlite3_open_v2` | 848 | 4,736 |
+| `esp_restart` | 480 | 5,104 |
 
 The receipt gives the limits in `rust.required_external_subtree_limits_bytes`,
 `rust.required_receiver_subtree_limits_bytes` and `rust.required_watch_subtree_limits_bytes`.
@@ -244,16 +245,26 @@ any reentry. A successful replay gives no such bound.
 5. The [recovery pass](../tools/check_recovery_stack.py) starts at
    `app_main` and includes the recovery executor, console, flash, FAT,
    SD, DMA, NVS and restart paths. It requires a reachable graph with
-   no external subtree allowance. The 11 Rust entries have a 224-byte
-   maximum in 23 functions. The full recovery graph has 1,356 functions.
+   no external subtree allowance. The 11 Rust entries have a 496-byte
+   internal maximum in 32 functions. The full recovery graph has 1,374 functions.
+   For dual-slot recovery, the verifier checks every Rust driver address
+   and retained frame against the joined graph. It independently requires
+   file read, flash erase and write, SHA update and finish, NVS commit,
+   delay and boot selection below `coffee_recover_slots`. This entry
+   uses 3,232 bytes including drivers.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 302 | 832 | 241 | 61 | 3,115 | 66 |
-| Bluetooth diagnostics | 309 | 839 | 248 | 61 | 3,135 | 66 |
+| Standard | 279 | 838 | 221 | 58 | 3,142 | 62 |
+| Bluetooth diagnostics | 286 | 845 | 228 | 58 | 3,162 | 62 |
 
-The graphs overlap. The reusable Rust entry limit is 880 bytes. The display
-scheduler reaches that limit. The complete brew task has a separate
+The graphs overlap. The reusable Rust entry limit is 880 bytes.
+The display scheduler reaches that limit. The storage task's update worker uses 688 bytes internally and its mount
+entry uses 272. The checker verifies that activation and boot health
+both reach the decision for missing boot metadata. It follows candidate
+readback through the scanner and hash, and checks that confirmation
+reaches journal persistence and boot marking independently of image copying.
+The complete brew task has a separate
 1,952-byte limit checked both internally and after the platform join.
 Its peak is 1,840 bytes. The standalone cycle frame has its own 1,024-byte
 ceiling. On the client path the flow recorder's configuration and status
@@ -348,22 +359,22 @@ flags, toolchain or ROM require fresh evidence.
 
 ### Standard
 
-Firmware `20261218214507` was built from `b0a1481eb1fe2da976ad963e8f7b814054d4eafb`.
+Firmware `20261218223650` was built from `fb79c243ff797be7ae53db3dd38e0a4438a033f4`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `059d2e79b9df3c7cd6a6ab7543853a23059842eb5cfd6151164697c0fe0263a0` |
-| `stack-checks/result.json` | `681802ef05fb801e8fdd45afbae40023193d98302e5be87c0ca91d2d0bdb6e37` |
-| `recovery.elf` | `dd770e9fcf1d6c590ea79fc89cf1ce109d2a0573d61ff270ee00e3c0fbeebf80` |
-| `stack-checks/recovery/result.json` | `a5ea2d82b5559149f7c8690f40a929980d16099f12b23be644b7f66886334983` |
+| `micropython.elf` | `1909b2743c39412def5984cfe49994b1f944bebdfcaea139af182dc078029cbf` |
+| `stack-checks/result.json` | `5655955271763c3aefebf6d4ba204e6af92331c2057e2be70a93f2e6c85d431b` |
+| `recovery.elf` | `03365599e1611433784d306b48ea1aaec755f363d534f9f7e213afdce45e9751` |
+| `stack-checks/recovery/result.json` | `aa7a72603b1c7722862ffa71eada0ad9565478798e7cf5cdfefb383eb2566ab9` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261218214053` was built from `42e850b0c80646073e7d11d4f7e753db96639917`.
+Firmware `20261218223302` was built from `49eca047d397eb899f4a476b8d8d644d0091ddcf`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `00e39fa71c3ecdb5e9f4205eb442e12c95014a91140ed2d4de4b8867ea9aed75` |
-| `stack-checks/result.json` | `4ad96d553369f17a6e7602db1221231fc904bc854d5a46272f9ff96fd6b9de98` |
-| `recovery.elf` | `4939ed76c871933662363a23ab617aa3b089ed326ec4245d6aa2b126992be977` |
-| `stack-checks/recovery/result.json` | `84096ea6dd113f8efd1483a6d751f60ba269693bdd09a1a6c4e243822e64ff35` |
+| `micropython.elf` | `b95165ee767e122a38b953f48474a417f6cafadd34a10cd2451d695fd682dd3d` |
+| `stack-checks/result.json` | `1d2caa0fb234f4abea0309a46a070b357ec7662412365555198712950dc59446` |
+| `recovery.elf` | `0cf3f071c80b2cb5c9840fbd29eb9362de5b51bc5fddf9c62747f0cc228f123f` |
+| `stack-checks/recovery/result.json` | `5044daae237fc84bb01132d834106b67fad756e73cd30c33351df1fa91566eab` |

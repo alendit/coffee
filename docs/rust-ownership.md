@@ -36,17 +36,20 @@ A detach leaves the UART session and partially forwarded stock frame intact.
 | [Boot watchdog](../firmware/rust/ota/watch.rs) | Trial latch, candidate state checks, elapsed time and timeout action | Partition state, clock, panic record and restart |
 | [Display](../firmware/rust/display/worker.rs) and [touch](../firmware/rust/display/touch.rs) | Wake, gestures, frame admission, layout, bindings, [drawing commands](../firmware/rust/display/canvas.rs), graphs, OTA overlay and shot sound | Mailbox, PSRAM buffers, M5 canvas primitives, metrics, panel, touch and audio hardware |
 
-[OTA](../firmware/rust/ota.rs) runs on the storage path. Rust handles
-record validation, selection and updates, release identity scanning and
-[SD upload admission](../firmware/rust/ota/update.rs). The
-[dual-slot authority](../firmware/rust/ota/usb/authority.rs) publishes a
-single record for admission, [status](../firmware/rust/ota/usb/status.rs)
-and boot confirmation. Only an absent record permits the SD journal to
-take over. The [installer](../firmware/rust/ota/usb/install.rs) rechecks
+[OTA](../firmware/rust/ota.rs) runs on the storage task. On mount,
+[the Rust owner](../firmware/rust/ota/usb/authority.rs) publishes the NVS
+record and recovery diagnostics together. Only explicit absence permits
+the [SD journal](../firmware/rust/ota/journal.rs) to take over.
+The [dual-slot installer](../firmware/rust/ota/usb/install.rs) rechecks
 the queued generation, digest and embedded release before boot selection.
+
 The [recovery state machine](../firmware/rust/ota/recovery.rs) chooses
-the next boot action. The [C executor](../firmware/recovery/main/recovery_main.c)
-performs the action and returns its result.
+the next boot action. In dual-slot mode the [Rust owner](../firmware/rust/ota/usb/recover.rs)
+persists pending or rollback before erasing the main partition.
+The [transfer](../firmware/rust/ota/usb/flash.rs) owns a 16 KiB block,
+checks length before erase, hashes only image bytes and pads the final
+flash write. A failed candidate write or boot selection follows the same
+rollback path as a reset while pending.
 
 ## Lifetime rules
 
@@ -114,7 +117,16 @@ performs the action and returns its result.
   and a failed send returns it to staged. A sent command cannot overwrite
   the worker's result. Reading an older journal to check a backup keeps
   the activation reservation intact. Status reports only the durable
-  offset, including on an interrupted dual-slot HTTP upload.
+  offset, including on an interrupted dual-slot HTTP upload. A pending
+  health check and an SD upload exclude one another.
+- [Staging](../firmware/rust/ota/staging.rs) checks the hash and release
+  marker before publishing a candidate. [Readback](../firmware/rust/ota/readback.rs)
+  shares one pass for both checks on restore. [Activation](../firmware/rust/ota/activation.rs)
+  requires the machine off and 30 seconds of UART silence. It rechecks
+  activity during backup and before selecting recovery. Retries reuse a
+  backup only after checking the journal identities and the stored bytes.
+  Confirmation writes the confirming generation before marking the boot
+  valid. A retry can finish from that durable generation.
 - A [dual-slot receipt](../firmware/rust/ota/usb/receive.rs) reserves a
   single upload, job and block. The [storage worker](../firmware/rust/ota/usb/worker.rs)
   holds the file, hash and storage lease until close or cancellation.
@@ -187,7 +199,7 @@ side consists only of bindings and platform operations.
 | Platform resource setup and cleanup, binding and UART lifecycle handoffs | [Data-plane startup](../firmware/native_transport/data_plane_startup.inc.hpp), [workspace binding](../firmware/native_transport/coffee_machine_session.inc.h), [UART lifecycle](../firmware/native_transport/coffee_uart_lifecycle.inc.h) |
 | Brew event handoff, display publication and BLE callback handling | [Brew lifecycle events](../firmware/native_transport/data_plane_brew_lifecycle_events.inc.hpp), [display owner](../firmware/native_transport/data_plane_display_owner.inc.hpp), [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) |
 | Storage queue delivery and status publication | [Shot requests](../firmware/native_transport/data_plane_shot_request.inc.hpp), [storage status](../firmware/native_transport/data_plane_storage_status_api.inc.hpp) |
-| SD journal upload, backup, activation and parts of recovery | [OTA](../firmware/native_transport/data_plane_ota_processing.inc.hpp), [recovery](../firmware/recovery/main/recovery_main.c) |
+| Upload queue delivery, journal file protocol, board setup and SD recovery | [Queue](../firmware/native_transport/usb_receiver.inc.hpp), [journal I/O](../firmware/native_transport/ota_journal.c), [recovery](../firmware/recovery/main/recovery_main.c) |
 
 The adapters must enforce initialization, alignment, lock scope and
 non-reentry. Rust lifetimes cannot enforce the end of a raw pointer loan
@@ -218,6 +230,11 @@ uses the production receiver and storage worker with a socket pair and
 [simulated platform operations](../tools/native_transport/usb_slot_platform.hpp).
 It covers a stale queued generation, invalid embedded release, failed
 boot selection and confirmation retry after the durable record changes.
+The replay uses real SD journal files and checks UART interruption,
+backup reuse, remount after a corrupt NVS lookup and failed boot marking.
+The [recovery replay](../tools/native_transport/test_usb_ota_poc_recovery_profile.cpp)
+uses a real slot file and simulated partition. It checks the flash bytes,
+failure order, rollback, profile format and work between yields.
 
 With the [host dependencies](firmware-build.md) installed, run the replay
 and lifecycle checks from the repository root.
@@ -225,7 +242,8 @@ and lifecycle checks from the repository root.
 ```sh
 python3 -m unittest \
   tools.test_shot_storage_pipeline.ShotStoragePipelineTests.test_shot_queue_keeps_boundaries_and_history_after_reading_loss \
-  tools.test_native_brew_data_plane tools.test_machine_boot tools.test_shot_store
+  tools.test_native_brew_data_plane tools.test_machine_boot tools.test_shot_store \
+  tools.test_ota_batches tools.test_usb_ota_poc
 ```
 
 This tests the integrated path with simulated timing, queues and drivers.
