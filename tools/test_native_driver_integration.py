@@ -695,8 +695,7 @@ int main() {
     requested.at_us = 1234000;
     requested.kind = COFFEE_BREW_LIFECYCLE_REQUEST;
     memcpy(requested.provisional_shot_id, request_id, sizeof(request_id));
-    char no_reason[COFFEE_SHOT_STOP_REASON_BYTES] = {};
-    assert(coffee_recipes_offer(&s_recipes, &requested, no_reason) == COFFEE_BOOK_SEND);
+    assert(coffee_recipes_seed_request(&s_recipes, &requested));
     memcpy(s_recipes.seed_selected().recipe.id, "edited-after-request",
            sizeof("edited-after-request"));
     s_recipes.seed_selected().recipe.revision = 8;
@@ -787,7 +786,7 @@ int main() {
     s_recipes.seed_selected().program.version = COFFEE_RECIPE_PROFILE_VERSION;
     s_recipes.seed_selected().yield_g = 36.0f;
     requested.at_us = 2345679;
-    assert(coffee_recipes_offer(&s_recipes, &requested, no_reason) == COFFEE_BOOK_SEND);
+    assert(coffee_recipes_seed_request(&s_recipes, &requested));
     s_recipes.seed_selected().recipe.revision = 5;
     coffee_shot_start_t staged = {};
     assert(recorder_make_start(nullptr, 2345680, &staged));

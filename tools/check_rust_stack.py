@@ -149,7 +149,7 @@ DIRECT_IMPORTS = {
     "coffee_brew_wait",
     "coffee_data_plane_brew_flush_override",
     "coffee_data_plane_brew_input",
-    "coffee_data_plane_brew_lifecycle",
+    "coffee_record_random", "coffee_record_send",
     "coffee_data_plane_brew_request_snapshot",
     "coffee_data_plane_brew_runtime_snapshot",
     "coffee_data_plane_control_owner_wake",
@@ -216,8 +216,7 @@ RECOVERY_CALLERS = {"coffee_recovery_mount": BOARD_DRIVERS,
                     "coffee_recovery_run": RECOVERY_DRIVERS}
 RECOVERY_ROOTS = OTA_COMMON | RECOVERY_CALLERS.keys()
 ROOTS = OTA_COMMON | {
-    "coffee_recipes_stopped", "coffee_recipes_trace",
-    "coffee_recipes_offer", "coffee_recipes_ack", "coffee_recipes_slot",
+    "coffee_recipes_stopped", "coffee_recipes_slot",
     "coffee_recipes_project", "coffee_recipes_update", "coffee_recipes_record",
     "coffee_recipes_status", "coffee_recipes_select",
     *PRODUCERS, "coffee_receive_execute", "coffee_update_mount",

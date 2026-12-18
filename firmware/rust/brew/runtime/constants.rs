@@ -9,13 +9,11 @@ pub(super) const CMD_WEIGHT_STOP: u8 = 9;
 pub(super) const CONTROL_MAX_GAP_US: u64 = 500000;
 pub(super) const GESTURE_FLUSH: u8 = 3;
 pub(super) const GESTURE_TAP: u8 = 2;
-pub(super) const LIFECYCLE_ADMISSION: u8 = 2;
-pub(super) const LIFECYCLE_CANCEL: u8 = 6;
-pub(super) const LIFECYCLE_PUMP_ON: u8 = 8;
-pub(super) const LIFECYCLE_REQUEST: u8 = 1;
-pub(super) const LIFECYCLE_START: u8 = 3;
-pub(super) const LIFECYCLE_STOP: u8 = 5;
-pub(super) const LIFECYCLE_WEIGHT_STOP: u8 = 7;
+pub(super) use crate::brew::recipes::{
+    ADMISSION as LIFECYCLE_ADMISSION, CANCEL as LIFECYCLE_CANCEL, PUMP_ON as LIFECYCLE_PUMP_ON,
+    REQUEST as LIFECYCLE_REQUEST, START as LIFECYCLE_START, STOP as LIFECYCLE_STOP,
+    WEIGHT_STOP as LIFECYCLE_WEIGHT_STOP,
+};
 pub(super) const MACHINE_TIMER_CLEANING: u8 = 5;
 pub(super) const MACHINE_TIMER_OFF: u8 = 0;
 pub(super) const MACHINE_TIMER_SHOT: u8 = 3;

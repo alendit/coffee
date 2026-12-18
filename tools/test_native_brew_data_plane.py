@@ -24,8 +24,6 @@ class NativeBrewDataPlaneTests(unittest.TestCase):
             shutil.which("g++")
         self.assertIsNotNone(compiler, "a C++ host compiler is required")
         source = read_native_source("data_plane.cpp")
-        function = _extract_function(
-            source, 'extern "C" bool coffee_data_plane_brew_lifecycle(')
         guard = _extract_function(source, 'extern "C" void coffee_brew_enter(') + "\n" + \
             _extract_function(source, 'extern "C" void coffee_brew_leave(')
         machine_stop = _extract_function(
@@ -171,7 +169,7 @@ static const coffee_shot_event_t &last_stop() {
 }
 #include "data_plane_brew_lifecycle_events.inc.hpp"
 
-''' + function + "\n" + guard + "\n" + machine_stop + "\n" + \
+''' + guard + "\n" + machine_stop + "\n" + \
     egress_gap + r'''
 int main(void) {
     strcpy(s_recipes.seed_selected().recipe.id, "recipe-at-request");
@@ -202,6 +200,8 @@ int main(void) {
            COFFEE_BREW_LIFECYCLE_REQUEST);
     assert(queue.last.value.brew_lifecycle.at_us == 100);
     assert(queue.last.value.brew_lifecycle.terminal_status == 0);
+    assert(!strcmp(queue.last.value.brew_lifecycle.provisional_shot_id,
+                   "0102030405060708090a0b0c0d0e0f10"));
 
     strcpy(s_recipes.seed_selected().recipe.id, "recipe-edited-later");
     s_recipes.seed_selected().recipe.revision = 8;
@@ -277,6 +277,22 @@ int main(void) {
     assert(state.cycle->native_shot_timer_owned && state.cycle->shot_started_us == 230 &&
            state.brew_input.timer_state == COFFEE_MACHINE_TIMER_SHOT);
     state.brew_input.original_lcc_known = 1U;
+    // Pump progress can change before the telemetry worker consumes
+    // this edge. The recording must keep the original trace and shot.
+    auto &decision = s_recipes.seed_status().progress.decision;
+    decision.profile_stage = 2;
+    decision.profile_target = 6.5f;
+    assert(coffee_data_plane_brew_lifecycle(COFFEE_BREW_LIFECYCLE_PUMP_ON,
+        235, 0, COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
+    decision.profile_stage = 3;
+    decision.profile_target = 7.5f;
+    process_brew_lifecycle_input(&state, queue.last.value.brew_lifecycle);
+    const auto &point = recorder_events.events[recorder_events.count - 1];
+    assert(point.type == COFFEE_SHOT_EVENT_PROFILE && point.event_at_us == 235);
+    assert(point.profile.reason == COFFEE_PROFILE_TRACE_PUMP_ON &&
+           point.profile.stage == 2 && point.profile.target == 6.5f);
+    assert(!strcmp(point.start.id, state.cycle->native_shot_id));
+
     state.brew_input.original_lcc_rx_us = 240U;
     state.brew_input.original_pump = 0U;
     state.brew_input.original_valve = 0U;

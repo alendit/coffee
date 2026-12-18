@@ -25,18 +25,12 @@ extern "C" fn coffee_recipes_select(
     owner.select(value, program, target)
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
-extern "C" fn coffee_recipes_offer(
-    owner: &mut Recipes,
-    event: &mut RecipeEvent,
-    reason: &[u8; 64],
-) -> u8 {
-    owner.offer(event, reason)
+extern "C" fn coffee_recipes_seed_request(owner: &mut Recipes, event: &mut RecipeEvent) -> bool {
+    matches!(owner.offer(event, &[0; 64]), super::recipes::Offer::Send)
 }
-#[unsafe(no_mangle)]
-extern "C" fn coffee_recipes_ack(owner: &mut Recipes, event: &RecipeEvent, accepted: bool) -> bool {
-    owner.receipt(event, accepted)
-}
+
 #[unsafe(no_mangle)]
 extern "C" fn coffee_recipes_update(owner: &mut Recipes, op: u8) -> bool {
     owner.update(op)
@@ -60,6 +54,7 @@ extern "C" fn coffee_recipes_seed_status(owner: &mut Recipes) -> &mut RecipeStat
     owner.seed_status()
 }
 
+#[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]
 use crate::snapshots::TraceEntry;
 
 #[cfg(not(target_arch = "xtensa"))]
@@ -78,7 +73,37 @@ extern "C" fn coffee_recipes_stopped(owner: &mut Recipes, start: u64, reason: &[
     owner.stopped(start, reason)
 }
 
+#[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]
+unsafe extern "C" {
+    pub(super) safe fn coffee_record_random(out: &mut [u8; 16]);
+    pub(super) safe fn coffee_record_send(
+        event: &RecipeEvent,
+        reason: &[u8; 64],
+        trace: Option<&TraceEntry>,
+        depth: &mut u32,
+    ) -> bool;
+    pub(super) safe fn coffee_data_plane_control_owner_wake();
+}
+
+// The standalone replay supplies a bounded C string. The production brew
+// worker passes its own zero-padded stop reason directly.
+#[cfg(all(not(target_arch = "xtensa"), feature = "lifecycle-host"))]
 #[unsafe(no_mangle)]
-extern "C" fn coffee_recipes_trace(owner: &Recipes, reason: u8, out: &mut TraceEntry) {
-    *out = owner.trace(reason)
+unsafe extern "C" fn coffee_data_plane_brew_lifecycle(
+    kind: u8,
+    at: u64,
+    status: u8,
+    close: u8,
+    text: *const u8,
+) -> bool {
+    let mut reason = [0; 64];
+    if !text.is_null() {
+        for (i, dst) in reason.iter_mut().take(63).enumerate() {
+            *dst = unsafe { text.add(i).read() };
+            if *dst == 0 {
+                break;
+            }
+        }
+    }
+    super::recipes::delivery::brew_lifecycle(kind, at, status, close, Some(&reason))
 }

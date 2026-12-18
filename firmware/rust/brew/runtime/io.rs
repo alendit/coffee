@@ -1,6 +1,8 @@
 //! Synchronous board boundary. Snapshot writers finish before returning.
 //! No operation can retain a borrow or call the task recursively.
 use super::*;
+#[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]
+pub(super) use crate::brew::recipes::delivery::brew_lifecycle;
 use core::{
     cell::UnsafeCell,
     ffi::c_void,
@@ -92,6 +94,7 @@ unsafe extern "C" {
     pub(super) safe fn brew_input(dest: &mut Signals) -> bool;
     #[link_name = "coffee_data_plane_brew_flush_override"]
     pub(super) safe fn brew_flush_override(active: bool) -> bool;
+    #[cfg(not(any(target_arch = "xtensa", feature = "lifecycle-host")))]
     #[link_name = "coffee_data_plane_brew_lifecycle"]
     pub(super) safe fn brew_lifecycle(
         kind: u8,

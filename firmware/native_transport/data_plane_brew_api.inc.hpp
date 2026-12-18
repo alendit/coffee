@@ -1,53 +1,3 @@
-extern "C" bool coffee_data_plane_brew_lifecycle(
-    uint8_t kind, uint64_t at_us, uint8_t terminal_status,
-    uint8_t thermal_close_reason, const char *stop_reason) {
-    const bool terminal = kind == COFFEE_BREW_LIFECYCLE_STOP ||
-        kind == COFFEE_BREW_LIFECYCLE_WEIGHT_STOP;
-    TelemetryInput input = {};
-    input.kind = TELEMETRY_INPUT_BREW_LIFECYCLE;
-    input.value.brew_lifecycle = {};
-    auto &event = input.value.brew_lifecycle;
-    event.kind = kind;
-    event.terminal_status = terminal_status;
-    event.thermal_close_reason = thermal_close_reason;
-    event.at_us = at_us;
-    if (kind == COFFEE_BREW_LIFECYCLE_REQUEST) {
-        uint8_t random_id[16] = {};
-        static const char hex[] = "0123456789abcdef";
-        esp_fill_random(random_id, sizeof(random_id));
-        for (size_t i = 0; i < sizeof(random_id); ++i) {
-            event.provisional_shot_id[i * 2U] = hex[random_id[i] >> 4];
-            event.provisional_shot_id[i * 2U + 1U] = hex[random_id[i] & 0x0fU];
-        }
-    }
-    if (terminal && stop_reason)
-        coffee_text_copy(event.stop_reason, sizeof(event.stop_reason), stop_reason);
-    portENTER_CRITICAL(&s_lock);
-    const auto action = coffee_recipes_offer(&s_recipes, &event, event.stop_reason);
-    if (action == COFFEE_BOOK_SEND && kind == COFFEE_BREW_LIFECYCLE_PUMP_ON)
-        event.pump_on = s_recipes.trace(COFFEE_PROFILE_TRACE_PUMP_ON);
-    portEXIT_CRITICAL(&s_lock);
-    if (action != COFFEE_BOOK_SEND) return action == COFFEE_BOOK_DUPLICATE;
-    auto queue = __atomic_load_n(&s_telemetry_queue, __ATOMIC_ACQUIRE);
-    const bool queued = queue && xQueueSend(queue, &input, 0) == pdTRUE;
-    if (!queued && terminal) {
-        portENTER_CRITICAL(&s_lock);
-        const bool retained = coffee_recipes_ack(&s_recipes, &event, false);
-        portEXIT_CRITICAL(&s_lock);
-        return retained;
-    }
-    const uint32_t depth = queued ? uxQueueMessagesWaiting(queue) : 0;
-    portENTER_CRITICAL(&s_lock);
-    if (!terminal)
-        coffee_recipes_ack(&s_recipes, &event, queued);
-    if (!queued) {
-        if (s_shot_admission_dropped != UINT32_MAX) ++s_shot_admission_dropped;
-    } else if (depth > s_telemetry_high_water) s_telemetry_high_water = depth;
-    portEXIT_CRITICAL(&s_lock);
-    coffee_data_plane_control_owner_wake();
-    return true;
-}
-
 extern "C" void coffee_brew_enter(coffee_brew_access_t *access) {
     portENTER_CRITICAL(&s_lock);
     access->owner = &s_pump;
@@ -55,6 +5,8 @@ extern "C" void coffee_brew_enter(coffee_brew_access_t *access) {
     access->live = &s_status.shot_live;
     access->observations = &s_brew_observations;
     access->runtime = s_runtime_id;
+    access->high_water = &s_telemetry_high_water;
+    access->dropped = &s_shot_admission_dropped;
 }
 
 extern "C" void coffee_brew_leave(void) { portEXIT_CRITICAL(&s_lock); }

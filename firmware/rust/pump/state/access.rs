@@ -16,6 +16,8 @@ pub(crate) struct Access {
     live: NonNull<Live>,
     observations: NonNull<Observations>,
     runtime: NonNull<[u8; 65]>,
+    high_water: NonNull<u32>,
+    dropped: NonNull<u32>,
 }
 
 unsafe extern "C" {
@@ -50,6 +52,12 @@ impl Access {
     #[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]
     pub(crate) fn recipes(&mut self) -> &mut Recipes {
         unsafe { self.recipes.as_mut() }
+    }
+
+    #[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]
+    pub(crate) fn delivery_counts(&mut self) -> (&mut u32, &mut u32) {
+        // Both counters are disjoint and protected by the same data-plane lock.
+        unsafe { (self.high_water.as_mut(), self.dropped.as_mut()) }
     }
 
     #[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]

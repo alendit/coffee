@@ -4,11 +4,22 @@
 
 use crate::brew::profile::Program;
 use crate::recorder::same_id;
-use crate::snapshots::{PumpDecision, RecipeEvent, TraceEntry};
+#[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]
+use crate::snapshots::TraceEntry;
+use crate::snapshots::{PumpDecision, RecipeEvent};
 use crate::snapshots::{Recipe, RecipeSlot, RecipeStatus, Request, Snapshot, Start};
 
 include!(concat!(env!("OUT_DIR"), "/recipe_commands.rs"));
 pub(super) type Id = [u8; ID_BYTES];
+
+#[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]
+pub(crate) mod delivery;
+
+pub(super) enum Offer {
+    Reject,
+    Duplicate,
+    Send,
+}
 
 #[repr(C)]
 pub(crate) struct Recipes {
@@ -26,6 +37,7 @@ const _: () = assert!(size_of::<Recipes>() <= STORAGE_BYTES && align_of::<Recipe
 enum Delivery {
     Empty = 0,
     Queued,
+    #[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]
     Deferred,
 }
 
@@ -185,10 +197,10 @@ impl Recipes {
 
     // Reserve a single terminal while the queue operation runs unlocked.
     // Other stops may queue, but cannot take over this retry slot.
-    pub(super) fn offer(&mut self, event: &mut RecipeEvent, reason: &[u8; 64]) -> u8 {
+    pub(super) fn offer(&mut self, event: &mut RecipeEvent, reason: &[u8; 64]) -> Offer {
         if !event.valid() || !self.produce(event.kind, event.at_us, &mut event.provisional_shot_id)
         {
-            return REJECT;
+            return Offer::Reject;
         }
         if event.terminal() {
             if self.terminal.delivery == Delivery::Empty {
@@ -196,10 +208,10 @@ impl Recipes {
                 self.terminal.reason = *reason;
                 self.terminal.delivery = Delivery::Queued;
             } else if self.terminal.event.matches(event) {
-                return DUPLICATE;
+                return Offer::Duplicate;
             }
         }
-        SEND
+        Offer::Send
     }
 
     #[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]
@@ -231,6 +243,7 @@ impl Recipes {
         Some((request.admission_us, request.execution_start_us))
     }
 
+    #[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]
     pub(crate) fn receipt(&mut self, event: &RecipeEvent, accepted: bool) -> bool {
         if event.terminal() {
             let tracked =
@@ -311,6 +324,7 @@ impl Recipes {
         true
     }
 
+    #[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]
     fn acknowledge(&mut self, kind: u8, at: u64, id: &Id, queued: bool) {
         let r = &mut self.status.request;
         if at < r.requested_us || !same_id(&r.shot_id, id) {
@@ -464,6 +478,7 @@ impl Recipes {
         self.status.progress.stop_reason = *reason;
     }
 
+    #[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]
     pub(crate) fn trace(&self, reason: u8) -> TraceEntry {
         let d = &self.status.progress.decision;
         TraceEntry {

@@ -1,3 +1,23 @@
+extern "C" void coffee_record_random(uint8_t *bytes) { esp_fill_random(bytes, 16); }
+
+// xQueueSend copies the whole queue item before returning. Only the active
+// variant of the lifecycle payload crosses the adapter.
+extern "C" bool coffee_record_send(const coffee_recipe_event_t *event,
+    const char *reason, const coffee_profile_trace_entry_t *trace, uint32_t *depth) {
+    auto queue = __atomic_load_n(&s_telemetry_queue, __ATOMIC_ACQUIRE);
+    if (!queue) return false;
+    TelemetryInput input = {};
+    input.kind = TELEMETRY_INPUT_BREW_LIFECYCLE;
+    input.value.brew_lifecycle = {};
+    auto &payload = input.value.brew_lifecycle;
+    static_cast<coffee_recipe_event_t &>(payload) = *event;
+    if (trace) payload.pump_on = *trace;
+    else memcpy(payload.stop_reason, reason, sizeof(payload.stop_reason));
+    if (xQueueSend(queue, &input, 0) != pdTRUE) return false;
+    *depth = uxQueueMessagesWaiting(queue);
+    return true;
+}
+
 // Synchronous copies under the same lock as the recipe snapshot.
 extern "C" void coffee_record_identity(coffee_shot_start_t *start) {
     coffee_text_copy(start->runtime_id, sizeof(start->runtime_id), s_runtime_id);
