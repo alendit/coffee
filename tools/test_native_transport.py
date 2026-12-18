@@ -5952,7 +5952,7 @@ int main() {
         state_code = source[state_start:state_struct_end] + \
             source[timer_start:state_end]
         heater_start = source.index("\nvoid heater_add", state_end)
-        heater_end = source.index("\nint32_t thermal_milli", heater_start)
+        heater_end = source.index('\nextern "C" void coffee_cycle_thermal', heater_start)
         heater_code = source[heater_start:heater_end]
         profile_start = source.index("struct TemperatureDisplayProfile {")
         profile_end = source.index("\nstruct TelemetryState {", profile_start)

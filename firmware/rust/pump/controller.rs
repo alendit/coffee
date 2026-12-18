@@ -10,6 +10,16 @@ use core::mem::{MaybeUninit, offset_of};
 const FRESH: u64 = 500_000;
 const QUALIFY: u64 = 1_000_000;
 
+impl crate::snapshots::Inlet {
+    pub(crate) fn tracking_at(&self, now: u64) -> bool {
+        self.state == TRACKING.0
+            && self.predicted_flow_g_s.is_finite()
+            && self.last_sample_us != 0
+            && self.last_sample_us <= now
+            && now - self.last_sample_us <= FRESH
+    }
+}
+
 // Pairs of public state and reason codes in pump_strength_status.h.
 type Status = (u8, u8);
 pub(super) const DISABLED: Status = (0, 1);

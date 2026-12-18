@@ -241,7 +241,7 @@ impl Core {
     pub(super) fn cleaning_handoff(&mut self, gicar: &Descriptor, now: u64) -> u32 {
         // Add hot water only. The existing button claim stays in force
         // while the first two Gicar frames start the cleaning sequence.
-        const BREW: u32 = 0x42525701;
+        const BREW: u32 = crate::snapshots::BREW_OWNER_ID;
         const WATER: [ProgramStep; 2] = {
             let mut rows = [ProgramStep {
                 duration_frames: 1,

@@ -274,7 +274,7 @@ ROOTS = OTA_COMMON | {
     "coffee_scale_live_disconnect",
     "coffee_scale_live_invalidate", "coffee_scale_task",
     "coffee_cycle_stop", "coffee_cycle_gicar", "coffee_cycle_timeout", "coffee_cycle_loss",
-    "coffee_machine_refresh", "coffee_temperature_profile", "coffee_telemetry_publish",
+    "coffee_machine_refresh", "coffee_temperature_profile", "coffee_telemetry_publish", "coffee_cycle_thermal",
     "coffee_cycle_stale", "coffee_cycle_drop", "coffee_cycle_boundary",
     "coffee_cycle_gap", "coffee_cycle_egress", "coffee_cycle_lcc", "coffee_cycle_event",
     "coffee_cleaning_expire", "coffee_cleaning_age",

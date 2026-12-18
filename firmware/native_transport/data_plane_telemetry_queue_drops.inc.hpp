@@ -4,7 +4,7 @@ void telemetry_apply_capture_drops(TelemetryState *state) {
     portENTER_CRITICAL(&s_lock);
     const uint32_t dropped = s_telemetry_dropped;
     portEXIT_CRITICAL(&s_lock);
-    const uint32_t previous = state->telemetry_dropped_seen;
+    const uint32_t previous = state->cycle->telemetry_dropped_seen;
     const uint64_t observed_us = now_us();
     if (telemetry_apply_drop_count(state, dropped, observed_us))
         machine_event_push_gap(dropped - previous, observed_us);

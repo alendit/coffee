@@ -157,6 +157,7 @@ typedef struct {
     uint8_t gicar_egress_gap_active;
     uint64_t last_frame_us;
     uint64_t powered_at_us;
+    uint64_t thermal_last_sample_us;
     uint32_t lcc_bytes;
     uint32_t gicar_bytes;
     uint32_t sequence;
@@ -165,6 +166,15 @@ typedef struct {
     uint8_t powered;
     uint8_t stale_gap_active;
 } coffee_cycle_t;
+
+typedef struct {
+    uint64_t at_us;
+    uint64_t output_us;
+    int32_t output_flow;
+    float display_offset_c;
+    uint8_t output_valid;
+    uint8_t pending;
+} coffee_thermal_reading_t;
 
 #ifdef __cplusplus
 class CoffeeCycle {

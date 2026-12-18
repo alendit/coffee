@@ -13,7 +13,7 @@ const SHOT: u8 = 3;
 const LAST_SHOT: u8 = 4;
 pub(super) const POWER_OR_TELEMETRY: u8 = 6;
 const TX_ENQUEUED: u8 = 0x10;
-const _: () = assert!(size_of::<Cycle>() <= 216);
+const _: () = assert!(size_of::<Cycle>() <= 224);
 
 impl Cycle {
     pub(super) fn boundary(&mut self, rec: &mut Recorder, at: u64) {

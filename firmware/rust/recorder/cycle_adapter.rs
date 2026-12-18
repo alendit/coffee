@@ -170,3 +170,16 @@ extern "C" fn coffee_telemetry_route(
 ) {
     c.route(s, rec, r, turn);
 }
+
+#[unsafe(no_mangle)]
+extern "C" fn coffee_cycle_thermal(
+    c: &mut Cycle,
+    s: &mut Signals,
+    rec: &mut Recorder,
+    brew: &super::Status,
+    meter: &MeterView,
+    inlet: &super::Inlet,
+    input: &super::ThermalReading,
+) {
+    input.observe(c, s, rec, brew, meter, inlet);
+}

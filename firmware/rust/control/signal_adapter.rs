@@ -72,8 +72,8 @@ mod witness {
         let mut session = [0; 64];
         copy_id(&mut session, bytes);
         match owner {
-            0x42525702 => brew::button_release(&session),
-            0x42525703 => brew::output_release(&session),
+            crate::snapshots::BREW_BUTTON_OWNER_ID => brew::button_release(&session),
+            crate::snapshots::BREW_OUTPUT_OWNER_ID => brew::output_release(&session),
             _ => brew::release(&session, owner),
         }
     }

@@ -7,7 +7,6 @@ struct TelemetryState {
     CoffeeShotRecorder shot_recorder{};
     coffee_brew_status_t thermal_brew_status = {};
     coffee_drive_inlet_t thermal_flow = {};
-    uint64_t thermal_last_sample_us = 0;
     coffee_bookoo_timer_phase_observer_t bookoo_timer_phase = {};
     uint32_t stop_input_lifecycle_epoch = 0;
     uint32_t stop_input_run_generation = 0;

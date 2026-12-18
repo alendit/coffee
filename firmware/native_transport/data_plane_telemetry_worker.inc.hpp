@@ -5,8 +5,6 @@ extern "C" void telemetry_service(TelemetryTurn &turn) {
         coffee_startup_diagnostics_worker(
             "telemetry_task_enter", "telemetry", "enter", nullptr);
         xSemaphoreGive(s_telemetry_startup);
-        telemetry.temperature_c = NAN;
-        telemetry.sensor_c = NAN;
         telemetry_sync_scale_readiness(&telemetry, now_us());
         coffee_startup_diagnostics_worker(
             "telemetry_worker_ready", "telemetry", "ok", nullptr);

@@ -101,6 +101,7 @@ const RECORDS: &[(&str, &str)] = &[
     ("shot_loss", "ShotLoss"),
     ("uart_transfer", "UartTransfer"),
     ("shot_scale_metrics", "Metrics"),
+    ("thermal_reading", "ThermalReading"),
     ("shot_thermal_observation", "ThermalObservation"),
     ("shot_thermal_sample", "ThermalSample"),
     ("shot_live_summary", "Live"),
@@ -550,6 +551,19 @@ fn main() {
         sizes["COFFEE_TELEMETRY_FRESH_MS"]
     )
     .unwrap();
+    for key in [
+        "BREW_OWNER_ID",
+        "BREW_BUTTON_OWNER_ID",
+        "BREW_OUTPUT_OWNER_ID",
+    ] {
+        let prefix = format!("#define COFFEE_{key} 0x");
+        let value = source
+            .lines()
+            .find_map(|s| s.strip_prefix(&prefix))
+            .unwrap();
+        let value = u32::from_str_radix(value.trim_end_matches('U'), 16).unwrap();
+        writeln!(out, "pub const {key}:u32={value};").unwrap();
+    }
     for (name, rust) in RECORDS {
         let end = format!("}} coffee_{name}_t;");
         let (prefix, _) = source

@@ -224,7 +224,7 @@ int main() {
                                  "void reset_steam_mode_after_gap(")
         steam_button = extract(source, "bool observe_steam_button(",
                                "bool observe_lcc_pump_command(")
-        publish = extract(source, "void heater_prune(", "int32_t thermal_milli(")
+        publish = extract(source, "void heater_prune(", 'extern "C" void coffee_cycle_thermal(')
         publish += "\nstatic void sample_shot_thermal_context("
         publish += "TelemetryState *, uint64_t, float) {}\n"
         publish += extract(source, "void publish_machine_snapshot(",

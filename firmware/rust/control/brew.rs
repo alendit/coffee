@@ -5,7 +5,7 @@
 use super::{signal_adapter as port, *};
 
 type Session = [u8; 64];
-const OUTPUT: u32 = 0x42525703;
+const OUTPUT: u32 = crate::snapshots::BREW_OUTPUT_OWNER_ID;
 const LEASE_MS: u32 = 500;
 
 fn matches(c: &Core, id: &Session) -> bool {

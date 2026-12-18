@@ -16,6 +16,7 @@ mod projection;
 mod routing;
 mod stream;
 mod thermal;
+mod thermal_input;
 use crate::transport::capture::{Record, recording::Parser};
 use backlog::Pending;
 use bridge::Port;

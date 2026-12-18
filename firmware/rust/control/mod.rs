@@ -340,5 +340,5 @@ impl Port {
     }
 }
 const WATER_LEASE: u64 = 500_000;
-const BUTTON_OWNER: u32 = 0x42525702;
+const BUTTON_OWNER: u32 = crate::snapshots::BREW_BUTTON_OWNER_ID;
 mod schedule;

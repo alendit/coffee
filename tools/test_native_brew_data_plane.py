@@ -732,9 +732,8 @@ int main(void) {
             shutil.which("g++")
         self.assertIsNotNone(compiler, "a C++ host compiler is required")
         source = read_native_source("data_plane.cpp")
-        milli = _extract_function(source, "int32_t thermal_milli(")
-        sampler = _extract_function(
-            source, "void sample_shot_thermal_context(")
+        sampler = source[source.index('extern "C" void coffee_cycle_thermal('):
+                         source.index('__attribute__((noinline))\nvoid publish_machine_snapshot(')]
         harness = r'''
 #include <assert.h>
 #include <math.h>
@@ -747,19 +746,8 @@ int main(void) {
 #include "shot_store.h"
 #include "pump_strength_state.hpp"
 
-enum { COFFEE_BREW_OWNER_ID = 0x42525701U,
-       COFFEE_BREW_OUTPUT_OWNER_ID = 0x42525703U };
-typedef struct {
-    uint8_t engaged;
-    uint8_t control_mode;
-    uint8_t brew_override_enabled;
-    uint8_t armed;
-    uint8_t brew_path_owner_active;
-    uint8_t brew_path_pump_on;
-    uint8_t brew_path_valve_on;
-    uint8_t reserved_path;
-    float total_demand;
-} coffee_brew_status_t;
+#include "brew_runtime.h"
+#include "shot_recorder.h"
 static int s_lock;
 #define COFFEE_RECIPE_FIXTURE 1
 #include "shot_recipes.hpp"
@@ -773,48 +761,27 @@ static coffee_brew_status_t s_runtime_status;
 void coffee_brew_runtime_status(coffee_brew_status_t *status) {
     *status = s_runtime_status;
 }
-struct FakeRecorder {
-    bool is_active;
-    bool trace_active;
-    bool cup_valid;
-    uint64_t cup_at_us;
-    coffee_shot_live_summary_t live;
+struct Samples {
     coffee_shot_thermal_sample_t last;
     uint32_t count;
-    bool active() const { return is_active; }
-    bool thermal_recording_active() const { return trace_active; }
-    bool thermal_cup_onset(uint64_t *at_us) const {
-        if (!trace_active || !cup_valid) return false;
-        *at_us = cup_at_us;
-        return true;
-    }
-    void live_summary(coffee_shot_live_summary_t *summary) const {
-        *summary = live;
-    }
-    void thermal_observation(
-        const coffee_shot_thermal_observation_t &observation) {
-        last = observation.sample;
-        ++count;
-    }
 };
+static bool emit(void *context, coffee_shot_event_t *event, uint32_t *loss) {
+    *loss = 0;
+    if (event->type == COFFEE_SHOT_EVENT_THERMAL) {
+        auto &samples = *static_cast<Samples *>(context);
+        samples.last = event->thermal;
+        ++samples.count;
+    }
+    return true;
+}
 struct TelemetryState {
-    FakeRecorder shot_recorder;
-    coffee_brew_status_t thermal_brew_status;
-    coffee_shot_live_summary_t thermal_live_summary;
-    coffee_drive_inlet_t thermal_flow;
-    uint64_t thermal_last_sample_us;
+    CoffeeShotRecorder shot_recorder{};
     CoffeeCycle cycle{};
-    struct {
-        uint64_t sensor_rx_us, heater_actual_rx_us;
-        uint64_t reported_output_flow_rx_us, pump_model_flow_rx_us;
-        uint16_t heater_actual_permille;
-        int32_t reported_output_flow_cg_s, pump_model_flow_milli_g_s;
-        uint8_t heater_actual_valid, reported_output_flow_valid;
-        uint8_t pump_model_flow_valid;
-    } brew_input;
+    coffee_brew_status_t thermal_brew_status;
+    coffee_drive_inlet_t thermal_flow;
+    coffee_brew_input_t brew_input;
     CoffeeMeter meter;
 };
-static constexpr uint32_t kFreshMs = 5000;
 static void publish_scale_flow(uint64_t received_us, int32_t flow_cg_s) {
     const BrewObservationStopRun run =
         s_brew_observations.stop_input_run_locked();
@@ -829,7 +796,7 @@ static void publish_scale_flow(uint64_t received_us, int32_t flow_cg_s) {
     s_brew_observations.publish_stop_input_locked(&snapshot,
         run.run_generation, run.lifecycle_epoch, received_us, &changes);
 }
-''' + milli + "\n" + sampler + r'''
+''' + sampler + r'''
 int main() {
     TelemetryState state = {};
     const uint64_t now = 10000000ULL;
@@ -838,12 +805,40 @@ int main() {
     state.meter.step(COFFEE_METER_HEATER, now - 900000ULL, true);
     state.meter.step(COFFEE_METER_HEATER, now - 100000ULL, false);
     state.brew_input.sensor_rx_us = now - 1000;
-    state.shot_recorder.is_active = true;
-    state.shot_recorder.trace_active = true;
-    state.shot_recorder.cup_valid = true;
-    state.shot_recorder.cup_at_us = now - 50000;
-    state.shot_recorder.live.preinfusion.has_bloom_start_us = 1;
-    state.shot_recorder.live.preinfusion.bloom_start_us = now - 100;
+    Samples samples = {};
+    auto &recorder = state.shot_recorder;
+    recorder.configure(emit, &samples, nullptr, nullptr);
+    coffee_shot_scale_event_t scale = {};
+    scale.kind = COFFEE_SHOT_SCALE_QUALITY;
+    scale.reason = COFFEE_SHOT_SCALE_REASON_DEVICE_SELECTION;
+    scale.address_type = 1;
+    scale.address[0] = 0x65;
+    scale.count = 1;
+    scale.received_us = now - 1700000;
+    recorder.scale_event(scale);
+    scale.reason = COFFEE_SHOT_SCALE_REASON_STREAM_READY;
+    scale.received_us += 10000;
+    recorder.scale_event(scale);
+    auto weigh = [&](uint64_t at, int32_t weight) {
+        scale.kind = COFFEE_SHOT_SCALE_SAMPLE;
+        scale.reason = COFFEE_SHOT_SCALE_REASON_NONE;
+        scale.generation = 1;
+        ++scale.scale_sequence;
+        scale.received_us = at;
+        scale.weight_cg = scale.filtered_weight_cg = weight;
+        scale.reported_flow_cg_s = weight ? 180 : 0;
+        recorder.scale_event(scale);
+        recorder.advance_scale_watermark(at);
+    };
+    for (uint64_t at = now - 1600000; at < now; at += 100000) weigh(at, 0);
+    coffee_shot_start_t shot = {};
+    strcpy(shot.id, "thermal");
+    strcpy(shot.recipe_id, "espresso");
+    shot.recipe_revision = 1;
+    recorder.native_request(now - 1000000, shot.id, &shot);
+    recorder.native_admission(now - 900000);
+    recorder.native_start(now);
+    assert(recorder.active() && recorder.thermal_recording_active());
     s_pump.state.flow.state = COFFEE_PUMP_FLOW_TRACKING;
     s_pump.state.flow.predicted_flow_g_s = 1.45f;
     s_pump.state.flow.last_sample_us = now - 1000;
@@ -859,8 +854,8 @@ int main() {
     publish_scale_flow(now - 1000U, 180);
     state.meter.step(COFFEE_METER_SETTLE, now);
     sample_shot_thermal_context(&state, now, 10.0f);
-    const coffee_shot_thermal_sample_t &bloom = state.shot_recorder.last;
-    assert(state.shot_recorder.count == 1);
+    const coffee_shot_thermal_sample_t &bloom = samples.last;
+    assert(samples.count == 1);
     assert(bloom.sensor_temperature_valid &&
         bloom.sensor_temperature_milli_c == 104000);
     assert(bloom.display_offset_valid && bloom.display_offset_milli_c == 10000);
@@ -878,13 +873,16 @@ int main() {
         bloom.water_load_source == COFFEE_SHOT_WATER_LOAD_NONE &&
         bloom.water_load_milli_g_s == 0);
 
+    s_runtime_status.brew_path_pump_on = 1;
+    s_pump.state.flow.last_sample_us = now;
     state.meter.step(COFFEE_METER_SETTLE, now + 500000ULL);
     sample_shot_thermal_context(&state, now + 500000ULL, 10.0f);
-    assert(state.shot_recorder.count == 1);  // Existing 1 Hz recorder cadence.
-    state.shot_recorder.is_active = false;
-    state.shot_recorder.trace_active = true;
-    state.shot_recorder.cup_valid = true;
-    state.shot_recorder.cup_at_us = now + 500000ULL;
+    assert(samples.count == 1);  // Recorder cadence must not gate control.
+    assert(state.brew_input.pump_model_flow_valid &&
+           state.brew_input.pump_model_flow_milli_g_s == 1450);
+    for (int i = 1; i < 10; ++i) weigh(now + 100000ULL * i, i * 18);
+    uint64_t onset = 0;
+    assert(recorder.thermal_cup_onset(&onset) && onset > now && onset < now + 1000000);
     s_recipes.seed_status().recording_pending = true;
     s_runtime_status.brew_path_owner_active = 1;
     s_runtime_status.brew_path_pump_on = 1;
@@ -893,39 +891,38 @@ int main() {
     s_pump.state.flow.last_sample_us = now + 999000ULL;
     state.meter.step(COFFEE_METER_SETTLE, now + 1000000ULL);
     sample_shot_thermal_context(&state, now + 1000000ULL, 10.0f);
-    assert(state.shot_recorder.count == 2);
-    assert(state.shot_recorder.last.pump_inlet_estimate_valid &&
-        state.shot_recorder.last.pump_inlet_estimate_milli_g_s == 1450 &&
-        state.shot_recorder.last.pump_inlet_estimate_source ==
+    assert(samples.count == 2);
+    assert(samples.last.pump_inlet_estimate_valid &&
+        samples.last.pump_inlet_estimate_milli_g_s == 1450 &&
+        samples.last.pump_inlet_estimate_source ==
             COFFEE_SHOT_FLOW_SOURCE_PUMP_MODEL);
-    assert(state.shot_recorder.last.water_load_source ==
+    assert(samples.last.water_load_source ==
         COFFEE_SHOT_WATER_LOAD_REPORTED_OUTPUT &&
-        state.shot_recorder.last.water_load_valid &&
-        state.shot_recorder.last.water_load_milli_g_s == 1800);
-    assert(state.shot_recorder.last.pump_on &&
-        state.shot_recorder.last.valve_on);
+        samples.last.water_load_valid &&
+        samples.last.water_load_milli_g_s == 1800);
+    assert(samples.last.pump_on &&
+        samples.last.valve_on);
     s_recipes.seed_status().recording_pending = false;
-    state.shot_recorder.trace_active = false;
     s_runtime_status.brew_path_owner_active = 0;
     s_runtime_status.brew_path_pump_on = 0;
     s_runtime_status.brew_path_valve_on = 0;
     state.meter.step(COFFEE_METER_SETTLE, now + 2000000ULL);
     sample_shot_thermal_context(&state, now + 2000000ULL, 10.0f);
-    assert(state.shot_recorder.count == 3);
-    assert(state.shot_recorder.last.path_owner_id == 0 &&
-        !state.shot_recorder.last.pump_on &&
-        !state.shot_recorder.last.valve_on &&
-        state.shot_recorder.last.water_load_valid &&
-        state.shot_recorder.last.water_load_milli_g_s == 0 &&
-        state.shot_recorder.last.water_load_source ==
+    assert(samples.count == 3);
+    assert(samples.last.path_owner_id == 0 &&
+        !samples.last.pump_on &&
+        !samples.last.valve_on &&
+        samples.last.water_load_valid &&
+        samples.last.water_load_milli_g_s == 0 &&
+        samples.last.water_load_source ==
             COFFEE_SHOT_WATER_LOAD_NONE);
     state.meter.step(COFFEE_METER_SETTLE, now + 6000000ULL);
     sample_shot_thermal_context(&state, now + 6000000ULL, 10.0f);
-    assert(state.shot_recorder.count == 4);
-    assert(!state.shot_recorder.last.sensor_temperature_valid &&
-        !state.shot_recorder.last.reported_output_flow_valid &&
-        !state.shot_recorder.last.pump_inlet_estimate_valid &&
-        !state.shot_recorder.last.heater_actual_valid);
+    assert(samples.count == 4);
+    assert(!samples.last.sensor_temperature_valid &&
+        !samples.last.reported_output_flow_valid &&
+        !samples.last.pump_inlet_estimate_valid &&
+        !samples.last.heater_actual_valid);
     puts("PASS production DataPlane thermal sample producer");
     return 0;
 }
@@ -939,7 +936,8 @@ int main() {
             built = subprocess.run([
                 compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
                 "-I", str(ROOT / "firmware/native_transport"),
-                str(harness_path), *rust_link_args(), "-o", str(executable),
+                str(harness_path), str(ROOT / "firmware/native_transport/shot_recorder.cpp"),
+                *rust_link_args(), "-o", str(executable),
             ], cwd=ROOT, text=True, capture_output=True, timeout=30)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             result = subprocess.run([str(executable)], cwd=ROOT,
