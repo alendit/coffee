@@ -1,5 +1,6 @@
 #pragma once
 #include "control_core.h"
+#include "generated_commands.h"
 
 // A queue copies the same bounded record the worker uses for RX. A
 // driver cannot retain any pointer after the synchronous operation.
@@ -71,6 +72,16 @@ typedef struct {
 #ifdef __cplusplus
 extern "C" {
 #endif
+uint64_t coffee_uart_command_io(uint8_t op, coffee_uart_transfer_t *item, void **handle);
+#ifdef ESP_PLATFORM
+uint8_t coffee_command_submit(unsigned direction, const uint8_t *bytes, size_t length,
+                              coffee_command_receipt_t *out);
+#else
+typedef uint64_t (*coffee_uart_submit_fn)(uint8_t, coffee_uart_transfer_t *, void **);
+uint8_t coffee_command_submit(unsigned direction, const uint8_t *bytes, size_t length,
+                              coffee_command_receipt_t *out, coffee_uart_submit_fn io);
+#endif
+
 // The supervisor alone calls the synchronous driver. Only PUBLISH may
 // borrow a view. No adapter can mutate the live lifecycle or retain a view.
 #define COFFEE_PAIR_RESET 1U

@@ -65,6 +65,7 @@ unsafe extern "C" fn coffee_command_drain(port: u8) -> u8 {
     }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_command_begin(
     port: u8,
@@ -107,6 +108,7 @@ unsafe extern "C" fn coffee_command_cancel(port: u8, id: u32) {
     unsafe { locked(|state| state.cancel(usize::from(port), id)) }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_command_submitted(
     id: u32,

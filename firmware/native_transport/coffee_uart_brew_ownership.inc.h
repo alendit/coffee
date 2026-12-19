@@ -86,17 +86,6 @@ bool coffee_uart_startup_prime_release(uint32_t generation,
     return owned;
 }
 
-void coffee_uart_startup_prime_preempt(void) {
-    if (coffee_uart.control_lock == NULL ||
-        xSemaphoreTake(coffee_uart.control_lock, portMAX_DELAY) != pdTRUE)
-        return;
-    const bool was_active = coffee_control_authority(&COFFEE_CONTROL_CORE).prime_held;
-    coffee_control_startup_prime_preempt(&COFFEE_CONTROL_CORE);
-    control_sync_owned_mask_locked();
-    xSemaphoreGive(coffee_uart.control_lock);
-    if (was_active) coffee_data_plane_pump_strength_startup_notify();
-}
-
 void coffee_uart_startup_prime_cancel(void) {
     if (coffee_uart.control_lock == NULL ||
         xSemaphoreTake(coffee_uart.control_lock, portMAX_DELAY) != pdTRUE)

@@ -34,8 +34,6 @@ def session_object(path, *, replay=False):
         "static bool control_claim_pending_begin(",
         "static bool control_claim_pending_end(",
         "static bool control_commands_settled(uint8_t mask) {",
-        "static bool coffee_uart_startup_prime_generated_command_allowed(",
-        "void coffee_uart_startup_prime_preempt(void) {",
     )
     if replay:
         functions += (

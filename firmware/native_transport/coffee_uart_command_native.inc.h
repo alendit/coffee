@@ -1,51 +1,47 @@
-typedef enum {
-    COMMAND_ACCEPTED = COFFEE_ISSUE_ACCEPTED, COMMAND_INVALID, COMMAND_OFFLINE,
-    COMMAND_OWNED = COFFEE_ISSUE_OWNED, COMMAND_NO_WORKER = COFFEE_ISSUE_NO_WORKER,
-    COMMAND_NO_RECEIPT = COFFEE_ISSUE_NO_RECEIPT,
-} command_result_t;
-
-static command_result_t enqueue_command_native(coffee_direction_t direction,
-        const uint8_t *payload, size_t length, coffee_command_receipt_t *snapshot) {
-    if (!coffee_validate_egress_bytes(direction, payload, length)) return COMMAND_INVALID;
-    if (!generated_command_running()) return COMMAND_OFFLINE;
-    if (direction == COFFEE_DIR_LCC_TO_GICAR) {
-        bool startup_prime_active = false;
-        if (coffee_uart.control_lock != NULL &&
-            xSemaphoreTake(coffee_uart.control_lock,
-                           portMAX_DELAY) == pdTRUE) {
-            startup_prime_active = coffee_control_authority(&COFFEE_CONTROL_CORE).prime_active;
-            xSemaphoreGive(coffee_uart.control_lock);
-        }
-        if (startup_prime_active) {
-            coffee_uart_startup_prime_preempt();
-            control_sync_owned_mask();
-        }
+// Synchronous primitive operations. SNAPSHOT returns a queue handle and
+// leaves the UART state lock held for the Rust ledger reservation.
+uint64_t coffee_uart_command_io(uint8_t op, coffee_uart_transfer_t *item, void **handle) {
+    switch (op) {
+    case COFFEE_ISSUE_RUNNING:
+        return generated_command_running();
+    case COFFEE_ISSUE_CLOCK:
+        return (uint64_t)esp_timer_get_time();
+    case COFFEE_ISSUE_BORROW:
+        if (!coffee_uart.control_lock ||
+            xSemaphoreTake(coffee_uart.control_lock, portMAX_DELAY) != pdTRUE)
+            return 0;
+        *handle = &COFFEE_CONTROL_CORE;
+        return 1;
+    case COFFEE_ISSUE_PUBLISH:
+        control_sync_owned_mask_locked();
+        return 1;
+    case COFFEE_ISSUE_RELEASE:
+        xSemaphoreGive(coffee_uart.control_lock);
+        return 1;
+    case COFFEE_ISSUE_NOTIFY:
+        coffee_data_plane_pump_strength_startup_notify();
+        return 1;
+    case COFFEE_ISSUE_SNAPSHOT: {
+        const unsigned port = item->direction;
+        state_lock();
+        item->run_generation = coffee_uart.run_generation;
+        *handle = coffee_uart.command_queues[port];
+        return (*handle ? COFFEE_ISSUE_QUEUE : 0) |
+            (coffee_uart.worker_queue_sets[port] ? COFFEE_ISSUE_MEMBER : 0) |
+            (coffee_uart.workers[port] ? COFFEE_ISSUE_WORKER : 0) |
+            (coffee_client_running(coffee_uart.published_lifecycle.state,
+                coffee_uart.start_committed, coffee_uart.stop_requested,
+                coffee_uart.async_fault) ? COFFEE_ISSUE_LIVE : 0);
     }
-    const bool startup_cleanup_allowed =
-        coffee_uart_startup_prime_generated_command_allowed(direction);
-    const uint64_t queued_at_us = (uint64_t)esp_timer_get_time();
-    coffee_uart_transfer_t command = {
-        .direction = (uint8_t)direction, .length = (uint8_t)length,
-    };
-    memcpy(command.bytes, payload, length);
-    state_lock();
-    QueueHandle_t queue = coffee_uart.command_queues[direction];
-    const bool worker = queue && coffee_uart.worker_queue_sets[direction] &&
-        coffee_uart.workers[direction] && coffee_client_running(
-            coffee_uart.published_lifecycle.state, coffee_uart.start_committed,
-            coffee_uart.stop_requested, coffee_uart.async_fault);
-    const command_result_t result = (command_result_t)coffee_command_begin(
-        command.direction, command.length,
-        queued_at_us, worker, startup_cleanup_allowed, &command.id, snapshot);
-    if (!command.id) {
+    case COFFEE_ISSUE_LOCK:
+        state_lock();
+        return 1;
+    case COFFEE_ISSUE_UNLOCK:
         state_unlock();
-        return result;
+        return 1;
+    case COFFEE_ISSUE_SEND:
+        return xQueueSend((QueueHandle_t)*handle, item, 0) == pdTRUE;
+    default:
+        return 0;
     }
-    command.run_generation = coffee_uart.run_generation;
-    state_unlock();
-    const bool sent = xQueueSend(queue, &command, 0) == pdTRUE;
-    state_lock();
-    coffee_command_submitted(command.id, sent, snapshot);
-    state_unlock();
-    return COMMAND_ACCEPTED;
 }

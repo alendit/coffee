@@ -195,7 +195,6 @@ bool coffee_uart_startup_prime_start(uint32_t generation, uint32_t on_us);
 bool coffee_uart_startup_prime_current(uint32_t generation);
 bool coffee_uart_startup_prime_release(uint32_t generation,
                                        bool queue_safe_off);
-void coffee_uart_startup_prime_preempt(void);
 void coffee_uart_startup_prime_cancel(void);
 #ifdef __cplusplus
 }

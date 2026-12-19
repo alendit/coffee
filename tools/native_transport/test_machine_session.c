@@ -86,9 +86,23 @@ extern int64_t esp_timer_get_time(void);
 static int64_t esp_timer_get_time(void) { return 1000; }
 #endif
 static unsigned submissions;
+static bool complete_during_submit;
 static int xQueueSend(void *queue, const coffee_uart_transfer_t *item, int wait) {
     assert(queue && item->length && !locked && !wait);
+    assert(item->direction<2 && queue == coffee_uart.command_queues[item->direction]);
+    assert(item->run_generation == coffee_uart.run_generation);
     ++submissions;
+    if (complete_during_submit) {
+        assert(item->length==4 && !memcmp(item->bytes, "\x80\x11\x02\x03", 4));
+        state_lock();
+        assert(coffee_command_take(item->direction,item->id));
+        assert(!coffee_command_finish(item->direction,item->id,
+            COFFEE_FORWARD_COMPLETE,item->length,
+            (uint64_t)esp_timer_get_time()+50));
+        assert(coffee_command_drain(item->direction)==COFFEE_ISSUE_WAIT);
+        state_unlock();
+        return pdTRUE;
+    }
     return 0; // Simulate a full queue so the owner must unwind its reservation.
 }
 static void control_sync_injection_receipt(unsigned direction) { (void)direction; }
@@ -198,7 +212,11 @@ int main(void) {
     assert(coffee_machine_attach(second, profile) == MACHINE_PROFILE_MISMATCH);
     coffee_command_receipt_t receipt;
     const uint8_t bytes[] = {0x80, 0x11, 0x02, 0x03};
-    assert(enqueue_command_native(1, bytes, 1, &receipt) == COMMAND_NO_WORKER);
+    uint8_t oversize[65] = {0};
+    assert(coffee_command_submit(0, bytes, 0, &receipt, coffee_uart_command_io) == COFFEE_ISSUE_INVALID);
+    assert(coffee_command_submit(0, oversize, sizeof(oversize), &receipt, coffee_uart_command_io) == COFFEE_ISSUE_INVALID);
+    assert(coffee_command_submit(256, bytes, 1, &receipt, coffee_uart_command_io) == COFFEE_ISSUE_INVALID);
+    assert(coffee_command_submit(1, bytes, 1, &receipt, coffee_uart_command_io) == COFFEE_ISSUE_NO_WORKER);
     assert(!submissions);
     coffee_uart.workers[1] = coffee_uart.worker_queue_sets[1] = coffee_uart.command_queues[1] = &core;
     // One claimant cannot release another's barrier. A failed operation
@@ -206,17 +224,17 @@ int main(void) {
     assert(control_claim_pending_begin(3));
     assert(control_claim_pending_begin(1));
     assert(control_claim_pending_end(3));
-    assert(enqueue_command_native(0, bytes, 1, &receipt) == COMMAND_OWNED);
-    assert(enqueue_command_native(1, bytes, 1, &receipt) == COMMAND_ACCEPTED);
+    assert(coffee_command_submit(0, bytes, 1, &receipt, coffee_uart_command_io) == COFFEE_ISSUE_OWNED);
+    assert(coffee_command_submit(1, bytes, 1, &receipt, coffee_uart_command_io) == COFFEE_ISSUE_ACCEPTED);
     for (unsigned i = 1; i < UINT8_MAX; ++i) assert(control_claim_pending_begin(1));
     assert(!control_claim_pending_begin(3));
     assert(!control_claim_pending_end(3));
-    assert(enqueue_command_native(1, bytes, 1, &receipt) == COMMAND_ACCEPTED);
+    assert(coffee_command_submit(1, bytes, 1, &receipt, coffee_uart_command_io) == COFFEE_ISSUE_ACCEPTED);
     for (unsigned i = 1; i < UINT8_MAX; ++i) assert(control_claim_pending_end(1));
-    assert(enqueue_command_native(0, bytes, 1, &receipt) == COMMAND_OWNED);
+    assert(coffee_command_submit(0, bytes, 1, &receipt, coffee_uart_command_io) == COFFEE_ISSUE_OWNED);
     assert(control_claim_pending_end(1));
     assert(!control_claim_pending_end(1));
-    assert(enqueue_command_native(0, bytes, 1, &receipt) == COMMAND_ACCEPTED);
+    assert(coffee_command_submit(0, bytes, 1, &receipt, coffee_uart_command_io) == COFFEE_ISSUE_ACCEPTED);
     assert(submissions == 3 && receipt.id && receipt.error == COFFEE_ERR_BUSY);
     assert(generated_commands_settled_locked(3));
     // The global capacity can fill before the other queue receives any
@@ -228,7 +246,7 @@ int main(void) {
         assert(reservations[i]);
     }
     const uint32_t previous = receipt.id;
-    assert(enqueue_command_native(0, bytes, 1, &receipt) == COMMAND_ACCEPTED);
+    assert(coffee_command_submit(0, bytes, 1, &receipt, coffee_uart_command_io) == COFFEE_ISSUE_ACCEPTED);
     assert(receipt.id && receipt.id != previous && receipt.error == COFFEE_ERR_BUSY);
     assert(submissions == 3 && !generated_commands_settled_locked(3) && generated_commands_settled_locked(1));
     coffee_command_receipt_t failed;
@@ -237,6 +255,18 @@ int main(void) {
         assert(failed.error == COFFEE_ERR_BUSY);
     }
     assert(generated_commands_settled_locked(3));
+    // A new command preempts an active startup lease. The worker can
+    // finish before send returns, but that cannot retire the reservation.
+    uint32_t priming=0;
+    assert(coffee_control_startup_prime_claim(&core,esp_timer_get_time(),100000,&priming)==COFFEE_CONTROL_OK);
+    control_sync_owned_mask();
+    assert(priming && coffee_control_owned_mask()==1);
+    complete_during_submit=true;
+    assert(coffee_command_submit(0,bytes,sizeof(bytes),&receipt,coffee_uart_command_io)==COFFEE_ISSUE_ACCEPTED);
+    complete_during_submit=false;
+    assert(receipt.id && receipt.state==2 && !receipt.error && receipt.enqueued==sizeof(bytes));
+    assert(!coffee_control_authority(&core).prime_held && !coffee_control_owned_mask());
+    assert(coffee_command_drain(0)==COFFEE_ISSUE_DONE);
     // A worker can retire the command while the sender is still returning
     // from xQueueSend. Keep the queue alive across the client exchange.
     uint32_t returning;
@@ -309,7 +339,7 @@ int main(void) {
            == COFFEE_CONTROL_OK);
 #endif
     control_sync_owned_mask();
-    assert(enqueue_command_native(0, bytes, 1, &receipt) == COMMAND_OWNED);
+    assert(coffee_command_submit(0, bytes, 1, &receipt, coffee_uart_command_io) == COFFEE_ISSUE_OWNED);
     uint8_t original[5] = {d->header, 1, 2, 3, 0};
     original[4] = coffee_protocol_checksum(original, d->checksum_start,
                                             d->checksum_end, d->checksum_mask);
@@ -340,7 +370,7 @@ int main(void) {
             assert(receipt.id);
             coffee_command_read(receipt.id, &receipt);
             assert(receipt.state == 0);
-            assert(enqueue_command_native(0, bytes, 1, &receipt) == COMMAND_OFFLINE);
+            assert(coffee_command_submit(0, bytes, 1, &receipt, coffee_uart_command_io) == COFFEE_ISSUE_OFFLINE);
             // The new client may attach before the remaining stock bytes arrive.
             assert(coffee_machine_attach(second, profile) == MACHINE_ATTACHED);
             assert(coffee_command_drain(0) == COFFEE_ISSUE_WAIT);

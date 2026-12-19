@@ -240,10 +240,8 @@ bool coffee_validate_uart_pair(const coffee_uart_config_t ports[2],
                                uint32_t minimum_baudrate,
                                uint32_t maximum_baudrate);
 bool coffee_profile_revision_matches(const char *actual, const char *expected);
-#endif
 bool coffee_validate_egress_bytes(coffee_direction_t direction,
                                   const uint8_t *bytes, size_t length);
-#ifndef ESP_PLATFORM
 coffee_forward_result_t coffee_forward_chunk(
     const uint8_t *bytes, size_t length, uint32_t max_wait_steps,
     coffee_tx_write_some_fn write_some, coffee_tx_abort_fn should_abort,

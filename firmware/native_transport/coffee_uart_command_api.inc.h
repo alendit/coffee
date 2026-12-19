@@ -62,17 +62,17 @@ static mp_obj_t coffee_uart_enqueue_command(size_t n_args,
     mp_buffer_info_t payload;
     mp_get_buffer_raise(args[1], &payload, MP_BUFFER_READ);
     coffee_command_receipt_t snapshot;
-    switch (enqueue_command_native(direction, payload.buf, payload.len, &snapshot)) {
-        case COMMAND_ACCEPTED:
+    switch (coffee_command_submit(direction, payload.buf, payload.len, &snapshot)) {
+        case COFFEE_ISSUE_ACCEPTED:
             return command_receipt_dict(&snapshot);
-        case COMMAND_INVALID:
+        case COFFEE_ISSUE_INVALID:
             mp_raise_ValueError(MP_ERROR_TEXT("command payload must contain 1..64 bytes"));
-        case COMMAND_OFFLINE:
+        case COFFEE_ISSUE_OFFLINE:
             mp_raise_msg(&mp_type_RuntimeError,
                 MP_ERROR_TEXT("native command port requires a running transport"));
-        case COMMAND_OWNED:
+        case COFFEE_ISSUE_OWNED:
             mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("control_owns_target"));
-        case COMMAND_NO_WORKER:
+        case COFFEE_ISSUE_NO_WORKER:
             mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("generated-command worker is unavailable"));
         default:
             mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("generated-command receipt ring is full"));

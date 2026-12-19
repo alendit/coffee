@@ -101,7 +101,9 @@ PRODUCER_CAP = 3072
 # Restore also runs from boot. Charge each native invocation independently.
 HISTORY = {"coffee_history_restore", "coffee_history_settings", "coffee_history_set"}
 FLOW = {"coffee_flow_restore", "coffee_flow_set"}
-IO_CLIENTS = xt.PRODUCERS | HISTORY | FLOW
+# Generated command submission includes the state and control locks,
+# the pump wake after preemption, and the queue handoff.
+IO_CLIENTS = xt.PRODUCERS | HISTORY | FLOW | {"coffee_command_submit"}
 # The two ordinary restart branches share the existing platform graph.
 # The terminal reset and Wi-Fi hook use separate walks and budgets.
 SHUTDOWN = {"esp_sync_timekeeping_timers", "vTaskSuspendAll"}
@@ -429,6 +431,14 @@ def verify(rust):
             raise ValueError(f"capture read can write settings from {name}")
         if missing := required - calls:
             raise ValueError(f"missing capture setting path from {name} to {sorted(missing)}")
+    submit = reachable([roots["coffee_command_submit"]["address"]])
+    effects = {graph[pc]["name"] for pc in submit}
+    effects.update(rust["functions"][target]["name"] for pc in submit
+                   for target in graph[pc]["callees"] if target in rust["functions"])
+    if missing := {"coffee_uart_command_io", "xQueueGenericSend",
+                   "coffee_data_plane_pump_strength_startup_notify",
+                   "coffee_control_publish_routes", "coffee_uart_lock_state"} - effects:
+        raise ValueError(f"missing UART command submission effects: {sorted(missing)}")
     for name in xt.PRODUCERS:
         producer = reachable([roots[name]["address"]])
         required = {"coffee_queue_available", "coffee_queue_send", "xQueueGenericSend",

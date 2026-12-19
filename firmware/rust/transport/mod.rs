@@ -10,6 +10,8 @@ mod receipt_adapter;
 pub(crate) use receipt_adapter::locked as with_commands_locked;
 pub(crate) use receipts::Commands;
 mod receipts;
+mod submit;
+mod submit_adapter;
 mod worker;
 mod worker_adapter;
 
@@ -81,6 +83,7 @@ pub extern "C" fn coffee_validate_uart_pair(
     true
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_validate_egress_bytes(
     direction: u32,
