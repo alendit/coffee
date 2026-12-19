@@ -288,6 +288,7 @@ unsafe extern "C" fn coffee_scale_disconnected_locked(
     }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_recover_locked(
     error: i32,
@@ -374,6 +375,40 @@ pub(super) fn tare_reply(link: &crate::snapshots::RadioLink) -> Option<super::Ev
         delivered,
         link.received_us,
     ))
+}
+
+#[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+pub(super) fn recover(error: i32, now: u64, invalid: i32) -> Option<(u16, u32)> {
+    use super::lifecycle::link::Recovery;
+    manager(|owner| {
+        let before = owner.link_view();
+        let action = owner.recover_link(error, now, true);
+        if matches!(action, Recovery::Terminate | Recovery::Wait) {
+            let status = if error == 0 { invalid } else { error };
+            // SAFETY: the manager lock covers both owners. Cancel the timer
+            // against the old generation before requesting termination.
+            unsafe {
+                super::timer::adapter::locked(|timer, _| {
+                    super::timer::coffee_bookoo_timer_connection_lost(
+                        Some(timer),
+                        before.generation,
+                        status,
+                    );
+                })
+            };
+        }
+        matches!(action, Recovery::Terminate).then_some((before.handle, before.generation))
+    })
+}
+
+#[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+pub(super) fn timer_expired(now: u64) -> bool {
+    // SAFETY: timer access is serialized by the same manager lock.
+    manager(|_| unsafe {
+        super::timer::adapter::locked(|timer, _| {
+            super::timer::coffee_bookoo_timer_expire(Some(timer), now)
+        })
+    })
 }
 
 #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]

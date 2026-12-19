@@ -96,19 +96,6 @@ static bool request_conflicts_with_brew_timer_write(
 
 #include "coffee_ble_publication.inc.h"
 
-static void process_timers(uint64_t now_us) {
-    portENTER_CRITICAL(&owner_mux);
-    const bool brew_timer_timeout =
-        coffee_timer_expire(now_us);
-    portEXIT_CRITICAL(&owner_mux);
-    if (brew_timer_timeout) begin_reconnect(ESP_ERR_TIMEOUT);
-    portENTER_CRITICAL(&owner_mux);
-#ifdef COFFEE_BLE_ATT_RX_DIAG
-    (void)coffee_scale_att_trace_expire(now_us);
-#endif
-    portEXIT_CRITICAL(&owner_mux);
-}
-
 // Select the deadlines under their respective locks. The manager decides
 // when to sleep and never uses zero to stand for an absent deadline.
 static void sample_deadlines(coffee_radio_turn_t *turn) {
@@ -234,7 +221,9 @@ int coffee_scale_service(uint8_t command, coffee_radio_turn_t *turn,
     case COFFEE_RADIO_CLOCK:
         turn->now_us = (uint64_t)esp_timer_get_time();
         break;
-    case COFFEE_RADIO_RETRY: begin_reconnect(turn->result); break;
+    case COFFEE_RADIO_TERMINATE:
+        return COFFEE_BLE_TERMINATE(turn->link.connection, turn->link.generation,
+            COFFEE_SCALE_LINK_DIAG_ORIGIN_RECONNECT_ERROR, BLE_ERR_REM_USER_CONN_TERM);
     case COFFEE_RADIO_READBACK:
 #ifdef COFFEE_BLE_ATT_RX_DIAG
         start_cccd_readback(turn->link.connection, turn->handles.cccd);
@@ -244,7 +233,11 @@ int coffee_scale_service(uint8_t command, coffee_radio_turn_t *turn,
     case COFFEE_RADIO_PROBE_RESULT: publish_probe_result(turn); break;
 #endif
     case COFFEE_RADIO_TIMEOUTS:
-        process_timers(turn->now_us);
+#ifdef COFFEE_BLE_ATT_RX_DIAG
+        portENTER_CRITICAL(&owner_mux);
+        (void)coffee_scale_att_trace_expire(turn->now_us);
+        portEXIT_CRITICAL(&owner_mux);
+#endif
         break;
     case COFFEE_RADIO_DETACH: return detach_samples(turn, batch);
     case COFFEE_RADIO_RECORD: return coffee_data_plane_scale_event(event);

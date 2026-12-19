@@ -152,9 +152,26 @@ impl Manager<'_> {
         }
     }
 
+    #[inline(never)]
+    fn retry(&mut self) {
+        self.io(CLOCK);
+        if let Some((handle, generation)) = super::super::lifecycle_adapter::recover(
+            self.turn.result,
+            self.turn.now_us,
+            self.turn.config.invalid_state,
+        ) {
+            self.turn.link.connection = handle;
+            self.turn.link.generation = generation;
+            let status = self.io(TERMINATE);
+            if status != 0 {
+                with_lifecycle(|owner| owner.fail(super::super::lifecycle::CONNECT_STAGE, status));
+            }
+        }
+    }
+
     fn connection_failure(&mut self, stage: u32, status: i32) {
         self.turn.result = status;
-        self.io(RETRY);
+        self.retry();
         with_lifecycle(|owner| owner.report(stage, status));
     }
 
@@ -416,7 +433,7 @@ impl Manager<'_> {
                 if valid {
                     self.stream_ready();
                 } else {
-                    self.io(RETRY);
+                    self.retry();
                 }
                 return;
             }
@@ -428,7 +445,7 @@ impl Manager<'_> {
             with_lifecycle(|owner| owner.update_handles(&self.turn.handles));
         }
         if result != 0 {
-            self.io(RETRY);
+            self.retry();
         }
     }
 
@@ -440,7 +457,11 @@ impl Manager<'_> {
             self.turn.config.timeout,
         ) {
             self.turn.result = self.gatt.error();
-            self.io(RETRY);
+            self.retry();
+        }
+        if super::super::lifecycle_adapter::timer_expired(self.turn.now_us) {
+            self.turn.result = self.turn.config.timeout;
+            self.retry();
         }
         self.io(TIMEOUTS);
         if with_lifecycle(|owner| owner.due(self.turn.now_us)) {

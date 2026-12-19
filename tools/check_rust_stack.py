@@ -377,9 +377,7 @@ ROOTS = OTA_COMMON | {
     "coffee_timer_receipt", "coffee_timer_snapshot",
     "coffee_bookoo_timer_command_name",
     "coffee_bookoo_timer_command_state_name",
-    "coffee_timer_connection_lost",
     "coffee_timer_deadline_us",
-    "coffee_timer_expire",
     "coffee_bookoo_timer_phase_observe",
     "coffee_bookoo_timer_reason_name",
     "coffee_bookoo_timer_state_name",
@@ -476,7 +474,7 @@ ROOTS = OTA_COMMON | {
     "coffee_scale_link_locked", "coffee_scale_sample_locked",
     "coffee_scale_peer_mtu_locked",
     "coffee_scale_fence_locked", "coffee_scale_disconnected_locked",
-    "coffee_scale_recover_locked", "coffee_scale_parse_advertisement",
+    "coffee_scale_parse_advertisement",
 }
 # All accepted instructions other than control flow, stores and ENTRY either
 # write their first operand or leave integer registers unchanged.

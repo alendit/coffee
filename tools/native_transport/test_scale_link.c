@@ -5,7 +5,7 @@
 #include <string.h>
 #include "scale_host.h"
 
-enum { EARLY, LOCAL, PEER, EXPIRED, FAILED, CALL_FAILED, CONNECT_FAILED, DISCONNECTED };
+enum { EARLY, LOCAL, PEER, EXPIRED, FAILED, CALL_FAILED, CONNECT_FAILED, TIMER_EXPIRED, DISCONNECTED };
 static unsigned scenario, waits, cursor, stages, retries, probes, ready;
 static coffee_radio_handles_t seen;
 
@@ -46,6 +46,10 @@ static void start_writes(void) {
     assert(coffee_timer_drain(&link, 11001, 5000));
     assert(coffee_timer_prepare(&link, false, 11002, 5000, BROKEN, payload)
         == COFFEE_BOOKOO_TIMER_COMMAND_RESET);
+    if (scenario == TIMER_EXPIRED) {
+        portEXIT_CRITICAL(&owner_mux);
+        return;
+    }
     coffee_tare_input_t input = {
         .automatic = 1, .ticket = 1, .generation = 42, .now_us = 11003,
     };
@@ -200,7 +204,7 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
         ++tares;
         return 0;
     case COFFEE_RADIO_REQUEST:
-        if (scenario != CALL_FAILED || retries) return 0;
+        if (scenario != CALL_FAILED || cursor++) return 0;
         scale_select();
         turn->dial = true;
         return 1;
@@ -228,6 +232,7 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
             };
             return 1;
         }
+        if (scenario == CALL_FAILED || (scenario == CONNECT_FAILED && cursor)) return 0;
         if (waits != 1 || retries || cursor == sizeof(responses)/sizeof(responses[0])) return 0;
         if (cursor && scenario == EXPIRED) {
             if (cursor > 2) return 0;
@@ -307,7 +312,7 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
         if (scenario == PEER && cursor == 2) turn->source.kind = COFFEE_RADIO_RX_PEER;
         return 1;
     case COFFEE_RADIO_CLOCK:
-        if (waits == 2) turn->now_us = 15000;
+        if (waits == 2) turn->now_us = scenario == TIMER_EXPIRED ? 17000 : 15000;
         return 0;
     case COFFEE_RADIO_READBACK: {
         uint64_t since;
@@ -318,12 +323,14 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
         assert(seen.command == 16 && stages == 5);
         assert(coffee_scale_notification_route(true, 8, seen.notify, 8, 9, true)
                == COFFEE_SCALE_GATT_NOTIFY_ACCEPTED);
-        if (scenario == LOCAL) start_writes();
+        if (scenario == LOCAL || scenario == TIMER_EXPIRED) start_writes();
         ++ready;
         return 0;
     }
-    case COFFEE_RADIO_RETRY:
-        assert(turn->result == (scenario == EXPIRED ? TIMEOUT : BROKEN));
+    case COFFEE_RADIO_TERMINATE:
+        assert(!owner_mux && turn->link.connection == 8 && turn->link.generation == 42);
+        assert(scale_view().status.state == COFFEE_SCALE_RECONNECTING);
+        assert(turn->result == (scenario == FAILED ? BROKEN : TIMEOUT));
         ++retries;
         return 0;
     case COFFEE_RADIO_PROBE_RESULT:
@@ -364,10 +371,13 @@ int main(void) {
         }
         assert(streams == ready);
         if (scenario == CALL_FAILED || scenario == CONNECT_FAILED) {
-            assert(retries == 1 && !ready && !stages);
+            assert(!retries && !ready && !stages);
+            assert(coffee_scale_lifecycle_retry_deadline_locked() == 510000);
             assert(scale_view().runtime_stage == (scenario == CALL_FAILED ?
                 COFFEE_SCALE_STAGE_CONNECT_CALL : COFFEE_SCALE_STAGE_CONNECT_EVENT));
             assert(scale_view().runtime_error == BROKEN);
+        } else if (scenario == TIMER_EXPIRED) {
+            assert(retries == 1 && ready == 1 && !coffee_timer_write_pending());
         } else if (scenario <= PEER) {
             assert(!retries && ready == 1 && stages == 7 && probes == 3);
         } else {

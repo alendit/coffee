@@ -39,19 +39,3 @@ static void add_candidate(const callback_event_t *event) {
     (void)coffee_scale_scan_observe_locked(event->scan_generation, &row);
     portEXIT_CRITICAL(&owner_mux);
 }
-
-static void begin_reconnect(int error) {
-    uint64_t now_us = (uint64_t)esp_timer_get_time();
-    portENTER_CRITICAL(&owner_mux);
-    const coffee_scale_link_view_t before = coffee_scale_link_locked();
-    uint8_t action = coffee_scale_recover_locked(error, now_us, true);
-    if (action == SCALE_RECOVERY_TERMINATE || action == SCALE_RECOVERY_WAIT)
-        coffee_timer_connection_lost(before.generation, error == 0 ? ESP_ERR_INVALID_STATE : error);
-    portEXIT_CRITICAL(&owner_mux);
-    if (action == SCALE_RECOVERY_TERMINATE) {
-        int result = COFFEE_BLE_TERMINATE(before.handle, before.generation,
-            COFFEE_SCALE_LINK_DIAG_ORIGIN_RECONNECT_ERROR,
-            BLE_ERR_REM_USER_CONN_TERM);
-        if (result != 0) lifecycle_fail(COFFEE_SCALE_STAGE_CONNECT, result);
-    }
-}

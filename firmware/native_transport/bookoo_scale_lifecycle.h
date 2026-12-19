@@ -104,7 +104,9 @@ enum {
     SCALE_RECOVERY_IGNORE, SCALE_RECOVERY_RESET, SCALE_RECOVERY_WAIT,
     SCALE_RECOVERY_TERMINATE, SCALE_RECOVERY_RETRY,
 };
+#ifndef __XTENSA__
 uint8_t coffee_scale_recover_locked(int32_t error, uint64_t now, bool retry);
+#endif
 void coffee_scale_missed_locked(bool advertisement, uint64_t received_us);
 void coffee_scale_drops_locked(uint32_t *callbacks, uint32_t *advertisements);
 void coffee_scale_detach_losses_locked(uint32_t *cursor, uint64_t *first, uint64_t *last);

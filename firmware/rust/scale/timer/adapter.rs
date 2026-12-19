@@ -62,11 +62,13 @@ unsafe extern "C" fn coffee_timer_snapshot(out: &mut MaybeUninit<Status>) -> u32
     unsafe { locked(|owner, queue| snapshot(owner, queue, out)) }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_timer_expire(now: u64) -> bool {
     unsafe { locked(|owner, _| coffee_bookoo_timer_expire(Some(owner), now)) }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_timer_connection_lost(generation: u32, status: i32) {
     unsafe {
