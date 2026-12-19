@@ -238,6 +238,7 @@ CALLBACKS.update("coffee::scale::gatt::" + name for name in (
 ))
 # The BLE diagnostic configuration links probe operations on demand.
 DIAGNOSTICS = {
+    "coffee_scale_ingress_locked",
     "coffee_scale_manual_queued_locked",
     "coffee_scale_diag_probe_admit", "coffee_scale_diag_probe_disconnect",
     "coffee_scale_diag_probe_finish", "coffee_scale_diag_probe_init",
@@ -348,7 +349,8 @@ ROOTS = OTA_COMMON | {
     "coffee_scale_gatt_mtu_evidence_matches",
     "coffee_scale_gatt_mtu_evidence_record",
     "coffee_scale_gatt_mtu_evidence_reset",
-    "coffee_scale_notification_route",
+    "coffee_scale_notify_locked", "coffee_scale_notify_failed_locked",
+    "coffee_scale_notifications_locked",
     "coffee_scale_lifecycle_discovery_locked",
     "coffee_scale_lifecycle_expire_startup_locked",
     "coffee_scale_lifecycle_fail_locked",

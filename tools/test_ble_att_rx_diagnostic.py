@@ -332,7 +332,6 @@ int main(void) {{
         reset_end = source.index(
             "/* Called by the opt-in NimBLE source patches", reset_start)
         reset = source[reset_start:reset_end]
-        self.assertNotIn("att_notify_ingress_count = 0", reset)
         self.assertNotIn("att_rx_diag", reset)
 
         dispatch_start = source.index("void coffee_ble_diag_att_dispatch(")

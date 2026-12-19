@@ -103,11 +103,11 @@ typedef enum {
     COFFEE_SCALE_GATT_NOTIFY_NO_MBUF,
 } coffee_scale_gatt_notify_route_t;
 
+#ifndef ESP_PLATFORM
 coffee_scale_gatt_notify_route_t coffee_scale_notification_route(
     bool ready, uint16_t connection, uint16_t notify, uint16_t incoming,
     uint16_t attribute, bool has_mbuf);
 
-#ifndef ESP_PLATFORM
 /* Host ABI for independent tests of the discovery transitions. */
 typedef struct {
     coffee_scale_gatt_phase_t phase;

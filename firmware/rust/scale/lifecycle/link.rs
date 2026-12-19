@@ -35,7 +35,6 @@ pub(crate) struct View {
     sequence: u32,
     handle: u16,
     command: u16,
-    notify: u16,
     connected: bool,
     disconnecting: bool,
     terminating: bool,
@@ -93,6 +92,28 @@ impl Link {
         (self.phase, self.handles, self.ready_us)
     }
 
+    pub(super) fn on_handle(&self, connection: u16) -> bool {
+        self.handle == connection
+    }
+
+    pub(super) fn route(
+        &self,
+        ready: bool,
+        generation: u32,
+        connection: u16,
+        attribute: u16,
+        present: bool,
+    ) -> u32 {
+        crate::scale::gatt::coffee_scale_notification_route(
+            ready && self.live.connected && self.live.generation == generation,
+            self.handle,
+            self.handles.notify,
+            connection,
+            attribute,
+            present,
+        )
+    }
+
     pub(crate) fn matches(&self, handle: u16, generation: u32) -> bool {
         self.live.connected && self.handle == handle && self.live.generation == generation
     }
@@ -112,7 +133,7 @@ impl Link {
 }
 
 impl Owner {
-    fn ready(&self) -> bool {
+    pub(super) fn ready(&self) -> bool {
         self.view.status.state == READY && !self.link.disconnecting
     }
 
@@ -123,7 +144,6 @@ impl Owner {
             sequence: link.live.sample.sequence,
             handle: link.handle,
             command: link.handles.command,
-            notify: link.handles.notify,
             connected: link.live.connected,
             disconnecting: link.disconnecting,
             terminating: link.terminating,

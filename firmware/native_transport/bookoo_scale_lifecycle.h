@@ -2,6 +2,7 @@
 #define COFFEE_BOOKOO_SCALE_LIFECYCLE_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 typedef enum {
@@ -74,10 +75,20 @@ bool coffee_scale_lifecycle_pending_locked(uint32_t generation);
 // Detached view. Read and consume while holding the BLE owner lock.
 typedef struct {
     uint32_t generation, sequence;
-    uint16_t handle, command, notify;
+    uint16_t handle, command;
     bool connected, disconnecting, terminating, ready;
 } coffee_scale_link_view_t;
 coffee_scale_link_view_t coffee_scale_link_locked(void);
+typedef struct {
+    uint32_t callbacks, matches, rejections, copies_failed, handoffs_failed, ingress;
+    uint16_t connection, attribute, length, ingress_connection, ingress_attribute;
+    uint8_t reason;
+} coffee_scale_notifications_t;
+void coffee_scale_ingress_locked(uint16_t connection, uint16_t attribute);
+bool coffee_scale_notify_locked(uint32_t generation, uint16_t connection,
+    uint16_t attribute, size_t length, bool present);
+void coffee_scale_notify_failed_locked(bool copied);
+void coffee_scale_notifications_locked(coffee_scale_notifications_t *out);
 bool coffee_scale_finish_connection_locked(uint16_t handle, uint32_t generation, bool success);
 uint32_t coffee_scale_mtu_source_locked(uint16_t handle, uint32_t generation);
 bool coffee_scale_fence_locked(uint16_t handle, uint32_t generation);

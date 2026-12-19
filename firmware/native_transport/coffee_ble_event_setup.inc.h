@@ -37,13 +37,7 @@ void coffee_ble_diag_att_notify_pullup_failed(uint16_t conn_handle,
 void coffee_ble_diag_att_notify_rx(uint16_t conn_handle,
                                    uint16_t attr_handle) {
     portENTER_CRITICAL(&owner_mux);
-    if (conn_handle == coffee_scale_link_locked().handle) {
-        if (att_notify_ingress_count != UINT32_MAX) {
-            att_notify_ingress_count++;
-        }
-        att_notify_ingress_conn_handle = conn_handle;
-        att_notify_ingress_attr_handle = attr_handle;
-    }
+    coffee_scale_ingress_locked(conn_handle, attr_handle);
     portEXIT_CRITICAL(&owner_mux);
 }
 

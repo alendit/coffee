@@ -98,11 +98,13 @@ static mp_obj_t status_object(void) {
     const coffee_scale_lifecycle_t owner = lifecycle_snapshot.status;
     count = coffee_scale_candidates_locked(candidate_copy, &generation);
     coffee_scale_drops_locked(&event_drops, &adv_drops);
-    notify_callbacks = notify_callback_count;
-    notify_matches = notify_route_match_count;
-    notify_rejections = notify_route_reject_count;
-    notify_copy_failures = notify_copy_failure_count;
-    notify_handoff_failures = notify_handoff_failure_count;
+    coffee_scale_notifications_t notices;
+    coffee_scale_notifications_locked(&notices);
+    notify_callbacks = notices.callbacks;
+    notify_matches = notices.matches;
+    notify_rejections = notices.rejections;
+    notify_copy_failures = notices.copies_failed;
+    notify_handoff_failures = notices.handoffs_failed;
     coffee_radio_handles_t handles;
     current_gatt_phase = (gatt_phase_t)coffee_scale_gatt_status_locked(&handles, &gatt_ready_at_us_copy);
     service_start = handles.service_start;
@@ -112,13 +114,13 @@ static mp_obj_t status_object(void) {
     notify_end = handles.notify_end;
     command_value = handles.command;
     cccd_handle = handles.cccd;
-    last_notify_conn = last_notify_conn_handle;
-    last_notify_attr = last_notify_attr_handle;
-    last_notify_length_copy = last_notify_length;
+    last_notify_conn = notices.connection;
+    last_notify_attr = notices.attribute;
+    last_notify_length_copy = notices.length;
 #ifdef COFFEE_BLE_ATT_RX_DIAG
-    att_ingress_count = att_notify_ingress_count;
-    att_ingress_conn = att_notify_ingress_conn_handle;
-    att_ingress_attr = att_notify_ingress_attr_handle;
+    att_ingress_count = notices.ingress;
+    att_ingress_conn = notices.ingress_connection;
+    att_ingress_attr = notices.ingress_attribute;
     att_rx_copy = att_rx_diag;
     cccd_read_status = cccd_readback_status;
     cccd_read_copy_status = cccd_readback_copy_status;
@@ -141,7 +143,7 @@ static mp_obj_t status_object(void) {
     link_diag_pending_sequence_copy = link_diag.pending_sequence;
     link_diag_pending_generation_copy = link_diag.pending_generation;
 #endif
-    current_notify_reason = last_notify_reason;
+    current_notify_reason = (notify_reason_t)notices.reason;
     runtime_error = lifecycle_snapshot.runtime_error;
     runtime_stage = lifecycle_snapshot.runtime_stage;
     selected = coffee_scale_selected_locked(&selected_address);

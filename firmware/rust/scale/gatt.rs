@@ -136,7 +136,7 @@ impl Gatt {
     }
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_scale_notification_route(
     ready: bool,
     connection: u16,

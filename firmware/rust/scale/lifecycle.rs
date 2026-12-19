@@ -4,6 +4,7 @@
 
 pub(super) mod discovery;
 pub(super) mod link;
+pub(super) mod notification;
 
 const DISABLED: u32 = 0;
 const QUEUED: u32 = 1;
@@ -142,6 +143,7 @@ impl Losses {
 
 pub(super) struct Owner {
     pub(super) link: link::Link,
+    pub(super) notifications: notification::Counters,
     pub(super) losses: Losses,
     pub(super) search: discovery::Discovery,
     pub(super) view: Snapshot,
@@ -156,6 +158,7 @@ pub(super) struct Owner {
 impl Owner {
     pub(super) const NEW: Self = Self {
         link: link::Link::NEW,
+        notifications: notification::Counters::NEW,
         losses: Losses::NEW,
         search: discovery::Discovery::NEW,
         view: Snapshot {

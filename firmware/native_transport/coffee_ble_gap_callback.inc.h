@@ -128,41 +128,10 @@ static int gap_event(struct ble_gap_event *event, void *argument) {
             uint8_t address[6] = { 0 };
             size_t length = event->notify_rx.om == NULL ? 0 :
                 OS_MBUF_PKTLEN(event->notify_rx.om);
-            coffee_scale_gatt_notify_route_t route;
-            bool accept = false;
-            notify_reason_t reason = NOTIFY_REASON_NONE;
             portENTER_CRITICAL(&owner_mux);
-            notify_callback_count++;
-            last_notify_conn_handle = event->notify_rx.conn_handle;
-            last_notify_attr_handle = event->notify_rx.attr_handle;
-            last_notify_length = length > UINT16_MAX ? UINT16_MAX :
-                (uint16_t)length;
-            const coffee_scale_link_view_t radio = coffee_scale_link_locked();
-            bool ready = radio.ready && radio.connected && generation == radio.generation;
-            route = coffee_scale_notification_route(ready, radio.handle,
-                radio.notify,
+            const bool accept = coffee_scale_notify_locked(generation,
                 event->notify_rx.conn_handle, event->notify_rx.attr_handle,
-                event->notify_rx.om != NULL);
-            switch (route) {
-                case COFFEE_SCALE_GATT_NOTIFY_ACCEPTED:
-                    accept = true;
-                    notify_route_match_count++;
-                    break;
-                case COFFEE_SCALE_GATT_NOTIFY_NOT_READY:
-                    reason = NOTIFY_REASON_NOT_READY;
-                    break;
-                case COFFEE_SCALE_GATT_NOTIFY_WRONG_CONNECTION:
-                    reason = NOTIFY_REASON_CONNECTION;
-                    break;
-                case COFFEE_SCALE_GATT_NOTIFY_WRONG_ATTRIBUTE:
-                    reason = NOTIFY_REASON_ATTRIBUTE;
-                    break;
-                case COFFEE_SCALE_GATT_NOTIFY_NO_MBUF:
-                    reason = NOTIFY_REASON_NULL_MBUF;
-                    break;
-            }
-            last_notify_reason = reason;
-            if (reason != NOTIFY_REASON_NONE) notify_route_reject_count++;
+                length, event->notify_rx.om != NULL);
             (void)coffee_scale_peer_locked(&address_type, address);
             portEXIT_CRITICAL(&owner_mux);
             if (accept) {
@@ -181,14 +150,12 @@ static int gap_event(struct ble_gap_event *event, void *argument) {
                         wake_manager();
                     } else {
                         portENTER_CRITICAL(&owner_mux);
-                        notify_handoff_failure_count++;
-                        last_notify_reason = NOTIFY_REASON_HANDOFF_FULL;
+                        coffee_scale_notify_failed_locked(true);
                         portEXIT_CRITICAL(&owner_mux);
                     }
                 } else {
                     portENTER_CRITICAL(&owner_mux);
-                    notify_copy_failure_count++;
-                    last_notify_reason = NOTIFY_REASON_COPY_FAILURE;
+                    coffee_scale_notify_failed_locked(false);
                     portEXIT_CRITICAL(&owner_mux);
                 }
             }
