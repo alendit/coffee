@@ -204,11 +204,6 @@ class NativeOwnerSeamTests(unittest.TestCase):
         enqueue = function_body(NATIVE, "bool coffee_ble_brew_timer_event(")
         self.assertIn("xTaskNotifyGive(task)", enqueue)
 
-        advance = function_body(NATIVE, "static void advance_brew_timer(")
-        self.assertIn("ble_gattc_write_flat", advance)
-        self.assertIn("COFFEE_BLE_MTU_SETUP_TIMEOUT_US", advance)
-        self.assertIn("tare_diagnostic_busy_locked()", advance)
-
     def test_disconnect_fence_blocks_late_callbacks_on_reused_handles(self):
         self.run_scale_owner("test_scale_discovery.c", "fence")
 

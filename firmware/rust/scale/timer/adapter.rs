@@ -28,11 +28,13 @@ unsafe extern "C" fn coffee_timer_admit(
     }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_timer_drain(link: &Link, now: u64, timeout: u64) -> bool {
     unsafe { locked(|owner, events| drain(owner, events, link, now, timeout)) }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_timer_prepare(
     link: &Link,
@@ -42,9 +44,17 @@ unsafe extern "C" fn coffee_timer_prepare(
     invalid_state: i32,
     payload: &mut MaybeUninit<[u8; 6]>,
 ) -> u8 {
-    unsafe { locked(|owner, _| prepare(owner, link, busy, now, timeout, invalid_state, payload)) }
+    let mut bytes = [0; 6];
+    let command = unsafe {
+        locked(|owner, _| prepare(owner, link, busy, now, timeout, invalid_state, &mut bytes))
+    };
+    if command != 0 {
+        payload.write(bytes);
+    }
+    command
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_timer_receipt(
     generation: u32,

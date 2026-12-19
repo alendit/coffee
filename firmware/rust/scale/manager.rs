@@ -67,6 +67,25 @@ impl Manager<'_> {
         with_lifecycle(|owner| !owner.expire(now, timeout) && owner.result(host, status, now))
     }
 
+    #[inline(never)]
+    fn timer(&mut self, write: bool) {
+        self.io(CLOCK);
+        let command = super::lifecycle_adapter::timer_turn(self.turn, write);
+        if command == 0 {
+            return;
+        }
+        let status = self.io(TIMER_WRITE);
+        if status != 0 {
+            self.io(CLOCK);
+            super::lifecycle_adapter::write_error(
+                self.turn.link.generation,
+                command,
+                status,
+                self.turn.now_us,
+            );
+        }
+    }
+
     fn drain(&mut self, operation: u8, limit: u8) {
         // A producer can refill a queue while it is drained. Give every
         // source one queue capacity per wake, then re-arm if still busy.
@@ -162,15 +181,14 @@ impl Manager<'_> {
                 with_lifecycle(|owner| owner.fail(super::lifecycle::NOTIFY_STAGE, error));
                 continue;
             }
-            self.io(TIMER_EVENTS);
-            self.io(TIMER_WRITE);
+            self.timer(true);
             self.drain(REQUEST, REQUESTS);
-            self.io(TIMER_EVENTS);
+            self.timer(false);
             self.drain(CALLBACK, CALLBACKS);
-            self.io(TIMER_EVENTS);
+            self.timer(false);
             self.expire();
             self.take_samples(batch);
-            self.io(TIMER_WRITE);
+            self.timer(true);
             self.io(REARM);
         }
     }

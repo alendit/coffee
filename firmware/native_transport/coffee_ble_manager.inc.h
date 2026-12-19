@@ -36,50 +36,12 @@ static void execute_request(const owner_request_t *request,
     }
 }
 
-static void process_brew_timer_events_locked(uint64_t now_us) {
-    const coffee_timer_link_t link = coffee_scale_timer_link_locked();
-    while (coffee_timer_drain(&link,
-            now_us, COFFEE_BLE_MTU_SETUP_TIMEOUT_US)) {
-        if (!tare_diagnostic_busy_locked()) {
-            owner_request_t request = { .kind = REQUEST_TARE, .shot_start_tare = true };
-            coffee_tare_view_t view;
-            (void)queue_tare_locked(&request, now_us, &view);
-        }
-    }
-}
-
-static void process_brew_timer_events(void) {
-    const uint64_t now_us = (uint64_t)esp_timer_get_time();
-    portENTER_CRITICAL(&owner_mux);
-    process_brew_timer_events_locked(now_us);
-    portEXIT_CRITICAL(&owner_mux);
-}
-
-static void advance_brew_timer(void) {
-    uint8_t payload[6] = { 0 };
-    const uint64_t now_us = (uint64_t)esp_timer_get_time();
-    portENTER_CRITICAL(&owner_mux);
-    /* An end already published by telemetry cancels an unsent start. */
-    process_brew_timer_events_locked(now_us);
-    const coffee_timer_link_t link = coffee_scale_timer_link_locked();
-    const bool busy = tare_busy_locked() || tare_diagnostic_busy_locked();
-    const uint8_t command = coffee_timer_prepare(&link, busy,
-        now_us, COFFEE_BLE_MTU_SETUP_TIMEOUT_US, ESP_ERR_INVALID_STATE, payload);
-    const coffee_scale_link_view_t radio = coffee_scale_link_locked();
-    const uint16_t connection = radio.handle;
-    const uint16_t handle = radio.command;
-    portEXIT_CRITICAL(&owner_mux);
-
-    if (command == COFFEE_BOOKOO_TIMER_COMMAND_NONE) return;
-    const int result = ble_gattc_write_flat(connection, handle, payload,
-        sizeof(payload), brew_timer_write_complete_callback,
-        (void *)(uintptr_t)link.generation);
-    if (result != 0) {
-        portENTER_CRITICAL(&owner_mux);
-        (void)coffee_timer_receipt(link.generation, 0,
-            NULL, command, result, (uint64_t)esp_timer_get_time());
-        portEXIT_CRITICAL(&owner_mux);
-    }
+bool coffee_scale_enqueue_tare_locked(uint32_t ticket, uint32_t acknowledged) {
+    const owner_request_t request = {
+        .kind = REQUEST_TARE, .shot_start_tare = true, .tare_id = ticket,
+        .acknowledge_tare_id = acknowledged,
+    };
+    return request_queue && xQueueSend(request_queue, &request, 0) == pdTRUE;
 }
 
 static bool request_conflicts_with_brew_timer_write(
@@ -186,8 +148,10 @@ int coffee_scale_service(uint8_t command, coffee_radio_turn_t *turn,
         (void)ulTaskNotifyTake(pdTRUE, wait);
         return 0;
     }
-    case COFFEE_RADIO_TIMER_EVENTS: process_brew_timer_events(); break;
-    case COFFEE_RADIO_TIMER_WRITE: advance_brew_timer(); break;
+    case COFFEE_RADIO_TIMER_WRITE:
+        return ble_gattc_write_flat(turn->link.connection, turn->link.value,
+            turn->payload, sizeof(turn->payload), brew_timer_write_complete_callback,
+            (void *)(uintptr_t)turn->link.generation);
     case COFFEE_RADIO_WRITE_TARE:
         return ble_gattc_write_flat(turn->link.connection, turn->link.value,
             turn->payload, sizeof(turn->payload), tare_write_complete_callback,

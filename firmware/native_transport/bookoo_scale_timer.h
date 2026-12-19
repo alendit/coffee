@@ -152,7 +152,9 @@ typedef struct {
     bool ready;
 } coffee_timer_link_t;
 
+#ifndef __XTENSA__
 coffee_timer_link_t coffee_scale_timer_link_locked(void);
+#endif
 /* Hold owner_mux throughout each call. Only detached values cross the lock. */
 #ifndef __XTENSA__
 bool coffee_timer_expire(uint64_t now_us);
@@ -164,12 +166,14 @@ bool coffee_timer_write_pending(void);
 uint64_t coffee_timer_deadline_us(void); /* UINT64_MAX when idle */
 bool coffee_timer_admit(const coffee_bookoo_timer_event_t *, bool online, uint64_t now_us,
     uint64_t timeout_us, int32_t invalid_state);
+#ifndef __XTENSA__
 bool coffee_timer_drain(const coffee_timer_link_t *, uint64_t now_us, uint64_t timeout_us);
 uint8_t coffee_timer_prepare(const coffee_timer_link_t *,
     bool busy, uint64_t now_us, uint64_t timeout_us, int32_t invalid_state, uint8_t payload[6]);
 bool coffee_timer_receipt(uint32_t generation,
     uint8_t kind, const uint8_t address[6], uint8_t submitted,
     int32_t result, uint64_t now_us);
+#endif
 uint32_t coffee_timer_snapshot(coffee_bookoo_timer_status_t *);
 
 #ifndef ESP_PLATFORM

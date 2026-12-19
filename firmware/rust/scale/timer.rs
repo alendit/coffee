@@ -684,19 +684,26 @@ pub extern "C" fn coffee_bookoo_timer_deadline_us(owner: Option<&Owner>) -> u64 
     owner.map_or(0, |o| o.deadline)
 }
 
-#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
-pub extern "C" fn coffee_bookoo_timer_command_payload(
-    cmd: u8,
-    out: Option<&mut MaybeUninit<[u8; 6]>>,
-) -> bool {
-    let Some(out) = out else { return false };
+fn payload_for(cmd: u8) -> Option<[u8; 6]> {
     let op = match cmd {
         RESET => 6,
         START => 4,
         STOP => 5,
-        _ => return false,
+        _ => return None,
     };
-    out.write([3, 10, op, 0, 0, 3 ^ 10 ^ op]);
+    Some([3, 10, op, 0, 0, 3 ^ 10 ^ op])
+}
+
+#[cfg(not(target_arch = "xtensa"))]
+#[unsafe(no_mangle)]
+pub extern "C" fn coffee_bookoo_timer_command_payload(
+    cmd: u8,
+    out: Option<&mut MaybeUninit<[u8; 6]>>,
+) -> bool {
+    let (Some(out), Some(bytes)) = (out, payload_for(cmd)) else {
+        return false;
+    };
+    out.write(bytes);
     true
 }
 
@@ -785,7 +792,7 @@ fn prepare(
     now: u64,
     timeout: u64,
     invalid_state: i32,
-    payload: &mut MaybeUninit<[u8; 6]>,
+    payload: &mut [u8; 6],
 ) -> u8 {
     if owner.deadline != 0 && now >= owner.deadline {
         return 0;
@@ -806,11 +813,66 @@ fn prepare(
         coffee_bookoo_timer_connection_lost(Some(owner), generation, invalid_state);
         return 0;
     }
-    if busy
-        || !coffee_bookoo_timer_command_payload(command, Some(payload))
-        || !coffee_bookoo_timer_mark_submitted(Some(owner), command, now, timeout)
-    {
+    let Some(bytes) = payload_for(command) else {
         return 0;
+    };
+    if busy || !coffee_bookoo_timer_mark_submitted(Some(owner), command, now, timeout) {
+        return 0;
+    }
+    *payload = bytes;
+    command
+}
+
+#[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+pub(super) fn service(
+    owner: &super::lifecycle::Owner,
+    timer: &mut Owner,
+    queue: &mut Queue,
+    tare: &mut super::tare::Tare,
+    turn: &mut crate::snapshots::RadioTurn,
+    write: bool,
+    mut send: impl FnMut(u32, u32) -> bool,
+) -> u8 {
+    let link = owner.timer_link();
+    let radio = owner.link_view();
+    let probing = owner.probe.busy() || owner.readback.pending();
+    let now = turn.now_us;
+    let timeout = turn.config.timeout_us;
+    // Keep drain and prepare in one critical section. A published
+    // end can still cancel a start that has not been submitted.
+    while drain(timer, queue, &link, now, timeout) {
+        if !probing {
+            tare.automatic(
+                &crate::snapshots::TareInput {
+                    automatic: 1,
+                    now_us: now,
+                    generation: link.generation,
+                    sequence: radio.sequence,
+                    address_type: link.kind,
+                    address: link.address,
+                    ..crate::snapshots::TareInput::EMPTY
+                },
+                &mut send,
+            );
+        }
+    }
+    if !write {
+        return 0;
+    }
+
+    let command = prepare(
+        timer,
+        &link,
+        probing || tare.busy(),
+        now,
+        timeout,
+        turn.config.invalid_state,
+        &mut turn.payload,
+    );
+    if command != 0 {
+        turn.link.value = radio.command;
+        turn.link.connection = radio.handle;
+        turn.link.generation = link.generation;
     }
     command
 }

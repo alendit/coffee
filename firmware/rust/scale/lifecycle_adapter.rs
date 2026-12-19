@@ -323,6 +323,7 @@ unsafe extern "C" fn coffee_scale_gatt_status_locked(
     phase as u8
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_timer_link_locked() -> super::timer::Link {
     unsafe { locked(|o| o.timer_link()) }
@@ -398,6 +399,35 @@ pub(super) fn recover(error: i32, now: u64, invalid: i32) -> Option<(u16, u32)> 
             };
         }
         matches!(action, Recovery::Terminate).then_some((before.handle, before.generation))
+    })
+}
+
+#[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+pub(super) fn timer_turn(turn: &mut crate::snapshots::RadioTurn, write: bool) -> u8 {
+    use super::{tare, timer};
+    unsafe extern "C" {
+        safe fn coffee_scale_enqueue_tare_locked(ticket: u32, acknowledged: u32) -> bool;
+    }
+    // SAFETY: the manager lock serializes the link, timer and tare. The
+    // zero-wait queue send copies two integers and never calls into Rust.
+    manager(|owner| unsafe {
+        timer::adapter::locked(|timer, queue| {
+            tare::adapter::locked(|tare| {
+                timer::service(owner, timer, queue, tare, turn, write, |id, prior| {
+                    coffee_scale_enqueue_tare_locked(id, prior)
+                })
+            })
+        })
+    })
+}
+
+#[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+pub(super) fn write_error(generation: u32, command: u8, status: i32, now: u64) {
+    // SAFETY: receipt is serialized with timer submission and completion.
+    manager(|_| unsafe {
+        super::timer::adapter::locked(|timer, _| {
+            super::timer::receipt(timer, generation, 0, None, command, status, now);
+        })
     })
 }
 

@@ -48,7 +48,7 @@ impl Tare {
         phase: Phase::Idle,
     };
 
-    fn busy(&self) -> bool {
+    pub(super) fn busy(&self) -> bool {
         matches!(self.phase, Phase::Queued | Phase::Submitted)
     }
 
@@ -104,6 +104,15 @@ impl Tare {
     pub(super) fn receipt(&mut self, input: &Input) -> Option<(View, bool)> {
         self.advance(RECEIPT, input)
             .then(|| (self.view(), self.phase == Phase::Delivered))
+    }
+
+    #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+    pub(super) fn automatic(&mut self, input: &Input, send: impl FnOnce(u32, u32) -> bool) {
+        if let Some(candidate) = self.plan(input) {
+            if send(candidate.id, candidate.acknowledged) {
+                *self = candidate;
+            }
+        }
     }
 
     #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]

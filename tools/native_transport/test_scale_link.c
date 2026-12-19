@@ -17,7 +17,12 @@ static unsigned tares, scans, disconnects;
 static bool synced;
 static uint32_t scan_generation;
 
-static unsigned streams, requests, submitted, writes;
+static unsigned streams, requests, submitted, writes, timer_writes, attempts;
+bool coffee_scale_enqueue_tare_locked(uint32_t ticket, uint32_t prior) {
+    assert(owner_mux && scenario == TIMER_EXPIRED && ticket == prior + 1);
+    ++attempts;
+    return false; // a full queue cannot block the timer command
+}
 static bool stale;
 
 static void dial(void) {
@@ -43,13 +48,13 @@ static void start_writes(void) {
     };
     uint8_t payload[6];
     assert(coffee_timer_admit(&event, true, 11000, 5000, BROKEN));
-    assert(coffee_timer_drain(&link, 11001, 5000));
-    assert(coffee_timer_prepare(&link, false, 11002, 5000, BROKEN, payload)
-        == COFFEE_BOOKOO_TIMER_COMMAND_RESET);
     if (scenario == TIMER_EXPIRED) {
         portEXIT_CRITICAL(&owner_mux);
         return;
     }
+    assert(coffee_timer_drain(&link, 11001, 5000));
+    assert(coffee_timer_prepare(&link, false, 11002, 5000, BROKEN, payload)
+        == COFFEE_BOOKOO_TIMER_COMMAND_RESET);
     coffee_tare_input_t input = {
         .automatic = 1, .ticket = 1, .generation = 42, .now_us = 11003,
     };
@@ -211,6 +216,11 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
         assert(event->request_id == 1 && event->generation == 42);
         ++tares;
         return 0;
+    case COFFEE_RADIO_TIMER_WRITE:
+        assert(!owner_mux && scenario == TIMER_EXPIRED && attempts == 1 && !timer_writes++);
+        assert(turn->link.connection == 8 && turn->link.generation == 42 && turn->link.value == 16);
+        assert(!memcmp(turn->payload, (uint8_t[]){3, 10, 6, 0, 0, 15}, 6));
+        return 0;
     case COFFEE_RADIO_WRITE_TARE:
         assert(!owner_mux && submitted == 1 && writes++ == 0);
         assert(turn->link.connection == 8 && turn->link.generation == 42 && turn->link.value == 16);
@@ -332,6 +342,7 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
         return 1;
     case COFFEE_RADIO_CLOCK:
         if (waits == 2) turn->now_us = scenario == TIMER_EXPIRED ? 17000 : 15000;
+        else if (ready && scenario == TIMER_EXPIRED) turn->now_us = 11001;
         return 0;
     case COFFEE_RADIO_READBACK: {
         uint64_t since;
@@ -396,7 +407,7 @@ int main(void) {
                 COFFEE_SCALE_STAGE_CONNECT_CALL : COFFEE_SCALE_STAGE_CONNECT_EVENT));
             assert(scale_view().runtime_error == BROKEN);
         } else if (scenario == TIMER_EXPIRED) {
-            assert(retries == 1 && ready == 1 && !coffee_timer_write_pending());
+            assert(timer_writes == 1 && retries == 1 && ready == 1 && !coffee_timer_write_pending());
         } else if (scenario <= PEER) {
             assert(!retries && ready == 1 && stages == 7 && probes == 3);
         } else {

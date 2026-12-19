@@ -7,7 +7,7 @@
 #include "scale_host.h"
 
 static unsigned expire, fences, parked, started, wakes, requests, callbacks,
-    timers, writes, records, publications, rearms, connections;
+    records, publications, rearms, connections;
 static const uint8_t address[6] = { 6, 5, 4, 3, 2, 1 };
 
 static void push(uint32_t generation, uint64_t time, int length) {
@@ -54,6 +54,13 @@ static int startup(uint8_t command, coffee_radio_turn_t *turn) {
     return 0;
 }
 
+bool coffee_scale_enqueue_tare_locked(uint32_t ticket, uint32_t prior) {
+    (void)ticket;
+    (void)prior;
+    assert(false);
+    return false;
+}
+
 static int service(uint8_t command, coffee_radio_turn_t *turn,
                    coffee_scale_raw_frame_t *batch,
                    const coffee_shot_scale_event_t *event) {
@@ -86,15 +93,12 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
         }
         return wakes == (expire == 4 ? 3U : 7U) ? -1 : 0;
     }
-    case COFFEE_RADIO_TIMER_EVENTS: ++timers; return 0;
-    case COFFEE_RADIO_TIMER_WRITE: ++writes; return 0;
+    case COFFEE_RADIO_TIMER_WRITE: assert(false); return -1;
     case COFFEE_RADIO_REQUEST:
-        assert(timers == 1 + 3 * rearms);
         if (expire == 4) return 0;
         if (!requests++) { scale_select(); turn->dial = true; }
         return 1;
     case COFFEE_RADIO_CALLBACK:
-        assert(timers == 2 + 3 * rearms);
         if (expire == 4) return 0;
         if (wakes == 6 && callbacks == 4 * COFFEE_RADIO_CALLBACKS) {
             tare_receipt(3, 2700001, 1);
@@ -117,7 +121,6 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
         if (wakes == 6) turn->now_us = 2700003;
         return 0;
     case COFFEE_RADIO_TIMEOUTS:
-        assert(timers == 3 + 3 * rearms);
         return 0;
     case COFFEE_RADIO_DETACH:
         assert(batch && wakes >= 2);
@@ -229,7 +232,7 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
         ++rearms;
         assert(requests == rearms * COFFEE_RADIO_REQUESTS);
         assert(callbacks == rearms * COFFEE_RADIO_CALLBACKS);
-        assert(publications == rearms && writes == rearms * 2);
+        assert(publications == rearms);
         return 0;
     }
     default: assert(false); return -1;
@@ -243,7 +246,7 @@ int main(void) {
         // Restart the host replay after testing the terminal overrun.
         // Begin the healthy run at the already-due deadline.
         wakes = expire == 5 ? 1 : 0;
-        timers = writes = records = 0;
+        records = 0;
         coffee_scale_lifecycle_reset_host();
         assert(coffee_scale_lifecycle_request_start_locked(100));
         coffee_scale_task(&driver);
