@@ -262,6 +262,7 @@ impl Lease<'_> {
         false
     }
 
+    #[inline(never)]
     fn finish(mut self, scratch: &mut Scratch) {
         self.service(scratch, true);
         let port = self.endpoint.port();

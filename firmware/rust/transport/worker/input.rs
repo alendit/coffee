@@ -72,6 +72,7 @@ impl Lease<'_> {
                 .is_some_and(|data| self.write_raw(data, time_us))
     }
 
+    #[inline(never)]
     fn controlled(&mut self, event: &mut control::Event) -> bool {
         let generation = event.steam_water_generation;
         if generation != 0 && !self.perform(STEAM) {
@@ -106,6 +107,9 @@ impl Lease<'_> {
         self.check_write(sent, usize::from(event.output_length))
     }
 
+    // Only completed boundaries can inject. Borrowing and finishing
+    // the queued command never overlap the call to Core::feed.
+    #[inline(never)]
     fn inject(&mut self, boundary: u32, slot: &mut MaybeUninit<control::Event>) -> bool {
         let direction = self.endpoint.port() as u32;
         let Some(queued) = self.endpoint.borrow(false, |core, ledger| {

@@ -54,7 +54,9 @@ fn run_worker(mut endpoint: Endpoint) {
 #[repr(C)]
 struct Access {
     time_us: u64,
-    core: *mut Core,
+    // The control core is opaque to C. Only the borrower below may
+    // interpret its Rust layout, while holding the control lock.
+    core: *mut core::ffi::c_void,
     ledger: *mut RequestLedger,
     count: usize,
     bytes: *const u8,
@@ -131,17 +133,27 @@ impl Endpoint {
         if self.frame_io(BORROW, &mut access, None) == 0 {
             return None;
         }
-        // SAFETY: a successful take exclusively lends two disjoint,
-        // initialized objects until RETURN. The closure cannot return
-        // either reference. Publish only after both loans have ended.
-        let result = unsafe { op(&mut *access.core, &mut *access.ledger) };
-        if publish {
+        // SAFETY: BORROW holds the control lock. Non-null loans are
+        // aligned, initialized and disjoint until RETURN. Neither
+        // reference can escape the closure or overlap publication.
+        let result = unsafe {
+            access
+                .core
+                .cast::<Core>()
+                .as_mut()
+                .zip(access.ledger.as_mut())
+        }
+        .map(|(core, ledger)| op(core, ledger));
+        if publish && result.is_some() {
             self.frame_io(PUBLISH, &mut access, None);
         }
         self.frame_io(RETURN, &mut access, None);
-        Some(result)
+        result
     }
 
+    // A clock sample needs a second Access while the control loan
+    // is live. Keep that temporary off the frame parser's call path.
+    #[inline(never)]
     pub(super) fn now(&self) -> u64 {
         let mut access = Access::EMPTY;
         self.frame_io(CLOCK, &mut access, None);
