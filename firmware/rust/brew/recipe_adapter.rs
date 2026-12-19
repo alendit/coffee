@@ -1,9 +1,8 @@
 //! ABI for the single lock-protected recipe owner. The two const views are
 //! borrowed only while the caller holds the lock, until the next mutation.
-use super::profile::Program;
 use super::recipes::Recipes;
 use crate::snapshots::RecipeEvent;
-use crate::snapshots::{Recipe, RecipeSlot, RecipeStatus, Snapshot};
+use crate::snapshots::{RecipeSlot, RecipeStatus, Snapshot};
 
 #[unsafe(no_mangle)]
 extern "C" fn coffee_recipes_slot(owner: &Recipes, slot: u8) -> &RecipeSlot {
@@ -13,16 +12,6 @@ extern "C" fn coffee_recipes_slot(owner: &Recipes, slot: u8) -> &RecipeSlot {
 #[unsafe(no_mangle)]
 extern "C" fn coffee_recipes_status(owner: &Recipes) -> &RecipeStatus {
     owner.status()
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn coffee_recipes_select(
-    owner: &mut Recipes,
-    value: &Recipe,
-    program: &Program,
-    target: f32,
-) {
-    owner.select(value, program, target)
 }
 
 #[cfg(not(target_arch = "xtensa"))]

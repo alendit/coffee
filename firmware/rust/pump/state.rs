@@ -170,16 +170,20 @@ impl State {
     }
 
     fn select(&mut self, r: &Request) -> bool {
-        if r.revision == 0 || r.percent > 100 || !valid(&r.recipe_id) {
+        self.select_recipe(&r.recipe_id, r.revision, r.percent)
+    }
+
+    fn select_recipe(&mut self, id: &Id, revision: u32, percent: u32) -> bool {
+        if revision == 0 || percent > 100 || !valid(id) {
             return false;
         }
-        if self.selected_recipe_id != r.recipe_id
-            || self.selected_recipe_revision != r.revision
-            || self.selected_percent != r.percent as u8
+        if self.selected_recipe_id != *id
+            || self.selected_recipe_revision != revision
+            || self.selected_percent != percent as u8
         {
-            self.selected_recipe_id = r.recipe_id;
-            self.selected_recipe_revision = r.revision;
-            self.selected_percent = r.percent as u8;
+            self.selected_recipe_id = *id;
+            self.selected_recipe_revision = revision;
+            self.selected_percent = percent as u8;
             self.clear_pending();
             next(&mut self.idle_generation);
         }
@@ -406,5 +410,33 @@ impl State {
             && self.desired_percent <= 100
             && crate::recorder::same_id(&self.shot_id, id))
         .then_some(self.desired_percent)
+    }
+}
+
+// Compute the profile target before taking the data-plane lock. Update
+// the editable selection and idle pump target together. The requested
+// and running programs stay in their own slots.
+#[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+#[inline(never)]
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn coffee_recipes_select(
+    recipe: &crate::snapshots::Recipe,
+    program: &crate::brew::profile::Program,
+) {
+    let target = crate::brew::profile::coffee_profile_yield_target(Some(program));
+    let percent = if recipe.preinfusion_enabled != 0 {
+        recipe.preinfusion_start_percent
+    } else {
+        recipe.pump_strength_percent
+    };
+    let mut id = [0; 33];
+    let valid = decision::copy_id(&mut id, &recipe.id);
+    let mut access = Access::enter();
+    let (owner, recipes, _, _) = access.parts();
+    recipes.select(recipe, program, target);
+    if valid {
+        owner
+            .drive
+            .select_recipe(&id, recipe.revision, percent.into());
     }
 }

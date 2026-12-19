@@ -272,6 +272,15 @@ def verify(rust):
                 "esp_ota_set_boot_partition", "esp_ota_mark_app_valid_cancel_rollback"}
     if missing := (required | sqlite.SCALARS | sqlite.BINDINGS) - linked:
         raise ValueError(f"missing storage application paths to {sorted(missing)}")
+    query = reachable(pc for pc in callbacks if graph[pc]["name"] == "coffee_db_query")
+    effects = {graph.get(t, rust["functions"].get(t, {})).get("name")
+               for pc in query for t in graph[pc]["callees"]}
+    required = {"coffee_slot_lock", "coffee_slot_alloc", "coffee_slot_free", "coffee_slot_clock",
+                "coffee_storage_detail", "coffee_storage_health", "coffee_recipes_select",
+                "finish_stop_learning_request", "finish_temperature_learning_request",
+                "coffee_data_plane_control_owner_wake_ui"}
+    if missing := required - effects:
+        raise ValueError(f"unverified query operations: {sorted(missing)}")
     # Check cold startup and every remount independently of activation.
     # A missing SD read must fail even if another task can still read it.
     mounted = reachable(pc for pc in callbacks if graph[pc]["name"] == "coffee_update_mount")

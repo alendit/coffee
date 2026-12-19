@@ -12,9 +12,9 @@ use core::{
 };
 
 struct Directory(UnsafeCell<Jobs>);
-// SAFETY: all exported operations that touch the directory require the
-// caller to hold s_lock. Each borrow ends before returning to that caller.
-// No entry calls back, allocates, frees or releases the lock.
+// SAFETY: every directory borrow requires s_lock, held by the binding
+// or acquired by the payload adapter. No borrow crosses a callback,
+// allocation, release or unlock.
 unsafe impl Sync for Directory {}
 static RECEIPTS: Directory = Directory(UnsafeCell::new(Jobs::EMPTY));
 
@@ -95,14 +95,8 @@ unsafe extern "C" fn coffee_job_file(id: u32, name: *const c_char) {
         unsafe { locked(|jobs| jobs.file(id, prefix(name, 47))) }
     }
 }
-#[unsafe(no_mangle)]
-extern "C" fn coffee_job_accepts(size: usize, limit: usize) -> bool {
-    Jobs::accepts(size, limit)
-}
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_job_failed_copy(id: u32, too_large: bool) {
-    unsafe { locked(|jobs| jobs.failed_copy(id, too_large)) }
-}
+#[cfg(any(feature = "jobs-host", target_arch = "xtensa"))]
+pub(super) mod payload;
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_job_complete(
     id: u32,

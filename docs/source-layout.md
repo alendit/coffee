@@ -100,8 +100,8 @@ modules using the same source references as the page and Worker.
 Find a function and read its owner:
 
 ```sh
-rg -n 'process_shot_request' firmware/native_transport
-wot --header firmware/native_transport/data_plane_shot_request.inc.hpp
+rg -n 'coffee_db_query|fn process\(' firmware/rust/storage firmware/native_transport
+rg -n 'fn (process|run|failure|apply)\(' firmware/rust/storage/query.rs
 ```
 
 Use ast-grep for structural queries, and filter its JSON output to names and

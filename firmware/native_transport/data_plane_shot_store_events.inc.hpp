@@ -10,6 +10,10 @@ extern "C" void coffee_storage_failure(coffee_shot_store_t *store, int result) {
         coffee_shot_store_extended_error(store, result));
 }
 
+extern "C" const char *coffee_storage_detail(const coffee_shot_store_t *store) {
+    return store->error;
+}
+
 extern "C" void coffee_storage_health(const coffee_shot_store_t *store,
         uint8_t state, const char *fallback) {
     set_shot_store_health(state, store->error[0] ? store->error : fallback);

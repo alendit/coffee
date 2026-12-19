@@ -74,7 +74,6 @@ FUNCTION_MATCHERS = {
     "coffee_storage_health": lambda name: name == "coffee_storage_health",
     "temperature_fit_after_close": lambda name:
         "temperature_fit_after_close(" in name,
-    "process_shot_request": lambda name: "process_shot_request(" in name,
     "coffee_db_selection": lambda name: name == "coffee_db_selection",
     "storage_capture": lambda name: "storage_capture(" in name,
     "storage_shot_service": lambda name: "storage_shot_service(" in name,
@@ -175,7 +174,6 @@ COMPILED_FRAME_BUDGETS = {
     # The thermal close fitter is worker-only and must not inflate the always-on
     # event handler frame. Its target frame is checked with the recovery path.
     "temperature_fit_after_close": 256,
-    "process_shot_request": 512,
     "coffee_db_query": 512,
     "coffee_db_selection": 128,
     "coffee_db_fit_next": 512,
@@ -239,10 +237,8 @@ CALL_EDGES = (
     ("coffee_storage_health", "set_shot_store_health"),
     ("storage_shot_service", "temperature_fit_after_close"),
     ("temperature_fit_after_close", "coffee_db_fit_next"),
-    ("storage_shot_query", "process_shot_request"),
-    ("process_shot_request", "coffee_db_query"),
+    ("storage_shot_query", "coffee_db_query"),
     ("initialize_shot_store", "coffee_db_selection"),
-    ("process_shot_request", "set_job"),
     ("set_job", "coffee_job_status"),
     ("initialize_shot_store", "coffee_shot_store_open"),
     ("coffee_shot_store_open", "coffee_db_open"),
@@ -541,8 +537,8 @@ def _source_callers():
         "coffee_shot_store_open": (
             ("shot_store_lifecycle.inc.hpp",
              'extern "C" int coffee_shot_store_open('),),
-        "process_shot_request": (
-            ("data_plane_shot_request.inc.hpp", "void process_shot_request("),),
+        "storage_shot_query": (
+            ("data_plane_storage_worker.inc.hpp", "bool storage_shot_query("),),
     }
 
 
@@ -703,12 +699,16 @@ def _shot_loss_owner_depth(frame_sizes, steady_outer_depth):
         _max_compiled_path_depth(frame_sizes, SHOT_LOSS_PATHS) + steady_outer_depth
 
 
-def _shot_owner_depth(frame_sizes, steady_outer_depth, query_owner_depth,
-                      query_error_depth):
-    return max(
-        _shot_event_owner_depth(frame_sizes, steady_outer_depth),
-        _shot_loss_owner_depth(frame_sizes, steady_outer_depth),
-        query_owner_depth, query_error_depth)
+def _shot_query_owner_depth(frame_sizes, outer):
+    # The same entry now handles SQL, publication and failure. Its
+    # peak includes all Rust code up to a driver. The platform walk
+    # follows job copies, status changes and wakeups independently.
+    sql = max(frame_sizes["sqlite3_step"],
+              sum(frame_sizes[key] for key in SHOT_STORE_SQL_PREPARE_PATH))
+    retained = max(frame_sizes[key] for key in (
+        *RECIPE_QUERIES, *LEARNING_QUERIES, *DEBUG_QUERIES, *HISTORY_QUERIES))
+    return (outer + frame_sizes["storage_shot_service"]
+            + frame_sizes["storage_shot_query"] + sql + retained)
 
 
 def _source_function_body(source, signature):
@@ -734,8 +734,6 @@ def _check_source_invariants(source, shot_store_source):
         r"bool\s+storage_shot_loss\s*\(",
         r"__attribute__\s*\(\(\s*noinline\s*\)\)\s*"
         r"bool\s+storage_shot_query\s*\(",
-        r"__attribute__\s*\(\(\s*noinline\s*\)\)\s*"
-        r"void\s+process_shot_request\s*\(",
         r"__attribute__\s*\(\(\s*noinline\s*\)\)\s*"
         r"bool\s+storage_task_log_batch\s*\(",
         r"__attribute__\s*\(\(\s*noinline\s*\)\)\s*"
@@ -877,7 +875,7 @@ def _update_guard(rust, entry="coffee_receive_execute"):
 
 
 def verify_shot_depths(rust, read_entry):
-    """Rebuild the two shot guards without trusting either reported total.
+    """Rebuild the three shot guards without trusting either reported total.
 
     The general task walk stops at SQLite. Recover the selected compiler
     and VM frames from ENTRY instructions in the same unmodified image.
@@ -888,7 +886,7 @@ def verify_shot_depths(rust, read_entry):
               "coffee_storage_deliver", "recover_delivery", "report_delivery",
               "coffee_storage_health", "set_shot_store_health",
               "coffee_db_apply", "coffee_db_fit_begin", "coffee_db_fit_next",
-              "temperature_fit_after_close"}
+              "temperature_fit_after_close", "storage_shot_query", "coffee_db_query"}
     frames = {}
     addresses = {}
     for key in owners:
@@ -904,14 +902,15 @@ def verify_shot_depths(rust, read_entry):
 
     for name in {*SQL_EXECUTE, *THERMAL_FIT_SELECT_PATH, "sqlite3_step"}:
         frames[name] = read_entry(name, FUNCTION_MATCHERS[name])
-    for name in ("coffee_db_apply", "coffee_db_fit_next", "coffee_storage_take",
-                 "coffee_db_fit_begin"):
+    for name in ("coffee_db_apply", "coffee_storage_take", "coffee_db_fit_begin",
+                 *RECIPE_QUERIES, *LEARNING_QUERIES, *DEBUG_QUERIES, *HISTORY_QUERIES):
         frames[name] = max(rust["entry_peaks_bytes"][name],
                            rust["retained_at_callback_bytes"][name])
     # Charge the dispatch frame even if a future compiler emits a tail call.
     outer = frames["storage_dispatch"] + frames["storage_service"]
     for key, depth in (("shot event", _shot_event_owner_depth),
-                       ("shot loss", _shot_loss_owner_depth)):
+                       ("shot loss", _shot_loss_owner_depth),
+                       ("shot query", _shot_query_owner_depth)):
         if rust["storage"]["native_depths"][key] != depth(frames, outer):
             raise ValueError(f"incorrect linked storage depth for {key}")
 
@@ -1163,24 +1162,8 @@ def _check_elf(elf, toolchain_dir, rust=None):
     shot_outer = frame_sizes["storage_dispatch"] + frame_sizes["storage_service"]
     shot_event_owner_depth = _shot_event_owner_depth(frame_sizes, shot_outer)
     shot_loss_owner_depth = _shot_loss_owner_depth(frame_sizes, shot_outer)
-    shot_query_root = sum(frame_sizes[key] for key in (
-        "storage_shot_service", "storage_shot_query",
-        "process_shot_request")) + steady_outer_depth
-    # Each entry already includes the deepest Rust statement path. The
-    # SQL compiler or VM runs with that entire prefix still active.
-    sql_frame = max(frame_sizes["sqlite3_step"], sum(
-        frame_sizes[key] for key in SHOT_STORE_SQL_PREPARE_PATH))
-    shot_query_owner_depth = shot_query_root + sql_frame + max(
-        frame_sizes["coffee_db_selection"],
-        max(frame_sizes[entry] for entry in (
-            *LEARNING_QUERIES, *DEBUG_QUERIES, *HISTORY_QUERIES)))
-    shot_query_error_depth = sum(frame_sizes[key] for key in (
-        "storage_shot_service", "storage_shot_query",
-        "process_shot_request", "set_job")) + steady_outer_depth + \
-        rust["entry_peaks_bytes"]["coffee_job_status"]
-    shot_owner_depth = _shot_owner_depth(
-        frame_sizes, shot_outer, shot_query_owner_depth,
-        shot_query_error_depth)
+    shot_query_owner_depth = _shot_query_owner_depth(frame_sizes, shot_outer)
+    shot_owner_depth = max(shot_event_owner_depth, shot_loss_owner_depth, shot_query_owner_depth)
 
     journal_decode_depth = _journal_decode_depth(
         frame_sizes["journal_read"], frame_sizes["journal_select"],
@@ -1219,7 +1202,7 @@ def _check_elf(elf, toolchain_dir, rust=None):
         "mount retry": retry_mount_depth, "database retry": retry_store_depth,
         "catalog": catalog_owner_depth, "resource history": resource_history_owner_depth,
         "shot event": shot_event_owner_depth, "shot loss": shot_loss_owner_depth,
-        "shot query": max(shot_query_owner_depth, shot_query_error_depth),
+        "shot query": shot_query_owner_depth,
         "journal": mount_journal_depth, "update worker": max(update_depths.values()),
         "NVS setup": max(poc_nvs_initialization_depths.values()),
     }
@@ -1269,7 +1252,7 @@ def _check_elf(elf, toolchain_dir, rust=None):
     print("  shot loss owner-chain depth: %d B (snapshot and staged cleanup including SQL)" %
           shot_loss_owner_depth)
     print("  shot query/error owner-chain max: %d B" %
-          max(shot_query_owner_depth, shot_query_error_depth))
+          shot_query_owner_depth)
     print("  shot event/loss/query/error owner-chain max: %d B" % shot_owner_depth)
     print("  worst checked path depth: %d B" % all_guarded_depth)
     print("  selected compiled frame budgets: bindings=%d B, shot helpers=%d B, catalog=%d B" %

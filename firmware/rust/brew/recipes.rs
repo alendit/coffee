@@ -133,7 +133,8 @@ macro_rules! copy_targets {
 }
 
 impl Recipes {
-    pub(super) fn select(&mut self, value: &Recipe, program: &Program, target: f32) {
+    #[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+    pub(crate) fn select(&mut self, value: &Recipe, program: &Program, target: f32) {
         self.selected.set(value, program, target);
     }
 

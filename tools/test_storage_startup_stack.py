@@ -28,7 +28,7 @@ from tools.check_storage_startup_stack import (
     _resource_history_guarded_depth,
     _shot_event_owner_depth,
     _shot_loss_owner_depth,
-    _shot_owner_depth,
+    _shot_query_owner_depth,
     _parse_indirect_call_targets,
     _initializer_call_edges,
     _initializer_path,
@@ -66,19 +66,19 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
     def test_debug_line_fallback_finds_storage_query_call(self):
         units = read_data_plane_units("storage", "ota")
         locations = _source_function_call_locations(
-            units, "void process_shot_request(",
+            units, "bool storage_shot_query(",
             "coffee_db_query")
         self.assertEqual(len(locations), 1)
         source_name, source_line = locations[0]
         self.assertNotEqual(source_name, "data_plane.cpp")
         debug_lines = "%s %d 0x1000 0 stmt\n" % (source_name, source_line)
-        symbol = (0x1000, 0x100, "process_shot_request")
+        symbol = (0x1000, 0x100, "storage_shot_query")
         edge = ("call8", "coffee_db_query")
         with mock.patch("tools.check_storage_startup_stack._direct_edges",
                         return_value=(edge,)):
             edges = _source_line_direct_edges(None, None, symbol,
                 debug_lines, source_name, (source_line,))
-        _require_direct_call_edge("process_shot_request",
+        _require_direct_call_edge("storage_shot_query",
                                   "coffee_db_query", edges)
         wrong_file = "data_plane.cpp %d 0x1000 0 stmt\n" % source_line
         with mock.patch("tools.check_storage_startup_stack._direct_edges",
@@ -111,18 +111,18 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
     def test_missing_storage_query_call_still_fails(self):
         units = read_data_plane_units("storage", "ota")
         locations = _source_function_call_locations(
-            units, "void process_shot_request(",
+            units, "bool storage_shot_query(",
             "coffee_db_query")
         source_name, source_line = locations[0]
         debug_lines = "%s %d 0x1000 0 stmt\n" % (source_name, source_line)
-        symbol = (0x1000, 0x100, "process_shot_request")
+        symbol = (0x1000, 0x100, "storage_shot_query")
         with mock.patch("tools.check_storage_startup_stack._direct_edges",
                         return_value=()):
             edges = _source_line_direct_edges(None, None, symbol,
                 debug_lines, source_name, (source_line,))
         with self.assertRaisesRegex(RuntimeError,
-                "compiled direct call edge missing: process_shot_request -> "):
-            _require_direct_call_edge("process_shot_request",
+                "compiled direct call edge missing: storage_shot_query -> "):
+            _require_direct_call_edge("storage_shot_query",
                                       "coffee_db_query", edges)
 
     def test_source_preflight_rejects_an_unprotected_storage_helper(self):
@@ -214,8 +214,13 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
         event_sql = _shot_event_owner_depth(frames, steady_outer_depth)
         loss_discard = _shot_loss_owner_depth(frames, steady_outer_depth)
         staging_prepare = sum(frames[name] for name in STAGING_PREPARE_PATH)
-        owner = _shot_owner_depth(frames, steady_outer_depth, 17, 18)
-        self.assertEqual(owner, max(event_sql, loss_discard, 17, 18))
+        frames.update(storage_shot_query=32, coffee_db_query=832, coffee_db_selection=352,
+                      coffee_shot_store_stop_learning_load=224,
+                      coffee_shot_store_temperature_learning_load=224,
+                      coffee_debug_store=272)
+        query = _shot_query_owner_depth(frames, steady_outer_depth)
+        self.assertEqual(query, 23 + 1 + 32 + 832 + 23 + 24 + 25 + 26 + 27 + 28)
+        owner = max(event_sql, loss_discard, query)
         self.assertGreater(staging_prepare, frames["sqlite3Parser"])
         self.assertLess(owner, 8192 - 2048)
 

@@ -68,7 +68,7 @@ bool initialize_shot_store(ShotStorage &storage, bool startup_attempt) {
             return false;
         }
         // Publish shot control inputs before loading optional learned corrections.
-        publish_selected_recipe(selected.recipe, selected.program);
+        coffee_recipes_select(&selected.recipe, &selected.program);
     }
     {
         auto &stop_learning = storage.query.stop_learning;

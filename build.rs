@@ -132,7 +132,6 @@ const RECORDS: &[(&str, &str)] = &[
     ("shot_statistics_page_request", "StatisticsRequest"),
     ("data_job", "Job"),
     ("job_delivery", "JobDelivery"),
-    ("query_reply", "QueryReply"),
     ("shot_sample", "ShotSample"),
     ("shot_thermal_record", "ThermalRecord"),
     ("shot_sample_page", "SamplePage"),

@@ -11,10 +11,10 @@ pub(super) struct Request {
     pub(super) recording_columns: u8,
     pub(super) exclude_drafts: u8,
     pub(super) history_thermal: u8,
-    job_id: u32,
+    pub(super) job_id: u32,
     pub(super) revision: u32,
     pub(super) offset: u32,
-    submitted_at_us: u64,
+    pub(super) submitted_at_us: u64,
     pub(super) id: [u8; 33],
     recipe: RecipeEdit,
     payload: Data,
@@ -74,4 +74,4 @@ unsafe extern "C" fn coffee_query_admit(request: Option<&Request>) -> u8 {
 #[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
 mod worker;
 #[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
-pub(super) use worker::{Scratch, now};
+pub(super) use worker::{Query, Scratch, now, stop, temperature, wake};

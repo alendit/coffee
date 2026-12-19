@@ -1,6 +1,6 @@
 //! A receipt owns one immutable PSRAM block until replacement or eviction.
-//! All methods run under the data-plane lock. Replaced blocks leave the
-//! lock by value so neither allocation nor deallocation can occur here.
+//! Directory methods run under the data-plane lock. Payloads leave
+//! the lock by value for release. Delivery copies the JSON unlocked.
 #![forbid(unsafe_code)]
 use super::job_adapter::Block;
 use crate::snapshots::{Job, JobDelivery, SHOT_JOB_RESULT_MAX as MAX_RESULT};
@@ -8,6 +8,7 @@ use crate::snapshots::{Job, JobDelivery, SHOT_JOB_RESULT_MAX as MAX_RESULT};
 mod targets;
 const SLOTS: usize = 8;
 const COMPLETE: u8 = 2;
+#[cfg(any(feature = "jobs-host", target_arch = "xtensa"))]
 const FAILED: u8 = 3;
 const RECIPE: u8 = 5;
 const SHOT: u8 = 6;
@@ -131,6 +132,12 @@ impl Jobs {
         Ok(retired)
     }
 
+    #[cfg(any(feature = "machine-host", target_arch = "xtensa"))]
+    pub(super) fn failed_query(&mut self, id: u32, message: &[u8]) {
+        self.status(id, FAILED, Some(message));
+    }
+
+    #[cfg(any(feature = "jobs-host", target_arch = "xtensa"))]
     pub(super) fn failed_copy(&mut self, id: u32, too_large: bool) {
         self.status(
             id,
@@ -143,6 +150,7 @@ impl Jobs {
         );
     }
 
+    #[cfg(any(feature = "jobs-host", target_arch = "xtensa"))]
     pub(super) fn accepts(size: usize, limit: usize) -> bool {
         size != 0 && size <= limit && size <= MAX_RESULT
     }
@@ -182,4 +190,23 @@ impl Jobs {
         let count = rest.len().min(capacity);
         Some((rest.get(..count)?, bytes.len() as u16))
     }
+}
+
+// No directory access while copying JSON. The job may have been
+// evicted when the lock is reacquired, in which case we still own
+// the new block. On success we own the old block instead.
+#[cfg(any(feature = "jobs-host", target_arch = "xtensa"))]
+pub(super) fn deliver(id: u32, json: Option<&[u8]>, mut reply: JobDelivery) {
+    use crate::job_adapter::payload as io;
+    let Some(bytes) = json else {
+        io::fail(id, true);
+        return;
+    };
+    let start = io::now();
+    let Some(block) = io::copy(bytes) else {
+        io::fail(id, false);
+        return;
+    };
+    reply.payload_copy_us = io::now().wrapping_sub(start) as u32;
+    io::release(io::publish(id, &reply, block));
 }

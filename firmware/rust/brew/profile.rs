@@ -191,6 +191,7 @@ impl Program {
 pub extern "C" fn coffee_profile_program_valid(program: Option<&Program>) -> bool {
     program.is_some_and(Program::valid)
 }
+#[inline(never)]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_profile_yield_target(program: Option<&Program>) -> f32 {
     let Some(p) = program else { return 0.0 };

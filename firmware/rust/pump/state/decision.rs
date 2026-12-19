@@ -28,7 +28,7 @@ struct Input<'a> {
     fresh: bool,
 }
 
-fn copy_id(out: &mut Id, src: &Id) -> bool {
+pub(super) fn copy_id(out: &mut Id, src: &Id) -> bool {
     for (a, &b) in out.iter_mut().zip(src) {
         *a = b;
         if b == 0 {

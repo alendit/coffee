@@ -1704,14 +1704,18 @@ int main() {
         source = read_native_source("data_plane.cpp")
         production_helpers = "\n".join((
             extract(source, "void set_job(", "void set_job_file("),
+            extract_function(source, 'extern "C" void coffee_slot_lock('),
+            extract_function(source, 'extern "C" void coffee_slot_free('),
+            extract_function(source, 'extern "C" void *coffee_slot_alloc('),
+            extract_function(source, 'extern "C" uint64_t coffee_slot_clock('),
             '#include "data_plane_ota_api.inc.hpp"',
             '#include "data_plane_brew_lifecycle_events.inc.hpp"',
             extract(source, "constexpr size_t kShotJobJsonBytes =", "\n"),
-            '#include "data_plane_record_queue.inc.hpp"',
+            '#include "coffee_text.h"',
+            '#include "stop_learning_queue.h"',
+            '#include "data_plane_shot_state.inc.hpp"',
             '#include "data_plane_temperature_learning_storage.inc.hpp"',
             '#include "data_plane_shot_store_events.inc.hpp"',
-            extract(source, "void publish_selected_recipe(",
-                    "void set_shot_store_health("),
             extract(source, "struct TemperatureDisplayProfile {",
                     "struct TelemetryState {"),
             "BrewPumpDecisionScratch s_test_brew_pump_decision = {};"
@@ -1757,8 +1761,6 @@ int main() {
             extract(source,
                     'extern "C" bool coffee_data_plane_pump_strength_status(',
                     '\nextern "C" bool coffee_data_plane_pump_interface_select('),
-            extract(source, "__attribute__((noinline))\nvoid process_shot_request(",
-                    "\nvoid complete_log_request("),
             extract(source, 'extern "C" bool coffee_storage_read(',
                     "__attribute__((noinline))\nbool storage_task_log_batch("),
         ))
@@ -1930,8 +1932,8 @@ static coffee_machine_event_ring_t machine_ring = {};
 static coffee_machine_event_ring_t *s_machine_event_ring = &machine_ring;
 static uint32_t s_telemetry_high_water;
 QueueHandle_t s_telemetry_queue = nullptr;
-coffee_temperature_learning_runtime_status_t s_temperature_learning_status = {};
-uint32_t s_temperature_learning_reset_epoch = 1U;
+''' + extract(source, "coffee_stop_learning_state_t s_stop_learning_state =",
+              "ShotRecipes s_recipes;") + r'''
 char s_runtime_id[COFFEE_SHOT_RUNTIME_BYTES] = "runtime-carry";
 char s_firmware_revision[64] = "firmware-carry";
 char s_profile_revision[64] = "profile-carry";
@@ -1973,8 +1975,6 @@ static coffee_data_job_t job_status(uint32_t id) {
 }
 QueueHandle_t s_shot_event_queue = nullptr;
 static ShotStorage storage = {};
-static bool s_temperature_learning_reset_unresolved = false;
-static bool s_temperature_learning_loaded = false;
 static coffee_shot_request_t *s_shot_job_queue = nullptr;
 static int xQueueReceive(coffee_shot_request_t *queue, coffee_shot_request_t *item, int) {
     if (!queue) return 0;
@@ -2102,18 +2102,9 @@ static int xQueueReceive(QueueHandle_t queue, void *item, int) {
 }
 static uint64_t g_now_us = 9000000ULL;
 static uint64_t now_us() { return g_now_us; }
-static void set_shot_store_health(uint8_t, const char *) {}
 static void record_first_shot_store_failure(int, int) {}
 static void telemetry_mark_stop_input_gap(TelemetryState *, uint64_t) {}
 static void feed_lcc(TelemetryState *, const uint8_t *, size_t, uint64_t) {}
-static void finish_stop_learning_request(
-        const coffee_stop_learning_state_t *, bool, const char *) {}
-static void set_stop_learning_error(const char *) {}
-static void set_temperature_learning_status(
-        const coffee_temperature_learning_state_t *, bool, const char *) {}
-static void finish_temperature_learning_request(
-        const coffee_temperature_learning_state_t *, bool, bool, const char *) {}
-static void set_temperature_learning_error(const char *) {}
 ''' + production_helpers + r'''
 static coffee_shot_loss_t pending_loss() {
     coffee_shot_loss_t out = {};
@@ -2159,14 +2150,23 @@ static bool shot_query_owner_notification_case() {
     close.thermal.phase = COFFEE_SHOT_THERMAL_CLOSE;
     strcpy(close.start.id, "pending-fit");
     assert(coffee_db_fit_begin(&storage.db, &storage.query, sizeof(storage.query), &close));
-    coffee_query_reply_t receipt = {};
-    assert(coffee_db_query(&storage.db, &request, &storage.query,
-        sizeof(storage.query), storage.json, sizeof(query_json), &receipt) == SQLITE_BUSY);
+    // A competing request receives a busy receipt without clobbering
+    // the fit or the queued request. Its wake belongs to that request.
+    auto busy = request;
+    busy.job_id = new_job(5, 1);
+    assert(coffee_db_query(&storage.db, &busy, &storage.query, storage.json,
+                           &storage.retry_at_us) == SQLITE_BUSY);
+    assert(job_status(busy.job_id).state == 3 && job_status(request.job_id).state == 1);
+    assert(s_query_ui_wake_calls == 1 && s_query_ui_wake_pending);
+    s_query_ui_wake_calls = 0;
+    s_query_ui_wake_pending = false;
     s_temperature_learning_reset_unresolved = true;
     assert(drain_shots(storage, true));
     s_temperature_learning_reset_unresolved = false;
     assert(!coffee_db_fit_pending(&storage.db) && s_shot_job_queue && !s_query_ui_wake_calls);
     // A read used to start after four writes even with a backlog.
+    // Complete start metadata makes these real SQLite purges. Rejected
+    // records would cause a health wake before the query has run.
     FakeQueue incoming = {};
     incoming.capacity = 8;
     for (unsigned i = 0; i < 5; ++i) {
@@ -2175,11 +2175,15 @@ static bool shot_query_owner_notification_case() {
         snprintf(cancel.start.id, sizeof(cancel.start.id), "cancel-%u", i);
         strcpy(cancel.start.recipe_id, "unspecified");
         cancel.start.recipe_revision = 1;
+        strcpy(cancel.start.runtime_id, "runtime");
+        strcpy(cancel.start.firmware_revision, "firmware");
+        strcpy(cancel.start.profile_revision, "profile");
         assert(xQueueSend(&incoming, &cancel, 0));
     }
     s_shot_event_queue = &incoming;
     assert(drain_shots(storage, true));
     assert(incoming.count == 1 && s_shot_job_queue && !s_query_ui_wake_calls);
+    assert(!has_loss() && !s_status.shot_store_error[0]);
     assert(drain_shots(storage, true));
     assert(!incoming.count);
     s_shot_event_queue = nullptr;
@@ -2207,7 +2211,7 @@ static bool shot_query_owner_notification_case() {
     s_query_ui_observed_error[0] = '\0';
     const uint32_t wakes_before_error = s_query_ui_wake_calls;
     request.job_id = s_query_ui_observed_job_id;
-    process_shot_request(storage, request);
+    coffee_db_query(&storage.db, &request, &storage.query, storage.json, &storage.retry_at_us);
     if (!s_query_ui_wake_pending ||
         s_query_ui_wake_calls != wakes_before_error + 1U ||
         s_query_ui_observed_state != 3 ||
@@ -2262,7 +2266,7 @@ static bool stale_brew_owner_observation_fence_case() {
     s_recipes.seed_selected().recipe.target_time_s = 30.0f;
     {
         const auto choice = s_recipes.selected();
-        publish_selected_recipe(choice.recipe, choice.program);
+        coffee_recipes_select(&choice.recipe, &choice.program);
     }
 
     coffee_brew_runtime_snapshot_t snapshot = {};
@@ -2686,7 +2690,7 @@ static bool live_summary_publication_case(bool flow_enabled_first,
     s_recipes.seed_selected().recipe.target_time_s = 30.0f;
     {
         const auto choice = s_recipes.selected();
-        publish_selected_recipe(choice.recipe, choice.program);
+        coffee_recipes_select(&choice.recipe, &choice.program);
     }
     coffee_pump_strength_startup_calibration_update(&s_pump.state,
         COFFEE_PUMP_STARTUP_CALIBRATION_READY, true, 49, true, 0, nullptr);
@@ -3204,7 +3208,7 @@ static bool auto_stop_handoff_publication_case(bool lifecycle_mismatch) {
     s_recipes.seed_selected().recipe.target_time_s = 30.0f;
     {
         const auto choice = s_recipes.selected();
-        publish_selected_recipe(choice.recipe, choice.program);
+        coffee_recipes_select(&choice.recipe, &choice.program);
     }
     coffee_pump_strength_startup_calibration_update(&s_pump.state,
         COFFEE_PUMP_STARTUP_CALIBRATION_READY, true, 49, true, 0, nullptr);
@@ -3432,7 +3436,7 @@ static bool cleaning_auto_stop_cancellation_case() {
     s_recipes.seed_selected().recipe.target_time_s = 30.0f;
     {
         const auto choice = s_recipes.selected();
-        publish_selected_recipe(choice.recipe, choice.program);
+        coffee_recipes_select(&choice.recipe, &choice.program);
     }
     coffee_pump_strength_startup_calibration_update(&s_pump.state,
         COFFEE_PUMP_STARTUP_CALIBRATION_READY, true, 49, true, 0, nullptr);
@@ -3775,7 +3779,7 @@ static bool native_preinfusion_flow_case() {
     s_recipes.seed_selected().recipe.bloom_duration_s = 6;
     {
         const auto choice = s_recipes.selected();
-        publish_selected_recipe(choice.recipe, choice.program);
+        coffee_recipes_select(&choice.recipe, &choice.program);
     }
     assert(coffee_data_plane_pump_flow_configure(true, 0,
         s_pump.state.flow_revision));
@@ -3947,7 +3951,7 @@ static bool preinfusion_dataplane_control_composition_case(
     s_recipes.seed_selected().recipe.bloom_duration_s = 0.5f;
     {
         const auto choice = s_recipes.selected();
-        publish_selected_recipe(choice.recipe, choice.program);
+        coffee_recipes_select(&choice.recipe, &choice.program);
     }
     if (guard_only) s_pump.state.flow_settings.max_pressure_mbar = 2000;
     if (!coffee_data_plane_pump_flow_configure(true, 1000,
@@ -4227,7 +4231,7 @@ static bool preinfusion_dataplane_control_composition_case(
     s_recipes.seed_selected().recipe.bloom_duration_s = 0.5f;
     {
         const auto choice = s_recipes.selected();
-        publish_selected_recipe(choice.recipe, choice.program);
+        coffee_recipes_select(&choice.recipe, &choice.program);
     }
     TelemetryState failure_state = {};
     s_control_now_us = 4000000U;
@@ -4323,7 +4327,7 @@ static bool replay_client_during_shot(TelemetryState &telemetry, FakeQueue &queu
         request.job_id = s_query_ui_observed_job_id =
             new_job(category == COFFEE_QUERY_RECIPE ? 5 : 6, 1);
         s_query_ui_observed_state = 0;
-        process_shot_request(storage, request);
+        coffee_db_query(&storage.db, &request, &storage.query, storage.json, &storage.retry_at_us);
         const auto slot = job_status(request.job_id);
         assert(s_query_ui_observed_state == slot.state);
         if (!expected) {
@@ -4414,10 +4418,21 @@ static bool replay_client_during_shot(TelemetryState &telemetry, FakeQueue &queu
     strcpy(request.stop_learning.profile_key, "espresso");
     request.stop_learning.target_cg = 4000;
     request.stop_learning.final_yield_cg = 4100;
+    s_stop_learning_outstanding = 2;
     issue(COFFEE_SHOT_REQUEST_STOP_LEARNING_UPDATE, "\"correction_cg\":25");
+    assert(s_stop_learning_pending && s_stop_learning_loaded &&
+           s_stop_learning_state.correction_cg == 25);
     issue(COFFEE_SHOT_REQUEST_STOP_LEARNING_RESET, "\"state\":\"reset\"");
+    assert(!s_stop_learning_pending && !s_stop_learning_outstanding &&
+           !s_stop_learning_state.correction_cg);
     request.payload = {};
+    s_temperature_learning_outstanding = 1;
+    s_temperature_learning_reset_unresolved = true;
     issue(COFFEE_SHOT_REQUEST_TEMPERATURE_LEARNING_RESET, "\"state\":\"reset\"");
+    assert(!s_temperature_learning_reset_unresolved &&
+           !s_temperature_learning_status.pending &&
+           s_temperature_learning_status.loaded &&
+           !s_temperature_learning_status.error[0]);
     request.id[0] = 0;
     request.payload.statistics_page = {};
     request.payload.statistics_page.to_utc_us = INT64_MAX;
@@ -4432,6 +4447,14 @@ static bool replay_client_during_shot(TelemetryState &telemetry, FakeQueue &queu
     assert(storage.retry_at_us == now_us() + 5000000ULL);
     storage.retry_at_us = 0;
     assert(!db.ready && coffee_sqlite_vfs_test_failures_consumed() == 1);
+    assert(s_status.shot_store_state == 2 && s_status.shot_store_error[0]);
+    s_temperature_learning_reset_unresolved = true;
+    s_temperature_learning_outstanding = 1;
+    issue(COFFEE_SHOT_REQUEST_TEMPERATURE_LEARNING_RESET, nullptr);
+    assert(s_temperature_learning_reset_unresolved && !s_temperature_learning_outstanding &&
+           s_temperature_learning_status.loaded && s_temperature_learning_status.reset_pending &&
+           !strcmp(s_temperature_learning_status.error, "shot database is unavailable"));
+    s_temperature_learning_reset_unresolved = false;
     assert(coffee_shot_store_open(&db, path) == SQLITE_OK);
     coffee_profile_program_t reopened_program = {};
     assert(coffee_db_selection(&db, &saved, &reopened_program) == SQLITE_OK &&
@@ -4488,7 +4511,7 @@ static bool idle_manual_handoff_case(bool replay = false) {
     s_recipes.seed_selected().recipe.target_time_s = 30.0f;
     {
         const auto choice = s_recipes.selected();
-        publish_selected_recipe(choice.recipe, choice.program);
+        coffee_recipes_select(&choice.recipe, &choice.program);
     }
     coffee_pump_strength_startup_calibration_update(&s_pump.state,
         COFFEE_PUMP_STARTUP_CALIBRATION_READY, true, 49, true, 0, nullptr);
@@ -5308,7 +5331,11 @@ static bool recipe_page_job_result_case() {
              strstr(json, "\"preinfusion_target_pressure_mbar\":3200") == nullptr ||
              strstr(json, "\"bloom_duration_s\":6.5") == nullptr ||
              strstr(json, "\"pressurized_bloom_duration_s\":4") == nullptr)) return false;
-        complete_json_job(page_job, json, length, next_offset, eof != 0);
+        coffee_job_delivery_t receipt = {};
+        receipt.length = length;
+        receipt.next_offset = next_offset;
+        receipt.eof = eof;
+        coffee_job_json(page_job, json, &receipt, sizeof(json));
         const auto job = job_status(page_job);
         if (job.state != 2 || job.length != length ||
             job.next_offset != next_offset || job.eof != eof) return false;
@@ -5575,7 +5602,11 @@ static bool sample_page_job_result_case() {
         const size_t length = coffee_shot_json_sample_page_bounded(
             &page, offset, json, sizeof(json), &next_offset, &eof);
         if (length == 0 || length > COFFEE_LOG_PAGE_MAX) return false;
-        complete_json_job(page_job, json, length, next_offset, eof != 0);
+        coffee_job_delivery_t receipt = {};
+        receipt.length = length;
+        receipt.next_offset = next_offset;
+        receipt.eof = eof;
+        coffee_job_json(page_job, json, &receipt, sizeof(json));
         const auto job = job_status(page_job);
         if (job.state != 2 || job.length != length ||
             job.next_offset != next_offset || job.eof != eof) return false;
@@ -5906,15 +5937,13 @@ int main() {
             shutil.which("g++")
         self.assertIsNotNone(compiler)
         source = read_native_source("data_plane.cpp")
-        pending_status = extract(source,
-            "void finish_stop_learning_request(",
-            "void set_stop_learning_error(")
+        pending_status = extract_function(source,
+            'extern "C" void finish_stop_learning_request(')
         submit = extract(source,
             'extern "C" uint32_t coffee_data_plane_shot_submit(',
             'extern "C" bool coffee_data_plane_stop_learning_status(')
-        temperature_pending = extract(source,
-            "void finish_temperature_learning_request(",
-            "void set_temperature_learning_error(")
+        temperature_pending = extract_function(source,
+            'extern "C" void finish_temperature_learning_request(')
         temperature_fit_status_copy = extract(source,
             "static void copy_temperature_fit_status(",
             "void set_temperature_learning_status(")

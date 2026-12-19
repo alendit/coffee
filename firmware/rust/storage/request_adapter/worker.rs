@@ -8,7 +8,11 @@ use crate::{
         sqlite_adapter::{ProfileWrite, Store},
     },
 };
-use core::{mem::MaybeUninit, slice};
+use core::{
+    ffi::{CStr, c_char},
+    mem::MaybeUninit,
+    slice,
+};
 
 unsafe extern "C" {
     #[link_name = "coffee_brew_tick"]
@@ -120,49 +124,96 @@ impl Store {
     }
 }
 
+unsafe extern "C" {
+    safe fn coffee_data_plane_control_owner_wake_ui();
+    fn coffee_storage_detail(owner: Handle) -> *const c_char;
+    fn coffee_storage_health(owner: Handle, state: u8, fallback: *const c_char);
+    fn finish_stop_learning_request(
+        state: Option<&StopLearning>,
+        loaded: bool,
+        error: *const c_char,
+    );
+    fn finish_temperature_learning_request(
+        state: Option<&TemperatureLearning>,
+        loaded: bool,
+        reset: bool,
+        error: *const c_char,
+    );
+}
+
+pub(in crate::storage) fn wake() {
+    coffee_data_plane_control_owner_wake_ui();
+}
+
+fn text(message: Option<&CStr>) -> *const c_char {
+    message.map_or(core::ptr::null(), CStr::as_ptr)
+}
+
+pub(in crate::storage) fn stop(state: Option<&StopLearning>, error: Option<&CStr>) {
+    unsafe { finish_stop_learning_request(state, state.is_some(), text(error)) }
+}
+
+pub(in crate::storage) fn temperature(state: Option<&TemperatureLearning>, error: Option<&CStr>) {
+    unsafe {
+        finish_temperature_learning_request(state, state.is_some(), state.is_some(), text(error))
+    }
+}
+
+pub(in crate::storage) struct Query {
+    owner: Handle,
+    slot: *mut MaybeUninit<Slot>,
+    json: *mut MaybeUninit<u8>,
+}
+
+impl Query {
+    #[inline(always)]
+    pub(in crate::storage) fn execute(
+        &mut self,
+        request: &Request,
+        reply: &mut JobDelivery,
+    ) -> Result<Option<&[u8]>, (i32, bool)> {
+        if self.slot.is_null() || !self.slot.is_aligned() || self.json.is_null() {
+            return Err((-1, false));
+        }
+        let mut store = Store::client(self.owner).ok_or((-1, false))?;
+        if store.fit_slot().is_some() {
+            return Err((5, false)); // SQLITE_BUSY
+        }
+        // SAFETY: the single storage worker supplies disjoint PSRAM arenas,
+        // checked at the call site. A pending fit retains exclusive use.
+        let mut scratch = Scratch(unsafe { &mut *self.slot });
+        let output = unsafe { slice::from_raw_parts_mut(self.json, SHOT_JOB_RESULT_MAX) };
+        request
+            .run(&mut store, &mut scratch, output, reply)
+            .map_err(|code| (code, !store.available()))?;
+        let len = reply.length as usize;
+        if !crate::jobs::Jobs::accepts(len, output.len()) {
+            return Ok(None);
+        }
+        // SAFETY: the encoder reports only initialized bytes on success.
+        // Its borrow of the output has ended. The returned prefix keeps
+        // this query borrowed until delivery releases the source.
+        Ok(Some(unsafe {
+            slice::from_raw_parts(output.as_ptr().cast(), len)
+        }))
+    }
+    pub(in crate::storage) fn detail(&self) -> Option<&CStr> {
+        // SAFETY: the task owns its NUL-terminated diagnostic until the next DB call.
+        let s = unsafe { CStr::from_ptr(coffee_storage_detail(self.owner)) };
+        (!s.is_empty()).then_some(s)
+    }
+    pub(in crate::storage) fn degraded(&self, message: &CStr) {
+        unsafe { coffee_storage_health(self.owner, 2, message.as_ptr()) }
+    }
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_db_query(
     owner: Handle,
     request: &Request,
     slot: *mut MaybeUninit<Slot>,
-    bytes: usize,
     json: *mut MaybeUninit<u8>,
-    capacity: usize,
-    reply: &mut QueryReply,
+    retry: &mut u64,
 ) -> i32 {
-    let start = now();
-    *reply = QueryReply::EMPTY;
-    reply.publication = match request.kind {
-        super::STOP_LEARNING_UPDATE | super::STOP_LEARNING_RESET => super::STOP,
-        super::TEMPERATURE_LEARNING_RESET => super::TEMPERATURE,
-        _ => 0,
-    };
-    if request.submitted_at_us != 0 {
-        reply.queue_us = start.wrapping_sub(request.submitted_at_us) as u32;
-    }
-    if slot.is_null()
-        || !slot.is_aligned()
-        || bytes < size_of::<Slot>()
-        || json.is_null()
-        || capacity > isize::MAX as usize
-    {
-        return -1;
-    }
-    let Some(mut store) = Store::client(owner) else {
-        return -1;
-    };
-    if store.fit_slot().is_some() {
-        return 5;
-    } // SQLITE_BUSY
-    let mut scratch = Scratch(unsafe { &mut *slot });
-    let output = unsafe { slice::from_raw_parts_mut(json, capacity) };
-    match request.run(&mut store, &mut scratch, output, reply) {
-        Ok(()) => 0,
-        Err(rc) => {
-            if !store.available() {
-                reply.retry_at_us = now().wrapping_add(5_000_000);
-            }
-            rc
-        }
-    }
+    request.process(Query { owner, slot, json }, retry)
 }

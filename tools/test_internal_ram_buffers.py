@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 from tools.rust_host import rust_link_args
-from tools.native_source import read_native_source
+from tools.native_source import extract_function, read_native_source
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -14,21 +14,7 @@ NATIVE = ROOT / "firmware/native_transport"
 DATA_PLANE = NATIVE / "data_plane.cpp"
 
 
-def extract_function(source, signature):
-    start = source.index(signature)
-    opening = source.index("{", start)
-    depth = 0
-    for position in range(opening, len(source)):
-        if source[position] == "{":
-            depth += 1
-        elif source[position] == "}":
-            depth -= 1
-            if depth == 0:
-                return source[start:position + 1]
-    raise AssertionError(f"unterminated production function: {signature}")
-
-
-def compile_and_run(test, name, source, extra_sources=()):
+def compile_and_run(test, name, source, extra_sources=(), *, feature=None):
     compiler = shutil.which("c++") or shutil.which("clang++") or \
         shutil.which("g++")
     test.assertIsNotNone(compiler, "a C++ compiler is required")
@@ -42,7 +28,7 @@ def compile_and_run(test, name, source, extra_sources=()):
             compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror",
             "-I", str(NATIVE), str(caller),
             *(str(path) for path in extra_sources),
-            *rust_link_args(), "-o", str(binary),
+            *rust_link_args(feature=feature), "-o", str(binary),
         ], cwd=ROOT, text=True, capture_output=True, check=False, timeout=120)
         test.assertEqual(built.returncode, 0, built.stdout + built.stderr)
         completed = subprocess.run([str(binary)], cwd=ROOT, text=True,
@@ -58,7 +44,10 @@ class InternalRamBufferTests(unittest.TestCase):
         functions = "\n\n".join((
             extract_function(source, "void set_job("),
             extract_function(source, "bool complete_job_payload("),
-            extract_function(source, "void complete_json_job("),
+            extract_function(source, 'extern "C" void coffee_slot_lock('),
+            extract_function(source, 'extern "C" void coffee_slot_free('),
+            extract_function(source, 'extern "C" void *coffee_slot_alloc('),
+            extract_function(source, 'extern "C" uint64_t coffee_slot_clock('),
             extract_function(source, 'extern "C" bool coffee_data_plane_job_payload('),
             extract_function(source, "uint32_t new_job("),
             extract_function(source, 'extern "C" bool coffee_data_plane_job('),
@@ -80,6 +69,7 @@ static unsigned lock_depth = 0;
 #define portEXIT_CRITICAL(lock) ((void)(lock), --lock_depth)
 static int s_lock = 0;
 static bool fail_next_allocation = false;
+static void (*on_allocate)() = nullptr;
 static unsigned allocations = 0;
 static unsigned frees = 0;
 static std::unordered_set<void *> live_allocations;
@@ -88,6 +78,11 @@ static void *heap_caps_malloc(size_t bytes, uint32_t capabilities) {
     assert(lock_depth == 0);
     assert(capabilities == (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     ++allocations;
+    if (on_allocate) {
+        auto run = on_allocate;
+        on_allocate = nullptr;
+        run();
+    }
     if (fail_next_allocation) {
         fail_next_allocation = false;
         return nullptr;
@@ -106,8 +101,20 @@ static void heap_caps_free(void *memory) {
 
 constexpr size_t kJobSlots = 8;
 static uint64_t s_now_us = 100;
-static uint64_t now_us() { return ++s_now_us; }
+static uint64_t now_us() { assert(lock_depth == 0); return ++s_now_us; }
 ''' + functions + r'''
+static void publish(uint32_t id, const char *bytes, uint32_t length, uint32_t next = 0,
+        bool eof = true, uint32_t queued = 0, uint32_t sql = 0, uint32_t json = 0,
+        uint32_t limit = COFFEE_LOG_PAGE_MAX) {
+    coffee_job_delivery_t reply = {};
+    reply.storage_queue_us = queued;
+    reply.length = length;
+    reply.next_offset = next;
+    reply.sqlite_us = sql;
+    reply.c_json_us = json;
+    reply.eof = eof;
+    coffee_job_json(id, bytes, &reply, limit);
+}
 static void clear_slots() {
     for (size_t i = 0; i < kJobSlots; ++i) new_job(2, 1);
 }
@@ -123,7 +130,7 @@ int main() {
     const uint32_t second_id = new_job(5, 0);
     assert(first_id == UINT32_MAX && second_id == 1);
     const char first_payload[] = "{\"page\":1,\"items\":[4,5]}";
-    complete_json_job(first_id, first_payload, sizeof(first_payload) - 1,
+    publish(first_id, first_payload, sizeof(first_payload) - 1,
                       8, false);
     coffee_data_job_t first_copy = {};
     coffee_data_job_t repeated_copy = {};
@@ -139,7 +146,7 @@ int main() {
 
     // A replacement completion frees the prior payload after the slot swap.
     const char replacement[] = "{\"page\":2}";
-    complete_json_job(first_id, replacement, sizeof(replacement) - 1, 16, true);
+    publish(first_id, replacement, sizeof(replacement) - 1, 16, true);
     assert(frees == 1 && live_allocations.size() == 1);
     assert(coffee_data_plane_job(first_id, &first_copy));
     assert(first_copy.length == sizeof(replacement) - 1 && first_copy.eof == 1);
@@ -153,13 +160,13 @@ int main() {
     assert(coffee_data_plane_job(reused_id, &first_copy));
     assert(first_copy.length == 0 && first_copy.bytes[0] == 0);
 
-    // A late completion after eviction allocates, detects the stale identity,
-    // then frees its uncommitted payload instead of attaching it to a new job.
+    // Rotate the ring during allocation, before Rust tries to publish.
     const uint32_t stale_id = new_job(2, 1);
-    for (size_t i = 0; i < kJobSlots; ++i) new_job(2, 1);
-    assert(!present(stale_id));
+    assert(present(stale_id));
     const unsigned frees_before_stale = frees;
-    complete_json_job(stale_id, first_payload, sizeof(first_payload) - 1);
+    on_allocate = clear_slots;
+    publish(stale_id, first_payload, sizeof(first_payload) - 1);
+    assert(!present(stale_id));
     assert(frees == frees_before_stale + 1 && live_allocations.empty());
 
     const uint32_t failed_id = new_job(2, 1);
@@ -173,9 +180,15 @@ int main() {
     assert(coffee_data_plane_job(failed_id, &still_pending));
     assert(still_pending.state == 1 && still_pending.length == 0);
 
+    const unsigned before_limit = allocations;
+    publish(failed_id, first_payload, sizeof(first_payload) - 1, 0, true, 0, 0, 0, 1);
+    assert(allocations == before_limit && coffee_data_plane_job(failed_id, &still_pending));
+    assert(still_pending.state == 3 &&
+           !strcmp(still_pending.error, "shot query result exceeds its bound"));
+
     fail_next_allocation = true;
     const unsigned allocations_before_failure = allocations;
-    complete_json_job(failed_id, first_payload, sizeof(first_payload) - 1);
+    publish(failed_id, first_payload, sizeof(first_payload) - 1);
     assert(allocations == allocations_before_failure + 1);
     coffee_data_job_t failed = {};
     assert(coffee_data_plane_job(failed_id, &failed));
@@ -189,7 +202,7 @@ int main() {
     const uint32_t large = new_job(6, 1);
     char body[COFFEE_SHOT_JOB_RESULT_MAX];
     for (size_t i = 0; i < sizeof(body); ++i) body[i] = static_cast<char>(i % 119 + 1);
-    complete_json_job(large, body, sizeof(body), 19, true, 12, 31, 5, sizeof(body));
+    publish(large, body, sizeof(body), 19, true, 12, 31, 5, sizeof(body));
     assert(coffee_data_plane_job(large, &first_copy));
     assert(first_copy.length == sizeof(body) && first_copy.bytes[0] == 0);
     assert(first_copy.storage_queue_us == 12 && first_copy.sqlite_us == 31 &&
@@ -213,7 +226,7 @@ int main() {
     return 0;
 }
 '''
-        output = compile_and_run(self, "data-job-payloads", harness)
+        output = compile_and_run(self, "data-job-payloads", harness, feature="jobs-host")
         self.assertEqual(output, "")
 
     def test_startup_rolls_back_each_failed_reservation_and_can_retry(self):
