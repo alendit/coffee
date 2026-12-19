@@ -43,6 +43,7 @@ enum Operation {
     Wake,
     Rebase,
     Published,
+    Button,
 }
 
 #[derive(Default)]
@@ -142,6 +143,9 @@ impl Owner {
             return Some(());
         }
         panel.perform(Inputs)?;
+        if !panel.turn.orientation.touch {
+            panel.perform(Button)?;
+        }
         panel.turn.input.button |= super::handoff::take_button();
         let overlay = panel.update().and_then(|u| u.view());
         panel.turn.input.overlay = overlay.is_some();

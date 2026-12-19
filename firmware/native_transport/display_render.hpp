@@ -5,7 +5,6 @@ struct DisplayRenderState : coffee_display_projection_t {
     coffee_display_layout_t layout;
     DisplayCoefficient coefficient;
     double temperatures[COFFEE_GRAPH_POINTS], heaters[COFFEE_GRAPH_POINTS];
-    uint64_t graph_sequence;
     wifi_ap_record_t network;
 };
 

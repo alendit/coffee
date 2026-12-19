@@ -709,7 +709,7 @@ fn main() {
         };
         let derive = if matches!(*rust, "DebugSlot" | "DisplayLayout" | "DisplayProjection") {
             ""
-        } else if matches!(*rust, "UiCommand" | "Graph") {
+        } else if matches!(*rust, "UiCommand" | "Graph" | "Statistics" | "PlanPage") {
             "#[derive(Clone, Copy, PartialEq, Eq)]"
         } else {
             "#[derive(Clone, Copy)]"

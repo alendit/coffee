@@ -10,7 +10,7 @@ pub(super) struct Turn {
     generation: u32,
     requested: u8,
     previous: u8,
-    touch: bool,
+    pub(super) touch: bool,
     paused: bool,
     width: i32,
     height: i32,

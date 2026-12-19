@@ -37,6 +37,38 @@ extern "C" fn coffee_display_project(
     turn.wake != 0
 }
 
+// Only borrow the member written by projection for this output view.
+// Standby uses the zero-initialized statistics slot until a cache arrives.
+// This is distinct from the workspace context, where BREW carries labels.
+pub(super) enum Output<'a> {
+    Brew(&'a crate::snapshots::Goal),
+    Plan(&'a PlanPage),
+    Statistics(&'a Statistics),
+    Other,
+}
+
+pub(super) fn output(frame: &Frame) -> Output<'_> {
+    use super::model::{BREW, PLAN, STANDBY, STATISTICS};
+    unsafe {
+        match frame.view {
+            BREW => Output::Brew(&frame.page.goal),
+            PLAN => Output::Plan(&frame.page.plan),
+            STATISTICS | STANDBY => Output::Statistics(&frame.page.statistics),
+            _ => Output::Other,
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn coffee_display_unchanged(state: &DisplayProjection) -> bool {
+    state.unchanged()
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn coffee_display_remember(state: &mut DisplayProjection) {
+    state.remember();
+}
+
 pub(super) enum Page<'a> {
     Labels(&'a StageLabels),
     Plan(&'a PlanPage),

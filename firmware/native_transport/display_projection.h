@@ -22,7 +22,7 @@ typedef struct {
     uint16_t counted;
     uint8_t stage_number;
     uint32_t pressure_generation, scale_epoch;
-    uint64_t pressure_quality_us;
+    uint64_t pressure_quality_us, graph_sequence;
 } coffee_display_projection_t;
 
 typedef struct {
@@ -35,6 +35,8 @@ typedef struct {
 extern "C" {
 void coffee_display_recipe_locked(const ShotRecipes *, uint64_t,
     coffee_display_projection_t *, coffee_display_transition_t *);
+bool coffee_display_unchanged(const coffee_display_projection_t *);
+void coffee_display_remember(coffee_display_projection_t *);
 bool coffee_display_observe(coffee_display_projection_t *, coffee_display_transition_t *, uint64_t);
 bool coffee_display_project(coffee_display_projection_t *, const coffee_display_transition_t *,
     uint64_t, bool);

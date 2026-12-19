@@ -1118,12 +1118,21 @@ int main() {
     const uint64_t plan_signature = display_frame_signature(
         &plan_command, 1, nullptr, planned);
     assert(plan_signature == display_frame_signature(&plan_command, 1, nullptr, planned));
+    coffee_display_remember(&planned);
+    assert(coffee_display_unchanged(&planned));
+    ++planned.machine.graph_sequence;
+    assert(!coffee_display_unchanged(&planned));
+    --planned.machine.graph_sequence;
+    assert(coffee_display_unchanged(&planned));
+    ++planned.frame.plan.page;
+    assert(!coffee_display_unchanged(&planned));
     ++navigation_context.plan.page;
     display_refresh_model(planned);
     assert(planned.frame.plan.page == 2);
     coffee_data_plane_display_context(&navigation_context);
     display_refresh_model(planned);
     assert(planned.frame.plan.page == 3);
+    assert(!coffee_display_unchanged(&planned));
     assert(plan_signature != display_frame_signature(&plan_command, 1, nullptr, planned));
     s_snapshot.timer_state = COFFEE_MACHINE_TIMER_SHOT;
     s_status.shot_live.phase = COFFEE_SHOT_LIVE_MACHINE;

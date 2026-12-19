@@ -308,6 +308,7 @@ ROOTS = OTA_COMMON | {
     "coffee_display_model_init", "coffee_display_graph_clear",
     "coffee_display_publish_locked", "coffee_display_read_locked", "coffee_display_context_locked",
     "coffee_display_recipe_locked", "coffee_display_observe", "coffee_display_project",
+    "coffee_display_unchanged", "coffee_display_remember",
     "coffee_display_task", "coffee_display_utc",
     "coffee_brew_task",
     "coffee_brew_runtime_revoke", "coffee_brew_runtime_command",

@@ -370,12 +370,11 @@ extern "C" void *coffee_panel_service(void *workspace,
         M5.Display.waitDisplay();
         coffee_data_plane_control_owner_wake_ui();
         break;
+    case Operation::Button:
+        M5.update();
+        turn->input.button = M5.BtnB.wasPressed();
+        break;
     case Operation::Inputs: {
-        bool button_wake = false;
-        if (!s_status.touch_input_available) {
-            M5.update();
-            button_wake = M5.BtnB.wasPressed();
-        }
         uint64_t requested_wake_deadline_us = 0;
         const bool wake_pending = display_ui_wake_take(&requested_wake_deadline_us);
         const coffee_display_timing::Snapshot timing = display_timing_snapshot();
@@ -391,7 +390,7 @@ extern "C" void *coffee_panel_service(void *workspace,
             timing.now_us, timing.uart_activity_us,
             wake_pending ? requested_wake_deadline_us : 0,
             timing.ui_generation, kDisplayIdleMs,
-            button_wake, false, input.awake, ui_stale,
+            false, false, input.awake, ui_stale,
         };
         break;
     }
@@ -416,8 +415,7 @@ extern "C" void *coffee_panel_service(void *workspace,
         portEXIT_CRITICAL(&s_lock);
         break;
     case Operation::Compare:
-        turn->unchanged = render_state->machine.graph_sequence == render_state->graph_sequence &&
-            memcmp(&render_state->frame, &render_state->previous_frame, sizeof(render_state->frame)) == 0;
+        turn->unchanged = coffee_display_unchanged(render_state);
         break;
     case Operation::Acquire:
         turn->acquired = coffee_layout_snapshot(&layout);
@@ -428,8 +426,7 @@ extern "C" void *coffee_panel_service(void *workspace,
         }
         break;
     case Operation::Remember:
-        render_state->previous_frame = render_state->frame;
-        render_state->graph_sequence = render_state->machine.graph_sequence;
+        coffee_display_remember(render_state);
         break;
     case Operation::Skip:
         portENTER_CRITICAL(&s_lock);

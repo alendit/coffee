@@ -12,6 +12,55 @@ use crate::{
     snapshots::{DisplayProjection as State, DisplayTransition as Turn, Frame, Model, copy_text},
 };
 
+impl State {
+    pub(super) fn remember(&mut self) {
+        self.previous_frame = self.frame;
+        self.graph_sequence = self.machine.graph_sequence;
+    }
+
+    // A missing reading is represented by NaN. Compare its representation
+    // so a stable missing sensor does not force a redraw on every cycle.
+    pub(super) fn unchanged(&self) -> bool {
+        use super::projection_adapter::{Output, output};
+        let (a, b) = (&self.frame, &self.previous_frame);
+        self.graph_sequence == self.machine.graph_sequence
+            && a.view == b.view
+            && a.value
+                .iter()
+                .zip(&b.value)
+                .all(|(x, y)| x.to_bits() == y.to_bits())
+            && a.recipe_name == b.recipe_name
+            && a.timestamp == b.timestamp
+            && a.review_stop == b.review_stop
+            && a.graph == b.graph
+            && a.span_ms == b.span_ms
+            && a.observed_ms == b.observed_ms
+            && a.bloom_start_ms == b.bloom_start_ms
+            && a.bloom_end_ms == b.bloom_end_ms
+            && a.pump_start_ms == b.pump_start_ms
+            && a.dismissed_result_start_us == b.dismissed_result_start_us
+            && a.graph_mask == b.graph_mask
+            && a.temperature_state == b.temperature_state
+            && a.stage_entries == b.stage_entries
+            && a.stage_count == b.stage_count
+            && a.inspected_stage_plus_one == b.inspected_stage_plus_one
+            && a.stage_end_ms == b.stage_end_ms
+            && a.stage_start_ms == b.stage_start_ms
+            && match (output(a), output(b)) {
+                (Output::Brew(x), Output::Brew(y)) => {
+                    x.target_ms == y.target_ms
+                        && x.exit_ms == y.exit_ms
+                        && x.value.to_bits() == y.value.to_bits()
+                        && x.projected_c.to_bits() == y.projected_c.to_bits()
+                }
+                (Output::Plan(x), Output::Plan(y)) => x == y,
+                (Output::Statistics(x), Output::Statistics(y)) => x == y,
+                (Output::Other, Output::Other) => true,
+                _ => false,
+            }
+    }
+}
+
 const CLEANING_TIMER: u8 = 5;
 const PUMP_READY: u8 = 2;
 const PUMP_ERROR: u8 = 3;

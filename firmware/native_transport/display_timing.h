@@ -45,7 +45,7 @@ enum class Operation : uint8_t {
     Open, Refresh, Speaker, Inspect, LockUi, Begin, Configure, Allocate,
     Restore, Reject, Clear, Commit, UnlockUi, Invalidate, PushBlank, Inputs,
     Clock, Power, Compare, Acquire, Remember, Skip,
-    Layout, Present, Installed, Record, Capture, Sleep, Sleeping, Rendered, Wake, Rebase, Published
+    Layout, Present, Installed, Record, Capture, Sleep, Sleeping, Rendered, Wake, Rebase, Published, Button
 };
 struct Audio {
     uint64_t now, received, admission, extraction;
