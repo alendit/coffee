@@ -264,8 +264,8 @@ questions.
 | Open entry | Live before call | Required upper limit for whole invocation |
 | --- | ---: | ---: |
 | `vprintf` | 1,456 | 4,128 |
-| `sqlite3_close`, `sqlite3_finalize` | 1,088 | 4,496 |
-| `sqlite3_prepare_v2`, `sqlite3_step` | 992 | 4,592 |
+| `sqlite3_close`, `sqlite3_finalize` | 1,072 | 4,512 |
+| `sqlite3_prepare_v2`, `sqlite3_step` | 976 | 4,608 |
 | `sqlite3_reset` | 960 | 4,624 |
 | `sqlite3_column_text` | 944 | 4,640 |
 | `sqlite3_column_blob` | 912 | 4,672 |
@@ -385,11 +385,11 @@ any reentry. A successful replay gives no such bound.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 271 | 942 | 190 | 81 | 3,268 | 97 |
-| Bluetooth diagnostics | 278 | 949 | 197 | 81 | 3,288 | 97 |
+| Standard | 284 | 958 | 201 | 83 | 3,266 | 97 |
+| Bluetooth diagnostics | 291 | 965 | 208 | 83 | 3,286 | 97 |
 
 The graphs overlap. The reusable Rust entry limit is 880 bytes.
-The display scheduler reaches that limit. The storage task now calls
+The display scheduler uses 848 bytes. The storage task now calls
 the Rust workers directly. Its internal limit combines the former 224-byte
 dispatcher and one 880-byte operation. The task reaches 1,088 of 1,104
 bytes. Each reusable operation still has its own 880-byte limit. The
@@ -414,6 +414,18 @@ each writer separately through both queue snapshots and the SD
 capacity probe. The database path also has to reach SQLite's extended
 error code and the VFS diagnostic copy.
 
+The [identity owner](../firmware/rust/identity.rs) uses 176 bytes in Rust to
+bind the client and 48 to copy its metadata under the data-plane lock.
+The [sleep and sound setters](../firmware/rust/display/settings.rs) each use
+32 bytes. These figures exclude the calling workspace and its VM stack.
+
+The [sensor queue](../firmware/rust/inbox.rs) uses 48 bytes in Rust for
+each producer. Both the scale and pressure handoffs reach
+944 bytes including platform calls. The checker follows each producer
+from its task through the queue send and checks the wake call on
+the scale path. The task peaks above include these handoffs.
+Reading the queue counters with the lock held uses 32 bytes.
+
 The [storage health owner](../firmware/rust/storage/health.rs) copies the
 current operation, errors and minimum free stack into the existing
 status snapshot. Its Rust snapshot entry uses 48 bytes with the
@@ -436,9 +448,9 @@ includes the synchronous clock, queue and lock operations.
 
 | Recording operation | Rust peak | Peak including platform calls |
 | --- | ---: | ---: |
-| Process a queued event | 816 | 1,296 |
-| Drain a deferred stop | 800 | 1,280 |
-| Recover a request | 848 | 1,328 |
+| Process a queued event | 784 | 1,264 |
+| Drain a deferred stop | 768 | 1,248 |
+| Recover a request | 816 | 1,296 |
 
 The [queue producer](../firmware/rust/recorder/queue.rs) captures pump
 state and loss information before releasing the data-plane lock. The
@@ -450,7 +462,7 @@ The [storage worker](../firmware/rust/storage/delivery.rs) takes an
 event and a separate loss snapshot from its existing PSRAM buffer.
 The linked checks follow both the event and idle recovery paths to
 SQLite admission and error reporting. The selected paths reach
-3,712 bytes for a shot event and 2,656 bytes for loss recovery.
+3,712 bytes for a shot event and 2,640 bytes for loss recovery.
 
 The [query worker](../firmware/rust/storage/query.rs) uses 800 bytes in Rust.
 The platform walk reaches 1,440 bytes from this entry, including result
@@ -468,7 +480,7 @@ The complete brew task has a separate
 1,952-byte limit checked both internally and after the platform join.
 Its peak is 1,840 bytes. The standalone cycle frame has its own 1,024-byte
 ceiling. On the client path the flow recorder's configuration and status
-operations require 384 and 192 bytes respectively, within the same
+operations require 368 and 176 bytes respectively, within the same
 880-byte native limit. The caller must have that space available in
 addition to its own live VM and binding frames.
 
@@ -561,22 +573,22 @@ flags, toolchain or ROM require fresh evidence.
 
 ### Standard
 
-Firmware `20261219044712` was built from `4fc8a25066de0b9ea38ba22b645a41babf0022d0`.
+Firmware `20261219051255` was built from `e7ca93d1cebf66a2153e51671e85cde7c592ffa8`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `ae768f76f725e94fa562effcd00b2bb535f47a5121065ebc29146d427f8369fc` |
-| `stack-checks/result.json` | `481db16e8205e2498e6467eb00aabc250d0f04714187906e0aa69f7d43608268` |
-| `recovery.elf` | `29da12612a44b15021d2023c72590c356d0bc9e882d093207f300e68967e49d7` |
-| `stack-checks/recovery/result.json` | `03cdab583f02e38386b18193292d58d3a82532576a3795304beae65c22ee9fc9` |
+| `micropython.elf` | `123127d4fc97af7386ddd2df762116a2e9c77aac540f8afd47ea4744c9371076` |
+| `stack-checks/result.json` | `c4a53a22bf0e041a6685443d982ec9915f85b978fcff058b87b159c019986125` |
+| `recovery.elf` | `50454129bbd6197dbc9dfe9b483b8cac981d879c0d8947b3f6083eecd89578e4` |
+| `stack-checks/recovery/result.json` | `54dcdde65115e4eb054c4818963c0a56ea7101dafaf3b82e2f5167b7c22d1ce5` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261219044345` was built from `4cff5438d82b85edff473975688f9ef23632f454`.
+Firmware `20261219050923` was built from `0867e143c434532f6b6385fab42b5c4539054045`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `054af4fa158730feb6302db1ae02d90cc1ae1bcbe0cc1a3d83771ea7c6c113fa` |
-| `stack-checks/result.json` | `3bf3df4ce2432d62ffbd548a01e4e52ce7e38b17d99768b4fdd03fa6ba7388df` |
-| `recovery.elf` | `9bb9149bd208669de963201217ea07a129b05cc0554efa016af476a306b513cf` |
-| `stack-checks/recovery/result.json` | `5d7fea0aae359922b989201625bed9f8fac6de531c6008fa72ad7b230d553bd3` |
+| `micropython.elf` | `6945bd85bcd18ff3c30e591ef7e07e22f11e3f8db97bf51e177dc8ca11e8a179` |
+| `stack-checks/result.json` | `e281c184364901acf6a2e79e5e8a8b0acd655cad328b79b442a024dbd5fb46fa` |
+| `recovery.elf` | `06210cc9b6d8bad05fce53aa733075634e473da57ff317aad646c8a2fa2df314` |
+| `stack-checks/recovery/result.json` | `c36b046f2af5abbd2b6799a1b6cbf8e565c63c7047dbb04a3b3cd13f99f31c8f` |
