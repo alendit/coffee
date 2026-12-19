@@ -6,7 +6,7 @@ path from `app_main`. The two UART directions run separate instances of
 the same task entry. Bounds apply to synchronous execution under the
 [assumptions below](#assumptions-and-exclusions).
 
-**Three of the eleven Rust tasks have conditional bounds.** Storage reaches 12 open library
+**Three of the eleven Rust tasks have conditional bounds.** Storage reaches 11 open library
 entries. The receiver reaches two socket entries. The watchdog shares
 two of the storage entries, with different limits. The checker verifies
 each incoming path and entry frame. The descendants still need upper
@@ -48,7 +48,7 @@ The pump allocation also increased by 512 bytes.
 
 | Entry | Allocation | Available | Peak through checked frames | Limits still needed |
 | --- | ---: | ---: | ---: | --- |
-| Storage | 8,192 | 5,584 | 4,064 | [12 library calls](#storage-obligations) |
+| Storage | 8,192 | 5,584 | 4,064 | [11 library calls](#storage-obligations) |
 | Upload receiver | 4,096 | 3,536 | 656 | `lwip_recv` at most 3,408 and `select` at most 3,376 |
 | Pending-image watchdog | 3,072 | 2,512 | 1,328 | `esp_log` at most 2,192 and `esp_restart` at most 2,384 |
 
@@ -111,7 +111,7 @@ check for the recipe that selected it.
 The [database entry](../firmware/rust/storage/restore.rs) uses
 704 bytes in Rust. Including known platform frames from that entry gives
 2,656 bytes. The selected SQL compilation paths reach
-2,672 bytes at startup, 2,720 on remount and 2,464 on database retry.
+2,448 bytes at startup, 2,496 on remount and 2,432 on database retry.
 These paths still need the whole-call bounds below.
 
 ## Storage obligations
@@ -158,12 +158,13 @@ Rust steps and finalizes each statement in a script, including rows
 returned by pragmas. Integer and optional values use the same small
 set of typed operations throughout storage.
 
-Nine additional SQLite subtrees are closed in each linked image.
+Ten additional SQLite subtrees are closed in each linked image.
 
 | Database operation | Peak bytes including descendants |
 | --- | ---: |
 | `sqlite3_column_int64` | 224 |
 | `sqlite3_column_type` | 224 |
+| `sqlite3_column_bytes` | 224 |
 | `sqlite3_column_double` | 624 |
 | `sqlite3_bind_int64` | 176 |
 | `sqlite3_bind_double` | 400 |
@@ -181,6 +182,18 @@ An allocation failure can set the error flag but cannot enter a nested
 parser. The checker follows the range and allocation errors, verifies
 the misuse result even for an invalid statement state, and checks the
 mask that separates them from I/O errors.
+
+A byte count can require conversion for a numeric result. In these
+images every Rust call to `sqlite3_column_bytes` follows a non-null
+text or blob read on the same statement and column. The checker
+compares the arguments across the register window, verifies the
+pointer test and rejects branches that bypass either step. The cursor
+slot is stable for the loan. The [pinned engine](../tools/stage_sqlite.py)
+returns a UTF-8 string or sets the blob flag on that cell, even when
+the original value needed conversion. The checker follows the linked
+column wrappers and the UTF-8 and blob tests, including both blob size
+cases. No second conversion is needed. The first conversion remains
+open, as do calls internal to other SQLite operations.
 
 The pinned engine copies or owns its private error message. Statement
 parameters contain numbers, nulls or copies of text and blobs. The
@@ -215,19 +228,23 @@ questions.
    and NVS paths. Each must fit a 3,072-byte ceiling. The largest is
    `stat` at 2,288 bytes. Reads and writes through `fread` and `fwrite`
    need 2,064 and 2,032 bytes respectively. These peaks include descendants.
+   The SD check verifies the read-only 10 MHz host descriptor and follows
+   its address through argument setup to the linked mount call.
 2. The [startup and OTA checks](../tools/check_storage_startup_stack.py)
    retain the 112-byte Rust entry, add 48 bytes for recurring work in
    the cycle and include each selected caller frame. The checks trace
    startup and remount independently and charge the full ceiling for I/O.
    The guarded update path uses 4,416 bytes and journal loading at mount
-   uses 4,368. The maximum across guarded paths is 4,592 bytes. The selected SQL
+   uses 4,176. The maximum across guarded paths is 4,592 bytes. The selected SQL
    chains include parser, preparation, event, loss and cleanup frames.
    The offline verifier reads the selected SQLite ENTRY instructions
-   from the original ELF. It reconstructs all twelve storage depths,
+   from the original ELF. It reconstructs all fifteen storage depths,
    including cold startup, SQL staging, remount and database retry.
    Subtracting the same 16 bytes from the owner depth and the reported
    total used to pass for those four paths. The linked frames now
-   expose the discrepancy. These paths cover specific operations. Recursive
+   expose the discrepancy. Capture, thermal calibration and scheduling
+   now keep the same 2,048-byte reserve as the other storage paths.
+   These paths cover specific operations. Recursive
    SQLite execution still needs a separate bound.
 3. The joined graph follows Rust update commands and shot
    admission through statement reset, rollback and teardown. It reaches 4,064 bytes when open calls
@@ -241,18 +258,18 @@ questions.
 | Open entry | Live before call | Required upper limit for whole invocation |
 | --- | ---: | ---: |
 | `esp_log` | 1,376 | 4,208 |
-| `sqlite3_close`, `sqlite3_finalize` | 1,152 | 4,432 |
-| `sqlite3_prepare_v2`, `sqlite3_step` | 1,040 | 4,544 |
-| `sqlite3_column_bytes`, `sqlite3_column_text` | 992 | 4,592 |
+| `sqlite3_close`, `sqlite3_finalize` | 1,056 | 4,528 |
+| `sqlite3_prepare_v2`, `sqlite3_step` | 960 | 4,624 |
 | `sqlite3_reset` | 928 | 4,656 |
-| `sqlite3_table_column_metadata` | 880 | 4,704 |
+| `sqlite3_column_text` | 896 | 4,688 |
 | `sqlite3_column_blob` | 864 | 4,720 |
-| `sqlite3_open_v2` | 688 | 4,896 |
+| `sqlite3_table_column_metadata` | 656 | 4,928 |
+| `sqlite3_open_v2` | 464 | 5,120 |
 | `esp_restart` | 320 | 5,264 |
 
 The receipt gives the limits in `rust.required_external_subtree_limits_bytes`,
 `rust.required_receiver_subtree_limits_bytes` and `rust.required_watch_subtree_limits_bytes`.
-The 10 SQLite calls need bounds for reachable queries, schema limits,
+The nine SQLite calls need bounds for reachable queries, schema limits,
 callbacks and nested VFS calls. Other open paths include the active logger
 and formatters, restart hooks, socket dispatch and packet-buffer cleanup.
 The checker verifies that the terminal restart path cannot return to
@@ -324,8 +341,8 @@ any reentry. A successful replay gives no such bound.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 269 | 901 | 193 | 76 | 3,230 | 87 |
-| Bluetooth diagnostics | 276 | 908 | 200 | 76 | 3,250 | 87 |
+| Standard | 269 | 902 | 193 | 76 | 3,243 | 87 |
+| Bluetooth diagnostics | 276 | 909 | 200 | 76 | 3,263 | 87 |
 
 The graphs overlap. The reusable Rust entry limit is 880 bytes.
 The display scheduler reaches that limit. The storage task now calls
@@ -437,7 +454,9 @@ Receipt verification assumes authentic inputs. To reconstruct the edges
 from instructions, use the matching source checkout, archive and pinned
 SDK. Set `work` to the absolute workspace path. Run in Bash before
 reusing that workspace. Select `build-coffee-rust-diag` as `build` for the
-diagnostic variant. The unit tests expect the current workspace receipt.
+diagnostic variant. The tests below use the selected bundle for both
+receipts. That keeps the evidence paired with its ELF after the workspace
+has been reused for another variant.
 
 ```sh
 export IDF_TOOLS_PATH="${COFFEE_IDF_TOOLS_PATH:-$work/idf-tools}"
@@ -450,7 +469,7 @@ python3 tools/check_firmware_stacks.py --recovery "$bundle/recovery.elf" \
     --toolchain-dir "$toolchain" --output-dir "$work/recheck-recovery"
 cmp "$work/recheck/result.json" "$bundle/stack-checks/result.json"
 cmp "$work/recheck-recovery/result.json" "$bundle/stack-checks/recovery/result.json"
-COFFEE_BUILD_WORKSPACE="$work" COFFEE_BUILD_OUTPUT="$bundle" \
+COFFEE_BUILD_WORKSPACE="$bundle" COFFEE_BUILD_OUTPUT="$bundle" \
     COFFEE_DIAG_BUILD_PATH="$work/${build:-build-coffee-atomic}" \
     python3 -m unittest tools.test_firmware_stacks \
     tools.test_storage_startup_stack tools.test_telemetry_stack
@@ -463,24 +482,30 @@ Both builds include upstream through
 and diagnostic configuration. Changes to firmware sources, compiler
 flags, toolchain or ROM require fresh evidence.
 
+The main receipts below use the checker from
+`cac8bc6448bbf2adcaa757369a60424262be94a6` against the stamped ELFs
+and matching Rust archives. The original build receipts predate the
+byte-count check. Use that checker revision to reproduce the main
+receipts below. Recovery is unchanged.
+
 ### Standard
 
-Firmware `20261219023540` was built from `1ddd32d2e25a2fd3f330b338cdf8977ee054fbd2`.
+Firmware `20261219025306` was built from `ec6eff5d73579e7e9d0e7e4b0bc6def2e6abe8b2`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `54bccc4a514b4c02f0a4f44e03a0d842cd5e70e8a3bae1da45baebfb311b8f8c` |
-| `stack-checks/result.json` | `36dc77efec9763f3de3b4f96427ab6fae8090dc46434b7d9ce94db3afaf8d050` |
-| `recovery.elf` | `14f3cde537f42515996b3dfed199b4160fc50b0f13282db72a3f84badf2419f5` |
-| `stack-checks/recovery/result.json` | `ca21279faa0e45829258d0d751b68a0ed44807383ceb4826e5bafdd38238b8b5` |
+| `micropython.elf` | `2e384ffd378f12ff0aba4f87f1ed543d0a621d91eaf92956a9887a743df455ab` |
+| `stack-checks/result.json` | `b1b8c70b0457b5924c2afe91d75421c65751ca368e54142ead5b266674b56633` |
+| `recovery.elf` | `b7db06895db7b4baeaecd53714c6462f1cc3a0bd8104b1506bb482197b97c472` |
+| `stack-checks/recovery/result.json` | `d42da4c515902107de017b8bedaa4236ba2da4029280cdacc1f0e8f8826959f5` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261219023219` was built from `f4c3c5a1086370e5f943a9e859f470180ca61437`.
+Firmware `20261219024944` was built from `f922fbaa8ea9892267bcadc26cf8ef018c2d9c44`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `9ffe67f6017b6a56c756a10b78f1aeaa468e3b04689f16bfc01da82851912c3d` |
-| `stack-checks/result.json` | `d4d7f467f4cae6106e77a736c2228918c34ad87f7cfea9e0698ce8e9311994bd` |
-| `recovery.elf` | `84485c6e1b026658bfe232c7cdb9a197851edf29ea2fe8b0156ba10516d69efb` |
-| `stack-checks/recovery/result.json` | `403da57d7cda9c85e82954edb21fea6628dc881eb1056681f274ded826d39035` |
+| `micropython.elf` | `afe9616a9faabb55a7bb5d88f82cbe2e2f1719fe686041c0cbf9e9a9259aa670` |
+| `stack-checks/result.json` | `9966d36c5a9e018b6095637997b9cd7daf1705ae95b8e3f515706b03c68cf4e6` |
+| `recovery.elf` | `cecdfca182397440da349e2e478e15c4e6164cfca711b1b6bf648fdfe2b2f448` |
+| `stack-checks/recovery/result.json` | `c52cad970f12c449aab07eca6e0ffd62e5438599076a4158a4872593be9ba7eb` |
