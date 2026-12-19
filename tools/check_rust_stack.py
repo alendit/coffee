@@ -392,7 +392,6 @@ ROOTS = OTA_COMMON | {
     "coffee_scale_peer_locked",
     "coffee_scale_reserve_scan_locked",
     "coffee_scale_reserve_selection_locked",
-    "coffee_scale_scan_observe_locked",
     "coffee_scale_missed_locked", "coffee_scale_drops_locked", "coffee_scale_detach_losses_locked",
     "coffee_scale_selected_locked",
     "coffee_scale_submitted_locked",
@@ -466,7 +465,6 @@ ROOTS = OTA_COMMON | {
     "coffee_scale_gatt_status_locked",
     "coffee_scale_link_locked", "coffee_scale_sample_locked",
     "coffee_scale_fence_locked", "coffee_scale_disconnected_locked",
-    "coffee_scale_parse_advertisement",
 }
 # All accepted instructions other than control flow, stores and ENTRY either
 # write their first operand or leave integer registers unchanged.

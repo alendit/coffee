@@ -455,6 +455,7 @@ pub extern "C" fn coffee_scale_live_snapshot(
     }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn coffee_scale_parse_advertisement(
     data: *const u8,
@@ -469,46 +470,50 @@ pub unsafe extern "C" fn coffee_scale_parse_advertisement(
     if name.is_null() || capacity == 0 || (data.is_null() && len != 0) {
         return false;
     }
-    let found = found.write(false);
-    // Name is an output buffer, so initialize only the prefix that will be read.
-    unsafe { name.write(0) };
-    let mut named = false;
-    let mut fields = if len == 0 {
+    let data = if len == 0 {
         &[][..]
     } else {
         unsafe { core::slice::from_raw_parts(data, len) }
     };
+    let name = unsafe { core::slice::from_raw_parts_mut(name.cast::<MaybeUninit<u8>>(), capacity) };
+    let (valid, service, bytes) = advertisement(data);
+    found.write(service);
+    for (out, byte) in name.iter_mut().zip(advertised_name(bytes, capacity)) {
+        out.write(byte);
+    }
+    valid
+}
+
+fn advertised_name(bytes: &[u8], capacity: usize) -> impl Iterator<Item = u8> + '_ {
+    bytes
+        .iter()
+        .take(capacity.saturating_sub(1))
+        .map(|&b| if (0x20..=0x7e).contains(&b) { b } else { b'?' })
+        .chain(core::iter::once(0))
+}
+
+// The host ABI exposes fields preceding a malformed suffix. Discovery requires a complete report.
+fn advertisement(mut fields: &[u8]) -> (bool, bool, &[u8]) {
+    let mut service = false;
+    let mut name = &[][..];
     while let Some((&n, rest)) = fields.split_first() {
         if n == 0 {
             break;
         }
         let Some((field, next)) = rest.split_at_checked(n as usize) else {
-            return false;
+            return (false, service, name);
         };
         let Some((&kind, value)) = field.split_first() else {
-            return false;
+            return (false, service, name);
         };
         match kind {
             2 | 3 if value.len() % 2 == 0 => {
-                *found |= value.chunks_exact(2).any(|uuid| uuid == [0xfe, 0x0f]);
+                service |= value.chunks_exact(2).any(|uuid| uuid == [0xfe, 0x0f]);
             }
-            8 | 9 if !named => {
-                let count = value.len().min(capacity - 1);
-                for (i, &byte) in value.iter().take(count).enumerate() {
-                    let ascii = if (0x20..=0x7e).contains(&byte) {
-                        byte
-                    } else {
-                        b'?'
-                    };
-                    // count leaves one byte for the trailing NUL.
-                    unsafe { name.add(i).write(ascii) };
-                }
-                unsafe { name.add(count).write(0) };
-                named = count != 0;
-            }
+            8 | 9 if name.is_empty() => name = value,
             _ => {}
         }
         fields = next;
     }
-    true
+    (true, service, name)
 }

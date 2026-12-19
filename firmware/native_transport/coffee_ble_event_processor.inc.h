@@ -29,7 +29,6 @@ static void detach_callback(const callback_event_t *event,
         .kind = event->kind, .subkind = event->subkind,
         .channel = event->channel_id,
     };
-
 }
 
 static void process_disconnect(const callback_event_t *event,
@@ -66,9 +65,17 @@ static void process_event(const callback_event_t *event,
             turn->link.status = event->status;
             turn->link.received_us = event->received_us;
             break;
-        case EVENT_ADVERTISEMENT:
-            add_candidate(event);
+        case EVENT_ADVERTISEMENT: {
+            _Static_assert(sizeof(turn->advertisement) == sizeof(event->data), "BLE report size");
+            turn->link.kind = COFFEE_RADIO_LINK_ADVERTISEMENT;
+            turn->link.generation = event->scan_generation;
+            turn->address_type = event->address_type;
+            memcpy(turn->address, event->address, sizeof(turn->address));
+            turn->rssi = event->rssi;
+            turn->length = event->data_length;
+            memcpy(turn->advertisement, event->data, sizeof(turn->advertisement));
             break;
+        }
         case EVENT_SCAN_COMPLETE:
             turn->link.kind = COFFEE_RADIO_LINK_SCAN_COMPLETE;
             turn->link.generation = event->scan_generation;

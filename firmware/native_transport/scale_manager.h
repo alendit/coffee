@@ -27,15 +27,11 @@
 #define COFFEE_RADIO_EXCHANGE_PROBE 25U
 #define COFFEE_RADIO_DEQUEUE 32U
 #define COFFEE_RADIO_REARM_CALLBACKS 33U
-#define COFFEE_RADIO_LINK_PROBE 17U
-#define COFFEE_RADIO_PROBE_MTU_COMPLETE 18U
 #define COFFEE_RADIO_CLOCK 26U
 #define COFFEE_RADIO_SCAN 27U
 #define COFFEE_RADIO_ADDRESS 28U
 #define COFFEE_RADIO_STOP_SCAN 29U
 #define COFFEE_RADIO_STOP_SELECT 30U
-#define COFFEE_RADIO_LINK_DISCOVERY 15U
-#define COFFEE_RADIO_LINK_TARE 16U
 #define COFFEE_RADIO_WRITE_TARE 31U
 
 #define COFFEE_RADIO_RX_SETUP 7U
@@ -95,6 +91,11 @@ typedef struct {
 #define COFFEE_RADIO_LINK_HOST_RESET 12U
 #define COFFEE_RADIO_LINK_SYNC 13U
 #define COFFEE_RADIO_LINK_SCAN_COMPLETE 14U
+#define COFFEE_RADIO_LINK_DISCOVERY 15U
+#define COFFEE_RADIO_LINK_TARE 16U
+#define COFFEE_RADIO_LINK_PROBE 17U
+#define COFFEE_RADIO_PROBE_MTU_COMPLETE 18U
+#define COFFEE_RADIO_LINK_ADVERTISEMENT 19U
 
 typedef struct {
     uint64_t timeout_us;
@@ -175,6 +176,9 @@ typedef struct {
     bool dial;
     int32_t scan_ms;
     uint8_t own_address_type;
+    int8_t rssi;
+    uint8_t length;
+    uint8_t advertisement[31];
     uint8_t payload[6];
 } coffee_radio_turn_t;
 

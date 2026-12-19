@@ -45,9 +45,7 @@ uint8_t coffee_scale_resume_locked(uint64_t now, ble_addr_t *target);
 #endif
 #ifndef __XTENSA__
 uint32_t coffee_scale_scan_begin_locked(int32_t *duration_ms);
-#endif
 bool coffee_scale_scan_observe_locked(uint32_t generation, const scale_candidate_t *candidate);
-#ifndef __XTENSA__
 void coffee_scale_scan_error_locked(int error, uint64_t now);
 #endif
 #ifndef __XTENSA__

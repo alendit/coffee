@@ -29,13 +29,3 @@ static void format_address(const uint8_t address[6], char output[18]) {
         output[3 * i + 2] = i == 5 ? '\0' : ':';
     }
 }
-
-static void add_candidate(const callback_event_t *event) {
-    scale_candidate_t row = { .address_type = event->address_type, .rssi = event->rssi };
-    memcpy(row.address, event->address, sizeof(row.address));
-    if (!coffee_scale_parse_advertisement(event->data, event->data_length,
-            row.name, sizeof(row.name), &row.has_service)) return;
-    portENTER_CRITICAL(&owner_mux);
-    (void)coffee_scale_scan_observe_locked(event->scan_generation, &row);
-    portEXIT_CRITICAL(&owner_mux);
-}

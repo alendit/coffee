@@ -368,6 +368,13 @@ impl Manager<'_> {
         if kind == 0 {
             return;
         }
+        if kind == LINK_ADVERTISEMENT {
+            if let Some(row) = super::super::lifecycle::discovery::Candidate::from_report(self.turn)
+            {
+                with_lifecycle(|owner| owner.observe(self.turn.link.generation, &row));
+            }
+            return;
+        }
         if matches!(kind, LINK_SYNC | LINK_SCAN_COMPLETE | LINK_DISCOVERY) {
             self.discover(kind);
             return;

@@ -204,11 +204,13 @@ void coffee_scale_live_snapshot(const coffee_scale_live_t *live,
 
 #endif
 
+#ifndef __XTENSA__
 /* Parse only bounded advertisement bytes outside the NimBLE callback. Names
  * are NUL-terminated ASCII and never exceed name_capacity - 1 bytes. */
 bool coffee_scale_parse_advertisement(const uint8_t *data, size_t length,
                                       char *name, size_t name_capacity,
                                       bool *has_scale_service);
+#endif
 
 #ifdef __cplusplus
 }

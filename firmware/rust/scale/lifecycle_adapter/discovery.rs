@@ -96,6 +96,7 @@ unsafe extern "C" fn coffee_scale_scan_begin_locked(duration_ms: &mut MaybeUnini
     duration_ms.write(ms);
     generation
 }
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_scan_observe_locked(
     generation: u32,

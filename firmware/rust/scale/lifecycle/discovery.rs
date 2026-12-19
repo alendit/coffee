@@ -22,6 +22,30 @@ pub(crate) struct Candidate {
     name: [u8; 24],
 }
 
+#[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+impl Candidate {
+    pub(in crate::scale) fn from_report(turn: &crate::snapshots::RadioTurn) -> Option<Self> {
+        let data = turn.advertisement.get(..usize::from(turn.length))?;
+        let (true, service, bytes) = super::super::advertisement(data) else {
+            return None;
+        };
+        let mut row = Self {
+            peer: Peer {
+                kind: turn.address_type,
+                bytes: turn.address,
+            },
+            rssi: turn.rssi,
+            service,
+            ..EMPTY
+        };
+        let name = super::super::advertised_name(bytes, row.name.len());
+        for (out, byte) in row.name.iter_mut().zip(name) {
+            *out = byte;
+        }
+        Some(row)
+    }
+}
+
 const EMPTY: Candidate = Candidate {
     peer: Peer {
         kind: 0,

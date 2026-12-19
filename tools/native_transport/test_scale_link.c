@@ -344,6 +344,16 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
             }
             if (cursor == 3) {
                 ++cursor;
+                const uint8_t packet[] = {3, 3, 0xfe, 0x0f, 4, 9, 'B', 1, 'K'};
+                turn->link.kind = COFFEE_RADIO_LINK_ADVERTISEMENT;
+                turn->link.generation = scan_generation;
+                turn->rssi = -38;
+                turn->length = sizeof(packet);
+                memcpy(turn->advertisement, packet, sizeof(packet));
+                return 1;
+            }
+            if (cursor == 4) {
+                ++cursor;
                 assert(scan_generation);
                 turn->link = (coffee_radio_link_t){
                     .kind = COFFEE_RADIO_LINK_SCAN_COMPLETE, .generation = scan_generation,
@@ -433,6 +443,11 @@ int main(void) {
         assert(tares == (scenario == LOCAL));
         if (scenario == DISCONNECTED) {
             assert(scans == 2 && disconnects == 2);
+            scale_candidate_t rows[COFFEE_BLE_MAX_CANDIDATES];
+            uint32_t generation;
+            assert(coffee_scale_candidates_locked(rows, &generation) == 1);
+            assert(generation == scan_generation && rows[0].rssi == -38);
+            assert(rows[0].has_service && !strcmp(rows[0].name, "B?K"));
             assert(scale_view().status.state == COFFEE_SCALE_SELECTABLE);
         }
         if (scenario == LOCAL) {
