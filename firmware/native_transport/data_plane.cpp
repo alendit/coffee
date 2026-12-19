@@ -95,7 +95,6 @@ constexpr char kShotDataDirectory[] = "/sd/coffee-data";
 constexpr uint32_t kFreshMs = COFFEE_TELEMETRY_FRESH_MS;
 constexpr uint32_t kDisplayIdleMs = 30000;
 constexpr uint64_t kCleaningChordWindowUs = COFFEE_BREW_GESTURE_WINDOW_US;
-constexpr int16_t kNoGraphPoint = INT16_MIN;
 constexpr size_t kCaptureQueueDepth = COFFEE_TELEMETRY_CAPACITY;
 // Raw pressure/scale readings can arrive in batches after a storage wait.
 // This buffer is in PSRAM; keep room for start, machine stop and tail close.

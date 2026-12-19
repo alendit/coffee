@@ -187,3 +187,49 @@ impl Canvas<'_> {
         (Some(reading), heat.then_some(request))
     }
 }
+
+#[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
+impl<'a> Readings<'a> {
+    #[inline(never)]
+    pub(in crate::display) fn panel(
+        pass: &Pass<'a>,
+        machine: &crate::snapshots::MachineSnapshot,
+        temperatures: &mut [f64; 60],
+        heaters: &mut [f64; 60],
+        windows: bool,
+    ) -> Self {
+        let temperature = pass.frame.graph_mask & 1 != 0;
+        let heat = pass.frame.graph_mask & 2 != 0;
+        let count = usize::from(machine.graph_count).min(temperatures.len());
+        for i in 0..count {
+            let reading = machine.graph_tenths[i];
+            let duty = machine.heater_graph_percent[i];
+            temperatures[i] = if temperature && reading != i16::MIN {
+                f64::from(reading) / 10.0
+            } else {
+                f64::NAN
+            };
+            heaters[i] = if heat && duty != i16::MIN {
+                f64::from(duty)
+            } else {
+                f64::NAN
+            };
+        }
+        Self {
+            target: if temperature {
+                pass.frame.value[f::DISPLAY_TARGET]
+            } else {
+                f64::NAN
+            },
+            now: machine.graph_head_us,
+            temperatures: temperatures.as_ptr(),
+            heaters: heaters.as_ptr(),
+            timestamps: machine.graph_timestamps_us.as_ptr(),
+            windows: windows.then_some(pass.model),
+            temperature_count: count as u16,
+            heater_count: count as u16,
+            temperature_axis: temperature,
+            heat_axis: heat,
+        }
+    }
+}

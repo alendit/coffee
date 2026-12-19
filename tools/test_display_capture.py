@@ -239,7 +239,6 @@ extern "C" bool coffee_ble_output_stop_snapshot(
 }
 
 static const uint32_t kDisplayIdleMs = 30000;
-constexpr int16_t kNoGraphPoint = INT16_MIN;
 static portMUX_TYPE s_lock = 0;
 static int s_capture_mutex_storage = 0;
 static SemaphoreHandle_t s_display_capture_mutex = &s_capture_mutex_storage;

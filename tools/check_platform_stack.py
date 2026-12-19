@@ -868,7 +868,7 @@ def verify(rust):
                 "coffee_display_model_init", "coffee_display_publish_locked",
                 "coffee_display_recipe_locked", "coffee_display_observe", "coffee_display_project",
                 "coffee_display_unchanged", "coffee_display_remember",
-                "coffee_display_paint",
+                "coffee_display_compose", "coffee_display_primitive", "coffee_display_paint",
                 "coffee_canvas_draw", "spi_bus_lock_acquire_end", "spi_bus_lock_acquire_start",
                 "m5::Speaker_Class::begin()", "m5::Speaker_Class::end()", panel.AMP,
                 "i2s_new_channel", "gdma_new_channel"}

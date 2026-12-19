@@ -9,6 +9,8 @@ mod capture;
 #[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
 mod capture_adapter;
 #[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
+mod compose_adapter;
+#[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
 mod goal;
 mod graph;
 mod handoff;

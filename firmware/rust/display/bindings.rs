@@ -394,6 +394,7 @@ impl Frame {
         out.push(b'%');
     }
 
+    #[inline(never)]
     pub(super) fn plan_labels(
         &self,
         title: &mut UiPayload,
@@ -416,6 +417,7 @@ impl Frame {
         }
     }
 
+    #[inline(never)]
     fn label(&self, field: usize, goal: Option<&Goal>, version: &UiPayload, out: &mut Text) {
         let v = &self.value;
         match field {

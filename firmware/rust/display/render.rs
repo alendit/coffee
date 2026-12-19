@@ -23,6 +23,7 @@ pub struct Pass<'a> {
 }
 
 #[repr(u8)]
+#[derive(Clone, Copy)]
 pub enum Action {
     Done,
     Primitive,
@@ -132,6 +133,7 @@ impl Pass<'_> {
     }
 }
 
+#[inline(never)]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn coffee_display_next(
     pass: &Pass<'_>,
@@ -148,4 +150,21 @@ pub unsafe extern "C" fn coffee_display_next(
         cursor.signature = 1469598103934665603;
     }
     pass.step(commands, cursor, words)
+}
+
+#[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
+impl Pass<'_> {
+    pub(super) fn select_page(&mut self) {
+        use super::projection_adapter::{Output, output};
+        match output(self.frame) {
+            Output::Brew(goal) => self.goal = Some(goal),
+            Output::Plan(plan) => self.plan = Some(plan),
+            Output::Statistics(stats)
+                if self.frame.view == super::model::STATISTICS || stats.loaded != 0 =>
+            {
+                self.statistics = Some(stats);
+            }
+            _ => {}
+        }
+    }
 }

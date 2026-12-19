@@ -32,62 +32,42 @@ void display_refresh_model(DisplayRenderState &state) {
 
 #include "display_canvas.hpp"
 
-static void display_chart(M5Canvas &canvas, DisplayRenderState &state, bool windows) {
-    const auto &machine = state.machine;
-    const auto &frame = state.frame;
-    const bool temperature = frame.graph_mask & 1, heat = frame.graph_mask & 2;
-    auto output = display_surface(canvas);
-    const unsigned count = machine.graph_count < COFFEE_GRAPH_POINTS ?
-        machine.graph_count : COFFEE_GRAPH_POINTS;
-    for (unsigned j = 0; j < count; ++j) {
-        state.temperatures[j] = temperature && machine.graph_tenths[j] != kNoGraphPoint ?
-            machine.graph_tenths[j] / 10.0 : NAN;
-        state.heaters[j] = heat && machine.heater_graph_percent[j] != kNoGraphPoint ?
-            machine.heater_graph_percent[j] : NAN;
-    }
-    const coffee_chart_readings_t data = {
-        temperature ? frame.value[COFFEE_DISPLAY_FIELD_display_target] : NAN,
-        machine.graph_head_us, state.temperatures, state.heaters, machine.graph_timestamps_us,
-        windows ? &state.model : nullptr, static_cast<uint16_t>(count),
-        static_cast<uint16_t>(count), temperature, heat};
-    coffee_display_paint(&output, nullptr, nullptr, &data);
+extern "C" void coffee_display_primitive(void *opaque, const coffee_display_ui_command_t *command) {
+    display_ui_apply(*static_cast<M5Canvas *>(opaque), *command);
 }
+
+// Scratch is borrowed only for this pass. Keep the two 60-point series
+// and decimal formatting workspace in the panel's existing PSRAM block.
+struct DisplayJob {
+    DisplayPass pass;
+    coffee_display_cursor_t cursor;
+    coffee_chart_readings_t chart;
+    const coffee_machine_snapshot_t *machine;
+    double *temperatures, *heaters;
+    DisplayCoefficient *words;
+    coffee_canvas_t *surface;
+#ifndef ESP_PLATFORM
+    decltype(&coffee_display_primitive) primitive;
+#endif
+};
+extern "C" uint64_t coffee_display_compose(DisplayJob *);
 
 static __attribute__((noinline)) uint64_t display_render_pass(M5Canvas *canvas,
     const coffee_display_ui_command_t *commands, size_t count,
     const coffee_display_ui_graph_t *graph, DisplayRenderState &state) {
-    const auto &frame = state.frame;
-    DisplayPass pass = {
-        state.machine.graph_head_us, &frame, &state.model, graph,
-        frame.view == COFFEE_DISPLAY_PLAN ? &frame.plan : nullptr,
-        frame.view == COFFEE_DISPLAY_STATISTICS ||
-            (frame.view == COFFEE_DISPLAY_STANDBY && frame.statistics.loaded) ?
-                &frame.statistics : nullptr,
-        frame.view == COFFEE_DISPLAY_BREW ? &frame.goal : nullptr,
-        commands, count, canvas != nullptr, {},
+    coffee_canvas_t surface = {};
+    if (canvas) surface = display_surface(*canvas);
+    DisplayJob job = {
+        {state.machine.graph_head_us, &state.frame, &state.model, graph,
+         nullptr, nullptr, nullptr, commands, count, canvas != nullptr, {}},
+        {}, {}, &state.machine, state.temperatures, state.heaters,
+        &state.coefficient, canvas ? &surface : nullptr,
+#ifndef ESP_PLATFORM
+        coffee_display_primitive,
+#endif
     };
-    coffee_text_copy(pass.firmware, sizeof(pass.firmware), coffee_firmware_version);
-    coffee_display_cursor_t cursor = {};
-    for (;;) {
-        const auto action = coffee_display_next(&pass, &cursor, &state.coefficient);
-        if (action == DisplayAction::Done) return cursor.signature;
-        if (!canvas) return 0;
-        switch (action) {
-            case DisplayAction::Paint: {
-                auto output = display_surface(*canvas);
-                coffee_display_paint(&output, &pass, &cursor, nullptr);
-                break;
-            }
-            case DisplayAction::Chart:
-            case DisplayAction::ChartWithWindows:
-                display_chart(*canvas, state, action == DisplayAction::ChartWithWindows);
-                break;
-            case DisplayAction::Primitive:
-                display_ui_apply(*canvas, cursor.command);
-                break;
-            default: return 0;
-        }
-    }
+    coffee_text_copy(job.pass.firmware, sizeof(job.pass.firmware), coffee_firmware_version);
+    return coffee_display_compose(&job);
 }
 
 #ifndef ESP_PLATFORM

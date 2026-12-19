@@ -43,15 +43,7 @@ extern "C" void coffee_uart_wake_stop(bool) {}
 '''
 
 
-def telemetry_test_constants(source, *, include_freshness=True):
-    """Compile current production timing values into telemetry witnesses."""
-    names = ("kNoGraphPoint", "kFreshMs") if include_freshness else ("kNoGraphPoint",)
-    return "\n".join(re.search(
-        r"^constexpr [^;\n]+\b" + name + r"\s*=[^;]+;", source, re.M
-    ).group(0) for name in names) + "\n"
-
-
-def telemetry_test_prelude(source, observation_owner=False):
+def telemetry_test_prelude(observation_owner=False):
     headers = (
         '#include "data_plane.h"',
         '#include "brew_observations.hpp"',
@@ -96,8 +88,8 @@ uint64_t now_us() { return 1000; }
     observation_declaration = (
         "BrewObservationOwner s_brew_observations = {};\n"
         if observation_owner else "")
-    return "\n".join(headers) + "\n" + telemetry_test_constants(
-        source) + observation_declaration + declarations
+    return ("\n".join(headers) + "\nconstexpr uint32_t kFreshMs = COFFEE_TELEMETRY_FRESH_MS;\n"
+            + observation_declaration + declarations)
 
 
 def proxy_profile():
@@ -2415,7 +2407,7 @@ int main() {
         source = read_native_source("data_plane.cpp")
         start = source.index("struct TemperatureDisplayProfile {")
         end = source.index("\nbool parse_gicar(", start)
-        witness = telemetry_test_prelude(source) + source[start:end] + r'''
+        witness = telemetry_test_prelude() + source[start:end] + r'''
 int main() {
     TelemetryState state = {};
     coffee_shot_live_summary_t timer_live = {};
@@ -2449,7 +2441,7 @@ int main() {
     assert(s_snapshot.heater_percent == -1 && s_snapshot.heater_samples == 0);
     assert(s_snapshot.graph_count == 2);
     assert(s_snapshot.heater_graph_percent[0] == 50);
-    assert(s_snapshot.heater_graph_percent[1] == kNoGraphPoint);
+    assert(s_snapshot.heater_graph_percent[1] == INT16_MIN);
     return 0;
 }
 '''
@@ -2478,8 +2470,7 @@ int main() {
             stop_helper_start)
         history_code = (source[state_start:state_end] +
             "\n" + source[stop_helper_start:stop_helper_end])
-        witness = telemetry_test_prelude(
-            source, observation_owner=True) + history_code + '''
+        witness = telemetry_test_prelude(observation_owner=True) + history_code + '''
 int main() {
     TelemetryState timer_probe = {};
     coffee_shot_live_summary_t timer_live = {};
@@ -2497,7 +2488,7 @@ int main() {
     full.step(COFFEE_METER_SETTLE, 1026);
     full.sample(1026, 0, NAN, kFreshMs);
     assert(full.view().heater_count == 1024 && full.view().heater_percent == 0);
-    assert(full.view().heater_graph[0] == 0 && full.view().graph[0] == kNoGraphPoint);
+    assert(full.view().heater_graph[0] == 0 && full.view().graph[0] == INT16_MIN);
     assert(full.view().heater_actual_rx_us == 1025 && full.view().heater_actual_permille == 0);
 
     for (int i = 0; i < 65; ++i)
@@ -4625,7 +4616,6 @@ struct TelemetryBrewLifecycleInput {
     uint8_t reserved;
     uint64_t at_us;
 };
-''' + telemetry_test_constants(source, include_freshness=False) + r'''
 int s_lock = 0;
 coffee_data_plane_status_t s_status = {};
 BrewObservationOwner s_brew_observations = {};
@@ -4884,8 +4874,8 @@ int main() {
     state.meter.point(900, 50);
     state.meter.point(INT16_MIN, INT16_MIN);
     reset_steam_mode_after_gap(&state, 0);
-    assert(state.meter.view().graph_count == 0 && state.meter.view().graph[0] == kNoGraphPoint &&
-           state.meter.view().heater_graph[0] == kNoGraphPoint);
+    assert(state.meter.view().graph_count == 0 && state.meter.view().graph[0] == INT16_MIN &&
+           state.meter.view().heater_graph[0] == INT16_MIN);
     assert(state.meter.view().graph_epoch == initial_graph_epoch + 1);
 
     // Invalid frames cannot toggle or arm the mode detector.
@@ -4921,7 +4911,7 @@ int main() {
     assert(state.meter.view().graph_epoch == brew_graph_epoch + 1);
     assert(state.meter.view().steam_mode_source == COFFEE_STEAM_MODE_SOURCE_GICAR_0X10_TOGGLE);
     assert(state.meter.view().graph_count == 0);
-    assert(state.meter.view().graph[0] == kNoGraphPoint && state.meter.view().heater_graph[0] == kNoGraphPoint);
+    assert(state.meter.view().graph[0] == INT16_MIN && state.meter.view().heater_graph[0] == INT16_MIN);
     assert(parse_gicar(&state, frame.data(), 2100000));
     assert(state.meter.view().steam_mode);
     assert(state.meter.view().steam_mode_on_us == 2000000);
@@ -4950,8 +4940,8 @@ int main() {
     assert(state.meter.view().steam_mode_known && !state.meter.view().steam_mode);
     assert(state.meter.view().steam_mode_on_us == 0);
     assert(state.meter.view().steam_mode_source == COFFEE_STEAM_MODE_SOURCE_ASSUMED_BREW);
-    assert(state.meter.view().graph_count == 0 && state.meter.view().graph[0] == kNoGraphPoint &&
-           state.meter.view().heater_graph[0] == kNoGraphPoint);
+    assert(state.meter.view().graph_count == 0 && state.meter.view().graph[0] == INT16_MIN &&
+           state.meter.view().heater_graph[0] == INT16_MIN);
     assert(parse_gicar(&state, frame.data(), 10100000));
     assert(!state.meter.view().steam_mode);
     frame = gicar_frame(0);
@@ -5057,8 +5047,8 @@ int main() {
         pump.meter.view().steam_mode_known, pump.meter.view().steam_mode);
     assert(brew_profile.effective_target_c == 94.0f &&
            brew_profile.display_offset_c == 10.0f);
-    assert(pump.meter.view().graph_count == 0 && pump.meter.view().graph[0] == kNoGraphPoint &&
-           pump.meter.view().heater_graph[0] == kNoGraphPoint);
+    assert(pump.meter.view().graph_count == 0 && pump.meter.view().graph[0] == INT16_MIN &&
+           pump.meter.view().heater_graph[0] == INT16_MIN);
     assert(!pump.meter.view().steam_button_armed && !pump.meter.view().lcc_pump_edge_armed);
 
     // Repeated held pump frames in brew do not reset newly collected history
@@ -6140,7 +6130,7 @@ int main() {
         start = source.index("struct TemperatureDisplayProfile {")
         end = source.index("\nbool parse_gicar(", start)
         telemetry_code = source[start:end]
-        witness = telemetry_test_prelude(source) + telemetry_code + r'''
+        witness = telemetry_test_prelude() + telemetry_code + r'''
 int main() {
     TelemetryState timer_probe = {};
     coffee_shot_live_summary_t timer_live = {};
@@ -6162,7 +6152,7 @@ int main() {
     assert(state.brew_input.telemetry_gap_generation == 1);
     assert(!state.brew_input.gicar_known && !state.brew_input.lcc_known);
     assert(!state.meter.view().steam_mode && state.meter.view().steam_mode_known);
-    assert(state.meter.view().graph_count == 1 && state.meter.view().graph[0] == kNoGraphPoint);
+    assert(state.meter.view().graph_count == 1 && state.meter.view().graph[0] == INT16_MIN);
     assert(state.meter.view().heater_graph[0] == 100);
 
     // A valid LCC sample during the same stale interval adds history. The next
@@ -6171,7 +6161,7 @@ int main() {
     publish_telemetry(&state, 7001000);
     assert(state.cycle->stale_gap_active);
     assert(state.meter.view().graph_count == 2);
-    assert(state.meter.view().graph[0] == kNoGraphPoint && state.meter.view().graph[1] == kNoGraphPoint);
+    assert(state.meter.view().graph[0] == INT16_MIN && state.meter.view().graph[1] == INT16_MIN);
     assert(state.meter.view().heater_graph[0] == 100 && state.meter.view().heater_graph[1] == 50);
 
     // The published mode origin survives subsequent fresh samples.

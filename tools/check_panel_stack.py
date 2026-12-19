@@ -302,7 +302,7 @@ def initial(name, touch):
         return receiver(SPEAKER)
     if name.startswith(BASE + "~LGFXBase("):
         return receiver(SPRITE)
-    if (name == "coffee_canvas_draw"
+    if (name in {"coffee_canvas_draw", "coffee_display_primitive"}
             or name.startswith(BASE) and name[len(BASE):].split("(")[0] in CANVAS_METHODS
             or name.startswith(("_ZN4lgfx2v18LGFXBase", "(anonymous namespace)::display_render_pass(",
                                 GFX + "LGFX_Sprite::"))):

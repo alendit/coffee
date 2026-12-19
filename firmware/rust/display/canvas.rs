@@ -14,7 +14,7 @@ mod panel;
 mod shot;
 mod stages;
 mod task;
-mod thermal;
+pub(super) mod thermal;
 pub(super) mod update;
 
 pub(super) mod palette {
@@ -64,7 +64,7 @@ struct Preview {
 
 #[repr(C)]
 pub struct Canvas<'a> {
-    context: Context,
+    pub(super) context: Context,
     #[cfg(not(target_arch = "xtensa"))]
     emit: Option<extern "C" fn(Context, &Mark, *const u8) -> i32>,
     preview: Option<&'a mut Preview>,
@@ -209,6 +209,7 @@ impl Chart {
     }
 }
 
+#[inline(never)]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn coffee_display_paint(
     canvas: &mut Canvas<'_>,
