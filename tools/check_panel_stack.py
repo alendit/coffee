@@ -105,29 +105,38 @@ def bind_board(p, rules, touch):
     names[addr("vtable for " + GFX + "PointerWrapper") + 8] = "wrapper"
     names[addr("vtable for " + GFX + "LGFX_Sprite") + 8] = "sprite_base"
     code = rules._instructions(p, OPEN, names, blocks=True)
-    # The caller saves the PSRAM allocation in a2. Its page at +0x7b00
-    # lives in a6 and the sprite at +0x7b68 in a7. a4 supplies the zero
-    # for the control blocks, including after the compiler reloads a15.
+    # GCC keeps the allocation in a2 and the sprite at +0x7b68 in a7.
+    # The page at +0x7b00 and the saved zero can trade registers.
+    # Bind the roles once and require consistent operands at every use.
+    if "addmi a4,a10,0x7b00" in code:
+        page, zero, spill = "a4", "a6", 48
+    else:
+        page, zero, spill = "a6", "a4", 52
     rules._require(code, "movi a10,1|l32r a8,heap_caps_calloc|callx8 a8|mov a2,a10|bnez a10",
                    "display allocation")
-    rules._require(code, "movi a7,104|addmi a6,a10,0x7b00|addmi a7,a7,0x7b00|add a7,a10,a7|"
-                   "movi a12,255|movi a11,0|addi a10,a6,104|l32r a8,memset|callx8 a8|"
-                   "l32r a8,base|movi a4,0|movi a14,-1|s32i a8,a6,104",
+    rules._require(code, f"movi a7,104|addmi {page},a10,0x7b00|addmi a7,a7,0x7b00|add a7,a10,a7|"
+                   f"movi a12,255|movi a11,0|addi a10,{page},104|l32r a8,memset|callx8 a8|"
+                   f"l32r a8,base|movi {zero},0|movi a14,-1|s32i a8,{page},104",
                    "canvas initialization")
-    rules._require(code, "l32r a9,canvas|movi a10,0|s32i a9,a6,104", "canvas address")
+    rules._require(code, f"l32r a9,canvas|movi a10,0|s32i a9,{page},104", "canvas address")
     rules._require(code, "l32r a10,sprite|movi a14,-1|s32i a10,a5,104", "sprite method table")
-    rules._require(code, "addmi a9,a7,0x100|l16ui a11,a6,180|s32i a9,a6,108|mov a10,a7",
+    rules._require(code, f"addmi a9,a7,0x100|l16ui a11,{page},180|s32i a9,{page},108|mov a10,a7",
                    "sprite attachment")
-    rules._require(code, "l32r a10,lgfx::v1::fonts::Font0|movi a11,0|s32i a10,a6,0x124|"
-                   "s32i a4,a5,44|s32i a4,a5,48|s32i a4,a5,52|s32i a4,a5,56", "initial font")
-    # The compiler interleaves vtable writes with clearing the control
-    # blocks. Pin both literals and the saved zero through the last store.
-    rules._require(code, "l32r a10,wrapper|l32i a15,a1,52|s32i a10,a5,60|l32r a10,sprite_base|"
-                   "s32i a4,a5,80|s32i a4,a5,84|s32i a4,a5,88|s32i a4,a5,92|s32i a4,a5,96|"
-                   "s8i a15,a5,100|s32i a10,a6,104",
+    # Follow the saved initialization flag from MOVI through its spill
+    # and reload. The calls may clobber a15. Require the entire sequence
+    # so another store cannot overwrite the saved word in between.
+    rules._require(code, "addmi a5,a2,0x7c00|movi a15,1|slli a10,a10,23|l32r a11,?|"
+                   "s32i a10,a8,8|s32i a10,a8,12|s8i a15,a8,24|movi a12,14|addi a10,a5,20|"
+                   f"s32i a15,a1,{spill}|l32r a8,memcpy|callx8 a8|"
+                   f"l32r a10,lgfx::v1::fonts::Font0|movi a11,0|s32i a10,{page},0x124|"
+                   f"s32i {zero},a5,44|s32i {zero},a5,48|s32i {zero},a5,52|s32i {zero},a5,56|"
+                   "movi a12,17|addi a10,a5,60|l32r a8,memset|callx8 a8|"
+                   f"l32r a10,wrapper|l32i a15,a1,{spill}|s32i a10,a5,60|l32r a10,sprite_base|"
+                   f"s32i {zero},a5,80|s32i {zero},a5,84|s32i {zero},a5,88|s32i {zero},a5,92|"
+                   f"s32i {zero},a5,96|s8i a15,a5,100|s32i a10,{page},104",
                    "empty sprite resources")
     clear = code.index("l32r a8,base") + 2
-    end = code.index("s32i a4,a5,96")
+    end = code.index(f"s32i {zero},a5,96")
     if clear >= end or [op for op in code[clear:end] if not op.startswith(("s8i ", "s16i ", "s32i "))
                         and op.split(" ", 1)[-1].split(",")[0] in ("a2", "a4", "a5", "a6", "a7")] != [
                             "addmi a5,a2,0x7c00"]:

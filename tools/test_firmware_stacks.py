@@ -83,12 +83,23 @@ class FirmwareReceiptTests(unittest.TestCase):
             # sprite pointer, preserving all call sites and stack sizes.
             start, size = owner.by_name[platform.panel.OPEN]
             first = offset(start)
-            store = raw.index(bytes.fromhex("426514426515"), first, first + size)
-            raw[store] = 0x72  # s32i a7,a5,80 instead of a4
+            stores = [raw.find(bytes.fromhex(pair), first, first + size)
+                      for pair in ("426514426515", "626514626515")]
+            store, = [index for index in stores if index >= 0]
+            original = raw[store]
+            raw[store] = 0x72  # s32i a7,a5,80 instead of the saved zero
             copy.write_bytes(raw)
             with self.assertRaisesRegex(ValueError, "unverified empty sprite resources"):
                 platform.panel.bind_board(owner, platform.ble, platform.touch)
-            raw[store] = 0x42
+            raw[store] = original
+            # A matching zero register cannot compensate for a lost
+            # initialization flag. Redirect the spill by one word.
+            spill = raw.rindex(bytes.fromhex("f9c1" if original == 0x62 else "f9d1"), first, store)
+            raw[spill + 1] ^= 0x10
+            copy.write_bytes(raw)
+            with self.assertRaisesRegex(ValueError, "unverified empty sprite resources"):
+                platform.panel.bind_board(owner, platform.ble, platform.touch)
+            raw[spill + 1] ^= 0x10
             copy.write_bytes(raw)
             platform.panel.bind_board(owner, platform.ble, platform.touch)
 
@@ -264,10 +275,15 @@ class FirmwareReceiptTests(unittest.TestCase):
             # two bytes of the next L32R looked like a CALL8 to vprintf_null.
             # A real CALL8 at the branch boundary must still be rejected.
             start, size = owner.by_name["ieee80211_encap_esfbuf"]
-            first = offset(start)
-            branch = raw.index(bytes.fromhex("576425a1fafe"), first, first + size)
+            # Find the reachable branch, independent of the relocated
+            # literal displacement in the following instruction.
+            block = owner._blocks(copy, start + size)
+            body = platform.xt.decode(block(start), start, size, 96, disassemble_at=block)
+            here, = [pc for pc, (end, op, args) in body.items()
+                     if op == "bbci" and args[:2] == ["a4", "5"] and end == pc + 3
+                     and body[end][1] == "l32r" and "<ieee80211_ethbroadcast>" in body[end][2][1]]
+            branch = offset(here)
             saved = raw[branch:branch + 3]
-            here = start + branch - first
             delta = owner.by_name["vprintf_null"][0] - (here & ~3) - 4
             self.assertTrue(-(1 << 19) <= delta < (1 << 19) and not delta % 4)
             call = 0x25 | (((delta // 4) & 0x3FFFF) << 6)
@@ -609,7 +625,7 @@ class FirmwareReceiptTests(unittest.TestCase):
                            "driver", "prefix", "allocation", "import", "task_budget",
                            "telemetry", "detached_recorder", "detached_receiver", "ring_method", "creation",
                            "gatt", "radio_start", "coexistence", "cleanup", "destructor", "readback", "journal_write", "journal_sync", "boot_mark", "mount_reader", "controller", "yield",
-                           "mixer", "mixer_budget", "panel", "speaker", "network", "touch_device", "storage_owner", "storage_reserve",
+                           "mixer", "mixer_budget", "panel", "display_observation", "speaker", "network", "touch_device", "storage_owner", "storage_reserve",
                            "queue_send", "queue_wait", "producer_budget", "watch_limit", "trial_limit", "main_caller", "receiver_limit", "receiver_entry", "statement_prefix", "admission_prefix", "query_prefix", "storage_journal", "storage_limit", "storage_entry", "storage_cycle",
                            "shot event", "shot loss", "shot query", "shot binding", "stop binding", "teardown receipt", "touch pause",
                            "capture JSONL", "thermal calibration", "queue and retry schedule",
@@ -632,6 +648,16 @@ class FirmwareReceiptTests(unittest.TestCase):
                         caller = next(node for node in rust["functions"].values()
                                       if node["platform_callees"])
                         caller["platform_callees"].popitem()
+                    elif change == "display_observation":
+                        # Matching the shot costs less than updating the
+                        # model. Losing that edge leaves every peak intact.
+                        functions = rust["functions"]
+                        observe = next(fn for fn in functions.values()
+                                       if fn["name"] == "coffee_display_observe")
+                        match = next(pc for pc in observe["callees"]
+                                     if functions.get(pc, {}).get("name") ==
+                                     "coffee::display::model::coffee_display_shot_observation")
+                        observe["callees"].remove(match)
                     elif change == "mixer_budget":
                         from tools.check_panel_stack import MIXER
                         rust["selected_task_paths"]["Platform " + MIXER]["available_bytes"] += 16
