@@ -194,7 +194,7 @@ questions.
    uses 4,528. The maximum across guarded paths is 4,752 bytes. The selected SQL
    chains include parser, preparation, event, loss and cleanup frames.
    The offline verifier reads the selected SQLite ENTRY instructions
-   from the original ELF and checks the shot event and loss totals against
+   from the original ELF and checks the event, loss and query totals against
    the linked owner frames. These paths cover specific operations. Recursive
    SQLite execution still needs a separate bound.
 3. The joined graph follows Rust update commands and shot
@@ -212,9 +212,9 @@ questions.
 | `sqlite3_close`, `sqlite3_finalize` | 1,312 | 4,272 |
 | `sqlite3_prepare_v2`, `sqlite3_step` | 1,200 | 4,384 |
 | `sqlite3_column_bytes`, `sqlite3_column_text` | 1,152 | 4,432 |
-| `sqlite3_column_blob` | 1,104 | 4,480 |
 | `sqlite3_reset` | 1,088 | 4,496 |
 | `sqlite3_table_column_metadata` | 1,040 | 4,544 |
+| `sqlite3_column_blob` | 992 | 4,592 |
 | `sqlite3_open_v2` | 848 | 4,736 |
 | `esp_restart` | 480 | 5,104 |
 
@@ -292,8 +292,8 @@ any reentry. A successful replay gives no such bound.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 274 | 881 | 194 | 80 | 3,216 | 85 |
-| Bluetooth diagnostics | 281 | 888 | 201 | 80 | 3,236 | 85 |
+| Standard | 272 | 883 | 191 | 81 | 3,219 | 85 |
+| Bluetooth diagnostics | 279 | 890 | 198 | 81 | 3,239 | 85 |
 
 The graphs overlap. The reusable Rust entry limit is 880 bytes.
 The display scheduler reaches that limit.
@@ -318,9 +318,14 @@ recovery and sensor paths within the same 880-byte budget.
 The [storage worker](../firmware/rust/storage/delivery.rs) takes an
 event and a separate loss snapshot from its existing PSRAM buffer.
 The linked checks follow both the event and idle recovery paths to
-SQLite admission and error reporting. The two selected storage paths
-reach 3,824 and 2,752 bytes respectively, with the
-[external limits](#storage-obligations) still required.
+SQLite admission and error reporting. The selected paths reach
+3,824 bytes for a shot event and 2,752 bytes for loss recovery.
+
+The [query worker](../firmware/rust/storage/query.rs) uses 816 bytes in Rust.
+The platform walk reaches 1,424 bytes from this entry, including result
+publication, PSRAM delivery and UI notification. The selected storage
+path through query compilation reaches 2,768 bytes. All three paths
+still require the [external limits](#storage-obligations).
 
 The storage task's update worker uses 768 bytes internally and its
 mount entry uses 432 bytes.
@@ -423,22 +428,22 @@ flags, toolchain or ROM require fresh evidence.
 
 ### Standard
 
-Firmware `20261219011231` was built from `0c83ceb77e0b9a1ca205b0cdacbc530a8936b6fa`.
+Firmware `20261219013511` was built from `1f7fc2c85c92edd4136e60124295d07df6f289ef`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `86dc778acd8d2d8fbeb617e21da3d6c4c45a1b931f87790d2559852af39a17b0` |
-| `stack-checks/result.json` | `c9ae955028b5dc425387265a2c34dcea651a5dafd1cbd7aea841e8eff0db944a` |
-| `recovery.elf` | `09f2fa6be5abd7979a3c49192618170c52a061919bce39e3db93a3f8656455bc` |
-| `stack-checks/recovery/result.json` | `4dbf788d9e9078915af3274e200283fd332e8abd8e94c3a8a98126e6e4d0aeb4` |
+| `micropython.elf` | `ddb6736c660ca4ac0652e74910038930cfac2bc41635d0e90aa2e80b9f69b20f` |
+| `stack-checks/result.json` | `4d4d276d5fd04f2269390fc24baee3da1e382e5fb8e4f6e250ec55f691e85c5b` |
+| `recovery.elf` | `1a2ece97fd7f13df89fbc7e89b427e387fdc0b6d8542a6d66fbab6c2a6bc9d5b` |
+| `stack-checks/recovery/result.json` | `8134c4f032fd46e0ce0716fa333cad255ef13c6660c283b39fa6f7dac720e1c8` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261219010833` was built from `e431fab56cd3c3d7f80e37e6e1b9d6dfc6bdb073`.
+Firmware `20261219013148` was built from `1cb1adc8b0d0298bb41511dfc5616c63df5f04ab`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `c78259b2dcdc4843133d5513649a79879d20c030d3f7642589d16559357eab64` |
-| `stack-checks/result.json` | `33474140b569b0bdf67c08f0c102638f4e136f11856b4656e84852e28951a604` |
-| `recovery.elf` | `d9689d0617abaf2954811f803945b3773256399e36e09904ace07da61c66c806` |
-| `stack-checks/recovery/result.json` | `ca88ca30f926f5229a52c9963e8ae5f47320c31941ccb1a863151d511ae37c0b` |
+| `micropython.elf` | `c4c0a68fbebc4b37ea7419f883373cca7ce5b4ba205ef10a33f4fc07aefe136e` |
+| `stack-checks/result.json` | `c083419b03d41acb4433b724eaed10a257b09e451b509c954fc8c39b7620d5a5` |
+| `recovery.elf` | `eb6f6acdc8610227630eee2edd5733b6933b2a32da4af98d418096ad8a082ecb` |
+| `stack-checks/recovery/result.json` | `f3dfbc6f1d8c2c26ff0d35000d6420c32670870d260c44b0538508b9706bc7bd` |

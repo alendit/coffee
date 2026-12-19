@@ -187,7 +187,10 @@ error. The transaction verifies the partition before selecting it for boot.
   the image valid. If marking fails after durable promotion, the next
   confirmation can retry from the good record.
 - The [job directory](../firmware/rust/jobs.rs) holds eight receipts.
-  Completion transfers a PSRAM block only if the receipt is still live.
+  The [payload adapter](../firmware/rust/job_adapter/payload.rs) allocates
+  and copies a completed JSON response outside the lock. The directory
+  accepts it only if the receipt is still live. Eviction during allocation
+  returns the rejected block for release.
   A reader copies a bounded page under the lock. Replacement or eviction
   returns the displaced block for release outside the lock. The
   [target owner](../firmware/rust/jobs/targets.rs) publishes a new brew
@@ -211,7 +214,13 @@ error. The transaction verifies the partition before selecting it for boot.
 - [Admission](../firmware/rust/storage/request.rs) validates the workspace
   request before handoff. Rust dispatches all 21 variants and encodes
   [bounded responses](../firmware/rust/storage/json.rs) after database
-  calls return. A [thermal fit](../firmware/rust/storage/fit.rs) keeps its
+  calls return. The [worker](../firmware/rust/storage/query.rs) publishes a
+  borrowed recipe, stop correction or temperature model before completing
+  the job. A [selection](../firmware/rust/pump/state.rs) updates the editable
+  recipe and idle pump target under one lock. A failed operation supplies
+  a diagnostic and schedules a retry if the connection was invalidated.
+  The worker records the job outcome before notifying the UI.
+  A [thermal fit](../firmware/rust/storage/fit.rs) keeps its
   accumulator in the session across batches. A conflicting request cannot
   reuse the arena until the fit finishes or is cancelled.
 - [Recipe edits](../firmware/rust/storage/recipes/edits.rs) commit profile
@@ -250,7 +259,7 @@ side consists only of bindings and platform operations.
 | --- | --- |
 | Platform resource setup and cleanup, binding and UART lifecycle handoffs | [Data-plane startup](../firmware/native_transport/data_plane_startup.inc.hpp), [workspace binding](../firmware/native_transport/coffee_machine_session.inc.h), [UART lifecycle](../firmware/native_transport/coffee_uart_lifecycle.inc.h) |
 | Display publication and BLE callback handling | [Display owner](../firmware/native_transport/data_plane_display_owner.inc.hpp), [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) |
-| Storage requests, queue checks, media operations and status publication | [Storage worker](../firmware/native_transport/data_plane_storage_worker.inc.hpp), [request submission](../firmware/native_transport/data_plane_shot_storage_api.inc.hpp), [storage status](../firmware/native_transport/data_plane_storage_status_api.inc.hpp) |
+| Request submission, queue checks, learning status, media operations and storage status | [Storage worker](../firmware/native_transport/data_plane_storage_worker.inc.hpp), [request submission](../firmware/native_transport/data_plane_shot_storage_api.inc.hpp), [storage status](../firmware/native_transport/data_plane_storage_status_api.inc.hpp) |
 
 The adapters must enforce initialization, alignment, lock scope and
 non-reentry. Rust lifetimes cannot enforce the end of a raw pointer loan
@@ -269,6 +278,10 @@ at 75%. A 43% acknowledgement updates the observed value while the 56%
 command keeps its generation. The original frame finishes unchanged.
 A subsequent revision fails at VFS sync. On reopening, revision 2 is
 still selected and the recorded shot still references revision 1.
+The replay also checks the learning state after a reset succeeds and
+after a failed reset leaves the previous state loaded. A separate
+[payload test](../tools/test_internal_ram_buffers.py) reuses the whole
+job ring during allocation and checks that the late response is freed.
 The same replay checks a late pump receipt, a cancelled command, exhausted
 capture slots, a busy database, and the final learning count read back
 from the stored diagnostic page. The lifecycle test checks the actual
