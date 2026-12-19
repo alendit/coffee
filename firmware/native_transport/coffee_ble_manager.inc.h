@@ -119,7 +119,7 @@ static void process_timers(uint64_t now_us) {
     if (brew_timer_timeout) begin_reconnect(ESP_ERR_TIMEOUT);
     portENTER_CRITICAL(&owner_mux);
 #ifdef COFFEE_BLE_ATT_RX_DIAG
-    (void)coffee_scale_att_trace_expire(&att_trace, now_us);
+    (void)coffee_scale_att_trace_expire(now_us);
 #endif
     bool retry = coffee_scale_lifecycle_take_retry_locked(now_us);
     portEXIT_CRITICAL(&owner_mux);
@@ -140,7 +140,7 @@ static void sample_deadlines(coffee_radio_turn_t *turn) {
     at[3] = UINT64_MAX;
 #ifdef COFFEE_BLE_ATT_RX_DIAG
     uint64_t trace = 0;
-    if (coffee_scale_att_trace_next_deadline(&att_trace, &trace)) at[3] = trace;
+    if (coffee_scale_att_trace_next_deadline(&trace)) at[3] = trace;
 #endif
     portEXIT_CRITICAL(&owner_mux);
 }

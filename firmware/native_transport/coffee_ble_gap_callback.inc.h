@@ -35,8 +35,7 @@ static int gap_event(struct ble_gap_event *event, void *argument) {
                 portENTER_CRITICAL(&owner_mux);
                 if (copy.conn_handle != BLE_HS_CONN_HANDLE_NONE &&
                     coffee_scale_lifecycle_pending_locked(copy.connection_generation)) {
-                    (void)coffee_scale_att_trace_connected(&att_trace,
-                        copy.conn_handle, copy.connection_generation,
+                    (void)coffee_scale_att_trace_connected(copy.conn_handle, copy.connection_generation,
                         copy.received_us);
                 }
                 portEXIT_CRITICAL(&owner_mux);
@@ -68,8 +67,7 @@ static int gap_event(struct ble_gap_event *event, void *argument) {
             copy.received_us = (uint64_t)esp_timer_get_time();
             portENTER_CRITICAL(&owner_mux);
 #ifdef COFFEE_BLE_ATT_RX_DIAG
-            (void)coffee_scale_att_trace_disconnected(&att_trace,
-                copy.received_us, copy.conn_handle,
+            (void)coffee_scale_att_trace_disconnected(copy.received_us, copy.conn_handle,
                 copy.connection_generation, (uint16_t)copy.status);
 #endif
             if (coffee_scale_fence_locked(copy.conn_handle, copy.connection_generation)) {

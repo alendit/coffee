@@ -112,7 +112,7 @@ int main(void) {{
         commands = json.loads((build / "compile_commands.json").read_bytes())
         sources = {Path(row["file"]).name for row in commands}
         requested = os.environ.get("COFFEE_BLE_ATT_RX_DIAG", "0") == "1"
-        for name in ("bookoo_scale_att_diag.c", "bookoo_scale_att_trace.c",
+        for name in ("bookoo_scale_att_diag.c",
                      "bookoo_scale_link_diag.c"):
             self.assertEqual(name in sources, requested, name)
         owner = [row for row in commands if Path(row["file"]).name == "coffee_ble.c"]
@@ -390,14 +390,12 @@ int main(void) {{
             self.assertLess(complete, second_unlock)
         self.assertIn("return os_mbuf_copydata(mbuf, 0, (int)length, destination)",
                       trace_hooks)
-        self.assertIn("heap_caps_malloc(", source)
         allocation_start = source.index("static bool coffee_ble_att_trace_ensure_storage")
         allocation_end = source.index("static mp_obj_t att_trace_snapshot_object",
                                       allocation_start)
         allocation = source[allocation_start:allocation_end]
         self.assertIn("MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT", allocation)
         self.assertNotIn("MALLOC_CAP_INTERNAL", allocation)
-        self.assertIn("att_trace_storage_failed = !installed", allocation)
         self.assertIn("return installed", allocation)
         arm_start = source.index("static mp_obj_t coffee_ble_att_trace_arm(")
         arm_end = source.index("static MP_DEFINE_CONST_FUN_OBJ_1(", arm_start)
@@ -408,12 +406,9 @@ int main(void) {{
         page_start = source.index("static mp_obj_t coffee_ble_att_trace_page(")
         page_end = source.index("static MP_DEFINE_CONST_FUN_OBJ_2(", page_start)
         page = source[page_start:page_end]
-        self.assertIn("&page_data->record, 1", page)
         self.assertIn("m_new_obj(coffee_ble_att_trace_page_data_t)", page)
         self.assertIn("m_del_obj(coffee_ble_att_trace_page_data_t, page_data)", page)
         self.assertNotIn("mp_obj_new_list", page)
-        self.assertIn("coffee_scale_att_trace_page_complete", page)
-        self.assertIn("next_cursor == page_data->snapshot.record_count", page)
         self.assertIn("MP_QSTR_at_end", page)
         self.assertIn("MP_QSTR_state", page)
         lock_start = page.index("portENTER_CRITICAL(&owner_mux)")
@@ -458,7 +453,6 @@ int main(void) {{
             command = [
                 "cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
                 "-I", str(tmp), "-I", str(ROOT / "firmware/native_transport"),
-                str(ROOT / "firmware/native_transport/bookoo_scale_att_trace.c"),
                 str(ROOT / "tools/native_transport/test_connection_trace.c"),
                 *rust_link_args(), "-o", str(exe)]
             subprocess.run(command, check=True)

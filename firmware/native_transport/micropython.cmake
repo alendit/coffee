@@ -368,12 +368,10 @@ if(COFFEE_BLE_ATT_RX_DIAG)
         COFFEE_BLE_ATT_RX_DIAG=1)
     set_source_files_properties(
         ${CMAKE_CURRENT_LIST_DIR}/bookoo_scale_att_diag.c
-        ${CMAKE_CURRENT_LIST_DIR}/bookoo_scale_att_trace.c
         ${CMAKE_CURRENT_LIST_DIR}/bookoo_scale_link_diag.c
         PROPERTIES COMPILE_OPTIONS "-Os")
     target_sources(usermod_coffee_ble INTERFACE
         ${CMAKE_CURRENT_LIST_DIR}/bookoo_scale_att_diag.c
-        ${CMAKE_CURRENT_LIST_DIR}/bookoo_scale_att_trace.c
         ${CMAKE_CURRENT_LIST_DIR}/bookoo_scale_link_diag.c)
     message(STATUS "Enabled bounded Bookoo ATT trace and link diagnostics")
 else()

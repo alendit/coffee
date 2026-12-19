@@ -18,6 +18,8 @@ mod publication_adapter;
 pub(crate) mod quality;
 mod tare;
 mod timer;
+mod trace;
+mod trace_adapter;
 
 const FRAME_BYTES: usize = 20;
 const CAPACITY: usize = 8;

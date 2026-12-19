@@ -15,11 +15,10 @@ else:
 GATT = ("gatt_exchange_mtu", "gatt_discover_service", "gatt_discover_characteristics",
         "gatt_discover_descriptors", "gatt_write_cccd")
 
-# In these two callees GCC writes the length back to its incoming
+# In this callee GCC writes the length back to its incoming
 # argument slot. Pin the frame, register and byte offset in the caller.
 LENGTH_SPILLS = {
     "ble_att_clt_tx_find_type_value": (48, "a9", 0),
-    "coffee_scale_att_trace_reserve_packet": (64, "a8", 8),
 }
 
 # The controller library is distributed without CFI. Require its linked

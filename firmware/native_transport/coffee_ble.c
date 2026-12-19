@@ -190,10 +190,6 @@ static TaskHandle_t host_task_handle;
 static uint8_t own_address_type;
 #ifdef COFFEE_BLE_ATT_RX_DIAG
 static coffee_scale_att_rx_diag_t att_rx_diag;
-static coffee_scale_att_trace_t att_trace;
-static bool att_trace_storage_allocating;
-static bool att_trace_storage_failed;
-static uint32_t att_trace_next_capture_id;
 static coffee_scale_link_diag_t link_diag;
 
 static int coffee_ble_terminate_with_diag(

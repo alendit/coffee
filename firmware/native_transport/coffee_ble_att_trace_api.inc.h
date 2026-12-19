@@ -1,36 +1,17 @@
 static bool coffee_ble_att_trace_ensure_storage(void) {
-    coffee_scale_att_trace_record_t *allocation = NULL;
-    bool installed = false;
     portENTER_CRITICAL(&owner_mux);
-    if (att_trace.records != NULL) {
-        att_trace_storage_failed = false;
-        portEXIT_CRITICAL(&owner_mux);
-        return true;
-    }
-    if (att_trace_storage_allocating) {
-        portEXIT_CRITICAL(&owner_mux);
-        return false;
-    }
-    att_trace_storage_allocating = true;
+    const uint8_t action = coffee_scale_att_trace_storage();
     portEXIT_CRITICAL(&owner_mux);
+    if (action != COFFEE_TRACE_ALLOCATE) return action == COFFEE_TRACE_READY;
 
-    allocation = heap_caps_malloc(
-        sizeof(*allocation) * COFFEE_SCALE_ATT_TRACE_CAPACITY,
+    coffee_scale_att_trace_record_t *allocation = heap_caps_calloc(
+        COFFEE_SCALE_ATT_TRACE_CAPACITY, sizeof(*allocation),
         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-
     portENTER_CRITICAL(&owner_mux);
-    if (allocation != NULL && coffee_scale_att_trace_set_storage(
-            &att_trace, allocation, COFFEE_SCALE_ATT_TRACE_CAPACITY)) {
-        installed = true;
-        allocation = NULL;
-    } else if (att_trace.records != NULL) {
-        installed = true;
-    }
-    att_trace_storage_failed = !installed;
-    att_trace_storage_allocating = false;
+    const bool installed = coffee_scale_att_trace_set_storage(
+        allocation, COFFEE_SCALE_ATT_TRACE_CAPACITY);
     portEXIT_CRITICAL(&owner_mux);
-
-    if (allocation != NULL) heap_caps_free(allocation);
+    if (!installed && allocation) heap_caps_free(allocation);
     return installed;
 }
 
@@ -106,9 +87,9 @@ static mp_obj_t coffee_ble_att_trace_status(void) {
     bool storage_available;
     bool storage_failed;
     portENTER_CRITICAL(&owner_mux);
-    coffee_scale_att_trace_snapshot(&att_trace, &snapshot);
-    storage_available = att_trace.records != NULL;
-    storage_failed = att_trace_storage_failed;
+    coffee_scale_att_trace_snapshot(&snapshot);
+    storage_available = snapshot.capacity != 0;
+    storage_failed = coffee_scale_att_trace_storage_failed();
     portEXIT_CRITICAL(&owner_mux);
     return att_trace_snapshot_object(&snapshot, storage_available,
                                     storage_failed);
@@ -125,27 +106,14 @@ static mp_obj_t coffee_ble_att_trace_arm(mp_obj_t duration_obj) {
     ensure_initialized();
 
     bool storage_available = coffee_ble_att_trace_ensure_storage();
-    uint32_t capture_id = 0;
-    bool armed = false;
-    uint8_t state;
-    bool storage_failed;
-    if (storage_available) {
-        uint64_t now_us = (uint64_t)esp_timer_get_time();
-        portENTER_CRITICAL(&owner_mux);
-        capture_id = att_trace_next_capture_id + 1U;
-        if (capture_id == 0) capture_id = 1;
-        armed = coffee_scale_att_trace_arm(&att_trace, capture_id, now_us,
-            (uint32_t)duration_seconds * 1000U);
-        if (armed) att_trace_next_capture_id = capture_id;
-        state = att_trace.state;
-        storage_failed = att_trace_storage_failed;
-        portEXIT_CRITICAL(&owner_mux);
-    } else {
-        portENTER_CRITICAL(&owner_mux);
-        state = att_trace.state;
-        storage_failed = att_trace_storage_failed;
-        portEXIT_CRITICAL(&owner_mux);
-    }
+    const uint64_t now_us = (uint64_t)esp_timer_get_time();
+    portENTER_CRITICAL(&owner_mux);
+    const uint32_t capture_id = storage_available ?
+        coffee_scale_att_trace_start(now_us, (uint32_t)duration_seconds * 1000U) : 0;
+    const bool armed = capture_id != 0;
+    const uint8_t state = coffee_scale_att_trace_state();
+    const bool storage_failed = coffee_scale_att_trace_storage_failed();
+    portEXIT_CRITICAL(&owner_mux);
     if (armed) wake_manager();
 
     const char *reason = storage_available ?
@@ -171,8 +139,8 @@ static mp_obj_t coffee_ble_att_trace_stop(void) {
     bool stopped;
     uint8_t state;
     portENTER_CRITICAL(&owner_mux);
-    stopped = coffee_scale_att_trace_stop(&att_trace, now_us);
-    state = att_trace.state;
+    stopped = coffee_scale_att_trace_stop(now_us);
+    state = coffee_scale_att_trace_state();
     portEXIT_CRITICAL(&owner_mux);
     wake_manager();
     mp_obj_t result = mp_obj_new_dict(0);
@@ -187,7 +155,7 @@ static MP_DEFINE_CONST_FUN_OBJ_0(coffee_ble_att_trace_stop_obj,
 
 typedef struct {
     coffee_scale_att_trace_record_t record;
-    coffee_scale_att_trace_snapshot_t snapshot;
+    coffee_scale_att_trace_page_t page;
 } coffee_ble_att_trace_page_data_t;
 
 static void att_trace_append_pdu_hex(
@@ -248,24 +216,11 @@ static mp_obj_t coffee_ble_att_trace_page(mp_obj_t capture_obj,
     ensure_initialized();
     uint32_t capture_id = (uint32_t)capture_value;
     uint32_t cursor = (uint32_t)cursor_value;
-    uint32_t next_cursor = cursor;
-    size_t count = 0;
-    bool at_end = false;
-    bool complete = false;
     coffee_ble_att_trace_page_data_t *page_data =
         m_new_obj(coffee_ble_att_trace_page_data_t);
     portENTER_CRITICAL(&owner_mux);
-    coffee_scale_att_trace_snapshot(&att_trace, &page_data->snapshot);
-    bool valid = page_data->snapshot.capture_id == capture_id &&
-        cursor <= page_data->snapshot.record_count;
-    if (valid) {
-        count = coffee_scale_att_trace_copy_page(
-            &att_trace, capture_id, cursor, &page_data->record, 1,
-            &next_cursor);
-        at_end = next_cursor == page_data->snapshot.record_count;
-        complete = coffee_scale_att_trace_page_complete(
-            &att_trace, next_cursor);
-    }
+    bool valid = coffee_scale_att_trace_read(capture_id, cursor,
+        &page_data->record, &page_data->page);
     portEXIT_CRITICAL(&owner_mux);
     if (!valid) {
         m_del_obj(coffee_ble_att_trace_page_data_t, page_data);
@@ -276,14 +231,14 @@ static mp_obj_t coffee_ble_att_trace_page(mp_obj_t capture_obj,
     mp_obj_t result = mp_obj_new_dict(0);
     put(result, MP_QSTR_capture_id, mp_obj_new_int_from_uint(capture_id));
     put(result, MP_QSTR_cursor, mp_obj_new_int_from_uint(cursor));
-    put(result, MP_QSTR_next_cursor, mp_obj_new_int_from_uint(next_cursor));
+    put(result, MP_QSTR_next_cursor, mp_obj_new_int_from_uint(page_data->page.next));
     const char *state = coffee_scale_att_trace_state_name(
-        page_data->snapshot.state);
+        page_data->page.state);
     put(result, MP_QSTR_state, mp_obj_new_str(state, strlen(state)));
-    put(result, MP_QSTR_at_end, mp_obj_new_bool(at_end));
-    put(result, MP_QSTR_complete, mp_obj_new_bool(complete));
+    put(result, MP_QSTR_at_end, mp_obj_new_bool(page_data->page.at_end));
+    put(result, MP_QSTR_complete, mp_obj_new_bool(page_data->page.complete));
     put(result, MP_QSTR_record,
-        count == 0 ? mp_const_none : att_trace_record_object(&page_data->record));
+        !page_data->page.has_record ? mp_const_none : att_trace_record_object(&page_data->record));
     m_del_obj(coffee_ble_att_trace_page_data_t, page_data);
     return result;
 }
