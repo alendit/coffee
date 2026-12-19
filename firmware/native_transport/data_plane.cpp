@@ -168,11 +168,6 @@ SemaphoreHandle_t s_display_capture_mutex = nullptr;
 SemaphoreHandle_t s_display_ui_mutex = nullptr;
 StaticSemaphore_t s_control_owner_wakeup_storage = {};
 SemaphoreHandle_t s_control_owner_wakeup = nullptr;
-coffee_display_capture::Slot s_display_capture_slot = {};
-bool s_display_capture_available = false;
-bool s_display_has_presented = false;
-uint32_t s_display_presented_generation = 0;
-uint64_t s_display_presented_at_us = 0;
 DisplayMailbox *s_display_ui = nullptr;
 bool s_display_ui_storage_attempted = false;
 static_assert(sizeof(coffee_display_ui_graph_t) ==
@@ -403,10 +398,7 @@ extern "C" bool coffee_data_plane_start(void) {
         }
         case COFFEE_BOOT_RESET_DISPLAY: {
             if (display_capture_take(portMAX_DELAY)) {
-                s_display_capture_available = false;
-                s_display_has_presented = false;
-                s_display_presented_generation = 0;
-                s_display_presented_at_us = 0;
+                coffee_display_capture_open_locked(false);
                 xSemaphoreGive(s_display_capture_mutex);
             }
             coffee_startup_diagnostics_checkpoint(
@@ -584,8 +576,6 @@ extern "C" void coffee_data_plane_startup_confirmed(void) {
 #include "data_plane_identity_api.inc.hpp"
 
 #include "data_plane_brew_api.inc.hpp"
-
-#include "data_plane_display_capture_api.inc.hpp"
 
 #include "data_plane_storage_status_api.inc.hpp"
 

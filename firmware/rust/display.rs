@@ -3,6 +3,10 @@ mod admit;
 mod bindings;
 pub(crate) mod calendar;
 mod canvas;
+#[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
+mod capture;
+#[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
+mod capture_adapter;
 mod graph;
 mod model;
 mod number;

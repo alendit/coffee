@@ -12,7 +12,7 @@ signal-host = []
 # Exercise control revocation and stop input without the storage worker.
 workspace-host = ["signal-host", "history-host", "pump-host"]
 # Run the production brew worker with its real signal, pump and storage owners.
-machine-host = ["scale-host", "sensor-host", "workspace-host", "logs-host", "update-host", "lifecycle-host", "delivery-host", "jobs-host"]
+machine-host = ["screen-host", "scale-host", "sensor-host", "workspace-host", "logs-host", "update-host", "lifecycle-host", "delivery-host", "jobs-host"]
 # Publish bounded JSON receipts with host lock, clock and PSRAM adapters.
 jobs-host = []
 # Exercise file and directory operations with the storage task log owner.
@@ -27,6 +27,8 @@ lifecycle-host = ["record-host"]
 record-host = []
 # Exercise sensor admission with the native nonblocking queue adapter.
 sensor-host = []
+# Link the retained display frame to a host canvas and mutex.
+screen-host = ["capture-host"]
 # Feed real UART activity to display and update workers through the queue adapter.
 capture-host = []
 # Link the capture history to host NVS, PSRAM and UART drivers.

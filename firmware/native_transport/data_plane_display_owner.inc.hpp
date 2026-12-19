@@ -3,88 +3,43 @@ bool display_capture_take(TickType_t timeout = 0) {
         xSemaphoreTake(s_display_capture_mutex, timeout) == pdTRUE;
 }
 
-bool display_capture_runtime_matches(const char *expected_runtime) {
+extern "C" bool coffee_display_capture_runtime(const char *expected_runtime) {
     portENTER_CRITICAL(&s_lock);
     const bool matches = coffee_identity_matches_locked(expected_runtime);
     portEXIT_CRITICAL(&s_lock);
     return matches;
 }
 
-coffee_display_capture_result_t display_capture_result(
-    coffee_display_capture::Result result) {
-    switch (result) {
-        case coffee_display_capture::kOk:
-        case coffee_display_capture::kExisting:
-            return COFFEE_DISPLAY_CAPTURE_OK;
-        case coffee_display_capture::kInvalidId:
-            return COFFEE_DISPLAY_CAPTURE_INVALID_ID;
-        case coffee_display_capture::kBusy:
-            return COFFEE_DISPLAY_CAPTURE_BUSY;
-        case coffee_display_capture::kNotFound:
-            return COFFEE_DISPLAY_CAPTURE_NOT_FOUND;
-        case coffee_display_capture::kIdMismatch:
-            return COFFEE_DISPLAY_CAPTURE_ID_MISMATCH;
-        case coffee_display_capture::kNotReady:
-            return COFFEE_DISPLAY_CAPTURE_NOT_READY;
-        case coffee_display_capture::kInvalidRange:
-            return COFFEE_DISPLAY_CAPTURE_INVALID_RANGE;
-    }
-    return COFFEE_DISPLAY_CAPTURE_UNAVAILABLE;
+extern "C" bool coffee_display_capture_lock(bool wait) {
+    return display_capture_take(wait ? portMAX_DELAY : 0);
 }
 
-void display_capture_status_copy(const coffee_display_capture::Slot &slot,
-                                 coffee_display_capture_status_t *status) {
-    memset(status, 0, sizeof(*status));
-    coffee_text_copy(status->capture_id, sizeof(status->capture_id), slot.capture_id);
-    coffee_text_copy(status->error, sizeof(status->error), slot.error);
-    status->width = slot.width;
-    status->height = slot.height;
-    status->stride_bytes = slot.stride_bytes;
-    status->byte_count = slot.byte_count;
-    status->presented_generation = slot.presented_generation;
-    status->presented_at_us = slot.presented_at_us;
-    status->captured_at_us = slot.captured_at_us;
-    status->display_geometry_generation = slot.display_geometry_generation;
-    status->rotation = slot.rotation;
-    status->state = slot.state;
-    status->display_awake = slot.display_awake;
-}
-
-void display_capture_service(M5Canvas &canvas, bool display_awake) {
-    if (!display_capture_take()) return;
-    if (!coffee_display_capture::begin_copy(&s_display_capture_slot)) {
-        xSemaphoreGive(s_display_capture_mutex);
-        return;
-    }
-    const uint32_t generation = s_display_presented_generation;
-    const uint64_t presented_at_us = s_display_presented_at_us;
+extern "C" void coffee_display_capture_unlock(void) {
     xSemaphoreGive(s_display_capture_mutex);
+}
 
-    // The display task alone allocates and writes the retained frame. The
-    // metadata mutex is not held while PSRAM is allocated or 230400 bytes copy.
-    if (s_display_capture_slot.pixels == nullptr) {
-        s_display_capture_slot.pixels = static_cast<uint8_t *>(heap_caps_malloc(
-            COFFEE_DISPLAY_CAPTURE_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    }
-    coffee_display_geometry_t geometry;
+extern "C" void coffee_display_capture_geometry(coffee_display_geometry_t *out) {
     portENTER_CRITICAL(&s_lock);
-    geometry = display_rotation_locked().geometry;
+    *out = display_rotation_locked().geometry;
     portEXIT_CRITICAL(&s_lock);
-    bool copied = coffee_display_capture::copy_presented_frame(
-        canvas, &s_display_capture_slot, geometry);
-    const char *error = s_display_capture_slot.pixels == nullptr ?
-        "allocation_failed" :
-        geometry.rotation != s_display_capture_slot.rotation ||
-        geometry.generation !=
-            s_display_capture_slot.display_geometry_generation ?
-                "display_rotation_changed" : "unsupported_dimensions";
-    const uint64_t captured_at_us = now_us();
+}
 
-    if (!display_capture_take(portMAX_DELAY)) return;
-    coffee_display_capture::finish_copy(
-        &s_display_capture_slot, copied, generation, presented_at_us,
-        captured_at_us, display_awake, error);
-    xSemaphoreGive(s_display_capture_mutex);
+extern "C" uint8_t *coffee_display_capture_alloc(void) {
+    return static_cast<uint8_t *>(heap_caps_calloc(
+        1, COFFEE_DISPLAY_CAPTURE_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+}
+
+extern "C" bool coffee_display_capture_rgb(void *panel,
+        const coffee_display_geometry_t *geometry, uint8_t *out) {
+    auto &canvas = *static_cast<M5Canvas *>(panel);
+    if (canvas.width() != geometry->width || canvas.height() != geometry->height)
+        return false;
+    canvas.readRectRGB(0, 0, geometry->width, geometry->height, out);
+    return true;
+}
+
+extern "C" uint64_t coffee_display_capture_clock(void) {
+    return now_us();
 }
 
 bool display_ui_wake_take(uint64_t *deadline_us) {
@@ -327,10 +282,7 @@ static __attribute__((noinline)) DisplayTaskState *display_open(
     s_display_task_ready = true;
     portEXIT_CRITICAL(&s_lock);
     if (display_capture_take(portMAX_DELAY)) {
-        s_display_capture_available = true;
-        s_display_has_presented = false;
-        s_display_presented_generation = 0;
-        s_display_presented_at_us = 0;
+        coffee_display_capture_open_locked(true);
         xSemaphoreGive(s_display_capture_mutex);
     }
     task->last_frame = xTaskGetTickCount();
@@ -423,11 +375,7 @@ extern "C" void *coffee_panel_service(void *workspace,
     }
     case Operation::Invalidate:
         if (display_capture_take(pdMS_TO_TICKS(20))) {
-            s_display_has_presented = false;
-            s_display_presented_generation = 0;
-            s_display_presented_at_us = 0;
-            (void)coffee_display_capture::invalidate_pending_for_rotation(
-                &s_display_capture_slot, turn->orientation.generation);
+            coffee_display_capture_rotate_locked(turn->orientation.generation);
             xSemaphoreGive(s_display_capture_mutex);
         }
         break;
@@ -572,15 +520,13 @@ extern "C" void *coffee_panel_service(void *workspace,
         }
         portEXIT_CRITICAL(&s_lock);
         if (display_capture_take(portMAX_DELAY)) {
-            s_display_has_presented = true;
-            ++s_display_presented_generation;
-            s_display_presented_at_us = finished;
+            coffee_display_capture_present_locked(finished);
             xSemaphoreGive(s_display_capture_mutex);
         }
         break;
     }
     case Operation::Capture:
-        display_capture_service(canvas, input.awake);
+        coffee_display_capture_service(&canvas, input.awake);
         break;
     }
     return task;

@@ -127,145 +127,29 @@ int main() {
                 capture_output=True, timeout=5)
             self.assertEqual(completed.returncode, 0, completed.stderr)
 
-    def test_native_capture_contract_tracks_rotation_specific_frame_metadata(self):
+    def _capture_replay(self, scenario):
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
         source = ROOT / "tools/native_transport/test_display_capture_geometry.cpp"
-        with tempfile.TemporaryDirectory(prefix="coffee-display-geometry-capture-") as temp:
-            binary = Path(temp) / "capture_geometry"
-            built = subprocess.run([compiler, "-std=c++11", "-Wall", "-Wextra",
-                "-Werror", "-I", str(CORE), str(source), "-o", str(binary)],
-                text=True, capture_output=True)
-            self.assertEqual(built.returncode, 0, built.stderr)
-            completed = subprocess.run([str(binary)], capture_output=True)
-            self.assertEqual(completed.returncode, 0, completed.stderr)
+        with tempfile.TemporaryDirectory(prefix="coffee-display-capture-") as temp:
+            binary = Path(temp) / "capture"
+            subprocess.run([compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
+                            "-I", str(CORE), str(source),
+                            *rust_link_args(feature="screen-host", discard_unused=True),
+                            "-o", str(binary)], check=True)
+            subprocess.run([str(binary), scenario], timeout=5, check=True)
+
+    def test_native_capture_contract_tracks_rotation_specific_frame_metadata(self):
+        self._capture_replay("geometry")
 
     def test_native_capture_core_lifecycle_rgb_copy_and_bounded_ranges(self):
-        compiler = shutil.which("c++") or shutil.which("clang++")
-        self.assertIsNotNone(compiler)
-        witness = r'''
-#include "display_capture.h"
-#include <algorithm>
-#include <cassert>
-#include <cstdint>
-#include <cstring>
-#include <vector>
-
-struct FakeCanvas {
-    int version = 0;
-    int reads = 0;
-    int width() const { return COFFEE_DISPLAY_CAPTURE_WIDTH; }
-    int height() const { return COFFEE_DISPLAY_CAPTURE_HEIGHT; }
-    void readRectRGB(int x, int y, int w, int h, uint8_t *out) {
-        assert(x == 0 && y == 0 && w == COFFEE_DISPLAY_CAPTURE_WIDTH &&
-               h == COFFEE_DISPLAY_CAPTURE_HEIGHT);
-        ++reads;
-        for (size_t pixel = 0;
-             pixel < COFFEE_DISPLAY_CAPTURE_WIDTH *
-                    COFFEE_DISPLAY_CAPTURE_HEIGHT; ++pixel) {
-            out[pixel * 3] = (uint8_t)(pixel * 7 + 11 + version);
-            out[pixel * 3 + 1] = (uint8_t)(pixel * 13 + 22 + version);
-            out[pixel * 3 + 2] = (uint8_t)(pixel * 19 + 33 + version);
-        }
-    }
-};
-struct WrongDimensionsCanvas : FakeCanvas {
-    int width() const { return 319; }
-};
-
-int main() {
-    using namespace coffee_display_capture;
-    const char *id = "0123456789abcdef0123456789abcdef";
-    const char *other = "fedcba9876543210fedcba9876543210";
-    assert(valid_id(id));
-    assert(!valid_id("0123456789ABCDEF0123456789ABCDEF"));
-    Slot slot = {};
-    assert(request(&slot, id, true, false) == kOk);
-    assert(slot.state == kFailed && strcmp(slot.error, "frame_unavailable") == 0);
-    assert(request(&slot, id, true, true) == kExisting);
-    assert(request(&slot, other, true, true) == kBusy);
-    assert(release(&slot, id) == kOk);
-
-    assert(request(&slot, id, false, false) == kOk);
-    assert(slot.state == kFailed && strcmp(slot.error, "display_unavailable") == 0);
-    assert(release(&slot, id) == kOk);
-
-    assert(request(&slot, id, true, true) == kOk);
-    assert(begin_copy(&slot));
-    FakeCanvas canvas;
-    assert(!copy_presented_frame(canvas, &slot)); // PSRAM allocation failure.
-    assert(finish_copy(&slot, false, 0, 0, 2, true, "allocation_failed"));
-    assert(slot.state == kFailed && strcmp(slot.error, "allocation_failed") == 0);
-    assert(release(&slot, id) == kOk);
-
-    slot.pixels = new uint8_t[COFFEE_DISPLAY_CAPTURE_BYTES];
-    assert(request(&slot, id, true, true) == kOk);
-    assert(begin_copy(&slot));
-    WrongDimensionsCanvas wrong_canvas;
-    assert(!copy_presented_frame(wrong_canvas, &slot));
-    assert(finish_copy(&slot, false, 0, 0, 3, true, "unsupported_dimensions"));
-    assert(slot.state == kFailed && strcmp(slot.error, "unsupported_dimensions") == 0);
-    assert(release(&slot, id) == kOk);
-    delete[] slot.pixels;
-    slot.pixels = nullptr;
-
-    assert(request(&slot, id, true, true) == kOk);
-    assert(slot.state == kPending);
-    slot.pixels = new uint8_t[COFFEE_DISPLAY_CAPTURE_BYTES];
-    assert(begin_copy(&slot));
-    assert(release(&slot, id) == kBusy);
-    assert(copy_presented_frame(canvas, &slot));
-    assert(canvas.reads == 1);
-    assert(finish_copy(&slot, true, 41, 1000, 1001, false, nullptr));
-    assert(slot.state == kReady);
-    assert(slot.presented_generation == 41 && slot.presented_at_us == 1000);
-    assert(slot.captured_at_us == 1001 && slot.display_awake == 0);
-
-    std::vector<uint8_t> frozen(slot.pixels,
-                                slot.pixels + COFFEE_DISPLAY_CAPTURE_BYTES);
-    canvas.version = 90; // The display renderer moves on after this capture.
-    assert(memcmp(slot.pixels, frozen.data(), frozen.size()) == 0);
-    uint8_t first[3] = {};
-    assert(read(&slot, id, 0, 3, first) == kOk);
-    assert(first[0] == 11 && first[1] == 22 && first[2] == 33);
-    assert(memcmp(first, frozen.data(), sizeof(first)) == 0);
-    const uint32_t last_pixel = COFFEE_DISPLAY_CAPTURE_WIDTH *
-                                COFFEE_DISPLAY_CAPTURE_HEIGHT - 1U;
-    uint8_t last[3] = {};
-    assert(read(&slot, id, COFFEE_DISPLAY_CAPTURE_BYTES - 3, 3, last) == kOk);
-    assert(last[0] == (uint8_t)(last_pixel * 7 + 11));
-    assert(last[1] == (uint8_t)(last_pixel * 13 + 22));
-    assert(last[2] == (uint8_t)(last_pixel * 19 + 33));
-    uint8_t page[4096] = {};
-    assert(read(&slot, id, 4096, sizeof(page), page) == kOk);
-    assert(memcmp(page, frozen.data() + 4096, sizeof(page)) == 0);
-    assert(read(&slot, other, 0, 3, first) == kIdMismatch);
-    assert(read(&slot, id, COFFEE_DISPLAY_CAPTURE_BYTES, 1, first) == kInvalidRange);
-    assert(read(&slot, id, 0, 4097, first) == kInvalidRange);
-    assert(release(&slot, other) == kIdMismatch);
-    assert(release(&slot, id) == kOk);
-    assert(inspect(&slot, id) == kNotFound);
-    delete[] slot.pixels;
-    return 0;
-}
-'''
-        with tempfile.TemporaryDirectory(prefix="coffee-display-capture-") as temp:
-            source = Path(temp) / "capture.cpp"
-            binary = Path(temp) / "capture"
-            source.write_text(witness, encoding="utf-8")
-            built = subprocess.run(
-                [compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
-                 "-I", str(CORE), str(source), "-o", str(binary)],
-                text=True, capture_output=True)
-            self.assertEqual(built.returncode, 0, built.stderr)
-            completed = subprocess.run([str(binary)], capture_output=True)
-            self.assertEqual(completed.returncode, 0, completed.stderr)
+        self._capture_replay("lifecycle")
 
     def test_actual_display_loop_captures_asleep_and_unchanged_frames(self):
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
         source = read_native_source("data_plane.cpp")
-        service_start = source.index("void display_capture_service(")
+        service_start = source.index('extern "C" bool coffee_display_capture_runtime(')
         service_end = source.index("\nbool display_ui_wake_take(", service_start)
         service_code = source[service_start:service_end]
         task_start = source.index("void display_sound_sample(")
@@ -357,11 +241,6 @@ constexpr int16_t kNoGraphPoint = INT16_MIN;
 static portMUX_TYPE s_lock = 0;
 static int s_capture_mutex_storage = 0;
 static SemaphoreHandle_t s_display_capture_mutex = &s_capture_mutex_storage;
-static coffee_display_capture::Slot s_display_capture_slot = {};
-static bool s_display_capture_available = false;
-static bool s_display_has_presented = false;
-static uint32_t s_display_presented_generation = 0;
-static uint64_t s_display_presented_at_us = 0;
 static coffee_ota_upload_status_t s_ota_status = {};
 static coffee_display_ui_command_t s_ui_commands[1] = {};
 static coffee_display_ui_graph_t s_ui_graph = {};
@@ -441,6 +320,23 @@ static bool g_inject_confirm_after_ota = false;
 static bool g_fail_first_ota_restore_acquire = false;
 static int g_render_count = 0;
 static int g_allocation_count = 0;
+static constexpr const char capture_id[] = "0123456789abcdef0123456789abcdef";
+static constexpr const char capture_runtime[] = "runtime-wake";
+
+static coffee_display_capture_status_t frozen(std::vector<uint8_t> &pixels) {
+    coffee_display_capture_status_t status = {};
+    assert(coffee_data_plane_display_capture_status(capture_id, capture_runtime,
+            &status) == COFFEE_DISPLAY_CAPTURE_OK);
+    assert(status.state == 3 && status.byte_count == COFFEE_DISPLAY_CAPTURE_BYTES);
+    pixels.resize(status.byte_count);
+    for (uint32_t off = 0; off < status.byte_count; off += COFFEE_DISPLAY_CAPTURE_READ_MAX) {
+        uint16_t length = std::min<uint32_t>(status.byte_count - off,
+                                             COFFEE_DISPLAY_CAPTURE_READ_MAX);
+        assert(coffee_data_plane_display_capture_read(capture_id, capture_runtime, off,
+            length, pixels.data() + off, &status) == COFFEE_DISPLAY_CAPTURE_OK);
+    }
+    return status;
+}
 static int g_render_state_allocation_count = 0;
 static int g_stale_markers = 0;
 static int g_ui_acquire_calls = 0;
@@ -489,12 +385,9 @@ void xSemaphoreGive(SemaphoreHandle_t handle) {
         ui_lock = 0;
     }
 }
-void *heap_caps_malloc(size_t size, uint32_t) {
-    ++g_allocation_count;
-    return malloc(size);
-}
 void *heap_caps_calloc(size_t count, size_t size, uint32_t) {
-    ++g_render_state_allocation_count;
+    if (count * size == COFFEE_DISPLAY_CAPTURE_BYTES) ++g_allocation_count;
+    else ++g_render_state_allocation_count;
     return calloc(count, size);
 }
 extern "C" bool coffee_data_plane_snapshot(coffee_machine_snapshot_t *out) {
@@ -577,12 +470,9 @@ void vTaskDelayUntil(TickType_t *last, TickType_t interval) {
     }
     if (g_delay_calls == 2) {
         coffee_telemetry_bind_locked(g_inject_sleep ? 1 : g_now);
-        const char *id = "0123456789abcdef0123456789abcdef";
-        const auto geometry = display_rotation_locked().geometry;
-        assert(coffee_display_capture::request(
-            &s_display_capture_slot, id, s_display_capture_available,
-            s_display_has_presented, &geometry) ==
-            coffee_display_capture::kOk);
+        coffee_display_capture_status_t status = {};
+        assert(coffee_data_plane_display_capture_request(capture_id, capture_runtime,
+            &status) == COFFEE_DISPLAY_CAPTURE_OK);
         if (g_inject_ota_on_second_frame) {
             s_ota_status.state = coffee_ota_display::kRebooting;
         }
@@ -881,12 +771,7 @@ static void run_case(bool sleeping, bool stale = false,
                      bool uart_after_frame_start = false,
                      bool publish_after_frame_start = false,
                      bool publish_during_acquire = false) {
-    if (s_display_capture_slot.pixels != nullptr) free(s_display_capture_slot.pixels);
-    s_display_capture_slot = {};
-    s_display_capture_available = false;
-    s_display_has_presented = false;
-    s_display_presented_generation = 0;
-    s_display_presented_at_us = 0;
+    coffee_display_capture_open_locked(false);
     s_ota_status = {};
     s_snapshot = {};
     s_status = {};
@@ -899,7 +784,6 @@ static void run_case(bool sleeping, bool stale = false,
     coffee_telemetry_bind_locked(g_now);
     g_delay_calls = 0;
     g_render_count = 0;
-    g_allocation_count = 0;
     const int render_state_allocations_before = g_render_state_allocation_count;
     g_stale_markers = 0;
     g_ui_acquire_calls = 0;
@@ -918,14 +802,16 @@ static void run_case(bool sleeping, bool stale = false,
     const int expected_frames = publish_after_frame_start || g_advance_to_morning ? 2 : 1;
     assert(g_render_count == expected_frames);
     assert(M5.Display.pushes == expected_frames);
-    assert(g_allocation_count == 1); // Lazy slot allocation happened in this task.
+    assert(g_allocation_count == 1); // One buffer across releases and panel restarts.
     assert(g_render_state_allocation_count == render_state_allocations_before + 1);
     assert(g_presented.size() == COFFEE_DISPLAY_CAPTURE_BYTES);
-    assert(s_display_capture_slot.state == coffee_display_capture::kReady);
-    assert(s_display_capture_slot.presented_generation ==
+    std::vector<uint8_t> captured_pixels;
+    const auto capture = frozen(captured_pixels);
+    assert(capture.state == 3);
+    assert(capture.presented_generation ==
            static_cast<uint32_t>(g_advance_to_morning ? 1 : expected_frames));
-    assert(s_display_capture_slot.display_awake == (sleeping ? 0 : 1));
-    assert(memcmp(s_display_capture_slot.pixels, g_presented.data(),
+    assert(capture.display_awake == (sleeping ? 0 : 1));
+    assert(memcmp(captured_pixels.data(), g_presented.data(),
                   g_presented.size()) == 0);
     assert(M5.Display.sleep_calls == (sleeping ? 1 : 0));
     assert(M5.Display.wakeup_calls == (g_advance_to_morning ? 1 : 0));
@@ -939,17 +825,12 @@ static void run_case(bool sleeping, bool stale = false,
     g_publish_after_frame_start = false;
     g_publish_during_acquire = false;
     g_inject_uart_after_frame_start = false;
-    free(s_display_capture_slot.pixels);
-    s_display_capture_slot.pixels = nullptr;
+    assert(coffee_data_plane_display_capture_release(capture_id, capture_runtime)
+           == COFFEE_DISPLAY_CAPTURE_OK);
 }
 
 static void run_explicit_wake_case(bool busy_mailbox = false) {
-    if (s_display_capture_slot.pixels != nullptr) free(s_display_capture_slot.pixels);
-    s_display_capture_slot = {};
-    s_display_capture_available = false;
-    s_display_has_presented = false;
-    s_display_presented_generation = 0;
-    s_display_presented_at_us = 0;
+    coffee_display_capture_open_locked(false);
     s_ota_status = {};
     s_snapshot = {};
     s_status = {};
@@ -964,7 +845,6 @@ static void run_explicit_wake_case(bool busy_mailbox = false) {
     (void)display_ui_wake_take(&discarded);
     g_delay_calls = 0;
     g_render_count = 0;
-    g_allocation_count = 0;
     g_stale_markers = 0;
     g_ui_acquire_calls = 0;
     g_presented.clear();
@@ -989,21 +869,18 @@ static void run_explicit_wake_case(bool busy_mailbox = false) {
     assert(s_status.display_wake_transitions == 1);
     assert(s_status.display_last_wake_us > 0);
     assert(s_status.display_last_sleep_us > s_status.display_last_wake_us);
-    assert(s_display_capture_slot.state == coffee_display_capture::kReady);
-    assert(s_display_capture_slot.display_awake == 0);
-    assert(s_display_capture_slot.pixels[0] == 42); // Capture stayed frozen; wake did not replace it.
-    free(s_display_capture_slot.pixels);
-    s_display_capture_slot.pixels = nullptr;
+    std::vector<uint8_t> captured_pixels;
+    const auto capture = frozen(captured_pixels);
+    assert(capture.state == 3);
+    assert(capture.display_awake == 0);
+    assert(captured_pixels[0] == 42); // Capture stayed frozen; wake did not replace it.
+    assert(coffee_data_plane_display_capture_release(capture_id, capture_runtime)
+           == COFFEE_DISPLAY_CAPTURE_OK);
     g_fail_first_wake_acquire = false;
 }
 
 static void run_ota_overlay_capture_case() {
-    if (s_display_capture_slot.pixels != nullptr) free(s_display_capture_slot.pixels);
-    s_display_capture_slot = {};
-    s_display_capture_available = false;
-    s_display_has_presented = false;
-    s_display_presented_generation = 0;
-    s_display_presented_at_us = 0;
+    coffee_display_capture_open_locked(false);
     s_snapshot = {};
     s_status = {};
     s_status.display_ui_generation = 1;
@@ -1024,7 +901,6 @@ static void run_ota_overlay_capture_case() {
     (void)display_ui_wake_take(&discarded);
     g_delay_calls = 0;
     g_render_count = 0;
-    g_allocation_count = 0;
     g_stale_markers = 0;
     g_ui_acquire_calls = 0;
     g_rebooting_ack[0] = '\0';
@@ -1048,19 +924,21 @@ static void run_ota_overlay_capture_case() {
     assert(g_frame_markers[1] == 99); // The second frame is the OTA overlay.
     assert(g_frame_markers[2] == 42); // A busy restore never presents a blank frame.
     assert(g_presented[0] == 42); // Confirmed status restored the normal composition.
-    assert(s_display_capture_slot.state == coffee_display_capture::kReady);
-    assert(s_display_capture_slot.pixels[0] ==
+    std::vector<uint8_t> captured_pixels;
+    const auto capture = frozen(captured_pixels);
+    assert(capture.state == 3);
+    assert(captured_pixels[0] ==
            static_cast<uint8_t>(kDisplayBackground));
-    assert(s_display_capture_slot.pixels[1] == 99); // Capture froze the OTA frame.
-    assert(memcmp(s_display_capture_slot.pixels, g_presented.data(),
+    assert(captured_pixels[1] == 99); // Capture froze the OTA frame.
+    assert(memcmp(captured_pixels.data(), g_presented.data(),
                   g_presented.size()) != 0); // Frozen capture is the prior OTA frame.
     assert(g_rebooting_ack[0] != 0 &&
            strcmp(g_rebooting_ack, s_ota_status.transaction_id) == 0);
     g_inject_ota_on_second_frame = false;
     g_inject_confirm_after_ota = false;
     g_fail_first_ota_restore_acquire = false;
-    free(s_display_capture_slot.pixels);
-    s_display_capture_slot.pixels = nullptr;
+    assert(coffee_data_plane_display_capture_release(capture_id, capture_runtime)
+           == COFFEE_DISPLAY_CAPTURE_OK);
 }
 
 int main() {
@@ -1754,7 +1632,7 @@ int main() {
             built = subprocess.run(
                 [compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
                  "-I", str(CORE), "-I", str(ROOT / "tools/native_transport"),
-                 str(path), *rust_link_args(feature="capture-host"), "-o", str(binary)],
+                 str(path), *rust_link_args(feature="screen-host", discard_unused=True), "-o", str(binary)],
                 text=True, capture_output=True)
             self.assertEqual(built.returncode, 0, built.stderr)
             completed = subprocess.run([str(binary)], capture_output=True)

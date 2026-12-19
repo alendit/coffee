@@ -112,7 +112,14 @@ PRODUCERS = {"coffee_usb_receive_open", "coffee_usb_receive_next"} | {"coffee_da
 UART_BOOT_IO = {"coffee_uart_" + op for op in (
     "core_storage", "events", "control_lock", "tx_lock", "claim", "release", "spawn",
 )}
+DISPLAY_CAPTURE_IO = {"coffee_display_capture_" + op for op in (
+    "runtime", "lock", "unlock", "geometry", "alloc", "rgb", "clock",
+)}
+DISPLAY_CAPTURE = {"coffee_data_plane_display_capture_" + op for op in (
+    "request", "status", "read", "release",
+)}
 DIRECT_IMPORTS = {
+    *DISPLAY_CAPTURE_IO,
     *UART_BOOT_IO,
     *QUEUE,
     *SLOT_DRIVERS, *NVS_READ, *NVS_WRITE, "nvs_get_u64",
@@ -270,6 +277,9 @@ ROOTS = OTA_COMMON | {
     "coffee_rotation_read_locked", "coffee_rotation_request_locked", "coffee_rotation_init_locked",
     "coffee_rotation_open_locked", "coffee_rotation_complete_locked", "coffee_rotation_begin_locked",
     "coffee_rotation_poll_locked",
+    *DISPLAY_CAPTURE, "coffee_display_capture_service",
+    "coffee_display_capture_open_locked", "coffee_display_capture_present_locked",
+    "coffee_display_capture_rotate_locked",
     "coffee_display_task", "coffee_display_utc", "coffee_display_update", "coffee_display_shot_observation",
     "coffee_brew_task",
     "coffee_brew_runtime_revoke", "coffee_brew_runtime_command",

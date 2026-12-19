@@ -4,15 +4,28 @@
 include!(concat!(env!("OUT_DIR"), "/display_geometry.rs"));
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Geometry {
-    rotation: u8,
+    pub(super) rotation: u8,
     pub(super) width: u16,
     pub(super) height: u16,
-    generation: u32,
+    pub(super) generation: u32,
 }
 
+#[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
+pub(super) const PIXEL_BYTES: usize = LANDSCAPE_WIDTH as usize * LANDSCAPE_HEIGHT as usize * 3;
+#[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
+const _: () = {
+    assert!(PIXEL_BYTES == 230_400);
+    assert!(PIXEL_BYTES == PORTRAIT_WIDTH as usize * PORTRAIT_HEIGHT as usize * 3);
+};
+
 impl Geometry {
+    #[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
+    pub(super) fn valid(self) -> bool {
+        self.rotation < ROTATION_COUNT && self == Self::new(self.rotation, self.generation)
+    }
+
     pub(super) const fn new(rotation: u8, generation: u32) -> Self {
         let landscape = rotation & 1 != 0;
         Self {
