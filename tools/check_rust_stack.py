@@ -121,7 +121,6 @@ DIRECT_IMPORTS = {
     "sqlite3_errmsg", "sqlite3_errstr",
     "sqlite3_get_autocommit", "sqlite3_close", "sqlite3_shutdown",
     "coffee_sql_revoke", "coffee_sql_free",
-    "sqlite3_table_column_metadata",
     "sqlite3_prepare_v2", "sqlite3_finalize", "sqlite3_step",
     "sqlite3_reset", "sqlite3_clear_bindings",
     "sqlite3_bind_int64", "sqlite3_bind_double",

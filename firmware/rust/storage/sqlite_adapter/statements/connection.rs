@@ -18,17 +18,6 @@ mod startup;
 use core::ffi::{CStr, c_char};
 
 unsafe extern "C" {
-    fn sqlite3_table_column_metadata(
-        db: Raw,
-        name: *const c_char,
-        table: *const c_char,
-        column: *const c_char,
-        ty: *mut *const c_char,
-        collation: *mut *const c_char,
-        required: *mut i32,
-        key: *mut i32,
-        auto_inc: *mut i32,
-    ) -> i32;
     fn sqlite3_get_autocommit(db: Raw) -> i32;
     fn coffee_sql_message(
         store: Handle,
@@ -188,21 +177,6 @@ impl Store {
         })
     }
 
-    pub(in crate::storage) fn metadata(&mut self, table: &CStr, column: &CStr) -> i32 {
-        self.access(|db| unsafe {
-            sqlite3_table_column_metadata(
-                db,
-                c"main".as_ptr(),
-                table.as_ptr(),
-                column.as_ptr(),
-                null_mut(),
-                null_mut(),
-                null_mut(),
-                null_mut(),
-                null_mut(),
-            )
-        })
-    }
     fn first(&mut self, sql: &CStr, missing: i32, row: impl FnOnce(Raw) -> i32) -> i32 {
         self.access(|db| {
             let mut statement = null_mut();

@@ -48,7 +48,7 @@ SOCKETS = {"lwip_recv", "select"}
 SQL = {"sqlite3_" + name for name in (
     "close", "column_blob", "column_text",
     "finalize",
-    "open_v2", "prepare_v2", "reset", "step", "table_column_metadata",
+    "open_v2", "prepare_v2", "reset", "step",
 )}
 OPEN = SQL | RESTART
 

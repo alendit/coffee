@@ -157,7 +157,10 @@ pub(super) fn apply(store: &mut Store, existed: bool) -> Result<(), i32> {
     for step in migrations::STEPS.iter().skip(version as usize - 1) {
         store.migrate(step)?;
     }
-    match store.metadata(c"shot_pressure_events", c"i2c_operation") {
+    // Older v24 databases have the same version but lack the two
+    // diagnostic columns. Resolve the name against main during prepare.
+    // LIMIT 0 leaves recordings untouched, even on a large database.
+    match store.exec(c"SELECT i2c_operation FROM main.shot_pressure_events LIMIT 0") {
         ERROR => store.migrate(migrations::PRESSURE)?,
         rc => result(rc)?,
     }
