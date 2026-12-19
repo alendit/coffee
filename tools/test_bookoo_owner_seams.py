@@ -144,27 +144,7 @@ class NativeOwnerSeamTests(unittest.TestCase):
         self.assertIn("(void *)(uintptr_t)request->probe_id", mtu)
 
     def test_peer_completed_mtu_is_captured_before_owner_connect_processing(self):
-        gap = function_body(NATIVE,
-            "static int gap_event(struct ble_gap_event *event, void *argument) {")
-        self.assertIn("case BLE_GAP_EVENT_MTU:", gap)
-        mtu_case = gap.split("case BLE_GAP_EVENT_MTU:", 1)[1].split(
-            "case BLE_GAP_EVENT_DISCONNECT:", 1)[0]
-        for evidence in (
-            "(uint32_t)(uintptr_t)argument",
-            "event->mtu.channel_id",
-            "event->mtu.value",
-            "copy.channel_id = event->mtu.channel_id",
-            "copy.kind = EVENT_PEER_MTU_COMPLETE",
-            "copy.received_us",
-            "BLE_L2CAP_CID_ATT",
-            "coffee_scale_gatt_mtu_evidence_record",
-            "queue_callback_event(&copy, false)",
-        ):
-            self.assertIn(evidence, mtu_case)
-        for forbidden in ("ble_gap_", "ble_gattc_", "ble_att_"):
-            self.assertNotIn(forbidden, mtu_case)
-        queue = function_body(NATIVE, "static void queue_callback_event(")
-        self.assertIn("wake_manager();", queue)
+        self.run_scale_owner("test_scale_discovery.c", "mtu")
 
     def test_link_diagnostics_preserve_gap_request_acceptance(self):
         gap = function_body(NATIVE,

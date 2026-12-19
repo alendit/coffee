@@ -161,13 +161,41 @@ static void disconnect_before_dequeue(void) {
     assert(!coffee_scale_manual_queued_locked());
 }
 
+static void mtu(void) {
+    reconnect();
+    const uint16_t att = 4;
+    uint64_t observed = 0;
+    assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_CONNECTING,
+        COFFEE_SCALE_STAGE_CONNECT, 8));
+    assert(coffee_scale_lifecycle_begin_attempt_locked(41));
+    assert(!coffee_scale_record_mtu_locked(0, 40, att, att, 100, 8));
+    assert(!coffee_scale_record_mtu_locked(0, 41, 5, att, 100, 9));
+    assert(!coffee_scale_record_mtu_locked(0, 41, att, att, 22, 10));
+    assert(coffee_scale_record_mtu_locked(0, 41, att, att, 100, 11));
+    assert(coffee_scale_finish_connection_locked(0, 41, true));
+    assert(coffee_scale_record_mtu_locked(0, 41, att, att, 100, 12));
+    assert(!coffee_scale_record_mtu_locked(0, 41, att, att, 101, 13));
+    assert(!coffee_scale_record_mtu_locked(1, 41, att, att, 100, 14));
+    assert(!coffee_scale_finish_connection_locked(0, 40, false));
+    assert(!coffee_scale_fence_locked(0, 40));
+    assert(coffee_scale_peer_mtu_locked(0, 41, att, &observed) == 100 && observed == 11);
+    assert(!coffee_scale_peer_mtu_locked(1, 41, att, &observed) && !observed);
+    assert(coffee_scale_fence_locked(0, 41));
+    assert(!coffee_scale_record_mtu_locked(0, 41, att, att, 100, 15));
+    assert(!coffee_scale_peer_mtu_locked(0, 41, att, &observed));
+    assert(coffee_scale_disconnected_locked(0, 41));
+    assert(coffee_scale_recover_locked(19, 16, true) == SCALE_RECOVERY_RETRY);
+    scale_connect_as(0, 42);
+    assert(!coffee_scale_record_mtu_locked(0, 41, att, att, 100, 17));
+    assert(coffee_scale_record_mtu_locked(0, 42, att, att, 23, 18));
+    assert(coffee_scale_peer_mtu_locked(0, 42, att, &observed) == 23 && observed == 18);
+}
+
 static void fence(void) {
     reconnect();
     assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_CONNECTING,
         COFFEE_SCALE_STAGE_CONNECT, 8));
     assert(coffee_scale_lifecycle_begin_attempt_locked(41));
-    assert(coffee_scale_mtu_source_locked(0, 41) == 41);
-    assert(!coffee_scale_mtu_source_locked(0, 40));
     assert(coffee_scale_finish_connection_locked(0, 41, true));
     coffee_scale_handles_locked(&(coffee_radio_handles_t){ .command = 9, .notify = 8, .cccd = 10 });
     assert(coffee_scale_link_locked().command == 9);
@@ -175,10 +203,7 @@ static void fence(void) {
     coffee_scale_ingress_locked(2, 9);
     assert(!coffee_scale_fence_locked(0, 40));
     assert(!coffee_scale_fence_locked(1, 41));
-    assert(coffee_scale_mtu_source_locked(0, 41) == 41);
-    assert(!coffee_scale_mtu_source_locked(1, 41));
     assert(coffee_scale_fence_locked(0, 41));
-    assert(!coffee_scale_mtu_source_locked(0, 41));
     assert(coffee_scale_link_locked().disconnecting);
     assert(coffee_scale_disconnected_locked(0, 41));
     assert(!coffee_scale_disconnected_locked(0, 41));
@@ -210,7 +235,6 @@ static void fence(void) {
     assert(notices.length == UINT16_MAX && notices.attribute == 11);
     assert(!coffee_scale_disconnected_locked(0, 41));
     assert(coffee_scale_link_locked().ready);
-    assert(coffee_scale_mtu_source_locked(0, 42) == 42);
 }
 
 static void recovery(void) {
@@ -235,7 +259,8 @@ static void recovery(void) {
 
 int main(int argc, char **argv) {
     if (argc == 2) {
-        if (!strcmp(argv[1], "fence")) fence();
+        if (!strcmp(argv[1], "mtu")) mtu();
+        else if (!strcmp(argv[1], "fence")) fence();
         else if (!strcmp(argv[1], "recovery")) recovery();
         else return 1;
         return 0;

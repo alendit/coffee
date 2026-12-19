@@ -232,16 +232,27 @@ unsafe extern "C" fn coffee_scale_finish_connection_locked(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_scale_mtu_source_locked(handle: u16, generation: u32) -> u32 {
-    unsafe {
-        locked(|o| {
-            if o.current(generation) || o.link.available(handle, generation) {
-                generation
-            } else {
-                0
-            }
-        })
-    }
+unsafe extern "C" fn coffee_scale_record_mtu_locked(
+    handle: u16,
+    generation: u32,
+    channel: u16,
+    att: u16,
+    mtu: u16,
+    received: u64,
+) -> bool {
+    unsafe { locked(|o| o.record_mtu(handle, generation, channel, att, mtu, received)) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_peer_mtu_locked(
+    handle: u16,
+    generation: u32,
+    att: u16,
+    observed: &mut MaybeUninit<u64>,
+) -> u16 {
+    let (mtu, at) = unsafe { locked(|o| o.link.peer_mtu(handle, generation, att)) };
+    observed.write(at);
+    mtu
 }
 
 #[unsafe(no_mangle)]

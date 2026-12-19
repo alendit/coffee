@@ -18,7 +18,8 @@ pub struct Ops {
     write: Option<Subscribe>,
 }
 
-#[repr(C)]
+#[cfg_attr(not(target_arch = "xtensa"), repr(C))]
+#[derive(Clone, Copy)]
 pub struct Evidence {
     valid: bool,
     conn: u16,
@@ -82,8 +83,45 @@ pub(super) const ERROR: u32 = 2;
 #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
 use crate::snapshots::{RadioConfig, RadioHandles};
 
-#[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
 impl Evidence {
+    pub(super) const EMPTY: Self = Self {
+        valid: false,
+        conn: 0,
+        cid: 0,
+        mtu: 0,
+        generation: 0,
+        observed: 0,
+    };
+
+    pub(super) fn peer(&self, handle: u16, generation: u32, att: u16) -> (u16, u64) {
+        if coffee_scale_gatt_mtu_evidence_matches(Some(self), handle, generation, att, 23) {
+            (self.mtu, self.observed)
+        } else {
+            (0, 0)
+        }
+    }
+
+    pub(super) fn record(
+        &mut self,
+        conn: u16,
+        generation: u32,
+        cid: u16,
+        mtu: u16,
+        observed: u64,
+    ) -> bool {
+        if generation == 0 {
+            return false;
+        }
+        if self.valid {
+            return self.conn == conn
+                && self.generation == generation
+                && self.cid == cid
+                && self.mtu == mtu;
+        }
+        *self = Self::att(conn, generation, cid, mtu, observed);
+        true
+    }
+
     pub(super) fn att(conn: u16, generation: u32, cid: u16, mtu: u16, observed: u64) -> Self {
         Self {
             valid: true,
@@ -177,13 +215,15 @@ pub extern "C" fn coffee_scale_gatt_init(
     });
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_scale_gatt_mtu_evidence_reset(out: Option<&mut MaybeUninit<Evidence>>) {
     if let Some(out) = out {
-        unsafe { out.as_mut_ptr().write_bytes(0, 1) }
+        out.write(Evidence::EMPTY);
     }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_scale_gatt_mtu_evidence_record(
     e: Option<&mut Evidence>,
@@ -197,25 +237,13 @@ pub extern "C" fn coffee_scale_gatt_mtu_evidence_record(
     minimum: u16,
     observed: u64,
 ) -> bool {
-    let Some(e) = e else { return false };
-    if generation == 0 || generation != current || cid != att || status != 0 || mtu < minimum {
+    if generation != current || status != 0 || mtu < minimum || cid != att {
         return false;
     }
-    if e.valid {
-        return e.conn == conn && e.generation == generation && e.cid == cid && e.mtu == mtu;
-    }
-    *e = Evidence {
-        valid: true,
-        conn,
-        cid,
-        mtu,
-        generation,
-        observed,
-    };
-    true
+    e.is_some_and(|e| e.record(conn, generation, cid, mtu, observed))
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_scale_gatt_mtu_evidence_matches(
     e: Option<&Evidence>,
     conn: u16,

@@ -368,6 +368,7 @@ impl Owner {
         if self.view.status.state != CONNECTING || self.pending.is_some() {
             return false;
         }
+        self.link.begin_mtu();
         self.pending = Some(next);
         true
     }

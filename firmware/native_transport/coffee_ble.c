@@ -193,7 +193,6 @@ static QueueHandle_t callback_queue;
 static QueueHandle_t request_queue;
 static TaskHandle_t manager_task_handle;
 static TaskHandle_t host_task_handle;
-static coffee_scale_gatt_mtu_evidence_t peer_mtu_evidence;
 static uint8_t own_address_type;
 #ifdef COFFEE_BLE_ATT_RX_DIAG
 static coffee_scale_att_rx_diag_t att_rx_diag;

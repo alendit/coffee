@@ -8,7 +8,6 @@ static bool lifecycle_transition(coffee_scale_owner_state_t next,
     portENTER_CRITICAL(&owner_mux);
     bool ok = coffee_scale_lifecycle_transition_locked(next, stage, now_us);
     if (!ok) {
-        coffee_scale_gatt_mtu_evidence_reset(&peer_mtu_evidence);
         reset_gatt_link_status_locked();
     }
     portEXIT_CRITICAL(&owner_mux);
@@ -125,7 +124,6 @@ static void begin_connect(const ble_addr_t *peer, uint32_t generation) {
         portEXIT_CRITICAL(&owner_mux);
         return;
     }
-    coffee_scale_gatt_mtu_evidence_reset(&peer_mtu_evidence);
     portEXIT_CRITICAL(&owner_mux);
     int result = ble_gap_connect(own_address_type, peer, COFFEE_BLE_CONNECT_MS,
                                  NULL, gap_event,
@@ -133,7 +131,6 @@ static void begin_connect(const ble_addr_t *peer, uint32_t generation) {
     if (result != 0) {
         portENTER_CRITICAL(&owner_mux);
         bool current = coffee_scale_finish_connection_locked(BLE_HS_CONN_HANDLE_NONE, generation, false);
-        if (current) coffee_scale_gatt_mtu_evidence_reset(&peer_mtu_evidence);
         portEXIT_CRITICAL(&owner_mux);
         if (!current) return;
         begin_reconnect(result);

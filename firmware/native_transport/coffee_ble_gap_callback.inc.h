@@ -54,13 +54,8 @@ static int gap_event(struct ble_gap_event *event, void *argument) {
             copy.channel_id = event->mtu.channel_id;
             copy.negotiated_mtu = event->mtu.value;
             portENTER_CRITICAL(&owner_mux);
-            uint32_t current_generation = coffee_scale_mtu_source_locked(
-                event->mtu.conn_handle, generation);
-            bool recorded = coffee_scale_gatt_mtu_evidence_record(
-                &peer_mtu_evidence, event->mtu.conn_handle, generation,
-                current_generation, event->mtu.channel_id,
-                BLE_L2CAP_CID_ATT, 0, event->mtu.value, 23,
-                copy.received_us);
+            bool recorded = coffee_scale_record_mtu_locked(copy.conn_handle, generation,
+                copy.channel_id, BLE_L2CAP_CID_ATT, copy.negotiated_mtu, copy.received_us);
             portEXIT_CRITICAL(&owner_mux);
             if (recorded) queue_callback_event(&copy, false);
             break;
@@ -78,7 +73,6 @@ static int gap_event(struct ble_gap_event *event, void *argument) {
                 copy.connection_generation, (uint16_t)copy.status);
 #endif
             if (coffee_scale_fence_locked(copy.conn_handle, copy.connection_generation)) {
-                coffee_scale_gatt_mtu_evidence_reset(&peer_mtu_evidence);
                 (void)coffee_scale_peer_locked(&copy.address_type, copy.address);
             }
             portEXIT_CRITICAL(&owner_mux);

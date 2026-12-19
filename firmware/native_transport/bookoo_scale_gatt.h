@@ -22,6 +22,7 @@ typedef struct {
                       uint32_t request_id);
 } coffee_scale_gatt_ops_t;
 
+#ifndef ESP_PLATFORM
 /* A GAP MTU event is positive evidence that NimBLE completed the ATT MTU
  * exchange. Keep its connection identity with the value so an early event
  * cannot authorize setup on a later connection that reuses the handle. */
@@ -33,6 +34,7 @@ typedef struct {
     uint32_t generation;
     uint64_t observed_us;
 } coffee_scale_gatt_mtu_evidence_t;
+#endif
 
 typedef enum {
     COFFEE_SCALE_GATT_IDLE = 0,
@@ -139,7 +141,6 @@ typedef struct {
 void coffee_scale_gatt_init(coffee_scale_gatt_t *gatt,
                             uint16_t service_uuid, uint16_t notify_uuid,
                             uint16_t command_uuid, uint16_t cccd_uuid);
-#endif
 void coffee_scale_gatt_mtu_evidence_reset(
     coffee_scale_gatt_mtu_evidence_t *evidence);
 bool coffee_scale_gatt_mtu_evidence_record(
@@ -150,7 +151,6 @@ bool coffee_scale_gatt_mtu_evidence_record(
 bool coffee_scale_gatt_mtu_evidence_matches(
     const coffee_scale_gatt_mtu_evidence_t *evidence, uint16_t connection,
     uint32_t generation, uint16_t att_cid, uint16_t minimum_mtu);
-#ifndef ESP_PLATFORM
 int coffee_scale_gatt_setup_begin(coffee_scale_gatt_t *gatt,
                                   uint16_t connection,
                                   uint32_t connection_generation,

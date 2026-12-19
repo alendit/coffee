@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 use super::{FAILED, Owner, READY};
 use crate::{
-    scale::{Live, Snapshot, timer},
+    scale::{Live, Snapshot, gatt::Evidence, timer},
     snapshots::RadioHandles,
 };
 
@@ -20,6 +20,7 @@ pub(crate) enum Phase {
 }
 
 pub(crate) struct Link {
+    evidence: Evidence,
     live: Live,
     pub(super) phase: Phase,
     handles: RadioHandles,
@@ -53,6 +54,7 @@ pub(crate) enum Recovery {
 impl Link {
     pub(crate) const NEW: Self = Self {
         live: Live::EMPTY,
+        evidence: Evidence::EMPTY,
         phase: Phase::None,
         handles: RadioHandles::EMPTY,
         ready_us: 0,
@@ -123,11 +125,20 @@ impl Link {
             return false;
         }
         self.disconnecting = true;
+        self.begin_mtu();
         self.live.invalidate();
         true
     }
 
-    pub(crate) fn available(&self, handle: u16, generation: u32) -> bool {
+    pub(super) fn begin_mtu(&mut self) {
+        self.evidence = Evidence::EMPTY;
+    }
+
+    pub(crate) fn peer_mtu(&self, handle: u16, generation: u32, att: u16) -> (u16, u64) {
+        self.evidence.peer(handle, generation, att)
+    }
+
+    fn available(&self, handle: u16, generation: u32) -> bool {
         self.matches(handle, generation) && !self.disconnecting && !self.terminating
     }
 }
@@ -181,6 +192,28 @@ impl Owner {
         (before, self.snapshot())
     }
 
+    // GAP may publish an MTU before the manager consumes CONNECT. A stale
+    // callback may neither replace the evidence nor clear a newer attempt.
+    pub(crate) fn record_mtu(
+        &mut self,
+        handle: u16,
+        generation: u32,
+        channel: u16,
+        att: u16,
+        mtu: u16,
+        received: u64,
+    ) -> bool {
+        if !self.current(generation) && !self.link.available(handle, generation) {
+            return false;
+        }
+        channel == att
+            && mtu >= 23
+            && self
+                .link
+                .evidence
+                .record(handle, generation, channel, mtu, received)
+    }
+
     pub(crate) fn finish_connection(
         &mut self,
         handle: u16,
@@ -193,11 +226,14 @@ impl Owner {
         if success {
             self.link = Link {
                 live: Live::connected(generation),
+                evidence: self.link.evidence,
                 phase: Phase::Mtu,
                 handle,
                 ..Link::NEW
             };
             self.cancel();
+        } else {
+            self.link.begin_mtu();
         }
         true
     }

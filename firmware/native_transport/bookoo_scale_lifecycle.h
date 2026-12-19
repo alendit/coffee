@@ -90,7 +90,10 @@ bool coffee_scale_notify_locked(uint32_t generation, uint16_t connection,
 void coffee_scale_notify_failed_locked(bool copied);
 void coffee_scale_notifications_locked(coffee_scale_notifications_t *out);
 bool coffee_scale_finish_connection_locked(uint16_t handle, uint32_t generation, bool success);
-uint32_t coffee_scale_mtu_source_locked(uint16_t handle, uint32_t generation);
+bool coffee_scale_record_mtu_locked(uint16_t handle, uint32_t generation,
+    uint16_t channel, uint16_t att, uint16_t mtu, uint64_t received);
+uint16_t coffee_scale_peer_mtu_locked(uint16_t handle, uint32_t generation,
+    uint16_t att, uint64_t *observed);
 bool coffee_scale_fence_locked(uint16_t handle, uint32_t generation);
 bool coffee_scale_disconnected_locked(uint16_t handle, uint32_t generation);
 enum {
