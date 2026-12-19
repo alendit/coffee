@@ -19,7 +19,7 @@ is the same formatter. There are 11 distinct library entries left to bound.
 | Fully traced entry | Allocation | Available | Standard peak | Diagnostic peak | Margin |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | UART worker, each direction | 5,120 | 4,560 | 2,080 | 2,080 | 2,480 |
-| UART supervisor | 4,096 | 3,536 | 1,472 | 1,472 | 2,064 |
+| UART supervisor | 4,096 | 3,536 | 1,488 | 1,488 | 2,048 |
 | Brew | 4,096 | 3,536 | 1,840 | 1,840 | 1,696 |
 | Pump | 3,584 | 3,024 | 2,432 | 2,432 | 592 |
 | Telemetry | 4,096 | 3,536 | 2,320 | 2,320 | 1,216 |
@@ -480,8 +480,8 @@ any reentry. A successful replay gives no such bound.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 318 | 1,043 | 218 | 100 | 3,343 | 122 |
-| Bluetooth diagnostics | 326 | 1,051 | 226 | 100 | 3,363 | 122 |
+| Standard | 316 | 1,039 | 217 | 99 | 3,348 | 122 |
+| Bluetooth diagnostics | 324 | 1,047 | 225 | 99 | 3,368 | 122 |
 
 The additional shutdown walks contain 133 Wi-Fi functions and 73
 hardware reset functions. They share code with the platform graph.
@@ -589,7 +589,7 @@ including the semaphore call. These bounds exclude the interpreter
 and its binding frames.
 
 The [UART supervisor](../firmware/rust/transport/lifecycle/port.rs) uses
-352 bytes in Rust and 1,472 including platform calls.
+368 bytes in Rust and 1,488 including platform calls.
 The check reads the task creation arguments from the linked
 [worker adapter](../firmware/native_transport/coffee_uart_lease.inc.h).
 A parked worker reuses its original stack on every grant.
@@ -668,11 +668,27 @@ operations have a 3,072-byte limit for the full native call. The
 workspace must supply that space in addition to its live VM frames.
 Reading the raw history counters alone reaches 192 bytes.
 
-On cold boot the verifier checks the 16 KiB task allocation and
-the calls from `mp_task` through `coffee_machine_boot` to the restore
-entry. The task and boot frames add 96 bytes. The checked path uses
-2,368 of 15,824 bytes after reserves. This calculation covers only
-the call to restore capture before the interpreter starts.
+On cold boot the verifier checks the 16 KiB task allocation. The
+`mp_task` and `coffee_machine_boot` frames retain 80 bytes when
+[UART startup](../firmware/rust/transport/lifecycle/startup.rs) takes
+the profile result. The Rust entry uses 160 bytes internally.
+The complete call from that point, including both callers, uses
+2,384 of 15,824 bytes. This includes allocation, capture
+restore, the port reservation and supervisor creation. The new
+supervisor has its own stack. Earlier LittleFS reads and hashing
+are outside this bound. The profile decoder has a separate check.
+
+| Boot operation | Peak including callers |
+| --- | ---: |
+| Restore capture preference | 2,384 |
+| Claim UARTs | 272 |
+| Create supervisor | 512 |
+| Release UARTs on creation failure | 256 |
+
+The verifier requires direct calls to all seven [platform operations](../firmware/native_transport/coffee_uart_boot.inc.h)
+and to the capture restore entry. Each row includes the 32-byte
+Rust boot frame. Reducing the recorded caller cost and the claim
+total together fails the check even if the longest path is unchanged.
 
 The [combined status reader](../firmware/rust/storage/status_adapter.rs)
 uses 112 bytes internally and 208 bytes including queue and
@@ -828,22 +844,22 @@ flags, toolchain or ROM require fresh evidence.
 
 ### Standard
 
-Firmware `20261219112012` was built from `31ee9b83c22d4d0b46cd83c23f8375262eb39774`.
+Firmware `20261219114042` was built from `d8b05b7030af4a9770cd08265fd6a9bb86af7064`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `042e2d1e779ed3a506feb6fc7868ff1fd7db918897a215275c6bba5790f43da8` |
-| `stack-checks/result.json` | `49bdb6dab2de6a3def37317185d6dbf0fcfdd769375d6c63af861455ccd97b45` |
-| `recovery.elf` | `dfd8d291a6b729df3522ef5eb9055fce26ac24a66ab18f3fc997f163e6249d4a` |
-| `stack-checks/recovery/result.json` | `f5d8f59d763876ab678cf22bbf772fd6c9683039ca04397cfec7124070b1b469` |
+| `micropython.elf` | `c25da2ac1ab5e2c0df743a4dd2775ee2220cd90fe21421f4900d34e0365d61ad` |
+| `stack-checks/result.json` | `10bd7ee4f89c215826296dc3fb807984ef5311d742caea76496177224f07567a` |
+| `recovery.elf` | `5ab3880c4557c08353a988fe3a687c103c5c512cb77bacf35b62c75fb4c6b124` |
+| `stack-checks/recovery/result.json` | `a06970d4e75e76bdcdcc992ca69514325cb436487ed3a7853e0064e247eeff16` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261219111626` was built from `45ee247ddaa76319201a723becdca1167dae7779`.
+Firmware `20261219113635` was built from `d1eb91c5e9736f7fe857d76ddd1d26d5f7e8afe9`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `727c1e8d32e9a7f024fd19304306a1610aff6bc8243352d01188675d192872ed` |
-| `stack-checks/result.json` | `4ce3227823599f782871fc64375fdc593c8c23f14d36d45ab35229a80dd57e1d` |
-| `recovery.elf` | `0f28400aa739f3f0d8c4c8b8a020ffa39b01f9b3ea82cb2b66de64e61dc6af47` |
-| `stack-checks/recovery/result.json` | `716d68508b9eb85af5a8f7f6bc0c26c7be1748faa4a0185cf9aecda20ab80ff6` |
+| `micropython.elf` | `5f88878ddfea8d35a795458281421a340d86c2170ecd294e57da07ad5722203b` |
+| `stack-checks/result.json` | `f0a1c974b96605ec60c931c4726ccb37e147149ddfd76509c9c03849816606d6` |
+| `recovery.elf` | `f51a82b08b233bc7d4f80d6d8a500c00c2fd07dbe7de08f72025b6b0786c6695` |
+| `stack-checks/recovery/result.json` | `86799e5378de7bda8d0061bc63b128c72f3e77d937bb7a06d0d52348ea580211` |

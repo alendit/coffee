@@ -6,7 +6,17 @@ workspace can detach while the workers continue running. The `no_std` library ha
 no Rust allocator. The platform allocates queues, task stacks, PSRAM
 workspaces and driver objects on request.
 
-[Startup](../firmware/rust/boot.rs) tracks each reservation, unwinds
+Before the interpreter starts, the [platform](../firmware/native_transport/coffee_uart_boot.inc.h)
+reads the hardware profile and passes its result to [Rust](../firmware/rust/transport/lifecycle/startup.rs).
+A missing or invalid profile stops UART startup. Rust requests the
+control core, event group and locks, then restores capture settings.
+It reserves both ports together and makes the pair available before
+starting the supervisor. The supervisor may be running when the
+creation call returns. Only a failed launch releases the native
+reservation. Session cleanup returns the pair to the same supervisor,
+so the workspace cannot take a port between retries.
+
+[Data-plane startup](../firmware/rust/boot.rs) tracks each reservation, unwinds
 a failed acquisition and transfers scratch space only once. If a worker
 already exists, retry resumes startup without recreating that worker.
 Before storage publication, Rust installs the temperature targets and
@@ -524,7 +534,7 @@ side consists only of bindings and platform operations.
 
 | Remaining work | Representative native implementation |
 | --- | --- |
-| Boot and workspace handoff | [UART boot](../firmware/native_transport/coffee_uart_startup.inc.h) sequences profile loading, reservation and supervisor creation. [Data-plane startup](../firmware/native_transport/data_plane.cpp) publishes touch availability and handles task creation errors. |
+| Data-plane startup and workspace handoff | [Data-plane startup](../firmware/native_transport/data_plane.cpp) publishes touch availability and handles task creation errors. |
 | Display publication and BLE callback handling | [Display owner](../firmware/native_transport/data_plane_display_owner.inc.hpp), [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) |
 
 The adapters must enforce initialization, alignment, lock scope and
@@ -555,8 +565,11 @@ completions. The [display loop](../tools/test_display_capture.py) injects
 a busy UI lock, unexpected dimensions, canvas failure and a concurrent
 request while the driver runs.
 
-The [lease replay](../tools/native_transport/test_uart_leases.cpp) runs the
-Rust supervisor through allocation and grant failures. It delays a worker
+The [lease replay](../tools/native_transport/test_uart_leases.cpp) starts
+the production Rust supervisor inside the task creation call. It rejects
+a missing profile, partial allocation and either occupied port. A failed
+launch releases both ports. Nine subsequent sessions share a single
+reservation through allocation and grant failures. The test delays a worker
 past the join timeout, then checks that no queue was deleted before its
 completion signal. Both workers resume without another task allocation.
 
