@@ -250,6 +250,16 @@ class FirmwareReceiptTests(unittest.TestCase):
             raw[site] ^= 1
             copy.write_bytes(raw)
 
+            # A local division veneer and an earlier day literal can have
+            # the same pool size as the opposite layout. A redirected
+            # divider must invalidate the classification in either case.
+            site = offset(start + 0x25f) + 1
+            raw[site] ^= 1
+            copy.write_bytes(raw)
+            self.assertFalse(sqlite.is_strftime_literal(owner, word + 1))
+            raw[site] ^= 1
+            copy.write_bytes(raw)
+
             # Mutate only the destination register of the Wi-Fi callback
             # load. The slot inventory and stack frame sizes stay intact.
             start, size = owner.by_name["set_default_wifi_handlers"]

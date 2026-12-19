@@ -258,7 +258,7 @@ def is_strftime_literal(owner, pc):
         0x410: b"%04d", 0x1b7: b"%03d", 0x1d8: b"%.16g", 0x22d: b"%02d:%02d",
         0x267: b"%.3f", 0x2c3: b"%02d:%02d:%02d",
     }
-    if (start - pool not in (64, 68) or start % 4 or word % 4 or not pool <= word < start
+    if (start - pool not in (64, 68, 72) or start % 4 or word % 4 or not pool <= word < start
             or any(a < start and a + n > prev + length
                    for a, (n, _) in owner.symbols.items())
             or any(prev + length <= a < start for a in owner.frames)):
@@ -317,13 +317,32 @@ def is_strftime_literal(owner, pc):
         if opcode == "l32r" and operands[0] == reg:
             return int(operands[1].split()[0], 16)
 
+    # The linker can pool the ROM divider and day constant independently.
+    # A 68-byte gap alone cannot identify which one is local. Check both
+    # consumers and require the exact resulting end of the literal pool.
     day = literal(0x100, "a12")
-    if day is None or day % 4:
+    divide = literal(0x1ce, "a8")
+    if day is None or divide is None:
         return False
-    if start - pool == 68:
-        if day != start - 28:
-            return False
-    elif day >= prev or any(a < day + 4 and a + n > day for a, (n, _) in owner.symbols.items()):
+
+    def external(address):
+        return (address % 4 == 0 and address < prev
+                and not any(a < address + 4 and a + n > address
+                            for a, (n, _) in owner.symbols.items())
+                and not any(address <= a < address + 4 for a in owner.frames))
+
+    local_day = day == pool + 40
+    if not local_day and not external(day):
+        return False
+    end = pool + 64 + 4 * local_day
+    if divide == end:
+        end += 4
+    elif not external(divide):
+        return False
+    if (end != start or owner._word(owner.elf, divide) != 0x40002250
+            or literal(0x25f, "a8") != divide
+            or any(body.get(start + off, ())[1:] != ("callx8", ["a8"])
+                   for off in (0x1d1, 0x262))):
         return False
     if (owner._word(owner.elf, day) != 86400000
             or any(literal(at, reg) != day for at, reg in (
