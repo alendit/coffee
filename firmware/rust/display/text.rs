@@ -225,7 +225,9 @@ impl<const N: usize> FixedText<N> {
                 break;
             }
         }
-        for digit in digits {
+        // Borrow the digits. Moving the array pulls an extra iterator
+        // frame into the storage task's deepest JSON trace path on Xtensa.
+        for &digit in &digits {
             if digit != 0 {
                 self.push(digit);
             }

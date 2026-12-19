@@ -8,11 +8,7 @@ use crate::{
     Context,
     snapshots::{ShotEvent, ShotLoss},
 };
-use core::{
-    ffi::{CStr, c_char},
-    mem::MaybeUninit,
-    ptr::null_mut,
-};
+use core::{ffi::CStr, mem::MaybeUninit, ptr::null_mut};
 
 unsafe extern "C" {
     fn coffee_storage_parts(
@@ -28,7 +24,7 @@ unsafe extern "C" {
     fn coffee_storage_receive(request: &mut MaybeUninit<super::request_adapter::Request>) -> bool;
     fn coffee_storage_depth() -> i32;
     #[cfg(not(target_arch = "xtensa"))]
-    fn coffee_sd_test_database() -> *const c_char;
+    fn coffee_sd_test_database() -> *const core::ffi::c_char;
     #[link_name = "coffee_storage_wait"]
     pub(super) safe fn wait();
 }
