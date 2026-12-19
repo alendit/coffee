@@ -845,7 +845,7 @@ def verify(rust):
                    for pc, node in rust["functions"].items()):
             raise ValueError(f"unverified UART port call to {entry}")
     required = {RING_CONSTRUCTOR, "coffee_uart_supervisor_io", "uart_port_io",
-                "coffee_uart_commit_run",
+                "uart_lease_io", "idf_create_worker", "coffee_uart_commit_run",
                 "coffee_data_plane_stop_input_run_begin", "coffee_data_plane_stop_input_run_invalidate", "uart_driver_install",
                 "uart_driver_delete", "xTaskCreatePinnedToCoreWithCaps"}
     required.update(name for offset, methods in RING_METHODS.items()

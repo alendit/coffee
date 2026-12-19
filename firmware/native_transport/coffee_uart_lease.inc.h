@@ -12,6 +12,10 @@ static int idf_create_worker(unsigned direction) {
     return result == pdPASS ? 0 : ESP_ERR_NO_MEM;
 }
 
+// As for uart_port_io, keep each driver branch directly traceable.
+#ifdef ESP_PLATFORM
+__attribute__((optimize("no-jump-tables"), noinline, noclone))
+#endif
 static int uart_lease_io(uint8_t op, unsigned port, uint32_t timeout_ms) {
     if (port >= COFFEE_TRANSPORT_PORTS) return ESP_ERR_INVALID_ARG;
     SemaphoreHandle_t *start = &coffee_uart.worker_start[port];
