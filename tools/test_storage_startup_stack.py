@@ -62,7 +62,6 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
             "storage_shot_loss": 2,
             "recover_delivery": 4,
             "report_delivery": 5,
-            "coffee_storage_health": 6,
             "coffee_db_apply": 192,
             "sqlite3_step": 21,
             "sqlite3_prepare_v2": 23,
@@ -71,7 +70,7 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
             "sqlite3RunParser": 26,
             "sqlite3Parser": 27,
             "sqlite3Pragma": 28,
-            "set_shot_store_health": 29,
+            "database_health": 29,
         })
         steady_outer_depth = 23
         event_sql = _shot_event_owner_depth(frames, steady_outer_depth)
@@ -196,8 +195,8 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
         frames.update(storage_shot_service=32, storage_shot_event=64,
                       storage_shot_loss=32, coffee_storage_deliver=80,
                       recover_delivery=32, report_delivery=48,
-                      coffee_storage_health=32, set_shot_store_health=112)
-        self.assertEqual(_shot_loss_owner_depth(frames, 16), 416)
+                      database_health=112)
+        self.assertEqual(_shot_loss_owner_depth(frames, 16), 384)
         frames["storage_shot_loss"] = 96
         frames["coffee_db_apply"] = 256
         self.assertEqual(_shot_loss_owner_depth(frames, 16), 512)

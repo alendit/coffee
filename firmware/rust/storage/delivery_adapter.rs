@@ -11,14 +11,10 @@ use crate::{
     recorder::queue_adapter as queue,
     snapshots::{ShotEvent, ShotLoss},
 };
-use core::{
-    ffi::{CStr, c_char},
-    mem::MaybeUninit,
-};
+use core::mem::MaybeUninit;
 pub(super) use queue::{acknowledge, history};
 
 unsafe extern "C" {
-    fn coffee_storage_health(owner: Handle, state: u8, fallback: *const c_char);
     safe fn coffee_record_clock() -> u64;
 }
 
@@ -46,10 +42,6 @@ pub(super) struct Delivery<'a> {
 impl Delivery<'_> {
     pub(super) fn capture_error(&self, code: i32) {
         super::failures::database(&self.store, code)
-    }
-
-    pub(super) fn health(&self, state: u8, fallback: &CStr) {
-        unsafe { coffee_storage_health(self.owner, state, fallback.as_ptr()) }
     }
 
     pub(super) fn fit(&mut self, event: &ShotEvent) -> bool {

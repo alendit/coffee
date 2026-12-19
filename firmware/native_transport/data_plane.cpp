@@ -114,7 +114,6 @@ constexpr size_t kOtaQueueDepth = 2;
 // The measured SQLite retry path needs 2 KiB more internal stack; see the
 // linked Xtensa frame budget in tools/check_storage_startup_stack.py.
 constexpr uint32_t kStorageTaskStackBytes = 8192;
-constexpr uint32_t kStorageTaskStackReserveBytes = 2048;
 constexpr char kStorageLogTag[] = "coffee_storage";
 
 enum TelemetryInputKind : uint8_t {
@@ -241,8 +240,7 @@ uint64_t now_us() {
  * s_lock, shared snapshots, task order, and storage/OTA transaction spans.
  */
 #include "data_plane_display_helpers.inc.hpp"
-#include "data_plane_storage_state.inc.hpp"
-#include "data_plane_shot_state.inc.hpp"
+#include "data_plane_record_queue.inc.hpp"
 struct InternalHeapSample {
     uint32_t free_bytes;
     uint32_t largest_block;
@@ -311,7 +309,7 @@ extern "C" bool coffee_data_plane_start(void) {
     bool ok = true;
     auto task_failed = [](const char *name, InternalHeapSample before) {
         record_data_plane_start_allocation_failure(name, before, internal_heap_sample());
-        status_error(s_data_plane_start_error);
+        coffee_storage_start_failed(s_data_plane_start_error);
         return false;
     };
     for (;;) {
@@ -469,9 +467,7 @@ extern "C" bool coffee_data_plane_start(void) {
             s_snapshot.steam_mode_source = COFFEE_STEAM_MODE_SOURCE_ASSUMED_BREW;
             coffee_recipes_update(&s_recipes, COFFEE_BOOK_INITIAL);
             (void)drive_select(s_pump, s_recipes.selected().recipe, s_recipes.selected().recipe.pump_strength_percent);
-            s_status.shot_store_state = 0;
-            coffee_text_copy(s_status.shot_store_error, sizeof(s_status.shot_store_error),
-                "starting");
+            coffee_storage_bind_locked();
             s_status.shot_queue_depth = 0;
             s_status.shot_queue_capacity = kShotEventQueueDepth;
             s_status.shot_queue_last_drop_event = 0;
@@ -606,7 +602,6 @@ extern "C" bool coffee_data_plane_start(void) {
         case COFFEE_BOOT_STARTED: {
             portENTER_CRITICAL(&s_lock);
             s_started = true;
-            s_status.storage_state = 0;
             portEXIT_CRITICAL(&s_lock);
             if (startup_attempt) coffee_startup_diagnostics_started();
             break;

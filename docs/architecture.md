@@ -253,14 +253,14 @@ timer, recorder and cleaning cycle. [Gicar framing](../firmware/native_transport
 Recipes have immutable revisions. For a staged recipe,
 [recipe_profiles.py](../firmware/recipe_profiles.py) validates the definition
 and packs a bounded program at save time. The
-[pump decision](../firmware/native_transport/brew_pump_decision.cpp) interprets
+[pump decision](../firmware/rust/pump/state/decision.rs) interprets
 its stages during a native brew request. A draft can retain its imported
-source for review. [ShotRecipes](../firmware/native_transport/shot_recipes.hpp)
+source for review. The [Rust recipe owner](../firmware/rust/brew/recipes.rs)
 keeps the editable selection separate from the revision pinned at request time.
 Starting the recorder consumes that pending request while the controller keeps
 its execution identity. A factory-initiated shot observed with a staged recipe selected is
 recorded as Unspecified. See [staged recipes](staged-recipes.md) and the
-[shot-start owner](../firmware/native_transport/data_plane_shot_state.inc.hpp).
+[shot-start owner](../firmware/rust/recorder/start.rs).
 
 A trusted workspace script can submit its stage definition through
 `workspace.area("recipes").profile_save(...)`. The compiler runs when the

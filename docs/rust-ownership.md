@@ -31,7 +31,7 @@ A detach leaves the UART session and partially forwarded stock frame intact.
 | [Pump](../firmware/rust/pump/port.rs) | Bus and device lifetime, startup, interface choice, calibration, retries, pressure, dimmer transfers and [flow capture](../firmware/rust/pump/state/capture.rs) | [IDF operations](../firmware/native_transport/pump_port_idf.hpp), UART handoff, preferences and status |
 | [Scale](../firmware/rust/scale/manager.rs) | Request and callback batches, [GATT](../firmware/rust/scale/gatt.rs), sampling, timer, tare and deadlines | NimBLE host and callbacks, handoff ring, notifications and shared snapshots |
 | [Telemetry](../firmware/rust/workers.rs) | [Frame assembly](../firmware/rust/ingress.rs), [cleaning](../firmware/rust/recorder/cleaning.rs), [shot timer](../firmware/rust/recorder/cycle.rs), [sensor handoffs](../firmware/rust/recorder/handoff.rs), [snapshot generation](../firmware/rust/recorder/projection.rs), [heater history](../firmware/rust/meter.rs), [queue admission and loss tracking](../firmware/rust/recorder/queue.rs), [shot records](../firmware/rust/recorder.rs) and summaries | Queue operations, clock reads and snapshot publication |
-| [Storage](../firmware/rust/storage/task.rs) | [SD card lifetime](../firmware/rust/storage/media.rs), [capture logs](../firmware/rust/storage/logs.rs), [resource history](../firmware/rust/storage/resources.rs), database scheduling, [SQLite lifetime and transactions](../firmware/rust/storage/database.rs), [schema upgrades](../firmware/rust/storage/schema.rs), bounded batches, [delivery and recovery](../firmware/rust/storage/delivery.rs), [event admission](../firmware/rust/storage/admission.rs), [staged writes and finalization](../firmware/rust/storage/admission/execution.rs), [workspace queries](../firmware/rust/storage/query.rs), [job receipts](../firmware/rust/jobs.rs), retries and deferred flush | SQLite and VFS calls, file I/O, network upload and OTA operations |
+| [Storage](../firmware/rust/storage/task.rs) | [SD card lifetime](../firmware/rust/storage/media.rs), [health](../firmware/rust/storage/health.rs), [capture logs](../firmware/rust/storage/logs.rs), [resource history](../firmware/rust/storage/resources.rs), database scheduling, [SQLite lifetime and transactions](../firmware/rust/storage/database.rs), [schema upgrades](../firmware/rust/storage/schema.rs), bounded batches, [delivery and recovery](../firmware/rust/storage/delivery.rs), [event admission](../firmware/rust/storage/admission.rs), [staged writes and finalization](../firmware/rust/storage/admission/execution.rs), [workspace queries](../firmware/rust/storage/query.rs), [job receipts](../firmware/rust/jobs.rs), retries and deferred flush | SQLite and VFS calls, file I/O, network upload and OTA operations |
 | [Upload receiver](../firmware/rust/ota/stream.rs) | Queue and buffer lifetime, receiver start and join, block leases, prefix, byte count, deadline, cancellation and terminal receipt | Socket I/O, PSRAM, task and queue operations |
 | [Boot watchdog](../firmware/rust/ota/watch.rs) | Trial latch, candidate state checks, elapsed time and timeout action | Partition state, clock, panic record and restart |
 | [Display](../firmware/rust/display/worker.rs) and [touch](../firmware/rust/display/touch.rs) | Wake, gestures, frame admission, layout, bindings, [drawing commands](../firmware/rust/display/canvas.rs), graphs, OTA overlay and shot sound | Mailbox, PSRAM buffers, M5 canvas primitives, metrics, panel, touch and audio hardware |
@@ -148,6 +148,12 @@ error. The transaction verifies the partition before selecting it for boot.
   gap. A lost boundary blocks new records until storage acknowledges
   the affected shots. A second shot can join the same generation and
   change its revision while a write is in flight.
+- [Storage health](../firmware/rust/storage/health.rs) reports the media
+  and SQLite states independently. A remount clears the current media error
+  and retains its count. A change to database readiness wakes the UI after
+  releasing the lock. Updates and recording run on the same storage
+  task and share its operation name and minimum free stack reading. Zero is a valid minimum. The
+  first reading below 2,048 bytes triggers one warning per boot.
 - The [storage diagnostics](../firmware/rust/storage/failures.rs) retain
   the first capture and first database failure independently. Each takes
   a queue and volume snapshot before publishing under the data-plane lock.
@@ -324,7 +330,7 @@ side consists only of bindings and platform operations.
 | --- | --- |
 | Platform resource setup and cleanup, binding and UART lifecycle handoffs | [Data-plane startup](../firmware/native_transport/data_plane_startup.inc.hpp), [workspace binding](../firmware/native_transport/coffee_machine_session.inc.h), [UART lifecycle](../firmware/native_transport/coffee_uart_lifecycle.inc.h) |
 | Display publication and BLE callback handling | [Display owner](../firmware/native_transport/data_plane_display_owner.inc.hpp), [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) |
-| Storage health, operation and low-stack reporting, and capture identity | [Storage worker](../firmware/native_transport/data_plane_storage_worker.inc.hpp), [storage status](../firmware/native_transport/data_plane_storage_status_api.inc.hpp) |
+| Capture identity, revision binding and shared status assembly | [Identity](../firmware/native_transport/data_plane_identity_api.inc.hpp), [capture identity copy](../firmware/native_transport/data_plane_storage_worker.inc.hpp), [status](../firmware/native_transport/data_plane_storage_status_api.inc.hpp) |
 
 The adapters must enforce initialization, alignment, lock scope and
 non-reentry. Rust lifetimes cannot enforce the end of a raw pointer loan
@@ -355,7 +361,11 @@ the task through a failed mount, a failed capacity probe, a successful
 remount and a database retry. It checks the original probe error after
 the status call changes the platform error, releases the failed card
 once and reads the journal through the Rust update owner. A shot and a
-pending brew request each defer an overdue flush. A separate cold start
+pending brew request each defer an overdue flush. The replay observes
+the actual flush, checks UI wakes across failed and successful opens,
+and samples free stack at the reserve, one byte below it and zero.
+It checks the warning count and minimum again after headroom recovers.
+A separate cold start
 checks all eleven boot checkpoints with capture degraded and SQLite ready.
 
 The [resource replay](../tools/native_transport/resource_replay.hpp) runs

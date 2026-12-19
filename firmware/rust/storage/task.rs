@@ -28,7 +28,7 @@ impl Workspace {
         let Some(event) = self.receive(waiting) else {
             return false;
         };
-        io::operation(c"shot-record");
+        super::health::operation(c"shot-record");
         event.deliver();
         true
     }
@@ -39,7 +39,7 @@ impl Workspace {
         if io::depth() != Some(0) || !self.recover_loss() {
             return false;
         }
-        io::operation(c"shot-loss-recovery");
+        super::health::operation(c"shot-loss-recovery");
         true
     }
 
@@ -48,7 +48,7 @@ impl Workspace {
         let Some(job) = self.request() else {
             return false;
         };
-        io::operation(c"shot-query");
+        super::health::operation(c"shot-query");
         job.run();
         true
     }
@@ -73,7 +73,7 @@ impl Workspace {
         // If another close is waiting, advance the current fit first.
         // A query must never overlap the retained accumulator.
         if self.fitting() {
-            io::operation(c"thermal-fit");
+            super::health::operation(c"thermal-fit");
             self.fit();
             activity.stored();
         } else if self.query() {
@@ -100,10 +100,10 @@ impl Storage {
     #[inline(always)]
     pub(super) fn start(mut io: Workspace) -> Self {
         checkpoint(c"storage_task_enter", c"enter", None);
-        io::operation(c"storage-mount");
+        super::health::operation(c"storage-mount");
         let volume = io.mount(true);
         let mounted = volume.is_some();
-        io::sample();
+        super::health::sample();
         if mounted {
             checkpoint(c"storage_initialization_returned", c"ok", None);
         } else {
@@ -113,7 +113,7 @@ impl Storage {
                 Some(c"storage initialization failed"),
             );
         }
-        io::operation(if mounted {
+        super::health::operation(if mounted {
             c"idle"
         } else {
             c"storage-degraded"
@@ -160,16 +160,16 @@ impl Storage {
         let at = now();
         if mounted {
             if at >= self.flush && io.optional(true) {
-                io::operation(c"log-flush");
+                super::health::operation(c"log-flush");
                 io.logs().0.flush(false);
                 self.flush = at.wrapping_add(1_000_000);
                 work.operation = true;
             }
         } else if at >= self.retry {
-            io::operation(c"storage-mount");
+            super::health::operation(c"storage-mount");
             self.volume = io.mount(false);
-            io::sample();
-            io::operation(if self.volume.is_some() {
+            super::health::sample();
+            super::health::operation(if self.volume.is_some() {
                 c"idle"
             } else {
                 c"storage-degraded"
@@ -182,13 +182,13 @@ impl Storage {
             .as_ref()
             .filter(|_| !io.ready() && at >= io.database_retry())
         {
-            io::operation(c"shot-database-open");
+            super::health::operation(c"shot-database-open");
             io.open(volume, false);
             work.operation = true;
         }
         if work.operation {
-            io::sample();
-            io::operation(c"idle");
+            super::health::sample();
+            super::health::operation(c"idle");
         }
         if !work.record {
             io::wait();

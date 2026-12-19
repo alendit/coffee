@@ -35,9 +35,24 @@ static bool cold_start;
 static sdmmc_card_t test_card;
 static unsigned mount_attempts, storage_turns, idle_waits;
 static unsigned bus_attempts, releases, journal_opens;
-static uint32_t s_storage_errors;
-static uint8_t s_storage_state;
-static char s_storage_error[64] = "starting";
+static unsigned stack_warnings, stack_samples;
+static uint32_t free_stack = 2048;
+extern "C" uint32_t coffee_storage_stack_free() {
+    ++stack_samples;
+    return free_stack;
+}
+extern "C" void coffee_storage_warning(uint32_t reserve) {
+    assert(reserve==2048 && free_stack<reserve);
+    ++stack_warnings;
+}
+static coffee_data_plane_status_t storage_status() {
+    coffee_data_plane_status_t status = {};
+    assert(coffee_data_plane_status(&status));
+    return status;
+}
+extern "C" void coffee_storage_transition(const char *name) {
+    assert(!strcmp(storage_status().storage_operation,name));
+}
 static uint32_t s_telemetry_dropped;
 static SensorIngress s_scale_input, s_pressure_input;
 static bool s_touch_task_ready;

@@ -919,6 +919,9 @@ bool coffee_data_plane_status(coffee_data_plane_status_t *status);
 bool coffee_data_plane_storage_failure_diagnostics(
     coffee_storage_failure_diagnostics_t *diagnostics);
 void coffee_log_snapshot_locked(coffee_data_plane_status_t *status);
+void coffee_storage_snapshot_locked(coffee_data_plane_status_t *status);
+void coffee_storage_bind_locked(void);
+void coffee_storage_start_failed(const char *message);
 void coffee_resource_snapshot_locked(coffee_data_plane_status_t *status);
 // Returns 1 on admission, 0 when unavailable and 2 for invalid JSONL framing.
 uint8_t coffee_data_plane_resource_submit(const char *line, size_t length);

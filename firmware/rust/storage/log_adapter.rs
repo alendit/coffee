@@ -15,8 +15,6 @@ use core::{
 unsafe extern "C" {
     fn coffee_slot_lock(enter: bool);
     safe fn coffee_record_wall(seconds: &mut i64, micros: &mut i32) -> bool;
-    fn coffee_sd_error(error: *const c_char);
-    fn coffee_storage_operation(name: *const c_char);
     fn coffee_log_identity(
         runtime: &mut [u8; 65],
         profile: &mut [u8; 65],
@@ -37,12 +35,6 @@ pub(super) fn receive() -> Option<LogRequest> {
     } else {
         None
     }
-}
-pub(super) fn operation(name: &'static CStr) {
-    unsafe { coffee_storage_operation(name.as_ptr()) }
-}
-pub(super) fn error(error: &'static CStr) {
-    unsafe { coffee_sd_error(error.as_ptr()) }
 }
 pub(super) fn wall() -> Option<i64> {
     let mut seconds = 0;

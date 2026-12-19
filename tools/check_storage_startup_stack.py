@@ -66,7 +66,6 @@ FUNCTION_MATCHERS = {
     "coffee_storage_deliver": lambda name: name == "coffee_storage_deliver",
     "recover_delivery": lambda name: name == "<coffee::storage::delivery_adapter::Delivery>::recover",
     "report_delivery": lambda name: name == "<coffee::storage::delivery_adapter::Delivery>::report",
-    "coffee_storage_health": lambda name: name == "coffee_storage_health",
     "storage_capture": lambda name: name == io.LOG_WRITER + "capture",
     "storage_shot_service": lambda name: name == io.WORKSPACE + "drain",
     "storage_shot_event": lambda name: name == io.WORKSPACE + "event",
@@ -85,8 +84,8 @@ FUNCTION_MATCHERS = {
     "coffee_file_seek": lambda name: name == "coffee_file_seek",
     "coffee_file_remove": lambda name: name == "coffee_file_remove",
     "refresh_catalog": lambda name: name == io.REFRESH,
-    "status_error": lambda name: name.endswith("status_error(char const*)"),
-    "set_shot_store_health": lambda name: name == "set_shot_store_health",
+    "status_error": lambda name: name == io.HEALTH + "error",
+    "database_health": lambda name: name == io.HEALTH + "database",
     "coffee_db_query": lambda name: name == "coffee_db_query",
     "coffee_db_apply": lambda name: name == "coffee_db_apply",
     "coffee_db_start": lambda name: name == "coffee_db_start",
@@ -153,7 +152,6 @@ COMPILED_FRAME_BUDGETS = {
     "coffee_storage_deliver": 128,
     "recover_delivery": 128,
     "report_delivery": 128,
-    "coffee_storage_health": 128,
     # The thermal close fitter is worker-only and must not inflate the always-on
     # event handler frame. Its target frame is checked with the recovery path.
     "coffee_db_query": 512,
@@ -161,7 +159,7 @@ COMPILED_FRAME_BUDGETS = {
     "coffee_db_fit_begin": 256,
     "sqlite3_step": 256,
     "status_error": 256,
-    "set_shot_store_health": 256,
+    "database_health": 256,
     "coffee_uart_log_files": 512,
     "coffee_uart_recipe_selected": 512,
     "coffee_uart_recipe_profile_save": 512,
@@ -187,8 +185,7 @@ CALL_EDGES = (
     ("initialize_storage", "coffee_db_start"),
     ("initialize_storage", "coffee_update_mount"),
     ("initialize_storage", "refresh_catalog"),
-    ("initialize_storage", "coffee_sd_error"),
-    ("coffee_sd_error", "status_error"),
+    ("initialize_storage", "status_error"),
     ("storage_capture", "refresh_catalog"),
     ("storage_task_log_batch", "refresh_catalog"),
     ("resource_drain", "resource_append"),
@@ -213,8 +210,7 @@ CALL_EDGES = (
     ("coffee_storage_deliver", "coffee_db_fit_begin"),
     ("recover_delivery", "coffee_db_apply"),
     ("recover_delivery", "report_delivery"),
-    ("report_delivery", "coffee_storage_health"),
-    ("coffee_storage_health", "set_shot_store_health"),
+    ("report_delivery", "database_health"),
     ("storage_shot_service", "coffee_db_fit_next"),
     ("storage_shot_query", "coffee_db_query"),
     ("sqlite3_prepare_v2", "sqlite3LockAndPrepare"),
@@ -245,7 +241,7 @@ ADMISSION_PATHS = (
     ("coffee_db_apply",) + SQL_EXECUTE,
     ("coffee_db_apply", "sqlite3_step"),
 )
-DELIVERY_FAILURE = ("report_delivery", "coffee_storage_health", "set_shot_store_health")
+DELIVERY_FAILURE = ("report_delivery", "database_health")
 SHOT_EVENT_SQL_PATHS = ADMISSION_PATHS + (DELIVERY_FAILURE, ("coffee_db_fit_begin",))
 
 SHOT_THERMAL_FIT_PATHS = (
@@ -544,9 +540,8 @@ def _shot_query_owner_depth(frame_sizes, outer):
 
 def _check_source_invariants(source):
     task_bytes = _read_constant(source, "kStorageTaskStackBytes")
-    reserve_bytes = _read_constant(source, "kStorageTaskStackReserveBytes")
     # The linked graph checks the writer, catalog and each storage helper.
-    return task_bytes, reserve_bytes
+    return task_bytes, io.RESERVE
 
 
 def _statement_prefixes(rust):
@@ -677,7 +672,7 @@ def verify_storage_depths(rust, read_entry):
     owners = {"coffee_storage_task", "storage_cycle", "storage_shot_service",
               "storage_shot_event", "storage_shot_loss", "coffee_storage_take",
               "coffee_storage_deliver", "recover_delivery", "report_delivery",
-              "coffee_storage_health", "set_shot_store_health",
+              "database_health",
               "coffee_db_apply", "coffee_db_fit_begin", "coffee_db_fit_next",
               "storage_shot_query", "coffee_db_query",
               "initialize_storage", "coffee_db_start",
@@ -746,7 +741,7 @@ def verify_storage(rust):
     owner = rust["functions"][rust["platform"]["roots"][io.TASK]["address"]]["frame_bytes"]
     allocation = rust["platform"]["task_creations"]["coffee_storage_task"]["bytes"]
     safe = allocation - reserve - rust["port_reserve_bytes"] - rust["irq_reserve_bytes"]
-    if (owner != data["owner_bytes"] or reserve != 2048
+    if (owner != data["owner_bytes"] or reserve != io.RESERVE
             or data["io_cap_bytes"] != FILE_CAP):
         raise ValueError("unexpected storage reserves or task prefix")
     for op in STORAGE_OPERATIONS:

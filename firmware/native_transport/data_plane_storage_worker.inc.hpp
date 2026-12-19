@@ -41,9 +41,14 @@ extern "C" bool coffee_storage_receive(coffee_shot_request_t *request) {
     return s_shot_job_queue && xQueueReceive(s_shot_job_queue, request, 0) == pdTRUE;
 }
 
-extern "C" void coffee_storage_operation(const char *name) {
-    storage_set_operation(name);
+extern "C" uint32_t coffee_storage_stack_free() {
+    return static_cast<uint32_t>(uxTaskGetStackHighWaterMark(nullptr));
 }
-
-extern "C" void coffee_storage_sample() { storage_sample_stack(); }
+extern "C" void coffee_storage_transition(const char *name) {
+    ESP_LOGI(kStorageLogTag, "operation=%s", name);
+}
+extern "C" void coffee_storage_warning(uint32_t reserve) {
+    ESP_LOGW(kStorageLogTag, "stack reserve below %u bytes",
+             static_cast<unsigned>(reserve));
+}
 extern "C" void coffee_storage_wait() { vTaskDelay(pdMS_TO_TICKS(10)); }

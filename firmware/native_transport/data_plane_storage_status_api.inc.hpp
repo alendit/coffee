@@ -18,16 +18,13 @@ extern "C" bool coffee_data_plane_status(coffee_data_plane_status_t *status) {
     status->storage_dropped_records = storage_dropped;
     status->shot_queue_depth = shot_depth;
     coffee_resource_snapshot_locked(status);
-    status->storage_errors = s_storage_errors;
+    coffee_storage_snapshot_locked(status);
     status->telemetry_queue_high_water = s_telemetry_high_water;
     status->telemetry_dropped_records = s_telemetry_dropped;
     status->scale_input_dropped = s_scale_input.dropped_locked();
     status->pressure_input_dropped = s_pressure_input.dropped_locked();
     status->touch_input_available = s_touch_task_ready ? 1U : 0U;
     status->touch_events_overwritten = s_touch_event_ring.overwritten;
-    status->storage_state = s_storage_state;
-    coffee_text_copy(status->storage_error, sizeof(status->storage_error),
-        s_storage_error);
     coffee_log_snapshot_locked(status);
     status->display_uart_activity_us = s_last_uart_activity_us;
     portEXIT_CRITICAL(&s_lock);

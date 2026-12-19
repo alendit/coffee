@@ -2524,9 +2524,6 @@ int main() {
             "void touch_event_store(const coffee_touch_event_t *event)")
         touch_end = data_plane.index('\nextern "C" int coffee_touch_service(', touch_start)
         touch_producer = data_plane[touch_start:touch_end]
-        shot_store_health = extract_function(
-            data_plane, 'extern "C" void set_shot_store_health(')
-
         ble = read_native_source((CORE_DIR / "coffee_ble.c"))
         publish_start = ble.index(
             "static void coffee_ble_publish_scale_snapshot_for_owner(")
@@ -2619,7 +2616,7 @@ coffee_machine_event_ring_t *s_machine_event_ring = &event_ring;
 StaticSemaphore_t s_control_owner_wakeup_storage = {};
 SemaphoreHandle_t s_control_owner_wakeup = nullptr;
 uint32_t s_control_owner_wake_reasons = 0;
-''' + owner_api + event_producer + touch_producer + shot_store_health + \
+''' + owner_api + event_producer + touch_producer + \
     scale_publish + r'''
 struct WaitState {
     pthread_mutex_t mutex;
@@ -2731,16 +2728,6 @@ int main() {
     assert(coffee_touch_event_ring_read(&s_touch_event_ring,
         touch_batch.events[15].sequence, 16, &touch_batch));
     assert(touch_batch.count == 5 && touch_batch.newest_sequence == 21);
-
-    s_status.shot_store_state = 0;
-    set_shot_store_health(2, "storage retrying");
-    assert(coffee_data_plane_control_owner_wait(0) ==
-           COFFEE_CONTROL_OWNER_WAKE_UI);
-    set_shot_store_health(2, "same readiness state");
-    assert(!s_control_owner_wakeup->pending);
-    set_shot_store_health(1, nullptr);
-    assert(coffee_data_plane_control_owner_wait(0) ==
-           COFFEE_CONTROL_OWNER_WAKE_UI);
 
     coffee_scale_live_init(&live);
     coffee_scale_live_connect(&live, 7);
@@ -3296,19 +3283,6 @@ int main() {
         self.assertIn("MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT", scratch_allocator)
         self.assertIn("MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT", scratch_allocator)
 
-    def test_ota_storage_stack_reports_headroom(self):
-        source = read_native_source("data_plane.cpp")
-        header = (CORE_DIR / "data_plane.h").read_text(encoding="utf-8")
-        native = read_native_source((CORE_DIR / "coffee_uart.c"))
-        self.assertIn("constexpr uint32_t kStorageTaskStackBytes = 8192;", source)
-        self.assertIn("constexpr uint32_t kStorageTaskStackReserveBytes = 2048;", source)
-        self.assertIn("uxTaskGetStackHighWaterMark(nullptr)", source)
-        self.assertIn("char storage_operation[32];", header)
-        self.assertIn("uint32_t storage_stack_min_free_bytes;", header)
-        self.assertIn("MP_QSTR_storage_operation", native)
-        self.assertIn("STORE_INT(storage_stack_min_free_bytes,", native)
-        self.assertIn("if (changed && report_transition)", source)
-
     def test_control_worker_stack_margin_and_borrowed_frame_event_are_observable(self):
         source = read_native_source((CORE_DIR / "coffee_uart.c"))
         tx_start = source.index("typedef struct {\n    unsigned direction;\n    unsigned tx_port;")
@@ -3583,10 +3557,8 @@ int main() {
         helper_start = source.index("struct InternalHeapSample {")
         helper_end = source.index("\n}", source.index("InternalHeapSample internal_heap_sample()", helper_start))
         heap_helpers = source[helper_start:helper_end + 2]
-        record_start = source.index(
-            "void record_data_plane_start_allocation_failure(")
-        record_end = source.index("\nvoid status_error(", record_start)
-        helpers = heap_helpers + "\n" + source[record_start:record_end]
+        helpers = heap_helpers + "\n" + extract_function(
+            source, "void record_data_plane_start_allocation_failure(")
         getter_start = source.index(
             'extern "C" void coffee_data_plane_start_error(')
         getter_end = source.index(
@@ -3885,8 +3857,8 @@ int main() {
         self.assertIsNotNone(compiler)
         source = read_native_source("data_plane.cpp")
         start = source.index("static void display_set_font(")
-        end = source.index("\nuint32_t s_storage_errors", start)
-        apply_code = source[start:end]
+        apply_code = (source[start:source.index("void display_ui_apply(", start)]
+                      + extract_function(source, "void display_ui_apply("))
         witness = r'''
 #include "data_plane.h"
 #include <cassert>
@@ -4584,8 +4556,8 @@ int main() {
         self.assertIsNotNone(compiler)
         source = read_native_source("data_plane.cpp")
         start = source.index("static void display_set_font(")
-        end = source.index("\nuint32_t s_storage_errors", start)
-        apply_code = source[start:end]
+        apply_code = (source[start:source.index("void display_ui_apply(", start)]
+                      + extract_function(source, "void display_ui_apply("))
         live_graph = r'''
 #include "display_canvas.hpp"
 #include "display_bindings.hpp"

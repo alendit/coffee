@@ -83,7 +83,7 @@ CLIENTS = {"coffee_data_plane_usb_ota_poc_status", "coffee_data_plane_usb_ota_po
            "coffee_data_plane_flow_debug_capture_status", SHOT_SUBMIT,
            "coffee_boot_next", "coffee_data_plane_resource_submit",
            "coffee_data_plane_log_files", "coffee_data_plane_request_log_range",
-           "coffee_data_plane_storage_failure_diagnostics"}
+           "coffee_data_plane_storage_failure_diagnostics", "coffee_storage_start_failed"}
 # Native entry-to-return ceiling including drivers, before the VM binding.
 # A caller must have this much stack free. Never spend the VM task's entire
 # allocation on a nested call from the interpreter.
@@ -272,6 +272,7 @@ def verify(rust):
             ("coffee_data_plane_resource_submit", {"coffee_slot_lock"}),
             ("coffee_data_plane_log_files", {"coffee_slot_lock"}),
             ("coffee_data_plane_storage_failure_diagnostics", {"coffee_slot_lock"}),
+            ("coffee_storage_start_failed", {"coffee_slot_lock"}),
             ("coffee_data_plane_request_log_range", {
                 "coffee_log_available", "coffee_slot_lock", "coffee_slot_free", "coffee_log_send"})):
         callers = reachable([roots[name]["address"]])
@@ -337,9 +338,9 @@ def verify(rust):
                 "coffee_net_queue", "coffee_net_delete_queue",
                 io.CYCLE, "coffee_storage_take", "coffee_storage_deliver",
                 "coffee_storage_parts", "coffee_storage_receive", "coffee_storage_depth",
-                "coffee_storage_operation", io.LOG_WRITER + "flush", "coffee_storage_sample",
+                io.HEALTH + "operation", io.LOG_WRITER + "flush", io.HEALTH + "sample",
                 "coffee_storage_wait", "coffee_brew_enter", "coffee_brew_leave",
-                "coffee_storage_history", "coffee_storage_health",
+                "coffee_storage_history", io.HEALTH + "database",
                 "coffee::storage::failures::database", "coffee_sqlite_vfs_copy_last_error",
                 "coffee_storage_read", "coffee_data_plane_control_owner_wake_ui",
                 "coffee_receive_execute", "coffee_update_mount",
@@ -349,6 +350,15 @@ def verify(rust):
                 "esp_ota_set_boot_partition", "esp_ota_mark_app_valid_cancel_rollback"}
     if missing := (required | sqlite.SCALARS | sqlite.BINDINGS) - linked:
         raise ValueError(f"missing storage application paths to {sorted(missing)}")
+    # Check each publisher separately. The clock, lock and UI all
+    # occur elsewhere in the storage loop as well.
+    for action, drivers in (
+            ("sample", {"coffee_slot_lock", "coffee_storage_stack_free", "coffee_storage_warning"}),
+            ("database", {"coffee_slot_lock", "coffee_data_plane_control_owner_wake_ui"}),
+            ("error", {"coffee_slot_lock"}), ("operation", {"coffee_slot_lock"})):
+        entry, = (pc for pc in callbacks if graph[pc]["name"] == io.HEALTH + action)
+        if missing := drivers - {graph[pc]["name"] for pc in reachable([entry])}:
+            raise ValueError(f"unverified {action} status operations: {sorted(missing)}")
     # Failure records have their own SD probe. A successful mount or a
     # diagnostic read cannot stand in for the writer's queue snapshot.
     for kind in ("database", "capture"):
@@ -375,7 +385,7 @@ def verify(rust):
         raise ValueError("unverified resource history cycle")
     history = {graph[pc]["name"] for pc in reachable([drain])}
     required = io.RESOURCE_IO | {"stat", "remove", "fseek", "fopen", io.REFRESH,
-                                 "coffee_slot_lock", "coffee_storage_operation", "coffee_brew_tick"}
+                                 "coffee_slot_lock", io.HEALTH + "operation", "coffee_brew_tick"}
     if missing := required - history:
         raise ValueError(f"unverified resource history operations: {sorted(missing)}")
     for operation, imports in (
@@ -398,7 +408,7 @@ def verify(rust):
         raise ValueError("unverified slot sync operations")
     volume = reachable([mount])
     media = {graph[pc]["name"] for pc in volume}
-    required = io.SD_ADAPTERS | {io.REFRESH, io.LOG_WRITER + "open_current",
+    required = io.SD_ADAPTERS | {io.HEALTH + "error", io.REFRESH, io.LOG_WRITER + "open_current",
         "coffee_file_remove", "coffee_file_exists", "coffee_db_start", "coffee_update_mount",
         "esp_vfs_fat_info", "spi_bus_initialize", "esp_vfs_fat_sdspi_mount"}
     if missing := required - media:
@@ -408,7 +418,7 @@ def verify(rust):
             for pc in start for t in graph[pc]["callees"]}
     required = {sqlite.OPEN, sqlite.STORE + "close", "coffee_slot_lock",
                 "coffee_storage_directory", "coffee_startup_diagnostics_checkpoint",
-                "set_shot_store_health", "coffee_storage_detail", "coffee_brew_tick",
+                io.HEALTH + "database", "coffee_storage_detail", "coffee_brew_tick",
                 "coffee::pump::state::select_recipe"}
     if missing := required - boot:
         raise ValueError(f"unverified database startup operations: {sorted(missing)}")
@@ -419,7 +429,7 @@ def verify(rust):
     effects = {graph.get(t, rust["functions"].get(t, {})).get("name")
                for pc in query for t in graph[pc]["callees"]}
     required = {"coffee_slot_lock", "coffee_slot_alloc", "coffee_slot_free", "coffee_slot_clock",
-                "coffee_storage_detail", "coffee_storage_health", "coffee::pump::state::select_recipe",
+                "coffee_storage_detail", io.HEALTH + "database", "coffee::pump::state::select_recipe",
                 "coffee_data_plane_control_owner_wake_ui"}
     if missing := required - effects:
         raise ValueError(f"unverified query operations: {sorted(missing)}")

@@ -34,6 +34,22 @@ mod file_adapter;
 mod fit;
 #[cfg(any(target_arch = "xtensa", feature = "delivery-host"))]
 mod fit_adapter;
+#[cfg(any(
+    target_arch = "xtensa",
+    feature = "logs-host",
+    feature = "delivery-host",
+    feature = "update-host",
+    feature = "pump-host"
+))]
+pub(crate) mod health;
+#[cfg(any(
+    target_arch = "xtensa",
+    feature = "logs-host",
+    feature = "delivery-host",
+    feature = "update-host",
+    feature = "pump-host"
+))]
+mod health_adapter;
 #[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
 mod history;
 mod json;

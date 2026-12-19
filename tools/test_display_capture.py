@@ -33,7 +33,7 @@ from tools.display_screenshot import (BYTE_COUNT, CAPTURE_PATH, HEIGHT, WIDTH,
                                       ScreenshotError, _metadata,
                                       export_screenshot)
 from tools.workspace_connection import WorkspaceConnection, WorkspaceConnectionError
-from tools.native_source import read_native_source
+from tools.native_source import extract_function, read_native_source
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -289,8 +289,7 @@ int main() {
             wake_api_start)
         wake_api_code = source[wake_api_start:wake_api_end]
         apply_start = source.index("void display_ui_apply(")
-        apply_end = source.index("\nuint32_t s_storage_errors", apply_start)
-        apply_code = source[apply_start:apply_end]
+        apply_code = extract_function(source, "void display_ui_apply(")
         stale_start = source.index("coffee_display_timing::Snapshot display_timing_snapshot(")
         stale_end = source.index("\nvoid display_ui_apply(", stale_start)
         stale_code = source[stale_start:stale_end]

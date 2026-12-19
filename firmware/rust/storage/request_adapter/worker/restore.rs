@@ -11,7 +11,6 @@ use core::{
 unsafe extern "C" {
     #[link_name = "coffee_storage_directory"]
     pub(in crate::storage) safe fn directory() -> i32;
-    fn set_shot_store_health(state: u8, message: *const c_char);
     fn coffee_startup_diagnostics_checkpoint(
         stage: *const c_char,
         task: *const c_char,
@@ -40,10 +39,6 @@ pub(in crate::storage) fn checkpoint(
             error.map_or(null(), CStr::as_ptr),
         )
     }
-}
-
-pub(in crate::storage) fn health(state: u8, error: Option<&CStr>) {
-    unsafe { set_shot_store_health(state, error.map_or(null(), CStr::as_ptr)) }
 }
 
 pub(in crate::storage) struct Arena(*mut MaybeUninit<Slot>);

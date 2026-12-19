@@ -155,5 +155,9 @@ extern "C" const char *coffee_host_sd_path(const char *path) {
     mapped=root + (cold_start && strcmp(name,oversized_log) ? "/missing/" : "/") + name;
     return mapped.c_str();
 }
-extern "C" int coffee_host_fflush(FILE *file) {return fflush(file);}
+extern "C" int coffee_host_fflush(FILE *file) {
+    int result = fflush(file);
+    if (!result && !strcmp(storage_status().storage_operation, "log-flush")) ++flushes;
+    return result;
+}
 extern "C" int coffee_host_fsync(int fd) {return fsync(fd);}

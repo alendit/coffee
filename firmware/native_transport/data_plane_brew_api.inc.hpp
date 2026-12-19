@@ -33,7 +33,6 @@ extern "C" void *coffee_capture_allocate(size_t bytes) {
 
 extern "C" void coffee_capture_free(void *pool) { heap_caps_free(pool); }
 
-extern "C" void coffee_capture_operation(void) { storage_set_operation("flow-debug-store"); }
 
 extern "C" void coffee_data_plane_brew_request_snapshot(
     coffee_brew_request_snapshot_t *request) {

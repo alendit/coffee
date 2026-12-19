@@ -11,22 +11,15 @@ unsafe extern "C" {
     fn coffee_sd_info(errno: &mut i32) -> i32;
     fn sdmmc_get_status(card: Handle) -> i32;
     fn esp_vfs_fat_sdcard_unmount(path: *const c_char, card: Handle) -> i32;
-    fn coffee_sd_failure(stage: *const c_char, result: i32, errno: i32, status: i32);
-    fn coffee_sd_error(error: *const c_char);
-    #[link_name = "coffee_sd_bus_error"]
-    pub(super) safe fn bus_error(error: i32);
+    fn coffee_sd_error_name(result: i32) -> *const c_char;
     #[link_name = "coffee_sd_logs"]
     pub(super) safe fn log_directory() -> bool;
-    #[link_name = "coffee_sd_ready"]
-    pub(super) safe fn ready();
-
 }
 
-pub(super) fn failure(stage: &'static CStr, code: i32, errno: i32, status: i32) {
-    unsafe { coffee_sd_failure(stage.as_ptr(), code, errno, status) }
-}
-pub(super) fn error(message: &CStr) {
-    unsafe { coffee_sd_error(message.as_ptr()) }
+pub(super) fn name(code: i32) -> &'static CStr {
+    // SAFETY: ESP-IDF returns a NUL-terminated constant, including for
+    // unknown codes. The transport never keeps a pointer into the VM.
+    unsafe { CStr::from_ptr(coffee_sd_error_name(code)) }
 }
 
 pub(super) enum Bus {

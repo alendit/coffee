@@ -53,15 +53,6 @@ extern "C" int coffee_storage_directory() {
     return mkdir(kShotDataDirectory, 0775) == 0 || errno == EEXIST ? 0 : errno;
 }
 
-extern "C" void coffee_sd_ready() {
-    portENTER_CRITICAL(&s_lock);
-    s_storage_state = 1;
-    s_storage_error[0] = '\0';
-    portEXIT_CRITICAL(&s_lock);
+extern "C" const char *coffee_sd_error_name(int code) {
+    return esp_err_to_name(code);
 }
-
-extern "C" void coffee_sd_failure(const char *stage, int code, int saved_errno, int status) {
-    storage_stage_error(stage, code, saved_errno, status);
-}
-extern "C" void coffee_sd_bus_error(int code) { status_error(esp_err_to_name(code)); }
-extern "C" void coffee_sd_error(const char *message) { status_error(message); }

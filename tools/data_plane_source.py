@@ -15,8 +15,7 @@ DATA_PLANE_OWNER_FILES = {
         "data_plane_display_temperature_profile.inc.hpp",
     ),
     "storage": (
-        "data_plane_storage_state.inc.hpp",
-        "data_plane_shot_state.inc.hpp",
+        "data_plane_record_queue.inc.hpp",
         "data_plane_storage_failures.inc.hpp",
         "data_plane_ota_state.inc.hpp",
         "data_plane_shot_store_init.inc.hpp",
@@ -26,7 +25,6 @@ DATA_PLANE_OWNER_FILES = {
         "data_plane_shot_storage_api.inc.hpp",
     ),
     "ota": (
-        "data_plane_storage_state.inc.hpp",
         "data_plane_ota_state.inc.hpp",
         "usb_receiver.inc.hpp",
         "data_plane_storage_worker.inc.hpp",

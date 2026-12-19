@@ -24,7 +24,6 @@ static std::string update_path(const char *path) {
     return resource_test::root + (path + 3);
 }
 static mbedtls_sha256_context s_usb_ota_poc_receive_hash = {};
-static void storage_set_operation(const char *name, bool) { storage_set_operation(name); }
 static constexpr int MALLOC_CAP_INTERNAL = 4, MALLOC_CAP_DMA = 8;
 #define pdMS_TO_TICKS(ms) (ms)
 static void vTaskDelay(int ms) { g_now_us += ms * 1000ULL; }
@@ -54,7 +53,6 @@ static uint64_t coffee_usb_ota_poc_main_boot_elapsed_us() { abort(); }
 static const char coffee_release_payload_id[] = "";
 struct InternalHeapSample { uint32_t free_bytes, largest_block; };
 static InternalHeapSample internal_heap_sample() { abort(); }
-static uint32_t storage_sample_stack() { return 4096; }
 #include "data_plane_ota_state.inc.hpp"
 #define fopen(path, mode) fopen(update_path(path).c_str(), mode)
 #define remove(path) remove(update_path(path).c_str())

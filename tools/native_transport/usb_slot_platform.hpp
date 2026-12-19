@@ -104,7 +104,9 @@ static void esp_restart() {
     ++restarts;
 }
 
-static uint32_t storage_sample_stack() {
+extern "C" void coffee_storage_transition(const char *) { assert(!s_lock); }
+extern "C" void coffee_storage_warning(uint32_t) { abort(); }
+extern "C" uint32_t coffee_storage_stack_free() {
     assert(!s_lock);
     ++samples;
     return 3456;

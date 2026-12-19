@@ -25,18 +25,12 @@ unsafe extern "C" {
         writer: &mut Context,
         update: &mut Context,
     );
-    fn coffee_storage_operation(name: *const c_char);
     fn coffee_storage_receive(request: &mut MaybeUninit<super::request_adapter::Request>) -> bool;
     fn coffee_storage_depth() -> i32;
     #[cfg(not(target_arch = "xtensa"))]
     fn coffee_sd_test_database() -> *const c_char;
-    #[link_name = "coffee_storage_sample"]
-    pub(super) safe fn sample();
     #[link_name = "coffee_storage_wait"]
     pub(super) safe fn wait();
-}
-pub(super) fn operation(name: &'static CStr) {
-    unsafe { coffee_storage_operation(name.as_ptr()) }
 }
 pub(super) fn depth() -> Option<u32> {
     u32::try_from(unsafe { coffee_storage_depth() }).ok()

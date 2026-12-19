@@ -10,21 +10,10 @@ use super::{
 use core::ffi::CStr;
 
 fn message<'a>(out: &'a mut [u8; 64], prefix: &[u8], code: i32, suffix: &[u8]) -> &'a CStr {
-    let mut digits = [0; 10];
-    let mut value = code.unsigned_abs();
-    let mut count = 0;
-    for digit in digits.iter_mut().rev() {
-        *digit = b'0' + (value % 10) as u8;
-        count += 1;
-        value /= 10;
-        if value == 0 {
-            break;
-        }
-    }
+    let mut digits = [0; 11];
     let bytes = prefix
         .iter()
-        .chain((code < 0).then_some(&b'-'))
-        .chain(digits.iter().skip(10 - count))
+        .chain(super::media::number(&mut digits, code))
         .chain(suffix);
     for (to, from) in out.iter_mut().take(63).zip(bytes) {
         *to = *from;
@@ -43,7 +32,7 @@ impl Startup {
     }
 
     fn unavailable(&self, error: &CStr, retry: &mut u64) -> bool {
-        io::health(2, Some(error));
+        super::health::database(Some(error));
         learning::load_stop(Err(error));
         learning::load_temperature(Err(error));
         *retry = now().wrapping_add(5_000_000);
@@ -98,7 +87,7 @@ impl Startup {
             return false;
         }
         *retry = 0;
-        io::health(1, None);
+        super::health::database(None);
         self.mark(c"sqlite_store_ready", c"ok", None);
         true
     }

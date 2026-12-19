@@ -130,7 +130,7 @@ impl Delivery<'_> {
             (false, false) => c"SQLite transaction failed",
             (false, true) => c"shot event transaction failed",
         };
-        self.health(2, fallback);
+        super::health::database(Some(self.store.diagnostic().unwrap_or(fallback)));
         if !ready {
             *self.retry = io::now().wrapping_add(5_000_000);
         }

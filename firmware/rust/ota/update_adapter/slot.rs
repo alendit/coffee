@@ -31,7 +31,6 @@ unsafe extern "C" {
     fn coffee_slot_hash_update(data: *const u8, len: u32) -> bool;
     fn coffee_slot_hash_end(out: &mut [u8; 32]) -> bool;
     fn coffee_slot_hash_free();
-    fn coffee_slot_receiving();
     fn coffee_slot_main(state: &mut u8) -> Option<Handle>;
     safe fn coffee_slot_health() -> u64;
     safe fn coffee_slot_mark_valid() -> bool;
@@ -49,7 +48,6 @@ unsafe extern "C" {
     fn coffee_slot_select_recovery() -> bool;
     fn coffee_slot_restart(delay_ms: u32);
     fn coffee_slot_yield();
-    fn coffee_slot_operation(name: *const c_char, active: bool);
     fn coffee_stage_metrics(out: &mut [u32; 3]);
     fn coffee_stage_panic(tx: &Id, release: &Id);
     safe fn coffee_stage_activity() -> u64;
@@ -110,7 +108,7 @@ pub(in crate::ota) fn remove(slot: u8) {
     unsafe { coffee_slot_remove(slot) }
 }
 pub(in crate::ota) fn receiving() {
-    unsafe { coffee_slot_receiving() }
+    crate::storage::health::operation(c"ota-poc-http-stream");
 }
 
 pub(in crate::ota) struct Storage(());
@@ -385,10 +383,11 @@ pub(in crate::ota) fn restart(delay_ms: u32) {
     unsafe { coffee_slot_restart(delay_ms) }
 }
 pub(in crate::ota) fn yield_storage() {
+    crate::storage::health::sample();
     unsafe { coffee_slot_yield() }
 }
 pub(in crate::ota) fn operation(name: &'static CStr, active: bool) {
-    unsafe { coffee_slot_operation(name.as_ptr(), active) }
+    crate::storage::health::transition(name, active)
 }
 pub(in crate::ota) fn health() -> u64 {
     coffee_slot_health()
@@ -432,7 +431,7 @@ impl Log {
     }
 }
 pub(in crate::ota) fn metrics() -> [u32; 3] {
-    let mut out = [0; 3];
+    let mut out = [crate::storage::health::sample(), 0, 0];
     unsafe {
         coffee_stage_metrics(&mut out);
     }

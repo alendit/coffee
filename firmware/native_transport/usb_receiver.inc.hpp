@@ -61,10 +61,6 @@ extern "C" void coffee_slot_hash_free() {
     mbedtls_sha256_free(&s_usb_ota_poc_receive_hash);
 }
 
-extern "C" void coffee_slot_receiving() {
-    storage_set_operation("ota-poc-http-stream", false);
-}
-
 extern "C" const esp_partition_t *coffee_slot_main(uint8_t *code) {
     const auto *running = esp_ota_get_running_partition();
     const auto *main = esp_partition_find_first(
@@ -132,16 +128,10 @@ extern "C" void coffee_slot_restart(uint32_t delay_ms) {
 }
 
 extern "C" void coffee_slot_yield() {
-    storage_sample_stack();
     vTaskDelay(1);
 }
 
-extern "C" void coffee_slot_operation(const char *name, bool active) {
-    storage_set_operation(name, active);
-}
-
 extern "C" void coffee_stage_metrics(uint32_t out[3]) {
-    out[0] = storage_sample_stack();
     const auto heap = internal_heap_sample();
     out[1] = heap.free_bytes;
     out[2] = heap.largest_block;

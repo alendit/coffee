@@ -1716,12 +1716,10 @@ int main() {
             extract_function(source, 'extern "C" bool coffee_query_available('),
             extract_function(source, 'extern "C" bool coffee_query_send('),
             extract_function(source, 'extern "C" bool coffee_data_plane_stop_learning_status('),
-            '#include "data_plane_shot_state.inc.hpp"',
+            '#include "data_plane_record_queue.inc.hpp"',
             '#include "data_plane_shot_store_events.inc.hpp"',
             extract_function(source, 'extern "C" void coffee_failure_shots('),
             extract_function(source, 'extern "C" bool coffee_failure_volume('),
-            extract_function(source, "void status_error("),
-            extract_function(source, "void storage_stage_error("),
             extract_function(source, 'extern "C" bool coffee_data_plane_status('),
             '#define mkdir test_directory',
             '#include "data_plane_shot_store_init.inc.hpp"',
@@ -1770,7 +1768,7 @@ int main() {
                     'extern "C" bool coffee_data_plane_pump_strength_status(',
                     '\nextern "C" bool coffee_data_plane_pump_interface_select('),
             extract(source, 'extern "C" bool coffee_storage_read(',
-                    'extern "C" void coffee_storage_sample('),
+                    'extern "C" uint32_t coffee_storage_stack_free('),
         ))
         harness = r'''
 #include "data_plane_workers.hpp"
@@ -2009,11 +2007,7 @@ static int xQueueReceive(coffee_shot_request_t *queue, coffee_shot_request_t *it
     s_shot_job_queue = nullptr;
     return pdTRUE;
 }
-static unsigned capture_attempts, flushes;
-static void storage_set_operation(const char *op) {
-    if (!strcmp(op, "log-flush")) ++flushes;
-    if (!strcmp(op, "flow-debug-store")) ++capture_attempts;
-}
+static unsigned flushes;
 static bool fail_capture_allocation;
 static unsigned capture_allocations;
 static void *heap_caps_calloc(size_t count, size_t size, uint32_t) {
@@ -2179,7 +2173,6 @@ extern "C" bool coffee_uart_storage_pop(coffee_capture_record_t *record) {
     return true;
 }
 #include "update_replay.hpp"
-extern "C" void coffee_storage_sample() {}
 extern "C" void coffee_storage_wait() { ++idle_waits; }
 extern "C" bool coffee_storage_test_finished() {
     coffee_data_plane_status_t snapshot = {};
@@ -2199,10 +2192,17 @@ extern "C" bool coffee_storage_test_finished() {
     case 2:
         assert(!storage.db.ready && mount_attempts == 1 && bus_attempts == 1);
         assert(snapshot.storage_state == 2 && strstr(snapshot.storage_error, "mount op=ESP_FAIL"));
+        assert(snapshot.storage_errors == 1 && snapshot.storage_stack_min_free_bytes == 2048);
+        // The queued history sample has been drained. The worker is
+        // idle even though the failed mount still degrades the media.
+        assert(!strcmp(snapshot.storage_operation,"idle") && !stack_warnings);
+        free_stack=2047;
         g_now_us += storage_turns == 1 ? 4999999ULL : 1ULL;
         break;
     case 3:
         assert(mount_attempts == 2 && !storage.db.ready && releases == 1);
+        assert(stack_warnings == 1 && snapshot.storage_stack_min_free_bytes == 2047);
+        free_stack=0;
         assert(snapshot.storage_state == 2 && strstr(snapshot.storage_error, "info op=ESP_FAIL errno=5 card=ESP_OK"));
         g_now_us += 4999999ULL; // relative to the end of the failed attempt
         break;
@@ -2213,6 +2213,9 @@ extern "C" bool coffee_storage_test_finished() {
     case 5:
         assert(mount_attempts == 3 && !storage.db.ready && releases == 1);
         assert(snapshot.storage_state == 1 && !snapshot.storage_error[0]);
+        assert(snapshot.storage_errors == 2 && snapshot.storage_stack_min_free_bytes == 0);
+        assert(!strcmp(snapshot.storage_operation,"idle"));
+        free_stack=4096;
         assert(journal_opens == 2);
         assert(storage.retry_at_us == g_now_us + 5000000ULL);
         kShotDataDirectory = repaired_directory;
@@ -2257,6 +2260,7 @@ extern "C" bool coffee_storage_test_finished() {
         break;
     case 12:
         assert(!s_shot_job_queue && idle_waits == 9);
+        assert(stack_samples>4 && stack_warnings==1 && snapshot.storage_stack_min_free_bytes==0);
         return true;
     default: abort();
     }
@@ -2406,20 +2410,29 @@ static bool shot_query_owner_notification_case() {
     kShotDataDirectory = missing;
     kShotDatabasePath = path;
     stage_count = 0;
+    portENTER_CRITICAL(&s_lock);
+    coffee_storage_bind_locked();
+    portEXIT_CRITICAL(&s_lock);
+    assert(!strcmp(storage_status().shot_store_error, "starting"));
+    const auto wakes_before = s_query_ui_wake_calls;
     assert(!initialize_shot_store(storage, true));
+    assert(s_query_ui_wake_calls == wakes_before+1);
+    assert(!initialize_shot_store(storage, false));
+    assert(s_query_ui_wake_calls == wakes_before+1);
     assert(!storage.db.ready && storage.retry_at_us == now_us() + 5000000ULL);
     assert(stage_count == 2 && !strcmp(stages[0].name,"sqlite_directory_enter") &&
            !strcmp(stages[1].name,"sqlite_directory_returned") &&
            !strcmp(stages[1].status,"degraded") && stages[1].failed);
     coffee_temperature_learning_runtime_status_t cold = {};
     assert(read_thermal(&cold) && !cold.loaded &&
-           !strcmp(cold.error,s_status.shot_store_error) &&
+           !strcmp(cold.error,storage_status().shot_store_error) &&
            !strncmp(cold.error,"database directory: errno ",26));
     kShotDataDirectory = directory;
     stage_count = 0;
     assert(initialize_shot_store(storage, true));
-    assert(storage.db.ready && !storage.retry_at_us && s_status.shot_store_state == 1 &&
-           !s_status.shot_store_error[0]);
+    assert(s_query_ui_wake_calls == wakes_before+2);
+    assert(storage.db.ready && !storage.retry_at_us && storage_status().shot_store_state == 1 &&
+           !storage_status().shot_store_error[0]);
     const char *expected[] = {"sqlite_directory_enter", "sqlite_open_migration_enter",
         "sqlite_open_migration_returned", "sqlite_selected_recipe_enter", "sqlite_store_ready"};
     assert(stage_count == 5);
@@ -2438,7 +2451,7 @@ static bool shot_query_owner_notification_case() {
     stage_count = 0;
     assert(!initialize_shot_store(storage, true));
     assert(!storage.db.ready && storage.retry_at_us == now_us() + 5000000ULL);
-    assert(s_status.shot_store_state == 2 && strstr(s_status.shot_store_error, "validate stop"));
+    assert(storage_status().shot_store_state == 2 && strstr(storage_status().shot_store_error, "validate stop"));
     assert(stage_count == 5 && stages[4].failed && !strcmp(stages[4].status, "degraded"));
     coffee_stop_learning_runtime_status_t invalid = {};
     assert(coffee_data_plane_stop_learning_status(&invalid) && !invalid.loaded);
@@ -2549,7 +2562,7 @@ static bool shot_query_owner_notification_case() {
     s_shot_event_queue = &incoming;
     assert(drain_shots(storage, true));
     assert(incoming.count == 1 && s_shot_job_queue && !s_query_ui_wake_calls);
-    assert(!has_loss() && !s_status.shot_store_error[0]);
+    assert(!has_loss() && !storage_status().shot_store_error[0]);
     assert(drain_shots(storage, true));
     assert(!incoming.count);
     s_shot_event_queue = nullptr;
@@ -4834,7 +4847,7 @@ static bool replay_client_during_shot(TelemetryState &telemetry, FakeQueue &queu
     assert(storage.retry_at_us == now_us() + 5000000ULL);
     storage.retry_at_us = 0;
     assert(!db.ready && coffee_sqlite_vfs_test_failures_consumed() == 1);
-    assert(s_status.shot_store_state == 2 && s_status.shot_store_error[0]);
+    assert(storage_status().shot_store_state == 2 && storage_status().shot_store_error[0]);
     issue(COFFEE_SHOT_REQUEST_TEMPERATURE_LEARNING_RESET, nullptr);
     assert(read_thermal(&thermal) &&
            thermal.reset_pending && !thermal.pending && thermal.loaded &&
@@ -4912,7 +4925,7 @@ static bool replay_client_during_shot(TelemetryState &telemetry, FakeQueue &queu
     coffee_shot_store_close(&db);
     assert(!initialize_shot_store(storage, true));
     assert(!db.ready && storage.retry_at_us == now_us() + 5000000ULL &&
-           s_status.shot_store_state == 2 && strstr(s_status.shot_store_error, "selected recipe read failed"));
+           storage_status().shot_store_state == 2 && strstr(storage_status().shot_store_error, "selected recipe read failed"));
     assert(stage_count == 5 && stages[4].failed &&
            !strcmp(stages[4].name, "sqlite_selected_recipe_returned"));
     assert(s_recipes.selected().recipe.revision == 2 && s_recipes.selected().recipe.pump_strength_percent == 65);
@@ -6126,10 +6139,10 @@ static bool flow_debug_storage_roundtrip_case() {
     (void)coffee_data_plane_brew_pump_decision_step(&scratch, &closing, &result);
     assert(slot < 0 && !coffee_capture_reserve(id));
     assert(coffee_data_plane_flow_debug_capture_status(&status) && !status.active);
-    assert(!coffee_debug_store(&storage.db) && !capture_attempts);
+    assert(!coffee_debug_store(&storage.db));
     coffee_capture_complete(other, nullptr);
     coffee_capture_complete(id, nullptr);
-    assert(!coffee_debug_store(&storage.db) && !capture_attempts);
+    assert(!coffee_debug_store(&storage.db));
     coffee_pump_flow_debug_command_t command = {};
     command.sent_us = 1550000;
     command.acknowledged_us = command.finished_us = 6010000;
@@ -6137,12 +6150,13 @@ static bool flow_debug_storage_roundtrip_case() {
     command.result = COFFEE_PUMP_FLOW_DEBUG_COMMAND_ACK;
     coffee_capture_complete(id, &command);
     s_pump.state.shot_active = 1;
-    assert(!coffee_debug_store(&storage.db) && !capture_attempts);
+    assert(!coffee_debug_store(&storage.db));
     s_pump.state.shot_active = 0;
     coffee_shot_store_t foreign = {};
-    assert(!coffee_debug_store(&foreign) && !capture_attempts);
+    assert(!coffee_debug_store(&foreign));
     // SQLite still has an open shot. The BUSY retry must retain the slot.
-    assert(!coffee_debug_store(&storage.db) && capture_attempts == 1);
+    assert(!coffee_debug_store(&storage.db));
+    assert(!strcmp(storage_status().storage_operation, "flow-debug-store"));
     // The second slot accepts a new shot while the first awaits retry.
     int8_t pending = -1, overflow = -1;
     coffee_capture_observe(&pending, true, other, 6100000, &s_pump.state.flow_settings,
@@ -6170,7 +6184,7 @@ static bool flow_debug_storage_roundtrip_case() {
     int detail_rc = coffee_shot_store_shot_detail(&storage.db,
         "flow-debug-shot", &stored_shot);
     if (detail_rc != SQLITE_OK) { fprintf(stderr, "debug detail=%d status=%u end=%llu %s\n", detail_rc, stored_shot.status, (unsigned long long)stored_shot.end_monotonic_us, storage.db.error); return false; }
-    assert(coffee_debug_store(&storage.db) && capture_attempts == 2);
+    assert(coffee_debug_store(&storage.db));
     assert(!coffee_debug_store(&storage.db));
     coffee_pump_flow_debug_page_t page = {};
     assert(coffee_shot_store_flow_debug_page(&storage.db, id, 0, 6, &page) == SQLITE_OK);

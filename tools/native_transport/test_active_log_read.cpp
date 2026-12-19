@@ -46,7 +46,6 @@ extern "C" bool coffee_log_receive(coffee_log_request_t *out) {
     return true;
 }
 extern "C" void coffee_slot_lock(bool enter) {assert(locked != enter); locked=enter;}
-extern "C" void coffee_storage_operation(const char *op) {assert(!locked && !strcmp(op,"log-range"));}
 extern "C" bool coffee_record_wall(int64_t *seconds,int32_t *){*seconds=1709183043;return true;}
 extern "C" const char *coffee_host_sd_path(const char *path){assert(!locked);return path;}
 static void refresh_catalog(){
@@ -118,12 +117,6 @@ static bool fail_flush = false;
 static bool fail_fsync = false;
 static bool fail_read = false;
 static bool read_attempted = false;
-static char last_status_error[80] = {};
-
-extern "C" void coffee_sd_error(const char *message) {
-    snprintf(last_status_error, sizeof(last_status_error), "%s", message);
-}
-
 extern "C" uint64_t coffee_slot_clock() {
     static uint64_t clock = 0;
     return ++clock;
@@ -356,7 +349,11 @@ int main() {
     assert_failed(5, "log sync failed");
     assert(fsync_calls == 2);
     assert(listed_size(active_name) == previous_size);
-    assert(strcmp(last_status_error, "SD sync failed") == 0);
+    coffee_slot_lock(true);
+    coffee_storage_snapshot_locked(&s_status);
+    coffee_slot_lock(false);
+    assert(!strcmp(s_status.storage_operation, "log-range"));
+    assert(s_status.storage_state == 2 && !strcmp(s_status.storage_error, "SD sync failed"));
     fail_flush = false;
 
     fail_fsync = true;

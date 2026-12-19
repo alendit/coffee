@@ -276,10 +276,10 @@ impl Writer {
             if self.open(name, path, 0) {
                 return true;
             }
-            io::error(c"cannot open capture log");
+            super::health::error(c"cannot open capture log");
             return false;
         }
-        io::error(c"capture filename space exhausted");
+        super::health::error(c"capture filename space exhausted");
         false
     }
     #[inline(never)]
@@ -314,7 +314,7 @@ impl Writer {
             p.max_flush = p.max_flush.max(elapsed)
         });
         if !ok {
-            io::error(if durable {
+            super::health::error(if durable {
                 c"SD sync failed"
             } else {
                 c"SD flush failed"
@@ -360,12 +360,12 @@ impl Writer {
         if !mounted {
             return true;
         }
-        io::operation(c"capture-write");
+        super::health::operation(c"capture-write");
         let Some((line, file)) = record
             .encode(json)
             .and_then(|line| Some((line, self.reserve(line.len() as u64)?)))
         else {
-            io::error(c"capture log limit or encoder error");
+            super::health::error(c"capture log limit or encoder error");
             return true;
         };
         let start = now();
@@ -373,7 +373,7 @@ impl Writer {
         let elapsed = now().wrapping_sub(start);
         if let Err((n, errno, stream)) = result {
             super::failures::capture(&self.active, errno, stream, n, line.len(), elapsed);
-            io::error(c"capture log write failed");
+            super::health::error(c"capture log write failed");
             return true;
         }
         self.bytes += line.len() as u64;
@@ -394,7 +394,7 @@ impl Writer {
         let Some(request) = io::receive() else {
             return false;
         };
-        io::operation(c"log-range");
+        super::health::operation(c"log-range");
         if !mounted {
             payload::error(request.job_id, b"storage is unavailable")
         } else if let Err(error) = self.read(scratch, &request) {

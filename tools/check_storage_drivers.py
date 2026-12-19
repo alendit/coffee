@@ -61,9 +61,10 @@ RESOURCE_IO = {"coffee_file_size", "coffee_file_seek", "coffee_file_open", "coff
                "fwrite", "fflush", "fileno", "fsync", "fclose", "ftell", "fgetc", "fputc", "rename"}
 WORKSPACE = "<coffee::storage::worker_adapter::Workspace>::"
 LAYOUT = [2048, 36744, 0]
+HEALTH = "coffee::storage::health::"
 SD_ADAPTERS = {
     "coffee_sd_bus", "coffee_sd_mount", "coffee_sd_info", "coffee_sd_logs",
-    "coffee_sd_ready", "coffee_sd_failure", "coffee_sd_error", "coffee_sd_bus_error",
+    "coffee_sd_error_name",
     "sdmmc_get_status", "esp_vfs_fat_sdcard_unmount",
 }
 

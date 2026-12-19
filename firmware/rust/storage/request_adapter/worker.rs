@@ -128,7 +128,6 @@ impl Store {
 unsafe extern "C" {
     safe fn coffee_data_plane_control_owner_wake_ui();
     fn coffee_storage_detail(owner: Handle) -> *const c_char;
-    fn coffee_storage_health(owner: Handle, state: u8, fallback: *const c_char);
 }
 
 pub(in crate::storage) fn wake() {
@@ -179,7 +178,7 @@ impl Query {
         (!s.is_empty()).then_some(s)
     }
     pub(in crate::storage) fn degraded(&self, message: &CStr) {
-        unsafe { coffee_storage_health(self.owner, 2, message.as_ptr()) }
+        crate::storage::health::database(Some(self.detail().unwrap_or(message)))
     }
 }
 

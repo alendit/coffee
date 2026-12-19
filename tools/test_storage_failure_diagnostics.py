@@ -92,7 +92,6 @@ extern "C" void coffee_slot_lock(bool enter) {
     else portEXIT_CRITICAL(&s_lock);
 }
 extern "C" bool coffee_record_wall(int64_t *seconds,int32_t *){*seconds=1709183043;return true;}
-extern "C" void coffee_sd_error(const char *error){assert(!strcmp(error,"capture log write failed"));}
 extern "C" void coffee_log_identity(char *,char *,char *,char *){}
 extern "C" void coffee_uart_storage_queue_snapshot(uint32_t *depth,
         uint32_t *high_water, uint32_t *dropped) {
@@ -132,9 +131,6 @@ extern "C" bool coffee_uart_storage_pop(coffee_capture_record_t *record) {
     record->length=1;
     return true;
 }
-extern "C" void coffee_storage_operation(const char *operation) {
-    assert(!strcmp(operation, "capture-write"));
-}
 int main(int argc, char **) {
     const bool unrelated_error = argc > 1;
     coffee_storage_failure_diagnostics_t snapshot_copy = {};
@@ -150,6 +146,12 @@ int main(int argc, char **) {
     assert(coffee_data_plane_storage_failure_diagnostics(&snapshot_copy));
     assert(!snapshot_copy.first_capture_failure.valid && !s_sd_info_calls);
     assert(capture(true));
+    coffee_slot_lock(true);
+    coffee_storage_snapshot_locked(&s_status);
+    coffee_slot_lock(false);
+    assert(s_status.storage_state == 2 && s_status.storage_errors == 1);
+    assert(!strcmp(s_status.storage_operation, "capture-write"));
+    assert(!strcmp(s_status.storage_error, "capture log write failed"));
     assert(coffee_data_plane_storage_failure_diagnostics(&snapshot_copy));
     const coffee_capture_storage_failure_t first_capture =
         snapshot_copy.first_capture_failure;

@@ -6,7 +6,6 @@ use super::{
     logs,
     request_adapter::now,
     resource_adapter::{Row, locked},
-    worker_adapter,
 };
 use crate::snapshots::DataPlaneStatus;
 use core::ffi::CStr;
@@ -196,7 +195,7 @@ pub(super) fn drain(mounted: bool, scratch: &mut super::log_adapter::Arena) -> b
     let Some(row) = locked(|pool| pool.ready.pop()) else {
         return false;
     };
-    worker_adapter::operation(c"resource-history");
+    super::health::operation(c"resource-history");
     let (result, elapsed) = if mounted {
         let start = now();
         let result = append(row.bytes());

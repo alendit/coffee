@@ -156,7 +156,6 @@ static bool sync_file(FILE *file) {
     return !s_fail_sync && fflush(file) == 0;
 }
 
-static void storage_set_operation(const char *, bool) {}
 
 extern "C" bool commit_authority(
     const coffee_usb_ota_poc_record_t *record) {
