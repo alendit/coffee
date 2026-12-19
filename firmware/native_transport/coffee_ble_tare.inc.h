@@ -22,9 +22,16 @@ static void mark_tare_unknown(int status) {
         (uint64_t)esp_timer_get_time(), status);
 }
 
-static void tare_write_receipt(uint64_t received, int result) {
+static void tare_write_receipt(const coffee_radio_link_t *link) {
     coffee_tare_view_t view;
+    uint64_t received = link->received_us;
+    int result = link->status;
     portENTER_CRITICAL(&owner_mux);
+    if (!live.connected || disconnect_pending || link->connection != connection_handle ||
+        link->generation != live.generation) {
+        portEXIT_CRITICAL(&owner_mux);
+        return;
+    }
     const coffee_tare_input_t receipt = {
         .generation = live.sample.generation, .sequence = live.sample.sequence,
         .received_us = received, .result = result,

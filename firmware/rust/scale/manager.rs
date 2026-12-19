@@ -1,6 +1,7 @@
 //! The manager is the only consumer of both radio queues and the raw
 //! notification ring. No mutex is held while decoding or recording.
 #![forbid(unsafe_code)]
+mod callback;
 mod link;
 use super::gatt::Gatt;
 use super::lifecycle_adapter::manager as with_lifecycle;
@@ -72,10 +73,12 @@ impl Manager<'_> {
         for _ in 0..limit {
             self.turn.dial = 0;
             self.turn.link.kind = 0;
+            self.turn.source.kind = 0;
             self.turn.sequence = self.processor.latest.sequence;
             if self.io(operation) == 0 {
                 break;
             }
+            self.callback();
             self.link();
             if self.turn.dial != 0 {
                 self.turn.generation = self.processor.new_generation();

@@ -278,6 +278,20 @@ int coffee_scale_service(uint8_t command, coffee_radio_turn_t *turn,
         process_event(&callback, turn);
         return 1;
     }
+    case COFFEE_RADIO_TIMER_REPLY: {
+        const coffee_radio_link_t *link = &turn->link;
+        portENTER_CRITICAL(&owner_mux);
+        if (live.connected && !disconnect_pending && connected_device_set &&
+            link->connection == connection_handle && link->generation == live.generation)
+            (void)coffee_timer_receipt(&brew_timer_owner, link->generation,
+                connected_device.type, connected_device.val, COFFEE_BOOKOO_TIMER_COMMAND_NONE,
+                link->status, link->received_us);
+        portEXIT_CRITICAL(&owner_mux);
+        break;
+    }
+    case COFFEE_RADIO_TARE_REPLY:
+        tare_write_receipt(&turn->link);
+        break;
     case COFFEE_RADIO_CONNECT: {
         ble_addr_t peer = { .type = turn->address_type };
         memcpy(peer.val, turn->address, sizeof(peer.val));

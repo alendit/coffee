@@ -29,6 +29,20 @@
 #define COFFEE_RADIO_READY 24U
 #define COFFEE_RADIO_PROBE_RESULT 25U
 #define COFFEE_RADIO_CLOCK 26U
+#define COFFEE_RADIO_TIMER_REPLY 27U
+#define COFFEE_RADIO_TARE_REPLY 28U
+
+#define COFFEE_RADIO_RX_SETUP 7U
+#define COFFEE_RADIO_RX_PEER 8U
+#define COFFEE_RADIO_RX_SERVICE 9U
+#define COFFEE_RADIO_RX_CHARACTERISTIC 10U
+#define COFFEE_RADIO_RX_DESCRIPTOR 11U
+#define COFFEE_RADIO_RX_WRITE 12U
+#define COFFEE_RADIO_SUBSCRIBE_WRITE 1U
+#define COFFEE_RADIO_TARE_WRITE 2U
+#define COFFEE_RADIO_TIMER_RECEIPT 3U
+#define COFFEE_RADIO_PROBE_WRITE 4U
+#define COFFEE_RADIO_PROBE_DESC 1U
 
 // The request queue and its receipt share owner_mux. Planning a request
 // cannot change the prior disposition if the queue rejects the send.
@@ -57,8 +71,14 @@ typedef struct {
 
 typedef struct { uint64_t opaque[6]; } coffee_tare_t;
 
-// A detached callback has already passed the live connection fence.
-// Never expose or borrow the manager's GATT state to report diagnostics.
+// The manager classifies raw GATT callbacks against one locked snapshot.
+// Driver completions carry their original generation, never a borrowed link.
+typedef struct {
+    uint32_t generation;
+    uint16_t connection, channel, peer_mtu;
+    uint8_t kind, subkind;
+    bool connected, disconnecting, probe;
+} coffee_radio_source_t;
 #define COFFEE_RADIO_LINK_BEGIN 1U
 #define COFFEE_RADIO_LINK_MTU 2U
 #define COFFEE_RADIO_LINK_PEER 3U
@@ -119,6 +139,7 @@ typedef struct {
 typedef struct {
     coffee_radio_config_t config;
     coffee_radio_link_t link;
+    coffee_radio_source_t source;
     coffee_radio_handles_t handles;
     uint64_t now_us;
     uint64_t deadlines[5];

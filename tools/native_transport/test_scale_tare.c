@@ -94,6 +94,12 @@ static int admit(uint32_t acknowledge, bool automatic) {
     return status;
 }
 
+static void deliver(uint64_t received, int result) {
+    tare_write_receipt(&(coffee_radio_link_t){
+        .connection = 7, .generation = 3, .received_us = received, .status = result,
+    });
+}
+
 int main(void) {
     scale_connect();
     live.connected = true;
@@ -112,7 +118,15 @@ int main(void) {
     observe(&sample, 2001);
     assert(count == 2 && read_tare().state == COFFEE_SCALE_TARE_SUBMITTED);
     live.sample.sequence = 11;
-    tare_write_receipt(2000, 0);
+    // The disconnect fence can change after the queue snapshot.
+    disconnect_pending = true;
+    deliver(1998, 0);
+    disconnect_pending = false;
+    ++live.generation;
+    deliver(1999, 0);
+    --live.generation;
+    assert(count == 2 && read_tare().state == COFFEE_SCALE_TARE_SUBMITTED);
+    deliver(2000, 0);
     assert(read_tare().deadline_us == 2502000 && read_tare().sequence == 11);
     assert(count == 3 && reasons[2] == COFFEE_SHOT_SCALE_REASON_TARE_TRANSPORT_COMPLETE);
     assert(admit(1, false) == TARE_REFUSED);
@@ -136,7 +150,7 @@ int main(void) {
     full = false;
     assert(admit(1, false) == TARE_ACCEPTED && queued.acknowledge_tare_id == 1);
     submit_tare(&queued, 1001);
-    tare_write_receipt(2000, 0);
+    deliver(2000, 0);
     sample.valid = false;
     observe(&sample, 2501999);
     assert(read_tare().pending);
@@ -147,11 +161,11 @@ int main(void) {
         assert(admit(0, true) == TARE_ACCEPTED && queued.acknowledge_tare_id == ticket);
         write_result = stage == 3 ? 77 : 0;
         if (stage) submit_tare(&queued, 1001);
-        if (stage == 2 || stage == 4) tare_write_receipt(2000, stage == 4 ? 77 : 0);
+        if (stage == 2 || stage == 4) deliver(2000, stage == 4 ? 77 : 0);
         mark_tare_unknown(66);
         unsigned end = count;
         mark_tare_unknown(90);
-        tare_write_receipt(2001, 0);
+        deliver(2001, 0);
         assert(count == end && reasons[count-1] == COFFEE_SHOT_SCALE_REASON_TARE_UNKNOWN);
         assert(read_tare().result == (stage >= 3 ? 77 : 66));
         assert(admit(ticket, false) == TARE_REFUSED);

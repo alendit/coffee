@@ -96,9 +96,6 @@ class NativeOwnerSeamTests(unittest.TestCase):
         self.assertIn("if (!current_attempt) return;", connection)
         self.assertIn("event->connection_generation", connection)
         self.assertIn("COFFEE_SCALE_STAGE_MTU_EXCHANGE", connection)
-        current = function_body(NATIVE,
-            "static bool callback_connection_is_current(")
-        self.assertIn("event->connection_generation == live.generation", current)
         for signature in (
             "static int service_discovery_callback(",
             "static int characteristic_discovery_callback(",
@@ -283,8 +280,6 @@ class NativeOwnerSeamTests(unittest.TestCase):
         self.assertIn("COFFEE_BLE_MTU_SETUP_TIMEOUT_US", advance)
         self.assertIn("tare_diagnostic_busy_locked()", advance)
 
-        callback = function_body(NATIVE, "static void process_write_event(")
-        self.assertIn("WRITE_BREW_TIMER", callback)
         timeout = function_body(NATIVE, "static void process_timers(")
         self.assertIn("coffee_bookoo_timer_expire", timeout)
         self.assertIn("begin_reconnect(ESP_ERR_TIMEOUT)", timeout)

@@ -321,8 +321,7 @@ int main(void) {{
         self.assertNotIn("BOOKOO_PLAIN_TARE", readback)
 
         subscription = source.index("static void publish_stream_ready(")
-        next_write = source.index("static void process_write_event(", subscription)
-        branch = source[subscription:next_write]
+        branch = source[subscription:source.index("\n}", subscription)]
         self.assertLess(branch.index("submit_scale_quality"),
                         branch.index("start_cccd_readback"))
         self.assertIn("COFFEE_BLE_ATT_RX_DIAG", branch)
