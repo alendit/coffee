@@ -1,6 +1,7 @@
 """Follow synchronous ESP32-S3 driver calls in the actual linked image."""
 
 from collections import deque
+from copy import copy
 import hashlib
 import os
 from pathlib import Path
@@ -116,6 +117,60 @@ def shot_submission_depth(frames, paths):
     return prefix + paths["Platform " + SHOT_SUBMIT]["depth_bytes"]
 
 
+def rom_costs():
+    return {hex(pc): size for veneer, (_, body, size) in xt.ROM_LEAVES.items()
+            for pc in (veneer, body)}
+
+
+def verify_peaks(graph, known):
+    for addr, node in sorted(graph.items(), key=lambda item: item[1]["peak_bytes"]):
+        frame = node["frame_bytes"]
+        extra = 32 if node["name"] == "s_i2c_start_end_command" else panel.row_limit(node["name"])
+        if (type(frame) is not int or frame < 16 + extra or frame % 16
+                or node["dynamic_bytes"] != extra or any(c not in known for c in node["callees"])):
+            raise ValueError(f"unresolved platform frame at {addr}")
+        peak = frame + max((known[c] for c in node["callees"]), default=0)
+        if peak != node["peak_bytes"]:
+            raise ValueError(f"incorrect platform peak at {addr}")
+        known[addr] = peak
+
+
+def wifi_costs(data):
+    """Reconstruct the shutdown hook independently of guarded radio logging."""
+    graph = data["wifi_stop"]
+    known = rom_costs()
+    bounds = data["storage_boundaries"]
+    sink, = [pc for pc, entry in bounds.items() if entry["name"] == "vprintf"]
+    frame, = [entry["frame_bytes"] for entry in bounds.values() if entry["name"] == "esp_restart"]
+    known[sink] = bounds[sink]["frame_bytes"]
+    if graph.keys() & known.keys():
+        raise ValueError("overlapping Wi-Fi shutdown entry")
+    verify_peaks(graph, known)
+    root, = [pc for pc, node in graph.items() if node["name"] == "esp_wifi_stop"]
+    entered = io.live_prefixes(graph, root, frame)
+    if not graph.keys() <= entered.keys() or sink not in entered:
+        raise ValueError("unreachable Wi-Fi shutdown call or formatter")
+    # Require both output choices and both logging callbacks. In particular
+    # a receipt from the guarded startup walk cannot stand in for this one.
+    names = {node["name"] for node in graph.values()}
+    required = {*ble.radio.CONTEXTS, "ieee80211_ioctl", "pp_post", "wifi_log", "esp_log_writev",
+                "esp_log_va", "vprintf_null", "reset_cs_thres", "read_hw_noisefloor"}
+    if missing := required - names:
+        raise ValueError(f"missing Wi-Fi shutdown operations {sorted(missing)}")
+    for pc, node in graph.items():
+        name = node["name"]
+        shared = data["functions"].get(pc)
+        if shared and (shared["frame_bytes"] != node["frame_bytes"] or shared["name"] != name or
+                       not set(shared["callees"]) <= set(node["callees"])):
+            raise ValueError(f"inconsistent Wi-Fi shutdown function at {pc}")
+        children = {graph[target]["name"] for target in node["callees"] if target in graph}
+        if name in {"coffee_wifi_log", "coffee_wifi_logv"} and "esp_log_writev" not in children:
+            raise ValueError("missing unguarded Wi-Fi logger")
+        if name == "esp_log_va" and (sink not in node["callees"] or "vprintf_null" not in children):
+            raise ValueError("unverified Wi-Fi shutdown sinks")
+    return frame + known[root], entered[sink]
+
+
 def verify(rust):
     """Reconstruct driver peaks from the linked receipt and closed Rust roots."""
     data = rust["platform"]
@@ -167,16 +222,13 @@ def verify(rust):
                     or node["frame_bytes"] != rust_node["frame_bytes"]
                     or set(node["callees"]) != set(rust_node["callees"]) | imports.keys() | dynamic):
                 raise ValueError(f"inconsistent shared graph at {addr}")
-    for addr, node in sorted(graph.items(), key=lambda item: item[1]["peak_bytes"]):
-        frame = node["frame_bytes"]
-        extra = 32 if node["name"] == "s_i2c_start_end_command" else panel.row_limit(node["name"])
-        if (type(frame) is not int or frame < 16 + extra or frame % 16
-                or node["dynamic_bytes"] != extra or any(c not in known for c in node["callees"])):
-            raise ValueError(f"unresolved platform frame at {addr}")
-        peak = frame + max((known[c] for c in node["callees"]), default=0)
-        if peak != node["peak_bytes"]:
-            raise ValueError(f"incorrect platform peak at {addr}")
-        known[addr] = peak
+    verify_peaks(graph, known)
+    depth, prefix = wifi_costs(data)
+    limit = restart_limit(rust)
+    if (depth > limit or rust["selected_task_paths"].get("Restart Wi-Fi stop") != {
+            "depth_bytes": depth, "available_bytes": limit} or
+            rust.get("required_shutdown_subtree_limits_bytes") != {"vprintf": limit - prefix}):
+        raise ValueError("unverified Wi-Fi shutdown stack")
     for name, root in roots.items():
         addr = root["address"]
         path = rust["selected_task_paths"].get("Platform " + name)
@@ -1131,6 +1183,7 @@ class Platform:
     """Derive closed native graphs. No unknown indirect edges or cut points."""
 
     frame_type = Frame
+    guarded_logging = True
 
     def __init__(self, objdump, elf, symbols, frames, rust):
         self.objdump = Path(objdump)
@@ -1445,7 +1498,8 @@ class Platform:
         info.read_words = lambda base, length: self.words(elf, base, length)
         try:
             targets = set()
-            guards = ble.radio.MARKERS if name in ble.radio.CONTEXTS else (None,)
+            guards = (ble.radio.MARKERS if self.guarded_logging and name in ble.radio.CONTEXTS
+                      else (None,))
             if name == ble.radio.DELETE:
                 guards = (None, ble.radio.CLEANUP)
             for guard in guards:
@@ -1492,6 +1546,19 @@ class Platform:
                 self.visit(pc)
                 pending.extend(sorted(self.edges[pc]))
         self.depths = xt.peaks(self.edges, self.sizes, self.leaves)
+
+    def wifi_stop(self):
+        # The shutdown callers run on the boot, storage or watchdog task.
+        # Neither the scale nor the panel marker can suppress a diagnostic
+        # on their behalf. Do a fresh walk without either guard. In
+        # particular, do not reuse cached callees of the guarded wrappers.
+        shutdown = copy(self)
+        shutdown.guarded_logging = False
+        shutdown.edges, shutdown.names, shutdown.sizes, shutdown.dynamic = {}, {}, {}, {}
+        shutdown.leaves = {int(pc, 16): size for pc, size in rom_costs().items()}
+        io.boundaries(shutdown, xt, {"vprintf"})
+        shutdown.expand([self.by_name["esp_wifi_stop"][0]])
+        return shutdown.evidence()["functions"]
 
     def bound(self, address):
         if address not in self.depths:

@@ -649,6 +649,12 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission, evidence_path=N
         platform.charge(entry, platform.by_name[entry][0], restart_frame,
                         check_platform_stack.restart_limit(evidence), paths)
     data.update(platform.evidence())
+    data["wifi_stop"] = platform.wifi_stop()
+    depth, live = check_platform_stack.wifi_costs(data)
+    limit = check_platform_stack.restart_limit(evidence)
+    check("Restart Wi-Fi stop", depth, limit)
+    evidence["required_shutdown_subtree_limits_bytes"] = {"vprintf": limit - live}
+    print(f"Wi-Fi shutdown requires vprintf and all descendants to fit in {limit - live} B")
     if evidence_path is not None:
         evidence_path.write_text(json.dumps(evidence, sort_keys=True))
     print("PASS: checked paths fit. Startup, storage, receiver and watchdog library limits remain conditional.")

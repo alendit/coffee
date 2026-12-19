@@ -223,6 +223,27 @@ class FirmwareReceiptTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unexpected SQLite config calls"):
                 sqlite.bind(owner, platform.ble)
 
+    def test_shutdown_keeps_the_logger_when_scale_and_panel_guards_are_absent(self):
+        # Both guarded owner walks suppress logging at this wrapper. Reusing
+        # their successors during shutdown would silently lose the longer
+        # of two routes to the formatter, even though the other still logs.
+        from tools.check_platform_stack import rom_costs, wifi_costs
+        work = Path(os.environ["COFFEE_BUILD_WORKSPACE"])
+        data = json.loads((work / "stack-checks/result.json").read_text())["rust"]["platform"]
+        wifi_costs(data)
+        graph = data["wifi_stop"]
+        wrapper, = [v for v in graph.values() if v["name"] == "coffee_wifi_log"]
+        emit, = [pc for pc, v in graph.items() if v["name"] == "esp_log_writev"]
+        wrapper["callees"].remove(emit)
+        # Recompute every peak so a simple arithmetic check will still pass.
+        known = rom_costs()
+        known.update({pc: v["frame_bytes"] for pc, v in data["storage_boundaries"].items()})
+        for pc, node in sorted(graph.items(), key=lambda pair: pair[1]["peak_bytes"]):
+            known[pc] = node["peak_bytes"] = node["frame_bytes"] + max(
+                (known[child] for child in node["callees"]), default=0)
+        with self.assertRaisesRegex(ValueError, "missing unguarded Wi-Fi logger"):
+            wifi_costs(data)
+
     def test_watchdog_covers_unbuffered_output_after_console_allocation_failure(self):
         # The former watchdog budget admitted the first vprintf frame.
         # It could not cover both activations plus the stream lock.

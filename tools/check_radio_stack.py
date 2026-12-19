@@ -576,6 +576,10 @@ def branch(frame, op, args, facts):
 # This gates frame recognition only. Calls and instructions must still
 # pass the same reachability and register checks as functions with CFI.
 RADIO_FRAMES = {
+    "esp_wifi_stop": (363, 48),
+    "reset_cs_thres": (39, 32),
+    "set_rx_sense": (428, 32),
+    "read_hw_noisefloor": (22, 32),
     "API_vhci_host_register_callback": (20, 32),
     "_xt_coproc_release": (65, 16),
     "advFilter_stack_enableDupExcListVsCmd": (22, 32),

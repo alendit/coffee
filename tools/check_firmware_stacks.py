@@ -183,7 +183,7 @@ def verify_rust_bounds(rust, *, recovery=False):
     limits = rust["required_external_subtree_limits_bytes"]
     name = min(limits, key=limits.get)
     print(f"{len(limits)} conditional storage subtrees. Tightest limit {limits[name]} B at {name}.")
-    for task in ("watch", "receiver", "start", "trial"):
+    for task in ("watch", "receiver", "start", "trial", "shutdown"):
         for name, size in sorted(rust[f"required_{task}_subtree_limits_bytes"].items()):
             print(f"{task} requires a complete bound of {size} B or less at {name}.")
     margin, path = min((v["available_bytes"] - v["depth_bytes"], k) for k, v in paths.items())
@@ -244,26 +244,30 @@ def verify_linked_frames(raw, rust, recovery):
             raise ValueError(f"linked ENTRY frame mismatch at {name}")
         return (instruction >> 12) * 8
 
-    for group in (rust["functions"], platform["functions"], boundaries, prefix):
+    shutdown_graph = {} if recovery else platform["wifi_stop"]
+    for group in (rust["functions"], platform["functions"], shutdown_graph, boundaries, prefix):
+        native = group is platform["functions"] or group is shutdown_graph
         for addr, node in group.items():
             pc = int(addr, 16)
             name = node["name"]
-            if (name in expected or name in {"app_main", "esp_sync_timekeeping_timers", "vTaskSuspendAll"}
+            if (name in expected or name in {"app_main", "esp_sync_timekeeping_timers", "vTaskSuspendAll", "esp_wifi_stop"}
                     or group is boundaries
                     or (recovery and name in spec.RECOVERY_DRIVERS)):
                 if linked.get(name) != {pc}:
                     raise ValueError(f"unverified ELF symbol address for {name}")
-            if group is platform["functions"] and 0x40000000 <= pc < 0x40080000:
+            if native and 0x40000000 <= pc < 0x40080000:
                 continue
-            extra = node["dynamic_bytes"] if group is platform["functions"] else 0
+            extra = node["dynamic_bytes"] if native else 0
             if frame(pc, name) + extra != node["frame_bytes"]:
                 raise ValueError(f"linked ENTRY frame mismatch at {name}")
 
     if not recovery:
         if __package__:
             from .check_storage_startup_stack import verify_storage_depths
+            from .check_platform_stack import wifi_costs
         else:
             from check_storage_startup_stack import verify_storage_depths
+            from check_platform_stack import wifi_costs
 
         def read_entry(name, matches):
             addresses = [pc for symbol, pcs in linked.items() if matches(symbol) for pc in pcs]
@@ -288,14 +292,9 @@ def verify_linked_frames(raw, rust, recovery):
             raise ValueError("unverified formatter lock")
         prefix = entry("vprintf") + 2 * entry("_vfprintf_r") + entry("__sbprintf")
         reserve = prefix + locks[0][1]["peak_bytes"]
-        # A registered Wi-Fi shutdown hook can log while posting the stop
-        # request. Neither the radio startup nor display read guard applies.
-        # Reserve the linked ENTRY frames of this candidate chain even if
-        # a particular request never logs. This checks space, not reachability
-        # or completeness of the vendor code's indirect call graph.
-        shutdown = sum(entry(name) for name in (
-            "esp_restart", "esp_wifi_stop", "ieee80211_ioctl", "pp_post",
-            "wifi_log", "coffee_wifi_log", "esp_log_writev", "esp_log_va"))
+        # Compute the largest retained prefix over all linked shutdown
+        # paths, independently of the direct logging budget on this task.
+        _, shutdown = wifi_costs(platform)
         for caller in ("watch", "start", "trial", "external"):
             limits = rust[f"required_{caller}_subtree_limits_bytes"]
             limit = limits["vprintf"]

@@ -88,17 +88,9 @@ def boundaries(owner, xt, entries=OPEN):
     return result
 
 
-def requirements(data, available, task=TASK):
-    """Longest incoming live prefix on every path from the actual task."""
-    graph = data["functions"]
-    entered = {data["roots"][task]["address"]: 0}
-    label, expected = {
-        RECEIVER: ("receiver_boundaries", SOCKETS),
-        WATCH: ("storage_boundaries", RESTART),
-        START: ("storage_boundaries", RESTART),
-        TRIAL: ("storage_boundaries", RESTART),
-        TASK: ("storage_boundaries", OPEN),
-    }[task]
+def live_prefixes(graph, root, prefix=0):
+    """Propagate the largest sum of retained frames before each entry."""
+    entered = {root: prefix}
     # Each parent has strictly greater peak than its children in the checked
     # positive-frame DAG. All incoming costs settle before we propagate them.
     for pc in sorted(graph, key=lambda a: -graph[a]["peak_bytes"]):
@@ -108,7 +100,20 @@ def requirements(data, available, task=TASK):
         next_depth = entered[pc] + node["frame_bytes"]
         for target in node["callees"]:
             entered[target] = max(entered.get(target, 0), next_depth)
+    return entered
 
+
+def requirements(data, available, task=TASK):
+    """Longest incoming live prefix on every path from the actual task."""
+    graph = data["functions"]
+    label, expected = {
+        RECEIVER: ("receiver_boundaries", SOCKETS),
+        WATCH: ("storage_boundaries", RESTART),
+        START: ("storage_boundaries", RESTART),
+        TRIAL: ("storage_boundaries", RESTART),
+        TASK: ("storage_boundaries", OPEN),
+    }[task]
+    entered = live_prefixes(graph, data["roots"][task]["address"])
     limits = {}
     for pc, entry in data[label].items():
         name = entry["name"]
