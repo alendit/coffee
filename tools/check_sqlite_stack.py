@@ -247,8 +247,12 @@ def is_strftime_literal(owner, pc):
     prev, length = owner.by_name["timediffFunc"]
     start, size = owner.by_name["strftimeFunc"]
     word = pc - 1
-    strings = {start - 56: b"pm\x00", start - 4: b"%02d:%02d:%02d\x00"}
-    if (word not in strings or start % 4 or prev + length != start - 69
+    strings = {
+        -68: b"%02d", -64: b"%2d", -60: b"PM", -56: b"pm", -52: b"AM", -48: b"am",
+        -40: b"%06.3f", -36: b"%04d-%02d-%02d", -24: b"%04d", -20: b"%03d",
+        -16: b"%.16g", -12: b"%02d:%02d", -8: b"%.3f", -4: b"%02d:%02d:%02d",
+    }
+    if (word - start not in strings or start % 4 or prev + length != start - 69
             or any(a < start and a + n > prev + length
                    for a, (n, _) in owner.symbols.items())):
         return False
@@ -305,7 +309,7 @@ def is_strftime_literal(owner, pc):
                for _, op, args in body.values()):
         return False
     address = owner._word(owner.elf, word)
-    expected = strings[word]
+    expected = strings[word - start] + b"\x00"
     if not 0x3c000000 <= address <= 0x3e000000 - len(expected):
         return False
     data = owner.words(owner.elf, address & ~3, (address % 4 + len(expected) + 3) & ~3)
@@ -361,15 +365,20 @@ def bind(owner, rules):
     # Include references outside the roots walked for task bounds. The two
     # internal recursive calls belong to GETMALLOC and GETPCACHE2, which
     # are not requested here. Any reachable self-call fails the DAG check.
-    listing = subprocess.check_output([owner.objdump, "-d", owner.elf], text=True)
-    found = {int(m[1], 16) for m in re.finditer(
-        rf"^([0-9a-f]+):[^\n]*\b{config:x} <sqlite3_config>", listing, re.M)}
+    # After padding, a linear sweep can both invent a load of the
+    # setter and skip a real call (e.g. select_rtc_slow_clk). Scan
+    # every byte, following L32R to the *value* of the aligned word.
+    found = {pc for pc, _ in rules.radio._operands(owner, {CONFIG: len(literals)}, CONFIG)}
     outside = {pc for pc in found if not config <= pc < config + size}
-    for pc in outside - set(rust) - set(init):
-        if _between_functions(owner, listing, pc):
-            outside.remove(pc)
-    if outside != set(rust) | set(init):
-        raise ValueError(f"unknown SQLite configuration call sites {outside ^ (set(rust) | set(init))}")
+    expected = set(rust) | set(init)
+    if extra := outside - expected:
+        listing = subprocess.check_output([owner.objdump, "-d", owner.elf], text=True)
+        for pc in extra:
+            if _between_functions(owner, listing, pc):
+                outside.remove(pc)
+    if outside != expected:
+        sites = sorted(map(hex, outside ^ expected))
+        raise ValueError(f"unknown SQLite configuration call sites {sites}")
     _allocators(owner, state, config, init)
     _hooks(owner, rules)
     _misuse(owner, rules)

@@ -92,12 +92,40 @@ class FirmwareReceiptTests(unittest.TestCase):
             copy.write_bytes(raw)
             platform.panel.bind_board(owner, platform.ble, platform.touch)
 
-            # In a standard build the upper bytes of the pm and time
+            # A TLS setter load can appear in the 14th lwIP constant.
+            # Keep its bytes intact and change another word in the pool.
+            radio = platform.ble.radio
+            words = [int(args.split(",")[1].split()[0], 16)
+                     for op, args in owner._body("md5_process", blocks=True) if op == "l32r"]
+            candidate = words[13] + 1
+            self.assertTrue(radio._digest_literals(owner, candidate))
+            raw[offset(words[-1])] ^= 1
+            copy.write_bytes(raw)
+            self.assertFalse(radio._digest_literals(owner, candidate))
+            raw[offset(words[-1])] ^= 1
+            copy.write_bytes(raw)
+
+            # Two SDK loads straddle apparent log sink addresses. A
+            # different receiver cannot use the same classification.
+            for name in ("pm_coex_schm_process", "pm_dream"):
+                start, size = owner.by_name[name]
+                first = offset(start)
+                site = raw.index(bytes.fromhex("322300a22342"), first, first + size)
+                candidate = start + site - first + 2
+                self.assertTrue(radio._pm_instructions(owner, candidate))
+                raw[site + 4] ^= 1
+                copy.write_bytes(raw)
+                self.assertFalse(radio._pm_instructions(owner, candidate))
+                raw[site + 4] ^= 1
+                copy.write_bytes(raw)
+
+            # In standard builds the upper bytes of the PM and time
             # pointers looked like calls to register and unregister a
             # shutdown handler. Keep each word intact but remove its
             # consumer. Both classifications must now fail closed.
             start, _ = owner.by_name["strftimeFunc"]
-            for word, load in ((start - 56, start + 0x200), (start - 4, start + 0x2c3)):
+            for literal, use in ((-60, 0x206), (-56, 0x200), (-8, 0x267), (-4, 0x2c3)):
+                word, load = start + literal, start + use
                 self.assertTrue(sqlite.is_strftime_literal(owner, word + 1))
                 site = offset(load)
                 raw[site] ^= 0x10  # load a10 instead of a11
@@ -250,6 +278,24 @@ class FirmwareReceiptTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unverified SQLite destructor"):
                 read_binding()
             raw[index + 1] = 0xfe
+            copy.write_bytes(raw)
+
+            # A linear sweep used to decode the two padding bytes and
+            # miss this last CALL8. Redirect the real call to sqlite3_config
+            # without changing the stack frame or the literal inventory.
+            start, size = owner.by_name["select_rtc_slow_clk"]
+            site = start + size - 5
+            target = offset(site)
+            saved = raw[target:target + 3]
+            self.assertEqual(saved[0] & 63, 0x25)
+            delta = owner.by_name[sqlite.CONFIG][0] - (site & ~3) - 4
+            self.assertTrue(-(1 << 19) <= delta < (1 << 19) and not delta % 4)
+            call = 0x25 | (((delta // 4) & 0x3FFFF) << 6)
+            raw[target:target + 3] = call.to_bytes(3, "little")
+            copy.write_bytes(raw)
+            with self.assertRaisesRegex(ValueError, "unknown SQLite configuration call sites"):
+                sqlite.bind(owner, platform.ble)
+            raw[target:target + 3] = saved
             copy.write_bytes(raw)
 
             # A different xInit in either method family changes the

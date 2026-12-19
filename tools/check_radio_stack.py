@@ -5,6 +5,7 @@ timeout and cleanup paths here, including the coexistence failure logger.
 The accepted SDK objects are those created by the pinned initialization
 routines, with no external callback registration or stream reassignment.
 """
+import hashlib
 import re
 import subprocess
 from pathlib import Path
@@ -90,6 +91,25 @@ def _options(p, body, require):
     p.tables["options", 0] = {p.by_name["r_sdk_config_get_opts_ext"][0]}
 
 
+def _pm_instructions(p, pc):
+    """Check a split, unaligned vprintf_null byte pattern in Wi-Fi code.
+
+    With the sink at 0x4223a200 its bytes can equal the last byte of a
+    table pointer load and a complete L32I of the function slot. Require
+    the exact reachable pair. These SDK objects lack unwind records, so
+    the pinned ENTRY sizes establish boundaries only.
+    """
+    for name, length in (("pm_coex_schm_process", 439), ("pm_dream", 303)):
+        start, size = p.by_name.get(name, (0, 0))
+        if size != length or not start <= pc - 2 < pc + 3 < start + size:
+            continue
+        block = p._blocks(p.elf, start + size)
+        body = xt.decode(block(start), start, size, 48, disassemble_at=block)
+        return (body.get(pc - 2) == (pc + 1, "l32i", ["a3", "a3", "0"])
+                and body.get(pc + 1) == (pc + 4, "l32i", ["a10", "a3", "0x108"]))
+    return False
+
+
 def _operands(p, names, context):
     # Search all byte offsets. A linear objdump sweep can mistake padding
     # and parts of adjacent Xtensa instructions for an L32R or CALL8, and
@@ -101,8 +121,14 @@ def _operands(p, names, context):
     literals = {}
     for address, name in targets.items():
         pattern = re.escape(address.to_bytes(4, "little"))
-        locations = [base + m.start() for base, _, data in sections
-                     for m in re.finditer(pattern, data)]
+        locations = []
+        for base, flags, data in sections:
+            for match in re.finditer(pattern, data):
+                pc = base + match.start()
+                if (pc % 4 and flags & 4 and name == "vprintf_null"
+                        and _pm_instructions(p, pc)):
+                    continue
+                locations.append(pc)
         if len(locations) != names[name] or any(pc % 4 for pc in locations):
             raise ValueError(f"unverified {context} literals for {name} at {locations}")
         literals.update(dict.fromkeys(locations, name))
@@ -127,6 +153,27 @@ def _operands(p, names, context):
                           if op & 15 == 5 else pc + 4 + displacement)
                 if target in targets:
                     yield pc, targets[target]
+
+
+def _digest_literals(p, pc):
+    """Check the pinned lwIP md5_process literal pool, independent of placement.
+
+    An unaligned decode of one constant (0xfd987193) can look like
+    L32R a7 pointing at the TLS setter. Require all 64 contiguous words
+    to be outside sized symbols, consumed in order by the linked routine
+    and identical to the little-endian table in the pinned library.
+    """
+    loads = [int(args.split(",")[1].split()[0], 16)
+             for op, args in p._body("md5_process", blocks=True) if op == "l32r"]
+    if len(loads) != 64 or pc != loads[13] + 1 or loads[0] % 4:
+        return False
+    start, end = loads[0], loads[0] + 256
+    if loads != list(range(start, end, 4)) or any(
+            a < end and start < a + size for a, (size, _) in p.symbols.items()):
+        return False
+    raw = b"".join(w.to_bytes(4, "little") for w in p.words(p.elf, start, end - start))
+    return hashlib.sha256(raw).hexdigest() == (
+        "62e6f13b53d67fdd780e20d89a6e8ee503b197ac16ac3f1d2571c147fdd324c9")
 
 
 def verify_tls_sites(p):
@@ -171,6 +218,9 @@ def _verify_sites(p, words, expected, context, *, decoded=None):
         # only if all branches decode without overlap or indirect jumps.
         owners = [(start, size, name) for start, (size, name) in p.symbols.items()
                   if start <= pc < start + size]
+        if (not owners and context == "TLS" and target == "vTaskSetThreadLocalStoragePointerAndDelCallback"
+                and _digest_literals(p, pc)):
+            continue
         if (not owners and context == "shutdown"
                 and target in ("esp_register_shutdown_handler", "esp_unregister_shutdown_handler")
                 and sqlite.is_strftime_literal(p, pc)):
