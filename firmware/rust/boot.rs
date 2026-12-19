@@ -255,3 +255,27 @@ impl Startup {
         op
     }
 }
+
+#[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+impl crate::boot_adapter::Binding<'_> {
+    pub(super) fn bind(mut self, capacity: u32, now: u64) {
+        // Only a cold start or a retry before storage publication gets
+        // here. Reattaching the workspace must preserve the live selection.
+        let (brew, steam, _) = self.targets();
+        self.machine.target_temperature_c = brew;
+        self.machine.steam_target_temperature_c = steam;
+        self.machine.sample_age_ms = u32::MAX;
+        self.machine.unavailable();
+        self.readings.reset_input();
+        self.pump.bind(self.recipes);
+        self.bind_storage();
+        self.status.shot_queue_depth = 0;
+        self.status.shot_queue_capacity = capacity;
+        self.status.shot_queue_last_drop_event = 0;
+        self.status.shot_queue_last_drop_us = 0;
+        self.take_wake();
+        self.status.touch_input_available = 0;
+        self.status.touch_events_overwritten = 0;
+        self.bind_telemetry(now);
+    }
+}

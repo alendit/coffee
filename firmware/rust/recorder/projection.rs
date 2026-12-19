@@ -5,6 +5,16 @@ use super::{Cycle, MachineSnapshot, MeterView, Signals};
 use crate::{snapshots::TELEMETRY_FRESH_MS, temperature};
 
 impl MachineSnapshot {
+    pub(crate) fn unavailable(&mut self) {
+        self.temperature_c = f32::NAN;
+        self.sensor_temperature_c = f32::NAN;
+        self.steam_mode = 0;
+        self.steam_mode_known = 1;
+        self.steam_mode_source = crate::meter::DEFAULT_SOURCE;
+        self.effective_target_temperature_c = self.target_temperature_c;
+        self.display_offset_c = temperature::offset(true, false);
+    }
+
     pub(super) fn publish(&mut self, c: &Cycle, s: &mut Signals, m: &MeterView, now: u64) {
         self.sensor_temperature_c = c.sensor_c;
         self.steam_mode_known = (m.steam_mode_known != 0).into();
@@ -71,14 +81,8 @@ impl MachineSnapshot {
             (now.saturating_sub(self.sample_rx_us) / 1000).min(u64::from(u32::MAX)) as u32
         };
         if self.sample_age_ms > TELEMETRY_FRESH_MS {
-            self.temperature_c = f32::NAN;
-            self.sensor_temperature_c = f32::NAN;
-            self.steam_mode = 0;
-            self.steam_mode_known = 1;
+            self.unavailable();
             self.steam_mode_on_us = 0;
-            self.steam_mode_source = 1;
-            self.effective_target_temperature_c = self.target_temperature_c;
-            self.display_offset_c = temperature::offset(true, false);
         }
         if matches!(self.timer_state, 1 | 2 | 6) {
             self.timer_state = temperature::state(

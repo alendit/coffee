@@ -503,7 +503,7 @@ fn main() {
             .unwrap();
             writeln!(
                 commands,
-                "const DEFAULT_PERCENT: u8 = {};",
+                "#[cfg(any(target_arch = \"xtensa\", feature = \"record-host\"))]\nconst DEFAULT_PERCENT: u8 = {};",
                 sizes["COFFEE_PUMP_STRENGTH_DEFAULT_PERCENT"]
             )
             .unwrap();

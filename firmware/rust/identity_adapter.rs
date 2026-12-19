@@ -76,9 +76,13 @@ unsafe extern "C" fn coffee_wake_request_locked(
     unsafe { (&mut *STATE.0.get()).request(bytes(expected), seconds, now, started, ready) }
 }
 
+pub(crate) unsafe fn take_locked() -> Option<u64> {
+    unsafe { &mut *STATE.0.get() }.take()
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_wake_take_locked(out: &mut u64) -> bool {
-    let wake = unsafe { &mut *STATE.0.get() }.take();
+    let wake = unsafe { take_locked() };
     *out = wake.unwrap_or(0);
     wake.is_some()
 }

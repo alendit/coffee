@@ -159,6 +159,10 @@ impl StopInput {
 }
 
 impl Observations {
+    pub(crate) fn reset_input(&mut self) {
+        self.input = Signals::EMPTY;
+    }
+
     pub(super) fn sound(&self, live: &Live) -> Sound {
         let p = &live.preinfusion;
         Sound {

@@ -31,6 +31,16 @@ extern "C" fn coffee_drive_init(owner: &mut Owner) {
 }
 
 impl Owner {
+    #[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+    pub(crate) fn bind(&mut self, recipes: &mut crate::brew::recipes::Recipes) {
+        let recipe = recipes.initial();
+        self.drive.select_recipe(
+            &recipe.id,
+            recipe.revision,
+            recipe.pump_strength_percent.into(),
+        );
+    }
+
     pub(crate) fn detach(&mut self) -> bool {
         let drive = &mut self.drive;
         let generation = drive.desired_generation;

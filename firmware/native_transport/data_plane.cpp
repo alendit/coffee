@@ -432,35 +432,14 @@ extern "C" bool coffee_data_plane_start(void) {
             s_log_queue = static_cast<QueueHandle_t>(cmd.logs);
             s_ota_queue = static_cast<QueueHandle_t>(cmd.ota);
             portENTER_CRITICAL(&s_lock);
-            s_snapshot.temperature_c = NAN;
-            s_snapshot.sensor_temperature_c = NAN;
-            s_brew_observations.reset_brew_input_locked();
+            coffee_boot_bind_locked(&s_snapshot, &s_status, &s_brew_observations,
+                                    &s_pump, &s_recipes, kShotEventQueueDepth, now_us());
             s_machine_powered_at_us = 0;
-            coffee_target_read(&s_snapshot.target_temperature_c,
-                               &s_snapshot.steam_target_temperature_c);
-            s_snapshot.effective_target_temperature_c = s_snapshot.target_temperature_c;
-            s_snapshot.display_offset_c = 10.0f;
-            s_snapshot.sample_age_ms = UINT32_MAX;
             s_pump_startup_telemetry_safe = false;
-            s_snapshot.steam_mode = false;
-            s_snapshot.steam_mode_known = true;
-            s_snapshot.steam_mode_source = COFFEE_STEAM_MODE_SOURCE_ASSUMED_BREW;
-            coffee_recipes_update(&s_recipes, COFFEE_BOOK_INITIAL);
-            (void)drive_select(s_pump, s_recipes.selected().recipe, s_recipes.selected().recipe.pump_strength_percent);
-            coffee_storage_bind_locked();
-            s_status.shot_queue_depth = 0;
-            s_status.shot_queue_capacity = kShotEventQueueDepth;
-            s_status.shot_queue_last_drop_event = 0;
-            s_status.shot_queue_last_drop_us = 0;
             s_display_task_ready = false;
             s_touch_task_ready = false;
             __atomic_store_n(&s_display_button_wake_pending, 0, __ATOMIC_RELEASE);
-            uint64_t discarded;
-            (void)coffee_wake_take_locked(&discarded);
             coffee_touch_event_ring_init(&s_touch_event_ring);
-            s_status.touch_input_available = 0;
-            s_status.touch_events_overwritten = 0;
-            coffee_telemetry_bind_locked(now_us());
             portEXIT_CRITICAL(&s_lock);
             break;
         }

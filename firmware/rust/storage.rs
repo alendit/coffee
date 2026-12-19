@@ -54,6 +54,8 @@ pub(crate) mod health;
     feature = "pump-host"
 ))]
 mod health_adapter;
+#[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+pub(crate) use health_adapter::bind_locked;
 #[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
 mod history;
 mod json;

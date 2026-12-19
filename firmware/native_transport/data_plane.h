@@ -928,12 +928,16 @@ bool coffee_data_plane_touch_events(
 bool coffee_data_plane_status(coffee_data_plane_status_t *status);
 bool coffee_data_plane_storage_failure_diagnostics(
     coffee_storage_failure_diagnostics_t *diagnostics);
+#ifndef ESP_PLATFORM
 void coffee_telemetry_bind_locked(uint64_t now);
+#endif
 uint64_t coffee_uart_activity_locked(void);
 uint32_t coffee_capture_drops_locked(void);
 bool coffee_scale_loss_locked(coffee_shot_scale_event_t *event);
 bool coffee_pressure_loss_locked(coffee_pressure_event_t *event);
+#ifndef ESP_PLATFORM
 void coffee_storage_bind_locked(void);
+#endif
 void coffee_storage_start_failed(const char *message);
 // Returns 1 on admission, 0 when unavailable and 2 for invalid JSONL framing.
 uint8_t coffee_data_plane_resource_submit(const char *line, size_t length);

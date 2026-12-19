@@ -15,7 +15,7 @@ extern "C" fn coffee_observe_input(owner: &mut Observations, input: Option<&Sign
     if let Some(input) = input {
         owner.input = *input;
     } else {
-        owner.input = Signals::EMPTY;
+        owner.reset_input();
     }
 }
 

@@ -5015,19 +5015,36 @@ static bool idle_manual_handoff_case(bool replay = false) {
     s_status = {};
     coffee_event_reset();
 
-    coffee_pump_strength_init(&s_pump.state);
-    coffee_pump_strength_worker_available(&s_pump.state, true, nullptr);
-    memset(&s_recipes.seed_selected().recipe, 0, sizeof(s_recipes.seed_selected().recipe));
-    snprintf(s_recipes.seed_selected().recipe.id, sizeof(s_recipes.seed_selected().recipe.id), "espresso");
-    snprintf(s_recipes.seed_selected().recipe.name, sizeof(s_recipes.seed_selected().recipe.name), "Espresso");
-    s_recipes.seed_selected().recipe.revision = 1;
-    s_recipes.seed_selected().recipe.pump_strength_percent = 75;
-    s_recipes.seed_selected().recipe.target_output_g = 40.0f;
-    s_recipes.seed_selected().recipe.target_time_s = 30.0f;
-    {
-        const auto choice = s_recipes.selected();
-        coffee_recipes_select(&choice.recipe, &choice.program);
+    if (replay) {
+        portENTER_CRITICAL(&s_lock);
+        coffee_drive_init(&s_pump);
+        coffee_boot_bind_locked(&s_snapshot, &s_status, &s_brew_observations,
+            &s_pump, &s_recipes, queue.capacity, now_us());
+        portEXIT_CRITICAL(&s_lock);
+        assert(isnan(s_snapshot.temperature_c) && isnan(s_snapshot.sensor_temperature_c));
+        assert(s_snapshot.sample_age_ms == UINT32_MAX && s_snapshot.steam_mode_known &&
+               !s_snapshot.steam_mode && s_snapshot.steam_mode_source == COFFEE_STEAM_MODE_SOURCE_ASSUMED_BREW);
+        assert(s_snapshot.effective_target_temperature_c == 96.0f &&
+               s_snapshot.display_offset_c == 10.0f);
+        assert(s_status.shot_queue_capacity == queue.capacity);
+        const auto &initial = s_recipes.selected().recipe;
+        assert(initial.is_unspecified && !strcmp(initial.id, "unspecified") &&
+               !strcmp(s_pump.state.selected_recipe_id, initial.id) &&
+               s_pump.state.selected_recipe_revision == initial.revision &&
+               s_pump.state.selected_percent == COFFEE_PUMP_STRENGTH_DEFAULT_PERCENT);
+    } else {
+        coffee_pump_strength_init(&s_pump.state);
     }
+    coffee_pump_strength_worker_available(&s_pump.state, true, nullptr);
+    coffee_shot_recipe_t recipe = {};
+    strcpy(recipe.id, "espresso");
+    strcpy(recipe.name, "Espresso");
+    recipe.revision = 1;
+    recipe.pump_strength_percent = 75;
+    recipe.target_output_g = 40.0f;
+    recipe.target_time_s = 30.0f;
+    const coffee_profile_program_t program = {};
+    coffee_recipes_select(&recipe, &program);
     coffee_pump_strength_startup_calibration_update(&s_pump.state,
         COFFEE_PUMP_STARTUP_CALIBRATION_READY, true, 49, true, 0, nullptr);
     if (!coffee_data_plane_pump_flow_configure(true, 0,
@@ -6290,6 +6307,12 @@ static bool flow_debug_storage_roundtrip_case() {
 }
 
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "--replay")) {
+        assert(coffee_target_profile(96.0f, false, nullptr));
+        assert(idle_manual_handoff_case(true));
+        assert(shot_query_owner_notification_case());
+        return 0;
+    }
     coffee_data_plane_set_identity("runtime-carry", "profile-carry", "firmware-carry", "transport-carry");
     if (argc == 3) {
         // A log failure must not prevent journal and database recovery.
@@ -6322,7 +6345,6 @@ int main(int argc, char **argv) {
     assert(coffee_target_profile(96.0f, false, nullptr));
     assert(native_preinfusion_flow_case());
     assert(flow_debug_storage_roundtrip_case());
-    assert(idle_manual_handoff_case(true));
     assert(idle_manual_handoff_case());
     assert(live_summary_publication_case(false,
         LearningCloseRace::PRESSURE_REPUBLISH));
@@ -6366,7 +6388,6 @@ int main(int argc, char **argv) {
     assert(recipe_page_job_result_case());
     assert(preinfusion_shot_detail_roundtrip_case());
     assert(sample_page_job_result_case());
-    assert(shot_query_owner_notification_case());
     puts("PASS TEMP shot staging, loss-before-close, and live continuity");
     return 0;
 }
@@ -6413,12 +6434,17 @@ int main(int argc, char **argv) {
             result = subprocess.run([str(executable)], cwd=ROOT, text=True,
                                     capture_output=True, timeout=30)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            # Exercise the machine and replacement client from zeroed boot
+            # storage, without the state seeded by the isolated fault cases.
+            replay = subprocess.run([executable, "--replay"], cwd=ROOT, text=True,
+                                    capture_output=True, timeout=30)
+            self.assertEqual(replay.returncode, 0, replay.stdout + replay.stderr)
             cold = subprocess.run([executable, work, work / "cold.sqlite3"],
                                   cwd=ROOT, text=True, capture_output=True, timeout=30)
             self.assertEqual(cold.returncode, 0, cold.stdout + cold.stderr)
-            self.assertIn("PASS queued upload, durable publication and readback", result.stdout)
+            self.assertIn("PASS queued upload, durable publication and readback", replay.stdout)
             self.assertIn("PASS resource history boot rollback, admission, recovery and rotation",
-                          result.stdout)
+                          replay.stdout)
             self.assertIn("PASS TEMP shot staging, loss-before-close, and live continuity",
                           result.stdout)
             job_pages = []

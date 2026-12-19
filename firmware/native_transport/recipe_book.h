@@ -33,6 +33,5 @@ typedef struct {
 } coffee_recipe_event_t;
 
 #define COFFEE_BOOK_STORAGE_BYTES 9824
-#define COFFEE_BOOK_INITIAL 1
 #define COFFEE_BOOK_FINISH 2
 #define COFFEE_BOOK_CLEAR_LIVE 3

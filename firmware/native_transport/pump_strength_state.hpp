@@ -393,11 +393,4 @@ bool coffee_drive_fit(const PumpOwner *, const char *, uint32_t, coffee_pump_flo
 bool coffee_drive_learn(PumpOwner *, const char *, uint32_t, const coffee_pump_flow_learning_state_t *);
 int32_t coffee_drive_receipt(PumpOwner *, uint8_t, coffee_pump_turn_t *, bool = false);
 }
-static inline bool drive_select(PumpOwner &pump, const coffee_shot_recipe_t &recipe, uint8_t percent) {
-    coffee_drive_request_t request = {};
-    if (!pump_drive_id(request.recipe_id, recipe.id)) return false;
-    request.percent = percent;
-    request.revision = recipe.revision;
-    return coffee_drive_command(&pump, COFFEE_DRIVE_SELECT, &request);
-}
 #endif

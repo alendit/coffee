@@ -42,8 +42,11 @@ pub(super) unsafe extern "C" fn snapshot_locked(out: &mut DataPlaneStatus) {
 }
 
 #[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_storage_bind_locked() {
+#[cfg_attr(
+    not(target_arch = "xtensa"),
+    unsafe(export_name = "coffee_storage_bind_locked")
+)]
+pub(crate) unsafe extern "C" fn bind_locked() {
     // SAFETY: boot holds the lock while binding the worker queues.
     unsafe { &mut *STATUS.0.get() }.bind();
 }

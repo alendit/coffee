@@ -5,6 +5,8 @@ use crate::snapshots::{MeterTurn, MeterView};
 include!(concat!(env!("OUT_DIR"), "/meter_commands.rs"));
 include!(concat!(env!("OUT_DIR"), "/steam_sources.rs"));
 
+pub(crate) const DEFAULT_SOURCE: u8 = ASSUMED_BREW;
+
 const CAPACITY: usize = 1024;
 const MASK: usize = CAPACITY - 1;
 

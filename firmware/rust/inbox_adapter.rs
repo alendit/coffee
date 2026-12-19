@@ -21,8 +21,11 @@ pub(crate) fn admission(_guard: &mut crate::pump::state::Access, sent: bool, dep
     unsafe { &mut *STATE.0.get() }.admission(sent, depth);
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_telemetry_bind_locked(now: u64) {
+#[cfg_attr(
+    not(target_arch = "xtensa"),
+    unsafe(export_name = "coffee_telemetry_bind_locked")
+)]
+pub(crate) unsafe extern "C" fn bind_locked(now: u64) {
     unsafe { &mut *STATE.0.get() }.bind(now);
 }
 

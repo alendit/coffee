@@ -98,6 +98,7 @@ impl RecipeSlot {
         self.yield_g = target;
     }
 
+    #[cfg(any(target_arch = "xtensa", feature = "record-host"))]
     fn unspecified(&mut self) {
         const UNSPECIFIED: Recipe = {
             let mut value = Recipe::EMPTY;
@@ -349,9 +350,14 @@ impl Recipes {
         }
     }
 
+    #[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+    pub(crate) fn initial(&mut self) -> &Recipe {
+        self.selected.unspecified();
+        &self.selected.recipe
+    }
+
     pub(super) fn update(&mut self, op: u8) -> bool {
         match op {
-            INITIAL => self.selected.unspecified(),
             FINISH => self.status.request.valid = 0,
             CLEAR_LIVE => {
                 if self.status.live_valid != 0 {

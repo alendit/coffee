@@ -116,12 +116,16 @@ unsafe extern "C" fn coffee_job_page(
     }
 }
 
+pub(crate) unsafe fn targets_locked() -> (f32, f32, bool) {
+    unsafe { locked(|jobs| jobs.targets.snapshot()) }
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_target_read(
     brew: Option<&mut MaybeUninit<f32>>,
     steam: Option<&mut MaybeUninit<f32>>,
 ) -> bool {
-    let (b, s, installed) = unsafe { locked(|jobs| jobs.targets.snapshot()) };
+    let (b, s, installed) = unsafe { targets_locked() };
     if let Some(brew) = brew {
         brew.write(b);
     }
