@@ -48,12 +48,6 @@ typedef enum {
     COFFEE_DIR_GICAR_TO_LCC = 1,
 } coffee_direction_t;
 
-typedef struct {
-    uint8_t pending_total;
-    uint8_t pending_by_direction[COFFEE_TRANSPORT_PORTS];
-    uint8_t submitters[COFFEE_TRANSPORT_PORTS];
-} coffee_generated_admission_t;
-
 typedef enum {
     COFFEE_ORIGIN_MIRRORED = 0,
     COFFEE_ORIGIN_GENERATED = 1,
@@ -249,20 +243,6 @@ bool coffee_profile_revision_matches(const char *actual, const char *expected);
 #endif
 bool coffee_validate_egress_bytes(coffee_direction_t direction,
                                   const uint8_t *bytes, size_t length);
-bool coffee_command_claim(uint8_t mask, bool acquire);
-bool coffee_commands_settled(const coffee_generated_admission_t *admission,
-                             uint8_t inflight, uint8_t mask);
-#ifndef ESP_PLATFORM
-bool coffee_generated_admission_reserve(
-    coffee_generated_admission_t *admission, coffee_direction_t direction,
-    uint8_t limit);
-#endif
-void coffee_generated_admission_submission_complete(
-    coffee_generated_admission_t *admission, coffee_direction_t direction,
-    bool queue_send_succeeded);
-void coffee_generated_admission_dequeued(
-    coffee_generated_admission_t *admission, coffee_direction_t direction);
-
 #ifndef ESP_PLATFORM
 coffee_forward_result_t coffee_forward_chunk(
     const uint8_t *bytes, size_t length, uint32_t max_wait_steps,

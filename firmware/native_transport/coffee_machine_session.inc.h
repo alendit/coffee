@@ -50,11 +50,6 @@ static uint8_t client_execute(uint8_t op, const char id[65]) {
             if (receipt) control_sync_owned_mask_locked();
             xSemaphoreGive(coffee_uart.control_lock);
             break;
-        case COFFEE_CLIENT_CLEAR:
-            state_lock();
-            coffee_commands_clear();
-            state_unlock();
-            break;
         case COFFEE_CLIENT_ROLLBACK_ID:
         case COFFEE_CLIENT_DROP_ID:
             coffee_data_plane_set_identity("", coffee_uart.profile_revision,

@@ -3,7 +3,12 @@ use core::mem::MaybeUninit;
 
 pub(crate) mod capture;
 mod profile;
+mod command {
+    include!(concat!(env!("OUT_DIR"), "/command_admission.rs"));
+}
 mod receipt_adapter;
+pub(crate) use receipt_adapter::locked as with_commands_locked;
+pub(crate) use receipts::Commands;
 mod receipts;
 mod worker;
 
@@ -82,61 +87,6 @@ pub extern "C" fn coffee_validate_egress_bytes(
     len: usize,
 ) -> bool {
     direction < 2 && !bytes.is_null() && (1..=64).contains(&len)
-}
-
-#[repr(C)]
-pub struct Admission {
-    total: u8,
-    pending: [u8; 2],
-    submitters: [u8; 2],
-}
-
-impl Admission {
-    fn release(&mut self, port: usize) {
-        if let Some(pending) = self.pending.get_mut(port) {
-            if self.total != 0 && *pending != 0 {
-                self.total -= 1;
-                *pending -= 1;
-            }
-        }
-    }
-}
-
-#[cfg(not(target_arch = "xtensa"))]
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_generated_admission_reserve(
-    admission: Option<&mut Admission>,
-    direction: u32,
-    limit: u8,
-) -> bool {
-    admission.is_some_and(|a| a.reserve(direction as usize, limit))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_generated_admission_submission_complete(
-    admission: Option<&mut Admission>,
-    direction: u32,
-    success: bool,
-) {
-    if let Some(a) = admission {
-        let d = direction as usize;
-        if let Some(n) = a.submitters.get_mut(d) {
-            *n = n.saturating_sub(1);
-        }
-        if !success {
-            a.release(d);
-        }
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_generated_admission_dequeued(
-    admission: Option<&mut Admission>,
-    direction: u32,
-) {
-    if let Some(a) = admission {
-        a.release(direction as usize);
-    }
 }
 
 #[cfg(not(target_arch = "xtensa"))]

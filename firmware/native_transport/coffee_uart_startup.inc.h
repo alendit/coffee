@@ -7,8 +7,6 @@ static void reset_run_counters(void) {
     if (++coffee_uart.run_generation == 0) ++coffee_uart.run_generation;
     coffee_uart.control_owned_mask = 0;
     coffee_uart.startup_prime_monitor_mask = 0;
-    // A caller from the previous run may still own a pending claim.
-    coffee_uart.control_inflight_mask = 0;
     coffee_uart.stop_requested = false;
     coffee_uart.start_committed = false;
     coffee_uart.async_fault = 0;
@@ -32,8 +30,6 @@ static void reset_run_counters(void) {
     coffee_uart.framing_errors = 0;
     coffee_uart.parity_errors = 0;
     coffee_uart.worker_errors = 0;
-    memset(&coffee_uart.generated_admission, 0,
-           sizeof(coffee_uart.generated_admission));
     state_unlock();
 }
 

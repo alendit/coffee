@@ -86,12 +86,11 @@ extern bool coffee_data_plane_job(uint32_t job_id, coffee_data_job_t *job);
 #define COFFEE_WORKER_STACK_BYTES 5120
 #define COFFEE_SUPERVISOR_STACK_BYTES 4096
 #define COFFEE_OWNER_API_TIMEOUT_MS 8000
-#define COFFEE_COMMAND_QUEUE_DEPTH 8
+#define COFFEE_COMMAND_QUEUE_DEPTH COFFEE_ISSUE_LIMIT
 #define COFFEE_WORKER_QUEUE_SET_DEPTH \
     (COFFEE_UART_EVENT_QUEUE + COFFEE_COMMAND_QUEUE_DEPTH)
 #define COFFEE_UART_EVENT_ATTACH_ATTEMPTS (COFFEE_UART_EVENT_QUEUE + 1U)
 #define COFFEE_QUEUE_SET_QUIESCE_ATTEMPTS 4U
-#define COFFEE_GENERATED_COMMAND_LIMIT COFFEE_COMMAND_QUEUE_DEPTH
 #define COFFEE_TRANSPORT_REVISION "coffee-uart-native-v5"
 #define COFFEE_PORT_REVISION "esp32"
 #define COFFEE_FIRMWARE_REVISION \
@@ -192,8 +191,6 @@ typedef struct {
     coffee_control_request_ledger_t control_ledger;
     uint8_t control_owned_mask;
     uint8_t startup_prime_monitor_mask;
-    uint8_t control_inflight_mask;
-    coffee_generated_admission_t generated_admission;
     char profile_revision[65];
 } coffee_uart_state_t;
 

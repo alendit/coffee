@@ -877,65 +877,36 @@ int main() {
         witness = r'''
 #include "transport_core.h"
 #include <assert.h>
-#include <string.h>
+#include "generated_commands.h"
 int main(void) {
-    coffee_generated_admission_t admission = {0};
+    uint32_t ids[11] = {0}, refused;
+    coffee_command_receipt_t out = {0};
     for (unsigned i = 0; i < 8; ++i) {
-        assert(coffee_generated_admission_reserve(
-            &admission, COFFEE_DIR_LCC_TO_GICAR, 8));
+        assert(coffee_command_begin(0, 3, 100, true, 0, false, &ids[i], &out) == COFFEE_ISSUE_ACCEPTED);
+        assert(ids[i]);
     }
-    assert(admission.pending_total == 8);
-    assert(admission.pending_by_direction[COFFEE_DIR_LCC_TO_GICAR] == 8);
-    assert(admission.pending_by_direction[COFFEE_DIR_GICAR_TO_LCC] == 0);
-    assert(admission.submitters[COFFEE_DIR_LCC_TO_GICAR] == 8);
-    assert(!coffee_generated_admission_reserve(
-        &admission, COFFEE_DIR_LCC_TO_GICAR, 8));
-    assert(!coffee_generated_admission_reserve(
-        &admission, COFFEE_DIR_GICAR_TO_LCC, 8));
-    for (unsigned i = 0; i < 8; ++i) {
-        coffee_generated_admission_submission_complete(
-            &admission, COFFEE_DIR_LCC_TO_GICAR, true);
+    assert(coffee_command_drain(0) == COFFEE_ISSUE_WAIT);
+    assert(coffee_command_pending(0) == 8 && coffee_command_pending(1) == 0);
+    for (unsigned direction = 0; direction < 2; ++direction) {
+        assert(coffee_command_begin(direction, 3, 100, true, 0, false, &refused, &out) == COFFEE_ISSUE_ACCEPTED);
+        assert(!refused && out.id && out.error == COFFEE_ERR_BUSY);
     }
-    assert(admission.submitters[COFFEE_DIR_LCC_TO_GICAR] == 0);
-    coffee_generated_admission_dequeued(
-        &admission, COFFEE_DIR_LCC_TO_GICAR);
-    coffee_generated_admission_dequeued(
-        &admission, COFFEE_DIR_LCC_TO_GICAR);
-    coffee_generated_admission_dequeued(
-        &admission, COFFEE_DIR_LCC_TO_GICAR);
-    for (unsigned i = 0; i < 3; ++i) {
-        assert(coffee_generated_admission_reserve(
-            &admission, COFFEE_DIR_GICAR_TO_LCC, 8));
-        coffee_generated_admission_submission_complete(
-            &admission, COFFEE_DIR_GICAR_TO_LCC, true);
+    for (unsigned i = 0; i < 8; ++i)
+        coffee_command_submitted(ids[i], true, &out);
+    assert(coffee_command_drain(0) == COFFEE_ISSUE_CANCEL);
+    for (unsigned i = 0; i < 3; ++i) coffee_command_cancel(0, ids[i]);
+    for (unsigned i = 8; i < 11; ++i) {
+        assert(coffee_command_begin(1, 3, 200, true, 0, false, &ids[i], &out) == COFFEE_ISSUE_ACCEPTED);
+        coffee_command_submitted(ids[i], true, &out);
+        assert(ids[i]);
     }
-    assert(admission.pending_total == 8);
-    assert(admission.pending_by_direction[COFFEE_DIR_LCC_TO_GICAR] == 5);
-    assert(admission.pending_by_direction[COFFEE_DIR_GICAR_TO_LCC] == 3);
-    for (unsigned i = 0; i < 5; ++i) {
-        coffee_generated_admission_dequeued(
-            &admission, COFFEE_DIR_LCC_TO_GICAR);
-    }
-    for (unsigned i = 0; i < 3; ++i) {
-        coffee_generated_admission_dequeued(
-            &admission, COFFEE_DIR_GICAR_TO_LCC);
-    }
-    assert(admission.pending_total == 0);
-
-    coffee_generated_admission_t failed_send = {0};
-    assert(coffee_generated_admission_reserve(
-        &failed_send, COFFEE_DIR_GICAR_TO_LCC, 8));
-    coffee_generated_admission_submission_complete(
-        &failed_send, COFFEE_DIR_GICAR_TO_LCC, false);
-    assert(failed_send.pending_total == 0);
-    assert(failed_send.pending_by_direction[COFFEE_DIR_GICAR_TO_LCC] == 0);
-    assert(failed_send.submitters[COFFEE_DIR_GICAR_TO_LCC] == 0);
-    assert(!coffee_generated_admission_reserve(
-        &failed_send, (coffee_direction_t)2, 8));
-    assert(!coffee_generated_admission_reserve(
-        &failed_send, (coffee_direction_t)-1, 8));
-    assert(!coffee_generated_admission_reserve(
-        &failed_send, COFFEE_DIR_LCC_TO_GICAR, 0));
+    assert(coffee_command_pending(0) == 5 && coffee_command_pending(1) == 3);
+    for (unsigned i = 3; i < 11; ++i) coffee_command_cancel(i >= 8, ids[i]);
+    assert(coffee_commands_settled(3));
+    assert(coffee_command_begin(1, 3, 300, true, 0, false, &refused, &out) == COFFEE_ISSUE_ACCEPTED);
+    coffee_command_submitted(refused, false, &out);
+    assert(out.error == COFFEE_ERR_BUSY && coffee_command_drain(1) == COFFEE_ISSUE_DONE);
+    assert(coffee_command_begin(2, 3, 300, true, 0, false, &refused, &out) == COFFEE_ISSUE_NO_WORKER);
     return 0;
 }
 '''
@@ -963,30 +934,31 @@ int main(void) {
 #include "transport_core.h"
 #include <cassert>
 int main() {
-    uint32_t ids[16];
+    uint32_t ids[16], replacement;
     coffee_command_receipt_t out = {};
     for (auto &id : ids) {
-        id = coffee_command_issue(0, 3, 100);
-        assert(id);
+        assert(coffee_command_begin(0, 3, 100, true, 0, false, &id, &out) == COFFEE_ISSUE_ACCEPTED);
+        assert(id && coffee_command_take(0, id));
+        // Completion can race the return of each sender.
+        coffee_command_finish(0, id, COFFEE_FORWARD_STALLED, 1, 300);
     }
-    assert(!coffee_command_issue(1, 3, 200));
-    // The worker can run between queue submission and producer return.
-    coffee_command_finish(ids[5], COFFEE_FORWARD_STALLED, 1, 300);
-    assert(!coffee_command_issue(1, 3, 200));
+    assert(coffee_command_begin(1, 3, 200, true, 0, false, &replacement, &out) == COFFEE_ISSUE_NO_RECEIPT);
     coffee_command_submitted(ids[5], true, &out);
     assert(out.id == ids[5] && out.state == 3 && out.enqueued == 1);
     assert(out.error == COFFEE_ERR_TX_STALLED && out.queue_to_tx_fifo_us == 200);
-    uint32_t replacement = coffee_command_issue(1, 3, 310);
+    assert(coffee_command_begin(1, 3, 310, true, 0, false, &replacement, &out) == COFFEE_ISSUE_ACCEPTED);
     assert(replacement && replacement != out.id);
     coffee_command_submitted(replacement, true, &out);
-    coffee_command_finish(ids[5], COFFEE_FORWARD_COMPLETE, 3, 400);
+    assert(coffee_command_take(1, replacement));
+    coffee_command_finish(1, ids[5], COFFEE_FORWARD_COMPLETE, 3, 400);
     coffee_command_read(replacement, &out);
     assert(out.state == 1 && out.direction == 1 && !out.queue_to_tx_fifo_valid);
-    assert(!coffee_command_issue(0, 1, 420));
-    coffee_command_finish(replacement, COFFEE_FORWARD_COMPLETE, 3, UINT64_MAX);
-    coffee_command_finish(replacement, COFFEE_FORWARD_CANCELLED, 0, 0);
+    assert(!coffee_commands_settled(2));
+    coffee_command_finish(1, replacement, COFFEE_FORWARD_COMPLETE, 3, UINT64_MAX);
+    coffee_command_finish(1, replacement, COFFEE_FORWARD_CANCELLED, 0, 0);
     coffee_command_read(replacement, &out);
     assert(out.state == 2 && out.enqueued == 3 && out.queue_to_tx_fifo_us == UINT32_MAX);
+    assert(coffee_commands_settled(3));
 }
 '''
         with tempfile.TemporaryDirectory(prefix="coffee-command-receipts-") as directory:
@@ -1008,45 +980,27 @@ int main() {
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
         source = read_native_source((CORE_DIR / "coffee_uart.c"))
-        start = source.index("static bool generated_commands_settled_locked(")
-        end = source.index(
-            "\nstatic bool control_claim_pending_begin(", start)
-        settled = source[start:end]
-        complete_start = source.index("static void complete_generated_command(")
-        complete_end = source.index("\nstatic void cancel_worker_commands_before_exit(",
-                                    complete_start)
-        complete = source[complete_start:complete_end]
-        handoff = complete[:complete.index("\n    if (command->direction")]
-        witness = r'''
-#include "transport_core.h"
+        settled = extract_function(source, "static bool generated_commands_settled_locked(")
+        witness = r"""
+#include "generated_commands.h"
 #include <cassert>
-struct {
-    uint8_t control_inflight_mask;
-    coffee_generated_admission_t generated_admission;
-} coffee_uart;
-''' + settled + r'''
+""" + settled + r"""
 int main() {
-    coffee_uart.generated_admission.pending_total = 1;
-    coffee_uart.generated_admission.pending_by_direction[0] = 1;
-    assert(!generated_commands_settled_locked(1));
-    assert(generated_commands_settled_locked(2));
-    coffee_uart.generated_admission.pending_total = 0;
-    coffee_uart.generated_admission.pending_by_direction[0] = 0;
-    coffee_uart.control_inflight_mask = 1;
-    assert(!generated_commands_settled_locked(1));
-    assert(generated_commands_settled_locked(2));
-    coffee_uart.generated_admission.pending_total = 1;
-    coffee_uart.generated_admission.pending_by_direction[1] = 1;
-    assert(!generated_commands_settled_locked(3));
-    return 0;
+    uint32_t id;
+    coffee_command_receipt_t out = {};
+    assert(coffee_command_begin(0, 3, 100, true, 0, false, &id, &out) == COFFEE_ISSUE_ACCEPTED);
+    assert(!generated_commands_settled_locked(1) && generated_commands_settled_locked(2));
+    assert(coffee_command_take(0, id));
+    assert(!coffee_command_pending(0) && !generated_commands_settled_locked(3));
+    assert(!coffee_command_take(1, id));
+    assert(coffee_command_finish(0, id, COFFEE_FORWARD_COMPLETE, 3, 200) == 0);
+    assert(generated_commands_settled_locked(3));
+    assert(coffee_command_drain(0) == COFFEE_ISSUE_WAIT);
+    coffee_command_submitted(id, true, &out);
+    assert(out.id == id && out.state == 2);
+    assert(coffee_command_drain(0) == COFFEE_ISSUE_DONE);
 }
-'''
-        self.assertLess(handoff.index("state_lock();"),
-                        handoff.index("generated_command_remove_pending_locked"))
-        self.assertLess(handoff.index("generated_command_remove_pending_locked"),
-                        handoff.index("control_inflight_mask |= direction_bit"))
-        self.assertLess(handoff.index("control_inflight_mask |= direction_bit"),
-                        handoff.index("state_unlock();"))
+"""
         with tempfile.TemporaryDirectory(prefix="coffee-control-claim-barrier-") as directory:
             root = Path(directory)
             caller = root / "claim_barrier.cpp"
@@ -1208,10 +1162,7 @@ static unsigned gil_enters = 0;
 static unsigned delay_calls = 0;
 #define MP_THREAD_GIL_EXIT() do { assert(gil_held); gil_held = false; ++gil_exits; } while (0)
 #define MP_THREAD_GIL_ENTER() do { assert(!gil_held); assert(!state_locked); gil_held = true; ++gil_enters; } while (0)
-struct {
-    uint8_t control_inflight_mask;
-    coffee_generated_admission_t generated_admission;
-} coffee_uart;
+#include "generated_commands.h"
 static void state_lock() {
     assert(!state_locked);
     state_locked = true;
@@ -1236,8 +1187,11 @@ int main() {
     assert(gil_held && gil_exits == 1 && gil_enters == 1);
     assert(delay_calls == 0 && !state_locked);
     assert(control_claim_pending_end(1));
+    uint32_t id;
+    coffee_command_receipt_t snapshot = {};
+    assert(coffee_command_begin(0, 1, 100, true, 0, false, &id, &snapshot) == COFFEE_ISSUE_ACCEPTED);
+    coffee_command_submitted(id, true, &snapshot);
     assert(control_claim_pending_begin(1));
-    coffee_uart.generated_admission.pending_by_direction[0] = 1;
     binding_leave_vm();
     assert(binding_calls == 1);
     assert(!control_commands_settled(1));
@@ -1285,12 +1239,7 @@ int main() {
         worker_start = source.index("int coffee_uart_worker_io(")
         worker_end = source.index("\n}", worker_start) + 2
         worker = source[worker_start:worker_end]
-        receipt_start = source.index("static void command_receipt_update(")
-        receipt_end = source.index(
-            "\nstatic void generated_command_remove_pending_locked(",
-            receipt_start)
-        receipt_updates = source[receipt_start:receipt_end]
-        pending_start = receipt_end + 1
+        pending_start = source.index("static void cancel_queued_generated_command(\n    unsigned direction, const coffee_generated_command_t *command) {")
         owner_helper_start = source.index(
             "\nstatic bool coffee_uart_startup_prime_generated_command_allowed(",
             pending_start)
@@ -1369,10 +1318,8 @@ struct {
     QueueHandle_t events[COFFEE_TRANSPORT_PORTS] = {};
     QueueHandle_t command_queues[COFFEE_TRANSPORT_PORTS] = {};
     QueueSetHandle_t worker_queue_sets[COFFEE_TRANSPORT_PORTS] = {};
-    coffee_generated_admission_t generated_admission = {};
     uint8_t control_owned_mask = 0;
     uint8_t startup_prime_monitor_mask = 0;
-    uint8_t control_inflight_mask = 0;
     uint32_t run_generation = 7;
 } coffee_uart;
 static bool coffee_uart_startup_prime_generated_command_allowed(
@@ -1529,6 +1476,9 @@ static coffee_forward_result_t forward_target_chunk(
     unsigned direction, const uint8_t *bytes, size_t length,
     coffee_capture_origin_t, uint64_t, size_t *enqueued,
     uint64_t *tx_fifo_enqueued_us) {
+    state_lock();
+    assert(!coffee_commands_settled(1U << direction));
+    state_unlock();
     int active = active_writes.fetch_add(1) + 1;
     update_max_active(active);
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
@@ -1546,7 +1496,7 @@ static coffee_forward_result_t forward_target_chunk(
     return forward_result[direction];
 }
 
-''' + receipt_updates + "\n" + pending_helpers + r'''
+''' + pending_helpers + r'''
 static bool coffee_uart_startup_prime_generated_command_allowed(
     coffee_direction_t direction) {
     return startup_cleanup_available &&
@@ -1564,18 +1514,25 @@ static coffee_command_receipt_t receipt(unsigned label) {
     coffee_command_read(ids[label], &out);
     return out;
 }
-static coffee_generated_command_t command(unsigned direction, uint32_t id) {
+static coffee_generated_command_t reserve(unsigned direction, uint32_t id) {
     coffee_generated_command_t value = {};
     value.run_generation = coffee_uart.run_generation;
     value.queued_at_us = 100;
     value.direction = static_cast<uint8_t>(direction);
-    value.id = ids[id] = coffee_command_issue(direction, 1, 100);
-    assert(value.id);
-    coffee_command_receipt_t out = {};
-    coffee_command_submitted(value.id, true, &out);
-    assert(out.state == 1);
     value.length = 1;
     value.bytes[0] = static_cast<uint8_t>(id);
+    coffee_command_receipt_t out = {};
+    assert(coffee_command_begin(direction, 1, 100, true, 0, false,
+                                &value.id, &out) == COFFEE_ISSUE_ACCEPTED);
+    assert(value.id);
+    ids[id] = value.id;
+    return value;
+}
+static coffee_generated_command_t command(unsigned direction, uint32_t id) {
+    auto value = reserve(direction, id);
+    coffee_command_receipt_t out = {};
+    coffee_command_submitted(value.id, true, &out);
+    assert(out.state == 1 && !coffee_commands_settled(1U << direction));
     return value;
 }
 static void reset_results(void) {
@@ -1609,9 +1566,6 @@ int main(void) {
     reset_results();
     fake_queue_reset(events[0], sets[0], false);
     fake_queue_reset(commands[0], sets[0], true);
-    coffee_uart.generated_admission = {};
-    coffee_uart.generated_admission.pending_total = 2;
-    coffee_uart.generated_admission.pending_by_direction[0] = 2;
     commands_before_exit[0] = 2;
     fake_command(commands[0], command(0, 21));
     fake_command(commands[0], command(0, 22));
@@ -1621,7 +1575,7 @@ int main(void) {
     assert(command_count[0] == 2);
     assert(command_order.size() == 2);
     assert(command_order[0].second == 21 && command_order[1].second == 22);
-    assert(coffee_uart.generated_admission.pending_total == 0);
+    assert(coffee_commands_settled(3));
     assert(receipt(21).state == 2);
     assert(receipt(22).state == 2);
     assert(receipt(21).queue_to_tx_fifo_us == 100);
@@ -1634,10 +1588,6 @@ int main(void) {
     fake_queue_reset(commands[0], sets[0], true);
     fake_queue_reset(events[1], sets[1], false);
     fake_queue_reset(commands[1], sets[1], true);
-    coffee_uart.generated_admission = {};
-    coffee_uart.generated_admission.pending_total = 2;
-    coffee_uart.generated_admission.pending_by_direction[0] = 1;
-    coffee_uart.generated_admission.pending_by_direction[1] = 1;
     commands_before_exit[0] = commands_before_exit[1] = 1;
     fake_command(commands[0], command(0, 31));
     fake_command(commands[1], command(1, 41));
@@ -1649,30 +1599,22 @@ int main(void) {
     assert(command_count[0] == 1 && command_count[1] == 1);
     assert(max_active_writes == 2);
     assert(fault_count == 0);
-    assert(coffee_uart.generated_admission.pending_total == 0);
+    assert(coffee_commands_settled(3));
 
     reset_results();
-    coffee_uart.generated_admission = {};
-    coffee_uart.generated_admission.pending_total = 1;
-    coffee_uart.generated_admission.pending_by_direction[0] = 1;
     coffee_generated_command_t stale = command(0, 71);
     stale.run_generation = coffee_uart.run_generation - 1;
     complete_generated_command(0, &stale);
-    assert(coffee_uart.generated_admission.pending_total == 0);
-    assert(coffee_uart.control_inflight_mask == 0);
+    assert(coffee_commands_settled(3));
     assert(forward_calls == 0);
     assert(receipt(71).state == 4);
     assert(receipt(71).error == COFFEE_ERR_CANCELLED);
 
     reset_results();
-    coffee_uart.generated_admission = {};
-    coffee_uart.generated_admission.pending_total = 1;
-    coffee_uart.generated_admission.pending_by_direction[0] = 1;
     coffee_uart.control_owned_mask = 1;
     coffee_generated_command_t owned = command(0, 72);
     complete_generated_command(0, &owned);
-    assert(coffee_uart.generated_admission.pending_total == 0);
-    assert(coffee_uart.control_inflight_mask == 0);
+    assert(coffee_commands_settled(3));
     assert(forward_calls == 0);
     assert(receipt(72).state == 4);
     assert(receipt(72).error ==
@@ -1680,9 +1622,6 @@ int main(void) {
     coffee_uart.control_owned_mask = 0;
 
     reset_results();
-    coffee_uart.generated_admission = {};
-    coffee_uart.generated_admission.pending_total = 1;
-    coffee_uart.generated_admission.pending_by_direction[0] = 1;
     coffee_uart.control_owned_mask = 1;
     startup_cleanup_available = true;
     commands_before_exit[0] = 1;
@@ -1690,8 +1629,7 @@ int main(void) {
     complete_generated_command(0, &after_startup_cleanup);
     assert(startup_cleanup_count == 1 && !startup_cleanup_available);
     assert(coffee_uart.control_owned_mask == 0);
-    assert(coffee_uart.generated_admission.pending_total == 0);
-    assert(coffee_uart.control_inflight_mask == 0);
+    assert(coffee_commands_settled(3));
     assert(forward_calls == 1 && command_count[0] == 1);
     assert(command_order.size() == 1 && command_order[0].second == 73);
     assert(receipt(73).state == 2);
@@ -1710,15 +1648,11 @@ int main(void) {
     reset_results();
     fake_queue_reset(events[0], sets[0], false);
     fake_queue_reset(commands[0], sets[0], true);
-    coffee_uart.generated_admission = {};
-    coffee_uart.generated_admission.pending_total = 2;
-    coffee_uart.generated_admission.pending_by_direction[0] = 2;
     fake_event(events[0], uart_event_t{UART_DATA, 1});
     fake_command(commands[0], command(0, 51));
     fake_command(commands[0], command(0, 52));
     cancel_worker_commands_before_exit(0);
-    assert(coffee_uart.generated_admission.pending_total == 0);
-    assert(coffee_uart.generated_admission.pending_by_direction[0] == 0);
+    assert(coffee_commands_settled(3));
     assert(receipt(51).state == 4);
     assert(receipt(52).state == 4);
     assert(receipt(51).error == COFFEE_ERR_CANCELLED);
@@ -1727,18 +1661,18 @@ int main(void) {
     reset_results();
     fake_queue_reset(events[0], sets[0], false);
     fake_queue_reset(commands[0], sets[0], true);
-    coffee_uart.generated_admission = {};
-    coffee_uart.generated_admission.pending_total = 1;
-    coffee_uart.generated_admission.pending_by_direction[0] = 1;
-    coffee_uart.generated_admission.submitters[0] = 1;
+    auto last = reserve(0, 61);
+    assert(coffee_command_drain(0) == COFFEE_ISSUE_WAIT);
     std::thread cancellation(cancel_worker_commands_before_exit, 0);
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    fake_command(commands[0], command(0, 61));
+    fake_command(commands[0], last);
     state_lock();
-    coffee_uart.generated_admission.submitters[0] = 0;
+    coffee_command_receipt_t accepted;
+    coffee_command_submitted(last.id, true, &accepted);
+    assert(accepted.state == 1);
     state_unlock();
     cancellation.join();
-    assert(coffee_uart.generated_admission.pending_total == 0);
+    assert(coffee_commands_settled(3));
     assert(receipt(61).state == 4);
     assert(receipt(61).error == COFFEE_ERR_CANCELLED);
     return 0;
@@ -1791,7 +1725,6 @@ int main(void) {
                                     boundary_start)
         boundary = source[boundary_start:boundary_end]
 
-        self.assertIn("#define COFFEE_COMMAND_QUEUE_DEPTH 8", source)
         self.assertIn("COFFEE_UART_EVENT_QUEUE + COFFEE_COMMAND_QUEUE_DEPTH",
                       source)
         self.assertNotIn("command_worker_task", source)

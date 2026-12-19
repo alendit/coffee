@@ -23,7 +23,6 @@
 #define COFFEE_CLIENT_RELEASE 21U
 #define COFFEE_CLIENT_SETTLE 22U
 #define COFFEE_CLIENT_DRAIN 23U
-#define COFFEE_CLIENT_CLEAR 24U
 #define COFFEE_CLIENT_DROP_ID 25U
 
 // IDs are initialized fixed arrays, including their terminating NUL.

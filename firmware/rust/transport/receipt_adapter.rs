@@ -1,10 +1,10 @@
 //! The UART state lock protects each call. Every result is detached
 //! before the driver can release that lock to submit to a queue.
-use super::{Admission, receipts::Commands};
+use super::receipts::{Commands, Drain};
 use crate::snapshots::CommandReceipt;
 use core::{cell::UnsafeCell, mem::MaybeUninit};
 
-include!(concat!(env!("OUT_DIR"), "/command_admission.rs"));
+use super::command::*;
 
 struct Shared(UnsafeCell<Commands>);
 // SAFETY: the two workers and all producers hold the same UART state lock.
@@ -12,7 +12,7 @@ struct Shared(UnsafeCell<Commands>);
 unsafe impl Sync for Shared {}
 static STATE: Shared = Shared(UnsafeCell::new(Commands::EMPTY));
 
-unsafe fn locked<T>(op: impl FnOnce(&mut Commands) -> T) -> T {
+pub(crate) unsafe fn locked<T>(op: impl FnOnce(&mut Commands) -> T) -> T {
     op(unsafe { &mut *STATE.0.get() })
 }
 
@@ -22,20 +22,35 @@ unsafe extern "C" fn coffee_command_claim(mask: u8, acquire: bool) -> bool {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn coffee_commands_settled(admission: &Admission, inflight: u8, mask: u8) -> bool {
-    admission.settled(inflight, mask)
+unsafe extern "C" fn coffee_commands_settled(mask: u8) -> bool {
+    unsafe { locked(|state| state.settled(mask)) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_command_pending(port: u8) -> u8 {
+    unsafe { locked(|state| state.pending(usize::from(port))) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_command_drain(port: u8) -> u8 {
+    if port >= 2 {
+        return WAIT;
+    }
+    match unsafe { locked(|state| state.drain(usize::from(port))) } {
+        Drain::Wait => WAIT,
+        Drain::Cancel => CANCEL,
+        Drain::Done => DONE,
+    }
 }
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_command_begin(
-    admission: &mut Admission,
     port: u8,
     length: u8,
     now: u64,
     worker: bool,
     owned: u8,
     cleanup: bool,
-    limit: u8,
     id: &mut u32,
     out: &mut MaybeUninit<CommandReceipt>,
 ) -> u8 {
@@ -46,11 +61,10 @@ unsafe extern "C" fn coffee_command_begin(
         worker,
         owned,
         cleanup,
-        limit,
     };
     use super::receipts::Dispatch;
     *id = 0;
-    match unsafe { locked(|state| state.begin(admission, request)) } {
+    match unsafe { locked(|state| state.begin(request)) } {
         Dispatch::Unavailable => return NO_WORKER,
         Dispatch::Owned => return OWNED,
         Dispatch::Full => return NO_RECEIPT,
@@ -62,34 +76,35 @@ unsafe extern "C" fn coffee_command_begin(
     ACCEPTED
 }
 
-#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_command_issue(direction: u8, length: u8, now: u64) -> u32 {
-    unsafe { locked(|state| state.receipts.issue(direction, length, now)) }
+unsafe extern "C" fn coffee_command_take(port: u8, id: u32) -> bool {
+    unsafe { locked(|state| state.take(usize::from(port), id)) }
 }
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_command_cancel(port: u8, id: u32) {
+    unsafe { locked(|state| state.cancel(usize::from(port), id)) }
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_command_submitted(
     id: u32,
     sent: bool,
     out: &mut MaybeUninit<CommandReceipt>,
 ) {
-    unsafe {
-        locked(|state| {
-            state
-                .receipts
-                .submitted(id, sent, out.write(CommandReceipt::EMPTY))
-        })
-    }
+    unsafe { locked(|state| state.submitted(id, sent, out.write(CommandReceipt::EMPTY))) }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_command_finish(id: u32, result: u8, enqueued: u16, at: u64) -> u8 {
-    unsafe { locked(|state| state.receipts.finish(id, result, enqueued, at)) }
+unsafe extern "C" fn coffee_command_finish(
+    port: u8,
+    id: u32,
+    result: u8,
+    enqueued: u16,
+    at: u64,
+) -> u8 {
+    unsafe { locked(|state| state.finish(usize::from(port), id, result, enqueued, at)) }
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_command_read(id: u32, out: &mut MaybeUninit<CommandReceipt>) {
-    unsafe { locked(|state| state.receipts.read(id, out.write(CommandReceipt::EMPTY))) }
-}
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_commands_clear() {
-    unsafe { locked(|state| state.receipts.clear()) }
+    unsafe { locked(|state| state.read(id, out.write(CommandReceipt::EMPTY))) }
 }

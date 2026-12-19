@@ -127,8 +127,7 @@ static coffee_uart_control_native_error_t coffee_uart_control_open_native(
 }
 
 static bool generated_commands_settled_locked(uint8_t mask) {
-    return coffee_commands_settled(&coffee_uart.generated_admission,
-                                   coffee_uart.control_inflight_mask, mask);
+    return coffee_commands_settled(mask);
 }
 
 static bool control_claim_pending_begin(uint8_t mask) {

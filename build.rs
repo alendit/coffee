@@ -472,7 +472,10 @@ fn main() {
                 };
                 let access = if prefix == "COFFEE_WIRE_" {
                     "pub(in crate::ota) "
-                } else if matches!(prefix, "COFFEE_DRIVE_" | "COFFEE_DIMMER_" | "COFFEE_DB_") {
+                } else if matches!(
+                    prefix,
+                    "COFFEE_DRIVE_" | "COFFEE_DIMMER_" | "COFFEE_DB_" | "COFFEE_ISSUE_"
+                ) {
                     "pub(super) "
                 } else {
                     ""

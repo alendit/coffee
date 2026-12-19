@@ -18,7 +18,6 @@ pub(super) struct Request {
     pub worker: bool,
     pub owned: u8,
     pub cleanup: bool,
-    pub limit: u8,
 }
 
 const QUEUED: u8 = 1;
@@ -31,29 +30,34 @@ const STALLED: u8 = 8;
 const CANCELLED: u8 = 9;
 const OWNED: u8 = 11;
 
-pub(super) struct Receipts {
+// Claims belong to callers, not the current run. Each direction has one
+// worker and one active ticket. A sender may still be returning from
+// xQueueSend when the worker or the next client arrives.
+pub(crate) struct Commands {
+    claims: [u8; 2],
+    pending: [u8; 2],
+    active: [u32; 2],
+    submitting: [u16; 2],
     slots: [Receipt; 16],
     sequence: u32,
-    submitting: u16,
     cursor: u8,
 }
 
-// The UART run may restart while a native or workspace claimant waits.
-// Neither a new run nor revocation of the client releases those claims.
-pub(super) struct Commands {
-    claims: [u8; 2],
-    pub(super) receipts: Receipts,
+pub(super) enum Drain {
+    Wait,
+    Cancel,
+    Done,
 }
 
 impl Commands {
     pub(super) const EMPTY: Self = Self {
         claims: [0; 2],
-        receipts: Receipts {
-            slots: [Receipt::EMPTY; 16],
-            sequence: 0,
-            submitting: 0,
-            cursor: 0,
-        },
+        pending: [0; 2],
+        active: [0; 2],
+        submitting: [0; 2],
+        slots: [Receipt::EMPTY; 16],
+        sequence: 0,
+        cursor: 0,
     };
 
     pub(super) fn claim(&mut self, mask: u8, acquire: bool) -> bool {
@@ -73,7 +77,7 @@ impl Commands {
         true
     }
 
-    pub(super) fn begin(&mut self, admission: &mut super::Admission, request: Request) -> Dispatch {
+    pub(super) fn begin(&mut self, request: Request) -> Dispatch {
         let Request {
             port,
             length,
@@ -81,7 +85,6 @@ impl Commands {
             worker,
             owned,
             cleanup,
-            limit,
         } = request;
         let Some(&claims) = self.claims.get(usize::from(port)) else {
             return Dispatch::Unavailable;
@@ -92,61 +95,70 @@ impl Commands {
         if claims != 0 || (!cleanup && owned & (1 << port) != 0) {
             return Dispatch::Owned;
         }
-        let issued = self.receipts.issue(port, length, now);
-        if issued == 0 {
+        let Some(index) = self.issue(port, length, now) else {
             return Dispatch::Full;
+        };
+        let queue = usize::from(port);
+        if self.pending[0] + self.pending[1] >= super::command::LIMIT {
+            let r = &mut self.slots[index];
+            r.state = FAILED;
+            r.error = BUSY;
+            return Dispatch::Busy(*r);
         }
-        if admission.reserve(usize::from(port), limit) {
-            Dispatch::Send(issued)
+        self.pending[queue] += 1;
+        self.submitting[queue] |= 1 << index;
+        Dispatch::Send(self.slots[index].id)
+    }
+
+    pub(super) fn pending(&self, port: usize) -> u8 {
+        self.pending.get(port).copied().unwrap_or(0)
+    }
+
+    pub(super) fn drain(&self, port: usize) -> Drain {
+        if self.submitting[port] != 0 || self.active[port] != 0 {
+            Drain::Wait
+        } else if self.pending[port] != 0 {
+            Drain::Cancel
         } else {
-            let mut receipt = Receipt::EMPTY;
-            self.receipts.submitted(issued, false, &mut receipt);
-            Dispatch::Busy(receipt)
+            Drain::Done
         }
     }
-}
 
-impl super::Admission {
-    pub(super) fn reserve(&mut self, port: usize, limit: u8) -> bool {
-        if port >= self.pending.len()
-            || self.total >= limit
-            || self.pending[port] >= limit
-            || self.submitters[port] == u8::MAX
-            || self.pending[0].checked_add(self.pending[1]) != Some(self.total)
-        {
+    pub(super) fn settled(&self, mask: u8) -> bool {
+        (0..2).all(|p| mask & (1 << p) == 0 || (self.pending[p] == 0 && self.active[p] == 0))
+    }
+
+    pub(crate) fn detach(&mut self) -> bool {
+        if !self.settled(3) {
             return false;
         }
-        self.total += 1;
-        self.pending[port] += 1;
-        self.submitters[port] += 1;
+        // Detach follows settlement. Retain the identity of a producer
+        // returning after its terminal receipt so it can release its slot.
+        let protected = self.submitting[0] | self.submitting[1];
+        for (index, r) in self.slots.iter_mut().enumerate() {
+            let id = if protected & (1 << index) != 0 {
+                r.id
+            } else {
+                0
+            };
+            *r = Receipt {
+                id,
+                ..Receipt::EMPTY
+            };
+        }
+        // Never restart the sequence at detach.
         true
     }
 
-    pub(super) fn settled(&self, inflight: u8, mask: u8) -> bool {
-        inflight & mask == 0
-            && self
-                .pending
-                .iter()
-                .enumerate()
-                .all(|(port, &n)| mask & (1 << port) == 0 || n == 0)
-    }
-}
-
-impl Receipts {
-    pub(super) fn clear(&mut self) {
-        self.slots.fill(Receipt::EMPTY);
-        self.submitting = 0;
-        // Never restart the sequence at VM detach. A late receipt from an
-        // earlier client must not alias the first command of its successor.
-    }
-
-    pub(super) fn issue(&mut self, direction: u8, length: u8, now: u64) -> u32 {
-        if direction >= 2 || length == 0 || length > 64 {
-            return 0;
+    fn issue(&mut self, direction: u8, length: u8, now: u64) -> Option<usize> {
+        if !(1..=64).contains(&length) {
+            return None;
         }
         for step in 0..16 {
             let index = (self.cursor.wrapping_add(step) & 15) as usize;
-            if self.slots[index].state == QUEUED || self.submitting & (1 << index) != 0 {
+            if self.slots[index].state == QUEUED
+                || (self.submitting[0] | self.submitting[1]) & (1 << index) != 0
+            {
                 continue;
             }
             // A queued slot can survive wrap. Skip live IDs, including
@@ -158,7 +170,6 @@ impl Receipts {
                 }
             }
             self.cursor = (index + 1) as u8;
-            self.submitting |= 1 << index;
             self.slots[index] = Receipt {
                 id: self.sequence,
                 direction,
@@ -167,9 +178,9 @@ impl Receipts {
                 queued_at_us: now,
                 ..Receipt::EMPTY
             };
-            return self.sequence;
+            return Some(index);
         }
-        0
+        None
     }
 
     pub(super) fn read(&self, id: u32, out: &mut Receipt) {
@@ -186,15 +197,24 @@ impl Receipts {
 
     pub(super) fn submitted(&mut self, id: u32, sent: bool, out: &mut Receipt) {
         for (index, r) in self.slots.iter_mut().enumerate() {
-            if r.id == id {
-                if self.submitting & (1 << index) != 0 && !sent && r.state == QUEUED {
+            if r.id != id {
+                continue;
+            }
+            for port in 0..2 {
+                let bit = 1 << index;
+                if self.submitting[port] & bit == 0 {
+                    continue;
+                }
+                self.submitting[port] &= !bit;
+                if !sent && r.state == QUEUED && self.active[port] != id {
+                    self.pending[port] -= 1;
                     r.state = FAILED;
                     r.error = BUSY;
                 }
-                self.submitting &= !(1 << index);
-                *out = *r;
-                return;
+                break;
             }
+            *out = *r;
+            return;
         }
         *out = Receipt {
             id,
@@ -202,9 +222,44 @@ impl Receipts {
         };
     }
 
-    // Only the first terminal result is authoritative. The return value
-    // tells the worker whether the underlying transport has faulted.
-    pub(super) fn finish(&mut self, id: u32, result: u8, enqueued: u16, at: u64) -> u8 {
+    // One lock covers removal and acquisition. No claimant can see an
+    // empty queue between a dequeue and its first write to the FIFO.
+    pub(super) fn take(&mut self, port: usize, id: u32) -> bool {
+        if port >= 2
+            || id == 0
+            || self.active[port] != 0
+            || self.pending[port] == 0
+            || !self
+                .slots
+                .iter()
+                .any(|r| r.id == id && r.state == QUEUED && usize::from(r.direction) == port)
+        {
+            return false;
+        }
+        self.pending[port] -= 1;
+        self.active[port] = id;
+        true
+    }
+
+    pub(super) fn cancel(&mut self, port: usize, id: u32) {
+        if self.take(port, id) {
+            self.finish(port, id, 3, 0, 0);
+        }
+    }
+
+    // A duplicate or delayed result cannot retire the next worker ticket.
+    pub(super) fn finish(
+        &mut self,
+        port: usize,
+        id: u32,
+        result: u8,
+        enqueued: u16,
+        at: u64,
+    ) -> u8 {
+        if id == 0 || self.active.get(port) != Some(&id) {
+            return 0;
+        }
+        self.active[port] = 0;
         let error = match result {
             0 => 0,
             2 => STALLED,

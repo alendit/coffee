@@ -35,9 +35,9 @@ static command_result_t enqueue_command_native(coffee_direction_t direction,
             coffee_uart.published_lifecycle.state, coffee_uart.start_committed,
             coffee_uart.stop_requested, coffee_uart.async_fault);
     const command_result_t result = (command_result_t)coffee_command_begin(
-        &coffee_uart.generated_admission, command.direction, command.length,
+        command.direction, command.length,
         command.queued_at_us, worker, coffee_uart.control_owned_mask,
-        startup_cleanup_allowed, COFFEE_GENERATED_COMMAND_LIMIT, &command.id, snapshot);
+        startup_cleanup_allowed, &command.id, snapshot);
     if (!command.id) {
         state_unlock();
         return result;
@@ -46,8 +46,6 @@ static command_result_t enqueue_command_native(coffee_direction_t direction,
     state_unlock();
     const bool sent = xQueueSend(queue, &command, 0) == pdTRUE;
     state_lock();
-    coffee_generated_admission_submission_complete(
-        &coffee_uart.generated_admission, direction, sent);
     coffee_command_submitted(command.id, sent, snapshot);
     state_unlock();
     return COMMAND_ACCEPTED;

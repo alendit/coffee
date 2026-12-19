@@ -117,7 +117,12 @@ impl Client {
         self.phase
     }
 
-    pub(super) fn next(&mut self, op: u8, receipt: u32) -> u8 {
+    pub(super) fn next(
+        &mut self,
+        op: u8,
+        receipt: u32,
+        commands: &mut crate::transport::Commands,
+    ) -> u8 {
         if op != self.phase {
             return DENIED;
         }
@@ -140,8 +145,7 @@ impl Client {
             RESET if matches!(receipt, RESET_OK | RESET_UNAVAILABLE) => RELEASE,
             RELEASE => SETTLE,
             SETTLE if receipt != 0 => DRAIN,
-            DRAIN if receipt != 0 => CLEAR,
-            CLEAR => DROP_ID,
+            DRAIN if receipt != 0 && commands.detach() => DROP_ID,
             DROP_ID => DETACHED,
             _ => DENIED,
         };

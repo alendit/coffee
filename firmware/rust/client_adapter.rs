@@ -25,7 +25,13 @@ unsafe extern "C" fn coffee_client_detach(booted: bool) -> u8 {
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_client_next(op: u8, receipt: u32) -> u8 {
-    unsafe { locked(|client| client.next(op, receipt)) }
+    // Both owners use the same state lock. No producer can enter between
+    // accepting the drain and retiring the former client's receipts.
+    unsafe {
+        locked(|client| {
+            crate::transport::with_commands_locked(|commands| client.next(op, receipt, commands))
+        })
+    }
 }
 
 #[unsafe(no_mangle)]

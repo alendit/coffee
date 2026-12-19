@@ -411,8 +411,7 @@ static int idf_delete_driver(void *context, unsigned port) {
         return ESP_ERR_INVALID_ARG;
     }
     state_lock();
-    bool submitter_active =
-        coffee_uart.generated_admission.submitters[port] != 0;
+    const bool submitter_active = coffee_command_drain(port) == COFFEE_ISSUE_WAIT;
     state_unlock();
     if (submitter_active) {
         return ESP_ERR_TIMEOUT;
@@ -421,11 +420,9 @@ static int idf_delete_driver(void *context, unsigned port) {
         quiesce_and_detach_worker_queue_members(port);
     if (quiesce_result != ESP_OK) return quiesce_result;
     state_lock();
-    bool pending_commands =
-        coffee_uart.generated_admission.pending_by_direction[port] != 0;
-    submitter_active = coffee_uart.generated_admission.submitters[port] != 0;
+    const bool drained = coffee_command_drain(port) == COFFEE_ISSUE_DONE;
     state_unlock();
-    if (pending_commands || submitter_active) return ESP_ERR_INVALID_STATE;
+    if (!drained) return ESP_ERR_INVALID_STATE;
 
     QueueSetHandle_t queue_set = coffee_uart.worker_queue_sets[port];
     QueueHandle_t commands = coffee_uart.command_queues[port];

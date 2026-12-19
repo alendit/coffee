@@ -12,7 +12,6 @@
 typedef void *QueueHandle_t, *QueueSetHandle_t, *SemaphoreHandle_t, *TaskHandle_t, *EventGroupHandle_t;
 typedef int portMUX_TYPE;
 #include "generated_commands.h"
-#define COFFEE_GENERATED_COMMAND_LIMIT 8
 #define COFFEE_PORT_MASK 3
 #define COFFEE_FIRMWARE_REVISION "firmware"
 #define COFFEE_TRANSPORT_REVISION "transport"
@@ -221,17 +220,30 @@ int main(void) {
     assert(generated_commands_settled_locked(3));
     // The global capacity can fill before the other queue receives any
     // work. Rejection there needs a receipt but must not touch the driver.
-    for (unsigned i = 0; i < COFFEE_GENERATED_COMMAND_LIMIT; ++i)
-        assert(coffee_generated_admission_reserve(&coffee_uart.generated_admission,
-            COFFEE_DIR_GICAR_TO_LCC, COFFEE_GENERATED_COMMAND_LIMIT));
+    uint32_t reservations[COFFEE_ISSUE_LIMIT];
+    for (unsigned i = 0; i < COFFEE_ISSUE_LIMIT; ++i) {
+        assert(coffee_command_begin(1, 1, 100, true, 0, false, &reservations[i], &receipt)
+            == COFFEE_ISSUE_ACCEPTED);
+        assert(reservations[i]);
+    }
     const uint32_t previous = receipt.id;
     assert(enqueue_command_native(0, bytes, 1, &receipt) == COMMAND_ACCEPTED);
     assert(receipt.id && receipt.id != previous && receipt.error == COFFEE_ERR_BUSY);
     assert(submissions == 3 && !generated_commands_settled_locked(3) && generated_commands_settled_locked(1));
-    for (unsigned i = 0; i < COFFEE_GENERATED_COMMAND_LIMIT; ++i)
-        coffee_generated_admission_submission_complete(&coffee_uart.generated_admission,
-            COFFEE_DIR_GICAR_TO_LCC, false);
+    coffee_command_receipt_t failed;
+    for (unsigned i = 0; i < COFFEE_ISSUE_LIMIT; ++i) {
+        coffee_command_submitted(reservations[i], false, &failed);
+        assert(failed.error == COFFEE_ERR_BUSY);
+    }
     assert(generated_commands_settled_locked(3));
+    // A worker can retire the command while the sender is still returning
+    // from xQueueSend. Keep the queue alive across the client exchange.
+    uint32_t returning;
+    assert(coffee_command_begin(0, 1, 100, true, 0, false, &returning, &failed)
+        == COFFEE_ISSUE_ACCEPTED);
+    assert(coffee_command_take(0, returning));
+    assert(!coffee_command_finish(0, returning, COFFEE_FORWARD_COMPLETE, 1, 200));
+    assert(coffee_command_drain(0) == COFFEE_ISSUE_WAIT);
     const uint64_t now = esp_timer_get_time();
     static const char old[64] = "old", invalid[64] = "bad/id", next[64] = "new";
     coffee_uart_control_open_input_t open = {
@@ -330,6 +342,10 @@ int main(void) {
             assert(enqueue_command_native(0, bytes, 1, &receipt) == COMMAND_OFFLINE);
             // The new client may attach before the remaining stock bytes arrive.
             assert(coffee_machine_attach(second, profile) == MACHINE_ATTACHED);
+            assert(coffee_command_drain(0) == COFFEE_ISSUE_WAIT);
+            coffee_command_submitted(returning, true, &failed);
+            assert(failed.id == returning && !failed.state);
+            assert(coffee_command_drain(0) == COFFEE_ISSUE_DONE);
             assert(coffee_identity_matches_locked(second));
             assert(run == 7 && cutoff == 51 && coffee_uart.control_owned_mask == 1);
         }

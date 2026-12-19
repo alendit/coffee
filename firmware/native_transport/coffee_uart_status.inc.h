@@ -108,11 +108,9 @@ static mp_obj_t coffee_uart_status_dict(void) {
         COFFEE_DIR_LCC_TO_GICAR];
     generated_enq_gicar = coffee_uart.generated_bytes_enqueued[
         COFFEE_DIR_GICAR_TO_LCC];
-    generated_pending_lcc = coffee_uart.generated_admission.pending_by_direction[
-        COFFEE_DIR_LCC_TO_GICAR];
-    generated_pending_gicar = coffee_uart.generated_admission.pending_by_direction[
-        COFFEE_DIR_GICAR_TO_LCC];
-    generated_pending_total = coffee_uart.generated_admission.pending_total;
+    generated_pending_lcc = coffee_command_pending(COFFEE_DIR_LCC_TO_GICAR);
+    generated_pending_gicar = coffee_command_pending(COFFEE_DIR_GICAR_TO_LCC);
+    generated_pending_total = generated_pending_lcc + generated_pending_gicar;
     target_lock_timeouts = coffee_uart.target_write_lock_timeouts;
     rx_discard_lcc = coffee_uart.rx_buffer_discarded[0];
     rx_discard_gicar = coffee_uart.rx_buffer_discarded[1];

@@ -542,27 +542,12 @@ static bool forward_read_chunk(unsigned direction, const uint8_t *bytes,
     return false;
 }
 
-static void command_receipt_update(uint32_t id, coffee_forward_result_t result,
-                                   size_t enqueued, uint64_t at) {
-    state_lock();
-    uint8_t fault = coffee_command_finish(id, result,
-                                           (uint16_t)enqueued, at);
-    state_unlock();
-    if (fault) mark_worker_fault(fault);
-}
-
-static void generated_command_remove_pending_locked(unsigned direction) {
-    coffee_generated_admission_dequeued(
-        &coffee_uart.generated_admission, (coffee_direction_t)direction);
-}
-
 static void cancel_queued_generated_command(
     unsigned direction, const coffee_generated_command_t *command) {
     if (command == NULL || direction >= COFFEE_TRANSPORT_PORTS) return;
     state_lock();
-    generated_command_remove_pending_locked(direction);
+    coffee_command_cancel(direction, command->id);
     state_unlock();
-    command_receipt_update(command->id, COFFEE_FORWARD_CANCELLED, 0, 0);
 }
 
 static bool coffee_uart_startup_prime_generated_command_allowed(
@@ -584,8 +569,11 @@ static void complete_generated_command(unsigned direction,
     if (command == NULL || direction >= COFFEE_TRANSPORT_PORTS) return;
     uint8_t direction_bit = (uint8_t)(1U << direction);
     state_lock();
-    generated_command_remove_pending_locked(direction);
-    coffee_uart.control_inflight_mask |= direction_bit;
+    if (!coffee_command_take(direction, command->id)) {
+        state_unlock();
+        mark_worker_fault(COFFEE_ERR_TX_IO);
+        return;
+    }
     uint32_t run_generation = coffee_uart.run_generation;
     bool control_owned = (coffee_uart.control_owned_mask & direction_bit) != 0;
     state_unlock();
@@ -594,9 +582,8 @@ static void complete_generated_command(unsigned direction,
         coffee_uart_startup_prime_generated_command_allowed(
             (coffee_direction_t)direction)) {
         if (!service_control_direction(direction)) {
-            command_receipt_update(command->id, COFFEE_FORWARD_CANCELLED, 0, 0);
             state_lock();
-            coffee_uart.control_inflight_mask &= (uint8_t)~direction_bit;
+            coffee_command_finish(direction, command->id, COFFEE_FORWARD_CANCELLED, 0, 0);
             state_unlock();
             return;
         }
@@ -615,9 +602,8 @@ static void complete_generated_command(unsigned direction,
     else result = forward_target_chunk(direction, command->bytes, command->length,
         COFFEE_ORIGIN_GENERATED, 0, &enqueued, &at);
     state_lock();
-    uint8_t fault = coffee_command_finish(command->id, result,
+    uint8_t fault = coffee_command_finish(direction, command->id, result,
                                            (uint16_t)enqueued, at);
-    coffee_uart.control_inflight_mask &= (uint8_t)~direction_bit;
     state_unlock();
     if (fault) mark_worker_fault(fault);
 }
@@ -629,16 +615,13 @@ static void cancel_worker_commands_before_exit(unsigned direction) {
     QueueHandle_t events = coffee_uart.events[direction];
     for (;;) {
         state_lock();
-        uint8_t submitters =
-            coffee_uart.generated_admission.submitters[direction];
-        uint8_t pending =
-            coffee_uart.generated_admission.pending_by_direction[direction];
+        uint8_t action = coffee_command_drain(direction);
         state_unlock();
-        if (submitters != 0) {
+        if (action == COFFEE_ISSUE_WAIT) {
             vTaskDelay(1);
             continue;
         }
-        if (pending == 0) return;
+        if (action == COFFEE_ISSUE_DONE) return;
         if (queue_set == NULL || commands == NULL) return;
         QueueSetMemberHandle_t selected = xQueueSelectFromSet(
             queue_set, pdMS_TO_TICKS(20));
