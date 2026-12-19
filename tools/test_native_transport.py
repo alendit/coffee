@@ -2043,7 +2043,7 @@ static BaseType_t host_take(SemaphoreHandle_t semaphore, TickType_t timeout) {
 #define portENTER_CRITICAL(lock) do { assert(!radio_locked); if ((lock) == &owner_mux) radio_locked = true; } while (0)
 #define portEXIT_CRITICAL(lock) do { if ((lock) == &owner_mux) { assert(radio_locked); radio_locked = false; } } while (0)
 int s_lock = 0;
-int owner_mux = 0;
+int owner_mux = 0, pipeline_mux = 0;
 #define BLE_HS_ETIMEOUT 13
 #include "scale_session.h"
 coffee_data_plane_status_t s_status = {};

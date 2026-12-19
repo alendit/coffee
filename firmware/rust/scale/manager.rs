@@ -19,6 +19,8 @@ struct Manager<'a> {
     turn: &'a mut RadioTurn,
     processor: &'a mut Processor,
     gatt: Gatt,
+    dropped: u32,
+    lost: u32,
 }
 
 fn wait_ms(now: u64, wake: u64) -> u32 {
@@ -30,7 +32,7 @@ fn wait_ms(now: u64, wake: u64) -> u32 {
 
 impl Manager<'_> {
     fn io(&mut self, op: u8) -> i32 {
-        self.driver.service(op, self.turn, None, None)
+        self.driver.service(op, self.turn, None)
     }
 
     fn startup(&mut self, op: u8) -> i32 {
@@ -108,7 +110,7 @@ impl Manager<'_> {
     }
 
     fn record(&mut self, event: &Event) {
-        self.driver.service(RECORD, self.turn, None, Some(event));
+        self.driver.service(RECORD, self.turn, Some(event));
     }
 
     fn report_loss(&mut self, reason: u8, first: u64, last: u64, count: u32) {
@@ -135,40 +137,37 @@ impl Manager<'_> {
     // dispatch. Both use a detached event but never at the same time.
     #[inline(never)]
     fn take_samples(&mut self, batch: &mut Batch) {
-        let lost = self.turn.lost;
-        let dropped = self.turn.dropped;
-        let count = self.driver.service(DETACH, self.turn, Some(batch), None);
-        // The pipeline has released its lock. Consume the callback loss
-        // interval and its peer identity together before recording either loss.
-        with_lifecycle(|owner| {
-            let turn = &mut self.turn;
-            owner.losses.detach(
-                &mut turn.dropped,
-                &mut turn.callback_first,
-                &mut turn.callback_last,
-            );
-            turn.generation = owner.link_view().generation;
-            owner.peer(&mut turn.address_type, &mut turn.address);
+        let (count, total, first, last) = super::handoff_adapter::detach(batch);
+        // Release the pipeline lock before taking the lifecycle lock. Snapshot
+        // the callback interval and peer together, then record both losses.
+        let dropped = self.dropped;
+        let (begin, end) = with_lifecycle(|owner| {
+            let (mut begin, mut end) = (0, 0);
+            owner.losses.detach(&mut self.dropped, &mut begin, &mut end);
+            self.turn.generation = owner.link_view().generation;
+            owner.peer(&mut self.turn.address_type, &mut self.turn.address);
+            (begin, end)
         });
         self.report_loss(
             SCALE_REASON_HANDOFF_LOSS,
-            self.turn.handoff_first,
-            self.turn.handoff_last,
-            self.turn.lost.wrapping_sub(lost),
+            first,
+            last,
+            total.wrapping_sub(self.lost),
         );
+        self.lost = total;
         self.report_loss(
             SCALE_REASON_CALLBACK_LOSS,
-            self.turn.callback_first,
-            self.turn.callback_last,
-            self.turn.dropped.wrapping_sub(dropped),
+            begin,
+            end,
+            self.dropped.wrapping_sub(dropped),
         );
-        for frame in batch.iter().take(count.max(0) as usize) {
-            let result = self.processor.process(frame, self.turn.lost);
+        for frame in batch.iter().take(count) {
+            let result = self.processor.process(frame, self.lost);
             if let Some(event) = record(frame, result, Some(&self.processor.latest)) {
                 self.record(&event);
             }
         }
-        self.processor.latest.lost_frames = self.turn.lost;
+        self.processor.latest.lost_frames = self.lost;
         let published = publication::publish(&self.processor.latest);
         if let Some(event) = publication::observe_tare(&published, self.turn.now_us) {
             self.record(&event);
@@ -224,6 +223,8 @@ pub(super) fn run(
         turn,
         processor,
         gatt: Gatt::default(),
+        dropped: 0,
+        lost: 0,
     };
     manager.run(batch);
 }
@@ -236,6 +237,8 @@ pub(super) fn host_tare(driver: &Driver, turn: &mut RadioTurn, loss: i32) {
         turn,
         processor: &mut processor,
         gatt: Gatt::default(),
+        dropped: 0,
+        lost: 0,
     };
     if loss == 0 {
         manager.submit_tare();

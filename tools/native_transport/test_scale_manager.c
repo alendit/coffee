@@ -36,7 +36,7 @@ static void tare_receipt(uint32_t id, uint64_t received, uint32_t sequence) {
 // Substitute only the clock, NimBLE startup and the OS park. The
 // production task checks the same three deadline boundaries on the host.
 static int startup(uint8_t command, coffee_radio_turn_t *turn) {
-    assert(!owner_mux);
+    assert(!owner_mux && !pipeline_mux);
     switch (command) {
     case COFFEE_RADIO_BEGIN:
         turn->config.timeout = 81;
@@ -64,9 +64,8 @@ bool coffee_scale_enqueue_tare_locked(uint32_t ticket, bool automatic) {
 }
 
 static int service(uint8_t command, coffee_radio_turn_t *turn,
-                   coffee_scale_raw_frame_t *batch,
                    const coffee_shot_scale_event_t *event) {
-    assert(!owner_mux);
+    assert(!owner_mux && !pipeline_mux);
     // Complete after CONNECT returns so the production manager has
     // published the dialing peer before the asynchronous reply arrives.
     if (connecting) {
@@ -95,6 +94,16 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
             uint32_t callbacks_lost, advertisements_lost;
             coffee_scale_drops_locked(&callbacks_lost, &advertisements_lost);
             assert(callbacks_lost == 4 && advertisements_lost == 1);
+        }
+        if (wakes == 2 && expire != 4) {
+            push(0, 101, 20); /* stale generation */
+            push(1, 102, 3);  /* malformed */
+            for (int i = 103; i <= 110; i++) push(1, i, 20);
+        } else if (wakes == 4) {
+            tare_receipt(1, 120, 0);
+            push(2, 130, 20);
+        } else if (wakes == 5) {
+            tare_receipt(2, 140, 1);
         }
         return wakes == (expire == 4 ? 3U : 7U) ? -1 : 0;
     }
@@ -138,21 +147,6 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
             wakes == 2 ? 103002 : wakes == 3 ? 103003 :
             wakes == 6 ? 2700003 : 2700000;
         return 0;
-    case COFFEE_RADIO_DETACH:
-        assert(batch && wakes >= 2);
-        if (wakes == 2 && expire != 4) {
-            push(0, 101, 20); /* stale generation */
-            push(1, 102, 3);  /* malformed */
-            for (int i = 103; i <= 110; i++) push(1, i, 20);
-        } else if (wakes == 4) {
-            tare_receipt(1, 120, 0);
-            push(2, 130, 20);
-        } else if (wakes == 5) {
-            tare_receipt(2, 140, 1);
-        }
-        return (int)coffee_scale_handoff_take(batch,
-            COFFEE_SCALE_HANDOFF_CAPACITY, &turn->lost,
-            &turn->handoff_first, &turn->handoff_last);
     case COFFEE_RADIO_RECORD:
         if (expire == 4) {
             assert(!records && wakes == 2);
@@ -163,7 +157,7 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
             return 1;
         }
         if (wakes == 6) {
-            assert(event && !batch && event->generation == 2 && event->scale_sequence == 1);
+            assert(event && event->generation == 2 && event->scale_sequence == 1);
             assert(event->kind == COFFEE_SHOT_SCALE_QUALITY && event->count == 1);
             assert(event->detail_status == 89);
             if (records == 12) {
@@ -179,7 +173,7 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
             ++records;
             return 1;
         }
-        assert(event && !batch && event->address_type == 1);
+        assert(event && event->address_type == 1);
         assert(!memcmp(event->address, address, 6));
         if (wakes >= 4) {
             assert(event->generation == 2);
@@ -227,7 +221,7 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
             assert(records == 1 && !sample->valid);
             return 0;
         }
-        assert(!batch && !event && records == (wakes < 4 ? 9U : wakes == 4 ? 11U : wakes == 5 ? 12U : 14U));
+        assert(!event && records == (wakes < 4 ? 9U : wakes == 4 ? 11U : wakes == 5 ? 12U : 14U));
         assert(sample->generation == connections && sample->lost_frames == 2);
         assert(sample->stale_generation_frames == 1 && sample->invalid_frames == 1);
         ++publications;

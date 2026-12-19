@@ -58,8 +58,8 @@ static int startup(uint8_t command, coffee_radio_turn_t *turn) {
     return -1;
 }
 static int service(uint8_t command, coffee_radio_turn_t *turn,
-                   coffee_scale_raw_frame_t *batch, const coffee_shot_scale_event_t *event) {
-    assert(!locked && !batch);
+                   const coffee_shot_scale_event_t *event) {
+    assert(!locked);
     if (command == COFFEE_RADIO_CLOCK) return 0;
     if (command == COFFEE_RADIO_RECORD) return coffee_data_plane_scale_event(event);
     assert(command == COFFEE_RADIO_WRITE_TARE && count &&

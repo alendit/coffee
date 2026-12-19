@@ -1,15 +1,5 @@
 #include "coffee_ble_publication.inc.h"
 
-static int detach_samples(coffee_radio_turn_t *turn, coffee_scale_raw_frame_t *batch) {
-    portENTER_CRITICAL(&pipeline_mux);
-    size_t count = coffee_scale_handoff_take(batch,
-        COFFEE_SCALE_HANDOFF_CAPACITY, &turn->lost,
-        &turn->handoff_first, &turn->handoff_last);
-    portEXIT_CRITICAL(&pipeline_mux);
-
-    return (int)count;
-}
-
 // Keep dispatch alternatives explicit for the linked stack walk.
 #if defined(ESP_PLATFORM) && defined(__GNUC__) && !defined(__clang__)
 #pragma GCC push_options
@@ -52,7 +42,6 @@ int coffee_scale_startup(uint8_t command, coffee_radio_turn_t *turn) {
 }
 
 int coffee_scale_service(uint8_t command, coffee_radio_turn_t *turn,
-                         coffee_scale_raw_frame_t *batch,
                          const coffee_shot_scale_event_t *event) {
     switch (command) {
     case COFFEE_RADIO_WAIT: {
@@ -110,7 +99,6 @@ int coffee_scale_service(uint8_t command, coffee_radio_turn_t *turn,
         return ble_gattc_exchange_mtu(turn->link.connection, diagnostic_mtu_callback,
             (void *)(uintptr_t)turn->link.request_id);
 #endif
-    case COFFEE_RADIO_DETACH: return detach_samples(turn, batch);
     case COFFEE_RADIO_RECORD: return coffee_data_plane_scale_event(event);
     case COFFEE_RADIO_REARM:
     case COFFEE_RADIO_REARM_CALLBACKS:

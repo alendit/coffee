@@ -1,7 +1,7 @@
 // Platform substitutions shared by the two Rust manager replays.
 #include "bookoo_scale_lifecycle.h"
 #include "shot_store.h"
-static int owner_mux;
+static int owner_mux, pipeline_mux;
 #include "scale_session.h"
 static unsigned signals;
 #define BLE_HS_ETIMEOUT 13

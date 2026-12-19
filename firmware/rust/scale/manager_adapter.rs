@@ -9,21 +9,16 @@ use core::{
 };
 
 // The device uses separate linked adapters. Only the recurring path
-// may borrow a batch or a scale event.
+// may borrow a scale event. The notification batch stays in Rust.
 #[cfg(target_arch = "xtensa")]
 unsafe extern "C" {
     safe fn coffee_slot_clock() -> u64;
     fn coffee_scale_startup(op: u8, turn: &mut RadioTurn) -> i32;
-    fn coffee_scale_service(
-        op: u8,
-        turn: &mut RadioTurn,
-        batch: Option<&mut Batch>,
-        event: Option<&Event>,
-    ) -> i32;
+    fn coffee_scale_service(op: u8, turn: &mut RadioTurn, event: Option<&Event>) -> i32;
 }
 
 #[cfg(not(target_arch = "xtensa"))]
-type Service = extern "C" fn(u8, &mut RadioTurn, Option<&mut Batch>, Option<&Event>) -> i32;
+type Service = extern "C" fn(u8, &mut RadioTurn, Option<&Event>) -> i32;
 
 #[repr(C)]
 pub(super) struct Driver {
@@ -53,22 +48,16 @@ impl Driver {
         }
     }
     #[inline(always)]
-    pub(super) fn service(
-        &self,
-        op: u8,
-        turn: &mut RadioTurn,
-        batch: Option<&mut Batch>,
-        event: Option<&Event>,
-    ) -> i32 {
+    pub(super) fn service(&self, op: u8, turn: &mut RadioTurn, event: Option<&Event>) -> i32 {
         #[cfg(not(target_arch = "xtensa"))]
         {
-            (self.service)(op, turn, batch, event)
+            (self.service)(op, turn, event)
         }
         #[cfg(target_arch = "xtensa")]
         // SAFETY: the owner lends these disjoint buffers for a single
         // synchronous operation. The adapter copies any queued value.
         unsafe {
-            coffee_scale_service(op, turn, batch, event)
+            coffee_scale_service(op, turn, event)
         }
     }
 }

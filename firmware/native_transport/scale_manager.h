@@ -16,7 +16,6 @@
 #define COFFEE_RADIO_REQUEST 14U
 #define COFFEE_RADIO_CALLBACK 15U
 #define COFFEE_RADIO_CONNECT 16U
-#define COFFEE_RADIO_DETACH 18U
 #define COFFEE_RADIO_RECORD 19U
 #define COFFEE_RADIO_REARM 21U
 
@@ -158,12 +157,6 @@ typedef struct {
     coffee_radio_handles_t handles;
     uint64_t now_us;
     uint64_t observed_us;
-    uint64_t handoff_first;
-    uint64_t handoff_last;
-    uint64_t callback_first;
-    uint64_t callback_last;
-    uint32_t dropped;
-    uint32_t lost;
     uint32_t generation;
     uint32_t sequence;
     uint32_t wait_ms;
@@ -181,8 +174,10 @@ extern "C" {
 #endif
 int coffee_scale_startup(uint8_t command, coffee_radio_turn_t *turn);
 int coffee_scale_service(uint8_t command, coffee_radio_turn_t *turn,
-    coffee_scale_raw_frame_t *batch, const coffee_shot_scale_event_t *event);
+    const coffee_shot_scale_event_t *event);
 void coffee_scale_lifecycle_enter(void);
+void coffee_scale_pipeline_enter(void);
+void coffee_scale_pipeline_leave(void);
 #ifndef __XTENSA__
 void coffee_scale_handles_locked(const coffee_radio_handles_t *handles);
 uint16_t coffee_scale_ready_locked(uint64_t received);
@@ -193,7 +188,7 @@ void coffee_scale_leave(void);
 typedef struct {
 #ifndef ESP_PLATFORM
     int (*startup)(uint8_t, coffee_radio_turn_t *);
-    int (*service)(uint8_t, coffee_radio_turn_t *, coffee_scale_raw_frame_t *,
+    int (*service)(uint8_t, coffee_radio_turn_t *,
                    const coffee_shot_scale_event_t *);
 #endif
     coffee_scale_gatt_ops_t gatt;

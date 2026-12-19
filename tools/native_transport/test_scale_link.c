@@ -150,9 +150,7 @@ static int startup(uint8_t command, coffee_radio_turn_t *turn) {
 }
 
 static int service(uint8_t command, coffee_radio_turn_t *turn,
-                   coffee_scale_raw_frame_t *batch,
                    const coffee_shot_scale_event_t *event) {
-    (void)batch;
     (void)event;
     switch (command) {
     case COFFEE_RADIO_WAIT: {

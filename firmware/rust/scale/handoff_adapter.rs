@@ -29,6 +29,28 @@ unsafe extern "C" fn coffee_scale_handoff_push(
     unsafe { &mut *RING.0.get() }.push(bytes, len, received_us, generation, address_type, address)
 }
 
+#[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+pub(super) fn detach(batch: &mut [RawFrame; CAPACITY]) -> (usize, u32, u64, u64) {
+    unsafe extern "C" {
+        fn coffee_scale_pipeline_enter();
+        fn coffee_scale_pipeline_leave();
+    }
+    // SAFETY: the manager exclusively owns the initialized batch. take
+    // writes whole frames and leaves the rest untouched. The producer
+    // cannot access RING until the pipeline lock is released.
+    unsafe {
+        let slots = core::slice::from_raw_parts_mut(
+            batch.as_mut_ptr().cast::<MaybeUninit<RawFrame>>(),
+            CAPACITY,
+        );
+        coffee_scale_pipeline_enter();
+        let result = (&mut *RING.0.get()).take(slots);
+        coffee_scale_pipeline_leave();
+        result
+    }
+}
+
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_handoff_take(
     frames: *mut RawFrame,
