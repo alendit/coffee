@@ -30,8 +30,8 @@ A detach leaves the UART session and partially forwarded stock frame intact.
 | [Brew](../firmware/rust/brew/runtime.rs) | Command order, cycle, thermal prediction, recipes, [heater and valve ownership](../firmware/rust/control/brew.rs), duty, stop and [pump decisions](../firmware/rust/pump/state/decision.rs) | Lock and clock operations, shared observations, queue delivery and wakeups |
 | [Pump](../firmware/rust/pump/port.rs) | Bus and device lifetime, startup, interface choice, calibration, retries, pressure, dimmer transfers and [flow capture](../firmware/rust/pump/state/capture.rs) | [IDF operations](../firmware/native_transport/pump_port_idf.hpp), UART handoff, preferences and status |
 | [Scale](../firmware/rust/scale/manager.rs) | Request and callback batches, [GATT](../firmware/rust/scale/gatt.rs), sampling, timer, tare and deadlines | NimBLE host and callbacks, handoff ring, notifications and shared snapshots |
-| [Telemetry](../firmware/rust/workers.rs) | [Frame assembly](../firmware/rust/ingress.rs), [cleaning](../firmware/rust/recorder/cleaning.rs), [shot timer](../firmware/rust/recorder/cycle.rs), [sensor handoffs](../firmware/rust/recorder/handoff.rs), [snapshot generation](../firmware/rust/recorder/projection.rs), [heater history](../firmware/rust/meter.rs), loss handling, [shot records](../firmware/rust/recorder.rs) and summaries | Queue and clock operations, snapshot publication and durable event handoff |
-| [Storage](../firmware/rust/storage.rs) | Media and database scheduling, [SQLite lifetime and transactions](../firmware/rust/storage/database.rs), [schema upgrades](../firmware/rust/storage/schema.rs), bounded batches, [event admission](../firmware/rust/storage/admission.rs), [staged writes and finalization](../firmware/rust/storage/admission/execution.rs), [workspace queries](../firmware/rust/storage/query.rs), [job receipts](../firmware/rust/jobs.rs), retries and deferred flush | SQLite and VFS calls, file I/O, network upload and OTA operations |
+| [Telemetry](../firmware/rust/workers.rs) | [Frame assembly](../firmware/rust/ingress.rs), [cleaning](../firmware/rust/recorder/cleaning.rs), [shot timer](../firmware/rust/recorder/cycle.rs), [sensor handoffs](../firmware/rust/recorder/handoff.rs), [snapshot generation](../firmware/rust/recorder/projection.rs), [heater history](../firmware/rust/meter.rs), [queue admission and loss tracking](../firmware/rust/recorder/queue.rs), [shot records](../firmware/rust/recorder.rs) and summaries | Queue operations, clock reads and snapshot publication |
+| [Storage](../firmware/rust/storage.rs) | Media and database scheduling, [SQLite lifetime and transactions](../firmware/rust/storage/database.rs), [schema upgrades](../firmware/rust/storage/schema.rs), bounded batches, [delivery and recovery](../firmware/rust/storage/delivery.rs), [event admission](../firmware/rust/storage/admission.rs), [staged writes and finalization](../firmware/rust/storage/admission/execution.rs), [workspace queries](../firmware/rust/storage/query.rs), [job receipts](../firmware/rust/jobs.rs), retries and deferred flush | SQLite and VFS calls, file I/O, network upload and OTA operations |
 | [Upload receiver](../firmware/rust/ota/stream.rs) | Queue and buffer lifetime, receiver start and join, block leases, prefix, byte count, deadline, cancellation and terminal receipt | Socket I/O, PSRAM, task and queue operations |
 | [Boot watchdog](../firmware/rust/ota/watch.rs) | Trial latch, candidate state checks, elapsed time and timeout action | Partition state, clock, panic record and restart |
 | [Display](../firmware/rust/display/worker.rs) and [touch](../firmware/rust/display/touch.rs) | Wake, gestures, frame admission, layout, bindings, [drawing commands](../firmware/rust/display/canvas.rs), graphs, OTA overlay and shot sound | Mailbox, PSRAM buffers, M5 canvas primitives, metrics, panel, touch and audio hardware |
@@ -122,8 +122,21 @@ error. The transaction verifies the partition before selecting it for boot.
   receive a projection. A frame uses the timestamp of its final chunk.
   Storage takes its context once and drains up to four capture records and
   four shot events per pass. It checks database readiness after each write.
-  Event and loss receipts can reuse the same aligned scratch because the
-  previous borrow has ended.
+  The event and detached loss snapshot occupy separate slots in the
+  same 2 KiB buffer. A thermal fit keeps its query arena between turns.
+  The next close waits in the FIFO until that arena is free.
+- The [queue producer](../firmware/rust/recorder/queue.rs) binds a pump
+  sample to the active shot and reserves three places for the start,
+  terminal and final scale update. A missing reading leaves a sequence
+  gap. A lost boundary blocks new records until storage acknowledges
+  the affected shots. A second shot can join the same generation and
+  change its revision while a write is in flight.
+- [Delivery](../firmware/rust/storage/delivery.rs) applies each loss
+  outside the lock and clears it only when the generation and revision
+  still match. A failed event saves diagnostics before recording the
+  loss. An invalidated database retries after five seconds. History
+  advances after a successful close or a matching recovery receipt.
+  The UI wakes after the lock is released.
 - [Capture routing](../firmware/rust/recorder/dispatch.rs) checks the UART
   run cutoff and timestamps before either parser consumes a capture.
   Only original commands qualify the cleaning lamps and flush counter.
@@ -236,8 +249,8 @@ side consists only of bindings and platform operations.
 | Remaining work | Representative native implementation |
 | --- | --- |
 | Platform resource setup and cleanup, binding and UART lifecycle handoffs | [Data-plane startup](../firmware/native_transport/data_plane_startup.inc.hpp), [workspace binding](../firmware/native_transport/coffee_machine_session.inc.h), [UART lifecycle](../firmware/native_transport/coffee_uart_lifecycle.inc.h) |
-| Recorder event admission, display publication and BLE callback handling | [Shot events](../firmware/native_transport/data_plane_shot_state.inc.hpp), [display owner](../firmware/native_transport/data_plane_display_owner.inc.hpp), [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) |
-| Storage queue delivery and status publication | [Shot requests](../firmware/native_transport/data_plane_shot_request.inc.hpp), [storage status](../firmware/native_transport/data_plane_storage_status_api.inc.hpp) |
+| Display publication and BLE callback handling | [Display owner](../firmware/native_transport/data_plane_display_owner.inc.hpp), [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) |
+| Storage requests, queue checks, media operations and status publication | [Storage worker](../firmware/native_transport/data_plane_storage_worker.inc.hpp), [shot requests](../firmware/native_transport/data_plane_shot_request.inc.hpp), [storage status](../firmware/native_transport/data_plane_storage_status_api.inc.hpp) |
 
 The adapters must enforce initialization, alignment, lock scope and
 non-reentry. Rust lifetimes cannot enforce the end of a raw pointer loan
@@ -261,8 +274,10 @@ capture slots, a busy database, and the final learning count read back
 from the stored diagnostic page. The lifecycle test checks the actual
 terminal records emitted after both queued and deferred stops. It
 changes the pump target after queuing an event and checks that history
-has the value at the pump edge. The
-[response comparison](../tools/native_transport/compare_responses.cpp)
+has the value at the pump edge. The storage replay injects a second
+loss when the snapshot lock is released. The queue test also retries
+an old acknowledgement against a newer generation with the same revision.
+The [response comparison](../tools/native_transport/compare_responses.cpp)
 checks 4,019 byte-for-byte responses and pagination receipts.
 
 The [upload replay](../tools/native_transport/test_usb_ota_poc_receive.cpp)
