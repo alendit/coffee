@@ -227,7 +227,7 @@ pub(super) mod submit {
         );
         // The live scale snapshot may have changed even if the recorder
         // queue was full. Wake after releasing the data-plane lock.
-        queue::wake_scale();
+        crate::wake_adapter::scale();
         sent
     }
 

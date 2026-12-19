@@ -32,7 +32,9 @@ history-host = ["capture-host"]
 # Link the brew task to the simulated clock, sensors and UART on the host.
 brew-host = []
 # Exercise the real pump transaction in the storage and data-plane harness.
-pump-host = ["sqlite-host"]
+pump-host = ["sqlite-host", "wake-host"]
+# Exercise the latch with the production FreeRTOS adapter or a host semaphore.
+wake-host = []
 # Link the production body reader with the host socket and queue adapters.
 stream-host = []
 # Link the storage worker to host slot, digest and queue operations.

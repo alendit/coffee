@@ -404,7 +404,7 @@ impl Request {
                 code
             }
         };
-        io::wake();
+        crate::wake_adapter::ui();
         code
     }
 }

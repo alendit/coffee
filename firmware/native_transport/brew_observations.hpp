@@ -93,11 +93,6 @@ public:
         return status.shot_live.phase == COFFEE_SHOT_LIVE_IDLE;
     }
 
-    bool shot_active_for_scale_locked(const coffee_data_plane_status_t &status) const {
-        return status.shot_live.phase == COFFEE_SHOT_LIVE_MACHINE ||
-            status.shot_live.phase == COFFEE_SHOT_LIVE_TAIL;
-    }
-
     coffee_drive_run_t drive_run_locked() const {
         coffee_drive_run_t run = {};
         coffee_observe_drive(this, &run);

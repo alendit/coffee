@@ -44,6 +44,14 @@ The log writer takes a separate copy before encoding each record.
 | [Boot watchdog](../firmware/rust/ota/watch.rs) | Trial latch, candidate state checks, elapsed time and timeout action | Partition state, clock, panic record and restart |
 | [Display](../firmware/rust/display/worker.rs) and [touch](../firmware/rust/display/touch.rs) | Wake, gestures, frame admission, layout, bindings, [drawing commands](../firmware/rust/display/canvas.rs), graphs, OTA overlay and shot sound | Mailbox, PSRAM buffers, M5 canvas primitives, metrics, panel, touch and audio hardware |
 
+The [wake latch](../firmware/rust/wake.rs) combines control, UI and
+learning events until the client consumes them. Scale changes wake the
+client during a machine shot or its tail. A completed fit records its
+learning bit under the data-plane lock and signals after release. The
+adapter only reads the phase, checks semaphore availability and performs
+the wait or signal. The combined replay uses the same latch, including
+an immediate client read when a query completes.
+
 [OTA](../firmware/rust/ota.rs) runs on the storage task. Its
 [consumer](../firmware/rust/ota/update_adapter/slot.rs) keeps the active
 writer and command descriptor in a single 320-byte PSRAM slot. Each

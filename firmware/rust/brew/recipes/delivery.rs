@@ -49,6 +49,6 @@ pub(crate) fn brew_lifecycle(
         }
         crate::inbox_adapter::admission(&mut access, queued, depth);
     }
-    io::coffee_data_plane_control_owner_wake();
+    crate::wake_adapter::control();
     true
 }

@@ -121,7 +121,7 @@ impl Locked<'_> {
             bank.stop = crate::snapshots::DriveStop::EMPTY;
         }
         if completed {
-            coffee_brew_learning_ready_locked();
+            crate::wake::learned();
         }
         Some(Commit {
             notify,
@@ -226,7 +226,7 @@ impl Workspace {
         let r = &mut self.result;
         let c = &mut t.candidate;
         if receipt.completed {
-            coffee_data_plane_control_owner_wake();
+            crate::wake_adapter::control();
         }
         if r.changes() && r.status.profile_active != 0 {
             t.next_profile.off = (r.status.profile_pump == 0 || c.desired_percent == 0) as u8;

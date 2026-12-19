@@ -62,4 +62,4 @@ impl Request {
 pub(super) mod queue;
 pub(super) mod worker;
 pub(super) use worker::restore;
-pub(super) use worker::{Query, Scratch, now, wake};
+pub(super) use worker::{Query, Scratch, now};

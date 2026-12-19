@@ -126,12 +126,7 @@ impl Store {
 }
 
 unsafe extern "C" {
-    safe fn coffee_data_plane_control_owner_wake_ui();
     fn coffee_storage_detail(owner: Handle) -> *const c_char;
-}
-
-pub(in crate::storage) fn wake() {
-    coffee_data_plane_control_owner_wake_ui();
 }
 
 pub(in crate::storage) struct Query {

@@ -32,8 +32,6 @@ unsafe extern "C" {
 unsafe extern "C" {
     pub(super) safe fn coffee_uart_control_auto_stop_cancel(owner: u32) -> bool;
     pub(super) safe fn coffee_data_plane_pump_strength_startup_notify();
-    pub(super) safe fn coffee_brew_learning_ready_locked();
-    pub(super) safe fn coffee_data_plane_control_owner_wake();
     pub(super) safe fn coffee_brew_trace(at: u64, shot: &Id, entry: &TraceEntry);
     pub(super) safe fn coffee_uart_preinfusion_update(
         shot: &Id,

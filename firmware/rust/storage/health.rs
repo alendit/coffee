@@ -1,11 +1,7 @@
 //! The storage worker publishes detached status. Boot can report an
 //! allocation failure before that worker exists. Both use the same lock.
 #![forbid(unsafe_code)]
-#[cfg(any(
-    target_arch = "xtensa",
-    feature = "delivery-host",
-    feature = "update-host"
-))]
+#[cfg(any(target_arch = "xtensa", feature = "update-host"))]
 use super::health_adapter as io;
 use super::health_adapter::locked;
 use crate::snapshots::DataPlaneStatus;
@@ -92,7 +88,7 @@ pub(super) fn database(failure: Option<&CStr>) {
         changed
     });
     if changed {
-        io::wake()
+        crate::wake_adapter::ui()
     }
 }
 

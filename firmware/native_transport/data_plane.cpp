@@ -175,7 +175,6 @@ SemaphoreHandle_t s_display_capture_mutex = nullptr;
 SemaphoreHandle_t s_display_ui_mutex = nullptr;
 StaticSemaphore_t s_control_owner_wakeup_storage = {};
 SemaphoreHandle_t s_control_owner_wakeup = nullptr;
-uint32_t s_control_owner_wake_reasons = 0;
 coffee_display_capture::Slot s_display_capture_slot = {};
 bool s_display_capture_available = false;
 bool s_display_has_presented = false;
@@ -599,44 +598,28 @@ extern "C" bool coffee_data_plane_control_owner_wake_init(void) {
     return s_control_owner_wakeup != nullptr;
 }
 
-extern "C" void coffee_data_plane_control_owner_wake(void) {
-    if (s_control_owner_wakeup == nullptr) return;
-    portENTER_CRITICAL(&s_lock);
-    s_control_owner_wake_reasons |= COFFEE_CONTROL_OWNER_WAKE_CONTROL;
-    portEXIT_CRITICAL(&s_lock);
+extern "C" bool coffee_wake_ready(void) {
+    return s_control_owner_wakeup != nullptr;
+}
+
+extern "C" void coffee_wake_give(void) {
     (void)xSemaphoreGive(s_control_owner_wakeup);
 }
 
-extern "C" void coffee_data_plane_control_owner_wake_ui(void) {
-    if (s_control_owner_wakeup == nullptr) return;
+extern "C" uint8_t coffee_wake_phase(void) {
     portENTER_CRITICAL(&s_lock);
-    s_control_owner_wake_reasons |= COFFEE_CONTROL_OWNER_WAKE_UI;
+    const uint8_t phase = s_status.shot_live.phase;
     portEXIT_CRITICAL(&s_lock);
-    (void)xSemaphoreGive(s_control_owner_wakeup);
+    return phase;
 }
 
-extern "C" void coffee_data_plane_control_owner_wake_for_scale(void) {
-    portENTER_CRITICAL(&s_lock);
-    const bool shot_active =
-        s_brew_observations.shot_active_for_scale_locked(s_status);
-    portEXIT_CRITICAL(&s_lock);
-    if (shot_active)
-        coffee_data_plane_control_owner_wake();
-}
-
-extern "C" uint32_t coffee_data_plane_control_owner_wait(int32_t timeout_ms) {
-    if (s_control_owner_wakeup == nullptr) return 0;
+extern "C" void coffee_wake_take(int32_t timeout_ms) {
     TickType_t timeout = portMAX_DELAY;
     if (timeout_ms >= 0) {
         timeout = pdMS_TO_TICKS((uint32_t)timeout_ms);
         if (timeout_ms > 0 && timeout == 0) timeout = 1;
     }
     (void)xSemaphoreTake(s_control_owner_wakeup, timeout);
-    portENTER_CRITICAL(&s_lock);
-    const uint32_t wake_reasons = s_control_owner_wake_reasons;
-    s_control_owner_wake_reasons = 0;
-    portEXIT_CRITICAL(&s_lock);
-    return wake_reasons;
 }
 
 extern "C" void coffee_data_plane_startup_confirmed(void) {

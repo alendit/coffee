@@ -170,7 +170,7 @@ impl Runtime {
             {
                 self.status.output_stop_state = 4;
                 self.changed();
-                io::control_owner_wake();
+                crate::wake_adapter::control();
                 return false;
             }
             let mut valid = stop.ready != 0
@@ -242,7 +242,7 @@ impl Runtime {
             self.status.output_stop_flow_cg_s = decision.flow_cg_s;
             self.changed();
             if output_changed {
-                io::control_owner_wake();
+                crate::wake_adapter::control();
             }
             if stop.shot_live.scale_eligible == 0 || decision.threshold_crossed == 0 {
                 return false;
@@ -268,7 +268,7 @@ impl Runtime {
 
         self.status.output_stop_state = 2;
         self.changed();
-        io::control_owner_wake();
+        crate::wake_adapter::control();
         true
     }
 }

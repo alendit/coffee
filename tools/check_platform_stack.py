@@ -77,8 +77,10 @@ SHOT_BINDINGS.update({"coffee_uart_recipe_profile_save": SHOT_SUBMIT,
                       SHOT_HELPER: SHOT_SUBMIT})
 
 # Native entry-to-return bounds only. The caller must supply this much
-# remaining stack when the workspace binding calls either operation.
+# remaining stack when the workspace binding calls an operation.
 CLIENTS = {"coffee_uart_storage_queue_snapshot", "coffee_data_plane_status",
+           "coffee_data_plane_control_owner_wait", "coffee_data_plane_control_owner_wake",
+           "coffee_data_plane_control_owner_wake_ui", "coffee_data_plane_control_owner_wake_for_scale",
            "coffee_data_plane_usb_ota_poc_status", "coffee_data_plane_usb_ota_poc_diagnostics",
            "coffee_data_plane_ota_status", "coffee_data_plane_flow_debug_capture_configure",
            "coffee_data_plane_flow_debug_capture_status", SHOT_SUBMIT,
@@ -275,6 +277,11 @@ def verify(rust):
     for name, required in (
             ("coffee_boot_next", {"coffee_slot_lock", "coffee_slot_alloc", "coffee_slot_free"}),
             ("coffee_data_plane_resource_submit", {"coffee_slot_lock"}),
+            ("coffee_data_plane_control_owner_wait", {"coffee_wake_ready", "coffee_wake_take"}),
+            ("coffee_data_plane_control_owner_wake", {"coffee_wake_ready", "coffee_wake_give"}),
+            ("coffee_data_plane_control_owner_wake_ui", {"coffee_wake_ready", "coffee_wake_give"}),
+            ("coffee_data_plane_control_owner_wake_for_scale",
+             {"coffee_wake_phase", "coffee_wake_ready", "coffee_wake_give"}),
             ("coffee_data_plane_status", {"coffee_history_lock", "coffee_slot_lock", "coffee_slot_clock",
                                          "coffee_status_shots", "coffee_status_telemetry", "coffee_status_copy_locked"}),
             ("coffee_data_plane_log_files", {"coffee_slot_lock"}),
@@ -287,6 +294,12 @@ def verify(rust):
                    for target in rust["functions"][pc]["platform_callees"].values()}
         if imports != required or {graph[pc]["name"] for pc in callers} & io.FILES:
             raise ValueError(f"unverified client calls from {name}: {sorted(imports)}")
+    for op, driver in (("wait", "xQueueSemaphoreTake"), ("wake", "xQueueGenericSend"),
+                       ("wake_ui", "xQueueGenericSend"), ("wake_for_scale", "xQueueGenericSend")):
+        entry = "coffee_data_plane_control_owner_" + op
+        calls = reachable([roots[entry]["address"]])
+        if driver not in {graph[pc]["name"] for pc in calls}:
+            raise ValueError(f"unverified {entry} semaphore operation")
     paths = rust["selected_task_paths"]
     peak = shot_submission_depth(data["shot_binding_frames"], paths)
     if paths.get("Workspace shot submission") != {
@@ -578,7 +591,9 @@ def verify(rust):
         send = f"coffee_sensor_send_{sensor}"
         drivers = {send, "coffee_slot_lock"}
         if sensor == "scale":
-            drivers.add("coffee_data_plane_control_owner_wake_for_scale")
+            drivers.update({"coffee_wake_phase", "coffee_wake_ready", "coffee_wake_give"})
+            if roots["coffee_data_plane_control_owner_wake_for_scale"]["address"] not in reachable(entries):
+                raise ValueError("missing scale wake after sensor admission")
         calls = reachable(entries)
         imports = {driver for pc in calls if pc in rust["functions"]
                    for driver in rust["functions"][pc]["platform_callees"].values()}

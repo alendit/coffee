@@ -1742,7 +1742,7 @@ int main() {
         production_helpers = "\n".join((
             extract_function(source, 'extern "C" void coffee_data_plane_set_identity('),
             extract_function(source, 'extern "C" bool coffee_capture_send('),
-            extract_function(source, 'extern "C" void coffee_data_plane_control_owner_wake_for_scale('),
+            extract_function(source, 'extern "C" uint8_t coffee_wake_phase('),
             '#include "sensor_ingress.hpp"',
             '#include "data_plane_ota_api.inc.hpp"',
             '#include "data_plane_brew_lifecycle_events.inc.hpp"',
@@ -1983,10 +1983,20 @@ static uint16_t s_query_ui_observed_length = 0;
 static bool s_query_ui_observed_payload = false;
 static char s_query_ui_observed_error[COFFEE_SHOT_ERROR_BYTES] = {};
 static bool s_query_ui_wake_pending = false;
-extern uint32_t s_control_owner_wake_reasons;
-void coffee_data_plane_control_owner_wake_ui(void) {
+static uint32_t s_control_owner_wake_calls;
+static uint32_t last_control_wake;
+extern "C" bool coffee_wake_ready() { return true; }
+extern "C" void coffee_wake_take(int32_t timeout) { assert(timeout == 0); }
+extern "C" void coffee_wake_give() {
+    // Let the waiting client run immediately after the give.
+    const auto reasons = coffee_data_plane_control_owner_wait(0);
+    assert(reasons);
+    if (reasons & COFFEE_CONTROL_OWNER_WAKE_CONTROL) {
+        ++s_control_owner_wake_calls;
+        last_control_wake = reasons;
+    }
+    if (!(reasons & COFFEE_CONTROL_OWNER_WAKE_UI)) return;
     ++s_query_ui_wake_calls;
-    s_control_owner_wake_reasons |= COFFEE_CONTROL_OWNER_WAKE_UI;
     s_query_ui_wake_pending = true;
     coffee_data_job_t job;
     if (coffee_data_plane_job(s_query_ui_observed_job_id, &job)) {
@@ -2059,12 +2069,6 @@ static bool s_control_core_enabled;
 static uint32_t s_control_path_owner_id;
 static uint64_t s_control_now_us;
 static uint32_t s_preinfusion_stop_calls;
-static uint32_t s_control_owner_wake_calls;
-uint32_t s_control_owner_wake_reasons = 0;
-void coffee_data_plane_control_owner_wake(void) {
-    ++s_control_owner_wake_calls;
-    s_control_owner_wake_reasons |= COFFEE_CONTROL_OWNER_WAKE_CONTROL;
-}
 void pump_strength_notify_worker() { ++s_pump_worker_wakes; }
 static coffee_bookoo_timer_event_queue_t g_timer_events = {};
 static bool g_capture_timer_events;
@@ -2556,7 +2560,6 @@ static bool shot_query_owner_notification_case() {
     assert(storage_turns == 12);
     learning_receipt_case();
     reset_job_slots();
-    s_control_owner_wake_reasons = 0;
     s_query_ui_wake_calls = 0;
     s_query_ui_wake_pending = false;
     s_query_ui_observed_job_id = coffee_job_fixture(5, 1);
@@ -2634,8 +2637,7 @@ static bool shot_query_owner_notification_case() {
     assert(!s_shot_job_queue);
     if (!s_query_ui_wake_pending || s_query_ui_wake_calls != 1 ||
         s_query_ui_observed_state != 2 || s_query_ui_observed_length == 0 ||
-        !s_query_ui_observed_payload || job_status(request.job_id).state != 2 ||
-        (s_control_owner_wake_reasons & COFFEE_CONTROL_OWNER_WAKE_UI) == 0) {
+        !s_query_ui_observed_payload || job_status(request.job_id).state != 2) {
         fprintf(stderr, "shot query success did not publish before UI wake\n");
         return false;
     }
@@ -2670,7 +2672,6 @@ static bool shot_query_owner_notification_case() {
     assert(after.revision > restored_revision && !strcmp(after.thermal_fit_shot_id, close.start.id));
 
     coffee_shot_store_close(&storage.db);
-    s_control_owner_wake_reasons = 0;
     s_query_ui_wake_pending = false;
     s_query_ui_observed_job_id = coffee_job_fixture(5, 1);
     s_query_ui_observed_state = 0;
@@ -2685,8 +2686,7 @@ static bool shot_query_owner_notification_case() {
         s_query_ui_observed_state != 3 ||
         strcmp(s_query_ui_observed_error,
                "shot database is unavailable") != 0 ||
-        job_status(request.job_id).state != 3 ||
-        (s_control_owner_wake_reasons & COFFEE_CONTROL_OWNER_WAKE_UI) == 0) {
+        job_status(request.job_id).state != 3) {
         fprintf(stderr, "shot query error did not publish before UI wake\n");
         return false;
     }
@@ -3124,7 +3124,7 @@ static bool live_summary_publication_case(bool flow_enabled_first,
     s_pump.stop = {};
     s_recipes.seed_status().request = {};
     s_pump.generation = 1U;
-    s_control_owner_wake_reasons = 0U;
+    last_control_wake = 0;
     s_pump.model_revision = 0U;
     s_pump.completed[0] = '\0';
     s_pump.revision = UINT32_MAX;
@@ -3559,8 +3559,8 @@ static bool live_summary_publication_case(bool flow_enabled_first,
         close_race == LearningCloseRace::AUTO_STOP_WAIT;
     if (!completion_accepted ||
         s_control_owner_wake_calls - wake_before_learning_completion != 1U ||
-        !(s_control_owner_wake_reasons &
-          COFFEE_CONTROL_OWNER_WAKE_FLOW_LEARNING) ||
+        last_control_wake != (COFFEE_CONTROL_OWNER_WAKE_CONTROL |
+                              COFFEE_CONTROL_OWNER_WAKE_FLOW_LEARNING) ||
         strcmp(final_pump_status.flow_learning_completed_shot_id,
                started.shot_id) != 0 ||
         final_pump_status.flow_learning_completed_revision != published_revision ||

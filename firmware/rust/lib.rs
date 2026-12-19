@@ -71,6 +71,9 @@ mod scale;
 mod storage;
 mod temperature;
 mod thermal;
+#[cfg(any(target_arch = "xtensa", feature = "wake-host"))]
+mod wake;
+mod wake_adapter;
 mod workers;
 
 fn median3(a: i32, b: i32, c: i32) -> i32 {

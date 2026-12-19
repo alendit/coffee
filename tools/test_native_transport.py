@@ -2614,7 +2614,6 @@ coffee_machine_event_ring_t event_ring = {};
 coffee_machine_event_ring_t *s_machine_event_ring = &event_ring;
 StaticSemaphore_t s_control_owner_wakeup_storage = {};
 SemaphoreHandle_t s_control_owner_wakeup = nullptr;
-uint32_t s_control_owner_wake_reasons = 0;
 ''' + owner_api + event_producer + touch_producer + \
     scale_publish + r'''
 struct WaitState {
@@ -2638,7 +2637,10 @@ static void *owner_wait(void *context) {
     return nullptr;
 }
 int main() {
+    coffee_data_plane_control_owner_wake_ui();
+    assert(coffee_data_plane_control_owner_wait(-1) == 0);
     assert(coffee_data_plane_control_owner_wake_init());
+    assert(coffee_data_plane_control_owner_wait(0) == 0);
     coffee_touch_event_ring_init(&s_touch_event_ring);
     coffee_machine_event_t event = {};
     event.kind = COFFEE_MACHINE_EVENT_FRAME;
@@ -2653,13 +2655,11 @@ int main() {
     machine_event_store(&event);
     event.rx_us = 3;
     machine_event_store(&event);
-    s_control_owner_wake_reasons |= COFFEE_CONTROL_OWNER_WAKE_FLOW_LEARNING;
-    coffee_data_plane_control_owner_wake(); // coalesces with ring notification
+    coffee_data_plane_control_owner_wake_ui();
     assert(s_control_owner_wakeup->pending);
-    const uint32_t flow_wake = coffee_data_plane_control_owner_wait(0);
-    assert(flow_wake == (COFFEE_CONTROL_OWNER_WAKE_CONTROL |
-                         COFFEE_CONTROL_OWNER_WAKE_FLOW_LEARNING));
-    assert(s_control_owner_wake_reasons == 0);
+    assert(coffee_data_plane_control_owner_wait(0) ==
+           (COFFEE_CONTROL_OWNER_WAKE_CONTROL | COFFEE_CONTROL_OWNER_WAKE_UI));
+    assert(coffee_data_plane_control_owner_wait(0) == 0);
     assert(coffee_machine_event_ring_read(&event_ring, 1, 4, &batch));
     assert(batch.count == 2 && batch.newest_sequence == 3);
 
@@ -2775,6 +2775,9 @@ int main() {
     processed.received_us = 300;
     coffee_ble_publish_scale_snapshot_for_owner(&processed, &observed);
     assert(!s_control_owner_wakeup->pending); // idle scale sample is irrelevant
+    s_status.shot_live.phase = COFFEE_SHOT_LIVE_TAIL;
+    coffee_data_plane_control_owner_wake_for_scale();
+    assert(coffee_data_plane_control_owner_wait(0) == COFFEE_CONTROL_OWNER_WAKE_CONTROL);
     return 0;
 }
 '''
@@ -2785,7 +2788,7 @@ int main() {
             built = subprocess.run([compiler, "-std=c++11", "-Wall", "-Wextra",
                 "-Werror", "-pthread", "-I", str(CORE_DIR), "-x", "c++",
                 str(path),
-                "-x", "none", *rust_link_args(), "-o", str(binary)],
+                "-x", "none", *rust_link_args(feature="wake-host"), "-o", str(binary)],
                 text=True, capture_output=True, check=False)
             self.assertEqual(built.returncode, 0, built.stderr)
             completed = subprocess.run([str(binary)], text=True,

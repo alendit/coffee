@@ -8,10 +8,6 @@ extern "C" void coffee_brew_enter(coffee_brew_access_t *access) {
 
 extern "C" void coffee_brew_leave(void) { portEXIT_CRITICAL(&s_lock); }
 
-extern "C" void coffee_brew_learning_ready_locked(void) {
-    s_control_owner_wake_reasons |= COFFEE_CONTROL_OWNER_WAKE_FLOW_LEARNING;
-}
-
 extern "C" void coffee_brew_trace(uint64_t at, const char *shot_id,
                                   const coffee_profile_trace_entry_t *entry) {
     auto queue = __atomic_load_n(&s_telemetry_queue, __ATOMIC_ACQUIRE);

@@ -81,7 +81,7 @@ impl Runtime {
         if self.status.output_stop_state == 1 {
             self.status.output_stop_state = 4;
             self.changed();
-            io::control_owner_wake();
+            crate::wake_adapter::control();
         }
         if self.recorder_started {
             self.retry_recorder_terminal();

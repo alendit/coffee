@@ -103,8 +103,6 @@ unsafe extern "C" {
         close: u8,
         reason: Option<&[u8; 64]>,
     ) -> bool;
-    #[link_name = "coffee_data_plane_control_owner_wake"]
-    pub(super) safe fn control_owner_wake();
     #[link_name = "coffee_data_plane_pump_strength_auto_stop_admit"]
     pub(super) safe fn pump_strength_auto_stop_admit(
         shot: &Shot,

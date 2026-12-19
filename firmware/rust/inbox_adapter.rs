@@ -110,8 +110,6 @@ pub(crate) mod queue {
         pub(crate) safe fn send_scale(event: &ScaleEvent, depth: &mut u32) -> bool;
         #[link_name = "coffee_sensor_send_pressure"]
         pub(crate) safe fn send_pressure(event: &PressureEvent, depth: &mut u32) -> bool;
-        #[link_name = "coffee_data_plane_control_owner_wake_for_scale"]
-        pub(crate) safe fn wake_scale();
     }
 
     pub(crate) use super::locked;

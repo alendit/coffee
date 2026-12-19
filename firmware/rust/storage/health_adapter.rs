@@ -14,9 +14,6 @@ static STATUS: Shared = Shared(UnsafeCell::new(Health::EMPTY));
 
 unsafe extern "C" {
     fn coffee_slot_lock(enter: bool);
-    #[cfg(any(target_arch = "xtensa", feature = "delivery-host"))]
-    #[link_name = "coffee_data_plane_control_owner_wake_ui"]
-    pub(super) safe fn wake();
     #[cfg(any(target_arch = "xtensa", feature = "update-host"))]
     #[link_name = "coffee_storage_stack_free"]
     pub(super) safe fn stack_free() -> u32;

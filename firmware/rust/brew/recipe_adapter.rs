@@ -65,7 +65,6 @@ unsafe extern "C" {
         trace: Option<&TraceEntry>,
         depth: &mut u32,
     ) -> bool;
-    pub(super) safe fn coffee_data_plane_control_owner_wake();
 }
 
 // The standalone replay supplies a bounded C string. The production brew

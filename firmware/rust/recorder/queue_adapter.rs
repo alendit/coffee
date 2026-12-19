@@ -79,10 +79,9 @@ pub(crate) fn acknowledge(generation: u32, revision: u32) -> bool {
 pub(crate) fn history() {
     unsafe extern "C" {
         fn coffee_storage_history(revision: u32);
-        safe fn coffee_data_plane_control_owner_wake_ui();
     }
     locked(|q, _| unsafe { coffee_storage_history(q.advance_history()) });
-    coffee_data_plane_control_owner_wake_ui();
+    crate::wake_adapter::ui();
 }
 
 #[cfg(not(target_arch = "xtensa"))]
