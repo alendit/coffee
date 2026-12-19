@@ -106,12 +106,18 @@ def bind_board(p, rules, touch):
     names[addr("vtable for " + GFX + "LGFX_Sprite") + 8] = "sprite_base"
     code = rules._instructions(p, OPEN, names, blocks=True)
     # GCC keeps the allocation in a2 and the sprite at +0x7b68 in a7.
-    # The page at +0x7b00 and the saved zero can trade registers.
-    # Bind the roles once and require consistent operands at every use.
-    if "addmi a4,a10,0x7b00" in code:
-        page, zero, spill = "a4", "a6", 48
-    else:
-        page, zero, spill = "a6", "a4", 52
+    # Bind the page and zero register independently of the flag spill.
+    # A shorter startup failure path lets GCC keep the page in a3.
+    roles = [(page, zero) for page, zero in (("a3", "a4"), ("a4", "a6"), ("a6", "a4"))
+             if f"addmi {page},a10,0x7b00" in code and f"s32i {zero},a5,96" in code]
+    if len(roles) != 1:
+        raise ValueError("unverified empty sprite resources")
+    page, zero = roles[0]
+    spills = [slot for slot in (48, 52)
+              if f"s32i a15,a1,{slot}" in code and f"l32i a15,a1,{slot}" in code]
+    if len(spills) != 1:
+        raise ValueError("unverified empty sprite resources")
+    spill = spills[0]
     rules._require(code, "movi a10,1|l32r a8,heap_caps_calloc|callx8 a8|mov a2,a10|bnez a10",
                    "display allocation")
     rules._require(code, f"movi a7,104|addmi {page},a10,0x7b00|addmi a7,a7,0x7b00|add a7,a10,a7|"
@@ -138,7 +144,7 @@ def bind_board(p, rules, touch):
     clear = code.index("l32r a8,base") + 2
     end = code.index(f"s32i {zero},a5,96")
     if clear >= end or [op for op in code[clear:end] if not op.startswith(("s8i ", "s16i ", "s32i "))
-                        and op.split(" ", 1)[-1].split(",")[0] in ("a2", "a4", "a5", "a6", "a7")] != [
+                        and op.split(" ", 1)[-1].split(",")[0] in ("a2", page, zero, "a5", "a7")] != [
                             "addmi a5,a2,0x7c00"]:
         raise ValueError("unverified sprite initialization registers")
     for (base, offset), targets in list(t.items()):

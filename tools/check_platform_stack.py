@@ -1099,7 +1099,7 @@ class Frame:
         self.storage = ("descriptor", 0) in tables
         self.graphics = name not in ble.radio.CONTEXTS and (
             "lgfx" in name or "display_" in name or "m5::" in name
-            or name in (panel.BEGIN, "coffee_panel_service", "coffee_canvas_draw"))
+            or name in (panel.BEGIN, "coffee_panel_service", "coffee_panel_abort", "coffee_canvas_draw"))
         self.count = PHY_SWITCHES.get(name)
         if name == sqlite.CONFIG:
             self.count = 27  # option numbers 4 through 30 inclusive

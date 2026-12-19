@@ -94,7 +94,9 @@ class FirmwareReceiptTests(unittest.TestCase):
             raw[store] = original
             # A matching zero register cannot compensate for a lost
             # initialization flag. Redirect the spill by one word.
-            spill = raw.rindex(bytes.fromhex("f9c1" if original == 0x62 else "f9d1"), first, store)
+            spill = max(raw.rfind(bytes.fromhex(seq), first, store)
+                        for seq in ("f9c1", "f9d1"))
+            self.assertGreater(spill, first)
             raw[spill + 1] ^= 0x10
             copy.write_bytes(raw)
             with self.assertRaisesRegex(ValueError, "unverified empty sprite resources"):
