@@ -290,6 +290,8 @@ class FirmwareReceiptTests(unittest.TestCase):
                            "mixer", "mixer_budget", "panel", "speaker", "network", "touch_device", "storage_owner", "storage_reserve",
                            "queue_send", "queue_wait", "producer_budget", "watch_limit", "trial_limit", "main_caller", "receiver_limit", "receiver_entry", "statement_prefix", "admission_prefix", "query_prefix", "storage_journal", "storage_limit", "storage_entry", "storage_cycle",
                            "shot event", "shot loss", "shot query", "shot binding",
+                           "initial mount", "mount retry", "database retry", "staging", "resource history",
+                           "catalog", "journal", "NVS setup", "update worker",
                            "io_cap", "fat", "storage_nvs", "sha", "adc", "bus_teardown", "sql_config", "sql_error", "brew_cap", "radio"):
                 with self.subTest(change=change):
                     report = json.loads(receipt.read_text())
@@ -360,9 +362,9 @@ class FirmwareReceiptTests(unittest.TestCase):
                         # ENTRY can distinguish these consistent numbers.
                         rust["platform"]["shot_binding_frames"]["submit_shot_request"] -= 16
                         rust["selected_task_paths"]["Workspace shot submission"]["depth_bytes"] -= 16
-                    elif change in ("shot event", "shot loss", "shot query"):
+                    elif change in rust["storage"]["native_depths"]:
                         # Both totals used to agree after the same subtraction.
-                        # The selected SQLite frames in the image still disagree.
+                        # Rebuilding from the linked frames exposes the deficit.
                         rust["storage"]["native_depths"][change] -= 16
                         rust["selected_task_paths"]["Storage " + change]["depth_bytes"] -= 16
                     elif change == "storage_journal":

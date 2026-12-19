@@ -854,8 +854,8 @@ def _update_guard(rust, entry="coffee_receive_execute"):
     return through_worker[platform["roots"]["coffee_storage_task"]["address"]]
 
 
-def verify_shot_depths(rust, read_entry):
-    """Rebuild the three shot guards without trusting either reported total.
+def verify_storage_depths(rust, read_entry):
+    """Rebuild the selected storage depths without trusting either reported total.
 
     The general task walk stops at SQLite. Recover the selected compiler
     and VM frames from ENTRY instructions in the same unmodified image.
@@ -866,33 +866,63 @@ def verify_shot_depths(rust, read_entry):
               "coffee_storage_deliver", "recover_delivery", "report_delivery",
               "coffee_storage_health", "set_shot_store_health",
               "coffee_db_apply", "coffee_db_fit_begin", "coffee_db_fit_next",
-              "storage_shot_query", "coffee_db_query"}
+              "storage_shot_query", "coffee_db_query",
+              "initialize_storage", "initialize_shot_store", "coffee_db_start",
+              "coffee_update_mount", "coffee_receive_execute", "process_ota_command",
+              "storage_capture", "storage_task_log_batch", "refresh_catalog",
+              *RESOURCE_HISTORY_CATALOG_PATH, *rust_stack.SLOT_DRIVERS}
+    owners.update(name for path in RESOURCE_HISTORY_APPEND_PATHS for name in path)
     frames = {}
     addresses = {}
     for key in owners:
         matches = [pc for pc, fn in graph.items() if FUNCTION_MATCHERS[key](fn["name"])]
         if len(matches) != 1:
-            raise ValueError(f"unverified shot owner {key}")
+            raise ValueError(f"unverified storage owner {key}")
         pc = addresses[key] = matches[0]
         frames[key] = graph[pc]["frame_bytes"]
     for caller, callee in CALL_EDGES:
         if caller in owners and callee in owners:
             if addresses[callee] not in graph[addresses[caller]]["callees"]:
-                raise ValueError(f"missing shot owner edge {caller} -> {callee}")
+                raise ValueError(f"missing storage owner edge {caller} -> {callee}")
 
-    for name in {*SQL_EXECUTE, *THERMAL_FIT_SELECT_PATH, "sqlite3_step"}:
+    sql = {name for path in (STARTUP_PATH, STAGING_PREPARE_PATH,
+                            RETRY_MOUNT_PATH, RETRY_STORE_PATH)
+           for name in path if name.startswith("sqlite3")}
+    for name in {*SQL_EXECUTE, *THERMAL_FIT_SELECT_PATH, *sql, "sqlite3_step"}:
         frames[name] = read_entry(name, FUNCTION_MATCHERS[name])
-    for name in ("coffee_db_apply", "coffee_storage_take", "coffee_db_fit_begin",
+    for name in ("coffee_receive_execute", "coffee_update_mount",
+                 "coffee_db_apply", "coffee_storage_take", "coffee_db_fit_begin",
                  *DEBUG_QUERIES, *HISTORY_QUERIES):
         frames[name] = max(rust["entry_peaks_bytes"][name],
                            rust["retained_at_callback_bytes"][name])
-    # The entry frame is already charged once in verify_storage.
-    outer = frames["storage_cycle"]
-    for key, depth in (("shot event", _shot_event_owner_depth),
-                       ("shot loss", _shot_loss_owner_depth),
-                       ("shot query", _shot_query_owner_depth)):
-        if rust["storage"]["native_depths"][key] != depth(frames, outer):
-            raise ValueError(f"incorrect linked storage depth for {key}")
+    # The startup phase can end at a deeper platform call than the
+    # prepare path. Use the same independently validated SQL prefix.
+    frames["coffee_db_start"] = _statement_prefixes(rust)["coffee_db_start"]
+    entry = frames["coffee_storage_task"]
+    cycle = entry + frames["storage_cycle"]
+    depths = {
+        label: sum(frames[name] for name in path)
+        for label, path in (("initial mount", STARTUP_PATH), ("staging", STAGING_PREPARE_PATH),
+                            ("mount retry", RETRY_MOUNT_PATH), ("database retry", RETRY_STORE_PATH))
+    }
+    depths.update({
+        "shot event": _shot_event_owner_depth(frames, cycle),
+        "shot loss": _shot_loss_owner_depth(frames, cycle),
+        "shot query": _shot_query_owner_depth(frames, cycle),
+        "resource history": _resource_history_guarded_depth(frames, cycle),
+        "catalog": cycle + frames["refresh_catalog"] + max(
+            frames["initialize_storage"], frames["storage_capture"], frames["storage_task_log_batch"]),
+        "NVS setup": max(_usb_ota_poc_nvs_initialization_depths(entry, cycle, frames).values()),
+        "journal": max(_update_guard(rust, "coffee_update_mount"),
+                       cycle + frames["initialize_storage"] + _journal_guarded_depth((
+                           frames["coffee_update_mount"],
+                           max(frames[name] for name in rust_stack.JOURNAL_READ)))),
+        "update worker": max(_update_guard(rust), _update_storage_depths(
+            (cycle, frames["process_ota_command"]), frames)["update worker"]),
+    })
+    for name, depth in depths.items():
+        if rust["storage"]["native_depths"][name] != depth - entry:
+            raise ValueError(f"incorrect linked storage depth for {name}")
 
 
 def verify_storage(rust):

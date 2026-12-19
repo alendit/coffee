@@ -259,9 +259,9 @@ def verify_linked_frames(raw, rust, recovery):
 
     if not recovery:
         if __package__:
-            from .check_storage_startup_stack import verify_shot_depths
+            from .check_storage_startup_stack import verify_storage_depths
         else:
-            from check_storage_startup_stack import verify_shot_depths
+            from check_storage_startup_stack import verify_storage_depths
 
         def read_entry(name, matches):
             addresses = [pc for symbol, pcs in linked.items() if matches(symbol) for pc in pcs]
@@ -269,7 +269,7 @@ def verify_linked_frames(raw, rust, recovery):
                 raise ValueError(f"unverified SQLite symbol {name}")
             return frame(addresses[0], name)
 
-        verify_shot_depths(rust, read_entry)
+        verify_storage_depths(rust, read_entry)
         for name, size in platform["shot_binding_frames"].items():
             pcs = linked.get(name, ())
             if len(pcs) != 1 or frame(next(iter(pcs)), name) != size:
