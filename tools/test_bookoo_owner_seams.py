@@ -226,7 +226,6 @@ class NativeOwnerSeamTests(unittest.TestCase):
         self.assertIn("tare_diagnostic_busy_locked()", advance)
 
         timeout = function_body(NATIVE, "static void process_timers(")
-        self.assertIn("coffee_bookoo_timer_expire", timeout)
         self.assertIn("begin_reconnect(ESP_ERR_TIMEOUT)", timeout)
 
     def test_disconnect_fence_blocks_late_callbacks_on_reused_handles(self):

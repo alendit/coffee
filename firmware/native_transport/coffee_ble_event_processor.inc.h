@@ -157,8 +157,7 @@ static void process_disconnect(const callback_event_t *event,
         (void)coffee_scale_probe_disconnect_locked(
             event->conn_handle, event->connection_generation, event->status);
 #endif
-        coffee_bookoo_timer_connection_lost(&brew_timer_owner,
-            event->connection_generation, event->status);
+        coffee_timer_connection_lost(event->connection_generation, event->status);
         reset_gatt_link_status_locked();
     }
     portEXIT_CRITICAL(&owner_mux);

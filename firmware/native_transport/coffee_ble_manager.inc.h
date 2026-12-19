@@ -50,7 +50,7 @@ static void execute_request(const owner_request_t *request,
 
 static void process_brew_timer_events_locked(uint64_t now_us) {
     const coffee_timer_link_t link = coffee_scale_timer_link_locked();
-    while (coffee_timer_drain(&brew_timer_owner, &brew_timer_events, &link,
+    while (coffee_timer_drain(&link,
             now_us, COFFEE_BLE_MTU_SETUP_TIMEOUT_US)) {
         if (!tare_diagnostic_busy_locked()) {
             owner_request_t request = { .kind = REQUEST_TARE, .shot_start_tare = true };
@@ -75,7 +75,7 @@ static void advance_brew_timer(void) {
     process_brew_timer_events_locked(now_us);
     const coffee_timer_link_t link = coffee_scale_timer_link_locked();
     const bool busy = tare_busy_locked() || tare_diagnostic_busy_locked();
-    const uint8_t command = coffee_timer_prepare(&brew_timer_owner, &link, busy,
+    const uint8_t command = coffee_timer_prepare(&link, busy,
         now_us, COFFEE_BLE_MTU_SETUP_TIMEOUT_US, ESP_ERR_INVALID_STATE, payload);
     const coffee_scale_link_view_t radio = coffee_scale_link_locked();
     const uint16_t connection = radio.handle;
@@ -88,7 +88,7 @@ static void advance_brew_timer(void) {
         (void *)(uintptr_t)link.generation);
     if (result != 0) {
         portENTER_CRITICAL(&owner_mux);
-        (void)coffee_timer_receipt(&brew_timer_owner, link.generation, 0,
+        (void)coffee_timer_receipt(link.generation, 0,
             NULL, command, result, (uint64_t)esp_timer_get_time());
         portEXIT_CRITICAL(&owner_mux);
     }
@@ -104,7 +104,7 @@ static bool request_conflicts_with_brew_timer_write(
     if (!serialized) return false;
     portENTER_CRITICAL(&owner_mux);
     const bool pending =
-        coffee_bookoo_timer_write_pending(&brew_timer_owner);
+        coffee_timer_write_pending();
     portEXIT_CRITICAL(&owner_mux);
     return pending;
 }
@@ -114,7 +114,7 @@ static bool request_conflicts_with_brew_timer_write(
 static void process_timers(uint64_t now_us) {
     portENTER_CRITICAL(&owner_mux);
     const bool brew_timer_timeout =
-        coffee_bookoo_timer_expire(&brew_timer_owner, now_us);
+        coffee_timer_expire(now_us);
     portEXIT_CRITICAL(&owner_mux);
     if (brew_timer_timeout) begin_reconnect(ESP_ERR_TIMEOUT);
     portENTER_CRITICAL(&owner_mux);
@@ -136,8 +136,7 @@ static void sample_deadlines(coffee_radio_turn_t *turn) {
     coffee_tare_view_t tare;
     coffee_tare_step(&tare_owner, COFFEE_TARE_CMD_READ, NULL, &tare);
     at[1] = tare.deadline_us;
-    uint64_t timer = coffee_bookoo_timer_deadline_us(&brew_timer_owner);
-    at[2] = timer == 0 ? UINT64_MAX : timer;
+    at[2] = coffee_timer_deadline_us();
     at[3] = UINT64_MAX;
 #ifdef COFFEE_BLE_ATT_RX_DIAG
     uint64_t trace = 0;
@@ -221,8 +220,7 @@ int coffee_scale_service(uint8_t command, coffee_radio_turn_t *turn,
 #ifdef COFFEE_BLE_ATT_RX_DIAG
         coffee_scale_probe_lost_locked(ESP_ERR_NO_MEM);
 #endif
-        coffee_bookoo_timer_connection_lost(&brew_timer_owner,
-            coffee_scale_link_locked().generation, ESP_ERR_NO_MEM);
+        coffee_timer_connection_lost(coffee_scale_link_locked().generation, ESP_ERR_NO_MEM);
         portEXIT_CRITICAL(&owner_mux);
         mark_tare_unknown(ESP_ERR_NO_MEM);
         lifecycle_fail(COFFEE_SCALE_STAGE_NOTIFY, ESP_ERR_NO_MEM);
@@ -252,7 +250,7 @@ int coffee_scale_service(uint8_t command, coffee_radio_turn_t *turn,
         if (radio.connected && !radio.disconnecting &&
             link->connection == radio.handle && link->generation == radio.generation &&
             coffee_scale_peer_locked(&peer.type, peer.val))
-            (void)coffee_timer_receipt(&brew_timer_owner, link->generation,
+            (void)coffee_timer_receipt(link->generation,
                 peer.type, peer.val, COFFEE_BOOKOO_TIMER_COMMAND_NONE,
                 link->status, link->received_us);
         portEXIT_CRITICAL(&owner_mux);
@@ -283,7 +281,7 @@ int coffee_scale_service(uint8_t command, coffee_radio_turn_t *turn,
     case COFFEE_RADIO_RECORD: return coffee_data_plane_scale_event(event);
     case COFFEE_RADIO_REARM: {
         portENTER_CRITICAL(&owner_mux);
-        bool pending = coffee_bookoo_timer_write_pending(&brew_timer_owner);
+        bool pending = coffee_timer_write_pending();
         portEXIT_CRITICAL(&owner_mux);
         if ((callback_queue && uxQueueMessagesWaiting(callback_queue)) ||
             (request_queue && !pending && uxQueueMessagesWaiting(request_queue)))

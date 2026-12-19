@@ -70,8 +70,7 @@ static void begin_reconnect_with_policy(int error, bool schedule_retry) {
     const coffee_scale_link_view_t before = coffee_scale_link_locked();
     uint8_t action = coffee_scale_recover_locked(error, now_us, schedule_retry);
     if (action == SCALE_RECOVERY_TERMINATE || action == SCALE_RECOVERY_WAIT)
-        coffee_bookoo_timer_connection_lost(&brew_timer_owner,
-            before.generation, error == 0 ? ESP_ERR_INVALID_STATE : error);
+        coffee_timer_connection_lost(before.generation, error == 0 ? ESP_ERR_INVALID_STATE : error);
     if (action == SCALE_RECOVERY_RESET || action == SCALE_RECOVERY_RETRY)
         reset_gatt_link_status_locked();
     portEXIT_CRITICAL(&owner_mux);

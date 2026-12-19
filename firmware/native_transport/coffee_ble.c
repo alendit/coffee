@@ -179,8 +179,6 @@ static const ble_uuid16_t BOOKOO_CCCD_UUID = BLE_UUID16_INIT(0x2902);
 static portMUX_TYPE owner_mux = portMUX_INITIALIZER_UNLOCKED;
 static portMUX_TYPE pipeline_mux = portMUX_INITIALIZER_UNLOCKED;
 static bool initialized;
-static coffee_bookoo_timer_event_queue_t brew_timer_events;
-static coffee_bookoo_timer_owner_t brew_timer_owner;
 static StaticQueue_t callback_queue_control;
 static StaticQueue_t request_queue_control;
 static uint8_t *callback_queue_storage;

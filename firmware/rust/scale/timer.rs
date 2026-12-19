@@ -609,7 +609,7 @@ pub extern "C" fn coffee_bookoo_timer_complete(
     true
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_bookoo_timer_expire(owner: Option<&mut Owner>, now: u64) -> bool {
     let Some(o) = owner else { return false };
     if o.active == 0 || o.deadline == 0 || now < o.deadline {
@@ -636,7 +636,7 @@ pub extern "C" fn coffee_bookoo_timer_expire(owner: Option<&mut Owner>, now: u64
     true
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_bookoo_timer_connection_lost(
     owner: Option<&mut Owner>,
     generation: u32,
@@ -674,12 +674,12 @@ pub extern "C" fn coffee_bookoo_timer_is_active(owner: Option<&Owner>) -> bool {
     owner.is_some_and(|o| o.active != 0)
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_bookoo_timer_write_pending(owner: Option<&Owner>) -> bool {
     owner.is_some_and(|o| o.inflight != 0)
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_bookoo_timer_deadline_us(owner: Option<&Owner>) -> u64 {
     owner.map_or(0, |o| o.deadline)
 }
@@ -711,8 +711,9 @@ pub struct Link {
     pub(super) ready: bool,
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_timer_admit(
+mod adapter;
+
+fn admit(
     owner: &mut Owner,
     events: &mut Queue,
     event: &Event,
@@ -742,14 +743,7 @@ pub extern "C" fn coffee_timer_admit(
     false
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_timer_drain(
-    owner: &mut Owner,
-    events: &mut Queue,
-    link: &Link,
-    now: u64,
-    timeout: u64,
-) -> bool {
+fn drain(owner: &mut Owner, events: &mut Queue, link: &Link, now: u64, timeout: u64) -> bool {
     // At most eight events while the producer is excluded. On an accepted
     // shot start let the manager attempt tare, then resume draining.
     while let Some(event) = events.pop() {
@@ -784,8 +778,7 @@ pub extern "C" fn coffee_timer_drain(
     false
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_timer_prepare(
+fn prepare(
     owner: &mut Owner,
     link: &Link,
     busy: bool,
@@ -822,8 +815,7 @@ pub extern "C" fn coffee_timer_prepare(
     command
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_timer_receipt(
+fn receipt(
     owner: &mut Owner,
     generation: u32,
     kind: u8,
@@ -849,12 +841,7 @@ pub extern "C" fn coffee_timer_receipt(
         && coffee_bookoo_timer_complete(Some(owner), pending, result, now)
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_timer_snapshot(
-    owner: &Owner,
-    queue: &Queue,
-    out: &mut MaybeUninit<Status>,
-) -> u32 {
+fn snapshot(owner: &Owner, queue: &Queue, out: &mut MaybeUninit<Status>) -> u32 {
     out.write(owner.status);
     queue.dropped
 }
