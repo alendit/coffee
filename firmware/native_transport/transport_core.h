@@ -167,16 +167,6 @@ COFFEE_TRANSPORT_SIZE(coffee_uart_config_t, 32);
 #undef COFFEE_TRANSPORT_SIZE
 #endif
 
-typedef enum {
-    COFFEE_RESERVATION_NONE = 0,
-    COFFEE_RESERVATION_PRECLAIMED,
-    COFFEE_RESERVATION_LIFECYCLE,
-} coffee_reservation_state_t;
-
-typedef struct {
-    coffee_reservation_state_t state;
-} coffee_reservation_t;
-
 typedef struct {
     int (*reserve_both)(void *context);
     int (*install_port)(void *context, unsigned port, const void *config);
@@ -188,8 +178,6 @@ typedef struct {
     void (*release_both)(void *context);
 } coffee_lifecycle_ops_t;
 
-typedef bool (*coffee_reservation_claim_fn)(void *context);
-typedef void (*coffee_reservation_release_fn)(void *context);
 typedef void (*coffee_lifecycle_publish_fn)(
     void *context, const coffee_lifecycle_t *snapshot);
 
@@ -257,16 +245,6 @@ coffee_forward_result_t coffee_forward_serialized_chunk(
     void *context, size_t *enqueued);
 
 void coffee_lifecycle_init(coffee_lifecycle_t *lifecycle);
-#endif
-int coffee_reservation_preclaim(coffee_reservation_t *reservation,
-                                coffee_reservation_claim_fn claim,
-                                void *context);
-bool coffee_reservation_transfer_to_lifecycle(
-    coffee_reservation_t *reservation);
-void coffee_reservation_release(coffee_reservation_t *reservation,
-                                coffee_reservation_release_fn release,
-                                void *context);
-#ifndef ESP_PLATFORM
 int coffee_lifecycle_start(coffee_lifecycle_t *lifecycle,
                            const coffee_lifecycle_ops_t *ops, void *context,
                            const void *port_configs[COFFEE_TRANSPORT_PORTS]);

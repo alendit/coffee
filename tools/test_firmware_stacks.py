@@ -691,7 +691,10 @@ class FirmwareReceiptTests(unittest.TestCase):
                     elif change == "driver":
                         rust["platform"]["roots"].popitem()
                     elif change == "prefix":
-                        rust["platform"]["roots"]["idf_claim_reservation"]["prefix_bytes"] -= 16
+                        # Keep the driver's reported sum consistent. The boot
+                        # entry must still account for every retained caller.
+                        rust["platform"]["roots"]["coffee_uart_claim"]["prefix_bytes"] -= 16
+                        rust["selected_task_paths"]["Platform coffee_uart_claim"]["depth_bytes"] -= 16
                     elif change == "allocation":
                         driver = next(n for n in rust["platform"]["functions"].values()
                                       if n["dynamic_bytes"])

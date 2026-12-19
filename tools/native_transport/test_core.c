@@ -511,31 +511,6 @@ static int start_lifecycle(coffee_lifecycle_t *lifecycle,
 }
 
 typedef struct {
-    bool constructor_in_progress;
-    bool driver_installed;
-    bool native_reserved;
-    unsigned claims;
-    unsigned releases;
-} fake_uart_guard_t;
-
-static bool fake_uart_preclaim(void *context) {
-    fake_uart_guard_t *guard = context;
-    guard->claims++;
-    if (guard->constructor_in_progress || guard->driver_installed ||
-        guard->native_reserved) {
-        return false;
-    }
-    guard->native_reserved = true;
-    return true;
-}
-
-static void fake_uart_release(void *context) {
-    fake_uart_guard_t *guard = context;
-    guard->releases++;
-    guard->native_reserved = false;
-}
-
-typedef struct {
     const coffee_lifecycle_t *actual;
     coffee_state_t published[2];
     coffee_state_t actual_at_publish[2];
@@ -551,45 +526,6 @@ static void fake_publish_lifecycle(void *context,
             publication->actual->state;
     }
     publication->count++;
-}
-
-static int test_preclaim_transfer_and_failure_rollback(void) {
-    coffee_reservation_t reservation = {COFFEE_RESERVATION_NONE};
-    fake_uart_guard_t guard = {.constructor_in_progress = true};
-    CHECK(coffee_reservation_preclaim(&reservation, fake_uart_preclaim,
-                                      &guard) == COFFEE_ERR_BUSY);
-    CHECK(reservation.state == COFFEE_RESERVATION_NONE);
-    CHECK(!guard.native_reserved && guard.releases == 0);
-
-    guard.constructor_in_progress = false;
-    CHECK(coffee_reservation_preclaim(&reservation, fake_uart_preclaim,
-                                      &guard) == COFFEE_OK);
-    CHECK(reservation.state == COFFEE_RESERVATION_PRECLAIMED);
-    CHECK(guard.native_reserved);
-    CHECK(coffee_reservation_preclaim(&reservation, fake_uart_preclaim,
-                                      &guard) == COFFEE_ERR_BUSY);
-    CHECK(guard.claims == 2 && guard.releases == 0);
-
-    CHECK(coffee_reservation_transfer_to_lifecycle(&reservation));
-    CHECK(reservation.state == COFFEE_RESERVATION_LIFECYCLE);
-    CHECK(!coffee_reservation_transfer_to_lifecycle(&reservation));
-    coffee_reservation_release(&reservation, fake_uart_release, &guard);
-    CHECK(reservation.state == COFFEE_RESERVATION_NONE);
-    CHECK(!guard.native_reserved && guard.releases == 1);
-
-    guard.driver_installed = true;
-    CHECK(coffee_reservation_preclaim(&reservation, fake_uart_preclaim,
-                                      &guard) == COFFEE_ERR_BUSY);
-    CHECK(reservation.state == COFFEE_RESERVATION_NONE);
-    CHECK(!guard.native_reserved && guard.releases == 1);
-    guard.driver_installed = false;
-
-    CHECK(coffee_reservation_preclaim(&reservation, fake_uart_preclaim,
-                                      &guard) == COFFEE_OK);
-    coffee_reservation_release(&reservation, fake_uart_release, &guard);
-    CHECK(reservation.state == COFFEE_RESERVATION_NONE);
-    CHECK(!guard.native_reserved && guard.releases == 2);
-    return 0;
 }
 
 static int test_production_lifecycle_start_snapshot_preserves_admission(void) {
@@ -738,7 +674,6 @@ int main(void) {
     CHECK(test_serialized_write_bounds_lock_and_capture_completion() == 0);
     CHECK(test_owner_reservation_preflight() == 0);
     CHECK(test_candidate_uart_config_and_revision_validation() == 0);
-    CHECK(test_preclaim_transfer_and_failure_rollback() == 0);
     CHECK(test_production_lifecycle_start_snapshot_preserves_admission() == 0);
     CHECK(test_lifecycle_conflict_and_partial_install_rollback() == 0);
     CHECK(test_lifecycle_worker_cleanup_and_join_order() == 0);

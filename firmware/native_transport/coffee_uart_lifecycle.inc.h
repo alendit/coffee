@@ -46,22 +46,6 @@ static void request_owner_stop(void) {
 
 #include "coffee_uart_port.inc.h"
 
-static bool idf_claim_reservation(void *context) {
-    (void)context;
-    return coffee_machine_uart_reserve_native(COFFEE_PORT_MASK);
-}
-
-static void idf_release_reservation(void *context) {
-    (void)context;
-    coffee_machine_uart_release_native(COFFEE_PORT_MASK);
-}
-
-static int idf_reserve(void *context) {
-    (void)context;
-    return coffee_reservation_transfer_to_lifecycle(
-        &coffee_uart.reservation) ? 0 : -1;
-}
-
 #include "coffee_uart_lease.inc.h"
 
 static int idf_drain_tx(void *context, unsigned port, uint32_t timeout_ms) {
@@ -80,10 +64,4 @@ static int idf_drain_tx(void *context, unsigned port, uint32_t timeout_ms) {
     esp_err_t result = uart_wait_tx_done((uart_port_t)port, remaining);
     xSemaphoreGive(coffee_uart.tx_locks[port]);
     return result;
-}
-
-static void idf_release(void *context) {
-    (void)context;
-    // The persistent supervisor keeps both ports reserved between retries.
-    coffee_uart.reservation.state = COFFEE_RESERVATION_PRECLAIMED;
 }

@@ -1,6 +1,8 @@
 //! The supervisor is the sole writer. Workers receive snapshots. Partial
 //! installs must be torn down and failed joins retain ownership for retry.
-use super::{Check, Context, Notify, check, notify};
+use super::Context;
+#[cfg(not(target_arch = "xtensa"))]
+use super::Notify;
 
 pub(crate) const STOPPED: u32 = 0;
 const STARTING: u32 = 1;
@@ -40,6 +42,9 @@ include!(concat!(env!("OUT_DIR"), "/pair_commands.rs"));
 #[cfg(not(target_arch = "xtensa"))]
 mod host;
 mod port;
+mod startup;
+#[cfg(any(target_arch = "xtensa", feature = "workspace-host"))]
+mod startup_adapter;
 mod supervisor;
 
 trait Driver {
@@ -163,55 +168,5 @@ impl Lifecycle {
         }
         self.state = RUNNING;
         OK
-    }
-}
-
-#[repr(C)]
-pub struct Reservation {
-    state: u32,
-}
-const FREE: u32 = 0;
-const CLAIMED: u32 = 1;
-const TRANSFERRED: u32 = 2;
-
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_reservation_preclaim(
-    slot: Option<&mut Reservation>,
-    claim: Option<Check>,
-    ctx: Context,
-) -> i32 {
-    let (Some(slot), Some(claim)) = (slot, claim) else {
-        return BUSY;
-    };
-    if slot.state != FREE || !check(claim, ctx) {
-        return BUSY;
-    }
-    slot.state = CLAIMED;
-    OK
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_reservation_transfer_to_lifecycle(slot: Option<&mut Reservation>) -> bool {
-    let Some(slot) = slot else {
-        return false;
-    };
-    if slot.state != CLAIMED {
-        return false;
-    }
-    slot.state = TRANSFERRED;
-    true
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_reservation_release(
-    slot: Option<&mut Reservation>,
-    release: Option<Notify>,
-    ctx: Context,
-) {
-    if let Some(slot) = slot.filter(|s| s.state != FREE) {
-        slot.state = FREE;
-        if let Some(release) = release {
-            notify(release, ctx);
-        }
     }
 }

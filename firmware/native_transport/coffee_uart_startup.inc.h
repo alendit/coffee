@@ -9,49 +9,7 @@ static void reset_run_counters(void) {
     state_unlock();
 }
 
-static bool ensure_supervisor_primitives(void) {
-    if (coffee_uart.control_events == NULL) {
-        coffee_uart.control_events = xEventGroupCreate();
-    }
-    if (coffee_uart.control_lock == NULL) {
-        coffee_uart.control_lock = xSemaphoreCreateMutex();
-    }
-    for (unsigned port = 0; port < COFFEE_TRANSPORT_PORTS; port++) {
-        if (coffee_uart.tx_locks[port] == NULL) {
-            coffee_uart.tx_locks[port] = xSemaphoreCreateMutex();
-        }
-    }
-    return coffee_uart.control_events != NULL &&
-        coffee_uart.control_lock != NULL &&
-        coffee_uart.tx_locks[0] != NULL && coffee_uart.tx_locks[1] != NULL;
-}
-
-static bool ensure_control_core_storage(void) {
-    if (coffee_uart.control_core != NULL) return true;
-    // Core owns only bounded data arrays, not synchronization primitives.
-    coffee_control_core_t *storage = (coffee_control_core_t *)heap_caps_calloc(
-        1, coffee_control_core_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (storage == NULL) return false;
-    coffee_uart.control_core = storage;
-    return true;
-}
-
-// Called once, before the VM or any Python UART objects exist. Only the
-// forwarding pair needs to be up independently of the application services.
-void coffee_machine_boot(void) {
-    if (!coffee_machine_profile_load(coffee_uart.ports, coffee_uart.profile_revision) ||
-        !ensure_control_core_storage() || !ensure_supervisor_primitives()) return;
-    coffee_history_restore();
-    if (coffee_reservation_preclaim(&coffee_uart.reservation,
-                                    idf_claim_reservation, NULL) != COFFEE_OK) return;
-    if (xTaskCreatePinnedToCoreWithCaps(
-            coffee_uart_supervisor_task, "coffee_uart_owner", COFFEE_SUPERVISOR_STACK_BYTES,
-            NULL, ESP_TASKD_EVENT_PRIO, &coffee_uart.supervisor, tskNO_AFFINITY,
-            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
-        coffee_uart.supervisor = NULL;
-        coffee_reservation_release(&coffee_uart.reservation, idf_release_reservation, NULL);
-    }
-}
+#include "coffee_uart_boot.inc.h"
 
 static bool coffee_uart_retry(const char *runtime_id, const char *profile_revision) {
     state_lock();

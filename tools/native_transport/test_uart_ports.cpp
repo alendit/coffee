@@ -194,7 +194,7 @@ typedef struct {
 
 static FakeQueue event_queue[2], command_queue[2];
 static FakeSet queue_set[2];
-static unsigned allocating, grants, retries, released, destroyed, replayed;
+static unsigned allocating, grants, retries, destroyed, replayed;
 static unsigned deletions, enabled, installed;
 static bool cleanup, fail_enable, fail_install;
 static uint32_t ticket;
@@ -277,7 +277,8 @@ static int uart_driver_delete(int id) {
 
 #include "coffee_uart_port.inc.h"
 
-static int service(uint8_t op, unsigned port, uint32_t arg, const coffee_lifecycle_t *) {
+static int service(uint8_t op, unsigned port, uint32_t arg, const coffee_lifecycle_t *view) {
+    static bool released;
     switch (op) {
     case COFFEE_PAIR_RESET:
         coffee_uart_run_reset_locked();
@@ -312,11 +313,17 @@ static int service(uint8_t op, unsigned port, uint32_t arg, const coffee_lifecyc
             inject_remove_forever = false;
         }
         return 0;
-    case COFFEE_PAIR_RELEASE: ++released; return 0;
-    case COFFEE_PAIR_RESERVE: case COFFEE_PAIR_STOP_WORKERS:
+    case COFFEE_PAIR_STOP_WORKERS:
     case COFFEE_PAIR_JOIN_WORKER: case COFFEE_PAIR_DRAIN_PORT:
-    case COFFEE_PAIR_PUBLISH: case COFFEE_PAIR_COMMIT:
-    case COFFEE_PAIR_FAULT_CODE: case COFFEE_PAIR_WAIT_RETRY:
+        return 0;
+    case COFFEE_PAIR_PUBLISH:
+        assert(view);
+        released = !view->reserved && !view->worker_mask && !view->installed_mask;
+        return 0;
+    case COFFEE_PAIR_WAIT_RETRY:
+        assert(released);
+        return 0;
+    case COFFEE_PAIR_COMMIT: case COFFEE_PAIR_FAULT_CODE:
         return 0;
     default:
         return uart_port_io(op, port, arg);
@@ -329,7 +336,6 @@ static void run() {
         coffee_uart.ports[i] = {static_cast<uint8_t>(i), 10+2*i, 11+2*i, 9600, 8, -1, 1, true, false};
     }
     coffee_test_uart_supervisor_ports(service);
-    assert(released == 1);
     for (int i = 0; i < 2; ++i) {
         assert(!coffee_uart.events[i] && !coffee_uart.worker_queue_sets[i] &&
                !coffee_uart.command_queues[i]);

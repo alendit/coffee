@@ -5,6 +5,8 @@
 #include <cstddef>
 #include <cassert>
 #include <cstdint>
+#include <cstdlib>
+constexpr int COFFEE_SUPERVISOR_STACK_BYTES = 4096, COFFEE_PORT_MASK = 3;
 
 enum { ESP_ERR_INVALID_STATE = 1, ESP_ERR_INVALID_ARG, ESP_ERR_NO_MEM,
        ESP_ERR_TIMEOUT, COFFEE_WORKER_STACK_BYTES = 5120, ESP_TASKD_EVENT_PRIO,
@@ -18,7 +20,12 @@ static bool grants[12], cancel, granted;
 static int flags, waits, samples;
 static int finishes, reads, errors;
 static struct {
-    SemaphoreHandle_t worker_start[2], worker_done[2];
+    SemaphoreHandle_t worker_start[2], worker_done[2], control_lock, tx_locks[2];
+    bool *control_events;
+    TaskHandle_t supervisor;
+    coffee_uart_config_t ports[2];
+    char profile_revision[65];
+    coffee_control_core_t *control_core;
 } coffee_uart;
 
 static int pdMS_TO_TICKS(unsigned ms) { return ms; }
@@ -54,6 +61,25 @@ static int xTaskCreatePinnedToCoreWithCaps(void (*)(void *), const char *,
 }
 
 #include "coffee_uart_lease.inc.h"
+
+static coffee_control_core_t core;
+static unsigned restored;
+static bool history_locked;
+extern "C" {
+#include "test_uart_boot.h"
+void coffee_history_lock(bool enter) {
+    assert(history_locked != enter);
+    history_locked = enter;
+}
+void *coffee_history_allocate(size_t size) { return calloc(1, size); }
+void coffee_history_free(void *block) { free(block); }
+int32_t coffee_capture_read_pref(const char *space, uint8_t *enabled) {
+    assert(!history_locked && !reserved && !boot_claims && !strcmp(space, "coffee_capture"));
+    ++restored;
+    *enabled = 0;
+    return 0;
+}
+}
 
 static int service(unsigned dir, uint8_t op, coffee_uart_transfer_t *transfer) {
     assert(dir == 1);
@@ -93,8 +119,9 @@ static int no_tx(unsigned, uint8_t, const coffee_uart_tx_t *, const coffee_contr
     assert(false);
     return 0;
 }
-static int supervisor(uint8_t op, unsigned port, uint32_t arg,
+extern "C" int coffee_uart_supervisor_io(uint8_t op, unsigned port, uint32_t arg,
                       const coffee_lifecycle_t *view) {
+    assert(reserved == COFFEE_PORT_MASK && coffee_uart.supervisor);
     auto &u = coffee_uart;
     switch (op) {
     case COFFEE_PAIR_RESET:
@@ -132,6 +159,9 @@ static int supervisor(uint8_t op, unsigned port, uint32_t arg,
         if (port == 1) assert(granted);
         return uart_lease_io(op, port, arg);
     case COFFEE_PAIR_WAIT_OWNER:
+        // A second boot request cannot touch an active pair.
+        coffee_uart_boot(true);
+        assert(launches == 2 && boot_claims == 4 && boot_releases == 1);
         assert(granted && attempt >= 4);
         if (attempt != 4 && attempt != 7)
             coffee_test_uart_worker(1, service, frame, no_tx);
@@ -168,7 +198,6 @@ static int supervisor(uint8_t op, unsigned port, uint32_t arg,
     case COFFEE_PAIR_COMMANDS_EMPTY: case COFFEE_PAIR_SET_EMPTY:
     case COFFEE_PAIR_REMOVE_EVENTS: case COFFEE_PAIR_REMOVE_COMMANDS:
     case COFFEE_PAIR_FREE_SET: case COFFEE_PAIR_FREE_COMMANDS:
-    case COFFEE_PAIR_RESERVE: case COFFEE_PAIR_RELEASE:
     case COFFEE_PAIR_DRAIN_PORT: case COFFEE_PAIR_STOP_WORKERS:
     case COFFEE_PAIR_COMMIT: case COFFEE_PAIR_FAULT_CODE:
         return 0;
@@ -177,6 +206,37 @@ static int supervisor(uint8_t op, unsigned port, uint32_t arg,
 }
 
 int main() {
-    coffee_test_uart_supervisor_ports(supervisor);
+    no_profile = true;
+    coffee_machine_boot();
+    assert(!coffee_uart.control_core && !boot_claims);
+    no_profile = false;
+    no_memory = true;
+    coffee_machine_boot();
+    assert(!coffee_uart.control_events && !boot_mutexes);
+    no_memory = false;
+    no_events = true;
+    fail_mutex = 2;
+    coffee_machine_boot();
+    assert(boot_mutexes == 2 && !coffee_uart.tx_locks[0] && coffee_uart.tx_locks[1]);
+    assert(!restored && !boot_claims);
+    no_events = false;
+    occupied = 1;
+    coffee_machine_boot();
+    assert(boot_mutexes == 3 && restored == 1 && !reserved && !launches);
+    occupied = 2;
+    coffee_machine_boot();
+    assert(boot_claims == 2 && !boot_releases && !reserved && !launches);
+    occupied = 0;
+    no_task = true;
+    coffee_machine_boot();
+    assert(launches == 1 && boot_releases == 1 && !reserved && !coffee_uart.supervisor);
+    // The RTOS can run the new task before creation returns. Nine sessions
+    // must use the original claim, even after allocation or join failures.
+    no_task = false;
+    run_early = true;
+    coffee_machine_boot();
+    coffee_uart_boot(true);
+    assert(boot_claims == 4 && launches == 2 && boot_releases == 1 && reserved == 3);
+    assert(boot_mutexes == 3 && restored == 1);
     assert(attempt == 9 && retries == 2 && created == 3 && finishes == 5);
 }

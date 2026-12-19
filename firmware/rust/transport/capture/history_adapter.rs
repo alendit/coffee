@@ -71,8 +71,9 @@ extern "C" fn coffee_uart_storage_queue_snapshot(
     }
 }
 
+#[inline(never)]
 #[unsafe(no_mangle)]
-extern "C" fn coffee_history_restore() {
+pub(in crate::transport) extern "C" fn coffee_history_restore() {
     history::restore();
 }
 

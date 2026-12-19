@@ -112,7 +112,6 @@ extern void coffee_machine_uart_release_native(uint32_t mask);
 
 typedef struct {
     coffee_lifecycle_t published_lifecycle;
-    coffee_reservation_t reservation;
     coffee_uart_config_t ports[COFFEE_TRANSPORT_PORTS];
     QueueHandle_t events[COFFEE_TRANSPORT_PORTS];
     QueueHandle_t command_queues[COFFEE_TRANSPORT_PORTS];

@@ -118,8 +118,10 @@ pub unsafe extern "C" fn coffee_profile_revision_matches(
 
 use crate::Context;
 
-callback!(notify, Notify, () -> ());
-callback!(check, Check, () -> bool);
+#[cfg(not(target_arch = "xtensa"))]
+type Notify = extern "C" fn(Context);
+#[cfg(not(target_arch = "xtensa"))]
+type Check = extern "C" fn(Context) -> bool;
 
 mod forward;
 #[cfg(not(target_arch = "xtensa"))]

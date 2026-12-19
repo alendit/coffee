@@ -16,8 +16,6 @@ int coffee_uart_supervisor_io(uint8_t operation, unsigned port,
             COFFEE_EVENT_WORKERS_START | COFFEE_EVENT_WORKERS_STOP |
             COFFEE_EVENT_OWNER_STOP | COFFEE_EVENT_OWNER_FAULT);
         break;
-    case COFFEE_PAIR_RESERVE:
-        return idf_reserve(NULL);
     case COFFEE_PAIR_STOP_WORKERS:
         coffee_uart_stop_workers(0);
         break;
@@ -31,9 +29,6 @@ int coffee_uart_supervisor_io(uint8_t operation, unsigned port,
         return uart_lease_io(operation, port, timeout_ms);
     case COFFEE_PAIR_DRAIN_PORT:
         return idf_drain_tx(NULL, port, timeout_ms);
-    case COFFEE_PAIR_RELEASE:
-        idf_release(NULL);
-        break;
     case COFFEE_PAIR_PUBLISH:
         state_lock();
         coffee_uart.published_lifecycle = *view;

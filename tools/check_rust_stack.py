@@ -109,7 +109,11 @@ PRODUCERS = {"coffee_usb_receive_open", "coffee_usb_receive_next"} | {"coffee_da
     "http_receive_begin", "http_receive_stream", "http_receive_complete",
     "http_receive_abort", "provision", "activate", "activate_expected",
 )}
+UART_BOOT_IO = {"coffee_uart_" + op for op in (
+    "core_storage", "events", "control_lock", "tx_lock", "claim", "release", "spawn",
+)}
 DIRECT_IMPORTS = {
+    *UART_BOOT_IO,
     *QUEUE,
     *SLOT_DRIVERS, *NVS_READ, *NVS_WRITE, "nvs_get_u64",
     "storage_task_id", "coffee_sql_message", "coffee_sql_error",
@@ -194,10 +198,7 @@ DIRECT_IMPORTS = {
 # Only these single-purpose C ABI thunks may dispatch an argument as code.
 # Every one must call precisely the pointer received in a2. The call graph
 # ends at the external callback, whose separate budget includes all reentry.
-CALLBACKS = {"coffee::transport::" + name for name in (
-    "notify", "check",
-)}
-CALLBACKS.add("coffee::display::worker::invoke")
+CALLBACKS = {"coffee::display::worker::invoke"}
 CALLBACKS.add("coffee::display::touch::invoke")
 CALLBACKS.update("coffee::pump::port::" + name for name in (
     "create", "attach", "release", "read", "write", "probe",
@@ -392,8 +393,7 @@ ROOTS = OTA_COMMON | {
     "coffee_command_pending", "coffee_command_drain",
     "coffee_command_cancel", "coffee_uart_supervisor_task",
     "coffee_machine_event_ring_push", "coffee_machine_event_ring_read", "coffee_subscription_next",
-    "coffee_owner_claim_mask", "coffee_reservation_preclaim", "coffee_reservation_release",
-    "coffee_reservation_transfer_to_lifecycle",
+    "coffee_owner_claim_mask", "coffee_uart_boot",
     "coffee_scale_live_disconnect",
     "coffee_scale_live_invalidate", "coffee_scale_task",
     "coffee_cycle_stop", "coffee_cycle_gicar", "coffee_cycle_timeout", "coffee_cycle_loss",

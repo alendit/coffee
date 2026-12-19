@@ -190,7 +190,7 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     brew = _created_tasks(assembly("coffee_brew_launch_io"), create)
     create_caps = symbol("xTaskCreatePinnedToCoreWithCaps")[0]
     workers = _created_tasks(assembly("idf_create_worker"), create_caps)
-    owner = _created_tasks(assembly("coffee_machine_boot"), create_caps)
+    owner = _created_tasks(assembly("coffee_uart_spawn"), create_caps)
     manager_table = _created_tasks(assembly("coffee_ble_start"), create_caps)
     receiver = _created_tasks(assembly("coffee_net_spawn"), create_caps)
     watch = _created_tasks(assembly("coffee_watch_io"), create)
@@ -246,24 +246,19 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     boot = ("mp_task", "coffee_machine_boot")
     check_path(paths, "Cold boot hardware profile", path(*boot, "coffee_machine_profile_load",
           "coffee_machine_profile_decode"), boot_budget)
-    # Include the complete NVS and allocation graph, not just the Rust
-    # entry. Verify both caller edges before charging the retained frames.
-    restore = "coffee_history_restore"
-    path(*boot, restore)
+    # From the profile result onward the boot sequence has one Rust
+    # caller. Walk all its branches, including PSRAM, locks and the
+    # creation failure path. The spawned task has its own stack.
+    entry = "coffee_uart_boot"
+    path(*boot, entry)
     platform.capture_boot_frames = {caller: frame(caller) for caller in boot}
-    check_path(paths, "Cold boot capture restore", sum(platform.capture_boot_frames.values())
-          + platform.bound(symbol(restore)[0]), boot_budget)
-    claim = path(*boot, "coffee_reservation_preclaim")
-    release = path(*boot, "coffee_reservation_release")
-    for callback, prefix in zip(check_platform_stack.BOOT, (claim, release), strict=True):
-        addr = symbol(callback)[0]
-        if f"({addr:x} <{callback}>)" not in assembly("coffee_machine_boot"):
-            raise RuntimeError(f"unverified cold boot callback {callback}")
-        platform.charge(callback, addr, prefix, boot_budget, paths)
-    check_path(paths, "Cold boot UART ownership", claim + path("idf_claim_reservation",
-          "coffee_machine_uart_reserve_native", "coffee_owner_claim_mask"), boot_budget)
-    check_path(paths, "Cold boot UART release before driver", release + frame("idf_release_reservation"),
-          boot_budget)
+    prefix = sum(platform.capture_boot_frames.values())
+    platform.charge(entry, symbol(entry)[0], prefix, boot_budget, paths)
+    prefix += frame(entry)
+    for operation in check_platform_stack.BOOT_IO:
+        platform.charge(operation, symbol(operation)[0], prefix, boot_budget, paths)
+    check_path(paths, "Cold boot capture restore", prefix
+          + platform.bound(symbol("coffee_history_restore")[0]), boot_budget)
 
     task = "coffee_uart_worker_task"
     platform.charge(task, symbol(task)[0], 0, worker, paths)

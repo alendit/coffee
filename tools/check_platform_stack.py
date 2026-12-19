@@ -23,7 +23,8 @@ else:
     from check_storage_startup_stack import _parse_symbols
 
 
-BOOT = ("idf_claim_reservation", "idf_release_reservation")
+BOOT_IO = ("coffee_uart_claim", "coffee_uart_release", "coffee_uart_spawn")
+BOOT = {"coffee_uart_boot", *BOOT_IO}
 APPLICATION_TASKS = {
     "coffee_scale_task": (4096, 20),
     "coffee_uart_worker_task": (5120, 20), "coffee_uart_supervisor_task": (4096, 20),
@@ -410,13 +411,39 @@ def verify(rust):
             raise ValueError(f"unverified {entry} semaphore operation")
     paths = rust["selected_task_paths"]
     frames = data["capture_boot_frames"]
-    restore = paths["Platform coffee_history_restore"]
     if (set(frames) != {"mp_task", "coffee_machine_boot"} or
-            any(type(n) is not int or n < 16 or n % 16 for n in frames.values()) or
-            paths.get("Cold boot capture restore") != {
-                "depth_bytes": sum(frames.values()) + restore["depth_bytes"],
-                "available_bytes": 16384 - rust["port_reserve_bytes"] - rust["irq_reserve_bytes"]}):
+            any(type(n) is not int or n < 16 or n % 16 for n in frames.values())):
+        raise ValueError("unverified cold boot callers")
+    budget = 16384 - rust["port_reserve_bytes"] - rust["irq_reserve_bytes"]
+    boot = roots["coffee_uart_boot"]["address"]
+    caller = rust["functions"][boot]
+    board = caller["platform_callees"]
+    restore = roots["coffee_history_restore"]["address"]
+    if (caller["name"] != "coffee_uart_boot" or restore not in caller["callees"]
+            or set(board.values()) != xt.UART_BOOT_IO
+            or any(board.get(roots[name]["address"]) != name for name in BOOT_IO)):
+        raise ValueError("unverified UART startup calls")
+    prefix = sum(frames.values())
+    retained = prefix + caller["frame_bytes"]
+    for name in BOOT:
+        if (roots[name]["prefix_bytes"] != (prefix if name == "coffee_uart_boot" else retained)
+                or paths["Platform " + name]["available_bytes"] != budget):
+            raise ValueError(f"unverified UART boot budget at {name}")
+    if paths.get("Cold boot capture restore") != {
+            "depth_bytes": retained + known[restore], "available_bytes": budget}:
         raise ValueError("unverified cold boot capture restore")
+    # Require the actual claim, release and launch even if a different
+    # branch dominates the peak. The mask check is a closed Rust leaf.
+    for name, target in zip(BOOT_IO, ("coffee_machine_uart_reserve_native",
+                                     "coffee_machine_uart_release_native",
+                                     "xTaskCreatePinnedToCoreWithCaps"), strict=True):
+        branch = reachable([roots[name]["address"]])
+        if target not in {graph[pc]["name"] for pc in branch}:
+            raise ValueError(f"missing UART boot call to {target}")
+        if name == "coffee_uart_claim" and not any(
+                rust["functions"].get(child, {}).get("name") == "coffee_owner_claim_mask"
+                for pc in branch for child in graph[pc]["callees"]):
+            raise ValueError("unverified UART ownership check")
     bindings = data.get("uart_binding_frames", {})
     if bindings.keys() != UART_BINDINGS.keys():
         raise ValueError("incomplete UART binding coverage")

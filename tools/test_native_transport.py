@@ -1238,7 +1238,7 @@ int main() {
             subprocess.run(["c++", "-std=c++11", "-Wall", "-Wextra", "-Werror",
                             "-I", str(CORE_DIR),
                             str(ROOT / "tools/native_transport/test_uart_leases.cpp"),
-                            *rust_link_args(), "-o", str(exe)], check=True)
+                            *rust_link_args(feature="workspace-host", discard_unused=True), "-o", str(exe)], check=True)
             subprocess.run([str(exe)], check=True, timeout=5)
 
     def test_directional_worker_selects_commands_without_rx_and_keeps_fifo_full_duplex(self):

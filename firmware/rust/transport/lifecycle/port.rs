@@ -6,7 +6,7 @@ use super::*;
 use crate::transport::command;
 
 struct Io<'a> {
-    board: &'a supervisor::Board,
+    board: &'a supervisor::Board<'a>,
     port: u32,
 }
 impl Io<'_> {
@@ -32,7 +32,7 @@ pub(super) struct Port {
     spawned: bool,
 }
 impl Port {
-    pub(super) fn service(&mut self, board: &supervisor::Board, op: u8, port: u32) -> i32 {
+    pub(super) fn service(&mut self, board: &supervisor::Board<'_>, op: u8, port: u32) -> i32 {
         let io = Io { board, port };
         match op {
             INSTALL_PORT => self.install(&io),

@@ -2,14 +2,15 @@
 //! during a failed join or rollback. Consumers only receive a published view.
 use super::*;
 
-pub(super) struct Board {
+pub(super) struct Board<'a> {
+    pair: &'a startup::Pair,
     ports: [core::cell::Cell<port::Port>; 2],
     #[cfg(not(target_arch = "xtensa"))]
     direct: bool,
     #[cfg(not(target_arch = "xtensa"))]
     service: extern "C" fn(u8, u32, u32, Option<&Lifecycle>) -> i32,
 }
-#[cfg(target_arch = "xtensa")]
+#[cfg(any(target_arch = "xtensa", feature = "workspace-host"))]
 unsafe extern "C" {
     fn coffee_uart_supervisor_io(
         op: u8,
@@ -19,7 +20,7 @@ unsafe extern "C" {
     ) -> i32;
 }
 
-impl Board {
+impl Board<'_> {
     pub(super) fn io(&self, op: u8, port: u32, ms: u32, view: Option<&Lifecycle>) -> i32 {
         #[cfg(not(target_arch = "xtensa"))]
         {
@@ -40,13 +41,20 @@ impl Board {
     }
 }
 
-impl Driver for Board {
+impl Driver for Board<'_> {
     fn command(&self, op: u8, port: u32, ms: u32) -> i32 {
         // The reference trace injects complete port outcomes. Production
         // and the host driver witness both exercise individual operations.
         #[cfg(not(target_arch = "xtensa"))]
         if self.direct {
             return self.io(op, port, ms, None);
+        }
+        if op == RESERVE {
+            return if self.pair.take() { OK } else { BUSY };
+        }
+        if op == RELEASE {
+            self.pair.park();
+            return OK;
         }
         if matches!(op, INSTALL_PORT | DELETE_PORT | CREATE_WORKER) {
             let Some(slot) = self.ports.get(port as usize) else {
@@ -61,12 +69,12 @@ impl Driver for Board {
     }
 }
 
-struct Supervisor {
-    board: Board,
+struct Supervisor<'a> {
+    board: Board<'a>,
     state: Lifecycle,
 }
 
-impl Supervisor {
+impl<'a> Supervisor<'a> {
     fn latch_pending(&mut self) {
         let fault = self.board.perform(FAULT_CODE);
         if fault != OK && !self.state.fault_latched {
@@ -124,7 +132,7 @@ impl Supervisor {
         self.board.publish(&self.state);
     }
 
-    fn supervise(board: Board) {
+    fn supervise(board: Board<'a>) {
         let mut owner = Self {
             board,
             state: Lifecycle::new(),
@@ -138,10 +146,20 @@ impl Supervisor {
     }
 }
 
-#[cfg(target_arch = "xtensa")]
+#[cfg(all(not(target_arch = "xtensa"), feature = "workspace-host"))]
+extern "C" fn board_service(op: u8, port: u32, ms: u32, view: Option<&Lifecycle>) -> i32 {
+    unsafe { coffee_uart_supervisor_io(op, port, ms, view) }
+}
+
+#[cfg(any(target_arch = "xtensa", feature = "workspace-host"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_uart_supervisor_task(_: Context) {
     Supervisor::supervise(Board {
+        pair: &startup::boot::PAIR,
+        #[cfg(not(target_arch = "xtensa"))]
+        service: board_service,
+        #[cfg(not(target_arch = "xtensa"))]
+        direct: false,
         ports: Default::default(),
     });
 }
@@ -152,6 +170,7 @@ pub extern "C" fn coffee_test_uart_supervisor(
     service: extern "C" fn(u8, u32, u32, Option<&Lifecycle>) -> i32,
 ) {
     Supervisor::supervise(Board {
+        pair: &startup::Pair::preclaimed(),
         service,
         ports: Default::default(),
         direct: true,
@@ -164,6 +183,7 @@ pub extern "C" fn coffee_test_uart_supervisor_ports(
     service: extern "C" fn(u8, u32, u32, Option<&Lifecycle>) -> i32,
 ) {
     Supervisor::supervise(Board {
+        pair: &startup::Pair::preclaimed(),
         service,
         ports: Default::default(),
         direct: false,

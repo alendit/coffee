@@ -5,7 +5,7 @@ use core::mem::MaybeUninit;
 #[cfg(any(target_arch = "xtensa", feature = "history-host"))]
 pub(crate) mod history;
 #[cfg(any(target_arch = "xtensa", feature = "history-host"))]
-mod history_adapter;
+pub(super) mod history_adapter;
 pub(crate) mod recording;
 pub(crate) mod subscription;
 

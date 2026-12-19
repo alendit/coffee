@@ -188,6 +188,17 @@ static void xTaskNotifyGive(void *task) {
 #include "coffee_uart_command_native.inc.h"
 #include "coffee_machine_session.inc.h"
 
+enum { COFFEE_SUPERVISOR_STACK_BYTES = 4096, MALLOC_CAP_SPIRAM = 1, MALLOC_CAP_8BIT = 2,
+       ESP_TASKD_EVENT_PRIO = 20, tskNO_AFFINITY = -1, pdPASS = 1 };
+#include "test_uart_boot.h"
+
+// The scheduler defers the owner here. The lease replay runs it synchronously.
+int coffee_uart_supervisor_io(uint8_t op, unsigned port, uint32_t ms,
+                              const coffee_lifecycle_t *view) {
+    (void)op; (void)port; (void)ms; (void)view;
+    abort();
+}
+
 static const char first[65] = "a", second[65] = "b", profile[65] = "profile", other[65] = "other";
 #ifdef COFFEE_SHOT_REPLAY
 void replay_client_begin(void) {
@@ -196,10 +207,10 @@ static void replay_client_begin(void) {
 #endif
     assert(coffee_machine_attach(first, profile) == MACHINE_BOOT_FAILED);
     assert(coffee_machine_detach());
-    coffee_control_core_init(&core);
-    coffee_uart.control_core = &core;
-    strcpy(coffee_uart.profile_revision, "profile");
-    coffee_uart.supervisor = coffee_uart.control_lock = &core;
+    coffee_machine_boot();
+    assert(reserved == COFFEE_PORT_MASK && launches == 1 && coffee_uart.supervisor);
+    assert(coffee_uart.control_core == &core && coffee_uart.control_lock);
+    coffee_control_core_init(coffee_uart.control_core);
     coffee_uart.published_lifecycle.worker_mask |= 1U << 0;
     coffee_uart.worker_queue_sets[0] = coffee_uart.command_queues[0] = &core;
     coffee_uart.published_lifecycle.state = COFFEE_STATE_RUNNING;
