@@ -74,6 +74,7 @@ fn digits(value: u32) -> [u8; 2] {
 }
 
 #[unsafe(no_mangle)]
+#[inline(never)]
 pub extern "C" fn coffee_display_utc(seconds: i64, text: &mut [u8; 24]) {
     let Some(t) = Utc::at(seconds) else {
         text[0] = 0;

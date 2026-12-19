@@ -125,6 +125,7 @@ fn sample(s: &mut State, o: &mut Observation) -> bool {
 }
 
 // Request a single wall-clock sample only when a new shot starts.
+#[inline(never)]
 pub(super) fn observe(s: &mut State, turn: &mut Turn, now: u64) -> bool {
     let mut observation = Observation {
         now_us: now,
@@ -187,4 +188,22 @@ pub(super) fn observe(s: &mut State, turn: &mut Turn, now: u64) -> bool {
         };
     }
     new_shot
+}
+
+// Both platform samples and the UI wake run outside the publication lock.
+pub(super) fn refresh(
+    s: &mut State,
+    turn: &mut Turn,
+    now: u64,
+    wall: impl FnOnce() -> i64,
+    wifi: impl FnOnce() -> bool,
+) {
+    if observe(s, turn, now) {
+        super::calendar::coffee_display_utc(wall(), &mut s.model.frame.timestamp);
+    }
+    super::projection::project(s, turn, now, wifi());
+    super::projection_adapter::publish(&s.model);
+    if turn.wake != 0 {
+        crate::wake_adapter::ui();
+    }
 }

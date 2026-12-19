@@ -776,7 +776,7 @@ class FirmwareReceiptTests(unittest.TestCase):
                         # model. Losing that edge leaves every peak intact.
                         functions = rust["functions"]
                         observe = next(fn for fn in functions.values()
-                                       if fn["name"] == "coffee_display_observe")
+                                       if fn["name"] == "coffee::display::observe::observe")
                         match = next(pc for pc in observe["callees"]
                                      if functions.get(pc, {}).get("name") ==
                                      "coffee::display::model::coffee_display_shot_observation")

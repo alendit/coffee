@@ -16,6 +16,16 @@ pub(super) struct Turn {
     height: i32,
 }
 
+impl Turn {
+    pub(super) fn prepare(&mut self) {
+        self.requested = crate::display::rotation_adapter::initial();
+    }
+
+    pub(super) fn opened(&self) -> bool {
+        crate::display::rotation_adapter::open(self.requested, self.width, self.height)
+    }
+}
+
 impl Panel<'_> {
     pub(super) fn orient(&mut self) -> Option<bool> {
         self.perform(Inspect)?;

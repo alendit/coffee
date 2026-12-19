@@ -143,9 +143,10 @@ impl<'a> Panel<'a> {
     fn open(service: Service, turn: &'a mut Exchange) -> Option<Self> {
         use Operation::*;
         turn.audio.volume = settings::sound().0;
+        turn.orientation.prepare();
         turn.operation = Open;
         invoke(service, core::ptr::null_mut(), turn);
-        if !turn.result {
+        if !turn.orientation.opened() {
             abort(service, turn, Fault::Rotation);
             return None;
         }

@@ -1,6 +1,6 @@
 //! Synchronous loans from the display task. The context is a fully
 //! initialized frame with a tagged page supplied by the UI binding.
-use super::{observe, projection};
+use super::observe;
 use crate::brew::recipes::Recipes;
 use crate::snapshots::{
     DisplayProjection, DisplayTransition, Frame, PlanPage, StageLabels, Statistics,
@@ -17,24 +17,30 @@ unsafe extern "C" fn coffee_display_recipe_locked(
     book.display(live_start, state, turn);
 }
 
+// The panel lends independent projection and network buffers. The latter is
+// the driver's opaque wifi_ap_record_t, borrowed only for the Wi-Fi query.
 #[unsafe(no_mangle)]
-extern "C" fn coffee_display_observe(
+unsafe extern "C" fn coffee_display_refresh(
     state: &mut DisplayProjection,
     turn: &mut DisplayTransition,
     now: u64,
-) -> bool {
-    observe::observe(state, turn, now)
+    network: *mut core::ffi::c_void,
+) {
+    unsafe extern "C" {
+        safe fn coffee_display_wall() -> i64;
+        fn coffee_display_wifi(network: *mut core::ffi::c_void) -> bool;
+    }
+    observe::refresh(
+        state,
+        turn,
+        now,
+        || coffee_display_wall(),
+        || unsafe { coffee_display_wifi(network) },
+    );
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn coffee_display_project(
-    state: &mut DisplayProjection,
-    turn: &DisplayTransition,
-    now: u64,
-    wifi: bool,
-) -> bool {
-    projection::project(state, turn, now, wifi);
-    turn.wake != 0
+pub(super) fn publish(model: &Model) {
+    super::presentation_adapter::locked(|_| unsafe { (&mut *STATE.0.get()).publish(model) });
 }
 
 // Only borrow the member written by projection for this output view.
@@ -103,9 +109,9 @@ extern "C" fn coffee_display_brew_goal(
     super::goal::brew(frame, recipe, request, loading, stage, counted);
 }
 
+use super::projection::Publication;
 use crate::snapshots::Model;
 use core::{cell::UnsafeCell, mem::MaybeUninit};
-use projection::Publication;
 
 struct State(UnsafeCell<Publication>);
 // SAFETY: the display driver and VM wrapper hold the data-plane lock
@@ -116,11 +122,6 @@ static STATE: State = State(UnsafeCell::new(Publication::EMPTY));
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_display_context_locked(context: &Frame) {
     unsafe { (&mut *STATE.0.get()).set_context(context) };
-}
-
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_display_publish_locked(model: &Model) {
-    unsafe { (&mut *STATE.0.get()).publish(model) };
 }
 
 #[unsafe(no_mangle)]

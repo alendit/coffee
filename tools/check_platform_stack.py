@@ -937,11 +937,11 @@ def verify(rust):
                 panel.OPEN, "coffee_panel_abort", "coffee_panel_service", "coffee_display_wifi", "esp_wifi_sta_get_ap_info",
                 "coffee_panel_sound_locked", "coffee_slot_lock", "coffee_slot_clock",
                 "coffee_display_capture_lock", "coffee_display_capture_unlock",
-                "coffee_rotation_open_locked", "coffee_rotation_read_locked",
+                "coffee::display::rotation_adapter::open", "coffee_rotation_read_locked",
                 "coffee_rotation_begin_locked", "coffee_rotation_complete_locked",
                 "coffee_display_querying_here", "coffee_display_utc", "coffee_display_next",
-                "coffee_display_model_init", "coffee_display_publish_locked",
-                "coffee_display_recipe_locked", "coffee_display_observe", "coffee_display_project",
+                "coffee_display_model_init", "coffee_display_wall",
+                "coffee_display_recipe_locked", "coffee_display_refresh",
                 "coffee_display_unchanged", "coffee_display_remember",
                 "coffee_display_compose", "coffee_display_primitive", "coffee_display_paint",
                 "coffee_canvas_draw", "spi_bus_lock_acquire_end", "spi_bus_lock_acquire_start",
@@ -953,7 +953,7 @@ def verify(rust):
     # display destination before following its internal Rust edges.
     functions = rust["functions"]
     observers = [functions[pc] for pc in destinations
-                 if functions.get(pc, {}).get("name") == "coffee_display_observe"]
+                 if functions.get(pc, {}).get("name") == "coffee::display::observe::observe"]
     if len(observers) != 1:
         raise ValueError("unverified display observation entry")
     helpers = {functions.get(pc, {}).get("name") for pc in observers[0]["callees"]}

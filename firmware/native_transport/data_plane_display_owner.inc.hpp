@@ -125,16 +125,9 @@ static __attribute__((noinline)) DisplayTaskState *display_open(
     if (turn.operation == coffee_display_timing::Operation::Open) {
         coffee_startup_diagnostics_worker(
             "display_task_enter", "display", "enter", nullptr);
-        portENTER_CRITICAL(&s_lock);
-        const uint8_t initial_rotation = display_rotation_locked().requested.rotation;
-        portEXIT_CRITICAL(&s_lock);
-        M5.Display.setRotation(initial_rotation);
+        M5.Display.setRotation(turn.orientation.requested);
         turn.orientation.width = M5.Display.width();
         turn.orientation.height = M5.Display.height();
-        portENTER_CRITICAL(&s_lock);
-        turn.result = coffee_rotation_open_locked(initial_rotation,
-            turn.orientation.width, turn.orientation.height);
-        portEXIT_CRITICAL(&s_lock);
         return nullptr;
     }
     void *storage = heap_caps_calloc(1, sizeof(DisplayTaskState),

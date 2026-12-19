@@ -8,6 +8,8 @@ struct DisplayRenderState : coffee_display_projection_t {
     wifi_ap_record_t network;
 };
 
+extern "C" int64_t coffee_display_wall(void) { return time(nullptr); }
+
 __attribute__((noinline))
 void display_refresh_model(DisplayRenderState &state) {
     coffee_display_transition_t turn = {};
@@ -20,14 +22,7 @@ void display_refresh_model(DisplayRenderState &state) {
     portENTER_CRITICAL(&s_lock);
     coffee_display_recipe_locked(&s_recipes, s_status.shot_live.start_monotonic_us, &state, &turn);
     portEXIT_CRITICAL(&s_lock);
-    const uint64_t now = now_us();
-    if (coffee_display_observe(&state, &turn, now))
-        coffee_display_timing::coffee_display_utc(time(nullptr), state.model.frame.timestamp);
-    const bool wake = coffee_display_project(&state, &turn, now, coffee_display_wifi(&state.network));
-    portENTER_CRITICAL(&s_lock);
-    coffee_display_publish_locked(&state.model);
-    portEXIT_CRITICAL(&s_lock);
-    if (wake) coffee_data_plane_control_owner_wake_ui();
+    coffee_display_refresh(&state, &turn, now_us(), &state.network);
 }
 
 #include "display_canvas.hpp"

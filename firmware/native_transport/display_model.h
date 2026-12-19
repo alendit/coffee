@@ -176,7 +176,6 @@ extern "C" {
 void coffee_display_graph_clear(coffee_display_ui_graph_t *);
 void coffee_display_model_init(coffee_display_model_t *);
 void coffee_display_context_locked(const coffee_display_frame_t *);
-void coffee_display_publish_locked(const coffee_display_model_t *);
 bool coffee_display_read_locked(coffee_display_model_t *);
 int coffee_display_link(coffee_display_ui_command_t *commands, size_t count);
 #ifndef ESP_PLATFORM

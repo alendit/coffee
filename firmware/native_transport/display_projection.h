@@ -37,9 +37,8 @@ void coffee_display_recipe_locked(const ShotRecipes *, uint64_t,
     coffee_display_projection_t *, coffee_display_transition_t *);
 bool coffee_display_unchanged(const coffee_display_projection_t *);
 void coffee_display_remember(coffee_display_projection_t *);
-bool coffee_display_observe(coffee_display_projection_t *, coffee_display_transition_t *, uint64_t);
-bool coffee_display_project(coffee_display_projection_t *, const coffee_display_transition_t *,
-    uint64_t, bool);
+void coffee_display_refresh(coffee_display_projection_t *, coffee_display_transition_t *,
+    uint64_t, void *);
 #ifndef ESP_PLATFORM
 void coffee_display_brew_goal(coffee_display_frame_t *, const coffee_shot_recipe_t *,
     const coffee_brew_request_snapshot_t *, const coffee_brew_loading_t *,

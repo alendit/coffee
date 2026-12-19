@@ -56,7 +56,7 @@ pub(super) struct Token {
 #[repr(C)]
 pub(super) struct View {
     pub(super) geometry: Geometry,
-    requested: Token,
+    pub(super) requested: Token,
     error: u8,
     pending: bool,
     paused: bool,

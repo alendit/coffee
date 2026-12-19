@@ -34,6 +34,22 @@ unsafe extern "C" fn coffee_rotation_read_locked(out: &mut MaybeUninit<View>) {
 unsafe extern "C" fn coffee_rotation_init_locked(rotation: u8, started: bool) -> bool {
     unsafe { locked(|state| state.initialize(rotation, started, super::panel_ready())) }
 }
+#[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
+pub(super) fn initial() -> u8 {
+    super::presentation_adapter::locked(|_| unsafe {
+        locked(|state| state.snapshot().requested.rotation)
+    })
+}
+
+#[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
+#[inline(never)]
+pub(super) fn open(rotation: u8, width: i32, height: i32) -> bool {
+    super::presentation_adapter::locked(|_| unsafe {
+        locked(|state| state.opened(rotation, width, height))
+    })
+}
+
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_rotation_open_locked(rotation: u8, width: i32, height: i32) -> bool {
     unsafe { locked(|state| state.opened(rotation, width, height)) }
