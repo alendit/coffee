@@ -189,6 +189,7 @@ extern "C" fn coffee_drive_learn(
     true
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 extern "C" fn coffee_drive_receipt(
     owner: &mut Owner,

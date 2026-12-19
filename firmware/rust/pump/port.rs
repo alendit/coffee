@@ -314,6 +314,22 @@ impl Pump<'_> {
                 _ => {}
             }
         }
+        match op {
+            #[cfg(any(target_arch = "xtensa", feature = "record-host", feature = "pump-host"))]
+            STARTUP_GATE | SWITCH_GATE => {
+                return i32::from(super::state::Access::prime_safe(op == STARTUP_GATE, || {
+                    self.now()
+                }));
+            }
+            #[cfg(any(target_arch = "xtensa", feature = "record-host", feature = "pump-host"))]
+            TARGET | ACK | FAILED | TAKE | CURRENT | ISSUE | COMMITTED | FINISH | CANCELLED
+            | AVAILABLE | STARTUP => {
+                return super::state::Access::receipt(op, &mut self.io.turn);
+            }
+            CLAIM => self.io.turn.timeout_us = 1_000_000,
+            START => self.io.turn.timeout_us = 3_000_000,
+            _ => {}
+        }
         exchange(self.driver.exchange, op, &mut self.io.turn)
     }
 

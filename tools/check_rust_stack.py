@@ -278,7 +278,7 @@ ROOTS = OTA_COMMON | {
     "coffee_drive_observe_idle", "coffee_drive_worker_created",
     "coffee_identity_bind_locked", "coffee_identity_matches_locked", "coffee_identity_copy_locked",
     "coffee_wake_request_locked", "coffee_wake_take_locked",
-    "coffee_drive_command", "coffee_drive_receipt", "coffee_drive_fit", "coffee_drive_learn",
+    "coffee_drive_command", "coffee_drive_fit", "coffee_drive_learn",
     "coffee_profile_program_valid", "coffee_profile_yield_target",
     "coffee_pump_flow_learning_state_valid",
     "coffee_pump_flow_settings_valid",

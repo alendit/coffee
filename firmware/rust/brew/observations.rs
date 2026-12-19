@@ -159,6 +159,10 @@ impl StopInput {
 }
 
 impl Observations {
+    pub(crate) fn signals(&self) -> Signals {
+        self.input
+    }
+
     pub(crate) fn reset_input(&mut self) {
         self.input = Signals::EMPTY;
     }

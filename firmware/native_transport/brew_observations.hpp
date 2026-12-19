@@ -22,11 +22,6 @@ using BrewObservationPublicationChanges = coffee_observation_changes_t;
 using BrewObservationStopRun = coffee_observation_run_t;
 using BrewObservationSound = coffee_observation_sound_t;
 
-struct BrewObservationPumpGate {
-    coffee_brew_input_t input = {};
-    bool shot_active = false;
-};
-
 struct BrewObservationOwner;
 extern "C" {
 bool coffee_drive_observe_idle(PumpOwner *, const coffee_brew_input_t *, uint8_t, uint64_t);
@@ -77,13 +72,6 @@ public:
 
     void copy_brew_input_locked(coffee_brew_input_t *input) const {
         coffee_observe_signals(this, input);
-    }
-
-    BrewObservationPumpGate pump_gate_locked(const coffee_data_plane_status_t &status) const {
-        BrewObservationPumpGate view = {};
-        coffee_observe_signals(this, &view.input);
-        view.shot_active = !shot_idle_locked(status);
-        return view;
     }
 
     BrewObservationSound sound_locked(const coffee_data_plane_status_t &status) const {

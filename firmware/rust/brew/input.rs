@@ -168,6 +168,7 @@ pub extern "C" fn coffee_brew_steam_pump_exit_suppressed(input: Option<&Signals>
     })
 }
 
+#[inline(never)]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_brew_startup_prime_safe(
     input: Option<&Signals>,

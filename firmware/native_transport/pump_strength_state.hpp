@@ -393,6 +393,8 @@ bool coffee_drive_configure(PumpOwner *, uint32_t, const coffee_pump_flow_settin
     const coffee_pump_flow_model_t *, const coffee_pump_flow_learning_state_t *, bool *);
 bool coffee_drive_fit(const PumpOwner *, const char *, uint32_t, coffee_pump_flow_shot_fit_t *);
 bool coffee_drive_learn(PumpOwner *, const char *, uint32_t, const coffee_pump_flow_learning_state_t *);
+#ifndef ESP_PLATFORM
 int32_t coffee_drive_receipt(PumpOwner *, uint8_t, coffee_pump_turn_t *, bool = false);
+#endif
 }
 #endif

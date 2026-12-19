@@ -71,7 +71,6 @@ impl Access {
         unsafe { self.owner.as_ref().drive.shot_id }
     }
 
-    #[cfg(any(target_arch = "xtensa", feature = "pump-host"))]
     pub(super) fn parts(&mut self) -> (&mut owner::Owner, &mut Recipes, &Live, &Observations) {
         unsafe {
             (

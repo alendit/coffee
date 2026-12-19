@@ -8,7 +8,7 @@ import re
 import subprocess
 import tempfile
 
-from tools.rust_host import rust_library
+from tools.rust_host import rust_library, rust_link_args
 
 ROOT = Path(__file__).resolve().parents[1]
 UPSTREAM = "b992e86366c965ee872e5d42815d8cfc11236341"
@@ -308,7 +308,7 @@ def reference_tree(work):
     return base
 
 
-def build_dimmer(binary, root, archive, reference=False):
+def build_dimmer(binary, root, archive=None, reference=False):
     tests = ROOT / "tools/native_transport"
     native = root / "firmware/native_transport"
     extra = []
@@ -316,10 +316,14 @@ def build_dimmer(binary, root, archive, reference=False):
         pressure = binary.with_suffix(".o")
         subprocess.run(["cc", "-O2", "-std=c11", "-ffp-contract=off", "-c",
                         native / "pressure_sensor.c", "-o", pressure], check=True)
-        extra = ["-DREFERENCE", pressure]
+        extra = ["-DREFERENCE", pressure, archive, "-lm"]
+    else:
+        # Use the shared publication guard. Keep an instrumented capture
+        # sink so the comparison can see every reservation and receipt.
+        extra = rust_link_args(feature="record-host", discard_unused=True)
     subprocess.run(["c++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-O2",
                     "-ffp-contract=off", "-I", native, "-I", tests / "port",
-                    tests / "compare_dimmer.cpp", *extra, archive, "-lm", "-o", binary],
+                    tests / "compare_dimmer.cpp", *extra, "-o", binary],
                    check=True)
 
 

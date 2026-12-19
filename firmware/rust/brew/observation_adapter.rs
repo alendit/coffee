@@ -21,7 +21,7 @@ extern "C" fn coffee_observe_input(owner: &mut Observations, input: Option<&Sign
 
 #[unsafe(no_mangle)]
 extern "C" fn coffee_observe_signals(owner: &Observations, out: &mut MaybeUninit<Signals>) {
-    out.write(owner.input);
+    out.write(owner.signals());
 }
 
 #[unsafe(no_mangle)]

@@ -15,6 +15,9 @@
 #include "pump_strength_transaction.hpp"
 #else
 #include "pump_port_idf.hpp"
+#include "brew_pump_decision.hpp"
+#include "brew_observations.hpp"
+#include "shot_recipes.hpp"
 #endif
 
 constexpr uint8_t I2C = COFFEE_PUMP_INTERFACE_I2C;
@@ -36,7 +39,9 @@ static auto &s_pump_strength = s_pump.state;
 #endif
 static coffee_pump_link_status_t s_pump_link_status;
 static coffee_pressure_status_t s_pressure_status;
+#ifdef REFERENCE
 static unsigned s_status;
+#endif
 
 enum Scenario { CALIBRATE, SHOT, IDLE, CHANGE, INTERRUPT, BUSY, RACE, CANCEL, RESET,
                 WAKE, REPLACE, STALE, SWITCH_SHOT, DROP_ACK, CALIBRATION_LOST, STEAM };
@@ -86,21 +91,36 @@ void vTaskDelay(TickType_t ticks) {
         run.shot();
 }
 
+static coffee_brew_input_t sample() {
+    assert(locked);
+    coffee_brew_input_t v = {};
+    v.gicar_known = v.lcc_known = v.original_lcc_known = v.steam_mode_known = 1;
+    v.steam_mode = run.scenario == STEAM;
+    v.last_gicar_rx_us = v.last_lcc_rx_us = v.original_lcc_rx_us = run.now;
+    v.brew_button_rx_us = v.steam_button_rx_us = v.hot_water_button_rx_us = run.now;
+    if (run.scenario == STALE && (run.primed || run.waits)) v.last_lcc_rx_us = 0;
+    return v;
+}
+
+#ifdef REFERENCE
 struct BrewObservationPumpGate { coffee_brew_input_t input; bool shot_active; };
 struct Observations {
     bool shot_idle_locked(unsigned) const { assert(locked); return !s_pump_strength.shot_active; }
-    BrewObservationPumpGate pump_gate_locked(unsigned) const {
-        assert(locked);
-        BrewObservationPumpGate g{};
-        auto &v = g.input;
-        v.gicar_known = v.lcc_known = v.original_lcc_known = v.steam_mode_known = 1;
-        v.steam_mode = run.scenario == STEAM;
-        v.last_gicar_rx_us = v.last_lcc_rx_us = v.original_lcc_rx_us = run.now;
-        v.brew_button_rx_us = v.steam_button_rx_us = v.hot_water_button_rx_us = run.now;
-        if (run.scenario == STALE && (run.primed || run.waits)) v.last_lcc_rx_us = 0;
-        return g;
-    }
+    BrewObservationPumpGate pump_gate_locked(unsigned) const { return {sample(), false}; }
 } s_brew_observations;
+#else
+extern "C" void coffee_brew_enter(coffee_brew_access_t *access) {
+    static ShotRecipes recipes;
+    static BrewObservationOwner observations;
+    static coffee_shot_live_summary_t live;
+    portENTER_CRITICAL(nullptr);
+    observations.publish_telemetry_input_locked(sample());
+    live.phase = s_pump_strength.shot_active ? COFFEE_SHOT_LIVE_MACHINE : COFFEE_SHOT_LIVE_IDLE;
+    *access = {&s_pump, &recipes, &live, &observations};
+}
+
+extern "C" void coffee_brew_leave() { portEXIT_CRITICAL(nullptr); }
+#endif
 
 bool coffee_uart_startup_prime_claim(uint32_t setup, uint32_t *generation) {
     assert(!locked && setup == 1000000 && !run.primed);

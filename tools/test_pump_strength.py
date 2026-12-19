@@ -66,7 +66,7 @@ int main(void) {
         from tools.check_rust_parity import build_dimmer
         with tempfile.TemporaryDirectory(prefix="coffee-dimmer-") as directory:
             task = Path(directory) / "dimmer"
-            build_dimmer(task, ROOT, rust_link_args()[0])
+            build_dimmer(task, ROOT)
             for args in ([], ["lifetime"]):
                 subprocess.run([task, *args], check=True, stdout=subprocess.DEVNULL, timeout=30)
 

@@ -109,24 +109,6 @@ extern "C" void pump_pressure_publish(const coffee_pressure_status_t *status,
     if (event != nullptr) (void)coffee_data_plane_pressure_event(event);
 }
 
-bool pump_gate(bool startup) {
-    BrewObservationPumpGate observations = {};
-    bool idle_control_active = false;
-    bool active_override = false;
-    bool reset_pending = false;
-    portENTER_CRITICAL(&s_lock);
-    observations = s_brew_observations.pump_gate_locked(s_status);
-    const auto pump = pump_view(*coffee_drive_state(&s_pump));
-    observations.shot_active = observations.shot_active || pump.shot_active != 0;
-    idle_control_active = pump.idle_control || (startup && pump.interface_busy);
-    active_override = pump.active_override != 0;
-    reset_pending = pump.reset_once != 0;
-    portEXIT_CRITICAL(&s_lock);
-    return coffee_brew_startup_prime_safe(&observations.input, now_us(),
-        observations.shot_active,
-        idle_control_active, active_override, reset_pending);
-}
-
 TickType_t pump_timeout(uint64_t micros) {
     if (micros == UINT64_MAX) return portMAX_DELAY;
     if (micros == 0) return 0;
@@ -145,22 +127,12 @@ extern "C" int32_t pump_exchange(uint8_t op, coffee_pump_turn_t *turn) {
     case COFFEE_DIMMER_WAIT:
         (void)ulTaskNotifyTake(pdTRUE, pump_timeout(turn->timeout_us));
         return 0;
-    case COFFEE_DIMMER_STARTUP_GATE: return pump_gate(true);
-    case COFFEE_DIMMER_SWITCH_GATE: return pump_gate(false);
-    case COFFEE_DIMMER_CLAIM: return coffee_uart_startup_prime_claim(1000000U, &turn->generation);
+    case COFFEE_DIMMER_CLAIM: return coffee_uart_startup_prime_claim(static_cast<uint32_t>(turn->timeout_us), &turn->generation);
     case COFFEE_DIMMER_OWNED: return coffee_uart_startup_prime_current(turn->generation);
-    case COFFEE_DIMMER_START: return coffee_uart_startup_prime_start(turn->generation, 3000000U);
+    case COFFEE_DIMMER_START: return coffee_uart_startup_prime_start(turn->generation, static_cast<uint32_t>(turn->timeout_us));
     case COFFEE_DIMMER_RELEASE: return coffee_uart_startup_prime_release(turn->generation, true);
-    default: break;
+    default: return 0;
     }
-
-    portENTER_CRITICAL(&s_lock);
-    const bool uses_idle = op == COFFEE_DIMMER_CURRENT || op == COFFEE_DIMMER_ISSUE ||
-                           op == COFFEE_DIMMER_COMMITTED;
-    const int32_t result = coffee_drive_receipt(&s_pump, op, turn,
-        uses_idle && s_brew_observations.shot_idle_locked(s_status));
-    portEXIT_CRITICAL(&s_lock);
-    return result;
 }
 
 extern "C" uint64_t pump_clock() { return now_us(); }

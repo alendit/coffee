@@ -80,3 +80,27 @@ impl Prime {
         )
     }
 }
+
+#[cfg(any(target_arch = "xtensa", feature = "record-host", feature = "pump-host"))]
+impl super::Access {
+    // Snapshot everything under the same lock as publication. Read the
+    // clock after release so a delayed check cannot accept stale inputs.
+    #[inline(never)]
+    pub(in crate::pump) fn prime_safe(startup: bool, clock: impl FnOnce() -> u64) -> bool {
+        let (gate, sample) = {
+            let mut guard = Self::enter();
+            let (pump, _, live, observations) = guard.parts();
+            (
+                pump.drive.prime(live.phase, startup),
+                observations.signals(),
+            )
+        };
+        gate.safe(&sample, clock())
+    }
+
+    pub(in crate::pump) fn receipt(op: u8, turn: &mut crate::snapshots::PumpTurn) -> i32 {
+        let mut guard = Self::enter();
+        let (pump, _, live, _) = guard.parts();
+        super::receipts::coffee_pump_receipt(&mut pump.drive, op, turn, live.phase == LIVE_IDLE)
+    }
+}
