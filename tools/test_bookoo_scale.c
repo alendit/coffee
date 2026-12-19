@@ -413,12 +413,12 @@ static void test_stale_connect_failure_preserves_active_attempt(void) {
     assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_CONNECTING,
         COFFEE_SCALE_STAGE_CONNECT, 13));
     assert(coffee_scale_lifecycle_begin_attempt_locked(29));
-    assert(!coffee_scale_lifecycle_take_connection_attempt_locked(28));
+    assert(!coffee_scale_lifecycle_take_connection_attempt_locked(28, true));
     assert(coffee_scale_lifecycle_pending_locked(29));
     assert(scale_view().status.state == COFFEE_SCALE_CONNECTING);
     assert(scale_view().runtime_error == -12);
-    assert(coffee_scale_lifecycle_take_connection_attempt_locked(29));
-    assert(!coffee_scale_lifecycle_take_connection_attempt_locked(29));
+    assert(coffee_scale_lifecycle_take_connection_attempt_locked(29, true));
+    assert(!coffee_scale_lifecycle_take_connection_attempt_locked(29, true));
 }
 
 static void test_startup_timeout_fences_late_results(void) {

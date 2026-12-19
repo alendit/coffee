@@ -89,6 +89,10 @@ pub(super) struct Owner {
     pub(super) view: Snapshot,
     retry: Option<u64>,
     pending: Option<core::num::NonZeroU32>,
+    // A selected peer may change while termination is in flight.
+    // Attribute outgoing commands and the last samples to the actual link.
+    dialing: Option<discovery::Peer>,
+    connected: Option<discovery::Peer>,
 }
 
 impl Owner {
@@ -109,6 +113,8 @@ impl Owner {
         },
         retry: None,
         pending: None,
+        dialing: None,
+        connected: None,
     };
 
     pub(super) fn report(&mut self, stage: u32, error: i32) {
@@ -227,6 +233,7 @@ impl Owner {
     pub(super) fn fail(&mut self, stage: u32, error: i32) {
         self.view.status.fail(stage, error);
         self.search.stop();
+        self.connected = None;
         self.clear_attempt();
         self.report(stage, error);
         self.cancel();
@@ -238,6 +245,7 @@ impl Owner {
             true
         } else {
             self.clear_attempt();
+            self.connected = None;
             self.search.stop();
             self.report(stage, self.view.status.error);
             self.cancel();
@@ -285,9 +293,12 @@ impl Owner {
         self.pending.is_some_and(|id| id.get() == generation)
     }
 
-    pub(super) fn take(&mut self, generation: u32) -> bool {
+    pub(super) fn take(&mut self, generation: u32, success: bool) -> bool {
         if !self.current(generation) {
             return false;
+        }
+        if success {
+            self.connected = self.dialing;
         }
         self.clear_attempt();
         true
@@ -295,6 +306,7 @@ impl Owner {
 
     fn clear_attempt(&mut self) {
         self.pending = None;
+        self.dialing = None;
     }
 
     pub(super) fn schedule(&mut self, now: u64) -> u64 {

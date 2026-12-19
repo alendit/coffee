@@ -11,7 +11,7 @@ typedef struct { bool shot_start_tare; uint32_t tare_id, acknowledge_tare_id; } 
 static coffee_scale_live_t live;
 #include "scale_session.h"
 static ble_addr_t connected_device = {1, {1,2,3,4,5,6}};
-static bool connected_device_set = true, locked, full, disconnect_pending;
+static bool locked, full, disconnect_pending;
 static owner_request_t queued, *request_queue = &queued;
 static uint16_t command_value_handle = 9, connection_handle = 7;
 static int write_result;
@@ -101,6 +101,7 @@ static void deliver(uint64_t received, int result) {
 }
 
 int main(void) {
+    assert(coffee_scale_configure_locked(&connected_device));
     scale_connect();
     live.connected = true;
     live.generation = live.sample.generation = 3;

@@ -108,10 +108,7 @@ static void publish_stream_ready(const coffee_radio_link_t *link) {
         portENTER_CRITICAL(&owner_mux);
         generation = live.generation;
         sequence = live.sample.sequence;
-        if (connected_device_set) {
-            address_type = connected_device.type;
-            memcpy(address, connected_device.val, sizeof(address));
-        }
+        (void)coffee_scale_peer_locked(&address_type, address);
         gatt_phase = GATT_READY;
         gatt_ready_at_us = link->received_us;
 #ifdef COFFEE_BLE_ATT_RX_DIAG
@@ -193,8 +190,7 @@ static void process_disconnect(const callback_event_t *event,
             event->connection_generation, event->status);
         coffee_scale_live_disconnect(&live);
         coffee_scale_gatt_mtu_evidence_reset(&peer_mtu_evidence);
-        connected_device_set = false;
-        memset(&connected_device, 0, sizeof(connected_device));
+        coffee_scale_disconnect_peer_locked();
         disconnect_pending = false;
         termination_pending = false;
         reset_gatt_link_status_locked();
@@ -221,23 +217,15 @@ static void process_connection(const callback_event_t *event,
                                coffee_radio_turn_t *turn) {
     portENTER_CRITICAL(&owner_mux);
     bool current_attempt = coffee_scale_lifecycle_take_connection_attempt_locked(
-        event->connection_generation);
+        event->connection_generation, event->status == 0);
     if (current_attempt) {
         if (event->status != 0) {
             coffee_scale_gatt_mtu_evidence_reset(&peer_mtu_evidence);
-            connecting_device_set = false;
-            memset(&connecting_device, 0, sizeof(connecting_device));
         } else {
             coffee_scale_live_connect(&live, event->connection_generation);
             disconnect_pending = false;
             termination_pending = false;
             connection_handle = event->conn_handle;
-            if (connecting_device_set) {
-                connected_device = connecting_device;
-                connected_device_set = true;
-            }
-            connecting_device_set = false;
-            memset(&connecting_device, 0, sizeof(connecting_device));
             reset_gatt_link_status_locked();
             gatt_phase = GATT_MTU;
             coffee_scale_lifecycle_cancel_retry_locked();
@@ -286,10 +274,7 @@ static void process_event(const callback_event_t *event,
                 connection_handle, generation, event->status);
             diagnostic_att_mtu = 0;
 #endif
-            if (connected_device_set) {
-                address_type = connected_device.type;
-                memcpy(address, connected_device.val, sizeof(address));
-            }
+            (void)coffee_scale_peer_locked(&address_type, address);
             portEXIT_CRITICAL(&owner_mux);
             coffee_submit_scale_quality(COFFEE_SHOT_SCALE_REASON_HOST_FAILURE,
                 event->received_us != 0 ? event->received_us :

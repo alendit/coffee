@@ -59,12 +59,11 @@ static coffee_timer_link_t timer_link_locked(void) {
     coffee_timer_link_t link = {
         .ready_us = gatt_ready_at_us,
         .generation = live.generation,
-        .address_type = connected_device.type,
-        .ready = coffee_scale_lifecycle_state_locked() == COFFEE_SCALE_READY && live.connected &&
-            !disconnect_pending && !termination_pending && connected_device_set &&
-            gatt_phase == GATT_READY && command_value_handle != 0,
     };
-    memcpy(link.address, connected_device.val, sizeof(link.address));
+    bool attached = coffee_scale_peer_locked(&link.address_type, link.address);
+    link.ready = coffee_scale_lifecycle_state_locked() == COFFEE_SCALE_READY && live.connected &&
+        !disconnect_pending && !termination_pending && attached &&
+        gatt_phase == GATT_READY && command_value_handle != 0;
     return link;
 }
 
@@ -181,11 +180,7 @@ static int detach_samples(coffee_radio_turn_t *turn, coffee_scale_raw_frame_t *b
         critical_callback_loss_last_us = 0;
     }
     turn->generation = live.generation;
-    turn->address_type = connected_device_set ? connected_device.type : 0;
-    if (connected_device_set)
-        memcpy(turn->address, connected_device.val, sizeof(turn->address));
-    else
-        memset(turn->address, 0, sizeof(turn->address));
+    (void)coffee_scale_peer_locked(&turn->address_type, turn->address);
     portEXIT_CRITICAL(&owner_mux);
     return (int)count;
 }
@@ -281,10 +276,12 @@ int coffee_scale_service(uint8_t command, coffee_radio_turn_t *turn,
     case COFFEE_RADIO_TIMER_REPLY: {
         const coffee_radio_link_t *link = &turn->link;
         portENTER_CRITICAL(&owner_mux);
-        if (live.connected && !disconnect_pending && connected_device_set &&
-            link->connection == connection_handle && link->generation == live.generation)
+        ble_addr_t peer = { 0 };
+        if (live.connected && !disconnect_pending &&
+            link->connection == connection_handle && link->generation == live.generation &&
+            coffee_scale_peer_locked(&peer.type, peer.val))
             (void)coffee_timer_receipt(&brew_timer_owner, link->generation,
-                connected_device.type, connected_device.val, COFFEE_BOOKOO_TIMER_COMMAND_NONE,
+                peer.type, peer.val, COFFEE_BOOKOO_TIMER_COMMAND_NONE,
                 link->status, link->received_us);
         portEXIT_CRITICAL(&owner_mux);
         break;

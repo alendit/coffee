@@ -1,9 +1,6 @@
 static void clear_failed_link_locked(void) {
+    coffee_scale_disconnect_peer_locked();
     coffee_scale_live_disconnect(&live);
-    connected_device_set = false;
-    connecting_device_set = false;
-    memset(&connected_device, 0, sizeof(connected_device));
-    memset(&connecting_device, 0, sizeof(connecting_device));
     disconnect_pending = false;
     termination_pending = false;
     reset_gatt_link_status_locked();
@@ -18,10 +15,6 @@ static bool lifecycle_transition(coffee_scale_owner_state_t next,
     if (!ok) {
         coffee_scale_live_disconnect(&live);
         coffee_scale_gatt_mtu_evidence_reset(&peer_mtu_evidence);
-        connected_device_set = false;
-        connecting_device_set = false;
-        memset(&connected_device, 0, sizeof(connected_device));
-        memset(&connecting_device, 0, sizeof(connecting_device));
         disconnect_pending = false;
         reset_gatt_link_status_locked();
         connection_handle = BLE_HS_CONN_HANDLE_NONE;
@@ -182,20 +175,14 @@ static void begin_connect(const ble_addr_t *peer, uint32_t generation) {
         return;
     }
     coffee_scale_gatt_mtu_evidence_reset(&peer_mtu_evidence);
-    connecting_device = *peer;
-    connecting_device_set = true;
     portEXIT_CRITICAL(&owner_mux);
     int result = ble_gap_connect(own_address_type, peer, COFFEE_BLE_CONNECT_MS,
                                  NULL, gap_event,
                                  (void *)(uintptr_t)generation);
     if (result != 0) {
         portENTER_CRITICAL(&owner_mux);
-        bool current = coffee_scale_lifecycle_take_connection_attempt_locked(generation);
-        if (current) {
-            coffee_scale_gatt_mtu_evidence_reset(&peer_mtu_evidence);
-            connecting_device_set = false;
-            memset(&connecting_device, 0, sizeof(connecting_device));
-        }
+        bool current = coffee_scale_lifecycle_take_connection_attempt_locked(generation, false);
+        if (current) coffee_scale_gatt_mtu_evidence_reset(&peer_mtu_evidence);
         portEXIT_CRITICAL(&owner_mux);
         if (!current) return;
         begin_reconnect(result);

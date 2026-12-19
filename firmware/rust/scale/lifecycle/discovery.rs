@@ -160,11 +160,23 @@ impl Owner {
         self.search.remembered = Some(device);
         true
     }
-    pub(crate) fn connected_to(&mut self, generation: u32, peer: Peer) {
+    pub(crate) fn dial_started(&mut self, generation: u32, peer: Peer) {
         if self.current(generation) {
+            self.dialing = Some(peer);
             self.search.remembered = Some(peer);
             self.cancel();
         }
+    }
+
+    pub(crate) fn disconnect_peer(&mut self) {
+        self.connected = None;
+    }
+
+    pub(crate) fn peer(&self, kind: &mut u8, address: &mut [u8; 6]) -> bool {
+        let peer = self.connected.unwrap_or(EMPTY.peer);
+        *kind = peer.kind;
+        *address = peer.bytes;
+        self.connected.is_some()
     }
 
     fn accepts_request(&self) -> bool {

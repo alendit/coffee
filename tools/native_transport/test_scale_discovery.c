@@ -55,6 +55,30 @@ static void exact_peer_after_retry(void) {
     assert(!memcmp(&peer, &saved, sizeof(peer)));
     assert(scale_view().status.state == COFFEE_SCALE_CONNECTING);
     assert(!coffee_scale_scan_finish_locked(second, 0, 500031, &peer));
+
+    // The address returned by the scan is a detached copy. A stale
+    // completion and a failed dial must never attach it to a new link.
+    ble_addr_t out = saved;
+    const ble_addr_t empty = {0};
+    assert(coffee_scale_lifecycle_begin_attempt_locked(31));
+    coffee_scale_dial_started_locked(31, &peer);
+    assert(!coffee_scale_lifecycle_take_connection_attempt_locked(30, true));
+    assert(!coffee_scale_peer_locked(&out.type, out.val));
+    assert(!memcmp(&out, &empty, sizeof(out)));
+    assert(coffee_scale_lifecycle_take_connection_attempt_locked(31, false));
+    assert(!coffee_scale_peer_locked(&out.type, out.val));
+    assert(coffee_scale_lifecycle_begin_attempt_locked(32));
+    coffee_scale_dial_started_locked(32, &peer);
+    peer.type = 0;
+    coffee_scale_dial_started_locked(31, &peer);
+    assert(coffee_scale_lifecycle_take_connection_attempt_locked(32, true));
+    assert(coffee_scale_peer_locked(&out.type, out.val));
+    assert(!memcmp(&out, &saved, sizeof(out)));
+    coffee_scale_disconnect_peer_locked();
+    assert(!coffee_scale_peer_locked(&out.type, out.val));
+    assert(!memcmp(&out, &empty, sizeof(out)));
+    assert(coffee_scale_selected_locked(&out));
+    assert(!memcmp(&out, &saved, sizeof(out)));
 }
 
 static void manual_requests(void) {

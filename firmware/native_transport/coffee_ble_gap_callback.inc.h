@@ -90,11 +90,7 @@ static int gap_event(struct ble_gap_event *event, void *argument) {
                 disconnect_pending = true;
                 coffee_scale_live_invalidate(&live);
                 coffee_scale_gatt_mtu_evidence_reset(&peer_mtu_evidence);
-                if (connected_device_set) {
-                    copy.address_type = connected_device.type;
-                    memcpy(copy.address, connected_device.val,
-                           sizeof(copy.address));
-                }
+                (void)coffee_scale_peer_locked(&copy.address_type, copy.address);
             }
             portEXIT_CRITICAL(&owner_mux);
             queue_callback_event(&copy, false);
@@ -178,10 +174,7 @@ static int gap_event(struct ble_gap_event *event, void *argument) {
             }
             last_notify_reason = reason;
             if (reason != NOTIFY_REASON_NONE) notify_route_reject_count++;
-            if (connected_device_set) {
-                address_type = connected_device.type;
-                memcpy(address, connected_device.val, sizeof(address));
-            }
+            (void)coffee_scale_peer_locked(&address_type, address);
             portEXIT_CRITICAL(&owner_mux);
             if (accept) {
                 uint8_t bytes[COFFEE_SCALE_FRAME_BYTES] = { 0 };

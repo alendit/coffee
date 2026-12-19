@@ -370,6 +370,7 @@ ROOTS = OTA_COMMON | {
     "coffee_scale_configure_locked",
     "coffee_scale_dequeue_locked",
     "coffee_scale_dial_started_locked",
+    "coffee_scale_peer_locked", "coffee_scale_disconnect_peer_locked",
     "coffee_scale_reserve_scan_locked",
     "coffee_scale_reserve_selection_locked",
     "coffee_scale_resume_locked",

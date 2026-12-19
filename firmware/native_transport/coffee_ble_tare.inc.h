@@ -48,8 +48,9 @@ enum { TARE_REFUSED, TARE_FULL, TARE_ACCEPTED };
 static int queue_tare_locked(owner_request_t *request, uint64_t at_us,
                              coffee_tare_view_t *view) {
     ble_addr_t selected = { 0 };
-    if (!connected_device_set) (void)coffee_scale_selected_locked(&selected);
-    const ble_addr_t *device = connected_device_set ? &connected_device : &selected;
+    if (!coffee_scale_peer_locked(&selected.type, selected.val))
+        (void)coffee_scale_selected_locked(&selected);
+    const ble_addr_t *device = &selected;
     coffee_tare_input_t input = {
         .now_us = at_us, .generation = live.generation, .sequence = live.sample.sequence,
         .address_type = device->type, .ticket = request->acknowledge_tare_id,

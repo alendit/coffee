@@ -53,8 +53,9 @@ unsafe extern "C" fn coffee_scale_lifecycle_pending_locked(generation: u32) -> b
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_lifecycle_take_connection_attempt_locked(
     generation: u32,
+    success: bool,
 ) -> bool {
-    unsafe { locked(|o| o.take(generation)) }
+    unsafe { locked(|o| o.take(generation, success)) }
 }
 
 #[unsafe(no_mangle)]

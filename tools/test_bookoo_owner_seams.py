@@ -84,11 +84,6 @@ class NativeOwnerSeamTests(unittest.TestCase):
 
         connection = function_body(NATIVE, "static void process_connection(")
         self.assertIn("coffee_scale_lifecycle_take_connection_attempt", connection)
-        failed_attempt = connection[
-            connection.index("if (event->status != 0)"):]
-        self.assertIn("connecting_device_set = false", failed_attempt)
-        self.assertIn("memset(&connecting_device, 0, sizeof(connecting_device))",
-                      failed_attempt)
         self.assertIn("if (!current_attempt) return;", connection)
         self.assertIn("event->connection_generation", connection)
         self.assertIn("COFFEE_SCALE_STAGE_MTU_EXCHANGE", connection)

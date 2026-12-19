@@ -61,6 +61,6 @@ int main(void) {
     now = 120;
     connected(&event, 30);
     assert(queued == 2 && att_trace.connection_birth_at_us == 105);
-    assert(coffee_scale_lifecycle_take_connection_attempt_locked(30));
+    assert(coffee_scale_lifecycle_take_connection_attempt_locked(30, true));
     return 0;
 }

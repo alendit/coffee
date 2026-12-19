@@ -71,7 +71,7 @@ extern "C" {
 uint64_t coffee_scale_startup_timeout_us(void);
 bool coffee_scale_lifecycle_begin_attempt_locked(uint32_t generation);
 bool coffee_scale_lifecycle_pending_locked(uint32_t generation);
-bool coffee_scale_lifecycle_take_connection_attempt_locked(uint32_t generation);
+bool coffee_scale_lifecycle_take_connection_attempt_locked(uint32_t generation, bool success);
 void coffee_scale_lifecycle_snapshot_locked(coffee_scale_lifecycle_snapshot_t *out);
 coffee_scale_owner_state_t coffee_scale_lifecycle_state_locked(void);
 void coffee_scale_lifecycle_report_locked(uint32_t stage, int32_t error);
