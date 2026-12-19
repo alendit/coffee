@@ -18,7 +18,7 @@ Their limits are checked separately.
 
 | Fully traced entry | Allocation | Available | Standard peak | Diagnostic peak | Margin |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| UART worker, each direction | 5,120 | 4,560 | 3,008 | 3,008 | 1,552 |
+| UART worker, each direction | 5,120 | 4,560 | 3,040 | 3,040 | 1,520 |
 | UART supervisor | 4,096 | 3,536 | 1,472 | 1,472 | 2,064 |
 | Brew | 4,096 | 3,536 | 1,840 | 1,840 | 1,696 |
 | Pump | 3,584 | 3,024 | 2,416 | 2,416 | 608 |
@@ -385,8 +385,8 @@ any reentry. A successful replay gives no such bound.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 285 | 960 | 201 | 84 | 3,266 | 97 |
-| Bluetooth diagnostics | 292 | 967 | 208 | 84 | 3,286 | 97 |
+| Standard | 286 | 967 | 195 | 91 | 3,282 | 102 |
+| Bluetooth diagnostics | 293 | 974 | 202 | 91 | 3,302 | 102 |
 
 The graphs overlap. The reusable Rust entry limit is 880 bytes.
 The display scheduler uses 848 bytes. The storage task now calls
@@ -424,17 +424,36 @@ each producer. Both the scale and pressure handoffs reach
 944 bytes including platform calls. The checker follows each producer
 from its task through the queue send and checks the wake call on
 the scale path. The task peaks above include these handoffs.
-Reading the queue counters with the lock held uses 32 bytes.
 
-The UART handoff reaches 48 bytes in Rust and 912 with the clock,
-lock and queue operations. The linked check follows this path from
-the UART worker. The display, update admission and activation all
-read the same activity time. This read uses 32 bytes under the lock.
+The [UART history](../firmware/rust/transport/capture/history.rs) producer
+and the telemetry handoff run on the same worker stack. The verifier
+traces both record types through the capture lock and the queue send.
+
+| Capture operation | Rust peak | Peak including platform calls |
+| --- | ---: | ---: |
+| Raw UART record | 448 | 1,312 |
+| Control record | 464 | 1,328 |
+
+The shared telemetry handoff contributes up to 912 bytes within those
+paths. Reading the activity time uses 32 bytes under the data-plane
+lock. The storage worker drains the diagnostic ring on its own stack.
+The dequeue operation reaches 160 bytes including the capture lock.
+Restoring or changing the capture setting uses 112 bytes in Rust.
+The linked check now includes PSRAM allocation, cleanup and NVS. Each
+restore, read or write reaches 2,224 bytes at the native entry. These
+operations have a 3,072-byte limit for the full native call. The
+caller has to supply that space. The check excludes the boot caller
+and the interpreter's own frames. Reading the raw history counters alone reaches
+192 bytes.
+
+The [combined status reader](../firmware/rust/storage/status_adapter.rs)
+uses 112 bytes internally and 208 bytes including queue and
+clock drivers. The check requires the capture and data-plane locks
+and rejects file access on this path.
 
 The [storage health owner](../firmware/rust/storage/health.rs) copies the
 current operation, errors and minimum free stack into the existing
-status snapshot. Its Rust snapshot entry uses 48 bytes with the
-caller holding the data-plane lock. Reporting a startup failure uses
+status snapshot. Reporting a startup failure uses
 176 bytes including lock acquisition. The verifier follows the
 worker separately through status changes, UI notification and the
 low-stack warning.
@@ -443,8 +462,7 @@ The [resource pool](../firmware/rust/storage/resources.rs) can allocate
 and release rows during boot. The linked boot operation reaches 352
 bytes with platform calls. Sample submission reaches 144 bytes. Its
 only platform operation beyond memory copies is the data-plane lock.
-The status snapshot takes 80 bytes in Rust while the caller holds that
-lock. These bounds start at the native entries and exclude the VM.
+These bounds start at the native entries and exclude the VM.
 
 The [recording consumer](../firmware/rust/recorder/cycle/events.rs) keeps
 the deferred stop and recovered request in 168 bytes of task-owned PSRAM.
@@ -578,22 +596,22 @@ flags, toolchain or ROM require fresh evidence.
 
 ### Standard
 
-Firmware `20261219052459` was built from `54427f8e4a728ae8cad4f77449ce84335265fb49`.
+Firmware `20261219054733` was built from `54b007b515f609ef502aa6451aa5d6fd842517c8`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `9ade424f87b2b91427794d97d49647458c8a02fb5e28570b5fe8390b5bb9a056` |
-| `stack-checks/result.json` | `e3a7080efab32b5731cada8c0d9f85d857640acc717e05caa27d4fe21c6b237a` |
-| `recovery.elf` | `06197fc7a2515891a023d05728f105177de4823116c9f0219387314035bf5447` |
-| `stack-checks/recovery/result.json` | `426d25b920878041b9ea364ebe929c0ff7a0b8dd255a69e9d8d491660cb19671` |
+| `micropython.elf` | `972d2e94e0c49ef1abdd611374bb5d16a15f4398e35f98bf598355a9ffcbc09e` |
+| `stack-checks/result.json` | `b3fac5d15e0ee7c5e86ef4a25dd60fc69e8d22459732b12bfbde58e242ff193c` |
+| `recovery.elf` | `ed8e4f9bd6d258ff12e5aff9fb1de3ffae97954d8ba6fccfb991ea0935afac36` |
+| `stack-checks/recovery/result.json` | `080facbcb5ea93f0e7e411a6293f54e938bf1c1ee1bc282775b4ed8e5148eb94` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261219052122` was built from `a87643bffa207e26dfe65d5f653f30ff11a681dd`.
+Firmware `20261219054358` was built from `82f2b57b9e0a63db0535153a8ed125697d1d8a0c`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `d83c4caee2dfd0bc121e556a296c93b112fff3cf31a7fe720aa461065f7b148a` |
-| `stack-checks/result.json` | `34166059a5b46342c53ca1e1dd456ec23f792c645dd7dbba835fb230c686a816` |
-| `recovery.elf` | `f7fa9c7158cb489124b7decf7373b91993bef612b521287e256258917b7daa20` |
-| `stack-checks/recovery/result.json` | `58c3d13df9c7e4505aec3d89ea479f26e788c30ebf3e7a64a2e1e61b349cb138` |
+| `micropython.elf` | `364cbe3b00e0646bb1039a45e283acc52ea703c33977db2bfb32563eec25f9b6` |
+| `stack-checks/result.json` | `c8e623054b676c1713a1bfcc64e40df33a68e66b478c02d440b1a7fe16cdbe0d` |
+| `recovery.elf` | `bd7b4319930e4faa12b437ebe7090e429022bbad39cc92fcdd7c6f0143cff2a2` |
+| `stack-checks/recovery/result.json` | `f4f355aaaf4b484b5079f28036ff3f53b740c4a73e99a4c886b6438d256c77d7` |
