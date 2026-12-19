@@ -669,8 +669,14 @@ def verify(rust):
     if missing := required - {graph[pc]["name"] for pc in brew}:
         raise ValueError(f"missing brew delivery or UART ownership paths to {sorted(missing)}")
     pump = reachable([roots["coffee_pump_task"]["address"]])
-    required = {*PUMP_CALLBACKS, "coffee_brew_enter", "coffee_brew_leave",
-                "coffee_brew_startup_prime_safe", "i2c_master_transmit", "i2c_master_transmit_receive",
+    # The prime predicate is a closed Rust entry. Its call terminates the
+    # platform walk, so check the edge and the guard on its caller's path.
+    prime = {pc for pc in pump for target in graph[pc]["callees"]
+             if rust["functions"].get(target, {}).get("name") == "coffee_brew_startup_prime_safe"}
+    guarded = {graph[pc]["name"] for pc in reachable(prime)}
+    if not {"coffee_brew_enter", "coffee_brew_leave"} <= guarded:
+        raise ValueError("unverified pump priming path")
+    required = {*PUMP_CALLBACKS, "i2c_master_transmit", "i2c_master_transmit_receive",
                 "i2c_master_receive", "i2c_del_master_bus", "uart_driver_delete", "nvs_commit"}
     if missing := required - {graph[pc]["name"] for pc in pump}:
         raise ValueError(f"missing pump owner calls to {sorted(missing)}")
