@@ -190,7 +190,8 @@ impl Recorder {
             }
             event.received_us = event.loss_first_us.max(span.start.start_monotonic_us);
             if open {
-                self.cup.invalidate_scale_derivation(event);
+                self.cup
+                    .invalidate_scale_derivation(event.reason, event.quality_flags);
                 if self.writer.scale(&self.cup, None, event, None) {
                     self.emit_scale_update(event.received_us);
                 }
@@ -211,7 +212,8 @@ impl Recorder {
                 .loss_first_us
                 .max(self.cup.current_start.start_monotonic_us);
             if event.received_us <= event.loss_last_us {
-                self.cup.invalidate_scale_derivation(event);
+                self.cup
+                    .invalidate_scale_derivation(event.reason, event.quality_flags);
                 self.writer.scale(&self.cup, None, event, None);
                 self.emit_scale_update(event.received_us);
             }

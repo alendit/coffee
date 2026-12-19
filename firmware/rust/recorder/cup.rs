@@ -421,22 +421,21 @@ impl Cup {
         }
         true
     }
-    pub(super) fn invalidate_scale_derivation(&mut self, event: &ScaleEvent) {
+    pub(super) fn invalidate_scale_derivation(&mut self, reason: u8, mut flags: u32) {
         self.shot_start_tare_id = 0;
-        let mut flags = event.quality_flags;
         if flags == 0 {
-            flags = scale_quality_flags(event.reason);
+            flags = scale_quality_flags(reason);
         }
         self.scale_quality_flags |= flags;
         self.scale_last_reported_flow_cg_s = 0;
         self.scale_last_reported_flow_valid = 0;
-        if event.reason == SCALE_REASON_DEVICE_SELECTION
-            || event.reason == SCALE_REASON_TARE_SUBMITTED
-            || event.reason == SCALE_REASON_TARE_UNKNOWN
-            || event.reason == SCALE_REASON_STALE_GENERATION
-            || event.reason == SCALE_REASON_DISCONNECT
-            || event.reason == SCALE_REASON_HOST_FAILURE
-            || event.reason == SCALE_REASON_GENERATION_CHANGE
+        if reason == SCALE_REASON_DEVICE_SELECTION
+            || reason == SCALE_REASON_TARE_SUBMITTED
+            || reason == SCALE_REASON_TARE_UNKNOWN
+            || reason == SCALE_REASON_STALE_GENERATION
+            || reason == SCALE_REASON_DISCONNECT
+            || reason == SCALE_REASON_HOST_FAILURE
+            || reason == SCALE_REASON_GENERATION_CHANGE
         {
             self.advance_scale_flow_epoch();
         }
@@ -448,9 +447,9 @@ impl Cup {
         if self.scale_onset_confirmed == 0 {
             self.scale_onset_prefix_valid = 0;
         }
-        if event.reason == SCALE_REASON_TARE_SUBMITTED
-            || event.reason == SCALE_REASON_TARE_UNKNOWN
-            || event.reason == SCALE_REASON_DEVICE_SELECTION
+        if reason == SCALE_REASON_TARE_SUBMITTED
+            || reason == SCALE_REASON_TARE_UNKNOWN
+            || reason == SCALE_REASON_DEVICE_SELECTION
         {
             self.scale_baseline_valid = 0;
         }
@@ -467,34 +466,22 @@ impl Cup {
         }
         if self.scale_last_sample_us != 0 {
             if event.received_us <= self.scale_last_sample_us {
-                let mut gap = *event;
-                gap.kind = SCALE_QUALITY;
-                gap.reason = SCALE_REASON_GAP;
-                gap.quality_flags = SCALE_QUALITY_GAP;
-                gap.count = 1;
-                self.invalidate_scale_derivation(&gap);
-                update.sample_quality = gap.reason;
+                self.invalidate_scale_derivation(SCALE_REASON_GAP, SCALE_QUALITY_GAP);
+                update.sample_quality = SCALE_REASON_GAP;
                 return;
             }
             let interval = event.received_us - self.scale_last_sample_us;
             if interval > SCALE_CONTINUITY_MAXIMUM_GAP_US {
-                let mut gap = *event;
-                gap.kind = SCALE_QUALITY;
-                gap.reason = SCALE_REASON_GAP;
-                gap.quality_flags = SCALE_QUALITY_GAP;
-                gap.count = 1;
-                self.invalidate_scale_derivation(&gap);
-                update.sample_quality = gap.reason;
+                self.invalidate_scale_derivation(SCALE_REASON_GAP, SCALE_QUALITY_GAP);
+                update.sample_quality = SCALE_REASON_GAP;
             } else if (self.scale_last_filtered_weight_cg - event.filtered_weight_cg)
                 > SCALE_DISCONTINUITY_FALL_CG
             {
-                let mut discontinuity = *event;
-                discontinuity.kind = SCALE_QUALITY;
-                discontinuity.reason = SCALE_REASON_DISCONTINUITY;
-                discontinuity.quality_flags = SCALE_QUALITY_DISCONTINUITY;
-                discontinuity.count = 1;
-                self.invalidate_scale_derivation(&discontinuity);
-                update.sample_quality = discontinuity.reason;
+                self.invalidate_scale_derivation(
+                    SCALE_REASON_DISCONTINUITY,
+                    SCALE_QUALITY_DISCONTINUITY,
+                );
+                update.sample_quality = SCALE_REASON_DISCONTINUITY;
             }
         }
         self.scale_last_sample_us = event.received_us;
@@ -796,7 +783,7 @@ impl Cup {
                     self.scale_last_sample_us = 0;
                     self.onset_candidate_count = 0;
                 } else {
-                    self.invalidate_scale_derivation(event);
+                    self.invalidate_scale_derivation(event.reason, event.quality_flags);
                 }
                 update.metrics_us = event.received_us;
             }
@@ -877,12 +864,10 @@ impl Cup {
                     let late_previous = event.generation == self.previous_scale_generation
                         && event.received_us < self.scale_generation_change_us;
                     if !late_previous {
-                        let mut gap = *event;
-                        gap.kind = SCALE_QUALITY;
-                        gap.reason = SCALE_REASON_GENERATION_CHANGE;
-                        gap.quality_flags = SCALE_QUALITY_GENERATION_GAP;
-                        gap.count = 1;
-                        self.invalidate_scale_derivation(&gap);
+                        self.invalidate_scale_derivation(
+                            SCALE_REASON_GENERATION_CHANGE,
+                            SCALE_QUALITY_GENERATION_GAP,
+                        );
                         update.generation_changed = true;
                         update.metrics_us = event.received_us;
                         self.previous_scale_generation = self.scale_generation;
@@ -942,12 +927,10 @@ impl Cup {
                 if (self.scale_last_generation_known != 0)
                     && event.generation != self.scale_last_generation
                 {
-                    let mut gap = *event;
-                    gap.kind = SCALE_QUALITY;
-                    gap.reason = SCALE_REASON_GENERATION_CHANGE;
-                    gap.quality_flags = SCALE_QUALITY_GENERATION_GAP;
-                    gap.count = 1;
-                    self.invalidate_scale_derivation(&gap);
+                    self.invalidate_scale_derivation(
+                        SCALE_REASON_GENERATION_CHANGE,
+                        SCALE_QUALITY_GENERATION_GAP,
+                    );
                     update.generation_changed = true;
                     update.metrics_us = event.received_us;
                 }
@@ -955,7 +938,7 @@ impl Cup {
                 self.process_scale_sample(event, true, update);
             } else {
                 if policy_boundary {
-                    self.invalidate_scale_derivation(event);
+                    self.invalidate_scale_derivation(event.reason, event.quality_flags);
                     update.metrics_us = event.received_us;
                 }
                 update.record = true;
