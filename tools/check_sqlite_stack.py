@@ -316,6 +316,24 @@ def is_strftime_literal(owner, pc):
     return b"".join(x.to_bytes(4, "little") for x in data)[address % 4:].startswith(expected)
 
 
+def _inside_instruction(owner, radio, pc):
+    # A narrow store followed by a constant can spell a three-byte
+    # L32R to a literal for sqlite3_config. Require a unique sized
+    # function with unwind data and a consistent decode across all
+    # branches. A reference at an instruction start still fails.
+    matches = [(start, size, name) for start, (size, name) in owner.symbols.items()
+               if start <= pc < start + size]
+    if len(matches) != 1:
+        return False
+    start, size, name = matches[0]
+    frames = owner.frames.get(start, ())
+    if len(frames) != 1:
+        return False
+    frame, = frames
+    code = radio.reference_body(owner, start, size, name, frame, pc, CONFIG)
+    return any(at < pc < end for at, (end, _, _) in code.items())
+
+
 def _between_functions(owner, listing, pc):
     """Distinguish a decoded CALL8 from bytes inside a linker literal pool.
 
@@ -371,6 +389,9 @@ def bind(owner, rules):
     found = {pc for pc, _ in rules.radio._operands(owner, {CONFIG: len(literals)}, CONFIG)}
     outside = {pc for pc in found if not config <= pc < config + size}
     expected = set(rust) | set(init)
+    for pc in outside - expected:
+        if _inside_instruction(owner, rules.radio, pc):
+            outside.remove(pc)
     if extra := outside - expected:
         listing = subprocess.check_output([owner.objdump, "-d", owner.elf], text=True)
         for pc in extra:

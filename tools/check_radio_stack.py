@@ -194,6 +194,39 @@ def verify_tls_sites(p):
     _verify_sites(p, words, expected, "TLS")
 
 
+def reference_body(p, start, size, name, frame, pc, context, decoded=None):
+    """Prove instruction boundaries from the entry along all branches.
+
+    Only a byte strictly inside one of these instructions can be rejected
+    as a false reference. Padding and unreachable bytes remain suspect.
+    """
+    # A possible call can start in a shift or atomic-update routine.
+    # This pass checks instruction boundaries only. SAR setup, conditional
+    # stores and MOVSP fall through. In the mDNS goodbye path the final
+    # byte of SLLI and the following ADDI.N can mimic a TLS literal load.
+    # The task walk still requires a separate bound for any stack change.
+    allowed = xt.WRITES | xt.STORES | xt.BRANCHES | {
+        "entry", "call8", "callx8", "j", "memw", "retw", "retw.n", "loop",
+        "ssai", "ssl", "ssr", "wsr.scompare1", "s32c1i", "movsp"}
+    if decoded and name in decoded:
+        # esp_restart ends in a verified non-returning CALLX8. The
+        # ordinary decoder only accepts a returning function here.
+        code = decoded[name]
+    else:
+        block = p._blocks(p.elf, start + size)
+        code = xt.decode(block(start), start, size, frame, disassemble_at=block)
+    for end, op, args in code.values():
+        # A hardware LOOP repeats from the next instruction to the
+        # encoded end. Both must be decoded instruction boundaries.
+        if op in ("loop", "loopnez"):
+            limit = int(args[-1].split()[0], 16)
+            if end >= limit or end not in code or limit not in code:
+                raise ValueError(f"unverified loop in {name}")
+        if op not in allowed:
+            raise ValueError(f"unverified {context} instruction {op} in {name} at candidate {pc:#x}")
+    return code
+
+
 def _verify_sites(p, words, expected, context, *, decoded=None):
     """Check all uses of each linked literal and direct call target.
 
@@ -204,14 +237,6 @@ def _verify_sites(p, words, expected, context, *, decoded=None):
     callers = {}
     uses = {pair: [ops] if isinstance(ops, str) else list(ops)
             for pair, ops in expected.items()}
-    # A possible call can start in a shift or atomic-update routine.
-    # This pass checks instruction boundaries only. SAR setup, conditional
-    # stores and MOVSP fall through. In the mDNS goodbye path the final
-    # byte of SLLI and the following ADDI.N can mimic a TLS literal load.
-    # The task walk still requires a separate bound for any stack change.
-    allowed = xt.WRITES | xt.STORES | xt.BRANCHES | {
-        "entry", "call8", "callx8", "j", "memw", "retw", "retw.n", "loop",
-        "ssai", "ssl", "ssr", "wsr.scompare1", "s32c1i", "movsp"}
     for pc, target in _operands(p, words, context):
         # Resolve only candidates covered by exactly one linked function.
         # An instruction crossing the candidate byte rules out a reference
@@ -240,22 +265,7 @@ def _verify_sites(p, words, expected, context, *, decoded=None):
             frame = 96
         else:
             raise ValueError(f"unverified {context} reference to {target} at {pc:#x}")
-        if decoded and name in decoded:
-            # esp_restart ends in a verified non-returning CALLX8. The
-            # ordinary decoder only accepts a returning function here.
-            code = decoded[name]
-        else:
-            block = p._blocks(p.elf, start + size)
-            code = xt.decode(block(start), start, size, frame, disassemble_at=block)
-        for end, op, args in code.values():
-            # A hardware LOOP repeats from the next instruction to the
-            # encoded end. Both must be decoded instruction boundaries.
-            if op in ("loop", "loopnez"):
-                limit = int(args[-1].split()[0], 16)
-                if end >= limit or end not in code or limit not in code:
-                    raise ValueError(f"unverified loop in {name}")
-            if op not in allowed:
-                raise ValueError(f"unverified {context} instruction {op} in {name} at candidate {pc:#x}")
+        code = reference_body(p, start, size, name, frame, pc, context, decoded)
         if any(at < pc < end for at, (end, _, _) in code.items()):
             continue
         ops = uses.get((name, target))

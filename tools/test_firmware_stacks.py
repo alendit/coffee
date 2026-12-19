@@ -298,6 +298,28 @@ class FirmwareReceiptTests(unittest.TestCase):
             raw[target:target + 3] = saved
             copy.write_bytes(raw)
 
+            # In build 20261219104734 the second byte of an S32I.N
+            # and both bytes of MOVI.N looked like an L32R to the
+            # SQLite setter. The same literal at a real instruction
+            # boundary must fail, even in that same UART function.
+            start, size = owner.by_name["coffee_uart_supervisor_task"]
+            frame, = owner.frames[start]
+            code = radio.reference_body(owner, start, size, "coffee_uart_supervisor_task",
+                                        frame, start, sqlite.CONFIG)
+            word, = sqlite._pointers(copy, owner.by_name[sqlite.CONFIG][0])
+            site = next(pc for pc, (_, op, _) in code.items()
+                        if op == "l32r" and 0 < ((pc + 3) & ~3) - word <= 4 * 65536)
+            self.assertTrue(sqlite._inside_instruction(owner, radio, site + 1))
+            index = offset(site) + 1
+            saved = raw[index:index + 2]
+            displacement = (word - ((site + 3) & ~3)) // 4
+            raw[index:index + 2] = (displacement & 0xffff).to_bytes(2, "little")
+            copy.write_bytes(raw)
+            with self.assertRaisesRegex(ValueError, "unknown SQLite configuration call sites"):
+                sqlite.bind(owner, platform.ble)
+            raw[index:index + 2] = saved
+            copy.write_bytes(raw)
+
             # A different xInit in either method family changes the
             # call tree even if the registering caller has the same frame.
             for table, field in (("memsys5Methods", 20), ("defaultMethods", 8)):
