@@ -1,5 +1,6 @@
 //! Single display owner. Only a successfully acquired layout can change
 //! the retained signature. A failed mailbox read cannot wake a blank panel.
+mod orientation;
 use super::*;
 use crate::Context;
 use calendar::{Schedule, allows_sleep};
@@ -12,7 +13,19 @@ enum Operation {
     Open,
     Refresh,
     Speaker,
-    Rotate,
+    Inspect,
+    LockUi,
+    Begin,
+    Configure,
+    Allocate,
+    Restore,
+    Reject,
+    Clear,
+    Commit,
+    UnlockUi,
+    Invalidate,
+    PushBlank,
+    Inputs,
     Clock,
     Power,
     Compare,
@@ -36,15 +49,19 @@ struct Exchange {
     operation: Operation,
     reason: Reason,
     manual: bool,
-    rotated: bool,
+    result: bool,
     unchanged: bool,
     acquired: bool,
     audio: sound::Audio,
+    orientation: orientation::Turn,
     update: *mut canvas::update::Update<'static>,
 }
 
-const _: () =
-    assert!(size_of::<Exchange>() == 136 && core::mem::offset_of!(Exchange, operation) == 60);
+const _: () = assert!(
+    size_of::<Exchange>() == 152
+        && core::mem::offset_of!(Exchange, orientation) == 128
+        && core::mem::offset_of!(Exchange, operation) == 60
+);
 
 callback!(invoke, Service, (turn: &mut Exchange) -> Context);
 
@@ -103,11 +120,11 @@ impl Owner {
         if self.speaker.plan(&mut panel.turn.audio) {
             panel.perform(Speaker)?;
         }
-        panel.perform(Rotate)?;
-        if panel.turn.rotated {
+        if panel.orient()? {
             coffee_display_applied(&mut self.display, ROTATED, 0, false);
             return Some(());
         }
+        panel.perform(Inputs)?;
         let overlay = panel.update().and_then(|u| u.view());
         panel.turn.input.overlay = overlay.is_some();
         let plan = coffee_display_plan(&mut self.display, &panel.turn.input);
@@ -179,4 +196,16 @@ pub extern "C" fn coffee_display_task(driver: &Driver) {
         let mut owner = Owner::default();
         while owner.cycle(&mut panel).is_some() {}
     }
+}
+
+#[cfg(not(target_arch = "xtensa"))]
+#[unsafe(no_mangle)]
+extern "C" fn coffee_test_rotation(workspace: NonNull<core::ffi::c_void>, driver: &Driver) -> bool {
+    Panel {
+        workspace,
+        service: driver.service,
+        turn: &mut Exchange::default(),
+    }
+    .orient()
+        == Some(true)
 }

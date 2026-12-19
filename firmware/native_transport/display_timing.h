@@ -46,7 +46,9 @@ struct Input {
     bool button, overlay, awake, stale;
 };
 enum class Operation : uint8_t {
-    Open, Refresh, Speaker, Rotate, Clock, Power, Compare, Acquire, Remember, Skip,
+    Open, Refresh, Speaker, Inspect, LockUi, Begin, Configure, Allocate,
+    Restore, Reject, Clear, Commit, UnlockUi, Invalidate, PushBlank, Inputs,
+    Clock, Power, Compare, Acquire, Remember, Skip,
     Layout, Present, Installed, Record, Capture
 };
 struct Audio {
@@ -65,16 +67,24 @@ struct Exchange {
     uint32_t generation;
     Operation operation;
     PowerReason reason;
-    bool manual, rotated, unchanged, acquired;
+    bool manual, result, unchanged, acquired;
     Audio audio;
+    struct {
+        uint32_t generation;
+        uint8_t requested, previous;
+        bool touch, paused;
+        int32_t width, height;
+    } orientation;
     void *update;
 };
-static_assert(sizeof(Exchange) == 136 && offsetof(Exchange, operation) == 60, "panel exchange");
+static_assert(sizeof(Exchange) == 152 && offsetof(Exchange, orientation) == 128 &&
+    offsetof(Exchange, operation) == 60, "panel exchange");
 struct Driver {
     void *(*service)(void *, Exchange *);
 };
 extern "C" void coffee_display_task(void *);
 #ifndef ESP_PLATFORM
+extern "C" bool coffee_test_rotation(void *, const Driver *);
 class DisplayOwner {
     [[maybe_unused]] alignas(8) uint64_t storage[2] = {};
 public:

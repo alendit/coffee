@@ -278,7 +278,6 @@ int main() {
         geometry_helper_code = extract_function(source, "void display_rotation_state_publish_locked(")
         geometry_helper_code += "\n".join(extract_function(source, call) for call in (
             "uint32_t display_rotation_complete_apply(",
-            "bool display_rotation_apply_pending(",
             'extern "C" bool coffee_data_plane_display_rotation_request('))
         wake_api_start = source.index(
             'extern "C" bool coffee_data_plane_display_ui_wake(')
@@ -413,7 +412,14 @@ static coffee_touch_event_ring_t s_touch_event_ring;
 static SemaphoreHandle_t s_display_ui_mutex = nullptr;
 static DisplayMailbox *s_display_ui = nullptr;
 static bool replace_during_apply;
-static int xSemaphoreTake(SemaphoreHandle_t, TickType_t) { return pdTRUE; }
+static int ui_lock;
+static int xSemaphoreTake(SemaphoreHandle_t handle, TickType_t wait) {
+    if (handle != &ui_lock) return pdTRUE;
+    assert(!wait);
+    if (ui_lock) return 0;
+    ui_lock = 1;
+    return pdTRUE;
+}
 static void xTaskNotifyGive(TaskHandle_t task) {
     assert(task == s_touch_task);
     ++touch_notifications;
@@ -477,7 +483,12 @@ bool display_capture_take(TickType_t timeout = 0) {
     (void)timeout;
     return true;
 }
-void xSemaphoreGive(SemaphoreHandle_t) {}
+void xSemaphoreGive(SemaphoreHandle_t handle) {
+    if (handle == &ui_lock) {
+        assert(ui_lock == 1);
+        ui_lock = 0;
+    }
+}
 void *heap_caps_malloc(size_t size, uint32_t) {
     ++g_allocation_count;
     return malloc(size);
@@ -605,7 +616,8 @@ struct FakeDisplay {
     bool awake = true;
     uint8_t rotation = COFFEE_DISPLAY_DEFAULT_ROTATION;
     void setRotation(uint8_t value) { rotation = value; }
-    int width() const { return rotation & 1 ? 320 : 240; }
+    bool wrong_size = false;
+    int width() const { return rotation & 1 ? 320 : wrong_size ? 239 : 240; }
     int height() const { return rotation & 1 ? 240 : 320; }
     void sleep() { ++sleep_calls; awake = false; }
     void wakeup() { ++wakeup_calls; awake = true; }
@@ -733,6 +745,7 @@ public:
     void deleteSprite() { pixels.assign(COFFEE_DISPLAY_CAPTURE_BYTES, 0); }
     void *createSprite(int width, int height) {
         assert(width == M5.Display.width() && height == M5.Display.height());
+        assert(width == 240 || width == 320);
         if (replace_during_apply) {
             replace_during_apply = false;
             assert(coffee_data_plane_display_rotation_request(2));
@@ -1056,23 +1069,45 @@ int main() {
     // sprite. Failure restores the old geometry without releasing touch
     // or erasing the newer request. The next frame must apply it.
     {
-        M5Canvas panel(&M5.Display);
+        DisplayTaskState task;
+        auto &panel = task.canvas;
         s_touch_task_ready = true;
         assert(coffee_data_plane_display_rotation_request(0));
-        assert(!display_rotation_apply_pending(panel));
+        assert(!coffee_display_timing::coffee_test_rotation(&task, &panel_driver));
         assert(coffee_rotation_poll_locked() == COFFEE_TOUCH_IO_PAUSED);
+        s_display_ui_mutex = &ui_lock;
+        ui_lock = 1;
+        assert(!coffee_display_timing::coffee_test_rotation(&task, &panel_driver));
+        assert(ui_lock == 1 && M5.Display.rotation == 1 && !touch_notifications);
+        ui_lock = 0;
         replace_during_apply = true;
-        assert(!display_rotation_apply_pending(panel));
-        assert(!replace_during_apply && M5.Display.rotation == 1 && !panel.portrait);
+        assert(!coffee_display_timing::coffee_test_rotation(&task, &panel_driver));
+        assert(!ui_lock && !replace_during_apply && M5.Display.rotation == 1 && !panel.portrait);
         assert(!touch_notifications && s_status.display_rotation_pending &&
                s_snapshot.display_rotation_requested == 2);
-        assert(display_rotation_apply_pending(panel));
+        assert(coffee_display_timing::coffee_test_rotation(&task, &panel_driver));
         assert(M5.Display.rotation == 2 && panel.portrait && touch_notifications == 1);
         assert(s_snapshot.display_width == 240 && s_snapshot.display_height == 320 &&
                s_status.display_geometry_generation == 2);
         assert(coffee_data_plane_display_rotation_request(1));
-        assert(display_rotation_apply_pending(panel));
-        assert(!panel.portrait && touch_notifications == 2);
+        assert(coffee_display_timing::coffee_test_rotation(&task, &panel_driver));
+        assert(!ui_lock && !panel.portrait && touch_notifications == 2);
+        // Reject inconsistent hardware dimensions before allocating the
+        // new sprite. Retain the last committed orientation and generation.
+        const auto generation = s_status.display_geometry_generation;
+        M5.Display.wrong_size = true;
+        assert(coffee_data_plane_display_rotation_request(0));
+        assert(!coffee_display_timing::coffee_test_rotation(&task, &panel_driver));
+        assert(!ui_lock && M5.Display.rotation == 1 && !panel.portrait);
+        assert(s_status.display_geometry_generation == generation);
+        assert(s_status.display_rotation_error == COFFEE_DISPLAY_ROTATION_ERROR_CANVAS);
+        assert(!s_status.display_rotation_pending && touch_notifications == 3);
+        // Request the still-applied orientation. This clears the error
+        // without replacing the canvas or carrying portrait into next boot.
+        assert(coffee_data_plane_display_rotation_request(1));
+        assert(!s_status.display_rotation_error && !s_status.display_rotation_pending);
+        assert(s_status.display_geometry_generation == generation);
+        s_display_ui_mutex = nullptr;
         s_touch_task_ready = false;
         coffee_rotation_poll_locked();
         M5.Display = FakeDisplay{};

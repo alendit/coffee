@@ -132,70 +132,6 @@ uint32_t display_rotation_complete_apply(
     return view.geometry.generation;
 }
 
-bool display_rotation_apply_pending(M5Canvas &canvas) {
-    portENTER_CRITICAL(&s_lock);
-    const auto view = display_rotation_locked();
-    const bool touch_ready = s_touch_task_ready;
-    portEXIT_CRITICAL(&s_lock);
-    if (!view.pending || (touch_ready && !view.paused)) return false;
-
-    const bool ui_mutex_taken = s_display_ui_mutex == nullptr ||
-        xSemaphoreTake(s_display_ui_mutex, 0) == pdTRUE;
-    if (!ui_mutex_taken) return false;
-    const auto token = view.requested;
-    const auto rotation = token.rotation;
-    portENTER_CRITICAL(&s_lock);
-    const bool began = coffee_rotation_begin_locked(&token, s_touch_task_ready);
-    const auto previous = display_rotation_locked().geometry;
-    portEXIT_CRITICAL(&s_lock);
-    if (!began) {
-        if (s_display_ui_mutex != nullptr)
-            xSemaphoreGive(s_display_ui_mutex);
-        return false;
-    }
-
-    canvas.deleteSprite();
-    M5.Display.setRotation(rotation);
-    const int display_width = M5.Display.width();
-    const int display_height = M5.Display.height();
-    coffee_display_geometry_t expected = {};
-    const bool supported = coffee_display_geometry_for_rotation(
-        rotation, &expected) && display_width == expected.width &&
-        display_height == expected.height;
-    canvas.setColorDepth(16);
-    const bool created = supported && canvas.createSprite(
-        display_width, display_height) != nullptr;
-    if (!created) {
-        canvas.deleteSprite();
-        M5.Display.setRotation(previous.rotation);
-        canvas.setColorDepth(16);
-        (void)canvas.createSprite(previous.width, previous.height);
-        display_rotation_complete_apply(token, false);
-        if (s_display_ui_mutex != nullptr)
-            xSemaphoreGive(s_display_ui_mutex);
-        return false;
-    }
-    canvas.fillScreen(kDisplayBackground);
-    if (s_display_ui) s_display_ui->published.count = 0;
-    const uint32_t generation = display_rotation_complete_apply(token, true);
-    if (s_display_ui_mutex != nullptr)
-        xSemaphoreGive(s_display_ui_mutex);
-
-    if (display_capture_take(pdMS_TO_TICKS(20))) {
-        s_display_has_presented = false;
-        s_display_presented_generation = 0;
-        s_display_presented_at_us = 0;
-        (void)coffee_display_capture::invalidate_pending_for_rotation(
-            &s_display_capture_slot, generation);
-        xSemaphoreGive(s_display_capture_mutex);
-    }
-    M5.Display.startWrite();
-    canvas.pushSprite(0, 0);
-    M5.Display.endWrite();
-    M5.Display.waitDisplay();
-    return true;
-}
-
 void touch_event_store(const coffee_touch_event_t *event) {
     bool did_commit = false;
     portENTER_CRITICAL(&s_lock);
@@ -436,12 +372,73 @@ extern "C" void *coffee_panel_service(void *workspace,
     case Operation::Speaker:
         display_speaker_apply(turn->audio);
         break;
-    case Operation::Rotate: {
-        turn->rotated = display_rotation_apply_pending(canvas);
-        if (turn->rotated) {
-            coffee_data_plane_control_owner_wake_ui();
-            break;
+    case Operation::Inspect: {
+        portENTER_CRITICAL(&s_lock);
+        const auto view = display_rotation_locked();
+        turn->orientation.touch = s_touch_task_ready;
+        portEXIT_CRITICAL(&s_lock);
+        turn->result = view.pending;
+        turn->orientation.paused = view.paused;
+        turn->orientation.generation = view.requested.generation;
+        turn->orientation.requested = view.requested.rotation;
+        break;
+    }
+    case Operation::LockUi:
+        turn->result = !s_display_ui_mutex || xSemaphoreTake(s_display_ui_mutex, 0) == pdTRUE;
+        break;
+    case Operation::UnlockUi:
+        if (s_display_ui_mutex) xSemaphoreGive(s_display_ui_mutex);
+        break;
+    case Operation::Begin: {
+        const CoffeeRotationToken token{turn->orientation.generation, turn->orientation.requested};
+        portENTER_CRITICAL(&s_lock);
+        turn->result = coffee_rotation_begin_locked(&token, s_touch_task_ready);
+        turn->orientation.previous = display_rotation_locked().geometry.rotation;
+        portEXIT_CRITICAL(&s_lock);
+        break;
+    }
+    case Operation::Configure:
+    case Operation::Restore:
+        canvas.deleteSprite();
+        M5.Display.setRotation(turn->operation == Operation::Configure ?
+            turn->orientation.requested : turn->orientation.previous);
+        turn->orientation.width = M5.Display.width();
+        turn->orientation.height = M5.Display.height();
+        canvas.setColorDepth(16);
+        break;
+    case Operation::Allocate:
+        turn->result = canvas.createSprite(turn->orientation.width,
+            turn->orientation.height) != nullptr;
+        break;
+    case Operation::Clear:
+        canvas.fillScreen(kDisplayBackground);
+        if (s_display_ui) s_display_ui->published.count = 0;
+        break;
+    case Operation::Commit:
+    case Operation::Reject: {
+        const CoffeeRotationToken token{turn->orientation.generation, turn->orientation.requested};
+        turn->orientation.generation = display_rotation_complete_apply(
+            token, turn->operation == Operation::Commit);
+        break;
+    }
+    case Operation::Invalidate:
+        if (display_capture_take(pdMS_TO_TICKS(20))) {
+            s_display_has_presented = false;
+            s_display_presented_generation = 0;
+            s_display_presented_at_us = 0;
+            (void)coffee_display_capture::invalidate_pending_for_rotation(
+                &s_display_capture_slot, turn->orientation.generation);
+            xSemaphoreGive(s_display_capture_mutex);
         }
+        break;
+    case Operation::PushBlank:
+        M5.Display.startWrite();
+        canvas.pushSprite(0, 0);
+        M5.Display.endWrite();
+        M5.Display.waitDisplay();
+        coffee_data_plane_control_owner_wake_ui();
+        break;
+    case Operation::Inputs: {
         if (!s_touch_task_ready) M5.update();
         const bool button_wake = s_touch_task_ready ? take_display_button_wake() :
                                                       M5.BtnB.wasPressed();

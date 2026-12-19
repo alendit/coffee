@@ -7,13 +7,13 @@ include!(concat!(env!("OUT_DIR"), "/display_geometry.rs"));
 #[derive(Clone, Copy)]
 pub(super) struct Geometry {
     rotation: u8,
-    width: u16,
-    height: u16,
+    pub(super) width: u16,
+    pub(super) height: u16,
     generation: u32,
 }
 
 impl Geometry {
-    const fn new(rotation: u8, generation: u32) -> Self {
+    pub(super) const fn new(rotation: u8, generation: u32) -> Self {
         let landscape = rotation & 1 != 0;
         Self {
             rotation,
