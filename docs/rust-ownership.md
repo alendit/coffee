@@ -24,6 +24,19 @@ lock and reads the clock after releasing it to check freshness.
 Revocation fences a delayed arm command. The [UART receipt ring](../firmware/rust/transport/receipts.rs)
 reserves the ID before unlocking for submission and accepts only the first
 terminal receipt, including a completion before the submitter returns.
+The same owner tracks outstanding submissions, queued commands, the
+active ticket on each port and overlapping control claims. A returning
+submitter retains its slot across a client change until it acknowledges
+the handoff. The next client cannot read the previous result.
+
+The [control core](../firmware/rust/control/mod.rs) derives both UART
+routes while it still holds the control lock. Rust publishes them together
+under the shorter state lock. Startup priming can inspect the reply port
+without claiming its output. Each [directional worker](../firmware/rust/transport/worker.rs)
+checks ownership when it takes a ticket and again after priming cleanup.
+During continuous input, it checks the queue after every forwarded chunk.
+On shutdown it waits for submissions and cancels queued commands before
+giving the driver back.
 
 [Client admission and revocation](../firmware/rust/client.rs) run synchronously
 on the calling thread. The binding copies the workspace and profile IDs into
@@ -402,6 +415,7 @@ side consists only of bindings and platform operations.
 | Remaining work | Representative native implementation |
 | --- | --- |
 | Platform resource setup and cleanup, binding and UART lifecycle handoffs | [Data-plane startup](../firmware/native_transport/data_plane_startup.inc.hpp), [workspace binding](../firmware/native_transport/coffee_machine_session.inc.h), [UART lifecycle](../firmware/native_transport/coffee_uart_lifecycle.inc.h) |
+| UART startup, control event handoff and transmit authorization | [Generated command submission](../firmware/native_transport/coffee_uart_command_native.inc.h), [UART driver](../firmware/native_transport/coffee_uart_native_worker.inc.h) |
 | Display publication and BLE callback handling | [Display owner](../firmware/native_transport/data_plane_display_owner.inc.hpp), [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) |
 
 The adapters must enforce initialization, alignment, lock scope and
@@ -410,6 +424,13 @@ after it crosses the ABI. A bounded command count alone gives no latency
 guarantee.
 
 ## Verification
+
+The [UART tests](../tools/test_native_transport.py) run both Rust workers
+with host queues. They exercise a claim between admission and execution,
+an observed reply during priming, a successful pump-off frame before a
+queued command, full-duplex traffic and a shutdown racing a producer.
+A second owner can publish as soon as the control mutex is released. The
+older caller must leave that owner's routes intact.
 
 The [combined replay](../tools/test_shot_storage_pipeline.py) links
 the production Rust brew worker, signal ownership, pump, recorder, storage,

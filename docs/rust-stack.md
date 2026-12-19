@@ -18,8 +18,8 @@ is the same formatter. There are 12 distinct library entries left to bound.
 
 | Fully traced entry | Allocation | Available | Standard peak | Diagnostic peak | Margin |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| UART worker, each direction | 5,120 | 4,560 | 3,040 | 3,040 | 1,520 |
-| UART supervisor | 4,096 | 3,536 | 1,472 | 1,472 | 2,064 |
+| UART worker, each direction | 5,120 | 4,560 | 3,152 | 3,152 | 1,408 |
+| UART supervisor | 4,096 | 3,536 | 1,280 | 1,280 | 2,256 |
 | Brew | 4,096 | 3,536 | 1,840 | 1,840 | 1,696 |
 | Pump | 3,584 | 3,024 | 2,432 | 2,432 | 592 |
 | Telemetry | 4,096 | 3,536 | 2,320 | 2,320 | 1,216 |
@@ -451,8 +451,8 @@ any reentry. A successful replay gives no such bound.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 293 | 983 | 196 | 97 | 3,301 | 112 |
-| Bluetooth diagnostics | 300 | 990 | 203 | 97 | 3,321 | 112 |
+| Standard | 293 | 988 | 195 | 98 | 3,304 | 112 |
+| Bluetooth diagnostics | 300 | 995 | 202 | 98 | 3,324 | 112 |
 
 The additional shutdown walks contain 133 Wi-Fi functions and 73
 hardware reset functions. They share code with the platform graph.
@@ -516,6 +516,12 @@ when signaling a control, UI or scale event. The scale bound
 includes the shot phase read. Waiting reaches 336 bytes
 including the semaphore call. These bounds exclude the interpreter
 and its binding frames.
+
+Each [UART worker](../firmware/rust/transport/worker.rs) uses
+400 bytes in Rust and 3,152 bytes with the linked driver calls.
+The check requires a path from the worker to command execution, route
+publication and the state lock. Route publication uses
+64 Rust bytes. The two directions have separate stacks.
 
 The [UART history](../firmware/rust/transport/capture/history.rs) producer
 and the telemetry handoff run on the same worker stack. The verifier
@@ -697,22 +703,22 @@ flags, toolchain or ROM require fresh evidence.
 
 ### Standard
 
-Firmware `20261219071440` was built from `fd689f4236fc738a9e5d1defbfe2d3c6f2ee7815`.
+Firmware `20261219074454` was built from `7fe04ec25e4d4d7078012a65cd7c6d69db271bca`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `c0952ecbbec249d7156564f61b53ede61224ab350b1f9b5b5e1e7b99e417d52e` |
-| `stack-checks/result.json` | `68ba46dfa813de3d9ecf3c61e91c15ea2cc9ec871bc4feec66587dbd2acd7245` |
-| `recovery.elf` | `156aad916e82e9f1ab5387303b5ecc23eb945a94217cc75bfac709e751eca139` |
-| `stack-checks/recovery/result.json` | `08e1073a0f1f3c22f16ee97d0305fa41aeaf2655f8ead10872f49c4c9a0f1f63` |
+| `micropython.elf` | `e34c6e2481ef353f69cdaee6689046a26789aafdcb422deb2bd461b2a2904d20` |
+| `stack-checks/result.json` | `49b32f2aca0a6a6937e9f423fe02a49b256b22d115d9bd45c19f6d87d4e9d658` |
+| `recovery.elf` | `b4bc4b1557c540cd45fe647fb43c12c7d8b2e17d0e238836fe4730963668af1b` |
+| `stack-checks/recovery/result.json` | `c0601469e8f6528f9dbba8b37f1b78c5c5cbf78444dfd577a44f4cd817382d18` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261219070604` was built from `8444a36c60d7b7f772bc9a8b9fc176779bb40a9f`.
+Firmware `20261219074056` was built from `457eaabd7a8df94c92c0fd261992d794eac047d0`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `fcbd945d68a7b9e6bf765cf0417d745f12ebbd950373992f2a94bbe6b2a5bdcd` |
-| `stack-checks/result.json` | `066597c42bd11113c6747561bc4245d13ff10fcc0fb2b61646779217bf25b257` |
-| `recovery.elf` | `45d219942e807898a6bc3f9f726f0d242bfa171a2946fe380e4be85d41f5da1b` |
-| `stack-checks/recovery/result.json` | `c799fd0d6555db10d52ccaa91f8c98ecc958b63082d90a40101b53ea164c6e07` |
+| `micropython.elf` | `4ff002dd08fca86be3af1797072445179e0aa885c3892ab7114907a565636fa3` |
+| `stack-checks/result.json` | `0df85b6ed6698aa8dbf35e6542645a47521ad025525f099525088ef2c3c62ffc` |
+| `recovery.elf` | `6d3069915fdd771b6cf1f52233c4f704a036523d768e67280594dc398b0c4690` |
+| `stack-checks/recovery/result.json` | `549bfa287b0b25bd1cb61e3b55982ae39ee8dbbdf1d2e5b3174ac2b3baf12939` |
