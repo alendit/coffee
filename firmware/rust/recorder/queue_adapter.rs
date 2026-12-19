@@ -69,6 +69,8 @@ pub(crate) fn snapshot(out: &mut MaybeUninit<ShotLoss>) -> Option<&mut ShotLoss>
     locked(|q, _| q.snapshot().map(|pending| out.write(*pending)))
 }
 
+// Allocate the lock guard only after SQLite has released its frames.
+#[inline(never)]
 pub(crate) fn acknowledge(generation: u32, revision: u32) -> bool {
     locked(|q, _| q.acknowledge(generation, revision))
 }

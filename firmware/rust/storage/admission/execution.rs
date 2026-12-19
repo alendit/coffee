@@ -44,13 +44,15 @@ impl Store {
     }
 
     fn clear(&mut self, id: &[u8]) -> Outcome {
-        for (query, label) in [
+        // Keep the cleanup plan in read-only memory during SQLite calls.
+        const CLEANUP: &[(Query, &CStr)] = &[
             (ClearThermal, c"clear staged thermal samples"),
             (ClearPressure, c"clear staged pressure readings"),
             (ClearScale, c"clear staged scale readings"),
             (ClearSamples, c"clear staged machine intervals"),
             (ClearHeat, c"clear staged heat corrections"),
-        ] {
+        ];
+        for &(query, label) in CLEANUP {
             self.execute_id(query, id, label)?;
         }
         Ok(())
