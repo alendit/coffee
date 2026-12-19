@@ -922,8 +922,8 @@ bool coffee_data_plane_touch_events(
 bool coffee_data_plane_status(coffee_data_plane_status_t *status);
 bool coffee_data_plane_storage_failure_diagnostics(
     coffee_storage_failure_diagnostics_t *diagnostics);
-void coffee_telemetry_bind_locked(void);
-void coffee_capture_receipt_locked(bool sent, uint32_t depth);
+void coffee_telemetry_bind_locked(uint64_t now);
+uint64_t coffee_uart_activity_locked(void);
 uint32_t coffee_capture_drops_locked(void);
 void coffee_telemetry_snapshot_locked(coffee_data_plane_status_t *status);
 bool coffee_scale_loss_locked(coffee_shot_scale_event_t *event);

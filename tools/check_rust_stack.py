@@ -96,7 +96,7 @@ SLOT_DRIVERS = JOURNAL_READ | JOURNAL_WRITE | {
     "coffee_stage_reader", "coffee_stage_read", "coffee_stage_open", "coffee_stage_discard",
     "coffee_stage_rename", "coffee_stage_dma",
     "coffee_stage_metrics",
-    "coffee_stage_panic", "coffee_stage_activity",
+    "coffee_stage_panic",
     "coffee_stage_running", "coffee_stage_layout", "coffee_stage_verify",
     "coffee_stage_state", "coffee_stage_wait",
     "coffee_slot_health", "coffee_slot_mark_valid",
@@ -105,7 +105,7 @@ SLOT_DRIVERS = JOURNAL_READ | JOURNAL_WRITE | {
 }
 NVS_READ = {"coffee_kv_open", "coffee_kv_blob", "nvs_close"}
 NVS_WRITE = {"coffee_kv_open", "nvs_set_blob", "nvs_set_u64", "nvs_commit", "nvs_close"}
-QUEUE = {"coffee_queue_" + op for op in ("available", "activity", "send", "pause")}
+QUEUE = {"coffee_queue_" + op for op in ("available", "send", "pause")}
 PRODUCERS = {"coffee_usb_receive_open", "coffee_usb_receive_next"} | {"coffee_data_plane_ota_" + op for op in (
     "upload_begin", "candidate_restore", "upload_stream", "upload_complete", "activate",
     "confirm_boot",
@@ -158,7 +158,7 @@ DIRECT_IMPORTS = {
     "coffee_storage_stack_free", "coffee_storage_warning", "coffee_storage_wait",
     "coffee_storage_directory", "coffee_startup_diagnostics_checkpoint",
     "coffee_query_available", "coffee_query_send", "coffee_storage_detail",
-    "coffee_sensor_send_scale", "coffee_sensor_send_pressure",
+    "coffee_sensor_send_scale", "coffee_sensor_send_pressure", "coffee_capture_send",
     "coffee_data_plane_control_owner_wake_for_scale",
     "telemetry_service", "coffee_record_clock", "coffee_record_wall",
     "coffee_ble_output_stop_snapshot", "coffee_scale_startup", "coffee_scale_service",
@@ -250,7 +250,8 @@ ROOTS = OTA_COMMON | {
     "coffee_data_plane_usb_ota_poc_status", "coffee_data_plane_usb_ota_poc_diagnostics",
     "coffee_ota_untracked_boot_decision",
     "coffee_data_plane_scale_event", "coffee_data_plane_pressure_event",
-    "coffee_telemetry_bind_locked", "coffee_capture_receipt_locked", "coffee_capture_drops_locked",
+    "coffee_telemetry_bind_locked", "coffee_uart_activity_locked",
+    "coffee_data_plane_capture", "coffee_capture_drops_locked",
     "coffee_telemetry_snapshot_locked", "coffee_scale_loss_locked", "coffee_pressure_loss_locked",
     "coffee_telemetry_task", "coffee_telemetry_observe", "coffee_telemetry_next",
     "coffee_storage_task", "coffee_storage_take", "coffee_storage_deliver",

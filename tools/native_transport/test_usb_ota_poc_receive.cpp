@@ -57,7 +57,6 @@ static const uint8_t kImage[20] = {
     10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
 };
 #include "shot_storage.hpp"
-static uint64_t s_last_uart_activity_us;
 static uint8_t *client_block;
 static uint32_t client_lease, client_offset;
 static FILE *s_usb_ota_poc_receive_file = nullptr;
@@ -260,6 +259,16 @@ static void load_slots(const coffee_usb_ota_poc_record_t &value) {
     mount_update(COFFEE_USB_OTA_POC_LOOKUP_PRESENT);
 }
 
+// Forwarding is live before a telemetry queue subscribes.
+extern "C" bool coffee_capture_send(const coffee_capture_record_t *, bool *, uint32_t *) {
+    assert(!s_lock);
+    return false;
+}
+static void uart_frame() {
+    coffee_capture_record_t record = {};
+    record.length = 1;
+    coffee_data_plane_capture(&record);
+}
 #include "usb_slot_platform.hpp"
 #define KV_STORAGE
 #define KV_READER
@@ -604,7 +613,7 @@ static void test_activation(const std::string &base, size_t candidate_bytes) {
     selections = restarts = reads = marks = 0;
     reject_mark = reject_selection = false;
     main_image.resize(4 * 65536 + 77, 42);
-    s_last_uart_activity_us = now_us();
+    uart_frame();
     assert(!coffee_data_plane_ota_activate(kGoodSha, true));
     assert(!coffee_data_plane_ota_activate(kGoodSha, false));
     s_log_file = tmpfile();

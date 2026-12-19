@@ -23,7 +23,6 @@ extern "C" bool coffee_data_plane_status(coffee_data_plane_status_t *status) {
     status->touch_input_available = s_touch_task_ready ? 1U : 0U;
     status->touch_events_overwritten = s_touch_event_ring.overwritten;
     coffee_log_snapshot_locked(status);
-    status->display_uart_activity_us = s_last_uart_activity_us;
     portEXIT_CRITICAL(&s_lock);
     status->display_sampled_at_us = now_us();
     auto queue = __atomic_load_n(&s_telemetry_queue, __ATOMIC_ACQUIRE);

@@ -15,14 +15,18 @@ unsafe extern "C" {
     safe fn coffee_slot_clock() -> u64;
     fn coffee_slot_free(block: NonNull<u8>);
     safe fn coffee_queue_available() -> bool;
-    fn coffee_queue_activity() -> u64;
     fn coffee_queue_send(req: &Request, ms: u32) -> bool;
     #[cfg(any(feature = "update-host", target_arch = "xtensa"))]
     safe fn coffee_queue_pause();
 }
 
 pub(in crate::ota) fn with_activity<T>(f: impl FnOnce(&mut Update, u64) -> T) -> T {
-    locked(|owner| f(owner, unsafe { coffee_queue_activity() }))
+    // The update authority and UART observation use the same lock.
+    locked(|owner| {
+        f(owner, unsafe {
+            crate::inbox_adapter::coffee_uart_activity_locked()
+        })
+    })
 }
 pub(in crate::ota) fn clock() -> u64 {
     coffee_slot_clock()

@@ -1107,7 +1107,7 @@ int main() {
     assert(!coffee_data_plane_pressure_event(&gap));
     assert(scale_wakes == 2);
     // Initial binding must not erase a gap observed before queue creation.
-    coffee_telemetry_bind_locked();
+    coffee_telemetry_bind_locked(now_us());
     assert(counters().pressure_input_depth == 0 && counters().pressure_input_dropped == 4);
     coffee_shot_scale_event_t early_loss = {};
     assert(coffee_scale_loss_locked(&early_loss) && early_loss.count == 2 &&
@@ -1649,7 +1649,7 @@ int main() {
         source = read_native_source("data_plane.cpp")
         set_identity = extract(source,
             'extern "C" void coffee_data_plane_set_identity(',
-            '\nextern "C" void coffee_data_plane_capture(')
+            '\nextern "C" bool coffee_capture_send(')
         harness = r'''
 #include "pump_strength_state.hpp"
 #include <assert.h>
@@ -1741,6 +1741,7 @@ int main() {
         source = read_native_source("data_plane.cpp")
         production_helpers = "\n".join((
             extract_function(source, 'extern "C" void coffee_data_plane_set_identity('),
+            extract_function(source, 'extern "C" bool coffee_capture_send('),
             extract_function(source, 'extern "C" void coffee_data_plane_control_owner_wake_for_scale('),
             '#include "sensor_ingress.hpp"',
             '#include "data_plane_ota_api.inc.hpp"',

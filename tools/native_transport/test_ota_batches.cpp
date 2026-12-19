@@ -7,7 +7,6 @@
 #include <cstring>
 #include <initializer_list>
 
-uint64_t s_last_uart_activity_us = 0;
 uint64_t clock_us = 0;
 static coffee_ota_upload_status_t snapshot() {
     coffee_ota_upload_status_t status = {};
@@ -20,7 +19,6 @@ extern "C" void coffee_slot_lock(bool enter) {
     held = enter;
 }
 extern "C" bool coffee_queue_available() { return true; }
-extern "C" uint64_t coffee_queue_activity() { assert(held); return s_last_uart_activity_us; }
 extern "C" void coffee_slot_free(uint8_t *) { assert(false); }
 
 OtaCommand queued = {};

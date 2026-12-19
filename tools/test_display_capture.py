@@ -293,7 +293,7 @@ int main() {
         stale_start = source.index("coffee_display_timing::Snapshot display_timing_snapshot(")
         stale_end = source.index("\nvoid display_ui_apply(", stale_start)
         stale_code = source[stale_start:stale_end]
-        capture_code = extract_function(source, 'extern "C" void coffee_data_plane_capture(')
+        capture_code = extract_function(source, 'extern "C" bool coffee_capture_send(')
         witness = (r'''
 #include "data_plane.h"
 #include "brew_runtime.h"
@@ -371,7 +371,6 @@ static coffee_display_geometry_t s_display_geometry = {
     COFFEE_DISPLAY_LANDSCAPE_HEIGHT, 1};
 static coffee_display_rotation::State s_display_rotation_state;
 static bool s_display_rotation_initialized = false;
-static uint64_t s_last_uart_activity_us = 0;
 static coffee_machine_snapshot_t s_snapshot = {};
 static coffee_display_model_t s_display_model = {};
 static bool s_display_model_available = false;
@@ -395,8 +394,20 @@ struct TelemetryInput {
         coffee_shot_scale_event_t scale;
     } value;
 };
-static int xQueueSend(int *, const TelemetryInput *, int) { return pdTRUE; }
-static uint32_t uxQueueMessagesWaiting(int *) { return 0; }
+static bool activity_locked;
+static TelemetryInput captured;
+static bool queue_full;
+static int xQueueSend(int *queue, const TelemetryInput *item, int wait) {
+    assert(!activity_locked && queue == s_telemetry_queue && !wait);
+    if (queue_full) return 0;
+    captured = *item;
+    return pdTRUE;
+}
+static uint32_t uxQueueMessagesWaiting(int *) { return 1; }
+extern "C" void coffee_slot_lock(bool enter) {
+    assert(activity_locked != enter);
+    activity_locked = enter;
+}
 #include "pump_strength_state.hpp"
 static bool s_started = true;
 static bool s_display_task_ready = true;
@@ -499,6 +510,10 @@ extern "C" bool coffee_data_plane_pump_strength_status(
 extern "C" void coffee_data_plane_control_owner_wake_ui(void) {}
 extern "C" const char coffee_firmware_version[] = "20260718094325";
 uint64_t now_us() { g_now += 1000; return g_now; }
+extern "C" uint64_t coffee_slot_clock() {
+    assert(activity_locked);
+    return now_us();
+}
 TickType_t xTaskGetTickCount() { return g_tick; }
 void vTaskDelete(void *) { throw StopLoop(); }
 void vTaskDelayUntil(TickType_t *last, TickType_t interval) {
@@ -544,7 +559,7 @@ void vTaskDelayUntil(TickType_t *last, TickType_t interval) {
         return;
     }
     if (g_delay_calls == 2) {
-        s_last_uart_activity_us = g_inject_sleep ? 1 : g_now;
+        coffee_telemetry_bind_locked(g_inject_sleep ? 1 : g_now);
         const char *id = "0123456789abcdef0123456789abcdef";
         assert(coffee_display_capture::request(
             &s_display_capture_slot, id, s_display_capture_available,
@@ -856,7 +871,7 @@ static void run_case(bool sleeping, bool stale = false,
     s_ui_commands[0] = {};
     s_ui_commands[0].opcode = COFFEE_DISPLAY_UI_FILL_SCREEN;
     s_ui_commands[0].color = 42;
-    s_last_uart_activity_us = g_now;
+    coffee_telemetry_bind_locked(g_now);
     g_delay_calls = 0;
     g_render_count = 0;
     g_allocation_count = 0;
@@ -919,7 +934,7 @@ static void run_explicit_wake_case(bool busy_mailbox = false) {
     s_ui_commands[0] = {};
     s_ui_commands[0].opcode = COFFEE_DISPLAY_UI_FILL_SCREEN;
     s_ui_commands[0].color = 42;
-    s_last_uart_activity_us = g_now;
+    coffee_telemetry_bind_locked(g_now);
     uint64_t discarded;
     (void)display_ui_wake_take(&discarded);
     g_delay_calls = 0;
@@ -979,7 +994,7 @@ static void run_ota_overlay_capture_case() {
     s_ota_status.received_bytes = 1024;
     snprintf(s_ota_status.transaction_id, sizeof(s_ota_status.transaction_id),
              "%s", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
-    s_last_uart_activity_us = g_now;
+    coffee_telemetry_bind_locked(g_now);
     uint64_t discarded;
     (void)display_ui_wake_take(&discarded);
     g_delay_calls = 0;
@@ -1410,17 +1425,34 @@ int main() {
     record.length = 1;
     record.rx_read_us = g_now + 90000000ULL;
     coffee_data_plane_capture(&record);
-    const uint64_t first_activity = s_last_uart_activity_us;
+    const uint64_t first_activity = coffee_uart_activity_locked();
     assert(first_activity == g_now && record.rx_read_us > g_now);
     assert(!s_telemetry_queue && !coffee_capture_drops_locked());
     record.rx_read_us = 1; // Delayed records from another UART cannot rewind idle time.
     coffee_data_plane_capture(&record);
-    assert(s_last_uart_activity_us > first_activity && record.rx_read_us == 1);
-    const uint64_t last_activity = s_last_uart_activity_us;
+    assert(coffee_uart_activity_locked() > first_activity && record.rx_read_us == 1);
+    const uint64_t last_activity = coffee_uart_activity_locked();
     record.length = 0;
     coffee_data_plane_capture(&record);
     coffee_data_plane_capture(nullptr);
-    assert(s_last_uart_activity_us == last_activity);
+    assert(coffee_uart_activity_locked() == last_activity);
+    int queue = 0;
+    s_telemetry_queue = &queue;
+    record.length = 1;
+    record.sequence = 90;
+    coffee_data_plane_capture(&record);
+    assert(captured.kind == TELEMETRY_INPUT_CAPTURE &&
+           captured.value.capture.sequence == 90 && captured.value.capture.rx_read_us == 1);
+    const uint64_t delivered = coffee_uart_activity_locked();
+    queue_full = true;
+    record.sequence = 91;
+    coffee_data_plane_capture(&record);
+    coffee_data_plane_status_t counters = {};
+    coffee_telemetry_snapshot_locked(&counters);
+    assert(captured.value.capture.sequence == 90 && counters.telemetry_dropped_records == 1);
+    assert(counters.telemetry_queue_high_water == 1 && counters.display_uart_activity_us > delivered);
+    assert(counters.display_uart_activity_us == g_now && !activity_locked);
+    s_telemetry_queue = nullptr;
     run_case(true);  // The sleeping branch serves the pending request.
     g_advance_to_morning = true;
     run_case(true);  // Daytime wakes the panel even without UART or a touch.
@@ -1649,7 +1681,7 @@ int main() {
             built = subprocess.run(
                 [compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
                  "-I", str(CORE), "-I", str(ROOT / "tools/native_transport"),
-                 str(path), *rust_link_args(), "-o", str(binary)],
+                 str(path), *rust_link_args(feature="capture-host"), "-o", str(binary)],
                 text=True, capture_output=True)
             self.assertEqual(built.returncode, 0, built.stderr)
             completed = subprocess.run([str(binary)], capture_output=True)

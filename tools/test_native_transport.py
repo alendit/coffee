@@ -7971,7 +7971,7 @@ class NativeTransportProfileTests(unittest.TestCase):
         identity_start = source.index(
             'extern "C" void coffee_data_plane_set_identity(')
         identity_end = source.index(
-            '\nextern "C" void coffee_data_plane_capture(', identity_start)
+            '\nextern "C" bool coffee_capture_send(', identity_start)
         identity = source[identity_start:identity_end]
         binding = read_native_source((CORE_DIR / "coffee_uart.c"))
         binding_start = binding.index(
@@ -8001,11 +8001,11 @@ static bool s_pump_strength_initialized = false;
 static void pump_strength_notify_worker() {}
 static bool s_display_task_ready = true;
 static uint64_t g_now = 100000;
-static uint64_t s_last_uart_activity_us = 777;
 uint64_t now_us() { return g_now; }
 ''' + take + "\n" + request + "\n" + identity + r'''
 int main() {
     uint64_t deadline = 0;
+    coffee_telemetry_bind_locked(777);
     coffee_data_plane_set_identity("runtime-a", "profile", "firmware", "transport");
     assert(!coffee_data_plane_display_ui_wake(nullptr, 10));
     assert(!coffee_data_plane_display_ui_wake("", 10));
@@ -8030,7 +8030,7 @@ int main() {
     assert(coffee_data_plane_display_ui_wake("runtime-a", 15));
     assert(display_ui_wake_take(&deadline) && deadline == 15200000);
     assert(!display_ui_wake_take(&deadline) && !deadline);
-    assert(s_last_uart_activity_us == 777); // The wake API does not touch UART state.
+    assert(coffee_uart_activity_locked() == 777); // The wake API does not touch UART state.
     assert(coffee_data_plane_display_ui_wake("runtime-a", 1));
     coffee_data_plane_set_identity("runtime-b", "profile-b", "firmware-b",
                                    "transport-b");

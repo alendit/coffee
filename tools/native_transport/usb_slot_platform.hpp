@@ -84,7 +84,7 @@ static int esp_partition_read(const esp_partition_t *image, uint32_t offset,
                               void *out, uint32_t length) {
     assert(!s_lock && image == &kOta0 && length <= 65536);
     if (interrupt_copy) {
-        s_last_uart_activity_us = now_us();
+        uart_frame();
         interrupt_copy = false;
     }
     if (offset + length > main_image.size()) return -1;

@@ -95,6 +95,12 @@ error. The transaction verifies the partition before selecting it for boot.
   the claim token after a concurrent release and reacquisition by the
   same owner. The [program](../firmware/rust/control/program.rs) carries
   the active window and cleaning handoff.
+- [UART capture](../firmware/rust/inbox.rs) records the observation time under
+  the data-plane lock before trying the telemetry queue. A nonempty
+  frame counts as activity even if the queue is full or absent. The
+  display, status reader, update admission and activation all read that
+  same time. Forwarding before subscription does not count as a dropped
+  record. Once subscribed, a refused send counts once.
 - [Event subscriptions](../firmware/rust/transport/capture/subscription.rs)
   retain the cursor, gaps and edge baseline. The binding converts a
   detached record into a VM object after the borrow ends.
@@ -351,7 +357,7 @@ side consists only of bindings and platform operations.
 | --- | --- |
 | Platform resource setup and cleanup, binding and UART lifecycle handoffs | [Data-plane startup](../firmware/native_transport/data_plane_startup.inc.hpp), [workspace binding](../firmware/native_transport/coffee_machine_session.inc.h), [UART lifecycle](../firmware/native_transport/coffee_uart_lifecycle.inc.h) |
 | Display publication and BLE callback handling | [Display owner](../firmware/native_transport/data_plane_display_owner.inc.hpp), [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) |
-| Capture dispatch and shared status assembly | [Capture](../firmware/native_transport/data_plane_identity_api.inc.hpp), [status](../firmware/native_transport/data_plane_storage_status_api.inc.hpp) |
+| Diagnostic ring admission and shared status assembly | [Capture](../firmware/native_transport/coffee_uart_capture_ring.inc.h), [status](../firmware/native_transport/data_plane_storage_status_api.inc.hpp) |
 
 The adapters must enforce initialization, alignment, lock scope and
 non-reentry. Rust lifetimes cannot enforce the end of a raw pointer loan

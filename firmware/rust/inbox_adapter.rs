@@ -22,13 +22,16 @@ pub(crate) fn admission(_guard: &mut crate::pump::state::Access, sent: bool, dep
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_telemetry_bind_locked() {
-    unsafe { &mut *STATE.0.get() }.bind();
+unsafe extern "C" fn coffee_telemetry_bind_locked(now: u64) {
+    unsafe { &mut *STATE.0.get() }.bind(now);
 }
 
+// SAFETY: the display snapshot, OTA queue admission and activation all
+// hold the data-plane lock. No borrowed data crosses this boundary.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_capture_receipt_locked(sent: bool, depth: u32) {
-    unsafe { &mut *STATE.0.get() }.capture(sent, depth);
+#[inline(never)]
+pub(crate) unsafe extern "C" fn coffee_uart_activity_locked() -> u64 {
+    unsafe { &*STATE.0.get() }.activity()
 }
 
 #[unsafe(no_mangle)]
@@ -51,13 +54,54 @@ unsafe extern "C" fn coffee_pressure_loss_locked(out: &mut PressureEvent) -> boo
     unsafe { &mut *STATE.0.get() }.take_pressure(out)
 }
 
-#[cfg(any(target_arch = "xtensa", feature = "sensor-host"))]
-pub(crate) mod queue {
-    use super::*;
-    use crate::inbox::submit;
-
+#[cfg(any(
+    target_arch = "xtensa",
+    feature = "sensor-host",
+    feature = "capture-host"
+))]
+#[inline(always)]
+pub(crate) fn locked(f: impl FnOnce(&mut Totals)) {
     unsafe extern "C" {
         fn coffee_slot_lock(enter: bool);
+    }
+    unsafe { coffee_slot_lock(true) };
+    f(unsafe { &mut *STATE.0.get() });
+    unsafe { coffee_slot_lock(false) };
+}
+
+#[cfg(any(target_arch = "xtensa", feature = "capture-host"))]
+pub(crate) mod uart {
+    pub(crate) use super::locked;
+    use crate::transport::capture::Record;
+
+    unsafe extern "C" {
+        #[link_name = "coffee_slot_clock"]
+        pub(crate) safe fn clock() -> u64;
+        safe fn coffee_capture_send(record: &Record, sent: &mut bool, depth: &mut u32) -> bool;
+    }
+
+    pub(crate) fn send(record: &Record) -> Option<(bool, u32)> {
+        let mut sent = false;
+        let mut depth = 0;
+        coffee_capture_send(record, &mut sent, &mut depth).then_some((sent, depth))
+    }
+
+    #[unsafe(no_mangle)]
+    extern "C" fn coffee_data_plane_capture(record: Option<&Record>) {
+        if let Some(record) = record {
+            crate::inbox::capture(record);
+        }
+    }
+}
+
+#[cfg(any(target_arch = "xtensa", feature = "sensor-host"))]
+pub(crate) mod queue {
+    use crate::{
+        inbox::submit,
+        snapshots::{PressureEvent, ScaleEvent},
+    };
+
+    unsafe extern "C" {
         #[link_name = "coffee_sensor_send_scale"]
         pub(crate) safe fn send_scale(event: &ScaleEvent, depth: &mut u32) -> bool;
         #[link_name = "coffee_sensor_send_pressure"]
@@ -66,12 +110,7 @@ pub(crate) mod queue {
         pub(crate) safe fn wake_scale();
     }
 
-    #[inline(always)]
-    pub(crate) fn locked(f: impl FnOnce(&mut Totals)) {
-        unsafe { coffee_slot_lock(true) };
-        f(unsafe { &mut *STATE.0.get() });
-        unsafe { coffee_slot_lock(false) };
-    }
+    pub(crate) use super::locked;
 
     #[unsafe(no_mangle)]
     extern "C" fn coffee_data_plane_scale_event(event: Option<&ScaleEvent>) -> bool {

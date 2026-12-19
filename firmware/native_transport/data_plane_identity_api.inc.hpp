@@ -10,23 +10,18 @@ extern "C" void coffee_data_plane_set_identity(const char *runtime_id,
     if (notify_pump_worker) pump_strength_notify_worker();
 }
 
-extern "C" void coffee_data_plane_capture(const coffee_capture_record_t *record) {
-    if (record == nullptr) return;
-    if (record->length != 0) {
-        display_observe_uart_activity();
-    }
-    // Forwarding starts before telemetry subscribes. There is no stream to
-    // mark as interrupted until the queue is published for the first time.
+// False means the queue has not been published. Otherwise return the
+// nonblocking send result and the depth observed after a successful copy.
+extern "C" bool coffee_capture_send(const coffee_capture_record_t *record,
+                                      bool *sent, uint32_t *depth) {
     auto queue = __atomic_load_n(&s_telemetry_queue, __ATOMIC_ACQUIRE);
-    if (!queue) return;
+    if (!queue) return false;
     TelemetryInput input = {};
     input.kind = TELEMETRY_INPUT_CAPTURE;
     input.value.capture = *record;
-    const bool sent = xQueueSend(queue, &input, 0) == pdTRUE;
-    const uint32_t depth = sent ? uxQueueMessagesWaiting(queue) : 0;
-    portENTER_CRITICAL(&s_lock);
-    coffee_capture_receipt_locked(sent, depth);
-    portEXIT_CRITICAL(&s_lock);
+    *sent = xQueueSend(queue, &input, 0) == pdTRUE;
+    if (*sent) *depth = uxQueueMessagesWaiting(queue);
+    return true;
 }
 
 #include "sensor_ingress.hpp"

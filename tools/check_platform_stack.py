@@ -300,8 +300,10 @@ def verify(rust):
         if "_receive_" in name and not name.endswith("_stream"):
             required.update({"coffee_queue_pause", "coffee_slot_clock", "vTaskDelay"})
         elif "_ota_poc_" not in name or name.endswith("_stream"):
-            required.update({"coffee_queue_activity", "coffee_slot_clock"})
+            required.update({"coffee_uart_activity_locked", "coffee_slot_clock"})
         effects = {graph[pc]["name"] for pc in producer}
+        effects.update(rust["functions"][target]["name"] for pc in producer
+                       for target in graph[pc]["callees"] if target in rust["functions"])
         if effects & {"coffee_slot_main", "coffee_slot_alloc", "coffee_slot_release_id"}:
             raise ValueError(f"{name} bypasses the storage worker")
         if missing := required - effects:
@@ -509,7 +511,7 @@ def verify(rust):
     preparation = effects("coffee::ota::activation::activate")
     if not journal | {"coffee_stage_verify", "coffee_slot_read", "coffee_slot_write",
                       "coffee_stage_rename", "coffee_slot_select_recovery",
-                      "coffee_stage_reader", "coffee_stage_activity"} <= preparation:
+                      "coffee_stage_reader", "coffee_uart_activity_locked"} <= preparation:
         raise ValueError("unverified activation path")
     deletion = [pc for pc in worker if graph[pc]["name"] == "coffee_net_delete_task"]
     required = {"vTaskDeleteWithCaps", "prvTaskDeleteWithCaps", "vTaskDelete",
@@ -627,6 +629,16 @@ def verify(rust):
     linked = {graph.get(pc, rust["functions"].get(pc, {})).get("name") for pc in destinations}
     if missing := required - linked:
         raise ValueError(f"missing UART worker edges to {sorted(missing)}")
+    captures = [pc for pc in worker if graph[pc]["name"] == "coffee_data_plane_capture"]
+    if len(captures) != 1 or captures[0] not in rust["functions"]:
+        raise ValueError("unverified UART capture producer")
+    calls = reachable(captures)
+    imports = {driver for pc in calls if pc in rust["functions"]
+               for driver in rust["functions"][pc]["platform_callees"].values()}
+    if imports != {"coffee_slot_lock", "coffee_slot_clock", "coffee_capture_send"}:
+        raise ValueError(f"unverified UART capture drivers: {sorted(imports)}")
+    if "xQueueGenericSend" not in {graph[pc]["name"] for pc in calls}:
+        raise ValueError("missing UART capture queue send")
     telemetry = reachable([roots["coffee_telemetry_task"]["address"]])
     destinations = {target for pc in telemetry for target in graph[pc]["callees"]}
     linked = {graph.get(pc, rust["functions"].get(pc, {})).get("name") for pc in destinations}

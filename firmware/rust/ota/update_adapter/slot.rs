@@ -50,7 +50,6 @@ unsafe extern "C" {
     fn coffee_slot_yield();
     fn coffee_stage_metrics(out: &mut [u32; 3]);
     fn coffee_stage_panic(tx: &Id, release: &Id);
-    safe fn coffee_stage_activity() -> u64;
     #[cfg(not(any(feature = "machine-host", target_arch = "xtensa")))]
     safe fn coffee_stage_log(open: bool);
     safe fn coffee_stage_running() -> Option<Handle>;
@@ -417,7 +416,7 @@ pub(in crate::ota) fn panic_context(req: &Request) {
     unsafe { coffee_stage_panic(&req.transaction_id, &req.release_id) }
 }
 pub(in crate::ota) fn activity() -> u64 {
-    coffee_stage_activity()
+    super::view::critical(|| unsafe { crate::inbox_adapter::coffee_uart_activity_locked() })
 }
 #[cfg(any(feature = "machine-host", target_arch = "xtensa"))]
 pub(in crate::ota) use crate::storage::logs::Writer as Log;

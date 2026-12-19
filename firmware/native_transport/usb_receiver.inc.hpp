@@ -1,7 +1,6 @@
 // All command admission, timing and job state live in Rust. Each send
 // copies one descriptor, even when the worker preempts its producer.
 extern "C" bool coffee_queue_available() { return s_ota_queue != nullptr; }
-extern "C" uint64_t coffee_queue_activity() { return s_last_uart_activity_us; }
 extern "C" bool coffee_queue_send(const OtaCommand *command, uint32_t ms) {
     return xQueueSend(s_ota_queue, command, pdMS_TO_TICKS(ms)) == pdTRUE;
 }
@@ -138,12 +137,6 @@ extern "C" void coffee_stage_metrics(uint32_t out[3]) {
 }
 extern "C" void coffee_stage_panic(const char *transaction, const char *release) {
     coffee_panic_record_set_candidate(transaction, release);
-}
-extern "C" uint64_t coffee_stage_activity() {
-    portENTER_CRITICAL(&s_lock);
-    const auto activity = s_last_uart_activity_us;
-    portEXIT_CRITICAL(&s_lock);
-    return activity;
 }
 extern "C" const esp_partition_t *coffee_stage_running() {
     return esp_ota_get_running_partition();

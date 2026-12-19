@@ -85,7 +85,7 @@ class UsbOtaPocTests(unittest.TestCase):
                 "-I", str(ROOT / "firmware/native_transport"),
                 str(fixture_path),
                 str(ROOT / "firmware/native_transport/network_stream.cpp"),
-                str(journal_object), *wire_objects, *rust_link_args(feature="update-host"), "-o", str(binary),
+                str(journal_object), *wire_objects, *rust_link_args(feature="update-host,capture-host"), "-o", str(binary),
             ], check=False, capture_output=True, text=True)
             self.assertEqual(built_fixture.returncode, 0, built_fixture.stderr)
             result = subprocess.run([str(binary)], check=False, cwd=directory,

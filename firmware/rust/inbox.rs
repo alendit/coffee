@@ -28,6 +28,7 @@ pub(super) static PRESSURE: Lane = Lane::new();
 
 pub(super) struct Totals {
     queue_peak: u32,
+    activity_us: u64,
     captures: u32,
     admissions: u32,
     scale: Loss,
@@ -67,18 +68,25 @@ impl Loss {
 impl Totals {
     pub(super) const EMPTY: Self = Self {
         queue_peak: 0,
+        activity_us: 0,
         captures: 0,
         admissions: 0,
         scale: Loss::EMPTY,
         pressure: Loss::EMPTY,
     };
 
-    pub(super) fn bind(&mut self) {
+    pub(super) fn activity(&self) -> u64 {
+        self.activity_us
+    }
+
+    pub(super) fn bind(&mut self, now: u64) {
+        self.activity_us = now;
         // Scale readiness can be lost before the first queue exists.
         self.admissions = 0;
     }
 
-    pub(super) fn capture(&mut self, sent: bool, depth: u32) {
+    #[cfg(any(target_arch = "xtensa", feature = "capture-host"))]
+    fn capture(&mut self, sent: bool, depth: u32) {
         if sent {
             self.queue_peak = self.queue_peak.max(depth);
         } else {
@@ -122,6 +130,7 @@ impl Totals {
     }
 
     pub(super) fn snapshot(&self, out: &mut DataPlaneStatus) {
+        out.display_uart_activity_us = self.activity_us;
         out.telemetry_queue_high_water = self.queue_peak;
         out.telemetry_dropped_records = self.captures;
         out.shot_admission_dropped = self.admissions;
@@ -133,6 +142,22 @@ impl Totals {
         out.pressure_input_high_water = PRESSURE.peak.load(Relaxed);
         out.scale_input_capacity = crate::snapshots::TELEMETRY_CAPACITY;
         out.pressure_input_capacity = crate::snapshots::TELEMETRY_CAPACITY;
+    }
+}
+
+#[cfg(any(target_arch = "xtensa", feature = "capture-host"))]
+pub(super) fn capture(record: &crate::transport::capture::Record) {
+    use crate::inbox_adapter::uart;
+
+    if record.length != 0 {
+        // Sample observation time inside the lock. Delayed RX timestamps
+        // must never rewind display idle time or hide traffic during OTA.
+        uart::locked(|state| state.activity_us = uart::clock());
+    }
+    // Forwarding starts before telemetry subscribes. There is no gap
+    // to report until a queue exists, even though activity is visible.
+    if let Some((sent, depth)) = uart::send(record) {
+        uart::locked(|state| state.capture(sent, depth));
     }
 }
 

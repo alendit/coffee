@@ -1,20 +1,12 @@
 coffee_display_timing::Snapshot display_timing_snapshot() {
     portENTER_CRITICAL(&s_lock);
     coffee_display_timing::Snapshot snapshot = {
-        0, s_last_uart_activity_us, s_status.display_ui_last_publish_us,
+        0, coffee_uart_activity_locked(), s_status.display_ui_last_publish_us,
         s_status.display_ui_generation, s_status.display_ui_available != 0,
     };
     snapshot.now_us = now_us();
     portEXIT_CRITICAL(&s_lock);
     return snapshot;
-}
-
-void display_observe_uart_activity() {
-    // Power policy follows native observation time, not possibly reordered RX
-    // metadata. The original RX timestamps remain in the capture records.
-    portENTER_CRITICAL(&s_lock);
-    s_last_uart_activity_us = now_us();
-    portEXIT_CRITICAL(&s_lock);
 }
 
 bool display_ui_stale_at(bool available, uint64_t published, uint64_t now) {

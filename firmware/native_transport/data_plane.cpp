@@ -213,7 +213,6 @@ uint64_t s_machine_powered_at_us = 0;
 // Bulk event records live in PSRAM; s_lock remains internal for synchronization.
 coffee_machine_event_ring_t *s_machine_event_ring = nullptr;
 coffee_touch_event_ring_t s_touch_event_ring = {};
-uint64_t s_last_uart_activity_us = 0;
 // Opaque crypto driver context for the storage worker.
 mbedtls_sha256_context s_usb_ota_poc_receive_hash = {};
 
@@ -458,7 +457,6 @@ extern "C" bool coffee_data_plane_start(void) {
             s_status.shot_queue_capacity = kShotEventQueueDepth;
             s_status.shot_queue_last_drop_event = 0;
             s_status.shot_queue_last_drop_us = 0;
-            coffee_telemetry_bind_locked();
             s_display_task_ready = false;
             s_touch_task_ready = false;
             __atomic_store_n(&s_display_button_wake_pending, 0, __ATOMIC_RELEASE);
@@ -467,7 +465,7 @@ extern "C" bool coffee_data_plane_start(void) {
             coffee_touch_event_ring_init(&s_touch_event_ring);
             s_status.touch_input_available = 0;
             s_status.touch_events_overwritten = 0;
-            s_last_uart_activity_us = now_us();
+            coffee_telemetry_bind_locked(now_us());
             portEXIT_CRITICAL(&s_lock);
             break;
         }
