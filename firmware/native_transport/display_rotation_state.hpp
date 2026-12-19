@@ -17,7 +17,7 @@ static_assert(sizeof(CoffeeRotationView) == 24, "rotation view ABI");
 
 extern "C" {
 void coffee_rotation_read_locked(CoffeeRotationView *);
-bool coffee_rotation_init_locked(uint8_t, bool started, bool display_ready);
+bool coffee_rotation_init_locked(uint8_t, bool started);
 bool coffee_rotation_open_locked(uint8_t, int width, int height);
 bool coffee_rotation_request_locked(uint8_t, bool started);
 uint8_t coffee_rotation_poll_locked();

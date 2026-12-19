@@ -158,9 +158,6 @@ StaticSemaphore_t s_telemetry_startup_storage = {};
 SemaphoreHandle_t s_telemetry_startup = nullptr;
 TaskHandle_t s_display_task = nullptr;
 TaskHandle_t s_touch_task = nullptr;
-bool s_display_task_ready = false;
-uint8_t s_display_touch_awake = 1;
-uint32_t s_display_button_wake_pending = 0;
 SemaphoreHandle_t s_display_capture_mutex = nullptr;
 SemaphoreHandle_t s_display_ui_mutex = nullptr;
 StaticSemaphore_t s_control_owner_wakeup_storage = {};
@@ -318,8 +315,6 @@ extern "C" void coffee_start_bind(void *events, void *jobs, void *logs, void *ot
     portENTER_CRITICAL(&s_lock);
     coffee_boot_bind_locked(&s_snapshot, &s_status, &s_brew_observations,
                             &s_pump, &s_recipes, kShotEventQueueDepth, now_us());
-    s_display_task_ready = false;
-    __atomic_store_n(&s_display_button_wake_pending, 0, __ATOMIC_RELEASE);
     coffee_touch_event_ring_init(&s_touch_event_ring);
     portEXIT_CRITICAL(&s_lock);
 }

@@ -41,7 +41,7 @@ extern "C" bool coffee_data_plane_display_ui_wake(
     const uint64_t now = now_us();
     portENTER_CRITICAL(&s_lock);
     const bool accepted = coffee_wake_request_locked(
-        expected_runtime, seconds, now, coffee_data_plane_started(), s_display_task_ready);
+        expected_runtime, seconds, now, coffee_data_plane_started());
     portEXIT_CRITICAL(&s_lock);
     return accepted;
 }
@@ -49,7 +49,7 @@ extern "C" bool coffee_data_plane_display_ui_wake(
 extern "C" bool coffee_data_plane_display_rotation_initialize(
     uint8_t rotation) {
     portENTER_CRITICAL(&s_lock);
-    const bool accepted = coffee_rotation_init_locked(rotation, coffee_data_plane_started(), s_display_task_ready);
+    const bool accepted = coffee_rotation_init_locked(rotation, coffee_data_plane_started());
     if (accepted) display_rotation_state_publish_locked(display_rotation_locked());
     portEXIT_CRITICAL(&s_lock);
     return accepted;

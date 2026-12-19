@@ -42,9 +42,9 @@ pub extern "C" fn coffee_touch_task(driver: &Driver) {
             invoke(service, FIRST, &mut turn);
         }
         contact = turn.event.touch_count != 0;
-        let wake = turn.awake == 0 && contact && turn.event.was_pressed != 0;
+        let wake = super::handoff::sleeping() && contact && turn.event.was_pressed != 0;
         if wake || turn.event.center_button != 0 {
-            invoke(service, WAKE, &mut turn);
+            super::handoff::press();
         }
         suppress |= wake;
         if !contact {

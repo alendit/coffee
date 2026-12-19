@@ -71,9 +71,16 @@ unsafe extern "C" fn coffee_wake_request_locked(
     seconds: u8,
     now: u64,
     started: bool,
-    ready: bool,
 ) -> bool {
-    unsafe { (&mut *STATE.0.get()).request(bytes(expected), seconds, now, started, ready) }
+    unsafe {
+        (&mut *STATE.0.get()).request(
+            bytes(expected),
+            seconds,
+            now,
+            started,
+            crate::display::panel_ready(),
+        )
+    }
 }
 
 pub(crate) unsafe fn take_locked() -> Option<u64> {

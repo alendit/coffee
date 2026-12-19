@@ -4,17 +4,24 @@
 #include <stdio.h>
 
 static unsigned tick, commits, first, wakes, pauses;
+extern bool coffee_test_take_button(void);
+extern void coffee_panel_power(bool awake);
 
 static int sample(uint8_t command, coffee_touch_turn_t *turn) {
     switch (command) {
     case COFFEE_TOUCH_IO_OPEN: return 0;
     case COFFEE_TOUCH_IO_WAIT:
+        if (coffee_test_take_button()) {
+            assert(tick == 2 || tick == 5);
+            ++wakes;
+            assert(!coffee_test_take_button());
+        }
         if (++tick == 1) return 0; /* rotation not initialized */
         if (tick == 8) return COFFEE_TOUCH_IO_PAUSED;
         return tick == 12 ? -1 : 1;
     case COFFEE_TOUCH_IO_PAUSE: return ++pauses < 2;
     case COFFEE_TOUCH_IO_SAMPLE:
-        turn->awake = tick > 2;
+        coffee_panel_power(tick > 2);
         turn->event = (coffee_touch_event_t){
             .touch_count = tick == 5 || tick == 10 ? 0 : (tick == 11 ? 2 : 1),
             .pressed = tick == 2 || tick == 6,
@@ -24,7 +31,6 @@ static int sample(uint8_t command, coffee_touch_turn_t *turn) {
         };
         return 0;
     case COFFEE_TOUCH_IO_FIRST: assert(tick == 2); ++first; return 0;
-    case COFFEE_TOUCH_IO_WAKE: assert(tick == 2 || tick == 5); ++wakes; return 0;
     case COFFEE_TOUCH_IO_COMMIT:
         // Neither the wake gesture nor a release across rotation may click.
         assert(tick == 6 || tick == 11);

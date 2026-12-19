@@ -6,8 +6,8 @@
 // All decisions go through the same locked entries as the touch and
 // display drivers. This single-threaded witness orders the two tasks.
 static void initialize() {
-    assert(coffee_rotation_init_locked(0, false, false));
-    assert(!coffee_rotation_init_locked(2, true, false));
+    assert(coffee_rotation_init_locked(0, false));
+    assert(!coffee_rotation_init_locked(2, true));
     assert(!coffee_rotation_request_locked(2, false));
     assert(!coffee_rotation_request_locked(4, true));
     assert(coffee_rotation_poll_locked() == 0);
@@ -47,7 +47,7 @@ static void released() {
 int main() {
     // The panel opens at 0 while a newer request selects the previous
     // geometry (1). The unlocked setRotation must not eat the newer turn.
-    assert(coffee_rotation_init_locked(0, false, false));
+    assert(coffee_rotation_init_locked(0, false));
     auto opening = display_rotation_locked();
     assert(opening.geometry.rotation == 1 && opening.requested.rotation == 0);
     assert(coffee_rotation_request_locked(1, true));

@@ -155,10 +155,7 @@ int main() {
         task_start = source.index("void display_sound_sample(")
         task_end = source.index("\n}  // namespace", task_start)
         task_code = source[task_start:task_end]
-        wake_helper_start = source.index("bool display_ui_wake_take(")
-        button_helper_start = source.index("bool take_display_button_wake()", wake_helper_start)
-        wake_helper_code = source[wake_helper_start:button_helper_start]
-        button_helper_code = extract_function(source, "bool take_display_button_wake()")
+        wake_helper_code = extract_function(source, "bool display_ui_wake_take(")
         geometry_helper_code = extract_function(source, "void display_rotation_state_publish_locked(")
         geometry_helper_code += "\n".join(extract_function(source, call) for call in (
             "uint32_t display_rotation_complete_apply(",
@@ -293,7 +290,6 @@ extern "C" void coffee_slot_lock(bool enter) {
 #include "pump_strength_state.hpp"
 static bool s_started = true;
 extern "C" bool coffee_data_plane_started(void) { return s_started; }
-static bool s_display_task_ready = true;
 static int touch_notifications;
 static TaskHandle_t s_touch_task = &touch_notifications;
 static coffee_touch_event_ring_t s_touch_event_ring;
@@ -312,8 +308,6 @@ static void xTaskNotifyGive(TaskHandle_t task) {
     assert(task == s_touch_task);
     ++touch_notifications;
 }
-static uint8_t s_display_touch_awake = 1;
-static uint32_t s_display_button_wake_pending = 0;
 static uint64_t g_now = 1000000000ULL;
 static uint32_t g_tick = 0;
 static int g_delay_calls = 0;
@@ -725,8 +719,7 @@ void coffee_update_present(const char *transaction_id) {
     snprintf(g_rebooting_ack, sizeof(g_rebooting_ack), "%s", transaction_id);
 }
 ''' + stale_code + "\n" + capture_code + "\n" + wake_helper_code + r'''
-''' + button_helper_code + "\n" + \
-geometry_helper_code + r'''
+''' + geometry_helper_code + r'''
 ''' + apply_code + "\n" +
 service_code + "\n" + wake_api_code + r'''
 // Use the same clock inside the included renderer and the display task.

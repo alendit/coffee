@@ -11,6 +11,8 @@ mod capture_adapter;
 #[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
 mod goal;
 mod graph;
+mod handoff;
+pub(crate) use handoff::ready as panel_ready;
 #[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
 mod mailbox;
 #[cfg(any(target_arch = "xtensa", feature = "screen-host"))]

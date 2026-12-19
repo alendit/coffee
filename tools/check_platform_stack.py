@@ -858,7 +858,7 @@ def verify(rust):
                 "coffee_display_capture_rotate_locked", "coffee_display_capture_service",
                 "coffee_display_capture_clock", "coffee_display_capture_alloc",
                 "coffee_display_capture_rgb", "coffee_display_geometry_snapshot",
-                panel.OPEN, "coffee_panel_service", "coffee_display_wifi", "esp_wifi_sta_get_ap_info",
+                panel.OPEN, "coffee_panel_power", "coffee_panel_service", "coffee_display_wifi", "esp_wifi_sta_get_ap_info",
                 "coffee_rotation_open_locked", "coffee_rotation_read_locked",
                 "coffee_rotation_begin_locked", "coffee_rotation_complete_locked",
                 "coffee_display_querying_here", "coffee_display_utc", "coffee_display_next",

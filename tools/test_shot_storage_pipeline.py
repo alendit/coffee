@@ -1691,7 +1691,8 @@ int main() {
     coffee_temperature_learning_runtime_status_t current = {};
     coffee_learning_read_locked(&current);
     assert(current.reset_epoch == 2 && coffee_identity_matches_locked("runtime-new"));
-    assert(coffee_wake_request_locked("runtime-new", 3, 10, true, true));
+    coffee_panel_power(true);
+    assert(coffee_wake_request_locked("runtime-new", 3, 10, true));
 
     assert(coffee_pump_strength_flow_configure(
         &s_pump.state, true, 750, 3));
@@ -4855,7 +4856,8 @@ static bool replay_client_during_shot(TelemetryState &telemetry, FakeQueue &queu
     // Revoke and replace the client between the second and third bytes.
     // The control core checks that the original frame emerges unmodified.
     assert(coffee_identity_matches_locked("a"));
-    assert(coffee_wake_request_locked("a", 30, 0, true, true));
+    coffee_panel_power(true);
+    assert(coffee_wake_request_locked("a", 30, 0, true));
     assert(replay_client_handoff() == 0);
     assert(boot_calls == 3 && published_workers == 1 && launches == 3);
     uint64_t deadline;

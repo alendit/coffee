@@ -44,11 +44,6 @@ bool display_ui_wake_take(uint64_t *deadline_us) {
     return pending;
 }
 
-bool take_display_button_wake() {
-    return __atomic_exchange_n(&s_display_button_wake_pending, 0,
-                               __ATOMIC_ACQ_REL) != 0;
-}
-
 void display_rotation_state_publish_locked(const CoffeeRotationView &view) {
     s_status.display_rotation = s_snapshot.display_rotation = view.geometry.rotation;
     s_status.display_width = s_snapshot.display_width = view.geometry.width;
@@ -121,7 +116,6 @@ extern "C" int coffee_touch_service(uint8_t command, coffee_touch_turn_t *turn) 
         M5.update();
         auto &event = turn->event;
         event.center_button = M5.BtnB.wasPressed();
-        turn->awake = __atomic_load_n(&s_display_touch_awake, __ATOMIC_ACQUIRE) != 0;
         event.touch_count = M5.Touch.getCount();
         if (!event.touch_count) break;
         // M5GFX already rotates these coordinates, including points off
@@ -140,9 +134,6 @@ extern "C" int coffee_touch_service(uint8_t command, coffee_touch_turn_t *turn) 
     case COFFEE_TOUCH_IO_FIRST:
         coffee_startup_diagnostics_worker(
             "touch_first_sample_returned", "touch", "ok", nullptr);
-        break;
-    case COFFEE_TOUCH_IO_WAKE:
-        __atomic_store_n(&s_display_button_wake_pending, 1, __ATOMIC_RELEASE);
         break;
     case COFFEE_TOUCH_IO_COMMIT:
         turn->event.at_us = now_us();
@@ -252,7 +243,6 @@ static __attribute__((noinline)) DisplayTaskState *display_open(
             "display_canvas_create_failed", "display", "degraded",
             "display sprite allocation failed");
         portENTER_CRITICAL(&s_lock);
-        s_display_task_ready = false;
         ++s_status.display_errors;
         portEXIT_CRITICAL(&s_lock);
         vTaskDelete(nullptr);
@@ -272,7 +262,7 @@ static __attribute__((noinline)) DisplayTaskState *display_open(
         speaker_ready ? "speaker initialization deferred until first cue" :
                         "speaker unavailable");
     portENTER_CRITICAL(&s_lock);
-    s_display_task_ready = true;
+    coffee_panel_power(true);
     portEXIT_CRITICAL(&s_lock);
     if (display_capture_take(portMAX_DELAY)) {
         coffee_display_capture_open_locked(true);
@@ -380,9 +370,11 @@ extern "C" void *coffee_panel_service(void *workspace,
         coffee_data_plane_control_owner_wake_ui();
         break;
     case Operation::Inputs: {
-        if (!s_status.touch_input_available) M5.update();
-        const bool button_wake = s_status.touch_input_available ? take_display_button_wake() :
-                                                      M5.BtnB.wasPressed();
+        bool button_wake = false;
+        if (!s_status.touch_input_available) {
+            M5.update();
+            button_wake = M5.BtnB.wasPressed();
+        }
         uint64_t requested_wake_deadline_us = 0;
         const bool wake_pending = display_ui_wake_take(&requested_wake_deadline_us);
         const coffee_display_timing::Snapshot timing = display_timing_snapshot();
@@ -414,7 +406,7 @@ extern "C" void *coffee_panel_service(void *workspace,
         if (turn->reason == PowerReason::Idle) {
             if (input.awake) {
                 M5.Display.sleep();
-                __atomic_store_n(&s_display_touch_awake, 0, __ATOMIC_RELEASE);
+                coffee_panel_power(false);
                 portENTER_CRITICAL(&s_lock);
                 s_status.display_awake = 0;
                 ++s_status.display_sleep_transitions;
@@ -466,7 +458,7 @@ extern "C" void *coffee_panel_service(void *workspace,
             // Compose a complete frame before waking the panel. A failed UI
             // acquisition must not expose an uninitialized canvas.
             M5.Display.wakeup();
-            __atomic_store_n(&s_display_touch_awake, 1, __ATOMIC_RELEASE);
+            coffee_panel_power(true);
             portENTER_CRITICAL(&s_lock);
             s_status.display_awake = 1;
             ++s_status.display_wake_transitions;

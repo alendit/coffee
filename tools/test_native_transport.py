@@ -6945,9 +6945,7 @@ class NativeTransportProfileTests(unittest.TestCase):
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
         source = read_native_source("data_plane.cpp")
-        take_start = source.index("bool display_ui_wake_take(")
-        take_end = source.index("\nbool take_display_button_wake(", take_start)
-        take = source[take_start:take_end]
+        take = extract_function(source, "bool display_ui_wake_take(")
         request_start = source.index(
             'extern "C" bool coffee_data_plane_display_ui_wake(')
         request_end = source.index(
@@ -6985,7 +6983,6 @@ static bool s_started = true;
 extern "C" bool coffee_data_plane_started(void) { return s_started; }
 [[maybe_unused]] static PumpOwner s_pump;
 static void pump_strength_notify_worker() {}
-static bool s_display_task_ready = true;
 static uint64_t g_now = 100000;
 uint64_t now_us() { return g_now; }
 ''' + take + "\n" + request + "\n" + identity + r'''
@@ -7002,10 +6999,9 @@ int main() {
     s_started = false;
     assert(!coffee_data_plane_display_ui_wake("runtime-a", 10));
     s_started = true;
-    s_display_task_ready = false;
     assert(!coffee_data_plane_display_ui_wake("runtime-a", 10));
     assert(!display_ui_wake_take(&deadline) && !deadline);
-    s_display_task_ready = true;
+    coffee_panel_power(true);
 
     assert(coffee_data_plane_display_ui_wake("runtime-a", 10));
     g_now += 100000;

@@ -12,17 +12,26 @@ unsafe fn locked<T>(f: impl FnOnce(&mut Rotation) -> T) -> T {
     f(unsafe { &mut *STATE.0.get() })
 }
 
+// The panel driver reports the completed transition at the hardware
+// boundary, before transferring pixels or releasing the status lock.
+#[unsafe(no_mangle)]
+extern "C" fn coffee_panel_power(awake: bool) {
+    super::handoff::presented(awake);
+}
+
+#[cfg(not(target_arch = "xtensa"))]
+#[unsafe(no_mangle)]
+extern "C" fn coffee_test_take_button() -> bool {
+    super::handoff::take_button()
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_rotation_read_locked(out: &mut MaybeUninit<View>) {
     out.write(unsafe { locked(|state| state.snapshot()) });
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_rotation_init_locked(
-    rotation: u8,
-    started: bool,
-    display: bool,
-) -> bool {
-    unsafe { locked(|state| state.initialize(rotation, started, display)) }
+unsafe extern "C" fn coffee_rotation_init_locked(rotation: u8, started: bool) -> bool {
+    unsafe { locked(|state| state.initialize(rotation, started, super::panel_ready())) }
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_rotation_open_locked(rotation: u8, width: i32, height: i32) -> bool {

@@ -51,7 +51,6 @@ typedef struct {
 #define COFFEE_TOUCH_IO_PAUSE 3U
 #define COFFEE_TOUCH_IO_SAMPLE 4U
 #define COFFEE_TOUCH_IO_FIRST 5U
-#define COFFEE_TOUCH_IO_WAKE 6U
 #define COFFEE_TOUCH_IO_COMMIT 7U
 #define COFFEE_TOUCH_IO_CLEAR 8U
 #define COFFEE_TOUCH_IO_DISCARD 9U
@@ -61,7 +60,6 @@ typedef struct {
 typedef struct {
     coffee_touch_event_t event;
     uint32_t tick;
-    bool awake;
 } coffee_touch_turn_t;
 
 #ifdef __cplusplus

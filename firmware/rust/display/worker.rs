@@ -125,6 +125,7 @@ impl Owner {
             return Some(());
         }
         panel.perform(Inputs)?;
+        panel.turn.input.button |= super::handoff::take_button();
         let overlay = panel.update().and_then(|u| u.view());
         panel.turn.input.overlay = overlay.is_some();
         let plan = coffee_display_plan(&mut self.display, &panel.turn.input);

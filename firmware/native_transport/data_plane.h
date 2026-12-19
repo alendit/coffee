@@ -808,7 +808,8 @@ extern "C" {
 bool coffee_identity_matches_locked(const char *expected);
 void coffee_identity_copy_locked(char runtime[COFFEE_SHOT_RUNTIME_BYTES]);
 bool coffee_wake_request_locked(const char *expected, uint8_t seconds,
-    uint64_t now, bool started, bool ready);
+    uint64_t now, bool started);
+void coffee_panel_power(bool awake);
 bool coffee_wake_take_locked(uint64_t *deadline);
 void coffee_learning_read_locked(coffee_temperature_learning_runtime_status_t *);
 void coffee_stop_read_locked(coffee_stop_learning_runtime_status_t *);
