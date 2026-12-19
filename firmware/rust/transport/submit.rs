@@ -25,7 +25,9 @@ impl Producer {
         let Some(dest) = item.bytes.get_mut(..payload.len()) else {
             return INVALID;
         };
-        dest.copy_from_slice(payload);
+        for (byte, &source) in dest.iter_mut().zip(payload) {
+            *byte = source;
+        }
         item.direction = port;
         item.length = payload.len() as u32;
         if !self.running() {
