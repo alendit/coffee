@@ -25,7 +25,9 @@ uint64_t coffee_watch_io(uint8_t op, uint32_t value, uint32_t limit) {
     case COFFEE_WATCH_CLOCK: return (uint64_t)esp_timer_get_time();
     case COFFEE_WATCH_PENDING: return image_pending(esp_ota_get_running_partition());
     case COFFEE_WATCH_CREATE:
-        return xTaskCreate(coffee_watch_task, "coffee_ota_verify", 3072,
+        // Keep the IDF main task's stack size for partition-state errors.
+        // On unbuffered stdout, newlib can enter the formatter twice.
+        return xTaskCreate(coffee_watch_task, "coffee_ota_verify", 4096,
                            NULL, tskIDLE_PRIORITY + 2, NULL) == pdPASS;
     case COFFEE_WATCH_DELETE: vTaskDelete(NULL); break;
     case COFFEE_WATCH_WAIT: vTaskDelay(pdMS_TO_TICKS(value)); break;

@@ -27,7 +27,7 @@ APPLICATION_TASKS = {
     "coffee_scale_task": (4096, 20),
     "coffee_uart_worker_task": (5120, 20), "coffee_uart_supervisor_task": (4096, 20),
     "coffee_brew_task": (4096, 19), "coffee_telemetry_task": (4096, 5),
-    io.WATCH: (3072, 2), io.RECEIVER: (4096, 2), "coffee_storage_task": (8192, 1), "coffee_touch_task": (3072, 2),
+    io.WATCH: (4096, 2), io.RECEIVER: (4096, 2), "coffee_storage_task": (8192, 1), "coffee_touch_task": (3072, 2),
     "coffee_display_task": (4096, 2), "coffee_pump_task": (3584, 2),
 }
 # Every slot is checked against the immutable FreeRTOS argument. Follow
@@ -255,6 +255,12 @@ def verify(rust):
                           for pc in logs[0]["callees"]} != {
             "esp_log_is_tag_loggable", "vprintf_null", "vprintf"}:
         raise ValueError("missing IDF log dispatch")
+    # The unbuffered formatter reserve reuses the full stream-lock graph.
+    # A conditional callback inside that lock would invalidate the sum.
+    locks = [pc for pc, node in graph.items() if node["name"] == "__retarget_lock_acquire_recursive"]
+    if len(locks) != 1 or any(target in boundaries or target in sockets
+                              for pc in reachable(locks) for target in graph[pc]["callees"]):
+        raise ValueError("incomplete formatter lock graph")
     client = reachable([roots["coffee_data_plane_flow_debug_capture_configure"]["address"]])
     if not {"coffee_capture_allocate", "coffee_capture_free", "coffee_brew_enter", "coffee_brew_leave"} <= {
             graph[pc]["name"] for pc in client}:

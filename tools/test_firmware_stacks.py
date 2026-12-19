@@ -207,6 +207,19 @@ class FirmwareReceiptTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unexpected SQLite config calls"):
                 sqlite.bind(owner, platform.ble)
 
+    def test_watchdog_covers_unbuffered_output_after_console_allocation_failure(self):
+        # The former watchdog budget admitted the first vprintf frame.
+        # It could not cover both activations plus the stream lock.
+        from tools.check_firmware_stacks import verify_linked_frames
+        work = Path(os.environ["COFFEE_BUILD_WORKSPACE"])
+        elf = Path(os.environ["COFFEE_DIAG_BUILD_PATH"]) / "micropython.elf"
+        rust = json.loads((work / "stack-checks/result.json").read_text())["rust"]
+        raw = elf.read_bytes()
+        verify_linked_frames(raw, rust, False)
+        rust["required_watch_subtree_limits_bytes"]["vprintf"] = 2096
+        with self.assertRaisesRegex(ValueError, "watch formatter and lock"):
+            verify_linked_frames(raw, rust, False)
+
     def test_receipt_rejects_consistently_understated_client_entry(self):
         # A closed VM entry has no incoming task edge. Its recorded frame,
         # peak and root can agree even while understating the linked code.

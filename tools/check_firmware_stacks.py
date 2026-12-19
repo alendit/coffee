@@ -270,6 +270,28 @@ def verify_linked_frames(raw, rust, recovery):
             return frame(addresses[0], name)
 
         verify_storage_depths(rust, read_entry)
+        # A failed stdout buffer allocation can leave a write-only stream
+        # unbuffered. Reserve both formatter activations even if the linked
+        # image never encounters that failure. This does not resolve dispatch
+        # in vprintf or prove an upper bound on the other formatter paths.
+        def entry(name):
+            addresses = linked.get(name, ())
+            if len(addresses) != 1:
+                raise ValueError(f"unverified formatter symbol {name}")
+            return frame(next(iter(addresses)), name)
+
+        lock = "__retarget_lock_acquire_recursive"
+        locks = [(pc, node) for pc, node in platform["functions"].items() if node["name"] == lock]
+        if len(locks) != 1 or linked.get(lock) != {int(locks[0][0], 16)}:
+            raise ValueError("unverified formatter lock")
+        prefix = entry("vprintf") + 2 * entry("_vfprintf_r") + entry("__sbprintf")
+        reserve = prefix + locks[0][1]["peak_bytes"]
+        for caller in ("watch", "start", "trial", "external"):
+            limit = rust[f"required_{caller}_subtree_limits_bytes"]["vprintf"]
+            if reserve > limit:
+                raise ValueError(f"{caller} formatter and lock require {reserve} B, limit {limit} B")
+        print(f"Unbuffered output reserve {reserve} B including {prefix} B of formatter frames. "
+              "Other vprintf paths remain conditional.")
         for name, size in platform["shot_binding_frames"].items():
             pcs = linked.get(name, ())
             if len(pcs) != 1 or frame(next(iter(pcs)), name) != size:
