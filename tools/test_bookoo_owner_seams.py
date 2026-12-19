@@ -14,7 +14,6 @@ from firmware.task_view import TaskView
 
 ROOT = Path(__file__).resolve().parents[1]
 NATIVE = read_native_source((ROOT / "firmware/native_transport/coffee_ble.c"))
-COFFEE_UART = read_native_source((ROOT / "firmware/native_transport/coffee_uart.c"))
 DATA_PLANE = read_native_source("data_plane.cpp")
 CORE_CMAKE = (ROOT / "firmware/native_transport/micropython.cmake").read_text()
 MAIN = (ROOT / "firmware/main.py").read_text()
@@ -49,21 +48,7 @@ class NativeOwnerSeamTests(unittest.TestCase):
         self.assertIn("MP_QSTR_coffee_ble)", modules)
         self.assertNotIn("MP_QSTR_bluetooth)", modules)
 
-    def test_capture_history_uses_psram_and_keeps_diagnostic_tasks_internal(self):
-        ring_init = function_body(
-            COFFEE_UART, "static bool ensure_storage_record_ring(")
-        self.assertIn("heap_caps_calloc", ring_init)
-        self.assertIn("MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT", ring_init)
-        self.assertNotIn("MALLOC_CAP_INTERNAL", ring_init)
-        self.assertIn("heap_caps_free(candidate)", ring_init)
-        self.assertNotIn("heap_caps_free(coffee_uart.storage_records)",
-                         COFFEE_UART)
-
-        storage_pop = function_body(COFFEE_UART, "bool coffee_uart_storage_pop(")
-        self.assertIn("storage_records != NULL", storage_pop)
-        self.assertIn("coffee_capture_ring_pop(storage_records, record)",
-                      storage_pop)
-
+    def test_diagnostic_tasks_use_internal_stacks(self):
         self.assertIn('xTaskCreate(coffee_telemetry_task, "coffee_telemetry"',
                       DATA_PLANE)
         self.assertIn('xTaskCreate(coffee_display_timing::coffee_display_task, "coffee_display"',

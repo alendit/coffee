@@ -98,35 +98,6 @@ static int test_partial_forwarding(void) {
     return 0;
 }
 
-static int test_capture_full_does_not_hold_forwarding(void) {
-    const uint8_t input[] = {0x3f, 0x03, 0x10, 0x80};
-    coffee_capture_ring_t ring = {0};
-    coffee_capture_record_t record = {0};
-    fake_writer_t writer = {0};
-    size_t enqueued = 0;
-
-    for (unsigned i = 1; i <= COFFEE_CAPTURE_RING_CAPACITY; ++i) {
-        record.sequence = i;
-        CHECK(coffee_capture_ring_push(&ring, &record));
-    }
-    CHECK(ring.count == COFFEE_CAPTURE_RING_CAPACITY);
-
-    coffee_forward_result_t result = coffee_forward_chunk(
-        input, sizeof(input), 2, fake_write, fake_abort, fake_pause,
-        &writer, &enqueued);
-    CHECK(result == COFFEE_FORWARD_COMPLETE);
-    CHECK(enqueued == sizeof(input));
-    CHECK(writer.output_length == sizeof(input));
-    CHECK(memcmp(writer.output, input, sizeof(input)) == 0);
-
-    record.sequence = COFFEE_CAPTURE_RING_CAPACITY + 1;
-    record.length = sizeof(input);
-    CHECK(!coffee_capture_ring_push(&ring, &record));
-    CHECK(ring.count == COFFEE_CAPTURE_RING_CAPACITY);
-    CHECK(ring.dropped == 1);
-    return 0;
-}
-
 static int test_capture_jsonl_preserves_origin_and_timestamps(void) {
     coffee_capture_record_t record = {
         .sequence = 71,
@@ -322,16 +293,6 @@ static int test_generated_egress_validation(void) {
                                         payload, 0));
     CHECK(!coffee_validate_egress_bytes(COFFEE_DIR_LCC_TO_GICAR,
                                         payload, sizeof(payload)));
-    coffee_capture_ring_t ring = {0};
-    coffee_capture_record_t record = {.origin = COFFEE_ORIGIN_MIRRORED};
-    coffee_capture_record_t drained = {0};
-    CHECK(coffee_capture_ring_push(&ring, &record));
-    record.origin = COFFEE_ORIGIN_GENERATED;
-    CHECK(coffee_capture_ring_push(&ring, &record));
-    CHECK(coffee_capture_ring_pop(&ring, &drained));
-    CHECK(drained.origin == COFFEE_ORIGIN_MIRRORED);
-    CHECK(coffee_capture_ring_pop(&ring, &drained));
-    CHECK(drained.origin == COFFEE_ORIGIN_GENERATED);
     return 0;
 }
 
@@ -769,7 +730,6 @@ static int test_lifecycle_drain_timeout_is_reported_after_cleanup(void) {
 
 int main(void) {
     CHECK(test_partial_forwarding() == 0);
-    CHECK(test_capture_full_does_not_hold_forwarding() == 0);
     CHECK(test_capture_jsonl_preserves_origin_and_timestamps() == 0);
     CHECK(test_control_capture_links_original_and_applied_views() == 0);
     CHECK(test_machine_event_ring_has_independent_cursors_and_explicit_gaps() == 0);

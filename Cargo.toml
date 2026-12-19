@@ -10,7 +10,7 @@ publish = false
 # Link the production brew signal owner to the host UART and lock adapter.
 signal-host = []
 # Run the production brew worker with its real signal, pump and storage owners.
-machine-host = ["sensor-host", "capture-host", "logs-host", "update-host", "signal-host", "pump-host", "lifecycle-host", "delivery-host", "jobs-host"]
+machine-host = ["sensor-host", "history-host", "logs-host", "update-host", "signal-host", "pump-host", "lifecycle-host", "delivery-host", "jobs-host"]
 # Publish bounded JSON receipts with host lock, clock and PSRAM adapters.
 jobs-host = []
 # Exercise file and directory operations with the storage task log owner.
@@ -27,6 +27,8 @@ record-host = []
 sensor-host = []
 # Feed real UART activity to display and update workers through the queue adapter.
 capture-host = []
+# Link the capture history to host NVS, PSRAM and UART drivers.
+history-host = ["capture-host"]
 # Link the brew task to the simulated clock, sensors and UART on the host.
 brew-host = []
 # Exercise the real pump transaction in the storage and data-plane harness.

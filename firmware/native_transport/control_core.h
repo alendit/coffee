@@ -269,10 +269,6 @@ COFFEE_CONTROL_SIZE(coffee_control_poll_t, 1544);
 extern "C" {
 #endif
 
-// The caller supplies a cleared record with TX outcome and timestamp.
-bool coffee_capture_from_control(coffee_capture_record_t *record,
-                                 const coffee_control_event_t *event);
-
 extern const size_t coffee_control_core_bytes;
 coffee_control_authority_t coffee_control_authority(const coffee_control_core_t *core);
 uint8_t coffee_control_owner_mask(const coffee_control_core_t *core, uint32_t owner);

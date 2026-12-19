@@ -184,7 +184,6 @@ mod lifecycle;
 // Shared transport_core.h strides on both host and Xtensa.
 const _: () = {
     assert!(size_of::<capture::Record>() == 304);
-    assert!(size_of::<capture::CaptureRing>() == 9736);
     assert!(size_of::<capture::Event>() == 232);
     assert!(size_of::<capture::Batch>() == 3728);
     assert!(size_of::<capture::EventRing>() == 7440);

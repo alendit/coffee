@@ -49,7 +49,7 @@ extern void coffee_data_plane_set_identity(const char *runtime_id,
                                             const char *profile_revision,
                                             const char *firmware_revision,
                                             const char *transport_revision);
-extern void coffee_data_plane_capture(const coffee_capture_record_t *record);
+#include "uart_history.h"
 extern void coffee_data_plane_stop_input_run_begin(uint32_t run_generation,
     uint64_t admission_us, uint32_t capture_sequence_cutoff);
 extern void coffee_data_plane_stop_input_run_invalidate(uint32_t run_generation);
@@ -168,16 +168,11 @@ typedef struct {
     EventGroupHandle_t control_events;
     TaskHandle_t parked_workers[COFFEE_TRANSPORT_PORTS];
     SemaphoreHandle_t worker_start[COFFEE_TRANSPORT_PORTS];
-    // The capture history is consumed by the storage task independently of
-    // UART start/stop, so retain this PSRAM ring for the module lifetime.
-    coffee_capture_ring_t *storage_records;
-    uint32_t storage_queue_high_water;
     portMUX_TYPE state_mux;
     portMUX_TYPE capture_mux;
     bool start_committed;
     bool stop_requested;
     uint8_t async_fault;
-    uint32_t capture_sequence;
     uint32_t rx_bytes[COFFEE_TRANSPORT_PORTS];
     uint32_t tx_fifo_bytes[COFFEE_TRANSPORT_PORTS];
     coffee_rx_to_tx_histogram_t rx_to_tx_fifo[COFFEE_TRANSPORT_PORTS];

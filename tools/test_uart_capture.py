@@ -14,11 +14,15 @@ NATIVE = ROOT / "firmware/native_transport"
 class UartCaptureTests(unittest.TestCase):
     def test_native_admission_persistence_and_telemetry(self):
         source = read_native_source((NATIVE / "coffee_uart.c"))
-        start = source.index("// Only raw diagnostic log admission is optional.")
         sections = [
-            source[start:source.index("\nbool coffee_uart_storage_pop(", start)],
-            extract_function(source, "static bool ensure_storage_record_ring(void) {"),
-            extract_function(source, "static mp_obj_t coffee_uart_uart_capture_settings("),
+            extract_function(source, signature) for signature in (
+                "void coffee_history_lock(",
+                "void *coffee_history_allocate(",
+                "void coffee_history_free(",
+                "int32_t coffee_history_read(",
+                "int32_t coffee_history_write(",
+                "static mp_obj_t coffee_uart_uart_capture_settings(",
+            )
         ]
         with tempfile.TemporaryDirectory(prefix="coffee-uart-capture-") as tmp:
             path = Path(tmp)
@@ -28,12 +32,13 @@ class UartCaptureTests(unittest.TestCase):
                 shutil.which("cc"), "-std=c11", "-Wall", "-Wextra", "-Werror",
                 "-I", str(NATIVE), "-I", str(path),
                 str(ROOT / "tools/native_transport/test_uart_capture.c"),
-                *rust_link_args(), "-o", str(binary),
+                *rust_link_args(feature="history-host"), "-o", str(binary),
             ], capture_output=True, text=True)
             self.assertEqual(build.returncode, 0, build.stderr)
-            run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=5)
-            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-            self.assertIn("telemetry in both modes", run.stdout)
+            for scenario in ("missing", "enabled", "disabled", "corrupt", "out-of-memory"):
+                with self.subTest(scenario=scenario):
+                    run = subprocess.run([str(binary), scenario], capture_output=True, text=True, timeout=5)
+                    self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 
 
 if __name__ == "__main__":

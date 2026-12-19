@@ -2167,14 +2167,14 @@ extern "C" void coffee_startup_diagnostics_checkpoint(const char *stage, const c
     assert(!strcmp(task,"storage") && stage_count < 16);
     stages[stage_count++] = {stage, status, error && error[0]};
 }
+#include "uart_history.h"
 #include "storage_replay.hpp"
 static const char *repaired_directory;
-static unsigned drained;
+static uint32_t logged_sequence;
 #include "resource_replay.hpp"
 static bool initialize_shot_store(ShotStorage &s, bool startup) {
     return coffee_db_start(&s.db, s.query, &s.retry_at_us, kShotDatabasePath, startup);
 }
-static bool captured;
 static uint32_t range_job;
 static coffee_log_request_t queued;
 extern "C" bool coffee_log_available(){return true;}
@@ -2189,19 +2189,9 @@ extern "C" bool coffee_log_receive(coffee_log_request_t *out) {
     queued={};
     return true;
 }
-extern "C" bool coffee_uart_storage_pop(coffee_capture_record_t *record) {
-    if (storage_turns==3) {
-        ++drained;
-        *record={};
-        return true;
-    }
-    if (storage_turns!=7 || captured) return false;
-    *record={};
-    record->length=1;
-    record->sequence=917;
-    record->bytes[0]=0x42;
-    captured=true;
-    return true;
+static void forward_byte(uint8_t byte) {
+    coffee_uart_record(0, COFFEE_ORIGIN_MIRRORED, &byte, 1, 1, g_now_us, g_now_us,
+                       0, true, true, COFFEE_CAPTURE_COMPLETE);
 }
 #include "update_replay.hpp"
 extern "C" void coffee_storage_wait() { ++idle_waits; }
@@ -2235,10 +2225,15 @@ extern "C" bool coffee_storage_test_finished() {
         assert(stack_warnings == 1 && snapshot.storage_stack_min_free_bytes == 2047);
         free_stack=0;
         assert(snapshot.storage_state == 2 && strstr(snapshot.storage_error, "info op=ESP_FAIL errno=5 card=ESP_OK"));
+        // A failed mount still drains the bounded raw history. Exercise
+        // the actual producer and check the queue on both sides of the turn.
+        for (unsigned i = 0; i < 4; ++i) forward_byte(0x41);
+        assert(storage_status().storage_queue_depth == 4);
         g_now_us += 4999999ULL; // relative to the end of the failed attempt
         break;
     case 4:
-        assert(mount_attempts == 2 && drained == 4 && idle_waits == 3);
+        assert(mount_attempts == 2 && idle_waits == 3);
+        assert(!snapshot.storage_queue_depth && snapshot.storage_queue_high_water == 4);
         ++g_now_us;
         break;
     case 5:
@@ -2260,9 +2255,17 @@ extern "C" bool coffee_storage_test_finished() {
     case 7:
         assert(!flushes);
         s_recipes.seed_status().request.valid = 0;
+        forward_byte(0x42);
+        logged_sequence = coffee_uart_capture_cutoff();
+        {
+            const uint8_t generated = 0x43;
+            coffee_uart_record(1, COFFEE_ORIGIN_GENERATED, &generated, 1, 1, 0,
+                               g_now_us, 0, true, true, COFFEE_CAPTURE_COMPLETE);
+        }
+        assert(storage_status().storage_queue_depth == 2);
         break;
     case 8:
-        assert(flushes == 1 && !storage.db.ready && captured);
+        assert(flushes == 1 && !storage.db.ready && !snapshot.storage_queue_depth);
         assert(snapshot.log_files==2 && snapshot.active_path[0]);
         range_job=coffee_data_plane_request_log_range(snapshot.active_path,0,4096);
         assert(range_job);
@@ -2276,7 +2279,16 @@ extern "C" bool coffee_storage_test_finished() {
             assert(coffee_data_plane_job(range_job,&result));
             assert(result.state==2 && result.eof && result.length>0);
             std::string line(reinterpret_cast<char *>(result.bytes),result.length);
-            assert(line.back()=='\n' && line.find("\"sequence\":917")!=std::string::npos);
+            const auto newline = line.find('\n');
+            assert(newline < line.size() - 1 && line.find('\n', newline + 1) == line.size() - 1);
+            const auto mirrored = line.substr(0, newline);
+            const auto generated = line.substr(newline + 1);
+            assert(mirrored.find("\"origin\":\"mirrored\"") != std::string::npos);
+            assert(mirrored.find("\"hex\":\"42\"") != std::string::npos);
+            assert(mirrored.find("\"sequence\":" + std::to_string(logged_sequence) + ",") != std::string::npos);
+            assert(generated.find("\"origin\":\"generated\"") != std::string::npos);
+            assert(generated.find("\"hex\":\"43\"") != std::string::npos);
+            assert(generated.find("\"sequence\":" + std::to_string(logged_sequence + 1) + ",") != std::string::npos);
             // The shot keeps client a's metadata. A later UART record
             // belongs to the replacement workspace that is now attached.
             assert(line.find("\"runtime_id\":\"b\"") != std::string::npos);
@@ -2512,6 +2524,8 @@ static bool shot_query_owner_notification_case() {
     s_pump.state.shot_active = 1;
     s_recipes.seed_status().request.valid = 0;
     repaired_directory = directory;
+    int32_t history_error;
+    assert(coffee_history_set(true, &history_error) && !history_error);
     resource_test::start(directory);
     kShotDataDirectory = missing;
     StorageDriver driver = {kStorageIoBufferBytes, COFFEE_SHOT_QUERY_BYTES, &storage};

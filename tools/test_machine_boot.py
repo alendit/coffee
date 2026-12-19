@@ -76,7 +76,7 @@ class MachineBootTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             path = Path(work)
             executable = path / "session"
-            subprocess.run(["cc", session_object(path), *rust_link_args(),
+            subprocess.run(["cc", session_object(path), *rust_link_args(feature="history-host"),
                             "-o", executable], check=True)
             subprocess.run([executable], check=True, timeout=5)
 

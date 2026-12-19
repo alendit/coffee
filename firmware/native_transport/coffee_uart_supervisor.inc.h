@@ -8,9 +8,7 @@ static uint8_t runtime_fault_code(void) {
 
 static void start_stop_input_run(uint32_t generation) {
     const uint64_t admission_us = (uint64_t)esp_timer_get_time();
-    capture_lock();
-    const uint32_t cutoff = coffee_uart.capture_sequence;
-    capture_unlock();
+    const uint32_t cutoff = coffee_uart_capture_cutoff();
     coffee_data_plane_stop_input_run_begin(generation, admission_us, cutoff);
     state_lock();
     const bool current = coffee_uart.start_committed && coffee_client_present(&coffee_uart.client) &&

@@ -86,6 +86,7 @@ pub(crate) mod uart {
         coffee_capture_send(record, &mut sent, &mut depth).then_some((sent, depth))
     }
 
+    #[cfg(not(target_arch = "xtensa"))]
     #[unsafe(no_mangle)]
     extern "C" fn coffee_data_plane_capture(record: Option<&Record>) {
         if let Some(record) = record {

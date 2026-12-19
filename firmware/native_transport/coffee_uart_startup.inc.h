@@ -65,41 +65,12 @@ static bool ensure_control_core_storage(void) {
     return true;
 }
 
-static bool ensure_storage_record_ring(void) {
-    // The storage owner can keep draining this history across UART
-    // stop/start; allocate once and retain it until the firmware restarts.
-    capture_lock();
-    bool available = coffee_uart.storage_records != NULL;
-    capture_unlock();
-    if (available) return true;
-
-    coffee_capture_ring_t *candidate = (coffee_capture_ring_t *)heap_caps_calloc(
-        1, sizeof(*candidate), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (candidate == NULL) return false;
-
-    capture_lock();
-    if (coffee_uart.storage_records == NULL) {
-        coffee_uart.storage_records = candidate;
-        candidate = NULL;
-    }
-    available = coffee_uart.storage_records != NULL;
-    capture_unlock();
-
-    // A concurrent start may have published its allocation first.
-    if (candidate != NULL) heap_caps_free(candidate);
-    return available;
-}
-
 // Called once, before the VM or any Python UART objects exist. Only the
 // forwarding pair needs to be up independently of the application services.
 void coffee_machine_boot(void) {
     if (!coffee_machine_profile_load(coffee_uart.ports, coffee_uart.profile_revision) ||
         !ensure_control_core_storage() || !ensure_supervisor_primitives()) return;
-    uart_capture_settings_load();
-    if (uart_capture_enabled && !ensure_storage_record_ring()) {
-        uart_capture_enabled = false;
-        uart_capture_settings_error = ESP_ERR_NO_MEM;
-    }
+    coffee_history_restore();
     if (coffee_reservation_preclaim(&coffee_uart.reservation,
                                     idf_claim_reservation, NULL) != COFFEE_OK) return;
     if (xTaskCreatePinnedToCoreWithCaps(
@@ -126,43 +97,21 @@ static bool coffee_uart_retry(const char *runtime_id, const char *profile_revisi
 
 static mp_obj_t coffee_uart_uart_capture_settings(size_t n_args,
                                                  const mp_obj_t *args) {
-    uart_capture_settings_load();
+    int32_t error = ESP_OK;
     if (n_args != 0) {
         if (args[0] != mp_const_true && args[0] != mp_const_false)
             mp_raise_TypeError(MP_ERROR_TEXT("enabled must be boolean"));
-        const bool enabled = args[0] == mp_const_true;
-        if (enabled && !ensure_storage_record_ring())
+        if (!coffee_history_set(args[0] == mp_const_true, &error))
             mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("capture ring allocation failed"));
-        // Management only: persistence never holds the forwarding/capture lock.
-        nvs_handle_t handle;
-        esp_err_t result = nvs_open("coffee_capture", NVS_READWRITE, &handle);
-        if (result == ESP_OK) {
-            result = nvs_set_u8(handle, "enabled", enabled ? 1 : 0);
-            if (result == ESP_OK) result = nvs_commit(handle);
-            nvs_close(handle);
-        }
-        if (result != ESP_OK)
+        if (error != ESP_OK)
             mp_raise_msg_varg(&mp_type_OSError, MP_ERROR_TEXT("capture setting: %s"),
-                              esp_err_to_name(result));
-        capture_lock();
-        uart_capture_enabled = enabled;
-        if (!enabled && coffee_uart.storage_records != NULL) {
-            // Discard queued raw logs; an already-started write may finish.
-            coffee_uart.storage_records->head = 0;
-            coffee_uart.storage_records->tail = 0;
-            coffee_uart.storage_records->count = 0;
-        }
-        capture_unlock();
-        uart_capture_settings_error = ESP_OK;
+                              esp_err_to_name(error));
     }
+    const bool enabled = coffee_history_settings(&error);
     mp_obj_t result = mp_obj_new_dict(0);
-    capture_lock();
-    const bool enabled = uart_capture_enabled;
-    capture_unlock();
     dict_store(result, MP_QSTR_enabled, enabled ? mp_const_true : mp_const_false);
-    dict_store(result, MP_QSTR_error, uart_capture_settings_error == ESP_OK ?
-        mp_const_none : mp_obj_new_str(esp_err_to_name(uart_capture_settings_error),
-            strlen(esp_err_to_name(uart_capture_settings_error))));
+    dict_store(result, MP_QSTR_error, error == ESP_OK ? mp_const_none :
+        mp_obj_new_str(esp_err_to_name(error), strlen(esp_err_to_name(error))));
     return result;
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(coffee_uart_uart_capture_settings_obj,

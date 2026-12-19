@@ -885,7 +885,9 @@ void coffee_data_plane_set_identity(const char *runtime_id,
                                     const char *profile_revision,
                                     const char *firmware_revision,
                                     const char *transport_revision);
+#ifndef ESP_PLATFORM
 void coffee_data_plane_capture(const coffee_capture_record_t *record);
+#endif
 void coffee_data_plane_stop_input_run_begin(uint32_t run_generation,
     uint64_t admission_us, uint32_t capture_sequence_cutoff);
 void coffee_data_plane_stop_input_run_invalidate(uint32_t run_generation);

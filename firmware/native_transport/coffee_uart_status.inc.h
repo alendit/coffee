@@ -93,11 +93,7 @@ static mp_obj_t coffee_uart_status_dict(void) {
     dict_store(result, MP_QSTR_runtime_profile_available, mp_const_false);
 #endif
 
-    capture_lock();
-    coffee_capture_ring_t *storage_records = coffee_uart.storage_records;
-    capture_dropped = storage_records == NULL ? 0 : storage_records->dropped;
-    capture_queued = storage_records == NULL ? 0 : storage_records->count;
-    capture_unlock();
+    coffee_uart_storage_queue_snapshot(&capture_queued, NULL, &capture_dropped);
     state_lock();
     rx_lcc = coffee_uart.rx_bytes[COFFEE_DIR_LCC_TO_GICAR];
     rx_gicar = coffee_uart.rx_bytes[COFFEE_DIR_GICAR_TO_LCC];

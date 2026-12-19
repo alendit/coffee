@@ -56,7 +56,7 @@ static bool flush_control_raw(unsigned, uint8_t *bytes, size_t *length, uint64_t
 }
 static void control_sync_injection_receipt(unsigned) {}
 static void add_rx_bytes(unsigned, size_t) { assert(false); }
-static void record_control_capture(coffee_control_event_t *, int, uint64_t, int) { assert(false); }
+static void coffee_uart_record_control(coffee_control_event_t *, int, uint64_t, int) { assert(false); }
 static void complete_control_event(coffee_control_event_t *) {}
 static void add_abandoned_bytes(size_t) { assert(false); }
 static void mark_worker_fault(int) { assert(false); }

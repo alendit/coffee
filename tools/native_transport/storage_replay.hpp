@@ -56,9 +56,6 @@ static bool s_touch_task_ready;
 static coffee_touch_event_ring_t s_touch_event_ring;
 static constexpr char kLogDirectory[] = "/sd/coffee-logs";
 static bool display_ui_stale_at(bool, uint64_t, uint64_t) { return false; }
-extern "C" void coffee_uart_storage_queue_snapshot(uint32_t *depth, uint32_t *high, uint32_t *dropped) {
-    *depth = *high = *dropped = 0;
-}
 static const char *esp_err_to_name(int code) {
     return code == ESP_OK ? "ESP_OK" : "ESP_FAIL";
 }

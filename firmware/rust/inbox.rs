@@ -146,6 +146,7 @@ impl Totals {
 }
 
 #[cfg(any(target_arch = "xtensa", feature = "capture-host"))]
+#[inline(never)]
 pub(super) fn capture(record: &crate::transport::capture::Record) {
     use crate::inbox_adapter::uart;
 

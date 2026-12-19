@@ -19,7 +19,6 @@
 #define COFFEE_TIMING_TX_ENQUEUE 0x10U
 #define COFFEE_INSTALL_PARTIAL 1
 // Shared ABI with the fixed-size capture ring in Rust.
-#define COFFEE_CAPTURE_RING_CAPACITY 32
 
 typedef enum {
     COFFEE_STATE_STOPPED = 0,
@@ -109,14 +108,6 @@ typedef struct {
 } coffee_capture_record_t;
 
 typedef struct {
-    coffee_capture_record_t records[COFFEE_CAPTURE_RING_CAPACITY];
-    uint8_t head;
-    uint8_t tail;
-    uint8_t count;
-    uint32_t dropped;
-} coffee_capture_ring_t;
-
-typedef struct {
     uint32_t sequence;
     uint32_t frame_id;
     uint8_t kind;
@@ -174,7 +165,6 @@ typedef struct {
 #define COFFEE_TRANSPORT_SIZE(t, n) _Static_assert(sizeof(t) == n, #t)
 #endif
 COFFEE_TRANSPORT_SIZE(coffee_capture_record_t, 304);
-COFFEE_TRANSPORT_SIZE(coffee_capture_ring_t, 9736);
 COFFEE_TRANSPORT_SIZE(coffee_machine_event_t, 232);
 COFFEE_TRANSPORT_SIZE(coffee_machine_event_batch_t, 3728);
 COFFEE_TRANSPORT_SIZE(coffee_machine_event_ring_t, 7440);
@@ -234,10 +224,6 @@ typedef void (*coffee_tx_finish_fn)(void *context,
 extern "C" {
 #endif
 
-bool coffee_capture_ring_push(coffee_capture_ring_t *ring,
-                              const coffee_capture_record_t *record);
-bool coffee_capture_ring_pop(coffee_capture_ring_t *ring,
-                             coffee_capture_record_t *record);
 bool coffee_machine_event_ring_push(coffee_machine_event_ring_t *ring,
                                     const coffee_machine_event_t *event);
 bool coffee_machine_event_ring_read(

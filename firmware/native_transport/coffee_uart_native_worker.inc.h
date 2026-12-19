@@ -173,10 +173,10 @@ void coffee_uart_finish_target_write(void *context,
     if (tx->has_control_event) {
         tx->control_event->tx_fifo_enqueued_us = tx_enqueued_us;
         tx->control_event->timing_flags |= COFFEE_TIMING_TX_ENQUEUE;
-        record_control_capture(tx->control_event, enqueued,
+        coffee_uart_record_control(tx->control_event, enqueued,
             tx_enqueued_us, capture_flag_for_result(result));
     } else {
-        record_capture(tx->direction, tx->origin, tx->bytes,
+        coffee_uart_record(tx->direction, tx->origin, tx->bytes,
                                     tx->length, enqueued, tx->rx_read_us,
                                     tx_enqueued_us,
                                     tx->tx_lock_wait_us,
@@ -224,7 +224,7 @@ static coffee_forward_result_t forward_target_chunk(
                 add_generated_counters(direction, (uint32_t)length, 0);
             }
             tx.tx_fifo_enqueued_us = (uint64_t)esp_timer_get_time();
-            record_capture(
+            coffee_uart_record(
                 direction, origin, bytes, length, 0, rx_read_us,
                 tx.tx_fifo_enqueued_us, tx.tx_lock_wait_us,
                 tx.tx_lock_wait_measured, false,
@@ -307,7 +307,7 @@ static coffee_forward_result_t forward_control_frame(
         tx.rx_to_tx_accounted = tx.rx_read_us != 0;
         event->tx_lock_wait_us = tx.tx_lock_wait_us;
         event->timing_flags |= COFFEE_TIMING_TX_LOCK_WAIT;
-        record_control_capture(event, 0,
+        coffee_uart_record_control(event, 0,
             (uint64_t)esp_timer_get_time(), COFFEE_CAPTURE_TX_STALLED);
     }
     if (!tx.rx_to_tx_accounted) {
@@ -488,7 +488,7 @@ static bool forward_control_input(unsigned direction, const uint8_t *bytes,
                     }
                     if (event.dropped) {
                         add_rx_bytes(direction, event.length);
-                        record_control_capture(&event, 0,
+                        coffee_uart_record_control(&event, 0,
                             (uint64_t)esp_timer_get_time(), COFFEE_CAPTURE_COMPLETE);
                         complete_control_event(&event);
                     } else {

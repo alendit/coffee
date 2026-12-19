@@ -6,6 +6,7 @@ use core::{cell::UnsafeCell, mem::MaybeUninit};
 unsafe extern "C" {
     fn coffee_slot_lock(enter: bool);
     safe fn coffee_slot_clock() -> u64;
+    #[cfg(not(any(target_arch = "xtensa", feature = "history-host")))]
     safe fn coffee_uart_storage_queue_snapshot(depth: &mut u32, high: &mut u32, dropped: &mut u32);
     safe fn coffee_failure_shots(depth: &mut u32, high: &mut u32, dropped: &mut u32);
     safe fn coffee_failure_volume(total: &mut u64, free: &mut u64) -> bool;
@@ -62,6 +63,12 @@ pub(super) fn sample() -> Context {
         occurred: coffee_slot_clock(),
         ..Default::default()
     };
+    #[cfg(any(target_arch = "xtensa", feature = "history-host"))]
+    {
+        (c.capture.depth, c.capture.high, c.capture.dropped) =
+            crate::transport::capture::history::snapshot();
+    }
+    #[cfg(not(any(target_arch = "xtensa", feature = "history-host")))]
     coffee_uart_storage_queue_snapshot(
         &mut c.capture.depth,
         &mut c.capture.high,

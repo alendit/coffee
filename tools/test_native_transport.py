@@ -3320,7 +3320,6 @@ int main() {
         self.assertIn("if (tx->has_control_event)", lock)
         self.assertIn("coffee_control_authorize_event(", lock)
         self.assertIn("if (tx->has_control_event)", finish)
-        self.assertIn("record_control_capture(tx->control_event", finish)
         self.assertIn("uxTaskGetStackHighWaterMark(NULL)", sample)
         self.assertNotIn("mark_worker_fault", sample)
         self.assertIn("worker_stack_min_free_bytes[i] = UINT32_MAX", reset)

@@ -6,6 +6,8 @@
 #include "coffee_profile_metrics.h"
 #include "control_core.h"
 #include "brew_runtime.h"
+#include "uart_history.h"
+#include <stdlib.h>
 
 typedef void *QueueHandle_t, *QueueSetHandle_t, *SemaphoreHandle_t, *TaskHandle_t, *EventGroupHandle_t;
 typedef int portMUX_TYPE;
@@ -30,8 +32,44 @@ static uint32_t resets, revokes, releases;
 #endif
 static void state_lock(void) { assert(!locked); locked = true; }
 static void state_unlock(void) { assert(locked); locked = false; }
-static void capture_lock(void) { state_lock(); }
-static void capture_unlock(void) { state_unlock(); }
+static bool history_locked;
+void coffee_history_lock(bool enter) {
+    assert(!locked && history_locked != enter);
+    history_locked = enter;
+}
+void *coffee_history_allocate(size_t size) {
+    assert(!history_locked && size == 9736);
+    return calloc(1, size);
+}
+void coffee_history_free(void *p) { assert(!history_locked); free(p); }
+int32_t coffee_history_read(uint8_t *enabled) {
+    assert(!history_locked);
+    *enabled = 0;
+    return 0;
+}
+int32_t coffee_history_write(uint8_t enabled) {
+    assert(!history_locked && enabled <= 1);
+    return 0;
+}
+#ifndef COFFEE_SHOT_REPLAY
+static bool data_locked;
+void coffee_slot_lock(bool enter) {
+    assert(!history_locked && data_locked != enter);
+    data_locked = enter;
+}
+uint64_t coffee_slot_clock(void) { assert(data_locked); return 1000; }
+bool coffee_capture_send(const coffee_capture_record_t *record, bool *sent, uint32_t *depth) {
+    (void)sent;
+    (void)depth;
+    assert(!data_locked && !history_locked && record->sequence == coffee_uart_capture_cutoff());
+    return false;
+}
+#endif
+static void observe_byte(void) {
+    const uint8_t byte = 0x80;
+    coffee_uart_record(0, COFFEE_ORIGIN_MIRRORED, &byte, 1, 1, 100, 120, 0,
+                       true, true, COFFEE_CAPTURE_COMPLETE);
+}
 static int xSemaphoreTake(void *lock, int delay) { (void)delay; return lock != NULL; }
 static void xSemaphoreGive(void *lock) { assert(lock); }
 static void vTaskDelay(int ticks) { assert(ticks == 1); }
@@ -113,7 +151,7 @@ static void replay_client_begin(void) {
     coffee_uart.published_lifecycle.state = COFFEE_STATE_RUNNING;
     coffee_uart.start_committed = true;
     coffee_uart.run_generation = 7;
-    coffee_uart.capture_sequence = 50;
+    for (unsigned i = 0; i < 50; ++i) observe_byte();
     assert(coffee_machine_attach(first, other) == MACHINE_PROFILE_MISMATCH);
     data_available = false;
     assert(coffee_machine_attach(first, profile) == MACHINE_START_FAILED && !run);
@@ -136,7 +174,7 @@ int replay_client_handoff(void) {
 int main(void) {
     replay_client_begin();
 #endif
-    coffee_uart.capture_sequence++;
+    observe_byte();
     assert(coffee_machine_attach(first, profile) == MACHINE_ATTACHED && cutoff == 50);
     assert(coffee_machine_attach(second, profile) == MACHINE_PROFILE_MISMATCH);
     coffee_command_receipt_t receipt;

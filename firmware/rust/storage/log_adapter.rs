@@ -15,6 +15,7 @@ use core::{
 unsafe extern "C" {
     fn coffee_slot_lock(enter: bool);
     safe fn coffee_record_wall(seconds: &mut i64, micros: &mut i32) -> bool;
+    #[cfg(not(any(target_arch = "xtensa", feature = "history-host")))]
     fn coffee_uart_storage_pop(out: &mut MaybeUninit<Record>) -> bool;
     #[link_name = "coffee_log_available"]
     pub(super) safe fn available() -> bool;
@@ -122,7 +123,12 @@ impl Arena {
         // are filled separately when the mounted writer consumes it.
         unsafe {
             let p = self.0.as_mut_ptr().cast::<Input>();
-            if !coffee_uart_storage_pop(&mut *ptr::addr_of_mut!((*p).record)) {
+            let record = &mut *ptr::addr_of_mut!((*p).record);
+            #[cfg(any(target_arch = "xtensa", feature = "history-host"))]
+            let found = crate::transport::capture::history::pop(record);
+            #[cfg(not(any(target_arch = "xtensa", feature = "history-host")))]
+            let found = coffee_uart_storage_pop(record);
+            if !found {
                 return None;
             }
             ptr::addr_of_mut!((*p).runtime).write_bytes(0, 1);

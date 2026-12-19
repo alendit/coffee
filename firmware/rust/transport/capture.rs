@@ -2,6 +2,10 @@
 //! oldest entry instead, so a late reader sees the gap and current state.
 use core::mem::MaybeUninit;
 
+#[cfg(any(target_arch = "xtensa", feature = "history-host"))]
+pub(crate) mod history;
+#[cfg(any(target_arch = "xtensa", feature = "history-host"))]
+mod history_adapter;
 pub(crate) mod recording;
 pub(crate) mod subscription;
 
@@ -62,11 +66,8 @@ pub struct Record {
 
 /// Fill the worker's single, zeroed record. A modified frame records both
 /// directions of the transformation. An injection has no received bytes.
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_capture_from_control(
-    record: &mut Record,
-    event: &crate::control::Event,
-) -> bool {
+#[cfg(any(target_arch = "xtensa", feature = "history-host"))]
+fn from_control(record: &mut Record, event: &crate::control::Event) -> bool {
     let (length, bytes) = if event.injection {
         (event.output_length, &event.output)
     } else {
@@ -113,15 +114,6 @@ pub extern "C" fn coffee_capture_from_control(
     true
 }
 
-#[repr(C)]
-pub struct CaptureRing {
-    records: [Record; CAPACITY as usize],
-    head: u8,
-    tail: u8,
-    count: u8,
-    dropped: u32,
-}
-
 #[derive(Clone, Copy)]
 #[repr(C)]
 pub struct Event {
@@ -162,41 +154,6 @@ pub struct EventRing {
     count: u8,
     sequence: u32,
     lost: u32,
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_capture_ring_push(
-    ring: Option<&mut CaptureRing>,
-    record: Option<&Record>,
-) -> bool {
-    let (Some(r), Some(record)) = (ring, record) else {
-        return false;
-    };
-    if r.count >= CAPACITY {
-        r.dropped = r.dropped.saturating_add(1);
-        return false;
-    }
-    r.records[(r.tail % CAPACITY) as usize] = *record;
-    r.tail = r.tail.wrapping_add(1) % CAPACITY;
-    r.count += 1;
-    true
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_capture_ring_pop(
-    ring: Option<&mut CaptureRing>,
-    record: Option<&mut MaybeUninit<Record>>,
-) -> bool {
-    let (Some(r), Some(record)) = (ring, record) else {
-        return false;
-    };
-    if r.count == 0 {
-        return false;
-    }
-    record.write(r.records[(r.head % CAPACITY) as usize]);
-    r.head = r.head.wrapping_add(1) % CAPACITY;
-    r.count -= 1;
-    true
 }
 
 #[unsafe(no_mangle)]

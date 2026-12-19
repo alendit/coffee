@@ -368,7 +368,7 @@ def verify(rust):
                     if graph[pc]["name"] == "coffee::storage::failures::" + kind)
         observed = {graph[pc]["name"] for pc in reachable([failure])}
         required = {"coffee_slot_lock", "coffee_slot_clock", "coffee_failure_shots",
-                    "coffee_uart_storage_queue_snapshot", "coffee_failure_volume",
+                    "coffee::transport::capture::history::snapshot", "coffee_history_lock", "coffee_failure_volume",
                     "esp_vfs_fat_info"}
         if kind == "database":
             required.update({"sqlite3_extended_errcode", "coffee_sqlite_vfs_copy_last_error"})
@@ -393,7 +393,8 @@ def verify(rust):
     for operation, imports in (
             ("capture", {io.CAPTURE_JSON, "coffee_file_write", "coffee_slot_lock",
                          "<coffee::identity::Identity>::log",
-                         "coffee::storage::failures::capture", "coffee_uart_storage_pop"}),
+                         "coffee::storage::failures::capture", "coffee::transport::capture::history::pop",
+                         "coffee_history_lock"}),
             ("range", {"coffee_log_receive", "coffee_file_read", "coffee_file_seek",
                        "coffee_slot_alloc", "coffee_slot_free", "fsync"})):
         entry, = (pc for pc in callbacks if graph[pc]["name"] == io.LOG_WRITER + operation)
@@ -629,7 +630,18 @@ def verify(rust):
     linked = {graph.get(pc, rust["functions"].get(pc, {})).get("name") for pc in destinations}
     if missing := required - linked:
         raise ValueError(f"missing UART worker edges to {sorted(missing)}")
-    captures = [pc for pc in worker if graph[pc]["name"] == "coffee_data_plane_capture"]
+    for producer in ("coffee_uart_record", "coffee_uart_record_control"):
+        entry = [pc for pc in worker if graph[pc]["name"] == producer]
+        if len(entry) != 1 or entry[0] not in rust["functions"]:
+            raise ValueError(f"unverified capture producer {producer}")
+        calls = reachable(entry)
+        ports = {target for pc in calls if pc in rust["functions"]
+                 for target in rust["functions"][pc]["platform_callees"].values()}
+        if ports != {"coffee_history_lock", "coffee_slot_lock", "coffee_slot_clock",
+                     "coffee_capture_send"} or "coffee::inbox::capture" not in {
+                         graph[pc]["name"] for pc in calls}:
+            raise ValueError(f"unverified capture path from {producer}: {sorted(ports)}")
+    captures = [pc for pc in worker if graph[pc]["name"] == "coffee::inbox::capture"]
     if len(captures) != 1 or captures[0] not in rust["functions"]:
         raise ValueError("unverified UART capture producer")
     calls = reachable(captures)

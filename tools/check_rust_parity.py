@@ -421,9 +421,9 @@ def run():
     with tempfile.TemporaryDirectory(prefix="coffee-parity-") as tmp:
         work = Path(tmp)
         flags = ["-O2", "-ffp-contract=off", "-I", ROOT / "firmware/native_transport"]
-        # The original control layout and recovery callback type are
-        # private to the baseline. The port no longer exposes either.
-        for name in ("control_core.h", "usb_ota_poc.h"):
+        # Compile the reference with its own capture ring, control
+        # layout and recovery callback types.
+        for name in ("transport_core.h", "control_core.h", "usb_ota_poc.h"):
             (work / name).write_text(upstream(name))
         objects = []
         for source in SOURCES:
