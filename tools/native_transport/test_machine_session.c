@@ -215,8 +215,16 @@ int main(void) {
     open.profile_revision = other;
     assert(coffee_uart_control_open_native(&open, &opened) == COFFEE_UART_CONTROL_NATIVE_IDENTITY);
     open.profile_revision = profile;
+    open.lease_ms = 9;
+    assert(coffee_uart_control_open_native(&open, &opened) == COFFEE_UART_CONTROL_NATIVE_OPEN_REJECTED);
+    assert(!coffee_control_authority(&core).session_active && !coffee_uart.control_ledger.session_id[0]);
+    open.lease_ms = 10000;
     assert(coffee_uart_control_open_native(&open, &opened) == COFFEE_UART_CONTROL_NATIVE_OK);
     assert(opened.run_generation == 7 && !strcmp(coffee_uart.control_ledger.session_id, old));
+    open.session_id = next;
+    assert(coffee_uart_control_open_native(&open, &opened) == COFFEE_UART_CONTROL_NATIVE_OPEN_REJECTED);
+    assert(control_session_matches_locked(old) && !strcmp(coffee_uart.control_ledger.session_id, old));
+    open.session_id = old;
     coffee_control_plan_t plan = {0};
     plan.enabled[0] = true;
     const coffee_builtin_frame_descriptor_t *frame = coffee_builtin_frame_descriptor(

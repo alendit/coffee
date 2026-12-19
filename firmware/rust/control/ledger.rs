@@ -32,6 +32,7 @@ impl RequestLedger {
     }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn coffee_control_request_ledger_reset(
     ledger: Option<&mut MaybeUninit<RequestLedger>>,

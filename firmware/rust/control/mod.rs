@@ -196,6 +196,7 @@ pub unsafe extern "C" fn coffee_control_validate_frame(
         && desc.accepts(unsafe { core::slice::from_raw_parts(bytes, len) })
 }
 
+mod admission;
 mod authority;
 #[cfg(any(target_arch = "xtensa", feature = "signal-host"))]
 pub(crate) mod brew;

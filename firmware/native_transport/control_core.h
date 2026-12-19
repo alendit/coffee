@@ -289,12 +289,19 @@ coffee_control_result_t coffee_control_open(
     coffee_control_core_t *core, const char *session_id,
     const char *runtime_id, const char *profile_revision,
     uint32_t run_generation, uint64_t now_us, uint32_t lease_ms);
-#endif
 coffee_control_result_t coffee_control_open_with_role(
     coffee_control_core_t *core, const char *session_id,
     const char *runtime_id, const char *profile_revision,
     uint32_t run_generation, uint64_t now_us, uint32_t lease_ms,
     bool service_session);
+#endif
+bool coffee_control_admit(
+    coffee_control_core_t *core, coffee_control_request_ledger_t *ledger,
+    const char session_id[COFFEE_CONTROL_SESSION_ID_BYTES],
+    const char runtime_id[COFFEE_CONTROL_RUNTIME_ID_BYTES],
+    const char profile_revision[COFFEE_CONTROL_PROFILE_REVISION_BYTES],
+    uint32_t run_generation, uint64_t now_us, uint32_t lease_ms,
+    bool service_session, bool *wake);
 coffee_control_result_t coffee_control_startup_prime_claim(
     coffee_control_core_t *core, uint64_t now_us, uint32_t setup_timeout_us,
     uint32_t *generation_out);
@@ -407,8 +414,10 @@ void coffee_control_complete_event(coffee_control_core_t *core,
 coffee_control_result_t coffee_control_poll(
     coffee_control_core_t *core, uint8_t limit, coffee_control_poll_t *poll);
 uint32_t coffee_control_generation(const coffee_control_core_t *core);
+#ifndef ESP_PLATFORM
 bool coffee_control_request_ledger_reset(
     coffee_control_request_ledger_t *ledger, const char *session_id);
+#endif
 coffee_control_request_result_t coffee_control_request_begin(
     coffee_control_request_ledger_t *ledger, const char *session_id,
     uint8_t operation, uint32_t request_id, const uint8_t fingerprint[32],

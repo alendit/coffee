@@ -108,27 +108,20 @@ static coffee_uart_control_native_error_t coffee_uart_control_open_native(
     if (xSemaphoreTake(coffee_uart.control_lock, portMAX_DELAY) != pdTRUE)
         return COFFEE_UART_CONTROL_NATIVE_BUSY;
 
-    const bool startup_prime_was_active =
-        coffee_control_authority(&COFFEE_CONTROL_CORE).prime_held;
-    coffee_control_result_t status = coffee_control_open_with_role(
-        &COFFEE_CONTROL_CORE, input->session_id, input->runtime_id,
-        input->profile_revision, run_generation,
-        (uint64_t)esp_timer_get_time(), input->lease_ms,
-        input->service_session);
-    if (status == COFFEE_CONTROL_OK && !coffee_control_request_ledger_reset(
-            &coffee_uart.control_ledger, input->session_id)) {
-        coffee_control_close(&COFFEE_CONTROL_CORE, input->session_id);
-        status = COFFEE_CONTROL_ERR_INVALID;
-    }
+    bool wake = false;
+    const bool admitted = coffee_control_admit(&COFFEE_CONTROL_CORE,
+        &coffee_uart.control_ledger, input->session_id, input->runtime_id,
+        input->profile_revision, run_generation, (uint64_t)esp_timer_get_time(),
+        input->lease_ms, input->service_session, &wake);
     control_sync_owned_mask_locked();
+    if (admitted) {
+        state_lock();
+        coffee_client_opened(input->session_id);
+        state_unlock();
+    }
     xSemaphoreGive(coffee_uart.control_lock);
-    if (status != COFFEE_CONTROL_OK)
-        return COFFEE_UART_CONTROL_NATIVE_OPEN_REJECTED;
-    if (startup_prime_was_active)
-        coffee_data_plane_pump_strength_startup_notify();
-    state_lock();
-    coffee_client_opened(input->session_id);
-    state_unlock();
+    if (!admitted) return COFFEE_UART_CONTROL_NATIVE_OPEN_REJECTED;
+    if (wake) coffee_data_plane_pump_strength_startup_notify();
     result->run_generation = run_generation;
     return COFFEE_UART_CONTROL_NATIVE_OK;
 }
