@@ -2,6 +2,9 @@
 #include <errno.h>
 #include <sys/socket.h>
 #include <sys/select.h>
+#ifdef ESP_PLATFORM
+#include "lwip/sockets.h"
+#endif
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -92,7 +95,13 @@ int coffee_net_select(int fd) {
     FD_ZERO(&reads);
     FD_SET(fd, &reads);
     timeval wait = {0, 100000};
+    // This lease covers exactly one TCP socket, the same lwIP descriptor
+    // used by recv. No non-socket VFS driver participates in this wait.
+#ifdef ESP_PLATFORM
+    const int result = lwip_select(fd + 1, &reads, nullptr, nullptr, &wait);
+#else
     const int result = select(fd + 1, &reads, nullptr, nullptr, &wait);
+#endif
     return result < 0 && errno == EINTR ? 0 : result;
 }
 }

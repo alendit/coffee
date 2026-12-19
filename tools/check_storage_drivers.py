@@ -40,7 +40,7 @@ START = "coffee_ota_watchdog_start"
 STARTUP = {START: "start", TRIAL: "trial"}
 RESTART = {"vprintf", "esp_restart"}
 RECEIVER = "coffee_body_task"
-SOCKETS = {"lwip_recv", "select"}
+SOCKETS = {"lwip_recv", "lwip_select"}
 
 # A concurrent close can leave the last release to the socket user.
 # Draining a listening socket can abort a pending connection via the TCP
@@ -50,7 +50,7 @@ SOCKETS = {"lwip_recv", "select"}
 _DRAIN = ("done_socket", "netconn_delete", "netconn_free", "netconn_drain",
           "tcpip_api_call", "sys_thread_sem_get", "sys_thread_sem_init", "esp_log")
 SOCKET_LOG = {
-    "select": ("lwip_select", "lwip_selscan", *_DRAIN),
+    "lwip_select": ("lwip_selscan", *_DRAIN),
     "lwip_recv": ("lwip_recvfrom", "tryget_socket", *_DRAIN),
 }
 
@@ -105,9 +105,10 @@ def check_socket_logging(platform):
     """Check linked edges of the selected lwIP logging paths only."""
     walk = platform.unguarded_walk()
     for entry, chain in SOCKET_LOG.items():
-        # The VFS select dispatch remains an explicit assumption. The
-        # retained select frame is included in the independent ELF check.
-        path = chain if entry == "select" else (entry, *chain)
+        # Demand the actual adapter edge. A generic VFS dispatcher
+        # would add another retained frame and indirect driver calls.
+        adapter = "coffee_net_select" if entry == "lwip_select" else "coffee_net_read"
+        path = (adapter, entry, *chain)
         for caller, child in zip(path, (*path[1:], "vprintf")):
             pc = walk.by_name[caller][0]
             if pc not in walk.edges:

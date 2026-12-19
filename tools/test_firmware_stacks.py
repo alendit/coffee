@@ -524,7 +524,7 @@ class FirmwareReceiptTests(unittest.TestCase):
         rust = json.loads((work / "stack-checks/result.json").read_text())["rust"]
         verify_linked_frames(raw, rust, False)
         limits = rust["required_receiver_subtree_limits_bytes"]
-        for caller, old in (("select", 3376), ("lwip_recv", 3408)):
+        for caller, old in (("lwip_select", 3376), ("lwip_recv", 3408)):
             with self.subTest(caller=caller):
                 altered = dict(rust, required_receiver_subtree_limits_bytes={**limits, caller: old})
                 with self.assertRaisesRegex(ValueError, f"{caller} cleanup and formatter"):
