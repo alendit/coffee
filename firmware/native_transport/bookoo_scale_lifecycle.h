@@ -113,7 +113,9 @@ uint8_t coffee_scale_recover_locked(int32_t error, uint64_t now, bool retry);
 #endif
 void coffee_scale_missed_locked(bool advertisement, uint64_t received_us);
 void coffee_scale_drops_locked(uint32_t *callbacks, uint32_t *advertisements);
+#ifndef __XTENSA__
 void coffee_scale_detach_losses_locked(uint32_t *cursor, uint64_t *first, uint64_t *last);
+#endif
 void coffee_scale_lifecycle_snapshot_locked(coffee_scale_lifecycle_snapshot_t *out);
 coffee_scale_owner_state_t coffee_scale_lifecycle_state_locked(void);
 bool coffee_scale_lifecycle_request_start_locked(uint64_t now);

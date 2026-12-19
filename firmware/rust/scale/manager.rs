@@ -138,6 +138,18 @@ impl Manager<'_> {
         let lost = self.turn.lost;
         let dropped = self.turn.dropped;
         let count = self.driver.service(DETACH, self.turn, Some(batch), None);
+        // The pipeline has released its lock. Consume the callback loss
+        // interval and its peer identity together before recording either loss.
+        with_lifecycle(|owner| {
+            let turn = &mut self.turn;
+            owner.losses.detach(
+                &mut turn.dropped,
+                &mut turn.callback_first,
+                &mut turn.callback_last,
+            );
+            turn.generation = owner.link_view().generation;
+            owner.peer(&mut turn.address_type, &mut turn.address);
+        });
         self.report_loss(
             SCALE_REASON_HANDOFF_LOSS,
             self.turn.handoff_first,

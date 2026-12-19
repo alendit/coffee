@@ -48,6 +48,7 @@ const CAPACITY: usize = 16;
 const ATTEMPT: u8 = 6;
 pub(super) const FAILURE: u8 = 7;
 pub(super) const DISCONNECT: u8 = 8;
+#[cfg(any(not(target_arch = "xtensa"), feature = "ble-diagnostics"))]
 const MATCHED: u8 = 1 << 3;
 
 #[repr(C)]
@@ -156,6 +157,7 @@ impl History {
         }
     }
 
+    #[cfg(any(not(target_arch = "xtensa"), feature = "ble-diagnostics"))]
     pub fn complete(&mut self, kind: u8, time_us: u64, handle: u16, generation: u32, status: i32) {
         let mut event = Event {
             time_us,

@@ -7,12 +7,6 @@ static int detach_samples(coffee_radio_turn_t *turn, coffee_scale_raw_frame_t *b
         &turn->handoff_first, &turn->handoff_last);
     portEXIT_CRITICAL(&pipeline_mux);
 
-    portENTER_CRITICAL(&owner_mux);
-    coffee_scale_detach_losses_locked(&turn->dropped,
-        &turn->callback_first, &turn->callback_last);
-    turn->generation = coffee_scale_link_locked().generation;
-    (void)coffee_scale_peer_locked(&turn->address_type, turn->address);
-    portEXIT_CRITICAL(&owner_mux);
     return (int)count;
 }
 

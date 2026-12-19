@@ -225,6 +225,7 @@ unsafe extern "C" fn coffee_scale_drops_locked(
     }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_detach_losses_locked(
     cursor: &mut u32,

@@ -6,6 +6,7 @@
 #include <string.h>
 #include "scale_host.h"
 
+static bool connecting;
 static unsigned expire, fences, parked, started, wakes, requests, callbacks,
     records, publications, rearms, connections;
 static const uint8_t address[6] = { 6, 5, 4, 3, 2, 1 };
@@ -65,6 +66,12 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
                    coffee_scale_raw_frame_t *batch,
                    const coffee_shot_scale_event_t *event) {
     assert(!owner_mux);
+    // Complete after CONNECT returns so the production manager has
+    // published the dialing peer before the asynchronous reply arrives.
+    if (connecting) {
+        connecting = false;
+        scale_complete(7, connections);
+    }
     switch (command) {
     case COFFEE_RADIO_DEADLINES:
         turn->now_us = wakes >= 4 ? 2700000 : 100000;
@@ -93,7 +100,12 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
         if (expire == 4) return 0;
         return 1;
     case COFFEE_RADIO_DEQUEUE:
-        if (!requests++) { scale_select(); turn->dial = true; }
+        if (!requests++) {
+            scale_select();
+            turn->address_type = 1;
+            memcpy(turn->address, address, 6);
+            turn->dial = true;
+        }
         return 1;
     case COFFEE_RADIO_CALLBACK:
         if (expire == 4) return 0;
@@ -106,13 +118,15 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
         if (callbacks++ == COFFEE_RADIO_CALLBACKS) {
             assert(turn->sequence == 6);
             scale_select();
+            turn->address_type = 1;
+            memcpy(turn->address, address, 6);
             turn->dial = true;
         }
         return 1;
     case COFFEE_RADIO_CONNECT:
         ++connections;
         assert(turn->generation == connections);
-        scale_complete(7, connections);
+        connecting = true;
         return 0;
     case COFFEE_RADIO_CLOCK:
         if (wakes == 6) turn->now_us = 2700003;
@@ -131,9 +145,6 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
         } else if (wakes == 5) {
             tare_receipt(2, 140, 1);
         }
-        coffee_scale_detach_losses_locked(&turn->dropped, &turn->callback_first, &turn->callback_last);
-        turn->address_type = 1;
-        memcpy(turn->address, address, 6);
         return (int)coffee_scale_handoff_take(batch,
             COFFEE_SCALE_HANDOFF_CAPACITY, &turn->lost,
             &turn->handoff_first, &turn->handoff_last);
@@ -152,6 +163,7 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
             assert(event->detail_status == 89);
             if (records == 12) {
                 assert(event->reason == COFFEE_SHOT_SCALE_REASON_HOST_FAILURE);
+                assert(event->address_type == 1 && !memcmp(event->address, address, 6));
                 assert(event->quality_flags == COFFEE_SHOT_SCALE_QUALITY_HOST_FAILURE);
                 assert(event->received_us == 2700002 && !event->request_id);
             } else {

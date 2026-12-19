@@ -390,7 +390,7 @@ ROOTS = OTA_COMMON | {
     "coffee_scale_peer_locked",
     "coffee_scale_reserve_scan_locked",
     "coffee_scale_reserve_selection_locked",
-    "coffee_scale_missed_locked", "coffee_scale_drops_locked", "coffee_scale_detach_losses_locked",
+    "coffee_scale_missed_locked", "coffee_scale_drops_locked",
     "coffee_scale_selected_locked",
     "coffee_scale_submitted_locked",
     "coffee_tare_step", "coffee_scale_admit_tare_locked",
