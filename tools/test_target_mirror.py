@@ -28,7 +28,7 @@ class TargetMirrorNativeTests(unittest.TestCase):
         source = read_native_source("data_plane.cpp")
         helpers = "\n".join((
             extract(source, 'extern "C" int32_t coffee_start_target() {',
-                    'extern "C" void coffee_start_reset_capture('),
+                    'extern "C" void coffee_start_bind('),
             extract(source, 'extern "C" bool coffee_data_plane_set_target_profile(',
                     'extern "C" uint32_t coffee_data_plane_set_target('),
             extract(source, 'extern "C" uint32_t coffee_data_plane_set_target(',

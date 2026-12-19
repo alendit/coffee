@@ -5,12 +5,14 @@ use super::*;
 use crate::Context;
 use calendar::{Schedule, allows_sleep};
 use core::ptr::NonNull;
+use presentation_adapter::{clock, locked};
 
 #[repr(u8)]
 #[derive(Default)]
 enum Operation {
     #[default]
     Open,
+    Delay,
     Refresh,
     SoundSample,
     Playing,
@@ -31,26 +33,20 @@ enum Operation {
     PushBlank,
     Inputs,
     Clock,
-    Power,
     Compare,
     Acquire,
     Signature,
     Remember,
-    Skip,
     Layout,
     Present,
-    Record,
     Capture,
     Sleep,
-    Sleeping,
-    Rendered,
     Wake,
     Rebase,
     Button,
     Workspace,
     Release,
     Speaker,
-    Activate,
     Abort,
 }
 
@@ -64,7 +60,6 @@ enum Fault {
 struct Failure {
     stage: *const core::ffi::c_char,
     detail: *const core::ffi::c_char,
-    count_error: bool,
 }
 
 #[inline(never)]
@@ -89,8 +84,10 @@ fn abort(service: Service, turn: &mut Exchange, fault: Fault) {
     let mut failure = Failure {
         stage: stage.as_ptr(),
         detail: detail.as_ptr(),
-        count_error,
     };
+    if count_error {
+        locked(|state| state.counters.canvas_error());
+    }
     turn.operation = Operation::Abort;
     // No workspace remains live. Lend the diagnostic only
     // for the final service call, which deletes this worker on target.
@@ -105,8 +102,6 @@ struct Exchange {
     utc: i64,
     generation: u32,
     operation: Operation,
-    reason: Reason,
-    manual: bool,
     result: bool,
     unchanged: bool,
     acquired: bool,
@@ -115,16 +110,14 @@ struct Exchange {
     orientation: orientation::Turn,
     update: *mut canvas::update::Update<'static>,
     update_record: *mut crate::ota::DisplayRecord,
-    rendered: u64,
-    finished: u64,
 }
 
 const _: () = assert!(
     size_of::<Exchange>()
         == if cfg!(target_pointer_width = "32") {
-            160
+            144
         } else {
-            168
+            152
         }
         && core::mem::offset_of!(Exchange, orientation) == 120
         && core::mem::offset_of!(Exchange, operation) == 60
@@ -177,7 +170,8 @@ impl<'a> Panel<'a> {
         }
         panel.perform(Speaker)?;
         panel.turn.audio.ready = panel.turn.result;
-        panel.perform(Activate)?;
+        handoff::presented(true);
+        capture_adapter::activate();
         panel.turn.input.awake = true;
         panel.perform(Rebase)?;
         if panel.turn.audio.ready {
@@ -253,13 +247,16 @@ impl<'a> Panel<'a> {
 
     // A failed acquisition must leave the panel asleep. Only a fully
     // composed layout or overlay reaches this point.
-    fn present(&mut self) -> Option<()> {
-        self.perform(Operation::Rendered)?;
+    fn present(&mut self) -> Option<(u64, u64)> {
+        let rendered = clock();
         if !self.turn.input.awake {
             self.perform(Operation::Wake)?;
+            handoff::presented(true);
+            locked(|state| presentation::wake(&mut state.counters, clock()));
             self.turn.input.awake = true;
         }
-        self.perform(Operation::Present)
+        self.perform(Operation::Present)?;
+        Some((rendered, clock()))
     }
 
     fn perform(&mut self, operation: Operation) -> Option<()> {
@@ -280,12 +277,16 @@ struct Owner {
 impl Owner {
     fn cycle(&mut self, panel: &mut Panel<'_>) -> Option<()> {
         use Operation::*;
+        panel.perform(Delay)?;
+        let started = clock();
+        locked(|state| state.begin(started));
         panel.perform(Refresh)?;
         panel.sound(&mut self.speaker)?;
         if panel.orient()? {
             coffee_display_applied(&mut self.display, ROTATED, 0, false);
             return Some(());
         }
+        presentation_adapter::inputs(&mut panel.turn.input);
         panel.perform(Inputs)?;
         panel.refresh_update();
         if !panel.turn.orientation.touch {
@@ -295,39 +296,41 @@ impl Owner {
         let overlay = panel.update().and_then(|u| u.view());
         panel.turn.input.overlay = overlay.is_some();
         let plan = coffee_display_plan(&mut self.display, &panel.turn.input);
-        panel.turn.manual = plan.manual;
-        panel.turn.reason = plan.reason;
+        let mut reason = plan.reason;
         if plan.reason == Reason::Idle {
             let sleep = settings::sleep();
             if sleep.enabled && sleep.scheduled {
                 panel.perform(Clock)?;
             }
             if !allows_sleep(&mut self.schedule, &sleep, panel.turn.utc) {
-                panel.turn.reason = Reason::KeptAwake;
+                reason = Reason::KeptAwake;
             }
         }
-        panel.perform(Power)?;
-        if panel.turn.reason == Reason::Idle {
+        locked(|state| presentation::plan(&mut state.counters, reason, plan.manual));
+        if reason == Reason::Idle {
             if panel.turn.input.awake {
                 panel.perform(Sleep)?;
+                handoff::presented(false);
+                locked(|state| {
+                    presentation::sleep(&mut state.counters, &panel.turn.input, clock())
+                });
                 panel.turn.input.awake = false;
             }
-            panel.perform(Sleeping)?;
+            locked(|state| state.counters.skip(true));
             return panel.perform(Capture);
         }
 
         if plan.draw == Draw::IfChanged {
             panel.perform(Compare)?;
             if panel.turn.unchanged {
-                panel.perform(Skip)?;
+                locked(|state| state.counters.skip(false));
                 return panel.perform(Capture);
             }
         }
         let presented;
         if plan.draw == Draw::Overlay {
-            presented = true;
             let installing = panel.update()?.paint(overlay?);
-            panel.present()?;
+            presented = Some(panel.present()?);
             coffee_display_applied(&mut self.display, OVERLAY, 0, false);
             if installing {
                 panel.update()?.presented();
@@ -339,16 +342,18 @@ impl Owner {
             }
             panel.perform(Signature)?;
             let unchanged = plan.draw != Draw::Redraw && self.signature == panel.turn.signature;
-            presented = !unchanged;
             if !unchanged {
+                panel.turn.input.stale =
+                    locked(|state| coffee_display_ui_stale(state.ui.available));
                 panel.perform(Layout)?;
             }
             panel.perform(Remember)?;
-            if unchanged {
-                panel.perform(Skip)?;
+            presented = if unchanged {
+                locked(|state| state.counters.skip(false));
+                None
             } else {
-                panel.present()?;
-            }
+                Some(panel.present()?)
+            };
             self.signature = panel.turn.signature;
             coffee_display_applied(
                 &mut self.display,
@@ -357,12 +362,11 @@ impl Owner {
                 panel.turn.input.stale,
             );
         }
-        if presented {
-            panel.perform(Record)?;
-            if panel.turn.result {
+        if let Some((rendered, finished)) = presented {
+            if locked(|state| state.finish(rendered, finished)) {
                 panel.perform(Rebase)?;
             }
-            super::capture_adapter::present(panel.turn.finished);
+            capture_adapter::present(finished);
         }
         panel.perform(Capture)
     }

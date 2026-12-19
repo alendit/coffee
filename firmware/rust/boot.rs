@@ -112,7 +112,7 @@ impl Startup {
             crate::jobs::restore_target(),
             None,
         );
-        io::reset_capture();
+        crate::display::reset_capture();
         entering(c"startup_queues_enter");
         let queues = io::Queues::allocate()?;
         ready(c"startup_queues_ready");

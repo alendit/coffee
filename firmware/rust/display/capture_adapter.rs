@@ -154,7 +154,17 @@ unsafe extern "C" fn coffee_data_plane_display_capture_release(
     unsafe { access(id, runtime, Capture::release) }
 }
 
-// Startup holds the capture mutex when resetting availability.
+#[inline(never)]
+pub(super) fn activate() {
+    locked(WAIT, |state| state.open(true));
+}
+
+#[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+pub(crate) fn reset() {
+    locked(WAIT, |state| state.open(false));
+}
+
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_display_capture_open_locked(ready: bool) {
     unsafe { (&mut *STATE.0.get()).open(ready) }

@@ -363,7 +363,16 @@ extern "C" int32_t coffee_start_target() {
     have_target = true;
     return 940;
 }
-extern "C" void coffee_start_reset_capture() { assert(have_target); }
+static bool capture_held;
+extern "C" bool coffee_display_capture_lock(uint32_t wait) {
+    assert(have_target && !capture_held && wait == UINT32_MAX);
+    capture_held = true;
+    return true;
+}
+extern "C" void coffee_display_capture_unlock() {
+    assert(capture_held);
+    capture_held = false;
+}
 extern "C" void coffee_start_bind(void *events, void *jobs, void *logs, void *ota) {
     assert(!bound && have_target && ready_queues);
     queues[1] = static_cast<QueueHandle_t>(events);

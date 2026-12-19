@@ -29,14 +29,15 @@ struct Input {
     uint32_t generation, idle_ms;
     bool button, overlay, awake, stale;
 };
+#ifndef ESP_PLATFORM
 extern "C" void coffee_panel_inputs_locked(Input *, uint64_t now);
-extern "C" bool coffee_panel_stale_locked();
+#endif
 enum class Operation : uint8_t {
-    Open, Refresh, SoundSample, Playing, Volume, StopSpeaker, StartSpeaker, Play, Inspect, LockUi, Begin, Configure, Allocate,
+    Open, Delay, Refresh, SoundSample, Playing, Volume, StopSpeaker, StartSpeaker, Play, Inspect, LockUi, Begin, Configure, Allocate,
     Restore, Reject, Clear, Commit, UnlockUi, PushBlank, Inputs,
-    Clock, Power, Compare, Acquire, Signature, Remember, Skip,
-    Layout, Present, Record, Capture, Sleep, Sleeping, Rendered, Wake, Rebase, Button,
-    Workspace, Release, Speaker, Activate, Abort
+    Clock, Compare, Acquire, Signature, Remember,
+    Layout, Present, Capture, Sleep, Wake, Rebase, Button,
+    Workspace, Release, Speaker, Abort
 };
 // Only the platform clock is supplied outside the Rust observation owner.
 struct alignas(8) Audio {
@@ -46,7 +47,6 @@ struct alignas(8) Audio {
 static_assert(sizeof(Audio) == 48, "speaker exchange");
 struct Failure {
     const char *stage, *detail;
-    bool count_error;
 };
 struct Exchange {
     Input input;
@@ -54,8 +54,7 @@ struct Exchange {
     int64_t utc;
     uint32_t generation;
     Operation operation;
-    PowerReason reason;
-    bool manual, result, unchanged, acquired;
+    bool result, unchanged, acquired;
     uint8_t speaker_value;
     Audio audio;
     struct {
@@ -65,9 +64,8 @@ struct Exchange {
         int32_t width, height;
     } orientation;
     void *update, *update_record;
-    uint64_t rendered, finished;
 };
-static_assert(sizeof(Exchange) == (sizeof(void *) == 4 ? 160 : 168) && offsetof(Exchange, orientation) == 120 &&
+static_assert(sizeof(Exchange) == (sizeof(void *) == 4 ? 144 : 152) && offsetof(Exchange, orientation) == 120 &&
     offsetof(Exchange, operation) == 60, "panel exchange");
 struct Driver {
     void *(*service)(void *, Exchange *);

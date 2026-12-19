@@ -8,6 +8,8 @@ mod canvas;
 mod capture;
 #[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
 mod capture_adapter;
+#[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+pub(crate) use capture_adapter::reset as reset_capture;
 #[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
 mod compose_adapter;
 #[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
@@ -26,6 +28,11 @@ mod model_adapter;
 mod number;
 #[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
 mod observe;
+// Reduced host builds expose status readers without linking the worker.
+#[cfg_attr(
+    not(any(target_arch = "xtensa", feature = "screen-host")),
+    allow(dead_code)
+)]
 mod presentation;
 mod presentation_adapter;
 #[cfg(any(target_arch = "xtensa", feature = "machine-host"))]

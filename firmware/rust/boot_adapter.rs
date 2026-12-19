@@ -81,8 +81,6 @@ unsafe extern "C" {
     pub(super) safe fn wake_init() -> bool;
     #[link_name = "coffee_start_ring"]
     pub(super) safe fn ring() -> bool;
-    #[link_name = "coffee_start_reset_capture"]
-    pub(super) safe fn reset_capture();
     fn coffee_start_reserve(resource: u8, input: Option<Handle>) -> Option<Handle>;
     fn coffee_start_release(resource: u8, token: Handle);
     fn coffee_start_bind(events: Handle, jobs: Handle, logs: Handle, ota: Handle);

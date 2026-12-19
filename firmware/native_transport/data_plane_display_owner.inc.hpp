@@ -163,34 +163,9 @@ static void display_speaker(coffee_display_timing::Exchange &turn) {
                         "speaker unavailable");
 }
 
-static void display_activate() {
-    portENTER_CRITICAL(&s_lock);
-    coffee_panel_power(true);
-    portEXIT_CRITICAL(&s_lock);
-    if (display_capture_take(portMAX_DELAY)) {
-        coffee_display_capture_open_locked(true);
-        xSemaphoreGive(s_display_capture_mutex);
-    }
-}
-
-extern "C" {
-void coffee_panel_cycle_locked(uint64_t);
-bool coffee_panel_finish_locked(uint64_t, uint64_t);
-void coffee_panel_skip_locked(bool asleep);
-void coffee_panel_canvas_error_locked();
-void coffee_panel_plan_locked(coffee_display_timing::PowerReason, bool);
-void coffee_panel_sleep_locked(const coffee_display_timing::Input *, uint64_t);
-void coffee_panel_wake_locked(uint64_t);
-}
-
 extern "C" __attribute__((noinline)) void coffee_panel_abort(
         const coffee_display_timing::Failure *failure) {
     coffee_startup_diagnostics_worker(failure->stage, "display", "degraded", failure->detail);
-    if (failure->count_error) {
-        portENTER_CRITICAL(&s_lock);
-        coffee_panel_canvas_error_locked();
-        portEXIT_CRITICAL(&s_lock);
-    }
     vTaskDelete(nullptr);
 }
 
@@ -223,15 +198,10 @@ extern "C" void *coffee_panel_service(void *workspace,
     case Operation::Speaker:
         display_speaker(*turn);
         break;
-    case Operation::Activate:
-        display_activate();
+    case Operation::Delay:
+        vTaskDelayUntil(&task->last_frame, pdMS_TO_TICKS(200));
         break;
     case Operation::Refresh: {
-        vTaskDelayUntil(&task->last_frame, pdMS_TO_TICKS(200));
-        const uint64_t cycle_started = now_us();
-        portENTER_CRITICAL(&s_lock);
-        coffee_panel_cycle_locked(cycle_started);
-        portEXIT_CRITICAL(&s_lock);
         display_refresh_model(*render_state);
         break;
     }
@@ -321,9 +291,6 @@ extern "C" void *coffee_panel_service(void *workspace,
         turn->input.button = M5.BtnB.wasPressed();
         break;
     case Operation::Inputs: {
-        portENTER_CRITICAL(&s_lock);
-        coffee_display_timing::coffee_panel_inputs_locked(&input, now_us());
-        portEXIT_CRITICAL(&s_lock);
         task->update.surface = display_surface(canvas);
         turn->update = &task->update;
         turn->update_record = &task->update_record;
@@ -332,23 +299,8 @@ extern "C" void *coffee_panel_service(void *workspace,
     case Operation::Clock:
         turn->utc = time(nullptr);
         break;
-    case Operation::Power:
-        portENTER_CRITICAL(&s_lock);
-        coffee_panel_plan_locked(turn->reason, turn->manual);
-        portEXIT_CRITICAL(&s_lock);
-        break;
     case Operation::Sleep:
         M5.Display.sleep();
-        coffee_panel_power(false);
-        portENTER_CRITICAL(&s_lock);
-        coffee_panel_sleep_locked(&input, now_us());
-        portEXIT_CRITICAL(&s_lock);
-        break;
-    case Operation::Sleeping:
-    case Operation::Skip:
-        portENTER_CRITICAL(&s_lock);
-        coffee_panel_skip_locked(turn->operation == Operation::Sleeping);
-        portEXIT_CRITICAL(&s_lock);
         break;
     case Operation::Compare:
         turn->unchanged = coffee_display_unchanged(render_state);
@@ -365,33 +317,17 @@ extern "C" void *coffee_panel_service(void *workspace,
         coffee_display_remember(render_state);
         break;
     case Operation::Layout: {
-        portENTER_CRITICAL(&s_lock);
-        input.stale = coffee_display_timing::coffee_panel_stale_locked();
-        portEXIT_CRITICAL(&s_lock);
         display_render_pass(&canvas, layout.commands, layout.count, &layout.graph, *render_state, input.stale);
         break;
     }
-    case Operation::Rendered:
-        turn->rendered = now_us();
-        break;
     case Operation::Wake:
         M5.Display.wakeup();
-        coffee_panel_power(true);
-        portENTER_CRITICAL(&s_lock);
-        coffee_panel_wake_locked(now_us());
-        portEXIT_CRITICAL(&s_lock);
         break;
     case Operation::Present:
         M5.Display.startWrite();
         canvas.pushSprite(0, 0);
         M5.Display.endWrite();
         M5.Display.waitDisplay();
-        turn->finished = now_us();
-        break;
-    case Operation::Record:
-        portENTER_CRITICAL(&s_lock);
-        turn->result = coffee_panel_finish_locked(turn->rendered, turn->finished);
-        portEXIT_CRITICAL(&s_lock);
         break;
     case Operation::Rebase:
         task->last_frame = xTaskGetTickCount();

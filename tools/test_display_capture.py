@@ -428,7 +428,6 @@ extern "C" void coffee_data_plane_control_owner_wake_ui(void) {
 extern "C" const char coffee_firmware_version[] = "20260718094325";
 uint64_t now_us() { g_now += 1000; return g_now; }
 extern "C" uint64_t coffee_slot_clock() {
-    assert(activity_locked || ui_lock);
     return now_us();
 }
 TickType_t xTaskGetTickCount() { return g_tick; }
@@ -536,8 +535,8 @@ struct FakeDisplay {
     bool wrong_size = false;
     int width() const { return failure_mode == 1 ? 0 : rotation & 1 ? 320 : wrong_size ? 239 : 240; }
     int height() const { return rotation & 1 ? 240 : 320; }
-    void sleep() { ++sleep_calls; awake = false; }
-    void wakeup() { ++wakeup_calls; awake = true; }
+    void sleep() { assert(!activity_locked && awake); ++sleep_calls; awake = false; }
+    void wakeup() { assert(!activity_locked && !awake); ++wakeup_calls; awake = true; }
     void startWrite() {}
     void endWrite() {}
     void waitDisplay() {

@@ -171,7 +171,8 @@ extern "C" void coffee_layout_unlock() {
 }
 // The installed profile must suppress the legacy NVS read entirely.
 extern "C" int32_t coffee_start_target() { abort(); }
-extern "C" void coffee_start_reset_capture() {}
+extern "C" bool coffee_display_capture_lock(uint32_t wait) { return wait == UINT32_MAX; }
+extern "C" void coffee_display_capture_unlock() {}
 extern "C" void *coffee_start_reserve(uint8_t kind, void *owner) {
     assert(kind < sizeof(reserved) && !reserved[kind]);
     if (kind == COFFEE_BOOT_JSON) {

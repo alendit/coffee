@@ -296,13 +296,6 @@ extern "C" int32_t coffee_start_target() {
     return result == ESP_OK ? value : -1;
 }
 
-extern "C" void coffee_start_reset_capture() {
-    if (display_capture_take(portMAX_DELAY)) {
-        coffee_display_capture_open_locked(false);
-        xSemaphoreGive(s_display_capture_mutex);
-    }
-}
-
 extern "C" void coffee_start_bind(void *events, void *jobs, void *logs, void *ota) {
     s_shot_event_queue = static_cast<QueueHandle_t>(events);
     s_shot_job_queue = static_cast<QueueHandle_t>(jobs);

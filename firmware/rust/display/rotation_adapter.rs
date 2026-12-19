@@ -14,8 +14,7 @@ unsafe fn locked<T>(f: impl FnOnce(&mut Rotation) -> T) -> T {
     f(unsafe { &mut *STATE.0.get() })
 }
 
-// The panel driver reports the completed transition at the hardware
-// boundary, before transferring pixels or releasing the status lock.
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 extern "C" fn coffee_panel_power(awake: bool) {
     super::handoff::presented(awake);
