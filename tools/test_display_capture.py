@@ -319,6 +319,7 @@ static bool g_publish_during_acquire = false;
 static bool g_fail_first_wake_acquire = false;
 static bool g_inject_remote_wake = false;
 static bool g_inject_ota_on_second_frame = false;
+static bool g_dual_slot = false;
 static bool g_inject_confirm_after_ota = false;
 static bool g_fail_first_ota_restore_acquire = false;
 static int g_render_count = 0;
@@ -476,7 +477,17 @@ void vTaskDelayUntil(TickType_t *last, TickType_t interval) {
         coffee_display_capture_status_t status = {};
         assert(coffee_data_plane_display_capture_request(capture_id, capture_runtime,
             &status) == COFFEE_DISPLAY_CAPTURE_OK);
-        if (g_inject_ota_on_second_frame) {
+        if (g_dual_slot) {
+            coffee_usb_ota_poc_record_t slots = {};
+            coffee_usb_ota_poc_upload_t upload = {};
+            constexpr char newer[] =
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+            assert(coffee_usb_ota_poc_record_init(&slots, 1024, transaction, transaction));
+            assert(coffee_usb_ota_poc_begin_upload(&slots, 1024, newer, newer, false, &upload));
+            assert(coffee_usb_ota_poc_finish_upload(&slots, &upload, 1024, newer, newer));
+            assert(coffee_usb_ota_poc_prepare_activation(&slots));
+            coffee_update_loaded(COFFEE_USB_OTA_POC_LOOKUP_PRESENT, &slots);
+        } else if (g_inject_ota_on_second_frame) {
             coffee_update_request_t request = {};
             request.size_bytes = 1024;
             memcpy(request.transaction_id, transaction, sizeof(transaction));
@@ -485,7 +496,10 @@ void vTaskDelayUntil(TickType_t *last, TickType_t interval) {
             assert(coffee_update_waiting(transaction, 0, 100));
         }
     }
-    if (g_delay_calls == 3 && g_inject_confirm_after_ota) {
+    if (g_delay_calls == 3 && g_dual_slot) {
+        // A failed observation must discard the previous frame's valid scratch.
+        coffee_update_loaded(COFFEE_USB_OTA_POC_LOOKUP_CORRUPT, nullptr);
+    } else if (g_delay_calls == 3 && g_inject_confirm_after_ota) {
         assert(!coffee_update_waiting(transaction, 0, 100));
         coffee_ota_upload_status_t latest = {};
         assert(coffee_data_plane_ota_status(nullptr, &latest));
@@ -895,7 +909,7 @@ static void run_explicit_wake_case(bool busy_mailbox = false) {
     g_fail_first_wake_acquire = false;
 }
 
-static void run_ota_overlay_capture_case() {
+static void run_ota_overlay_capture_case(bool dual = false) {
     coffee_display_capture_open_locked(false);
     s_snapshot = {};
     s_status = {};
@@ -919,7 +933,8 @@ static void run_ota_overlay_capture_case() {
     M5.Display.awake = true;
     g_inject_sleep = true;
     g_inject_remote_wake = false;
-    g_inject_ota_on_second_frame = true;
+    g_dual_slot = dual;
+    g_inject_ota_on_second_frame = !dual;
     g_inject_confirm_after_ota = true;
     g_fail_first_ota_restore_acquire = true;
     run_panel();
@@ -939,7 +954,8 @@ static void run_ota_overlay_capture_case() {
     assert(captured_pixels[1] == 99); // Capture froze the OTA frame.
     assert(memcmp(captured_pixels.data(), g_presented.data(),
                   g_presented.size()) != 0); // Frozen capture is the prior OTA frame.
-    assert(!coffee_update_waiting(transaction, 0, 100));
+    assert(coffee_update_waiting(transaction, 0, 100) == dual);
+    g_dual_slot = false;
     g_inject_ota_on_second_frame = false;
     g_inject_confirm_after_ota = false;
     g_fail_first_ota_restore_acquire = false;
@@ -1488,6 +1504,7 @@ int main() {
     run_explicit_wake_case(); // Explicit wake is consumed by the display owner only.
     run_explicit_wake_case(true); // Failed acquisition defers wake until a complete frame.
     run_ota_overlay_capture_case(); // OTA draws and captures without Python/UI activity.
+    run_ota_overlay_capture_case(true); // Pending slot followed by an unreadable record.
     assert(M5.Speaker.begin_calls == 0 && M5.Speaker.end_calls == 0);
     assert(M5.Speaker.played.empty()); // Panel sleep/wake leaves machine standby unchanged.
     // The real display loop queues each cue once even with no UI publication.

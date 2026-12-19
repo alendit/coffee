@@ -128,6 +128,7 @@ struct DisplayTaskState {
     } update;
     M5Canvas canvas{&M5.Display};
     TickType_t last_frame = 0;
+    coffee_usb_ota_poc_record_t update_record;
     DisplayTaskState() = default;
     DisplayTaskState(const DisplayTaskState &) = delete;
     DisplayTaskState &operator=(const DisplayTaskState &) = delete;
@@ -340,11 +341,9 @@ extern "C" void *coffee_panel_service(void *workspace,
         portENTER_CRITICAL(&s_lock);
         coffee_display_timing::coffee_panel_inputs_locked(&input, now_us());
         portEXIT_CRITICAL(&s_lock);
-        auto &update = task->update;
-        memset(&update.status, 0, sizeof(update.status));
-        turn->result = coffee_data_plane_ota_status(nullptr, &update.status);
-        update.surface = display_surface(canvas);
-        turn->update = &update;
+        task->update.surface = display_surface(canvas);
+        turn->update = &task->update;
+        turn->update_record = &task->update_record;
         break;
     }
     case Operation::Clock:

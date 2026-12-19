@@ -116,12 +116,18 @@ struct Exchange {
     audio: sound::Audio,
     orientation: orientation::Turn,
     update: *mut canvas::update::Update<'static>,
+    update_record: *mut crate::ota::DisplayRecord,
     rendered: u64,
     finished: u64,
 }
 
 const _: () = assert!(
-    size_of::<Exchange>() == 160
+    size_of::<Exchange>()
+        == if cfg!(target_pointer_width = "32") {
+            160
+        } else {
+            168
+        }
         && core::mem::offset_of!(Exchange, orientation) == 120
         && core::mem::offset_of!(Exchange, operation) == 60
 );
@@ -219,6 +225,26 @@ impl<'a> Panel<'a> {
         Some(())
     }
 
+    fn refresh_update(&mut self) {
+        // SAFETY: Inputs provides separate, aligned PSRAM slots for the
+        // detached record and the display update. The first field of
+        // repr(C) Update is the status output. Its canvas is initialized
+        // by the driver. Expose the pair only after a successful write.
+        let valid = unsafe {
+            let out = self
+                .turn
+                .update
+                .cast::<core::mem::MaybeUninit<crate::snapshots::UploadStatus>>();
+            match (out.as_mut(), self.turn.update_record.as_mut()) {
+                (Some(status), Some(record)) => crate::ota::display_status(status, record),
+                _ => false,
+            }
+        };
+        if !valid {
+            self.turn.update = core::ptr::null_mut();
+        }
+    }
+
     // The port lends this task-private PSRAM slot until the next
     // refresh. End the borrow before every driver operation.
     fn update(&mut self) -> Option<&mut canvas::update::Update<'static>> {
@@ -263,9 +289,7 @@ impl Owner {
             return Some(());
         }
         panel.perform(Inputs)?;
-        if !panel.turn.result {
-            panel.turn.update = core::ptr::null_mut();
-        }
+        panel.refresh_update();
         if !panel.turn.orientation.touch {
             panel.perform(Button)?;
         }

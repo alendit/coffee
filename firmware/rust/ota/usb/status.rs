@@ -11,10 +11,20 @@ use crate::ota::{record::valid_id, update_adapter::view::locked};
 use core::mem::MaybeUninit;
 
 pub(in crate::ota) fn observe(key: Option<&Id>, out: &mut MaybeUninit<UploadStatus>) -> bool {
+    let mut record = Authority::EMPTY;
+    observe_into(key, out, &mut record)
+}
+
+// Both callers use the same lock and the same detached validation. The
+// display has a persistent scratch slot and need not stack the record.
+fn observe_into(
+    key: Option<&Id>,
+    out: &mut MaybeUninit<UploadStatus>,
+    authority: &mut Authority,
+) -> bool {
     // SD requires lowercase hexadecimal. The USB record format accepts
     // either case. Parse before the lock, then read one consistent state.
     let legacy_key = key.is_none_or(valid_id);
-    let mut authority = Authority::EMPTY;
     let mut progress = None;
     let immediate = locked(|owner| {
         if owner.slots.absent() {
@@ -23,11 +33,17 @@ pub(in crate::ota) fn observe(key: Option<&Id>, out: &mut MaybeUninit<UploadStat
         let Some(record) = owner.slots.present() else {
             return Some(false);
         };
-        authority = *record;
+        *authority = *record;
         progress = owner.usb.snapshot();
         None
     });
     immediate.unwrap_or_else(|| authority.status(key, progress.as_ref(), out))
+}
+
+#[cfg(any(feature = "screen-host", target_arch = "xtensa"))]
+#[inline(never)]
+pub(crate) fn display_status(out: &mut MaybeUninit<UploadStatus>, record: &mut Authority) -> bool {
+    observe_into(None, out, record)
 }
 
 impl Authority {

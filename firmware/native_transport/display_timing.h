@@ -64,10 +64,10 @@ struct Exchange {
         bool touch, paused;
         int32_t width, height;
     } orientation;
-    void *update;
+    void *update, *update_record;
     uint64_t rendered, finished;
 };
-static_assert(sizeof(Exchange) == 160 && offsetof(Exchange, orientation) == 120 &&
+static_assert(sizeof(Exchange) == (sizeof(void *) == 4 ? 160 : 168) && offsetof(Exchange, orientation) == 120 &&
     offsetof(Exchange, operation) == 60, "panel exchange");
 struct Driver {
     void *(*service)(void *, Exchange *);
