@@ -627,8 +627,8 @@ any reentry. A successful replay gives no such bound.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 338 | 1,099 | 229 | 109 | 3,406 | 131 |
-| Bluetooth diagnostics | 391 | 1,158 | 282 | 109 | 3,413 | 131 |
+| Standard | 334 | 1,101 | 225 | 109 | 3,417 | 131 |
+| Bluetooth diagnostics | 384 | 1,157 | 275 | 109 | 3,423 | 131 |
 
 The additional walks contain 135 Wi-Fi functions and 73
 hardware reset functions. They share code with the platform graph.
@@ -739,26 +739,32 @@ driver state on the stack through discovery. Its internal peak reached
 992 bytes. The [task adapter](../firmware/rust/scale/manager_adapter.rs) now
 keeps that state beside the notification batch in one static slot.
 The single-consumer guard protects the slot. The [manager](../firmware/rust/scale/manager.rs)
-uses 800 bytes in Rust under the unchanged 880-byte limit.
+uses 752 bytes in Rust under the unchanged 880-byte limit.
 After moving host resets and write receipts into Rust, diagnostic
 build `20261219194235` needed 1,024 bytes along the failure path.
 Separating sample and reset reporting reduced that to 896 in build
 `20261219194704`. Placing the filter history in the same exclusive
 slot removed the remaining excess. The linked slot grew from 624 to
 712 bytes of static RAM. The full manager path including drivers fell
-from 3,040 to 2,736 bytes. The linked walk follows startup through the lifecycle lock, NimBLE initialization
+from 3,040 to 2,736 bytes in build `20261219195956`. With disconnect
+recording, callback loss recovery and scan completion inside the Rust
+manager, the current peak is 2,736 bytes. Two platform status codes bring
+the slot to 720 bytes. GATT negotiation and command
+receipts release their temporary storage before recovery starts.
+The linked walk follows startup through the lifecycle lock, NimBLE initialization
 and host task creation. Each separate [lifecycle entry](../firmware/rust/scale/lifecycle_adapter.rs)
 uses at most 208 Rust bytes. The [discovery entries](../firmware/rust/scale/lifecycle_adapter/discovery.rs)
-use at most 240 Rust bytes, including selection and scan completion.
+use at most 224 Rust bytes. The manager handles scan completion directly.
 Copying the attached peer takes 64 bytes. Detaching the matching link
-and clearing its GATT state and MTU evidence takes 144 bytes.
+and cancelling its timer and diagnostic probe takes 160 bytes. The
+link recovery entry uses 304 bytes including cleanup of probe state.
 The [notification ring](../firmware/rust/scale/handoff.rs) uses static
 storage. Its push and detach entries use 128 and 80 Rust bytes respectively.
 Recording a dropped callback, reading the totals and detaching the loss
 interval each use 32 bytes. Notification routing uses 32 bytes and
 copying all notification counters takes 48 bytes. The diagnostic
 image also includes the ATT ingress and pending-attempt probes.
-The 13 diagnostic probe operations use at most 64 Rust bytes each.
+The 10 diagnostic probe operations use at most 64 Rust bytes each.
 
 The diagnostic image links 20 [ATT trace entries](../firmware/rust/scale/trace_adapter.rs).
 The largest uses 112 bytes. Reserving packet storage uses
@@ -769,7 +775,7 @@ from 224 to 112 bytes compared with diagnostic build 20261219184702.
 The 15 [receive and link entries](../firmware/rust/scale/diagnostics_adapter.rs)
 include 32 bytes for dispatch, 48 for the status copy and 112 for sorting.
 The termination failure and disconnect paths are largest at 176 bytes.
-The offline check rejects a partial set of the 53 Bluetooth diagnostic
+The offline check rejects a partial set of the 50 Bluetooth diagnostic
 entries or a platform callback reachable from any of them. NimBLE callbacks on asynchronous SDK stacks and the
 interpreter stack at a page request are outside these bounds.
 Starting and completing a subscription readback use 32 bytes each.
@@ -1116,22 +1122,22 @@ flags, toolchain or ROM require fresh evidence.
 
 ### Standard
 
-Firmware `20261219195956` was built from `8f836ca3c1579240881fc2193c0cc77d03b1b8ec`.
+Firmware `20261219201906` was built from `c06388bd59d79b0fbe521574b33e45e8a087678c`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `b36c0d028f0641d88ac657cdb7e74a85f2c3767ccdb8e0443341dd30582b20ec` |
-| `stack-checks/result.json` | `71a02cb404be1bf2f0bbb1bb87e21d22e89e384ca38a1599ec984d6914235cf2` |
-| `recovery.elf` | `c889599043ea7dc2bffd88e2d20ea4cffd81379bcc295dcea7cbc0a6d08b5bb4` |
-| `stack-checks/recovery/result.json` | `1e1571ed711582f189cd2c05e8ece88bcbf307422bbab6b839b419586627ac99` |
+| `micropython.elf` | `01b7a4b20ae13c53b47c577eb1f39f3d0d84b387bccb8a2e49df7214ea8c98d9` |
+| `stack-checks/result.json` | `36c2723350816e217099f95733b2b28a3eb5705eb1fc6c41e27a32f131c631ba` |
+| `recovery.elf` | `857c90978dae792eeab9fd9b50df2897de0983d52b6f393b61e24e79346ea9aa` |
+| `stack-checks/recovery/result.json` | `16eca53dc7d61ad6020625a1b00adcd3786583353935ef7d9d12c20e612201fd` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261219195623` was built from `2b0c4641d7dd55ae2c1dd3b0ab04c1bf0ed3c6a0`.
+Firmware `20261219201511` was built from `d5b6f50f15c12ef10773ce68ecba685cc2f092df`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `d8c63b3b89c99d90a621f82073bcd7585a0ab9e6ee06968bb602f8d77d05792b` |
-| `stack-checks/result.json` | `0876487bd98f062cf68c3fffc0820eb05a5444e49a4e8ea230cf8ad36d56bf87` |
-| `recovery.elf` | `13b16a607d884eaa9c8dbeef39e745eba4816c0d70460f12d69b0067753c636a` |
-| `stack-checks/recovery/result.json` | `41b9a431a670e2f3f21b012f9c11b0b4595fe25b12e39873524c7816e43047ec` |
+| `micropython.elf` | `a8b48d1ae596ac6312f2666f4618f40d857e006d13197b22dba8ffefe515b1e9` |
+| `stack-checks/result.json` | `178c91616f86f74bd07f87892da51aeb27c3f89a29154670462a48192e81d0d5` |
+| `recovery.elf` | `31849253cf4c775f29e0891a07ecfb2e5524553725c6d6460df60b3e9ed3773a` |
+| `stack-checks/recovery/result.json` | `49ca5e50ec88c37ab23968de9021db18c1745712890dfd56875c3f83f3adbfae` |

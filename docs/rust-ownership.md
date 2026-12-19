@@ -84,7 +84,10 @@ The workspace reserves one scan or selection under the owner lock.
 A full queue releases that reservation and preserves the previous device.
 A disconnect can resume a request waiting for termination, while a
 request still in the queue stays there until the manager consumes it.
-The manager releases the lock before calling NimBLE.
+The [Rust manager](../firmware/rust/scale/manager/link.rs) handles host
+synchronization, scan completion, disconnect recording and the decision
+to resume discovery or schedule a retry. The manager releases the lock
+before calling NimBLE.
 
 The [connection owner](../firmware/rust/scale/lifecycle/link.rs) keeps
 the live reading, handle, generation, disconnect and termination flags,
@@ -686,7 +689,11 @@ outcome for a pending tare, then invalidates the connection and GATT
 setup. The [manager replay](../tools/native_transport/test_scale_manager.c)
 checks event order, timestamps and loss of sample validity. The
 [link replay](../tools/native_transport/test_scale_link.c) drives the
-real timer and tare owners through stale and matching replies.
+real timer and tare owners through stale and matching replies. A queued
+manual scan resumes only after a matching disconnect invalidates the
+timer, probe and pending tare. A critical callback overrun fails the
+manager and retains the loss interval for the recorder. That terminal
+case runs separately from the healthy sample and reconnect replay.
 
 The [display worker](../firmware/rust/display/worker.rs) reads the initial
 rotation, releases the lock for panel setup and checks the dimensions
@@ -703,7 +710,7 @@ side consists only of bindings and platform operations.
 | Remaining work | Representative native implementation |
 | --- | --- |
 | Display service | The [panel service](../firmware/native_transport/data_plane_display_owner.inc.hpp) still assembles the detached input snapshots and binds the render workspace to the canvas. |
-| BLE lifecycle | [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) still coordinate disconnect recovery, pending discovery and timer cancellation. The manager adapter also sequences overrun recovery. |
+| BLE lifecycle | [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) still coordinate connection completion and stream readiness. The [radio adapter](../firmware/native_transport/coffee_ble_manager.inc.h) schedules writes and translates deadlines. |
 
 The adapters must enforce initialization, alignment, lock scope and
 non-reentry. Rust lifetimes cannot enforce the end of a raw pointer loan
