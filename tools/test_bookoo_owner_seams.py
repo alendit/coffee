@@ -270,7 +270,8 @@ class NativeOwnerSeamTests(unittest.TestCase):
             subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
                             "-I", ROOT / "firmware/native_transport",
                             ROOT / "tools/native_transport" / witness,
-                            *rust_link_args(feature="scale-host", discard_unused=True), "-o", exe], check=True)
+                            *rust_link_args(feature="scale-host,sensor-host",
+                                            discard_unused=True), "-o", exe], check=True)
             subprocess.run([exe], check=True, timeout=10)
 
     def test_brew_timer_phase_reaches_connection_bound_ble_write_owner(self):

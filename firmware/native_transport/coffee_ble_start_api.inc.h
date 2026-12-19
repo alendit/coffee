@@ -130,9 +130,9 @@ static mp_obj_t coffee_ble_start(void) {
     portEXIT_CRITICAL(&owner_mux);
 
     if (initial_device_set) {
-        submit_scale_quality(COFFEE_SHOT_SCALE_REASON_DEVICE_SELECTION,
+        coffee_submit_scale_quality(COFFEE_SHOT_SCALE_REASON_DEVICE_SELECTION,
             request_started_us, 0, 0, initial_device.type,
-            initial_device.val, 1, 0, 0);
+            initial_device.val, 0, 0);
     }
     if (!startup_timer_created) {
         const esp_timer_create_args_t timer_args = {

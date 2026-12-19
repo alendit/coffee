@@ -4,8 +4,7 @@ mod link;
 use super::gatt::{Gatt, Ops};
 use super::{CAPACITY, Event, Processor, RawFrame, publication, record};
 use crate::recorder::constants::{
-    SCALE_QUALITY, SCALE_QUALITY_CALLBACK_LOSS, SCALE_QUALITY_HANDOFF_LOSS,
-    SCALE_REASON_CALLBACK_LOSS, SCALE_REASON_HANDOFF_LOSS,
+    SCALE_QUALITY, SCALE_REASON_CALLBACK_LOSS, SCALE_REASON_HANDOFF_LOSS,
 };
 use crate::snapshots::RadioTurn;
 use core::{
@@ -143,11 +142,7 @@ impl Manager<'_> {
         self.record(&Event {
             kind: SCALE_QUALITY,
             reason,
-            quality_flags: if reason == SCALE_REASON_HANDOFF_LOSS {
-                SCALE_QUALITY_HANDOFF_LOSS
-            } else {
-                SCALE_QUALITY_CALLBACK_LOSS
-            },
+            quality_flags: super::quality::flags(reason),
             received_us: first,
             loss_first_us: first,
             loss_last_us: last,

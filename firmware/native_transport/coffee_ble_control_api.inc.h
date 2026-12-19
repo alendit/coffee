@@ -38,9 +38,8 @@ static mp_obj_t coffee_ble_configure(mp_obj_t address_obj,
     remembered_device = address;
     remembered_device_set = true;
     portEXIT_CRITICAL(&owner_mux);
-    submit_scale_quality(COFFEE_SHOT_SCALE_REASON_DEVICE_SELECTION,
-        (uint64_t)esp_timer_get_time(), 0, 0, address.type, address.val,
-        1, 0, 0);
+    coffee_submit_scale_quality(COFFEE_SHOT_SCALE_REASON_DEVICE_SELECTION,
+        (uint64_t)esp_timer_get_time(), 0, 0, address.type, address.val, 0, 0);
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_2(coffee_ble_configure_obj, coffee_ble_configure);
@@ -109,9 +108,9 @@ static mp_obj_t coffee_ble_select(mp_obj_t candidate_id_obj,
     memcpy(remembered_device.val, selected.address, sizeof(remembered_device.val));
     remembered_device_set = true;
     portEXIT_CRITICAL(&owner_mux);
-    submit_scale_quality(COFFEE_SHOT_SCALE_REASON_DEVICE_SELECTION,
+    coffee_submit_scale_quality(COFFEE_SHOT_SCALE_REASON_DEVICE_SELECTION,
         (uint64_t)esp_timer_get_time(), generation_for_event, 0,
-        selected.address_type, selected.address, 1, 0, 0);
+        selected.address_type, selected.address, 0, 0);
     wake_manager();
     return candidate_object(&selected, (uint8_t)candidate_id, (uint32_t)generation);
 }

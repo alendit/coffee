@@ -114,6 +114,11 @@ typedef struct {
     uint32_t scale_timer_ms;
 } coffee_shot_scale_event_t;
 
+/* A single callback observation. Rust classifies and queues a detached copy. */
+bool coffee_submit_scale_quality(uint8_t reason, uint64_t received_us,
+    uint32_t generation, uint32_t sequence, uint8_t address_type,
+    const uint8_t address[6], uint32_t request_id, int32_t detail_status);
+
 /* Provenance for the accepted sample that produced a live shot delta. */
 typedef struct {
     uint8_t valid;

@@ -132,9 +132,9 @@ static void publish_stream_ready(const coffee_radio_link_t *link) {
         cccd_for_readback = gatt_cccd_handle;
 #endif
         portEXIT_CRITICAL(&owner_mux);
-        submit_scale_quality(COFFEE_SHOT_SCALE_REASON_STREAM_READY,
+        coffee_submit_scale_quality(COFFEE_SHOT_SCALE_REASON_STREAM_READY,
             (uint64_t)esp_timer_get_time(), generation, sequence,
-            address_type, address, 1, 0, 0);
+            address_type, address, 0, 0);
 #ifdef COFFEE_BLE_ATT_RX_DIAG
         start_cccd_readback(link->connection, cccd_for_readback);
 #endif
@@ -258,10 +258,9 @@ static void process_disconnect(const callback_event_t *event,
     portEXIT_CRITICAL(&owner_mux);
     if (!current) return;
     turn->link.kind = COFFEE_RADIO_LINK_DISCONNECT;
-    submit_scale_quality(COFFEE_SHOT_SCALE_REASON_DISCONNECT,
+    coffee_submit_scale_quality(COFFEE_SHOT_SCALE_REASON_DISCONNECT,
         event->received_us, event->connection_generation,
-        turn->sequence, event->address_type, event->address,
-        1, 0, event->status);
+        turn->sequence, event->address_type, event->address, 0, event->status);
     mark_tare_unknown(event->status);
     begin_reconnect_with_policy(event->status,
         !select_pending && !manual_scan);
@@ -365,10 +364,10 @@ static void process_event(const callback_event_t *event,
                 memcpy(address, connected_device.val, sizeof(address));
             }
             portEXIT_CRITICAL(&owner_mux);
-            submit_scale_quality(COFFEE_SHOT_SCALE_REASON_HOST_FAILURE,
+            coffee_submit_scale_quality(COFFEE_SHOT_SCALE_REASON_HOST_FAILURE,
                 event->received_us != 0 ? event->received_us :
                     (uint64_t)esp_timer_get_time(), generation,
-                turn->sequence, address_type, address, 1, 0,
+                turn->sequence, address_type, address, 0,
                 event->status);
             mark_tare_unknown(event->status);
             lifecycle_fail(COFFEE_SCALE_STAGE_HOST_SYNC, event->status);

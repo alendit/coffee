@@ -597,7 +597,7 @@ def verify(rust):
     manager = reachable([roots["coffee_scale_task"]["address"]])
     required = {*RADIO_CALLBACKS, "coffee_scale_service", "coffee_scale_startup", "ble_gap_disc", "ble_gap_connect", "ble_gap_terminate",
                 "ble_gattc_write_flat", "ble_hs_hci_cmd_tx", "npl_freertos_sem_pend",
-                "xQueueReceive", "coffee_data_plane_scale_event"}
+                "xQueueReceive", "coffee_data_plane_scale_event", "coffee_submit_scale_quality"}
     if missing := required - {graph[pc]["name"] for pc in manager}:
         raise ValueError(f"missing scale manager paths to {sorted(missing)}")
     publish = [pc for pc in manager if graph[pc]["name"] == "coffee::scale::publication::publish"]

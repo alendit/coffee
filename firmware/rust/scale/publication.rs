@@ -4,9 +4,7 @@
 #![forbid(unsafe_code)]
 use super::{Event, Snapshot, lifecycle, publication_adapter as port};
 use crate::{
-    recorder::constants::{
-        SCALE_QUALITY, SCALE_QUALITY_TARE, SCALE_REASON_TARE_UNKNOWN, SCALE_REASON_TARE_VERIFIED,
-    },
+    recorder::constants::{SCALE_QUALITY, SCALE_REASON_TARE_UNKNOWN, SCALE_REASON_TARE_VERIFIED},
     snapshots::TareInput,
     wake_adapter,
 };
@@ -39,15 +37,16 @@ pub(super) fn observe_tare(sample: &Snapshot, now_us: u64) -> Option<Event> {
         input.result = timeout;
         owner.observe(&input)
     })?;
+    let reason = if verified {
+        SCALE_REASON_TARE_VERIFIED
+    } else {
+        SCALE_REASON_TARE_UNKNOWN
+    };
     Some(Event {
         kind: SCALE_QUALITY,
-        reason: if verified {
-            SCALE_REASON_TARE_VERIFIED
-        } else {
-            SCALE_REASON_TARE_UNKNOWN
-        },
+        reason,
         received_us: if verified { sample.received_us } else { now_us },
-        quality_flags: SCALE_QUALITY_TARE,
+        quality_flags: super::quality::flags(reason),
         generation: view.generation,
         scale_sequence: view.sequence,
         request_id: view.id,

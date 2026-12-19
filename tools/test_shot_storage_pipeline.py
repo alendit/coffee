@@ -1310,15 +1310,10 @@ int main() {
     idle.shot_recorder.qualified_cycle(1000, 90.0f, 0.0f, false);
     const uint8_t device_a[6] = { 1, 2, 3, 4, 5, 6 };
     const uint8_t device_b[6] = { 6, 5, 4, 3, 2, 1 };
-    coffee_shot_scale_event_t idle_event = {};
-    idle_event.kind = COFFEE_SHOT_SCALE_QUALITY;
-    idle_event.reason = COFFEE_SHOT_SCALE_REASON_STREAM_READY;
-    idle_event.count = 1;
-    idle_event.address_type = 1;
-    memcpy(idle_event.address, device_a, sizeof(device_a));
-    idle_event.received_us = 1050;
-    g_now_us = idle_event.received_us;
-    assert(coffee_data_plane_scale_event(&idle_event));
+    g_now_us = 1050;
+    assert(coffee_submit_scale_quality(COFFEE_SHOT_SCALE_REASON_STREAM_READY,
+        g_now_us, 0, 0, 1, device_a, 0, 0));
+    assert(queue.count == 1 && queue.items[0].value.scale.quality_flags == 0);
     TelemetryInput idle_input = queue.items[0];
     queue.count = 0;
     process_telemetry_input(&idle, idle_input);
@@ -1356,25 +1351,24 @@ int main() {
     assert(idle.shot_recorder.backlog().scale_depth == 0 &&
            idle.shot_recorder.backlog().scale_dropped == 0 &&
            counters().scale_input_dropped == 4);
-    idle_event.reason = COFFEE_SHOT_SCALE_REASON_DISCONNECT;
-    idle_event.received_us = 7500;
-    g_now_us = idle_event.received_us;
-    assert(coffee_data_plane_scale_event(&idle_event));
+    g_now_us = 7500;
+    assert(coffee_submit_scale_quality(COFFEE_SHOT_SCALE_REASON_DISCONNECT,
+        g_now_us, 0, 0, 1, device_a, 0, 0));
+    assert(queue.count == 1 && queue.items[0].value.scale.quality_flags == COFFEE_SHOT_SCALE_QUALITY_DISCONNECT);
     idle_input = queue.items[0]; queue.count = 0;
     process_telemetry_input(&idle, idle_input);
     telemetry_advance_scale_watermark_if_drained(&idle);
-    idle_event.reason = COFFEE_SHOT_SCALE_REASON_DEVICE_SELECTION;
-    idle_event.received_us = 7600;
-    memcpy(idle_event.address, device_b, sizeof(device_b));
-    g_now_us = idle_event.received_us;
-    assert(coffee_data_plane_scale_event(&idle_event));
+    g_now_us = 7600;
+    assert(coffee_submit_scale_quality(COFFEE_SHOT_SCALE_REASON_DEVICE_SELECTION,
+        g_now_us, 0, 0, 1, device_b, 0, 0));
+    assert(queue.count == 1 && queue.items[0].value.scale.quality_flags == COFFEE_SHOT_SCALE_QUALITY_DEVICE_SELECTION);
     idle_input = queue.items[0]; queue.count = 0;
     process_telemetry_input(&idle, idle_input);
     telemetry_advance_scale_watermark_if_drained(&idle);
-    idle_event.reason = COFFEE_SHOT_SCALE_REASON_STREAM_READY;
-    idle_event.received_us = 7700;
-    g_now_us = idle_event.received_us;
-    assert(coffee_data_plane_scale_event(&idle_event));
+    g_now_us = 7700;
+    assert(coffee_submit_scale_quality(COFFEE_SHOT_SCALE_REASON_STREAM_READY,
+        g_now_us, 0, 0, 1, device_b, 0, 0));
+    assert(queue.count == 1 && queue.items[0].value.scale.quality_flags == 0);
     idle_input = queue.items[0]; queue.count = 0;
     process_telemetry_input(&idle, idle_input);
     telemetry_advance_scale_watermark_if_drained(&idle);

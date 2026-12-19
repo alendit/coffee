@@ -10,6 +10,7 @@ mod probe;
 mod publication;
 #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
 mod publication_adapter;
+mod quality;
 mod tare;
 mod timer;
 
@@ -32,8 +33,7 @@ pub struct Decoded {
 }
 
 use crate::recorder::constants::{
-    SCALE_QUALITY, SCALE_QUALITY_MALFORMED, SCALE_QUALITY_STALE_GENERATION, SCALE_REASON_MALFORMED,
-    SCALE_REASON_STALE_GENERATION, SCALE_SAMPLE,
+    SCALE_QUALITY, SCALE_REASON_MALFORMED, SCALE_REASON_STALE_GENERATION, SCALE_SAMPLE,
 };
 pub use crate::snapshots::RawFrame;
 
@@ -388,19 +388,42 @@ fn record(frame: &RawFrame, result: i32, sample: Option<&Snapshot>) -> Option<Ev
     } else {
         out.kind = SCALE_QUALITY;
         out.count = 1;
-        match result {
-            STALE => {
-                out.reason = SCALE_REASON_STALE_GENERATION;
-                out.quality_flags = SCALE_QUALITY_STALE_GENERATION;
-            }
-            INVALID => {
-                out.reason = SCALE_REASON_MALFORMED;
-                out.quality_flags = SCALE_QUALITY_MALFORMED;
-            }
+        out.reason = match result {
+            STALE => SCALE_REASON_STALE_GENERATION,
+            INVALID => SCALE_REASON_MALFORMED,
             _ => return None,
-        }
+        };
+        out.quality_flags = quality::flags(out.reason);
     }
     Some(out)
+}
+
+#[cfg(any(target_arch = "xtensa", feature = "sensor-host"))]
+#[unsafe(no_mangle)]
+extern "C" fn coffee_submit_scale_quality(
+    reason: u8,
+    received_us: u64,
+    generation: u32,
+    scale_sequence: u32,
+    address_type: u8,
+    address: Option<&[u8; 6]>,
+    request_id: u32,
+    detail_status: i32,
+) -> bool {
+    crate::inbox::submit::scale(&Event {
+        kind: SCALE_QUALITY,
+        reason,
+        quality_flags: quality::flags(reason),
+        received_us,
+        generation,
+        scale_sequence,
+        address_type,
+        address: address.copied().unwrap_or_default(),
+        count: 1,
+        request_id,
+        detail_status,
+        ..Event::EMPTY
+    })
 }
 
 #[unsafe(no_mangle)]

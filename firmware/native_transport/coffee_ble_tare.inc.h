@@ -8,8 +8,8 @@ static bool tare_busy_locked(void) {
 
 static void tare_quality(const coffee_tare_view_t *view, uint8_t reason,
                          uint64_t at_us, int32_t result) {
-    submit_scale_quality(reason, at_us, view->generation, view->sequence,
-        view->address_type, view->address, 1, view->id, result);
+    coffee_submit_scale_quality(reason, at_us, view->generation, view->sequence,
+        view->address_type, view->address, view->id, result);
 }
 
 static void mark_tare_unknown(int status) {

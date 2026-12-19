@@ -251,7 +251,7 @@ ROOTS = OTA_COMMON | {
     "coffee_update_present", "coffee_data_plane_ota_status",
     "coffee_data_plane_usb_ota_poc_status", "coffee_data_plane_usb_ota_poc_diagnostics",
     "coffee_ota_untracked_boot_decision",
-    "coffee_data_plane_scale_event", "coffee_data_plane_pressure_event",
+    "coffee_data_plane_scale_event", "coffee_data_plane_pressure_event", "coffee_submit_scale_quality",
     "coffee_telemetry_bind_locked", "coffee_uart_activity_locked",
     "coffee_capture_drops_locked",
     "coffee_scale_loss_locked", "coffee_pressure_loss_locked",

@@ -28,14 +28,29 @@ static int xQueueSend(owner_request_t *out, const owner_request_t *in, int wait)
     return pdTRUE;
 }
 static uint64_t esp_timer_get_time(void) { return 6000; }
-static void submit_scale_quality(uint8_t reason, uint64_t at, uint32_t generation,
-        uint32_t sequence, uint8_t type, const uint8_t *address, uint32_t n,
-        uint32_t ticket, int32_t result) {
-    assert(!locked && generation == 3 && sequence >= 10 && type == 1 && n == 1 && at);
-    assert(ticket && count < sizeof(reasons) && !memcmp(address, connected_device.val, 6));
-    if (reason == COFFEE_SHOT_SCALE_REASON_TARE_UNKNOWN) assert(result);
-    reasons[count++] = reason;
+static bool sensor_locked;
+void coffee_slot_lock(bool enter) {
+    assert(!locked && sensor_locked != enter);
+    sensor_locked = enter;
 }
+uint8_t coffee_wake_phase(void) { assert(!locked && !sensor_locked); return 0; }
+bool coffee_wake_ready(void) { return false; }
+void coffee_wake_give(void) { assert(false); }
+void coffee_wake_take(int32_t timeout) { (void)timeout; assert(false); }
+bool coffee_sensor_send_scale(const coffee_shot_scale_event_t *event, uint32_t *depth) {
+    assert(!locked && !sensor_locked && event->generation == 3 && event->scale_sequence >= 10);
+    assert(event->address_type == 1 && event->count == 1 && event->received_us);
+    assert(event->request_id && count < sizeof(reasons));
+    assert(!memcmp(event->address, connected_device.val, 6));
+    if (event->reason == COFFEE_SHOT_SCALE_REASON_TARE_UNKNOWN) assert(event->detail_status);
+    assert(event->kind == COFFEE_SHOT_SCALE_QUALITY);
+    assert(event->quality_flags == (event->reason == COFFEE_SHOT_SCALE_REASON_TARE_REQUEST
+        ? 0 : COFFEE_SHOT_SCALE_QUALITY_TARE));
+    reasons[count++] = event->reason;
+    *depth = count;
+    return true;
+}
+extern bool coffee_data_plane_scale_event(const coffee_shot_scale_event_t *);
 static void tare_write_complete_callback(void) {}
 static int ble_gattc_write_flat(uint16_t connection, uint16_t handle,
         const uint8_t *data, size_t length, void (*callback)(void), void *generation) {
@@ -55,9 +70,7 @@ extern bool coffee_scale_observe_tare(const coffee_scale_snapshot_t *,
 static void observe(const coffee_scale_snapshot_t *sample, uint64_t now) {
     coffee_shot_scale_event_t event;
     if (coffee_scale_observe_tare(sample, now, &event)) {
-        submit_scale_quality(event.reason, event.received_us, event.generation,
-            event.scale_sequence, event.address_type, event.address, event.count,
-            event.request_id, event.detail_status);
+        assert(coffee_data_plane_scale_event(&event));
     }
 }
 
