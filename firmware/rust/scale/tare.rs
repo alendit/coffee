@@ -34,6 +34,16 @@ pub(super) struct Tare {
     phase: Phase,
 }
 
+#[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+#[repr(u8)]
+pub(super) enum Admission {
+    Refused,
+    Full,
+    Accepted,
+    Offline,
+    Probing,
+}
+
 impl Tare {
     const IDLE: Self = Self {
         started: 0,
@@ -107,12 +117,53 @@ impl Tare {
     }
 
     #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
-    pub(super) fn automatic(&mut self, input: &Input, send: impl FnOnce(u32, u32) -> bool) {
-        if let Some(candidate) = self.plan(input) {
-            if send(candidate.id, candidate.acknowledged) {
-                *self = candidate;
-            }
+    pub(super) fn enqueue(
+        &mut self,
+        input: &Input,
+        send: impl FnOnce(u32, u32) -> bool,
+    ) -> Admission {
+        let Some(candidate) = self.plan(input) else {
+            return Admission::Refused;
+        };
+        if !send(candidate.id, candidate.acknowledged) {
+            return Admission::Full;
         }
+        *self = candidate;
+        Admission::Accepted
+    }
+
+    #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+    pub(super) fn admit(
+        &mut self,
+        owner: &super::lifecycle::Owner,
+        ticket: u32,
+        now_us: u64,
+        automatic: bool,
+        send: impl FnOnce(u32, u32) -> bool,
+    ) -> (Admission, View) {
+        let radio = owner.link_view();
+        let result = if !radio.ready || !radio.connected || radio.command == 0 {
+            Admission::Offline
+        } else if owner.probe.busy() || owner.readback.pending() {
+            Admission::Probing
+        } else {
+            let mut input = Input {
+                generation: radio.generation,
+                sequence: radio.sequence,
+                ticket,
+                now_us,
+                automatic: automatic.into(),
+                ..Input::EMPTY
+            };
+            if !owner.peer(&mut input.address_type, &mut input.address)
+                && let Some(peer) = owner.search.selected()
+            {
+                input.address_type = peer.kind;
+                input.address = peer.bytes;
+            }
+            self.enqueue(&input, send)
+        };
+        (result, self.view())
     }
 
     #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]

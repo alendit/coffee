@@ -54,7 +54,8 @@ static int startup(uint8_t command, coffee_radio_turn_t *turn) {
     return 0;
 }
 
-bool coffee_scale_enqueue_tare_locked(uint32_t ticket, uint32_t prior) {
+bool coffee_scale_enqueue_tare_locked(uint32_t ticket, uint32_t prior, bool automatic) {
+    assert(automatic);
     (void)ticket;
     (void)prior;
     assert(false);

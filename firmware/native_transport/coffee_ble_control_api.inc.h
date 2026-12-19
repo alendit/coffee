@@ -145,27 +145,20 @@ static mp_obj_t coffee_ble_tare_with_ack(mp_obj_t acknowledge_obj) {
     if (acknowledge < 0) {
         mp_raise_ValueError(MP_ERROR_TEXT("tare acknowledgement id must be nonnegative"));
     }
-    owner_request_t request = { .kind = REQUEST_TARE,
-        .acknowledge_tare_id = (uint32_t)acknowledge };
     uint64_t request_started_us = (uint64_t)esp_timer_get_time();
     coffee_tare_view_t view;
     portENTER_CRITICAL(&owner_mux);
-    const coffee_scale_link_view_t radio = coffee_scale_link_locked();
-    if (coffee_scale_lifecycle_state_locked() != COFFEE_SCALE_READY || !radio.connected ||
-        radio.command == 0) {
-        portEXIT_CRITICAL(&owner_mux);
+    uint8_t result = coffee_scale_admit_tare_locked((uint32_t)acknowledge, request_started_us,
+        false, &view);
+    portEXIT_CRITICAL(&owner_mux);
+    if (result == TARE_OFFLINE)
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("scale is not ready for tare"));
-    }
-    if (tare_diagnostic_busy_locked()) {
-        portEXIT_CRITICAL(&owner_mux);
+    if (result == TARE_PROBING)
         mp_raise_msg(&mp_type_RuntimeError,
             MP_ERROR_TEXT("diagnostic GATT operation is still pending"));
-    }
-    int result = queue_tare_locked(&request, request_started_us, &view);
-    portEXIT_CRITICAL(&owner_mux);
     if (result == TARE_REFUSED) {
         bool pending = view.pending;
-        bool no_prior = view.id == 0 && request.acknowledge_tare_id != 0;
+        bool no_prior = view.id == 0 && acknowledge != 0;
         if (pending) {
             mp_raise_msg(&mp_type_RuntimeError,
                 MP_ERROR_TEXT("previous tare is still pending"));
@@ -181,5 +174,5 @@ static mp_obj_t coffee_ble_tare_with_ack(mp_obj_t acknowledge_obj) {
     tare_quality(&view, COFFEE_SHOT_SCALE_REASON_TARE_REQUEST, request_started_us,
         (int32_t)view.acknowledged);
     wake_manager();
-    return mp_obj_new_int_from_uint(request.tare_id);
+    return mp_obj_new_int_from_uint(view.id);
 }

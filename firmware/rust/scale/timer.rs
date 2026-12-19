@@ -842,7 +842,7 @@ pub(super) fn service(
     // end can still cancel a start that has not been submitted.
     while drain(timer, queue, &link, now, timeout) {
         if !probing {
-            tare.automatic(
+            tare.enqueue(
                 &crate::snapshots::TareInput {
                     automatic: 1,
                     now_us: now,

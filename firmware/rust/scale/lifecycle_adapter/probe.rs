@@ -3,6 +3,7 @@
 use super::{MaybeUninit, locked};
 use crate::scale::probe::{Probe, ReadResult};
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_probe_busy_locked() -> bool {
     unsafe { locked(|o| o.probe.busy() || o.readback.pending()) }

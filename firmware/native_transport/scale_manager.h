@@ -191,6 +191,10 @@ typedef struct {
 } coffee_radio_driver_t;
 void coffee_scale_task(void *driver);
 /* Caller holds owner_mux until the detached result has been copied. */
+enum { TARE_REFUSED, TARE_FULL, TARE_ACCEPTED, TARE_OFFLINE, TARE_PROBING };
+bool coffee_scale_enqueue_tare_locked(uint32_t ticket, uint32_t acknowledged, bool automatic);
+uint8_t coffee_scale_admit_tare_locked(uint32_t acknowledged, uint64_t now, bool automatic,
+    coffee_tare_view_t *view);
 bool coffee_tare_step(uint8_t, const coffee_tare_input_t *, coffee_tare_view_t *);
 #ifdef __cplusplus
 }

@@ -18,7 +18,8 @@ static bool synced;
 static uint32_t scan_generation;
 
 static unsigned streams, requests, submitted, writes, timer_writes, attempts;
-bool coffee_scale_enqueue_tare_locked(uint32_t ticket, uint32_t prior) {
+bool coffee_scale_enqueue_tare_locked(uint32_t ticket, uint32_t prior, bool automatic) {
+    assert(automatic);
     assert(owner_mux && scenario == TIMER_EXPIRED && ticket == prior + 1);
     ++attempts;
     return false; // a full queue cannot block the timer command

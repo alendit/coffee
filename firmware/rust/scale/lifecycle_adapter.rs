@@ -403,18 +403,47 @@ pub(super) fn recover(error: i32, now: u64, invalid: i32) -> Option<(u16, u32)> 
 }
 
 #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+unsafe extern "C" {
+    safe fn coffee_scale_enqueue_tare_locked(
+        ticket: u32,
+        acknowledged: u32,
+        automatic: bool,
+    ) -> bool;
+}
+
+#[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_admit_tare_locked(
+    ack: u32,
+    now: u64,
+    automatic: bool,
+    out: &mut MaybeUninit<crate::snapshots::TareView>,
+) -> super::tare::Admission {
+    // SAFETY: the VM holds owner_mux across this call. The queue primitive
+    // copies its arguments without blocking or re-entering either owner.
+    let (result, snapshot) = unsafe {
+        locked(|owner| {
+            super::tare::adapter::locked(|tare| {
+                tare.admit(owner, ack, now, automatic, |id, prior| {
+                    coffee_scale_enqueue_tare_locked(id, prior, automatic)
+                })
+            })
+        })
+    };
+    out.write(snapshot);
+    result
+}
+
+#[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
 pub(super) fn timer_turn(turn: &mut crate::snapshots::RadioTurn, write: bool) -> u8 {
     use super::{tare, timer};
-    unsafe extern "C" {
-        safe fn coffee_scale_enqueue_tare_locked(ticket: u32, acknowledged: u32) -> bool;
-    }
     // SAFETY: the manager lock serializes the link, timer and tare. The
     // zero-wait queue send copies two integers and never calls into Rust.
     manager(|owner| unsafe {
         timer::adapter::locked(|timer, queue| {
             tare::adapter::locked(|tare| {
                 timer::service(owner, timer, queue, tare, turn, write, |id, prior| {
-                    coffee_scale_enqueue_tare_locked(id, prior)
+                    coffee_scale_enqueue_tare_locked(id, prior, true)
                 })
             })
         })

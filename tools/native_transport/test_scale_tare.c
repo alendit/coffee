@@ -7,7 +7,8 @@
 
 typedef struct { uint8_t type, val[6]; } ble_addr_t;
 #include "bookoo_scale_discovery.h"
-typedef struct { bool shot_start_tare; uint32_t tare_id, acknowledge_tare_id; } owner_request_t;
+enum { REQUEST_TARE = 1 };
+typedef struct { uint8_t kind; bool shot_start_tare; uint32_t tare_id, acknowledge_tare_id; } owner_request_t;
 #include "scale_session.h"
 void coffee_scale_publish(const coffee_scale_snapshot_t *, coffee_scale_snapshot_t *);
 static ble_addr_t connected_device = {1, {1,2,3,4,5,6}};
@@ -95,17 +96,14 @@ static coffee_tare_view_t read_tare(void) {
     coffee_tare_view_t out;
     portENTER_CRITICAL(&owner_mux);
     assert(coffee_tare_step(COFFEE_TARE_CMD_READ, NULL, &out));
-    assert(tare_busy_locked() == (out.state == COFFEE_SCALE_TARE_QUEUED ||
-                                  out.state == COFFEE_SCALE_TARE_SUBMITTED));
     portEXIT_CRITICAL(&owner_mux);
     return out;
 }
 
 static int admit(uint32_t acknowledge, bool automatic) {
-    owner_request_t command = { .acknowledge_tare_id = acknowledge, .shot_start_tare = automatic };
     coffee_tare_view_t out;
     portENTER_CRITICAL(&owner_mux);
-    int status = queue_tare_locked(&command, 1000, &out);
+    int status = coffee_scale_admit_tare_locked(acknowledge, 1000, automatic, &out);
     portEXIT_CRITICAL(&owner_mux);
     if (!automatic && status == TARE_ACCEPTED)
         tare_quality(&out, COFFEE_SHOT_SCALE_REASON_TARE_REQUEST, 1000, (int32_t)out.acknowledged);
@@ -125,6 +123,7 @@ static void deliver(uint64_t received, int result) {
 }
 
 int main(void) {
+    assert(admit(0, false) == TARE_OFFLINE);
     assert(coffee_scale_configure_locked(&connected_device));
     scale_connect_as(7, 3);
     coffee_scale_handles_locked(&(coffee_radio_handles_t){ .command = 9 });
@@ -132,6 +131,11 @@ int main(void) {
     coffee_scale_snapshot_t visible;
     coffee_scale_publish(&reading, &visible);
     assert(visible.valid && visible.sequence == 10);
+    uint32_t probe;
+    assert(coffee_scale_probe_request_locked(COFFEE_SCALE_DIAG_PROBE_MTU, true, &probe));
+    coffee_scale_probe_commit_locked(COFFEE_SCALE_DIAG_PROBE_MTU, probe);
+    assert(admit(0, false) == TARE_PROBING && read_tare().id == 0);
+    coffee_scale_probe_reject_locked(probe, 93);
     assert(admit(1, false) == TARE_REFUSED);
     full = true;
     assert(admit(0, false) == TARE_FULL && read_tare().id == 0);

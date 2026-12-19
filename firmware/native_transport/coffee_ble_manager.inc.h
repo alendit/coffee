@@ -1,11 +1,3 @@
-static bool tare_diagnostic_busy_locked(void) {
-#ifdef COFFEE_BLE_ATT_RX_DIAG
-    return coffee_scale_probe_busy_locked();
-#else
-    return false;
-#endif
-}
-
 static void execute_request(const owner_request_t *request,
                             coffee_radio_turn_t *turn) {
     portENTER_CRITICAL(&owner_mux);
@@ -34,14 +26,6 @@ static void execute_request(const owner_request_t *request,
         turn->link.request_id = request->tare_id;
         turn->automatic = request->shot_start_tare;
     }
-}
-
-bool coffee_scale_enqueue_tare_locked(uint32_t ticket, uint32_t acknowledged) {
-    const owner_request_t request = {
-        .kind = REQUEST_TARE, .shot_start_tare = true, .tare_id = ticket,
-        .acknowledge_tare_id = acknowledged,
-    };
-    return request_queue && xQueueSend(request_queue, &request, 0) == pdTRUE;
 }
 
 static bool request_conflicts_with_brew_timer_write(
