@@ -4,7 +4,7 @@
 #![forbid(unsafe_code)]
 use crate::recorder::constants::*;
 
-pub(super) fn flags(reason: u8) -> u32 {
+pub(crate) fn flags(reason: u8) -> u32 {
     match reason {
         SCALE_REASON_MALFORMED => SCALE_QUALITY_MALFORMED,
         SCALE_REASON_STALE_GENERATION => SCALE_QUALITY_STALE_GENERATION,

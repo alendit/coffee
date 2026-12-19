@@ -64,7 +64,7 @@ impl Driver {
 
 struct Manager<'a> {
     driver: &'a Driver,
-    turn: RadioTurn,
+    turn: &'a mut RadioTurn,
     processor: Processor,
     gatt: Gatt,
 }
@@ -79,18 +79,18 @@ fn wait_ms(now: u64, deadlines: &[u64; 5]) -> u32 {
 
 impl Manager<'_> {
     fn io(&mut self, op: u8) -> i32 {
-        self.driver.service(op, &mut self.turn, None, None)
+        self.driver.service(op, self.turn, None, None)
     }
 
     fn startup(&mut self, op: u8) -> i32 {
         #[cfg(not(target_arch = "xtensa"))]
         {
-            (self.driver.startup)(op, &mut self.turn)
+            (self.driver.startup)(op, self.turn)
         }
         #[cfg(target_arch = "xtensa")]
         // SAFETY: initialization returns before this turn is reused.
         unsafe {
-            coffee_scale_startup(op, &mut self.turn)
+            coffee_scale_startup(op, self.turn)
         }
     }
 
@@ -131,8 +131,7 @@ impl Manager<'_> {
     }
 
     fn record(&mut self, event: &Event) {
-        self.driver
-            .service(RECORD, &mut self.turn, None, Some(event));
+        self.driver.service(RECORD, self.turn, None, Some(event));
     }
 
     fn report_loss(&mut self, reason: u8, first: u64, last: u64, count: u32) {
@@ -158,9 +157,7 @@ impl Manager<'_> {
     fn take_samples(&mut self, batch: &mut Batch) {
         let lost = self.turn.lost;
         let dropped = self.turn.dropped;
-        let count = self
-            .driver
-            .service(DETACH, &mut self.turn, Some(batch), None);
+        let count = self.driver.service(DETACH, self.turn, Some(batch), None);
         self.report_loss(
             SCALE_REASON_HANDOFF_LOSS,
             self.turn.handoff_first,
@@ -217,28 +214,41 @@ impl Manager<'_> {
     }
 }
 
-// A complete batch is too large to keep on the manager stack during
-// discovery. Only the single consumer may borrow it. The producer uses
-// the independent handoff ring and never receives this reference.
-struct Slot(UnsafeCell<Batch>);
+// Only the single manager may borrow these buffers. Keeping the driver
+// turn beside the batch avoids retaining a large frame through discovery,
+// publication and notification. The producer uses a separate handoff ring.
+struct Buffers {
+    turn: RadioTurn,
+    batch: Batch,
+}
+struct Slot(UnsafeCell<Buffers>);
 // SAFETY: ACTIVE guards the only access for the entire manager lifetime.
 unsafe impl Sync for Slot {}
 static ACTIVE: AtomicBool = AtomicBool::new(false);
-static BATCH: Slot = Slot(UnsafeCell::new([RawFrame::EMPTY; CAPACITY]));
+static SLOT: Slot = Slot(UnsafeCell::new(Buffers {
+    turn: RadioTurn::EMPTY,
+    batch: [RawFrame::EMPTY; CAPACITY],
+}));
 
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_scale_task(driver: &Driver) {
     if ACTIVE.swap(true, Ordering::Acquire) {
         return;
     }
+    // SAFETY: this task exclusively acquired both buffers above.
+    let Buffers { turn, batch } = unsafe { &mut *SLOT.0.get() };
+    // Only the host can start the same manager again within one boot.
+    #[cfg(not(target_arch = "xtensa"))]
+    {
+        *turn = RadioTurn::EMPTY;
+    }
     let mut manager = Manager {
         driver,
-        turn: RadioTurn::EMPTY,
+        turn,
         processor: Processor::default(),
         gatt: Gatt::default(),
     };
-    // SAFETY: this task exclusively acquired the batch above.
-    manager.run(unsafe { &mut *BATCH.0.get() });
+    manager.run(batch);
     #[cfg(not(target_arch = "xtensa"))]
     ACTIVE.store(false, Ordering::Release);
 }

@@ -10,7 +10,7 @@ mod probe;
 mod publication;
 #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
 mod publication_adapter;
-mod quality;
+pub(crate) mod quality;
 mod tare;
 mod timer;
 
