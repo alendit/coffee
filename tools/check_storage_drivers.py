@@ -61,14 +61,41 @@ RECEIVE_LOG = ("lwip_recv", "lwip_recvfrom", "lwip_recv_tcp",
                "netconn_recv_tcp_pbuf_flags", "netconn_recv_data_tcp",
                "netconn_recv_data", "event_callback", "tryget_socket", *_DRAIN)
 
-# Stop at unresolved dispatch, including the entry frame in each case.
-SOCKET_CUTS = {"pbuf_free$part$0", "netconn_recv_data", "netconn_recv_data_tcp", "vprintf"}
+# Only the formatter stops at entry. For indirect calls, follow known
+# targets and preserve an explicit obligation for every other target.
+# Each slot identifies the linked load operands, CALLX8 offset and a
+# possible callee. None of these target lists is assumed exhaustive.
+SOCKET_CUTS = {"vprintf"}
+SOCKET_SLOTS = {
+    "netconn_recv_data": (["a8", "a7", "48"], 0x115, "event_callback"),
+    "netconn_recv_data_tcp": (["a8", "a7", "48"], 0xbb, "event_callback"),
+    "pbuf_free$part$0": (["a8", "a6", "16"], 0x35, "esp_pbuf_free"),
+    "esp_netif_free_rx_buffer": (["a8", "a2", "52"], 9, None),
+}
 DRAIN = "netconn_drain"
 
 
 def socket_walk(platform, xt):
     """Trace socket calls separately, with logging enabled on every path."""
     walk = platform.unguarded_walk()
+    dispatch = {}
+
+    class SocketFrame(walk.frame_type):
+        def compute(self, op, args, facts):
+            slot = SOCKET_SLOTS.get(self.name)
+            if slot and op in ("l32i.n", "l32i") and args == slot[0]:
+                return "socket_dispatch"
+            return super().compute(op, args, facts)
+
+        def socket_dispatch(self, pc):
+            _, offset, target = SOCKET_SLOTS[self.name]
+            start = walk.by_name[self.name][0]
+            if pc != start + offset:
+                raise ValueError(f"unverified socket dispatch at {pc:#x}")
+            dispatch[hex(start)] = hex(pc)
+            return {walk.by_name[target][0]} if target else set()
+
+    walk.frame_type = SocketFrame
     cuts = boundaries(walk, xt, SOCKET_CUTS)
     drain = walk.by_name[DRAIN][0]
     walk.visit(drain)
@@ -79,7 +106,9 @@ def socket_walk(platform, xt):
     walk.edges[drain].remove(drain)
     roots = [walk.by_name[name][0] for name in sorted(SOCKETS)]
     walk.expand(roots + sorted(walk.edges[drain]))
-    return {"functions": walk.evidence()["functions"], "cuts": cuts,
+    functions = walk.evidence()["functions"]
+    check_socket_logging(walk)
+    return {"functions": functions, "cuts": cuts, "dispatch": dispatch,
             "recursive_edge": hex(drain)}
 
 
@@ -130,20 +159,8 @@ def boundaries(owner, xt, entries=OPEN):
     return result
 
 
-def check_socket_logging(platform):
-    """Check linked edges of the selected lwIP logging paths only."""
-    walk = platform.unguarded_walk()
-    class ReceiveEvent(walk.frame_type):
-        # Only for this selected path. In the pinned port, netconn.callback
-        # is at offset 48. A socket created by lwip_socket supplies
-        # event_callback. accept_function passes it to each pending child.
-        def compute(self, op, args, facts):
-            if (self.name in ("netconn_recv_data_tcp", "netconn_recv_data")
-                    and op in ("l32i.n", "l32i") and args == ["a8", "a7", "48"]):
-                return frozenset([walk.by_name["event_callback"][0]])
-            return super().compute(op, args, facts)
-
-    walk.frame_type = ReceiveEvent
+def check_socket_logging(walk):
+    """Check linked edges including both application adapters."""
     chains = [*SOCKET_LOG.items(), (RECEIVE_LOG[0], RECEIVE_LOG[1:])]
     for entry, chain in chains:
         # Demand the actual adapter edge. A generic VFS dispatcher

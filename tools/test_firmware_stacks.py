@@ -43,6 +43,16 @@ class FirmwareReceiptTests(unittest.TestCase):
                         return section[4] + address - section[3]
                 self.fail(f"missing allocated byte at {address:#x}")
 
+            # Changing the receive callback register keeps every frame and
+            # named callee intact. Check the original dispatch instruction.
+            trace = report["rust"]["platform"]["socket_walk"]
+            receive = owner.by_name["netconn_recv_data"][0]
+            register = offset(int(trace["dispatch"][hex(receive)], 16)) + 1
+            raw[register] ^= 1
+            with self.assertRaisesRegex(ValueError, "unverified socket CALLX8"):
+                gate.verify_linked_frames(raw, report["rust"], False)
+            raw[register] ^= 1
+
             # The driver table is part of the production SD walk. A
             # different frequency must not be hidden by a hardcoded value.
             host = platform.io.verify_sd_host(owner, platform.ble)

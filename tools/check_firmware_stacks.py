@@ -233,13 +233,16 @@ def verify_linked_frames(raw, rust, recovery):
             raise ValueError(f"unverified startup caller {name}")
         prefix[hex(next(iter(linked[name])))] = {"frame_bytes": size, "name": name}
 
-    def frame(pc, name):
+    def instruction_bytes(pc, name):
         words = [body[pc-base:pc-base+3] for base, body in text
                  if 0 <= pc-base <= len(body)-3]
         if len(words) != 1:
             raise ValueError(f"unmapped or ambiguous executable address for {name}")
+        return words[0]
+
+    def frame(pc, name):
         # ENTRY a1, imm12 * 8. Dynamic allocations are checked separately.
-        instruction = int.from_bytes(words[0], "little")
+        instruction = int.from_bytes(instruction_bytes(pc, name), "little")
         if instruction & 0xFFF != 0x136:
             raise ValueError(f"linked ENTRY frame mismatch at {name}")
         return (instruction >> 12) * 8
@@ -254,6 +257,10 @@ def verify_linked_frames(raw, rust, recovery):
         for addr, node in group.items():
             pc = int(addr, 16)
             name = node["name"]
+            if group is sockets and addr in platform["socket_walk"]["dispatch"]:
+                site = int(platform["socket_walk"]["dispatch"][addr], 16)
+                if linked.get(name) != {pc} or instruction_bytes(site, name) != bytes.fromhex("e00800"):
+                    raise ValueError(f"unverified socket CALLX8 in {name}")
             if (name in expected or name in {"app_main", "esp_sync_timekeeping_timers", "vTaskSuspendAll", "esp_wifi_stop", "esp_restart_noos"}
                     or group is boundaries or group is cuts
                     or (recovery and name in spec.RECOVERY_DRIVERS)):
@@ -343,11 +350,6 @@ def verify_linked_frames(raw, rust, recovery):
         costs = socket_costs(platform, rust["required_receiver_subtree_limits_bytes"])
         if costs != platform["socket_costs"]:
             raise ValueError("unverified socket costs")
-        for caller, cost in costs.items():
-            limit = cost["required_subtree_limits_bytes"]["vprintf"]
-            if reserve > limit:
-                raise ValueError(f"{caller} nested cleanup and formatter exceed limit by {reserve - limit} B")
-            print(f"{caller} including nested drain leaves {limit - reserve} B after console reserve.")
         # Include the socket event callback with both receive frames
         # retained. Charge the pending child's drain on top as well.
         limit = rust["required_receiver_subtree_limits_bytes"]["lwip_recv"]
@@ -355,6 +357,11 @@ def verify_linked_frames(raw, rust, recovery):
         if held + reserve > limit:
             raise ValueError(f"receive event and formatter require {held + reserve} B, limit {limit} B")
         print(f"Receive event retains {held} B, leaving {limit - held - reserve} B after console reserve.")
+        for caller, cost in costs.items():
+            limit = cost["required_subtree_limits_bytes"]["vprintf"]
+            if reserve > limit:
+                raise ValueError(f"{caller} nested cleanup and formatter exceed limit by {reserve - limit} B")
+            print(f"{caller} including nested drain leaves {limit - reserve} B after console reserve.")
         print(f"Unbuffered output reserve {reserve} B including {prefix} B of formatter frames "
               f"and {console} B for USB console output. "
               f"Wi-Fi shutdown adds {shutdown} B. The formatter remains conditional, including during restart.")

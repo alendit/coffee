@@ -689,6 +689,10 @@ def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=
                 if call_sites is not None:
                     call_sites.setdefault(pc, set()).update(target)
                 callees.update(target)
+            elif (target == "socket_dispatch" and op == "callx8" and dest == "a8"
+                  and hasattr(platform, "socket_dispatch")):
+                callees.update(platform.socket_dispatch(pc))
+                target = None  # Unknown callbacks provide no return facts.
             elif name == PRESSURE and target in ("read", "start"):
                 callbacks.add(target)
             elif name in CALLBACKS and target == "callback":

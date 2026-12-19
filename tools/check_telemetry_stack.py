@@ -620,7 +620,6 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission, evidence_path=N
     platform.charge(io.TASK, platform.by_name[io.TASK][0], 0, available, paths)
     # The producer runs on a separate PSRAM stack. Never charge its socket
     # callbacks to the storage caller or treat them as resolved leaf frames.
-    io.check_socket_logging(platform)
     sockets = io.boundaries(platform, check_rust_stack, io.SOCKETS)
     receiver_bytes = platform.tasks[io.RECEIVER]["bytes"] - fixed_reserve - irq_admission
     platform.charge(io.RECEIVER, platform.by_name[io.RECEIVER][0], 0, receiver_bytes, paths)

@@ -178,8 +178,15 @@ def socket_costs(data, limits):
         known[pc] = frame
     verify_peaks(graph, known)
     names = {node["name"]: pc for pc, node in (graph | cuts).items()}
-    for name, chain in io.SOCKET_LOG.items():
-        path = (name, *chain, "vprintf")
+    expected_sites = {names[name]: hex(int(names[name], 16) + offset)
+                      for name, (_, offset, _) in io.SOCKET_SLOTS.items()}
+    if trace["dispatch"] != expected_sites:
+        raise ValueError("unverified socket dispatch sites")
+    paths = [(name, *chain, "vprintf") for name, chain in io.SOCKET_LOG.items()]
+    paths.append((*io.RECEIVE_LOG, "vprintf"))
+    paths.append(("esp_pbuf_free", "esp_netif_free_rx_buffer"))
+    paths.extend((name, target) for name, (_, _, target) in io.SOCKET_SLOTS.items() if target)
+    for path in paths:
         for caller, child in zip(path, path[1:]):
             if names[child] not in graph[names[caller]]["callees"]:
                 raise ValueError(f"missing cleanup call from {caller} to {child}")
@@ -206,10 +213,14 @@ def socket_costs(data, limits):
             live[child] = max(live.get(child, 0), base + prefix)
         required = {node["name"]: limits[name] - live[addr]
                     for addr, node in cuts.items() if addr in live}
-        expected = io.SOCKET_CUTS if name == "lwip_recv" else {"vprintf", "pbuf_free$part$0"}
-        if required.keys() != expected:
+        callbacks = {graph[addr]["name"]: limits[name] - live[addr] - graph[addr]["frame_bytes"]
+                     for addr in expected_sites if addr in live}
+        expected = (io.SOCKET_SLOTS.keys() if name == "lwip_recv"
+                    else {"pbuf_free$part$0", "esp_netif_free_rx_buffer"})
+        if required.keys() != io.SOCKET_CUTS or callbacks.keys() != expected or min(callbacks.values()) < 16:
             raise ValueError(f"incomplete socket callback paths from {name}")
-        results[name] = {"peak_bytes": peak, "required_subtree_limits_bytes": required}
+        results[name] = {"peak_bytes": peak, "required_subtree_limits_bytes": required,
+                         "required_callback_limits_bytes": callbacks}
     if graph.keys() - seen:
         raise ValueError("disconnected socket evidence")
     return results
