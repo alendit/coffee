@@ -414,8 +414,10 @@ def verify_netconn_callbacks(p):
     event = "event_callback"
     create = "lwip_socket"
     accept = "accept_function"
-    sites = _verify_sites(p, {new: 0, alloc: 0, event: 1}, {
-        (create, new): ["call8"] * 3, (create, event): ["l32r"] * 3,
+    # Only the constructors create a netconn. Other users of the event
+    # handler cannot install it or replace it in a socket by calling it.
+    sites = _verify_sites(p, {new: 0, alloc: 0}, {
+        (create, new): ["call8"] * 3,
         (new, alloc): "call8", (accept, alloc): "call8",
     }, "netconn")
     start, size = p.by_name[alloc]
@@ -430,7 +432,8 @@ def verify_netconn_callbacks(p):
                 raise ValueError(f"missing netconn setup in {name}")
             pc, op, args = code[pc]
             if op == "l32r":
-                args = [args[0], event] if f"({p.by_name[event][0]:x} " in args[1] else []
+                literal = int(args[1].split()[0], 16)
+                args = [args[0], event] if p._word(p.elf, literal) == p.by_name[event][0] else []
             elif op == "call8":
                 args = [p.symbols.get(int(args[0].split()[0], 16), (0, "?"))[1]]
             if (op + " " + ",".join(args)).strip() != instruction:
