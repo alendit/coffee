@@ -2054,6 +2054,10 @@ coffee_machine_event_ring_t *s_machine_event_ring = &event_ring;
 StaticSemaphore_t s_control_owner_wakeup_storage = {};
 SemaphoreHandle_t s_control_owner_wakeup = nullptr;
 #include "coffee_ble_publication.inc.h"
+extern "C" bool coffee_scale_enqueue_tare_locked(uint32_t, uint32_t, bool) {
+    assert(false && "publication must not enqueue commands");
+    return false;
+}
 extern "C" void coffee_scale_publish(const coffee_scale_snapshot_t *, coffee_scale_snapshot_t *);
 ''' + owner_api + event_producer + touch_producer + r'''
 struct WaitState {
