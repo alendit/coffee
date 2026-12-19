@@ -318,207 +318,191 @@ static void test_advertisement_candidate_filter(void) {
     assert(!service);
 }
 
-typedef struct {
-    int init_result;
-    int task_result;
-    unsigned init_calls;
-    unsigned task_calls;
-} fake_start_t;
-
-static int fake_init(void *context) {
-    fake_start_t *fake = context;
-    fake->init_calls++;
-    return fake->init_result;
-}
-
-static int fake_host_task(void *context) {
-    fake_start_t *fake = context;
-    fake->task_calls++;
-    return fake->task_result;
-}
+#include "native_transport/scale_session.h"
 
 static void test_lifecycle_failure_injection_and_reconnect_limit(void) {
-    coffee_scale_lifecycle_t lifecycle;
-    coffee_scale_lifecycle_init(&lifecycle);
-    assert(lifecycle.state == COFFEE_SCALE_DISABLED);
-    fake_start_t fake = { 0, -12, 0, 0 };
-    coffee_scale_start_ops_t ops = { &fake, fake_init, fake_host_task };
-    assert(coffee_scale_lifecycle_request_start(&lifecycle));
-    assert(fake.init_calls == 0 && fake.task_calls == 0);
-    assert(!coffee_scale_lifecycle_request_start(&lifecycle));
-    assert(!coffee_scale_lifecycle_activate(&lifecycle, &ops));
-    assert(lifecycle.state == COFFEE_SCALE_FAILED);
-    assert(lifecycle.stage == COFFEE_SCALE_STAGE_HOST_TASK);
-    assert(lifecycle.error_code == -12);
-    assert(fake.init_calls == 1 && fake.task_calls == 1);
-    assert(!coffee_scale_lifecycle_request_start(&lifecycle));
-    assert(!coffee_scale_lifecycle_activate(&lifecycle, &ops));
-    assert(fake.init_calls == 1 && fake.task_calls == 1);
+    coffee_scale_lifecycle_reset_host();
+    assert(coffee_scale_lifecycle_state_locked() == COFFEE_SCALE_DISABLED);
+    assert(coffee_scale_lifecycle_request_start_locked(100));
+    assert(!coffee_scale_lifecycle_request_start_locked(101));
+    assert(coffee_scale_lifecycle_begin_activation_locked(102));
+    assert(!coffee_scale_lifecycle_host_allowed_locked());
+    assert(coffee_scale_lifecycle_nimble_init_result_locked(0, 103));
+    assert(coffee_scale_lifecycle_host_allowed_locked());
+    assert(!coffee_scale_lifecycle_host_task_result_locked(-12, 104));
+    assert(scale_view().status.state == COFFEE_SCALE_FAILED);
+    assert(scale_view().status.stage == COFFEE_SCALE_STAGE_HOST_TASK);
+    assert(scale_view().status.error_code == -12);
+    assert(!coffee_scale_lifecycle_request_start_locked(105));
+    assert(!coffee_scale_lifecycle_begin_activation_locked(106));
 
-    coffee_scale_lifecycle_init(&lifecycle);
-    fake.init_result = -5;
-    fake.task_result = 0;
-    fake.init_calls = 0;
-    fake.task_calls = 0;
-    assert(coffee_scale_lifecycle_request_start(&lifecycle));
-    assert(!coffee_scale_lifecycle_activate(&lifecycle, &ops));
-    assert(lifecycle.stage == COFFEE_SCALE_STAGE_NIMBLE_INIT);
-    assert(lifecycle.error_code == -5 && fake.task_calls == 0);
-    assert(!coffee_scale_lifecycle_request_start(&lifecycle));
+    coffee_scale_lifecycle_reset_host();
+    assert(coffee_scale_lifecycle_request_start_locked(100));
+    assert(coffee_scale_lifecycle_begin_activation_locked(101));
+    assert(!coffee_scale_lifecycle_nimble_init_result_locked(-5, 102));
+    assert(scale_view().status.stage == COFFEE_SCALE_STAGE_NIMBLE_INIT);
+    assert(scale_view().status.error_code == -5);
+    assert(!coffee_scale_lifecycle_host_allowed_locked());
+    assert(!coffee_scale_lifecycle_request_start_locked(103));
 
-    coffee_scale_lifecycle_init(&lifecycle);
-    fake.init_result = 0;
-    assert(coffee_scale_lifecycle_request_start(&lifecycle));
-    assert(coffee_scale_lifecycle_activate(&lifecycle, &ops));
-    assert(lifecycle.state == COFFEE_SCALE_HOST_SYNC);
-    assert(coffee_scale_lifecycle_on_sync(&lifecycle));
-    assert(coffee_scale_lifecycle_transition(&lifecycle,
-        COFFEE_SCALE_SELECTABLE, COFFEE_SCALE_STAGE_SCAN));
-    assert(coffee_scale_lifecycle_transition(&lifecycle,
-        COFFEE_SCALE_CONNECTING, COFFEE_SCALE_STAGE_CONNECT));
-    assert(coffee_scale_lifecycle_transition(&lifecycle,
-        COFFEE_SCALE_DISCOVERING, COFFEE_SCALE_STAGE_SERVICE_DISCOVERY));
-    assert(coffee_scale_lifecycle_transition(&lifecycle,
-        COFFEE_SCALE_SUBSCRIBING, COFFEE_SCALE_STAGE_CCCD_DISCOVERY));
-    assert(coffee_scale_lifecycle_transition(&lifecycle,
-        COFFEE_SCALE_READY, COFFEE_SCALE_STAGE_SUBSCRIBE));
-    assert(coffee_scale_lifecycle_transition(&lifecycle,
-        COFFEE_SCALE_RECONNECTING, COFFEE_SCALE_STAGE_CONNECT));
+    coffee_scale_lifecycle_reset_host();
+    assert(coffee_scale_lifecycle_request_start_locked(100));
+    assert(coffee_scale_lifecycle_begin_activation_locked(101));
+    assert(coffee_scale_lifecycle_nimble_init_result_locked(0, 102));
+    assert(coffee_scale_lifecycle_host_task_result_locked(0, 103));
+    assert(coffee_scale_lifecycle_on_sync_locked(104));
+    assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_SELECTABLE,
+        COFFEE_SCALE_STAGE_SCAN, 105));
+    assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_CONNECTING,
+        COFFEE_SCALE_STAGE_CONNECT, 105));
+    assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_DISCOVERING,
+        COFFEE_SCALE_STAGE_SERVICE_DISCOVERY, 105));
+    assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_SUBSCRIBING,
+        COFFEE_SCALE_STAGE_CCCD_DISCOVERY, 105));
+    assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_READY,
+        COFFEE_SCALE_STAGE_SUBSCRIBE, 105));
+    assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_RECONNECTING,
+        COFFEE_SCALE_STAGE_CONNECT, 105));
     uint64_t retry_deadline =
-        coffee_scale_lifecycle_schedule_reconnect_retry_us(&lifecycle, 1000000);
+        coffee_scale_lifecycle_schedule_reconnect_retry_us_locked(1000000);
     assert(retry_deadline == 1500000);
-    assert(lifecycle.reconnect_attempts == 1);
-    assert(coffee_scale_lifecycle_reconnect_delay_ms(&lifecycle) == 500);
-    assert(coffee_scale_lifecycle_transition(&lifecycle,
-        COFFEE_SCALE_CONNECTING, COFFEE_SCALE_STAGE_CONNECT));
-    assert(coffee_scale_lifecycle_transition(&lifecycle,
-        COFFEE_SCALE_RECONNECTING, COFFEE_SCALE_STAGE_CONNECT));
+    assert(scale_view().status.reconnect_attempts == 1);
+    assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_CONNECTING,
+        COFFEE_SCALE_STAGE_CONNECT, 105));
+    assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_RECONNECTING,
+        COFFEE_SCALE_STAGE_CONNECT, 105));
     /* A connection failure consumes the next backoff step. */
     retry_deadline =
-        coffee_scale_lifecycle_schedule_reconnect_retry_us(&lifecycle, 2000000);
+        coffee_scale_lifecycle_schedule_reconnect_retry_us_locked(2000000);
     assert(retry_deadline == 3500000);
-    assert(coffee_scale_lifecycle_reconnect_delay_ms(&lifecycle) == 1500);
-    assert(coffee_scale_lifecycle_transition(&lifecycle,
-        COFFEE_SCALE_CONNECTING, COFFEE_SCALE_STAGE_CONNECT));
-    assert(coffee_scale_lifecycle_transition(&lifecycle,
-        COFFEE_SCALE_DISCOVERING, COFFEE_SCALE_STAGE_SERVICE_DISCOVERY));
-    assert(coffee_scale_lifecycle_transition(&lifecycle,
-        COFFEE_SCALE_RECONNECTING, COFFEE_SCALE_STAGE_CCCD_DISCOVERY));
+    assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_CONNECTING,
+        COFFEE_SCALE_STAGE_CONNECT, 105));
+    assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_DISCOVERING,
+        COFFEE_SCALE_STAGE_SERVICE_DISCOVERY, 105));
+    assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_RECONNECTING,
+        COFFEE_SCALE_STAGE_CCCD_DISCOVERY, 105));
     /* A GATT/subscription failure reaches the same persistent 30s cap. */
     retry_deadline =
-        coffee_scale_lifecycle_schedule_reconnect_retry_us(&lifecycle, 3000000);
+        coffee_scale_lifecycle_schedule_reconnect_retry_us_locked(3000000);
     assert(retry_deadline == 33000000);
-    assert(lifecycle.state == COFFEE_SCALE_RECONNECTING);
-    assert(lifecycle.reconnect_attempts == 3);
-    assert(coffee_scale_lifecycle_reconnect_delay_ms(&lifecycle) == 30000);
+    assert(scale_view().status.state == COFFEE_SCALE_RECONNECTING);
+    assert(scale_view().status.reconnect_attempts == 3);
     retry_deadline =
-        coffee_scale_lifecycle_schedule_reconnect_retry_us(&lifecycle, 4000000);
+        coffee_scale_lifecycle_schedule_reconnect_retry_us_locked(4000000);
     assert(retry_deadline == 34000000);
-    assert(lifecycle.state == COFFEE_SCALE_RECONNECTING);
-    assert(lifecycle.reconnect_attempts == 3);
+    assert(scale_view().status.state == COFFEE_SCALE_RECONNECTING);
+    assert(scale_view().status.reconnect_attempts == 3);
 
-    coffee_scale_lifecycle_init(&lifecycle);
-    assert(!coffee_scale_lifecycle_transition(&lifecycle, COFFEE_SCALE_READY,
-                                             COFFEE_SCALE_STAGE_NONE));
-    assert(lifecycle.state == COFFEE_SCALE_FAILED);
+    coffee_scale_lifecycle_reset_host();
+    assert(!coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_READY,
+        COFFEE_SCALE_STAGE_NONE, 105));
+    assert(scale_view().status.state == COFFEE_SCALE_FAILED);
 }
 
 static void test_stale_connect_failure_preserves_active_attempt(void) {
-    uint32_t pending_generation = 29;
-    bool connecting_device_set = true;
-    bool stale = coffee_scale_lifecycle_take_connection_attempt(
-        &pending_generation, 28);
-    if (stale) connecting_device_set = false;
-    assert(!stale);
-    assert(pending_generation == 29 && connecting_device_set);
-
-    bool current = coffee_scale_lifecycle_take_connection_attempt(
-        &pending_generation, 29);
-    if (current) connecting_device_set = false;
-    assert(current);
-    assert(pending_generation == 0 && !connecting_device_set);
+    coffee_scale_lifecycle_reset_host();
+    scale_connect();
+    assert(!coffee_scale_lifecycle_begin_attempt_locked(28));
+    assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_CONNECTING,
+        COFFEE_SCALE_STAGE_CONNECT, 11));
+    assert(!coffee_scale_lifecycle_begin_attempt_locked(0));
+    assert(coffee_scale_lifecycle_begin_attempt_locked(28));
+    assert(!coffee_scale_lifecycle_begin_attempt_locked(29));
+    assert(coffee_scale_lifecycle_reconnect_locked(-12, 12));
+    assert(!coffee_scale_lifecycle_pending_locked(28));
+    assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_CONNECTING,
+        COFFEE_SCALE_STAGE_CONNECT, 13));
+    assert(coffee_scale_lifecycle_begin_attempt_locked(29));
+    assert(!coffee_scale_lifecycle_take_connection_attempt_locked(28));
+    assert(coffee_scale_lifecycle_pending_locked(29));
+    assert(scale_view().status.state == COFFEE_SCALE_CONNECTING);
+    assert(scale_view().runtime_error == -12);
+    assert(coffee_scale_lifecycle_take_connection_attempt_locked(29));
+    assert(!coffee_scale_lifecycle_take_connection_attempt_locked(29));
 }
 
 static void test_startup_timeout_fences_late_results(void) {
-    coffee_scale_lifecycle_t lifecycle;
-    coffee_scale_lifecycle_init(&lifecycle);
-    assert(coffee_scale_lifecycle_request_start(&lifecycle));
-    assert(coffee_scale_lifecycle_expire_startup(&lifecycle, -1001));
-    assert(lifecycle.state == COFFEE_SCALE_FAILED);
-    assert(!coffee_scale_lifecycle_begin_activation(&lifecycle));
+    coffee_scale_lifecycle_reset_host();
+    assert(coffee_scale_lifecycle_request_start_locked(0));
+    assert(coffee_scale_startup_timeout_us() == 15000000);
+    assert(coffee_scale_lifecycle_remaining_locked(14999999) == 1);
+    assert(!coffee_scale_lifecycle_expire_startup_locked(14999999, -1001));
+    assert(coffee_scale_lifecycle_expire_startup_locked(15000000, -1001));
+    assert(!coffee_scale_lifecycle_on_sync_locked(15000001));
+    assert(scale_view().status.stage == COFFEE_SCALE_STAGE_MANAGER_TASK);
 
-    coffee_scale_lifecycle_init(&lifecycle);
-    assert(coffee_scale_lifecycle_request_start(&lifecycle));
-    assert(coffee_scale_lifecycle_begin_activation(&lifecycle));
-    assert(coffee_scale_lifecycle_expire_startup(&lifecycle, -1001));
-    assert(lifecycle.state == COFFEE_SCALE_FAILED);
-    assert(!coffee_scale_lifecycle_nimble_init_result(&lifecycle, 0));
-    assert(!coffee_scale_lifecycle_on_sync(&lifecycle));
+    coffee_scale_lifecycle_reset_host();
+    assert(coffee_scale_lifecycle_request_start_locked(100));
+    assert(coffee_scale_lifecycle_expire_startup_locked(15000100, -1001));
+    assert(scale_view().status.state == COFFEE_SCALE_FAILED);
+    assert(!coffee_scale_lifecycle_begin_activation_locked(101));
 
-    coffee_scale_lifecycle_init(&lifecycle);
-    assert(coffee_scale_lifecycle_request_start(&lifecycle));
-    assert(coffee_scale_lifecycle_begin_activation(&lifecycle));
-    assert(coffee_scale_lifecycle_nimble_init_result(&lifecycle, 0));
-    assert(coffee_scale_lifecycle_host_task_result(&lifecycle, 0));
-    assert(coffee_scale_lifecycle_expire_startup(&lifecycle, -1001));
-    assert(!coffee_scale_lifecycle_on_sync(&lifecycle));
-    assert(lifecycle.state == COFFEE_SCALE_FAILED);
+    coffee_scale_lifecycle_reset_host();
+    assert(coffee_scale_lifecycle_request_start_locked(100));
+    assert(coffee_scale_lifecycle_begin_activation_locked(101));
+    assert(coffee_scale_lifecycle_expire_startup_locked(15000100, -1001));
+    assert(scale_view().status.state == COFFEE_SCALE_FAILED);
+    assert(!coffee_scale_lifecycle_nimble_init_result_locked(0, 102));
+    assert(!coffee_scale_lifecycle_on_sync_locked(104));
+
+    coffee_scale_lifecycle_reset_host();
+    assert(coffee_scale_lifecycle_request_start_locked(100));
+    assert(coffee_scale_lifecycle_begin_activation_locked(101));
+    assert(coffee_scale_lifecycle_nimble_init_result_locked(0, 102));
+    assert(coffee_scale_lifecycle_host_task_result_locked(0, 103));
+    assert(coffee_scale_lifecycle_expire_startup_locked(15000100, -1001));
+    assert(!coffee_scale_lifecycle_on_sync_locked(104));
+    assert(scale_view().status.state == COFFEE_SCALE_FAILED);
 }
 
 static void test_selected_scale_can_return_after_three_absent_scans(void) {
-    coffee_scale_lifecycle_t lifecycle;
-    coffee_scale_lifecycle_init(&lifecycle);
-    assert(coffee_scale_lifecycle_request_start(&lifecycle));
-    assert(coffee_scale_lifecycle_begin_activation(&lifecycle));
-    assert(coffee_scale_lifecycle_nimble_init_result(&lifecycle, 0));
-    assert(coffee_scale_lifecycle_host_task_result(&lifecycle, 0));
-    assert(coffee_scale_lifecycle_on_sync(&lifecycle));
-    assert(coffee_scale_lifecycle_transition(&lifecycle,
-        COFFEE_SCALE_RECONNECTING, COFFEE_SCALE_STAGE_SCAN));
+    coffee_scale_lifecycle_reset_host();
+    assert(coffee_scale_lifecycle_request_start_locked(100));
+    assert(coffee_scale_lifecycle_begin_activation_locked(101));
+    assert(coffee_scale_lifecycle_nimble_init_result_locked(0, 102));
+    assert(coffee_scale_lifecycle_host_task_result_locked(0, 103));
+    assert(coffee_scale_lifecycle_on_sync_locked(104));
+    assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_RECONNECTING,
+        COFFEE_SCALE_STAGE_SCAN, 105));
     /* The remembered address is absent for three complete bounded scans. */
     const uint32_t expected_delays[] = { 500, 1500, 30000 };
     for (unsigned scan = 0; scan < 3; scan++) {
-        bool exact_selected_address_found = false;
-        assert(!exact_selected_address_found);
-        uint64_t deadline = coffee_scale_lifecycle_schedule_reconnect_retry_us(
-            &lifecycle, (uint64_t)scan * 1000000ULL);
+        uint64_t deadline = coffee_scale_lifecycle_schedule_reconnect_retry_us_locked((uint64_t)scan * 1000000ULL);
         assert(deadline == (uint64_t)scan * 1000000ULL +
             (uint64_t)expected_delays[scan] * 1000ULL);
-        assert(lifecycle.state == COFFEE_SCALE_RECONNECTING);
-        assert(coffee_scale_lifecycle_reconnect_delay_ms(&lifecycle) ==
-               expected_delays[scan]);
+        assert(scale_view().status.state == COFFEE_SCALE_RECONNECTING);
+        assert(coffee_scale_lifecycle_retry_deadline_locked() == deadline);
+        assert(!coffee_scale_lifecycle_take_retry_locked(deadline - 1));
+        assert(coffee_scale_lifecycle_take_retry_locked(deadline));
+        assert(!coffee_scale_lifecycle_take_retry_locked(deadline));
+        assert(coffee_scale_lifecycle_retry_deadline_locked() == UINT64_MAX);
     }
-    assert(lifecycle.reconnect_attempts == 3);
+    assert(scale_view().status.reconnect_attempts == 3);
     /* The same remembered address returns; it transitions to connect without
      * requiring another user selection or making a different candidate. */
-    bool exact_selected_address_found = true;
-    assert(exact_selected_address_found);
-    assert(coffee_scale_lifecycle_transition(&lifecycle,
-        COFFEE_SCALE_CONNECTING, COFFEE_SCALE_STAGE_CONNECT));
-    assert(lifecycle.state == COFFEE_SCALE_CONNECTING);
-    assert(lifecycle.reconnect_attempts == 3);
+    assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_CONNECTING,
+        COFFEE_SCALE_STAGE_CONNECT, 105));
+    assert(scale_view().status.state == COFFEE_SCALE_CONNECTING);
+    assert(scale_view().status.reconnect_attempts == 3);
 }
 
 static void test_manual_scan_leaves_reconnect_loop_selectable(void) {
-    coffee_scale_lifecycle_t lifecycle;
-    coffee_scale_lifecycle_init(&lifecycle);
-    assert(coffee_scale_lifecycle_request_start(&lifecycle));
-    assert(coffee_scale_lifecycle_begin_activation(&lifecycle));
-    assert(coffee_scale_lifecycle_nimble_init_result(&lifecycle, 0));
-    assert(coffee_scale_lifecycle_host_task_result(&lifecycle, 0));
-    assert(coffee_scale_lifecycle_on_sync(&lifecycle));
-    assert(coffee_scale_lifecycle_transition(&lifecycle,
-        COFFEE_SCALE_RECONNECTING, COFFEE_SCALE_STAGE_SCAN));
-    assert(coffee_scale_lifecycle_schedule_reconnect_retry_us(&lifecycle,
-        1000000) == 1500000);
-    assert(coffee_scale_lifecycle_transition(&lifecycle,
-        COFFEE_SCALE_SCANNING, COFFEE_SCALE_STAGE_SCAN));
-    assert(coffee_scale_lifecycle_transition(&lifecycle,
-        COFFEE_SCALE_SELECTABLE, COFFEE_SCALE_STAGE_SCAN));
-    assert(coffee_scale_lifecycle_schedule_reconnect_retry_us(&lifecycle,
-        2000000) == 0);
-    assert(lifecycle.state == COFFEE_SCALE_SELECTABLE);
-    assert(lifecycle.reconnect_attempts == 1);
+    coffee_scale_lifecycle_reset_host();
+    assert(coffee_scale_lifecycle_request_start_locked(100));
+    assert(coffee_scale_lifecycle_begin_activation_locked(101));
+    assert(coffee_scale_lifecycle_nimble_init_result_locked(0, 102));
+    assert(coffee_scale_lifecycle_host_task_result_locked(0, 103));
+    assert(coffee_scale_lifecycle_on_sync_locked(104));
+    assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_RECONNECTING,
+        COFFEE_SCALE_STAGE_SCAN, 105));
+    assert(coffee_scale_lifecycle_schedule_reconnect_retry_us_locked(1000000) == 1500000);
+    assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_SCANNING,
+        COFFEE_SCALE_STAGE_SCAN, 105));
+    assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_SELECTABLE,
+        COFFEE_SCALE_STAGE_SCAN, 105));
+    assert(coffee_scale_lifecycle_schedule_reconnect_retry_us_locked(2000000) == 0);
+    assert(scale_view().status.state == COFFEE_SCALE_SELECTABLE);
+    assert(scale_view().status.reconnect_attempts == 1);
 }
 
 typedef struct {

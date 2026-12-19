@@ -2054,7 +2054,7 @@ int owner_mux = 0;
 #define BLE_HS_ETIMEOUT 13
 coffee_tare_t tare_owner = {};
 bool disconnect_pending = false;
-coffee_scale_lifecycle_t lifecycle = {};
+#include "scale_session.h"
 coffee_scale_live_t live = {};
 coffee_data_plane_status_t s_status = {};
 BrewObservationOwner s_brew_observations = {};
@@ -2180,7 +2180,7 @@ int main() {
 
     coffee_scale_live_init(&live);
     coffee_scale_live_connect(&live, 7);
-    lifecycle.state = COFFEE_SCALE_READY;
+    scale_connect();
     s_status.shot_live.phase = COFFEE_SHOT_LIVE_MACHINE;
     coffee_scale_snapshot_t observed = {};
     coffee_scale_snapshot_t processed = {};
@@ -2209,10 +2209,10 @@ int main() {
     coffee_scale_publish(&processed, &observed);
     assert(!observed.valid && observed.sequence == 19 && !s_control_owner_wakeup->pending);
     disconnect_pending = false;
-    lifecycle.state = COFFEE_SCALE_RECONNECTING;
+    assert(coffee_scale_lifecycle_reconnect_locked(0, 12));
     coffee_scale_publish(&processed, &observed);
     assert(!observed.valid && observed.sequence == 19 && !s_control_owner_wakeup->pending);
-    lifecycle.state = COFFEE_SCALE_READY;
+    scale_connect();
     processed.generation = 6;
     coffee_scale_publish(&processed, &observed);
     assert(observed.valid && observed.sequence == 19 && !s_control_owner_wakeup->pending);
@@ -2253,7 +2253,8 @@ int main() {
             binary = Path(directory) / "owner_wake"
             path.write_text(witness, encoding="utf-8")
             built = subprocess.run([compiler, "-std=c++11", "-Wall", "-Wextra",
-                "-Werror", "-pthread", "-I", str(CORE_DIR), "-x", "c++",
+                "-Werror", "-pthread", "-I", str(CORE_DIR),
+                "-I", str(Path(__file__).parent / "native_transport"), "-x", "c++",
                 str(path),
                 "-x", "none", *rust_link_args(feature="scale-host"), "-o", str(binary)],
                 text=True, capture_output=True, check=False)

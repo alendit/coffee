@@ -47,14 +47,6 @@ typedef enum {
     COFFEE_SCALE_TARE_UNKNOWN,
 } coffee_scale_tare_state_t;
 
-#ifndef ESP_PLATFORM
-typedef struct {
-    void *context;
-    int (*nimble_init)(void *context);
-    int (*host_task_start)(void *context);
-} coffee_scale_start_ops_t;
-#endif
-
 typedef struct {
     coffee_scale_owner_state_t state;
     coffee_scale_owner_stage_t stage;
@@ -63,38 +55,51 @@ typedef struct {
     uint8_t reconnect_attempts;
 } coffee_scale_lifecycle_t;
 
-#define COFFEE_SCALE_RECONNECT_BACKOFF_FIRST_MS 500U
-#define COFFEE_SCALE_RECONNECT_BACKOFF_SECOND_MS 1500U
-#define COFFEE_SCALE_RECONNECT_BACKOFF_MAX_MS 30000U
+typedef struct {
+    coffee_scale_lifecycle_t status;
+    uint64_t startup_us;
+    uint64_t stage_us;
+    coffee_scale_owner_stage_t runtime_stage;
+    int32_t runtime_error;
+} coffee_scale_lifecycle_snapshot_t;
 
-void coffee_scale_lifecycle_init(coffee_scale_lifecycle_t *lifecycle);
-bool coffee_scale_lifecycle_take_connection_attempt(
-    uint32_t *pending_generation, uint32_t event_generation);
-bool coffee_scale_lifecycle_request_start(coffee_scale_lifecycle_t *lifecycle);
-bool coffee_scale_lifecycle_begin_activation(
-    coffee_scale_lifecycle_t *lifecycle);
-bool coffee_scale_lifecycle_nimble_init_result(
-    coffee_scale_lifecycle_t *lifecycle, int result);
-bool coffee_scale_lifecycle_host_task_result(
-    coffee_scale_lifecycle_t *lifecycle, int result);
-#ifndef ESP_PLATFORM
-bool coffee_scale_lifecycle_activate(coffee_scale_lifecycle_t *lifecycle,
-                                     const coffee_scale_start_ops_t *ops);
+// The owner lock must be held during each _locked call. Snapshots are
+// detached and may be formatted after releasing the lock.
+#ifdef __cplusplus
+extern "C" {
 #endif
-bool coffee_scale_lifecycle_on_sync(coffee_scale_lifecycle_t *lifecycle);
-bool coffee_scale_lifecycle_expire_startup(
-    coffee_scale_lifecycle_t *lifecycle, int timeout_error);
-bool coffee_scale_lifecycle_transition(coffee_scale_lifecycle_t *lifecycle,
+uint64_t coffee_scale_startup_timeout_us(void);
+bool coffee_scale_lifecycle_begin_attempt_locked(uint32_t generation);
+bool coffee_scale_lifecycle_pending_locked(uint32_t generation);
+bool coffee_scale_lifecycle_take_connection_attempt_locked(uint32_t generation);
+void coffee_scale_lifecycle_snapshot_locked(coffee_scale_lifecycle_snapshot_t *out);
+coffee_scale_owner_state_t coffee_scale_lifecycle_state_locked(void);
+void coffee_scale_lifecycle_report_locked(uint32_t stage, int32_t error);
+bool coffee_scale_lifecycle_request_start_locked(uint64_t now);
+void coffee_scale_lifecycle_start_error_locked(int32_t error, uint64_t now);
+uint64_t coffee_scale_lifecycle_remaining_locked(uint64_t now);
+bool coffee_scale_lifecycle_on_sync_locked(uint64_t now);
+void coffee_scale_lifecycle_discovery_locked(uint32_t stage, uint64_t now);
+bool coffee_scale_lifecycle_expire_startup_locked(uint64_t now, int32_t error);
+void coffee_scale_lifecycle_fail_locked(uint32_t stage, int32_t error);
+bool coffee_scale_lifecycle_transition_locked(uint32_t next, uint32_t stage, uint64_t now);
+bool coffee_scale_lifecycle_reconnect_locked(int32_t error, uint64_t now);
+uint64_t coffee_scale_lifecycle_schedule_reconnect_retry_us_locked(uint64_t now);
+void coffee_scale_lifecycle_cancel_retry_locked(void);
+uint64_t coffee_scale_lifecycle_retry_deadline_locked(void);
+bool coffee_scale_lifecycle_take_retry_locked(uint64_t now);
+#ifndef ESP_PLATFORM
+bool coffee_scale_lifecycle_begin_activation_locked(uint64_t now);
+bool coffee_scale_lifecycle_host_allowed_locked(void);
+bool coffee_scale_lifecycle_nimble_init_result_locked(int32_t result, uint64_t now);
+bool coffee_scale_lifecycle_host_task_result_locked(int32_t result, uint64_t now);
+void coffee_scale_lifecycle_reset_host(void);
+bool coffee_scale_lifecycle_transition(coffee_scale_lifecycle_t *view,
                                        coffee_scale_owner_state_t next,
                                        coffee_scale_owner_stage_t stage);
-void coffee_scale_lifecycle_fail(coffee_scale_lifecycle_t *lifecycle,
-                                 coffee_scale_owner_stage_t stage,
-                                 int error_code);
-#ifndef ESP_PLATFORM
-uint32_t coffee_scale_lifecycle_reconnect_delay_ms(
-    const coffee_scale_lifecycle_t *lifecycle);
 #endif
-uint64_t coffee_scale_lifecycle_schedule_reconnect_retry_us(
-    coffee_scale_lifecycle_t *lifecycle, uint64_t now_us);
+#ifdef __cplusplus
+}
+#endif
 
 #endif

@@ -68,7 +68,7 @@ static void submit_tare(const owner_request_t *request, uint64_t request_now_us)
     const coffee_tare_input_t submit = {
         .ticket = request->tare_id, .now_us = request_now_us,
     };
-    bool ready = lifecycle.state == COFFEE_SCALE_READY && live.connected &&
+    bool ready = coffee_scale_lifecycle_state_locked() == COFFEE_SCALE_READY && live.connected &&
         coffee_tare_step(&tare_owner, COFFEE_TARE_CMD_SUBMIT, &submit, &view);
     portEXIT_CRITICAL(&owner_mux);
     if (!ready || handle == 0) {

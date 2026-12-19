@@ -28,7 +28,7 @@ bool coffee_ble_output_stop_snapshot(
                sizeof(output->address));
     }
     output->connected = live.connected && !disconnect_pending ? 1U : 0U;
-    output->ready = lifecycle.state == COFFEE_SCALE_READY &&
+    output->ready = coffee_scale_lifecycle_state_locked() == COFFEE_SCALE_READY &&
         !disconnect_pending ? 1U : 0U;
     output->connection_generation = live.generation;
     coffee_scale_live_snapshot(&live, output->ready != 0U, &sample);
@@ -43,7 +43,7 @@ bool coffee_ble_output_stop_snapshot(
 static mp_obj_t status_object(void) {
     ensure_initialized();
     expire_startup_at_deadline();
-    coffee_scale_lifecycle_t owner;
+    coffee_scale_lifecycle_snapshot_t lifecycle_snapshot;
     scale_candidate_t candidate_copy[COFFEE_BLE_MAX_CANDIDATES];
     uint8_t count;
     uint32_t generation;
@@ -94,7 +94,8 @@ static mp_obj_t status_object(void) {
     uint32_t psram_free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     uint32_t psram_largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     portENTER_CRITICAL(&owner_mux);
-    owner = lifecycle;
+    coffee_scale_lifecycle_snapshot_locked(&lifecycle_snapshot);
+    const coffee_scale_lifecycle_t owner = lifecycle_snapshot.status;
     count = candidate_count;
     if (count > COFFEE_BLE_MAX_CANDIDATES) count = COFFEE_BLE_MAX_CANDIDATES;
     memcpy(candidate_copy, candidates, count * sizeof(candidate_copy[0]));
@@ -144,19 +145,19 @@ static mp_obj_t status_object(void) {
     link_diag_pending_generation_copy = link_diag.pending_generation;
 #endif
     current_notify_reason = last_notify_reason;
-    runtime_error = last_runtime_error;
-    runtime_stage = last_runtime_stage;
+    runtime_error = lifecycle_snapshot.runtime_error;
+    runtime_stage = lifecycle_snapshot.runtime_stage;
     selected = remembered_device_set;
     selected_address = remembered_device;
     is_connected = live.connected && !disconnect_pending;
     current_connection_generation = live.generation;
-    retry_count = lifecycle.reconnect_attempts;
+    retry_count = owner.reconnect_attempts;
     coffee_tare_step(&tare_owner, COFFEE_TARE_CMD_READ, NULL, &tare);
     brew_timer_event_drops = coffee_timer_snapshot(&brew_timer_owner,
         &brew_timer_events, &brew_timer_status);
     gatt_ready_at_us_copy = gatt_ready_at_us;
-    stage_started = stage_started_us;
-    start_started = startup_started_us;
+    stage_started = lifecycle_snapshot.stage_us;
+    start_started = lifecycle_snapshot.startup_us;
     coffee_scale_live_snapshot(&live,
         owner.state == COFFEE_SCALE_READY && !disconnect_pending, &snapshot);
     start_internal_free_copy = start_internal_free;
@@ -179,7 +180,7 @@ static mp_obj_t status_object(void) {
     put(result, MP_QSTR_startup_elapsed_ms,
         start_started == 0 ? mp_const_none : mp_obj_new_int_from_ull(startup_elapsed_ms));
     put(result, MP_QSTR_startup_deadline_ms,
-        mp_obj_new_int(COFFEE_BLE_STARTUP_DEADLINE_US / 1000ULL));
+        mp_obj_new_int(coffee_scale_startup_timeout_us() / 1000ULL));
     put(result, MP_QSTR_start_requested, mp_obj_new_bool(owner.start_requested));
     put(result, MP_QSTR_error_code, mp_obj_new_int(owner.error_code));
     put(result, MP_QSTR_last_error_code, mp_obj_new_int(runtime_error));

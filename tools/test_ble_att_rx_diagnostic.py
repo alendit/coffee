@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import unittest
 from tools.native_source import read_native_source
+from tools.rust_host import rust_link_args
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -449,36 +450,22 @@ int main(void) {{
             "void coffee_ble_diag_att_trace_connection_birth(")
         birth_end = source.index("uint64_t coffee_ble_diag_att_trace_rx(",
                                  birth_start)
-        birth_hook = source[birth_start:birth_end]
-        lock = birth_hook.index("portENTER_CRITICAL(&owner_mux)")
-        match = birth_hook.index("generation == pending_connection_generation")
-        bind = birth_hook.index("coffee_scale_att_trace_bind_birth")
-        unlock = birth_hook.index("portEXIT_CRITICAL(&owner_mux)")
-        self.assertLess(lock, match)
-        self.assertLess(match, bind)
-        self.assertLess(bind, unlock)
-        self.assertIn("conn_handle != BLE_HS_CONN_HANDLE_NONE", birth_hook)
-        self.assertIn("esp_timer_get_time()", birth_hook)
-        for forbidden in ("ble_gap_", "ble_hs_", "ble_gattc_", "os_mbuf",
-                          "heap_caps", "xQueue", "mp_", "ESP_LOG", "printf"):
-            self.assertNotIn(forbidden, birth_hook)
-
-        self.assertIn("connection_birth_at_us", source)
-        self.assertIn("MP_QSTR_connection_birth_seen", source)
-        self.assertIn("MP_QSTR_connection_birth_at_us", source)
-        gap_start = source.index(
-            "static int gap_event(struct ble_gap_event *event, void *argument) {")
-        gap_end = source.index("static int setup_mtu_callback(", gap_start)
-        connect_start = source.index("case BLE_GAP_EVENT_CONNECT:", gap_start,
-                                     gap_end)
-        connect_end = source.index("case BLE_GAP_EVENT_DISCONNECT:", connect_start,
-                                   gap_end)
-        connect = source[connect_start:connect_end]
-        match = connect.index("copy.connection_generation == pending_connection_generation")
-        confirmation = connect.index("coffee_scale_att_trace_connected")
-        enqueue = connect.index("queue_callback_event(&copy, false)")
-        self.assertLess(match, confirmation)
-        self.assertLess(confirmation, enqueue)
+        gap = source.index("static int gap_event(struct ble_gap_event *event, void *argument) {")
+        connect = source.index("case BLE_GAP_EVENT_CONNECT:", gap)
+        end = source.index("case BLE_GAP_EVENT_MTU:", connect)
+        with tempfile.TemporaryDirectory(prefix="coffee-connect-") as directory:
+            tmp = Path(directory)
+            (tmp / "birth.inc").write_text(source[birth_start:birth_end])
+            (tmp / "gap.inc").write_text(source[connect:end])
+            exe = tmp / "connect"
+            command = [
+                "cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
+                "-I", str(tmp), "-I", str(ROOT / "firmware/native_transport"),
+                str(ROOT / "firmware/native_transport/bookoo_scale_att_trace.c"),
+                str(ROOT / "tools/native_transport/test_connection_trace.c"),
+                *rust_link_args(), "-o", str(exe)]
+            subprocess.run(command, check=True)
+            subprocess.run([exe], check=True)
 
     def test_one_shot_probes_are_diagnostic_only_and_report_terminal_state(self):
         source = read_native_source((ROOT / "firmware/native_transport/coffee_ble.c"))

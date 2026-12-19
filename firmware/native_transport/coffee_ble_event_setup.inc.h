@@ -71,8 +71,7 @@ void coffee_ble_diag_att_trace_connection_birth(uint16_t conn_handle,
                                                 uint32_t generation) {
     uint64_t inserted_at_us = (uint64_t)esp_timer_get_time();
     portENTER_CRITICAL(&owner_mux);
-    if (conn_handle != BLE_HS_CONN_HANDLE_NONE && generation != 0 &&
-        generation == pending_connection_generation) {
+    if (conn_handle != BLE_HS_CONN_HANDLE_NONE && coffee_scale_lifecycle_pending_locked(generation)) {
         (void)coffee_scale_att_trace_bind_birth(&att_trace, conn_handle,
                                                 generation, inserted_at_us);
     }
@@ -170,7 +169,6 @@ static void hold_unavailable_until_reboot(void) {
 static void ensure_initialized(void) {
     portENTER_CRITICAL(&owner_mux);
     if (!initialized) {
-        coffee_scale_lifecycle_init(&lifecycle);
         coffee_scale_handoff_init(&handoff);
         coffee_scale_live_init(&live);
 #ifdef COFFEE_BLE_ATT_RX_DIAG

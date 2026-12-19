@@ -78,7 +78,6 @@ class NativeOwnerSeamTests(unittest.TestCase):
 
     def test_mtu_setup_precedes_discovery_and_fences_each_connection_generation(self):
         connect = function_body(NATIVE, "static void begin_connect(")
-        self.assertIn("pending_connection_generation = generation", connect)
         self.assertIn("(void *)(uintptr_t)generation", connect)
 
         callback = function_body(NATIVE,
@@ -167,7 +166,6 @@ class NativeOwnerSeamTests(unittest.TestCase):
             "case BLE_GAP_EVENT_DISCONNECT:", 1)[0]
         for evidence in (
             "(uint32_t)(uintptr_t)argument",
-            "pending_connection_generation == generation",
             "connection_handle == event->mtu.conn_handle",
             "live.generation == generation",
             "event->mtu.channel_id",

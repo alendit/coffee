@@ -12,7 +12,7 @@ static void execute_request(const owner_request_t *request,
                             coffee_radio_turn_t *turn) {
     uint64_t request_now_us = (uint64_t)esp_timer_get_time();
     portENTER_CRITICAL(&owner_mux);
-    bool unavailable = lifecycle.state == COFFEE_SCALE_FAILED;
+    bool unavailable = coffee_scale_lifecycle_state_locked() == COFFEE_SCALE_FAILED;
     portEXIT_CRITICAL(&owner_mux);
 #ifdef COFFEE_BLE_ATT_RX_DIAG
     if (request->kind == REQUEST_DIAG_PROBE) {
@@ -31,7 +31,7 @@ static void execute_request(const owner_request_t *request,
     if (request->kind == REQUEST_SCAN) {
         portENTER_CRITICAL(&owner_mux);
         scan_request_pending = false;
-        coffee_scale_owner_state_t state = lifecycle.state;
+        coffee_scale_owner_state_t state = coffee_scale_lifecycle_state_locked();
         bool link_pending = live.connected || disconnect_pending ||
             termination_pending;
         if ((state == COFFEE_SCALE_READY ||
@@ -44,7 +44,7 @@ static void execute_request(const owner_request_t *request,
             bool terminate = live.connected && !disconnect_pending &&
                 !termination_pending;
             if (terminate) termination_pending = true;
-            reconnect_deadline_valid = false;
+            coffee_scale_lifecycle_cancel_retry_locked();
             portEXIT_CRITICAL(&owner_mux);
             if (state == COFFEE_SCALE_READY &&
                 !lifecycle_transition(COFFEE_SCALE_RECONNECTING,
@@ -67,7 +67,7 @@ static void execute_request(const owner_request_t *request,
             begin_scan(true);
         } else if (state == COFFEE_SCALE_RECONNECTING) {
             portENTER_CRITICAL(&owner_mux);
-            reconnect_deadline_valid = false;
+            coffee_scale_lifecycle_cancel_retry_locked();
             portEXIT_CRITICAL(&owner_mux);
             if (lifecycle_transition(COFFEE_SCALE_SCANNING,
                                      COFFEE_SCALE_STAGE_SCAN)) {
@@ -81,7 +81,7 @@ static void execute_request(const owner_request_t *request,
         memcpy(target.val, request->address, sizeof(target.val));
         portENTER_CRITICAL(&owner_mux);
         selection_request_pending = false;
-        coffee_scale_owner_state_t state = lifecycle.state;
+        coffee_scale_owner_state_t state = coffee_scale_lifecycle_state_locked();
         bool link_pending = live.connected || disconnect_pending ||
             termination_pending;
         if (state == COFFEE_SCALE_READY && link_pending) {
@@ -118,7 +118,7 @@ static void execute_request(const owner_request_t *request,
             bool terminate = live.connected && !disconnect_pending &&
                 !termination_pending;
             if (terminate) termination_pending = true;
-            reconnect_deadline_valid = false;
+            coffee_scale_lifecycle_cancel_retry_locked();
             portEXIT_CRITICAL(&owner_mux);
             if (terminate) {
                 int result = COFFEE_BLE_TERMINATE(handle,
@@ -136,7 +136,7 @@ static void execute_request(const owner_request_t *request,
             lifecycle_transition(COFFEE_SCALE_CONNECTING,
                                  COFFEE_SCALE_STAGE_CONNECT)) {
             portENTER_CRITICAL(&owner_mux);
-            reconnect_deadline_valid = false;
+            coffee_scale_lifecycle_cancel_retry_locked();
             portEXIT_CRITICAL(&owner_mux);
             request_connection(turn, &target);
         }
@@ -150,7 +150,7 @@ static coffee_timer_link_t timer_link_locked(void) {
         .ready_us = gatt_ready_at_us,
         .generation = live.generation,
         .address_type = connected_device.type,
-        .ready = lifecycle.state == COFFEE_SCALE_READY && live.connected &&
+        .ready = coffee_scale_lifecycle_state_locked() == COFFEE_SCALE_READY && live.connected &&
             !disconnect_pending && !termination_pending && connected_device_set &&
             gatt_phase == GATT_READY && command_value_handle != 0,
     };
@@ -230,11 +230,7 @@ static void process_timers(uint64_t now_us) {
 #ifdef COFFEE_BLE_ATT_RX_DIAG
     (void)coffee_scale_att_trace_expire(&att_trace, now_us);
 #endif
-    bool retry = reconnect_deadline_valid && now_us >= reconnect_deadline_us &&
-        lifecycle.state == COFFEE_SCALE_RECONNECTING;
-    if (retry) {
-        reconnect_deadline_valid = false;
-    }
+    bool retry = coffee_scale_lifecycle_take_retry_locked(now_us);
     portEXIT_CRITICAL(&owner_mux);
     if (retry) begin_scan(false);
 }
@@ -245,7 +241,7 @@ static void sample_deadlines(coffee_radio_turn_t *turn) {
     turn->now_us = (uint64_t)esp_timer_get_time();
     uint64_t *at = turn->deadlines;
     portENTER_CRITICAL(&owner_mux);
-    at[0] = reconnect_deadline_valid ? reconnect_deadline_us : UINT64_MAX;
+    at[0] = coffee_scale_lifecycle_retry_deadline_locked();
     coffee_tare_view_t tare;
     coffee_tare_step(&tare_owner, COFFEE_TARE_CMD_READ, NULL, &tare);
     at[1] = tare.deadline_us;
@@ -301,48 +297,26 @@ int coffee_scale_startup(uint8_t command, coffee_radio_turn_t *turn) {
             .notify = BOOKOO_NOTIFY_UUID.value, .command = BOOKOO_COMMAND_UUID.value,
             .cccd = BOOKOO_CCCD_UUID.value,
         };
-        uint64_t started = (uint64_t)esp_timer_get_time();
+        turn->now_us = (uint64_t)esp_timer_get_time();
         portENTER_CRITICAL(&owner_mux);
         manager_task_handle = xTaskGetCurrentTaskHandle();
-        bool begin = coffee_scale_lifecycle_begin_activation(&lifecycle);
-        if (begin) stage_started_us = started;
         portEXIT_CRITICAL(&owner_mux);
-        if (!begin)
-            lifecycle_fail(COFFEE_SCALE_STAGE_MANAGER_TASK, ESP_ERR_INVALID_STATE);
-        return begin;
+        break;
     }
     case COFFEE_RADIO_INIT: return start_nimble();
-    case COFFEE_RADIO_FENCE: expire_startup_at_deadline(); break;
-    case COFFEE_RADIO_INIT_RESULT: {
-        uint64_t now = (uint64_t)esp_timer_get_time();
-        portENTER_CRITICAL(&owner_mux);
-        bool ok = coffee_scale_lifecycle_nimble_init_result(&lifecycle, turn->result);
-        if (ok) stage_started_us = now;
-        portEXIT_CRITICAL(&owner_mux);
-        if (!ok) lifecycle_fail(COFFEE_SCALE_STAGE_NIMBLE_INIT, turn->result);
-        return ok;
-    }
-    case COFFEE_RADIO_HOST_ALLOWED: {
-        portENTER_CRITICAL(&owner_mux);
-        bool ready = lifecycle.state == COFFEE_SCALE_STARTING &&
-            lifecycle.stage == COFFEE_SCALE_STAGE_HOST_TASK;
-        portEXIT_CRITICAL(&owner_mux);
-        return ready;
-    }
+    case COFFEE_RADIO_FENCE:
+        turn->now_us = (uint64_t)esp_timer_get_time();
+        break;
     case COFFEE_RADIO_HOST_START:
         ble_hs_cfg.sync_cb = sync_callback;
         ble_hs_cfg.reset_cb = reset_callback;
         return start_nimble_host_task();
-    case COFFEE_RADIO_HOST_RESULT: {
-        uint64_t now = (uint64_t)esp_timer_get_time();
+    case COFFEE_RADIO_PARK:
         portENTER_CRITICAL(&owner_mux);
-        bool ok = coffee_scale_lifecycle_host_task_result(&lifecycle, turn->result);
-        if (ok) stage_started_us = now;
+        clear_failed_link_locked();
         portEXIT_CRITICAL(&owner_mux);
-        if (!ok) lifecycle_fail(COFFEE_SCALE_STAGE_HOST_TASK, turn->result);
-        return ok;
-    }
-    case COFFEE_RADIO_PARK: hold_unavailable_until_reboot(); break;
+        hold_unavailable_until_reboot();
+        break;
     default: return -1;
     }
     return 0;

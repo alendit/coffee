@@ -72,13 +72,7 @@ static void release_published_scale_queues(void) {
 static void reset_retryable_start_error(int error) {
     const uint64_t failed_at_us = (uint64_t)esp_timer_get_time();
     portENTER_CRITICAL(&owner_mux);
-    coffee_scale_lifecycle_init(&lifecycle);
-    lifecycle.stage = COFFEE_SCALE_STAGE_MANAGER_TASK;
-    lifecycle.error_code = error;
-    last_runtime_error = error;
-    last_runtime_stage = COFFEE_SCALE_STAGE_MANAGER_TASK;
-    startup_started_us = 0;
-    stage_started_us = failed_at_us;
+    coffee_scale_lifecycle_start_error_locked(error, failed_at_us);
     manager_task_handle = NULL;
     portEXIT_CRITICAL(&owner_mux);
 }
@@ -93,23 +87,17 @@ static mp_obj_t coffee_ble_start(void) {
     bool initial_device_set = false;
     ble_addr_t initial_device = { 0 };
     portENTER_CRITICAL(&owner_mux);
-    bool fresh = coffee_scale_lifecycle_request_start(&lifecycle);
+    bool fresh = coffee_scale_lifecycle_request_start_locked(request_started_us);
     if (!fresh) {
         portEXIT_CRITICAL(&owner_mux);
         return status_object();
     }
-    lifecycle.error_code = 0;
-    lifecycle.stage = COFFEE_SCALE_STAGE_NONE;
-    last_runtime_error = 0;
-    last_runtime_stage = COFFEE_SCALE_STAGE_NONE;
     start_internal_free = internal_free;
     start_internal_largest = internal_largest;
     start_psram_free = psram_free;
     start_psram_largest = psram_largest;
     initial_device_set = remembered_device_set;
     initial_device = remembered_device;
-    startup_started_us = request_started_us;
-    stage_started_us = startup_started_us;
     portEXIT_CRITICAL(&owner_mux);
 
     QueueHandle_t callback_candidate = NULL;
@@ -151,9 +139,9 @@ static mp_obj_t coffee_ble_start(void) {
         startup_timer_created = true;
     }
     uint64_t timer_now_us = (uint64_t)esp_timer_get_time();
-    uint64_t deadline_us = startup_started_us + COFFEE_BLE_STARTUP_DEADLINE_US;
-    uint64_t remaining_us = deadline_us > timer_now_us ?
-        deadline_us - timer_now_us : 1;
+    portENTER_CRITICAL(&owner_mux);
+    uint64_t remaining_us = coffee_scale_lifecycle_remaining_locked(timer_now_us);
+    portEXIT_CRITICAL(&owner_mux);
     esp_err_t timer_start_error = esp_timer_start_once(startup_timer,
         remaining_us);
     if (timer_start_error != ESP_OK) {

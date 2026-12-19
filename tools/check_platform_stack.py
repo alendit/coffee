@@ -750,7 +750,7 @@ def verify(rust):
         if not any(pc in touch_calls and fn["name"] == name for pc, fn in rust["functions"].items()):
             raise ValueError(f"missing touch call to {name}")
     manager = reachable([roots["coffee_scale_task"]["address"]])
-    required = {*RADIO_CALLBACKS, "coffee_scale_service", "coffee_scale_startup", "ble_gap_disc", "ble_gap_connect", "ble_gap_terminate",
+    required = {*RADIO_CALLBACKS, "coffee_scale_lifecycle_enter", "coffee_scale_service", "coffee_scale_startup", "ble_gap_disc", "ble_gap_connect", "ble_gap_terminate",
                 "ble_gattc_write_flat", "ble_hs_hci_cmd_tx", "npl_freertos_sem_pend",
                 "xQueueReceive", "coffee_data_plane_scale_event", "coffee_submit_scale_quality"}
     if missing := required - {graph[pc]["name"] for pc in manager}:

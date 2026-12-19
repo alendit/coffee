@@ -38,8 +38,7 @@ static int gap_event(struct ble_gap_event *event, void *argument) {
             if (copy.status == 0) {
                 portENTER_CRITICAL(&owner_mux);
                 if (copy.conn_handle != BLE_HS_CONN_HANDLE_NONE &&
-                    copy.connection_generation != 0 &&
-                    copy.connection_generation == pending_connection_generation) {
+                    coffee_scale_lifecycle_pending_locked(copy.connection_generation)) {
                     (void)coffee_scale_att_trace_connected(&att_trace,
                         copy.conn_handle, copy.connection_generation,
                         copy.received_us);
@@ -60,9 +59,8 @@ static int gap_event(struct ble_gap_event *event, void *argument) {
             copy.negotiated_mtu = event->mtu.value;
             portENTER_CRITICAL(&owner_mux);
             uint32_t current_generation = 0;
-            if (generation != 0 &&
-                pending_connection_generation == generation) {
-                current_generation = pending_connection_generation;
+            if (coffee_scale_lifecycle_pending_locked(generation)) {
+                current_generation = generation;
             } else if (generation != 0 && live.connected &&
                        !disconnect_pending && !termination_pending &&
                        connection_handle == event->mtu.conn_handle &&
@@ -158,7 +156,7 @@ static int gap_event(struct ble_gap_event *event, void *argument) {
             last_notify_attr_handle = event->notify_rx.attr_handle;
             last_notify_length = length > UINT16_MAX ? UINT16_MAX :
                 (uint16_t)length;
-            bool ready = lifecycle.state == COFFEE_SCALE_READY && live.connected &&
+            bool ready = coffee_scale_lifecycle_state_locked() == COFFEE_SCALE_READY && live.connected &&
                 !disconnect_pending && generation == live.generation;
             route = coffee_scale_notification_route(ready, connection_handle,
                 notify_callback_handle,

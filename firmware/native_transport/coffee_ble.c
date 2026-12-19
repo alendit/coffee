@@ -62,7 +62,6 @@
 #define COFFEE_BLE_MAX_CANDIDATES 8U
 #define COFFEE_BLE_NAME_BYTES 24U
 #define COFFEE_BLE_ADV_BYTES 31U
-#define COFFEE_BLE_STARTUP_DEADLINE_US 15000000ULL
 #define COFFEE_BLE_MTU_SETUP_TIMEOUT_US 5000000ULL
 #ifdef COFFEE_BLE_ATT_RX_DIAG
 #define COFFEE_BLE_DIAG_NOT_STARTED (-1)
@@ -200,7 +199,6 @@ static const ble_uuid16_t BOOKOO_CCCD_UUID = BLE_UUID16_INIT(0x2902);
 static portMUX_TYPE owner_mux = portMUX_INITIALIZER_UNLOCKED;
 static portMUX_TYPE pipeline_mux = portMUX_INITIALIZER_UNLOCKED;
 static bool initialized;
-static coffee_scale_lifecycle_t lifecycle;
 static coffee_scale_handoff_t handoff;
 static coffee_scale_live_t live;
 static coffee_bookoo_timer_event_queue_t brew_timer_events;
@@ -221,8 +219,6 @@ static uint64_t critical_callback_loss_first_us;
 static uint64_t critical_callback_loss_last_us;
 static uint32_t advertisement_drops;
 static uint32_t scan_generation;
-static int32_t last_runtime_error;
-static coffee_scale_owner_stage_t last_runtime_stage;
 static scale_candidate_t candidates[COFFEE_BLE_MAX_CANDIDATES];
 static uint8_t candidate_count;
 static bool remembered_device_set;
@@ -232,7 +228,6 @@ static ble_addr_t connecting_device;
 static bool connected_device_set;
 static ble_addr_t connected_device;
 static uint16_t connection_handle;
-static uint32_t pending_connection_generation;
 static coffee_scale_gatt_mtu_evidence_t peer_mtu_evidence;
 static uint8_t own_address_type;
 static uint16_t notify_callback_handle;
@@ -298,8 +293,6 @@ static bool scan_is_manual;
 static bool disconnect_pending;
 static bool termination_pending;
 static bool scan_request_pending;
-static bool reconnect_deadline_valid;
-static uint64_t reconnect_deadline_us;
 static bool pending_manual_scan;
 static bool pending_selection;
 static bool selection_request_pending;
@@ -316,8 +309,6 @@ typedef struct {
 static nimble_init_memory_t nimble_init_memory;
 static esp_timer_handle_t startup_timer;
 static bool startup_timer_created;
-static uint64_t startup_started_us;
-static uint64_t stage_started_us;
 
 static int gap_event(struct ble_gap_event *event, void *argument);
 static void startup_deadline_callback(void *argument);
@@ -348,7 +339,7 @@ static void execute_diagnostic_probe(const owner_request_t *request,
     if (request->kind == REQUEST_DIAG_PROBE &&
         diagnostic_probe.request_id == request->probe_id &&
         diagnostic_probe.kind == request->probe_kind &&
-        lifecycle.state == COFFEE_SCALE_READY && live.connected &&
+        coffee_scale_lifecycle_state_locked() == COFFEE_SCALE_READY && live.connected &&
         !disconnect_pending &&
         !tare_busy_locked() &&
         (!cccd_readback_started || cccd_readback_result_seen) &&

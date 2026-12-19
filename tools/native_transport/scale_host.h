@@ -2,7 +2,7 @@
 #include "bookoo_scale_lifecycle.h"
 #include "shot_store.h"
 static int owner_mux;
-static coffee_scale_lifecycle_t lifecycle;
+#include "scale_session.h"
 static coffee_tare_t tare_owner;
 static bool disconnect_pending;
 static coffee_scale_live_t live;

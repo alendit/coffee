@@ -1,0 +1,180 @@
+//! Scale lifecycle ABI. The caller holds owner_mux for each operation.
+//! Only values are copied out. A timer or NimBLE call never holds a loan.
+use super::lifecycle::{Owner, STARTUP_US, Snapshot};
+use core::{cell::UnsafeCell, mem::MaybeUninit};
+
+struct State(UnsafeCell<Owner>);
+// SAFETY: all accesses occur under the BLE owner lock. The single-threaded
+// host replay uses these same entry points with ordered platform callbacks.
+unsafe impl Sync for State {}
+static STATE: State = State(UnsafeCell::new(Owner::NEW));
+
+unsafe fn locked<T>(f: impl FnOnce(&mut Owner) -> T) -> T {
+    f(unsafe { &mut *STATE.0.get() })
+}
+
+#[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+pub(super) fn manager<T>(f: impl FnOnce(&mut Owner) -> T) -> T {
+    unsafe extern "C" {
+        fn coffee_scale_lifecycle_enter();
+        fn coffee_scale_leave();
+    }
+    // SAFETY: this is the same non-recursive owner_mux as the callbacks.
+    // The Rust borrow ends before release. No radio operation runs here.
+    unsafe {
+        coffee_scale_lifecycle_enter();
+        let value = locked(f);
+        coffee_scale_leave();
+        value
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_lifecycle_snapshot_locked(out: &mut MaybeUninit<Snapshot>) {
+    out.write(unsafe { locked(|o| o.view) });
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn coffee_scale_startup_timeout_us() -> u64 {
+    STARTUP_US
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_lifecycle_begin_attempt_locked(generation: u32) -> bool {
+    unsafe { locked(|o| o.begin_attempt(generation)) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_lifecycle_pending_locked(generation: u32) -> bool {
+    unsafe { locked(|o| o.current(generation)) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_lifecycle_take_connection_attempt_locked(
+    generation: u32,
+) -> bool {
+    unsafe { locked(|o| o.take(generation)) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_lifecycle_state_locked() -> u32 {
+    unsafe { locked(|o| o.view.status.state) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_lifecycle_report_locked(stage: u32, error: i32) {
+    unsafe { locked(|o| o.report(stage, error)) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_lifecycle_request_start_locked(now: u64) -> bool {
+    unsafe { locked(|o| o.request(now)) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_lifecycle_start_error_locked(error: i32, now: u64) {
+    unsafe { locked(|o| o.start_error(error, now)) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_lifecycle_remaining_locked(now: u64) -> u64 {
+    unsafe { locked(|o| o.remaining(now)) }
+}
+
+#[cfg(not(target_arch = "xtensa"))]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_lifecycle_begin_activation_locked(now: u64) -> bool {
+    unsafe { locked(|o| o.begin(now)) }
+}
+
+#[cfg(not(target_arch = "xtensa"))]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_lifecycle_host_allowed_locked() -> bool {
+    unsafe { locked(|o| o.host_allowed()) }
+}
+
+#[cfg(not(target_arch = "xtensa"))]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_lifecycle_nimble_init_result_locked(
+    result: i32,
+    now: u64,
+) -> bool {
+    unsafe { locked(|o| o.result(false, result, now)) }
+}
+
+#[cfg(not(target_arch = "xtensa"))]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_lifecycle_host_task_result_locked(result: i32, now: u64) -> bool {
+    unsafe { locked(|o| o.result(true, result, now)) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_lifecycle_on_sync_locked(now: u64) -> bool {
+    unsafe { locked(|o| o.sync(now)) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_lifecycle_discovery_locked(stage: u32, now: u64) {
+    unsafe { locked(|o| o.discovery(stage, now)) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_lifecycle_expire_startup_locked(now: u64, error: i32) -> bool {
+    unsafe { locked(|o| o.expire(now, error)) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_lifecycle_fail_locked(stage: u32, error: i32) {
+    unsafe { locked(|o| o.fail(stage, error)) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_lifecycle_transition_locked(
+    next: u32,
+    stage: u32,
+    now: u64,
+) -> bool {
+    unsafe { locked(|o| o.transition(next, stage, now)) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_lifecycle_reconnect_locked(error: i32, now: u64) -> bool {
+    unsafe { locked(|o| o.reconnect(error, now)) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_lifecycle_schedule_reconnect_retry_us_locked(now: u64) -> u64 {
+    unsafe { locked(|o| o.schedule(now)) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_lifecycle_cancel_retry_locked() {
+    unsafe { locked(|o| o.cancel()) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_lifecycle_retry_deadline_locked() -> u64 {
+    unsafe { locked(|o| o.deadline()) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_lifecycle_take_retry_locked(now: u64) -> bool {
+    unsafe { locked(|o| o.due(now)) }
+}
+
+#[cfg(not(target_arch = "xtensa"))]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_lifecycle_reset_host() {
+    unsafe { locked(|o| *o = Owner::NEW) }
+}
+
+// The parity runner feeds each state pair to the production transition.
+#[cfg(not(target_arch = "xtensa"))]
+#[unsafe(no_mangle)]
+extern "C" fn coffee_scale_lifecycle_transition(
+    view: &mut super::lifecycle::Status,
+    next: u32,
+    stage: u32,
+) -> bool {
+    view.transition(next, stage)
+}

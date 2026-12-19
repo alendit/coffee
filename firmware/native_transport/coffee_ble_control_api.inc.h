@@ -30,7 +30,7 @@ static mp_obj_t coffee_ble_configure(mp_obj_t address_obj,
     portENTER_CRITICAL(&owner_mux);
     bool same = remembered_device_set && remembered_device.type == address.type &&
         memcmp(remembered_device.val, address.val, sizeof(address.val)) == 0;
-    if (lifecycle.state != COFFEE_SCALE_DISABLED && !same) {
+    if (coffee_scale_lifecycle_state_locked() != COFFEE_SCALE_DISABLED && !same) {
         portEXIT_CRITICAL(&owner_mux);
         mp_raise_msg(&mp_type_RuntimeError,
             MP_ERROR_TEXT("BLE owner already started with another selection"));
@@ -48,7 +48,7 @@ static mp_obj_t coffee_ble_scan(void) {
     ensure_initialized();
     owner_request_t request = { .kind = REQUEST_SCAN };
     portENTER_CRITICAL(&owner_mux);
-    coffee_scale_owner_state_t state = lifecycle.state;
+    coffee_scale_owner_state_t state = coffee_scale_lifecycle_state_locked();
     bool accepted_state = state == COFFEE_SCALE_SELECTABLE ||
         state == COFFEE_SCALE_READY || state == COFFEE_SCALE_RECONNECTING;
     if (!accepted_state || request_queue == NULL || scan_request_pending ||
@@ -82,9 +82,9 @@ static mp_obj_t coffee_ble_select(mp_obj_t candidate_id_obj,
     scale_candidate_t selected;
     uint32_t generation_for_event = 0;
     portENTER_CRITICAL(&owner_mux);
-    bool state_ok = lifecycle.state == COFFEE_SCALE_SELECTABLE ||
-        lifecycle.state == COFFEE_SCALE_READY ||
-        lifecycle.state == COFFEE_SCALE_RECONNECTING;
+    coffee_scale_owner_state_t state = coffee_scale_lifecycle_state_locked();
+    bool state_ok = state == COFFEE_SCALE_SELECTABLE ||
+        state == COFFEE_SCALE_READY || state == COFFEE_SCALE_RECONNECTING;
     if (!state_ok || (uint32_t)generation != scan_generation ||
         (uint8_t)candidate_id >= candidate_count || request_queue == NULL ||
         selection_request_pending || pending_selection ||
@@ -135,7 +135,7 @@ static mp_obj_t coffee_ble_probe(mp_obj_t kind_obj) {
     owner_request_t request = { .kind = REQUEST_DIAG_PROBE,
         .probe_kind = kind };
     portENTER_CRITICAL(&owner_mux);
-    if (lifecycle.state != COFFEE_SCALE_READY || !live.connected ||
+    if (coffee_scale_lifecycle_state_locked() != COFFEE_SCALE_READY || !live.connected ||
         disconnect_pending || scan_request_pending || selection_request_pending ||
         termination_pending || tare_busy_locked() ||
         (cccd_readback_started && !cccd_readback_result_seen) ||
@@ -181,7 +181,7 @@ static mp_obj_t coffee_ble_tare_with_ack(mp_obj_t acknowledge_obj) {
     uint64_t request_started_us = (uint64_t)esp_timer_get_time();
     coffee_tare_view_t view;
     portENTER_CRITICAL(&owner_mux);
-    if (lifecycle.state != COFFEE_SCALE_READY || !live.connected ||
+    if (coffee_scale_lifecycle_state_locked() != COFFEE_SCALE_READY || !live.connected ||
         command_value_handle == 0) {
         portEXIT_CRITICAL(&owner_mux);
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("scale is not ready for tare"));

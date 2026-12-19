@@ -8,7 +8,7 @@
 typedef struct { uint8_t type, val[6]; } ble_addr_t;
 typedef struct { bool shot_start_tare; uint32_t tare_id, acknowledge_tare_id; } owner_request_t;
 static coffee_scale_live_t live;
-static coffee_scale_lifecycle_t lifecycle;
+#include "scale_session.h"
 static ble_addr_t connected_device = {1, {1,2,3,4,5,6}}, remembered_device;
 static bool connected_device_set = true, locked, full, disconnect_pending;
 static owner_request_t queued, *request_queue = &queued;
@@ -94,7 +94,7 @@ static int admit(uint32_t acknowledge, bool automatic) {
 }
 
 int main(void) {
-    lifecycle.state = COFFEE_SCALE_READY;
+    scale_connect();
     live.connected = true;
     live.generation = live.sample.generation = 3;
     live.sample.sequence = 10;

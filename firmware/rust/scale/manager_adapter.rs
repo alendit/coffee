@@ -1,0 +1,101 @@
+//! Platform entry point, exclusive task storage and synchronous radio calls.
+use super::gatt::Ops;
+use super::manager::{self, Batch};
+use super::{CAPACITY, Event, RawFrame};
+use crate::snapshots::RadioTurn;
+use core::{
+    cell::UnsafeCell,
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+// The device uses separate linked adapters. Only the recurring path
+// may borrow a batch or a scale event.
+#[cfg(target_arch = "xtensa")]
+unsafe extern "C" {
+    fn coffee_scale_startup(op: u8, turn: &mut RadioTurn) -> i32;
+    fn coffee_scale_service(
+        op: u8,
+        turn: &mut RadioTurn,
+        batch: Option<&mut Batch>,
+        event: Option<&Event>,
+    ) -> i32;
+}
+
+#[cfg(not(target_arch = "xtensa"))]
+type Service = extern "C" fn(u8, &mut RadioTurn, Option<&mut Batch>, Option<&Event>) -> i32;
+
+#[repr(C)]
+pub(super) struct Driver {
+    #[cfg(not(target_arch = "xtensa"))]
+    pub startup: extern "C" fn(u8, &mut RadioTurn) -> i32,
+    #[cfg(not(target_arch = "xtensa"))]
+    pub service: Service,
+    pub(super) gatt: Ops,
+}
+
+impl Driver {
+    #[inline(always)]
+    pub(super) fn startup(&self, op: u8, turn: &mut RadioTurn) -> i32 {
+        #[cfg(not(target_arch = "xtensa"))]
+        {
+            (self.startup)(op, turn)
+        }
+        #[cfg(target_arch = "xtensa")]
+        // SAFETY: initialization returns before this turn is reused.
+        unsafe {
+            coffee_scale_startup(op, turn)
+        }
+    }
+    #[inline(always)]
+    pub(super) fn service(
+        &self,
+        op: u8,
+        turn: &mut RadioTurn,
+        batch: Option<&mut Batch>,
+        event: Option<&Event>,
+    ) -> i32 {
+        #[cfg(not(target_arch = "xtensa"))]
+        {
+            (self.service)(op, turn, batch, event)
+        }
+        #[cfg(target_arch = "xtensa")]
+        // SAFETY: the owner lends these disjoint buffers for a single
+        // synchronous operation. The adapter copies any queued value.
+        unsafe {
+            coffee_scale_service(op, turn, batch, event)
+        }
+    }
+}
+
+// Only the single manager may borrow these buffers. Keeping the driver
+// turn beside the batch avoids retaining a large frame through discovery,
+// publication and notification. The producer uses a separate handoff ring.
+struct Buffers {
+    turn: RadioTurn,
+    batch: Batch,
+}
+struct Slot(UnsafeCell<Buffers>);
+// SAFETY: ACTIVE guards the only access for the entire manager lifetime.
+unsafe impl Sync for Slot {}
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+static SLOT: Slot = Slot(UnsafeCell::new(Buffers {
+    turn: RadioTurn::EMPTY,
+    batch: [RawFrame::EMPTY; CAPACITY],
+}));
+
+#[unsafe(no_mangle)]
+pub extern "C" fn coffee_scale_task(driver: &Driver) {
+    if ACTIVE.swap(true, Ordering::Acquire) {
+        return;
+    }
+    // SAFETY: this task exclusively acquired both buffers above.
+    let Buffers { turn, batch } = unsafe { &mut *SLOT.0.get() };
+    // Only the host can start the same manager again within one boot.
+    #[cfg(not(target_arch = "xtensa"))]
+    {
+        *turn = RadioTurn::EMPTY;
+    }
+    manager::run(driver, turn, batch);
+    #[cfg(not(target_arch = "xtensa"))]
+    ACTIVE.store(false, Ordering::Release);
+}

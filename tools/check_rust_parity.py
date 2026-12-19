@@ -425,9 +425,10 @@ def run():
     with tempfile.TemporaryDirectory(prefix="coffee-parity-") as tmp:
         work = Path(tmp)
         flags = ["-O2", "-ffp-contract=off", "-I", ROOT / "firmware/native_transport"]
-        # Compile the reference with its own capture ring, control
-        # layout and recovery callback types.
-        for name in ("transport_core.h", "control_core.h", "usb_ota_poc.h"):
+        # Keep the upstream C implementation paired with its own capture
+        # ring, control layout, scale startup ABI and recovery callbacks.
+        for name in ("transport_core.h", "control_core.h", "bookoo_scale_lifecycle.h",
+                     "usb_ota_poc.h"):
             (work / name).write_text(upstream(name))
         objects = []
         for source in SOURCES:

@@ -3,8 +3,11 @@ use core::mem::MaybeUninit;
 
 mod gatt;
 mod lifecycle;
+mod lifecycle_adapter;
 #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
 mod manager;
+#[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+mod manager_adapter;
 mod probe;
 #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
 mod publication;

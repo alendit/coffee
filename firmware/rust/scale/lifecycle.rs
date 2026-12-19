@@ -1,7 +1,6 @@
-//! Startup, reconnect backoff and connection state.
-#[cfg(not(target_arch = "xtensa"))]
-use crate::Context;
-use core::mem::MaybeUninit;
+//! Scale manager state. The callback and timer adapters hand in the time
+//! sampled before taking owner_mux. No operation here calls a driver.
+#![forbid(unsafe_code)]
 
 const DISABLED: u32 = 0;
 const QUEUED: u32 = 1;
@@ -16,32 +15,29 @@ pub(super) const READY: u32 = 9;
 const RECONNECTING: u32 = 10;
 const FAILED: u32 = 11;
 
+const NONE: u32 = 0;
 const MANAGER_TASK: u32 = 1;
 const NIMBLE_INIT: u32 = 2;
 const HOST_TASK: u32 = 3;
 const SYNC_STAGE: u32 = 4;
 const SCAN_STAGE: u32 = 5;
+const CONNECT_STAGE: u32 = 6;
+const SERVICE: u32 = 8;
+const CCCD: u32 = 10;
+const SUBSCRIBE: u32 = 11;
+pub(super) const STARTUP_US: u64 = 15_000_000;
 
+#[derive(Clone, Copy)]
 #[repr(C)]
-pub struct Lifecycle {
-    state: u32,
-    stage: u32,
+pub(super) struct Status {
+    pub(super) state: u32,
+    pub(super) stage: u32,
     error: i32,
     requested: bool,
     attempts: u8,
 }
 
-#[cfg(not(target_arch = "xtensa"))]
-callback!(start, Start, () -> i32);
-#[cfg(not(target_arch = "xtensa"))]
-#[repr(C)]
-pub struct Ops {
-    ctx: Context,
-    init: Option<Start>,
-    host: Option<Start>,
-}
-
-impl Lifecycle {
+impl Status {
     fn fail(&mut self, stage: u32, error: i32) {
         if self.state != FAILED {
             self.state = FAILED;
@@ -50,20 +46,7 @@ impl Lifecycle {
         }
     }
 
-    fn result(&mut self, stage: u32, result: i32, next: u32, next_stage: u32) -> bool {
-        if self.state != STARTING || self.stage != stage {
-            return false;
-        }
-        if result != 0 {
-            self.fail(stage, result);
-            return false;
-        }
-        self.state = next;
-        self.stage = next_stage;
-        true
-    }
-
-    fn transition(&mut self, next: u32, stage: u32) -> bool {
+    pub(super) fn transition(&mut self, next: u32, stage: u32) -> bool {
         match (self.state, next) {
             (SCANNING, SELECTABLE | CONNECTING | RECONNECTING | FAILED)
             | (SELECTABLE, SCANNING | CONNECTING | FAILED)
@@ -89,160 +72,242 @@ impl Lifecycle {
     }
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_scale_lifecycle_init(out: Option<&mut MaybeUninit<Lifecycle>>) {
-    if let Some(out) = out {
-        unsafe { out.as_mut_ptr().write_bytes(0, 1) }
-    }
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub(super) struct Snapshot {
+    pub(super) status: Status,
+    startup: u64,
+    since: u64,
+    runtime_stage: u32,
+    runtime_error: i32,
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_scale_lifecycle_take_connection_attempt(
-    pending: Option<&mut u32>,
-    generation: u32,
-) -> bool {
-    let Some(pending) = pending else { return false };
-    if generation == 0 || *pending != generation {
-        return false;
-    }
-    *pending = 0;
-    true
+pub(super) struct Owner {
+    pub(super) view: Snapshot,
+    retry: Option<u64>,
+    pending: Option<core::num::NonZeroU32>,
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_scale_lifecycle_request_start(owner: Option<&mut Lifecycle>) -> bool {
-    let Some(owner) = owner else { return false };
-    if owner.state != DISABLED || owner.requested {
-        return false;
-    }
-    owner.requested = true;
-    owner.state = QUEUED;
-    true
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_scale_lifecycle_fail(
-    owner: Option<&mut Lifecycle>,
-    stage: u32,
-    error: i32,
-) {
-    if let Some(o) = owner {
-        o.fail(stage, error)
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_scale_lifecycle_begin_activation(owner: Option<&mut Lifecycle>) -> bool {
-    let Some(o) = owner else { return false };
-    if !o.requested || o.state != QUEUED {
-        return false;
-    }
-    o.state = STARTING;
-    o.stage = NIMBLE_INIT;
-    true
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_scale_lifecycle_nimble_init_result(
-    owner: Option<&mut Lifecycle>,
-    status: i32,
-) -> bool {
-    owner.is_some_and(|o| o.result(NIMBLE_INIT, status, STARTING, HOST_TASK))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_scale_lifecycle_host_task_result(
-    owner: Option<&mut Lifecycle>,
-    status: i32,
-) -> bool {
-    owner.is_some_and(|o| o.result(HOST_TASK, status, HOST_SYNC, SYNC_STAGE))
-}
-
-#[cfg(not(target_arch = "xtensa"))]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn coffee_scale_lifecycle_activate(
-    owner: *mut Lifecycle,
-    ops: Option<&Ops>,
-) -> bool {
-    let Some(ops) = ops else { return false };
-    let (Some(init), Some(host)) = (ops.init, ops.host) else {
-        return false;
+impl Owner {
+    pub(super) const NEW: Self = Self {
+        view: Snapshot {
+            status: Status {
+                state: DISABLED,
+                stage: NONE,
+                error: 0,
+                requested: false,
+                attempts: 0,
+            },
+            startup: 0,
+            since: 0,
+            runtime_stage: NONE,
+            runtime_error: 0,
+        },
+        retry: None,
+        pending: None,
     };
-    // Release the mutable borrow during each host callback.
-    if !coffee_scale_lifecycle_begin_activation(unsafe { owner.as_mut() }) {
-        return false;
+
+    pub(super) fn report(&mut self, stage: u32, error: i32) {
+        self.view.runtime_stage = stage;
+        self.view.runtime_error = error;
     }
-    let result = start(init, ops.ctx);
-    if !coffee_scale_lifecycle_nimble_init_result(unsafe { owner.as_mut() }, result) {
-        return false;
+
+    pub(super) fn request(&mut self, now: u64) -> bool {
+        if self.view.status.state != DISABLED {
+            return false;
+        }
+        *self = Self::NEW;
+        self.view.status.requested = true;
+        self.view.status.state = QUEUED;
+        self.view.startup = now;
+        self.view.since = now;
+        true
     }
-    let result = start(host, ops.ctx);
-    coffee_scale_lifecycle_host_task_result(unsafe { owner.as_mut() }, result)
+
+    // Only the creating thread calls this after disposing of unclaimed
+    // queues and the timer. A live manager cannot be reset by a retry.
+    pub(super) fn start_error(&mut self, error: i32, now: u64) {
+        if self.view.status.state != QUEUED
+            && !(self.view.status.state == FAILED && self.view.status.stage == MANAGER_TASK)
+        {
+            return;
+        }
+        *self = Self::NEW;
+        self.view.status.stage = MANAGER_TASK;
+        self.view.status.error = error;
+        self.view.since = now;
+        self.report(MANAGER_TASK, error);
+    }
+
+    pub(super) fn remaining(&self, now: u64) -> u64 {
+        self.view
+            .startup
+            .saturating_add(STARTUP_US)
+            .saturating_sub(now)
+            .max(1)
+    }
+
+    pub(super) fn expire(&mut self, now: u64, error: i32) -> bool {
+        if !matches!(self.view.status.state, QUEUED | STARTING | HOST_SYNC)
+            || now.saturating_sub(self.view.startup) < STARTUP_US
+        {
+            return false;
+        }
+        let stage = self.view.status.stage;
+        self.fail(if stage == NONE { MANAGER_TASK } else { stage }, error);
+        true
+    }
+
+    fn entered(&mut self, state: u32, stage: u32, now: u64) {
+        self.view.status.state = state;
+        self.view.status.stage = stage;
+        self.view.since = now;
+    }
+
+    pub(super) fn begin(&mut self, now: u64) -> bool {
+        if self.view.status.state != QUEUED {
+            return false;
+        }
+        self.entered(STARTING, NIMBLE_INIT, now);
+        true
+    }
+
+    pub(super) fn host_allowed(&self) -> bool {
+        self.view.status.state == STARTING && self.view.status.stage == HOST_TASK
+    }
+
+    pub(super) fn result(&mut self, host: bool, result: i32, now: u64) -> bool {
+        let stage = if host { HOST_TASK } else { NIMBLE_INIT };
+        if self.view.status.state != STARTING || self.view.status.stage != stage {
+            return false;
+        }
+        if result != 0 {
+            self.fail(stage, result);
+            return false;
+        }
+        if host {
+            self.entered(HOST_SYNC, SYNC_STAGE, now);
+        } else {
+            self.entered(STARTING, HOST_TASK, now);
+        }
+        true
+    }
+
+    pub(super) fn sync(&mut self, now: u64) -> bool {
+        if self.view.status.state != HOST_SYNC {
+            return false;
+        }
+        self.entered(SCANNING, SCAN_STAGE, now);
+        true
+    }
+
+    pub(super) fn discovery(&mut self, stage: u32, now: u64) {
+        if self.view.status.state == DISCOVERING && (SERVICE..=CCCD).contains(&stage) {
+            self.entered(DISCOVERING, stage, now);
+        }
+    }
+
+    pub(super) fn fail(&mut self, stage: u32, error: i32) {
+        self.view.status.fail(stage, error);
+        self.clear_attempt();
+        self.report(stage, error);
+        self.cancel();
+    }
+
+    pub(super) fn transition(&mut self, next: u32, stage: u32, now: u64) -> bool {
+        if self.view.status.transition(next, stage) {
+            self.view.since = now;
+            true
+        } else {
+            self.clear_attempt();
+            self.report(stage, self.view.status.error);
+            self.cancel();
+            false
+        }
+    }
+
+    pub(super) fn reconnect(&mut self, error: i32, now: u64) -> bool {
+        let s = self.view.status;
+        if s.state == FAILED {
+            return false;
+        }
+        self.clear_attempt();
+        if s.state != RECONNECTING {
+            let stage = if matches!(s.stage, NONE | SUBSCRIBE) {
+                CONNECT_STAGE
+            } else {
+                s.stage
+            };
+            if !self.transition(RECONNECTING, stage, now) {
+                if error != 0 {
+                    self.report(stage, error);
+                }
+                return false;
+            }
+        }
+        if error != 0 {
+            self.report(self.view.status.stage, error);
+        }
+        true
+    }
+
+    pub(super) fn begin_attempt(&mut self, generation: u32) -> bool {
+        let Some(next) = core::num::NonZeroU32::new(generation) else {
+            return false;
+        };
+        if self.view.status.state != CONNECTING || self.pending.is_some() {
+            return false;
+        }
+        self.pending = Some(next);
+        true
+    }
+
+    pub(super) fn current(&self, generation: u32) -> bool {
+        self.pending.is_some_and(|id| id.get() == generation)
+    }
+
+    pub(super) fn take(&mut self, generation: u32) -> bool {
+        if !self.current(generation) {
+            return false;
+        }
+        self.clear_attempt();
+        true
+    }
+
+    fn clear_attempt(&mut self) {
+        self.pending = None;
+    }
+
+    pub(super) fn schedule(&mut self, now: u64) -> u64 {
+        let s = &mut self.view.status;
+        if s.state != RECONNECTING {
+            self.retry = None;
+            return 0;
+        }
+        s.attempts = s.attempts.saturating_add(1).min(3);
+        let delay = match s.attempts {
+            1 => 500_000,
+            2 => 1_500_000,
+            _ => 30_000_000,
+        };
+        let at = now.saturating_add(delay);
+        self.retry = Some(at);
+        at
+    }
+
+    pub(super) fn cancel(&mut self) {
+        self.retry = None;
+    }
+    pub(super) fn deadline(&self) -> u64 {
+        self.retry.unwrap_or(u64::MAX)
+    }
+    pub(super) fn due(&mut self, now: u64) -> bool {
+        if self.view.status.state != RECONNECTING || self.retry.is_none_or(|at| now < at) {
+            return false;
+        }
+        self.cancel();
+        true
+    }
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_scale_lifecycle_on_sync(owner: Option<&mut Lifecycle>) -> bool {
-    let Some(o) = owner else { return false };
-    if o.state != HOST_SYNC {
-        return false;
-    }
-    o.state = SCANNING;
-    o.stage = SCAN_STAGE;
-    true
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_scale_lifecycle_expire_startup(
-    owner: Option<&mut Lifecycle>,
-    error: i32,
-) -> bool {
-    let Some(o) = owner else { return false };
-    if !matches!(o.state, QUEUED | STARTING | HOST_SYNC) {
-        return false;
-    }
-    o.fail(if o.stage == 0 { MANAGER_TASK } else { o.stage }, error);
-    true
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_scale_lifecycle_transition(
-    owner: Option<&mut Lifecycle>,
-    next: u32,
-    stage: u32,
-) -> bool {
-    owner.is_some_and(|o| o.transition(next, stage))
-}
-
-fn reconnect_failed(owner: Option<&mut Lifecycle>) -> bool {
-    let Some(o) = owner else { return false };
-    if o.state != RECONNECTING {
-        return false;
-    }
-    if o.attempts < 3 {
-        o.attempts += 1
-    }
-    true
-}
-
-#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
-pub extern "C" fn coffee_scale_lifecycle_reconnect_delay_ms(owner: Option<&Lifecycle>) -> u32 {
-    match owner.map_or(0, |o| o.attempts) {
-        0 | 1 => 500,
-        2 => 1500,
-        _ => 30000,
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_scale_lifecycle_schedule_reconnect_retry_us(
-    mut owner: Option<&mut Lifecycle>,
-    now: u64,
-) -> u64 {
-    if !reconnect_failed(owner.as_deref_mut()) {
-        return 0;
-    }
-    let delay = coffee_scale_lifecycle_reconnect_delay_ms(owner.as_deref());
-    now.wrapping_add(u64::from(delay) * 1000)
-}
-
-const _: () = assert!(size_of::<Lifecycle>() == 16);
+const _: () = assert!(size_of::<Status>() == 16 && size_of::<Snapshot>() == 40);

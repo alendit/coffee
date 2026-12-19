@@ -1,8 +1,12 @@
 // Lend the live sample or tare state only until coffee_scale_leave.
-// All three operations run synchronously on the scale manager task.
+// These operations run synchronously on the scale manager task.
+void coffee_scale_lifecycle_enter(void) {
+    portENTER_CRITICAL(&owner_mux);
+}
+
 coffee_scale_live_t *coffee_scale_enter(uint32_t *state, bool *pending) {
     portENTER_CRITICAL(&owner_mux);
-    *state = lifecycle.state;
+    *state = coffee_scale_lifecycle_state_locked();
     *pending = disconnect_pending;
     return &live;
 }

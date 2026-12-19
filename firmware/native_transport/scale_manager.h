@@ -9,10 +9,7 @@
 #define COFFEE_RADIO_BEGIN 1U
 #define COFFEE_RADIO_INIT 2U
 #define COFFEE_RADIO_FENCE 3U
-#define COFFEE_RADIO_INIT_RESULT 4U
-#define COFFEE_RADIO_HOST_ALLOWED 5U
 #define COFFEE_RADIO_HOST_START 6U
-#define COFFEE_RADIO_HOST_RESULT 7U
 #define COFFEE_RADIO_PARK 8U
 #define COFFEE_RADIO_DEADLINES 9U
 #define COFFEE_RADIO_WAIT 10U
@@ -146,6 +143,7 @@ extern "C" {
 int coffee_scale_startup(uint8_t command, coffee_radio_turn_t *turn);
 int coffee_scale_service(uint8_t command, coffee_radio_turn_t *turn,
     coffee_scale_raw_frame_t *batch, const coffee_shot_scale_event_t *event);
+void coffee_scale_lifecycle_enter(void);
 coffee_scale_live_t *coffee_scale_enter(uint32_t *state, bool *pending);
 coffee_tare_t *coffee_scale_tare_enter(int32_t *timeout);
 void coffee_scale_leave(void);

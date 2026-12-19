@@ -71,9 +71,9 @@ static int startup(uint8_t command, coffee_radio_turn_t *turn) {
             .service = 1, .notify = 2, .command = 3, .cccd = 4,
         };
         return 1;
-    case COFFEE_RADIO_HOST_ALLOWED:
-    case COFFEE_RADIO_HOST_RESULT:
-    case COFFEE_RADIO_INIT_RESULT: return 1;
+    case COFFEE_RADIO_FENCE:
+        turn->now_us = 101;
+        return 0;
     case COFFEE_RADIO_PARK: assert(false); return -1;
     default: return 0;
     }
@@ -143,6 +143,8 @@ int main(void) {
     for (scenario = EARLY; scenario <= DISCONNECTED; ++scenario) {
         waits = cursor = stages = retries = ready = probes = 0;
         memset(&seen, 0, sizeof(seen));
+        coffee_scale_lifecycle_reset_host();
+        assert(coffee_scale_lifecycle_request_start_locked(100));
         coffee_scale_task(&driver);
         if (scenario <= PEER) {
             assert(!retries && ready == 1 && stages == 7 && probes == 3);

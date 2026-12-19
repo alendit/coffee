@@ -74,7 +74,7 @@ static bool diagnostic_probe_event_matches(
         coffee_scale_diag_probe_kind_t expected_kind) {
     bool current;
     portENTER_CRITICAL(&owner_mux);
-    current = lifecycle.state == COFFEE_SCALE_READY && live.connected &&
+    current = coffee_scale_lifecycle_state_locked() == COFFEE_SCALE_READY && live.connected &&
         !disconnect_pending && diagnostic_probe.kind == expected_kind &&
         diagnostic_probe.request_id == event->request_id &&
         event->connection_generation == live.generation &&
@@ -179,7 +179,7 @@ static void process_scan_complete(const callback_event_t *event,
     }
     scan_active = false;
     bool manual = scan_is_manual;
-    bool reconnect = lifecycle.state == COFFEE_SCALE_RECONNECTING;
+    bool reconnect = coffee_scale_lifecycle_state_locked() == COFFEE_SCALE_RECONNECTING;
     portEXIT_CRITICAL(&owner_mux);
     if (event->status != 0) {
         set_runtime_error(COFFEE_SCALE_STAGE_SCAN, event->status);
@@ -199,7 +199,7 @@ static void process_scan_complete(const callback_event_t *event,
     if (reconnect) {
         if (found) {
             portENTER_CRITICAL(&owner_mux);
-            reconnect_deadline_valid = false;
+            coffee_scale_lifecycle_cancel_retry_locked();
             portEXIT_CRITICAL(&owner_mux);
             if (lifecycle_transition(COFFEE_SCALE_CONNECTING,
                                     COFFEE_SCALE_STAGE_CONNECT)) {
@@ -210,8 +210,7 @@ static void process_scan_complete(const callback_event_t *event,
         uint64_t now_us = (uint64_t)esp_timer_get_time();
         portENTER_CRITICAL(&owner_mux);
         schedule_reconnect_retry_locked(now_us);
-        last_runtime_error = event->status;
-        last_runtime_stage = COFFEE_SCALE_STAGE_SCAN;
+        coffee_scale_lifecycle_report_locked(COFFEE_SCALE_STAGE_SCAN, event->status);
         portEXIT_CRITICAL(&owner_mux);
         return;
     }
@@ -266,7 +265,7 @@ static void process_disconnect(const callback_event_t *event,
         !select_pending && !manual_scan);
     if (select_pending) {
         portENTER_CRITICAL(&owner_mux);
-        reconnect_deadline_valid = false;
+        coffee_scale_lifecycle_cancel_retry_locked();
         portEXIT_CRITICAL(&owner_mux);
         if (lifecycle_transition(COFFEE_SCALE_CONNECTING,
                                  COFFEE_SCALE_STAGE_CONNECT)) {
@@ -274,7 +273,7 @@ static void process_disconnect(const callback_event_t *event,
         }
     } else if (manual_scan) {
         portENTER_CRITICAL(&owner_mux);
-        reconnect_deadline_valid = false;
+        coffee_scale_lifecycle_cancel_retry_locked();
         portEXIT_CRITICAL(&owner_mux);
         if (lifecycle_transition(COFFEE_SCALE_SCANNING,
                                  COFFEE_SCALE_STAGE_SCAN)) {
@@ -286,8 +285,8 @@ static void process_disconnect(const callback_event_t *event,
 static void process_connection(const callback_event_t *event,
                                coffee_radio_turn_t *turn) {
     portENTER_CRITICAL(&owner_mux);
-    bool current_attempt = coffee_scale_lifecycle_take_connection_attempt(
-        &pending_connection_generation, event->connection_generation);
+    bool current_attempt = coffee_scale_lifecycle_take_connection_attempt_locked(
+        event->connection_generation);
     if (current_attempt) {
         if (event->status != 0) {
             coffee_scale_gatt_mtu_evidence_reset(&peer_mtu_evidence);
@@ -306,7 +305,7 @@ static void process_connection(const callback_event_t *event,
             memset(&connecting_device, 0, sizeof(connecting_device));
             reset_gatt_link_status_locked();
             gatt_phase = GATT_MTU;
-            reconnect_deadline_valid = false;
+            coffee_scale_lifecycle_cancel_retry_locked();
         }
     }
     portEXIT_CRITICAL(&owner_mux);
@@ -325,16 +324,15 @@ static void process_event(const callback_event_t *event,
                           coffee_radio_turn_t *turn) {
     expire_startup_at_deadline();
     portENTER_CRITICAL(&owner_mux);
-    bool unavailable = lifecycle.state == COFFEE_SCALE_FAILED;
+    bool unavailable = coffee_scale_lifecycle_state_locked() == COFFEE_SCALE_FAILED;
     portEXIT_CRITICAL(&owner_mux);
     if (unavailable) return;
     switch (event->kind) {
         case EVENT_SYNC: {
             uint64_t now_us = (uint64_t)esp_timer_get_time();
             portENTER_CRITICAL(&owner_mux);
-            bool sync = coffee_scale_lifecycle_on_sync(&lifecycle);
+            bool sync = coffee_scale_lifecycle_on_sync_locked(now_us);
             bool selected = remembered_device_set;
-            if (sync) stage_started_us = now_us;
             portEXIT_CRITICAL(&owner_mux);
             if (!sync) {
                 lifecycle_fail(COFFEE_SCALE_STAGE_HOST_SYNC, ESP_ERR_INVALID_STATE);

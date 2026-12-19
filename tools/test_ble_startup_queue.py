@@ -205,13 +205,8 @@ typedef void *TaskHandle_t;
 static StaticQueue_t callback_queue_control;
 static StaticQueue_t request_queue_control;
 static portMUX_TYPE owner_mux;
-static coffee_scale_lifecycle_t lifecycle;
 static QueueHandle_t callback_queue, request_queue;
 static uint8_t *callback_queue_storage, *request_queue_storage;
-static int32_t last_runtime_error;
-static coffee_scale_owner_stage_t last_runtime_stage;
-static uint64_t startup_started_us;
-static uint64_t stage_started_us;
 static TaskHandle_t manager_task_handle;
 static int alloc_call, fail_alloc_call, alloc_frees, outstanding_allocations;
 static int queue_call, fail_queue_call, queue_deletes;
@@ -331,19 +326,19 @@ static int success_and_retry_tests(void) {
         request_queue_storage) return 15;
     if (outstanding_allocations || alloc_frees != 2 || queue_deletes != 2) return 14;
 
-    coffee_scale_lifecycle_init(&lifecycle);
-    if (!coffee_scale_lifecycle_request_start(&lifecycle)) return 16;
-    startup_started_us = 123;
-    stage_started_us = 456;
+    coffee_scale_lifecycle_reset_host();
+    if (!coffee_scale_lifecycle_request_start_locked(100)) return 16;
     manager_task_handle = (TaskHandle_t)1;
     reset_retryable_start_error(ESP_ERR_NO_MEM);
-    if (lifecycle.state != COFFEE_SCALE_DISABLED || lifecycle.start_requested ||
-        lifecycle.stage != COFFEE_SCALE_STAGE_MANAGER_TASK ||
-        lifecycle.error_code != ESP_ERR_NO_MEM ||
-        last_runtime_error != ESP_ERR_NO_MEM ||
-        last_runtime_stage != COFFEE_SCALE_STAGE_MANAGER_TASK ||
-        startup_started_us || stage_started_us != 789 || manager_task_handle) return 17;
-    if (!coffee_scale_lifecycle_request_start(&lifecycle)) return 18;
+    coffee_scale_lifecycle_snapshot_t result;
+    coffee_scale_lifecycle_snapshot_locked(&result);
+    if (result.status.state != COFFEE_SCALE_DISABLED || result.status.start_requested ||
+        result.status.stage != COFFEE_SCALE_STAGE_MANAGER_TASK ||
+        result.status.error_code != ESP_ERR_NO_MEM ||
+        result.runtime_error != ESP_ERR_NO_MEM ||
+        result.runtime_stage != COFFEE_SCALE_STAGE_MANAGER_TASK ||
+        result.startup_us || result.stage_us != 789 || manager_task_handle) return 17;
+    if (!coffee_scale_lifecycle_request_start_locked(100)) return 18;
     return 0;
 }
 

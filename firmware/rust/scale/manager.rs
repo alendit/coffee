@@ -1,67 +1,18 @@
 //! The manager is the only consumer of both radio queues and the raw
 //! notification ring. No mutex is held while decoding or recording.
+#![forbid(unsafe_code)]
 mod link;
-use super::gatt::{Gatt, Ops};
+use super::gatt::Gatt;
+use super::lifecycle_adapter::manager as with_lifecycle;
+use super::manager_adapter::Driver;
 use super::{CAPACITY, Event, Processor, RawFrame, publication, record};
 use crate::recorder::constants::{
     SCALE_QUALITY, SCALE_REASON_CALLBACK_LOSS, SCALE_REASON_HANDOFF_LOSS,
 };
 use crate::snapshots::RadioTurn;
-use core::{
-    cell::UnsafeCell,
-    sync::atomic::{AtomicBool, Ordering},
-};
-
 include!(concat!(env!("OUT_DIR"), "/radio_commands.rs"));
 
-type Batch = [RawFrame; CAPACITY];
-// The device uses separate linked adapters. Only the recurring path
-// may borrow a batch or a scale event.
-#[cfg(target_arch = "xtensa")]
-unsafe extern "C" {
-    fn coffee_scale_startup(op: u8, turn: &mut RadioTurn) -> i32;
-    fn coffee_scale_service(
-        op: u8,
-        turn: &mut RadioTurn,
-        batch: Option<&mut Batch>,
-        event: Option<&Event>,
-    ) -> i32;
-}
-
-#[cfg(not(target_arch = "xtensa"))]
-type Service = extern "C" fn(u8, &mut RadioTurn, Option<&mut Batch>, Option<&Event>) -> i32;
-
-#[repr(C)]
-pub struct Driver {
-    #[cfg(not(target_arch = "xtensa"))]
-    pub startup: extern "C" fn(u8, &mut RadioTurn) -> i32,
-    #[cfg(not(target_arch = "xtensa"))]
-    pub service: Service,
-    gatt: Ops,
-}
-
-impl Driver {
-    #[inline(always)]
-    fn service(
-        &self,
-        op: u8,
-        turn: &mut RadioTurn,
-        batch: Option<&mut Batch>,
-        event: Option<&Event>,
-    ) -> i32 {
-        #[cfg(not(target_arch = "xtensa"))]
-        {
-            (self.service)(op, turn, batch, event)
-        }
-        #[cfg(target_arch = "xtensa")]
-        // SAFETY: the owner lends these disjoint buffers for a single
-        // synchronous operation. The adapter copies any queued value.
-        unsafe {
-            coffee_scale_service(op, turn, batch, event)
-        }
-    }
-}
-
+pub(super) type Batch = [RawFrame; CAPACITY];
 struct Manager<'a> {
     driver: &'a Driver,
     turn: &'a mut RadioTurn,
@@ -83,33 +34,36 @@ impl Manager<'_> {
     }
 
     fn startup(&mut self, op: u8) -> i32 {
-        #[cfg(not(target_arch = "xtensa"))]
-        {
-            (self.driver.startup)(op, self.turn)
-        }
-        #[cfg(target_arch = "xtensa")]
-        // SAFETY: initialization returns before this turn is reused.
-        unsafe {
-            coffee_scale_startup(op, self.turn)
-        }
+        self.driver.startup(op, self.turn)
     }
 
     fn start(&mut self) -> bool {
-        if self.startup(BEGIN) == 0 {
+        self.startup(BEGIN);
+        let now = self.turn.now_us;
+        if !with_lifecycle(|owner| owner.begin(now)) {
             return false;
         }
-        self.turn.result = self.startup(INIT);
-        self.startup(FENCE);
-        if self.startup(INIT_RESULT) == 0 {
+        let status = self.startup(INIT);
+        if !self.start_result(false, status) {
             return false;
         }
+        // An independent timer may have expired between the successful
+        // result and creation of the NimBLE host task.
         self.startup(FENCE);
-        if self.startup(HOST_ALLOWED) == 0 {
+        let now = self.turn.now_us;
+        let timeout = self.turn.config.timeout;
+        if !with_lifecycle(|owner| !owner.expire(now, timeout) && owner.host_allowed()) {
             return false;
         }
-        self.turn.result = self.startup(HOST_START);
+        let status = self.startup(HOST_START);
+        self.start_result(true, status)
+    }
+
+    fn start_result(&mut self, host: bool, status: i32) -> bool {
         self.startup(FENCE);
-        self.startup(HOST_RESULT) != 0
+        let now = self.turn.now_us;
+        let timeout = self.turn.config.timeout;
+        with_lifecycle(|owner| !owner.expire(now, timeout) && owner.result(host, status, now))
     }
 
     fn drain(&mut self, operation: u8, limit: u8) {
@@ -214,34 +168,8 @@ impl Manager<'_> {
     }
 }
 
-// Only the single manager may borrow these buffers. Keeping the driver
-// turn beside the batch avoids retaining a large frame through discovery,
-// publication and notification. The producer uses a separate handoff ring.
-struct Buffers {
-    turn: RadioTurn,
-    batch: Batch,
-}
-struct Slot(UnsafeCell<Buffers>);
-// SAFETY: ACTIVE guards the only access for the entire manager lifetime.
-unsafe impl Sync for Slot {}
-static ACTIVE: AtomicBool = AtomicBool::new(false);
-static SLOT: Slot = Slot(UnsafeCell::new(Buffers {
-    turn: RadioTurn::EMPTY,
-    batch: [RawFrame::EMPTY; CAPACITY],
-}));
-
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_scale_task(driver: &Driver) {
-    if ACTIVE.swap(true, Ordering::Acquire) {
-        return;
-    }
-    // SAFETY: this task exclusively acquired both buffers above.
-    let Buffers { turn, batch } = unsafe { &mut *SLOT.0.get() };
-    // Only the host can start the same manager again within one boot.
-    #[cfg(not(target_arch = "xtensa"))]
-    {
-        *turn = RadioTurn::EMPTY;
-    }
+#[inline(always)]
+pub(super) fn run(driver: &Driver, turn: &mut RadioTurn, batch: &mut Batch) {
     let mut manager = Manager {
         driver,
         turn,
@@ -249,6 +177,4 @@ pub extern "C" fn coffee_scale_task(driver: &Driver) {
         gatt: Gatt::default(),
     };
     manager.run(batch);
-    #[cfg(not(target_arch = "xtensa"))]
-    ACTIVE.store(false, Ordering::Release);
 }

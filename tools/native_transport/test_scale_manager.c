@@ -30,26 +30,26 @@ static void tare_receipt(uint32_t id, uint64_t received, uint32_t sequence) {
     assert(coffee_tare_step(&tare_owner, COFFEE_TARE_CMD_RECEIPT, &input, NULL));
 }
 
+// Substitute only the clock, NimBLE startup and the OS park. The
+// production task checks the same three deadline boundaries on the host.
 static int startup(uint8_t command, coffee_radio_turn_t *turn) {
+    assert(!owner_mux);
     switch (command) {
     case COFFEE_RADIO_BEGIN:
-        return coffee_scale_lifecycle_begin_activation(&lifecycle);
-    case COFFEE_RADIO_INIT: return 0;
+        turn->config.timeout = 81;
+        turn->now_us = 101;
+        break;
+    case COFFEE_RADIO_INIT: break;
     case COFFEE_RADIO_FENCE:
-        if (++fences == expire) assert(coffee_scale_lifecycle_expire_startup(&lifecycle, 81));
-        return 0;
-    case COFFEE_RADIO_INIT_RESULT:
-        return coffee_scale_lifecycle_nimble_init_result(&lifecycle, turn->result);
-    case COFFEE_RADIO_HOST_ALLOWED:
-        return lifecycle.state == COFFEE_SCALE_STARTING;
+        turn->now_us = ++fences == expire ? 15000100 : 101 + fences;
+        break;
     case COFFEE_RADIO_HOST_START:
         ++started;
-        return 0;
-    case COFFEE_RADIO_HOST_RESULT:
-        return coffee_scale_lifecycle_host_task_result(&lifecycle, turn->result);
-    case COFFEE_RADIO_PARK: ++parked; return 0;
+        break;
+    case COFFEE_RADIO_PARK: ++parked; break;
     default: assert(false); return -1;
     }
+    return 0;
 }
 
 static int service(uint8_t command, coffee_radio_turn_t *turn,
@@ -92,7 +92,7 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
     case COFFEE_RADIO_CONNECT:
         ++connections;
         assert(turn->generation == connections);
-        lifecycle.state = COFFEE_SCALE_READY;
+        scale_connect();
         coffee_scale_live_connect(&live, connections);
         return 0;
     case COFFEE_RADIO_CLOCK: return 0;
@@ -192,11 +192,11 @@ int main(void) {
     coffee_radio_driver_t driver = { .startup = startup, .service = service };
     for (expire = 1; expire <= 4; ++expire) {
         parked = started = fences = 0;
-        coffee_scale_lifecycle_init(&lifecycle);
-        assert(coffee_scale_lifecycle_request_start(&lifecycle));
+        coffee_scale_lifecycle_reset_host();
+        assert(coffee_scale_lifecycle_request_start_locked(100));
         coffee_scale_task(&driver);
         if (expire <= 3) {
-            assert(lifecycle.state == COFFEE_SCALE_FAILED && lifecycle.error_code == 81);
+            assert(scale_view().status.state == COFFEE_SCALE_FAILED && scale_view().status.error_code == 81);
             assert(parked == 1 && started == (expire == 3) && !wakes);
         }
     }
