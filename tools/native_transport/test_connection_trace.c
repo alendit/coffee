@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "scale_session.h"
+#include "bookoo_scale_link_diag.h"
 #include "bookoo_scale_att_trace.h"
 
 static coffee_scale_att_trace_snapshot_t read_trace(void) {
@@ -27,9 +28,20 @@ typedef struct {
     int status, kind;
     uint64_t received_us;
 } callback_event_t;
-static void link_diag_record_connect(uint16_t h, uint32_t generation, int status, uint64_t at) {
-    assert(!owner_mux && generation && h && at == now && !status);
+struct ble_gap_conn_desc {
+    uint16_t conn_itvl, conn_latency, supervision_timeout;
+    uint8_t role;
+    struct { uint8_t encrypted, authenticated, bonded, authorize, key_size; } sec_state;
+};
+static unsigned lookups;
+static int ble_gap_conn_find(uint16_t handle, struct ble_gap_conn_desc *desc) {
+    assert(!owner_mux && handle == 0x77);
+    ++lookups;
+    desc->conn_itvl = 24;
+    desc->sec_state.encrypted = 1;
+    return 0;
 }
+#include "link.inc"
 static void queue_callback_event(callback_event_t *event, bool advertisement) {
     assert(!owner_mux && !advertisement && event->kind == EVENT_CONNECT);
     if (event->connection_generation == 30)
@@ -59,12 +71,25 @@ int main(void) {
     assert(!read_trace().connection_birth_seen);
     struct ble_gap_event event = {.connect = {.conn_handle = 0x77}};
     connected(&event, 29);
+    assert(!lookups);
     assert(!read_trace().connected_at_us);
     now = 105;
     coffee_ble_diag_att_trace_connection_birth(0x77, 30);
     assert(read_trace().connection_birth_seen && !read_trace().connected_at_us);
     now = 120;
     connected(&event, 30);
+    coffee_scale_link_diag_snapshot_t history;
+    portENTER_CRITICAL(&owner_mux);
+    coffee_scale_link_diag_snapshot(&history);
+    portEXIT_CRITICAL(&owner_mux);
+    assert(lookups == 1 && history.status.count == 1);
+    const coffee_scale_link_diag_event_t *link = &history.events[0];
+    assert(link->kind == COFFEE_SCALE_LINK_DIAG_CONNECT);
+    assert(link->generation == 30 && link->connection_handle == 0x77);
+    assert(link->time_us == now && !link->status);
+    assert(link->flags & COFFEE_SCALE_LINK_DIAG_ACTUAL_VALID);
+    assert(link->data.actual.interval == 24);
+    assert(link->data.actual.security_flags == COFFEE_SCALE_LINK_DIAG_SECURITY_ENCRYPTED);
     assert(queued == 2 && read_trace().connection_birth_at_us == 105);
     assert(coffee_scale_lifecycle_take_connection_attempt_locked(30, true));
     return 0;
