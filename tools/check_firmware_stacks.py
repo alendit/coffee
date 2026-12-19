@@ -167,6 +167,13 @@ def verify_rust_bounds(rust, *, recovery=False):
             raise ValueError("missing recovery driver calls")
         print(f"Recovery Rust internal peak {max(entries.values())} B. Checking all direct drivers.")
         return
+    # Diagnostic entries run under the radio lock. A new platform
+    # callback would escape the entry bound even if its own frame fits.
+    diagnostics = spec.DIAGNOSTICS.intersection(entries)
+    if diagnostics and diagnostics != spec.DIAGNOSTICS:
+        raise ValueError("incomplete Bluetooth diagnostic entry set")
+    if diagnostics.intersection(external):
+        raise ValueError("Bluetooth diagnostic entry reaches a platform callback")
     paths = rust["selected_task_paths"]
     if (not paths or rust["port_reserve_bytes"] < task.FIXED_PORT_RESERVE_BYTES
             or rust["irq_reserve_bytes"] < task.MINIMUM_IRQ_ADMISSION_BYTES):

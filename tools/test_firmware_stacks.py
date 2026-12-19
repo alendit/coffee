@@ -712,6 +712,21 @@ class FirmwareReceiptTests(unittest.TestCase):
         elf = Path(os.environ["COFFEE_DIAG_BUILD_PATH"]) / "micropython.elf"
         receipt = work / "stack-checks/result.json"
         verify_receipt(elf, receipt)
+        # Add a platform callback while keeping the leaf frame and its
+        # retained classification consistent. Even an approved platform
+        # import must not escape a radio diagnostic entry under owner_mux.
+        evidence = json.loads(receipt.read_text())["rust"]
+        diagnostic = "coffee_scale_att_trace_state"
+        if diagnostic in evidence["entry_peaks_bytes"]:
+            from tools.check_firmware_stacks import verify_rust_bounds
+            node = next(n for n in evidence["functions"].values() if n["name"] == diagnostic)
+            lock = next(pc for pc, n in evidence["platform"]["functions"].items()
+                        if n["name"] == "coffee_slot_lock")
+            node["platform_callees"][lock] = "coffee_slot_lock"
+            node["excludes_external_callback"] = True
+            evidence["retained_at_callback_bytes"][diagnostic] = node["frame_bytes"]
+            with self.assertRaisesRegex(ValueError, "diagnostic entry reaches a platform callback"):
+                verify_rust_bounds(evidence)
         creations = json.loads(receipt.read_text())["rust"]["platform"]["task_creations"]
         for task in ("telemetry", "touch", "display", "pump", "body"):
             self.assertLess(creations["coffee_storage_task"]["priority"],

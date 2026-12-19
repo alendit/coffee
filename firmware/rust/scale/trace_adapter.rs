@@ -3,15 +3,18 @@
 use super::trace::{CAPACITY, Packet, Record, Snapshot, Trace};
 use core::{cell::UnsafeCell, mem::MaybeUninit};
 
-struct State(UnsafeCell<Option<Trace>>);
+struct State(UnsafeCell<Trace>);
 // SAFETY: all entries require owner_mux. The two-phase payload loan is
 // independent of the metadata and pins the storage until completion.
 unsafe impl Sync for State {}
-static STATE: State = State(UnsafeCell::new(None));
+// SAFETY: Snapshot contains only integer counters and booleans. Zero
+// means empty, with neither a connection nor an active deadline.
+const EMPTY: Snapshot = unsafe { core::mem::zeroed() };
+static STATE: State = State(UnsafeCell::new(Trace::empty(EMPTY)));
 
 unsafe fn locked<T>(f: impl FnOnce(&mut Trace) -> T) -> T {
     let owner = unsafe { &mut *STATE.0.get() };
-    f(owner.get_or_insert_with(Trace::default))
+    f(owner)
 }
 
 #[unsafe(no_mangle)]
@@ -24,7 +27,7 @@ extern "C" fn coffee_scale_att_trace_state_name(state: u8) -> *const core::ffi::
 unsafe extern "C" fn coffee_scale_att_trace_init() {
     unsafe {
         locked(|s| {
-            *s = Trace::default();
+            *s = Trace::empty(EMPTY);
         })
     }
 }

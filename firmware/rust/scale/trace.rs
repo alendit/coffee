@@ -71,12 +71,11 @@ const _: () = {
     assert!(size_of::<Snapshot>() == 112);
 };
 
-#[derive(Default)]
 pub(super) struct Trace {
     pub(super) view: Snapshot,
-    pub(super) allocating: bool,
+    allocating: bool,
     pub(super) failed: bool,
-    pub(super) records: &'static [Record],
+    records: &'static [Record],
     serial: u64,
     writers: u16,
 }
@@ -103,6 +102,19 @@ fn increment(n: &mut u32) {
 }
 
 impl Trace {
+    // All trace callbacks share this preinitialized state. No callback
+    // needs stack space for a temporary snapshot on first use.
+    pub(super) const fn empty(view: Snapshot) -> Self {
+        Self {
+            view,
+            allocating: false,
+            failed: false,
+            records: &[],
+            serial: 0,
+            writers: 0,
+        }
+    }
+
     pub(super) fn start(&mut self, now: u64, ms: u32) -> u32 {
         let id = self.view.capture_id.wrapping_add(1).max(1);
         if self.arm(id, now, ms) { id } else { 0 }
