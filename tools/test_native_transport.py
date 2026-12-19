@@ -1062,10 +1062,10 @@ int main() {
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
         source = read_native_source((CORE_DIR / "coffee_uart.c"))
-        start = source.index("void coffee_uart_lock_state(bool enter) {")
-        locked_end = source.index("\nstatic void control_sync_owned_mask(", start)
-        unlocked_end = source.index("\nstatic void cancel_queued_generated_command(", locked_end)
-        sync_functions = source[start:unlocked_end]
+        sync_functions = "\n".join(extract_function(source, signature) for signature in (
+            "void coffee_uart_lock_state(bool enter) {",
+            "static void control_sync_owned_mask_locked(void) {",
+            "static void control_sync_owned_mask(void) {"))
         witness = r'''
 #include <cassert>
 #include <cstdint>

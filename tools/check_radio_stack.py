@@ -157,12 +157,13 @@ def _verify_sites(p, words, expected, context, *, decoded=None):
     uses = {pair: [ops] if isinstance(ops, str) else list(ops)
             for pair, ops in expected.items()}
     # A possible call can start in a shift or atomic-update routine.
-    # SAR setup and conditional stores always fall through. This pass
-    # checks instruction boundaries only. The task walk separately
-    # checks stack writes and invalidates the S32C1I result register.
+    # This pass checks instruction boundaries only. SAR setup, conditional
+    # stores and MOVSP fall through. In the mDNS goodbye path the final
+    # byte of SLLI and the following ADDI.N can mimic a TLS literal load.
+    # The task walk still requires a separate bound for any stack change.
     allowed = xt.WRITES | xt.STORES | xt.BRANCHES | {
         "entry", "call8", "callx8", "j", "memw", "retw", "retw.n", "loop",
-        "ssai", "ssl", "ssr", "wsr.scompare1", "s32c1i"}
+        "ssai", "ssl", "ssr", "wsr.scompare1", "s32c1i", "movsp"}
     for pc, target in _operands(p, words, context):
         # Resolve only candidates covered by exactly one linked function.
         # An instruction crossing the candidate byte rules out a reference
