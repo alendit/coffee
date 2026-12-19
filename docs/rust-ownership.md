@@ -118,6 +118,15 @@ and receive detached command bytes, status or a deadline. The
 machine end, rejects stale disconnects and checks that a timed-out write
 cannot be completed by a late receipt.
 
+The [ATT trace](../firmware/rust/scale/trace.rs) owns capture IDs,
+deadlines, connection identity and the cursor for each detached page.
+The binding allocates zeroed PSRAM once outside the radio lock. Rust
+reserves a slot under the lock and lends only that packet's payload
+to the NimBLE copy. A writer prevents rearming even after a stop.
+The [packet replay](../tools/test_bookoo_att_trace.c) checks allocation
+retry, truncation, expiry, full buffers, late completions and page
+visibility before and after the write result arrives.
+
 The [notification counters](../firmware/rust/scale/lifecycle/notification.rs)
 survive reconnects. Rust checks the generation, handle, characteristic and
 buffer before accepting data. It records copy and queue failures separately.
@@ -667,8 +676,8 @@ side consists only of bindings and platform operations.
 
 | Remaining work | Representative native implementation |
 | --- | --- |
-| Display service | The [panel service](../firmware/native_transport/data_plane_display_owner.inc.hpp) still coordinates touch notification after rotation, capture invalidation and UI wake. Rust directs startup, cleanup, activation and the frame loop. |
-| BLE lifecycle | [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) still coordinate host reset, driver calls, timer and tare side effects and delivery to the manager. Trace storage remains in the adapter. Rust owns the subscription readback, its busy state and completion checks. |
+| Display service | The [panel service](../firmware/native_transport/data_plane_display_owner.inc.hpp) still combines panel activation with screenshot availability and coordinates the power transition with timing publication. |
+| BLE lifecycle | [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) still coordinate host reset, timer and tare side effects and delivery to the manager. Link diagnostics and receive counters remain in C. |
 
 The adapters must enforce initialization, alignment, lock scope and
 non-reentry. Rust lifetimes cannot enforce the end of a raw pointer loan
@@ -706,6 +715,10 @@ The [screenshot replay](../tools/native_transport/test_display_capture_geometry.
 calls the same request, status, read and release entries as the workspace.
 It checks stale runtime IDs, allocation failure, rotation during a pending
 request, portrait pixels retained after rotation and access during copying.
+Rust returns the touch notification decision with the rotation result.
+When the capture mutex stays busy for the 20-millisecond rotation wait,
+the next copy rejects the old generation before borrowing panel pixels.
+Rust signals a UI wake after the replacement canvas reaches the display.
 The display loop reads the frozen screenshot in pages after sleep, wake
 and replacement of the update overlay.
 

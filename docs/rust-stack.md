@@ -613,8 +613,8 @@ any reentry. A successful replay gives no such bound.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 354 | 1,103 | 246 | 108 | 3,387 | 131 |
-| Bluetooth diagnostics | 372 | 1,123 | 264 | 108 | 3,406 | 131 |
+| Standard | 352 | 1,103 | 244 | 108 | 3,389 | 131 |
+| Bluetooth diagnostics | 390 | 1,145 | 282 | 108 | 3,401 | 131 |
 
 The additional shutdown walks contain 133 Wi-Fi functions and 73
 hardware reset functions. They share code with the platform graph.
@@ -691,7 +691,10 @@ RGB buffer to the panel only during a copy. The display task's bound
 includes the service entry, PSRAM allocation, the canvas read and
 publication. The checker traces the private canvas through Rust to the
 RGB adapter and resolves the palette method on the linked sprite.
-The service uses 176 bytes in Rust. Each
+The service uses 176 bytes in Rust. The task calls the
+Rust capture owner directly after transfer and after rotation. The
+rotation path waits up to 20 milliseconds for the capture mutex.
+The task also signals UI wake after the blank frame transfer. Each
 [workspace call](../firmware/rust/display/capture_adapter.rs) has a separate
 3,072-byte native allowance. These figures exclude the calling binding
 and interpreter frames.
@@ -729,6 +732,16 @@ interval each use 32 bytes. Notification routing uses 32 bytes and
 copying all notification counters takes 48 bytes. The diagnostic
 image also includes the ATT ingress and pending-attempt probes.
 The 13 diagnostic probe operations use at most 64 Rust bytes each.
+
+The diagnostic image links 20 [ATT trace entries](../firmware/rust/scale/trace_adapter.rs).
+The largest uses 112 bytes. Reserving packet storage uses
+112 bytes and reading a page uses
+48 bytes. The Rust check covers each entry and
+its descendants. Static initialization reduced the largest trace entry
+from 224 to 112 bytes compared with diagnostic build 20261219184702.
+The offline check rejects a partial set of the 38 Bluetooth diagnostic
+entries or a platform callback reachable from any of them. NimBLE callbacks on asynchronous SDK stacks and the
+interpreter stack at a page request are outside these bounds.
 Starting and completing a subscription readback use 32 bytes each.
 Copying its detached result uses 48 bytes.
 The manager's peak includes the calls it
@@ -1072,22 +1085,22 @@ flags, toolchain or ROM require fresh evidence.
 
 ### Standard
 
-Firmware `20261219182857` was built from `417cf558c9fb317dede576c678c21ff353ace8cc`.
+Firmware `20261219185540` was built from `69ebf7fe9f0365f1b2107882970767f03dc0dfad`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `ccfe0bad40dc56342a51a41223c5061751a3536d8f47978ba22db783bfebbd3b` |
-| `stack-checks/result.json` | `1d8478d517a92ec5466b78c8d691e1e100b40e66819de29ce6ddcc30a039ab73` |
-| `recovery.elf` | `61e781c3150c4c967b41d5484f82ccab02b94f581f38c225eb72bf2dc8da1f73` |
-| `stack-checks/recovery/result.json` | `0e16c9b1b22cb5def3ef7dd719ac18ead1031023f33d92a25973fe6406ab912d` |
+| `micropython.elf` | `1b46de98a4d1709bebbef199850ea0689cbdd2f7deeaf38a70ea248b014bca3f` |
+| `stack-checks/result.json` | `7341defac90e9bab071098e25ca02967935679bea9eddecd8ef9f8bc3ae9de1c` |
+| `recovery.elf` | `798153bd65df14c3da96dfa8e87ff663830280afe89545f39cb1cf0b1140c35b` |
+| `stack-checks/recovery/result.json` | `36cef61d56d17ec6d1e01aae30173c3f731df5f97da5f7cece2ec8fc484810c4` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261219182452` was built from `09d38ba884f10aa6d43f36d0f0508997a29ac22e`.
+Firmware `20261219185137` was built from `2c1ba05669bf4b7732de4c15a2f4a9c26ce79aac`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `14729933594385867b664efb5cbbf64828ca22ab51aeb76c28bdfb3728dd2608` |
-| `stack-checks/result.json` | `973eeca0dd2185943930c69b335755034f48d3770bccb8a274c89afb8500f7ad` |
-| `recovery.elf` | `01ff8a0840861055f2b81628046045bd7765d8e221eb174b69eecfa6ed88184c` |
-| `stack-checks/recovery/result.json` | `23797172f46cef2de791cc6154c88a68699a35e736d6088e643b844ba33b1a90` |
+| `micropython.elf` | `4687f80489f650f8329c815fd40989de4d9b834674258381064b431fe184464e` |
+| `stack-checks/result.json` | `9bf208519bcc63be6bb5da449f0fef48c5ab1f6c17fae8f9442e1c3dea3f1008` |
+| `recovery.elf` | `2c4799c88e1c740f026de6503156c23bcc67c5dd6aab1e87e12c12c2e6ada554` |
+| `stack-checks/recovery/result.json` | `d3d7d053eeb46eebd46535dd01b4c9ef05110705689a69ab9eb22fd7e9b79c6b` |
