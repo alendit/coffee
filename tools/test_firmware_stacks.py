@@ -123,12 +123,12 @@ class FirmwareReceiptTests(unittest.TestCase):
             start, _ = owner.by_name["sdmmc_host_io_int_wait"]
             first, second = start + 0x1a, start + 0x39
 
-            def literal(load):
+            def literal_address(load):
                 index = offset(load) + 1
                 delta = int.from_bytes(raw[index:index + 2], "little") - 65536
                 return ((load + 3) & ~3) + delta * 4
 
-            base, clear = literal(first), literal(second)
+            base, clear = literal_address(first), literal_address(second)
             # Linker pooling can separate the two constants. Require
             # rejection in that case, then recreate the adjacent pair on
             # the analysis copy to exercise the original failure as well.
@@ -202,8 +202,11 @@ class FirmwareReceiptTests(unittest.TestCase):
             # shutdown handler. Keep each word intact but remove its
             # consumer. Both classifications must now fail closed.
             start, _ = owner.by_name["strftimeFunc"]
-            for literal, use in ((-60, 0x206), (-56, 0x200), (-8, 0x267), (-4, 0x2c3)):
-                word, load = start + literal, start + use
+            # A shared day constant moves the PM pointers by one word.
+            # Decode their actual L32R displacements from the image.
+            for use in (0x206, 0x200, 0x267, 0x2c3):
+                load = start + use
+                word = literal_address(load)
                 self.assertTrue(sqlite.is_strftime_literal(owner, word + 1))
                 site = offset(load)
                 raw[site] ^= 0x10  # load a10 instead of a11
@@ -211,6 +214,17 @@ class FirmwareReceiptTests(unittest.TestCase):
                 self.assertFalse(sqlite.is_strftime_literal(owner, word + 1))
                 raw[site] ^= 0x10
                 copy.write_bytes(raw)
+
+            # Leave every string pointer and its consumer intact. Redirect
+            # one of the six day loads to a neighbouring literal. Neither a
+            # shared nor an in-pool constant can now justify the layout.
+            word = literal_address(start + 0x206)
+            site = offset(start + 0x12e) + 1
+            raw[site] ^= 1
+            copy.write_bytes(raw)
+            self.assertFalse(sqlite.is_strftime_literal(owner, word + 1))
+            raw[site] ^= 1
+            copy.write_bytes(raw)
 
             # Mutate only the destination register of the Wi-Fi callback
             # load. The slot inventory and stack frame sizes stay intact.

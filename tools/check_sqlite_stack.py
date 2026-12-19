@@ -247,14 +247,21 @@ def is_strftime_literal(owner, pc):
     prev, length = owner.by_name["timediffFunc"]
     start, size = owner.by_name["strftimeFunc"]
     word = pc - 1
+    # The linker can share the milliseconds-per-day literal with an
+    # earlier function. Anchor the switch to the beginning of the pool,
+    # and identify each string by its reachable load, not by a fixed
+    # displacement from the end of the pool.
+    pool = prev + length + 1
     strings = {
-        -68: b"%02d", -64: b"%2d", -60: b"PM", -56: b"pm", -52: b"AM", -48: b"am",
-        -40: b"%06.3f", -36: b"%04d-%02d-%02d", -24: b"%04d", -20: b"%03d",
-        -16: b"%.16g", -12: b"%02d:%02d", -8: b"%.3f", -4: b"%02d:%02d:%02d",
+        0x99: b"%02d", 0x93: b"%2d", 0x206: b"PM", 0x200: b"pm",
+        0x215: b"AM", 0x20f: b"am", 0xd0: b"%06.3f", 0xdd: b"%04d-%02d-%02d",
+        0x410: b"%04d", 0x1b7: b"%03d", 0x1d8: b"%.16g", 0x22d: b"%02d:%02d",
+        0x267: b"%.3f", 0x2c3: b"%02d:%02d:%02d",
     }
-    if (word - start not in strings or start % 4 or prev + length != start - 69
+    if (start - pool not in (64, 68) or start % 4 or word % 4 or not pool <= word < start
             or any(a < start and a + n > prev + length
-                   for a, (n, _) in owner.symbols.items())):
+                   for a, (n, _) in owner.symbols.items())
+            or any(prev + length <= a < start for a in owner.frames)):
         return False
 
     def decode(entry, length, switch=None):
@@ -277,11 +284,11 @@ def is_strftime_literal(owner, pc):
             if site != start + 0x8b or code[site][2] != ["a8"]:
                 raise ValueError("unexpected SQLite date switch")
             _, op, args = code[site - 8]
-            if (op != "l32r" or args[0] != "a9" or int(args[1].split()[0], 16) != start - 44
+            if (op != "l32r" or args[0] != "a9" or int(args[1].split()[0], 16) != pool + 24
                     or code[site - 5][1:] != ("addx4", ["a8", "a8", "a9"])
                     or code[site - 2][1:] != ("l32i.n", ["a8", "a8", "0"])):
                 raise ValueError("unverified SQLite date table load")
-            table = owner._word(owner.elf, start - 44)
+            table = owner._word(owner.elf, pool + 24)
             if table % 4 or not 0x3c000000 <= table <= 0x3e000000 - 200:
                 raise ValueError("invalid SQLite date table")
             targets = owner.words(owner.elf, table, 200)
@@ -305,11 +312,29 @@ def is_strftime_literal(owner, pc):
             target = int(args[-1].split()[0], 16)
             if guard <= target <= jump and (at, target) != (guard, load):
                 return False
-    if not any(op == "l32r" and args[0] == "a11" and int(args[1].split()[0], 16) == word
-               for _, op, args in body.values()):
+    def literal(at, reg):
+        _, opcode, operands = body.get(start + at, (None, None, None))
+        if opcode == "l32r" and operands[0] == reg:
+            return int(operands[1].split()[0], 16)
+
+    day = literal(0x100, "a12")
+    if day is None or day % 4:
+        return False
+    if start - pool == 68:
+        if day != start - 28:
+            return False
+    elif day >= prev or any(a < day + 4 and a + n > day for a, (n, _) in owner.symbols.items()):
+        return False
+    if (owner._word(owner.elf, day) != 86400000
+            or any(literal(at, reg) != day for at, reg in (
+                (0x12e, "a11"), (0x2e1, "a12"), (0x349, "a12"),
+                (0x375, "a11"), (0x3d5, "a12")))):
+        return False
+    matches = [data for at, data in strings.items() if literal(at, "a11") == word]
+    if len(matches) != 1:
         return False
     address = owner._word(owner.elf, word)
-    expected = strings[word - start] + b"\x00"
+    expected = matches[0] + b"\x00"
     if not 0x3c000000 <= address <= 0x3e000000 - len(expected):
         return False
     data = owner.words(owner.elf, address & ~3, (address % 4 + len(expected) + 3) & ~3)
