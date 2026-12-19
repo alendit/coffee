@@ -85,9 +85,14 @@ A full queue releases that reservation and preserves the previous device.
 A disconnect can resume a request waiting for termination, while a
 request still in the queue stays there until the manager consumes it.
 The [Rust manager](../firmware/rust/scale/manager/link.rs) handles host
-synchronization, scan completion, disconnect recording and the decision
-to resume discovery or schedule a retry. The manager releases the lock
-before calling NimBLE.
+synchronization, scan duration and generation, the local address type,
+device selection and connection attempts. It distinguishes a rejected
+dial from a later failure callback and ignores stale completions.
+[Discovery](../firmware/rust/scale/gatt.rs) publishes each phase before
+calling NimBLE. Once subscribed, the manager records stream readiness
+before requesting diagnostic readback. Timer expiry cancels the command
+and requests termination once for the matching connection. The manager
+releases the lock before calling NimBLE or the recorder.
 
 The [connection owner](../firmware/rust/scale/lifecycle/link.rs) keeps
 the live reading, handle, generation, disconnect and termination flags,
@@ -710,7 +715,7 @@ side consists only of bindings and platform operations.
 | Remaining work | Representative native implementation |
 | --- | --- |
 | Display service | The [panel service](../firmware/native_transport/data_plane_display_owner.inc.hpp) still assembles the detached input snapshots and binds the render workspace to the canvas. |
-| BLE lifecycle | [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) still coordinate connection completion and stream readiness. The [radio adapter](../firmware/native_transport/coffee_ble_manager.inc.h) schedules writes and translates deadlines. |
+| BLE lifecycle | [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) still route diagnostic callbacks and assemble advertisement data. The [radio adapter](../firmware/native_transport/coffee_ble_manager.inc.h) schedules timer and tare writes and samples deadlines. |
 
 The adapters must enforce initialization, alignment, lock scope and
 non-reentry. Rust lifetimes cannot enforce the end of a raw pointer loan

@@ -23,7 +23,7 @@ is the same formatter. There are 11 distinct library entries left to bound.
 | Brew | 4,096 | 3,536 | 1,840 | 1,840 | 1,696 |
 | Pump | 3,584 | 3,024 | 2,432 | 2,432 | 592 |
 | Telemetry | 4,096 | 3,536 | 2,320 | 2,320 | 1,216 |
-| Scale manager | 4,096 | 3,536 | 2,736 | 2,736 | 800 |
+| Scale manager | 4,096 | 3,536 | 2,752 | 2,752 | 784 |
 | Touch | 3,072 | 2,512 | 1,520 | 1,520 | 992 |
 | Display | 4,096 | 3,536 | 3,040 | 3,040 | 496 |
 | M5 speaker mixer | 3,072 | 2,512 | 1,824 | 1,824 | 688 |
@@ -627,8 +627,8 @@ any reentry. A successful replay gives no such bound.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 334 | 1,101 | 225 | 109 | 3,417 | 131 |
-| Bluetooth diagnostics | 384 | 1,157 | 275 | 109 | 3,423 | 131 |
+| Standard | 319 | 1,090 | 210 | 109 | 3,417 | 131 |
+| Bluetooth diagnostics | 369 | 1,146 | 260 | 109 | 3,423 | 131 |
 
 The additional walks contain 135 Wi-Fi functions and 73
 hardware reset functions. They share code with the platform graph.
@@ -739,25 +739,24 @@ driver state on the stack through discovery. Its internal peak reached
 992 bytes. The [task adapter](../firmware/rust/scale/manager_adapter.rs) now
 keeps that state beside the notification batch in one static slot.
 The single-consumer guard protects the slot. The [manager](../firmware/rust/scale/manager.rs)
-uses 752 bytes in Rust under the unchanged 880-byte limit.
+uses 768 bytes in Rust under the unchanged 880-byte limit.
 After moving host resets and write receipts into Rust, diagnostic
 build `20261219194235` needed 1,024 bytes along the failure path.
 Separating sample and reset reporting reduced that to 896 in build
 `20261219194704`. Placing the filter history in the same exclusive
 slot removed the remaining excess. The linked slot grew from 624 to
 712 bytes of static RAM. The full manager path including drivers fell
-from 3,040 to 2,736 bytes in build `20261219195956`. With disconnect
-recording, callback loss recovery and scan completion inside the Rust
-manager, the current peak is 2,736 bytes. Two platform status codes bring
-the slot to 720 bytes. GATT negotiation and command
+from 3,040 to 2,736 bytes in build `20261219195956`. The manager
+now owns discovery, connection attempts, subscription and recovery.
+It uses 2,752 bytes including drivers. The scan duration and local address
+type bring the static slot to 728 bytes. GATT negotiation and command
 receipts release their temporary storage before recovery starts.
 The linked walk follows startup through the lifecycle lock, NimBLE initialization
 and host task creation. Each separate [lifecycle entry](../firmware/rust/scale/lifecycle_adapter.rs)
 uses at most 208 Rust bytes. The [discovery entries](../firmware/rust/scale/lifecycle_adapter/discovery.rs)
-use at most 224 Rust bytes. The manager handles scan completion directly.
+use at most 128 Rust bytes. The manager handles scan completion directly.
 Copying the attached peer takes 64 bytes. Detaching the matching link
-and cancelling its timer and diagnostic probe takes 160 bytes. The
-link recovery entry uses 304 bytes including cleanup of probe state.
+and cancelling its timer and diagnostic probe takes 160 bytes.
 The [notification ring](../firmware/rust/scale/handoff.rs) uses static
 storage. Its push and detach entries use 128 and 80 Rust bytes respectively.
 Recording a dropped callback, reading the totals and detaching the loss
@@ -1122,22 +1121,22 @@ flags, toolchain or ROM require fresh evidence.
 
 ### Standard
 
-Firmware `20261219201906` was built from `c06388bd59d79b0fbe521574b33e45e8a087678c`.
+Firmware `20261219204612` was built from `e5ba27dc60b6958313276aea122120483b690a5d`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `01b7a4b20ae13c53b47c577eb1f39f3d0d84b387bccb8a2e49df7214ea8c98d9` |
-| `stack-checks/result.json` | `36c2723350816e217099f95733b2b28a3eb5705eb1fc6c41e27a32f131c631ba` |
-| `recovery.elf` | `857c90978dae792eeab9fd9b50df2897de0983d52b6f393b61e24e79346ea9aa` |
-| `stack-checks/recovery/result.json` | `16eca53dc7d61ad6020625a1b00adcd3786583353935ef7d9d12c20e612201fd` |
+| `micropython.elf` | `4b4311a28963dec001ecb1e0abe8ca96d4197ac5bb4a670e9d9f3ee04e0456c9` |
+| `stack-checks/result.json` | `b04a579ab96663d44b2b09deabe174202a2430fc1fd61cc31c4bc3c1b4b85346` |
+| `recovery.elf` | `66c685058f237327891a88dbd110f332ae300fe77f90e06265035913734503b9` |
+| `stack-checks/recovery/result.json` | `e3ed934167aa507a2e235c24eb4c0aabe64fde5e9e977dbefeab4af57cfc1f1b` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261219201511` was built from `d5b6f50f15c12ef10773ce68ecba685cc2f092df`.
+Firmware `20261219204227` was built from `ad03b9f8027a5453b6d4d64322d69c34f6a4084f`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `a8b48d1ae596ac6312f2666f4618f40d857e006d13197b22dba8ffefe515b1e9` |
-| `stack-checks/result.json` | `178c91616f86f74bd07f87892da51aeb27c3f89a29154670462a48192e81d0d5` |
-| `recovery.elf` | `31849253cf4c775f29e0891a07ecfb2e5524553725c6d6460df60b3e9ed3773a` |
-| `stack-checks/recovery/result.json` | `49ca5e50ec88c37ab23968de9021db18c1745712890dfd56875c3f83f3adbfae` |
+| `micropython.elf` | `87b06ad858162aeb4fcf4fe130ffd32e96ee62c0e4184eac108222c4d4ccd71c` |
+| `stack-checks/result.json` | `165dc09ad0969a3161694679f2dff696f6a4b4064f3eed14070edecc20f84d85` |
+| `recovery.elf` | `d190ce4b97b9871423f9f099b0d0c95d67d8b37861dd5a02bd31e5bfa7af627f` |
+| `stack-checks/recovery/result.json` | `b1fd76e690390f6561c108edeab803b262539b6ff0a4a0e07364100008fe9aad` |
