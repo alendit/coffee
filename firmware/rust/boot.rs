@@ -79,7 +79,7 @@ impl Startup {
             }
             self.editing = io::ui_lock();
             if !self.editing {
-                io::ui_error();
+                crate::display::ui_error();
             }
             if cold {
                 optional(

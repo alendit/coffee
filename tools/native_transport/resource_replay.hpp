@@ -152,11 +152,23 @@ extern "C" bool coffee_start_ui_lock() { return true; }
 extern "C" bool coffee_start_ring() { return s_machine_event_ring != nullptr; }
 extern "C" bool coffee_data_plane_control_owner_wake_init() { return true; }
 extern "C" void *coffee_layout_allocate(size_t size) { return calloc(1, size); }
-extern "C" void coffee_layout_storage(bool available, uint32_t errors) {
-    s_status.display_ui_storage_available = available;
-    s_status.display_ui_errors += errors;
+#include "display_rotation_state.hpp"
+extern "C" void coffee_test_panel_invalidate();
+extern "C" void coffee_display_geometry_snapshot(coffee_display_geometry_t *out) {
+    portENTER_CRITICAL(&s_lock);
+    *out = display_rotation_locked().geometry;
+    portEXIT_CRITICAL(&s_lock);
 }
-extern "C" void coffee_data_plane_display_ui_error() { ++s_status.display_ui_errors; }
+static bool layout_locked;
+extern "C" bool coffee_layout_lock(bool) {
+    assert(!layout_locked);
+    layout_locked = true;
+    return true;
+}
+extern "C" void coffee_layout_unlock() {
+    assert(layout_locked);
+    layout_locked = false;
+}
 // The installed profile must suppress the legacy NVS read entirely.
 extern "C" int32_t coffee_start_target() { abort(); }
 extern "C" void coffee_start_reset_capture() {}

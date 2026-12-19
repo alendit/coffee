@@ -8,11 +8,10 @@
 namespace coffee_display_timing {
 
 // The owner copies all inputs and samples the monotonic clock under the same
-// critical section. A frame's publication time travels with its generation.
+// critical section.
 struct Snapshot {
     uint64_t now_us;
     uint64_t uart_activity_us;
-    uint64_t ui_publish_us;
     uint32_t ui_generation;
     bool ui_available;
 };

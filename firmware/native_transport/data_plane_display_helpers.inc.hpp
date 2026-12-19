@@ -1,9 +1,9 @@
 coffee_display_timing::Snapshot display_timing_snapshot() {
     portENTER_CRITICAL(&s_lock);
     coffee_display_timing::Snapshot snapshot = {
-        0, coffee_uart_activity_locked(), s_status.display_ui_last_publish_us,
-        s_status.display_ui_generation, s_status.display_ui_available != 0,
+        0, coffee_uart_activity_locked(), 0, false,
     };
+    snapshot.ui_available = coffee_panel_ui_locked(&snapshot.ui_generation);
     snapshot.now_us = now_us();
     portEXIT_CRITICAL(&s_lock);
     return snapshot;

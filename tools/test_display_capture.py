@@ -426,7 +426,7 @@ extern "C" void coffee_data_plane_control_owner_wake_ui(void) {}
 extern "C" const char coffee_firmware_version[] = "20260718094325";
 uint64_t now_us() { g_now += 1000; return g_now; }
 extern "C" uint64_t coffee_slot_clock() {
-    assert(activity_locked);
+    assert(activity_locked || ui_lock);
     return now_us();
 }
 TickType_t xTaskGetTickCount() { return g_tick; }
@@ -737,6 +737,7 @@ static void *simulated_panel(void *workspace, coffee_display_timing::Exchange *t
         return nullptr;
     }
 }
+extern "C" void coffee_test_panel_invalidate();
 extern "C" void coffee_test_panel_status(coffee_data_plane_status_t *);
 static coffee_data_plane_status_t panel_before;
 static void run_panel() {
@@ -773,8 +774,7 @@ static void run_case(bool sleeping, bool stale = false,
     s_snapshot = {};
     s_status = {};
     publish_frame(42);
-    s_status.display_ui_available = stale ? 0 : 1;
-    s_status.display_ui_last_publish_us = g_now - (stale ? 1000001 : 0);
+    if (stale) coffee_test_panel_invalidate();
     coffee_telemetry_bind_locked(g_now);
     g_delay_calls = 0;
     g_render_count = 0;
@@ -890,8 +890,7 @@ static void run_ota_overlay_capture_case() {
     publish_frame(42);
     // Keep UI status stale across the baseline and OTA frames so a changed
     // generation or staleness signal cannot hide a broken OTA force-render.
-    s_status.display_ui_available = 0;
-    s_status.display_ui_last_publish_us = 0;
+    coffee_test_panel_invalidate();
     s_ota_status = {};
     s_ota_status.size_bytes = 1024;
     s_ota_status.received_bytes = 1024;

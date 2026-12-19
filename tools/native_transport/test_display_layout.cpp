@@ -39,6 +39,17 @@ static coffee_data_plane_status_t s_status = {};
 static uint64_t fake_now_us = 1233;
 static uint64_t now_us() { assert(!s_lock); return ++fake_now_us; }
 
+extern "C" void coffee_slot_lock(bool enter) {
+    if (enter) portENTER_CRITICAL(&s_lock);
+    else portEXIT_CRITICAL(&s_lock);
+}
+extern "C" uint64_t coffee_slot_clock() { return now_us(); }
+extern "C" void coffee_test_panel_invalidate();
+extern "C" void coffee_test_panel_status(coffee_data_plane_status_t *);
+static const coffee_data_plane_status_t &panel_status() {
+    coffee_test_panel_status(&s_status);
+    return s_status;
+}
 #include "display_layout.hpp"
 
 static void set_graph_u32(coffee_display_ui_command_t *command, size_t first,
@@ -65,14 +76,14 @@ static void storage() {
     fail_allocation = true;
     assert(!coffee_layout_open());
     assert(!coffee_layout_parse_begin(&commands, &graph));
-    assert(!s_status.display_ui_storage_available && s_status.display_ui_errors == 1);
+    assert(!panel_status().display_ui_storage_available && panel_status().display_ui_errors == 1);
     fail_allocation = false;
     assert(!coffee_layout_open());
-    assert(allocations == 1 && s_status.display_ui_errors == 1);
+    assert(allocations == 1 && panel_status().display_ui_errors == 1);
 }
 
 static void parser() {
-    assert(coffee_layout_open() && s_status.display_ui_storage_available);
+    assert(coffee_layout_open() && panel_status().display_ui_storage_available);
     coffee_display_ui_command_t *commands = nullptr, *other = nullptr;
     coffee_display_ui_graph_t *graph = nullptr, *other_graph = nullptr;
     assert(coffee_layout_parse_begin(&commands, &graph));
@@ -187,27 +198,27 @@ static void publication() {
     assert(!coffee_layout_snapshot(&frame));
     assert(!fake_mutex.locked); // Before the first frame, no uninitialized buffer is exposed.
     assert(submit(first, 2, nullptr));
-    assert(s_status.display_ui_generation == 1);
-    assert(s_status.display_ui_command_count == 2);
-    assert(s_status.display_ui_last_publish_us == 1234);
+    assert(panel_status().display_ui_generation == 1);
+    assert(panel_status().display_ui_command_count == 2);
+    assert(panel_status().display_ui_last_publish_us == 1234);
 
     // Mutating caller memory cannot change the active mailbox. Republishing
     // the original normalized bytes refreshes freshness without a new content
     // generation or redraw trigger.
     first[0].color = 99;
     assert(submit(same, 2, nullptr));
-    assert(s_status.display_ui_generation == 1);
-    assert(s_status.display_ui_last_publish_us == 1235);
-    assert(s_status.display_ui_available == 1);
+    assert(panel_status().display_ui_generation == 1);
+    assert(panel_status().display_ui_last_publish_us == 1235);
+    assert(panel_status().display_ui_available == 1);
 
     // Publication time remains diagnostic; availability owns stale state.
-    const uint64_t stale_at = s_status.display_ui_last_publish_us + 1000001;
+    const uint64_t stale_at = panel_status().display_ui_last_publish_us + 1000001;
     fake_now_us = stale_at - 1;
-    s_status.display_ui_stale = 1;
+    coffee_test_panel_invalidate();
     assert(submit(same, 2, nullptr));
-    assert(s_status.display_ui_generation == 1);
-    assert(s_status.display_ui_last_publish_us == stale_at);
-    assert(s_status.display_ui_stale == 0);
+    assert(panel_status().display_ui_generation == 1);
+    assert(panel_status().display_ui_last_publish_us == stale_at);
+    assert(panel_status().display_ui_stale == 0);
 
     assert(coffee_layout_snapshot(&frame));
     assert(count == 2 && generation == 1 && commands[0].color == 11);
@@ -216,7 +227,7 @@ static void publication() {
     // Text is command content: changing it increments the generation and
     // publishes a complete new buffer.
     std::memcpy(same[1].payload.text, "new", 4);
-    const uint64_t before_busy_publish = s_status.display_ui_last_publish_us;
+    const uint64_t before_busy_publish = panel_status().display_ui_last_publish_us;
     coffee_display_ui_command_t third = {};
     third.opcode = COFFEE_DISPLAY_UI_FILL_SCREEN;
     third.color = 33;
@@ -226,22 +237,22 @@ static void publication() {
     assert(!submit(&third, 1, nullptr));
     fake_mutex.locked = false;
     assert(commands[0].color == 11);
-    assert(s_status.display_ui_generation == 1);
-    assert(s_status.display_ui_last_publish_us == before_busy_publish);
+    assert(panel_status().display_ui_generation == 1);
+    assert(panel_status().display_ui_last_publish_us == before_busy_publish);
     assert(!fake_mutex.locked);
 
     assert(submit(same, 2, nullptr));
-    assert(s_status.display_ui_generation == 2);
+    assert(panel_status().display_ui_generation == 2);
     assert(generation == 1 && std::strcmp(commands[1].payload.text, "old") == 0);
-    assert(s_status.display_ui_last_publish_us == before_busy_publish + 1);
+    assert(panel_status().display_ui_last_publish_us == before_busy_publish + 1);
     assert(coffee_layout_snapshot(&frame));
     assert(count == 2 && generation == 2 && commands[1].payload.text[0] == 'n');
     assert(!fake_mutex.locked);
 
     // A changed frame length is also a content revision.
     assert(submit(&third, 1, nullptr));
-    assert(s_status.display_ui_generation == 3);
-    assert(s_status.display_ui_command_count == 1);
+    assert(panel_status().display_ui_generation == 3);
+    assert(panel_status().display_ui_command_count == 1);
     assert(coffee_layout_snapshot(&frame));
     assert(count == 1 && generation == 3 && commands[0].color == 33);
     assert(!fake_mutex.locked);
@@ -257,17 +268,17 @@ static void publication() {
     coffee_display_ui_graph_t graph_input = {};
     graph_input.trace[0] = 23;
     assert(submit(graph_frame, 2, &graph_input));
-    assert(s_status.display_ui_generation == 4);
+    assert(panel_status().display_ui_generation == 4);
     assert(coffee_layout_snapshot(&frame));
     assert(count == 2 && generation == 4);
     assert(graph.trace[0] == 23);
     assert(!fake_mutex.locked);
     assert(submit(graph_frame, 2, &graph_input));
-    assert(s_status.display_ui_generation == 4);
+    assert(panel_status().display_ui_generation == 4);
     graph_input.trace[0] = 24;
     assert(submit(graph_frame, 2, &graph_input));
     assert(graph.trace[0] == 23); // The renderer still owns its old snapshot.
-    assert(s_status.display_ui_generation == 5);
+    assert(panel_status().display_ui_generation == 5);
     assert(coffee_layout_snapshot(&frame));
     assert(count == 2 && generation == 5 && graph.trace[0] == 24);
     assert(!fake_mutex.locked);

@@ -21,10 +21,8 @@ static PARSER: AtomicU32 = AtomicU32::new(0);
 
 unsafe extern "C" {
     fn coffee_layout_allocate(size: usize) -> *mut core::ffi::c_void;
-    fn coffee_layout_storage(available: bool, errors: u32);
     fn coffee_layout_lock(wait: bool) -> bool;
     fn coffee_layout_unlock();
-    fn coffee_layout_published(generation: u32, count: u16);
 }
 
 #[unsafe(no_mangle)]
@@ -40,7 +38,7 @@ pub(crate) extern "C" fn coffee_layout_open() -> bool {
     let slot = unsafe { coffee_layout_allocate(size_of::<Mailbox>()) }.cast::<Mailbox>();
     let available = !slot.is_null();
     MAILBOX.store(slot, Ordering::Release);
-    unsafe { coffee_layout_storage(available, u32::from(!available)) };
+    super::presentation_adapter::storage(available);
     available
 }
 
@@ -123,7 +121,7 @@ unsafe extern "C" fn coffee_data_plane_display_ui_submit_for_geometry(
             return false;
         }
         // Identical frames refresh the timestamp without another generation.
-        unsafe { coffee_layout_published(layout.generation, layout.count) };
+        super::presentation_adapter::published(layout.generation, layout.count);
         true
     })
 }

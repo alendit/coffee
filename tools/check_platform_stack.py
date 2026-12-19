@@ -497,7 +497,7 @@ def verify(rust):
             ("coffee_machine_attach", {"coffee_workspace_profile", "coffee_brew_tick",
              "coffee_data_plane_stop_input_run_begin", "coffee_data_plane_start", "coffee::brew::runtime::mail::start", "coffee_brew_launch_io",
              PREPARE_ROWS, ROLLBACK_ROWS, REPORT_ERROR, "coffee_layout_open",
-             *xt.START_IO, "coffee_data_plane_pump_strength_startup_notify",
+             "coffee_data_plane_display_ui_error", *xt.START_IO, "coffee_data_plane_pump_strength_startup_notify",
              "coffee_capture_read_pref", "xTaskCreatePinnedToCore"}),
             ("coffee_machine_detach", {"coffee::brew::runtime::mail::revoke",
              "coffee::brew::runtime::mail::command", "coffee_brew_has_task", "coffee_brew_try_lock",

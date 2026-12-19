@@ -303,7 +303,7 @@ static QueueHandle_t queues[5];
 static TelemetryState *reader;
 static ShotStorage *storage;
 static unsigned storage_count, published, telemetry_count, touch_count, pump_count;
-static unsigned beginnings, started, ui_attempts, layouts, ui_errors, ring_calls;
+static unsigned beginnings, started, ui_attempts, layouts, ring_calls;
 static unsigned waits, flushes, wakes, touches, target_reads, announcements;
 static bool bound, locked, have_target, ready_queues, touch_ready;
 enum class Fault { None, Capture, Ring, Wake, Storage, Gate, Reader, Display };
@@ -353,11 +353,8 @@ extern "C" void coffee_startup_diagnostics_started() {
 extern "C" void coffee_start_initialize() { have_target = ready_queues = false; }
 extern "C" bool coffee_start_capture_lock() { return failure_at != Fault::Capture; }
 extern "C" void *coffee_layout_allocate(size_t) { ++layouts; return nullptr; }
-extern "C" void coffee_layout_storage(bool available, uint32_t errors) {
-    assert(!available && errors == 1);
-}
+extern "C" void coffee_test_panel_status(coffee_data_plane_status_t *);
 extern "C" bool coffee_start_ui_lock() { ++ui_attempts; return started; }
-extern "C" void coffee_data_plane_display_ui_error() { ++ui_errors; }
 extern "C" bool coffee_data_plane_control_owner_wake_init() { return failure_at != Fault::Wake; }
 extern "C" bool coffee_start_ring() { ++ring_calls; return failure_at != Fault::Ring; }
 extern "C" int32_t coffee_start_target() {
@@ -425,9 +422,14 @@ int main() {
     assert(start());
     assert(touches == 1 && touch_count == 1 && wakes == 1 && announcements == 1);
     assert(beginnings == 4 && started == 1 && ring_calls == 2 && target_reads == 1);
-    assert(ui_attempts == 3 && ui_errors == 3 && layouts == 1);
+    coffee_data_plane_status_t panel = {};
+    coffee_test_panel_status(&panel);
+    assert(!panel.display_ui_storage_available && panel.display_ui_errors == 4);
+    assert(ui_attempts == 3 && layouts == 1);
     assert(start() && start());
-    assert(ui_attempts == 4 && ui_errors == 3 && layouts == 1);
+    coffee_test_panel_status(&panel);
+    assert(!panel.display_ui_storage_available && panel.display_ui_errors == 4);
+    assert(ui_attempts == 4 && layouts == 1);
     assert(target_reads == 1 && ring_calls == 2 && beginnings == 4 && started == 1);
 #else
     const char *stages[] = {

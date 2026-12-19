@@ -51,7 +51,5 @@ extern "C" fn coffee_data_plane_status(out: Option<&mut MaybeUninit<DataPlaneSta
     status.shot_queue_depth = shots;
     status.display_sampled_at_us = coffee_slot_clock();
     status.telemetry_queue_depth = coffee_status_telemetry();
-    status.display_ui_stale =
-        display::coffee_display_ui_stale(status.display_ui_available != 0).into();
     true
 }

@@ -116,13 +116,14 @@ DISPLAY_CAPTURE_IO = {"coffee_display_capture_" + op for op in (
     "runtime", "lock", "unlock", "alloc", "rgb", "clock",
 )} | {"coffee_display_geometry_snapshot"}
 DISPLAY_LAYOUT_IO = {"coffee_layout_" + op for op in (
-    "allocate", "storage", "lock", "unlock", "published",
-)} | {"coffee_display_geometry_snapshot"}
+    "allocate", "lock", "unlock",
+)} | {"coffee_display_geometry_snapshot", "coffee_slot_lock", "coffee_slot_clock"}
 DISPLAY_LAYOUT = {
-    "coffee_layout_open": {"coffee_layout_allocate", "coffee_layout_storage"},
+    "coffee_data_plane_display_ui_error": {"coffee_slot_lock"},
+    "coffee_layout_open": {"coffee_layout_allocate", "coffee_slot_lock"},
     "coffee_data_plane_display_ui_validate_for_geometry": {"coffee_display_geometry_snapshot"},
     "coffee_data_plane_display_ui_submit_for_geometry": {
-        "coffee_layout_lock", "coffee_layout_unlock", "coffee_layout_published",
+        "coffee_layout_lock", "coffee_layout_unlock", "coffee_slot_clock", "coffee_slot_lock",
         "coffee_display_geometry_snapshot"},
 }
 DISPLAY_CAPTURE = {"coffee_data_plane_display_capture_" + op for op in (
@@ -133,7 +134,7 @@ START_IO = {"coffee_start_" + op for op in (
     "reserve", "release", "bind", "unbind", "publish", "storage", "gate",
     "reader", "wait", "touch", "touch_ready", "display", "pump", "pump_ready",
     "heap", "failure",
-)} | {"coffee_data_plane_display_ui_error", "coffee_data_plane_control_owner_wake_init",
+)} | {"coffee_data_plane_control_owner_wake_init",
      "coffee_startup_diagnostics_begin", "coffee_startup_diagnostics_flush",
      "coffee_startup_diagnostics_started", "coffee_startup_diagnostics_checkpoint"}
 DIRECT_IMPORTS = {
@@ -297,7 +298,7 @@ ROOTS = OTA_COMMON | {
     "coffee_display_link", "coffee_display_next", "coffee_display_paint",
     "coffee_touch_task", "coffee_touch_store_locked", "coffee_touch_read_locked", "coffee_panel_power",
     "coffee_data_plane_sound_settings_set", "coffee_data_plane_display_sleep_settings_set",
-    "coffee_rotation_machine_locked",
+    "coffee_panel_ui_locked", "coffee_rotation_machine_locked",
     "coffee_rotation_read_locked", "coffee_rotation_request_locked", "coffee_rotation_init_locked",
     "coffee_rotation_open_locked", "coffee_rotation_complete_locked", "coffee_rotation_begin_locked",
     "coffee_rotation_poll_locked",

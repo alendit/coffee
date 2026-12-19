@@ -51,10 +51,6 @@ uint32_t display_rotation_complete_apply(
     const bool completed = coffee_rotation_complete_locked(&token, succeeded);
     const auto view = display_rotation_locked();
     if (completed) {
-        if (succeeded) {
-            s_status.display_ui_available = 0;
-            s_status.display_ui_stale = 1;
-        }
         if (!view.pending) touch_task = s_touch_task;
     }
     portEXIT_CRITICAL(&s_lock);

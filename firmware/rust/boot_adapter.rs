@@ -77,8 +77,6 @@ unsafe extern "C" {
     pub(super) safe fn capture_lock() -> bool;
     #[link_name = "coffee_start_ui_lock"]
     pub(super) safe fn ui_lock() -> bool;
-    #[link_name = "coffee_data_plane_display_ui_error"]
-    pub(super) safe fn ui_error();
     #[link_name = "coffee_data_plane_control_owner_wake_init"]
     pub(super) safe fn wake_init() -> bool;
     #[link_name = "coffee_start_ring"]

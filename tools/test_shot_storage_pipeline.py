@@ -2258,8 +2258,12 @@ extern "C" bool coffee_storage_test_finished() {
             event.x = i;
             assert(coffee_touch_store_locked(&event));
         }
-        s_status.display_ui_available = 1;
-        s_status.display_ui_last_publish_us = 1;
+        {
+            assert(coffee_layout_open());
+            coffee_display_ui_command_t frame = {};
+            frame.opcode = COFFEE_DISPLAY_UI_FILL_SCREEN;
+            assert(coffee_data_plane_display_ui_submit_for_geometry(&frame, 1, nullptr, 0));
+        }
         break;
     case 7:
         assert(!flushes);
@@ -2268,7 +2272,7 @@ extern "C" bool coffee_storage_test_finished() {
         assert(snapshot.touch_input_available && snapshot.touch_events_overwritten == 3);
         assert(snapshot.display_ui_available && !snapshot.display_ui_stale && snapshot.display_sampled_at_us == g_now_us);
         s_status.touch_input_available = false;
-        s_status.display_ui_available = 0;
+        coffee_test_panel_invalidate();
         s_recipes.seed_status().request = {};
         forward_byte(0x42);
         logged_sequence = coffee_uart_capture_cutoff();

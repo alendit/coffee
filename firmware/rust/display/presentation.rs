@@ -7,6 +7,7 @@ use crate::snapshots::{DataPlaneStatus as Status, DisplayProfile, copy_text};
 pub(super) struct Metrics {
     pub profile: DisplayProfile,
     pub counters: Counters,
+    pub ui: Ui,
     cycle: u64,
     presented: u64,
 }
@@ -20,6 +21,7 @@ impl Metrics {
     pub const NEW: Self = Self {
         profile: DisplayProfile::EMPTY,
         counters: Counters::NEW,
+        ui: Ui::NEW,
         cycle: 0,
         presented: 0,
     };
@@ -140,6 +142,13 @@ impl Counters {
 
 impl Metrics {
     pub fn snapshot(&self, out: &mut Status) {
+        out.display_ui_storage_available = self.ui.storage.into();
+        out.display_ui_available = self.ui.available.into();
+        out.display_ui_stale = super::coffee_display_ui_stale(self.ui.available).into();
+        out.display_ui_generation = self.ui.generation;
+        out.display_ui_command_count = self.ui.count;
+        out.display_ui_last_publish_us = self.ui.published;
+        out.display_ui_errors = self.ui.errors;
         out.display_renders = self.profile.presentations as u32;
         out.display_awake = super::handoff::awake().into();
         out.display_skipped = self.counters.display_skipped;
@@ -156,5 +165,50 @@ impl Metrics {
         out.last_push_us = self.counters.last_push_us;
         out.max_render_us = self.counters.max_render_us;
         out.max_push_us = self.counters.max_push_us;
+    }
+}
+
+pub(super) struct Ui {
+    pub generation: u32,
+    pub available: bool,
+    storage: bool,
+    errors: u32,
+    count: u16,
+    published: u64,
+}
+
+impl Ui {
+    const NEW: Self = Self {
+        generation: 0,
+        available: false,
+        storage: false,
+        errors: 0,
+        count: 0,
+        published: 0,
+    };
+
+    pub fn invalidate(&mut self) {
+        self.available = false;
+    }
+
+    #[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
+    pub fn error(&mut self) {
+        self.errors = self.errors.wrapping_add(1);
+    }
+
+    #[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
+    pub fn storage(&mut self, available: bool) {
+        self.storage = available;
+        if !available {
+            self.error();
+        }
+    }
+
+    #[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
+    pub fn publish(&mut self, generation: u32, count: u16, now: u64) {
+        self.generation = generation;
+        self.count = count;
+        self.published = now;
+        self.available = true;
     }
 }

@@ -66,3 +66,55 @@ pub(crate) unsafe fn panel_status_locked(out: &mut Status) {
 unsafe extern "C" fn coffee_test_panel_status(out: &mut Status) {
     unsafe { panel_status_locked(out) };
 }
+
+pub(super) unsafe fn invalidate_locked() {
+    unsafe { &mut (*STATE.0.get()).ui }.invalidate();
+}
+
+#[cfg(not(target_arch = "xtensa"))]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_test_panel_invalidate() {
+    unsafe { invalidate_locked() }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_panel_ui_locked(generation: &mut u32) -> bool {
+    let ui = unsafe { &(*STATE.0.get()).ui };
+    *generation = ui.generation;
+    ui.available
+}
+
+#[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
+fn with_ui(f: impl FnOnce(&mut presentation::Ui)) {
+    unsafe extern "C" {
+        fn coffee_slot_lock(enter: bool);
+    }
+    // SAFETY: this is the same lock used by the panel and status readers.
+    // Only bounded field updates run inside the critical section.
+    unsafe {
+        coffee_slot_lock(true);
+        f(&mut (*STATE.0.get()).ui);
+        coffee_slot_lock(false);
+    }
+}
+
+#[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
+pub(super) fn storage(available: bool) {
+    with_ui(|ui| ui.storage(available));
+}
+
+#[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
+pub(super) fn published(generation: u32, count: u16) {
+    unsafe extern "C" {
+        safe fn coffee_slot_clock() -> u64;
+    }
+    let now = coffee_slot_clock();
+    with_ui(|ui| ui.publish(generation, count, now));
+}
+
+#[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub(crate) extern "C" fn coffee_data_plane_display_ui_error() {
+    with_ui(presentation::Ui::error);
+}

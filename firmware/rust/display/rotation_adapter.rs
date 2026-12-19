@@ -57,6 +57,7 @@ unsafe extern "C" fn coffee_rotation_complete_locked(token: &Token, succeeded: b
     if completed && succeeded {
         // Preserve the cursor and loss counter across geometry changes.
         unsafe { &mut *HISTORY.0.get() }.discard();
+        unsafe { super::presentation_adapter::invalidate_locked() };
     }
     completed
 }
