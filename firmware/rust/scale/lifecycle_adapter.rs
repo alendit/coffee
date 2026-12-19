@@ -285,6 +285,9 @@ unsafe extern "C" fn coffee_scale_fence_locked(handle: u16, generation: u32) -> 
 }
 
 #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+// Finish cancellation and history recording before the manager reports
+// the detached peer or starts recovery.
+#[inline(never)]
 pub(super) fn disconnect(link: &crate::snapshots::RadioLink) -> bool {
     manager(|owner| {
         // SAFETY: owner_mux protects the live link, timer and diagnostic history.

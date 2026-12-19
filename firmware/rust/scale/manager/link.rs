@@ -363,17 +363,21 @@ impl Manager<'_> {
         });
     }
 
+    // Release the candidate and name buffers before a GATT retry can run.
+    #[inline(never)]
+    fn advertisement(&self) {
+        if let Some(row) = super::super::lifecycle::discovery::Candidate::from_report(self.turn) {
+            with_lifecycle(|owner| owner.observe(self.turn.link.generation, &row));
+        }
+    }
+
     pub(super) fn link(&mut self) {
         let kind = self.turn.link.kind;
         if kind == 0 {
             return;
         }
         if kind == LINK_ADVERTISEMENT {
-            if let Some(row) = super::super::lifecycle::discovery::Candidate::from_report(self.turn)
-            {
-                with_lifecycle(|owner| owner.observe(self.turn.link.generation, &row));
-            }
-            return;
+            return self.advertisement();
         }
         if matches!(kind, LINK_SYNC | LINK_SCAN_COMPLETE | LINK_DISCOVERY) {
             self.discover(kind);
