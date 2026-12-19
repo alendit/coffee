@@ -73,6 +73,7 @@ impl Driver {
 struct Buffers {
     turn: RadioTurn,
     batch: Batch,
+    processor: core::mem::MaybeUninit<super::Processor>,
 }
 struct Slot(UnsafeCell<Buffers>);
 // SAFETY: ACTIVE guards the only access for the entire manager lifetime.
@@ -81,6 +82,7 @@ static ACTIVE: AtomicBool = AtomicBool::new(false);
 static SLOT: Slot = Slot(UnsafeCell::new(Buffers {
     turn: RadioTurn::EMPTY,
     batch: [RawFrame::EMPTY; CAPACITY],
+    processor: core::mem::MaybeUninit::uninit(),
 }));
 
 #[unsafe(no_mangle)]
@@ -88,14 +90,25 @@ pub extern "C" fn coffee_scale_task(driver: &Driver) {
     if ACTIVE.swap(true, Ordering::Acquire) {
         return;
     }
-    // SAFETY: this task exclusively acquired both buffers above.
-    let Buffers { turn, batch } = unsafe { &mut *SLOT.0.get() };
+    // SAFETY: this task exclusively acquired the slot above.
+    let Buffers {
+        turn,
+        batch,
+        processor,
+    } = unsafe { &mut *SLOT.0.get() };
     // Only the host can start the same manager again within one boot.
     #[cfg(not(target_arch = "xtensa"))]
     {
         *turn = RadioTurn::EMPTY;
     }
-    manager::run(driver, turn, batch);
+    // Retain the filter history beside the detached batch, without
+    // carrying it on the radio stack through callbacks and publication.
+    manager::run(
+        driver,
+        turn,
+        batch,
+        processor.write(super::Processor::default()),
+    );
     #[cfg(not(target_arch = "xtensa"))]
     ACTIVE.store(false, Ordering::Release);
 }

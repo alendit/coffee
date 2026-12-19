@@ -17,7 +17,7 @@ pub(super) type Batch = [RawFrame; CAPACITY];
 struct Manager<'a> {
     driver: &'a Driver,
     turn: &'a mut RadioTurn,
-    processor: Processor,
+    processor: &'a mut Processor,
     gatt: Gatt,
 }
 
@@ -175,11 +175,16 @@ impl Manager<'_> {
 }
 
 #[inline(always)]
-pub(super) fn run(driver: &Driver, turn: &mut RadioTurn, batch: &mut Batch) {
+pub(super) fn run(
+    driver: &Driver,
+    turn: &mut RadioTurn,
+    batch: &mut Batch,
+    processor: &mut Processor,
+) {
     let mut manager = Manager {
         driver,
         turn,
-        processor: Processor::default(),
+        processor,
         gatt: Gatt::default(),
     };
     manager.run(batch);
