@@ -1,6 +1,7 @@
 //! Scale lifecycle ABI. The caller holds owner_mux for each operation.
 //! Only values are copied out. A timer or NimBLE call never holds a loan.
 mod discovery;
+mod probe;
 use super::lifecycle::{Owner, STARTUP_US, Snapshot};
 use core::{cell::UnsafeCell, mem::MaybeUninit};
 
@@ -278,7 +279,7 @@ use crate::snapshots::RadioHandles;
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_handles_locked(handles: &RadioHandles) {
-    unsafe { locked(|o| o.link.publish_handles(handles)) }
+    unsafe { locked(|o| o.update_handles(handles)) }
 }
 
 #[unsafe(no_mangle)]

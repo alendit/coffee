@@ -1,7 +1,6 @@
 static bool tare_diagnostic_busy_locked(void) {
 #ifdef COFFEE_BLE_ATT_RX_DIAG
-    return diagnostic_probe.state == COFFEE_SCALE_DIAG_STATE_QUEUED ||
-        diagnostic_probe.state == COFFEE_SCALE_DIAG_STATE_PENDING ||
+    return coffee_scale_probe_busy_locked() ||
         (cccd_readback_started && !cccd_readback_result_seen);
 #else
     return false;
@@ -18,7 +17,7 @@ static void execute_request(const owner_request_t *request,
     if (request->kind == REQUEST_DIAG_PROBE) {
         if (unavailable) {
             portENTER_CRITICAL(&owner_mux);
-            (void)coffee_scale_diag_probe_reject(&diagnostic_probe,
+            (void)coffee_scale_probe_reject_locked(
                 request->probe_id, ESP_ERR_INVALID_STATE);
             portEXIT_CRITICAL(&owner_mux);
             return;
@@ -221,9 +220,7 @@ int coffee_scale_service(uint8_t command, coffee_radio_turn_t *turn,
     case COFFEE_RADIO_OVERRUN:
         portENTER_CRITICAL(&owner_mux);
 #ifdef COFFEE_BLE_ATT_RX_DIAG
-        (void)coffee_scale_diag_probe_disconnect(&diagnostic_probe,
-            diagnostic_probe.connection, diagnostic_probe.generation,
-            ESP_ERR_NO_MEM);
+        coffee_scale_probe_lost_locked(ESP_ERR_NO_MEM);
 #endif
         coffee_bookoo_timer_connection_lost(&brew_timer_owner,
             coffee_scale_link_locked().generation, ESP_ERR_NO_MEM);

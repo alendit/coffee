@@ -1,5 +1,6 @@
 // Platform substitutions are the NimBLE peer type, driver results and clock.
 #include "scale_session.h"
+#include "bookoo_scale_gatt.h"
 #include "scale_manager.h"
 #include "bookoo_scale_timer.h"
 #include <string.h>
@@ -191,6 +192,60 @@ static void mtu(void) {
     assert(coffee_scale_peer_mtu_locked(0, 42, att, &observed) == 23 && observed == 18);
 }
 
+static void probe(void) {
+    const uint32_t mtu = COFFEE_SCALE_DIAG_PROBE_MTU;
+    const uint32_t command = COFFEE_SCALE_DIAG_PROBE_COMMAND_NOTIFICATIONS;
+    uint32_t id = 0, generation = 0;
+    uint16_t handle = 0, value = 0, descriptor = 0;
+    coffee_scale_diag_probe_t view;
+    reconnect();
+    assert(!coffee_scale_probe_request_locked(mtu, true, &id));
+    scale_connect_as(7, 2);
+    coffee_scale_handles_locked(&(coffee_radio_handles_t){ .mtu = 247 });
+    assert(!coffee_scale_probe_request_locked(mtu, false, &id));
+    assert(coffee_scale_probe_request_locked(mtu, true, &id) && id == 1);
+    coffee_scale_probe_commit_locked(mtu, id);
+    assert(coffee_scale_probe_busy_locked());
+    assert(coffee_scale_probe_request_locked(command, true, &id) && !id);
+    assert(coffee_scale_probe_start_locked(mtu, 1, true, -1, &handle, &generation));
+    assert(handle == 7 && generation == 2);
+    assert(coffee_scale_probe_generation_locked(1, 7) == 2);
+    assert(!coffee_scale_probe_generation_locked(1, 8));
+    assert(!coffee_scale_probe_matches_locked(command, 1, 7, 2));
+    assert(!coffee_scale_probe_matches_locked(mtu, 1, 7, 3));
+    assert(coffee_scale_probe_finish_locked(1, 7, 2, 0, 247));
+
+    // Queue full. The last result stays visible and the next ID is unchanged.
+    assert(coffee_scale_probe_request_locked(command, true, &id) && id == 2);
+    coffee_scale_probe_snapshot_locked(&view, &value, &descriptor);
+    assert(view.state == COFFEE_SCALE_DIAG_STATE_COMPLETE && view.request_id == 1);
+    assert(view.value == 247 && value == 247 && !descriptor && !view.status);
+    assert(coffee_scale_probe_request_locked(command, true, &id) && id == 2);
+    coffee_scale_probe_commit_locked(command, id);
+    assert(coffee_scale_probe_start_locked(command, 2, true, -1, &handle, &generation));
+    assert(!coffee_scale_probe_generation_locked(1, 7));
+    assert(!coffee_scale_probe_finish_locked(1, 7, 2, 0, 23));
+    assert(coffee_scale_probe_matches_locked(command, 2, 7, 2));
+    coffee_scale_probe_descriptor_locked(2, 7, 2, 12);
+    coffee_scale_probe_descriptor_locked(1, 7, 2, 18);
+    coffee_scale_probe_disconnect_locked(7, 2, -5);
+    assert(!coffee_scale_probe_finish_locked(2, 7, 2, 0, 17));
+    coffee_scale_probe_snapshot_locked(&view, &value, &descriptor);
+    assert(view.state == COFFEE_SCALE_DIAG_STATE_UNKNOWN && view.status == -5);
+    assert(descriptor == 12);
+    coffee_scale_probe_clear_locked(true);
+    assert(coffee_scale_disconnected_locked(7, 2));
+    assert(coffee_scale_recover_locked(19, 10, true) == SCALE_RECOVERY_RETRY);
+    scale_connect_as(7, 3);
+    coffee_scale_probe_snapshot_locked(&view, &value, &descriptor);
+    assert(!descriptor && !value && view.state == COFFEE_SCALE_DIAG_STATE_UNKNOWN);
+    assert(coffee_scale_probe_request_locked(mtu, true, &id) && id == 3);
+    coffee_scale_probe_commit_locked(mtu, id);
+    assert(coffee_scale_probe_start_locked(mtu, id, true, -1, &handle, &generation));
+    assert(!coffee_scale_probe_finish_locked(2, 7, 2, 0, 17));
+    assert(coffee_scale_probe_finish_locked(3, 7, 3, 0, 247));
+}
+
 static void fence(void) {
     reconnect();
     assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_CONNECTING,
@@ -259,7 +314,8 @@ static void recovery(void) {
 
 int main(int argc, char **argv) {
     if (argc == 2) {
-        if (!strcmp(argv[1], "mtu")) mtu();
+        if (!strcmp(argv[1], "probe")) probe();
+        else if (!strcmp(argv[1], "mtu")) mtu();
         else if (!strcmp(argv[1], "fence")) fence();
         else if (!strcmp(argv[1], "recovery")) recovery();
         else return 1;

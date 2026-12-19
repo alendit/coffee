@@ -143,6 +143,9 @@ impl Losses {
 
 pub(super) struct Owner {
     pub(super) link: link::Link,
+    pub(super) probe: super::probe::Probe,
+    pub(super) probe_mtu: u16,
+    pub(super) probe_cccd: u16,
     pub(super) notifications: notification::Counters,
     pub(super) losses: Losses,
     pub(super) search: discovery::Discovery,
@@ -158,6 +161,9 @@ pub(super) struct Owner {
 impl Owner {
     pub(super) const NEW: Self = Self {
         link: link::Link::NEW,
+        probe: super::probe::Probe::EMPTY,
+        probe_mtu: 0,
+        probe_cccd: 0,
         notifications: notification::Counters::NEW,
         losses: Losses::NEW,
         search: discovery::Discovery::NEW,

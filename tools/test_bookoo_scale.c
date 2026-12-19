@@ -1046,50 +1046,6 @@ static void test_command_notification_probe_uses_discovered_cccd(void) {
     assert(fake.descriptor_calls == 1 && fake.cccd_writes == 1);
 }
 
-static void test_diagnostic_probe_one_shot_and_late_callback_fence(void) {
-    coffee_scale_diag_probe_t probe;
-    coffee_scale_diag_probe_init(&probe);
-    assert(coffee_scale_diag_probe_admit(&probe,
-        COFFEE_SCALE_DIAG_PROBE_MTU, 1, 7, 2));
-    assert(probe.state == COFFEE_SCALE_DIAG_STATE_QUEUED);
-    assert(!coffee_scale_diag_probe_admit(&probe,
-        COFFEE_SCALE_DIAG_PROBE_COMMAND_NOTIFICATIONS, 2, 7, 2));
-    assert(coffee_scale_diag_probe_start(&probe, 1));
-    assert(coffee_scale_diag_probe_matches(&probe, 1, 7, 2));
-    assert(!coffee_scale_diag_probe_matches(&probe, 1, 7, 3));
-    assert(coffee_scale_diag_probe_finish(&probe, 1, 7, 2, 0, 247));
-    assert(probe.state == COFFEE_SCALE_DIAG_STATE_COMPLETE);
-    assert(probe.value == 247 && probe.status == 0);
-
-    /* The old request is stale even when handle and generation are reused. */
-    assert(coffee_scale_diag_probe_admit(&probe,
-        COFFEE_SCALE_DIAG_PROBE_MTU, 2, 7, 2));
-    assert(coffee_scale_diag_probe_start(&probe, 2));
-    assert(!coffee_scale_diag_probe_matches(&probe, 1, 7, 2));
-    assert(!coffee_scale_diag_probe_finish(&probe, 1, 7, 2, 0, 23));
-    assert(coffee_scale_diag_probe_matches(&probe, 2, 7, 2));
-    assert(coffee_scale_diag_probe_finish(&probe, 2, 7, 2, 0, 247));
-
-    assert(coffee_scale_diag_probe_admit(&probe,
-        COFFEE_SCALE_DIAG_PROBE_COMMAND_NOTIFICATIONS, 3, 7, 2));
-    assert(coffee_scale_diag_probe_start(&probe, 3));
-    assert(coffee_scale_diag_probe_disconnect(&probe, 7, 2, -5));
-    assert(probe.state == COFFEE_SCALE_DIAG_STATE_UNKNOWN);
-    assert(probe.status == -5);
-    assert(!coffee_scale_diag_probe_finish(&probe, 3, 7, 2, 0, 17));
-    assert(probe.state == COFFEE_SCALE_DIAG_STATE_UNKNOWN);
-
-    /* A new call is admitted only explicitly, after the unknown disposition
-     * is visible; the previous operation's late callback cannot complete it. */
-    assert(coffee_scale_diag_probe_admit(&probe,
-        COFFEE_SCALE_DIAG_PROBE_MTU, 4, 8, 3));
-    assert(coffee_scale_diag_probe_start(&probe, 4));
-    assert(!coffee_scale_diag_probe_finish(&probe, 3, 7, 2, 0, 17));
-    assert(coffee_scale_diag_probe_matches(&probe, 4, 8, 3));
-    assert(coffee_scale_diag_probe_finish(&probe, 4, 8, 3, 0, 247));
-    assert(probe.state == COFFEE_SCALE_DIAG_STATE_COMPLETE);
-}
-
 static void test_link_diagnostic_ring_wrap_reset_and_termination_fence(void) {
     coffee_scale_link_diag_t diag;
     coffee_scale_link_diag_snapshot_t snapshot;
@@ -1230,7 +1186,6 @@ int main(int argc, char **argv) {
     test_gatt_discovery_subscription_and_notifications();
     test_gatt_mac_definition_value_and_cccd_route();
     test_command_notification_probe_uses_discovered_cccd();
-    test_diagnostic_probe_one_shot_and_late_callback_fence();
     test_link_diagnostic_ring_wrap_reset_and_termination_fence();
     printf("Bookoo production codec, handoff, MTU setup, discovery, lifecycle, tare, and diagnostics tests passed (link diag state=%zu bytes, snapshot=%zu bytes, event=%zu bytes)\n",
            sizeof(coffee_scale_link_diag_t),

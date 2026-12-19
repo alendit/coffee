@@ -31,9 +31,6 @@ static void detach_link_event(const callback_event_t *event, uint8_t kind,
 static void publish_link_handles(const coffee_radio_handles_t *handles) {
     portENTER_CRITICAL(&owner_mux);
     coffee_scale_handles_locked(handles);
-#ifdef COFFEE_BLE_ATT_RX_DIAG
-    if (handles->mtu) diagnostic_att_mtu = handles->mtu;
-#endif
     portEXIT_CRITICAL(&owner_mux);
 }
 
@@ -43,24 +40,19 @@ static bool diagnostic_probe_event_matches(
         coffee_scale_diag_probe_kind_t expected_kind) {
     bool current;
     portENTER_CRITICAL(&owner_mux);
-    const coffee_scale_link_view_t radio = coffee_scale_link_locked();
-    current = radio.ready && radio.connected && diagnostic_probe.kind == expected_kind &&
-        diagnostic_probe.request_id == event->request_id &&
-        event->connection_generation == radio.generation &&
-        coffee_scale_diag_probe_matches(&diagnostic_probe,
-            event->request_id, event->conn_handle,
-            event->connection_generation);
+    current = coffee_scale_probe_matches_locked(expected_kind, event->request_id,
+        event->conn_handle, event->connection_generation);
     portEXIT_CRITICAL(&owner_mux);
     return current;
 }
 
 static void process_diagnostic_mtu_event(const callback_event_t *event) {
-    if (!diagnostic_probe_event_matches(event,
-            COFFEE_SCALE_DIAG_PROBE_MTU)) return;
     portENTER_CRITICAL(&owner_mux);
-    (void)coffee_scale_diag_probe_finish(&diagnostic_probe, event->request_id,
-        event->conn_handle, event->connection_generation, event->status,
-        event->probe_value);
+    if (coffee_scale_probe_matches_locked(COFFEE_SCALE_DIAG_PROBE_MTU,
+            event->request_id, event->conn_handle, event->connection_generation)) {
+        (void)coffee_scale_probe_finish_locked(event->request_id, event->conn_handle,
+            event->connection_generation, event->status, event->probe_value);
+    }
     portEXIT_CRITICAL(&owner_mux);
 }
 
@@ -68,9 +60,10 @@ static void publish_probe_result(const coffee_radio_turn_t *turn) {
     const coffee_radio_link_t *link = &turn->link;
     portENTER_CRITICAL(&owner_mux);
     if (link->kind == COFFEE_RADIO_PROBE_DESCRIPTOR && !turn->result) {
-        diagnostic_command_cccd = turn->handles.command_cccd;
+        coffee_scale_probe_descriptor_locked(link->request_id, link->connection,
+            link->generation, turn->handles.command_cccd);
     } else {
-        (void)coffee_scale_diag_probe_finish(&diagnostic_probe, link->request_id,
+        (void)coffee_scale_probe_finish_locked(link->request_id,
             link->connection, link->generation, turn->result,
             turn->handles.command_cccd);
     }
@@ -161,7 +154,7 @@ static void process_disconnect(const callback_event_t *event,
         coffee_scale_link_diag_record_disconnect(&link_diag,
             event->received_us, event->conn_handle,
             event->connection_generation, event->status);
-        (void)coffee_scale_diag_probe_disconnect(&diagnostic_probe,
+        (void)coffee_scale_probe_disconnect_locked(
             event->conn_handle, event->connection_generation, event->status);
 #endif
         coffee_bookoo_timer_connection_lost(&brew_timer_owner,
@@ -232,9 +225,9 @@ static void process_event(const callback_event_t *event,
             const coffee_scale_link_view_t radio = coffee_scale_link_locked();
             generation = radio.generation;
 #ifdef COFFEE_BLE_ATT_RX_DIAG
-            (void)coffee_scale_diag_probe_disconnect(&diagnostic_probe,
+            (void)coffee_scale_probe_disconnect_locked(
                 radio.handle, generation, event->status);
-            diagnostic_att_mtu = 0;
+            coffee_scale_probe_clear_locked(false);
 #endif
             (void)coffee_scale_peer_locked(&address_type, address);
             portEXIT_CRITICAL(&owner_mux);

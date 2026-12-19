@@ -130,9 +130,8 @@ static mp_obj_t status_object(void) {
     memcpy(cccd_read_value, cccd_readback_value, sizeof(cccd_read_value));
     cccd_read_started = cccd_readback_started;
     cccd_read_seen = cccd_readback_result_seen;
-    diagnostic_probe_copy = diagnostic_probe;
-    diagnostic_att_mtu_copy = diagnostic_att_mtu;
-    diagnostic_command_cccd_copy = diagnostic_command_cccd;
+    coffee_scale_probe_snapshot_locked(&diagnostic_probe_copy,
+        &diagnostic_att_mtu_copy, &diagnostic_command_cccd_copy);
     link_diag_count_copy = link_diag.count;
     link_diag_overwritten_copy = link_diag.overwritten;
     link_diag_next_sequence_copy = link_diag.next_sequence;

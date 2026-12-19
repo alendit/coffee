@@ -211,9 +211,6 @@ static uint32_t cccd_readback_generation;
 static uint8_t cccd_readback_value[2];
 static bool cccd_readback_started;
 static bool cccd_readback_result_seen;
-static coffee_scale_diag_probe_t diagnostic_probe;
-static uint16_t diagnostic_att_mtu;
-static uint16_t diagnostic_command_cccd;
 
 static int coffee_ble_terminate_with_diag(
         uint16_t connection, uint32_t generation,
@@ -271,23 +268,9 @@ static void execute_diagnostic_probe(const owner_request_t *request,
     uint32_t generation = 0;
     bool ready = false;
     portENTER_CRITICAL(&owner_mux);
-    const coffee_scale_link_view_t radio = coffee_scale_link_locked();
-    if (request->kind == REQUEST_DIAG_PROBE &&
-        diagnostic_probe.request_id == request->probe_id &&
-        diagnostic_probe.kind == request->probe_kind &&
-        radio.ready && radio.connected &&
-        !tare_busy_locked() &&
-        (!cccd_readback_started || cccd_readback_result_seen) &&
-        diagnostic_probe.connection == radio.handle &&
-        diagnostic_probe.generation == radio.generation &&
-        coffee_scale_diag_probe_start(&diagnostic_probe, request->probe_id)) {
-        connection = radio.handle;
-        generation = radio.generation;
-        ready = true;
-    } else if (request->kind == REQUEST_DIAG_PROBE) {
-        (void)coffee_scale_diag_probe_reject(&diagnostic_probe,
-            request->probe_id, ESP_ERR_INVALID_STATE);
-    }
+    ready = coffee_scale_probe_start_locked(request->probe_kind, request->probe_id,
+        !tare_busy_locked() && (!cccd_readback_started || cccd_readback_result_seen),
+        ESP_ERR_INVALID_STATE, &connection, &generation);
     portEXIT_CRITICAL(&owner_mux);
     if (!ready) return;
 
@@ -303,7 +286,7 @@ static void execute_diagnostic_probe(const owner_request_t *request,
         (void *)(uintptr_t)request->probe_id);
     if (result != 0) {
         portENTER_CRITICAL(&owner_mux);
-        (void)coffee_scale_diag_probe_finish(&diagnostic_probe,
+        (void)coffee_scale_probe_finish_locked(
             request->probe_id, connection, generation, result, 0);
         portEXIT_CRITICAL(&owner_mux);
     }

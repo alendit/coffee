@@ -31,7 +31,9 @@ bool coffee_scale_reserve_scan_locked(void);
 bool coffee_scale_reserve_selection_locked(uint8_t id, uint32_t generation,
     scale_candidate_t *out);
 void coffee_scale_submitted_locked(bool accepted);
+#ifndef __XTENSA__
 bool coffee_scale_manual_queued_locked(void);
+#endif
 uint8_t coffee_scale_next_discovery_locked(uint64_t now, ble_addr_t *target);
 bool coffee_scale_waiting_locked(void);
 uint8_t coffee_scale_resume_locked(uint64_t now, ble_addr_t *target);

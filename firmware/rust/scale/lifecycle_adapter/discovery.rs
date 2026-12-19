@@ -63,6 +63,7 @@ unsafe extern "C" fn coffee_scale_reserve_selection_locked(
 unsafe extern "C" fn coffee_scale_submitted_locked(ok: bool) {
     unsafe { locked(|o| o.submitted(ok)) }
 }
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_manual_queued_locked() -> bool {
     unsafe { locked(|o| o.search.queued()) }

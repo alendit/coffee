@@ -239,11 +239,19 @@ CALLBACKS.update("coffee::scale::gatt::" + name for name in (
 # The BLE diagnostic configuration links probe operations on demand.
 DIAGNOSTICS = {
     "coffee_scale_ingress_locked", "coffee_scale_lifecycle_pending_locked",
-    "coffee_scale_manual_queued_locked",
-    "coffee_scale_diag_probe_admit", "coffee_scale_diag_probe_disconnect",
-    "coffee_scale_diag_probe_finish", "coffee_scale_diag_probe_init",
-    "coffee_scale_diag_probe_matches", "coffee_scale_diag_probe_reject",
-    "coffee_scale_diag_probe_start",
+    "coffee_scale_probe_busy_locked",
+    "coffee_scale_probe_request_locked",
+    "coffee_scale_probe_commit_locked",
+    "coffee_scale_probe_start_locked",
+    "coffee_scale_probe_reject_locked",
+    "coffee_scale_probe_snapshot_locked",
+    "coffee_scale_probe_generation_locked",
+    "coffee_scale_probe_matches_locked",
+    "coffee_scale_probe_finish_locked",
+    "coffee_scale_probe_disconnect_locked",
+    "coffee_scale_probe_lost_locked",
+    "coffee_scale_probe_clear_locked",
+    "coffee_scale_probe_descriptor_locked",
 }
 OTA_COMMON = {"coffee_usb_ota_poc_record_valid", "coffee_ota_record_crc32",
               "coffee_ota_record_valid"}

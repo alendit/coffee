@@ -74,12 +74,7 @@ static uint32_t diagnostic_callback_connection_generation(
         uint16_t connection, uint32_t request_id) {
     uint32_t generation = 0;
     portENTER_CRITICAL(&owner_mux);
-    if (request_id != 0 &&
-        diagnostic_probe.state == COFFEE_SCALE_DIAG_STATE_PENDING &&
-        diagnostic_probe.request_id == request_id &&
-        diagnostic_probe.connection == connection) {
-        generation = diagnostic_probe.generation;
-    }
+    generation = coffee_scale_probe_generation_locked(request_id, connection);
     portEXIT_CRITICAL(&owner_mux);
     return generation;
 }

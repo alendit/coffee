@@ -114,34 +114,24 @@ static mp_obj_t coffee_ble_probe(mp_obj_t kind_obj) {
     owner_request_t request = { .kind = REQUEST_DIAG_PROBE,
         .probe_kind = kind };
     portENTER_CRITICAL(&owner_mux);
-    const coffee_scale_link_view_t radio = coffee_scale_link_locked();
-    if (!radio.ready || !radio.connected || coffee_scale_manual_queued_locked() ||
-        radio.terminating || tare_busy_locked() ||
-        (cccd_readback_started && !cccd_readback_result_seen) ||
-        request_queue == NULL) {
+    if (!coffee_scale_probe_request_locked(kind, !tare_busy_locked() &&
+            (!cccd_readback_started || cccd_readback_result_seen) && request_queue != NULL,
+            &request.probe_id)) {
         portEXIT_CRITICAL(&owner_mux);
         mp_raise_msg(&mp_type_RuntimeError,
             MP_ERROR_TEXT("diagnostic probe requires a ready connection"));
     }
-    uint32_t previous_id = diagnostic_probe.request_id;
-    request.probe_id = previous_id + 1;
-    if (request.probe_id == 0) request.probe_id = 1;
-    coffee_scale_diag_probe_t previous = diagnostic_probe;
-    if (!coffee_scale_diag_probe_admit(&diagnostic_probe, kind,
-            request.probe_id, radio.handle, radio.generation)) {
+    if (!request.probe_id) {
         portEXIT_CRITICAL(&owner_mux);
         mp_raise_msg(&mp_type_RuntimeError,
             MP_ERROR_TEXT("a diagnostic probe is already pending"));
     }
     if (xQueueSend(request_queue, &request, 0) != pdTRUE) {
-        diagnostic_probe = previous;
         portEXIT_CRITICAL(&owner_mux);
         mp_raise_msg(&mp_type_RuntimeError,
             MP_ERROR_TEXT("scale request queue is full"));
     }
-    if (kind == COFFEE_SCALE_DIAG_PROBE_COMMAND_NOTIFICATIONS) {
-        diagnostic_command_cccd = 0;
-    }
+    coffee_scale_probe_commit_locked(kind, request.probe_id);
     portEXIT_CRITICAL(&owner_mux);
     wake_manager();
     return mp_obj_new_int_from_uint(request.probe_id);

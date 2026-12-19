@@ -211,26 +211,24 @@ bool coffee_scale_gatt_notification_matches(const coffee_scale_gatt_t *gatt,
                                             uint16_t attribute);
 #endif
 
-void coffee_scale_diag_probe_init(coffee_scale_diag_probe_t *probe);
-bool coffee_scale_diag_probe_admit(coffee_scale_diag_probe_t *probe,
-                                   coffee_scale_diag_probe_kind_t kind,
-                                   uint32_t request_id, uint16_t connection,
-                                   uint32_t generation);
-bool coffee_scale_diag_probe_start(coffee_scale_diag_probe_t *probe,
-                                   uint32_t request_id);
-bool coffee_scale_diag_probe_reject(coffee_scale_diag_probe_t *probe,
-                                    uint32_t request_id, int32_t status);
-bool coffee_scale_diag_probe_matches(const coffee_scale_diag_probe_t *probe,
-                                     uint32_t request_id,
-                                     uint16_t connection,
-                                     uint32_t generation);
-bool coffee_scale_diag_probe_finish(coffee_scale_diag_probe_t *probe,
-                                    uint32_t request_id,
-                                    uint16_t connection,
-                                    uint32_t generation, int32_t status,
-                                    uint16_t value);
-bool coffee_scale_diag_probe_disconnect(coffee_scale_diag_probe_t *probe,
-                                        uint16_t connection,
-                                        uint32_t generation, int32_t status);
+/* Hold owner_mux through request, nonblocking send and commit. */
+bool coffee_scale_probe_busy_locked(void);
+bool coffee_scale_probe_request_locked(uint32_t kind, bool available, uint32_t *id);
+void coffee_scale_probe_commit_locked(uint32_t kind, uint32_t id);
+bool coffee_scale_probe_start_locked(uint32_t kind, uint32_t id, bool available, int32_t error,
+    uint16_t *connection, uint32_t *generation);
+void coffee_scale_probe_reject_locked(uint32_t id, int32_t error);
+void coffee_scale_probe_snapshot_locked(coffee_scale_diag_probe_t *out, uint16_t *mtu, uint16_t *cccd);
+uint32_t coffee_scale_probe_generation_locked(uint32_t id, uint16_t connection);
+bool coffee_scale_probe_matches_locked(uint32_t kind, uint32_t id, uint16_t connection,
+    uint32_t generation);
+bool coffee_scale_probe_finish_locked(uint32_t id, uint16_t connection,
+    uint32_t generation, int32_t status, uint16_t value);
+void coffee_scale_probe_disconnect_locked(uint16_t connection,
+    uint32_t generation, int32_t status);
+void coffee_scale_probe_lost_locked(int32_t error);
+void coffee_scale_probe_clear_locked(bool reset_descriptor);
+void coffee_scale_probe_descriptor_locked(uint32_t id, uint16_t connection,
+    uint32_t generation, uint16_t handle);
 
 #endif

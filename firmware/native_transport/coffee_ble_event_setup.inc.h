@@ -10,8 +10,7 @@ static void reset_gatt_link_status_locked(void) {
     memset(cccd_readback_value, 0, sizeof(cccd_readback_value));
     cccd_readback_started = false;
     cccd_readback_result_seen = false;
-    diagnostic_att_mtu = 0;
-    diagnostic_command_cccd = 0;
+    coffee_scale_probe_clear_locked(true);
 #endif
 }
 
@@ -158,8 +157,6 @@ static void ensure_initialized(void) {
 #ifdef COFFEE_BLE_ATT_RX_DIAG
         coffee_scale_att_trace_init(&att_trace);
         coffee_scale_link_diag_init(&link_diag);
-        coffee_scale_diag_probe_init(&diagnostic_probe);
-        diagnostic_att_mtu = 0;
 #endif
         initialized = true;
     }

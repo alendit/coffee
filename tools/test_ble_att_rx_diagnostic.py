@@ -472,9 +472,6 @@ int main(void) {{
         probe_body = source[probe:probe_end]
         self.assertIn("\"mtu\"", probe_body)
         self.assertIn("\"command_notifications\"", probe_body)
-        self.assertIn("coffee_scale_diag_probe_admit", probe_body)
-        self.assertIn("coffee_scale_diag_probe_matches", source)
-        self.assertIn("coffee_scale_diag_probe_disconnect", source)
         self.assertIn("ble_gattc_exchange_mtu(connection", source)
         self.assertIn("MP_QSTR_att_mtu", source)
         self.assertIn("MP_QSTR_diagnostic_probe", source)

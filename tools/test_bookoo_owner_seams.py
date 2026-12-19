@@ -104,12 +104,7 @@ class NativeOwnerSeamTests(unittest.TestCase):
                       function_body(NATIVE, "static mp_obj_t stage_name("))
 
     def test_diagnostic_callbacks_keep_their_original_request_identity(self):
-        capture = function_body(NATIVE,
-            "static uint32_t diagnostic_callback_connection_generation(")
-        self.assertIn("diagnostic_probe.request_id == request_id", capture)
-        self.assertIn("diagnostic_probe.connection == connection", capture)
-        self.assertIn("generation = diagnostic_probe.generation", capture)
-
+        self.run_scale_owner("test_scale_discovery.c", "probe")
         descriptor_callback = function_body(NATIVE,
             "static int diagnostic_command_descriptor_callback(")
         self.assertIn("request_id, true", descriptor_callback)
@@ -125,12 +120,6 @@ class NativeOwnerSeamTests(unittest.TestCase):
             self.assertIn(".request_id = request_id", callback)
             self.assertIn("diagnostic_callback_connection_generation", callback)
 
-        match = function_body(NATIVE,
-            "static bool diagnostic_probe_event_matches(")
-        self.assertIn("diagnostic_probe.request_id == event->request_id", match)
-        self.assertIn("coffee_scale_diag_probe_matches(&diagnostic_probe,",
-                      match)
-        self.assertIn("event->request_id, event->conn_handle", match)
         descriptor = function_body(NATIVE,
             "static int gatt_discover_descriptors(void *context, uint16_t handle,")
         self.assertIn("callback_argument = (void *)(uintptr_t)request_id",
