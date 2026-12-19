@@ -1297,6 +1297,11 @@ int main() {
     assert(fabs(coherent_start.frame.value[COFFEE_DISPLAY_FIELD_stage_fraction] - .5) < .0001);
     assert(!strcmp(display_bound_text(coherent_start.frame, COFFEE_DISPLAY_FIELD_shot_target,
         mode_text, sizeof(mode_text)), "36 g / 62.6 s"));
+    // A late display turn must stop at 100% while the stage is still live.
+    g_now = profile_start_us + 63000000;
+    display_refresh_model(coherent_start);
+    assert(goal.target_ms == 62600);
+    assert(coherent_start.frame.value[COFFEE_DISPLAY_FIELD_stage_fraction] == 1.0);
     // Neither a pressure exit nor the safety timeout is a planned duration.
     coffee_profile_stage_t sensor = {};
     sensor.pump = COFFEE_PROFILE_PUMP_PRESSURE;

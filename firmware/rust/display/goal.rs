@@ -42,9 +42,11 @@ fn stage_goal(frame: &mut Frame, stage: &Stage, counted: u16, goal: &mut Goal) {
             goal.target_ms = entry;
             frame.value[f::STAGE_FRACTION] = 1.0;
         } else if goal.target_ms > entry && frame.stage_end_ms >= entry {
-            frame.value[f::STAGE_FRACTION] = (f64::from(frame.stage_end_ms - entry)
-                / f64::from(goal.target_ms - entry))
-            .min(1.0);
+            // Bound elapsed milliseconds before division. Xtensa newlib
+            // has no fminimum_num helper for a floating-point minimum.
+            let end = frame.stage_end_ms.min(goal.target_ms);
+            frame.value[f::STAGE_FRACTION] =
+                f64::from(end - entry) / f64::from(goal.target_ms - entry);
         }
     } else if stage.pump != OFF {
         let hold = stage.curve == HOLD;
