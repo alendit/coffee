@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from tools.rust_host import rust_link_args
 from tools.native_source import read_native_source
+from tools.test_network_stream import network_headers
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,13 +62,7 @@ class UsbOtaPocTests(unittest.TestCase):
             self.skipTest("C/C++ compiler unavailable")
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
-            for name in ('freertos/FreeRTOS.h', 'freertos/queue.h',
-                         'freertos/semphr.h', 'freertos/task.h',
-                         'freertos/idf_additions.h',
-                         'esp_heap_caps.h', 'esp_timer.h'):
-                stub = directory / name
-                stub.parent.mkdir(parents=True, exist_ok=True)
-                stub.write_text('#include "network_test_platform.h"\n')
+            network_headers(directory)
             fixture_path = ROOT / "tools/native_transport/test_usb_ota_poc_receive.cpp"
             binary = directory / "receive"
             journal_object = directory / "journal.o"

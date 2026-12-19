@@ -1,13 +1,11 @@
 """Host checks for Xtensa stack frames and owner-path selectors."""
 import unittest
-from tools.native_source import read_native_source
 from unittest import mock
 
 from tools.check_storage_startup_stack import (
     CALL_EDGES,
     COMPILED_FRAME_BUDGETS,
     FUNCTION_MATCHERS,
-    SHOT_STORE,
     STARTUP_PATH,
     RETRY_MOUNT_PATH,
     SHOT_EVENT_SQL_PATHS,
@@ -29,90 +27,20 @@ from tools.check_storage_startup_stack import (
     _compiled_frame,
     _extract_compiled_frame,
     _select_symbols,
-    _source_callers,
-    _source_call_locations_for_edge,
-    _source_function_call_locations,
-    _debug_line_addresses,
-    _source_line_direct_edges,
-    _require_direct_call_edge,
     _compiled_call_edges,
 )
-from tools.data_plane_source import read_data_plane_source, read_data_plane_units
-from tools.native_source import read_native_source, read_native_units
+from tools.data_plane_source import read_data_plane_source
 
 
 class StorageStartupStackSymbolTests(unittest.TestCase):
     def test_production_source_passes_the_elf_source_preflight(self):
         source = read_data_plane_source("storage", "ota")
-        shot_store_source = read_native_source(SHOT_STORE)
 
-        self.assertEqual(_check_source_invariants(source, shot_store_source),
+        self.assertEqual(_check_source_invariants(source),
                          (8192, 2048))
 
 
 class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
-    def test_debug_line_fallback_finds_ota_worker_call(self):
-        units = read_data_plane_units("storage", "ota")
-        locations = _source_function_call_locations(
-            units, "bool process_ota_command(",
-            "coffee_receive_execute")
-        self.assertEqual(len(locations), 1)
-        source_name, source_line = locations[0]
-        self.assertNotEqual(source_name, "data_plane.cpp")
-        debug_lines = "%s %d 0x1000 0 stmt\n" % (source_name, source_line)
-        symbol = (0x1000, 0x100, "process_ota_command")
-        edge = ("call8", "coffee_receive_execute")
-        with mock.patch("tools.check_storage_startup_stack._direct_edges",
-                        return_value=(edge,)):
-            edges = _source_line_direct_edges(None, None, symbol,
-                debug_lines, source_name, (source_line,))
-        _require_direct_call_edge("process_ota_command",
-                                  "coffee_receive_execute", edges)
-        wrong_file = "data_plane.cpp %d 0x1000 0 stmt\n" % source_line
-        with mock.patch("tools.check_storage_startup_stack._direct_edges",
-                        return_value=(edge,)):
-            wrong_mapping = _source_line_direct_edges(
-                None, None, symbol, wrong_file, source_name, (source_line,))
-        self.assertEqual(wrong_mapping, ())
-
-    def test_stack_fallback_uses_actual_update_unit_mapping(self):
-        source_units = dict(read_data_plane_units("storage", "ota"))
-        source_units.update(read_native_units(SHOT_STORE))
-        for entries in _source_callers().values():
-            for source_name, _signature in entries:
-                self.assertIn(source_name, source_units)
-        locations = _source_call_locations_for_edge(
-            source_units, "process_ota_command", "coffee_receive_execute")
-        self.assertTrue(locations)
-        self.assertTrue(all(name == "data_plane_ota_processing.inc.hpp"
-                            for name, _line in locations))
-        source_name, source_line = locations[0]
-        debug_lines = "%s %d 0x1000 0 stmt\n" % (source_name, source_line)
-        mapped = _debug_line_addresses(debug_lines, source_name,
-                                       (source_line,), 0x1000, 0x1100)
-        wrong_file = _debug_line_addresses(
-            "data_plane.cpp %d 0x1000 0 stmt\n" % source_line,
-            source_name, (source_line,), 0x1000, 0x1100)
-        self.assertEqual(mapped, (0x1000,))
-        self.assertEqual(wrong_file, ())
-
-    def test_missing_ota_worker_call_still_fails(self):
-        units = read_data_plane_units("storage", "ota")
-        locations = _source_function_call_locations(
-            units, "bool process_ota_command(",
-            "coffee_receive_execute")
-        source_name, source_line = locations[0]
-        debug_lines = "%s %d 0x1000 0 stmt\n" % (source_name, source_line)
-        symbol = (0x1000, 0x100, "process_ota_command")
-        with mock.patch("tools.check_storage_startup_stack._direct_edges",
-                        return_value=()):
-            edges = _source_line_direct_edges(None, None, symbol,
-                debug_lines, source_name, (source_line,))
-        with self.assertRaisesRegex(RuntimeError,
-                "compiled direct call edge missing: process_ota_command -> "):
-            _require_direct_call_edge("process_ota_command",
-                                      "coffee_receive_execute", edges)
-
     def test_resource_history_charges_retained_frames_before_each_driver(self):
         # The catalog runs after append returns. A large stat frame in
         # rotation can take over as the peak without growing the catalog.
@@ -206,15 +134,15 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
         frames = dict.fromkeys(rust_stack.SLOT_DRIVERS, 32)
         frames.update(coffee_receive_execute=464, coffee_slot_read=64,
                       coffee_slot_hash_update=48, coffee_stage_read=80)
-        depths = _update_storage_depths((96, 48), frames)
+        depths = _update_storage_depths(144, frames)
         self.assertEqual(depths, {"update worker": 3760})
         self.assertLessEqual(max(depths.values()), 8192 - 2048)
 
-        for key in ("coffee_receive_execute", "coffee_slot_write", "coffee_slot_read", "coffee_stage_read",
+        for key in ("coffee_receive_execute", "coffee_queue_take", "coffee_slot_write", "coffee_slot_read", "coffee_stage_read",
                     *rust_stack.JOURNAL_READ, *rust_stack.JOURNAL_WRITE):
             large = dict(frames)
             large[key] += 3000
-            oversized = _update_storage_depths((96, 48), large)
+            oversized = _update_storage_depths(144, large)
             self.assertGreater(oversized["update worker"], 8192 - 2048)
 
     def test_poc_nvs_path_is_separate_from_initializer_sql_path(self):

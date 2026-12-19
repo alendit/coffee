@@ -36,7 +36,12 @@ A detach leaves the UART session and partially forwarded stock frame intact.
 | [Boot watchdog](../firmware/rust/ota/watch.rs) | Trial latch, candidate state checks, elapsed time and timeout action | Partition state, clock, panic record and restart |
 | [Display](../firmware/rust/display/worker.rs) and [touch](../firmware/rust/display/touch.rs) | Wake, gestures, frame admission, layout, bindings, [drawing commands](../firmware/rust/display/canvas.rs), graphs, OTA overlay and shot sound | Mailbox, PSRAM buffers, M5 canvas primitives, metrics, panel, touch and audio hardware |
 
-[OTA](../firmware/rust/ota.rs) runs on the storage task. On mount,
+[OTA](../firmware/rust/ota.rs) runs on the storage task. Its
+[consumer](../firmware/rust/ota/update_adapter/slot.rs) keeps the active
+writer and command descriptor in a single 320-byte PSRAM slot. Each
+turn takes at most one command. The writer owns the open file, hash
+and release scanner across turns. No request or scratch borrow survives
+a turn. On mount,
 [the Rust owner](../firmware/rust/ota/usb/authority.rs) publishes the NVS
 record and recovery diagnostics together. Only explicit absence permits
 the [SD journal](../firmware/rust/ota/journal.rs) to take over.
@@ -313,7 +318,7 @@ side consists only of bindings and platform operations.
 | --- | --- |
 | Platform resource setup and cleanup, binding and UART lifecycle handoffs | [Data-plane startup](../firmware/native_transport/data_plane_startup.inc.hpp), [workspace binding](../firmware/native_transport/coffee_machine_session.inc.h), [UART lifecycle](../firmware/native_transport/coffee_uart_lifecycle.inc.h) |
 | Display publication and BLE callback handling | [Display owner](../firmware/native_transport/data_plane_display_owner.inc.hpp), [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) |
-| Storage diagnostics, capture identity and queued update handoff | [Storage worker](../firmware/native_transport/data_plane_storage_worker.inc.hpp), [queued updates](../firmware/native_transport/data_plane_ota_processing.inc.hpp), [storage status](../firmware/native_transport/data_plane_storage_status_api.inc.hpp) |
+| Storage diagnostics and capture identity | [Storage worker](../firmware/native_transport/data_plane_storage_worker.inc.hpp), [storage status](../firmware/native_transport/data_plane_storage_status_api.inc.hpp) |
 
 The adapters must enforce initialization, alignment, lock scope and
 non-reentry. Rust lifetimes cannot enforce the end of a raw pointer loan
@@ -359,7 +364,12 @@ range request. A cold start prunes a sparse capture over 100 MiB
 before an injected open failure. The [active file test](../tools/native_transport/test_active_log_read.cpp)
 delays directory size changes until sync and checks incremental reads, failed
 sync, queue refusal, full pages, catalog overflow and name collisions.
-Queued update commands still run in a separate replay.
+The [update replay](../tools/native_transport/update_replay.hpp) sends
+two batches through the same task while it services a log range, rotates
+resource files and restores the database. The release marker straddles the
+batches. The test changes the caller's prefix before delivery, checks
+partial and final bytes on disk, then requests a fresh candidate readback
+alongside a pending recipe query.
 
 The [thermal replay](../tools/test_shot_store.py) checks published
 fit parameters against a separate read of the committed record. A separate

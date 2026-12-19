@@ -262,7 +262,7 @@ InternalHeapSample internal_heap_sample() {
 #include "data_plane_shot_store_init.inc.hpp"
 #include "data_plane_shot_store_events.inc.hpp"
 
-#include "data_plane_ota_processing.inc.hpp"
+#include "usb_receiver.inc.hpp"
 
 // Keep capture-record scratch out of the storage loop frame that dispatches OTA.
 #include "data_plane_storage_worker.inc.hpp"

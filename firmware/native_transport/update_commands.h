@@ -27,6 +27,9 @@ constexpr uint8_t kOtaCommandPocReceiveAbort = 13;
 constexpr uint8_t kOtaCommandPocReceiveHttpStream = 14;
 static_assert(COFFEE_USB_OTA_POC_BLOCK_BYTES == 8192, "USB staging block size");
 
+// The storage task owns one persistent writer and one queue descriptor.
+#define COFFEE_UPDATE_WORK_BYTES 320
+
 // Both backends use this detached queue descriptor. A lease identifies
 // the USB block. Its address never travels in the queue.
 typedef struct {
@@ -56,14 +59,11 @@ static_assert(COFFEE_USB_OTA_POC_LOOKUP_ABSENT == 0 &&
               COFFEE_USB_OTA_POC_LOOKUP_PRESENT == 1 &&
               COFFEE_USB_OTA_POC_LOOKUP_ERROR == -1 &&
               COFFEE_USB_OTA_POC_LOOKUP_CORRUPT == -2, "slot lookup codes");
-// Only the storage task may dispatch a request. No lock is held on entry.
-// Supply the storage turn's exclusive 2 KiB arena aligned to four bytes.
 #ifndef ESP_PLATFORM
 const char *coffee_update_mount(uint8_t *scratch);
-#endif
-bool coffee_receive_execute(const coffee_update_request_t *request, bool mounted,
-                            uint8_t *scratch, void *writer);
-#ifndef ESP_PLATFORM
+// The standalone update replay borrows the same opaque storage as the task.
+void coffee_test_update_init(void *worker);
+bool coffee_test_update_turn(void *worker, bool mounted, uint8_t *scratch);
 coffee_usb_ota_poc_lookup_t coffee_update_slots(coffee_usb_ota_poc_record_t *out);
 void coffee_update_loaded(coffee_usb_ota_poc_lookup_t lookup,
                           const coffee_usb_ota_poc_record_t *record);

@@ -312,11 +312,27 @@ static void vTaskDelay(int);
 #undef fopen
 #undef fclose
 
+static const OtaCommand *ready_command;
+extern "C" bool coffee_queue_take(OtaCommand *out) {
+    assert(!s_lock);
+    if (!ready_command) return false;
+    *out = *ready_command;
+    ready_command = nullptr;
+    return true;
+}
 static void run_worker(const OtaCommand &command) {
     // A previous turn can leave unrelated bytes in the I/O workspace.
-    StorageFiles files;
+    static StorageFiles files;
+    static bool started;
+    if (!started) {
+        coffee_test_update_init(files.update);
+        started = true;
+    }
     memset(files.bytes, 0x5a, sizeof(files.bytes));
-    assert(coffee_receive_execute(&command, mounted, files.bytes, files.capture));
+    assert(!ready_command);
+    ready_command = &command;
+    assert(coffee_test_update_turn(files.update, mounted, files.bytes));
+    assert(!ready_command && !coffee_test_update_turn(files.update, mounted, files.bytes));
     if (command.kind == kOtaCommandPocReceiveHttpStream) {
         s_http_job_id = command.job_id;
         coffee_data_job_t result;

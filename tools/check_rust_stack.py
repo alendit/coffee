@@ -85,6 +85,7 @@ JOURNAL_READ = {"coffee_journal_open", "coffee_journal_read", "coffee_journal_ta
                 "coffee_journal_close"}
 JOURNAL_WRITE = {"coffee_journal_write", "coffee_journal_flush", "coffee_journal_sync"}
 SLOT_DRIVERS = JOURNAL_READ | JOURNAL_WRITE | {
+    "coffee_queue_take",
     "coffee_slot_lock", "coffee_slot_clock", "coffee_slot_free",
     "coffee_slot_remove", "coffee_slot_open", "coffee_slot_unbuffered",
     "coffee_slot_write", "coffee_slot_sync", "coffee_slot_close",
@@ -148,7 +149,7 @@ DIRECT_IMPORTS = {
     "coffee_dir_open", "coffee_dir_entry", "coffee_dir_close", "coffee_file_exists",
     "coffee_file_read", "coffee_file_write", "coffee_uart_storage_pop", "coffee_log_identity",
     "coffee_log_failure", "coffee_log_available", "coffee_log_send", "coffee_log_receive",
-    "sdmmc_get_status", "esp_vfs_fat_sdcard_unmount", "process_ota_command", "coffee_storage_parts",
+    "sdmmc_get_status", "esp_vfs_fat_sdcard_unmount", "coffee_storage_parts",
     "coffee_file_size", "coffee_file_seek", "coffee_file_open", "coffee_file_remove",
     "fwrite", "fflush", "fileno", "fsync", "fclose", "ftell", "fgetc", "fputc", "rename",
     "coffee_storage_receive", "coffee_storage_depth", "coffee_storage_operation",

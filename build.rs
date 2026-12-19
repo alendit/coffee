@@ -283,7 +283,10 @@ fn main() {
         .unwrap();
     }
     fs::write(output.join("recipe_constants.rs"), constants).unwrap();
-    let mut updates = String::new();
+    let mut updates = format!(
+        "pub(super) const WORK_BYTES: usize = {};\n",
+        sizes["COFFEE_UPDATE_WORK_BYTES"]
+    );
     let states = source
         .split_once("enum State : uint8_t {")
         .unwrap()

@@ -92,8 +92,9 @@ pub(super) struct Storage {
 
 impl Storage {
     #[cfg(not(target_arch = "xtensa"))]
-    pub(super) fn finish(&mut self) {
-        self.io.logs().0.close()
+    pub(super) fn finish(mut self) {
+        self.io.logs().0.close();
+        self.io.finish()
     }
 
     #[inline(always)]

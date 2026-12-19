@@ -420,6 +420,15 @@ def verify(rust):
     workers = [pc for pc in callbacks if graph[pc]["name"] == "coffee_receive_execute"]
     if len(workers) != 1:
         raise ValueError("unverified USB storage worker")
+    # Require the production consumer in the Rust storage cycle. The
+    # network queues also use xQueueReceive, so trace this loan separately.
+    (execute,) = workers
+    if execute not in graph[cycle]["callees"]:
+        raise ValueError("update worker detached from the storage cycle")
+    (take,) = (pc for pc in graph[execute]["callees"]
+               if graph.get(pc, {}).get("name") == "coffee_queue_take")
+    if not any(graph[pc]["name"] == "xQueueReceive" for pc in reachable([take])):
+        raise ValueError("update worker detached from the update queue")
     worker = reachable(workers)
     operations = {graph[pc]["name"] for pc in worker}
     operations.update(boundaries[target]["name"] for pc in worker

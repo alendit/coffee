@@ -21,17 +21,13 @@ from pathlib import Path
 
 if __package__:
     from . import check_rust_stack as rust_stack, check_sqlite_stack as sqlite
-    from .data_plane_source import read_data_plane_source, read_data_plane_units
-    from .native_source import read_native_source, read_native_units
+    from .data_plane_source import read_data_plane_source
 else:
     import check_rust_stack as rust_stack
     import check_sqlite_stack as sqlite
-    from data_plane_source import read_data_plane_source, read_data_plane_units
-    from native_source import read_native_source, read_native_units
+    from data_plane_source import read_data_plane_source
 
 
-ROOT = Path(__file__).resolve().parents[1]
-SHOT_STORE = ROOT / "firmware/native_transport/shot_store.cpp"
 # The combined verifier requires a separate linked graph for each
 # operation below this cap. It rejects a larger peak even if its owner
 # has additional space.
@@ -58,7 +54,6 @@ FUNCTION_MATCHERS = {
     "initialize_storage": lambda name: name == io.WORKSPACE + "mount",
     **{key: (lambda name, key=key: name == key) for key in io.SD_ADAPTERS},
     "coffee_update_mount": lambda name: name == "coffee_update_mount",
-    "process_ota_command": lambda name: name == "process_ota_command",
     "coffee_receive_execute": lambda name: name == "coffee_receive_execute",
     **{key: (lambda name, key=key: name == key) for key in sorted(rust_stack.SLOT_DRIVERS)},
     "coffee::ota::usb::nvs::persist": lambda name:
@@ -130,7 +125,6 @@ COMPILED_FRAME_BUDGETS = {
     "coffee_update_mount": 512,
     "coffee_sd_mount": 384,
     "coffee_db_start": 512,
-    "process_ota_command": 512,
     "coffee_receive_execute": 512,
     **dict.fromkeys(sorted(rust_stack.SLOT_DRIVERS), 256),
     "coffee::ota::usb::nvs::persist": 256,
@@ -186,7 +180,7 @@ CALL_EDGES = (
     ("storage_cycle", "initialize_storage"),
     ("storage_cycle", "coffee_db_start"),
     ("storage_cycle", "storage_capture"),
-    ("storage_cycle", "process_ota_command"),
+    ("storage_cycle", "coffee_receive_execute"),
     ("storage_cycle", "storage_shot_service"),
     ("storage_cycle", "storage_task_log_batch"),
     ("storage_cycle", "resource_drain"),
@@ -233,7 +227,7 @@ CALL_EDGES = (
     ("journal_read", "ota_record_valid"),
     ("journal_select", "ota_record_valid"),
     ("ota_record_valid", "ota_record_crc32"),
-    ("process_ota_command", "coffee_receive_execute"),
+    ("coffee_receive_execute", "coffee_queue_take"),
 ) + tuple(zip(THERMAL_FIT_SELECT_PATH, THERMAL_FIT_SELECT_PATH[1:]))
 
 SHOT_STORE_SQL_PREPARE_PATH = (
@@ -365,11 +359,10 @@ def _resource_history_guarded_depth(frame_sizes, steady_outer_depth,
     return steady_outer_depth + max(write_depth, catalog_depth) + io_allowance
 
 
-def _update_storage_depths(owner_frames, frames,
-                                io_allowance=FILE_CAP):
+def _update_storage_depths(outer_depth, frames, io_allowance=FILE_CAP):
     """Charge the full Rust prefix, including the candidate re-read on reuse."""
     adapter = max(frames[key] for key in rust_stack.SLOT_DRIVERS)
-    return {"update worker": sum(owner_frames) + frames["coffee_receive_execute"] +
+    return {"update worker": outer_depth + frames["coffee_receive_execute"] +
             adapter + io_allowance}
 
 
@@ -421,76 +414,6 @@ def _direct_edges(objdump, elf, symbol):
 def _parse_direct_edges(output):
     return re.findall(
         r"\b(call8|j(?:\.l)?)\s+[0-9a-fA-F]+\s+<([^>]+)>", output)
-
-
-def _source_function_body_lines(source, signature):
-    start = source.index(signature)
-    function = _source_function_body(source, signature)
-    body_start = function.index("{") + 1
-    first_line = source.count("\n", 0, start + body_start) + 1
-    return first_line, function[body_start:].splitlines()
-
-
-def _source_function_call_locations(source_units, signature, callee):
-    """Return actual included source filename and local line for each call."""
-    locations = []
-    for source_name, source in source_units:
-        if signature not in source:
-            continue
-        first_line, body_lines = _source_function_body_lines(source, signature)
-        locations.extend((source_name, first_line + index)
-                         for index, line in enumerate(body_lines)
-                         if callee + "(" in line)
-    return tuple(locations)
-
-
-def _source_callers():
-    """Map compiled callers to the actual source units that own their calls."""
-    return {
-        "process_ota_command": (
-            ("data_plane_ota_processing.inc.hpp",
-             "bool process_ota_command("),),
-    }
-
-
-def _source_call_locations_for_edge(source_units, caller, callee):
-    locations = []
-    for source_name, signature in _source_callers().get(caller, ()):
-        if source_name not in source_units:
-            raise RuntimeError("source unit missing for stack fallback: %s" % source_name)
-        locations.extend(_source_function_call_locations(
-            ((source_name, source_units[source_name]),), signature, callee))
-    return tuple(locations)
-
-
-def _debug_line_addresses(output, source_name, line_numbers,
-                          function_start, function_end):
-    wanted = set(line_numbers)
-    basename = source_name.replace("\\", "/").rsplit("/", 1)[-1]
-    row = re.compile(r"^\s*(\S+)\s+(\d+)\s+(0x[0-9a-fA-F]+)\b")
-    addresses = set()
-    for line in output.splitlines():
-        match = row.match(line)
-        if match is None:
-            continue
-        row_name = match.group(1).replace("\\", "/").rsplit("/", 1)[-1]
-        address = int(match.group(3), 16)
-        if row_name == basename and int(match.group(2)) in wanted and \
-                function_start <= address < function_end:
-            addresses.add(address)
-    return tuple(sorted(addresses))
-
-
-def _source_line_direct_edges(objdump, elf, symbol, decoded_lines,
-                              source_name, line_numbers):
-    address, size, name = symbol
-    function_end = address + size
-    edges = []
-    for callsite in _debug_line_addresses(decoded_lines, source_name,
-                                           line_numbers, address, function_end):
-        edges.extend(_direct_edges(objdump, elf,
-            (callsite, min(64, function_end - callsite), name)))
-    return tuple(edges)
 
 
 def _has_function_edge(edges, callee):
@@ -619,14 +542,7 @@ def _shot_query_owner_depth(frame_sizes, outer):
             + frame_sizes["storage_shot_query"] + sql + retained)
 
 
-def _source_function_body(source, signature):
-    start = source.index(signature)
-    end = source.index("\n}", start)
-    return source[start:end]
-
-
-def _check_source_invariants(source, shot_store_source):
-    """Check the source-side constraints paired with the compiled ELF guard."""
+def _check_source_invariants(source):
     task_bytes = _read_constant(source, "kStorageTaskStackBytes")
     reserve_bytes = _read_constant(source, "kStorageTaskStackReserveBytes")
     # The linked graph checks the writer, catalog and each storage helper.
@@ -765,7 +681,7 @@ def verify_storage_depths(rust, read_entry):
               "coffee_db_apply", "coffee_db_fit_begin", "coffee_db_fit_next",
               "storage_shot_query", "coffee_db_query",
               "initialize_storage", "coffee_db_start",
-              "coffee_update_mount", "coffee_receive_execute", "process_ota_command",
+              "coffee_update_mount", "coffee_receive_execute",
               "storage_capture", "storage_task_log_batch", "refresh_catalog",
               *RESOURCE_HISTORY_CATALOG_PATH, *rust_stack.SLOT_DRIVERS}
     owners.update(name for path in RESOURCE_HISTORY_APPEND_PATHS for name in path)
@@ -815,8 +731,7 @@ def verify_storage_depths(rust, read_entry):
                        cycle + frames["initialize_storage"] + _journal_guarded_depth((
                            frames["coffee_update_mount"],
                            max(frames[name] for name in rust_stack.JOURNAL_READ)))),
-        "update worker": max(_io_guard(rust), _update_storage_depths(
-            (cycle, frames["process_ota_command"]), frames)["update worker"]),
+        "update worker": max(_io_guard(rust), _update_storage_depths(cycle, frames)["update worker"]),
     })
     for name, depth in depths.items():
         if rust["storage"]["native_depths"][name] != depth - entry:
@@ -898,10 +813,7 @@ def _check_elf(elf, toolchain_dir, rust=None):
             raise RuntimeError("Xtensa tool not found: %s" % tool)
 
     source = read_data_plane_source("storage", "ota")
-    source_units = dict(read_data_plane_units("storage", "ota"))
-    source_units.update(read_native_units(SHOT_STORE))
-    shot_store_source = read_native_source(SHOT_STORE)
-    task_bytes, reserve_bytes = _check_source_invariants(source, shot_store_source)
+    task_bytes, reserve_bytes = _check_source_invariants(source)
 
     all_symbols = _parse_symbols(_run([str(nm), "-C", "-S", str(elf)]))
     symbols = _select_symbols(all_symbols)
@@ -917,8 +829,6 @@ def _check_elf(elf, toolchain_dir, rust=None):
         rust = {}
         rust_stack.check(objdump, elf, all_symbols, frame_sets, rust)
         tasks.verify_port_layout(objdump, elf, all_symbols)
-    decoded_source_lines = None
-    source_callers = _source_callers()
     caller_edges = {}
     for caller, callee in CALL_EDGES:
         if node := rust["functions"].get(hex(symbols[caller][0])):
@@ -933,28 +843,17 @@ def _check_elf(elf, toolchain_dir, rust=None):
         edges = caller_edges[caller]
         if not _has_function_edge(edges, callee):
             # A linear disassembly can consume a call after Xtensa padding.
-            # Re-enter at actual branch destinations before consulting DWARF.
+            # Re-enter at actual branch destinations before rejecting the edge.
             code = tasks._disassemble_blocks(objdump, elf, symbols[caller])
             edges = tuple(_parse_direct_edges(code)) + tuple(
                 ("callx8", target) for target in _parse_indirect_call_targets(
                     code, adjacent_only=True))
-        if not _has_function_edge(edges, callee) and caller in source_callers:
-            if decoded_source_lines is None:
-                decoded_source_lines = _run([
-                    str(readelf), "--debug-dump=decodedline", str(elf)])
-            call_locations = _source_call_locations_for_edge(
-                source_units, caller, callee)
-            for actual_source_name, source_line in call_locations:
-                edges = tuple(edges) + _source_line_direct_edges(
-                    objdump, elf, symbols[caller], decoded_source_lines,
-                    actual_source_name, (source_line,))
         _require_direct_call_edge(caller, callee, edges)
         caller_edges[caller] = edges
 
     compiled_storage_helper_frames = tuple(frame_sizes[key] for key in (
         "storage_capture", "storage_shot_service", "storage_task_log_batch",
         "resource_drain"))
-    router_frame = frame_sizes["process_ota_command"]
 
     journal_path_frames = tuple(
         frame_sizes[key] for key in (
@@ -1029,7 +928,7 @@ def _check_elf(elf, toolchain_dir, rust=None):
                            + initializer_frame_depth + journal_io)
 
     update_depths = _update_storage_depths(
-        (steady_outer_depth, router_frame), frame_sizes,
+        steady_outer_depth, frame_sizes,
         # Provisioning can also reach the USB record validator.
         io_allowance=max(FILE_CAP, rust_stack.MAX_INTERNAL_BYTES))
 

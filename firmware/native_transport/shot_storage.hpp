@@ -15,7 +15,7 @@ static_assert(sizeof(OtaCommand) <= 256, "OTA queue descriptors must stay off la
 constexpr size_t kStorageIoBufferBytes = 2048;
 
 struct StorageFiles {
-    OtaCommand ota;
+    alignas(8) uint8_t update[COFFEE_UPDATE_WORK_BYTES];
     // The Rust writer survives turns. File operations never overlap a
     // shot query or activation on this task's two transient buffers.
     alignas(8) uint8_t capture[96];

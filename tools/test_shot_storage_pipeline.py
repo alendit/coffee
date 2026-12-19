@@ -3,12 +3,14 @@
 from pathlib import Path
 import json
 import shutil
+import shlex
 import subprocess
 import sys
 import tempfile
 import unittest
 from tools.rust_host import rust_link_args
 from tools.test_machine_boot import replay_objects
+from tools.test_network_stream import network_headers
 
 from tools.stage_sqlite import stage
 from tools.native_source import extract_function, read_native_source
@@ -1707,10 +1709,6 @@ int main() {
         source = read_native_source("data_plane.cpp")
         production_helpers = "\n".join((
             extract_function(source, 'extern "C" void coffee_log_identity('),
-            extract_function(source, 'extern "C" void coffee_slot_lock('),
-            extract_function(source, 'extern "C" void coffee_slot_free('),
-            extract_function(source, 'extern "C" void *coffee_slot_alloc('),
-            extract_function(source, 'extern "C" uint64_t coffee_slot_clock('),
             '#include "data_plane_ota_api.inc.hpp"',
             '#include "data_plane_brew_lifecycle_events.inc.hpp"',
             extract(source, "constexpr size_t kShotJobJsonBytes =", "\n"),
@@ -2179,7 +2177,7 @@ extern "C" bool coffee_uart_storage_pop(coffee_capture_record_t *record) {
     captured=true;
     return true;
 }
-extern "C" bool process_ota_command(ShotStorage &,bool) { return false; }
+#include "update_replay.hpp"
 extern "C" void coffee_storage_sample() {}
 extern "C" void coffee_storage_wait() { ++idle_waits; }
 extern "C" bool coffee_storage_test_finished() {
@@ -2194,6 +2192,7 @@ extern "C" bool coffee_storage_test_finished() {
     }
     if (++storage_turns < 12) assert(s_shot_job_queue);
     resource_test::turn(snapshot, storage_turns);
+    update_test::turn(storage_turns);
     switch (storage_turns) {
     case 1:
     case 2:
@@ -6292,6 +6291,14 @@ int main(int argc, char **argv) {
             source_file = work / "test-shot-pipeline.cpp"
             sqlite_object = work / "sqlite3.o"
             executable = work / "test-shot-pipeline"
+            network_headers(work)
+            network = work / "network.o"
+            subprocess.run([compiler, "-std=c++17", "-pthread", "-fsanitize=address",
+                            "-Wall", "-Wextra", "-Werror", "-I", work,
+                            "-I", ROOT / "tools/native_transport", "-c",
+                            NATIVE / "network_stream.cpp", "-o", network], check=True)
+            openssl = shlex.split(subprocess.check_output(
+                ["pkg-config", "--cflags", "--libs", "openssl"], text=True))
             source_file.write_text(harness, encoding="utf-8")
             built = subprocess.run([
                 c_compiler, "-std=c99", "-D_POSIX_C_SOURCE=200809L",
@@ -6310,7 +6317,7 @@ int main(int argc, char **argv) {
                 str(NATIVE / "brew_pump_decision.cpp"),
                 str(NATIVE / "coffee_sqlite_vfs.cpp"), str(sqlite_object),
                 str(NATIVE / "resource_history.cpp"),
-                *replay_objects(work),
+                *replay_objects(work), "-pthread", str(network), *openssl,
                 "-Wl,-dead_strip" if sys.platform == "darwin" else "-Wl,--gc-sections",
                 *rust_link_args(feature="machine-host"),
                 "-o", str(executable),
@@ -6324,6 +6331,7 @@ int main(int argc, char **argv) {
             cold = subprocess.run([executable, work, work / "cold.sqlite3"],
                                   cwd=ROOT, text=True, capture_output=True, timeout=30)
             self.assertEqual(cold.returncode, 0, cold.stdout + cold.stderr)
+            self.assertIn("PASS queued upload, durable publication and readback", result.stdout)
             self.assertIn("PASS resource history boot rollback, admission, recovery and rotation",
                           result.stdout)
             self.assertIn("PASS TEMP shot staging, loss-before-close, and live continuity",

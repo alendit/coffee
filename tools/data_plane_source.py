@@ -1,9 +1,9 @@
 """Read selected native data-plane owner units at their production include points."""
 
 if __package__:
-    from .native_source import read_native_source, read_native_units
+    from .native_source import read_native_source
 else:
-    from native_source import read_native_source, read_native_units
+    from native_source import read_native_source
 
 
 DATA_PLANE_OWNER_FILES = {
@@ -28,7 +28,7 @@ DATA_PLANE_OWNER_FILES = {
     "ota": (
         "data_plane_storage_state.inc.hpp",
         "data_plane_ota_state.inc.hpp",
-        "data_plane_ota_processing.inc.hpp",
+        "usb_receiver.inc.hpp",
         "data_plane_storage_worker.inc.hpp",
         "data_plane_ota_api.inc.hpp",
     ),
@@ -92,11 +92,6 @@ def _selected_files(owners):
             raise ValueError(f"unknown data-plane owner: {owner}")
         selected.update(DATA_PLANE_OWNER_FILES[owner])
     return selected
-
-
-def read_data_plane_units(*owners):
-    """Return ``(actual_filename, source_text)`` pairs in TU include order."""
-    return read_native_units("data_plane.cpp", selected=_selected_files(owners))[1:]
 
 
 def read_data_plane_source(*owners):

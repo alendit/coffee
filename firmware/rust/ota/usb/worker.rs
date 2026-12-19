@@ -40,11 +40,11 @@ impl Worker {
         mounted: bool,
         scratch: &mut io::Scratch,
         log: &mut io::Log,
-    ) -> bool {
+    ) {
         let result = match req.kind {
             crate::ota::update::SLOT_PROVISION | crate::ota::update::SLOT_ACTIVATE => {
                 super::install::run(req, mounted, scratch, matches!(self.0, Active::Journal(_)));
-                return true;
+                return;
             }
             RECEIVE_BEGIN => self.begin(req, mounted, scratch),
             RECEIVE_WRITE => self
@@ -66,7 +66,7 @@ impl Worker {
             }
             update::ACTIVATE if io::absent() && matches!(self.0, Active::Idle) => {
                 crate::ota::activation::run(req, mounted, scratch, log);
-                return true;
+                return;
             }
             update::CONFIRM => {
                 let confirmation = if io::absent() {
@@ -91,7 +91,6 @@ impl Worker {
         ) {
             locked(|s| s.usb.complete(req.job_id, state));
         }
-        true
     }
 
     #[inline(never)]

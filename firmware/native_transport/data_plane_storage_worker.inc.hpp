@@ -17,7 +17,8 @@ extern "C" bool coffee_storage_read(coffee_shot_event_t *out, bool peek) {
 }
 
 extern "C" void coffee_storage_parts(ShotStorage *storage, void **db,
-        uint64_t **retry, void **query, void **json, void **buffer, void **writer) {
+        uint64_t **retry, void **query, void **json, void **buffer, void **writer,
+        void **update) {
     static_assert(kShotJobJsonBytes == COFFEE_SHOT_JOB_RESULT_MAX, "query output");
     *db = &storage->db;
     *retry = &storage->retry_at_us;
@@ -25,6 +26,11 @@ extern "C" void coffee_storage_parts(ShotStorage *storage, void **db,
     *json = storage->json;
     *buffer = storage->files.bytes;
     *writer = storage->files.capture;
+    *update = storage->files.update;
+}
+
+extern "C" bool coffee_queue_take(OtaCommand *command) {
+    return s_ota_queue && xQueueReceive(s_ota_queue, command, 0) == pdTRUE;
 }
 
 extern "C" int coffee_storage_depth() {

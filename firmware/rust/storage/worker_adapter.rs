@@ -23,13 +23,13 @@ unsafe extern "C" {
         json: &mut Context,
         buffer: &mut Context,
         writer: &mut Context,
+        update: &mut Context,
     );
     fn coffee_storage_operation(name: *const c_char);
     fn coffee_storage_receive(request: &mut MaybeUninit<super::request_adapter::Request>) -> bool;
     fn coffee_storage_depth() -> i32;
     #[cfg(not(target_arch = "xtensa"))]
     fn coffee_sd_test_database() -> *const c_char;
-    fn process_ota_command(context: Context, mounted: bool) -> bool;
     #[link_name = "coffee_storage_sample"]
     pub(super) safe fn sample();
     #[link_name = "coffee_storage_wait"]
@@ -43,7 +43,7 @@ pub(super) fn depth() -> Option<u32> {
 }
 
 pub(super) struct Workspace {
-    context: Context,
+    update: Context,
     db: Handle,
     retry: *mut u64,
     query: Context,
@@ -63,7 +63,7 @@ impl Workspace {
     // aligned for each of the three views and disjoint from the query slot.
     unsafe fn take(context: Context) -> Self {
         let mut io = Self {
-            context,
+            update: null_mut(),
             db: None,
             retry: null_mut(),
             query: null_mut(),
@@ -80,9 +80,18 @@ impl Workspace {
                 &mut io.json,
                 &mut io.buffer,
                 &mut io.writer,
+                &mut io.update,
             )
         };
         io
+    }
+    #[cfg(not(target_arch = "xtensa"))]
+    pub(super) fn finish(self) {
+        // The replay models shutdown only after the final storage turn.
+        unsafe {
+            self.update.cast::<crate::ota::Consumer>().drop_in_place();
+            self.writer.cast::<super::logs::Writer>().drop_in_place();
+        }
     }
     pub(super) fn ready(&self) -> bool {
         Store::attach(self.db).available()
@@ -135,7 +144,16 @@ impl Workspace {
     }
     #[inline(always)]
     pub(super) fn ota(&mut self, mounted: bool) -> bool {
-        unsafe { process_ota_command(self.context, mounted) }
+        // The task initialized both persistent owners before mounting.
+        // Scratch occupies a third aligned slot and is borrowed for one turn.
+        unsafe {
+            crate::ota::coffee_receive_execute(
+                &mut *self.update.cast(),
+                mounted,
+                &mut *self.buffer.cast(),
+                &mut *self.writer.cast(),
+            )
+        }
     }
     #[inline(always)]
     pub(super) fn debug(&mut self) -> bool {
@@ -240,6 +258,7 @@ unsafe extern "C" fn coffee_storage_task(driver: &mut Driver) {
     }
     let io = unsafe { Workspace::take(context) };
     unsafe {
+        crate::ota::Consumer::init(io.update.cast());
         io.writer
             .cast::<super::logs::Writer>()
             .write(super::logs::Writer::EMPTY)

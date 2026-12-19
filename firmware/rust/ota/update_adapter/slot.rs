@@ -13,7 +13,6 @@ use crate::ota::{
 };
 use crate::snapshots::UpdateRequest as Request;
 use core::{
-    cell::UnsafeCell,
     ffi::{CStr, c_char, c_void},
     mem::MaybeUninit,
     ptr::{self, NonNull},
@@ -67,7 +66,7 @@ unsafe extern "C" {
 // Each access initializes its union member before taking a reference.
 // The mutable borrow excludes any other use of this storage-turn arena.
 #[repr(C)]
-pub(in crate::ota) union Scratch {
+pub(crate) union Scratch {
     record: MaybeUninit<Authority>,
     prefix: MaybeUninit<[u8; 512]>,
     paths: MaybeUninit<Paths>,
@@ -264,19 +263,59 @@ impl Body {
     }
 }
 
-struct Single(UnsafeCell<Worker>);
-// SAFETY: this entry is non-reentrant and called only by storage_service.
-// No command producer or workspace caller can access this state.
-unsafe impl Sync for Single {}
-static WORKER: Single = Single(UnsafeCell::new(Worker::EMPTY));
+// One storage allocation spans all turns of an upload. The producer
+// only sees the queue. An empty receive leaves the writer untouched.
+pub(crate) struct Consumer {
+    writer: Worker,
+    command: MaybeUninit<Request>,
+}
+const _: () = {
+    assert!(size_of::<Consumer>() <= crate::ota::update::WORK_BYTES);
+    assert!(align_of::<Consumer>() <= 8);
+};
+unsafe extern "C" {
+    fn coffee_queue_take(command: &mut MaybeUninit<Request>) -> bool;
+}
+impl Consumer {
+    // SAFETY: the aligned PSRAM slot has just been transferred to the
+    // storage task. The descriptor needs no initialization until receive.
+    pub(crate) unsafe fn init(slot: *mut Self) {
+        unsafe { (&raw mut (*slot).writer).write(Worker::EMPTY) }
+    }
+}
+
+// Keep a separate linked stack boundary for the complete update operation.
+#[inline(never)]
 #[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_receive_execute(
-    req: &Request,
+pub(crate) fn coffee_receive_execute(
+    owner: &mut Consumer,
     mounted: bool,
     scratch: &mut Scratch,
     log: &mut Log,
 ) -> bool {
-    unsafe { &mut *WORKER.0.get() }.run(req, mounted, scratch, log)
+    if !unsafe { coffee_queue_take(&mut owner.command) } {
+        return false;
+    }
+    // A successful receive copied one complete, typed queue item. The
+    // writer cannot retain the command or borrow either workspace again.
+    let req = unsafe { owner.command.assume_init_ref() };
+    owner.writer.run(req, mounted, scratch, log);
+    true
+}
+
+#[cfg(not(any(feature = "machine-host", target_arch = "xtensa")))]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_test_update_init(slot: *mut Consumer) {
+    unsafe { Consumer::init(slot) }
+}
+#[cfg(not(any(feature = "machine-host", target_arch = "xtensa")))]
+#[unsafe(no_mangle)]
+extern "C" fn coffee_test_update_turn(
+    owner: &mut Consumer,
+    mounted: bool,
+    scratch: &mut Scratch,
+) -> bool {
+    coffee_receive_execute(owner, mounted, scratch, &mut Log)
 }
 
 #[derive(PartialEq, Eq, Copy, Clone)]
@@ -385,7 +424,7 @@ pub(in crate::ota) fn activity() -> u64 {
 pub(in crate::ota) use crate::storage::logs::Writer as Log;
 
 #[cfg(not(any(feature = "machine-host", target_arch = "xtensa")))]
-pub(in crate::ota) struct Log;
+pub(crate) struct Log;
 #[cfg(not(any(feature = "machine-host", target_arch = "xtensa")))]
 impl Log {
     pub(in crate::ota) fn set(&mut self, open: bool) {
