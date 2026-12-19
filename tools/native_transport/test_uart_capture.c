@@ -98,6 +98,7 @@ static void record_both(void) {
     (void)coffee_uart_record(0, COFFEE_ORIGIN_MIRRORED, bytes, 2, 2,
                          100, 200, 0, true, true, COFFEE_CAPTURE_COMPLETE);
     assert(last_telemetry.length == 2 && last_telemetry.bytes[1] == 0x42);
+    assert(last_telemetry.rx_read_us == 100 && last_telemetry.tx_fifo_enqueued_us == 200);
     assert(last_telemetry.timing_flags == (COFFEE_TIMING_RX | COFFEE_TIMING_TX_LOCK_WAIT |
                                            COFFEE_TIMING_TX_ENQUEUE));
     coffee_control_event_t event = {0};

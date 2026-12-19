@@ -1909,7 +1909,6 @@ int main(void) {
         self.assertIn("generated_admission.pending_by_direction", claim)
         self.assertIn("control_inflight_mask", claim)
         self.assertIn("queue_to_tx_fifo_us", source)
-        self.assertIn("record.tx_fifo_enqueued_us", source)
         self.assertIn("COFFEE_QUEUE_SET_QUIESCE_ATTEMPTS", drain_and_detach)
         self.assertIn("COFFEE_WORKER_QUEUE_SET_DEPTH", drain_and_detach)
         self.assertIn("uart_flush_input", quiesce)

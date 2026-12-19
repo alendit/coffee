@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 from tools.rust_host import rust_link_args
-from tools.native_source import read_native_source
+from tools.native_source import extract_function, read_native_source
 from pathlib import Path
 from unittest.mock import patch
 
@@ -38,14 +38,15 @@ class FlowDebugFetcherTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         native = root / "firmware/native_transport"
         source = read_native_source((native / "coffee_uart.c"))
-        loader_start = source.index("static bool flow_debug_capture_enabled;")
-        loader_end = source.index("// Only raw diagnostic log admission", loader_start)
-        api_start = source.index("static mp_obj_t coffee_uart_flow_debug_capture_settings(")
-        api_end = source.index("\nstatic MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(", api_start)
+        start = source.index("static bool flow_debug_capture_enabled;")
+        loader = "static void flow_debug_capture_settings_load("
+        declarations = source[start:source.index(loader, start)]
+        api = "static mp_obj_t coffee_uart_flow_debug_capture_settings("
         with tempfile.TemporaryDirectory(prefix="coffee-flow-settings-") as work:
             directory = Path(work)
             (directory / "flow_debug_settings_bridge.inc").write_text(
-                source[loader_start:loader_end] + source[api_start:api_end])
+                declarations + extract_function(source, loader) + "\n" +
+                extract_function(source, api))
             binary = directory / "settings"
             built = subprocess.run([shutil.which("cc"), "-std=c11", "-Wall", "-Wextra",
                 "-Werror", "-I", str(native), "-I", str(directory),
