@@ -120,8 +120,13 @@ first matching value or failure and ignores the trailing empty callback.
 A read in progress also blocks a conflicting tare or diagnostic probe.
 
 The [timer adapter](../firmware/rust/scale/timer/adapter.rs) holds the
-brew timer and its eight-event queue in Rust. Callers hold the radio lock
-and receive detached command bytes, status or a deadline. The
+brew timer and its eight-event queue in Rust. The manager drains events
+and prepares a write in one critical section. A queued end can cancel
+an unsent start. Manual and automatic tare commands share the same
+[admission rule](../firmware/rust/scale/tare.rs). A full queue preserves
+the previous disposition. The manager releases the lock before reporting
+submission and sending the six command bytes to NimBLE. It selects the
+next wake from retry, verification, timer, MTU and diagnostic deadlines. The
 [timer replay](../tools/test_bookoo_scale_timer.c) fills the queue before
 machine end, rejects stale disconnects and checks that a timed-out write
 cannot be completed by a late receipt.
@@ -702,7 +707,11 @@ case runs separately from the healthy sample and reconnect replay.
 
 The [display worker](../firmware/rust/display/worker.rs) reads the initial
 rotation, releases the lock for panel setup and checks the dimensions
-before allocating the sprite. [Frame refresh](../firmware/rust/display/observe.rs)
+before allocating the sprite. The [projection adapter](../firmware/rust/display/projection_adapter.rs)
+collects detached machine, brew input, brew status, pump, pressure and
+scale readings. It copies the selected recipe and UI context under the
+data-plane lock and drops the recipe borrow before sampling Wi-Fi.
+[Frame refresh](../firmware/rust/display/observe.rs)
 samples the wall clock on a new shot, projects the frame and publishes
 it before waking the UI.
 
@@ -714,8 +723,8 @@ side consists only of bindings and platform operations.
 
 | Remaining work | Representative native implementation |
 | --- | --- |
-| Display service | The [panel service](../firmware/native_transport/data_plane_display_owner.inc.hpp) still assembles the detached input snapshots and binds the render workspace to the canvas. |
-| BLE lifecycle | [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) still route diagnostic callbacks and assemble advertisement data. The [radio adapter](../firmware/native_transport/coffee_ble_manager.inc.h) schedules timer and tare writes and samples deadlines. |
+| Display service | The [panel service](../firmware/native_transport/data_plane_display_owner.inc.hpp) still binds the render workspace to the canvas and coordinates the rotation and layout adapters. |
+| BLE lifecycle | [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) still route diagnostic callbacks and assemble advertisement data. The [radio adapter](../firmware/native_transport/coffee_ble_manager.inc.h) still filters queued requests during a pending timer write and samples the optional trace deadline. |
 
 The adapters must enforce initialization, alignment, lock scope and
 non-reentry. Rust lifetimes cannot enforce the end of a raw pointer loan
