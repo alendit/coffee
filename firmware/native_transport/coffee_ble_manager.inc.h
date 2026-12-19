@@ -45,25 +45,6 @@ static bool request_conflicts_with_brew_timer_write(
 
 #include "coffee_ble_publication.inc.h"
 
-// Select the deadlines under their respective locks. The manager decides
-// when to sleep and never uses zero to stand for an absent deadline.
-static void sample_deadlines(coffee_radio_turn_t *turn) {
-    turn->now_us = (uint64_t)esp_timer_get_time();
-    uint64_t *at = turn->deadlines;
-    portENTER_CRITICAL(&owner_mux);
-    at[0] = coffee_scale_lifecycle_retry_deadline_locked();
-    coffee_tare_view_t tare;
-    coffee_tare_step(COFFEE_TARE_CMD_READ, NULL, &tare);
-    at[1] = tare.deadline_us;
-    at[2] = coffee_timer_deadline_us();
-    at[3] = UINT64_MAX;
-#ifdef COFFEE_BLE_ATT_RX_DIAG
-    uint64_t trace = 0;
-    if (coffee_scale_att_trace_next_deadline(&trace)) at[3] = trace;
-#endif
-    portEXIT_CRITICAL(&owner_mux);
-}
-
 static int detach_samples(coffee_radio_turn_t *turn, coffee_scale_raw_frame_t *batch) {
     portENTER_CRITICAL(&pipeline_mux);
     size_t count = coffee_scale_handoff_take(batch,
@@ -124,7 +105,15 @@ int coffee_scale_service(uint8_t command, coffee_radio_turn_t *turn,
                          coffee_scale_raw_frame_t *batch,
                          const coffee_shot_scale_event_t *event) {
     switch (command) {
-    case COFFEE_RADIO_DEADLINES: sample_deadlines(turn); break;
+    case COFFEE_RADIO_DEADLINES:
+        turn->now_us = (uint64_t)esp_timer_get_time();
+        turn->trace_deadline = UINT64_MAX;
+#ifdef COFFEE_BLE_ATT_RX_DIAG
+        portENTER_CRITICAL(&owner_mux);
+        (void)coffee_scale_att_trace_next_deadline(&turn->trace_deadline);
+        portEXIT_CRITICAL(&owner_mux);
+#endif
+        break;
     case COFFEE_RADIO_WAIT: {
         TickType_t wait = turn->wait_ms == UINT32_MAX ?
             portMAX_DELAY : pdMS_TO_TICKS(turn->wait_ms);

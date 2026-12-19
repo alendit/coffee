@@ -124,7 +124,9 @@ void coffee_scale_lifecycle_fail_locked(uint32_t stage, int32_t error);
 #ifndef __XTENSA__
 bool coffee_scale_lifecycle_transition_locked(uint32_t next, uint32_t stage, uint64_t now);
 #endif
+#ifndef __XTENSA__
 uint64_t coffee_scale_lifecycle_retry_deadline_locked(void);
+#endif
 #ifndef __XTENSA__
 bool coffee_scale_lifecycle_take_retry_locked(uint64_t now);
 #endif

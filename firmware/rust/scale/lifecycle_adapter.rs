@@ -167,6 +167,18 @@ unsafe extern "C" fn coffee_scale_lifecycle_cancel_retry_locked() {
     unsafe { locked(|o| o.cancel()) }
 }
 
+#[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+pub(super) fn deadline() -> u64 {
+    // SAFETY: all three clocks are read under owner_mux without retaining
+    // references or exposing a mutable snapshot to the radio adapter.
+    manager(|owner| unsafe {
+        let tare = super::tare::adapter::locked(|tare| tare.deadline());
+        let timer = super::timer::adapter::locked(|timer, _| timer.wake_deadline());
+        owner.deadline().min(tare).min(timer)
+    })
+}
+
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_lifecycle_retry_deadline_locked() -> u64 {
     unsafe { locked(|o| o.deadline()) }

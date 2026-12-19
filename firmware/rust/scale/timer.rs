@@ -308,6 +308,14 @@ fn deadline(now: u64, timeout: u64) -> u64 {
 }
 
 impl Owner {
+    pub(super) fn wake_deadline(&self) -> u64 {
+        if self.deadline == 0 {
+            u64::MAX
+        } else {
+            self.deadline
+        }
+    }
+
     fn record(&mut self, event: &Event) {
         // All fields use integer representations. Zero denotes no request.
         unsafe { core::ptr::write_bytes(&mut self.status, 0, 1) }

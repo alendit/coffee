@@ -147,7 +147,7 @@ typedef struct {
     coffee_radio_source_t source;
     coffee_radio_handles_t handles;
     uint64_t now_us;
-    uint64_t deadlines[5];
+    uint64_t trace_deadline;
     uint64_t handoff_first;
     uint64_t handoff_last;
     uint64_t callback_first;

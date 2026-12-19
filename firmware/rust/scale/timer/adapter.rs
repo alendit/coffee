@@ -91,14 +91,8 @@ unsafe extern "C" fn coffee_timer_write_pending() -> bool {
     unsafe { locked(|owner, _| coffee_bookoo_timer_write_pending(Some(owner))) }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_timer_deadline_us() -> u64 {
-    unsafe {
-        locked(
-            |owner, _| match coffee_bookoo_timer_deadline_us(Some(owner)) {
-                0 => u64::MAX,
-                deadline => deadline,
-            },
-        )
-    }
+    unsafe { locked(|owner, _| owner.wake_deadline()) }
 }

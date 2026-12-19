@@ -21,8 +21,7 @@ struct Manager<'a> {
     gatt: Gatt,
 }
 
-fn wait_ms(now: u64, deadlines: &[u64; 5]) -> u32 {
-    let wake = deadlines.iter().copied().min().unwrap_or(u64::MAX);
+fn wait_ms(now: u64, wake: u64) -> u32 {
     if wake == u64::MAX {
         return u32::MAX;
     }
@@ -169,8 +168,10 @@ impl Manager<'_> {
         }
         loop {
             self.io(DEADLINES);
-            self.turn.deadlines[4] = self.gatt.deadline();
-            self.turn.wait_ms = wait_ms(self.turn.now_us, &self.turn.deadlines);
+            let deadline = super::lifecycle_adapter::deadline()
+                .min(self.turn.trace_deadline)
+                .min(self.gatt.deadline());
+            self.turn.wait_ms = wait_ms(self.turn.now_us, deadline);
             let wake = self.io(WAIT);
             if wake < 0 {
                 break;

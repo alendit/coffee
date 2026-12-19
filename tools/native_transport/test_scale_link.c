@@ -165,11 +165,18 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
     switch (command) {
     case COFFEE_RADIO_DEADLINES:
         turn->now_us = waits < 2 ? 10000 : 15000;
-        memset(turn->deadlines, 0xff, sizeof(turn->deadlines));
+        turn->trace_deadline = UINT64_MAX;
         return 0;
-    case COFFEE_RADIO_WAIT:
-        assert(turn->wait_ms == (waits == 1 && scenario == EXPIRED ? 5 : UINT32_MAX));
+    case COFFEE_RADIO_WAIT: {
+        uint32_t expected = UINT32_MAX;
+        if (waits && (scenario == CALL_FAILED || scenario == CONNECT_FAILED))
+            expected = waits == 1 ? 500 : 495;
+        if (waits == 1 && scenario == EXPIRED) expected = 5;
+        if (waits == 1 && (scenario == TIMER_EXPIRED || scenario == LOCAL)) expected = 7;
+        if (waits == 2 && scenario == LOCAL) expected = 2498;
+        assert(turn->wait_ms == expected);
         return ++waits <= 2 ? 0 : -1;
+    }
     case COFFEE_RADIO_ADDRESS:
         assert(!owner_mux);
         turn->address_type = 2;

@@ -66,7 +66,7 @@ impl Tare {
         self.busy() || self.phase == Phase::Delivered
     }
 
-    fn deadline(&self) -> u64 {
+    pub(super) fn deadline(&self) -> u64 {
         if self.phase == Phase::Delivered && self.completed != 0 {
             self.completed.saturating_add(VERIFY_US)
         } else {

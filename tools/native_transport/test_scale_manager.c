@@ -69,13 +69,8 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
     switch (command) {
     case COFFEE_RADIO_DEADLINES:
         turn->now_us = wakes >= 4 ? 2700000 : 100000;
-        memset(turn->deadlines, 0xff, sizeof(turn->deadlines));
-        if (wakes == 0) {
-            turn->deadlines[0] = 300000;
-            turn->deadlines[3] = 102001; /* idle diagnostic trace */
-            turn->deadlines[4] = 105000;
-        } else if (wakes == 1) turn->deadlines[1] = 99999;
-        else if (wakes == 2) turn->deadlines[2] = 100001;
+        turn->trace_deadline = wakes == 0 ? 102001 : wakes == 1 ? 99999 :
+            wakes == 2 ? 100001 : UINT64_MAX;
         return 0;
     case COFFEE_RADIO_WAIT: {
         static const uint32_t waits[] = {3, 0, 1, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX};
