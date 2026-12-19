@@ -23,7 +23,7 @@ is the same formatter. There are 11 distinct library entries left to bound.
 | Brew | 4,096 | 3,536 | 1,840 | 1,840 | 1,696 |
 | Pump | 3,584 | 3,024 | 2,432 | 2,432 | 592 |
 | Telemetry | 4,096 | 3,536 | 2,320 | 2,320 | 1,216 |
-| Scale manager | 4,096 | 3,536 | 3,024 | 3,024 | 512 |
+| Scale manager | 4,096 | 3,536 | 3,056 | 3,056 | 480 |
 | Touch | 3,072 | 2,512 | 1,584 | 1,584 | 928 |
 | Display | 4,096 | 3,536 | 2,960 | 2,960 | 576 |
 | M5 speaker mixer | 3,072 | 2,512 | 1,824 | 1,824 | 688 |
@@ -150,8 +150,16 @@ logger test, checks calls and function address literals across the ELF,
 and verifies the operands of the four application and two internal
 configuration calls. The checker scans all byte offsets for branches,
 direct calls and loads of the configuration pointer. This covers calls
-after padding that a linear disassembly can miss. Only those six cases
-enter the switch analysis.
+after padding that a linear disassembly can miss.
+
+In build `20261219104734` the second byte of a UART store and the next
+instruction looked like a load of that pointer. The [boundary check](../tools/check_radio_stack.py)
+requires a unique function, matching entry and unwind sizes, and consistent
+instruction boundaries along all branches. It discards this candidate
+only because a decoded instruction crosses its first byte. The
+[linked test](../tools/test_firmware_stacks.py) redirects a real load
+in the same function to the SQLite pointer and checks that verification
+fails. Only the six verified configuration calls enter the switch analysis.
 A nonzero logger, an unknown caller or an unverified option fails the
 check. This argument assumes the pinned SQLite implementation, no
 corruption of its private state and no code outside the linked image
@@ -467,8 +475,8 @@ any reentry. A successful replay gives no such bound.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 295 | 1,015 | 195 | 100 | 3,342 | 122 |
-| Bluetooth diagnostics | 302 | 1,022 | 202 | 100 | 3,362 | 122 |
+| Standard | 318 | 1,043 | 218 | 100 | 3,344 | 122 |
+| Bluetooth diagnostics | 326 | 1,051 | 226 | 100 | 3,364 | 122 |
 
 The additional shutdown walks contain 133 Wi-Fi functions and 73
 hardware reset functions. They share code with the platform graph.
@@ -488,10 +496,16 @@ and checks the open calls separately.
 
 In diagnostic build `20261219062254`, the scale manager held its
 driver state on the stack through discovery. Its internal peak reached
-992 bytes. The [manager](../firmware/rust/scale/manager.rs) now keeps
-that state beside the notification batch in one statically allocated
-slot, protected by the same single-consumer guard. The Rust peak is
-784 bytes under the unchanged 880-byte limit.
+992 bytes. The [task adapter](../firmware/rust/scale/manager_adapter.rs) now
+keeps that state beside the notification batch in one static slot.
+The single-consumer guard protects both buffers. The [manager](../firmware/rust/scale/manager.rs)
+uses 784 bytes in Rust under the unchanged 880-byte limit. The linked
+walk follows startup through the lifecycle lock, NimBLE initialization
+and host task creation. Each separate [lifecycle entry](../firmware/rust/scale/lifecycle_adapter.rs)
+uses at most 64 Rust bytes. The [discovery entries](../firmware/rust/scale/lifecycle_adapter/discovery.rs)
+use at most 128 Rust bytes, including selection and scan completion.
+The manager's peak includes the calls it makes to those entries. Callback
+stacks on the NimBLE host and timer tasks remain outside that bound.
 
 Diagnostic build `20261219043916` failed the internal limit at 1,120
 bytes. Its shot trace formatter moved a ten-byte array into an
@@ -797,22 +811,22 @@ flags, toolchain or ROM require fresh evidence.
 
 ### Standard
 
-Firmware `20261219103215` was built from `6c4c86176274688cf52df66dda7b9bf8ada7dab1`.
+Firmware `20261219110035` was built from `be088ad95d8e7d77809383977d7104b237678cf4`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `b06f28fdeb5bbe8cc5f489ef063b619f2f1cc12f59305dadb246d50cdaeb4647` |
-| `stack-checks/result.json` | `1dcf1c2ec15136fa3792460aecea735a04d27d93a04b2a07d1fb88116f7502fa` |
-| `recovery.elf` | `4c310b5b3e0ca63385af5628463a623bb88ec735a19700e8697dbdb3a2ffe346` |
-| `stack-checks/recovery/result.json` | `f0337904b94fb11b4ba0e96904e4e8433d89643905e40c30d786e368709895c4` |
+| `micropython.elf` | `d858e4e9399bf84851345566ca3af0ea0e1f657986155ca74aac3748e564a142` |
+| `stack-checks/result.json` | `5b82808c159e914aba92830a96bd6c21c1858f543de3a32be93a2185b35c66c1` |
+| `recovery.elf` | `ad20d76436aff2df1598bd1457ae08559795cb8b0652a492192bd6f8d45ddf1e` |
+| `stack-checks/recovery/result.json` | `01599f2b319bcdae08d8d0c3fae65407d8a624f759ce2bfee9c8b6a2a40b9b2d` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261219102846` was built from `b31600b4c97f87be878ceb1c1600a7354594d2fd`.
+Firmware `20261219105553` was built from `603a6b12154a8ee08bfd7c199506d70fa672c659`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `a74bf4bf1ca5c6de60c44ec0bfbfc209218fcd3ac220ff675143bd243bf1ab76` |
-| `stack-checks/result.json` | `6355091cb87c052d45b124fd9b5130d74c0251a822770375b7c46b57ef41b1f8` |
-| `recovery.elf` | `732940f0d7475cfe8d932857912037d82e08dfba8127ab17e137ffd57823cb6d` |
-| `stack-checks/recovery/result.json` | `12c29cbcdbbdaec031f0c5a418e5e37d3a920b98fbac53dcee7a9bc349214dff` |
+| `micropython.elf` | `52053855ab8f7eb3372a0482efda81b781c71126ac1366b892b6a184d4c0e749` |
+| `stack-checks/result.json` | `b64e76fb6e53929181fee5df41adeb6c3961eef2be955345dab2ce87f9ea504e` |
+| `recovery.elf` | `293e16f6058612723ffa5b19f0143358d7e9425efa36db6d47b8bc21c2ffbf0b` |
+| `stack-checks/recovery/result.json` | `635fd20e3b2494c6d44fcf7de2966a2e4ae95f985dbe60e7bf56af0646f25489` |

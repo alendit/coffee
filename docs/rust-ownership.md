@@ -20,6 +20,28 @@ a wake. A failed task creation leaves the drive unavailable. The worker
 takes the current shot, override and input snapshot under the publication
 lock and reads the clock after releasing it to check freshness.
 
+The [scale manager](../firmware/rust/scale/manager.rs) checks the startup
+deadline between NimBLE initialization and host creation. If the timer
+expires while a driver call runs, the late result cannot restart the
+failed session. The [lifecycle owner](../firmware/rust/scale/lifecycle.rs)
+keeps the stage, pending connection generation and retry deadline under
+one lock. The [adapter](../firmware/rust/scale/lifecycle_adapter.rs)
+copies the status for the workspace and releases the borrow before the
+next platform operation.
+
+[Discovery](../firmware/rust/scale/lifecycle/discovery.rs) keeps up to
+eight candidates and the saved device. The scan callback carries the
+generation assigned when NimBLE started the scan. A late advertisement
+or completion cannot update a later scan. An automatic scan connects
+only after completion and requires both address type and bytes to match.
+A manual scan leaves the list available for selection.
+
+The workspace reserves one scan or selection under the owner lock.
+A full queue releases that reservation and preserves the previous device.
+A disconnect can resume a request waiting for termination, while a
+request still in the queue stays there until the manager consumes it.
+The manager releases the lock before calling NimBLE.
+
 [Brew startup](../firmware/rust/brew/runtime/mail.rs) admits one
 launcher at a time. Rust acquires the event batch, management mutex
 and worker in order. A failure releases only the resources acquired
@@ -132,7 +154,7 @@ The log writer takes a separate copy before encoding each record.
 | [UART supervisor](../firmware/rust/transport/lifecycle/supervisor.rs) and [workers](../firmware/rust/transport/worker.rs) | Session lifecycle, worker leases, forwarding, capture, command selection and cancellation | FIFO, pin routing, driver installation, task notifications and queue operations |
 | [Brew](../firmware/rust/brew/runtime.rs) | Command order, cycle, thermal prediction, recipes, [heater and valve ownership](../firmware/rust/control/brew.rs), duty, stop and [pump decisions](../firmware/rust/pump/state/decision.rs) | Lock and clock operations, shared observations, queue delivery and wakeups |
 | [Pump](../firmware/rust/pump/port.rs) | Bus and device lifetime, startup, interface choice, calibration, retries, pressure, dimmer transfers and [flow capture](../firmware/rust/pump/state/capture.rs) | [IDF operations](../firmware/native_transport/pump_port_idf.hpp), UART handoff, PSRAM allocation and NVS reads and writes |
-| [Scale](../firmware/rust/scale/manager.rs) | Request and callback batches, [GATT](../firmware/rust/scale/gatt.rs), sampling, timer, tare, deadlines and [live publication](../firmware/rust/scale/publication.rs) | NimBLE host and callbacks, handoff ring, notifications and shared snapshots |
+| [Scale](../firmware/rust/scale/manager.rs) | [Startup and reconnects](../firmware/rust/scale/lifecycle.rs), [device selection](../firmware/rust/scale/lifecycle/discovery.rs), request and callback batches, [GATT](../firmware/rust/scale/gatt.rs), sampling, timer, tare, deadlines and [live publication](../firmware/rust/scale/publication.rs) | NimBLE host and callbacks, handoff ring, notifications and shared snapshots |
 | [Telemetry](../firmware/rust/workers.rs) | [Frame assembly](../firmware/rust/ingress.rs), [cleaning](../firmware/rust/recorder/cleaning.rs), [shot timer](../firmware/rust/recorder/cycle.rs), [sensor handoffs](../firmware/rust/recorder/handoff.rs), [snapshot generation](../firmware/rust/recorder/projection.rs), [heater history](../firmware/rust/meter.rs), [queue admission and loss tracking](../firmware/rust/recorder/queue.rs), [shot records](../firmware/rust/recorder.rs) and summaries | Queue operations, clock reads and snapshot publication |
 | [Storage](../firmware/rust/storage/task.rs) | [SD card lifetime](../firmware/rust/storage/media.rs), [health](../firmware/rust/storage/health.rs), [capture logs](../firmware/rust/storage/logs.rs), [resource history](../firmware/rust/storage/resources.rs), database scheduling, [SQLite lifetime and transactions](../firmware/rust/storage/database.rs), [schema upgrades](../firmware/rust/storage/schema.rs), bounded batches, [delivery and recovery](../firmware/rust/storage/delivery.rs), [event admission](../firmware/rust/storage/admission.rs), [staged writes and finalization](../firmware/rust/storage/admission/execution.rs), [workspace queries](../firmware/rust/storage/query.rs), [job receipts](../firmware/rust/jobs.rs), retries and deferred flush | SQLite and VFS calls, file I/O, network upload and OTA operations |
 | [Upload receiver](../firmware/rust/ota/stream.rs) | Queue and buffer lifetime, receiver start and join, block leases, prefix, byte count, deadline, cancellation and terminal receipt | Socket I/O, PSRAM, task and queue operations |
@@ -499,6 +521,15 @@ after it crosses the ABI. A bounded command count alone gives no latency
 guarantee.
 
 ## Verification
+
+The [scale tests](../tools/test_bookoo_scale.c) exercise startup errors,
+timeout and retry through the Rust lifecycle. The [callback replay](../tools/native_transport/test_connection_trace.c)
+checks stale and current connection generations. The [manager test](../tools/native_transport/test_scale_manager.c)
+runs startup and queue service through the production task.
+The [discovery replay](../tools/native_transport/test_scale_discovery.c)
+covers a full queue, a stale completion during a new scan, a peer with
+the same bytes and a different address type, and disconnects before and
+after the manager takes a request.
 
 The [port replay](../tools/native_transport/test_uart_ports.cpp) runs the
 Rust supervisor with the production queue adapter. It races interrupts
