@@ -28,7 +28,7 @@ class TargetMirrorNativeTests(unittest.TestCase):
         source = read_native_source("data_plane.cpp")
         helpers = "\n".join((
             extract(source, "const char *load_target_from_nvs() {",
-                    "bool display_ui_storage_initialize()"),
+                    "}  // namespace"),
             extract(source, 'extern "C" bool coffee_data_plane_set_target_profile(',
                     'extern "C" uint32_t coffee_data_plane_set_target('),
             extract(source, 'extern "C" uint32_t coffee_data_plane_set_target(',

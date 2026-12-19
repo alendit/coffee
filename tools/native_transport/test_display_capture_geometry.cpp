@@ -27,7 +27,7 @@ extern "C" void coffee_display_capture_unlock() {
     assert(locked);
     locked = false;
 }
-extern "C" void coffee_display_capture_geometry(coffee_display_geometry_t *out) {
+extern "C" void coffee_display_geometry_snapshot(coffee_display_geometry_t *out) {
     *out = geometry;
 }
 extern "C" uint8_t *coffee_display_capture_alloc() {

@@ -1,47 +1,39 @@
 #pragma once
+// The data-plane driver supplies the clock, PSRAM, locks and detached status.
+// The display task never holds the UI mutex while drawing.
+extern "C" void coffee_display_geometry_snapshot(coffee_display_geometry_t *out) {
+    portENTER_CRITICAL(&s_lock);
+    *out = display_rotation_locked().geometry;
+    portEXIT_CRITICAL(&s_lock);
+}
 
-#include "data_plane.h"
+extern "C" void *coffee_layout_allocate(size_t size) {
+    return heap_caps_calloc(1, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+}
 
-// The display owns a detached copy. Publication and snapshot take the UI
-// mutex only while accessing the mailbox, never while drawing the frame.
-struct DisplayLayout {
-    coffee_display_ui_command_t commands[COFFEE_DISPLAY_UI_MAX_COMMANDS];
-    coffee_display_ui_graph_t graph;
-    uint32_t generation, geometry_generation;
-    uint16_t count;
+extern "C" void coffee_layout_storage(bool available, uint32_t errors) {
+    portENTER_CRITICAL(&s_lock);
+    s_status.display_ui_storage_available = available;
+    s_status.display_ui_errors += errors;
+    portEXIT_CRITICAL(&s_lock);
+}
 
-    void publish(const coffee_display_ui_command_t *input, size_t length,
-                 const coffee_display_ui_graph_t *trace, uint32_t geometry) {
-        const size_t bytes = length * sizeof(*input);
-        // The parser zeroes each command, including unused text and arguments.
-        if (count == length && geometry_generation == geometry &&
-            memcmp(commands, input, bytes) == 0 &&
-            (!trace || memcmp(&graph, trace, sizeof(graph)) == 0)) return;
-        memcpy(commands, input, bytes);
-        if (trace) graph = *trace;
-        else memset(&graph, 0, sizeof(graph));
-        count = static_cast<uint16_t>(length);
-        geometry_generation = geometry;
-        ++generation;
-    }
+extern "C" bool coffee_layout_lock(bool wait) {
+    return s_display_ui_mutex &&
+        xSemaphoreTake(s_display_ui_mutex, wait ? portMAX_DELAY : 0) == pdTRUE;
+}
 
-    bool snapshot(DisplayLayout &out, uint32_t geometry) const {
-        if (!count || geometry_generation != geometry) return false;
-        if (out.generation != generation || out.geometry_generation != geometry) {
-            memcpy(out.commands, commands, count * sizeof(commands[0]));
-            out.graph = graph;
-            out.count = count;
-            out.geometry_generation = geometry;
-            out.generation = generation;
-        }
-        return true;
-    }
-};
+extern "C" void coffee_layout_unlock(void) {
+    xSemaphoreGive(s_display_ui_mutex);
+}
 
-struct DisplayMailbox {
-    coffee_display_ui_command_t parser[COFFEE_DISPLAY_UI_MAX_COMMANDS];
-    coffee_display_ui_graph_t parser_graph;
-    DisplayLayout published;
-};
-
-static_assert(sizeof(DisplayLayout) <= 16 * 1024, "keep a layout within 16 KiB");
+extern "C" void coffee_layout_published(uint32_t generation, uint16_t count) {
+    const uint64_t published_at = now_us();
+    portENTER_CRITICAL(&s_lock);
+    s_status.display_ui_generation = generation;
+    s_status.display_ui_command_count = count;
+    s_status.display_ui_available = 1;
+    s_status.display_ui_stale = 0;
+    s_status.display_ui_last_publish_us = published_at;
+    portEXIT_CRITICAL(&s_lock);
+}

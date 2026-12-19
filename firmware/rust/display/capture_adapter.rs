@@ -13,7 +13,7 @@ unsafe extern "C" {
     fn coffee_display_capture_lock(wait: bool) -> bool;
     fn coffee_display_capture_unlock();
     fn coffee_display_capture_runtime(expected: *const c_char) -> bool;
-    fn coffee_display_capture_geometry(out: *mut Geometry);
+    fn coffee_display_geometry_snapshot(out: *mut Geometry);
     fn coffee_display_capture_alloc() -> *mut [u8; PIXEL_BYTES];
     fn coffee_display_capture_rgb(canvas: *mut c_void, g: *const Geometry, pixels: *mut u8)
     -> bool;
@@ -35,10 +35,10 @@ fn locked<T>(wait: bool, action: impl FnOnce(&mut Capture) -> T) -> Option<T> {
     Some(value)
 }
 
-fn geometry() -> Geometry {
+pub(super) fn geometry() -> Geometry {
     let mut out = MaybeUninit::uninit();
     unsafe {
-        coffee_display_capture_geometry(out.as_mut_ptr());
+        coffee_display_geometry_snapshot(out.as_mut_ptr());
         out.assume_init()
     }
 }

@@ -89,6 +89,15 @@ typedef struct {
     coffee_display_ui_payload_t payload;
 } coffee_display_ui_command_t;
 
+// Detached display-task snapshot. The parser and publication slot are private to Rust.
+typedef struct {
+    coffee_display_ui_command_t commands[COFFEE_DISPLAY_UI_MAX_COMMANDS];
+    coffee_display_ui_graph_t graph;
+    uint32_t generation;
+    uint32_t geometry_generation;
+    uint16_t count;
+} coffee_display_layout_t;
+
 /* Public sources for inferred steam mode used by display and native control. */
 #define COFFEE_STEAM_MODE_SOURCE_UNKNOWN 0
 #define COFFEE_STEAM_MODE_SOURCE_ASSUMED_BREW 1
@@ -944,22 +953,20 @@ void coffee_storage_start_failed(const char *message);
 // Returns 1 on admission, 0 when unavailable and 2 for invalid JSONL framing.
 uint8_t coffee_data_plane_resource_submit(const char *line, size_t length);
 bool coffee_data_plane_live_recipe(coffee_shot_recipe_t *recipe);
-bool coffee_data_plane_display_ui_validate(
-    const coffee_display_ui_command_t *commands, size_t count,
-    const coffee_display_ui_graph_t *graph);
+bool coffee_layout_open(void);
+bool coffee_layout_parse_begin(coffee_display_ui_command_t **commands,
+                               coffee_display_ui_graph_t **graph);
+void coffee_layout_parse_end(void);
+bool coffee_layout_snapshot(coffee_display_layout_t *out);
+void coffee_layout_invalidate_locked(void);
 bool coffee_data_plane_display_ui_validate_for_geometry(
     const coffee_display_ui_command_t *commands, size_t count,
     const coffee_display_ui_graph_t *graph,
     uint32_t expected_geometry_generation);
-coffee_display_ui_command_t *coffee_data_plane_display_ui_parser_buffer(void);
-coffee_display_ui_graph_t *coffee_data_plane_display_ui_graph_parser_buffer(void);
 bool coffee_data_plane_display_ui_wake(const char *expected_runtime,
                                        uint8_t seconds);
 bool coffee_data_plane_display_rotation_initialize(uint8_t rotation);
 bool coffee_data_plane_display_rotation_request(uint8_t rotation);
-bool coffee_data_plane_display_ui_submit(
-    const coffee_display_ui_command_t *commands, size_t count,
-    const coffee_display_ui_graph_t *graph);
 bool coffee_data_plane_display_ui_submit_for_geometry(
     const coffee_display_ui_command_t *commands, size_t count,
     const coffee_display_ui_graph_t *graph,

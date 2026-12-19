@@ -1,5 +1,6 @@
 //! Layout admission is independent of panel drawing. The parser owns the
 //! scratch commands exclusively until the entire layout has been admitted.
+#![forbid(unsafe_code)]
 use super::{field, text::Template};
 use crate::snapshots::{Frame, UiCommand};
 pub(super) mod op {
@@ -91,13 +92,7 @@ impl UiCommand {
 
 // Encode the pending parent in the WHEN's unused jump slot. END_WHEN
 // replaces it with a strictly forward target. A failed parse is discarded.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn coffee_display_link(buffer: *mut UiCommand, count: usize) -> i32 {
-    if buffer.is_null() || !(1..=MAX_COMMANDS).contains(&count) {
-        return -1;
-    }
-    // SAFETY: the parser has exclusive access to count initialized records.
-    let commands = unsafe { core::slice::from_raw_parts_mut(buffer, count) };
+pub(super) fn link(commands: &mut [UiCommand]) -> i32 {
     let mut parent = -1_i16;
     let mut graph = false;
     for i in 0..commands.len() {
@@ -120,19 +115,7 @@ pub unsafe extern "C" fn coffee_display_link(buffer: *mut UiCommand, count: usiz
     if parent == -1 { i32::from(graph) } else { -1 }
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn coffee_display_validate(
-    buffer: *const UiCommand,
-    count: usize,
-    width: u16,
-    height: u16,
-    graph: bool,
-) -> bool {
-    if buffer.is_null() || !(1..=MAX_COMMANDS).contains(&count) {
-        return false;
-    }
-    // SAFETY: the borrowed input cannot change during admission.
-    let commands = unsafe { core::slice::from_raw_parts(buffer, count) };
+pub(super) fn valid(commands: &[UiCommand], width: u16, height: u16, graph: bool) -> bool {
     if commands.first().map(|c| c.opcode) != Some(FILL_SCREEN) {
         return false;
     }

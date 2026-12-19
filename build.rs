@@ -165,6 +165,7 @@ const RECORDS: &[(&str, &str)] = &[
     ("usb_ota_poc_diagnostics", "UpdateDiagnostics"),
     ("display_ui_graph", "Graph"),
     ("display_ui_command", "UiCommand"),
+    ("display_layout", "DisplayLayout"),
     ("display_cursor", "Cursor"),
     ("display_statistics", "Statistics"),
     ("display_plan", "PlanPage"),
@@ -700,8 +701,10 @@ fn main() {
         } else {
             "C"
         };
-        let derive = if *rust == "DebugSlot" {
+        let derive = if matches!(*rust, "DebugSlot" | "DisplayLayout") {
             ""
+        } else if matches!(*rust, "UiCommand" | "Graph") {
+            "#[derive(Clone, Copy, PartialEq, Eq)]"
         } else {
             "#[derive(Clone, Copy)]"
         };

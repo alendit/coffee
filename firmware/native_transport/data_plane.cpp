@@ -3,7 +3,6 @@
 #include "boot_commands.h"
 #include "coffee_ble.h"
 #include "display_capture.h"
-#include "display_layout.hpp"
 #include "display_model.h"
 #include "display_palette.h"
 #include "display_bindings.hpp"
@@ -88,7 +87,6 @@ extern "C" const char coffee_firmware_version[];
 #pragma GCC optimize ("no-jump-tables")
 #endif
 
-static bool display_ui_snapshot(DisplayLayout &out);
 
 namespace {
 
@@ -168,8 +166,6 @@ SemaphoreHandle_t s_display_capture_mutex = nullptr;
 SemaphoreHandle_t s_display_ui_mutex = nullptr;
 StaticSemaphore_t s_control_owner_wakeup_storage = {};
 SemaphoreHandle_t s_control_owner_wakeup = nullptr;
-DisplayMailbox *s_display_ui = nullptr;
-bool s_display_ui_storage_attempted = false;
 static_assert(sizeof(coffee_display_ui_graph_t) ==
               COFFEE_DISPLAY_UI_GRAPH_TRACE_BYTES +
                   5U * COFFEE_DISPLAY_UI_GRAPH_BINS,
@@ -325,7 +321,7 @@ extern "C" bool coffee_data_plane_start(void) {
                 coffee_startup_diagnostics_checkpoint(
                     "display_ui_storage_enter", "main", "enter", nullptr);
             }
-            const bool display_ui_storage_ready = display_ui_storage_initialize();
+            const bool display_ui_storage_ready = coffee_layout_open();
             if (startup_attempt) {
                 coffee_startup_diagnostics_checkpoint(
                     "display_ui_storage_returned", "main",

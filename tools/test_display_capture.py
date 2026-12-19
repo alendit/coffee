@@ -181,7 +181,6 @@ int main() {
 #include "coffee_ble.h"
 #include "brew_observations.hpp"
 #include "display_capture.h"
-#include "display_layout.hpp"
 #include "display_test_bindings.hpp"
 #include "display_model.h"
 #include "display_rotation_state.hpp"
@@ -242,8 +241,18 @@ static portMUX_TYPE s_lock = 0;
 static int s_capture_mutex_storage = 0;
 static SemaphoreHandle_t s_display_capture_mutex = &s_capture_mutex_storage;
 static coffee_ota_upload_status_t s_ota_status = {};
-static coffee_display_ui_command_t s_ui_commands[1] = {};
-static coffee_display_ui_graph_t s_ui_graph = {};
+static void publish_frame(uint16_t color) {
+    coffee_display_ui_command_t *commands = nullptr;
+    coffee_display_ui_graph_t *graph = nullptr;
+    assert(coffee_layout_parse_begin(&commands, &graph));
+    commands[0] = {};
+    commands[0].opcode = COFFEE_DISPLAY_UI_FILL_SCREEN;
+    commands[0].color = color;
+    assert(coffee_display_link(commands, 1) == 0);
+    assert(coffee_data_plane_display_ui_validate_for_geometry(commands, 1, nullptr, 0));
+    assert(coffee_data_plane_display_ui_submit_for_geometry(commands, 1, nullptr, 0));
+    coffee_layout_parse_end();
+}
 static coffee_machine_snapshot_t s_snapshot = {};
 static coffee_display_model_t s_display_model = {};
 static bool s_display_model_available = false;
@@ -289,12 +298,12 @@ static int touch_notifications;
 static TaskHandle_t s_touch_task = &touch_notifications;
 static coffee_touch_event_ring_t s_touch_event_ring;
 static SemaphoreHandle_t s_display_ui_mutex = nullptr;
-static DisplayMailbox *s_display_ui = nullptr;
+static bool allow_ui_read();
 static bool replace_during_apply;
 static int ui_lock;
 static int xSemaphoreTake(SemaphoreHandle_t handle, TickType_t wait) {
     if (handle != &ui_lock) return pdTRUE;
-    assert(!wait);
+    if (!wait && !allow_ui_read()) return 0;
     if (ui_lock) return 0;
     ui_lock = 1;
     return pdTRUE;
@@ -481,10 +490,7 @@ void vTaskDelayUntil(TickType_t *last, TickType_t interval) {
         s_ota_status.state = coffee_ota_display::kConfirmed;
     }
     if (g_delay_calls == 3 && g_inject_remote_wake) {
-        s_ui_commands[0].color = 70;
-        s_status.display_ui_available = 1;
-        s_status.display_ui_last_publish_us = g_now + 1;
-        ++s_status.display_ui_generation;
+        publish_frame(70);
         assert(coffee_data_plane_display_ui_wake("runtime-wake", 1));
     }
     if (g_delay_calls == (g_fail_first_wake_acquire ? 5 : 4) &&
@@ -526,10 +532,7 @@ struct FakeButton {
             coffee_data_plane_capture(&record);
         }
         if (g_publish_after_frame_start && g_delay_calls == 2) {
-            s_ui_commands[0].color = 43;
-            s_status.display_ui_available = 1;
-            s_status.display_ui_last_publish_us = g_now + 1;
-            ++s_status.display_ui_generation;
+            publish_frame(43);
         }
         return false;
     }
@@ -696,7 +699,8 @@ public:
     void drawArc(int, int, int, int, int, int, uint16_t) {}
 };
 
-static bool display_ui_snapshot(DisplayLayout &out) {
+#include "display_layout.hpp"
+static bool allow_ui_read() {
     ++g_ui_acquire_calls;
     if (g_fail_first_wake_acquire && g_delay_calls == 3) {
         assert(!M5.Display.awake); // A busy mailbox must not wake the panel.
@@ -708,16 +712,9 @@ static bool display_ui_snapshot(DisplayLayout &out) {
         return false;
     }
     if (g_publish_during_acquire && g_ui_acquire_calls == 1) {
-        // A fresh publication replaces the stale pre-decision snapshot.
-        s_status.display_ui_available = 1;
-        s_status.display_ui_last_publish_us = g_now + 1;
-        ++s_status.display_ui_generation;
+        // A publication wins the race just before the reader takes the mutex.
+        publish_frame(42);
     }
-    out.commands[0] = s_ui_commands[0];
-    out.count = 1;
-    out.graph = s_ui_graph;
-    out.generation = s_status.display_ui_generation;
-    out.geometry_generation = display_rotation_locked().geometry.generation;
     return true;
 }
 bool coffee_data_plane_ota_status(const char *, coffee_ota_upload_status_t *status) {
@@ -775,12 +772,9 @@ static void run_case(bool sleeping, bool stale = false,
     s_ota_status = {};
     s_snapshot = {};
     s_status = {};
-    s_status.display_ui_generation = 1;
+    publish_frame(42);
     s_status.display_ui_available = stale ? 0 : 1;
     s_status.display_ui_last_publish_us = g_now - (stale ? 1000001 : 0);
-    s_ui_commands[0] = {};
-    s_ui_commands[0].opcode = COFFEE_DISPLAY_UI_FILL_SCREEN;
-    s_ui_commands[0].color = 42;
     coffee_telemetry_bind_locked(g_now);
     g_delay_calls = 0;
     g_render_count = 0;
@@ -834,12 +828,7 @@ static void run_explicit_wake_case(bool busy_mailbox = false) {
     s_ota_status = {};
     s_snapshot = {};
     s_status = {};
-    s_status.display_ui_generation = 1;
-    s_status.display_ui_available = 1;
-    s_status.display_ui_last_publish_us = g_now;
-    s_ui_commands[0] = {};
-    s_ui_commands[0].opcode = COFFEE_DISPLAY_UI_FILL_SCREEN;
-    s_ui_commands[0].color = 42;
+    publish_frame(42);
     coffee_telemetry_bind_locked(g_now);
     uint64_t discarded;
     (void)display_ui_wake_take(&discarded);
@@ -883,14 +872,11 @@ static void run_ota_overlay_capture_case() {
     coffee_display_capture_open_locked(false);
     s_snapshot = {};
     s_status = {};
-    s_status.display_ui_generation = 1;
+    publish_frame(42);
     // Keep UI status stale across the baseline and OTA frames so a changed
     // generation or staleness signal cannot hide a broken OTA force-render.
     s_status.display_ui_available = 0;
     s_status.display_ui_last_publish_us = 0;
-    s_ui_commands[0] = {};
-    s_ui_commands[0].opcode = COFFEE_DISPLAY_UI_FILL_SCREEN;
-    s_ui_commands[0].color = 42;
     s_ota_status = {};
     s_ota_status.size_bytes = 1024;
     s_ota_status.received_bytes = 1024;
@@ -985,7 +971,7 @@ int main() {
         assert(coffee_data_plane_display_rotation_request(1));
         assert(!s_status.display_rotation_error && !s_status.display_rotation_pending);
         assert(s_status.display_geometry_generation == generation);
-        s_display_ui_mutex = nullptr;
+        assert(coffee_layout_open());
         s_touch_task_ready = false;
         coffee_rotation_poll_locked();
         M5.Display = FakeDisplay{};

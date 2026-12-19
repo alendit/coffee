@@ -113,13 +113,23 @@ UART_BOOT_IO = {"coffee_uart_" + op for op in (
     "core_storage", "events", "control_lock", "tx_lock", "claim", "release", "spawn",
 )}
 DISPLAY_CAPTURE_IO = {"coffee_display_capture_" + op for op in (
-    "runtime", "lock", "unlock", "geometry", "alloc", "rgb", "clock",
-)}
+    "runtime", "lock", "unlock", "alloc", "rgb", "clock",
+)} | {"coffee_display_geometry_snapshot"}
+DISPLAY_LAYOUT_IO = {"coffee_layout_" + op for op in (
+    "allocate", "storage", "lock", "unlock", "published",
+)} | {"coffee_display_geometry_snapshot"}
+DISPLAY_LAYOUT = {
+    "coffee_layout_open": {"coffee_layout_allocate", "coffee_layout_storage"},
+    "coffee_data_plane_display_ui_validate_for_geometry": {"coffee_display_geometry_snapshot"},
+    "coffee_data_plane_display_ui_submit_for_geometry": {
+        "coffee_layout_lock", "coffee_layout_unlock", "coffee_layout_published",
+        "coffee_display_geometry_snapshot"},
+}
 DISPLAY_CAPTURE = {"coffee_data_plane_display_capture_" + op for op in (
     "request", "status", "read", "release",
 )}
 DIRECT_IMPORTS = {
-    *DISPLAY_CAPTURE_IO,
+    *DISPLAY_CAPTURE_IO, *DISPLAY_LAYOUT_IO,
     *UART_BOOT_IO,
     *QUEUE,
     *SLOT_DRIVERS, *NVS_READ, *NVS_WRITE, "nvs_get_u64",
@@ -271,7 +281,9 @@ ROOTS = OTA_COMMON | {
     "coffee_telemetry_task", "coffee_telemetry_observe", "coffee_telemetry_next",
     "coffee_storage_task", "coffee_storage_take", "coffee_storage_deliver",
     "coffee_db_apply",
-    "coffee_display_link", "coffee_display_validate", "coffee_display_next", "coffee_display_paint",
+    *DISPLAY_LAYOUT, "coffee_layout_snapshot", "coffee_layout_invalidate_locked",
+    "coffee_layout_parse_begin", "coffee_layout_parse_end",
+    "coffee_display_link", "coffee_display_next", "coffee_display_paint",
     "coffee_touch_task", "coffee_touch_history",
     "coffee_data_plane_sound_settings_set", "coffee_data_plane_display_sleep_settings_set",
     "coffee_rotation_read_locked", "coffee_rotation_request_locked", "coffee_rotation_init_locked",

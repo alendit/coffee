@@ -1,5 +1,6 @@
 //! Frame admission, sleep schedules and presentation receipts.
 mod admit;
+mod admit_adapter;
 mod bindings;
 pub(crate) mod calendar;
 mod canvas;
@@ -8,6 +9,10 @@ mod capture;
 #[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
 mod capture_adapter;
 mod graph;
+#[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
+mod mailbox;
+#[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
+mod mailbox_adapter;
 mod model;
 mod number;
 pub(crate) use number::json_real;

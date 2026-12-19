@@ -205,8 +205,10 @@ static inline bool coffee_display_temperature_three_digits(double temperature) {
 extern "C" {
 #endif
 int coffee_display_link(coffee_display_ui_command_t *commands, size_t count);
+#ifndef ESP_PLATFORM
 bool coffee_display_validate(const coffee_display_ui_command_t *commands, size_t count,
     uint16_t width, uint16_t height, bool has_graph);
+#endif
 bool coffee_display_shot_observation(coffee_display_observation_t *observation,
     const coffee_brew_request_snapshot_t *request, const coffee_shot_live_summary_t *shot);
 void coffee_display_update(coffee_display_model_t *model,

@@ -18,12 +18,6 @@ extern "C" void coffee_display_capture_unlock(void) {
     xSemaphoreGive(s_display_capture_mutex);
 }
 
-extern "C" void coffee_display_capture_geometry(coffee_display_geometry_t *out) {
-    portENTER_CRITICAL(&s_lock);
-    *out = display_rotation_locked().geometry;
-    portEXIT_CRITICAL(&s_lock);
-}
-
 extern "C" uint8_t *coffee_display_capture_alloc(void) {
     return static_cast<uint8_t *>(heap_caps_calloc(
         1, COFFEE_DISPLAY_CAPTURE_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
@@ -364,7 +358,7 @@ extern "C" void *coffee_panel_service(void *workspace,
         break;
     case Operation::Clear:
         canvas.fillScreen(kDisplayBackground);
-        if (s_display_ui) s_display_ui->published.count = 0;
+        coffee_layout_invalidate_locked();
         break;
     case Operation::Commit:
     case Operation::Reject: {
@@ -444,7 +438,7 @@ extern "C" void *coffee_panel_service(void *workspace,
             memcmp(&render_state->frame, &render_state->previous_frame, sizeof(render_state->frame)) == 0;
         break;
     case Operation::Acquire:
-        turn->acquired = display_ui_snapshot(layout);
+        turn->acquired = coffee_layout_snapshot(&layout);
         if (turn->acquired) {
             turn->signature = display_render_pass(nullptr,
                 layout.commands, layout.count, &layout.graph, *render_state);
@@ -552,19 +546,6 @@ const char *load_target_from_nvs() {
     const char *source = coffee_target_fallback(result == ESP_OK ? target : -1);
     portEXIT_CRITICAL(&s_lock);
     return source;
-}
-
-bool display_ui_storage_initialize() {
-    if (s_display_ui_storage_attempted) return s_display_ui != nullptr;
-    s_display_ui_storage_attempted = true;
-    auto *storage = heap_caps_calloc(1, sizeof(DisplayMailbox),
-                                     MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (storage) s_display_ui = new (storage) DisplayMailbox;
-    portENTER_CRITICAL(&s_lock);
-    s_status.display_ui_storage_available = s_display_ui != nullptr;
-    if (!s_display_ui) ++s_status.display_ui_errors;
-    portEXIT_CRITICAL(&s_lock);
-    return s_display_ui != nullptr;
 }
 
 }  // namespace

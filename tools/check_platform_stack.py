@@ -116,7 +116,8 @@ FLOW = {"coffee_flow_restore", "coffee_flow_set"}
 # Generated command submission includes the state and control locks,
 # the pump wake after preemption, and the queue handoff.
 WORKSPACE = {"coffee_machine_attach", "coffee_machine_detach", "coffee_uart_stop_workers"}
-IO_CLIENTS = xt.PRODUCERS | xt.DISPLAY_CAPTURE | HISTORY | FLOW | WORKSPACE | {"coffee_command_submit"}
+IO_CLIENTS = (xt.PRODUCERS | xt.DISPLAY_CAPTURE | set(xt.DISPLAY_LAYOUT)
+              | HISTORY | FLOW | WORKSPACE | {"coffee_command_submit"})
 # The two ordinary restart branches share the existing platform graph.
 # The terminal reset and Wi-Fi hook use separate walks and budgets.
 SHUTDOWN = {"esp_sync_timekeeping_timers", "vTaskSuspendAll"}
@@ -819,21 +820,27 @@ def verify(rust):
                 "coffee_wifi_logv", "coffee_wifi_log", *PHY_SWITCHES}
     if missing := required - {graph[pc]["name"] for pc in manager}:
         raise ValueError(f"missing Bluetooth paths to {sorted(missing)}")
+    for entry, required in xt.DISPLAY_LAYOUT.items():
+        calls = reachable([roots[entry]["address"]])
+        if {graph[pc]["name"] for pc in calls} & xt.DISPLAY_LAYOUT_IO != required:
+            raise ValueError(f"unverified display layout operations for {entry}")
     for entry in xt.DISPLAY_CAPTURE:
         calls = reachable([roots[entry]["address"]])
         required = {"coffee_display_capture_runtime", "coffee_display_capture_lock",
                     "coffee_display_capture_unlock"}
         if entry.endswith("_request"):
-            required.add("coffee_display_capture_geometry")
+            required.add("coffee_display_geometry_snapshot")
         if {graph[pc]["name"] for pc in calls} & xt.DISPLAY_CAPTURE_IO != required:
             raise ValueError(f"unverified display capture operations for {entry}")
     display = reachable([roots["coffee_display_task"]["address"]])
     destinations = {target for pc in display for target in graph[pc]["callees"]}
     linked = {graph.get(pc, rust["functions"].get(pc, {})).get("name") for pc in destinations}
-    required = {"coffee_display_capture_open_locked", "coffee_display_capture_present_locked",
+    required = {"coffee_layout_snapshot", "coffee_layout_invalidate_locked",
+                "coffee_layout_lock", "coffee_layout_unlock",
+                "coffee_display_capture_open_locked", "coffee_display_capture_present_locked",
                 "coffee_display_capture_rotate_locked", "coffee_display_capture_service",
                 "coffee_display_capture_clock", "coffee_display_capture_alloc",
-                "coffee_display_capture_rgb", "coffee_display_capture_geometry",
+                "coffee_display_capture_rgb", "coffee_display_geometry_snapshot",
                 panel.OPEN, "coffee_panel_service", "coffee_display_wifi", "esp_wifi_sta_get_ap_info",
                 "coffee_rotation_open_locked", "coffee_rotation_read_locked",
                 "coffee_rotation_begin_locked", "coffee_rotation_complete_locked",

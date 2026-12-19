@@ -15,7 +15,7 @@ struct DisplayRenderState {
     uint64_t stage_shot_us;
     uint16_t counted;
     uint8_t stage_number;
-    DisplayLayout layout;
+    coffee_display_layout_t layout;
     DisplayCoefficient coefficient;
     double temperatures[COFFEE_GRAPH_POINTS], heaters[COFFEE_GRAPH_POINTS];
     uint64_t graph_sequence;
