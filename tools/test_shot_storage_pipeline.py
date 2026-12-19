@@ -270,7 +270,6 @@ static int s_lock;
 static constexpr uint32_t kFreshMs = 5000;
 static coffee_machine_snapshot_t s_snapshot = {};
 static BrewObservationOwner s_brew_observations = {};
-static uint64_t s_machine_powered_at_us = 0;
 [[maybe_unused]] static PumpOwner s_pump;
 static coffee_ble_output_stop_snapshot_t g_ble_scale_snapshot = {};
 extern "C" bool coffee_ble_output_stop_snapshot(
@@ -485,7 +484,9 @@ int main() {
     accept_mirrored_chunk(&state, split_start + 7, 11, 2000000, 2000100);
     assert(events.count == 1 && events.items[0].type == COFFEE_SHOT_EVENT_START);
     publish_telemetry(&state, 2000200);
-    assert(s_machine_powered_at_us == state.cycle->powered_at_us);
+    coffee_brew_runtime_snapshot_t published = {};
+    s_brew_observations.copy_runtime_projection_locked(coffee_data_plane_status_t{}, &published);
+    assert(published.machine_powered_at_us == state.cycle->powered_at_us);
     assert(s_snapshot.timer_state == 3 && s_snapshot.timer_seconds == 0 &&
            state.brew_input.timer_state == 3);
     accept(&state, false, 3000000);
@@ -1956,7 +1957,6 @@ static void test_port_exit_critical(void) {
     }
 }
 struct BrewPumpDecisionScratch;
-uint64_t s_machine_powered_at_us = 0;
 #define COFFEE_RECIPE_FIXTURE 1
 #include "shot_recipes.hpp"
 ShotRecipes s_recipes;
@@ -2703,7 +2703,6 @@ static void publish_and_brew_step(TelemetryState *state) {
     publish_shot_live_status(state);
     coffee_brew_runtime_snapshot_t snapshot = {};
     if (!coffee_data_plane_brew_runtime_snapshot(&snapshot)) return;
-    assert(snapshot.machine_powered_at_us == s_machine_powered_at_us);
     snapshot.input.now_us = g_now_us;
     coffee_brew_pump_decision_status_t decision = {};
     (void)coffee_data_plane_brew_pump_decision_step(s_brew_pump_decision, &snapshot, &decision);
@@ -3928,12 +3927,12 @@ static bool cleaning_auto_stop_cancellation_case() {
         s_pump.state.shot_recipe_percent != 73) return false;
     g_now_us = 120000;
     s_brew_input.timer_state = COFFEE_MACHINE_TIMER_CLEANING;
-    s_brew_observations.publish_telemetry_input_locked(s_brew_input);
+    s_brew_observations.publish_telemetry_input_locked(s_brew_input, 0);
     if (coffee_data_plane_pump_strength_auto_stop_admit(
         live.shot_id, 55, 17, state.cycle->run.lifecycle_epoch, 115000) ||
         s_pump.stop.pending) return false;
     s_brew_input.timer_state = COFFEE_MACHINE_TIMER_SHOT;
-    s_brew_observations.publish_telemetry_input_locked(s_brew_input);
+    s_brew_observations.publish_telemetry_input_locked(s_brew_input, 0);
     if (coffee_data_plane_pump_strength_auto_stop_admit(
             "wrong-shot", 55, 17, state.cycle->run.lifecycle_epoch, 115000) ||
         coffee_data_plane_pump_strength_auto_stop_admit(

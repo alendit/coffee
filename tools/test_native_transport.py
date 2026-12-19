@@ -79,7 +79,6 @@ void coffee_brew_runtime_status(coffee_brew_status_t *status) {
     *status = {};
 }
 int s_lock = 0;
-uint64_t s_machine_powered_at_us = 0;
 coffee_data_plane_status_t s_status = {};
 [[maybe_unused]] static PumpOwner s_pump;
 void pump_strength_notify_worker() {}

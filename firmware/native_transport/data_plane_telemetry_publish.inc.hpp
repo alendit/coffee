@@ -18,8 +18,7 @@ void publish_machine_snapshot(TelemetryState *state, uint64_t now,
     portENTER_CRITICAL(&s_lock);
     snapshot.shot_history_revision = s_snapshot.shot_history_revision;
     s_snapshot = snapshot;
-    s_brew_observations.publish_telemetry_input_locked(brew_input);
-    s_machine_powered_at_us = state->cycle->powered_at_us;
+    s_brew_observations.publish_telemetry_input_locked(brew_input, state->cycle->powered_at_us);
     if (s_machine_event_ring != nullptr) {
         brew_input.machine_event_sequence = s_machine_event_ring->sequence;
         brew_input.machine_event_lost = s_machine_event_ring->lost;

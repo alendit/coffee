@@ -11,9 +11,14 @@ use crate::{
 use core::mem::MaybeUninit;
 
 #[unsafe(no_mangle)]
-extern "C" fn coffee_observe_input(owner: &mut Observations, input: Option<&Signals>) {
+extern "C" fn coffee_observe_input(
+    owner: &mut Observations,
+    input: Option<&Signals>,
+    powered_at_us: u64,
+) {
     if let Some(input) = input {
         owner.input = *input;
+        owner.powered_at_us = powered_at_us;
     } else {
         owner.reset_input();
     }
@@ -32,6 +37,7 @@ extern "C" fn coffee_observe_sound(owner: &Observations, live: &Live, out: &mut 
 #[unsafe(no_mangle)]
 extern "C" fn coffee_observe_projection(owner: &Observations, live: &Live, view: &mut Snapshot) {
     view.input = owner.input;
+    view.machine_powered_at_us = owner.powered_at_us;
     view.shot_live = *live;
     view.pump_measurements = owner.pump;
     view.stop_input_run_generation = owner.cache.run_generation;

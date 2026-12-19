@@ -183,7 +183,7 @@ static void fresh() {
     s_brew_input.steam_mode_known=s_brew_input.steam_mode=1;
     s_brew_input.timer_known=1;
     s_brew_input.timer_state=COFFEE_MACHINE_TIMER_READY;
-    s_brew_observations.publish_telemetry_input_locked(s_brew_input);
+    s_brew_observations.publish_telemetry_input_locked(s_brew_input, 0);
 }
 static void send(coffee_direction_t direction, bool water=false) {
     uint8_t bytes[18]={};
@@ -297,7 +297,7 @@ int main() {
     s_pump.state.worker_available=1;
     s_brew_input.steam_mode=0;
     coffee_pump_strength_update_steam_mode(&s_pump.state, false);
-    s_brew_observations.publish_telemetry_input_locked(s_brew_input);
+    s_brew_observations.publish_telemetry_input_locked(s_brew_input, 0);
     send(COFFEE_DIR_GICAR_TO_LCC,true);
     assert((s_sent[1]&0x20)!=0); // Ordinary hot-water remains stock.
     // Reenter with a preexisting explicit pump owner: it wins admission.
@@ -334,7 +334,7 @@ int main() {
     assert((s_sent[2]&0x30)==0x10);
     s_brew_input.steam_mode=0;
     coffee_pump_strength_update_steam_mode(&s_pump.state, false);
-    s_brew_observations.publish_telemetry_input_locked(s_brew_input);
+    s_brew_observations.publish_telemetry_input_locked(s_brew_input, 0);
     send(COFFEE_DIR_LCC_TO_GICAR);
     assert((s_sent[2]&0x30)==0 && !coffee_control_inspect(&s_core).water_active);
     assert(s_pump.state.desired_percent==100);

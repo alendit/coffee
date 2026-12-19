@@ -114,7 +114,7 @@ extern "C" void coffee_brew_enter(coffee_brew_access_t *access) {
     static BrewObservationOwner observations;
     static coffee_shot_live_summary_t live;
     portENTER_CRITICAL(nullptr);
-    observations.publish_telemetry_input_locked(sample());
+    observations.publish_telemetry_input_locked(sample(), 0);
     live.phase = s_pump_strength.shot_active ? COFFEE_SHOT_LIVE_MACHINE : COFFEE_SHOT_LIVE_IDLE;
     *access = {&s_pump, &recipes, &live, &observations};
 }

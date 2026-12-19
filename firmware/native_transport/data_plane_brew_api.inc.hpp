@@ -40,7 +40,6 @@ extern "C" bool coffee_data_plane_brew_runtime_snapshot(
     memset(snapshot, 0, sizeof(*snapshot));
     portENTER_CRITICAL(&s_lock);
     s_brew_observations.copy_runtime_projection_locked(s_status, snapshot);
-    snapshot->machine_powered_at_us = s_machine_powered_at_us;
     static_assert(sizeof(snapshot->runtime_id) == 65, "runtime id width");
     coffee_identity_copy_locked(snapshot->runtime_id);
     coffee_learning_read_locked(&snapshot->temperature_learning);

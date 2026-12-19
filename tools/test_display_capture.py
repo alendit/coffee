@@ -364,7 +364,7 @@ static void publish_brew_observation_fixture(bool timer_known, bool run_active) 
     coffee_brew_input_t input = {};
     input.timer_known = timer_known ? 1U : 0U;
     input.brew_rise_rx_us = 0U;
-    s_brew_observations.publish_telemetry_input_locked(input);
+    s_brew_observations.publish_telemetry_input_locked(input, 0);
 
     const BrewObservationStopRun run = s_brew_observations.stop_input_run_locked();
     if (run_active && !run.run_active) {

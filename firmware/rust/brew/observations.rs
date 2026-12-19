@@ -16,11 +16,15 @@ pub(crate) struct Observations {
     pub(super) input: Signals,
     pub(super) pump: Measurements,
     pub(super) cache: StopCache,
+    pub(super) powered_at_us: u64,
 }
 
 const _: () = assert!(
     size_of::<Observations>()
-        == size_of::<Signals>() + size_of::<Measurements>() + size_of::<StopCache>()
+        == size_of::<Signals>()
+            + size_of::<Measurements>()
+            + size_of::<StopCache>()
+            + size_of::<u64>()
 );
 
 fn next(value: &mut u32) -> u32 {
@@ -171,6 +175,7 @@ impl Observations {
 
     pub(crate) fn reset_input(&mut self) {
         self.input = Signals::EMPTY;
+        self.powered_at_us = 0;
     }
 
     pub(super) fn sound(&self, live: &Live) -> Sound {

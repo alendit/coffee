@@ -27,7 +27,7 @@ extern "C" {
 bool coffee_drive_observe_idle(PumpOwner *, const coffee_brew_input_t *, uint8_t, uint64_t);
 void coffee_boot_bind_locked(coffee_machine_snapshot_t *, coffee_data_plane_status_t *,
     BrewObservationOwner *, PumpOwner *, ShotRecipes *, uint32_t capacity, uint64_t now);
-void coffee_observe_input(BrewObservationOwner *, const coffee_brew_input_t *);
+void coffee_observe_input(BrewObservationOwner *, const coffee_brew_input_t *, uint64_t);
 void coffee_observe_signals(const BrewObservationOwner *, coffee_brew_input_t *);
 void coffee_observe_sound(const BrewObservationOwner *, const coffee_shot_live_summary_t *,
     BrewObservationSound *);
@@ -55,7 +55,7 @@ bool coffee_observe_flow(const BrewObservationOwner *, uint64_t, int32_t *, uint
 struct BrewObservationOwner {
 private:
     [[maybe_unused]] alignas(8) uint8_t bytes[sizeof(coffee_brew_input_t) +
-        sizeof(coffee_brew_pump_measurements_t) + sizeof(coffee_stop_input_cache_t)] = {};
+        sizeof(coffee_brew_pump_measurements_t) + sizeof(coffee_stop_input_cache_t) + sizeof(uint64_t)] = {};
     uint32_t stop_input_epoch_hint = 0U;
 
 public:
@@ -64,10 +64,10 @@ public:
     BrewObservationOwner(const BrewObservationOwner &) = delete;
     BrewObservationOwner &operator=(const BrewObservationOwner &) = delete;
 #endif
-    void reset_brew_input_locked() { coffee_observe_input(this, nullptr); }
+    void reset_brew_input_locked() { coffee_observe_input(this, nullptr, 0); }
 
-    void publish_telemetry_input_locked(const coffee_brew_input_t &input) {
-        coffee_observe_input(this, &input);
+    void publish_telemetry_input_locked(const coffee_brew_input_t &input, uint64_t powered_at_us) {
+        coffee_observe_input(this, &input, powered_at_us);
     }
 
     void copy_brew_input_locked(coffee_brew_input_t *input) const {
