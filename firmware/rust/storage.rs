@@ -7,6 +7,8 @@ mod admission;
 mod card_adapter;
 mod corrections;
 mod corrections_adapter;
+#[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+mod status_adapter;
 pub(crate) use corrections::Corrections;
 pub(crate) use corrections_adapter::held as with_corrections_locked;
 #[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]

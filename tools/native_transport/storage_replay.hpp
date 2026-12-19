@@ -55,7 +55,6 @@ extern "C" void coffee_storage_transition(const char *name) {
 static bool s_touch_task_ready;
 static coffee_touch_event_ring_t s_touch_event_ring;
 static constexpr char kLogDirectory[] = "/sd/coffee-logs";
-static bool display_ui_stale_at(bool, uint64_t, uint64_t) { return false; }
 static const char *esp_err_to_name(int code) {
     return code == ESP_OK ? "ESP_OK" : "ESP_FAIL";
 }

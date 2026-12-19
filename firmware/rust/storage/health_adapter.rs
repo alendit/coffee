@@ -35,8 +35,11 @@ pub(super) fn locked<T>(f: impl FnOnce(&mut Health) -> T) -> T {
     value
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_storage_snapshot_locked(out: &mut DataPlaneStatus) {
+#[cfg_attr(
+    not(target_arch = "xtensa"),
+    unsafe(export_name = "coffee_storage_snapshot_locked")
+)]
+pub(super) unsafe extern "C" fn snapshot_locked(out: &mut DataPlaneStatus) {
     // SAFETY: caller holds the lock for the entire snapshot.
     unsafe { &*STATUS.0.get() }.snapshot(out)
 }

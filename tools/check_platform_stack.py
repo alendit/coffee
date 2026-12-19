@@ -78,7 +78,7 @@ SHOT_BINDINGS.update({"coffee_uart_recipe_profile_save": SHOT_SUBMIT,
 
 # Native entry-to-return bounds only. The caller must supply this much
 # remaining stack when the workspace binding calls either operation.
-CLIENTS = {"coffee_uart_storage_queue_snapshot",
+CLIENTS = {"coffee_uart_storage_queue_snapshot", "coffee_data_plane_status",
            "coffee_data_plane_usb_ota_poc_status", "coffee_data_plane_usb_ota_poc_diagnostics",
            "coffee_data_plane_ota_status", "coffee_data_plane_flow_debug_capture_configure",
            "coffee_data_plane_flow_debug_capture_status", SHOT_SUBMIT,
@@ -275,6 +275,8 @@ def verify(rust):
     for name, required in (
             ("coffee_boot_next", {"coffee_slot_lock", "coffee_slot_alloc", "coffee_slot_free"}),
             ("coffee_data_plane_resource_submit", {"coffee_slot_lock"}),
+            ("coffee_data_plane_status", {"coffee_history_lock", "coffee_slot_lock", "coffee_slot_clock",
+                                         "coffee_status_shots", "coffee_status_telemetry", "coffee_status_copy_locked"}),
             ("coffee_data_plane_log_files", {"coffee_slot_lock"}),
             ("coffee_data_plane_storage_failure_diagnostics", {"coffee_slot_lock"}),
             ("coffee_storage_start_failed", {"coffee_slot_lock"}),

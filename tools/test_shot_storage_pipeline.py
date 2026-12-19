@@ -1755,7 +1755,7 @@ int main() {
             '#include "data_plane_shot_store_events.inc.hpp"',
             extract_function(source, 'extern "C" void coffee_failure_shots('),
             extract_function(source, 'extern "C" bool coffee_failure_volume('),
-            extract_function(source, 'extern "C" bool coffee_data_plane_status('),
+            '#include "data_plane_storage_status_api.inc.hpp"',
             '#define mkdir test_directory',
             '#include "data_plane_shot_store_init.inc.hpp"',
             '#undef mkdir',
@@ -2251,10 +2251,23 @@ extern "C" bool coffee_storage_test_finished() {
         assert(!flushes && !storage.db.ready);
         s_pump.state.shot_active = 0;
         s_recipes.seed_status().request.valid = 1;
+        s_recipes.seed_status().request.requested_us = g_now_us;
+        strcpy(s_recipes.seed_status().request.shot_id, "waiting-for-input");
+        s_touch_task_ready = true;
+        s_touch_event_ring.overwritten = 3;
+        s_status.display_ui_available = 1;
+        s_status.display_ui_last_publish_us = 1;
         break;
     case 7:
         assert(!flushes);
-        s_recipes.seed_status().request.valid = 0;
+        assert(snapshot.native_request_valid && !strcmp(snapshot.native_request_shot_id, "waiting-for-input"));
+        assert(snapshot.native_request_requested_monotonic_us == s_recipes.status().request.requested_us);
+        assert(snapshot.touch_input_available && snapshot.touch_events_overwritten == 3);
+        assert(snapshot.display_ui_available && !snapshot.display_ui_stale && snapshot.display_sampled_at_us == g_now_us);
+        s_touch_task_ready = false;
+        s_touch_event_ring.overwritten = 0;
+        s_status.display_ui_available = 0;
+        s_recipes.seed_status().request = {};
         forward_byte(0x42);
         logged_sequence = coffee_uart_capture_cutoff();
         {
@@ -2266,6 +2279,8 @@ extern "C" bool coffee_storage_test_finished() {
         break;
     case 8:
         assert(flushes == 1 && !storage.db.ready && !snapshot.storage_queue_depth);
+        assert(!snapshot.native_request_valid && !snapshot.native_request_shot_id[0]);
+        assert(!snapshot.touch_input_available && snapshot.display_ui_stale);
         assert(snapshot.log_files==2 && snapshot.active_path[0]);
         range_job=coffee_data_plane_request_log_range(snapshot.active_path,0,4096);
         assert(range_job);

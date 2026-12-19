@@ -39,8 +39,11 @@ unsafe extern "C" fn coffee_capture_drops_locked() -> u32 {
     unsafe { &*STATE.0.get() }.captures()
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_telemetry_snapshot_locked(out: &mut DataPlaneStatus) {
+#[cfg_attr(
+    not(target_arch = "xtensa"),
+    unsafe(export_name = "coffee_telemetry_snapshot_locked")
+)]
+pub(crate) unsafe extern "C" fn snapshot_locked(out: &mut DataPlaneStatus) {
     unsafe { &*STATE.0.get() }.snapshot(out);
 }
 

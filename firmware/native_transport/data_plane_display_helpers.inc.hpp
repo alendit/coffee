@@ -9,10 +9,6 @@ coffee_display_timing::Snapshot display_timing_snapshot() {
     return snapshot;
 }
 
-bool display_ui_stale_at(bool available, uint64_t published, uint64_t now) {
-    return coffee_display_timing::ui_stale(available, published, now);
-}
-
 static void display_set_font(M5Canvas &canvas, uint8_t font) {
     if (font == COFFEE_DISPLAY_UI_FONT_FONT0)
         canvas.setFont(&fonts::Font0);

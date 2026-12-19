@@ -3752,16 +3752,12 @@ int main() {
 
     // Publication time remains diagnostic; availability owns stale state.
     const uint64_t stale_at = s_status.display_ui_last_publish_us + 1000001;
-    assert(!coffee_display_timing::ui_stale(true,
-        s_status.display_ui_last_publish_us, stale_at));
     fake_now_us = stale_at - 1;
     s_status.display_ui_stale = 1;
     assert(coffee_data_plane_display_ui_submit(same, 2, nullptr));
     assert(s_status.display_ui_generation == 1);
     assert(s_status.display_ui_last_publish_us == stale_at);
     assert(s_status.display_ui_stale == 0);
-    assert(!coffee_display_timing::ui_stale(true,
-        s_status.display_ui_last_publish_us, stale_at));
 
     assert(display_ui_snapshot(frame));
     assert(count == 2 && generation == 1 && commands[0].color == 11);
@@ -5269,23 +5265,15 @@ int main() {
     def test_native_ui_staleness_tracks_availability_and_keeps_power_timing(self):
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
-        source = read_native_source("data_plane.cpp")
-        start = source.index("bool display_ui_stale_at(")
-        end = source.index("\nstatic void display_set_font(", start)
-        helper = source[start:end]
         witness = r'''
 #include "display_timing.h"
 #include "data_plane.h"
 #include <cassert>
 #include <cstdint>
-''' + helper + r'''
 int main() {
-    assert(display_ui_stale_at(false, 100, 101));
-    assert(!display_ui_stale_at(true, 0, 101));
-    assert(!display_ui_stale_at(true, 100, 1000100));
-    assert(!display_ui_stale_at(true, 100, 1000101));
-    assert(!display_ui_stale_at(true, 200, 100));
     using namespace coffee_display_timing;
+    assert(coffee_display_ui_stale(false));
+    assert(!coffee_display_ui_stale(true));
     DisplayOwner display;
     Input input = {30000100, 100, 0, 1, 30000, false, false, true, false};
     assert(coffee_display_plan(&display, &input).reason == PowerReason::Uart);

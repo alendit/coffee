@@ -520,8 +520,7 @@ extern "C" void *coffee_panel_service(void *workspace,
             update.surface = display_surface(canvas);
             turn->update = &update;
         }
-        bool ui_stale = display_ui_stale_at(
-            timing.ui_available, timing.ui_publish_us, timing.now_us);
+        bool ui_stale = coffee_display_timing::coffee_display_ui_stale(timing.ui_available);
         input = {
             timing.now_us, timing.uart_activity_us,
             wake_pending ? requested_wake_deadline_us : 0,
@@ -583,7 +582,7 @@ extern "C" void *coffee_panel_service(void *workspace,
         break;
     case Operation::Layout: {
         const auto timing = display_timing_snapshot();
-        input.stale = display_ui_stale_at(timing.ui_available, timing.ui_publish_us, timing.now_us);
+        input.stale = coffee_display_timing::coffee_display_ui_stale(timing.ui_available);
         display_render_pass(&canvas, layout.commands, layout.count, &layout.graph, *render_state);
         if (input.stale) canvas.drawCircle(canvas.width() - 90, 23, 3, kDisplayAmber);
         break;

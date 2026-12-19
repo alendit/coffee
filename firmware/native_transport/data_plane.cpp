@@ -75,9 +75,6 @@
 #include "coffee_ota_bootwatch.h"
 #include "display_wifi.h"
 
-extern "C" void coffee_uart_storage_queue_snapshot(uint32_t *depth,
-                                                      uint32_t *high_water,
-                                                      uint32_t *dropped);
 extern "C" bool coffee_uart_control_auto_stop_cancel(uint32_t owner_id);
 extern "C" bool coffee_uart_preinfusion_update(const char *shot_id,
     uint32_t generation, bool active, bool pump_enabled);

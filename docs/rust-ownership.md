@@ -95,6 +95,12 @@ error. The transaction verifies the partition before selecting it for boot.
   the claim token after a concurrent release and reacquisition by the
   same owner. The [program](../firmware/rust/control/program.rs) carries
   the active window and cleaning handoff.
+- [Status reads](../firmware/rust/storage/status_adapter.rs) sample the UART
+  history and shot queue before taking the data-plane lock. The recipe
+  request, storage health, log catalog, resource and telemetry counters
+  are copied during one critical section. The clock and telemetry queue
+  depth are sampled afterwards. Display staleness follows availability,
+  so an unchanged layout can remain visible across a client restart.
 - [Diagnostic history](../firmware/rust/transport/capture/history.rs)
   assigns a sequence to every accepted UART record under the capture
   lock. The storage worker can drain the raw history across client and
@@ -365,7 +371,6 @@ side consists only of bindings and platform operations.
 | --- | --- |
 | Platform resource setup and cleanup, binding and UART lifecycle handoffs | [Data-plane startup](../firmware/native_transport/data_plane_startup.inc.hpp), [workspace binding](../firmware/native_transport/coffee_machine_session.inc.h), [UART lifecycle](../firmware/native_transport/coffee_uart_lifecycle.inc.h) |
 | Display publication and BLE callback handling | [Display owner](../firmware/native_transport/data_plane_display_owner.inc.hpp), [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) |
-| Shared status assembly | [Status](../firmware/native_transport/data_plane_storage_status_api.inc.hpp) |
 
 The adapters must enforce initialization, alignment, lock scope and
 non-reentry. Rust lifetimes cannot enforce the end of a raw pointer loan

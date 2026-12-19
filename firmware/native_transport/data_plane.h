@@ -886,6 +886,9 @@ void coffee_data_plane_set_identity(const char *runtime_id,
                                     const char *firmware_revision,
                                     const char *transport_revision);
 #ifndef ESP_PLATFORM
+void coffee_log_snapshot_locked(coffee_data_plane_status_t *status);
+void coffee_storage_snapshot_locked(coffee_data_plane_status_t *status);
+void coffee_telemetry_snapshot_locked(coffee_data_plane_status_t *status);
 void coffee_data_plane_capture(const coffee_capture_record_t *record);
 #endif
 void coffee_data_plane_stop_input_run_begin(uint32_t run_generation,
@@ -927,14 +930,10 @@ bool coffee_data_plane_storage_failure_diagnostics(
 void coffee_telemetry_bind_locked(uint64_t now);
 uint64_t coffee_uart_activity_locked(void);
 uint32_t coffee_capture_drops_locked(void);
-void coffee_telemetry_snapshot_locked(coffee_data_plane_status_t *status);
 bool coffee_scale_loss_locked(coffee_shot_scale_event_t *event);
 bool coffee_pressure_loss_locked(coffee_pressure_event_t *event);
-void coffee_log_snapshot_locked(coffee_data_plane_status_t *status);
-void coffee_storage_snapshot_locked(coffee_data_plane_status_t *status);
 void coffee_storage_bind_locked(void);
 void coffee_storage_start_failed(const char *message);
-void coffee_resource_snapshot_locked(coffee_data_plane_status_t *status);
 // Returns 1 on admission, 0 when unavailable and 2 for invalid JSONL framing.
 uint8_t coffee_data_plane_resource_submit(const char *line, size_t length);
 bool coffee_data_plane_live_recipe(coffee_shot_recipe_t *recipe);

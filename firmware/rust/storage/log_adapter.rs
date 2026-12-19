@@ -48,8 +48,11 @@ pub(super) fn locked<T>(f: impl FnOnce(&mut Published) -> T) -> T {
     result
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_log_snapshot_locked(out: &mut DataPlaneStatus) {
+#[cfg_attr(
+    not(target_arch = "xtensa"),
+    unsafe(export_name = "coffee_log_snapshot_locked")
+)]
+pub(super) unsafe extern "C" fn snapshot_locked(out: &mut DataPlaneStatus) {
     // SAFETY: called by the status binding inside its existing critical section.
     unsafe { &*STATUS.0.get() }.snapshot(out);
 }

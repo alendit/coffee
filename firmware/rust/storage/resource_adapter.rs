@@ -26,8 +26,7 @@ pub(super) fn locked<T>(f: impl FnOnce(&mut Pool) -> T) -> T {
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_resource_snapshot_locked(out: &mut DataPlaneStatus) {
+pub(super) unsafe fn snapshot_locked(out: &mut DataPlaneStatus) {
     // The status binding already holds s_lock and initialized its output.
     unsafe { &*SHARED.0.get() }.snapshot(out);
 }

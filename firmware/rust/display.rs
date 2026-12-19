@@ -19,6 +19,13 @@ mod field {
     include!(concat!(env!("OUT_DIR"), "/display_fields.rs"));
 }
 
+// A retained layout stays installed until replacement or geometry reset.
+// Publication age is a diagnostic only, even after the client disconnects.
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn coffee_display_ui_stale(available: bool) -> bool {
+    !available
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn coffee_data_plane_sound_settings_set(volume: i32, muted: bool) -> bool {
     settings::set_sound(volume, muted)

@@ -36,10 +36,7 @@ inline uint64_t age_us(uint64_t timestamp, uint64_t now) {
     return now >= timestamp ? now - timestamp : 0;
 }
 
-inline bool ui_stale(bool available, uint64_t, uint64_t) {
-    // A retained layout stays installed until replacement or geometry reset.
-    return !available;
-}
+extern "C" bool coffee_display_ui_stale(bool available);
 
 enum class PowerReason : uint8_t { Idle, Uart, Manual, Ota, Restoring, KeptAwake };
 
