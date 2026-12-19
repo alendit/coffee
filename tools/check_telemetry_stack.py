@@ -301,6 +301,7 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     _verify_callbacks(objdump, elf, driver, [
         0,
         *(symbol(fn)[0] for fn in callbacks),
+        0x103,  # ESP_ERR_INVALID_STATE returned on a rejected subscription
     ])
     if manager_table[symbol("coffee_scale_task")[0]][1] != driver[0]:
         raise ValueError("unexpected scale task argument")
