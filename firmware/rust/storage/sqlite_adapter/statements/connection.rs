@@ -9,6 +9,7 @@ pub(in crate::storage) mod cache;
 mod debug;
 #[cfg(not(target_arch = "xtensa"))]
 mod history;
+#[cfg(not(target_arch = "xtensa"))]
 mod learning;
 mod recipes;
 pub(in crate::storage) use recipes::ProfileWrite;
@@ -50,11 +51,14 @@ unsafe extern "C" {
 }
 
 impl Store {
-    pub(in crate::storage) fn client(owner: Handle) -> Option<Self> {
-        let mut store = Self {
+    pub(in crate::storage) fn attach(owner: Handle) -> Self {
+        Self {
             task: unsafe { storage_task_id() },
             owner,
-        };
+        }
+    }
+    pub(in crate::storage) fn client(owner: Handle) -> Option<Self> {
+        let mut store = Self::attach(owner);
         store.available().then_some(store)
     }
 }

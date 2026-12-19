@@ -139,15 +139,6 @@ class StartupDiagnosticsNativeTests(unittest.TestCase):
             cursor = position + len(token)
         self.assertEqual(critical_depth, 0)
 
-        shot_start = source.index("bool initialize_shot_store(")
-        shot_end = source.index("\nbool initialize_storage(", shot_start)
-        shot_store = source[shot_start:shot_end]
-        self.assertLess(shot_store.index("sqlite_open_migration_enter"),
-                        shot_store.index("coffee_shot_store_open("))
-        self.assertLess(shot_store.index("coffee_shot_store_open("),
-                        shot_store.index("sqlite_open_migration_returned"))
-        self.assertIn("sqlite_store_ready", shot_store)
-
         storage_start = source.index("bool initialize_storage(")
         storage_end = source.index("\n}", storage_start)
         storage = source[storage_start:storage_end]

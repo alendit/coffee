@@ -13,7 +13,9 @@ bool coffee_recipes_seed_request(ShotRecipes *, coffee_recipe_event_t *);
 #endif
 const coffee_recipe_slot_t *coffee_recipes_slot(const ShotRecipes *, uint8_t);
 const coffee_recipe_status_t *coffee_recipes_status(const void *);
+#ifndef ESP_PLATFORM
 void coffee_recipes_select(const coffee_shot_recipe_t *, const coffee_profile_program_t *);
+#endif
 void coffee_cycle_event(CoffeeCycle *, coffee_brew_input_t *, void *,
     const coffee_recipe_event_t *, const coffee_profile_trace_entry_t *, const char *);
 bool coffee_cycle_drain(CoffeeCycle *, coffee_brew_input_t *, void *);

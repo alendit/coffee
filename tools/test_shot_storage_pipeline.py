@@ -1719,6 +1719,8 @@ int main() {
             extract_function(source, 'extern "C" bool coffee_data_plane_stop_learning_status('),
             '#include "data_plane_shot_state.inc.hpp"',
             '#include "data_plane_shot_store_events.inc.hpp"',
+            extract_function(source, "bool initialize_shot_store("),
+            extract_function(source, 'extern "C" int coffee_storage_directory('),
             extract(source, "struct TemperatureDisplayProfile {",
                     "struct TelemetryState {"),
             "BrewPumpDecisionScratch s_test_brew_pump_decision = {};"
@@ -2110,6 +2112,18 @@ static int xQueueReceive(QueueHandle_t queue, void *item, int) {
 }
 static uint64_t g_now_us = 9000000ULL;
 static uint64_t now_us() { return g_now_us; }
+#include <sys/stat.h>
+#include <errno.h>
+static const char *kShotDataDirectory;
+static const char *kShotDatabasePath;
+struct Stage { const char *name; const char *status; bool failed; };
+static Stage stages[8];
+static size_t stage_count;
+extern "C" void coffee_startup_diagnostics_checkpoint(const char *stage, const char *task,
+        const char *status, const char *error) {
+    assert(!strcmp(task,"storage") && stage_count < 8);
+    stages[stage_count++] = {stage, status, error && error[0]};
+}
 static void record_first_shot_store_failure(int, int) {}
 static void telemetry_mark_stop_input_gap(TelemetryState *, uint64_t) {}
 static void feed_lcc(TelemetryState *, const uint8_t *, size_t, uint64_t) {}
@@ -2205,13 +2219,6 @@ static void learning_receipt_case() {
     assert(read_thermal(&model) &&
            !model.pending && !model.reset_pending && !model.error[0] && model.loaded);
 
-    char error[COFFEE_SHOT_ERROR_BYTES + 20];
-    memset(error,'x',sizeof(error)-1);
-    error[sizeof(error)-1]=0;
-    set_temperature_learning_status(nullptr,true,error);
-    assert(read_thermal(&model));
-    assert(strlen(model.error) == COFFEE_SHOT_ERROR_BYTES-1 &&
-           model.error[COFFEE_SHOT_ERROR_BYTES-2] == 'x');
     assert(!coffee_data_plane_shot_submit(&temperature));
     assert(read_thermal(&model) &&
            !strcmp(model.error, "temperature learning reset unavailable"));
@@ -2260,8 +2267,53 @@ static bool shot_query_owner_notification_case() {
     if (mkdtemp(directory) == nullptr) return false;
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/db.sqlite3", directory);
-    if (coffee_shot_store_open(&storage.db, path) != SQLITE_OK) return false;
-
+    char missing[320];
+    snprintf(missing, sizeof(missing), "%s/absent/child", directory);
+    kShotDataDirectory = missing;
+    kShotDatabasePath = path;
+    stage_count = 0;
+    assert(!initialize_shot_store(storage, true));
+    assert(!storage.db.ready && storage.retry_at_us == now_us() + 5000000ULL);
+    assert(stage_count == 2 && !strcmp(stages[0].name,"sqlite_directory_enter") &&
+           !strcmp(stages[1].name,"sqlite_directory_returned") &&
+           !strcmp(stages[1].status,"degraded") && stages[1].failed);
+    coffee_temperature_learning_runtime_status_t cold = {};
+    assert(read_thermal(&cold) && !cold.loaded &&
+           !strcmp(cold.error,s_status.shot_store_error) &&
+           !strncmp(cold.error,"database directory: errno ",26));
+    kShotDataDirectory = directory;
+    stage_count = 0;
+    assert(initialize_shot_store(storage, true));
+    assert(storage.db.ready && !storage.retry_at_us && s_status.shot_store_state == 1 &&
+           !s_status.shot_store_error[0]);
+    const char *expected[] = {"sqlite_directory_enter", "sqlite_open_migration_enter",
+        "sqlite_open_migration_returned", "sqlite_selected_recipe_enter", "sqlite_store_ready"};
+    assert(stage_count == 5);
+    for (size_t i = 0; i < stage_count; ++i) {
+        assert(!strcmp(stages[i].name, expected[i]) && !stages[i].failed);
+        assert(!strcmp(stages[i].status, i == 2 || i == 4 ? "ok" : "enter"));
+    }
+    assert(read_thermal(&cold) && cold.loaded && !cold.error[0]);
+    assert(initialize_shot_store(storage, true) && stage_count == 5);
+    auto *seed = static_cast<sqlite3 *>(coffee_shot_store_test_db(&storage.db));
+    // The row passes SQLite's schema checks but cannot fit Coffee's
+    // profile key. Validation revokes the connection during restore.
+    assert(sqlite3_exec(seed, "INSERT INTO stop_learning_state VALUES"
+        "(1,1,1,hex(zeroblob(192)),0,'')", nullptr, nullptr, nullptr) == SQLITE_OK);
+    coffee_shot_store_close(&storage.db);
+    stage_count = 0;
+    assert(!initialize_shot_store(storage, true));
+    assert(!storage.db.ready && storage.retry_at_us == now_us() + 5000000ULL);
+    assert(s_status.shot_store_state == 2 && strstr(s_status.shot_store_error, "validate stop"));
+    assert(stage_count == 5 && stages[4].failed && !strcmp(stages[4].status, "degraded"));
+    coffee_stop_learning_runtime_status_t invalid = {};
+    assert(coffee_data_plane_stop_learning_status(&invalid) && !invalid.loaded);
+    assert(read_thermal(&cold) && !cold.loaded);
+    assert(coffee_shot_store_open(&storage.db, path) == SQLITE_OK);
+    seed = static_cast<sqlite3 *>(coffee_shot_store_test_db(&storage.db));
+    assert(sqlite3_exec(seed, "DELETE FROM stop_learning_state", nullptr, nullptr, nullptr) == SQLITE_OK);
+    coffee_shot_store_close(&storage.db);
+    assert(initialize_shot_store(storage, false) && !storage.retry_at_us && stage_count == 5);
     static char query_json[COFFEE_SHOT_JOB_RESULT_MAX] = {};
     storage.json = query_json;
     learning_receipt_case();
@@ -2285,6 +2337,10 @@ static bool shot_query_owner_notification_case() {
     strcpy(close.start.recipe_id, "standard");
     close.start.recipe_revision = 1;
     assert(coffee_db_fit_begin(&storage.db, &storage.query, sizeof(storage.query), &close));
+    // A redundant startup cannot borrow the query slot during a fit.
+    const auto checkpoints_before = stage_count;
+    assert(initialize_shot_store(storage, true) && stage_count == checkpoints_before);
+    assert(coffee_db_fit_pending(&storage.db));
     // A competing request receives a busy receipt without clobbering
     // the fit or the queued request. Its wake belongs to that request.
     auto busy = request;
@@ -4623,10 +4679,20 @@ static bool replay_client_during_shot(TelemetryState &telemetry, FakeQueue &queu
     assert(read_thermal(&thermal) &&
            thermal.reset_pending && !thermal.pending && thermal.loaded &&
            !strcmp(thermal.error, "shot database is unavailable"));
-    assert(coffee_shot_store_open(&db, path) == SQLITE_OK);
-    coffee_profile_program_t reopened_program = {};
-    assert(coffee_db_selection(&db, &saved, &reopened_program) == SQLITE_OK &&
-        saved.revision == 2 && saved.pump_strength_percent == 65);
+    // Clear just the projection. Restoration must read the persisted
+    // revision, even if a different choice is visible before reopen.
+    s_recipes.seed_selected() = {};
+    kShotDatabasePath = path;
+    kShotDataDirectory = dir;
+    stage_count = 0;
+    assert(initialize_shot_store(storage, false));
+    assert(stage_count == 0 && db.ready && !storage.retry_at_us);
+    assert(read_thermal(&thermal) && thermal.loaded && thermal.reset_pending &&
+           !strcmp(thermal.error, "shot database is unavailable"));
+    assert(s_recipes.selected().recipe.revision == 2 &&
+           s_recipes.selected().recipe.pump_strength_percent == 65);
+    issue(COFFEE_SHOT_REQUEST_TEMPERATURE_LEARNING_RESET, "revision");
+    assert(read_thermal(&thermal) && thermal.loaded && !thermal.reset_pending && !thermal.error[0]);
     assert(coffee_shot_store_shot_detail(&db, id, &shot) == SQLITE_OK && shot.recipe.revision == 1);
     // The queued profile is a separate allocation. Check the source
     // document survives a multi-chunk round trip and the response NUL.
@@ -4677,9 +4743,19 @@ static bool replay_client_during_shot(TelemetryState &telemetry, FakeQueue &queu
               revision ? "\"pump_strength_percent\":83" : "\"pump_strength_percent\":47");
         edit.profile = nullptr;
     }
+    // Losing the selected row must fail the whole restore, leaving
+    // the machine's last published program intact until retry.
+    auto *catalogue = static_cast<sqlite3 *>(coffee_shot_store_test_db(&db));
+    assert(sqlite3_exec(catalogue, "DELETE FROM selected_recipe", nullptr, nullptr, nullptr) == SQLITE_OK);
     reset_job_slots();
     storage.json = nullptr;
     coffee_shot_store_close(&db);
+    assert(!initialize_shot_store(storage, true));
+    assert(!db.ready && storage.retry_at_us == now_us() + 5000000ULL &&
+           s_status.shot_store_state == 2 && strstr(s_status.shot_store_error, "selected recipe read failed"));
+    assert(stage_count == 5 && stages[4].failed &&
+           !strcmp(stages[4].name, "sqlite_selected_recipe_returned"));
+    assert(s_recipes.selected().recipe.revision == 2 && s_recipes.selected().recipe.pump_strength_percent == 65);
     unlink(path);
     rmdir(dir);
     return true;

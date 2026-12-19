@@ -290,8 +290,8 @@ def verify(rust):
     callbacks = reachable([roots[io.TASK]["address"]])
     destinations = {target for pc in callbacks for target in graph[pc]["callees"]}
     linked = {graph.get(pc, rust["functions"].get(pc, {})).get("name") for pc in destinations}
-    required = {"coffee_db_close", "coffee_db_apply", "coffee_sql_revoke",
-                "sqlite3_vfs_register", "coffee_db_open", "coffee_debug_store",
+    required = {sqlite.STORE + "close", "coffee_db_apply", "coffee_sql_revoke",
+                "sqlite3_vfs_register", "coffee_db_start", "coffee_debug_store",
                 "coffee_sqlite_vfs_error_scope_begin", "coffee_sqlite_vfs_error_scope_end",
                 "sqlite3_config", "sqlite3_extended_errcode", "sqlite3_log",
                 "sqlite3_initialize", "sqlite3_shutdown", "sqlite3_db_config",
@@ -299,7 +299,7 @@ def verify(rust):
                 "sqlite3MemInit", "memsys5Init", "sqlite3MemShutdown", "memsys5Shutdown",
                 "sqlite3BeginBenignMalloc", "sqlite3EndBenignMalloc",
                 "coffee_db_fit_begin", "coffee_db_fit_pending", "coffee_db_fit_next",
-                "coffee_db_query", "coffee_db_selection", "coffee_net_spawn",
+                "coffee_db_query", "coffee_net_spawn",
                 "coffee_net_delete_task", "coffee_net_alloc", "coffee_net_free",
                 "coffee_net_queue", "coffee_net_delete_queue",
                 io.DISPATCH, "coffee_storage_take", "coffee_storage_deliver",
@@ -312,6 +312,15 @@ def verify(rust):
                 "esp_ota_set_boot_partition", "esp_ota_mark_app_valid_cancel_rollback"}
     if missing := (required | sqlite.SCALARS | sqlite.BINDINGS) - linked:
         raise ValueError(f"missing storage application paths to {sorted(missing)}")
+    start = reachable(pc for pc in callbacks if graph[pc]["name"] == "coffee_db_start")
+    boot = {graph.get(t, rust["functions"].get(t, {})).get("name")
+            for pc in start for t in graph[pc]["callees"]}
+    required = {sqlite.OPEN, sqlite.STORE + "close", "coffee_slot_lock",
+                "coffee_storage_directory", "coffee_startup_diagnostics_checkpoint",
+                "set_shot_store_health", "coffee_storage_detail", "coffee_brew_tick",
+                "coffee::pump::state::select_recipe"}
+    if missing := required - boot:
+        raise ValueError(f"unverified database startup operations: {sorted(missing)}")
     fit = reachable(pc for pc in callbacks if graph[pc]["name"] == "coffee_db_fit_next")
     if not {"coffee_slot_lock", "coffee_storage_detail"} <= {graph[pc]["name"] for pc in fit}:
         raise ValueError("unverified thermal calibration publication")
@@ -319,7 +328,7 @@ def verify(rust):
     effects = {graph.get(t, rust["functions"].get(t, {})).get("name")
                for pc in query for t in graph[pc]["callees"]}
     required = {"coffee_slot_lock", "coffee_slot_alloc", "coffee_slot_free", "coffee_slot_clock",
-                "coffee_storage_detail", "coffee_storage_health", "coffee_recipes_select",
+                "coffee_storage_detail", "coffee_storage_health", "coffee::pump::state::select_recipe",
                 "coffee_data_plane_control_owner_wake_ui"}
     if missing := required - effects:
         raise ValueError(f"unverified query operations: {sorted(missing)}")
@@ -334,7 +343,7 @@ def verify(rust):
                 "coffee::ota::record::select", "coffee::ota::media::read", "fread"}
     if missing := required - effects_at_mount:
         raise ValueError(f"missing update mount paths to {sorted(missing)}")
-    if effects_at_mount & {"coffee_db_open", "sqlite3_open_v2", *xt.JOURNAL_WRITE,
+    if effects_at_mount & {"coffee_db_start", "sqlite3_open_v2", *xt.JOURNAL_WRITE,
                            *(xt.NVS_WRITE - xt.NVS_READ)}:
         raise ValueError("update mount holds journal or NVS frames over storage writes")
     # Check every storage-worker driver from its production caller, even

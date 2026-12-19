@@ -16,6 +16,7 @@ extern "C" void *coffee_sql_heap(int *bytes) {
 #endif
 }
 
+#ifndef ESP_PLATFORM
 extern "C" int coffee_shot_store_open(coffee_shot_store_t *store, const char *path) {
     return coffee_db_open(storage_task_id(), store, path, path ? strnlen(path, 512) : 0);
 }
@@ -24,6 +25,7 @@ extern "C" void coffee_shot_store_close(coffee_shot_store_t *store) {
     coffee_db_close(storage_task_id(), store);
 }
 
+#endif
 extern "C" int coffee_shot_store_extended_error(coffee_shot_store_t *store, int fallback) {
     return coffee_db_extended_error(storage_task_id(), store, fallback);
 }

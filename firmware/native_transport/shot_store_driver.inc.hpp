@@ -1,6 +1,8 @@
 extern "C" {
+#ifndef ESP_PLATFORM
 int coffee_db_open(void *, coffee_shot_store_t *, const char *, size_t);
 void coffee_db_close(void *, coffee_shot_store_t *);
+#endif
 int coffee_db_extended_error(void *, coffee_shot_store_t *, int);
 bool coffee_db_current(void *, const coffee_shot_store_t *);
 int coffee_db_apply(void *, coffee_shot_store_t *, const coffee_shot_event_t *,

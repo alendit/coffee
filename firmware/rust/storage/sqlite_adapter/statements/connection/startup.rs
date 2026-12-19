@@ -210,6 +210,7 @@ impl Store {
     }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_db_open(
     task: Handle,
@@ -228,6 +229,7 @@ unsafe extern "C" fn coffee_db_open(
     Store { task, owner }.open(path)
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_db_close(task: Handle, owner: Handle) {
     Store { task, owner }.close()

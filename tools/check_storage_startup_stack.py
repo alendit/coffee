@@ -20,11 +20,12 @@ import sys
 from pathlib import Path
 
 if __package__:
-    from . import check_rust_stack as rust_stack
+    from . import check_rust_stack as rust_stack, check_sqlite_stack as sqlite
     from .data_plane_source import read_data_plane_source, read_data_plane_units
     from .native_source import read_native_source, read_native_units
 else:
     import check_rust_stack as rust_stack
+    import check_sqlite_stack as sqlite
     from data_plane_source import read_data_plane_source, read_data_plane_units
     from native_source import read_native_source, read_native_units
 
@@ -72,7 +73,6 @@ FUNCTION_MATCHERS = {
     "recover_delivery": lambda name: name == "<coffee::storage::delivery_adapter::Delivery>::recover",
     "report_delivery": lambda name: name == "<coffee::storage::delivery_adapter::Delivery>::report",
     "coffee_storage_health": lambda name: name == "coffee_storage_health",
-    "coffee_db_selection": lambda name: name == "coffee_db_selection",
     "storage_capture": lambda name: "storage_capture(" in name,
     "storage_shot_service": lambda name: "storage_shot_service(" in name,
     # Xtensa nm leaves those $constprop clones mangled.
@@ -101,12 +101,10 @@ FUNCTION_MATCHERS = {
         "set_job(unsigned long, unsigned char, char const*)") or
         re.fullmatch(r"_ZN12_GLOBAL__N_17set_jobEmhPKc\$constprop\$[0-9]+", name),
     "coffee_job_status": lambda name: name == "coffee_job_status",
-    "set_shot_store_health": lambda name: name.endswith(
-        "set_shot_store_health(unsigned char, char const*)"),
-    "coffee_shot_store_open": lambda name: name == "coffee_shot_store_open",
+    "set_shot_store_health": lambda name: name == "set_shot_store_health",
     "coffee_db_query": lambda name: name == "coffee_db_query",
     "coffee_db_apply": lambda name: name == "coffee_db_apply",
-    "coffee_db_open": lambda name: name == "coffee_db_open",
+    "coffee_db_start": lambda name: name == "coffee_db_start",
     "sqlite3_prepare_v2": lambda name: name == "sqlite3_prepare_v2",
     "sqlite3LockAndPrepare": lambda name: name == "sqlite3LockAndPrepare",
     "sqlite3Prepare": lambda name: name == "sqlite3Prepare",
@@ -120,7 +118,6 @@ FUNCTION_MATCHERS = {
     "ota_record_crc32": lambda name: name == "coffee_ota_record_crc32",
     "coffee_db_fit_next": lambda name: name == "coffee_db_fit_next",
     "coffee_db_fit_begin": lambda name: name == "coffee_db_fit_begin",
-    "coffee_shot_store_temperature_learning_load": lambda name: name == "coffee_shot_store_temperature_learning_load",
     "sqlite3_step": lambda name: name == "sqlite3_step",
     "coffee_uart_log_files": lambda name: name == "coffee_uart_log_files",
     "coffee_uart_recipe_selected": lambda name: name == "coffee_uart_recipe_selected",
@@ -141,7 +138,8 @@ COMPILED_FRAME_BUDGETS = {
     "storage_service": 256,
     "initialize_storage": 384,
     "coffee_update_mount": 512,
-    "initialize_shot_store": 512,
+    "initialize_shot_store": 128,
+    "coffee_db_start": 512,
     "process_ota_command": 512,
     "coffee_receive_execute": 512,
     **dict.fromkeys(sorted(rust_stack.SLOT_DRIVERS), 256),
@@ -172,10 +170,8 @@ COMPILED_FRAME_BUDGETS = {
     # The thermal close fitter is worker-only and must not inflate the always-on
     # event handler frame. Its target frame is checked with the recovery path.
     "coffee_db_query": 512,
-    "coffee_db_selection": 128,
     "coffee_db_fit_next": 512,
     "coffee_db_fit_begin": 256,
-    "coffee_shot_store_temperature_learning_load": 128,
     "sqlite3_step": 256,
     "status_error": 256,
     "set_job": 256,
@@ -234,10 +230,8 @@ CALL_EDGES = (
     ("coffee_storage_health", "set_shot_store_health"),
     ("storage_shot_service", "coffee_db_fit_next"),
     ("storage_shot_query", "coffee_db_query"),
-    ("initialize_shot_store", "coffee_db_selection"),
     ("set_job", "coffee_job_status"),
-    ("initialize_shot_store", "coffee_shot_store_open"),
-    ("coffee_shot_store_open", "coffee_db_open"),
+    ("initialize_shot_store", "coffee_db_start"),
     ("sqlite3_prepare_v2", "sqlite3LockAndPrepare"),
     ("sqlite3LockAndPrepare", "sqlite3Prepare"),
     ("sqlite3Prepare", "sqlite3RunParser"),
@@ -283,28 +277,28 @@ SHOT_LOSS_PATHS = tuple(
 
 STARTUP_PATH = (
     "storage_dispatch", "initialize_storage", "initialize_shot_store",
-    "coffee_shot_store_open", "coffee_db_open",
+    "coffee_db_start",
     "sqlite3_prepare_v2", "sqlite3LockAndPrepare", "sqlite3Prepare",
     "sqlite3RunParser", "sqlite3Parser", "sqlite3Pragma",
 )
 
 STAGING_PREPARE_PATH = (
     "storage_dispatch", "initialize_storage", "initialize_shot_store",
-    "coffee_shot_store_open", "coffee_db_open",
+    "coffee_db_start",
     "sqlite3_prepare_v2", "sqlite3LockAndPrepare",
     "sqlite3Prepare", "sqlite3RunParser", "sqlite3Parser",
 )
 
 RETRY_MOUNT_PATH = (
     "storage_dispatch", "storage_service", "initialize_storage",
-    "initialize_shot_store", "coffee_shot_store_open", "coffee_db_open",
+    "initialize_shot_store", "coffee_db_start",
     "sqlite3_prepare_v2", "sqlite3LockAndPrepare",
     "sqlite3Prepare", "sqlite3RunParser", "sqlite3Parser", "sqlite3Pragma",
 )
 
 RETRY_STORE_PATH = (
     "storage_dispatch", "storage_service", "initialize_shot_store",
-    "coffee_shot_store_open", "coffee_db_open",
+    "coffee_db_start",
     "sqlite3_prepare_v2", "sqlite3LockAndPrepare", "sqlite3Prepare",
     "sqlite3RunParser", "sqlite3Parser", "sqlite3Pragma",
 )
@@ -530,9 +524,8 @@ def _source_callers():
         "process_ota_command": (
             ("data_plane_ota_processing.inc.hpp",
              "void process_ota_command("),),
-        "coffee_shot_store_open": (
-            ("shot_store_lifecycle.inc.hpp",
-             'extern "C" int coffee_shot_store_open('),),
+        "initialize_shot_store": (
+            ("data_plane_shot_store_init.inc.hpp", "bool initialize_shot_store("),),
         "storage_shot_query": (
             ("data_plane_storage_worker.inc.hpp", "bool storage_shot_query("),),
     }
@@ -665,9 +658,6 @@ def _max_compiled_path_depth(frame_sizes, paths):
 
 
 HISTORY_QUERIES = ("coffee_db_query", "coffee_db_fit_next")
-RECIPE_QUERIES = ("coffee_db_selection",)
-LEARNING_QUERIES = ("coffee_shot_store_stop_learning_load",
-                    "coffee_shot_store_temperature_learning_load")
 DEBUG_QUERIES = ("coffee_debug_store",)
 
 
@@ -702,7 +692,7 @@ def _shot_query_owner_depth(frame_sizes, outer):
     sql = max(frame_sizes["sqlite3_step"],
               sum(frame_sizes[key] for key in SHOT_STORE_SQL_PREPARE_PATH))
     retained = max(frame_sizes[key] for key in (
-        *RECIPE_QUERIES, *LEARNING_QUERIES, *DEBUG_QUERIES, *HISTORY_QUERIES))
+        *DEBUG_QUERIES, *HISTORY_QUERIES))
     return (outer + frame_sizes["storage_shot_service"]
             + frame_sizes["storage_shot_query"] + sql + retained)
 
@@ -792,11 +782,11 @@ def _statement_prefixes(rust):
     """Require the second leg of each selected statement operation in the ELF."""
     graph = rust["functions"]
     result = {}
-    loans = (("coffee_db_open", "sqlite3_open_v2"),
-             ("coffee_db_open", "sqlite3_step"),
-             ("coffee_db_open", "sqlite3_finalize"),
-             ("coffee_db_open", "sqlite3_prepare_v2"),
-             ("coffee_db_open", "coffee_sql_stage"),
+    loans = (("coffee_db_start", "sqlite3_open_v2"),
+             ("coffee_db_start", "sqlite3_step"),
+             ("coffee_db_start", "sqlite3_finalize"),
+             ("coffee_db_start", "sqlite3_prepare_v2"),
+             ("coffee_db_start", "coffee_sql_stage"),
              ("coffee_db_apply", "sqlite3_finalize"),
              ("coffee_db_apply", "sqlite3_close"),
              ("coffee_db_apply", "sqlite3_shutdown"),
@@ -810,7 +800,7 @@ def _statement_prefixes(rust):
              ("coffee_db_apply", "coffee_sqlite_vfs_error_scope_end"))
     # Each public owner has to reach all three phases of its own loan.
     # A linked step through another operation cannot witness this one.
-    loans += tuple((entry, target) for entry in (*RECIPE_QUERIES, *LEARNING_QUERIES, *DEBUG_QUERIES, *HISTORY_QUERIES)
+    loans += tuple((entry, target) for entry in (*DEBUG_QUERIES, *HISTORY_QUERIES)
                    for target in ("sqlite3_prepare_v2", "sqlite3_step", "sqlite3_finalize"))
     # The worker now runs every admitted query under one typed loan.
     # Include the blob and real parameters of profile revisions.
@@ -818,25 +808,50 @@ def _statement_prefixes(rust):
         "sqlite3_bind_blob", "sqlite3_bind_double", "sqlite3_bind_text",
         "sqlite3_bind_int64", "sqlite3_column_blob", "sqlite3_column_text",
         "sqlite3_column_double", "sqlite3_column_int64"))
-    loans += (("coffee_db_selection", "sqlite3_column_blob"),)
+    # Migrating the schema also prepares and steps statements. Demand a
+    # separate path through the linked restore call for each saved value.
+    restore = "<coffee::storage::restore::Startup>::restore"
+
+    def descendants(entry):
+        pending = [pc for pc, fn in graph.items() if fn["name"] == entry]
+        if len(pending) != 1:
+            raise ValueError(f"missing or ambiguous SQLite owner {entry}")
+        seen = set()
+        while pending:
+            pc = pending.pop()
+            if pc not in seen and pc in graph:
+                seen.add(pc)
+                pending.extend(graph[pc]["callees"])
+        return [graph[pc] for pc in seen]
+
+    start = {node["name"] for node in descendants("coffee_db_start")}
+    if not {restore, sqlite.OPEN} <= start:
+        raise ValueError("unverified database opening and restore")
+    opened = {target for node in descendants(sqlite.OPEN)
+              for target in node["platform_callees"].values()}
+    if missing := {target for source, target in loans if source == "coffee_db_start"} - opened:
+        raise ValueError(f"unverified SQLite opening operations: {sorted(missing)}")
+    reads = {node["name"] for node in descendants(restore)}
+    for operation in ("selected", "load_program", "load_stop", "load_temperature"):
+        entry = sqlite.STORE + operation
+        if entry not in reads:
+            raise ValueError(f"unverified restore read {operation}")
+        phases = {"sqlite3_prepare_v2", "sqlite3_step", "sqlite3_finalize"}
+        if operation == "load_program":
+            phases.add("sqlite3_column_blob")
+        calls = {target for node in descendants(entry)
+                 for target in node["platform_callees"].values()}
+        if missing := phases - calls:
+            raise ValueError(f"unverified SQLite restore loan {entry}: {sorted(missing)}")
+    loans += (("coffee_db_start", "sqlite3_column_blob"),)
     loans += tuple(("coffee_db_fit_next", target) for target in (
         "sqlite3_bind_text", "sqlite3_bind_int64", "sqlite3_column_int64",
         "sqlite3_column_blob", "sqlite3_column_text"))
     loans += tuple(("coffee_debug_store", target)
                    for target in ("sqlite3_bind_blob", "sqlite3_reset", "sqlite3_clear_bindings"))
     for bridge, target in loans:
-        todo = [pc for pc, node in graph.items() if node["name"] == bridge]
-        seen = set()
-        while todo:
-            pc = todo.pop()
-            if pc in seen or pc not in graph:
-                continue
-            seen.add(pc)
-            node = graph[pc]
-            if target in node["platform_callees"].values():
-                break
-            todo.extend(node["callees"])
-        else:
+        if not any(target in node["platform_callees"].values()
+                   for node in descendants(bridge)):
             raise ValueError(f"unverified SQLite loan {bridge} -> {target}")
         result[bridge] = rust["retained_at_callback_bytes"][bridge]
     return result
@@ -899,7 +914,7 @@ def verify_shot_depths(rust, read_entry):
     for name in {*SQL_EXECUTE, *THERMAL_FIT_SELECT_PATH, "sqlite3_step"}:
         frames[name] = read_entry(name, FUNCTION_MATCHERS[name])
     for name in ("coffee_db_apply", "coffee_storage_take", "coffee_db_fit_begin",
-                 *RECIPE_QUERIES, *LEARNING_QUERIES, *DEBUG_QUERIES, *HISTORY_QUERIES):
+                 *DEBUG_QUERIES, *HISTORY_QUERIES):
         frames[name] = max(rust["entry_peaks_bytes"][name],
                            rust["retained_at_callback_bytes"][name])
     # Charge the dispatch frame even if a future compiler emits a tail call.
@@ -1099,8 +1114,8 @@ def _check_elf(elf, toolchain_dir, rust=None):
         tasks.verify_port_layout(objdump, elf, all_symbols)
     prefixes = _statement_prefixes(rust)
     # This prefix already includes the Rust entry frame. Reuse its
-    # maximum across open, migration and cached statement preparation.
-    frame_sizes["coffee_db_open"] = prefixes["coffee_db_open"]
+    # maximum across open, migration, statement preparation and restore.
+    frame_sizes["coffee_db_start"] = prefixes["coffee_db_start"]
     owner = rust["retained_at_callback_bytes"]["coffee_storage_task"]
     table = tasks._select_symbol(all_symbols, "storage driver",
                                  lambda name: name.endswith("::storage_driver"))
@@ -1113,7 +1128,7 @@ def _check_elf(elf, toolchain_dir, rust=None):
                  "coffee_storage_take", "coffee_db_fit_begin"):
         frame_sizes[name] = max(rust["entry_peaks_bytes"][name],
                                 rust["retained_at_callback_bytes"][name])
-    for entry in ("coffee_db_apply", *RECIPE_QUERIES, *LEARNING_QUERIES, *DEBUG_QUERIES, *HISTORY_QUERIES):
+    for entry in ("coffee_db_apply", *DEBUG_QUERIES, *HISTORY_QUERIES):
         frame_sizes[entry] = max(prefixes[entry], rust["entry_peaks_bytes"][entry])
 
     def selected_path_depth(path):
@@ -1227,7 +1242,7 @@ def _check_elf(elf, toolchain_dir, rust=None):
     print("  cached TEMP statement compilation depth: %d B" %
           staging_prepare_depth)
     print("  SQLite open owner retains up to %d B before driver calls" %
-          prefixes["coffee_db_open"])
+          prefixes["coffee_db_start"])
     print("  mount-retry SQLite depth (wrapper+loop conservative): %d B" %
           retry_mount_depth)
     print("  store-retry SQLite depth (wrapper+loop conservative): %d B" %

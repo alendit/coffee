@@ -2524,10 +2524,8 @@ int main() {
             "void touch_event_store(const coffee_touch_event_t *event)")
         touch_end = data_plane.index('\nextern "C" int coffee_touch_service(', touch_start)
         touch_producer = data_plane[touch_start:touch_end]
-        health_start = data_plane.index("void set_shot_store_health(")
-        health_end = data_plane.index(
-            "\nvoid set_stop_learning_status(", health_start)
-        shot_store_health = data_plane[health_start:health_end]
+        shot_store_health = extract_function(
+            data_plane, 'extern "C" void set_shot_store_health(')
 
         ble = read_native_source((CORE_DIR / "coffee_ble.c"))
         publish_start = ble.index(
@@ -3474,9 +3472,7 @@ int main() {
 
     def test_capture_jsonl_reuses_serial_storage_owner_scratch(self):
         source = read_native_source("data_plane.cpp")
-        write_start = source.index("void write_record(")
-        write_end = source.index("\nbool initialize_shot_store(", write_start)
-        write_code = source[write_start:write_end]
+        write_code = extract_function(source, "void write_record(")
         capture_batch_start = source.index("bool storage_capture(")
         capture_batch_end = source.index(
             "\n__attribute__((noinline))\nvoid storage_shot_service(",

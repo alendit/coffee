@@ -187,13 +187,15 @@ impl Store {
     }
     // A selected revision cannot be published without its validated
     // program. Both outputs are part of the task's one reserved arena.
-    pub(super) fn selection(
+    #[cfg(any(feature = "machine-host", target_arch = "xtensa"))]
+    pub(super) fn selection<'a>(
         &mut self,
-        r: &mut MaybeUninit<Recipe>,
+        r: &'a mut MaybeUninit<Recipe>,
         program: &mut Program,
-    ) -> Result {
+    ) -> Result<&'a Recipe> {
         let selected = self.selected(r)?;
-        self.load_program(selected, program)
+        self.load_program(selected, program)?;
+        Ok(selected)
     }
 
     pub(super) fn selected<'a>(

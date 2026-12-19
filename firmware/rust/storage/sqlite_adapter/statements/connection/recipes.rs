@@ -1,16 +1,19 @@
 //! Decode the synchronous storage queue ABI. No input pointer or borrowed
 //! SQLite storage is retained. The large outputs stay in the caller's PSRAM.
+use super::MISUSE;
 #[cfg(not(target_arch = "xtensa"))]
 use super::identifier;
-use super::{Handle, MISUSE, Store};
 #[cfg(not(target_arch = "xtensa"))]
-use crate::snapshots::RecipePage;
+use super::{Handle, Store};
+#[cfg(not(target_arch = "xtensa"))]
+use crate::snapshots::{Recipe, RecipePage};
 use crate::{
     brew::profile::Program,
-    snapshots::Recipe,
     storage::recipes::{MAX_TEXT, Profile},
 };
-use core::{mem::MaybeUninit, slice};
+#[cfg(not(target_arch = "xtensa"))]
+use core::mem::MaybeUninit;
+use core::slice;
 
 #[cfg(not(target_arch = "xtensa"))]
 use crate::storage::sqlite_adapter::RecipeEdit as Input;
@@ -51,6 +54,7 @@ impl Program {
     }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 fn result(
     owner: Handle,
     out: Option<&mut MaybeUninit<Recipe>>,
@@ -112,20 +116,7 @@ unsafe extern "C" fn coffee_shot_store_recipe_archive(
     store.archive(&id, expected).err().unwrap_or(0)
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_db_selection(
-    owner: Handle,
-    out: Option<&mut MaybeUninit<Recipe>>,
-    program: Option<&mut MaybeUninit<Program>>,
-) -> i32 {
-    result(owner, out, |store, r| {
-        if store.fit_slot().is_some() {
-            return Err(5);
-        }
-        store.selection(r, zero_program(program.ok_or(MISUSE)?))
-    })
-}
-
+#[cfg(not(target_arch = "xtensa"))]
 fn zero_program(out: &mut MaybeUninit<Program>) -> &mut Program {
     unsafe {
         out.as_mut_ptr().write_bytes(0, 1);

@@ -1,3 +1,4 @@
+pub(in crate::storage) mod restore;
 use super::{RECIPE_CREATE, RECIPE_REVISE, REVIEW_SAVE, Request};
 use crate::{
     brew::profile::Program,

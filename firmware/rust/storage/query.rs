@@ -28,9 +28,7 @@ impl Publication<'_> {
     fn apply(self, job: u32) {
         match self {
             Self::None => (),
-            Self::Selection(recipe, program) => {
-                crate::pump::state::coffee_recipes_select(recipe, program)
-            }
+            Self::Selection(recipe, program) => crate::pump::state::select_recipe(recipe, program),
             Self::Stop(state) => learning::stop(Some(state), None),
             Self::Temperature(state) => learning::temperature(job, Some(state), None),
         }
@@ -170,8 +168,7 @@ impl Request {
             RECIPE_ARCHIVE => {
                 db.archive(&self.id, self.revision)?;
                 let (dest, program) = scratch.selection();
-                let selected = db.selected(dest)?;
-                db.load_program(selected, program)?;
+                let selected = db.selection(dest, program)?;
                 *publication = Publication::Selection(selected, program);
                 Object(Response::Archived(&self.id))
             }

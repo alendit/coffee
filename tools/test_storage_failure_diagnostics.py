@@ -52,8 +52,7 @@ class StorageFailureDiagnosticTests(unittest.TestCase):
             'extern "C" __attribute__((noinline)) bool\n'
             "coffee_data_plane_storage_failure_diagnostics(",
             'extern "C" bool coffee_data_plane_resource_submit(')
-        capture_writer = extract(source, "void write_record(",
-                                 "bool initialize_shot_store(")
+        capture_writer = extract_function(source, "void write_record(")
         shot_failure = extract_function(source, 'extern "C" void coffee_storage_failure(')
         harness = r'''#include "data_plane.h"
 #include "shot_store.h"

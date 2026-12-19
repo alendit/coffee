@@ -54,15 +54,6 @@ struct ShotStorage {
     coffee_shot_store_t db;
     uint64_t retry_at_us;
     char *json;
-    union {
-        // The task passes the arena by address. Only completed receipt
-        // fields are visible outside the Rust storage owner.
-        alignas(uint64_t) uint8_t bytes[COFFEE_SHOT_QUERY_BYTES];
-        struct {
-            coffee_shot_recipe_t recipe;
-            coffee_profile_program_t program;
-        } selection;
-        coffee_stop_learning_state_t stop_learning;
-        coffee_temperature_learning_state_t temperature_learning;
-    } query;
+    // Only the Rust worker can borrow a typed view of this arena.
+    alignas(uint64_t) uint8_t query[COFFEE_SHOT_QUERY_BYTES];
 };

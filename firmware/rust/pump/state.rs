@@ -418,8 +418,11 @@ impl State {
 // and running programs stay in their own slots.
 #[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
 #[inline(never)]
-#[unsafe(no_mangle)]
-pub(crate) extern "C" fn coffee_recipes_select(
+#[cfg_attr(
+    not(target_arch = "xtensa"),
+    unsafe(export_name = "coffee_recipes_select")
+)]
+pub(crate) extern "C" fn select_recipe(
     recipe: &crate::snapshots::Recipe,
     program: &crate::brew::profile::Program,
 ) {

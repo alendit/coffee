@@ -715,15 +715,6 @@ int coffee_data_plane_process_shot_event(
             !coffee_db_fit_pending(&storage.db)) return 0;
     }
     while (coffee_db_fit_pending(&storage.db)) {
-        // Even after yielding a page, startup readers must not be able
-        // to overwrite the task's PSRAM accumulators.
-        auto &q = storage.query;
-        if (coffee_db_selection(&storage.db, &q.selection.recipe,
-                &q.selection.program) != SQLITE_BUSY ||
-            coffee_shot_store_temperature_learning_load(&storage.db,
-                &q.temperature_learning) != SQLITE_BUSY ||
-            coffee_shot_store_stop_learning_load(&storage.db,
-                &q.stop_learning) != SQLITE_BUSY) return 0;
         if (coffee_db_fit_next(&storage.db, &storage.query) == SQLITE_OK) {
             coffee_temperature_learning_state_t committed = {};
             if (coffee_shot_store_temperature_learning_load(&storage.db, &committed) != SQLITE_OK)

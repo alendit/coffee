@@ -614,10 +614,10 @@ void coffee_shot_store_test_set_insert_timing_hook(
 
 #endif
 
+#ifndef ESP_PLATFORM
 int coffee_shot_store_open(coffee_shot_store_t *store, const char *path);
 void coffee_shot_store_close(coffee_shot_store_t *store);
 /* Stage raw readings in TEMP SQLite tables and persist history when it closes. */
-#ifndef ESP_PLATFORM
 int coffee_shot_store_apply_event(coffee_shot_store_t *store,
                                   const coffee_shot_event_t *event);
 int coffee_shot_store_apply_loss(coffee_shot_store_t *store,
@@ -625,19 +625,17 @@ int coffee_shot_store_apply_loss(coffee_shot_store_t *store,
 bool coffee_shot_event_has_minimum_duration(
     const coffee_shot_event_t *event);
 #endif
-int coffee_db_selection(coffee_shot_store_t *store,
-    coffee_shot_recipe_t *recipe, coffee_profile_program_t *program);
 bool coffee_db_fit_begin(coffee_shot_store_t *store, void *slot,
     size_t bytes, const coffee_shot_event_t *event);
 bool coffee_db_fit_pending(coffee_shot_store_t *store);
 int coffee_db_fit_next(coffee_shot_store_t *store, void *slot);
 bool coffee_debug_store(coffee_shot_store_t *store);
+#ifndef ESP_PLATFORM
 int coffee_shot_store_stop_learning_load(coffee_shot_store_t *store,
     coffee_stop_learning_state_t *state);
 int coffee_shot_store_temperature_learning_load(
     coffee_shot_store_t *store, coffee_temperature_learning_state_t *state);
 
-#ifndef ESP_PLATFORM
 // Individual operations are available to the differential host tests.
 // The firmware submits typed requests to the storage owner.
 int coffee_shot_store_recipe_program(coffee_shot_store_t *store,

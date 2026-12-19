@@ -35,6 +35,8 @@ mod recipes;
 mod request;
 #[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
 mod request_adapter;
+#[cfg(any(feature = "machine-host", target_arch = "xtensa"))]
+mod restore;
 #[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
 mod schema;
 #[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]

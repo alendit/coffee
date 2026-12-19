@@ -765,6 +765,8 @@ extern "C" {
 // The storage task lends the query and JSON arenas to Rust through
 // publication. No pointer to either block escapes to the requester.
 // Consume the queued copy, including its optional profile allocation.
+bool coffee_db_start(void *db, void *slot, uint64_t *retry,
+                       const char *path, bool initial);
 int coffee_db_query(void *db, coffee_shot_request_t *request,
                     void *scratch, char *json, uint64_t *retry_at_us);
 #ifdef __cplusplus
@@ -788,8 +790,6 @@ extern "C" {
 void coffee_learning_identity_locked(void);
 void coffee_learning_read_locked(coffee_temperature_learning_runtime_status_t *);
 void coffee_stop_read_locked(coffee_stop_learning_runtime_status_t *);
-void coffee_learning_load_locked(const coffee_temperature_learning_state_t *, bool, const char *);
-void coffee_stop_load_locked(const coffee_stop_learning_state_t *, const char *);
 }
 #endif
 

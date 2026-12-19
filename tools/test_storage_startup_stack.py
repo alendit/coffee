@@ -94,9 +94,9 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
             for source_name, _signature in entries:
                 self.assertIn(source_name, source_units)
         locations = _source_call_locations_for_edge(
-            source_units, "coffee_shot_store_open", "coffee_db_open")
+            source_units, "initialize_shot_store", "coffee_db_start")
         self.assertTrue(locations)
-        self.assertTrue(all(name == "shot_store_lifecycle.inc.hpp"
+        self.assertTrue(all(name == "data_plane_shot_store_init.inc.hpp"
                             for name, _line in locations))
         source_name, source_line = locations[0]
         debug_lines = "%s %d 0x1000 0 stmt\n" % (source_name, source_line)
@@ -214,10 +214,7 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
         event_sql = _shot_event_owner_depth(frames, steady_outer_depth)
         loss_discard = _shot_loss_owner_depth(frames, steady_outer_depth)
         staging_prepare = sum(frames[name] for name in STAGING_PREPARE_PATH)
-        frames.update(storage_shot_query=32, coffee_db_query=832, coffee_db_selection=352,
-                      coffee_shot_store_stop_learning_load=224,
-                      coffee_shot_store_temperature_learning_load=224,
-                      coffee_debug_store=272)
+        frames.update(storage_shot_query=32, coffee_db_query=832, coffee_debug_store=272)
         query = _shot_query_owner_depth(frames, steady_outer_depth)
         self.assertEqual(query, 23 + 1 + 32 + 832 + 23 + 24 + 25 + 26 + 27 + 28)
         owner = max(event_sql, loss_discard, query)

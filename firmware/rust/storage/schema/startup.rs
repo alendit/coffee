@@ -91,6 +91,7 @@ impl Store {
         self.drain();
     }
 
+    #[inline(never)]
     pub(in crate::storage) fn open(&mut self, path: Option<&CStr>) -> i32 {
         if self.retry() {
             self.drain();

@@ -149,7 +149,7 @@ class FirmwareReceiptTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "initial logger"):
                 sqlite.bind(owner, platform.ble)
             raw[addr] = 0
-            sites, _ = sqlite._calls(owner, "coffee_db_open", owner.by_name["sqlite3_config"][0], True)
+            sites, _ = sqlite._calls(owner, sqlite.OPEN, owner.by_name["sqlite3_config"][0], True)
             pc = next(site for site, op in sites.items() if op == 24)
             # MOVI.N a10,24 -> MOVI.N a10,16 in the linked call setup.
             index = offset(pc)

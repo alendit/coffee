@@ -1,18 +1,27 @@
 //! One projection of the two learning records, protected by the data-plane
 //! lock. Multiple queued updates can contribute to one pending flag.
 #![forbid(unsafe_code)]
-use crate::snapshots::{Learning, StopLearning, StopStatus, TemperatureLearning};
+#[cfg(any(feature = "machine-host", target_arch = "xtensa"))]
+use crate::snapshots::StopLearning;
+#[cfg(any(feature = "delivery-host", target_arch = "xtensa"))]
+use crate::snapshots::TemperatureLearning;
+use crate::snapshots::{Learning, StopStatus};
+#[cfg(any(feature = "delivery-host", target_arch = "xtensa"))]
 use core::ffi::CStr;
 
 pub(super) struct Corrections {
     pub(super) stop: StopStatus,
     pub(super) thermal: Learning,
+    #[cfg(any(feature = "machine-host", target_arch = "xtensa"))]
     writes: u32,
+    #[cfg(any(feature = "delivery-host", target_arch = "xtensa"))]
     resets: u32,
+    #[cfg(any(feature = "delivery-host", target_arch = "xtensa"))]
     latest_reset: u32,
 }
 const _: () = assert!(size_of::<Corrections>() <= 896);
 
+#[cfg(any(feature = "delivery-host", target_arch = "xtensa"))]
 fn text(out: &mut [u8; 128], error: Option<&CStr>) {
     let src = error.map_or(&[][..], CStr::to_bytes);
     for (a, b) in out.iter_mut().zip(src).take(127) {
@@ -28,8 +37,11 @@ impl Corrections {
             reset_epoch: 1,
             ..Learning::EMPTY
         },
+        #[cfg(any(feature = "machine-host", target_arch = "xtensa"))]
         writes: 0,
+        #[cfg(any(feature = "delivery-host", target_arch = "xtensa"))]
         resets: 0,
+        #[cfg(any(feature = "delivery-host", target_arch = "xtensa"))]
         latest_reset: 0,
     };
     pub(super) fn invalidate(&mut self) {
@@ -88,6 +100,7 @@ impl Corrections {
         Ok(())
     }
 
+    #[cfg(any(feature = "machine-host", target_arch = "xtensa"))]
     pub(super) fn stop(
         &mut self,
         state: Option<&StopLearning>,
@@ -130,6 +143,7 @@ impl Corrections {
         }
     }
 
+    #[cfg(any(feature = "delivery-host", target_arch = "xtensa"))]
     pub(super) fn temperature(
         &mut self,
         state: Option<&TemperatureLearning>,
@@ -138,6 +152,11 @@ impl Corrections {
         loaded: bool,
     ) {
         let t = &mut self.thermal;
+        // A reopen can read the durable revision of a superseded fit.
+        // Only a reset receipt can resolve that fence and its diagnostic.
+        if receipt.is_none() && t.reset_pending != 0 {
+            return;
+        }
         // The last reset requested can fail while an older job is in
         // SQLite. Drain every receipt and publish durable state, but only
         // the matching job can resolve that fence or replace its error.

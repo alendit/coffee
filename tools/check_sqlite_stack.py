@@ -16,6 +16,9 @@ else:
     import check_rust_stack as xt
     import check_firmware_stacks as elf
 
+STORE = "<coffee::storage::sqlite_adapter::statements::connection::Store>::"
+OPEN = STORE + "open"
+
 # The storage task configures PAGECACHE, HEAP, MEMSTATUS and PCACHE_HDRSZ.
 # SQLite also installs default MALLOC and PCACHE2 methods during startup.
 OWNER = {7, 8, 9, 24}
@@ -273,7 +276,7 @@ def bind(owner, rules):
         raise ValueError("unknown SQLite initial logger")
     rules._require(rules._instructions(owner, "sqlite3_log", {state: "state"}, blocks=True),
                    "l32i a8,a8,236|mov a10,a2|mov a11,a3|beqz a8", "SQLite log test")
-    rust, literals = _calls(owner, "coffee_db_open", config, True)
+    rust, literals = _calls(owner, OPEN, config, True)
     init, _ = _calls(owner, "sqlite3Initialize", config, False)
     if sorted(rust.values()) != sorted(OWNER) or sorted(init.values()) != sorted(DEFAULTS):
         raise ValueError(f"unexpected SQLite config calls {rust}, {init}")

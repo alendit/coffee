@@ -2,12 +2,14 @@
 //! _locked bindings are called under the existing data-plane lock.
 //! Inputs are detached C records, never Python objects.
 use super::corrections::Corrections;
-use crate::snapshots::{Learning, StopLearning, StopStatus, TemperatureLearning};
-use core::{
-    cell::UnsafeCell,
-    ffi::{CStr, c_char},
-    mem::MaybeUninit,
-};
+#[cfg(any(feature = "machine-host", target_arch = "xtensa"))]
+use crate::snapshots::StopLearning;
+#[cfg(any(feature = "delivery-host", target_arch = "xtensa"))]
+use crate::snapshots::TemperatureLearning;
+use crate::snapshots::{Learning, StopStatus};
+#[cfg(any(feature = "delivery-host", target_arch = "xtensa"))]
+use core::ffi::CStr;
+use core::{cell::UnsafeCell, mem::MaybeUninit};
 
 struct Shared(UnsafeCell<Corrections>);
 // SAFETY: every borrow is contained within s_lock. The closures
@@ -63,21 +65,13 @@ pub(super) fn fit(result: Result<&TemperatureLearning, &CStr>) {
     locked(|s| s.fit(result))
 }
 
-unsafe fn diagnostic<'a>(message: *const c_char) -> Option<&'a CStr> {
-    (!message.is_null()).then(|| unsafe { CStr::from_ptr(message) })
+#[cfg(any(feature = "machine-host", target_arch = "xtensa"))]
+pub(super) fn load_stop(result: Result<&StopLearning, &CStr>) {
+    locked(|s| s.stop(result.ok(), result.err(), false))
 }
-
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_learning_load_locked(
-    state: Option<&TemperatureLearning>,
-    loaded: bool,
-    message: *const c_char,
-) {
-    unsafe { held(|s| s.temperature(state, diagnostic(message), None, loaded)) }
-}
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_stop_load_locked(state: Option<&StopLearning>, message: *const c_char) {
-    unsafe { held(|s| s.stop(state, diagnostic(message), false)) }
+#[cfg(any(feature = "machine-host", target_arch = "xtensa"))]
+pub(super) fn load_temperature(result: Result<&TemperatureLearning, &CStr>) {
+    locked(|s| s.temperature(result.ok(), result.err(), None, result.is_ok()))
 }
 
 #[cfg(any(feature = "machine-host", target_arch = "xtensa"))]
