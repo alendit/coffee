@@ -25,7 +25,7 @@ is the same formatter. There are 11 distinct library entries left to bound.
 | Telemetry | 4,096 | 3,536 | 2,320 | 2,320 | 1,216 |
 | Scale manager | 4,096 | 3,536 | 3,056 | 3,056 | 480 |
 | Touch | 3,072 | 2,512 | 1,584 | 1,584 | 928 |
-| Display | 4,096 | 3,536 | 2,944 | 2,944 | 592 |
+| Display | 4,096 | 3,536 | 2,896 | 2,896 | 640 |
 | M5 speaker mixer | 3,072 | 2,512 | 1,824 | 1,824 | 688 |
 | Recovery `app_main` | 8,704 | 6,016 | 3,536 | 3,536 | 2,480 |
 
@@ -361,7 +361,17 @@ It gives no reset bound for a caller on an external stack.
 
 The [logger check](../tools/check_radio_stack.py) verifies the initial
 `vprintf` pointer and every linked reference to its slot and setter.
-The raw REPL can atomically exchange it for `vprintf_null` and restore
+
+In build `20261219115051`, bytes inside a branch in newlib's
+`_vfprintf_r` looked like a log reference. To find the actual instruction
+boundaries, the checker follows all 91 cases of the
+format-character switch. It checks that every path to the unsigned
+comparison sets the maximum index to 90 and that no branch bypasses
+the guard or the table load. A candidate inside a decoded instruction
+can then be excluded. The bound for `vprintf` and its descendants
+remains conditional.
+
+The raw REPL can atomically exchange the log sink for `vprintf_null` and restore
 the previous value. The verifier checks the argument registers, the
 saved value across the call and all branches into that sequence. It
 assumes the pinned atomic exchange and windowed ABI work as specified.
@@ -480,8 +490,8 @@ any reentry. A successful replay gives no such bound.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 316 | 1,039 | 217 | 99 | 3,348 | 122 |
-| Bluetooth diagnostics | 324 | 1,047 | 225 | 99 | 3,368 | 122 |
+| Standard | 324 | 1,049 | 220 | 104 | 3,361 | 126 |
+| Bluetooth diagnostics | 332 | 1,057 | 228 | 104 | 3,381 | 126 |
 
 The additional shutdown walks contain 133 Wi-Fi functions and 73
 hardware reset functions. They share code with the platform graph.
@@ -497,6 +507,23 @@ the dimensions returned by the panel and selects the allocation or
 rollback operation. Its Rust peak is 864 bytes. The linked check charges
 the retained task frame across calls to the panel, including canvas
 replacement and restoration.
+
+The [screenshot owner](../firmware/rust/display/capture.rs) lends its
+RGB buffer to the panel only during a copy. The display task's bound
+includes the service entry, PSRAM allocation, the canvas read and
+publication. The checker traces the private canvas through Rust to the
+RGB adapter and resolves the palette method on the linked sprite.
+The service uses 176 bytes in Rust. Each
+[workspace call](../firmware/rust/display/capture_adapter.rs) has a separate
+3,072-byte native allowance. These figures exclude the calling binding
+and interpreter frames.
+
+| Screenshot operation | Rust peak | With platform calls | Remaining |
+| --- | ---: | ---: | ---: |
+| Request | 208 | 656 | 2,416 |
+| Status | 208 | 656 | 2,416 |
+| Read | 208 | 656 | 2,416 |
+| Release | 208 | 656 | 2,416 |
 
 The storage task now calls
 the Rust workers directly. Its internal limit combines the former 224-byte
@@ -844,22 +871,22 @@ flags, toolchain or ROM require fresh evidence.
 
 ### Standard
 
-Firmware `20261219114042` was built from `d8b05b7030af4a9770cd08265fd6a9bb86af7064`.
+Firmware `20261219120625` was built from `4cae591040ed939bad5af750214a5256b9396e78`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `c25da2ac1ab5e2c0df743a4dd2775ee2220cd90fe21421f4900d34e0365d61ad` |
-| `stack-checks/result.json` | `10bd7ee4f89c215826296dc3fb807984ef5311d742caea76496177224f07567a` |
-| `recovery.elf` | `5ab3880c4557c08353a988fe3a687c103c5c512cb77bacf35b62c75fb4c6b124` |
-| `stack-checks/recovery/result.json` | `a06970d4e75e76bdcdcc992ca69514325cb436487ed3a7853e0064e247eeff16` |
+| `micropython.elf` | `e8da58e20e51b5e5799cb0411d3cfe3b78ae1d5016009669607c1b427250daab` |
+| `stack-checks/result.json` | `0daf568be606def5275aedaaf4979be24477729108ccadeccfcf1e1ddceac2c6` |
+| `recovery.elf` | `31925204b1924ecae56d5e6e51f1878de484b22c58e8c1fc85eabcdf273c2fea` |
+| `stack-checks/recovery/result.json` | `e13fe1becba02eb5e8b1ffea949b953b7fdae17927882e2f749c7b9a6124984a` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261219113635` was built from `d1eb91c5e9736f7fe857d76ddd1d26d5f7e8afe9`.
+Firmware `20261219120200` was built from `921cb7cdccbe2280256ca04f66c12145c83938f3`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `5f88878ddfea8d35a795458281421a340d86c2170ecd294e57da07ad5722203b` |
-| `stack-checks/result.json` | `f0a1c974b96605ec60c931c4726ccb37e147149ddfd76509c9c03849816606d6` |
-| `recovery.elf` | `f51a82b08b233bc7d4f80d6d8a500c00c2fd07dbe7de08f72025b6b0786c6695` |
-| `stack-checks/recovery/result.json` | `86799e5378de7bda8d0061bc63b128c72f3e77d937bb7a06d0d52348ea580211` |
+| `micropython.elf` | `2535352de6b06e23b47d30108f5d022dcf593b7b9972e8a622a2d3d3f3acdfe7` |
+| `stack-checks/result.json` | `4f7e7cfb3755084ee6a6160a08fd39d711a531bc0ffa2026049f1962c9f5ecfa` |
+| `recovery.elf` | `bc11bc167e60209bfdc5e13d37f04de985a835539f81241a4e43ac1710aa5aa7` |
+| `stack-checks/recovery/result.json` | `f5f68a9056621817b92b35fb6325a3cf478a219cc3430bb9593d5f866897e847` |
