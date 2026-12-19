@@ -66,7 +66,7 @@ void snapshot_storage_failure_context(StorageFailureContext *context) {
     context->shot_queue_high_water = s_status.shot_queue_high_water;
     context->shot_queue_dropped = s_status.shot_queue_dropped;
     portEXIT_CRITICAL(&s_lock);
-    if (s_sd_card != nullptr && esp_vfs_fat_info("/sd",
+    if (esp_vfs_fat_info("/sd",
             &context->sd_total_bytes, &context->sd_free_bytes) == ESP_OK) {
         context->sd_info_valid = 1;
     }

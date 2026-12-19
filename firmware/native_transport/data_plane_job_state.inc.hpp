@@ -1,14 +1,5 @@
 
 
-void release_storage_mount() {
-    if (s_sd_card == nullptr) {
-        return;
-    }
-    sdmmc_card_t *card = s_sd_card;
-    s_sd_card = nullptr;
-    esp_vfs_fat_sdcard_unmount("/sd", card);
-}
-
 void set_job(uint32_t id, uint8_t state, const char *error = nullptr) {
     portENTER_CRITICAL(&s_lock);
     coffee_job_status(id, state, error);

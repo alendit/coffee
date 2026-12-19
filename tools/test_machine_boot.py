@@ -60,12 +60,13 @@ def session_object(path, *, replay=False):
 
 def replay_objects(path):
     yield session_object(path, replay=True)
-    for source in (NATIVE / "brew_runtime.c", ROOT / "tools/native_transport/machine_host.c"):
+    for source in (NATIVE / "brew_runtime.c", NATIVE / "ota_journal.c",
+                   ROOT / "tools/native_transport/machine_host.c"):
         obj = path / source.with_suffix(".o").name
         subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
                         "-fsanitize=address", "-fno-omit-frame-pointer", "-g",
                         "-I", ROOT / "tools/native_transport", "-I", NATIVE,
-                        "-DCOFFEE_SHOT_REPLAY", "-DCOFFEE_BREW_RUNTIME_HOST_TEST",
+                        "-DCOFFEE_SHOT_REPLAY", "-DCOFFEE_BREW_RUNTIME_HOST_TEST", "-DCOFFEE_JOURNAL_MAP",
                         "-c", source, "-o", obj], check=True)
         yield obj
 

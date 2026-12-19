@@ -4,6 +4,7 @@ from pathlib import Path
 import json
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from tools.rust_host import rust_link_args
@@ -1719,7 +1720,12 @@ int main() {
             extract_function(source, 'extern "C" bool coffee_data_plane_stop_learning_status('),
             '#include "data_plane_shot_state.inc.hpp"',
             '#include "data_plane_shot_store_events.inc.hpp"',
+            extract_function(source, "void status_error("),
+            extract_function(source, "void storage_stage_error("),
+            extract_function(source, 'extern "C" bool coffee_data_plane_status('),
+            '#define mkdir test_directory',
             '#include "data_plane_shot_store_init.inc.hpp"',
+            '#undef mkdir',
             extract(source, "struct TemperatureDisplayProfile {",
                     "struct TelemetryState {"),
             "BrewPumpDecisionScratch s_test_brew_pump_decision = {};"
@@ -2123,23 +2129,19 @@ extern "C" void coffee_startup_diagnostics_checkpoint(const char *stage, const c
     assert(!strcmp(task,"storage") && stage_count < 16);
     stages[stage_count++] = {stage, status, error && error[0]};
 }
-static bool s_storage_probe_completed;
-static constexpr uint64_t kMaxLogBytes = 1024;
-static uint64_t s_total_log_bytes;
-static unsigned mount_attempts, storage_turns, idle_waits;
+#include "storage_replay.hpp"
 static const char *repaired_directory;
 static unsigned drained, flushes;
-static bool mount_storage() {
-    if (++mount_attempts == 2) g_now_us += 1000;
-    return mount_attempts == 3;
-}
-static void status_error(const char *) { abort(); }
 static void refresh_catalog() {}
-static bool remove_oldest_log_file() { abort(); }
-static bool open_current_log() { return true; }
-extern "C" const char *coffee_update_mount(uint8_t *bytes) {
-    assert(bytes == storage.files.bytes);
-    return nullptr;
+static unsigned pruned;
+static bool remove_oldest_log_file() {
+    assert(cold_start && ++pruned == 1);
+    --s_total_log_bytes;
+    return true;
+}
+static bool open_current_log() { return !cold_start; }
+static bool initialize_shot_store(ShotStorage &s, bool startup) {
+    return coffee_db_start(&s.db, s.query, &s.retry_at_us, kShotDatabasePath, startup);
 }
 extern "C" bool storage_capture(ShotStorage &,bool mounted) {
     if (storage_turns != 3) return false;
@@ -2154,15 +2156,26 @@ extern "C" void coffee_storage_flush() { ++flushes; }
 extern "C" void coffee_storage_sample() {}
 extern "C" void coffee_storage_wait() { ++idle_waits; }
 extern "C" bool coffee_storage_test_finished() {
+    coffee_data_plane_status_t snapshot = {};
+    assert(coffee_data_plane_status(&snapshot));
+    if (cold_start) {
+        assert(mount_attempts == 1 && !releases && pruned == 1);
+        assert(snapshot.storage_state == 2 && !strcmp(snapshot.storage_error,
+            "cannot open capture log"));
+        assert(journal_opens == 2 && storage.db.ready);
+        return true;
+    }
     if (++storage_turns < 12) assert(s_shot_job_queue);
     switch (storage_turns) {
     case 1:
     case 2:
-        assert(!storage.db.ready && mount_attempts == 1);
+        assert(!storage.db.ready && mount_attempts == 1 && bus_attempts == 1);
+        assert(snapshot.storage_state == 2 && strstr(snapshot.storage_error, "mount op=ESP_FAIL"));
         g_now_us += storage_turns == 1 ? 4999999ULL : 1ULL;
         break;
     case 3:
-        assert(mount_attempts == 2 && !storage.db.ready);
+        assert(mount_attempts == 2 && !storage.db.ready && releases == 1);
+        assert(snapshot.storage_state == 2 && strstr(snapshot.storage_error, "info op=ESP_FAIL errno=5 card=ESP_OK"));
         g_now_us += 4999999ULL; // relative to the end of the failed attempt
         break;
     case 4:
@@ -2170,7 +2183,9 @@ extern "C" bool coffee_storage_test_finished() {
         ++g_now_us;
         break;
     case 5:
-        assert(mount_attempts == 3 && !storage.db.ready);
+        assert(mount_attempts == 3 && !storage.db.ready && releases == 1);
+        assert(snapshot.storage_state == 1 && !snapshot.storage_error[0]);
+        assert(journal_opens == 2);
         assert(storage.retry_at_us == g_now_us + 5000000ULL);
         kShotDataDirectory = repaired_directory;
         break;
@@ -2411,7 +2426,7 @@ static bool shot_query_owner_notification_case() {
     kShotDataDirectory = missing;
     StorageDriver driver = {kStorageIoBufferBytes, COFFEE_SHOT_QUERY_BYTES, &storage};
     coffee_storage_task(&driver);
-    assert(!driver.context && s_storage_probe_completed && storage_turns == 12 &&
+    assert(!driver.context && mount_attempts == 3 && storage_turns == 12 &&
            !s_shot_job_queue && job_status(pending_job).state == 2);
     assert(stage_count == 4 && !strcmp(stages[3].name,"storage_initialization_returned") &&
            stages[3].failed && !storage.retry_at_us && storage.db.ready);
@@ -6145,7 +6160,32 @@ static bool flow_debug_storage_roundtrip_case() {
     return true;
 }
 
-int main() {
+int main(int argc, char **argv) {
+    if (argc == 3) {
+        // A log failure must not prevent journal and database recovery.
+        // Run this as a fresh process, before any previous task state.
+        cold_start = true;
+        kShotDataDirectory = argv[1];
+        kShotDatabasePath = argv[2];
+        s_total_log_bytes = 100ULL * 1024 * 1024 + 1;
+        static char cold_json[COFFEE_SHOT_JOB_RESULT_MAX] = {};
+        storage.json = cold_json;
+        StorageDriver driver = {kStorageIoBufferBytes, COFFEE_SHOT_QUERY_BYTES, &storage};
+        coffee_storage_task(&driver);
+        const char *expected[] = {
+            "storage_task_enter", "storage_mount_enter", "storage_mount_returned",
+            "capture_log_open_enter", "capture_log_open_returned", "sqlite_directory_enter",
+            "sqlite_open_migration_enter", "sqlite_open_migration_returned",
+            "sqlite_selected_recipe_enter", "sqlite_store_ready", "storage_initialization_returned"};
+        assert(stage_count == sizeof(expected)/sizeof(*expected));
+        for (size_t i = 0; i < stage_count; ++i) {
+            assert(!strcmp(expected[i],stages[i].name));
+            assert(stages[i].failed == (i == 4));
+        }
+        assert(!strcmp(stages[4].status,"degraded") && !strcmp(stages[10].status,"ok"));
+        coffee_shot_store_close(&storage.db);
+        return 0;
+    }
     assert(coffee_target_profile(96.0f, false, nullptr));
     assert(native_preinfusion_flow_case());
     assert(flow_debug_storage_roundtrip_case());
@@ -6222,6 +6262,7 @@ int main() {
                 str(NATIVE / "brew_pump_decision.cpp"),
                 str(NATIVE / "coffee_sqlite_vfs.cpp"), str(sqlite_object),
                 *replay_objects(work),
+                "-Wl,-dead_strip" if sys.platform == "darwin" else "-Wl,--gc-sections",
                 *rust_link_args(feature="machine-host"),
                 "-o", str(executable),
             ]
@@ -6231,6 +6272,9 @@ int main() {
             result = subprocess.run([str(executable)], cwd=ROOT, text=True,
                                     capture_output=True, timeout=30)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            cold = subprocess.run([executable, work, work / "cold.sqlite3"],
+                                  cwd=ROOT, text=True, capture_output=True, timeout=30)
+            self.assertEqual(cold.returncode, 0, cold.stdout + cold.stderr)
             self.assertIn("PASS TEMP shot staging, loss-before-close, and live continuity",
                           result.stdout)
             job_pages = []

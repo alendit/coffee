@@ -139,16 +139,6 @@ class StartupDiagnosticsNativeTests(unittest.TestCase):
             cursor = position + len(token)
         self.assertEqual(critical_depth, 0)
 
-        storage_start = source.index("bool initialize_storage(")
-        storage_end = source.index("\n}", storage_start)
-        storage = source[storage_start:storage_end]
-        self.assertLess(storage.index("storage_mount_enter"),
-                        storage.index("mount_storage()"))
-        self.assertLess(storage.index("capture_log_open_enter"),
-                        storage.index("open_current_log()"))
-        self.assertIn("storage_mount_returned", storage)
-        self.assertIn("capture_log_open_returned", storage)
-
         fallback_call = startup.index("load_target_from_nvs();")
         self.assertLess(fallback_call, startup.index("startup_queues_enter"))
         self.assertLess(fallback_call,

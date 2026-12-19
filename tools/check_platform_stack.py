@@ -318,6 +318,20 @@ def verify(rust):
                 "esp_ota_set_boot_partition", "esp_ota_mark_app_valid_cancel_rollback"}
     if missing := (required | sqlite.SCALARS | sqlite.BINDINGS) - linked:
         raise ValueError(f"missing storage application paths to {sorted(missing)}")
+    # Verify both cold and retry callers, and require the FAT probe,
+    # unwind, catalog, update and database work below the mount itself.
+    task = roots[io.TASK]["address"]
+    cycle, = (pc for pc in callbacks if graph[pc]["name"] == io.CYCLE)
+    mount, = (pc for pc in callbacks if graph[pc]["name"] == io.WORKSPACE + "mount")
+    for caller in (task, cycle):
+        if mount not in graph[caller]["callees"]:
+            raise ValueError("missing storage mount edge")
+    volume = reachable([mount])
+    media = {graph[pc]["name"] for pc in volume}
+    required = io.SD_ADAPTERS | {"coffee_db_start", "coffee_update_mount",
+        "esp_vfs_fat_info", "spi_bus_initialize", "esp_vfs_fat_sdspi_mount"}
+    if missing := required - media:
+        raise ValueError(f"unverified mount operations: {sorted(missing)}")
     start = reachable(pc for pc in callbacks if graph[pc]["name"] == "coffee_db_start")
     boot = {graph.get(t, rust["functions"].get(t, {})).get("name")
             for pc in start for t in graph[pc]["callees"]}

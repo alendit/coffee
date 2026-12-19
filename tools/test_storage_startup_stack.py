@@ -7,7 +7,6 @@ from tools.check_storage_startup_stack import (
     CALL_EDGES,
     COMPILED_FRAME_BUDGETS,
     FUNCTION_MATCHERS,
-    OPTIONAL_COMPILED_FRAME_BUDGETS,
     RESOURCE_HISTORY_APPEND_PATHS,
     RESOURCE_HISTORY_CATALOG_PATH,
     SHOT_STORE,
@@ -22,7 +21,6 @@ from tools.check_storage_startup_stack import (
     _frame_budget_failures,
     _usb_ota_poc_nvs_initialization_depths,
     _update_storage_depths, rust_stack,
-    _is_process_ota_dispatcher_symbol,
     _journal_decode_depth,
     _journal_guarded_depth,
     _resource_history_guarded_depth,
@@ -30,17 +28,11 @@ from tools.check_storage_startup_stack import (
     _shot_loss_owner_depth,
     _shot_query_owner_depth,
     _parse_indirect_call_targets,
-    _initializer_call_edges,
-    _initializer_path,
-    _initializer_part_frame_failure,
-    _is_initialize_storage_part_symbol,
     _compiled_frame,
     _extract_compiled_frame,
     _parse_symbols,
     _select_symbol,
-    _select_optional_symbol,
     _select_symbols,
-    _source_call_lines,
     _source_callers,
     _source_call_locations_for_edge,
     _source_function_call_locations,
@@ -63,23 +55,23 @@ class StorageStartupStackSymbolTests(unittest.TestCase):
 
 
 class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
-    def test_debug_line_fallback_finds_database_open_call(self):
+    def test_debug_line_fallback_finds_ota_worker_call(self):
         units = read_data_plane_units("storage", "ota")
         locations = _source_function_call_locations(
-            units, "bool initialize_shot_store(",
-            "coffee_db_start")
+            units, "bool process_ota_command(",
+            "coffee_receive_execute")
         self.assertEqual(len(locations), 1)
         source_name, source_line = locations[0]
         self.assertNotEqual(source_name, "data_plane.cpp")
         debug_lines = "%s %d 0x1000 0 stmt\n" % (source_name, source_line)
-        symbol = (0x1000, 0x100, "initialize_shot_store")
-        edge = ("call8", "coffee_db_start")
+        symbol = (0x1000, 0x100, "process_ota_command")
+        edge = ("call8", "coffee_receive_execute")
         with mock.patch("tools.check_storage_startup_stack._direct_edges",
                         return_value=(edge,)):
             edges = _source_line_direct_edges(None, None, symbol,
                 debug_lines, source_name, (source_line,))
-        _require_direct_call_edge("initialize_shot_store",
-                                  "coffee_db_start", edges)
+        _require_direct_call_edge("process_ota_command",
+                                  "coffee_receive_execute", edges)
         wrong_file = "data_plane.cpp %d 0x1000 0 stmt\n" % source_line
         with mock.patch("tools.check_storage_startup_stack._direct_edges",
                         return_value=(edge,)):
@@ -87,16 +79,16 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
                 None, None, symbol, wrong_file, source_name, (source_line,))
         self.assertEqual(wrong_mapping, ())
 
-    def test_stack_fallback_uses_actual_shot_store_unit_mapping(self):
+    def test_stack_fallback_uses_actual_update_unit_mapping(self):
         source_units = dict(read_data_plane_units("storage", "ota"))
         source_units.update(read_native_units(SHOT_STORE))
         for entries in _source_callers().values():
             for source_name, _signature in entries:
                 self.assertIn(source_name, source_units)
         locations = _source_call_locations_for_edge(
-            source_units, "initialize_shot_store", "coffee_db_start")
+            source_units, "process_ota_command", "coffee_receive_execute")
         self.assertTrue(locations)
-        self.assertTrue(all(name == "data_plane_shot_store_init.inc.hpp"
+        self.assertTrue(all(name == "data_plane_ota_processing.inc.hpp"
                             for name, _line in locations))
         source_name, source_line = locations[0]
         debug_lines = "%s %d 0x1000 0 stmt\n" % (source_name, source_line)
@@ -108,22 +100,22 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
         self.assertEqual(mapped, (0x1000,))
         self.assertEqual(wrong_file, ())
 
-    def test_missing_database_open_call_still_fails(self):
+    def test_missing_ota_worker_call_still_fails(self):
         units = read_data_plane_units("storage", "ota")
         locations = _source_function_call_locations(
-            units, "bool initialize_shot_store(",
-            "coffee_db_start")
+            units, "bool process_ota_command(",
+            "coffee_receive_execute")
         source_name, source_line = locations[0]
         debug_lines = "%s %d 0x1000 0 stmt\n" % (source_name, source_line)
-        symbol = (0x1000, 0x100, "initialize_shot_store")
+        symbol = (0x1000, 0x100, "process_ota_command")
         with mock.patch("tools.check_storage_startup_stack._direct_edges",
                         return_value=()):
             edges = _source_line_direct_edges(None, None, symbol,
                 debug_lines, source_name, (source_line,))
         with self.assertRaisesRegex(RuntimeError,
-                "compiled direct call edge missing: initialize_shot_store -> "):
-            _require_direct_call_edge("initialize_shot_store",
-                                      "coffee_db_start", edges)
+                "compiled direct call edge missing: process_ota_command -> "):
+            _require_direct_call_edge("process_ota_command",
+                                      "coffee_receive_execute", edges)
 
     def test_source_preflight_rejects_an_unprotected_storage_helper(self):
         source = read_native_source("data_plane.cpp")
@@ -239,7 +231,6 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
     def test_frame_budgets_and_call_edges_have_compiled_symbol_matchers(self):
         matcher_names = set(FUNCTION_MATCHERS)
         self.assertLessEqual(set(COMPILED_FRAME_BUDGETS), matcher_names)
-        self.assertLessEqual(set(OPTIONAL_COMPILED_FRAME_BUDGETS), matcher_names)
         edge_names = {name for edge in CALL_EDGES for name in edge}
         self.assertLessEqual(edge_names, matcher_names)
 
@@ -255,57 +246,6 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
             "sqlite3_step": 112,
         })
         self.assertEqual(_shot_event_owner_depth(frames, 112), 406)
-
-    def test_initializer_with_outlined_mount_is_selected(self):
-        symbols = _parse_symbols(
-            "42025474 000001fd t initialize_storage\n"
-            "42025318 00000121 t initialize_storage$part$0\n"
-            "42025200 00000140 t coffee_update_mount\n"
-            "4202513c 000001c2 t initialize_shot_store\n")
-        self.assertEqual(_select_symbol(symbols, "initialize_storage")[0],
-                         0x42025474)
-        part = _select_optional_symbol(symbols,
-                                       _is_initialize_storage_part_symbol)
-        self.assertEqual(part[0], 0x42025318)
-        self.assertEqual(_select_symbol(
-            symbols, "coffee_update_mount")[0], 0x42025200)
-        self.assertEqual(_select_symbol(symbols, "initialize_shot_store")[0],
-                         0x4202513c)
-        self.assertEqual(_initializer_call_edges(True), (
-            ("initialize_storage", "initialize_storage_part"),
-            ("initialize_storage_part", "coffee_update_mount"),
-            ("initialize_storage_part", "refresh_catalog"),
-            ("initialize_storage_part", "initialize_shot_store"),
-        ))
-        self.assertEqual(_initializer_call_edges(False), (
-            ("initialize_storage", "coffee_update_mount"),
-            ("initialize_storage", "refresh_catalog"),
-            ("initialize_storage", "initialize_shot_store"),
-        ))
-        self.assertNotIn("initialize_storage_part", _initializer_path(
-            STARTUP_PATH, False))
-        self.assertIn("initialize_storage_part", _initializer_path(
-            STARTUP_PATH, True))
-        self.assertIsNone(_initializer_part_frame_failure(512))
-        self.assertEqual(_initializer_part_frame_failure(513),
-                         ("initialize_storage_part", 513, 512))
-
-    def test_initializer_direct_topology_needs_no_outlined_part(self):
-        symbols = _parse_symbols(
-            "420253bc 000002bc t initialize_storage\n"
-            "42022894 00000068 t "
-            "coffee_update_mount\n")
-        self.assertEqual(_select_symbol(symbols, "initialize_storage")[0],
-                         0x420253bc)
-        self.assertIsNone(_select_optional_symbol(
-            symbols, _is_initialize_storage_part_symbol))
-        self.assertEqual(_initializer_call_edges(False), (
-            ("initialize_storage", "coffee_update_mount"),
-            ("initialize_storage", "refresh_catalog"),
-            ("initialize_storage", "initialize_shot_store"),
-        ))
-        self.assertNotIn("initialize_storage_part", _initializer_path(
-            STARTUP_PATH, False))
 
     def test_update_storage_paths_include_candidate_reuse_and_keep_stack_reserve(self):
         frames = dict.fromkeys(rust_stack.SLOT_DRIVERS, 32)
@@ -335,9 +275,6 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
         self.assertNotIn("coffee_update_mount", STARTUP_PATH)
         self.assertNotIn("coffee_update_mount", RETRY_MOUNT_PATH)
         self.assertLessEqual(max(depths.values()), 8192 - 2048)
-        outlined = _usb_ota_poc_nvs_initialization_depths(
-            32, 96, frames, initializer_part_frame=64)
-        self.assertEqual(outlined["POC NVS mount retry"], 3872)
 
     def test_indirect_call_parser_keeps_inlined_poc_writer_dependencies(self):
         disassembly = """
@@ -381,18 +318,6 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
         frames["storage_shot_loss"] = 96
         frames["coffee_db_apply"] = 256
         self.assertEqual(_shot_loss_owner_depth(frames, 16), 512)
-
-    def test_raw_constprop_dispatcher_clone_is_selected(self):
-        nm_output = (
-            "4201f9b2 000000ac t "
-            "_ZN12_GLOBAL__N_119process_ota_commandERKNS_10OtaCommandEb$constprop$0\n"
-        )
-        symbols = _parse_symbols(nm_output)
-        selected = _select_optional_symbol(
-            symbols, _is_process_ota_dispatcher_symbol)
-        self.assertIsNotNone(selected)
-        self.assertEqual(selected[0], 0x4201f9b2)
-        self.assertIn("process_ota_command", selected[2])
 
     def test_resource_file_size_constprop_and_demangled_symbols_are_selected(self):
         emitted = (

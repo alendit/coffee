@@ -54,6 +54,12 @@ OPEN = SQL | RESTART
 CYCLE = "<coffee::storage::task::Storage>::cycle"
 WORKSPACE = "<coffee::storage::worker_adapter::Workspace>::"
 LAYOUT = [2048, 36744, 0]
+SD_ADAPTERS = {
+    "coffee_sd_bus", "coffee_sd_mount", "coffee_sd_info", "coffee_sd_logs",
+    "coffee_sd_ready", "coffee_sd_failure", "coffee_sd_error", "coffee_sd_bus_error",
+    "coffee_log_refresh", "coffee_log_bytes", "coffee_log_prune", "coffee_log_open",
+    "sdmmc_get_status", "esp_vfs_fat_sdcard_unmount",
+}
 
 
 def boundaries(owner, xt, entries=OPEN):
@@ -172,6 +178,33 @@ def private_spill(name, slot, value):
             and value == frozenset([sd.CARD]))
 
 
+def verify_sd_host(owner, rules):
+    """Prove that the mount receives the immutable SD driver table in a11."""
+    candidates = [pc for pc, (size, name) in owner.symbols.items()
+                  if name.endswith("::kStorageSdHost") and size == 104
+                  and 0x3c000000 <= pc < 0x3e000000]
+    if len(candidates) != 1 or owner._word(owner.elf, candidates[0] + 8) != 10000:
+        raise ValueError("unverified SD host initializer")
+    host, = candidates
+    target = owner.by_name["esp_vfs_fat_sdspi_mount"][0]
+    code = rules._instructions(owner, "coffee_sd_mount",
+                               {host: "host", target: "mount"}, blocks=True)
+    # No incoming branch may bypass the argument load. Reject any
+    # instruction capable of changing the argument before the call.
+    if any(op.startswith(("b", "j", "loop")) for op in code):
+        raise ValueError("unverified SD mount branches")
+    if code.count("l32r a11,host") != 1:
+        raise ValueError("missing SD host pointer")
+    start = code.index("l32r a11,host") + 1
+    rules._require(code, "l32r a8,mount|callx8 a8", "SD mount")
+    end = code.index("l32r a8,mount")
+    if end < start or any(not re.fullmatch(
+            r"(?:mov|movi|l32r|addi|addmi) a(?!11,)\d+,.*|s(?:8|16|32)i a\d+,a1,\d+",
+            op) for op in code[start:end]):
+        raise ValueError("unverified SD mount argument")
+    return host
+
+
 def bind(owner, rules):
 
     def addr(key):
@@ -226,23 +259,13 @@ def bind(owner, rules):
     t[addr("s_vfs"), 0] = {sd.VFS}
     sd.bind_fat_tables(owner)
 
-    mount = "initialize_storage"
-    code = owner._body(mount, blocks=True)
-    literal = code[code.index(("movi", "a12,104")) - 1]
-    pool = re.match(r"a11,.*\(([0-9a-f]+) ", literal[1])
-    if literal[0] != "l32r" or not pool or not 0x3c000000 <= int(pool[1], 16) < 0x3e000000:
-        raise ValueError("unverified SD host initializer")
-    host = int(pool[1], 16)
-    names[host] = "host"
-    require(mount, "l32r a11,host|movi a12,104|or a10,a1,a1|l32r a8,copy|callx8 a8|"
-            "movi a8,16|addmi a8,a8,0x2700|movi a12,36|movi a11,0|addi a10,a1,124|s32i a8,a1,8")
-    require(mount, "mov a11,a1|s32i a8,a1,196|l32r a8,esp_vfs_fat_sdspi_mount|callx8 a8")
+    host = verify_sd_host(owner, rules)
     require("sdmmc_card_init", "movi a12,104|mov a11,a2|mov a10,a3|l32r a8,copy|callx8 a8")
     require("esp_vfs_fat_sdspi_mount",
             "mov a11,a3|movi a12,104|mov a10,a1|l32r a8,copy|callx8 a8|mov a3,a1|s32i a4,a1,4")
     for index, value in enumerate(owner.words(owner.elf, host, 104)):
         if index != 1:
-            t[sd.CARD, 4 * index] = {10000 if index == 2 else value}
+            t[sd.CARD, 4 * index] = {value}
     ops, = (a for a, (s, n) in owner.symbols.items() if s == 20 and n.startswith("sdmmc_impl"))
     names[ops] = "ops"
     require("coffee_idf_ff_diskio_register_sdmmc", "l32r a11,ops|movi a9,0|s8i a9,a8,0|"

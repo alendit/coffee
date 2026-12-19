@@ -3,6 +3,8 @@
 //! side never decides which queue, retry or maintenance step runs next.
 #[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
 mod admission;
+#[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+mod card_adapter;
 mod corrections;
 mod corrections_adapter;
 #[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
@@ -25,6 +27,8 @@ mod json;
 mod json_adapter;
 #[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
 mod learning;
+#[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+mod media;
 #[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
 mod queries;
 #[cfg(any(target_arch = "xtensa", feature = "machine-host"))]

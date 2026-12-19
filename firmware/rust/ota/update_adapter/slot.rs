@@ -355,8 +355,12 @@ pub(in crate::ota) fn health() -> u64 {
 pub(in crate::ota) fn save_health(elapsed: u64) {
     nvs::measure(c"main_health_us", elapsed);
 }
+// The storage task lends its aligned I/O buffer synchronously. Each
+// union member is initialized before reading the active view.
+#[inline(never)]
 #[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_update_mount(scratch: &mut Scratch) -> *const c_char {
+pub(crate) unsafe extern "C" fn coffee_update_mount(buffer: *mut u8) -> *const c_char {
+    let scratch = unsafe { &mut *buffer.cast::<Scratch>() };
     crate::ota::usb::authority::mount(scratch)
         .err()
         .map_or(ptr::null(), CStr::as_ptr)

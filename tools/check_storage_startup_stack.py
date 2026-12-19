@@ -55,11 +55,10 @@ THERMAL_FIT_SELECT_PATH = (
 FUNCTION_MATCHERS = {
     "coffee_storage_task": lambda name: name == io.TASK,
     "storage_cycle": lambda name: name == io.CYCLE,
-    "initialize_storage": lambda name: name == "initialize_storage",
-    "initialize_storage_part": lambda name: _is_initialize_storage_part_symbol(name),
+    "initialize_storage": lambda name: name == io.WORKSPACE + "mount",
+    **{key: (lambda name, key=key: name == key) for key in io.SD_ADAPTERS},
     "coffee_update_mount": lambda name: name == "coffee_update_mount",
-    "initialize_shot_store": lambda name: name == "initialize_shot_store",
-    "process_ota_command": lambda name: "process_ota_command" in name,
+    "process_ota_command": lambda name: name == "process_ota_command",
     "coffee_receive_execute": lambda name: name == "coffee_receive_execute",
     **{key: (lambda name, key=key: name == key) for key in sorted(rust_stack.SLOT_DRIVERS)},
     "sync_file": lambda name: "sync_file(__sFILE*)" in name,
@@ -136,7 +135,8 @@ COMPILED_FRAME_BUDGETS = {
     "storage_cycle": 256,
     "initialize_storage": 384,
     "coffee_update_mount": 512,
-    "initialize_shot_store": 128,
+    "coffee_sd_mount": 384,
+    "coffee_log_refresh": 64,
     "coffee_db_start": 512,
     "process_ota_command": 512,
     "coffee_receive_execute": 512,
@@ -187,22 +187,22 @@ COMPILED_FRAME_BUDGETS = {
     "brew_status_object": 64,
 }
 
-OPTIONAL_COMPILED_FRAME_BUDGETS = {
-    "initialize_storage_part": 512,
-}
-OPTIONAL_FUNCTION_SYMBOLS = {"initialize_storage_part"}
-
 CALL_EDGES = (
     ("coffee_storage_task", "initialize_storage"),
     ("coffee_storage_task", "storage_cycle"),
     ("storage_cycle", "initialize_storage"),
-    ("storage_cycle", "initialize_shot_store"),
+    ("storage_cycle", "coffee_db_start"),
     ("storage_cycle", "storage_capture"),
     ("storage_cycle", "process_ota_command"),
     ("storage_cycle", "storage_shot_service"),
     ("storage_cycle", "storage_task_log_batch"),
     ("storage_cycle", "storage_task_resource_history_batch"),
-    ("initialize_storage", "status_error"),
+    ("initialize_storage", "coffee_db_start"),
+    ("initialize_storage", "coffee_update_mount"),
+    ("initialize_storage", "coffee_log_refresh"),
+    ("coffee_log_refresh", "refresh_catalog"),
+    ("initialize_storage", "coffee_sd_error"),
+    ("coffee_sd_error", "status_error"),
     ("storage_capture", "refresh_catalog"),
     ("storage_task_log_batch", "refresh_catalog"),
     ("storage_task_resource_history_batch", "coffee_resource_history_append"),
@@ -230,7 +230,6 @@ CALL_EDGES = (
     ("storage_shot_service", "coffee_db_fit_next"),
     ("storage_shot_query", "coffee_db_query"),
     ("set_job", "coffee_job_status"),
-    ("initialize_shot_store", "coffee_db_start"),
     ("sqlite3_prepare_v2", "sqlite3LockAndPrepare"),
     ("sqlite3LockAndPrepare", "sqlite3Prepare"),
     ("sqlite3Prepare", "sqlite3RunParser"),
@@ -275,29 +274,26 @@ SHOT_LOSS_PATHS = tuple(
 
 
 STARTUP_PATH = (
-    "coffee_storage_task", "initialize_storage", "initialize_shot_store",
-    "coffee_db_start",
+    "coffee_storage_task", "initialize_storage", "coffee_db_start",
     "sqlite3_prepare_v2", "sqlite3LockAndPrepare", "sqlite3Prepare",
     "sqlite3RunParser", "sqlite3Parser", "sqlite3Pragma",
 )
 
 STAGING_PREPARE_PATH = (
-    "coffee_storage_task", "initialize_storage", "initialize_shot_store",
-    "coffee_db_start",
+    "coffee_storage_task", "initialize_storage", "coffee_db_start",
     "sqlite3_prepare_v2", "sqlite3LockAndPrepare",
     "sqlite3Prepare", "sqlite3RunParser", "sqlite3Parser",
 )
 
 RETRY_MOUNT_PATH = (
     "coffee_storage_task", "storage_cycle", "initialize_storage",
-    "initialize_shot_store", "coffee_db_start",
+    "coffee_db_start",
     "sqlite3_prepare_v2", "sqlite3LockAndPrepare",
     "sqlite3Prepare", "sqlite3RunParser", "sqlite3Parser", "sqlite3Pragma",
 )
 
 RETRY_STORE_PATH = (
-    "coffee_storage_task", "storage_cycle", "initialize_shot_store",
-    "coffee_db_start",
+    "coffee_storage_task", "storage_cycle", "coffee_db_start",
     "sqlite3_prepare_v2", "sqlite3LockAndPrepare", "sqlite3Prepare",
     "sqlite3RunParser", "sqlite3Parser", "sqlite3Pragma",
 )
@@ -357,54 +353,7 @@ def _select_symbol(symbols, key):
 
 
 def _select_symbols(symbols):
-    return {key: _select_symbol(symbols, key) for key in FUNCTION_MATCHERS
-            if key not in OPTIONAL_FUNCTION_SYMBOLS}
-
-
-def _select_optional_symbol(symbols, predicate):
-    found = [symbol for symbol in symbols if predicate(symbol[2])]
-    if len(found) > 1:
-        raise RuntimeError("ambiguous process_ota_command symbols: %s" %
-                           ", ".join(symbol[2] for symbol in found))
-    return found[0] if found else None
-
-
-def _is_initialize_storage_part_symbol(name):
-    return "initialize_storage" in name and name.endswith("$part$0")
-
-
-def _initializer_call_edges(part_present):
-    if part_present:
-        return (
-            ("initialize_storage", "initialize_storage_part"),
-            ("initialize_storage_part", "coffee_update_mount"),
-            ("initialize_storage_part", "refresh_catalog"),
-            ("initialize_storage_part", "initialize_shot_store"),
-        )
-    return (
-        ("initialize_storage", "coffee_update_mount"),
-        ("initialize_storage", "refresh_catalog"),
-        ("initialize_storage", "initialize_shot_store"),
-    )
-
-
-def _initializer_path(path, part_present):
-    if not part_present:
-        return path
-    index = path.index("initialize_storage") + 1
-    return path[:index] + ("initialize_storage_part",) + path[index:]
-
-
-def _initializer_part_frame_failure(frame):
-    budget = OPTIONAL_COMPILED_FRAME_BUDGETS["initialize_storage_part"]
-    if frame > budget:
-        return ("initialize_storage_part", frame, budget)
-    return None
-
-
-def _is_process_ota_dispatcher_symbol(name):
-    # Xtensa nm may leave GCC's `$constprop$0` clone mangled, without `(`.
-    return "process_ota_command" in name
+    return {key: _select_symbol(symbols, key) for key in FUNCTION_MATCHERS}
 
 
 def _journal_guarded_depth(frame_sizes,
@@ -430,12 +379,11 @@ def _update_storage_depths(owner_frames, frames,
 
 
 def _usb_ota_poc_nvs_initialization_depths(task_frame, retry_outer_depth,
-                                          frames, initializer_part_frame=0,
+                                          frames,
                                           nvs_allowance=FILE_CAP):
     """Bound the short NVS cache load separately from later SQLite startup."""
     initializer = sum(frames[name] for name in (
-        "initialize_storage", "coffee_update_mount")) + \
-        initializer_part_frame
+        "initialize_storage", "coffee_update_mount"))
     return {
         "POC NVS cold startup": task_frame + initializer + nvs_allowance,
         "POC NVS mount retry": retry_outer_depth + initializer + nvs_allowance,
@@ -480,26 +428,12 @@ def _parse_direct_edges(output):
         r"\b(call8|j(?:\.l)?)\s+[0-9a-fA-F]+\s+<([^>]+)>", output)
 
 
-def _source_call_lines(source, function_start, function_end, callee):
-    start = source.index(function_start)
-    end = source.index(function_end, start)
-    first_line = source.count("\n", 0, start) + 1
-    return tuple(first_line + index for index, line in enumerate(
-        source[start:end].splitlines()) if callee + "(" in line)
-
-
 def _source_function_body_lines(source, signature):
     start = source.index(signature)
     function = _source_function_body(source, signature)
     body_start = function.index("{") + 1
     first_line = source.count("\n", 0, start + body_start) + 1
     return first_line, function[body_start:].splitlines()
-
-
-def _source_function_call_lines(source, signature, callee):
-    first_line, body_lines = _source_function_body_lines(source, signature)
-    return tuple(first_line + index for index, line in enumerate(body_lines)
-                 if callee + "(" in line)
 
 
 def _source_function_call_locations(source_units, signature, callee):
@@ -521,8 +455,6 @@ def _source_callers():
         "process_ota_command": (
             ("data_plane_ota_processing.inc.hpp",
              "bool process_ota_command("),),
-        "initialize_shot_store": (
-            ("data_plane_shot_store_init.inc.hpp", "bool initialize_shot_store("),),
     }
 
 
@@ -867,7 +799,7 @@ def verify_storage_depths(rust, read_entry):
               "coffee_storage_health", "set_shot_store_health",
               "coffee_db_apply", "coffee_db_fit_begin", "coffee_db_fit_next",
               "storage_shot_query", "coffee_db_query",
-              "initialize_storage", "initialize_shot_store", "coffee_db_start",
+              "initialize_storage", "coffee_log_refresh", "coffee_db_start",
               "coffee_update_mount", "coffee_receive_execute", "process_ota_command",
               "storage_capture", "storage_task_log_batch", "refresh_catalog",
               *RESOURCE_HISTORY_CATALOG_PATH, *rust_stack.SLOT_DRIVERS}
@@ -911,7 +843,8 @@ def verify_storage_depths(rust, read_entry):
         "shot query": _shot_query_owner_depth(frames, cycle),
         "resource history": _resource_history_guarded_depth(frames, cycle),
         "catalog": cycle + frames["refresh_catalog"] + max(
-            frames["initialize_storage"], frames["storage_capture"], frames["storage_task_log_batch"]),
+            frames["initialize_storage"] + frames["coffee_log_refresh"],
+            frames["storage_capture"], frames["storage_task_log_batch"]),
         "NVS setup": max(_usb_ota_poc_nvs_initialization_depths(entry, cycle, frames).values()),
         "journal": max(_update_guard(rust, "coffee_update_mount"),
                        cycle + frames["initialize_storage"] + _journal_guarded_depth((
@@ -941,6 +874,40 @@ def verify_storage(rust):
         node = rust["platform"]["functions"].get(root.get("address"), {})
         if node.get("name") != op or not 0 < node.get("peak_bytes", 0) <= FILE_CAP:
             raise ValueError(f"unverified storage operation {op}")
+    # Three older summaries in the task checker used to omit the extra
+    # storage reserve. Reconstruct them from the linked Rust and platform
+    # graphs under the same 5,584-byte budget as every other storage path.
+    graph = rust["platform"]["functions"]
+    def child(caller, name):
+        matches = [(pc, graph[pc]) for pc in caller["callees"]
+                   if pc in graph and graph[pc]["name"] == name]
+        if len(matches) != 1:
+            raise ValueError(f"unverified storage descendant {name}")
+        return matches[0][1]
+
+    cycle = child(graph[rust["platform"]["roots"][io.TASK]["address"]], io.CYCLE)
+    outer = owner + cycle["frame_bytes"]
+    drain = child(cycle, io.WORKSPACE + "drain")
+    child(drain, "coffee_db_fit_next")
+    capture = child(cycle, "storage_capture")
+    encoders = [graph[pc] for pc in capture["callees"] if pc in graph and
+                graph[pc]["name"].startswith(("_ZN12_GLOBAL__N_113encode_recordE",
+                                               "(anonymous namespace)::encode_record("))]
+    if len(encoders) != 1 or not any(
+            rust["functions"].get(pc, {}).get("name") == "coffee_capture_record_jsonl"
+            for pc in encoders[0]["callees"]):
+        raise ValueError("unverified capture encoder")
+    peaks = rust["entry_peaks_bytes"]
+    for name, depth in (
+        ("capture JSONL", outer + capture["frame_bytes"] + encoders[0]["frame_bytes"]
+         + peaks["coffee_capture_record_jsonl"]),
+        ("thermal calibration", outer + drain["frame_bytes"] + peaks["coffee_db_fit_next"]),
+        ("queue and retry schedule", peaks[io.TASK]),
+    ):
+        if depth > safe or rust["selected_task_paths"].get("Storage " + name) != {
+                "depth_bytes": depth, "available_bytes": safe}:
+            raise ValueError(f"inconsistent storage budget for {name}")
+
     depths = data["native_depths"]
     if set(depths) != {
         "initial mount", "staging", "mount retry", "database retry", "catalog",
@@ -980,35 +947,13 @@ def _check_elf(elf, toolchain_dir, rust=None):
 
     all_symbols = _parse_symbols(_run([str(nm), "-C", "-S", str(elf)]))
     symbols = _select_symbols(all_symbols)
-    initializer_part_symbol = _select_optional_symbol(
-        all_symbols, _is_initialize_storage_part_symbol)
     frame_sets = _parse_frames(
         _run([str(readelf), "--debug-dump=frames", str(elf)]))
     frame_sizes = {
         key: _extract_compiled_frame(frame_sets, symbol[0], key)
         for key, symbol in symbols.items()
     }
-    optional_sql_symbols = {}
-    for name in sorted(OPTIONAL_FUNCTION_SYMBOLS - {"initialize_storage_part"}):
-        optional_sql_symbols[name] = _select_optional_symbol(
-            all_symbols, FUNCTION_MATCHERS[name])
-    optional_sql_frame_failures = []
-    for name, symbol in optional_sql_symbols.items():
-        frame = 0 if symbol is None else _compiled_frame(frame_sets, symbol, name)
-        frame_sizes[name] = frame
-        if symbol is not None and frame > OPTIONAL_COMPILED_FRAME_BUDGETS[name]:
-            optional_sql_frame_failures.append((
-                name, frame, OPTIONAL_COMPILED_FRAME_BUDGETS[name]))
-    initializer_part_frame = 0 if initializer_part_symbol is None else \
-        _compiled_frame(frame_sets, initializer_part_symbol,
-                        "initialize_storage_part")
-    frame_budget_failures = list(_frame_budget_failures(frame_sizes))
-    optional_part_failure = _initializer_part_frame_failure(
-        initializer_part_frame) if initializer_part_symbol is not None else None
-    if optional_part_failure is not None:
-        frame_budget_failures.append(optional_part_failure)
-    frame_budget_failures.extend(optional_sql_frame_failures)
-    frame_budget_failures = tuple(frame_budget_failures)
+    frame_budget_failures = tuple(_frame_budget_failures(frame_sizes))
 
     if rust is None:
         rust = {}
@@ -1048,17 +993,6 @@ def _check_elf(elf, toolchain_dir, rust=None):
         _require_direct_call_edge(caller, callee, edges)
         caller_edges[caller] = edges
 
-    initializer_symbols = dict(symbols)
-    if initializer_part_symbol is not None:
-        initializer_symbols["initialize_storage_part"] = initializer_part_symbol
-    for caller, callee in _initializer_call_edges(
-            initializer_part_symbol is not None):
-        edges = _compiled_call_edges(objdump, elf, initializer_symbols[caller])
-        if not any(FUNCTION_MATCHERS[callee](target)
-                   for _kind, target in edges):
-            raise RuntimeError("compiled direct call edge missing: %s -> %s" %
-                               (caller, callee))
-
     compiled_storage_helper_frames = tuple(frame_sizes[key] for key in (
         "storage_capture", "storage_shot_service", "storage_task_log_batch",
         "storage_task_resource_history_batch"))
@@ -1068,11 +1002,6 @@ def _check_elf(elf, toolchain_dir, rust=None):
         frame_sizes[key] for key in (
             "coffee_update_mount", "journal_load", "journal_read", "journal_select",
             "ota_record_valid", "ota_record_crc32"))
-
-    initializer_part_present = initializer_part_symbol is not None
-    startup_path = _initializer_path(STARTUP_PATH, initializer_part_present)
-    retry_mount_path = _initializer_path(RETRY_MOUNT_PATH,
-                                         initializer_part_present)
 
     prefixes = _statement_prefixes(rust)
     # This prefix already includes the Rust entry frame. Reuse its
@@ -1091,30 +1020,24 @@ def _check_elf(elf, toolchain_dir, rust=None):
     for entry in ("coffee_db_apply", *DEBUG_QUERIES, *HISTORY_QUERIES):
         frame_sizes[entry] = max(prefixes[entry], rust["entry_peaks_bytes"][entry])
 
-    def selected_path_depth(path):
-        return sum(initializer_part_frame if key == "initialize_storage_part" else
-                   frame_sizes[key] for key in path)
-
-    startup_depth = selected_path_depth(startup_path)
+    startup_depth = sum(frame_sizes[key] for key in STARTUP_PATH)
     staging_path = STAGING_PREPARE_PATH
     staging_prepare_depth = _max_compiled_path_depth(frame_sizes, (staging_path,))
-    retry_mount_depth = selected_path_depth(retry_mount_path)
+    retry_mount_depth = sum(frame_sizes[key] for key in RETRY_MOUNT_PATH)
     retry_store_depth = sum(frame_sizes[key] for key in RETRY_STORE_PATH)
     port = tasks.FIXED_PORT_RESERVE_BYTES + tasks.MINIMUM_IRQ_ADMISSION_BYTES
     safe_depth = task_bytes - reserve_bytes - port
     steady_outer_depth = owner + frame_sizes["storage_cycle"]
     poc_nvs_initialization_depths = _usb_ota_poc_nvs_initialization_depths(
-        frame_sizes["coffee_storage_task"], steady_outer_depth, frame_sizes,
-        initializer_part_frame)
+        owner, steady_outer_depth, frame_sizes)
 
-    initializer_frame_depth = frame_sizes["initialize_storage"] + \
-        initializer_part_frame
-
+    initializer_frame_depth = frame_sizes["initialize_storage"]
+    refresh = frame_sizes["coffee_log_refresh"] + frame_sizes["refresh_catalog"]
     catalog_owner_depths = (
         ("startup", frame_sizes["coffee_storage_task"] +
-         initializer_frame_depth + frame_sizes["refresh_catalog"]),
+         initializer_frame_depth + refresh),
         ("mount retry", steady_outer_depth +
-         initializer_frame_depth + frame_sizes["refresh_catalog"]),
+         initializer_frame_depth + refresh),
         ("capture rollover", steady_outer_depth +
          frame_sizes["storage_capture"] + frame_sizes["refresh_catalog"]),
         ("log request", steady_outer_depth +
@@ -1182,15 +1105,9 @@ def _check_elf(elf, toolchain_dir, rust=None):
         paths["Storage " + name] = {"depth_bytes": depth, "available_bytes": safe_depth}
     print("Rust storage task entry retains %d B across storage turns" % owner)
     print("Compiled storage-task startup and OTA path checks for %s" % elf)
-    for key in startup_path:
-        if key == "initialize_storage_part":
-            print("  %-25s %4d B  %s" %
-                  (key, initializer_part_frame, initializer_part_symbol[2]))
-        else:
-            print("  %-25s %4d B  %s" %
-                  (key, frame_sizes[key], symbols[key][2]))
-    print("  initializer topology: %s" %
-          ("outlined part" if initializer_part_present else "direct"))
+    for key in STARTUP_PATH:
+        print("  %-25s %4d B  %s" %
+              (key, frame_sizes[key], symbols[key][2]))
     print("  initial SQLite depth: %d B" % startup_depth)
     print("  cached TEMP statement compilation depth: %d B" %
           staging_prepare_depth)

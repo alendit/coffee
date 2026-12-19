@@ -26,8 +26,8 @@ unsafe extern "C" {
     fn coffee_storage_operation(name: *const c_char);
     fn coffee_storage_receive(request: &mut MaybeUninit<super::request_adapter::Request>) -> bool;
     fn coffee_storage_depth() -> i32;
-    fn initialize_storage(context: Context, initial: bool) -> bool;
-    fn initialize_shot_store(context: Context, initial: bool) -> bool;
+    #[cfg(not(target_arch = "xtensa"))]
+    fn coffee_sd_test_database() -> *const c_char;
     fn storage_capture(context: Context, mounted: bool) -> bool;
     fn process_ota_command(context: Context, mounted: bool) -> bool;
     #[link_name = "storage_task_resource_history_batch"]
@@ -94,13 +94,33 @@ impl Workspace {
         unsafe { *self.retry }
     }
     #[inline(always)]
-    pub(super) fn mount(&mut self, initial: bool) -> bool {
-        unsafe { initialize_storage(self.context, initial) }
-    }
-    #[inline(always)]
-    pub(super) fn open(&mut self) {
+    pub(super) fn open(&mut self, _card: &super::media::Volume, initial: bool) {
+        #[cfg(target_arch = "xtensa")]
+        let path = c"/sd/coffee-data/coffee.sqlite3".as_ptr();
+        #[cfg(not(target_arch = "xtensa"))]
+        let path = unsafe { coffee_sd_test_database() };
+        // SAFETY: the owner holds a mounted volume and the only live
+        // access to the retry deadline and reusable database arena.
         unsafe {
-            initialize_shot_store(self.context, false);
+            worker::restore::coffee_db_start(
+                self.db,
+                self.query.cast(),
+                &mut *self.retry,
+                path,
+                initial,
+            );
+        }
+    }
+
+    #[inline(always)]
+    pub(super) fn restore_update(&mut self) -> Result<(), &'static CStr> {
+        // SAFETY: scratch is aligned and exclusive. The update owner
+        // returns a static diagnostic, never a pointer into scratch.
+        let error = unsafe { crate::ota::coffee_update_mount(self.buffer.cast()) };
+        if error.is_null() {
+            Ok(())
+        } else {
+            Err(unsafe { CStr::from_ptr(error) })
         }
     }
     #[inline(always)]

@@ -99,7 +99,6 @@ namespace {
 
 constexpr char kLogDirectory[] = "/sd/coffee-logs";
 constexpr char kShotDataDirectory[] = "/sd/coffee-data";
-constexpr char kShotDatabasePath[] = "/sd/coffee-data/coffee.sqlite3";
 constexpr uint64_t kMaxLogBytes = 100ULL * 1024ULL * 1024ULL;
 constexpr uint64_t kMaxFileBytes = 8ULL * 1024ULL * 1024ULL;
 constexpr uint32_t kFreshMs = COFFEE_TELEMETRY_FRESH_MS;

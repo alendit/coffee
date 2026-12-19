@@ -764,10 +764,10 @@ extern "C" {
 #endif
 // The storage task lends the query and JSON arenas to Rust through
 // publication. No pointer to either block escapes to the requester.
-// Consume the queued copy, including its optional profile allocation.
+#ifndef ESP_PLATFORM
 bool coffee_db_start(void *db, void *slot, uint64_t *retry,
                        const char *path, bool initial);
-#ifndef ESP_PLATFORM
+// Consume the queued copy, including its optional profile allocation.
 int coffee_db_query(void *db, coffee_shot_request_t *request,
                     void *scratch, char *json, uint64_t *retry_at_us);
 #endif

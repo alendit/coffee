@@ -49,64 +49,6 @@ bool catalog_contains(const char *name) {
     return found;
 }
 
-bool mount_storage() {
-    if (s_sd_card != nullptr) {
-        if (mkdir(kLogDirectory, 0775) != 0 && errno != EEXIST) {
-            status_error("cannot create capture log directory");
-        }
-        return true;
-    }
-    sdmmc_host_t host = SDSPI_HOST_DEFAULT();
-    host.max_freq_khz = 10000;
-    spi_bus_config_t bus = {};
-    bus.miso_io_num = 35;
-    bus.mosi_io_num = 37;
-    bus.sclk_io_num = 36;
-    bus.quadwp_io_num = GPIO_NUM_NC;
-    bus.quadhd_io_num = GPIO_NUM_NC;
-    bus.max_transfer_sz = 4000;
-    bus.flags = SPICOMMON_BUSFLAG_MASTER | SPICOMMON_BUSFLAG_SCLK |
-                SPICOMMON_BUSFLAG_MISO | SPICOMMON_BUSFLAG_MOSI;
-    auto host_id = static_cast<spi_host_device_t>(host.slot);
-    esp_err_t result = spi_bus_initialize(host_id, &bus, SPI_DMA_CH_AUTO);
-    if (result != ESP_OK && result != ESP_ERR_INVALID_STATE) {
-        status_error(esp_err_to_name(result));
-        return false;
-    }
-
-    sdspi_device_config_t slot = SDSPI_DEVICE_CONFIG_DEFAULT();
-    slot.host_id = host_id;
-    slot.gpio_cs = GPIO_NUM_4;
-    esp_vfs_fat_mount_config_t mount = {};
-    mount.format_if_mount_failed = false;
-    mount.max_files = 8;
-    mount.allocation_unit_size = 16 * 1024;
-    result = esp_vfs_fat_sdspi_mount("/sd", &host, &slot, &mount, &s_sd_card);
-    if (result != ESP_OK) {
-        storage_stage_error("mount", result, 0, ESP_OK);
-        return false;
-    }
-    uint64_t total_bytes = 0;
-    uint64_t free_bytes = 0;
-    result = esp_vfs_fat_info("/sd", &total_bytes, &free_bytes);
-    if (result != ESP_OK) {
-        int saved_errno = errno;
-        esp_err_t card_status = sdmmc_get_status(s_sd_card);
-        storage_stage_error("info", result, saved_errno, card_status);
-        release_storage_mount();
-        return false;
-    }
-    const bool log_directory_ready =
-        mkdir(kLogDirectory, 0775) == 0 || errno == EEXIST;
-    portENTER_CRITICAL(&s_lock);
-    s_storage_state = 1;
-    s_storage_error[0] = '\0';
-    portEXIT_CRITICAL(&s_lock);
-    if (!log_directory_ready)
-        status_error("cannot create capture log directory");
-    return true;
-}
-
 bool is_log_file(const char *name) {
     return safe_log_name(name);
 }

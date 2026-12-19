@@ -85,7 +85,7 @@ impl Workspace {
 
 pub(super) struct Storage {
     io: Workspace,
-    mounted: bool,
+    volume: Option<super::media::Volume>,
     retry: u64,
     flush: u64,
 }
@@ -95,7 +95,8 @@ impl Storage {
     pub(super) fn start(mut io: Workspace) -> Self {
         checkpoint(c"storage_task_enter", c"enter", None);
         io::operation(c"storage-mount");
-        let mounted = io.mount(true);
+        let volume = io.mount(true);
+        let mounted = volume.is_some();
         io::sample();
         if mounted {
             checkpoint(c"storage_initialization_returned", c"ok", None);
@@ -114,7 +115,7 @@ impl Storage {
         let at = now();
         Self {
             io,
-            mounted,
+            volume,
             retry: at.wrapping_add(5_000_000),
             flush: at.wrapping_add(1_000_000),
         }
@@ -123,33 +124,34 @@ impl Storage {
     #[inline(never)]
     pub(super) fn cycle(&mut self) {
         let io = &mut self.io;
+        let mounted = self.volume.is_some();
         let mut work = Activity::default();
-        if io.optional(self.mounted) {
+        if io.optional(mounted) {
             for _ in 0..4 {
-                if !io.capture(self.mounted) {
+                if !io.capture(mounted) {
                     break;
                 }
                 work.record = true;
-                work.operation |= self.mounted;
+                work.operation |= mounted;
             }
         }
-        if self.mounted && io.ready() {
+        if mounted && io.ready() {
             let shots = io.drain();
             work.record |= shots.record;
             work.operation |= shots.operation;
         }
-        if self.mounted && io.optional(true) && io.ready() {
+        if mounted && io.optional(true) && io.ready() {
             work.operation |= io.debug();
         }
-        if io.optional(self.mounted) {
-            work.operation |= io::log(self.mounted);
+        if io.optional(mounted) {
+            work.operation |= io::log(mounted);
         }
-        if io.optional(self.mounted) {
-            work.operation |= io::history(self.mounted);
+        if io.optional(mounted) {
+            work.operation |= io::history(mounted);
         }
-        work.operation |= io.ota(self.mounted);
+        work.operation |= io.ota(mounted);
         let at = now();
-        if self.mounted {
+        if mounted {
             if at >= self.flush && io.optional(true) {
                 io::operation(c"log-flush");
                 io::flush();
@@ -158,9 +160,9 @@ impl Storage {
             }
         } else if at >= self.retry {
             io::operation(c"storage-mount");
-            self.mounted = io.mount(false);
+            self.volume = io.mount(false);
             io::sample();
-            io::operation(if self.mounted {
+            io::operation(if self.volume.is_some() {
                 c"idle"
             } else {
                 c"storage-degraded"
@@ -168,9 +170,13 @@ impl Storage {
             self.retry = now().wrapping_add(5_000_000);
             work.operation = true;
         }
-        if self.mounted && !io.ready() && at >= io.database_retry() {
+        if let Some(volume) = self
+            .volume
+            .as_ref()
+            .filter(|_| !io.ready() && at >= io.database_retry())
+        {
             io::operation(c"shot-database-open");
-            io.open();
+            io.open(volume, false);
             work.operation = true;
         }
         if work.operation {

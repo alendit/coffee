@@ -58,7 +58,9 @@ static_assert(COFFEE_USB_OTA_POC_LOOKUP_ABSENT == 0 &&
               COFFEE_USB_OTA_POC_LOOKUP_CORRUPT == -2, "slot lookup codes");
 // Only the storage task may dispatch a request. No lock is held on entry.
 // Supply the storage turn's exclusive 2 KiB arena aligned to four bytes.
+#ifndef ESP_PLATFORM
 const char *coffee_update_mount(uint8_t *scratch);
+#endif
 bool coffee_receive_execute(const coffee_update_request_t *request, bool mounted,
                             uint8_t *scratch);
 #ifndef ESP_PLATFORM

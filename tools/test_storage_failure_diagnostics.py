@@ -79,7 +79,6 @@ coffee_shot_store_storage_failure_t s_first_shot_store_failure = {};
 #include "shot_storage.hpp"
 ShotStorage storage = {};
 QueueHandle_t s_shot_event_queue = nullptr;
-void *s_sd_card = reinterpret_cast<void *>(1);
 static FakeQueue s_queue = {4};
 static uint32_t s_capture_depth = 9;
 static uint32_t s_capture_high_water = 32;

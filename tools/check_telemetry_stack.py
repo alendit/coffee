@@ -134,7 +134,8 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
 
     worker = budget(uart, r"#define COFFEE_WORKER_STACK_BYTES (\d+)")
     supervisor = budget(uart, r"#define COFFEE_SUPERVISOR_STACK_BYTES (\d+)")
-    storage = budget(source, r"constexpr uint32_t kStorageTaskStackBytes = (\d+);")
+    storage = (budget(source, r"constexpr uint32_t kStorageTaskStackBytes = (\d+);")
+               - check_platform_stack.io.RESERVE)
     functions = {}
     code = {}
 

@@ -11,8 +11,6 @@ uint32_t s_capture_file_count = 0;
 uint32_t s_pruned_files = 0;
 uint64_t s_last_flush_at_us = 0;
 uint64_t s_last_catalog_at_us = 0;
-sdmmc_card_t *s_sd_card = nullptr;
-bool s_storage_probe_completed = false;
 bool s_storage_stack_measured = false;
 bool s_storage_stack_warning_logged = false;
 

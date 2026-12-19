@@ -68,6 +68,8 @@ mod stream_adapter;
 )]
 mod update;
 mod update_adapter;
+#[cfg(any(feature = "machine-host", target_arch = "xtensa"))]
+pub(crate) use update_adapter::slot::coffee_update_mount;
 mod usb;
 #[cfg(any(target_arch = "xtensa", feature = "watch-host"))]
 mod watch;

@@ -43,6 +43,17 @@ class FirmwareReceiptTests(unittest.TestCase):
                         return section[4] + address - section[3]
                 self.fail(f"missing allocated byte at {address:#x}")
 
+            # The driver table is part of the production SD walk. A
+            # different frequency must not be hidden by a hardcoded value.
+            host = platform.io.verify_sd_host(owner, platform.ble)
+            speed = offset(host + 8)
+            raw[speed] ^= 1
+            copy.write_bytes(raw)
+            with self.assertRaisesRegex(ValueError, "unverified SD host initializer"):
+                platform.io.verify_sd_host(owner, platform.ble)
+            raw[speed] ^= 1
+            copy.write_bytes(raw)
+
             # A returning reset loop invalidates the terminal CALLX8 in
             # the update worker even if every stack frame stays the same.
             start, size = owner.by_name["esp_restart_noos"]
@@ -290,6 +301,7 @@ class FirmwareReceiptTests(unittest.TestCase):
                            "mixer", "mixer_budget", "panel", "speaker", "network", "touch_device", "storage_owner", "storage_reserve",
                            "queue_send", "queue_wait", "producer_budget", "watch_limit", "trial_limit", "main_caller", "receiver_limit", "receiver_entry", "statement_prefix", "admission_prefix", "query_prefix", "storage_journal", "storage_limit", "storage_entry", "storage_cycle",
                            "shot event", "shot loss", "shot query", "shot binding",
+                           "capture JSONL", "thermal calibration", "queue and retry schedule",
                            "initial mount", "mount retry", "database retry", "staging", "resource history",
                            "catalog", "journal", "NVS setup", "update worker",
                            "io_cap", "fat", "storage_nvs", "sha", "adc", "bus_teardown", "sql_config", "sql_error", "brew_cap", "radio"):
@@ -354,7 +366,7 @@ class FirmwareReceiptTests(unittest.TestCase):
                         from tools import check_storage_drivers as io
                         functions = rust["platform"]["functions"]
                         cycle = next(n for n in functions.values() if n["name"] == io.CYCLE)
-                        retry = next(pc for pc, fn in functions.items() if fn["name"] == "initialize_storage")
+                        retry = next(pc for pc, fn in functions.items() if fn["name"] == io.WORKSPACE + "mount")
                         cycle["callees"].remove(retry)
                     elif change == "shot binding":
                         # Change the helper retained by the deepest caller
@@ -362,6 +374,8 @@ class FirmwareReceiptTests(unittest.TestCase):
                         # ENTRY can distinguish these consistent numbers.
                         rust["platform"]["shot_binding_frames"]["submit_shot_request"] -= 16
                         rust["selected_task_paths"]["Workspace shot submission"]["depth_bytes"] -= 16
+                    elif change in ("capture JSONL", "thermal calibration", "queue and retry schedule"):
+                        rust["selected_task_paths"]["Storage " + change]["available_bytes"] += 2048
                     elif change in rust["storage"]["native_depths"]:
                         # Both totals used to agree after the same subtraction.
                         # Rebuilding from the linked frames exposes the deficit.

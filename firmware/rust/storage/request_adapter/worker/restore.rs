@@ -55,8 +55,9 @@ impl Arena {
     }
 }
 
+#[inline(never)]
 #[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_db_start(
+pub(in crate::storage) unsafe extern "C" fn coffee_db_start(
     owner: Handle,
     slot: *mut MaybeUninit<Slot>,
     retry: &mut u64,

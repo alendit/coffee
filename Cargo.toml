@@ -10,7 +10,7 @@ publish = false
 # Link the production brew signal owner to the host UART and lock adapter.
 signal-host = []
 # Run the production brew worker with its real signal, pump and storage owners.
-machine-host = ["signal-host", "pump-host", "lifecycle-host", "delivery-host", "jobs-host"]
+machine-host = ["update-host", "signal-host", "pump-host", "lifecycle-host", "delivery-host", "jobs-host"]
 # Publish bounded JSON receipts with host lock, clock and PSRAM adapters.
 jobs-host = []
 # Run queue delivery and SQLite recovery together with platform substitutes.
