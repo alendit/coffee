@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 
 
 VERSION_FILE = "firmware/version.txt"
-BUILD_PATHS = ("firmware", "web", "tools", "Cargo.toml", "Cargo.lock")
+BUILD_PATHS = ("firmware", "web", "tools", "Cargo.toml", "Cargo.lock", "build.rs")
 
 
 def git(project, *arguments):
@@ -36,6 +36,15 @@ def verify_build(project):
     revision = git(project, "rev-parse", "HEAD")
     if git(project, "rev-parse", "refs/tags/" + version + "^{commit}") != revision:
         raise ValueError("firmware version tag must point to the build commit")
+    return version, revision
+
+
+def verify_fresh_build(project, source):
+    """Require the new tag to identify only this invocation's version change."""
+    version, revision = verify_build(project)
+    if (git(project, "rev-list", "--parents", "-n", "1", revision).split() != [revision, source]
+            or git(project, "diff", "--name-only", source, revision) != VERSION_FILE):
+        raise ValueError("expected a fresh firmware stamp on the checked source commit")
     return version, revision
 
 

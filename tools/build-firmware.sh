@@ -5,7 +5,8 @@ set -euo pipefail
 reuse=0
 if [ "${1:-}" = --reuse ]; then reuse=1; shift; fi
 if [ "$#" -ne 1 ] || { [ "$reuse" = 0 ] && [ -e "$1" ]; }; then
-    echo "Usage: $0 [--reuse] /absolute/path/to/build-workspace" >&2
+    echo "Usage: $0 [--reuse] /absolute/path/to/build-workspace
+    --reuse keeps the SDK workspace. Every build commits and tags a new version." >&2
     exit 2
 fi
 case "$1" in /*) ;; *) echo "Workspace must be an absolute path" >&2; exit 2;; esac
@@ -17,6 +18,7 @@ case "$coffee_ble_diag_flag" in
 esac
 project=$(cd "$(dirname "$0")/.." && pwd)
 workspace=$1
+source_revision=$(git -C "$project" rev-parse HEAD)
 release_output=${COFFEE_BUILD_OUTPUT:-"$workspace/artifact"}
 browser_tools="$project/tools/browser-minifier"
 if ! npm ls --prefix "$browser_tools" --depth=0 --include=dev --offline >/dev/null 2>&1; then
@@ -124,6 +126,11 @@ cp "$native"/*.[ch] "$native"/*.cpp "$native"/*.hpp "$native"/*.cmake \
 
 "$python_executable" "$project/tools/build_release_bundle.py" stage \
     --project "$project" --workspace "$workspace"
+# Even with a cached SDK, reject a stale stamp or intervening source edit
+# before the first firmware compilation.
+PYTHONPATH="$project" "$python_executable" -c \
+    'import sys; from tools.firmware_version import verify_fresh_build; verify_fresh_build(*sys.argv[1:])' \
+    "$project" "$source_revision"
 bash "$project/tools/build-rust.sh" "$workspace"
 make -C "$mp/mpy-cross" -j4
 idf.py -C "$port" -B "$build_dir" \
