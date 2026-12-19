@@ -17,7 +17,6 @@ static bool lifecycle_transition(coffee_scale_owner_state_t next,
 static void lifecycle_fail(coffee_scale_owner_stage_t stage, int error) {
     portENTER_CRITICAL(&owner_mux);
     coffee_scale_lifecycle_fail_locked(stage, error);
-    clear_failed_link_locked();
     portEXIT_CRITICAL(&owner_mux);
 }
 

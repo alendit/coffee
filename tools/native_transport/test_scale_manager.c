@@ -69,8 +69,8 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
         else if (wakes == 2) turn->deadlines[2] = 100001;
         return 0;
     case COFFEE_RADIO_WAIT: {
-        static const uint32_t waits[] = {3, 0, 1, UINT32_MAX, UINT32_MAX, UINT32_MAX};
-        assert(wakes < 6 && turn->wait_ms == waits[wakes]);
+        static const uint32_t waits[] = {3, 0, 1, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX};
+        assert(wakes < 7 && turn->wait_ms == waits[wakes]);
         ++wakes;
         if (wakes == 1) {
             for (uint64_t at = 70; at <= 72; ++at) coffee_scale_missed_locked(false, at);
@@ -80,7 +80,7 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
             coffee_scale_drops_locked(&callbacks_lost, &advertisements_lost);
             assert(callbacks_lost == 4 && advertisements_lost == 1);
         }
-        return wakes == 6 ? -1 : 0;
+        return wakes == 7 ? -1 : 0;
     }
     case COFFEE_RADIO_OVERRUN:
         ++overruns;
@@ -93,6 +93,12 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
         return 1;
     case COFFEE_RADIO_CALLBACK:
         assert(timers == 2 + 3 * rearms);
+        if (wakes == 6 && callbacks == 4 * COFFEE_RADIO_CALLBACKS) {
+            tare_receipt(3, 2700001, 1);
+            turn->link.kind = COFFEE_RADIO_LINK_HOST_RESET;
+            turn->link.received_us = 2700002;
+            turn->link.status = 89;
+        }
         if (callbacks++ == COFFEE_RADIO_CALLBACKS) {
             assert(turn->sequence == 6);
             turn->dial = true;
@@ -103,7 +109,9 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
         assert(turn->generation == connections);
         scale_connect_as(7, connections);
         return 0;
-    case COFFEE_RADIO_CLOCK: return 0;
+    case COFFEE_RADIO_CLOCK:
+        if (wakes == 6) turn->now_us = 2700003;
+        return 0;
     case COFFEE_RADIO_TIMEOUTS:
         assert(timers == 3 + 3 * rearms);
         return 0;
@@ -126,6 +134,22 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
             COFFEE_SCALE_HANDOFF_CAPACITY, &turn->lost,
             &turn->handoff_first, &turn->handoff_last);
     case COFFEE_RADIO_RECORD:
+        if (wakes == 6) {
+            assert(event && !batch && event->generation == 2 && event->scale_sequence == 1);
+            assert(event->kind == COFFEE_SHOT_SCALE_QUALITY && event->count == 1);
+            assert(event->detail_status == 89);
+            if (records == 13) {
+                assert(event->reason == COFFEE_SHOT_SCALE_REASON_HOST_FAILURE);
+                assert(event->quality_flags == COFFEE_SHOT_SCALE_QUALITY_HOST_FAILURE);
+                assert(event->received_us == 2700002 && !event->request_id);
+            } else {
+                assert(records == 14 && event->reason == COFFEE_SHOT_SCALE_REASON_TARE_UNKNOWN);
+                assert(event->received_us == 2700003 && event->request_id == 3);
+                assert(event->address_type == 1 && !memcmp(event->address, address, 6));
+            }
+            ++records;
+            return 1;
+        }
         assert(event && !batch && event->address_type == 1);
         assert(!memcmp(event->address, address, 6));
         if (wakes >= 4) {
@@ -174,10 +198,14 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
         coffee_scale_snapshot_t detached;
         coffee_scale_sample_locked(&detached);
         const coffee_scale_snapshot_t *sample = &detached;
-        assert(!batch && !event && records == (wakes < 4 ? 10U : wakes == 4 ? 12U : 13U));
+        assert(!batch && !event && records == (wakes < 4 ? 10U : wakes == 4 ? 12U : wakes == 5 ? 13U : 15U));
         assert(sample->generation == connections && sample->lost_frames == 2);
         assert(sample->stale_generation_frames == 1 && sample->invalid_frames == 1);
-        if (!publications++) {
+        ++publications;
+        if (wakes == 6) {
+            assert(!sample->valid && scale_view().status.state == COFFEE_SCALE_FAILED);
+            assert(scale_view().status.error_code == 89);
+        } else if (publications == 1) {
             assert(sample->valid && sample->decoded.flow_cg_s == -11);
             assert(sample->sequence == 6 && sample->filtered_weight_cg == 75);
         } else if (wakes == 3) {
@@ -208,6 +236,6 @@ int main(void) {
             assert(parked == 1 && started == (expire == 3) && !wakes);
         }
     }
-    assert(!parked && rearms == 4 && connections == 2);
+    assert(!parked && rearms == 5 && connections == 2);
     return 0;
 }

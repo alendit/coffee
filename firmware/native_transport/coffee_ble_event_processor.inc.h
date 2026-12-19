@@ -215,29 +215,11 @@ static void process_event(const callback_event_t *event,
             begin_scan();
             break;
         }
-        case EVENT_HOST_RESET: {
-            uint32_t generation;
-            uint8_t address_type = 0;
-            uint8_t address[6] = { 0 };
-            portENTER_CRITICAL(&owner_mux);
-            const coffee_scale_link_view_t radio = coffee_scale_link_locked();
-            generation = radio.generation;
-#ifdef COFFEE_BLE_ATT_RX_DIAG
-            (void)coffee_scale_probe_disconnect_locked(
-                radio.handle, generation, event->status);
-            coffee_scale_probe_clear_locked(false);
-#endif
-            (void)coffee_scale_peer_locked(&address_type, address);
-            portEXIT_CRITICAL(&owner_mux);
-            coffee_submit_scale_quality(COFFEE_SHOT_SCALE_REASON_HOST_FAILURE,
-                event->received_us != 0 ? event->received_us :
-                    (uint64_t)esp_timer_get_time(), generation,
-                turn->sequence, address_type, address, 0,
-                event->status);
-            mark_tare_unknown(event->status);
-            lifecycle_fail(COFFEE_SCALE_STAGE_HOST_SYNC, event->status);
+        case EVENT_HOST_RESET:
+            turn->link.kind = COFFEE_RADIO_LINK_HOST_RESET;
+            turn->link.status = event->status;
+            turn->link.received_us = event->received_us;
             break;
-        }
         case EVENT_ADVERTISEMENT:
             add_candidate(event);
             break;

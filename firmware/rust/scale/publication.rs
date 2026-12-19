@@ -37,10 +37,18 @@ pub(super) fn observe_tare(sample: &Snapshot, now_us: u64) -> Option<Event> {
     } else {
         SCALE_REASON_TARE_UNKNOWN
     };
-    Some(Event {
+    Some(tare_event(
+        &view,
+        reason,
+        if verified { sample.received_us } else { now_us },
+    ))
+}
+
+pub(super) fn tare_event(view: &crate::snapshots::TareView, reason: u8, received_us: u64) -> Event {
+    Event {
         kind: SCALE_QUALITY,
         reason,
-        received_us: if verified { sample.received_us } else { now_us },
+        received_us,
         quality_flags: super::quality::flags(reason),
         generation: view.generation,
         scale_sequence: view.sequence,
@@ -50,5 +58,5 @@ pub(super) fn observe_tare(sample: &Snapshot, now_us: u64) -> Option<Event> {
         count: 1,
         detail_status: view.result,
         ..Event::EMPTY
-    })
+    }
 }

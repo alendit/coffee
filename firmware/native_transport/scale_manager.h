@@ -88,6 +88,7 @@ typedef struct {
 #define COFFEE_RADIO_PROBE_BEGIN 9U
 #define COFFEE_RADIO_PROBE_DESCRIPTOR 10U
 #define COFFEE_RADIO_PROBE_SUBSCRIBE 11U
+#define COFFEE_RADIO_LINK_HOST_RESET 12U
 
 typedef struct {
     uint64_t timeout_us;

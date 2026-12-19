@@ -101,6 +101,18 @@ impl Tare {
     }
 
     #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+    pub(super) fn lost(&mut self, result: i32) -> Option<View> {
+        self.advance(
+            LOST,
+            &Input {
+                result,
+                ..Input::EMPTY
+            },
+        )
+        .then(|| self.view())
+    }
+
+    #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
     pub(super) fn observe(&mut self, input: &Input) -> Option<(View, bool)> {
         self.advance(OBSERVE, input)
             .then(|| (self.view(), self.phase == Phase::Verified))

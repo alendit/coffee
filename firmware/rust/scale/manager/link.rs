@@ -7,9 +7,53 @@ use crate::snapshots::{RadioConfig, RadioLink};
 const MIN_MTU: u16 = 23;
 
 impl Manager<'_> {
+    fn host_reset(&mut self) {
+        use crate::recorder::constants::{SCALE_REASON_HOST_FAILURE, SCALE_REASON_TARE_UNKNOWN};
+        let status = self.turn.link.status;
+        let mut event = Event {
+            kind: SCALE_QUALITY,
+            reason: SCALE_REASON_HOST_FAILURE,
+            quality_flags: super::super::quality::flags(SCALE_REASON_HOST_FAILURE),
+            received_us: self.turn.link.received_us,
+            scale_sequence: self.turn.sequence,
+            count: 1,
+            detail_status: status,
+            ..Event::EMPTY
+        };
+        // Preserve the old identity for the recorder before invalidating it.
+        with_lifecycle(|owner| {
+            let radio = owner.link_view();
+            owner
+                .probe
+                .disconnect(radio.handle, radio.generation, status);
+            owner.probe_clear(false);
+            event.generation = radio.generation;
+            owner.peer(&mut event.address_type, &mut event.address);
+        });
+        if event.received_us == 0 {
+            self.io(CLOCK);
+            event.received_us = self.turn.now_us;
+        }
+        self.record(&event);
+        if let Some(view) = super::super::tare::adapter::observe(|tare, _| tare.lost(status)) {
+            self.io(CLOCK);
+            self.record(&publication::tare_event(
+                &view,
+                SCALE_REASON_TARE_UNKNOWN,
+                self.turn.now_us,
+            ));
+        }
+        with_lifecycle(|owner| owner.fail(super::super::lifecycle::SYNC_STAGE, status));
+    }
+
     pub(super) fn link(&mut self) {
         let kind = self.turn.link.kind;
         if kind == 0 {
+            return;
+        }
+        if kind == LINK_HOST_RESET {
+            self.host_reset();
+            self.gatt = Gatt::new(&self.turn.config);
             return;
         }
         let cfg = &self.turn.config;

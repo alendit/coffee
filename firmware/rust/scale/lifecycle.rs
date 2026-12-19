@@ -23,7 +23,7 @@ const NONE: u32 = 0;
 const MANAGER_TASK: u32 = 1;
 const NIMBLE_INIT: u32 = 2;
 const HOST_TASK: u32 = 3;
-const SYNC_STAGE: u32 = 4;
+pub(super) const SYNC_STAGE: u32 = 4;
 const SCAN_STAGE: u32 = 5;
 const CONNECT_STAGE: u32 = 6;
 const SERVICE: u32 = 8;
@@ -319,6 +319,7 @@ impl Owner {
     pub(super) fn fail(&mut self, stage: u32, error: i32) {
         self.view.status.fail(stage, error);
         self.link.reset();
+        self.probe_clear(true);
         self.search.stop();
         self.connected = None;
         self.clear_attempt();
