@@ -284,6 +284,40 @@ unsafe extern "C" fn coffee_scale_fence_locked(handle: u16, generation: u32) -> 
     unsafe { locked(|o| o.link.fence(handle, generation)) }
 }
 
+#[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+pub(super) fn disconnect(link: &crate::snapshots::RadioLink) -> bool {
+    manager(|owner| {
+        // SAFETY: owner_mux protects the live link, timer and diagnostic history.
+        let accepted = unsafe {
+            super::timer::adapter::locked(|timer, _| {
+                owner.disconnected(link.connection, link.generation, link.status, timer)
+            })
+        };
+        #[cfg(any(
+            all(target_arch = "xtensa", feature = "ble-diagnostics"),
+            feature = "scale-host"
+        ))]
+        if accepted {
+            unsafe { super::diagnostics_adapter::complete(super::diagnostics::DISCONNECT, link) }
+        }
+        accepted
+    })
+}
+
+#[cfg(any(
+    all(target_arch = "xtensa", feature = "ble-diagnostics"),
+    feature = "scale-host"
+))]
+pub(super) fn termination_failed(link: &crate::snapshots::RadioLink) {
+    manager(|owner| {
+        if owner.diagnostic_current(link.connection, link.generation, false) {
+            // SAFETY: the same lock protects identity and history.
+            unsafe { super::diagnostics_adapter::complete(super::diagnostics::FAILURE, link) }
+        }
+    })
+}
+
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_disconnected_locked(
     handle: u16,

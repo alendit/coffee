@@ -7,6 +7,8 @@ rust-version = "1.85"
 publish = false
 
 [features]
+# Record link completions only in the diagnostic firmware and radio replay.
+ble-diagnostics = []
 # Link the production brew signal owner to the host UART and lock adapter.
 signal-host = []
 # Exercise control revocation and stop input without the storage worker.

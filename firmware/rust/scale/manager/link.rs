@@ -56,7 +56,7 @@ impl Manager<'_> {
     fn report_disconnect(&mut self) {
         use crate::recorder::constants::SCALE_REASON_DISCONNECT;
         let status = self.turn.link.status;
-        // The ingress lock accepted this exact generation and disconnected
+        // The lifecycle accepted this exact generation and disconnected
         // it. Report the detached identity before starting another attempt.
         self.record(&Event {
             kind: SCALE_QUALITY,
@@ -394,7 +394,15 @@ impl Manager<'_> {
             self.gatt = Gatt::new(&self.turn.config);
             return;
         }
+        if kind == LINK_TERM_FAILURE {
+            #[cfg(any(feature = "ble-diagnostics", feature = "scale-host"))]
+            super::super::lifecycle_adapter::termination_failed(&self.turn.link);
+            return;
+        }
         if kind == LINK_DISCONNECT {
+            if !super::super::lifecycle_adapter::disconnect(&self.turn.link) {
+                return;
+            }
             let status = self.turn.link.status;
             self.gatt = Gatt::new(&self.turn.config);
             self.report_disconnect();

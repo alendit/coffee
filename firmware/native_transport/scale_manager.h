@@ -96,6 +96,7 @@ typedef struct {
 #define COFFEE_RADIO_LINK_PROBE 17U
 #define COFFEE_RADIO_PROBE_MTU_COMPLETE 18U
 #define COFFEE_RADIO_LINK_ADVERTISEMENT 19U
+#define COFFEE_RADIO_LINK_TERM_FAILURE 20U
 
 typedef struct {
     uint64_t timeout_us;

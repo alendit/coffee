@@ -11,6 +11,7 @@ static coffee_radio_handles_t seen;
 
 enum { DONE = 14, ALREADY = 15, TIMEOUT = 16, BROKEN = 17 };
 #include "bookoo_scale_timer.h"
+#include "bookoo_scale_link_diag.h"
 typedef struct { uint8_t type, val[6]; } ble_addr_t;
 #include "bookoo_scale_discovery.h"
 static unsigned tares, scans, disconnects;
@@ -183,7 +184,10 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
         return 0;
     case COFFEE_RADIO_STOP_SCAN:
         assert(!owner_mux && turn->link.connection == 8 && turn->link.generation == 42);
-        assert(coffee_scale_disconnected_locked(8, 42, BROKEN));
+        assert(coffee_scale_fence_locked(8, 42));
+        coffee_scale_link_diag_init();
+        coffee_scale_link_diag_record_termination(10100, 8, 42,
+            COFFEE_SCALE_LINK_DIAG_ORIGIN_MANUAL_SCAN, 0x13, 0);
         return 0;
     case COFFEE_RADIO_RECORD:
         if (event->reason == COFFEE_SHOT_SCALE_REASON_STREAM_READY) {
@@ -335,6 +339,15 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
         }
         if (cursor && scenario == DISCONNECTED) {
             if (cursor == 2) {
+                static unsigned late;
+                if (!late++) {
+                    turn->link = (coffee_radio_link_t){
+                        .kind = COFFEE_RADIO_LINK_DISCONNECT, .connection = 8, .generation = 41,
+                        .received_us = 10100, .status = BROKEN,
+                    };
+                    return 1;
+                }
+                assert(scans == 1 && !disconnects);
                 ++cursor;
                 turn->link = (coffee_radio_link_t){
                     .kind = COFFEE_RADIO_LINK_DISCONNECT, .connection = 8, .generation = 42,
@@ -443,6 +456,11 @@ int main(void) {
         assert(tares == (scenario == LOCAL));
         if (scenario == DISCONNECTED) {
             assert(scans == 2 && disconnects == 2);
+            coffee_scale_link_diag_snapshot_t history;
+            coffee_scale_link_diag_snapshot(&history);
+            assert(history.status.count == 2 && !history.status.pending_active);
+            assert(history.events[1].kind == COFFEE_SCALE_LINK_DIAG_DISCONNECT);
+            assert(history.events[1].flags & COFFEE_SCALE_LINK_DIAG_TERMINATION_MATCHED);
             scale_candidate_t rows[COFFEE_BLE_MAX_CANDIDATES];
             uint32_t generation;
             assert(coffee_scale_candidates_locked(rows, &generation) == 1);

@@ -41,8 +41,12 @@ fi
 # Keep branch destinations explicit for the linked stack analysis.
 export RUSTFLAGS="-C jump-tables=no"
 target=xtensa-esp32s3-none-elf
+features=""
+if [[ ${COFFEE_BLE_ATT_RX_DIAG:-0} == 1 ]]; then
+    features=ble-diagnostics
+fi
 "$prefix/bin/cargo" build --manifest-path "$project/Cargo.toml" --locked --release \
-    -Z build-std=core --target "$target" --target-dir "$workspace/rust"
+    -Z build-std=core --features "$features" --target "$target" --target-dir "$workspace/rust"
 cp "$workspace/rust/$target/release/libcoffee.a" "$workspace/coffee_uart/libcoffee.a"
 # The IDF toolchain owns libgcc and libm. The staticlib also bundles Rust's
 # weak math symbols, which would otherwise replace IDF powf/expf for C callers.

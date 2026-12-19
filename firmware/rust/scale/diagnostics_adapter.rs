@@ -66,6 +66,25 @@ unsafe extern "C" fn coffee_scale_link_diag_record_termination(
     }
 }
 
+#[cfg(any(
+    all(target_arch = "xtensa", feature = "ble-diagnostics"),
+    feature = "scale-host"
+))]
+pub(super) unsafe fn complete(kind: u8, link: &crate::snapshots::RadioLink) {
+    unsafe {
+        locked(|s| {
+            s.history.complete(
+                kind,
+                link.received_us,
+                link.connection,
+                link.generation,
+                link.status,
+            )
+        })
+    }
+}
+
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_link_diag_record_disconnect(
     time: u64,
@@ -81,6 +100,7 @@ unsafe extern "C" fn coffee_scale_link_diag_record_disconnect(
     }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_link_diag_record_termination_failure(
     time: u64,

@@ -31,24 +31,6 @@ static void detach_callback(const callback_event_t *event,
     };
 }
 
-static void process_disconnect(const callback_event_t *event,
-                               coffee_radio_turn_t *turn) {
-    portENTER_CRITICAL(&owner_mux);
-    bool current = coffee_scale_disconnected_locked(event->conn_handle,
-        event->connection_generation, event->status);
-#ifdef COFFEE_BLE_ATT_RX_DIAG
-    if (current) {
-        coffee_scale_link_diag_record_disconnect(event->received_us, event->conn_handle,
-            event->connection_generation, event->status);
-    }
-#endif
-    portEXIT_CRITICAL(&owner_mux);
-    if (!current) return;
-    detach_link_event(event, COFFEE_RADIO_LINK_DISCONNECT, turn);
-    turn->address_type = event->address_type;
-    memcpy(turn->address, event->address, sizeof(turn->address));
-}
-
 static void process_event(const callback_event_t *event,
                           coffee_radio_turn_t *turn) {
     expire_startup_at_deadline();
@@ -85,18 +67,13 @@ static void process_event(const callback_event_t *event,
             detach_link_event(event, COFFEE_RADIO_LINK_BEGIN, turn);
             break;
         case EVENT_DISCONNECT:
-            process_disconnect(event, turn);
+            detach_link_event(event, COFFEE_RADIO_LINK_DISCONNECT, turn);
+            turn->address_type = event->address_type;
+            memcpy(turn->address, event->address, sizeof(turn->address));
             break;
 #ifdef COFFEE_BLE_ATT_RX_DIAG
         case EVENT_DIAG_TERM_FAILURE:
-            portENTER_CRITICAL(&owner_mux);
-            if (coffee_scale_link_diag_current_locked(event->conn_handle,
-                    event->connection_generation, false)) {
-                coffee_scale_link_diag_record_termination_failure(
-                    event->received_us, event->conn_handle,
-                    event->connection_generation, event->status);
-            }
-            portEXIT_CRITICAL(&owner_mux);
+            detach_link_event(event, COFFEE_RADIO_LINK_TERM_FAILURE, turn);
             break;
 #endif
         case EVENT_SETUP_MTU_COMPLETE:

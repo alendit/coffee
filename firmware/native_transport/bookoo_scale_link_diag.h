@@ -113,12 +113,14 @@ void coffee_scale_link_diag_record_termination(
     uint64_t time_us,
     uint16_t connection_handle, uint32_t generation, uint8_t origin,
     uint8_t requested_reason, int32_t result);
+#ifndef __XTENSA__
 void coffee_scale_link_diag_record_disconnect(
     uint64_t time_us,
     uint16_t connection_handle, uint32_t generation, int32_t reason);
 void coffee_scale_link_diag_record_termination_failure(
     uint64_t time_us,
     uint16_t connection_handle, uint32_t generation, int32_t status);
+#endif
 void coffee_scale_link_diag_snapshot(
     coffee_scale_link_diag_snapshot_t *snapshot);
 void coffee_scale_link_diag_sort_snapshot(

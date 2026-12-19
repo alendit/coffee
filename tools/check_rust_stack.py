@@ -250,9 +250,7 @@ DIAGNOSTICS = {
     "coffee_scale_link_diag_kind_name",
     "coffee_scale_link_diag_origin_name",
     "coffee_scale_link_diag_record",
-    "coffee_scale_link_diag_record_disconnect",
     "coffee_scale_link_diag_record_termination",
-    "coffee_scale_link_diag_record_termination_failure",
     "coffee_scale_link_diag_snapshot",
     "coffee_scale_link_diag_sort_snapshot",
     "coffee_scale_link_diag_status",
@@ -464,7 +462,7 @@ ROOTS = OTA_COMMON | {
     "coffee_scale_handoff_init", "coffee_scale_handoff_push", "coffee_scale_handoff_take",
     "coffee_scale_gatt_status_locked",
     "coffee_scale_link_locked", "coffee_scale_sample_locked",
-    "coffee_scale_fence_locked", "coffee_scale_disconnected_locked",
+    "coffee_scale_fence_locked",
 }
 # All accepted instructions other than control flow, stores and ENTRY either
 # write their first operand or leave integer registers unchanged.

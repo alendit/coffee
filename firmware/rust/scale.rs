@@ -1,4 +1,5 @@
 //! Bookoo BLE advertisements, notification handoff, filtering and live state.
+#[cfg(not(target_arch = "xtensa"))]
 use core::mem::MaybeUninit;
 
 mod diagnostics;
