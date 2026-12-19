@@ -3,9 +3,9 @@ static int setup_mtu_callback(uint16_t connection,
     callback_event_t event = {
         .kind = EVENT_SETUP_MTU_COMPLETE,
         .status = error == NULL ? -1 : error->status,
-        .conn_handle = connection,
-        .connection_generation = (uint32_t)(uintptr_t)argument,
-        .negotiated_mtu = mtu,
+        .connection = connection,
+        .generation = (uint32_t)(uintptr_t)argument,
+        .mtu = mtu,
         .received_us = (uint64_t)esp_timer_get_time(),
     };
     queue_callback_event(&event, false);
@@ -17,12 +17,12 @@ static int service_discovery_callback(uint16_t handle,
         void *argument) {
     callback_event_t event = { .kind = EVENT_SERVICE,
         .status = error == NULL ? -1 : error->status,
-        .conn_handle = handle,
-        .connection_generation = (uint32_t)(uintptr_t)argument };
+        .connection = handle,
+        .generation = (uint32_t)(uintptr_t)argument };
     if (service != NULL) {
-        event.start_handle = service->start_handle;
-        event.end_handle = service->end_handle;
-        event.uuid16 = uuid16_value(&service->uuid);
+        event.start = service->start_handle;
+        event.end = service->end_handle;
+        event.uuid = uuid16_value(&service->uuid);
     }
     queue_callback_event(&event, false);
     return 0;
@@ -33,12 +33,12 @@ static int characteristic_discovery_callback(uint16_t handle,
         void *argument) {
     callback_event_t event = { .kind = EVENT_CHARACTERISTIC,
         .status = error == NULL ? -1 : error->status,
-        .conn_handle = handle,
-        .connection_generation = (uint32_t)(uintptr_t)argument };
+        .connection = handle,
+        .generation = (uint32_t)(uintptr_t)argument };
     if (characteristic != NULL) {
-        event.definition_handle = characteristic->def_handle;
-        event.value_handle = characteristic->val_handle;
-        event.uuid16 = uuid16_value(&characteristic->uuid);
+        event.definition = characteristic->def_handle;
+        event.value = characteristic->val_handle;
+        event.uuid = uuid16_value(&characteristic->uuid);
         event.properties = characteristic->properties;
     }
     queue_callback_event(&event, false);
@@ -51,9 +51,9 @@ static int queue_descriptor_discovery_event(uint16_t handle,
         uint32_t request_id, bool command_probe) {
     callback_event_t event = { .kind = EVENT_DESCRIPTOR,
         .status = error == NULL ? -1 : error->status,
-        .conn_handle = handle,
-        .connection_generation = generation,
-        .source_value_handle = characteristic_handle };
+        .connection = handle,
+        .generation = generation,
+        .source = characteristic_handle };
 #ifdef COFFEE_BLE_ATT_RX_DIAG
     event.request_id = request_id;
     if (command_probe) event.subkind = DESCRIPTOR_COMMAND_PROBE;
@@ -62,8 +62,8 @@ static int queue_descriptor_discovery_event(uint16_t handle,
     (void)command_probe;
 #endif
     if (descriptor != NULL) {
-        event.value_handle = descriptor->handle;
-        event.uuid16 = uuid16_value(&descriptor->uuid);
+        event.value = descriptor->handle;
+        event.uuid = uuid16_value(&descriptor->uuid);
     }
     queue_callback_event(&event, false);
     return 0;
@@ -106,8 +106,8 @@ static int queue_write_complete_event(uint16_t handle,
     (void)attribute;
     callback_event_t event = { .kind = EVENT_WRITE_COMPLETE,
         .status = error == NULL ? -1 : error->status,
-        .conn_handle = handle,
-        .connection_generation = generation,
+        .connection = handle,
+        .generation = generation,
         .received_us = (uint64_t)esp_timer_get_time(),
         .subkind = (uint8_t)kind };
     queue_callback_event(&event, false);
@@ -142,11 +142,11 @@ static int diagnostic_mtu_callback(uint16_t connection,
     callback_event_t event = {
         .kind = EVENT_DIAG_MTU_COMPLETE,
         .status = error == NULL ? -1 : error->status,
-        .conn_handle = connection,
-        .connection_generation =
+        .connection = connection,
+        .generation =
             diagnostic_callback_connection_generation(connection, request_id),
         .request_id = request_id,
-        .probe_value = mtu,
+        .value = mtu,
         .received_us = (uint64_t)esp_timer_get_time(),
     };
     queue_callback_event(&event, false);
@@ -162,8 +162,8 @@ static int diagnostic_command_write_callback(uint16_t connection,
         .kind = EVENT_WRITE_COMPLETE,
         .subkind = WRITE_DIAG_COMMAND_SUBSCRIBE,
         .status = error == NULL ? -1 : error->status,
-        .conn_handle = connection,
-        .connection_generation =
+        .connection = connection,
+        .generation =
             diagnostic_callback_connection_generation(connection, request_id),
         .request_id = request_id,
         .received_us = (uint64_t)esp_timer_get_time(),

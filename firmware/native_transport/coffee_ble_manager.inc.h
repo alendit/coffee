@@ -21,6 +21,7 @@ int coffee_scale_startup(uint8_t command, coffee_radio_turn_t *turn) {
         turn->config = (coffee_radio_config_t){
             .timeout_us = COFFEE_BLE_MTU_SETUP_TIMEOUT_US,
             .timeout = ESP_ERR_TIMEOUT, .invalid = BLE_HS_EINVAL,
+            .invalid_argument = ESP_ERR_INVALID_ARG,
             .no_memory = ESP_ERR_NO_MEM, .invalid_state = ESP_ERR_INVALID_STATE,
             .already = BLE_HS_EALREADY, .done = BLE_HS_EDONE,
             .cid = BLE_L2CAP_CID_ATT, .notify_flag = BLE_GATT_CHR_F_NOTIFY,
@@ -73,13 +74,8 @@ int coffee_scale_service(uint8_t command, coffee_radio_turn_t *turn,
         return request_queue && xQueuePeek(request_queue, &turn->request, 0) == pdTRUE;
     case COFFEE_RADIO_DEQUEUE:
         return request_queue && xQueueReceive(request_queue, &turn->request, 0) == pdTRUE;
-    case COFFEE_RADIO_CALLBACK: {
-        callback_event_t callback;
-        if (!callback_queue || xQueueReceive(callback_queue, &callback, 0) != pdTRUE)
-            return 0;
-        process_event(&callback, turn);
-        return 1;
-    }
+    case COFFEE_RADIO_CALLBACK:
+        return callback_queue && xQueueReceive(callback_queue, &turn->link, 0) == pdTRUE;
     case COFFEE_RADIO_ADDRESS: return ble_hs_id_infer_auto(0, &turn->address_type);
     case COFFEE_RADIO_SCAN: {
         struct ble_gap_disc_params parameters = { 0 };

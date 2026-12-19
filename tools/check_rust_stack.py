@@ -376,7 +376,6 @@ ROOTS = OTA_COMMON | {
     "coffee_scale_notify_locked", "coffee_scale_notify_failed_locked",
     "coffee_scale_notifications_locked",
     "coffee_scale_lifecycle_expire_startup_locked",
-    "coffee_scale_lifecycle_fail_locked",
     "coffee_scale_lifecycle_remaining_locked",
     "coffee_scale_lifecycle_request_start_locked",
     "coffee_scale_lifecycle_snapshot_locked",

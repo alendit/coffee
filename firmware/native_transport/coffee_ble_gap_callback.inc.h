@@ -9,12 +9,12 @@ static int gap_event(struct ble_gap_event *event, void *argument) {
             memcpy(copy.address, event->disc.addr.val, sizeof(copy.address));
             copy.rssi = event->disc.rssi;
             copy.received_us = (uint64_t)esp_timer_get_time();
-            copy.scan_generation = (uint32_t)(uintptr_t)argument;
+            copy.generation = (uint32_t)(uintptr_t)argument;
             size_t data_length = event->disc.length_data;
-            if (data_length > sizeof(copy.data)) data_length = sizeof(copy.data);
-            copy.data_length = (uint8_t)data_length;
+            if (data_length > sizeof(copy.advertisement)) data_length = sizeof(copy.advertisement);
+            copy.length = (uint8_t)data_length;
             if (data_length != 0 && event->disc.data != NULL) {
-                memcpy(copy.data, event->disc.data, data_length);
+                memcpy(copy.advertisement, event->disc.data, data_length);
             }
             queue_callback_event(&copy, true);
             break;
@@ -22,39 +22,39 @@ static int gap_event(struct ble_gap_event *event, void *argument) {
         case BLE_GAP_EVENT_DISC_COMPLETE:
             copy.kind = EVENT_SCAN_COMPLETE;
             copy.status = event->disc_complete.reason;
-            copy.scan_generation = (uint32_t)(uintptr_t)argument;
+            copy.generation = (uint32_t)(uintptr_t)argument;
             queue_callback_event(&copy, false);
             break;
         case BLE_GAP_EVENT_CONNECT:
             copy.kind = EVENT_CONNECT;
             copy.status = event->connect.status;
-            copy.conn_handle = event->connect.conn_handle;
-            copy.connection_generation = (uint32_t)(uintptr_t)argument;
+            copy.connection = event->connect.conn_handle;
+            copy.generation = (uint32_t)(uintptr_t)argument;
 #ifdef COFFEE_BLE_ATT_RX_DIAG
             if (copy.status == 0) {
                 portENTER_CRITICAL(&owner_mux);
-                if (copy.conn_handle != BLE_HS_CONN_HANDLE_NONE &&
-                    coffee_scale_lifecycle_pending_locked(copy.connection_generation)) {
-                    (void)coffee_scale_att_trace_connected(copy.conn_handle, copy.connection_generation,
+                if (copy.connection != BLE_HS_CONN_HANDLE_NONE &&
+                    coffee_scale_lifecycle_pending_locked(copy.generation)) {
+                    (void)coffee_scale_att_trace_connected(copy.connection, copy.generation,
                         copy.received_us);
                 }
                 portEXIT_CRITICAL(&owner_mux);
             }
-            link_diag_record_actual_event(COFFEE_SCALE_LINK_DIAG_CONNECT, copy.conn_handle,
-                copy.connection_generation, copy.status, copy.received_us);
+            link_diag_record_actual_event(COFFEE_SCALE_LINK_DIAG_CONNECT, copy.connection,
+                copy.generation, copy.status, copy.received_us);
 #endif
             queue_callback_event(&copy, false);
             break;
         case BLE_GAP_EVENT_MTU: {
             uint32_t generation = (uint32_t)(uintptr_t)argument;
             copy.kind = EVENT_PEER_MTU_COMPLETE;
-            copy.conn_handle = event->mtu.conn_handle;
-            copy.connection_generation = generation;
-            copy.channel_id = event->mtu.channel_id;
-            copy.negotiated_mtu = event->mtu.value;
+            copy.connection = event->mtu.conn_handle;
+            copy.generation = generation;
+            copy.channel = event->mtu.channel_id;
+            copy.mtu = event->mtu.value;
             portENTER_CRITICAL(&owner_mux);
-            bool recorded = coffee_scale_record_mtu_locked(copy.conn_handle, generation,
-                copy.channel_id, BLE_L2CAP_CID_ATT, copy.negotiated_mtu, copy.received_us);
+            bool recorded = coffee_scale_record_mtu_locked(copy.connection, generation,
+                copy.channel, BLE_L2CAP_CID_ATT, copy.mtu, copy.received_us);
             portEXIT_CRITICAL(&owner_mux);
             if (recorded) queue_callback_event(&copy, false);
             break;
@@ -62,15 +62,15 @@ static int gap_event(struct ble_gap_event *event, void *argument) {
         case BLE_GAP_EVENT_DISCONNECT:
             copy.kind = EVENT_DISCONNECT;
             copy.status = event->disconnect.reason;
-            copy.conn_handle = event->disconnect.conn.conn_handle;
-            copy.connection_generation = (uint32_t)(uintptr_t)argument;
+            copy.connection = event->disconnect.conn.conn_handle;
+            copy.generation = (uint32_t)(uintptr_t)argument;
             copy.received_us = (uint64_t)esp_timer_get_time();
             portENTER_CRITICAL(&owner_mux);
 #ifdef COFFEE_BLE_ATT_RX_DIAG
-            (void)coffee_scale_att_trace_disconnected(copy.received_us, copy.conn_handle,
-                copy.connection_generation, (uint16_t)copy.status);
+            (void)coffee_scale_att_trace_disconnected(copy.received_us, copy.connection,
+                copy.generation, (uint16_t)copy.status);
 #endif
-            if (coffee_scale_fence_locked(copy.conn_handle, copy.connection_generation)) {
+            if (coffee_scale_fence_locked(copy.connection, copy.generation)) {
                 (void)coffee_scale_peer_locked(&copy.address_type, copy.address);
             }
             portEXIT_CRITICAL(&owner_mux);
@@ -109,8 +109,8 @@ static int gap_event(struct ble_gap_event *event, void *argument) {
         case BLE_GAP_EVENT_TERM_FAILURE:
             copy.kind = EVENT_DIAG_TERM_FAILURE;
             copy.status = event->term_failure.status;
-            copy.conn_handle = event->term_failure.conn_handle;
-            copy.connection_generation = (uint32_t)(uintptr_t)argument;
+            copy.connection = event->term_failure.conn_handle;
+            copy.generation = (uint32_t)(uintptr_t)argument;
             queue_callback_event(&copy, false);
             break;
 #endif

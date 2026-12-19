@@ -5,17 +5,31 @@ use super::*;
 impl Manager<'_> {
     #[inline(never)]
     pub(super) fn callback(&mut self) {
-        if self.turn.source.kind == RX_PEER {
-            self.io(CLOCK);
-        }
-        let source = &self.turn.source;
-        if source.kind == 0 {
+        use super::super::lifecycle::{FAILED, SYNC_STAGE};
+        self.io(CLOCK);
+        let kind = self.turn.link.kind;
+        let config = &self.turn.config;
+        if with_lifecycle(|owner| {
+            owner.expire(self.turn.now_us, config.timeout);
+            owner.view.status.state == FAILED
+        }) {
+            self.turn.link.kind = 0;
             return;
         }
         let event = &mut self.turn.link;
+        match kind {
+            LINK_SYNC | LINK_HOST_RESET | LINK_ADVERTISEMENT | LINK_SCAN_COMPLETE | LINK_BEGIN
+            | LINK_DISCONNECT | LINK_TERM_FAILURE | PROBE_MTU_COMPLETE => return,
+            RX_SETUP | RX_PEER | RX_SERVICE | RX_CHARACTERISTIC | RX_DESCRIPTOR | RX_WRITE => {}
+            _ => {
+                event.kind = 0;
+                with_lifecycle(|owner| owner.fail(SYNC_STAGE, config.invalid_argument));
+                return;
+            }
+        }
         event.kind = 0;
         // Write receipts validate identity while committing the result.
-        match (source.kind, source.subkind) {
+        match (kind, event.subkind) {
             (RX_WRITE, TIMER_RECEIPT) => {
                 return super::super::lifecycle_adapter::timer_reply(event);
             }
@@ -32,7 +46,7 @@ impl Manager<'_> {
             if !owner.accepts_reply(event) {
                 return false;
             }
-            match (source.kind, source.subkind) {
+            match (kind, event.subkind) {
                 (RX_DESCRIPTOR, PROBE_DESC) | (RX_WRITE, PROBE_WRITE) => owner.probe_event(
                     super::super::probe::COMMAND,
                     event.request_id,
@@ -42,8 +56,8 @@ impl Manager<'_> {
                 (RX_PEER, _) => {
                     let (mtu, observed) =
                         owner.link.peer_mtu(event.connection, event.generation, cid);
-                    event.observed_us = observed;
-                    event.status == 0 && source.channel == cid && mtu >= 23 && mtu == event.mtu
+                    self.turn.observed_us = observed;
+                    event.status == 0 && event.channel == cid && mtu >= 23 && mtu == event.mtu
                 }
                 _ => true,
             }
@@ -51,7 +65,7 @@ impl Manager<'_> {
         if !accepted {
             return;
         }
-        event.kind = match (source.kind, source.subkind) {
+        event.kind = match (kind, event.subkind) {
             (RX_SETUP, _) => LINK_MTU,
             (RX_PEER, _) => LINK_PEER,
             (RX_SERVICE, _) => LINK_SERVICE,

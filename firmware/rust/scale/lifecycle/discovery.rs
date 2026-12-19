@@ -24,7 +24,7 @@ pub(crate) struct Candidate {
 
 #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
 impl Candidate {
-    pub(in crate::scale) fn from_report(turn: &crate::snapshots::RadioTurn) -> Option<Self> {
+    pub(in crate::scale) fn from_report(turn: &crate::snapshots::RadioLink) -> Option<Self> {
         let data = turn.advertisement.get(..usize::from(turn.length))?;
         let (true, service, bytes) = super::super::advertisement(data) else {
             return None;

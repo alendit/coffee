@@ -1,9 +1,3 @@
-static void lifecycle_fail(coffee_scale_owner_stage_t stage, int error) {
-    portENTER_CRITICAL(&owner_mux);
-    coffee_scale_lifecycle_fail_locked(stage, error);
-    portEXIT_CRITICAL(&owner_mux);
-}
-
 static void expire_startup_at_deadline(void) {
     uint64_t now_us = (uint64_t)esp_timer_get_time();
     TaskHandle_t task = NULL;

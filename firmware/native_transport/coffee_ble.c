@@ -58,16 +58,15 @@
 #define COFFEE_BLE_HOST_PRIORITY (configMAX_PRIORITIES - 4U)
 #define COFFEE_BLE_CONNECT_MS 10000
 #define COFFEE_BLE_SAMPLE_FRESH_MS 1000U
-#define COFFEE_BLE_ADV_BYTES 31U
 #define COFFEE_BLE_MTU_SETUP_TIMEOUT_US 5000000ULL
 
 typedef enum {
-    EVENT_SYNC = 1,
-    EVENT_HOST_RESET,
-    EVENT_ADVERTISEMENT,
-    EVENT_SCAN_COMPLETE,
-    EVENT_CONNECT,
-    EVENT_DISCONNECT,
+    EVENT_SYNC = COFFEE_RADIO_LINK_SYNC,
+    EVENT_HOST_RESET = COFFEE_RADIO_LINK_HOST_RESET,
+    EVENT_ADVERTISEMENT = COFFEE_RADIO_LINK_ADVERTISEMENT,
+    EVENT_SCAN_COMPLETE = COFFEE_RADIO_LINK_SCAN_COMPLETE,
+    EVENT_CONNECT = COFFEE_RADIO_LINK_BEGIN,
+    EVENT_DISCONNECT = COFFEE_RADIO_LINK_DISCONNECT,
     EVENT_SETUP_MTU_COMPLETE = COFFEE_RADIO_RX_SETUP,
     EVENT_PEER_MTU_COMPLETE = COFFEE_RADIO_RX_PEER,
     EVENT_SERVICE = COFFEE_RADIO_RX_SERVICE,
@@ -75,8 +74,8 @@ typedef enum {
     EVENT_DESCRIPTOR = COFFEE_RADIO_RX_DESCRIPTOR,
     EVENT_WRITE_COMPLETE = COFFEE_RADIO_RX_WRITE,
 #ifdef COFFEE_BLE_ATT_RX_DIAG
-    EVENT_DIAG_MTU_COMPLETE,
-    EVENT_DIAG_TERM_FAILURE,
+    EVENT_DIAG_MTU_COMPLETE = COFFEE_RADIO_PROBE_MTU_COMPLETE,
+    EVENT_DIAG_TERM_FAILURE = COFFEE_RADIO_LINK_TERM_FAILURE,
 #endif
 } callback_event_kind_t;
 
@@ -132,34 +131,9 @@ typedef coffee_scale_tare_state_t tare_state_t;
 #define TARE_VERIFIED COFFEE_SCALE_TARE_VERIFIED
 #define TARE_UNKNOWN COFFEE_SCALE_TARE_UNKNOWN
 
-typedef struct {
-    uint8_t kind;
-    uint8_t subkind;
-    uint8_t address_type;
-    uint8_t data_length;
-    int8_t rssi;
-    int32_t status;
-    uint16_t conn_handle;
-    uint16_t start_handle;
-    uint16_t end_handle;
-    uint16_t definition_handle;
-    uint16_t value_handle;
-    uint16_t source_value_handle;
-    uint16_t uuid16;
-    uint16_t properties;
-    uint16_t channel_id;
-    uint16_t negotiated_mtu;
-    uint32_t scan_generation;
-    uint32_t connection_generation;
-#ifdef COFFEE_BLE_ATT_RX_DIAG
-    uint32_t request_id;
-    uint16_t probe_value;
-#endif
-    uint64_t received_us;
-    uint8_t address[6];
-    uint8_t data[COFFEE_BLE_ADV_BYTES];
-} callback_event_t;
-
+// Producers and the manager share one bounded, by-value queue record.
+typedef coffee_radio_link_t callback_event_t;
+_Static_assert(sizeof(callback_event_t) <= 88, "callback queue storage");
 typedef coffee_radio_request_t owner_request_t;
 
 static const ble_uuid16_t BOOKOO_SERVICE_UUID = BLE_UUID16_INIT(0x0FFE);
@@ -227,7 +201,6 @@ static void startup_deadline_callback(void *argument);
 #include "coffee_ble_gatt_setup.inc.h"
 
 #include "coffee_ble_tare.inc.h"
-#include "coffee_ble_event_processor.inc.h"
 
 #include "coffee_ble_manager.inc.h"
 

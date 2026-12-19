@@ -65,8 +65,8 @@ impl Manager<'_> {
             received_us: self.turn.link.received_us,
             generation: self.turn.link.generation,
             scale_sequence: self.turn.sequence,
-            address_type: self.turn.address_type,
-            address: self.turn.address,
+            address_type: self.turn.link.address_type,
+            address: self.turn.link.address,
             count: 1,
             detail_status: status,
             ..Event::EMPTY
@@ -210,7 +210,7 @@ impl Manager<'_> {
             if !owner.transition(DISCOVERING, MTU_EXCHANGE, self.turn.now_us) {
                 return false;
             }
-            (self.turn.link.mtu, self.turn.link.observed_us) =
+            (self.turn.link.mtu, self.turn.observed_us) =
                 owner
                     .link
                     .peer_mtu(handle, generation, self.turn.config.cid);
@@ -366,7 +366,9 @@ impl Manager<'_> {
     // Release the candidate and name buffers before a GATT retry can run.
     #[inline(never)]
     fn advertisement(&self) {
-        if let Some(row) = super::super::lifecycle::discovery::Candidate::from_report(self.turn) {
+        if let Some(row) =
+            super::super::lifecycle::discovery::Candidate::from_report(&self.turn.link)
+        {
             with_lifecycle(|owner| owner.observe(self.turn.link.generation, &row));
         }
     }
@@ -475,7 +477,7 @@ impl Manager<'_> {
         let result = match kind {
             LINK_BEGIN => {
                 if event.mtu != 0 {
-                    let evidence = evidence(cfg, event);
+                    let evidence = evidence(cfg, event, self.turn.observed_us);
                     coffee_scale_gatt_setup_begin_peer_mtu(
                         Some(g),
                         event.connection,
@@ -516,7 +518,7 @@ impl Manager<'_> {
                         ops,
                     )
                 } else {
-                    let seen = evidence(cfg, event);
+                    let seen = evidence(cfg, event, self.turn.observed_us);
                     coffee_scale_gatt_setup_peer_mtu_result(
                         Some(g),
                         event.connection,
@@ -606,12 +608,12 @@ impl Manager<'_> {
     }
 }
 
-fn evidence(cfg: &RadioConfig, link: &RadioLink) -> Evidence {
+fn evidence(cfg: &RadioConfig, link: &RadioLink, observed_us: u64) -> Evidence {
     Evidence::att(
         link.connection,
         link.generation,
         cfg.cid,
         link.mtu,
-        link.observed_us,
+        observed_us,
     )
 }

@@ -32,12 +32,12 @@
 #define COFFEE_RADIO_STOP_SELECT 30U
 #define COFFEE_RADIO_WRITE_TARE 31U
 
-#define COFFEE_RADIO_RX_SETUP 7U
-#define COFFEE_RADIO_RX_PEER 8U
-#define COFFEE_RADIO_RX_SERVICE 9U
-#define COFFEE_RADIO_RX_CHARACTERISTIC 10U
-#define COFFEE_RADIO_RX_DESCRIPTOR 11U
-#define COFFEE_RADIO_RX_WRITE 12U
+#define COFFEE_RADIO_RX_SETUP 21U
+#define COFFEE_RADIO_RX_PEER 22U
+#define COFFEE_RADIO_RX_SERVICE 23U
+#define COFFEE_RADIO_RX_CHARACTERISTIC 24U
+#define COFFEE_RADIO_RX_DESCRIPTOR 25U
+#define COFFEE_RADIO_RX_WRITE 26U
 #define COFFEE_RADIO_SUBSCRIBE_WRITE 1U
 #define COFFEE_RADIO_TARE_WRITE 2U
 #define COFFEE_RADIO_TIMER_RECEIPT 3U
@@ -69,12 +69,6 @@ typedef struct {
     uint8_t state, pending, address_type, address[6], payload[6];
 } coffee_tare_view_t;
 
-// The manager classifies raw GATT callbacks against one locked snapshot.
-// Driver completions carry their original generation, never a borrowed link.
-typedef struct {
-    uint16_t channel;
-    uint8_t kind, subkind;
-} coffee_radio_source_t;
 #define COFFEE_RADIO_LINK_BEGIN 1U
 #define COFFEE_RADIO_LINK_MTU 2U
 #define COFFEE_RADIO_LINK_PEER 3U
@@ -101,6 +95,7 @@ typedef struct {
     int32_t timeout;
     int32_t no_memory;
     int32_t invalid_state;
+    int32_t invalid_argument;
     int32_t invalid;
     int32_t already;
     int32_t done;
@@ -115,7 +110,6 @@ typedef struct {
 
 typedef struct {
     uint64_t received_us;
-    uint64_t observed_us;
     uint32_t generation;
     uint32_t request_id;
     int32_t status;
@@ -128,7 +122,12 @@ typedef struct {
     uint16_t value;
     uint16_t source;
     uint16_t properties;
-    uint8_t kind;
+    uint16_t channel;
+    uint8_t kind, subkind;
+    uint8_t address_type, address[6];
+    int8_t rssi;
+    uint8_t length;
+    uint8_t advertisement[31];
 } coffee_radio_link_t;
 
 typedef struct {
@@ -156,9 +155,9 @@ typedef struct {
     coffee_radio_config_t config;
     coffee_radio_request_t request;
     coffee_radio_link_t link;
-    coffee_radio_source_t source;
     coffee_radio_handles_t handles;
     uint64_t now_us;
+    uint64_t observed_us;
     uint64_t handoff_first;
     uint64_t handoff_last;
     uint64_t callback_first;
@@ -174,9 +173,6 @@ typedef struct {
     bool dial;
     int32_t scan_ms;
     uint8_t own_address_type;
-    int8_t rssi;
-    uint8_t length;
-    uint8_t advertisement[31];
     uint8_t payload[6];
 } coffee_radio_turn_t;
 

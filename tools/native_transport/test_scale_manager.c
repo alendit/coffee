@@ -112,6 +112,8 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
         return 1;
     case COFFEE_RADIO_CALLBACK:
         if (expire == 4) return 0;
+        // Replenish the queue with a late reply from another generation.
+        turn->link = (coffee_radio_link_t){ .kind = COFFEE_RADIO_RX_SERVICE, .generation = 999 };
         if (wakes == 6 && callbacks == 4 * COFFEE_RADIO_CALLBACKS) {
             tare_receipt(3, 2700001, 1);
             turn->link.kind = COFFEE_RADIO_LINK_HOST_RESET;

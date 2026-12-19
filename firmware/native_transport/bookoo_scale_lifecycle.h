@@ -126,7 +126,9 @@ bool coffee_scale_lifecycle_on_sync_locked(uint64_t now);
 void coffee_scale_lifecycle_discovery_locked(uint32_t stage, uint64_t now);
 #endif
 bool coffee_scale_lifecycle_expire_startup_locked(uint64_t now, int32_t error);
+#ifndef __XTENSA__
 void coffee_scale_lifecycle_fail_locked(uint32_t stage, int32_t error);
+#endif
 #ifndef __XTENSA__
 bool coffee_scale_lifecycle_transition_locked(uint32_t next, uint32_t stage, uint64_t now);
 #endif

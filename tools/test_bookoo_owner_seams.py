@@ -64,18 +64,6 @@ class NativeOwnerSeamTests(unittest.TestCase):
         self.assertIn("MP_QSTR_last_error_stage, stage_name(runtime_stage)", status)
 
     def test_mtu_setup_precedes_discovery_and_fences_each_connection_generation(self):
-        callback = function_body(NATIVE,
-            "static int setup_mtu_callback(uint16_t connection,")
-        self.assertIn("EVENT_SETUP_MTU_COMPLETE", callback)
-        self.assertIn(".negotiated_mtu = mtu", callback)
-        self.assertIn("queue_callback_event(&event, false)", callback)
-
-        for signature in (
-            "static int service_discovery_callback(",
-            "static int characteristic_discovery_callback(",
-        ):
-            self.assertIn("connection_generation = (uint32_t)(uintptr_t)argument",
-                          function_body(NATIVE, signature))
         for signature in (
             "static int gatt_discover_service(void *context, uint16_t handle,",
             "static int gatt_discover_characteristics(void *context, uint16_t handle,",

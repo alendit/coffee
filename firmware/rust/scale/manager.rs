@@ -91,15 +91,15 @@ impl Manager<'_> {
         for _ in 0..limit {
             self.turn.dial = 0;
             self.turn.link.kind = 0;
-            self.turn.source.kind = 0;
             self.turn.sequence = self.processor.latest.sequence;
             if self.io(operation) == 0 {
                 break;
             }
-            if operation == REQUEST && !self.request() {
+            if operation == CALLBACK {
+                self.callback();
+            } else if !self.request() {
                 break;
             }
-            self.callback();
             self.link();
             if self.turn.dial != 0 {
                 self.dial();

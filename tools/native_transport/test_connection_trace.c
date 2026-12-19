@@ -22,12 +22,8 @@ static uint64_t now;
 #define portEXIT_CRITICAL(m) do { assert(*(m)); *(m) = 0; } while (0)
 static uint64_t esp_timer_get_time(void) { assert(!owner_mux); return now; }
 struct ble_gap_event { struct { int status; uint16_t conn_handle; } connect; };
-typedef struct {
-    uint32_t connection_generation;
-    uint16_t conn_handle;
-    int status, kind;
-    uint64_t received_us;
-} callback_event_t;
+#include "scale_manager.h"
+typedef coffee_radio_link_t callback_event_t;
 struct ble_gap_conn_desc {
     uint16_t conn_itvl, conn_latency, supervision_timeout;
     uint8_t role;
@@ -44,7 +40,7 @@ static int ble_gap_conn_find(uint16_t handle, struct ble_gap_conn_desc *desc) {
 #include "link.inc"
 static void queue_callback_event(callback_event_t *event, bool advertisement) {
     assert(!owner_mux && !advertisement && event->kind == EVENT_CONNECT);
-    if (event->connection_generation == 30)
+    if (event->generation == 30)
         assert(read_trace().connected_at_us == now);
     ++queued;
 }

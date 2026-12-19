@@ -5,7 +5,7 @@
 #include <string.h>
 #include "scale_host.h"
 
-enum { EARLY, LOCAL, PEER, MTU_REJECTED, EXPIRED, FAILED, CALL_FAILED, CONNECT_FAILED, TIMER_EXPIRED, DISCONNECTED };
+enum { EARLY, LOCAL, PEER, MTU_REJECTED, EXPIRED, FAILED, CALL_FAILED, CONNECT_FAILED, TIMER_EXPIRED, DISCONNECTED, INVALID_CALLBACK };
 static unsigned scenario, waits, cursor, stages, retries, probes, ready;
 static coffee_radio_handles_t seen;
 
@@ -65,29 +65,26 @@ static void start_writes(void) {
     assert(coffee_tare_step(COFFEE_TARE_CMD_ENQUEUED, &input, NULL));
     portEXIT_CRITICAL(&owner_mux);
 }
-static const struct {
-    uint8_t kind, subkind;
-    coffee_radio_link_t link;
-} responses[] = {
-    { .link = { .kind = COFFEE_RADIO_LINK_BEGIN } },
+static const coffee_radio_link_t responses[] = {
+    { .kind = COFFEE_RADIO_LINK_BEGIN },
     { .kind = COFFEE_RADIO_RX_SETUP,
-      .link = { .mtu = 64 } },
+      .mtu = 64 },
     { .kind = COFFEE_RADIO_RX_SERVICE,
-      .link = { .uuid = 1, .start = 6, .end = 24 } },
+      .uuid = 1, .start = 6, .end = 24 },
     { .kind = COFFEE_RADIO_RX_SERVICE,
-      .link = { .status = DONE } },
+      .status = DONE },
     { .kind = COFFEE_RADIO_RX_CHARACTERISTIC,
-      .link = { .uuid = 2,
-                .properties = 16, .definition = 8, .value = 9 } },
+      .uuid = 2,
+      .properties = 16, .definition = 8, .value = 9 },
     { .kind = COFFEE_RADIO_RX_CHARACTERISTIC,
-      .link = { .uuid = 3,
-                .properties = 24, .definition = 15, .value = 16 } },
+      .uuid = 3,
+      .properties = 24, .definition = 15, .value = 16 },
     { .kind = COFFEE_RADIO_RX_CHARACTERISTIC,
-      .link = { .status = DONE } },
+      .status = DONE },
     { .kind = COFFEE_RADIO_RX_DESCRIPTOR,
-      .link = { .source = 9, .uuid = 4, .value = 10 } },
+      .source = 9, .uuid = 4, .value = 10 },
     { .kind = COFFEE_RADIO_RX_DESCRIPTOR,
-      .link = { .status = DONE } },
+      .status = DONE },
     { .kind = COFFEE_RADIO_RX_WRITE, .subkind = COFFEE_RADIO_SUBSCRIBE_WRITE },
 };
 
@@ -138,7 +135,7 @@ static int startup(uint8_t command, coffee_radio_turn_t *turn) {
     switch (command) {
     case COFFEE_RADIO_BEGIN:
         turn->config = (coffee_radio_config_t){
-            .timeout_us = 5000, .timeout = TIMEOUT, .invalid = -1,
+            .timeout_us = 5000, .timeout = TIMEOUT, .invalid = -1, .invalid_argument = -2,
             .already = ALREADY, .done = DONE, .cid = 4,
             .notify_flag = 16, .write_flag = 8,
             .service = 1, .notify = 2, .command = 3, .cccd = 4,
@@ -162,7 +159,7 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
         uint32_t expected = UINT32_MAX;
         if (waits && (scenario == CALL_FAILED || scenario == CONNECT_FAILED))
             expected = waits == 1 ? 500 : 495;
-        if (waits == 1 && scenario == EXPIRED) expected = 5;
+        if (waits == 1 && (scenario == EXPIRED || scenario == DISCONNECTED)) expected = 5;
         if (waits == 1 && scenario == LOCAL) expected = 7;
         // Use the same clock as the write, without resetting to the previous wake.
         if (waits == 1 && scenario == TIMER_EXPIRED) expected = 5;
@@ -233,6 +230,10 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
     case COFFEE_RADIO_REQUEST:
         if (taken) return 0;
         if (scenario == CALL_FAILED) return 1;
+        if (scenario == DISCONNECTED && cursor == 2) {
+            turn->request = (coffee_radio_request_t){ .kind = COFFEE_RADIO_LINK_DISCOVERY };
+            return 1;
+        }
         if (!ready || waits < 2) return 0;
         if (scenario == LOCAL) {
             if (waits == 2) ++deferred;
@@ -271,7 +272,15 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
         assert(coffee_scale_lifecycle_pending_locked(turn->generation));
         return BROKEN;
     case COFFEE_RADIO_CALLBACK:
-        turn->source = (coffee_radio_source_t){ .channel = 4 };
+        if (scenario == INVALID_CALLBACK) {
+            if (cursor >= 2) return 0;
+            turn->link = (coffee_radio_link_t){
+                .kind = cursor++ ? COFFEE_RADIO_LINK_HOST_RESET : UINT8_MAX,
+                .status = BROKEN,
+            };
+            return 1;
+        }
+        turn->link = (coffee_radio_link_t){ .channel = 4 };
         if (waits == 2 && (scenario == EARLY || scenario == PEER)) {
             assert(taken);
             if (probes == (scenario == EARLY ? 4U : 3U)) return 0;
@@ -284,15 +293,15 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
                 if (step == 1) turn->link.generation = 41;
                 turn->link.value = step == 2 ? 185 : 99;
             } else if (step < 3) {
-                turn->source.kind = COFFEE_RADIO_RX_DESCRIPTOR;
-                turn->source.subkind = COFFEE_RADIO_PROBE_DESC;
+                turn->link.kind = COFFEE_RADIO_RX_DESCRIPTOR;
+                turn->link.subkind = COFFEE_RADIO_PROBE_DESC;
                 turn->link.source = 16;
                 turn->link.uuid = 4;
                 turn->link.value = step == 0 ? 18 : 17;
                 if (step == 2) turn->link.status = DONE;
             } else {
-                turn->source.kind = COFFEE_RADIO_RX_WRITE;
-                turn->source.subkind = COFFEE_RADIO_PROBE_WRITE;
+                turn->link.kind = COFFEE_RADIO_RX_WRITE;
+                turn->link.subkind = COFFEE_RADIO_PROBE_WRITE;
             }
             return 1;
         }
@@ -300,27 +309,26 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
             unsigned index = cursor - sizeof(responses)/sizeof(responses[0]);
             if (index >= (waits == 2 ? 3U : 4U)) return 0;
             ++cursor;
-            turn->source.kind = COFFEE_RADIO_RX_WRITE;
-            turn->source.subkind = index % 2 ? COFFEE_RADIO_TARE_WRITE :
-                COFFEE_RADIO_TIMER_RECEIPT;
             turn->link = (coffee_radio_link_t){
+                .kind = COFFEE_RADIO_RX_WRITE,
+                .subkind = index % 2 ? COFFEE_RADIO_TARE_WRITE : COFFEE_RADIO_TIMER_RECEIPT,
                 .generation = index == 0 ? 41 : 42, .connection = index == 1 ? 7 : 8,
                 .received_us = 12002 + index, .status = index == 2 ? BROKEN : 0,
             };
             return 1;
         }
         if (scenario == CALL_FAILED || (scenario == CONNECT_FAILED && cursor)) return 0;
-        if (waits != 1 || retries || cursor == sizeof(responses)/sizeof(responses[0])) return 0;
+        if ((waits != 1 && scenario != DISCONNECTED) || retries || cursor == sizeof(responses)/sizeof(responses[0])) return 0;
         if (cursor && scenario == EXPIRED) {
             if (cursor > 2) return 0;
-            turn->source.kind = COFFEE_RADIO_RX_PEER;
+            turn->link.kind = COFFEE_RADIO_RX_PEER;
             if (cursor++ == 1) {
                 assert(coffee_scale_record_mtu_locked(8, 42, 4, 4, 64, 10100));
-                turn->source.channel = 5;
+                turn->link.channel = 5;
             }
-            turn->link = (coffee_radio_link_t){
-                .connection = 8, .generation = 42, .mtu = turn->source.channel == 5 ? 64 : 65,
-            };
+            turn->link.connection = 8;
+            turn->link.generation = 42;
+            turn->link.mtu = turn->link.channel == 5 ? 64 : 65;
             return 1;
         }
         if (scenario == DISCONNECTED && !synced) {
@@ -358,9 +366,9 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
                 const uint8_t packet[] = {3, 3, 0xfe, 0x0f, 4, 9, 'B', 1, 'K'};
                 turn->link.kind = COFFEE_RADIO_LINK_ADVERTISEMENT;
                 turn->link.generation = scan_generation;
-                turn->rssi = -38;
-                turn->length = sizeof(packet);
-                memcpy(turn->advertisement, packet, sizeof(packet));
+                turn->link.rssi = -38;
+                turn->link.length = sizeof(packet);
+                memcpy(turn->link.advertisement, packet, sizeof(packet));
                 return 1;
             }
             if (cursor == 4) {
@@ -382,8 +390,7 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
             assert(coffee_tare_step(COFFEE_TARE_CMD_ENQUEUED, &pending, NULL));
             assert(coffee_scale_reserve_scan_locked());
             coffee_scale_submitted_locked(true);
-            turn->link.kind = COFFEE_RADIO_LINK_DISCOVERY;
-            return 1;
+            return 0;
         }
         if (!cursor && !stale) {
             dial();
@@ -395,12 +402,11 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
             return 1;
         }
         if (!cursor) assert(scale_view().status.state == COFFEE_SCALE_CONNECTING);
-        turn->source.kind = responses[cursor].kind;
-        turn->source.subkind = responses[cursor].subkind;
-        turn->link = responses[cursor++].link;
+        turn->link = responses[cursor++];
+        turn->link.channel = 4;
         turn->link.connection = 8;
         turn->link.generation = 42;
-        turn->link.observed_us = turn->link.received_us = 10100;
+        turn->link.received_us = 10100;
         if (scenario == EARLY && cursor == 1) {
             assert(!turn->link.mtu);
             ++cursor;
@@ -408,7 +414,7 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
         if (scenario == CONNECT_FAILED) turn->link.status = BROKEN;
         if (scenario == PEER && cursor == 2) {
             assert(coffee_scale_record_mtu_locked(8, 42, 4, 4, 64, 10100));
-            turn->source.kind = COFFEE_RADIO_RX_PEER;
+            turn->link.kind = COFFEE_RADIO_RX_PEER;
         }
         return 1;
     case COFFEE_RADIO_CLOCK:
@@ -445,7 +451,7 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
 int main(void) {
     coffee_radio_driver_t driver = { .startup = startup, .service = service,
         .gatt = { NULL, exchange, discover, characteristics, descriptors, subscribe, -1, clock_us } };
-    for (scenario = EARLY; scenario <= DISCONNECTED; ++scenario) {
+    for (scenario = EARLY; scenario <= INVALID_CALLBACK; ++scenario) {
         stale = taken = false;
         streams = tares = waits = cursor = stages = retries = ready = probes = 0;
         memset(&seen, 0, sizeof(seen));
@@ -453,6 +459,13 @@ int main(void) {
         assert(coffee_scale_lifecycle_request_start_locked(100));
         coffee_scale_task(&driver);
         assert(tares == (scenario == LOCAL));
+        if (scenario == INVALID_CALLBACK) {
+            assert(cursor == 2 && !streams && !retries);
+            assert(scale_view().status.state == COFFEE_SCALE_FAILED);
+            assert(scale_view().status.stage == COFFEE_SCALE_STAGE_HOST_SYNC);
+            assert(scale_view().status.error_code == -2);
+            continue;
+        }
         if (scenario == DISCONNECTED) {
             assert(scans == 2 && disconnects == 2);
             coffee_scale_link_diag_snapshot_t history;

@@ -134,6 +134,7 @@ unsafe extern "C" fn coffee_scale_lifecycle_expire_startup_locked(now: u64, erro
     unsafe { locked(|o| o.expire(now, error)) }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_lifecycle_fail_locked(stage: u32, error: i32) {
     unsafe { locked(|o| o.fail(stage, error)) }
