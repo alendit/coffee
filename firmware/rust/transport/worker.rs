@@ -15,6 +15,14 @@ struct Lease<'a> {
 }
 
 impl Endpoint {
+    fn abandon(&self, count: usize) {
+        self.traffic_frame(|state| {
+            state.abandoned_bytes = state
+                .abandoned_bytes
+                .saturating_add(u32::try_from(count).unwrap_or(u32::MAX))
+        });
+    }
+
     pub(super) fn work(&mut self, transfer: &mut UartTransfer, scratch: &mut Scratch) {
         loop {
             *transfer = UartTransfer::EMPTY;

@@ -46,7 +46,6 @@ typedef struct {
 #define COFFEE_WORKER_IO_WAIT_START 30U
 #define COFFEE_WORKER_IO_BORROW 31U
 #define COFFEE_WORKER_IO_RETURN 32U
-#define COFFEE_WORKER_IO_ABANDON 35U
 #define COFFEE_WORKER_IO_STOP_FAILED 36U
 #define COFFEE_WORKER_IO_TX_BAUD 37U
 #define COFFEE_WORKER_IO_TX_TICKS 38U
@@ -56,14 +55,8 @@ typedef struct {
 #define COFFEE_WORKER_IO_TX_STATE 42U
 #define COFFEE_WORKER_IO_TX_ENTER 43U
 #define COFFEE_WORKER_IO_TX_LEAVE 44U
-#define COFFEE_WORKER_IO_TX_TIMEOUT 45U
-#define COFFEE_WORKER_IO_TX_RX 46U
-#define COFFEE_WORKER_IO_TX_GENERATED 47U
-#define COFFEE_WORKER_IO_TX_INCOMPLETE 48U
-#define COFFEE_WORKER_IO_TX_LATENCY 49U
 #define COFFEE_WORKER_IO_TX_RAW 50U
 #define COFFEE_WORKER_IO_TX_CONTROL 51U
-#define COFFEE_WORKER_IO_TX_BYTES 52U
 // START returns one snapshot of the supervisor state.
 #define COFFEE_WORKER_IO_COMMITTED 1U
 #define COFFEE_WORKER_IO_STOPPING 2U
@@ -117,7 +110,6 @@ typedef struct {
     uint64_t time_us;
     coffee_control_core_t *core;
     coffee_control_request_ledger_t *ledger;
-    size_t count;
 } coffee_uart_access_t;
 
 // All loans last one driver operation. Only WRITE and RAW borrow bytes.

@@ -252,6 +252,7 @@ ROOTS = OTA_COMMON | {
     "coffee_ota_untracked_boot_decision",
     "coffee_data_plane_scale_event", "coffee_data_plane_pressure_event", "coffee_submit_scale_quality",
     "coffee_uart_activity_locked",
+    "coffee_uart_traffic_event_locked", "coffee_uart_traffic_reset_locked", "coffee_uart_traffic_snapshot_locked",
     "coffee_capture_drops_locked",
     "coffee_scale_loss_locked", "coffee_pressure_loss_locked",
     "coffee_telemetry_task", "coffee_telemetry_observe", "coffee_telemetry_next",

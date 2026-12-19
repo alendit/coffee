@@ -139,7 +139,7 @@ static void mark_worker_fault(uint8_t code) {
     state_lock();
     if (coffee_uart.async_fault == 0) {
         coffee_uart.async_fault = code;
-        coffee_uart.worker_errors++;
+        coffee_uart_traffic_event_locked(COFFEE_UART_HEALTH_FAULT, 0, 0);
     }
     coffee_uart.stop_requested = true;
     coffee_uart.start_committed = false;
@@ -394,11 +394,8 @@ static esp_err_t quiesce_and_detach_worker_queue_members(unsigned port) {
         result = uart_flush_input((uart_port_t)port);
         if (result != ESP_OK) return result;
         state_lock();
-        if (pending_rx > UINT32_MAX - coffee_uart.rx_buffer_discarded[port]) {
-            coffee_uart.rx_buffer_discarded[port] = UINT32_MAX;
-        } else {
-            coffee_uart.rx_buffer_discarded[port] += (uint32_t)pending_rx;
-        }
+        coffee_uart_traffic_event_locked(COFFEE_UART_HEALTH_DISCARD, port,
+            pending_rx > UINT32_MAX ? UINT32_MAX : (uint32_t)pending_rx);
         state_unlock();
         coffee_uart.event_sources_quiesced[port] = true;
     }

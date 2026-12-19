@@ -58,7 +58,6 @@ struct Access {
     // interpret its Rust layout, while holding the control lock.
     core: *mut core::ffi::c_void,
     ledger: *mut RequestLedger,
-    count: usize,
 }
 
 impl Access {
@@ -66,7 +65,6 @@ impl Access {
         time_us: 0,
         core: null_mut(),
         ledger: null_mut(),
-        count: 0,
     };
 }
 include!(concat!(env!("OUT_DIR"), "/worker_commands.rs"));
@@ -224,18 +222,28 @@ impl Endpoint {
         mask & (1u8 << self.direction) != 0
     }
 
-    pub(super) fn send(&self, op: u8, event: &mut Event) -> (u32, usize) {
+    pub(super) fn send(&self, op: u8, event: &mut Event) {
         let mut access = Access::EMPTY;
-        let result = self.frame_io(op, &mut access, Some(event));
-        (result as u32, access.count)
+        self.frame_io(op, &mut access, Some(event));
     }
 
-    pub(super) fn abandon(&self, count: usize) {
-        let mut access = Access {
-            count,
-            ..Access::EMPTY
-        };
-        self.frame_io(ABANDON, &mut access, None);
+    pub(super) fn traffic(
+        &self,
+        tx: &Metrics,
+        update: impl FnOnce(&mut crate::snapshots::UartTraffic),
+    ) {
+        self.driver(TX_ENTER, tx, None);
+        // SAFETY: the transmit adapter holds the state lock.
+        unsafe { super::traffic_adapter::locked(update) };
+        self.driver(TX_LEAVE, tx, None);
+    }
+
+    pub(super) fn traffic_frame(&self, update: impl FnOnce(&mut crate::snapshots::UartTraffic)) {
+        let mut access = Access::EMPTY;
+        self.frame_io(ENTER, &mut access, None);
+        // SAFETY: the frame adapter holds the state lock.
+        unsafe { super::traffic_adapter::locked(update) };
+        self.frame_io(LEAVE, &mut access, None);
     }
 
     pub(super) fn port(&self) -> usize {

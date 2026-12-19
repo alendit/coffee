@@ -87,6 +87,8 @@ impl Lease<'_> {
             if !authorized {
                 return false;
             }
+            self.endpoint
+                .traffic_frame(|state| state.dropped(self.endpoint.port(), event.length.into()));
             self.endpoint.send(DROPPED, event);
             self.complete(event);
             return true;

@@ -9,26 +9,7 @@ static void reset_run_counters(void) {
     coffee_uart.stop_requested = false;
     coffee_uart.start_committed = false;
     coffee_uart.async_fault = 0;
-    memset(coffee_uart.rx_bytes, 0, sizeof(coffee_uart.rx_bytes));
-    memset(coffee_uart.tx_fifo_bytes, 0, sizeof(coffee_uart.tx_fifo_bytes));
-    memset(coffee_uart.rx_to_tx_fifo, 0, sizeof(coffee_uart.rx_to_tx_fifo));
-    coffee_uart.generated_command_count = 0;
-    memset(coffee_uart.generated_bytes_requested, 0,
-           sizeof(coffee_uart.generated_bytes_requested));
-    memset(coffee_uart.generated_bytes_enqueued, 0,
-           sizeof(coffee_uart.generated_bytes_enqueued));
-    for (size_t i = 0; i < COFFEE_TRANSPORT_PORTS; ++i) {
-        coffee_uart.worker_stack_min_free_bytes[i] = UINT32_MAX;
-    }
-    coffee_uart.target_write_lock_timeouts = 0;
-    memset(coffee_uart.rx_buffer_discarded, 0,
-           sizeof(coffee_uart.rx_buffer_discarded));
-    coffee_uart.abandoned_bytes = 0;
-    coffee_uart.read_errors = 0;
-    coffee_uart.rx_overruns = 0;
-    coffee_uart.framing_errors = 0;
-    coffee_uart.parity_errors = 0;
-    coffee_uart.worker_errors = 0;
+    coffee_uart_traffic_reset_locked();
     state_unlock();
 }
 

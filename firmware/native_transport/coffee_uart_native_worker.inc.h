@@ -8,21 +8,14 @@ static bool generated_command_running(void) {
 }
 
 static void report_rx_error(unsigned direction, uint8_t event_type) {
-    coffee_error_t fault = COFFEE_ERR_TX_IO;
+    const uint8_t kind = event_type == UART_FIFO_OVF || event_type == UART_BUFFER_FULL
+        ? COFFEE_UART_HEALTH_OVERRUN : event_type == UART_FRAME_ERR
+        ? COFFEE_UART_HEALTH_FRAME : event_type == UART_PARITY_ERR
+        ? COFFEE_UART_HEALTH_PARITY : COFFEE_UART_HEALTH_READ;
     state_lock();
-    if (event_type == UART_FIFO_OVF || event_type == UART_BUFFER_FULL) {
-        coffee_uart.rx_overruns++;
-        fault = COFFEE_ERR_TX_IO;
-    } else if (event_type == UART_FRAME_ERR) {
-        coffee_uart.framing_errors++;
-    } else if (event_type == UART_PARITY_ERR) {
-        coffee_uart.parity_errors++;
-    } else {
-        coffee_uart.read_errors++;
-    }
+    coffee_uart_traffic_event_locked(kind, direction, 0);
     state_unlock();
-    (void)direction;
-    mark_worker_fault((uint8_t)fault);
+    mark_worker_fault(COFFEE_ERR_TX_IO);
 }
 
 int coffee_uart_tx_io(unsigned direction, uint8_t operation,
@@ -57,29 +50,6 @@ int coffee_uart_tx_io(unsigned direction, uint8_t operation,
         return uart_tx_chars((uart_port_t)tx->target, (const char *)tx->bytes, (uint32_t)tx->length);
     case COFFEE_WORKER_IO_PAUSE:
         vTaskDelay(1);
-        return 1;
-    case COFFEE_WORKER_IO_TX_TIMEOUT:
-        state_lock();
-        coffee_uart.target_write_lock_timeouts++;
-        state_unlock();
-        return 1;
-    case COFFEE_WORKER_IO_TX_BYTES:
-        add_tx_bytes(direction, tx->count);
-        return 1;
-    case COFFEE_WORKER_IO_TX_RX:
-        add_rx_bytes_with_latency(direction, tx->length, tx->rx_us, tx->end_us, tx->complete);
-        return 1;
-    case COFFEE_WORKER_IO_TX_GENERATED:
-        add_generated_counters(direction, tx->length, tx->count);
-        return 1;
-    case COFFEE_WORKER_IO_TX_INCOMPLETE:
-        add_rx_to_tx_incomplete(direction, tx->rx_us);
-        return 1;
-    case COFFEE_WORKER_IO_TX_LATENCY:
-        state_lock();
-        coffee_rx_to_tx_histogram_record(&coffee_uart.rx_to_tx_fifo[direction],
-            tx->rx_us, tx->end_us, tx->complete);
-        state_unlock();
         return 1;
     case COFFEE_WORKER_IO_TX_RAW:
         coffee_uart_record(direction, tx->origin, tx->bytes, tx->length, tx->count,
@@ -165,6 +135,7 @@ static int receive_worker_member(unsigned direction, uint8_t operation,
 
 int coffee_uart_frame_io(unsigned direction, uint8_t operation,
                          coffee_uart_access_t *access, coffee_control_event_t *event) {
+    (void)direction;
     switch (operation) {
     case COFFEE_WORKER_IO_BORROW:
         if (!coffee_uart.control_lock ||
@@ -183,7 +154,6 @@ int coffee_uart_frame_io(unsigned direction, uint8_t operation,
         access->time_us = (uint64_t)esp_timer_get_time();
         return 1;
     case COFFEE_WORKER_IO_DROPPED:
-        add_rx_bytes(direction, event->length);
         coffee_uart_record_control(event, 0,
             (uint64_t)esp_timer_get_time(), COFFEE_CAPTURE_COMPLETE);
         return 1;
@@ -191,8 +161,11 @@ int coffee_uart_frame_io(unsigned direction, uint8_t operation,
         coffee_data_plane_preinfusion_stop_failed(event->preinfusion_shot_id,
             event->preinfusion_generation);
         return 1;
-    case COFFEE_WORKER_IO_ABANDON:
-        add_abandoned_bytes(access->count);
+    case COFFEE_WORKER_IO_ENTER:
+        state_lock();
+        return 1;
+    case COFFEE_WORKER_IO_LEAVE:
+        state_unlock();
         return 1;
     default:
         return 0;
@@ -213,9 +186,7 @@ static void sample_worker_stack(unsigned direction) {
     uint32_t free_bytes =
         (uint32_t)uxTaskGetStackHighWaterMark(NULL);
     state_lock();
-    if (free_bytes < coffee_uart.worker_stack_min_free_bytes[direction]) {
-        coffee_uart.worker_stack_min_free_bytes[direction] = free_bytes;
-    }
+    coffee_uart_traffic_event_locked(COFFEE_UART_HEALTH_STACK, direction, free_bytes);
     state_unlock();
 }
 

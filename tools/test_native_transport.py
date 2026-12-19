@@ -1230,6 +1230,7 @@ int main() {
         frame_io = extract_function(source, "int coffee_uart_frame_io(")
         witness = r'''
 #include "uart_worker.h"
+#include "coffee_profile_metrics.h"
 #include "control_core.h"
 #include "builtin_protocol.h"
 #include <algorithm>
@@ -1315,7 +1316,6 @@ static coffee_forward_result_t forward_result[COFFEE_TRANSPORT_PORTS] = {};
 static unsigned inspected = 0;
 static unsigned startup_cleanup_count = 0;
 static bool stall_cleanup = false;
-static size_t abandoned = 0;
 static uint8_t last_fault = 0;
 
 static void update_max_active(int value) {
@@ -1425,7 +1425,6 @@ static void control_sync_owned_mask() {
     control_sync_owned_mask_locked();
     if (!commands_before_exit[current_direction]) worker_done[current_direction] = true;
 }
-static void add_abandoned_bytes(size_t n) { abandoned += n; }
 static void state_lock(void) { state_mutex.lock(); }
 static void state_unlock(void) { state_mutex.unlock(); }
 static thread_local bool available;
@@ -1457,7 +1456,6 @@ static int uart_read_bytes(uart_port_t port, uint8_t *out, uint32_t length,
     pending.erase(pending.begin(), pending.begin() + count);
     return static_cast<int>(count);
 }
-static void add_rx_bytes(unsigned, size_t) { assert(false); }
 static void coffee_uart_record_control(coffee_control_event_t *, int, uint64_t, int) { assert(false); }
 static void coffee_data_plane_preinfusion_stop_failed(const char *, uint32_t) { assert(false); }
 static bool coffee_data_plane_steam_water_ready() { return false; }
@@ -1497,13 +1495,12 @@ static int tx_io(unsigned direction, uint8_t op, const coffee_uart_tx_t *tx,
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
             active_writes.fetch_sub(1);
         } else if (stall_cleanup && tx->origin==COFFEE_ORIGIN_CONTROL) {
-            return sent_bytes ? 0 : 2;
+            if(sent_bytes) return 0;
+            sent_bytes=2;
+            return 2;
         }
+        sent_bytes+=tx->length;
         return static_cast<int>(tx->length);
-    case COFFEE_WORKER_IO_TX_BYTES:
-        assert(locked_tx);
-        sent_bytes+=tx->count;
-        return 1;
     case COFFEE_WORKER_IO_TX_RAW:
         assert(locked_tx && tx->count==sent_bytes);
         if (tx->origin==COFFEE_ORIGIN_MIRRORED) {
@@ -1530,9 +1527,7 @@ static int tx_io(unsigned direction, uint8_t op, const coffee_uart_tx_t *tx,
             }
         }
         return 1;
-    case COFFEE_WORKER_IO_PAUSE:
-    case COFFEE_WORKER_IO_TX_RX:
-    case COFFEE_WORKER_IO_TX_GENERATED: assert(locked_tx); return 1;
+    case COFFEE_WORKER_IO_PAUSE: assert(locked_tx); return 1;
     default:assert(false);return 0;
     }
 }
@@ -1738,7 +1733,11 @@ int main(void) {
     dispatch(command(0, 77));
     assert(!forward_calls && receipt(77).error == COFFEE_ERR_CANCELLED);
     assert(fault_count == 1 && last_fault == COFFEE_ERR_TX_STALLED);
-    assert(abandoned == COFFEE_BUILTIN_FRAME_LCC_COMMAND_LENGTH - 2);
+    coffee_uart_traffic_t traffic;
+    state_lock();
+    coffee_uart_traffic_snapshot_locked(&traffic);
+    state_unlock();
+    assert(traffic.abandoned_bytes == COFFEE_BUILTIN_FRAME_LCC_COMMAND_LENGTH - 2);
     assert(startup_cleanup_count == 2 && !coffee_control_authority(&control).prime_held);
     assert(coffee_control_owned_mask() == 0);
 
@@ -2165,6 +2164,7 @@ int main(void) {
 #include <deque>
 #include <vector>
 
+#include "coffee_profile_metrics.h"
 #define COFFEE_TRANSPORT_PORTS 2
 #define COFFEE_UART_EVENT_QUEUE 8
 #define COFFEE_COMMAND_QUEUE_DEPTH 8
@@ -2212,7 +2212,6 @@ struct {
     bool command_queue_in_set[COFFEE_TRANSPORT_PORTS] = {};
     bool driver_installed[COFFEE_TRANSPORT_PORTS] = {};
     bool event_sources_quiesced[COFFEE_TRANSPORT_PORTS] = {};
-    uint32_t rx_buffer_discarded[COFFEE_TRANSPORT_PORTS] = {};
 } coffee_uart;
 
 static std::vector<FakeSet *> known_sets;
@@ -2343,7 +2342,7 @@ static void reset_fake(FakeQueue &events, FakeQueue &commands, FakeSet &set) {
     inject_add_forever = inject_remove_forever = false;
     coffee_uart.driver_installed[0] = false;
     coffee_uart.event_sources_quiesced[0] = false;
-    coffee_uart.rx_buffer_discarded[0] = 0;
+    coffee_uart_traffic_reset_locked();
     flush_calls = operation_sequence = mask_sequence = flush_sequence = 0;
 }
 int main() {
@@ -2385,7 +2384,14 @@ int main() {
     assert(quiesce_and_detach_worker_queue_members(0) == ESP_OK);
     assert(remove_attempts == 3); // event retry, then event+command removal
     assert(mask_sequence < flush_sequence);
-    assert(coffee_uart.rx_buffer_discarded[0] == 13);
+    coffee_uart_traffic_t snapshot;
+    coffee_uart_traffic_snapshot_locked(&snapshot);
+    assert(snapshot.rx_buffer_discarded[0] == 13 && !snapshot.rx_buffer_discarded[1]);
+    state_lock();
+    coffee_uart_traffic_event_locked(COFFEE_UART_HEALTH_DISCARD, 0, UINT32_MAX);
+    coffee_uart_traffic_snapshot_locked(&snapshot);
+    state_unlock();
+    assert(snapshot.rx_buffer_discarded[0] == UINT32_MAX);
     assert(coffee_uart.event_sources_quiesced[0]);
     assert(!coffee_uart.event_queue_in_set[0]);
     assert(!coffee_uart.command_queue_in_set[0]);
@@ -2410,7 +2416,7 @@ int main() {
             caller.write_text(witness, encoding="utf-8")
             built = subprocess.run([
                 compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
-                "-I", str(CORE_DIR), str(caller), "-o", str(binary)], text=True,
+                "-I", str(CORE_DIR), str(caller), *rust_link_args(), "-o", str(binary)], text=True,
                 capture_output=True, check=False)
             self.assertEqual(built.returncode, 0, built.stderr)
             completed = subprocess.run([str(binary)], text=True,
@@ -3257,24 +3263,52 @@ int main() {
         self.assertIn("MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT", scratch_allocator)
 
     def test_worker_stack_margin_is_observable(self):
-        source = read_native_source((CORE_DIR / "coffee_uart.c"))
-        sample_start = source.index("static void sample_worker_stack(")
-        sample_end = source.index("\nstatic bool worker_take_lease(", sample_start)
-        sample = source[sample_start:sample_end]
-        status_start = source.index("static mp_obj_t coffee_uart_status_dict(")
-        status_end = source.index("\nstatic mp_obj_t coffee_uart_status(", status_start)
-        status = source[status_start:status_end]
-        reset_start = source.index("static void reset_run_counters(")
-        reset_end = source.index("\nstatic bool ensure_supervisor_primitives(", reset_start)
-        reset = source[reset_start:reset_end]
-
-        self.assertIn("#define COFFEE_WORKER_STACK_BYTES 5120", source)
-        self.assertIn("uint32_t worker_stack_min_free_bytes[COFFEE_TRANSPORT_PORTS]",
-                      source)
-        self.assertIn("uxTaskGetStackHighWaterMark(NULL)", sample)
-        self.assertNotIn("mark_worker_fault", sample)
-        self.assertIn("worker_stack_min_free_bytes[i] = UINT32_MAX", reset)
-        self.assertIn("MP_QSTR_worker_stack_min_free_bytes", status)
+        source = read_native_source("coffee_uart.c")
+        sample = extract_function(source, "static void sample_worker_stack(")
+        test = r"""
+#include "coffee_profile_metrics.h"
+#include <assert.h>
+#include <stddef.h>
+#define COFFEE_TRANSPORT_PORTS 2
+static uint32_t remaining;
+static bool locked;
+static void state_lock(void) { assert(!locked); locked = true; }
+static void state_unlock(void) { assert(locked); locked = false; }
+static uint32_t uxTaskGetStackHighWaterMark(void *task) {
+    assert(!locked && task == NULL);
+    return remaining;
+}
+""" + sample + r"""
+static uint32_t minimum(void) {
+    coffee_uart_traffic_t snapshot;
+    state_lock();
+    coffee_uart_traffic_snapshot_locked(&snapshot);
+    state_unlock();
+    return snapshot.worker_stack_min_free_bytes;
+}
+int main(void) {
+    state_lock();
+    coffee_uart_traffic_reset_locked();
+    state_unlock();
+    assert(!minimum());
+    remaining = 1200; sample_worker_stack(1); assert(minimum() == 1200);
+    remaining = 560; sample_worker_stack(0); assert(minimum() == 560);
+    remaining = 800; sample_worker_stack(0); assert(minimum() == 560);
+    remaining = 0; sample_worker_stack(1); assert(!minimum());
+    state_lock();
+    coffee_uart_traffic_reset_locked();
+    state_unlock();
+    remaining = 900; sample_worker_stack(0); assert(minimum() == 900);
+}
+"""
+        with tempfile.TemporaryDirectory() as work:
+            witness = Path(work) / "stack.c"
+            binary = Path(work) / "stack"
+            witness.write_text(test)
+            subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
+                            "-I", str(CORE_DIR), str(witness), *rust_link_args(),
+                            "-o", binary], check=True)
+            subprocess.run([binary], check=True, timeout=5)
 
     def test_native_ui_primitive_validation_enforces_complete_bounded_frames(self):
         compiler = shutil.which("c++") or shutil.which("clang++")
@@ -6966,7 +7000,7 @@ int main() {
 #include "brew_observations.hpp"
 #include "coffee_text.h"
 #include "pump_strength_state.hpp"
-#include "pump_strength_state.hpp"
+#include "coffee_profile_metrics.h"
 #include <cassert>
 #include <cstdint>
 struct FakeCoffeeUart {
@@ -7032,9 +7066,13 @@ int main() {
     coffee_uart.async_fault = 0;
     s_brew_observations.begin_stop_input_run_locked(11, 2000, 6);
     fresh_projection(11, 2000);
+    coffee_uart_traffic_reset_locked();
     mark_worker_fault(7);
+    mark_worker_fault(8);
+    coffee_uart_traffic_t snapshot_counters;
+    coffee_uart_traffic_snapshot_locked(&snapshot_counters);
     assert(coffee_uart.async_fault == 7 && coffee_uart.stop_requested &&
-           !coffee_uart.start_committed && coffee_uart.worker_errors == 1);
+           !coffee_uart.start_committed && snapshot_counters.worker_errors == 1);
     assert(!s_brew_observations.stop_input_run_locked().run_active);
 
     coffee_uart.run_generation = 12;

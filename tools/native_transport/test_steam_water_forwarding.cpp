@@ -4,6 +4,7 @@ extern "C" {
 #include "control_probe.h"
 }
 #include "uart_worker.h"
+#include "coffee_profile_metrics.h"
 #include "data_plane.h"
 #include "brew_observations.hpp"
 #include "brew_safety.h"
@@ -50,11 +51,13 @@ static coffee_control_event_t s_last;
 static bool s_delay_tx;
 static unsigned s_lost, s_fault, s_partial;
 static uint32_t s_boundary;
-static void add_rx_bytes(unsigned, size_t) { assert(false); }
+static bool state_locked;
+static void state_lock() { assert(!state_locked); state_locked=true; }
+static void state_unlock() { assert(state_locked); state_locked=false; }
 static void coffee_uart_record_control(coffee_control_event_t *, int, uint64_t, int) { assert(false); }
-static void add_abandoned_bytes(size_t n) { s_lost += n; }
+static coffee_uart_traffic_t traffic;
 static bool s_tx_locked, s_expire, s_timeout;
-static unsigned timeouts;
+
 static size_t s_count_written;
 static int tx_io(unsigned direction, uint8_t op, const coffee_uart_tx_t *tx,
                  const coffee_control_event_t *event) {
@@ -109,15 +112,8 @@ static int tx_io(unsigned direction, uint8_t op, const coffee_uart_tx_t *tx,
             assert(event->timing_flags & COFFEE_TIMING_RULE_PROCESSED);
         }
         s_last=*event; ++s_frames; return 1;
-    case COFFEE_WORKER_IO_TX_TIMEOUT:
-        assert(!s_tx_locked && s_timeout); ++timeouts;return 1;
-    case COFFEE_WORKER_IO_TX_INCOMPLETE:
-        assert(!s_tx_locked && s_expire);return 1;
-    case COFFEE_WORKER_IO_TX_RX:
-        assert(s_tx_locked || (s_timeout && !tx->complete && !tx->end_us));return 1;
-    case COFFEE_WORKER_IO_TX_BYTES:
-    case COFFEE_WORKER_IO_TX_GENERATED:
-    case COFFEE_WORKER_IO_TX_LATENCY:
+    case COFFEE_WORKER_IO_TX_ENTER: state_lock();return 1;
+    case COFFEE_WORKER_IO_TX_LEAVE: state_unlock();return 1;
     case COFFEE_WORKER_IO_PAUSE: assert(s_tx_locked);return 1;
     default:assert(false);return 0;
     }
@@ -161,7 +157,16 @@ static void run(unsigned port, const uint8_t *bytes, size_t length, size_t chunk
     s_sent.clear(); s_frames=0;
     s_input=bytes; s_count=length; s_chunk=chunk; s_grant=true;
     s_fault=s_lost=0;
+    state_lock();
+    coffee_uart_traffic_reset_locked();
+    state_unlock();
     coffee_test_uart_worker(port, worker_io, coffee_uart_frame_io,tx_io);
+    state_lock();
+    coffee_uart_traffic_snapshot_locked(&traffic);
+    state_unlock();
+    s_lost=traffic.abandoned_bytes;
+    assert(traffic.tx_fifo_bytes[port]==s_sent.size());
+    assert(!traffic.tx_fifo_bytes[1-port]);
     assert(!s_tx_locked);
     assert(!s_mutex && !s_count);
 }
@@ -229,13 +234,19 @@ static void boundary_writes() {
         run(0,input,sizeof(input),request==1 ? 1 : sizeof(input));
         const size_t n=s_expire || s_timeout ? 0 : s_partial ? s_partial : 5;
         assert(s_sent.size()==sizeof(input)+n);
+        if (!s_expire && !s_timeout) {
+            assert(traffic.generated_command_count==1);
+            assert(traffic.generated_bytes_requested[0]==5);
+            assert(traffic.generated_bytes_enqueued[0]==n);
+        }
+        assert(traffic.rx_to_tx_fifo[0].incomplete==(s_timeout || s_partial || s_expire ? 1u : 0u));
         assert(!memcmp(s_sent.data(),input,sizeof(input)));
         assert(!memcmp(s_sent.data()+sizeof(input),command,n));
         assert(s_boundary && receipt->boundary_frame_id==s_boundary && receipt->bytes_enqueued==n);
         if (s_expire) {
             assert(!s_fault && !s_lost && receipt->state==7 && receipt->error==2);
         } else if (s_timeout) {
-            assert(timeouts==1 && s_fault==COFFEE_ERR_TX_STALLED && s_lost==5);
+            assert(traffic.target_write_lock_timeouts==1 && s_fault==COFFEE_ERR_TX_STALLED && s_lost==5);
             assert(receipt->state==7 && receipt->error==4);
         } else if (s_partial) {
             assert(s_fault==COFFEE_ERR_TX_STALLED && s_lost==3);

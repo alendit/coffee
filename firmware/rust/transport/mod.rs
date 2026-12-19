@@ -11,6 +11,8 @@ pub(crate) use receipt_adapter::locked as with_commands_locked;
 mod receipts;
 mod submit;
 mod submit_adapter;
+mod traffic;
+mod traffic_adapter;
 mod worker;
 mod worker_adapter;
 

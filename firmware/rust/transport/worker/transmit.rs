@@ -93,8 +93,7 @@ impl Endpoint {
                 };
                 let n = self.bytes(TX_WRITE, &mut fifo, rest);
                 if n > 0 {
-                    fifo.count = n as usize;
-                    self.driver(TX_BYTES, &fifo, None);
+                    self.traffic(&fifo, |state| state.accepted(self.port(), n as u32));
                 }
                 n
             },
@@ -116,7 +115,6 @@ impl Endpoint {
             _ => 2,
         };
         if timeout {
-            self.driver(TX_TIMEOUT, tx, None);
             if let Source::Frame(e) = source {
                 tx.length = usize::from(e.length);
                 e.timing_flags |= WAIT;
@@ -124,14 +122,10 @@ impl Endpoint {
         } else {
             tx.end_us = self.now();
         }
-        if tx.origin == GENERATED && !(timeout && matches!(source, Source::Frame(_))) {
-            self.driver(TX_GENERATED, tx, None);
-            if tx.rx_us != 0 {
-                self.driver(TX_LATENCY, tx, None);
-            }
-        } else {
-            self.driver(TX_RX, tx, None);
-        }
+        let generated = tx.origin == GENERATED && !(timeout && matches!(source, Source::Frame(_)));
+        self.traffic(tx, |state| {
+            state.finish(self.port(), tx, generated, timeout)
+        });
         if timeout {
             tx.end_us = self.now();
         }
@@ -208,7 +202,11 @@ impl Endpoint {
             return (LOCK_TIMEOUT, 0, tx.end_us);
         };
         if !tx.enqueued && tx.rx_us != 0 {
-            self.driver(TX_INCOMPLETE, &tx, None);
+            self.traffic(&tx, |state| {
+                if let Some(histogram) = state.rx_to_tx_fifo.get_mut(self.port()) {
+                    histogram.record(tx.rx_us, 0, false);
+                }
+            });
         }
         (code, tx.count, tx.end_us)
     }
