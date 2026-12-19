@@ -48,7 +48,7 @@ The pump allocation also increased by 512 bytes.
 
 | Entry | Allocation | Available | Peak through checked frames | Limits still needed |
 | --- | ---: | ---: | ---: | --- |
-| Storage | 8,192 | 5,584 | 4,064 | [11 library calls](#storage-obligations) |
+| Storage | 8,192 | 5,584 | 3,216 | [11 library calls](#storage-obligations) |
 | Upload receiver | 4,096 | 3,536 | 656 | `lwip_recv` at most 3,408 and `select` at most 3,376 |
 | Pending-image watchdog | 3,072 | 2,512 | 1,328 | `vprintf` at most 2,096 and `esp_restart` at most 2,384 |
 
@@ -111,7 +111,7 @@ check for the recipe that selected it.
 The [database entry](../firmware/rust/storage/restore.rs) uses
 704 bytes in Rust. Including known platform frames from that entry gives
 2,656 bytes. The selected SQL compilation paths reach
-2,448 bytes at startup, 2,496 on remount and 2,432 on database retry.
+2,480 bytes at startup, 2,544 on remount and 2,464 on database retry.
 These paths still need the whole-call bounds below.
 
 ## Storage obligations
@@ -231,13 +231,15 @@ questions.
    The SD check verifies the read-only 10 MHz host descriptor and follows
    its address through argument setup to the linked mount call.
 2. The [startup and OTA checks](../tools/check_storage_startup_stack.py)
-   retain the 112-byte Rust entry, add 48 bytes for recurring work in
+   retain the 128-byte Rust entry, add 64 bytes for recurring work in
    the cycle and include each selected caller frame. The checks trace
    startup and remount independently and charge the full ceiling for I/O.
-   The guarded update path uses 4,416 bytes and journal loading at mount
-   uses 3,760. Resource history reaches the maximum guarded depth of
-   4,592 bytes. The check follows the Rust worker through tail recovery,
-   file rotation, sync and catalog refresh. The selected SQL
+   The guarded update path uses 4,448 bytes and journal loading at mount
+   uses 3,808. Resource history reaches 3,840 bytes, including tail recovery,
+   file rotation, sync and catalog refresh. The log paths use at most
+   4,016 bytes with the same I/O ceiling. This check covers the writer,
+   directory scan, active read barrier and file reopening. Encoding one
+   JSONL record uses 688 bytes from task entry. The selected SQL
    chains include parser, preparation, event, loss and cleanup frames.
    The offline verifier reads the selected SQLite ENTRY instructions
    from the original ELF. It reconstructs all fifteen storage depths,
@@ -249,7 +251,7 @@ questions.
    These paths cover specific operations. Recursive
    SQLite execution still needs a separate bound.
 3. The joined graph follows Rust update commands and shot
-   admission through statement reset, rollback and teardown. It reaches 4,064 bytes when open calls
+   admission through statement reset, rollback and teardown. It reaches 3,216 bytes when open calls
    stop at their first frame. For every open entry `e`, compute the largest
    sum `L(e)` of live frames **before** entering it over every incoming
    path. The entire invocation, including its own frame, all descendants,
@@ -259,15 +261,15 @@ questions.
 
 | Open entry | Live before call | Required upper limit for whole invocation |
 | --- | ---: | ---: |
-| `vprintf` | 1,472 | 4,112 |
-| `sqlite3_close`, `sqlite3_finalize` | 1,056 | 4,528 |
-| `sqlite3_prepare_v2`, `sqlite3_step` | 960 | 4,624 |
-| `sqlite3_reset` | 928 | 4,656 |
-| `sqlite3_column_text` | 896 | 4,688 |
-| `sqlite3_column_blob` | 864 | 4,720 |
-| `sqlite3_table_column_metadata` | 656 | 4,928 |
-| `sqlite3_open_v2` | 464 | 5,120 |
-| `esp_restart` | 320 | 5,264 |
+| `vprintf` | 1,504 | 4,080 |
+| `sqlite3_close`, `sqlite3_finalize` | 1,088 | 4,496 |
+| `sqlite3_prepare_v2`, `sqlite3_step` | 992 | 4,592 |
+| `sqlite3_reset` | 960 | 4,624 |
+| `sqlite3_column_text` | 928 | 4,656 |
+| `sqlite3_column_blob` | 896 | 4,688 |
+| `sqlite3_table_column_metadata` | 704 | 4,880 |
+| `sqlite3_open_v2` | 512 | 5,072 |
+| `esp_restart` | 352 | 5,232 |
 
 The receipt gives the limits in `rust.required_external_subtree_limits_bytes`,
 `rust.required_receiver_subtree_limits_bytes` and `rust.required_watch_subtree_limits_bytes`.
@@ -302,7 +304,18 @@ assumes the pinned atomic exchange and windowed ABI work as specified.
 The graph includes both sinks even if the REPL exits early. The tag
 check uses 656 bytes and the silent sink uses 48. The logger adds
 96 bytes to either path. For the libc sink the check stops at the
-48-byte entry frame. Dispatch inside `_vfprintf_r` still needs a bound.
+48-byte entry frame. On the watchdog's deepest incoming path, the
+partition-state query calls `read_otadata`, which can log an error.
+This path retains 416 bytes before `vprintf`.
+
+Both images contain a call from `vprintf` to
+`_vfprintf_r` (800 bytes). On the unbuffered write-only stream path,
+`__sbprintf` (288 bytes) can call `_vfprintf_r` again. The four frames
+alone sum to 1,936 bytes. That would leave only 160 bytes under the
+tightest watchdog limit for any deeper calls. The gate does not prove
+which stream flags reach the formatter or bound its descendants. This
+is a conditional calculation. It establishes neither an overflow nor
+a safe margin for that path.
 
 Extending the walk into these library calls exposes unresolved transfers,
 including the opcode dispatch in `sqlite3_step`. Establishing a bound
@@ -342,7 +355,7 @@ any reentry. A successful replay gives no such bound.
    `app_main` and includes the recovery executor, console, flash, FAT,
    SD, DMA, NVS and restart paths. It requires a reachable graph with
    no external subtree allowance. The 7 Rust entries reach a maximum
-   of 784 bytes in 54 Rust functions. The recovery graph has 1,415 functions.
+   of 784 bytes in 54 Rust functions. The recovery graph has 1,414 functions.
    For each entry with platform calls, the verifier checks the complete
    set of drivers, their linked addresses and retained Rust frames. The
    Rust boot entry uses 3,504 bytes including drivers. Below that entry,
@@ -354,16 +367,21 @@ any reentry. A successful replay gives no such bound.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 271 | 913 | 193 | 78 | 3,257 | 93 |
-| Bluetooth diagnostics | 278 | 920 | 200 | 78 | 3,277 | 93 |
+| Standard | 268 | 929 | 188 | 80 | 3,271 | 95 |
+| Bluetooth diagnostics | 275 | 936 | 195 | 80 | 3,291 | 95 |
 
 The graphs overlap. The reusable Rust entry limit is 880 bytes.
 The display scheduler reaches that limit. The storage task now calls
 the Rust workers directly. Its internal limit combines the former 224-byte
-dispatcher and one 880-byte operation. The task reaches 1,072 of 1,104
+dispatcher and one 880-byte operation. The task reaches 1,104 of 1,104
 bytes. Each reusable operation still has its own 880-byte limit. The
 joined check also caps known storage depth at the previous 4,224 bytes
 and checks the open calls separately.
+
+The native [log catalog](../firmware/rust/storage/logs.rs) listing and
+range submission calls reach 144 and 768 bytes including platform
+calls. The verifier checks that neither client accesses the filesystem.
+The storage task owns the writer and builds the catalog in PSRAM.
 
 The [resource pool](../firmware/rust/storage/resources.rs) can allocate
 and release rows during boot. The linked boot operation reaches 352
@@ -393,12 +411,12 @@ The [storage worker](../firmware/rust/storage/delivery.rs) takes an
 event and a separate loss snapshot from its existing PSRAM buffer.
 The linked checks follow both the event and idle recovery paths to
 SQLite admission and error reporting. The selected paths reach
-3,680 bytes for a shot event and 2,624 bytes for loss recovery.
+3,712 bytes for a shot event and 2,656 bytes for loss recovery.
 
 The [query worker](../firmware/rust/storage/query.rs) uses 816 bytes in Rust.
 The platform walk reaches 1,424 bytes from this entry, including result
 publication, PSRAM delivery and UI notification. The selected storage
-path through query compilation reaches 2,640 bytes. All three paths
+path through query compilation reaches 2,672 bytes. All three paths
 still require the [external limits](#storage-obligations).
 
 The storage task's update worker uses 768 bytes internally and its
@@ -502,30 +520,24 @@ Both builds include upstream through
 and diagnostic configuration. Changes to firmware sources, compiler
 flags, toolchain or ROM require fresh evidence.
 
-The main receipts below use the checker from
-`824a174f88c43d9457924b377caa0178be2052bc` with the original
-stamped images and matching Rust archives. The first build reports
-stopped at the IDF logger. Use this checker revision to reproduce the
-bounds through log dispatch. The recovery receipts are unchanged.
-
 ### Standard
 
-Firmware `20261219031228` was built from `45330c5dee7bf865b1b81eefc001560d7537995e`.
+Firmware `20261219035235` was built from `5ba94cfe551b9437584c740ffc877b1cad6f7ded`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `3e0ec2787c3271830a8aba7d8514e28e3c82bb57f772ea2cd7e44015073226a2` |
-| `stack-checks/result.json` | `50f86578d6dfa218380f280610d6cc6d0219e71e306003dde8dc11934d7e457d` |
-| `recovery.elf` | `0e2974c945a15c9c70d3afcfb722c927981fa113b5e2b00c15403bc3c9ecd4a0` |
-| `stack-checks/recovery/result.json` | `aa536757b3500de2b0f98f5b224d1476dd9ac792168dcc918c88ab7950a58d18` |
+| `micropython.elf` | `b09bf8f7dbca86db87138cfcb588dcbbf22ec1f6824d890d21ef9ea27dc774b1` |
+| `stack-checks/result.json` | `46f674271aa3ec998951f4b6c9e6498582ad38c880eafc2ea410cb3e8a0b6bee` |
+| `recovery.elf` | `95cfa607620256dc29d68613b4353df2204ad98d520c101ac0e400a080508216` |
+| `stack-checks/recovery/result.json` | `55f87c7b4fbbe88c7698904ab634baec1f63c4bc9f3e425bf46d5828563f8981` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261219030856` was built from `362b3b9df01822a0cf419e1807dab6b886ae4b36`.
+Firmware `20261219034806` was built from `f7246cb277a1e4a5646ff0af9df02eb4dc9e1ebd`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `b795bfb506c31ec7e3f852573cdbb955f54f50e4c45aaf6e224b0a451a4270d1` |
-| `stack-checks/result.json` | `c57c2aed2d41fd074e6fd29e995ea0c850ac45b3112b826e24347e0f42577ba5` |
-| `recovery.elf` | `1e3e115138bda7cbb20ac1fe32d3affe60e64c35792eb1fb0dca043f42ce7fd4` |
-| `stack-checks/recovery/result.json` | `4d581f7491658b3209cd8b47a9a89e0455aea4e67141b2307a2285d119da3593` |
+| `micropython.elf` | `1ba6f89f97da3200475c4a317eb4474f3563f18e4a66fddeb70c64e9c47930cb` |
+| `stack-checks/result.json` | `12f3f128af44545ca1174a44a7019b771c7e730a3b908d0f00f2eed87b670850` |
+| `recovery.elf` | `838a4adb40b71af0cf81edc44be2b0bd9583bdef35c99902b96f33ea857f7a55` |
+| `stack-checks/recovery/result.json` | `d79120d594b9e56cf338d8299a4176f8ac4a5adedef04025f6e104f330675222` |
