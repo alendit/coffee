@@ -70,6 +70,8 @@ mod update;
 mod update_adapter;
 #[cfg(any(feature = "machine-host", target_arch = "xtensa"))]
 pub(crate) use update_adapter::slot::{Consumer, coffee_receive_execute, coffee_update_mount};
+#[cfg(any(feature = "status-host", target_arch = "xtensa"))]
+pub(crate) use update_adapter::view::display_present;
 mod usb;
 #[cfg(any(target_arch = "xtensa", feature = "watch-host"))]
 mod watch;

@@ -14,6 +14,7 @@ pub(super) fn set_sound(volume: i32, muted: bool) -> bool {
     true
 }
 
+#[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
 pub(super) fn sound() -> (u8, bool) {
     let value = SOUND.load(Relaxed);
     (value as u8, value & 256 != 0)

@@ -4,12 +4,13 @@
 use super::input::fresh;
 use crate::{
     pressure::Status as Pressure,
-    recorder::{constants::LIVE_MACHINE, same_id},
+    recorder::same_id,
     snapshots::{
         Changes, DriveStop, Live, Measurements, Signals, StopCache, StopInput, StopRun, StopSample,
     },
 };
 
+#[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
 pub(crate) struct Sound {
     pub known: bool,
     pub lifecycle_epoch: u32,
@@ -183,12 +184,13 @@ impl Observations {
         self.powered_at_us = 0;
     }
 
+    #[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
     pub(crate) fn sound(&self, live: &Live) -> Sound {
         let p = &live.preinfusion;
         Sound {
             known: self.input.timer_known != 0 && self.cache.run_active != 0,
             lifecycle_epoch: self.cache.lifecycle_epoch,
-            normal_brew_start_us: if live.phase == LIVE_MACHINE
+            normal_brew_start_us: if live.phase == crate::recorder::constants::LIVE_MACHINE
                 && p.failure_reason == 0
                 && p.has_normal_brew_start_us != 0
                 && p.normal_brew_start_us >= self.input.brew_rise_rx_us

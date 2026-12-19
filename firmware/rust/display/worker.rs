@@ -40,7 +40,6 @@ enum Operation {
     Skip,
     Layout,
     Present,
-    Installed,
     Record,
     Capture,
     Sleep,
@@ -120,10 +119,12 @@ struct Exchange {
     audio: sound::Audio,
     orientation: orientation::Turn,
     update: *mut canvas::update::Update<'static>,
+    rendered: u64,
+    finished: u64,
 }
 
 const _: () = assert!(
-    size_of::<Exchange>() == 144
+    size_of::<Exchange>() == 160
         && core::mem::offset_of!(Exchange, orientation) == 120
         && core::mem::offset_of!(Exchange, operation) == 60
 );
@@ -289,7 +290,7 @@ impl Owner {
             panel.present()?;
             coffee_display_applied(&mut self.display, OVERLAY, 0, false);
             if installing {
-                panel.perform(Installed)?;
+                panel.update()?.presented();
             }
         } else {
             panel.perform(Acquire)?;

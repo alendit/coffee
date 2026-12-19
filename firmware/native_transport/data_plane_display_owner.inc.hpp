@@ -128,7 +128,6 @@ struct DisplayTaskState {
     } update;
     M5Canvas canvas{&M5.Display};
     TickType_t last_frame = 0;
-    uint64_t render_done = 0, finished = 0;
     DisplayTaskState() = default;
     DisplayTaskState(const DisplayTaskState &) = delete;
     DisplayTaskState &operator=(const DisplayTaskState &) = delete;
@@ -382,7 +381,7 @@ extern "C" void *coffee_panel_service(void *workspace,
         break;
     }
     case Operation::Rendered:
-        task->render_done = now_us();
+        turn->rendered = now_us();
         break;
     case Operation::Wake:
         M5.Display.wakeup();
@@ -396,19 +395,16 @@ extern "C" void *coffee_panel_service(void *workspace,
         canvas.pushSprite(0, 0);
         M5.Display.endWrite();
         M5.Display.waitDisplay();
-        task->finished = now_us();
-        break;
-    case Operation::Installed:
-        coffee_update_present(task->update.status.transaction_id);
+        turn->finished = now_us();
         break;
     case Operation::Record:
         portENTER_CRITICAL(&s_lock);
-        turn->result = coffee_panel_finish_locked(task->render_done, task->finished);
+        turn->result = coffee_panel_finish_locked(turn->rendered, turn->finished);
         portEXIT_CRITICAL(&s_lock);
         break;
     case Operation::Published:
         if (display_capture_take(portMAX_DELAY)) {
-            coffee_display_capture_present_locked(task->finished);
+            coffee_display_capture_present_locked(turn->finished);
             xSemaphoreGive(s_display_capture_mutex);
         }
         break;

@@ -28,7 +28,7 @@ record-host = []
 # Exercise sensor admission with the native nonblocking queue adapter.
 sensor-host = []
 # Link the retained display frame to a host canvas and mutex.
-screen-host = ["capture-host"]
+screen-host = ["capture-host", "status-host"]
 # Feed real UART activity to display and update workers through the queue adapter.
 capture-host = []
 # Link the capture history to host NVS, PSRAM and UART drivers.

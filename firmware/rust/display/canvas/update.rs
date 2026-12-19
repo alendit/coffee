@@ -7,6 +7,7 @@ use crate::{
     snapshots::UploadStatus,
 };
 
+#[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
 #[repr(C)]
 pub(in crate::display) struct Update<'a> {
     status: UploadStatus,
@@ -71,7 +72,12 @@ impl UploadStatus {
     }
 }
 
+#[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
 impl Update<'_> {
+    pub(in crate::display) fn presented(&self) {
+        crate::ota::display_present(&self.status.transaction_id);
+    }
+
     pub(in crate::display) fn view(&self) -> Option<View> {
         self.status.view()
     }

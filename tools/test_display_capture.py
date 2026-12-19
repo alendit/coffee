@@ -182,7 +182,7 @@ int main() {
 #include "touch_event_ring.h"
 #include "display_palette.h"
 #include "display_timing.h"
-#include "ota_display.h"
+#include "update_commands.h"
 #include "ready_graph.h"
 #include "shot_sounds.h"
 #include <algorithm>
@@ -237,7 +237,12 @@ extern "C" bool coffee_ble_output_stop_snapshot(
 static portMUX_TYPE s_lock = 0;
 static int s_capture_mutex_storage = 0;
 static SemaphoreHandle_t s_display_capture_mutex = &s_capture_mutex_storage;
-static coffee_ota_upload_status_t s_ota_status = {};
+static constexpr char transaction[] =
+    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+static void reset_update() {
+    coffee_update_reset();
+    coffee_update_loaded(COFFEE_USB_OTA_POC_LOOKUP_ABSENT, nullptr);
+}
 static void publish_frame(uint16_t color) {
     coffee_display_ui_command_t *commands = nullptr;
     coffee_display_ui_graph_t *graph = nullptr;
@@ -338,7 +343,6 @@ static coffee_display_capture_status_t frozen(std::vector<uint8_t> &pixels) {
 static int g_render_state_allocation_count = 0;
 static int g_stale_markers = 0;
 static int g_ui_acquire_calls = 0;
-static char g_rebooting_ack[COFFEE_OTA_ID_BYTES] = {};
 static std::vector<uint8_t> g_presented;
 static std::vector<uint8_t> g_frame_markers;
 
@@ -473,11 +477,21 @@ void vTaskDelayUntil(TickType_t *last, TickType_t interval) {
         assert(coffee_data_plane_display_capture_request(capture_id, capture_runtime,
             &status) == COFFEE_DISPLAY_CAPTURE_OK);
         if (g_inject_ota_on_second_frame) {
-            s_ota_status.state = coffee_ota_display::kRebooting;
+            coffee_update_request_t request = {};
+            request.size_bytes = 1024;
+            memcpy(request.transaction_id, transaction, sizeof(transaction));
+            coffee_update_activating(&request);
+            coffee_update_state(kOtaRebooting, nullptr);
+            assert(coffee_update_waiting(transaction, 0, 100));
         }
     }
     if (g_delay_calls == 3 && g_inject_confirm_after_ota) {
-        s_ota_status.state = coffee_ota_display::kConfirmed;
+        assert(!coffee_update_waiting(transaction, 0, 100));
+        coffee_ota_upload_status_t latest = {};
+        assert(coffee_data_plane_ota_status(nullptr, &latest));
+        assert(latest.transaction_id[0] == 'a');
+        assert(coffee_update_waiting(latest.transaction_id, 0, 100));
+        coffee_update_state(kOtaConfirmed, nullptr);
     }
     if (g_delay_calls == 3 && g_inject_remote_wake) {
         publish_frame(70);
@@ -509,7 +523,16 @@ struct FakeDisplay {
     void wakeup() { ++wakeup_calls; awake = true; }
     void startWrite() {}
     void endWrite() {}
-    void waitDisplay() {}
+    void waitDisplay() {
+        if (g_inject_ota_on_second_frame && g_delay_calls == 2) {
+            assert(coffee_update_waiting(transaction, 0, 100));
+            // A new transaction reaches the update owner before DMA completes.
+            // Only the ID from the frame already in flight may be acknowledged.
+            coffee_update_request_t newer = {};
+            memset(newer.transaction_id, 'a', 64);
+            coffee_update_activating(&newer);
+        }
+    }
 };
 struct FakeButton {
     bool wasPressed() {
@@ -698,7 +721,7 @@ static bool allow_ui_read() {
         return false;
     }
     if (g_fail_first_ota_restore_acquire &&
-        s_ota_status.state == coffee_ota_display::kConfirmed &&
+        g_delay_calls >= 3 &&
         g_ui_acquire_calls == 2) {
         return false;
     }
@@ -707,13 +730,6 @@ static bool allow_ui_read() {
         publish_frame(42);
     }
     return true;
-}
-bool coffee_data_plane_ota_status(const char *, coffee_ota_upload_status_t *status) {
-    *status = s_ota_status;
-    return true;
-}
-void coffee_update_present(const char *transaction_id) {
-    snprintf(g_rebooting_ack, sizeof(g_rebooting_ack), "%s", transaction_id);
 }
 ''' + font_code + "\n" + capture_code + r'''
 ''' + geometry_helper_code + r'''
@@ -764,7 +780,7 @@ static void run_case(bool sleeping, bool stale = false,
                      bool publish_after_frame_start = false,
                      bool publish_during_acquire = false) {
     coffee_display_capture_open_locked(false);
-    s_ota_status = {};
+    reset_update();
     s_snapshot = {};
     s_status = {};
     publish_frame(42);
@@ -834,7 +850,7 @@ static void run_case(bool sleeping, bool stale = false,
 
 static void run_explicit_wake_case(bool busy_mailbox = false) {
     coffee_display_capture_open_locked(false);
-    s_ota_status = {};
+    reset_update();
     s_snapshot = {};
     s_status = {};
     publish_frame(42);
@@ -885,11 +901,7 @@ static void run_ota_overlay_capture_case() {
     // Keep UI status stale across the baseline and OTA frames so a changed
     // generation or staleness signal cannot hide a broken OTA force-render.
     coffee_test_panel_invalidate();
-    s_ota_status = {};
-    s_ota_status.size_bytes = 1024;
-    s_ota_status.received_bytes = 1024;
-    snprintf(s_ota_status.transaction_id, sizeof(s_ota_status.transaction_id),
-             "%s", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+    reset_update();
     coffee_telemetry_bind_locked(g_now);
     coffee_display_timing::Input discarded = {};
     coffee_display_timing::coffee_panel_inputs_locked(&discarded, g_now);
@@ -897,7 +909,6 @@ static void run_ota_overlay_capture_case() {
     g_render_count = 0;
     g_stale_markers = 0;
     g_ui_acquire_calls = 0;
-    g_rebooting_ack[0] = '\0';
     g_presented.clear();
     g_frame_markers.clear();
     M5.Display.sleep_calls = 0;
@@ -926,8 +937,7 @@ static void run_ota_overlay_capture_case() {
     assert(captured_pixels[1] == 99); // Capture froze the OTA frame.
     assert(memcmp(captured_pixels.data(), g_presented.data(),
                   g_presented.size()) != 0); // Frozen capture is the prior OTA frame.
-    assert(g_rebooting_ack[0] != 0 &&
-           strcmp(g_rebooting_ack, s_ota_status.transaction_id) == 0);
+    assert(!coffee_update_waiting(transaction, 0, 100));
     g_inject_ota_on_second_frame = false;
     g_inject_confirm_after_ota = false;
     g_fail_first_ota_restore_acquire = false;

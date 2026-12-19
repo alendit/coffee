@@ -44,9 +44,11 @@ mod rotation_adapter;
 pub(crate) use rotation_adapter::{overwritten_locked, reset_touch_locked};
 mod settings;
 mod signature;
+#[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
 mod sound;
 mod text;
 mod touch;
+#[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
 mod worker;
 #[allow(dead_code)]
 mod field {
@@ -116,6 +118,10 @@ pub enum Reason {
     Manual,
     Ota,
     Restoring,
+    #[cfg_attr(
+        not(any(target_arch = "xtensa", feature = "screen-host")),
+        allow(dead_code)
+    )]
     KeptAwake,
 }
 

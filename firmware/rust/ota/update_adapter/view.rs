@@ -3,7 +3,7 @@
 use super::Update;
 use crate::{
     ota::{
-        record::{read_hex, read_id},
+        record::read_hex,
         usb::{Authority, status},
     },
     snapshots::{UpdateDiagnostics, UploadStatus},
@@ -25,10 +25,17 @@ pub(in crate::ota) fn locked<T>(f: impl FnOnce(&mut Update) -> T) -> T {
     critical(|| unsafe { super::exclusive(f) })
 }
 
+pub(crate) fn display_present(id: &super::super::record::Id) {
+    if super::super::record::valid_id(id) {
+        locked(|s| s.present(id));
+    }
+}
+
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_update_present(id: *const u8) {
-    if let Some(id) = unsafe { read_id(id) } {
-        locked(|s| s.present(id));
+    if let Some(id) = unsafe { super::read_id(id) } {
+        display_present(id);
     }
 }
 

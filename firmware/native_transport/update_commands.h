@@ -51,15 +51,14 @@ typedef struct {
     char release_id[COFFEE_OTA_ID_BYTES];
 } coffee_update_request_t;
 
-// This display acknowledgement borrows the ID only through the call.
 extern "C" {
-void coffee_update_present(const char *id);
 static_assert(sizeof(coffee_usb_ota_poc_lookup_t) == sizeof(int32_t), "slot lookup width");
 static_assert(COFFEE_USB_OTA_POC_LOOKUP_ABSENT == 0 &&
               COFFEE_USB_OTA_POC_LOOKUP_PRESENT == 1 &&
               COFFEE_USB_OTA_POC_LOOKUP_ERROR == -1 &&
               COFFEE_USB_OTA_POC_LOOKUP_CORRUPT == -2, "slot lookup codes");
 #ifndef ESP_PLATFORM
+void coffee_update_present(const char *id);
 const char *coffee_update_mount(uint8_t *scratch);
 // The standalone update replay borrows the same opaque storage as the task.
 void coffee_test_update_init(void *worker);

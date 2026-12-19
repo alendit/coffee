@@ -35,7 +35,7 @@ enum class Operation : uint8_t {
     Open, Refresh, SoundSample, Playing, Volume, StopSpeaker, StartSpeaker, Play, Inspect, LockUi, Begin, Configure, Allocate,
     Restore, Reject, Clear, Commit, UnlockUi, Invalidate, PushBlank, Inputs,
     Clock, Power, Compare, Acquire, Signature, Remember, Skip,
-    Layout, Present, Installed, Record, Capture, Sleep, Sleeping, Rendered, Wake, Rebase, Published, Button, Abort
+    Layout, Present, Record, Capture, Sleep, Sleeping, Rendered, Wake, Rebase, Published, Button, Abort
 };
 // Only the platform clock is supplied outside the Rust observation owner.
 struct alignas(8) Audio {
@@ -66,8 +66,9 @@ struct Exchange {
         int32_t width, height;
     } orientation;
     void *update;
+    uint64_t rendered, finished;
 };
-static_assert(sizeof(Exchange) == 144 && offsetof(Exchange, orientation) == 120 &&
+static_assert(sizeof(Exchange) == 160 && offsetof(Exchange, orientation) == 120 &&
     offsetof(Exchange, operation) == 60, "panel exchange");
 struct Driver {
     void *(*service)(void *, Exchange *);
