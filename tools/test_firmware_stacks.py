@@ -716,7 +716,7 @@ class FirmwareReceiptTests(unittest.TestCase):
                         rust["required_watch_subtree_limits_bytes"]["esp_restart"] = (
                             rust["required_external_subtree_limits_bytes"]["esp_restart"])
                     elif change == "receiver_limit":
-                        rust["required_receiver_subtree_limits_bytes"]["select"] += 16
+                        rust["required_receiver_subtree_limits_bytes"]["lwip_select"] += 16
                     elif change == "receiver_entry":
                         rust["platform"]["receiver_boundaries"].popitem()
                     elif change == "statement_prefix":
