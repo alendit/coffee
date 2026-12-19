@@ -172,6 +172,7 @@ int coffee_scale_startup(uint8_t command, coffee_radio_turn_t *turn) {
         turn->config = (coffee_radio_config_t){
             .timeout_us = COFFEE_BLE_MTU_SETUP_TIMEOUT_US,
             .timeout = ESP_ERR_TIMEOUT, .invalid = BLE_HS_EINVAL,
+            .no_memory = ESP_ERR_NO_MEM,
             .already = BLE_HS_EALREADY, .done = BLE_HS_EDONE,
             .cid = BLE_L2CAP_CID_ATT, .notify_flag = BLE_GATT_CHR_F_NOTIFY,
             .write_flag = BLE_GATT_CHR_F_WRITE, .service = BOOKOO_SERVICE_UUID.value,
@@ -193,9 +194,6 @@ int coffee_scale_startup(uint8_t command, coffee_radio_turn_t *turn) {
         ble_hs_cfg.reset_cb = reset_callback;
         return start_nimble_host_task();
     case COFFEE_RADIO_PARK:
-        portENTER_CRITICAL(&owner_mux);
-        clear_failed_link_locked();
-        portEXIT_CRITICAL(&owner_mux);
         hold_unavailable_until_reboot();
         break;
     default: return -1;
@@ -215,16 +213,6 @@ int coffee_scale_service(uint8_t command, coffee_radio_turn_t *turn,
         (void)ulTaskNotifyTake(pdTRUE, wait);
         return 0;
     }
-    case COFFEE_RADIO_OVERRUN:
-        portENTER_CRITICAL(&owner_mux);
-#ifdef COFFEE_BLE_ATT_RX_DIAG
-        coffee_scale_probe_lost_locked(ESP_ERR_NO_MEM);
-#endif
-        coffee_timer_connection_lost(coffee_scale_link_locked().generation, ESP_ERR_NO_MEM);
-        portEXIT_CRITICAL(&owner_mux);
-        mark_tare_unknown(ESP_ERR_NO_MEM);
-        lifecycle_fail(COFFEE_SCALE_STAGE_NOTIFY, ESP_ERR_NO_MEM);
-        break;
     case COFFEE_RADIO_TIMER_EVENTS: process_brew_timer_events(); break;
     case COFFEE_RADIO_TIMER_WRITE: advance_brew_timer(); break;
     case COFFEE_RADIO_REQUEST: {

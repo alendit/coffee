@@ -1,15 +1,8 @@
-static void clear_failed_link_locked(void) {
-    reset_gatt_link_status_locked();
-}
-
 static bool lifecycle_transition(coffee_scale_owner_state_t next,
                                  coffee_scale_owner_stage_t stage) {
     uint64_t now_us = (uint64_t)esp_timer_get_time();
     portENTER_CRITICAL(&owner_mux);
     bool ok = coffee_scale_lifecycle_transition_locked(next, stage, now_us);
-    if (!ok) {
-        reset_gatt_link_status_locked();
-    }
     portEXIT_CRITICAL(&owner_mux);
     return ok;
 }
@@ -25,7 +18,6 @@ static void expire_startup_at_deadline(void) {
     TaskHandle_t task = NULL;
     portENTER_CRITICAL(&owner_mux);
     if (coffee_scale_lifecycle_expire_startup_locked(now_us, ESP_ERR_TIMEOUT)) {
-        clear_failed_link_locked();
         task = manager_task_handle;
     }
     portEXIT_CRITICAL(&owner_mux);
@@ -70,8 +62,6 @@ static void begin_reconnect_with_policy(int error, bool schedule_retry) {
     uint8_t action = coffee_scale_recover_locked(error, now_us, schedule_retry);
     if (action == SCALE_RECOVERY_TERMINATE || action == SCALE_RECOVERY_WAIT)
         coffee_timer_connection_lost(before.generation, error == 0 ? ESP_ERR_INVALID_STATE : error);
-    if (action == SCALE_RECOVERY_RESET || action == SCALE_RECOVERY_RETRY)
-        reset_gatt_link_status_locked();
     portEXIT_CRITICAL(&owner_mux);
     if (action == SCALE_RECOVERY_TERMINATE) {
         int result = COFFEE_BLE_TERMINATE(before.handle, before.generation,

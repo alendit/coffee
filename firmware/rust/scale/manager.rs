@@ -145,6 +145,7 @@ impl Manager<'_> {
 
     fn run(&mut self, batch: &mut Batch) {
         if !self.start() {
+            with_lifecycle(|owner| owner.probe_clear(true));
             self.startup(PARK);
             return;
         }
@@ -156,8 +157,10 @@ impl Manager<'_> {
             if wake < 0 {
                 break;
             }
-            if with_lifecycle(|owner| owner.losses.take_overrun()) {
-                self.io(OVERRUN);
+            let error = self.turn.config.no_memory;
+            if super::lifecycle_adapter::overrun(error) {
+                self.lose_tare(error);
+                with_lifecycle(|owner| owner.fail(super::lifecycle::NOTIFY_STAGE, error));
                 continue;
             }
             self.io(TIMER_EVENTS);

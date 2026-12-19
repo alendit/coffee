@@ -96,25 +96,6 @@ unsafe extern "C" fn coffee_scale_probe_finish_locked(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_scale_probe_disconnect_locked(
-    connection: u16,
-    generation: u32,
-    status: i32,
-) {
-    unsafe { locked(|o| o.probe.disconnect(connection, generation, status)) }
-}
-
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_scale_probe_lost_locked(error: i32) {
-    unsafe { locked(|o| o.probe.lost(error)) }
-}
-
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_scale_probe_clear_locked(reset_descriptor: bool) {
-    unsafe { locked(|o| o.probe_clear(reset_descriptor)) }
-}
-
-#[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_probe_descriptor_locked(
     id: u32,
     connection: u16,

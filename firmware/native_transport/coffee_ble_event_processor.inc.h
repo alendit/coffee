@@ -147,18 +147,14 @@ static void process_disconnect(const callback_event_t *event,
                                coffee_radio_turn_t *turn) {
     portENTER_CRITICAL(&owner_mux);
     bool current = coffee_scale_disconnected_locked(event->conn_handle,
-        event->connection_generation);
+        event->connection_generation, event->status);
     bool waiting = coffee_scale_waiting_locked();
-    if (current) {
 #ifdef COFFEE_BLE_ATT_RX_DIAG
+    if (current) {
         coffee_scale_link_diag_record_disconnect(event->received_us, event->conn_handle,
             event->connection_generation, event->status);
-        (void)coffee_scale_probe_disconnect_locked(
-            event->conn_handle, event->connection_generation, event->status);
-#endif
-        coffee_timer_connection_lost(event->connection_generation, event->status);
-        reset_gatt_link_status_locked();
     }
+#endif
     portEXIT_CRITICAL(&owner_mux);
     if (!current) return;
     turn->link.kind = COFFEE_RADIO_LINK_DISCONNECT;
@@ -182,7 +178,6 @@ static void process_connection(const callback_event_t *event,
     portENTER_CRITICAL(&owner_mux);
     bool current_attempt = coffee_scale_finish_connection_locked(
         event->conn_handle, event->connection_generation, event->status == 0);
-    if (current_attempt && event->status == 0) reset_gatt_link_status_locked();
     portEXIT_CRITICAL(&owner_mux);
     if (!current_attempt) return;
     if (event->status != 0) {

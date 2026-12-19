@@ -235,10 +235,6 @@ bool coffee_scale_probe_matches_locked(uint32_t kind, uint32_t id, uint16_t conn
     uint32_t generation);
 bool coffee_scale_probe_finish_locked(uint32_t id, uint16_t connection,
     uint32_t generation, int32_t status, uint16_t value);
-void coffee_scale_probe_disconnect_locked(uint16_t connection,
-    uint32_t generation, int32_t status);
-void coffee_scale_probe_lost_locked(int32_t error);
-void coffee_scale_probe_clear_locked(bool reset_descriptor);
 void coffee_scale_probe_descriptor_locked(uint32_t id, uint16_t connection,
     uint32_t generation, uint16_t handle);
 

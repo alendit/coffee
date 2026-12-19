@@ -13,7 +13,6 @@
 #define COFFEE_RADIO_PARK 8U
 #define COFFEE_RADIO_DEADLINES 9U
 #define COFFEE_RADIO_WAIT 10U
-#define COFFEE_RADIO_OVERRUN 11U
 #define COFFEE_RADIO_TIMER_EVENTS 12U
 #define COFFEE_RADIO_TIMER_WRITE 13U
 #define COFFEE_RADIO_REQUEST 14U
@@ -91,6 +90,7 @@ typedef struct {
 typedef struct {
     uint64_t timeout_us;
     int32_t timeout;
+    int32_t no_memory;
     int32_t invalid;
     int32_t already;
     int32_t done;

@@ -271,8 +271,20 @@ unsafe extern "C" fn coffee_scale_fence_locked(handle: u16, generation: u32) -> 
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_scale_disconnected_locked(handle: u16, generation: u32) -> bool {
-    unsafe { locked(|o| o.disconnected(handle, generation)) }
+unsafe extern "C" fn coffee_scale_disconnected_locked(
+    handle: u16,
+    generation: u32,
+    status: i32,
+) -> bool {
+    // Both records share owner_mux. The delayed GAP event must match
+    // the live generation before either record can change.
+    unsafe {
+        locked(|o| {
+            super::timer::adapter::locked(|timer, _| {
+                o.disconnected(handle, generation, status, timer)
+            })
+        })
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -359,4 +371,17 @@ pub(super) fn tare_reply(link: &crate::snapshots::RadioLink) -> Option<super::Ev
         delivered,
         link.received_us,
     ))
+}
+
+#[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+pub(super) fn overrun(status: i32) -> bool {
+    manager(|owner| {
+        if !owner.losses.take_overrun() {
+            return false;
+        }
+        // SAFETY: timer and probe share the manager lock. Preserve the
+        // detached loss interval for the recorder on the next turn.
+        unsafe { super::timer::adapter::locked(|timer, _| owner.overrun(timer, status)) };
+        true
+    })
 }

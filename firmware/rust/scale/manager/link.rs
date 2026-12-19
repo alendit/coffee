@@ -9,7 +9,7 @@ const MIN_MTU: u16 = 23;
 impl Manager<'_> {
     #[inline(never)]
     fn report_reset(&mut self) {
-        use crate::recorder::constants::{SCALE_REASON_HOST_FAILURE, SCALE_REASON_TARE_UNKNOWN};
+        use crate::recorder::constants::SCALE_REASON_HOST_FAILURE;
         let status = self.turn.link.status;
         let mut event = Event {
             kind: SCALE_QUALITY,
@@ -36,6 +36,12 @@ impl Manager<'_> {
             event.received_us = self.turn.now_us;
         }
         self.record(&event);
+        self.lose_tare(status);
+    }
+
+    #[inline(never)]
+    pub(super) fn lose_tare(&mut self, status: i32) {
+        use crate::recorder::constants::SCALE_REASON_TARE_UNKNOWN;
         if let Some(view) = super::super::tare::adapter::observe(|tare, _| tare.lost(status)) {
             self.io(CLOCK);
             self.record(&publication::tare_event(

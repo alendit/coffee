@@ -1,9 +1,3 @@
-static void reset_gatt_link_status_locked(void) {
-#ifdef COFFEE_BLE_ATT_RX_DIAG
-    coffee_scale_probe_clear_locked(true);
-#endif
-}
-
 #ifdef COFFEE_BLE_ATT_RX_DIAG
 /* Called by the opt-in NimBLE source patches on the host task.  Counters stay
  * cumulative for this boot so a disconnect cannot erase receive evidence. */

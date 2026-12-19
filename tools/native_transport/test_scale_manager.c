@@ -7,7 +7,7 @@
 #include "scale_host.h"
 
 static unsigned expire, fences, parked, started, wakes, requests, callbacks,
-    timers, writes, overruns, records, publications, rearms, connections;
+    timers, writes, records, publications, rearms, connections;
 static const uint8_t address[6] = { 6, 5, 4, 3, 2, 1 };
 
 static void push(uint32_t generation, uint64_t time, int length) {
@@ -38,6 +38,7 @@ static int startup(uint8_t command, coffee_radio_turn_t *turn) {
     switch (command) {
     case COFFEE_RADIO_BEGIN:
         turn->config.timeout = 81;
+        turn->config.no_memory = 82;
         turn->now_us = 101;
         break;
     case COFFEE_RADIO_INIT: break;
@@ -74,25 +75,27 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
         ++wakes;
         if (wakes == 1) {
             for (uint64_t at = 70; at <= 72; ++at) coffee_scale_missed_locked(false, at);
-        } else if (wakes == 2) {
+        } else if (expire == 4 && wakes == 2) {
+            assert(scale_view().status.state == COFFEE_SCALE_FAILED);
+            assert(scale_view().status.stage == COFFEE_SCALE_STAGE_NOTIFY);
+            assert(scale_view().status.error_code == 82);
             coffee_scale_missed_locked(true, 73);
             uint32_t callbacks_lost, advertisements_lost;
             coffee_scale_drops_locked(&callbacks_lost, &advertisements_lost);
             assert(callbacks_lost == 4 && advertisements_lost == 1);
         }
-        return wakes == 7 ? -1 : 0;
+        return wakes == (expire == 4 ? 3U : 7U) ? -1 : 0;
     }
-    case COFFEE_RADIO_OVERRUN:
-        ++overruns;
-        return 0;
     case COFFEE_RADIO_TIMER_EVENTS: ++timers; return 0;
     case COFFEE_RADIO_TIMER_WRITE: ++writes; return 0;
     case COFFEE_RADIO_REQUEST:
         assert(timers == 1 + 3 * rearms);
+        if (expire == 4) return 0;
         if (!requests++) turn->dial = true;
         return 1;
     case COFFEE_RADIO_CALLBACK:
         assert(timers == 2 + 3 * rearms);
+        if (expire == 4) return 0;
         if (wakes == 6 && callbacks == 4 * COFFEE_RADIO_CALLBACKS) {
             tare_receipt(3, 2700001, 1);
             turn->link.kind = COFFEE_RADIO_LINK_HOST_RESET;
@@ -116,8 +119,8 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
         assert(timers == 3 + 3 * rearms);
         return 0;
     case COFFEE_RADIO_DETACH:
-        assert(batch && wakes >= 2 && overruns == 1);
-        if (wakes == 2) {
+        assert(batch && wakes >= 2);
+        if (wakes == 2 && expire != 4) {
             push(0, 101, 20); /* stale generation */
             push(1, 102, 3);  /* malformed */
             for (int i = 103; i <= 110; i++) push(1, i, 20);
@@ -134,16 +137,24 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
             COFFEE_SCALE_HANDOFF_CAPACITY, &turn->lost,
             &turn->handoff_first, &turn->handoff_last);
     case COFFEE_RADIO_RECORD:
+        if (expire == 4) {
+            assert(!records && wakes == 2);
+            assert(event->reason == COFFEE_SHOT_SCALE_REASON_CALLBACK_LOSS);
+            assert(event->loss_first_us == 70 && event->loss_last_us == 72);
+            assert(event->count == 3 && event->quality_flags == COFFEE_SHOT_SCALE_QUALITY_CALLBACK_LOSS);
+            ++records;
+            return 1;
+        }
         if (wakes == 6) {
             assert(event && !batch && event->generation == 2 && event->scale_sequence == 1);
             assert(event->kind == COFFEE_SHOT_SCALE_QUALITY && event->count == 1);
             assert(event->detail_status == 89);
-            if (records == 13) {
+            if (records == 12) {
                 assert(event->reason == COFFEE_SHOT_SCALE_REASON_HOST_FAILURE);
                 assert(event->quality_flags == COFFEE_SHOT_SCALE_QUALITY_HOST_FAILURE);
                 assert(event->received_us == 2700002 && !event->request_id);
             } else {
-                assert(records == 14 && event->reason == COFFEE_SHOT_SCALE_REASON_TARE_UNKNOWN);
+                assert(records == 13 && event->reason == COFFEE_SHOT_SCALE_REASON_TARE_UNKNOWN);
                 assert(event->received_us == 2700003 && event->request_id == 3);
                 assert(event->address_type == 1 && !memcmp(event->address, address, 6));
             }
@@ -154,7 +165,7 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
         assert(!memcmp(event->address, address, 6));
         if (wakes >= 4) {
             assert(event->generation == 2);
-            if (records == 10) {
+            if (records == 9) {
                 assert(wakes == 4 && event->kind == COFFEE_SHOT_SCALE_SAMPLE);
                 assert(event->weight_cg == 0 && event->scale_sequence == 1);
             } else {
@@ -180,17 +191,13 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
             assert(event->count == 2 && event->generation == 1);
             assert(event->quality_flags == COFFEE_SHOT_SCALE_QUALITY_HANDOFF_LOSS);
         } else if (records == 1) {
-            assert(event->reason == COFFEE_SHOT_SCALE_REASON_CALLBACK_LOSS);
-            assert(event->loss_first_us == 70 && event->loss_last_us == 72);
-            assert(event->count == 3 && event->quality_flags == COFFEE_SHOT_SCALE_QUALITY_CALLBACK_LOSS);
-        } else if (records == 2) {
             assert(event->reason == COFFEE_SHOT_SCALE_REASON_STALE_GENERATION);
-        } else if (records == 3) {
+        } else if (records == 2) {
             assert(event->reason == COFFEE_SHOT_SCALE_REASON_MALFORMED);
         } else {
             assert(event->kind == COFFEE_SHOT_SCALE_SAMPLE && event->weight_cg == 75);
-            assert(event->scale_sequence == records - 3);
-            assert(event->received_us == 99 + records);
+            assert(event->scale_sequence == records - 2);
+            assert(event->received_us == 100 + records);
         }
         ++records;
         return 1;
@@ -198,7 +205,11 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
         coffee_scale_snapshot_t detached;
         coffee_scale_sample_locked(&detached);
         const coffee_scale_snapshot_t *sample = &detached;
-        assert(!batch && !event && records == (wakes < 4 ? 10U : wakes == 4 ? 12U : wakes == 5 ? 13U : 15U));
+        if (expire == 4) {
+            assert(records == 1 && !sample->valid);
+            return 0;
+        }
+        assert(!batch && !event && records == (wakes < 4 ? 9U : wakes == 4 ? 11U : wakes == 5 ? 12U : 14U));
         assert(sample->generation == connections && sample->lost_frames == 2);
         assert(sample->stale_generation_frames == 1 && sample->invalid_frames == 1);
         ++publications;
@@ -226,8 +237,12 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
 
 int main(void) {
     coffee_radio_driver_t driver = { .startup = startup, .service = service };
-    for (expire = 1; expire <= 4; ++expire) {
+    for (expire = 1; expire <= 5; ++expire) {
         parked = started = fences = 0;
+        // Restart the host replay after testing the terminal overrun.
+        // Begin the healthy run at the already-due deadline.
+        wakes = expire == 5 ? 1 : 0;
+        timers = writes = records = 0;
         coffee_scale_lifecycle_reset_host();
         assert(coffee_scale_lifecycle_request_start_locked(100));
         coffee_scale_task(&driver);

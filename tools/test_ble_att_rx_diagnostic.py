@@ -323,12 +323,6 @@ int main(void) {{
 
     def test_att_counters_survive_reconnect_and_status_is_bounded_metadata(self):
         source = read_native_source((ROOT / "firmware/native_transport/coffee_ble.c"))
-        reset_start = source.index("static void reset_gatt_link_status_locked(")
-        reset_end = source.index(
-            "/* Called by the opt-in NimBLE source patches", reset_start)
-        reset = source[reset_start:reset_end]
-        self.assertNotIn("att_rx_diag", reset)
-
         dispatch_start = source.index("void coffee_ble_diag_att_dispatch(")
         dispatch_end = source.index("void coffee_ble_diag_att_notify_pullup_failed(",
                                    dispatch_start)

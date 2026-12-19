@@ -77,7 +77,7 @@ static void exact_peer_after_retry(void) {
     assert(coffee_scale_finish_connection_locked(4, 32, true));
     assert(coffee_scale_peer_locked(&out.type, out.val));
     assert(!memcmp(&out, &saved, sizeof(out)));
-    assert(coffee_scale_disconnected_locked(4, 32));
+    assert(coffee_scale_disconnected_locked(4, 32, 0));
     assert(!coffee_scale_peer_locked(&out.type, out.val));
     assert(!memcmp(&out, &empty, sizeof(out)));
     assert(coffee_scale_selected_locked(&out));
@@ -96,7 +96,7 @@ static void manual_requests(void) {
     assert(coffee_scale_waiting_locked());
     assert(!coffee_scale_reserve_scan_locked());
     assert(coffee_scale_link_locked().terminating);
-    assert(coffee_scale_disconnected_locked(7, 1));
+    assert(coffee_scale_disconnected_locked(7, 1, 0));
     assert(coffee_scale_recover_locked(19, 11, false) == SCALE_RECOVERY_RETRY);
     assert(coffee_scale_resume_locked(12, &peer) == SCALE_SCAN);
     assert(coffee_scale_resume_locked(13, &peer) == SCALE_IDLE);
@@ -135,7 +135,7 @@ static void manual_requests(void) {
     assert(coffee_scale_fence_locked(7, 1));
     assert(coffee_scale_next_discovery_locked(20, &peer) == SCALE_IDLE);
     assert(coffee_scale_waiting_locked());
-    assert(coffee_scale_disconnected_locked(7, 1));
+    assert(coffee_scale_disconnected_locked(7, 1, 0));
     assert(coffee_scale_recover_locked(19, 21, false) == SCALE_RECOVERY_RETRY);
     assert(coffee_scale_resume_locked(22, &peer) == SCALE_CONNECT);
     assert(peer.type == 0 && !memcmp(peer.val, other.address, 6));
@@ -148,7 +148,7 @@ static void disconnect_before_dequeue(void) {
     ble_addr_t peer = {0};
     assert(coffee_scale_reserve_scan_locked());
     coffee_scale_submitted_locked(true);
-    assert(coffee_scale_disconnected_locked(7, 1));
+    assert(coffee_scale_disconnected_locked(7, 1, 0));
     assert(coffee_scale_recover_locked(19, 30, true) == SCALE_RECOVERY_RETRY);
     assert(!coffee_scale_waiting_locked());
     assert(coffee_scale_resume_locked(31, &peer) == SCALE_IDLE);
@@ -184,7 +184,7 @@ static void mtu(void) {
     assert(coffee_scale_fence_locked(0, 41));
     assert(!coffee_scale_record_mtu_locked(0, 41, att, att, 100, 15));
     assert(!coffee_scale_peer_mtu_locked(0, 41, att, &observed));
-    assert(coffee_scale_disconnected_locked(0, 41));
+    assert(coffee_scale_disconnected_locked(0, 41, 0));
     assert(coffee_scale_recover_locked(19, 16, true) == SCALE_RECOVERY_RETRY);
     scale_connect_as(0, 42);
     assert(!coffee_scale_record_mtu_locked(0, 41, att, att, 100, 17));
@@ -228,13 +228,14 @@ static void probe(void) {
     assert(coffee_scale_probe_matches_locked(command, 2, 7, 2));
     coffee_scale_probe_descriptor_locked(2, 7, 2, 12);
     coffee_scale_probe_descriptor_locked(1, 7, 2, 18);
-    coffee_scale_probe_disconnect_locked(7, 2, -5);
+    assert(!coffee_scale_disconnected_locked(7, 1, -6));
+    coffee_scale_probe_snapshot_locked(&view, &value, &descriptor);
+    assert(descriptor == 12 && coffee_scale_probe_matches_locked(command, 2, 7, 2));
+    assert(coffee_scale_disconnected_locked(7, 2, -5));
     assert(!coffee_scale_probe_finish_locked(2, 7, 2, 0, 17));
     coffee_scale_probe_snapshot_locked(&view, &value, &descriptor);
     assert(view.state == COFFEE_SCALE_DIAG_STATE_UNKNOWN && view.status == -5);
-    assert(descriptor == 12);
-    coffee_scale_probe_clear_locked(true);
-    assert(coffee_scale_disconnected_locked(7, 2));
+    assert(!descriptor && !value);
     assert(coffee_scale_recover_locked(19, 10, true) == SCALE_RECOVERY_RETRY);
     scale_connect_as(7, 3);
     coffee_scale_probe_snapshot_locked(&view, &value, &descriptor);
@@ -273,10 +274,12 @@ static void probe(void) {
     assert(snapshot.length == 5 && snapshot.value[0] == 1 && snapshot.value[1] == 9);
     assert(!coffee_scale_probe_busy_locked());
     assert(!coffee_scale_readback_begin_locked(7, 12));
-    coffee_scale_probe_clear_locked(true);
-    assert(coffee_scale_readback_begin_locked(7, 16) == 3);
+    assert(coffee_scale_disconnected_locked(7, 3, 19));
+    assert(coffee_scale_recover_locked(19, 20, true) == SCALE_RECOVERY_RETRY);
+    scale_connect_as(7, 4);
+    assert(coffee_scale_readback_begin_locked(7, 16) == 4);
     response = (coffee_scale_readback_t){ .connection = 7, .status = -5 };
-    coffee_scale_readback_result_locked(3, &response, false, true);
+    coffee_scale_readback_result_locked(4, &response, false, true);
     coffee_scale_readback_snapshot_locked(&snapshot);
     assert(snapshot.status == -5 && snapshot.seen && !snapshot.attribute);
 }
@@ -295,8 +298,8 @@ static void fence(void) {
     assert(!coffee_scale_fence_locked(1, 41));
     assert(coffee_scale_fence_locked(0, 41));
     assert(coffee_scale_link_locked().disconnecting);
-    assert(coffee_scale_disconnected_locked(0, 41));
-    assert(!coffee_scale_disconnected_locked(0, 41));
+    assert(coffee_scale_disconnected_locked(0, 41, 0));
+    assert(!coffee_scale_disconnected_locked(0, 41, 0));
     assert(coffee_scale_recover_locked(19, 10, true) == SCALE_RECOVERY_RETRY);
     scale_connect_as(0, 42);
     coffee_radio_handles_t handles;
@@ -323,7 +326,7 @@ static void fence(void) {
     assert(notices.matches == 2 && notices.callbacks == 5 && notices.rejections == 3);
     assert(notices.copies_failed == 1 && notices.handoffs_failed == 1 && notices.reason == 6);
     assert(notices.length == UINT16_MAX && notices.attribute == 11);
-    assert(!coffee_scale_disconnected_locked(0, 41));
+    assert(!coffee_scale_disconnected_locked(0, 41, 0));
     assert(coffee_scale_link_locked().ready);
 }
 
@@ -333,7 +336,7 @@ static void recovery(void) {
     assert(coffee_scale_recover_locked(19, 10, true) == SCALE_RECOVERY_TERMINATE);
     assert(coffee_scale_recover_locked(19, 11, true) == SCALE_RECOVERY_WAIT);
     assert(coffee_scale_lifecycle_retry_deadline_locked() == UINT64_MAX);
-    assert(coffee_scale_disconnected_locked(7, 2));
+    assert(coffee_scale_disconnected_locked(7, 2, 0));
     const uint64_t delays[] = {500000, 1500000, 30000000, 30000000};
     uint64_t time = 12;
     for (unsigned i = 0; i < 4; ++i) {

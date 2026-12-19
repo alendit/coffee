@@ -29,6 +29,8 @@ const CONNECT_STAGE: u32 = 6;
 const SERVICE: u32 = 8;
 const CCCD: u32 = 10;
 const SUBSCRIBE: u32 = 11;
+#[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+pub(super) const NOTIFY_STAGE: u32 = 12;
 pub(super) const STARTUP_US: u64 = 15_000_000;
 
 #[derive(Clone, Copy)]
@@ -339,6 +341,7 @@ impl Owner {
             self.connected = None;
             self.search.stop();
             self.link.reset();
+            self.probe_clear(true);
             self.report(stage, self.view.status.error);
             self.cancel();
             false

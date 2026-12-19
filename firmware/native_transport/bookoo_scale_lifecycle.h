@@ -95,7 +95,7 @@ bool coffee_scale_record_mtu_locked(uint16_t handle, uint32_t generation,
 uint16_t coffee_scale_peer_mtu_locked(uint16_t handle, uint32_t generation,
     uint16_t att, uint64_t *observed);
 bool coffee_scale_fence_locked(uint16_t handle, uint32_t generation);
-bool coffee_scale_disconnected_locked(uint16_t handle, uint32_t generation);
+bool coffee_scale_disconnected_locked(uint16_t handle, uint32_t generation, int32_t status);
 enum {
     SCALE_RECOVERY_IGNORE, SCALE_RECOVERY_RESET, SCALE_RECOVERY_WAIT,
     SCALE_RECOVERY_TERMINATE, SCALE_RECOVERY_RETRY,

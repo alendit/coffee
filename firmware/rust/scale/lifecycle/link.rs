@@ -237,6 +237,7 @@ impl Owner {
             return false;
         }
         if success {
+            self.probe_clear(true);
             self.link = Link {
                 live: Live::connected(generation),
                 evidence: self.link.evidence,
@@ -251,12 +252,21 @@ impl Owner {
         true
     }
 
-    pub(crate) fn disconnected(&mut self, handle: u16, generation: u32) -> bool {
+    pub(crate) fn disconnected(
+        &mut self,
+        handle: u16,
+        generation: u32,
+        status: i32,
+        timer: &mut timer::Owner,
+    ) -> bool {
         if !self.link.matches(handle, generation) {
             return false;
         }
+        self.probe.disconnect(handle, generation, status);
+        timer::coffee_bookoo_timer_connection_lost(Some(timer), generation, status);
         self.connected = None;
         self.link.reset();
+        self.probe_clear(true);
         true
     }
 
@@ -266,6 +276,7 @@ impl Owner {
         }
         if !self.reconnect(error, now) {
             self.link.reset();
+            self.probe_clear(true);
             return Recovery::Reset;
         }
         self.link.live.invalidate();
@@ -278,6 +289,7 @@ impl Owner {
             return Recovery::Terminate;
         }
         self.link.reset();
+        self.probe_clear(true);
         if retry {
             self.schedule(now);
         } else {
@@ -307,6 +319,11 @@ impl Owner {
 
 #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
 impl Owner {
+    pub(in crate::scale) fn overrun(&mut self, timer: &mut timer::Owner, status: i32) {
+        self.probe.lost(status);
+        timer::coffee_bookoo_timer_connection_lost(Some(timer), self.link.live.generation, status);
+    }
+
     fn accepts_reply(&self, link: &crate::snapshots::RadioLink) -> bool {
         self.link.matches(link.connection, link.generation) && !self.link.disconnecting
     }

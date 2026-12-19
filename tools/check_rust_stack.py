@@ -285,9 +285,6 @@ DIAGNOSTICS = {
     "coffee_scale_probe_generation_locked",
     "coffee_scale_probe_matches_locked",
     "coffee_scale_probe_finish_locked",
-    "coffee_scale_probe_disconnect_locked",
-    "coffee_scale_probe_lost_locked",
-    "coffee_scale_probe_clear_locked",
     "coffee_scale_probe_descriptor_locked",
 }
 OTA_COMMON = {"coffee_usb_ota_poc_record_valid", "coffee_ota_record_crc32",

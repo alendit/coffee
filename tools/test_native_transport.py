@@ -2195,7 +2195,7 @@ int main() {
     assert(coffee_scale_fence_locked(42, 7));
     coffee_scale_publish(&processed, &observed);
     assert(!observed.valid && observed.sequence == 19 && !s_control_owner_wakeup->pending);
-    assert(coffee_scale_disconnected_locked(42, 7));
+    assert(coffee_scale_disconnected_locked(42, 7, 0));
     assert(coffee_scale_recover_locked(0, 12, true) == SCALE_RECOVERY_RETRY);
     coffee_scale_publish(&processed, &observed);
     assert(!observed.valid && observed.sequence == 19 && !s_control_owner_wakeup->pending);
