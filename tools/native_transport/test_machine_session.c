@@ -12,6 +12,7 @@
 typedef void *QueueHandle_t, *QueueSetHandle_t, *SemaphoreHandle_t, *TaskHandle_t, *EventGroupHandle_t;
 typedef int portMUX_TYPE;
 #include "generated_commands.h"
+#include "uart_worker.h"
 #define COFFEE_PORT_MASK 3
 #define COFFEE_FIRMWARE_REVISION "firmware"
 #define COFFEE_TRANSPORT_REVISION "transport"
@@ -85,7 +86,7 @@ extern int64_t esp_timer_get_time(void);
 static int64_t esp_timer_get_time(void) { return 1000; }
 #endif
 static unsigned submissions;
-static int xQueueSend(void *queue, const coffee_generated_command_t *item, int wait) {
+static int xQueueSend(void *queue, const coffee_uart_transfer_t *item, int wait) {
     assert(queue && item->length && !locked && !wait);
     ++submissions;
     return 0; // Simulate a full queue so the owner must unwind its reservation.

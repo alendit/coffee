@@ -3,12 +3,13 @@
 use super::{Check, Notify};
 use super::{Context, coffee_validate_egress_bytes};
 
-const COMPLETE: u32 = 0;
-const IO_ERROR: u32 = 1;
-const STALLED: u32 = 2;
-const CANCELLED: u32 = 3;
+pub(super) const COMPLETE: u32 = 0;
+pub(super) const IO_ERROR: u32 = 1;
+pub(super) const STALLED: u32 = 2;
+pub(super) const CANCELLED: u32 = 3;
 const INVALID: u32 = 4;
-const LOCK_TIMEOUT: u32 = 5;
+pub(super) const LOCK_TIMEOUT: u32 = 5;
+pub(super) const CONTROL_OWNED: u32 = 6;
 
 // These are fixed synchronous operations in the IDF image. Only the host
 // harness can substitute an I/O implementation to inject failures.

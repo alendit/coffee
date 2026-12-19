@@ -23,9 +23,9 @@ static command_result_t enqueue_command_native(coffee_direction_t direction,
     }
     const bool startup_cleanup_allowed =
         coffee_uart_startup_prime_generated_command_allowed(direction);
-    coffee_generated_command_t command = {
+    const uint64_t queued_at_us = (uint64_t)esp_timer_get_time();
+    coffee_uart_transfer_t command = {
         .direction = (uint8_t)direction, .length = (uint8_t)length,
-        .queued_at_us = (uint64_t)esp_timer_get_time(),
     };
     memcpy(command.bytes, payload, length);
     state_lock();
@@ -36,7 +36,7 @@ static command_result_t enqueue_command_native(coffee_direction_t direction,
             coffee_uart.stop_requested, coffee_uart.async_fault);
     const command_result_t result = (command_result_t)coffee_command_begin(
         command.direction, command.length,
-        command.queued_at_us, worker, coffee_uart.control_owned_mask,
+        queued_at_us, worker, coffee_uart.control_owned_mask,
         startup_cleanup_allowed, &command.id, snapshot);
     if (!command.id) {
         state_unlock();

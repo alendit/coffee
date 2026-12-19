@@ -1231,27 +1231,8 @@ int main() {
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
         source = read_native_source((CORE_DIR / "coffee_uart.c"))
-        member_start = source.index(
-            "static bool process_selected_worker_member(")
-        member_end = source.index("\nstatic bool service_control_direction(",
-                                  member_start)
-        member = source[member_start:member_end]
-        worker_start = source.index("int coffee_uart_worker_io(")
-        worker_end = source.index("\n}", worker_start) + 2
-        worker = source[worker_start:worker_end]
-        pending_start = source.index("static void cancel_queued_generated_command(\n    unsigned direction, const coffee_generated_command_t *command) {")
-        owner_helper_start = source.index(
-            "\nstatic bool coffee_uart_startup_prime_generated_command_allowed(",
-            pending_start)
-        pending_helpers = source[pending_start:owner_helper_start]
-        complete_start = source.index(
-            "\nstatic void complete_generated_command(", owner_helper_start) + 1
-        cancel_start = source.index(
-            "static void cancel_worker_commands_before_exit(")
-        complete_generated = source[complete_start:cancel_start]
-        cancel_end = source.index("\nstatic bool process_selected_worker_member(",
-                                  cancel_start)
-        cancel_worker = source[cancel_start:cancel_end]
+        member = extract_function(source, "static int receive_worker_member(")
+        worker = extract_function(source, "int coffee_uart_worker_io(")
         witness = r'''
 #include "uart_worker.h"
 #include <algorithm>
@@ -1289,20 +1270,12 @@ using TickType_t = uint32_t;
 using uart_port_t = int;
 struct uart_event_t { int type; size_t size; };
 struct coffee_worker_arg_t { uint8_t direction; };
-struct coffee_generated_command_t {
-    uint32_t id;
-    uint32_t run_generation;
-    uint64_t queued_at_us;
-    uint8_t direction;
-    uint8_t length;
-    uint8_t bytes[COFFEE_TRANSPORT_CHUNK_BYTES];
-};
 struct FakeSet;
 struct FakeQueue {
     bool is_command;
     FakeSet *set;
     std::mutex mutex;
-    std::deque<coffee_generated_command_t> commands;
+    std::deque<coffee_uart_transfer_t> commands;
     std::deque<uart_event_t> events;
 };
 struct FakeSet {
@@ -1359,7 +1332,7 @@ static void fake_queue_reset(FakeQueue &queue, FakeSet &set, bool commands) {
     set.selected = nullptr;
 }
 static void fake_command(FakeQueue &queue,
-                         const coffee_generated_command_t &command) {
+                         const coffee_uart_transfer_t &command) {
     {
         std::lock_guard<std::mutex> lock(queue.mutex);
         queue.commands.push_back(command);
@@ -1402,7 +1375,7 @@ static BaseType_t xQueueReceive(QueueHandle_t queue, void *out, TickType_t) {
     std::lock_guard<std::mutex> lock(queue->mutex);
     if (queue->is_command) {
         if (queue->commands.empty()) return pdFALSE;
-        *static_cast<coffee_generated_command_t *>(out) = queue->commands.front();
+        *static_cast<coffee_uart_transfer_t *>(out) = queue->commands.front();
         queue->commands.pop_front();
     } else {
         if (queue->events.empty()) return pdFALSE;
@@ -1420,7 +1393,9 @@ static bool stop_or_fault_requested(void) {
 }
 static void sample_worker_stack(unsigned) {}
 static void worker_finish(unsigned) {}
+static void worker_flush_control(unsigned) {}
 static bool service_control_direction(unsigned direction) {
+    if (!commands_before_exit[direction]) worker_done[direction] = true;
     if (startup_cleanup_available &&
         direction == COFFEE_DIR_LCC_TO_GICAR) {
         coffee_uart.control_owned_mask &= (uint8_t)~1U;
@@ -1496,13 +1471,12 @@ static coffee_forward_result_t forward_target_chunk(
     return forward_result[direction];
 }
 
-''' + pending_helpers + r'''
 static bool coffee_uart_startup_prime_generated_command_allowed(
     coffee_direction_t direction) {
     return startup_cleanup_available &&
         direction == COFFEE_DIR_LCC_TO_GICAR;
 }
-''' + "\n" + complete_generated + "\n" + cancel_worker + "\n" + member + "\n" + worker + r'''
+''' + "\n" + member + "\n" + worker + r'''
 
 static void native_worker(coffee_worker_arg_t *worker) {
     available = true;
@@ -1514,10 +1488,9 @@ static coffee_command_receipt_t receipt(unsigned label) {
     coffee_command_read(ids[label], &out);
     return out;
 }
-static coffee_generated_command_t reserve(unsigned direction, uint32_t id) {
-    coffee_generated_command_t value = {};
+static coffee_uart_transfer_t reserve(unsigned direction, uint32_t id) {
+    coffee_uart_transfer_t value = {};
     value.run_generation = coffee_uart.run_generation;
-    value.queued_at_us = 100;
     value.direction = static_cast<uint8_t>(direction);
     value.length = 1;
     value.bytes[0] = static_cast<uint8_t>(id);
@@ -1528,7 +1501,7 @@ static coffee_generated_command_t reserve(unsigned direction, uint32_t id) {
     ids[id] = value.id;
     return value;
 }
-static coffee_generated_command_t command(unsigned direction, uint32_t id) {
+static coffee_uart_transfer_t command(unsigned direction, uint32_t id) {
     auto value = reserve(direction, id);
     coffee_command_receipt_t out = {};
     coffee_command_submitted(value.id, true, &out);
@@ -1602,9 +1575,14 @@ int main(void) {
     assert(coffee_commands_settled(3));
 
     reset_results();
-    coffee_generated_command_t stale = command(0, 71);
+    auto dispatch = [&](coffee_uart_transfer_t item) {
+        fake_command(commands[0], item);
+        native_worker(&worker0);
+        assert(coffee_command_drain(0) == COFFEE_ISSUE_DONE);
+    };
+    coffee_uart_transfer_t stale = command(0, 71);
     stale.run_generation = coffee_uart.run_generation - 1;
-    complete_generated_command(0, &stale);
+    dispatch(stale);
     assert(coffee_commands_settled(3));
     assert(forward_calls == 0);
     assert(receipt(71).state == 4);
@@ -1612,8 +1590,8 @@ int main(void) {
 
     reset_results();
     coffee_uart.control_owned_mask = 1;
-    coffee_generated_command_t owned = command(0, 72);
-    complete_generated_command(0, &owned);
+    coffee_uart_transfer_t owned = command(0, 72);
+    dispatch(owned);
     assert(coffee_commands_settled(3));
     assert(forward_calls == 0);
     assert(receipt(72).state == 4);
@@ -1625,14 +1603,38 @@ int main(void) {
     coffee_uart.control_owned_mask = 1;
     startup_cleanup_available = true;
     commands_before_exit[0] = 1;
-    coffee_generated_command_t after_startup_cleanup = command(0, 73);
-    complete_generated_command(0, &after_startup_cleanup);
+    coffee_uart_transfer_t after_startup_cleanup = command(0, 73);
+    dispatch(after_startup_cleanup);
     assert(startup_cleanup_count == 1 && !startup_cleanup_available);
     assert(coffee_uart.control_owned_mask == 0);
     assert(coffee_commands_settled(3));
     assert(forward_calls == 1 && command_count[0] == 1);
     assert(command_order.size() == 1 && command_order[0].second == 73);
     assert(receipt(73).state == 2);
+
+    reset_results();
+    auto detached = command(0, 74);
+    transport_running = false;
+    dispatch(detached);
+    assert(!forward_calls && receipt(74).error == COFFEE_ERR_CANCELLED);
+
+    reset_results();
+    forward_result[0] = COFFEE_FORWARD_STALLED;
+    dispatch(command(0, 75));
+    assert(forward_calls == 1 && receipt(75).error == COFFEE_ERR_TX_STALLED);
+    assert(fault_count == 1);
+
+    // Polling after a stock chunk must service the next command even
+    // when the RX loop has not reached another blocking wait.
+    reset_results();
+    fake_queue_reset(events[0], sets[0], false);
+    fake_queue_reset(commands[0], sets[0], true);
+    rx_data[0] = {0x80};
+    fake_event(events[0], uart_event_t{UART_DATA, 1});
+    fake_command(commands[0], command(0, 76));
+    native_worker(&worker0);
+    assert(forwarded_rx_chunks == 1 && command_count[0] == 1 && receipt(76).state == 2);
+    assert(!fault_count && coffee_commands_settled(3));
 
     reset_results();
     fake_queue_reset(events[0], sets[0], false);
@@ -1651,7 +1653,8 @@ int main(void) {
     fake_event(events[0], uart_event_t{UART_DATA, 1});
     fake_command(commands[0], command(0, 51));
     fake_command(commands[0], command(0, 52));
-    cancel_worker_commands_before_exit(0);
+    worker_done[0] = true;
+    native_worker(&worker0);
     assert(coffee_commands_settled(3));
     assert(receipt(51).state == 4);
     assert(receipt(52).state == 4);
@@ -1663,7 +1666,8 @@ int main(void) {
     fake_queue_reset(commands[0], sets[0], true);
     auto last = reserve(0, 61);
     assert(coffee_command_drain(0) == COFFEE_ISSUE_WAIT);
-    std::thread cancellation(cancel_worker_commands_before_exit, 0);
+    worker_done[0] = true;
+    std::thread cancellation(native_worker, &worker0);
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
     fake_command(commands[0], last);
     state_lock();
@@ -2050,14 +2054,14 @@ using esp_err_t = int;
 using TickType_t = uint32_t;
 using uart_port_t = int;
 struct uart_event_t { int type; size_t size; };
-struct coffee_generated_command_t { uint32_t id; };
+#include "uart_worker.h"
 struct FakeSet;
 struct FakeQueue {
     bool is_command = false;
     bool in_set = false;
     FakeSet *set = nullptr;
     std::deque<uart_event_t> events;
-    std::deque<coffee_generated_command_t> commands;
+    std::deque<coffee_uart_transfer_t> commands;
 };
 struct FakeSet {
     std::deque<FakeQueue *> ready;
@@ -2145,7 +2149,7 @@ static BaseType_t xQueueReceive(QueueHandle_t handle, void *out, TickType_t) {
     }
     if (queue->is_command) {
         if (queue->commands.empty()) return pdFALSE;
-        *static_cast<coffee_generated_command_t *>(out) =
+        *static_cast<coffee_uart_transfer_t *>(out) =
             queue->commands.front();
         queue->commands.pop_front();
     } else {
@@ -2182,7 +2186,7 @@ static UBaseType_t uxQueueMessagesWaiting(QueueHandle_t handle) {
         queue->commands.size() : queue->events.size());
 }
 static void cancel_queued_generated_command(
-    unsigned, const coffee_generated_command_t *) {}
+    unsigned, const coffee_uart_transfer_t *) {}
 
 ''' + attach + "\n" + drain_detach + "\n" + quiesce + r'''
 
@@ -2272,7 +2276,7 @@ int main() {
             caller.write_text(witness, encoding="utf-8")
             built = subprocess.run([
                 compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
-                str(caller), "-o", str(binary)], text=True,
+                "-I", str(CORE_DIR), str(caller), "-o", str(binary)], text=True,
                 capture_output=True, check=False)
             self.assertEqual(built.returncode, 0, built.stderr)
             completed = subprocess.run([str(binary)], text=True,

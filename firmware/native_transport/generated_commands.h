@@ -34,7 +34,6 @@ bool coffee_command_claim(uint8_t mask, bool acquire);
 bool coffee_commands_settled(uint8_t mask);
 uint8_t coffee_command_pending(uint8_t port);
 uint8_t coffee_command_drain(uint8_t port);
-bool coffee_command_take(uint8_t port, uint32_t id);
 void coffee_command_cancel(uint8_t port, uint32_t id);
 // On accepted work, id != 0 hands the caller a queue reservation.
 // A full queue returns a completed busy receipt immediately with id == 0.
@@ -43,8 +42,11 @@ uint8_t coffee_command_begin(uint8_t port,
     uint32_t *id, coffee_command_receipt_t *out);
 void coffee_command_submitted(uint32_t id, bool sent,
                               coffee_command_receipt_t *out);
+#ifndef ESP_PLATFORM
+bool coffee_command_take(uint8_t port, uint32_t id);
 uint8_t coffee_command_finish(uint8_t port, uint32_t id, uint8_t result,
                               uint16_t enqueued, uint64_t time);
+#endif
 void coffee_command_read(uint32_t id,
                          coffee_command_receipt_t *out);
 #ifdef __cplusplus

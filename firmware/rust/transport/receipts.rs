@@ -1,6 +1,7 @@
 //! Bounded generated-command history. Dequeue and completion can both
 //! occur while the producer is outside the lock handing off the command.
 #![forbid(unsafe_code)]
+use super::forward;
 use crate::snapshots::CommandReceipt as Receipt;
 
 pub(super) enum Dispatch {
@@ -115,7 +116,7 @@ impl Commands {
     }
 
     pub(super) fn drain(&self, port: usize) -> Drain {
-        if self.submitting[port] != 0 || self.active[port] != 0 {
+        if port >= 2 || self.submitting[port] != 0 || self.active[port] != 0 {
             Drain::Wait
         } else if self.pending[port] != 0 {
             Drain::Cancel
@@ -243,7 +244,7 @@ impl Commands {
 
     pub(super) fn cancel(&mut self, port: usize, id: u32) {
         if self.take(port, id) {
-            self.finish(port, id, 3, 0, 0);
+            self.finish(port, id, forward::CANCELLED, 0, 0);
         }
     }
 
@@ -252,7 +253,7 @@ impl Commands {
         &mut self,
         port: usize,
         id: u32,
-        result: u8,
+        result: u32,
         enqueued: u16,
         at: u64,
     ) -> u8 {
@@ -261,11 +262,11 @@ impl Commands {
         }
         self.active[port] = 0;
         let error = match result {
-            0 => 0,
-            2 => STALLED,
-            3 => CANCELLED,
-            5 => BUSY,
-            6 => OWNED,
+            forward::COMPLETE => 0,
+            forward::STALLED => STALLED,
+            forward::CANCELLED => CANCELLED,
+            forward::LOCK_TIMEOUT => BUSY,
+            forward::CONTROL_OWNED => OWNED,
             _ => IO,
         };
         if let Some(r) = self

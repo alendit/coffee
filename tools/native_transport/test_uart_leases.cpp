@@ -62,6 +62,9 @@ static int service(unsigned dir, uint8_t op, coffee_uart_transfer_t *transfer) {
         return sizeof(transfer->bytes) + 1;
     case COFFEE_WORKER_IO_READ_ERROR: ++errors; return 1;
     case COFFEE_WORKER_IO_SERVICE: return 1;
+    case COFFEE_WORKER_IO_FINAL:
+    case COFFEE_WORKER_IO_ENTER:
+    case COFFEE_WORKER_IO_LEAVE: return 1;
     case COFFEE_WORKER_IO_FINISH:
         ++finishes;
         return xSemaphoreGive(coffee_uart.worker_done[dir]);

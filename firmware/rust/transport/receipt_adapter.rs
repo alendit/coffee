@@ -33,9 +33,6 @@ unsafe extern "C" fn coffee_command_pending(port: u8) -> u8 {
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_command_drain(port: u8) -> u8 {
-    if port >= 2 {
-        return WAIT;
-    }
     match unsafe { locked(|state| state.drain(usize::from(port))) } {
         Drain::Wait => WAIT,
         Drain::Cancel => CANCEL,
@@ -76,6 +73,7 @@ unsafe extern "C" fn coffee_command_begin(
     ACCEPTED
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_command_take(port: u8, id: u32) -> bool {
     unsafe { locked(|state| state.take(usize::from(port), id)) }
@@ -94,6 +92,7 @@ unsafe extern "C" fn coffee_command_submitted(
 ) {
     unsafe { locked(|state| state.submitted(id, sent, out.write(CommandReceipt::EMPTY))) }
 }
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_command_finish(
     port: u8,
@@ -102,7 +101,7 @@ unsafe extern "C" fn coffee_command_finish(
     enqueued: u16,
     at: u64,
 ) -> u8 {
-    unsafe { locked(|state| state.finish(usize::from(port), id, result, enqueued, at)) }
+    unsafe { locked(|state| state.finish(usize::from(port), id, u32::from(result), enqueued, at)) }
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_command_read(id: u32, out: &mut MaybeUninit<CommandReceipt>) {

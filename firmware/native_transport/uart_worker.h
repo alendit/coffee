@@ -1,11 +1,18 @@
 #pragma once
 #include "transport_core.h"
 
-// The directional worker owns this transfer until the end of one lease.
-// A board operation cannot retain the input, buffer or any queue member.
+// A queue copies the same bounded record the worker uses for RX. A
+// driver cannot retain any pointer after the synchronous operation.
+// time_us is the RX time on stock input and the first FIFO time on send.
 typedef struct {
-    uint64_t rx_us;
+    uint64_t time_us;
+    uint32_t id;
+    uint32_t run_generation;
     uint32_t length;
+    uint8_t direction;
+    uint8_t owned;
+    uint8_t monitor;
+    uint8_t fault;
     uint8_t bytes[COFFEE_TRANSPORT_CHUNK_BYTES];
 } coffee_uart_transfer_t;
 
@@ -27,6 +34,17 @@ typedef struct {
 #define COFFEE_WORKER_IO_RX_ERROR 16U
 #define COFFEE_WORKER_IO_BAD_MEMBER 17U
 #define COFFEE_WORKER_IO_READ_ERROR 18U
+#define COFFEE_WORKER_IO_ENTER 19U
+#define COFFEE_WORKER_IO_LEAVE 20U
+#define COFFEE_WORKER_IO_CLEANUP 21U
+#define COFFEE_WORKER_IO_RUNNING 22U
+#define COFFEE_WORKER_IO_SEND 23U
+#define COFFEE_WORKER_IO_TX_FAULT 24U
+#define COFFEE_WORKER_IO_FINAL 25U
+#define COFFEE_WORKER_IO_CANCEL 26U
+#define COFFEE_WORKER_IO_PAUSE 27U
+#define COFFEE_WORKER_IO_CONTROL 28U
+#define COFFEE_WORKER_IO_STEAM 29U
 
 #ifdef __cplusplus
 extern "C" {

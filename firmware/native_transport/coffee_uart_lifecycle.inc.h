@@ -7,7 +7,7 @@ static void state_unlock(void) {
 }
 
 static void cancel_queued_generated_command(
-    unsigned direction, const coffee_generated_command_t *command);
+    unsigned direction, const coffee_uart_transfer_t *command);
 static bool drain_worker_queue_set(unsigned direction);
 static bool detach_worker_queue_members(unsigned direction);
 
@@ -25,7 +25,7 @@ static bool ensure_worker_queue_resources(unsigned direction) {
     }
 
     QueueHandle_t commands = xQueueCreate(COFFEE_COMMAND_QUEUE_DEPTH,
-                                          sizeof(coffee_generated_command_t));
+                                          sizeof(coffee_uart_transfer_t));
     if (commands == NULL) return false;
     QueueSetHandle_t queue_set = xQueueCreateSet(
         COFFEE_WORKER_QUEUE_SET_DEPTH);
@@ -311,7 +311,7 @@ static bool drain_worker_queue_set(unsigned direction) {
             }
             if (selected == (QueueSetMemberHandle_t)commands &&
                 commands != NULL) {
-                coffee_generated_command_t command;
+                coffee_uart_transfer_t command;
                 if (xQueueReceive(commands, &command, 0) != pdTRUE) {
                     return false;
                 }
@@ -332,7 +332,7 @@ static bool drain_worker_queue_set(unsigned direction) {
         return false;
     }
     if (commands != NULL && !coffee_uart.command_queue_in_set[direction]) {
-        coffee_generated_command_t command;
+        coffee_uart_transfer_t command;
         for (unsigned drained = 0; drained < COFFEE_COMMAND_QUEUE_DEPTH;
              drained++) {
             if (xQueueReceive(commands, &command, 0) != pdTRUE) break;

@@ -138,15 +138,6 @@ extern bool coffee_machine_uart_reserve_native(uint32_t mask);
 extern void coffee_machine_uart_release_native(uint32_t mask);
 
 typedef struct {
-    uint32_t id;
-    uint32_t run_generation;
-    uint64_t queued_at_us;
-    uint8_t direction;
-    uint8_t length;
-    uint8_t bytes[COFFEE_TRANSPORT_CHUNK_BYTES];
-} coffee_generated_command_t;
-
-typedef struct {
     coffee_lifecycle_t published_lifecycle;
     coffee_reservation_t reservation;
     coffee_uart_config_t ports[COFFEE_TRANSPORT_PORTS];

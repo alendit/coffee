@@ -474,7 +474,11 @@ fn main() {
                     "pub(in crate::ota) "
                 } else if matches!(
                     prefix,
-                    "COFFEE_DRIVE_" | "COFFEE_DIMMER_" | "COFFEE_DB_" | "COFFEE_ISSUE_"
+                    "COFFEE_DRIVE_"
+                        | "COFFEE_DIMMER_"
+                        | "COFFEE_DB_"
+                        | "COFFEE_ISSUE_"
+                        | "COFFEE_WORKER_IO_"
                 ) {
                     "pub(super) "
                 } else {
