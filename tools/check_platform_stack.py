@@ -267,7 +267,14 @@ def wifi_costs(data):
     verify_peaks(graph, known)
     root, = [pc for pc, node in graph.items() if node["name"] == "esp_wifi_stop"]
     entered = io.live_prefixes(graph, root, frame)
-    if not graph.keys() <= entered.keys() or sink not in entered:
+    recycler, = [pc for pc, node in graph.items() if node["name"] == "esf_buf_recycle"]
+    release = io.live_prefixes(graph, recycler)
+    targets = {graph[target]["name"] for target in graph[recycler]["callees"] if target in graph}
+    if (targets != {"mutex_lock_wrapper", "mutex_unlock_wrapper", "free",
+                    "esf_buf_recycle_default_handler"} or
+            "0x400011e8" not in graph[recycler]["callees"] or sink not in release):
+        raise ValueError("unverified Wi-Fi recycler targets")
+    if not graph.keys() <= entered.keys() | release.keys() or sink not in entered:
         raise ValueError("unreachable Wi-Fi shutdown call or formatter")
     # Require both output choices and both logging callbacks. In particular
     # a receipt from the guarded startup walk cannot stand in for this one.
@@ -1170,6 +1177,8 @@ class Frame:
             "lgfx" in name or "display_" in name or "m5::" in name
             or name in (panel.BEGIN, "coffee_panel_service", "coffee_panel_abort", "coffee_canvas_draw"))
         self.count = PHY_SWITCHES.get(name)
+        if name == "esf_buf_recycle":
+            self.count = 10  # packet kinds 1 through 10, biased by one
         if name == sqlite.CONFIG:
             self.count = 27  # option numbers 4 through 30 inclusive
         self.switch = None
@@ -1189,8 +1198,8 @@ class Frame:
         table = int(literal[1], 16)
         lo, hi = ((0x3FF00000, 0x3FF80000) if self.name.startswith("rom_")
                   else (0x3FC88000, 0x3FD00000))
-        # SQLite's switch table is in flash. Require the same index proof.
-        if self.storage and self.name == sqlite.CONFIG:
+        # Flash tables need the same index proof as RAM tables.
+        if self.name == "esf_buf_recycle" or (self.storage and self.name == sqlite.CONFIG):
             lo, hi = 0x3c000000, 0x3e000000
         if table % 4 or not lo <= table <= hi - 4 * self.count:
             raise ValueError(f"invalid switch table at {table:#x}")
@@ -1925,7 +1934,9 @@ class Platform:
         # particular, do not reuse cached callees of the guarded wrappers.
         shutdown = self.unguarded_walk()
         io.boundaries(shutdown, xt, {"vprintf"})
-        shutdown.expand([self.by_name["esp_wifi_stop"][0]])
+        # Both routes use the same unguarded logging implementation.
+        # Propagate their incoming stack depths separately.
+        shutdown.expand([self.by_name[name][0] for name in ("esp_wifi_stop", "esf_buf_recycle")])
         return shutdown.evidence()["functions"]
 
     def reset_graph(self):

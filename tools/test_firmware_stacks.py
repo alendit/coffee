@@ -52,6 +52,17 @@ class FirmwareReceiptTests(unittest.TestCase):
             raw[slot] ^= 1
             gate.verify_linked_frames(bytes(raw), report["rust"], False)
 
+            # Redirect the recycler free slot to another valid wrapper.
+            # The maximum is still set by logging, so peaks alone miss it.
+            table = owner.by_name["g_wifi_osi_funcs"][0]
+            slot = offset(table + 176)
+            original = raw[slot:slot + 4]
+            lock = offset(table + 84)
+            raw[slot:slot + 4] = raw[lock:lock + 4]
+            with self.assertRaisesRegex(ValueError, "unverified recycler dispatch at 176"):
+                gate.verify_linked_frames(raw, report["rust"], False)
+            raw[slot:slot + 4] = original
+
             # Changing the receive callback register keeps every frame and
             # named callee intact. Check the original dispatch instruction.
             trace = report["rust"]["platform"]["socket_walk"]

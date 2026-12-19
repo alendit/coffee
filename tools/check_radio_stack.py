@@ -875,6 +875,8 @@ def branch(frame, op, args, facts):
 # This gates frame recognition only. Calls and instructions must still
 # pass the same reachability and register checks as functions with CFI.
 RADIO_FRAMES = {
+    "esf_buf_recycle": (227, 32),
+    "esf_buf_recycle_default_handler": (26, 32),
     "esp_wifi_stop": (363, 48),
     "reset_cs_thres": (39, 32),
     "set_rx_sense": (428, 32),

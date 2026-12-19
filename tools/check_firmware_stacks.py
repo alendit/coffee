@@ -219,7 +219,14 @@ def verify_linked_frames(raw, rust, recovery):
         raise ValueError("invalid ELF32 symbol table")
     names = _contents(raw, sections[symbols[6]])
     linked = {}
-    for off, pc, _, info, _, index in struct.iter_unpack("<IIIBBH", _contents(raw, symbols)):
+    wifi_tables = []
+    for off, pc, size, info, _, index in struct.iter_unpack("<IIIBBH", _contents(raw, symbols)):
+        if (index < len(sections) and info & 15 == 1 and size == 480
+                and names.startswith(b"g_wifi_osi_funcs\0", off)):
+            section = sections[index]
+            delta = pc - section[3]
+            if section[1] == 1 and section[2] & 2 and 0 <= delta <= section[5] - size:
+                wifi_tables.append(_contents(raw, section)[delta:delta+size])
         if index >= len(sections) or sections[index][2] & 6 != 6 or info & 15 != 2:
             continue
         end = names.find(b"\0", off)
@@ -283,11 +290,11 @@ def verify_linked_frames(raw, rust, recovery):
         if __package__:
             from .check_storage_startup_stack import verify_storage_depths
             from .check_platform_stack import wifi_costs, socket_costs
-            from .check_storage_drivers import SOCKET_LOG, RECEIVE_LOG
+            from .check_storage_drivers import SOCKET_LOG, RECEIVE_LOG, live_prefixes
         else:
             from check_storage_startup_stack import verify_storage_depths
             from check_platform_stack import wifi_costs, socket_costs
-            from check_storage_drivers import SOCKET_LOG, RECEIVE_LOG
+            from check_storage_drivers import SOCKET_LOG, RECEIVE_LOG, live_prefixes
 
         def read_entry(name, matches):
             addresses = [pc for symbol, pcs in linked.items() if matches(symbol) for pc in pcs]
@@ -407,6 +414,22 @@ def verify_linked_frames(raw, rust, recovery):
         call8("esf_buf_recycle", 0xd5, "esf_buf_recycle_default_handler")
         call8("esf_buf_recycle_default_handler", 0x13, "wifi_log")
         log = platform["wifi_stop"]
+        # The full walk decodes the guarded packet-kind switch and both
+        # OS dispatch paths. Bind the report to the actual adapter slots,
+        # since multiple mutex wrappers have identical symbol names.
+        recycler = hex(address("esf_buf_recycle"))
+        if len(wifi_tables) != 1 or recycler not in log:
+            raise ValueError("unverified Wi-Fi recycler table")
+        for offset, target in ((84, "mutex_lock_wrapper"), (88, "mutex_unlock_wrapper"),
+                               (176, "free")):
+            method, = struct.unpack_from("<I", wifi_tables[0], offset)
+            if (method not in linked.get(target, ()) or hex(method) not in log[recycler]["callees"]
+                    or log.get(hex(method), {}).get("name") != target):
+                raise ValueError(f"unverified recycler dispatch at {offset}")
+        release = live_prefixes(log, recycler)
+        before = 32 + entry("wifi_free") + entry("esp_wifi_internal_free_rx_buffer")
+        recycle_peak = before + log[recycler]["peak_bytes"]
+        recycle_log = before + release[hex(address("vprintf"))]
         for caller, callee in (("wifi_log", "coffee_wifi_log"),
                                ("coffee_wifi_log", "esp_log_writev"),
                                ("esp_log_writev", "esp_log_va"), ("esp_log_va", "vprintf")):
@@ -419,11 +442,12 @@ def verify_linked_frames(raw, rust, recovery):
             "wifi_log", "coffee_wifi_log", "esp_log_writev", "esp_log_va"))
         for caller, cost in costs.items():
             limit = cost["required_callback_limits_bytes"]["esp_netif_free_rx_buffer"]
-            if held + reserve > limit:
+            required = max(recycle_peak, recycle_log + reserve, held + reserve)
+            if required > limit:
                 raise ValueError(f"{caller} Wi-Fi packet release and formatter require "
-                                 f"{held + reserve} B, limit {limit} B")
-            print(f"{caller} Wi-Fi packet release retains {held} B, leaving "
-                  f"{limit - held - reserve} B after console reserve.")
+                                 f"{required} B, limit {limit} B")
+            print(f"{caller} Wi-Fi recycler peaks at {recycle_peak} B through checked frames, "
+                  f"leaving {limit - required} B after console reserve.")
         print(f"Unbuffered output reserve {reserve} B including {prefix} B of formatter frames "
               f"and {console} B for USB console output. "
               f"Wi-Fi shutdown adds {shutdown} B. The formatter remains conditional, including during restart.")
