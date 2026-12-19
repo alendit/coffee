@@ -32,8 +32,9 @@ packed_payload!(DecisionWire);
 packed_payload!(CommandWire);
 
 #[cfg(any(target_arch = "xtensa", feature = "pump-host"))]
+#[inline(never)]
 #[unsafe(no_mangle)]
-extern "C" fn coffee_debug_store(owner: Handle) -> bool {
+pub(in crate::storage) extern "C" fn coffee_debug_store(owner: Handle) -> bool {
     use crate::pump::state::capture_adapter as capture;
     unsafe extern "C" {
         safe fn coffee_capture_operation();

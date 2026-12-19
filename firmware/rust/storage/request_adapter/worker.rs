@@ -59,7 +59,7 @@ struct Edit {
 macro_rules! scratch {
     ($($name:ident:$ty:ty),*)=>{
         #[repr(C)]
-        union Slot {
+        pub(in crate::storage) union Slot {
             edit:Edit, selection:Selection,
             $($name:$ty),*
         }
@@ -183,8 +183,9 @@ impl Query {
     }
 }
 
+#[inline(never)]
 #[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_db_query(
+pub(in crate::storage) unsafe extern "C" fn coffee_db_query(
     owner: Handle,
     request: &mut Request,
     slot: *mut MaybeUninit<Slot>,

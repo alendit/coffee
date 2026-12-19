@@ -469,7 +469,7 @@ class FakeNativeDriver:
 
 
 class NativeCoreTests(unittest.TestCase):
-    def test_worker_deadlines_retries_and_telemetry_order(self):
+    def test_telemetry_worker_order(self):
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / "workers"
             subprocess.run(["c++", "-std=c++17", "-Wall", "-Wextra", "-Werror",
@@ -3470,36 +3470,6 @@ int main() {
             self.assertEqual(completed.returncode, 0,
                              completed.stdout + completed.stderr)
 
-    def test_capture_jsonl_reuses_serial_storage_owner_scratch(self):
-        source = read_native_source("data_plane.cpp")
-        write_code = extract_function(source, "void write_record(")
-        capture_batch_start = source.index("bool storage_capture(")
-        capture_batch_end = source.index(
-            "\n__attribute__((noinline))\nvoid storage_shot_service(",
-            capture_batch_start)
-        capture_batch = source[capture_batch_start:capture_batch_end]
-        loop_start = source.index("void storage_service(")
-        loop_prefix = source[max(0, loop_start - 160):loop_start]
-        loop_end = source.index("\nbool storage_dispatch(", loop_start)
-        loop_code = source[loop_start:loop_end]
-        self.assertIn("constexpr size_t kCaptureJsonLineBufferBytes = 1536;",
-                      source)
-        self.assertIn("static_assert(kCaptureJsonLineBufferBytes <= kStorageIoBufferBytes",
-                      source)
-        self.assertIn("char *line = reinterpret_cast<char *>(files.bytes);",
-                      write_code)
-        self.assertIn(
-            "encode_record(record, line, kCaptureJsonLineBufferBytes)",
-            write_code)
-        self.assertNotIn("char line[1536]", write_code)
-        self.assertIn("__attribute__((noinline))", loop_prefix)
-        self.assertIn("coffee_capture_record_t record = {};", capture_batch)
-        self.assertIn("write_record(record, files);", capture_batch)
-        self.assertIn("storage_capture(storage.files, mounted)", loop_code)
-        self.assertIn("process_ota_command(storage.files.ota, mounted, storage.files);",
-                      loop_code)
-
-
     def test_python_bindings_use_per_call_scratch_with_exception_cleanup(self):
         source = read_native_source((CORE_DIR / "coffee_uart.c"))
         log_start = source.index("static mp_obj_t coffee_uart_log_files(void)")
@@ -3544,18 +3514,12 @@ int main() {
         self.assertIn("MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT", scratch_allocator)
         self.assertIn("MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT", scratch_allocator)
 
-    def test_ota_storage_stack_uses_owner_scratch_and_reports_headroom(self):
+    def test_ota_storage_stack_reports_headroom(self):
         source = read_native_source("data_plane.cpp")
         header = (CORE_DIR / "data_plane.h").read_text(encoding="utf-8")
         native = read_native_source((CORE_DIR / "coffee_uart.c"))
-        loop_start = source.index("void storage_service(")
-        loop_end = source.index("\nbool storage_dispatch(", loop_start)
-        loop_code = source[loop_start:loop_end]
         self.assertIn("constexpr uint32_t kStorageTaskStackBytes = 8192;", source)
         self.assertIn("constexpr uint32_t kStorageTaskStackReserveBytes = 2048;", source)
-        self.assertIn("xQueueReceive(s_ota_queue, &storage.files.ota, 0)",
-                      loop_code)
-        self.assertNotIn("OtaCommand ota_command", loop_code)
         self.assertIn("uxTaskGetStackHighWaterMark(nullptr)", source)
         self.assertIn("char storage_operation[32];", header)
         self.assertIn("uint32_t storage_stack_min_free_bytes;", header)

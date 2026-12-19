@@ -51,7 +51,9 @@ SQL = {"sqlite3_" + name for name in (
 )}
 OPEN = SQL | RESTART
 
-DISPATCH = "(anonymous namespace)::storage_dispatch(void*, StorageTurn*)"
+CYCLE = "<coffee::storage::task::Storage>::cycle"
+WORKSPACE = "<coffee::storage::worker_adapter::Workspace>::"
+LAYOUT = [2048, 36744, 0]
 
 
 def boundaries(owner, xt, entries=OPEN):
@@ -224,7 +226,7 @@ def bind(owner, rules):
     t[addr("s_vfs"), 0] = {sd.VFS}
     sd.bind_fat_tables(owner)
 
-    mount = "(anonymous namespace)::initialize_storage(ShotStorage&, bool)"
+    mount = "initialize_storage"
     code = owner._body(mount, blocks=True)
     literal = code[code.index(("movi", "a12,104")) - 1]
     pool = re.match(r"a11,.*\(([0-9a-f]+) ", literal[1])

@@ -56,7 +56,6 @@ RADIO_CALLBACKS = {
     "coffee::scale::gatt::subscribe": {ble.GATT[4]},
 }
 DISPATCH = {**PUMP_CALLBACKS, **RADIO_CALLBACKS,
-            "coffee::storage::invoke": {io.DISPATCH},
             "coffee::display::worker::invoke": {"coffee_panel_service"},
             "coffee::display::touch::invoke": {"coffee_touch_service"}}
 # A review read and write share one binding. The two direct callers
@@ -199,6 +198,10 @@ def verify(rust):
                     or tasks[name]["address"] != addr
                     or rust["functions"].get(addr, {}).get("name") != name):
                 raise ValueError("incorrect storage application budget")
+            # Freeze the entire known prefix at the previous linked peak.
+            # Continue to check the conditional callees separately below.
+            if path["depth_bytes"] > 4224:
+                raise ValueError("storage task exceeds its known prefix budget")
             limits = io.requirements(data, available)
             if rust.get("required_external_subtree_limits_bytes") != limits:
                 raise ValueError("inconsistent storage boundary limits")
@@ -298,11 +301,14 @@ def verify(rust):
                 "sqlite3Initialize", "pcache1Init", "pcache1Shutdown",
                 "sqlite3MemInit", "memsys5Init", "sqlite3MemShutdown", "memsys5Shutdown",
                 "sqlite3BeginBenignMalloc", "sqlite3EndBenignMalloc",
-                "coffee_db_fit_begin", "coffee_db_fit_pending", "coffee_db_fit_next",
+                "coffee_db_fit_begin", "coffee_db_fit_next",
                 "coffee_db_query", "coffee_net_spawn",
                 "coffee_net_delete_task", "coffee_net_alloc", "coffee_net_free",
                 "coffee_net_queue", "coffee_net_delete_queue",
-                io.DISPATCH, "coffee_storage_take", "coffee_storage_deliver",
+                io.CYCLE, "coffee_storage_take", "coffee_storage_deliver",
+                "coffee_storage_parts", "coffee_storage_receive", "coffee_storage_depth",
+                "coffee_storage_operation", "coffee_storage_flush", "coffee_storage_sample",
+                "coffee_storage_wait", "coffee_brew_enter", "coffee_brew_leave",
                 "coffee_storage_history", "coffee_storage_failure", "coffee_storage_health",
                 "coffee_storage_read", "coffee_data_plane_control_owner_wake_ui",
                 "coffee_receive_execute", "coffee_update_mount",

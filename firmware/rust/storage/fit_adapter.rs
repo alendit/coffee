@@ -36,6 +36,7 @@ pub(super) unsafe extern "C" fn coffee_db_fit_begin(
     true
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_db_fit_pending(owner: Handle) -> bool {
     Store::client(owner).and_then(|db| db.fit_slot()).is_some()
@@ -43,8 +44,12 @@ unsafe extern "C" fn coffee_db_fit_pending(owner: Handle) -> bool {
 
 // Zero means the write committed. A negative result means deferred,
 // cancelled or unavailable. Positive values are SQLite errors.
+#[inline(never)]
 #[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_db_fit_next(owner: Handle, slot: *mut Calibration) -> i32 {
+pub(in crate::storage) unsafe extern "C" fn coffee_db_fit_next(
+    owner: Handle,
+    slot: *mut Calibration,
+) -> i32 {
     let Some(mut db) = Store::client(owner) else {
         return -1;
     };

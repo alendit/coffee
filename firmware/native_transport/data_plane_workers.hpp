@@ -21,23 +21,15 @@ struct TelemetryTurn {
 };
 extern "C" void coffee_telemetry_task(void *driver);
 
-// The driver hands off a single-use allocation. Each operation borrows
-// the workspace synchronously and returns an updated database receipt.
-enum class StorageOperation : uint8_t {
-    Initial, Deferred, Capture, Event, Loss, Fit, Query, Debug,
-    Log, History, Ota, Flush, Mount, Database, Sample, Wait,
-};
-struct StorageTurn {
-    uint64_t now, database_retry;
-    StorageOperation op;
-    bool mounted, ready, fit, waiting_close, queued, done;
-};
-using StorageService = bool (*)(void *, StorageTurn *);
+// The task consumes the allocation once. The two capacities are
+// checked against the Rust views before any slot is borrowed.
 struct StorageDriver {
-    StorageService service;
+    uint32_t bytes, query;
     void *context;
 };
 extern "C" void coffee_storage_task(void *driver);
 #ifndef ESP_PLATFORM
-extern "C" bool coffee_storage_test_drain(StorageService, void *, bool, bool);
+extern "C" bool coffee_storage_test_drain(void *, bool);
+extern "C" bool coffee_storage_test_query(void *);
+extern "C" bool coffee_storage_test_loss(void *);
 #endif

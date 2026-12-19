@@ -53,6 +53,7 @@ class StorageFailureDiagnosticTests(unittest.TestCase):
             "coffee_data_plane_storage_failure_diagnostics(",
             'extern "C" bool coffee_data_plane_resource_submit(')
         capture_writer = extract_function(source, "void write_record(")
+        capture = extract_function(source, "bool storage_capture(")
         shot_failure = extract_function(source, 'extern "C" void coffee_storage_failure(')
         harness = r'''#include "data_plane.h"
 #include "shot_store.h"
@@ -115,7 +116,8 @@ static uint64_t now_us() { s_clock_us += 100; return s_clock_us; }
 static bool ensure_log_space(size_t) { return true; }
 static size_t encode_record(const coffee_capture_record_t &, char *line,
                             size_t capacity) {
-    assert(capacity >= 12);
+    assert(line == reinterpret_cast<char *>(storage.files.bytes));
+    assert(capacity >= 12 && capacity <= sizeof(storage.files.bytes));
     memset(line, 'x', 12);
     return 12;
 }
@@ -135,7 +137,14 @@ static int diagnostic_ferror(FILE *) { return s_stream_error ? 1 : 0; }
 ''' + capture_writer + r'''
 #undef fwrite
 #undef ferror
-''' + shot_failure + r'''
+static bool coffee_uart_storage_pop(coffee_capture_record_t *record) {
+    *record = {};
+    return true;
+}
+static void storage_set_operation(const char *operation) {
+    assert(!strcmp(operation, "capture-write"));
+}
+''' + capture + shot_failure + r'''
 
 int main() {
     static_assert(sizeof(coffee_capture_storage_failure_t) +
@@ -146,8 +155,8 @@ int main() {
     s_status.shot_queue_dropped = 7;
     s_status.shot_queue_high_water = 6;
     s_shot_event_queue = &s_queue;
-    coffee_capture_record_t record = {};
-    write_record(record, storage.files);
+    assert(storage_capture(storage, false) && !s_first_capture_failure.valid);
+    assert(storage_capture(storage, true));
     coffee_storage_failure_diagnostics_t snapshot_copy = {};
     assert(coffee_data_plane_storage_failure_diagnostics(&snapshot_copy));
     const coffee_capture_storage_failure_t first_capture =
@@ -168,13 +177,13 @@ int main() {
 
     s_write_errno = EIO;
     s_write_count = 3;
-    write_record(record, storage.files);
+    assert(storage_capture(storage, true));
     assert(s_first_capture_failure.error_number == ENOSPC);
     assert(s_first_capture_failure.bytes_written == 7);
     assert(s_sd_info_calls == 1);
     s_write_fails = false;
     s_stream_error = false;
-    write_record(record, storage.files);
+    assert(storage_capture(storage, true));
     assert(s_total_log_bytes == 12 && s_active_file_bytes == 12);
     assert(s_status.last_write_us == 100);
     assert(s_first_capture_failure.error_number == ENOSPC);

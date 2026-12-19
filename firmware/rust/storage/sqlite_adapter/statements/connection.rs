@@ -6,7 +6,7 @@ use super::{
     sqlite3_prepare_v2, sqlite3_step,
 };
 pub(in crate::storage) mod cache;
-mod debug;
+pub(in crate::storage) mod debug;
 #[cfg(not(target_arch = "xtensa"))]
 mod history;
 #[cfg(not(target_arch = "xtensa"))]

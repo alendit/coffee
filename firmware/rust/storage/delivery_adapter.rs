@@ -63,8 +63,9 @@ impl Delivery<'_> {
 // SAFETY: the single consumer supplies its status and fit arena, and
 // separate PSRAM slots for the event and the uninitialized loss copy.
 // A null event requests recovery after the queue has drained.
+#[inline(never)]
 #[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_storage_deliver(
+pub(in crate::storage) unsafe extern "C" fn coffee_storage_deliver(
     owner: Handle,
     slot: *mut Calibration,
     retry: &mut u64,
@@ -88,8 +89,9 @@ unsafe extern "C" fn coffee_storage_deliver(
 }
 
 #[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+#[inline(never)]
 #[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_storage_take(
+pub(in crate::storage) unsafe extern "C" fn coffee_storage_take(
     owner: Handle,
     out: &mut MaybeUninit<ShotEvent>,
     waiting: &mut bool,

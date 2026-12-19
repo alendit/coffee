@@ -512,7 +512,8 @@ extern "C" bool coffee_data_plane_start(void) {
             coffee_startup_diagnostics_checkpoint(
                 "storage_task_create_enter", "main", "enter", nullptr);
             auto before = internal_heap_sample();
-            static StorageDriver storage_driver = {storage_dispatch, nullptr};
+            static StorageDriver storage_driver = {
+                kStorageIoBufferBytes, COFFEE_SHOT_QUERY_BYTES, nullptr};
             storage_driver.context = cmd.resource;
             if (xTaskCreate(coffee_storage_task, "coffee_storage", kStorageTaskStackBytes, &storage_driver,
                             tskIDLE_PRIORITY + 1, nullptr) != pdPASS) {

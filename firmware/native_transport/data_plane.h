@@ -767,8 +767,10 @@ extern "C" {
 // Consume the queued copy, including its optional profile allocation.
 bool coffee_db_start(void *db, void *slot, uint64_t *retry,
                        const char *path, bool initial);
+#ifndef ESP_PLATFORM
 int coffee_db_query(void *db, coffee_shot_request_t *request,
                     void *scratch, char *json, uint64_t *retry_at_us);
+#endif
 #ifdef __cplusplus
 }
 #endif

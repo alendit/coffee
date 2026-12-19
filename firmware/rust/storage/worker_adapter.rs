@@ -1,0 +1,244 @@
+//! The startup allocation and the two queues are handed to a single
+//! consumer. Raw slots stay here. No references survive an I/O operation.
+use super::{
+    database::Handle, delivery_adapter, fit_adapter, request_adapter::worker,
+    sqlite_adapter::Store, task::Storage,
+};
+use crate::{
+    Context,
+    snapshots::{ShotEvent, ShotLoss},
+};
+use core::{
+    ffi::{CStr, c_char},
+    mem::MaybeUninit,
+    ptr::null_mut,
+};
+
+unsafe extern "C" {
+    fn coffee_storage_parts(
+        context: Context,
+        db: &mut Handle,
+        retry: &mut *mut u64,
+        query: &mut Context,
+        json: &mut Context,
+        buffer: &mut Context,
+    );
+    fn coffee_storage_operation(name: *const c_char);
+    fn coffee_storage_receive(request: &mut MaybeUninit<super::request_adapter::Request>) -> bool;
+    fn coffee_storage_depth() -> i32;
+    fn initialize_storage(context: Context, initial: bool) -> bool;
+    fn initialize_shot_store(context: Context, initial: bool) -> bool;
+    fn storage_capture(context: Context, mounted: bool) -> bool;
+    fn process_ota_command(context: Context, mounted: bool) -> bool;
+    #[link_name = "storage_task_resource_history_batch"]
+    pub(super) safe fn history(mounted: bool) -> bool;
+    #[link_name = "storage_task_log_batch"]
+    pub(super) safe fn log(mounted: bool) -> bool;
+    #[link_name = "coffee_storage_flush"]
+    pub(super) safe fn flush();
+    #[link_name = "coffee_storage_sample"]
+    pub(super) safe fn sample();
+    #[link_name = "coffee_storage_wait"]
+    pub(super) safe fn wait();
+}
+pub(super) fn operation(name: &'static CStr) {
+    unsafe { coffee_storage_operation(name.as_ptr()) }
+}
+pub(super) fn depth() -> Option<u32> {
+    u32::try_from(unsafe { coffee_storage_depth() }).ok()
+}
+
+pub(super) struct Workspace {
+    context: Context,
+    db: Handle,
+    retry: *mut u64,
+    query: Context,
+    json: Context,
+    buffer: Context,
+}
+
+const LOSS_OFFSET: usize = size_of::<ShotEvent>().next_multiple_of(align_of::<ShotLoss>());
+const _: () = {
+    assert!(LOSS_OFFSET + size_of::<ShotLoss>() <= 2048);
+    assert!(size_of::<super::request_adapter::Request>() <= 2048);
+};
+
+impl Workspace {
+    // SAFETY: context belongs to the unique consumer. Its I/O buffer is
+    // aligned for each of the three views and disjoint from the query slot.
+    unsafe fn take(context: Context) -> Self {
+        let mut io = Self {
+            context,
+            db: None,
+            retry: null_mut(),
+            query: null_mut(),
+            json: null_mut(),
+            buffer: null_mut(),
+        };
+        unsafe {
+            coffee_storage_parts(
+                context,
+                &mut io.db,
+                &mut io.retry,
+                &mut io.query,
+                &mut io.json,
+                &mut io.buffer,
+            )
+        };
+        io
+    }
+    pub(super) fn ready(&self) -> bool {
+        Store::attach(self.db).available()
+    }
+    pub(super) fn database_retry(&self) -> u64 {
+        unsafe { *self.retry }
+    }
+    #[inline(always)]
+    pub(super) fn mount(&mut self, initial: bool) -> bool {
+        unsafe { initialize_storage(self.context, initial) }
+    }
+    #[inline(always)]
+    pub(super) fn open(&mut self) {
+        unsafe {
+            initialize_shot_store(self.context, false);
+        }
+    }
+    #[inline(always)]
+    pub(super) fn capture(&mut self, mounted: bool) -> bool {
+        unsafe { storage_capture(self.context, mounted) }
+    }
+    #[inline(always)]
+    pub(super) fn ota(&mut self, mounted: bool) -> bool {
+        unsafe { process_ota_command(self.context, mounted) }
+    }
+    #[inline(always)]
+    pub(super) fn debug(&mut self) -> bool {
+        super::sqlite_adapter::coffee_debug_store(self.db)
+    }
+    pub(super) fn fitting(&self) -> bool {
+        Store::client(self.db)
+            .and_then(|db| db.fit_slot())
+            .is_some()
+    }
+    #[inline(always)]
+    pub(super) fn fit(&mut self) {
+        unsafe {
+            fit_adapter::coffee_db_fit_next(self.db, self.query.cast());
+        }
+    }
+
+    #[inline(always)]
+    pub(super) fn receive(&mut self, waiting: &mut bool) -> Option<Event<'_>> {
+        // A successful receive initializes the whole event. The exclusive
+        // token prevents another read or query before its consumption.
+        unsafe {
+            let item = &mut *self.buffer.cast::<MaybeUninit<ShotEvent>>();
+            delivery_adapter::coffee_storage_take(self.db, item, waiting).then_some(Event(self))
+        }
+    }
+
+    #[inline(always)]
+    fn deliver(&mut self, item: Option<core::ptr::NonNull<ShotEvent>>) -> bool {
+        // The aligned loss view follows the event in a disjoint suffix.
+        unsafe {
+            delivery_adapter::coffee_storage_deliver(
+                self.db,
+                self.query.cast(),
+                &mut *self.retry,
+                item.map(|p| p.as_ref()),
+                &mut *self.buffer.byte_add(LOSS_OFFSET).cast(),
+            )
+        }
+    }
+    #[inline(always)]
+    pub(super) fn recover_loss(&mut self) -> bool {
+        self.deliver(None)
+    }
+
+    #[inline(always)]
+    pub(super) fn request(&mut self) -> Option<Job<'_>> {
+        // The request and event views overlap. A request borrow excludes
+        // a second receive until the first request has been consumed.
+        unsafe {
+            let slot = &mut *self
+                .buffer
+                .cast::<MaybeUninit<super::request_adapter::Request>>();
+            coffee_storage_receive(slot).then_some(Job(self))
+        }
+    }
+}
+
+pub(super) struct Event<'a>(&'a mut Workspace);
+impl Event<'_> {
+    #[inline(always)]
+    pub(super) fn deliver(self) {
+        self.0
+            .deliver(core::ptr::NonNull::new(self.0.buffer.cast()));
+    }
+}
+pub(super) struct Job<'a>(&'a mut Workspace);
+impl Job<'_> {
+    #[inline(always)]
+    pub(super) fn run(self) {
+        let io = self.0;
+        // SAFETY: this token owns a successfully received request.
+        unsafe {
+            worker::coffee_db_query(
+                io.db,
+                &mut *io.buffer.cast(),
+                io.query.cast(),
+                io.json.cast(),
+                &mut *io.retry,
+            );
+        }
+    }
+}
+
+#[repr(C)]
+struct Driver {
+    bytes: u32,
+    query: u32,
+    context: Context,
+}
+
+// FreeRTOS supplies the address of the one-shot handoff, initialized
+// before task creation. No VM or second task can take the same workspace.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_storage_task(driver: &mut Driver) {
+    if driver.bytes != 2048 || driver.query as usize != super::fit::QUERY_BYTES {
+        return;
+    }
+    let context = core::mem::replace(&mut driver.context, null_mut());
+    if context.is_null() {
+        return;
+    }
+    let mut storage = Storage::start(unsafe { Workspace::take(context) });
+    loop {
+        storage.cycle();
+        #[cfg(not(target_arch = "xtensa"))]
+        {
+            unsafe extern "C" {
+                safe fn coffee_storage_test_finished() -> bool;
+            }
+            if coffee_storage_test_finished() {
+                return;
+            }
+        }
+    }
+}
+
+#[cfg(not(target_arch = "xtensa"))]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_storage_test_drain(context: Context, mounted: bool) -> bool {
+    super::task::test_drain(&mut unsafe { Workspace::take(context) }, mounted)
+}
+#[cfg(not(target_arch = "xtensa"))]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_storage_test_query(context: Context) -> bool {
+    unsafe { Workspace::take(context) }.query()
+}
+#[cfg(not(target_arch = "xtensa"))]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_storage_test_loss(context: Context) -> bool {
+    unsafe { Workspace::take(context) }.loss()
+}

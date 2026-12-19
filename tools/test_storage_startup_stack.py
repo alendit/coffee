@@ -63,23 +63,23 @@ class StorageStartupStackSymbolTests(unittest.TestCase):
 
 
 class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
-    def test_debug_line_fallback_finds_storage_query_call(self):
+    def test_debug_line_fallback_finds_database_open_call(self):
         units = read_data_plane_units("storage", "ota")
         locations = _source_function_call_locations(
-            units, "bool storage_shot_query(",
-            "coffee_db_query")
+            units, "bool initialize_shot_store(",
+            "coffee_db_start")
         self.assertEqual(len(locations), 1)
         source_name, source_line = locations[0]
         self.assertNotEqual(source_name, "data_plane.cpp")
         debug_lines = "%s %d 0x1000 0 stmt\n" % (source_name, source_line)
-        symbol = (0x1000, 0x100, "storage_shot_query")
-        edge = ("call8", "coffee_db_query")
+        symbol = (0x1000, 0x100, "initialize_shot_store")
+        edge = ("call8", "coffee_db_start")
         with mock.patch("tools.check_storage_startup_stack._direct_edges",
                         return_value=(edge,)):
             edges = _source_line_direct_edges(None, None, symbol,
                 debug_lines, source_name, (source_line,))
-        _require_direct_call_edge("storage_shot_query",
-                                  "coffee_db_query", edges)
+        _require_direct_call_edge("initialize_shot_store",
+                                  "coffee_db_start", edges)
         wrong_file = "data_plane.cpp %d 0x1000 0 stmt\n" % source_line
         with mock.patch("tools.check_storage_startup_stack._direct_edges",
                         return_value=(edge,)):
@@ -108,22 +108,22 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
         self.assertEqual(mapped, (0x1000,))
         self.assertEqual(wrong_file, ())
 
-    def test_missing_storage_query_call_still_fails(self):
+    def test_missing_database_open_call_still_fails(self):
         units = read_data_plane_units("storage", "ota")
         locations = _source_function_call_locations(
-            units, "bool storage_shot_query(",
-            "coffee_db_query")
+            units, "bool initialize_shot_store(",
+            "coffee_db_start")
         source_name, source_line = locations[0]
         debug_lines = "%s %d 0x1000 0 stmt\n" % (source_name, source_line)
-        symbol = (0x1000, 0x100, "storage_shot_query")
+        symbol = (0x1000, 0x100, "initialize_shot_store")
         with mock.patch("tools.check_storage_startup_stack._direct_edges",
                         return_value=()):
             edges = _source_line_direct_edges(None, None, symbol,
                 debug_lines, source_name, (source_line,))
         with self.assertRaisesRegex(RuntimeError,
-                "compiled direct call edge missing: storage_shot_query -> "):
-            _require_direct_call_edge("storage_shot_query",
-                                      "coffee_db_query", edges)
+                "compiled direct call edge missing: initialize_shot_store -> "):
+            _require_direct_call_edge("initialize_shot_store",
+                                      "coffee_db_start", edges)
 
     def test_source_preflight_rejects_an_unprotected_storage_helper(self):
         source = read_native_source("data_plane.cpp")
@@ -141,7 +141,7 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
         source = read_native_source("data_plane.cpp")
         _check_source_invariants(source, read_native_source(SHOT_STORE))
         for edge in (
-                ("storage_service", "storage_task_resource_history_batch"),
+                ("storage_cycle", "storage_task_resource_history_batch"),
                 ("storage_task_resource_history_batch",
                  "coffee_resource_history_append"),
                 ("coffee_resource_history_append", "resource_recover_partial_tail"),
@@ -174,18 +174,6 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,
                                     "resource-history storage batch"):
             _check_source_invariants(broken, read_native_source(SHOT_STORE))
-
-    def test_source_preflight_rejects_scratch_added_to_storage_service(self):
-        source = read_native_source("data_plane.cpp")
-        loop = source.index("void storage_service(")
-        start = source.index("switch (turn.op) {", loop)
-        broken_source = source[:start] + "coffee_capture_record_t record = {};\n" + source[start:]
-        self.assertNotEqual(source, broken_source)
-
-        with self.assertRaisesRegex(
-                RuntimeError, "large storage scratch remains in storage_service"):
-            _check_source_invariants(
-                broken_source, read_native_source(SHOT_STORE))
 
     def test_temp_and_cached_sql_paths_use_current_owner_frames(self):
         paths = (SHOT_EVENT_SQL_PATHS + SHOT_THERMAL_FIT_PATHS +
@@ -268,14 +256,12 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
         })
         self.assertEqual(_shot_event_owner_depth(frames, 112), 406)
 
-    def test_initializer_partial_inline_and_isra_symbols_are_selected(self):
+    def test_initializer_with_outlined_mount_is_selected(self):
         symbols = _parse_symbols(
-            "42025474 000001fd t (anonymous namespace)::initialize_storage(bool)\n"
-            "42025318 00000121 t _ZN12_GLOBAL__N_118initialize_storageEb$part$0\n"
+            "42025474 000001fd t initialize_storage\n"
+            "42025318 00000121 t initialize_storage$part$0\n"
             "42025200 00000140 t coffee_update_mount\n"
-            "4202513c 000001c2 t _ZN12_GLOBAL__N_121initialize_shot_storeER11ShotStorageb$isra$0\n"
-            "42024f30 00000040 t (anonymous namespace)::initialize_shot_store(ShotStorage&, bool)"
-            "::{lambda(char const*)#1}::operator()(char const*) const\n")
+            "4202513c 000001c2 t initialize_shot_store\n")
         self.assertEqual(_select_symbol(symbols, "initialize_storage")[0],
                          0x42025474)
         part = _select_optional_symbol(symbols,
@@ -306,7 +292,7 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
 
     def test_initializer_direct_topology_needs_no_outlined_part(self):
         symbols = _parse_symbols(
-            "420253bc 000002bc t (anonymous namespace)::initialize_storage(bool)\n"
+            "420253bc 000002bc t initialize_storage\n"
             "42022894 00000068 t "
             "coffee_update_mount\n")
         self.assertEqual(_select_symbol(symbols, "initialize_storage")[0],
@@ -423,8 +409,7 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
 
     def test_primary_frame_extraction_preserves_helper_path_frame(self):
         frames = {0x4201ed64: {352}}
-        selected_symbol = (0x4201ed64, 0x1da,
-                           "(anonymous namespace)::storage_capture(StorageFiles&, bool)")
+        selected_symbol = (0x4201ed64, 0x1da, "storage_capture")
         self.assertEqual(
             _extract_compiled_frame(frames, selected_symbol[0], "selected"),
             352)

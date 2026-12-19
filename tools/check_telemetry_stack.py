@@ -255,14 +255,26 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     platform.charge(task, symbol(task)[0], 0, supervisor, paths)
 
     table = _select_symbol(symbols, "storage driver", lambda n: n.endswith("::storage_driver"))
-    _verify_callbacks(objdump, elf, table, [symbol("storage_dispatch")[0], 0])
-    if application[symbol("coffee_storage_task")[0]][1] != table[0]:
+    _verify_callbacks(objdump, elf, table, io.LAYOUT)
+    if application[symbol(io.TASK)[0]][1] != table[0]:
         raise ValueError("unexpected storage task argument")
-    prefix = platform.retained["coffee_storage_task"]
-    check("Storage capture JSONL", prefix + path("storage_dispatch", "storage_service",
-          "storage_capture", "encode_record", "coffee_capture_record_jsonl"), storage)
-    fit = ("storage_dispatch", "storage_service", "storage_shot_service")
-    check("Storage thermal calibration", prefix + path(*fit, "coffee_db_fit_next"), storage)
+
+    def storage_prefix(*names):
+        # The task no longer yields to a driver callback. Check each direct
+        # edge in the decoded Rust graph, including scheduled CALLX8 loads.
+        total = 0
+        for caller, callee in zip(names, names[1:]):
+            node = platform.rust[symbol(caller)[0]]
+            destination = hex(symbol(callee)[0])
+            if destination not in (*node["callees"], *node["platform_callees"]):
+                raise ValueError(f"unverified storage call {caller} -> {callee}")
+            total += node["frame_bytes"]
+        return total
+
+    check("Storage capture JSONL", storage_prefix(io.TASK, io.CYCLE, "storage_capture")
+          + path("storage_capture", "encode_record", "coffee_capture_record_jsonl"), storage)
+    check("Storage thermal calibration", storage_prefix(io.TASK, io.CYCLE,
+          io.WORKSPACE + "drain", "coffee_db_fit_next") + rust["coffee_db_fit_next"], storage)
 
     # Match the complete driver to the argument of the Rust task.
     # The joint walk below follows startup, recurring and all GATT calls.

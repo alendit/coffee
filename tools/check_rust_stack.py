@@ -66,6 +66,10 @@ PRESSURE = "coffee_pressure_acquisition_step"
 # peak at the previous linked depth, including all platform descendants.
 MAX_INTERNAL_BYTES = 880
 COMPLETE_TASK_CAPS = {"coffee_brew_task": 1952}
+# The old 224-byte schedule called back through C before re-entering an
+# independently capped Rust operation. The direct Rust task must fit in
+# their sum, with each operation still checked against MAX_INTERNAL_BYTES.
+INTERNAL_CAPS = {**COMPLETE_TASK_CAPS, "coffee_storage_task": 224 + MAX_INTERNAL_BYTES}
 # In addition to the internal cap, check these workers a second time
 # from their entry point with every native import expanded.
 TASK_STACK = {"coffee_brew_task": 4096, "coffee_telemetry_task": 4096,
@@ -138,6 +142,10 @@ DIRECT_IMPORTS = {
     "coffee_event_space", "coffee_event_send",
     "coffee_storage_history", "coffee_storage_failure", "coffee_storage_health",
     "coffee_storage_read", "coffee_data_plane_control_owner_wake_ui",
+    "initialize_storage", "initialize_shot_store", "storage_capture", "process_ota_command",
+    "storage_task_log_batch", "storage_task_resource_history_batch", "coffee_storage_parts",
+    "coffee_storage_receive", "coffee_storage_depth", "coffee_storage_operation",
+    "coffee_storage_flush", "coffee_storage_sample", "coffee_storage_wait",
     "coffee_storage_directory", "coffee_startup_diagnostics_checkpoint", "set_shot_store_health",
     "coffee_query_available", "coffee_query_send", "coffee_storage_detail",
     "telemetry_service", "coffee_record_clock", "coffee_record_wall",
@@ -176,7 +184,6 @@ CALLBACKS = {"coffee::transport::" + name for name in (
 )}
 CALLBACKS.add("coffee::display::worker::invoke")
 CALLBACKS.add("coffee::display::touch::invoke")
-CALLBACKS.add("coffee::storage::invoke")
 CALLBACKS.update("coffee::pump::port::" + name for name in (
     "create", "attach", "release", "read", "write", "probe",
     "clock", "pressure", "serial", "power", "selection", "publish", "exchange",
@@ -321,7 +328,7 @@ ROOTS = OTA_COMMON | {
     "coffee_job_begin", "coffee_job_status", "coffee_job_file",
     "coffee_job_complete",
     "coffee_job_read", "coffee_job_page",
-    "coffee_db_fit_begin", "coffee_db_fit_pending", "coffee_db_fit_next",
+    "coffee_db_fit_begin", "coffee_db_fit_next",
     "coffee_data_plane_flow_debug_capture_configure", "coffee_data_plane_flow_debug_capture_status",
     "coffee_debug_store",
     "coffee_capture_stamp",
@@ -863,7 +870,7 @@ def check(objdump, elf, symbols, frame_sets, evidence=None, *, recovery=False):
             results[name] = depths[address]
             if address in retained:
                 external[name] = retained[address]
-            limit = COMPLETE_TASK_CAPS.get(name, MAX_INTERNAL_BYTES)
+            limit = INTERNAL_CAPS.get(name, MAX_INTERNAL_BYTES)
             if depths[address] > limit:
                 violations.append((depths[address] - limit, address, name, limit))
     if violations:

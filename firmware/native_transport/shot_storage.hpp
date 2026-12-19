@@ -29,17 +29,12 @@ struct StorageFiles {
                   "event and loss must not overlap");
     static_assert(sizeof(coffee_shot_request_t) <= sizeof(bytes), "request workspace");
 
-    // Queue copies initialize the whole entry before its first read.
-    coffee_shot_event_t &event_slot() {
-        return *new (bytes) coffee_shot_event_t;
-    }
+#ifndef ESP_PLATFORM
+    // Differential store fixtures publish one event directly.
     coffee_shot_loss_t &loss_slot() {
         return *new (bytes + loss_offset) coffee_shot_loss_t;
     }
-    coffee_shot_request_t &request_slot() {
-        return *new (bytes) coffee_shot_request_t;
-    }
-
+#endif
     StorageFiles() = default;
     StorageFiles(const StorageFiles &) = delete;
     StorageFiles &operator=(const StorageFiles &) = delete;

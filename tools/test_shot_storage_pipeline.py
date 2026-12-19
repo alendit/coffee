@@ -1719,8 +1719,7 @@ int main() {
             extract_function(source, 'extern "C" bool coffee_data_plane_stop_learning_status('),
             '#include "data_plane_shot_state.inc.hpp"',
             '#include "data_plane_shot_store_events.inc.hpp"',
-            extract_function(source, "bool initialize_shot_store("),
-            extract_function(source, 'extern "C" int coffee_storage_directory('),
+            '#include "data_plane_shot_store_init.inc.hpp"',
             extract(source, "struct TemperatureDisplayProfile {",
                     "struct TelemetryState {"),
             "BrewPumpDecisionScratch s_test_brew_pump_decision = {};"
@@ -1765,7 +1764,7 @@ int main() {
                     'extern "C" bool coffee_data_plane_pump_strength_status(',
                     '\nextern "C" bool coffee_data_plane_pump_interface_select('),
             extract(source, 'extern "C" bool coffee_storage_read(',
-                    "__attribute__((noinline))\nbool storage_task_log_batch("),
+                    'extern "C" void coffee_storage_flush('),
         ))
         harness = r'''
 #include "data_plane_workers.hpp"
@@ -1979,16 +1978,16 @@ static ShotStorage storage = {};
 static coffee_shot_request_t *s_shot_job_queue = nullptr;
 static bool reject_request = false;
 static bool consume_immediately = false;
-static bool storage_shot_query(ShotStorage &);
+
 static int xQueueSend(coffee_shot_request_t *queue, const coffee_shot_request_t *item, int) {
     if (reject_request) return 0;
     *queue = *item;
-    if (consume_immediately) assert(storage_shot_query(storage));
+    if (consume_immediately) assert(coffee_storage_test_query(&storage));
     return pdTRUE;
 }
 static int xQueueReceive(coffee_shot_request_t *queue, coffee_shot_request_t *item, int) {
     if (!queue) return 0;
-    *item = *queue;
+    memcpy(item, queue, sizeof(*item));
     s_shot_job_queue = nullptr;
     return pdTRUE;
 }
@@ -2100,7 +2099,7 @@ static __attribute__((unused)) uint32_t uxQueueSpacesAvailable(QueueHandle_t que
 }
 static int xQueuePeek(QueueHandle_t queue, void *item, int) {
     if (queue == nullptr || queue->count == 0) return 0;
-    *static_cast<coffee_shot_event_t *>(item) = queue->events[0];
+    memcpy(item, &queue->events[0], sizeof(queue->events[0]));
     return pdTRUE;
 }
 static int xQueueReceive(QueueHandle_t queue, void *item, int) {
@@ -2117,12 +2116,95 @@ static uint64_t now_us() { return g_now_us; }
 static const char *kShotDataDirectory;
 static const char *kShotDatabasePath;
 struct Stage { const char *name; const char *status; bool failed; };
-static Stage stages[8];
+static Stage stages[16];
 static size_t stage_count;
 extern "C" void coffee_startup_diagnostics_checkpoint(const char *stage, const char *task,
         const char *status, const char *error) {
-    assert(!strcmp(task,"storage") && stage_count < 8);
+    assert(!strcmp(task,"storage") && stage_count < 16);
     stages[stage_count++] = {stage, status, error && error[0]};
+}
+static bool s_storage_probe_completed;
+static constexpr uint64_t kMaxLogBytes = 1024;
+static uint64_t s_total_log_bytes;
+static unsigned mount_attempts, storage_turns, idle_waits;
+static const char *repaired_directory;
+static unsigned drained, flushes;
+static bool mount_storage() {
+    if (++mount_attempts == 2) g_now_us += 1000;
+    return mount_attempts == 3;
+}
+static void status_error(const char *) { abort(); }
+static void refresh_catalog() {}
+static bool remove_oldest_log_file() { abort(); }
+static bool open_current_log() { return true; }
+extern "C" const char *coffee_update_mount(uint8_t *bytes) {
+    assert(bytes == storage.files.bytes);
+    return nullptr;
+}
+extern "C" bool storage_capture(ShotStorage &,bool mounted) {
+    if (storage_turns != 3) return false;
+    assert(!mounted);
+    ++drained;
+    return true;
+}
+extern "C" bool process_ota_command(ShotStorage &,bool) { return false; }
+extern "C" bool storage_task_resource_history_batch(bool) { return false; }
+extern "C" bool storage_task_log_batch(bool) { return false; }
+extern "C" void coffee_storage_flush() { ++flushes; }
+extern "C" void coffee_storage_sample() {}
+extern "C" void coffee_storage_wait() { ++idle_waits; }
+extern "C" bool coffee_storage_test_finished() {
+    if (++storage_turns < 12) assert(s_shot_job_queue);
+    switch (storage_turns) {
+    case 1:
+    case 2:
+        assert(!storage.db.ready && mount_attempts == 1);
+        g_now_us += storage_turns == 1 ? 4999999ULL : 1ULL;
+        break;
+    case 3:
+        assert(mount_attempts == 2 && !storage.db.ready);
+        g_now_us += 4999999ULL; // relative to the end of the failed attempt
+        break;
+    case 4:
+        assert(mount_attempts == 2 && drained == 4 && idle_waits == 3);
+        ++g_now_us;
+        break;
+    case 5:
+        assert(mount_attempts == 3 && !storage.db.ready);
+        assert(storage.retry_at_us == g_now_us + 5000000ULL);
+        kShotDataDirectory = repaired_directory;
+        break;
+    case 6:
+        // A live shot defers even an overdue flush.
+        assert(!flushes && !storage.db.ready);
+        s_pump.state.shot_active = 0;
+        s_recipes.seed_status().request.valid = 1;
+        break;
+    case 7:
+        assert(!flushes);
+        s_recipes.seed_status().request.valid = 0;
+        break;
+    case 8:
+        assert(flushes == 1 && !storage.db.ready);
+        g_now_us += 999999ULL;
+        break;
+    case 9:
+        assert(flushes == 1);
+        g_now_us += 4000000ULL;
+        break;
+    case 10:
+        assert(flushes == 2 && !storage.db.ready);
+        ++g_now_us;
+        break;
+    case 11:
+        assert(storage.db.ready && !storage.retry_at_us);
+        break;
+    case 12:
+        assert(!s_shot_job_queue && idle_waits == 10);
+        return true;
+    default: abort();
+    }
+    return false;
 }
 static void record_first_shot_store_failure(int, int) {}
 static void telemetry_mark_stop_input_gap(TelemetryState *, uint64_t) {}
@@ -2138,10 +2220,7 @@ extern "C" int64_t esp_timer_get_time(void) { return now_us(); }
 extern "C" void *coffee_data_plane_take_brew_scratch(void) { return s_brew_pump_decision; }
 
 static bool drain_shots(ShotStorage &owner, bool mounted) {
-    return coffee_storage_test_drain([](void *ctx, StorageTurn *turn) {
-        storage_shot_service(*static_cast<ShotStorage *>(ctx), *turn);
-        return true;
-    }, &owner, mounted, owner.db.ready);
+    return coffee_storage_test_drain(&owner, mounted);
 }
 
 static bool read_thermal(coffee_temperature_learning_runtime_status_t *out) {
@@ -2163,10 +2242,10 @@ static void learning_receipt_case() {
     coffee_stop_learning_runtime_status_t stop = {};
     assert(coffee_data_plane_stop_learning_status(&stop) && stop.pending);
     s_shot_job_queue = &first;
-    assert(storage_shot_query(storage) && job_status(one).state == 2);
+    assert(coffee_storage_test_query(&storage) && job_status(one).state == 2);
     assert(coffee_data_plane_stop_learning_status(&stop) && stop.pending);
     s_shot_job_queue = &second;
-    assert(storage_shot_query(storage) && job_status(two).state == 2);
+    assert(coffee_storage_test_query(&storage) && job_status(two).state == 2);
     assert(coffee_data_plane_stop_learning_status(&stop) && !stop.pending);
 
     coffee_shot_request_t stats = {};
@@ -2181,7 +2260,7 @@ static void learning_receipt_case() {
            first.payload.statistics_page.to_utc_us == 200);
     stats.payload.statistics_page.to_utc_us = 100;
     assert(!coffee_data_plane_shot_submit(&stats));
-    assert(storage_shot_query(storage) && job_status(page).state == 2);
+    assert(coffee_storage_test_query(&storage) && job_status(page).state == 2);
 
     reject_request = true;
     s_shot_job_queue = &first;
@@ -2209,13 +2288,13 @@ static void learning_receipt_case() {
     const auto late = coffee_data_plane_shot_submit(&temperature);
     assert(late && late != admitted && job_status(late).state == 3);
     reject_request = false;
-    assert(storage_shot_query(storage) && job_status(admitted).state == 2);
+    assert(coffee_storage_test_query(&storage) && job_status(admitted).state == 2);
     assert(read_thermal(&model) &&
            !model.pending && model.reset_pending && model.loaded &&
            !strcmp(model.error,"shot storage job queue is full"));
     s_shot_job_queue = &first;
     const auto retry = coffee_data_plane_shot_submit(&temperature);
-    assert(retry && storage_shot_query(storage) && job_status(retry).state == 2);
+    assert(retry && coffee_storage_test_query(&storage) && job_status(retry).state == 2);
     assert(read_thermal(&model) &&
            !model.pending && !model.reset_pending && !model.error[0] && model.loaded);
 
@@ -2225,7 +2304,7 @@ static void learning_receipt_case() {
 
     s_shot_job_queue = &first;
     const auto recovered = coffee_data_plane_shot_submit(&temperature);
-    assert(recovered && storage_shot_query(storage) && job_status(recovered).state == 2);
+    assert(recovered && coffee_storage_test_query(&storage) && job_status(recovered).state == 2);
     assert(read_thermal(&model) && !model.reset_pending && !model.error[0]);
 
     // A profile write can own the descriptor itself. Exercise both
@@ -2313,9 +2392,31 @@ static bool shot_query_owner_notification_case() {
     seed = static_cast<sqlite3 *>(coffee_shot_store_test_db(&storage.db));
     assert(sqlite3_exec(seed, "DELETE FROM stop_learning_state", nullptr, nullptr, nullptr) == SQLITE_OK);
     coffee_shot_store_close(&storage.db);
-    assert(initialize_shot_store(storage, false) && !storage.retry_at_us && stage_count == 5);
+    // Exercise the real task entry and clock deadlines. A queued request
+    // survives failed mount, remount and the first database restoration.
     static char query_json[COFFEE_SHOT_JOB_RESULT_MAX] = {};
     storage.json = query_json;
+    coffee_shot_request_t pending = {}, mount_request = {};
+    pending.kind = COFFEE_SHOT_REQUEST_RECIPE_PAGE;
+    pending.limit = 8;
+    s_shot_job_queue = &mount_request;
+    const auto pending_job = coffee_data_plane_shot_submit(&pending);
+    assert(pending_job && job_status(pending_job).state == 1);
+    stage_count = 0;
+    // Mount fails twice. The filesystem then appears with an
+    // inaccessible SQLite directory until after the first open.
+    s_pump.state.shot_active = 1;
+    s_recipes.seed_status().request.valid = 0;
+    repaired_directory = directory;
+    kShotDataDirectory = missing;
+    StorageDriver driver = {kStorageIoBufferBytes, COFFEE_SHOT_QUERY_BYTES, &storage};
+    coffee_storage_task(&driver);
+    assert(!driver.context && s_storage_probe_completed && storage_turns == 12 &&
+           !s_shot_job_queue && job_status(pending_job).state == 2);
+    assert(stage_count == 4 && !strcmp(stages[3].name,"storage_initialization_returned") &&
+           stages[3].failed && !storage.retry_at_us && storage.db.ready);
+    coffee_storage_task(&driver);
+    assert(storage_turns == 12);
     learning_receipt_case();
     reset_job_slots();
     s_control_owner_wake_reasons = 0;
@@ -2414,7 +2515,7 @@ static bool shot_query_owner_notification_case() {
     reset.kind = COFFEE_SHOT_REQUEST_TEMPERATURE_LEARNING_RESET;
     s_shot_job_queue = &queued;
     const auto restored = coffee_data_plane_shot_submit(&reset);
-    assert(restored && storage_shot_query(storage) && job_status(restored).state == 2);
+    assert(restored && coffee_storage_test_query(&storage) && job_status(restored).state == 2);
     assert(read_thermal(&live) && !live.reset_pending && !live.error[0]);
     const auto restored_revision = live.revision;
     rejected = 0;
@@ -4557,7 +4658,7 @@ static bool replay_client_during_shot(TelemetryState &telemetry, FakeQueue &queu
         s_query_ui_observed_job_id = coffee_data_plane_shot_submit(&request);
         assert(s_query_ui_observed_job_id != 0 && request.job_id == s_query_ui_observed_job_id);
         s_query_ui_observed_state = 0;
-        assert(storage_shot_query(storage));
+        assert(coffee_storage_test_query(&storage));
         const auto slot = job_status(request.job_id);
         assert(s_query_ui_observed_state == slot.state);
         if (!expected) {
@@ -5360,7 +5461,7 @@ static bool run_drop_case(uint32_t capacity, uint8_t failed_type,
         fprintf(stderr, "drop queue processing failed type=%u\n", failed_type);
         return false;
     }
-    if (has_loss() && !storage_shot_loss(storage)) {
+    if (has_loss() && !coffee_storage_test_loss(&storage)) {
         fprintf(stderr, "drop latch processing failed type=%u\n", failed_type);
         return false;
     }
@@ -5458,7 +5559,7 @@ static bool loss_snapshot_interleaving_case() {
         return false;
 
     s_inject_secondary_loss = true;
-    if (storage_shot_loss(storage)) return false;
+    if (coffee_storage_test_loss(&storage)) return false;
     const auto updated = pending_loss();
     if (updated.revision != 2 || updated.generation != generation ||
         queue.count != 0) return false;
@@ -5468,7 +5569,7 @@ static bool loss_snapshot_interleaving_case() {
         coffee_shot_store_shot_detail(&storage.db, "interleave-two",
             &second) != SQLITE_NOTFOUND) return false;
 
-    if (!storage_shot_loss(storage) || has_loss() ||
+    if (!coffee_storage_test_loss(&storage) || has_loss() ||
         queue.count != 0 ||
         coffee_shot_store_shot_detail(&storage.db, "interleave-one",
             &first) != SQLITE_NOTFOUND ||

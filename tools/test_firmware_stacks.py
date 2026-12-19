@@ -288,7 +288,7 @@ class FirmwareReceiptTests(unittest.TestCase):
                            "telemetry", "detached_recorder", "detached_receiver", "ring_method", "creation",
                            "gatt", "radio_start", "coexistence", "cleanup", "destructor", "readback", "journal_write", "journal_sync", "boot_mark", "mount_reader", "controller", "yield",
                            "mixer", "mixer_budget", "panel", "speaker", "network", "touch_device", "storage_owner", "storage_reserve",
-                           "queue_send", "queue_wait", "producer_budget", "watch_limit", "trial_limit", "main_caller", "receiver_limit", "receiver_entry", "statement_prefix", "admission_prefix", "query_prefix", "storage_journal", "storage_limit", "storage_entry", "storage_dispatch",
+                           "queue_send", "queue_wait", "producer_budget", "watch_limit", "trial_limit", "main_caller", "receiver_limit", "receiver_entry", "statement_prefix", "admission_prefix", "query_prefix", "storage_journal", "storage_limit", "storage_entry", "storage_cycle",
                            "shot event", "shot loss", "shot query", "shot binding",
                            "io_cap", "fat", "storage_nvs", "sha", "adc", "bus_teardown", "sql_config", "sql_error", "brew_cap", "radio"):
                 with self.subTest(change=change):
@@ -346,10 +346,14 @@ class FirmwareReceiptTests(unittest.TestCase):
                         rust["required_external_subtree_limits_bytes"]["sqlite3_step"] += 16
                     elif change == "storage_entry":
                         rust["platform"]["storage_boundaries"].popitem()
-                    elif change == "storage_dispatch":
-                        callback = next(n for n in rust["platform"]["functions"].values()
-                                        if n["name"] == "coffee::storage::invoke")
-                        callback["callees"].clear()
+                    elif change == "storage_cycle":
+                        # Delete just the retry edge. Startup reaches the
+                        # same initializer, so a root inventory still passes.
+                        from tools import check_storage_drivers as io
+                        functions = rust["platform"]["functions"]
+                        cycle = next(n for n in functions.values() if n["name"] == io.CYCLE)
+                        retry = next(pc for pc, fn in functions.items() if fn["name"] == "initialize_storage")
+                        cycle["callees"].remove(retry)
                     elif change == "shot binding":
                         # Change the helper retained by the deepest caller
                         # and the reported sum together. Only the linked

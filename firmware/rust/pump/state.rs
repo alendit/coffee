@@ -413,6 +413,12 @@ impl State {
     }
 }
 
+#[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+pub(crate) fn storage_busy() -> bool {
+    let mut access = Access::enter();
+    access.recipes().status().request.valid != 0 || access.drive().shot_active != 0
+}
+
 // Compute the profile target before taking the data-plane lock. Update
 // the editable selection and idle pump target together. The requested
 // and running programs stay in their own slots.

@@ -1,4 +1,4 @@
-__attribute__((noinline))
+extern "C" __attribute__((noinline))
 bool initialize_shot_store(ShotStorage &storage, bool startup_attempt) {
     return coffee_db_start(&storage.db, &storage.query, &storage.retry_at_us,
                            kShotDatabasePath, startup_attempt);
@@ -8,6 +8,7 @@ extern "C" int coffee_storage_directory() {
     return mkdir(kShotDataDirectory, 0775) == 0 || errno == EEXIST ? 0 : errno;
 }
 
+extern "C" __attribute__((noinline))
 bool initialize_storage(ShotStorage &storage, bool startup_attempt) {
     if (startup_attempt) {
         coffee_startup_diagnostics_checkpoint(
