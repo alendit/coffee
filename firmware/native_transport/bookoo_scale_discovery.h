@@ -36,14 +36,20 @@ void coffee_scale_submitted_locked(bool accepted);
 #ifndef __XTENSA__
 bool coffee_scale_manual_queued_locked(void);
 #endif
+#ifndef __XTENSA__
 uint8_t coffee_scale_next_discovery_locked(uint64_t now, ble_addr_t *target);
+#endif
 #ifndef __XTENSA__
 bool coffee_scale_waiting_locked(void);
 uint8_t coffee_scale_resume_locked(uint64_t now, ble_addr_t *target);
 #endif
+#ifndef __XTENSA__
 uint32_t coffee_scale_scan_begin_locked(int32_t *duration_ms);
+#endif
 bool coffee_scale_scan_observe_locked(uint32_t generation, const scale_candidate_t *candidate);
+#ifndef __XTENSA__
 void coffee_scale_scan_error_locked(int error, uint64_t now);
+#endif
 #ifndef __XTENSA__
 bool coffee_scale_scan_finish_locked(uint32_t generation, int error, uint64_t now,
     ble_addr_t *target);

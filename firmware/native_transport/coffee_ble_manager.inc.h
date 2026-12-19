@@ -27,22 +27,7 @@ static void execute_request(const owner_request_t *request,
 #endif
     if (unavailable) return;
     if (request->kind == REQUEST_DISCOVERY) {
-        ble_addr_t target = { 0 };
-        portENTER_CRITICAL(&owner_mux);
-        uint8_t action = coffee_scale_next_discovery_locked(request_now_us, &target);
-        const coffee_scale_link_view_t before = coffee_scale_link_locked();
-        bool terminate = action == SCALE_STOP_SCAN || action == SCALE_STOP_SELECT;
-        portEXIT_CRITICAL(&owner_mux);
-        if (terminate) {
-            int result = COFFEE_BLE_TERMINATE(before.handle, before.generation,
-                action == SCALE_STOP_SCAN ? COFFEE_SCALE_LINK_DIAG_ORIGIN_MANUAL_SCAN :
-                    COFFEE_SCALE_LINK_DIAG_ORIGIN_SELECT,
-                BLE_ERR_REM_USER_CONN_TERM);
-            if (result != 0) lifecycle_fail(action == SCALE_STOP_SCAN ?
-                COFFEE_SCALE_STAGE_SCAN : COFFEE_SCALE_STAGE_CONNECT, result);
-        } else {
-            start_discovery_action(action, turn, &target);
-        }
+        turn->link.kind = COFFEE_RADIO_LINK_DISCOVERY;
         return;
     }
     if (request->kind == REQUEST_TARE) submit_tare(request, request_now_us);
@@ -121,9 +106,7 @@ static void process_timers(uint64_t now_us) {
 #ifdef COFFEE_BLE_ATT_RX_DIAG
     (void)coffee_scale_att_trace_expire(now_us);
 #endif
-    bool retry = coffee_scale_lifecycle_take_retry_locked(now_us);
     portEXIT_CRITICAL(&owner_mux);
-    if (retry) begin_scan();
 }
 
 // Select the deadlines under their respective locks. The manager decides
@@ -230,11 +213,22 @@ int coffee_scale_service(uint8_t command, coffee_radio_turn_t *turn,
         process_event(&callback, turn);
         return 1;
     }
-    case COFFEE_RADIO_SCAN: begin_scan(); break;
+    case COFFEE_RADIO_ADDRESS: return ble_hs_id_infer_auto(0, &turn->address_type);
+    case COFFEE_RADIO_SCAN: {
+        struct ble_gap_disc_params parameters = { 0 };
+        parameters.filter_duplicates = 1;
+        return ble_gap_disc(turn->own_address_type, turn->scan_ms, &parameters,
+            gap_event, (void *)(uintptr_t)turn->generation);
+    }
+    case COFFEE_RADIO_STOP_SCAN:
+    case COFFEE_RADIO_STOP_SELECT:
+        return COFFEE_BLE_TERMINATE(turn->link.connection, turn->link.generation,
+            command == COFFEE_RADIO_STOP_SCAN ? COFFEE_SCALE_LINK_DIAG_ORIGIN_MANUAL_SCAN :
+                COFFEE_SCALE_LINK_DIAG_ORIGIN_SELECT, BLE_ERR_REM_USER_CONN_TERM);
     case COFFEE_RADIO_CONNECT: {
         ble_addr_t peer = { .type = turn->address_type };
         memcpy(peer.val, turn->address, sizeof(peer.val));
-        return ble_gap_connect(own_address_type, &peer, COFFEE_BLE_CONNECT_MS,
+        return ble_gap_connect(turn->own_address_type, &peer, COFFEE_BLE_CONNECT_MS,
             NULL, gap_event, (void *)(uintptr_t)turn->generation);
     }
     case COFFEE_RADIO_CLOCK:

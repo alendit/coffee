@@ -55,33 +55,3 @@ static void begin_reconnect(int error) {
         if (result != 0) lifecycle_fail(COFFEE_SCALE_STAGE_CONNECT, result);
     }
 }
-
-static void begin_scan(void) {
-    uint8_t address_type;
-    int result = ble_hs_id_infer_auto(0, &address_type);
-    if (result == 0) {
-        portENTER_CRITICAL(&owner_mux);
-        int32_t duration_ms;
-        uint32_t generation = coffee_scale_scan_begin_locked(&duration_ms);
-        if (generation != 0) own_address_type = address_type;
-        portEXIT_CRITICAL(&owner_mux);
-        if (generation == 0) return;
-
-        struct ble_gap_disc_params parameters = { 0 };
-        parameters.filter_duplicates = 1;
-        result = ble_gap_disc(address_type, duration_ms, &parameters,
-            gap_event, (void *)(uintptr_t)generation);
-    }
-    if (result != 0) {
-        uint64_t now = (uint64_t)esp_timer_get_time();
-        portENTER_CRITICAL(&owner_mux);
-        coffee_scale_scan_error_locked(result, now);
-        portEXIT_CRITICAL(&owner_mux);
-    }
-}
-
-static void request_connection(coffee_radio_turn_t *turn, const ble_addr_t *peer) {
-    turn->dial = true;
-    turn->address_type = peer->type;
-    memcpy(turn->address, peer->val, sizeof(turn->address));
-}

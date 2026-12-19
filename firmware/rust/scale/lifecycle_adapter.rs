@@ -172,6 +172,7 @@ unsafe extern "C" fn coffee_scale_lifecycle_retry_deadline_locked() -> u64 {
     unsafe { locked(|o| o.deadline()) }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_lifecycle_take_retry_locked(now: u64) -> bool {
     unsafe { locked(|o| o.due(now)) }

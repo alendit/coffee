@@ -75,6 +75,24 @@ impl Manager<'_> {
     }
 
     #[inline(never)]
+    fn scan(&mut self) {
+        let mut result = self.io(ADDRESS);
+        if result == 0 {
+            let Some((generation, duration)) = with_lifecycle(|owner| owner.start_scan()) else {
+                return;
+            };
+            self.turn.own_address_type = self.turn.address_type;
+            self.turn.generation = generation;
+            self.turn.scan_ms = duration;
+            result = self.io(SCAN);
+        }
+        if result != 0 {
+            self.io(CLOCK);
+            with_lifecycle(|owner| owner.scan_error(result, self.turn.now_us));
+        }
+    }
+
+    #[inline(never)]
     fn discover(&mut self, kind: u8) {
         use super::super::lifecycle::{
             SYNC_STAGE,
@@ -88,6 +106,15 @@ impl Manager<'_> {
             LINK_SYNC => {
                 owner.fail(SYNC_STAGE, self.turn.config.invalid_state);
                 Action::Idle
+            }
+            LINK_DISCOVERY => {
+                let action = owner.next_discovery(now, &mut peer);
+                if matches!(action, Action::StopForScan | Action::StopForSelection) {
+                    let radio = owner.link_view();
+                    self.turn.link.connection = radio.handle;
+                    self.turn.link.generation = radio.generation;
+                }
+                action
             }
             LINK_DISCONNECT => owner.resume(now, &mut peer),
             LINK_SCAN_COMPLETE
@@ -103,8 +130,18 @@ impl Manager<'_> {
             _ => Action::Idle,
         });
         match action {
-            Action::Scan => {
-                self.io(SCAN);
+            Action::Scan => self.scan(),
+            Action::StopForScan | Action::StopForSelection => {
+                use super::super::lifecycle::{CONNECT_STAGE, SCAN_STAGE};
+                let (command, stage) = if matches!(action, Action::StopForScan) {
+                    (STOP_SCAN, SCAN_STAGE)
+                } else {
+                    (STOP_SELECT, CONNECT_STAGE)
+                };
+                let result = self.io(command);
+                if result != 0 {
+                    with_lifecycle(|owner| owner.fail(stage, result));
+                }
             }
             Action::Connect => {
                 self.turn.address_type = peer.kind;
@@ -204,7 +241,7 @@ impl Manager<'_> {
         if kind == 0 {
             return;
         }
-        if matches!(kind, LINK_SYNC | LINK_SCAN_COMPLETE) {
+        if matches!(kind, LINK_SYNC | LINK_SCAN_COMPLETE | LINK_DISCOVERY) {
             self.discover(kind);
             return;
         }
@@ -406,6 +443,9 @@ impl Manager<'_> {
             self.io(RETRY);
         }
         self.io(TIMEOUTS);
+        if with_lifecycle(|owner| owner.due(self.turn.now_us)) {
+            self.scan();
+        }
     }
 }
 

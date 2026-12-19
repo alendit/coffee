@@ -1,6 +1,8 @@
 //! C entry points require the same owner_mux as the lifecycle. All
 //! outputs are copies. No reference survives a call to a queue or NimBLE.
-use super::super::lifecycle::discovery::{Action, Candidate, Peer};
+#[cfg(not(target_arch = "xtensa"))]
+use super::super::lifecycle::discovery::Action;
+use super::super::lifecycle::discovery::{Candidate, Peer};
 use super::locked;
 use core::mem::MaybeUninit;
 
@@ -69,6 +71,7 @@ unsafe extern "C" fn coffee_scale_submitted_locked(ok: bool) {
 unsafe extern "C" fn coffee_scale_manual_queued_locked() -> bool {
     unsafe { locked(|o| o.search.queued()) }
 }
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_next_discovery_locked(now: u64, peer: &mut Peer) -> Action {
     unsafe { locked(|o| o.next_discovery(now, peer)) }
@@ -84,6 +87,7 @@ unsafe extern "C" fn coffee_scale_waiting_locked() -> bool {
 unsafe extern "C" fn coffee_scale_resume_locked(now: u64, peer: &mut Peer) -> Action {
     unsafe { locked(|o| o.resume(now, peer)) }
 }
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_scan_begin_locked(duration_ms: &mut MaybeUninit<i32>) -> u32 {
     let Some((generation, ms)) = (unsafe { locked(|o| o.start_scan()) }) else {
@@ -99,6 +103,7 @@ unsafe extern "C" fn coffee_scale_scan_observe_locked(
 ) -> bool {
     unsafe { locked(|o| o.observe(generation, candidate)) }
 }
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_scan_error_locked(error: i32, now: u64) {
     unsafe { locked(|o| o.scan_error(error, now)) }

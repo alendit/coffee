@@ -161,14 +161,20 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
     case COFFEE_RADIO_WAIT:
         assert(turn->wait_ms == (waits == 1 && scenario == EXPIRED ? 5 : UINT32_MAX));
         return ++waits <= 2 ? 0 : -1;
-    case COFFEE_RADIO_SCAN: {
-        assert(!owner_mux && scenario == DISCONNECTED);
-        ++scans;
-        int32_t duration;
-        scan_generation = coffee_scale_scan_begin_locked(&duration);
-        assert(scan_generation && duration == 8000);
+    case COFFEE_RADIO_ADDRESS:
+        assert(!owner_mux);
+        turn->address_type = 2;
         return 0;
-    }
+    case COFFEE_RADIO_SCAN:
+        assert(!owner_mux && scenario == DISCONNECTED && turn->own_address_type == 2);
+        ++scans;
+        scan_generation = turn->generation;
+        assert(scan_generation && turn->scan_ms == 8000);
+        return 0;
+    case COFFEE_RADIO_STOP_SCAN:
+        assert(!owner_mux && turn->link.connection == 8 && turn->link.generation == 42);
+        assert(coffee_scale_disconnected_locked(8, 42, BROKEN));
+        return 0;
     case COFFEE_RADIO_RECORD:
         if (event->reason == COFFEE_SHOT_SCALE_REASON_STREAM_READY) {
             assert(!owner_mux && !streams && !ready && event->generation == 42);
@@ -248,6 +254,14 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
         if (cursor && scenario == DISCONNECTED) {
             if (cursor == 2) {
                 ++cursor;
+                turn->link = (coffee_radio_link_t){
+                    .kind = COFFEE_RADIO_LINK_DISCONNECT, .connection = 8, .generation = 42,
+                    .received_us = 10101, .status = BROKEN,
+                };
+                return 1;
+            }
+            if (cursor == 3) {
+                ++cursor;
                 assert(scan_generation);
                 turn->link = (coffee_radio_link_t){
                     .kind = COFFEE_RADIO_LINK_SCAN_COMPLETE, .generation = scan_generation,
@@ -263,15 +277,9 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
                 .automatic = 1, .ticket = 2, .generation = 42, .now_us = 10000,
             };
             assert(coffee_tare_step(COFFEE_TARE_CMD_ENQUEUED, &pending, NULL));
-            ble_addr_t peer;
             assert(coffee_scale_reserve_scan_locked());
             coffee_scale_submitted_locked(true);
-            assert(coffee_scale_next_discovery_locked(10100, &peer) == SCALE_STOP_SCAN);
-            assert(coffee_scale_disconnected_locked(8, 42, BROKEN));
-            turn->link = (coffee_radio_link_t){
-                .kind = COFFEE_RADIO_LINK_DISCONNECT, .connection = 8, .generation = 42,
-                .received_us = 10101, .status = BROKEN,
-            };
+            turn->link.kind = COFFEE_RADIO_LINK_DISCOVERY;
             return 1;
         }
         if (!cursor && !stale) {

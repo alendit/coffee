@@ -87,12 +87,6 @@ static void detach_callback(const callback_event_t *event,
 #endif
 }
 
-static void start_discovery_action(uint8_t action, coffee_radio_turn_t *turn,
-                                   const ble_addr_t *target) {
-    if (action == SCALE_SCAN) begin_scan();
-    if (action == SCALE_CONNECT) request_connection(turn, target);
-}
-
 static void process_disconnect(const callback_event_t *event,
                                coffee_radio_turn_t *turn) {
     portENTER_CRITICAL(&owner_mux);

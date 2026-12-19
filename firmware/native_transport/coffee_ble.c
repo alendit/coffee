@@ -187,7 +187,6 @@ static QueueHandle_t callback_queue;
 static QueueHandle_t request_queue;
 static TaskHandle_t manager_task_handle;
 static TaskHandle_t host_task_handle;
-static uint8_t own_address_type;
 #ifdef COFFEE_BLE_ATT_RX_DIAG
 
 static int coffee_ble_terminate_with_diag(

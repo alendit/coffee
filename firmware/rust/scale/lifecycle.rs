@@ -24,8 +24,8 @@ const MANAGER_TASK: u32 = 1;
 const NIMBLE_INIT: u32 = 2;
 const HOST_TASK: u32 = 3;
 pub(super) const SYNC_STAGE: u32 = 4;
-const SCAN_STAGE: u32 = 5;
-const CONNECT_STAGE: u32 = 6;
+pub(super) const SCAN_STAGE: u32 = 5;
+pub(super) const CONNECT_STAGE: u32 = 6;
 #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
 pub(super) const MTU_EXCHANGE: u32 = 7;
 #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
