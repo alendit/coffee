@@ -92,6 +92,18 @@ class FirmwareReceiptTests(unittest.TestCase):
             copy.write_bytes(raw)
             platform.panel.bind_board(owner, platform.ble, platform.touch)
 
+            # Keep the same palette method, call targets and frame sizes,
+            # but send the geometry pointer in place of the borrowed canvas.
+            start, size = owner.by_name["coffee_display_capture_service"]
+            first = offset(start)
+            move = raw.index(bytes.fromhex("ad02"), first, first + size)
+            raw[move + 1] = 11  # mov.n a10,a11 instead of a2
+            copy.write_bytes(raw)
+            with self.assertRaisesRegex(ValueError, "unverified a10"):
+                platform.panel.verify_capture(owner, platform.xt)
+            raw[move + 1] = 2
+            copy.write_bytes(raw)
+
             # A TLS setter load can appear in the 14th lwIP constant.
             # Keep its bytes intact and change another word in the pool.
             radio = platform.ble.radio
@@ -109,18 +121,67 @@ class FirmwareReceiptTests(unittest.TestCase):
             # spanning the two SDIO masks. Keep both data words intact,
             # redirect either load, and require the exception to disappear.
             start, _ = owner.by_name["sdmmc_host_io_int_wait"]
-            load = start + 0x1a
-            index = offset(load) + 1
-            delta = int.from_bytes(raw[index:index + 2], "little") - 65536
-            candidate = ((load + 3) & ~3) + delta * 4 + 2
+            first, second = start + 0x1a, start + 0x39
+
+            def literal(load):
+                index = offset(load) + 1
+                delta = int.from_bytes(raw[index:index + 2], "little") - 65536
+                return ((load + 3) & ~3) + delta * 4
+
+            base, clear = literal(first), literal(second)
+            # Linker pooling can separate the two constants. Require
+            # rejection in that case, then recreate the adjacent pair on
+            # the analysis copy to exercise the original failure as well.
+            self.assertEqual(radio._sdio_masks(owner, base + 2), clear == base + 4)
+            slot, arg = offset(clear - 4), offset(first) + 1
+            old_word, old_arg = raw[slot:slot + 4], raw[arg:arg + 2]
+            if clear != base + 4:
+                raw[slot:slot + 4] = raw[offset(base):offset(base) + 4]
+                delta = (clear - 4 - ((first + 3) & ~3)) // 4
+                self.assertTrue(-65536 <= delta < 0)
+                raw[arg:arg + 2] = (65536 + delta).to_bytes(2, "little")
+                copy.write_bytes(raw)
+            candidate = clear - 2
             self.assertTrue(radio._sdio_masks(owner, candidate))
-            for site in (start + 0x1a, start + 0x39):
+            for site in (first, second):
                 index = offset(site) + 1
                 raw[index] ^= 1
                 copy.write_bytes(raw)
                 self.assertFalse(radio._sdio_masks(owner, candidate))
                 raw[index] ^= 1
                 copy.write_bytes(raw)
+            raw[slot:slot + 4], raw[arg:arg + 2] = old_word, old_arg
+            copy.write_bytes(raw)
+
+            # Build 20261219115051 contained an apparent log reference
+            # inside BEQZ in newlib. Keep those bytes unchanged while
+            # enlarging the switch range or sending a case past its guard.
+            name = "_vfprintf_r"
+            start, size = owner.by_name[name]
+            frame, = owner.frames[start]
+            candidate = start + 0x10dc
+
+            def formatter():
+                return radio.reference_body(owner, start, size, name, frame, candidate, "IDF log")
+
+            body = formatter()
+            self.assertTrue(any(pc < candidate < end for pc, (end, _, _) in body.items()))
+            limit = offset(start + 0x1f8) + 1
+            raw[limit] ^= 0x10  # movi.n a10,91 instead of 90
+            copy.write_bytes(raw)
+            with self.assertRaisesRegex(ValueError, "formatter index bound"):
+                formatter()
+            raw[limit] ^= 0x10
+            load = start + 0x20c
+            table = owner._word(copy, int(body[load][2][1].split()[0], 16))
+            last = offset(table + 90 * 4)
+            saved = raw[last:last + 4]
+            raw[last:last + 4] = load.to_bytes(4, "little")
+            copy.write_bytes(raw)
+            with self.assertRaisesRegex(ValueError, "bypasses index guard"):
+                formatter()
+            raw[last:last + 4] = saved
+            copy.write_bytes(raw)
 
             # Two SDK loads straddle apparent log sink addresses. A
             # different receiver cannot use the same classification.

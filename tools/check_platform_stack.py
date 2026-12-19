@@ -844,7 +844,8 @@ def verify(rust):
                 "i2s_new_channel", "gdma_new_channel"}
     if missing := required - linked:
         raise ValueError(f"missing display paths to {sorted(missing)}")
-    for method in (panel.FILL, panel.ALPHA, panel.PLAY, panel.GFX + "Panel_LCD::writeImage("):
+    for method in (panel.FILL, panel.ALPHA, panel.PLAY, panel.GFX + "Panel_LCD::writeImage(",
+                   panel.GFX + "LGFX_Sprite::getPalette_impl(", panel.GFX + "Panel_Sprite::readRect("):
         if not any(n and n.startswith(method) for n in linked):
             raise ValueError(f"unverified display dispatch to {method}")
     speaker = reachable([roots[panel.MIXER]["address"]])
@@ -1603,6 +1604,7 @@ class Platform:
             drivers.bind_dma(self, ble, main=True)
             sd.bind_spi_lock(self, ble, main=True)
             panel.bind(self, ble, touch)
+            panel.verify_capture(self, xt)
             self.verify_restart_exit()
             ble.radio.bind_log(self, ble)
             io.bind(self, ble)

@@ -242,6 +242,25 @@ def bind(platform, rules, touch):
     bind_board(platform, rules, touch)
 
 
+def verify_capture(p, xt):
+    """Check that the Rust service passes the task's private canvas to readRectRGB."""
+    service = "coffee_display_capture_service"
+    rgb = p.by_name["coffee_display_capture_rgb"][0]
+    start, size = p.by_name[service]
+    # The ordinary platform walk checks a10 at the panel -> Rust call
+    # and resolves the palette slot in the RGB adapter. It normally
+    # reuses the Rust call graph, so also check the intervening handoff.
+    for pc in (start, rgb):
+        p.inputs[pc] = {"a2": frozenset([SPRITE])}
+    block = p._blocks(p.elf, start + size)
+    frame, = p.frames[start]
+    info = p.frame_type(service, p.noreturn, p.tables, p.inputs)
+    calls = xt.calls(block(start), start, size, frame, service, disassemble_at=block,
+                     platform=info)
+    if rgb not in calls:
+        raise ValueError("missing screenshot canvas handoff")
+
+
 def initial(name, touch):
     def receiver(value):
         return {"a2": frozenset([value])}
@@ -316,6 +335,14 @@ def returned(name, facts):
 
 def compute(name, op, args, facts):
     if name == "coffee_panel_service":
+        # GCC can form owner + 0x7b68 by computing the offset first.
+        if op in ("movi", "movi.n") and int(args[1], 0) == 104:
+            return "canvas_low"
+        if op == "addmi" and args[2] == "0x7b00" and facts.get(args[1]) == "canvas_low":
+            return "canvas_offset"
+        if (op in ("add", "add.n") and facts.get(args[1]) == frozenset([OWNER])
+                and facts.get(args[2]) == "canvas_offset"):
+            return frozenset([SPRITE])
         if (op == "addmi" and args[2] == "0x7b00"
                 and facts.get(args[1]) == frozenset([OWNER])):
             return frozenset([CANVAS_PAGE])

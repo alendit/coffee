@@ -226,6 +226,83 @@ def verify_tls_sites(p):
     _verify_sites(p, words, expected, "TLS")
 
 
+class _FormatterSwitch:
+    """Decode newlib's format-character dispatch for instruction boundaries only."""
+
+    def __init__(self, owner):
+        self.owner = owner
+        self.site = None
+
+    def terminal(self, op, args, at_end):
+        return False
+
+    def decode_switch(self, code, site):
+        # The unsigned index covers ASCII space through z inclusive.
+        # Decode the entire table before excluding any apparent reference.
+        if self.site is not None or code[site][2] != ["a8"]:
+            raise ValueError("unexpected formatter dispatch")
+        _, op, args = code.get(site - 8, (None, None, []))
+        if (op != "l32r" or args[0] != "a9"
+                or code.get(site - 5, ())[1:] != ("addx4", ["a8", "a8", "a9"])
+                or code.get(site - 2, ())[1:] != ("l32i.n", ["a8", "a8", "0"])):
+            raise ValueError("unverified formatter table load")
+        table = self.owner._word(self.owner.elf, int(args[1].split()[0], 16))
+        size = 91 * 4
+        if table % 4 or not 0x3c000000 <= table <= 0x3e000000 - size:
+            raise ValueError("invalid formatter table")
+        self.site = site
+        self.targets = set(self.owner.words(self.owner.elf, table, size))
+        return self.targets
+
+    def verify(self, code, start):
+        if self.site is None:
+            raise ValueError("missing formatter dispatch")
+        guard, load = self.site - 14, self.site - 8
+        _, op, args = code.get(guard, (None, None, []))
+        if (op != "bgeu" or args[:2] != ["a10", "a8"]
+                or int(args[-1].split()[0], 16) != load
+                or code.get(guard + 3, (None, None))[1] != "j"):
+            raise ValueError("unverified formatter index guard")
+
+        # No direct branch or switch case may bypass the comparison,
+        # reload the target with a different index or skip the load.
+        predecessors = {pc: set() for pc in code}
+        for pc, (end, op, args) in code.items():
+            if op in ("loop", "loopnez"):
+                raise ValueError("unexpected formatter hardware loop")
+            if op in xt.BRANCHES or op == "j":
+                predecessors[int(args[-1].split()[0], 16)].add(pc)
+            if op == "jx":
+                for case in self.targets:
+                    predecessors[case].add(pc)
+            elif op not in ("j", "retw", "retw.n"):
+                predecessors[end].add(pc)
+        for pc, source in ((load, guard), (load + 3, load), (load + 6, load + 3),
+                           (self.site, load + 6)):
+            if predecessors[pc] != {source}:
+                raise ValueError("formatter dispatch bypasses index guard")
+
+        # Parsing width or precision digits can loop back to the guard.
+        # Every incoming path must have established the same maximum,
+        # including paths through any previously selected switch case.
+        pending, seen = [guard], set()
+        while pending:
+            pc = pending.pop()
+            if pc in seen:
+                continue
+            seen.add(pc)
+            if pc == start or not predecessors[pc]:
+                raise ValueError("missing formatter index bound")
+            for prev in predecessors[pc]:
+                _, op, args = code[prev]
+                if (op, args) == ("movi.n", ["a10", "90"]):
+                    continue
+                if not (op in xt.BRANCHES | xt.STORES | {"j", "jx"}
+                        or op in xt.WRITES and args[0] != "a10"):
+                    raise ValueError("unverified formatter index bound")
+                pending.append(prev)
+
+
 def reference_body(p, start, size, name, frame, pc, context, decoded=None):
     """Prove instruction boundaries from the entry along all branches.
 
@@ -246,7 +323,12 @@ def reference_body(p, start, size, name, frame, pc, context, decoded=None):
         code = decoded[name]
     else:
         block = p._blocks(p.elf, start + size)
-        code = xt.decode(block(start), start, size, frame, disassemble_at=block)
+        switch = _FormatterSwitch(p) if name == "_vfprintf_r" else None
+        code = xt.decode(block(start), start, size, frame, disassemble_at=block,
+                         platform=switch)
+        if switch:
+            switch.verify(code, start)
+            allowed.add("jx")
     for end, op, args in code.values():
         # A hardware LOOP repeats from the next instruction to the
         # encoded end. Both must be decoded instruction boundaries.
@@ -272,7 +354,7 @@ def _verify_sites(p, words, expected, context, *, decoded=None):
     for pc, target in _operands(p, words, context):
         # Resolve only candidates covered by exactly one linked function.
         # An instruction crossing the candidate byte rules out a reference
-        # only if all branches decode without overlap or indirect jumps.
+        # only if all branches decode without overlap or unresolved jumps.
         owners = [(start, size, name) for start, (size, name) in p.symbols.items()
                   if start <= pc < start + size]
         if (not owners and context == "TLS" and target == "pthread_key_create"
