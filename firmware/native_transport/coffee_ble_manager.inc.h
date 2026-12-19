@@ -1,7 +1,6 @@
 static bool tare_diagnostic_busy_locked(void) {
 #ifdef COFFEE_BLE_ATT_RX_DIAG
-    return coffee_scale_probe_busy_locked() ||
-        (cccd_readback_started && !cccd_readback_result_seen);
+    return coffee_scale_probe_busy_locked();
 #else
     return false;
 #endif

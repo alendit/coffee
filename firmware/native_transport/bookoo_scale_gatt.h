@@ -211,6 +211,17 @@ bool coffee_scale_gatt_notification_matches(const coffee_scale_gatt_t *gatt,
                                             uint16_t attribute);
 #endif
 
+typedef struct {
+    int32_t status, copy_status;
+    uint16_t length, connection, attribute;
+    uint8_t value[2];
+    bool started, seen;
+} coffee_scale_readback_t;
+uint32_t coffee_scale_readback_begin_locked(uint16_t connection, uint16_t descriptor);
+void coffee_scale_readback_result_locked(uint32_t generation,
+    const coffee_scale_readback_t *result, bool has_attribute, bool submission);
+void coffee_scale_readback_snapshot_locked(coffee_scale_readback_t *out);
+
 /* Hold owner_mux through request, nonblocking send and commit. */
 bool coffee_scale_probe_busy_locked(void);
 bool coffee_scale_probe_request_locked(uint32_t kind, bool available, uint32_t *id);

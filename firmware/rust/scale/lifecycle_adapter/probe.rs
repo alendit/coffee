@@ -1,11 +1,11 @@
 //! Detached values only. As with other lifecycle operations, every
 //! call requires the BLE owner lock.
 use super::{MaybeUninit, locked};
-use crate::scale::probe::Probe;
+use crate::scale::probe::{Probe, ReadResult};
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_probe_busy_locked() -> bool {
-    unsafe { locked(|o| o.probe.busy()) }
+    unsafe { locked(|o| o.probe.busy() || o.readback.pending()) }
 }
 
 #[unsafe(no_mangle)]
@@ -122,4 +122,24 @@ unsafe extern "C" fn coffee_scale_probe_descriptor_locked(
     handle: u16,
 ) {
     unsafe { locked(|o| o.probe_descriptor(id, connection, generation, handle)) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_readback_begin_locked(connection: u16, descriptor: u16) -> u32 {
+    unsafe { locked(|o| o.begin_readback(connection, descriptor)) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_readback_result_locked(
+    generation: u32,
+    result: &ReadResult,
+    attribute: bool,
+    submission: bool,
+) {
+    unsafe { locked(|o| o.read_result(generation, *result, attribute, submission)) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_readback_snapshot_locked(out: &mut MaybeUninit<ReadResult>) {
+    out.write(unsafe { locked(|o| o.readback.result) });
 }

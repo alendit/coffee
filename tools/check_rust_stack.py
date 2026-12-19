@@ -239,7 +239,8 @@ CALLBACKS.update("coffee::scale::gatt::" + name for name in (
 # The BLE diagnostic configuration links probe operations on demand.
 DIAGNOSTICS = {
     "coffee_scale_ingress_locked", "coffee_scale_lifecycle_pending_locked",
-    "coffee_scale_probe_busy_locked",
+    "coffee_scale_readback_begin_locked", "coffee_scale_readback_result_locked",
+    "coffee_scale_readback_snapshot_locked", "coffee_scale_probe_busy_locked",
     "coffee_scale_probe_request_locked",
     "coffee_scale_probe_commit_locked",
     "coffee_scale_probe_start_locked",

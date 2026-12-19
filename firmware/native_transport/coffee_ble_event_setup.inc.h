@@ -1,15 +1,5 @@
 static void reset_gatt_link_status_locked(void) {
 #ifdef COFFEE_BLE_ATT_RX_DIAG
-    cccd_readback_status = COFFEE_BLE_DIAG_NOT_STARTED;
-    cccd_readback_copy_status = 0;
-    cccd_readback_length = 0;
-    cccd_readback_conn_handle = 0;
-    cccd_readback_attr_handle = 0;
-    cccd_readback_expected_handle = 0;
-    cccd_readback_generation = 0;
-    memset(cccd_readback_value, 0, sizeof(cccd_readback_value));
-    cccd_readback_started = false;
-    cccd_readback_result_seen = false;
     coffee_scale_probe_clear_locked(true);
 #endif
 }

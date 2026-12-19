@@ -178,85 +178,32 @@ static int cccd_readback_callback(uint16_t connection,
     uint32_t generation = (uint32_t)(uintptr_t)argument;
     if (error == NULL) return 0;
 
-    if (attribute == NULL && error->status == 0) {
-        /* NimBLE reports a final attr==NULL callback after the value callback. */
-        return 0;
-    }
-
-    uint16_t actual_handle = attribute == NULL ? 0 : attribute->handle;
-    uint16_t value_length = 0;
-    uint8_t value[2] = { 0, 0 };
-    int copy_status = 0;
+    coffee_scale_readback_t result = { .status = error->status, .connection = connection };
     if (attribute != NULL) {
-        actual_handle = attribute->handle;
-        size_t full_length = attribute->om == NULL ? 0 :
-            OS_MBUF_PKTLEN(attribute->om);
-        value_length = full_length > UINT16_MAX ? UINT16_MAX :
-            (uint16_t)full_length;
-        size_t copy_length = full_length < sizeof(value) ? full_length :
-            sizeof(value);
-        if (copy_length != 0) {
-            copy_status = os_mbuf_copydata(attribute->om, 0, copy_length,
-                                            value);
-        }
+        result.attribute = attribute->handle;
+        size_t length = attribute->om == NULL ? 0 : OS_MBUF_PKTLEN(attribute->om);
+        result.length = length > UINT16_MAX ? UINT16_MAX : (uint16_t)length;
+        if (length > sizeof(result.value)) length = sizeof(result.value);
+        if (length) result.copy_status = os_mbuf_copydata(attribute->om, 0, length, result.value);
     }
-
     portENTER_CRITICAL(&owner_mux);
-    const coffee_scale_link_view_t radio = coffee_scale_link_locked();
-    if (connection == radio.handle &&
-        radio.generation == generation &&
-        cccd_readback_generation == generation &&
-        cccd_readback_started &&
-        (attribute == NULL ||
-         attribute->handle == cccd_readback_expected_handle) &&
-        !cccd_readback_result_seen) {
-        cccd_readback_status = error->status;
-        cccd_readback_copy_status = copy_status;
-        cccd_readback_length = value_length;
-        cccd_readback_conn_handle = connection;
-        cccd_readback_attr_handle = attribute == NULL ?
-            cccd_readback_expected_handle : actual_handle;
-        memcpy(cccd_readback_value, value, sizeof(value));
-        cccd_readback_result_seen = true;
-    }
+    coffee_scale_readback_result_locked(generation, &result, attribute != NULL, false);
     portEXIT_CRITICAL(&owner_mux);
     return 0;
 }
 
 static void start_cccd_readback(uint16_t connection, uint16_t descriptor) {
-    bool start = false;
-    uint32_t generation = 0;
     portENTER_CRITICAL(&owner_mux);
-    const coffee_scale_link_view_t radio = coffee_scale_link_locked();
-    if (!cccd_readback_started && connection == radio.handle) {
-        cccd_readback_started = true;
-        cccd_readback_result_seen = false;
-        cccd_readback_status = COFFEE_BLE_DIAG_PENDING;
-        cccd_readback_copy_status = 0;
-        cccd_readback_length = 0;
-        cccd_readback_conn_handle = connection;
-        cccd_readback_expected_handle = descriptor;
-        cccd_readback_generation = radio.generation;
-        generation = cccd_readback_generation;
-        cccd_readback_attr_handle = 0;
-        memset(cccd_readback_value, 0, sizeof(cccd_readback_value));
-        start = true;
-    }
+    uint32_t generation = coffee_scale_readback_begin_locked(connection, descriptor);
     portEXIT_CRITICAL(&owner_mux);
-    if (!start) return;
+    if (!generation) return;
 
-    int result = ble_gattc_read(connection, descriptor,
+    int status = ble_gattc_read(connection, descriptor,
         cccd_readback_callback, (void *)(uintptr_t)generation);
-    if (result != 0) {
+    if (status != 0) {
+        const coffee_scale_readback_t result = { .status = status, .connection = connection };
         portENTER_CRITICAL(&owner_mux);
-        const coffee_scale_link_view_t current_link = coffee_scale_link_locked();
-        if (connection == current_link.handle &&
-            current_link.generation == generation &&
-            cccd_readback_generation == generation &&
-            !cccd_readback_result_seen) {
-            cccd_readback_status = result;
-            cccd_readback_result_seen = true;
-        }
+        coffee_scale_readback_result_locked(generation, &result, false, true);
         portEXIT_CRITICAL(&owner_mux);
     }
 }

@@ -115,7 +115,7 @@ static mp_obj_t coffee_ble_probe(mp_obj_t kind_obj) {
         .probe_kind = kind };
     portENTER_CRITICAL(&owner_mux);
     if (!coffee_scale_probe_request_locked(kind, !tare_busy_locked() &&
-            (!cccd_readback_started || cccd_readback_result_seen) && request_queue != NULL,
+            request_queue != NULL,
             &request.probe_id)) {
         portEXIT_CRITICAL(&owner_mux);
         mp_raise_msg(&mp_type_RuntimeError,

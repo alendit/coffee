@@ -244,6 +244,41 @@ static void probe(void) {
     assert(coffee_scale_probe_start_locked(mtu, id, true, -1, &handle, &generation));
     assert(!coffee_scale_probe_finish_locked(2, 7, 2, 0, 17));
     assert(coffee_scale_probe_finish_locked(3, 7, 3, 0, 247));
+
+    // One descriptor read per subscription, fenced against late callbacks
+    // and a second empty completion. Tare and probes wait for this read.
+    coffee_scale_readback_t snapshot;
+    coffee_scale_readback_snapshot_locked(&snapshot);
+    assert(snapshot.status == -1 && !snapshot.started && !snapshot.seen);
+    assert(!coffee_scale_readback_begin_locked(6, 12));
+    assert(coffee_scale_readback_begin_locked(7, 12) == 3);
+    assert(!coffee_scale_readback_begin_locked(7, 12));
+    assert(coffee_scale_probe_busy_locked());
+    assert(!coffee_scale_probe_request_locked(mtu, true, &id));
+    coffee_scale_readback_t response = { .connection = 7, .attribute = 11 };
+    coffee_scale_readback_result_locked(3, &response, true, false);
+    coffee_scale_readback_result_locked(3, &response, false, false);
+    response.attribute = 12;
+    coffee_scale_readback_result_locked(2, &response, true, false);
+    coffee_scale_readback_snapshot_locked(&snapshot);
+    assert(snapshot.status == -2 && snapshot.started && !snapshot.seen);
+    response.length = 5;
+    response.value[0] = 1;
+    response.value[1] = 9;
+    coffee_scale_readback_result_locked(3, &response, true, false);
+    response.status = -7;
+    coffee_scale_readback_result_locked(3, &response, false, true);
+    coffee_scale_readback_snapshot_locked(&snapshot);
+    assert(snapshot.seen && !snapshot.status && snapshot.attribute == 12);
+    assert(snapshot.length == 5 && snapshot.value[0] == 1 && snapshot.value[1] == 9);
+    assert(!coffee_scale_probe_busy_locked());
+    assert(!coffee_scale_readback_begin_locked(7, 12));
+    coffee_scale_probe_clear_locked(true);
+    assert(coffee_scale_readback_begin_locked(7, 16) == 3);
+    response = (coffee_scale_readback_t){ .connection = 7, .status = -5 };
+    coffee_scale_readback_result_locked(3, &response, false, true);
+    coffee_scale_readback_snapshot_locked(&snapshot);
+    assert(snapshot.status == -5 && snapshot.seen && !snapshot.attribute);
 }
 
 static void fence(void) {

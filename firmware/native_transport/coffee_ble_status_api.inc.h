@@ -57,10 +57,7 @@ static mp_obj_t status_object(void) {
     uint32_t att_ingress_count;
     uint16_t att_ingress_conn, att_ingress_attr;
     coffee_scale_att_rx_diag_t att_rx_copy;
-    int32_t cccd_read_status, cccd_read_copy_status;
-    uint16_t cccd_read_length, cccd_read_conn, cccd_read_attr;
-    uint8_t cccd_read_value[2];
-    bool cccd_read_started, cccd_read_seen;
+    coffee_scale_readback_t readback;
     coffee_scale_diag_probe_t diagnostic_probe_copy;
     uint16_t diagnostic_att_mtu_copy, diagnostic_command_cccd_copy;
     uint8_t link_diag_count_copy, link_diag_pending_origin_copy;
@@ -122,14 +119,7 @@ static mp_obj_t status_object(void) {
     att_ingress_conn = notices.ingress_connection;
     att_ingress_attr = notices.ingress_attribute;
     att_rx_copy = att_rx_diag;
-    cccd_read_status = cccd_readback_status;
-    cccd_read_copy_status = cccd_readback_copy_status;
-    cccd_read_length = cccd_readback_length;
-    cccd_read_conn = cccd_readback_conn_handle;
-    cccd_read_attr = cccd_readback_attr_handle;
-    memcpy(cccd_read_value, cccd_readback_value, sizeof(cccd_read_value));
-    cccd_read_started = cccd_readback_started;
-    cccd_read_seen = cccd_readback_result_seen;
+    coffee_scale_readback_snapshot_locked(&readback);
     coffee_scale_probe_snapshot_locked(&diagnostic_probe_copy,
         &diagnostic_att_mtu_copy, &diagnostic_command_cccd_copy);
     link_diag_count_copy = link_diag.count;
@@ -243,23 +233,23 @@ static mp_obj_t status_object(void) {
         mp_obj_new_int(att_rx_copy.notify_pullup_result));
     put(result, MP_QSTR_att_rx, att_rx);
     put(result, MP_QSTR_cccd_readback_started,
-        mp_obj_new_bool(cccd_read_started));
+        mp_obj_new_bool(readback.started));
     put(result, MP_QSTR_cccd_readback_result_seen,
-        mp_obj_new_bool(cccd_read_seen));
+        mp_obj_new_bool(readback.seen));
     put(result, MP_QSTR_cccd_readback_status,
-        mp_obj_new_int(cccd_read_status));
+        mp_obj_new_int(readback.status));
     put(result, MP_QSTR_cccd_readback_copy_status,
-        mp_obj_new_int(cccd_read_copy_status));
+        mp_obj_new_int(readback.copy_status));
     put(result, MP_QSTR_cccd_readback_length,
-        mp_obj_new_int(cccd_read_length));
+        mp_obj_new_int(readback.length));
     put(result, MP_QSTR_cccd_readback_connection_handle,
-        mp_obj_new_int(cccd_read_conn));
+        mp_obj_new_int(readback.connection));
     put(result, MP_QSTR_cccd_readback_attribute_handle,
-        mp_obj_new_int(cccd_read_attr));
+        mp_obj_new_int(readback.attribute));
     put(result, MP_QSTR_cccd_readback_byte0,
-        mp_obj_new_int(cccd_read_value[0]));
+        mp_obj_new_int(readback.value[0]));
     put(result, MP_QSTR_cccd_readback_byte1,
-        mp_obj_new_int(cccd_read_value[1]));
+        mp_obj_new_int(readback.value[1]));
     put(result, MP_QSTR_att_mtu, diagnostic_att_mtu_copy == 0 ?
         mp_const_none : mp_obj_new_int(diagnostic_att_mtu_copy));
     put(result, MP_QSTR_diagnostic_command_cccd_handle,

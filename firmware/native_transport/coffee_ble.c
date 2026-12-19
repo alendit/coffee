@@ -60,10 +60,6 @@
 #define COFFEE_BLE_SAMPLE_FRESH_MS 1000U
 #define COFFEE_BLE_ADV_BYTES 31U
 #define COFFEE_BLE_MTU_SETUP_TIMEOUT_US 5000000ULL
-#ifdef COFFEE_BLE_ATT_RX_DIAG
-#define COFFEE_BLE_DIAG_NOT_STARTED (-1)
-#define COFFEE_BLE_DIAG_PENDING (-2)
-#endif
 
 typedef enum {
     EVENT_SYNC = 1,
@@ -201,16 +197,6 @@ static bool att_trace_storage_allocating;
 static bool att_trace_storage_failed;
 static uint32_t att_trace_next_capture_id;
 static coffee_scale_link_diag_t link_diag;
-static int32_t cccd_readback_status = COFFEE_BLE_DIAG_NOT_STARTED;
-static int32_t cccd_readback_copy_status;
-static uint16_t cccd_readback_length;
-static uint16_t cccd_readback_conn_handle;
-static uint16_t cccd_readback_attr_handle;
-static uint16_t cccd_readback_expected_handle;
-static uint32_t cccd_readback_generation;
-static uint8_t cccd_readback_value[2];
-static bool cccd_readback_started;
-static bool cccd_readback_result_seen;
 
 static int coffee_ble_terminate_with_diag(
         uint16_t connection, uint32_t generation,
@@ -269,7 +255,7 @@ static void execute_diagnostic_probe(const owner_request_t *request,
     bool ready = false;
     portENTER_CRITICAL(&owner_mux);
     ready = coffee_scale_probe_start_locked(request->probe_kind, request->probe_id,
-        !tare_busy_locked() && (!cccd_readback_started || cccd_readback_result_seen),
+        !tare_busy_locked(),
         ESP_ERR_INVALID_STATE, &connection, &generation);
     portEXIT_CRITICAL(&owner_mux);
     if (!ready) return;

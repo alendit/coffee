@@ -316,7 +316,6 @@ int main(void) {{
         end = source.index("#endif", start)
         readback = source[start:end]
         self.assertIn("ble_gattc_read(connection, descriptor", readback)
-        self.assertIn("!cccd_readback_started", readback)
         self.assertNotIn("ble_gattc_write", readback)
         self.assertNotIn("BOOKOO_PLAIN_TARE", readback)
 

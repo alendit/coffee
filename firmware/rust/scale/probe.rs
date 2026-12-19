@@ -88,6 +88,7 @@ impl Owner {
     pub(super) fn probe_request(&self, kind: u32, available: bool) -> Option<u32> {
         let v = self.link_view();
         if !available
+            || self.readback.pending()
             || !v.ready
             || !v.connected
             || v.terminating
@@ -129,6 +130,7 @@ impl Owner {
         let v = self.link_view();
         let p = &mut self.probe;
         if available
+            && !self.readback.pending()
             && v.ready
             && v.connected
             && p.state == QUEUED
@@ -154,6 +156,7 @@ impl Owner {
         self.probe_mtu = 0;
         if reset_descriptor {
             self.probe_cccd = 0;
+            self.readback = Readback::EMPTY;
         }
     }
     pub(super) fn probe_descriptor(&mut self, id: u32, conn: u16, generation: u32, handle: u16) {
@@ -169,5 +172,106 @@ impl Owner {
             && v.generation == generation
             && self.probe.kind == kind
             && self.probe.matches(id, conn, generation)
+    }
+}
+
+// A successful read can be followed by a second, empty completion from
+// NimBLE. Publish only the first value or error for this subscription.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(in crate::scale) struct ReadResult {
+    status: i32,
+    copy_status: i32,
+    length: u16,
+    connection: u16,
+    attribute: u16,
+    value: [u8; 2],
+    started: bool,
+    seen: bool,
+}
+const _: () = assert!(size_of::<ReadResult>() == 20);
+
+pub(super) struct Readback {
+    generation: u32,
+    descriptor: u16,
+    pub(super) result: ReadResult,
+}
+
+impl Readback {
+    pub(super) const EMPTY: Self = Self {
+        generation: 0,
+        descriptor: 0,
+        result: ReadResult {
+            status: -1,
+            copy_status: 0,
+            length: 0,
+            connection: 0,
+            attribute: 0,
+            value: [0; 2],
+            started: false,
+            seen: false,
+        },
+    };
+    pub(super) fn pending(&self) -> bool {
+        self.result.started && !self.result.seen
+    }
+}
+
+impl Owner {
+    pub(super) fn begin_readback(&mut self, connection: u16, descriptor: u16) -> u32 {
+        let v = self.link_view();
+        if self.readback.result.started || connection != v.handle || !v.connected {
+            return 0;
+        }
+        self.readback = Readback {
+            generation: v.generation,
+            descriptor,
+            result: ReadResult {
+                started: true,
+                status: -2,
+                connection,
+                ..Readback::EMPTY.result
+            },
+        };
+        v.generation
+    }
+
+    pub(super) fn read_result(
+        &mut self,
+        generation: u32,
+        mut result: ReadResult,
+        attribute: bool,
+        submission: bool,
+    ) {
+        let v = self.link_view();
+        let read = &mut self.readback;
+        if !read.pending()
+            || result.connection != v.handle
+            || result.connection != read.result.connection
+            || generation != v.generation
+            || generation != read.generation
+        {
+            return;
+        }
+        if submission {
+            if result.status != 0 {
+                read.result.status = result.status;
+                read.result.seen = true;
+            }
+            return;
+        }
+        if attribute {
+            if result.attribute != read.descriptor {
+                return;
+            }
+        } else {
+            if result.status == 0 {
+                return;
+            }
+            result.attribute = read.descriptor;
+        }
+        result.started = true;
+        result.seen = true;
+        read.result = result;
     }
 }

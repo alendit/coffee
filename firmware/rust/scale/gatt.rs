@@ -1,5 +1,6 @@
 //! The BLE manager owns this state. NimBLE operations enqueue results
 //! for later processing and must not re-enter the manager synchronously.
+#[cfg(not(target_arch = "xtensa"))]
 use super::MaybeUninit;
 use crate::Context;
 
