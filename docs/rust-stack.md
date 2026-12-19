@@ -18,7 +18,7 @@ is the same formatter. There are 11 distinct library entries left to bound.
 
 | Fully traced entry | Allocation | Available | Standard peak | Diagnostic peak | Margin |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| UART worker, each direction | 5,120 | 4,560 | 2,112 | 2,112 | 2,448 |
+| UART worker, each direction | 5,120 | 4,560 | 2,080 | 2,080 | 2,480 |
 | UART supervisor | 4,096 | 3,536 | 1,280 | 1,280 | 2,256 |
 | Brew | 4,096 | 3,536 | 1,840 | 1,840 | 1,696 |
 | Pump | 3,584 | 3,024 | 2,432 | 2,432 | 592 |
@@ -450,8 +450,8 @@ any reentry. A successful replay gives no such bound.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 284 | 996 | 184 | 100 | 3,350 | 115 |
-| Bluetooth diagnostics | 291 | 1,003 | 191 | 100 | 3,370 | 115 |
+| Standard | 287 | 1,000 | 187 | 100 | 3,349 | 115 |
+| Bluetooth diagnostics | 294 | 1,007 | 194 | 100 | 3,369 | 115 |
 
 The additional shutdown walks contain 133 Wi-Fi functions and 73
 hardware reset functions. They share code with the platform graph.
@@ -525,7 +525,7 @@ including the semaphore call. These bounds exclude the interpreter
 and its binding frames.
 
 Each [UART worker](../firmware/rust/transport/worker.rs) uses
-864 bytes in Rust and 2,112 bytes including the linked driver calls.
+832 bytes in Rust and 2,080 bytes including the linked driver calls.
 The check requires paths through command execution, route publication,
 input processing, service, completion and the platform locks. Route
 publication uses 64 Rust bytes.
@@ -552,6 +552,12 @@ The worker releases route scratch space before parsing the next frame.
 The linked check includes startup preemption, route publication,
 pump notification and queue submission. The VM caller's live frames
 are outside this bound.
+
+The [run counters](../firmware/rust/transport/traffic.rs) use
+32 bytes for a driver event, 48 for reset and
+48 for a snapshot under the UART state lock. These are Rust
+entry bounds. Worker paths include the FIFO and latency updates.
+The snapshot bound excludes the binding and interpreter stack.
 
 The [UART history](../firmware/rust/transport/capture/history.rs) producer
 and the telemetry handoff run on the same worker stack. The verifier
@@ -733,22 +739,22 @@ flags, toolchain or ROM require fresh evidence.
 
 ### Standard
 
-Firmware `20261219085141` was built from `52b66327447148ae28da68ed794711006150a644`.
+Firmware `20261219091044` was built from `ecdddef35f1e61283b05aead63583a8d865660c2`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `aeffe18d79757ecbc457ba7a2bf637a58e25c126d2748fd0031692d4a566d6ee` |
-| `stack-checks/result.json` | `96d6341ffa41551f7fd4289172dcf5c354c8d8977c1b31cd51dea77deaac088a` |
-| `recovery.elf` | `f5ef44c7a1c813b8457d82c8c1d2a7eff8ddede2e48dbdb4d867aa5fccfd0e64` |
-| `stack-checks/recovery/result.json` | `4a36dec4bf34d4474be3395990a63ee83561b0ab70d55a732c204060f290d894` |
+| `micropython.elf` | `1748b6c5f65fa1fbc44aa0b5ed45776d2e0a854f8c3ce294efaaf298addcae55` |
+| `stack-checks/result.json` | `2660db6ab9e8fed5dce4051471d6936a66b618ab5d6f93051f61046f15178256` |
+| `recovery.elf` | `21accdb60d6f75f5b14cd181b79f2efcb45f8910b5f52066ea4dde1ef94775ce` |
+| `stack-checks/recovery/result.json` | `9166c0b19254baff1cdd06765663dfc1b798914b4c191c704a2e3055beb1068c` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261219084725` was built from `a1032132be68cd8cae1a8d67294d3c65131842fb`.
+Firmware `20261219090342` was built from `7f7a67e2bf84cee50bfd9b0bcb10dffdcd2e5b18`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `7f62140c0c2f42247b1b505e04868edd426832f13fd0f276cf6caceb0967a3ed` |
-| `stack-checks/result.json` | `1f548ca618890b9e3c0a2e80254c08adede3753794d8b76b9ca825324bae3d0b` |
-| `recovery.elf` | `de45995e5252852b06150c9e96a12ea74a1c986c516b7e666d9e3143a316bc0e` |
-| `stack-checks/recovery/result.json` | `7b8f9d15b8f1693906f5bceab60f0e3aff9e2687cdec086e67f01732f38200c8` |
+| `micropython.elf` | `b77c7d20eb302e8d7caa76aa207dc205309ee6d841fe45b841529db61083a018` |
+| `stack-checks/result.json` | `ddfe0a55a0d555df1410d71e72da91a17943993f2383259953673de1ddfa57bd` |
+| `recovery.elf` | `8e57f22c33e16f79aa06c15de5067563146ce9f6417e15379f2295826633a38e` |
+| `stack-checks/recovery/result.json` | `f6ba7cc84f56371b440a933b83438f76901c43cc2669f21d523f079df7d1d2db` |

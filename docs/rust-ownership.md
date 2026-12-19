@@ -53,8 +53,11 @@ state lock. The queue copies the bytes after the lock is released.
 [Transmission](../firmware/rust/transport/worker/transmit.rs) takes
 the target lock before checking authority. Rust handles short writes
 and records the number of bytes accepted before unlocking. A lock
-timeout records zero accepted bytes. The driver reports FIFO progress,
-supplies the clock and updates the run counters.
+timeout records zero accepted bytes. The driver reports FIFO progress
+and supplies the clock. The [run counters](../firmware/rust/transport/traffic.rs)
+track bytes, errors, loss, worker stack margins and receive-to-FIFO
+latency. Both workers update them under the UART state lock. The
+binding copies one snapshot before building the Python result.
 
 [Client admission and revocation](../firmware/rust/client/workspace.rs)
 run on the calling thread. The binding supplies fixed-size workspace
@@ -444,7 +447,7 @@ side consists only of bindings and platform operations.
 | Remaining work | Representative native implementation |
 | --- | --- |
 | Platform resource setup and cleanup, binding and UART lifecycle handoffs | [Data-plane startup](../firmware/native_transport/data_plane_startup.inc.hpp), [workspace binding](../firmware/native_transport/coffee_machine_session.inc.h), [UART lifecycle](../firmware/native_transport/coffee_uart_lifecycle.inc.h) |
-| UART run counters, stop input and fault publication | [UART supervisor](../firmware/native_transport/coffee_uart_supervisor.inc.h), [UART driver](../firmware/native_transport/coffee_uart_native_worker.inc.h) |
+| UART stop input and fault publication | [UART supervisor](../firmware/native_transport/coffee_uart_supervisor.inc.h), [UART driver](../firmware/native_transport/coffee_uart_native_worker.inc.h) |
 | Display publication and BLE callback handling | [Display owner](../firmware/native_transport/data_plane_display_owner.inc.hpp), [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) |
 
 The adapters must enforce initialization, alignment, lock scope and
@@ -466,7 +469,10 @@ split input across reads, revoke a steam edit, and check the emitted
 bytes and receipt for a stalled injection. They also check an expired
 injection, a zero-byte timeout and a complete write. The submission
 tests exercise a completion before the producer returns and a change
-of authority while waiting for the transmit lock.
+of authority while waiting for the transmit lock. Tests also read back
+the FIFO counts, the minimum stack margin across both workers and the
+first fault after a reset. The [latency tests](../tools/test_runtime_profile.py)
+exercise the production histogram at its bucket and saturation limits.
 
 The [combined replay](../tools/test_shot_storage_pipeline.py) links
 the production Rust brew worker, signal ownership, pump, recorder, storage,
