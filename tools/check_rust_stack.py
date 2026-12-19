@@ -136,6 +136,8 @@ DIRECT_IMPORTS = {
     "coffee_record_identity", "coffee_record_waiting",
     "coffee_event_available", "coffee_event_publish", "coffee_event_drop",
     "coffee_event_space", "coffee_event_send",
+    "coffee_storage_history", "coffee_storage_failure", "coffee_storage_health",
+    "coffee_storage_read", "coffee_data_plane_control_owner_wake_ui",
     "telemetry_service", "coffee_record_clock", "coffee_record_wall",
     "coffee_ble_output_stop_snapshot", "coffee_scale_startup", "coffee_scale_service",
     "coffee_capture_allocate", "coffee_capture_free", "coffee_capture_operation", "coffee_brew_trace",
@@ -218,7 +220,7 @@ RECOVERY_CALLERS = {"coffee_recovery_mount": BOARD_DRIVERS,
                     "coffee_recovery_run": RECOVERY_DRIVERS}
 RECOVERY_ROOTS = OTA_COMMON | RECOVERY_CALLERS.keys()
 ROOTS = OTA_COMMON | {
-    "coffee_event_lost", "coffee_loss_snapshot", "coffee_loss_ack", "coffee_recipes_slot",
+    "coffee_recipes_slot",
     "coffee_recipes_project", "coffee_recipes_update",
     "coffee_recipes_status", "coffee_recipes_select",
     *PRODUCERS, "coffee_receive_execute", "coffee_update_mount",
@@ -227,7 +229,7 @@ ROOTS = OTA_COMMON | {
     "coffee_data_plane_usb_ota_poc_status", "coffee_data_plane_usb_ota_poc_diagnostics",
     "coffee_ota_untracked_boot_decision",
     "coffee_telemetry_task", "coffee_telemetry_observe", "coffee_telemetry_next",
-    "coffee_storage_task", "coffee_storage_route",
+    "coffee_storage_task", "coffee_storage_take", "coffee_storage_deliver",
     "coffee_db_apply",
     "coffee_display_link", "coffee_display_validate", "coffee_display_next", "coffee_display_paint",
     "coffee_touch_task", "coffee_touch_history",

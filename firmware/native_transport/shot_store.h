@@ -617,11 +617,11 @@ void coffee_shot_store_test_set_insert_timing_hook(
 int coffee_shot_store_open(coffee_shot_store_t *store, const char *path);
 void coffee_shot_store_close(coffee_shot_store_t *store);
 /* Stage raw readings in TEMP SQLite tables and persist history when it closes. */
+#ifndef ESP_PLATFORM
 int coffee_shot_store_apply_event(coffee_shot_store_t *store,
                                   const coffee_shot_event_t *event);
 int coffee_shot_store_apply_loss(coffee_shot_store_t *store,
                                  const coffee_shot_loss_t *loss);
-#ifndef ESP_PLATFORM
 bool coffee_shot_event_has_minimum_duration(
     const coffee_shot_event_t *event);
 #endif

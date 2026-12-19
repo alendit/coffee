@@ -575,7 +575,6 @@ ShotRecipes s_recipes;
 static PumpOwner s_pump;
 static BrewObservationOwner s_brew_observations;
 static uint32_t s_telemetry_high_water;
-static uint32_t s_shot_admission_dropped;
 coffee_pressure_status_t s_pressure_status = {};
 char s_runtime_id[65] = {};
 char s_firmware_revision[128] = {};

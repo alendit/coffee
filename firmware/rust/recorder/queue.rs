@@ -10,6 +10,8 @@ use crate::{
 
 pub(super) struct Ledger {
     loss: ShotLoss,
+    #[cfg(any(target_arch = "xtensa", feature = "delivery-host"))]
+    history: u32,
     pub high_water: u32,
     pub dropped: u32,
 }
@@ -17,9 +19,17 @@ pub(super) struct Ledger {
 impl Ledger {
     pub(super) const EMPTY: Self = Self {
         loss: ShotLoss::EMPTY,
+        #[cfg(any(target_arch = "xtensa", feature = "delivery-host"))]
+        history: 0,
         high_water: 0,
         dropped: 0,
     };
+
+    #[cfg(any(target_arch = "xtensa", feature = "delivery-host"))]
+    pub(super) fn advance_history(&mut self) -> u32 {
+        self.history = self.history.wrapping_add(1).max(1);
+        self.history
+    }
 
     fn pending(&self) -> bool {
         self.loss.revision != 0

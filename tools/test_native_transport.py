@@ -3378,7 +3378,6 @@ ShotRecipes s_recipes;
 QueueHandle_t s_shot_event_queue = nullptr;
 QueueHandle_t s_resource_ready_queue = nullptr;
 QueueHandle_t s_telemetry_queue = nullptr;
-uint32_t s_shot_admission_dropped;
 uint32_t s_storage_errors;
 uint32_t s_telemetry_high_water;
 uint32_t s_telemetry_dropped;

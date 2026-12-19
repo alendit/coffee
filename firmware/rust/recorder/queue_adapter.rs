@@ -51,7 +51,7 @@ pub(super) fn receipt(event: &ShotEvent, depth: Option<u32>) {
 }
 
 #[inline(always)]
-pub(super) fn latch(event: &ShotEvent, dropped: bool) -> u32 {
+pub(crate) fn latch(event: &ShotEvent, dropped: bool) -> u32 {
     locked(|q, _| {
         let generation = q.latch(event, dropped);
         publish(q);
@@ -59,25 +59,40 @@ pub(super) fn latch(event: &ShotEvent, dropped: bool) -> u32 {
     })
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 extern "C" fn coffee_event_lost(event: &ShotEvent) -> u32 {
     latch(event, false)
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn coffee_loss_snapshot(out: &mut MaybeUninit<ShotLoss>) -> bool {
-    locked(|q, _| {
-        let Some(snapshot) = q.snapshot() else {
-            return false;
-        };
-        out.write(*snapshot);
-        true
-    })
+pub(crate) fn snapshot(out: &mut MaybeUninit<ShotLoss>) -> Option<&mut ShotLoss> {
+    locked(|q, _| q.snapshot().map(|pending| out.write(*pending)))
 }
 
+pub(crate) fn acknowledge(generation: u32, revision: u32) -> bool {
+    locked(|q, _| q.acknowledge(generation, revision))
+}
+
+#[cfg(any(target_arch = "xtensa", feature = "delivery-host"))]
+pub(crate) fn history() {
+    unsafe extern "C" {
+        fn coffee_storage_history(revision: u32);
+        safe fn coffee_data_plane_control_owner_wake_ui();
+    }
+    locked(|q, _| unsafe { coffee_storage_history(q.advance_history()) });
+    coffee_data_plane_control_owner_wake_ui();
+}
+
+#[cfg(not(target_arch = "xtensa"))]
+#[unsafe(no_mangle)]
+extern "C" fn coffee_loss_snapshot(out: &mut MaybeUninit<ShotLoss>) -> bool {
+    snapshot(out).is_some()
+}
+
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 extern "C" fn coffee_loss_ack(generation: u32, revision: u32) -> bool {
-    locked(|q, _| q.acknowledge(generation, revision))
+    acknowledge(generation, revision)
 }
 
 #[cfg(not(target_arch = "xtensa"))]

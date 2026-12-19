@@ -149,7 +149,7 @@ class StartupDiagnosticsNativeTests(unittest.TestCase):
         self.assertIn("sqlite_store_ready", shot_store)
 
         storage_start = source.index("bool initialize_storage(")
-        storage_end = source.index("\nvoid shot_store_failed(", storage_start)
+        storage_end = source.index("\n}", storage_start)
         storage = source[storage_start:storage_end]
         self.assertLess(storage.index("storage_mount_enter"),
                         storage.index("mount_storage()"))

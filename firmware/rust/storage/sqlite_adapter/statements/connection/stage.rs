@@ -24,6 +24,20 @@ impl Store {
     }
 }
 
+impl Store {
+    #[cfg(any(target_arch = "xtensa", feature = "delivery-host"))]
+    #[inline(always)]
+    pub(in crate::storage) fn apply(
+        &mut self,
+        event: Option<&ShotEvent>,
+        loss: Option<&ShotLoss>,
+    ) -> i32 {
+        // The task and owner pair is checked for each admission.
+        unsafe { coffee_db_apply(self.task, self.owner, event, loss) }
+    }
+}
+
+#[inline(never)]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_db_apply(
     task: Handle,

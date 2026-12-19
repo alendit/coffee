@@ -74,4 +74,6 @@ alignas(8) unsigned char s_host_sqlite_heap[kSqliteHeapBytes];
 
 #include "shot_store_lifecycle.inc.hpp"
 
+#ifndef ESP_PLATFORM
 #include "shot_store_event_api.inc.hpp"
+#endif

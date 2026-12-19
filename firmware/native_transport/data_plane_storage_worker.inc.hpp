@@ -9,34 +9,30 @@ bool storage_capture(StorageFiles &files, bool mounted) {
     return true;
 }
 
-// Borrow queue scratch only for this turn.
+extern "C" bool coffee_storage_read(coffee_shot_event_t *out, bool peek) {
+    if (!s_shot_event_queue) return false;
+    return (peek ? xQueuePeek(s_shot_event_queue, out, 0) :
+                   xQueueReceive(s_shot_event_queue, out, 0)) == pdTRUE;
+}
+
+extern "C" bool coffee_storage_take(coffee_shot_store_t *, coffee_shot_event_t *, bool *);
+
+// The task owns both disjoint PSRAM slots for this synchronous delivery.
 __attribute__((noinline))
 bool storage_shot_event(ShotStorage &storage, bool &waiting_close) {
     auto &event = storage.files.event_slot();
-    if (!s_shot_event_queue) return false;
-    // The worker is the sole consumer. Leave a second close in FIFO
-    // order until the prior fit releases its slot.
-    if (coffee_db_fit_pending(&storage.db)) {
-        if (xQueuePeek(s_shot_event_queue, &event, 0) != pdTRUE) return false;
-        if (event.type == COFFEE_SHOT_EVENT_THERMAL &&
-            event.thermal.phase == COFFEE_SHOT_THERMAL_CLOSE) {
-            waiting_close = true;
-            return false;
-        }
-    }
-    if (xQueueReceive(s_shot_event_queue, &event, 0) != pdTRUE) return false;
+    if (!coffee_storage_take(&storage.db, &event, &waiting_close)) return false;
     storage_set_operation("shot-record");
-    process_shot_store_event(storage, event);
+    deliver_shot(storage, &event);
     return true;
 }
 
 __attribute__((noinline))
 bool storage_shot_loss(ShotStorage &storage) {
-    if (process_shot_loss_latch(storage)) {
-        storage_set_operation("shot-loss-recovery");
-        return true;
-    }
-    return false;
+    if (!s_shot_event_queue || uxQueueMessagesWaiting(s_shot_event_queue) != 0 ||
+        !deliver_shot(storage, nullptr)) return false;
+    storage_set_operation("shot-loss-recovery");
+    return true;
 }
 
 __attribute__((noinline))

@@ -20,7 +20,6 @@ extern "C" bool coffee_data_plane_status(coffee_data_plane_status_t *status) {
     status->storage_dropped_records = storage_dropped;
     status->shot_queue_depth = shot_depth;
     status->resource_history_queue_depth = resource_depth;
-    status->shot_admission_dropped = s_shot_admission_dropped;
     status->storage_errors = s_storage_errors;
     status->telemetry_queue_high_water = s_telemetry_high_water;
     status->telemetry_dropped_records = s_telemetry_dropped;

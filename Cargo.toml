@@ -10,7 +10,9 @@ publish = false
 # Link the production brew signal owner to the host UART and lock adapter.
 signal-host = []
 # Run the production brew worker with its real signal, pump and storage owners.
-machine-host = ["signal-host", "pump-host", "lifecycle-host", "event-host"]
+machine-host = ["signal-host", "pump-host", "lifecycle-host", "delivery-host"]
+# Run queue delivery and SQLite recovery together with platform substitutes.
+delivery-host = ["event-host", "sqlite-host"]
 # Use the production storage queue and loss ledger with simulated FreeRTOS I/O.
 event-host = ["record-host"]
 # Replay telemetry delivery against the shared pump and recipe lock.

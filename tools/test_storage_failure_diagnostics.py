@@ -54,7 +54,7 @@ class StorageFailureDiagnosticTests(unittest.TestCase):
             'extern "C" bool coffee_data_plane_resource_submit(')
         capture_writer = extract(source, "void write_record(",
                                  "bool initialize_shot_store(")
-        shot_failure = extract_function(source, "void shot_store_failed(")
+        shot_failure = extract_function(source, 'extern "C" void coffee_storage_failure(')
         harness = r'''#include "data_plane.h"
 #include "shot_store.h"
 #include "coffee_sqlite_vfs.h"
@@ -130,8 +130,6 @@ static size_t diagnostic_fwrite(const void *, size_t, size_t count, FILE *) {
     return count;
 }
 static int diagnostic_ferror(FILE *) { return s_stream_error ? 1 : 0; }
-static void coffee_event_lost(const coffee_shot_event_t *) {}
-static void set_shot_store_health(uint8_t, const char *) {}
 ''' + diagnostics + snapshot + r'''
 #define fwrite diagnostic_fwrite
 #define ferror diagnostic_ferror
@@ -196,8 +194,7 @@ int main() {
     const int rc = sqlite3_exec(db, "INSERT INTO t VALUES(1)", nullptr,
                                  nullptr, nullptr);
     assert((rc & 0xff) == SQLITE_IOERR);
-    coffee_shot_event_t event = {};
-    shot_store_failed(storage, event, rc);
+    coffee_storage_failure(&storage.db, rc);
     assert(coffee_data_plane_storage_failure_diagnostics(&snapshot_copy));
     const coffee_shot_store_storage_failure_t first_sqlite =
         snapshot_copy.first_shot_store_failure;

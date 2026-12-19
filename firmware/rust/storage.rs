@@ -7,6 +7,10 @@ mod admission;
 mod database;
 #[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
 mod debug;
+#[cfg(any(target_arch = "xtensa", feature = "delivery-host"))]
+mod delivery;
+#[cfg(any(target_arch = "xtensa", feature = "delivery-host"))]
+mod delivery_adapter;
 mod events;
 #[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
 mod fit;

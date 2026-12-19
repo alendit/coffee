@@ -7,8 +7,9 @@ const _: () = {
     assert!(align_of::<Calibration>() <= align_of::<u64>());
 };
 
+#[inline(never)]
 #[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_db_fit_begin(
+pub(super) unsafe extern "C" fn coffee_db_fit_begin(
     owner: Handle,
     slot: *mut Calibration,
     bytes: usize,

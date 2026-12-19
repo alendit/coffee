@@ -71,7 +71,11 @@ impl Access {
         unsafe { self.recipes.as_mut() }
     }
 
-    #[cfg(any(target_arch = "xtensa", feature = "lifecycle-host"))]
+    #[cfg(any(
+        target_arch = "xtensa",
+        feature = "lifecycle-host",
+        feature = "delivery-host"
+    ))]
     pub(crate) fn delivery_counts(&mut self) -> (&mut u32, &mut u32) {
         // Both counters are disjoint and protected by the same data-plane lock.
         unsafe { (self.high_water.as_mut(), self.dropped.as_mut()) }

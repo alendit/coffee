@@ -20,10 +20,10 @@ extern "C" bool coffee_event_send(const coffee_shot_event_t *event, uint32_t *de
     return true;
 }
 
+#ifndef ESP_PLATFORM
 extern "C" uint32_t coffee_event_lost(const coffee_shot_event_t *);
 extern "C" bool coffee_loss_snapshot(coffee_shot_loss_t *);
 extern "C" bool coffee_loss_ack(uint32_t, uint32_t);
-#ifndef ESP_PLATFORM
 extern "C" bool coffee_event_emit(coffee_shot_event_t *);
 extern "C" void coffee_event_reset();
 #endif

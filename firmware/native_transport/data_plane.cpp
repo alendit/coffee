@@ -196,7 +196,6 @@ coffee_pump_link_status_t s_pump_link_status = {};
 coffee_pressure_status_t s_pressure_status = {};
 bool s_pump_startup_telemetry_safe = false;
 bool s_pump_strength_initialized = false;
-uint32_t s_shot_admission_dropped = 0;
 QueueHandle_t s_log_queue = nullptr;
 QueueHandle_t s_resource_free_queue = nullptr;
 QueueHandle_t s_resource_ready_queue = nullptr;
@@ -291,7 +290,6 @@ uint64_t now_us() {
 #include "data_plane_ota_state.inc.hpp"
 #include "data_plane_log_catalog.inc.hpp"
 #include "data_plane_shot_store_init.inc.hpp"
-#include "data_plane_shot_loss_storage.inc.hpp"
 #include "data_plane_temperature_learning_storage.inc.hpp"
 #include "data_plane_shot_store_events.inc.hpp"
 #include "data_plane_shot_request.inc.hpp"
@@ -513,7 +511,6 @@ extern "C" bool coffee_data_plane_start(void) {
             s_status.shot_queue_capacity = kShotEventQueueDepth;
             s_status.shot_queue_last_drop_event = 0;
             s_status.shot_queue_last_drop_us = 0;
-            s_shot_admission_dropped = 0;
             s_status.shot_admission_dropped = 0;
             s_display_task_ready = false;
             s_touch_task_ready = false;

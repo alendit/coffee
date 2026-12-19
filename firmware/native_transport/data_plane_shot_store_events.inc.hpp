@@ -1,51 +1,26 @@
-
-
-void shot_history_revision_advance() {
-    portENTER_CRITICAL(&s_lock);
-    ++s_status.shot_history_revision;
-    if (s_status.shot_history_revision == 0)
-        ++s_status.shot_history_revision;
-    s_snapshot.shot_history_revision = s_status.shot_history_revision;
-    portEXIT_CRITICAL(&s_lock);
-    coffee_data_plane_control_owner_wake_ui();
+// Both fields are copied under the data-plane lock. The storage owner
+// wakes the UI after the lock is released.
+extern "C" void coffee_storage_history(uint32_t revision) {
+    s_status.shot_history_revision = revision;
+    s_snapshot.shot_history_revision = revision;
 }
 
-__attribute__((noinline))
-bool process_shot_store_event(ShotStorage &storage, coffee_shot_event_t &event) {
-    if (!storage.db.ready) return false;
-    auto &loss = storage.files.loss_slot();
-    const auto route = coffee_storage_route(&event, coffee_loss_snapshot(&loss) ? &loss : nullptr);
-    if (route == COFFEE_SQL_RECOVER_LOSS) {
-        const bool stored = process_shot_loss_snapshot(storage, loss);
-        if (stored) shot_history_revision_advance();
-        return stored;
-    }
-    int rc = coffee_shot_store_apply_event(&storage.db, &event);
-    if (rc == COFFEE_SHOT_STORE_ADMISSION_DROPPED) {
-        portENTER_CRITICAL(&s_lock);
-        if (s_shot_admission_dropped != UINT32_MAX)
-            ++s_shot_admission_dropped;
-        s_status.shot_admission_dropped = s_shot_admission_dropped;
-        portEXIT_CRITICAL(&s_lock);
-        return true;
-    }
-    if (rc != SQLITE_OK) {
-        shot_store_failed(storage, event, rc);
-        return false;
-    }
-    if (route == COFFEE_SQL_PUBLISH_HISTORY) shot_history_revision_advance();
-    if (route == COFFEE_SQL_SCHEDULE_FIT) {
-        return coffee_db_fit_begin(&storage.db, &storage.query, sizeof(storage.query), &event);
-    }
-    return true;
+extern "C" void coffee_storage_failure(coffee_shot_store_t *store, int result) {
+    record_first_shot_store_failure(result,
+        coffee_shot_store_extended_error(store, result));
 }
 
-__attribute__((noinline))
-bool process_shot_loss_latch(ShotStorage &storage) {
-    if (!storage.db.ready ||
-        s_shot_event_queue == nullptr ||
-        uxQueueMessagesWaiting(s_shot_event_queue) != 0) return false;
-    auto &loss = storage.files.loss_slot();
-    if (!coffee_loss_snapshot(&loss)) return false;
-    return process_shot_loss_snapshot(storage, loss);
+extern "C" void coffee_storage_health(const coffee_shot_store_t *store,
+        uint8_t state, const char *fallback) {
+    set_shot_store_health(state, store->error[0] ? store->error : fallback);
+}
+
+extern "C" bool coffee_storage_deliver(coffee_shot_store_t *, void *, uint64_t *,
+    const coffee_shot_event_t *, coffee_shot_loss_t *);
+
+static inline __attribute__((always_inline))
+bool deliver_shot(ShotStorage &storage, const coffee_shot_event_t *event) {
+    static_assert(sizeof(storage.query) >= COFFEE_SHOT_QUERY_BYTES, "fit arena");
+    return coffee_storage_deliver(&storage.db, &storage.query, &storage.retry_at_us,
+                                  event, &storage.files.loss_slot());
 }

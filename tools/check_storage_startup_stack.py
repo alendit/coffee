@@ -67,15 +67,13 @@ FUNCTION_MATCHERS = {
     "mbedtls_sha256_finish": lambda name: name == "mbedtls_sha256_finish",
     "stdio_fwrite": lambda name: name == "_fwrite_r",
     "stdio_fclose": lambda name: name == "fclose",
-    # Xtensa nm may leave an IPA `.isra` clone mangled, without the source
-    # signature's opening parenthesis. Keep selecting the compiled owner body
-    # instead of silently losing its frame and its required call edges.
-    "process_shot_store_event": lambda name: "process_shot_store_event" in name,
+    "coffee_storage_take": lambda name: name == "coffee_storage_take",
+    "coffee_storage_deliver": lambda name: name == "coffee_storage_deliver",
+    "recover_delivery": lambda name: name == "<coffee::storage::delivery_adapter::Delivery>::recover",
+    "report_delivery": lambda name: name == "<coffee::storage::delivery_adapter::Delivery>::report",
+    "coffee_storage_health": lambda name: name == "coffee_storage_health",
     "temperature_fit_after_close": lambda name:
         "temperature_fit_after_close(" in name,
-    "process_shot_loss_latch": lambda name: "process_shot_loss_latch(" in name,
-    "process_shot_loss_snapshot": lambda name:
-        "process_shot_loss_snapshot(" in name,
     "process_shot_request": lambda name: "process_shot_request(" in name,
     "coffee_db_selection": lambda name: name == "coffee_db_selection",
     "storage_capture": lambda name: "storage_capture(" in name,
@@ -123,8 +121,6 @@ FUNCTION_MATCHERS = {
     "journal_select": lambda name: name == "coffee::ota::record::select",
     "ota_record_valid": lambda name: name == "coffee_ota_record_valid",
     "ota_record_crc32": lambda name: name == "coffee_ota_record_crc32",
-    "coffee_shot_store_apply_event": lambda name: name == "coffee_shot_store_apply_event",
-    "coffee_shot_store_apply_loss": lambda name: name == "coffee_shot_store_apply_loss",
     "coffee_db_fit_next": lambda name: name == "coffee_db_fit_next",
     "coffee_db_fit_begin": lambda name: name == "coffee_db_fit_begin",
     "coffee_shot_store_temperature_learning_load": lambda name: name == "coffee_shot_store_temperature_learning_load",
@@ -171,19 +167,17 @@ COMPILED_FRAME_BUDGETS = {
     "resource_rotate_current": 128,
     "resource_sync_and_close": 128,
     "refresh_catalog": 1280,
-    "process_shot_store_event": 1024,
+    "coffee_storage_take": 128,
+    "coffee_storage_deliver": 128,
+    "recover_delivery": 128,
+    "report_delivery": 128,
+    "coffee_storage_health": 128,
     # The thermal close fitter is worker-only and must not inflate the always-on
     # event handler frame. Its target frame is checked with the recovery path.
     "temperature_fit_after_close": 256,
-    # The exact 20261018133726 ELF uses 1584 B here; keep 80 B of bounded
-    # headroom while the complete guarded owner chain remains far below reserve.
-    "process_shot_loss_latch": 1664,
-    "process_shot_loss_snapshot": 896,
     "process_shot_request": 512,
     "coffee_db_query": 512,
     "coffee_db_selection": 128,
-    "coffee_shot_store_apply_event": 1024,
-    "coffee_shot_store_apply_loss": 1024,
     "coffee_db_fit_next": 512,
     "coffee_db_fit_begin": 256,
     "coffee_shot_store_temperature_learning_load": 128,
@@ -232,19 +226,19 @@ CALL_EDGES = (
     ("storage_shot_service", "storage_shot_event"),
     ("storage_shot_service", "storage_shot_loss"),
     ("storage_shot_service", "storage_shot_query"),
-    ("storage_shot_event", "process_shot_store_event"),
-    ("process_shot_store_event", "coffee_shot_store_apply_event"),
-    ("process_shot_store_event", "process_shot_loss_snapshot"),
+    ("storage_shot_event", "coffee_storage_take"),
+    ("storage_shot_event", "coffee_storage_deliver"),
+    ("storage_shot_loss", "coffee_storage_deliver"),
+    ("coffee_storage_deliver", "coffee_db_apply"),
+    ("coffee_storage_deliver", "recover_delivery"),
+    ("coffee_storage_deliver", "report_delivery"),
+    ("coffee_storage_deliver", "coffee_db_fit_begin"),
+    ("recover_delivery", "coffee_db_apply"),
+    ("recover_delivery", "report_delivery"),
+    ("report_delivery", "coffee_storage_health"),
+    ("coffee_storage_health", "set_shot_store_health"),
     ("storage_shot_service", "temperature_fit_after_close"),
     ("temperature_fit_after_close", "coffee_db_fit_next"),
-    ("process_shot_store_event", "coffee_db_fit_begin"),
-    ("process_shot_loss_latch", "process_shot_loss_snapshot"),
-    ("process_shot_loss_snapshot", "coffee_shot_store_apply_loss"),
-    ("process_shot_loss_snapshot", "set_shot_store_health"),
-    ("coffee_shot_store_apply_event", "coffee_db_apply"),
-    ("coffee_shot_store_apply_loss", "coffee_db_apply"),
-    ("process_shot_store_event", "set_shot_store_health"),
-    ("storage_shot_loss", "process_shot_loss_latch"),
     ("storage_shot_query", "process_shot_request"),
     ("process_shot_request", "coffee_db_query"),
     ("initialize_shot_store", "coffee_db_selection"),
@@ -280,9 +274,8 @@ ADMISSION_PATHS = (
     ("coffee_db_apply",) + SQL_EXECUTE,
     ("coffee_db_apply", "sqlite3_step"),
 )
-SHOT_EVENT_SQL_PATHS = tuple(
-    ("coffee_shot_store_apply_event",) + path for path in ADMISSION_PATHS
-)
+DELIVERY_FAILURE = ("report_delivery", "coffee_storage_health", "set_shot_store_health")
+SHOT_EVENT_SQL_PATHS = ADMISSION_PATHS + (DELIVERY_FAILURE, ("coffee_db_fit_begin",))
 
 SHOT_THERMAL_FIT_PATHS = (
     ("temperature_fit_after_close", "coffee_db_fit_next")
@@ -291,10 +284,8 @@ SHOT_THERMAL_FIT_PATHS = (
 )
 
 
-SHOT_LOSS_PATHS = (
-    *(("process_shot_loss_snapshot", "coffee_shot_store_apply_loss") + path
-      for path in ADMISSION_PATHS),
-    ("process_shot_loss_snapshot", "set_shot_store_health"),
+SHOT_LOSS_PATHS = tuple(
+    ("recover_delivery",) + path for path in ADMISSION_PATHS + (DELIVERY_FAILURE,)
 )
 
 
@@ -552,10 +543,6 @@ def _source_callers():
              'extern "C" int coffee_shot_store_open('),),
         "process_shot_request": (
             ("data_plane_shot_request.inc.hpp", "void process_shot_request("),),
-        "coffee_shot_store_apply_event": (
-            ("shot_store_event_api.inc.hpp", 'extern "C" int coffee_shot_store_apply_event('),),
-        "coffee_shot_store_apply_loss": (
-            ("shot_store_event_api.inc.hpp", 'extern "C" int coffee_shot_store_apply_loss('),),
     }
 
 
@@ -695,21 +682,23 @@ DEBUG_QUERIES = ("coffee_debug_store",)
 def _shot_event_owner_depth(frame_sizes, steady_outer_depth):
     common = sum(frame_sizes[name] for name in (
         "storage_shot_service", "storage_shot_event",
-        "process_shot_store_event"))
+        "coffee_storage_deliver"))
     event_path = _max_compiled_path_depth(frame_sizes, SHOT_EVENT_SQL_PATHS)
     close_fit_path = _max_compiled_path_depth(
         frame_sizes, SHOT_THERMAL_FIT_PATHS)
     return steady_outer_depth + max(common + event_path,
+        frame_sizes["storage_shot_service"] + frame_sizes["storage_shot_event"]
+        + frame_sizes["coffee_storage_take"],
         frame_sizes["storage_shot_service"] + close_fit_path)
 
 
 def _shot_loss_owner_depth(frame_sizes, steady_outer_depth):
     event_common = sum(frame_sizes[name] for name in (
         "storage_shot_service", "storage_shot_event",
-        "process_shot_store_event"))
+        "coffee_storage_deliver"))
     latch_common = sum(frame_sizes[name] for name in (
         "storage_shot_service", "storage_shot_loss",
-        "process_shot_loss_latch"))
+        "coffee_storage_deliver"))
     return max(event_common, latch_common) + \
         _max_compiled_path_depth(frame_sizes, SHOT_LOSS_PATHS) + steady_outer_depth
 
@@ -745,10 +734,6 @@ def _check_source_invariants(source, shot_store_source):
         r"bool\s+storage_shot_loss\s*\(",
         r"__attribute__\s*\(\(\s*noinline\s*\)\)\s*"
         r"bool\s+storage_shot_query\s*\(",
-        r"__attribute__\s*\(\(\s*noinline\s*\)\)\s*"
-        r"bool\s+process_shot_store_event\s*\(",
-        r"__attribute__\s*\(\(\s*noinline\s*\)\)\s*"
-        r"bool\s+process_shot_loss_latch\s*\(",
         r"__attribute__\s*\(\(\s*noinline\s*\)\)\s*"
         r"void\s+process_shot_request\s*\(",
         r"__attribute__\s*\(\(\s*noinline\s*\)\)\s*"
@@ -980,7 +965,8 @@ def _check_elf(elf, toolchain_dir, rust=None):
     source_callers = _source_callers()
     caller_edges = {}
     for caller, callee in CALL_EDGES:
-        if caller in ("journal_load", "journal_read", "journal_select", "ota_record_valid"):
+        if caller in ("journal_load", "journal_read", "journal_select", "ota_record_valid",
+                      "coffee_storage_deliver", "recover_delivery", "report_delivery"):
             # The Rust ABI may schedule argument moves between loading a
             # callee and CALLX8. Resolve the register on all incoming edges.
             address, size, name = symbols[caller]
@@ -1088,7 +1074,8 @@ def _check_elf(elf, toolchain_dir, rust=None):
     frame_sizes["storage_dispatch"] += owner
     # Charge all live Rust frames at the deepest platform transition,
     # including network setup, join, and release of the final block.
-    for name in ("coffee_receive_execute", "coffee_update_mount"):
+    for name in ("coffee_receive_execute", "coffee_update_mount",
+                 "coffee_storage_take", "coffee_db_fit_begin"):
         frame_sizes[name] = max(rust["entry_peaks_bytes"][name],
                                 rust["retained_at_callback_bytes"][name])
     for entry in ("coffee_db_apply", *RECIPE_QUERIES, *LEARNING_QUERIES, *DEBUG_QUERIES, *HISTORY_QUERIES):

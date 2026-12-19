@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import unittest
 from tools.rust_host import rust_link_args
-from tools.native_source import read_native_source
+from tools.native_source import extract_function, read_native_source
 
 from tools.stage_sqlite import stage
 
@@ -654,20 +654,14 @@ int main() {
             ], cwd=ROOT, text=True, capture_output=True, timeout=120)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             data_plane_source = read_native_source("data_plane.cpp")
-            history_revision_start = data_plane_source.index(
-                "void shot_history_revision_advance() {")
-            fit_start = data_plane_source.index(
-                "static void __attribute__((noinline)) temperature_fit_after_close(")
-            fit_temperature_end = data_plane_source.index(
-                "void shot_history_revision_advance() {", fit_start)
-            process_start = data_plane_source.index(
-                "__attribute__((noinline))\nbool process_shot_store_event(",
-                fit_start)
-            process_end = data_plane_source.index(
-                "__attribute__((noinline))\nbool process_shot_loss_latch(",
-                process_start)
-            fit_helpers = data_plane_source[fit_start:fit_temperature_end] + \
-                data_plane_source[history_revision_start:process_end]
+            fit_helpers = "\n".join((
+                extract_function(data_plane_source, 'extern "C" void coffee_brew_enter('),
+                extract_function(data_plane_source, 'extern "C" void coffee_brew_leave('),
+                '#include "data_plane_record_clock.inc.hpp"',
+                '#include "data_plane_record_queue.inc.hpp"',
+                '#include "data_plane_temperature_learning_storage.inc.hpp"',
+                '#include "data_plane_shot_store_events.inc.hpp"',
+            ))
             fit_types = '#include "shot_storage.hpp"\n'
             fit_support = r'''
 #include "coffee_text.h"
@@ -676,7 +670,6 @@ coffee_shot_store_t &test_database() { return storage.db; }
 static bool s_temperature_learning_reset_unresolved = false;
 static bool s_temperature_learning_loaded = false;
 static coffee_temperature_learning_state_t s_temperature_learning_state = {};
-static uint32_t s_shot_admission_dropped = 0;
 static coffee_data_plane_status_t s_status = {};
 static coffee_machine_snapshot_t s_snapshot = {};
 static uint32_t s_test_history_wakes = 0;
@@ -685,12 +678,27 @@ static bool s_test_e2e_tail_revision_seen = false;
 static int s_lock = 0;
 #define portENTER_CRITICAL(lock) ((void)(lock))
 #define portEXIT_CRITICAL(lock) ((void)(lock))
-static bool coffee_loss_snapshot(coffee_shot_loss_t *) { return false; }
-static bool process_shot_loss_snapshot(ShotStorage &, const coffee_shot_loss_t &) {
-    return false;
-}
+#include <sys/time.h>
+#include "shot_recipes.hpp"
+#include "brew_pump_decision.hpp"
+#include "brew_observations.hpp"
+static ShotRecipes s_recipes;
+static PumpOwner s_pump;
+static BrewObservationOwner s_brew_observations;
+static uint32_t s_telemetry_high_water;
+static char s_runtime_id[COFFEE_SHOT_RUNTIME_BYTES] = {};
+static char s_firmware_revision[COFFEE_SHOT_FIRMWARE_BYTES] = {};
+static char s_profile_revision[COFFEE_SHOT_PROFILE_BYTES] = {};
+static void esp_fill_random(void *, size_t) { abort(); }
+static uint64_t now_us() { return 1000000; }
+static void *s_shot_event_queue = nullptr;
+static const int pdTRUE = 1;
+static int xQueueSend(void *, const coffee_shot_event_t *, int) { abort(); }
+static uint32_t uxQueueMessagesWaiting(void *) { abort(); }
+static uint32_t uxQueueSpacesAvailable(void *) { abort(); }
+static void record_first_shot_store_failure(int, int) { abort(); }
+static void set_shot_store_health(uint8_t, const char *) { abort(); }
 void coffee_data_plane_control_owner_wake_ui() { ++s_test_history_wakes; }
-static void shot_store_failed(ShotStorage &, const coffee_shot_event_t &, int) {}
 static void set_temperature_learning_status(
     const coffee_temperature_learning_state_t *state, bool loaded,
     const char *error) {
@@ -707,8 +715,7 @@ int coffee_data_plane_process_shot_event(
     const uint32_t revision_before = s_status.shot_history_revision;
     if (store != &storage.db) return -1;
     s_temperature_learning_state = *state;
-    coffee_shot_event_t queued = *event;
-    const bool processed = process_shot_store_event(storage, queued);
+    const bool processed = deliver_shot(storage, event);
     if (coffee_db_fit_pending(&storage.db)) {
         // A second close and a stale arena cannot consume the first fit.
         if (coffee_db_fit_begin(&storage.db, &storage.query, sizeof(storage.query), event) ||
@@ -770,7 +777,7 @@ bool coffee_data_plane_history_revision_witness() {
                 str(NATIVE / "shot_recorder.cpp"),
                 str(NATIVE / "shot_store.cpp"),
                 str(NATIVE / "coffee_sqlite_vfs.cpp"),
-                *rust_link_args(feature="sqlite-host"),
+                *rust_link_args(feature="delivery-host"),
                 str(sqlite_object),
                 "-o", str(executable),
             ]

@@ -194,12 +194,12 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
         frames.update({
             "storage_shot_service": 1,
             "storage_shot_event": 2,
-            "process_shot_store_event": 3,
+            "coffee_storage_take": 2,
+            "coffee_storage_deliver": 3,
             "storage_shot_loss": 2,
-            "process_shot_loss_latch": 3,
-            "process_shot_loss_snapshot": 4,
-            "coffee_shot_store_apply_event": 5,
-            "coffee_shot_store_apply_loss": 6,
+            "recover_delivery": 4,
+            "report_delivery": 5,
+            "coffee_storage_health": 6,
             "coffee_db_apply": 192,
             "sqlite3_step": 21,
             "sqlite3_prepare_v2": 23,
@@ -259,7 +259,8 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
         frames.update({
             "storage_shot_service": 32,
             "storage_shot_event": 32,
-            "process_shot_store_event": 64,
+            "coffee_storage_take": 2,
+            "coffee_storage_deliver": 64,
             "temperature_fit_after_close": 100,
             "coffee_db_fit_next": 50,
             "sqlite3_step": 112,
@@ -383,15 +384,16 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
         })
         self.assertEqual(_frame_budget_failures(frames), ())
 
-    def test_loss_latch_budget_accepts_exact_elf_and_rejects_growth(self):
-        frames = dict(COMPILED_FRAME_BUDGETS)
-        frames["process_shot_loss_latch"] = 1584
-        self.assertEqual(_frame_budget_failures(frames), ())
-
-        frames["process_shot_loss_latch"] = 1665
-        self.assertEqual(
-            _frame_budget_failures(frames),
-            (("process_shot_loss_latch", 1665, 1664),))
+    def test_loss_delivery_charges_both_routes_and_error_reporting(self):
+        frames = {name: 0 for path in SHOT_LOSS_PATHS for name in path}
+        frames.update(storage_shot_service=32, storage_shot_event=64,
+                      storage_shot_loss=32, coffee_storage_deliver=80,
+                      recover_delivery=32, report_delivery=48,
+                      coffee_storage_health=32, set_shot_store_health=112)
+        self.assertEqual(_shot_loss_owner_depth(frames, 16), 416)
+        frames["storage_shot_loss"] = 96
+        frames["coffee_db_apply"] = 256
+        self.assertEqual(_shot_loss_owner_depth(frames, 16), 512)
 
     def test_raw_constprop_dispatcher_clone_is_selected(self):
         nm_output = (
@@ -404,18 +406,6 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
         self.assertIsNotNone(selected)
         self.assertEqual(selected[0], 0x4201f9b2)
         self.assertIn("process_ota_command", selected[2])
-
-    def test_raw_isra_shot_event_clone_is_selected(self):
-        # Exact symbol shape from the stamped runtime-disabled ELF. GCC's
-        # clone suffix prevents Xtensa nm from demangling this source owner.
-        nm_output = (
-            "4201f3bc 000000d2 t "
-            "_ZN12_GLOBAL__N_124process_shot_store_eventER19coffee_shot_event_t$isra$0\n"
-        )
-        selected = _select_symbol(
-            _parse_symbols(nm_output), "process_shot_store_event")
-        self.assertEqual(selected[:2], (0x4201f3bc, 0xd2))
-        self.assertIn("process_shot_store_event", selected[2])
 
     def test_resource_file_size_constprop_and_demangled_symbols_are_selected(self):
         emitted = (

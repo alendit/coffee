@@ -74,7 +74,6 @@ static char s_runtime_id[COFFEE_SHOT_RUNTIME_BYTES] = "runtime-test";
 static char s_firmware_revision[COFFEE_SHOT_FIRMWARE_BYTES] = "firmware-test";
 static char s_profile_revision[COFFEE_SHOT_PROFILE_BYTES] = "profile-test";
 static uint32_t s_telemetry_high_water;
-static uint32_t s_shot_admission_dropped;
 struct RecorderEventQueue {
     coffee_shot_event_t events[512];
     uint16_t count;
@@ -222,7 +221,7 @@ int main(void) {
         COFFEE_BREW_LIFECYCLE_REQUEST, 200, 0,
         COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
     assert(s_recipes.seed_status().recording_pending && s_recipes.seed_status().request.requested_us == 200);
-    assert(s_shot_admission_dropped == 1);
+    assert(s_status.shot_admission_dropped == 1);
     assert(coffee_data_plane_brew_lifecycle(COFFEE_BREW_LIFECYCLE_CANCEL, 205, 0,
         COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
     queue.accept = true;

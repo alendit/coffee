@@ -1708,16 +1708,8 @@ int main() {
             '#include "data_plane_brew_lifecycle_events.inc.hpp"',
             extract(source, "constexpr size_t kShotJobJsonBytes =", "\n"),
             '#include "data_plane_record_queue.inc.hpp"',
-            extract(source, "bool process_shot_loss_snapshot(",
-                    "void shot_store_failed("),
-            extract(source, "void shot_store_failed(",
-                    "void shot_history_revision_advance() {"),
-            extract(source, "void shot_history_revision_advance() {",
-                    "__attribute__((noinline))\nbool process_shot_store_event("),
-            extract(source, "__attribute__((noinline))\nbool process_shot_store_event(",
-                    "__attribute__((noinline))\nbool process_shot_loss_latch("),
-            extract(source, "bool process_shot_loss_latch(",
-                    "__attribute__((noinline))\nvoid process_shot_request("),
+            '#include "data_plane_temperature_learning_storage.inc.hpp"',
+            '#include "data_plane_shot_store_events.inc.hpp"',
             extract(source, "void publish_selected_recipe(",
                     "void set_shot_store_health("),
             extract(source, "struct TemperatureDisplayProfile {",
@@ -1767,7 +1759,7 @@ int main() {
                     '\nextern "C" bool coffee_data_plane_pump_interface_select('),
             extract(source, "__attribute__((noinline))\nvoid process_shot_request(",
                     "\nvoid complete_log_request("),
-            extract(source, "bool storage_shot_event(",
+            extract(source, 'extern "C" bool coffee_storage_read(',
                     "__attribute__((noinline))\nbool storage_task_log_batch("),
         ))
         harness = r'''
@@ -1868,7 +1860,15 @@ static void publish_test_observation(
         scale, snapshot.pump_measurements.machine_stop_observed != 0U,
         handoff, snapshot.pump_measurements.auto_stop_complete != 0U);
 }
+static bool s_inject_secondary_loss = false;
+static void inject_secondary_loss();
 static void test_port_exit_critical(void) {
+    // Simulate the other producer as the storage worker releases its
+    // snapshot lock, before applying and acknowledging the first loss.
+    if (s_inject_secondary_loss) {
+        s_inject_secondary_loss = false;
+        inject_secondary_loss();
+    }
     if (++s_test_critical_exits != s_test_stale_measurement_exit) return;
     if (s_test_edit_recipe_on_exit) {
         s_test_edit_recipe_on_exit = false;
@@ -1993,7 +1993,6 @@ static void *heap_caps_calloc(size_t count, size_t size, uint32_t) {
     ++capture_allocations;
     return calloc(count, size);
 }
-uint32_t s_shot_admission_dropped = 0;
 static coffee_ble_output_stop_snapshot_t g_ble_scale_snapshot = {};
 extern "C" bool coffee_ble_output_stop_snapshot(
         coffee_ble_output_stop_snapshot_t *snapshot) {
@@ -2056,10 +2055,6 @@ static uint8_t s_random_byte = 1;
 void esp_fill_random(void *buffer, size_t length) {
     memset(buffer, s_random_byte++, length);
 }
-static bool s_inject_secondary_loss = false;
-static int test_apply_loss(coffee_shot_store_t *, const coffee_shot_loss_t *);
-#define coffee_shot_store_apply_loss test_apply_loss
-
 static inline void machine_event_push_frame(const uint8_t *, uint8_t, uint64_t,
                                              const coffee_capture_record_t *) {}
 
@@ -2128,7 +2123,6 @@ static coffee_shot_loss_t pending_loss() {
 static bool has_loss() { return pending_loss().revision != 0; }
 extern "C" int64_t esp_timer_get_time(void) { return now_us(); }
 extern "C" void *coffee_data_plane_take_brew_scratch(void) { return s_brew_pump_decision; }
-#undef coffee_shot_store_apply_loss
 
 static bool drain_shots(ShotStorage &owner, bool mounted) {
     return coffee_storage_test_drain([](void *ctx, StorageTurn *turn) {
@@ -2554,34 +2548,27 @@ static bool pressure_limiting_preserves_observations_and_output_priority(bool ca
     return true;
 }
 
-static int test_apply_loss(coffee_shot_store_t *store,
-                           const coffee_shot_loss_t *loss) {
-    const int rc = coffee_shot_store_apply_loss(store, loss);
-    if ((rc == SQLITE_OK || rc == COFFEE_SHOT_STORE_ADMISSION_DROPPED) &&
-        s_inject_secondary_loss) {
-        s_inject_secondary_loss = false;
-        coffee_shot_event_t secondary = {};
-        secondary.type = COFFEE_SHOT_EVENT_SAMPLE;
-        secondary.sequence = 2;
-        secondary.event_at_us = 8000000;
-        snprintf(secondary.start.id, sizeof(secondary.start.id), "interleave-two");
-        snprintf(secondary.start.recipe_id,
-                 sizeof(secondary.start.recipe_id), "unspecified");
-        snprintf(secondary.start.runtime_id,
-                 sizeof(secondary.start.runtime_id), "runtime-queue");
-        snprintf(secondary.start.firmware_revision,
-                 sizeof(secondary.start.firmware_revision), "firmware-q");
-        snprintf(secondary.start.profile_revision,
-                 sizeof(secondary.start.profile_revision), "profile-q");
-        secondary.start.recipe_revision = 1;
-        secondary.start.metric_definition_revision = 1;
-        secondary.start.start_monotonic_us = 3000000;
-        secondary.cycle_count = 5;
-        secondary.interval_start_us = secondary.start.start_monotonic_us;
-        secondary.interval_end_us = secondary.event_at_us;
-        coffee_event_lost(&secondary);
-    }
-    return rc;
+static void inject_secondary_loss() {
+    coffee_shot_event_t secondary = {};
+    secondary.type = COFFEE_SHOT_EVENT_SAMPLE;
+    secondary.sequence = 2;
+    secondary.event_at_us = 8000000;
+    snprintf(secondary.start.id, sizeof(secondary.start.id), "interleave-two");
+    snprintf(secondary.start.recipe_id,
+             sizeof(secondary.start.recipe_id), "unspecified");
+    snprintf(secondary.start.runtime_id,
+             sizeof(secondary.start.runtime_id), "runtime-queue");
+    snprintf(secondary.start.firmware_revision,
+             sizeof(secondary.start.firmware_revision), "firmware-q");
+    snprintf(secondary.start.profile_revision,
+             sizeof(secondary.start.profile_revision), "profile-q");
+    secondary.start.recipe_revision = 1;
+    secondary.start.metric_definition_revision = 1;
+    secondary.start.start_monotonic_us = 3000000;
+    secondary.cycle_count = 5;
+    secondary.interval_start_us = secondary.start.start_monotonic_us;
+    secondary.interval_end_us = secondary.event_at_us;
+    coffee_event_lost(&secondary);
 }
 
 struct StartContext {
@@ -2609,7 +2596,7 @@ static bool persist_queue(FakeQueue *queue) {
     while (queue->count != 0) {
         coffee_shot_event_t event = {};
         if (!xQueueReceive(queue, &event, 0) ||
-            !process_shot_store_event(storage, event))
+            !deliver_shot(storage, &event))
             return false;
     }
     return true;
@@ -4844,7 +4831,7 @@ static bool loss_before_close_case() {
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/db.sqlite3", directory);
     if (coffee_shot_store_open(&storage.db, path) != SQLITE_OK) return false;
-    s_shot_admission_dropped = 0;
+    s_status.shot_admission_dropped = 0;
     coffee_event_reset();
     FakeQueue queue = {};
     queue.capacity = 8;
@@ -5080,7 +5067,7 @@ static bool run_drop_case(uint32_t capacity, uint8_t failed_type,
         fprintf(stderr, "drop queue processing failed type=%u\n", failed_type);
         return false;
     }
-    if (has_loss() && !process_shot_loss_latch(storage)) {
+    if (has_loss() && !storage_shot_loss(storage)) {
         fprintf(stderr, "drop latch processing failed type=%u\n", failed_type);
         return false;
     }
@@ -5178,7 +5165,7 @@ static bool loss_snapshot_interleaving_case() {
         return false;
 
     s_inject_secondary_loss = true;
-    if (process_shot_loss_latch(storage)) return false;
+    if (storage_shot_loss(storage)) return false;
     const auto updated = pending_loss();
     if (updated.revision != 2 || updated.generation != generation ||
         queue.count != 0) return false;
@@ -5188,7 +5175,7 @@ static bool loss_snapshot_interleaving_case() {
         coffee_shot_store_shot_detail(&storage.db, "interleave-two",
             &second) != SQLITE_NOTFOUND) return false;
 
-    if (!process_shot_loss_latch(storage) || has_loss() ||
+    if (!storage_shot_loss(storage) || has_loss() ||
         queue.count != 0 ||
         coffee_shot_store_shot_detail(&storage.db, "interleave-one",
             &first) != SQLITE_NOTFOUND ||
