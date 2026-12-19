@@ -687,7 +687,8 @@ pub extern "C" fn coffee_bookoo_timer_write_pending(owner: Option<&Owner>) -> bo
     owner.is_some_and(|o| o.inflight != 0)
 }
 
-#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
+#[cfg(not(target_arch = "xtensa"))]
+#[unsafe(no_mangle)]
 pub extern "C" fn coffee_bookoo_timer_deadline_us(owner: Option<&Owner>) -> u64 {
     owner.map_or(0, |o| o.deadline)
 }

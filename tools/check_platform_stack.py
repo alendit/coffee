@@ -126,7 +126,8 @@ FLOW = {"coffee_flow_restore", "coffee_flow_set"}
 # the pump wake after preemption, and the queue handoff.
 WORKSPACE = {"coffee_machine_attach", "coffee_machine_detach", "coffee_uart_stop_workers"}
 IO_CLIENTS = (xt.PRODUCERS | xt.DISPLAY_CAPTURE | set(xt.DISPLAY_LAYOUT)
-              | HISTORY | FLOW | WORKSPACE | {"coffee_command_submit"})
+              | HISTORY | FLOW | WORKSPACE | {"coffee_command_submit",
+                  "coffee_scale_admit_tare_locked", "coffee_submit_scale_quality"})
 # The two ordinary restart branches share the existing platform graph.
 # The terminal reset and Wi-Fi hook use separate walks and budgets.
 SHUTDOWN = {"esp_sync_timekeeping_timers", "vTaskSuspendAll"}
