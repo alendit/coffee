@@ -89,7 +89,7 @@ def _options(p, body, require):
     p.tables["options", 0] = {p.by_name["r_sdk_config_get_opts_ext"][0]}
 
 
-def _tls_operands(p, names):
+def _operands(p, names, context):
     # Search all byte offsets. A linear objdump sweep can mistake padding
     # and parts of adjacent Xtensa instructions for an L32R or CALL8, and
     # can also miss real references after that padding.
@@ -103,7 +103,7 @@ def _tls_operands(p, names):
         locations = [base + m.start() for base, _, data in sections
                      for m in re.finditer(pattern, data)]
         if len(locations) != names[name] or any(pc % 4 for pc in locations):
-            raise ValueError(f"unverified TLS literals for {name} at {locations}")
+            raise ValueError(f"unverified {context} literals for {name} at {locations}")
         literals.update(dict.fromkeys(locations, name))
 
     for base, flags, data in sections:
@@ -143,6 +143,19 @@ def verify_tls_sites(p):
         ("pthread_setspecific", "s_keys"): "l32r",
     }
     words = {register: 2, setter: 1, callback: 1, "s_keys": 1}
+    _verify_sites(p, words, expected, "TLS")
+
+
+def _verify_sites(p, words, expected, context):
+    """Check all uses of each linked literal and direct call target.
+
+    For multiple uses by one caller the expected list is in instruction
+    order. Return the decoded callers so an argument check can reject
+    incoming edges that bypass the setup of an indirect call.
+    """
+    callers = {}
+    uses = {pair: [ops] if isinstance(ops, str) else list(ops)
+            for pair, ops in expected.items()}
     # A possible call can start in a shift or atomic-update routine.
     # SAR setup and conditional stores always fall through. This pass
     # checks instruction boundaries only. The task walk separately
@@ -150,14 +163,14 @@ def verify_tls_sites(p):
     allowed = xt.WRITES | xt.STORES | xt.BRANCHES | {
         "entry", "call8", "callx8", "j", "memw", "retw", "retw.n", "loop",
         "ssai", "ssl", "ssr", "wsr.scompare1", "s32c1i"}
-    for pc, target in _tls_operands(p, words):
+    for pc, target in _operands(p, words, context):
         # Resolve only candidates covered by exactly one linked function.
         # An instruction crossing the candidate byte rules out a reference
         # only if all branches decode without overlap or indirect jumps.
         owners = [(start, size, name) for start, (size, name) in p.symbols.items()
                   if start <= pc < start + size]
         if len(owners) != 1 or len(p.frames.get(owners[0][0], ())) != 1:
-            raise ValueError(f"unverified TLS reference to {target} at {pc:#x}")
+            raise ValueError(f"unverified {context} reference to {target} at {pc:#x}")
         start, size, name = owners[0]
         frame, = p.frames[start]
         block = p._blocks(p.elf, start + size)
@@ -170,13 +183,63 @@ def verify_tls_sites(p):
                 if end >= limit or end not in code or limit not in code:
                     raise ValueError(f"unverified loop in {name}")
             if op not in allowed:
-                raise ValueError(f"unverified TLS instruction {op} in {name} at candidate {pc:#x}")
+                raise ValueError(f"unverified {context} instruction {op} in {name} at candidate {pc:#x}")
         if any(at < pc < end for at, (end, _, _) in code.items()):
             continue
-        if pc not in code or code[pc][1] != expected.pop((name, target), None):
-            raise ValueError(f"unexpected TLS reference to {target} in {name} at {pc:#x}")
-    if expected:
-        raise ValueError(f"missing TLS references: {sorted(expected)}")
+        ops = uses.get((name, target))
+        if not ops or pc not in code or code[pc][1] != ops.pop(0):
+            raise ValueError(f"unexpected {context} reference to {target} in {name} at {pc:#x}")
+        callers[name] = code
+    if missing := [key for key, ops in uses.items() if ops]:
+        raise ValueError(f"missing {context} references: {missing}")
+    return callers
+
+
+def bind_log(p, rules):
+    """The IDF logger can call the libc formatter or MicroPython's null sink."""
+    slot, setter, silent = "esp_log_vprint_func", "esp_log_set_vprintf", "vprintf_null"
+    address, size = p.by_name[slot]
+    if size != 4 or p.words(p.elf, address, size) != [p.by_name["vprintf"][0]]:
+        raise ValueError("unverified initial IDF log sink")
+    code = _verify_sites(p, {slot: 2, setter: 1, silent: 1}, {
+        ("esp_log", slot): "l32r", ("esp_log_va", slot): "l32r",
+        (setter, slot): "l32r", ("mp_task", silent): "l32r",
+        ("mp_task", setter): ("l32r", "l32r"),
+    }, "IDF log")
+    # The only exchange either installs the null sink or restores a value
+    # returned by a prior exchange. Early exit may leave the null sink set.
+    literals = {p.by_name[n][0]: n for n in (slot, setter, silent,
+                "__atomic_exchange_4", "pyexec_raw_repl")}
+    def body(name):
+        return rules._instructions(p, name, literals, blocks=True)
+
+    exchange = ("entry a1,32|l32r a10,esp_log_vprint_func|mov a11,a2|movi a12,5|"
+                "l32r a8,__atomic_exchange_4|callx8 a8|mov a2,a10|retw")
+    if body(setter) != exchange.split("|"):
+        raise ValueError("unverified IDF log exchange")
+    # Both readers only dereference the slot as a function pointer.
+    read = ("l32r a8,esp_log_vprint_func|l32i a11,a1,0|l32i a8,a8,0|"
+            "l32i a12,a1,4|l32i a13,a1,8|mov a10,a4|callx8 a8|retw").split("|")
+    for reader in ("esp_log", "esp_log_va"):
+        if body(reader)[-len(read):] != read:
+            raise ValueError(f"unverified IDF log reader {reader}")
+    # Xtensa CALL8 preserves a6 across pyexec_raw_repl. No control flow
+    # may jump directly into the swap or the restore sequence.
+    sequence = ("l32r a10,vprintf_null|l32r a8,esp_log_set_vprintf|callx8 a8|"
+                "or a6,a10,a10|call8 pyexec_raw_repl|bnez a10|or a10,a6,a6|"
+                "l32r a8,esp_log_set_vprintf|callx8 a8").split("|")
+    task = code["mp_task"]
+    ops = body("mp_task")
+    if sequence[0] not in ops or len(ops) != len(task):
+        raise ValueError("missing IDF log exchange in the VM")
+    index = ops.index(sequence[0])
+    points = sorted(task)[index:index + len(sequence)]
+    targets = {int(args[-1].split()[0], 16) for _, op, args in task.values()
+               if op in xt.BRANCHES or op in ("j", "loop", "loopnez")}
+    if (ops[index:index + len(sequence)] != sequence or targets.intersection(points[1:])
+            or any(task[a][0] != b for a, b in zip(points, points[1:]))):
+        raise ValueError("unverified VM log sink restoration")
+    p.tables[address, 0] = {p.by_name[n][0] for n in ("vprintf", silent)}
 
 
 def _task_destructors(p, body, require):

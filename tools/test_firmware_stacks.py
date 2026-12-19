@@ -67,6 +67,24 @@ class FirmwareReceiptTests(unittest.TestCase):
             copy.write_bytes(raw)
             owner.verify_restart_exit()
 
+            # The VM can suppress logging during raw REPL. Restoring a
+            # different register opens an indirect call without changing
+            # the pointer inventory or any frame in the graph.
+            start, size = owner.by_name["mp_task"]
+            code = owner._blocks(copy, start + size)
+            frame, = owner.frames[start]
+            ops = platform.xt.decode(code(start), start, size, frame, disassemble_at=code)
+            setters = sorted(pc for pc, (_, op, args) in ops.items()
+                             if op == "l32r" and "<esp_log_set_vprintf>" in args[1])
+            restore = offset(setters[1] - 3)
+            saved = raw[restore:restore + 3]
+            raw[restore] ^= 1 << 4  # or a10,a6,a6 -> or a10,a6,a7
+            copy.write_bytes(raw)
+            with self.assertRaisesRegex(ValueError, "unverified VM log sink restoration"):
+                platform.ble.radio.bind_log(owner, platform.ble)
+            raw[restore:restore + 3] = saved
+            copy.write_bytes(raw)
+
             # Insert another reachable load of the same TLS setter.
             # The allocated pointer inventory alone cannot detect this.
             start, size = owner.by_name["mp_thread_set_state"]
@@ -358,7 +376,7 @@ class FirmwareReceiptTests(unittest.TestCase):
                         key = "Platform coffee_data_plane_usb_ota_poc_http_receive_begin"
                         rust["selected_task_paths"][key]["available_bytes"] += 16
                     elif change == "trial_limit":
-                        rust["required_trial_subtree_limits_bytes"]["esp_log"] += 16
+                        rust["required_trial_subtree_limits_bytes"]["vprintf"] += 16
                     elif change == "main_caller":
                         rust["platform"]["main_prefix"]["main_task"] -= 16
                     elif change == "watch_limit":

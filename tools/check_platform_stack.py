@@ -246,6 +246,13 @@ def verify(rust):
         other = reachable(r["address"] for k, r in roots.items() if k not in allowed)
         if any(target in entries for pc in other for target in graph[pc]["callees"]):
             raise ValueError(f"conditional entry escaped {sorted(allowed)}")
+    # Both sink choices are real even when the null sink cannot change
+    # the maximum. Require both in the offline graph as well.
+    logs = [entry for entry in graph.values() if entry["name"] == "esp_log"]
+    if len(logs) != 1 or {graph.get(pc, boundaries.get(pc, {})).get("name")
+                          for pc in logs[0]["callees"]} != {
+            "esp_log_is_tag_loggable", "vprintf_null", "vprintf"}:
+        raise ValueError("missing IDF log dispatch")
     client = reachable([roots["coffee_data_plane_flow_debug_capture_configure"]["address"]])
     if not {"coffee_capture_allocate", "coffee_capture_free", "coffee_brew_enter", "coffee_brew_leave"} <= {
             graph[pc]["name"] for pc in client}:
@@ -1116,6 +1123,7 @@ class Platform:
             sd.bind_spi_lock(self, ble, main=True)
             panel.bind(self, ble, touch)
             self.verify_restart_exit()
+            ble.radio.bind_log(self, ble)
             io.bind(self, ble)
             sqlite.bind(self, ble)
         self.port_yield = check_port_yield.validate(self, listing)

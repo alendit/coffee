@@ -37,7 +37,7 @@ MAIN_BYTES = 4096
 TRIAL = "coffee_usb_ota_poc_test_hold_if_requested"
 START = "coffee_ota_watchdog_start"
 STARTUP = {START: "start", TRIAL: "trial"}
-RESTART = {"esp_log", "esp_restart"}
+RESTART = {"vprintf", "esp_restart"}
 RECEIVER = "coffee_body_task"
 SOCKETS = {"lwip_recv", "select"}
 
