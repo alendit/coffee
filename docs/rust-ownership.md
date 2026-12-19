@@ -111,6 +111,13 @@ copies at most two bytes and reports the full length. Rust keeps the
 first matching value or failure and ignores the trailing empty callback.
 A read in progress also blocks a conflicting tare or diagnostic probe.
 
+The [timer adapter](../firmware/rust/scale/timer/adapter.rs) holds the
+brew timer and its eight-event queue in Rust. Callers hold the radio lock
+and receive detached command bytes, status or a deadline. The
+[timer replay](../tools/test_bookoo_scale_timer.c) fills the queue before
+machine end, rejects stale disconnects and checks that a timed-out write
+cannot be completed by a late receipt.
+
 The [notification counters](../firmware/rust/scale/lifecycle/notification.rs)
 survive reconnects. Rust checks the generation, handle, characteristic and
 buffer before accepting data. It records copy and queue failures separately.
@@ -247,8 +254,11 @@ learning events until the client consumes them. Scale changes wake the
 client during a machine shot or its tail. The [scale publisher](../firmware/rust/scale/publication.rs)
 checks readiness, the disconnect fence and the connection generation under
 the radio lock. It compares detached snapshots and signals after release.
-Tare verification uses the published sample, including the zero weight
-and the receipt generation. A completed fit records its
+The [tare state](../firmware/rust/scale/tare/adapter.rs) is private to
+Rust. Admission, write receipts and verification use the same radio
+lock. A newer zero-weight sample must match the receipt generation.
+The platform supplies the timeout code and cannot retain a pointer
+to the pending command. A completed fit records its
 learning bit under the data-plane lock and signals after release. The
 adapter only reads the phase, checks semaphore availability and performs
 the wait or signal. The combined replay uses the same latch, including
@@ -657,7 +667,7 @@ side consists only of bindings and platform operations.
 
 | Remaining work | Representative native implementation |
 | --- | --- |
-| Display service | [Panel service](../firmware/native_transport/data_plane_display_owner.inc.hpp) still builds the update input and coordinates canvas setup. Rust owns the frame timestamps and acknowledges the displayed transaction after transfer, even if a newer transaction arrived during the transfer. Rust samples wake, UART and UI state together, requests the signature after successful layout acquisition and emits the stale indicator after rechecking availability. |
+| Display service | The [panel service](../firmware/native_transport/data_plane_display_owner.inc.hpp) still coordinates touch notification after rotation, capture invalidation and UI wake. Rust directs startup, cleanup, activation and the frame loop. |
 | BLE lifecycle | [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) still coordinate host reset, driver calls, timer and tare side effects and delivery to the manager. Trace storage remains in the adapter. Rust owns the subscription readback, its busy state and completion checks. |
 
 The adapters must enforce initialization, alignment, lock scope and
@@ -706,7 +716,10 @@ a busy UI lock, unexpected dimensions, canvas failure and a concurrent
 request while the driver runs. During transfer of an update overlay,
 the replay changes the active transaction. The production update owner
 receives the acknowledgement after transfer and applies it only to the
-transaction shown on the panel.
+transaction shown on the panel. The [worker](../firmware/rust/display/worker.rs)
+reads update status through the same Rust owner used for workspace queries.
+The replay also replaces a pending dual-slot record with a corrupt lookup
+and checks that the panel restores the UI without reusing stale status.
 
 The [lease replay](../tools/native_transport/test_uart_leases.cpp) starts
 the production Rust supervisor inside the task creation call. It rejects

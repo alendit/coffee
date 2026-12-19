@@ -23,9 +23,9 @@ is the same formatter. There are 11 distinct library entries left to bound.
 | Brew | 4,096 | 3,536 | 1,840 | 1,840 | 1,696 |
 | Pump | 3,584 | 3,024 | 2,432 | 2,432 | 592 |
 | Telemetry | 4,096 | 3,536 | 2,320 | 2,320 | 1,216 |
-| Scale manager | 4,096 | 3,536 | 3,056 | 3,056 | 480 |
+| Scale manager | 4,096 | 3,536 | 3,040 | 3,040 | 496 |
 | Touch | 3,072 | 2,512 | 1,520 | 1,520 | 992 |
-| Display | 4,096 | 3,536 | 2,944 | 2,944 | 592 |
+| Display | 4,096 | 3,536 | 3,024 | 3,024 | 512 |
 | M5 speaker mixer | 3,072 | 2,512 | 1,824 | 1,824 | 688 |
 | Recovery `app_main` | 8,704 | 6,016 | 3,536 | 3,536 | 2,480 |
 
@@ -79,7 +79,7 @@ checks the running partition and allocates the transfer buffer after
 delivery. The USB open and next operations use 832 and 592 bytes inside
 Rust, respectively. Including the queue operations gives 1,216 and 976 bytes.
 These peaks exclude the binding's subsequent USB I/O.
-The native status query uses 752 of its 880-byte budget.
+The native status query uses 784 of its 880-byte budget.
 
 | Call | Available | Peak through checked frames | `vprintf` limit | Restart limit |
 | --- | ---: | ---: | ---: | ---: |
@@ -495,8 +495,8 @@ One possible target at the last site is `wifi_free`. The
 [linked check](../tools/check_firmware_stacks.py) reserves the Wi-Fi
 error log even when a null block and the longest drain chain might be
 mutually exclusive. The pinned ROM recycler dispatches through the
-driver table. The verifier checks the selected slot initializer and
-the linked call to `wifi_log`.
+driver table. The verifier checks both slot initializers and
+both linked paths to `wifi_log`.
 
 | Frames above the formatter after entering the driver | Bytes |
 | --- | ---: |
@@ -505,13 +505,18 @@ the linked call to `wifi_log`.
 | `coffee_wifi_log`, `esp_log_writev` and `esp_log_va` | 192 |
 | **Total** | **464** |
 
-With the 2,912-byte console reserve this requires 3,376 bytes.
+The ROM calls slot `0x130` after the optional call through `0x1b8`.
+The fallback in `esf_buf_recycle` and its default handler each retain
+32 bytes before entering `wifi_log`. They replace the 64-byte
+`wDev_AppendRxBlocks` frame in the table. The verifier takes the larger
+of these sequential paths. Both require 3,376 bytes with the 2,912-byte
+console reserve.
 The former 4,608-byte receiver left only 3,008 bytes for this path.
 Increasing the PSRAM allocation by 512 bytes leaves **144 bytes**
 for receive and **336 bytes** for select beyond that reserve.
-This checks one diagnostic path. The recycler also dispatches through
-slot `0x130`. All possible callbacks, other driver paths and the full
-formatter still need bounds.
+This checks two diagnostic paths.
+Other packet types, lock and free callbacks in the recycler, additional
+driver targets and the full formatter still need bounds.
 
 ### Shutdown logging
 
@@ -545,7 +550,10 @@ whether the linker pools that constant locally or shares an earlier
 copy. The day constant and the ROM division address can each be local
 or shared independently. Two different layouts have the same 68-byte
 pool. The checker verifies both divider loads and calls before using
-the pool boundary. This establishes instruction boundaries only.
+the pool boundary. The [shutdown scan](../tools/check_radio_stack.py) also checks a
+possible registration inside a load in `sqlite3Insert`. It decodes
+the function from its entry and verifies the final trap and its return
+continuation. This establishes instruction boundaries only.
 
 Extending the walk into these library calls exposes unresolved transfers,
 including the opcode dispatch in `sqlite3_step`. Establishing a bound
@@ -605,8 +613,8 @@ any reentry. A successful replay gives no such bound.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 354 | 1,098 | 246 | 108 | 3,382 | 131 |
-| Bluetooth diagnostics | 372 | 1,118 | 264 | 108 | 3,401 | 131 |
+| Standard | 354 | 1,103 | 246 | 108 | 3,387 | 131 |
+| Bluetooth diagnostics | 372 | 1,123 | 264 | 108 | 3,406 | 131 |
 
 The additional shutdown walks contain 133 Wi-Fi functions and 73
 hardware reset functions. They share code with the platform graph.
@@ -619,9 +627,17 @@ charges the caller across both operations.
 
 The [display task](../firmware/rust/display/worker/orientation.rs) checks
 the dimensions returned by the panel and selects the allocation or
-rollback operation. Its Rust peak is 880 bytes, including the two frame timestamps. The linked check charges
-the retained task frame across calls to the panel, including canvas
-replacement and restoration. The [composition entry](../firmware/rust/display/compose_adapter.rs)
+rollback operation. Its Rust peak is 864 bytes. The task borrows a
+292-byte update record from its private PSRAM workspace. An earlier
+build with separate input and output buffers for wrapped text reached
+896 bytes. The [overlay](../firmware/rust/display/canvas/update.rs)
+now measures and draws prefixes in one 80-byte buffer.
+The linked check charges the retained task frame across calls to the
+panel, including canvas
+replacement and restoration. The [constructor check](../tools/check_panel_stack.py)
+follows the PSRAM allocation, the sprite at offset `0x7b68`, and the
+initialization of the three empty references used by failure cleanup.
+The [composition entry](../firmware/rust/display/compose_adapter.rs)
 uses the entire 880-byte Rust allowance. The first diagnostic build of
 the loop reached 1,040 bytes. Reusing the label buffer, separating
 formatting from hashing and writing the thermal view in caller storage
@@ -630,7 +646,7 @@ brought the next-command path to 800 bytes. The sound snapshot uses
 The final stale check uses 32 bytes. Recording and reading the BLE
 peer MTU each use 32 bytes.
 
-The linked display task retains 592 bytes of margin after
+The linked display task retains 512 bytes of margin after
 the platform reserves.
 
 The display walk includes retained frame comparison (112 bytes),
@@ -699,7 +715,7 @@ driver state on the stack through discovery. Its internal peak reached
 992 bytes. The [task adapter](../firmware/rust/scale/manager_adapter.rs) now
 keeps that state beside the notification batch in one static slot.
 The single-consumer guard protects both buffers. The [manager](../firmware/rust/scale/manager.rs)
-uses 784 bytes in Rust under the unchanged 880-byte limit. The linked
+uses 768 bytes in Rust under the unchanged 880-byte limit. The linked
 walk follows startup through the lifecycle lock, NimBLE initialization
 and host task creation. Each separate [lifecycle entry](../firmware/rust/scale/lifecycle_adapter.rs)
 uses at most 208 Rust bytes. The [discovery entries](../firmware/rust/scale/lifecycle_adapter/discovery.rs)
@@ -788,6 +804,10 @@ classification in the recorder and the Bluetooth callbacks. The callback
 submission path uses 224 bytes in Rust and 1,088 including the queue and wake.
 [Live publication](../firmware/rust/scale/publication.rs) reaches 752 bytes
 including the second wake after a changed snapshot.
+Draining the [brew timer queue](../firmware/rust/scale/timer.rs) uses
+304 bytes in Rust. Processing a receipt and stepping the tare state each use 64. Both run while the
+radio lock excludes producers. The manager releases it before calling
+the driver.
 
 The [wake latch](../firmware/rust/wake.rs) reaches 576 bytes
 when signaling a control, UI or scale event. The scale bound
@@ -1052,22 +1072,22 @@ flags, toolchain or ROM require fresh evidence.
 
 ### Standard
 
-Firmware `20261219175341` was built from `36f6926284df98776995f14bc854caf2d6cf266c`.
+Firmware `20261219182857` was built from `417cf558c9fb317dede576c678c21ff353ace8cc`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `906ed5c86a1aa55ca113ea4af7e8651214914e109e2918091dae00bfff9c7ff0` |
-| `stack-checks/result.json` | `4ddbc19101173b0c92a848499518e6b8d66a1fe022d7abf1a0dc32ac82960185` |
-| `recovery.elf` | `ba988ece3330e86f5b33f7836a4ec4c5215e6c21087a7e523515c203a16aea3d` |
-| `stack-checks/recovery/result.json` | `a04c3f827d3c96e337597e4aba2c48b23062dcaf40b443bc23650a9124852276` |
+| `micropython.elf` | `ccfe0bad40dc56342a51a41223c5061751a3536d8f47978ba22db783bfebbd3b` |
+| `stack-checks/result.json` | `1d8478d517a92ec5466b78c8d691e1e100b40e66819de29ce6ddcc30a039ab73` |
+| `recovery.elf` | `61e781c3150c4c967b41d5484f82ccab02b94f581f38c225eb72bf2dc8da1f73` |
+| `stack-checks/recovery/result.json` | `0e16c9b1b22cb5def3ef7dd719ac18ead1031023f33d92a25973fe6406ab912d` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261219174932` was built from `3bfdefc78455be708cf7adff50c344f84a67824d`.
+Firmware `20261219182452` was built from `09d38ba884f10aa6d43f36d0f0508997a29ac22e`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `606f99f922d6490e47d157d0b96c4e90be44728c249d657005e161537ba20d48` |
-| `stack-checks/result.json` | `d9a2e770259979cabae1e50e383746920f2c0e646e3a6b97c1e27b901e01cc32` |
-| `recovery.elf` | `1bcc15078c79604a14d809a726fe5053ca4770241072a2a441f8d0301b2d919c` |
-| `stack-checks/recovery/result.json` | `c681e1a36e47dfa0c029068aa7fc820e1a2a83e6b41ff50aab494c8229e199e3` |
+| `micropython.elf` | `14729933594385867b664efb5cbbf64828ca22ab51aeb76c28bdfb3728dd2608` |
+| `stack-checks/result.json` | `973eeca0dd2185943930c69b335755034f48d3770bccb8a274c89afb8500f7ad` |
+| `recovery.elf` | `01ff8a0840861055f2b81628046045bd7765d8e221eb174b69eecfa6ed88184c` |
+| `stack-checks/recovery/result.json` | `23797172f46cef2de791cc6154c88a68699a35e736d6088e643b844ba33b1a90` |
