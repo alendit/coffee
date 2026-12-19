@@ -13,7 +13,6 @@ void coffee_scale_publish(const coffee_scale_snapshot_t *, coffee_scale_snapshot
 static ble_addr_t connected_device = {1, {1,2,3,4,5,6}};
 static bool locked, full;
 static owner_request_t queued, *request_queue = &queued;
-static uint16_t command_value_handle = 9;
 static int write_result;
 static uint8_t reasons[40];
 static unsigned count;
@@ -103,6 +102,7 @@ static void deliver(uint64_t received, int result) {
 int main(void) {
     assert(coffee_scale_configure_locked(&connected_device));
     scale_connect_as(7, 3);
+    coffee_scale_handles_locked(&(coffee_radio_handles_t){ .command = 9 });
     coffee_scale_snapshot_t reading = { .valid = true, .generation = 3, .sequence = 10 };
     coffee_scale_snapshot_t visible;
     coffee_scale_publish(&reading, &visible);

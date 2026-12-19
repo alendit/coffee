@@ -299,6 +299,7 @@ impl Owner {
     }
 
     pub(super) fn discovery(&mut self, stage: u32, now: u64) {
+        self.link.discover(stage);
         if self.view.status.state == DISCOVERING && (SERVICE..=CCCD).contains(&stage) {
             self.entered(DISCOVERING, stage, now);
         }
@@ -316,6 +317,9 @@ impl Owner {
 
     pub(super) fn transition(&mut self, next: u32, stage: u32, now: u64) -> bool {
         if self.view.status.transition(next, stage) {
+            if next == SUBSCRIBING {
+                self.link.phase = link::Phase::Subscribe;
+            }
             self.view.since = now;
             true
         } else {

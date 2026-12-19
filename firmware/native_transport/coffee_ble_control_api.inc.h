@@ -162,7 +162,7 @@ static mp_obj_t coffee_ble_tare_with_ack(mp_obj_t acknowledge_obj) {
     portENTER_CRITICAL(&owner_mux);
     const coffee_scale_link_view_t radio = coffee_scale_link_locked();
     if (coffee_scale_lifecycle_state_locked() != COFFEE_SCALE_READY || !radio.connected ||
-        command_value_handle == 0) {
+        radio.command == 0) {
         portEXIT_CRITICAL(&owner_mux);
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("scale is not ready for tare"));
     }

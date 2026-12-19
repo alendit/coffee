@@ -704,11 +704,11 @@ pub extern "C" fn coffee_bookoo_timer_command_payload(
 // owner_mux. Neither the queue nor a mutable command escapes the lock.
 #[repr(C)]
 pub struct Link {
-    ready_us: u64,
-    generation: u32,
-    kind: u8,
-    address: [u8; 6],
-    ready: bool,
+    pub(super) ready_us: u64,
+    pub(super) generation: u32,
+    pub(super) kind: u8,
+    pub(super) address: [u8; 6],
+    pub(super) ready: bool,
 }
 
 #[unsafe(no_mangle)]

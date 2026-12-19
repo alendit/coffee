@@ -73,8 +73,8 @@ static int queue_tare_locked(owner_request_t *request, uint64_t at_us,
 
 static void submit_tare(const owner_request_t *request, uint64_t request_now_us) {
     portENTER_CRITICAL(&owner_mux);
-    uint16_t handle = command_value_handle;
     const coffee_scale_link_view_t radio = coffee_scale_link_locked();
+    const uint16_t handle = radio.command;
     uint16_t connection = radio.handle;
     uint32_t connection_generation = radio.generation;
     coffee_tare_view_t view;

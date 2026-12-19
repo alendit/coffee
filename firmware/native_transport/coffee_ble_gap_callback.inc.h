@@ -140,7 +140,7 @@ static int gap_event(struct ble_gap_event *event, void *argument) {
             const coffee_scale_link_view_t radio = coffee_scale_link_locked();
             bool ready = radio.ready && radio.connected && generation == radio.generation;
             route = coffee_scale_notification_route(ready, radio.handle,
-                notify_callback_handle,
+                radio.notify,
                 event->notify_rx.conn_handle, event->notify_rx.attr_handle,
                 event->notify_rx.om != NULL);
             switch (route) {

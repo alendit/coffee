@@ -1,5 +1,7 @@
 // Platform substitutions are the NimBLE peer type, driver results and clock.
 #include "scale_session.h"
+#include "scale_manager.h"
+#include "bookoo_scale_timer.h"
 #include <string.h>
 typedef struct { uint8_t type, val[6]; } ble_addr_t;
 #include "bookoo_scale_discovery.h"
@@ -167,6 +169,8 @@ static void fence(void) {
     assert(coffee_scale_mtu_source_locked(0, 41) == 41);
     assert(!coffee_scale_mtu_source_locked(0, 40));
     assert(coffee_scale_finish_connection_locked(0, 41, true));
+    coffee_scale_handles_locked(&(coffee_radio_handles_t){ .command = 9, .notify = 8, .cccd = 10 });
+    assert(coffee_scale_link_locked().command == 9);
     assert(!coffee_scale_fence_locked(0, 40));
     assert(!coffee_scale_fence_locked(1, 41));
     assert(coffee_scale_mtu_source_locked(0, 41) == 41);
@@ -178,6 +182,16 @@ static void fence(void) {
     assert(!coffee_scale_disconnected_locked(0, 41));
     assert(coffee_scale_recover_locked(19, 10, true) == SCALE_RECOVERY_RETRY);
     scale_connect_as(0, 42);
+    coffee_radio_handles_t handles;
+    uint64_t since;
+    assert(coffee_scale_gatt_status_locked(&handles, &since) == 5);
+    assert(!handles.command && !handles.notify && !handles.cccd && !since);
+    assert(!coffee_scale_timer_link_locked().ready);
+    coffee_scale_handles_locked(&(coffee_radio_handles_t){ .command = 12, .notify = 11, .cccd = 13 });
+    assert(coffee_scale_ready_locked(99) == 13);
+    assert(coffee_scale_gatt_status_locked(&handles, &since) == 6);
+    assert(handles.notify == 11 && handles.command == 12 && since == 99);
+    assert(coffee_scale_timer_link_locked().ready_us == 99);
     assert(!coffee_scale_disconnected_locked(0, 41));
     assert(coffee_scale_link_locked().ready);
     assert(coffee_scale_mtu_source_locked(0, 42) == 42);

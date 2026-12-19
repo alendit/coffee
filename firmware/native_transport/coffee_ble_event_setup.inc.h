@@ -1,13 +1,4 @@
 static void reset_gatt_link_status_locked(void) {
-    notify_callback_handle = 0;
-    command_value_handle = 0;
-    gatt_phase = GATT_NONE;
-    gatt_service_start_handle = 0;
-    gatt_service_end_handle = 0;
-    gatt_notify_definition_handle = 0;
-    gatt_notify_end_handle = 0;
-    gatt_cccd_handle = 0;
-    gatt_ready_at_us = 0;
 #ifdef COFFEE_BLE_ATT_RX_DIAG
     cccd_readback_status = COFFEE_BLE_DIAG_NOT_STARTED;
     cccd_readback_copy_status = 0;

@@ -50,20 +50,8 @@ static void execute_request(const owner_request_t *request,
     if (request->kind == REQUEST_TARE) submit_tare(request, request_now_us);
 }
 
-static coffee_timer_link_t timer_link_locked(void) {
-    const coffee_scale_link_view_t radio = coffee_scale_link_locked();
-    coffee_timer_link_t link = {
-        .ready_us = gatt_ready_at_us,
-        .generation = radio.generation,
-    };
-    bool attached = coffee_scale_peer_locked(&link.address_type, link.address);
-    link.ready = radio.ready && radio.connected && !radio.terminating && attached &&
-        gatt_phase == GATT_READY && command_value_handle != 0;
-    return link;
-}
-
 static void process_brew_timer_events_locked(uint64_t now_us) {
-    const coffee_timer_link_t link = timer_link_locked();
+    const coffee_timer_link_t link = coffee_scale_timer_link_locked();
     while (coffee_timer_drain(&brew_timer_owner, &brew_timer_events, &link,
             now_us, COFFEE_BLE_MTU_SETUP_TIMEOUT_US)) {
         if (!tare_diagnostic_busy_locked()) {
@@ -87,12 +75,13 @@ static void advance_brew_timer(void) {
     portENTER_CRITICAL(&owner_mux);
     /* An end already published by telemetry cancels an unsent start. */
     process_brew_timer_events_locked(now_us);
-    const coffee_timer_link_t link = timer_link_locked();
+    const coffee_timer_link_t link = coffee_scale_timer_link_locked();
     const bool busy = tare_busy_locked() || tare_diagnostic_busy_locked();
     const uint8_t command = coffee_timer_prepare(&brew_timer_owner, &link, busy,
         now_us, COFFEE_BLE_MTU_SETUP_TIMEOUT_US, ESP_ERR_INVALID_STATE, payload);
-    const uint16_t connection = coffee_scale_link_locked().handle;
-    const uint16_t handle = command_value_handle;
+    const coffee_scale_link_view_t radio = coffee_scale_link_locked();
+    const uint16_t connection = radio.handle;
+    const uint16_t handle = radio.command;
     portEXIT_CRITICAL(&owner_mux);
 
     if (command == COFFEE_BOOKOO_TIMER_COMMAND_NONE) return;

@@ -10,7 +10,6 @@ static int gatt_discover_service(void *context, uint16_t handle,
     (void)context;
     uint64_t now_us = (uint64_t)esp_timer_get_time();
     portENTER_CRITICAL(&owner_mux);
-    gatt_phase = GATT_SERVICE;
     coffee_scale_lifecycle_discovery_locked(COFFEE_SCALE_STAGE_SERVICE_DISCOVERY, now_us);
     portEXIT_CRITICAL(&owner_mux);
     return ble_gattc_disc_svc_by_uuid(handle,
@@ -25,7 +24,6 @@ static int gatt_discover_characteristics(void *context, uint16_t handle,
     (void)context;
     uint64_t now_us = (uint64_t)esp_timer_get_time();
     portENTER_CRITICAL(&owner_mux);
-    gatt_phase = GATT_ALL_CHARACTERISTICS;
     coffee_scale_lifecycle_discovery_locked(COFFEE_SCALE_STAGE_CHARACTERISTIC_DISCOVERY, now_us);
     portEXIT_CRITICAL(&owner_mux);
     return ble_gattc_disc_all_chrs(handle, start, end,
@@ -53,7 +51,6 @@ static int gatt_discover_descriptors(void *context, uint16_t handle,
     if (update_lifecycle) {
         uint64_t now_us = (uint64_t)esp_timer_get_time();
         portENTER_CRITICAL(&owner_mux);
-        gatt_phase = GATT_CCCD;
         coffee_scale_lifecycle_discovery_locked(COFFEE_SCALE_STAGE_CCCD_DISCOVERY, now_us);
         portEXIT_CRITICAL(&owner_mux);
     }
@@ -80,9 +77,6 @@ static int gatt_write_cccd(void *context, uint16_t handle,
                               COFFEE_SCALE_STAGE_SUBSCRIBE)) {
         return ESP_ERR_INVALID_STATE;
     }
-    portENTER_CRITICAL(&owner_mux);
-    gatt_phase = GATT_SUBSCRIBE;
-    portEXIT_CRITICAL(&owner_mux);
     return ble_gattc_write_flat(handle, descriptor,
         enable_notifications, sizeof(enable_notifications),
         write_complete_callback,

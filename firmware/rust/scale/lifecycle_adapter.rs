@@ -262,3 +262,31 @@ unsafe extern "C" fn coffee_scale_recover_locked(
 ) -> super::lifecycle::link::Recovery {
     unsafe { locked(|o| o.recover_link(error, now, retry)) }
 }
+
+use crate::snapshots::RadioHandles;
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_handles_locked(handles: &RadioHandles) {
+    unsafe { locked(|o| o.link.publish_handles(handles)) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_ready_locked(received: u64) -> u16 {
+    unsafe { locked(|o| o.link.stream_ready(received)) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_gatt_status_locked(
+    handles: &mut MaybeUninit<RadioHandles>,
+    ready: &mut MaybeUninit<u64>,
+) -> u8 {
+    let (phase, values, since) = unsafe { locked(|o| o.link.status()) };
+    handles.write(values);
+    ready.write(since);
+    phase as u8
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_timer_link_locked() -> super::timer::Link {
+    unsafe { locked(|o| o.timer_link()) }
+}

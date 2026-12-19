@@ -41,13 +41,7 @@ static void detach_link_event(const callback_event_t *event, uint8_t kind,
 
 static void publish_link_handles(const coffee_radio_handles_t *handles) {
     portENTER_CRITICAL(&owner_mux);
-    gatt_service_start_handle = handles->service_start;
-    gatt_service_end_handle = handles->service_end;
-    notify_callback_handle = handles->notify;
-    command_value_handle = handles->command;
-    gatt_notify_definition_handle = handles->notify_definition;
-    gatt_notify_end_handle = handles->notify_end;
-    gatt_cccd_handle = handles->cccd;
+    coffee_scale_handles_locked(handles);
 #ifdef COFFEE_BLE_ATT_RX_DIAG
     if (handles->mtu) diagnostic_att_mtu = handles->mtu;
 #endif
@@ -102,25 +96,21 @@ static void publish_stream_ready(const coffee_radio_link_t *link) {
         uint32_t sequence;
         uint8_t address_type = 0;
         uint8_t address[6] = { 0 };
-#ifdef COFFEE_BLE_ATT_RX_DIAG
-        uint16_t cccd_for_readback = 0;
-#endif
+        uint16_t cccd_for_readback;
         portENTER_CRITICAL(&owner_mux);
         const coffee_scale_link_view_t radio = coffee_scale_link_locked();
         generation = radio.generation;
         sequence = radio.sequence;
         (void)coffee_scale_peer_locked(&address_type, address);
-        gatt_phase = GATT_READY;
-        gatt_ready_at_us = link->received_us;
-#ifdef COFFEE_BLE_ATT_RX_DIAG
-        cccd_for_readback = gatt_cccd_handle;
-#endif
+        cccd_for_readback = coffee_scale_ready_locked(link->received_us);
         portEXIT_CRITICAL(&owner_mux);
         coffee_submit_scale_quality(COFFEE_SHOT_SCALE_REASON_STREAM_READY,
             (uint64_t)esp_timer_get_time(), generation, sequence,
             address_type, address, 0, 0);
 #ifdef COFFEE_BLE_ATT_RX_DIAG
         start_cccd_readback(link->connection, cccd_for_readback);
+#else
+        (void)cccd_for_readback;
 #endif
     }
 }
@@ -220,7 +210,6 @@ static void process_connection(const callback_event_t *event,
             coffee_scale_gatt_mtu_evidence_reset(&peer_mtu_evidence);
         } else {
             reset_gatt_link_status_locked();
-            gatt_phase = GATT_MTU;
         }
     }
     portEXIT_CRITICAL(&owner_mux);

@@ -103,14 +103,15 @@ static mp_obj_t status_object(void) {
     notify_rejections = notify_route_reject_count;
     notify_copy_failures = notify_copy_failure_count;
     notify_handoff_failures = notify_handoff_failure_count;
-    service_start = gatt_service_start_handle;
-    service_end = gatt_service_end_handle;
-    notify_definition = gatt_notify_definition_handle;
-    notify_value = notify_callback_handle;
-    notify_end = gatt_notify_end_handle;
-    command_value = command_value_handle;
-    cccd_handle = gatt_cccd_handle;
-    current_gatt_phase = gatt_phase;
+    coffee_radio_handles_t handles;
+    current_gatt_phase = (gatt_phase_t)coffee_scale_gatt_status_locked(&handles, &gatt_ready_at_us_copy);
+    service_start = handles.service_start;
+    service_end = handles.service_end;
+    notify_definition = handles.notify_definition;
+    notify_value = handles.notify;
+    notify_end = handles.notify_end;
+    command_value = handles.command;
+    cccd_handle = handles.cccd;
     last_notify_conn = last_notify_conn_handle;
     last_notify_attr = last_notify_attr_handle;
     last_notify_length_copy = last_notify_length;
@@ -151,7 +152,6 @@ static mp_obj_t status_object(void) {
     coffee_tare_step(&tare_owner, COFFEE_TARE_CMD_READ, NULL, &tare);
     brew_timer_event_drops = coffee_timer_snapshot(&brew_timer_owner,
         &brew_timer_events, &brew_timer_status);
-    gatt_ready_at_us_copy = gatt_ready_at_us;
     stage_started = lifecycle_snapshot.stage_us;
     start_started = lifecycle_snapshot.startup_us;
     coffee_scale_sample_locked(&snapshot);

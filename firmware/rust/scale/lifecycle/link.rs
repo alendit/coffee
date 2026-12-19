@@ -2,10 +2,28 @@
 //! generation. A GAP disconnect fences publication before queue delivery.
 #![forbid(unsafe_code)]
 use super::{FAILED, Owner, READY};
-use crate::scale::{Live, Snapshot};
+use crate::{
+    scale::{Live, Snapshot, timer},
+    snapshots::RadioHandles,
+};
+
+#[derive(PartialEq, Clone, Copy)]
+#[repr(u8)]
+pub(crate) enum Phase {
+    None,
+    Mtu,
+    Service,
+    Characteristics,
+    Descriptor,
+    Subscribe,
+    Ready,
+}
 
 pub(crate) struct Link {
     live: Live,
+    pub(super) phase: Phase,
+    handles: RadioHandles,
+    ready_us: u64,
     handle: u16,
     disconnecting: bool,
     terminating: bool,
@@ -16,6 +34,8 @@ pub(crate) struct View {
     generation: u32,
     sequence: u32,
     handle: u16,
+    command: u16,
+    notify: u16,
     connected: bool,
     disconnecting: bool,
     terminating: bool,
@@ -34,6 +54,9 @@ pub(crate) enum Recovery {
 impl Link {
     pub(crate) const NEW: Self = Self {
         live: Live::EMPTY,
+        phase: Phase::None,
+        handles: RadioHandles::EMPTY,
+        ready_us: 0,
         handle: u16::MAX,
         disconnecting: false,
         terminating: false,
@@ -41,9 +64,33 @@ impl Link {
 
     pub(crate) fn reset(&mut self) {
         self.live.disconnect();
-        self.handle = u16::MAX;
-        self.disconnecting = false;
-        self.terminating = false;
+        *self = Self {
+            live: self.live,
+            ..Self::NEW
+        };
+    }
+
+    pub(super) fn discover(&mut self, stage: u32) {
+        self.phase = match stage {
+            super::SERVICE => Phase::Service,
+            9 => Phase::Characteristics,
+            super::CCCD => Phase::Descriptor,
+            _ => self.phase,
+        };
+    }
+
+    pub(crate) fn publish_handles(&mut self, handles: &RadioHandles) {
+        self.handles = *handles;
+    }
+
+    pub(crate) fn stream_ready(&mut self, received: u64) -> u16 {
+        self.phase = Phase::Ready;
+        self.ready_us = received;
+        self.handles.cccd
+    }
+
+    pub(crate) fn status(&self) -> (Phase, RadioHandles, u64) {
+        (self.phase, self.handles, self.ready_us)
     }
 
     pub(crate) fn matches(&self, handle: u16, generation: u32) -> bool {
@@ -75,11 +122,32 @@ impl Owner {
             generation: link.live.generation,
             sequence: link.live.sample.sequence,
             handle: link.handle,
+            command: link.handles.command,
+            notify: link.handles.notify,
             connected: link.live.connected,
             disconnecting: link.disconnecting,
             terminating: link.terminating,
             ready: self.ready(),
         }
+    }
+
+    pub(crate) fn timer_link(&self) -> timer::Link {
+        let link = &self.link;
+        let mut output = timer::Link {
+            ready_us: link.ready_us,
+            generation: link.live.generation,
+            kind: 0,
+            address: [0; 6],
+            ready: false,
+        };
+        let attached = self.peer(&mut output.kind, &mut output.address);
+        output.ready = self.ready()
+            && link.live.connected
+            && !link.terminating
+            && attached
+            && link.phase == Phase::Ready
+            && link.handles.command != 0;
+        output
     }
 
     pub(crate) fn snapshot(&self) -> Snapshot {
@@ -105,6 +173,7 @@ impl Owner {
         if success {
             self.link = Link {
                 live: Live::connected(generation),
+                phase: Phase::Mtu,
                 handle,
                 ..Link::NEW
             };

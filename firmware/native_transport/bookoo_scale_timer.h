@@ -156,6 +156,7 @@ typedef struct {
     bool ready;
 } coffee_timer_link_t;
 
+coffee_timer_link_t coffee_scale_timer_link_locked(void);
 bool coffee_timer_admit(coffee_bookoo_timer_owner_t *, coffee_bookoo_timer_event_queue_t *,
     const coffee_bookoo_timer_event_t *, bool online, uint64_t now_us,
     uint64_t timeout_us, int32_t invalid_state);

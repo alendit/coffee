@@ -165,6 +165,9 @@ int coffee_scale_startup(uint8_t command, coffee_radio_turn_t *turn);
 int coffee_scale_service(uint8_t command, coffee_radio_turn_t *turn,
     coffee_scale_raw_frame_t *batch, const coffee_shot_scale_event_t *event);
 void coffee_scale_lifecycle_enter(void);
+void coffee_scale_handles_locked(const coffee_radio_handles_t *handles);
+uint16_t coffee_scale_ready_locked(uint64_t received);
+uint8_t coffee_scale_gatt_status_locked(coffee_radio_handles_t *handles, uint64_t *ready);
 coffee_tare_t *coffee_scale_tare_enter(int32_t *timeout);
 void coffee_scale_leave(void);
 typedef struct {

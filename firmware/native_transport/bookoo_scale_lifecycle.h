@@ -74,7 +74,7 @@ bool coffee_scale_lifecycle_pending_locked(uint32_t generation);
 // Detached view. Read and consume while holding the BLE owner lock.
 typedef struct {
     uint32_t generation, sequence;
-    uint16_t handle;
+    uint16_t handle, command, notify;
     bool connected, disconnecting, terminating, ready;
 } coffee_scale_link_view_t;
 coffee_scale_link_view_t coffee_scale_link_locked(void);
