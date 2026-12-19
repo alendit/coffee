@@ -44,7 +44,7 @@ mod rotation_adapter;
 pub(crate) use rotation_adapter::{overwritten_locked, reset_touch_locked};
 mod settings;
 mod signature;
-#[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
+#[cfg(any(test, target_arch = "xtensa", feature = "screen-host"))]
 mod sound;
 mod text;
 mod touch;

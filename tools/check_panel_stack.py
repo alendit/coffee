@@ -124,7 +124,15 @@ def bind_board(p, rules, touch):
                    f"movi a12,255|movi a11,0|addi a10,{page},104|l32r a8,memset|callx8 a8|"
                    f"l32r a8,base|movi {zero},0|movi a14,-1|s32i a8,{page},104",
                    "canvas initialization")
-    rules._require(code, f"l32r a9,canvas|movi a10,0|s32i a9,{page},104", "canvas address")
+    # Without the frame timestamps in PSRAM, GCC can prepare the model
+    # pointer here instead of a zero for clearing the two timestamps.
+    if code.count("l32r a9,canvas") != 1:
+        raise ValueError("unverified canvas address setup")
+    at = code.index("l32r a9,canvas")
+    if code[at + 1:at + 3] not in (
+            ["mov a10,a2", f"s32i a9,{page},104"],
+            ["movi a10,0", f"s32i a9,{page},104"]):
+        raise ValueError("unverified canvas address setup")
     rules._require(code, "l32r a10,sprite|movi a14,-1|s32i a10,a5,104", "sprite method table")
     rules._require(code, f"addmi a9,a7,0x100|l16ui a11,{page},180|s32i a9,{page},108|mov a10,a7",
                    "sprite attachment")

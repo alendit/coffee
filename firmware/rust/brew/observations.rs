@@ -10,7 +10,7 @@ use crate::{
     },
 };
 
-#[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
+#[cfg(any(test, target_arch = "xtensa", feature = "screen-host"))]
 pub(crate) struct Sound {
     pub known: bool,
     pub lifecycle_epoch: u32,
@@ -184,7 +184,7 @@ impl Observations {
         self.powered_at_us = 0;
     }
 
-    #[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
+    #[cfg(any(test, target_arch = "xtensa", feature = "screen-host"))]
     pub(crate) fn sound(&self, live: &Live) -> Sound {
         let p = &live.preinfusion;
         Sound {
