@@ -291,7 +291,11 @@ static MP_DEFINE_CONST_FUN_OBJ_0(coffee_uart_live_status_obj,
 static MP_DEFINE_CONST_FUN_OBJ_0(coffee_uart_panic_snapshot_obj,
                                  coffee_uart_panic_snapshot);
 
+// Keep the command driver dispatch visible to the linked stack walk.
+#pragma GCC push_options
+#pragma GCC optimize ("no-jump-tables")
 #include "coffee_uart_command_native.inc.h"
+#pragma GCC pop_options
 #include "coffee_uart_command_api.inc.h"
 static MP_DEFINE_CONST_FUN_OBJ_1(coffee_uart_command_status_obj,
                                  coffee_uart_command_status);
