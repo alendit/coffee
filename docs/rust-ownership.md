@@ -680,6 +680,20 @@ disconnect with the same handle and generation. Polls copy 24 bytes of
 link metadata. An explicit history request copies the 792-byte snapshot
 and sorts it after releasing the lock.
 
+The [Rust manager](../firmware/rust/scale/manager/link.rs) snapshots
+the old peer before reporting a host reset. It records an unknown
+outcome for a pending tare, then invalidates the connection and GATT
+setup. The [manager replay](../tools/native_transport/test_scale_manager.c)
+checks event order, timestamps and loss of sample validity. The
+[link replay](../tools/native_transport/test_scale_link.c) drives the
+real timer and tare owners through stale and matching replies.
+
+The [display worker](../firmware/rust/display/worker.rs) reads the initial
+rotation, releases the lock for panel setup and checks the dimensions
+before allocating the sprite. [Frame refresh](../firmware/rust/display/observe.rs)
+samples the wall clock on a new shot, projects the frame and publishes
+it before waking the UI.
+
 ## What still depends on native code
 
 The controller and browser workspace interfaces remain in place. The
@@ -688,8 +702,8 @@ side consists only of bindings and platform operations.
 
 | Remaining work | Representative native implementation |
 | --- | --- |
-| Display service | The [panel service](../firmware/native_transport/data_plane_display_owner.inc.hpp) still coordinates model refresh, initial rotation and canvas setup. |
-| BLE lifecycle | [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) still coordinate host reset, timer and tare side effects and delivery to the manager. |
+| Display service | The [panel service](../firmware/native_transport/data_plane_display_owner.inc.hpp) still assembles the detached input snapshots and binds the render workspace to the canvas. |
+| BLE lifecycle | [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) still coordinate disconnect recovery, pending discovery and timer cancellation. The manager adapter also sequences overrun recovery. |
 
 The adapters must enforce initialization, alignment, lock scope and
 non-reentry. Rust lifetimes cannot enforce the end of a raw pointer loan

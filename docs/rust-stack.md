@@ -23,7 +23,7 @@ is the same formatter. There are 11 distinct library entries left to bound.
 | Brew | 4,096 | 3,536 | 1,840 | 1,840 | 1,696 |
 | Pump | 3,584 | 3,024 | 2,432 | 2,432 | 592 |
 | Telemetry | 4,096 | 3,536 | 2,320 | 2,320 | 1,216 |
-| Scale manager | 4,096 | 3,536 | 3,040 | 3,040 | 496 |
+| Scale manager | 4,096 | 3,536 | 2,736 | 2,736 | 800 |
 | Touch | 3,072 | 2,512 | 1,520 | 1,520 | 992 |
 | Display | 4,096 | 3,536 | 3,040 | 3,040 | 496 |
 | M5 speaker mixer | 3,072 | 2,512 | 1,824 | 1,824 | 688 |
@@ -477,8 +477,19 @@ The formatter limit includes that frame.
 | `lwip_select` | 1,392 | 3,664 |
 | `lwip_recv` | 1,616 | 3,472 |
 
-The walk follows `event_callback` and `esp_pbuf_free` as possible
-targets. It does not establish that they are the only targets.
+The [socket check](../tools/check_radio_stack.py) scans all executable
+byte offsets for references to the lwIP constructor and allocator. It
+checks that all three socket creation paths load `event_callback` into
+the callback argument register.
+The TCP accept path copies the callback from the listener at offset 48.
+The allocator must store that argument at offset 48 on every non-null
+return. The check rejects a change to the store even if all frames and
+calls are unchanged. This assumes a valid listener, normal lwIP object
+lifetime and no later writes to the field. Under those assumptions both
+receive callbacks are covered by the walk through `event_callback`.
+
+The walk follows `esp_pbuf_free` as a possible packet release target.
+Other packet release targets remain open.
 Each value below is the maximum allowed size of the full callee
 subtree after charging the caller, including a second drain where
 reachable. The report stores these obligations under
@@ -486,8 +497,6 @@ reachable. The report stores these obligations under
 
 | Indirect call in | From select | From receive |
 | --- | ---: | ---: |
-| `netconn_recv_data_tcp` | — | 4,096 |
-| `netconn_recv_data` | — | 4,048 |
 | `pbuf_free$part$0` | 3,776 | 3,584 |
 | `esp_netif_free_rx_buffer` | 3,712 | 3,520 |
 
@@ -618,14 +627,14 @@ any reentry. A successful replay gives no such bound.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 341 | 1,095 | 233 | 108 | 3,390 | 131 |
-| Bluetooth diagnostics | 394 | 1,154 | 286 | 108 | 3,397 | 131 |
+| Standard | 338 | 1,099 | 229 | 109 | 3,406 | 131 |
+| Bluetooth diagnostics | 391 | 1,158 | 282 | 109 | 3,413 | 131 |
 
 The additional walks contain 135 Wi-Fi functions and 73
 hardware reset functions. They share code with the platform graph.
 
 The reusable Rust entry limit is 880 bytes.
-The eight [rotation entries](../firmware/rust/display/rotation_adapter.rs)
+The [rotation entries](../firmware/rust/display/rotation_adapter.rs)
 use at most 64 bytes each in both variants. The driver runs outside
 the state lock, between the request and its completion. The task walk
 charges the caller across both operations.
@@ -640,8 +649,9 @@ now measures and draws prefixes in one 80-byte buffer.
 The linked check charges the retained task frame across calls to the
 panel, including canvas
 replacement and restoration. The [constructor check](../tools/check_panel_stack.py)
-follows the PSRAM allocation, the sprite at offset `0x7b68`, and the
-initialization of the three empty references used by failure cleanup.
+follows the PSRAM allocation and the inlined constructor at sprite
+offset `0x7b68`. It checks that all three references used by failure
+cleanup start empty.
 The [composition entry](../firmware/rust/display/compose_adapter.rs)
 uses the entire 880-byte Rust allowance. The first diagnostic build of
 the loop reached 1,040 bytes. Reusing the label buffer, separating
@@ -674,9 +684,10 @@ The [display model](../firmware/rust/display/projection.rs) lives in
 the task's PSRAM block. The check follows the actual display task into
 model initialization, recipe selection, observation, page selection and
 publication. The check includes the two internal functions that match
-the shot and update the model. The entries for recipe selection,
-observation and page selection use 112, 576 and 192 Rust bytes
-respectively. The two locked calls that copy the model out to the
+the shot and update the model. Recipe selection uses 112 Rust bytes.
+The combined refresh entry uses 688 Rust bytes and samples UTC only
+when observation detects a new shot. Wi-Fi sampling precedes publication.
+The UI wake follows lock release. The two locked calls that copy the model out to the
 client or accept its navigation context use at most
 48 Rust bytes. This excludes the VM caller.
 
@@ -727,9 +738,15 @@ In diagnostic build `20261219062254`, the scale manager held its
 driver state on the stack through discovery. Its internal peak reached
 992 bytes. The [task adapter](../firmware/rust/scale/manager_adapter.rs) now
 keeps that state beside the notification batch in one static slot.
-The single-consumer guard protects both buffers. The [manager](../firmware/rust/scale/manager.rs)
-uses 768 bytes in Rust under the unchanged 880-byte limit. The linked
-walk follows startup through the lifecycle lock, NimBLE initialization
+The single-consumer guard protects the slot. The [manager](../firmware/rust/scale/manager.rs)
+uses 800 bytes in Rust under the unchanged 880-byte limit.
+After moving host resets and write receipts into Rust, diagnostic
+build `20261219194235` needed 1,024 bytes along the failure path.
+Separating sample and reset reporting reduced that to 896 in build
+`20261219194704`. Placing the filter history in the same exclusive
+slot removed the remaining excess. The linked slot grew from 624 to
+712 bytes of static RAM. The full manager path including drivers fell
+from 3,040 to 2,736 bytes. The linked walk follows startup through the lifecycle lock, NimBLE initialization
 and host task creation. Each separate [lifecycle entry](../firmware/rust/scale/lifecycle_adapter.rs)
 uses at most 208 Rust bytes. The [discovery entries](../firmware/rust/scale/lifecycle_adapter/discovery.rs)
 use at most 240 Rust bytes, including selection and scan completion.
@@ -831,8 +848,9 @@ submission path uses 224 bytes in Rust and 1,088 including the queue and wake.
 [Live publication](../firmware/rust/scale/publication.rs) reaches 752 bytes
 including the second wake after a changed snapshot.
 Draining the [brew timer queue](../firmware/rust/scale/timer.rs) uses
-304 bytes in Rust. Processing a receipt and stepping the tare state each use 64. Both run while the
-radio lock excludes producers. The manager releases it before calling
+304 bytes in Rust. Processing a timer receipt uses 112 bytes and
+stepping the tare state uses 64. Both run while the radio lock excludes
+producers. The manager releases it before calling
 the driver.
 
 The [wake latch](../firmware/rust/wake.rs) reaches 576 bytes
@@ -1098,22 +1116,22 @@ flags, toolchain or ROM require fresh evidence.
 
 ### Standard
 
-Firmware `20261219192357` was built from `1fe69a6dfedb04df30b7440a34870d70b666f9a8`.
+Firmware `20261219195956` was built from `8f836ca3c1579240881fc2193c0cc77d03b1b8ec`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `ba9f205c55fa1f64326f7a5b7dbf0ea964d27cd0eac86c44de2dc387dc0c437d` |
-| `stack-checks/result.json` | `bf1c89200963f3fdb10b038149f9b4a2ae035648687c85a22a5ee1fb185b1113` |
-| `recovery.elf` | `f089ae159c2b814a0f9ad35647c7b3eb44fbd3a587c47f3f093ca1d44e96c87a` |
-| `stack-checks/recovery/result.json` | `59e1c882545d07c133f8562d51d18ec3c9fe69a7ba9ec0ebabc087283b4c2e7e` |
+| `micropython.elf` | `b36c0d028f0641d88ac657cdb7e74a85f2c3767ccdb8e0443341dd30582b20ec` |
+| `stack-checks/result.json` | `71a02cb404be1bf2f0bbb1bb87e21d22e89e384ca38a1599ec984d6914235cf2` |
+| `recovery.elf` | `c889599043ea7dc2bffd88e2d20ea4cffd81379bcc295dcea7cbc0a6d08b5bb4` |
+| `stack-checks/recovery/result.json` | `1e1571ed711582f189cd2c05e8ece88bcbf307422bbab6b839b419586627ac99` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261219192012` was built from `d8b36685ba82bab15349242da69b9fdad2cf48e3`.
+Firmware `20261219195623` was built from `2b0c4641d7dd55ae2c1dd3b0ab04c1bf0ed3c6a0`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `e596ab664bf87f8e45ff725b6b558d4c131ec63232fd2de1706493ad67dcf561` |
-| `stack-checks/result.json` | `a3263e12866283e4e7b2055566709412364d211771396e417effce08c5e35056` |
-| `recovery.elf` | `55a76190c358bd7c6f46f1392ff832bd4fcd0fc86fed46724a073e66100df73d` |
-| `stack-checks/recovery/result.json` | `cf963aed0ca4cac1f872a0c72e2c551f376df4c6959e9a38b51da0271e311e49` |
+| `micropython.elf` | `d8c63b3b89c99d90a621f82073bcd7585a0ab9e6ee06968bb602f8d77d05792b` |
+| `stack-checks/result.json` | `0876487bd98f062cf68c3fffc0820eb05a5444e49a4e8ea230cf8ad36d56bf87` |
+| `recovery.elf` | `13b16a607d884eaa9c8dbeef39e745eba4816c0d70460f12d69b0067753c636a` |
+| `stack-checks/recovery/result.json` | `41b9a431a670e2f3f21b012f9c11b0b4595fe25b12e39873524c7816e43047ec` |
