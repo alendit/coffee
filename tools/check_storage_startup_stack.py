@@ -1166,16 +1166,16 @@ def _check_elf(elf, toolchain_dir, rust=None):
           staging_prepare_depth)
     print("  SQLite open owner retains up to %d B before driver calls" %
           prefixes["coffee_db_start"])
-    print("  mount-retry SQLite depth (wrapper+loop conservative): %d B" %
+    print("  mount-retry SQLite depth: %d B" %
           retry_mount_depth)
-    print("  store-retry SQLite depth (wrapper+loop conservative): %d B" %
+    print("  store-retry SQLite depth: %d B" %
           retry_store_depth)
     print("  worst guarded startup/OTA depth: %d B" % known_depth)
     print("  configured stack:   %d B" % task_bytes)
     print("  required reserve:   %d B plus %d B for the port and interrupts" % (reserve_bytes, port))
     print("  safe depth limit:   %d B" % safe_depth)
-    print("  steady loop outer frames: %d B (tail transfer=%s; deeper calls excluded)" %
-          (steady_outer_depth, task_loop_kind in ("j", "j.l")))
+    print("  storage entry and cycle: %d + %d = %d B before nested calls" %
+          (owner, frame_sizes["storage_cycle"], steady_outer_depth))
     print("  catalog compiled owner chains (filesystem descent excluded): %s" %
           ", ".join("%s=%d B" % item for item in catalog_owner_depths))
     print("  resource-history guarded storage path: %d B (includes bounded SD I/O allowance)" %
