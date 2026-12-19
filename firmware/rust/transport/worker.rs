@@ -111,6 +111,23 @@ impl Lease<'_> {
         }
     }
 
+    // Release the route snapshot and control loan before feeding any
+    // bytes. Renew steam mode even if another owner inspects this port.
+    #[inline(never)]
+    fn inspect(&mut self) -> bool {
+        let port = self.endpoint.port();
+        let controlled = self
+            .endpoint
+            .locked(self.transfer, |commands, _| commands.inspect(port));
+        let steam = self.perform(STEAM);
+        self.endpoint
+            .borrow(true, |core, _| {
+                control::update_water(Some(core), steam, self.endpoint.now())
+            })
+            .unwrap_or(false)
+            || controlled
+    }
+
     fn drain(&mut self, scratch: &mut Scratch) {
         while !self.perform(STOP) {
             let count = self.endpoint.io(READ, self.transfer);
@@ -122,21 +139,11 @@ impl Lease<'_> {
                 break;
             }
             self.transfer.length = count as u32;
-            let port = self.endpoint.port();
-            let controlled = self
-                .endpoint
-                .locked(self.transfer, |commands, _| commands.inspect(port));
-            let steam = self.perform(STEAM);
-            let intercept = self
-                .endpoint
-                .borrow(true, |core, _| {
-                    control::update_water(Some(core), steam, self.endpoint.now())
-                })
-                .unwrap_or(false);
+            let intercept = self.inspect();
             let Some(bytes) = self.transfer.bytes.get(..count as usize) else {
                 break;
             };
-            let ok = if intercept || controlled {
+            let ok = if intercept {
                 self.input(count as usize, scratch)
             } else {
                 let sent = self.endpoint.raw(bytes, self.transfer.time_us);
@@ -255,6 +262,7 @@ impl Lease<'_> {
         }
     }
 
+    #[inline(always)]
     fn write_raw(&mut self, data: &[u8], now: u64) -> bool {
         self.check_write(self.endpoint.raw(data, now), data.len())
     }

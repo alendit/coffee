@@ -258,6 +258,26 @@ impl Core {
     }
 }
 
+impl Core {
+    fn refresh_water_leases(&mut self, now: u64) {
+        self.live(now);
+        self.expire_owners(now);
+        self.expire_water(now);
+    }
+
+    // A final transmit check can revoke the frame's edit. It must
+    // never acquire water ownership or build a new inspection plan.
+    pub(crate) fn withdraw_water(&mut self, now: u64) {
+        if now == 0 {
+            return;
+        }
+        self.refresh_water_leases(now);
+        if self.steam_water.active || self.steam_water.water_held {
+            self.steam_water.reset();
+        }
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_control_steam_water_mode_update(
     core: Option<&mut Core>,
@@ -267,15 +287,11 @@ pub extern "C" fn coffee_control_steam_water_mode_update(
     let Some(c) = core.filter(|_| now != 0) else {
         return false;
     };
-    c.live(now);
-    c.expire_owners(now);
-    c.expire_water(now);
     if !active {
-        if c.steam_water.active || c.steam_water.water_held {
-            c.steam_water.reset();
-        }
+        c.withdraw_water(now);
         return false;
     }
+    c.refresh_water_leases(now);
     if c.preinfusion.active || (!c.steam_water.active && !c.enable_water()) {
         return false;
     }

@@ -36,12 +36,13 @@ impl Endpoint {
         (code, count)
     }
 
+    #[inline(never)]
     pub(super) fn check_steam(&self, event: &control::Event) {
         let generation = event.steam_water_generation;
         if generation != 0 && self.driver(STEAM, &Metrics::default(), None) == 0 {
             self.borrow(true, |core, _| {
                 if core.steam_water.generation == generation {
-                    control::update_water(Some(core), false, self.now());
+                    core.withdraw_water(self.now());
                 }
             });
         }
