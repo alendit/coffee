@@ -250,18 +250,17 @@ static __attribute__((noinline)) DisplayTaskState *display_open(
         xSemaphoreGive(s_display_capture_mutex);
     }
     task->last_frame = xTaskGetTickCount();
-    portENTER_CRITICAL(&s_lock);
-    s_status.display_awake = 1;
-    portEXIT_CRITICAL(&s_lock);
     return task;
 }
 
 extern "C" {
 void coffee_panel_cycle_locked(uint64_t);
-bool coffee_panel_finish_locked(coffee_data_plane_status_t *, uint64_t, uint64_t, bool);
-void coffee_panel_plan_locked(coffee_data_plane_status_t *, coffee_display_timing::PowerReason, bool);
-void coffee_panel_sleep_locked(coffee_data_plane_status_t *, const coffee_display_timing::Input *, uint64_t);
-void coffee_panel_wake_locked(coffee_data_plane_status_t *, uint64_t);
+bool coffee_panel_finish_locked(uint64_t, uint64_t);
+void coffee_panel_skip_locked(bool asleep);
+void coffee_panel_canvas_error_locked();
+void coffee_panel_plan_locked(coffee_display_timing::PowerReason, bool);
+void coffee_panel_sleep_locked(const coffee_display_timing::Input *, uint64_t);
+void coffee_panel_wake_locked(uint64_t);
 }
 
 extern "C" __attribute__((noinline)) void coffee_panel_abort(
@@ -269,7 +268,7 @@ extern "C" __attribute__((noinline)) void coffee_panel_abort(
     coffee_startup_diagnostics_worker(failure->stage, "display", "degraded", failure->detail);
     if (failure->count_error) {
         portENTER_CRITICAL(&s_lock);
-        ++s_status.display_errors;
+        coffee_panel_canvas_error_locked();
         portEXIT_CRITICAL(&s_lock);
     }
     vTaskDelete(nullptr);
@@ -397,19 +396,20 @@ extern "C" void *coffee_panel_service(void *workspace,
         break;
     case Operation::Power:
         portENTER_CRITICAL(&s_lock);
-        coffee_panel_plan_locked(&s_status, turn->reason, turn->manual);
+        coffee_panel_plan_locked(turn->reason, turn->manual);
         portEXIT_CRITICAL(&s_lock);
         break;
     case Operation::Sleep:
         M5.Display.sleep();
         coffee_panel_power(false);
         portENTER_CRITICAL(&s_lock);
-        coffee_panel_sleep_locked(&s_status, &input, now_us());
+        coffee_panel_sleep_locked(&input, now_us());
         portEXIT_CRITICAL(&s_lock);
         break;
     case Operation::Sleeping:
+    case Operation::Skip:
         portENTER_CRITICAL(&s_lock);
-        ++s_status.display_stale_skipped;
+        coffee_panel_skip_locked(turn->operation == Operation::Sleeping);
         portEXIT_CRITICAL(&s_lock);
         break;
     case Operation::Compare:
@@ -426,11 +426,6 @@ extern "C" void *coffee_panel_service(void *workspace,
     case Operation::Remember:
         coffee_display_remember(render_state);
         break;
-    case Operation::Skip:
-        portENTER_CRITICAL(&s_lock);
-        ++s_status.display_skipped;
-        portEXIT_CRITICAL(&s_lock);
-        break;
     case Operation::Layout: {
         const auto timing = display_timing_snapshot();
         input.stale = coffee_display_timing::coffee_display_ui_stale(timing.ui_available);
@@ -445,7 +440,7 @@ extern "C" void *coffee_panel_service(void *workspace,
         M5.Display.wakeup();
         coffee_panel_power(true);
         portENTER_CRITICAL(&s_lock);
-        coffee_panel_wake_locked(&s_status, now_us());
+        coffee_panel_wake_locked(now_us());
         portEXIT_CRITICAL(&s_lock);
         break;
     case Operation::Present:
@@ -460,8 +455,7 @@ extern "C" void *coffee_panel_service(void *workspace,
         break;
     case Operation::Record:
         portENTER_CRITICAL(&s_lock);
-        turn->result = coffee_panel_finish_locked(&s_status, task->render_done,
-                                                  task->finished, input.stale);
+        turn->result = coffee_panel_finish_locked(task->render_done, task->finished);
         portEXIT_CRITICAL(&s_lock);
         break;
     case Operation::Published:

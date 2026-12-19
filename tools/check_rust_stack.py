@@ -302,6 +302,7 @@ ROOTS = OTA_COMMON | {
     "coffee_rotation_poll_locked",
     "coffee_panel_cycle_locked", "coffee_panel_finish_locked", "coffee_panel_profile_locked",
     "coffee_panel_plan_locked", "coffee_panel_sleep_locked", "coffee_panel_wake_locked",
+    "coffee_panel_canvas_error_locked", "coffee_panel_skip_locked",
     *DISPLAY_CAPTURE, "coffee_display_capture_service",
     "coffee_display_capture_open_locked", "coffee_display_capture_present_locked",
     "coffee_display_capture_rotate_locked",

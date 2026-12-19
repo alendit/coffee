@@ -17,13 +17,8 @@ unsafe extern "C" fn coffee_panel_cycle_locked(now: u64) {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_panel_finish_locked(
-    s: &mut Status,
-    rendered: u64,
-    now: u64,
-    stale: bool,
-) -> bool {
-    unsafe { &mut *STATE.0.get() }.finish(s, rendered, now, stale)
+unsafe extern "C" fn coffee_panel_finish_locked(rendered: u64, now: u64) -> bool {
+    unsafe { &mut *STATE.0.get() }.finish(rendered, now)
 }
 
 #[unsafe(no_mangle)]
@@ -37,16 +32,37 @@ unsafe extern "C" fn coffee_panel_profile_locked(out: &mut MaybeUninit<DisplayPr
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn coffee_panel_plan_locked(s: &mut Status, reason: Reason, manual: bool) {
-    presentation::plan(s, reason, manual);
+unsafe extern "C" fn coffee_panel_plan_locked(reason: Reason, manual: bool) {
+    presentation::plan(unsafe { &mut (*STATE.0.get()).counters }, reason, manual);
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn coffee_panel_sleep_locked(s: &mut Status, input: &Input, now: u64) {
-    presentation::sleep(s, input, now);
+unsafe extern "C" fn coffee_panel_sleep_locked(input: &Input, now: u64) {
+    presentation::sleep(unsafe { &mut (*STATE.0.get()).counters }, input, now);
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn coffee_panel_wake_locked(s: &mut Status, now: u64) {
-    presentation::wake(s, now);
+unsafe extern "C" fn coffee_panel_wake_locked(now: u64) {
+    presentation::wake(unsafe { &mut (*STATE.0.get()).counters }, now);
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_panel_skip_locked(asleep: bool) {
+    unsafe { &mut *STATE.0.get() }.counters.skip(asleep);
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_panel_canvas_error_locked() {
+    unsafe { &mut *STATE.0.get() }.counters.canvas_error();
+}
+
+#[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+pub(crate) unsafe fn panel_status_locked(out: &mut Status) {
+    unsafe { &*STATE.0.get() }.snapshot(out);
+}
+
+#[cfg(not(target_arch = "xtensa"))]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_test_panel_status(out: &mut Status) {
+    unsafe { &*STATE.0.get() }.snapshot(out);
 }

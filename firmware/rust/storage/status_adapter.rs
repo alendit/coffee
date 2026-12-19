@@ -30,6 +30,7 @@ extern "C" fn coffee_data_plane_status(out: Option<&mut MaybeUninit<DataPlaneSta
         coffee_slot_lock(true);
         let book = &*coffee_status_copy_locked(out);
         let status = out.assume_init_mut();
+        display::panel_status_locked(status);
         status.touch_events_overwritten = display::overwritten_locked();
         let request = &book.status().request;
         status.native_request_valid = request.valid;

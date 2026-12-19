@@ -738,9 +738,13 @@ static void *simulated_panel(void *workspace, coffee_display_timing::Exchange *t
         return nullptr;
     }
 }
+extern "C" void coffee_test_panel_status(coffee_data_plane_status_t *);
+static coffee_data_plane_status_t panel_before;
 static void run_panel() {
+    coffee_test_panel_status(&panel_before);
     coffee_display_timing::Driver port = {simulated_panel};
     coffee_display_timing::coffee_display_task(&port);
+    coffee_test_panel_status(&s_status);
 }
 extern "C" bool coffee_test_audio(void *, coffee_display_timing::Audio *);
 struct Sound {
@@ -795,6 +799,8 @@ static void run_case(bool sleeping, bool stale = false,
     assert(after.at_us == g_now);
     const auto pushes = static_cast<unsigned>(M5.Display.pushes);
     assert(after.presentations - before.presentations == pushes);
+    assert(s_status.display_renders - panel_before.display_renders == pushes);
+    assert(s_status.display_awake == M5.Display.awake);
     assert(after.cycles - before.cycles >= after.presentations - before.presentations);
     unsigned prepared = 0, pushed = 0;
     for (unsigned i = 0; i < 64; ++i) {
@@ -820,8 +826,8 @@ static void run_case(bool sleeping, bool stale = false,
     assert(M5.Display.sleep_calls == (sleeping ? 1 : 0));
     assert(M5.Display.wakeup_calls == (g_advance_to_morning ? 1 : 0));
     assert(g_stale_markers == (stale && !publish_during_acquire ? 1 : 0));
-    assert(s_status.display_sleep_transitions == (sleeping ? 1 : 0));
-    assert(s_status.display_wake_transitions == (g_advance_to_morning ? 1 : 0));
+    assert(s_status.display_sleep_transitions - panel_before.display_sleep_transitions == (sleeping ? 1 : 0));
+    assert(s_status.display_wake_transitions - panel_before.display_wake_transitions == (g_advance_to_morning ? 1 : 0));
     const char *reason = g_advance_to_morning ? "sleep_disabled" :
         sleeping ? "uart_idle" : "uart";
     assert(strcmp(s_status.display_power_reason, reason) == 0);
@@ -862,10 +868,10 @@ static void run_explicit_wake_case(bool busy_mailbox = false) {
     assert(!M5.Display.awake);
     assert(g_render_count == 2 && M5.Display.pushes == 2);
     assert(g_presented[0] == 70); // The owner rendered the latest mailbox after waking.
-    assert(s_status.display_manual_wakes == 1);
+    assert(s_status.display_manual_wakes - panel_before.display_manual_wakes == 1);
     assert(s_status.display_awake == 0);
-    assert(s_status.display_sleep_transitions == 2);
-    assert(s_status.display_wake_transitions == 1);
+    assert(s_status.display_sleep_transitions - panel_before.display_sleep_transitions == 2);
+    assert(s_status.display_wake_transitions - panel_before.display_wake_transitions == 1);
     assert(s_status.display_last_wake_us > 0);
     assert(s_status.display_last_sleep_us > s_status.display_last_wake_us);
     std::vector<uint8_t> captured_pixels;
@@ -1007,7 +1013,7 @@ int main() {
         run_panel();
         assert(deleted == failure_mode && failure_stage);
         assert(!strcmp(failure_stage, failures[failure_mode]));
-        assert(s_status.display_errors == (failure_mode == 3));
+        assert(s_status.display_errors - panel_before.display_errors == (failure_mode == 3));
         assert(!s_status.display_awake && !M5.Display.pushes);
     }
     failure_mode = 0;

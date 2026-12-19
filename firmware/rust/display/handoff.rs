@@ -14,6 +14,10 @@ pub(crate) fn ready() -> bool {
     PANEL.load(Ordering::Acquire) != STARTING
 }
 
+pub(super) fn awake() -> bool {
+    PANEL.load(Ordering::Acquire) == AWAKE
+}
+
 pub(super) fn sleeping() -> bool {
     PANEL.load(Ordering::Acquire) == ASLEEP
 }

@@ -6,6 +6,7 @@ use crate::snapshots::{DataPlaneStatus as Status, DisplayProfile, copy_text};
 
 pub(super) struct Metrics {
     pub profile: DisplayProfile,
+    pub counters: Counters,
     cycle: u64,
     presented: u64,
 }
@@ -18,6 +19,7 @@ fn sample(buckets: &mut [u32; 64], elapsed: u64) {
 impl Metrics {
     pub const NEW: Self = Self {
         profile: DisplayProfile::EMPTY,
+        counters: Counters::NEW,
         cycle: 0,
         presented: 0,
     };
@@ -31,7 +33,8 @@ impl Metrics {
         self.cycle = now;
     }
 
-    pub fn finish(&mut self, status: &mut Status, render_done: u64, now: u64, stale: bool) -> bool {
+    pub fn finish(&mut self, render_done: u64, now: u64) -> bool {
+        let status = &mut self.counters;
         let prepare = render_done.wrapping_sub(self.cycle);
         let push = now.wrapping_sub(render_done);
         let p = &mut self.profile;
@@ -44,21 +47,19 @@ impl Metrics {
             sample(&mut p.present_intervals, now.wrapping_sub(self.presented));
         }
         self.presented = now;
-        status.display_renders = status.display_renders.wrapping_add(1);
-        status.display_ui_stale = u8::from(stale);
         status.last_render_us = prepare;
         status.last_push_us = push;
         status.max_render_us = status.max_render_us.max(prepare);
         status.max_push_us = status.max_push_us.max(push);
         let late = now.wrapping_sub(self.cycle) >= 200_000;
         if late {
-            status.display_skipped = status.display_skipped.wrapping_add(1);
+            status.skip(false);
         }
         late
     }
 }
 
-pub(super) fn plan(s: &mut Status, reason: Reason, manual: bool) {
+pub(super) fn plan(s: &mut Counters, reason: Reason, manual: bool) {
     let label: &[u8] = match reason {
         Reason::Uart => b"uart",
         Reason::Manual => b"manual",
@@ -71,8 +72,7 @@ pub(super) fn plan(s: &mut Status, reason: Reason, manual: bool) {
     s.display_manual_wakes = s.display_manual_wakes.wrapping_add(u32::from(manual));
 }
 
-pub(super) fn sleep(s: &mut Status, input: &Input, at: u64) {
-    s.display_awake = 0;
+pub(super) fn sleep(s: &mut Counters, input: &Input, at: u64) {
     s.display_sleep_transitions = s.display_sleep_transitions.wrapping_add(1);
     s.display_last_sleep_us = at;
     s.display_last_sleep_uart_age_ms = if input.uart == 0 {
@@ -82,8 +82,79 @@ pub(super) fn sleep(s: &mut Status, input: &Input, at: u64) {
     };
 }
 
-pub(super) fn wake(s: &mut Status, at: u64) {
-    s.display_awake = 1;
+pub(super) fn wake(s: &mut Counters, at: u64) {
     s.display_wake_transitions = s.display_wake_transitions.wrapping_add(1);
     s.display_last_wake_us = at;
+}
+
+// Keep counters in the display owner across workspace replacement. The
+// public data-plane record is only a detached copy at snapshot time.
+pub(super) struct Counters {
+    display_skipped: u32,
+    display_stale_skipped: u32,
+    display_manual_wakes: u32,
+    display_errors: u32,
+    display_sleep_transitions: u32,
+    display_wake_transitions: u32,
+    display_last_sleep_uart_age_ms: u32,
+    display_power_reason: [u8; 16],
+    display_last_sleep_us: u64,
+    display_last_wake_us: u64,
+    last_render_us: u64,
+    last_push_us: u64,
+    max_render_us: u64,
+    max_push_us: u64,
+}
+
+impl Counters {
+    const NEW: Self = Self {
+        display_skipped: 0,
+        display_stale_skipped: 0,
+        display_manual_wakes: 0,
+        display_errors: 0,
+        display_sleep_transitions: 0,
+        display_wake_transitions: 0,
+        display_last_sleep_uart_age_ms: 0,
+        display_power_reason: [0; 16],
+        display_last_sleep_us: 0,
+        display_last_wake_us: 0,
+        last_render_us: 0,
+        last_push_us: 0,
+        max_render_us: 0,
+        max_push_us: 0,
+    };
+
+    pub fn skip(&mut self, asleep: bool) {
+        let count = if asleep {
+            &mut self.display_stale_skipped
+        } else {
+            &mut self.display_skipped
+        };
+        *count = count.wrapping_add(1);
+    }
+
+    pub fn canvas_error(&mut self) {
+        self.display_errors = self.display_errors.wrapping_add(1);
+    }
+}
+
+impl Metrics {
+    pub fn snapshot(&self, out: &mut Status) {
+        out.display_renders = self.profile.presentations as u32;
+        out.display_awake = super::handoff::awake().into();
+        out.display_skipped = self.counters.display_skipped;
+        out.display_stale_skipped = self.counters.display_stale_skipped;
+        out.display_manual_wakes = self.counters.display_manual_wakes;
+        out.display_errors = self.counters.display_errors;
+        out.display_sleep_transitions = self.counters.display_sleep_transitions;
+        out.display_wake_transitions = self.counters.display_wake_transitions;
+        out.display_last_sleep_uart_age_ms = self.counters.display_last_sleep_uart_age_ms;
+        out.display_power_reason = self.counters.display_power_reason;
+        out.display_last_sleep_us = self.counters.display_last_sleep_us;
+        out.display_last_wake_us = self.counters.display_last_wake_us;
+        out.last_render_us = self.counters.last_render_us;
+        out.last_push_us = self.counters.last_push_us;
+        out.max_render_us = self.counters.max_render_us;
+        out.max_push_us = self.counters.max_push_us;
+    }
 }
