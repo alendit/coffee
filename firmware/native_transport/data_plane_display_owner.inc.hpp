@@ -10,8 +10,8 @@ extern "C" bool coffee_display_capture_runtime(const char *expected_runtime) {
     return matches;
 }
 
-extern "C" bool coffee_display_capture_lock(bool wait) {
-    return display_capture_take(wait ? portMAX_DELAY : 0);
+extern "C" bool coffee_display_capture_lock(uint32_t wait_ms) {
+    return display_capture_take(wait_ms == UINT32_MAX ? portMAX_DELAY : pdMS_TO_TICKS(wait_ms));
 }
 
 extern "C" void coffee_display_capture_unlock(void) {
@@ -310,18 +310,11 @@ extern "C" void *coffee_panel_service(void *workspace,
         if (touch) xTaskNotifyGive(touch);
         break;
     }
-    case Operation::Invalidate:
-        if (display_capture_take(pdMS_TO_TICKS(20))) {
-            coffee_display_capture_rotate_locked(turn->orientation.generation);
-            xSemaphoreGive(s_display_capture_mutex);
-        }
-        break;
     case Operation::PushBlank:
         M5.Display.startWrite();
         canvas.pushSprite(0, 0);
         M5.Display.endWrite();
         M5.Display.waitDisplay();
-        coffee_data_plane_control_owner_wake_ui();
         break;
     case Operation::Button:
         M5.update();
@@ -399,12 +392,6 @@ extern "C" void *coffee_panel_service(void *workspace,
         portENTER_CRITICAL(&s_lock);
         turn->result = coffee_panel_finish_locked(turn->rendered, turn->finished);
         portEXIT_CRITICAL(&s_lock);
-        break;
-    case Operation::Published:
-        if (display_capture_take(portMAX_DELAY)) {
-            coffee_display_capture_present_locked(turn->finished);
-            xSemaphoreGive(s_display_capture_mutex);
-        }
         break;
     case Operation::Rebase:
         task->last_frame = xTaskGetTickCount();

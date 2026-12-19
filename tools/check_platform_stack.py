@@ -922,8 +922,9 @@ def verify(rust):
     linked = {graph.get(pc, rust["functions"].get(pc, {})).get("name") for pc in destinations}
     required = {"coffee_layout_snapshot", "coffee_layout_invalidate_locked",
                 "coffee_layout_lock", "coffee_layout_unlock",
-                "coffee_display_capture_open_locked", "coffee_display_capture_present_locked",
-                "coffee_display_capture_rotate_locked", "coffee_display_capture_service",
+                "coffee_display_capture_open_locked", "coffee::display::capture_adapter::present",
+                "coffee::display::capture_adapter::rotate", "coffee_display_capture_service",
+                "coffee_data_plane_control_owner_wake_ui",
                 "coffee_display_capture_clock", "coffee_display_capture_alloc",
                 "coffee_display_capture_rgb", "coffee_display_geometry_snapshot",
                 panel.OPEN, "coffee_panel_abort", "coffee_panel_power", "coffee_panel_service", "coffee_display_wifi", "esp_wifi_sta_get_ap_info",

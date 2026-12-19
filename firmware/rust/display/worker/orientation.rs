@@ -32,8 +32,9 @@ impl Panel<'_> {
         if !result? {
             return Some(false);
         }
-        self.perform(Invalidate)?;
+        super::super::capture_adapter::rotate(self.turn.orientation.generation);
         self.perform(PushBlank)?;
+        crate::wake_adapter::ui();
         Some(true)
     }
 

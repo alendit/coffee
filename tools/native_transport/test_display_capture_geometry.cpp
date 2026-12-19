@@ -9,7 +9,7 @@ static const char id[] = "0123456789abcdef0123456789abcdef";
 static const char other[] = "fedcba9876543210fedcba9876543210";
 static const char runtime[] = "live";
 static bool locked, denied, no_memory, wrong_size;
-static unsigned allocations, reads;
+static unsigned allocations, reads, rotation_timeouts;
 static coffee_display_geometry_t geometry;
 static coffee_display_capture_status_t result;
 static uint8_t rgb[COFFEE_DISPLAY_CAPTURE_BYTES];
@@ -17,9 +17,13 @@ static uint8_t rgb[COFFEE_DISPLAY_CAPTURE_BYTES];
 extern "C" bool coffee_display_capture_runtime(const char *token) {
     return token && !strcmp(runtime, token);
 }
-extern "C" bool coffee_display_capture_lock(bool wait) {
+extern "C" bool coffee_display_capture_lock(uint32_t wait) {
     assert(!locked);
-    if (!wait && denied) return false;
+    assert(wait == 0 || wait == 20 || wait == UINT32_MAX);
+    if (wait != UINT32_MAX && denied) {
+        if (wait == 20) ++rotation_timeouts;
+        return false;
+    }
     locked = true;
     return true;
 }
@@ -62,14 +66,13 @@ extern "C" bool coffee_display_capture_rgb(void *canvas, const coffee_display_ge
 static void open_display(uint8_t rotation, uint32_t generation) {
     assert(coffee_display_geometry_for_rotation(rotation, &geometry));
     geometry.generation = generation;
-    assert(coffee_display_capture_lock(true));
+    assert(coffee_display_capture_lock(UINT32_MAX));
     coffee_display_capture_open_locked(true);
     coffee_display_capture_unlock();
 }
 static void present(uint64_t time) {
-    assert(coffee_display_capture_lock(true));
-    coffee_display_capture_present_locked(time);
-    coffee_display_capture_unlock();
+    coffee_display_capture_present(time);
+    assert(!locked);
 }
 static void request() {
     assert(coffee_data_plane_display_capture_request(id, runtime, &result) == COFFEE_DISPLAY_CAPTURE_OK);
@@ -90,9 +93,8 @@ static void failure(const char *error) {
 static void rotate(uint8_t rotation, uint32_t generation) {
     assert(coffee_display_geometry_for_rotation(rotation, &geometry));
     geometry.generation = generation;
-    assert(coffee_display_capture_lock(true));
-    coffee_display_capture_rotate_locked(generation);
-    coffee_display_capture_unlock();
+    coffee_display_capture_rotate(generation);
+    assert(!locked);
 }
 
 static void orientation() {
@@ -118,7 +120,14 @@ static void orientation() {
     failure("display_rotation_changed");
     present(2500);
     request();
-    ++geometry.generation; // Rotation committed before the capture mutex was acquired.
+    // A reader holds the mutex across the entire invalidation budget.
+    // The next service must reject the old job before borrowing pixels.
+    denied = true;
+    rotate(3, 10);
+    denied = false;
+    assert(rotation_timeouts == 1);
+    request();
+    assert(result.state == 1 && result.display_geometry_generation == 9);
     coffee_display_capture_service(&geometry, false);
     failure("display_rotation_changed");
     assert(reads == 1 && allocations == 1);

@@ -28,7 +28,6 @@ enum Operation {
     Clear,
     Commit,
     UnlockUi,
-    Invalidate,
     PushBlank,
     Inputs,
     Clock,
@@ -47,7 +46,6 @@ enum Operation {
     Rendered,
     Wake,
     Rebase,
-    Published,
     Button,
     Workspace,
     Release,
@@ -364,7 +362,7 @@ impl Owner {
             if panel.turn.result {
                 panel.perform(Rebase)?;
             }
-            panel.perform(Published)?;
+            super::capture_adapter::present(panel.turn.finished);
         }
         panel.perform(Capture)
     }

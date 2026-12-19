@@ -12,7 +12,9 @@ static_assert(COFFEE_DISPLAY_CAPTURE_BYTES == 230400 &&
               COFFEE_DISPLAY_CAPTURE_ID_BYTES == 33, "capture limits");
 extern "C" {
 void coffee_display_capture_open_locked(bool ready);
-void coffee_display_capture_present_locked(uint64_t time_us);
-void coffee_display_capture_rotate_locked(uint32_t generation);
+#ifndef ESP_PLATFORM
+void coffee_display_capture_present(uint64_t time_us);
+void coffee_display_capture_rotate(uint32_t generation);
+#endif
 void coffee_display_capture_service(void *canvas, bool awake);
 }

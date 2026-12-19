@@ -45,7 +45,7 @@ unsafe extern "C" {
     #[cfg(any(feature = "brew-host", feature = "lifecycle-host"))]
     #[link_name = "coffee_data_plane_control_owner_wake"]
     pub(crate) safe fn control();
-    #[cfg(feature = "delivery-host")]
+    #[cfg(any(feature = "delivery-host", feature = "screen-host"))]
     #[link_name = "coffee_data_plane_control_owner_wake_ui"]
     pub(crate) safe fn ui();
     #[cfg(feature = "sensor-host")]

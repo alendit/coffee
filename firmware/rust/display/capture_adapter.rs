@@ -10,7 +10,7 @@ use core::{
 };
 
 unsafe extern "C" {
-    fn coffee_display_capture_lock(wait: bool) -> bool;
+    fn coffee_display_capture_lock(wait_ms: u32) -> bool;
     fn coffee_display_capture_unlock();
     fn coffee_display_capture_runtime(expected: *const c_char) -> bool;
     fn coffee_display_geometry_snapshot(out: *mut Geometry);
@@ -26,8 +26,12 @@ struct Shared(UnsafeCell<Capture>);
 unsafe impl Sync for Shared {}
 static STATE: Shared = Shared(UnsafeCell::new(Capture::NEW));
 
-fn locked<T>(wait: bool, action: impl FnOnce(&mut Capture) -> T) -> Option<T> {
-    if !unsafe { coffee_display_capture_lock(wait) } {
+const TRY: u32 = 0;
+const WAIT: u32 = u32::MAX;
+const ROTATION_WAIT_MS: u32 = 20;
+
+fn locked<T>(wait_ms: u32, action: impl FnOnce(&mut Capture) -> T) -> Option<T> {
+    if !unsafe { coffee_display_capture_lock(wait_ms) } {
         return None;
     }
     let value = action(unsafe { &mut *STATE.0.get() });
@@ -70,7 +74,7 @@ unsafe fn access(
     if runtime.is_null() || !unsafe { coffee_display_capture_runtime(runtime) } {
         return Result::InvalidRuntime;
     }
-    locked(false, |s| action(s, &id)).unwrap_or(Result::Busy)
+    locked(TRY, |s| action(s, &id)).unwrap_or(Result::Busy)
 }
 
 #[unsafe(no_mangle)]
@@ -150,19 +154,31 @@ unsafe extern "C" fn coffee_data_plane_display_capture_release(
     unsafe { access(id, runtime, Capture::release) }
 }
 
-// These three short publications run under the capture mutex in the panel
-// adapter, preserving its original wait budget on rotation.
+// Startup holds the capture mutex when resetting availability.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_display_capture_open_locked(ready: bool) {
     unsafe { (&mut *STATE.0.get()).open(ready) }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_display_capture_present_locked(time: u64) {
-    unsafe { (&mut *STATE.0.get()).present(time) }
+
+// The panel can wait for an in-flight reader after a presentation. A
+// rotation instead has a short deadline. Geometry is rechecked on copy
+// even if a contended mutex prevented immediate invalidation.
+#[inline(never)]
+#[cfg_attr(
+    not(target_arch = "xtensa"),
+    unsafe(export_name = "coffee_display_capture_present")
+)]
+pub(super) extern "C" fn present(time: u64) {
+    locked(WAIT, |state| state.present(time));
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_display_capture_rotate_locked(generation: u32) {
-    unsafe { (&mut *STATE.0.get()).rotate(generation) }
+
+#[inline(never)]
+#[cfg_attr(
+    not(target_arch = "xtensa"),
+    unsafe(export_name = "coffee_display_capture_rotate")
+)]
+pub(super) extern "C" fn rotate(generation: u32) {
+    locked(ROTATION_WAIT_MS, |state| state.rotate(generation));
 }
 
 fn allocate() -> Option<Pixels> {
@@ -172,7 +188,7 @@ fn allocate() -> Option<Pixels> {
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_display_capture_service(canvas: *mut c_void, awake: bool) {
-    let Some(Some(mut job)) = locked(false, Capture::begin) else {
+    let Some(Some(mut job)) = locked(TRY, Capture::begin) else {
         return;
     };
     if job.pixels.is_none() {
@@ -185,5 +201,5 @@ unsafe extern "C" fn coffee_display_capture_service(canvas: *mut c_void, awake: 
         unsafe { coffee_display_capture_rgb(canvas, &current, pixels.as_mut_ptr()) }
     });
     let time = unsafe { coffee_display_capture_clock() };
-    locked(true, |s| s.finish(job, current, copied, time, awake));
+    locked(WAIT, |s| s.finish(job, current, copied, time, awake));
 }

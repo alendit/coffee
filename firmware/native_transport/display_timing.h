@@ -33,9 +33,9 @@ extern "C" void coffee_panel_inputs_locked(Input *, uint64_t now);
 extern "C" bool coffee_panel_stale_locked();
 enum class Operation : uint8_t {
     Open, Refresh, SoundSample, Playing, Volume, StopSpeaker, StartSpeaker, Play, Inspect, LockUi, Begin, Configure, Allocate,
-    Restore, Reject, Clear, Commit, UnlockUi, Invalidate, PushBlank, Inputs,
+    Restore, Reject, Clear, Commit, UnlockUi, PushBlank, Inputs,
     Clock, Power, Compare, Acquire, Signature, Remember, Skip,
-    Layout, Present, Record, Capture, Sleep, Sleeping, Rendered, Wake, Rebase, Published, Button,
+    Layout, Present, Record, Capture, Sleep, Sleeping, Rendered, Wake, Rebase, Button,
     Workspace, Release, Speaker, Activate, Abort
 };
 // Only the platform clock is supplied outside the Rust observation owner.

@@ -420,7 +420,11 @@ extern "C" bool coffee_data_plane_pump_strength_status(
     *out = s_pump_strength_status;
     return true;
 }
-extern "C" void coffee_data_plane_control_owner_wake_ui(void) {}
+static unsigned ui_notifications;
+extern "C" void coffee_data_plane_control_owner_wake_ui(void) {
+    assert(!activity_locked && !ui_lock);
+    ++ui_notifications;
+}
 extern "C" const char coffee_firmware_version[] = "20260718094325";
 uint64_t now_us() { g_now += 1000; return g_now; }
 extern "C" uint64_t coffee_slot_clock() {
@@ -983,8 +987,10 @@ int main() {
         contact.x = 333;
         assert(coffee_touch_store_locked(&contact));
         coffee_touch_event_batch_t batch = {};
+        const unsigned wakes_before_rotation = ui_notifications;
         replace_during_apply = true;
         assert(!coffee_display_timing::coffee_test_rotation(&task, &panel_driver));
+        assert(ui_notifications == wakes_before_rotation);
         assert(!ui_lock && !replace_during_apply && M5.Display.rotation == 1 && !panel.portrait);
         assert(coffee_touch_read_locked(true, 0, 16, &batch));
         assert(batch.count == 1 && batch.events[0].display_rotation == 1);
@@ -993,6 +999,7 @@ int main() {
         assert(!touch_notifications && s_status.display_rotation_pending &&
                s_snapshot.display_rotation_requested == 2);
         assert(coffee_display_timing::coffee_test_rotation(&task, &panel_driver));
+        assert(ui_notifications == wakes_before_rotation + 1);
         assert(M5.Display.rotation == 2 && panel.portrait && touch_notifications == 1);
         assert(coffee_touch_read_locked(true, 0, 16, &batch));
         assert(!batch.count && batch.newest_sequence == 1 && batch.display_rotation == 2);
@@ -1020,6 +1027,7 @@ int main() {
         assert(s_status.display_geometry_generation == generation);
         assert(s_status.display_rotation_error == COFFEE_DISPLAY_ROTATION_ERROR_CANVAS);
         assert(!s_status.display_rotation_pending && touch_notifications == 3);
+        assert(ui_notifications == wakes_before_rotation + 2);
         // Request the still-applied orientation. This clears the error
         // without replacing the canvas or carrying portrait into next boot.
         assert(coffee_data_plane_display_rotation_request(1));
