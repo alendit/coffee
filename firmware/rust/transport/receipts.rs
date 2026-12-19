@@ -153,6 +153,7 @@ impl Commands {
         (0..2).all(|p| mask & (1 << p) == 0 || (self.pending[p] == 0 && self.active[p] == 0))
     }
 
+    #[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
     pub(crate) fn detach(&mut self) -> bool {
         if !self.settled(3) {
             return false;

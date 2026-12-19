@@ -8,7 +8,6 @@ mod command {
 }
 mod receipt_adapter;
 pub(crate) use receipt_adapter::locked as with_commands_locked;
-pub(crate) use receipts::Commands;
 mod receipts;
 mod submit;
 mod submit_adapter;

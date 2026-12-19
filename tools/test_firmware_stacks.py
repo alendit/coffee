@@ -301,7 +301,7 @@ class FirmwareReceiptTests(unittest.TestCase):
         elf = Path(os.environ["COFFEE_DIAG_BUILD_PATH"]) / "micropython.elf"
         report = json.loads((work / "stack-checks/result.json").read_text())
         rust = report["rust"]
-        name = "coffee_client_next"
+        name = "coffee_client_snapshot"
         node = next(n for n in rust["functions"].values() if n["name"] == name)
         delta = -16 if node["frame_bytes"] >= 32 else 16
         node["frame_bytes"] += delta

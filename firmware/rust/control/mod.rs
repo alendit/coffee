@@ -46,6 +46,8 @@ impl Signal {
     }
 }
 mod runtime;
+#[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+pub(crate) use runtime::coffee_control_detach as clear_client;
 mod wire;
 use core::mem::MaybeUninit;
 

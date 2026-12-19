@@ -34,13 +34,13 @@ def session_object(path, *, replay=False):
         "static bool control_claim_pending_begin(",
         "static bool control_claim_pending_end(",
         "static bool control_commands_settled(uint8_t mask) {",
+        "void *coffee_signal_take(",
+        "void coffee_signal_give(",
+        "bool coffee_signal_settle(",
     )
     if replay:
         functions += (
-            "void *coffee_signal_take(",
-            "void coffee_signal_give(",
             "bool coffee_signal_begin(",
-            "bool coffee_signal_settle(",
             "bool coffee_signal_end(",
         )
     control = (NATIVE / "coffee_uart_control_native.inc.h").read_text()
@@ -77,7 +77,7 @@ class MachineBootTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             path = Path(work)
             executable = path / "session"
-            subprocess.run(["cc", session_object(path), *rust_link_args(feature="history-host,pump-host", discard_unused=True),
+            subprocess.run(["cc", session_object(path), *rust_link_args(feature="machine-host", discard_unused=True),
                             "-o", executable], check=True)
             subprocess.run([executable], check=True, timeout=5)
 

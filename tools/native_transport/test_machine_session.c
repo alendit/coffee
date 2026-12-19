@@ -29,6 +29,7 @@ static bool generated_command_running(void);
 static uint32_t cutoff, run;
 #ifndef COFFEE_SHOT_REPLAY
 static uint32_t resets, revokes, releases;
+static coffee_brew_command_result_t reset_result = COFFEE_BREW_RESULT_OK;
 #endif
 static void state_lock(void) { assert(!locked); locked = true; }
 static void state_unlock(void) { assert(locked); locked = false; }
@@ -142,7 +143,7 @@ static void coffee_data_plane_stop_input_run_invalidate(uint32_t generation) {
 #ifndef COFFEE_SHOT_REPLAY
 bool coffee_brew_runtime_start(void) { return true; }
 void coffee_brew_runtime_revoke(const char *id, const char *reason, const char *source) {
-    assert(!strcmp(id, "old") && reason && source);
+    assert((!strcmp(id, "old") || !strcmp(id, "new")) && reason && source);
     revokes++;
 }
 coffee_brew_command_result_t coffee_brew_runtime_command(
@@ -150,7 +151,7 @@ coffee_brew_command_result_t coffee_brew_runtime_command(
     assert(command->kind == COFFEE_BREW_CMD_RESET && wait && !status);
     assert(!locked && !generated_command_running());
     resets++;
-    return COFFEE_BREW_RESULT_OK;
+    return reset_result;
 }
 
 #endif
@@ -404,5 +405,18 @@ int main(void) {
     open.runtime_id = second;
     assert(coffee_uart_control_open_native(&open, &opened) == COFFEE_UART_CONTROL_NATIVE_OK);
     assert(opened.run_generation == 7 && !strcmp(coffee_uart.control_ledger.session_id, next));
+#ifndef COFFEE_SHOT_REPLAY
+    // A timed-out reset cannot grant a new client or clear the request
+    // ledger. Retry with no brew worker must still release pump authority.
+    reset_result = COFFEE_BREW_RESULT_TIMEOUT;
+    assert(!coffee_machine_detach());
+    assert(!generated_command_running() && !run && releases == 1);
+    assert(coffee_machine_attach(first, profile) == MACHINE_PROFILE_MISMATCH);
+    assert(!strcmp(coffee_uart.control_ledger.session_id, next));
+    reset_result = COFFEE_BREW_RESULT_UNAVAILABLE;
+    assert(coffee_machine_detach() && releases == 2 && resets == 3);
+    assert(!coffee_uart.control_ledger.session_id[0]);
+    assert(coffee_machine_attach(first, profile) == MACHINE_ATTACHED);
+#endif
     return 0;
 }

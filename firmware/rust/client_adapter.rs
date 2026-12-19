@@ -1,6 +1,6 @@
 //! One UART service survives every VM. All access to its client occurs
 //! inside the UART state lock. No identity borrow survives a driver call.
-use crate::client::{Client, Id, Session, session_id};
+use crate::client::{Id, Session, session_id, workspace::Client};
 use core::{cell::UnsafeCell, mem::MaybeUninit};
 
 struct Shared(UnsafeCell<Client>);
@@ -13,26 +13,7 @@ unsafe fn locked<T>(op: impl FnOnce(&mut Client) -> T) -> T {
     op(unsafe { &mut *STATE.0.get() })
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_client_begin(booted: bool, profile: &Id, id: &Id, expected: &Id) -> u8 {
-    unsafe { locked(|client| client.begin(booted, profile, id, expected)) }
-}
-
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_client_detach(booted: bool) -> u8 {
-    unsafe { locked(|client| client.detach(booted)) }
-}
-
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_client_next(op: u8, receipt: u32) -> u8 {
-    // Both owners use the same state lock. No producer can enter between
-    // accepting the drain and retiring the former client's receipts.
-    unsafe {
-        locked(|client| {
-            crate::transport::with_commands_locked(|commands| client.next(op, receipt, commands))
-        })
-    }
-}
+pub(super) mod workspace;
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_client_present() -> bool {

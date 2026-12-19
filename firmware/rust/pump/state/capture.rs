@@ -64,7 +64,7 @@ pub(super) struct Capture {
 
 // The single VM serializes attachment and preference writes. Neither a
 // reattach nor a status read retries a failed boot read or PSRAM allocation.
-pub(super) fn restore_setting() -> i32 {
+pub(crate) fn restore_setting() -> i32 {
     if let Some(error) = port::settings(|state| state.setting_error) {
         return error;
     }

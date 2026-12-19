@@ -65,7 +65,7 @@ pub unsafe extern "C" fn coffee_control_revoke_runtime(c: &mut Core, id: *const 
     c.preinfusion.clear();
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_control_detach(c: &mut Core, ledger: &mut RequestLedger) -> bool {
     // Refuse to detach over a replacement session or a live injection.
     if c.session.active || c.injections.iter().any(|i| i.state == 2) {
