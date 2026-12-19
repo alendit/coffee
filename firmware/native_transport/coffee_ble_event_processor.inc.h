@@ -151,8 +151,7 @@ static void process_disconnect(const callback_event_t *event,
     bool waiting = coffee_scale_waiting_locked();
     if (current) {
 #ifdef COFFEE_BLE_ATT_RX_DIAG
-        coffee_scale_link_diag_record_disconnect(&link_diag,
-            event->received_us, event->conn_handle,
+        coffee_scale_link_diag_record_disconnect(event->received_us, event->conn_handle,
             event->connection_generation, event->status);
         (void)coffee_scale_probe_disconnect_locked(
             event->conn_handle, event->connection_generation, event->status);
@@ -254,9 +253,9 @@ static void process_event(const callback_event_t *event,
 #ifdef COFFEE_BLE_ATT_RX_DIAG
         case EVENT_DIAG_TERM_FAILURE:
             portENTER_CRITICAL(&owner_mux);
-            if (link_diag_current_locked(event->conn_handle,
+            if (coffee_scale_link_diag_current_locked(event->conn_handle,
                     event->connection_generation, false)) {
-                coffee_scale_link_diag_record_termination_failure(&link_diag,
+                coffee_scale_link_diag_record_termination_failure(
                     event->received_us, event->conn_handle,
                     event->connection_generation, event->status);
             }

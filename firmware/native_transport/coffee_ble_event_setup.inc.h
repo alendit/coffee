@@ -9,15 +9,14 @@ static void reset_gatt_link_status_locked(void) {
  * cumulative for this boot so a disconnect cannot erase receive evidence. */
 void coffee_ble_diag_att_dispatch(uint16_t conn_handle, uint8_t opcode) {
     portENTER_CRITICAL(&owner_mux);
-    coffee_scale_att_rx_diag_dispatch(&att_rx_diag, conn_handle, opcode);
+    coffee_scale_att_rx_diag_dispatch(conn_handle, opcode);
     portEXIT_CRITICAL(&owner_mux);
 }
 
 void coffee_ble_diag_att_notify_pullup_failed(uint16_t conn_handle,
                                                int result) {
     portENTER_CRITICAL(&owner_mux);
-    coffee_scale_att_rx_diag_notify_pullup_failure(&att_rx_diag,
-                                                   conn_handle, result);
+    coffee_scale_att_rx_diag_notify_pullup_failure(conn_handle, result);
     portEXIT_CRITICAL(&owner_mux);
 }
 
@@ -140,7 +139,7 @@ static void ensure_initialized(void) {
     if (!initialized) {
         coffee_scale_handoff_init();
 #ifdef COFFEE_BLE_ATT_RX_DIAG
-        coffee_scale_link_diag_init(&link_diag);
+        coffee_scale_link_diag_init();
 #endif
         initialized = true;
     }

@@ -412,6 +412,9 @@ static void test_stale_connect_failure_preserves_active_attempt(void) {
     assert(coffee_scale_lifecycle_begin_attempt_locked(29));
     assert(!coffee_scale_lifecycle_take_connection_attempt_locked(28, true));
     assert(coffee_scale_lifecycle_pending_locked(29));
+    assert(!coffee_scale_link_diag_current_locked(7, 28, true));
+    assert(coffee_scale_link_diag_current_locked(7, 29, true));
+    assert(!coffee_scale_link_diag_current_locked(7, 29, false));
     assert(scale_view().status.state == COFFEE_SCALE_CONNECTING);
     assert(scale_view().runtime_error == -12);
     assert(coffee_scale_lifecycle_take_connection_attempt_locked(29, true));
@@ -1047,13 +1050,11 @@ static void test_command_notification_probe_uses_discovered_cccd(void) {
 }
 
 static void test_link_diagnostic_ring_wrap_reset_and_termination_fence(void) {
-    coffee_scale_link_diag_t diag;
+    coffee_scale_link_diag_status_t diag;
     coffee_scale_link_diag_snapshot_t snapshot;
     coffee_scale_link_diag_event_t event = { 0 };
-    coffee_scale_link_diag_init(&diag);
+    coffee_scale_link_diag_init();
     assert(sizeof(coffee_scale_link_diag_event_t) == 48U);
-    assert(sizeof(coffee_scale_link_diag_t) <=
-           COFFEE_SCALE_LINK_DIAG_BYTES_MAX);
 
     event.kind = COFFEE_SCALE_LINK_DIAG_CONN_UPDATE_REQUEST;
     event.connection_handle = 7;
@@ -1068,71 +1069,81 @@ static void test_link_diagnostic_ring_wrap_reset_and_termination_fence(void) {
     event.data.update_request.self.interval_max = 48;
     event.data.update_request.self.latency = 0;
     event.data.update_request.self.supervision_timeout = 500;
-    assert(coffee_scale_link_diag_record(&diag, &event) == 1);
+    assert(coffee_scale_link_diag_record(&event) == 1);
 
-    coffee_scale_link_diag_record_termination(&diag, 200, 7, 11,
+    coffee_scale_link_diag_record_termination(200, 7, 11,
         COFFEE_SCALE_LINK_DIAG_ORIGIN_MANUAL_SCAN, 0x13, 0);
+    coffee_scale_link_diag_status(&diag);
     assert(diag.pending_active);
-    coffee_scale_link_diag_record_termination(&diag, 201, 8, 12,
+    coffee_scale_link_diag_record_termination(201, 8, 12,
         COFFEE_SCALE_LINK_DIAG_ORIGIN_SELECT, 0x13, -5);
+    coffee_scale_link_diag_status(&diag);
     assert(diag.pending_active);
     assert(diag.pending_connection_handle == 7);
     assert(diag.pending_generation == 11);
 
-    coffee_scale_link_diag_record_disconnect(&diag, 300, 7, 12, 0x213);
-    coffee_scale_link_diag_snapshot(&diag, &snapshot);
-    assert(snapshot.events[snapshot.count - 1].kind ==
+    coffee_scale_link_diag_record_disconnect(300, 7, 12, 0x213);
+    coffee_scale_link_diag_snapshot(&snapshot);
+    assert(snapshot.events[snapshot.status.count - 1].kind ==
            COFFEE_SCALE_LINK_DIAG_DISCONNECT);
-    assert((snapshot.events[snapshot.count - 1].flags &
+    assert((snapshot.events[snapshot.status.count - 1].flags &
             COFFEE_SCALE_LINK_DIAG_TERMINATION_MATCHED) == 0);
+    coffee_scale_link_diag_status(&diag);
     assert(diag.pending_active);
-    coffee_scale_link_diag_record_disconnect(&diag, 300, 8, 11, 0x213);
-    coffee_scale_link_diag_snapshot(&diag, &snapshot);
-    assert((snapshot.events[snapshot.count - 1].flags &
+    coffee_scale_link_diag_record_disconnect(300, 8, 11, 0x213);
+    coffee_scale_link_diag_snapshot(&snapshot);
+    assert((snapshot.events[snapshot.status.count - 1].flags &
             COFFEE_SCALE_LINK_DIAG_TERMINATION_MATCHED) == 0);
+    coffee_scale_link_diag_status(&diag);
     assert(diag.pending_active);
 
-    coffee_scale_link_diag_record_disconnect(&diag, 301, 7, 11, 0x216);
-    coffee_scale_link_diag_snapshot(&diag, &snapshot);
+    coffee_scale_link_diag_record_disconnect(301, 7, 11, 0x216);
+    coffee_scale_link_diag_snapshot(&snapshot);
     const coffee_scale_link_diag_event_t *disconnect =
-        &snapshot.events[snapshot.count - 1];
+        &snapshot.events[snapshot.status.count - 1];
     assert(disconnect->flags & COFFEE_SCALE_LINK_DIAG_TERMINATION_MATCHED);
     assert(disconnect->correlated_origin ==
            COFFEE_SCALE_LINK_DIAG_ORIGIN_MANUAL_SCAN);
     assert(disconnect->correlated_reason == 0x13);
     assert(disconnect->cause_sequence == 2);
+    coffee_scale_link_diag_status(&diag);
     assert(!diag.pending_active);
     assert(snapshot.events[0].data.update_request.peer.interval_min == 24);
     assert(snapshot.events[0].data.update_request.self.supervision_timeout == 500);
 
-    coffee_scale_link_diag_record_termination(&diag, 400, 9, 13,
+    coffee_scale_link_diag_record_termination(400, 9, 13,
         COFFEE_SCALE_LINK_DIAG_ORIGIN_SELECT, 0x13, 0);
+    coffee_scale_link_diag_status(&diag);
     uint32_t failure_cause_sequence = diag.pending_sequence;
-    coffee_scale_link_diag_record_termination_failure(&diag, 401, 9, 12, -7);
-    coffee_scale_link_diag_snapshot(&diag, &snapshot);
+    coffee_scale_link_diag_record_termination_failure(401, 9, 12, -7);
+    coffee_scale_link_diag_snapshot(&snapshot);
+    coffee_scale_link_diag_status(&diag);
     assert(diag.pending_active && diag.pending_generation == 13);
-    assert((snapshot.events[snapshot.count - 1].flags &
+    assert((snapshot.events[snapshot.status.count - 1].flags &
             COFFEE_SCALE_LINK_DIAG_TERMINATION_MATCHED) == 0);
-    coffee_scale_link_diag_record_termination_failure(&diag, 402, 9, 13, -8);
-    coffee_scale_link_diag_snapshot(&diag, &snapshot);
+    coffee_scale_link_diag_record_termination_failure(402, 9, 13, -8);
+    coffee_scale_link_diag_snapshot(&snapshot);
     const coffee_scale_link_diag_event_t *failure =
-        &snapshot.events[snapshot.count - 1];
+        &snapshot.events[snapshot.status.count - 1];
     assert(failure->kind == COFFEE_SCALE_LINK_DIAG_TERMINATE_FAILURE);
     assert(failure->status == -8);
     assert(failure->flags & COFFEE_SCALE_LINK_DIAG_TERMINATION_MATCHED);
     assert(failure->correlated_origin == COFFEE_SCALE_LINK_DIAG_ORIGIN_SELECT);
     assert(failure->cause_sequence == failure_cause_sequence);
+    coffee_scale_link_diag_status(&diag);
     assert(!diag.pending_active);
 
-    coffee_scale_link_diag_record_termination(&diag, 403, 8, 14,
+    coffee_scale_link_diag_record_termination(403, 8, 14,
         COFFEE_SCALE_LINK_DIAG_ORIGIN_RECONNECT_ERROR, 0x13, -3);
+    coffee_scale_link_diag_status(&diag);
     assert(!diag.pending_active);
-    coffee_scale_link_diag_record_disconnect(&diag, 404, 8, 14, 0x216);
-    coffee_scale_link_diag_snapshot(&diag, &snapshot);
-    assert((snapshot.events[snapshot.count - 1].flags &
+    coffee_scale_link_diag_record_disconnect(404, 8, 14, 0x216);
+    coffee_scale_link_diag_snapshot(&snapshot);
+    assert((snapshot.events[snapshot.status.count - 1].flags &
             COFFEE_SCALE_LINK_DIAG_TERMINATION_MATCHED) == 0);
 
-    coffee_scale_link_diag_init(&diag);
+    coffee_scale_link_diag_init();
+    coffee_scale_link_diag_status(&diag);
     assert(diag.count == 0 && diag.overwritten == 0 &&
            diag.next_sequence == 0 && !diag.pending_active);
     for (uint64_t time_us = 300; time_us >= 100; time_us -= 100) {
@@ -1141,31 +1152,36 @@ static void test_link_diagnostic_ring_wrap_reset_and_termination_fence(void) {
         event.connection_handle = 2;
         event.generation = 21;
         event.time_us = time_us;
-        (void)coffee_scale_link_diag_record(&diag, &event);
+        (void)coffee_scale_link_diag_record(&event);
         if (time_us == 100) break;
     }
-    coffee_scale_link_diag_snapshot(&diag, &snapshot);
+    coffee_scale_link_diag_snapshot(&snapshot);
     coffee_scale_link_diag_sort_snapshot(&snapshot);
     assert(snapshot.events[0].time_us == 100);
     assert(snapshot.events[1].time_us == 200);
     assert(snapshot.events[2].time_us == 300);
     assert(snapshot.events[0].sequence == 3);
-    coffee_scale_link_diag_init(&diag);
+    coffee_scale_link_diag_init();
     for (uint32_t index = 1; index <= 20; index++) {
         event = (coffee_scale_link_diag_event_t){ 0 };
         event.kind = COFFEE_SCALE_LINK_DIAG_CONN_UPDATE;
         event.connection_handle = 3;
         event.generation = 20;
-        event.time_us = index * 1000U;
+        event.time_us = 1000U; // The sequence breaks ties across ring wrap.
         event.status = (int32_t)index;
-        assert(coffee_scale_link_diag_record(&diag, &event) == index);
+        assert(coffee_scale_link_diag_record(&event) == index);
     }
-    coffee_scale_link_diag_snapshot(&diag, &snapshot);
-    assert(snapshot.count == COFFEE_SCALE_LINK_DIAG_CAPACITY);
-    assert(snapshot.overwritten == 4);
+    coffee_scale_link_diag_snapshot(&snapshot);
+    coffee_scale_link_diag_sort_snapshot(&snapshot);
+    assert(snapshot.status.count == COFFEE_SCALE_LINK_DIAG_CAPACITY);
+    assert(snapshot.status.overwritten == 4);
     assert(snapshot.events[0].sequence == 5);
     assert(snapshot.events[COFFEE_SCALE_LINK_DIAG_CAPACITY - 1].sequence == 20);
     assert(snapshot.events[0].status == 5);
+    coffee_scale_link_diag_init();
+    coffee_scale_link_diag_status(&diag);
+    assert(diag.count == 0 && snapshot.status.count == COFFEE_SCALE_LINK_DIAG_CAPACITY);
+    assert(snapshot.events[0].sequence == 5 && snapshot.status.overwritten == 4);
 }
 
 int main(int argc, char **argv) {
@@ -1187,8 +1203,8 @@ int main(int argc, char **argv) {
     test_gatt_mac_definition_value_and_cccd_route();
     test_command_notification_probe_uses_discovered_cccd();
     test_link_diagnostic_ring_wrap_reset_and_termination_fence();
-    printf("Bookoo production codec, handoff, MTU setup, discovery, lifecycle, tare, and diagnostics tests passed (link diag state=%zu bytes, snapshot=%zu bytes, event=%zu bytes)\n",
-           sizeof(coffee_scale_link_diag_t),
+    printf("Bookoo production codec, handoff, MTU setup, discovery, lifecycle, tare, and diagnostics tests passed (link summary=%zu bytes, snapshot=%zu bytes, event=%zu bytes)\n",
+           sizeof(coffee_scale_link_diag_status_t),
            sizeof(coffee_scale_link_diag_snapshot_t),
            sizeof(coffee_scale_link_diag_event_t));
     return 0;

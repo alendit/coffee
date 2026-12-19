@@ -189,8 +189,6 @@ static TaskHandle_t manager_task_handle;
 static TaskHandle_t host_task_handle;
 static uint8_t own_address_type;
 #ifdef COFFEE_BLE_ATT_RX_DIAG
-static coffee_scale_att_rx_diag_t att_rx_diag;
-static coffee_scale_link_diag_t link_diag;
 
 static int coffee_ble_terminate_with_diag(
         uint16_t connection, uint32_t generation,
@@ -198,7 +196,7 @@ static int coffee_ble_terminate_with_diag(
     int result = ble_gap_terminate(connection, reason);
     uint64_t time_us = (uint64_t)esp_timer_get_time();
     portENTER_CRITICAL(&owner_mux);
-    coffee_scale_link_diag_record_termination(&link_diag, time_us,
+    coffee_scale_link_diag_record_termination(time_us,
         connection, generation, (uint8_t)origin, reason, result);
     portEXIT_CRITICAL(&owner_mux);
     return result;

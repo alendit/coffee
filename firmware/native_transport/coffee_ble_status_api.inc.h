@@ -60,13 +60,7 @@ static mp_obj_t status_object(void) {
     coffee_scale_readback_t readback;
     coffee_scale_diag_probe_t diagnostic_probe_copy;
     uint16_t diagnostic_att_mtu_copy, diagnostic_command_cccd_copy;
-    uint8_t link_diag_count_copy, link_diag_pending_origin_copy;
-    uint8_t link_diag_pending_reason_copy;
-    uint16_t link_diag_pending_handle_copy;
-    uint32_t link_diag_overwritten_copy, link_diag_next_sequence_copy;
-    uint32_t link_diag_pending_sequence_copy;
-    uint32_t link_diag_pending_generation_copy;
-    bool link_diag_pending_active_copy;
+    coffee_scale_link_diag_status_t link_summary;
 #endif
     gatt_phase_t current_gatt_phase;
     notify_reason_t current_notify_reason;
@@ -118,19 +112,11 @@ static mp_obj_t status_object(void) {
     att_ingress_count = notices.ingress;
     att_ingress_conn = notices.ingress_connection;
     att_ingress_attr = notices.ingress_attribute;
-    att_rx_copy = att_rx_diag;
+    coffee_scale_att_rx_diag_snapshot(&att_rx_copy);
     coffee_scale_readback_snapshot_locked(&readback);
     coffee_scale_probe_snapshot_locked(&diagnostic_probe_copy,
         &diagnostic_att_mtu_copy, &diagnostic_command_cccd_copy);
-    link_diag_count_copy = link_diag.count;
-    link_diag_overwritten_copy = link_diag.overwritten;
-    link_diag_next_sequence_copy = link_diag.next_sequence;
-    link_diag_pending_active_copy = link_diag.pending_active;
-    link_diag_pending_origin_copy = link_diag.pending_origin;
-    link_diag_pending_reason_copy = link_diag.pending_reason;
-    link_diag_pending_handle_copy = link_diag.pending_connection_handle;
-    link_diag_pending_sequence_copy = link_diag.pending_sequence;
-    link_diag_pending_generation_copy = link_diag.pending_generation;
+    coffee_scale_link_diag_status(&link_summary);
 #endif
     current_notify_reason = (notify_reason_t)notices.reason;
     runtime_error = lifecycle_snapshot.runtime_error;
@@ -222,8 +208,8 @@ static mp_obj_t status_object(void) {
         mp_obj_new_int(att_rx_copy.last_opcode));
     put(att_rx, MP_QSTR_att_rx_last_bucket,
         att_rx_copy.all == 0 ? mp_const_none :
-        mp_obj_new_str(att_rx_bucket_name(att_rx_copy.last_bucket),
-                       strlen(att_rx_bucket_name(att_rx_copy.last_bucket))));
+        mp_obj_new_str(coffee_scale_att_rx_diag_bucket(att_rx_copy.last_bucket),
+                       strlen(coffee_scale_att_rx_diag_bucket(att_rx_copy.last_bucket))));
     put(att_rx, MP_QSTR_att_rx_pullup_connection_handle,
         att_rx_copy.notify_pullup_failures == 0 ? mp_const_none :
         mp_obj_new_int(att_rx_copy.notify_pullup_connection_handle));
@@ -277,27 +263,27 @@ static mp_obj_t status_object(void) {
     mp_obj_t link_status = mp_obj_new_dict(0);
     put(link_status, MP_QSTR_capacity,
         mp_obj_new_int(COFFEE_SCALE_LINK_DIAG_CAPACITY));
-    put(link_status, MP_QSTR_count, mp_obj_new_int(link_diag_count_copy));
+    put(link_status, MP_QSTR_count, mp_obj_new_int(link_summary.count));
     put(link_status, MP_QSTR_overwritten,
-        mp_obj_new_int_from_uint(link_diag_overwritten_copy));
+        mp_obj_new_int_from_uint(link_summary.overwritten));
     put(link_status, MP_QSTR_next_sequence,
-        mp_obj_new_int_from_uint(link_diag_next_sequence_copy));
+        mp_obj_new_int_from_uint(link_summary.next_sequence));
     mp_obj_t pending_termination = mp_obj_new_dict(0);
     put(pending_termination, MP_QSTR_active,
-        mp_obj_new_bool(link_diag_pending_active_copy));
-    if (link_diag_pending_active_copy) {
+        mp_obj_new_bool(link_summary.pending_active));
+    if (link_summary.pending_active) {
         const char *origin = coffee_scale_link_diag_origin_name(
-            link_diag_pending_origin_copy);
+            link_summary.pending_origin);
         put(pending_termination, MP_QSTR_origin,
             mp_obj_new_str(origin, strlen(origin)));
         put(pending_termination, MP_QSTR_requested_reason,
-            mp_obj_new_int(link_diag_pending_reason_copy));
+            mp_obj_new_int(link_summary.pending_reason));
         put(pending_termination, MP_QSTR_conn_handle,
-            mp_obj_new_int(link_diag_pending_handle_copy));
+            mp_obj_new_int(link_summary.pending_connection_handle));
         put(pending_termination, MP_QSTR_generation,
-            mp_obj_new_int_from_uint(link_diag_pending_generation_copy));
+            mp_obj_new_int_from_uint(link_summary.pending_generation));
         put(pending_termination, MP_QSTR_sequence,
-            mp_obj_new_int_from_uint(link_diag_pending_sequence_copy));
+            mp_obj_new_int_from_uint(link_summary.pending_sequence));
     }
     put(link_status, MP_QSTR_pending_termination, pending_termination);
     put(result, MP_QSTR_link_diagnostics, link_status);

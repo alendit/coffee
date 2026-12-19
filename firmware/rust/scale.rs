@@ -1,6 +1,8 @@
 //! Bookoo BLE advertisements, notification handoff, filtering and live state.
 use core::mem::MaybeUninit;
 
+mod diagnostics;
+mod diagnostics_adapter;
 mod gatt;
 mod handoff;
 mod handoff_adapter;

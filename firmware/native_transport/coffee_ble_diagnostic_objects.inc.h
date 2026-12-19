@@ -21,16 +21,6 @@ static const char *diagnostic_probe_state_name(
     return "unknown";
 }
 
-static const char *att_rx_bucket_name(uint8_t bucket) {
-    switch (bucket) {
-        case COFFEE_SCALE_ATT_BUCKET_NOTIFY: return "notify";
-        case COFFEE_SCALE_ATT_BUCKET_INDICATE: return "indicate";
-        case COFFEE_SCALE_ATT_BUCKET_MULTI_NOTIFY: return "multi_notify";
-        case COFFEE_SCALE_ATT_BUCKET_GATT_RESPONSE: return "gatt_response";
-        default: return "other";
-    }
-}
-
 static mp_obj_t link_diag_params_object(
         const coffee_scale_link_diag_params_t *params) {
     mp_obj_t result = mp_obj_new_dict(0);
@@ -113,32 +103,32 @@ static mp_obj_t link_diagnostics_object(
     mp_obj_t result = mp_obj_new_dict(0);
     put(result, MP_QSTR_capacity,
         mp_obj_new_int(COFFEE_SCALE_LINK_DIAG_CAPACITY));
-    put(result, MP_QSTR_count, mp_obj_new_int(snapshot->count));
+    put(result, MP_QSTR_count, mp_obj_new_int(snapshot->status.count));
     put(result, MP_QSTR_overwritten,
-        mp_obj_new_int_from_uint(snapshot->overwritten));
+        mp_obj_new_int_from_uint(snapshot->status.overwritten));
     put(result, MP_QSTR_next_sequence,
-        mp_obj_new_int_from_uint(snapshot->next_sequence));
+        mp_obj_new_int_from_uint(snapshot->status.next_sequence));
     mp_obj_t events = mp_obj_new_list(0, NULL);
-    for (uint8_t index = 0; index < snapshot->count; index++) {
+    for (uint8_t index = 0; index < snapshot->status.count; index++) {
         mp_obj_list_append(events,
             link_diag_event_object(&snapshot->events[index]));
     }
     put(result, MP_QSTR_events, events);
 
     mp_obj_t pending = mp_obj_new_dict(0);
-    put(pending, MP_QSTR_active, mp_obj_new_bool(snapshot->pending_active));
-    if (snapshot->pending_active) {
+    put(pending, MP_QSTR_active, mp_obj_new_bool(snapshot->status.pending_active));
+    if (snapshot->status.pending_active) {
         const char *origin = coffee_scale_link_diag_origin_name(
-            snapshot->pending_origin);
+            snapshot->status.pending_origin);
         put(pending, MP_QSTR_origin, mp_obj_new_str(origin, strlen(origin)));
         put(pending, MP_QSTR_requested_reason,
-            mp_obj_new_int(snapshot->pending_reason));
+            mp_obj_new_int(snapshot->status.pending_reason));
         put(pending, MP_QSTR_conn_handle,
-            mp_obj_new_int(snapshot->pending_connection_handle));
+            mp_obj_new_int(snapshot->status.pending_connection_handle));
         put(pending, MP_QSTR_generation,
-            mp_obj_new_int_from_uint(snapshot->pending_generation));
+            mp_obj_new_int_from_uint(snapshot->status.pending_generation));
         put(pending, MP_QSTR_sequence,
-            mp_obj_new_int_from_uint(snapshot->pending_sequence));
+            mp_obj_new_int_from_uint(snapshot->status.pending_sequence));
     }
     put(result, MP_QSTR_pending_termination, pending);
     return result;

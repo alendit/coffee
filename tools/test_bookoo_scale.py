@@ -36,8 +36,7 @@ def main():
         temp_path = Path(temp)
         fixture_path = temp_path / "captured-fixtures.txt"
         fixture_path.write_text(fixture_input(), encoding="ascii")
-        sources = [str(ROOT / "firmware/native_transport/bookoo_scale_link_diag.c"),
-                   str(ROOT / "tools/test_bookoo_scale.c")]
+        sources = [str(ROOT / "tools/test_bookoo_scale.c")]
         for suffix, diagnostic_flag in (("default", []),
                                         ("diagnostic", ["-DCOFFEE_BLE_ATT_RX_DIAG=1"])):
             executable = temp_path / ("test_bookoo_scale_" + suffix)

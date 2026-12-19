@@ -40,7 +40,7 @@ static int gap_event(struct ble_gap_event *event, void *argument) {
                 }
                 portEXIT_CRITICAL(&owner_mux);
             }
-            link_diag_record_connect(copy.conn_handle,
+            link_diag_record_actual_event(COFFEE_SCALE_LINK_DIAG_CONNECT, copy.conn_handle,
                 copy.connection_generation, copy.status, copy.received_us);
 #endif
             queue_callback_event(&copy, false);

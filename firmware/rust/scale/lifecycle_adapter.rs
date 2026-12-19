@@ -47,6 +47,15 @@ unsafe extern "C" fn coffee_scale_lifecycle_begin_attempt_locked(generation: u32
 }
 
 #[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_link_diag_current_locked(
+    handle: u16,
+    generation: u32,
+    pending: bool,
+) -> bool {
+    unsafe { locked(|o| o.diagnostic_current(handle, generation, pending)) }
+}
+
+#[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_lifecycle_pending_locked(generation: u32) -> bool {
     unsafe { locked(|o| o.current(generation)) }
 }

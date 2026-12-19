@@ -249,7 +249,7 @@ static mp_obj_t coffee_ble_link_diagnostics(void) {
     ensure_initialized();
     coffee_scale_link_diag_snapshot_t snapshot;
     portENTER_CRITICAL(&owner_mux);
-    coffee_scale_link_diag_snapshot(&link_diag, &snapshot);
+    coffee_scale_link_diag_snapshot(&snapshot);
     portEXIT_CRITICAL(&owner_mux);
     coffee_scale_link_diag_sort_snapshot(&snapshot);
     return link_diagnostics_object(&snapshot);

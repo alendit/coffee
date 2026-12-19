@@ -239,6 +239,21 @@ CALLBACKS.update("coffee::scale::gatt::" + name for name in (
 ))
 # The BLE diagnostic configuration links probe operations on demand.
 DIAGNOSTICS = {
+    "coffee_scale_att_rx_diag_bucket",
+    "coffee_scale_att_rx_diag_dispatch",
+    "coffee_scale_att_rx_diag_notify_pullup_failure",
+    "coffee_scale_att_rx_diag_snapshot",
+    "coffee_scale_link_diag_current_locked",
+    "coffee_scale_link_diag_init",
+    "coffee_scale_link_diag_kind_name",
+    "coffee_scale_link_diag_origin_name",
+    "coffee_scale_link_diag_record",
+    "coffee_scale_link_diag_record_disconnect",
+    "coffee_scale_link_diag_record_termination",
+    "coffee_scale_link_diag_record_termination_failure",
+    "coffee_scale_link_diag_snapshot",
+    "coffee_scale_link_diag_sort_snapshot",
+    "coffee_scale_link_diag_status",
     "coffee_scale_att_trace_bind_birth",
     "coffee_scale_att_trace_complete_copy",
     "coffee_scale_att_trace_connected",

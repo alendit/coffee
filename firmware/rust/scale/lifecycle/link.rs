@@ -148,6 +148,19 @@ impl Owner {
         self.view.status.state == READY && !self.link.disconnecting
     }
 
+    pub(in crate::scale) fn diagnostic_current(
+        &self,
+        handle: u16,
+        generation: u32,
+        pending: bool,
+    ) -> bool {
+        let link = &self.link;
+        (link.handle == handle
+            && link.live.generation == generation
+            && (link.live.connected || link.disconnecting || link.terminating))
+            || (pending && self.current(generation))
+    }
+
     pub(crate) fn link_view(&self) -> View {
         let link = &self.link;
         View {
