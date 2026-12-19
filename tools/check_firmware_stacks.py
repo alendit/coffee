@@ -265,6 +265,10 @@ def verify_linked_frames(raw, rust, recovery):
     terminal = {} if recovery else platform["hardware_reset"]
     sockets = {} if recovery else platform["socket_walk"]["functions"]
     cuts = {} if recovery else platform["socket_walk"]["cuts"]
+    if not recovery:
+        for name, pc in platform["socket_walk"]["netconn"].items():
+            if linked.get(name) != {int(pc, 16)}:
+                raise ValueError(f"unverified netconn symbol {name}")
     for group in (rust["functions"], platform["functions"], shutdown_graph, terminal,
                   sockets, cuts, boundaries, prefix):
         native = any(group is graph for graph in (platform["functions"], shutdown_graph, terminal, sockets))

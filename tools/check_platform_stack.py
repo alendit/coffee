@@ -178,6 +178,12 @@ def socket_costs(data, limits):
         known[pc] = frame
     verify_peaks(graph, known)
     names = {node["name"]: pc for pc, node in (graph | cuts).items()}
+    constructors = trace.get("netconn", {})
+    if (set(constructors) != {"lwip_socket", "netconn_new_with_proto_and_callback",
+                              "accept_function", "netconn_alloc", "event_callback"}
+            or constructors["event_callback"] != names["event_callback"]
+            or len(set(constructors.values())) != len(constructors)):
+        raise ValueError("unverified socket callback constructors")
     expected_sites = {names[name]: hex(int(names[name], 16) + offset)
                       for name, (_, offset, _) in io.SOCKET_SLOTS.items()}
     if trace["dispatch"] != expected_sites:
@@ -214,9 +220,9 @@ def socket_costs(data, limits):
         required = {node["name"]: limits[name] - live[addr]
                     for addr, node in cuts.items() if addr in live}
         callbacks = {graph[addr]["name"]: limits[name] - live[addr] - graph[addr]["frame_bytes"]
-                     for addr in expected_sites if addr in live}
-        expected = (io.SOCKET_SLOTS.keys() if name == "lwip_recv"
-                    else {"pbuf_free$part$0", "esp_netif_free_rx_buffer"})
+                     for addr in expected_sites if addr in live and
+                     io.SOCKET_SLOTS[graph[addr]["name"]][2] != "event_callback"}
+        expected = {"pbuf_free$part$0", "esp_netif_free_rx_buffer"}
         if required.keys() != io.SOCKET_CUTS or callbacks.keys() != expected or min(callbacks.values()) < 16:
             raise ValueError(f"incomplete socket callback paths from {name}")
         results[name] = {"peak_bytes": peak, "required_subtree_limits_bytes": required,

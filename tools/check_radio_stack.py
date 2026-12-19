@@ -403,6 +403,93 @@ def _verify_sites(p, words, expected, context, *, decoded=None):
     return callers
 
 
+def verify_netconn_callbacks(p):
+    """Trace the pinned lwIP socket constructor and TCP accept inheritance.
+
+    Assume normal lwIP object lifetime, no writes to the callback field
+    after allocation and a valid listener argument at accept_function.
+    """
+    new = "netconn_new_with_proto_and_callback"
+    alloc = "netconn_alloc"
+    event = "event_callback"
+    create = "lwip_socket"
+    accept = "accept_function"
+    sites = _verify_sites(p, {new: 0, alloc: 0, event: 1}, {
+        (create, new): ["call8"] * 3, (create, event): ["l32r"] * 3,
+        (new, alloc): "call8", (accept, alloc): "call8",
+    }, "netconn")
+    start, size = p.by_name[alloc]
+    sites[alloc] = reference_body(p, start, size, alloc, 32, start, "netconn")
+
+    def sequence(name, offset, expected):
+        # No branch may skip a register setup or enter at the call itself.
+        code = sites[name]
+        first = pc = p.by_name[name][0] + offset
+        for instruction in expected.split("|"):
+            if pc not in code:
+                raise ValueError(f"missing netconn setup in {name}")
+            pc, op, args = code[pc]
+            if op == "l32r":
+                args = [args[0], event] if f"({p.by_name[event][0]:x} " in args[1] else []
+            elif op == "call8":
+                args = [p.symbols.get(int(args[0].split()[0], 16), (0, "?"))[1]]
+            if (op + " " + ",".join(args)).strip() != instruction:
+                raise ValueError(f"unverified netconn setup in {name}")
+        for _, op, args in code.values():
+            if op in ("loop", "loopnez") or (
+                    (op in xt.BRANCHES or op == "j") and first < int(args[-1].split()[0], 16) < pc):
+                raise ValueError(f"unexpected netconn setup branch in {name}")
+
+    # CALL8 rotates a12 to a4 and a11 to a3. All three socket types
+    # supply the same handler. Accept copies it from the parent's slot.
+    sequence(create, 0x13, f"l32r a12,{event}|addi a2,a2,-2|movi a10,64|"
+             f"extui a11,a4,0,8|movnez a10,a8,a2|call8 {new}")
+    sequence(create, 0x49, f"l32r a12,{event}|movi a11,0|call8 {new}")
+    sequence(create, 0x5b, f"l32r a12,{event}|addi a2,a2,-2|movi a10,16|"
+             f"movi a11,0|movnez a10,a8,a2|call8 {new}")
+    sequence(new, 0, f"entry a1,80|mov.n a10,a2|mov.n a11,a4|call8 {alloc}")
+    sequence(accept, 0x36, f"l32i a11,a2,48|l32i a10,a2,0|call8 {alloc}")
+    sequence(alloc, 0, "entry a1,32|movi.n a10,7|call8 __wrap_memp_malloc|mov.n a7,a2|mov.n a2,a10")
+    sequence(alloc, 0x39, "addi a10,a2,16|call8 sys_mbox_new")
+    sequence(alloc, 0x59, "mov.n a11,a2|movi.n a10,7|call8 __wrap_memp_free")
+    # Track every path to RETW. A non-null return must be the allocated
+    # pointer with the original second argument stored at offset 48.
+    pending = [(start, False, False)]
+    seen = set()
+    while pending:
+        state = pending.pop()
+        if state in seen:
+            continue
+        seen.add(state)
+        pc, initialized, null = state
+        end, op, args = sites[alloc][pc]
+        if op == "retw.n":
+            if not (initialized or null):
+                raise ValueError("uninitialized netconn callback")
+            continue
+        if op == "call8" and pc - start not in (5, 0x3c, 0x5d):
+            raise ValueError("unexpected netconn helper")
+        if op in xt.WRITES and args[0] in ("a2", "a3"):
+            if op == "mov.n" and args == ["a2", "a10"] and pc == start + 10:
+                initialized = null = False
+            elif op == "movi.n" and args == ["a2", "0"]:
+                null = True
+            else:
+                raise ValueError("unverified netconn pointer or callback")
+        if op in xt.STORES:
+            if args == ["a3", "a2", "48"] and op == "s32i.n":
+                initialized = True
+            elif args[1] != "a2" or int(args[2], 0) > 44:
+                raise ValueError("unverified netconn store")
+        if op in xt.BRANCHES or op == "j":
+            pending.append((int(args[-1].split()[0], 16), initialized, null))
+        elif op not in xt.WRITES | xt.STORES | {"entry", "call8"}:
+            raise ValueError("unverified netconn allocator instruction")
+        if op != "j":
+            pending.append((end, initialized, null))
+    return {name: hex(p.by_name[name][0]) for name in (create, new, accept, alloc, event)}
+
+
 def verify_shutdown(p, rules, restart):
     """Check all linked writers and the arguments of both registrations."""
     reg, clear = "esp_register_shutdown_handler", "esp_unregister_shutdown_handler"

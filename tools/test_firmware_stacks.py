@@ -73,6 +73,17 @@ class FirmwareReceiptTests(unittest.TestCase):
                 gate.verify_linked_frames(raw, report["rust"], False)
             raw[register] ^= 1
 
+            # Mutate only the callback store, leaving the dispatch, call
+            # graph and all stack frames intact. The slot must be offset 48.
+            store = offset(owner.by_name["netconn_alloc"][0] + 0x4b)
+            raw[store + 1] ^= 0x10
+            copy.write_bytes(raw)
+            with self.assertRaisesRegex(ValueError, "netconn"):
+                platform.ble.radio.verify_netconn_callbacks(owner)
+            raw[store + 1] ^= 0x10
+            copy.write_bytes(raw)
+            platform.ble.radio.verify_netconn_callbacks(owner)
+
             # The driver table is part of the production SD walk. A
             # different frequency must not be hidden by a hardcoded value.
             host = platform.io.verify_sd_host(owner, platform.ble)
