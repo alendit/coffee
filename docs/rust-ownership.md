@@ -38,6 +38,14 @@ During continuous input, it checks the queue after every forwarded chunk.
 On shutdown it waits for submissions and cancels queued commands before
 giving the driver back.
 
+The [receive path](../firmware/rust/transport/worker/input.rs) forwards
+stock bytes in order, flushes them before a control frame and rechecks
+steam mode before authorizing an edit. A queued injection consumes the
+completed frame's boundary ID. Its receipt uses the actual FIFO count.
+The worker reuses the event buffer only after publishing completion.
+Expiry and shutdown share the same service path. A partial pump-off
+cancels the waiting command and leaves cleanup pending for retry.
+
 [Client admission and revocation](../firmware/rust/client.rs) run synchronously
 on the calling thread. The binding copies the workspace and profile IDs into
 fixed buffers. Rust returns a single operation and takes its receipt on the
@@ -415,7 +423,7 @@ side consists only of bindings and platform operations.
 | Remaining work | Representative native implementation |
 | --- | --- |
 | Platform resource setup and cleanup, binding and UART lifecycle handoffs | [Data-plane startup](../firmware/native_transport/data_plane_startup.inc.hpp), [workspace binding](../firmware/native_transport/coffee_machine_session.inc.h), [UART lifecycle](../firmware/native_transport/coffee_uart_lifecycle.inc.h) |
-| UART startup, control event handoff and transmit authorization | [Generated command submission](../firmware/native_transport/coffee_uart_command_native.inc.h), [UART driver](../firmware/native_transport/coffee_uart_native_worker.inc.h) |
+| UART command submission, final transmit authorization and accounting | [Generated command submission](../firmware/native_transport/coffee_uart_command_native.inc.h), [UART driver](../firmware/native_transport/coffee_uart_native_worker.inc.h) |
 | Display publication and BLE callback handling | [Display owner](../firmware/native_transport/data_plane_display_owner.inc.hpp), [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) |
 
 The adapters must enforce initialization, alignment, lock scope and
@@ -430,7 +438,11 @@ with host queues. They exercise a claim between admission and execution,
 an observed reply during priming, a successful pump-off frame before a
 queued command, full-duplex traffic and a shutdown racing a producer.
 A second owner can publish as soon as the control mutex is released. The
-older caller must leave that owner's routes intact.
+older caller must leave that owner's routes intact. The tests also try
+to reenter a live direction and cancel startup with cleanup pending.
+The [frame tests](../tools/native_transport/test_steam_water_forwarding.cpp)
+split input across reads, revoke a steam edit, and check the emitted
+bytes and receipt for a stalled injection.
 
 The [combined replay](../tools/test_shot_storage_pipeline.py) links
 the production Rust brew worker, signal ownership, pump, recorder, storage,

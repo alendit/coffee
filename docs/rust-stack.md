@@ -18,7 +18,7 @@ is the same formatter. There are 12 distinct library entries left to bound.
 
 | Fully traced entry | Allocation | Available | Standard peak | Diagnostic peak | Margin |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| UART worker, each direction | 5,120 | 4,560 | 3,152 | 3,152 | 1,408 |
+| UART worker, each direction | 5,120 | 4,560 | 2,304 | 2,304 | 2,256 |
 | UART supervisor | 4,096 | 3,536 | 1,280 | 1,280 | 2,256 |
 | Brew | 4,096 | 3,536 | 1,840 | 1,840 | 1,696 |
 | Pump | 3,584 | 3,024 | 2,432 | 2,432 | 592 |
@@ -451,8 +451,8 @@ any reentry. A successful replay gives no such bound.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 293 | 988 | 195 | 98 | 3,304 | 112 |
-| Bluetooth diagnostics | 300 | 995 | 202 | 98 | 3,324 | 112 |
+| Standard | 289 | 994 | 191 | 98 | 3,314 | 112 |
+| Bluetooth diagnostics | 296 | 1,001 | 198 | 98 | 3,334 | 112 |
 
 The additional shutdown walks contain 133 Wi-Fi functions and 73
 hardware reset functions. They share code with the platform graph.
@@ -518,10 +518,21 @@ including the semaphore call. These bounds exclude the interpreter
 and its binding frames.
 
 Each [UART worker](../firmware/rust/transport/worker.rs) uses
-400 bytes in Rust and 3,152 bytes with the linked driver calls.
-The check requires a path from the worker to command execution, route
-publication and the state lock. Route publication uses
-64 Rust bytes. The two directions have separate stacks.
+816 bytes in Rust and 2,304 bytes including the linked driver calls.
+The check requires paths through command execution, route publication,
+input processing, service, completion and the platform locks. Route
+publication uses 64 Rust bytes.
+
+Diagnostic build `20261219080114` failed the internal limit. The worker
+kept its transfer, raw bytes and control event on the stack, reaching
+1,568 bytes before platform calls. Each direction now has its own
+[static buffers](../firmware/rust/transport/worker_adapter.rs),
+using 1,184 bytes of static RAM in total. The worker claims them once
+on entry. Build `20261219080549` still used 912 stack bytes. The
+worker now calls the clock, frame, injection and shutdown handlers in
+separate stack frames. Their temporary variables no longer contribute
+to the parser's peak. The 880-byte internal limit, task allocations
+and reserves are unchanged.
 
 The [UART history](../firmware/rust/transport/capture/history.rs) producer
 and the telemetry handoff run on the same worker stack. The verifier
@@ -703,22 +714,22 @@ flags, toolchain or ROM require fresh evidence.
 
 ### Standard
 
-Firmware `20261219074454` was built from `7fe04ec25e4d4d7078012a65cd7c6d69db271bca`.
+Firmware `20261219081248` was built from `77d43ef058725653ecb83701d12f831aa9097f15`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `e34c6e2481ef353f69cdaee6689046a26789aafdcb422deb2bd461b2a2904d20` |
-| `stack-checks/result.json` | `49b32f2aca0a6a6937e9f423fe02a49b256b22d115d9bd45c19f6d87d4e9d658` |
-| `recovery.elf` | `b4bc4b1557c540cd45fe647fb43c12c7d8b2e17d0e238836fe4730963668af1b` |
-| `stack-checks/recovery/result.json` | `c0601469e8f6528f9dbba8b37f1b78c5c5cbf78444dfd577a44f4cd817382d18` |
+| `micropython.elf` | `b37b73de8ad05c16f4a77b77b9fe40649302cabb8cacffb0a79ae365e5e7bad4` |
+| `stack-checks/result.json` | `8105fea61940c99f1b60a42402d940103fc61bae2cd51833e4185b4d791d54c6` |
+| `recovery.elf` | `bd75e470ac03951d77a65888ca69058a4b686d4f43ec6f41d7efd45607c5eb1e` |
+| `stack-checks/recovery/result.json` | `d18036ae7241fe88ab6182982fcb38de2070871c289d38535b0dae68ed5c1ecf` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261219074056` was built from `457eaabd7a8df94c92c0fd261992d794eac047d0`.
+Firmware `20261219080846` was built from `8f59b499f2cda6b301962892f2a806393da8744b`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `4ff002dd08fca86be3af1797072445179e0aa885c3892ab7114907a565636fa3` |
-| `stack-checks/result.json` | `0df85b6ed6698aa8dbf35e6542645a47521ad025525f099525088ef2c3c62ffc` |
-| `recovery.elf` | `6d3069915fdd771b6cf1f52233c4f704a036523d768e67280594dc398b0c4690` |
-| `stack-checks/recovery/result.json` | `549bfa287b0b25bd1cb61e3b55982ae39ee8dbbdf1d2e5b3174ac2b3baf12939` |
+| `micropython.elf` | `6f1da7b0a56b64f84330958a567c09aac9efe18f5ff9bc4de3fc18ea2d6946e3` |
+| `stack-checks/result.json` | `15e6a0c8ace333e0c5864b91b4d19c241b291edd10cdf73479d71636134a5ee6` |
+| `recovery.elf` | `58778dd7fb26313bfb10b3357908680bcc76901cf6407bfd8cd22f632d6915fd` |
+| `stack-checks/recovery/result.json` | `cae3ed6956e1e03c83b0869248c307127e3a734fa8f51875f29cdad4dd4dc4ae` |
