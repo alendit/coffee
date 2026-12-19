@@ -35,7 +35,8 @@ enum class Operation : uint8_t {
     Open, Refresh, SoundSample, Playing, Volume, StopSpeaker, StartSpeaker, Play, Inspect, LockUi, Begin, Configure, Allocate,
     Restore, Reject, Clear, Commit, UnlockUi, Invalidate, PushBlank, Inputs,
     Clock, Power, Compare, Acquire, Signature, Remember, Skip,
-    Layout, Present, Record, Capture, Sleep, Sleeping, Rendered, Wake, Rebase, Published, Button, Abort
+    Layout, Present, Record, Capture, Sleep, Sleeping, Rendered, Wake, Rebase, Published, Button,
+    Workspace, Release, Speaker, Activate, Abort
 };
 // Only the platform clock is supplied outside the Rust observation owner.
 struct alignas(8) Audio {
@@ -43,7 +44,6 @@ struct alignas(8) Audio {
     uint8_t reserved[40];
 };
 static_assert(sizeof(Audio) == 48, "speaker exchange");
-enum class Fault : uint8_t { None, Rotation, Storage, Canvas };
 struct Failure {
     const char *stage, *detail;
     bool count_error;
@@ -56,7 +56,6 @@ struct Exchange {
     Operation operation;
     PowerReason reason;
     bool manual, result, unchanged, acquired;
-    Fault fault;
     uint8_t speaker_value;
     Audio audio;
     struct {

@@ -135,40 +135,33 @@ struct DisplayTaskState {
 
 static __attribute__((noinline)) DisplayTaskState *display_open(
     coffee_display_timing::Exchange &turn) {
-    using coffee_display_timing::Fault;
-    coffee_startup_diagnostics_worker(
-        "display_task_enter", "display", "enter", nullptr);
-    uint8_t initial_rotation = COFFEE_DISPLAY_DEFAULT_ROTATION;
-    portENTER_CRITICAL(&s_lock);
-    initial_rotation = display_rotation_locked().requested.rotation;
-    portEXIT_CRITICAL(&s_lock);
-    M5.Display.setRotation(initial_rotation);
-    const int initial_width = M5.Display.width();
-    const int initial_height = M5.Display.height();
-    portENTER_CRITICAL(&s_lock);
-    const bool opened = coffee_rotation_open_locked(initial_rotation, initial_width, initial_height);
-    portEXIT_CRITICAL(&s_lock);
-    if (!opened) {
-        turn.fault = Fault::Rotation;
+    if (turn.operation == coffee_display_timing::Operation::Open) {
+        coffee_startup_diagnostics_worker(
+            "display_task_enter", "display", "enter", nullptr);
+        portENTER_CRITICAL(&s_lock);
+        const uint8_t initial_rotation = display_rotation_locked().requested.rotation;
+        portEXIT_CRITICAL(&s_lock);
+        M5.Display.setRotation(initial_rotation);
+        turn.orientation.width = M5.Display.width();
+        turn.orientation.height = M5.Display.height();
+        portENTER_CRITICAL(&s_lock);
+        turn.result = coffee_rotation_open_locked(initial_rotation,
+            turn.orientation.width, turn.orientation.height);
+        portEXIT_CRITICAL(&s_lock);
         return nullptr;
     }
     void *storage = heap_caps_calloc(1, sizeof(DisplayTaskState),
                                      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (storage == nullptr) {
-        turn.fault = Fault::Storage;
-        return nullptr;
-    }
+    if (!storage) return nullptr;
     auto *task = new (storage) DisplayTaskState;
     auto *render_state = &task->render;
     auto &canvas = task->canvas;
     coffee_display_model_init(&render_state->model);
     canvas.setColorDepth(16);
-    if (canvas.createSprite(M5.Display.width(), M5.Display.height()) == nullptr) {
-        task->~DisplayTaskState();
-        free(storage);
-        turn.fault = Fault::Canvas;
-        return nullptr;
-    }
+    return task;
+}
+
+static void display_speaker(coffee_display_timing::Exchange &turn) {
     coffee_startup_diagnostics_worker(
         "display_canvas_ready", "display", "ok", nullptr);
     auto speaker_config = M5.Speaker.config();
@@ -181,6 +174,9 @@ static __attribute__((noinline)) DisplayTaskState *display_open(
         speaker_ready ? "ok" : "degraded",
         speaker_ready ? "speaker initialization deferred until first cue" :
                         "speaker unavailable");
+}
+
+static void display_activate() {
     portENTER_CRITICAL(&s_lock);
     coffee_panel_power(true);
     portEXIT_CRITICAL(&s_lock);
@@ -188,8 +184,6 @@ static __attribute__((noinline)) DisplayTaskState *display_open(
         coffee_display_capture_open_locked(true);
         xSemaphoreGive(s_display_capture_mutex);
     }
-    task->last_frame = xTaskGetTickCount();
-    return task;
 }
 
 extern "C" {
@@ -216,7 +210,11 @@ extern "C" __attribute__((noinline)) void coffee_panel_abort(
 extern "C" void *coffee_panel_service(void *workspace,
                                        coffee_display_timing::Exchange *turn) {
     using coffee_display_timing::Operation;
-    if (!workspace) return display_open(*turn);
+    if (!workspace) {
+        if (turn->operation == Operation::Open || turn->operation == Operation::Workspace)
+            return display_open(*turn);
+        return nullptr;
+    }
     if (turn->operation == Operation::Abort) {
         coffee_panel_abort(static_cast<const coffee_display_timing::Failure *>(workspace));
         return nullptr;
@@ -229,7 +227,18 @@ extern "C" void *coffee_panel_service(void *workspace,
     switch (turn->operation) {
     case Operation::Abort:
     case Operation::Open:
+    case Operation::Workspace:
         return nullptr;
+    case Operation::Release:
+        task->~DisplayTaskState();
+        free(task);
+        return nullptr;
+    case Operation::Speaker:
+        display_speaker(*turn);
+        break;
+    case Operation::Activate:
+        display_activate();
+        break;
     case Operation::Refresh: {
         vTaskDelayUntil(&task->last_frame, pdMS_TO_TICKS(200));
         const uint64_t cycle_started = now_us();

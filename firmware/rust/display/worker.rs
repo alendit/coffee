@@ -49,15 +49,14 @@ enum Operation {
     Rebase,
     Published,
     Button,
+    Workspace,
+    Release,
+    Speaker,
+    Activate,
     Abort,
 }
 
-#[derive(Default)]
-#[repr(u8)]
-#[allow(dead_code)] // Set by the panel driver on a failed open.
 enum Fault {
-    #[default]
-    None,
     Rotation,
     Storage,
     Canvas,
@@ -71,9 +70,8 @@ struct Failure {
 }
 
 #[inline(never)]
-fn abort(service: Service, turn: &mut Exchange) {
-    let (stage, detail, count_error) = match turn.fault {
-        Fault::None => return,
+fn abort(service: Service, turn: &mut Exchange, fault: Fault) {
+    let (stage, detail, count_error) = match fault {
         Fault::Rotation => (
             c"display_rotation_init_failed",
             c"rotation dimensions did not match CoreS3 panel",
@@ -96,7 +94,7 @@ fn abort(service: Service, turn: &mut Exchange) {
         count_error,
     };
     turn.operation = Operation::Abort;
-    // The failed open produced no workspace. Lend the diagnostic only
+    // No workspace remains live. Lend the diagnostic only
     // for the final service call, which deletes this worker on target.
     invoke(service, core::ptr::from_mut(&mut failure).cast(), turn);
 }
@@ -114,7 +112,6 @@ struct Exchange {
     result: bool,
     unchanged: bool,
     acquired: bool,
-    fault: Fault,
     speaker_value: u8,
     audio: sound::Audio,
     orientation: orientation::Turn,
@@ -131,8 +128,8 @@ const _: () = assert!(
 
 callback!(invoke, Service, (turn: &mut Exchange) -> Context);
 
-// One immutable port, pinned to the linked M5 adapter. Open consumes the
-// driver setup and returns the PSRAM canvas and snapshot workspace once.
+// One immutable port, pinned to the linked M5 adapter. Open reports
+// geometry without a workspace. Workspace hands ownership to this task.
 #[repr(C)]
 pub struct Driver {
     service: Service,
@@ -145,22 +142,43 @@ struct Panel<'a> {
 }
 
 impl<'a> Panel<'a> {
+    #[inline(never)]
     fn open(service: Service, turn: &'a mut Exchange) -> Option<Self> {
+        use Operation::*;
         turn.audio.volume = settings::sound().0;
+        turn.operation = Open;
+        invoke(service, core::ptr::null_mut(), turn);
+        if !turn.result {
+            abort(service, turn, Fault::Rotation);
+            return None;
+        }
+        turn.operation = Workspace;
         let Some(workspace) = NonNull::new(invoke(service, core::ptr::null_mut(), turn)) else {
-            abort(service, turn);
+            abort(service, turn, Fault::Storage);
             return None;
         };
-        turn.input.awake = true;
-        turn.audio.ready = turn.result;
         let mut panel = Self {
             workspace,
             service,
             turn,
         };
+        panel.perform(Allocate)?;
+        if !panel.turn.result {
+            // The workspace has a constructed canvas but no sprite. Consume
+            // the workspace before reporting failure or deleting the task.
+            panel.turn.operation = Release;
+            invoke(service, workspace.as_ptr(), panel.turn);
+            abort(service, panel.turn, Fault::Canvas);
+            return None;
+        }
+        panel.perform(Speaker)?;
+        panel.turn.audio.ready = panel.turn.result;
+        panel.perform(Activate)?;
+        panel.turn.input.awake = true;
+        panel.perform(Rebase)?;
         if panel.turn.audio.ready {
             panel.turn.speaker_value = panel.turn.audio.volume;
-            panel.perform(Operation::Volume)?;
+            panel.perform(Volume)?;
         }
         Some(panel)
     }

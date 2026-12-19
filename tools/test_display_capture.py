@@ -639,8 +639,10 @@ struct FakeM5 {
 };
 static FakeM5 M5;
 
+static int destroyed_canvases;
 class M5Canvas {
 public:
+    ~M5Canvas() { ++destroyed_canvases; }
     std::vector<uint8_t> pixels;
     struct Bar { int x, y, w, h; uint16_t color; };
     std::vector<Bar> bars;
@@ -1019,7 +1021,11 @@ int main() {
         "display_model_create_failed", "display_canvas_create_failed"};
     for (failure_mode = 1; failure_mode <= 3; ++failure_mode) {
         failure_stage = nullptr;
+        const int before = destroyed_canvases;
+        const int allocations = g_render_state_allocation_count;
         run_panel();
+        assert(destroyed_canvases - before == (failure_mode == 3));
+        assert(g_render_state_allocation_count - allocations == (failure_mode == 3));
         assert(deleted == failure_mode && failure_stage);
         assert(!strcmp(failure_stage, failures[failure_mode]));
         assert(s_status.display_errors - panel_before.display_errors == (failure_mode == 3));
