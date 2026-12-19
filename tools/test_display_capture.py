@@ -156,8 +156,7 @@ int main() {
         task_end = source.index("\n}  // namespace", task_start)
         task_code = source[task_start:task_end]
         wake_helper_code = extract_function(source, "bool display_ui_wake_take(")
-        geometry_helper_code = extract_function(source, "void display_rotation_state_publish_locked(")
-        geometry_helper_code += "\n".join(extract_function(source, call) for call in (
+        geometry_helper_code = "\n".join(extract_function(source, call) for call in (
             "uint32_t display_rotation_complete_apply(",
             'extern "C" bool coffee_data_plane_display_rotation_request('))
         wake_api_start = source.index(
@@ -969,6 +968,8 @@ int main() {
         assert(!ui_lock && !replace_during_apply && M5.Display.rotation == 1 && !panel.portrait);
         assert(coffee_touch_read_locked(true, 0, 16, &batch));
         assert(batch.count == 1 && batch.events[0].display_rotation == 1);
+        coffee_test_panel_status(&s_status);
+        coffee_rotation_machine_locked(&s_snapshot);
         assert(!touch_notifications && s_status.display_rotation_pending &&
                s_snapshot.display_rotation_requested == 2);
         assert(coffee_display_timing::coffee_test_rotation(&task, &panel_driver));
@@ -980,6 +981,8 @@ int main() {
         assert(batch.count == 1 && batch.newest_sequence == 2 && batch.lost == 1);
         assert(batch.events[0].display_geometry_generation == 2 &&
                batch.events[0].display_rotation == 2 && batch.events[0].x == 333);
+        coffee_test_panel_status(&s_status);
+        coffee_rotation_machine_locked(&s_snapshot);
         assert(s_snapshot.display_width == 240 && s_snapshot.display_height == 320 &&
                s_status.display_geometry_generation == 2);
         assert(coffee_data_plane_display_rotation_request(1));
@@ -987,17 +990,20 @@ int main() {
         assert(!ui_lock && !panel.portrait && touch_notifications == 2);
         // Reject inconsistent hardware dimensions before allocating the
         // new sprite. Retain the last committed orientation and generation.
+        coffee_test_panel_status(&s_status);
         const auto generation = s_status.display_geometry_generation;
         M5.Display.wrong_size = true;
         assert(coffee_data_plane_display_rotation_request(0));
         assert(!coffee_display_timing::coffee_test_rotation(&task, &panel_driver));
         assert(!ui_lock && M5.Display.rotation == 1 && !panel.portrait);
+        coffee_test_panel_status(&s_status);
         assert(s_status.display_geometry_generation == generation);
         assert(s_status.display_rotation_error == COFFEE_DISPLAY_ROTATION_ERROR_CANVAS);
         assert(!s_status.display_rotation_pending && touch_notifications == 3);
         // Request the still-applied orientation. This clears the error
         // without replacing the canvas or carrying portrait into next boot.
         assert(coffee_data_plane_display_rotation_request(1));
+        coffee_test_panel_status(&s_status);
         assert(!s_status.display_rotation_error && !s_status.display_rotation_pending);
         assert(s_status.display_geometry_generation == generation);
         assert(coffee_layout_open());

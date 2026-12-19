@@ -49,7 +49,6 @@ extern "C" bool coffee_data_plane_display_rotation_initialize(
     uint8_t rotation) {
     portENTER_CRITICAL(&s_lock);
     const bool accepted = coffee_rotation_init_locked(rotation, coffee_data_plane_started());
-    if (accepted) display_rotation_state_publish_locked(display_rotation_locked());
     portEXIT_CRITICAL(&s_lock);
     return accepted;
 }
@@ -61,7 +60,6 @@ extern "C" bool coffee_data_plane_display_rotation_request(uint8_t rotation) {
     if (accepted) {
         const auto view = display_rotation_locked();
         if (!view.pending) touch_task = s_touch_task;
-        display_rotation_state_publish_locked(view);
     }
     portEXIT_CRITICAL(&s_lock);
     if (touch_task != nullptr) xTaskNotifyGive(touch_task);

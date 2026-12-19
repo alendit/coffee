@@ -86,6 +86,29 @@ impl Rotation {
         initialized: false,
     };
 
+    pub(super) fn machine(&self, out: &mut crate::snapshots::MachineSnapshot) {
+        out.display_rotation = self.view.geometry.rotation;
+        out.display_width = self.view.geometry.width;
+        out.display_height = self.view.geometry.height;
+        out.display_geometry_generation = self.view.geometry.generation;
+        out.display_rotation_requested = self.view.requested.rotation;
+        out.display_rotation_pending = self.view.pending.into();
+        out.display_rotation_error = self.view.error;
+    }
+
+    pub(super) fn status(&self, out: &mut crate::snapshots::DataPlaneStatus) {
+        if !self.initialized && self.view.requested.generation == 0 {
+            return;
+        }
+        out.display_rotation = self.view.geometry.rotation;
+        out.display_width = self.view.geometry.width;
+        out.display_height = self.view.geometry.height;
+        out.display_geometry_generation = self.view.geometry.generation;
+        out.display_rotation_requested = self.view.requested.rotation;
+        out.display_rotation_pending = self.view.pending.into();
+        out.display_rotation_error = self.view.error;
+    }
+
     pub(super) fn snapshot(&self) -> View {
         self.view
     }

@@ -56,13 +56,13 @@ unsafe extern "C" fn coffee_panel_canvas_error_locked() {
     unsafe { &mut *STATE.0.get() }.counters.canvas_error();
 }
 
-#[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
 pub(crate) unsafe fn panel_status_locked(out: &mut Status) {
     unsafe { &*STATE.0.get() }.snapshot(out);
+    unsafe { super::rotation_adapter::status_locked(out) };
 }
 
 #[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_test_panel_status(out: &mut Status) {
-    unsafe { &*STATE.0.get() }.snapshot(out);
+    unsafe { panel_status_locked(out) };
 }

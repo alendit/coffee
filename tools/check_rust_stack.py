@@ -297,6 +297,7 @@ ROOTS = OTA_COMMON | {
     "coffee_display_link", "coffee_display_next", "coffee_display_paint",
     "coffee_touch_task", "coffee_touch_store_locked", "coffee_touch_read_locked", "coffee_panel_power",
     "coffee_data_plane_sound_settings_set", "coffee_data_plane_display_sleep_settings_set",
+    "coffee_rotation_machine_locked",
     "coffee_rotation_read_locked", "coffee_rotation_request_locked", "coffee_rotation_init_locked",
     "coffee_rotation_open_locked", "coffee_rotation_complete_locked", "coffee_rotation_begin_locked",
     "coffee_rotation_poll_locked",
