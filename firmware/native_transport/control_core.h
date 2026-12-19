@@ -407,10 +407,12 @@ coffee_control_result_t coffee_control_preinfusion_update(
 coffee_control_result_t coffee_control_preinfusion_stop_request(
     coffee_control_core_t *core, const char *shot_id, uint32_t generation,
     uint64_t now_us);
+#ifndef ESP_PLATFORM
 bool coffee_control_service_direction(coffee_control_core_t *core,
                                       coffee_direction_t direction,
                                       uint64_t now_us,
                                       coffee_control_event_t *event);
+#endif
 bool coffee_control_feed_byte(coffee_control_core_t *core,
                               coffee_direction_t direction, uint8_t byte,
                               uint64_t now_us, coffee_control_event_t *event,

@@ -1,20 +1,50 @@
 //! Synchronous IDF operations and a short, exclusive loan of the command
 //! ledger. The host supplies the same lock contract as the board.
 use super::{receipts::Commands, with_commands_locked};
+use crate::control::{Core, Event, RequestLedger};
 use crate::snapshots::UartTransfer;
+use core::ptr::null_mut;
+
+#[repr(C)]
+struct Access {
+    time_us: u64,
+    core: *mut Core,
+    ledger: *mut RequestLedger,
+    count: usize,
+}
+
+impl Access {
+    const EMPTY: Self = Self {
+        time_us: 0,
+        core: null_mut(),
+        ledger: null_mut(),
+        count: 0,
+    };
+}
 include!(concat!(env!("OUT_DIR"), "/worker_commands.rs"));
 
 #[cfg(target_arch = "xtensa")]
 unsafe extern "C" {
+    fn coffee_uart_frame_io(
+        direction: u32,
+        op: u8,
+        access: &mut Access,
+        event: Option<&mut Event>,
+    ) -> i32;
     fn coffee_uart_worker_io(direction: u32, op: u8, buffer: &mut UartTransfer) -> i32;
 }
 #[cfg(not(target_arch = "xtensa"))]
 type Service = extern "C" fn(u32, u8, &mut UartTransfer) -> i32;
 
+#[cfg(not(target_arch = "xtensa"))]
+type Frame = extern "C" fn(u32, u8, &mut Access, Option<&mut Event>) -> i32;
+
 pub(super) struct Endpoint {
     direction: u32,
     #[cfg(not(target_arch = "xtensa"))]
     service: Service,
+    #[cfg(not(target_arch = "xtensa"))]
+    control: Frame,
 }
 
 impl Endpoint {
@@ -30,6 +60,66 @@ impl Endpoint {
         unsafe {
             coffee_uart_worker_io(self.direction, op, transfer)
         }
+    }
+
+    #[inline(always)]
+    fn frame_io(&self, op: u8, access: &mut Access, event: Option<&mut Event>) -> i32 {
+        #[cfg(not(target_arch = "xtensa"))]
+        {
+            (self.control)(self.direction, op, access, event)
+        }
+        #[cfg(target_arch = "xtensa")]
+        unsafe {
+            coffee_uart_frame_io(self.direction, op, access, event)
+        }
+    }
+
+    pub(super) fn borrow<T>(
+        &self,
+        publish: bool,
+        op: impl FnOnce(&mut Core, &mut RequestLedger, u64) -> T,
+    ) -> Option<T> {
+        let mut access = Access::EMPTY;
+        if self.frame_io(BORROW, &mut access, None) == 0 {
+            return None;
+        }
+        // SAFETY: a successful take exclusively lends two disjoint,
+        // initialized objects until RETURN. The closure cannot return
+        // either reference. Publish only after both loans have ended.
+        let result = unsafe { op(&mut *access.core, &mut *access.ledger, access.time_us) };
+        if publish {
+            self.frame_io(PUBLISH, &mut access, None);
+        }
+        self.frame_io(RETURN, &mut access, None);
+        Some(result)
+    }
+
+    pub(super) fn due<'a>(
+        &self,
+        slot: &'a mut core::mem::MaybeUninit<Event>,
+    ) -> Option<Option<&'a mut Event>> {
+        let ready = self.borrow(false, |core, ledger, now| {
+            let ready = core.service_direction(self.direction, now, slot);
+            crate::control::sync_receipt(core, ledger, self.direction);
+            ready
+        })?;
+        // SAFETY: service initializes the entire detached event on every
+        // true return. Failure and idle never inspect the scratch slot.
+        Some(ready.then(|| unsafe { slot.assume_init_mut() }))
+    }
+
+    pub(super) fn send(&self, op: u8, event: &mut Event) -> (u32, usize) {
+        let mut access = Access::EMPTY;
+        let result = self.frame_io(op, &mut access, Some(event));
+        (result as u32, access.count)
+    }
+
+    pub(super) fn abandon(&self, count: usize) {
+        let mut access = Access {
+            count,
+            ..Access::EMPTY
+        };
+        self.frame_io(ABANDON, &mut access, None);
     }
 
     pub(super) fn port(&self) -> usize {
@@ -63,6 +153,11 @@ pub extern "C" fn coffee_uart_worker_task(direction: *mut core::ffi::c_void) {
 
 #[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn coffee_test_uart_worker(direction: u32, service: Service) {
-    Endpoint { direction, service }.work();
+unsafe extern "C" fn coffee_test_uart_worker(direction: u32, service: Service, control: Frame) {
+    Endpoint {
+        direction,
+        service,
+        control,
+    }
+    .work();
 }

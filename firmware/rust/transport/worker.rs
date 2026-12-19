@@ -3,7 +3,8 @@
 //! to the supervisor before the worker waits for another start.
 #![forbid(unsafe_code)]
 use super::{forward, receipts::Drain, worker_adapter::*};
-use crate::snapshots::UartTransfer;
+use crate::{control, snapshots::UartTransfer};
+use core::mem::MaybeUninit;
 
 struct Lease<'a> {
     endpoint: &'a mut Endpoint,
@@ -27,7 +28,7 @@ impl Endpoint {
             return;
         }
         while let Some(mut lease) = self.take() {
-            if lease.perform(START) {
+            if lease.start() {
                 lease.run();
             }
             lease.finish();
@@ -45,6 +46,21 @@ impl Lease<'_> {
         u8::try_from(self.endpoint.io(op, &mut self.transfer)).unwrap_or(BAD_MEMBER)
     }
 
+    fn start(&mut self) -> bool {
+        loop {
+            let state = self.endpoint.io(START, &mut self.transfer);
+            // A committed lease must enter run() even if it is already
+            // stopping. That path records the final stack sample.
+            if state & i32::from(COMMITTED) != 0 {
+                return true;
+            }
+            if state & i32::from(STOPPING | FAULTED) != 0 || !self.perform(WAIT_START) {
+                return false;
+            }
+            // A wakeup is only a hint. Check the committed flag again.
+        }
+    }
+
     #[inline(never)]
     fn command(&mut self) {
         let port = self.endpoint.port();
@@ -60,7 +76,7 @@ impl Lease<'_> {
         let cleanup = owned && self.perform(CLEANUP);
         let mut count = 0;
         let mut time = 0;
-        let result = if cleanup && !self.perform(SERVICE) {
+        let result = if cleanup && !self.service(false) {
             forward::CANCELLED
         } else {
             if cleanup {
@@ -151,7 +167,7 @@ impl Lease<'_> {
                     break;
                 }
             }
-            if !self.perform(SERVICE) {
+            if !self.service(false) {
                 break;
             }
             self.perform(SAMPLE);
@@ -159,8 +175,70 @@ impl Lease<'_> {
         self.perform(SAMPLE);
     }
 
+    // Keep service scratch off the frame used while forwarding live RX.
+    // Shutdown gives a pinned candidate and its rescan one turn each.
+    #[inline(never)]
+    fn service(&mut self, closing: bool) -> bool {
+        let mut slot = MaybeUninit::uninit();
+        let mut ok = true;
+        let turns = if closing { 2 } else { 1 };
+        for _ in 0..turns {
+            let Some(due) = self.endpoint.due(&mut slot) else {
+                break;
+            };
+            if !closing {
+                self.perform(REFRESH);
+            }
+            let Some(event) = due else { break };
+            ok = if event.startup_prime_off {
+                self.prime_off(event)
+            } else {
+                closing && event.output_length == 0 || self.endpoint.send(RAW, event).0 != 0
+            };
+            if !ok {
+                break;
+            }
+        }
+        if closing {
+            self.perform(REFRESH);
+        }
+        ok
+    }
+
+    fn prime_off(&mut self, event: &mut control::Event) -> bool {
+        if !event.ready {
+            return true;
+        }
+        let Some(authorized) = self.endpoint.borrow(true, |core, _, now| {
+            control::authorize(Some(core), Some(event), now)
+        }) else {
+            return false;
+        };
+        let (result, count) = if authorized && !event.dropped && event.output_length != 0 {
+            let sent = self.endpoint.send(FRAME, event);
+            event.tx_succeeded = sent.0 == forward::COMPLETE;
+            sent
+        } else {
+            (forward::CANCELLED, 0)
+        };
+        if event.frame_id != 0 {
+            self.endpoint.borrow(false, |core, _, _| {
+                control::complete(Some(core), Some(event))
+            });
+        }
+        self.perform(REFRESH);
+        if matches!(result, forward::COMPLETE | forward::CANCELLED) {
+            return true;
+        }
+        self.endpoint
+            .abandon(usize::from(event.output_length).saturating_sub(count));
+        self.transfer.fault = super::receipts::tx_fault(result);
+        self.perform(TX_FAULT);
+        false
+    }
+
     fn finish(mut self) {
-        self.perform(FINAL);
+        self.service(true);
         let port = self.endpoint.port();
         loop {
             let action = self

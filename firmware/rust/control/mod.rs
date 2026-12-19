@@ -1,8 +1,13 @@
 //! Two-port control owner. Decode plans into caller storage, pin the selected
 //! bank per candidate, and authorize output again under the transport lock.
 mod layout;
+pub(crate) use authority::{
+    coffee_control_authorize_event as authorize, coffee_control_complete_event as complete,
+};
 use layout::*;
-pub(crate) use layout::{Core, Event};
+pub(crate) use layout::{Core, Event, RequestLedger};
+pub(crate) use runtime::coffee_control_sync_receipt as sync_receipt;
+
 mod ledger;
 #[cfg(not(target_arch = "xtensa"))]
 mod probe;

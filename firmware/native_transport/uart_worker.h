@@ -1,5 +1,5 @@
 #pragma once
-#include "transport_core.h"
+#include "control_core.h"
 
 // A queue copies the same bounded record the worker uses for RX. A
 // driver cannot retain any pointer after the synchronous operation.
@@ -22,7 +22,7 @@ typedef struct {
 #define COFFEE_WORKER_IO_READ 6U
 #define COFFEE_WORKER_IO_FORWARD 7U
 #define COFFEE_WORKER_IO_POLL 8U
-#define COFFEE_WORKER_IO_SERVICE 9U
+#define COFFEE_WORKER_IO_REFRESH 9U
 #define COFFEE_WORKER_IO_FAULT 10U
 #define COFFEE_WORKER_IO_FINISH 11U
 #define COFFEE_WORKER_IO_IDLE 12U
@@ -38,11 +38,21 @@ typedef struct {
 #define COFFEE_WORKER_IO_RUNNING 22U
 #define COFFEE_WORKER_IO_SEND 23U
 #define COFFEE_WORKER_IO_TX_FAULT 24U
-#define COFFEE_WORKER_IO_FINAL 25U
+#define COFFEE_WORKER_IO_PUBLISH 25U
 #define COFFEE_WORKER_IO_CANCEL 26U
 #define COFFEE_WORKER_IO_PAUSE 27U
 #define COFFEE_WORKER_IO_CONTROL 28U
 #define COFFEE_WORKER_IO_STEAM 29U
+#define COFFEE_WORKER_IO_WAIT_START 30U
+#define COFFEE_WORKER_IO_BORROW 31U
+#define COFFEE_WORKER_IO_RETURN 32U
+#define COFFEE_WORKER_IO_RAW 33U
+#define COFFEE_WORKER_IO_FRAME 34U
+#define COFFEE_WORKER_IO_ABANDON 35U
+// START returns one snapshot of the supervisor state.
+#define COFFEE_WORKER_IO_COMMITTED 1U
+#define COFFEE_WORKER_IO_STOPPING 2U
+#define COFFEE_WORKER_IO_FAULTED 4U
 
 #ifdef __cplusplus
 extern "C" {
@@ -76,7 +86,18 @@ typedef int (*coffee_uart_supervisor_fn)(uint8_t, unsigned, uint32_t,
 void coffee_test_uart_supervisor(coffee_uart_supervisor_fn service);
 #endif
 
+// Only BORROW returns pointers. They expire on RETURN. Event buffers
+// are detached and passed only to synchronous transmission operations.
+typedef struct {
+    uint64_t time_us;
+    coffee_control_core_t *core;
+    coffee_control_request_ledger_t *ledger;
+    size_t count;
+} coffee_uart_access_t;
+
 #ifdef ESP_PLATFORM
+int coffee_uart_frame_io(unsigned direction, uint8_t operation,
+                         coffee_uart_access_t *access, coffee_control_event_t *event);
 void coffee_uart_worker_task(void *direction);
 bool coffee_uart_lock_target_port(void *context, uint32_t wait_steps);
 void coffee_uart_unlock_target_port(void *context);
@@ -90,7 +111,9 @@ int coffee_uart_worker_io(unsigned direction, uint8_t operation,
                           coffee_uart_transfer_t *transfer);
 #else
 typedef int (*coffee_uart_worker_fn)(unsigned, uint8_t, coffee_uart_transfer_t *);
-void coffee_test_uart_worker(unsigned direction, coffee_uart_worker_fn service);
+typedef int (*coffee_uart_frame_fn)(unsigned, uint8_t, coffee_uart_access_t *, coffee_control_event_t *);
+void coffee_test_uart_worker(unsigned direction, coffee_uart_worker_fn service,
+                             coffee_uart_frame_fn control);
 #endif
 #ifdef __cplusplus
 }

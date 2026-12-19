@@ -321,6 +321,19 @@ impl Core {
         true
     }
 
+    pub(crate) fn service_direction(
+        &mut self,
+        direction: u32,
+        now: u64,
+        out: &mut MaybeUninit<Event>,
+    ) -> bool {
+        let Some(port) = Port::new(direction) else {
+            return false;
+        };
+        self.service(port, now, out)
+    }
+
+    #[inline(never)]
     fn service(&mut self, port: Port, now: u64, out: &mut MaybeUninit<Event>) -> bool {
         let d = port as usize;
         if d == LCC {
@@ -394,6 +407,7 @@ impl Core {
     }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_control_service_direction(
     core: Option<&mut Core>,
@@ -401,10 +415,10 @@ pub extern "C" fn coffee_control_service_direction(
     now: u64,
     out: Output<Event>,
 ) -> bool {
-    let (Some(c), Some(port), Some(out)) = (core, Port::new(direction), out) else {
+    let (Some(c), Some(out)) = (core, out) else {
         return false;
     };
-    c.service(port, now, out)
+    c.service_direction(direction, now, out)
 }
 
 #[unsafe(no_mangle)]

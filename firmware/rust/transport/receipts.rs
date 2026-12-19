@@ -30,6 +30,14 @@ const STALLED: u8 = 8;
 const CANCELLED: u8 = 9;
 const OWNED: u8 = 11;
 
+pub(super) fn tx_fault(result: u32) -> u8 {
+    if matches!(result, forward::STALLED | forward::LOCK_TIMEOUT) {
+        STALLED
+    } else {
+        IO
+    }
+}
+
 // Claims belong to callers, not the current run. Each direction has one
 // worker and one active ticket. A sender may still be returning from
 // xQueueSend when the worker or the next client arrives.
