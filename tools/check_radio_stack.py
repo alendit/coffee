@@ -455,8 +455,104 @@ def verify_shutdown(p, rules, restart):
             raise ValueError(f"unverified shutdown call in {caller}")
 
 
+def verify_formatter_recursion(p):
+    """Bound the direct newlib unbuffered-stream recursion.
+
+    The first formatter requires (flags & 26) == 10 and a valid fd.
+    The helper stores flags & ~2 at temporary FILE + 12, leaves write
+    enabled, and supplies a non-null buffer at +16. The next invocation
+    skips __swsetup_r and fails the mask test. This does not bound
+    re-entry from other libc routines or a driver logging recursively.
+    Assume the locale and lock routines respect their arguments, the
+    temporary stack buffer is non-null and the ABI preserves caller data.
+    """
+    targets = ("__sbprintf", "_vfprintf_r", "__retarget_lock_init_recursive",
+               "__retarget_lock_release_recursive", "__retarget_lock_acquire_recursive",
+               "__sinit", "__swsetup_r", "strlen", "_localeconv_r")
+    names = {p.by_name[n][0]: n for n in targets}
+
+    def check(name, target, expected):
+        start, size = p.by_name[name]
+        frame, = p.frames[start]
+        block = p._blocks(p.elf, start + size)
+        switch = _FormatterSwitch(p) if name == "_vfprintf_r" else None
+        code = xt.decode(block(start), start, size, frame, disassemble_at=block,
+                         platform=switch)
+        if switch:
+            switch.verify(code, start)
+        # Match the entire setup through the sole direct call. Preserve
+        # branch destinations and reject any later jump into this prefix.
+        sequence = []
+        end = None
+        branches = []
+        sites = {}
+        for pc, (after, op, args) in sorted(code.items()):
+            if op in ("loop", "loopnez"):
+                raise ValueError(f"unverified formatter loop in {name}")
+            if op == "l32r" and end is None:
+                word = p._word(p.elf, int(args[-1].split()[0], 16))
+                if word == p.by_name[target][0]:
+                    raise ValueError(f"unexpected indirect formatter reference in {name}")
+                args = [args[0], names.get(word, "?")]
+            elif op == "call8":
+                args = [names.get(int(args[0].split()[0], 16), "?")]
+                if args[0] == target:
+                    if end is not None:
+                        raise ValueError(f"duplicate formatter call in {name}")
+                    end = after
+            elif op in xt.BRANCHES or op == "j":
+                dest = int(args[-1].split()[0], 16)
+                branches.append((pc, dest))
+                args = [*args[:-1], hex(dest - start)]
+            if end is None or pc < end:
+                sites[pc - start] = len(sequence)
+                sequence.append((op.removesuffix(".n") + " " + ",".join(args)).strip())
+        # A late error can return to the -1 result block, which jumps to
+        # the epilogue without reaching the unbuffered helper.
+        # Compressed instruction substitutions can shift later labels.
+        # Pin the landing instruction of each branch within the prefix.
+        labels = {0x44: 24, 0x62: 34, 0x72: 40, 0x89: 48, 0x91: 51, 0xa9: 59, 0xd9: 75}
+        if switch and (any(sites.get(pc) != index for pc, index in labels.items())
+                       or 0xfc in sites):
+            raise ValueError("unverified formatter branch destination")
+        if (end is None or sequence != expected.split("|")
+                or (switch and min(switch.targets) < end)
+                or any(pc >= end and dest < end and not (switch and dest == start + 0x89)
+                       for pc, dest in branches)):
+            raise ValueError(f"unverified formatter recursion in {name}")
+
+    check("__sbprintf", "_vfprintf_r",
+        "entry a1,0x120|mov a8,a7|mov a7,a2|movi a2,240|add a2,a1,a2|s32i a8,a2,8|"
+        "l16ui a8,a3,12|movi a9,-3|and a8,a8,a9|s16i a8,a1,140|l32i a8,a3,100|s32i a6,a2,4|"
+        "s32i a8,a1,228|l16ui a8,a3,14|movi a6,128|s16i a8,a1,142|l32i a8,a3,32|"
+        "s32i a6,a1,136|s32i a8,a1,160|l32i a8,a3,40|s32i a6,a1,148|add a6,a1,a6|s32i a5,a2,0|"
+        "s32i a8,a1,168|addi a10,a6,88|movi a8,0|s32i a8,a1,152|s32i a1,a1,128|s32i a1,a1,144|"
+        "l32r a8,__retarget_lock_init_recursive|callx8 a8|l32i a13,a2,0|l32i a14,a2,4|"
+        "l32i a15,a2,8|mov a12,a4|mov a11,a6|or a10,a7,a7|or a1,a1,a1|call8 _vfprintf_r")
+    check("_vfprintf_r", "__sbprintf",
+        "entry a1,0x320|s32i a4,a1,0x27c|mov a10,a2|s32i a5,a1,0x270|s32i a6,a1,0x274|"
+        "s32i a7,a1,0x278|s32i a2,a1,0x284|s32i a3,a1,0x280|or a1,a1,a1|call8 _localeconv_r|"
+        "l32i a8,a10,0|addi a4,a1,16|mov a10,a8|s32i a8,a1,0x2c4|l32r a8,strlen|callx8 a8|"
+        "l32i a8,a1,0x284|s32i a10,a1,0x2b4|beqz a8,0x44|l32i a8,a8,40|bnez a8,0x44|"
+        "l32i a10,a1,0x284|or a1,a1,a1|call8 __sinit|l32i a8,a1,0x280|l32i a8,a8,100|"
+        "bbsi a8,0,0x62|l32i a8,a1,0x280|l16ui a8,a8,12|bbsi a8,9,0x62|l32i a8,a1,0x280|"
+        "l32i a10,a8,88|l32r a8,__retarget_lock_acquire_recursive|callx8 a8|l32i a8,a1,0x280|"
+        "l16ui a8,a8,12|bbci a8,3,0x72|l32i a8,a1,0x280|l32i a8,a8,16|bnez a8,0xa9|"
+        "l32i a11,a1,0x280|l32i a10,a1,0x284|or a1,a1,a1|call8 __swsetup_r|beqz a10,0xa9|"
+        "l32i a8,a1,0x280|l32i a8,a8,100|bbci a8,0,0x91|movi a8,-1|s32i a8,a1,0x2b8|j 0x2c90|"
+        "l32i a8,a1,0x280|l16ui a8,a8,12|bbsi a8,9,0x89|l32i a8,a1,0x280|l32i a10,a8,88|"
+        "l32r a8,__retarget_lock_release_recursive|callx8 a8|j 0x89|l32i a8,a1,0x280|"
+        "l16si a9,a8,12|movi a8,26|and a8,a9,a8|bnei a8,10,0xfc|l32i a8,a1,0x280|"
+        "l16si a8,a8,14|bltz a8,0xfc|l32i a8,a1,0x280|l32i a8,a8,100|bbsi a8,0,0xd9|"
+        "bbsi a9,9,0xd9|l32i a8,a1,0x280|l32i a10,a8,88|"
+        "l32r a8,__retarget_lock_release_recursive|callx8 a8|l32i a13,a4,0x260|"
+        "l32i a14,a4,0x264|l32i a15,a4,0x268|l32i a12,a1,0x27c|l32i a11,a1,0x280|"
+        "l32i a10,a1,0x284|addmi a4,a4,0x200|or a1,a1,a1|call8 __sbprintf")
+
+
 def bind_log(p, rules):
     """The IDF logger can call the libc formatter or MicroPython's null sink."""
+    verify_formatter_recursion(p)
     slot, setter, silent = "esp_log_vprint_func", "esp_log_set_vprintf", "vprintf_null"
     address, size = p.by_name[slot]
     if size != 4 or p.words(p.elf, address, size) != [p.by_name["vprintf"][0]]:

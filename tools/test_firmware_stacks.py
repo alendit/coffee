@@ -175,6 +175,17 @@ class FirmwareReceiptTests(unittest.TestCase):
             def formatter():
                 return radio.reference_body(owner, start, size, name, frame, candidate, "IDF log")
 
+            # A third activation of the 800-byte formatter would exceed
+            # the shutdown reserve. Keep all entry sizes and call edges
+            # intact, but let the temporary stream stay unbuffered.
+            radio.verify_formatter_recursion(owner)
+            mask = offset(owner.by_name["__sbprintf"][0] + 0x11) + 1
+            raw[mask] ^= 0x20  # movi.n a9,-1 instead of -3
+            copy.write_bytes(raw)
+            with self.assertRaisesRegex(ValueError, "formatter recursion"):
+                radio.verify_formatter_recursion(owner)
+            raw[mask] ^= 0x20
+            copy.write_bytes(raw)
             body = formatter()
             self.assertTrue(any(pc < candidate < end for pc, (end, _, _) in body.items()))
             limit = offset(start + 0x1f8) + 1
