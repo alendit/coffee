@@ -201,7 +201,9 @@ struct DisplayTaskState {
 };
 
 static __attribute__((noinline)) DisplayTaskState *display_open(
-    coffee_display_timing::Audio &audio) {
+    coffee_display_timing::Exchange &turn) {
+    using coffee_display_timing::Fault;
+    auto &audio = turn.audio;
     coffee_startup_diagnostics_worker(
         "display_task_enter", "display", "enter", nullptr);
     uint8_t initial_rotation = COFFEE_DISPLAY_DEFAULT_ROTATION;
@@ -216,18 +218,13 @@ static __attribute__((noinline)) DisplayTaskState *display_open(
     display_rotation_state_publish_locked(display_rotation_locked());
     portEXIT_CRITICAL(&s_lock);
     if (!opened) {
-        coffee_startup_diagnostics_worker(
-            "display_rotation_init_failed", "display", "degraded",
-            "rotation dimensions did not match CoreS3 panel");
-        vTaskDelete(nullptr);
+        turn.fault = Fault::Rotation;
         return nullptr;
     }
     void *storage = heap_caps_calloc(1, sizeof(DisplayTaskState),
                                      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (storage == nullptr) {
-        coffee_startup_diagnostics_worker("display_model_create_failed", "display",
-            "degraded", "display state allocation failed");
-        vTaskDelete(nullptr);
+        turn.fault = Fault::Storage;
         return nullptr;
     }
     auto *task = new (storage) DisplayTaskState;
@@ -238,13 +235,7 @@ static __attribute__((noinline)) DisplayTaskState *display_open(
     if (canvas.createSprite(M5.Display.width(), M5.Display.height()) == nullptr) {
         task->~DisplayTaskState();
         free(storage);
-        coffee_startup_diagnostics_worker(
-            "display_canvas_create_failed", "display", "degraded",
-            "display sprite allocation failed");
-        portENTER_CRITICAL(&s_lock);
-        ++s_status.display_errors;
-        portEXIT_CRITICAL(&s_lock);
-        vTaskDelete(nullptr);
+        turn.fault = Fault::Canvas;
         return nullptr;
     }
     coffee_startup_diagnostics_worker(
@@ -282,16 +273,32 @@ void coffee_panel_sleep_locked(coffee_data_plane_status_t *, const coffee_displa
 void coffee_panel_wake_locked(coffee_data_plane_status_t *, uint64_t);
 }
 
+extern "C" __attribute__((noinline)) void coffee_panel_abort(
+        const coffee_display_timing::Failure *failure) {
+    coffee_startup_diagnostics_worker(failure->stage, "display", "degraded", failure->detail);
+    if (failure->count_error) {
+        portENTER_CRITICAL(&s_lock);
+        ++s_status.display_errors;
+        portEXIT_CRITICAL(&s_lock);
+    }
+    vTaskDelete(nullptr);
+}
+
 extern "C" void *coffee_panel_service(void *workspace,
                                        coffee_display_timing::Exchange *turn) {
     using coffee_display_timing::Operation;
-    if (!workspace) return display_open(turn->audio);
+    if (!workspace) return display_open(*turn);
+    if (turn->operation == Operation::Abort) {
+        coffee_panel_abort(static_cast<const coffee_display_timing::Failure *>(workspace));
+        return nullptr;
+    }
     auto *task = static_cast<DisplayTaskState *>(workspace);
     auto *render_state = &task->render;
     auto &canvas = task->canvas;
     auto &layout = render_state->layout;
     auto &input = turn->input;
     switch (turn->operation) {
+    case Operation::Abort:
     case Operation::Open:
         return nullptr;
     case Operation::Refresh: {

@@ -858,7 +858,7 @@ def verify(rust):
                 "coffee_display_capture_rotate_locked", "coffee_display_capture_service",
                 "coffee_display_capture_clock", "coffee_display_capture_alloc",
                 "coffee_display_capture_rgb", "coffee_display_geometry_snapshot",
-                panel.OPEN, "coffee_panel_power", "coffee_panel_service", "coffee_display_wifi", "esp_wifi_sta_get_ap_info",
+                panel.OPEN, "coffee_panel_abort", "coffee_panel_power", "coffee_panel_service", "coffee_display_wifi", "esp_wifi_sta_get_ap_info",
                 "coffee_panel_cycle_locked", "coffee_panel_finish_locked", "coffee_panel_plan_locked",
                 "coffee_panel_sleep_locked", "coffee_panel_wake_locked",
                 "coffee_rotation_open_locked", "coffee_rotation_read_locked",
@@ -905,7 +905,7 @@ def verify(rust):
     # after joining it. All paths include both possible TLS states.
     guards = (
         ({"nimble_port_init"}, {"esp_bt_controller_init", "r_lld_env_init", "r_lld_env_deinit"}),
-        ({"nimble_port_init", panel.OPEN, panel.MIXER, "coffee_watch_delete", "coffee_net_delete_task"},
+        ({"nimble_port_init", "coffee_panel_abort", panel.MIXER, "coffee_watch_delete", "coffee_net_delete_task"},
          {"vTaskDelete", "vPortTCBPreDeleteHook", "_reclaim_reent", "esp_cleanup_r"}),
         ({"nimble_port_init", "esp_wifi_sta_get_ap_info"},
          {"ieee80211_ioctl", *ble.radio.CONTEXTS}),

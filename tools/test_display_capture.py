@@ -222,8 +222,12 @@ using TaskHandle_t = void *;
 static bool xPortInIsrContext() { return false; }
 static TaskHandle_t xTaskGetCurrentTaskHandle() { return nullptr; }
 #include "display_wifi.h"
+static unsigned failure_mode, deleted;
+static const char *failure_stage;
 static void coffee_startup_diagnostics_worker(
-    const char *, const char *, const char *, const char *) {}
+    const char *stage, const char *, const char *status, const char *) {
+    if (!strcmp(status, "degraded")) failure_stage = stage;
+}
 static coffee_brew_status_t s_brew_status = {};
 extern "C" void coffee_brew_runtime_status(coffee_brew_status_t *status) {
     if (status != nullptr) *status = s_brew_status;
@@ -389,6 +393,7 @@ void xSemaphoreGive(SemaphoreHandle_t handle) {
 }
 void *heap_caps_calloc(size_t count, size_t size, uint32_t) {
     if (count * size == COFFEE_DISPLAY_CAPTURE_BYTES) ++g_allocation_count;
+    else if (failure_mode == 2) return nullptr;
     else ++g_render_state_allocation_count;
     return calloc(count, size);
 }
@@ -427,7 +432,7 @@ extern "C" uint64_t coffee_slot_clock() {
     return now_us();
 }
 TickType_t xTaskGetTickCount() { return g_tick; }
-void vTaskDelete(void *) { throw StopLoop(); }
+void vTaskDelete(void *task) { assert(!task); ++deleted; throw StopLoop(); }
 void vTaskDelayUntil(TickType_t *last, TickType_t interval) {
     static uint64_t simulated_start_us = 0;
     ++g_delay_calls;
@@ -506,7 +511,7 @@ struct FakeDisplay {
     uint8_t rotation = COFFEE_DISPLAY_DEFAULT_ROTATION;
     void setRotation(uint8_t value) { rotation = value; }
     bool wrong_size = false;
-    int width() const { return rotation & 1 ? 320 : wrong_size ? 239 : 240; }
+    int width() const { return failure_mode == 1 ? 0 : rotation & 1 ? 320 : wrong_size ? 239 : 240; }
     int height() const { return rotation & 1 ? 240 : 320; }
     void sleep() { ++sleep_calls; awake = false; }
     void wakeup() { ++wakeup_calls; awake = true; }
@@ -632,6 +637,7 @@ public:
     void *createSprite(int width, int height) {
         assert(width == M5.Display.width() && height == M5.Display.height());
         assert(width == 240 || width == 320);
+        if (failure_mode == 3) return nullptr;
         if (replace_during_apply) {
             replace_during_apply = false;
             assert(coffee_data_plane_display_rotation_request(2));
@@ -982,6 +988,17 @@ int main() {
         M5.Display = FakeDisplay{};
         g_frame_markers.clear();
     }
+    const char *failures[] = {nullptr, "display_rotation_init_failed",
+        "display_model_create_failed", "display_canvas_create_failed"};
+    for (failure_mode = 1; failure_mode <= 3; ++failure_mode) {
+        failure_stage = nullptr;
+        run_panel();
+        assert(deleted == failure_mode && failure_stage);
+        assert(!strcmp(failure_stage, failures[failure_mode]));
+        assert(s_status.display_errors == (failure_mode == 3));
+        assert(!s_status.display_awake && !M5.Display.pushes);
+    }
+    failure_mode = 0;
     // Both rotations must show every build digit beneath the icon row.
     for (bool rotated : {false, true}) {
         M5Canvas panel(&M5.Display);

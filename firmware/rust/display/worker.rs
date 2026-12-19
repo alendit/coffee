@@ -44,6 +44,56 @@ enum Operation {
     Rebase,
     Published,
     Button,
+    Abort,
+}
+
+#[derive(Default)]
+#[repr(u8)]
+#[allow(dead_code)] // Set by the panel driver on a failed open.
+enum Fault {
+    #[default]
+    None,
+    Rotation,
+    Storage,
+    Canvas,
+}
+
+#[repr(C)]
+struct Failure {
+    stage: *const core::ffi::c_char,
+    detail: *const core::ffi::c_char,
+    count_error: bool,
+}
+
+#[inline(never)]
+fn abort(service: Service, turn: &mut Exchange) {
+    let (stage, detail, count_error) = match turn.fault {
+        Fault::None => return,
+        Fault::Rotation => (
+            c"display_rotation_init_failed",
+            c"rotation dimensions did not match CoreS3 panel",
+            false,
+        ),
+        Fault::Storage => (
+            c"display_model_create_failed",
+            c"display state allocation failed",
+            false,
+        ),
+        Fault::Canvas => (
+            c"display_canvas_create_failed",
+            c"display sprite allocation failed",
+            true,
+        ),
+    };
+    let mut failure = Failure {
+        stage: stage.as_ptr(),
+        detail: detail.as_ptr(),
+        count_error,
+    };
+    turn.operation = Operation::Abort;
+    // The failed open produced no workspace. Lend the diagnostic only
+    // for the final service call, which deletes this worker on target.
+    invoke(service, core::ptr::from_mut(&mut failure).cast(), turn);
 }
 
 #[derive(Default)]
@@ -59,6 +109,7 @@ struct Exchange {
     result: bool,
     unchanged: bool,
     acquired: bool,
+    fault: Fault,
     audio: sound::Audio,
     orientation: orientation::Turn,
     update: *mut canvas::update::Update<'static>,
@@ -88,7 +139,10 @@ struct Panel<'a> {
 impl<'a> Panel<'a> {
     fn open(service: Service, turn: &'a mut Exchange) -> Option<Self> {
         turn.audio.volume = settings::sound().0;
-        let workspace = NonNull::new(invoke(service, core::ptr::null_mut(), turn))?;
+        let Some(workspace) = NonNull::new(invoke(service, core::ptr::null_mut(), turn)) else {
+            abort(service, turn);
+            return None;
+        };
         turn.input.awake = true;
         Some(Self {
             workspace,

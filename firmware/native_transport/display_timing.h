@@ -45,7 +45,7 @@ enum class Operation : uint8_t {
     Open, Refresh, Speaker, Inspect, LockUi, Begin, Configure, Allocate,
     Restore, Reject, Clear, Commit, UnlockUi, Invalidate, PushBlank, Inputs,
     Clock, Power, Compare, Acquire, Remember, Skip,
-    Layout, Present, Installed, Record, Capture, Sleep, Sleeping, Rendered, Wake, Rebase, Published, Button
+    Layout, Present, Installed, Record, Capture, Sleep, Sleeping, Rendered, Wake, Rebase, Published, Button, Abort
 };
 struct Audio {
     uint64_t now, received, admission, extraction;
@@ -56,6 +56,11 @@ struct Audio {
     uint8_t cue;
 };
 static_assert(sizeof(Audio) == 56 && offsetof(Audio, cue) == 48, "speaker exchange");
+enum class Fault : uint8_t { None, Rotation, Storage, Canvas };
+struct Failure {
+    const char *stage, *detail;
+    bool count_error;
+};
 struct Exchange {
     Input input;
     uint64_t signature;
@@ -64,6 +69,7 @@ struct Exchange {
     Operation operation;
     PowerReason reason;
     bool manual, result, unchanged, acquired;
+    Fault fault;
     Audio audio;
     struct {
         uint32_t generation;

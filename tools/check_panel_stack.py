@@ -39,7 +39,7 @@ SHARED = "std::__shared_count<(__gnu_cxx::_Lock_policy)2>::~__shared_count()"
 PLAY = "m5::Speaker_Class::_play_raw("
 ARC = BASE + "drawEllipseArc("
 AMP = "m5::M5Unified::_speaker_enabled_cb_cores3(void*, bool)"
-OPEN = "(anonymous namespace)::display_open(coffee_display_timing::Audio&)"
+OPEN = "(anonymous namespace)::display_open(coffee_display_timing::Exchange&)"
 BEGIN = "_ZN2m513Speaker_Class5beginEv$part$0"
 MIXER = "m5::Speaker_Class::spk_task(void*)"
 MIXER_STACK = 3072
@@ -182,7 +182,7 @@ def bind_board(p, rules, touch):
 
 
 def check_mixer_call(frame, targets, facts, pc):
-    if (frame.name in (OPEN, MIXER) and targets & frame.tables["panel", "delete"]
+    if (frame.name in ("coffee_panel_abort", MIXER) and targets & frame.tables["panel", "delete"]
             and facts.get("a10") != frozenset([0])):
         raise ValueError(f"unverified display task deletion at {pc:#x}")
     if frame.name == BEGIN and targets & frame.tables["panel", "create"]:
