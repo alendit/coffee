@@ -5276,6 +5276,7 @@ int main() {
         helper = source[start:end]
         witness = r'''
 #include "display_timing.h"
+#include "data_plane.h"
 #include <cassert>
 #include <cstdint>
 ''' + helper + r'''
@@ -5307,15 +5308,25 @@ int main() {
     assert(coffee_display_plan(&display, &input).reason == PowerReason::Idle);
     ScheduleClock clock;
     const time_t midnight = 1765756800; // 2025-12-15 00:00 UTC.
-    assert(!clock.allows_sleep(kDefaultSleepSettings, 0));
-    assert(!clock.allows_sleep(kDefaultSleepSettings, midnight - 3 * 3600 - 1));
-    assert(clock.allows_sleep(kDefaultSleepSettings, midnight - 3 * 3600));
-    assert(clock.allows_sleep(kDefaultSleepSettings, midnight + 6 * 3600 - 1));
-    assert(!clock.allows_sleep(kDefaultSleepSettings, midnight + 6 * 3600));
-    assert(!clock.allows_sleep({false, false, 0, 0}, midnight));
-    assert(clock.allows_sleep({true, false, 0, 0}, 0));
-    assert(clock.allows_sleep({true, true, 59, 61}, midnight));
-    assert(!clock.allows_sleep({true, true, 60, 61}, midnight + 60));
+    assert(!clock.allows_sleep(0));
+    assert(!clock.allows_sleep(midnight - 3 * 3600 - 1));
+    assert(clock.allows_sleep(midnight - 3 * 3600));
+    assert(clock.allows_sleep(midnight + 6 * 3600 - 1));
+    assert(!clock.allows_sleep(midnight + 6 * 3600));
+    assert(coffee_data_plane_display_sleep_settings_set(false, false, 0, 0));
+    assert(!clock.allows_sleep(midnight));
+    assert(coffee_data_plane_display_sleep_settings_set(true, false, 0, 0));
+    assert(clock.allows_sleep(0));
+    assert(coffee_data_plane_display_sleep_settings_set(true, true, 59, 61));
+    assert(clock.allows_sleep(midnight));
+    assert(coffee_data_plane_display_sleep_settings_set(true, true, 60, 61));
+    assert(!coffee_data_plane_display_sleep_settings_set(true, true, 59, 59));
+    assert(!coffee_data_plane_display_sleep_settings_set(2, 1, 0, 60));
+    assert(!coffee_data_plane_display_sleep_settings_set(1, -1, 0, 60));
+    assert(!coffee_data_plane_display_sleep_settings_set(1, 1, -1, 60));
+    assert(!coffee_data_plane_display_sleep_settings_set(1, 1, 0, 1440));
+    assert(clock.allows_sleep(midnight));
+    assert(!clock.allows_sleep(midnight + 60));
     // The spring clock skips 02:00 and the autumn clock repeats it.
     assert(berlin_minute(1774745999) == 119);
     assert(berlin_minute(1774746000) == 180);

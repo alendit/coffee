@@ -8,6 +8,7 @@ mod model;
 mod number;
 pub(crate) use number::json_real;
 mod render;
+mod settings;
 mod signature;
 mod sound;
 mod text;
@@ -18,9 +19,22 @@ mod field {
     include!(concat!(env!("OUT_DIR"), "/display_fields.rs"));
 }
 
-#[derive(Default)]
-#[repr(C)]
-pub struct SleepSettings {
+#[unsafe(no_mangle)]
+extern "C" fn coffee_data_plane_sound_settings_set(volume: i32, muted: bool) -> bool {
+    settings::set_sound(volume, muted)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn coffee_data_plane_display_sleep_settings_set(
+    enabled: i32,
+    scheduled: i32,
+    start: i32,
+    end: i32,
+) -> bool {
+    settings::set_sleep(enabled, scheduled, start, end)
+}
+
+struct SleepSettings {
     enabled: bool,
     scheduled: bool,
     start: u16,

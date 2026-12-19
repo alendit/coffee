@@ -385,12 +385,8 @@ ShotRecipes s_recipes;
 static coffee_display_frame_t s_display_context = {};
 static coffee_pressure_status_t s_pressure_status = {};
 static coffee_pump_strength_status_t s_pump_strength_status = {};
-static uint8_t s_sound_volume = COFFEE_SOUND_DEFAULT_VOLUME;
-static coffee_display_timing::SleepSettings s_display_sleep_settings =
-    coffee_display_timing::kDefaultSleepSettings;
 static time_t g_wall_time = 1765756800; // 01:00 Berlin in winter.
 static bool g_advance_to_morning = false;
-static bool s_sound_muted = false;
 static BrewObservationOwner s_brew_observations = {};
 static coffee_data_plane_status_t s_status = {};
 static int *s_telemetry_queue = nullptr;
@@ -507,11 +503,6 @@ extern "C" bool coffee_data_plane_pump_strength_status(
 extern "C" void coffee_data_plane_control_owner_wake_ui(void) {}
 extern "C" const char coffee_firmware_version[] = "20260718094325";
 uint64_t now_us() { g_now += 1000; return g_now; }
-extern "C" void coffee_data_plane_sound_settings_get(uint8_t *volume,
-                                                       bool *muted) {
-    if (volume != nullptr) *volume = s_sound_volume;
-    if (muted != nullptr) *muted = s_sound_muted;
-}
 TickType_t xTaskGetTickCount() { return g_tick; }
 void vTaskDelete(void *) { throw StopLoop(); }
 void vTaskDelayUntil(TickType_t *last, TickType_t interval) {
@@ -837,7 +828,7 @@ struct Sound {
     coffee_display_timing::Audio audio = {};
     Sound() {
         audio.ready = true;
-        audio.applied = coffee_shot_sounds::kVolume;
+        audio.volume = 80;
     }
     void sample(const coffee_brew_runtime_snapshot_t &runtime, bool brew) {
         display_sound_sample(audio, runtime, brew);
@@ -1455,8 +1446,9 @@ int main() {
     g_fail_first_ota_restore_acquire = false;
     s_status.shot_live = {};
     reset_brew_observation_fixture();
-    s_sound_volume = 120;
-    s_sound_muted = false;
+    assert(coffee_data_plane_sound_settings_set(120, false));
+    assert(!coffee_data_plane_sound_settings_set(256, true));
+    assert(!coffee_data_plane_sound_settings_set(-1, true));
     M5.Speaker.played.clear();
     run_panel();
     assert((M5.Speaker.played == std::vector<Cue>{Cue::Start, Cue::PreinfusionEnd,
@@ -1467,7 +1459,7 @@ int main() {
     assert(M5.Speaker.configuration.sample_rate == kOutputSampleRate);
     assert(M5.Speaker.configuration.dma_buf_count == kDmaBufferCount);
     assert(M5.Speaker.configuration.dma_buf_len == kDmaBufferLength);
-    s_sound_volume = kVolume;
+    assert(coffee_data_plane_sound_settings_set(80, false));
 
     // Exercise the production service's idle grace, release, retry, and
     // begin-failure cleanup through the same fake Speaker API.
@@ -1481,7 +1473,7 @@ int main() {
     s_snapshot.sample_rx_us = g_now;
     s_snapshot.timer_state = COFFEE_MACHINE_TIMER_READY;
     publish_brew_observation_fixture(true, true);
-    M5.Speaker.setVolume(kVolume);
+    M5.Speaker.setVolume(80);
     lifecycle_sounds.sample();
     assert(M5.Speaker.begin_calls == 0); // Idle observation never starts audio.
 
@@ -1594,8 +1586,7 @@ int main() {
     // encountered while muted advance their observers and are never replayed.
     M5.Speaker.reset();
     Sound mute_shots;
-    s_sound_volume = kVolume;
-    s_sound_muted = false;
+    assert(coffee_data_plane_sound_settings_set(80, false));
     s_snapshot = {};
     reset_brew_observation_fixture();
     s_recipes.seed_status().request = {};
@@ -1603,7 +1594,7 @@ int main() {
     s_snapshot.sample_rx_us = g_now;
     s_snapshot.timer_state = COFFEE_MACHINE_TIMER_READY;
     publish_brew_observation_fixture(true, true);
-    M5.Speaker.setVolume(kVolume);
+    M5.Speaker.setVolume(80);
     mute_shots.sample();
     s_recipes.seed_status().request.requested_us = g_now;
     s_recipes.seed_status().request.valid = 1;
@@ -1621,17 +1612,17 @@ int main() {
     assert(mute_shots.audio.active && M5.Speaker.playing);
     assert((M5.Speaker.played == std::vector<Cue>{Cue::Start}));
 
-    s_sound_volume = 120;
+    assert(coffee_data_plane_sound_settings_set(120, false));
     mute_shots.sample();
     assert(M5.Speaker.volume == 120 && M5.Speaker.playing &&
            mute_shots.audio.active);
-    s_sound_muted = true;
+    assert(coffee_data_plane_sound_settings_set(120, true));
     s_snapshot.timer_state = COFFEE_MACHINE_TIMER_OFF;
     mute_shots.sample();
     assert(!mute_shots.audio.active && !M5.Speaker.running &&
            M5.Speaker.end_calls == 1);
     assert((M5.Speaker.played == std::vector<Cue>{Cue::Start}));
-    s_sound_muted = false;
+    assert(coffee_data_plane_sound_settings_set(120, false));
     mute_shots.sample();
     assert(!mute_shots.audio.active && M5.Speaker.begin_calls == 1 &&
            M5.Speaker.played.size() == 1);
@@ -1640,7 +1631,7 @@ int main() {
     assert(mute_shots.audio.active && M5.Speaker.played.back() == Cue::Wake &&
            M5.Speaker.volume == 120);
 
-    s_sound_volume = 0;
+    assert(coffee_data_plane_sound_settings_set(0, false));
     mute_shots.sample();
     assert(!mute_shots.audio.active && !M5.Speaker.running &&
            M5.Speaker.volume == 0 && M5.Speaker.end_calls == 2);
@@ -1648,7 +1639,7 @@ int main() {
     mute_shots.sample();
     assert(!mute_shots.audio.active && M5.Speaker.begin_calls == 2 &&
            M5.Speaker.played.size() == 2);
-    s_sound_volume = 100;
+    assert(coffee_data_plane_sound_settings_set(100, false));
     mute_shots.sample();
     assert(!mute_shots.audio.active && M5.Speaker.volume == 100 &&
            M5.Speaker.begin_calls == 2 && M5.Speaker.played.size() == 2);

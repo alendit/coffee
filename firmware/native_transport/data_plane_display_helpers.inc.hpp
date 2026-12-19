@@ -3,7 +3,6 @@ coffee_display_timing::Snapshot display_timing_snapshot() {
     coffee_display_timing::Snapshot snapshot = {
         0, s_last_uart_activity_us, s_status.display_ui_last_publish_us,
         s_status.display_ui_generation, s_status.display_ui_available != 0,
-        s_display_sleep_settings,
     };
     snapshot.now_us = now_us();
     portEXIT_CRITICAL(&s_lock);

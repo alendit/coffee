@@ -26,12 +26,10 @@ pub(super) struct Audio {
     epoch: u32,
     timer: u8,
     source: u8,
-    volume: u8,
-    applied: u8,
+    pub(super) volume: u8,
     known: bool,
     steam_known: bool,
     steam: bool,
-    muted: bool,
     ready: bool,
     active: bool,
     playing: bool,
@@ -41,7 +39,7 @@ pub(super) struct Audio {
     cue: Cue,
 }
 
-const _: () = assert!(size_of::<Audio>() == 56 && core::mem::offset_of!(Audio, cue) == 50);
+const _: () = assert!(size_of::<Audio>() == 56 && core::mem::offset_of!(Audio, cue) == 48);
 
 #[derive(Default)]
 pub(super) struct Speaker {
@@ -121,9 +119,10 @@ impl Speaker {
             && audio.now - audio.received <= 5_000_000;
         let mode = self.mode(audio, fresh);
         let shot = self.shot(audio, fresh && audio.known);
-        audio.adjust = audio.volume != audio.applied;
-        audio.applied = audio.volume;
-        audio.cue = if audio.muted || audio.volume == 0 {
+        let (volume, muted) = super::settings::sound();
+        audio.adjust = audio.volume != volume;
+        audio.volume = volume;
+        audio.cue = if muted || volume == 0 {
             Cue::None
         } else if mode != Cue::None {
             mode
@@ -131,7 +130,7 @@ impl Speaker {
             shot
         };
         audio.start = !audio.active && audio.cue != Cue::None;
-        audio.stop = audio.active && (audio.muted || audio.volume == 0);
+        audio.stop = audio.active && (muted || volume == 0);
 
         // PCM reaching DMA precedes audible completion. A sequence of
         // overdue display turns cannot shorten the drain interval.

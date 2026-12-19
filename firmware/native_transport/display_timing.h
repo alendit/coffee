@@ -7,14 +7,6 @@
 
 namespace coffee_display_timing {
 
-struct SleepSettings {
-    bool enabled;
-    bool scheduled;
-    uint16_t start_minute;
-    uint16_t end_minute;
-};
-constexpr SleepSettings kDefaultSleepSettings = {true, true, 22 * 60, 7 * 60};
-
 // The owner copies all inputs and samples the monotonic clock under the same
 // critical section. A frame's publication time travels with its generation.
 struct Snapshot {
@@ -23,20 +15,19 @@ struct Snapshot {
     uint64_t ui_publish_us;
     uint32_t ui_generation;
     bool ui_available;
-    SleepSettings sleep_settings;
 };
 
 extern "C" void coffee_display_utc(int64_t seconds, char *text);
 #ifndef ESP_PLATFORM
 struct ScheduleClock;
-extern "C" bool coffee_display_allows_sleep(ScheduleClock *, const SleepSettings *, int64_t);
+extern "C" bool coffee_test_allows_sleep(ScheduleClock *, int64_t);
 extern "C" int coffee_berlin_minute(int64_t now);
 inline int berlin_minute(time_t now) { return coffee_berlin_minute(now); }
 struct ScheduleClock {
     int64_t minute = -1;
     int32_t local = -1;
-    bool allows_sleep(const SleepSettings &settings, time_t now) {
-        return coffee_display_allows_sleep(this, &settings, now);
+    bool allows_sleep(time_t now) {
+        return coffee_test_allows_sleep(this, now);
     }
 };
 #endif
@@ -64,25 +55,24 @@ enum class Operation : uint8_t {
 struct Audio {
     uint64_t now, received, admission, extraction;
     uint32_t epoch;
-    uint8_t timer, source, volume, applied;
-    bool known, steam_known, steam, muted, ready, active, playing;
+    uint8_t timer, source, volume;
+    bool known, steam_known, steam, ready, active, playing;
     bool adjust, start, stop;
     uint8_t cue;
 };
-static_assert(sizeof(Audio) == 56 && offsetof(Audio, cue) == 50, "speaker exchange");
+static_assert(sizeof(Audio) == 56 && offsetof(Audio, cue) == 48, "speaker exchange");
 struct Exchange {
     Input input;
     uint64_t signature;
     int64_t utc;
     uint32_t generation;
-    SleepSettings sleep;
     Operation operation;
     PowerReason reason;
     bool manual, rotated, unchanged, acquired;
     Audio audio;
     void *update;
 };
-static_assert(sizeof(Exchange) == 136 && offsetof(Exchange, operation) == 66, "panel exchange");
+static_assert(sizeof(Exchange) == 136 && offsetof(Exchange, operation) == 60, "panel exchange");
 struct Driver {
     void *(*service)(void *, Exchange *);
 };

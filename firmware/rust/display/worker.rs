@@ -2,7 +2,7 @@
 //! the retained signature. A failed mailbox read cannot wake a blank panel.
 use super::*;
 use crate::Context;
-use calendar::{Schedule, coffee_display_allows_sleep};
+use calendar::{Schedule, allows_sleep};
 use core::ptr::NonNull;
 
 #[repr(u8)]
@@ -33,7 +33,6 @@ struct Exchange {
     signature: u64,
     utc: i64,
     generation: u32,
-    sleep: SleepSettings,
     operation: Operation,
     reason: Reason,
     manual: bool,
@@ -45,7 +44,7 @@ struct Exchange {
 }
 
 const _: () =
-    assert!(size_of::<Exchange>() == 136 && core::mem::offset_of!(Exchange, operation) == 66);
+    assert!(size_of::<Exchange>() == 136 && core::mem::offset_of!(Exchange, operation) == 60);
 
 callback!(invoke, Service, (turn: &mut Exchange) -> Context);
 
@@ -64,6 +63,7 @@ struct Panel<'a> {
 
 impl<'a> Panel<'a> {
     fn open(service: Service, turn: &'a mut Exchange) -> Option<Self> {
+        turn.audio.volume = settings::sound().0;
         let workspace = NonNull::new(invoke(service, core::ptr::null_mut(), turn))?;
         turn.input.awake = true;
         Some(Self {
@@ -114,10 +114,11 @@ impl Owner {
         panel.turn.manual = plan.manual;
         panel.turn.reason = plan.reason;
         if plan.reason == Reason::Idle {
-            if panel.turn.sleep.enabled && panel.turn.sleep.scheduled {
+            let sleep = settings::sleep();
+            if sleep.enabled && sleep.scheduled {
                 panel.perform(Clock)?;
             }
-            if !coffee_display_allows_sleep(&mut self.schedule, &panel.turn.sleep, panel.turn.utc) {
+            if !allows_sleep(&mut self.schedule, &sleep, panel.turn.utc) {
                 panel.turn.reason = Reason::KeptAwake;
             }
         }

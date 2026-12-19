@@ -31,7 +31,6 @@
 #define COFFEE_OTA_ID_BYTES 65
 #define COFFEE_DISPLAY_CAPTURE_ID_BYTES 33
 #define COFFEE_DISPLAY_CAPTURE_READ_MAX 4096
-#define COFFEE_SOUND_DEFAULT_VOLUME 80U
 #define COFFEE_DISPLAY_CAPTURE_WIDTH COFFEE_DISPLAY_LANDSCAPE_WIDTH
 #define COFFEE_DISPLAY_CAPTURE_HEIGHT COFFEE_DISPLAY_LANDSCAPE_HEIGHT
 #define COFFEE_DISPLAY_CAPTURE_STRIDE (COFFEE_DISPLAY_CAPTURE_WIDTH * 3U)
@@ -976,10 +975,9 @@ uint32_t coffee_data_plane_shot_submit(coffee_shot_request_t *request);
 bool coffee_data_plane_stop_learning_status(
     coffee_stop_learning_runtime_status_t *status);
 bool coffee_data_plane_selected_recipe(coffee_shot_recipe_t *recipe);
-void coffee_data_plane_sound_settings_set(uint8_t volume, bool muted);
-void coffee_data_plane_sound_settings_get(uint8_t *volume, bool *muted);
-void coffee_data_plane_display_sleep_settings_set(bool enabled, bool scheduled,
-    uint16_t start_minute, uint16_t end_minute);
+bool coffee_data_plane_sound_settings_set(int32_t volume, bool muted);
+bool coffee_data_plane_display_sleep_settings_set(int32_t enabled, int32_t scheduled,
+    int32_t start_minute, int32_t end_minute);
 bool coffee_data_plane_pump_strength_status(
     coffee_pump_strength_status_t *status);
 bool coffee_data_plane_pump_interface_select(

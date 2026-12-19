@@ -337,8 +337,6 @@ void display_sound_sample(coffee_display_timing::Audio &audio,
     audio.steam_known = s_snapshot.steam_mode_known;
     audio.steam = s_snapshot.steam_mode;
     audio.source = s_snapshot.steam_mode_source;
-    audio.volume = s_sound_volume;
-    audio.muted = s_sound_muted;
     portEXIT_CRITICAL(&s_lock);
     const auto &request = runtime.native_request;
     audio.admission = brew_visible && request.valid ? request.admission_us : 0;
@@ -449,10 +447,7 @@ static __attribute__((noinline)) DisplayTaskState *display_open(
     speaker_config.dma_buf_len = coffee_shot_sounds::kDmaBufferLength;
     M5.Speaker.config(speaker_config);
     const bool speaker_ready = audio.ready = M5.Speaker.isEnabled();
-    auto &applied_sound_volume = audio.applied;
-    applied_sound_volume = coffee_shot_sounds::kVolume;
-    coffee_data_plane_sound_settings_get(&applied_sound_volume, nullptr);
-    if (speaker_ready) M5.Speaker.setVolume(applied_sound_volume);
+    if (speaker_ready) M5.Speaker.setVolume(audio.volume);
     coffee_startup_diagnostics_worker("shot_sound_ready", "display",
         speaker_ready ? "ok" : "degraded",
         speaker_ready ? "speaker initialization deferred until first cue" :
@@ -527,7 +522,6 @@ extern "C" void *coffee_panel_service(void *workspace,
         }
         bool ui_stale = display_ui_stale_at(
             timing.ui_available, timing.ui_publish_us, timing.now_us);
-        turn->sleep = timing.sleep_settings;
         input = {
             timing.now_us, timing.uart_activity_us,
             wake_pending ? requested_wake_deadline_us : 0,

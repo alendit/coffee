@@ -327,6 +327,12 @@ error. The transaction verifies the partition before selecting it for boot.
 - The display retains an acknowledged signature and overlay until the
   replacement is accepted. A failed mailbox read cannot wake a blank panel.
   The panel and mixer execute on separate stacks.
+  The [display settings](../firmware/rust/display/settings.rs) publish
+  volume and mute together in one atomic word. Another word holds both
+  ends of the sleep schedule and its flags. Rust rejects an invalid
+  change before replacing either setting. The panel loads a schedule
+  only when idle and uses the same snapshot to decide whether to read
+  the clock and whether to sleep.
 
 ## What still depends on native code
 
@@ -338,7 +344,7 @@ side consists only of bindings and platform operations.
 | --- | --- |
 | Platform resource setup and cleanup, binding and UART lifecycle handoffs | [Data-plane startup](../firmware/native_transport/data_plane_startup.inc.hpp), [workspace binding](../firmware/native_transport/coffee_machine_session.inc.h), [UART lifecycle](../firmware/native_transport/coffee_uart_lifecycle.inc.h) |
 | Display publication and BLE callback handling | [Display owner](../firmware/native_transport/data_plane_display_owner.inc.hpp), [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) |
-| Capture identity, revision binding and shared status assembly | [Identity](../firmware/native_transport/data_plane_identity_api.inc.hpp), [capture identity copy](../firmware/native_transport/data_plane_storage_worker.inc.hpp), [status](../firmware/native_transport/data_plane_storage_status_api.inc.hpp) |
+| Sensor queue admission and shared status assembly | [Ingress](../firmware/native_transport/data_plane_identity_api.inc.hpp), [status](../firmware/native_transport/data_plane_storage_status_api.inc.hpp) |
 
 The adapters must enforce initialization, alignment, lock scope and
 non-reentry. Rust lifetimes cannot enforce the end of a raw pointer loan

@@ -200,10 +200,6 @@ coffee_display_frame_t s_display_context = {};
 bool s_display_model_available = false;
 coffee_display_profile_t s_display_profile = {};
 portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
-uint8_t s_sound_volume = COFFEE_SOUND_DEFAULT_VOLUME;
-coffee_display_timing::SleepSettings s_display_sleep_settings =
-    coffee_display_timing::kDefaultSleepSettings;
-bool s_sound_muted = false;
 
 void pump_strength_notify_worker() {
     TaskHandle_t task = nullptr;
@@ -655,30 +651,6 @@ extern "C" uint32_t coffee_data_plane_control_owner_wait(int32_t timeout_ms) {
 
 extern "C" void coffee_data_plane_startup_confirmed(void) {
     coffee_startup_diagnostics_confirmed();
-}
-
-extern "C" void coffee_data_plane_sound_settings_set(uint8_t volume,
-                                                      bool muted) {
-    portENTER_CRITICAL(&s_lock);
-    s_sound_volume = volume;
-    s_sound_muted = muted;
-    portEXIT_CRITICAL(&s_lock);
-}
-
-extern "C" void coffee_data_plane_sound_settings_get(uint8_t *volume,
-                                                      bool *muted) {
-    if (volume == nullptr && muted == nullptr) return;
-    portENTER_CRITICAL(&s_lock);
-    if (volume != nullptr) *volume = s_sound_volume;
-    if (muted != nullptr) *muted = s_sound_muted;
-    portEXIT_CRITICAL(&s_lock);
-}
-
-extern "C" void coffee_data_plane_display_sleep_settings_set(
-    bool enabled, bool scheduled, uint16_t start_minute, uint16_t end_minute) {
-    portENTER_CRITICAL(&s_lock);
-    s_display_sleep_settings = {enabled, scheduled, start_minute, end_minute};
-    portEXIT_CRITICAL(&s_lock);
 }
 
 #include "data_plane_identity_api.inc.hpp"

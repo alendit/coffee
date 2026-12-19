@@ -114,12 +114,13 @@ impl Default for Schedule {
     }
 }
 
-#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
-pub extern "C" fn coffee_display_allows_sleep(
-    clock: &mut Schedule,
-    settings: &SleepSettings,
-    now: i64,
-) -> bool {
+#[cfg(not(target_arch = "xtensa"))]
+#[unsafe(no_mangle)]
+extern "C" fn coffee_test_allows_sleep(clock: &mut Schedule, now: i64) -> bool {
+    allows_sleep(clock, &super::settings::sleep(), now)
+}
+
+pub(super) fn allows_sleep(clock: &mut Schedule, settings: &SleepSettings, now: i64) -> bool {
     if !settings.enabled || !settings.scheduled {
         return settings.enabled;
     }
