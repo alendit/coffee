@@ -33,6 +33,10 @@ Before storage publication, Rust installs the temperature targets and
 initial recipe, marks readings unavailable until data arrives and sets
 the queue capacity. A workspace reattach preserves those live values.
 
+The [brew observations](../firmware/rust/brew/observations.rs) carry the
+machine power timestamp alongside the sensor input. The preheat worker
+reads both from a single locked projection. A cold start clears both.
+
 [Pump startup](../firmware/rust/pump/state/startup.rs) initializes the drive
 once and remembers an idle transition even if the worker has no handle yet.
 When the handle arrives, a pending shot, reset or safe idle state requests
@@ -530,6 +534,16 @@ error. The transaction verifies the partition before selecting it for boot.
   before allocating the sprite. A failed allocation or size mismatch
   triggers an attempt to restore the previous canvas. Only a successful
   replacement invalidates the capture and presents the blank frame.
+- The [display worker](../firmware/rust/display/worker.rs) requests sleep
+  once on entry to idle. It finishes composing the first frame before it
+  wakes the panel. A busy layout mailbox leaves the screen asleep.
+  [Touch and display](../firmware/rust/display/handoff.rs) share an atomic
+  panel state and a coalescing wake flag. The workspace cannot supply its
+  own readiness flag.
+- [Presentation metrics](../firmware/rust/display/presentation.rs) record
+  the cycle and presentation intervals, preparation and transfer times,
+  and missed deadlines under the existing lock. A cycle taking at least
+  200 ms resets the next wait before the capture is published.
 - The [UI mailbox](../firmware/rust/display/mailbox.rs) holds the parser
   scratch space and a separate retained layout in one PSRAM allocation.
   Startup attempts the allocation once. A failure leaves editing unavailable
@@ -576,8 +590,7 @@ side consists only of bindings and platform operations.
 
 | Remaining work | Representative native implementation |
 | --- | --- |
-| Shared machine state | [Data-plane adapters](../firmware/native_transport/data_plane.cpp) still retain panel readiness, button wake state and the machine power timestamp. |
-| Display task and panel handoffs | [Panel service](../firmware/native_transport/data_plane_display_owner.inc.hpp) coordinates canvas reuse, wake state and presentation metrics. |
+| Display task and panel handoffs | [Panel service](../firmware/native_transport/data_plane_display_owner.inc.hpp) still handles canvas startup failures, frame comparisons and the fallback button read. |
 | BLE callback handling | [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) handle live connection, write and disconnect events. |
 
 The adapters must enforce initialization, alignment, lock scope and

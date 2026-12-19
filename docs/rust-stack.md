@@ -24,8 +24,8 @@ is the same formatter. There are 11 distinct library entries left to bound.
 | Pump | 3,584 | 3,024 | 2,432 | 2,432 | 592 |
 | Telemetry | 4,096 | 3,536 | 2,320 | 2,320 | 1,216 |
 | Scale manager | 4,096 | 3,536 | 3,056 | 3,056 | 480 |
-| Touch | 3,072 | 2,512 | 1,584 | 1,584 | 928 |
-| Display | 4,096 | 3,536 | 2,896 | 2,896 | 640 |
+| Touch | 3,072 | 2,512 | 1,568 | 1,568 | 944 |
+| Display | 4,096 | 3,536 | 2,912 | 2,912 | 624 |
 | M5 speaker mixer | 3,072 | 2,512 | 1,824 | 1,824 | 688 |
 | Recovery `app_main` | 8,704 | 6,016 | 3,536 | 3,536 | 2,480 |
 
@@ -528,8 +528,8 @@ any reentry. A successful replay gives no such bound.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 335 | 1,067 | 228 | 107 | 3,388 | 130 |
-| Bluetooth diagnostics | 343 | 1,075 | 236 | 107 | 3,408 | 130 |
+| Standard | 342 | 1,075 | 235 | 107 | 3,386 | 130 |
+| Bluetooth diagnostics | 350 | 1,083 | 243 | 107 | 3,406 | 130 |
 
 The additional shutdown walks contain 133 Wi-Fi functions and 73
 hardware reset functions. They share code with the platform graph.
@@ -542,9 +542,15 @@ charges the caller across both operations.
 
 The [display task](../firmware/rust/display/worker/orientation.rs) checks
 the dimensions returned by the panel and selects the allocation or
-rollback operation. Its Rust peak is 864 bytes. The linked check charges
+rollback operation. Its Rust peak is 880 bytes. The linked check charges
 the retained task frame across calls to the panel, including canvas
 replacement and restoration.
+
+The display walk requires the cycle and presentation counters, power
+reason, sleep and wake transitions and the hardware acknowledgement.
+[Presentation accounting](../firmware/rust/display/presentation.rs) keeps
+the cumulative histogram outside the worker stack. The workspace copies
+the profile directly to its caller's buffer.
 
 The [display model](../firmware/rust/display/projection.rs) lives in
 the task's PSRAM block. The check follows the actual display task into
@@ -941,22 +947,22 @@ flags, toolchain or ROM require fresh evidence.
 
 ### Standard
 
-Firmware `20261219135150` was built from `5981fbfb338b6242190f3a36950f89df6280549e`.
+Firmware `20261219143645` was built from `d4b1c50a667bd6228722bee95e394389d0b0ad2a`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `5e9bc0ddcfdce300ce5beef6980d590b2d65482e98de3feee0c41d2076acf866` |
-| `stack-checks/result.json` | `359462e6bc153d20e6d1b83950d9db61989286690ec62d8e63b37c3cac1aa219` |
-| `recovery.elf` | `5067540b6f06277f43ec29eebd7c3a3cd20afb4b365197901037db37cb5a1356` |
-| `stack-checks/recovery/result.json` | `8a4cb287b3b02b09831395fef497c67eafeb6402608231e148b6bcd570734694` |
+| `micropython.elf` | `d610e5a16bca0bf5561fa7870db546220a6e3e72991875006f6b6a7d4812c039` |
+| `stack-checks/result.json` | `6c088ad66fb4b52e1f41d4ce8ed4312e16470b1dc740a491c5d399079653b0dc` |
+| `recovery.elf` | `13494d8e7a4d8e4de0893c17f00c69e713733e701a70d5d847959270336130aa` |
+| `stack-checks/recovery/result.json` | `be9727daf2cd1bd22a491e45f0a723bf460754f9ddb51582acb95f9aa221911d` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261219134554` was built from `5f5d3031a0195c165d8ba44333f9c98803b13fdd`.
+Firmware `20261219142957` was built from `b264bfddac5595f83bbf517cc683c05d5cbe1b66`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `b3b81bf4af73cf80de3092e42c26b86d9b9149914d65a5b7306708c273ea0250` |
-| `stack-checks/result.json` | `bb843ec7e1df3537cb28eafbded2684168c3c26fbfe55a22c2057c325e8be1cd` |
-| `recovery.elf` | `a8af9db39d15c16b704f06fbb758a20c94bd4bc8669ffe243c9c4c8dceb71375` |
-| `stack-checks/recovery/result.json` | `5aa1df441edc3f63d4f3f4a233107dae09ecdc07e6ceffd3cd55c58957a6e7c1` |
+| `micropython.elf` | `a2d9cbdf3903fc39239c7a9610910cd07a38acd48b15edd53efc2e297aef7d03` |
+| `stack-checks/result.json` | `0b1f3ccec119706cf0f614bb31b87b8968c2f2750c225ff3ab008e214326b622` |
+| `recovery.elf` | `34416a95d5f5a1d5de0db3a7a2e3e89ce57e3925fd734fed56ca8e79d8918494` |
+| `stack-checks/recovery/result.json` | `0b03f7e6598eda2a44f9dff5b542f48e01eb17ec86e755cce64dafdd0427d852` |
