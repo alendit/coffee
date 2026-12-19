@@ -10,19 +10,13 @@ struct DisplayRenderState : coffee_display_projection_t {
 
 extern "C" int64_t coffee_display_wall(void) { return time(nullptr); }
 
-__attribute__((noinline))
+extern "C" const ShotRecipes *coffee_display_recipes_locked(uint64_t *live_start) {
+    *live_start = s_status.shot_live.start_monotonic_us;
+    return &s_recipes;
+}
+
 void display_refresh_model(DisplayRenderState &state) {
-    coffee_display_transition_t turn = {};
-    coffee_data_plane_snapshot(&state.machine);
-    coffee_data_plane_brew_runtime_snapshot(&state.input);
-    coffee_brew_runtime_status(&state.brew);
-    coffee_data_plane_pump_strength_status(&state.pump);
-    coffee_data_plane_pressure_status(&state.pressure);
-    coffee_ble_output_stop_snapshot(&state.scale);
-    portENTER_CRITICAL(&s_lock);
-    coffee_display_recipe_locked(&s_recipes, s_status.shot_live.start_monotonic_us, &state, &turn);
-    portEXIT_CRITICAL(&s_lock);
-    coffee_display_refresh(&state, &turn, now_us(), &state.network);
+    coffee_display_refresh(&state, &state.network);
 }
 
 #include "display_canvas.hpp"

@@ -6,15 +6,18 @@ use crate::snapshots::{
     DisplayProjection, DisplayTransition, Frame, PlanPage, StageLabels, Statistics,
 };
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_display_recipe_locked(
-    book: &Recipes,
-    live_start: u64,
-    state: &mut DisplayProjection,
-    turn: &mut DisplayTransition,
-) {
-    unsafe { (&*STATE.0.get()).context(&mut state.context) };
-    book.display(live_start, state, turn);
+use crate::snapshots::{MachineSnapshot, PressureStatus, PumpStatus, Scale, Snapshot, Status};
+
+unsafe extern "C" {
+    safe fn coffee_data_plane_snapshot(out: &mut MachineSnapshot) -> bool;
+    safe fn coffee_data_plane_brew_runtime_snapshot(out: &mut Snapshot) -> bool;
+    safe fn coffee_brew_runtime_status(out: &mut Status);
+    safe fn coffee_data_plane_pump_strength_status(out: &mut PumpStatus) -> bool;
+    safe fn coffee_data_plane_pressure_status(out: &mut PressureStatus) -> bool;
+    safe fn coffee_ble_output_stop_snapshot(out: &mut Scale) -> bool;
+    fn coffee_display_recipes_locked(start: &mut u64) -> *const Recipes;
+    safe fn coffee_display_wall() -> i64;
+    fn coffee_display_wifi(network: *mut core::ffi::c_void) -> bool;
 }
 
 // The panel lends independent projection and network buffers. The latter is
@@ -22,18 +25,31 @@ unsafe extern "C" fn coffee_display_recipe_locked(
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_display_refresh(
     state: &mut DisplayProjection,
-    turn: &mut DisplayTransition,
-    now: u64,
     network: *mut core::ffi::c_void,
 ) {
-    unsafe extern "C" {
-        safe fn coffee_display_wall() -> i64;
-        fn coffee_display_wifi(network: *mut core::ffi::c_void) -> bool;
-    }
+    // Each producer fills the existing detached PSRAM slot under its own
+    // synchronization. Never nest those reads under the recipe lock.
+    coffee_data_plane_snapshot(&mut state.machine);
+    coffee_data_plane_brew_runtime_snapshot(&mut state.input);
+    coffee_brew_runtime_status(&mut state.brew);
+    coffee_data_plane_pump_strength_status(&mut state.pump);
+    coffee_data_plane_pressure_status(&mut state.pressure);
+    coffee_ble_output_stop_snapshot(&mut state.scale);
+    let mut turn = DisplayTransition::EMPTY;
+    super::presentation_adapter::locked(|_| {
+        let mut start = 0;
+        // SAFETY: the single recipe book and display context are stable while
+        // the data-plane lock is held. Only detached values leave this scope.
+        unsafe {
+            let book = &*coffee_display_recipes_locked(&mut start);
+            (&*STATE.0.get()).context(&mut state.context);
+            book.display(start, state, &mut turn);
+        }
+    });
     observe::refresh(
         state,
-        turn,
-        now,
+        &mut turn,
+        super::presentation_adapter::clock(),
         || coffee_display_wall(),
         || unsafe { coffee_display_wifi(network) },
     );
