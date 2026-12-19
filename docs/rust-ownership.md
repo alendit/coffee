@@ -9,6 +9,17 @@ workspaces and driver objects on request.
 [Startup](../firmware/rust/boot.rs) tracks each reservation, unwinds
 a failed acquisition and transfers scratch space only once. If a worker
 already exists, retry resumes startup without recreating that worker.
+Before storage publication, Rust installs the temperature targets and
+initial recipe, marks readings unavailable until data arrives and sets
+the queue capacity. A workspace reattach preserves those live values.
+
+[Pump startup](../firmware/rust/pump/state/startup.rs) initializes the drive
+once and remembers an idle transition even if the worker has no handle yet.
+When the handle arrives, a pending shot, reset or safe idle state requests
+a wake. A failed task creation leaves the drive unavailable. The worker
+takes the current shot, override and input snapshot under the publication
+lock and reads the clock after releasing it to check freshness.
+
 [Brew commands](../firmware/rust/brew/runtime/mail.rs) carry a client epoch.
 Revocation fences a delayed arm command. The [UART receipt ring](../firmware/rust/transport/receipts.rs)
 reserves the ID before unlocking for submission and accepts only the first
@@ -21,6 +32,12 @@ next call. Replacing the client withdraws its identity, revokes control,
 resets brew authority, releases the pump override and checks outstanding
 commands before clearing receipts. An incomplete detach reports failure.
 A detach leaves the UART session and partially forwarded stock frame intact.
+
+Rust owns the current client and remembers the last control session ID
+after the VM detaches. [Control admission](../firmware/rust/control/admission.rs)
+checks the identity fields, generation and lease before replacing the
+request ledger. The open and the ledger change share one lock. A rejected
+open preserves the current session's receipts.
 
 The [machine identity](../firmware/rust/identity.rs) stores fixed copies
 of the runtime ID and three revisions. Replacing the runtime cancels its
@@ -400,6 +417,9 @@ C/C++ application code and SQLite without
 MicroPython. It uses the [client harness](../tools/native_transport/test_machine_session.c)
 to attach a workspace before the shot and replace it between bytes two
 and three of a stock frame. The old wake request expires on detach.
+The same harness tries a stale client, a mismatched profile, an invalid
+lease and a competing open. It checks that the original session still owns
+the request ledger.
 The stored shot retains the first runtime, profile and firmware IDs.
 An edit changes the selection from 75% to 65%. The shot keeps revision 1
 at 75%. A 43% acknowledgement updates the observed value while the 56%

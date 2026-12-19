@@ -21,7 +21,7 @@ is the same formatter. There are 12 distinct library entries left to bound.
 | UART worker, each direction | 5,120 | 4,560 | 3,040 | 3,040 | 1,520 |
 | UART supervisor | 4,096 | 3,536 | 1,472 | 1,472 | 2,064 |
 | Brew | 4,096 | 3,536 | 1,840 | 1,840 | 1,696 |
-| Pump | 3,584 | 3,024 | 2,416 | 2,416 | 608 |
+| Pump | 3,584 | 3,024 | 2,432 | 2,432 | 592 |
 | Telemetry | 4,096 | 3,536 | 2,320 | 2,320 | 1,216 |
 | Scale manager | 4,096 | 3,536 | 3,024 | 3,024 | 512 |
 | Touch | 3,072 | 2,512 | 1,552 | 1,552 | 960 |
@@ -42,7 +42,11 @@ The previous 2,304-byte mixer allocation left 1,744 usable bytes, 80 too
 few for the traced path. The [M5 patch](../firmware/native_transport/m5unified-cores3.patch)
 fixes the audio buffer length at 256, rejects incompatible configuration
 before hardware startup and uses 3,072 bytes in both task creation paths.
-The pump allocation also increased by 512 bytes.
+The pump allocation also increased by 512 bytes. The pump task now
+reaches 752 bytes in Rust and 2,432 with drivers, leaving 592 bytes
+after reserves. The verifier follows the call to the 32-byte priming
+predicate and requires both publication lock operations on the caller's
+path.
 
 ## Conditional task budgets in bytes
 
@@ -409,6 +413,14 @@ any reentry. A successful replay gives no such bound.
    every incoming path supplies a known set. A jump back into a frame
    allocation is unsafe. Dynamic scratch requires an explicit bound,
    including the I²C command area and a row of up to 320 RGB565 pixels.
+   The [logger check](../tools/check_radio_stack.py) scans every byte
+   for references. In build `20261219070948` an apparent call to
+   `vprintf_null` started inside a branch in `ieee80211_encap_esfbuf`.
+   For that vendor routine the checker requires a unique 1,104-byte
+   function, a 96-byte entry and a consistent decode across all reachable
+   branches. It rejects a real call at the same branch boundary. This
+   determines instruction boundaries only. The Wi-Fi task remains outside
+   the task stack proof.
 3. In a graph of positive frames, set `peak(f) = frame(f) + max(peak(g))`
    over every callee `g`, taking zero for the empty maximum. Induction
    from the leaves bounds the deepest live chain. Every edge strictly
@@ -439,8 +451,8 @@ any reentry. A successful replay gives no such bound.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 291 | 979 | 194 | 97 | 3,300 | 112 |
-| Bluetooth diagnostics | 298 | 986 | 201 | 97 | 3,320 | 112 |
+| Standard | 293 | 983 | 196 | 97 | 3,301 | 112 |
+| Bluetooth diagnostics | 300 | 990 | 203 | 97 | 3,321 | 112 |
 
 The additional shutdown walks contain 133 Wi-Fi functions and 73
 hardware reset functions. They share code with the platform graph.
@@ -477,6 +489,12 @@ checks that the reader takes no other platform action. It follows
 each writer separately through both queue snapshots and the SD
 capacity probe. The database path also has to reach SQLite's extended
 error code and the VFS diagnostic copy.
+
+Initial [machine binding](../firmware/rust/boot.rs) uses 112 bytes in
+Rust. [Control admission](../firmware/rust/control/admission.rs) uses
+256 bytes, including replacement of the request ledger. The largest
+Rust client entry uses 144 bytes. These figures exclude the calling
+binding and interpreter frames.
 
 The [identity owner](../firmware/rust/identity.rs) uses 176 bytes in Rust to
 bind the client and 48 to copy its metadata under the data-plane lock.
@@ -679,22 +697,22 @@ flags, toolchain or ROM require fresh evidence.
 
 ### Standard
 
-Firmware `20261219063627` was built from `698f6bd2fd542df9d859177c51c51b2935ee64d8`.
+Firmware `20261219071440` was built from `fd689f4236fc738a9e5d1defbfe2d3c6f2ee7815`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `7c5f2205b52ec7d2f09203db2bf0734b55118f0a1d8bd1e492e41149e7162a10` |
-| `stack-checks/result.json` | `f81a4ce918bd391e3df9106833d199fd09dcaa6f47f5e3edc05984438a6227ef` |
-| `recovery.elf` | `91f1b97a68893cf7ff6e9c4ee930d065a8e6489279648f7447f9eac58fb6199c` |
-| `stack-checks/recovery/result.json` | `a1ffc86630da3cf4ded255c43a4858df06ddf34723fb8ed58e5a94adeb690af5` |
+| `micropython.elf` | `c0952ecbbec249d7156564f61b53ede61224ab350b1f9b5b5e1e7b99e417d52e` |
+| `stack-checks/result.json` | `68ba46dfa813de3d9ecf3c61e91c15ea2cc9ec871bc4feec66587dbd2acd7245` |
+| `recovery.elf` | `156aad916e82e9f1ab5387303b5ecc23eb945a94217cc75bfac709e751eca139` |
+| `stack-checks/recovery/result.json` | `08e1073a0f1f3c22f16ee97d0305fa41aeaf2655f8ead10872f49c4c9a0f1f63` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261219063241` was built from `3367f7cd8def618a200361c1252316e425a7a58d`.
+Firmware `20261219070604` was built from `8444a36c60d7b7f772bc9a8b9fc176779bb40a9f`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `7029961ae16ade8db9ed9cd28f90c988182be82bc143dc71e3363bcb0f733f98` |
-| `stack-checks/result.json` | `00d73bb4b136823a61e45ebbf31856856ec957781ca54cd9f5a93c2bb1d2fbce` |
-| `recovery.elf` | `a74b67065fcf6dc0b51a6b4a9355faba21de59b73a0f7540bef25cb6a9180106` |
-| `stack-checks/recovery/result.json` | `1bc000c1f9c916007a3c88fd9caa2fa4b1258b39b682021bb508245e4a22883c` |
+| `micropython.elf` | `fcbd945d68a7b9e6bf765cf0417d745f12ebbd950373992f2a94bbe6b2a5bdcd` |
+| `stack-checks/result.json` | `066597c42bd11113c6747561bc4245d13ff10fcc0fb2b61646779217bf25b257` |
+| `recovery.elf` | `45d219942e807898a6bc3f9f726f0d242bfa171a2946fe380e4be85d41f5da1b` |
+| `stack-checks/recovery/result.json` | `c799fd0d6555db10d52ccaa91f8c98ecc958b63082d90a40101b53ea164c6e07` |
