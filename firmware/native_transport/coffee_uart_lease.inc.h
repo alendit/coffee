@@ -1,67 +1,44 @@
+// The supervisor owns the task lifetime. The RTOS keeps each task parked
+// on its start semaphore between sessions. No other task uses its handle.
 #ifdef ESP_PLATFORM
 __attribute__((noinline, noclone))
 #endif
-static int idf_create_worker(void *context, unsigned direction) {
-    (void)context;
-    if (direction >= COFFEE_TRANSPORT_PORTS ||
-        coffee_uart.events[direction] == NULL ||
-        coffee_uart.command_queues[direction] == NULL ||
-        coffee_uart.worker_queue_sets[direction] == NULL) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    // Only the supervisor grants and joins leases. A timeout keeps the
-    // active handle and blocks both queue teardown and another grant.
-    if (coffee_uart.workers[direction] != NULL) return ESP_ERR_INVALID_STATE;
-    if (coffee_uart.parked_workers[direction] == NULL) {
-        SemaphoreHandle_t start = xSemaphoreCreateBinary();
-        if (start == NULL) return ESP_ERR_NO_MEM;
-        SemaphoreHandle_t done = xSemaphoreCreateBinary();
-        if (done == NULL) {
-            vSemaphoreDelete(start);
-            return ESP_ERR_NO_MEM;
-        }
-        coffee_uart.worker_start[direction] = start;
-        coffee_uart.worker_done[direction] = done;
-        BaseType_t result = xTaskCreatePinnedToCoreWithCaps(
-            coffee_uart_worker_task, "coffee_uart", COFFEE_WORKER_STACK_BYTES,
-            (void *)(uintptr_t)direction, ESP_TASKD_EVENT_PRIO,
-            &coffee_uart.parked_workers[direction], tskNO_AFFINITY,
-            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (result != pdPASS) {
-            vSemaphoreDelete(start);
-            vSemaphoreDelete(done);
-            coffee_uart.worker_start[direction] = NULL;
-            coffee_uart.worker_done[direction] = NULL;
-            coffee_uart.parked_workers[direction] = NULL;
-            return ESP_ERR_NO_MEM;
-        }
-    }
-    state_lock();
-    coffee_uart.workers[direction] = coffee_uart.parked_workers[direction];
-    state_unlock();
-    if (xSemaphoreGive(coffee_uart.worker_start[direction]) != pdTRUE) {
-        state_lock();
-        coffee_uart.workers[direction] = NULL;
-        state_unlock();
-        return ESP_ERR_INVALID_STATE;
-    }
-    return 0;
+static int idf_create_worker(unsigned direction) {
+    TaskHandle_t task = NULL;
+    BaseType_t result = xTaskCreatePinnedToCoreWithCaps(
+        coffee_uart_worker_task, "coffee_uart", COFFEE_WORKER_STACK_BYTES,
+        (void *)(uintptr_t)direction, ESP_TASKD_EVENT_PRIO,
+        &task, tskNO_AFFINITY, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return result == pdPASS ? 0 : ESP_ERR_NO_MEM;
 }
 
-static int idf_join_worker(void *context, unsigned direction,
-                           uint32_t timeout_ms) {
-    (void)context;
-    if (direction >= COFFEE_TRANSPORT_PORTS) {
+static int uart_lease_io(uint8_t op, unsigned port, uint32_t timeout_ms) {
+    if (port >= COFFEE_TRANSPORT_PORTS) return ESP_ERR_INVALID_ARG;
+    SemaphoreHandle_t *start = &coffee_uart.worker_start[port];
+    SemaphoreHandle_t *done = &coffee_uart.worker_done[port];
+    switch (op) {
+    case COFFEE_PAIR_ALLOC_START:
+        *start = xSemaphoreCreateBinary();
+        return *start ? 0 : ESP_ERR_NO_MEM;
+    case COFFEE_PAIR_ALLOC_DONE:
+        *done = xSemaphoreCreateBinary();
+        return *done ? 0 : ESP_ERR_NO_MEM;
+    case COFFEE_PAIR_FREE_START:
+        vSemaphoreDelete(*start);
+        *start = NULL;
+        return 0;
+    case COFFEE_PAIR_FREE_DONE:
+        vSemaphoreDelete(*done);
+        *done = NULL;
+        return 0;
+    case COFFEE_PAIR_SPAWN_WORKER:
+        return idf_create_worker(port);
+    case COFFEE_PAIR_GRANT_WORKER:
+        return xSemaphoreGive(*start) == pdTRUE ? 0 : ESP_ERR_INVALID_STATE;
+    case COFFEE_PAIR_JOIN_WORKER:
+        return xSemaphoreTake(*done, pdMS_TO_TICKS(timeout_ms)) == pdTRUE ?
+            0 : ESP_ERR_TIMEOUT;
+    default:
         return ESP_ERR_INVALID_ARG;
     }
-    if (coffee_uart.workers[direction] == NULL) return 0;
-    SemaphoreHandle_t done = coffee_uart.worker_done[direction];
-    if (done == NULL) return ESP_ERR_INVALID_STATE;
-    if (xSemaphoreTake(done, pdMS_TO_TICKS(timeout_ms)) != pdTRUE) {
-        return ESP_ERR_TIMEOUT;
-    }
-    state_lock();
-    coffee_uart.workers[direction] = NULL;
-    state_unlock();
-    return 0;
 }

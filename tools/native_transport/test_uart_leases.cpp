@@ -1,6 +1,8 @@
 // Exercise the real supervisor handoff and Rust worker on one deterministic
 // thread. A refused start and an RX error must each release exactly one lease.
 #include "uart_worker.h"
+#include "generated_commands.h"
+#include <cstddef>
 #include <cassert>
 #include <cstdint>
 
@@ -8,31 +10,34 @@ enum { ESP_ERR_INVALID_STATE = 1, ESP_ERR_INVALID_ARG, ESP_ERR_NO_MEM,
        ESP_ERR_TIMEOUT, COFFEE_WORKER_STACK_BYTES = 5120, ESP_TASKD_EVENT_PRIO,
        tskNO_AFFINITY, MALLOC_CAP_SPIRAM, MALLOC_CAP_8BIT };
 using BaseType_t = int;
+using TaskHandle_t = void *;
 constexpr int pdTRUE = 1, pdPASS = 1;
 using SemaphoreHandle_t = bool *;
-static int created, deleted, alloc, fail;
-static bool grants[8], cancel;
+static int created, deleted, alloc, attempt, retries, teardown;
+static bool grants[12], cancel, granted;
 static int flags, waits, samples;
 static int finishes, reads, errors;
 static struct {
-    void *events[2], *command_queues[2], *worker_queue_sets[2];
     SemaphoreHandle_t worker_start[2], worker_done[2];
-    void *workers[2], *parked_workers[2];
 } coffee_uart;
 
-static void state_lock() {}
-static void state_unlock() {}
 static int pdMS_TO_TICKS(unsigned ms) { return ms; }
 static SemaphoreHandle_t xSemaphoreCreateBinary() {
-    return ++alloc == fail ? nullptr : &grants[alloc];
+    ++alloc;
+    assert(alloc < 12);
+    if (attempt == 0 || (attempt == 1 && alloc == 3)) return nullptr;
+    return &grants[alloc];
 }
 static void vSemaphoreDelete(SemaphoreHandle_t) { ++deleted; }
 static bool xSemaphoreGive(SemaphoreHandle_t sem) {
+    assert(sem);
+    if (attempt == 3 && sem == coffee_uart.worker_start[1]) return false;
     if (*sem) return false;
     *sem = true;
     return true;
 }
 static bool xSemaphoreTake(SemaphoreHandle_t sem, int) {
+    assert(sem);
     if (!*sem) return false;
     *sem = false;
     return true;
@@ -40,7 +45,9 @@ static bool xSemaphoreTake(SemaphoreHandle_t sem, int) {
 static void coffee_uart_worker_task(void *) {}
 static int xTaskCreatePinnedToCoreWithCaps(void (*)(void *), const char *,
         int, void *arg, int, void **out, int, int) {
-    assert(reinterpret_cast<uintptr_t>(arg) == 1);
+    const auto port = reinterpret_cast<uintptr_t>(arg);
+    assert(port < 2 && coffee_uart.worker_start[port] && coffee_uart.worker_done[port]);
+    assert(!*coffee_uart.worker_start[port] && !*coffee_uart.worker_done[port]);
     if (++created == 1) return 0;
     *out = &created;
     return pdPASS;
@@ -86,40 +93,90 @@ static int no_tx(unsigned, uint8_t, const coffee_uart_tx_t *, const coffee_contr
     assert(false);
     return 0;
 }
-int main() {
+static int supervisor(uint8_t op, unsigned port, uint32_t arg,
+                      const coffee_lifecycle_t *view) {
     auto &u = coffee_uart;
-    u.events[1] = u.command_queues[1] = u.worker_queue_sets[1] = &alloc;
-    fail = 2;
-    assert(idf_create_worker(nullptr, 1) == ESP_ERR_NO_MEM && deleted == 1);
-    assert(idf_create_worker(nullptr, 1) == ESP_ERR_NO_MEM && deleted == 3);
-    assert(!u.workers[1] && !u.parked_workers[1]);
-    assert(idf_create_worker(nullptr, 1) == 0);
-    assert(idf_join_worker(nullptr, 1, 25) == ESP_ERR_TIMEOUT);
-    assert(u.workers[1] && idf_create_worker(nullptr, 1) == ESP_ERR_INVALID_STATE);
-    cancel = true;
-    coffee_test_uart_worker(1, service, frame, no_tx);
-    assert(finishes == 1 && reads == 0 && idf_join_worker(nullptr, 1, 25) == 0);
-    assert(!u.workers[1] && waits == 1 && samples == 0);
-    cancel = false;
-    waits = 0;
-    flags = COFFEE_WORKER_IO_FAULTED;
-    assert(idf_create_worker(nullptr, 1) == 0);
-    coffee_test_uart_worker(1, service, frame, no_tx);
-    assert(!waits && !samples && idf_join_worker(nullptr, 1, 25) == 0);
-    flags = COFFEE_WORKER_IO_STOPPING;
-    assert(idf_create_worker(nullptr, 1) == 0);
-    coffee_test_uart_worker(1, service, frame, no_tx);
-    assert(!waits && !samples && idf_join_worker(nullptr, 1, 25) == 0);
-    flags = 0;
-    assert(idf_create_worker(nullptr, 1) == 0 && created == 2);
-    assert(idf_join_worker(nullptr, 1, 0) == ESP_ERR_TIMEOUT);
-    coffee_test_uart_worker(1, service, frame, no_tx);
-    assert(waits == 2 && reads == 1 && errors == 1 && finishes == 4);
-    assert(idf_join_worker(nullptr, 1, 25) == 0);
-    const int before = samples;
-    flags = COFFEE_WORKER_IO_COMMITTED | COFFEE_WORKER_IO_STOPPING;
-    assert(idf_create_worker(nullptr, 1) == 0);
-    coffee_test_uart_worker(1, service, frame, no_tx);
-    assert(waits == 2 && reads == 1 && samples > before && finishes == 5);
-    assert(idf_join_worker(nullptr, 1, 25) == 0 && !u.workers[1]);
+    switch (op) {
+    case COFFEE_PAIR_RESET:
+        granted = false;
+        waits = samples = 0;
+        cancel = attempt == 4;
+        flags = attempt == 5 ? COFFEE_WORKER_IO_FAULTED :
+            attempt == 6 ? COFFEE_WORKER_IO_STOPPING :
+            attempt == 8 ? COFFEE_WORKER_IO_COMMITTED | COFFEE_WORKER_IO_STOPPING : 0;
+        return 0;
+    case COFFEE_PAIR_TAKE_EVENT: return -1;
+    case COFFEE_PAIR_DRAIN_STATE: return COFFEE_ISSUE_DONE;
+    case COFFEE_PAIR_ALLOC_START: case COFFEE_PAIR_ALLOC_DONE:
+    case COFFEE_PAIR_FREE_START: case COFFEE_PAIR_FREE_DONE:
+    case COFFEE_PAIR_SPAWN_WORKER:
+        assert(!granted);
+        return uart_lease_io(op, port, arg);
+    case COFFEE_PAIR_GRANT_WORKER: {
+        const int result = uart_lease_io(op, port, arg);
+        if (!result && port == 0) {
+            // The partner has already parked by the time the owner stops.
+            assert(xSemaphoreTake(u.worker_start[0], 0));
+            assert(xSemaphoreGive(u.worker_done[0]));
+        }
+        if (!result && port == 1) granted = true;
+        return result;
+    }
+    case COFFEE_PAIR_PUBLISH:
+        if (view->state == COFFEE_STATE_RUNNING)
+            assert(granted && view->worker_mask == 3);
+        if (view->state == COFFEE_STATE_FAULT && granted && retries == 0)
+            assert(view->worker_mask == 2 && view->installed_mask == 3);
+        return 0;
+    case COFFEE_PAIR_JOIN_WORKER:
+        if (port == 1) assert(granted);
+        return uart_lease_io(op, port, arg);
+    case COFFEE_PAIR_WAIT_OWNER:
+        assert(granted && attempt >= 4);
+        if (attempt != 4 && attempt != 7)
+            coffee_test_uart_worker(1, service, frame, no_tx);
+        return 0;
+    case COFFEE_PAIR_RETRY_CLEANUP:
+        assert((attempt == 4 || attempt == 7) && granted);
+        assert(teardown == 2 * attempt && *u.worker_start[1]);
+        ++retries;
+        coffee_test_uart_worker(1, service, frame, no_tx);
+        return 0;
+    case COFFEE_PAIR_DELETE_DRIVER:
+        if (u.worker_start[port]) assert(!*u.worker_start[port] && !*u.worker_done[port]);
+        ++teardown;
+        return 0;
+    case COFFEE_PAIR_WAIT_RETRY:
+        assert(teardown == 2 * (attempt + 1));
+        if (attempt < 3) {
+            assert(!u.worker_start[0] && !u.worker_done[0]);
+            assert(deleted == (attempt == 0 ? 0 : attempt == 1 ? 1 : 3));
+        } else {
+            assert(created == 3 && deleted == 3 && alloc == 9);
+        }
+        if (attempt == 4) assert(waits == 1 && !samples && !reads && finishes == 1);
+        if (attempt == 5 || attempt == 6) assert(!waits && !samples);
+        if (attempt == 7) assert(waits == 2 && reads == 1 && errors == 1 && finishes == 4);
+        if (attempt == 8) assert(!waits && reads == 1 && samples && finishes == 5);
+        return ++attempt < 9;
+    case COFFEE_PAIR_SETUP: case COFFEE_PAIR_ALLOC_COMMANDS:
+    case COFFEE_PAIR_ALLOC_SET: case COFFEE_PAIR_ADD_COMMANDS:
+    case COFFEE_PAIR_INSTALL_DRIVER: case COFFEE_PAIR_MASK:
+    case COFFEE_PAIR_EVENTS_EMPTY: case COFFEE_PAIR_ADD_EVENTS:
+    case COFFEE_PAIR_PINS: case COFFEE_PAIR_INVERT: case COFFEE_PAIR_ENABLE:
+    case COFFEE_PAIR_DISCARD_RX: case COFFEE_PAIR_SELECT_NEXT:
+    case COFFEE_PAIR_COMMANDS_EMPTY: case COFFEE_PAIR_SET_EMPTY:
+    case COFFEE_PAIR_REMOVE_EVENTS: case COFFEE_PAIR_REMOVE_COMMANDS:
+    case COFFEE_PAIR_FREE_SET: case COFFEE_PAIR_FREE_COMMANDS:
+    case COFFEE_PAIR_RESERVE: case COFFEE_PAIR_RELEASE:
+    case COFFEE_PAIR_DRAIN_PORT: case COFFEE_PAIR_STOP_WORKERS:
+    case COFFEE_PAIR_COMMIT: case COFFEE_PAIR_FAULT_CODE:
+        return 0;
+    default: assert(false); return -1;
+    }
+}
+
+int main() {
+    coffee_test_uart_supervisor_ports(supervisor);
+    assert(attempt == 9 && retries == 2 && created == 3 && finishes == 5);
 }

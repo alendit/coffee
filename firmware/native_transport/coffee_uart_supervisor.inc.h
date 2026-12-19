@@ -18,13 +18,17 @@ int coffee_uart_supervisor_io(uint8_t operation, unsigned port,
         break;
     case COFFEE_PAIR_RESERVE:
         return idf_reserve(NULL);
-    case COFFEE_PAIR_CREATE_WORKER:
-        return idf_create_worker(NULL, port);
     case COFFEE_PAIR_STOP_WORKERS:
         coffee_uart_stop_workers(0);
         break;
+    case COFFEE_PAIR_ALLOC_START:
+    case COFFEE_PAIR_ALLOC_DONE:
+    case COFFEE_PAIR_FREE_START:
+    case COFFEE_PAIR_FREE_DONE:
+    case COFFEE_PAIR_SPAWN_WORKER:
+    case COFFEE_PAIR_GRANT_WORKER:
     case COFFEE_PAIR_JOIN_WORKER:
-        return idf_join_worker(NULL, port, timeout_ms);
+        return uart_lease_io(operation, port, timeout_ms);
     case COFFEE_PAIR_DRAIN_PORT:
         return idf_drain_tx(NULL, port, timeout_ms);
     case COFFEE_PAIR_RELEASE:

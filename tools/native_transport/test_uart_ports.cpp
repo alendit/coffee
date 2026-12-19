@@ -282,7 +282,10 @@ static int service(uint8_t op, unsigned port, uint32_t arg, const coffee_lifecyc
     case COFFEE_PAIR_RESET:
         coffee_uart_run_reset_locked();
         return 0;
-    case COFFEE_PAIR_CREATE_WORKER:
+    case COFFEE_PAIR_ALLOC_START: case COFFEE_PAIR_ALLOC_DONE:
+    case COFFEE_PAIR_SPAWN_WORKER:
+        return 0;
+    case COFFEE_PAIR_GRANT_WORKER:
         assert(enabled == 2 && !fail_enable);
         ++grants;
         return 0;

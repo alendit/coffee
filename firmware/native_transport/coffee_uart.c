@@ -122,10 +122,8 @@ typedef struct {
     SemaphoreHandle_t control_lock;
     // Keep the mutex in internal RAM; bulk protocol state is PSRAM-backed.
     coffee_control_core_t *control_core;
-    TaskHandle_t workers[COFFEE_TRANSPORT_PORTS];
     TaskHandle_t supervisor;
     EventGroupHandle_t control_events;
-    TaskHandle_t parked_workers[COFFEE_TRANSPORT_PORTS];
     SemaphoreHandle_t worker_start[COFFEE_TRANSPORT_PORTS];
     portMUX_TYPE state_mux;
     portMUX_TYPE capture_mux;

@@ -27,6 +27,9 @@ pub(super) struct Port {
     events_joined: bool,
     commands_joined: bool,
     quiesced: bool,
+    // A parked task and its semaphores survive deletion of session queues.
+    // Lifecycle.workers separately tracks active grants until joined.
+    spawned: bool,
 }
 impl Port {
     pub(super) fn service(&mut self, board: &supervisor::Board, op: u8, port: u32) -> i32 {
@@ -35,10 +38,32 @@ impl Port {
             INSTALL_PORT => self.install(&io),
             DELETE_PORT if self.delete(&io) => OK,
             CREATE_WORKER if self.events_joined && self.commands_joined && !self.quiesced => {
-                io.call(op, 0)
+                self.grant(&io)
             }
             _ => -1,
         }
+    }
+
+    fn grant(&mut self, io: &Io<'_>) -> i32 {
+        if !self.spawned {
+            if !io.ok(ALLOC_START) {
+                return -1;
+            }
+            if !io.ok(ALLOC_DONE) {
+                io.ok(FREE_START);
+                return -1;
+            }
+            // The new worker may immediately wait on the start semaphore.
+            // Both handles must already be installed before task creation.
+            if !io.ok(SPAWN_WORKER) {
+                io.ok(FREE_DONE);
+                io.ok(FREE_START);
+                return -1;
+            }
+            self.spawned = true;
+        }
+        // A failed grant leaves a parked worker available for retry.
+        io.call(GRANT_WORKER, 0)
     }
 
     // Queue allocation is transactional up to command membership.
@@ -184,7 +209,10 @@ impl Port {
         if self.driver && !io.ok(DELETE_DRIVER) {
             return false;
         }
-        *self = Self::default();
+        *self = Self {
+            spawned: self.spawned,
+            ..Self::default()
+        };
         true
     }
 }

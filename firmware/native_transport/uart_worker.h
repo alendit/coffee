@@ -118,6 +118,12 @@ uint8_t coffee_command_submit(unsigned direction, const uint8_t *bytes, size_t l
 #define COFFEE_PAIR_FREE_COMMANDS 38U
 #define COFFEE_PAIR_DELETE_DRIVER 39U
 #define COFFEE_PAIR_DRAIN_STATE 40U
+#define COFFEE_PAIR_ALLOC_START 41U
+#define COFFEE_PAIR_ALLOC_DONE 42U
+#define COFFEE_PAIR_FREE_START 43U
+#define COFFEE_PAIR_FREE_DONE 44U
+#define COFFEE_PAIR_SPAWN_WORKER 45U
+#define COFFEE_PAIR_GRANT_WORKER 46U
 
 #ifdef ESP_PLATFORM
 void coffee_uart_supervisor_task(void *arg);

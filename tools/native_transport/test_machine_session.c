@@ -200,7 +200,8 @@ static void replay_client_begin(void) {
     coffee_uart.control_core = &core;
     strcpy(coffee_uart.profile_revision, "profile");
     coffee_uart.supervisor = coffee_uart.control_lock = &core;
-    coffee_uart.workers[0] = coffee_uart.worker_queue_sets[0] = coffee_uart.command_queues[0] = &core;
+    coffee_uart.published_lifecycle.worker_mask |= 1U << 0;
+    coffee_uart.worker_queue_sets[0] = coffee_uart.command_queues[0] = &core;
     coffee_uart.published_lifecycle.state = COFFEE_STATE_RUNNING;
     state_lock();
     for (unsigned i = 1; i <= 6; ++i)
@@ -249,9 +250,11 @@ int main(void) {
     assert(coffee_command_submit(0, bytes, 0, &receipt, coffee_uart_command_io) == COFFEE_ISSUE_INVALID);
     assert(coffee_command_submit(0, oversize, sizeof(oversize), &receipt, coffee_uart_command_io) == COFFEE_ISSUE_INVALID);
     assert(coffee_command_submit(256, bytes, 1, &receipt, coffee_uart_command_io) == COFFEE_ISSUE_INVALID);
+    // Queue installation precedes the supervisor granting a lease.
+    coffee_uart.worker_queue_sets[1] = coffee_uart.command_queues[1] = &core;
     assert(coffee_command_submit(1, bytes, 1, &receipt, coffee_uart_command_io) == COFFEE_ISSUE_NO_WORKER);
     assert(!submissions);
-    coffee_uart.workers[1] = coffee_uart.worker_queue_sets[1] = coffee_uart.command_queues[1] = &core;
+    coffee_uart.published_lifecycle.worker_mask |= 1U << 1;
     // One claimant cannot release another's barrier. A failed operation
     // spanning both directions must leave both counts untouched.
     assert(control_claim_pending_begin(3));
