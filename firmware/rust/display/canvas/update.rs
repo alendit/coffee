@@ -89,6 +89,22 @@ impl Update<'_> {
 }
 
 type Caption = FixedText<80>;
+
+impl Caption {
+    fn discard(&mut self, count: usize) {
+        if count == 0 {
+            return;
+        }
+        self.len = self.len.saturating_sub(count);
+        for i in 0..=self.len {
+            let value = self.bytes.get(i + count).copied().unwrap_or(0);
+            if let Some(byte) = self.bytes.get_mut(i) {
+                *byte = value;
+            }
+        }
+    }
+}
+
 impl Canvas<'_> {
     #[inline(never)]
     fn caption(&mut self, op: Op, y: i32, line: &Caption) -> i32 {
@@ -106,53 +122,54 @@ impl Canvas<'_> {
         )
     }
 
+    // The driver consumes a NUL-terminated caption synchronously. Temporarily
+    // terminate each measured prefix and keep the unprinted suffix in place.
+    fn prefix(&mut self, op: Op, y: i32, line: &mut Caption, end: usize) -> i32 {
+        let Some(next) = line.bytes.get_mut(end) else {
+            return self.caption(op, y, line);
+        };
+        let saved = core::mem::take(next);
+        let result = self.caption(op, y, line);
+        if let Some(next) = line.bytes.get_mut(end) {
+            *next = saved;
+        }
+        result
+    }
+
     #[inline(never)]
-    fn wrap(&mut self, mut text: &[u8], y: i32, step: i32, rows: i32) {
+    fn wrap(&mut self, line: &mut Caption, y: i32, step: i32, rows: i32) {
         let width = i32::from(self.width) - 24;
         for row in 0..rows {
-            while let Some(rest) = text.strip_prefix(b" ") {
-                text = rest;
-            }
-            if matches!(text.first(), None | Some(0)) {
+            let spaces = line.bytes.iter().take_while(|&&b| b == b' ').count();
+            line.discard(spaces);
+            if line.len == 0 {
                 break;
             }
-            let mut line = Caption::default();
             let mut space = 0;
-            let mut consumed = 0;
-            for &byte in text {
-                if byte == 0 || line.full() {
+            let mut end = line.len;
+            let mut consumed = end;
+            for i in 0..line.len {
+                let Some(&byte) = line.bytes.get(i) else {
                     break;
-                }
+                };
                 if byte == b'\n' {
-                    consumed += 1;
+                    end = i;
+                    consumed = i + 1;
                     break;
                 }
-                line.push(byte);
-                consumed += 1;
-                if self.caption(Op::Measure, 0, &line) > width {
-                    if space != 0 {
-                        if let Some(c) = line.bytes.get_mut(space) {
-                            *c = 0;
-                        }
-                        consumed = space + 1;
-                    } else if line.len > 1 {
-                        consumed -= 1;
-                        if let Some(c) = line.bytes.get_mut(consumed) {
-                            *c = 0;
-                        }
-                    }
+                if self.prefix(Op::Measure, 0, line, i + 1) > width {
+                    end = if space != 0 { space } else { i.max(1) };
+                    consumed = end + usize::from(space != 0);
                     break;
                 }
                 if byte == b' ' {
-                    space = consumed - 1;
+                    space = i;
                 }
             }
-            self.caption(Op::Text, y + row * step, &line);
-            let Some(rest) = text.get(consumed..) else {
-                break;
-            };
-            text = rest;
+            self.prefix(Op::Text, y + row * step, line, end);
+            line.discard(consumed);
         }
+        line.clear();
     }
 
     #[inline(never)]
@@ -175,7 +192,9 @@ impl Canvas<'_> {
             Restoring => b"Checking restored firmware",
             Failed => b"Update failed",
         };
-        self.wrap(phase, 70, 14, 2);
+        let mut line = Caption::default();
+        line.append(phase);
+        self.wrap(&mut line, 70, 14, 2);
         self.font(9);
         self.color(MUTED);
         let note: &[u8] = match view.phase {
@@ -184,9 +203,9 @@ impl Canvas<'_> {
             Restoring => b"Checking the restored firmware",
             _ => b"",
         };
-        self.wrap(note, 102, 12, 2);
+        line.append(note);
+        self.wrap(&mut line, 102, 12, 2);
 
-        let mut line = Caption::default();
         if !failed {
             let width = i32::from(self.width) - 24;
             self.shape(Op::Outline, (12, 164), (width, 16), LINE);
@@ -216,7 +235,7 @@ impl Canvas<'_> {
         } else {
             self.color(TEXT);
         }
-        self.wrap(&line.bytes, 216, 12, 4);
+        self.wrap(&mut line, 216, 12, 4);
     }
 }
 
