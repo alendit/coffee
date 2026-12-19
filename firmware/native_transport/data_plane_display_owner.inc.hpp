@@ -194,8 +194,7 @@ struct DisplayTaskState {
     } update;
     M5Canvas canvas{&M5.Display};
     TickType_t last_frame = 0;
-    uint64_t cycle_started = 0, render_done = 0, finished = 0;
-    uint64_t previous_cycle = 0, previous_present = 0;
+    uint64_t render_done = 0, finished = 0;
     DisplayTaskState() = default;
     DisplayTaskState(const DisplayTaskState &) = delete;
     DisplayTaskState &operator=(const DisplayTaskState &) = delete;
@@ -275,10 +274,17 @@ static __attribute__((noinline)) DisplayTaskState *display_open(
     return task;
 }
 
+extern "C" {
+void coffee_panel_cycle_locked(uint64_t);
+bool coffee_panel_finish_locked(coffee_data_plane_status_t *, uint64_t, uint64_t, bool);
+void coffee_panel_plan_locked(coffee_data_plane_status_t *, coffee_display_timing::PowerReason, bool);
+void coffee_panel_sleep_locked(coffee_data_plane_status_t *, const coffee_display_timing::Input *, uint64_t);
+void coffee_panel_wake_locked(coffee_data_plane_status_t *, uint64_t);
+}
+
 extern "C" void *coffee_panel_service(void *workspace,
                                        coffee_display_timing::Exchange *turn) {
     using coffee_display_timing::Operation;
-    using coffee_display_timing::PowerReason;
     if (!workspace) return display_open(turn->audio);
     auto *task = static_cast<DisplayTaskState *>(workspace);
     auto *render_state = &task->render;
@@ -290,15 +296,10 @@ extern "C" void *coffee_panel_service(void *workspace,
         return nullptr;
     case Operation::Refresh: {
         vTaskDelayUntil(&task->last_frame, pdMS_TO_TICKS(200));
-        const uint64_t cycle_started = task->cycle_started = now_us();
+        const uint64_t cycle_started = now_us();
         portENTER_CRITICAL(&s_lock);
-        ++s_display_profile.cycles;
-        if (task->previous_cycle) {
-            unsigned bucket = (cycle_started - task->previous_cycle) / 5000;
-            ++s_display_profile.cycle_intervals[bucket < 64 ? bucket : 63];
-        }
+        coffee_panel_cycle_locked(cycle_started);
         portEXIT_CRITICAL(&s_lock);
-        task->previous_cycle = cycle_started;
         display_refresh_model(*render_state);
         display_sound_sample(turn->audio, render_state->input,
                              render_state->frame.view == COFFEE_DISPLAY_BREW);
@@ -397,33 +398,23 @@ extern "C" void *coffee_panel_service(void *workspace,
     case Operation::Clock:
         turn->utc = time(nullptr);
         break;
-    case Operation::Power: {
+    case Operation::Power:
         portENTER_CRITICAL(&s_lock);
-        if (turn->manual) ++s_status.display_manual_wakes;
-        coffee_text_copy(s_status.display_power_reason,
-            sizeof(s_status.display_power_reason), coffee_display_timing::reason_name(turn->reason));
+        coffee_panel_plan_locked(&s_status, turn->reason, turn->manual);
         portEXIT_CRITICAL(&s_lock);
-        if (turn->reason == PowerReason::Idle) {
-            if (input.awake) {
-                M5.Display.sleep();
-                coffee_panel_power(false);
-                portENTER_CRITICAL(&s_lock);
-                s_status.display_awake = 0;
-                ++s_status.display_sleep_transitions;
-                s_status.display_last_sleep_us = now_us();
-                const uint64_t uart_age_ms = coffee_display_timing::age_us(
-                    input.uart, input.now) / 1000ULL;
-                s_status.display_last_sleep_uart_age_ms =
-                    input.uart == 0 || uart_age_ms > UINT32_MAX ?
-                        UINT32_MAX : static_cast<uint32_t>(uart_age_ms);
-                portEXIT_CRITICAL(&s_lock);
-            }
-            portENTER_CRITICAL(&s_lock);
-            ++s_status.display_stale_skipped;
-            portEXIT_CRITICAL(&s_lock);
-        }
         break;
-    }
+    case Operation::Sleep:
+        M5.Display.sleep();
+        coffee_panel_power(false);
+        portENTER_CRITICAL(&s_lock);
+        coffee_panel_sleep_locked(&s_status, &input, now_us());
+        portEXIT_CRITICAL(&s_lock);
+        break;
+    case Operation::Sleeping:
+        portENTER_CRITICAL(&s_lock);
+        ++s_status.display_stale_skipped;
+        portEXIT_CRITICAL(&s_lock);
+        break;
     case Operation::Compare:
         turn->unchanged = render_state->machine.graph_sequence == render_state->graph_sequence &&
             memcmp(&render_state->frame, &render_state->previous_frame, sizeof(render_state->frame)) == 0;
@@ -452,19 +443,17 @@ extern "C" void *coffee_panel_service(void *workspace,
         if (input.stale) canvas.drawCircle(canvas.width() - 90, 23, 3, kDisplayAmber);
         break;
     }
-    case Operation::Present:
+    case Operation::Rendered:
         task->render_done = now_us();
-        if (!input.awake) {
-            // Compose a complete frame before waking the panel. A failed UI
-            // acquisition must not expose an uninitialized canvas.
-            M5.Display.wakeup();
-            coffee_panel_power(true);
-            portENTER_CRITICAL(&s_lock);
-            s_status.display_awake = 1;
-            ++s_status.display_wake_transitions;
-            s_status.display_last_wake_us = now_us();
-            portEXIT_CRITICAL(&s_lock);
-        }
+        break;
+    case Operation::Wake:
+        M5.Display.wakeup();
+        coffee_panel_power(true);
+        portENTER_CRITICAL(&s_lock);
+        coffee_panel_wake_locked(&s_status, now_us());
+        portEXIT_CRITICAL(&s_lock);
+        break;
+    case Operation::Present:
         M5.Display.startWrite();
         canvas.pushSprite(0, 0);
         M5.Display.endWrite();
@@ -474,42 +463,21 @@ extern "C" void *coffee_panel_service(void *workspace,
     case Operation::Installed:
         coffee_update_present(task->update.status.transaction_id);
         break;
-    case Operation::Record: {
-        const uint64_t finished = task->finished;
-        const uint64_t cycle_started = task->cycle_started;
-        const uint64_t render_done = task->render_done;
-        uint64_t render_us = render_done - cycle_started;
-        uint64_t push_us = finished - render_done;
+    case Operation::Record:
         portENTER_CRITICAL(&s_lock);
-        ++s_status.display_renders;
-        ++s_display_profile.presentations;
-        s_display_profile.prepare_us += render_us;
-        s_display_profile.push_us += push_us;
-        unsigned bucket = render_us / 5000;
-        ++s_display_profile.prepare_times[bucket < 64 ? bucket : 63];
-        bucket = push_us / 5000;
-        ++s_display_profile.push_times[bucket < 64 ? bucket : 63];
-        if (task->previous_present) {
-            bucket = (finished - task->previous_present) / 5000;
-            ++s_display_profile.present_intervals[bucket < 64 ? bucket : 63];
-        }
-        task->previous_present = finished;
-        s_status.display_ui_stale = input.stale ? 1 : 0;
-        s_status.last_render_us = render_us;
-        s_status.last_push_us = push_us;
-        if (render_us > s_status.max_render_us) s_status.max_render_us = render_us;
-        if (push_us > s_status.max_push_us) s_status.max_push_us = push_us;
-        if (finished - cycle_started >= 200000ULL) {
-            ++s_status.display_skipped;
-            task->last_frame = xTaskGetTickCount();
-        }
+        turn->result = coffee_panel_finish_locked(&s_status, task->render_done,
+                                                  task->finished, input.stale);
         portEXIT_CRITICAL(&s_lock);
+        break;
+    case Operation::Published:
         if (display_capture_take(portMAX_DELAY)) {
-            coffee_display_capture_present_locked(finished);
+            coffee_display_capture_present_locked(task->finished);
             xSemaphoreGive(s_display_capture_mutex);
         }
         break;
-    }
+    case Operation::Rebase:
+        task->last_frame = xTaskGetTickCount();
+        break;
     case Operation::Capture:
         coffee_display_capture_service(&canvas, input.awake);
         break;

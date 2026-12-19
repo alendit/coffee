@@ -254,7 +254,6 @@ static void publish_frame(uint16_t color) {
     coffee_layout_parse_end();
 }
 static coffee_machine_snapshot_t s_snapshot = {};
-static coffee_display_profile_t s_display_profile = {};
 #define COFFEE_RECIPE_FIXTURE 1
 #include "shot_recipes.hpp"
 ShotRecipes s_recipes;
@@ -784,7 +783,20 @@ static void run_case(bool sleeping, bool stale = false,
     g_publish_after_frame_start = publish_after_frame_start;
     g_publish_during_acquire = publish_during_acquire;
     g_inject_remote_wake = false;
+    coffee_display_profile_t before = {}, after = {};
+    coffee_panel_profile_locked(&before, g_now);
     run_panel();
+    coffee_panel_profile_locked(&after, g_now);
+    assert(after.at_us == g_now);
+    const auto pushes = static_cast<unsigned>(M5.Display.pushes);
+    assert(after.presentations - before.presentations == pushes);
+    assert(after.cycles - before.cycles >= after.presentations - before.presentations);
+    unsigned prepared = 0, pushed = 0;
+    for (unsigned i = 0; i < 64; ++i) {
+        prepared += after.prepare_times[i] - before.prepare_times[i];
+        pushed += after.push_times[i] - before.push_times[i];
+    }
+    assert(prepared == pushes && pushed == pushes);
 
     const int expected_frames = publish_after_frame_start || g_advance_to_morning ? 2 : 1;
     assert(g_render_count == expected_frames);

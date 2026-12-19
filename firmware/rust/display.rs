@@ -24,6 +24,8 @@ mod model_adapter;
 mod number;
 #[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
 mod observe;
+mod presentation;
+mod presentation_adapter;
 #[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
 mod projection;
 #[cfg(any(target_arch = "xtensa", feature = "screen-host"))]

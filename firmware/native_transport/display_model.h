@@ -193,6 +193,7 @@ void coffee_display_graph_extend(coffee_display_frame_t *, uint32_t);
 #endif
 bool coffee_data_plane_display_model(coffee_display_model_t *model);
 void coffee_data_plane_display_context(const coffee_display_frame_t *frame);
+void coffee_panel_profile_locked(coffee_display_profile_t *profile, uint64_t now);
 void coffee_data_plane_display_profile(coffee_display_profile_t *profile);
 #ifdef __cplusplus
 }

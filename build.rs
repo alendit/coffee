@@ -177,6 +177,7 @@ const RECORDS: &[(&str, &str)] = &[
     ("display_observation", "Observation"),
     ("display_window", "Window"),
     ("display_model", "Model"),
+    ("display_profile", "DisplayProfile"),
     ("display_projection", "DisplayProjection"),
     ("display_transition", "DisplayTransition"),
 ];

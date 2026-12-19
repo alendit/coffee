@@ -166,7 +166,6 @@ static_assert(sizeof(coffee_display_ui_graph_t) ==
               COFFEE_DISPLAY_UI_GRAPH_TRACE_BYTES +
                   5U * COFFEE_DISPLAY_UI_GRAPH_BINS,
               "compact display traces must fit the bounded graph sidecar");
-coffee_display_profile_t s_display_profile = {};
 portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 
 void pump_strength_notify_worker() {

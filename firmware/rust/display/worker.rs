@@ -37,6 +37,12 @@ enum Operation {
     Installed,
     Record,
     Capture,
+    Sleep,
+    Sleeping,
+    Rendered,
+    Wake,
+    Rebase,
+    Published,
 }
 
 #[derive(Default)]
@@ -98,6 +104,17 @@ impl<'a> Panel<'a> {
         unsafe { self.turn.update.as_mut() }
     }
 
+    // A failed acquisition must leave the panel asleep. Only a fully
+    // composed layout or overlay reaches this point.
+    fn present(&mut self) -> Option<()> {
+        self.perform(Operation::Rendered)?;
+        if !self.turn.input.awake {
+            self.perform(Operation::Wake)?;
+            self.turn.input.awake = true;
+        }
+        self.perform(Operation::Present)
+    }
+
     fn perform(&mut self, operation: Operation) -> Option<()> {
         self.turn.operation = operation;
         let ptr = self.workspace.as_ptr();
@@ -142,7 +159,11 @@ impl Owner {
         }
         panel.perform(Power)?;
         if panel.turn.reason == Reason::Idle {
-            panel.turn.input.awake = false;
+            if panel.turn.input.awake {
+                panel.perform(Sleep)?;
+                panel.turn.input.awake = false;
+            }
+            panel.perform(Sleeping)?;
             return panel.perform(Capture);
         }
 
@@ -157,7 +178,7 @@ impl Owner {
         if plan.draw == Draw::Overlay {
             presented = true;
             let installing = panel.update()?.paint(overlay?);
-            panel.perform(Present)?;
+            panel.present()?;
             coffee_display_applied(&mut self.display, OVERLAY, 0, false);
             if installing {
                 panel.perform(Installed)?;
@@ -173,7 +194,11 @@ impl Owner {
                 panel.perform(Layout)?;
             }
             panel.perform(Remember)?;
-            panel.perform(if unchanged { Skip } else { Present })?;
+            if unchanged {
+                panel.perform(Skip)?;
+            } else {
+                panel.present()?;
+            }
             self.signature = panel.turn.signature;
             coffee_display_applied(
                 &mut self.display,
@@ -182,9 +207,12 @@ impl Owner {
                 panel.turn.input.stale,
             );
         }
-        panel.turn.input.awake = true;
         if presented {
             panel.perform(Record)?;
+            if panel.turn.result {
+                panel.perform(Rebase)?;
+            }
+            panel.perform(Published)?;
         }
         panel.perform(Capture)
     }

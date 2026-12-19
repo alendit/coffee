@@ -32,10 +32,6 @@ struct ScheduleClock {
 };
 #endif
 
-inline uint64_t age_us(uint64_t timestamp, uint64_t now) {
-    return now >= timestamp ? now - timestamp : 0;
-}
-
 extern "C" bool coffee_display_ui_stale(bool available);
 
 enum class PowerReason : uint8_t { Idle, Uart, Manual, Ota, Restoring, KeptAwake };
@@ -49,7 +45,7 @@ enum class Operation : uint8_t {
     Open, Refresh, Speaker, Inspect, LockUi, Begin, Configure, Allocate,
     Restore, Reject, Clear, Commit, UnlockUi, Invalidate, PushBlank, Inputs,
     Clock, Power, Compare, Acquire, Remember, Skip,
-    Layout, Present, Installed, Record, Capture
+    Layout, Present, Installed, Record, Capture, Sleep, Sleeping, Rendered, Wake, Rebase, Published
 };
 struct Audio {
     uint64_t now, received, admission, extraction;
@@ -104,17 +100,6 @@ extern "C" Plan coffee_display_plan(DisplayOwner *, const Input *);
 extern "C" void coffee_display_applied(DisplayOwner *, Event, uint32_t generation, bool stale);
 
 #endif
-
-inline const char *reason_name(PowerReason reason) {
-    switch (reason) {
-        case PowerReason::Uart: return "uart";
-        case PowerReason::Manual: return "manual";
-        case PowerReason::Ota: return "ota";
-        case PowerReason::Restoring: return "restoring_ui";
-        case PowerReason::KeptAwake: return "sleep_disabled";
-        default: return "uart_idle";
-    }
-}
 
 }  // namespace coffee_display_timing
 #endif

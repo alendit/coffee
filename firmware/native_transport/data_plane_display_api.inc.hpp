@@ -17,8 +17,7 @@ extern "C" void coffee_data_plane_display_context(const coffee_display_frame_t *
 
 extern "C" void coffee_data_plane_display_profile(coffee_display_profile_t *profile) {
     portENTER_CRITICAL(&s_lock);
-    *profile = s_display_profile;
-    profile->at_us = now_us();
+    coffee_panel_profile_locked(profile, now_us());
     portEXIT_CRITICAL(&s_lock);
 }
 
