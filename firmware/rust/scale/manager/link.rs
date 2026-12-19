@@ -115,6 +115,31 @@ impl Manager<'_> {
         }
     }
 
+    fn connection_failure(&mut self, stage: u32, status: i32) {
+        self.turn.result = status;
+        self.io(RETRY);
+        with_lifecycle(|owner| owner.report(stage, status));
+    }
+
+    pub(super) fn dial(&mut self) {
+        use super::super::lifecycle::{CONNECT_CALL, discovery::Peer};
+        let generation = self.processor.new_generation();
+        if !with_lifecycle(|owner| owner.begin_attempt(generation)) {
+            return;
+        }
+        self.turn.generation = generation;
+        let peer = Peer {
+            kind: self.turn.address_type,
+            bytes: self.turn.address,
+        };
+        let status = self.io(CONNECT);
+        if status == 0 {
+            with_lifecycle(|owner| owner.dial_started(generation, peer));
+        } else if with_lifecycle(|owner| owner.finish_connection(u16::MAX, generation, false)) {
+            self.connection_failure(CONNECT_CALL, status);
+        }
+    }
+
     fn connected(&mut self) -> bool {
         use super::super::lifecycle::{CONNECT_EVENT, DISCOVERING, MTU_EXCHANGE};
         let status = self.turn.link.status;
@@ -138,9 +163,7 @@ impl Manager<'_> {
             true
         });
         if accepted && status != 0 {
-            self.turn.result = status;
-            self.io(RETRY);
-            with_lifecycle(|owner| owner.report(CONNECT_EVENT, status));
+            self.connection_failure(CONNECT_EVENT, status);
         }
         accepted && status == 0
     }

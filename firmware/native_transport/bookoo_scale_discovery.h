@@ -24,7 +24,9 @@ bool coffee_scale_configure_locked(const ble_addr_t *peer);
 bool coffee_scale_selected_locked(ble_addr_t *out);
 // Both outputs are zero when no peer is attached.
 bool coffee_scale_peer_locked(uint8_t *type, uint8_t address[6]);
+#ifndef __XTENSA__
 void coffee_scale_dial_started_locked(uint32_t generation, const ble_addr_t *peer);
+#endif
 uint8_t coffee_scale_candidates_locked(scale_candidate_t out[COFFEE_BLE_MAX_CANDIDATES],
     uint32_t *generation);
 bool coffee_scale_reserve_scan_locked(void);

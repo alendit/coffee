@@ -20,12 +20,6 @@ static void startup_deadline_callback(void *argument) {
     expire_startup_at_deadline();
 }
 
-static void set_runtime_error(coffee_scale_owner_stage_t stage, int error) {
-    portENTER_CRITICAL(&owner_mux);
-    coffee_scale_lifecycle_report_locked(stage, error);
-    portEXIT_CRITICAL(&owner_mux);
-}
-
 static void format_address(const uint8_t address[6], char output[18]) {
     static const char hex[] = "0123456789ABCDEF";
     for (unsigned i = 0; i < 6; ++i) {
@@ -90,29 +84,4 @@ static void request_connection(coffee_radio_turn_t *turn, const ble_addr_t *peer
     turn->dial = true;
     turn->address_type = peer->type;
     memcpy(turn->address, peer->val, sizeof(turn->address));
-}
-
-static void begin_connect(const ble_addr_t *peer, uint32_t generation) {
-    if (peer == NULL) return;
-    portENTER_CRITICAL(&owner_mux);
-    if (!coffee_scale_lifecycle_begin_attempt_locked(generation)) {
-        portEXIT_CRITICAL(&owner_mux);
-        return;
-    }
-    portEXIT_CRITICAL(&owner_mux);
-    int result = ble_gap_connect(own_address_type, peer, COFFEE_BLE_CONNECT_MS,
-                                 NULL, gap_event,
-                                 (void *)(uintptr_t)generation);
-    if (result != 0) {
-        portENTER_CRITICAL(&owner_mux);
-        bool current = coffee_scale_finish_connection_locked(BLE_HS_CONN_HANDLE_NONE, generation, false);
-        portEXIT_CRITICAL(&owner_mux);
-        if (!current) return;
-        begin_reconnect(result);
-        set_runtime_error(COFFEE_SCALE_STAGE_CONNECT_CALL, result);
-        return;
-    }
-    portENTER_CRITICAL(&owner_mux);
-    coffee_scale_dial_started_locked(generation, peer);
-    portEXIT_CRITICAL(&owner_mux);
 }

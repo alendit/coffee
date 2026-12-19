@@ -70,7 +70,9 @@ typedef struct {
 extern "C" {
 #endif
 uint64_t coffee_scale_startup_timeout_us(void);
+#ifndef __XTENSA__
 bool coffee_scale_lifecycle_begin_attempt_locked(uint32_t generation);
+#endif
 bool coffee_scale_lifecycle_pending_locked(uint32_t generation);
 // Detached view. Read and consume while holding the BLE owner lock.
 typedef struct {
@@ -89,7 +91,9 @@ bool coffee_scale_notify_locked(uint32_t generation, uint16_t connection,
     uint16_t attribute, size_t length, bool present);
 void coffee_scale_notify_failed_locked(bool copied);
 void coffee_scale_notifications_locked(coffee_scale_notifications_t *out);
+#ifndef __XTENSA__
 bool coffee_scale_finish_connection_locked(uint16_t handle, uint32_t generation, bool success);
+#endif
 bool coffee_scale_record_mtu_locked(uint16_t handle, uint32_t generation,
     uint16_t channel, uint16_t att, uint16_t mtu, uint64_t received);
 uint16_t coffee_scale_peer_mtu_locked(uint16_t handle, uint32_t generation,
@@ -106,7 +110,6 @@ void coffee_scale_drops_locked(uint32_t *callbacks, uint32_t *advertisements);
 void coffee_scale_detach_losses_locked(uint32_t *cursor, uint64_t *first, uint64_t *last);
 void coffee_scale_lifecycle_snapshot_locked(coffee_scale_lifecycle_snapshot_t *out);
 coffee_scale_owner_state_t coffee_scale_lifecycle_state_locked(void);
-void coffee_scale_lifecycle_report_locked(uint32_t stage, int32_t error);
 bool coffee_scale_lifecycle_request_start_locked(uint64_t now);
 void coffee_scale_lifecycle_start_error_locked(int32_t error, uint64_t now);
 uint64_t coffee_scale_lifecycle_remaining_locked(uint64_t now);

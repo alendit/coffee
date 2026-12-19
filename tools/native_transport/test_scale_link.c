@@ -5,7 +5,7 @@
 #include <string.h>
 #include "scale_host.h"
 
-enum { EARLY, LOCAL, PEER, EXPIRED, FAILED, CONNECT_FAILED, DISCONNECTED };
+enum { EARLY, LOCAL, PEER, EXPIRED, FAILED, CALL_FAILED, CONNECT_FAILED, DISCONNECTED };
 static unsigned scenario, waits, cursor, stages, retries, probes, ready;
 static coffee_radio_handles_t seen;
 
@@ -193,6 +193,15 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
         assert(event->request_id == 1 && event->generation == 42);
         ++tares;
         return 0;
+    case COFFEE_RADIO_REQUEST:
+        if (scenario != CALL_FAILED || retries) return 0;
+        scale_select();
+        turn->dial = true;
+        return 1;
+    case COFFEE_RADIO_CONNECT:
+        assert(!owner_mux && scenario == CALL_FAILED);
+        assert(coffee_scale_lifecycle_pending_locked(turn->generation));
+        return BROKEN;
     case COFFEE_RADIO_CALLBACK:
         turn->source = (coffee_radio_source_t){
             .connection = 8, .generation = 42, .connected = true,
@@ -346,9 +355,10 @@ int main(void) {
             assert(status.reset_state == COFFEE_BOOKOO_TIMER_COMMAND_ERROR);
         }
         assert(streams == ready);
-        if (scenario == CONNECT_FAILED) {
+        if (scenario == CALL_FAILED || scenario == CONNECT_FAILED) {
             assert(retries == 1 && !ready && !stages);
-            assert(scale_view().runtime_stage == COFFEE_SCALE_STAGE_CONNECT_EVENT);
+            assert(scale_view().runtime_stage == (scenario == CALL_FAILED ?
+                COFFEE_SCALE_STAGE_CONNECT_CALL : COFFEE_SCALE_STAGE_CONNECT_EVENT));
             assert(scale_view().runtime_error == BROKEN);
         } else if (scenario <= PEER) {
             assert(!retries && ready == 1 && stages == 7 && probes == 3);

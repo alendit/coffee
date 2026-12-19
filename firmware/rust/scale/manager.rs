@@ -81,8 +81,7 @@ impl Manager<'_> {
             self.callback();
             self.link();
             if self.turn.dial != 0 {
-                self.turn.generation = self.processor.new_generation();
-                self.io(CONNECT);
+                self.dial();
             }
         }
     }

@@ -29,6 +29,8 @@ const CONNECT_STAGE: u32 = 6;
 #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
 pub(super) const MTU_EXCHANGE: u32 = 7;
 #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+pub(super) const CONNECT_CALL: u32 = 14;
+#[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
 pub(super) const CONNECT_EVENT: u32 = 15;
 pub(super) const SERVICE: u32 = 8;
 #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]

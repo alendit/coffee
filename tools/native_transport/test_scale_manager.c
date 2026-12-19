@@ -91,7 +91,7 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
     case COFFEE_RADIO_REQUEST:
         assert(timers == 1 + 3 * rearms);
         if (expire == 4) return 0;
-        if (!requests++) turn->dial = true;
+        if (!requests++) { scale_select(); turn->dial = true; }
         return 1;
     case COFFEE_RADIO_CALLBACK:
         assert(timers == 2 + 3 * rearms);
@@ -104,13 +104,14 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
         }
         if (callbacks++ == COFFEE_RADIO_CALLBACKS) {
             assert(turn->sequence == 6);
+            scale_select();
             turn->dial = true;
         }
         return 1;
     case COFFEE_RADIO_CONNECT:
         ++connections;
         assert(turn->generation == connections);
-        scale_connect_as(7, connections);
+        scale_complete(7, connections);
         return 0;
     case COFFEE_RADIO_CLOCK:
         if (wakes == 6) turn->now_us = 2700003;

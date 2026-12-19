@@ -41,6 +41,7 @@ extern "C" fn coffee_scale_startup_timeout_us() -> u64 {
     STARTUP_US
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_lifecycle_begin_attempt_locked(generation: u32) -> bool {
     unsafe { locked(|o| o.begin_attempt(generation)) }
@@ -72,11 +73,6 @@ unsafe extern "C" fn coffee_scale_lifecycle_take_connection_attempt_locked(
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_lifecycle_state_locked() -> u32 {
     unsafe { locked(|o| o.view.status.state) }
-}
-
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_scale_lifecycle_report_locked(stage: u32, error: i32) {
-    unsafe { locked(|o| o.report(stage, error)) }
 }
 
 #[unsafe(no_mangle)]
@@ -235,6 +231,7 @@ unsafe extern "C" fn coffee_scale_sample_locked(out: &mut MaybeUninit<super::Sna
     out.write(unsafe { locked(|o| o.snapshot()) });
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_finish_connection_locked(
     handle: u16,

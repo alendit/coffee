@@ -234,8 +234,8 @@ int coffee_scale_service(uint8_t command, coffee_radio_turn_t *turn,
     case COFFEE_RADIO_CONNECT: {
         ble_addr_t peer = { .type = turn->address_type };
         memcpy(peer.val, turn->address, sizeof(peer.val));
-        begin_connect(&peer, turn->generation);
-        break;
+        return ble_gap_connect(own_address_type, &peer, COFFEE_BLE_CONNECT_MS,
+            NULL, gap_event, (void *)(uintptr_t)turn->generation);
     }
     case COFFEE_RADIO_CLOCK:
         turn->now_us = (uint64_t)esp_timer_get_time();

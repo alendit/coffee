@@ -10,7 +10,7 @@ static inline coffee_scale_lifecycle_snapshot_t scale_view(void) {
     return view;
 }
 
-static inline void scale_connect_as(uint16_t handle, uint32_t generation) {
+static inline void scale_select(void) {
     if (coffee_scale_lifecycle_state_locked() == COFFEE_SCALE_DISABLED) {
         assert(coffee_scale_lifecycle_request_start_locked(1));
         assert(coffee_scale_lifecycle_begin_activation_locked(2));
@@ -21,7 +21,9 @@ static inline void scale_connect_as(uint16_t handle, uint32_t generation) {
         assert(coffee_scale_lifecycle_on_sync_locked(5));
     assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_CONNECTING,
         COFFEE_SCALE_STAGE_CONNECT, 6));
-    assert(coffee_scale_lifecycle_begin_attempt_locked(generation));
+}
+
+static inline void scale_complete(uint16_t handle, uint32_t generation) {
     assert(coffee_scale_finish_connection_locked(handle, generation, true));
     assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_DISCOVERING,
         COFFEE_SCALE_STAGE_MTU_EXCHANGE, 7));
@@ -31,6 +33,12 @@ static inline void scale_connect_as(uint16_t handle, uint32_t generation) {
         COFFEE_SCALE_STAGE_SUBSCRIBE, 9));
     assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_READY,
         COFFEE_SCALE_STAGE_NOTIFY, 10));
+}
+
+static inline void scale_connect_as(uint16_t handle, uint32_t generation) {
+    scale_select();
+    assert(coffee_scale_lifecycle_begin_attempt_locked(generation));
+    scale_complete(handle, generation);
 }
 
 static inline void scale_connect(void) { scale_connect_as(7, 1); }

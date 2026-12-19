@@ -57,10 +57,6 @@ class NativeOwnerSeamTests(unittest.TestCase):
             self.assertIn('"%s"' % stage, DATA_PLANE)
 
     def test_connect_call_and_connect_event_failures_have_distinct_status_stages(self):
-        call = function_body(NATIVE, "static void begin_connect(")
-        call_error = call.index("set_runtime_error(COFFEE_SCALE_STAGE_CONNECT_CALL, result)")
-        self.assertLess(call.index("begin_reconnect(result)"), call_error)
-
         names = function_body(NATIVE, "static mp_obj_t stage_name(")
         self.assertIn('COFFEE_SCALE_STAGE_CONNECT_CALL: name = "connect_call"', names)
         self.assertIn('COFFEE_SCALE_STAGE_CONNECT_EVENT: name = "connect_event"', names)
@@ -68,9 +64,6 @@ class NativeOwnerSeamTests(unittest.TestCase):
         self.assertIn("MP_QSTR_last_error_stage, stage_name(runtime_stage)", status)
 
     def test_mtu_setup_precedes_discovery_and_fences_each_connection_generation(self):
-        connect = function_body(NATIVE, "static void begin_connect(")
-        self.assertIn("(void *)(uintptr_t)generation", connect)
-
         callback = function_body(NATIVE,
             "static int setup_mtu_callback(uint16_t connection,")
         self.assertIn("EVENT_SETUP_MTU_COMPLETE", callback)
