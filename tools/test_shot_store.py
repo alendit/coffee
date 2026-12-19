@@ -659,7 +659,6 @@ int main() {
                 extract_function(data_plane_source, 'extern "C" void coffee_brew_leave('),
                 '#include "data_plane_record_clock.inc.hpp"',
                 '#include "data_plane_record_queue.inc.hpp"',
-                '#include "data_plane_temperature_learning_storage.inc.hpp"',
                 '#include "data_plane_shot_store_events.inc.hpp"',
             ))
             fit_types = '#include "shot_storage.hpp"\n'
@@ -667,7 +666,6 @@ int main() {
 #include "coffee_text.h"
 static ShotStorage storage = {};
 coffee_shot_store_t &test_database() { return storage.db; }
-static coffee_temperature_learning_state_t s_temperature_learning_state = {};
 static coffee_data_plane_status_t s_status = {};
 static coffee_machine_snapshot_t s_snapshot = {};
 static uint32_t s_test_history_wakes = 0;
@@ -697,11 +695,9 @@ static uint32_t uxQueueSpacesAvailable(void *) { abort(); }
 static void record_first_shot_store_failure(int, int) { abort(); }
 static void set_shot_store_health(uint8_t, const char *) { abort(); }
 void coffee_data_plane_control_owner_wake_ui() { ++s_test_history_wakes; }
-static void set_temperature_learning_status(
-    const coffee_temperature_learning_state_t *state, bool loaded,
-    const char *error) {
-    if (state != nullptr) s_temperature_learning_state = *state;
-    coffee_learning_load_locked(state,loaded,error);
+extern "C" void coffee_slot_lock(bool enter) {
+    if (enter) { portENTER_CRITICAL(&s_lock); }
+    else { portEXIT_CRITICAL(&s_lock); }
 }
 '''
             fit_bridge = r'''
@@ -711,12 +707,11 @@ int coffee_data_plane_process_shot_event(
     if (store == nullptr || event == nullptr || state == nullptr) return -1;
     const uint32_t revision_before = s_status.shot_history_revision;
     if (store != &storage.db) return -1;
-    s_temperature_learning_state = *state;
     const bool processed = deliver_shot(storage, event);
     if (coffee_db_fit_pending(&storage.db)) {
         // A second close and a stale arena cannot consume the first fit.
         if (coffee_db_fit_begin(&storage.db, &storage.query, sizeof(storage.query), event) ||
-            coffee_db_fit_next(&storage.db, nullptr, false) >= 0 ||
+            coffee_db_fit_next(&storage.db, nullptr) >= 0 ||
             !coffee_db_fit_pending(&storage.db)) return 0;
     }
     while (coffee_db_fit_pending(&storage.db)) {
@@ -729,7 +724,18 @@ int coffee_data_plane_process_shot_event(
                 &q.temperature_learning) != SQLITE_BUSY ||
             coffee_shot_store_stop_learning_load(&storage.db,
                 &q.stop_learning) != SQLITE_BUSY) return 0;
-        temperature_fit_after_close(storage);
+        if (coffee_db_fit_next(&storage.db, &storage.query) == SQLITE_OK) {
+            coffee_temperature_learning_state_t committed = {};
+            if (coffee_shot_store_temperature_learning_load(&storage.db, &committed) != SQLITE_OK)
+                return 0;
+            coffee_temperature_learning_runtime_status_t visible = {};
+            coffee_learning_read_locked(&visible);
+            if (!visible.loaded || visible.error[0] || visible.revision != committed.revision ||
+                visible.heater_gain_micro_c_s != committed.heater_gain_micro_c_s ||
+                visible.heater_delay_ms != committed.heater_delay_ms ||
+                strcmp(visible.thermal_fit_shot_id, committed.thermal_fit_shot_id)) return 0;
+            *state = committed;
+        }
     }
     if (strcmp(event->start.id, "e2e-shot-1") == 0) {
         if (event->type == COFFEE_SHOT_EVENT_SAMPLE ||
@@ -751,7 +757,6 @@ int coffee_data_plane_process_shot_event(
             s_test_e2e_tail_revision_seen = true;
         }
     }
-    *state = s_temperature_learning_state;
     return processed ? 1 : 0;
 }
 bool coffee_data_plane_history_revision_witness() {

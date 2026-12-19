@@ -66,7 +66,7 @@ void storage_shot_service(ShotStorage &storage, StorageTurn &turn) {
             break;
         case Work::Fit:
             storage_set_operation("thermal-fit");
-            temperature_fit_after_close(storage);
+            coffee_db_fit_next(&storage.db, &storage.query);
             turn.done = true;
             break;
         case Work::Query:

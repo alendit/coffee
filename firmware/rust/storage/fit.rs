@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 use super::{
     history::Window,
-    learning::{DELAY_UNIDENTIFIABLE, MODE_PREEMPTED, SEED_DELAY_MS, STORAGE_ERROR},
+    learning::{DELAY_UNIDENTIFIABLE, SEED_DELAY_MS},
     sqlite_adapter::Store,
 };
 use crate::{
@@ -14,11 +14,11 @@ use crate::{
     thermal::{Workspace, trial::*},
 };
 
+include!(concat!(env!("OUT_DIR"), "/calibration_constants.rs"));
 const PAGE: u16 = 64;
 const GRID: usize = 31;
 #[repr(C)]
 pub(super) struct Calibration {
-    // At offset zero so only the committed receipt must cross the ABI.
     learned: TemperatureLearning,
     trials: [Workspace; GRID],
     prior: Workspace,
@@ -152,13 +152,45 @@ impl Calibration {
         }
     }
 
-    pub(super) fn advance(&mut self, db: &mut Store) -> Result<bool, i32> {
+    // Advance a single page. No SQLite operation runs under the reader
+    // lock. A second check after the calculation avoids a stale write.
+    #[inline(always)]
+    pub(super) fn step(&mut self, db: &mut Store) -> i32 {
+        use super::corrections_adapter as learning;
+        if learning::resetting() {
+            db.finish_fit();
+            return -1;
+        }
+        if !self.calculate(db) {
+            return -1;
+        }
+        let result = if learning::resetting() {
+            -1
+        } else {
+            match db.update_temperature(&mut self.learned, Some(&self.fit), b"\0") {
+                Ok(()) => {
+                    learning::fit(Ok(&self.learned));
+                    0
+                }
+                Err(code) => {
+                    learning::fit(Err(db
+                        .diagnostic()
+                        .unwrap_or(c"thermal response fit state could not be written")));
+                    code
+                }
+            }
+        };
+        db.finish_fit();
+        result
+    }
+
+    fn calculate(&mut self, db: &mut Store) -> bool {
         if self.next_index == 0 {
             self.initialize(db);
         }
         if self.fit.reason == 0 {
             if !self.read_page(db) {
-                return Ok(false);
+                return false;
             }
             if self.fit.reason == 0 {
                 self.choose();
@@ -167,7 +199,6 @@ impl Calibration {
         self.fit.shot_id = self.start.id;
         self.fit.recipe_id = self.start.recipe_id;
         self.fit.recipe_revision = self.start.recipe_revision;
-        db.update_temperature(&mut self.learned, Some(&self.fit), b"\0")?;
-        Ok(true)
+        true
     }
 }

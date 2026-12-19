@@ -1718,7 +1718,6 @@ int main() {
             extract_function(source, 'extern "C" bool coffee_query_send('),
             extract_function(source, 'extern "C" bool coffee_data_plane_stop_learning_status('),
             '#include "data_plane_shot_state.inc.hpp"',
-            '#include "data_plane_temperature_learning_storage.inc.hpp"',
             '#include "data_plane_shot_store_events.inc.hpp"',
             extract(source, "struct TemperatureDisplayProfile {",
                     "struct TelemetryState {"),
@@ -2217,6 +2216,11 @@ static void learning_receipt_case() {
     assert(read_thermal(&model) &&
            !strcmp(model.error, "temperature learning reset unavailable"));
 
+    s_shot_job_queue = &first;
+    const auto recovered = coffee_data_plane_shot_submit(&temperature);
+    assert(recovered && storage_shot_query(storage) && job_status(recovered).state == 2);
+    assert(read_thermal(&model) && !model.reset_pending && !model.error[0]);
+
     // A profile write can own the descriptor itself. Exercise both
     // synchronous consumption before send returns and queue refusal.
     struct Write {
@@ -2236,6 +2240,18 @@ static void learning_receipt_case() {
     }
     reject_request = consume_immediately = false;
     s_shot_job_queue = nullptr;
+}
+
+static int reject_reset(void *context) {
+    auto &id = *static_cast<uint32_t *>(context);
+    if (!id) {
+        coffee_shot_request_t reset = {};
+        reset.kind = COFFEE_SHOT_REQUEST_TEMPERATURE_LEARNING_RESET;
+        reject_request = true;
+        id = coffee_data_plane_shot_submit(&reset);
+        reject_request = false;
+    }
+    return 0;
 }
 
 static bool shot_query_owner_notification_case() {
@@ -2266,6 +2282,8 @@ static bool shot_query_owner_notification_case() {
     close.type = COFFEE_SHOT_EVENT_THERMAL;
     close.thermal.phase = COFFEE_SHOT_THERMAL_CLOSE;
     strcpy(close.start.id, "pending-fit");
+    strcpy(close.start.recipe_id, "standard");
+    close.start.recipe_revision = 1;
     assert(coffee_db_fit_begin(&storage.db, &storage.query, sizeof(storage.query), &close));
     // A competing request receives a busy receipt without clobbering
     // the fit or the queued request. Its wake belongs to that request.
@@ -2277,13 +2295,24 @@ static bool shot_query_owner_notification_case() {
     assert(s_query_ui_wake_calls == 1 && s_query_ui_wake_pending);
     s_query_ui_wake_calls = 0;
     s_query_ui_wake_pending = false;
-    coffee_shot_request_t reset = {};
-    reset.kind = COFFEE_SHOT_REQUEST_TEMPERATURE_LEARNING_RESET;
-    reject_request = true;
-    const auto rejected = coffee_data_plane_shot_submit(&reset);
-    reject_request = false;
-    assert(rejected && job_status(rejected).state == 3);
+    // Interrupt the fit inside a real SQL call. The late calculation
+    // must not write a new model or hide the queue refusal.
+    coffee_temperature_learning_state_t after = {};
+    auto *connection = static_cast<sqlite3 *>(coffee_shot_store_test_db(&storage.db));
+    // The slot is reserved, so use the already published revision.
+    coffee_temperature_learning_runtime_status_t live = {};
+    assert(read_thermal(&live) && live.loaded && !live.reset_pending);
+    const auto previous = live.revision;
+    uint32_t rejected = 0;
+    auto interrupt = [](unsigned, void *ctx, void *, void *) { return reject_reset(ctx); };
+    assert(sqlite3_trace_v2(connection, SQLITE_TRACE_STMT, interrupt, &rejected) == SQLITE_OK);
     assert(drain_shots(storage, true));
+    assert(sqlite3_trace_v2(connection, 0, nullptr, nullptr) == SQLITE_OK);
+    assert(rejected && job_status(rejected).state == 3);
+    assert(read_thermal(&live) && live.reset_pending && !live.pending &&
+           !strcmp(live.error, "shot storage job queue is full"));
+    assert(coffee_shot_store_temperature_learning_load(&storage.db, &after) == SQLITE_OK);
+    assert(after.revision == previous && !after.thermal_fit_shot_id[0]);
     assert(!coffee_db_fit_pending(&storage.db) && s_shot_job_queue && !s_query_ui_wake_calls);
     // A read used to start after four writes even with a backlog.
     // Complete start metadata makes these real SQLite purges. Rejected
@@ -2321,6 +2350,30 @@ static bool shot_query_owner_notification_case() {
     if (job_status(request.job_id).state != 2 ||
         s_query_ui_wake_calls != consumed_success_wakes ||
         s_query_ui_wake_pending) return false;
+
+    // If the reset races the commit itself the file may already have
+    // advanced. The committed fit must still leave the newer fence,
+    // error and live model intact until a reset can be retried.
+    coffee_shot_request_t reset = {}, queued = {};
+    reset.kind = COFFEE_SHOT_REQUEST_TEMPERATURE_LEARNING_RESET;
+    s_shot_job_queue = &queued;
+    const auto restored = coffee_data_plane_shot_submit(&reset);
+    assert(restored && storage_shot_query(storage) && job_status(restored).state == 2);
+    assert(read_thermal(&live) && !live.reset_pending && !live.error[0]);
+    const auto restored_revision = live.revision;
+    rejected = 0;
+    s_shot_job_queue = &queued;
+    assert(coffee_db_fit_begin(&storage.db, &storage.query, sizeof(storage.query), &close));
+    sqlite3_commit_hook(connection, reject_reset, &rejected);
+    assert(drain_shots(storage, true));
+    sqlite3_commit_hook(connection, nullptr, nullptr);
+    s_shot_job_queue = nullptr;
+    assert(rejected && job_status(rejected).state == 3 && !coffee_db_fit_pending(&storage.db));
+    assert(read_thermal(&live) && live.reset_pending && !live.pending &&
+           live.revision == restored_revision && !live.thermal_fit_shot_id[0] &&
+           !strcmp(live.error, "shot storage job queue is full"));
+    assert(coffee_shot_store_temperature_learning_load(&storage.db, &after) == SQLITE_OK);
+    assert(after.revision > restored_revision && !strcmp(after.thermal_fit_shot_id, close.start.id));
 
     coffee_shot_store_close(&storage.db);
     s_control_owner_wake_reasons = 0;

@@ -359,7 +359,8 @@ fn main() {
         .unwrap();
     }
     fs::write(output.join("query_codes.rs"), requests).unwrap();
-    let mut learning = format!(
+    let mut learning = String::new();
+    let mut calibration = format!(
         "pub(super) const QUERY_BYTES:usize={};\n",
         sizes["COFFEE_SHOT_QUERY_BYTES"]
     );
@@ -392,9 +393,14 @@ fn main() {
             .0
             .parse::<u8>()
             .unwrap();
-        writeln!(learning, "pub(super) const {name}: u8 = {number};").unwrap();
+        let owner = match name {
+            "MODE_PREEMPTED" | "STORAGE_ERROR" => &mut calibration,
+            _ => &mut learning,
+        };
+        writeln!(owner, "pub(super) const {name}: u8 = {number};").unwrap();
     }
     fs::write(output.join("learning_constants.rs"), learning).unwrap();
+    fs::write(output.join("calibration_constants.rs"), calibration).unwrap();
     fs::write(output.join("palette.rs"), palette(&source)).unwrap();
     // The binding names are also used by the MicroPython layout parser.
     let fields = source

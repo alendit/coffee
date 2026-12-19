@@ -23,7 +23,6 @@ DATA_PLANE_OWNER_FILES = {
         "data_plane_ota_state.inc.hpp",
         "data_plane_log_catalog.inc.hpp",
         "data_plane_shot_store_init.inc.hpp",
-        "data_plane_temperature_learning_storage.inc.hpp",
         "data_plane_shot_store_events.inc.hpp",
         "data_plane_log_request.inc.hpp",
         "data_plane_storage_worker.inc.hpp",

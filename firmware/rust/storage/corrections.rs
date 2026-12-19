@@ -118,6 +118,18 @@ impl Corrections {
         text(&mut s.error, error);
     }
 
+    #[cfg(any(feature = "delivery-host", target_arch = "xtensa"))]
+    pub(super) fn fit(&mut self, state: Result<&TemperatureLearning, &CStr>) {
+        // A reset can arrive while a fit is inside SQLite. Never replace
+        // its fence or diagnostic with the result of that older fit.
+        if self.thermal.reset_pending == 0 {
+            match state {
+                Ok(model) => self.temperature(Some(model), None, None, true),
+                Err(message) => text(&mut self.thermal.error, Some(message)),
+            }
+        }
+    }
+
     pub(super) fn temperature(
         &mut self,
         state: Option<&TemperatureLearning>,

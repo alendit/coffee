@@ -266,8 +266,7 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
             "storage_shot_event": 32,
             "coffee_storage_take": 2,
             "coffee_storage_deliver": 64,
-            "temperature_fit_after_close": 100,
-            "coffee_db_fit_next": 50,
+            "coffee_db_fit_next": 150,
             "sqlite3_step": 112,
         })
         self.assertEqual(_shot_event_owner_depth(frames, 112), 406)

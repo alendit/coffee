@@ -72,8 +72,6 @@ FUNCTION_MATCHERS = {
     "recover_delivery": lambda name: name == "<coffee::storage::delivery_adapter::Delivery>::recover",
     "report_delivery": lambda name: name == "<coffee::storage::delivery_adapter::Delivery>::report",
     "coffee_storage_health": lambda name: name == "coffee_storage_health",
-    "temperature_fit_after_close": lambda name:
-        "temperature_fit_after_close(" in name,
     "coffee_db_selection": lambda name: name == "coffee_db_selection",
     "storage_capture": lambda name: "storage_capture(" in name,
     "storage_shot_service": lambda name: "storage_shot_service(" in name,
@@ -173,7 +171,6 @@ COMPILED_FRAME_BUDGETS = {
     "coffee_storage_health": 128,
     # The thermal close fitter is worker-only and must not inflate the always-on
     # event handler frame. Its target frame is checked with the recovery path.
-    "temperature_fit_after_close": 256,
     "coffee_db_query": 512,
     "coffee_db_selection": 128,
     "coffee_db_fit_next": 512,
@@ -235,8 +232,7 @@ CALL_EDGES = (
     ("recover_delivery", "report_delivery"),
     ("report_delivery", "coffee_storage_health"),
     ("coffee_storage_health", "set_shot_store_health"),
-    ("storage_shot_service", "temperature_fit_after_close"),
-    ("temperature_fit_after_close", "coffee_db_fit_next"),
+    ("storage_shot_service", "coffee_db_fit_next"),
     ("storage_shot_query", "coffee_db_query"),
     ("initialize_shot_store", "coffee_db_selection"),
     ("set_job", "coffee_job_status"),
@@ -274,9 +270,9 @@ DELIVERY_FAILURE = ("report_delivery", "coffee_storage_health", "set_shot_store_
 SHOT_EVENT_SQL_PATHS = ADMISSION_PATHS + (DELIVERY_FAILURE, ("coffee_db_fit_begin",))
 
 SHOT_THERMAL_FIT_PATHS = (
-    ("temperature_fit_after_close", "coffee_db_fit_next")
+    ("coffee_db_fit_next",)
         + SQL_EXECUTE[:-1] + THERMAL_FIT_SELECT_PATH,
-    ("temperature_fit_after_close", "coffee_db_fit_next", "sqlite3_step"),
+    ("coffee_db_fit_next", "sqlite3_step"),
 )
 
 
@@ -886,7 +882,7 @@ def verify_shot_depths(rust, read_entry):
               "coffee_storage_deliver", "recover_delivery", "report_delivery",
               "coffee_storage_health", "set_shot_store_health",
               "coffee_db_apply", "coffee_db_fit_begin", "coffee_db_fit_next",
-              "temperature_fit_after_close", "storage_shot_query", "coffee_db_query"}
+              "storage_shot_query", "coffee_db_query"}
     frames = {}
     addresses = {}
     for key in owners:

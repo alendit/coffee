@@ -19,7 +19,7 @@ unsafe fn held<T>(f: impl FnOnce(&mut Corrections) -> T) -> T {
     f(unsafe { &mut *STATE.0.get() })
 }
 
-#[cfg(any(feature = "machine-host", target_arch = "xtensa"))]
+#[cfg(any(feature = "delivery-host", target_arch = "xtensa"))]
 fn locked<T>(f: impl FnOnce(&mut Corrections) -> T) -> T {
     unsafe extern "C" {
         fn coffee_slot_lock(enter: bool);
@@ -53,14 +53,14 @@ unsafe extern "C" fn coffee_stop_read_locked(out: &mut MaybeUninit<StopStatus>) 
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_learning_fit_locked(loaded: &mut bool) -> bool {
-    unsafe {
-        held(|s| {
-            *loaded = s.thermal.loaded != 0;
-            s.thermal.reset_pending != 0
-        })
-    }
+#[cfg(any(feature = "delivery-host", target_arch = "xtensa"))]
+pub(super) fn resetting() -> bool {
+    locked(|s| s.thermal.reset_pending != 0)
+}
+
+#[cfg(any(feature = "delivery-host", target_arch = "xtensa"))]
+pub(super) fn fit(result: Result<&TemperatureLearning, &CStr>) {
+    locked(|s| s.fit(result))
 }
 
 unsafe fn diagnostic<'a>(message: *const c_char) -> Option<&'a CStr> {

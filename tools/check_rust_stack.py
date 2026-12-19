@@ -316,7 +316,7 @@ ROOTS = OTA_COMMON | {
     "coffee_db_open", "coffee_db_close", "coffee_db_extended_error",
     "coffee_data_plane_shot_submit", "coffee_db_query",
     "coffee_learning_identity_locked", "coffee_learning_read_locked", "coffee_stop_read_locked",
-    "coffee_learning_fit_locked", "coffee_learning_load_locked", "coffee_stop_load_locked",
+    "coffee_learning_load_locked", "coffee_stop_load_locked",
     "coffee_target_read", "coffee_target_begin", "coffee_target_fallback", "coffee_target_profile",
     "coffee_job_begin", "coffee_job_status", "coffee_job_file",
     "coffee_job_complete",

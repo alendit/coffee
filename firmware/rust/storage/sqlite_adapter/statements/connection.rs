@@ -60,9 +60,20 @@ impl Store {
 }
 
 impl Store {
+    #[cfg(any(target_arch = "xtensa", feature = "delivery-host"))]
+    pub(in crate::storage) fn diagnostic(&self) -> Option<&CStr> {
+        unsafe extern "C" {
+            fn coffee_storage_detail(owner: Handle) -> *const c_char;
+        }
+        // SAFETY: the single storage task owns the initialized status
+        // record even if this operation invalidated the connection.
+        let s = unsafe { CStr::from_ptr(coffee_storage_detail(self.owner)) };
+        (!s.is_empty()).then_some(s)
+    }
     pub(in crate::storage) fn fit_slot(&self) -> Option<usize> {
         DB.access(self.task, self.owner, |s| s.fit).flatten()
     }
+    #[cfg(any(target_arch = "xtensa", feature = "delivery-host"))]
     pub(in crate::storage) fn reserve_fit(&mut self, address: usize) -> bool {
         DB.access(self.task, self.owner, |s| {
             if s.fit.is_some() {
@@ -72,6 +83,7 @@ impl Store {
             true
         }) == Some(true)
     }
+    #[cfg(any(target_arch = "xtensa", feature = "delivery-host"))]
     pub(in crate::storage) fn finish_fit(&mut self) {
         DB.access(self.task, self.owner, |s| s.fit = None);
     }

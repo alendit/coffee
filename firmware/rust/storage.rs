@@ -14,9 +14,9 @@ mod delivery;
 #[cfg(any(target_arch = "xtensa", feature = "delivery-host"))]
 mod delivery_adapter;
 mod events;
-#[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
+#[cfg(any(target_arch = "xtensa", feature = "delivery-host"))]
 mod fit;
-#[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
+#[cfg(any(target_arch = "xtensa", feature = "delivery-host"))]
 mod fit_adapter;
 #[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
 mod history;

@@ -1,7 +1,10 @@
 //! One synchronous loan from the storage task. Neither the event,
 //! detached loss nor any reference into the query arena can escape.
 use super::{
-    database::Handle, fit::Calibration, fit_adapter, learning::QUERY_BYTES, sqlite_adapter::Store,
+    database::Handle,
+    fit::{Calibration, QUERY_BYTES},
+    fit_adapter,
+    sqlite_adapter::Store,
 };
 use crate::{
     pump::state::Access,

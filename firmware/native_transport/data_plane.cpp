@@ -274,7 +274,6 @@ uint64_t now_us() {
 #include "data_plane_ota_state.inc.hpp"
 #include "data_plane_log_catalog.inc.hpp"
 #include "data_plane_shot_store_init.inc.hpp"
-#include "data_plane_temperature_learning_storage.inc.hpp"
 #include "data_plane_shot_store_events.inc.hpp"
 #include "data_plane_log_request.inc.hpp"
 

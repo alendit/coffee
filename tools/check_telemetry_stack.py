@@ -261,7 +261,7 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     prefix = platform.retained["coffee_storage_task"]
     check("Storage capture JSONL", prefix + path("storage_dispatch", "storage_service",
           "storage_capture", "encode_record", "coffee_capture_record_jsonl"), storage)
-    fit = ("storage_dispatch", "storage_service", "storage_shot_service", "temperature_fit_after_close")
+    fit = ("storage_dispatch", "storage_service", "storage_shot_service")
     check("Storage thermal calibration", prefix + path(*fit, "coffee_db_fit_next"), storage)
 
     # Match the complete driver to the argument of the Rust task.

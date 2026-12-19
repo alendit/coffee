@@ -312,6 +312,9 @@ def verify(rust):
                 "esp_ota_set_boot_partition", "esp_ota_mark_app_valid_cancel_rollback"}
     if missing := (required | sqlite.SCALARS | sqlite.BINDINGS) - linked:
         raise ValueError(f"missing storage application paths to {sorted(missing)}")
+    fit = reachable(pc for pc in callbacks if graph[pc]["name"] == "coffee_db_fit_next")
+    if not {"coffee_slot_lock", "coffee_storage_detail"} <= {graph[pc]["name"] for pc in fit}:
+        raise ValueError("unverified thermal calibration publication")
     query = reachable(pc for pc in callbacks if graph[pc]["name"] == "coffee_db_query")
     effects = {graph.get(t, rust["functions"].get(t, {})).get("name")
                for pc in query for t in graph[pc]["callees"]}

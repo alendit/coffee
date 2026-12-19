@@ -88,7 +88,7 @@ scratch!(
     review:MaybeUninit<ShotReview>
 );
 const _: () = {
-    assert!(size_of::<Slot>() <= crate::storage::learning::QUERY_BYTES);
+    assert!(size_of::<Slot>() <= crate::storage::fit::QUERY_BYTES);
     assert!(align_of::<Slot>() <= align_of::<u64>());
 };
 impl Scratch<'_> {

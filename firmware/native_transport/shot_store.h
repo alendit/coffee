@@ -630,7 +630,7 @@ int coffee_db_selection(coffee_shot_store_t *store,
 bool coffee_db_fit_begin(coffee_shot_store_t *store, void *slot,
     size_t bytes, const coffee_shot_event_t *event);
 bool coffee_db_fit_pending(coffee_shot_store_t *store);
-int coffee_db_fit_next(coffee_shot_store_t *store, void *slot, bool reset_pending);
+int coffee_db_fit_next(coffee_shot_store_t *store, void *slot);
 bool coffee_debug_store(coffee_shot_store_t *store);
 int coffee_shot_store_stop_learning_load(coffee_shot_store_t *store,
     coffee_stop_learning_state_t *state);

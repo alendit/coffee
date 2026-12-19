@@ -788,7 +788,6 @@ extern "C" {
 void coffee_learning_identity_locked(void);
 void coffee_learning_read_locked(coffee_temperature_learning_runtime_status_t *);
 void coffee_stop_read_locked(coffee_stop_learning_runtime_status_t *);
-bool coffee_learning_fit_locked(bool *loaded);
 void coffee_learning_load_locked(const coffee_temperature_learning_state_t *, bool, const char *);
 void coffee_stop_load_locked(const coffee_stop_learning_state_t *, const char *);
 }
