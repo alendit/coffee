@@ -7,11 +7,10 @@ const RULE_PROCESSED: u8 = 0x04;
 
 impl Lease<'_> {
     #[inline(never)]
-    pub(super) fn input(&mut self, length: usize) -> bool {
+    pub(super) fn input(&mut self, length: usize, scratch: &mut Scratch) -> bool {
         let direction = self.endpoint.port() as u32;
         let time_us = self.transfer.time_us;
-        let mut slot = MaybeUninit::uninit();
-        let mut raw = [0; 64];
+        let Scratch { event: slot, raw } = scratch;
         let mut used = 0;
         for offset in 0..length {
             let Some(&byte) = self.transfer.bytes.get(offset) else {
@@ -19,7 +18,7 @@ impl Lease<'_> {
             };
             loop {
                 let Some((consumed, event)) = self.endpoint.borrow(false, |core, ledger| {
-                    let (consumed, mut output) = core.receive(direction, byte, time_us, &mut slot);
+                    let (consumed, mut output) = core.receive(direction, byte, time_us, slot);
                     if let Some(frame) = output.as_mut().filter(|e| e.control_action) {
                         frame.rule_processed_us = self.endpoint.now();
                         frame.timing_flags |= RULE_PROCESSED;
@@ -31,11 +30,11 @@ impl Lease<'_> {
                 };
                 if let Some(event) = event {
                     if event.control_action {
-                        if !self.flush_raw(&raw, &mut used, time_us) || !self.controlled(event) {
+                        if !self.flush_raw(raw, &mut used, time_us) || !self.controlled(event) {
                             return false;
                         }
                         let boundary = event.frame_id;
-                        if boundary != 0 && !self.inject(boundary, &mut slot) {
+                        if boundary != 0 && !self.inject(boundary, slot) {
                             return false;
                         }
                     } else {
@@ -49,7 +48,7 @@ impl Lease<'_> {
                             };
                             *next = b;
                             used += 1;
-                            if used == raw.len() && !self.flush_raw(&raw, &mut used, time_us) {
+                            if used == raw.len() && !self.flush_raw(raw, &mut used, time_us) {
                                 return false;
                             }
                         }
@@ -62,7 +61,7 @@ impl Lease<'_> {
                 }
             }
         }
-        self.flush_raw(&raw, &mut used, time_us)
+        self.flush_raw(raw, &mut used, time_us)
     }
 
     fn flush_raw(&mut self, raw: &[u8], used: &mut usize, time_us: u64) -> bool {

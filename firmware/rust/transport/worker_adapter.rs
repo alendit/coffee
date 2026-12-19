@@ -4,6 +4,52 @@ use super::{receipts::Commands, with_commands_locked};
 use crate::control::{Core, Event, RequestLedger};
 use crate::snapshots::UartTransfer;
 use core::ptr::null_mut;
+use core::{
+    cell::UnsafeCell,
+    mem::MaybeUninit,
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+pub(super) struct Scratch {
+    pub(super) event: MaybeUninit<Event>,
+    pub(super) raw: [u8; 64],
+}
+
+struct Slot {
+    active: AtomicBool,
+    buffers: UnsafeCell<(UartTransfer, Scratch)>,
+}
+
+// SAFETY: run_worker acquires the direction once at task entry. Neither
+// buffer escapes the synchronous call and re-entry cannot take the slot.
+unsafe impl Sync for Slot {}
+
+static SLOTS: [Slot; 2] = [const {
+    Slot {
+        active: AtomicBool::new(false),
+        buffers: UnsafeCell::new((
+            UartTransfer::EMPTY,
+            Scratch {
+                event: MaybeUninit::uninit(),
+                raw: [0; 64],
+            },
+        )),
+    }
+}; 2];
+
+fn run_worker(mut endpoint: Endpoint) {
+    let Some(slot) = SLOTS.get(endpoint.port()) else {
+        return;
+    };
+    if slot.active.swap(true, Ordering::Acquire) {
+        return;
+    }
+    // SAFETY: the acquire above excludes every other worker of this
+    // direction, including callbacks that try to start it recursively.
+    let (transfer, scratch) = unsafe { &mut *slot.buffers.get() };
+    endpoint.work(transfer, scratch);
+    slot.active.store(false, Ordering::Release);
+}
 
 #[repr(C)]
 struct Access {
@@ -152,19 +198,17 @@ impl Endpoint {
 pub extern "C" fn coffee_uart_worker_task(direction: *mut core::ffi::c_void) {
     // IDF passes an integer task argument, never a pointer into the
     // supervisor's stack or a borrowed session descriptor.
-    Endpoint {
+    run_worker(Endpoint {
         direction: direction.addr() as u32,
-    }
-    .work();
+    });
 }
 
 #[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_test_uart_worker(direction: u32, service: Service, control: Frame) {
-    Endpoint {
+    run_worker(Endpoint {
         direction,
         service,
         control,
-    }
-    .work();
+    });
 }

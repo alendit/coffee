@@ -1518,9 +1518,20 @@ static bool coffee_uart_startup_prime_generated_command_allowed(
 }
 ''' + "\n" + member + "\n" + frame_io + "\n" + worker + r'''
 
+static int duplicate(unsigned, uint8_t, coffee_uart_transfer_t *) {
+    assert(false && "a second worker reached a live direction's queue");
+    return 0;
+}
+static int reenter(unsigned direction, uint8_t op, coffee_uart_transfer_t *transfer) {
+    if (op == COFFEE_WORKER_IO_TAKE) {
+        coffee_test_uart_worker(direction, duplicate, coffee_uart_frame_io);
+    }
+    return coffee_uart_worker_io(direction, op, transfer);
+}
+
 static void native_worker(coffee_worker_arg_t *worker) {
     available = true;
-    coffee_test_uart_worker(worker->direction, coffee_uart_worker_io, coffee_uart_frame_io);
+    coffee_test_uart_worker(worker->direction, reenter, coffee_uart_frame_io);
 }
 static uint32_t ids[256] = {};
 static coffee_command_receipt_t receipt(unsigned label) {

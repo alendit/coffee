@@ -9,30 +9,24 @@ mod input;
 
 struct Lease<'a> {
     endpoint: &'a mut Endpoint,
-    transfer: UartTransfer,
+    transfer: &'a mut UartTransfer,
 }
 
 impl Endpoint {
-    fn take(&mut self) -> Option<Lease<'_>> {
-        let mut transfer = UartTransfer::EMPTY;
-        if self.io(TAKE, &mut transfer) == 0 {
-            return None;
-        }
-        Some(Lease {
-            endpoint: self,
-            transfer,
-        })
-    }
-
-    pub(super) fn work(&mut self) {
-        if self.port() >= 2 {
-            return;
-        }
-        while let Some(mut lease) = self.take() {
-            if lease.start() {
-                lease.run();
+    pub(super) fn work(&mut self, transfer: &mut UartTransfer, scratch: &mut Scratch) {
+        loop {
+            *transfer = UartTransfer::EMPTY;
+            if self.io(TAKE, transfer) == 0 {
+                return;
             }
-            lease.finish();
+            let mut lease = Lease {
+                endpoint: self,
+                transfer,
+            };
+            if lease.start() {
+                lease.run(scratch);
+            }
+            lease.finish(scratch);
         }
     }
 }
@@ -40,16 +34,16 @@ impl Endpoint {
 impl Lease<'_> {
     #[inline(always)]
     fn perform(&mut self, op: u8) -> bool {
-        self.endpoint.io(op, &mut self.transfer) != 0
+        self.endpoint.io(op, self.transfer) != 0
     }
 
     fn member(&mut self, op: u8) -> u8 {
-        u8::try_from(self.endpoint.io(op, &mut self.transfer)).unwrap_or(BAD_MEMBER)
+        u8::try_from(self.endpoint.io(op, self.transfer)).unwrap_or(BAD_MEMBER)
     }
 
     fn start(&mut self) -> bool {
         loop {
-            let state = self.endpoint.io(START, &mut self.transfer);
+            let state = self.endpoint.io(START, self.transfer);
             // A committed lease must enter run() even if it is already
             // stopping. That path records the final stack sample.
             if state & i32::from(COMMITTED) != 0 {
@@ -63,12 +57,12 @@ impl Lease<'_> {
     }
 
     #[inline(never)]
-    fn command(&mut self) {
+    fn command(&mut self, scratch: &mut Scratch) {
         let port = self.endpoint.port();
         let id = self.transfer.id;
         let generation = self.transfer.run_generation;
         let bit = 1u8 << port;
-        let Some(mut owned) = self.endpoint.locked(&mut self.transfer, |commands, _| {
+        let Some(mut owned) = self.endpoint.locked(self.transfer, |commands, _| {
             commands.take(port, id).then(|| commands.owned() & bit != 0)
         }) else {
             self.perform(FAULT);
@@ -77,13 +71,13 @@ impl Lease<'_> {
         let cleanup = owned && self.perform(CLEANUP);
         let mut count = 0;
         let mut time = 0;
-        let result = if cleanup && !self.service(false) {
+        let result = if cleanup && !self.service(scratch, false) {
             forward::CANCELLED
         } else {
             if cleanup {
-                owned = self.endpoint.locked(&mut self.transfer, |commands, _| {
-                    commands.owned() & bit != 0
-                });
+                owned = self
+                    .endpoint
+                    .locked(self.transfer, |commands, _| commands.owned() & bit != 0);
             }
             if self.transfer.direction as usize != port
                 || self.transfer.length == 0
@@ -95,13 +89,13 @@ impl Lease<'_> {
             } else if generation != self.transfer.run_generation || !self.perform(RUNNING) {
                 forward::CANCELLED
             } else {
-                let sent = self.endpoint.io(SEND, &mut self.transfer);
+                let sent = self.endpoint.io(SEND, self.transfer);
                 count = self.transfer.length as u16;
                 time = self.transfer.time_us;
                 sent as u32
             }
         };
-        let fault = self.endpoint.locked(&mut self.transfer, |commands, _| {
+        let fault = self.endpoint.locked(self.transfer, |commands, _| {
             commands.finish(port, id, result, count, time)
         });
         if fault != 0 {
@@ -110,9 +104,9 @@ impl Lease<'_> {
         }
     }
 
-    fn drain(&mut self) {
+    fn drain(&mut self, scratch: &mut Scratch) {
         while !self.perform(STOP) {
-            let count = self.endpoint.io(READ, &mut self.transfer);
+            let count = self.endpoint.io(READ, self.transfer);
             if count == 0 {
                 break;
             }
@@ -124,7 +118,7 @@ impl Lease<'_> {
             let port = self.endpoint.port();
             let controlled = self
                 .endpoint
-                .locked(&mut self.transfer, |commands, _| commands.inspect(port));
+                .locked(self.transfer, |commands, _| commands.inspect(port));
             let steam = self.perform(STEAM);
             let intercept = self
                 .endpoint
@@ -136,7 +130,7 @@ impl Lease<'_> {
                 break;
             };
             let ok = if intercept || controlled {
-                self.input(count as usize)
+                self.input(count as usize, scratch)
             } else {
                 let sent = self.endpoint.raw(bytes, self.transfer.time_us);
                 self.check_write(sent, count as usize)
@@ -146,7 +140,7 @@ impl Lease<'_> {
             }
             // Even a continuously busy RX must give queued commands a turn.
             match self.member(POLL) {
-                COMMAND => self.command(),
+                COMMAND => self.command(scratch),
                 IDLE | DATA | OTHER => {}
                 event => {
                     if event == RX_ERROR {
@@ -159,13 +153,13 @@ impl Lease<'_> {
         }
     }
 
-    fn run(&mut self) {
+    fn run(&mut self, scratch: &mut Scratch) {
         self.perform(SAMPLE);
         while !self.perform(STOP) {
             match self.member(WAIT) {
                 IDLE => {}
-                COMMAND => self.command(),
-                DATA => self.drain(),
+                COMMAND => self.command(scratch),
+                DATA => self.drain(scratch),
                 OTHER => {
                     self.perform(SAMPLE);
                     continue;
@@ -179,7 +173,7 @@ impl Lease<'_> {
                     break;
                 }
             }
-            if !self.service(false) {
+            if !self.service(scratch, false) {
                 break;
             }
             self.perform(SAMPLE);
@@ -187,17 +181,17 @@ impl Lease<'_> {
         self.perform(SAMPLE);
     }
 
-    // Keep service scratch off the frame used while forwarding live RX.
+    // Service never overlaps RX or a pending injection on this worker.
     // Shutdown gives a pinned candidate and its rescan one turn each.
     #[inline(never)]
-    fn service(&mut self, closing: bool) -> bool {
-        let mut slot = MaybeUninit::uninit();
+    fn service(&mut self, scratch: &mut Scratch, closing: bool) -> bool {
         let mut ok = true;
         let turns = if closing { 2 } else { 1 };
         for _ in 0..turns {
             let direction = self.endpoint.port() as u32;
             let Some(due) = self.endpoint.borrow(false, |core, ledger| {
-                let event = core.service_direction(direction, self.endpoint.now(), &mut slot);
+                let event =
+                    core.service_direction(direction, self.endpoint.now(), &mut scratch.event);
                 control::sync_receipt(core, ledger, direction);
                 event
             }) else {
@@ -268,13 +262,13 @@ impl Lease<'_> {
         false
     }
 
-    fn finish(mut self) {
-        self.service(true);
+    fn finish(mut self, scratch: &mut Scratch) {
+        self.service(scratch, true);
         let port = self.endpoint.port();
         loop {
             let action = self
                 .endpoint
-                .locked(&mut self.transfer, |commands, _| commands.drain(port));
+                .locked(self.transfer, |commands, _| commands.drain(port));
             match action {
                 Drain::Done => break,
                 Drain::Wait => {
@@ -282,7 +276,7 @@ impl Lease<'_> {
                 }
                 Drain::Cancel => match self.member(CANCEL) {
                     COMMAND => {
-                        self.endpoint.locked(&mut self.transfer, |commands, item| {
+                        self.endpoint.locked(self.transfer, |commands, item| {
                             commands.cancel(port, item.id)
                         });
                     }
