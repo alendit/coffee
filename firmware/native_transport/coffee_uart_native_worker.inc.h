@@ -83,14 +83,6 @@ static void control_sync_owned_mask(void) {
     xSemaphoreGive(coffee_uart.control_lock);
 }
 
-static void cancel_queued_generated_command(
-    unsigned direction, const coffee_uart_transfer_t *command) {
-    if (command == NULL || direction >= COFFEE_TRANSPORT_PORTS) return;
-    state_lock();
-    coffee_command_cancel(direction, command->id);
-    state_unlock();
-}
-
 static bool coffee_uart_startup_prime_generated_command_allowed(
     coffee_direction_t direction) {
     if (direction != COFFEE_DIR_LCC_TO_GICAR ||

@@ -6,9 +6,7 @@ static int idf_create_worker(void *context, unsigned direction) {
     if (direction >= COFFEE_TRANSPORT_PORTS ||
         coffee_uart.events[direction] == NULL ||
         coffee_uart.command_queues[direction] == NULL ||
-        coffee_uart.worker_queue_sets[direction] == NULL ||
-        !coffee_uart.event_queue_in_set[direction] ||
-        !coffee_uart.command_queue_in_set[direction]) {
+        coffee_uart.worker_queue_sets[direction] == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
     // Only the supervisor grants and joins leases. A timeout keeps the

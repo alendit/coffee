@@ -826,7 +826,8 @@ def verify(rust):
         if unexpected := sensitive & {graph[pc]["name"] for pc in normal}:
             raise ValueError(f"unexpected caller context for {sorted(unexpected)}")
     supervisor = reachable([roots["coffee_uart_supervisor_task"]["address"]])
-    required = {RING_CONSTRUCTOR, "coffee_uart_supervisor_io", "coffee_uart_commit_run",
+    required = {RING_CONSTRUCTOR, "coffee_uart_supervisor_io", "uart_port_io",
+                "coffee_command_drain", "coffee_command_cancel", "coffee_uart_commit_run",
                 "coffee_data_plane_stop_input_run_begin", "coffee_data_plane_stop_input_run_invalidate", "uart_driver_install",
                 "uart_driver_delete", "xTaskCreatePinnedToCoreWithCaps"}
     required.update(name for offset, methods in RING_METHODS.items()

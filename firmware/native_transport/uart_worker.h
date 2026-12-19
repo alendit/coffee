@@ -93,6 +93,31 @@ uint8_t coffee_command_submit(unsigned direction, const uint8_t *bytes, size_t l
 #define COFFEE_PAIR_FAULT_CODE 13U
 #define COFFEE_PAIR_RETRY_CLEANUP 14U
 #define COFFEE_PAIR_WAIT_RETRY 16U
+#define COFFEE_PAIR_EVENT_DEPTH 8U
+#define COFFEE_PAIR_SETUP 17U
+#define COFFEE_PAIR_ALLOC_COMMANDS 18U
+#define COFFEE_PAIR_ALLOC_SET 19U
+#define COFFEE_PAIR_ADD_COMMANDS 20U
+#define COFFEE_PAIR_INSTALL_DRIVER 21U
+#define COFFEE_PAIR_MASK 22U
+#define COFFEE_PAIR_TAKE_EVENT 23U
+#define COFFEE_PAIR_EVENTS_EMPTY 24U
+#define COFFEE_PAIR_ADD_EVENTS 25U
+#define COFFEE_PAIR_PINS 26U
+#define COFFEE_PAIR_INVERT 27U
+#define COFFEE_PAIR_REPLAY 28U
+#define COFFEE_PAIR_ENABLE 29U
+#define COFFEE_PAIR_DISCARD_RX 30U
+#define COFFEE_PAIR_SELECT_NEXT 31U
+#define COFFEE_PAIR_TAKE_COMMAND 32U
+#define COFFEE_PAIR_COMMANDS_EMPTY 33U
+#define COFFEE_PAIR_SET_EMPTY 34U
+#define COFFEE_PAIR_REMOVE_EVENTS 35U
+#define COFFEE_PAIR_REMOVE_COMMANDS 36U
+#define COFFEE_PAIR_FREE_SET 37U
+#define COFFEE_PAIR_FREE_COMMANDS 38U
+#define COFFEE_PAIR_DELETE_DRIVER 39U
+#define COFFEE_PAIR_DRAIN_STATE 40U
 
 #ifdef ESP_PLATFORM
 void coffee_uart_supervisor_task(void *arg);
@@ -102,6 +127,7 @@ int coffee_uart_supervisor_io(uint8_t operation, unsigned port,
 typedef int (*coffee_uart_supervisor_fn)(uint8_t, unsigned, uint32_t,
                                          const coffee_lifecycle_t *);
 void coffee_test_uart_supervisor(coffee_uart_supervisor_fn service);
+void coffee_test_uart_supervisor_ports(coffee_uart_supervisor_fn service);
 #endif
 
 // Only BORROW returns pointers. They expire on RETURN. Event buffers

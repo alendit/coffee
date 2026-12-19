@@ -18,8 +18,6 @@ int coffee_uart_supervisor_io(uint8_t operation, unsigned port,
         break;
     case COFFEE_PAIR_RESERVE:
         return idf_reserve(NULL);
-    case COFFEE_PAIR_INSTALL_PORT:
-        return idf_install(NULL, port, &coffee_uart.ports[port]);
     case COFFEE_PAIR_CREATE_WORKER:
         return idf_create_worker(NULL, port);
     case COFFEE_PAIR_STOP_WORKERS:
@@ -29,8 +27,6 @@ int coffee_uart_supervisor_io(uint8_t operation, unsigned port,
         return idf_join_worker(NULL, port, timeout_ms);
     case COFFEE_PAIR_DRAIN_PORT:
         return idf_drain_tx(NULL, port, timeout_ms);
-    case COFFEE_PAIR_DELETE_PORT:
-        return idf_delete_driver(NULL, port);
     case COFFEE_PAIR_RELEASE:
         idf_release(NULL);
         break;
@@ -56,7 +52,7 @@ int coffee_uart_supervisor_io(uint8_t operation, unsigned port,
         (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(timeout_ms));
         return 1;
     default:
-        return ESP_ERR_INVALID_ARG;
+        return uart_port_io(operation, port, timeout_ms);
     }
     return COFFEE_OK;
 }

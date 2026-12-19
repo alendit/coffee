@@ -75,18 +75,9 @@ extern bool coffee_data_plane_job(uint32_t job_id, coffee_data_job_t *job);
 #pragma GCC optimize ("Os")
 
 #define COFFEE_PORT_MASK ((1U << 0) | (1U << 1))
-#define COFFEE_RX_RING_BYTES 512
-#define COFFEE_UART_EVENT_QUEUE 8
-#define COFFEE_RX_FULL_THRESHOLD 1
-#define COFFEE_RX_TIMEOUT_SYMBOLS 1
 #define COFFEE_WORKER_STACK_BYTES 5120
 #define COFFEE_SUPERVISOR_STACK_BYTES 4096
 #define COFFEE_OWNER_API_TIMEOUT_MS 8000
-#define COFFEE_COMMAND_QUEUE_DEPTH COFFEE_ISSUE_LIMIT
-#define COFFEE_WORKER_QUEUE_SET_DEPTH \
-    (COFFEE_UART_EVENT_QUEUE + COFFEE_COMMAND_QUEUE_DEPTH)
-#define COFFEE_UART_EVENT_ATTACH_ATTEMPTS (COFFEE_UART_EVENT_QUEUE + 1U)
-#define COFFEE_QUEUE_SET_QUIESCE_ATTEMPTS 4U
 #define COFFEE_TRANSPORT_REVISION "coffee-uart-native-v5"
 #define COFFEE_PORT_REVISION "esp32"
 #define COFFEE_FIRMWARE_REVISION \
@@ -105,20 +96,6 @@ extern bool coffee_data_plane_job(uint32_t job_id, coffee_data_job_t *job);
 #define COFFEE_EVENT_OWNER_FAULT (1U << 3)
 /* Match uart_driver_install's mask; quiescence also masks other UART ISR
  * branches that can enqueue events if pattern/frame detection is enabled. */
-#if SOC_UART_SUPPORT_WAKEUP_INT
-#define COFFEE_UART_DEFAULT_INTR_MASK \
-    (UART_INTR_RXFIFO_FULL | UART_INTR_RXFIFO_TOUT | \
-     UART_INTR_RXFIFO_OVF | UART_INTR_BRK_DET | \
-     UART_INTR_PARITY_ERR | UART_INTR_WAKEUP)
-#else
-#define COFFEE_UART_DEFAULT_INTR_MASK \
-    (UART_INTR_RXFIFO_FULL | UART_INTR_RXFIFO_TOUT | \
-     UART_INTR_RXFIFO_OVF | UART_INTR_BRK_DET | UART_INTR_PARITY_ERR)
-#endif
-#define COFFEE_UART_EVENT_INTR_MASK \
-    (COFFEE_UART_DEFAULT_INTR_MASK | UART_INTR_FRAM_ERR | \
-     UART_INTR_CMD_CHAR_DET)
-
 #include "client_commands.h"
 #include "generated_commands.h"
 _Static_assert(COFFEE_FORWARD_COMPLETE == 0 && COFFEE_FORWARD_IO_ERROR == 1 &&
@@ -140,10 +117,6 @@ typedef struct {
     QueueHandle_t events[COFFEE_TRANSPORT_PORTS];
     QueueHandle_t command_queues[COFFEE_TRANSPORT_PORTS];
     QueueSetHandle_t worker_queue_sets[COFFEE_TRANSPORT_PORTS];
-    bool driver_installed[COFFEE_TRANSPORT_PORTS];
-    bool event_queue_in_set[COFFEE_TRANSPORT_PORTS];
-    bool command_queue_in_set[COFFEE_TRANSPORT_PORTS];
-    bool event_sources_quiesced[COFFEE_TRANSPORT_PORTS];
     SemaphoreHandle_t worker_done[COFFEE_TRANSPORT_PORTS];
     SemaphoreHandle_t tx_locks[COFFEE_TRANSPORT_PORTS];
     SemaphoreHandle_t control_lock;

@@ -39,6 +39,7 @@ include!(concat!(env!("OUT_DIR"), "/pair_commands.rs"));
 
 #[cfg(not(target_arch = "xtensa"))]
 mod host;
+mod port;
 mod supervisor;
 
 trait Driver {

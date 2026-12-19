@@ -16,7 +16,6 @@ static int flags, waits, samples;
 static int finishes, reads, errors;
 static struct {
     void *events[2], *command_queues[2], *worker_queue_sets[2];
-    bool event_queue_in_set[2], command_queue_in_set[2];
     SemaphoreHandle_t worker_start[2], worker_done[2];
     void *workers[2], *parked_workers[2];
 } coffee_uart;
@@ -90,7 +89,6 @@ static int no_tx(unsigned, uint8_t, const coffee_uart_tx_t *, const coffee_contr
 int main() {
     auto &u = coffee_uart;
     u.events[1] = u.command_queues[1] = u.worker_queue_sets[1] = &alloc;
-    u.event_queue_in_set[1] = u.command_queue_in_set[1] = true;
     fail = 2;
     assert(idf_create_worker(nullptr, 1) == ESP_ERR_NO_MEM && deleted == 1);
     assert(idf_create_worker(nullptr, 1) == ESP_ERR_NO_MEM && deleted == 3);

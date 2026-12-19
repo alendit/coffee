@@ -2,7 +2,10 @@
 //! during a failed join or rollback. Consumers only receive a published view.
 use super::*;
 
-struct Board {
+pub(super) struct Board {
+    ports: [core::cell::Cell<port::Port>; 2],
+    #[cfg(not(target_arch = "xtensa"))]
+    direct: bool,
     #[cfg(not(target_arch = "xtensa"))]
     service: extern "C" fn(u8, u32, u32, Option<&Lifecycle>) -> i32,
 }
@@ -17,7 +20,7 @@ unsafe extern "C" {
 }
 
 impl Board {
-    fn io(&self, op: u8, port: u32, ms: u32, view: Option<&Lifecycle>) -> i32 {
+    pub(super) fn io(&self, op: u8, port: u32, ms: u32, view: Option<&Lifecycle>) -> i32 {
         #[cfg(not(target_arch = "xtensa"))]
         {
             (self.service)(op, port, ms, view)
@@ -39,6 +42,21 @@ impl Board {
 
 impl Driver for Board {
     fn command(&self, op: u8, port: u32, ms: u32) -> i32 {
+        // The reference trace injects complete port outcomes. Production
+        // and the host driver witness both exercise individual operations.
+        #[cfg(not(target_arch = "xtensa"))]
+        if self.direct {
+            return self.io(op, port, ms, None);
+        }
+        if matches!(op, INSTALL_PORT | DELETE_PORT | CREATE_WORKER) {
+            let Some(slot) = self.ports.get(port as usize) else {
+                return -1;
+            };
+            let mut state = slot.get();
+            let result = state.service(self, op, port);
+            slot.set(state);
+            return result;
+        }
         self.io(op, port, ms, None)
     }
 }
@@ -123,7 +141,9 @@ impl Supervisor {
 #[cfg(target_arch = "xtensa")]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_uart_supervisor_task(_: Context) {
-    Supervisor::supervise(Board {});
+    Supervisor::supervise(Board {
+        ports: Default::default(),
+    });
 }
 
 #[cfg(not(target_arch = "xtensa"))]
@@ -131,5 +151,21 @@ pub extern "C" fn coffee_uart_supervisor_task(_: Context) {
 pub extern "C" fn coffee_test_uart_supervisor(
     service: extern "C" fn(u8, u32, u32, Option<&Lifecycle>) -> i32,
 ) {
-    Supervisor::supervise(Board { service });
+    Supervisor::supervise(Board {
+        service,
+        ports: Default::default(),
+        direct: true,
+    });
+}
+
+#[cfg(not(target_arch = "xtensa"))]
+#[unsafe(no_mangle)]
+pub extern "C" fn coffee_test_uart_supervisor_ports(
+    service: extern "C" fn(u8, u32, u32, Option<&Lifecycle>) -> i32,
+) {
+    Supervisor::supervise(Board {
+        service,
+        ports: Default::default(),
+        direct: false,
+    });
 }
