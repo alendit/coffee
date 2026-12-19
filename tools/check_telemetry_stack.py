@@ -644,7 +644,7 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission, evidence_path=N
     for name, limit in sorted(limits.items()):
         print(f"Storage requires {name} and all descendants to fit in {limit} B")
     # Require the known restart branches to fit even for the caller
-    # with the least headroom. Keep esp_restart conditional as a whole.
+    # with the least headroom. The Wi-Fi hook still reaches vprintf.
     restart_frame, = [v["frame_bytes"] for v in boundaries.values() if v["name"] == "esp_restart"]
     for entry in sorted(check_platform_stack.SHUTDOWN):
         platform.charge(entry, platform.by_name[entry][0], restart_frame,
@@ -654,6 +654,8 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission, evidence_path=N
     depth, live = check_platform_stack.wifi_costs(data)
     limit = check_platform_stack.restart_limit(evidence)
     check_path(paths, "Restart Wi-Fi stop", depth, limit)
+    data["hardware_reset"] = platform.reset_graph()
+    check_path(paths, "Restart hardware reset", check_platform_stack.reset_cost(data), limit)
     evidence["required_shutdown_subtree_limits_bytes"] = {"vprintf": limit - live}
     print(f"Wi-Fi shutdown requires vprintf and all descendants to fit in {limit - live} B")
     if evidence_path is not None:

@@ -102,8 +102,8 @@ PRODUCER_CAP = 3072
 HISTORY = {"coffee_history_restore", "coffee_history_settings", "coffee_history_set"}
 FLOW = {"coffee_flow_restore", "coffee_flow_set"}
 IO_CLIENTS = xt.PRODUCERS | HISTORY | FLOW
-# Two closed branches of the main firmware restart. Wi-Fi shutdown and
-# the hardware reset remain inside the conditional esp_restart boundary.
+# The two ordinary restart branches share the existing platform graph.
+# The terminal reset and Wi-Fi hook use separate walks and budgets.
 SHUTDOWN = {"esp_sync_timekeeping_timers", "vTaskSuspendAll"}
 DRIVERS = {*SHUTDOWN, *IO_CLIENTS, *io.STARTUP, *CLIENTS, *BOOT, *xt.TASK_STACK, panel.MIXER, io.TASK, io.RECEIVER, io.WATCH, *io.ROOTS}
 
@@ -133,6 +133,34 @@ def verify_peaks(graph, known):
         if peak != node["peak_bytes"]:
             raise ValueError(f"incorrect platform peak at {addr}")
         known[addr] = peak
+
+
+def reset_cost(data):
+    graph = data["hardware_reset"]
+    known = rom_costs()
+    if graph.keys() & known.keys():
+        raise ValueError("overlapping hardware reset entries")
+    verify_peaks(graph, known)
+    root, = [pc for pc, node in graph.items() if node["name"] == "esp_restart_noos"]
+    if not graph.keys() <= io.live_prefixes(graph, root).keys():
+        raise ValueError("unreachable reset operations")
+    names = {node["name"] for node in graph.values()}
+    required = {"wdt_hal_init", "wdt_hal_config_stage", "xt_ints_off", "esp_ptr_external_ram",
+                "esp_psram_check_ptr_addr", "Cache_Disable_ICache", "Cache_Disable_DCache",
+                "esp_system_reset_modules_on_exit", "software_reset_cpu", "esp_cpu_stall",
+                "esp_cpu_unstall", "rtc_clk_cpu_set_to_default_config", "coffee_panic_record_abort_context"}
+    if missing := required - names:
+        raise ValueError(f"missing reset targets {sorted(missing)}")
+    # A different caller could pass port 3 to the ROM flush routine.
+    # Require the sole edge through the range check in uart_tx_wait_idle.
+    flush = {pc for pc, node in graph.items() if node["name"] == "uart_tx_flush"}
+    callers = {pc for pc, node in graph.items() if flush.intersection(node["callees"])}
+    if (flush != {"0x40048bf4"} or callers != {"0x4000069c"}
+            or graph["0x4000069c"]["name"] != "uart_tx_wait_idle"):
+        raise ValueError("unverified reset UART flush caller")
+    frame, = [v["frame_bytes"] for v in data["storage_boundaries"].values()
+              if v["name"] == "esp_restart"]
+    return frame + known[root]
 
 
 def wifi_costs(data):
@@ -225,6 +253,10 @@ def verify(rust):
     verify_peaks(graph, known)
     depth, prefix = wifi_costs(data)
     limit = restart_limit(rust)
+    terminal = reset_cost(data)
+    if (terminal > limit or rust["selected_task_paths"].get("Restart hardware reset") != {
+            "depth_bytes": terminal, "available_bytes": limit}):
+        raise ValueError("unverified reset stack")
     if (depth > limit or rust["selected_task_paths"].get("Restart Wi-Fi stop") != {
             "depth_bytes": depth, "available_bytes": limit} or
             rust.get("required_shutdown_subtree_limits_bytes") != {"vprintf": limit - prefix}):
@@ -1179,6 +1211,93 @@ class Frame:
             self.dynamic_bytes = _address_buffers(code)
 
 
+class ResetFrame(Frame):
+    """Only for the final reset call from the three internal task stacks."""
+
+    def fixed_branch(self, pc, op, args, facts):
+        if self.name == "esp_restart_noos" and pc == self.tables["reset", "internal"]:
+            return True
+        # The hash-checked ROM wait routine rejects port >= 3 before
+        # the only call to uart_tx_flush in this graph. That routine's
+        # tests for USB OTG (3) and USB Serial/JTAG (4) both branch away.
+        if self.name == "uart_tx_flush" and pc in (0x40048bfa, 0x40048c04):
+            return True
+        return super().fixed_branch(pc, op, args, facts)
+
+
+def internal_reset_branch(owner):
+    """Check the internal allocation and the exact predicate on the reset SP."""
+    names = {owner.by_name[name][0]: name for name in (
+        "pvPortMalloc", "heap_caps_malloc", "esp_ptr_external_ram", "s_psram_ctx",
+        "esp_psram_check_ptr_addr", "prvInitialiseNewTask$constprop$0")}
+    names[0x804] = "internal_8bit"
+    names[0x400011e8] = "memset"
+
+    def instructions(name):
+        return ble._instructions(owner, name, names, blocks=True)
+
+    def decode(name):
+        start, size = owner.by_name[name]
+        block = owner._blocks(owner.elf, start + size)
+        frame, = owner.frames[start]
+        return start, xt.decode(block(start), start, size, frame, disassemble_at=block)
+
+    # The task creation check resolves the actual storage, watchdog and
+    # main task allocations to this API. Check the stack byte count in a4,
+    # its allocation in a7, and the stack-base store into the TCB at +48.
+    if instructions("pvPortMalloc") != [
+            "entry a1,32", "l32r a11,internal_8bit", "or a10,a2,a2",
+            "call8 heap_caps_malloc", "or a2,a10,a10", "retw"]:
+        raise ValueError("unverified internal FreeRTOS allocation")
+    create = "xTaskCreatePinnedToCore"
+    start, body = decode(create)
+    setup = instructions(create)
+    if (len(setup) != 39 or body[start + 19][1] != "j"
+            or setup[:7] + setup[8:32] != [
+            "entry a1,64", "or a10,a4,a4", "s32i a7,a1,16", "call8 pvPortMalloc",
+            "or a7,a10,a10", "bnez a10", "movi a2,-1",
+            "movi a10,0x170", "call8 pvPortMalloc", "beqz a10", "movi a12,0x170",
+            "movi a11,0", "s32i a10,a1,20", "l32r a8,memset", "callx8 a8",
+            "l32i a9,a1,20", "movi a10,0", "s32i a7,a9,48",
+            "addmi a8,a9,0x100", "s8i a10,a8,109", "l32i a8,a1,64",
+            "l32i a15,a1,16", "mov a10,a2", "s32i a8,a1,4", "s32i a9,a1,0",
+            "mov a14,a6", "mov a13,a5", "mov a12,a4", "or a11,a3,a3",
+            "call8 prvInitialiseNewTask$constprop$0", "l32i a10,a1,20"]):
+        raise ValueError("unverified FreeRTOS stack handoff")
+    def branches(base, code):
+        return {pc - base: int(args[-1].split()[0], 16) - base
+                for pc, (_, op, args) in code.items() if op in xt.BRANCHES or op == "j"}
+
+    if (branches(start, body) != {15: 24, 19: 103, 30: 92, 88: 103, 97: 17}
+            or body[start + 103][1] not in ("retw", "retw.n")):
+        raise ValueError("unexpected task allocation branch")
+    # The IDF heap and the two mapped PSRAM ranges must respect their
+    # published capabilities. Both predicates are checked in the image.
+    if instructions("esp_ptr_external_ram") != [
+            "entry a1,32", "mov a10,a2", "call8 esp_psram_check_ptr_addr",
+            "mov a2,a10", "retw"]:
+        raise ValueError("unverified external pointer check")
+    ptr, tests = decode("esp_psram_check_ptr_addr")
+    if (instructions("esp_psram_check_ptr_addr") != [
+            "entry a1,32", "l32r a9,s_psram_ctx", "mov a8,a2", "l8ui a2,a9,1", "beqz a2",
+            "l32i a10,a9,28", "blt a8,a10", "l32i a10,a9,32", "blt a8,a10",
+            "l32i a10,a9,40", "movi a2,0", "blt a8,a10", "l32i a2,a9,44", "salt a2,a8,a2", "retw"]
+            or branches(ptr, tests) != {11: 36, 15: 24, 21: 36, 28: 36}):
+        raise ValueError("unverified PSRAM range predicate")
+    reset, code = decode("esp_restart_noos")
+    guard = reset + 165
+    # The predicate is applied to SP with no intervening branch target.
+    # Its zero arm must skip the complete stack switch.
+    if (branches(reset, code) != {165: 241, 343: 364, 361: 388, 388: 388}
+            or code[guard - 5] != (guard - 3, "mov.n", ["a10", "a1"])
+            or code[guard - 3][1] != "call8"
+            or int(code[guard - 3][2][0].split()[0], 16) != owner.by_name["esp_ptr_external_ram"][0]
+            or code[guard][1] != "beqz" or code[guard][2][0] != "a10"
+            or code[reset + 224][1:] != ("mov.n", ["a1", "a9"])):
+        raise ValueError("unverified reset stack switch")
+    return guard
+
+
 class Platform:
     """Derive closed native graphs. No unknown indirect edges or cut points."""
 
@@ -1547,18 +1666,33 @@ class Platform:
                 pending.extend(sorted(self.edges[pc]))
         self.depths = xt.peaks(self.edges, self.sizes, self.leaves)
 
+    def shutdown_walk(self):
+        # Reuse the immutable ELF, dispatch tables and ROM metadata, never
+        # cached edges, bounds or assumed Rust and external entry limits.
+        walk = copy(self)
+        walk.guarded_logging = False
+        walk.edges, walk.names, walk.sizes, walk.dynamic = {}, {}, {}, {}
+        walk.leaves = {int(pc, 16): size for pc, size in rom_costs().items()}
+        return walk
+
     def wifi_stop(self):
         # The shutdown callers run on the boot, storage or watchdog task.
         # Neither the scale nor the panel marker can suppress a diagnostic
         # on their behalf. Do a fresh walk without either guard. In
         # particular, do not reuse cached callees of the guarded wrappers.
-        shutdown = copy(self)
-        shutdown.guarded_logging = False
-        shutdown.edges, shutdown.names, shutdown.sizes, shutdown.dynamic = {}, {}, {}, {}
-        shutdown.leaves = {int(pc, 16): size for pc, size in rom_costs().items()}
+        shutdown = self.shutdown_walk()
         io.boundaries(shutdown, xt, {"vprintf"})
         shutdown.expand([self.by_name["esp_wifi_stop"][0]])
         return shutdown.evidence()["functions"]
+
+    def reset_graph(self):
+        reset = self.shutdown_walk()
+        reset.frame_type = ResetFrame
+        reset.tables = {**self.tables, ("reset", "internal"): internal_reset_branch(self)}
+        root = self.by_name["esp_restart_noos"][0]
+        reset.noreturn = self.noreturn | {root}
+        reset.expand([root])
+        return reset.evidence()["functions"]
 
     def bound(self, address):
         if address not in self.depths:

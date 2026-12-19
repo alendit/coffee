@@ -67,6 +67,17 @@ class FirmwareReceiptTests(unittest.TestCase):
             copy.write_bytes(raw)
             owner.verify_restart_exit()
 
+            # A different operand could switch to _bss_end even though the
+            # caller is internal and the terminal control flow is unchanged.
+            guard = platform.internal_reset_branch(owner)
+            move = offset(guard - 5)
+            raw[move] ^= 0x10  # mov.n a10,a1 -> mov.n a11,a1
+            copy.write_bytes(raw)
+            with self.assertRaisesRegex(ValueError, "reset stack switch"):
+                platform.internal_reset_branch(owner)
+            raw[move] ^= 0x10
+            copy.write_bytes(raw)
+
             # Mutate only the destination register of the Wi-Fi callback
             # load. The slot inventory and stack frame sizes stay intact.
             start, size = owner.by_name["set_default_wifi_handlers"]

@@ -245,12 +245,13 @@ def verify_linked_frames(raw, rust, recovery):
         return (instruction >> 12) * 8
 
     shutdown_graph = {} if recovery else platform["wifi_stop"]
-    for group in (rust["functions"], platform["functions"], shutdown_graph, boundaries, prefix):
-        native = group is platform["functions"] or group is shutdown_graph
+    terminal = {} if recovery else platform["hardware_reset"]
+    for group in (rust["functions"], platform["functions"], shutdown_graph, terminal, boundaries, prefix):
+        native = group is platform["functions"] or group is shutdown_graph or group is terminal
         for addr, node in group.items():
             pc = int(addr, 16)
             name = node["name"]
-            if (name in expected or name in {"app_main", "esp_sync_timekeeping_timers", "vTaskSuspendAll", "esp_wifi_stop"}
+            if (name in expected or name in {"app_main", "esp_sync_timekeeping_timers", "vTaskSuspendAll", "esp_wifi_stop", "esp_restart_noos"}
                     or group is boundaries
                     or (recovery and name in spec.RECOVERY_DRIVERS)):
                 if linked.get(name) != {pc}:
@@ -305,7 +306,7 @@ def verify_linked_frames(raw, rust, recovery):
                 raise ValueError(f"{caller} Wi-Fi shutdown and formatter require "
                                  f"{shutdown + reserve} B, limit {limit} B")
         print(f"Unbuffered output reserve {reserve} B including {prefix} B of formatter frames. "
-              f"Wi-Fi shutdown adds {shutdown} B. Other formatter and restart paths remain conditional.")
+              f"Wi-Fi shutdown adds {shutdown} B. The formatter remains conditional, including during restart.")
         for name, size in platform["shot_binding_frames"].items():
             pcs = linked.get(name, ())
             if len(pcs) != 1 or frame(next(iter(pcs)), name) != size:
