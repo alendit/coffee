@@ -46,13 +46,35 @@ SOCKETS = {"lwip_recv", "lwip_select"}
 # Draining a listening socket can abort a pending connection via the TCP
 # thread. Its per-thread semaphore allocation can log on failure. Charge
 # the longest observed chain per entry, even if some conditions exclude
-# each other. This cannot bound nested drains or unresolved callbacks.
+# each other. The separate socket graph charges one nested drain.
 _DRAIN = ("done_socket", "netconn_delete", "netconn_free", "netconn_drain",
           "tcpip_api_call", "sys_thread_sem_get", "sys_thread_sem_init", "esp_log")
 SOCKET_LOG = {
     "lwip_select": ("lwip_selscan", *_DRAIN),
     "lwip_recv": ("lwip_recvfrom", "tryget_socket", *_DRAIN),
 }
+
+# Stop at unresolved dispatch, including the entry frame in each case.
+SOCKET_CUTS = {"pbuf_free$part$0", "netconn_recv_data", "netconn_recv_data_tcp", "vprintf"}
+DRAIN = "netconn_drain"
+
+
+def socket_walk(platform, xt):
+    """Trace socket calls separately, with logging enabled on every path."""
+    walk = platform.unguarded_walk()
+    cuts = boundaries(walk, xt, SOCKET_CUTS)
+    drain = walk.by_name[DRAIN][0]
+    walk.visit(drain)
+    # Represent the self edge separately. socket_costs charges a second
+    # activation with every descendant, including the entire logging path.
+    if drain not in walk.edges[drain]:
+        raise ValueError("unverified lwIP accept queue drain")
+    walk.edges[drain].remove(drain)
+    roots = [walk.by_name[name][0] for name in sorted(SOCKETS)]
+    walk.expand(roots + sorted(walk.edges[drain]))
+    return {"functions": walk.evidence()["functions"], "cuts": cuts,
+            "recursive_edge": hex(drain)}
+
 
 # End the application walk only at these named library entries. A new
 # interface is an error until its body or boundary is reviewed. The checked

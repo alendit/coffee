@@ -638,6 +638,10 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission, evidence_path=N
     data["receiver_boundaries"] = sockets
     receiver_limits = io.requirements(data, receiver_bytes, io.RECEIVER)
     evidence["required_receiver_subtree_limits_bytes"] = receiver_limits
+    data["socket_walk"] = io.socket_walk(platform, check_rust_stack)
+    data["socket_costs"] = check_platform_stack.socket_costs(data, receiver_limits)
+    for name, result in sorted(data["socket_costs"].items()):
+        print(f"Conditional {name} with one nested drain: {result}")
     for name, limit in sorted(receiver_limits.items()):
         print(f"Receiver requires {name} and all descendants to fit in {limit} B")
     data["storage_boundaries"] = boundaries

@@ -530,6 +530,17 @@ class FirmwareReceiptTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, f"{caller} cleanup and formatter"):
                     verify_linked_frames(raw, altered, False)
 
+        # Counting only the outer drain accepts this budget. The second
+        # activation retains another 64 bytes above the same console path.
+        nested = rust["platform"]["socket_costs"]["lwip_select"]["required_subtree_limits_bytes"]
+        short = limits["lwip_select"] - (nested["vprintf"] - 2912) - 16
+        altered = dict(rust, required_receiver_subtree_limits_bytes={**limits, "lwip_select": short})
+        from tools.check_platform_stack import socket_costs
+        data = dict(rust["platform"])
+        data["socket_costs"] = socket_costs(data, altered["required_receiver_subtree_limits_bytes"])
+        with self.assertRaisesRegex(ValueError, "lwip_select nested cleanup and formatter"):
+            verify_linked_frames(raw, dict(altered, platform=data), False)
+
     def test_receipt_rejects_consistently_understated_client_entry(self):
         # A closed VM entry has no incoming task edge. Its recorded frame,
         # peak and root can agree even while understating the linked code.

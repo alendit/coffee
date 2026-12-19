@@ -160,6 +160,61 @@ def verify_peaks(graph, known):
         known[addr] = peak
 
 
+def socket_costs(data, limits):
+    """One listener may drain pending TCP children. A pending child has
+    no accept mailbox of its own. This is a conditional lwIP invariant,
+    never a general bound on recursion or on indirect dispatch.
+    """
+    trace = data["socket_walk"]
+    graph, cuts = trace["functions"], trace["cuts"]
+    known = rom_costs()
+    if (len(cuts) != len(io.SOCKET_CUTS) or {v["name"] for v in cuts.values()} != io.SOCKET_CUTS
+            or cuts.keys() & known.keys() or graph.keys() & (known.keys() | cuts.keys())):
+        raise ValueError("incorrect socket callback boundaries")
+    for pc, node in cuts.items():
+        frame = node["frame_bytes"]
+        if type(frame) is not int or frame < 16 or frame % 16:
+            raise ValueError("invalid socket callback frame")
+        known[pc] = frame
+    verify_peaks(graph, known)
+    names = {node["name"]: pc for pc, node in (graph | cuts).items()}
+    for name, chain in io.SOCKET_LOG.items():
+        path = (name, *chain, "vprintf")
+        for caller, child in zip(path, path[1:]):
+            if names[child] not in graph[names[caller]]["callees"]:
+                raise ValueError(f"missing cleanup call from {caller} to {child}")
+    drain = trace["recursive_edge"]
+    if (drain != names[io.DRAIN] or graph[drain]["frame_bytes"] != 64
+            or names["pbuf_free"] not in graph[drain]["callees"]
+            or names["pbuf_free$part$0"] not in graph[names["pbuf_free"]]["callees"]):
+        raise ValueError("unverified recursive socket drain")
+    # A second drain can only extend paths passing through the first.
+    nested = io.live_prefixes(graph, drain, graph[drain]["frame_bytes"])
+    results = {}
+    seen = set()
+    for pc, root in data["receiver_boundaries"].items():
+        name = root["name"]
+        if any(graph[pc][key] != root[key] for key in ("name", "frame_bytes")):
+            raise ValueError("inconsistent socket root")
+        live = io.live_prefixes(graph, pc)
+        seen.update(live)
+        base = live[drain]
+        peak = max(known[pc], base + graph[drain]["frame_bytes"] + known[drain])
+        if peak > limits[name]:
+            raise ValueError(f"{name} socket walk exceeds its limit")
+        for child, prefix in nested.items():
+            live[child] = max(live.get(child, 0), base + prefix)
+        required = {node["name"]: limits[name] - live[addr]
+                    for addr, node in cuts.items() if addr in live}
+        expected = io.SOCKET_CUTS if name == "lwip_recv" else {"vprintf", "pbuf_free$part$0"}
+        if required.keys() != expected:
+            raise ValueError(f"incomplete socket callback paths from {name}")
+        results[name] = {"peak_bytes": peak, "required_subtree_limits_bytes": required}
+    if graph.keys() - seen:
+        raise ValueError("disconnected socket evidence")
+    return results
+
+
 def reset_cost(data):
     graph = data["hardware_reset"]
     known = rom_costs()
@@ -319,6 +374,8 @@ def verify(rust):
             key = "receiver" if name == io.RECEIVER else "watch"
             if rust.get(f"required_{key}_subtree_limits_bytes") != limits:
                 raise ValueError(f"inconsistent {name} boundary limits")
+            if name == io.RECEIVER and socket_costs(data, limits) != data["socket_costs"]:
+                raise ValueError("inconsistent socket callback limits")
         elif name == io.TASK:
             available = (tasks[name]["bytes"] - rust["port_reserve_bytes"]
                          - rust["irq_reserve_bytes"] - io.RESERVE)

@@ -246,13 +246,16 @@ def verify_linked_frames(raw, rust, recovery):
 
     shutdown_graph = {} if recovery else platform["wifi_stop"]
     terminal = {} if recovery else platform["hardware_reset"]
-    for group in (rust["functions"], platform["functions"], shutdown_graph, terminal, boundaries, prefix):
-        native = group is platform["functions"] or group is shutdown_graph or group is terminal
+    sockets = {} if recovery else platform["socket_walk"]["functions"]
+    cuts = {} if recovery else platform["socket_walk"]["cuts"]
+    for group in (rust["functions"], platform["functions"], shutdown_graph, terminal,
+                  sockets, cuts, boundaries, prefix):
+        native = any(group is graph for graph in (platform["functions"], shutdown_graph, terminal, sockets))
         for addr, node in group.items():
             pc = int(addr, 16)
             name = node["name"]
             if (name in expected or name in {"app_main", "esp_sync_timekeeping_timers", "vTaskSuspendAll", "esp_wifi_stop", "esp_restart_noos"}
-                    or group is boundaries
+                    or group is boundaries or group is cuts
                     or (recovery and name in spec.RECOVERY_DRIVERS)):
                 if linked.get(name) != {pc}:
                     raise ValueError(f"unverified ELF symbol address for {name}")
@@ -265,11 +268,11 @@ def verify_linked_frames(raw, rust, recovery):
     if not recovery:
         if __package__:
             from .check_storage_startup_stack import verify_storage_depths
-            from .check_platform_stack import wifi_costs
+            from .check_platform_stack import wifi_costs, socket_costs
             from .check_storage_drivers import SOCKET_LOG
         else:
             from check_storage_startup_stack import verify_storage_depths
-            from check_platform_stack import wifi_costs
+            from check_platform_stack import wifi_costs, socket_costs
             from check_storage_drivers import SOCKET_LOG
 
         def read_entry(name, matches):
@@ -337,6 +340,14 @@ def verify_linked_frames(raw, rust, recovery):
                                  f"{live + reserve} B, limit {limit} B")
             print(f"{caller} cleanup retains {live} B before vprintf, "
                   f"{limit - live - reserve} B beyond the conditional reserve.")
+        costs = socket_costs(platform, rust["required_receiver_subtree_limits_bytes"])
+        if costs != platform["socket_costs"]:
+            raise ValueError("unverified socket costs")
+        for caller, cost in costs.items():
+            limit = cost["required_subtree_limits_bytes"]["vprintf"]
+            if reserve > limit:
+                raise ValueError(f"{caller} nested cleanup and formatter exceed limit by {reserve - limit} B")
+            print(f"{caller} including nested drain leaves {limit - reserve} B after console reserve.")
         print(f"Unbuffered output reserve {reserve} B including {prefix} B of formatter frames "
               f"and {console} B for USB console output. "
               f"Wi-Fi shutdown adds {shutdown} B. The formatter remains conditional, including during restart.")
