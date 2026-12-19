@@ -90,7 +90,7 @@ UART_BINDINGS = {
 
 def restart_limit(rust):
     return min(rust[f"required_{key}_subtree_limits_bytes"]["esp_restart"]
-               for key in ("watch", "start", "trial", "external"))
+               for key in ("watch", "start", "external"))
 
 
 # Native entry-to-return bounds only. The caller must supply this much
@@ -529,13 +529,18 @@ def verify(rust):
             raise ValueError(f"{name} bypasses the storage worker")
         if missing := required - effects:
             raise ValueError(f"missing update producer paths from {name} to {sorted(missing)}")
+    startup = reachable([roots[io.START]["address"]])
+    if not {"coffee_watch_clock", "coffee_watch_running", "coffee_watch_spawn",
+            "coffee_watch_refused"} <= {graph[pc]["name"] for pc in startup}:
+        raise ValueError("missing pending image startup paths")
     trial = reachable([roots[io.TRIAL]["address"]])
     if not {"coffee_watch_running", "coffee_watch_release", "coffee_watch_announce",
-            "coffee_panic_record_set_candidate_trial", "nvs_get_blob", "coffee_watch_io"
+            "coffee_panic_record_set_candidate_trial", "nvs_get_blob", "coffee_watch_wait", "vTaskDelay"
             } <= {graph[pc]["name"] for pc in trial}:
         raise ValueError("missing trial admission or hold path")
     watch = reachable([roots[io.WATCH]["address"]])
-    if not {"coffee_watch_io", "coffee_panic_record_boot_timeout", "esp_ota_get_state_partition",
+    if not {"coffee_watch_clock", "coffee_watch_wait", "coffee_watch_delete", "coffee_watch_expired",
+            "coffee_panic_record_boot_timeout", "esp_ota_get_state_partition",
             "vTaskDelete"} <= {graph[pc]["name"] for pc in watch}:
         raise ValueError("missing candidate health paths")
     receiver = reachable([roots[io.RECEIVER]["address"]])
@@ -885,7 +890,7 @@ def verify(rust):
     # after joining it. All paths include both possible TLS states.
     guards = (
         ({"nimble_port_init"}, {"esp_bt_controller_init", "r_lld_env_init", "r_lld_env_deinit"}),
-        ({"nimble_port_init", panel.OPEN, panel.MIXER, "coffee_watch_io", "coffee_net_delete_task"},
+        ({"nimble_port_init", panel.OPEN, panel.MIXER, "coffee_watch_delete", "coffee_net_delete_task"},
          {"vTaskDelete", "vPortTCBPreDeleteHook", "_reclaim_reent", "esp_cleanup_r"}),
         ({"nimble_port_init", "esp_wifi_sta_get_ap_info"},
          {"ieee80211_ioctl", *ble.radio.CONTEXTS}),

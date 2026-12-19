@@ -486,14 +486,17 @@ class FirmwareReceiptTests(unittest.TestCase):
         rust = json.loads((work / "stack-checks/result.json").read_text())["rust"]
         raw = elf.read_bytes()
         verify_linked_frames(raw, rust, False)
-        # Direct logging still fits, but the nested path via Wi-Fi stop
-        # needs 3,056 bytes in these images. Remove one 16-byte stack unit.
-        trial = rust["required_trial_subtree_limits_bytes"]
-        original = trial["esp_restart"]
-        trial["esp_restart"] = 3040
-        with self.assertRaisesRegex(ValueError, "trial Wi-Fi shutdown and formatter"):
+        # Trial inspection can hold the machine but never initiates
+        # restart. Startup still has a restart path on spawn failure.
+        self.assertEqual(set(rust["required_trial_subtree_limits_bytes"]), {"vprintf"})
+        start = rust["required_start_subtree_limits_bytes"]
+        original = start["esp_restart"]
+        # The earlier 3,328-byte restart budget accommodated both
+        # formatters and the first lock, but missed the USB write.
+        start["esp_restart"] = 3328
+        with self.assertRaisesRegex(ValueError, "start Wi-Fi shutdown and formatter"):
             verify_linked_frames(raw, rust, False)
-        trial["esp_restart"] = original
+        start["esp_restart"] = original
         rust["required_watch_subtree_limits_bytes"]["vprintf"] = 2096
         with self.assertRaisesRegex(ValueError, "watch formatter and lock"):
             verify_linked_frames(raw, rust, False)

@@ -193,7 +193,7 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     owner = _created_tasks(assembly("coffee_uart_spawn"), create_caps)
     manager_table = _created_tasks(assembly("coffee_ble_start"), create_caps)
     receiver = _created_tasks(assembly("coffee_net_spawn"), create_caps)
-    watch = _created_tasks(assembly("coffee_watch_io"), create)
+    watch = _created_tasks(assembly("coffee_watch_spawn"), create)
     special = {check_platform_stack.io.WATCH: watch, check_platform_stack.io.RECEIVER: receiver, "coffee_scale_task": manager_table, "coffee_brew_task": brew, "coffee_uart_worker_task": workers,
                "coffee_uart_supervisor_task": owner}
     linked_tasks = {}

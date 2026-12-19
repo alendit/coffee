@@ -292,7 +292,23 @@ def verify_linked_frames(raw, rust, recovery):
         if len(locks) != 1 or linked.get(lock) != {int(locks[0][0], 16)}:
             raise ValueError("unverified formatter lock")
         prefix = entry("vprintf") + 2 * entry("_vfprintf_r") + entry("__sbprintf")
-        reserve = prefix + locks[0][1]["peak_bytes"]
+        # The second activation may flush through /dev/console. Charge
+        # the stream write, console forwarding to the secondary USB port,
+        # and its separate recursive lock. The VFS call appears twice.
+        # This reserves the path even if some branches are exclusive.
+        # It does not certify stdout routing or all newlib callbacks.
+        generic = "lock_acquire_generic"
+        acquisitions = [(pc, node) for pc, node in platform["functions"].items()
+                        if node["name"] == generic]
+        if (len(acquisitions) != 1 or linked.get(generic) != {int(acquisitions[0][0], 16)}
+                or acquisitions[0][0] not in locks[0][1]["callees"]):
+            raise ValueError("unverified console lock subtree")
+        output = sum(entry(name) for name in (
+            "__sprint_r", "__sfvwrite_r", "_fflush_r", "__sflush_r", "__swrite",
+            "esp_vfs_write", "console_write", "write", "esp_vfs_write",
+            "usb_serial_jtag_write", "_lock_acquire_recursive"))
+        console = output + acquisitions[0][1]["peak_bytes"]
+        reserve = prefix + max(locks[0][1]["peak_bytes"], console)
         # Compute the largest retained prefix over all linked shutdown
         # paths, independently of the direct logging budget on this task.
         _, shutdown = wifi_costs(platform)
@@ -301,11 +317,16 @@ def verify_linked_frames(raw, rust, recovery):
             limit = limits["vprintf"]
             if reserve > limit:
                 raise ValueError(f"{caller} formatter and lock require {reserve} B, limit {limit} B")
+            if caller == "trial":
+                if set(limits) != {"vprintf"}:
+                    raise ValueError("unexpected restart from trial hold")
+                continue
             limit = limits["esp_restart"]
             if shutdown + reserve > limit:
                 raise ValueError(f"{caller} Wi-Fi shutdown and formatter require "
                                  f"{shutdown + reserve} B, limit {limit} B")
-        print(f"Unbuffered output reserve {reserve} B including {prefix} B of formatter frames. "
+        print(f"Unbuffered output reserve {reserve} B including {prefix} B of formatter frames "
+              f"and {console} B for USB console output. "
               f"Wi-Fi shutdown adds {shutdown} B. The formatter remains conditional, including during restart.")
         bindings = platform["shot_binding_frames"] | platform["uart_binding_frames"]
         for name, size in bindings.items():

@@ -7,10 +7,6 @@
 #include "coffee_ota_bootwatch.h"
 #include "coffee_panic_record.h"
 
-#if defined(__GNUC__) && !defined(__clang__)
-#pragma GCC optimize ("no-jump-tables")
-#endif
-
 static const char *TAG = "coffee_ota";
 extern const char coffee_release_payload_id[];
 
@@ -20,28 +16,22 @@ static bool image_pending(const esp_partition_t *running) {
         state == ESP_OTA_IMG_PENDING_VERIFY;
 }
 
-uint64_t coffee_watch_io(uint8_t op, uint32_t value, uint32_t limit) {
-    switch (op) {
-    case COFFEE_WATCH_CLOCK: return (uint64_t)esp_timer_get_time();
-    case COFFEE_WATCH_PENDING: return image_pending(esp_ota_get_running_partition());
-    case COFFEE_WATCH_CREATE:
-        // Keep the IDF main task's stack size for partition-state errors.
-        // On unbuffered stdout, newlib can enter the formatter twice.
-        return xTaskCreate(coffee_watch_task, "coffee_ota_verify", 4096,
-                           NULL, tskIDLE_PRIORITY + 2, NULL) == pdPASS;
-    case COFFEE_WATCH_DELETE: vTaskDelete(NULL); break;
-    case COFFEE_WATCH_WAIT: vTaskDelay(pdMS_TO_TICKS(value)); break;
-    case COFFEE_WATCH_RECORD: return coffee_panic_record_boot_timeout(value, limit);
-    case COFFEE_WATCH_REFUSE:
-        ESP_LOGE(TAG, "could not start native pending-image deadline");
-        esp_restart();
-        break;
-    case COFFEE_WATCH_RESTART:
-        ESP_LOGE(TAG, "pending image missed its native health deadline");
-        esp_restart();
-        break;
-    }
-    return 0;
+uint64_t coffee_watch_clock(void) { return (uint64_t)esp_timer_get_time(); }
+
+bool coffee_watch_spawn(void) {
+    return xTaskCreate(coffee_watch_task, "coffee_ota_verify", 4096,
+                       NULL, tskIDLE_PRIORITY + 2, NULL) == pdPASS;
+}
+
+void coffee_watch_delete(void) { vTaskDelete(NULL); }
+void coffee_watch_wait(uint32_t ms) { vTaskDelay(pdMS_TO_TICKS(ms)); }
+
+void coffee_watch_refused(void) {
+    ESP_LOGE(TAG, "could not start native pending-image deadline");
+}
+
+void coffee_watch_expired(void) {
+    ESP_LOGE(TAG, "pending image missed its native health deadline");
 }
 
 bool coffee_watch_running(bool *pending) {
@@ -57,5 +47,5 @@ void coffee_watch_announce(void) {
 }
 
 uint64_t coffee_usb_ota_poc_main_boot_elapsed_us(void) {
-    return coffee_watch_elapsed((uint64_t)esp_timer_get_time());
+    return coffee_watch_elapsed(coffee_watch_clock());
 }

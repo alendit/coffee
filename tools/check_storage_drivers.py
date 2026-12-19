@@ -110,7 +110,7 @@ def requirements(data, available, task=TASK):
         RECEIVER: ("receiver_boundaries", SOCKETS),
         WATCH: ("storage_boundaries", RESTART),
         START: ("storage_boundaries", RESTART),
-        TRIAL: ("storage_boundaries", RESTART),
+        TRIAL: ("storage_boundaries", {"vprintf"}),
         TASK: ("storage_boundaries", OPEN),
     }[task]
     entered = live_prefixes(graph, data["roots"][task]["address"])

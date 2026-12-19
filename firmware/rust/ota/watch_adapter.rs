@@ -6,21 +6,53 @@ use super::{
 use core::ffi::c_void;
 static WATCH: Watch = Watch::new();
 
+// Separate operations prevent a hold or delay from acquiring the
+// authority to reset the board. Leave the logger before entering IDF
+// shutdown, including when stdout is unbuffered.
 unsafe extern "C" {
-    safe fn coffee_watch_io(op: u8, value: u32, limit: u32) -> u64;
+    safe fn coffee_watch_clock() -> u64;
+    safe fn coffee_watch_spawn() -> bool;
+    safe fn coffee_watch_wait(ms: u32);
+    safe fn coffee_watch_delete();
+    safe fn coffee_watch_refused();
+    safe fn coffee_watch_expired();
+    safe fn coffee_panic_record_boot_timeout(elapsed: u32, limit: u32) -> bool;
+    safe fn esp_restart();
 }
-#[inline(never)]
-fn service(op: u8, value: u32, limit: u32) -> u64 {
-    coffee_watch_io(op, value, limit)
+
+pub(super) fn clock() -> u64 {
+    coffee_watch_clock()
+}
+pub(super) fn spawn() -> bool {
+    coffee_watch_spawn()
+}
+pub(super) fn wait(ms: u32) {
+    coffee_watch_wait(ms);
+}
+pub(super) fn finish() {
+    coffee_watch_delete();
+}
+pub(super) fn refused() {
+    coffee_watch_refused();
+}
+pub(super) fn expired() {
+    coffee_watch_expired();
+}
+pub(super) fn record(elapsed: u32, limit: u32) {
+    coffee_panic_record_boot_timeout(elapsed, limit);
+}
+#[inline(always)]
+pub(super) fn restart() {
+    esp_restart();
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn coffee_ota_watchdog_start() {
-    WATCH.start(service)
+    WATCH.start()
 }
 #[unsafe(no_mangle)]
 extern "C" fn coffee_watch_task(_: *mut c_void) {
-    WATCH.run(service)
+    WATCH.run()
 }
 unsafe extern "C" {
     fn coffee_watch_running(pending: &mut bool) -> bool;
@@ -55,7 +87,7 @@ unsafe extern "C" fn coffee_usb_ota_poc_test_hold_if_requested() {
     static mut MEMORY: Authority = Authority::EMPTY;
     let memory = &raw mut MEMORY;
     let (recorded, hold) = trial::inspect(unsafe { &mut *memory });
-    WATCH.trial(recorded, hold, service);
+    WATCH.trial(recorded, hold);
 }
 #[unsafe(no_mangle)]
 extern "C" fn coffee_ota_watchdog_trial_active() -> bool {

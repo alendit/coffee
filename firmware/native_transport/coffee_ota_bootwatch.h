@@ -8,16 +8,12 @@
 extern "C" {
 #endif
 
-#define COFFEE_WATCH_CLOCK 0U
-#define COFFEE_WATCH_PENDING 1U
-#define COFFEE_WATCH_CREATE 2U
-#define COFFEE_WATCH_DELETE 3U
-#define COFFEE_WATCH_WAIT 4U
-#define COFFEE_WATCH_RECORD 5U
-#define COFFEE_WATCH_RESTART 6U
-#define COFFEE_WATCH_REFUSE 7U
-
-uint64_t coffee_watch_io(uint8_t op, uint32_t value, uint32_t limit);
+uint64_t coffee_watch_clock(void);
+bool coffee_watch_spawn(void);
+void coffee_watch_delete(void);
+void coffee_watch_wait(uint32_t ms);
+void coffee_watch_refused(void);
+void coffee_watch_expired(void);
 void coffee_watch_task(void *argument);
 uint64_t coffee_watch_elapsed(uint64_t now);
 void coffee_ota_watchdog_start(void);

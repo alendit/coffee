@@ -2,11 +2,11 @@
 //! published before the first task is created. Only the trial latch can
 //! change after that point, while candidate diagnostics are being installed.
 #![forbid(unsafe_code)]
+use super::watch_adapter as io;
 use core::sync::atomic::{
     AtomicBool, AtomicU32,
     Ordering::{Acquire, Release},
 };
-include!(concat!(env!("OUT_DIR"), "/watch.rs"));
 const VERIFY_MS: u32 = 150_000;
 pub(super) struct Watch {
     low: AtomicU32,
@@ -24,27 +24,28 @@ impl Watch {
             trial: AtomicBool::new(false),
         }
     }
-    pub(super) fn start(&self, service: impl Fn(u8, u32, u32) -> u64) {
-        let start = service(CLOCK, 0, 0);
+    pub(super) fn start(&self) {
+        let start = io::clock();
         self.low.store(start as u32, Release);
         self.high.store((start >> 32) as u32, Release);
         self.trial.store(false, Release);
-        let pending = service(PENDING, 0, 0) != 0;
+        let pending = io::running().1;
         self.pending.store(pending, Release);
-        if pending && service(CREATE, 0, 0) == 0 {
-            service(REFUSE, 0, 0);
+        if pending && !io::spawn() {
+            io::refused();
+            io::restart();
         }
     }
 
     pub(super) fn active(&self) -> bool {
         self.pending.load(Acquire) || self.trial.load(Acquire)
     }
-    pub(super) fn trial(&self, recorded: bool, hold: bool, service: impl Fn(u8, u32, u32) -> u64) {
+    pub(super) fn trial(&self, recorded: bool, hold: bool) {
         self.trial.store(recorded, Release);
         if hold {
-            super::watch_adapter::announce();
+            io::announce();
             loop {
-                service(WAIT, 1000, 0);
+                io::wait(1000);
             }
         }
     }
@@ -57,23 +58,24 @@ impl Watch {
         }
     }
 
-    pub(super) fn run(&self, service: impl Fn(u8, u32, u32) -> u64) {
-        let started = service(CLOCK, 0, 0);
+    pub(super) fn run(&self) {
+        let started = io::clock();
         loop {
-            if service(PENDING, 0, 0) == 0 {
-                service(DELETE, 0, 0);
+            if !io::running().1 {
+                io::finish();
                 return;
             }
-            let now = service(CLOCK, 0, 0);
+            let now = io::clock();
             if now.saturating_sub(started) >= VERIFY_MS as u64 * 1000 {
                 let elapsed = (self.elapsed(now) / 1000).min(u32::MAX as u64) as u32;
                 // Even if RTC retention is unavailable, the bootloader
                 // must still get a chance to roll back the candidate.
-                service(RECORD, elapsed, VERIFY_MS);
-                service(RESTART, 0, 0);
+                io::record(elapsed, VERIFY_MS);
+                io::expired();
+                io::restart();
                 return;
             }
-            service(WAIT, 250, 0);
+            io::wait(250);
         }
     }
 }
