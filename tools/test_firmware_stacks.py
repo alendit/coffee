@@ -78,6 +78,20 @@ class FirmwareReceiptTests(unittest.TestCase):
             raw[move] ^= 0x10
             copy.write_bytes(raw)
 
+            # In a standard build the upper bytes of the pm and time
+            # pointers looked like calls to register and unregister a
+            # shutdown handler. Keep each word intact but remove its
+            # consumer. Both classifications must now fail closed.
+            start, _ = owner.by_name["strftimeFunc"]
+            for word, load in ((start - 56, start + 0x200), (start - 4, start + 0x2c3)):
+                self.assertTrue(sqlite.is_strftime_literal(owner, word + 1))
+                site = offset(load)
+                raw[site] ^= 0x10  # load a10 instead of a11
+                copy.write_bytes(raw)
+                self.assertFalse(sqlite.is_strftime_literal(owner, word + 1))
+                raw[site] ^= 0x10
+                copy.write_bytes(raw)
+
             # Mutate only the destination register of the Wi-Fi callback
             # load. The slot inventory and stack frame sizes stay intact.
             start, size = owner.by_name["set_default_wifi_handlers"]

@@ -236,6 +236,82 @@ def _hooks(owner, rules):
     owner.tables[hooks, 0] = owner.tables[hooks, 4] = {0}
 
 
+def is_strftime_literal(owner, pc):
+    """Distinguish SQLite string pointers from apparent shutdown calls.
+
+    For some layouts CALL12 encodings occupy the upper three bytes of
+    these literals. Require an aligned gap outside all sized symbols, a
+    returning predecessor, and a decoded load of the expected flash data.
+    This checks instruction boundaries only, never a sqlite3_step bound.
+    """
+    prev, length = owner.by_name["timediffFunc"]
+    start, size = owner.by_name["strftimeFunc"]
+    word = pc - 1
+    strings = {start - 56: b"pm\x00", start - 4: b"%02d:%02d:%02d\x00"}
+    if (word not in strings or start % 4 or prev + length != start - 69
+            or any(a < start and a + n > prev + length
+                   for a, (n, _) in owner.symbols.items())):
+        return False
+
+    def decode(entry, length, switch=None):
+        frame, = owner.frames[entry]
+        block = owner._blocks(owner.elf, entry + length)
+        return xt.decode(block(entry), entry, length, frame,
+                         disassemble_at=block, platform=switch)
+
+    before = decode(prev, length)
+    if before.get(prev + length - 2, ())[:2] != (prev + length, "retw.n"):
+        return False
+
+    class FormatSwitch:
+        def terminal(self, op, args, at_end):
+            return False
+
+        def decode_switch(self, code, site):
+            # The pinned formatter indexes a 50-entry flash table (F..w).
+            # Decode every case, rejecting out-of-body or overlapping code.
+            if site != start + 0x8b or code[site][2] != ["a8"]:
+                raise ValueError("unexpected SQLite date switch")
+            _, op, args = code[site - 8]
+            if (op != "l32r" or args[0] != "a9" or int(args[1].split()[0], 16) != start - 44
+                    or code[site - 5][1:] != ("addx4", ["a8", "a8", "a9"])
+                    or code[site - 2][1:] != ("l32i.n", ["a8", "a8", "0"])):
+                raise ValueError("unverified SQLite date table load")
+            table = owner._word(owner.elf, start - 44)
+            if table % 4 or not 0x3c000000 <= table <= 0x3e000000 - 200:
+                raise ValueError("invalid SQLite date table")
+            targets = owner.words(owner.elf, table, 200)
+            if any(start + 0x7d <= case <= site for case in targets):
+                raise ValueError("unverified SQLite date case")
+            return targets
+
+    body = decode(start, size, FormatSwitch())
+    # BGEU 49,index enters the table load. No other branch may skip
+    # either the upper bound or a step of the indexed jump.
+    guard = start + 0x7d
+    load = guard + 6
+    jump = load + 8
+    if (body[guard - 2][1:] != ("movi.n", ["a9", "49"])
+            or body[guard][1] != "bgeu" or body[guard][2][:2] != ["a9", "a8"]
+            or int(body[guard][2][-1].split()[0], 16) != load
+            or body[guard + 3][1] != "j"):
+        return False
+    for at, (_, op, args) in body.items():
+        if op in xt.BRANCHES or op == "j":
+            target = int(args[-1].split()[0], 16)
+            if guard <= target <= jump and (at, target) != (guard, load):
+                return False
+    if not any(op == "l32r" and args[0] == "a11" and int(args[1].split()[0], 16) == word
+               for _, op, args in body.values()):
+        return False
+    address = owner._word(owner.elf, word)
+    expected = strings[word]
+    if not 0x3c000000 <= address <= 0x3e000000 - len(expected):
+        return False
+    data = owner.words(owner.elf, address & ~3, (address % 4 + len(expected) + 3) & ~3)
+    return b"".join(x.to_bytes(4, "little") for x in data)[address % 4:].startswith(expected)
+
+
 def _between_functions(owner, listing, pc):
     """Distinguish a decoded CALL8 from bytes inside a linker literal pool.
 

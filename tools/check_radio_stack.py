@@ -10,10 +10,11 @@ import subprocess
 from pathlib import Path
 
 if __package__:
-    from . import check_firmware_stacks as elf_image, check_rust_stack as xt
+    from . import check_firmware_stacks as elf_image, check_rust_stack as xt, check_sqlite_stack as sqlite
 else:
     import check_firmware_stacks as elf_image
     import check_rust_stack as xt
+    import check_sqlite_stack as sqlite
 
 
 # Two different application tasks can synchronously reach the Wi-Fi
@@ -170,6 +171,10 @@ def _verify_sites(p, words, expected, context, *, decoded=None):
         # only if all branches decode without overlap or indirect jumps.
         owners = [(start, size, name) for start, (size, name) in p.symbols.items()
                   if start <= pc < start + size]
+        if (not owners and context == "shutdown"
+                and target in ("esp_register_shutdown_handler", "esp_unregister_shutdown_handler")
+                and sqlite.is_strftime_literal(p, pc)):
+            continue
         if len(owners) != 1:
             raise ValueError(f"unverified {context} reference to {target} at {pc:#x}")
         start, size, name = owners[0]
