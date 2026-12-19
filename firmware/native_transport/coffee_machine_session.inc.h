@@ -52,7 +52,7 @@ static uint8_t client_execute(uint8_t op, const char id[65]) {
             break;
         case COFFEE_CLIENT_CLEAR:
             state_lock();
-            coffee_commands_clear(&coffee_uart.receipts);
+            coffee_commands_clear();
             state_unlock();
             break;
         case COFFEE_CLIENT_ROLLBACK_ID:

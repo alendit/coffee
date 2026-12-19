@@ -102,28 +102,14 @@ impl Admission {
     }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_generated_admission_reserve(
     admission: Option<&mut Admission>,
     direction: u32,
     limit: u8,
 ) -> bool {
-    let Some(a) = admission else {
-        return false;
-    };
-    let d = direction as usize;
-    if d >= 2
-        || a.total >= limit
-        || a.pending[d] >= limit
-        || a.submitters[d] == u8::MAX
-        || a.pending[0].checked_add(a.pending[1]) != Some(a.total)
-    {
-        return false;
-    }
-    a.total += 1;
-    a.pending[d] += 1;
-    a.submitters[d] += 1;
-    true
+    admission.is_some_and(|a| a.reserve(direction as usize, limit))
 }
 
 #[unsafe(no_mangle)]

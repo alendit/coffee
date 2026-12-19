@@ -127,67 +127,22 @@ static coffee_uart_control_native_error_t coffee_uart_control_open_native(
 }
 
 static bool generated_commands_settled_locked(uint8_t mask) {
-    if ((coffee_uart.control_inflight_mask & mask) != 0) return false;
-    for (unsigned direction = 0; direction < COFFEE_TRANSPORT_PORTS;
-         direction++) {
-        if ((mask & (1U << direction)) != 0 &&
-            coffee_uart.generated_admission.pending_by_direction[direction] != 0) {
-            return false;
-        }
-    }
-    return true;
+    return coffee_commands_settled(&coffee_uart.generated_admission,
+                                   coffee_uart.control_inflight_mask, mask);
 }
 
-static void control_claim_pending_sync_mask_locked(void) {
-    uint8_t mask = 0;
-    for (unsigned direction = 0; direction < COFFEE_TRANSPORT_PORTS;
-         direction++) {
-        if (coffee_uart.control_claim_pending_waiters[direction] != 0)
-            mask |= (uint8_t)(1U << direction);
-    }
-    coffee_uart.control_claim_pending_mask = mask;
-}
-
-/* The reference count keeps admission closed across overlapping Python and
- * native-brew claims until each owner completes its own handoff. */
 static bool control_claim_pending_begin(uint8_t mask) {
     state_lock();
-    for (unsigned direction = 0; direction < COFFEE_TRANSPORT_PORTS;
-         direction++) {
-        if ((mask & (1U << direction)) != 0 &&
-            coffee_uart.control_claim_pending_waiters[direction] == UINT8_MAX) {
-            state_unlock();
-            return false;
-        }
-    }
-    for (unsigned direction = 0; direction < COFFEE_TRANSPORT_PORTS;
-         direction++) {
-        if ((mask & (1U << direction)) == 0) continue;
-        coffee_uart.control_claim_pending_waiters[direction]++;
-    }
-    control_claim_pending_sync_mask_locked();
+    const bool ok = coffee_command_claim(mask, true);
     state_unlock();
-    return true;
+    return ok;
 }
 
 static bool control_claim_pending_end(uint8_t mask) {
     state_lock();
-    for (unsigned direction = 0; direction < COFFEE_TRANSPORT_PORTS;
-         direction++) {
-        if ((mask & (1U << direction)) != 0 &&
-            coffee_uart.control_claim_pending_waiters[direction] == 0) {
-            state_unlock();
-            return false;
-        }
-    }
-    for (unsigned direction = 0; direction < COFFEE_TRANSPORT_PORTS;
-         direction++) {
-        if ((mask & (1U << direction)) == 0) continue;
-        coffee_uart.control_claim_pending_waiters[direction]--;
-    }
-    control_claim_pending_sync_mask_locked();
+    const bool ok = coffee_command_claim(mask, false);
     state_unlock();
-    return true;
+    return ok;
 }
 
 /* Heap-free wait. The binding releases the GIL for the complete operation. */

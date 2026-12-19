@@ -459,6 +459,7 @@ fn main() {
         ("COFFEE_LAUNCH_", "brew_launch.rs"),
         ("COFFEE_BOOT_", "boot_commands.rs"),
         ("COFFEE_CLIENT_", "client_commands.rs"),
+        ("COFFEE_ISSUE_", "command_admission.rs"),
         ("COFFEE_BOOK_", "recipe_commands.rs"),
     ] {
         let mut commands = String::new();

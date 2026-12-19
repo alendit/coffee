@@ -3,6 +3,24 @@
 #![forbid(unsafe_code)]
 use crate::snapshots::CommandReceipt as Receipt;
 
+pub(super) enum Dispatch {
+    Unavailable,
+    Owned,
+    Full,
+    Busy(Receipt),
+    Send(u32),
+}
+
+pub(super) struct Request {
+    pub port: u8,
+    pub length: u8,
+    pub now: u64,
+    pub worker: bool,
+    pub owned: u8,
+    pub cleanup: bool,
+    pub limit: u8,
+}
+
 const QUEUED: u8 = 1;
 const COMPLETED: u8 = 2;
 const PARTIAL: u8 = 3;
@@ -20,8 +38,99 @@ pub(super) struct Receipts {
     cursor: u8,
 }
 
-const _: () =
-    assert!(size_of::<Receipts>() <= 65 * 8 && align_of::<Receipts>() <= align_of::<u64>());
+// The UART run may restart while a native or workspace claimant waits.
+// Neither a new run nor revocation of the client releases those claims.
+pub(super) struct Commands {
+    claims: [u8; 2],
+    pub(super) receipts: Receipts,
+}
+
+impl Commands {
+    pub(super) const EMPTY: Self = Self {
+        claims: [0; 2],
+        receipts: Receipts {
+            slots: [Receipt::EMPTY; 16],
+            sequence: 0,
+            submitting: 0,
+            cursor: 0,
+        },
+    };
+
+    pub(super) fn claim(&mut self, mask: u8, acquire: bool) -> bool {
+        let mut next = self.claims;
+        for (port, n) in next.iter_mut().enumerate() {
+            if mask & (1 << port) != 0 {
+                let updated = if acquire {
+                    n.checked_add(1)
+                } else {
+                    n.checked_sub(1)
+                };
+                let Some(count) = updated else { return false };
+                *n = count;
+            }
+        }
+        self.claims = next;
+        true
+    }
+
+    pub(super) fn begin(&mut self, admission: &mut super::Admission, request: Request) -> Dispatch {
+        let Request {
+            port,
+            length,
+            now,
+            worker,
+            owned,
+            cleanup,
+            limit,
+        } = request;
+        let Some(&claims) = self.claims.get(usize::from(port)) else {
+            return Dispatch::Unavailable;
+        };
+        if !worker {
+            return Dispatch::Unavailable;
+        }
+        if claims != 0 || (!cleanup && owned & (1 << port) != 0) {
+            return Dispatch::Owned;
+        }
+        let issued = self.receipts.issue(port, length, now);
+        if issued == 0 {
+            return Dispatch::Full;
+        }
+        if admission.reserve(usize::from(port), limit) {
+            Dispatch::Send(issued)
+        } else {
+            let mut receipt = Receipt::EMPTY;
+            self.receipts.submitted(issued, false, &mut receipt);
+            Dispatch::Busy(receipt)
+        }
+    }
+}
+
+impl super::Admission {
+    pub(super) fn reserve(&mut self, port: usize, limit: u8) -> bool {
+        if port >= self.pending.len()
+            || self.total >= limit
+            || self.pending[port] >= limit
+            || self.submitters[port] == u8::MAX
+            || self.pending[0].checked_add(self.pending[1]) != Some(self.total)
+        {
+            return false;
+        }
+        self.total += 1;
+        self.pending[port] += 1;
+        self.submitters[port] += 1;
+        true
+    }
+
+    pub(super) fn settled(&self, inflight: u8, mask: u8) -> bool {
+        inflight & mask == 0
+            && self
+                .pending
+                .iter()
+                .enumerate()
+                .all(|(port, &n)| mask & (1 << port) == 0 || n == 0)
+    }
+}
 
 impl Receipts {
     pub(super) fn clear(&mut self) {

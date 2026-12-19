@@ -545,7 +545,7 @@ static bool forward_read_chunk(unsigned direction, const uint8_t *bytes,
 static void command_receipt_update(uint32_t id, coffee_forward_result_t result,
                                    size_t enqueued, uint64_t at) {
     state_lock();
-    uint8_t fault = coffee_command_finish(&coffee_uart.receipts, id, result,
+    uint8_t fault = coffee_command_finish(id, result,
                                            (uint16_t)enqueued, at);
     state_unlock();
     if (fault) mark_worker_fault(fault);
@@ -615,7 +615,7 @@ static void complete_generated_command(unsigned direction,
     else result = forward_target_chunk(direction, command->bytes, command->length,
         COFFEE_ORIGIN_GENERATED, 0, &enqueued, &at);
     state_lock();
-    uint8_t fault = coffee_command_finish(&coffee_uart.receipts, command->id, result,
+    uint8_t fault = coffee_command_finish(command->id, result,
                                            (uint16_t)enqueued, at);
     coffee_uart.control_inflight_mask &= (uint8_t)~direction_bit;
     state_unlock();

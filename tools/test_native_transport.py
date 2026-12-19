@@ -963,30 +963,29 @@ int main(void) {
 #include "transport_core.h"
 #include <cassert>
 int main() {
-    coffee_receipts_t book = {};
     uint32_t ids[16];
     coffee_command_receipt_t out = {};
     for (auto &id : ids) {
-        id = coffee_command_issue(&book, 0, 3, 100);
+        id = coffee_command_issue(0, 3, 100);
         assert(id);
     }
-    assert(!coffee_command_issue(&book, 1, 3, 200));
+    assert(!coffee_command_issue(1, 3, 200));
     // The worker can run between queue submission and producer return.
-    coffee_command_finish(&book, ids[5], COFFEE_FORWARD_STALLED, 1, 300);
-    assert(!coffee_command_issue(&book, 1, 3, 200));
-    coffee_command_submitted(&book, ids[5], true, &out);
+    coffee_command_finish(ids[5], COFFEE_FORWARD_STALLED, 1, 300);
+    assert(!coffee_command_issue(1, 3, 200));
+    coffee_command_submitted(ids[5], true, &out);
     assert(out.id == ids[5] && out.state == 3 && out.enqueued == 1);
     assert(out.error == COFFEE_ERR_TX_STALLED && out.queue_to_tx_fifo_us == 200);
-    uint32_t replacement = coffee_command_issue(&book, 1, 3, 310);
+    uint32_t replacement = coffee_command_issue(1, 3, 310);
     assert(replacement && replacement != out.id);
-    coffee_command_submitted(&book, replacement, true, &out);
-    coffee_command_finish(&book, ids[5], COFFEE_FORWARD_COMPLETE, 3, 400);
-    coffee_command_read(&book, replacement, &out);
+    coffee_command_submitted(replacement, true, &out);
+    coffee_command_finish(ids[5], COFFEE_FORWARD_COMPLETE, 3, 400);
+    coffee_command_read(replacement, &out);
     assert(out.state == 1 && out.direction == 1 && !out.queue_to_tx_fifo_valid);
-    assert(!coffee_command_issue(&book, 0, 1, 420));
-    coffee_command_finish(&book, replacement, COFFEE_FORWARD_COMPLETE, 3, UINT64_MAX);
-    coffee_command_finish(&book, replacement, COFFEE_FORWARD_CANCELLED, 0, 0);
-    coffee_command_read(&book, replacement, &out);
+    assert(!coffee_command_issue(0, 1, 420));
+    coffee_command_finish(replacement, COFFEE_FORWARD_COMPLETE, 3, UINT64_MAX);
+    coffee_command_finish(replacement, COFFEE_FORWARD_CANCELLED, 0, 0);
+    coffee_command_read(replacement, &out);
     assert(out.state == 2 && out.enqueued == 3 && out.queue_to_tx_fifo_us == UINT32_MAX);
 }
 '''
@@ -1011,7 +1010,7 @@ int main() {
         source = read_native_source((CORE_DIR / "coffee_uart.c"))
         start = source.index("static bool generated_commands_settled_locked(")
         end = source.index(
-            "\nstatic void control_claim_pending_sync_mask_locked(void) {", start)
+            "\nstatic bool control_claim_pending_begin(", start)
         settled = source[start:end]
         complete_start = source.index("static void complete_generated_command(")
         complete_end = source.index("\nstatic void cancel_worker_commands_before_exit(",
@@ -1055,80 +1054,7 @@ int main() {
             caller.write_text(witness, encoding="utf-8")
             built = subprocess.run([
                 compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
-                "-I", str(CORE_DIR), str(caller), "-o", str(binary)],
-                text=True, capture_output=True, check=False)
-            self.assertEqual(built.returncode, 0, built.stderr)
-            completed = subprocess.run([str(binary)], text=True,
-                                       capture_output=True, check=False,
-                                       timeout=5)
-            self.assertEqual(completed.returncode, 0, completed.stderr)
-
-    def test_control_claim_barrier_refcounts_overlap_and_fails_closed_on_overflow(self):
-        compiler = shutil.which("c++") or shutil.which("clang++")
-        self.assertIsNotNone(compiler)
-        source = read_native_source((CORE_DIR / "coffee_uart.c"))
-        start = source.index(
-            "static void control_claim_pending_sync_mask_locked(void) {")
-        end = source.index("\nstatic bool control_commands_settled(", start)
-        barrier = source[start:end]
-        witness = r'''
-#include "transport_core.h"
-#include <cassert>
-struct {
-    uint8_t control_claim_pending_mask;
-    uint8_t control_claim_pending_waiters[COFFEE_TRANSPORT_PORTS];
-} coffee_uart;
-static bool locked = false;
-static void state_lock() { assert(!locked); locked = true; }
-static void state_unlock() { assert(locked); locked = false; }
-''' + barrier + r'''
-static bool enqueue_admitted(unsigned direction) {
-    state_lock();
-    bool blocked = (coffee_uart.control_claim_pending_mask & (1U << direction)) != 0;
-    state_unlock();
-    return !blocked;
-}
-int main() {
-    assert(control_claim_pending_begin(1));
-    assert(control_claim_pending_begin(1));
-    assert(control_claim_pending_begin(2));
-    assert(coffee_uart.control_claim_pending_mask == 3);
-    /* coffee_uart_start recomputes from references rather than clearing an
-       old stopped-run waiter that still has to release its token. */
-    control_claim_pending_sync_mask_locked();
-    assert(coffee_uart.control_claim_pending_mask == 3);
-    assert(control_claim_pending_end(1));
-    assert(coffee_uart.control_claim_pending_waiters[0] == 1);
-    assert(coffee_uart.control_claim_pending_mask == 3);
-    assert(!enqueue_admitted(0) && !enqueue_admitted(1));
-    assert(control_claim_pending_end(2));
-    assert(coffee_uart.control_claim_pending_mask == 1);
-    assert(!enqueue_admitted(0) && enqueue_admitted(1));
-    assert(control_claim_pending_end(1));
-    assert(coffee_uart.control_claim_pending_mask == 0);
-    assert(enqueue_admitted(0) && enqueue_admitted(1));
-
-    coffee_uart.control_claim_pending_waiters[0] = UINT8_MAX;
-    coffee_uart.control_claim_pending_mask = 1;
-    assert(!control_claim_pending_begin(3));
-    assert(coffee_uart.control_claim_pending_waiters[0] == UINT8_MAX);
-    assert(coffee_uart.control_claim_pending_waiters[1] == 0);
-    assert(coffee_uart.control_claim_pending_mask == 1);
-    assert(!enqueue_admitted(0) && enqueue_admitted(1));
-    assert(!control_claim_pending_end(3));
-    assert(coffee_uart.control_claim_pending_waiters[0] == UINT8_MAX);
-    assert(coffee_uart.control_claim_pending_mask == 1);
-    return 0;
-}
-'''
-        with tempfile.TemporaryDirectory(prefix="coffee-claim-barrier-refs-") as directory:
-            root = Path(directory)
-            caller = root / "claim_barrier_refs.cpp"
-            binary = root / "claim_barrier_refs"
-            caller.write_text(witness, encoding="utf-8")
-            built = subprocess.run([
-                compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
-                "-I", str(CORE_DIR), str(caller), "-o", str(binary)],
+                "-I", str(CORE_DIR), str(caller), *rust_link_args(), "-o", str(binary)],
                 text=True, capture_output=True, check=False)
             self.assertEqual(built.returncode, 0, built.stderr)
             completed = subprocess.run([str(binary)], text=True,
@@ -1284,8 +1210,6 @@ static unsigned delay_calls = 0;
 #define MP_THREAD_GIL_ENTER() do { assert(!gil_held); assert(!state_locked); gil_held = true; ++gil_enters; } while (0)
 struct {
     uint8_t control_inflight_mask;
-    uint8_t control_claim_pending_mask;
-    uint8_t control_claim_pending_waiters[COFFEE_TRANSPORT_PORTS];
     coffee_generated_admission_t generated_admission;
 } coffee_uart;
 static void state_lock() {
@@ -1304,7 +1228,6 @@ static void vTaskDelay(unsigned ticks) {
 ''' + settling + "\n" + adapter + r'''
 int main() {
     assert(control_claim_pending_begin(1));
-    assert(coffee_uart.control_claim_pending_mask == 1);
     binding_leave_vm();
     assert(binding_calls == 1);
     assert(control_commands_settled(1));
@@ -1313,7 +1236,6 @@ int main() {
     assert(gil_held && gil_exits == 1 && gil_enters == 1);
     assert(delay_calls == 0 && !state_locked);
     assert(control_claim_pending_end(1));
-    assert(coffee_uart.control_claim_pending_mask == 0);
     assert(control_claim_pending_begin(1));
     coffee_uart.generated_admission.pending_by_direction[0] = 1;
     binding_leave_vm();
@@ -1334,7 +1256,7 @@ int main() {
             caller.write_text(witness, encoding="utf-8")
             built = subprocess.run([
                 compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
-                "-I", str(CORE_DIR), str(caller), "-o", str(binary)],
+                "-I", str(CORE_DIR), str(caller), *rust_link_args(), "-o", str(binary)],
                 text=True, capture_output=True, check=False)
             self.assertEqual(built.returncode, 0, built.stderr)
             completed = subprocess.run([str(binary)], text=True,
@@ -1448,7 +1370,6 @@ struct {
     QueueHandle_t command_queues[COFFEE_TRANSPORT_PORTS] = {};
     QueueSetHandle_t worker_queue_sets[COFFEE_TRANSPORT_PORTS] = {};
     coffee_generated_admission_t generated_admission = {};
-    coffee_receipts_t receipts = {};
     uint8_t control_owned_mask = 0;
     uint8_t startup_prime_monitor_mask = 0;
     uint8_t control_inflight_mask = 0;
@@ -1640,7 +1561,7 @@ static void native_worker(coffee_worker_arg_t *worker) {
 static uint32_t ids[256] = {};
 static coffee_command_receipt_t receipt(unsigned label) {
     coffee_command_receipt_t out = {};
-    coffee_command_read(&coffee_uart.receipts, ids[label], &out);
+    coffee_command_read(ids[label], &out);
     return out;
 }
 static coffee_generated_command_t command(unsigned direction, uint32_t id) {
@@ -1648,10 +1569,10 @@ static coffee_generated_command_t command(unsigned direction, uint32_t id) {
     value.run_generation = coffee_uart.run_generation;
     value.queued_at_us = 100;
     value.direction = static_cast<uint8_t>(direction);
-    value.id = ids[id] = coffee_command_issue(&coffee_uart.receipts, direction, 1, 100);
+    value.id = ids[id] = coffee_command_issue(direction, 1, 100);
     assert(value.id);
     coffee_command_receipt_t out = {};
-    coffee_command_submitted(&coffee_uart.receipts, value.id, true, &out);
+    coffee_command_submitted(value.id, true, &out);
     assert(out.state == 1);
     value.length = 1;
     value.bytes[0] = static_cast<uint8_t>(id);
@@ -1865,10 +1786,6 @@ int main(void) {
         mask_start = source.index("#if SOC_UART_SUPPORT_WAKEUP_INT")
         mask_end = source.index("\n\n", mask_start)
         uart_masks = source[mask_start:mask_end]
-        claim_start = source.index("static bool generated_commands_settled_locked(")
-        claim_end = source.index("\nstatic bool control_commands_settled(",
-                                 claim_start)
-        claim = source[claim_start:claim_end]
         boundary_start = source.index("static bool send_boundary_injection(")
         boundary_end = source.index("\nstatic bool forward_control_input(",
                                     boundary_start)
@@ -1906,8 +1823,6 @@ int main(void) {
                 "UART_INTR_FRAM_ERR", "UART_INTR_PARITY_ERR",
                 "UART_INTR_CMD_CHAR_DET", "UART_INTR_WAKEUP"):
             self.assertIn(interrupt, uart_masks)
-        self.assertIn("generated_admission.pending_by_direction", claim)
-        self.assertIn("control_inflight_mask", claim)
         self.assertIn("queue_to_tx_fifo_us", source)
         self.assertIn("COFFEE_QUEUE_SET_QUIESCE_ATTEMPTS", drain_and_detach)
         self.assertIn("COFFEE_WORKER_QUEUE_SET_DEPTH", drain_and_detach)

@@ -8,7 +8,6 @@ static void reset_run_counters(void) {
     coffee_uart.control_owned_mask = 0;
     coffee_uart.startup_prime_monitor_mask = 0;
     // A caller from the previous run may still own a pending claim.
-    control_claim_pending_sync_mask_locked();
     coffee_uart.control_inflight_mask = 0;
     coffee_uart.stop_requested = false;
     coffee_uart.start_committed = false;

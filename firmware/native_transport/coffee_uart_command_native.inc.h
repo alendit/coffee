@@ -1,6 +1,7 @@
 typedef enum {
-    COMMAND_ACCEPTED, COMMAND_INVALID, COMMAND_OFFLINE, COMMAND_OWNED,
-    COMMAND_NO_WORKER, COMMAND_NO_RECEIPT,
+    COMMAND_ACCEPTED = COFFEE_ISSUE_ACCEPTED, COMMAND_INVALID, COMMAND_OFFLINE,
+    COMMAND_OWNED = COFFEE_ISSUE_OWNED, COMMAND_NO_WORKER = COFFEE_ISSUE_NO_WORKER,
+    COMMAND_NO_RECEIPT = COFFEE_ISSUE_NO_RECEIPT,
 } command_result_t;
 
 static command_result_t enqueue_command_native(coffee_direction_t direction,
@@ -27,37 +28,27 @@ static command_result_t enqueue_command_native(coffee_direction_t direction,
         .queued_at_us = (uint64_t)esp_timer_get_time(),
     };
     memcpy(command.bytes, payload, length);
-    const uint8_t bit = (uint8_t)(1U << direction);
     state_lock();
     QueueHandle_t queue = coffee_uart.command_queues[direction];
-    if (!queue || !coffee_uart.worker_queue_sets[direction] || !coffee_uart.workers[direction] ||
-        !coffee_client_running(coffee_uart.published_lifecycle.state,
-            coffee_uart.start_committed, coffee_uart.stop_requested, coffee_uart.async_fault)) {
-        state_unlock();
-        return COMMAND_NO_WORKER;
-    }
-    if ((coffee_uart.control_claim_pending_mask & bit) ||
-        ((coffee_uart.control_owned_mask & bit) && !startup_cleanup_allowed)) {
-        state_unlock();
-        return COMMAND_OWNED;
-    }
-    command.id = coffee_command_issue(&coffee_uart.receipts, command.direction,
-                                      command.length, command.queued_at_us);
+    const bool worker = queue && coffee_uart.worker_queue_sets[direction] &&
+        coffee_uart.workers[direction] && coffee_client_running(
+            coffee_uart.published_lifecycle.state, coffee_uart.start_committed,
+            coffee_uart.stop_requested, coffee_uart.async_fault);
+    const command_result_t result = (command_result_t)coffee_command_begin(
+        &coffee_uart.generated_admission, command.direction, command.length,
+        command.queued_at_us, worker, coffee_uart.control_owned_mask,
+        startup_cleanup_allowed, COFFEE_GENERATED_COMMAND_LIMIT, &command.id, snapshot);
     if (!command.id) {
         state_unlock();
-        return COMMAND_NO_RECEIPT;
+        return result;
     }
     command.run_generation = coffee_uart.run_generation;
-    bool sent = false;
-    if (coffee_generated_admission_reserve(&coffee_uart.generated_admission,
-                                          direction, COFFEE_GENERATED_COMMAND_LIMIT)) {
-        state_unlock();
-        sent = xQueueSend(queue, &command, 0) == pdTRUE;
-        state_lock();
-        coffee_generated_admission_submission_complete(
-            &coffee_uart.generated_admission, direction, sent);
-    }
-    coffee_command_submitted(&coffee_uart.receipts, command.id, sent, snapshot);
+    state_unlock();
+    const bool sent = xQueueSend(queue, &command, 0) == pdTRUE;
+    state_lock();
+    coffee_generated_admission_submission_complete(
+        &coffee_uart.generated_admission, direction, sent);
+    coffee_command_submitted(command.id, sent, snapshot);
     state_unlock();
     return COMMAND_ACCEPTED;
 }

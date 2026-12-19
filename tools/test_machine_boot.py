@@ -31,15 +31,14 @@ def session_object(path, *, replay=False):
         "static void coffee_uart_soft_reset_revoke_stop_input(",
         "static bool generated_command_running(",
         "static bool generated_commands_settled_locked(",
+        "static bool control_claim_pending_begin(",
+        "static bool control_claim_pending_end(",
         "static bool control_commands_settled(uint8_t mask) {",
         "static bool coffee_uart_startup_prime_generated_command_allowed(",
         "void coffee_uart_startup_prime_preempt(void) {",
     )
     if replay:
         functions += (
-            "static void control_claim_pending_sync_mask_locked(void) {",
-            "static bool control_claim_pending_begin(",
-            "static bool control_claim_pending_end(",
             "void *coffee_signal_take(",
             "void coffee_signal_give(",
             "bool coffee_signal_begin(",

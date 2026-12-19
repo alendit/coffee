@@ -85,8 +85,10 @@ extern int64_t esp_timer_get_time(void);
 #else
 static int64_t esp_timer_get_time(void) { return 1000; }
 #endif
+static unsigned submissions;
 static int xQueueSend(void *queue, const coffee_generated_command_t *item, int wait) {
     assert(queue && item->length && !locked && !wait);
+    ++submissions;
     return 0; // Simulate a full queue so the owner must unwind its reservation.
 }
 static void control_sync_injection_receipt(unsigned direction) { (void)direction; }
@@ -196,11 +198,40 @@ int main(void) {
     assert(coffee_machine_attach(second, profile) == MACHINE_PROFILE_MISMATCH);
     coffee_command_receipt_t receipt;
     const uint8_t bytes[] = {0x80, 0x11, 0x02, 0x03};
-    coffee_uart.control_claim_pending_mask = 1;
+    assert(enqueue_command_native(1, bytes, 1, &receipt) == COMMAND_NO_WORKER);
+    assert(!submissions);
+    coffee_uart.workers[1] = coffee_uart.worker_queue_sets[1] = coffee_uart.command_queues[1] = &core;
+    // One claimant cannot release another's barrier. A failed operation
+    // spanning both directions must leave both counts untouched.
+    assert(control_claim_pending_begin(3));
+    assert(control_claim_pending_begin(1));
+    assert(control_claim_pending_end(3));
     assert(enqueue_command_native(0, bytes, 1, &receipt) == COMMAND_OWNED);
-    coffee_uart.control_claim_pending_mask = 0;
+    assert(enqueue_command_native(1, bytes, 1, &receipt) == COMMAND_ACCEPTED);
+    for (unsigned i = 1; i < UINT8_MAX; ++i) assert(control_claim_pending_begin(1));
+    assert(!control_claim_pending_begin(3));
+    assert(!control_claim_pending_end(3));
+    assert(enqueue_command_native(1, bytes, 1, &receipt) == COMMAND_ACCEPTED);
+    for (unsigned i = 1; i < UINT8_MAX; ++i) assert(control_claim_pending_end(1));
+    assert(enqueue_command_native(0, bytes, 1, &receipt) == COMMAND_OWNED);
+    assert(control_claim_pending_end(1));
+    assert(!control_claim_pending_end(1));
     assert(enqueue_command_native(0, bytes, 1, &receipt) == COMMAND_ACCEPTED);
-    assert(receipt.id && receipt.error == COFFEE_ERR_BUSY && generated_commands_settled_locked(3));
+    assert(submissions == 3 && receipt.id && receipt.error == COFFEE_ERR_BUSY);
+    assert(generated_commands_settled_locked(3));
+    // The global capacity can fill before the other queue receives any
+    // work. Rejection there needs a receipt but must not touch the driver.
+    for (unsigned i = 0; i < COFFEE_GENERATED_COMMAND_LIMIT; ++i)
+        assert(coffee_generated_admission_reserve(&coffee_uart.generated_admission,
+            COFFEE_DIR_GICAR_TO_LCC, COFFEE_GENERATED_COMMAND_LIMIT));
+    const uint32_t previous = receipt.id;
+    assert(enqueue_command_native(0, bytes, 1, &receipt) == COMMAND_ACCEPTED);
+    assert(receipt.id && receipt.id != previous && receipt.error == COFFEE_ERR_BUSY);
+    assert(submissions == 3 && !generated_commands_settled_locked(3) && generated_commands_settled_locked(1));
+    for (unsigned i = 0; i < COFFEE_GENERATED_COMMAND_LIMIT; ++i)
+        coffee_generated_admission_submission_complete(&coffee_uart.generated_admission,
+            COFFEE_DIR_GICAR_TO_LCC, false);
+    assert(generated_commands_settled_locked(3));
     const uint64_t now = esp_timer_get_time();
     static const char old[64] = "old", invalid[64] = "bad/id", next[64] = "new";
     coffee_uart_control_open_input_t open = {
@@ -293,7 +324,8 @@ int main(void) {
             assert(!coffee_control_authority(&core).session_active && !control_session_matches_locked("old"));
             assert(!coffee_control_direction_enabled(&core, COFFEE_DIR_GICAR_TO_LCC));
             assert(coffee_uart.control_owned_mask == 1); // Partial LCC frame only.
-            coffee_command_read(&coffee_uart.receipts, receipt.id, &receipt);
+            assert(receipt.id);
+            coffee_command_read(receipt.id, &receipt);
             assert(receipt.state == 0);
             assert(enqueue_command_native(0, bytes, 1, &receipt) == COMMAND_OFFLINE);
             // The new client may attach before the remaining stock bytes arrive.

@@ -249,9 +249,14 @@ bool coffee_profile_revision_matches(const char *actual, const char *expected);
 #endif
 bool coffee_validate_egress_bytes(coffee_direction_t direction,
                                   const uint8_t *bytes, size_t length);
+bool coffee_command_claim(uint8_t mask, bool acquire);
+bool coffee_commands_settled(const coffee_generated_admission_t *admission,
+                             uint8_t inflight, uint8_t mask);
+#ifndef ESP_PLATFORM
 bool coffee_generated_admission_reserve(
     coffee_generated_admission_t *admission, coffee_direction_t direction,
     uint8_t limit);
+#endif
 void coffee_generated_admission_submission_complete(
     coffee_generated_admission_t *admission, coffee_direction_t direction,
     bool queue_send_succeeded);

@@ -192,11 +192,8 @@ typedef struct {
     coffee_control_request_ledger_t control_ledger;
     uint8_t control_owned_mask;
     uint8_t startup_prime_monitor_mask;
-    uint8_t control_claim_pending_mask;
-    uint8_t control_claim_pending_waiters[COFFEE_TRANSPORT_PORTS];
     uint8_t control_inflight_mask;
     coffee_generated_admission_t generated_admission;
-    coffee_receipts_t receipts;
     char profile_revision[65];
 } coffee_uart_state_t;
 
@@ -228,7 +225,6 @@ static coffee_profile_role_binding_t s_profile_roles[COFFEE_PROFILE_ROLE_COUNT];
 static void control_sync_owned_mask(void);
 static void control_sync_owned_mask_locked(void);
 static void steam_water_prepare_event(const coffee_control_event_t *event);
-static void control_claim_pending_sync_mask_locked(void);
 static void reset_run_counters(void);
 static bool control_session_matches_locked(const char *session_id);
 static bool control_commands_settled(uint8_t mask);
