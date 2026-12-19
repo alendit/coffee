@@ -119,6 +119,13 @@ def _created_tasks(assembly, create):
 
 
 
+def check_path(paths, label, depth, available):
+    if depth > available:
+        raise RuntimeError(f"{label} needs {depth} B, only {available} B available")
+    paths[label] = {"depth_bytes": depth, "available_bytes": available}
+    print(f"{label}: {depth} B of {available} B")
+
+
 def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, paths, platform):
     """Bound the UART paths through synchronous forwarding and diagnostic capture."""
     uart = read_native_source("coffee_uart.c")
@@ -168,12 +175,6 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
                 symbol(caller), symbol(callee))
             verified.add((caller, callee))
         return sum(frame(name) for name in names[:-1]) + rust[names[-1]]
-
-    def check(label, depth, available):
-        if depth > available:
-            raise RuntimeError(f"{label} needs {depth} B, only {available} B available")
-        paths[label] = {"depth_bytes": depth, "available_bytes": available}
-        print(f"{label}: {depth} B of {available} B")
 
     # Verify the actual CALL8 entry, byte count and priority. The FreeRTOS
     # owner tasks are created either at startup or by the UART supervisor.
@@ -228,7 +229,7 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
         if symbol(target)[0] not in children:
             raise ValueError(f"{name} has no verified call to {target}")
     platform.shot_binding_frames = frames
-    check("Workspace shot submission", check_platform_stack.shot_submission_depth(frames, paths),
+    check_path(paths, "Workspace shot submission", check_platform_stack.shot_submission_depth(frames, paths),
           check_platform_stack.PRODUCER_CAP)
 
     # Cold boot enters before the VM starts, on the newly created mp_task.
@@ -236,14 +237,14 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     boot_budget = _boot_stack_bytes(assembly("app_main"), symbol("app_main"),
         frame("app_main"), symbol("mp_task"), symbol("xTaskCreatePinnedToCore")) - reserve
     boot = ("mp_task", "coffee_machine_boot")
-    check("Cold boot hardware profile", path(*boot, "coffee_machine_profile_load",
+    check_path(paths, "Cold boot hardware profile", path(*boot, "coffee_machine_profile_load",
           "coffee_machine_profile_decode"), boot_budget)
     # Include the complete NVS and allocation graph, not just the Rust
     # entry. Verify both caller edges before charging the retained frames.
     restore = "coffee_history_restore"
     path(*boot, restore)
     platform.capture_boot_frames = {caller: frame(caller) for caller in boot}
-    check("Cold boot capture restore", sum(platform.capture_boot_frames.values())
+    check_path(paths, "Cold boot capture restore", sum(platform.capture_boot_frames.values())
           + platform.bound(symbol(restore)[0]), boot_budget)
     claim = path(*boot, "coffee_reservation_preclaim")
     release = path(*boot, "coffee_reservation_release")
@@ -252,9 +253,9 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
         if f"({addr:x} <{callback}>)" not in assembly("coffee_machine_boot"):
             raise RuntimeError(f"unverified cold boot callback {callback}")
         platform.charge(callback, addr, prefix, boot_budget, paths)
-    check("Cold boot UART ownership", claim + path("idf_claim_reservation",
+    check_path(paths, "Cold boot UART ownership", claim + path("idf_claim_reservation",
           "coffee_machine_uart_reserve_native", "coffee_owner_claim_mask"), boot_budget)
-    check("Cold boot UART release before driver", release + frame("idf_release_reservation"),
+    check_path(paths, "Cold boot UART release before driver", release + frame("idf_release_reservation"),
           boot_budget)
 
     task = "coffee_uart_worker_task"
@@ -279,9 +280,9 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
             total += node["frame_bytes"]
         return total
 
-    check("Storage capture JSONL", storage_prefix(io.TASK, io.CYCLE, io.LOG_WRITER + "capture",
+    check_path(paths, "Storage capture JSONL", storage_prefix(io.TASK, io.CYCLE, io.LOG_WRITER + "capture",
           io.CAPTURE_JSON) + platform.rust[symbol(io.CAPTURE_JSON)[0]]["peak_bytes"], storage)
-    check("Storage thermal calibration", storage_prefix(io.TASK, io.CYCLE,
+    check_path(paths, "Storage thermal calibration", storage_prefix(io.TASK, io.CYCLE,
           io.WORKSPACE + "drain", "coffee_db_fit_next") + rust["coffee_db_fit_next"], storage)
 
     # Match the complete driver to the argument of the Rust task.
@@ -297,7 +298,7 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     diagnostics = check_rust_stack.DIAGNOSTICS.intersection(rust)
     if diagnostics and diagnostics != check_rust_stack.DIAGNOSTICS:
         raise RuntimeError("incomplete Bluetooth diagnostic entry set")
-    check("Storage queue and retry schedule", rust["coffee_storage_task"], storage)
+    check_path(paths, "Storage queue and retry schedule", rust["coffee_storage_task"], storage)
     touch = "coffee_touch_task"
     touch_service = "coffee_touch_service"
     table = _select_symbol(symbols, "touch driver", lambda n: n.endswith("::touch_driver"))
@@ -652,7 +653,7 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission, evidence_path=N
     data["wifi_stop"] = platform.wifi_stop()
     depth, live = check_platform_stack.wifi_costs(data)
     limit = check_platform_stack.restart_limit(evidence)
-    check("Restart Wi-Fi stop", depth, limit)
+    check_path(paths, "Restart Wi-Fi stop", depth, limit)
     evidence["required_shutdown_subtree_limits_bytes"] = {"vprintf": limit - live}
     print(f"Wi-Fi shutdown requires vprintf and all descendants to fit in {limit - live} B")
     if evidence_path is not None:
