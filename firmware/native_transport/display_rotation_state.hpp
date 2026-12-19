@@ -15,14 +15,19 @@ struct CoffeeRotationView {
 };
 static_assert(sizeof(CoffeeRotationView) == 24, "rotation view ABI");
 
+enum CoffeeRotationDisposition : uint8_t {
+    COFFEE_ROTATION_REJECTED, COFFEE_ROTATION_PENDING, COFFEE_ROTATION_NOTIFY
+};
+
 extern "C" {
 void coffee_rotation_read_locked(CoffeeRotationView *);
 bool coffee_rotation_init_locked(uint8_t, bool started);
 bool coffee_rotation_open_locked(uint8_t, int width, int height);
-bool coffee_rotation_request_locked(uint8_t, bool started);
+CoffeeRotationDisposition coffee_rotation_request_locked(uint8_t, bool started);
 uint8_t coffee_rotation_poll_locked();
 bool coffee_rotation_begin_locked(const CoffeeRotationToken *, bool touch_ready);
-bool coffee_rotation_complete_locked(const CoffeeRotationToken *, bool succeeded);
+CoffeeRotationDisposition coffee_rotation_complete_locked(
+    const CoffeeRotationToken *, bool succeeded, uint32_t *generation);
 }
 
 inline CoffeeRotationView display_rotation_locked() {

@@ -36,20 +36,6 @@ extern "C" uint64_t coffee_display_capture_clock(void) {
     return now_us();
 }
 
-uint32_t display_rotation_complete_apply(
-    const CoffeeRotationToken &token, bool succeeded) {
-    TaskHandle_t touch_task = nullptr;
-    portENTER_CRITICAL(&s_lock);
-    const bool completed = coffee_rotation_complete_locked(&token, succeeded);
-    const auto view = display_rotation_locked();
-    if (completed) {
-        if (!view.pending) touch_task = s_touch_task;
-    }
-    portEXIT_CRITICAL(&s_lock);
-    if (touch_task != nullptr) xTaskNotifyGive(touch_task);
-    return view.geometry.generation;
-}
-
 void touch_event_store(const coffee_touch_event_t *event) {
     portENTER_CRITICAL(&s_lock);
     const bool did_commit = coffee_touch_store_locked(event);
@@ -316,8 +302,12 @@ extern "C" void *coffee_panel_service(void *workspace,
     case Operation::Commit:
     case Operation::Reject: {
         const CoffeeRotationToken token{turn->orientation.generation, turn->orientation.requested};
-        turn->orientation.generation = display_rotation_complete_apply(
-            token, turn->operation == Operation::Commit);
+        portENTER_CRITICAL(&s_lock);
+        const auto result = coffee_rotation_complete_locked(&token,
+            turn->operation == Operation::Commit, &turn->orientation.generation);
+        TaskHandle_t touch = result == COFFEE_ROTATION_NOTIFY ? s_touch_task : nullptr;
+        portEXIT_CRITICAL(&s_lock);
+        if (touch) xTaskNotifyGive(touch);
         break;
     }
     case Operation::Invalidate:

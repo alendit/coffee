@@ -1,6 +1,6 @@
 //! All entries are called with the existing data-plane lock held.
 //! Return only detached copies. No driver call may overlap a loan.
-use super::rotation::{Rotation, Token, View};
+use super::rotation::{Disposition, Rotation, Token, View};
 use super::touch::History;
 use crate::snapshots::{TouchBatch, TouchEvent};
 use core::{cell::UnsafeCell, mem::MaybeUninit};
@@ -40,8 +40,13 @@ unsafe extern "C" fn coffee_rotation_open_locked(rotation: u8, width: i32, heigh
     unsafe { locked(|state| state.opened(rotation, width, height)) }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_rotation_request_locked(rotation: u8, started: bool) -> bool {
-    unsafe { locked(|state| state.request(rotation, started)) }
+unsafe extern "C" fn coffee_rotation_request_locked(rotation: u8, started: bool) -> Disposition {
+    unsafe {
+        locked(|state| {
+            let accepted = state.request(rotation, started);
+            state.disposition(accepted)
+        })
+    }
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_rotation_poll_locked() -> u8 {
@@ -52,14 +57,24 @@ unsafe extern "C" fn coffee_rotation_begin_locked(token: &Token, touch: bool) ->
     unsafe { locked(|state| state.begin(*token, touch)) }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_rotation_complete_locked(token: &Token, succeeded: bool) -> bool {
-    let completed = unsafe { locked(|state| state.complete(*token, succeeded)) };
-    if completed && succeeded {
+unsafe extern "C" fn coffee_rotation_complete_locked(
+    token: &Token,
+    succeeded: bool,
+    generation: &mut MaybeUninit<u32>,
+) -> Disposition {
+    let disposition = unsafe {
+        locked(|state| {
+            let completed = state.complete(*token, succeeded);
+            generation.write(state.snapshot().geometry.generation);
+            state.disposition(completed)
+        })
+    };
+    if disposition != Disposition::Rejected && succeeded {
         // Preserve the cursor and loss counter across geometry changes.
         unsafe { &mut *HISTORY.0.get() }.discard();
         unsafe { super::presentation_adapter::invalidate_locked() };
     }
-    completed
+    disposition
 }
 
 #[unsafe(no_mangle)]

@@ -150,14 +150,13 @@ int main() {
         self.assertIsNotNone(compiler)
         source = read_native_source("data_plane.cpp")
         service_start = source.index('extern "C" bool coffee_display_capture_runtime(')
-        service_end = source.index("\nuint32_t display_rotation_complete_apply(", service_start)
+        service_end = source.index("\nvoid touch_event_store(", service_start)
         service_code = source[service_start:service_end]
         task_start = source.index('extern "C" void coffee_panel_sound_locked(')
         task_end = source.index("\n}  // namespace", task_start)
         task_code = source[task_start:task_end]
-        geometry_helper_code = "\n".join(extract_function(source, call) for call in (
-            "uint32_t display_rotation_complete_apply(",
-            'extern "C" bool coffee_data_plane_display_rotation_request('))
+        geometry_helper_code = extract_function(
+            source, 'extern "C" bool coffee_data_plane_display_rotation_request(')
         wake_api_start = source.index(
             'extern "C" bool coffee_data_plane_display_ui_wake(')
         wake_api_end = source.index(
@@ -305,7 +304,7 @@ static int xSemaphoreTake(SemaphoreHandle_t handle, TickType_t wait) {
     return pdTRUE;
 }
 static void xTaskNotifyGive(TaskHandle_t task) {
-    assert(task == s_touch_task);
+    assert(!activity_locked && task == s_touch_task);
     ++touch_notifications;
 }
 static uint64_t g_now = 1000000000ULL;
@@ -1024,6 +1023,7 @@ int main() {
         // Request the still-applied orientation. This clears the error
         // without replacing the canvas or carrying portrait into next boot.
         assert(coffee_data_plane_display_rotation_request(1));
+        assert(touch_notifications == 4);
         coffee_test_panel_status(&s_status);
         assert(!s_status.display_rotation_error && !s_status.display_rotation_pending);
         assert(s_status.display_geometry_generation == generation);

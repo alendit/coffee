@@ -26,11 +26,14 @@ static CoffeeRotationToken begin() {
 }
 static void complete(const CoffeeRotationToken &token, unsigned applied, bool ok) {
     auto generation = display_rotation_locked().geometry.generation;
-    assert(coffee_rotation_complete_locked(&token, ok));
+    uint32_t committed = 0;
+    const auto result = coffee_rotation_complete_locked(&token, ok, &committed);
     auto view = display_rotation_locked();
     assert(view.geometry.rotation == applied && coffee_display_geometry_valid(&view.geometry));
     assert(view.geometry.generation == generation + unsigned(ok));
-    assert(!coffee_rotation_complete_locked(&token, ok));
+    assert(committed == view.geometry.generation);
+    assert(result == (view.pending ? COFFEE_ROTATION_PENDING : COFFEE_ROTATION_NOTIFY));
+    assert(coffee_rotation_complete_locked(&token, ok, &committed) == COFFEE_ROTATION_REJECTED);
 }
 static void expect_pending(uint8_t requested) {
     auto view = display_rotation_locked();
@@ -64,13 +67,14 @@ int main() {
     const auto first = begin();
     assert(coffee_rotation_request_locked(3, true));
     auto next = display_rotation_locked().requested;
-    assert(!coffee_rotation_complete_locked(&next, true));
+    uint32_t reported = 0;
+    assert(coffee_rotation_complete_locked(&next, true, &reported) == COFFEE_ROTATION_REJECTED);
     expect_pending(3);
     complete(first, 1, true);
     expect_pending(3);
     const auto second = begin();
     assert(second.rotation == 3 && second.generation != first.generation);
-    assert(!coffee_rotation_complete_locked(&first, true));
+    assert(coffee_rotation_complete_locked(&first, true, &reported) == COFFEE_ROTATION_REJECTED);
     complete(second, 3, true);
     assert(!display_rotation_locked().pending && display_rotation_locked().paused);
 
@@ -113,7 +117,7 @@ int main() {
     assert(coffee_rotation_request_locked(2, true));
     auto token = display_rotation_locked().requested;
     assert(coffee_rotation_begin_locked(&token, false));
-    assert(coffee_rotation_complete_locked(&token, true));
+    assert(coffee_rotation_complete_locked(&token, true, &reported) == COFFEE_ROTATION_NOTIFY);
     assert(display_rotation_locked().geometry.rotation == 2);
     assert(!coffee_rotation_open_locked(1, 240, 320));
     assert(display_rotation_locked().geometry.rotation == 2);

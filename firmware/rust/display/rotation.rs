@@ -70,7 +70,27 @@ pub(super) struct Rotation {
     initialized: bool,
 }
 
+/// Only an accepted transition with no newer pending rotation may
+/// release the touch worker. Decide against the same locked state.
+#[repr(u8)]
+#[derive(PartialEq)]
+pub(super) enum Disposition {
+    Rejected,
+    Pending,
+    Notify,
+}
+
 impl Rotation {
+    pub(super) fn disposition(&self, accepted: bool) -> Disposition {
+        if !accepted {
+            Disposition::Rejected
+        } else if self.view.pending {
+            Disposition::Pending
+        } else {
+            Disposition::Notify
+        }
+    }
+
     pub(super) const NEW: Self = Self {
         view: View {
             geometry: Geometry::new(DEFAULT_ROTATION, 1),

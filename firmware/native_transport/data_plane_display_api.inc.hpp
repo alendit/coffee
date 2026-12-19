@@ -49,15 +49,11 @@ extern "C" bool coffee_data_plane_display_rotation_initialize(
 
 extern "C" bool coffee_data_plane_display_rotation_request(uint8_t rotation) {
     portENTER_CRITICAL(&s_lock);
-    const bool accepted = coffee_rotation_request_locked(rotation, coffee_data_plane_started());
-    TaskHandle_t touch_task = nullptr;
-    if (accepted) {
-        const auto view = display_rotation_locked();
-        if (!view.pending) touch_task = s_touch_task;
-    }
+    const auto result = coffee_rotation_request_locked(rotation, coffee_data_plane_started());
+    TaskHandle_t touch = result == COFFEE_ROTATION_NOTIFY ? s_touch_task : nullptr;
     portEXIT_CRITICAL(&s_lock);
-    if (touch_task != nullptr) xTaskNotifyGive(touch_task);
-    return accepted;
+    if (touch) xTaskNotifyGive(touch);
+    return result != COFFEE_ROTATION_REJECTED;
 }
 
 extern "C" bool coffee_data_plane_touch_events(
