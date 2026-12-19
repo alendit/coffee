@@ -41,7 +41,7 @@ fn observe_into(
 }
 
 #[cfg(any(feature = "screen-host", target_arch = "xtensa"))]
-#[inline(never)]
+#[inline(always)]
 pub(crate) fn display_status(out: &mut MaybeUninit<UploadStatus>, record: &mut Authority) -> bool {
     observe_into(None, out, record)
 }

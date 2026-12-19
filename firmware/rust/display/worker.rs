@@ -275,6 +275,24 @@ struct Owner {
 }
 
 impl Owner {
+    // Calendar conversion and power accounting finish before painting.
+    // Keep their scratch out of the frame retained across the OTA read.
+    #[inline(never)]
+    fn power(&mut self, panel: &mut Panel<'_>) -> Option<Plan> {
+        let mut plan = coffee_display_plan(&mut self.display, &panel.turn.input);
+        if plan.reason == Reason::Idle {
+            let sleep = settings::sleep();
+            if sleep.enabled && sleep.scheduled {
+                panel.perform(Operation::Clock)?;
+            }
+            if !allows_sleep(&mut self.schedule, &sleep, panel.turn.utc) {
+                plan.reason = Reason::KeptAwake;
+            }
+        }
+        locked(|state| presentation::plan(&mut state.counters, plan.reason, plan.manual));
+        Some(plan)
+    }
+
     fn cycle(&mut self, panel: &mut Panel<'_>) -> Option<()> {
         use Operation::*;
         panel.perform(Delay)?;
@@ -295,19 +313,8 @@ impl Owner {
         panel.turn.input.button |= super::handoff::take_button();
         let overlay = panel.update().and_then(|u| u.view());
         panel.turn.input.overlay = overlay.is_some();
-        let plan = coffee_display_plan(&mut self.display, &panel.turn.input);
-        let mut reason = plan.reason;
+        let plan = self.power(panel)?;
         if plan.reason == Reason::Idle {
-            let sleep = settings::sleep();
-            if sleep.enabled && sleep.scheduled {
-                panel.perform(Clock)?;
-            }
-            if !allows_sleep(&mut self.schedule, &sleep, panel.turn.utc) {
-                reason = Reason::KeptAwake;
-            }
-        }
-        locked(|state| presentation::plan(&mut state.counters, reason, plan.manual));
-        if reason == Reason::Idle {
             if panel.turn.input.awake {
                 panel.perform(Sleep)?;
                 handoff::presented(false);
