@@ -699,7 +699,15 @@ outcome for a pending tare, then invalidates the connection and GATT
 setup. The [manager replay](../tools/native_transport/test_scale_manager.c)
 checks event order, timestamps and loss of sample validity. The
 [link replay](../tools/native_transport/test_scale_link.c) drives the
-real timer and tare owners through stale and matching replies. A queued
+real timer and tare owners through stale and matching replies. A pending
+timer write leaves a tare at the queue head until the receipt arrives.
+Probe submission and completion use the same Rust manager. Its callback
+path checks identity and peer MTU evidence against the live link under
+one lock. It parses advertisements outside the lock and admits a candidate
+only for the current scan. A disconnect cancels the timer and probe and
+updates optional diagnostic history under the same lock. Stale callbacks
+cannot resume a waiting scan. The replay checks the sanitized name, service
+and signal strength through the public candidate list. A queued
 manual scan resumes only after a matching disconnect invalidates the
 timer, probe and pending tare. A critical callback overrun fails the
 manager and retains the loss interval for the recorder. That terminal
@@ -724,7 +732,7 @@ side consists only of bindings and platform operations.
 | Remaining work | Representative native implementation |
 | --- | --- |
 | Display service | The [panel service](../firmware/native_transport/data_plane_display_owner.inc.hpp) still binds the render workspace to the canvas and coordinates the rotation and layout adapters. |
-| BLE lifecycle | [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) still route diagnostic callbacks and assemble advertisement data. The [radio adapter](../firmware/native_transport/coffee_ble_manager.inc.h) still filters queued requests during a pending timer write and samples the optional trace deadline. |
+| BLE lifecycle | [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) still filter callbacks when the lifecycle has failed. The [radio adapter](../firmware/native_transport/coffee_ble_manager.inc.h) assembles loss and peer snapshots and samples the optional trace deadline. |
 
 The adapters must enforce initialization, alignment, lock scope and
 non-reentry. Rust lifetimes cannot enforce the end of a raw pointer loan
