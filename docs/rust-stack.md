@@ -19,13 +19,13 @@ is the same formatter. There are 11 distinct library entries left to bound.
 | Fully traced entry | Allocation | Available | Standard peak | Diagnostic peak | Margin |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | UART worker, each direction | 5,120 | 4,560 | 2,080 | 2,080 | 2,480 |
-| UART supervisor | 4,096 | 3,536 | 1,456 | 1,456 | 2,080 |
+| UART supervisor | 4,096 | 3,536 | 1,472 | 1,472 | 2,064 |
 | Brew | 4,096 | 3,536 | 1,840 | 1,840 | 1,696 |
 | Pump | 3,584 | 3,024 | 2,432 | 2,432 | 592 |
 | Telemetry | 4,096 | 3,536 | 2,320 | 2,320 | 1,216 |
 | Scale manager | 4,096 | 3,536 | 3,056 | 3,056 | 480 |
 | Touch | 3,072 | 2,512 | 1,584 | 1,584 | 928 |
-| Display | 4,096 | 3,536 | 2,960 | 2,960 | 576 |
+| Display | 4,096 | 3,536 | 2,944 | 2,944 | 592 |
 | M5 speaker mixer | 3,072 | 2,512 | 1,824 | 1,824 | 688 |
 | Recovery `app_main` | 8,704 | 6,016 | 3,536 | 3,536 | 2,480 |
 
@@ -308,7 +308,12 @@ follows the callback installed in the task control block. The VM uses
 the other slot without installing a destructor. The scan checks every
 byte offset. A match inside the lwIP constant table is excluded only
 after checking the 64 loads in order, the table contents and separation
-from sized code symbols. An unaligned match for the null log sink in
+from sized code symbols. In build `20261219111155` an apparent load of
+`pthread_key_create` spanned two SDIO interrupt masks. The verifier
+checks both mask values outside sized code, decodes the interrupt wait
+routine from its entry and checks both loads and their uses. Redirecting
+either load while leaving the masks intact defeats that classification.
+An unaligned match for the null log sink in
 Wi-Fi power management must span the verified pair of loads. These
 checks rely on the pinned library layout and ordinary control flow
 through the linked entries. The walk includes both
@@ -475,8 +480,8 @@ any reentry. A successful replay gives no such bound.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 318 | 1,043 | 218 | 100 | 3,344 | 122 |
-| Bluetooth diagnostics | 326 | 1,051 | 226 | 100 | 3,364 | 122 |
+| Standard | 318 | 1,043 | 218 | 100 | 3,343 | 122 |
+| Bluetooth diagnostics | 326 | 1,051 | 226 | 100 | 3,363 | 122 |
 
 The additional shutdown walks contain 133 Wi-Fi functions and 73
 hardware reset functions. They share code with the platform graph.
@@ -487,7 +492,13 @@ use at most 64 bytes each in both variants. The driver runs outside
 the state lock, between the request and its completion. The task walk
 charges the caller across both operations.
 
-The display scheduler uses 848 bytes. The storage task now calls
+The [display task](../firmware/rust/display/worker/orientation.rs) checks
+the dimensions returned by the panel and selects the allocation or
+rollback operation. Its Rust peak is 864 bytes. The linked check charges
+the retained task frame across calls to the panel, including canvas
+replacement and restoration.
+
+The storage task now calls
 the Rust workers directly. Its internal limit combines the former 224-byte
 dispatcher and one 880-byte operation. The task reaches 1,088 of 1,104
 bytes. Each reusable operation still has its own 880-byte limit. The
@@ -576,6 +587,12 @@ when signaling a control, UI or scale event. The scale bound
 includes the shot phase read. Waiting reaches 336 bytes
 including the semaphore call. These bounds exclude the interpreter
 and its binding frames.
+
+The [UART supervisor](../firmware/rust/transport/lifecycle/port.rs) uses
+352 bytes in Rust and 1,472 including platform calls.
+The check reads the task creation arguments from the linked
+[worker adapter](../firmware/native_transport/coffee_uart_lease.inc.h).
+A parked worker reuses its original stack on every grant.
 
 Each [UART worker](../firmware/rust/transport/worker.rs) uses
 832 bytes in Rust and 2,080 bytes including the linked driver calls.
@@ -811,22 +828,22 @@ flags, toolchain or ROM require fresh evidence.
 
 ### Standard
 
-Firmware `20261219110035` was built from `be088ad95d8e7d77809383977d7104b237678cf4`.
+Firmware `20261219112012` was built from `31ee9b83c22d4d0b46cd83c23f8375262eb39774`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `d858e4e9399bf84851345566ca3af0ea0e1f657986155ca74aac3748e564a142` |
-| `stack-checks/result.json` | `5b82808c159e914aba92830a96bd6c21c1858f543de3a32be93a2185b35c66c1` |
-| `recovery.elf` | `ad20d76436aff2df1598bd1457ae08559795cb8b0652a492192bd6f8d45ddf1e` |
-| `stack-checks/recovery/result.json` | `01599f2b319bcdae08d8d0c3fae65407d8a624f759ce2bfee9c8b6a2a40b9b2d` |
+| `micropython.elf` | `042e2d1e779ed3a506feb6fc7868ff1fd7db918897a215275c6bba5790f43da8` |
+| `stack-checks/result.json` | `49bdb6dab2de6a3def37317185d6dbf0fcfdd769375d6c63af861455ccd97b45` |
+| `recovery.elf` | `dfd8d291a6b729df3522ef5eb9055fce26ac24a66ab18f3fc997f163e6249d4a` |
+| `stack-checks/recovery/result.json` | `f5d8f59d763876ab678cf22bbf772fd6c9683039ca04397cfec7124070b1b469` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261219105553` was built from `603a6b12154a8ee08bfd7c199506d70fa672c659`.
+Firmware `20261219111626` was built from `45ee247ddaa76319201a723becdca1167dae7779`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `52053855ab8f7eb3372a0482efda81b781c71126ac1366b892b6a184d4c0e749` |
-| `stack-checks/result.json` | `b64e76fb6e53929181fee5df41adeb6c3961eef2be955345dab2ce87f9ea504e` |
-| `recovery.elf` | `293e16f6058612723ffa5b19f0143358d7e9425efa36db6d47b8bc21c2ffbf0b` |
-| `stack-checks/recovery/result.json` | `635fd20e3b2494c6d44fcf7de2966a2e4ae95f985dbe60e7bf56af0646f25489` |
+| `micropython.elf` | `727c1e8d32e9a7f024fd19304306a1610aff6bc8243352d01188675d192872ed` |
+| `stack-checks/result.json` | `4ce3227823599f782871fc64375fdc593c8c23f14d36d45ab35229a80dd57e1d` |
+| `recovery.elf` | `0f28400aa739f3f0d8c4c8b8a020ffa39b01f9b3ea82cb2b66de64e61dc6af47` |
+| `stack-checks/recovery/result.json` | `716d68508b9eb85af5a8f7f6bc0c26c7be1748faa4a0185cf9aecda20ab80ff6` |

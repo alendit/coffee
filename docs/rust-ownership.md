@@ -60,6 +60,13 @@ active ticket on each port and overlapping control claims. A returning
 submitter retains its slot across a client change until it acknowledges
 the handoff. The next client cannot read the previous result.
 
+The [UART supervisor](../firmware/rust/transport/lifecycle/port.rs) allocates
+the start and completion semaphores before spawning each worker. If
+creation fails, it frees the semaphores it allocated. A parked worker
+waits for its next grant across session cleanup. A timed-out join keeps the grant
+and both queues intact. Command admission reads the published worker
+mask under the same lock as the queue handles.
+
 The [control core](../firmware/rust/control/mod.rs) derives both UART
 routes while it still holds the control lock. Rust publishes them together
 under the shorter state lock. Startup priming can inspect the reply port
@@ -494,6 +501,11 @@ error. The transaction verifies the partition before selecting it for boot.
   while a newer request remains pending. An older failure leaves that
   request intact. Touch acknowledges the pause on its next poll, even
   when it starts after the request.
+  The [display task](../firmware/rust/display/worker/orientation.rs)
+  retries when the UI mutex is busy. It validates the panel dimensions
+  before allocating the sprite. A failed allocation or size mismatch
+  triggers an attempt to restore the previous canvas. Only a successful
+  replacement invalidates the capture and presents the blank frame.
 - The display retains an acknowledged signature and overlay until the
   replacement is accepted. A failed mailbox read cannot wake a blank panel.
   The panel and mixer execute on separate stacks.
@@ -512,7 +524,7 @@ side consists only of bindings and platform operations.
 
 | Remaining work | Representative native implementation |
 | --- | --- |
-| Remaining resource setup, worker handoffs and workspace bindings | [Data-plane startup](../firmware/native_transport/data_plane_startup.inc.hpp), [workspace binding](../firmware/native_transport/coffee_machine_session.inc.h), [worker lease](../firmware/native_transport/coffee_uart_lease.inc.h) |
+| Boot and workspace handoff | [UART boot](../firmware/native_transport/coffee_uart_startup.inc.h) sequences profile loading, reservation and supervisor creation. [Data-plane startup](../firmware/native_transport/data_plane.cpp) publishes touch availability and handles task creation errors. |
 | Display publication and BLE callback handling | [Display owner](../firmware/native_transport/data_plane_display_owner.inc.hpp), [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) |
 
 The adapters must enforce initialization, alignment, lock scope and
@@ -540,7 +552,13 @@ must preserve the cancelled receipt and the discard total across retry.
 The [rotation tests](../tools/native_transport/test_display_rotation_state.cpp)
 queue a change during panel startup and reject duplicate and stale
 completions. The [display loop](../tools/test_display_capture.py) injects
-canvas failure and a concurrent request while the driver runs.
+a busy UI lock, unexpected dimensions, canvas failure and a concurrent
+request while the driver runs.
+
+The [lease replay](../tools/native_transport/test_uart_leases.cpp) runs the
+Rust supervisor through allocation and grant failures. It delays a worker
+past the join timeout, then checks that no queue was deleted before its
+completion signal. Both workers resume without another task allocation.
 
 The [UART tests](../tools/test_native_transport.py) run both Rust workers
 with host queues. They exercise a claim between admission and execution,
