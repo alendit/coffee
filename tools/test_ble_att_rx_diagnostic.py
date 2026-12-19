@@ -315,12 +315,6 @@ int main(void) {{
         self.assertNotIn("ble_gattc_write", readback)
         self.assertNotIn("BOOKOO_PLAIN_TARE", readback)
 
-        subscription = source.index("static void publish_stream_ready(")
-        branch = source[subscription:source.index("\n}", subscription)]
-        self.assertLess(branch.index("submit_scale_quality"),
-                        branch.index("start_cccd_readback"))
-        self.assertIn("COFFEE_BLE_ATT_RX_DIAG", branch)
-
     def test_att_counters_survive_reconnect_and_status_is_bounded_metadata(self):
         source = read_native_source((ROOT / "firmware/native_transport/coffee_ble.c"))
         dispatch_start = source.index("void coffee_ble_diag_att_dispatch(")

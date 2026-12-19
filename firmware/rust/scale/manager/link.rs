@@ -115,6 +115,67 @@ impl Manager<'_> {
         }
     }
 
+    fn connected(&mut self) -> bool {
+        use super::super::lifecycle::{CONNECT_EVENT, DISCOVERING, MTU_EXCHANGE};
+        let status = self.turn.link.status;
+        let handle = self.turn.link.connection;
+        let generation = self.turn.link.generation;
+        self.io(CLOCK);
+        let accepted = with_lifecycle(|owner| {
+            if !owner.finish_connection(handle, generation, status == 0) {
+                return false;
+            }
+            if status != 0 {
+                return true;
+            }
+            if !owner.transition(DISCOVERING, MTU_EXCHANGE, self.turn.now_us) {
+                return false;
+            }
+            (self.turn.link.mtu, self.turn.link.observed_us) =
+                owner
+                    .link
+                    .peer_mtu(handle, generation, self.turn.config.cid);
+            true
+        });
+        if accepted && status != 0 {
+            self.turn.result = status;
+            self.io(RETRY);
+            with_lifecycle(|owner| owner.report(CONNECT_EVENT, status));
+        }
+        accepted && status == 0
+    }
+
+    #[inline(never)]
+    fn stream_ready(&mut self) {
+        use super::super::lifecycle::{READY, SUBSCRIBE};
+        use crate::recorder::constants::SCALE_REASON_STREAM_READY;
+        let mut event = Event {
+            kind: SCALE_QUALITY,
+            reason: SCALE_REASON_STREAM_READY,
+            quality_flags: super::super::quality::flags(SCALE_REASON_STREAM_READY),
+            count: 1,
+            ..Event::EMPTY
+        };
+        self.io(CLOCK);
+        if !with_lifecycle(|owner| {
+            if !owner.transition(READY, SUBSCRIBE, self.turn.now_us) {
+                return false;
+            }
+            let radio = owner.link_view();
+            event.generation = radio.generation;
+            event.scale_sequence = radio.sequence;
+            owner.peer(&mut event.address_type, &mut event.address);
+            self.turn.handles.cccd = owner.link.stream_ready(self.turn.link.received_us);
+            true
+        }) {
+            return;
+        }
+        self.io(CLOCK);
+        event.received_us = self.turn.now_us;
+        self.record(&event);
+        self.io(READBACK);
+    }
+
     pub(super) fn link(&mut self) {
         let kind = self.turn.link.kind;
         if kind == 0 {
@@ -144,6 +205,9 @@ impl Manager<'_> {
             if waiting {
                 self.discover(kind);
             }
+            return;
+        }
+        if kind == LINK_BEGIN && !self.connected() {
             return;
         }
         self.gatt_event(kind);
@@ -289,7 +353,11 @@ impl Manager<'_> {
             LINK_SUBSCRIBE => {
                 let valid = coffee_scale_gatt_subscription_result(Some(g), event.status);
                 self.turn.result = event.status;
-                self.io(if valid { READY } else { RETRY });
+                if valid {
+                    self.stream_ready();
+                } else {
+                    self.io(RETRY);
+                }
                 return;
             }
             _ => return,
@@ -297,7 +365,7 @@ impl Manager<'_> {
         self.turn.result = result;
         if result == 0 || matches!(kind, LINK_MTU | LINK_PEER) {
             g.publish(&mut self.turn.handles);
-            self.io(HANDLES);
+            with_lifecycle(|owner| owner.update_handles(&self.turn.handles));
         }
         if result != 0 {
             self.io(RETRY);

@@ -19,19 +19,6 @@ static void detach_link_event(const callback_event_t *event, uint8_t kind,
 #ifdef COFFEE_BLE_ATT_RX_DIAG
     link->request_id = event->request_id;
 #endif
-    if (kind == COFFEE_RADIO_LINK_BEGIN) {
-        turn->now_us = (uint64_t)esp_timer_get_time();
-        portENTER_CRITICAL(&owner_mux);
-        link->mtu = coffee_scale_peer_mtu_locked(link->connection,
-            link->generation, BLE_L2CAP_CID_ATT, &link->observed_us);
-        portEXIT_CRITICAL(&owner_mux);
-    }
-}
-
-static void publish_link_handles(const coffee_radio_handles_t *handles) {
-    portENTER_CRITICAL(&owner_mux);
-    coffee_scale_handles_locked(handles);
-    portEXIT_CRITICAL(&owner_mux);
 }
 
 #ifdef COFFEE_BLE_ATT_RX_DIAG
@@ -70,32 +57,6 @@ static void publish_probe_result(const coffee_radio_turn_t *turn) {
     portEXIT_CRITICAL(&owner_mux);
 }
 #endif
-
-static void publish_stream_ready(const coffee_radio_link_t *link) {
-    if (lifecycle_transition(COFFEE_SCALE_READY,
-                             COFFEE_SCALE_STAGE_SUBSCRIBE)) {
-        uint32_t generation;
-        uint32_t sequence;
-        uint8_t address_type = 0;
-        uint8_t address[6] = { 0 };
-        uint16_t cccd_for_readback;
-        portENTER_CRITICAL(&owner_mux);
-        const coffee_scale_link_view_t radio = coffee_scale_link_locked();
-        generation = radio.generation;
-        sequence = radio.sequence;
-        (void)coffee_scale_peer_locked(&address_type, address);
-        cccd_for_readback = coffee_scale_ready_locked(link->received_us);
-        portEXIT_CRITICAL(&owner_mux);
-        coffee_submit_scale_quality(COFFEE_SHOT_SCALE_REASON_STREAM_READY,
-            (uint64_t)esp_timer_get_time(), generation, sequence,
-            address_type, address, 0, 0);
-#ifdef COFFEE_BLE_ATT_RX_DIAG
-        start_cccd_readback(link->connection, cccd_for_readback);
-#else
-        (void)cccd_for_readback;
-#endif
-    }
-}
 
 static void detach_callback(const callback_event_t *event,
                             coffee_radio_turn_t *turn) {
@@ -150,23 +111,6 @@ static void process_disconnect(const callback_event_t *event,
     memcpy(turn->address, event->address, sizeof(turn->address));
 }
 
-static void process_connection(const callback_event_t *event,
-                               coffee_radio_turn_t *turn) {
-    portENTER_CRITICAL(&owner_mux);
-    bool current_attempt = coffee_scale_finish_connection_locked(
-        event->conn_handle, event->connection_generation, event->status == 0);
-    portEXIT_CRITICAL(&owner_mux);
-    if (!current_attempt) return;
-    if (event->status != 0) {
-        begin_reconnect(event->status);
-        set_runtime_error(COFFEE_SCALE_STAGE_CONNECT_EVENT, event->status);
-        return;
-    }
-    if (!lifecycle_transition(COFFEE_SCALE_DISCOVERING,
-                              COFFEE_SCALE_STAGE_MTU_EXCHANGE)) return;
-    detach_link_event(event, COFFEE_RADIO_LINK_BEGIN, turn);
-}
-
 static void process_event(const callback_event_t *event,
                           coffee_radio_turn_t *turn) {
     expire_startup_at_deadline();
@@ -192,7 +136,7 @@ static void process_event(const callback_event_t *event,
             turn->link.status = event->status;
             break;
         case EVENT_CONNECT:
-            process_connection(event, turn);
+            detach_link_event(event, COFFEE_RADIO_LINK_BEGIN, turn);
             break;
         case EVENT_DISCONNECT:
             process_disconnect(event, turn);

@@ -33,7 +33,7 @@ pub(crate) struct Link {
 #[repr(C)]
 pub(crate) struct View {
     pub(in crate::scale) generation: u32,
-    sequence: u32,
+    pub(in crate::scale) sequence: u32,
     pub(in crate::scale) handle: u16,
     command: u16,
     pub(in crate::scale) connected: bool,

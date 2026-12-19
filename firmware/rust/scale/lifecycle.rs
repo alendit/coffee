@@ -13,7 +13,7 @@ const HOST_SYNC: u32 = 3;
 const SCANNING: u32 = 4;
 const SELECTABLE: u32 = 5;
 const CONNECTING: u32 = 6;
-const DISCOVERING: u32 = 7;
+pub(super) const DISCOVERING: u32 = 7;
 const SUBSCRIBING: u32 = 8;
 pub(super) const READY: u32 = 9;
 const RECONNECTING: u32 = 10;
@@ -26,9 +26,13 @@ const HOST_TASK: u32 = 3;
 pub(super) const SYNC_STAGE: u32 = 4;
 const SCAN_STAGE: u32 = 5;
 const CONNECT_STAGE: u32 = 6;
+#[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+pub(super) const MTU_EXCHANGE: u32 = 7;
+#[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+pub(super) const CONNECT_EVENT: u32 = 15;
 const SERVICE: u32 = 8;
 const CCCD: u32 = 10;
-const SUBSCRIBE: u32 = 11;
+pub(super) const SUBSCRIBE: u32 = 11;
 #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
 pub(super) const NOTIFY_STAGE: u32 = 12;
 pub(super) const STARTUP_US: u64 = 15_000_000;

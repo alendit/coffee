@@ -241,8 +241,11 @@ int coffee_scale_service(uint8_t command, coffee_radio_turn_t *turn,
         turn->now_us = (uint64_t)esp_timer_get_time();
         break;
     case COFFEE_RADIO_RETRY: begin_reconnect(turn->result); break;
-    case COFFEE_RADIO_HANDLES: publish_link_handles(&turn->handles); break;
-    case COFFEE_RADIO_READY: publish_stream_ready(&turn->link); break;
+    case COFFEE_RADIO_READBACK:
+#ifdef COFFEE_BLE_ATT_RX_DIAG
+        start_cccd_readback(turn->link.connection, turn->handles.cccd);
+#endif
+        break;
 #ifdef COFFEE_BLE_ATT_RX_DIAG
     case COFFEE_RADIO_PROBE_RESULT: publish_probe_result(turn); break;
 #endif

@@ -61,11 +61,6 @@ class NativeOwnerSeamTests(unittest.TestCase):
         call_error = call.index("set_runtime_error(COFFEE_SCALE_STAGE_CONNECT_CALL, result)")
         self.assertLess(call.index("begin_reconnect(result)"), call_error)
 
-        event = function_body(NATIVE, "static void process_connection(")
-        event_error = event.index(
-            "set_runtime_error(COFFEE_SCALE_STAGE_CONNECT_EVENT, event->status)")
-        self.assertLess(event.index("begin_reconnect(event->status)"), event_error)
-
         names = function_body(NATIVE, "static mp_obj_t stage_name(")
         self.assertIn('COFFEE_SCALE_STAGE_CONNECT_CALL: name = "connect_call"', names)
         self.assertIn('COFFEE_SCALE_STAGE_CONNECT_EVENT: name = "connect_event"', names)
@@ -82,10 +77,6 @@ class NativeOwnerSeamTests(unittest.TestCase):
         self.assertIn(".negotiated_mtu = mtu", callback)
         self.assertIn("queue_callback_event(&event, false)", callback)
 
-        connection = function_body(NATIVE, "static void process_connection(")
-        self.assertIn("if (!current_attempt) return;", connection)
-        self.assertIn("event->connection_generation", connection)
-        self.assertIn("COFFEE_SCALE_STAGE_MTU_EXCHANGE", connection)
         for signature in (
             "static int service_discovery_callback(",
             "static int characteristic_discovery_callback(",

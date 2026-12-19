@@ -5,7 +5,7 @@
 #include <string.h>
 #include "scale_host.h"
 
-enum { EARLY, LOCAL, PEER, EXPIRED, FAILED, DISCONNECTED };
+enum { EARLY, LOCAL, PEER, EXPIRED, FAILED, CONNECT_FAILED, DISCONNECTED };
 static unsigned scenario, waits, cursor, stages, retries, probes, ready;
 static coffee_radio_handles_t seen;
 
@@ -17,19 +17,26 @@ static unsigned tares, scans, disconnects;
 static bool synced;
 static uint32_t scan_generation;
 
-static void start_writes(void) {
+static unsigned streams;
+static bool stale;
+
+static void dial(void) {
     const ble_addr_t peer = {1, {1,2,3,4,5,6}};
     portENTER_CRITICAL(&owner_mux);
-    assert(coffee_scale_lifecycle_on_sync_locked(5));
+    if (scenario != DISCONNECTED) assert(coffee_scale_lifecycle_on_sync_locked(5));
     assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_CONNECTING,
         COFFEE_SCALE_STAGE_CONNECT, 6));
     assert(coffee_scale_lifecycle_begin_attempt_locked(42));
     coffee_scale_dial_started_locked(42, &peer);
-    assert(coffee_scale_finish_connection_locked(8, 42, true));
-    coffee_timer_link_t link = {
-        .generation = 42, .ready = true, .ready_us = 10000, .address_type = peer.type,
-    };
-    memcpy(link.address, peer.val, sizeof(peer.val));
+    if (scenario == EARLY)
+        assert(coffee_scale_record_mtu_locked(8, 42, 4, 4, 64, 10100));
+    portEXIT_CRITICAL(&owner_mux);
+}
+
+static void start_writes(void) {
+    portENTER_CRITICAL(&owner_mux);
+    coffee_timer_link_t link = coffee_scale_timer_link_locked();
+    assert(link.ready && link.generation == 42 && link.ready_us == 10100);
     coffee_bookoo_timer_event_t event = {
         .phase = COFFEE_BOOKOO_TIMER_PHASE_SHOT_START, .shot_start_us = 11000,
         .phase_at_us = 11000, .shot_id = "local",
@@ -87,12 +94,14 @@ static int exchange(void *ctx, uint16_t conn, uint32_t generation) {
 static int discover(void *ctx, uint16_t conn, uint32_t generation) {
     assert(!ctx && conn == 8 && generation == 42);
     assert(stages == (scenario != EARLY));
+    coffee_scale_lifecycle_discovery_locked(COFFEE_SCALE_STAGE_SERVICE_DISCOVERY, 10100);
     stages = 2;
     return scenario == FAILED ? BROKEN : 0;
 }
 static int characteristics(void *ctx, uint16_t conn, uint32_t generation,
                            uint16_t start, uint16_t end) {
     assert(!ctx && conn == 8 && generation == 42 && stages++ == 2);
+    coffee_scale_lifecycle_discovery_locked(COFFEE_SCALE_STAGE_CHARACTERISTIC_DISCOVERY, 10100);
     assert(start == 6 && end == 24);
     return 0;
 }
@@ -100,14 +109,21 @@ static int descriptors(void *ctx, uint16_t conn, uint32_t generation,
                        uint16_t start, uint16_t end, uint32_t id) {
     assert(!ctx && conn == 8 && generation == 42);
     if (id) assert(id == 11 && start == 16 && end == 24 && stages++ == 5);
-    else assert(start == 9 && end == 14 && stages++ == 3);
+    else {
+        coffee_scale_lifecycle_discovery_locked(COFFEE_SCALE_STAGE_CCCD_DISCOVERY, 10100);
+        assert(start == 9 && end == 14 && stages++ == 3);
+    }
     return 0;
 }
 static int subscribe(void *ctx, uint16_t conn, uint32_t generation,
                      uint16_t handle, uint32_t id) {
     assert(!ctx && conn == 8 && generation == 42);
     if (id) assert(id == 11 && handle == 17 && stages++ == 6);
-    else assert(handle == 10 && stages++ == 4);
+    else {
+        assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_SUBSCRIBING,
+            COFFEE_SCALE_STAGE_SUBSCRIBE, 10100));
+        assert(handle == 10 && stages++ == 4);
+    }
     return 0;
 }
 
@@ -151,6 +167,13 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
         return 0;
     }
     case COFFEE_RADIO_RECORD:
+        if (event->reason == COFFEE_SHOT_SCALE_REASON_STREAM_READY) {
+            assert(!owner_mux && !streams && !ready && event->generation == 42);
+            assert(event->address_type == 1 && event->address[5] == 6);
+            assert(scale_view().status.state == COFFEE_SCALE_READY);
+            ++streams;
+            return 0;
+        }
         if (scenario == DISCONNECTED) {
             assert(!owner_mux && event->generation == 42 && event->detail_status == BROKEN);
             if (!disconnects++) {
@@ -220,7 +243,10 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
                 return 1;
             }
             if (cursor++ > 2) return 0;
-            scale_connect_as(8, 42);
+            assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_SUBSCRIBING,
+                COFFEE_SCALE_STAGE_SUBSCRIBE, 10020));
+            assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_READY,
+                COFFEE_SCALE_STAGE_SUBSCRIBE, 10030));
             coffee_tare_input_t pending = {
                 .automatic = 1, .ticket = 2, .generation = 42, .now_us = 10000,
             };
@@ -236,6 +262,16 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
             };
             return 1;
         }
+        if (!cursor && !stale) {
+            dial();
+            stale = true;
+            turn->link = (coffee_radio_link_t){
+                .kind = COFFEE_RADIO_LINK_BEGIN, .connection = 8, .generation = 41,
+                .status = BROKEN,
+            };
+            return 1;
+        }
+        if (!cursor) assert(scale_view().status.state == COFFEE_SCALE_CONNECTING);
         turn->source.kind = responses[cursor].kind;
         turn->source.subkind = responses[cursor].subkind;
         turn->link = responses[cursor++].link;
@@ -244,18 +280,19 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
         turn->link.generation = 42;
         turn->link.observed_us = turn->link.received_us = 10100;
         if (scenario == EARLY && cursor == 1) {
-            turn->link.mtu = 64;
+            assert(!turn->link.mtu);
             ++cursor;
         }
+        if (scenario == CONNECT_FAILED) turn->link.status = BROKEN;
         if (scenario == PEER && cursor == 2) turn->source.kind = COFFEE_RADIO_RX_PEER;
         return 1;
     case COFFEE_RADIO_CLOCK:
         if (waits == 2) turn->now_us = 15000;
         return 0;
-    case COFFEE_RADIO_HANDLES:
-        seen = turn->handles;
-        return 0;
-    case COFFEE_RADIO_READY:
+    case COFFEE_RADIO_READBACK: {
+        uint64_t since;
+        assert(!owner_mux && streams == 1 && turn->handles.cccd == 10);
+        assert(coffee_scale_gatt_status_locked(&seen, &since) == 6 && since == 10100);
         assert(seen.mtu == 64 && seen.service_start == 6 && seen.service_end == 24);
         assert(seen.notify == 9 && seen.notify_end == 14 && seen.cccd == 10);
         assert(seen.command == 16 && stages == 5);
@@ -264,6 +301,7 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
         if (scenario == LOCAL) start_writes();
         ++ready;
         return 0;
+    }
     case COFFEE_RADIO_RETRY:
         assert(turn->result == (scenario == EXPIRED ? TIMEOUT : BROKEN));
         ++retries;
@@ -281,7 +319,8 @@ int main(void) {
     coffee_radio_driver_t driver = { .startup = startup, .service = service,
         .gatt = { NULL, exchange, discover, characteristics, descriptors, subscribe } };
     for (scenario = EARLY; scenario <= DISCONNECTED; ++scenario) {
-        tares = waits = cursor = stages = retries = ready = probes = 0;
+        stale = false;
+        streams = tares = waits = cursor = stages = retries = ready = probes = 0;
         memset(&seen, 0, sizeof(seen));
         coffee_scale_lifecycle_reset_host();
         assert(coffee_scale_lifecycle_request_start_locked(100));
@@ -303,7 +342,12 @@ int main(void) {
             assert(status.completed_us == 12004 && status.transport_status == BROKEN);
             assert(status.reset_state == COFFEE_BOOKOO_TIMER_COMMAND_ERROR);
         }
-        if (scenario <= PEER) {
+        assert(streams == ready);
+        if (scenario == CONNECT_FAILED) {
+            assert(retries == 1 && !ready && !stages);
+            assert(scale_view().runtime_stage == COFFEE_SCALE_STAGE_CONNECT_EVENT);
+            assert(scale_view().runtime_error == BROKEN);
+        } else if (scenario <= PEER) {
             assert(!retries && ready == 1 && stages == 7 && probes == 3);
         } else {
             assert(!ready && !probes && retries == (scenario != DISCONNECTED));

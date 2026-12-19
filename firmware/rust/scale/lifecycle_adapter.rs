@@ -299,11 +299,13 @@ unsafe extern "C" fn coffee_scale_recover_locked(
 
 use crate::snapshots::RadioHandles;
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_handles_locked(handles: &RadioHandles) {
     unsafe { locked(|o| o.update_handles(handles)) }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_ready_locked(received: u64) -> u16 {
     unsafe { locked(|o| o.link.stream_ready(received)) }

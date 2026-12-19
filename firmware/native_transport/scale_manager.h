@@ -24,8 +24,7 @@
 #define COFFEE_RADIO_REARM 21U
 
 #define COFFEE_RADIO_RETRY 22U
-#define COFFEE_RADIO_HANDLES 23U
-#define COFFEE_RADIO_READY 24U
+#define COFFEE_RADIO_READBACK 24U
 #define COFFEE_RADIO_PROBE_RESULT 25U
 #define COFFEE_RADIO_CLOCK 26U
 #define COFFEE_RADIO_SCAN 27U
@@ -166,8 +165,10 @@ int coffee_scale_startup(uint8_t command, coffee_radio_turn_t *turn);
 int coffee_scale_service(uint8_t command, coffee_radio_turn_t *turn,
     coffee_scale_raw_frame_t *batch, const coffee_shot_scale_event_t *event);
 void coffee_scale_lifecycle_enter(void);
+#ifndef __XTENSA__
 void coffee_scale_handles_locked(const coffee_radio_handles_t *handles);
 uint16_t coffee_scale_ready_locked(uint64_t received);
+#endif
 uint8_t coffee_scale_gatt_status_locked(coffee_radio_handles_t *handles, uint64_t *ready);
 int32_t coffee_scale_tare_enter(void);
 void coffee_scale_leave(void);

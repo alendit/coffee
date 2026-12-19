@@ -481,7 +481,6 @@ ROOTS = OTA_COMMON | {
     "coffee_pump_task", "coffee_pump_link_pending",
     PRESSURE, "coffee_pressure_status_refresh",
     "coffee_scale_handoff_init", "coffee_scale_handoff_push", "coffee_scale_handoff_take",
-    "coffee_scale_handles_locked", "coffee_scale_ready_locked",
     "coffee_scale_gatt_status_locked", "coffee_scale_timer_link_locked",
     "coffee_scale_link_locked", "coffee_scale_sample_locked",
     "coffee_scale_finish_connection_locked", "coffee_scale_peer_mtu_locked",
