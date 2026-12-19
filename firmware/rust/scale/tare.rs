@@ -101,6 +101,12 @@ impl Tare {
     }
 
     #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+    pub(super) fn receipt(&mut self, input: &Input) -> Option<(View, bool)> {
+        self.advance(RECEIPT, input)
+            .then(|| (self.view(), self.phase == Phase::Delivered))
+    }
+
+    #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
     pub(super) fn lost(&mut self, result: i32) -> Option<View> {
         self.advance(
             LOST,

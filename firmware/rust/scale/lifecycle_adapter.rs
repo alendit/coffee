@@ -339,3 +339,24 @@ unsafe extern "C" fn coffee_scale_notifications_locked(
 ) {
     out.write(unsafe { locked(|o| o.notifications) });
 }
+
+// Recheck the live connection with the command owner under the same lock.
+// No queue, recorder or NimBLE service is invoked while these loans exist.
+#[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+pub(super) fn timer_reply(link: &crate::snapshots::RadioLink) {
+    manager(|owner| unsafe {
+        super::timer::adapter::locked(|timer, _| owner.timer_reply(link, timer))
+    })
+}
+
+#[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+pub(super) fn tare_reply(link: &crate::snapshots::RadioLink) -> Option<super::Event> {
+    let (view, delivered) = manager(|owner| unsafe {
+        super::tare::adapter::locked(|tare| owner.tare_reply(link, tare))
+    })?;
+    Some(super::publication::tare_receipt(
+        &view,
+        delivered,
+        link.received_us,
+    ))
+}

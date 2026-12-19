@@ -23,3 +23,16 @@ extern "C" fn coffee_scale_observe_tare(
     out.write(event);
     true
 }
+
+#[cfg(not(target_arch = "xtensa"))]
+#[unsafe(no_mangle)]
+extern "C" fn coffee_scale_tare_reply(
+    link: &crate::snapshots::RadioLink,
+    out: &mut core::mem::MaybeUninit<super::Event>,
+) -> bool {
+    let Some(event) = super::lifecycle_adapter::tare_reply(link) else {
+        return false;
+    };
+    out.write(event);
+    true
+}

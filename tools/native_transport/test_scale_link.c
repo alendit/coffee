@@ -10,7 +10,40 @@ static unsigned scenario, waits, cursor, stages, retries, probes, ready;
 static coffee_radio_handles_t seen;
 
 enum { DONE = 14, ALREADY = 15, TIMEOUT = 16, BROKEN = 17 };
-static unsigned timers, tares;
+#include "bookoo_scale_timer.h"
+typedef struct { uint8_t type, val[6]; } ble_addr_t;
+#include "bookoo_scale_discovery.h"
+static unsigned tares;
+
+static void start_writes(void) {
+    const ble_addr_t peer = {1, {1,2,3,4,5,6}};
+    portENTER_CRITICAL(&owner_mux);
+    assert(coffee_scale_lifecycle_on_sync_locked(5));
+    assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_CONNECTING,
+        COFFEE_SCALE_STAGE_CONNECT, 6));
+    assert(coffee_scale_lifecycle_begin_attempt_locked(42));
+    coffee_scale_dial_started_locked(42, &peer);
+    assert(coffee_scale_finish_connection_locked(8, 42, true));
+    coffee_timer_link_t link = {
+        .generation = 42, .ready = true, .ready_us = 10000, .address_type = peer.type,
+    };
+    memcpy(link.address, peer.val, sizeof(peer.val));
+    coffee_bookoo_timer_event_t event = {
+        .phase = COFFEE_BOOKOO_TIMER_PHASE_SHOT_START, .shot_start_us = 11000,
+        .phase_at_us = 11000, .shot_id = "local",
+    };
+    uint8_t payload[6];
+    assert(coffee_timer_admit(&event, true, 11000, 5000, BROKEN));
+    assert(coffee_timer_drain(&link, 11001, 5000));
+    assert(coffee_timer_prepare(&link, false, 11002, 5000, BROKEN, payload)
+        == COFFEE_BOOKOO_TIMER_COMMAND_RESET);
+    coffee_tare_input_t input = {
+        .automatic = 1, .ticket = 1, .generation = 42, .now_us = 11003,
+    };
+    assert(coffee_tare_step(COFFEE_TARE_CMD_ENQUEUED, &input, NULL));
+    assert(coffee_tare_step(COFFEE_TARE_CMD_SUBMIT, &input, NULL));
+    portEXIT_CRITICAL(&owner_mux);
+}
 static const struct {
     uint8_t kind, subkind;
     coffee_radio_link_t link;
@@ -107,12 +140,10 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
     case COFFEE_RADIO_WAIT:
         assert(turn->wait_ms == (waits == 1 && scenario == EXPIRED ? 5 : UINT32_MAX));
         return ++waits <= 2 ? 0 : -1;
-    case COFFEE_RADIO_TIMER_REPLY:
-        assert(turn->link.received_us == 12004 && turn->link.status == BROKEN);
-        ++timers;
-        return 0;
-    case COFFEE_RADIO_TARE_REPLY:
-        assert(turn->link.received_us == 12005 && turn->link.status == 0);
+    case COFFEE_RADIO_RECORD:
+        assert(!owner_mux && event && event->received_us == 12005);
+        assert(event->reason == COFFEE_SHOT_SCALE_REASON_TARE_TRANSPORT_COMPLETE);
+        assert(event->request_id == 1 && event->generation == 42);
         ++tares;
         return 0;
     case COFFEE_RADIO_CALLBACK:
@@ -176,6 +207,7 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
         assert(seen.command == 16 && stages == 5);
         assert(coffee_scale_notification_route(true, 8, seen.notify, 8, 9, true)
                == COFFEE_SCALE_GATT_NOTIFY_ACCEPTED);
+        if (scenario == LOCAL) start_writes();
         ++ready;
         return 0;
     case COFFEE_RADIO_RETRY:
@@ -195,12 +227,20 @@ int main(void) {
     coffee_radio_driver_t driver = { .startup = startup, .service = service,
         .gatt = { NULL, exchange, discover, characteristics, descriptors, subscribe } };
     for (scenario = EARLY; scenario <= DISCONNECTED; ++scenario) {
-        timers = tares = waits = cursor = stages = retries = ready = probes = 0;
+        tares = waits = cursor = stages = retries = ready = probes = 0;
         memset(&seen, 0, sizeof(seen));
         coffee_scale_lifecycle_reset_host();
         assert(coffee_scale_lifecycle_request_start_locked(100));
         coffee_scale_task(&driver);
-        assert(timers == (scenario == LOCAL) && tares == (scenario == LOCAL));
+        assert(tares == (scenario == LOCAL));
+        if (scenario == LOCAL) {
+            coffee_bookoo_timer_status_t status;
+            portENTER_CRITICAL(&owner_mux);
+            coffee_timer_snapshot(&status);
+            portEXIT_CRITICAL(&owner_mux);
+            assert(status.completed_us == 12004 && status.transport_status == BROKEN);
+            assert(status.reset_state == COFFEE_BOOKOO_TIMER_COMMAND_ERROR);
+        }
         if (scenario <= PEER) {
             assert(!retries && ready == 1 && stages == 7 && probes == 3);
         } else {

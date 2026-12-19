@@ -93,6 +93,12 @@ static int admit(uint32_t acknowledge, bool automatic) {
     return status;
 }
 
+extern bool coffee_scale_tare_reply(const coffee_radio_link_t *, coffee_shot_scale_event_t *);
+static void tare_write_receipt(const coffee_radio_link_t *link) {
+    coffee_shot_scale_event_t event;
+    if (coffee_scale_tare_reply(link, &event)) assert(coffee_data_plane_scale_event(&event));
+}
+
 static void deliver(uint64_t received, int result) {
     tare_write_receipt(&(coffee_radio_link_t){
         .connection = 7, .generation = 3, .received_us = received, .status = result,

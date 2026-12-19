@@ -40,11 +40,13 @@ impl Manager<'_> {
                 SUBSCRIBE_WRITE => LINK_SUBSCRIBE,
                 PROBE_WRITE if source.probe != 0 => PROBE_SUBSCRIBE,
                 TIMER_RECEIPT => {
-                    self.io(TIMER_REPLY);
+                    super::super::lifecycle_adapter::timer_reply(event);
                     return;
                 }
                 TARE_WRITE => {
-                    self.io(TARE_REPLY);
+                    if let Some(receipt) = super::super::lifecycle_adapter::tare_reply(event) {
+                        self.record(&receipt);
+                    }
                     return;
                 }
                 _ => return,

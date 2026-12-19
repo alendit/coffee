@@ -21,28 +21,6 @@ static void mark_tare_unknown(int status) {
         (uint64_t)esp_timer_get_time(), status);
 }
 
-static void tare_write_receipt(const coffee_radio_link_t *link) {
-    coffee_tare_view_t view;
-    uint64_t received = link->received_us;
-    int result = link->status;
-    portENTER_CRITICAL(&owner_mux);
-    const coffee_scale_link_view_t radio = coffee_scale_link_locked();
-    if (!radio.connected || radio.disconnecting || link->connection != radio.handle ||
-        link->generation != radio.generation) {
-        portEXIT_CRITICAL(&owner_mux);
-        return;
-    }
-    const coffee_tare_input_t receipt = {
-        .generation = radio.generation, .sequence = radio.sequence,
-        .received_us = received, .result = result,
-    };
-    bool changed = coffee_tare_step(COFFEE_TARE_CMD_RECEIPT, &receipt, &view);
-    portEXIT_CRITICAL(&owner_mux);
-    if (changed) tare_quality(&view, view.state == TARE_TRANSPORT_COMPLETE ?
-        COFFEE_SHOT_SCALE_REASON_TARE_TRANSPORT_COMPLETE :
-        COFFEE_SHOT_SCALE_REASON_TARE_UNKNOWN, received, view.result);
-}
-
 enum { TARE_REFUSED, TARE_FULL, TARE_ACCEPTED };
 
 static int queue_tare_locked(owner_request_t *request, uint64_t at_us,

@@ -8,6 +8,12 @@ struct Slot(UnsafeCell<Tare>);
 unsafe impl Sync for Slot {}
 static STATE: Slot = Slot(UnsafeCell::new(Tare::IDLE));
 
+#[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+pub(in crate::scale) unsafe fn locked<T>(f: impl FnOnce(&mut Tare) -> T) -> T {
+    // SAFETY: caller holds owner_mux for the synchronous command receipt.
+    f(unsafe { &mut *STATE.0.get() })
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_tare_step(
     op: u8,

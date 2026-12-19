@@ -60,3 +60,12 @@ pub(super) fn tare_event(view: &crate::snapshots::TareView, reason: u8, received
         ..Event::EMPTY
     }
 }
+
+pub(super) fn tare_receipt(view: &crate::snapshots::TareView, delivered: bool, at: u64) -> Event {
+    let reason = if delivered {
+        crate::recorder::constants::SCALE_REASON_TARE_TRANSPORT_COMPLETE
+    } else {
+        SCALE_REASON_TARE_UNKNOWN
+    };
+    tare_event(view, reason, at)
+}

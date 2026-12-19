@@ -711,7 +711,7 @@ pub struct Link {
     pub(super) ready: bool,
 }
 
-mod adapter;
+pub(super) mod adapter;
 
 fn admit(
     owner: &mut Owner,
@@ -815,7 +815,7 @@ fn prepare(
     command
 }
 
-fn receipt(
+pub(super) fn receipt(
     owner: &mut Owner,
     generation: u32,
     kind: u8,

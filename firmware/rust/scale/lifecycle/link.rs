@@ -304,3 +304,48 @@ impl Owner {
         action
     }
 }
+
+#[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+impl Owner {
+    fn accepts_reply(&self, link: &crate::snapshots::RadioLink) -> bool {
+        self.link.matches(link.connection, link.generation) && !self.link.disconnecting
+    }
+
+    pub(in crate::scale) fn timer_reply(
+        &self,
+        link: &crate::snapshots::RadioLink,
+        timer: &mut timer::Owner,
+    ) {
+        let mut kind = 0;
+        let mut address = [0; 6];
+        if self.accepts_reply(link) && self.peer(&mut kind, &mut address) {
+            timer::receipt(
+                timer,
+                link.generation,
+                kind,
+                Some(&address),
+                0,
+                link.status,
+                link.received_us,
+            );
+        }
+    }
+
+    pub(in crate::scale) fn tare_reply(
+        &self,
+        link: &crate::snapshots::RadioLink,
+        tare: &mut crate::scale::tare::Tare,
+    ) -> Option<(crate::snapshots::TareView, bool)> {
+        use crate::snapshots::TareInput;
+        if !self.accepts_reply(link) {
+            return None;
+        }
+        tare.receipt(&TareInput {
+            generation: link.generation,
+            sequence: self.link.live.sample.sequence,
+            received_us: link.received_us,
+            result: link.status,
+            ..TareInput::EMPTY
+        })
+    }
+}

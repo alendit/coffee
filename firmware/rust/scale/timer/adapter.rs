@@ -10,7 +10,7 @@ unsafe impl Sync for Timer {}
 static TIMER: Timer = Timer(UnsafeCell::new(unsafe { core::mem::zeroed() }));
 
 // SAFETY: caller holds owner_mux. No callback or reference escapes a turn.
-unsafe fn locked<T>(f: impl FnOnce(&mut Owner, &mut Queue) -> T) -> T {
+pub(in crate::scale) unsafe fn locked<T>(f: impl FnOnce(&mut Owner, &mut Queue) -> T) -> T {
     let (owner, events) = unsafe { &mut *TIMER.0.get() };
     f(owner, events)
 }
