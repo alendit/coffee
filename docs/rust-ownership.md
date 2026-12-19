@@ -344,7 +344,10 @@ error. The transaction verifies the partition before selecting it for boot.
   snapshot and a timestamp and ID cursor. [Learning](../firmware/rust/storage/learning.rs)
   rejects duplicate training and publishes only committed updates.
 - The [pump recorder](../firmware/rust/pump/state/capture.rs) keeps two
-  PSRAM slots across client changes. A pending command delays sealing
+  PSRAM slots across client changes. Rust restores the flow debug setting
+  once per boot, independently of raw UART capture. A failed allocation
+  leaves NVS untouched. A failed save restores the prior live setting and
+  reports the driver error. A pending command delays sealing
   until its receipt or cancellation. The [storage task](../firmware/rust/storage/debug.rs)
   takes the entire sealed slot out of the directory, writes ordered V1
   records outside the lock and returns the slot for retry on SQLite busy.

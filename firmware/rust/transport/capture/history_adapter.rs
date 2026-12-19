@@ -6,16 +6,10 @@ use super::{
 };
 use core::{cell::UnsafeCell, mem, ptr::NonNull, slice};
 
-pub(super) const MISSING: i32 = 0x1102;
-pub(super) const NO_MEM: i32 = 0x101;
-pub(super) const INVALID: i32 = 0x102;
-
 unsafe extern "C" {
     fn coffee_history_lock(enter: bool);
     fn coffee_history_allocate(size: usize) -> *mut Ring;
     fn coffee_history_free(ring: NonNull<Ring>);
-    safe fn coffee_history_read(enabled: &mut u8) -> i32;
-    safe fn coffee_history_write(enabled: u8) -> i32;
 }
 
 struct Shared(UnsafeCell<History>);
@@ -51,20 +45,6 @@ impl Block {
 
 pub(super) fn allocate() -> Option<Block> {
     NonNull::new(unsafe { coffee_history_allocate(size_of::<Ring>()) }).map(Block)
-}
-
-pub(super) fn read() -> Result<u8, i32> {
-    let mut value = 0;
-    match coffee_history_read(&mut value) {
-        0 => Ok(value),
-        error => Err(error),
-    }
-}
-pub(super) fn write(enabled: bool) -> Result<(), i32> {
-    match coffee_history_write(enabled.into()) {
-        0 => Ok(()),
-        error => Err(error),
-    }
 }
 
 #[unsafe(no_mangle)]

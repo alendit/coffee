@@ -25,6 +25,12 @@ mod snapshots {
 
 mod boot;
 mod boot_adapter;
+#[cfg(any(
+    target_arch = "xtensa",
+    feature = "history-host",
+    feature = "pump-host"
+))]
+mod capture_preference_adapter;
 mod client;
 mod client_adapter;
 mod control;

@@ -3,7 +3,9 @@
 //! record, and returns it without taking the data-plane lock across SQLite.
 #![forbid(unsafe_code)]
 
-use super::Id;
+use super::{Id, capture_adapter as port};
+use crate::capture_preference_adapter::{NO_MEM, Preference};
+const SETTING: Preference = Preference::new(c"coffee_flow_dbg");
 use crate::pump::{Model, Settings, learn::Learning, port::copy};
 use crate::recorder::same_id;
 use crate::snapshots::{DebugSlot, DebugSnapshot, DebugStatus, PumpDebug, PumpReceipt, Recipe};
@@ -57,6 +59,42 @@ impl Observation<'_> {
 pub(super) struct Capture {
     slots: [Option<Slot>; 2],
     status: DebugStatus,
+    setting_error: Option<i32>,
+}
+
+// The single VM serializes attachment and preference writes. Neither a
+// reattach nor a status read retries a failed boot read or PSRAM allocation.
+pub(super) fn restore_setting() -> i32 {
+    if let Some(error) = port::settings(|state| state.setting_error) {
+        return error;
+    }
+    let error = match SETTING.read() {
+        Ok(enabled) if !port::apply(enabled) => NO_MEM,
+        Ok(_) => 0,
+        Err(error) => error,
+    };
+    port::settings(|state| state.setting_error = Some(error));
+    error
+}
+
+// Admission failure leaves both the previous error and NVS untouched.
+// Preserve the live transition order, including rollback on a failed commit.
+// Once admitted, the pool stays installed, so rollback cannot allocate.
+pub(super) fn set_enabled(enabled: bool) -> Option<i32> {
+    restore_setting();
+    let previous = port::settings(|state| state.status.enabled != 0);
+    if !port::apply(enabled) {
+        return None;
+    }
+    let error = match SETTING.write(enabled) {
+        Ok(()) => 0,
+        Err(error) => {
+            port::apply(previous);
+            error
+        }
+    };
+    port::settings(|state| state.setting_error = Some(error));
+    Some(error)
 }
 
 pub(crate) struct Sealed {
@@ -73,6 +111,7 @@ impl Sealed {
 impl Capture {
     pub const EMPTY: Self = Self {
         slots: [None, None],
+        setting_error: None,
         status: DebugStatus {
             decision_capacity: DebugSlot::EMPTY.decisions.len() as u32,
             command_capacity: DebugSlot::EMPTY.commands.len() as u32,

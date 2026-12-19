@@ -19,8 +19,8 @@ class UartCaptureTests(unittest.TestCase):
                 "void coffee_history_lock(",
                 "void *coffee_history_allocate(",
                 "void coffee_history_free(",
-                "int32_t coffee_history_read(",
-                "int32_t coffee_history_write(",
+                "int32_t coffee_capture_read_pref(",
+                "int32_t coffee_capture_write_pref(",
                 "static mp_obj_t coffee_uart_uart_capture_settings(",
             )
         ]

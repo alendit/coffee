@@ -294,14 +294,6 @@ static void binding_return_to_vm(void) {
 #include "coffee_uart_supervisor.inc.h"
 #pragma GCC pop_options
 
-static bool flow_debug_capture_enabled;
-static bool flow_debug_capture_settings_loaded;
-static esp_err_t flow_debug_capture_settings_error;
-
-static const char flow_debug_capture_namespace[] = "coffee_flow_dbg";
-_Static_assert(sizeof(flow_debug_capture_namespace) <= NVS_NS_NAME_MAX_SIZE,
-    "flow debug capture namespace exceeds NVS limit");
-
 #include "coffee_uart_capture_ring.inc.h"
 
 typedef struct {

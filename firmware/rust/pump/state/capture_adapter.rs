@@ -2,7 +2,7 @@
 //! directory. Only unpublished candidate memory can ever be freed.
 use super::{
     Access, Id,
-    capture::{Capture, Observation, Pool, Sealed},
+    capture::{self, Capture, Observation, Pool, Sealed},
 };
 use crate::snapshots::{DebugStatus, PumpDebug, PumpReceipt};
 use core::{
@@ -12,6 +12,7 @@ use core::{
 };
 
 unsafe extern "C" {
+    fn coffee_slot_lock(enter: bool);
     fn coffee_capture_allocate(bytes: usize) -> *mut Pool;
     fn coffee_capture_free(pool: *mut Pool);
 }
@@ -30,8 +31,29 @@ fn locked<T>(f: impl FnOnce(&mut Capture, &Access) -> T) -> T {
     f(unsafe { &mut *DIRECTORY.0.get() }, &access)
 }
 
+// Same s_lock as Access, without borrowing brew or recipe state.
+pub(super) fn settings<T>(f: impl FnOnce(&mut Capture) -> T) -> T {
+    unsafe { coffee_slot_lock(true) };
+    let value = f(unsafe { &mut *DIRECTORY.0.get() });
+    unsafe { coffee_slot_lock(false) };
+    value
+}
+
 #[unsafe(no_mangle)]
-extern "C" fn coffee_data_plane_flow_debug_capture_configure(enabled: bool) -> bool {
+extern "C" fn coffee_flow_restore() -> i32 {
+    capture::restore_setting()
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn coffee_flow_set(enabled: bool, error: &mut i32) -> bool {
+    let Some(result) = capture::set_enabled(enabled) else {
+        return false;
+    };
+    *error = result;
+    true
+}
+
+pub(super) fn apply(enabled: bool) -> bool {
     let mut pool = core::ptr::null_mut();
     if enabled && !INSTALLED.load(Ordering::Acquire) {
         pool = unsafe { coffee_capture_allocate(size_of::<Pool>()) };
@@ -39,7 +61,7 @@ extern "C" fn coffee_data_plane_flow_debug_capture_configure(enabled: bool) -> b
             return false;
         }
     }
-    locked(|state, _| {
+    settings(|state| {
         if !pool.is_null() && !INSTALLED.load(Ordering::Relaxed) {
             // SAFETY: calloc supplies a zeroed, aligned, exclusive pair of
             // integer/float records. The winning allocation lives until reset.
@@ -62,7 +84,7 @@ extern "C" fn coffee_data_plane_flow_debug_capture_status(
 ) -> bool {
     let Some(out) = out else { return false };
     let status = out.write(DebugStatus::EMPTY);
-    locked(|state, _| state.status(status));
+    settings(|state| state.status(status));
     true
 }
 

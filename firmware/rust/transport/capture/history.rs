@@ -64,6 +64,9 @@ impl History {
     }
 }
 
+use crate::capture_preference_adapter::{NO_MEM, Preference};
+const SETTING: Preference = Preference::new(c"coffee_capture");
+
 fn reserve() -> bool {
     if port::locked(|s| s.ring.is_some()) {
         return true;
@@ -86,11 +89,9 @@ pub(super) fn restore() {
     if port::locked(|s| s.load_error.is_some()) {
         return;
     }
-    let (enabled, error) = match port::read() {
-        Ok(0) | Err(port::MISSING) => (false, 0),
-        Ok(1) if reserve() => (true, 0),
-        Ok(1) => (false, port::NO_MEM),
-        Ok(_) => (false, port::INVALID),
+    let (enabled, error) = match SETTING.read() {
+        Ok(true) if !reserve() => (false, NO_MEM),
+        Ok(enabled) => (enabled, 0),
         Err(error) => (false, error),
     };
     port::locked(|s| {
@@ -111,7 +112,7 @@ pub(super) fn configure(enabled: bool) -> Result<(), Error> {
     }
     // Management requests are serialized by the one workspace client.
     // Forwarding keeps the previous setting through a failed commit.
-    port::write(enabled).map_err(Error::Persistence)?;
+    SETTING.write(enabled).map_err(Error::Persistence)?;
     port::locked(|s| s.set(enabled, 0));
     Ok(())
 }

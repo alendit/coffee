@@ -119,32 +119,18 @@ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(coffee_uart_uart_capture_settings_obj
 
 static mp_obj_t coffee_uart_flow_debug_capture_settings(size_t n_args,
                                                        const mp_obj_t *args) {
-    flow_debug_capture_settings_load();
+    int32_t error = coffee_flow_restore();
     if (n_args != 0) {
         if (args[0] != mp_const_true && args[0] != mp_const_false)
             mp_raise_TypeError(MP_ERROR_TEXT("enabled must be boolean"));
         const bool enabled = args[0] == mp_const_true;
-        const bool previous = flow_debug_capture_enabled;
-        if (!coffee_data_plane_flow_debug_capture_configure(enabled))
+        if (!coffee_flow_set(enabled, &error))
             mp_raise_msg(&mp_type_OSError,
                 MP_ERROR_TEXT("flow debug PSRAM allocation failed"));
-        nvs_handle_t handle;
-        esp_err_t result = nvs_open(flow_debug_capture_namespace, NVS_READWRITE,
-                                    &handle);
-        if (result == ESP_OK) {
-            result = nvs_set_u8(handle, "enabled", enabled ? 1 : 0);
-            if (result == ESP_OK) result = nvs_commit(handle);
-            nvs_close(handle);
-        }
-        if (result != ESP_OK) {
-            (void)coffee_data_plane_flow_debug_capture_configure(previous);
-            flow_debug_capture_settings_error = result;
+        if (error != ESP_OK)
             mp_raise_msg_varg(&mp_type_OSError,
                 MP_ERROR_TEXT("flow debug setting: %s"),
-                esp_err_to_name(result));
-        }
-        flow_debug_capture_enabled = enabled;
-        flow_debug_capture_settings_error = ESP_OK;
+                esp_err_to_name(error));
     }
     coffee_pump_flow_debug_status_t status = {0};
     if (!coffee_data_plane_flow_debug_capture_status(&status))
@@ -173,7 +159,6 @@ static mp_obj_t coffee_uart_flow_debug_capture_settings(size_t n_args,
     dict_store(result, MP_QSTR_storage_error,
         status.error[0] == '\0' ? mp_const_none :
         mp_obj_new_str(status.error, strlen(status.error)));
-    const esp_err_t error = flow_debug_capture_settings_error;
     dict_store(result, MP_QSTR_error, error == ESP_OK ? mp_const_none :
         mp_obj_new_str(esp_err_to_name(error),
             strlen(esp_err_to_name(error))));

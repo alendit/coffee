@@ -16,7 +16,7 @@ static uint8_t client_execute(uint8_t op, const char id[65]) {
     for (;;) {
         uint32_t receipt = 0;
         switch (op) {
-        case COFFEE_CLIENT_CAPTURE: flow_debug_capture_settings_load(); break;
+        case COFFEE_CLIENT_CAPTURE: (void)coffee_flow_restore(); break;
         case COFFEE_CLIENT_SET_ID:
             coffee_data_plane_set_identity(id, coffee_uart.profile_revision,
                 COFFEE_FIRMWARE_REVISION, COFFEE_TRANSPORT_REVISION);

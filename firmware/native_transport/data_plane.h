@@ -915,7 +915,8 @@ bool coffee_data_plane_brew_lifecycle(uint8_t kind, uint64_t at_us,
                                       uint8_t thermal_close_reason,
                                       const char *stop_reason);
 #endif
-bool coffee_data_plane_flow_debug_capture_configure(bool enabled);
+int32_t coffee_flow_restore(void);
+bool coffee_flow_set(bool enabled, int32_t *error);
 bool coffee_data_plane_flow_debug_capture_status(
     coffee_pump_flow_debug_status_t *status);
 bool coffee_data_plane_machine_events(

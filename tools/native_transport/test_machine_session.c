@@ -42,17 +42,24 @@ void *coffee_history_allocate(size_t size) {
     return calloc(1, size);
 }
 void coffee_history_free(void *p) { assert(!history_locked); free(p); }
-int32_t coffee_history_read(uint8_t *enabled) {
+int32_t coffee_capture_read_pref(const char *space, uint8_t *enabled) {
+    assert(!strcmp(space, "coffee_capture") || !strcmp(space, "coffee_flow_dbg"));
     assert(!history_locked);
     *enabled = 0;
     return 0;
 }
-int32_t coffee_history_write(uint8_t enabled) {
+int32_t coffee_capture_write_pref(const char *space, uint8_t enabled) {
+    assert(!strcmp(space, "coffee_capture") || !strcmp(space, "coffee_flow_dbg"));
     assert(!history_locked && enabled <= 1);
     return 0;
 }
 #ifndef COFFEE_SHOT_REPLAY
 static bool data_locked;
+void *coffee_capture_allocate(size_t size) {
+    assert(!data_locked && !history_locked);
+    return calloc(1, size);
+}
+void coffee_capture_free(void *p) { assert(!data_locked); free(p); }
 void coffee_slot_lock(bool enter) {
     assert(!history_locked && data_locked != enter);
     data_locked = enter;
@@ -83,7 +90,7 @@ static int xQueueSend(void *queue, const coffee_generated_command_t *item, int w
     return 0; // Simulate a full queue so the owner must unwind its reservation.
 }
 static void control_sync_injection_receipt(unsigned direction) { (void)direction; }
-static void flow_debug_capture_settings_load(void) {}
+extern int32_t coffee_flow_restore(void);
 #ifdef COFFEE_SHOT_REPLAY
 extern void coffee_data_plane_set_identity(const char *, const char *, const char *, const char *);
 #else

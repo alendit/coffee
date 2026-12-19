@@ -5,7 +5,6 @@ import json
 import shutil
 import shlex
 import subprocess
-import sys
 import tempfile
 import unittest
 from tools.rust_host import rust_link_args
@@ -2838,8 +2837,13 @@ static bool stale_brew_owner_observation_fence_case() {
         !s_brew_pump_decision->result.flow_candidate_valid;
 }
 
+static bool configure_capture(bool enabled) {
+    int32_t error = 0;
+    return coffee_flow_set(enabled, &error) && !error;
+}
+
 static bool pressure_limiting_preserves_observations_and_output_priority(bool capture) {
-    assert(coffee_data_plane_flow_debug_capture_configure(capture));
+    assert(configure_capture(capture));
     reset_brew_decision_scratch();
     s_pump.state = {};
     s_pump.model = {};
@@ -6168,11 +6172,11 @@ static bool flow_debug_storage_roundtrip_case() {
 
     coffee_pump_flow_debug_status_t status = {};
     fail_capture_allocation = true;
-    assert(!coffee_data_plane_flow_debug_capture_configure(true));
+    assert(!configure_capture(true));
     assert(coffee_data_plane_flow_debug_capture_status(&status) && !status.enabled);
     fail_capture_allocation = false;
-    assert(coffee_data_plane_flow_debug_capture_configure(true));
-    assert(coffee_data_plane_flow_debug_capture_configure(true) && capture_allocations == 1);
+    assert(configure_capture(true));
+    assert(configure_capture(true) && capture_allocations == 1);
     auto &scratch = *s_brew_pump_decision;
     auto &slot = scratch.flow_debug_slot_index;
     auto &posterior = scratch.flow_learner.candidate;
@@ -6238,7 +6242,7 @@ static bool flow_debug_storage_roundtrip_case() {
                            &s_pump.model, &posterior);
     assert(pending >= 0 && overflow < 0);
     assert(coffee_data_plane_flow_debug_capture_status(&status) && status.dropped_shots == 1);
-    assert(coffee_data_plane_flow_debug_capture_configure(false));
+    assert(configure_capture(false));
     coffee_capture_observe(&pending, false, other, 6300000, &s_pump.state.flow_settings,
                            &s_pump.model, &posterior);
     assert(coffee_data_plane_flow_debug_capture_status(&status) && !status.active &&
@@ -6282,7 +6286,7 @@ static bool flow_debug_storage_roundtrip_case() {
     assert(receipt.percent == 55 && receipt.acknowledged_us == 6010000);
     memcpy(&snapshot, page.records[1].payload, sizeof(snapshot));
     assert(snapshot.independent_observations == 17 && snapshot.dropped_decisions == 1);
-    assert(coffee_data_plane_flow_debug_capture_configure(false));
+    assert(configure_capture(false));
     coffee_data_plane_set_identity("runtime-carry", "profile-carry", "firmware-carry", "transport-carry");
     coffee_shot_store_close(&storage.db);
     char journal[272] = {};
@@ -6341,7 +6345,7 @@ int main(int argc, char **argv) {
     const auto fit = s_brew_pump_decision->flow_learner.shot_fit;
     assert(pressure_limiting_preserves_observations_and_output_priority(true));
     assert(!memcmp(&fit, &s_brew_pump_decision->flow_learner.shot_fit, sizeof(fit)));
-    assert(coffee_data_plane_flow_debug_capture_configure(false));
+    assert(configure_capture(false));
     assert(preinfusion_dataplane_control_composition_case(
         BloomBoundaryCase::ORIGINAL_PUMP_ON, false, true));
     assert(preinfusion_dataplane_control_composition_case(
@@ -6406,8 +6410,7 @@ int main(int argc, char **argv) {
                 str(NATIVE / "coffee_sqlite_vfs.cpp"), str(sqlite_object),
                 str(NATIVE / "resource_history.cpp"),
                 *replay_objects(work), "-pthread", str(network), *openssl,
-                "-Wl,-dead_strip" if sys.platform == "darwin" else "-Wl,--gc-sections",
-                *rust_link_args(feature="machine-host"),
+                *rust_link_args(feature="machine-host", discard_unused=True),
                 "-o", str(executable),
             ]
             built = subprocess.run(command, cwd=ROOT, text=True,

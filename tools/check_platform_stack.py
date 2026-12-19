@@ -87,7 +87,7 @@ CLIENTS = {"coffee_uart_storage_queue_snapshot", "coffee_data_plane_status",
            "coffee_data_plane_control_owner_wait", "coffee_data_plane_control_owner_wake",
            "coffee_data_plane_control_owner_wake_ui", "coffee_data_plane_control_owner_wake_for_scale",
            "coffee_data_plane_usb_ota_poc_status", "coffee_data_plane_usb_ota_poc_diagnostics",
-           "coffee_data_plane_ota_status", "coffee_data_plane_flow_debug_capture_configure",
+           "coffee_data_plane_ota_status",
            "coffee_data_plane_flow_debug_capture_status", SHOT_SUBMIT,
            "coffee_boot_next", "coffee_data_plane_resource_submit",
            "coffee_data_plane_log_files", "coffee_data_plane_request_log_range",
@@ -99,7 +99,8 @@ PRODUCER_CAP = 3072
 # Like update submission, a capture request can reach persistent I/O.
 # Restore also runs from boot. Charge each native invocation independently.
 HISTORY = {"coffee_history_restore", "coffee_history_settings", "coffee_history_set"}
-IO_CLIENTS = xt.PRODUCERS | HISTORY
+FLOW = {"coffee_flow_restore", "coffee_flow_set"}
+IO_CLIENTS = xt.PRODUCERS | HISTORY | FLOW
 # Two closed branches of the main firmware restart. Wi-Fi shutdown and
 # the hardware reset remain inside the conditional esp_restart boundary.
 SHUTDOWN = {"esp_sync_timekeeping_timers", "vTaskSuspendAll"}
@@ -280,15 +281,12 @@ def verify(rust):
     if len(locks) != 1 or any(target in boundaries or target in sockets
                               for pc in reachable(locks) for target in graph[pc]["callees"]):
         raise ValueError("incomplete formatter lock graph")
-    client = reachable([roots["coffee_data_plane_flow_debug_capture_configure"]["address"]])
-    if not {"coffee_capture_allocate", "coffee_capture_free", "coffee_brew_enter", "coffee_brew_leave"} <= {
-            graph[pc]["name"] for pc in client}:
-        raise ValueError("missing flow capture setup or cleanup")
     # The producer copies into a preallocated row. Boot owns all PSRAM
     # acquisition and rollback. Neither path may reach the filesystem.
     for name, required in (
             ("coffee_boot_next", {"coffee_slot_lock", "coffee_slot_alloc", "coffee_slot_free"}),
             ("coffee_data_plane_resource_submit", {"coffee_slot_lock"}),
+            ("coffee_data_plane_flow_debug_capture_status", {"coffee_slot_lock"}),
             ("coffee_data_plane_control_owner_wait", {"coffee_wake_ready", "coffee_wake_take"}),
             ("coffee_data_plane_control_owner_wake", {"coffee_wake_ready", "coffee_wake_give"}),
             ("coffee_data_plane_control_owner_wake_ui", {"coffee_wake_ready", "coffee_wake_give"}),
@@ -333,14 +331,15 @@ def verify(rust):
         raise ValueError(f"unverified shot submission operations: {sorted(missing)}")
     if effects & {"coffee_db_query", "coffee_slot_alloc"}:
         raise ValueError("shot submission bypasses the storage worker")
-    for name in HISTORY:
+    for name in HISTORY | FLOW:
         route = reachable([roots[name]["address"]])
         calls = {graph[pc]["name"] for pc in route}
-        required = {"coffee_history_read", "coffee_history_lock", "coffee_history_allocate",
-                    "coffee_history_free", "heap_caps_calloc", "heap_caps_free", "nvs_get_u8",
-                    "nvs_close"}
-        writes = {"coffee_history_write", "nvs_set_u8", "nvs_commit"}
-        if name == "coffee_history_set":
+        allocator = "coffee_history" if name in HISTORY else "coffee_capture"
+        lock = "coffee_history_lock" if name in HISTORY else "coffee_slot_lock"
+        required = {"coffee_capture_read_pref", lock, allocator + "_allocate", allocator + "_free",
+                    "heap_caps_calloc", "heap_caps_free", "nvs_get_u8", "nvs_close"}
+        writes = {"coffee_capture_write_pref", "nvs_set_u8", "nvs_commit"}
+        if name in {"coffee_history_set", "coffee_flow_set"}:
             required |= writes
         elif calls & writes:
             raise ValueError(f"capture read can write settings from {name}")

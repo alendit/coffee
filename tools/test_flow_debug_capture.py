@@ -38,23 +38,26 @@ class FlowDebugFetcherTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         native = root / "firmware/native_transport"
         source = read_native_source((native / "coffee_uart.c"))
-        start = source.index("static bool flow_debug_capture_enabled;")
-        loader = "static void flow_debug_capture_settings_load("
-        declarations = source[start:source.index(loader, start)]
         api = "static mp_obj_t coffee_uart_flow_debug_capture_settings("
         with tempfile.TemporaryDirectory(prefix="coffee-flow-settings-") as work:
             directory = Path(work)
             (directory / "flow_debug_settings_bridge.inc").write_text(
-                declarations + extract_function(source, loader) + "\n" +
-                extract_function(source, api))
+                "\n".join(extract_function(source, signature) for signature in (
+                    "int32_t coffee_capture_read_pref(",
+                    "int32_t coffee_capture_write_pref(", api)))
             binary = directory / "settings"
             built = subprocess.run([shutil.which("cc"), "-std=c11", "-Wall", "-Wextra",
                 "-Werror", "-I", str(native), "-I", str(directory),
                 str(root / "tools/native_transport/test_flow_debug_settings.c"),
-                "-o", str(binary)], capture_output=True, text=True, timeout=30)
+                *rust_link_args(feature="pump-host", discard_unused=True), "-o", str(binary)],
+                capture_output=True, text=True, timeout=30)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
-            ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=5)
-            self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+            for scenario in ("missing", "no-key", "enabled", "disabled",
+                             "corrupt", "read-error", "out-of-memory"):
+                with self.subTest(scenario=scenario):
+                    ran = subprocess.run([str(binary), scenario], capture_output=True,
+                                         text=True, timeout=5)
+                    self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
 
     def test_production_wire_records_decode_to_named_units(self):
         root = Path(__file__).resolve().parents[1]
